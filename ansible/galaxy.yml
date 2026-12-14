@@ -13,4 +13,5 @@ dependencies: {}
 repository: https://github.com/kabsdk/upkeep
 build_ignore:
   - .ansible
+  - "**/__pycache__"
   - "*.tar.gz"

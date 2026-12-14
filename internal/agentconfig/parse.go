@@ -51,78 +51,330 @@ func Parse(data []byte) (*Config, error) {
 	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
 		return nil, parseError("the file has more than one YAML document; a config is one")
 	}
-	w := walker{shallow: map[int]string{}, deep: map[int]string{}}
-	w.walk(&root, "")
-
-	strict := yaml.NewDecoder(bytes.NewReader(data))
-	strict.KnownFields(true)
-	var c Config
-	if err := strict.Decode(&c); err != nil {
-		w.decodeProblems(err)
-	}
+	w := walker{}
+	w.check(&root, reflect.TypeFor[Config](), "", use{})
 	if len(w.problems) > 0 {
 		ps := dedupe(w.problems)
 		slices.SortStableFunc(ps, func(a, b Problem) int { return a.Line - b.Line })
 		return nil, &ParseError{Problems: ps}
 	}
+
+	// The walk found nothing, so this decode should find nothing either; it is the one that fills in the Config.
+	strict := yaml.NewDecoder(bytes.NewReader(data))
+	strict.KnownFields(true)
+	var c Config
+	if err := strict.Decode(&c); err != nil {
+		return nil, parseError("%s%s", notWalked, strings.TrimPrefix(err.Error(), "yaml: "))
+	}
 	c.applyDefaults()
 	return &c, nil
 }
 
-// walker notes the fields each line of the file holds, and every key that has no value. A line can hold several:
-// a block mapping's first key is on the same line as the mapping. shallow keeps the outermost, for problems with a
-// whole value; deep the innermost, for problems with a key or a single value.
+// notWalked starts the message of a problem the walk should have found and didn't. FuzzParse looks for it.
+const notWalked = "the config can't be decoded: "
+
+// walker checks a YAML tree against the Go type it is decoded into, and notes every problem at its field: the path
+// it walked to get there.
 type walker struct {
-	shallow, deep map[int]string
-	problems      []Problem
+	problems []Problem
+	visits   int
 }
 
-func (w *walker) note(line int, path string) {
-	if _, ok := w.shallow[line]; !ok {
-		w.shallow[line] = path
+// use is where a node is used: inside an alias, problems are told at the line of the alias, which is where the value
+// went wrong, and not at its anchor, which may be right for its own place.
+type use struct {
+	line  int
+	alias string
+}
+
+// maxVisits bounds the walk, which follows aliases: a few lines of nested aliases can stand for billions of nodes.
+// maxProblems is more than anyone reads before fixing the first.
+const (
+	maxVisits   = 1_000_000
+	maxProblems = 50
+)
+
+var (
+	commandType  = reflect.TypeFor[Command]()
+	commandsType = reflect.TypeFor[Commands]()
+)
+
+// required are the keys a config can't leave out, with an example of each.
+var required = map[string]string{
+	"version":            "1",
+	"agent_name":         "ldap01.infra.example.com",
+	"upkeep_server":      "{name: patch01.infra.example.com}",
+	"upkeep_server.name": "patch01.infra.example.com",
+	"group.name":         "ldap",
+	"group.members":      "[ldap01.infra.example.com, ldap02.infra.example.com]",
+}
+
+func (w *walker) add(path string, at use, n *yaml.Node, msg string) {
+	line := n.Line
+	where := fmt.Sprintf(" (line %d)", line)
+	if at.line != 0 {
+		line = at.line
+		where = fmt.Sprintf(" (line %d, through the alias *%s)", line, at.alias)
 	}
-	w.deep[line] = path
+	w.problems = append(w.problems, Problem{Field: path, Msg: msg + where, Line: line})
 }
 
-func (w *walker) walk(n *yaml.Node, path string) {
+// visit counts a node and says whether to look at it: not after maxVisits, nor after maxProblems.
+func (w *walker) visit() bool {
+	w.visits++
+	if w.visits == maxVisits+1 {
+		w.problems = append(w.problems, Problem{Msg: "the YAML has too many aliases inside aliases to be read"})
+	}
+	return w.visits <= maxVisits && len(w.problems) < maxProblems
+}
+
+func (w *walker) check(n *yaml.Node, t reflect.Type, path string, at use) {
+	if !w.visit() {
+		return
+	}
 	switch n.Kind {
 	case yaml.DocumentNode:
-		for _, c := range n.Content {
-			w.walk(c, path)
+		if len(n.Content) == 1 {
+			w.check(n.Content[0], t, path, at)
 		}
-	case yaml.MappingNode:
-		for i := 0; i+1 < len(n.Content); i += 2 {
-			k, v := n.Content[i], n.Content[i+1]
-			if k.Value == "<<" { // a merge key: its keys are this mapping's
-				w.walk(v, path)
-				continue
-			}
-			p := join(path, k.Value)
-			w.note(k.Line, p)
-			w.note(v.Line, p)
-			if isNull(v) {
-				msg := "has no value; give one, or leave the key out"
-				if p == "group" {
-					msg = "has no value; leave the key out for a single agent, or give the group's name and members"
-				}
-				w.problems = append(w.problems, Problem{p, fmt.Sprintf("%s (line %d)", msg, k.Line), k.Line})
-				continue
-			}
-			w.walk(v, p)
+		return
+	case yaml.AliasNode:
+		if at.line == 0 {
+			at = use{n.Line, n.Value}
 		}
-	case yaml.SequenceNode:
-		w.note(n.Line, path)
-		for i, c := range n.Content {
+		w.check(n.Alias, t, path, at)
+		return
+	}
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	switch {
+	case t == commandsType:
+		w.commands(n, path, at)
+	case t == commandType:
+		w.command(n, path, at)
+	case reflect.PointerTo(t).Implements(reflect.TypeFor[yaml.Unmarshaler]()) || isLeaf(t):
+		w.leaf(n, t, path, at)
+	case t.Kind() == reflect.Struct || t.Kind() == reflect.Map:
+		w.mapping(n, t, path, at)
+	case t.Kind() == reflect.Slice:
+		if n.Kind != yaml.SequenceNode {
+			w.add(path, at, n, "expected "+wanted(t.String())+", got "+got(n.ShortTag(), n.Value))
+			return
+		}
+		for i, e := range n.Content {
 			p := fmt.Sprintf("%s[%d]", path, i)
-			w.note(c.Line, p)
-			if isNull(c) {
-				w.problems = append(w.problems, Problem{p, fmt.Sprintf(
-					"has no value; if you mean the text, quote it (line %d)", c.Line), c.Line})
+			if isNull(e) {
+				w.add(p, at, e, "has no value; if you mean the text, quote it")
 				continue
 			}
-			w.walk(c, p)
+			w.check(e, t.Elem(), p, at)
+		}
+	default:
+		w.leaf(n, t, path, at)
+	}
+}
+
+func isLeaf(t reflect.Type) bool {
+	switch t.Kind() {
+	case reflect.String, reflect.Bool, reflect.Int, reflect.Int64:
+		return true
+	}
+	return false
+}
+
+// mapping checks keys and their values, for a struct (the keys are its fields) or a map (any key).
+func (w *walker) mapping(n *yaml.Node, t reflect.Type, path string, at use) {
+	if n.Kind != yaml.MappingNode {
+		w.add(path, at, n, "expected "+wanted(t.String())+", got "+got(n.ShortTag(), n.Value)+hint(n.ShortTag(), n.Value, t.String()))
+		return
+	}
+	given := map[string]int{} // the line each key was given on, here and not through a merge
+	for _, kv := range w.pairs(n, path, at, given) {
+		k, v := kv[0], kv[1]
+		p := join(path, k.Value)
+		var vt reflect.Type
+		if t.Kind() == reflect.Map {
+			vt = t.Elem()
+		} else if f, ok := fieldByTag(t, k.Value); ok {
+			vt = f.Type
+		} else {
+			w.add(path, at, k, "unknown key "+k.Value+suggest(k.Value, keysAt(path)))
+			continue
+		}
+		if isNull(v) {
+			msg := "has no value; give one, or leave the key out"
+			if p == "group" {
+				msg = "has no value; leave the key out for a single agent, or give the group's name and members"
+			} else if ex, ok := required[p]; ok {
+				msg = "has no value; give one, such as " + ex
+			}
+			w.add(p, at, k, msg)
+			continue
+		}
+		w.check(v, vt, p, at)
+	}
+}
+
+// pairs lists a mapping's keys and values, with those of its merge keys (<<) that it doesn't give itself, as YAML
+// merges them. A key given twice here is a problem; given again through a merge, it is overridden.
+func (w *walker) pairs(n *yaml.Node, path string, at use, given map[string]int) [][2]*yaml.Node {
+	var out, merged [][2]*yaml.Node
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		k, v := n.Content[i], n.Content[i+1]
+		if k.ShortTag() == "!!merge" {
+			merged = append(merged, w.merge(v, path, at)...)
+			continue
+		}
+		if first, ok := given[k.Value]; ok {
+			w.add(join(path, k.Value), at, k, fmt.Sprintf("the key %s is given twice, here and on line %d", k.Value, first))
+			continue
+		}
+		given[k.Value] = k.Line
+		out = append(out, [2]*yaml.Node{k, v})
+	}
+	for _, kv := range merged {
+		if _, ok := given[kv[0].Value]; !ok {
+			given[kv[0].Value] = kv[0].Line
+			out = append(out, kv)
 		}
 	}
+	return out
+}
+
+// merge is what a merge key brings in: a mapping, an alias of one, or a list of them, the first winning.
+func (w *walker) merge(v *yaml.Node, path string, at use) [][2]*yaml.Node {
+	if !w.visit() {
+		return nil
+	}
+	if v.Kind == yaml.AliasNode {
+		if at.line == 0 {
+			at = use{v.Line, v.Value}
+		}
+		return w.merge(v.Alias, path, at)
+	}
+	switch v.Kind {
+	case yaml.MappingNode:
+		return w.pairs(v, path, at, map[string]int{})
+	case yaml.SequenceNode:
+		var out [][2]*yaml.Node
+		for _, e := range v.Content {
+			out = append(out, w.merge(e, path, at)...)
+		}
+		return out
+	}
+	w.add(path, at, v, "a merge key (<<) takes keys and their values, or an alias of them")
+	return nil
+}
+
+// leaf checks a single value by decoding it, so that what is accepted is exactly what the decode accepts.
+func (w *walker) leaf(n *yaml.Node, t reflect.Type, path string, at use) {
+	err := n.Decode(reflect.New(t).Interface())
+	var te *yaml.TypeError
+	if err == nil || !errors.As(err, &te) {
+		if err != nil {
+			w.add(path, at, n, err.Error())
+		}
+		return
+	}
+	for _, e := range te.Errors {
+		msg := e
+		if m := lineMsg.FindStringSubmatch(e); m != nil {
+			msg = m[2]
+		}
+		if c := cannot.FindStringSubmatch(msg); c != nil {
+			msg = "expected " + wanted(c[3]) + ", got " + got(c[1], c[2]) + hint(c[1], c[2], c[3])
+		}
+		w.add(path, at, n, msg)
+	}
+}
+
+// commands checks a list of commands, such as pre_check, and says so when one is written as a single command or as
+// strings.
+func (w *walker) commands(n *yaml.Node, path string, at use) {
+	if n.Kind != yaml.SequenceNode {
+		w.add(path, at, n, "a list of commands, each one a list such as [/usr/libexec/upkeep/checks/tcp, \"127.0.0.1:636\"]; "+
+			"a string is never split into words")
+		return
+	}
+	scalars, spaces := len(n.Content) > 0, false
+	for _, e := range n.Content {
+		e = resolveAlias(e)
+		if e.Kind != yaml.ScalarNode || isNull(e) {
+			scalars = false
+			break
+		}
+		spaces = spaces || strings.ContainsAny(e.Value, " \t")
+	}
+	switch {
+	case scalars && (spaces || n.Style&yaml.FlowStyle == 0):
+		// Strings, one per line: each was meant as a command.
+		w.add(path, at, n, "each command is a list, the program and then its arguments, never a string: write the first as - ["+
+			listed(strings.Fields(resolveAlias(n.Content[0]).Value), nil)+"]")
+	case scalars:
+		w.add(path, at, n, "this is one command, and a list of commands is needed: write it as - ["+listed(nil, n.Content)+"]")
+	default:
+		for i, e := range n.Content {
+			w.check(e, commandType, fmt.Sprintf("%s[%d]", path, i), at)
+		}
+	}
+}
+
+// command checks one command: a list of single values.
+func (w *walker) command(n *yaml.Node, path string, at use) {
+	if n.Kind != yaml.SequenceNode {
+		w.add(path, at, n, "a command is a list, the program and then its arguments, such as "+
+			"[/usr/libexec/upkeep/checks/tcp, \"127.0.0.1:636\"]; a string is never split into words")
+		return
+	}
+	for i, e := range n.Content {
+		p := fmt.Sprintf("%s[%d]", path, i)
+		inner := at
+		if e.Kind == yaml.AliasNode && inner.line == 0 {
+			inner = use{e.Line, e.Value}
+		}
+		e = resolveAlias(e)
+		switch {
+		case isNull(e):
+			w.add(p, inner, e, "has no value; if you mean the text, quote it")
+		case e.Kind != yaml.ScalarNode:
+			w.add(p, inner, e, "each part of a command is a single value, not a list or keys")
+		}
+	}
+}
+
+// listed writes the parts of a command as a YAML flow list would have them: words, or nodes as they were written.
+func listed(words []string, nodes []*yaml.Node) string {
+	var out []string
+	for _, s := range words {
+		out = append(out, plainOrQuoted(s))
+	}
+	for _, n := range nodes {
+		n = resolveAlias(n)
+		switch {
+		case n.Style&yaml.DoubleQuotedStyle != 0:
+			out = append(out, strconv.Quote(n.Value))
+		case n.Style&yaml.SingleQuotedStyle != 0:
+			out = append(out, "'"+strings.ReplaceAll(n.Value, "'", "''")+"'")
+		default:
+			out = append(out, plainOrQuoted(n.Value))
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+var plainWord = regexp.MustCompile(`^[A-Za-z_./@%+=-][A-Za-z0-9_./@%+=-]*$`)
+
+// plainOrQuoted quotes a part that YAML, in Ansible's version 1.1 too, might read as something other than this text.
+func plainOrQuoted(s string) string {
+	switch strings.ToLower(s) {
+	case "y", "n", "yes", "no", "on", "off", "true", "false", "null", "~":
+		return strconv.Quote(s)
+	}
+	if plainWord.MatchString(s) {
+		return s
+	}
+	return strconv.Quote(s)
 }
 
 func isNull(n *yaml.Node) bool {
@@ -137,61 +389,10 @@ func join(path, key string) string {
 }
 
 var (
-	lineMsg      = regexp.MustCompile(`^line (\d+): (.*)$`)
-	unknownField = regexp.MustCompile(`^field (.+) not found in type \S+$`)
-	cannot       = regexp.MustCompile("^cannot unmarshal (!!\\w+)(?: `(.*)`)? into (\\S+)$")
-	alreadyDef   = regexp.MustCompile(`^mapping key "(.*)" already defined at line (\d+)$`)
+	lineMsg       = regexp.MustCompile(`^line (\d+): (.*)$`)
+	cannot        = regexp.MustCompile("^cannot unmarshal (!!\\w+)(?: `(.*)`)? into (\\S+)$")
+	unknownAnchor = regexp.MustCompile(`^unknown anchor '(.*)' referenced$`)
 )
-
-// decodeProblems turns the errors of the strict decode into problems at their fields.
-func (w *walker) decodeProblems(err error) {
-	var te *yaml.TypeError
-	if errors.As(err, &te) {
-		for _, e := range te.Errors {
-			w.problems = append(w.problems, w.problemAt(e))
-		}
-		return
-	}
-	w.problems = append(w.problems, w.problemAt(strings.TrimPrefix(err.Error(), "yaml: ")))
-}
-
-// problemAt turns one of the YAML library's messages, "line N: what", into a problem at the field on line N, in
-// plain words.
-func (w *walker) problemAt(e string) Problem {
-	m := lineMsg.FindStringSubmatch(e)
-	if m == nil {
-		return Problem{Msg: e}
-	}
-	line, _ := strconv.Atoi(m[1])
-	msg := m[2]
-	at := fmt.Sprintf(" (line %d)", line)
-	if u := unknownField.FindStringSubmatch(msg); u != nil {
-		key, parent := u[1], parentOf(w.deep[line])
-		return Problem{parent, "unknown key " + key + suggest(key, keysAt(parent)) + at, line}
-	}
-	if d := alreadyDef.FindStringSubmatch(msg); d != nil {
-		return Problem{w.deep[line], fmt.Sprintf("the key %s is given twice, here and on line %s", d[1], d[2]) + at, line}
-	}
-	if c := cannot.FindStringSubmatch(msg); c != nil {
-		field := w.deep[line]
-		if c[1] == "!!seq" || c[1] == "!!map" {
-			field = w.shallow[line]
-		}
-		return Problem{field, "expected " + wanted(c[3]) + ", got " + got(c[1], c[2]) + hint(c[1], c[2], c[3]) + at, line}
-	}
-	if strings.HasPrefix(msg, listOfCommands) || strings.HasPrefix(msg, oneCommand) {
-		return Problem{w.shallow[line], msg + at, line}
-	}
-	return Problem{w.deep[line], msg + at, line}
-}
-
-// parentOf drops the last key or index from a path: jobs.patch.run is in jobs.patch, and run[0] in run.
-func parentOf(path string) string {
-	if i := strings.LastIndexAny(path, ".["); i >= 0 {
-		return path[:i]
-	}
-	return ""
-}
 
 // syntaxProblem is a problem with the YAML itself, before any field can be told.
 func syntaxProblem(err error, data []byte) Problem {
@@ -203,6 +404,15 @@ func syntaxProblem(err error, data []byte) Problem {
 			return Problem{Msg: fmt.Sprintf("line %d has a tab; indent with spaces, never tabs", n)}
 		}
 		return Problem{Msg: fmt.Sprintf("the YAML can't be read on line %d: %s", n, m[2])}
+	}
+	if a := unknownAnchor.FindStringSubmatch(msg); a != nil {
+		alias := regexp.MustCompile(`\*` + regexp.QuoteMeta(a[1]) + `($|[\s,\]}])`)
+		for i, l := range bytes.Split(data, []byte("\n")) {
+			if alias.Match(l) {
+				return Problem{Msg: fmt.Sprintf("line %d: the alias *%s names no anchor; write &%s on the value first, "+
+					"then *%s where it is used again", i+1, a[1], a[1], a[1]), Line: i + 1}
+			}
+		}
 	}
 	return Problem{Msg: "the YAML can't be read: " + msg}
 }

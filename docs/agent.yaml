@@ -206,7 +206,7 @@ metrics:
 paths:
   state: /var/lib/upkeep              # boot ID, sequence numbers, and lease/<group>.json on a keeper
   log: /var/lib/upkeep/jobs.log       # every job this agent ran, and who asked for it. Not in
-                                      # /var/log, which syslog's group can write on Debian and Ubuntu
+                                      # /var/log, which syslog's group can write on Ubuntu
 
 # Root-only break-glass: `upkeep run <job>`, `upkeep unblock`,
 # `upkeep lease clear`, `upkeep reboot-limit override`.

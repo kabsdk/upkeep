@@ -138,17 +138,16 @@ type Paths struct {
 // Command is an argv list: the program's absolute path, then its arguments. Never a shell string.
 type Command []string
 
-// UnmarshalYAML refuses a string where a command belongs: a string is never split into words.
+// UnmarshalYAML reads a command. Parse has already checked its shape, and said where it is wrong.
 func (c *Command) UnmarshalYAML(n *yaml.Node) error {
 	if n.Kind != yaml.SequenceNode {
-		return typeError(n, "a command is a list, the program and then its arguments, such as "+
-			"[/usr/libexec/upkeep/checks/tcp, \"127.0.0.1:636\"]; a string is never split into words")
+		return typeError(n, "a command is a list, never a string")
 	}
 	argv := []string{} // not nil: "run: []" is an empty command, which Check refuses, not a missing one
 	for _, e := range n.Content {
 		e = resolveAlias(e)
 		if e.Kind != yaml.ScalarNode {
-			return typeError(e, "each part of a command is a single value, not a list or keys")
+			return typeError(e, "each part of a command is a single value")
 		}
 		argv = append(argv, e.Value)
 	}
@@ -158,51 +157,6 @@ func (c *Command) UnmarshalYAML(n *yaml.Node) error {
 
 // Commands is a list of commands, such as pre_check.
 type Commands []Command
-
-// The start of two messages about a whole list of commands, so that they are shown at the list's field.
-const (
-	listOfCommands = "a list of commands"
-	oneCommand     = "this is one command"
-)
-
-// UnmarshalYAML says so when a list of commands is written as a single command.
-func (cs *Commands) UnmarshalYAML(n *yaml.Node) error {
-	if n.Kind != yaml.SequenceNode {
-		return typeError(n, listOfCommands+", each one a list such as [/usr/libexec/upkeep/checks/tcp, \"127.0.0.1:636\"]")
-	}
-	scalars := len(n.Content) > 0
-	for _, e := range n.Content {
-		if resolveAlias(e).Kind != yaml.ScalarNode {
-			scalars = false
-		}
-	}
-	if scalars {
-		parts := make([]string, len(n.Content))
-		for i, e := range n.Content {
-			parts[i] = resolveAlias(e).Value
-		}
-		return typeError(n, oneCommand+", and a list of commands is needed: write it as - ["+
-			strings.Join(parts, ", ")+"]")
-	}
-	out := Commands{}
-	var errs []string
-	for _, e := range n.Content {
-		var c Command
-		if err := e.Decode(&c); err != nil {
-			if te, ok := err.(*yaml.TypeError); ok {
-				errs = append(errs, te.Errors...)
-				continue
-			}
-			return err
-		}
-		out = append(out, c)
-	}
-	if len(errs) > 0 {
-		return &yaml.TypeError{Errors: errs}
-	}
-	*cs = out
-	return nil
-}
 
 func resolveAlias(n *yaml.Node) *yaml.Node {
 	for n.Kind == yaml.AliasNode && n.Alias != nil {

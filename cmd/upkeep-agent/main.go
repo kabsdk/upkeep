@@ -8,10 +8,8 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"maps"
 	"os"
 	"slices"
@@ -66,7 +64,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 // stderr either way.
 func checkConfig(path string, files agentconfig.Files, stdout, stderr io.Writer) int {
 	r := agentconfig.CheckFile(path, files)
-	if r.NotRead != nil && errors.Is(r.NotRead, fs.ErrPermission) {
+	if r.NotRead != nil {
 		fmt.Fprintf(stderr, "%s\n", r.Problems[0])
 		return 2
 	}

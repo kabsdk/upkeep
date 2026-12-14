@@ -430,6 +430,10 @@ upkeep_agent_jobs:
       <tr><td><code>post_check</code></td><td>30s, 1h</td><td>Retry every 30 seconds; blocked after an hour</td></tr>
       <tr><td><code>reboot_limit</code></td><td>2h, none, 15m</td><td>Minimum uptime, window, boot timeout</td></tr>
       <tr><td><code>runs</code></td><td>30d, 5MB</td><td>How long the agent keeps output, and how much per run</td></tr>
+      <tr><td><code>paths.log</code></td><td><code>/var/lib/upkeep/jobs.log</code></td><td>The job log: every job the
+        agent ran, and who asked. Not in <code>/var/log</code>, which syslog's group can write on Ubuntu</td></tr>
+      <tr><td><code>paths.state</code>, <code>runs.spool</code></td><td><code>/var/lib/upkeep</code>,
+        <code>/var/lib/upkeep/runs</code></td><td>The agent's state, and each run's output</td></tr>
     </table></div>
     <p class="muted">Lengths of time are written 30s, 15m, 2h or 30d; sizes 512KB, 5MB or 1GB.</p>
   </div>

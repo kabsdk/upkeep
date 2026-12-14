@@ -115,11 +115,10 @@ func TestCheckConfigProblems(t *testing.T) {
 
 func TestCheckConfigMissing(t *testing.T) {
 	var out, errs bytes.Buffer
-	if code := checkConfig("/nonexistent/agent.yaml", agentconfig.Machine, &out, &errs); code != 1 {
+	if code := checkConfig("/nonexistent/agent.yaml", agentconfig.Machine, &out, &errs); code != 2 {
 		t.Fatalf("exit %d", code)
 	}
-	want := "/nonexistent/agent.yaml: 1 problem; the agent can't use it\n" +
-		"  /nonexistent/agent.yaml doesn't exist; Ansible's role kabsdk.upkeep.agent writes it\n"
+	want := "/nonexistent/agent.yaml doesn't exist; Ansible's role kabsdk.upkeep.agent writes it\n"
 	if errs.String() != want {
 		t.Errorf("got %q", errs.String())
 	}

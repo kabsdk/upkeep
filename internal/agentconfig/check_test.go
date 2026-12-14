@@ -288,7 +288,35 @@ func TestParseErrors(t *testing.T) {
 			`pre_check: [[/usr/libexec/upkeep/checks/tcp, "127.0.0.1:443"]]`,
 			`pre_check: [/usr/libexec/upkeep/checks/tcp, "127.0.0.1:443"]`, 1),
 			"jobs.patch.pre_check: this is one command, and a list of commands is needed: write it as " +
-				"- [/usr/libexec/upkeep/checks/tcp, 127.0.0.1:443] (line 9)"},
+				"- [/usr/libexec/upkeep/checks/tcp, \"127.0.0.1:443\"] (line 9)"},
+		{"checks written as strings, one per line", strings.Replace(base,
+			`pre_check: [[/usr/libexec/upkeep/checks/tcp, "127.0.0.1:443"]]`,
+			"pre_check:\n      - /usr/libexec/upkeep/checks/tcp 127.0.0.1:636\n      - /usr/libexec/upkeep/checks/unit-active slapd.service", 1),
+			`jobs.patch.pre_check: each command is a list, the program and then its arguments, never a string: ` +
+				`write the first as - [/usr/libexec/upkeep/checks/tcp, "127.0.0.1:636"] (line 10)`},
+		{"one check written as a string in a list", strings.Replace(base,
+			`pre_check: [[/usr/libexec/upkeep/checks/tcp, "127.0.0.1:443"]]`, `pre_check: ["/usr/libexec/upkeep/checks/tcp 127.0.0.1:443"]`, 1),
+			`write the first as - [/usr/libexec/upkeep/checks/tcp, "127.0.0.1:443"]`},
+		{"a typo with a list for its value", strings.Replace(base, "    run: [/usr/libexec/upkeep/jobs/dnf-check]",
+			"    rnu: [/usr/libexec/upkeep/jobs/dnf-check]", 1), "jobs.check: unknown key rnu; did you mean run? (line 6)"},
+		{"a typo with a list of lists for its value", strings.Replace(base, "pre_check: [[", "pre_chek: [[", 1),
+			"jobs.patch: unknown key pre_chek; did you mean pre_check? (line 9)"},
+		{"a list for the first key of a block", strings.Replace(base, "upkeep_server: {name: patch01.infra.example.com}",
+			"upkeep_server:\n  name: [patch01.infra.example.com]", 1), "upkeep_server.name: expected a single value, got a list (line 4)"},
+		{"an alias to one command where a list of them goes", "checks:\n  - &tcp [/usr/libexec/upkeep/checks/tcp, \"127.0.0.1:443\"]\n" +
+			strings.Replace(base, `pre_check: [[/usr/libexec/upkeep/checks/tcp, "127.0.0.1:443"]]`, "pre_check: *tcp", 1),
+			"jobs.patch.pre_check: this is one command, and a list of commands is needed: write it as - " +
+				`[/usr/libexec/upkeep/checks/tcp, "127.0.0.1:443"] (line 11, through the alias *tcp)`},
+		{"an alias that names no anchor", strings.Replace(base, `pre_check: [[/usr/libexec/upkeep/checks/tcp, "127.0.0.1:443"]]`,
+			"pre_check: *chekcs", 1), "line 9: the alias *chekcs names no anchor"},
+		{"a merge key with a list", strings.Replace(base, "  check:\n    run:", "  check:\n    <<: [x]\n    run:", 1),
+			"jobs.check: a merge key (<<) takes keys and their values, or an alias of them (line 6)"},
+		{"a key given twice beside a merge key", strings.Replace(base, "  check:\n    run: [/usr/libexec/upkeep/jobs/dnf-check]",
+			"  check: &check\n    run: [/usr/libexec/upkeep/jobs/dnf-check]\n  again:\n    <<: *check\n    reboot: never\n    reboot: never", 1),
+			"jobs.again.reboot: the key reboot is given twice, here and on line 9 (line 10)"},
+		{"a required key with no value", strings.Replace(base, "version: 1", "version:", 1),
+			"version: has no value; give one, such as 1 (line 1)"},
+		{"a group with no members", base + "group:\n  name: web\n  members:\n", "group.members: has no value; give one, such as ["},
 		{"a mapping in a command", strings.Replace(base, "run: [/usr/libexec/upkeep/jobs/dnf-check]",
 			"run: [/usr/libexec/upkeep/jobs/dnf-check, {a: b}]", 1), "a single value"},
 		{"a duplicate key", base + "version: 1\n", "version: the key version is given twice, here and on line 1"},
@@ -321,6 +349,14 @@ func TestParseErrors(t *testing.T) {
 			"jobs.patch.pre_check[0][1]: has no value; if you mean the text, quote it"},
 		{"every problem at once", strings.Replace(strings.Replace(base, "disruptive: true", "disruptiv: true", 1),
 			"version: 1", "version: one", 1), "version: expected a number, got \"one\""},
+		{"aliases inside aliases", "version: 1\nagent_name: web01.infra.example.com\nupkeep_server: {name: patch01.infra.example.com}\n" +
+			"jobs:\n  a: &a {run: [/usr/bin/true]}\n" +
+			"  b: &b {<<: [*a, *a, *a, *a, *a, *a, *a, *a, *a, *a]}\n" +
+			"  c: &c {<<: [*b, *b, *b, *b, *b, *b, *b, *b, *b, *b]}\n" +
+			"  d: &d {<<: [*c, *c, *c, *c, *c, *c, *c, *c, *c, *c]}\n" +
+			"  e: &e {<<: [*d, *d, *d, *d, *d, *d, *d, *d, *d, *d]}\n" +
+			"  f: &f {<<: [*e, *e, *e, *e, *e, *e, *e, *e, *e, *e]}\n" +
+			"  g: &g {<<: [*f, *f, *f, *f, *f, *f, *f, *f, *f, *f]}\n", "too many aliases"},
 		{"too large", base + "# " + strings.Repeat("x", MaxSize) + "\n", "at most"},
 	}
 	for _, tc := range tests {
@@ -422,15 +458,36 @@ func TestGroupHash(t *testing.T) {
 	}
 }
 
+// mergeConfig gives a job its keys through a merge key, and overrides one.
+var mergeConfig = strings.Replace(base, "  check:\n", "  check: &check\n", 1) + `  again:
+    <<: *check
+    reboot: never
+`
+
+func TestMerge(t *testing.T) {
+	c, err := Parse([]byte(mergeConfig))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Jobs["again"]; got == nil || len(got.Run) != 1 || got.Run[0] != "/usr/libexec/upkeep/jobs/dnf-check" || got.Reboot != "never" {
+		t.Fatalf("got %+v", got)
+	}
+}
+
 func FuzzParse(f *testing.F) {
 	ref, _ := os.ReadFile("../../docs/agent.yaml")
 	f.Add(ref)
 	f.Add([]byte(base))
 	f.Add([]byte(base + group))
+	f.Add([]byte(mergeConfig))
+	f.Add([]byte("checks:\n  - &tcp [/usr/libexec/upkeep/checks/tcp, \"127.0.0.1:443\"]\n" + base + "  x:\n    pre_check: [*tcp, *tcp]\n"))
 	files := machineFS().files()
 	f.Fuzz(func(t *testing.T, data []byte) {
 		c, err := Parse(data)
 		if err != nil {
+			if strings.Contains(err.Error(), notWalked) {
+				t.Fatalf("the walk missed what the decode found: %v", err)
+			}
 			return
 		}
 		Check(c, files)

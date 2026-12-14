@@ -352,7 +352,9 @@ services' own ports.
 8. **A local reboot limit** on each agent, so nobody can reboot it over and
    over.
 9. **An audit log on both sides.** The Upkeep server records who asked for
-   what, and why. The agent records every job it ran and who asked.
+   what, and why. The agent records every job it ran and who asked, in
+   `/var/lib/upkeep/jobs.log`: not in `/var/log`, which syslog's group can
+   write on Ubuntu.
 
 ## When something fails
 
