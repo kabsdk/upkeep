@@ -1,0 +1,16 @@
+---
+namespace: kabsdk
+name: upkeep
+version: 0.1.0
+readme: README.md
+authors:
+  - Upkeep maintainers
+description: Install Upkeep's agents and server, and write their configs.
+license:
+  - Apache-2.0
+tags: [patching, linux, systemd]
+dependencies: {}
+repository: https://github.com/kabsdk/upkeep
+build_ignore:
+  - .ansible
+  - "*.tar.gz"

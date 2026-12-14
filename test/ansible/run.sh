@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+# The agent role's test: kabsdk.upkeep.agent run on a machine with systemd (a container, reached with the docker
+# connection), as people run it, with become.
+#   1. A first run installs the agent and writes a config the agent accepts, root's and mode 0640.
+#   2. A second run changes nothing.
+#   3. A job whose script isn't there fails the run with the agent's own message, and the installed config stays as
+#      it was.
+#   4. Settings that would overwrite what the role writes are refused before anything changes.
+#   5. A new job changes the config, and the agent accepts it.
+# Usage: test/ansible/run.sh (make ansible-test). BASE_IMAGE=ubuntu:24.04 for another distribution; KEEP=1 leaves the
+# container running.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+repo=$PWD
+[ -x bin/upkeep-agent ] || { echo "bin/upkeep-agent is missing: make build first" >&2; exit 1; }
+
+base=${BASE_IMAGE:-almalinux:9}
+tag=upkeep-ansible-test:$(echo "$base" | tr ':/' '--')
+name=upkeep-ansible-web01
+work=$(mktemp -d)
+cleanup() {
+	if [ "${KEEP:-}" = 1 ]; then echo "KEEP=1: container $name and $work are left"; return; fi
+	docker rm -f "$name" >/dev/null 2>&1 || true
+	rm -rf -- "${work:?}"
+}
+trap cleanup EXIT
+pass=0
+ok() { pass=$((pass + 1)); echo "PASS $*"; }
+fail() { echo "FAIL $*" >&2; exit 1; }
+
+# A machine with systemd, Python for Ansible and sudo for become, and nothing of Upkeep's.
+case "$base" in
+ubuntu* | debian*) install='apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q systemd systemd-sysv python3 sudo && apt-get clean' ;;
+*) install='dnf install -y -q systemd procps-ng python3 sudo && dnf clean all' ;;
+esac
+printf 'FROM %s\nRUN %s\nRUN echo "Defaults !pam_acct_mgmt" > /etc/sudoers.d/test && chmod 0440 /etc/sudoers.d/test\nSTOPSIGNAL SIGRTMIN+3\nCMD ["/sbin/init"]\n' \
+	"$base" "$install" | docker build -q -t "$tag" - >/dev/null
+docker rm -f "$name" >/dev/null 2>&1 || true
+docker run -d --name "$name" --hostname web01.test.example --privileged --cgroupns=private \
+	--tmpfs /run --tmpfs /run/lock --tmpfs /tmp "$tag" >/dev/null
+for _ in $(seq 60); do
+	case "$(docker exec "$name" systemctl is-system-running 2>/dev/null || true)" in running | degraded) break ;; esac
+	sleep 1
+done
+
+# The collection as people install it, from this checkout.
+mkdir -p "$work/collections/ansible_collections/kabsdk"
+ln -s "$repo/ansible" "$work/collections/ansible_collections/kabsdk/upkeep"
+export ANSIBLE_COLLECTIONS_PATH="$work/collections:$HOME/.ansible/collections:/usr/share/ansible/collections"
+export ANSIBLE_FORCE_COLOR=0 ANSIBLE_NOCOLOR=1 ANSIBLE_HOST_KEY_CHECKING=0 ANSIBLE_RETRY_FILES_ENABLED=0
+
+cat >"$work/inventory.yml" <<EOF
+all:
+  hosts:
+    web01.test.example:
+      ansible_connection: community.docker.docker
+      ansible_host: $name
+  vars:
+    upkeep_server_name: patch01.test.example
+    upkeep_agent_binary: $repo/bin/upkeep-agent
+    upkeep_agent_group:
+      name: web
+      members: [web01.test.example, web02.test.example]
+      peer_check:
+        - [/usr/libexec/upkeep/checks/tcp, "{peer}:443"]
+EOF
+cat >"$work/jobs.yml" <<'EOF'
+upkeep_agent_jobs:
+  check:
+    run: [/usr/libexec/upkeep/jobs/dnf-check]
+    timeout: 5m
+  patch:
+    disruptive: true
+    pre_check:
+      - [/usr/libexec/upkeep/checks/tcp, "127.0.0.1:443"]
+    run: [/usr/libexec/upkeep/jobs/dnf-patch]
+    reboot: if_requested
+    post_check:
+      - [/usr/libexec/upkeep/checks/tcp, "127.0.0.1:443"]
+upkeep_agent_settings:
+  reboot_limit: {min_uptime: 2h, window: "02:00-05:00"}
+EOF
+
+play() { # play LOG [ansible-playbook args]: run the test playbook, output in LOG
+	local log=$1
+	shift
+	ansible-playbook -i "$work/inventory.yml" test/ansible/site.yml -e "@$work/jobs.yml" "$@" >"$log" 2>&1
+}
+changed() { sed -n 's/.*web01.test.example *: .*changed=\([0-9]*\).*/\1/p' "$1"; }
+config_sum() { docker exec "$name" sha256sum /etc/upkeep/agent.yaml | cut -d' ' -f1; }
+
+# 1. A first run.
+play "$work/1.log" || { cat "$work/1.log"; fail "1: the first run failed"; }
+out=$(docker exec "$name" upkeep-agent check-config) || fail "1: the agent refuses the config it was given: $out"
+grep -q '^/etc/upkeep/agent.yaml: ok$' <<<"$out" || fail "1: check-config said: $out"
+grep -q 'group   web: 2 members, keeper web01.test.example' <<<"$out" || fail "1: no group in: $out"
+[ "$(docker exec "$name" stat -c '%U:%G %a' /etc/upkeep/agent.yaml)" = "root:root 640" ] || fail "1: owner or mode"
+[ "$(docker exec "$name" stat -c '%U:%G %a' /usr/bin/upkeep-agent)" = "root:root 755" ] || fail "1: the program"
+docker exec "$name" grep -q 'window: 02:00-05:00' /etc/upkeep/agent.yaml || fail "1: the settings aren't in the config"
+ok "1: the first run installs the agent and a config it accepts"
+
+# 2. Run again: nothing changes.
+play "$work/2.log" || { cat "$work/2.log"; fail "2: the second run failed"; }
+[ "$(changed "$work/2.log")" = 0 ] || { cat "$work/2.log"; fail "2: the second run changed something"; }
+ok "2: a second run changes nothing"
+
+# 3. A job whose script isn't there: refused by the agent, and the installed config is left alone.
+before=$(config_sum)
+if play "$work/3.log" -e '{"upkeep_agent_jobs": {"patch": {"disruptive": true, "run": ["/usr/libexec/upkeep/jobs/apt-patch"]}}}'; then
+	fail "3: a job whose script isn't there was installed"
+fi
+grep -q 'jobs.patch.run: /usr/libexec/upkeep/jobs/apt-patch' "$work/3.log" || { cat "$work/3.log"; fail "3: the agent's message isn't shown"; }
+[ "$(config_sum)" = "$before" ] || fail "3: the installed config changed"
+ok "3: a config the agent refuses isn't installed, and the agent's message says why"
+
+# 4. Settings that would overwrite the role's own parts.
+if play "$work/4.log" -e '{"upkeep_agent_settings": {"agent_name": "other.test.example"}}'; then
+	fail "4: settings overwrote agent_name"
+fi
+grep -q 'upkeep_agent_settings sets agent_name' "$work/4.log" || { cat "$work/4.log"; fail "4: no clear message"; }
+[ "$(config_sum)" = "$before" ] || fail "4: the installed config changed"
+ok "4: settings can't overwrite what the role writes"
+
+# 5. A new job.
+play "$work/5.log" -e '{"upkeep_agent_jobs": {"check": {"run": ["/usr/libexec/upkeep/jobs/dnf-check"]}, "update": {"disruptive": true, "run": ["/usr/libexec/upkeep/jobs/dnf-patch"], "reboot": "always"}}}' ||
+	{ cat "$work/5.log"; fail "5: the run failed"; }
+[ "$(changed "$work/5.log")" = 1 ] || { cat "$work/5.log"; fail "5: want exactly one change, the config"; }
+docker exec "$name" upkeep-agent check-config | grep -q 'update  disruptive; run, reboot' || fail "5: the new job isn't there"
+ok "5: a new job reaches the config"
+
+echo "all $pass passed on $base"

@@ -24,3 +24,18 @@ jobs:
           pipx inject ansible-core ansible-lint
           echo "$HOME/go/bin" >> "$GITHUB_PATH"
       - run: make check
+
+  ansible:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.26"
+      - name: Tools
+        run: |
+          pipx install --include-deps ansible-core==2.20.1
+          ansible-galaxy collection install community.docker
+      - run: make build
+      - run: bash test/ansible/run.sh
+      - run: BASE_IMAGE=ubuntu:24.04 bash test/ansible/run.sh

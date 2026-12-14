@@ -21,7 +21,8 @@ gRPC stream open, so no machine listens on a port.
 
 Jobs are defined in the agent config as scripts: pre-check, drain, run,
 undrain, post-check. Everything that names a tool (dnf, kubectl, ceph, zpool)
-lives in the `upkeep_scripts` Ansible role, versioned and tested with Upkeep.
+lives in the Ansible role `kabsdk.upkeep.scripts`, versioned and tested with
+Upkeep.
 
 - **Why:** the "adapters" are where the change happens. In the core they
   would mean a root daemon that links a Kubernetes client and parses dnf and

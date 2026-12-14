@@ -1,0 +1,35 @@
+---
+- name: Check that the settings don't set what the role writes itself
+  ansible.builtin.assert:
+    that: upkeep_agent_settings.keys() | intersect(_upkeep_agent_reserved) | length == 0
+    fail_msg: >-
+      upkeep_agent_settings sets {{ upkeep_agent_settings.keys() | intersect(_upkeep_agent_reserved) | join(', ') }}.
+      Set these with upkeep_agent_name, upkeep_server_name, upkeep_server_address, upkeep_agent_jobs and
+      upkeep_agent_group instead.
+    quiet: true
+
+- name: Install the agent program
+  ansible.builtin.copy:
+    src: "{{ upkeep_agent_binary }}"
+    dest: /usr/bin/upkeep-agent
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Create /etc/upkeep
+  ansible.builtin.file:
+    path: /etc/upkeep
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# The agent checks the new config before it replaces the old one: a config the agent can't use never reaches it.
+- name: Write the agent's config
+  ansible.builtin.template:
+    src: agent.yaml.j2
+    dest: /etc/upkeep/agent.yaml
+    owner: root
+    group: root
+    mode: "0640"
+    validate: /usr/bin/upkeep-agent check-config %s

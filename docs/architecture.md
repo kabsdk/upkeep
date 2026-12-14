@@ -66,9 +66,9 @@ reboot. Nobody logs in to a machine to patch it, and no machine opens a port.
   each command in its own transient systemd unit, never through a shell,
   streams its output, owns the lease and the reboot, and never listens on a
   port.
-- **Scripts.** The actual work, installed by Ansible's `upkeep_scripts` role
-  and versioned with it: `dnf-check`, `dnf-patch`, `k8s-drain`,
-  `ceph-maintenance`, the checks. This is the only place that knows dnf,
+- **Scripts.** The actual work, installed by the Ansible role
+  `kabsdk.upkeep.scripts` and versioned with it: `dnf-check`, `dnf-patch`,
+  `k8s-drain`, `ceph-maintenance`, the checks. This is the only place that knows dnf,
   Kubernetes, Ceph or ZFS. In the lab they come from today's autopatch role.
 
 ## Jobs and phases
@@ -226,6 +226,22 @@ server would need a way into every VLAN.
 The agent sends its config when it connects. The Upkeep server shows it but
 can't change it. A request for a job the config doesn't have is refused and
 logged on both sides.
+
+**The config is checked before it is used.** `upkeep-agent check-config`
+reads it strictly, and Ansible runs it on every new version before putting it
+in place, so a config the agent can't use never reaches it.
+
+- **Refused:** an unknown or duplicate key, a second YAML document, a value
+  that doesn't parse, a command written as a string, a job that does nothing,
+  drain without undrain, a reboot or a drain in a job that isn't disruptive,
+  `{peer}` outside the peer checks, and a group this agent isn't in.
+- **Files:** a command's program, and every directory above it, must be root's
+  and writable by root only. Symbolic links are followed and checked the same
+  way. The certificate files likewise, and the key readable by root only.
+- **Warnings:** a certificate file that isn't there yet, and a missing metrics
+  directory. The agent still runs local jobs, and says what it can't do.
+- **Every problem names the field,** such as `jobs.patch.run`, what is wrong
+  and what is expected. A program used in several commands is reported once.
 
 So someone with access to Upkeep alone can start the jobs an agent has, see
 status and change schedules. They can't run anything else, change a script,
@@ -435,9 +451,9 @@ Raft), never two. Two nodes can't tell a dead peer from a cut network.
 
 ## The lab's scripts
 
-The `upkeep_scripts` role installs these under `/usr/libexec/upkeep`. It is
-versioned and tested with Upkeep, so the "adapters" are scripts with tests,
-not code in the agent.
+The role `kabsdk.upkeep.scripts` installs these under `/usr/libexec/upkeep`.
+It is versioned and tested with Upkeep, so the "adapters" are scripts with
+tests, not code in the agent.
 
 | Script | Used by | Does |
 |---|---|---|

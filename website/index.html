@@ -107,6 +107,8 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <li><a href="#groups">Groups and leases</a></li>
     <li><a href="#setup">Set up, configure, run</a>
       <ol><li><a href="#who">Who does what where</a></li><li><a href="#schedules">Schedules</a></li></ol></li>
+    <li><a href="#agent">Installing an agent</a>
+      <ol><li><a href="#role">The Ansible role</a></li><li><a href="#config">The agent's config</a></li><li><a href="#check-config">check-config</a></li></ol></li>
     <li><a href="#security">Security</a>
       <ol><li><a href="#safe">What keeps it safe</a></li><li><a href="#waysin">Ways in</a></li></ol></li>
     <li><a href="#failures">When something fails</a></li>
@@ -348,8 +350,108 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
   </div>
 </section>
 
-<section class="chapter" id="security">
+<section class="chapter" id="agent">
   <div class="eyebrow">5</div>
+  <h2>Installing an agent</h2>
+  <p>Ansible installs every agent and writes its config, from the inventory and its variables. Nobody adds an agent by
+    hand or from the UI.</p>
+
+  <div class="sub" id="role">
+    <h3>The Ansible role</h3>
+    <p>The collection <code>kabsdk.upkeep</code> is in the repository's <code>ansible/</code> folder. Its role
+      <code>kabsdk.upkeep.agent</code> installs <code>upkeep-agent</code> and writes
+      <code>/etc/upkeep/agent.yaml</code>. The agent checks every new config before it replaces the old one, so a
+      config it can't use is never put in place, and the run fails with the agent's own message.</p>
+<pre><code><span class="c"># group_vars/all.yml</span>
+upkeep_server_name: patch01.infra.example.com
+upkeep_agent_binary: "{{ playbook_dir }}/bin/upkeep-agent"   <span class="c"># until Upkeep has packages</span>
+
+<span class="c"># group_vars/ldap.yml: the group block, the same on every member</span>
+upkeep_agent_group:
+  name: ldap
+  members: [ldap01.infra.example.com, ldap02.infra.example.com]
+  peer_check:
+    - [/usr/libexec/upkeep/checks/tcp, "{peer}:636"]
+
+<span class="c"># the jobs</span>
+upkeep_agent_jobs:
+  check:
+    run: [/usr/libexec/upkeep/jobs/dnf-check]
+    timeout: 5m
+  patch:
+    disruptive: true
+    pre_check:
+      - [/usr/libexec/upkeep/checks/unit-active, slapd.service]
+    run: [/usr/libexec/upkeep/jobs/dnf-patch]
+    reboot: if_requested
+    post_check:
+      - [/usr/libexec/upkeep/checks/unit-active, slapd.service]</code></pre>
+    <div class="tw"><table>
+      <tr><th>Variable</th><th>Meaning</th></tr>
+      <tr><td><code>upkeep_agent_name</code></td><td>The agent's full DNS name, in lower case. Default: the inventory name. Never read from the machine</td></tr>
+      <tr><td><code>upkeep_server_name</code></td><td>Required. The Upkeep server's full name, as in its certificate</td></tr>
+      <tr><td><code>upkeep_server_address</code></td><td>host:port to dial. Default: the server's name, port 8443</td></tr>
+      <tr><td><code>upkeep_agent_jobs</code></td><td>Required. The jobs, as in <a href="#config">the config</a></td></tr>
+      <tr><td><code>upkeep_agent_group</code></td><td>The group block, set once in group_vars. Empty for a single agent</td></tr>
+      <tr><td><code>upkeep_agent_settings</code></td><td>Anything else in the config, such as <code>reboot_limit</code> or <code>runs</code>. Left out, the defaults apply</td></tr>
+      <tr><td><code>upkeep_agent_binary</code></td><td>Required for now: the program on the controller, from <code>make build</code></td></tr>
+    </table></div>
+    <p>Install the jobs' scripts before the role runs. <code>ansible-doc -t role kabsdk.upkeep.agent</code> shows every
+      variable.</p>
+  </div>
+
+  <div class="sub" id="config">
+    <h3>The agent's config</h3>
+    <p><code>/etc/upkeep/agent.yaml</code> holds the agent's name, the server it dials, its jobs, its group and its
+      reboot limit. The complete file, with every key and its default, is <code>docs/agent.yaml</code> in the
+      repository. It is read strictly:</p>
+    <ul>
+      <li><b>Refused:</b> an unknown or duplicate key, a second YAML document, a value that doesn't parse, a command
+        written as a string, a job that does nothing, <code>drain</code> without <code>undrain</code>, a reboot or a
+        drain in a job that isn't <code>disruptive</code>, <code>{peer}</code> outside the peer checks, and a group
+        this agent isn't in.</li>
+      <li><b>Files:</b> a command's program, and every directory above it, must be root's and writable by root only.
+        Symbolic links are followed and checked the same way. The certificates likewise, and the key readable by root
+        only.</li>
+      <li><b>Warnings,</b> which don't stop the agent: a certificate that isn't there yet, and a missing metrics
+        directory.</li>
+    </ul>
+    <div class="tw"><table>
+      <tr><th>Key</th><th>Default</th><th>Meaning</th></tr>
+      <tr><td><code>jobs.&lt;name&gt;.timeout</code></td><td>1h</td><td>The Run phase's timeout</td></tr>
+      <tr><td><code>jobs.&lt;name&gt;.drain_timeout</code></td><td>30m</td><td>Drain's timeout, and Undrain's</td></tr>
+      <tr><td><code>check_timeout</code></td><td>2m</td><td>Each check command's timeout</td></tr>
+      <tr><td><code>post_check</code></td><td>30s, 1h</td><td>Retry every 30 seconds; blocked after an hour</td></tr>
+      <tr><td><code>reboot_limit</code></td><td>2h, none, 15m</td><td>Minimum uptime, window, boot timeout</td></tr>
+      <tr><td><code>runs</code></td><td>30d, 5MB</td><td>How long the agent keeps output, and how much per run</td></tr>
+    </table></div>
+    <p class="muted">Lengths of time are written 30s, 15m, 2h or 30d; sizes 512KB, 5MB or 1GB.</p>
+  </div>
+
+  <div class="sub" id="check-config">
+    <h3>check-config</h3>
+    <p><code>upkeep-agent check-config</code> checks <code>/etc/upkeep/agent.yaml</code>, or the file given. It exits 0
+      when the agent can use the config, and 1 when it can't. Every problem names the field, what is wrong and what is
+      expected:</p>
+<pre><code>$ upkeep-agent check-config
+/etc/upkeep/agent.yaml: ok
+  agent   ldap01.infra.example.com
+  server  patch01.infra.example.com at patch01.infra.example.com:8443
+  group   ldap: 2 members, keeper ldap01.infra.example.com, hash 3f2a9c0b1d4e
+  jobs    check   run
+          patch   disruptive; pre-check, run, reboot if asked, post-check
+          reboot  disruptive; pre-check, reboot, post-check
+
+$ upkeep-agent check-config
+/etc/upkeep/agent.yaml: 2 problems; the agent can't use it
+  jobs.patch.reboot: "sometimes" isn't known; use never, if_requested or always
+  jobs.patch.run: /usr/libexec/upkeep/jobs/dnf-patch is writable by its group (mode 0775); it must be writable by its owner only</code></pre>
+    <p>Members of a group must show the same hash: it is how Upkeep finds a member whose group block differs.</p>
+  </div>
+</section>
+
+<section class="chapter" id="security">
+  <div class="eyebrow">6</div>
   <h2>Security</h2>
 
   <div class="sub" id="safe">
@@ -387,7 +489,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
 </section>
 
 <section class="chapter" id="failures">
-  <div class="eyebrow">6</div>
+  <div class="eyebrow">7</div>
   <h2>When something fails</h2>
   <ul>
     <li><b>The Upkeep server is down.</b> Nothing new starts. A running job finishes, a rebooted agent carries on by
@@ -402,14 +504,14 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
 </section>
 
 <section class="chapter" id="status">
-  <div class="eyebrow">7</div>
+  <div class="eyebrow">8</div>
   <h2>Status</h2>
   <p>Upkeep is built in increments, each reviewed for security, deployment with Ansible and simple operation. The
     first goal is the lab's single machines patched by Upkeep instead of Jenkins.</p>
   <div class="tw"><table>
     <tr><th>Increment</th><th>Delivers</th></tr>
     <tr><td>Repository and process <span class="tag built">done</span></td><td>The repository, the review process and this site</td></tr>
-    <tr><td>Agent config</td><td>The agent's config checked strictly, and the Ansible role that writes it</td></tr>
+    <tr><td>Agent config <span class="tag built">done</span></td><td>The agent's config checked strictly, and the Ansible role that writes it</td></tr>
     <tr><td>Command runner</td><td>Each command in its own transient systemd unit</td></tr>
     <tr><td>Jobs on one machine</td><td>Phases, exit codes, results and facts; <code>upkeep run</code> as root</td></tr>
     <tr><td>Reboots</td><td>The reboot limit, resuming after a boot, blocked and <code>upkeep unblock</code></td></tr>

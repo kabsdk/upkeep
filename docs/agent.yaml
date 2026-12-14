@@ -1,15 +1,23 @@
 # /etc/upkeep/agent.yaml: the complete agent config, shown for ldap01.
 #
-# Ansible writes this file (role upkeep_agent), and the next run overwrites
-# any change made by hand. The agent sends its contents to the Upkeep server
-# when it connects. The Upkeep server shows it but can never change it.
+# Ansible writes this file (role kabsdk.upkeep.agent), and the next run
+# overwrites any change made by hand. The agent sends its contents to the
+# Upkeep server when it connects. The Upkeep server shows it but can never
+# change it.
 #
 # Upkeep itself knows no package manager, kernel or cluster. A job is a set
 # of commands, and each command is a script that Ansible installed (role
-# upkeep_scripts). The Upkeep server can only ask for a job by name.
+# kabsdk.upkeep.scripts, to come). The Upkeep server can only ask for a job
+# by name.
 #
 # There are no schedules or windows in this file, because the Upkeep server
-# owns those. Field names are a draft.
+# owns those. Until Upkeep 0.1, names may still change.
+#
+# `upkeep-agent check-config` checks the file. Ansible runs it on every new
+# version before putting it in place, and the agent refuses a config it can't
+# use: an unknown key, a value that doesn't parse, a command written as a
+# string, a job that makes no sense, a file that isn't root's. Everything
+# left out below has the default shown.
 #
 # Exit codes every script may use:
 #   0   ok
@@ -18,8 +26,10 @@
 #   12  not now: nothing was changed, try again later (pre_check and drain)
 #   any other code, a signal or a timeout: failed
 #
-# Every command is an argv list, never a shell string. Its file must be owned
-# by root and not writable by anyone else, or the agent refuses to start.
+# Every command is an argv list, never a shell string: the program's absolute
+# path, then its arguments. The program's file must be owned by root and
+# writable by root only, and so must every directory above it. Symbolic links
+# are followed, and checked the same way. Otherwise the config is refused.
 
 version: 1
 
@@ -34,6 +44,9 @@ upkeep_server:
   name: patch01.infra.aslot-int.dk
   address: patch01.infra.aslot-int.dk:8443
 
+# The certificate files must be root's and writable by root only; the key
+# readable by root only (0600). If one isn't there yet, the config is still
+# accepted, with a warning: the agent runs local jobs, but can't connect.
 tls:
   ca: /etc/upkeep/tls/ca.pem          # Ansible's Upkeep CA, the only CA trusted
   cert: /etc/upkeep/tls/agent.pem     # issued by Ansible for agent_name
@@ -47,7 +60,12 @@ connection:
   reconnect_min: 1s                   # backoff after a dropped stream, with
   reconnect_max: 60s                  # random jitter between these two
 
-# Checks used by more than one job below.
+# Each check command's timeout: every pre_check and post_check command, and
+# the group's peer and shared checks.
+check_timeout: 2m
+
+# Checks used by more than one job below. The agent ignores this key itself;
+# it is only a place for YAML anchors.
 checks: &checks
   - [/usr/libexec/upkeep/checks/unit-active, slapd.service]
   - [/usr/libexec/upkeep/checks/tcp, "127.0.0.1:636"]
@@ -59,9 +77,18 @@ checks: &checks
 # Phases always run in this order, each only if it is configured:
 #   pre_check, take lease, drain, run, reboot, undrain, post_check, release lease
 #
+# A job's name is a lower-case letter, then lower-case letters, digits and
+# hyphens. A job has at least one of pre_check, run, reboot: always and
+# post_check.
+#
 # disruptive: true   takes the group's lease (if the agent is in a group)
-#                    and holds it until post_check passes.
-# reboot:            never (default), if_requested (run exited 10) or always.
+#                    and holds it until post_check passes. Needed for drain
+#                    and for any reboot.
+# reboot:            never (default), if_requested (run exited 10; needs run)
+#                    or always.
+# timeout:           the Run phase's timeout. Default 1h.
+# drain_timeout:     Drain's timeout, and Undrain's. Default 30m. drain and
+#                    undrain come together.
 # remote: false      only root can start the job, through the local socket.
 jobs:
   check:                              # changes nothing; reports facts
@@ -82,7 +109,8 @@ jobs:
     reboot: always
     post_check: *checks
 
-# How post_check is retried, for every job. A job may override it.
+# How post_check is retried, for every job. A job may override it with
+# post_check_retry, as ceph01-03 do below.
 post_check:
   retry_every: 30s
   give_up_after: 1h                   # then the agent is blocked and alerts. It
@@ -92,8 +120,8 @@ post_check:
 # How soon this machine may reboot again, and how long it may take. Root can
 # override the limit through the local socket. The Upkeep server can't.
 reboot_limit:
-  min_uptime: 2h                      # refuse a reboot sooner than this after boot
-  window: null                        # or "02:00-05:00" local time: reboot only inside it
+  min_uptime: 2h                      # refuse a reboot sooner than this after boot; 0 for none
+  window: ""                          # or "02:00-05:00" local time: reboot only inside it
   boot_timeout: 15m                   # not back by then: blocked, and alerting
 
 # Every run's phases and output. Each command runs in its own transient
@@ -104,9 +132,10 @@ reboot_limit:
 runs:
   spool: /var/lib/upkeep/runs
   keep: 30d                           # the Upkeep server keeps its own copy for a year
-  max_output: 5MB                     # per run; beyond it, the middle is cut
+  max_output: 5MB                     # per run; beyond it, the middle is cut. KB, MB, GB
 
-# The group this agent is in. Leave the block out for a single agent.
+# The group this agent is in. Leave the block out for a single agent. A
+# group has at least two members, and this agent is one of them.
 #
 # It must be identical on every member: Ansible writes it once, from
 # group_vars. The agent hashes this block, and only this block, and sends the

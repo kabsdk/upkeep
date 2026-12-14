@@ -1,0 +1,10 @@
+---
+# The agent's full name, as in the inventory. Upkeep never reads it from the machine.
+upkeep_agent_name: "{{ inventory_hostname }}"
+# host:port of the Upkeep server; empty means upkeep_server_name on port 8443.
+upkeep_server_address: ""
+# The group block, the same on every member: set it in group_vars. Empty for a single agent.
+upkeep_agent_group: {}
+# Any other part of the config, as docs/agent.yaml names it: reboot_limit, post_check, check_timeout, runs, metrics,
+# connection, tls, paths, local_socket. Empty means the agent's defaults.
+upkeep_agent_settings: {}

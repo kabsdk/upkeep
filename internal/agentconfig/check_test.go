@@ -1,0 +1,377 @@
+package agentconfig
+
+import (
+	"io/fs"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+// machineFS has every program the reference config and base name, and the agent's certificates.
+func machineFS() fakeFS {
+	m := map[string]fs.FileMode{
+		"/etc/upkeep/tls/ca.pem":                           0o644,
+		"/etc/upkeep/tls/agent.pem":                        0o644,
+		"/etc/upkeep/tls/agent.key":                        0o600,
+		"/etc/upkeep/tls/crl.pem":                          0o644,
+		"/var/lib/node_exporter/textfile_collector/README": 0o644,
+	}
+	for _, p := range []string{
+		"checks/unit-active", "checks/tcp", "checks/ldap-search", "checks/ldap-replication",
+		"jobs/dnf-check", "jobs/dnf-patch", "jobs/k8s-drain", "jobs/k8s-uncordon",
+	} {
+		m["/usr/libexec/upkeep/"+p] = 0o755
+	}
+	return newFS(m)
+}
+
+// TestReference checks docs/agent.yaml, the config the documentation shows, on a machine that has its programs.
+func TestReference(t *testing.T) {
+	data, err := os.ReadFile("../../docs/agent.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := Parse(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := Check(c, machineFS().files())
+	if !r.OK() || len(r.Warnings) > 0 {
+		t.Fatalf("problems %v, warnings %v", r.Problems, r.Warnings)
+	}
+	if c.AgentName != "ldap01.infra.aslot-int.dk" || c.Group.Keeper() != "ldap01.infra.aslot-int.dk" {
+		t.Errorf("agent %q, keeper %q", c.AgentName, c.Group.Keeper())
+	}
+	if c.UpkeepServer.Address != "patch01.infra.aslot-int.dk:8443" {
+		t.Errorf("address %q", c.UpkeepServer.Address)
+	}
+	patch := c.Jobs["patch"]
+	if len(patch.PreCheck) != 3 || patch.PreCheck[1][1] != "127.0.0.1:636" || patch.Reboot != RebootIfRequested {
+		t.Errorf("patch: %+v", patch)
+	}
+	if patch.Timeout.Duration != time.Hour || c.Jobs["check"].Timeout.Duration != 5*time.Minute {
+		t.Errorf("timeouts %v, %v", patch.Timeout, c.Jobs["check"].Timeout)
+	}
+	if c.Runs.Keep.Duration != 30*24*time.Hour || c.Runs.MaxOutput.Bytes != 5<<20 {
+		t.Errorf("runs %+v", c.Runs)
+	}
+	if !c.Jobs["check"].RemoteAllowed() {
+		t.Error("check isn't remote")
+	}
+}
+
+// base is a small config that passes on machineFS.
+const base = `version: 1
+agent_name: web01.infra.example.com
+upkeep_server: {name: patch01.infra.example.com}
+jobs:
+  check:
+    run: [/usr/libexec/upkeep/jobs/dnf-check]
+  patch:
+    disruptive: true
+    pre_check: [[/usr/libexec/upkeep/checks/tcp, "127.0.0.1:443"]]
+    run: [/usr/libexec/upkeep/jobs/dnf-patch]
+    reboot: if_requested
+    post_check: [[/usr/libexec/upkeep/checks/tcp, "127.0.0.1:443"]]
+`
+
+const group = `group:
+  name: web
+  members: [web01.infra.example.com, web02.infra.example.com]
+  peer_check: [[/usr/libexec/upkeep/checks/tcp, "{peer}:443"]]
+  shared_check: [[/usr/libexec/upkeep/checks/tcp, "web.infra.example.com:443"]]
+`
+
+func checkYAML(t *testing.T, y string) *Report {
+	t.Helper()
+	c, err := Parse([]byte(y))
+	if err != nil {
+		t.Fatalf("parse: %v\n%s", err, y)
+	}
+	return Check(c, machineFS().files())
+}
+
+func TestBase(t *testing.T) {
+	for _, y := range []string{base, base + group} {
+		if r := checkYAML(t, y); !r.OK() || len(r.Warnings) > 0 {
+			t.Fatalf("problems %v, warnings %v", r.Problems, r.Warnings)
+		}
+	}
+}
+
+func TestProblems(t *testing.T) {
+	tests := []struct {
+		name     string
+		old, new string // base with old replaced by new
+		field    string
+		want     string
+	}{
+		{"no version", "version: 1\n", "", "version", "missing"},
+		{"a later version", "version: 1", "version: 2", "version", "2 isn't known"},
+		{"no name", "agent_name: web01.infra.example.com\n", "", "agent_name", "missing"},
+		{"a short name", "agent_name: web01.infra.example.com", "agent_name: web01", "agent_name", "isn't a full name"},
+		{"capitals", "agent_name: web01.infra.example.com", "agent_name: Web01.infra.example.com", "agent_name",
+			"capital letters"},
+		{"an IP address", "agent_name: web01.infra.example.com", "agent_name: 10.0.0.1", "agent_name", "IP address"},
+		{"a bad label", "agent_name: web01.infra.example.com", "agent_name: web_01.infra.example.com", "agent_name",
+			"isn't a valid DNS name"},
+		{"no server", "upkeep_server: {name: patch01.infra.example.com}\n", "", "upkeep_server.name", "missing"},
+		{"an address without a port", "{name: patch01.infra.example.com}",
+			"{name: patch01.infra.example.com, address: patch01}", "upkeep_server.address", "isn't a host and a port"},
+		{"port 0", "{name: patch01.infra.example.com}", "{name: patch01.infra.example.com, address: \"patch01:0\"}",
+			"upkeep_server.address", "no valid port"},
+		{"a capital in a job name", "  check:", "  Check:", "jobs.Check", "isn't a valid job name"},
+		{"an empty job", "  check:\n    run: [/usr/libexec/upkeep/jobs/dnf-check]\n", "  check:\n", "jobs.check",
+			"empty"},
+		{"a job with nothing to do", "    run: [/usr/libexec/upkeep/jobs/dnf-check]\n", "    timeout: 5m\n",
+			"jobs.check", "does nothing"},
+		{"drain without undrain", "    reboot: if_requested\n",
+			"    reboot: if_requested\n    drain: [/usr/libexec/upkeep/jobs/k8s-drain]\n", "jobs.patch.undrain", "missing"},
+		{"undrain without drain", "    reboot: if_requested\n",
+			"    reboot: if_requested\n    undrain: [/usr/libexec/upkeep/jobs/k8s-uncordon]\n", "jobs.patch.drain",
+			"missing"},
+		{"drain without disruptive", "    run: [/usr/libexec/upkeep/jobs/dnf-check]\n",
+			"    run: [/usr/libexec/upkeep/jobs/dnf-check]\n    drain: [/usr/libexec/upkeep/jobs/k8s-drain]\n" +
+				"    undrain: [/usr/libexec/upkeep/jobs/k8s-uncordon]\n", "jobs.check.drain", "needs disruptive: true"},
+		{"a reboot without disruptive", "    run: [/usr/libexec/upkeep/jobs/dnf-check]\n",
+			"    run: [/usr/libexec/upkeep/jobs/dnf-check]\n    reboot: always\n", "jobs.check.reboot",
+			"needs disruptive: true"},
+		{"if_requested without run", "    run: [/usr/libexec/upkeep/jobs/dnf-patch]\n", "", "jobs.patch.reboot",
+			"needs a run command"},
+		{"an unknown reboot", "reboot: if_requested", "reboot: sometimes", "jobs.patch.reboot", "isn't known"},
+		{"a zero timeout", "    run: [/usr/libexec/upkeep/jobs/dnf-check]\n",
+			"    run: [/usr/libexec/upkeep/jobs/dnf-check]\n    timeout: 0s\n", "jobs.check.timeout", "longer than 0"},
+		{"a relative program", "run: [/usr/libexec/upkeep/jobs/dnf-check]", "run: [dnf-check]", "jobs.check.run",
+			"isn't a clean absolute path"},
+		{"a path with ..", "run: [/usr/libexec/upkeep/jobs/dnf-check]",
+			"run: [/usr/libexec/upkeep/../upkeep/jobs/dnf-check]", "jobs.check.run", "isn't a clean absolute path"},
+		{"a program that isn't there", "run: [/usr/libexec/upkeep/jobs/dnf-check]",
+			"run: [/usr/libexec/upkeep/jobs/apt-check]", "jobs.check.run", "apt-check doesn't exist"},
+		{"an empty command", "run: [/usr/libexec/upkeep/jobs/dnf-check]", "run: []", "jobs.check.run",
+			"an empty command"},
+		{"{peer} in a job", `"127.0.0.1:443"]]` + "\n    run:", `"{peer}:443"]]` + "\n    run:",
+			"jobs.patch.pre_check[0]", "only replaced in group.peer_check"},
+		{"a NUL", `"127.0.0.1:443"]]` + "\n    run:", `"127.0.0.1\0:443"]]` + "\n    run:",
+			"jobs.patch.pre_check[0]", "NUL"},
+		{"a zero retry", "jobs:", "post_check: {retry_every: 0s}\njobs:", "post_check.retry_every", "too short"},
+		{"giving up before retrying", "jobs:", "post_check: {retry_every: 1m, give_up_after: 30s}\njobs:",
+			"post_check.give_up_after", "shorter than retry_every"},
+		{"a job's own retry", "    reboot: if_requested\n",
+			"    reboot: if_requested\n    post_check_retry: {retry_every: 10m, give_up_after: 5m}\n",
+			"jobs.patch.post_check_retry.give_up_after", "shorter than retry_every"},
+		{"reconnecting backwards", "jobs:", "connection: {reconnect_min: 2m, reconnect_max: 1m}\njobs:",
+			"connection.reconnect_max", "less than reconnect_min"},
+		{"a window without minutes", "jobs:", "reboot_limit: {window: 2-5}\njobs:", "reboot_limit.window",
+			"isn't a window"},
+		{"an empty window", "jobs:", "reboot_limit: {window: \"02:00-02:00\"}\njobs:", "reboot_limit.window",
+			"starts and ends at the same time"},
+		{"a tiny output limit", "jobs:", "runs: {max_output: 1KB}\njobs:", "runs.max_output", "too small"},
+		{"a relative spool", "jobs:", "runs: {spool: runs}\njobs:", "runs.spool", "isn't an absolute path"},
+		{"a relative socket", "jobs:", "local_socket: agent.sock\njobs:", "local_socket", "isn't an absolute path"},
+		{"metrics not in a .prom file", "jobs:", "metrics: {textfile: /var/lib/node_exporter/upkeep}\njobs:",
+			"metrics.textfile", "a .prom file"},
+		{"a key others can read", "jobs:", "tls: {key: /etc/upkeep/tls/ca.pem}\njobs:", "tls.key",
+			"can be read or written by its group and others"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if !strings.Contains(base, tc.old) {
+				t.Fatalf("base has no %q", tc.old)
+			}
+			r := checkYAML(t, strings.Replace(base, tc.old, tc.new, 1))
+			for _, p := range r.Problems {
+				if p.Field == tc.field && strings.Contains(p.Msg, tc.want) {
+					return
+				}
+			}
+			t.Fatalf("want %s: ...%s..., got %v", tc.field, tc.want, r.Problems)
+		})
+	}
+}
+
+func TestGroupProblems(t *testing.T) {
+	tests := []struct {
+		name     string
+		old, new string // group with old replaced by new
+		field    string
+		want     string
+	}{
+		{"one member", "[web01.infra.example.com, web02.infra.example.com]", "[web01.infra.example.com]",
+			"group.members", "at least two members"},
+		{"not a member", "[web01.infra.example.com, web02.infra.example.com]",
+			"[web02.infra.example.com, web03.infra.example.com]", "group.members", "isn't a member"},
+		{"twice", "[web01.infra.example.com, web02.infra.example.com]",
+			"[web01.infra.example.com, web02.infra.example.com, web01.infra.example.com]", "group.members",
+			"listed 2 times"},
+		{"a short member", "web02.infra.example.com]", "web02]", "group.members[1]", "isn't a full name"},
+		{"a bad name", "name: web", "name: Web", "group.name", "isn't a valid group name"},
+		{"{peer} as the program", `[[/usr/libexec/upkeep/checks/tcp, "{peer}:443"]]`, `[["{peer}", x]]`,
+			"group.peer_check[0]", "can't be in the program's path"},
+		{"{peer} in a shared check", `"web.infra.example.com:443"`, `"{peer}:443"`, "group.shared_check[0]",
+			"only replaced in group.peer_check"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if !strings.Contains(group, tc.old) {
+				t.Fatalf("group has no %q", tc.old)
+			}
+			r := checkYAML(t, base+strings.Replace(group, tc.old, tc.new, 1))
+			for _, p := range r.Problems {
+				if p.Field == tc.field && strings.Contains(p.Msg, tc.want) {
+					return
+				}
+			}
+			t.Fatalf("want %s: ...%s..., got %v", tc.field, tc.want, r.Problems)
+		})
+	}
+}
+
+func TestNoJobs(t *testing.T) {
+	r := checkYAML(t, "version: 1\nagent_name: web01.infra.example.com\nupkeep_server: {name: patch01.infra.example.com}\n")
+	if r.OK() || r.Problems[0].Field != "jobs" {
+		t.Fatalf("got %v", r.Problems)
+	}
+}
+
+func TestProgramReportedOnce(t *testing.T) {
+	r := checkYAML(t, strings.ReplaceAll(base, "/usr/libexec/upkeep/checks/tcp", "/usr/libexec/upkeep/checks/gone"))
+	if len(r.Problems) != 1 {
+		t.Fatalf("got %v", r.Problems)
+	}
+	p := r.Problems[0]
+	if p.Field != "jobs.patch.pre_check[0]" || !strings.Contains(p.Msg, "(and 1 more use of it)") {
+		t.Fatalf("got %v", p)
+	}
+}
+
+func TestMissingCertificatesWarn(t *testing.T) {
+	m := machineFS()
+	delete(m, "/etc/upkeep/tls/agent.pem")
+	c, err := Parse([]byte(base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := Check(c, m.files())
+	if !r.OK() || len(r.Warnings) != 1 || r.Warnings[0].Field != "tls.cert" {
+		t.Fatalf("problems %v, warnings %v", r.Problems, r.Warnings)
+	}
+}
+
+func TestParseErrors(t *testing.T) {
+	tests := []struct{ name, yaml, want string }{
+		{"empty", "", "empty"},
+		{"an unknown key", base + "post_chek: {}\n", "unknown key post_chek"},
+		{"an unknown key in a job", strings.Replace(base, "reboot: if_requested", "reboots: if_requested", 1),
+			"unknown key reboots"},
+		{"a command as a string", strings.Replace(base, "run: [/usr/libexec/upkeep/jobs/dnf-check]",
+			"run: /usr/libexec/upkeep/jobs/dnf-check --all", 1), "a string is never split into words"},
+		{"a check list that isn't a list of commands", strings.Replace(base,
+			`pre_check: [[/usr/libexec/upkeep/checks/tcp, "127.0.0.1:443"]]`,
+			`pre_check: [/usr/libexec/upkeep/checks/tcp, "127.0.0.1:443"]`, 1), "a command is a list"},
+		{"a mapping in a command", strings.Replace(base, "run: [/usr/libexec/upkeep/jobs/dnf-check]",
+			"run: [/usr/libexec/upkeep/jobs/dnf-check, {a: b}]", 1), "a single value"},
+		{"a duplicate key", base + "version: 1\n", "already defined"},
+		{"two documents", base + "---\nversion: 1\n", "more than one YAML document"},
+		{"a bad duration", base + "check_timeout: 60x\n", `"60x" isn't a length of time`},
+		{"a negative duration", base + "check_timeout: -5m\n", "isn't a length of time"},
+		{"a bad size", base + "runs: {max_output: 5 MB}\n", `"5 MB" isn't a size`},
+		{"a list where a mapping goes", base + "upkeep_server: [a]\n", "already defined"},
+		{"a mapping where a value goes", strings.Replace(base, "version: 1", "version: {a: 1}", 1), "cannot unmarshal"},
+		{"too large", base + "# " + strings.Repeat("x", MaxSize) + "\n", "at most"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Parse([]byte(tc.yaml))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want an error with %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestUnits(t *testing.T) {
+	durations := map[string]time.Duration{
+		"30s": 30 * time.Second, "15m": 15 * time.Minute, "2h": 2 * time.Hour, "1h30m": 90 * time.Minute,
+		"30d": 30 * 24 * time.Hour, "0": 0, "0s": 0,
+	}
+	for s, want := range durations {
+		got, err := parseDuration(s)
+		if err != nil || got != want {
+			t.Errorf("%q: got %v, %v; want %v", s, got, err, want)
+		}
+	}
+	for _, s := range []string{"", "5", "x", "-1m", "1.5d", "d", "-1d", "1w"} {
+		if _, err := parseDuration(s); err == nil {
+			t.Errorf("%q: no error", s)
+		}
+	}
+	sizes := map[string]int64{"5MB": 5 << 20, "512KB": 512 << 10, "1GB": 1 << 30, "100B": 100}
+	for s, want := range sizes {
+		got, err := parseSize(s)
+		if err != nil || got != want {
+			t.Errorf("%q: got %v, %v; want %v", s, got, err, want)
+		}
+		if (Size{Bytes: got}).String() != s {
+			t.Errorf("%q: written as %s", s, Size{Bytes: got})
+		}
+	}
+	for _, s := range []string{"", "5", "5 MB", "5mb", "-1MB", "1TB", "99999999GB"} {
+		if _, err := parseSize(s); err == nil {
+			t.Errorf("%q: no error", s)
+		}
+	}
+	for s, d := range map[string]time.Duration{"30d": 30 * 24 * time.Hour, "2h": 2 * time.Hour, "1h30m": 90 * time.Minute, "45s": 45 * time.Second} {
+		if got := (Duration{Duration: d}).String(); got != s {
+			t.Errorf("%v written as %s, want %s", d, got, s)
+		}
+	}
+}
+
+// TestGroupHash: the same block written two ways hashes the same; a different block doesn't.
+func TestGroupHash(t *testing.T) {
+	c1, err := Parse([]byte(base + group))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := base + `group:
+  name: "web"
+  members:
+    - web01.infra.example.com
+    - 'web02.infra.example.com'
+  peer_check:
+    - [/usr/libexec/upkeep/checks/tcp, '{peer}:443']
+  shared_check: [[/usr/libexec/upkeep/checks/tcp, web.infra.example.com:443]]
+`
+	c2, err := Parse([]byte(other))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c1.Group.Hash() != c2.Group.Hash() {
+		t.Fatal("the same group written another way hashes differently")
+	}
+	swapped := strings.Replace(base+group, "[web01.infra.example.com, web02.infra.example.com]",
+		"[web02.infra.example.com, web01.infra.example.com]", 1)
+	c3, err := Parse([]byte(swapped))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c1.Group.Hash() == c3.Group.Hash() {
+		t.Fatal("another keeper hashes the same")
+	}
+}
+
+func FuzzParse(f *testing.F) {
+	ref, _ := os.ReadFile("../../docs/agent.yaml")
+	f.Add(ref)
+	f.Add([]byte(base))
+	f.Add([]byte(base + group))
+	files := machineFS().files()
+	f.Fuzz(func(t *testing.T, data []byte) {
+		c, err := Parse(data)
+		if err != nil {
+			return
+		}
+		Check(c, files)
+	})
+}
