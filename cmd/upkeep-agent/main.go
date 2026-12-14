@@ -1,6 +1,6 @@
 // Command upkeep-agent is Upkeep's agent. So far it checks its config:
 //
-//	upkeep-agent check-config [FILE]   check the config, /etc/upkeep/agent.yaml if no FILE is given
+//	upkeep-agent check-config [FILE]   check the config, /etc/upkeep/agent.yaml if no FILE is given, or stdin for -
 //	upkeep-agent version               print the version
 //
 // check-config exits 0 when the config can be used, 1 when it can't, and 2 when it was called wrongly or couldn't
@@ -20,15 +20,15 @@ import (
 )
 
 const usage = `Usage:
-  upkeep-agent check-config [FILE]   check the agent's config (default ` + agentconfig.DefaultPath + `)
+  upkeep-agent check-config [FILE]   check the agent's config (default ` + agentconfig.DefaultPath + `; - for stdin)
   upkeep-agent version               print the version
 `
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-func run(args []string, stdout, stderr io.Writer) int {
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
 		return 2
@@ -39,13 +39,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprint(stdout, usage)
 			return 0
 		}
-		if len(args) > 2 || (len(args) == 2 && strings.HasPrefix(args[1], "-")) {
+		if len(args) > 2 || (len(args) == 2 && strings.HasPrefix(args[1], "-") && args[1] != "-") {
 			fmt.Fprint(stderr, usage)
 			return 2
 		}
 		path := agentconfig.DefaultPath
 		if len(args) == 2 {
 			path = args[1]
+		}
+		if path == "-" {
+			return checkConfigData(stdin, agentconfig.Machine, stdout, stderr)
 		}
 		return checkConfig(path, agentconfig.Machine, stdout, stderr)
 	case "version", "--version":
@@ -63,7 +66,20 @@ func run(args []string, stdout, stderr io.Writer) int {
 // checkConfig prints what the config says when it can be used, and every problem when it can't. Warnings go to
 // stderr either way.
 func checkConfig(path string, files agentconfig.Files, stdout, stderr io.Writer) int {
-	r := agentconfig.CheckFile(path, files)
+	return report(path, agentconfig.CheckFile(path, files), stdout, stderr)
+}
+
+// checkConfigData checks a config read from stdin, such as the one an Ansible run in check mode would write.
+func checkConfigData(stdin io.Reader, files agentconfig.Files, stdout, stderr io.Writer) int {
+	data, err := io.ReadAll(io.LimitReader(stdin, agentconfig.MaxSize+1))
+	if err != nil {
+		fmt.Fprintf(stderr, "stdin: %v\n", err)
+		return 2
+	}
+	return report("stdin", agentconfig.CheckData(data, files), stdout, stderr)
+}
+
+func report(path string, r *agentconfig.Report, stdout, stderr io.Writer) int {
 	if r.NotRead != nil {
 		fmt.Fprintf(stderr, "%s\n", r.Problems[0])
 		return 2

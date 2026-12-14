@@ -158,18 +158,37 @@ func TestCheckConfigParseProblems(t *testing.T) {
 	}
 }
 
+func TestCheckConfigStdin(t *testing.T) {
+	dir, files := machine(t)
+	var out, errs bytes.Buffer
+	if code := checkConfigData(strings.NewReader(strings.ReplaceAll(config, "@", dir)), files, &out, &errs); code != 0 {
+		t.Fatalf("exit %d\n%s%s", code, out.String(), errs.String())
+	}
+	if !strings.HasPrefix(out.String(), "stdin: ok\n") {
+		t.Errorf("got %q", out.String())
+	}
+	out.Reset()
+	errs.Reset()
+	if code := run([]string{"check-config", "-"}, strings.NewReader("version: 1\nbogus: 1\n"), &out, &errs); code != 1 {
+		t.Fatalf("exit %d, want 1", code)
+	}
+	if !strings.HasPrefix(errs.String(), "stdin: ") || !strings.Contains(errs.String(), "unknown key bogus") {
+		t.Errorf("got %q", errs.String())
+	}
+}
+
 func TestUsage(t *testing.T) {
 	var out, errs bytes.Buffer
 	for _, args := range [][]string{nil, {"bogus"}, {"check-config", "a", "b"}, {"check-config", "--json"}} {
-		if code := run(args, &out, &errs); code != 2 {
+		if code := run(args, nil, &out, &errs); code != 2 {
 			t.Errorf("%v: exit %d, want 2", args, code)
 		}
 	}
-	if code := run([]string{"version"}, &out, &errs); code != 0 || !strings.HasPrefix(out.String(), "upkeep-agent ") {
+	if code := run([]string{"version"}, nil, &out, &errs); code != 0 || !strings.HasPrefix(out.String(), "upkeep-agent ") {
 		t.Errorf("version: exit %d, %q", code, out.String())
 	}
 	out.Reset()
-	if code := run([]string{"check-config", "--help"}, &out, &errs); code != 0 || !strings.HasPrefix(out.String(), "Usage:") {
+	if code := run([]string{"check-config", "--help"}, nil, &out, &errs); code != 0 || !strings.HasPrefix(out.String(), "Usage:") {
 		t.Errorf("check-config --help: exit %d, %q", code, out.String())
 	}
 }

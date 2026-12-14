@@ -42,6 +42,16 @@
     validate: /usr/bin/upkeep-agent check-config %s
   register: _upkeep_agent_written
 
+# In check mode the template's validate doesn't run: the installed agent checks the config this run would write
+# instead, unless the agent itself would change.
+- name: Check the config this run would write
+  ansible.builtin.command:
+    cmd: /usr/bin/upkeep-agent check-config -
+    stdin: "{{ lookup('ansible.builtin.template', 'agent.yaml.j2') }}"
+  changed_when: false
+  check_mode: false
+  when: ansible_check_mode and _upkeep_agent_written is changed and _upkeep_agent_program is not changed
+
 # Every run: the installed config, with the installed program. It catches what changed on the machine since the config
 # was written, such as a script that others can now write, and shows the agent's warnings. In check mode too, unless
 # the program or the config would change: then what is installed isn't what the run would leave.

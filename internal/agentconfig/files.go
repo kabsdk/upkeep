@@ -201,7 +201,7 @@ func (f Files) writableDir(path string) error {
 	return f.checkDirInfo(real, fi)
 }
 
-// writableFile checks a file the agent writes as root, such as its job log or its socket: its directory as writableDir
+// writableFile checks a file the agent writes as root, such as its socket or its metrics: its directory as writableDir
 // does, and the file itself, if it is there, must be of the type the agent makes, never a link, even to nothing.
 func (f Files) writableFile(path string, want fs.FileMode) error {
 	dir, name := filepath.Split(path)
@@ -373,7 +373,7 @@ func (f Files) checkInterpreter(asGiven, real string, depth int) error {
 func shebang(head []byte) (interp, arg string, err error) {
 	line, _, found := bytes.Cut(head[2:], []byte("\n"))
 	if !found && len(head) >= headSize {
-		return "", "", fmt.Errorf("its #! line is longer than %d bytes", headSize-2)
+		return "", "", fmt.Errorf("its #! line is longer than %d bytes", headSize-3) // and its newline must fit
 	}
 	for _, b := range line {
 		if (b < ' ' && b != '\t') || b == 0x7f {

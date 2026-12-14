@@ -115,12 +115,31 @@ func CheckFile(path string, f Files) *Report {
 	}
 	if err := f.ownFile(path); err != nil {
 		r.warn("", "%v; the agent refuses to start with a config that root doesn't own or that others can write", err)
-	} else if path == DefaultPath {
+	} else if path == installedPath {
 		// The installed config, and not a copy Ansible is checking in a directory of its own: its directories too.
 		if err := f.writableDir(filepath.Dir(path)); err != nil {
 			r.warn("", "%v; whoever can write there can replace the config", about(filepath.Dir(path), err))
 		}
 	}
+	return checkData(data, f, r)
+}
+
+// installedPath is the config whose directories CheckFile checks too: DefaultPath, or a test's.
+var installedPath = DefaultPath
+
+// CheckData checks a config given as its contents, such as the one an Ansible run in check mode would write. There is
+// no file, so nothing about one is checked.
+func CheckData(data []byte, f Files) *Report {
+	r := &Report{}
+	if len(data) > MaxSize {
+		r.NotRead = fmt.Errorf("more than %d bytes", MaxSize)
+		r.problem("", "the config is more than %d bytes; a config is at most %d", MaxSize, MaxSize)
+		return r
+	}
+	return checkData(data, f, r)
+}
+
+func checkData(data []byte, f Files, r *Report) *Report {
 	c, err := Parse(data)
 	if err != nil {
 		var pe *ParseError
@@ -210,6 +229,7 @@ func check(c *Config, f Files, r *Report) {
 	checkRuns(c, r)
 	checkGroup(c, f, r)
 	checkPaths(c, f, r)
+	checkUnitPath(f, r)
 	for i, cmd := range c.Checks {
 		// Only anchors live here; the jobs that use them are checked. Still, nothing here may be malformed.
 		if len(cmd) == 0 {
@@ -410,8 +430,25 @@ func checkCommand(f Files, r *Report, field string, cmd Command, peer bool) {
 			"/usr/libexec/upkeep/checks/tcp", show(prog))
 		return
 	}
+	if filepath.Base(prog) == "env" {
+		r.problem(field, "%s only looks the program up on PATH; give the program's own absolute path, such as "+
+			"/usr/bin/python3, and the agent sets the environment", show(prog))
+		return
+	}
 	if err := f.trusted(prog, executable); err != nil {
 		r.programProblem(field, prog, err)
+	}
+}
+
+// checkUnitPath checks the directories of the PATH every command gets. A script that runs dnf or systemctl by name,
+// and a program such as env, nice or timeout given a name, look it up there: a program put in one of them would run
+// as root instead.
+func checkUnitPath(f Files, r *Report) {
+	for _, dir := range filepath.SplitList(UnitPath) {
+		if err := f.writableDir(dir); err != nil {
+			r.problem("", "%v; %s is on the PATH every command gets, and a program put there would run as root in "+
+				"place of the one a script names", about(dir, err), show(dir))
+		}
 	}
 }
 
@@ -448,7 +485,6 @@ func checkPaths(c *Config, f Files, r *Report) {
 	}{
 		{"paths.state", c.Paths.State, true, 0},
 		{"runs.spool", c.Runs.Spool, true, 0},
-		{"paths.log", c.Paths.Log, false, 0},
 		{"local_socket", c.LocalSocket, false, fs.ModeSocket},
 	} {
 		if !cleanPath(r, p.field, p.path) {

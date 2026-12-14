@@ -247,9 +247,12 @@ of every run, so a machine that changed under an unchanged config is found.
   Where the agent writes as root (its state, spool, log and socket), every
   directory that exists must be root's and writable by root only. A file
   already there must be what the agent makes, a regular file or a socket, and
-  never a symbolic link.
-- **Warnings:** a certificate file that isn't there yet, and a metrics
-  directory that is missing or not root's. The agent still runs local jobs,
+  never a symbolic link. Every directory on the commands' `PATH` must be
+  root's and writable by root only, since scripts run programs by name. A
+  command's program can't be `env`: it only looks a name up on `PATH`.
+- **Warnings:** a certificate file that isn't there yet, a metrics
+  directory that is missing or not root's, and a directory above the
+  installed config that others can write. The agent still runs local jobs,
   and says what it can't do.
 - **Every problem names the field,** such as `jobs.patch.run`, what is wrong
   and what is expected, with the line for problems in the YAML itself. A
@@ -356,9 +359,9 @@ services' own ports.
 8. **A local reboot limit** on each agent, so nobody can reboot it over and
    over.
 9. **An audit log on both sides.** The Upkeep server records who asked for
-   what, and why. The agent records every job it ran and who asked, in
-   `/var/lib/upkeep/jobs.log`: not in `/var/log`, which syslog's group can
-   write on Ubuntu.
+   what, and why. The agent records every job it ran and who asked in the
+   systemd journal, with the run, the job and the result as fields
+   ([decision 20](decisions.md)).
 
 ## When something fails
 

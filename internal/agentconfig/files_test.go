@@ -65,7 +65,7 @@ func TestTrusted(t *testing.T) {
 		{"a #! line with a carriage return", newFS(nil).script(script, "#!/bin/sh\r\n").script("/bin/sh", "\x7fELF"),
 			script, executable, "its #! line has a control character, such as the carriage return"},
 		{"a #! line too long to read", newFS(nil).script(script, "#!/bin/"+strings.Repeat("s", 300)), script, executable,
-			"its #! line is longer than 254 bytes"},
+			"its #! line is longer than 253 bytes"},
 		{"an interpreter and its argument", newFS(nil).script(script, "#!/bin/sh  -e  \n").script("/bin/sh", "\x7fELF"),
 			script, executable, ""},
 		{"a root-owned interpreter", newFS(nil).script(script, "#!/bin/sh\n").script("/bin/sh", "\x7fELF"),

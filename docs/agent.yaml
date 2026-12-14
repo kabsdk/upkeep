@@ -32,7 +32,8 @@
 # writable by root only, and so must every directory above it. Symbolic links
 # are followed, and checked the same way. A script's #! interpreter is checked
 # too, and for #!/usr/bin/env, the program env finds and every directory it
-# looks in on the way. Otherwise the config is refused.
+# looks in on the way. Every directory on the commands' PATH must be root's
+# alone, and a command's program can't be env. Otherwise the config is refused.
 
 version: 1
 
@@ -201,12 +202,11 @@ group:
 metrics:
   textfile: /var/lib/node_exporter/textfile_collector/upkeep.prom
 
-# The agent writes these as root. Every directory of them that exists must be
-# root's and writable by root only.
+# The agent writes here as root. Every directory of it that exists must be
+# root's and writable by root only. The job log, every job this agent ran and
+# who asked, goes to the systemd journal: journalctl -t upkeep-agent.
 paths:
   state: /var/lib/upkeep              # boot ID, sequence numbers, and lease/<group>.json on a keeper
-  log: /var/lib/upkeep/jobs.log       # every job this agent ran, and who asked for it. Not in
-                                      # /var/log, which syslog's group can write on Ubuntu
 
 # Root-only break-glass: `upkeep run <job>`, `upkeep unblock`,
 # `upkeep lease clear`, `upkeep reboot-limit override`.

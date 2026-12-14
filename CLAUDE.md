@@ -61,7 +61,7 @@ Read the spec, and the decisions it points to, before changing anything.
 - **Only the lease's holder releases it**, after Post-check passes. Root on the keeper can clear it. The server never
   can, and a timer never does.
 - **Facts never change what the agent does.** Only exit codes do.
-- **Every action is audited**, on the server with who asked and why, and on the agent in its job log.
+- **Every action is audited**, on the server with who asked and why, and on the agent in the systemd journal.
 - **No secrets** in logs, argv, metrics, the UI, API or CLI output. Keys never leave the machine they were made on.
 - **Each way in takes one kind of credential** (decision 19): agents a client certificate on the agent port; people
   OIDC or an API token on the people port; root its user ID on the local socket.

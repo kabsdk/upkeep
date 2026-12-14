@@ -54,4 +54,5 @@ runs: the agent refuses a command whose file isn't there, isn't root's, or can b
 Ansible reads variables as YAML 1.1, where `22:00` is a number and `on` is true, and a template such as
 `"{{ port }}"` gives a number when the variable is one. Quote such command arguments and job names, and write
 `"{{ port | string }}"`; the role refuses a job name or a part of a command that isn't text, and names it. Every run,
-in check mode too, checks the installed config again and shows the agent's warnings.
+in check mode too, checks the installed config again and shows the agent's warnings. In check mode, the installed
+agent also checks the config the run would write, unless the agent itself would change.

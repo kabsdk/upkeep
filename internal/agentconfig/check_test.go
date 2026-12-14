@@ -2,8 +2,11 @@ package agentconfig
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -26,8 +29,8 @@ func machineFS() fakeFS {
 	}
 	out := newFS(m)
 	out.add("/tmp", fakeEntry{mode: fs.ModeDir | fs.ModeSticky | 0o777})
-	out.add("/var/lib/upkeep/jobs.log", fakeEntry{mode: 0o640})
-	out.link("/var/lib/upkeep/link.log", "jobs.log")
+	out.add("/run/upkeep/agent.sock", fakeEntry{mode: fs.ModeSocket | 0o600})
+	out.link("/run/upkeep/link.sock", "agent.sock")
 	out.script("/opt/venv/bin/python", "\x7fELF")
 	out.add("/opt/venv", fakeEntry{mode: fs.ModeDir | 0o777})
 	out.script("/usr/libexec/upkeep/jobs/venv-job", "#!/opt/venv/bin/python\n")
@@ -116,6 +119,8 @@ func TestProblems(t *testing.T) {
 		want     string
 	}{
 		{"no version", "version: 1\n", "", "version", "missing"},
+		{"env as the program", "run: [/usr/libexec/upkeep/jobs/dnf-check]", "run: [/usr/bin/env, python3, /usr/libexec/upkeep/jobs/x.py]",
+			"jobs.check.run", "/usr/bin/env only looks the program up on PATH; give the program's own absolute path"},
 		{"a later version", "version: 1", "version: 2", "version", "2 isn't known"},
 		{"no name", "agent_name: web01.infra.example.com\n", "", "agent_name", "missing"},
 		{"a short name", "agent_name: web01.infra.example.com", "agent_name: web01", "agent_name", "isn't a full name"},
@@ -177,10 +182,11 @@ func TestProblems(t *testing.T) {
 		{"a relative socket", "jobs:", "local_socket: agent.sock\njobs:", "local_socket", "isn't a clean absolute path"},
 		{"a state directory others can write", "jobs:", "paths: {state: /tmp/upkeep}\njobs:", "paths.state",
 			"directory /tmp is writable by its group and others (mode 1777)"},
-		{"a log in a directory others can write", "jobs:", "paths: {log: /tmp/jobs.log}\njobs:", "paths.log",
+		{"a socket in a directory others can write", "jobs:", "local_socket: /tmp/agent.sock\njobs:", "local_socket",
 			"directory /tmp is writable"},
-		{"a log that is a link", "jobs:", "paths: {log: /var/lib/upkeep/link.log}\njobs:", "paths.log",
+		{"a socket that is a link", "jobs:", "local_socket: /run/upkeep/link.sock\njobs:", "local_socket",
 			"is a symbolic link"},
+
 		{"a NUL in a path", "jobs:", "paths: {state: \"/var/lib/upkeep\\0x\"}\njobs:", "paths.state", "NUL"},
 		{"a certificate path with ..", "jobs:", "tls: {ca: /etc/upkeep/../upkeep/tls/ca.pem}\njobs:", "tls.ca",
 			"isn't a clean absolute path"},
@@ -310,10 +316,21 @@ func TestParseErrors(t *testing.T) {
 		{"an alias that names no anchor", strings.Replace(base, `pre_check: [[/usr/libexec/upkeep/checks/tcp, "127.0.0.1:443"]]`,
 			"pre_check: *chekcs", 1), "line 9: the alias *chekcs names no anchor"},
 		{"a merge key with a list", strings.Replace(base, "  check:\n    run:", "  check:\n    <<: [x]\n    run:", 1),
-			"jobs.check: a merge key (<<) takes keys and their values, or an alias of them (line 6)"},
+			"jobs.check: a merge key (<<) takes keys and their values, an alias of them, or a list of those (line 6)"},
 		{"a key given twice beside a merge key", strings.Replace(base, "  check:\n    run: [/usr/libexec/upkeep/jobs/dnf-check]",
 			"  check: &check\n    run: [/usr/libexec/upkeep/jobs/dnf-check]\n  again:\n    <<: *check\n    reboot: never\n    reboot: never", 1),
 			"jobs.again.reboot: the key reboot is given twice, here and on line 9 (line 10)"},
+		{"two merge keys", strings.Replace(mergeConfig, "    <<: *check\n", "    <<: *check\n    <<: *check\n", 1),
+			"jobs.again: a second merge key (<<), after the one on line 14; give one, with a list of what it merges: <<: [*a, *b] (line 15)"},
+		{"a list in a merge list", strings.Replace(mergeConfig, "    <<: *check\n", "    <<: [[*check]]\n", 1),
+			"jobs.again: a merge key (<<) takes keys and their values, an alias of them, or a list of those"},
+		{"a list as a job's name", base + "  ? [x, y]\n  : {run: [/usr/bin/true]}\n", "jobs: a key is a single value, not a list or keys"},
+		{"a job with no name", strings.Replace(base, "  check:\n", "  ~:\n", 1), "jobs: a key with no name; if you mean the text, quote it (line 5)"},
+		{"a list as a key at the top", base + "? [x, y]\n: 1\n", "a key is a single value, not a list or keys"},
+		{"a merge bringing in many keys many times", "upkeep_server: {name: x, <<: [&a {" + manyKeys(2000) + "}" +
+			strings.Repeat(", *a", 100) + "]}\n", "more than 100000 values"},
+		{"a job log, which is the journal", base + "paths: {log: /var/lib/upkeep/jobs.log}\n",
+			"paths: unknown key log; the keys here are state"},
 		{"a required key with no value", strings.Replace(base, "version: 1", "version:", 1),
 			"version: has no value; give one, such as 1 (line 1)"},
 		{"a group with no members", base + "group:\n  name: web\n  members:\n", "group.members: has no value; give one, such as ["},
@@ -468,6 +485,55 @@ var mergeConfig = strings.Replace(base, "  check:\n", "  check: &check\n", 1) + 
     reboot: never
 `
 
+func manyKeys(n int) string {
+	keys := make([]string, n)
+	for i := range keys {
+		keys[i] = fmt.Sprintf("k%d: 1", i)
+	}
+	return strings.Join(keys, ", ")
+}
+
+func TestUnitPath(t *testing.T) {
+	m := machineFS()
+	m.add("/usr/local/bin", fakeEntry{mode: fs.ModeDir | fs.ModeSetgid | 0o775})
+	c, err := Parse([]byte(base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := Check(c, m.files())
+	want := "directory /usr/local/bin is writable by its group (mode 2775); it must be writable by its owner only; " +
+		"/usr/local/bin is on the PATH every command gets"
+	if len(r.Problems) != 1 || !strings.Contains(r.Problems[0].String(), want) {
+		t.Fatalf("got %v, want one problem with %q", r.Problems, want)
+	}
+}
+
+func TestInstalledConfigDirectory(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "agent.yaml")
+	if err := os.WriteFile(path, []byte(base), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	defer func(p string) { installedPath = p }(installedPath)
+	f := Files{FS: OS, Owner: uint32(os.Getuid()), Top: dir}
+	want := "is writable by its group and others (mode 0777); it must be writable by its owner only; whoever can write " +
+		"there can replace the config"
+	for _, installed := range []bool{true, false} {
+		installedPath = "/etc/upkeep/agent.yaml"
+		if installed {
+			installedPath = path
+		}
+		r := CheckFile(path, f)
+		found := slices.ContainsFunc(r.Warnings, func(p Problem) bool { return strings.Contains(p.Msg, want) })
+		if found != installed {
+			t.Errorf("installed %v: got warnings %v", installed, r.Warnings)
+		}
+	}
+}
+
 func TestMerge(t *testing.T) {
 	c, err := Parse([]byte(mergeConfig))
 	if err != nil {
@@ -484,6 +550,14 @@ func FuzzParse(f *testing.F) {
 	f.Add([]byte(base))
 	f.Add([]byte(base + group))
 	f.Add([]byte(mergeConfig))
+	for _, seed := range []string{ // what the walk once let through to the decode
+		strings.Replace(mergeConfig, "    <<: *check\n", "    <<: *check\n    <<: *check\n", 1),
+		strings.Replace(mergeConfig, "    <<: *check\n", "    <<: [[*check]]\n", 1),
+		base + "  ? [x, y]\n  : {run: [/usr/bin/true]}\n",
+		strings.Replace(base, "  check:\n", "  ~:\n", 1),
+	} {
+		f.Add([]byte(seed))
+	}
 	f.Add([]byte("checks:\n  - &tcp [/usr/libexec/upkeep/checks/tcp, \"127.0.0.1:443\"]\n" + base + "  x:\n    pre_check: [*tcp, *tcp]\n"))
 	files := machineFS().files()
 	f.Fuzz(func(t *testing.T, data []byte) {

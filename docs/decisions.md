@@ -282,6 +282,25 @@ Decided 14 December 2026.
   The list ties every agent to the inventory, which Ansible keeps
   (decision 18).
 
+### 20. The agent's job log is the systemd journal
+
+Decided 14 December 2026.
+
+The agent records every job it ran, who asked (a person through the server,
+a schedule, or root on the machine), and how it ended, in the journal, as
+`upkeep-agent` with fields such as `UPKEEP_RUN`, `UPKEEP_JOB` and
+`UPKEEP_RESULT`. A run's output stays in its own files in the spool.
+
+- **Why:** journald already rotates, keeps, and can forward logs, so the
+  agent writes no log file of its own: no path to check, no rotation to set
+  up. It is where an admin looks first, and the agent already runs every
+  command through systemd (decision 17).
+- **The cost:** how long records are kept follows journald's settings on
+  each machine, not the agent's.
+- **Rejected:** a file, `/var/lib/upkeep/jobs.log`. It needed its own
+  rotation, and `/var/log`, where logrotate looks, can be written by
+  syslog's group on Ubuntu, so the agent can't safely write there as root.
+
 ### 15. Ansible issues the agents' certificates, so there's no join token
 
 Decided 14 December 2026: it follows from decision 18.

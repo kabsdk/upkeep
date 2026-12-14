@@ -238,10 +238,30 @@ func (w *walker) mapping(n *yaml.Node, t reflect.Type, path string, at use) {
 // merges them. A key given twice here is a problem; given again through a merge, it is overridden.
 func (w *walker) pairs(n *yaml.Node, path string, at use, given map[string]int) [][2]*yaml.Node {
 	var out, merged [][2]*yaml.Node
+	mergeLine := 0
 	for i := 0; i+1 < len(n.Content); i += 2 {
+		if !w.visit() { // each pair, merged ones too: a merge can bring in a mapping's keys many times over
+			return nil
+		}
 		k, v := n.Content[i], n.Content[i+1]
-		if k.ShortTag() == "!!merge" {
-			merged = append(merged, w.merge(v, path, at)...)
+		if k.Kind == yaml.AliasNode {
+			k = resolveAlias(k)
+		}
+		switch {
+		case k.ShortTag() == "!!merge":
+			if mergeLine != 0 {
+				w.add(path, at, k, fmt.Sprintf("a second merge key (<<), after the one on line %d; give one, with a "+
+					"list of what it merges: <<: [*a, *b]", mergeLine))
+				continue
+			}
+			mergeLine = k.Line
+			merged = append(merged, w.merge(v, path, at, true)...)
+			continue
+		case k.Kind != yaml.ScalarNode:
+			w.add(path, at, k, "a key is a single value, not a list or keys")
+			continue
+		case isNull(k):
+			w.add(path, at, k, "a key with no name; if you mean the text, quote it")
 			continue
 		}
 		if first, ok := given[k.Value]; ok {
@@ -260,8 +280,9 @@ func (w *walker) pairs(n *yaml.Node, path string, at use, given map[string]int) 
 	return out
 }
 
-// merge is what a merge key brings in: a mapping, an alias of one, or a list of them, the first winning.
-func (w *walker) merge(v *yaml.Node, path string, at use) [][2]*yaml.Node {
+// merge is what a merge key brings in: a mapping, an alias of one, or, at the top only, a list of them, the first
+// winning. That is all YAML merges.
+func (w *walker) merge(v *yaml.Node, path string, at use, top bool) [][2]*yaml.Node {
 	if !w.visit() {
 		return nil
 	}
@@ -269,19 +290,19 @@ func (w *walker) merge(v *yaml.Node, path string, at use) [][2]*yaml.Node {
 		if at.line == 0 {
 			at = use{v.Line, v.Value}
 		}
-		return w.merge(v.Alias, path, at)
+		return w.merge(v.Alias, path, at, top)
 	}
-	switch v.Kind {
-	case yaml.MappingNode:
+	switch {
+	case v.Kind == yaml.MappingNode:
 		return w.pairs(v, path, at, map[string]int{})
-	case yaml.SequenceNode:
+	case v.Kind == yaml.SequenceNode && top:
 		var out [][2]*yaml.Node
 		for _, e := range v.Content {
-			out = append(out, w.merge(e, path, at)...)
+			out = append(out, w.merge(e, path, at, false)...)
 		}
 		return out
 	}
-	w.add(path, at, v, "a merge key (<<) takes keys and their values, or an alias of them")
+	w.add(path, at, v, "a merge key (<<) takes keys and their values, an alias of them, or a list of those")
 	return nil
 }
 

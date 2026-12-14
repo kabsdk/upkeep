@@ -4,8 +4,8 @@
 #   1. A first run in check mode passes and changes nothing. A first run installs the agent and writes a config the
 #      agent accepts, root's and mode 0640, and shows the agent's warnings (the certificates aren't there yet).
 #   2. A second run changes nothing.
-#   3. A job whose script isn't there fails the run with the agent's own message, at its field, and the installed
-#      config stays as it was.
+#   3. A job whose script isn't there fails the run with the agent's own message, at its field, in check mode too, and
+#      the installed config stays as it was.
 #   4. Settings that would overwrite what the role writes are refused before anything changes.
 #   5. A new job changes the config, and the agent accepts it.
 #   6. A command argument Ansible's YAML 1.1 turns into a number (22:00 is 1320), a template that gives a number, and
@@ -116,7 +116,12 @@ ok "2: a second run changes nothing"
 
 # 3. A job whose script isn't there: refused by the agent, and the installed config is left alone.
 before=$(config_sum)
-if play "$work/3.log" -e '{"upkeep_agent_jobs": {"patch": {"disruptive": true, "run": ["/usr/libexec/upkeep/jobs/apt-patch"]}}}'; then
+jobs3='{"upkeep_agent_jobs": {"patch": {"disruptive": true, "run": ["/usr/libexec/upkeep/jobs/apt-patch"]}}}'
+if play "$work/3c.log" --check -e "$jobs3"; then
+	fail "3: check mode passed a job whose script isn't there"
+fi
+grep -q 'jobs.patch.run: /usr/libexec/upkeep/jobs/apt-patch' "$work/3c.log" || { cat "$work/3c.log"; fail "3: no message in check mode"; }
+if play "$work/3.log" -e "$jobs3"; then
 	fail "3: a job whose script isn't there was installed"
 fi
 grep -q 'jobs.patch.run: /usr/libexec/upkeep/jobs/apt-patch' "$work/3.log" || { cat "$work/3.log"; fail "3: the agent's message isn't shown"; }

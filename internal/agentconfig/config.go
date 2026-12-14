@@ -129,10 +129,9 @@ type Metrics struct {
 	Textfile string `yaml:"textfile"`
 }
 
-// Paths is where the agent keeps its state and its job log.
+// Paths is where the agent keeps its state. Its job log is the systemd journal (decision 20).
 type Paths struct {
 	State string `yaml:"state"`
-	Log   string `yaml:"log"`
 }
 
 // Command is an argv list: the program's absolute path, then its arguments. Never a shell string.
@@ -189,7 +188,6 @@ const (
 	defaultMaxOutput    = 5 << 20
 	defaultSpool        = "/var/lib/upkeep/runs"
 	defaultState        = "/var/lib/upkeep"
-	defaultLog          = "/var/lib/upkeep/jobs.log"
 	defaultSocket       = "/run/upkeep/agent.sock"
 	defaultCA           = "/etc/upkeep/tls/ca.pem"
 	defaultCert         = "/etc/upkeep/tls/agent.pem"
@@ -233,7 +231,6 @@ func (c *Config) applyDefaults() {
 		c.Runs.MaxOutput = Size{Bytes: defaultMaxOutput}
 	}
 	str(&c.Paths.State, defaultState)
-	str(&c.Paths.Log, defaultLog)
 	str(&c.LocalSocket, defaultSocket)
 }
 

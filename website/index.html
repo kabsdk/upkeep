@@ -420,9 +420,11 @@ upkeep_agent_jobs:
         interpreter is checked too; for <code>#!/usr/bin/env name</code>, so is the program env finds, and every
         directory env looks in before it. The certificates must be root's, and the key readable by root only. Where
         the agent writes as root, its state, spool, log and socket, every directory that exists must be root's and
-        writable by root only, and a file already there must be a regular file or a socket, never a link.</li>
-      <li><b>Warnings,</b> which don't stop the agent: a certificate that isn't there yet, and a metrics directory
-        that is missing or not root's.</li>
+        writable by root only, and a file already there must be a regular file or a socket, never a link. Every
+        directory on the commands' <code>PATH</code> must be root's alone too, since scripts run programs by name, and
+        a command's program can't be <code>env</code>.</li>
+      <li><b>Warnings,</b> which don't stop the agent: a certificate that isn't there yet, a metrics directory that is
+        missing or not root's, and a directory above the installed config that others can write.</li>
     </ul>
     <div class="tw"><table>
       <tr><th>Key</th><th>Default</th><th>Meaning</th></tr>
@@ -432,19 +434,19 @@ upkeep_agent_jobs:
       <tr><td><code>post_check</code></td><td>30s, 1h</td><td>Retry every 30 seconds; blocked after an hour</td></tr>
       <tr><td><code>reboot_limit</code></td><td>2h, none, 15m</td><td>Minimum uptime, window, boot timeout</td></tr>
       <tr><td><code>runs</code></td><td>30d, 5MB</td><td>How long the agent keeps output, and how much per run</td></tr>
-      <tr><td><code>paths.log</code></td><td><code>/var/lib/upkeep/jobs.log</code></td><td>The job log: every job the
-        agent ran, and who asked. Not in <code>/var/log</code>, which syslog's group can write on Ubuntu</td></tr>
       <tr><td><code>paths.state</code>, <code>runs.spool</code></td><td><code>/var/lib/upkeep</code>,
         <code>/var/lib/upkeep/runs</code></td><td>The agent's state, and each run's output</td></tr>
     </table></div>
-    <p class="muted">Lengths of time are written 30s, 15m, 2h or 30d; sizes 512KB, 5MB or 1GB.</p>
+    <p class="muted">Lengths of time are written 30s, 15m, 2h or 30d; sizes 512KB, 5MB or 1GB. The agent's job log,
+      every job it ran and who asked, is in the systemd journal: <code>journalctl -t upkeep-agent</code>.</p>
   </div>
 
   <div class="sub" id="check-config">
     <h3>check-config</h3>
     <p><code>upkeep-agent check-config</code> checks <code>/etc/upkeep/agent.yaml</code>, or the file given; run it as
-      root. It exits 0 when the agent can use the config, 1 when it can't, and 2 when it couldn't read the file. Every
-      problem names the field, what is wrong and what is expected:</p>
+      root. <code>check-config -</code> reads it from stdin. It exits 0 when the agent can use the config, 1 when it
+      can't, and 2 when it couldn't read the file. Every problem names the field, what is wrong and what is
+      expected:</p>
 <pre><code>$ sudo upkeep-agent check-config
 /etc/upkeep/agent.yaml: ok
   agent   ldap01.infra.example.com
