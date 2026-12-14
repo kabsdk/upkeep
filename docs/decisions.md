@@ -166,8 +166,11 @@ process, and never through a shell. For each command of a phase it starts a
 transient unit over D-Bus, as `systemd-run` does, and watches it.
 
 - **The unit:** `upkeep-<run>-<step>.service` in `upkeep.slice`, such as
-  `upkeep-1187-04.service`. Its `ExecStart` is the argv from the agent's
-  config, as it is. Input is `/dev/null`.
+  `upkeep-1187-04.service`. Its `ExecStartEx` is the argv from the agent's
+  config, as it is, with the `no-env-expand` flag: systemd would otherwise
+  expand `$VAR` in it. Input is `/dev/null`. `PATH` is
+  `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin`, the one the config
+  check uses for `#!/usr/bin/env`.
 - **Output:** stdout and stderr go to one file in the run's folder,
   `/var/lib/upkeep/runs/1187/04.out`, so their order is kept. The agent reads
   the file as it grows, stamps each line and sends it. The file is the spool.

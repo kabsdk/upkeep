@@ -14,6 +14,7 @@ type fakeEntry struct {
 	mode fs.FileMode
 	uid  uint32
 	link string // for a symbolic link
+	head string // the start of a file, for "#!" lines
 }
 
 // newFS makes a file system where every listed file exists, owned by root, with every directory above it root's and
@@ -55,6 +56,19 @@ func (m fakeFS) Readlink(name string) (string, error) {
 		return "", &fs.PathError{Op: "readlink", Path: name, Err: fs.ErrInvalid}
 	}
 	return e.link, nil
+}
+
+func (m fakeFS) ReadHead(name string, n int) ([]byte, error) {
+	e, ok := m[name]
+	if !ok || !e.mode.IsRegular() {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrInvalid}
+	}
+	return []byte(e.head[:min(n, len(e.head))]), nil
+}
+
+// script puts a root-owned 0755 file at p that starts with head.
+func (m fakeFS) script(p, head string) fakeFS {
+	return m.add(p, fakeEntry{mode: 0o755, head: head})
 }
 
 func (m fakeFS) files() Files { return Files{FS: m, Owner: 0, Top: "/"} }

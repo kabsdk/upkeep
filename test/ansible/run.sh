@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # The agent role's test: kabsdk.upkeep.agent run on a machine with systemd (a container, reached with the docker
-# connection), as people run it, with become.
-#   1. A first run installs the agent and writes a config the agent accepts, root's and mode 0640.
+# connection), as people run it: as a user of its own, deploy, with become through sudo.
+#   1. A first run installs the agent and writes a config the agent accepts, root's and mode 0640, and shows the
+#      agent's warnings (the certificates aren't there yet).
 #   2. A second run changes nothing.
-#   3. A job whose script isn't there fails the run with the agent's own message, and the installed config stays as
-#      it was.
+#   3. A job whose script isn't there fails the run with the agent's own message, at its field, and the installed
+#      config stays as it was.
 #   4. Settings that would overwrite what the role writes are refused before anything changes.
 #   5. A new job changes the config, and the agent accepts it.
+#   6. A command argument Ansible's YAML 1.1 turns into a number (22:00 is 1320) is refused, with the part to quote.
+#   7. A directory above a script that became writable by others fails the run, though the config didn't change.
 # Usage: test/ansible/run.sh (make ansible-test). BASE_IMAGE=ubuntu:24.04 for another distribution; KEEP=1 leaves the
 # container running.
 set -euo pipefail
@@ -33,7 +36,7 @@ case "$base" in
 ubuntu* | debian*) install='apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q systemd systemd-sysv python3 sudo && apt-get clean' ;;
 *) install='dnf install -y -q systemd procps-ng python3 sudo && dnf clean all' ;;
 esac
-printf 'FROM %s\nRUN %s\nRUN echo "Defaults !pam_acct_mgmt" > /etc/sudoers.d/test && chmod 0440 /etc/sudoers.d/test\nSTOPSIGNAL SIGRTMIN+3\nCMD ["/sbin/init"]\n' \
+printf 'FROM %s\nRUN %s\nRUN echo "Defaults !pam_acct_mgmt" > /etc/sudoers.d/test && chmod 0440 /etc/sudoers.d/test\nRUN useradd -m deploy && echo "deploy ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/deploy && chmod 0440 /etc/sudoers.d/deploy\nSTOPSIGNAL SIGRTMIN+3\nCMD ["/sbin/init"]\n' \
 	"$base" "$install" | docker build -q -t "$tag" - >/dev/null
 docker rm -f "$name" >/dev/null 2>&1 || true
 docker run -d --name "$name" --hostname web01.test.example --privileged --cgroupns=private \
@@ -55,6 +58,7 @@ all:
     web01.test.example:
       ansible_connection: community.docker.docker
       ansible_host: $name
+      ansible_user: deploy
   vars:
     upkeep_server_name: patch01.test.example
     upkeep_agent_binary: $repo/bin/upkeep-agent
@@ -97,7 +101,8 @@ grep -q 'group   web: 2 members, keeper web01.test.example' <<<"$out" || fail "1
 [ "$(docker exec "$name" stat -c '%U:%G %a' /etc/upkeep/agent.yaml)" = "root:root 640" ] || fail "1: owner or mode"
 [ "$(docker exec "$name" stat -c '%U:%G %a' /usr/bin/upkeep-agent)" = "root:root 755" ] || fail "1: the program"
 docker exec "$name" grep -q 'window: 02:00-05:00' /etc/upkeep/agent.yaml || fail "1: the settings aren't in the config"
-ok "1: the first run installs the agent and a config it accepts"
+grep -q 'warning: tls.ca: /etc/upkeep/tls/ca.pem' "$work/1.log" || { cat "$work/1.log"; fail "1: the agent's warnings aren't shown"; }
+ok "1: the first run, as deploy with sudo, installs the agent and a config it accepts, and shows its warnings"
 
 # 2. Run again: nothing changes.
 play "$work/2.log" || { cat "$work/2.log"; fail "2: the second run failed"; }
@@ -110,6 +115,7 @@ if play "$work/3.log" -e '{"upkeep_agent_jobs": {"patch": {"disruptive": true, "
 	fail "3: a job whose script isn't there was installed"
 fi
 grep -q 'jobs.patch.run: /usr/libexec/upkeep/jobs/apt-patch' "$work/3.log" || { cat "$work/3.log"; fail "3: the agent's message isn't shown"; }
+if grep -q 'belongs to user' "$work/3.log"; then cat "$work/3.log"; fail "3: a warning about Ansible's own temporary directory"; fi
 [ "$(config_sum)" = "$before" ] || fail "3: the installed config changed"
 ok "3: a config the agent refuses isn't installed, and the agent's message says why"
 
@@ -127,5 +133,25 @@ play "$work/5.log" -e '{"upkeep_agent_jobs": {"check": {"run": ["/usr/libexec/up
 [ "$(changed "$work/5.log")" = 1 ] || { cat "$work/5.log"; fail "5: want exactly one change, the config"; }
 docker exec "$name" upkeep-agent check-config | grep -q 'update  disruptive; run, reboot' || fail "5: the new job isn't there"
 ok "5: a new job reaches the config"
+
+# 6. YAML 1.1: Ansible reads 22:00 as 1320.
+before=$(config_sum)
+printf 'upkeep_agent_jobs:\n  patch:\n    disruptive: true\n    pre_check:\n      - [/usr/libexec/upkeep/checks/tcp, 22:00]\n    run: [/usr/libexec/upkeep/jobs/dnf-patch]\n' >"$work/yaml11.yml"
+if play "$work/6.log" -e "@$work/yaml11.yml"; then
+	fail "6: a command part Ansible turned into a number was installed"
+fi
+grep -q 'jobs.patch.pre_check\[0\]\[1\] is the number 1320, not text' "$work/6.log" || { cat "$work/6.log"; fail "6: no message naming the part"; }
+[ "$(config_sum)" = "$before" ] || fail "6: the installed config changed"
+ok "6: a command part Ansible's YAML 1.1 changed is refused, naming the part to quote"
+
+# 7. The machine changed under an unchanged config: a directory above a script is now writable by its group.
+docker exec "$name" chmod 0775 /usr/libexec
+if play "$work/7.log"; then
+	docker exec "$name" chmod 0755 /usr/libexec
+	fail "7: the run passed with a script others can replace"
+fi
+docker exec "$name" chmod 0755 /usr/libexec
+grep -q 'directory /usr/libexec is writable by its group' "$work/7.log" || { cat "$work/7.log"; fail "7: no message"; }
+ok "7: every run checks the installed config, and fails when the machine changed under it"
 
 echo "all $pass passed on $base"

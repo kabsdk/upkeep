@@ -6,7 +6,7 @@ _upkeep_agent_config: >-
   {{ {'version': 1,
       'agent_name': upkeep_agent_name,
       'upkeep_server': {'name': upkeep_server_name}
-        | combine({'address': upkeep_server_address} if upkeep_server_address | length > 0 else {}),
+        | combine({'address': upkeep_server_address} if upkeep_server_address | default('', true) | length > 0 else {}),
       'jobs': upkeep_agent_jobs}
-     | combine({'group': upkeep_agent_group} if upkeep_agent_group | length > 0 else {})
-     | combine(upkeep_agent_settings) }}
+     | combine({'group': upkeep_agent_group} if upkeep_agent_group | default({}, true) | length > 0 else {})
+     | combine(upkeep_agent_settings | default({}, true)) }}

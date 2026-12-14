@@ -1,11 +1,14 @@
 package agentconfig
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 )
@@ -14,6 +17,8 @@ import (
 type FS interface {
 	Lstat(name string) (fs.FileInfo, error)
 	Readlink(name string) (string, error)
+	// ReadHead returns up to n bytes from the start of the regular file name, without following a link.
+	ReadHead(name string, n int) ([]byte, error)
 }
 
 // OS is the machine's file system.
@@ -24,20 +29,40 @@ type osFS struct{}
 func (osFS) Lstat(name string) (fs.FileInfo, error) { return os.Lstat(name) }
 func (osFS) Readlink(name string) (string, error)   { return os.Readlink(name) }
 
+func (osFS) ReadHead(name string, n int) ([]byte, error) {
+	fh, err := os.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer fh.Close()
+	b := make([]byte, n)
+	m, err := io.ReadFull(fh, b)
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	return b[:m], nil
+}
+
 // Files says what a file named in the config must look like before the agent trusts it.
 type Files struct {
 	FS    FS
 	Owner uint32 // the user every trusted file and directory belongs to: root, 0
-	// Top is the highest directory that is checked; the ones above it are walked but not checked. "/" checks every
-	// directory, as the agent does. Tests set it to their own temporary directory.
+	// Top is the highest directory that is checked; the ones above it are walked but not checked. "/", or anything
+	// that isn't an absolute path, checks every directory, as the agent does. Tests set it to their own directory.
 	Top string
 }
 
 // Machine is how the agent checks files: every one root's, all the way up to /.
 var Machine = Files{FS: OS, Owner: 0, Top: "/"}
 
-// maxLinks is how many symbolic links one path may pass through, as Linux allows.
-const maxLinks = 40
+// UnitPath is the PATH every command's unit gets. A script's "#!/usr/bin/env name" is looked up on it.
+const UnitPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin"
+
+const (
+	maxLinks       = 40  // symbolic links on one path, as Linux allows
+	maxInterpreter = 4   // a script's interpreter may itself be a script, as Linux allows, this many deep
+	headSize       = 256 // the most of a "#!" line that is read
+)
 
 // kind is what a file is for, which decides what it must be.
 type kind int
@@ -48,100 +73,166 @@ const (
 	private                // a key: a regular file only its owner can read or write
 )
 
-// errNotExist is wrapped by trusted when the file, or a directory on the way, doesn't exist.
+// errNotExist is wrapped when the file, or a directory on the way to it, doesn't exist.
 var errNotExist = errors.New("doesn't exist")
 
 // trusted checks the file at path, which must be absolute, as one of kind k. Every directory on the way must belong
-// to f.Owner and be writable by it alone, so nobody else can swap a file or a link in it. A symbolic link is followed,
-// and the directories on the way to its target are checked the same way.
+// to f.Owner and be writable by it alone, so nobody else can swap a file or a link in it. Symbolic links are
+// followed as the kernel follows them, and the directories on the way to each target are checked the same way. An
+// executable that starts with "#!" has its interpreter checked too.
 func (f Files) trusted(path string, k kind) error {
+	return about(path, f.trustedDepth(path, k, 0))
+}
+
+// about says which file a problem is on the way to, unless the problem already starts with its name.
+func about(path string, err error) error {
+	if err == nil || strings.HasPrefix(err.Error(), show(path)) {
+		return err
+	}
+	return fmt.Errorf("%s: %w", show(path), err)
+}
+
+func (f Files) trustedDepth(path string, k kind, depth int) error {
 	if !filepath.IsAbs(path) {
-		return fmt.Errorf("%s isn't an absolute path", path)
+		return fmt.Errorf("%s isn't an absolute path", show(path))
 	}
-	err := f.trustedPath(filepath.Clean(path), k)
-	if err != nil && !strings.HasPrefix(err.Error(), path+" ") && !strings.HasPrefix(err.Error(), path+":") {
-		// Say which file the problem is on the way to.
-		err = fmt.Errorf("%s: %w", path, err)
+	real, fi, err := f.resolve(path, false)
+	if err != nil {
+		return err
 	}
-	return err
+	if err := f.checkFile(path, real, fi, k); err != nil {
+		return err
+	}
+	if k != executable {
+		return nil
+	}
+	return f.checkInterpreter(path, real, depth)
 }
 
-func (f Files) trustedPath(path string, k kind) error {
-	p := path
-	for links := 0; ; links++ {
-		if links > maxLinks {
-			return fmt.Errorf("%s: more than %d symbolic links on the way", path, maxLinks)
-		}
-		real, fi, err := f.walkDirs(p)
-		if err != nil {
-			return err
-		}
-		if fi.Mode()&fs.ModeSymlink != 0 {
-			target, err := f.FS.Readlink(real)
-			if err != nil {
-				return fmt.Errorf("%s: %v", real, err)
-			}
-			if !filepath.IsAbs(target) {
-				target = filepath.Join(filepath.Dir(real), target)
-			}
-			p = filepath.Clean(target)
-			continue
-		}
-		return f.checkFile(path, real, fi, k)
-	}
-}
-
-// walkDirs follows path from / to its last element, checking each directory on the way and following links in the
-// directory part. It returns the path with no links before its last element, and that element's own information.
-func (f Files) walkDirs(path string) (string, fs.FileInfo, error) {
-	cur := "/"
-	if err := f.checkDir(cur); err != nil {
+// resolve walks path from / as the kernel does: one part at a time, following each symbolic link where it is met,
+// with ".." taken from the directory reached so far. Every directory it looks a name up in is checked. It returns the
+// path with no links in it, and the last part's information.
+//
+// With missingOK, a part that doesn't exist ends the walk without an error, and fi is nil: whatever the agent makes
+// there is made in a directory that was checked.
+func (f Files) resolve(path string, missingOK bool) (string, fs.FileInfo, error) {
+	if err := f.checkDir("/"); err != nil {
 		return "", nil, err
 	}
-	rest := strings.Split(strings.TrimPrefix(path, "/"), "/")
-	for links := 0; ; {
-		next := filepath.Join(cur, rest[0])
+	cur, rest, links := "/", path, 0
+	for {
+		rest = strings.TrimLeft(rest, "/")
+		if rest == "" {
+			// The path ended in "/", "." or "..": the last part is the directory reached.
+			fi, err := f.FS.Lstat(cur)
+			if err != nil {
+				return "", nil, fmt.Errorf("%s: %v", show(cur), err)
+			}
+			return cur, fi, nil
+		}
+		part := rest
+		if i := strings.IndexByte(rest, '/'); i >= 0 {
+			part, rest = rest[:i], rest[i:]
+		} else {
+			rest = ""
+		}
+		last := strings.TrimLeft(rest, "/") == ""
+		switch part {
+		case ".":
+			continue
+		case "..":
+			cur = filepath.Dir(cur) // a directory on the way to cur, already checked
+			continue
+		}
+		next := filepath.Join(cur, part)
 		fi, err := f.FS.Lstat(next)
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
-				return "", nil, fmt.Errorf("%s %w", next, errNotExist)
+				if missingOK {
+					return next, nil, nil
+				}
+				return "", nil, fmt.Errorf("%s %w", show(next), errNotExist)
 			}
-			return "", nil, fmt.Errorf("%s: %v", next, err)
-		}
-		if len(rest) == 1 {
-			return next, fi, nil
+			return "", nil, fmt.Errorf("%s: %v", show(next), err)
 		}
 		if fi.Mode()&fs.ModeSymlink != 0 {
-			links++
-			if links > maxLinks {
-				return "", nil, fmt.Errorf("%s: more than %d symbolic links on the way", path, maxLinks)
+			if links++; links > maxLinks {
+				return "", nil, fmt.Errorf("%s: more than %d symbolic links on the way", show(path), maxLinks)
 			}
 			target, err := f.FS.Readlink(next)
 			if err != nil {
-				return "", nil, fmt.Errorf("%s: %v", next, err)
+				return "", nil, fmt.Errorf("%s: %v", show(next), err)
 			}
-			if !filepath.IsAbs(target) {
-				target = filepath.Join(cur, target)
+			// The link lives in cur, which is checked, so only root can change it. Its target is walked as
+			// written, in front of what is left of the path.
+			if strings.HasPrefix(target, "/") {
+				cur = "/"
 			}
-			// Start again from / with the link replaced, so every directory of the target is checked too.
-			joined := filepath.Clean(target + "/" + strings.Join(rest[1:], "/"))
-			cur, rest = "/", strings.Split(strings.TrimPrefix(joined, "/"), "/")
+			rest = target + "/" + rest
+			if last {
+				rest = target
+			}
 			continue
 		}
+		if last {
+			return next, fi, nil
+		}
 		if !fi.IsDir() {
-			return "", nil, fmt.Errorf("%s isn't a directory", next)
+			return "", nil, fmt.Errorf("%s isn't a directory", show(next))
 		}
 		if err := f.checkDirInfo(next, fi); err != nil {
 			return "", nil, err
 		}
-		cur, rest = next, rest[1:]
+		cur = next
 	}
+}
+
+// writableDir checks a directory the agent makes and writes in as root, such as its state directory. Every
+// directory of the path that exists must be root's and writable by root only; the rest the agent makes itself.
+func (f Files) writableDir(path string) error {
+	real, fi, err := f.resolve(path, true)
+	if err != nil || fi == nil {
+		return err
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("%s isn't a directory", show(real))
+	}
+	return f.checkDirInfo(real, fi)
+}
+
+// writableFile checks a file the agent writes as root, such as its job log: its directory as writableDir does, and
+// the file itself, if it is there, must be a file and not a link.
+func (f Files) writableFile(path string) error {
+	if err := f.writableDir(filepath.Dir(path)); err != nil {
+		return err
+	}
+	real, fi, err := f.resolve(path, true)
+	if err != nil || fi == nil {
+		return err
+	}
+	if fi.Mode()&fs.ModeSymlink != 0 || real != filepath.Clean(path) {
+		return fmt.Errorf("%s is a symbolic link; the agent writes this file itself", show(path))
+	}
+	return nil
+}
+
+// ownFile checks only the config file itself, not the directories above it: Ansible checks a new config in a
+// temporary directory of its own before it puts it in place.
+func (f Files) ownFile(path string) error {
+	fi, err := f.FS.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if fi.Mode()&fs.ModeSymlink != 0 {
+		return fmt.Errorf("%s is a symbolic link", show(path))
+	}
+	return f.checkFile(path, path, fi, readable)
 }
 
 func (f Files) checkDir(dir string) error {
 	fi, err := f.FS.Lstat(dir)
 	if err != nil {
-		return fmt.Errorf("%s: %v", dir, err)
+		return fmt.Errorf("%s: %v", show(dir), err)
 	}
 	return f.checkDirInfo(dir, fi)
 }
@@ -150,26 +241,29 @@ func (f Files) checkDirInfo(dir string, fi fs.FileInfo) error {
 	if !f.checked(dir) {
 		return nil
 	}
-	if err := f.owned(dir, fi); err != nil {
-		return fmt.Errorf("directory %w", err)
+	if err := f.owned("directory "+show(dir), fi); err != nil {
+		return err
 	}
 	if fi.Mode().Perm()&0o022 != 0 {
-		return fmt.Errorf("directory %s is writable by %s (mode %04o); it must be writable by its owner only",
-			dir, others(fi.Mode().Perm()), fi.Mode().Perm())
+		return fmt.Errorf("directory %s is writable by %s (mode %s); it must be writable by its owner only",
+			show(dir), others(fi.Mode().Perm()&0o022), octal(fi.Mode()))
 	}
 	return nil
 }
 
 // checked says whether dir is at or below f.Top.
 func (f Files) checked(dir string) bool {
+	if !filepath.IsAbs(f.Top) {
+		return true // a Files without a Top checks everything
+	}
 	top := filepath.Clean(f.Top)
 	return top == "/" || dir == top || strings.HasPrefix(dir, top+"/")
 }
 
 func (f Files) checkFile(asGiven, real string, fi fs.FileInfo, k kind) error {
-	name := asGiven
-	if real != filepath.Clean(asGiven) {
-		name = asGiven + " (" + real + ")"
+	name := show(asGiven)
+	if real != asGiven {
+		name += " (" + show(real) + ")"
 	}
 	if !fi.Mode().IsRegular() {
 		return fmt.Errorf("%s isn't a regular file", name)
@@ -181,21 +275,74 @@ func (f Files) checkFile(asGiven, real string, fi fs.FileInfo, k kind) error {
 	switch k {
 	case private:
 		if perm&0o077 != 0 {
-			return fmt.Errorf("%s can be read or written by %s (mode %04o); a key must be readable by its owner only (0600)",
-				name, groupOrOthers(perm&0o077), perm)
+			return fmt.Errorf("%s can be read or written by %s (mode %s); a key must be readable by its owner only (0600)",
+				name, others(perm&0o077), octal(fi.Mode()))
 		}
 	default:
 		if perm&0o022 != 0 {
-			return fmt.Errorf("%s is writable by %s (mode %04o); it must be writable by its owner only",
-				name, others(perm), perm)
+			return fmt.Errorf("%s is writable by %s (mode %s); it must be writable by its owner only",
+				name, others(perm&0o022), octal(fi.Mode()))
 		}
 	}
 	if fi.Mode()&(fs.ModeSetuid|fs.ModeSetgid) != 0 {
-		return fmt.Errorf("%s has the setuid or setgid bit (mode %04o); the agent runs commands as root already",
-			name, fi.Mode()&(fs.ModeSetuid|fs.ModeSetgid|fs.ModePerm))
+		return fmt.Errorf("%s has the setuid or setgid bit (mode %s); the agent runs commands as root already",
+			name, octal(fi.Mode()))
 	}
 	if k == executable && perm&0o100 == 0 {
-		return fmt.Errorf("%s isn't executable by its owner (mode %04o)", name, perm)
+		return fmt.Errorf("%s isn't executable by its owner (mode %s)", name, octal(fi.Mode()))
+	}
+	return nil
+}
+
+// checkInterpreter checks the program a script's "#!" line names, as the kernel would run it. For
+// "#!/usr/bin/env name", it also checks the program env would find on the units' PATH.
+func (f Files) checkInterpreter(asGiven, real string, depth int) error {
+	head, err := f.FS.ReadHead(real, headSize)
+	if err != nil {
+		return fmt.Errorf("%s: can't read it: %v", show(asGiven), err)
+	}
+	if !bytes.HasPrefix(head, []byte("#!")) {
+		return nil
+	}
+	if depth >= maxInterpreter {
+		return fmt.Errorf("%s: more than %d interpreters deep", show(asGiven), maxInterpreter)
+	}
+	line, _, _ := bytes.Cut(head[2:], []byte("\n"))
+	fields := strings.Fields(string(line))
+	if len(fields) == 0 {
+		return fmt.Errorf("%s has an empty #! line", show(asGiven))
+	}
+	interp := fields[0]
+	if !filepath.IsAbs(interp) {
+		return fmt.Errorf("%s: its #! line names %s, which isn't an absolute path", show(asGiven), show(interp))
+	}
+	if err := f.trustedDepth(interp, executable, depth+1); err != nil {
+		return fmt.Errorf("%s: its interpreter %w", show(asGiven), about(interp, err))
+	}
+	if filepath.Base(interp) != "env" || len(fields) < 2 {
+		return nil
+	}
+	prog := fields[1]
+	if strings.HasPrefix(prog, "-") {
+		return fmt.Errorf("%s: its #! line gives env an option (%s), so the program it runs can't be checked; "+
+			"name the interpreter's absolute path instead", show(asGiven), prog)
+	}
+	if !filepath.IsAbs(prog) {
+		found := ""
+		for _, dir := range filepath.SplitList(UnitPath) {
+			if _, err := f.FS.Lstat(filepath.Join(dir, prog)); err == nil {
+				found = filepath.Join(dir, prog)
+				break
+			}
+		}
+		if found == "" {
+			return fmt.Errorf("%s: its #! line runs %s through env, and there is no %s on the units' PATH, %s",
+				show(asGiven), prog, prog, UnitPath)
+		}
+		prog = found
+	}
+	if err := f.trustedDepth(prog, executable, depth+1); err != nil {
+		return fmt.Errorf("%s: the program its #! line runs through env, %w", show(asGiven), about(prog, err))
 	}
 	return nil
 }
@@ -218,11 +365,23 @@ func ownerName(uid uint32) string {
 	return fmt.Sprintf("user %d", uid)
 }
 
-func others(perm fs.FileMode) string {
-	return groupOrOthers(perm & 0o022)
+// octal writes a mode as chmod takes it: 0755, 4755 with setuid, 1777 with the sticky bit.
+func octal(m fs.FileMode) string {
+	v := uint32(m.Perm())
+	if m&fs.ModeSetuid != 0 {
+		v |= 0o4000
+	}
+	if m&fs.ModeSetgid != 0 {
+		v |= 0o2000
+	}
+	if m&fs.ModeSticky != 0 {
+		v |= 0o1000
+	}
+	return fmt.Sprintf("%04o", v)
 }
 
-func groupOrOthers(bits fs.FileMode) string {
+// others names who the bits are for: its group, others, or both.
+func others(bits fs.FileMode) string {
 	g, o := bits&0o070 != 0, bits&0o007 != 0
 	switch {
 	case g && o:
@@ -232,4 +391,14 @@ func groupOrOthers(bits fs.FileMode) string {
 	default:
 		return "others"
 	}
+}
+
+// show writes a path as it is, or quoted when it has spaces or characters that can't be seen.
+func show(p string) string {
+	for _, r := range p {
+		if r <= ' ' || r == 0x7f || !strconv.IsPrint(r) {
+			return strconv.Quote(p)
+		}
+	}
+	return p
 }

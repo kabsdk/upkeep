@@ -3,13 +3,15 @@
 //	upkeep-agent check-config [FILE]   check the config, /etc/upkeep/agent.yaml if no FILE is given
 //	upkeep-agent version               print the version
 //
-// check-config exits 0 when the config can be used, 1 when it can't, and 2 when it was called wrongly. Ansible runs it
-// on every new config before putting it in place.
+// check-config exits 0 when the config can be used, 1 when it can't, and 2 when it was called wrongly or couldn't
+// read the file, as when it isn't run as root. Ansible runs it on every new config before putting it in place.
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"slices"
@@ -35,7 +37,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	switch args[0] {
 	case "check-config":
-		if len(args) > 2 {
+		if len(args) == 2 && (args[1] == "-h" || args[1] == "--help") {
+			fmt.Fprint(stdout, usage)
+			return 0
+		}
+		if len(args) > 2 || (len(args) == 2 && strings.HasPrefix(args[1], "-")) {
 			fmt.Fprint(stderr, usage)
 			return 2
 		}
@@ -60,6 +66,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 // stderr either way.
 func checkConfig(path string, files agentconfig.Files, stdout, stderr io.Writer) int {
 	r := agentconfig.CheckFile(path, files)
+	if r.NotRead != nil && errors.Is(r.NotRead, fs.ErrPermission) {
+		fmt.Fprintf(stderr, "%s\n", r.Problems[0])
+		return 2
+	}
 	if !r.OK() {
 		n := len(r.Problems)
 		fmt.Fprintf(stderr, "%s: %d %s; the agent can't use it\n", path, n, plural(n, "problem", "problems"))
@@ -95,7 +105,7 @@ func checkConfig(path string, files agentconfig.Files, stdout, stderr io.Writer)
 	return 0
 }
 
-// describe says in a few words what a job does.
+// describe says in a few words what a job does, with the config's own keys.
 func describe(j *agentconfig.Job) string {
 	var parts []string
 	if j.Disruptive {
@@ -103,7 +113,7 @@ func describe(j *agentconfig.Job) string {
 	}
 	var phases []string
 	if len(j.PreCheck) > 0 {
-		phases = append(phases, "pre-check")
+		phases = append(phases, "pre_check")
 	}
 	if len(j.Drain) > 0 {
 		phases = append(phases, "drain")
@@ -111,21 +121,18 @@ func describe(j *agentconfig.Job) string {
 	if len(j.Run) > 0 {
 		phases = append(phases, "run")
 	}
-	switch j.Reboot {
-	case agentconfig.RebootAlways:
-		phases = append(phases, "reboot")
-	case agentconfig.RebootIfRequested:
-		phases = append(phases, "reboot if asked")
+	if j.Reboot != agentconfig.RebootNever {
+		phases = append(phases, "reboot: "+string(j.Reboot))
 	}
 	if len(j.Undrain) > 0 {
 		phases = append(phases, "undrain")
 	}
 	if len(j.PostCheck) > 0 {
-		phases = append(phases, "post-check")
+		phases = append(phases, "post_check")
 	}
 	parts = append(parts, strings.Join(phases, ", "))
 	if !j.RemoteAllowed() {
-		parts = append(parts, "local socket only")
+		parts = append(parts, "remote: false")
 	}
 	return strings.Join(parts, "; ")
 }

@@ -28,7 +28,8 @@ func TestTrusted(t *testing.T) {
 		{"writable by others", newFS(map[string]fs.FileMode{script: 0o757}), script, executable,
 			"is writable by others"},
 		{"not executable", newFS(map[string]fs.FileMode{script: 0o644}), script, executable, "isn't executable"},
-		{"setuid", newFS(map[string]fs.FileMode{script: fs.ModeSetuid | 0o755}), script, executable, "setuid"},
+		{"setuid", newFS(map[string]fs.FileMode{script: fs.ModeSetuid | 0o755}), script, executable,
+			"has the setuid or setgid bit (mode 4755)"},
 		{"a directory", newFS(map[string]fs.FileMode{script: fs.ModeDir | 0o755}), script, executable,
 			"isn't a regular file"},
 		{"someone else's file", newFS(nil).add(script, fakeEntry{mode: 0o755, uid: 1000}), script, executable,
@@ -41,7 +42,42 @@ func TestTrusted(t *testing.T) {
 			script, executable, "directory /usr/libexec/upkeep/jobs is writable by its group and others"},
 		{"a sticky /tmp is still writable by others",
 			newFS(map[string]fs.FileMode{"/tmp/x": 0o755}).add("/tmp", fakeEntry{mode: fs.ModeDir | fs.ModeSticky | 0o777}),
-			"/tmp/x", executable, "directory /tmp is writable"},
+			"/tmp/x", executable, "directory /tmp is writable by its group and others (mode 1777)"},
+		{".. after a link is taken from the link's target, as the kernel does",
+			newFS(map[string]fs.FileMode{"/opt/evil": 0o755, "/home/u/evil": 0o755}).
+				add("/home/u", fakeEntry{mode: fs.ModeDir | 0o777}).
+				link("/opt/link", "/home/u/sub").add("/home/u/sub", fakeEntry{mode: fs.ModeDir | 0o755}).
+				link(script, "/opt/link/../evil"),
+			script, executable, "directory /home/u is writable"},
+		{"a link to a directory, then ..",
+			newFS(map[string]fs.FileMode{"/usr/libexec/upkeep/jobs/x": 0o755}).
+				link("/usr/libexec/upkeep/dir", "jobs").add("/srv/x", fakeEntry{mode: 0o755}),
+			"/usr/libexec/upkeep/dir/../jobs/x", executable, ""},
+		{"a path with a trailing slash is a directory", newFS(map[string]fs.FileMode{script: 0o755}),
+			"/usr/libexec/upkeep/jobs/", executable, "isn't a regular file"},
+		{"an interpreter others can write",
+			newFS(nil).script(script, "#!/opt/venv/bin/python -u\n").script("/opt/venv/bin/python", "\x7fELF").
+				add("/opt/venv", fakeEntry{mode: fs.ModeDir | 0o777}),
+			script, executable, "its interpreter /opt/venv/bin/python: directory /opt/venv is writable"},
+		{"a relative interpreter", newFS(nil).script(script, "#!python\n"), script, executable,
+			"names python, which isn't an absolute path"},
+		{"an empty #! line", newFS(nil).script(script, "#!\n"), script, executable, "empty #! line"},
+		{"a root-owned interpreter", newFS(nil).script(script, "#!/bin/sh\n").script("/bin/sh", "\x7fELF"),
+			script, executable, ""},
+		{"env and a program on the units' PATH",
+			newFS(nil).script(script, "#!/usr/bin/env python3\n").script("/usr/bin/env", "\x7fELF").
+				script("/usr/local/bin/python3", "\x7fELF").add("/usr/local/bin", fakeEntry{mode: fs.ModeDir | 0o775}),
+			script, executable, "the program its #! line runs through env, /usr/local/bin/python3: directory /usr/local/bin is writable"},
+		{"env and a program not on the PATH",
+			newFS(nil).script(script, "#!/usr/bin/env python3\n").script("/usr/bin/env", "\x7fELF"),
+			script, executable, "there is no python3 on the units' PATH"},
+		{"env with an option", newFS(nil).script(script, "#!/usr/bin/env -S python3 -u\n").script("/usr/bin/env", "\x7fELF"),
+			script, executable, "gives env an option (-S)"},
+		{"interpreters too deep",
+			newFS(nil).script("/a", "#!/b\n").script("/b", "#!/c\n").script("/c", "#!/d\n").script("/d", "#!/e\n").
+				script("/e", "#!/f\n").script("/f", "\x7fELF"),
+			"/a", executable, "more than 4 interpreters deep"},
+		{"a name with a space at the end", newFS(nil), "/usr/bin/gnutrue ", executable, `"/usr/bin/gnutrue "`},
 		{"a link in the same directory",
 			newFS(map[string]fs.FileMode{"/usr/bin/python3.12": 0o755}).link("/usr/bin/python3", "python3.12"),
 			"/usr/bin/python3", executable, ""},
@@ -94,6 +130,14 @@ func TestTrustedMissingIsNotExist(t *testing.T) {
 	}
 }
 
+// TestTrustedNoTop: a Files with no Top checks every directory, so its zero value fails closed.
+func TestTrustedNoTop(t *testing.T) {
+	m := newFS(map[string]fs.FileMode{script: 0o755}).add("/usr/libexec", fakeEntry{mode: fs.ModeDir | 0o777})
+	if err := (Files{FS: m}).trusted(script, executable); err == nil {
+		t.Fatal("a directory others can write was accepted with no Top")
+	}
+}
+
 func TestTrustedTop(t *testing.T) {
 	// Above Top, directories are walked and not checked.
 	m := newFS(map[string]fs.FileMode{"/home/u/t/x": 0o755}).add("/home", fakeEntry{mode: fs.ModeDir | 0o777})
@@ -113,7 +157,7 @@ func TestTrustedOnDisk(t *testing.T) {
 	dir := t.TempDir()
 	f := Files{FS: OS, Owner: uint32(os.Getuid()), Top: dir}
 	p := filepath.Join(dir, "job")
-	if err := os.WriteFile(p, []byte("#!/bin/sh\n"), 0o755); err != nil {
+	if err := os.WriteFile(p, []byte("\x7fELF"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.trusted(p, executable); err != nil {
@@ -124,6 +168,33 @@ func TestTrustedOnDisk(t *testing.T) {
 	}
 	if err := f.trusted(filepath.Join(dir, "link"), executable); err != nil {
 		t.Fatalf("a link to it: %v", err)
+	}
+	// The reviewer's case: a link whose target has ".." after another link. The walk must check the file the kernel
+	// runs, which filepath.EvalSymlinks finds the same way.
+	for _, d := range []string{"opt", "home/u/sub"} {
+		if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "home/u/evil"), []byte("\x7fELF"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "home/u/sub"), filepath.Join(dir, "opt/link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(dir+"/opt/link/../evil", filepath.Join(dir, "x")); err != nil { // not Join: it cleans ".."
+		t.Fatal(err)
+	}
+	real, _, err := f.resolve(filepath.Join(dir, "x"), false)
+	want, _ := filepath.EvalSymlinks(filepath.Join(dir, "x"))
+	if err != nil || real != want {
+		t.Fatalf("resolved to %s, %v; the kernel runs %s", real, err, want)
+	}
+	if err := os.Chmod(filepath.Join(dir, "home/u"), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.trusted(filepath.Join(dir, "x"), executable); err == nil || !strings.Contains(err.Error(), "home/u is writable") {
+		t.Fatalf("a file in a directory others can write, through a link and ..: got %v", err)
 	}
 	if err := os.Chmod(p, 0o775); err != nil {
 		t.Fatal(err)

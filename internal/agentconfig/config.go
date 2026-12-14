@@ -6,11 +6,7 @@
 package agentconfig
 
 import (
-	"bytes"
-	"errors"
 	"fmt"
-	"io"
-	"regexp"
 	"strings"
 	"time"
 
@@ -30,7 +26,7 @@ type Config struct {
 	UpkeepServer Server          `yaml:"upkeep_server"`
 	TLS          TLS             `yaml:"tls"`
 	Connection   Connection      `yaml:"connection"`
-	Checks       []Command       `yaml:"checks"` // only a place for YAML anchors that several jobs use
+	Checks       Commands        `yaml:"checks"` // only a place for YAML anchors that several jobs use
 	CheckTimeout Duration        `yaml:"check_timeout"`
 	Jobs         map[string]*Job `yaml:"jobs"`
 	PostCheck    Retry           `yaml:"post_check"`
@@ -65,17 +61,17 @@ type Connection struct {
 
 // Job is a named set of commands the Upkeep server may ask for.
 type Job struct {
-	Disruptive     bool      `yaml:"disruptive"`
-	Remote         *bool     `yaml:"remote"` // nil means true: the Upkeep server may ask for it
-	PreCheck       []Command `yaml:"pre_check"`
-	Drain          Command   `yaml:"drain"`
-	Run            Command   `yaml:"run"`
-	Reboot         Reboot    `yaml:"reboot"`
-	Undrain        Command   `yaml:"undrain"`
-	PostCheck      []Command `yaml:"post_check"`
-	Timeout        Duration  `yaml:"timeout"`       // the Run phase
-	DrainTimeout   Duration  `yaml:"drain_timeout"` // Drain, and Undrain, each
-	PostCheckRetry *Retry    `yaml:"post_check_retry"`
+	Disruptive     bool     `yaml:"disruptive"`
+	Remote         *bool    `yaml:"remote"` // nil means true: the Upkeep server may ask for it
+	PreCheck       Commands `yaml:"pre_check"`
+	Drain          Command  `yaml:"drain"`
+	Run            Command  `yaml:"run"`
+	Reboot         Reboot   `yaml:"reboot"`
+	Undrain        Command  `yaml:"undrain"`
+	PostCheck      Commands `yaml:"post_check"`
+	Timeout        Duration `yaml:"timeout"`       // the Run phase
+	DrainTimeout   Duration `yaml:"drain_timeout"` // Drain, and Undrain, each
+	PostCheckRetry *Retry   `yaml:"post_check_retry"`
 }
 
 // RemoteAllowed says whether the Upkeep server may ask for the job, or only root through the local socket.
@@ -111,12 +107,13 @@ type Runs struct {
 	MaxOutput Size     `yaml:"max_output"`
 }
 
-// Group is the group block, identical on every member.
+// Group is the group block, identical on every member. Its JSON is what Hash hashes: a list left out and an empty
+// one are the same.
 type Group struct {
-	Name        string    `yaml:"name" json:"name"`
-	Members     []string  `yaml:"members" json:"members"`
-	PeerCheck   []Command `yaml:"peer_check" json:"peer_check"`
-	SharedCheck []Command `yaml:"shared_check" json:"shared_check"`
+	Name        string   `yaml:"name" json:"name"`
+	Members     []string `yaml:"members" json:"members"`
+	PeerCheck   Commands `yaml:"peer_check" json:"peer_check,omitempty"`
+	SharedCheck Commands `yaml:"shared_check" json:"shared_check,omitempty"`
 }
 
 // Keeper is the member that holds the group's lease file: the first one.
@@ -144,18 +141,79 @@ type Command []string
 // UnmarshalYAML refuses a string where a command belongs: a string is never split into words.
 func (c *Command) UnmarshalYAML(n *yaml.Node) error {
 	if n.Kind != yaml.SequenceNode {
-		return fmt.Errorf("line %d: a command is a list, the program and then its arguments, such as "+
-			"[/usr/libexec/upkeep/checks/tcp, \"127.0.0.1:636\"]; a string is never split into words", n.Line)
+		return typeError(n, "a command is a list, the program and then its arguments, such as "+
+			"[/usr/libexec/upkeep/checks/tcp, \"127.0.0.1:636\"]; a string is never split into words")
 	}
 	argv := []string{} // not nil: "run: []" is an empty command, which Check refuses, not a missing one
 	for _, e := range n.Content {
+		e = resolveAlias(e)
 		if e.Kind != yaml.ScalarNode {
-			return fmt.Errorf("line %d: each part of a command is a single value, not a list or a mapping", e.Line)
+			return typeError(e, "each part of a command is a single value, not a list or keys")
 		}
 		argv = append(argv, e.Value)
 	}
 	*c = argv
 	return nil
+}
+
+// Commands is a list of commands, such as pre_check.
+type Commands []Command
+
+// The start of two messages about a whole list of commands, so that they are shown at the list's field.
+const (
+	listOfCommands = "a list of commands"
+	oneCommand     = "this is one command"
+)
+
+// UnmarshalYAML says so when a list of commands is written as a single command.
+func (cs *Commands) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind != yaml.SequenceNode {
+		return typeError(n, listOfCommands+", each one a list such as [/usr/libexec/upkeep/checks/tcp, \"127.0.0.1:636\"]")
+	}
+	scalars := len(n.Content) > 0
+	for _, e := range n.Content {
+		if resolveAlias(e).Kind != yaml.ScalarNode {
+			scalars = false
+		}
+	}
+	if scalars {
+		parts := make([]string, len(n.Content))
+		for i, e := range n.Content {
+			parts[i] = resolveAlias(e).Value
+		}
+		return typeError(n, oneCommand+", and a list of commands is needed: write it as - ["+
+			strings.Join(parts, ", ")+"]")
+	}
+	out := Commands{}
+	var errs []string
+	for _, e := range n.Content {
+		var c Command
+		if err := e.Decode(&c); err != nil {
+			if te, ok := err.(*yaml.TypeError); ok {
+				errs = append(errs, te.Errors...)
+				continue
+			}
+			return err
+		}
+		out = append(out, c)
+	}
+	if len(errs) > 0 {
+		return &yaml.TypeError{Errors: errs}
+	}
+	*cs = out
+	return nil
+}
+
+func resolveAlias(n *yaml.Node) *yaml.Node {
+	for n.Kind == yaml.AliasNode && n.Alias != nil {
+		n = n.Alias
+	}
+	return n
+}
+
+// typeError is how a value's own decoder reports a problem: decoding goes on, so every problem is found at once.
+func typeError(n *yaml.Node, msg string) error {
+	return &yaml.TypeError{Errors: []string{fmt.Sprintf("line %d: %s", n.Line, msg)}}
 }
 
 func (c Command) String() string { return "[" + strings.Join(c, " ") + "]" }
@@ -177,47 +235,13 @@ const (
 	defaultMaxOutput    = 5 << 20
 	defaultSpool        = "/var/lib/upkeep/runs"
 	defaultState        = "/var/lib/upkeep"
-	defaultLog          = "/var/log/upkeep/jobs.log"
+	defaultLog          = "/var/lib/upkeep/jobs.log"
 	defaultSocket       = "/run/upkeep/agent.sock"
 	defaultCA           = "/etc/upkeep/tls/ca.pem"
 	defaultCert         = "/etc/upkeep/tls/agent.pem"
 	defaultKey          = "/etc/upkeep/tls/agent.key"
 	defaultCRL          = "/etc/upkeep/tls/crl.pem"
 )
-
-var unknownField = regexp.MustCompile(`field (\S+) not found in type \S+`)
-
-// Parse reads a config from data and fills in the defaults. It fails on anything it can't read exactly: an unknown
-// key, a duplicate key, a second document, a value of the wrong kind. It doesn't check what the values mean; Check
-// does.
-func Parse(data []byte) (*Config, error) {
-	if len(data) > MaxSize {
-		return nil, fmt.Errorf("the file is %d bytes; a config is at most %d", len(data), MaxSize)
-	}
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	dec.KnownFields(true)
-	var c Config
-	if err := dec.Decode(&c); err != nil {
-		if errors.Is(err, io.EOF) {
-			return nil, errors.New("the file is empty")
-		}
-		return nil, cleanYAMLError(err)
-	}
-	var extra yaml.Node
-	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
-		return nil, errors.New("the file has more than one YAML document; a config is one")
-	}
-	c.applyDefaults()
-	return &c, nil
-}
-
-// cleanYAMLError says "unknown key" instead of naming Go's types.
-func cleanYAMLError(err error) error {
-	msg := strings.TrimPrefix(err.Error(), "yaml: ")
-	msg = strings.ReplaceAll(msg, "unmarshal errors:\n  ", "")
-	msg = unknownField.ReplaceAllString(msg, "unknown key $1")
-	return errors.New(msg)
-}
 
 func (c *Config) applyDefaults() {
 	if c.UpkeepServer.Address == "" && c.UpkeepServer.Name != "" {

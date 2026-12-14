@@ -1,11 +1,17 @@
 ---
 - name: Check that the settings don't set what the role writes itself
   ansible.builtin.assert:
-    that: upkeep_agent_settings.keys() | intersect(_upkeep_agent_reserved) | length == 0
+    that: upkeep_agent_settings | default({}, true) | list | intersect(_upkeep_agent_reserved) | length == 0
     fail_msg: >-
-      upkeep_agent_settings sets {{ upkeep_agent_settings.keys() | intersect(_upkeep_agent_reserved) | join(', ') }}.
+      upkeep_agent_settings sets {{ upkeep_agent_settings | default({}, true) | list | intersect(_upkeep_agent_reserved) | join(', ') }}.
       Set these with upkeep_agent_name, upkeep_server_name, upkeep_server_address, upkeep_agent_jobs and
       upkeep_agent_group instead.
+    quiet: true
+
+- name: Check that every part of every command is text
+  ansible.builtin.assert:
+    that: _upkeep_agent_config | kabsdk.upkeep.command_problems | length == 0
+    fail_msg: "{{ _upkeep_agent_config | kabsdk.upkeep.command_problems }}"
     quiet: true
 
 - name: Install the agent program
@@ -33,3 +39,15 @@
     group: root
     mode: "0640"
     validate: /usr/bin/upkeep-agent check-config %s
+
+# Every run: the installed config, with the installed program. It catches what changed on the machine since the config
+# was written, such as a script that others can now write, and shows the agent's warnings.
+- name: Check the installed config
+  ansible.builtin.command: /usr/bin/upkeep-agent check-config
+  register: _upkeep_agent_check
+  changed_when: false
+
+- name: Show the agent's warnings
+  ansible.builtin.debug:
+    msg: "{{ _upkeep_agent_check.stderr_lines }}"
+  when: _upkeep_agent_check.stderr | length > 0

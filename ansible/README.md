@@ -50,3 +50,7 @@ upkeep_agent_jobs:
 
 The inventory name is the agent's name, and must be its full DNS name. Install the jobs' scripts before the role
 runs: the agent refuses a command whose file isn't there, isn't root's, or can be written by anyone but root.
+
+Ansible reads variables as YAML 1.1, where `22:00` is a number and `on` is true. Quote such command arguments; the role
+refuses any part of a command that isn't text. Every run checks the installed config again and shows the agent's
+warnings.

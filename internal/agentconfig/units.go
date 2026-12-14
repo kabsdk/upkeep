@@ -18,11 +18,11 @@ type Duration struct {
 // UnmarshalYAML reads 30s, 15m, 2h, 1h30m or 30d.
 func (d *Duration) UnmarshalYAML(n *yaml.Node) error {
 	if n.Kind != yaml.ScalarNode {
-		return fmt.Errorf("line %d: a length of time is a single value, such as 30s, 15m, 2h or 30d", n.Line)
+		return typeError(n, "a length of time is a single value, such as 30s, 15m, 2h or 30d")
 	}
 	v, err := parseDuration(n.Value)
 	if err != nil {
-		return fmt.Errorf("line %d: %w", n.Line, err)
+		return typeError(n, err.Error())
 	}
 	d.Duration, d.set = v, true
 	return nil
@@ -77,11 +77,11 @@ type Size struct {
 // UnmarshalYAML reads 5MB, 512KB, 1GB or 100B.
 func (s *Size) UnmarshalYAML(n *yaml.Node) error {
 	if n.Kind != yaml.ScalarNode {
-		return fmt.Errorf("line %d: a size is a single value, such as 512KB or 5MB", n.Line)
+		return typeError(n, "a size is a single value, such as 512KB or 5MB")
 	}
 	v, err := parseSize(n.Value)
 	if err != nil {
-		return fmt.Errorf("line %d: %w", n.Line, err)
+		return typeError(n, err.Error())
 	}
 	s.Bytes, s.set = v, true
 	return nil

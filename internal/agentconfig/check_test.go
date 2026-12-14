@@ -1,6 +1,7 @@
 package agentconfig
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"strings"
@@ -23,7 +24,14 @@ func machineFS() fakeFS {
 	} {
 		m["/usr/libexec/upkeep/"+p] = 0o755
 	}
-	return newFS(m)
+	out := newFS(m)
+	out.add("/tmp", fakeEntry{mode: fs.ModeDir | fs.ModeSticky | 0o777})
+	out.add("/var/lib/upkeep/jobs.log", fakeEntry{mode: 0o640})
+	out.link("/var/lib/upkeep/link.log", "jobs.log")
+	out.script("/opt/venv/bin/python", "\x7fELF")
+	out.add("/opt/venv", fakeEntry{mode: fs.ModeDir | 0o777})
+	out.script("/usr/libexec/upkeep/jobs/venv-job", "#!/opt/venv/bin/python\n")
+	return out
 }
 
 // TestReference checks docs/agent.yaml, the config the documentation shows, on a machine that has its programs.
@@ -122,8 +130,6 @@ func TestProblems(t *testing.T) {
 		{"port 0", "{name: patch01.infra.example.com}", "{name: patch01.infra.example.com, address: \"patch01:0\"}",
 			"upkeep_server.address", "no valid port"},
 		{"a capital in a job name", "  check:", "  Check:", "jobs.Check", "isn't a valid job name"},
-		{"an empty job", "  check:\n    run: [/usr/libexec/upkeep/jobs/dnf-check]\n", "  check:\n", "jobs.check",
-			"empty"},
 		{"a job with nothing to do", "    run: [/usr/libexec/upkeep/jobs/dnf-check]\n", "    timeout: 5m\n",
 			"jobs.check", "does nothing"},
 		{"drain without undrain", "    reboot: if_requested\n",
@@ -167,8 +173,20 @@ func TestProblems(t *testing.T) {
 		{"an empty window", "jobs:", "reboot_limit: {window: \"02:00-02:00\"}\njobs:", "reboot_limit.window",
 			"starts and ends at the same time"},
 		{"a tiny output limit", "jobs:", "runs: {max_output: 1KB}\njobs:", "runs.max_output", "too small"},
-		{"a relative spool", "jobs:", "runs: {spool: runs}\njobs:", "runs.spool", "isn't an absolute path"},
-		{"a relative socket", "jobs:", "local_socket: agent.sock\njobs:", "local_socket", "isn't an absolute path"},
+		{"a relative spool", "jobs:", "runs: {spool: runs}\njobs:", "runs.spool", "isn't a clean absolute path"},
+		{"a relative socket", "jobs:", "local_socket: agent.sock\njobs:", "local_socket", "isn't a clean absolute path"},
+		{"a state directory others can write", "jobs:", "paths: {state: /tmp/upkeep}\njobs:", "paths.state",
+			"directory /tmp is writable by its group and others (mode 1777)"},
+		{"a log in a directory others can write", "jobs:", "paths: {log: /tmp/jobs.log}\njobs:", "paths.log",
+			"directory /tmp is writable"},
+		{"a log that is a link", "jobs:", "paths: {log: /var/lib/upkeep/link.log}\njobs:", "paths.log",
+			"is a symbolic link"},
+		{"a NUL in a path", "jobs:", "paths: {state: \"/var/lib/upkeep\\0x\"}\njobs:", "paths.state", "NUL"},
+		{"a certificate path with ..", "jobs:", "tls: {ca: /etc/upkeep/../upkeep/tls/ca.pem}\njobs:", "tls.ca",
+			"isn't a clean absolute path"},
+		{"a script whose interpreter others can write", "run: [/usr/libexec/upkeep/jobs/dnf-check]",
+			"run: [/usr/libexec/upkeep/jobs/venv-job]", "jobs.check.run",
+			"its interpreter /opt/venv/bin/python: directory /opt/venv is writable"},
 		{"metrics not in a .prom file", "jobs:", "metrics: {textfile: /var/lib/node_exporter/upkeep}\njobs:",
 			"metrics.textfile", "a .prom file"},
 		{"a key others can read", "jobs:", "tls: {key: /etc/upkeep/tls/ca.pem}\njobs:", "tls.key",
@@ -266,18 +284,43 @@ func TestParseErrors(t *testing.T) {
 			"unknown key reboots"},
 		{"a command as a string", strings.Replace(base, "run: [/usr/libexec/upkeep/jobs/dnf-check]",
 			"run: /usr/libexec/upkeep/jobs/dnf-check --all", 1), "a string is never split into words"},
-		{"a check list that isn't a list of commands", strings.Replace(base,
+		{"a check list that is one command", strings.Replace(base,
 			`pre_check: [[/usr/libexec/upkeep/checks/tcp, "127.0.0.1:443"]]`,
-			`pre_check: [/usr/libexec/upkeep/checks/tcp, "127.0.0.1:443"]`, 1), "a command is a list"},
+			`pre_check: [/usr/libexec/upkeep/checks/tcp, "127.0.0.1:443"]`, 1),
+			"jobs.patch.pre_check: this is one command, and a list of commands is needed: write it as " +
+				"- [/usr/libexec/upkeep/checks/tcp, 127.0.0.1:443] (line 9)"},
 		{"a mapping in a command", strings.Replace(base, "run: [/usr/libexec/upkeep/jobs/dnf-check]",
 			"run: [/usr/libexec/upkeep/jobs/dnf-check, {a: b}]", 1), "a single value"},
-		{"a duplicate key", base + "version: 1\n", "already defined"},
+		{"a duplicate key", base + "version: 1\n", "version: the key version is given twice, here and on line 1"},
 		{"two documents", base + "---\nversion: 1\n", "more than one YAML document"},
 		{"a bad duration", base + "check_timeout: 60x\n", `"60x" isn't a length of time`},
 		{"a negative duration", base + "check_timeout: -5m\n", "isn't a length of time"},
 		{"a bad size", base + "runs: {max_output: 5 MB}\n", `"5 MB" isn't a size`},
-		{"a list where a mapping goes", base + "upkeep_server: [a]\n", "already defined"},
-		{"a mapping where a value goes", strings.Replace(base, "version: 1", "version: {a: 1}", 1), "cannot unmarshal"},
+		{"a list where a mapping goes", strings.Replace(base, "upkeep_server: {name: patch01.infra.example.com}",
+			"upkeep_server: [patch01.infra.example.com]", 1), "upkeep_server: expected keys and their values, got a list"},
+		{"a mapping where a value goes", strings.Replace(base, "version: 1", "version: {a: 1}", 1),
+			"version: expected a number, got keys and their values"},
+		{"a quoted number", strings.Replace(base, "version: 1", `version: "1"`, 1),
+			`version: expected a number, got "1"; write it without quotes`},
+		{"not a boolean", strings.Replace(base, "disruptive: true", "disruptive: maybe", 1),
+			`jobs.patch.disruptive: expected true or false, got "maybe"`},
+		{"a job indented too little", strings.Replace(base, "  check:\n    run:", "  check:\n  - run:", 1),
+			"jobs.check: expected a job: its keys, such as run and disruptive, got a list; is it indented one level too little?"},
+		{"a typo in a job", strings.Replace(base, "disruptive: true", "disruptiv: true", 1),
+			"jobs.patch: unknown key disruptiv; did you mean disruptive? (line 8)"},
+		{"a typo at the top", base + "post_chek: {}\n", "unknown key post_chek; did you mean post_check?"},
+		{"a key that is nothing like another", base + "colour: blue\n", "unknown key colour; the keys here are version, "},
+		{"a tab", strings.Replace(base, "    run: [/usr/libexec/upkeep/jobs/dnf-check]", "\trun: [x]", 1),
+			"line 6 has a tab; indent with spaces, never tabs"},
+		{"an emptied group", base + "group:\n", "group: has no value; leave the key out for a single agent"},
+		{"pre_check with no value", strings.Replace(base, `pre_check: [[/usr/libexec/upkeep/checks/tcp, "127.0.0.1:443"]]`,
+			"pre_check:", 1), "jobs.patch.pre_check: has no value; give one, or leave the key out"},
+		{"an empty job", strings.Replace(base, "  check:\n    run: [/usr/libexec/upkeep/jobs/dnf-check]\n", "  check:\n", 1),
+			"jobs.check: has no value"},
+		{"a part of a command that is nothing", strings.Replace(base, `"127.0.0.1:443"]]`+"\n    run:", `~]]`+"\n    run:", 1),
+			"jobs.patch.pre_check[0][1]: has no value; if you mean the text, quote it"},
+		{"every problem at once", strings.Replace(strings.Replace(base, "disruptive: true", "disruptiv: true", 1),
+			"version: 1", "version: one", 1), "version: expected a number, got \"one\""},
 		{"too large", base + "# " + strings.Repeat("x", MaxSize) + "\n", "at most"},
 	}
 	for _, tc := range tests {
@@ -285,6 +328,10 @@ func TestParseErrors(t *testing.T) {
 			_, err := Parse([]byte(tc.yaml))
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("got %v, want an error with %q", err, tc.want)
+			}
+			var pe *ParseError
+			if !errors.As(err, &pe) {
+				t.Fatalf("%T isn't a *ParseError", err)
 			}
 		})
 	}
@@ -349,6 +396,20 @@ func TestGroupHash(t *testing.T) {
 	}
 	if c1.Group.Hash() != c2.Group.Hash() {
 		t.Fatal("the same group written another way hashes differently")
+	}
+	// A list left out and an empty one are the same block.
+	noShared := strings.Replace(base+group, "  shared_check: [[/usr/libexec/upkeep/checks/tcp, \"web.infra.example.com:443\"]]\n", "", 1)
+	emptyShared := strings.Replace(base+group, "[[/usr/libexec/upkeep/checks/tcp, \"web.infra.example.com:443\"]]", "[]", 1)
+	c4, err := Parse([]byte(noShared))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c5, err := Parse([]byte(emptyShared))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c4.Group.Hash() != c5.Group.Hash() {
+		t.Fatal("shared_check: [] and no shared_check hash differently")
 	}
 	swapped := strings.Replace(base+group, "[web01.infra.example.com, web02.infra.example.com]",
 		"[web02.infra.example.com, web01.infra.example.com]", 1)

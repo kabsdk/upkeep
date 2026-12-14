@@ -13,11 +13,12 @@
 # There are no schedules or windows in this file, because the Upkeep server
 # owns those. Until Upkeep 0.1, names may still change.
 #
-# `upkeep-agent check-config` checks the file. Ansible runs it on every new
-# version before putting it in place, and the agent refuses a config it can't
-# use: an unknown key, a value that doesn't parse, a command written as a
-# string, a job that makes no sense, a file that isn't root's. Everything
-# left out below has the default shown.
+# `upkeep-agent check-config` checks the file; run it as root. Ansible runs it
+# on every new version before putting it in place, and again on every run, and
+# the agent refuses a config it can't use: an unknown key, a key with no
+# value, a value that doesn't parse, a command written as a string, a job that
+# makes no sense, a file that isn't root's. Everything left out below has the
+# default shown.
 #
 # Exit codes every script may use:
 #   0   ok
@@ -29,7 +30,9 @@
 # Every command is an argv list, never a shell string: the program's absolute
 # path, then its arguments. The program's file must be owned by root and
 # writable by root only, and so must every directory above it. Symbolic links
-# are followed, and checked the same way. Otherwise the config is refused.
+# are followed, and checked the same way. A script's #! interpreter is checked
+# too, and for #!/usr/bin/env, the program env finds. Otherwise the config is
+# refused.
 
 version: 1
 
@@ -78,7 +81,7 @@ checks: &checks
 #   pre_check, take lease, drain, run, reboot, undrain, post_check, release lease
 #
 # A job's name is a lower-case letter, then lower-case letters, digits and
-# hyphens. A job has at least one of pre_check, run, reboot: always and
+# hyphens. A job has at least one of pre_check, run, reboot: always or
 # post_check.
 #
 # disruptive: true   takes the group's lease (if the agent is in a group)
@@ -194,12 +197,16 @@ group:
 # The agent opens no port of its own. It writes its metrics (blocked since,
 # last success per job, the phase it is in and since when, and the lease
 # holder if it is a keeper) for node_exporter's textfile collector.
+# Left out, the agent writes no metrics.
 metrics:
   textfile: /var/lib/node_exporter/textfile_collector/upkeep.prom
 
+# The agent writes these as root. Every directory of them that exists must be
+# root's and writable by root only.
 paths:
   state: /var/lib/upkeep              # boot ID, sequence numbers, and lease/<group>.json on a keeper
-  log: /var/log/upkeep/jobs.log       # every job this agent ran, and who asked for it
+  log: /var/lib/upkeep/jobs.log       # every job this agent ran, and who asked for it. Not in
+                                      # /var/log, which syslog's group can write on Debian and Ubuntu
 
 # Root-only break-glass: `upkeep run <job>`, `upkeep unblock`,
 # `upkeep lease clear`, `upkeep reboot-limit override`.

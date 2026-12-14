@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -23,6 +24,7 @@ import (
 type Problem struct {
 	Field string
 	Msg   string
+	Line  int // the line in the file, for problems found while reading the YAML; 0 when not known
 }
 
 func (p Problem) String() string {
@@ -39,6 +41,8 @@ type Report struct {
 	Problems []Problem
 	// Warnings don't stop the agent, but something needs attention, such as a certificate that isn't there yet.
 	Warnings []Problem
+	// NotRead is why the file couldn't be read at all, or nil.
+	NotRead error
 
 	programs map[string]*programProblem // a program used in several commands is reported once
 	order    []string
@@ -68,9 +72,9 @@ func (r *Report) flushPrograms() {
 		p := r.programs[prog]
 		msg := p.err.Error()
 		if p.more > 0 {
-			msg += fmt.Sprintf(" (and %d more %s of it)", p.more, map[bool]string{true: "use", false: "uses"}[p.more == 1])
+			msg += fmt.Sprintf(" (and %d more %s of it)", p.more, plural(p.more))
 		}
-		r.Problems = append(r.Problems, Problem{p.field, msg})
+		r.Problems = append(r.Problems, Problem{Field: p.field, Msg: msg})
 	}
 	r.programs, r.order = nil, nil
 }
@@ -79,17 +83,18 @@ func (r *Report) flushPrograms() {
 func (r *Report) OK() bool { return len(r.Problems) == 0 }
 
 func (r *Report) problem(field, format string, a ...any) {
-	r.Problems = append(r.Problems, Problem{field, fmt.Sprintf(format, a...)})
+	r.Problems = append(r.Problems, Problem{Field: field, Msg: fmt.Sprintf(format, a...)})
 }
 
 func (r *Report) warn(field, format string, a ...any) {
-	r.Warnings = append(r.Warnings, Problem{field, fmt.Sprintf(format, a...)})
+	r.Warnings = append(r.Warnings, Problem{Field: field, Msg: fmt.Sprintf(format, a...)})
 }
 
 // CheckFile reads the config at path and checks it, with files checked as f says.
 //
-// The config file's own owner and mode are a warning here, because Ansible checks a copy of the file in its own
-// temporary directory before it puts it in place. The agent itself refuses a config that root doesn't own.
+// Only the config file itself is checked, not the directories above it, because Ansible checks a new config in a
+// temporary directory of its own before it puts it in place. Its owner and mode are a warning here; the agent refuses
+// to start with a config that root doesn't own or that others can write.
 func CheckFile(path string, f Files) *Report {
 	r := &Report{}
 	if abs, err := filepath.Abs(path); err == nil {
@@ -97,15 +102,28 @@ func CheckFile(path string, f Files) *Report {
 	}
 	data, err := readLimited(path)
 	if err != nil {
-		r.problem("", "%v", err)
+		r.NotRead = err
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			r.problem("", "%s doesn't exist; Ansible's role kabsdk.upkeep.agent writes it", show(path))
+		case errors.Is(err, fs.ErrPermission):
+			r.problem("", "%s can't be read as user %d; run check-config as root", show(path), os.Getuid())
+		default:
+			r.problem("", "%s: %v", show(path), err)
+		}
 		return r
 	}
-	if err := f.trusted(path, readable); err != nil {
+	if err := f.ownFile(path); err != nil {
 		r.warn("", "%v; the agent refuses to start with a config that root doesn't own or that others can write", err)
 	}
 	c, err := Parse(data)
 	if err != nil {
-		r.problem("", "%v", err)
+		var pe *ParseError
+		if errors.As(err, &pe) {
+			r.Problems = append(r.Problems, pe.Problems...)
+		} else {
+			r.problem("", "%v", err)
+		}
 		return r
 	}
 	r.Config = c
@@ -114,25 +132,25 @@ func CheckFile(path string, f Files) *Report {
 }
 
 func readLimited(path string) ([]byte, error) {
-	// Stat first: opening a FIFO or a device could block or read forever.
-	st, err := os.Stat(path)
-	if err != nil {
-		return nil, err
-	}
-	if !st.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s isn't a regular file", path)
-	}
-	fh, err := os.Open(path)
+	// Non-blocking, and checked once open: a FIFO or a device must not block or read forever.
+	fh, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer fh.Close()
+	st, err := fh.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("isn't a regular file")
+	}
 	data, err := io.ReadAll(io.LimitReader(fh, MaxSize+1))
 	if err != nil {
 		return nil, err
 	}
 	if len(data) > MaxSize {
-		return nil, fmt.Errorf("%s is more than %d bytes; a config is at most %d", path, MaxSize, MaxSize)
+		return nil, fmt.Errorf("is more than %d bytes; a config is at most %d", MaxSize, MaxSize)
 	}
 	return data, nil
 }
@@ -256,8 +274,7 @@ func checkTLS(c *Config, f Files, r *Report) {
 		{"tls.crl", c.TLS.CRL, readable},
 	}
 	for _, t := range files {
-		if !filepath.IsAbs(t.path) {
-			r.problem(t.field, "%q isn't an absolute path", t.path)
+		if !cleanPath(r, t.field, t.path) {
 			continue
 		}
 		err := f.trusted(t.path, t.k)
@@ -384,8 +401,8 @@ func checkCommand(f Files, r *Report, field string, cmd Command, peer bool) {
 	}
 	prog := cmd[0]
 	if !filepath.IsAbs(prog) || filepath.Clean(prog) != prog {
-		r.problem(field, "%q isn't a clean absolute path; give the program's full path, such as "+
-			"/usr/libexec/upkeep/checks/tcp", prog)
+		r.problem(field, "%s isn't a clean absolute path; give the program's full path, such as "+
+			"/usr/libexec/upkeep/checks/tcp", show(prog))
 		return
 	}
 	if err := f.trusted(prog, executable); err != nil {
@@ -410,33 +427,66 @@ func checkRebootLimit(c *Config, r *Report) {
 }
 
 func checkRuns(c *Config, r *Report) {
-	if !filepath.IsAbs(c.Runs.Spool) {
-		r.problem("runs.spool", "%q isn't an absolute path", c.Runs.Spool)
-	}
 	checkPositive(r, "runs.keep", c.Runs.Keep)
 	if c.Runs.MaxOutput.Bytes < 64<<10 {
 		r.problem("runs.max_output", "%s is too small; at least 64KB", c.Runs.MaxOutput)
 	}
 }
 
+// checkPaths checks where the agent writes as root: its state, its spool, its log, its socket and its metrics.
+// Directories that exist must be root's and writable by root only; the rest the agent makes itself.
 func checkPaths(c *Config, f Files, r *Report) {
-	for _, p := range []struct{ field, path string }{
-		{"paths.state", c.Paths.State},
-		{"paths.log", c.Paths.Log},
-		{"local_socket", c.LocalSocket},
+	for _, p := range []struct {
+		field, path string
+		dir         bool
+	}{
+		{"paths.state", c.Paths.State, true},
+		{"runs.spool", c.Runs.Spool, true},
+		{"paths.log", c.Paths.Log, false},
+		{"local_socket", c.LocalSocket, false},
 	} {
-		if !filepath.IsAbs(p.path) {
-			r.problem(p.field, "%q isn't an absolute path", p.path)
+		if !cleanPath(r, p.field, p.path) {
+			continue
+		}
+		check := f.writableFile
+		if p.dir {
+			check = f.writableDir
+		}
+		if err := check(p.path); err != nil {
+			r.problem(p.field, "%v; the agent writes here as root", about(p.path, err))
 		}
 	}
-	if t := c.Metrics.Textfile; t != "" {
-		if !filepath.IsAbs(t) || !strings.HasSuffix(t, ".prom") {
-			r.problem("metrics.textfile", "%q isn't an absolute path to a .prom file", t)
-		} else if _, err := f.FS.Lstat(filepath.Dir(t)); errors.Is(err, fs.ErrNotExist) {
-			r.warn("metrics.textfile", "%s doesn't exist; the agent's metrics won't reach node_exporter until it does",
-				filepath.Dir(t))
-		}
+	t := c.Metrics.Textfile
+	if t == "" {
+		return
 	}
+	if !cleanPath(r, "metrics.textfile", t) {
+		return
+	}
+	if !strings.HasSuffix(t, ".prom") {
+		r.problem("metrics.textfile", "%s isn't a .prom file, which node_exporter reads", show(t))
+		return
+	}
+	if _, err := f.FS.Lstat(filepath.Dir(t)); errors.Is(err, fs.ErrNotExist) {
+		r.warn("metrics.textfile", "%s doesn't exist; the agent's metrics won't reach node_exporter until it does",
+			show(filepath.Dir(t)))
+	} else if err := f.writableFile(t); err != nil {
+		// node_exporter's directory may belong to another user; the agent replaces the file, never writes into it.
+		r.warn("metrics.textfile", "%v; the agent replaces this file as root", about(t, err))
+	}
+}
+
+// cleanPath says whether p is a clean absolute path with no NUL, and notes a problem if it isn't.
+func cleanPath(r *Report, field, p string) bool {
+	switch {
+	case strings.ContainsRune(p, 0):
+		r.problem(field, "%s has a NUL character", show(p))
+	case !filepath.IsAbs(p) || filepath.Clean(p) != p:
+		r.problem(field, "%s isn't a clean absolute path, such as /var/lib/upkeep", show(p))
+	default:
+		return true
+	}
+	return false
 }
 
 func checkGroup(c *Config, f Files, r *Report) {
@@ -485,4 +535,11 @@ func (g *Group) Hash() string {
 	}
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
+}
+
+func plural(n int) string {
+	if n == 1 {
+		return "use"
+	}
+	return "uses"
 }

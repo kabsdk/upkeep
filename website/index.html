@@ -361,7 +361,8 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <p>The collection <code>kabsdk.upkeep</code> is in the repository's <code>ansible/</code> folder. Its role
       <code>kabsdk.upkeep.agent</code> installs <code>upkeep-agent</code> and writes
       <code>/etc/upkeep/agent.yaml</code>. The agent checks every new config before it replaces the old one, so a
-      config it can't use is never put in place, and the run fails with the agent's own message.</p>
+      config it can't use is never put in place, and the run fails with the agent's own message. Every run checks the
+      installed config again, and shows the agent's warnings.</p>
 <pre><code><span class="c"># group_vars/all.yml</span>
 upkeep_server_name: patch01.infra.example.com
 upkeep_agent_binary: "{{ playbook_dir }}/bin/upkeep-agent"   <span class="c"># until Upkeep has packages</span>
@@ -398,6 +399,9 @@ upkeep_agent_jobs:
     </table></div>
     <p>Install the jobs' scripts before the role runs. <code>ansible-doc -t role kabsdk.upkeep.agent</code> shows every
       variable.</p>
+    <p class="warn">Ansible reads variables as YAML 1.1, where <code>22:00</code> is the number 1320, <code>0755</code>
+      is 493 and <code>on</code> is true. Quote such command arguments. The role refuses any part of a command that
+      isn't text, and names the part.</p>
   </div>
 
   <div class="sub" id="config">
@@ -406,15 +410,17 @@ upkeep_agent_jobs:
       reboot limit. The complete file, with every key and its default, is <code>docs/agent.yaml</code> in the
       repository. It is read strictly:</p>
     <ul>
-      <li><b>Refused:</b> an unknown or duplicate key, a second YAML document, a value that doesn't parse, a command
-        written as a string, a job that does nothing, <code>drain</code> without <code>undrain</code>, a reboot or a
-        drain in a job that isn't <code>disruptive</code>, <code>{peer}</code> outside the peer checks, and a group
-        this agent isn't in.</li>
+      <li><b>Refused:</b> an unknown or duplicate key, a key with no value, a second YAML document, a value that
+        doesn't parse, a command written as a string, a job that does nothing, <code>drain</code> without
+        <code>undrain</code>, a reboot or a drain in a job that isn't <code>disruptive</code>, <code>{peer}</code>
+        outside the peer checks, and a group this agent isn't in.</li>
       <li><b>Files:</b> a command's program, and every directory above it, must be root's and writable by root only.
-        Symbolic links are followed and checked the same way. The certificates likewise, and the key readable by root
-        only.</li>
-      <li><b>Warnings,</b> which don't stop the agent: a certificate that isn't there yet, and a missing metrics
-        directory.</li>
+        Symbolic links are followed as the kernel follows them, and checked the same way. A script's <code>#!</code>
+        interpreter is checked too. The certificates must be root's, and the key readable by root only. Where the agent
+        writes as root, its state, spool, log and socket, every directory that exists must be root's and writable by
+        root only.</li>
+      <li><b>Warnings,</b> which don't stop the agent: a certificate that isn't there yet, and a metrics directory
+        that is missing or not root's.</li>
     </ul>
     <div class="tw"><table>
       <tr><th>Key</th><th>Default</th><th>Meaning</th></tr>
@@ -430,22 +436,28 @@ upkeep_agent_jobs:
 
   <div class="sub" id="check-config">
     <h3>check-config</h3>
-    <p><code>upkeep-agent check-config</code> checks <code>/etc/upkeep/agent.yaml</code>, or the file given. It exits 0
-      when the agent can use the config, and 1 when it can't. Every problem names the field, what is wrong and what is
-      expected:</p>
-<pre><code>$ upkeep-agent check-config
+    <p><code>upkeep-agent check-config</code> checks <code>/etc/upkeep/agent.yaml</code>, or the file given; run it as
+      root. It exits 0 when the agent can use the config, 1 when it can't, and 2 when it couldn't read the file. Every
+      problem names the field, what is wrong and what is expected:</p>
+<pre><code>$ sudo upkeep-agent check-config
 /etc/upkeep/agent.yaml: ok
   agent   ldap01.infra.example.com
   server  patch01.infra.example.com at patch01.infra.example.com:8443
   group   ldap: 2 members, keeper ldap01.infra.example.com, hash 3f2a9c0b1d4e
   jobs    check   run
-          patch   disruptive; pre-check, run, reboot if asked, post-check
-          reboot  disruptive; pre-check, reboot, post-check
+          patch   disruptive; pre_check, run, reboot: if_requested, post_check
+          reboot  disruptive; pre_check, reboot: always, post_check
 
-$ upkeep-agent check-config
+$ sudo upkeep-agent check-config
+/etc/upkeep/agent.yaml: 1 problem; the agent can't use it
+  jobs.patch: unknown key disruptiv; did you mean disruptive? (line 14)
+
+$ sudo upkeep-agent check-config
 /etc/upkeep/agent.yaml: 2 problems; the agent can't use it
   jobs.patch.reboot: "sometimes" isn't known; use never, if_requested or always
   jobs.patch.run: /usr/libexec/upkeep/jobs/dnf-patch is writable by its group (mode 0775); it must be writable by its owner only</code></pre>
+    <p>The YAML is read first: a key it doesn't know, or a value of the wrong kind, is reported before what the values
+      mean.</p>
     <p>Members of a group must show the same hash: it is how Upkeep finds a member whose group block differs.</p>
   </div>
 </section>

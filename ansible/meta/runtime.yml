@@ -1,2 +1,2 @@
 ---
-requires_ansible: ">=2.16.0"
+requires_ansible: ">=2.19.0"  # make ansible-test runs 2.20; ansible-lint knows no later minimum yet

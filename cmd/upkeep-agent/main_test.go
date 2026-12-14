@@ -73,8 +73,8 @@ func TestCheckConfigOK(t *testing.T) {
 		"  server  patch01.infra.example.com at patch01.infra.example.com:8443\n",
 		"  group   web: 2 members, keeper web01.infra.example.com, hash ",
 		"  jobs    check       run\n",
-		"          local-only  run; local socket only\n",
-		"          patch       disruptive; pre-check, run, reboot if asked, post-check\n",
+		"          local-only  run; remote: false\n",
+		"          patch       disruptive; pre_check, run, reboot: if_requested, post_check\n",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("no %q in\n%s", want, out.String())
@@ -113,24 +113,64 @@ func TestCheckConfigProblems(t *testing.T) {
 	}
 }
 
-func TestCheckConfigUnreadable(t *testing.T) {
+func TestCheckConfigMissing(t *testing.T) {
 	var out, errs bytes.Buffer
 	if code := checkConfig("/nonexistent/agent.yaml", agentconfig.Machine, &out, &errs); code != 1 {
 		t.Fatalf("exit %d", code)
 	}
-	if !strings.Contains(errs.String(), "/nonexistent/agent.yaml: 1 problem; the agent can't use it\n  stat ") {
+	want := "/nonexistent/agent.yaml: 1 problem; the agent can't use it\n" +
+		"  /nonexistent/agent.yaml doesn't exist; Ansible's role kabsdk.upkeep.agent writes it\n"
+	if errs.String() != want {
+		t.Errorf("got %q", errs.String())
+	}
+}
+
+func TestCheckConfigNotRoot(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	dir, files := machine(t)
+	path := writeConfig(t, dir, config)
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	var out, errs bytes.Buffer
+	if code := checkConfig(path, files, &out, &errs); code != 2 {
+		t.Fatalf("exit %d, want 2: %s", code, errs.String())
+	}
+	if !strings.Contains(errs.String(), "can't be read as user") || !strings.Contains(errs.String(), "run check-config as root") {
 		t.Errorf("got %s", errs.String())
+	}
+}
+
+func TestCheckConfigParseProblems(t *testing.T) {
+	dir, files := machine(t)
+	path := writeConfig(t, dir, strings.Replace(strings.Replace(config, "disruptive: true", "disruptiv: true", 1),
+		"version: 1", `version: "1"`, 1))
+	var out, errs bytes.Buffer
+	if code := checkConfig(path, files, &out, &errs); code != 1 {
+		t.Fatalf("exit %d", code)
+	}
+	want := path + ": 2 problems; the agent can't use it\n" +
+		"  version: expected a number, got \"1\"; write it without quotes (line 1)\n" +
+		"  jobs.patch: unknown key disruptiv; did you mean disruptive? (line 9)\n"
+	if errs.String() != want {
+		t.Errorf("got\n%s\nwant\n%s", errs.String(), want)
 	}
 }
 
 func TestUsage(t *testing.T) {
 	var out, errs bytes.Buffer
-	for _, args := range [][]string{nil, {"bogus"}, {"check-config", "a", "b"}} {
+	for _, args := range [][]string{nil, {"bogus"}, {"check-config", "a", "b"}, {"check-config", "--json"}} {
 		if code := run(args, &out, &errs); code != 2 {
 			t.Errorf("%v: exit %d, want 2", args, code)
 		}
 	}
 	if code := run([]string{"version"}, &out, &errs); code != 0 || !strings.HasPrefix(out.String(), "upkeep-agent ") {
 		t.Errorf("version: exit %d, %q", code, out.String())
+	}
+	out.Reset()
+	if code := run([]string{"check-config", "--help"}, &out, &errs); code != 0 || !strings.HasPrefix(out.String(), "Usage:") {
+		t.Errorf("check-config --help: exit %d, %q", code, out.String())
 	}
 }

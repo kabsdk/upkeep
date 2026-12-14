@@ -123,12 +123,12 @@ transient systemd unit over D-Bus, as `systemd-run` does
 | | |
 |---|---|
 | Unit | `upkeep-<run>-<step>.service` in `upkeep.slice`, such as `upkeep-1187-04.service` |
-| Command | `ExecStart` is the argv from the config, as it is. No shell |
+| Command | `ExecStartEx` is the argv from the config, as it is, with `no-env-expand`, so systemd expands no `$VAR`. No shell |
 | Input | `/dev/null` |
 | Output | stdout and stderr, in order, to `/var/lib/upkeep/runs/1187/04.out` |
 | Exit | an `ExecStopPost=` helper writes the result and exit status to `04.exit` |
 | Timeout | `RuntimeMaxSec=` is what is left of the phase's timeout; `TimeoutStopSec=30s` |
-| Environment | `UPKEEP_RUN`, `UPKEEP_JOB`, `UPKEEP_PHASE`, `UPKEEP_PEER`, `UPKEEP_FACTS` |
+| Environment | `UPKEEP_RUN`, `UPKEEP_JOB`, `UPKEEP_PHASE`, `UPKEEP_PEER`, `UPKEEP_FACTS`, and `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin` |
 
 The agent reads the output file as it grows, stamps each line and sends it.
 If the agent restarts, the command carries on, and the agent picks up where it
@@ -228,20 +228,31 @@ can't change it. A request for a job the config doesn't have is refused and
 logged on both sides.
 
 **The config is checked before it is used.** `upkeep-agent check-config`
-reads it strictly, and Ansible runs it on every new version before putting it
-in place, so a config the agent can't use never reaches it.
+reads it strictly. Ansible runs it on every new version before putting it in
+place, so a config the agent can't use never reaches it, and again at the end
+of every run, so a machine that changed under an unchanged config is found.
 
-- **Refused:** an unknown or duplicate key, a second YAML document, a value
-  that doesn't parse, a command written as a string, a job that does nothing,
-  drain without undrain, a reboot or a drain in a job that isn't disruptive,
-  `{peer}` outside the peer checks, and a group this agent isn't in.
+- **Refused:** an unknown or duplicate key, a key with no value, a second YAML
+  document, a value that doesn't parse, a command written as a string, a job
+  that does nothing, drain without undrain, a reboot or a drain in a job that
+  isn't disruptive, `{peer}` outside the peer checks, and a group this agent
+  isn't in.
 - **Files:** a command's program, and every directory above it, must be root's
-  and writable by root only. Symbolic links are followed and checked the same
-  way. The certificate files likewise, and the key readable by root only.
-- **Warnings:** a certificate file that isn't there yet, and a missing metrics
-  directory. The agent still runs local jobs, and says what it can't do.
+  and writable by root only. Symbolic links are followed as the kernel follows
+  them, and checked the same way. A script's `#!` interpreter is checked too,
+  and for `#!/usr/bin/env`, the program env would find on the units' `PATH`.
+  The certificate files must be root's, and the key readable by root only.
+  Where the agent writes as root (its state, spool, log and socket), every
+  directory that exists must be root's and writable by root only.
+- **Warnings:** a certificate file that isn't there yet, and a metrics
+  directory that is missing or not root's. The agent still runs local jobs,
+  and says what it can't do.
 - **Every problem names the field,** such as `jobs.patch.run`, what is wrong
-  and what is expected. A program used in several commands is reported once.
+  and what is expected, with the line for problems in the YAML itself. A
+  program used in several commands is reported once.
+- **Ansible's YAML 1.1.** Ansible reads variables as YAML 1.1, where `22:00`
+  is a number and `on` is true. The role refuses any part of a command that
+  isn't text after Ansible read it, and names the part to quote.
 
 So someone with access to Upkeep alone can start the jobs an agent has, see
 status and change schedules. They can't run anything else, change a script,

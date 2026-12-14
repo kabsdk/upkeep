@@ -7,6 +7,9 @@ argument_specs:
         (upkeep-agent check-config) before it replaces the old one, so a config it can't use is never put in place.
       - Install the jobs' scripts before this role runs. The agent refuses a command whose file isn't there, isn't
         root's, or can be written by anyone but root.
+      - Every run checks the installed config again, and shows the agent's warnings.
+      - Quote command arguments that YAML 1.1 reads as something else, such as "22:00", "0755" or "on". The role
+        refuses any part of a command that isn't text.
       - The agent doesn't run as a service yet; that comes with the job runner.
     options:
       upkeep_agent_binary:
