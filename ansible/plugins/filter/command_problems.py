@@ -1,18 +1,21 @@
 # Copyright: the Upkeep maintainers. Licensed as the rest of the collection.
-"""The filter kabsdk.upkeep.command_problems: every part of a command in an agent's config that isn't text.
+"""The filter kabsdk.upkeep.command_problems: every job name and part of a command that Ansible made into something else.
 
 Ansible reads variables as YAML 1.1, which turns some unquoted words into other values: 22:00 into 1320, 0755 into 493,
-on into true, ~ into null. The agent would run the result. This filter finds them, so the role can refuse the config
-and say which part to quote.
+on into true, ~ into null. A template such as "{{ port }}" gives a number too. The agent would run the result, or offer
+a job by another name. This filter finds them, so the role can refuse the config and say which to quote.
 """
+
+import datetime
 
 DOCUMENTATION = r"""
 name: command_problems
 author: Upkeep maintainers
-short_description: Every part of a command in an agent's config that isn't text
+short_description: Every job name and part of a command that YAML 1.1 or a template made into something other than text
 description:
-  - Takes the agent's config as the role builds it, and returns one message for each part of a command that isn't a
-    string, naming the field, such as C(jobs.patch.pre_check[0][1]).
+  - Takes the agent's config as the role builds it, and returns one message for each job name and each part of a
+    command that is a number, a boolean, a date or null instead of text, naming the field, such as
+    C(jobs.patch.pre_check[0][1]). A list or a mapping is left to the agent, which says what it expects.
 options:
   _input:
     description: The agent's config.
@@ -31,28 +34,35 @@ LISTS = ("pre_check", "post_check")  # lists of commands in a job
 SINGLE = ("drain", "run", "undrain")  # one command each
 
 
+WHY = "Ansible reads unquoted variables as YAML 1.1, where 22:00, 0755, on and ~ aren't text, and a template gives a "
+WHY += "number as a number."
+
+
+def _what(value):
+    """Says what a value YAML 1.1 or a template made is, or None for text, a list or a mapping."""
+    if value is None:
+        return "nothing (null)"
+    if isinstance(value, bool):  # before int: a bool is an int
+        return "the boolean %s" % str(value).lower()
+    if isinstance(value, (int, float)):
+        return "the number %s" % value
+    if isinstance(value, (datetime.date, datetime.datetime)):
+        return "the date %s" % value
+    if isinstance(value, (str, list, dict)):
+        return None
+    return "a value that isn't text"
+
+
 def _check(field, command, out):
     if not isinstance(command, list):
         return  # the agent itself says what is wrong with a command that isn't a list
     for i, part in enumerate(command):
-        if isinstance(part, str):
-            continue
-        if part is None:
-            what = "nothing (null)"
-        elif isinstance(part, bool):  # before int: a bool is an int
-            what = "the boolean %s" % str(part).lower()
-        elif isinstance(part, (int, float)):
-            what = "the number %s" % part
-        elif isinstance(part, list):
-            what = "a list"
-        elif isinstance(part, dict):
-            what = "a mapping"
-        else:
-            what = "a value that isn't text"
-        out.append(
-            "%s[%d] is %s, not text: Ansible reads unquoted variables as YAML 1.1, where 22:00, 0755, on and ~ "
-            "aren't text. Quote it as you wrote it." % (field, i, what)
-        )
+        what = _what(part)
+        if what:
+            out.append(
+                "%s[%d] is %s, not text: %s Quote it as you wrote it, or end its template with | string."
+                % (field, i, what, WHY)
+            )
 
 
 def _check_list(field, commands, out):
@@ -64,6 +74,10 @@ def _check_list(field, commands, out):
 def command_problems(config):
     out = []
     for name, job in (config.get("jobs") or {}).items():
+        what = _what(name)
+        if what:
+            out.append("jobs has a job named %s, not text: %s Quote the name." % (what, WHY))
+            name = str(name)
         if not isinstance(job, dict):
             continue
         for key in LISTS:

@@ -1,23 +1,26 @@
 #!/usr/bin/env bash
 # The agent role's test: kabsdk.upkeep.agent run on a machine with systemd (a container, reached with the docker
 # connection), as people run it: as a user of its own, deploy, with become through sudo.
-#   1. A first run installs the agent and writes a config the agent accepts, root's and mode 0640, and shows the
-#      agent's warnings (the certificates aren't there yet).
+#   1. A first run in check mode passes and changes nothing. A first run installs the agent and writes a config the
+#      agent accepts, root's and mode 0640, and shows the agent's warnings (the certificates aren't there yet).
 #   2. A second run changes nothing.
 #   3. A job whose script isn't there fails the run with the agent's own message, at its field, and the installed
 #      config stays as it was.
 #   4. Settings that would overwrite what the role writes are refused before anything changes.
 #   5. A new job changes the config, and the agent accepts it.
-#   6. A command argument Ansible's YAML 1.1 turns into a number (22:00 is 1320) is refused, with the part to quote.
-#   7. A directory above a script that became writable by others fails the run, though the config didn't change.
-# Usage: test/ansible/run.sh (make ansible-test). BASE_IMAGE=ubuntu:24.04 for another distribution; KEEP=1 leaves the
-# container running.
+#   6. A command argument Ansible's YAML 1.1 turns into a number (22:00 is 1320), a template that gives a number, and
+#      a job named on (true in YAML 1.1) are refused, each naming what to quote.
+#   7. A directory above a script that became writable by others fails the run, in check mode too, though the config
+#      didn't change.
+# Usage: test/ansible/run.sh [IMAGE] (make ansible-test). IMAGE, or BASE_IMAGE, is almalinux:9 unless given, such as
+# ubuntu:24.04; KEEP=1 leaves the container running.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 repo=$PWD
 [ -x bin/upkeep-agent ] || { echo "bin/upkeep-agent is missing: make build first" >&2; exit 1; }
 
-base=${BASE_IMAGE:-almalinux:9}
+[ $# -le 1 ] || { echo "usage: $0 [IMAGE]" >&2; exit 2; }
+base=${1:-${BASE_IMAGE:-almalinux:9}}
 tag=upkeep-ansible-test:$(echo "$base" | tr ':/' '--')
 name=upkeep-ansible-web01
 work=$(mktemp -d)
@@ -93,7 +96,9 @@ play() { # play LOG [ansible-playbook args]: run the test playbook, output in LO
 changed() { sed -n 's/.*web01.test.example *: .*changed=\([0-9]*\).*/\1/p' "$1"; }
 config_sum() { docker exec "$name" sha256sum /etc/upkeep/agent.yaml | cut -d' ' -f1; }
 
-# 1. A first run.
+# 1. A first run, in check mode, then for real.
+play "$work/0.log" --check || { cat "$work/0.log"; fail "1: the first run in check mode failed"; }
+if docker exec "$name" test -e /usr/bin/upkeep-agent; then fail "1: check mode installed the program"; fi
 play "$work/1.log" || { cat "$work/1.log"; fail "1: the first run failed"; }
 out=$(docker exec "$name" upkeep-agent check-config) || fail "1: the agent refuses the config it was given: $out"
 grep -q '^/etc/upkeep/agent.yaml: ok$' <<<"$out" || fail "1: check-config said: $out"
@@ -128,7 +133,8 @@ grep -q 'upkeep_agent_settings sets agent_name' "$work/4.log" || { cat "$work/4.
 ok "4: settings can't overwrite what the role writes"
 
 # 5. A new job.
-play "$work/5.log" -e '{"upkeep_agent_jobs": {"check": {"run": ["/usr/libexec/upkeep/jobs/dnf-check"]}, "update": {"disruptive": true, "run": ["/usr/libexec/upkeep/jobs/dnf-patch"], "reboot": "always"}}}' ||
+jobs5='{"upkeep_agent_jobs": {"check": {"run": ["/usr/libexec/upkeep/jobs/dnf-check"]}, "update": {"disruptive": true, "run": ["/usr/libexec/upkeep/jobs/dnf-patch"], "reboot": "always"}}}'
+play "$work/5.log" -e "$jobs5" ||
 	{ cat "$work/5.log"; fail "5: the run failed"; }
 [ "$(changed "$work/5.log")" = 1 ] || { cat "$work/5.log"; fail "5: want exactly one change, the config"; }
 docker exec "$name" upkeep-agent check-config | grep -q 'update  disruptive; run, reboot' || fail "5: the new job isn't there"
@@ -142,16 +148,38 @@ if play "$work/6.log" -e "@$work/yaml11.yml"; then
 fi
 grep -q 'jobs.patch.pre_check\[0\]\[1\] is the number 1320, not text' "$work/6.log" || { cat "$work/6.log"; fail "6: no message naming the part"; }
 [ "$(config_sum)" = "$before" ] || fail "6: the installed config changed"
-ok "6: a command part Ansible's YAML 1.1 changed is refused, naming the part to quote"
+printf 'ldap_port: 636\nupkeep_agent_jobs:\n  patch:\n    disruptive: true\n    pre_check:\n      - [/usr/libexec/upkeep/checks/tcp, "{{ ldap_port }}"]\n    run: [/usr/libexec/upkeep/jobs/dnf-patch]\n' >"$work/template.yml"
+if play "$work/6t.log" -e "@$work/template.yml"; then
+	fail "6: a template that gives a number was installed"
+fi
+grep -q 'jobs.patch.pre_check\[0\]\[1\] is the number 636, not text: .* end its template with | string' "$work/6t.log" ||
+	{ cat "$work/6t.log"; fail "6: no message for the template"; }
+printf 'upkeep_agent_jobs:\n  on:\n    run: [/usr/libexec/upkeep/jobs/dnf-check]\n' >"$work/on.yml"
+if play "$work/6o.log" -e "@$work/on.yml"; then
+	fail "6: a job named on was installed as true"
+fi
+grep -q 'jobs has a job named the boolean true, not text' "$work/6o.log" || { cat "$work/6o.log"; fail "6: no message for the job name"; }
+[ "$(config_sum)" = "$before" ] || fail "6: the installed config changed"
+ok "6: what Ansible's YAML 1.1 or a template changed is refused, naming what to quote"
 
-# 7. The machine changed under an unchanged config: a directory above a script is now writable by its group.
+# 7. The machine changed under an unchanged config: a directory above a script is now writable by its group. The
+# variables are those of 5, so that the config doesn't change and only the check of the installed config can fail.
+# The check of the installed config is the one task that runs check-config with no file: validate gives it a copy.
+failed_check() { grep -q '^fatal: .*"cmd": \["/usr/bin/upkeep-agent", "check-config"\]' "$1"; }
 docker exec "$name" chmod 0775 /usr/libexec
-if play "$work/7.log"; then
+if play "$work/7c.log" --check -e "$jobs5"; then
+	docker exec "$name" chmod 0755 /usr/libexec
+	fail "7: the run in check mode passed with a script others can replace"
+fi
+if play "$work/7.log" -e "$jobs5"; then
 	docker exec "$name" chmod 0755 /usr/libexec
 	fail "7: the run passed with a script others can replace"
 fi
 docker exec "$name" chmod 0755 /usr/libexec
 grep -q 'directory /usr/libexec is writable by its group' "$work/7.log" || { cat "$work/7.log"; fail "7: no message"; }
-ok "7: every run checks the installed config, and fails when the machine changed under it"
+grep -q 'directory /usr/libexec is writable by its group' "$work/7c.log" || { cat "$work/7c.log"; fail "7: no message in check mode"; }
+failed_check "$work/7.log" || { cat "$work/7.log"; fail "7: another task failed"; }
+failed_check "$work/7c.log" || { cat "$work/7c.log"; fail "7: another task failed in check mode"; }
+ok "7: every run, in check mode too, checks the installed config, and fails when the machine changed under it"
 
 echo "all $pass passed on $base"

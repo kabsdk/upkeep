@@ -356,7 +356,11 @@ func TestParseErrors(t *testing.T) {
 			"  d: &d {<<: [*c, *c, *c, *c, *c, *c, *c, *c, *c, *c]}\n" +
 			"  e: &e {<<: [*d, *d, *d, *d, *d, *d, *d, *d, *d, *d]}\n" +
 			"  f: &f {<<: [*e, *e, *e, *e, *e, *e, *e, *e, *e, *e]}\n" +
-			"  g: &g {<<: [*f, *f, *f, *f, *f, *f, *f, *f, *f, *f]}\n", "too many aliases"},
+			"  g: &g {<<: [*f, *f, *f, *f, *f, *f, *f, *f, *f, *f]}\n", "more than 100000 values, with its aliases followed"},
+		{"aliases inside a command", "checks:\n  - &c [" + strings.Repeat("a, ", 999) + "a]\n" +
+			strings.Replace(base, `pre_check: [[/usr/libexec/upkeep/checks/tcp, "127.0.0.1:443"]]`,
+				"pre_check: ["+strings.Repeat("*c, ", 999)+"*c]", 1), "more than 100000 values"},
+		{"a great many problems", base + "checks: [" + strings.Repeat("~, ", 100000) + "~]\n", "and more; these are the first 50"},
 		{"too large", base + "# " + strings.Repeat("x", MaxSize) + "\n", "at most"},
 	}
 	for _, tc := range tests {

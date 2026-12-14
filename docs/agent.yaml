@@ -31,8 +31,8 @@
 # path, then its arguments. The program's file must be owned by root and
 # writable by root only, and so must every directory above it. Symbolic links
 # are followed, and checked the same way. A script's #! interpreter is checked
-# too, and for #!/usr/bin/env, the program env finds. Otherwise the config is
-# refused.
+# too, and for #!/usr/bin/env, the program env finds and every directory it
+# looks in on the way. Otherwise the config is refused.
 
 version: 1
 

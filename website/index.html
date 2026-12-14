@@ -400,8 +400,9 @@ upkeep_agent_jobs:
     <p>Install the jobs' scripts before the role runs. <code>ansible-doc -t role kabsdk.upkeep.agent</code> shows every
       variable.</p>
     <p class="warn">Ansible reads variables as YAML 1.1, where <code>22:00</code> is the number 1320, <code>0755</code>
-      is 493 and <code>on</code> is true. Quote such command arguments. The role refuses any part of a command that
-      isn't text, and names the part.</p>
+      is 493 and <code>on</code> is true, and a template such as <code>"{{ port }}"</code> gives a number when the
+      variable is one. Quote such command arguments and job names, and write <code>"{{ port | string }}"</code>. The
+      role refuses a job name or a part of a command that isn't text, and names it.</p>
   </div>
 
   <div class="sub" id="config">
@@ -416,9 +417,10 @@ upkeep_agent_jobs:
         outside the peer checks, and a group this agent isn't in.</li>
       <li><b>Files:</b> a command's program, and every directory above it, must be root's and writable by root only.
         Symbolic links are followed as the kernel follows them, and checked the same way. A script's <code>#!</code>
-        interpreter is checked too. The certificates must be root's, and the key readable by root only. Where the agent
-        writes as root, its state, spool, log and socket, every directory that exists must be root's and writable by
-        root only.</li>
+        interpreter is checked too; for <code>#!/usr/bin/env name</code>, so is the program env finds, and every
+        directory env looks in before it. The certificates must be root's, and the key readable by root only. Where
+        the agent writes as root, its state, spool, log and socket, every directory that exists must be root's and
+        writable by root only, and a file already there must be a regular file or a socket, never a link.</li>
       <li><b>Warnings,</b> which don't stop the agent: a certificate that isn't there yet, and a metrics directory
         that is missing or not root's.</li>
     </ul>

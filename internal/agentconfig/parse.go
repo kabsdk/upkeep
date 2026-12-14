@@ -51,11 +51,14 @@ func Parse(data []byte) (*Config, error) {
 	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
 		return nil, parseError("the file has more than one YAML document; a config is one")
 	}
-	w := walker{}
+	w := walker{seen: map[Problem]bool{}}
 	w.check(&root, reflect.TypeFor[Config](), "", use{})
 	if len(w.problems) > 0 {
-		ps := dedupe(w.problems)
+		ps := w.problems
 		slices.SortStableFunc(ps, func(a, b Problem) int { return a.Line - b.Line })
+		if w.more {
+			ps = append(ps, Problem{Msg: fmt.Sprintf("and more; these are the first %d", maxProblems)})
+		}
 		return nil, &ParseError{Problems: ps}
 	}
 
@@ -77,7 +80,9 @@ const notWalked = "the config can't be decoded: "
 // it walked to get there.
 type walker struct {
 	problems []Problem
+	seen     map[Problem]bool
 	visits   int
+	more     bool // problems after maxProblems were left out
 }
 
 // use is where a node is used: inside an alias, problems are told at the line of the alias, which is where the value
@@ -87,10 +92,10 @@ type use struct {
 	alias string
 }
 
-// maxVisits bounds the walk, which follows aliases: a few lines of nested aliases can stand for billions of nodes.
-// maxProblems is more than anyone reads before fixing the first.
+// maxVisits bounds the walk, which follows aliases: a few lines of nested aliases can stand for billions of values,
+// and a config stands for a few hundred. maxProblems is more than anyone reads before fixing the first.
 const (
-	maxVisits   = 1_000_000
+	maxVisits   = 100_000
 	maxProblems = 50
 )
 
@@ -116,14 +121,27 @@ func (w *walker) add(path string, at use, n *yaml.Node, msg string) {
 		line = at.line
 		where = fmt.Sprintf(" (line %d, through the alias *%s)", line, at.alias)
 	}
-	w.problems = append(w.problems, Problem{Field: path, Msg: msg + where, Line: line})
+	w.note(Problem{Field: path, Msg: msg + where, Line: line})
+}
+
+// note keeps a problem, once, and no more than maxProblems.
+func (w *walker) note(p Problem) {
+	switch {
+	case w.seen[p]:
+	case len(w.problems) >= maxProblems:
+		w.more = true
+	default:
+		w.seen[p] = true
+		w.problems = append(w.problems, p)
+	}
 }
 
 // visit counts a node and says whether to look at it: not after maxVisits, nor after maxProblems.
 func (w *walker) visit() bool {
 	w.visits++
 	if w.visits == maxVisits+1 {
-		w.problems = append(w.problems, Problem{Msg: "the YAML has too many aliases inside aliases to be read"})
+		w.note(Problem{Msg: fmt.Sprintf("the YAML stands for more than %d values, with its aliases followed; "+
+			"a config is far smaller", maxVisits)})
 	}
 	return w.visits <= maxVisits && len(w.problems) < maxProblems
 }
@@ -328,6 +346,9 @@ func (w *walker) command(n *yaml.Node, path string, at use) {
 		return
 	}
 	for i, e := range n.Content {
+		if !w.visit() {
+			return
+		}
 		p := fmt.Sprintf("%s[%d]", path, i)
 		inner := at
 		if e.Kind == yaml.AliasNode && inner.line == 0 {
@@ -564,14 +585,4 @@ func distance(a, b string) int {
 		prev = cur
 	}
 	return prev[len(b)]
-}
-
-func dedupe(ps []Problem) []Problem {
-	var out []Problem
-	for _, p := range ps {
-		if !slices.Contains(out, p) {
-			out = append(out, p)
-		}
-	}
-	return out
 }

@@ -115,6 +115,11 @@ func CheckFile(path string, f Files) *Report {
 	}
 	if err := f.ownFile(path); err != nil {
 		r.warn("", "%v; the agent refuses to start with a config that root doesn't own or that others can write", err)
+	} else if path == DefaultPath {
+		// The installed config, and not a copy Ansible is checking in a directory of its own: its directories too.
+		if err := f.writableDir(filepath.Dir(path)); err != nil {
+			r.warn("", "%v; whoever can write there can replace the config", about(filepath.Dir(path), err))
+		}
 	}
 	c, err := Parse(data)
 	if err != nil {
@@ -439,18 +444,19 @@ func checkPaths(c *Config, f Files, r *Report) {
 	for _, p := range []struct {
 		field, path string
 		dir         bool
+		want        fs.FileMode
 	}{
-		{"paths.state", c.Paths.State, true},
-		{"runs.spool", c.Runs.Spool, true},
-		{"paths.log", c.Paths.Log, false},
-		{"local_socket", c.LocalSocket, false},
+		{"paths.state", c.Paths.State, true, 0},
+		{"runs.spool", c.Runs.Spool, true, 0},
+		{"paths.log", c.Paths.Log, false, 0},
+		{"local_socket", c.LocalSocket, false, fs.ModeSocket},
 	} {
 		if !cleanPath(r, p.field, p.path) {
 			continue
 		}
-		check := f.writableFile
-		if p.dir {
-			check = f.writableDir
+		check := f.writableDir
+		if !p.dir {
+			check = func(path string) error { return f.writableFile(path, p.want) }
 		}
 		if err := check(p.path); err != nil {
 			r.problem(p.field, "%v; the agent writes here as root", about(p.path, err))
@@ -470,7 +476,7 @@ func checkPaths(c *Config, f Files, r *Report) {
 	if _, err := f.FS.Lstat(filepath.Dir(t)); errors.Is(err, fs.ErrNotExist) {
 		r.warn("metrics.textfile", "%s doesn't exist; the agent's metrics won't reach node_exporter until it does",
 			show(filepath.Dir(t)))
-	} else if err := f.writableFile(t); err != nil {
+	} else if err := f.writableFile(t, 0); err != nil {
 		// node_exporter's directory may belong to another user; the agent replaces the file, never writes into it.
 		r.warn("metrics.textfile", "%v; the agent replaces this file as root", about(t, err))
 	}

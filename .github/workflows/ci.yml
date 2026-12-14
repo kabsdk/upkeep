@@ -21,7 +21,7 @@ jobs:
         run: |
           go install honnef.co/go/tools/cmd/staticcheck@2026.2.2
           pipx install --include-deps ansible-core==2.20.1
-          pipx inject --include-apps ansible-core ansible-lint
+          pipx inject --include-apps ansible-core ansible-lint==26.11.1
           echo "$HOME/go/bin" >> "$GITHUB_PATH"
       - run: make check
 
@@ -38,4 +38,4 @@ jobs:
           ansible-galaxy collection install community.docker
       - run: make build
       - run: bash test/ansible/run.sh
-      - run: BASE_IMAGE=ubuntu:24.04 bash test/ansible/run.sh
+      - run: bash test/ansible/run.sh ubuntu:24.04

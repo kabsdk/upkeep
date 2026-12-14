@@ -8,7 +8,7 @@
       upkeep_agent_group instead.
     quiet: true
 
-- name: Check that every part of every command is text
+- name: Check that every job name and every part of every command is text
   ansible.builtin.assert:
     that: _upkeep_agent_config | kabsdk.upkeep.command_problems | length == 0
     fail_msg: "{{ _upkeep_agent_config | kabsdk.upkeep.command_problems }}"
@@ -21,6 +21,7 @@
     owner: root
     group: root
     mode: "0755"
+  register: _upkeep_agent_program
 
 - name: Create /etc/upkeep
   ansible.builtin.file:
@@ -39,15 +40,19 @@
     group: root
     mode: "0640"
     validate: /usr/bin/upkeep-agent check-config %s
+  register: _upkeep_agent_written
 
 # Every run: the installed config, with the installed program. It catches what changed on the machine since the config
-# was written, such as a script that others can now write, and shows the agent's warnings.
+# was written, such as a script that others can now write, and shows the agent's warnings. In check mode too, unless
+# the program or the config would change: then what is installed isn't what the run would leave.
 - name: Check the installed config
   ansible.builtin.command: /usr/bin/upkeep-agent check-config
   register: _upkeep_agent_check
   changed_when: false
+  check_mode: false
+  when: not (ansible_check_mode and (_upkeep_agent_program is changed or _upkeep_agent_written is changed))
 
 - name: Show the agent's warnings
   ansible.builtin.debug:
     msg: "{{ _upkeep_agent_check.stderr_lines }}"
-  when: _upkeep_agent_check.stderr | length > 0
+  when: _upkeep_agent_check.stderr | default('') | length > 0

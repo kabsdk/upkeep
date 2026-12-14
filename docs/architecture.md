@@ -239,11 +239,15 @@ of every run, so a machine that changed under an unchanged config is found.
   isn't in.
 - **Files:** a command's program, and every directory above it, must be root's
   and writable by root only. Symbolic links are followed as the kernel follows
-  them, and checked the same way. A script's `#!` interpreter is checked too,
-  and for `#!/usr/bin/env`, the program env would find on the units' `PATH`.
+  them, and checked the same way. A script's `#!` line is read as the kernel
+  reads it, and its interpreter is checked too. For `#!/usr/bin/env name`, so
+  is the program env would find on the units' `PATH`, and every directory env
+  looks in before it; env with options is refused.
   The certificate files must be root's, and the key readable by root only.
   Where the agent writes as root (its state, spool, log and socket), every
-  directory that exists must be root's and writable by root only.
+  directory that exists must be root's and writable by root only. A file
+  already there must be what the agent makes, a regular file or a socket, and
+  never a symbolic link.
 - **Warnings:** a certificate file that isn't there yet, and a metrics
   directory that is missing or not root's. The agent still runs local jobs,
   and says what it can't do.

@@ -137,6 +137,7 @@ func (f Files) resolve(path string, missingOK bool) (string, fs.FileInfo, error)
 			rest = ""
 		}
 		last := strings.TrimLeft(rest, "/") == ""
+		slash := last && rest != "" // "name/": the kernel wants a directory
 		switch part {
 		case ".":
 			continue
@@ -169,12 +170,12 @@ func (f Files) resolve(path string, missingOK bool) (string, fs.FileInfo, error)
 				cur = "/"
 			}
 			rest = target + "/" + rest
-			if last {
+			if last && !slash {
 				rest = target
 			}
 			continue
 		}
-		if last {
+		if last && !(slash && !fi.IsDir()) {
 			return next, fi, nil
 		}
 		if !fi.IsDir() {
@@ -200,20 +201,51 @@ func (f Files) writableDir(path string) error {
 	return f.checkDirInfo(real, fi)
 }
 
-// writableFile checks a file the agent writes as root, such as its job log: its directory as writableDir does, and
-// the file itself, if it is there, must be a file and not a link.
-func (f Files) writableFile(path string) error {
-	if err := f.writableDir(filepath.Dir(path)); err != nil {
+// writableFile checks a file the agent writes as root, such as its job log or its socket: its directory as writableDir
+// does, and the file itself, if it is there, must be of the type the agent makes, never a link, even to nothing.
+func (f Files) writableFile(path string, want fs.FileMode) error {
+	dir, name := filepath.Split(path)
+	if name == "" || name == "." || name == ".." {
+		return fmt.Errorf("%s doesn't end in a file name", show(path))
+	}
+	if err := f.writableDir(dir); err != nil {
 		return err
 	}
-	real, fi, err := f.resolve(path, true)
+	real, fi, err := f.resolve(dir, true)
 	if err != nil || fi == nil {
-		return err
+		return err // the directory isn't there yet, so neither is the file
 	}
-	if fi.Mode()&fs.ModeSymlink != 0 || real != filepath.Clean(path) {
+	fi, err = f.FS.Lstat(filepath.Join(real, name))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return fmt.Errorf("%s: %v", show(path), err)
+	case fi.Mode()&fs.ModeSymlink != 0:
 		return fmt.Errorf("%s is a symbolic link; the agent writes this file itself", show(path))
+	case fi.Mode().Type() != want:
+		return fmt.Errorf("%s is %s, not %s", show(path), typeName(fi.Mode().Type()), typeName(want))
 	}
 	return nil
+}
+
+// typeName says what type of file a mode is.
+func typeName(t fs.FileMode) string {
+	switch {
+	case t == 0:
+		return "a regular file"
+	case t&fs.ModeDir != 0:
+		return "a directory"
+	case t&fs.ModeSocket != 0:
+		return "a socket"
+	case t&fs.ModeNamedPipe != 0:
+		return "a named pipe"
+	case t&fs.ModeCharDevice != 0:
+		return "a character device"
+	case t&fs.ModeDevice != 0:
+		return "a block device"
+	}
+	return "a special file"
 }
 
 // ownFile checks only the config file itself, not the directories above it: Ansible checks a new config in a
@@ -295,7 +327,8 @@ func (f Files) checkFile(asGiven, real string, fi fs.FileInfo, k kind) error {
 }
 
 // checkInterpreter checks the program a script's "#!" line names, as the kernel would run it. For
-// "#!/usr/bin/env name", it also checks the program env would find on the units' PATH.
+// "#!/usr/bin/env name", it also checks the program env would find on the units' PATH, and every directory env looks
+// in before it.
 func (f Files) checkInterpreter(asGiven, real string, depth int) error {
 	head, err := f.FS.ReadHead(real, headSize)
 	if err != nil {
@@ -307,44 +340,92 @@ func (f Files) checkInterpreter(asGiven, real string, depth int) error {
 	if depth >= maxInterpreter {
 		return fmt.Errorf("%s: more than %d interpreters deep", show(asGiven), maxInterpreter)
 	}
-	line, _, _ := bytes.Cut(head[2:], []byte("\n"))
-	fields := strings.Fields(string(line))
-	if len(fields) == 0 {
-		return fmt.Errorf("%s has an empty #! line", show(asGiven))
+	interp, arg, err := shebang(head)
+	if err != nil {
+		return fmt.Errorf("%s: %w", show(asGiven), err)
 	}
-	interp := fields[0]
 	if !filepath.IsAbs(interp) {
 		return fmt.Errorf("%s: its #! line names %s, which isn't an absolute path", show(asGiven), show(interp))
 	}
 	if err := f.trustedDepth(interp, executable, depth+1); err != nil {
 		return fmt.Errorf("%s: its interpreter %w", show(asGiven), about(interp, err))
 	}
-	if filepath.Base(interp) != "env" || len(fields) < 2 {
+	interpReal, _, err := f.resolve(interp, false)
+	if err != nil {
+		return err
+	}
+	if filepath.Base(interp) != "env" && filepath.Base(interpReal) != "env" {
 		return nil
 	}
-	prog := fields[1]
-	if strings.HasPrefix(prog, "-") {
-		return fmt.Errorf("%s: its #! line gives env an option (%s), so the program it runs can't be checked; "+
-			"name the interpreter's absolute path instead", show(asGiven), prog)
-	}
-	if !filepath.IsAbs(prog) {
-		found := ""
-		for _, dir := range filepath.SplitList(UnitPath) {
-			if _, err := f.FS.Lstat(filepath.Join(dir, prog)); err == nil {
-				found = filepath.Join(dir, prog)
-				break
-			}
-		}
-		if found == "" {
-			return fmt.Errorf("%s: its #! line runs %s through env, and there is no %s on the units' PATH, %s",
-				show(asGiven), prog, prog, UnitPath)
-		}
-		prog = found
+	prog, err := f.envProgram(arg)
+	if err != nil {
+		return fmt.Errorf("%s: its #! line runs %s through env: %w", show(asGiven), show(arg), err)
 	}
 	if err := f.trustedDepth(prog, executable, depth+1); err != nil {
 		return fmt.Errorf("%s: the program its #! line runs through env, %w", show(asGiven), about(prog, err))
 	}
 	return nil
+}
+
+// shebang reads a "#!" line as Linux does: the interpreter up to the first space or tab, then everything after it,
+// less the spaces and tabs around it, as one argument. A line the kernel can't read whole, or with a control
+// character, such as the carriage return of a file written on Windows, is refused.
+func shebang(head []byte) (interp, arg string, err error) {
+	line, _, found := bytes.Cut(head[2:], []byte("\n"))
+	if !found && len(head) >= headSize {
+		return "", "", fmt.Errorf("its #! line is longer than %d bytes", headSize-2)
+	}
+	for _, b := range line {
+		if (b < ' ' && b != '\t') || b == 0x7f {
+			return "", "", errors.New("its #! line has a control character, such as the carriage return of a file " +
+				"written on Windows; the kernel would make it part of the name")
+		}
+	}
+	text := strings.Trim(string(line), " \t")
+	if text == "" {
+		return "", "", errors.New("its #! line is empty")
+	}
+	interp, arg, _ = strings.Cut(text, " ")
+	if i := strings.IndexAny(text, " \t"); i >= 0 {
+		interp, arg = text[:i], strings.TrimLeft(text[i:], " \t")
+	}
+	return interp, arg, nil
+}
+
+// envProgram is the program env runs for the argument a "#!" line gives it, found on the units' PATH as env finds
+// it. Every directory env looks in, up to the one it finds the program in, must be root's and writable by root only:
+// a program put in one of them earlier would be run instead.
+func (f Files) envProgram(arg string) (string, error) {
+	switch {
+	case arg == "":
+		return "", errors.New("it names no program")
+	case strings.HasPrefix(arg, "-"):
+		return "", fmt.Errorf("it gives env an option (%s), so the program env runs can't be checked; name the "+
+			"interpreter's absolute path instead", strings.Fields(arg)[0])
+	case strings.ContainsAny(arg, " \t"):
+		return "", errors.New("the kernel passes that to env as one name, spaces and all; name the interpreter's " +
+			"absolute path, and give its options there")
+	case filepath.IsAbs(arg):
+		return arg, nil
+	case strings.Contains(arg, "/"):
+		return "", errors.New("that is a relative path; name the interpreter's absolute path instead")
+	}
+	for _, dir := range filepath.SplitList(UnitPath) {
+		if err := f.writableDir(dir); err != nil {
+			return "", fmt.Errorf("env would look in %s, and %w", show(dir), err)
+		}
+		real, fi, err := f.resolve(dir, true)
+		if err != nil {
+			return "", err
+		}
+		if fi == nil {
+			continue
+		}
+		if _, err := f.FS.Lstat(filepath.Join(real, arg)); err == nil {
+			return filepath.Join(dir, arg), nil
+		}
+	}
+	return "", fmt.Errorf("there is no %s on the units' PATH, %s", arg, UnitPath)
 }
 
 func (f Files) owned(name string, fi fs.FileInfo) error {
