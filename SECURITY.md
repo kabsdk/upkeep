@@ -1,0 +1,21 @@
+# Security
+
+Upkeep starts jobs as root on every machine it manages, so a hole in it is a hole everywhere. Its design limits what
+a compromised Upkeep server can do: it can start only the jobs each agent's config already has, by name, and never
+send a command ([docs/architecture.md](docs/architecture.md), "What keeps it safe").
+
+## Reporting
+
+The repository is private. Report a vulnerability to the owner, kabsdk, directly, not in an issue or a pull request.
+Say what you found, how to reproduce it, and what it lets someone do.
+
+## What counts
+
+Anything that lets someone:
+
+- run a command, or pass an argument, environment variable or path to a script, from the server, the API, the UI or
+  the local socket;
+- take down more than one member of a group at once, or release a lease they don't hold;
+- connect as an agent or as the server without the matching certificate, or as a person without signing in;
+- read a key, token or password from logs, output, metrics or the UI;
+- make the agent trust a command file that isn't root-owned and writable only by root.

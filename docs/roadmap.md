@@ -1,0 +1,40 @@
+# Upkeep: roadmap
+
+Upkeep is built in increments. Each one is small enough to review in one
+sitting, works on its own, and is reviewed for security, deployment with
+Ansible and simple operation before it lands on `dev`
+([CONTRIBUTING.md](../CONTRIBUTING.md), [CHANGE_REVIEW.md](../CHANGE_REVIEW.md)).
+The plan for each one is in its pull request. This page only says what each
+increment delivers, and where it stands.
+
+The first goal is **0.1: the lab's single machines patched by Upkeep instead
+of Jenkins**. Groups and leases follow in 0.2, then the rest of the lab.
+
+## 0.1: single machines
+
+| # | Increment | Delivers | Status |
+|---|---|---|---|
+| 0 | Repository and process | This repository, the review process, the documentation site, decisions 18 and 19 | Done |
+| 1 | Agent config | `agent.yaml` loaded and checked strictly; `upkeep-agent check-config`; the `upkeep_agent` Ansible role writes the config and checks it before it is put in place | In progress |
+| 2 | Command runner | Each command in its own transient systemd unit (decision 17): output file, exit file, timeout, re-attaching after the agent restarts. Tested against a real systemd | |
+| 3 | Jobs on one machine | Phases, exit codes, results, facts, post-check retries and timeouts. `upkeep run <job>` as root through the local socket, and the agent's job log | |
+| 4 | Reboots | The reboot limit, the resume note and the boot ID; blocked, and `upkeep unblock`; metrics for node_exporter | |
+| 5 | Certificates | The `upkeep_ca` role: the CA key in Vault, the agent's key made on the machine, certificates with the right usage, the CRL | |
+| 6 | Server and connection | `upkeep-server`, `server.yaml` with the list of agents, the agent port, the gRPC stream and Hello; unknown names refused; quarantine. Where the server keeps its data is decided here | |
+| 7 | Runs over the stream | Job requests by name, live output, the spool and its acknowledgements, a year of history; the people API with API tokens; `upkeepctl` | |
+| 8 | UI, first part | OIDC sign-in, Fleet, an agent's page, a run's page with live output; Run now and Abort | |
+| 9 | Schedules | The schedules document with revisions, `upkeepctl schedules apply`, the Ansible task that applies it, schedule runs and their page | |
+| 10 | Packages and install | `.rpm` and `.deb` packages, the collection's site playbook, an install test on AlmaLinux and Ubuntu; the lab's scripts in `upkeep_scripts` | |
+| 11 | Lab, first machines | jen01 and ha02, then app01, game01, plex01, matrix01 and backup01 | |
+
+## 0.2: groups
+
+Groups and leases: the keeper's lease file, signed lease messages, peer and
+shared checks, the group hash, the group page. Then the lb, ldap and k3s
+groups, Ceph and storage01.
+
+## Later
+
+Revocation in full (decision 16), activity feed and alerts, the agent
+updating itself (open question 1), publishing the documentation on GitHub
+Pages.

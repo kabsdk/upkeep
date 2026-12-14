@@ -1,0 +1,76 @@
+# CLAUDE.md: standing rules for Upkeep
+
+Upkeep runs jobs on a fleet of Linux machines at the right time, and never on two members of a group at once. One
+Upkeep server decides **when**; each agent's config, written by Ansible, decides **what** a job does and **whether**
+it is safe.
+
+**Scope: a generic job runner** (decision 1). Upkeep knows phases, exit codes, output, groups, leases and reboots.
+It never knows a package manager, a kernel, a cluster or a service: that lives in scripts. Do not add an adapter, a
+parser of a tool's output, or a rollback (decision 4).
+
+**One server, no high availability** (decision 13). Nothing about safety depends on the server. Do not propose HA.
+
+| What | Where |
+| --- | --- |
+| Behaviour: the spec | [docs/architecture.md](docs/architecture.md) |
+| Decisions and their reasons | [docs/decisions.md](docs/decisions.md) |
+| The complete agent config | [docs/agent.yaml](docs/agent.yaml) |
+| What is built, and the increments to come | [docs/roadmap.md](docs/roadmap.md) |
+| The documentation for people who run it | [website/index.html](website/index.html), served locally by `make docs` |
+| Building, testing, the increments and branches | [CONTRIBUTING.md](CONTRIBUTING.md) |
+| How a change is reviewed | [CHANGE_REVIEW.md](CHANGE_REVIEW.md) |
+
+Read the spec, and the decisions it points to, before changing anything.
+
+## How it is set up, configured and run (decision 18)
+
+- **Ansible first for deployment and registering agents.** Installing the server and agents, certificates, each
+  agent's config and the server's list of agents come from the Ansible collection in `ansible/`. There is no button,
+  API call or join token that adds an agent. Every setting a feature adds is set by the collection in the same change.
+- **The API for configuration, with Ansible and `upkeepctl` as its clients.** Schedules are one document with a
+  revision. Jobs stay in the agent's config.
+- **The UI first for day-to-day work.** Status, run now, abort, pause, quarantine and output. The UI and `upkeepctl`
+  are thin clients of the API: logic and checks live behind the API, never in a client.
+
+## How to work
+
+1. **In increments** ([CONTRIBUTING.md](CONTRIBUTING.md)). One increment per branch and pull request, against `dev`.
+   It starts with a short plan in the pull request: what changes, what it means for security, for Ansible and for
+   the operator, and what is unclear, as questions.
+2. **Never decide an open question yourself.** Ask the owner, kabsdk. If something in the spec or a decision seems
+   wrong, say so and argue it. Do not silently work around it.
+3. **Every increment is reviewed for security, Ansible deployment and simple operation** before it merges, as
+   [CHANGE_REVIEW.md](CHANGE_REVIEW.md) describes.
+4. **Tests with the code.** Unit tests for logic; tests against a real systemd, in a container, for anything that
+   starts units, reboots or touches the machine; the Ansible role run twice, with nothing changed the second time.
+5. **Documentation in the same change.** When behaviour changes, update `docs/architecture.md`, `docs/agent.yaml`
+   if the config changed, `website/index.html` and `CHANGELOG.md`. A new decision is added to `docs/decisions.md` with
+   its reason.
+
+## Rules the code must never break
+
+- **The Upkeep server can only name a job.** No message from the server, and no API call, has a field for a command,
+  an argument, a script or an environment variable. Nothing a person or the server typed reaches a script.
+- **No shell, anywhere.** Commands are argv lists from the agent's config, run in transient systemd units
+  (decision 17). Never `sh -c`, never a string split into words.
+- **The agent never listens on a network port.** It dials the server. Its only socket is the root-only local one.
+- **The agent's config is the authority** for what runs and whether it is safe. The server shows it and can never
+  change it. Commands must be root-owned files that only root can write, or the agent refuses them.
+- **Fail closed.** An unknown key, a value that doesn't parse, a group whose members disagree, an agent that isn't in
+  the list: refuse, and say exactly what and where.
+- **Only the lease's holder releases it**, after Post-check passes. Root on the keeper can clear it. The server never
+  can, and a timer never does.
+- **Facts never change what the agent does.** Only exit codes do.
+- **Every action is audited**, on the server with who asked and why, and on the agent in its job log.
+- **No secrets** in logs, argv, metrics, the UI, API or CLI output. Keys never leave the machine they were made on.
+- **Each way in takes one kind of credential** (decision 19): agents a client certificate on the agent port; people
+  OIDC or an API token on the people port; root its user ID on the local socket.
+
+## Repository
+
+- The product is at the repository root: `cmd/`, `internal/`, the Ansible collection in `ansible/`, the documentation
+  site in `website/` (the UI demo is `website/demo/index.html`), the design in `docs/`.
+- Go 1.26, static binaries (`CGO_ENABLED=0`). Anything linked into a program must be under MIT, BSD, ISC, Apache-2.0
+  or MPL-2.0. The GPL family, the SSPL and the BUSL are not allowed.
+- Branches: `main` gets `dev` at milestones, by the owner. `dev` is where reviewed increments land. Each increment is
+  a branch `inc/NN-name` from `dev`.

@@ -1,0 +1,484 @@
+# Upkeep: architecture
+
+This is what Upkeep does, and the spec every change keeps to. What is
+decided, and why, is in [decisions.md](decisions.md). The complete agent
+config is in [agent.yaml](agent.yaml). What is built so far, and in which
+order the rest comes, is in [roadmap.md](roadmap.md). The demo UI is in
+[../website/demo/index.html](../website/demo/index.html).
+
+## In short
+
+Upkeep runs jobs on machines, at the right time, and never on two members of
+a group at once. Every machine runs an agent, which keeps a connection open to
+the Upkeep server.
+
+- The Upkeep server decides **when**: schedules, and people pressing Run.
+- Each agent's config, written by Ansible, decides **what** a job does and
+  **whether** it is safe right now.
+
+Upkeep knows no package manager, kernel or cluster. A job is a few scripts:
+check, run, check again. The agent owns the parts no script can do safely on
+its own: taking the group's lease, rebooting, and carrying on after the
+reboot. Nobody logs in to a machine to patch it, and no machine opens a port.
+
+## Words
+
+- **Upkeep server.** The one central service: schedules, UI, run history.
+  In the lab it is patch01.infra.aslot-int.dk.
+- **Agent.** A machine Upkeep runs jobs on, and the program on it. Always
+  shown by its full name, ldap01.infra.aslot-int.dk, as in its config.
+- **Group.** Agents that must never be down at the same time, such as the two
+  LDAP servers or the three Ceph nodes. Any number of members. It comes from
+  the agents' own configs.
+- **Single.** An agent in no group.
+- **Keeper.** The first member of a group. It holds the group's lease file.
+- **Lease.** Permission to do something disruptive in a group. One member
+  holds it at a time.
+- **Job.** A named set of scripts in the agent's config, such as `check`,
+  `patch` or `reboot`.
+- **Run.** One job on one agent, numbered per agent and job, like a Jenkins
+  build: `ldap02.infra.aslot-int.dk › patch #15`.
+- **Phase.** One part of a run: Pre-check, Take lease, Drain, Run, Reboot,
+  Undrain, Post-check, Release lease.
+- **Fact.** A `key=value` a script reports, such as `updates.pending=12`.
+  Upkeep shows facts but never acts on them.
+- **Schedule.** A job, a list of groups and agents, a window and how many run
+  at once. A schedule run is one firing of a schedule, numbered per schedule.
+- **Blocked.** A run changed something and didn't end healthy. The agent
+  takes no more disruptive jobs until root on the machine clears it.
+
+## The parts
+
+```
+        Upkeep server          schedules, UI, runs and output
+              ^
+              |                gRPC stream, always opened by the agent
+     +--------+--------+
+   agent    agent    agent     one on every machine
+     |
+  job scripts and checks       on the machine, installed by Ansible
+```
+
+- **Upkeep server.** Holds the schedules, the web UI, and every run with its
+  output. It can ask an agent to run a job by name. It can't say what the
+  job does, and it can't make the agent run it.
+- **Agent.** Dials the Upkeep server and keeps one gRPC stream open. It runs
+  each command in its own transient systemd unit, never through a shell,
+  streams its output, owns the lease and the reboot, and never listens on a
+  port.
+- **Scripts.** The actual work, installed by Ansible's `upkeep_scripts` role
+  and versioned with it: `dnf-check`, `dnf-patch`, `k8s-drain`,
+  `ceph-maintenance`, the checks. This is the only place that knows dnf,
+  Kubernetes, Ceph or ZFS. In the lab they come from today's autopatch role.
+
+## Jobs and phases
+
+A job is defined in the agent's config. The Upkeep server only knows its name.
+
+```yaml
+patch:
+  disruptive: true                      # takes the group's lease
+  pre_check: *checks
+  run: [/usr/libexec/upkeep/jobs/dnf-patch]
+  reboot: if_requested                  # if run exits 10
+  post_check: *checks
+```
+
+Every run goes through the same phases, in this order. A phase that isn't
+configured is skipped.
+
+| Phase | What happens | If it fails |
+|---|---|---|
+| Pre-check | The job's `pre_check` scripts. In a group, also the peer and shared checks | Failed, or Deferred on exit 12. Nothing changed |
+| Take lease | Disruptive jobs in a group: ask the keeper | Deferred: another member holds it |
+| Drain | Take the machine out of service: drain the node, enter maintenance | Deferred on exit 12, after Undrain. Otherwise Blocked |
+| Run | The job's `run` script | Blocked: it may be half done |
+| Reboot | When `run` exited 10, or `reboot: always`. Reboot limit and peer checks first | Limit says no: skipped, "reboot pending". Not back within `boot_timeout`: Blocked |
+| Undrain | Put the machine back in service. Runs whenever Drain started | Blocked |
+| Post-check | The job's `post_check` scripts, plus the shared checks. Retried every 30 s | Still failing after `give_up_after`: Blocked |
+| Release lease | Only after Post-check passes | |
+
+**The script contract.**
+
+- Every command is an argv list, never a shell string, in a root-owned file
+  that nobody else can write.
+- Exit codes:
+  - `0`: ok.
+  - `10`: ok, and a reboot is needed (Run only).
+  - `11`: nothing to do, so skip the rest of the job (Pre-check, Run).
+  - `12`: not now, nothing was changed (Pre-check, Drain).
+  - Anything else, a signal or a timeout: failed.
+- Scripts never reboot the machine themselves. They exit 10, and the agent
+  reboots it.
+- Scripts get `UPKEEP_RUN`, `UPKEEP_JOB`, `UPKEEP_PHASE`, `UPKEEP_PEER` and
+  `UPKEEP_FACTS`. Nothing the Upkeep server or a person typed ever reaches a
+  script.
+- Each phase has a timeout. At the timeout every process the script started
+  gets SIGTERM, then SIGKILL after 30 seconds.
+
+**How a command runs.** The agent starts each command of a phase as a
+transient systemd unit over D-Bus, as `systemd-run` does
+([decision 17](decisions.md)):
+
+| | |
+|---|---|
+| Unit | `upkeep-<run>-<step>.service` in `upkeep.slice`, such as `upkeep-1187-04.service` |
+| Command | `ExecStart` is the argv from the config, as it is. No shell |
+| Input | `/dev/null` |
+| Output | stdout and stderr, in order, to `/var/lib/upkeep/runs/1187/04.out` |
+| Exit | an `ExecStopPost=` helper writes the result and exit status to `04.exit` |
+| Timeout | `RuntimeMaxSec=` is what is left of the phase's timeout; `TimeoutStopSec=30s` |
+| Environment | `UPKEEP_RUN`, `UPKEEP_JOB`, `UPKEEP_PHASE`, `UPKEEP_PEER`, `UPKEEP_FACTS` |
+
+The agent reads the output file as it grows, stamps each line and sends it.
+If the agent restarts, the command carries on, and the agent picks up where it
+stopped: it follows the file of a unit that still runs, and reads `.exit` for
+one that has ended. A step with neither a unit nor an `.exit` was cut off by a
+reboot, which is an unexpected reboot: the agent is blocked.
+
+**Facts.** A script may write `key=value` lines to the file in `$UPKEEP_FACTS`.
+For example, `dnf-check` writes `updates.pending=12`, `updates.security=3` and
+`reboot.required=0`.
+
+- Keys match `[a-z][a-z0-9_.]{0,63}`, values are at most 256 bytes, and a run
+  reports at most 64 facts.
+- The UI shows each agent's latest facts, with the run that reported them and
+  when, and can show one fact as a column in the fleet.
+- Upkeep never interprets a fact, and a fact never changes what the agent
+  does. Swapping dnf for apt changes the script and nothing else.
+- One key is shown specially: `summary`, a line the UI shows as the run's
+  summary, such as "15 packages installed; reboot needed".
+
+**Reboots.** The agent owns them, because no script can hold a lease across
+its own reboot:
+
+1. It checks its reboot limit, and runs the peer checks again.
+2. It writes the run, the phase and its boot ID to disk.
+3. It reboots.
+4. On start, it reads that note before it dials. A new boot ID means it
+   carries on with Undrain and Post-check. A boot ID that changed in the
+   middle of a phase is an unexpected reboot, and the agent blocks.
+
+**Results.**
+
+| Result | Meaning |
+|---|---|
+| Succeeded | Everything passed |
+| Succeeded, reboot pending | Run asked for a reboot, but the reboot limit said no. The next run tries again |
+| Nothing to do | A script exited 11 |
+| Deferred | Not now: a peer is unhealthy, the lease is taken, or a script exited 12. Nothing changed |
+| Refused | Not started: no such job, offline or quarantined, blocked (for a disruptive job), group disagrees |
+| Aborted | Stopped by a person before Run started |
+| Failed | Pre-check failed. Nothing changed |
+| Blocked | Something changed and didn't end healthy. The agent keeps the lease, alerts and takes no more disruptive jobs until root runs `upkeep unblock` |
+
+There is no rollback. A blocked agent needs a person, and that person decides
+what to undo.
+
+**Abort.** A person can abort a run until its Run phase starts. Undrain runs
+if Drain started, and the lease is released. After Run has started, abort is
+refused, because the machine may be half updated.
+
+**Output.** The agent streams each phase's start and end, each command's
+exit code, and every line the command writes, stdout and stderr together in
+the order they were written, as they happen. While the stream is down, as
+during a reboot, it spools them to `/var/lib/upkeep/runs` and sends them when
+it reconnects. The Upkeep server keeps runs and their output for a year, and
+the agent for 30 days.
+
+## The connection
+
+- The agent dials the Upkeep server over mTLS on port 8443 and opens one
+  bidirectional gRPC stream. The Upkeep server never dials an agent.
+- A request names a job. It has no field for a command or an argument, so the
+  protocol can't express "run this".
+- Keepalive pings hold the stream open. The agent reconnects with a random
+  backoff.
+
+```proto
+service Upkeep {
+  rpc Session(stream AgentMsg) returns (stream ServerMsg);
+}
+// AgentMsg:  Hello{name, boot_id, version, config, group_hash, resuming[]},
+//            Accepted{run}, Refused{run, reason},
+//            PhaseStarted{run, phase, at}, Output{run, phase, stream, at, line},
+//            PhaseEnded{run, phase, exit_code, note, at}, Facts{run, at, map},
+//            RunEnded{run, result, summary}, LeaseMsg
+// ServerMsg: JobRequest{run, job, seq, boot_id, requested_by, reason},
+//            Abort{run}, Ack{run, upto}, LeaseMsg, Crl, Ping
+```
+
+`Ack` tells the agent which output the Upkeep server has stored, so the agent
+can drop it from its spool.
+
+The Upkeep server doesn't dial because then every machine, Ceph and storage01
+included, would listen on a port and need a server certificate, and the Upkeep
+server would need a way into every VLAN.
+
+## Who decides what
+
+- **The Upkeep server:** schedules and windows, the order of agents, how many
+  run at once, which agents are paused. Also the runs, the UI and the audit
+  log.
+- **The agent config:** the agent's name, its jobs and their scripts, its
+  group, its reboot limit.
+
+The agent sends its config when it connects. The Upkeep server shows it but
+can't change it. A request for a job the config doesn't have is refused and
+logged on both sides.
+
+So someone with access to Upkeep alone can start the jobs an agent has, see
+status and change schedules. They can't run anything else, change a script,
+take an agent out of its group or take a whole group down. They can still
+reboot single agents when those agents' limits allow, and delay jobs.
+
+**Set up by Ansible, configured through the API, run from the UI**
+([decision 18](decisions.md)):
+
+| What | Where it is done | Who can't |
+|---|---|---|
+| Installing the server and the agents, their certificates, the list of agents | Ansible only | Nobody adds an agent from the UI or the API |
+| What a job does: its commands, checks, group and reboot limit | the agent's config, written by Ansible | The API and the UI can show it, never change it |
+| When jobs run: schedules | the API: `upkeepctl schedules apply`, or Ansible running the same apply | The UI shows schedules and where they come from, and doesn't edit them |
+| Day to day: status, run now, abort, pause, quarantine, output | the UI first; also the API and `upkeepctl` | |
+| Unblock, clear a lease, override the reboot limit | root on the machine | The Upkeep server never can |
+
+The schedules are one document with a revision number. An apply replaces the
+whole document, and only if the revision it started from is still current, so
+Ansible and `upkeepctl` never silently overwrite each other. A paused schedule
+stays paused through an apply.
+
+**Schedules and groups are kept apart.** A schedule decides when. A group
+decides who may be down together. If ldap01 and ldap02 end up in schedules
+that run at once, nothing breaks: the lease still lets only one of them go.
+A mistake on the Upkeep server costs timing, never safety.
+
+## Groups and leases
+
+The group block is identical on every member. Ansible writes it once, from
+group_vars:
+
+```yaml
+group:
+  name: ldap
+  members:                       # patch order; the first is the keeper
+    - ldap01.infra.aslot-int.dk
+    - ldap02.infra.aslot-int.dk
+  peer_check: [...]              # run directly against every other member
+  shared_check: [...]            # the service as clients see it
+```
+
+- `agent_name` comes from the Ansible inventory, not from `hostname -f`. The
+  agent refuses to start if its name isn't in `members` exactly once, and
+  refuses to connect with a certificate for any other name.
+- Each agent sends a hash of its `group` block when it connects and with
+  every lease message. If someone changes the block on one member, the keeper
+  refuses that member, the Upkeep server alerts and schedules no member of
+  the group until they agree again.
+
+**The lease is a file on the keeper.**
+
+- `/var/lib/upkeep/lease/<group>.json` says `free`, or who holds the lease,
+  with an epoch, the holder's boot ID and since when. It is written
+  atomically: a temporary file, fsync, rename. That file is the lease.
+- **Taking it.** The keeper takes it by writing its own name. Any other
+  member asks the keeper through the Upkeep server. The keeper writes the
+  file first, then sends a grant signed with its own key.
+- **Giving it back.** Only the holder releases it, after its Post-check
+  passes. A timer never releases it. Only root on the keeper can clear it by
+  hand, with `upkeep lease clear`. The Upkeep server never can.
+- **Any size.** Every member asks the same keeper, so only one member is down
+  at a time. If the keeper itself is down, nobody gets the lease, which is
+  right: a member is already down.
+
+Agents never connect to each other. Lease messages travel over the streams
+that are already open, and the Upkeep server only routes them. Peer checks do
+reach the peers' services directly, such as LDAP or HAProxy, on those
+services' own ports.
+
+| Scenario | What stops it |
+|---|---|
+| The Upkeep server asks ldap01 and ldap02 to reboot at once | Both need the lease, and the file names one holder |
+| The same request arrives twice | The agent refuses a duplicate sequence number |
+| ldap02 holds the lease and never comes back | The file stays held until root on ldap01 clears it |
+| The agent program crashes in the middle of a run | The file still says held, and the phase carries on in its unit |
+| A hijacked Upkeep server forges or replays a grant or a release | Signatures checked against Ansible's CA, plus the nonce and epoch |
+
+## What keeps it safe
+
+1. **Jobs by name only.** The Upkeep server can pick a job the agent's config
+   has, and nothing else. Scripts, checks and the agent itself come from
+   Ansible. A hijacked Upkeep server can at worst start those jobs.
+2. **The agent's config decides.** Its jobs, its group and its peers come
+   from Ansible, so the Upkeep server can't split a group into singles.
+3. **Checks run on the agent,** against its peers' services directly, never
+   through the Upkeep server.
+4. **The agent only connects out.** No machine opens a port for Upkeep, and
+   no password is shared between machines.
+5. **Each agent has its own certificate, from Ansible.** The Upkeep server
+   doesn't hold the CA, so it can't create an identity or claim to be ldap02.
+6. **Lease messages are signed** by each agent's own key and checked against
+   Ansible's CA and `members`. The Upkeep server can relay them but can't
+   forge one.
+7. **Requests can't be replayed.** Each carries the agent's name, its boot ID
+   and a sequence number. Lease messages carry a nonce and an epoch.
+8. **A local reboot limit** on each agent, so nobody can reboot it over and
+   over.
+9. **An audit log on both sides.** The Upkeep server records who asked for
+   what, and why. The agent records every job it ran and who asked.
+
+## When something fails
+
+- **The Upkeep server is down.** Nothing new starts. A running job finishes,
+  a rebooted agent carries on by itself, and output is spooled until the
+  server is back. Alerts still fire, because they come through node_exporter.
+  A lease release waits, so that group stays blocked until the server is back.
+- **An agent loses its connection.** The UI shows it as lost at once. A
+  planned reboot shows as "rebooting" until `boot_timeout` runs out. The job
+  carries on, and its output arrives when it reconnects.
+- **The agent itself restarts mid-job.** The command keeps running in its
+  own unit. The agent finds it again when it starts, and carries on.
+- **A machine doesn't come back.** Its lease stays taken, so no other member
+  goes down too. An alert says so.
+- **A machine is rebuilt.** Ansible gives it a new key and certificate under
+  the same name and revokes the old one. Its peers need no change.
+
+## One Upkeep server
+
+There is one Upkeep server. Nothing about safety depends on it: jobs, groups
+and keys come from Ansible, leases live on the keepers, and alerts come from
+the agents. When it is down, jobs wait and nothing breaks. It runs its own
+`patch` job like any single agent, in its own schedule.
+
+If Upkeep ever needs HA, it will be three nodes with a quorum store (etcd or
+Raft), never two. Two nodes can't tell a dead peer from a cut network.
+
+## Certificates and revocation
+
+- **No join token.** Ansible runs a small CA for Upkeep, with its key in Vault
+  on the controller. On each machine it creates the agent's key, which never
+  leaves the machine, and installs a certificate for `agent_name`. The Upkeep
+  server's certificate comes from the same CA.
+- **Lifetime.** A year. Ansible renews at 60 days left, and an alert fires at
+  30.
+- **Usage.** Agents' certificates are for client use only (`clientAuth`), and
+  the Upkeep server's for server use only (`serverAuth`).
+- **The list of agents.** Ansible writes the agents' names into
+  `server.yaml` from the inventory. An agent with a valid certificate whose
+  name isn't in the list is refused, and that alerts.
+- **Revoking a compromised agent.**
+  1. An admin quarantines it in the UI. The Upkeep server drops its stream
+     and refuses it.
+  2. A playbook adds the certificate to the CRL, signs it, and writes it to
+     the Upkeep server and every agent. The Upkeep server also passes it on at
+     once. The CA signs the CRL, so the server can't forge one.
+  3. From then on, the keepers refuse its lease requests and members refuse
+     its grants. A lease it holds stays held until root on the keeper clears
+     it.
+
+## Sign-in, monitoring and UI
+
+- **Sign-in.** Each way in takes one kind of credential
+  ([decision 19](decisions.md)):
+
+  | Way in | Who | Credential |
+  |---|---|---|
+  | Agent port, 8443 | agents | a client certificate from the Upkeep CA, for a name in the list of agents |
+  | People port, 443 | people in a browser | OIDC as viewer, operator or admin; a second factor once per session for changes |
+  | People port, 443 | Ansible and scripts | an API token with a role and an expiry; its SHA-256 is in `server.yaml` |
+  | Local socket | root | the caller's user ID; on the server, the break-glass way in |
+
+  The agent port serves only the agents' stream, and the people port never
+  asks for a client certificate.
+- **Monitoring.** Each agent writes its own metrics for node_exporter's
+  textfile collector: blocked since, last success per job, and the phase it
+  is in and since when. A keeper also writes who holds its lease.
+  - **Alerts:**
+    - the Upkeep server is down;
+    - an agent is lost;
+    - a run is stuck in a phase;
+    - an agent is blocked;
+    - a job hasn't succeeded for N days;
+    - a group's members disagree;
+    - a certificate expires within 30 days.
+- **UI.** Built around agents, like Jenkins around jobs.
+  - **Fleet**, the landing page: a status line (connected, rebooting, lost,
+    blocked, running), what is running now, and Needs attention. Below them,
+    every agent under its group, singles last, with what it is doing now, its
+    last run per job and its next. A fact column is optional and off by
+    default.
+  - **An agent:** its jobs, and for each job a stage view: runs as rows,
+    phases as columns, with durations, the next run and the usual time per
+    phase. Then its facts, all its runs, its connection and its config.
+  - **A run:** phases on the left with time and exit code, and the output on
+    the right, live. It opens at the phase that failed. A running phase shows
+    how long it usually takes and when its timeout would block the agent.
+    The result says in words what it means: whether anything changed, and
+    whether the agent still takes jobs. What a script reported is quoted as
+    the script's words, apart from Upkeep's own. Abort and Run again.
+  - **A group:** its members, and a grid of each night's runs by member. The
+    lease is one line; its file and log are folded away.
+  - **Schedules:** each schedule and its runs, with every agent's phases side
+    by side. Pause, resume and run now are here; changing a schedule is done
+    through the API, and the page says so.
+  - **Activity:** one feed of runs, connections, alerts and what people did.
+  - A tree of groups and agents on the left of every page but Fleet.
+  - Schedules skip a blocked agent for disruptive jobs, and say so.
+
+## What Upkeep won't do
+
+- Know packages, kernels, package managers or clusters. Scripts do.
+- Roll anything back. A blocked agent waits for a person.
+- Run a command it was sent. There is no remote shell.
+- Hold checks, jobs or groups on the server.
+- Keep an inventory or report vulnerabilities; that's Telltale.
+
+## The lab's scripts
+
+The `upkeep_scripts` role installs these under `/usr/libexec/upkeep`. It is
+versioned and tested with Upkeep, so the "adapters" are scripts with tests,
+not code in the agent.
+
+| Script | Used by | Does |
+|---|---|---|
+| `jobs/dnf-check` | every agent, job `check` | `dnf check-update` and `needs-restarting -r`; writes facts |
+| `jobs/dnf-patch` | every agent, job `patch` | `dnf upgrade`, restarts what it updated, exits 10 if a reboot is needed |
+| `jobs/k8s-drain`, `jobs/k8s-uncordon` | k3s01-03 | cordon and drain within 15 minutes (exit 12 if a PodDisruptionBudget blocks), uncordon |
+| `jobs/ceph-maintenance` | ceph01-03 | enter and exit maintenance mode |
+| `checks/ceph-ok-to-stop`, `checks/ceph-health-ok` | ceph01-03 | `ok-to-stop` for its daemons; HEALTH_OK |
+| `checks/ceph-not-in-maintenance` | k3s01-03 | exit 12 while a Ceph node is in maintenance |
+| `checks/zfs-pool-ok` | storage01 | pool clean, no resilver, module built for the installed kernel |
+| `jobs/compose-update` | app01, matrix01 | pull and restart the given Compose stacks |
+| `checks/tcp`, `checks/unit-active`, and per-service checks | everywhere | |
+
+## What it's built from
+
+- Holdfast's agent foundation: a pinned server, OIDC, metrics and packaging.
+  Not its long-poll transport, and not its enrolment.
+- The lab's autopatch steps and checks, which become the scripts above.
+- FleetLock, Fedora CoreOS's reboot-lock protocol, as the model for the lease,
+  and kured's "reboot when the script says so" for the reboot.
+
+No existing product fits. Foreman, Uyuni/Salt, Rudder and ansible-pull run
+whatever the central server sends. AWX pushes over SSH. SSM and Azure Arc need
+a cloud. dnf-automatic has no groups, and kured covers only Kubernetes.
+
+## First deployment: the lab
+
+- **What it replaces.** The Jenkins autopatch and Compose update jobs, their
+  SSH rules, and the su_autopatch and su_compose_update accounts. After that,
+  Jenkins can go.
+- **Where the Upkeep server runs.** patch01.infra.aslot-int.dk, its own VM in
+  the services network: not in k3s, which would drain it, and not in VLAN
+  113. Agents reach it directly on port 8443.
+- **The order of the move.** One machine per commit:
+  1. jen01 and ha02, which nothing patches today.
+  2. app01, game01, plex01, matrix01 and backup01.
+  3. The lb and ldap groups.
+  4. The k3s nodes.
+  5. Ceph and storage01.
+
+  pve04 stays out.
+- **What it gains.** Ceph and storage01 get patched without opening a way in.
+  jen01's shared passwords and SSH reach disappear. Every run has its phases
+  and full output, per machine, as in Jenkins, kept for a year.

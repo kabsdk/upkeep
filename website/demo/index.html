@@ -1,0 +1,1211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Upkeep demo</title>
+<meta name="claude:search" content="An interactive demo of Upkeep, a generic job runner for a fleet of Linux machines running agents. Jobs are scripts defined in each agent's config; Upkeep runs them in fixed phases (pre-check, lease, drain, run, reboot, undrain, post-check) and never runs two members of a group at once. Each agent has a Jenkins-like page of jobs with a stage view of its runs, and each run shows its phases, time in phase and live console output. It looks like a clean operations console with a dark header, a tree of groups and agents, tables and a dark terminal log.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;700;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#101418);--ink:light-dark(#101418,#e8ecf0);--sl:light-dark(#56636f,#9ca9b6);--ln:light-dark(#e2e6ea,#2a333c);--pn:light-dark(#f4f6f8,#182028);--bd:light-dark(#c4ccd3,#3a4652);--hd:#101418;--y:#ffd84a;
+--ok:light-dark(#15784a,#4cc37f);--run:light-dark(#1b5fd6,#7fa9ff);--warn:light-dark(#995700,#f2b54d);--bad:light-dark(#c42d22,#ff7d71);--pend:light-dark(#c9d0d6,#66737f);--onrun:light-dark(#fff,#101418);
+--tok:light-dark(#e3f3ea,#14301f);--tbad:light-dark(#fbe3e0,#3f1c19);--twarn:light-dark(#fbefd9,#3b2e17);--trun:light-dark(#e1eafc,#1a2a48)}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html{scroll-padding-top:76px}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Manrope,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+button,input,select{font:inherit;color:inherit}
+a{color:inherit;text-underline-offset:3px}
+:focus-visible{outline:2px solid var(--run);outline-offset:2px}
+h1{font-size:clamp(24px,2.8vw,32px);line-height:1.15;margin:2px 0 4px;font-weight:800;overflow-wrap:anywhere}
+h2{font-size:18px;line-height:1.25;margin:28px 0 10px;font-weight:800}
+h3{font-size:15px;margin:16px 0 6px;font-weight:800}
+p{margin:0 0 10px}
+code{font:13px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--pn);padding:1px 5px;border-radius:4px}
+.muted{color:var(--sl);font-size:14px}
+.scr{color:var(--sl)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.sub{display:block;font-size:13px;color:var(--sl);font-weight:500}
+.dom{color:var(--sl);font-weight:500}
+.nm{text-decoration:none;white-space:nowrap}.nm b{font-weight:800}a.nm:hover b{text-decoration:underline}
+h1 .dom{font-weight:700}
+.top{position:sticky;top:0;z-index:20;background:var(--hd);color:#fff;display:flex;flex-wrap:wrap;align-items:center;gap:0 24px;padding:0 max(16px,2vw);min-height:56px}
+.top :focus-visible{outline-color:var(--y)}
+.brand{font-size:23px;font-weight:800;text-decoration:none;color:#fff;padding:9px 0}
+.nav{display:flex;gap:2px;flex:1 1 auto;overflow-x:auto}
+.nav a{flex:none;color:#b9c3cc;text-decoration:none;font-weight:700;padding:16px 12px 13px;border-bottom:3px solid transparent}
+.nav a:focus-visible,.tabs a:focus-visible{outline-offset:-3px}
+.nav a:hover{color:#fff}.nav a[aria-current]{color:#fff;border-color:var(--y)}
+.hr{display:flex;flex-wrap:wrap;gap:8px;padding:8px 0}
+.pill{display:inline-flex;align-items:center;gap:8px;padding:5px 12px;border-radius:99px;border:1px solid #3a4652;color:#dfe6ec;text-decoration:none;font-size:14px;white-space:nowrap}
+.pill:hover{border-color:#8b9aa8}
+.pill.bad{border-color:#ff7d71;color:#fff}
+.shell{display:grid;grid-template-columns:276px minmax(0,1fr)}
+.shell.notree{grid-template-columns:minmax(0,1fr)}.shell.notree .tree{display:none}
+.tree{position:sticky;top:56px;align-self:start;height:calc(100vh - 56px);overflow:auto;border-right:1px solid var(--ln);padding:10px 8px 40px;font-size:13.5px}
+.tree .th{font-size:12px;font-weight:800;color:var(--sl);text-transform:uppercase;letter-spacing:.05em;margin:14px 8px 4px}
+.tree a{display:flex;align-items:center;gap:8px;padding:3px 8px;border-radius:6px;text-decoration:none;white-space:nowrap}
+.tree a>span:last-child{overflow:hidden;text-overflow:ellipsis}
+.tree a:hover{background:var(--pn)}
+.tree a[aria-current]{background:var(--pn);box-shadow:inset 3px 0 0 var(--ink)}
+.tree .g{font-weight:800;margin-top:4px}
+.tree .m{padding-left:22px}
+main{padding:16px max(16px,3vw) 90px;max-width:1300px;width:100%}
+@media(max-width:1000px){.shell{grid-template-columns:minmax(0,1fr)}.tree{display:none}}
+.d{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--pend);flex:none}
+.d.ok{background:var(--ok)}.d.lost{background:none;border:2.5px solid var(--bad)}.d.run{background:var(--run);animation:pulse 1.2s infinite}.d.reb{background:none;border:2px solid var(--run)}.d.bad{background:var(--bad)}.d.blk{background:var(--bad);border-radius:2px}.d.warn{background:var(--warn)}
+.s{display:inline-flex;align-items:center;gap:7px;font-weight:700;white-space:nowrap}
+.s::before{content:"";width:9px;height:9px;border-radius:50%;background:currentColor;flex:none}
+.s.ok::before{background:var(--ok)}
+.s.run{color:var(--run)}.s.run::before{animation:pulse 1.2s infinite}
+.s.warn{color:var(--warn)}.s.bad{color:var(--bad)}.s.blk::before{border-radius:2px}.s.idle,.s.pend,.s.skip{color:var(--sl)}
+.s.big{font-size:18px}
+@keyframes pulse{50%{opacity:.3}}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:38px;padding:0 14px;border-radius:8px;border:1px solid var(--bd);background:var(--bg);color:var(--ink);font-weight:700;cursor:pointer;text-decoration:none;white-space:nowrap}
+.btn:hover:not(:disabled){background:var(--pn);border-color:var(--sl)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn.sm{min-height:32px;padding:0 10px;font-size:14px}
+.btn.go{background:var(--run);border-color:var(--run);color:var(--onrun)}
+.btn.go:hover:not(:disabled){background:var(--run);filter:brightness(1.08)}
+.btn.danger{color:var(--bad)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:0 13px;border-radius:99px;border:1px solid var(--bd);background:var(--bg);font-weight:700;font-size:14px;text-decoration:none;cursor:pointer}
+.chip:hover{background:var(--pn)}
+.chip[aria-current=true]{background:var(--pn);border-color:var(--ink);box-shadow:inset 0 -2px 0 var(--ink)}
+.chip span{color:var(--sl);font-variant-numeric:tabular-nums}
+.crumbs{font-size:14px;color:var(--sl);display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.crumbs a{color:var(--ink)}.crumbs i{font-style:normal;color:var(--bd)}
+.ph{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:10px 20px}
+.acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.line{display:flex;flex-wrap:wrap;gap:4px 18px;align-items:center;font-size:14px;margin:2px 0 6px}
+#x-now:not(:empty){margin:10px 0 0}
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--ln);margin:16px 0 4px;overflow-x:auto}
+.tabs a{flex:none;padding:10px 14px 9px;text-decoration:none;font-weight:700;color:var(--sl);border-bottom:3px solid transparent}
+.tabs a:hover{color:var(--ink)}.tabs a[aria-current]{color:var(--ink);border-color:var(--ink)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:10px 0 4px}
+.stat{display:block;padding:10px 14px;border:1px solid var(--ln);border-radius:10px;text-decoration:none}
+.stat b{display:block;font-size:26px;line-height:1.15;font-weight:800;font-variant-numeric:tabular-nums}
+.stat span{font-size:14px;color:var(--sl)}
+.stat:hover{border-color:var(--sl)}
+.stat.bad{border-color:var(--bad)}.stat.bad b{color:var(--bad)}.stat.run b{color:var(--run)}.stat.ok b{color:var(--ok)}
+.att{border:1px solid var(--ln);border-radius:12px;padding:2px 16px 6px;margin:12px 0 4px}
+.att h2{margin:10px 0 4px;font-size:16px}
+.att ul{list-style:none;margin:0;padding:0}
+.att li{display:flex;gap:10px;align-items:baseline;padding:7px 0;border-top:1px solid var(--ln)}
+.att li:first-child{border-top:0}
+.att .clear{color:var(--ok);font-weight:700;padding:2px 0 6px}
+.bar{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center;margin:18px 0 6px}
+.bar-r{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+input.f,select.f{border:1px solid var(--bd);border-radius:8px;min-height:36px;padding:0 10px;background:var(--bg)}
+input.f[type=search]{width:min(260px,100%)}
+label.fl{display:inline-flex;gap:8px;align-items:center;font-size:14px;color:var(--sl);font-weight:700}
+.tw{overflow-x:auto}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--ln);vertical-align:top}
+thead th{font-size:13px;color:var(--sl);font-weight:700;white-space:nowrap}
+tr.gh td{background:var(--pn);font-size:14px;padding:7px 10px}
+tr.gh a{font-weight:800}
+tr.sel td{background:var(--pn)}
+.jobs{display:flex;flex-wrap:wrap;gap:2px 14px}
+.jb{display:inline-flex;align-items:center;gap:6px;text-decoration:none;font-size:14px;white-space:nowrap}
+.jb small{color:var(--sl)}
+.jb:hover span{text-decoration:underline}
+table.sv th.c{text-align:center;white-space:normal;line-height:1.25;vertical-align:bottom;min-width:64px}
+table.sv td.c{text-align:center;font-variant-numeric:tabular-nums;font-size:13.5px;padding:8px;border-left:2px solid var(--bg);white-space:nowrap}
+table.sv td.c a{display:block;margin:-8px;padding:8px;text-decoration:none}
+table.sv td.c a:hover{text-decoration:underline}
+td.c.ok{background:var(--tok)}td.c.bad{background:var(--tbad)}td.c.warn{background:var(--twarn)}td.c.run{background:var(--trun);font-weight:700}td.c.skip,td.c.pend{color:var(--sl)}
+td.c.span{text-align:left;padding:8px 10px;white-space:normal}
+tr.next td{color:var(--sl);font-size:14px;border-bottom:1px dashed var(--bd)}
+.legend{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:13px;color:var(--sl);margin:6px 0}
+.legend span::before{content:"";display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-2px;background:var(--pn);border:1px solid var(--ln)}
+.legend .ok::before{background:var(--tok)}.legend .bad::before{background:var(--tbad)}.legend .warn::before{background:var(--twarn)}.legend .run::before{background:var(--trun)}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:14px;margin-top:12px}
+.card{border:1px solid var(--ln);border-radius:12px;padding:12px 16px}
+.card h2,.card h3{margin-top:2px}
+dl.kv{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 16px;margin:0}
+dl.kv dt{color:var(--sl);font-size:14px}dl.kv dd{margin:0}
+.banner{border:1px solid var(--bad);border-left-width:5px;border-radius:10px;padding:10px 14px;margin:10px 0}
+.banner.warn{border-color:var(--warn)}.banner.info{border-color:var(--run)}
+.banner b:first-child{margin-right:4px}
+pre.yaml{background:var(--pn);border-radius:10px;padding:12px 14px;overflow:auto;font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;margin:8px 0}
+details.more{border-top:1px solid var(--ln);margin-top:24px}
+details.more>summary{cursor:pointer;font-weight:800;padding:12px 0}
+.runl{display:grid;grid-template-columns:232px minmax(0,1fr);gap:20px;align-items:start;margin-top:16px}
+.phl{position:sticky;top:72px;border:1px solid var(--ln);border-radius:12px;padding:6px}
+.phl a{display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:0 9px;align-items:center;padding:7px 8px;border-radius:8px;text-decoration:none}
+.phl a:hover{background:var(--pn)}
+.phl a[aria-current]{background:var(--pn)}
+.phl a b{font-weight:700}
+.phl a small{grid-column:2/4;color:var(--sl);font-size:12.5px;line-height:1.35}
+.phl .t{font-variant-numeric:tabular-nums;font-size:13px;color:var(--sl)}
+.ic{display:inline-block;width:14px;height:14px;border-radius:50%;border:2px solid var(--pend);flex:none}
+.ic.ok{background:var(--ok);border-color:var(--ok)}.ic.run{border-color:var(--run);border-top-color:transparent;animation:spin 1s linear infinite}.ic.bad{background:var(--bad);border-color:var(--bad)}.ic.warn{background:var(--warn);border-color:var(--warn)}.ic.skip{border-style:dashed}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media(max-width:860px){.runl{grid-template-columns:minmax(0,1fr)}.phl{position:static}}
+.conbar{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;justify-content:space-between;margin-bottom:6px}
+.conbar label{display:inline-flex;gap:6px;align-items:center;font-size:14px;font-weight:700}
+.result{border-radius:10px;padding:10px 14px;margin:12px 0 0;border:1px solid var(--ln)}
+.result.bad{background:var(--tbad);border-color:var(--tbad)}.result.warn{background:var(--twarn);border-color:var(--twarn)}.result.ok{background:var(--tok);border-color:var(--tok)}.result.run{background:var(--trun);border-color:var(--trun)}
+.con{background:#0e1317;color:#d6dde3;border-radius:10px;font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow:hidden}
+.con details{border-top:1px solid #1d262e}.con details:first-child{border-top:0}
+.con summary{display:flex;gap:10px;align-items:center;padding:9px 14px;cursor:pointer;list-style:none;color:#e8ecf0;font-weight:700}
+.con summary::-webkit-details-marker{display:none}
+.con summary::before{content:"▸";color:#6f7e8c;width:10px}
+.con details[open]>summary::before{content:"▾"}
+.con summary .x{color:#8b9aa8;font-weight:500;margin-left:auto;text-align:right}
+.con summary>span:not(.x){flex:none}
+.nw{white-space:nowrap}
+.con .body{overflow-x:auto;padding:0 0 8px}
+.con .l{display:grid;grid-template-columns:5.4em max-content;gap:12px;padding:0 14px}
+.con .l span{white-space:pre}
+.con.wrap .l{grid-template-columns:5.4em minmax(0,1fr)}.con.wrap .l span{white-space:pre-wrap;overflow-wrap:anywhere}
+.con.nots .l{grid-template-columns:max-content}.con.nots.wrap .l{grid-template-columns:minmax(0,1fr)}.con.nots time{display:none}
+.con time{color:#5f6e7b}
+.con .cmd span{color:#fff;font-weight:700}.con .cmd span::before{content:"▶ ";color:#7fa9ff}
+.con .cmd .u{font-style:normal;font-weight:500;color:#8b9aa8}
+.con .cmd2 span{color:#cfd8e0}.con .cmd2 span::before{content:"+ ";color:#6f7e8c}
+.con .ag span{color:#93a4b4;font-style:italic}
+.con .ex span{color:#93a4b4}.con .ex.info span{color:#7fa9ff}.con .ex.warn span{color:#f2b54d}.con .ex.bad span{color:#ff8f85;font-weight:700}
+.con .note span{color:#ffd84a;white-space:pre-wrap}
+.con .empty{padding:0 14px 2px;color:#6f7e8c}
+.con .cur{padding:0 14px}.con .cur::after{content:"";display:inline-block;width:8px;height:15px;background:#d6dde3;margin-left:calc(5.4em + 12px);vertical-align:-3px;animation:pulse 1s infinite}
+.newl{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:15;background:var(--run);color:var(--onrun);border:0;border-radius:99px;padding:8px 16px;font-weight:800;cursor:pointer;box-shadow:0 6px 20px rgb(0 0 0/.25)}
+.feed{list-style:none;margin:0;padding:0}
+.feed li{display:grid;grid-template-columns:9.5em 7em minmax(0,1fr);gap:10px;padding:8px 0;border-top:1px solid var(--ln);font-size:14px}
+.feed time{color:var(--sl);font-variant-numeric:tabular-nums}
+.feed .k{font-weight:700;color:var(--sl)}
+@media(max-width:700px){.feed li{grid-template-columns:minmax(0,1fr)}
+ html{scroll-padding-top:8px}.top{position:relative}
+ table.jt th:nth-child(2),table.jt td:nth-child(2),table.jt th:nth-child(3),table.jt td:nth-child(3),table.jt th:nth-child(5),table.jt td:nth-child(5){display:none}
+ table.jt td.nw{white-space:normal}
+ table.ft thead{display:none}
+ table.ft tbody tr:not(.gh){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4px 12px;padding:10px 2px;border-bottom:1px solid var(--ln)}
+ table.ft tbody tr:not(.gh)[hidden]{display:none}
+ table.ft td{border:0;padding:0}
+ table.ft td:first-child,table.ft td:nth-child(4){grid-column:1/-1}
+ table.ft td:nth-child(6):empty{display:none}
+ table.ft td:nth-child(6):not(:empty)::before{content:attr(data-l) ": ";color:var(--sl);font-size:13px}
+ .stats{grid-template-columns:repeat(2,minmax(0,1fr))}.stat b{font-size:22px}
+ .con summary{flex-wrap:wrap}.con summary .x{flex-basis:100%;text-align:left;padding-left:44px}}
+.mx td.c{min-width:70px}
+.ord{display:flex;gap:4px}
+.frm{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:flex-end;margin:10px 0}
+.frm label{display:flex;flex-direction:column;gap:4px;font-size:14px;font-weight:700}
+.frm input{width:7em}
+.demo-btn{position:fixed;right:16px;bottom:16px;z-index:25;background:#2a333c;color:#fff;border:1px solid #3a4652;border-radius:99px;padding:9px 16px;font-weight:800;cursor:pointer;box-shadow:0 6px 20px rgb(0 0 0/.25)}
+.demo-btn:hover{background:#36414c}
+.side{position:fixed;top:0;right:0;bottom:0;width:min(520px,100%);background:var(--bg);border-left:1px solid var(--ln);box-shadow:-16px 0 40px rgb(0 0 0/.2);overflow-y:auto;z-index:30;padding:18px max(16px,3vw) 40px}
+.side header{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
+.side h2{margin:0;font-size:24px}
+.side h3{margin-top:22px}
+.dc{display:grid;gap:8px}
+.dc .row{border:1px solid var(--ln);border-radius:10px;padding:10px 12px}
+.dc .row p{margin:4px 0 8px;font-size:14px;color:var(--sl)}
+dialog{border:1px solid var(--bd);border-radius:14px;padding:22px;width:min(560px,calc(100% - 32px));background:var(--bg);color:var(--ink);box-shadow:0 20px 60px rgb(0 0 0/.35)}
+dialog::backdrop{background:light-dark(rgb(16 20 24/.55),rgb(0 0 0/.7))}
+dialog h2{margin:0 0 8px;font-size:22px}
+dialog label.l{display:block;font-weight:700;margin-top:14px;font-size:14px}
+dialog input[type=text]{width:100%;margin-top:4px}
+dialog .acts{justify-content:flex-end;margin-top:18px}
+.err{color:var(--bad);font-weight:700;min-height:1.2em;margin:8px 0 0}
+#toast{position:fixed;left:50%;bottom:70px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-weight:700;opacity:0;transition:opacity .2s;pointer-events:none;z-index:60;max-width:calc(100% - 32px)}
+#toast.on{opacity:1}
+</style>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#/">Upkeep</a>
+  <nav class="nav" aria-label="Main">
+    <a href="#/" data-v="fleet">Fleet</a>
+    <a href="#/schedules" data-v="schedules">Schedules</a>
+    <a href="#/activity" data-v="activity">Activity</a>
+  </nav>
+  <div class="hr"><a class="pill" id="h-conn" href="#/?f=notconn"></a><a class="pill" id="h-srv" href="#/server"></a></div>
+</header>
+<div class="shell notree" id="shell">
+  <aside class="tree" id="tree" aria-label="Groups and agents"></aside>
+  <main id="main"><p class="muted">Replaying 13 weeks of history…</p></main>
+</div>
+<button class="demo-btn" id="demo-btn" type="button" aria-expanded="false">Demo controls</button>
+<aside id="demo" class="side" hidden aria-label="Demo controls"></aside>
+<button class="newl" id="newl" type="button" hidden></button>
+<dialog id="dlg" aria-labelledby="m-title">
+  <form id="mform" method="dialog">
+    <h2 id="m-title"></h2>
+    <div id="m-body" class="muted"></div>
+    <label class="l" for="m-reason">Reason, for the audit log</label>
+    <input type="text" id="m-reason" class="f" autocomplete="off">
+    <div id="m-otp-row"><label class="l" for="m-otp">Second factor (asked once per session)</label>
+    <input type="text" id="m-otp" class="f" inputmode="numeric" autocomplete="one-time-code" placeholder="Any 6 digits in this demo"></div>
+    <p class="err" id="m-err" role="alert"></p>
+    <div class="acts"><button class="btn" type="button" id="m-cancel">Cancel</button><button class="btn go" type="submit" id="m-ok">Run</button></div>
+  </form>
+</dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<script>
+(()=>{'use strict';
+const $=s=>document.querySelector(s);
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// A seeded random generator, so the replayed history is the same on every load.
+let seed=1214;
+const R=()=>{seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296};
+const rnd=(a,b)=>a+R()*(b-a),rint=(a,b)=>Math.floor(rnd(a,b+1)),pick=a=>a[Math.floor(R()*a.length)];
+const hex=n=>Array.from({length:n},()=>'0123456789abcdef'[Math.floor(R()*16)]).join('');
+const fnv=s=>{let h=0x811c9dc5;for(const c of s){h^=c.charCodeAt(0);h=Math.imul(h,16777619)>>>0}return h.toString(16).padStart(8,'0')};
+const DOM='infra.aslot-int.dk',F=h=>h+'.'+DOM,LIB='/usr/libexec/upkeep/';
+const MIN=6e4,HOUR=36e5,DAY=864e5;
+const pad=n=>String(n).padStart(2,'0');
+const DOW=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'],DOWL=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'],MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const K=n=>`5.14.0-503.${n}.1.el9_5`;
+const at=(base,dd,hhmm)=>{const d=new Date(base);d.setDate(d.getDate()+dd);const [h,m]=hhmm.split(':');d.setHours(+h,+m,0,0);return d.getTime()};
+const dayStart=t=>{const d=new Date(t);d.setHours(0,0,0,0);return d.getTime()};
+const base=s=>s.split('/').pop();
+
+// ---------- the clock: 13 weeks are replayed on a virtual clock, then it runs live ----------
+const T0=at(Date.now(),0,'02:00');
+let VT=null,rate=10,rT0=performance.now(),vT0=T0,live=false;
+const now=()=>VT!==null?VT:vT0+(performance.now()-rT0)*rate;
+function setRate(r){vT0=now();rT0=performance.now();rate=r}
+const HQ=[];let hs=0;
+const cmp=(a,b)=>a[0]-b[0]||a[1]-b[1];
+function hpush(t,f){HQ.push([t,hs++,f]);let i=HQ.length-1;while(i>0){const p=(i-1)>>1;if(cmp(HQ[p],HQ[i])<=0)break;[HQ[p],HQ[i]]=[HQ[i],HQ[p]];i=p}}
+function hpop(){const top=HQ[0],last=HQ.pop();if(HQ.length){HQ[0]=last;let i=0;for(;;){const l=2*i+1,r=l+1;let m=i;if(l<HQ.length&&cmp(HQ[l],HQ[m])<0)m=l;if(r<HQ.length&&cmp(HQ[r],HQ[m])<0)m=r;if(m===i)break;[HQ[m],HQ[i]]=[HQ[i],HQ[m]];i=m}}return top}
+const sleep=s=>VT!==null?new Promise(res=>hpush(VT+Math.max(0,s)*1000,res)):new Promise(res=>setTimeout(res,Math.max(0,s)*1000/rate));
+const tick=()=>new Promise(r=>{const c=new MessageChannel();c.port1.onmessage=()=>r();c.port2.postMessage(0)});
+async function replay(until){while(HQ.length&&HQ[0][0]<until){const [t,,f]=hpop();VT=t;f();await tick()}VT=null}
+
+// ---------- formatting ----------
+const hms=t=>{const d=new Date(t);return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`};
+const hm=t=>{const d=new Date(t);return `${pad(d.getHours())}:${pad(d.getMinutes())}`};
+function dayL(t){const diff=Math.round((dayStart(t)-dayStart(now()))/DAY);if(diff===0)return 'today';if(diff===-1)return 'yesterday';if(diff===1)return 'tomorrow';const x=new Date(t);return `${DOW[x.getDay()]} ${x.getDate()} ${MON[x.getMonth()]}`}
+const when=t=>t?`${dayL(t)} ${hm(t)}`:'—';
+const whenS=t=>`${dayL(t)} ${hms(t)}`;
+function el(ms){ms=Math.max(0,ms);const s=Math.round(ms/1000);if(s<60)return s+'s';const m=Math.floor(s/60);if(m<60)return `${m}m ${pad(s%60)}s`;const h=Math.floor(m/60);if(h<48)return `${h}h ${pad(m%60)}m`;return `${Math.floor(h/24)}d ${h%24}h`}
+function ago(t){if(!t)return 'never';const d=now()-t;if(d<MIN)return 'just now';if(d<HOUR)return Math.floor(d/MIN)+' min ago';if(d<36*HOUR)return Math.floor(d/HOUR)+'h ago';const n=Math.round(d/DAY);return n===1?'1 day ago':n+' days ago'}
+const msgT=r=>[r.status==='refused'?'':r.msg,r.summary?`script: “${r.summary}”`:''].filter(Boolean).join(' · ');
+const msgH=r=>`${r.msg?esc(r.msg):''}${r.summary?`${r.msg?' · ':''}<span class="scr">script: “${esc(r.summary)}”</span>`:''}`;
+const dot=x=>String(x).replace(/[.\s]+$/,'')+'.';
+const cap=x=>x.charAt(0).toUpperCase()+x.slice(1);
+const pl=(n,w,ws=w+'s')=>`${n} ${n===1?w:ws}`;
+
+// ---------- the lab: agents, their checks, groups and schedules ----------
+const DEF=[
+ ['lb01','lb','lb'],['lb02','lb','lb'],['ldap01','ldap','ldap'],['ldap02','ldap','ldap'],
+ ['k3s01','k3s','k3s'],['k3s02','k3s','k3s'],['k3s03','k3s','k3s'],
+ ['ceph01','ceph','ceph'],['ceph02','ceph','ceph'],['ceph03','ceph','ceph'],
+ ['patch01',null,'upkeep'],['jen01',null,'jen'],['ha02',null,'ha'],['app01',null,'app',{compose:'/srv/compose/apps'}],
+ ['game01',null,'game'],['plex01',null,'plex',{window:'02:00-05:00'}],['matrix01',null,'matrix',{compose:'/srv/compose/matrix'}],
+ ['backup01',null,'backup'],['storage01',null,'storage'],
+];
+const GORD=['lb','ldap','k3s','ceph'];
+const C=(s,...x)=>[LIB+'checks/'+s,...x];
+const CHK={
+ lb:[C('unit-active','haproxy.service'),C('unit-active','keepalived.service')],
+ ldap:[C('unit-active','slapd.service'),C('tcp','127.0.0.1:636'),C('ldap-search')],
+ k3s:[C('unit-active','k3s.service'),C('k8s-node-ready')],
+ ceph:[C('unit-active','ceph.target')],
+ upkeep:[C('unit-active','upkeep-server.service'),C('tcp','127.0.0.1:8443')],
+ jen:[C('unit-active','jenkins.service'),C('http','http://127.0.0.1:8080/login')],
+ ha:[C('http','http://127.0.0.1:8123/')],
+ app:[C('unit-active','docker.service'),C('compose-healthy','/srv/compose/apps')],
+ game:[C('unit-active','gameserver.service')],
+ plex:[C('unit-active','plexmediaserver.service'),C('http','http://127.0.0.1:32400/identity')],
+ matrix:[C('unit-active','docker.service'),C('http','http://127.0.0.1:8008/health')],
+ backup:[C('unit-active','borgmatic.timer'),C('borg-repo-ok','/srv/borg/lab')],
+ storage:[C('zfs-pool-ok','tank'),C('unit-active','nfs-server.service')],
+};
+const GRP={
+ lb:{peer:[C('tcp','{peer}:443'),C('haproxy-backends','{peer}')],shared:[C('tcp','lb.'+DOM+':443')]},
+ ldap:{peer:[C('tcp','{peer}:636'),C('ldap-replication','{peer}')],shared:[C('tcp','ldap.'+DOM+':636')]},
+ k3s:{peer:[C('k8s-node-ready','{peer}')],shared:[C('tcp','k3s.'+DOM+':6443')]},
+ ceph:{peer:[C('tcp','{peer}:3300')],shared:[]},
+};
+const SVC={lb:['haproxy.service'],ldap:['slapd.service'],k3s:['k3s.service'],ceph:[],upkeep:['upkeep-server.service'],jen:['jenkins.service'],ha:['docker.service'],app:['docker.service'],game:['gameserver.service'],plex:['plexmediaserver.service'],matrix:['docker.service'],backup:[],storage:['nfs-server.service']};
+const COMPOSE={apps:['traefik','nextcloud','vaultwarden','gitea'],matrix:['synapse','postgres','element']};
+const PODS={k3s01:['media/jellyfin-7c9d8f6b5-x2lpk','monitoring/grafana-6f8b9c7d4-7qzrt','default/whoami-5d8f7c9b6-k2mfn'],k3s02:['media/postgres-0','monitoring/prometheus-0','web/blog-84c7d9f5b-9mtzq'],k3s03:['web/wiki-6c9f8d7b5-p4kxw','media/sonarr-5b8c7d6f9-h2rnv','monitoring/alertmanager-0']};
+// [name, version, size in MB, install or upgrade, security]
+const POOL=[['openssl-libs','1:3.2.2-6.el9_5.1',2.3,'u',1],['openssl','1:3.2.2-6.el9_5.1',1.4,'u',1],['glibc','2.34-125.el9_5.3',2.0,'u',1],['glibc-common','2.34-125.el9_5.3',.3,'u',1],['systemd','252-46.el9_5.3',4.2,'u',0],['systemd-libs','252-46.el9_5.3',.7,'u',0],['curl','7.76.1-31.el9_5.1',.3,'u',1],['libcurl','7.76.1-31.el9_5.1',.3,'u',1],['sudo','1.9.5p2-10.el9_5.1',1.0,'u',1],['python3-libs','3.9.21-1.el9_5',7.8,'u',0],['tzdata','2024b-2.el9',.8,'u',0],['libxml2','2.9.13-6.el9_5.2',.7,'u',1],['NetworkManager','1:1.48.10-5.el9_5',2.3,'u',0],['openssh-server','8.7p1-43.el9_5',.5,'u',1],['openssh-clients','8.7p1-43.el9_5',.7,'u',1],['krb5-libs','1.21.1-4.el9_5',.8,'u',1],['vim-minimal','2:8.2.2637-21.el9_5',.7,'u',0],['rsync','3.2.3-20.el9_5.1',.4,'u',0],['expat','2.5.0-3.el9_5.1',.1,'u',1],['iptables-libs','1.8.10-5.el9_5',.4,'u',0],['microcode_ctl','4:20240910-1.el9_5',8.0,'u',0],['bind-libs','32:9.16.23-24.el9_5',1.3,'u',1],['libssh','0.10.4-13.el9_5',.2,'u',1],['pam','1.5.1-22.el9_5',.6,'u',0]];
+const KPKG=n=>[['kernel',K(n),.2,'i',1,n],['kernel-core',K(n),17.8,'i',1],['kernel-modules',K(n),36.1,'i',1],['kernel-modules-core',K(n),31.2,'i',1],['kernel-tools',K(n),1.1,'u',1],['kernel-tools-libs',K(n),.3,'u',1]];
+const KREL=[[11,87],[12,66],[13,45],[14,24],[15,3]].map(([n,d])=>[n,T0-d*DAY]);
+const latestK=t=>KREL.reduce((m,[n,rt])=>rt<=t?Math.max(m,n):m,10);
+
+// Schedules belong to the Upkeep server. "day" is relative to today's weekday; null means every day.
+const SCH=[
+ {name:'tools',job:'patch',targets:['jen01','ha02'],day:-1,from:'01:00',to:'02:00',conc:1,join:12},
+ {name:'upkeep-server',job:'patch',targets:['patch01'],day:-1,from:'05:00',to:'06:00',conc:1,join:12},
+ {name:'apps',job:'patch',targets:['app01','game01','plex01','matrix01','backup01'],day:0,from:'02:00',to:'05:00',conc:1,join:11},
+ {name:'lb-ldap',job:'patch',targets:['group:lb','group:ldap'],day:1,from:'02:00',to:'04:00',conc:2,join:9},
+ {name:'k3s',job:'patch',targets:['group:k3s'],day:2,from:'02:00',to:'05:00',conc:1,join:7},
+ {name:'compose',job:'compose-update',targets:['app01','matrix01'],day:3,from:'04:00',to:'05:00',conc:1,join:11},
+ {name:'storage',job:'patch',targets:['group:ceph','storage01'],day:5,from:'03:00',to:'07:00',conc:1,join:4},
+ {name:'daily-check',job:'check',targets:['group:lb','group:ldap','group:k3s','group:ceph','patch01','jen01','ha02','app01','game01','plex01','matrix01','backup01','storage01'],day:null,from:'06:00',to:'07:00',conc:4,join:13},
+];
+const expand=t=>t.flatMap(x=>x.startsWith('group:')?DEF.filter(d=>d[1]===x.slice(6)).map(d=>F(d[0])):[F(x)]);
+const tgtL=x=>x.startsWith('group:')?`<a href="#/group/${x.slice(6)}">group ${x.slice(6)}</a>`:aL(A[F(x)]);
+
+// ---------- state ----------
+let A={},G={},runs=[],ACT=[],seq=1000,sseq=0,crl=17,srvUp=T0-21*HOUR,role='operator',mfa=false,factCol='',DL=null;
+const pref=(k,v)=>{try{if(v===undefined)return localStorage.getItem('upkeep.'+k);localStorage.setItem('upkeep.'+k,v)}catch(e){return null}};
+factCol=pref('fact')||'';
+const RI=new Map(),RJ=new Map(),SR=[],SRI=new Map();
+const all=()=>Object.values(A);
+const up=m=>m.conn==='online';
+const healthy=m=>m&&up(m)&&m.state!=='blocked'&&!m.maint&&!m.x.unhealthy;
+const ghash=a=>fnv(JSON.stringify([a.grp,a.tamper?[a.id]:G[a.grp].members,GRP[a.grp]]));
+const disagree=g=>new Set(G[g].members.map(m=>ghash(A[m]))).size>1;
+
+function jobsFor(a){
+ const k=a.kind,ck=CHK[k],J={};
+ J.check={run:[LIB+'jobs/dnf-check'],timeout:'5m'};
+ const p={disruptive:true,pre:[...ck],run:[LIB+'jobs/dnf-patch'],reboot:'if_requested',post:[...ck],timeout:'60m'};
+ if(k==='k3s'){p.pre=[C('ceph-not-in-maintenance'),...ck];p.drain=[LIB+'jobs/k8s-drain','--timeout=15m'];p.undrain=[LIB+'jobs/k8s-uncordon']}
+ if(k==='ceph'){p.pre=[C('ceph-ok-to-stop'),...ck];p.drain=[LIB+'jobs/ceph-maintenance','enter'];p.undrain=[LIB+'jobs/ceph-maintenance','exit'];p.post=[...ck,C('ceph-health-ok')];p.retry={every:60,give:12*3600}}
+ J.patch=p;
+ J.reboot={disruptive:true,pre:p.pre,drain:p.drain,undrain:p.undrain,reboot:'always',post:p.post,retry:p.retry};
+ if(a.x.compose)J['compose-update']={disruptive:true,run:[LIB+'jobs/compose-update',a.x.compose],post:[...ck]};
+ return J;
+}
+const PH=['pre','lease','drain','run','reboot','undrain','post','unlease'];
+const PN={req:'Request',pre:'Pre-check',lease:'Take lease',drain:'Drain',run:'Run',reboot:'Reboot',undrain:'Undrain',post:'Post-check',unlease:'Release lease'};
+function phasesOf(a,j){const d=a.jobs[j];if(!d)return [];const g=!!(a.grp&&d.disruptive);return PH.filter(k=>({pre:!!(d.pre?.length||g),lease:g,drain:!!d.drain,run:!!d.run,reboot:!!(d.reboot&&d.reboot!=='never'),undrain:!!d.drain,post:!!(d.post?.length||g),unlease:g})[k])}
+
+function init(){
+ for(const sc of SCH){sc.n=0;sc.dow=sc.day===null?null:(new Date(T0).getDay()+sc.day+7)%7}
+ for(const [h,grp,kind,x={}] of DEF){
+  const id=F(h),sc=SCH.find(s=>s.job==='patch'&&expand(s.targets).includes(id)),join=T0-(sc?sc.join:12)*7*DAY-DAY,kn=latestK(join);
+  const a={id,host:h,grp,kind,x:{...x},boot:hex(8),bootT:join-2*DAY,conn:'online',connT:join,seen:join,rbT:0,cev:[[join,'connected for the first time']],ver:'0.5.0',
+   cert:{serial:hex(12).toUpperCase(),exp:h==='storage01'?24:110+rint(0,220)},state:'idle',run:null,block:null,rbPend:null,paused:false,quar:false,revoked:false,tamper:false,
+   jobN:{},facts:{},last:{},joinT:join,kn,kinst:kn,pkgs:[],pkgT:join,maint:false,resilver:false,failBoot:false,onBack:null,cutT:null,seq:200+rint(0,300),healT:0};
+  a.jobs=jobsFor(a);A[id]=a;
+  if(grp)(G[grp]??={name:grp,members:[],lease:{holder:null,epoch:{lb:11,ldap:30,k3s:6,ceph:4}[grp],since:join,run:null},log:[]}).members.push(id);
+ }
+}
+
+// ---------- what the machines themselves do (the scripts' side, not Upkeep's) ----------
+function refresh(a){
+ const t=now(),days=(t-a.pkgT)/DAY;a.pkgT=t;
+ const add=Math.max(0,Math.round(days*.8+(days>.5?rnd(-1,2):0)));
+ for(let i=0;i<add&&a.pkgs.length<POOL.length+6;i++){const p=pick(POOL);if(!a.pkgs.some(x=>x[0]===p[0]))a.pkgs.push(p)}
+ const kn=latestK(t);if(kn>a.kinst){a.pkgs=a.pkgs.filter(p=>!p[0].startsWith('kernel'));a.pkgs.unshift(...KPKG(kn))}
+}
+function dnf(pk){
+ const a=[],o=(x,dt=.03)=>a.push([dt,'out',x]),W=86;
+ a.push([.3,'cmd2','dnf -y upgrade --refresh']);
+ o('Rocky Linux 9 - BaseOS                          7.9 kB/s | 4.1 kB     00:00',1.1);
+ o('Rocky Linux 9 - AppStream                        12 kB/s | 4.5 kB     00:00',.5);
+ o('Rocky Linux 9 - Extras                          5.6 kB/s | 2.9 kB     00:00',.4);
+ o('Dependencies resolved.',1.5);
+ if(!pk.length){o('Nothing to do.');o('Complete!');return a}
+ const ins=pk.filter(p=>p[3]==='i'),upg=pk.filter(p=>p[3]!=='i'),sz=m=>m>=1?m.toFixed(1)+' M':Math.max(1,Math.round(m*1024))+' k';
+ const row=p=>' '+p[0].padEnd(27)+'x86_64'.padEnd(9)+p[1].padEnd(29)+'baseos'.padEnd(12)+sz(p[2]).padStart(7);
+ const nm=p=>`${p[0]}-${p[1]}.x86_64`;
+ o('='.repeat(W));o(' Package'.padEnd(28)+'Arch'.padEnd(9)+'Version'.padEnd(29)+'Repository'.padEnd(12)+'Size'.padStart(7));o('='.repeat(W));
+ if(ins.length){o('Installing:');ins.forEach(p=>o(row(p)))}
+ if(upg.length){o('Upgrading:');upg.forEach(p=>o(row(p)))}
+ o('');o('Transaction Summary');o('='.repeat(W));
+ if(ins.length)o(`Install  ${String(ins.length).padStart(2)} Packages`);
+ if(upg.length)o(`Upgrade  ${String(upg.length).padStart(2)} Packages`);
+ const tot=pk.reduce((x,p)=>x+p[2],0);
+ o('');o(`Total download size: ${Math.max(1,Math.round(tot))} M`);o('Downloading Packages:');
+ pk.forEach((p,i)=>o(`(${i+1}/${pk.length}): ${nm(p).replace(/-\d+:/,'-')}.rpm`.padEnd(56)+`${rnd(4,34).toFixed(1).padStart(5)} MB/s | ${sz(p[2]).padStart(6)}     00:0${Math.min(9,Math.round(p[2]/20))}`,.2+p[2]/30));
+ o('-'.repeat(W));o('Total'.padEnd(56)+`${rnd(18,30).toFixed(0).padStart(5)} MB/s | ${String(Math.round(tot)).padStart(4)} MB     00:0${Math.min(9,Math.round(tot/25))}`);
+ o('Running transaction check',.6);o('Transaction check succeeded.',.4);o('Running transaction test',.3);o('Transaction test succeeded.',1.2);o('Running transaction');
+ const n=ins.length+upg.length*2;let i=0;const T=(v,p,k=++i)=>`  ${v.padEnd(17)}: ${nm(p).padEnd(52)}${(k+'/'+n).padStart(7)}`;
+ o('  Preparing        :'.padEnd(72)+'1/1'.padStart(7),.4);
+ for(const p of pk){o(T(p[3]==='i'?'Installing':'Upgrading',p),1.2+p[2]/6);if(p[0]==='kernel-core')o(T('Running scriptlet',p,i),22)}
+ for(const p of upg)o(T('Cleanup',p),.15);
+ o('Complete!',.5);
+ return a;
+}
+function checkRun(a,argv,P){
+ const s=base(argv[0]),arg=argv[1]||'',ok=lines=>({ok:true,exit:0,lines}),bad=(exit,lines)=>({ok:false,exit,lines});
+ switch(s){
+  case 'unit-active':return a.x.svcDown===arg?bad(3,['inactive']):ok(['active']);
+  case 'tcp':{const t=A[arg.split(':')[0]];return t&&!healthy(t)?bad(1,[`connect to ${arg}: Connection refused`]):ok([`connected to ${arg} in ${rint(1,6)} ms`])}
+  case 'http':return ok(['HTTP/1.1 200 OK']);
+  case 'ldap-search':return ok(['dn: dc=aslot-int,dc=dk','# numEntries: 1']);
+  case 'ldap-replication':return !healthy(P)?bad(1,[`${P.id}: can't reach slapd`]):P.x.replLag?bad(1,[`${a.id}: contextCSN 20261214013502.418812Z#000000#001#000000`,`${P.id}: contextCSN is 3h12m behind`]):ok([`${a.id}: contextCSN 20261214013502.418812Z#000000#001#000000`,`${P.id}: contextCSN 20261214013502.418812Z#000000#001#000000`,'in sync']);
+  case 'haproxy-backends':return !healthy(P)?bad(1,[`${P.id}: HAProxy stats not answering on :8404`]):ok([`${P.id}: 6 of 6 backends UP`]);
+  case 'k8s-node-ready':{const n=P||a;return !healthy(n)&&n!==a?bad(1,[`${n.host}   NotReady   <none>   41d   v1.31.4+k3s1`]):ok([`${n.host}   Ready    <none>   41d   v1.31.4+k3s1`])}
+  case 'ceph-not-in-maintenance':{const m=all().find(x=>x.kind==='ceph'&&x.maint);return m?bad(12,[`${m.host} is in Ceph maintenance`]):ok(['no Ceph host in maintenance'])}
+  case 'ceph-ok-to-stop':{const o=all().find(x=>x.kind==='ceph'&&x!==a&&(x.maint||!up(x))),k=all().find(x=>x.kind==='k3s'&&x.maint),n=+a.host.slice(-1);
+   if(o)return bad(12,[`HEALTH_WARN 1 host (2 osds) down: ${o.host} is ${o.maint?'in maintenance':'down'}`,'not ok to stop']);
+   if(k)return bad(12,[`${k.host} is being drained in Kubernetes`]);
+   return ok(['HEALTH_OK',`OSD(s) ${n*2-2},${n*2-1} are ok to stop without reducing availability or risking data, provided there are no other concurrent failures or interventions.`,`quorum should be preserved (${G.ceph.members.filter(x=>x!==a.id).map(x=>A[x].host).join(',')}) after stopping [${a.host}]`])}
+  case 'ceph-health-ok':return now()<a.healT?bad(1,[`HEALTH_WARN Degraded data redundancy: ${rint(900,4000)}/1236120 objects degraded, ${rint(4,30)} pgs degraded`]):ok(['HEALTH_OK']);
+  case 'zfs-pool-ok':return a.resilver?bad(12,["pool 'tank' is resilvering (41% done)"]):ok(["pool 'tank' is healthy",`zfs module built for ${K(a.kinst)}`]);
+  case 'compose-healthy':return ok(['4 of 4 stacks up, 11 containers healthy']);
+  case 'borg-repo-ok':if(a.x.borgBad||a.x.borgFlaky>0){if(a.x.borgFlaky>0)a.x.borgFlaky--;return bad(2,['Failed to create/acquire the lock /srv/borg/lab/lock.exclusive (timeout).'])}return ok(['/srv/borg/lab: 214 archives, newest 01:12, consistent']);
+ }
+ return ok([]);
+}
+
+// ---------- runs: phases, output, facts ----------
+function newRun(a,job,trig){
+ a.jobN[job]=(a.jobN[job]||0)+1;
+ const r={id:++seq,agent:a.id,job,n:a.jobN[job],trig,t:now(),end:0,status:'running',msg:'',ph:[],out:[],cur:-1,facts:{},started:false,abort:false};
+ runs.unshift(r);RI.set(r.id,r);RJ.set(`${a.id}|${job}|${r.n}`,r);dirty();return r;
+}
+function put(r,pi,k,x){r.out.push([now(),pi,k,x]);dirty()}
+async function emit(r,pi,L){
+ if(VT!==null){let t=now();for(const [dt,k,x] of L){t+=dt*1000;r.out.push([t,pi,k,x])}await sleep((t-now())/1000);return}
+ for(const [dt,k,x] of L){if(dt>0)await sleep(dt);r.out.push([now(),pi,k,x]);dirty()}
+}
+async function phase(r,k,fn){const pi=r.ph.findIndex(p=>p.k===k),p=r.ph[pi];p.st='running';p.t=now();r.cur=pi;dirty();const res=(await fn(pi,p))||{};p.st=res.st||'ok';if(res.exit!==undefined)p.exit=res.exit;if(res.note!==undefined)p.note=res.note;p.end=now();dirty();return p.st}
+const skip=(r,k,note)=>{const p=r.ph.find(x=>x.k===k);if(p&&p.st==='pending'){p.st='skipped';p.note=note}};
+// Each command runs in its own transient unit, upkeep-<run>-<step>.service (decision 17).
+const U=(r,argv)=>`upkeep-${r.id}-${pad(r.step=(r.step||0)+1)}.service\t${argv.join(' ')}`;
+async function checks(r,pi,a,list,peer,quiet){
+ for(const c of list){
+  const argv=c.map(x=>peer?x.replace('{peer}',peer):x),res=checkRun(a,argv,peer&&A[peer]),u=U(r,argv);
+  if(!quiet)await emit(r,pi,[[rnd(.2,.7),'cmd',u],...res.lines.map(l=>[.05,res.ok?'out':'err',l]),...(res.ok?[]:[[.02,'ex',`exit ${res.exit}`]])]);
+  else await sleep(rnd(.2,.7));
+  if(!res.ok)return {argv,exit:res.exit,line:res.lines.at(-1)};
+ }
+ return null;
+}
+async function facts(r,pi,a,f){Object.assign(r.facts,f);for(const [k,v] of Object.entries(f))a.facts[k]={v:String(v),run:r.id,t:now()};await emit(r,pi,[[.05,'ag',`facts reported: ${Object.entries(f).map(([k,v])=>`${k}=${v}`).join(', ')}`]])}
+
+async function preCheck(r,pi,p,a,d,g){
+ let n=0;
+ if(d.pre?.length){const f=await checks(r,pi,a,d.pre);if(f)return f.exit===12?{st:'deferred',exit:12,note:`not now: ${f.line}`}:{st:'failed',exit:f.exit,note:`${base(f.argv[0])} ${f.argv.slice(1).join(' ')}: ${f.line}`};n+=d.pre.length}
+ if(g){const gx=GRP[g.name];
+  for(const m of g.members){if(m===a.id)continue;await emit(r,pi,[[.1,'ag',`peer ${m}, checked directly:`]]);const f=await checks(r,pi,a,gx.peer,m);if(f)return {st:'deferred',exit:f.exit,note:`peer ${m} isn't healthy: ${f.line}`};n+=gx.peer.length}
+  if(gx.shared.length){await emit(r,pi,[[.1,'ag',`group ${g.name}, as clients see it:`]]);const f=await checks(r,pi,a,gx.shared);if(f)return {st:'deferred',exit:f.exit,note:`shared check failed: ${f.line}`};n+=gx.shared.length}
+ }
+ return {exit:0,note:`${pl(n,'check')} pass`};
+}
+async function takeLease(r,pi,p,a,g){
+ const k=A[g.members[0]],L=g.lease;
+ if(L.holder&&L.holder!==a.id){await emit(r,pi,[[.3,'ag',`lease ${g.name} is held by ${L.holder} since ${whenS(L.since)}: not now`]]);return {st:'deferred',note:`lease held by ${L.holder}`}}
+ if(k!==a&&!up(k)){await emit(r,pi,[[.3,'ag',`keeper ${k.id} isn't connected, so the lease can't be asked for`]]);return {st:'deferred',note:`keeper ${k.id} not reachable`}}
+ const e=L.epoch+1,nonce=hex(8);
+ // The keeper checks and writes the lease file in one step, so two requests can never both get it.
+ g.lease={holder:a.id,epoch:e,since:now(),run:r.id};g.log.unshift([now(),e,a.id,'took',r.id]);
+ if(k===a)await emit(r,pi,[[.2,'ag',`this agent is the keeper: wrote /var/lib/upkeep/lease/${g.name}.json: holder ${a.id}, epoch ${e}`]]);
+ else await emit(r,pi,[[.2,'ag',`→ lease request to keeper ${k.id}, through the Upkeep server: nonce ${nonce}, group hash ${ghash(a)}`],[rnd(.3,.9),'ag',`← grant from ${k.id}: epoch ${e}, nonce ${nonce}, signature checked against the Upkeep CA`]]);
+ return {note:`taken, lease epoch ${e}`};
+}
+async function releaseLease(r,pi,p,a,g){
+ const k=A[g.members[0]],e=g.lease.epoch;
+ await emit(r,pi,k===a?[[.2,'ag',`this agent is the keeper: wrote /var/lib/upkeep/lease/${g.name}.json: free, epoch ${e}`]]:[[.2,'ag',`→ signed release to keeper ${k.id}, through the Upkeep server`],[rnd(.3,.8),'ag',`← ${k.id}: lease ${g.name} is free, epoch ${e}`]]);
+ g.lease={holder:null,epoch:e,since:now(),run:null};g.log.unshift([now(),e,a.id,'released',r.id]);
+ return {note:`free, epoch ${e}`};
+}
+async function drain(r,pi,p,a,d){
+ const E=x=>emit(r,pi,x);
+ await E([[.4,'cmd',U(r,d.drain)]]);
+ if(a.kind==='k3s'){
+  const pods=PODS[a.host]||[];
+  await E([[.5,'cmd2',`kubectl cordon ${a.host}`],[.6,'out',`node/${a.host} cordoned`],[.4,'cmd2',`kubectl drain ${a.host} --ignore-daemonsets --delete-emptydir-data --timeout=15m`],[1,'out',`Warning: ignoring DaemonSet-managed Pods: kube-system/svclb-traefik-${hex(5)}`],...pods.map(x=>[.3,'out',`evicting pod ${x}`])]);
+  a.maint=true;
+  if(a.x.pdb){
+   p.note='waiting for pods to leave';
+   for(let i=0;i<4&&!r.abort;i++)await E([[i?200:5,'err',`error when evicting pods/"postgres-0" -n "media" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.`]]);
+   if(!r.abort)await sleep(900-605);
+   await E([[0,'err','error: timed out waiting for the condition after 15m0s'],[.1,'out','still on the node: media/postgres-0 (PodDisruptionBudget media/postgres)'],[.05,'ex','exit 12']]);
+   return {st:'deferred',exit:12,note:'drain timed out after 15m (PodDisruptionBudget media/postgres)'};
+  }
+  await E([...pods.map(x=>[rnd(3,12),'out',`pod/${x.split('/')[1]} evicted`]),[.4,'out',`node/${a.host} drained`]]);
+  return {exit:0,note:`${pods.length} pods moved`};
+ }
+ if(a.kind==='ceph'){
+  const o=G.ceph.members.filter(x=>x!==a.id).map(x=>A[x].host);
+  await E([[.5,'cmd2',`ceph mgr fail ${a.host}`],[2,'out',`active mgr moved to ${o[0]}`],[.5,'cmd2',`ceph orch host maintenance enter ${a.host}`],[8,'out',`Daemons for Ceph cluster 5d3c0e8a-41c7-11ef-9b6e-525400c3a1f2 stopped on host ${a.host}. Host ${a.host} moved to maintenance mode`]]);
+  a.maint=true;return {exit:0,note:'in maintenance'};
+ }
+ return {exit:0};
+}
+async function undrain(r,pi,p,a,d){
+ const E=x=>emit(r,pi,x);
+ await E([[.4,'cmd',U(r,d.undrain)]]);
+ if(a.kind==='k3s'){await E([[.5,'cmd2',`kubectl uncordon ${a.host}`],[.6,'out',`node/${a.host} uncordoned`]]);a.maint=false;return {exit:0,note:'back in service'}}
+ if(a.kind==='ceph'){await E([[.5,'cmd2',`ceph orch host maintenance exit ${a.host}`],[6,'out',`Ceph cluster 5d3c0e8a-41c7-11ef-9b6e-525400c3a1f2 on ${a.host} has exited maintenance mode`]]);a.maint=false;a.healT=now()+(a.x.heal||rnd(40,110))*1000;return {exit:0,note:'back in service'}}
+ a.maint=false;return {exit:0};
+}
+async function runScript(r,pi,p,a,d){
+ const s=base(d.run[0]),E=x=>emit(r,pi,x);
+ await E([[.3,'cmd',U(r,d.run)]]);
+ if(s==='dnf-check'){
+  refresh(a);const pk=a.pkgs,sec=pk.filter(x=>x[4]).length,rb=a.kinst>a.kn;
+  await E([[.3,'cmd2','dnf -q check-update --refresh'],[rnd(2,6),'out',''],...pk.map(x=>[.01,'out',`${(x[0]+'.x86_64').padEnd(34)}${x[1].padEnd(30)}baseos`]),[.3,'cmd2','needs-restarting -r'],...(rb?[[.6,'out','Core libraries or services have been updated since boot-up:'],[.01,'out','  * kernel'],[.01,'out','Reboot is required to fully utilize these updates.']]:[[.6,'out','No core libraries or services have been updated since boot-up.'],[.01,'out','Reboot should not be necessary.']])]);
+  await facts(r,pi,a,{'updates.pending':pk.length,'updates.security':sec,'reboot.required':rb?1:0,'kernel.running':K(a.kn),summary:pk.length?`${pl(pk.length,'update')} pending, ${sec} security`:'up to date'});
+  return {exit:0,note:`“${r.facts.summary}”`};
+ }
+ if(s==='dnf-patch'){
+  refresh(a);const pk=a.pkgs,kp=pk.find(x=>x[0]==='kernel');
+  if(a.x.dnfFail){await E([...dnf(pk).slice(0,18),[1,'err','Error: Transaction test error:'],[.01,'err','  file /usr/lib64/libssl.so.3 from install of openssl-libs-1:3.2.2-6.el9_5.1.x86_64 conflicts with file from package openssl-libs-1:3.0.7-27.el9.x86_64'],[.05,'ex','exit 1']]);return {st:'failed',exit:1,note:'dnf: transaction test error'}}
+  await E(dnf(pk));
+  a.pkgs=[];if(kp)a.kinst=Math.max(a.kinst,kp[5]);
+  if(a.x.onPatched){a.x.onPatched();delete a.x.onPatched}
+  const rb=a.kinst>a.kn;
+  await E([[.5,'cmd2','needs-restarting -r'],...(rb?[[.4,'out','Core libraries or services have been updated since boot-up:'],[.01,'out','  * kernel'],[.01,'out','Reboot is required to fully utilize these updates.']]:[[.4,'out','No core libraries or services have been updated since boot-up.'],[.01,'out','Reboot should not be necessary.']])]);
+  if(!pk.length&&!rb){await facts(r,pi,a,{'updates.pending':0,summary:'nothing to install'});await E([[.05,'ex','exit 11']]);return {exit:11,note:'“nothing to install”'}}
+  if(!rb){const sv=SVC[a.kind]||[];await E([[.4,'cmd2','needs-restarting -s'],...sv.map(x=>[.3,'out',x]),...sv.map(x=>[.8,'cmd2',`systemctl restart ${x}`])])}
+  const sum=pk.length?`${pl(pk.length,'package')} installed`:'no new packages; reboot needed';
+  await facts(r,pi,a,{'updates.pending':0,'updates.installed':pk.length,summary:sum});
+  if(rb)await E([[.05,'ex','exit 10']]);
+  return {exit:rb?10:0,note:`“${sum}”`};
+ }
+ if(s==='compose-update'){
+  const dir=d.run[1],svc=COMPOSE[base(dir)]||['app'],upd=svc.filter(()=>R()<.45),stk=base(dir);
+  await E([[.4,'cmd2',`docker compose -f ${dir}/compose.yaml pull`],...svc.map(x=>[rnd(1,5),'out',` ${x} ${upd.includes(x)?'Pulled':'Pulled (image is up to date)'}`]),[.4,'cmd2',`docker compose -f ${dir}/compose.yaml up -d --remove-orphans`],...svc.flatMap(x=>upd.includes(x)?[[.6,'out',` Container ${stk}-${x}-1  Recreate`],[2,'out',` Container ${stk}-${x}-1  Recreated`],[1.5,'out',` Container ${stk}-${x}-1  Started`]]:[[.2,'out',` Container ${stk}-${x}-1  Running`]])]);
+  await facts(r,pi,a,{summary:upd.length?`${pl(upd.length,'container')} recreated`:'all images up to date'});
+  return {exit:0,note:`“${r.facts.summary}”`};
+ }
+ return {exit:0};
+}
+function limitWhy(a){
+ const u=now()-a.bootT;if(u<2*HOUR)return `up ${el(u)}; reboot_limit.min_uptime is 2h`;
+ if(a.x.window){const [f,t]=a.x.window.split('-'),d=new Date(now()),m=d.getHours()*60+d.getMinutes(),mm=s=>{const [h,x]=s.split(':');return +h*60+ +x};if(m<mm(f)||m>=mm(t))return `outside its reboot window ${a.x.window} (reboot_limit.window)`}
+ return null;
+}
+async function reboot(r,pi,p,a,g){
+ const E=x=>emit(r,pi,x),why=limitWhy(a);
+ if(why){await E([[.2,'ag',`reboot limit: ${why}; not rebooting`]]);return {st:'warn',note:`not rebooted: ${why}`}}
+ await E([[.2,'ag',`reboot limit: up ${el(now()-a.bootT)}${a.x.window?', inside its reboot window '+a.x.window:''}: ok`]]);
+ if(g)for(const m of g.members){if(m===a.id)continue;await E([[.1,'ag',`peer ${m}, once more before the reboot:`]]);const f=await checks(r,pi,a,GRP[g.name].peer,m);if(f)return {st:'warn',note:`not rebooted: peer ${m} isn't healthy`}}
+ await E([[.3,'ag',`wrote /var/lib/upkeep/runs/${r.id}/resume: phase reboot, boot_id ${a.boot}`],[.3,'ag','rebooting now: systemctl reboot']]);
+ const t0=now();a.rbT=t0;
+ setConn(a,'reboot','stream closed: rebooting');
+ put(r,pi,'note',`Stream closed at ${hms(t0)}. The agent spools its output and sends it when it is back.`);
+ p.note='waiting for it to come back';
+ if(a.failBoot){
+  (async()=>{await sleep(15*60);if(a.conn==='reboot'&&a.failBoot){setConn(a,'down',"not back after 15m (boot_timeout); its lease stays held");act('alert',`${aL(a)} didn't come back from its reboot within 15 minutes. ${rL(r)}`)}})();
+  await new Promise(res=>a.onBack=res);a.onBack=null;a.failBoot=false;await sleep(rnd(50,80));
+ } else await sleep(a.x.slowBoot||rnd(55,95));
+ const took=now()-t0;
+ a.boot=hex(8);a.bootT=now()-rnd(15,30)*1000;a.kn=a.kinst;a.rbPend=null;
+ await E([[0,'ag',`agent started on boot_id ${a.boot}; found run ${r.id} in /var/lib/upkeep/runs; carrying on`]]);
+ setConn(a,'online',`reconnected after its reboot (${el(took)}), boot_id ${a.boot}`);
+ if(a.kind==='upkeep'){srvUp=now();for(const m of all())if(m!==a&&up(m)){m.connT=now()+rnd(2,40)*1000;m.cev.unshift([now(),'reconnected: the Upkeep server restarted'])}act('conn',`The Upkeep server restarted: ${aL(a)} rebooted. All agents reconnected within 40 s.`)}
+ put(r,pi,'ag','reconnected; sent the spooled output');
+ if(took>15*MIN)return {st:'failed',note:`back after ${el(took)}, past boot_timeout 15m`};
+ return {exit:0,note:`back after ${el(took)}`};
+}
+async function postCheck(r,pi,p,a,d,g){
+ const every=d.retry?.every||30,give=d.retry?.give||3600,t0=now(),list=[...(d.post||[]),...(g?GRP[g.name].shared:[])];
+ for(let att=1;;att++){
+  const quiet=att>3;
+  if(att>1&&!quiet)await emit(r,pi,[[0,'ag',`attempt ${att}:`]]);
+  const f=await checks(r,pi,a,list,null,quiet);
+  if(!f){if(quiet)await emit(r,pi,[[0,'ag',`attempt ${att}: all checks pass`]]);return {exit:0,note:att>1?`passed on attempt ${att}`:`${pl(list.length,'check')} pass`}}
+  if(now()-t0+every*1000>give*1000){await emit(r,pi,[[0,'ag',`still failing after ${el(now()-t0)}: giving up; this agent is now blocked`]]);return {st:'failed',exit:f.exit,note:`${base(f.argv[0])} kept failing for ${el(now()-t0)}: ${f.line}`}}
+  p.note=`attempt ${att}: ${base(f.argv[0])} failed; trying every ${every}s`;
+  if(!quiet||att%10===0)await emit(r,pi,[[0,'ag',quiet?`attempt ${att}: ${base(f.argv[0])} still failing (exit ${f.exit})`:`trying again in ${every}s`]]);
+  await sleep(every);
+ }
+}
+async function flow(r,a,job){
+ const d=a.jobs[job],g=a.grp&&d.disruptive?G[a.grp]:null,has=k=>r.ph.some(p=>p.k===k),P=k=>r.ph.find(p=>p.k===k);
+ let drained=false,leased=false,rebootNeeded=d.reboot==='always',rbNote=null,nothing=false;
+ const ab=()=>`aborted by ${r.abortBy}`;
+ const stop=async(status,msg)=>{if(drained){if(await phase(r,'undrain',(pi,p)=>undrain(r,pi,p,a,d))!=='ok')return {status:'blocked',msg:'undrain failed'}}if(leased)await phase(r,'unlease',(pi,p)=>releaseLease(r,pi,p,a,g));return {status,msg}};
+ if(has('pre')){const st=await phase(r,'pre',(pi,p)=>preCheck(r,pi,p,a,d,g));if(st!=='ok')return {status:st==='deferred'?'deferred':'failed',msg:P('pre').note}}
+ if(r.abort)return {status:'aborted',msg:ab()};
+ if(has('lease')){const st=await phase(r,'lease',(pi,p)=>takeLease(r,pi,p,a,g));if(st!=='ok')return {status:'deferred',msg:P('lease').note};leased=true}
+ if(r.abort)return stop('aborted',ab());
+ if(has('drain')){drained=true;const st=await phase(r,'drain',(pi,p)=>drain(r,pi,p,a,d));if(r.abort)return stop('aborted',ab());if(st==='deferred')return stop('deferred',P('drain').note);if(st!=='ok')return {status:'blocked',msg:'drain failed'}}
+ if(r.abort)return stop('aborted',ab());
+ r.started=true;
+ if(has('run')){const st=await phase(r,'run',(pi,p)=>runScript(r,pi,p,a,d));if(st!=='ok')return {status:'blocked',msg:`Run failed: ${P('run').note}`};if(P('run').exit===10)rebootNeeded=true;if(P('run').exit===11)nothing=true}
+ if(has('reboot')){if(!rebootNeeded)skip(r,'reboot',nothing?'nothing to do':'not needed');else{const st=await phase(r,'reboot',(pi,p)=>reboot(r,pi,p,a,g));if(st==='failed')return {status:'blocked',msg:P('reboot').note};if(st==='warn'){rbNote=P('reboot').note;a.rbPend=a.rbPend||now()}}}
+ else if(rebootNeeded){rbNote='a reboot is needed, and this job never reboots';a.rbPend=a.rbPend||now()}
+ if(drained){if(await phase(r,'undrain',(pi,p)=>undrain(r,pi,p,a,d))!=='ok')return {status:'blocked',msg:'undrain failed'};drained=false}
+ if(has('post')){if(nothing)skip(r,'post','nothing to do');else if(await phase(r,'post',(pi,p)=>postCheck(r,pi,p,a,d,g))!=='ok')return {status:'blocked',msg:`Post-check: ${P('post').note}`}}
+ if(leased){await phase(r,'unlease',(pi,p)=>releaseLease(r,pi,p,a,g));leased=false}
+ if(nothing)return {status:'none',msg:''};
+ if(rbNote)return {status:'okrb',msg:rbNote};
+ return {status:'ok',msg:P('reboot')?.st==='ok'?'rebooted':''};
+}
+async function runJob(a,job,trig,onRun){
+ const r=newRun(a,job,trig);onRun?.(r);
+ const d=a.jobs[job];
+ if(trig.type==='person')act('person',`${esc(trig.who)} ran ${rL(r)} on ${aL(a)}${trig.reason?`: “${esc(trig.reason)}”`:''}`);
+ const sref=a.revoked?'its certificate is revoked':a.quar?'it is quarantined':!up(a)?`it isn't connected (${connInfo(a)[1].toLowerCase()})`:a.grp&&d?.disruptive&&disagree(a.grp)?`group ${a.grp} disagrees: its members report different group configs`:null;
+ if(sref)return refuse(r,a,`by the Upkeep server: ${sref}`);
+ put(r,-1,'ag',`Upkeep server → ${a.id}: JobRequest{run: ${r.id}, job: "${job}", seq: ${++a.seq}, boot_id: ${a.boot}}`);
+ const aref=!d?`there is no job "${job}" in its config`:a.state==='blocked'&&d.disruptive?`it is blocked since ${whenS(a.block.t)}; root must run upkeep unblock`:a.run?`it is busy with ${a.run.job} #${a.run.n}`:job==='reboot'&&limitWhy(a)?`reboot limit: ${limitWhy(a)}`:null;
+ if(aref){await sleep(.3);put(r,-1,'ag',`${a.id}: refused: ${aref}`);return refuse(r,a,`by the agent: ${aref}`)}
+ r.ph=phasesOf(a,job).map(k=>({k,st:'pending',t:0,end:0,note:'',exit:null}));
+ a.run=r;a.state=a.state==='blocked'?'blocked':'running';
+ await sleep(.3);put(r,-1,'ag',`${a.id}: accepted run ${r.id}; each command runs in its own transient unit, upkeep-${r.id}-<step>.service, with its output in /var/lib/upkeep/runs/${r.id}/`);
+ const res=await flow(r,a,job);
+ finish(r,a,res);return r;
+}
+function refuse(r,a,msg){r.status='refused';r.msg=msg;r.summary='';r.end=now();act('run',`${rL(r)} on ${aL(a)} was refused ${esc(dot(msg))}`);dirty();return r}
+function finish(r,a,res){
+ for(const p of r.ph){if(p.st==='pending'){p.st='skipped';p.note=p.note||'not reached'}else if(p.st==='running'){p.st='failed';p.end=now()}}
+ r.status=res.status;r.msg=res.msg||'';r.summary=r.facts.summary||'';r.end=now();a.run=null;
+ if(a.state!=='blocked')a.state='idle';
+ if(res.status==='blocked'){a.state='blocked';a.block={t:now(),why:r.msg,run:r.id};act('alert',`${aL(a)} is blocked: ${esc(dot(r.msg))} ${rL(r)}`)}
+ if(['ok','okrb','none'].includes(res.status))a.last[r.job]=now();
+ if(!['ok','none'].includes(res.status)||a.jobs[r.job]?.disruptive)if(!r.trig.sr||res.status!=='ok')act('run',`${rL(r)} on ${aL(a)}: ${RS[res.status].toLowerCase()}${msgT(r)?` (${esc(msgT(r))})`:''}`);
+ dirty();
+}
+
+// ---------- schedules ----------
+async function runSchedule(sc,trig){
+ const sr={id:++sseq,sched:sc.name,n:++sc.n,t:now(),end:0,status:'running',trig,items:[],log:[],until:at(now(),0,sc.to)+(sc.to<=sc.from?DAY:0)};
+ if(trig.type==='person')sr.until=now()+3*HOUR;
+ SR.unshift(sr);SRI.set(sr.id,sr);
+ const L=(x)=>sr.log.push([now(),x]);
+ const list=expand(sc.targets).filter(id=>A[id].joinT<=now());
+ sr.items=list.map(id=>({a:id,st:'queued',run:null}));
+ L(`${pl(list.length,'agent')}, ${sc.conc} at a time, never two members of one group at once`);
+ for(const it of sr.items)if(A[it.a].paused){it.st='skipped';it.note='schedules paused';L(`${it.a}: skipped: schedules are paused for it`)}
+ else if(A[it.a].state==='blocked'&&A[it.a].jobs[sc.job]?.disruptive){it.st='skipped';it.note='blocked';L(`${it.a}: skipped: it is blocked`)}
+ const active=new Set();
+ await new Promise(done=>{
+  const pump=()=>{
+   if(now()>sr.until)for(const it of sr.items)if(it.st==='queued'){it.st='skipped';it.note='window closed';L(`${it.a}: skipped: the window closed at ${sc.to}`)}
+   while(active.size<sc.conc){
+    const it=sr.items.find(x=>x.st==='queued'&&!(A[x.a].grp&&[...active].some(id=>A[id].grp===A[x.a].grp)));if(!it)break;
+    if(A[it.a].state==='blocked'&&A[it.a].jobs[sc.job]?.disruptive){it.st='skipped';it.note='blocked';L(`${it.a}: skipped: it is blocked`);continue}
+    it.st='running';active.add(it.a);L(`${it.a}: asking for ${sc.job}`);
+    runJob(A[it.a],sc.job,{type:'schedule',who:'schedule '+sc.name,sched:sc.name,sr:sr.id},r=>{it.run=r.id}).then(r=>{it.st=r.status;L(`${it.a}: ${sc.job} #${r.n}: ${RS[r.status].toLowerCase()}${msgT(r)?' · '+msgT(r):''}`);active.delete(it.a);pump()});
+   }
+   if(!active.size&&!sr.items.some(x=>x.st==='queued'))done();
+  };
+  pump();
+ });
+ const bad=sr.items.filter(x=>!['ok','none'].includes(x.st)),okN=sr.items.length-bad.length;
+ const worst=['blocked','failed'].find(s=>bad.some(x=>x.st===s));
+ sr.status=worst||(bad.length?'issues':'ok');sr.end=now();
+ sr.sum=`${okN} of ${sr.items.length} succeeded${bad.length?' · '+bad.map(x=>`${x.a} ${(RS[x.st]||x.st).toLowerCase()}${x.note?` (${x.note})`:''}`).join(', '):''}`;
+ L(`done: ${sr.sum}`);
+ if(sc.job!=='check'||bad.length)act('run',`Schedule run ${srL(sr)} finished: ${esc(sr.sum)}`);
+ dirty();return sr;
+}
+function nextFire(sc,after){for(let i=-1;i<16;i++){const t=at(after,i,sc.from);if(t>after&&(sc.dow===null||new Date(t).getDay()===sc.dow))return t}return Infinity}
+function liveSched(){for(const sc of SCH){if(sc.nextT===undefined)sc.nextT=nextFire(sc,T0-1);if(now()>=sc.nextT){sc.nextT=nextFire(sc,sc.nextT);runSchedule(sc,{type:'schedule',who:'schedule '+sc.name})}}}
+const schedsOf=a=>SCH.filter(sc=>expand(sc.targets).includes(a.id));
+function nextFor(a,job){let best=null;for(const sc of schedsOf(a)){if(job&&sc.job!==job)continue;if(!job&&!a.jobs[sc.job]?.disruptive)continue;const t=sc.nextT??nextFire(sc,now());if(!best||t<best.t)best={sc,t}}return best}
+const queuedIn=a=>{for(const sr of SR){if(sr.status!=='running')continue;const i=sr.items.findIndex(x=>x.a===a.id);if(i>=0&&sr.items[i].st==='queued')return {sr,pos:i+1}}return null};
+
+// ---------- connections and activity ----------
+function setConn(a,c,text){
+ const was=a.conn;a.conn=c;a.connT=now();if(c==='lost'){a.seen=now()-60e3;a.cutT=a.seen}else if(c==='online'){a.seen=now();a.cutT=null}
+ a.cev.unshift([now(),text]);
+ if(c==='lost')act('conn',`${aL(a)} lost its connection: no keepalive answer for 60 s.`);
+ if(c==='online'&&(was==='lost'||was==='down'||was==='refused'))act('conn',`${aL(a)} ${esc(text)}.`);
+ if(c==='refused')act('conn',`${aL(a)} is refused: ${esc(text)}.`);
+ dirty();
+}
+let actHeld=0;
+function act(kind,html){ACT.unshift({t:now(),kind,html});if(live&&cur.page==='activity'&&scrollY>8&&[undefined,'all',kind].includes(cur.q?.f))actHeld++;}
+
+// ---------- history: 13 weeks replayed through the same code ----------
+const tmp=(a,k,v,h=4)=>{a.x[k]=v;(async()=>{await sleep(h*3600);delete a.x[k]})()};
+const SCEN={
+ 'apps@1':()=>{const b=A[F('backup01')];b.x.onPatched=()=>{b.x.borgBad=true}},
+ 'apps@4':()=>{const b=A[F('backup01')];b.x.onPatched=()=>{b.x.borgFlaky=2}},
+ 'apps@7':()=>tmp(A[F('game01')],'svcDown','gameserver.service',3),
+ 'lb-ldap@3':()=>tmp(A[F('ldap01')],'replLag',true,2),
+ 'lb-ldap@6':()=>tmp(A[F('ldap02')],'slowBoot',660,3),
+ 'k3s@3':()=>tmp(A[F('k3s02')],'pdb',true,3),
+ 'storage@1':()=>tmp(A[F('ceph02')],'heal',380,5),
+ 'storage@2':()=>{const s=A[F('storage01')];s.resilver=true;(async()=>{await sleep(5*3600);s.resilver=false})()},
+};
+const ADHOC=[
+ [T0-30*DAY+15*HOUR,'k3s01','reboot','bob (operator)','try the drain before the k3s schedule'],
+ [T0-20*DAY+11*HOUR,'game01','reboot','alice (admin)','game server stuck'],
+ [T0-2*DAY+14.3*HOUR,'plex01','patch','alice (admin)','openssl security fix'],
+ [T0-2*DAY+10*HOUR,'ldap01','check','bob (operator)','after a config change'],
+ [T0-24.5*HOUR,'ha02','reboot','bob (operator)','integrations hung'],
+];
+const NETBLIP=[[T0-40*DAY+21*HOUR,'k3s02',3*MIN],[T0-17*DAY+13.4*HOUR,'game01',7*MIN],[T0-5*DAY+10.2*HOUR,'ha02',12*MIN]];
+async function buildHistory(){
+ const ev=[];
+ for(const sc of SCH){
+  const first=T0-sc.join*7*DAY,trig={type:'schedule',who:'schedule '+sc.name};
+  if(sc.day===null){for(let d=1;d<=sc.join*7;d++){const t=at(T0,-d,sc.from);if(t>=first)ev.push([t,()=>runSchedule(sc,trig)])}}
+  else for(let w=0;w<=sc.join;w++){const t=at(T0,sc.day-7*w,sc.from);if(t>=first&&t<T0)ev.push([t,()=>{SCEN[sc.name+'@'+w]?.();return runSchedule(sc,trig)}])}
+ }
+ for(const [t,h,job,who,reason] of ADHOC)ev.push([t,()=>runJob(A[F(h)],job,{type:'person',who,reason})]);
+ for(const [t,h,len] of NETBLIP)ev.push([t,async()=>{const a=A[F(h)];setConn(a,'lost','connection lost: no keepalive answer for 60 s');await sleep(len/1000);setConn(a,'online',`reconnected after ${el(len)}; sent the spooled output`)}]);
+ for(const [t,f] of ev)hpush(t,()=>{f()});
+ await replay(T0);
+ for(const [t,,f] of HQ.splice(0))setTimeout(f,Math.max(0,t-T0)/rate);
+}
+
+// ---------- small pieces of UI ----------
+const TA=t=>t?`<span class="tk" data-k="a" data-t="${t}"></span>`:'never';
+const TL=t=>`<span class="tk" data-k="l" data-t="${t}"></span>`;
+function fill(root){for(const x of root.querySelectorAll('.tk')){const t=+x.dataset.t,v=x.dataset.k==='a'?ago(t):el(now()-t);if(x.textContent!==v)x.textContent=v}}
+const set=(el,h)=>{if(el&&el._h!==h){el.innerHTML=h;el._h=h;fill(el)}};
+const RS={running:'Running',ok:'Succeeded',okrb:'Succeeded, reboot pending',none:'Nothing to do',deferred:'Deferred',refused:'Refused',aborted:'Aborted',failed:'Failed',blocked:'Blocked',queued:'Queued',skipped:'Skipped',issues:'Finished with problems'};
+const RC={running:'run',ok:'ok',okrb:'warn',none:'idle',deferred:'warn',refused:'warn',aborted:'idle',failed:'bad',blocked:'bad blk',queued:'idle',skipped:'idle',issues:'warn'};
+const PC={ok:'ok',running:'run',skipped:'skip',deferred:'warn',warn:'warn',failed:'bad',pending:'pend'};
+const badge=(st,big)=>`<span class="s ${RC[st]}${big?' big':''}">${RS[st]}</span>`;
+const aL=a=>`<a class="nm" href="#/agent/${a.id}"><b>${a.host}</b><span class="dom">.${DOM}</span></a>`;
+const aT=a=>`<span class="nm"><b>${a.host}</b><span class="dom">.${DOM}</span></span>`;
+const rH=r=>`#/agent/${r.agent}/${encodeURIComponent(r.job)}/${r.n}`;
+const rL=r=>`<a href="${rH(r)}">${esc(r.job)} #${r.n}</a>`;
+const srH=sr=>`#/schedule/${sr.sched}/${sr.n}`;
+const srL=sr=>`<a href="${srH(sr)}">${sr.sched} #${sr.n}</a>`;
+const gL=g=>`<a href="#/group/${g}">group ${g}</a>`;
+const me=()=>({viewer:'carol (viewer)',operator:'you (operator)',admin:'you (admin)'})[role];
+const can=lvl=>({viewer:0,operator:1,admin:2})[role]>=({operator:1,admin:2})[lvl];
+function connInfo(a){
+ if(a.revoked)return ['bad','Refused','certificate revoked'];
+ if(a.quar)return ['bad','Refused','quarantined'];
+ if(a.conn==='online')return ['ok','Connected',`for ${TL(a.connT)}`];
+ if(a.conn==='reboot')return ['run','Rebooting',`for ${TL(a.rbT)}, planned`];
+ if(a.conn==='down')return ['bad','Down',`not back from its reboot for ${TL(a.rbT)}`];
+ return ['bad','Lost',`last seen ${TA(a.seen)}`];
+}
+const connH=a=>{const [c,l,d]=connInfo(a);return `<span class="s ${c}">${l}</span><span class="sub">${d}</span>`};
+const notConn=a=>a.conn==='lost'||a.conn==='down'||a.revoked||a.quar;
+const dotC=a=>a.revoked||a.quar||a.conn==='lost'||a.conn==='down'?'lost':a.state==='blocked'?'blk':a.conn==='reboot'?'reb':a.run?'run':'ok';
+function nowH(a){
+ const r=a.run,p=r&&r.ph[r.cur];
+ if(r)return `<a href="${rH(r)}">${esc(r.job)} #${r.n}</a> › ${p?PN[p.k]:'starting'}<span class="sub">${p?TL(p.t)+' in this phase':''}</span>`;
+ if(a.state==='blocked')return `<span class="s bad">Blocked</span><span class="sub">since ${when(a.block.t)}</span>`;
+ const x=[a.rbPend?'reboot pending':'',a.paused?'schedules paused':''].filter(Boolean);
+ return `<span class="s idle">Idle</span>${x.length?`<span class="sub">${x.join(' · ')}</span>`:''}`;
+}
+function jobsH(a){
+ return `<div class="jobs">${Object.keys(a.jobs).map(j=>{const r=runs.find(x=>x.agent===a.id&&x.job===j&&x.status!=='running');if(!r)return '';return `<a class="jb" href="#/agent/${a.id}?job=${j}" title="${esc(j)} #${r.n}: ${RS[r.status]}, ${when(r.t)}"><i class="d ${RC[r.status]==='idle'?'':RC[r.status]}"></i><span>${esc(j)}</span><small>${['ok','none'].includes(r.status)?'':RS[r.status].toLowerCase()+' · '}${TA(r.end||r.t)}</small></a>`}).join('')}</div>`;
+}
+function nextH(a){if(a.state==='blocked')return '<span class="muted">none while blocked</span><span class="sub">schedules skip it</span>';const q=queuedIn(a);if(q)return `${esc(SCH.find(s=>s.name===q.sr.sched).job)} <span class="sub">now: queued in ${srL(q.sr)}, ${q.pos} of ${q.sr.items.length}</span>`;const n=nextFor(a);if(!n)return '<span class="muted">—</span>';return `${esc(n.sc.job)} <span class="sub"><a href="#/schedule/${n.sc.name}">${n.sc.name}</a>, ${when(n.t)}</span>`}
+const whenStr=sc=>sc.day===null?`Every day, ${sc.from}–${sc.to}`:`${DOWL[sc.dow]}s, ${sc.from}–${sc.to}`;
+const whenLow=sc=>sc.day===null?`every day, ${sc.from}–${sc.to}`:`on ${DOWL[sc.dow]}s, ${sc.from}–${sc.to}`;
+function crumbs(...c){return `<nav class="crumbs" aria-label="Breadcrumb">${c.map(([l,h],i)=>h&&i<c.length-1?`<a href="${h}">${l}</a>`:`<span>${l}</span>`).join('<i>›</i>')}</nav>`}
+const agentCrumb=a=>a.grp?[`group ${a.grp}`,'#/group/'+a.grp]:['Singles','#/?f=singles'];
+function cfgYaml(a){
+ const q=x=>x.map(v=>/[{}:#]/.test(v)?`"${v}"`:v),li=(c,ind)=>`${ind}- [${q(c).join(', ')}]`,arr=(k,l,ind='    ')=>l&&l.length?[`${ind}${k}:`,...l.map(c=>li(c,ind+'  '))]:[];
+ const L=['version: 1',`agent_name: ${a.id}`,'','upkeep_server:',`  name: ${F('patch01')}`,`  address: ${F('patch01')}:8443`,'','tls: {ca: /etc/upkeep/tls/ca.pem, cert: /etc/upkeep/tls/agent.pem, key: /etc/upkeep/tls/agent.key, crl: /etc/upkeep/tls/crl.pem}','','jobs:'];
+ for(const [j,d] of Object.entries(a.jobs)){L.push(`  ${j}:`);if(d.disruptive)L.push('    disruptive: true');L.push(...arr('pre_check',d.pre));if(d.drain)L.push(`    drain: [${d.drain.join(', ')}]`);if(d.run)L.push(`    run: [${d.run.join(', ')}]`);if(d.reboot)L.push(`    reboot: ${d.reboot}`);if(d.undrain)L.push(`    undrain: [${d.undrain.join(', ')}]`);L.push(...arr('post_check',d.post));if(d.retry)L.push(`    post_check_retry: {retry_every: ${d.retry.every}s, give_up_after: ${d.retry.give/3600}h}`)}
+ L.push('','post_check: {retry_every: 30s, give_up_after: 1h}','',`reboot_limit: {min_uptime: 2h, window: ${a.x.window?'"'+a.x.window+'"':'null'}, boot_timeout: 15m}`,'','runs: {spool: /var/lib/upkeep/runs, keep: 30d, max_output: 5MB}');
+ if(a.grp){const g=G[a.grp];L.push('','group:',`  name: ${g.name}`,'  members:',...(a.tamper?[`    - ${a.id}    # changed by hand on this machine`]:g.members.map(m=>'    - '+m)),...arr('peer_check',GRP[g.name].peer,'  '),...arr('shared_check',GRP[g.name].shared,'  '))}
+ L.push('','metrics: {textfile: /var/lib/node_exporter/textfile_collector/upkeep.prom}','local_socket: /run/upkeep/agent.sock');
+ return L.join('\n');
+}
+function attention(){
+ const L=[];
+ for(const a of all()){
+  if(a.state==='blocked'){const r=RI.get(a.block.run);L.push(['bad',`${aL(a)} is blocked since ${when(a.block.t)} (${TA(a.block.t)}): ${esc(dot(a.block.why))} ${r?'See '+rL(r)+'. ':''}Schedules skip it. Root on the machine clears it with <code>sudo upkeep unblock</code>.`])}
+  if(a.conn==='lost')L.push(['bad',`${aL(a)} lost its connection ${TA(a.connT)}. Anything it is running carries on, and its output arrives when it is back.`]);
+  if(a.conn==='down')L.push(['bad',`${aL(a)} hasn't come back from its reboot (${TL(a.rbT)}). Its lease stays held.`]);
+  if(a.revoked||a.quar)L.push(['bad',`${aL(a)} is refused: ${a.revoked?'its certificate is revoked':'it is quarantined'}.`]);
+  if(a.cert.exp<30)L.push(['warn',`${aL(a)}'s certificate expires in ${a.cert.exp} days. Ansible renews certificates at 60 days left, so Ansible hasn't run there lately.`]);
+ }
+ for(const g of GORD)if(disagree(g))L.push(['bad',`${gL(g)} disagrees: its members report different group configs. No member gets disruptive jobs until they agree.`]);
+ for(const r of runs){if(r.t<now()-DAY)break;if(r.status==='failed')L.push(['warn',`${rL(r)} on ${aL(A[r.agent])} failed ${TA(r.end)}: ${esc(r.msg)}. Nothing was changed.`])}
+ return L;
+}
+const attH=L=>L.length?`<ul>${L.map(([c,h])=>`<li><i class="d ${c==='bad'?'bad':'warn'}"></i><span>${h}</span></li>`).join('')}</ul>`:'<p class="clear">All clear. Nothing needs you.</p>';
+
+// ---------- router and pages ----------
+let cur={page:null,key:null};
+function parse(){
+ const h=location.hash.replace(/^#\/?/,''),[path,qs]=h.split('?'),seg=path.split('/').filter(Boolean).map(decodeURIComponent),q=Object.fromEntries(new URLSearchParams(qs||''));
+ if(seg[0]==='agent'&&seg[1])return seg[2]&&seg[3]?{page:'run',id:seg[1],job:seg[2],n:+seg[3],q}:{page:'agent',id:seg[1],q};
+ if(seg[0]==='group'&&seg[1])return {page:'group',name:seg[1],q};
+ if(seg[0]==='schedules')return {page:'schedules',q};
+ if(seg[0]==='schedule'&&seg[1])return seg[2]?{page:'srun',name:seg[1],n:+seg[2],q}:{page:'schedule',name:seg[1],q};
+ if(seg[0]==='activity')return {page:'activity',q};
+ if(seg[0]==='server')return {page:'server',q};
+ return {page:'fleet',q};
+}
+function route(){
+ const p=parse(),key=JSON.stringify(p);if(key===cur.key)return;const same0=cur.nf&&cur.page===p.page;
+ const same=cur.page===p.page&&p.page==='run'&&cur.id===p.id&&cur.job===p.job&&cur.n===p.n;
+ cur={...p,key};
+ if(same){PAGES.run.jump(p);return}
+ const P=PAGES[p.page],html=P.mount(p);cur.nf=html.startsWith('<h1>Not found');$('#main').innerHTML=html;document.title=P.title(p)+' · Upkeep';
+ $('#shell').classList.toggle('notree',p.page==='fleet');
+ for(const x of document.querySelectorAll('.nav a'))x.toggleAttribute('aria-current',x.dataset.v===({agent:'fleet',run:'fleet',group:'fleet',schedule:'schedules',srun:'schedules',server:''}[p.page]??p.page));
+ $('#newl').hidden=true;actHeld=0;
+ if(!cur.nf||!same0)window.scrollTo(0,0);P.upd?.(p);P.after?.(p);hdr();treeUpd();fill(document);
+}
+const notFound=w=>`<h1>Not found</h1><p class="muted">There is no ${esc(w)} here. <a href="#/">Back to the fleet</a>.</p>`;
+
+const FF=[['all','All'],['running','Running'],['notconn','Not connected'],['blocked','Blocked'],['paused','Paused'],['singles','Singles']];
+const fmatch=(a,f)=>f==='running'?!!a.run:f==='notconn'?!up(a):f==='blocked'?a.state==='blocked':f==='paused'?a.paused:f==='singles'?!a.grp:true;
+const PAGES={
+fleet:{title:()=>'Fleet',
+ mount(p){
+  const f=FF.some(x=>x[0]===p.q.f)?p.q.f:'all',grp=g=>`<tr class="gh" id="gh-${g}"><td colspan="6"></td></tr>${G[g].members.map(m=>row(A[m])).join('')}`;
+  const row=a=>`<tr id="r-${a.host}"><td>${aL(a)}${a.kind==='upkeep'?'<span class="sub">runs the Upkeep server</span>':''}</td><td id="c-${a.host}"></td><td id="n-${a.host}"></td><td id="j-${a.host}"></td><td id="x-${a.host}"></td><td id="f-${a.host}" class="num"></td></tr>`;
+  return `<h1>Fleet</h1><p class="muted">Every machine Upkeep runs jobs on, under its group. Members of a group are never down at the same time. Singles are in no group.</p>
+  <div class="stats" id="x-stats"></div><div class="line" id="x-now"></div>
+  <section class="att" aria-labelledby="att-h"><h2 id="att-h">Needs attention</h2><div id="x-att"></div></section>
+  <div class="bar"><div class="chips" role="group" aria-label="Show">${FF.map(([k,l])=>`<a class="chip" href="#/${k==='all'?'':'?f='+k}" aria-current="${k===f}">${l} <span id="fc-${k}"></span></a>`).join('')}</div>
+   <div class="bar-r"><label class="fl" for="x-fact" title="Facts are key=value lines the agents' own scripts report. Upkeep only shows them.">Fact column</label><select class="f" id="x-fact"></select><input class="f" type="search" id="x-q" placeholder="Filter by name" aria-label="Filter agents by name"></div></div>
+  <div class="tw"><table class="ft"><thead><tr><th>Agent</th><th>Connection</th><th>Now</th><th>Last runs, by job</th><th>Next</th><th id="x-fh"></th></tr></thead>
+  <tbody>${GORD.map(grp).join('')}<tr class="gh" id="gh-singles"><td colspan="6"><b>Singles</b> <span class="muted">· in no group</span></td></tr>${all().filter(a=>!a.grp).map(row).join('')}</tbody></table></div>
+  <p class="muted" id="x-empty" hidden>No agent matches.</p>`;
+ },
+ after(){$('#x-q').addEventListener('input',()=>PAGES.fleet.upd(cur));$('#x-fact').addEventListener('change',e=>{factCol=e.target.value;pref('fact',factCol);PAGES.fleet.upd(cur)})},
+ upd(p){
+  const f=FF.some(x=>x[0]===p.q.f)?p.q.f:'all',A2=all(),on=A2.filter(up).length,rb=A2.filter(a=>a.conn==='reboot').length,lost=A2.filter(notConn).length,blk=A2.filter(a=>a.state==='blocked').length,running=A2.filter(a=>a.run),run=running.length;
+  set($('#x-stats'),`<a class="stat ${lost?'':'ok'}" href="#/"><b>${on} of ${A2.length}</b><span>connected</span></a><a class="stat ${rb?'run':''}" href="#/?f=notconn"><b>${rb}</b><span>rebooting, as planned</span></a><a class="stat ${lost?'bad':''}" href="#/?f=notconn"><b>${lost}</b><span>lost, down or refused</span></a><a class="stat ${blk?'bad':''}" href="#/?f=blocked"><b>${blk}</b><span>blocked</span></a><a class="stat ${run?'run':''}" href="#/?f=running"><b>${run}</b><span>running a job</span></a>`);
+  set($('#x-now'),run?`<b>Running now:</b> ${running.slice(0,4).map(a=>{const r=a.run,ph=r.ph[r.cur],sr=r.trig.sr&&SRI.get(r.trig.sr);return `<span>${aL(a)} ${rL(r)} › ${ph?PN[ph.k]+' '+TL(ph.t):'starting'}${sr?` <span class="muted">(${srL(sr)})</span>`:''}</span>`}).join('')}${run>4?`<a href="#/?f=running">${run-4} more</a>`:''}`:'');
+  set($('#x-att'),attH(attention()));
+  for(const [k] of FF)set($('#fc-'+k),String(A2.filter(a=>fmatch(a,k)).length));
+  const keys=[...new Set(A2.flatMap(a=>Object.keys(a.facts)))].filter(k=>k!=='summary').sort();
+  set($('#x-fact'),`<option value="">none</option>${keys.map(k=>`<option ${k===factCol?'selected':''}>${esc(k)}</option>`).join('')}`);
+  set($('#x-fh'),factCol?`<span title="A fact reported by the agents' own scripts">${esc(factCol)}</span>`:'');
+  const q=($('#x-q')?.value||'').trim().toLowerCase();let shown=0;
+  for(const a of A2){
+   const vis=fmatch(a,f)&&(!q||a.id.includes(q)||(a.grp||'').includes(q));$('#r-'+a.host).hidden=!vis;if(vis)shown++;
+   set($('#c-'+a.host),connH(a));set($('#n-'+a.host),nowH(a));set($('#j-'+a.host),jobsH(a));set($('#x-'+a.host),nextH(a));
+   const fv=a.facts[factCol];$('#f-'+a.host).dataset.l=factCol;set($('#f-'+a.host),factCol?(fv?`<span title="from ${RI.get(fv.run)?.job} #${RI.get(fv.run)?.n}, ${when(fv.t)}">${esc(fv.v)}</span>`:'<span class="muted">—</span>'):'');
+  }
+  for(const g of GORD){const G1=G[g],L=G1.lease,vis=G1.members.some(m=>!$('#r-'+A[m].host).hidden);$('#gh-'+g).hidden=!vis;
+   set($('#gh-'+g).firstChild,`${gL(g)} <span class="muted">· ${pl(G1.members.length,'member')} · ${L.holder?`lease held by ${aL(A[L.holder])}${L.run&&RI.get(L.run)?' for '+rL(RI.get(L.run)):''}`:'lease free'}${disagree(g)?' · <b style="color:var(--bad)">members disagree</b>':''}</span>`)}
+  $('#gh-singles').hidden=!all().some(a=>!a.grp&&!$('#r-'+a.host).hidden);
+  $('#x-empty').hidden=shown>0;
+ }},
+agent:{title:p=>A[p.id]?A[p.id].host:'Not found',
+ mount(p){
+  const a=A[p.id];if(!a)return notFound('agent called '+p.id);
+  const tab=['runs','connection','config'].includes(p.q.tab)?p.q.tab:'jobs',T=(k,l)=>`<a href="#/agent/${a.id}${k==='jobs'?'':'?tab='+k}" ${k===tab?'aria-current="page"':''}>${l}</a>`;
+  let body='';
+  if(tab==='jobs')body=`<div class="tw"><table class="jt"><thead><tr><th>Job</th><th>What it does, from the agent's config</th><th>Schedules</th><th>Last run</th><th>Next</th><th></th></tr></thead><tbody id="x-jobs"></tbody></table></div>
+   <h2 id="x-svh"></h2><div class="tw"><table class="sv" id="x-sv"></table></div>
+   <div class="legend"><span class="ok">passed</span><span class="run">running</span><span class="warn">not now, or reboot pending</span><span class="bad">failed</span><span>skipped</span></div>
+   <h2>Facts</h2><p class="muted">What this agent's scripts reported. Upkeep only shows them: they never change what a job does.</p><div class="tw"><table><thead><tr><th>Key</th><th>Value</th><th>Reported by</th><th>When</th></tr></thead><tbody id="x-facts"></tbody></table></div>`;
+  if(tab==='runs')body=`<div class="bar"><div class="chips" id="x-rf"></div></div><div class="tw"><table><thead><tr><th>Run</th><th>Started</th><th>Asked by</th><th>Result</th><th>Took</th></tr></thead><tbody id="x-runs"></tbody></table></div><p><button class="btn sm" type="button" data-act="more" id="x-more">Show more</button></p>`;
+  if(tab==='connection')body=`<div class="cards"><div class="card"><h3>Connection</h3><dl class="kv" id="x-cn"></dl></div><div class="card"><h3>Events</h3><table><tbody id="x-cev"></tbody></table></div></div>`;
+  if(tab==='config')body=`<p class="muted">As the agent sent it when it connected. Ansible writes it; the Upkeep server can't change it.</p><pre class="yaml" id="x-cfg"></pre>`;
+  return `${crumbs(['Fleet','#/'],agentCrumb(a),[a.id])}
+  <div class="ph"><div><h1><b>${a.host}</b><span class="dom">.${DOM}</span></h1><div class="line" id="x-line"></div></div><div class="acts" id="x-acts"></div></div>
+  <div id="x-ban"></div>
+  <nav class="tabs" aria-label="Agent">${T('jobs','Jobs')}${T('runs','All runs')}${T('connection','Connection')}${T('config','Config')}</nav>${body}`;
+ },
+ upd(p){
+  const a=A[p.id];if(!a)return;
+  set($('#x-line'),`${connH(a).replace('<span class="sub">',' <span class="muted">').replace(/<\/span>$/,'</span>')}<span>${a.run?`Running ${rL(a.run)} › ${PN[a.run.ph[a.run.cur]?.k]||'starting'}`:a.state==='blocked'?'<span class="s bad">Blocked</span>':'<span class="s idle">Idle</span>'}</span><span>${a.grp?`member ${G[a.grp].members.indexOf(a.id)+1} of ${G[a.grp].members.length} in ${gL(a.grp)}`:'single: in no group'}</span><span class="muted">upkeep-agent ${a.ver}</span>`);
+  const dis=!can('operator');
+  set($('#x-acts'),`<button class="btn" type="button" data-act="pause" data-a="${a.id}" ${dis?'disabled title="Viewers can\'t change anything"':''}>${a.paused?'Resume schedules':'Pause schedules'}</button>${can('admin')?`<button class="btn danger" type="button" data-act="quar" data-a="${a.id}">${a.quar?'Lift quarantine':'Quarantine'}</button>`:''}`);
+  const B=[];
+  if(a.state==='blocked'){const r=RI.get(a.block.run);B.push(`<div class="banner"><b>Blocked since ${when(a.block.t)} (${TA(a.block.t)}).</b> ${esc(dot(a.block.why))} ${r?'See '+rL(r)+'.':''}<br>It changed the machine and didn't end healthy, so Upkeep stopped there. It still runs non-disruptive jobs such as checks, schedules skip it, and it takes no disruptive job until root on the machine fixes it and runs <code>sudo upkeep unblock</code>. That runs the post-check again: if it passes, the agent is unblocked${a.grp?' and releases its lease':''}; if not, it stays blocked. Its checks are on the <a href="#/agent/${a.id}?tab=config">Config</a> tab.</div>`)}
+  if(a.conn==='lost'||a.conn==='down')B.push(`<div class="banner"><b>${a.conn==='lost'?'Connection lost':'Not back from its reboot'}.</b> ${a.conn==='lost'?`Last seen ${TA(a.seen)}. Anything it runs carries on; the output arrives when it reconnects.`:`Rebooted ${TL(a.rbT)} ago. ${a.grp?'Its lease stays held, so no other member goes down.':''}`}</div>`);
+  if(a.revoked||a.quar)B.push(`<div class="banner"><b>Refused.</b> ${a.revoked?'Its certificate is revoked.':'An admin quarantined it.'} The Upkeep server drops its stream and refuses every job.</div>`);
+  if(a.paused)B.push(`<div class="banner info"><b>Schedules paused.</b> Schedules skip this agent. People can still run its jobs.</div>`);
+  if(a.rbPend&&a.state!=='blocked')B.push(`<div class="banner warn"><b>Reboot pending since ${when(a.rbPend)}.</b> A job's script asked for a reboot that its reboot limit (in its config) didn't allow then. The next patch or reboot job reboots it.</div>`);
+  set($('#x-ban'),B.join(''));
+  if($('#x-jobs')){
+   const sel=a.jobs[p.q.job]?p.q.job:'patch';
+   set($('#x-jobs'),Object.keys(a.jobs).map(j=>{const d=a.jobs[j],last=runs.find(r=>r.agent===a.id&&r.job===j&&r.status!=='running'),nx=nextFor(a,j),sc=schedsOf(a).filter(s=>s.job===j),q0=queuedIn(a),qj=q0&&SCH.find(s=>s.name===q0.sr.sched)?.job===j?q0:null;
+    const desc=jobDesc(a,d),why=runWhy(a,j),rn=a.run&&a.run.job===j?a.run:null,rp=rn&&rn.ph[rn.cur];
+    return `<tr class="${j===sel?'sel':''}"><td class="nw"><a href="#/agent/${a.id}?job=${j}" ${j===sel?'aria-current="true"':''}><b>${esc(j)}</b></a>${d.disruptive?'<span class="sub">disruptive</span>':''}${j===sel?'<span class="sub">↓ its runs below</span>':''}</td><td class="muted">${esc(desc)}</td><td class="nw">${sc.map(s=>`<a href="#/schedule/${s.name}">${s.name}</a>`).join('<br>')||'<span class="muted">none</span>'}</td><td class="nw">${rn?`${badge('running')} <span class="sub">${rL(rn)} › ${rp?PN[rp.k]+' '+TL(rp.t):'starting'}</span>`:last?`${badge(last.status)} <span class="sub">${rL(last)}, ${TA(last.end||last.t)}</span>`:'<span class="muted">never</span>'}</td><td class="nw">${a.state==='blocked'&&d.disruptive?'<span class="muted">none while blocked</span>':qj?`now <span class="sub">queued in ${srL(qj.sr)}, ${qj.pos} of ${qj.sr.items.length}</span>`:nx?when(nx.t):'—'}</td><td><button class="btn sm" type="button" data-act="run" data-a="${a.id}" data-j="${j}" aria-label="Run ${esc(j)} on ${a.id}" ${why?`disabled title="${esc(why)}"`:''}>Run…</button>${why&&can('operator')?`<span class="sub" style="max-width:12em;white-space:normal">${esc(why)}</span>`:''}</td></tr>`}).join(''));
+   {const jr=runs.filter(r=>r.agent===a.id&&r.job===sel),ls=jr.find(r=>['ok','okrb','none'].includes(r.status)),lf=jr.find(r=>['failed','blocked'].includes(r.status));
+   set($('#x-svh'),`${esc(sel)}: its runs <span class="muted" style="font-weight:500;font-size:14px">· a row per run, a column per phase · last success ${ls?rL(ls):'none'} · last failure ${lf?rL(lf):'none'} · <a href="#/agent/${a.id}?tab=runs&job=${sel}">all ${jr.length} runs</a></span>`)}
+   set($('#x-sv'),stageView(a,sel));
+   set($('#x-facts'),Object.entries(a.facts).sort().map(([k,f])=>{const r=RI.get(f.run);return `<tr><td><code>${esc(k)}</code></td><td>${esc(f.v)}</td><td>${r?rL(r):''}</td><td>${when(f.t)} <span class="muted">(${TA(f.t)})</span></td></tr>`}).join('')||'<tr><td colspan="4" class="muted">No facts reported yet.</td></tr>');
+  }
+  if($('#x-runs')){
+   const jf=a.jobs[p.q.job]?p.q.job:'',lim=$('#x-runs')._lim||40,list=runs.filter(r=>r.agent===a.id&&(!jf||r.job===jf));
+   set($('#x-rf'),[['','All jobs'],...Object.keys(a.jobs).map(j=>[j,j])].map(([j,l])=>`<a class="chip" href="#/agent/${a.id}?tab=runs${j?'&job='+j:''}" aria-current="${j===jf}">${esc(l)} <span>${runs.filter(r=>r.agent===a.id&&(!j||r.job===j)).length}</span></a>`).join(''));
+   set($('#x-runs'),list.slice(0,lim).map(r=>`<tr><td>${rL(r)}</td><td>${when(r.t)}</td><td>${askedBy(r)}</td><td>${badge(r.status)}${msgH(r)?`<span class="sub">${msgH(r)}</span>`:''}</td><td>${r.end?el(r.end-r.t):TL(r.t)}</td></tr>`).join(''));
+   $('#x-more').hidden=list.length<=lim;
+  }
+  if($('#x-cn')){
+   set($('#x-cn'),`<dt>Connection</dt><dd>${connH(a)}</dd><dt>Last seen</dt><dd>${up(a)?'now':TA(a.seen)}</dd><dt>Boot ID</dt><dd><code>${a.boot}</code> <span class="muted">booted ${when(a.bootT)}</span></dd><dt>Agent</dt><dd>upkeep-agent ${a.ver}</dd><dt>Certificate</dt><dd>serial <code>${a.cert.serial}</code><span class="sub">From the Upkeep CA, which Ansible runs. ${a.revoked?'Revoked.':`Expires in ${a.cert.exp} days.`}</span></dd>${a.grp?`<dt>Group hash</dt><dd><code>${ghash(a)}</code></dd>`:''}`);
+   set($('#x-cev'),a.cev.slice(0,40).map(([t,x])=>`<tr><td class="muted" style="white-space:nowrap">${when(t)}</td><td>${esc(x)}</td></tr>`).join(''));
+  }
+  if($('#x-cfg'))set($('#x-cfg'),esc(cfgYaml(a)));
+ }},
+run:{title:p=>{const r=RJ.get(`${p.id}|${p.job}|${p.n}`);return r?`${r.job} #${r.n} · ${A[r.agent].host}`:'Not found'},
+ mount(p){
+  const r=RJ.get(`${p.id}|${p.job}|${p.n}`);if(!r)return notFound('run '+p.job+' #'+p.n+' on '+p.id);
+  const a=A[r.agent],secs=[[-1,'Request'],...r.ph.map((x,i)=>[i,PN[x.k]])];
+  return `${crumbs(['Fleet','#/'],agentCrumb(a),[a.id,'#/agent/'+a.id],[esc(r.job),`#/agent/${a.id}?job=${encodeURIComponent(r.job)}`],['#'+r.n])}
+  <div class="ph"><div><h1>${esc(r.job)} #${r.n}</h1><div class="line">${aL(a)}<span id="x-ask"></span></div></div><div class="acts"><span id="x-st"></span><span id="x-acts" class="acts"></span></div></div>
+  <div class="line muted" id="x-meta"></div><div id="x-res"></div>
+  <div class="runl"><nav class="phl" aria-label="Phases" id="x-phl"></nav>
+  <div><div class="conbar"><h2 style="margin:0">Output</h2><div class="acts"><label><input type="checkbox" id="o-follow" checked> Follow</label><label><input type="checkbox" id="o-times" checked> Times</label><label><input type="checkbox" id="o-wrap" ${pref('wrap')==='0'?'':'checked'}> Wrap</label><button class="btn sm" type="button" data-act="exp">Expand all</button><button class="btn sm" type="button" data-act="col">Collapse all</button><button class="btn sm" type="button" data-act="dl">Download</button></div></div>
+  <div class="con${pref('wrap')==='0'?'':' wrap'}" id="con">${secs.map(([i,n])=>`<details id="sec${i}" data-i="${i}"><summary id="sum${i}"></summary><div class="body" id="body${i}"></div></details>`).join('')}</div></div></div>`;
+ },
+ after(p){
+  const r=RJ.get(`${p.id}|${p.job}|${p.n}`);if(!r)return;
+  const con=$('#con');
+  for(const d of con.querySelectorAll('details'))d.addEventListener('toggle',e=>{if(e.isTrusted!==false)d._user=true});
+  $('#o-times').addEventListener('change',e=>con.classList.toggle('nots',!e.target.checked));
+  $('#o-wrap').addEventListener('change',e=>{con.classList.toggle('wrap',e.target.checked);pref('wrap',e.target.checked?'1':'0')});
+  const target=r.ph.findIndex(x=>x.k===p.q.phase),fail=r.ph.findIndex(x=>['failed','deferred','warn'].includes(x.st)),running=r.ph.findIndex(x=>x.st==='running');
+  const open=i=>{const d=$('#sec'+i);if(d)d.open=true};
+  if(!r.ph.length)open(-1);
+  if(target>=0)open(target);else if(fail>=0)open(fail);else if(running>=0)open(running);else{const ri=r.ph.findIndex(x=>x.k==='run');open(ri>=0?ri:r.ph.length-1)}
+  PAGES.run.upd(p);
+  const go=target>=0?target:(r.status!=='running'&&fail>=0?fail:null);
+  if(go!==null)requestAnimationFrame(()=>$('#sec'+go)?.scrollIntoView({block:'start'}));
+  else if(r.status==='running')requestAnimationFrame(()=>scrollTo(0,document.documentElement.scrollHeight));
+ },
+ jump(p){const r=RJ.get(`${p.id}|${p.job}|${p.n}`),i=r?.ph.findIndex(x=>x.k===p.q.phase);if(i>=0){const d=$('#sec'+i);d.open=true;d.scrollIntoView({block:'start'})}},
+ upd(p){
+  const r=RJ.get(`${p.id}|${p.job}|${p.n}`);if(!r)return;const a=A[r.agent];
+  const cut=a.conn==='lost'&&a.cutT?a.cutT:null,vst=x=>cut&&x.t>cut?'pending':cut&&x.st!=='pending'&&(!x.end||x.end>cut)?'running':x.st,status=cut&&(!r.end||r.end>cut)?'running':r.status;
+  set($('#x-ask'),'asked by '+askedBy(r));
+  set($('#x-st'),badge(status,true));
+  const canAb=status==='running'&&!r.started&&can('operator'),why=!can('operator')?"Viewers can't abort runs":r.started?"Can't abort once Run has started: the machine may be half done":'';
+  set($('#x-acts'),status==='running'?`<button class="btn danger" type="button" data-act="abort" data-r="${r.id}" ${canAb?'':`disabled title="${esc(why)}"`}>Abort</button>`:`<button class="btn" type="button" data-act="run" data-a="${a.id}" data-j="${esc(r.job)}" ${runWhy(a,r.job)?`disabled title="${esc(runWhy(a,r.job))}"`:''}>Run again…</button>`);
+  const prev=RJ.get(`${a.id}|${r.job}|${r.n-1}`),next=RJ.get(`${a.id}|${r.job}|${r.n+1}`),sr=r.trig.sr&&SRI.get(r.trig.sr);
+  set($('#x-meta'),`<span>Started ${whenS(r.t)}</span><span>${r.end&&status!=='running'?'Took '+el(r.end-r.t):'Running for '+TL(r.t)}</span>${sr?`<span>Part of schedule run ${srL(sr)}</span>`:''}<span>${prev?`<a href="${rH(prev)}">‹ #${prev.n}</a>`:''} ${next?`<a href="${rH(next)}">#${next.n} ›</a>`:''}</span>`);
+  const fi=r.ph.findIndex(x=>['failed','deferred','warn'].includes(x.st));
+  const rc=RC[status],resTxt=status==='running'?(cut?`Connection to ${a.id} lost at ${hms(cut)}. The run carries on there; its output arrives when it reconnects.`:r.ph[r.cur]?(()=>{const p=r.ph[r.cur],u=usual(a,r.job,p.k),lim=limitOf(a,r.job,p.k);return `Now in <b>${PN[p.k]}</b>, for ${TL(p.t)}${u?`; it usually takes ${el(u)}`:''}.${lim?` It ${lim[1]} ${hm(p.t+lim[0])}.`:''}${p.note?' '+esc(cap(dot(p.note))):''}`})():'Starting.'):resultH(r,a,status);
+  set($('#x-res'),`<div class="result ${rc==='idle'?'':rc}">${resTxt}${fi>=0&&status!=='running'?` <a href="${rH(r)}?phase=${r.ph[fi].k}">Show ${PN[r.ph[fi].k]}</a>`:''}</div>`);
+  set($('#x-phl'),(r.ph.length?r.ph:[{k:'req',st:'warn',note:r.msg,t:r.t,end:r.end}]).map((x,i)=>{const st=x.k==='req'?'warn':vst(x);return `<a href="${rH(r)}?phase=${x.k}" ${i===r.cur&&status==='running'?'aria-current="step"':''}><i class="ic ${PC[st]}"></i><b>${PN[x.k]}</b><span class="t">${x.t&&st!=='pending'&&st!=='skipped'?(st==='running'?TL(x.t):el(x.end-x.t)):''}</span>${x.note||x.exit!=null||st==='running'?`<small>${x.exit!=null&&st!=='running'?'exit '+x.exit+(x.note?' · ':''):''}${esc(x.note||'')}${st==='running'&&usual(a,r.job,x.k)?`${x.note?' · ':''}usually ${el(usual(a,r.job,x.k))}`:''}</small>`:''}</a>`}).join(''));
+  conUpd(r,cut,vst);
+ }},
+group:{title:p=>G[p.name]?'group '+p.name:'Not found',
+ mount(p){
+  const g=G[p.name];if(!g)return notFound('group called '+p.name);
+  return `${crumbs(['Fleet','#/'],['group '+g.name])}<h1>group ${g.name}</h1>
+  <p class="muted">${pl(g.members.length,'member')} that are never down at the same time. The group comes from the members' own configs; the Upkeep server shows it but can't change it.</p>
+  <div class="line" id="x-gs"></div>
+  <h2>Members</h2><p class="muted">In turn order. The first member is the keeper: the group's lease file lives on it.</p>
+  <div class="tw"><table><thead><tr><th>#</th><th>Agent</th><th>Connection</th><th>Now</th><th>Last runs, by job</th><th>Next</th></tr></thead><tbody>${g.members.map((m,i)=>`<tr><td>${i+1}</td><td>${aL(A[m])}${i===0?'<span class="sub">keeper</span>':''}</td><td id="gc-${A[m].host}"></td><td id="gn-${A[m].host}"></td><td id="gj-${A[m].host}"></td><td id="gx-${A[m].host}"></td></tr>`).join('')}</tbody></table></div>
+  <h2>Disruptive runs</h2><p class="muted">A row per night or request, a column per member. Only one member holds the lease at a time.</p><div class="tw"><table class="sv" id="x-gh"></table></div>
+  <div class="legend"><span class="ok">succeeded</span><span class="run">running</span><span class="warn">deferred, refused or reboot pending</span><span class="bad">failed or blocked</span></div>
+  <details class="more"><summary>Lease file and its log</summary><div id="x-gl"></div></details>
+  <details class="more"><summary>Group config and hashes</summary><div id="x-gc"></div></details>`;
+ },
+ upd(p){
+  const g=G[p.name];if(!g)return;const L=g.lease,k=A[g.members[0]];
+  set($('#x-gs'),`<span>${L.holder?`<span class="s run">Lease held</span> by ${aL(A[L.holder])} since ${when(L.since)}${L.run&&RI.get(L.run)?', for '+rL(RI.get(L.run)):''}`:`<span class="s ok">Lease free</span> <span class="muted">since ${when(L.since)}</span>`}</span><span>${disagree(g.name)?'<span class="s bad">Members disagree</span>':'<span class="s ok">Members agree</span>'}</span>`);
+  for(const m of g.members){const a=A[m];set($('#gc-'+a.host),connH(a));set($('#gn-'+a.host),nowH(a));set($('#gj-'+a.host),jobsH(a));set($('#gx-'+a.host),nextH(a))}
+  const occ=new Map();
+  for(const r of runs){if(!g.members.includes(r.agent)||!A[r.agent].jobs[r.job]?.disruptive)continue;const key=r.trig.sr?'s'+r.trig.sr:'r'+r.id;if(!occ.has(key)){if(occ.size>=16)continue;occ.set(key,{t:r.t,trig:r.trig,cells:{}})}const o=occ.get(key);o.t=Math.min(o.t,r.t);(o.cells[r.agent]??=r)}
+  set($('#x-gh'),`<thead><tr><th>When</th><th>Asked by</th>${g.members.map(m=>`<th class="c"><b>${A[m].host}</b><br><span class="dom">.${DOM}</span></th>`).join('')}</tr></thead><tbody>${[...occ.values()].sort((x,y)=>y.t-x.t).map(o=>`<tr><td style="white-space:nowrap">${when(o.t)}</td><td>${o.trig.sr&&SRI.get(o.trig.sr)?'schedule '+srL(SRI.get(o.trig.sr)):esc(o.trig.who)}</td>${g.members.map(m=>{const r=o.cells[m];return r?`<td class="c ${RC[r.status]==='idle'?'':RC[r.status]}"><a href="${rH(r)}" title="${RS[r.status]}${r.msg?': '+esc(r.msg):''}">${esc(r.job)} #${r.n}${['ok','none'].includes(r.status)?'':`<br><b>${RS[r.status].toLowerCase()}${(p=>p?' at '+PN[p.k]:'')(r.ph.find(x=>['failed','deferred','warn'].includes(x.st)))}</b>`}<br>${r.end?el(r.end-r.t):TL(r.t)}</a></td>`:'<td class="c pend">not asked</td>'}).join('')}</tr>`).join('')}</tbody>`);
+  set($('#x-gl'),`<p class="muted"><code>/var/lib/upkeep/lease/${g.name}.json</code> on the keeper, ${aL(k)}, as it reports it. This is a copy: the file on the keeper is the lease. Only the holder releases it, after its post-check passes. Root on the keeper can clear it with <code>sudo upkeep lease clear</code>; the Upkeep server never can. The epoch goes up by one each time the lease is taken, so an old grant can't be used again.</p>
+   <pre class="yaml">${esc(JSON.stringify(L.holder?{holder:L.holder,epoch:L.epoch,boot_id:A[L.holder].boot,since:new Date(L.since).toISOString()}:{holder:null,epoch:L.epoch},null,1))}</pre>
+   <div class="tw"><table><thead><tr><th>When</th><th>Epoch</th><th>Agent</th><th>What</th><th>Run</th></tr></thead><tbody>${g.log.slice(0,20).map(([t,e,m,w,ri])=>`<tr><td class="nw">${when(t)}</td><td>${e}</td><td>${aL(A[m])}</td><td>${w}</td><td>${RI.get(ri)?rL(RI.get(ri)):''}</td></tr>`).join('')}</tbody></table></div>`);
+  set($('#x-gc'),`<p class="muted">Every member sends a hash of its group block. If the hashes differ, the keeper refuses lease requests and no member gets disruptive jobs.</p><div class="tw"><table><thead><tr><th>Agent</th><th>Group hash</th></tr></thead><tbody>${g.members.map(m=>`<tr><td>${aL(A[m])}</td><td><code>${ghash(A[m])}</code>${A[m].tamper?' <span class="s bad">differs</span>':''}</td></tr>`).join('')}</tbody></table></div><pre class="yaml">${esc(cfgYaml(k).split('\ngroup:\n')[1]?'group:\n'+cfgYaml(k).split('\ngroup:\n')[1].split('\n\n')[0]:'')}</pre>`);
+ }},
+schedules:{title:()=>'Schedules',
+ mount(){return `<h1>Schedules</h1><p class="muted">The Upkeep server decides when. A schedule runs one job on its groups and agents, in order, a number at a time, and never on two members of one group at once. Each agent still decides for itself whether it is safe.</p>
+  <div class="tw"><table><thead><tr><th>Schedule</th><th>Job</th><th>Runs on</th><th>When</th><th>At once</th><th>Last run</th><th>Next</th></tr></thead><tbody id="x-sch"></tbody></table></div>`},
+ upd(){set($('#x-sch'),SCH.map(sc=>{const last=SR.find(x=>x.sched===sc.name);return `<tr><td><a href="#/schedule/${sc.name}"><b>${sc.name}</b></a></td><td>${esc(sc.job)}</td><td>${sc.targets.length>4?`${pl(expand(sc.targets).length,'agent')}`:sc.targets.map(tgtL).join(', ')}</td><td>${whenStr(sc)}</td><td>${sc.conc}</td><td>${last?`${srL(last)} ${badge(last.status)}<span class="sub">${when(last.t)}</span>`:'<span class="muted">never</span>'}</td><td>${when(sc.nextT??nextFire(sc,now()))}</td></tr>`}).join(''))}},
+schedule:{title:p=>p.name,
+ mount(p){
+  const sc=SCH.find(x=>x.name===p.name);if(!sc)return notFound('schedule called '+p.name);
+  return `${crumbs(['Schedules','#/schedules'],[sc.name])}<div class="ph"><div><h1>${sc.name}</h1><p class="muted" id="x-sd"></p></div><div class="acts" id="x-sa"></div></div>
+  <div class="cards"><div class="card"><h3>Runs on, in this order</h3><div id="x-st"></div></div></div>
+  <h2>Its runs</h2><div class="tw"><table><thead><tr><th>Run</th><th>Started</th><th>Result</th><th>Took</th><th>Agents</th></tr></thead><tbody id="x-sr"></tbody></table></div>`;
+ },
+ upd(p){
+  const sc=SCH.find(x=>x.name===p.name);if(!sc)return;const ed=$('#x-st')._edit;
+  set($('#x-sd'),`Runs <b>${esc(sc.job)}</b> on ${pl(expand(sc.targets).length,'agent')}, ${whenLow(sc)}, ${sc.conc} at a time. Next: ${when(sc.nextT??nextFire(sc,now()))}.`);
+  const dis=!can('operator')?'disabled title="Viewers can\'t change anything"':'',running=SR.some(x=>x.sched===sc.name&&x.status==='running');
+  set($('#x-sa'),ed?'':`<button class="btn" type="button" data-act="sedit" data-s="${sc.name}" ${dis}>Edit</button><button class="btn" type="button" data-act="srun" data-s="${sc.name}" ${dis||(running?'disabled title="It is running now"':'')}>Run now…</button>`);
+  if(!ed)set($('#x-st'),`<ol style="margin:0;padding-left:20px">${sc.targets.map(x=>`<li>${tgtL(x)}${x.startsWith('group:')?` <span class="muted">(${G[x.slice(6)].members.map(m=>A[m].host).join(', ')})</span>`:A[F(x)].paused?' <span class="muted">(paused)</span>':''}</li>`).join('')}</ol>`);
+  set($('#x-sr'),SR.filter(x=>x.sched===sc.name).slice(0,30).map(sr=>`<tr><td>${srL(sr)}</td><td>${when(sr.t)}</td><td>${badge(sr.status)}${sr.sum?`<span class="sub">${esc(sr.sum)}</span>`:''}</td><td>${sr.end?el(sr.end-sr.t):TL(sr.t)}</td><td><div class="jobs">${sr.items.map(it=>{const r=RI.get(it.run),st=r?r.status:it.st,w=['ok','none'].includes(st)?'':` <small>${RS[st].toLowerCase()}${it.note?' ('+esc(it.note)+')':''}</small>`;return r?`<a class="jb" href="${rH(r)}" title="${A[it.a].id}: ${RS[r.status]}"><i class="d ${RC[r.status]==='idle'?'':RC[r.status]}"></i><span>${aT(A[it.a])}</span>${w}</a>`:`<span class="jb" title="${esc(it.note||RS[it.st])}"><i class="d"></i><span class="muted">${aT(A[it.a])}</span>${w}</span>`}).join('')}</div></td></tr>`).join('')||'<tr><td colspan="5" class="muted">Not run yet.</td></tr>');
+ }},
+srun:{title:p=>`${p.name} #${p.n}`,
+ mount(p){const sr=SR.find(x=>x.sched===p.name&&x.n===p.n);if(!sr)return notFound(`run #${p.n} of schedule ${p.name}`);
+  return `${crumbs(['Schedules','#/schedules'],[sr.sched,'#/schedule/'+sr.sched],['#'+sr.n])}<div class="ph"><div><h1>${sr.sched} #${sr.n}</h1><div class="line muted" id="x-m"></div></div><div id="x-s"></div></div>
+  <h2>Agents and their phases</h2><p class="muted">Select a cell to open that agent's run at that phase.</p><div class="tw"><table class="sv mx" id="x-mx"></table></div>
+  <h2>Schedule log</h2><div class="con"><div class="body" id="x-log" style="padding:8px 0"></div></div>`},
+ upd(p){const sr=SR.find(x=>x.sched===p.name&&x.n===p.n);if(!sr)return;const sc=SCH.find(x=>x.name===sr.sched);
+  set($('#x-s'),badge(sr.status,true));
+  set($('#x-m'),`<span>${sr.trig.type==='person'?`Asked by ${esc(sr.trig.who)}${sr.trig.reason?`: “${esc(sr.trig.reason)}”`:''}`:'Started by its schedule'}</span><span>Started ${whenS(sr.t)}</span><span>${sr.end?'Took '+el(sr.end-sr.t):'Running for '+TL(sr.t)}</span><span>${esc(sc.job)}, ${sc.conc} at a time</span>`);
+  const ks=PH.filter(k=>sr.items.some(it=>{const r=RI.get(it.run);return r&&r.ph.some(x=>x.k===k)}));
+  set($('#x-mx'),`<thead><tr><th>Agent</th><th>Result</th>${ks.map(k=>`<th class="c">${PN[k]}</th>`).join('')}<th>Took</th></tr></thead><tbody>${sr.items.map(it=>{const a=A[it.a],r=RI.get(it.run);
+   if(!r)return `<tr><td>${aL(a)}</td><td>${badge(it.st)}${it.note?`<span class="sub">${esc(it.note)}</span>`:''}</td><td class="c span pend" colspan="${ks.length}"></td><td></td></tr>`;
+   return `<tr><td>${aL(a)}<span class="sub">${rL(r)}</span></td><td>${badge(r.status)}</td>${r.ph.length?ks.map(k=>{const x=r.ph.find(y=>y.k===k);return svCell(r,x)}).join(''):`<td class="c span warn" colspan="${ks.length}">${esc(r.msg)}</td>`}<td>${r.end?el(r.end-r.t):TL(r.t)}</td></tr>`}).join('')}</tbody>`);
+  const lg=$('#x-log'),n0=lg._n||0;for(let i=n0;i<sr.log.length;i++){const d=document.createElement('div');d.className='l ag';d.innerHTML=`<time>${hms(sr.log[i][0])}</time><span>${esc(sr.log[i][1])}</span>`;lg.appendChild(d)}lg._n=sr.log.length;
+ }},
+activity:{title:()=>'Activity',
+ mount(p){const f=p.q.f||'all';return `<h1>Activity</h1><p class="muted">Everything that happened, newest first: what people did, runs that need a look, connections and alerts. Routine successful runs are on each agent's page.</p>
+  <div class="bar"><div class="chips">${[['all','All'],['person','People'],['run','Runs'],['conn','Connections'],['alert','Alerts']].map(([k,l])=>`<a class="chip" href="#/activity${k==='all'?'':'?f='+k}" aria-current="${k===f}">${l}</a>`).join('')}</div></div><ul class="feed" id="x-feed"></ul>`},
+ upd(p){
+  const f=p.q.f||'all',feed=$('#x-feed');
+  if(actHeld&&scrollY>8){const b=$('#newl');b.hidden=false;b.textContent=`${pl(actHeld,'new item')}: show`;return}
+  actHeld=0;$('#newl').hidden=true;
+  set(feed,ACT.filter(x=>f==='all'||x.kind===f).slice(0,250).map(x=>`<li><time>${when(x.t)}</time><span class="k">${({person:'Person',run:'Run',conn:'Connection',alert:'Alert'})[x.kind]}</span><span>${x.html}</span></li>`).join(''));
+ }},
+server:{title:()=>'Upkeep server',
+ mount(){const a=A[F('patch01')];return `${crumbs(['Fleet','#/'],['Upkeep server'])}<h1>Upkeep server</h1><p class="muted">The one central service. It runs on ${aL(a)}, which is also an agent and patches itself in schedule <a href="#/schedule/upkeep-server">upkeep-server</a>.</p>
+  <div class="cards"><div class="card"><h3>Status</h3><dl class="kv" id="x-sv"></dl></div><div class="card"><h3>Alerts it and the agents raise</h3><ul class="muted" style="margin:0;padding-left:18px"><li>The Upkeep server is down (Prometheus <code>up</code>)</li><li>An agent lost its connection</li><li>A run is stuck in a phase</li><li>An agent is blocked</li><li>A job hasn't succeeded for twice its schedule's interval</li><li>A group's members disagree</li><li>A certificate expires within 30 days</li></ul></div></div>
+  <h2>Metrics</h2><p class="muted">What Prometheus scrapes from the Upkeep server. Each agent also writes its own for node_exporter, so alerts work while the server is down.</p><pre class="yaml" id="x-met"></pre>`},
+ upd(){const n=all().filter(up).length;
+  set($('#x-sv'),`<dt>State</dt><dd><span class="s ok">Up</span> <span class="muted">for ${TL(srvUp)}</span></dd><dt>Listens on</dt><dd><code>:8443</code>, mTLS, agents only</dd><dt>Agent streams</dt><dd>${n} of ${all().length} open</dd><dt>CA</dt><dd>Upkeep CA, run by Ansible. The server doesn't hold its key.</dd><dt>CRL</dt><dd>#${crl}</dd><dt>Runs kept</dt><dd>${runs.length} runs, ${runs.reduce((x,r)=>x+r.out.length,0).toLocaleString('en')} lines of output (kept a year)</dd>`);
+  const L=['# HELP upkeep_agent_connected 1 if the agent has a stream open.'];for(const a of all())L.push(`upkeep_agent_connected{agent="${a.id}"} ${up(a)?1:0}`);
+  L.push('# HELP upkeep_agent_blocked 1 if the agent is blocked.');for(const a of all())L.push(`upkeep_agent_blocked{agent="${a.id}"} ${a.state==='blocked'?1:0}`);
+  L.push('# HELP upkeep_job_last_success_timestamp_seconds When each job last succeeded.');for(const a of all())for(const [j,t] of Object.entries(a.last))L.push(`upkeep_job_last_success_timestamp_seconds{agent="${a.id}",job="${j}"} ${Math.floor(t/1000)}`);
+  L.push('# HELP upkeep_run_phase_started_timestamp_seconds The phase each running job is in, and since when.');for(const a of all())if(a.run&&a.run.ph[a.run.cur])L.push(`upkeep_run_phase_started_timestamp_seconds{agent="${a.id}",job="${a.run.job}",phase="${a.run.ph[a.run.cur].k}"} ${Math.floor(a.run.ph[a.run.cur].t/1000)}`);
+  L.push('# HELP upkeep_lease_held 1 if the keeper reports the lease as held.');for(const g of GORD)L.push(`upkeep_lease_held{group="${g}",holder="${G[g].lease.holder||''}"} ${G[g].lease.holder?1:0}`);
+  L.push('# HELP upkeep_fact Numeric facts the agents\' scripts reported, as they reported them.');for(const a of all())for(const [k,f] of Object.entries(a.facts))if(/^-?\d+(\.\d+)?$/.test(f.v))L.push(`upkeep_fact{agent="${a.id}",key="${k}"} ${f.v}`);
+  set($('#x-met'),esc(L.join('\n')));
+ }},
+};
+function runWhy(a,j){const d=a.jobs[j];if(!can('operator'))return "Viewers can't run jobs";if(!d)return `${a.id} has no job ${j} in its config`;if(a.revoked||a.quar)return 'It is refused';if(!up(a))return "It isn't connected";if(a.run)return `It is running ${a.run.job} #${a.run.n}`;if(a.state==='blocked'&&d.disruptive)return 'It is blocked; root must run upkeep unblock first';return ''}
+function jobDesc(a,d){
+ const gp=a.grp&&d.disruptive?GRP[a.grp]:null,peers=gp?(G[a.grp].members.length-1)*gp.peer.length:0,sh=gp?gp.shared.length:0,own=d.pre?.length||0,post=d.post?.length||0;
+ return [own||gp?`pre-check ${own+peers+sh}${gp?` (${own} own, ${peers} on its peer${G[a.grp].members.length>2?'s':''}, ${sh} shared)`:''}`:'',gp?`takes the ${a.grp} lease`:'',d.drain?`drain ${base(d.drain[0])}`:'',d.run?`run ${base(d.run[0])}`:'',d.reboot==='if_requested'?'reboots if the script asks':d.reboot==='always'?'reboots':'',d.undrain?`undrain ${base(d.undrain[0])}`:'',post||sh?`post-check ${post+sh}`:''].filter(Boolean).join(' · ');
+}
+function usual(a,job,k){const xs=[];for(const r of runs){if(r.agent!==a.id||r.job!==job||!['ok','okrb'].includes(r.status))continue;const p=r.ph.find(x=>x.k===k);if(p&&p.st==='ok'&&p.end)xs.push(p.end-p.t);if(xs.length>=15)break}if(xs.length<3)return null;xs.sort((x,y)=>x-y);return xs[xs.length>>1]}
+function limitOf(a,job,k){const d=a.jobs[job]||{};if(k==='reboot'&&d.reboot)return [15*MIN,'blocked if not back by'];if(k==='post')return [(d.retry?.give||3600)*1000,'gives up and blocks at'];if(k==='run'&&d.timeout)return [parseInt(d.timeout)*MIN,'times out at'];return null}
+function resultH(r,a,status){
+ const nx=nextFor(a,r.job),h=aT(a);
+ const X={ok:'',okrb:`${h} still needs a reboot; the next patch or reboot job does it, within its reboot limit.`,none:'The script had nothing to do (exit 11), so nothing changed.',deferred:`Not now, and nothing changed.${nx&&a.state!=='blocked'?` It tries again ${when(nx.t)} (schedule <a href="#/schedule/${nx.sc.name}">${nx.sc.name}</a>).`:''}`,refused:'It never started, so nothing changed.',aborted:'It stopped before its Run phase, so nothing changed.',failed:`It failed before changing anything. ${h} still takes jobs.`,blocked:`It changed the machine and didn't end healthy. ${h} takes no disruptive job until root fixes it and runs <code>sudo upkeep unblock</code> there.`};
+ const head=status==='refused'?`<b>Refused</b> ${esc(dot(r.msg))}`:`<b>${RS[status]}.</b> ${r.msg?esc(cap(dot(r.msg))):''}`;
+ return `${head} ${X[status]||''}${r.summary?` <span class="scr">The script said: “${esc(r.summary)}”.</span>`:''}`;
+}
+function byShort(r){const sr=r.trig.sr&&SRI.get(r.trig.sr);return sr?srL(sr):`<span title="${esc(r.trig.reason||'')}">${esc(r.trig.who)}</span>`}
+function askedBy(r){const sr=r.trig.sr&&SRI.get(r.trig.sr);return sr?`schedule ${srL(sr)}`:`${esc(r.trig.who)}${r.trig.reason?` <span class="muted">“${esc(r.trig.reason)}”</span>`:''}`}
+function svCell(r,x){
+ if(!x)return '<td class="c pend"></td>';
+ const st=x.st,c=PC[st];
+ if(st==='pending')return `<td class="c pend" title="${PN[x.k]}: not reached yet">not yet</td>`;
+ if(st==='skipped')return `<td class="c skip" title="${PN[x.k]}: skipped${x.note?', '+esc(x.note):''}">–</td>`;
+ const txt=st==='running'?TL(x.t):x.k==='reboot'&&st==='warn'?'not done':el(x.end-x.t);
+ return `<td class="c ${c}"><a href="${rH(r)}?phase=${x.k}" title="${PN[x.k]}${x.exit!=null?', exit '+x.exit:''}${x.note?': '+esc(x.note):''}">${txt}</a></td>`;
+}
+function stageView(a,job){
+ const ks=phasesOf(a,job),list=runs.filter(r=>r.agent===a.id&&r.job===job).slice(0,15),nx=nextFor(a,job),q=queuedIn(a);
+ const nextTxt=a.state==='blocked'&&a.jobs[job]?.disruptive?'None while it is blocked: schedules skip it.':q&&SCH.find(s=>s.name===q.sr.sched)?.job===job?`Queued now in schedule run ${srL(q.sr)}, ${q.pos} of ${q.sr.items.length}`:nx?`${when(nx.t)}, schedule <a href="#/schedule/${nx.sc.name}">${nx.sc.name}</a>`:'Not in any schedule. People can run it.';
+ const us=ks.map(k=>usual(a,job,k));
+ return `<thead><tr><th>Run</th><th>Result</th><th>Started</th>${ks.map(k=>`<th class="c">${PN[k]}</th>`).join('')}</tr></thead><tbody>
+ <tr class="next"><td>Next</td><td colspan="${ks.length+2}">${nextTxt}</td></tr>
+ ${us.some(Boolean)?`<tr class="next"><td>Usually</td><td colspan="2" class="muted">median of its recent successful runs</td>${us.map(u=>`<td class="c">${u?el(u):''}</td>`).join('')}</tr>`:''}
+ ${list.map(r=>`<tr><td class="nw"><a href="${rH(r)}"><b>#${r.n}</b></a><span class="sub">${r.end?el(r.end-r.t):TL(r.t)}</span></td><td class="nw">${badge(r.status)}</td><td class="nw">${when(r.t)}<span class="sub">${byShort(r)}</span></td>${r.ph.length?ks.map(k=>svCell(r,r.ph.find(x=>x.k===k))).join(''):`<td class="c span warn" colspan="${ks.length}">${esc(cap(r.msg))}</td>`}</tr>`).join('')||`<tr><td colspan="${ks.length+3}" class="muted">No runs yet.</td></tr>`}</tbody>`;
+}
+const exC=x=>{const c=parseInt(x.replace(/^\D+/,''));return c===10||c===11?'info':c===12?'warn':c?'bad':''};
+function conUpd(r,cut,vst){
+ const con=$('#con');if(!con)return;
+ const near=innerHeight+scrollY>=document.documentElement.scrollHeight-140;let added=0;
+ for(let i=con._n||0;i<r.out.length;i++){const [t,pi,k,x]=r.out[i];if(cut&&t>cut)break;const b=$('#body'+pi);con._n=i+1;if(!b)continue;b.querySelector('.cur')?.remove();const d=document.createElement('div');d.className='l '+(k==='err'?'out':k)+(k==='ex'?' '+exC(x):'');d.innerHTML=`<time>${hms(t)}</time><span>${k==='cmd'&&x.includes('\t')?`<i class="u">${esc(x.split('\t')[0])}</i> ${esc(x.split('\t')[1])}`:esc(x)}</span>`;b.appendChild(d);added++}
+ const secs=[[-1,{k:'req',st:r.ph.length?'ok':'warn',t:r.t,end:r.ph[0]?.t||r.end}],...r.ph.map((x,i)=>[i,x])];
+ for(const [i,x] of secs){
+  const st=i<0?x.st:vst(x),body=$('#body'+i),det=$('#sec'+i);if(!det)continue;
+  set($('#sum'+i),`<i class="ic ${PC[st]}"></i><span>${i<0?'Request':PN[x.k]}</span><span class="x">${st==='skipped'?'skipped'+(x.note?': '+esc(x.note):''):st==='pending'?'not reached yet':`${x.t?(st==='running'?TL(x.t):el((x.end||now())-x.t)):''}${x.exit!=null&&st!=='running'?' · exit '+x.exit:''}${x.note&&i>=0?' · '+esc(x.note):''}`}</span>`);
+  if(st==='running'&&!det._user)det.open=true;
+  if(!body.children.length&&st!=='running')set(body,`<div class="empty">${st==='pending'?'Not reached yet.':st==='skipped'?'Skipped.':'No output.'}</div>`);
+  else if(body.firstChild?.className==='empty'&&body.children.length>1)body.firstChild.remove();
+  if(st==='running'&&!body.querySelector('.cur')&&!cut){const c=document.createElement('div');c.className='cur';body.appendChild(c)}
+  if(st!=='running')body.querySelector('.cur')?.remove();
+ }
+ if(cut&&!$('#cutnote')){const d=document.createElement('div');d.id='cutnote';d.className='l note';d.innerHTML=`<time>${hms(cut)}</time><span>Connection lost. The agent keeps its output in /var/lib/upkeep/runs and sends it when it reconnects.</span>`;$('#body'+Math.max(0,r.cur))?.appendChild(d)}
+ if(!cut)$('#cutnote')?.remove();
+ if(added&&$('#o-follow')?.checked&&r.status==='running'){if(near)scrollTo(0,document.documentElement.scrollHeight);else{const b=$('#newl');b.hidden=false;b.textContent='New output below: jump to it'}}
+}
+
+// ---------- header, tree, render loop ----------
+function hdr(){
+ const A2=all(),lost=A2.filter(notConn).length,on=A2.filter(up).length,rb=A2.filter(a=>a.conn==='reboot').length;
+ const hc=$('#h-conn');hc.classList.toggle('bad',!!lost);
+ set(hc,`<i class="d ${lost?'bad':'ok'}"></i>${on} of ${A2.length} agents connected${rb?` · ${rb} rebooting`:''}${lost?` · ${lost} lost, down or refused`:''}`);
+ set($('#h-srv'),`<i class="d ok"></i>Upkeep server up`);
+}
+function treeBuild(){
+ const it=a=>`<a class="m" id="t-${a.host}" href="#/agent/${a.id}" title="${a.id}"><i class="d" id="td-${a.host}"></i><span class="sr" id="ts-${a.host}"></span><span><b>${a.host}</b><span class="dom">.${DOM}</span></span></a>`;
+ $('#tree').innerHTML=`<a href="#/"><span><b>Fleet</b></span></a><div class="th">Groups</div>${GORD.map(g=>`<a class="g" href="#/group/${g}" id="tg-${g}"><span>group ${g}</span></a>${G[g].members.map(m=>it(A[m])).join('')}`).join('')}<div class="th">Singles</div>${all().filter(a=>!a.grp).map(a=>it(a).replace('class="m"','class="m" style="padding-left:8px"')).join('')}<div class="th">Upkeep</div><a href="#/schedules"><span>Schedules</span></a><a href="#/activity"><span>Activity</span></a><a href="#/server"><span>Upkeep server</span></a>`;
+}
+function treeUpd(){
+ for(const a of all()){const d=$('#td-'+a.host);if(d){const c='d '+dotC(a);if(d.className!==c)d.className=c;const w=connInfo(a)[1]+(a.run?', running '+a.run.job:a.state==='blocked'?', blocked':'');d.title=w;const sr=$('#ts-'+a.host);if(sr.textContent!==w)sr.textContent=w}const l=$('#t-'+a.host);l?.toggleAttribute('aria-current',(cur.page==='agent'||cur.page==='run')&&cur.id===a.id)}
+ for(const g of GORD)$('#tg-'+g)?.toggleAttribute('aria-current',cur.page==='group'&&cur.name===g);
+}
+let rq=false;
+function dirty(){if(live&&!rq){rq=true;requestAnimationFrame(()=>{rq=false;render()})}}
+function render(){if(!live)return;liveSched();if(cur.nf){cur.key=null;route();return}hdr();treeUpd();PAGES[cur.page]?.upd?.(cur);fill(document)}
+
+// ---------- dialogs and actions ----------
+const dlg=$('#dlg');let onOk=null;
+function ask(title,body,fn,ok='Run',reason=true){
+ $('#m-title').textContent=title;$('#m-body').innerHTML=body;$('#m-ok').textContent=ok;$('#m-reason').value='';$('#m-otp').value='';$('#m-err').textContent='';
+ $('#m-otp-row').hidden=mfa;$('#m-otp').removeAttribute('aria-invalid');onOk=fn;dlg.showModal();$('#m-reason').focus();
+}
+$('#mform').addEventListener('submit',e=>{
+ if(!mfa&&!/^\d{6}$/.test($('#m-otp').value.trim())){e.preventDefault();$('#m-err').textContent='Enter the 6-digit code from your authenticator.';$('#m-otp').setAttribute('aria-invalid','true');$('#m-otp').focus();return}
+ mfa=true;const reason=$('#m-reason').value.trim();const f=onOk;onOk=null;setTimeout(()=>f?.({reason}),0);
+});
+$('#m-cancel').addEventListener('click',()=>{onOk=null;dlg.close()});
+let tt;function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),2800)}
+const go=h=>{location.hash=h};
+document.addEventListener('click',e=>{
+ const b=e.target.closest('[data-act]');if(!b)return;const a=b.dataset.a&&A[b.dataset.a],act2=b.dataset.act;
+ if(act2==='run'){const j=b.dataset.j,d=a.jobs[j];
+  const steps=phasesOf(a,j).map(k=>PN[k]).join(' → ');
+  ask(`Run ${j} on ${a.id}?`,`<p>${aT(a)} runs its own <b>${esc(j)}</b> job, as its config defines it: ${esc(steps)}.</p>${d.disruptive&&a.grp?`<p>It takes the ${esc(a.grp)} lease first. If another member of group ${esc(a.grp)} holds it, this run is Deferred and nothing changes.</p>`:''}${d.reboot==='always'?'<p>It reboots, within its reboot limit.</p>':d.reboot==='if_requested'?'<p>It reboots only if the job asks for it, and only within its reboot limit.</p>':''}<p>Your request names the job and nothing else. The agent decides whether it is safe.</p>`,({reason})=>{const before=a.jobN[j]||0;runJob(a,j,{type:'person',who:me(),reason});go(`#/agent/${a.id}/${encodeURIComponent(j)}/${before+1}`)},`Run ${j}`)}
+ if(act2==='abort'){const r=RI.get(+b.dataset.r);ask(`Abort ${r.job} #${r.n}?`,`<p>It stops before its Run phase. If it drained, it undrains; if it holds the lease, it releases it.</p>`,()=>{r.abort=true;r.abortBy=me();toast('Abort sent')},'Abort')}
+ if(act2==='pause'){ask(`${a.paused?'Resume':'Pause'} schedules for ${a.id}?`,a.paused?'<p>Schedules include it again from their next run.</p>':'<p>Schedules skip it until you resume. People can still run its jobs.</p>',({reason})=>{a.paused=!a.paused;act('person',`${me()} ${a.paused?'paused':'resumed'} schedules for ${aL(a)}${reason?`: “${esc(reason)}”`:''}`);toast(a.paused?'Paused':'Resumed');dirty()},a.paused?'Resume':'Pause')}
+ if(act2==='quar'){ask(`${a.quar?'Lift the quarantine on':'Quarantine'} ${a.id}?`,a.quar?'<p>It may connect again.</p>':'<p>The Upkeep server drops its stream at once and refuses it. Revoke its certificate too if its key may be stolen.</p>',({reason})=>{a.quar=!a.quar;if(a.quar)setConn(a,'refused','quarantined by an admin');else setConn(a,'online','connected again after the quarantine was lifted');act('person',`${me()} ${a.quar?'quarantined':'lifted the quarantine on'} ${aL(a)}${reason?`: “${esc(reason)}”`:''}`)},a.quar?'Lift':'Quarantine')}
+ if(act2==='srun'){const sc=SCH.find(x=>x.name===b.dataset.s);ask(`Run schedule ${sc.name} now?`,`<p>Runs <b>${esc(sc.job)}</b> on its agents in order, ${sc.conc} at a time, ignoring the window. Each agent still decides for itself whether it is safe.</p>`,({reason})=>{runSchedule(sc,{type:'person',who:me(),reason});act('person',`${me()} ran schedule ${sc.name} now${reason?`: “${esc(reason)}”`:''}`);go(`#/schedule/${sc.name}/${sc.n}`)},'Run now')}
+ if(act2==='sedit'){const sc=SCH.find(x=>x.name===b.dataset.s),box=$('#x-st');box._edit=[...sc.targets];editBox(sc,box);PAGES.schedule.upd(cur)}
+ if(act2==='mv'){const box=$('#x-st'),i=+b.dataset.i,j=i+ +b.dataset.d,L=box._edit;if(j<0||j>=L.length)return;box._vals={from:$('#e-from').value,to:$('#e-to').value,conc:$('#e-conc').value};[L[i],L[j]]=[L[j],L[i]];editBox(SCH.find(x=>x.name===cur.name),box)}
+ if(act2==='scancel'){$('#x-st')._edit=null;$('#x-st')._vals=null;$('#x-st')._h=null;PAGES.schedule.upd(cur);PAGES.schedule.upd(cur)}
+ if(act2==='ssave'){const sc=SCH.find(x=>x.name===cur.name),box=$('#x-st'),f=$('#e-from').value.trim(),t=$('#e-to').value.trim(),c=+$('#e-conc').value;
+  if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(f)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(t)){$('#e-err').textContent='Use 24-hour times like 02:00.';return}
+  if(!(c>=1&&c<=10)){$('#e-err').textContent='At once must be 1 to 10.';return}
+  ask(`Save schedule ${sc.name}?`,'<p>It takes effect from its next run.</p>',({reason})=>{sc.targets=box._edit;sc.from=f;sc.to=t;sc.conc=c;sc.nextT=nextFire(sc,now());box._edit=null;box._vals=null;box._h=null;act('person',`${me()} changed schedule <a href="#/schedule/${sc.name}">${sc.name}</a>${reason?`: “${esc(reason)}”`:''}`);toast('Saved');PAGES.schedule.upd(cur)},'Save')}
+ if(act2==='more'){const t=$('#x-runs');t._lim=(t._lim||40)+40;PAGES.agent.upd(cur)}
+ if(act2==='exp'||act2==='col')for(const d of document.querySelectorAll('#con details')){d.open=act2==='exp';d._user=true}
+ if(act2==='dl'){const r=RJ.get(`${cur.id}|${cur.job}|${cur.n}`);if(!r)return;const txt=r.out.map(([t,pi,k,x])=>`${hms(t)} [${pi<0?'request':r.ph[pi].k}] ${k==='cmd'?'▶ ':k==='cmd2'?'+ ':''}${x.replace('\t',' ')}`).join('\n'),fn=`upkeep-${A[r.agent].host}-${r.job}-${r.n}.log`;
+  if(DL)DL.save({filename:fn,data:txt}).catch(()=>toast('Download cancelled'));else{const u=URL.createObjectURL(new Blob([txt],{type:'text/plain'})),l=document.createElement('a');l.href=u;l.download=fn;l.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}}
+});
+function editBox(sc,box){
+ const L=box._edit;
+ set(box,`<ol style="margin:0;padding-left:20px">${L.map((x,i)=>`<li style="margin:4px 0">${tgtL(x)} <span class="ord"><button class="btn sm" type="button" data-act="mv" data-i="${i}" data-d="-1" aria-label="Move up" ${i?'':'disabled'}>↑</button><button class="btn sm" type="button" data-act="mv" data-i="${i}" data-d="1" aria-label="Move down" ${i<L.length-1?'':'disabled'}>↓</button></span></li>`).join('')}</ol>
+ <div class="frm"><label>From<input class="f" id="e-from" value="${esc(box._vals?.from??sc.from)}" placeholder="02:00"></label><label>To<input class="f" id="e-to" value="${esc(box._vals?.to??sc.to)}" placeholder="05:00"></label><label>At once<input class="f" id="e-conc" type="number" min="1" max="10" value="${esc(box._vals?.conc??sc.conc)}"></label><span class="acts"><button class="btn" type="button" data-act="scancel">Cancel</button><button class="btn go" type="button" data-act="ssave">Save…</button></span></div><p class="err" id="e-err"></p>`);
+}
+$('#newl').addEventListener('click',()=>{$('#newl').hidden=true;if(cur.page==='activity'){actHeld=0;scrollTo(0,0);PAGES.activity.upd(cur)}else scrollTo(0,document.documentElement.scrollHeight)});
+addEventListener('scroll',()=>{if(cur.page==='run'&&innerHeight+scrollY>=document.documentElement.scrollHeight-140)$('#newl').hidden=true},{passive:true});
+
+// ---------- demo controls ----------
+const S=h=>A[F(h)];
+function unblock(a){
+ const d=a.jobs[RI.get(a.block.run)?.job]||a.jobs.patch,g=a.grp?G[a.grp]:null,list=[...(d.post||[]),...(g?GRP[g.name].shared:[])];
+ const f=list.map(c=>[c,checkRun(a,c)]).find(([,x])=>!x.ok);
+ if(f){a.cev.unshift([now(),`root ran upkeep unblock: post-check still fails (${base(f[0][0])})`]);act('person',`root on ${aL(a)} ran <code>upkeep unblock</code>, but ${esc(base(f[0][0]))} still fails, so it stays blocked.`);toast('Post-check still fails');dirty();return}
+ a.state='idle';a.block=null;let rel='';
+ if(g&&g.lease.holder===a.id){const e=g.lease.epoch;g.lease={holder:null,epoch:e,since:now(),run:null};g.log.unshift([now(),e,a.id,'released by upkeep unblock',null]);rel=` and released the ${g.name} lease`}
+ a.cev.unshift([now(),'root ran upkeep unblock: post-check passed']);
+ act('person',`root on ${aL(a)} ran <code>upkeep unblock</code>: the post-check passed, so it is unblocked${rel}.`);toast(`${a.host} unblocked`);dirty();
+}
+const DEMO=[
+ ['Things going wrong',[
+  ['net',()=>S('game01').conn==='lost'?"Restore game01's network":"Cut game01's network",'The agent keeps running its job and spools the output. Upkeep shows it as lost at once.',()=>{const a=S('game01');if(a.conn==='lost')setConn(a,'online',`reconnected after ${el(now()-a.seen)}; sent the spooled output`);else setConn(a,'lost','connection lost: no keepalive answer for 60 s')}],
+  ['boot',()=>S('ldap02').failBoot&&S('ldap02').onBack?'Fix ldap02 at the console':"Make ldap02's next boot hang",'Then patch ldap02 (Run patch…). It reboots and never comes back: Upkeep marks it down after boot_timeout, the lease stays held and ldap01 can\'t go. Fix it to see it come back blocked.',()=>{const a=S('ldap02');if(a.failBoot&&a.onBack)a.onBack();else{a.failBoot=true;a.pkgs.push(...KPKG(16).filter(()=>a.kinst<16));toast('ldap02 will hang on its next boot')}}],
+  ['tamper',()=>S('ldap02').tamper?"Ansible restores ldap02's config":"Root edits ldap02's group block",'Root on ldap02 makes it a single by editing its config. The members\' hashes differ, so no member of group ldap gets disruptive jobs.',()=>{const a=S('ldap02');a.tamper=!a.tamper;a.cev.unshift([now(),a.tamper?'reconnected with a changed config: group hash differs':'reconnected with the config from Ansible']);act('alert',a.tamper?`${gL('ldap')} disagrees: ${aL(a)} reports a different group block.`:`${gL('ldap')} agrees again.`);dirty()}],
+  ['resilver',()=>S('storage01').resilver?'storage01: the resilver finished':'storage01: start a resilver','Its pre-check exits 12 ("not now") while the pool resilvers, so a patch is deferred and nothing changes.',()=>{const a=S('storage01');a.resilver=!a.resilver;toast(a.resilver?'Resilvering':'Resilver done')}],
+  ['dnf',()=>S('matrix01').x.dnfFail?"matrix01's packages are fine again":"Break matrix01's package database",'Its Run fails halfway, so the agent blocks: it changed something and didn\'t end healthy.',()=>{const a=S('matrix01');a.x.dnfFail=!a.x.dnfFail;if(a.x.dnfFail&&!a.pkgs.length)a.pkgs.push(POOL[0],POOL[2])}],
+ ]],
+ ['People on the machines',[
+  ['unblock',()=>{const a=all().find(x=>x.state==='blocked');return a?`Root fixes ${a.host} and runs upkeep unblock`:'Root runs upkeep unblock (nothing is blocked)'},'Root fixes the machine, then runs sudo upkeep unblock there. The agent runs its post-check again; if it passes, the agent is unblocked and releases its lease.',()=>{const a=all().find(x=>x.state==='blocked');if(!a){toast('Nothing is blocked');return}for(const k of ['borgBad','borgFlaky','svcDown','dnfFail'])delete a.x[k];unblock(a)}],
+  ['revoke',()=>S('ldap02').revoked?'Rebuild ldap02 with a new certificate':"Revoke ldap02's certificate",'Ansible adds it to the CRL and signs it; the Upkeep server passes the CRL on. A rebuild gets a new key and certificate under the same name.',()=>{const a=S('ldap02');if(!a.revoked){a.revoked=true;crl++;setConn(a,'refused',`certificate revoked (CRL #${crl})`);act('person',`ansible revoked ${aL(a)}'s certificate: CRL #${crl}`)}else{a.revoked=false;a.cert={serial:hex(12).toUpperCase(),exp:365};a.tamper=false;a.boot=hex(8);a.bootT=now();setConn(a,'online',`connected with a new certificate, serial ${a.cert.serial}`);act('person',`ansible rebuilt ${aL(a)} with a new certificate; its peers need no change`)}}],
+  ['publish',()=>'Publish new updates (kernel 16)','New packages appear in the mirrors. Agents see them at their next check; run the daily-check schedule now to see the facts change.',()=>{KREL.push([16,now()]);for(const a of all())a.pkgT=Math.min(a.pkgT,now()-6*DAY);toast('Published')}],
+ ]],
+ ['A hijacked Upkeep server',[
+  ['both',()=>'Patch ldap01 and ldap02 at the same time','The second one finds the lease taken and is deferred. Nothing breaks.',()=>{for(const h of ['ldap01','ldap02'])runJob(S(h),'patch',{type:'person',who:'hijacked server',reason:'both at once'});go('#/group/ldap')}],
+  ['nojob',()=>'Ask plex01 for compose-update','plex01 has no such job in its config, so the agent refuses. The server can only name jobs; it can\'t define them.',()=>{const a=S('plex01'),n=(a.jobN['compose-update']||0)+1;runJob(a,'compose-update',{type:'person',who:'hijacked server',reason:'run a job it doesn\'t have'});go(`#/agent/${a.id}/compose-update/${n}`)}],
+  ['forge',()=>'Forge a lease grant for lb02','lb02 checks the signature against the Upkeep CA and the keeper\'s name, and drops it.',()=>{const a=S('lb02');a.cev.unshift([now(),'dropped a lease grant: not signed by keeper lb01, nonce unknown']);act('alert',`${aL(a)} dropped a forged lease grant: not signed by ${F('lb01')}, and its nonce answers no request.`);toast('lb02 dropped the forged grant')}],
+ ]],
+];
+function demoPanel(){
+ const d=$('#demo');
+ d.innerHTML=`<header><div><h2>Demo controls</h2><p class="muted">Not part of Upkeep. They change the simulated lab so you can see how Upkeep behaves.</p></div><button class="btn" type="button" id="demo-x">Close</button></header>
+ <div class="frm"><label>You are<select class="f" id="d-role">${['viewer','operator','admin'].map(r=>`<option ${r===role?'selected':''}>${r}</option>`).join('')}</select></label><label>Clock<select class="f" id="d-rate">${[[1,'Real time'],[10,'10× faster'],[60,'60× faster']].map(([v,l])=>`<option value="${v}" ${v===rate?'selected':''}>${l}</option>`).join('')}</select></label><span class="muted">Simulated time: <b id="d-now"></b></span></div>
+ ${DEMO.map(([h,L])=>`<h3>${h}</h3><div class="dc">${L.map(([k,l,p])=>`<div class="row"><b id="dl-${k}">${esc(l())}</b><p>${esc(p)}</p><button class="btn sm" type="button" data-demo="${k}">Do it</button></div>`).join('')}</div>`).join('')}
+ <h3>Start again</h3><p class="muted">Reloads the page and replays the history.</p><button class="btn sm" type="button" onclick="location.reload()">Reset</button>`;
+ $('#demo-x').onclick=()=>{d.hidden=true;$('#demo-btn').setAttribute('aria-expanded','false')};
+ $('#d-role').onchange=e=>{role=e.target.value;cur.key=null;route()};
+ $('#d-rate').onchange=e=>setRate(+e.target.value);
+ for(const b of d.querySelectorAll('[data-demo]'))b.onclick=()=>{const it=DEMO.flatMap(x=>x[1]).find(x=>x[0]===b.dataset.demo);it[3]();for(const [k,l] of DEMO.flatMap(x=>x[1]))set($('#dl-'+k),esc(l()));dirty()};
+}
+$('#demo-btn').onclick=()=>{const d=$('#demo');if(d.hidden){demoPanel();d.hidden=false;$('#demo-btn').setAttribute('aria-expanded','true')}else{d.hidden=true;$('#demo-btn').setAttribute('aria-expanded','false')}};
+setInterval(()=>{const n=$('#d-now');if(n&&!$('#demo').hidden)n.textContent=`${dayL(now())} ${hms(now())}`},500);
+
+// ---------- start ----------
+(async()=>{
+ init();
+ await buildHistory();
+ live=true;rT0=performance.now();vT0=T0;
+ treeBuild();
+ liveSched();
+ addEventListener('hashchange',route);route();
+ setInterval(render,1000);
+ window.claude?.use?.('downloads').then(d=>{DL=d},()=>{});
+})();
+})();
+</script>
+</body>
+</html>

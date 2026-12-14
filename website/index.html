@@ -1,0 +1,426 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Upkeep documentation</title>
+<meta name="description" content="Upkeep runs jobs on a fleet of Linux machines at the right time, and never on two members of a group at once.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23101418'/%3E%3Cpath d='M9 9v8a7 7 0 0 0 14 0V9' stroke='%23ffd84a' stroke-width='3.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;700;800&display=swap" rel="stylesheet">
+<style>
+/* Same tokens as the UI demo (demo/index.html): light and dark, a dark header, yellow as the one accent. A contents
+   rail beside one reading column on wide screens; one column on phones. Tables and code scroll in their own boxes. */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#101418);--ink:light-dark(#101418,#e8ecf0);--sl:light-dark(#56636f,#9ca9b6);
+  --ln:light-dark(#e2e6ea,#2a333c);--pn:light-dark(#f4f6f8,#182028);--bd:light-dark(#c4ccd3,#3a4652);--hd:#101418;--y:#ffd84a;
+  --ok:light-dark(#1d7a3e,#5fd08a);--warn:light-dark(#8a5a00,#f0bf55);--bad:light-dark(#b42318,#ff8a80);--info:light-dark(#1d5fa8,#7db7ff);
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Manrope,system-ui,-apple-system,"Segoe UI",sans-serif}
+a{color:inherit;text-decoration-color:var(--bd);text-underline-offset:3px}
+a:hover{text-decoration-color:currentColor}
+a:focus-visible,button:focus-visible{outline:2px solid var(--info);outline-offset:2px;border-radius:2px}
+.top{background:var(--hd);color:#fff;padding:0 max(16px,env(safe-area-inset-left,0px))}
+.top div{max-width:1180px;margin:0 auto;display:flex;align-items:center;gap:18px;min-height:56px;flex-wrap:wrap}
+.brand{font-size:23px;font-weight:800;text-decoration:none;color:#fff;display:flex;align-items:center;gap:10px}
+.brand i{display:inline-block;width:10px;height:22px;background:var(--y);border-radius:2px}
+.top nav{display:flex;gap:4px;flex-wrap:wrap;margin-left:auto}
+.top nav a{color:#b9c3cc;text-decoration:none;font-weight:700;padding:8px 10px;border-radius:6px}
+.top nav a:hover{color:#fff;background:#1d252d}
+.layout{max-width:1180px;margin:0 auto;padding:32px max(16px,env(safe-area-inset-left,0px)) 64px;display:grid;grid-template-columns:minmax(0,1fr);gap:40px}
+main{display:grid;gap:56px;min-width:0;max-width:860px}
+h1,h2,h3{line-height:1.2;margin:0;text-wrap:balance}
+h1{font-size:clamp(28px,4vw,40px);font-weight:800;letter-spacing:-.01em}
+h2{font-size:26px;font-weight:800}
+h3{font-size:18px;font-weight:800;padding-top:8px}
+p,ul,ol{margin:0;max-width:70ch}
+ul,ol{padding-left:1.3em;display:grid;gap:4px}
+section{display:grid;gap:16px;scroll-margin-top:16px;min-width:0}
+section.chapter{border-top:3px solid var(--ink);padding-top:24px;gap:18px}
+.sub{display:grid;gap:12px;scroll-margin-top:16px;min-width:0}
+.eyebrow{font-size:12px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--sl)}
+.lede{font-size:19px}
+.muted{color:var(--sl)}
+strong,b{font-weight:800}
+code{font:.86em var(--mono);background:var(--pn);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+pre{font:13.5px/1.55 var(--mono);background:var(--pn);border:1px solid var(--ln);border-radius:8px;padding:12px 14px;margin:0;overflow-x:auto;tab-size:2}
+pre code{background:none;padding:0;font-size:inherit;overflow-wrap:normal}
+pre .c{color:var(--sl)}
+.tw{overflow-x:auto;border:1px solid var(--ln);border-radius:8px}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:8px 12px;border-bottom:1px solid var(--ln)}
+th{font-size:12px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:var(--sl);background:var(--pn)}
+tr:last-child td{border-bottom:0}
+td:first-child{font-weight:700;white-space:nowrap}
+.note,.warn{padding:10px 14px;border-radius:0 6px 6px 0;max-width:72ch;display:grid;gap:6px}
+.note{border-left:4px solid var(--y);background:var(--pn)}
+.warn{border-left:4px solid var(--warn);background:var(--pn)}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.cards div{border:1px solid var(--ln);border-radius:8px;padding:12px 14px;display:grid;gap:2px;min-width:0}
+.cards b{font-size:12px;letter-spacing:.05em;text-transform:uppercase;color:var(--sl)}
+.tag{display:inline-block;font-size:12px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;padding:1px 8px;border-radius:99px;border:1px solid var(--bd);color:var(--sl);vertical-align:2px;margin-left:6px}
+.tag.built{border-color:var(--ok);color:var(--ok)}
+.flow{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-weight:700;font-size:14px}
+.flow span{border:1px solid var(--bd);border-radius:6px;padding:4px 10px;background:var(--pn)}
+.flow em{font-style:normal;color:var(--sl)}
+aside.toc{font-size:14.5px;min-width:0}
+aside.toc .eyebrow{margin-bottom:8px}
+aside.toc ol{list-style:none;margin:0;padding:0;display:grid;gap:2px}
+aside.toc>nav>ol>li{margin-top:8px}
+aside.toc>nav>ol>li>a{font-weight:800;color:var(--ink)}
+aside.toc ol ol{padding-left:12px;margin-top:2px;border-left:2px solid var(--ln)}
+aside.toc a{text-decoration:none;color:var(--sl);display:block;padding:1px 0}
+aside.toc a:hover{color:var(--ink)}
+@media (max-width:1099px){
+  aside.toc{border:1px solid var(--ln);border-radius:8px;padding:14px 16px}
+  aside.toc ol ol{display:none}
+  aside.toc>nav>ol{grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:2px 16px}
+  aside.toc>nav>ol>li{margin-top:2px}
+}
+@media (min-width:1100px){
+  .layout{grid-template-columns:220px minmax(0,860px)}
+  aside.toc{position:sticky;top:16px;align-self:start;max-height:calc(100vh - 32px);overflow-y:auto}
+}
+footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top:16px}
+</style>
+
+<header class="top"><div>
+  <a class="brand" href="#top"><i aria-hidden="true"></i>Upkeep</a>
+  <nav aria-label="Site">
+    <a href="#how">How it works</a>
+    <a href="#setup">Set up and run</a>
+    <a href="#security">Security</a>
+    <a href="demo/">UI demo</a>
+  </nav>
+</div></header>
+
+<div class="layout" id="top">
+<aside class="toc">
+  <div class="eyebrow">Contents</div>
+  <nav aria-label="Contents"><ol>
+    <li><a href="#what">What Upkeep is</a>
+      <ol><li><a href="#words">Words</a></li><li><a href="#wont">What it won't do</a></li></ol></li>
+    <li><a href="#how">How it works</a>
+      <ol><li><a href="#parts">The parts</a></li><li><a href="#phases">Jobs and phases</a></li><li><a href="#contract">The script contract</a></li><li><a href="#units">How a command runs</a></li><li><a href="#facts">Facts</a></li><li><a href="#reboots">Reboots</a></li><li><a href="#results">Results</a></li></ol></li>
+    <li><a href="#groups">Groups and leases</a></li>
+    <li><a href="#setup">Set up, configure, run</a>
+      <ol><li><a href="#who">Who does what where</a></li><li><a href="#schedules">Schedules</a></li></ol></li>
+    <li><a href="#security">Security</a>
+      <ol><li><a href="#safe">What keeps it safe</a></li><li><a href="#waysin">Ways in</a></li></ol></li>
+    <li><a href="#failures">When something fails</a></li>
+    <li><a href="#status">Status</a></li>
+  </ol></nav>
+</aside>
+
+<main>
+<header class="sub">
+  <div class="eyebrow">Documentation</div>
+  <h1>Upkeep</h1>
+  <p class="lede">Upkeep runs jobs on a fleet of Linux machines at the right time, and never on two members of a group
+    at once. Patching is its first job. Nobody logs in to a machine to patch it, and no machine opens a port.</p>
+  <div class="cards">
+    <div><b>Status</b><span>In development: see <a href="#status">Status</a></span></div>
+    <div><b>Runs on</b><span>Linux with systemd</span></div>
+    <div><b>The UI</b><span><a href="demo/">The demo</a>, with made-up history</span></div>
+  </div>
+</header>
+
+<section class="chapter" id="what">
+  <div class="eyebrow">1</div>
+  <h2>What Upkeep is</h2>
+  <p>Every machine runs an agent, which keeps a connection open to one Upkeep server.</p>
+  <ul>
+    <li>The <b>Upkeep server</b> decides <b>when</b>: schedules, and people pressing Run.</li>
+    <li>Each <b>agent's config</b>, written by Ansible, decides <b>what</b> a job does and <b>whether</b> it is safe
+      right now. The server can only ask for a job by name.</li>
+  </ul>
+  <p>Upkeep knows no package manager, kernel or cluster. A job is a few scripts: check, run, check again. The agent
+    owns what no script can do safely on its own: taking the group's lease, rebooting, and carrying on after the
+    reboot.</p>
+
+  <div class="sub" id="words">
+    <h3>Words</h3>
+    <div class="tw"><table>
+      <tr><td>Upkeep server</td><td>The one central service: schedules, the UI, run history.</td></tr>
+      <tr><td>Agent</td><td>A machine Upkeep runs jobs on, and the program on it. Always shown by its full name, such as <code>ldap01.infra.aslot-int.dk</code>.</td></tr>
+      <tr><td>Group</td><td>Agents that must never be down at the same time, such as two LDAP servers or three Ceph nodes.</td></tr>
+      <tr><td>Single</td><td>An agent in no group.</td></tr>
+      <tr><td>Keeper</td><td>The first member of a group. It holds the group's lease file.</td></tr>
+      <tr><td>Lease</td><td>Permission to do something disruptive in a group. One member holds it at a time.</td></tr>
+      <tr><td>Job</td><td>A named set of scripts in the agent's config, such as <code>check</code>, <code>patch</code> or <code>reboot</code>.</td></tr>
+      <tr><td>Run</td><td>One job on one agent, numbered like a Jenkins build: <code>ldap02.infra.aslot-int.dk › patch #15</code>.</td></tr>
+      <tr><td>Phase</td><td>One part of a run: Pre-check, Take lease, Drain, Run, Reboot, Undrain, Post-check, Release lease.</td></tr>
+      <tr><td>Fact</td><td>A <code>key=value</code> a script reports, such as <code>updates.pending=12</code>. Shown, never acted on.</td></tr>
+      <tr><td>Schedule</td><td>A job, a list of groups and agents, a window, and how many run at once.</td></tr>
+      <tr><td>Blocked</td><td>A run changed something and didn't end healthy. The agent takes no more disruptive jobs until root on the machine clears it.</td></tr>
+    </table></div>
+  </div>
+
+  <div class="sub" id="wont">
+    <h3>What it won't do</h3>
+    <ul>
+      <li>Know packages, kernels, package managers or clusters. Scripts do.</li>
+      <li>Roll anything back. A blocked agent waits for a person, who decides what to undo.</li>
+      <li>Run a command it was sent. There is no remote shell.</li>
+      <li>Hold jobs, checks or groups on the server.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="chapter" id="how">
+  <div class="eyebrow">2</div>
+  <h2>How it works</h2>
+
+  <div class="sub" id="parts">
+    <h3>The parts</h3>
+<pre><code>        Upkeep server          schedules, UI, runs and output
+              ^
+              |                gRPC stream, always opened by the agent
+     +--------+--------+
+   agent    agent    agent     one on every machine
+     |
+  job scripts and checks       on the machine, installed by Ansible</code></pre>
+    <ul>
+      <li><b>Upkeep server.</b> Holds the schedules, the web UI, and every run with its output. It can ask an agent to
+        run a job by name. It can't say what the job does, and it can't make the agent run it.</li>
+      <li><b>Agent.</b> Dials the Upkeep server and keeps one stream open. Runs each command in its own transient
+        systemd unit, never through a shell, streams its output, owns the lease and the reboot, and never listens on a
+        port.</li>
+      <li><b>Scripts.</b> The actual work, installed by Ansible: patch with dnf, drain a Kubernetes node, put a Ceph
+        node in maintenance, check a service. The only place that knows any of these tools.</li>
+    </ul>
+  </div>
+
+  <div class="sub" id="phases">
+    <h3>Jobs and phases</h3>
+    <p>A job is defined in the agent's config. The Upkeep server only knows its name.</p>
+<pre><code>patch:
+  disruptive: true                      <span class="c"># takes the group's lease</span>
+  pre_check: *checks
+  run: [/usr/libexec/upkeep/jobs/dnf-patch]
+  reboot: if_requested                  <span class="c"># if run exits 10</span>
+  post_check: *checks</code></pre>
+    <p>Every run goes through the same phases, in this order. A phase that isn't configured is skipped.</p>
+    <div class="flow" aria-label="Phases in order"><span>Pre-check</span><em>→</em><span>Take lease</span><em>→</em><span>Drain</span><em>→</em><span>Run</span><em>→</em><span>Reboot</span><em>→</em><span>Undrain</span><em>→</em><span>Post-check</span><em>→</em><span>Release lease</span></div>
+    <div class="tw"><table>
+      <tr><th>Phase</th><th>What happens</th><th>If it fails</th></tr>
+      <tr><td>Pre-check</td><td>The job's <code>pre_check</code> scripts. In a group, also the peer and shared checks</td><td>Failed, or Deferred on exit 12. Nothing changed</td></tr>
+      <tr><td>Take lease</td><td>Disruptive jobs in a group: ask the keeper</td><td>Deferred: another member holds it</td></tr>
+      <tr><td>Drain</td><td>Take the machine out of service</td><td>Deferred on exit 12, after Undrain. Otherwise Blocked</td></tr>
+      <tr><td>Run</td><td>The job's <code>run</code> script</td><td>Blocked: it may be half done</td></tr>
+      <tr><td>Reboot</td><td>When <code>run</code> exited 10, or <code>reboot: always</code>. Reboot limit and peer checks first</td><td>Limit says no: skipped, "reboot pending". Not back within <code>boot_timeout</code>: Blocked</td></tr>
+      <tr><td>Undrain</td><td>Put the machine back in service. Runs whenever Drain started</td><td>Blocked</td></tr>
+      <tr><td>Post-check</td><td>The job's <code>post_check</code> scripts and the shared checks, retried every 30 s</td><td>Still failing after <code>give_up_after</code>: Blocked</td></tr>
+      <tr><td>Release lease</td><td>Only after Post-check passes</td><td></td></tr>
+    </table></div>
+  </div>
+
+  <div class="sub" id="contract">
+    <h3>The script contract</h3>
+    <ul>
+      <li>Every command is an argv list, never a shell string, and its file must be owned by root and writable by
+        root only.</li>
+      <li>Exit codes:
+        <div class="tw"><table>
+          <tr><td><code>0</code></td><td>ok</td></tr>
+          <tr><td><code>10</code></td><td>ok, and a reboot is needed (Run only)</td></tr>
+          <tr><td><code>11</code></td><td>nothing to do: skip the rest of the job (Pre-check, Run)</td></tr>
+          <tr><td><code>12</code></td><td>not now: nothing was changed (Pre-check, Drain)</td></tr>
+          <tr><td>anything else</td><td>failed, as are a signal and a timeout</td></tr>
+        </table></div></li>
+      <li>Scripts never reboot the machine. They exit 10, and the agent reboots it.</li>
+      <li>Scripts get <code>UPKEEP_RUN</code>, <code>UPKEEP_JOB</code>, <code>UPKEEP_PHASE</code>,
+        <code>UPKEEP_PEER</code> and <code>UPKEEP_FACTS</code>. Nothing the Upkeep server or a person typed ever reaches
+        a script.</li>
+      <li>Each phase has a timeout. Then every process the script started gets SIGTERM, and SIGKILL 30 seconds
+        later.</li>
+    </ul>
+  </div>
+
+  <div class="sub" id="units">
+    <h3>How a command runs</h3>
+    <p>The agent starts each command as a transient systemd unit, as <code>systemd-run</code> does, and watches it.
+      The command outlives the agent: if the agent restarts, the command carries on, and the agent picks up where it
+      stopped.</p>
+    <div class="tw"><table>
+      <tr><td>Unit</td><td><code>upkeep-&lt;run&gt;-&lt;step&gt;.service</code> in <code>upkeep.slice</code>, such as <code>upkeep-1187-04.service</code></td></tr>
+      <tr><td>Command</td><td>The argv from the config, as it is. No shell. Input is <code>/dev/null</code></td></tr>
+      <tr><td>Output</td><td>stdout and stderr, in order, to <code>/var/lib/upkeep/runs/1187/04.out</code>. That file is also the spool</td></tr>
+      <tr><td>Exit</td><td>A helper writes the result and exit status to <code>04.exit</code></td></tr>
+      <tr><td>Timeout</td><td>What is left of the phase's timeout, then SIGTERM, and SIGKILL after 30 seconds</td></tr>
+    </table></div>
+    <p>A step with neither a running unit nor an <code>.exit</code> file was cut off by a reboot. That is an
+      unexpected reboot, and the agent is blocked.</p>
+  </div>
+
+  <div class="sub" id="facts">
+    <h3>Facts</h3>
+    <p>A script may write <code>key=value</code> lines to the file in <code>$UPKEEP_FACTS</code>, such as
+      <code>updates.pending=12</code>. The UI shows each agent's latest facts with the run that reported them. Upkeep
+      never interprets a fact, and a fact never changes what the agent does. The key <code>summary</code> is shown as
+      the run's summary, quoted as the script's words.</p>
+    <p class="muted">Keys match <code>[a-z][a-z0-9_.]{0,63}</code>, values are at most 256 bytes, and a run reports at
+      most 64 facts.</p>
+  </div>
+
+  <div class="sub" id="reboots">
+    <h3>Reboots</h3>
+    <p>The agent owns reboots, because no script can hold a lease across its own reboot.</p>
+    <ol>
+      <li>It checks its reboot limit, such as "not within 2 hours of the last boot", and runs the peer checks
+        again.</li>
+      <li>It writes the run, the phase and its boot ID to disk, and reboots.</li>
+      <li>On start, it reads that note before it dials. A new boot ID means it carries on with Undrain and
+        Post-check.</li>
+    </ol>
+  </div>
+
+  <div class="sub" id="results">
+    <h3>Results</h3>
+    <div class="tw"><table>
+      <tr><th>Result</th><th>Meaning</th></tr>
+      <tr><td>Succeeded</td><td>Everything passed</td></tr>
+      <tr><td>Succeeded, reboot pending</td><td>Run asked for a reboot, and the reboot limit said no. The next run tries again</td></tr>
+      <tr><td>Nothing to do</td><td>A script exited 11</td></tr>
+      <tr><td>Deferred</td><td>Not now: a peer is unhealthy, the lease is taken, or a script exited 12. Nothing changed</td></tr>
+      <tr><td>Refused</td><td>Not started: no such job, offline or quarantined, blocked, or the group disagrees</td></tr>
+      <tr><td>Aborted</td><td>Stopped by a person before Run started</td></tr>
+      <tr><td>Failed</td><td>Pre-check failed. Nothing changed</td></tr>
+      <tr><td>Blocked</td><td>Something changed and didn't end healthy. The agent keeps the lease and takes no more disruptive jobs until root runs <code>upkeep unblock</code></td></tr>
+    </table></div>
+    <p>A person can abort a run until its Run phase starts. After that, abort is refused, because the machine may be
+      half updated.</p>
+  </div>
+</section>
+
+<section class="chapter" id="groups">
+  <div class="eyebrow">3</div>
+  <h2>Groups and leases</h2>
+  <p>A group says who may never be down together. Ansible writes the same group block on every member:</p>
+<pre><code>group:
+  name: ldap
+  members:                       <span class="c"># patch order; the first is the keeper</span>
+    - ldap01.infra.aslot-int.dk
+    - ldap02.infra.aslot-int.dk
+  peer_check: [...]              <span class="c"># run directly against every other member</span>
+  shared_check: [...]            <span class="c"># the service as clients see it</span></code></pre>
+  <ul>
+    <li><b>The lease is a file on the keeper,</b> <code>/var/lib/upkeep/lease/ldap.json</code>. It says free, or who
+      holds the lease.</li>
+    <li><b>Only the holder gives it back,</b> after its Post-check passes. Root on the keeper can clear it by hand.
+      The Upkeep server never can, and a timer never does.</li>
+    <li><b>Agents never connect to each other.</b> Lease messages travel over the streams already open, signed by
+      their sender. The server routes them and can't forge one.</li>
+    <li><b>Members must agree.</b> Each agent sends a hash of its group block. If one member's block differs, no
+      member of the group is scheduled until they agree again.</li>
+  </ul>
+  <p>Schedules and groups are kept apart. If two members of a group end up in schedules that run at once, nothing
+    breaks: the lease lets only one of them go. A mistake on the Upkeep server costs timing, never safety.</p>
+</section>
+
+<section class="chapter" id="setup">
+  <div class="eyebrow">4</div>
+  <h2>Set up, configure, run</h2>
+  <p>Ansible sets Upkeep up, the API configures it, and the UI is where it is run day to day.</p>
+
+  <div class="sub" id="who">
+    <h3>Who does what where</h3>
+    <div class="tw"><table>
+      <tr><th>What</th><th>Where</th><th>Not here</th></tr>
+      <tr><td>Install</td><td><b>Ansible only:</b> the server, the agents, their certificates, and the server's list of agents</td><td>Nobody adds an agent from the UI or the API</td></tr>
+      <tr><td>Jobs</td><td><b>The agent's config,</b> written by Ansible: commands, checks, group, reboot limit</td><td>The API and the UI show it, never change it</td></tr>
+      <tr><td>Schedules</td><td><b>The API:</b> <code>upkeepctl schedules apply</code>, or Ansible running the same apply</td><td>The UI shows schedules and doesn't edit them</td></tr>
+      <tr><td>Day to day</td><td><b>The UI first:</b> status, run now, abort, pause, quarantine, output. Also the API and <code>upkeepctl</code></td><td></td></tr>
+      <tr><td>Break glass</td><td><b>Root on the machine:</b> <code>upkeep unblock</code>, <code>upkeep lease clear</code>, overriding the reboot limit</td><td>The Upkeep server never can</td></tr>
+    </table></div>
+  </div>
+
+  <div class="sub" id="schedules">
+    <h3>Schedules</h3>
+    <p>The schedules are one document on the Upkeep server, with a revision number. An apply shows what changes, and
+      replaces the whole document only if the revision it started from is still current. Ansible and
+      <code>upkeepctl</code> never silently overwrite each other, and every change is audited. Pausing a schedule is
+      day-to-day work, so it is kept apart: an apply never resumes a paused schedule.</p>
+    <p class="note">Not built yet. The commands and the document's format are described here as each increment
+      delivers them.</p>
+  </div>
+</section>
+
+<section class="chapter" id="security">
+  <div class="eyebrow">5</div>
+  <h2>Security</h2>
+
+  <div class="sub" id="safe">
+    <h3>What keeps it safe</h3>
+    <ol>
+      <li><b>Jobs by name only.</b> The Upkeep server can pick a job the agent's config has, and nothing else. A
+        hijacked server can at worst start those jobs.</li>
+      <li><b>The agent's config decides.</b> Its jobs, its group and its peers come from Ansible, so the server can't
+        split a group into singles.</li>
+      <li><b>Checks run on the agent,</b> against its peers' services directly, never through the server.</li>
+      <li><b>The agent only connects out.</b> No machine opens a port for Upkeep.</li>
+      <li><b>Each agent has its own certificate, from Ansible.</b> The server doesn't hold the CA, so it can't create
+        an identity.</li>
+      <li><b>Lease messages are signed</b> by each agent's own key. The server can relay them, not forge them.</li>
+      <li><b>Requests can't be replayed:</b> each carries the agent's name, its boot ID and a sequence number.</li>
+      <li><b>A local reboot limit</b> on each agent, so nobody can reboot it over and over.</li>
+      <li><b>An audit log on both sides.</b></li>
+    </ol>
+  </div>
+
+  <div class="sub" id="waysin">
+    <h3>Ways in</h3>
+    <p>Each way in takes one kind of credential.</p>
+    <div class="tw"><table>
+      <tr><th>Way in</th><th>Who</th><th>Credential</th></tr>
+      <tr><td>Agent port, 8443</td><td>agents</td><td>A client certificate from the Upkeep CA, for a name in the server's list of agents</td></tr>
+      <tr><td>People port, 443</td><td>people in a browser</td><td>OIDC as viewer, operator or admin; a second factor for changes</td></tr>
+      <tr><td>People port, 443</td><td>Ansible and scripts</td><td>An API token with a role and an expiry, declared by Ansible</td></tr>
+      <tr><td>Local socket</td><td>root</td><td>The caller's user ID</td></tr>
+    </table></div>
+    <p>The agent port serves only the agents' stream, and the people port never asks for a client certificate.
+      Agents' certificates are for client use only, and the server's for server use only, so a stolen agent key can
+      neither call the API nor pose as the server.</p>
+  </div>
+</section>
+
+<section class="chapter" id="failures">
+  <div class="eyebrow">6</div>
+  <h2>When something fails</h2>
+  <ul>
+    <li><b>The Upkeep server is down.</b> Nothing new starts. A running job finishes, a rebooted agent carries on by
+      itself, and output is kept until the server is back.</li>
+    <li><b>An agent loses its connection.</b> The UI shows it at once. A planned reboot shows as "rebooting" until
+      <code>boot_timeout</code> runs out.</li>
+    <li><b>The agent itself restarts mid-job.</b> The command keeps running in its own unit, and the agent finds it
+      again.</li>
+    <li><b>A machine doesn't come back.</b> Its lease stays taken, so no other member goes down too.</li>
+    <li><b>A machine is rebuilt.</b> Ansible gives it a new key and certificate under the same name.</li>
+  </ul>
+</section>
+
+<section class="chapter" id="status">
+  <div class="eyebrow">7</div>
+  <h2>Status</h2>
+  <p>Upkeep is built in increments, each reviewed for security, deployment with Ansible and simple operation. The
+    first goal is the lab's single machines patched by Upkeep instead of Jenkins.</p>
+  <div class="tw"><table>
+    <tr><th>Increment</th><th>Delivers</th></tr>
+    <tr><td>Repository and process <span class="tag built">done</span></td><td>The repository, the review process and this site</td></tr>
+    <tr><td>Agent config</td><td>The agent's config checked strictly, and the Ansible role that writes it</td></tr>
+    <tr><td>Command runner</td><td>Each command in its own transient systemd unit</td></tr>
+    <tr><td>Jobs on one machine</td><td>Phases, exit codes, results and facts; <code>upkeep run</code> as root</td></tr>
+    <tr><td>Reboots</td><td>The reboot limit, resuming after a boot, blocked and <code>upkeep unblock</code></td></tr>
+    <tr><td>Certificates</td><td>Ansible's CA, the agents' keys and certificates</td></tr>
+    <tr><td>Server and connection</td><td>The Upkeep server, its list of agents, the agents' stream</td></tr>
+    <tr><td>Runs, UI, schedules</td><td>Jobs requested by name with live output; the UI; the schedules API</td></tr>
+    <tr><td>Packages</td><td>.rpm and .deb packages and the install playbook</td></tr>
+  </table></div>
+  <p class="muted">The full list, with what each increment delivers: <code>docs/roadmap.md</code> in the repository.</p>
+</section>
+
+<footer>Upkeep. The design and its decisions are in <code>docs/</code> in the repository.</footer>
+</main>
+</div>

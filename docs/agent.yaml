@@ -1,0 +1,177 @@
+# /etc/upkeep/agent.yaml: the complete agent config, shown for ldap01.
+#
+# Ansible writes this file (role upkeep_agent), and the next run overwrites
+# any change made by hand. The agent sends its contents to the Upkeep server
+# when it connects. The Upkeep server shows it but can never change it.
+#
+# Upkeep itself knows no package manager, kernel or cluster. A job is a set
+# of commands, and each command is a script that Ansible installed (role
+# upkeep_scripts). The Upkeep server can only ask for a job by name.
+#
+# There are no schedules or windows in this file, because the Upkeep server
+# owns those. Field names are a draft.
+#
+# Exit codes every script may use:
+#   0   ok
+#   10  ok, and a reboot is needed (run only)
+#   11  nothing to do: skip the rest of the job (pre_check and run)
+#   12  not now: nothing was changed, try again later (pre_check and drain)
+#   any other code, a signal or a timeout: failed
+#
+# Every command is an argv list, never a shell string. Its file must be owned
+# by root and not writable by anyone else, or the agent refuses to start.
+
+version: 1
+
+# Who this agent is: always the full name. It must match the name in the
+# agent's certificate, or the agent refuses to connect. Ansible takes it from
+# the inventory, never from `hostname -f`.
+agent_name: ldap01.infra.aslot-int.dk
+
+# The Upkeep server to dial. The agent keeps one gRPC stream open to it, and
+# accepts it only if its certificate carries the name given here.
+upkeep_server:
+  name: patch01.infra.aslot-int.dk
+  address: patch01.infra.aslot-int.dk:8443
+
+tls:
+  ca: /etc/upkeep/tls/ca.pem          # Ansible's Upkeep CA, the only CA trusted
+  cert: /etc/upkeep/tls/agent.pem     # issued by Ansible for agent_name
+  key: /etc/upkeep/tls/agent.key      # made on this machine; it never leaves it
+  crl: /etc/upkeep/tls/crl.pem        # revoked certificates, signed by the CA.
+                                      # A newer CRL that the Upkeep server
+                                      # passes on replaces it, if the CA signed it.
+
+connection:
+  keepalive: 20s                      # HTTP/2 ping interval
+  reconnect_min: 1s                   # backoff after a dropped stream, with
+  reconnect_max: 60s                  # random jitter between these two
+
+# Checks used by more than one job below.
+checks: &checks
+  - [/usr/libexec/upkeep/checks/unit-active, slapd.service]
+  - [/usr/libexec/upkeep/checks/tcp, "127.0.0.1:636"]
+  - [/usr/libexec/upkeep/checks/ldap-search]
+
+# The jobs the Upkeep server may ask for, by name. A request for any other
+# job is refused, and the refusal is logged here and on the Upkeep server.
+#
+# Phases always run in this order, each only if it is configured:
+#   pre_check, take lease, drain, run, reboot, undrain, post_check, release lease
+#
+# disruptive: true   takes the group's lease (if the agent is in a group)
+#                    and holds it until post_check passes.
+# reboot:            never (default), if_requested (run exited 10) or always.
+# remote: false      only root can start the job, through the local socket.
+jobs:
+  check:                              # changes nothing; reports facts
+    run: [/usr/libexec/upkeep/jobs/dnf-check]
+    timeout: 5m
+
+  patch:
+    disruptive: true
+    pre_check: *checks
+    run: [/usr/libexec/upkeep/jobs/dnf-patch]   # restarts what it updated;
+    timeout: 60m                                # exits 10 if a reboot is needed
+    reboot: if_requested
+    post_check: *checks
+
+  reboot:
+    disruptive: true
+    pre_check: *checks
+    reboot: always
+    post_check: *checks
+
+# How post_check is retried, for every job. A job may override it.
+post_check:
+  retry_every: 30s
+  give_up_after: 1h                   # then the agent is blocked and alerts. It
+                                      # keeps the lease until root runs
+                                      # `upkeep unblock` on this machine.
+
+# How soon this machine may reboot again, and how long it may take. Root can
+# override the limit through the local socket. The Upkeep server can't.
+reboot_limit:
+  min_uptime: 2h                      # refuse a reboot sooner than this after boot
+  window: null                        # or "02:00-05:00" local time: reboot only inside it
+  boot_timeout: 15m                   # not back by then: blocked, and alerting
+
+# Every run's phases and output. Each command runs in its own transient
+# systemd unit, upkeep-<run>-<step>.service, and writes its stdout and stderr
+# to <spool>/<run>/<step>.out. The agent streams them to the Upkeep server as
+# they happen. While the stream is down it keeps them here and sends them
+# when it reconnects, so no output is lost across a reboot or an agent restart.
+runs:
+  spool: /var/lib/upkeep/runs
+  keep: 30d                           # the Upkeep server keeps its own copy for a year
+  max_output: 5MB                     # per run; beyond it, the middle is cut
+
+# The group this agent is in. Leave the block out for a single agent.
+#
+# It must be identical on every member: Ansible writes it once, from
+# group_vars. The agent hashes this block, and only this block, and sends the
+# hash with Hello and with every lease message. If the members' hashes differ,
+# the keeper refuses lease requests and the Upkeep server alerts and schedules
+# no member of the group.
+group:
+  name: ldap
+  members:                            # patch order; the first member is the keeper
+    - ldap01.infra.aslot-int.dk
+    - ldap02.infra.aslot-int.dk
+  # Run against every other member, directly and never through the Upkeep
+  # server: before taking the lease, and again before a reboot. {peer} is
+  # replaced by the other member's name.
+  peer_check:
+    - [/usr/libexec/upkeep/checks/tcp, "{peer}:636"]
+    - [/usr/libexec/upkeep/checks/ldap-replication, "{peer}"]
+  # The group's service as clients see it: before taking the lease, and as
+  # part of post_check.
+  shared_check:
+    - [/usr/libexec/upkeep/checks/tcp, "ldap.infra.aslot-int.dk:636"]
+
+# Other machines differ only in their checks and jobs. For example:
+#
+# k3s01-03 (group k3s): the node is drained around the patch.
+#   patch:
+#     disruptive: true
+#     pre_check:
+#       - [/usr/libexec/upkeep/checks/ceph-not-in-maintenance]  # exit 12 = not now
+#     drain:   [/usr/libexec/upkeep/jobs/k8s-drain, --timeout=15m]  # exit 12 if blocked
+#     run:     [/usr/libexec/upkeep/jobs/dnf-patch]
+#     reboot: if_requested
+#     undrain: [/usr/libexec/upkeep/jobs/k8s-uncordon]
+#     post_check:
+#       - [/usr/libexec/upkeep/checks/k8s-node-ready]
+#
+# ceph01-03 (group ceph): maintenance mode around the patch, a long post_check.
+#   patch:
+#     disruptive: true
+#     pre_check:
+#       - [/usr/libexec/upkeep/checks/ceph-ok-to-stop]           # exit 12 = not now
+#     drain:   [/usr/libexec/upkeep/jobs/ceph-maintenance, enter]
+#     run:     [/usr/libexec/upkeep/jobs/dnf-patch]
+#     reboot: if_requested
+#     undrain: [/usr/libexec/upkeep/jobs/ceph-maintenance, exit]
+#     post_check:
+#       - [/usr/libexec/upkeep/checks/ceph-health-ok]
+#     post_check_retry: {retry_every: 1m, give_up_after: 12h}
+#
+# app01 and matrix01 (single): one more job.
+#   compose-update:
+#     disruptive: true
+#     run: [/usr/libexec/upkeep/jobs/compose-update, /srv/compose/matrix]
+#     post_check: *checks
+
+# The agent opens no port of its own. It writes its metrics (blocked since,
+# last success per job, the phase it is in and since when, and the lease
+# holder if it is a keeper) for node_exporter's textfile collector.
+metrics:
+  textfile: /var/lib/node_exporter/textfile_collector/upkeep.prom
+
+paths:
+  state: /var/lib/upkeep              # boot ID, sequence numbers, and lease/<group>.json on a keeper
+  log: /var/log/upkeep/jobs.log       # every job this agent ran, and who asked for it
+
+# Root-only break-glass: `upkeep run <job>`, `upkeep unblock`,
+# `upkeep lease clear`, `upkeep reboot-limit override`.
+local_socket: /run/upkeep/agent.sock

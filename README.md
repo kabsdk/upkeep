@@ -1,0 +1,21 @@
+# Upkeep
+
+Upkeep runs jobs on a fleet of Linux machines at the right time, and never on two members of a group at once. It
+replaces cron jobs and Jenkins jobs that SSH into machines to patch them.
+
+- An agent on each machine dials one Upkeep server and keeps a connection open. No machine opens a port.
+- The Upkeep server decides **when**: schedules, and people pressing Run.
+- Each agent's config, written by Ansible, decides **what** a job does and **whether** it is safe right now. The
+  server can only ask for a job by name.
+- Upkeep knows phases, exit codes, output, groups, leases and reboots, and no package manager, kernel or cluster.
+  The work is done by scripts.
+
+**Status:** in development. What is built, and what comes next: [docs/roadmap.md](docs/roadmap.md).
+
+| | |
+| --- | --- |
+| Documentation | `make docs`, then http://127.0.0.1:8088/ ([website/index.html](website/index.html)) |
+| The UI, as a demo | [website/demo/index.html](website/demo/index.html) |
+| Design and decisions | [docs/architecture.md](docs/architecture.md), [docs/decisions.md](docs/decisions.md) |
+| The agent's config | [docs/agent.yaml](docs/agent.yaml) |
+| Building and the review process | [CONTRIBUTING.md](CONTRIBUTING.md), [CHANGE_REVIEW.md](CHANGE_REVIEW.md) |

@@ -1,0 +1,41 @@
+# Upkeep developer commands. Every target runs on Linux (WSL2 is fine).
+.DEFAULT_GOAL := build
+
+# Static binaries, so one build runs on every distribution.
+export CGO_ENABLED ?= 0
+GO          ?= go
+STATICCHECK ?= $(shell command -v staticcheck 2>/dev/null || ls $(HOME)/go/bin/staticcheck 2>/dev/null)
+DOCS_PORT   ?= 8088
+GO_FILES     = $(shell find . -name '*.go' -not -path './.cache/*' -not -path './ansible/.ansible/*')
+
+.PHONY: build test vet fmt-check lint ansible-lint check ansible-test docs
+
+build:
+	$(GO) build -trimpath -o bin/ ./cmd/...
+
+vet:
+	$(GO) vet ./...
+
+test: vet
+	$(GO) test ./...
+
+fmt-check:
+	@out=$$(gofmt -l $(GO_FILES) </dev/null); if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
+
+# staticcheck if it is installed: go install honnef.co/go/tools/cmd/staticcheck@2026.2.2
+lint:
+	@if [ -n "$(STATICCHECK)" ]; then $(STATICCHECK) ./...; else echo "staticcheck is not installed: skipped"; fi
+ansible-lint:
+	@if [ -d ansible ]; then cd ansible && ansible-lint --profile production; fi
+
+# Everything a pull request must pass.
+check: fmt-check test lint ansible-lint
+
+# The Ansible role on a container with systemd, run twice: the second run changes nothing.
+ansible-test: build
+	bash test/ansible/run.sh
+
+# The documentation site, on loopback only.
+docs:
+	@echo "Upkeep documentation: http://127.0.0.1:$(DOCS_PORT)/   the UI demo: http://127.0.0.1:$(DOCS_PORT)/demo/"
+	python3 -m http.server --bind 127.0.0.1 --directory website $(DOCS_PORT)

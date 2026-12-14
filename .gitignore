@@ -1,0 +1,16 @@
+# Build output
+/bin/
+/dist/
+
+# Test output and tool caches
+/test/results/
+/.cache/
+
+# Editor and agent settings that are personal
+.claude/settings.local.json
+.vscode/
+.idea/
+*:Zone.Identifier
+
+# ansible-lint caches the collection here
+/ansible/.ansible/
