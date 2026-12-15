@@ -219,21 +219,42 @@ transient systemd unit over D-Bus, as `systemd-run` does
 | | |
 |---|---|
 | Unit | `upkeep-<run>-<n>.service` in `upkeep.slice`, such as `upkeep-1187-04.service` for the fourth command of run 1187 |
-| Command | `ExecStartEx` is the argv from the config, as it is, with `no-env-expand`, so systemd expands no `$VAR`. No shell |
+| Command | `ExecStartEx` is the argv from the config, as it is, with `no-env-expand`, so systemd expands no `$VAR`. No shell. Right before each start the agent checks the program's file again, as `check-config` does |
 | Input | `/dev/null` |
 | Output | stdout and stderr, in order, to `/var/lib/upkeep/runs/1187/04.out` |
-| Exit | an `ExecStopPost=` helper writes the result and exit status to `04.exit` |
+| Exit | an `ExecStopPost=` helper, `upkeep-agent record-exit`, writes the result and exit status to `04.exit` |
 | Timeout | `RuntimeMaxSec=` is what is left of the step's timeout; `TimeoutStopSec=30s` |
-| Environment | `UPKEEP_RUN`, `UPKEEP_JOB`, `UPKEEP_STEP`, `UPKEEP_PEER`, `UPKEEP_FACTS`, and `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin` |
+| Environment | `UPKEEP_RUN`, `UPKEEP_JOB`, `UPKEEP_STEP`, `UPKEEP_PEER` (in a peer check), `UPKEEP_FACTS`, and `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin`. systemd adds `LANG` and a few of its own. There is no `HOME` |
+| Directory | `/` |
+| Signals | `IgnoreSIGPIPE=no`, so a pipe in a script ends as it does in a terminal |
 
-The agent reads the output file as it grows, stamps each line and sends it.
-If the agent restarts, the command carries on, and the agent picks up where it
-stopped: it follows the file of a unit that still runs, and reads `.exit` for
-one that has ended. A command with neither a unit nor an `.exit` was cut off by
-a reboot that nobody asked for. `<n>` counts every command the run starts,
-retries and undo steps included, so an old `.exit` is never read twice.
+**What a script can count on.**
+
+- It runs as root, as a service does: in its own control group, and on a
+  machine with SELinux as `unconfined_service_t`. There, systemd can't start
+  a program under `/srv` or a home directory. `/usr/libexec`,
+  `/usr/local/libexec` and `/usr/local/bin` are fine.
+- It ends when its own process ends. What it left running in the background
+  is stopped then, the same way as at a timeout. A script that should leave
+  something running starts a systemd unit for it.
+- The run's folder is root's alone (mode 0700).
+
+**Following it.** The agent reads the output file as it grows, stamps each
+line and sends it. A line longer than 16 KiB is sent in parts. If the agent
+restarts, the command carries on, and the agent picks up where it stopped: it
+follows the file of a unit that still runs, and reads `.exit` for one that has
+ended. Lines written while nobody read them get the time they are read, marked
+as caught up.
+
+A command with neither a unit nor an `.exit` was cut off, and has failed. Most
+often that is a reboot nobody asked for. A full disk, where the helper
+couldn't write `.exit`, looks the same; systemd's journal for the unit says
+so. `<n>` counts every command the run starts, retries and undo steps
+included, and the agent never starts one whose files exist, so an old `.exit`
+is never read twice.
 
 **Facts.** A script may write `key=value` lines to the file in `$UPKEEP_FACTS`.
+Each command has a file of its own, such as `04.facts` in the run's folder.
 For example, `dnf-check` writes `updates.pending=12`, `updates.security=3` and
 `reboot.required=0`.
 
