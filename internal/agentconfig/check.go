@@ -1,0 +1,791 @@
+package agentconfig
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"maps"
+	"net"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+// Problem is one thing wrong with a config, at a field such as jobs.patch.run.
+type Problem struct {
+	Field string
+	Msg   string
+	Line  int // the line in the file, for problems found while reading the YAML; 0 when not known
+}
+
+func (p Problem) String() string {
+	if p.Field == "" {
+		return p.Msg
+	}
+	return p.Field + ": " + p.Msg
+}
+
+// Report is what Check found.
+type Report struct {
+	Config *Config // nil when the file couldn't be read or parsed
+	// Problems make the config unusable: the agent refuses to start with it, and Ansible doesn't install it.
+	Problems []Problem
+	// Warnings don't stop the agent, but something needs attention, such as a certificate that isn't there yet.
+	Warnings []Problem
+	// NotRead is why the file couldn't be read at all, or nil.
+	NotRead error
+
+	programs map[string]*programProblem // a program used in several commands is reported once
+	order    []string
+}
+
+type programProblem struct {
+	field string
+	err   error
+	more  int
+}
+
+// programProblem notes a problem with a command's program, once per program however often it is used.
+func (r *Report) programProblem(field, prog string, err error) {
+	if r.programs == nil {
+		r.programs = map[string]*programProblem{}
+	}
+	if p, ok := r.programs[prog]; ok {
+		p.more++
+		return
+	}
+	r.programs[prog] = &programProblem{field: field, err: err}
+	r.order = append(r.order, prog)
+}
+
+func (r *Report) flushPrograms() {
+	for _, prog := range r.order {
+		p := r.programs[prog]
+		msg := p.err.Error()
+		if p.more > 0 {
+			msg += fmt.Sprintf(" (and %d more %s of it)", p.more, plural(p.more))
+		}
+		r.Problems = append(r.Problems, Problem{Field: p.field, Msg: msg})
+	}
+	r.programs, r.order = nil, nil
+}
+
+// OK says whether the config can be used.
+func (r *Report) OK() bool { return len(r.Problems) == 0 }
+
+func (r *Report) problem(field, format string, a ...any) {
+	r.Problems = append(r.Problems, Problem{Field: field, Msg: fmt.Sprintf(format, a...)})
+}
+
+func (r *Report) warn(field, format string, a ...any) {
+	r.Warnings = append(r.Warnings, Problem{Field: field, Msg: fmt.Sprintf(format, a...)})
+}
+
+// CheckFile reads the config at path and checks it, with files checked as f says.
+//
+// Only the config file itself is checked, not the directories above it, because Ansible checks a new config in a
+// temporary directory of its own before it puts it in place. Its owner and mode are a warning here; the agent refuses
+// to start with a config that root doesn't own or that others can write.
+func CheckFile(path string, f Files) *Report {
+	r := &Report{}
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	data, err := readLimited(path)
+	if err != nil {
+		r.NotRead = err
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			r.problem("", "%s doesn't exist; the agent can't start without its config", show(path))
+		case errors.Is(err, fs.ErrPermission):
+			r.problem("", "%s can't be read as user %d; run check-config as root", show(path), os.Getuid())
+		default:
+			r.problem("", "%s: %v", show(path), err)
+		}
+		return r
+	}
+	if err := f.ownFile(path); err != nil {
+		r.warn("", "%v; the agent refuses to start with a config that root doesn't own or that others can write", err)
+	} else if path == installedPath {
+		// The installed config, and not a copy Ansible is checking in a directory of its own: its directories too.
+		if err := f.writableDir(filepath.Dir(path)); err != nil {
+			r.warn("", "%v; whoever can write there can replace the config", about(filepath.Dir(path), err))
+		}
+	}
+	return checkData(data, f, r)
+}
+
+// installedPath is the config whose directories CheckFile checks too: DefaultPath, or a test's.
+var installedPath = DefaultPath
+
+// CheckData checks a config given as its contents, such as the one an Ansible run in check mode would write. There is
+// no file, so nothing about one is checked.
+func CheckData(data []byte, f Files) *Report {
+	r := &Report{}
+	if len(data) > MaxSize {
+		r.NotRead = fmt.Errorf("more than %d bytes", MaxSize)
+		r.problem("", "the config is more than %d bytes; a config is at most %d", MaxSize, MaxSize)
+		return r
+	}
+	return checkData(data, f, r)
+}
+
+func checkData(data []byte, f Files, r *Report) *Report {
+	c, err := Parse(data)
+	if err != nil {
+		var pe *ParseError
+		if errors.As(err, &pe) {
+			r.Problems = append(r.Problems, pe.Problems...)
+		} else {
+			r.problem("", "%v", err)
+		}
+		return r
+	}
+	r.Config = c
+	check(c, f, r)
+	return r
+}
+
+func readLimited(path string) ([]byte, error) {
+	// Non-blocking, and checked once open: a FIFO or a device must not block or read forever.
+	fh, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer fh.Close()
+	st, err := fh.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("isn't a regular file")
+	}
+	data, err := io.ReadAll(io.LimitReader(fh, MaxSize+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > MaxSize {
+		return nil, fmt.Errorf("is more than %d bytes; a config is at most %d", MaxSize, MaxSize)
+	}
+	return data, nil
+}
+
+// Check checks a parsed config, with files checked as f says.
+func Check(c *Config, f Files) *Report {
+	r := &Report{Config: c}
+	check(c, f, r)
+	return r
+}
+
+var (
+	jobName   = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
+	stepName  = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+	groupName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
+	dnsLabel  = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+	window    = regexp.MustCompile(`^([01][0-9]|2[0-3]):([0-5][0-9])-([01][0-9]|2[0-3]):([0-5][0-9])$`)
+)
+
+// Limits on a command, well above anything a real one needs.
+const (
+	maxArgs   = 64
+	maxArgLen = 4096
+	peerToken = "{peer}"
+)
+
+func check(c *Config, f Files, r *Report) {
+	if c.Version != 1 {
+		if c.Version == 0 {
+			r.problem("version", "missing; this agent reads version 1")
+		} else {
+			r.problem("version", "%d isn't known; this agent reads version 1", c.Version)
+		}
+	}
+	if c.AgentName == "" {
+		r.problem("agent_name", "missing; it is the agent's full name, such as ldap01.infra.example.com")
+	} else if msg := fqdnProblem(c.AgentName); msg != "" {
+		r.problem("agent_name", "%s", msg)
+	}
+	checkServer(c, r)
+	checkTLS(c, f, r)
+	checkPositive(r, "connection.keepalive", c.Connection.Keepalive)
+	checkPositive(r, "connection.reconnect_min", c.Connection.ReconnectMin)
+	checkPositive(r, "connection.reconnect_max", c.Connection.ReconnectMax)
+	if c.Connection.ReconnectMax.Duration < c.Connection.ReconnectMin.Duration {
+		r.problem("connection.reconnect_max", "%s is less than reconnect_min, %s", c.Connection.ReconnectMax,
+			c.Connection.ReconnectMin)
+	}
+	checkPositive(r, "check_timeout", c.CheckTimeout)
+	checkJobs(c, f, r)
+	checkRebootLimit(c, r)
+	checkRuns(c, r)
+	checkGroup(c, f, r)
+	checkPaths(c, f, r)
+	checkUnitPath(f, r)
+	for i, cmd := range c.Checks {
+		// Only anchors live here; the jobs that use them are checked. Still, nothing here may be malformed.
+		if len(cmd) == 0 {
+			r.problem(fmt.Sprintf("checks[%d]", i), "an empty command")
+		}
+	}
+	r.flushPrograms()
+}
+
+// fqdnProblem says what is wrong with name as a full, lower-case DNS name, or "".
+func fqdnProblem(name string) string {
+	if len(name) > 253 {
+		return fmt.Sprintf("%q is longer than 253 characters", name)
+	}
+	if strings.ToLower(name) != name {
+		return fmt.Sprintf("%q has capital letters; write the name in lower case, as everywhere else in Upkeep", name)
+	}
+	if net.ParseIP(name) != nil {
+		return fmt.Sprintf("%q is an IP address; use the machine's full DNS name", name)
+	}
+	labels := strings.Split(strings.TrimSuffix(name, "."), ".")
+	if strings.HasSuffix(name, ".") {
+		return fmt.Sprintf("%q ends with a dot; leave it out", name)
+	}
+	if len(labels) < 2 {
+		return fmt.Sprintf("%q isn't a full name; use the full DNS name, such as %s.infra.example.com", name, name)
+	}
+	for _, l := range labels {
+		if !dnsLabel.MatchString(l) {
+			return fmt.Sprintf("%q isn't a valid DNS name: each part is 1 to 63 letters, digits and hyphens, "+
+				"and doesn't start or end with a hyphen", name)
+		}
+	}
+	if _, err := strconv.Atoi(labels[len(labels)-1]); err == nil {
+		return fmt.Sprintf("%q ends in a number; use the machine's full DNS name", name)
+	}
+	return ""
+}
+
+func checkServer(c *Config, r *Report) {
+	s := c.UpkeepServer
+	if s.Name == "" {
+		r.problem("upkeep_server.name", "missing; it is the Upkeep server's full name, as in its certificate")
+		return
+	}
+	if msg := fqdnProblem(s.Name); msg != "" {
+		r.problem("upkeep_server.name", "%s", msg)
+	}
+	host, port, err := net.SplitHostPort(s.Address)
+	if err != nil || host == "" {
+		r.problem("upkeep_server.address", "%q isn't a host and a port, such as %s:8443", s.Address, s.Name)
+		return
+	}
+	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+		r.problem("upkeep_server.address", "%q has no valid port; the Upkeep server listens on 8443", s.Address)
+	}
+}
+
+func checkTLS(c *Config, f Files, r *Report) {
+	files := []struct {
+		field, path string
+		k           kind
+	}{
+		{"tls.ca", c.TLS.CA, readable},
+		{"tls.cert", c.TLS.Cert, readable},
+		{"tls.key", c.TLS.Key, private},
+		{"tls.crl", c.TLS.CRL, readable},
+	}
+	for _, t := range files {
+		if !cleanPath(r, t.field, t.path) {
+			continue
+		}
+		err := f.trusted(t.path, t.k)
+		switch {
+		case errors.Is(err, errNotExist):
+			// The agent still runs jobs from the local socket without them; it can't connect until they are there.
+			r.warn(t.field, "%v; the agent won't connect to the Upkeep server until it does", err)
+		case err != nil:
+			r.problem(t.field, "%v", err)
+		}
+	}
+}
+
+func checkPositive(r *Report, field string, d Duration) {
+	if d.Duration <= 0 {
+		r.problem(field, "must be longer than 0")
+	}
+}
+
+func checkRetry(r *Report, field string, rt Retry) {
+	if rt.Every.Duration < time.Second {
+		r.problem(field+".every", "%s is too short; try again at most once a second", rt.Every)
+	}
+	if rt.For.Duration < rt.Every.Duration {
+		r.problem(field+".for", "%s is shorter than every, %s", rt.For, rt.Every)
+	}
+}
+
+func checkJobs(c *Config, f Files, r *Report) {
+	if len(c.Jobs) == 0 {
+		r.problem("jobs", "no jobs; the Upkeep server could ask this agent for nothing")
+		return
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Jobs)) {
+		j := c.Jobs[name]
+		field := "jobs." + name
+		if !jobName.MatchString(name) {
+			r.problem(field, "%q isn't a valid job name: a lower-case letter, then up to 62 lower-case letters, "+
+				"digits and hyphens", name)
+		}
+		if j == nil {
+			r.problem(field, "empty; a job is a list of steps")
+			continue
+		}
+		checkJob(c, f, r, field, j)
+	}
+}
+
+// UndoNone is the undo of a step that leaves nothing to put back, such as a check.
+const UndoNone = "none"
+
+func checkJob(c *Config, f Files, r *Report, field string, j *Job) {
+	if len(j.Steps) == 0 {
+		r.problem(field, "no steps; a job is a list of steps, each with a name and run or reboot")
+		return
+	}
+	names := map[string]int{} // each name's first step
+	clash := false
+	fields := make([]string, len(j.Steps))
+	for i, s := range j.Steps {
+		fields[i] = fmt.Sprintf("%s.steps[%d]", field, i)
+		switch {
+		case s == nil:
+			r.problem(fields[i], "empty; a step has a name and run or reboot")
+		case s.Name == "":
+			r.problem(fields[i]+".name", "missing; the output, the UI and the log show the step by its name")
+		case !stepName.MatchString(s.Name) || s.Name == UndoNone:
+			r.problem(fields[i]+".name", "%q isn't a valid step name: a lower-case letter, then up to 31 lower-case "+
+				"letters, digits and hyphens, and not none", s.Name)
+		default:
+			if _, ok := names[s.Name]; ok {
+				r.problem(fields[i]+".name", "%s is the name of an earlier step too; each step has its own", s.Name)
+				clash = true
+				continue
+			}
+			names[s.Name] = i
+			fields[i] = fmt.Sprintf("%s.steps[%s]", field, s.Name)
+		}
+	}
+	if slices.Contains(j.Steps, nil) {
+		return
+	}
+	for i, s := range j.Steps {
+		checkStep(f, r, fields[i], s)
+	}
+	checkLease(c, r, fields, j)
+	checkReboot(r, fields, j)
+	if !clash { // an undo could mean either step
+		checkUndo(r, fields, j, names)
+	}
+}
+
+// checkStep checks what a step says by itself.
+func checkStep(f Files, r *Report, field string, s *Step) {
+	switch {
+	case s.Run == nil && s.Reboot == "":
+		r.problem(field, "does nothing; give it run, or reboot")
+		return
+	case s.Run != nil && s.Reboot != "":
+		r.problem(field+".reboot", "a step runs commands or reboots, not both; make the reboot a step of its own")
+		return
+	case s.Reboot != "":
+		switch s.Reboot {
+		case RebootIfRequested, RebootAlways:
+		default:
+			r.problem(field+".reboot", "%q isn't known; use if_requested or always", s.Reboot)
+		}
+		if s.Timeout.IsSet() {
+			r.problem(field+".timeout", "a reboot has none; reboot_limit.boot_timeout says how long it may take")
+		}
+		if s.Retry != nil {
+			r.problem(field+".retry", "a reboot isn't tried again")
+		}
+		return
+	}
+	checkPositive(r, field+".timeout", s.Timeout)
+	if s.Retry != nil {
+		checkRetry(r, field+".retry", *s.Retry)
+	}
+	for i, cmd := range s.Run {
+		at := field + ".run"
+		if len(s.Run) > 1 {
+			at = fmt.Sprintf("%s.run[%d]", field, i)
+		}
+		checkCommand(f, r, at, cmd, false)
+	}
+}
+
+// checkLease refuses a step without the mark between two that have it: the agent takes the lease once, and holds it
+// until the last step that needs it has passed. It warns where the mark looks forgotten: only the owner knows whether
+// it is, and lease: false says that it isn't.
+func checkLease(c *Config, r *Report, fields []string, j *Job) {
+	from, to := j.LeaseSteps()
+	for i := from; i < to; i++ {
+		if s := j.Steps[i]; !s.NeedsLease() && s.Reboot == "" { // checkReboot tells about a reboot
+			r.problem(fields[i]+".lease", "needs lease: true, as the steps before and after it have; the agent holds the "+
+				"lease from the first to the last of them")
+		}
+	}
+	asked := map[string]bool{} // the undo steps that the question about their step covers
+	if c.Group != nil {
+		for i, s := range j.Steps {
+			if s.Undo == "" || s.Undo == UndoNone || s.Lease != nil {
+				continue
+			}
+			asked[s.Undo] = true
+			r.warn(fields[i], "has something to put back and runs without the lease. If it takes this machine out of "+
+				"service, give it and %s lease: true, or two members can be out at once; if it doesn't, lease: false", s.Undo)
+		}
+	}
+	if to == 0 {
+		return
+	}
+	after := false
+	for i := to; i < len(j.Steps); i++ {
+		if s := j.Steps[i]; s.Lease == nil && s.Reboot == "" && !asked[s.Name] {
+			after = true
+			r.warn(fields[i], "runs after the lease is given back, when the next member may already go. If it checks this "+
+				"machine or puts it back in service, give it lease: true; if it doesn't, lease: false")
+		}
+	}
+	if after || j.ClosingCheck() >= 0 {
+		return
+	}
+	msg := "nothing checks this machine before the lease is given back and the next member may go; let the last step " +
+		"with the lease be a check, with retry"
+	if last := j.Steps[to-1]; last.Reboot == "" && last.Retry == nil && to-1 != j.NoReturn() {
+		msg = "is the last step with the lease, and decides whether the next member may go. If it is a check, give it " +
+			"retry, such as {every: 30s, for: 1h}; otherwise put a check after it"
+	}
+	r.warn(fields[to-1], "%s", msg)
+}
+
+func checkReboot(r *Report, fields []string, j *Job) {
+	runs, asks, first := false, false, -1 // whether a step with run came before, and one that has the mark or says why not
+	for i, s := range j.Steps {
+		if s.Reboot == "" {
+			runs, asks = true, asks || s.Lease != nil
+			continue
+		}
+		if !s.NeedsLease() {
+			r.problem(fields[i]+".lease", "needs lease: true; a reboot takes the machine down")
+		}
+		switch {
+		case s.Reboot != RebootIfRequested:
+		case !runs:
+			r.problem(fields[i]+".reboot", "if_requested needs an earlier step with run; only a command can ask for a "+
+				"reboot, by exiting 10")
+		case !asks:
+			r.warn(fields[i], "only steps without the lease can ask for this reboot. A step that changes the machine, "+
+				"such as one that patches it, needs lease: true; one that only looks, lease: false")
+		}
+		if first >= 0 {
+			r.problem(fields[i]+".reboot", "a job reboots at most once, and step %s does already", j.Steps[first].Name)
+			continue
+		}
+		first = i
+		if _, to := j.LeaseSteps(); i+1 < to-1 { // checkLease tells about the last step with the lease
+			if next := j.Steps[i+1]; next.Reboot == "" && next.Retry == nil {
+				r.warn(fields[i+1], "runs right after a reboot, when services may still be starting, and has one try; "+
+					"give it retry, such as {every: 30s, for: 15m}")
+			}
+		}
+	}
+}
+
+// checkUndo checks what puts things back when a run ends early.
+func checkUndo(r *Report, fields []string, j *Job, names map[string]int) {
+	final := j.NoReturn()
+	for i, s := range j.Steps {
+		if s.Undo == "" || (s.Undo == UndoNone && s.Reboot == "") {
+			continue
+		}
+		field := fields[i] + ".undo"
+		if s.Reboot != "" {
+			r.problem(field, "a reboot can't be undone")
+			continue
+		}
+		k, ok := names[s.Undo]
+		switch {
+		case !ok:
+			r.problem(field, "this job has no step called %s%s", s.Undo, strings.Replace(
+				suggest(s.Undo, slices.Sorted(maps.Keys(names))), "the keys here are", "its steps are", 1))
+		case k <= i:
+			r.problem(field, "%s has to be a later step; it runs in its own place too when the run doesn't end early",
+				s.Undo)
+		case j.Steps[k].Reboot != "":
+			r.problem(field, "%s is a reboot; what puts things back is a step with run", s.Undo)
+		case s.NeedsLease() && !j.Steps[k].NeedsLease() && slices.ContainsFunc(j.Steps[k:], func(s *Step) bool { return s.NeedsLease() }):
+			// checkLease told that the undo step needs the mark
+		case s.NeedsLease() && !j.Steps[k].NeedsLease():
+			r.problem(field, "%s needs lease: true, as this step has; the lease is held until things are put back", s.Undo)
+		case !s.NeedsLease() && j.Steps[k].NeedsLease():
+			r.problem(field, "%s has lease: true and this step doesn't; the run could end early before it has the "+
+				"lease", s.Undo)
+		case s.NeedsLease() && final >= 0 && final < i:
+			r.problem(field, "has no effect: step %s is the point of no return, because it has the lease and no undo. If %s "+
+				"leaves nothing to put back, give it undo: none",
+				j.Steps[final].Name, j.Steps[final].Name)
+		}
+	}
+}
+
+// checkCommand checks one argv list. {peer} is allowed in the arguments of a peer check only.
+func checkCommand(f Files, r *Report, field string, cmd Command, peer bool) {
+	if len(cmd) == 0 {
+		r.problem(field, "an empty command; give the program's absolute path, then its arguments")
+		return
+	}
+	if len(cmd) > maxArgs {
+		r.problem(field, "%d parts; a command has at most %d", len(cmd), maxArgs)
+		return
+	}
+	for i, a := range cmd {
+		if len(a) > maxArgLen {
+			r.problem(field, "part %d is %d bytes long; at most %d", i, len(a), maxArgLen)
+			return
+		}
+		if strings.ContainsRune(a, 0) {
+			r.problem(field, "part %d has a NUL character", i)
+			return
+		}
+		if strings.Contains(a, peerToken) && (!peer || i == 0) {
+			if peer {
+				r.problem(field, "%s can't be in the program's path, only in its arguments", peerToken)
+			} else {
+				r.problem(field, "%s is only replaced in group.peer_check", peerToken)
+			}
+			return
+		}
+	}
+	prog := cmd[0]
+	if !filepath.IsAbs(prog) || filepath.Clean(prog) != prog {
+		r.problem(field, "%s isn't a clean absolute path; give the program's full path, such as "+
+			"/usr/libexec/upkeep/checks/tcp", show(prog))
+		return
+	}
+	if msg := runsAnother(f, prog); msg != "" {
+		r.problem(field, "%s %s", show(prog), msg)
+		return
+	}
+	if err := f.trusted(prog, executable); err != nil {
+		r.programProblem(field, prog, err)
+	}
+	for i, a := range cmd[1:] {
+		first, rest, _ := strings.Cut(a, " ")
+		switch {
+		case i > 0 && strings.HasPrefix(cmd[i], "-"): // the value of an option, such as --rsh "/usr/bin/ssh -p 2222"
+		case !filepath.IsAbs(first) || filepath.Clean(first) != first || !f.program(first):
+		case strings.TrimSpace(rest) != "":
+			r.problem(field, "%s is a command written as a string, and here it is only an argument of %s; to run both, "+
+				"write a list of commands, each a list of its own: - [%s]", show(a), show(prog), listed(strings.Fields(a), nil))
+		default:
+			msg := ""
+			if err := f.trusted(first, executable); err != nil {
+				msg = fmt.Sprintf(". If %s runs it, it runs as root, and %v", show(prog), err)
+			}
+			r.warn(field, "%s is a program too, and here it is only an argument of %s; to run both, write a list of "+
+				"commands, each a list of its own%s", show(a), show(prog), msg)
+		}
+	}
+}
+
+var (
+	interpreter = regexp.MustCompile(`^(ba|da|a|z|k|mk|c|tc|fi|rba|pw)?sh$|^ksh[0-9]+$|` +
+		`^(platform-)?(python|pypy|perl|ruby|php|lua|luajit|tclsh|node|nodejs)[0-9.]*(-dbg)?$|^[gmn]?awk$|` +
+		`^(expect|Rscript|java)$`)
+	launcher = regexp.MustCompile(`^(env|nice|ionice|chrt|taskset|timeout|time|nohup|setsid|stdbuf|sudo|doas|su|gosu|runuser|` +
+		`setpriv|setarch|prlimit|chroot|nsenter|unshare|systemd-run|systemd-cat|systemd-inhibit|xargs|parallel|watch|` +
+		`run-parts|strace|flock|busybox|toybox|ld-linux.*)$`)
+)
+
+// runsAnother says what is wrong with a program that runs another one, named in its arguments, or "". The agent checks
+// the command's program, and nothing it would find in the arguments: [python3, /srv/x.py] would run a file that
+// anybody may be able to write, and [sh, -c, ...] is a shell string.
+//
+// The list is of the usual ones. It is there to catch a mistake, not root, who can write any script. A script of the
+// owner's that happens to have one of these names, such as a check called time, is not one of them.
+func runsAnother(f Files, prog string) string {
+	names, real := []string{filepath.Base(prog)}, prog
+	if p, _, err := f.resolve(prog, false); err == nil {
+		real = p
+		if n := filepath.Base(real); n != "busybox" && n != "toybox" { // there, the name given says what it does
+			names = append(names, n)
+		}
+	}
+	if head, err := f.FS.ReadHead(real, 2); err == nil && string(head) == "#!" && !systemDirs[filepath.Dir(real)] {
+		return ""
+	}
+	for _, n := range names {
+		switch {
+		case interpreter.MatchString(n):
+			return "runs whatever script it is given, and the agent can't check that. Give the script's own path as the " +
+				"program: its #! line says what runs it, and the agent checks both"
+		case launcher.MatchString(n):
+			return "runs the program it is given, and the agent can't check that. Give that program's own path; the agent " +
+				"sets the environment and the timeout"
+		}
+	}
+	return ""
+}
+
+// systemDirs are where a distribution's own programs are.
+var systemDirs = map[string]bool{"/usr/bin": true, "/usr/sbin": true, "/bin": true, "/sbin": true}
+
+// checkUnitPath checks the directories of the PATH every command gets. A script that runs dnf or systemctl by name looks
+// it up there: a program put in one of them would run as root instead.
+func checkUnitPath(f Files, r *Report) {
+	for _, dir := range filepath.SplitList(UnitPath) {
+		if err := f.writableDir(dir); err != nil {
+			r.problem("", "%v; %s is on the PATH every command gets, and a program put there would run as root in "+
+				"place of the one a script names", about(dir, err), show(dir))
+		}
+	}
+}
+
+func checkRebootLimit(c *Config, r *Report) {
+	l := c.RebootLimit
+	if l.MinUptime.Duration < 0 {
+		r.problem("reboot_limit.min_uptime", "can't be negative")
+	}
+	checkPositive(r, "reboot_limit.boot_timeout", l.BootTimeout)
+	if l.Window != "" {
+		m := window.FindStringSubmatch(l.Window)
+		if m == nil {
+			r.problem("reboot_limit.window", "%q isn't a window; write it as 02:00-05:00, in local time", l.Window)
+		} else if m[1] == m[3] && m[2] == m[4] {
+			r.problem("reboot_limit.window", "%q starts and ends at the same time", l.Window)
+		}
+	}
+}
+
+func checkRuns(c *Config, r *Report) {
+	checkPositive(r, "runs.keep", c.Runs.Keep)
+	if c.Runs.MaxOutput.Bytes < 64<<10 {
+		r.problem("runs.max_output", "%s is too small; at least 64KB", c.Runs.MaxOutput)
+	}
+}
+
+// checkPaths checks where the agent writes as root: its state, its spool, its log, its socket and its metrics.
+// Directories that exist must be root's and writable by root only; the rest the agent makes itself.
+func checkPaths(c *Config, f Files, r *Report) {
+	for _, p := range []struct {
+		field, path string
+		dir         bool
+		want        fs.FileMode
+	}{
+		{"paths.state", c.Paths.State, true, 0},
+		{"runs.spool", c.Runs.Spool, true, 0},
+		{"local_socket", c.LocalSocket, false, fs.ModeSocket},
+	} {
+		if !cleanPath(r, p.field, p.path) {
+			continue
+		}
+		check := f.writableDir
+		if !p.dir {
+			check = func(path string) error { return f.writableFile(path, p.want) }
+		}
+		if err := check(p.path); err != nil {
+			r.problem(p.field, "%v; the agent writes here as root", about(p.path, err))
+		}
+	}
+	t := c.Metrics.Textfile
+	if t == "" {
+		return
+	}
+	if !cleanPath(r, "metrics.textfile", t) {
+		return
+	}
+	if !strings.HasSuffix(t, ".prom") {
+		r.problem("metrics.textfile", "%s isn't a .prom file, which node_exporter reads", show(t))
+		return
+	}
+	if _, err := f.FS.Lstat(filepath.Dir(t)); errors.Is(err, fs.ErrNotExist) {
+		r.warn("metrics.textfile", "%s doesn't exist; the agent's metrics won't reach node_exporter until it does",
+			show(filepath.Dir(t)))
+	} else if err := f.writableFile(t, 0); err != nil {
+		// node_exporter's directory may belong to another user; the agent replaces the file, never writes into it.
+		r.warn("metrics.textfile", "%v; the agent replaces this file as root", about(t, err))
+	}
+}
+
+// cleanPath says whether p is a clean absolute path with no NUL, and notes a problem if it isn't.
+func cleanPath(r *Report, field, p string) bool {
+	switch {
+	case strings.ContainsRune(p, 0):
+		r.problem(field, "%s has a NUL character", show(p))
+	case !filepath.IsAbs(p) || filepath.Clean(p) != p:
+		r.problem(field, "%s isn't a clean absolute path, such as /var/lib/upkeep", show(p))
+	default:
+		return true
+	}
+	return false
+}
+
+func checkGroup(c *Config, f Files, r *Report) {
+	g := c.Group
+	if g == nil {
+		return
+	}
+	if !groupName.MatchString(g.Name) {
+		r.problem("group.name", "%q isn't a valid group name: a lower-case letter, then up to 62 lower-case "+
+			"letters, digits and hyphens", g.Name)
+	}
+	if len(g.Members) < 2 {
+		r.problem("group.members", "a group has at least two members; leave the group block out for a single agent")
+	}
+	seen := map[string]int{}
+	for i, m := range g.Members {
+		if msg := fqdnProblem(m); msg != "" {
+			r.problem(fmt.Sprintf("group.members[%d]", i), "%s", msg)
+		}
+		seen[m]++
+	}
+	for _, m := range g.Members {
+		if seen[m] > 1 {
+			r.problem("group.members", "%s is listed %d times; each member once", m, seen[m])
+			seen[m] = 0
+		}
+	}
+	if c.AgentName != "" && !slices.Contains(g.Members, c.AgentName) {
+		r.problem("group.members", "this agent, %s, isn't a member; every member's config has the same group block, "+
+			"listing all of them", c.AgentName)
+	}
+	for i, cmd := range g.PeerCheck {
+		checkCommand(f, r, fmt.Sprintf("group.peer_check[%d]", i), cmd, true)
+	}
+	for i, cmd := range g.SharedCheck {
+		checkCommand(f, r, fmt.Sprintf("group.shared_check[%d]", i), cmd, false)
+	}
+}
+
+// Hash is the hash of the group block that every member sends, so that members whose blocks differ are found.
+// It is computed from the block's values, so it doesn't change with how the YAML is written.
+func (g *Group) Hash() string {
+	b, err := json.Marshal(g)
+	if err != nil {
+		panic(err) // strings and lists of strings always marshal
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+func plural(n int) string {
+	if n == 1 {
+		return "use"
+	}
+	return "uses"
+}

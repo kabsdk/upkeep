@@ -1,0 +1,81 @@
+---
+- name: Check that the settings don't set what the role writes itself
+  ansible.builtin.assert:
+    that: upkeep_agent_settings | default({}, true) | list | intersect(_upkeep_agent_reserved) | length == 0
+    fail_msg: >-
+      upkeep_agent_settings sets {{ upkeep_agent_settings | default({}, true) | list | intersect(_upkeep_agent_reserved) | join(', ') }}.
+      Set these with upkeep_agent_name, upkeep_server_name, upkeep_server_address, upkeep_agent_jobs and
+      upkeep_agent_group instead.
+    quiet: true
+
+- name: Check that every name and every part of every command is text
+  ansible.builtin.assert:
+    that: _upkeep_agent_config | kabsdk.upkeep.command_problems | length == 0
+    fail_msg: "{{ _upkeep_agent_config | kabsdk.upkeep.command_problems }}"
+    quiet: true
+
+- name: Install the agent program
+  ansible.builtin.copy:
+    src: "{{ upkeep_agent_binary }}"
+    dest: /usr/bin/upkeep-agent
+    owner: root
+    group: root
+    mode: "0755"
+  register: _upkeep_agent_program
+
+- name: Create /etc/upkeep
+  ansible.builtin.file:
+    path: /etc/upkeep
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# The agent checks the new config before it replaces the old one: a config the agent can't use never reaches it.
+- name: Write the agent's config
+  ansible.builtin.template:
+    src: agent.yaml.j2
+    dest: /etc/upkeep/agent.yaml
+    owner: root
+    group: root
+    mode: "0640"
+    validate: /usr/bin/upkeep-agent check-config %s
+  register: _upkeep_agent_written
+
+# In check mode the template's validate doesn't run: the installed agent checks the config this run would write
+# instead, unless the agent itself would change.
+- name: Check the config this run would write
+  ansible.builtin.command:
+    cmd: /usr/bin/upkeep-agent check-config -
+    stdin: "{{ lookup('ansible.builtin.template', 'agent.yaml.j2') }}"
+  register: _upkeep_agent_check_new
+  changed_when: false
+  check_mode: false
+  when: ansible_check_mode and _upkeep_agent_written is changed and _upkeep_agent_program is not changed
+
+# Every run: the installed config, with the installed program. It catches what changed on the machine since the config
+# was written, such as a script that others can now write, and shows the agent's warnings. In check mode too, unless
+# the program or the config would change: then what is installed isn't what the run would leave.
+- name: Check the installed config
+  ansible.builtin.command: /usr/bin/upkeep-agent check-config
+  register: _upkeep_agent_check
+  changed_when: false
+  check_mode: false
+  when: not (ansible_check_mode and (_upkeep_agent_program is changed or _upkeep_agent_written is changed))
+
+# Only a person can see that a step that takes the machine down has no lease: true.
+- name: Show the new config's jobs, and which steps hold the lease
+  ansible.builtin.debug:
+    msg: "{{ _upkeep_agent_said.stdout_lines }}"
+  vars:
+    _upkeep_agent_said: "{{ _upkeep_agent_check if _upkeep_agent_check_new is skipped else _upkeep_agent_check_new }}"
+  when:
+    - _upkeep_agent_written is changed
+    - _upkeep_agent_said.stdout is defined
+
+- name: Show the agent's warnings
+  ansible.builtin.debug:
+    msg: "{{ _upkeep_agent_said.stderr_lines }}"
+  vars:
+    _upkeep_agent_said: "{{ _upkeep_agent_check if _upkeep_agent_check_new is skipped else _upkeep_agent_check_new }}"
+  when: _upkeep_agent_said.stderr | default('') | length > 0

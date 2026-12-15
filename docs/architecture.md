@@ -8,16 +8,18 @@ order the rest comes, is in [roadmap.md](roadmap.md). The demo UI is in
 
 ## In short
 
-Upkeep runs jobs on machines, at the right time, and never on two members of
-a group at once. Every machine runs an agent, which keeps a connection open to
-the Upkeep server.
+Upkeep runs the maintenance jobs you define on each Linux machine, one group
+member at a time, and doesn't let the next one start until the last is proven
+healthy. "One at a time" goes for the steps that you mark with `lease: true`:
+only you know which ones take a machine down. Every machine runs an agent,
+which keeps a connection open to the Upkeep server.
 
 - The Upkeep server decides **when**: schedules, and people pressing Run.
 - Each agent's config, written by Ansible, decides **what** a job does and
   **whether** it is safe right now.
 
-Upkeep knows no package manager, kernel or cluster. A job is a few scripts:
-check, run, check again. The agent owns the parts no script can do safely on
+Upkeep knows no package manager, kernel or cluster. A job is a list of steps,
+named by whoever writes it, and each step runs a script. The agent owns the parts no script can do safely on
 its own: taking the group's lease, rebooting, and carrying on after the
 reboot. Nobody logs in to a machine to patch it, and no machine opens a port.
 
@@ -32,20 +34,21 @@ reboot. Nobody logs in to a machine to patch it, and no machine opens a port.
   the agents' own configs.
 - **Single.** An agent in no group.
 - **Keeper.** The first member of a group. It holds the group's lease file.
-- **Lease.** Permission to do something disruptive in a group. One member
-  holds it at a time.
-- **Job.** A named set of scripts in the agent's config, such as `check`,
-  `patch` or `reboot`.
+- **Lease.** Permission to take a member of a group down. One member holds it
+  at a time.
+- **Job.** A named list of steps in the agent's config, such as
+  `find-updates`, `patch` or `reboot`.
+- **Step.** One part of a job, such as `pre-check`, `failover` or `patch`. It
+  has a name, and commands to run or a reboot. The names are the owner's.
 - **Run.** One job on one agent, numbered per agent and job, like a Jenkins
   build: `ldap02.infra.aslot-int.dk › patch #15`.
-- **Phase.** One part of a run: Pre-check, Take lease, Drain, Run, Reboot,
-  Undrain, Post-check, Release lease.
 - **Fact.** A `key=value` a script reports, such as `updates.pending=12`.
   Upkeep shows facts but never acts on them.
 - **Schedule.** A job, a list of groups and agents, a window and how many run
   at once. A schedule run is one firing of a schedule, numbered per schedule.
-- **Blocked.** A run changed something and didn't end healthy. The agent
-  takes no more disruptive jobs until root on the machine clears it.
+- **Blocked.** A run failed in a step that needs the lease, so the machine may
+  be down or half changed. The agent takes no more jobs that need the lease
+  until root on the machine clears it.
 
 ## The parts
 
@@ -66,75 +69,169 @@ reboot. Nobody logs in to a machine to patch it, and no machine opens a port.
   each command in its own transient systemd unit, never through a shell,
   streams its output, owns the lease and the reboot, and never listens on a
   port.
-- **Scripts.** The actual work, installed by Ansible's `upkeep_scripts` role
-  and versioned with it: `dnf-check`, `dnf-patch`, `k8s-drain`,
-  `ceph-maintenance`, the checks. This is the only place that knows dnf,
+- **Scripts.** The actual work, installed by the Ansible role
+  `kabsdk.upkeep.scripts` and versioned with it: `dnf-check`, `dnf-patch`,
+  `k8s-drain`, `ceph-maintenance`, the checks. This is the only place that knows dnf,
   Kubernetes, Ceph or ZFS. In the lab they come from today's autopatch role.
 
-## Jobs and phases
+## Jobs and steps
 
 A job is defined in the agent's config. The Upkeep server only knows its name.
 
 ```yaml
 patch:
-  disruptive: true                      # takes the group's lease
-  pre_check: *checks
-  run: [/usr/libexec/upkeep/jobs/dnf-patch]
-  reboot: if_requested                  # if run exits 10
-  post_check: *checks
+  steps:
+    - name: pre-check
+      run: *checks
+      timeout: 2m
+    - name: patch
+      lease: true                       # only with the group's lease
+      run: [/usr/libexec/upkeep/jobs/dnf-patch]
+    - name: reboot
+      lease: true
+      reboot: if_requested              # if an earlier step exited 10
+    - name: post-check
+      lease: true
+      run: *checks
+      timeout: 2m
+      retry: {every: 30s, for: 1h}
 ```
 
-Every run goes through the same phases, in this order. A phase that isn't
-configured is skipped.
+The steps run in this order ([decision 21](decisions.md)). There are no fixed
+phases: a database pair has a `failover` before its patch and a `failback`
+after it, and a machine with nothing to drain has no step for it.
 
-| Phase | What happens | If it fails |
+| Key of a step | Meaning |
+|---|---|
+| `name` | A lower-case letter, then up to 31 lower-case letters, digits and hyphens; its own within the job. Shown everywhere |
+| `run` | One command, or a list of commands that run in order. The step fails at the first that fails |
+| `reboot` | Instead of `run`: `always`, or `if_requested`, when an earlier step exited 10. At most one in a job |
+| `lease: true` | The machine may be down or half changed in this step, or the step checks that it is healthy again. `lease: false` says that a step doesn't need it, where `check-config` asks |
+| `undo` | The later step that puts back what this one did, or `none` if it leaves nothing to put back |
+| `timeout` | For one try of the step, all its commands together. 1 hour |
+| `retry` | Try the step again when it fails, such as `{every: 30s, for: 1h}`. Left out, a failure is final. It also says that the step may run more than once. The first step after a reboot needs it: services may still be starting |
+
+**The lease is the owner's to mark.** Only the owner knows which steps take
+the machine down. The agent takes the lease before the first step with
+`lease: true` and holds it until the last one has passed, so every step in
+between has the mark too. A reboot always needs it. Upkeep can't know that a
+script is dangerous: if the mark is forgotten on a step that takes the
+machine down, two members can go down at once. `check-config` and the UI show
+each job's steps and which of them hold the lease, and `check-config` asks
+where a mark looks forgotten. On a single there is no lease to take, and the
+mark says the same: from here the machine may be down. Below, a single "has
+the lease" from its first step with the mark until the last one has passed.
+
+**What the agent adds**, around the owner's steps:
+
+| When | What happens | If it fails |
 |---|---|---|
-| Pre-check | The job's `pre_check` scripts. In a group, also the peer and shared checks | Failed, or Deferred on exit 12. Nothing changed |
-| Take lease | Disruptive jobs in a group: ask the keeper | Deferred: another member holds it |
-| Drain | Take the machine out of service: drain the node, enter maintenance | Deferred on exit 12, after Undrain. Otherwise Blocked |
-| Run | The job's `run` script | Blocked: it may be half done |
-| Reboot | When `run` exited 10, or `reboot: always`. Reboot limit and peer checks first | Limit says no: skipped, "reboot pending". Not back within `boot_timeout`: Blocked |
-| Undrain | Put the machine back in service. Runs whenever Drain started | Blocked |
-| Post-check | The job's `post_check` scripts, plus the shared checks. Retried every 30 s | Still failing after `give_up_after`: Blocked |
-| Release lease | Only after Post-check passes | |
+| Before the first step with the lease, in a group | The peer and shared checks, then it asks the keeper for the lease | Deferred. No step with the lease has started |
+| Before a reboot | The reboot limit, and in a group the peer checks again | Only the reboot is skipped. The steps after it run as usual, and the result is "reboot pending" |
+| After a reboot | It carries on with the next step | Not back within `boot_timeout`: Blocked |
+| After the last step with the lease, in a group | The shared checks, as part of that step and retried with it. Then it gives the lease back | Blocked |
+
+**The closing check** is the last step with the lease, such as `post-check`.
+It decides whether the next member may go, so it passes only with exit 0 or
+10. It also runs when a run ends early, and for `upkeep unblock`, so it needs
+`retry`. If the last step with the lease has none, or is a reboot, the change
+itself or an undo step, there is no closing check, only the shared checks, and
+`check-config` warns about it.
+
+**One job at a time.** An agent that is running a job refuses another.
+
+**Jobs the server can't start.** A job with `remote: false` beside its steps
+can only be started by root on the machine. Use it for a job that does harm
+at the wrong moment, such as restoring a backup: the Upkeep server, or
+whoever controls it, can start every other job at any time.
 
 **The script contract.**
 
 - Every command is an argv list, never a shell string, in a root-owned file
   that nobody else can write.
-- Exit codes:
+- Exit codes, the same in every step:
   - `0`: ok.
-  - `10`: ok, and a reboot is needed (Run only).
-  - `11`: nothing to do, so skip the rest of the job (Pre-check, Run).
-  - `12`: not now, nothing was changed (Pre-check, Drain).
+  - `10`: ok, and a reboot is needed. The job's reboot step does it. If there
+    is none, or it has passed already, the run ends as "reboot pending". A 10
+    from any command counts, at any try.
+  - `11`: nothing to do, so skip the rest of the job.
+  - `12`: not now, try the job again later.
   - Anything else, a signal or a timeout: failed.
+- With `11` and `12` a command says that it changed nothing itself. They end
+  the run early, as described below.
+- So a command is a script that keeps to this. A tool whose own exit codes mean
+  something else, such as rsync's 10, 11 and 12, needs a script around it.
+- A peer check or a shared check passes only with `0`.
 - Scripts never reboot the machine themselves. They exit 10, and the agent
   reboots it.
-- Scripts get `UPKEEP_RUN`, `UPKEEP_JOB`, `UPKEEP_PHASE`, `UPKEEP_PEER` and
+- Scripts get `UPKEEP_RUN`, `UPKEEP_JOB`, `UPKEEP_STEP`, `UPKEEP_PEER` and
   `UPKEEP_FACTS`. Nothing the Upkeep server or a person typed ever reaches a
   script.
-- Each phase has a timeout. At the timeout every process the script started
+- Each step has a timeout. At the timeout every process the script started
   gets SIGTERM, then SIGKILL after 30 seconds.
 
-**How a command runs.** The agent starts each command of a phase as a
+**When a run ends early.** A script can end it (exit 11 or 12), a person can
+abort it, the lease may not be free, and a step without the lease can fail.
+Then the agent puts back what was done:
+
+1. After an abort, a step that has an undo step, or is one, finishes the try it
+   is in: a whole failover is easier to put back than half of one. The UI says
+   what the abort waits for. Any other step is stopped at once.
+2. The undo steps of all steps that have started run, in the job's order. One
+   that has already passed in its own place doesn't run again.
+3. If the agent has the lease, it runs the closing check and the shared checks.
+   Then it gives the lease back.
+
+Here only exit 0 or 10 passes, and nobody can abort it. If something fails and
+the agent has the lease, it is blocked, and nothing more runs. Without the
+lease the other undo steps still run, and the run has Failed, with the name of
+the undo step that did.
+
+**The point of no return** is the first step with the lease and without an
+`undo`, such as `patch`. From there the run goes on to its end:
+
+- Once the step has started, an abort is refused, because the machine may be
+  half updated.
+- Exit 11 or 12 from its first command, at the first try, still ends the run
+  early. After that, 11 means that there was nothing to do here, and the run
+  goes on, except in the closing check. 12 is a failure.
+- A check that comes before it says `undo: none`, so that the check isn't
+  taken for that point.
+
+```yaml
+- name: failover
+  lease: true
+  undo: failback                        # a later step of this job
+  run: [/usr/local/libexec/pg-failover]
+- name: post-failover-check
+  lease: true
+  undo: none                            # it only looks
+  run: [/usr/local/libexec/pg-cluster-ok]
+```
+
+**When a step with the lease fails,** nothing more runs, no undo either: the
+agent is blocked, and a person looks at it.
+
+**How a command runs.** The agent starts each command of a step as a
 transient systemd unit over D-Bus, as `systemd-run` does
 ([decision 17](decisions.md)):
 
 | | |
 |---|---|
-| Unit | `upkeep-<run>-<step>.service` in `upkeep.slice`, such as `upkeep-1187-04.service` |
-| Command | `ExecStart` is the argv from the config, as it is. No shell |
+| Unit | `upkeep-<run>-<n>.service` in `upkeep.slice`, such as `upkeep-1187-04.service` for the fourth command of run 1187 |
+| Command | `ExecStartEx` is the argv from the config, as it is, with `no-env-expand`, so systemd expands no `$VAR`. No shell |
 | Input | `/dev/null` |
 | Output | stdout and stderr, in order, to `/var/lib/upkeep/runs/1187/04.out` |
 | Exit | an `ExecStopPost=` helper writes the result and exit status to `04.exit` |
-| Timeout | `RuntimeMaxSec=` is what is left of the phase's timeout; `TimeoutStopSec=30s` |
-| Environment | `UPKEEP_RUN`, `UPKEEP_JOB`, `UPKEEP_PHASE`, `UPKEEP_PEER`, `UPKEEP_FACTS` |
+| Timeout | `RuntimeMaxSec=` is what is left of the step's timeout; `TimeoutStopSec=30s` |
+| Environment | `UPKEEP_RUN`, `UPKEEP_JOB`, `UPKEEP_STEP`, `UPKEEP_PEER`, `UPKEEP_FACTS`, and `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin` |
 
 The agent reads the output file as it grows, stamps each line and sends it.
 If the agent restarts, the command carries on, and the agent picks up where it
 stopped: it follows the file of a unit that still runs, and reads `.exit` for
-one that has ended. A step with neither a unit nor an `.exit` was cut off by a
-reboot, which is an unexpected reboot: the agent is blocked.
+one that has ended. A command with neither a unit nor an `.exit` was cut off by
+a reboot that nobody asked for. `<n>` counts every command the run starts,
+retries and undo steps included, so an old `.exit` is never read twice.
 
 **Facts.** A script may write `key=value` lines to the file in `$UPKEEP_FACTS`.
 For example, `dnf-check` writes `updates.pending=12`, `updates.security=3` and
@@ -153,33 +250,34 @@ For example, `dnf-check` writes `updates.pending=12`, `updates.security=3` and
 its own reboot:
 
 1. It checks its reboot limit, and runs the peer checks again.
-2. It writes the run, the phase and its boot ID to disk.
+2. It writes the run, the step and its boot ID to disk.
 3. It reboots.
 4. On start, it reads that note before it dials. A new boot ID means it
-   carries on with Undrain and Post-check. A boot ID that changed in the
-   middle of a phase is an unexpected reboot, and the agent blocks.
+   carries on with the step after the reboot.
+
+A new boot ID without that note is an unexpected reboot, whatever the agent
+was doing. Nothing is tried again. If the agent has the lease or has asked for
+it, it is blocked. Otherwise the run has failed, and the undo steps run.
 
 **Results.**
 
 | Result | Meaning |
 |---|---|
 | Succeeded | Everything passed |
-| Succeeded, reboot pending | Run asked for a reboot, but the reboot limit said no. The next run tries again |
-| Nothing to do | A script exited 11 |
-| Deferred | Not now: a peer is unhealthy, the lease is taken, or a script exited 12. Nothing changed |
-| Refused | Not started: no such job, offline or quarantined, blocked (for a disruptive job), group disagrees |
-| Aborted | Stopped by a person before Run started |
-| Failed | Pre-check failed. Nothing changed |
-| Blocked | Something changed and didn't end healthy. The agent keeps the lease, alerts and takes no more disruptive jobs until root runs `upkeep unblock` |
+| Succeeded, reboot pending | A step asked for a reboot, but the reboot limit or a peer check said no, or the job has no reboot step left. The next run tries again |
+| Nothing to do | A script exited 11 and ended the run. What was done was put back |
+| Deferred | Not now: a peer is unhealthy, the lease is taken, or a script exited 12. What was done was put back |
+| Refused | Not started: no such job, offline or quarantined, another job is running, blocked (for a job that needs the lease), group disagrees |
+| Aborted | Stopped by a person, and what was done was put back |
+| Failed | A step without the lease failed. What was done was put back, and the agent takes other jobs |
+| Blocked | A step with the lease failed, so the machine may be down or half changed. The agent keeps the lease, alerts and takes no more jobs that need it until root runs `upkeep unblock` |
 
 There is no rollback. A blocked agent needs a person, and that person decides
-what to undo.
+what to undo, and does by hand what the steps that didn't run would have done,
+such as an uncordon. `upkeep unblock` then runs the closing check and the
+shared checks, and gives the lease back if they pass.
 
-**Abort.** A person can abort a run until its Run phase starts. Undrain runs
-if Drain started, and the lease is released. After Run has started, abort is
-refused, because the machine may be half updated.
-
-**Output.** The agent streams each phase's start and end, each command's
+**Output.** The agent streams each step's start and end, each command's
 exit code, and every line the command writes, stdout and stderr together in
 the order they were written, as they happen. While the stream is down, as
 during a reboot, it spools them to `/var/lib/upkeep/runs` and sends them when
@@ -201,8 +299,8 @@ service Upkeep {
 }
 // AgentMsg:  Hello{name, boot_id, version, config, group_hash, resuming[]},
 //            Accepted{run}, Refused{run, reason},
-//            PhaseStarted{run, phase, at}, Output{run, phase, stream, at, line},
-//            PhaseEnded{run, phase, exit_code, note, at}, Facts{run, at, map},
+//            StepStarted{run, step, at}, Output{run, step, stream, at, line},
+//            StepEnded{run, step, exit_code, note, at}, Facts{run, at, map},
 //            RunEnded{run, result, summary}, LeaseMsg
 // ServerMsg: JobRequest{run, job, seq, boot_id, requested_by, reason},
 //            Abort{run}, Ack{run, upto}, LeaseMsg, Crl, Ping
@@ -227,10 +325,58 @@ The agent sends its config when it connects. The Upkeep server shows it but
 can't change it. A request for a job the config doesn't have is refused and
 logged on both sides.
 
+**The config is checked before it is used.** `upkeep-agent check-config`
+reads it strictly. Ansible runs it on every new version before putting it in
+place, so a config the agent can't use never reaches it, and again at the end
+of every run, so a machine that changed under an unchanged config is found.
+
+- **Refused:** an unknown or duplicate key, a key with no value, a second YAML
+  document, a value that doesn't parse, a command written as a string, a step
+  that does nothing or has another step's name, a reboot without the lease or
+  with nothing that could ask for it, a step without the lease between two
+  that have it, an `undo` that isn't a later step, has the lease when its step
+  doesn't or comes after the point of no return, `{peer}` outside the peer checks, and a group this agent isn't
+  in.
+- **Files:** a command's program, and every directory above it, must be root's
+  and writable by root only. Symbolic links are followed as the kernel follows
+  them, and checked the same way. A script's `#!` line is read as the kernel
+  reads it, and its interpreter is checked too. For `#!/usr/bin/env name`, so
+  is the program env would find on the units' `PATH`, and every directory env
+  looks in before it; env with options is refused.
+  The certificate files must be root's, and the key readable by root only.
+  Where the agent writes as root (its state, spool, log and socket), every
+  directory that exists must be root's and writable by root only. A file
+  already there must be what the agent makes, a regular file or a socket, and
+  never a symbolic link. Every directory on the commands' `PATH` must be
+  root's and writable by root only, since scripts run programs by name.
+- **Programs that run another one** are refused as a command's program: a
+  shell, an interpreter such as `python3`, or a launcher such as `env`,
+  `nice` or `sudo`. The agent checks the program, and couldn't check what it
+  is told to run. The script's own path goes there, and its `#!` line says
+  what runs it. This catches mistakes. Root can still write any script. A
+  second command written as one string is refused too.
+- **Warnings:** a certificate file that isn't there yet, a metrics
+  directory that is missing or not root's, a directory above the
+  installed config that others can write, and an argument that is a program,
+  which may have been meant as a second command. Also a step with
+  one try right after a reboot, and what looks like a forgotten `lease: true`:
+  a step after the lease is given back, a step in a group with something to put
+  back, a reboot that only steps without the lease could ask for, and a job
+  without a closing check. `lease: false` on the step answers the question. The agent still runs local jobs,
+  and says what it can't do.
+- **Every problem names the field,** such as
+  `jobs.patch.steps[post-check].run`, what is wrong
+  and what is expected, with the line for problems in the YAML itself. A
+  program used in several commands is reported once.
+- **Ansible's YAML 1.1.** Ansible reads variables as YAML 1.1, where `22:00`
+  is a number and `on` is true. The role refuses any name or part of a
+  command that isn't text after Ansible read it, and names the part to quote.
+
 So someone with access to Upkeep alone can start the jobs an agent has, see
 status and change schedules. They can't run anything else, change a script,
 take an agent out of its group or take a whole group down. They can still
-reboot single agents when those agents' limits allow, and delay jobs.
+reboot single agents when those agents' limits allow, abort runs before their
+point of no return, and delay jobs.
 
 **Set up by Ansible, configured through the API, run from the UI**
 ([decision 18](decisions.md)):
@@ -261,7 +407,7 @@ group_vars:
 ```yaml
 group:
   name: ldap
-  members:                       # patch order; the first is the keeper
+  members:                       # the first is the keeper
     - ldap01.infra.aslot-int.dk
     - ldap02.infra.aslot-int.dk
   peer_check: [...]              # run directly against every other member
@@ -284,8 +430,8 @@ group:
 - **Taking it.** The keeper takes it by writing its own name. Any other
   member asks the keeper through the Upkeep server. The keeper writes the
   file first, then sends a grant signed with its own key.
-- **Giving it back.** Only the holder releases it, after its Post-check
-  passes. A timer never releases it. Only root on the keeper can clear it by
+- **Giving it back.** Only the holder releases it, after its closing check and
+  the shared checks have passed. A timer never releases it. Only root on the keeper can clear it by
   hand, with `upkeep lease clear`. The Upkeep server never can.
 - **Any size.** Every member asks the same keeper, so only one member is down
   at a time. If the keeper itself is down, nobody gets the lease, which is
@@ -301,7 +447,7 @@ services' own ports.
 | The Upkeep server asks ldap01 and ldap02 to reboot at once | Both need the lease, and the file names one holder |
 | The same request arrives twice | The agent refuses a duplicate sequence number |
 | ldap02 holds the lease and never comes back | The file stays held until root on ldap01 clears it |
-| The agent program crashes in the middle of a run | The file still says held, and the phase carries on in its unit |
+| The agent program crashes in the middle of a run | The file still says held, and the command carries on in its unit |
 | A hijacked Upkeep server forges or replays a grant or a release | Signatures checked against Ansible's CA, plus the nonce and epoch |
 
 ## What keeps it safe
@@ -325,7 +471,9 @@ services' own ports.
 8. **A local reboot limit** on each agent, so nobody can reboot it over and
    over.
 9. **An audit log on both sides.** The Upkeep server records who asked for
-   what, and why. The agent records every job it ran and who asked.
+   what, and why. The agent records every job it ran and who asked in the
+   systemd journal, with the run, the job and the result as fields
+   ([decision 20](decisions.md)).
 
 ## When something fails
 
@@ -391,12 +539,12 @@ Raft), never two. Two nodes can't tell a dead peer from a cut network.
   The agent port serves only the agents' stream, and the people port never
   asks for a client certificate.
 - **Monitoring.** Each agent writes its own metrics for node_exporter's
-  textfile collector: blocked since, last success per job, and the phase it
+  textfile collector: blocked since, last success per job, and the step it
   is in and since when. A keeper also writes who holds its lease.
   - **Alerts:**
     - the Upkeep server is down;
     - an agent is lost;
-    - a run is stuck in a phase;
+    - a run is stuck in a step;
     - an agent is blocked;
     - a job hasn't succeeded for N days;
     - a group's members disagree;
@@ -428,27 +576,37 @@ Raft), never two. Two nodes can't tell a dead peer from a cut network.
   - **Activity:** one feed of runs, connections, alerts and what people did.
   - A tree of groups, agents and schedules on the left of every page but
     Fleet.
-  - Schedules skip a blocked agent for disruptive jobs, and say so.
+  - Schedules skip a blocked agent for jobs that need the lease, and say so.
 
 ## What Upkeep won't do
 
-- Know packages, kernels, package managers or clusters. Scripts do.
+The reasons are in [decision 25](decisions.md).
+
+- Know packages, kernels, package managers or clusters, or read a tool's
+  output. Scripts do.
 - Update containers, not even in the scripts that come with it. Your own patch
   script can, in the same run.
 - Roll anything back. A blocked agent waits for a person.
 - Run a command it was sent. There is no remote shell.
+- Take a parameter, a file or a secret when a job is started. A job is always
+  run as the agent's config has it.
+- Run a workflow across machines, where one machine's job starts another's or
+  passes something on to it.
+- Let a fact decide anything. Only exit codes do.
+- Start a job because something happened. Schedules start jobs, and people do,
+  in the UI, with `upkeepctl` or through the API.
 - Hold checks, jobs or groups on the server.
 - Keep an inventory or report vulnerabilities; that's Telltale.
 
 ## The lab's scripts
 
-The `upkeep_scripts` role installs these under `/usr/libexec/upkeep`. It is
-versioned and tested with Upkeep, so the "adapters" are scripts with tests,
-not code in the agent.
+The role `kabsdk.upkeep.scripts` installs these under `/usr/libexec/upkeep`.
+It is versioned and tested with Upkeep, so the "adapters" are scripts with
+tests, not code in the agent.
 
 | Script | Used by | Does |
 |---|---|---|
-| `jobs/dnf-check` | every agent, job `check` | `dnf check-update` and `needs-restarting -r`; writes facts |
+| `jobs/dnf-check` | every agent, job `find-updates` | `dnf check-update` and `needs-restarting -r`; writes facts |
 | `jobs/dnf-patch` | every agent, job `patch` | `dnf upgrade`, restarts what it updated, exits 10 if a reboot is needed |
 | `jobs/k8s-drain`, `jobs/k8s-uncordon` | k3s01-03 | cordon and drain within 15 minutes (exit 12 if a PodDisruptionBudget blocks), uncordon |
 | `jobs/ceph-maintenance` | ceph01-03 | enter and exit maintenance mode |
@@ -460,7 +618,7 @@ not code in the agent.
 Containers aren't in it ([decision 1](decisions.md)). A machine that should
 update its Compose stacks does it in a patch script of its own, which calls
 `dnf-patch` and then updates them. It exits 11 only if neither changed
-anything, because 11 skips Post-check.
+anything, because 11 skips the rest of the job, the reboot included.
 
 ## What it's built from
 
@@ -492,5 +650,5 @@ a cloud. dnf-automatic has no groups, and kured covers only Kubernetes.
 
   pve04 stays out.
 - **What it gains.** Ceph and storage01 get patched without opening a way in.
-  jen01's shared passwords and SSH reach disappear. Every run has its phases
+  jen01's shared passwords and SSH reach disappear. Every run has its steps
   and full output, per machine, as in Jenkins, kept for a year.

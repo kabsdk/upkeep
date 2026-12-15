@@ -3,7 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Upkeep documentation</title>
-<meta name="description" content="Upkeep runs jobs on a fleet of Linux machines at the right time, and never on two members of a group at once.">
+<meta name="description" content="Upkeep runs the maintenance jobs you define on each Linux machine, one group member at a time, and doesn't let the next one start until the last is proven healthy.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23101418'/%3E%3Cpath d='M9 9v8a7 7 0 0 0 14 0V9' stroke='%23ffd84a' stroke-width='3.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -103,10 +103,12 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <li><a href="#what">What Upkeep is</a>
       <ol><li><a href="#words">Words</a></li><li><a href="#wont">What it won't do</a></li></ol></li>
     <li><a href="#how">How it works</a>
-      <ol><li><a href="#parts">The parts</a></li><li><a href="#phases">Jobs and phases</a></li><li><a href="#contract">The script contract</a></li><li><a href="#units">How a command runs</a></li><li><a href="#facts">Facts</a></li><li><a href="#reboots">Reboots</a></li><li><a href="#results">Results</a></li></ol></li>
+      <ol><li><a href="#parts">The parts</a></li><li><a href="#steps">Jobs and steps</a></li><li><a href="#contract">The script contract</a></li><li><a href="#units">How a command runs</a></li><li><a href="#facts">Facts</a></li><li><a href="#reboots">Reboots</a></li><li><a href="#results">Results</a></li></ol></li>
     <li><a href="#groups">Groups and leases</a></li>
     <li><a href="#setup">Set up, configure, run</a>
       <ol><li><a href="#who">Who does what where</a></li><li><a href="#schedules">Schedules</a></li></ol></li>
+    <li><a href="#agent">Installing an agent</a>
+      <ol><li><a href="#role">The Ansible role</a></li><li><a href="#config">The agent's config</a></li><li><a href="#check-config">check-config</a></li></ol></li>
     <li><a href="#security">Security</a>
       <ol><li><a href="#safe">What keeps it safe</a></li><li><a href="#waysin">Ways in</a></li></ol></li>
     <li><a href="#failures">When something fails</a></li>
@@ -118,8 +120,9 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
 <header class="sub">
   <div class="eyebrow">Documentation</div>
   <h1>Upkeep</h1>
-  <p class="lede">Upkeep runs jobs on a fleet of Linux machines at the right time, and never on two members of a group
-    at once. Patching is its first job. Nobody logs in to a machine to patch it, and no machine opens a port.</p>
+  <p class="lede">Upkeep runs the maintenance jobs you define on each Linux machine, one group member at a time, and
+    doesn't let the next one start until the last is proven healthy. Patching is its first job. Nobody logs in to a
+    machine to patch it, and no machine opens a port.</p>
   <div class="cards">
     <div><b>Status</b><span>In development: see <a href="#status">Status</a></span></div>
     <div><b>Runs on</b><span>Linux with systemd</span></div>
@@ -136,9 +139,9 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <li>Each <b>agent's config</b>, written by Ansible, decides <b>what</b> a job does and <b>whether</b> it is safe
       right now. The server can only ask for a job by name.</li>
   </ul>
-  <p>Upkeep knows no package manager, kernel or cluster. A job is a few scripts: check, run, check again. The agent
-    owns what no script can do safely on its own: taking the group's lease, rebooting, and carrying on after the
-    reboot.</p>
+  <p>Upkeep knows no package manager, kernel or cluster. A job is a list of steps that you name, and each runs a script. You
+    mark the steps that may take the machine down, and only one member of a group is in those at a time. The agent owns
+    what no script can do safely on its own: taking the group's lease, rebooting, and carrying on after the reboot.</p>
 
   <div class="sub" id="words">
     <h3>Words</h3>
@@ -148,22 +151,26 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <tr><td>Group</td><td>Agents that must never be down at the same time, such as two LDAP servers or three Ceph nodes.</td></tr>
       <tr><td>Single</td><td>An agent in no group.</td></tr>
       <tr><td>Keeper</td><td>The first member of a group. It holds the group's lease file.</td></tr>
-      <tr><td>Lease</td><td>Permission to do something disruptive in a group. One member holds it at a time.</td></tr>
-      <tr><td>Job</td><td>A named set of scripts in the agent's config, such as <code>check</code>, <code>patch</code> or <code>reboot</code>.</td></tr>
+      <tr><td>Lease</td><td>Permission to take a member of a group down. One member holds it at a time.</td></tr>
+      <tr><td>Job</td><td>A named list of steps in the agent's config, such as <code>find-updates</code>, <code>patch</code> or <code>reboot</code>.</td></tr>
+      <tr><td>Step</td><td>One part of a job, with a name you choose, such as <code>pre-check</code> or <code>failover</code>, and commands to run or a reboot.</td></tr>
       <tr><td>Run</td><td>One job on one agent, numbered like a Jenkins build: <code>ldap02.infra.aslot-int.dk › patch #15</code>.</td></tr>
-      <tr><td>Phase</td><td>One part of a run: Pre-check, Take lease, Drain, Run, Reboot, Undrain, Post-check, Release lease.</td></tr>
       <tr><td>Fact</td><td>A <code>key=value</code> a script reports, such as <code>updates.pending=12</code>. Shown, never acted on.</td></tr>
       <tr><td>Schedule</td><td>A job, a list of groups and agents, a window, and how many run at once.</td></tr>
-      <tr><td>Blocked</td><td>A run changed something and didn't end healthy. The agent takes no more disruptive jobs until root on the machine clears it.</td></tr>
+      <tr><td>Blocked</td><td>A run failed in a step that needs the lease, so the machine may be down or half changed. The agent takes no more jobs that need the lease until root on the machine clears it.</td></tr>
     </table></div>
   </div>
 
   <div class="sub" id="wont">
     <h3>What it won't do</h3>
     <ul>
-      <li>Know packages, kernels, package managers or clusters. Scripts do.</li>
+      <li>Know packages, kernels, package managers or clusters, or read a tool's output. Scripts do.</li>
       <li>Roll anything back. A blocked agent waits for a person, who decides what to undo.</li>
       <li>Run a command it was sent. There is no remote shell.</li>
+      <li>Take a parameter, a file or a secret when a job is started. A job always runs as the agent's config has it.</li>
+      <li>Run a workflow across machines, where one machine's job starts another's.</li>
+      <li>Let a fact decide anything. Only exit codes do.</li>
+      <li>Start a job because something happened. Schedules and people start jobs.</li>
       <li>Hold jobs, checks or groups on the server.</li>
     </ul>
   </div>
@@ -193,28 +200,53 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     </ul>
   </div>
 
-  <div class="sub" id="phases">
-    <h3>Jobs and phases</h3>
-    <p>A job is defined in the agent's config. The Upkeep server only knows its name.</p>
+  <div class="sub" id="steps">
+    <h3>Jobs and steps</h3>
+    <p>A job is a list of steps in the agent's config, run in order. You name them. The Upkeep server only knows the
+      job's name.</p>
 <pre><code>patch:
-  disruptive: true                      <span class="c"># takes the group's lease</span>
-  pre_check: *checks
-  run: [/usr/libexec/upkeep/jobs/dnf-patch]
-  reboot: if_requested                  <span class="c"># if run exits 10</span>
-  post_check: *checks</code></pre>
-    <p>Every run goes through the same phases, in this order. A phase that isn't configured is skipped.</p>
-    <div class="flow" aria-label="Phases in order"><span>Pre-check</span><em>→</em><span>Take lease</span><em>→</em><span>Drain</span><em>→</em><span>Run</span><em>→</em><span>Reboot</span><em>→</em><span>Undrain</span><em>→</em><span>Post-check</span><em>→</em><span>Release lease</span></div>
+  steps:
+    - name: pre-check
+      run: *checks
+      timeout: 2m
+    - name: patch
+      lease: true                       <span class="c"># only with the group's lease</span>
+      run: [/usr/libexec/upkeep/jobs/dnf-patch]
+    - name: reboot
+      lease: true
+      reboot: if_requested              <span class="c"># if an earlier step exited 10</span>
+    - name: post-check
+      lease: true
+      run: *checks
+      timeout: 2m
+      retry: {every: 30s, for: 1h}</code></pre>
     <div class="tw"><table>
-      <tr><th>Phase</th><th>What happens</th><th>If it fails</th></tr>
-      <tr><td>Pre-check</td><td>The job's <code>pre_check</code> scripts. In a group, also the peer and shared checks</td><td>Failed, or Deferred on exit 12. Nothing changed</td></tr>
-      <tr><td>Take lease</td><td>Disruptive jobs in a group: ask the keeper</td><td>Deferred: another member holds it</td></tr>
-      <tr><td>Drain</td><td>Take the machine out of service</td><td>Deferred on exit 12, after Undrain. Otherwise Blocked</td></tr>
-      <tr><td>Run</td><td>The job's <code>run</code> script</td><td>Blocked: it may be half done</td></tr>
-      <tr><td>Reboot</td><td>When <code>run</code> exited 10, or <code>reboot: always</code>. Reboot limit and peer checks first</td><td>Limit says no: skipped, "reboot pending". Not back within <code>boot_timeout</code>: Blocked</td></tr>
-      <tr><td>Undrain</td><td>Put the machine back in service. Runs whenever Drain started</td><td>Blocked</td></tr>
-      <tr><td>Post-check</td><td>The job's <code>post_check</code> scripts and the shared checks, retried every 30 s</td><td>Still failing after <code>give_up_after</code>: Blocked</td></tr>
-      <tr><td>Release lease</td><td>Only after Post-check passes</td><td></td></tr>
+      <tr><th>Key of a step</th><th>Meaning</th></tr>
+      <tr><td><code>name</code></td><td>Lower-case letters, digits and hyphens, at most 32; its own within the job</td></tr>
+      <tr><td><code>run</code></td><td>One command, or a list of commands that run in order</td></tr>
+      <tr><td><code>reboot</code></td><td>Instead of <code>run</code>: <code>always</code>, or <code>if_requested</code>, when an earlier step exited 10</td></tr>
+      <tr><td><code>lease: true</code></td><td>The machine may be down or half changed in this step, or the step checks that it is healthy again. On a single agent there is no lease to take, but the mark still decides what a failure means. <code>lease: false</code> says that a step doesn't need it, where check-config asks</td></tr>
+      <tr><td><code>undo</code></td><td>The later step that puts back what this one did, or <code>none</code> if it leaves nothing to put back</td></tr>
+      <tr><td><code>timeout</code></td><td>For one try of the step, all its commands together. Default: 1h</td></tr>
+      <tr><td><code>retry</code></td><td>Try again when it fails: <code>{every: 30s, for: 1h}</code>. Left out, a failure is final. The first step after a reboot needs it: services may still be starting</td></tr>
     </table></div>
+    <p class="warn">Only you know which steps take the machine down. In a group, the agent takes the lease before the
+      first step with <code>lease: true</code> and gives it back after the last, so one member is in between at a time.
+      If you forget it on such a step, two members can go down at once. <a href="#check-config">check-config</a> asks
+      where a mark looks forgotten, but only you can know.</p>
+    <p>Let the last step with the lease be a check, with <code>retry</code>. It is the <b>closing check</b>: it decides whether the next member
+      may go, so it passes only with exit 0 or 10.</p>
+    <p>Around your steps, the agent adds:</p>
+    <div class="tw"><table>
+      <tr><th>When</th><th>What happens</th><th>If it fails</th></tr>
+      <tr><td>Before the first step with the lease, in a group</td><td>The peer and shared checks, then it asks the keeper for the lease</td><td>Deferred</td></tr>
+      <tr><td>Before a reboot</td><td>The reboot limit, and in a group the peer checks again</td><td>Only the reboot is skipped. The steps after it run as usual, and the result is "reboot pending"</td></tr>
+      <tr><td>After a reboot</td><td>It carries on with the next step</td><td>Not back within <code>boot_timeout</code>: Blocked</td></tr>
+      <tr><td>After the last step with the lease, in a group</td><td>The shared checks, retried with that step. Then it gives the lease back</td><td>Blocked</td></tr>
+    </table></div>
+    <p>An agent runs one job at a time, and refuses another meanwhile. A job with <code>remote: false</code> beside its
+      steps can only be started by root on the machine. Use it for a job that does harm at the wrong moment, such as
+      restoring a backup.</p>
   </div>
 
   <div class="sub" id="contract">
@@ -225,18 +257,43 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <li>Exit codes:
         <div class="tw"><table>
           <tr><td><code>0</code></td><td>ok</td></tr>
-          <tr><td><code>10</code></td><td>ok, and a reboot is needed (Run only)</td></tr>
-          <tr><td><code>11</code></td><td>nothing to do: skip the rest of the job (Pre-check, Run)</td></tr>
-          <tr><td><code>12</code></td><td>not now: nothing was changed (Pre-check, Drain)</td></tr>
+          <tr><td><code>10</code></td><td>ok, and a reboot is needed: the job's reboot step does it</td></tr>
+          <tr><td><code>11</code></td><td>nothing to do: skip the rest of the job</td></tr>
+          <tr><td><code>12</code></td><td>not now: try the job again later</td></tr>
           <tr><td>anything else</td><td>failed, as are a signal and a timeout</td></tr>
         </table></div></li>
+      <li>With 11 and 12 a command says that it changed nothing itself, and <a href="#early">the run ends early</a>.
+        Put a script around a tool whose own exit codes mean something else, such as rsync's 10, 11 and 12.</li>
       <li>Scripts never reboot the machine. They exit 10, and the agent reboots it.</li>
-      <li>Scripts get <code>UPKEEP_RUN</code>, <code>UPKEEP_JOB</code>, <code>UPKEEP_PHASE</code>,
+      <li>Scripts get <code>UPKEEP_RUN</code>, <code>UPKEEP_JOB</code>, <code>UPKEEP_STEP</code>,
         <code>UPKEEP_PEER</code> and <code>UPKEEP_FACTS</code>. Nothing the Upkeep server or a person typed ever reaches
         a script.</li>
-      <li>Each phase has a timeout. Then every process the script started gets SIGTERM, and SIGKILL 30 seconds
+      <li>Each step has a timeout. Then every process the script started gets SIGTERM, and SIGKILL 30 seconds
         later.</li>
     </ul>
+  </div>
+
+  <div class="sub" id="early">
+    <h3>When a run ends early</h3>
+    <p>A script can end a run (exit 11 or 12), a person can abort it, the lease may not be free, and a step without
+      the lease can fail. Then the agent puts back what was done: it runs the <code>undo</code> of every step that has started, and if it has the
+      lease, the closing check and the shared checks before it gives the lease back. After an abort, a step with an
+      <code>undo</code> step finishes first. Any other is stopped at once. If putting things back fails, the agent is
+      blocked if it has the lease.</p>
+<pre><code>- name: failover
+  lease: true
+  undo: failback                        <span class="c"># a later step of this job</span>
+  run: [/usr/local/libexec/pg-failover]
+- name: post-failover-check
+  lease: true
+  undo: none                            <span class="c"># it only looks</span>
+  run: [/usr/local/libexec/pg-cluster-ok]</code></pre>
+    <p><b>The point of no return</b> is the first step with the lease and without an <code>undo</code>, such as
+      <code>patch</code>. Once it has started, an abort is refused, because the machine may be half updated. After its
+      first command, 11 means go on and 12 is a failure. Give a check that comes before it <code>undo: none</code>, or
+      the check is taken for that point.</p>
+    <p><b>When a step with the lease fails,</b> no later step and no undo runs. The agent is blocked, and a person does
+      what is left, such as an uncordon, before <code>upkeep unblock</code>.</p>
   </div>
 
   <div class="sub" id="units">
@@ -245,14 +302,14 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       The command outlives the agent: if the agent restarts, the command carries on, and the agent picks up where it
       stopped.</p>
     <div class="tw"><table>
-      <tr><td>Unit</td><td><code>upkeep-&lt;run&gt;-&lt;step&gt;.service</code> in <code>upkeep.slice</code>, such as <code>upkeep-1187-04.service</code></td></tr>
+      <tr><td>Unit</td><td><code>upkeep-&lt;run&gt;-&lt;n&gt;.service</code> in <code>upkeep.slice</code>, such as <code>upkeep-1187-04.service</code> for the fourth command of run 1187</td></tr>
       <tr><td>Command</td><td>The argv from the config, as it is. No shell. Input is <code>/dev/null</code></td></tr>
       <tr><td>Output</td><td>stdout and stderr, in order, to <code>/var/lib/upkeep/runs/1187/04.out</code>. That file is also the spool</td></tr>
       <tr><td>Exit</td><td>A helper writes the result and exit status to <code>04.exit</code></td></tr>
-      <tr><td>Timeout</td><td>What is left of the phase's timeout, then SIGTERM, and SIGKILL after 30 seconds</td></tr>
+      <tr><td>Timeout</td><td>What is left of the step's timeout, then SIGTERM, and SIGKILL after 30 seconds</td></tr>
     </table></div>
-    <p>A step with neither a running unit nor an <code>.exit</code> file was cut off by a reboot. That is an
-      unexpected reboot, and the agent is blocked.</p>
+    <p>A command with neither a running unit nor an <code>.exit</code> file was cut off by a reboot that nobody asked
+      for, and its step has failed.</p>
   </div>
 
   <div class="sub" id="facts">
@@ -271,9 +328,9 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <ol>
       <li>It checks its reboot limit, such as "not within 2 hours of the last boot", and runs the peer checks
         again.</li>
-      <li>It writes the run, the phase and its boot ID to disk, and reboots.</li>
-      <li>On start, it reads that note before it dials. A new boot ID means it carries on with Undrain and
-        Post-check.</li>
+      <li>It writes the run, the step and its boot ID to disk, and reboots.</li>
+      <li>On start, it reads that note before it dials. A new boot ID means it carries on with the step
+        after the reboot.</li>
     </ol>
   </div>
 
@@ -282,16 +339,16 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <div class="tw"><table>
       <tr><th>Result</th><th>Meaning</th></tr>
       <tr><td>Succeeded</td><td>Everything passed</td></tr>
-      <tr><td>Succeeded, reboot pending</td><td>Run asked for a reboot, and the reboot limit said no. The next run tries again</td></tr>
-      <tr><td>Nothing to do</td><td>A script exited 11</td></tr>
-      <tr><td>Deferred</td><td>Not now: a peer is unhealthy, the lease is taken, or a script exited 12. Nothing changed</td></tr>
-      <tr><td>Refused</td><td>Not started: no such job, offline or quarantined, blocked, or the group disagrees</td></tr>
-      <tr><td>Aborted</td><td>Stopped by a person before Run started</td></tr>
-      <tr><td>Failed</td><td>Pre-check failed. Nothing changed</td></tr>
-      <tr><td>Blocked</td><td>Something changed and didn't end healthy. The agent keeps the lease and takes no more disruptive jobs until root runs <code>upkeep unblock</code></td></tr>
+      <tr><td>Succeeded, reboot pending</td><td>A step asked for a reboot, but the reboot limit or a peer check said no, or the job has no reboot step left. The next run tries again</td></tr>
+      <tr><td>Nothing to do</td><td>A script exited 11 and ended the run. What was done was put back</td></tr>
+      <tr><td>Deferred</td><td>Not now: a peer is unhealthy, the lease is taken, or a script exited 12. What was done was put back</td></tr>
+      <tr><td>Refused</td><td>Not started: no such job, offline or quarantined, another job is running, blocked, or the group disagrees</td></tr>
+      <tr><td>Aborted</td><td>Stopped by a person, and what was done was put back</td></tr>
+      <tr><td>Failed</td><td>A step without the lease failed. What was done was put back, and the agent takes other jobs</td></tr>
+      <tr><td>Blocked</td><td>A step with the lease failed, so the machine may be down or half changed. The agent keeps the lease and takes no more jobs that need it until root runs <code>upkeep unblock</code></td></tr>
     </table></div>
-    <p>A person can abort a run until its Run phase starts. After that, abort is refused, because the machine may be
-      half updated.</p>
+    <p><code>upkeep unblock</code> runs the closing check and the shared checks, and gives the lease back if they
+      pass.</p>
   </div>
 </section>
 
@@ -301,7 +358,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
   <p>A group says who may never be down together. Ansible writes the same group block on every member:</p>
 <pre><code>group:
   name: ldap
-  members:                       <span class="c"># patch order; the first is the keeper</span>
+  members:                       <span class="c"># the first is the keeper</span>
     - ldap01.infra.aslot-int.dk
     - ldap02.infra.aslot-int.dk
   peer_check: [...]              <span class="c"># run directly against every other member</span>
@@ -309,7 +366,8 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
   <ul>
     <li><b>The lease is a file on the keeper,</b> <code>/var/lib/upkeep/lease/ldap.json</code>. It says free, or who
       holds the lease.</li>
-    <li><b>Only the holder gives it back,</b> after its Post-check passes. Root on the keeper can clear it by hand.
+    <li><b>Only the holder gives it back,</b> after its closing check has passed. Root on the keeper can clear it by
+      hand.
       The Upkeep server never can, and a timer never does.</li>
     <li><b>Agents never connect to each other.</b> Lease messages travel over the streams already open, signed by
       their sender. The server routes them and can't forge one.</li>
@@ -348,8 +406,141 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
   </div>
 </section>
 
-<section class="chapter" id="security">
+<section class="chapter" id="agent">
   <div class="eyebrow">5</div>
+  <h2>Installing an agent</h2>
+  <p>Ansible installs every agent and writes its config, from the inventory and its variables. Nobody adds an agent by
+    hand or from the UI.</p>
+
+  <div class="sub" id="role">
+    <h3>The Ansible role</h3>
+    <p>The collection <code>kabsdk.upkeep</code> is in the repository's <code>ansible/</code> folder. Its role
+      <code>kabsdk.upkeep.agent</code> installs <code>upkeep-agent</code> and writes
+      <code>/etc/upkeep/agent.yaml</code>. The agent checks every new config before it replaces the old one, so a
+      config it can't use is never put in place, and the run fails with the agent's own message. Every run checks the
+      installed config again, and shows the agent's warnings. A run that changes the config shows each job's steps and
+      which of them hold the lease: look there for a <code>lease: true</code> that is missing.</p>
+<pre><code><span class="c"># group_vars/all.yml</span>
+upkeep_server_name: patch01.infra.example.com
+upkeep_agent_binary: "{{ playbook_dir }}/bin/upkeep-agent"   <span class="c"># until Upkeep has packages</span>
+
+<span class="c"># group_vars/ldap.yml: the group block, the same on every member</span>
+upkeep_agent_group:
+  name: ldap
+  members: [ldap01.infra.example.com, ldap02.infra.example.com]
+  peer_check:
+    - [/usr/libexec/upkeep/checks/tcp, "{peer}:636"]
+
+<span class="c"># the jobs</span>
+upkeep_agent_jobs:
+  find-updates:
+    steps:
+      - name: list-updates
+        run: [/usr/libexec/upkeep/jobs/dnf-check]
+        timeout: 5m
+  patch:
+    steps:
+      - name: pre-check
+        run: [/usr/libexec/upkeep/checks/unit-active, slapd.service]
+      - name: patch
+        lease: true                                          <span class="c"># you decide which steps need it</span>
+        run: [/usr/libexec/upkeep/jobs/dnf-patch]
+      - name: reboot
+        lease: true
+        reboot: if_requested
+      - name: post-check
+        lease: true
+        run: [/usr/libexec/upkeep/checks/unit-active, slapd.service]
+        retry: {every: 30s, for: 1h}</code></pre>
+    <div class="tw"><table>
+      <tr><th>Variable</th><th>Meaning</th></tr>
+      <tr><td><code>upkeep_agent_name</code></td><td>The agent's full DNS name, in lower case. Default: the inventory name. Never read from the machine</td></tr>
+      <tr><td><code>upkeep_server_name</code></td><td>Required. The Upkeep server's full name, as in its certificate</td></tr>
+      <tr><td><code>upkeep_server_address</code></td><td>host:port to dial. Default: the server's name, port 8443</td></tr>
+      <tr><td><code>upkeep_agent_jobs</code></td><td>Required. The jobs, as in <a href="#config">the config</a></td></tr>
+      <tr><td><code>upkeep_agent_group</code></td><td>The group block, set once in group_vars. Empty for a single agent</td></tr>
+      <tr><td><code>upkeep_agent_settings</code></td><td>Anything else in the config, such as <code>reboot_limit</code> or <code>runs</code>. Left out, the defaults apply</td></tr>
+      <tr><td><code>upkeep_agent_binary</code></td><td>Required for now: the program on the controller, from <code>make build</code></td></tr>
+    </table></div>
+    <p>Install the jobs' scripts before the role runs. <code>ansible-doc -t role kabsdk.upkeep.agent</code> shows every
+      variable.</p>
+    <p class="warn">Ansible reads variables as YAML 1.1, where <code>22:00</code> is the number 1320, <code>0755</code>
+      is 493 and <code>on</code> is true, and a template such as <code>"{{ port }}"</code> gives a number when the
+      variable is one. Quote such arguments and names, and write <code>"{{ port | string }}"</code>. The role
+      refuses the name of a job or a step, or a part of a command, that isn't text, and names it.</p>
+  </div>
+
+  <div class="sub" id="config">
+    <h3>The agent's config</h3>
+    <p><code>/etc/upkeep/agent.yaml</code> holds the agent's name, the server it dials, its jobs, its group and its
+      reboot limit. The complete file, with every key and its default, is <code>docs/agent.yaml</code> in the
+      repository. It is read strictly:</p>
+    <ul>
+      <li><b>Refused:</b> an unknown or duplicate key, a key with no value, a second YAML document, a value that
+        doesn't parse, a command written as a string, a step that does nothing or has another
+        step's name, a reboot without the lease, a step without the lease between two that have it, an
+        <code>undo</code> that isn't a later step, <code>{peer}</code> outside the peer checks, and a group this agent
+        isn't in.</li>
+      <li><b>Files:</b> a command's program, and every directory above it, must be root's and writable by root only.
+        Symbolic links are followed as the kernel follows them, and checked the same way. A script's <code>#!</code>
+        interpreter is checked too; for <code>#!/usr/bin/env name</code>, so is the program env finds, and every
+        directory env looks in before it. The certificates must be root's, and the key readable by root only. Where
+        the agent writes as root, its state, spool, log and socket, every directory that exists must be root's and
+        writable by root only, and a file already there must be a regular file or a socket, never a link. Every
+        directory on the commands' <code>PATH</code> must be root's alone too, since scripts run programs by name.</li>
+      <li><b>Programs that run another one</b> can't be a command's program: a shell, an interpreter such as
+        <code>python3</code>, or <code>env</code>, <code>nice</code> or <code>sudo</code>. The agent couldn't check
+        what they run. Give the script's own path: its <code>#!</code> line says what runs it.</li>
+      <li><b>Warnings,</b> which don't stop the agent: a certificate that isn't there yet, a metrics directory that is
+        missing or not root's, a directory above the installed config that others can write, and an argument that is a
+        program, which may have been meant as a second command. Also what looks like a forgotten
+        <code>lease: true</code> or <code>retry</code>: add it, or write <code>lease: false</code> on the step.</li>
+    </ul>
+    <div class="tw"><table>
+      <tr><th>Key</th><th>Default</th><th>Meaning</th></tr>
+      <tr><td><code>jobs.&lt;name&gt;.remote</code></td><td>true</td><td>false: only root can start the job, on the machine. The Upkeep server can't</td></tr>
+      <tr><td><code>jobs.&lt;name&gt;.steps</code></td><td></td><td>The job's <a href="#steps">steps</a>, in order</td></tr>
+      <tr><td><code>check_timeout</code></td><td>2m</td><td>The timeout of each of the group's peer and shared checks</td></tr>
+      <tr><td><code>reboot_limit</code></td><td>2h, none, 15m</td><td>Minimum uptime, window, boot timeout</td></tr>
+      <tr><td><code>runs</code></td><td>30d, 5MB</td><td>How long the agent keeps output, and how much per run</td></tr>
+      <tr><td><code>paths.state</code>, <code>runs.spool</code></td><td><code>/var/lib/upkeep</code>,
+        <code>/var/lib/upkeep/runs</code></td><td>The agent's state, and each run's output</td></tr>
+    </table></div>
+    <p class="muted">Lengths of time are written 30s, 15m, 2h or 30d; sizes 512KB, 5MB or 1GB. The agent's job log,
+      every job it ran and who asked, is in the systemd journal: <code>journalctl -t upkeep-agent</code>.</p>
+  </div>
+
+  <div class="sub" id="check-config">
+    <h3>check-config</h3>
+    <p><code>upkeep-agent check-config</code> checks <code>/etc/upkeep/agent.yaml</code>, or the file given; run it as
+      root. <code>check-config -</code> reads it from stdin. It exits 0 when the agent can use the config, 1 when it
+      can't, and 2 when it couldn't read the file. Every problem names the field, what is wrong and what is
+      expected:</p>
+<pre><code>$ sudo upkeep-agent check-config
+/etc/upkeep/agent.yaml: ok
+  agent   ldap01.infra.example.com
+  server  patch01.infra.example.com at patch01.infra.example.com:8443
+  group   ldap: 2 members, keeper ldap01.infra.example.com, hash 3f2a9c0b1d4e
+  jobs    find-updates  list-updates; never with the lease
+          patch         pre-check; with the lease: patch, reboot (if requested), post-check; point of no return: patch
+          reboot        pre-check; with the lease: reboot, post-check; point of no return: reboot
+
+$ sudo upkeep-agent check-config
+/etc/upkeep/agent.yaml: 1 problem; the agent can't use it
+  jobs.patch.steps[patch]: unknown key leas; did you mean lease? (line 18)
+
+$ sudo upkeep-agent check-config
+/etc/upkeep/agent.yaml: 2 problems; the agent can't use it
+  jobs.patch.steps[reboot].lease: needs lease: true; a reboot takes the machine down
+  jobs.patch.steps[patch].run: /usr/libexec/upkeep/jobs/dnf-patch is writable by its group (mode 0775); it must be writable by its owner only</code></pre>
+    <p>The YAML is read first: a key it doesn't know, or a value of the wrong kind, is reported before what the values
+      mean.</p>
+    <p>Members of a group must show the same hash: it is how Upkeep finds a member whose group block differs.</p>
+  </div>
+</section>
+
+<section class="chapter" id="security">
+  <div class="eyebrow">6</div>
   <h2>Security</h2>
 
   <div class="sub" id="safe">
@@ -387,7 +578,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
 </section>
 
 <section class="chapter" id="failures">
-  <div class="eyebrow">6</div>
+  <div class="eyebrow">7</div>
   <h2>When something fails</h2>
   <ul>
     <li><b>The Upkeep server is down.</b> Nothing new starts. A running job finishes, a rebooted agent carries on by
@@ -402,16 +593,16 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
 </section>
 
 <section class="chapter" id="status">
-  <div class="eyebrow">7</div>
+  <div class="eyebrow">8</div>
   <h2>Status</h2>
   <p>Upkeep is built in increments, each reviewed for security, deployment with Ansible and simple operation. The
     first goal is the lab's single machines patched by Upkeep instead of Jenkins.</p>
   <div class="tw"><table>
     <tr><th>Increment</th><th>Delivers</th></tr>
     <tr><td>Repository and process <span class="tag built">done</span></td><td>The repository, the review process and this site</td></tr>
-    <tr><td>Agent config</td><td>The agent's config checked strictly, and the Ansible role that writes it</td></tr>
+    <tr><td>Agent config <span class="tag built">done</span></td><td>The agent's config checked strictly, and the Ansible role that writes it</td></tr>
     <tr><td>Command runner</td><td>Each command in its own transient systemd unit</td></tr>
-    <tr><td>Jobs on one machine</td><td>Phases, exit codes, results and facts; <code>upkeep run</code> as root</td></tr>
+    <tr><td>Jobs on one machine</td><td>Steps, exit codes, results and facts; <code>upkeep run</code> as root</td></tr>
     <tr><td>Reboots</td><td>The reboot limit, resuming after a boot, blocked and <code>upkeep unblock</code></td></tr>
     <tr><td>Certificates</td><td>Ansible's CA, the agents' keys and certificates</td></tr>
     <tr><td>Server and connection</td><td>The Upkeep server, its list of agents, the agents' stream</td></tr>
