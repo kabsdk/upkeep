@@ -277,8 +277,9 @@ time zone, and either
 A start that was missed, because the server was down or the schedule paused,
 isn't made up. A run keeps the settings it started with.
 
-**When an agent fails** ([decision 23](decisions.md), partly proposed), the
-schedule stops, unless it is set to go on. Agents that already run finish, the
+**When an agent fails** ([decision 23](decisions.md)), the schedule stops,
+unless it is set to go on. Stopping is the default for a job with a step that
+needs the lease; for others, such as a backup, going on is. Agents that already run finish, the
 rest of that run is skipped, and the schedule is **blocked**: it keeps its
 settings but starts no run. It goes on by itself once the job has passed on
 every agent that failed, or when a person resumes it anyway. A run that ended

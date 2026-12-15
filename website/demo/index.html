@@ -214,7 +214,7 @@ const latestK=t=>KREL.reduce((m,[n,rt])=>rt<=t?Math.max(m,n):m,10);
 
 // Schedules belong to the Upkeep server. "days" are relative to today's weekday here; null means every day. A schedule has
 // an exact time (from), or a window (from and to): then no agent starts after its end. stop: when the job fails on an
-// agent, the rest of that run is skipped and the schedule is blocked. It is on unless somebody turned it off.
+// agent, the rest of that run is skipped and the schedule is blocked. It is on by default for a job that needs the lease, and off for others.
 const SCH=[
  {name:'tools',job:'patch',targets:['jen01','ha02'],days:[-1],from:'01:00',to:'02:00',conc:1,join:12},
  {name:'upkeep-server',job:'patch',targets:['patch01'],days:[-1],from:'05:00',to:null,conc:1,join:12},
@@ -1045,7 +1045,7 @@ sedit:{title:p=>p.name?`Edit ${p.name}`:'New schedule',
   ED=null;edUrl=location.hash;const sc=p.name&&SCH.find(x=>x.name===p.name);if(p.name&&!sc)return notFound('schedule called '+p.name);
   if(!can('operator'))return `<h1>${p.name?'Edit '+esc(p.name):'New schedule'}</h1><p class="mu">Viewers can't change schedules.</p>`;
   const c=sc?core(sc):{name:'',job:'',targets:[],dow:[],from:'02:00',to:null,conc:1,stop:true};
-  ED={...c,old:sc?c:null,targets:[...c.targets],dow:c.dow?[...c.dow]:[...D7],win:!!c.to,to:c.to||at2(c.from,60)};ED.was=JSON.stringify(edVal());
+  ED={...c,old:sc?c:null,targets:[...c.targets],dow:c.dow?[...c.dow]:[...D7],win:!!c.to,to:c.to||at2(c.from,60)};ED.def=stopDef(ED);ED.was=JSON.stringify(edVal());
   const J=[...new Set(all().flatMap(a=>Object.keys(a.jobs)))];
   return `<p class="bc"><a href="#/schedules">Schedules</a>${sc?` / <a href="#/schedule/${sc.name}">${sc.name}</a>`:''}</p><h1>${sc?'Edit '+sc.name:'New schedule'}</h1><div id="x-ban"></div>
   <div class="frm"><form id="e-f" novalidate>
@@ -1070,7 +1070,7 @@ sedit:{title:p=>p.name?`Edit ${p.name}`:'New schedule',
    if(t.id==='e-add'){edSug();return}
    if(t.id==='e-name')ED.name=t.value.trim();if(t.id==='e-job')ED.job=t.value;if(t.id==='e-from')ED.from=t.value.trim();if(t.id==='e-to')ED.to=t.value.trim();if(t.id==='e-conc')ED.conc=+t.value||0;
    if(t.name==='e-win'){ED.win=!!t.value;if(ED.win&&isT(ED.from)&&(!isT(ED.to)||ED.to===ED.from))$('#e-to').value=ED.to=at2(ED.from,60)}
-   if(t.id==='e-stop')ED.stop=t.checked;else if(t.type==='checkbox')ED.dow=[...f.querySelectorAll('.days input:checked')].map(x=>+x.value);
+   if(t.id==='e-stop'){ED.stop=t.checked;ED.def=null}else if(t.type==='checkbox')ED.dow=[...f.querySelectorAll('.days input:checked')].map(x=>+x.value);
    edDraw()});
   // "130" or "1:30" becomes "01:30" when you leave the field.
   f.addEventListener('focusout',e=>{const t=e.target;if(!ED)return;if(t.id==='e-add')sugHide();if(t.id!=='e-from'&&t.id!=='e-to')return;const m=/^(\d{1,2})[:.]?(\d{2})?$/.exec(t.value.trim());if(m&&t.value!==''){t.value=pad(+m[1])+':'+(m[2]||'00');ED[t.id.slice(2)]=t.value;edDraw()}});
@@ -1129,6 +1129,8 @@ function schedDiff(o,n){
 const histH=x=>`<li><small>${when(x.t)}</small><span>${esc(x.who)} ${x.verb} <a href="#/schedule/${x.name}">${x.name}</a>${x.what.length?`: ${esc(x.what.join('; '))}`:''}${x.reason?` <small>“${esc(x.reason)}”</small>`:''}</span></li>`;
 let ED=null;
 // Does this change clear the schedule's block? It does when nobody that failed is left in it, or a failure no longer stops it.
+// Whether a failure stops the schedule, until somebody chooses: yes for a job that needs the lease on any of its agents.
+const stopDef=e=>{const I=expand(e.targets);return !e.job||(I.length?I.map(id=>A[id]):all()).some(a=>a.jobs[e.job]?.disruptive)};
 const unblocks=(sc,n)=>!!sc?.block&&(!n.stop||n.job!==sc.job||!sc.block.by.some(([id])=>expand(n.targets).includes(id)));
 const edVal=()=>core({...ED,to:ED.win?ED.to:null}),edDirty=()=>!!ED&&JSON.stringify(edVal())!==ED.was;
 let edUrl='';
@@ -1141,14 +1143,17 @@ function edCheck(){
 // How long the schedule takes, from each agent's past runs of the job. Null when an agent has none.
 function guess(s,q){
  const D=new Map();for(const id of expand(s.targets)){const x=runs.filter(r=>r.agent===id&&r.job===s.job&&['ok','okrb'].includes(r.status)).slice(0,10).map(r=>r.end-r.t).sort((a,b)=>a-b);if(!x.length)return null;D.set(id,x[Math.floor((x.length-1)*q)])}
+ if(!D.size)return null;
  const Q=[...D.keys()];let on=[],t=0,last=0;while(Q.length||on.length){let i;while(on.length<s.conc&&(i=Q.findIndex(id=>!(A[id].grp&&on.some(x=>A[x.id].grp===A[id].grp))))>=0){const [id]=Q.splice(i,1);last=t;on.push({id,e:t+D.get(id)})}on.sort((a,b)=>a.e-b.e);t=on.shift().e}
  return {t,last};
 }
 function edDraw(){
+ // The switch follows the job and its agents until somebody touches it, or if it was set another way before.
+ if(ED.def!==null){const d=stopDef(ED);if(ED.stop===ED.def)ED.stop=$('#e-stop').checked=d;ED.def=d}
  const T=ED.targets,s=edVal(),ok=!edCheck()||edCheck()[0]==='e-name',IDS=expand(T);
  $('#e-tg').innerHTML=T.map((x,i)=>{const g=x.startsWith('group:')&&G[x.slice(6)],b=(o,l,t,dis)=>`<button class="btn sm" type="button" data-i="${i}" data-o="${o}" aria-label="${l} ${esc(tgT(x))}" ${dis?'disabled':''}>${t}</button>`;return `<li><span>${g?`<b>${g.name}</b> <small>group, ${pl(g.members.length,'agent')}</small>`:aT(A[F(x)])}</span>${b('u','Earlier:','↑',!i)}${b('d','Later:','↓',i===T.length-1)}${b('x','Remove','×')}</li>`}).join('');
  $('#e-tow').hidden=!ED.win;$('#e-tx').textContent=`${ED.win?`Starts at ${ED.from}. No agent starts after ${ED.to}${isT(ED.to)&&ED.to<ED.from?' the next day':''}; those that are left are skipped.`:`Starts at ${ED.from}, and goes on until every agent has had its turn.`} Server time, ${TZ}.`;
- $('#e-sx').textContent=ED.stop?'The agents that are left are skipped. The schedule goes on by itself once the job has passed there.':'The other agents still get their turn, and so does the next run.';
+ $('#e-sx').textContent=ED.stop?'The agents that are left are skipped. The schedule goes on by itself once the job has passed there.':'The other agents still get their turn, and so does the next run.'+(stopDef(ED)?'':` That is the default, because ${ED.job} takes no agent down.`);
  const W=[],no=s.job?IDS.filter(id=>!A[id].jobs[s.job]):[],us=ok&&guess(s,.5),mx=ok&&guess(s,1),mT=x=>el(Math.ceil(x.t/MIN)*MIN).replace(/ 00s$/,''),twice=IDS.filter((x,i)=>IDS.indexOf(x)!==i);
  if(mx&&ED.win){const w=(at(0,0,ED.to)-at(0,0,ED.from)+DAY)%DAY;if(mx.last>w)W.push('That can be longer than the window. The last agents may not get their turn.')}
  if(no.length)W.push(`No job ${esc(s.job)} on ${andL(no)}.`);

@@ -319,27 +319,17 @@ after, and can be inspected per job. Which steps need the lease is decision
   before and in one after. `dnf-facts` is the part of `dnf-check` that does
   that, as a script of its own.
 
-## Proposed: waiting for your OK
-
-### 16. Revoking a compromised agent
-
-1. **At once:** an admin quarantines the agent in the UI. The Upkeep server
-   drops its stream and refuses it.
-2. **Then:** a playbook adds the certificate to the CRL, signs it and writes
-   it everywhere. The Upkeep server passes it on at once; it can't forge one.
-3. **After:** keepers refuse its lease requests and members refuse its
-   grants. A lease it holds stays held until root on the keeper clears it.
-4. **Rebuild:** a new key and certificate under the same name.
-
-Until it is revoked, a stolen key can block its group but not take it down,
-because every other member checks its peers' services directly.
-
 ### 23. A failure stops the schedule
 
-The owner decided the first part on 15 December 2026. The rest is **proposed**.
+Decided by the owner, 15 December 2026.
 
-- **Decided:** when the job fails on an agent, the schedule stops, by default.
-  Each schedule has a switch for it.
+- **When the job fails on an agent, the schedule stops.** Each schedule has a
+  switch for it.
+- **The default depends on the job.** The switch is on if the job has a step
+  with `lease: true` on any of the schedule's agents, and off if it has none,
+  such as a backup. The Upkeep server fills it in when the schedule is saved
+  without it, and the UI shows it before that. It is on when an agent hasn't
+  sent its config yet. A later change of the config doesn't change it.
 - **What stops.** Agents that already run finish. No other agent starts in
   that run. A failure is a run that ended Failed or Blocked, or an agent that
   isn't back from its reboot within its `boot_timeout`: the schedule doesn't
@@ -359,11 +349,28 @@ The owner decided the first part on 15 December 2026. The rest is **proposed**.
   and no other starts. The next run isn't affected.
 - **Why:**
   - A bad update should reach one agent, not all of them.
+  - One backup that fails says nothing about the others, and stopping them
+    makes it worse.
   - If a failure paused the schedule, nobody could tell it from a pause that
     a person meant, and somebody would have to remember to resume it. Blocked
     goes away with its cause.
 - **What it doesn't do:** it is timing, so it isn't what keeps a group safe.
   That is still the lease.
+
+## Proposed: waiting for your OK
+
+### 16. Revoking a compromised agent
+
+1. **At once:** an admin quarantines the agent in the UI. The Upkeep server
+   drops its stream and refuses it.
+2. **Then:** a playbook adds the certificate to the CRL, signs it and writes
+   it everywhere. The Upkeep server passes it on at once; it can't forge one.
+3. **After:** keepers refuse its lease requests and members refuse its
+   grants. A lease it holds stays held until root on the keeper clears it.
+4. **Rebuild:** a new key and certificate under the same name.
+
+Until it is revoked, a stolen key can block its group but not take it down,
+because every other member checks its peers' services directly.
 
 ## Still open
 

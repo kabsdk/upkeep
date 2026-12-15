@@ -350,9 +350,10 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       edit. They are one document on the Upkeep server, with a revision number. A change shows what is different, and is refused if
       somebody else changed the schedules in the meantime. Every change is logged with who and why. Pausing is kept
       apart: a change never resumes a paused schedule.</p>
-    <p>When the job fails on an agent, the schedule stops, unless you turn that off for it. The agents that are left
-      are skipped, and the schedule is blocked until the job has passed there, or until somebody resumes it anyway.
-      An agent that isn't back from its reboot in time counts as failed.</p>
+    <p>When the job fails on an agent, the schedule stops: the agents that are left are skipped, and the schedule is
+      blocked until the job has passed there, or until somebody resumes it anyway. An agent that isn't back from its
+      reboot in time counts as failed. Each schedule has a switch for this. It is off by default for a job without a
+      <code>lease: true</code> step, such as a backup, because one that fails shouldn't stop the others.</p>
     <p class="note">Not built yet. The commands and the document's format are described here as each increment
       delivers them.</p>
   </div>
