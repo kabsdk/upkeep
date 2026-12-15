@@ -448,9 +448,11 @@ Raft), never two. Two nodes can't tell a dead peer from a cut network.
   - **Agents**, the landing page: one table, sorted by name. A click on a
     column's title opens the values in that column, with how many agents have
     each, to tick and untick: "Blocked" and "Running patch" under Status, days
-    under Next change. Nothing ticked shows everything. The same menu sorts.
-    What is ticked stands above the table and in the page's address, so a
-    filtered list can be bookmarked. Each agent has **one** status, the first of these that is true: refused,
+    under Next change. Nothing ticked shows everything. The same menu sorts,
+    and nothing in it moves while it is open. What is ticked stands beside the
+    search box and in the page's address, so a filtered list can be
+    bookmarked.
+    Each agent has **one** status, the first of these that is true: refused,
     quarantined, lost, down, blocked, config differs, running, certificate
     expires, reboot pending, paused, online. Beside it are its last run, green
     or red, and its next disruptive one. A job that failed or was deferred
@@ -471,7 +473,8 @@ Raft), never two. Two nodes can't tell a dead peer from a cut network.
     each member is doing, who holds the lease and who waits for it, or when
     the next run is. Below it, one line for each past run over the group: its
     result, its members, when and how long. A line opens the time line, which
-    shows who was out when.
+    shows who was out when, with a link to the output of a member that failed.
+    In the list of groups, those that run or need attention come first.
   - **A schedule:** its agents against its last runs, as a grid, and who
     changed it, when and why. Pause, resume, run now and edit are here.
     Pausing says what it does to a run that is going on.
