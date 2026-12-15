@@ -17,4 +17,5 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 - A run's facts are shown from before and after the change (decision 22). The agent list is sorted by name, and a
   click on a column's title filters it with tick boxes, the day of the next change too. A pending reboot says which run asked for it and what it waits for.
 - Each job on an agent has a page of its own in the UI demo, and a group's page says on top what is running now.
-- Proposed decision 21: a job is the owner's list of steps, and the owner says which of them need the lease.
+- A schedule stops when an agent fails, unless it is set to go on, and a run of a schedule can be stopped (decision 23).
+- Schedules are changed only through the API, which the UI and `upkeepctl` use. The server reads no file with them.

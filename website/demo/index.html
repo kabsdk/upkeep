@@ -213,7 +213,8 @@ const KREL=[[11,87],[12,66],[13,45],[14,24],[15,3]].map(([n,d])=>[n,T0-d*DAY]);
 const latestK=t=>KREL.reduce((m,[n,rt])=>rt<=t?Math.max(m,n):m,10);
 
 // Schedules belong to the Upkeep server. "days" are relative to today's weekday here; null means every day. A schedule has
-// an exact time (from), or a window (from and to): then no agent starts after its end.
+// an exact time (from), or a window (from and to): then no agent starts after its end. stop: when the job fails on an
+// agent, the rest of that run is skipped and the schedule is blocked. It is on unless somebody turned it off.
 const SCH=[
  {name:'tools',job:'patch',targets:['jen01','ha02'],days:[-1],from:'01:00',to:'02:00',conc:1,join:12},
  {name:'upkeep-server',job:'patch',targets:['patch01'],days:[-1],from:'05:00',to:null,conc:1,join:12},
@@ -223,7 +224,7 @@ const SCH=[
  {name:'lb-ldap',job:'patch',targets:['group:lb','group:ldap'],days:[1],from:'02:00',to:'04:00',conc:2,join:9},
  {name:'k3s',job:'patch',targets:['group:k3s'],days:[2],from:'02:00',to:'05:00',conc:1,join:7},
  {name:'storage',job:'patch',targets:['group:ceph','storage01'],days:[5],from:'03:00',to:'07:00',conc:1,join:4},
- {name:'find-updates',job:'find-updates',targets:['group:lb','group:ldap','group:postgres','group:k3s','group:wrk','group:ceph','patch01','jen01','ha02','app01','game01','plex01','matrix01','backup01','storage01'],days:null,from:'06:00',to:null,conc:4,join:13},
+ {name:'find-updates',job:'find-updates',stop:false,targets:['group:lb','group:ldap','group:postgres','group:k3s','group:wrk','group:ceph','patch01','jen01','ha02','app01','game01','plex01','matrix01','backup01','storage01'],days:null,from:'06:00',to:null,conc:4,join:13},
 ];
 // The schedules are one document with a revision, whoever changes them: a person here, upkeepctl, or any program with an
 // API token. A pause is kept apart from it.
@@ -236,6 +237,14 @@ function applyDoc(who,verb,name,what,reason){
  act('person',`${esc(who)} ${verb} schedule <a href="#/schedule/${name}">${name}</a>${what.length?`: ${esc(what.join('; '))}`:''}${reason?`: “${esc(reason)}”`:''}`);
 }
 function pauseSched(sc,who,reason){sc.paused=sc.paused?null:{t:now(),who,reason};act('person',`${esc(who)} ${sc.paused?'paused':'resumed'} schedule ${scL(sc)}${reason?`: “${esc(reason)}”`:''}`);dirty()}
+// A pause is a person's. A block comes from a failure, and goes away when the job passes on every agent that failed, or
+// when a person resumes the schedule anyway. Both leave the schedule's settings as they are.
+for(const sc of SCH)sc.stop??=true;
+const offS=sc=>sc.block?'blocked':sc.paused?'paused':'',byB=sc=>andL([...new Set(sc.block.by.map(([id])=>A[id].host))]);
+function blockSched(sc,r){if(!sc.stop||!SCH.includes(sc))return;if(!sc.block){sc.block={t:now(),by:[]};act('alert',`Schedule ${scL(sc)} is blocked: ${esc(r.job)} failed on ${aL(A[r.agent])}. ${rL(r)}`)}sc.block.by.push([r.agent,r.id])}
+function passedOn(a,job){for(const sc of SCH)if(sc.block&&sc.job===job)holdCheck(sc,x=>x!==a.id,`${esc(job)} passed on ${aL(a)}`)}
+function holdCheck(sc,keep,why){if(!sc.block)return;const n=sc.block.by.length;sc.block.by=sc.stop?sc.block.by.filter(([id])=>keep(id)):[];if(sc.block.by.length===n)return;if(!sc.block.by.length){sc.block=null;act('run',`Schedule ${scL(sc)} goes on: ${why}.`)}dirty()}
+function resumeAnyway(sc,who,reason){const h=byB(sc);sc.block=null;act('person',`${esc(who)} resumed schedule ${scL(sc)}, which ${h} had blocked${reason?`: “${esc(reason)}”`:''}`);dirty()}
 const scL=sc=>`<a href="#/schedule/${sc.name}">${sc.name}</a>`;
 const expand=t=>t.flatMap(x=>x.startsWith('group:')?DEF.filter(d=>d[1]===x.slice(6)).map(d=>F(d[0])):[F(x)]);
 
@@ -576,7 +585,7 @@ function finish(r,a,res){
  r.status=res.status;r.msg=res.msg||'';r.at=res.step||null;r.summary=r.facts.summary||'';r.end=now();a.run=null;
  if(a.state!=='blocked')a.state='idle';
  if(res.status==='blocked'){a.state='blocked';a.block={t:now(),why:r.msg,run:r.id,step:res.step?.name,cmd:res.step?.cmd};act('alert',`${aL(a)} is blocked: ${esc(dot(r.msg))} ${rL(r)}`)}
- if(['ok','okrb','none'].includes(res.status))a.last[r.job]=now();
+ if(['ok','okrb','none'].includes(res.status)){a.last[r.job]=now();passedOn(a,r.job)}
  if(!['ok','none'].includes(res.status)||a.jobs[r.job]?.disruptive)if(!r.trig.sr||!['ok','none'].includes(res.status))act('run',`${rL(r)} on ${aL(a)}: ${RS[res.status].toLowerCase()}${msgT(r)?` (${esc(msgT(r))})`:''}`);
  dirty();
 }
@@ -590,6 +599,8 @@ async function runSchedule(sched,trig){
  const list=expand(sc.targets).filter(id=>A[id].joinT<=now());
  sr.items=list.map(id=>({a:id,st:'queued',run:null}));
  L(`${pl(list.length,'agent')}, ${sc.conc} at a time, never two members of one group at once`);
+ // No agent starts after this. Those that run now finish.
+ const halt=why=>{for(const it of sr.items)if(it.st==='queued'){it.st='skipped';it.note=why;L(`${it.a}: skipped: ${why}`)}};
  for(const it of sr.items)if(A[it.a].paused){it.st='skipped';it.note='schedules paused';L(`${it.a}: skipped: schedules are paused for it`)}
  else if(A[it.a].state==='blocked'&&A[it.a].jobs[sc.job]?.disruptive){it.st='skipped';it.note='blocked';L(`${it.a}: skipped: it is blocked`)}
  const active=new Set();
@@ -601,26 +612,27 @@ async function runSchedule(sched,trig){
     if(A[it.a].paused){it.st='skipped';it.note='schedules paused';L(`${it.a}: skipped: schedules are paused for it`);continue}
     if(A[it.a].state==='blocked'&&A[it.a].jobs[sc.job]?.disruptive){it.st='skipped';it.note='blocked';L(`${it.a}: skipped: it is blocked`);continue}
     it.st='running';active.add(it.a);L(`${it.a}: asking for ${sc.job}`);
-    runJob(A[it.a],sc.job,{type:'schedule',who:'schedule '+sc.name,sched:sc.name,sr:sr.id},r=>{it.run=r.id}).then(r=>{it.st=r.status;L(`${it.a}: ${sc.job} #${r.n}: ${RS[r.status].toLowerCase()}${msgT(r)?' · '+msgT(r):''}`);active.delete(it.a);pump()});
+    runJob(A[it.a],sc.job,{type:'schedule',who:'schedule '+sc.name,sched:sc.name,sr:sr.id},r=>{it.run=r.id}).then(r=>{it.st=r.status;L(`${it.a}: ${sc.job} #${r.n}: ${RS[r.status].toLowerCase()}${msgT(r)?' · '+msgT(r):''}`);if(sc.stop&&(r.status==='failed'||r.status==='blocked')){halt(`${A[it.a].host} failed`);blockSched(sched,r)}active.delete(it.a);pump()});
    }
    if(!active.size&&!sr.items.some(x=>x.st==='queued'))done();
   };
+  sr.halt=who=>{sr.stopBy=who;halt(`stopped by ${who}`);if(!active.size)done()};
   pump();
  });
  const bad=sr.items.filter(x=>!['ok','none'].includes(x.st)),okN=sr.items.length-bad.length;
  const worst=['blocked','failed'].find(s=>bad.some(x=>x.st===s));
- sr.status=worst||(bad.length?'issues':'ok');sr.end=now();
+ sr.status=worst||(sr.stopBy?'stopped':bad.length?'issues':'ok');sr.end=now();sr.halt=null;
  sr.sum=`${okN} of ${sr.items.length} passed${bad.length?' · '+bad.map(x=>`${x.a} ${(RS[x.st]||x.st).toLowerCase()}${x.note?` (${x.note})`:''}`).join(', '):''}`;
  L(`done: ${sr.sum}`);
  if(sc.job!=='find-updates'||bad.length)act('run',`Schedule run ${srL(sr)} finished: ${esc(sr.sum)}`);
  dirty();return sr;
 }
 function nextFire(sc,after){for(let i=-1;i<16;i++){const t=at(after,i,sc.from);if(t>after&&(sc.dow===null||sc.dow.includes(new Date(t).getDay())))return t}return Infinity}
-function liveSched(){for(const sc of SCH){if(sc.nextT===undefined)sc.nextT=nextFire(sc,T0-1);if(now()>=sc.nextT){sc.nextT=nextFire(sc,sc.nextT);if(!sc.paused)runSchedule(sc,{type:'schedule',who:'schedule '+sc.name})}}}
+function liveSched(){for(const sc of SCH){if(sc.nextT===undefined)sc.nextT=nextFire(sc,T0-1);if(now()>=sc.nextT){sc.nextT=nextFire(sc,sc.nextT);if(!offS(sc))runSchedule(sc,{type:'schedule',who:'schedule '+sc.name})}}}
 const schedsOf=a=>SCH.filter(sc=>expand(sc.targets).includes(a.id));
 const schedsFor=(a,job)=>schedsOf(a).filter(sc=>job?sc.job===job:a.jobs[sc.job]?.disruptive);
 function pausedNow(a){const q=queuedAt(a),r=a.run;return r?`<p><b>${esc(r.job)} #${r.n} is running on it now and finishes.</b></p>`:q?`<p><b>${q.sr.sched} #${q.sr.n} is waiting to run it, and will skip it.</b></p>`:''}
-function nextFor(a,job){let best=null;if(a.paused)return null;for(const sc of schedsFor(a,job)){if(sc.paused)continue;const t=sc.nextT??nextFire(sc,now());if(!best||t<best.t)best={sc,t}}return best}
+function nextFor(a,job){let best=null;if(a.paused)return null;for(const sc of schedsFor(a,job)){if(offS(sc))continue;const t=sc.nextT??nextFire(sc,now());if(!best||t<best.t)best={sc,t}}return best}
 const queuedIn=a=>a.paused?null:queuedAt(a);
 const queuedAt=a=>{for(const sr of SR){if(sr.status!=='running')continue;const i=sr.items.findIndex(x=>x.a===a.id);if(i>=0&&sr.items[i].st==='queued')return {sr,pos:i+1}}return null};
 
@@ -659,6 +671,8 @@ const SCEN={
  'storage@2':()=>{const s=A[F('storage01')];s.resilver=true;(async()=>{await sleep(5*3600);s.resilver=false})()},
 };
 const ADHOC=[
+ [T0-49*DAY+8.2*HOUR,'game01','patch','alice (admin)','the game server runs again'],
+ [T0-14*DAY+7.6*HOUR,'wrk04','patch','bob (operator)','the worker runs again'],
  [T0-30*DAY+15*HOUR,'k3s01','reboot','bob (operator)','try the drain before the k3s schedule'],
  [T0-20*DAY+11*HOUR,'game01','reboot','alice (admin)','game server stuck'],
  [T0-2*DAY+14.3*HOUR,'plex01','patch','alice (admin)','openssl security fix'],
@@ -670,12 +684,13 @@ async function buildHistory(){
  const ev=[];
  for(const sc of SCH){
   const first=T0-sc.join*7*DAY,trig={type:'schedule',who:'schedule '+sc.name};
-  if(sc.days===null){for(let d=1;d<=sc.join*7;d++){const t=at(T0,-d,sc.from);if(t>=first)ev.push([t,()=>runSchedule(sc,trig)])}}
-  else for(const dd of sc.days)for(let w=0;w<=sc.join;w++){const t=at(T0,dd-7*w,sc.from);if(t>=first&&t<T0)ev.push([t,()=>{if(dd===sc.days[0])SCEN[sc.name+'@'+w]?.();return runSchedule(sc,trig)}])}
+  if(sc.days===null){for(let d=1;d<=sc.join*7;d++){const t=at(T0,-d,sc.from);if(t>=first)ev.push([t,()=>offS(sc)||runSchedule(sc,trig)])}}
+  else for(const dd of sc.days)for(let w=0;w<=sc.join;w++){const t=at(T0,dd-7*w,sc.from);if(t>=first&&t<T0)ev.push([t,()=>{if(offS(sc))return;if(dd===sc.days[0])SCEN[sc.name+'@'+w]?.();return runSchedule(sc,trig)}])}
  }
  for(const [w,name,who,reason] of REVS)ev.push([T0-w*7*DAY-10*HOUR,()=>applyDoc(who,'added',name,[],reason)]);
  ev.push([T0-9*DAY+12.6*HOUR,()=>applyDoc('alice (admin)','changed','storage',['When: 03:00–06:00 → 03:00–07:00'],'Ceph takes longer since the new disks')]);
  ev.push([T0-DAY+13.2*HOUR,()=>pauseSched(SCH.find(x=>x.name==='storage'),'alice (admin)','new disks in ceph02 this week')]);
+ ev.push([T0-6*DAY+7.3*HOUR,()=>{const sc=SCH.find(x=>x.name==='apps');if(sc.block)resumeAnyway(sc,'alice (admin)','the repair of backup01 takes days; patch the others')}]);
  for(const [t,h,job,who,reason] of ADHOC)ev.push([t,()=>runJob(A[F(h)],job,{type:'person',who,reason})]);
  for(const [t,h,len] of NETBLIP)ev.push([t,async()=>{const a=A[F(h)];setConn(a,'lost','connection lost: no keepalive answer for 60 s');await sleep(len/1000);setConn(a,'online',`reconnected after ${el(len)}; sent the spooled output`)}]);
  for(const [t,f] of ev)hpush(t,()=>{f()});
@@ -691,8 +706,8 @@ function fill(root){for(const x of root.querySelectorAll('.tk')){const t=+x.data
 const set=(e,h)=>{if(!e||e._h===h)return;const f=e.contains(document.activeElement)&&document.activeElement.getAttribute('href');e.innerHTML=h;e._h=h;if(f)[...e.querySelectorAll('a')].find(x=>x.getAttribute('href')===f)?.focus({preventScroll:true});fill(e)};
 const I={key:'<circle cx="4.6" cy="8" r="3"/><path d="M7.6 8H14.4M11.4 8v2.6M14.2 8v2"/>',ok:'<path d="M3 8.5l3.2 3.2L13 4.8"/>',bad:'<path d="M4 4l8 8M12 4l-8 8"/>',warn:'<path d="M8 3v6M8 12.4v.2"/>',idle:'<path d="M4.5 8h7"/>',run:'<path d="M8 2.5A5.5 5.5 0 1 1 2.5 8"/>',wait:'<circle cx="8" cy="8" r="4.5"/>'};
 const ic=(n,c='')=>`<svg class="ic ${n} ${c}" viewBox="0 0 16 16" aria-hidden="true">${I[n]}</svg>`;
-const RS={running:'Running',ok:'Passed',okrb:'Passed, reboot pending',none:'Passed, nothing to do',deferred:'Deferred',refused:'Refused',aborted:'Aborted',failed:'Failed',blocked:'Failed',queued:'Waiting',skipped:'Skipped',issues:'Not all passed'};
-const RC={running:'run',ok:'ok',okrb:'ok',none:'ok',deferred:'warn',refused:'warn',aborted:'idle',failed:'bad',blocked:'bad',queued:'wait',skipped:'idle',issues:'warn'};
+const RS={running:'Running',ok:'Passed',okrb:'Passed, reboot pending',none:'Passed, nothing to do',deferred:'Deferred',refused:'Refused',aborted:'Aborted',failed:'Failed',blocked:'Failed',queued:'Waiting',skipped:'Skipped',issues:'Not all passed',stopped:'Stopped'};
+const RC={running:'run',ok:'ok',okrb:'ok',none:'ok',deferred:'warn',refused:'warn',aborted:'idle',failed:'bad',blocked:'bad',queued:'wait',skipped:'idle',issues:'warn',stopped:'idle'};
 const PC={ok:'ok',running:'run',skipped:'idle',deferred:'warn',warn:'warn',failed:'bad',pending:'wait'};
 const word=st=>RS[st].split(',')[0];
 const S2=(c,w,d='')=>`<span class="s ${c}">${I[c]?ic(c):''}${w}</span>${d?` <small>${d}</small>`:''}`;
@@ -740,10 +755,10 @@ function nextH(a){
  if(a.state==='blocked')return '<small>not while blocked</small>';
  const q=queuedIn(a);if(q)return `now <small>waiting in ${q.sr.sched} #${q.sr.n}</small>`;
  const n=nextFor(a);if(n)return `${when(n.t)} <small>${esc(n.sc.job)}</small>`;
- return a.paused?'<small>paused</small>':schedsFor(a).some(s=>s.paused)?`<small>schedule ${schedsFor(a).filter(s=>s.paused).map(s=>s.name).join(', ')} is paused</small>`:'<small>none</small>';
+ return a.paused?'<small>paused</small>':schedsFor(a).some(offS)?`<small>schedule ${(s=>`${s.name} is ${offS(s)}`)(schedsFor(a).find(offS))}</small>`:'<small>none</small>';
 }
 
-function jobNext(a,j,n){const q=queuedIn(a),s=q&&SCH.find(x=>x.name===q.sr.sched);if(s?.job===j)return `waiting in ${q.sr.sched} #${q.sr.n}`;if(a.state==='blocked'&&a.jobs[j].disruptive)return 'not while blocked';if(n)return 'next '+when(n.t);const p=schedsFor(a,j).find(x=>x.paused);return a.paused?'schedules skip it':p?`schedule ${p.name} is paused`:''}
+function jobNext(a,j,n){const q=queuedIn(a),s=q&&SCH.find(x=>x.name===q.sr.sched);if(s?.job===j)return `waiting in ${q.sr.sched} #${q.sr.n}`;if(a.state==='blocked'&&a.jobs[j].disruptive)return 'not while blocked';if(n)return 'next '+when(n.t);const p=schedsFor(a,j).find(offS);return a.paused?'schedules skip it':p?`schedule ${p.name} is ${offS(p)}`:''}
 
 // ---------- a run as a bar: a piece per step, as wide as it took, on a yellow line while it held the lease ----------
 function pieces(r){
@@ -814,7 +829,7 @@ const COLS=[
  {k:'group',l:'Group',by:a=>a.grp||'~',sort:['A to Z','Z to A'],val:a=>a.grp?[a.grp,a.grp,a.grp]:['single','single','~']},
  {k:'status',l:'Status',by:a=>Math.min(RANK[status(a)[0]],unmet(a)?1.5:9),sort:['Worst first','Best first'],val:a=>{const [c,w]=status(a),l=w==='Running'?'Running '+a.run.job:w==='Certificate'?'Certificate expires':w;return [slug(l),l,RANK[c],c]}},
  {k:'last',l:'Last run',by:a=>{const r=lastRun(a);return r?-(r.end||r.t):Infinity},sort:['Newest first','Oldest first'],val:a=>{const r=lastRun(a);if(!r)return ['never','never',9];const l=`${word(r.status)} ${r.job}`;return [slug(l),l,{bad:0,warn:1,ok:3}[RC[r.status]]??2,RC[r.status]]}},
- {k:'next',l:'Next change',by:a=>a.state==='blocked'?Infinity:queuedIn(a)?0:nextFor(a)?.t??Infinity,sort:['Soonest first','Latest first'],val:a=>{if(a.state==='blocked')return ['blocked','not while blocked',1e15];if(queuedIn(a))return ['now','now',0];const n=nextFor(a);return n?[dayK(n.t),dayL(n.t),dayStart(n.t)]:a.paused?['paused','paused',2e15]:schedsFor(a).some(x=>x.paused)?['schedule-paused','schedule is paused',3e15]:['none','none',4e15]}},
+ {k:'next',l:'Next change',by:a=>a.state==='blocked'?Infinity:queuedIn(a)?0:nextFor(a)?.t??Infinity,sort:['Soonest first','Latest first'],val:a=>{if(a.state==='blocked')return ['blocked','not while blocked',1e15];if(queuedIn(a))return ['now','now',0];const n=nextFor(a);return n?[dayK(n.t),dayL(n.t),dayStart(n.t)]:a.paused?['paused','paused',2e15]:schedsFor(a).some(x=>x.block)?['schedule-blocked','schedule is blocked',2.5e15]:schedsFor(a).some(x=>x.paused)?['schedule-paused','schedule is paused',3e15]:['none','none',4e15]}},
 ];
 const CHEV='<svg class="ic cv" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>';
 const FC=COLS.filter(c=>c.val),ticked=(q,k)=>(q[k]||'').split(',').filter(x=>/^[a-z0-9-]+$/.test(x));
@@ -994,9 +1009,9 @@ schedules:{title:()=>'Schedules',
  mount(){return `<header class="hd"><h1>Schedules</h1><div class="acts" id="x-a"></div></header>
   <table class="stack" style="margin-top:14px"><thead><tr><th>Schedule</th><th>Runs</th><th>On</th><th>When</th><th>Last run</th><th>Next</th></tr></thead><tbody id="x-b"></tbody></table>
   <h2>Changes</h2><ul class="feed" id="x-hi"></ul>`},
- upd(){const no=can('operator')?'':'aria-disabled="true" title="Viewers can\'t change anything"';set($('#x-a'),`<button class="btn" type="button" data-act="how">As a file…</button><a class="btn" href="#/schedules/new" ${no}>New schedule</a>`);
+ upd(){const no=can('operator')?'':'aria-disabled="true" title="Viewers can\'t change anything"';set($('#x-a'),`<a class="btn" href="#/schedules/new" ${no}>New schedule</a>`);
   set($('#x-hi'),HIST.slice(0,8).map(histH).join(''));
-  set($('#x-b'),SCH.map(sc=>{const l=SR.find(x=>x.sched===sc.name),e=SR.find(x=>x.sched===sc.name&&x.end),bad=x=>{const B=x.items.filter(i=>!['ok','none'].includes(i.st));return !B.length?'':(B.length>2?B.length+' agents':B.map(i=>A[i.a].host).join(', '))+', '};return `<tr data-h="#/schedule/${sc.name}"><td class="nw"><a href="#/schedule/${sc.name}"><b>${sc.name}</b></a></td><td data-l="Runs">${esc(sc.job)}</td><td data-l="On">${onH(sc)}</td><td data-l="When" class="wn">${week(sc)} <span class="nw">${timeT(sc)}</span></td><td data-l="Last run" class="nw">${e?S2(RC[e.status],word(e.status),`${bad(e)}${TA(e.end)}`):'<small>never</small>'}</td><td data-l="Next" class="nw">${l?.status==='running'?S2('run','Running','for '+TL(l.t)):sc.paused?S2('idle','Paused'):when(nextOf(sc))}</td></tr>`}).join(''))}},
+  set($('#x-b'),SCH.map(sc=>{const l=SR.find(x=>x.sched===sc.name),e=SR.find(x=>x.sched===sc.name&&x.end),bad=x=>{const B=x.items.filter(i=>!['ok','none'].includes(i.st));return !B.length?'':(B.length>2?B.length+' agents':B.map(i=>A[i.a].host).join(', '))+', '};return `<tr data-h="#/schedule/${sc.name}"><td class="nw"><a href="#/schedule/${sc.name}"><b>${sc.name}</b></a></td><td data-l="Runs" class="nw">${esc(sc.job)}</td><td data-l="On">${onH(sc)}</td><td data-l="When" class="wn">${week(sc)} <span class="nw">${timeT(sc)}</span></td><td data-l="Last run" class="nw">${e?S2(RC[e.status],word(e.status),`${bad(e)}${TA(e.end)}`):'<small>never</small>'}</td><td data-l="Next" class="nw">${l?.status==='running'?S2('run','Running','for '+TL(l.t)):sc.block?S2('bad','Blocked','by '+byB(sc)):sc.paused?S2('idle','Paused'):when(nextOf(sc))}</td></tr>`}).join(''))}},
 schedule:{title:p=>p.name,
  mount(p){const sc=SCH.find(x=>x.name===p.name);if(!sc&&!HIST.some(x=>x.name===p.name)&&!SR.some(x=>x.sched===p.name))return notFound('schedule called '+p.name);
   return `<p class="bc"><a href="#/schedules">Schedules</a></p><header class="hd"><div><h1>${esc(p.name)}</h1><div class="sub" id="x-d"></div></div><div class="acts" id="x-a"></div></header><div id="x-ban"></div>
@@ -1005,9 +1020,10 @@ schedule:{title:p=>p.name,
   const sc=SCH.find(x=>x.name===p.name),L=SR.filter(x=>x.sched===p.name).slice(0,12),hi=HIST.filter(x=>x.name===p.name);
   set($('#x-hi'),hi.slice(0,8).map(histH).join(''));
   if(sc){const no=can('operator')?'':'disabled title="Viewers can\'t change anything"',on=SR.some(x=>x.sched===sc.name&&x.status==='running');
-  set($('#x-d'),`<span>${esc(sc.job)}</span><span>${week(sc)} ${timeT(sc)}</span><span>${sc.conc} at a time</span><span><small>next</small> ${sc.paused?'none, paused':when(nextOf(sc))}</span>`);
+  set($('#x-d'),`<span>${esc(sc.job)}</span><span>${week(sc)} ${timeT(sc)}</span><span>${sc.conc} at a time</span><span><small>next</small> ${offS(sc)?'none, '+offS(sc):when(nextOf(sc))}</span>${sc.stop?'':'<small>goes on when an agent fails</small>'}`);
   set($('#x-a'),`<button class="btn" type="button" data-act="spause" data-s="${sc.name}" ${no}>${sc.paused?'Resume':'Pause'}</button><button class="btn" type="button" data-act="srun" data-s="${sc.name}" ${no||(on?'disabled title="It is running now"':'')}>Run now…</button><a class="btn" href="#/schedule/${sc.name}/edit" ${no?'aria-disabled="true" title="Viewers can\'t change anything"':''}>Edit</a>`);
-  set($('#x-ban'),sc.paused?`<div class="note"><div><b>Paused</b> since ${when(sc.paused.t)}, by ${esc(sc.paused.who)}${sc.paused.reason?`: ${esc(sc.paused.reason)}`:''}</div></div>`:'');
+  const B=sc.block,r0=B&&RI.get(B.by[0][1]);
+  set($('#x-ban'),(B?`<div class="note bad"><div><b>Blocked since ${when(B.t)}: ${esc(r0.job)} failed on ${byB(sc)}${r0.at?' at '+esc(r0.at.name):''}.</b> <a href="${rH(r0)}${r0.at?`?step=${r0.ph.indexOf(r0.at)}`:''}"><u>See the output</u></a><br>It starts no run until ${esc(sc.job)} passes there.</div><button class="btn sm" type="button" data-act="sgo" data-s="${sc.name}" ${no}>Resume anyway…</button></div>`:'')+(sc.paused?`<div class="note"><div><b>Paused</b> since ${when(sc.paused.t)}, by ${esc(sc.paused.who)}${sc.paused.reason?`: ${esc(sc.paused.reason)}`:''}</div></div>`:''));
   }else{const d=hi[0];set($('#x-d'),'');set($('#x-a'),'');set($('#x-ban'),`<div class="note"><div><b>Deleted</b>${d?` ${when(d.t)}, by ${esc(d.who)}${d.reason?`: ${esc(d.reason)}`:''}`:''}</div></div>`)}
   const ids=sc?expand(sc.targets):[...new Set(L.flatMap(x=>x.items.map(i=>i.a)))];
   set($('#x-mx'),`<thead><tr><th></th>${L.map(sr=>`<th><a href="${srH(sr)}">#${sr.n}<br>${day2(sr.t)}</a></th>`).join('')}</tr></thead><tbody>${ids.map(id=>`<tr><td>${aL(A[id])}${A[id].grp?` <small>${A[id].grp}</small>`:''}</td>${L.map(sr=>{const it=sr.items.find(x=>x.a===id),r=it&&RI.get(it.run);return `<td>${r?`<a class="${RC[r.status]}" href="${rH(r)}" title="${esc(`${A[id].host}: ${word(r.status)}${r.at?' at '+r.at.name:''}`)}">${ic(RC[r.status])}<span class="sr">${word(r.status)}</span></a>`:`<span title="${it?esc(RS[it.st]+(it.note?': '+it.note:'')):'Not in it then'}">${it?ic(it.st==='queued'?'wait':'idle'):''}</span>`}</td>`}).join('')}</tr>`).join('')}</tbody>`);
@@ -1016,7 +1032,7 @@ sedit:{title:p=>p.name?`Edit ${p.name}`:'New schedule',
  mount(p){
   ED=null;edUrl=location.hash;const sc=p.name&&SCH.find(x=>x.name===p.name);if(p.name&&!sc)return notFound('schedule called '+p.name);
   if(!can('operator'))return `<h1>${p.name?'Edit '+esc(p.name):'New schedule'}</h1><p class="mu">Viewers can't change schedules.</p>`;
-  const c=sc?core(sc):{name:'',job:'',targets:[],dow:[],from:'02:00',to:null,conc:1};
+  const c=sc?core(sc):{name:'',job:'',targets:[],dow:[],from:'02:00',to:null,conc:1,stop:true};
   ED={...c,old:sc?c:null,targets:[...c.targets],dow:c.dow?[...c.dow]:[...D7],win:!!c.to,to:c.to||at2(c.from,60)};ED.was=JSON.stringify(edVal());
   const J=[...new Set(all().flatMap(a=>Object.keys(a.jobs)))];
   return `<p class="bc"><a href="#/schedules">Schedules</a>${sc?` / <a href="#/schedule/${sc.name}">${sc.name}</a>`:''}</p><h1>${sc?'Edit '+sc.name:'New schedule'}</h1><div id="x-ban"></div>
@@ -1030,6 +1046,7 @@ sedit:{title:p=>p.name?`Edit ${p.name}`:'New schedule',
     <div class="tm tw2"><input class="f t" id="e-from" inputmode="numeric" maxlength="5" aria-label="Start, as HH:MM" value="${ED.from}"><span id="e-tow" ${ED.win?'':'hidden'}>to <input class="f t" id="e-to" inputmode="numeric" maxlength="5" aria-label="End, as HH:MM" value="${ED.to}"></span></div>
     <p class="mu" id="e-tx"></p></fieldset>
    <div class="fld"><label for="e-conc">Agents at a time</label><input class="f t" id="e-conc" inputmode="numeric" maxlength="2" value="${ED.conc}"><p class="mu">Never two members of one group, whatever you set here.</p></div>
+   <fieldset class="fld"><legend>When an agent fails</legend><div class="tm"><label><input type="checkbox" id="e-stop" ${ED.stop?'checked':''}> Stop, and block the schedule</label></div><p class="mu" id="e-sx"></p></fieldset>
    <p class="err" id="e-err" role="alert"></p>
    <div class="acts"><button class="btn" type="submit">Save…</button><a class="btn q" href="#/${sc?'schedule/'+sc.name:'schedules'}">Cancel</a>${sc?'<button class="btn red" type="button" data-act="sdel" style="margin-left:auto">Delete…</button>':''}</div>
   </form><aside class="prv" id="e-pv" aria-live="polite"></aside></div>`;
@@ -1041,7 +1058,7 @@ sedit:{title:p=>p.name?`Edit ${p.name}`:'New schedule',
    if(t.id==='e-add'){edSug();return}
    if(t.id==='e-name')ED.name=t.value.trim();if(t.id==='e-job')ED.job=t.value;if(t.id==='e-from')ED.from=t.value.trim();if(t.id==='e-to')ED.to=t.value.trim();if(t.id==='e-conc')ED.conc=+t.value||0;
    if(t.name==='e-win'){ED.win=!!t.value;if(ED.win&&isT(ED.from)&&(!isT(ED.to)||ED.to===ED.from))$('#e-to').value=ED.to=at2(ED.from,60)}
-   if(t.type==='checkbox')ED.dow=[...f.querySelectorAll('.days input:checked')].map(x=>+x.value);
+   if(t.id==='e-stop')ED.stop=t.checked;else if(t.type==='checkbox')ED.dow=[...f.querySelectorAll('.days input:checked')].map(x=>+x.value);
    edDraw()});
   // "130" or "1:30" becomes "01:30" when you leave the field.
   f.addEventListener('focusout',e=>{const t=e.target;if(!ED)return;if(t.id==='e-add')sugHide();if(t.id!=='e-from'&&t.id!=='e-to')return;const m=/^(\d{1,2})[:.]?(\d{2})?$/.exec(t.value.trim());if(m&&t.value!==''){t.value=pad(+m[1])+':'+(m[2]||'00');ED[t.id.slice(2)]=t.value;edDraw()}});
@@ -1058,13 +1075,14 @@ sedit:{title:p=>p.name?`Edit ${p.name}`:'New schedule',
   set($('#x-ban'),sc&&JSON.stringify(core(sc))===JSON.stringify(ED.old)?'':`<div class="note bad"><div><b>${esc(h?.who||'Someone')} ${h?.verb||'changed'} this schedule while you were editing.</b> ${esc(h?.what.join('; ')||'')}</div>${sc?'<button class="btn sm" type="button" data-act="sreload">Drop mine and load the new version</button>':''}</div>`)}},
 srun:{title:p=>`${p.name} #${p.n}`,
  mount(p){const sr=SR.find(x=>x.sched===p.name&&x.n===p.n);if(!sr)return notFound(`run #${p.n} of schedule ${p.name}`);
-  return `<p class="bc">${p.g?`<a href="#/groups">Groups</a> / ${gL(p.g)}`:`<a href="#/schedules">Schedules</a> / <a href="#/schedule/${sr.sched}">${sr.sched}</a>`}</p><header class="hd"><div><h1>${sr.sched} #${sr.n}</h1><div class="sub" id="x-m"></div></div></header><p class="lg" id="x-lg" style="margin:18px 0 0" hidden><i></i>while it holds the lease</p><div id="x-ls" style="margin-top:14px"></div><details><summary>Log</summary><pre class="y" id="x-log"></pre></details>`},
+  return `<p class="bc">${p.g?`<a href="#/groups">Groups</a> / ${gL(p.g)}`:`<a href="#/schedules">Schedules</a> / <a href="#/schedule/${sr.sched}">${sr.sched}</a>`}</p><header class="hd"><div><h1>${sr.sched} #${sr.n}</h1><div class="sub" id="x-m"></div></div><div class="acts" id="x-a"></div></header><p class="lg" id="x-lg" style="margin:18px 0 0" hidden><i></i>while it holds the lease</p><div id="x-ls" style="margin-top:14px"></div><details><summary>Log</summary><pre class="y" id="x-log"></pre></details>`},
  // As seen from a group: only its members, and a link to the rest.
  upd(p){const sr=SR.find(x=>x.sched===p.name&&x.n===p.n);if(!sr)return;const I=sr.items.filter(i=>!p.g||A[i.a].grp===p.g),n=I.length,part=n<sr.items.length,left=I.filter(x=>x.st==='queued'||x.st==='running').length,okN=I.filter(x=>['ok','okrb','none'].includes(x.st)).length,q=I.map(i=>RI.get(i.run)).filter(Boolean);
-  const st=!part?sr.status:left?'running':['blocked','failed'].find(k=>I.some(i=>i.st===k))||(okN===n?'ok':'issues'),t1=part&&!left&&q.length?Math.max(...q.map(r=>r.end)):sr.end,t0=part&&q.length?Math.min(...q.map(r=>r.t)):sr.t;
+  const st=!part?sr.status:left?'running':['blocked','failed'].find(k=>I.some(i=>i.st===k))||(okN===n?'ok':sr.stopBy?'stopped':'issues'),t1=part&&!left&&q.length?Math.max(...q.map(r=>r.end)):sr.end,t0=part&&q.length?Math.min(...q.map(r=>r.t)):sr.t;
   set($('#x-m'),`<span>${S2(RC[st],word(st),st==='running'?`${n-left} of ${n} done`:okN===n?pl(n,'agent'):st==='issues'?`${okN} of ${n}`:`${okN} of ${n} passed`)}</span><span>${t1&&!left?el(t1-t0):TL(t0)}</span><small>${when(sr.t)}${sr.trig.type==='person'?`, by ${esc(sr.trig.who)}${sr.trig.reason?`: ${esc(sr.trig.reason)}`:''}`:''}</small>${part?`<a href="${srH(sr)}"><u>All ${sr.items.length} agents</u></a>`:''}`);
+  const wq=sr.items.filter(x=>x.st==='queued').length;set($('#x-a'),sr.halt&&wq?`<button class="btn red" type="button" data-act="sstop" data-id="${sr.id}" ${can('operator')?'':'disabled title="Viewers can\'t change anything"'}>Stop this run…</button>`:'');
   $('#x-lg').hidden=!I.some(x=>RI.get(x.run)?.ph.some(h=>h.k==='lease'&&h.t));
-  set($('#x-ls'),lanes(I.map(it=>({a:A[it.a],r:RI.get(it.run),note:it.st==='queued'?(A[it.a].paused?'Will be skipped: paused':'Waiting for its turn'):`Skipped${it.note?': '+esc(it.note):''}`}))));
+  set($('#x-ls'),lanes(I.map(it=>({a:A[it.a],r:RI.get(it.run),note:it.st==='queued'?(A[it.a].paused?'Will be skipped: paused':'Waiting for its turn'):(x=>x?.status==='refused'?`Refused ${esc(x.msg)}`:`Skipped${it.note?': '+esc(it.note):''}`)(RI.get(it.run))}))));
   set($('#x-log'),esc(sr.log.map(([t,x])=>hms(t)+'  '+x).join('\n')))}},
 // ---------- activity and the server ----------
 activity:{title:()=>'Activity',
@@ -1079,6 +1097,7 @@ server:{title:()=>'Upkeep server',
   set($('#x-sv'),`<dt>Status</dt><dd>${S2('ok','Up',`for ${TL(srvUp)}`)}</dd><dt>Runs on</dt><dd>${aL(A[F('patch01')])}</dd><dt>Agents</dt><dd>${all().filter(up).length} of ${all().length} connected <small>port 8443, client certificates</small></dd><dt>People and API</dt><dd>port 443 <small>OIDC with a second factor, or an API token</small></dd><dt>Schedules</dt><dd><a href="#/schedules">${pl(SCH.length,'schedule')}</a> <small>revision ${DOC.rev}, ${when(DOC.t)}, by ${esc(DOC.who)}</small></dd><dt>Revoked certificates</dt><dd>list #${crl}</dd><dt>Kept</dt><dd>${runs.length} runs, for a year</dd>`);
   const L=[];for(const a of all())L.push(`upkeep_agent_connected{agent="${a.id}"} ${up(a)?1:0}`);for(const a of all())L.push(`upkeep_agent_blocked{agent="${a.id}"} ${a.state==='blocked'?1:0}`);
   for(const a of all())for(const [j,t] of Object.entries(a.last))L.push(`upkeep_job_last_success_timestamp_seconds{agent="${a.id}",job="${j}"} ${Math.floor(t/1000)}`);
+  for(const x of SCH)L.push(`upkeep_schedule_blocked{schedule="${x.name}"} ${x.block?1:0}`);
   for(const g of GORD)L.push(`upkeep_lease_held{group="${g}",holder="${G[g].lease.holder||''}"} ${G[g].lease.holder?1:0}`);
   set($('#x-met'),esc(L.join('\n')))}},
 };
@@ -1086,17 +1105,16 @@ const nextOf=sc=>sc.nextT??nextFire(sc,now());
 // ---------- a schedule in words, what changed in it, and its editor ----------
 const D7=[1,2,3,4,5,6,0],isT=t=>/^([01]\d|2[0-3]):[0-5]\d$/.test(t),TZ=Intl.DateTimeFormat().resolvedOptions().timeZone;
 const at2=(t,m)=>{const [h,x]=t.split(':').map(Number),n=(h*60+x+m)%1440;return pad(Math.floor(n/60))+':'+pad(n%60)};
-const core=s=>({name:s.name,job:s.job,targets:[...s.targets],dow:s.dow&&s.dow.length<7?D7.filter(d=>s.dow.includes(d)):null,from:s.from,to:s.to||null,conc:s.conc});
+const core=s=>({name:s.name,job:s.job,targets:[...s.targets],dow:s.dow&&s.dow.length<7?D7.filter(d=>s.dow.includes(d)):null,from:s.from,to:s.to||null,conc:s.conc,stop:s.stop!==false});
 const daysT=d=>!d||d.length===7?'every day':D7.filter(x=>d.includes(x)).map(x=>DOW[x]).join(', '),timeT=s=>s.to?`${s.from}–${s.to}`:s.from,tgT=x=>x.startsWith('group:')?'group '+x.slice(6):F(x);
 function schedDiff(o,n){
- const L=[],w=s=>`${daysT(s.dow)} ${timeT(s)}`,j=x=>x.map(tgT).join(', ');if(!o)return [`Job: ${n.job}`,`Runs on: ${j(n.targets)}`,`When: ${w(n)}`,`At a time: ${n.conc}`];
+ const L=[],w=s=>`${daysT(s.dow)} ${timeT(s)}`,j=x=>x.map(tgT).join(', ');if(!o)return [`Job: ${n.job}`,`Runs on: ${j(n.targets)}`,`When: ${w(n)}`,`At a time: ${n.conc}`,`When an agent fails: ${n.stop?'stop':'go on'}`];
  if(o.job!==n.job)L.push(`Job: ${o.job} → ${n.job}`);if(w(o)!==w(n))L.push(`When: ${w(o)} → ${w(n)}`);
  const add=n.targets.filter(x=>!o.targets.includes(x)),del=o.targets.filter(x=>!n.targets.includes(x));
  if(add.length)L.push(`Also on: ${j(add)}`);if(del.length)L.push(`No longer on: ${j(del)}`);if(!add.length&&!del.length&&j(o.targets)!==j(n.targets))L.push(`Order: ${j(n.targets)}`);
- if(o.conc!==n.conc)L.push(`At a time: ${o.conc} → ${n.conc}`);return L;
+ if(o.conc!==n.conc)L.push(`At a time: ${o.conc} → ${n.conc}`);if(o.stop!==n.stop)L.push(`When an agent fails: ${n.stop?'go on → stop':'stop → go on'}`);return L;
 }
 const histH=x=>`<li><small>${when(x.t)}</small><span>${esc(x.who)} ${x.verb} <a href="#/schedule/${x.name}">${x.name}</a>${x.what.length?`: ${esc(x.what.join('; '))}`:''}${x.reason?` <small>“${esc(x.reason)}”</small>`:''}</span></li>`;
-function docYaml(){return [`revision: ${DOC.rev}`,'schedules:',...SCH.flatMap(s=>[`  - name: ${s.name}`,`    job: ${s.job}`,'    run_on:',...s.targets.map(x=>`      - ${x.startsWith('group:')?`group: ${x.slice(6)}`:`agent: ${F(x)}`}`),`    days: ${!s.dow||s.dow.length===7?'every_day':`[${core(s).dow.map(d=>DOW[d].toLowerCase()).join(', ')}]`}`,s.to?`    window: {from: "${s.from}", to: "${s.to}"}`:`    at: "${s.from}"`,`    at_a_time: ${s.conc}`])].join('\n')}
 let ED=null;
 const edVal=()=>core({...ED,to:ED.win?ED.to:null}),edDirty=()=>!!ED&&JSON.stringify(edVal())!==ED.was;
 let edUrl='';
@@ -1116,13 +1134,14 @@ function edDraw(){
  const T=ED.targets,s=edVal(),ok=!edCheck()||edCheck()[0]==='e-name',IDS=expand(T);
  $('#e-tg').innerHTML=T.map((x,i)=>{const g=x.startsWith('group:')&&G[x.slice(6)],b=(o,l,t,dis)=>`<button class="btn sm" type="button" data-i="${i}" data-o="${o}" aria-label="${l} ${esc(tgT(x))}" ${dis?'disabled':''}>${t}</button>`;return `<li><span>${g?`<b>${g.name}</b> <small>group, ${pl(g.members.length,'agent')}</small>`:aT(A[F(x)])}</span>${b('u','Earlier:','↑',!i)}${b('d','Later:','↓',i===T.length-1)}${b('x','Remove','×')}</li>`}).join('');
  $('#e-tow').hidden=!ED.win;$('#e-tx').textContent=`${ED.win?`Starts at ${ED.from}. No agent starts after ${ED.to}${isT(ED.to)&&ED.to<ED.from?' the next day':''}; those that are left are skipped.`:`Starts at ${ED.from}, and goes on until every agent has had its turn.`} Server time, ${TZ}.`;
+ $('#e-sx').textContent=ED.stop?'The agents that are left are skipped. The schedule goes on by itself once the job has passed there.':'The other agents still get their turn, and so does the next run.';
  const W=[],no=s.job?IDS.filter(id=>!A[id].jobs[s.job]):[],us=ok&&guess(s,.5),mx=ok&&guess(s,1),mT=x=>el(Math.ceil(x.t/MIN)*MIN).replace(/ 00s$/,''),twice=IDS.filter((x,i)=>IDS.indexOf(x)!==i);
  if(mx&&ED.win){const w=(at(0,0,ED.to)-at(0,0,ED.from)+DAY)%DAY;if(mx.last>w)W.push('That can be longer than the window. The last agents may not get their turn.')}
  if(no.length)W.push(`No job ${esc(s.job)} on ${andL(no)}.`);
  for(const o of SCH)if(o.name!==ED.name&&o.job===s.job){const both=IDS.filter(id=>expand(o.targets).includes(id));if(both.length)W.push(`${both.length>3?pl(both.length,'agent')+' are':andL(both.map(x=>A[x].host))+(both.length>1?' are':' is')} also in schedule <a href="#/schedule/${o.name}">${o.name}</a>.`)}
  if(ED.old&&SR.some(x=>x.sched===ED.name&&x.status==='running'))W.push('It is running now. A change counts from its next run.');
  let L=[],t=now();if(ok)for(let i=0;i<4;i++){t=nextFire(s,t);if(t===Infinity)break;L.push(t)}
- $('#e-pv').innerHTML=`<h2>Next runs</h2>${ED.old&&SCH.find(x=>x.name===ED.name)?.paused?'<p class="note warn">It is paused, so none of these start until somebody resumes it.</p>':''}${L.length?`<ul>${L.map(t=>`<li>${when(t)}</li>`).join('')}</ul>`:'<p class="mu">Choose the job, what it runs on, the days and the time.</p>'}${us?`<p>Usually takes <b>${mT(us)}</b>${mT(mx)===mT(us)?'':`, at most <b>${mT(mx)}</b>`} <small>going by past runs</small></p>`:''}${W.map(x=>`<p class="note warn">${x}</p>`).join('')}`;
+ $('#e-pv').innerHTML=`<h2>Next runs</h2>${ED.old&&SCH.find(x=>x.name===ED.name)?.paused?'<p class="note warn">It is paused, so none of these start until somebody resumes it.</p>':''}${(x=>x?.block?`<p class="note warn">It is blocked by ${byB(x)}, so none of these start before that is put right.</p>`:'')(ED.old&&SCH.find(x=>x.name===ED.name))}${L.length?`<ul>${L.map(t=>`<li>${when(t)}</li>`).join('')}</ul>`:'<p class="mu">Choose the job, what it runs on, the days and the time.</p>'}${us?`<p>Usually takes <b>${mT(us)}</b>${mT(mx)===mT(us)?'':`, at most <b>${mT(mx)}</b>`} <small>going by past runs</small></p>`:''}${W.map(x=>`<p class="note warn">${x}</p>`).join('')}`;
  $('#e-err').textContent='';
 }
 let sugI=0;
@@ -1142,7 +1161,7 @@ function edSave(){
  const D=schedDiff(ED.old,n),old=ED.old;if(!D.length){toast('Nothing changed');ED=null;go('#/schedule/'+n.name);return}
  ask(old?`Save ${n.name}?`:`Add schedule ${n.name}?`,`<ul>${D.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`,Object.assign(({reason})=>{
   if(old)Object.assign(sc,n,{nextT:nextFire(n,now())});else SCH.push({...n,n:0,nextT:nextFire(n,now())});
-  applyDoc(me(),old?'changed':'added',n.name,D,reason);toast('Saved');ED=null;go('#/schedule/'+n.name)},{check:()=>{if(same())return '';PAGES.sedit.upd(cur);scrollTo(0,0);return 'Not saved: somebody changed it while you were editing. Cancel to see what.'}}),'Save')}
+  applyDoc(me(),old?'changed':'added',n.name,D,reason);if(sc?.block){const E=new Set(expand(n.targets));holdCheck(sc,id=>E.has(id)&&n.job===old.job,`${esc(me())} changed it`)}toast('Saved');ED=null;go('#/schedule/'+n.name)},{check:()=>{if(same())return '';PAGES.sedit.upd(cur);scrollTo(0,0);return 'Not saved: somebody changed it while you were editing. Cancel to see what.'}}),'Save')}
 const onH=sc=>sc.targets.length>3?`${expand(sc.targets).length} agents`:sc.targets.map(x=>x.startsWith('group:')?`${gL(x.slice(6))} <small>group</small>`:aL(A[F(x)])).join(', ');
 const week=sc=>`<span class="wk" role="img" aria-label="${daysT(sc.dow)}">${[1,2,3,4,5,6,0].map(d=>`<i class="${sc.dow===null||sc.dow.includes(d)?'on':''}">${DOW[d][0]}</i>`).join('')}</span>`;
 const keyH=g=>{const L=g.lease;return L.holder?`<span class="nw kh"><span class="s">${ic('key')}${A[L.holder].id} holds the lease</span><small>for ${TL(L.since)}</small></span>`:`<span class="s idle">${ic('key')}Lease is free</span>`};
@@ -1152,10 +1171,10 @@ function goingIn(g){
  return [...SR.filter(x=>x.status==='running').map(sr=>({sr,job:jobOf(sr),I:sr.items.filter(i=>g.members.includes(i.a))})).filter(x=>x.I.some(i=>D(i.a,x.job)&&(i.st==='queued'||i.st==='running'))),...g.members.map(m=>A[m].run).filter(r=>r&&!r.trig.sr&&D(r.agent,r.job)).map(r=>({r}))];
 }
 function nowCard(g,mini){
- const N=goingIn(g),stuck=stuckIn(g),nx=g.members.map(m=>nextFor(A[m])).filter(Boolean).sort((x,y)=>x.t-y.t)[0],pz=g.members.flatMap(m=>schedsFor(A[m])).find(x=>x.paused);
+ const N=goingIn(g),stuck=stuckIn(g),nx=g.members.map(m=>nextFor(A[m])).filter(Boolean).sort((x,y)=>x.t-y.t)[0],pz=g.members.flatMap(m=>schedsFor(A[m])).find(offS);
  const line=stuck?`<b class="s bad">${ic('bad')}${stuck.host} is ${stuck.state==='blocked'?'blocked':'not back'}</b><small>and keeps the lease, so no other member goes down</small>`
   :N.map(x=>x.sr?`<b class="s run">${ic('run')}Running</b><a href="${srH(x.sr)}?group=${g.name}"><b>${x.sr.sched} #${x.sr.n}</b></a><small>${esc(x.job)}, ${x.I.filter(i=>i.st!=='queued'&&i.st!=='running').length} of ${x.I.length} done, for ${TL(x.sr.t)}</small>`:`<b class="s run">${ic('run')}Running</b><a href="${rH(x.r)}"><b>${esc(x.r.job)} #${x.r.n}</b></a><small>on ${A[x.r.agent].host}, by ${esc(byWho(x.r))}, for ${TL(x.r.t)}</small>`).join('</span><span>')
-  ||`<b>Nothing is running</b><small>${nx?`next: ${esc(nx.sc.job)}, ${when(nx.t)}`:pz?`schedule ${pz.name} is paused`:'not scheduled'}</small>`;
+  ||`<b>Nothing is running</b><small>${nx?`next: ${esc(nx.sc.job)}, ${when(nx.t)}`:pz?`schedule ${pz.name} is ${offS(pz)}`:'not scheduled'}</small>`;
  return `<section class="now ${stuck?'bad':N.length?'run':''}"><header>${mini?`<h2>${gL(g.name)}</h2>`:''}<div class="nl"><span>${line}</span></div>${g.lease.holder?'':keyH(g)}</header>${board(g,mini,N)}</section>`;
 }
 // The member that keeps the lease because it is blocked, or not back from its reboot.
@@ -1164,9 +1183,9 @@ const stuckIn=g=>(a=>a&&(a.state==='blocked'||a.conn==='down')?a:null)(A[g.lease
 function roundH(g,R){
  const r=R[0],sr=r.trig.sr&&SRI.get(r.trig.sr),w=['blocked','failed','deferred','refused','aborted','okrb'].find(x=>R.some(y=>y.status===x))||'ok',bad=R.filter(x=>x.status===w&&w!=='ok'),t0=Math.min(...R.map(x=>x.t)),t1=Math.max(...R.map(x=>x.end||x.t));
  const skip=sr?sr.items.filter(i=>g.members.includes(i.a)&&!R.some(x=>x.agent===i.a)):[],W0=Math.max(120,innerWidth>980?mainW()-160-190-66-130-76:mainW()-20)-skip.length*110,D=x=>Math.max(1000,x.end-x.t),T0=R.reduce((n,x)=>n+D(x),0),odd=x=>/^(bad|warn)/.test(RC[x.status]);
- // A member that failed or was deferred has room for its name, however short its run was.
- const fx=x=>Math.max(A[x.agent].host.length*7.6+26,Math.round(D(x)/T0*W0)),W=W0-R.filter(odd).reduce((n,x)=>n+fx(x),0),T=R.filter(x=>!odd(x)).reduce((n,x)=>n+D(x),0);
- return `<a class="rr gq" href="${sr?`${srH(sr)}?group=${g.name}`:rH(r)}"><span><b>${sr?`${sr.sched} #${sr.n}`:`${esc(r.job)} #${r.n}`}</b>${sr?'':`<small>only ${A[r.agent].host}, by ${esc(byWho(r))}</small>`}</span><span>${S2(RC[w],word(w))}${bad.length?`<small>${bad.map(x=>A[x.agent].host).join(', ')}${bad.length===1&&bad[0].at?' at '+esc(bad[0].at.name):''}</small>`:''}</span><span class="bar">${R.map(x=>{const c=odd(x)?RC[x.status].split(' ')[0]:'',l=fit((c?fx(x):D(x)/T*W)-4,{name:A[x.agent].host},'');return `<span class="sg ${c}" style="flex:${c?`0 0 ${fx(x)}px`:`${Math.round(D(x)/1000)} 1 0`}" title="${esc(`${A[x.agent].host}: ${word(x.status)}, ${el(x.end-x.t)}`)}">${l?`<span>${l}</span>`:''}</span>`}).join('')}${skip.map(i=>`<span class="sg no" title="${esc(i.note||'')}">${A[i.a].host} skipped</span>`).join('')}</span><span class="nw">${el(t1-t0)}</span><small>${when(sr?sr.t:r.t)}</small></a>`;
+ // Every member has room for its name, however short its run was, if all the names fit; else those that failed or were deferred.
+ const fx=x=>Math.max(A[x.agent].host.length*7.6+26,Math.round(D(x)/T0*W0)),W=W0-R.filter(odd).reduce((n,x)=>n+fx(x),0),T=R.filter(x=>!odd(x)).reduce((n,x)=>n+D(x),0),nw=x=>Math.ceil(A[x.agent].host.length*7.6+16),all=R.filter(x=>!odd(x)).reduce((n,x)=>n+nw(x),0)<=W;
+ return `<a class="rr gq" href="${sr?`${srH(sr)}?group=${g.name}`:rH(r)}"><span><b>${sr?`${sr.sched} #${sr.n}`:`${esc(r.job)} #${r.n}`}</b>${sr?'':`<small>only ${A[r.agent].host}, by ${esc(byWho(r))}</small>`}</span><span>${S2(RC[w],word(w))}${bad.length?`<small>${bad.map(x=>A[x.agent].host).join(', ')}${bad.length===1&&bad[0].at?' at '+esc(bad[0].at.name):''}</small>`:''}</span><span class="bar">${R.map(x=>{const c=odd(x)?RC[x.status].split(' ')[0]:'',l=all?esc(A[x.agent].host):fit((c?fx(x):D(x)/T*W)-4,{name:A[x.agent].host},'');return `<span class="sg ${c}" style="flex:${c?`0 0 ${fx(x)}px`:`${Math.round(D(x)/1000)} 1 0${all?`;min-width:${nw(x)}px`:''}`}" title="${esc(`${A[x.agent].host}: ${word(x.status)}, ${el(x.end-x.t)}`)}">${l?`<span>${l}</span>`:''}</span>`}).join('')}${skip.map(i=>`<span class="sg no" title="${esc(i.note||'')}">${A[i.a].host} skipped</span>`).join('')}</span><span class="nw">${el(t1-t0)}</span><small>${when(sr?sr.t:r.t)}</small></a>`;
 }
 function board(g,mini,N){
  const over=m=>N.flatMap(x=>x.I||[]).find(i=>i.a===m&&i.st!=='queued'&&i.st!=='running');
@@ -1225,7 +1244,7 @@ function cfgYaml(a){
 // ---------- the rail and the render loop ----------
 function rail(){
  const L=all(),n=L.filter(needs).length,b=(e,t,c)=>{e.className=c;if(e.textContent!==String(t))e.textContent=t},gb=GORD.filter(g=>disagree(g)||G[g].members.some(m=>status(A[m])[0]==='bad')).length;
- b($('#n-agents'),n||'','bad');$('#n-agents').title=`${n} need attention`;b($('#n-groups'),gb||'','bad');$('#n-groups').title=`${gb} need attention`;$('#h-me').textContent=me();
+ b($('#n-agents'),n||'','bad');$('#n-agents').title=`${n} need attention`;b($('#n-groups'),gb||'','bad');$('#n-groups').title=`${gb} need attention`;const sb=SCH.filter(x=>x.block).length;b($('#n-schedules'),sb||'','bad');$('#n-schedules').title=`${sb} blocked`;$('#h-me').textContent=me();
 }
 let rq=false;
 function dirty(){if(live&&!rq){rq=true;requestAnimationFrame(()=>{rq=false;render()})}}
@@ -1241,7 +1260,7 @@ function palList(q){
  const doIt=()=>{if(can('operator'))add('Schedules',[...(hit('new schedule add')?[{href:'#/schedules/new',l:'New schedule…',r:''}]:[]),...(T.some(t=>'edit'.startsWith(t)||'change'.startsWith(t))&&T.length>1?SCH.filter(x=>hit(`edit change schedule ${x.name}`)).map(x=>({href:`#/schedule/${x.name}/edit`,l:`Edit schedule <b>${x.name}</b>…`,r:''})):[])],4);if(can('operator'))add('Do',all().flatMap(a=>Object.keys(a.jobs).filter(j=>!runWhy(a,j)&&hit(`run ${j} on ${a.id}`)).map(j=>({act:()=>runAsk(a,j),l:`Run <b>${esc(j)}</b> on ${a.id}…`,r:''}))),T.includes('run')?8:3);};if(T[0]==='run')doIt();
  add('Agents',find(T).map(([a,m])=>({...ag(a),...(m.length?{r:m.map(x=>`<code>${esc(x)}</code>`).join(' ')}:{})})).sort(first),7);
  add('Groups',GORD.filter(g=>hit(`group ${g} ${G[g].members.map(m=>A[m].host).join(' ')}`)).map(g=>({href:'#/group/'+g,l:`<b>${g}</b>`,r:G[g].lease.holder?A[G[g].lease.holder].host+' holds the lease':`${G[g].members.length} members`})),4);
- add('Schedules',SCH.filter(s=>hit(`schedule ${s.name} ${s.job}${s.paused?' paused':''} ${s.targets.length>9?'':expand(s.targets).map(x=>A[x].host+' '+(A[x].grp||'')).join(' ')}`)).map(s=>({href:'#/schedule/'+s.name,l:`<b>${s.name}</b>`,r:s.paused?'paused':'next '+when(nextOf(s))})),4);
+ add('Schedules',SCH.filter(s=>hit(`schedule ${s.name} ${s.job}${offS(s)?' '+offS(s):''} ${s.targets.length>9?'':expand(s.targets).map(x=>A[x].host+' '+(A[x].grp||'')).join(' ')}`)).map(s=>({href:'#/schedule/'+s.name,l:`<b>${s.name}</b>`,r:offS(s)||'next '+when(nextOf(s))})),4);
  const hash=T.filter(t=>/^#\d+$/.test(t)),W=T.filter(t=>!hash.includes(t)),isRun=(n,h)=>hash.every(t=>+t.slice(1)===n)&&W.every(t=>h.toLowerCase().includes(t));
  add('Runs, newest first',[...SR.filter(x=>isRun(x.n,`schedule ${x.sched}`)).slice(0,3).map(x=>({t:x.t,href:srH(x),l:`<b>${x.sched} #${x.n}</b> schedule, ${when(x.t)}`,r:S2(RC[x.status],word(x.status))})),...runs.filter(r=>isRun(r.n,`run ${r.job} ${r.agent} ${A[r.agent].grp||''}`)).slice(0,6).map(r=>({t:r.t,href:rH(r),l:`<b>${esc(r.job)} #${r.n}</b> ${r.agent}, ${when(r.t)}`,r:S2(RC[r.status],word(r.status))}))].sort((x,y)=>y.t-x.t),hash.length?8:4);
  if(T[0]!=='run')doIt();
@@ -1291,14 +1310,15 @@ const ACTS={
  sort:b=>{SORT={k:MENU,d:+b.dataset.d};menuClose(true);PAGES.agents.upd(cur)},
  newer:()=>{actHeld=0;scrollTo(0,0);PAGES.activity.upd(cur)},
  more:()=>{const t=$('#x-rl')||$('#x-rd');t._lim=(t._lim||(t.id==='x-rl'?12:6))*2;PAGES[cur.page].upd(cur);fill(document)},
- how:()=>ask('The schedules as a file',`<p>Anything that can run a command or call the API can read and change them too.</p><pre class="y cmd">upkeepctl schedules get > schedules.yaml\nupkeepctl schedules apply schedules.yaml</pre><pre class="y doc">${esc(docYaml())}</pre>`),
  sreload:()=>{ED=null;cur.key=null;route()},
  sdel:()=>{const sc=SCH.find(x=>x.name===ED.name);if(!sc)return;ask(`Delete schedule ${sc.name}?`,`<p>It starts no more runs. Its past runs stay.</p>${goingOn(sc)}`,({reason})=>{SCH.splice(SCH.indexOf(sc),1);applyDoc(me(),'deleted',sc.name,[],reason);toast('Deleted');ED=null;go('#/schedules')},'Delete')},
  abort:b=>{const r=RI.get(+b.dataset.r);ask(`Abort ${r.job} #${r.n}?`,'<p>Nothing has been changed yet. It puts back what it moved, and releases the lease.</p>',()=>{if(r.started||r.end){toast(r.end?'It has already ended':'Too late: the change has started');return}r.abort=true;r.abortBy=me();toast('Abort sent')},'Abort')},
  pause:b=>{const a=A[b.dataset.a];ask(`${a.paused?'Resume':'Pause'} ${a.id}?`,a.paused?'<p>Schedules include it again.</p>':`<p>Schedules skip it until someone resumes it.</p>${pausedNow(a)}`,({reason})=>{a.paused=a.paused?null:{t:now(),who:me(),reason};act('person',`${me()} ${a.paused?'paused':'resumed'} schedules for ${aL(a)}${reason?`: “${esc(reason)}”`:''}`);toast(a.paused?'Paused':'Resumed');dirty()},a.paused?'Resume':'Pause')},
  quar:b=>{const a=A[b.dataset.a];ask(`${a.quar?'Lift the quarantine on':'Quarantine'} ${a.id}?`,a.quar?'<p>It may connect again.</p>':'<p>The server drops its connection and refuses it. If its key may be stolen, revoke its certificate too.</p>',({reason})=>{a.quar=!a.quar;if(a.quar)setConn(a,'refused','quarantined by an admin');else setConn(a,'online','connected again after the quarantine was lifted');act('person',`${me()} ${a.quar?'quarantined':'lifted the quarantine on'} ${aL(a)}${reason?`: “${esc(reason)}”`:''}`)},a.quar?'Lift':'Quarantine')},
- spause:b=>{const sc=SCH.find(x=>x.name===b.dataset.s);ask(`${sc.paused?'Resume':'Pause'} schedule ${sc.name}?`,sc.paused?`<p>Next run: ${when(nextOf(sc))}. Missed runs aren't made up.</p>`:`<p>It starts no new run until someone resumes it.</p>${goingOn(sc)}`,({reason})=>{pauseSched(sc,me(),reason);toast(sc.paused?'Paused':'Resumed')},sc.paused?'Resume':'Pause')},
- srun:b=>{const sc=SCH.find(x=>x.name===b.dataset.s);ask(`Run ${sc.name} now?`,`<p>Runs <b>${esc(sc.job)}</b> on ${pl(expand(sc.targets).length,'agent')}, ${sc.conc} at a time.${sc.paused?' The schedule stays paused.':''}</p>`,({reason})=>{runSchedule(sc,{type:'person',who:me(),reason});act('person',`${me()} ran schedule ${scL(sc)} now${reason?`: “${esc(reason)}”`:''}`);go(`#/schedule/${sc.name}/${sc.n}`)},'Run now')},
+ spause:b=>{const sc=SCH.find(x=>x.name===b.dataset.s);ask(`${sc.paused?'Resume':'Pause'} schedule ${sc.name}?`,sc.paused?`<p>${sc.block?`It stays blocked by ${byB(sc)}.`:`Next run: ${when(nextOf(sc))}.`} Missed runs aren't made up.</p>`:`<p>It starts no new run until someone resumes it.</p>${goingOn(sc)}`,({reason})=>{pauseSched(sc,me(),reason);toast(sc.paused?'Paused':'Resumed')},sc.paused?'Resume':'Pause')},
+ sstop:b=>{const sr=SRI.get(+b.dataset.id),H=k=>sr.items.filter(x=>x.st===k).map(x=>A[x.a].host),on=H('running'),q=H('queued');ask(`Stop ${sr.sched} #${sr.n}?`,`<p>${on.length?`${andL(on)} finish${on.length>1?'':'es'}. `:''}${q.length>3?pl(q.length,'agent'):andL(q)} ${q.length>1?"don't":"doesn't"} start.</p><p class="mu">The schedule's next run stays as it is.</p>`,({reason})=>{if(!sr.halt){toast('It has already ended');return}act('person',`${me()} stopped ${srL(sr)}${reason?`: “${esc(reason)}”`:''}`);sr.halt(me());toast('Stopped');dirty()},'Stop it')},
+ sgo:b=>{const sc=SCH.find(x=>x.name===b.dataset.s);if(!sc.block)return;const h=byB(sc);ask(`Resume ${sc.name} anyway?`,`<p>${esc(sc.job)} hasn't passed on ${h} since it failed.${sc.paused?' The schedule is also paused, and stays so.':` Next run: ${when(nextOf(sc))}.`}</p><p class="mu">An agent that is blocked itself is skipped.</p>`,({reason})=>{if(!sc.block)return;resumeAnyway(sc,me(),reason);toast('Resumed')},'Resume')},
+ srun:b=>{const sc=SCH.find(x=>x.name===b.dataset.s);ask(`Run ${sc.name} now?`,`<p>Runs <b>${esc(sc.job)}</b> on ${pl(expand(sc.targets).length,'agent')}, ${sc.conc} at a time.${offS(sc)?` The schedule stays ${offS(sc)}${sc.block?' until it passes':''}.`:''}</p>`,({reason})=>{runSchedule(sc,{type:'person',who:me(),reason});act('person',`${me()} ran schedule ${scL(sc)} now${reason?`: “${esc(reason)}”`:''}`);go(`#/schedule/${sc.name}/${sc.n}`)},'Run now')},
  dl:()=>{const r=RV.r,txt=r.out.map(([t,pi,k,x])=>`${hms(t)} [${pi<0?'request':r.ph[pi].name}] ${k==='cmd'?'$ ':k==='cmd2'?'+ ':''}${x.replace('\t',' ')}`).join('\n'),fn=`upkeep-${A[r.agent].host}-${r.job}-${r.n}.log`;
   if(DL)DL.save({filename:fn,data:txt}).catch(()=>toast('Download cancelled'));else{const u=URL.createObjectURL(new Blob([txt],{type:'text/plain'})),l=document.createElement('a');l.href=u;l.download=fn;l.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}},
 };
@@ -1318,10 +1338,10 @@ function unblock(a){
  const d=a.jobs[RI.get(a.block.run)?.job]||a.jobs.patch,g=a.grp?G[a.grp]:null,list=[...(d.post||[]).flatMap(x=>x.cmds),...(g?GRP[g.name].shared:[])];
  const f=list.map(c=>[c,checkRun(a,c)]).find(([,x])=>!x.ok);
  if(f){a.cev.unshift([now(),`root ran upkeep unblock: post-check still fails (${base(f[0][0])})`]);act('person',`root on ${aL(a)} ran <code>upkeep unblock</code>, but ${esc(base(f[0][0]))} still fails, so it stays blocked.`);toast('Post-check still fails');dirty();return}
- a.state='idle';a.block=null;let rel='';
+ const bj=RI.get(a.block.run)?.job;a.state='idle';a.block=null;let rel='';
  if(g&&g.lease.holder===a.id){const e=g.lease.epoch;g.lease={holder:null,epoch:e,since:now(),run:null};g.log.unshift([now(),e,a.id,'released by upkeep unblock',null]);rel=` and released the ${g.name} lease`}
  a.cev.unshift([now(),'root ran upkeep unblock: post-check passed']);
- act('person',`root on ${aL(a)} ran <code>upkeep unblock</code>: the post-check passed, so it is unblocked${rel}.`);toast(`${a.host} unblocked`);dirty();
+ act('person',`root on ${aL(a)} ran <code>upkeep unblock</code>: the post-check passed, so it is unblocked${rel}.`);toast(`${a.host} unblocked`);if(bj)passedOn(a,bj);dirty();
 }
 const DEMO=[
  ['Things going wrong',[
@@ -1338,8 +1358,8 @@ const DEMO=[
   ['publish',()=>'Publish new updates (kernel 16)','Agents see them at their next check.',()=>{KREL.push([16,now()]);for(const a of all())a.pkgT=Math.min(a.pkgT,now()-6*DAY);toast('Published')}],
  ]],
  ['Changing the schedules',[
-  ['apply',()=>`A file with the schedules moves storage to ${SCH.find(x=>x.name==='storage')?.from==='03:00'?'02:00':'03:00'}`,'As upkeepctl or a program with an API token would. A paused schedule stays paused.',()=>{const sc=SCH.find(x=>x.name==='storage');if(!sc){toast('There is no schedule storage');return}const o=core(sc),b=sc.from==='03:00';[sc.from,sc.to]=b?['02:00','06:00']:['03:00','07:00'];sc.nextT=nextFire(sc,now());applyDoc(TOKEN,'changed','storage',schedDiff(o,core(sc)),'');toast(`Revision ${DOC.rev} applied`)}],
-  ['stale',()=>'Load an old copy of that file','The server refuses it, so nobody\'s change is lost.',()=>{act('person',`alice (admin) tried to apply <a href="#/schedules">schedules</a> that started from revision ${DOC.rev-1}. The current one is ${DOC.rev}, so it was refused and nothing changed.`);toast('Refused: not the current revision');go('#/activity?f=person')}],
+  ['apply',()=>`Someone else moves storage to ${SCH.find(x=>x.name==='storage')?.from==='03:00'?'02:00':'03:00'}`,'As upkeepctl or a program with an API token would. A paused schedule stays paused.',()=>{const sc=SCH.find(x=>x.name==='storage');if(!sc){toast('There is no schedule storage');return}const o=core(sc),b=sc.from==='03:00';[sc.from,sc.to]=b?['02:00','06:00']:['03:00','07:00'];sc.nextT=nextFire(sc,now());applyDoc(TOKEN,'changed','storage',schedDiff(o,core(sc)),'');toast(`Revision ${DOC.rev} applied`)}],
+  ['stale',()=>'Send a change made from an old copy','The server refuses it, so nobody\'s change is lost.',()=>{act('person',`alice (admin) sent a change to the <a href="#/schedules">schedules</a> made from revision ${DOC.rev-1}. The current one is ${DOC.rev}, so it was refused and nothing changed.`);toast('Refused: not the current revision');go('#/activity?f=person')}],
  ]],
  ['A hijacked Upkeep server',[
   ['both',()=>'Patch ldap01 and ldap02 at the same time','The second finds the lease taken. Nothing breaks.',()=>{for(const h of ['ldap01','ldap02'])runJob(S(h),'patch',{type:'person',who:'hijacked server',reason:'both at once'});go('#/group/ldap')}],

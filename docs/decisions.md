@@ -224,10 +224,14 @@ changed in the UI too, and Upkeep isn't tied to Ansible.
   is documented as a file.
 - **Jobs: the agent's config.** A job's commands stay in that file
   (decision 6). The API lists them and never changes them.
-- **Schedules: the UI, `upkeepctl` or the API.**
+- **Schedules: the API, and nothing else.**
+  - The UI, `upkeepctl` and any other program are its clients. The server
+    reads no file with schedules, and a new server has none: you make them
+    in the UI.
   - They are one document on the Upkeep server, with a revision number.
     `PUT /api/v1/schedules` replaces it, and only if the revision it names is
     still the current one. The UI's editor makes the same call.
+  - Operators may change them, not only admins.
   - Every change is audited with who, why and what changed.
   - Pausing is kept apart from the document, so a change never resumes a
     paused schedule.
@@ -245,20 +249,13 @@ changed in the UI too, and Upkeep isn't tied to Ansible.
     it where they see it.
   - One document with a revision stops the UI, `upkeepctl` and other programs
     from silently overwriting each other.
-- **Proposed, for your OK:**
-  - An installation that runs every night must not undo what someone changed
-    in the UI. So `upkeepctl schedules seed` loads a file only into a server
-    that never had schedules, and the Ansible role uses that. `upkeepctl
-    schedules apply` is refused if the file is older than the server's
-    revision, unless `--force` says that the file wins.
-  - Operators may change schedules, not only admins. They can run any job at
-    once already, and timing is never safety (decision 6).
 - **Rejected:**
-  - Schedules in `server.yaml`, with no API.
+  - Schedules in `server.yaml` or any other file that the server loads, also
+    once into a new server. Then there are two places to change them, and a
+    rule for which one wins.
   - A create, update and delete call per schedule: programs would drift apart
     one schedule at a time.
-  - Schedules that only a file or the API can change, as this decision said
-    at first.
+  - Schedules that the UI only shows, as this decision said at first.
 
 ### 19. Each way in takes one kind of credential
 
@@ -304,6 +301,24 @@ trusted. Lease messages are signed with the agent's own key.
 - **Cost:** the CA key lives in Vault on the Ansible controller. Certificates
   last a year, Ansible renews at 60 days left, and an alert fires at 30.
 
+### 22. A run keeps its facts from before and after the change
+
+Decided by the owner, 15 December 2026: facts are in two groups, before and
+after, and can be inspected per job. Which steps need the lease is decision
+21.
+
+- **Before** is what steps report ahead of the first step that needs the
+  lease. **After** is what they report from that step on. The last value of a
+  fact in each group counts.
+- The run's page and the job's page show the two side by side, with what
+  changed on top. A job with no step that needs the lease has one group.
+- The agent's page keeps the latest value of each fact.
+- **Why by the lease:** Upkeep doesn't know which step is the patch. It does
+  know where the machine starts to change, as the owner marked it.
+- **What it asks of the owner:** a script that reports facts, in a step
+  before and in one after. `dnf-facts` is the part of `dnf-check` that does
+  that, as a script of its own.
+
 ## Proposed: waiting for your OK
 
 ### 16. Revoking a compromised agent
@@ -319,100 +334,35 @@ trusted. Lease messages are signed with the agent's own key.
 Until it is revoked, a stolen key can block its group but not take it down,
 because every other member checks its peers' services directly.
 
-### 21. A job is the owner's list of steps, and the owner says which need the lease
+### 23. A failure stops the schedule
 
-Direction from the owner, 15 December 2026: the owner names the steps, and
-says which of them need the lease. The points marked **OK?** follow from that
-and still need an answer. Not in the agent yet; the demo shows it, with a
-failover on db01 and db02 and a work queue on wrk01 to wrk05.
+The owner decided the first part on 15 December 2026. The rest is **proposed**.
 
-A job is one list of steps, run in order. There are no fixed phases. A
-PostgreSQL pair under repmgr:
-
-```yaml
-jobs:
-  patch:
-    steps:
-      - name: pre-check
-        run: [/usr/local/libexec/pg-ready]
-      - name: failover
-        lease: true
-        undo: failback
-        run: [/usr/local/libexec/pg-failover]
-      - name: post-failover-check
-        lease: true
-        run: [/usr/local/libexec/pg-cluster-ok]
-      - name: patch
-        lease: true
-        run: [/usr/libexec/upkeep/jobs/dnf-patch]
-      - name: reboot
-        lease: true
-        reboot: if_requested
-      - name: failback
-        lease: true
-        run: [/usr/local/libexec/pg-failback]
-      - name: post-check
-        lease: true
-        run: [/usr/local/libexec/pg-cluster-ok]
-        retry: {every: 30s, for: 1h}
-```
-
-- **Names** match `[a-z][a-z0-9-]{0,31}` and are unique in the job. The
-  output, the journal, the API and the UI show them.
-- **`run`** is one command, or a list of commands that run in order.
-- **`lease: true`.** The agent takes the group's lease before the first such
-  step and releases it after the last one has passed. In between it never
-  lets go. On a single there is no lease to take, but the mark still means
-  that the machine may be down or half changed from here.
-- **Upkeep keeps two things of its own:** taking and releasing the lease, and
-  `reboot`, because no script can carry on after its own reboot.
-- The peer checks run before the lease is taken and before a reboot, and the
-  shared checks before it is released, as now.
-
-Three rules that the phases gave for free need a place now:
-
-1. **What a failure means. OK?** Before the first step with the lease:
-   Failed, and nothing was changed. From there on: Blocked, and the lease
-   stays held.
-2. **What puts things back. OK?** `undo: failback` names a later step that
-   also runs when the job stops early, on exit 12 ("not now") or an abort.
-   A run can be aborted until a step with the lease and without an `undo` has
-   started, other than that of a check.
-3. **What is retried. OK?** Only a step with `retry`.
-
-- **The risk, and what limits it.** With fixed phases, `run` always needed
-  the lease. Now a forgotten `lease: true` on `patch` lets two members patch
-  at once, and Upkeep can't know that a script is dangerous. So
-  `check-config`:
-  - refuses a `reboot` without the lease in a group;
-  - refuses a step without the mark between two that have it;
-  - prints each job's steps with the stretch that holds the lease, and the UI
-    underlines the same stretch in yellow.
-- **Why:** the owner knows which steps are dangerous, and the output says
-  "failover", not "drain". A phase nobody needs is gone.
-- **Rejected:** the owner's names inside Upkeep's own sections (`drain`,
-  `run`, `undrain` and so on), as this decision first said. Safer by default,
-  but the owner has to learn Upkeep's words to describe their own work.
-- **Cost:** the parser of increment 1, its checks, `docs/agent.yaml` and the
-  Ansible role, before that increment merges. After 0.1 it would be a new
-  config version.
-
-### 22. A run keeps its facts from before and after the change
-
-Direction from the owner, 15 December 2026: facts are in two groups, before
-and after, and can be inspected per job.
-
-- **Before** is what steps report ahead of the first step that needs the
-  lease. **After** is what they report from that step on. The last value of a
-  fact in each group counts.
-- The run's page and the job's page show the two side by side, with what
-  changed on top. A job with no step that needs the lease has one group.
-- The agent's page keeps the latest value of each fact.
-- **Why by the lease:** Upkeep doesn't know which step is the patch. It does
-  know where the machine starts to change, as the owner marked it.
-- **What it asks of the owner:** a script that reports facts, in a step
-  before and in one after. `dnf-facts` is the part of `dnf-check` that does
-  that, as a script of its own.
+- **Decided:** when the job fails on an agent, the schedule stops, by default.
+  Each schedule has a switch for it.
+- **What stops.** Agents that already run finish. No other agent starts in
+  that run. A failure is a run that ended Failed or Blocked. Deferred, Refused
+  and Aborted aren't: nothing broke.
+- **The schedule is then blocked, not paused.** It stays enabled, with the
+  same settings and revision, and starts no run.
+  - **Paused** always means that a person stopped it, and only a person
+    resumes it.
+  - **Blocked** always means that something failed, as it does for an agent.
+    It says which run caused it.
+- **What clears it:** the job passes on every agent that failed, in any run or
+  through `upkeep unblock`. Or a person presses Resume anyway, with a reason.
+  Taking the agent out of the schedule, or turning the switch off, clears it
+  too. Starts that were missed aren't made up.
+- **Run now** works on a blocked schedule, because a person asks for it.
+- **Stop this run** is a button on a schedule's run. Agents that run finish,
+  and no other starts. The next run isn't affected.
+- **Why:**
+  - A bad update should reach one agent, not all of them.
+  - If a failure paused the schedule, nobody could tell it from a pause that
+    a person meant, and somebody would have to remember to resume it. Blocked
+    goes away with its cause.
+- **What it doesn't do:** it is timing, so it isn't what keeps a group safe.
+  That is still the lease.
 
 ## Still open
 

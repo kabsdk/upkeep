@@ -346,10 +346,12 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <li><b>A time window,</b> such as 01:00&ndash;02:00. It starts when the window opens, and no agent starts after
         it closes.</li>
     </ul>
-    <p>Change schedules in the UI, or load them from a file with <code>upkeepctl</code> or the API. They are one
-      document on the Upkeep server, with a revision number. A change shows what is different, and is refused if
+    <p>Make and change schedules in the UI. <code>upkeepctl</code> and the API can do the same, and there is no file to
+      edit. They are one document on the Upkeep server, with a revision number. A change shows what is different, and is refused if
       somebody else changed the schedules in the meantime. Every change is logged with who and why. Pausing is kept
       apart: a change never resumes a paused schedule.</p>
+    <p>When the job fails on an agent, the schedule stops, unless you turn that off for it. The agents that are left
+      are skipped, and the schedule is blocked until the job has passed there, or until somebody resumes it anyway.</p>
     <p class="note">Not built yet. The commands and the document's format are described here as each increment
       delivers them.</p>
   </div>

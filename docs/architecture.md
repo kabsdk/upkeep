@@ -85,9 +85,6 @@ patch:
   post_check: *checks
 ```
 
-[Decision 21](decisions.md) will replace these fixed phases with the owner's
-own list of steps, once its open points are settled.
-
 Every run goes through the same phases, in this order. A phase that isn't
 configured is skipped.
 
@@ -264,14 +261,9 @@ who, why and what changed.
   has changed since. So the UI, `upkeepctl` and other programs never silently
   overwrite each other. The UI tries again by itself when the other change
   was to another schedule.
-- `upkeepctl schedules get` writes the document to a file, with its revision.
-  `upkeepctl schedules apply` puts it back.
-- `upkeepctl schedules seed` loads a file only into a server that has never
-  had schedules. Use it from an installation that runs again and again; what
-  people change in the UI later stays.
-- `upkeepctl schedules apply --force` makes the file win, for those who keep
-  the schedules in git and nowhere else.
-- A paused schedule stays paused through all of this.
+- The API is the only way in, and the UI and `upkeepctl` are its clients. The
+  server reads no file with schedules, and a new server has none.
+- A paused schedule stays paused when it is changed.
 
 **When a schedule runs.** On chosen days of the week, in the Upkeep server's
 time zone, and either
@@ -284,6 +276,17 @@ time zone, and either
 
 A start that was missed, because the server was down or the schedule paused,
 isn't made up. A run keeps the settings it started with.
+
+**When an agent fails** ([decision 23](decisions.md), partly proposed), the
+schedule stops, unless it is set to go on. Agents that already run finish, the
+rest of that run is skipped, and the schedule is **blocked**: it keeps its
+settings but starts no run. It goes on by itself once the job has passed on
+every agent that failed, or when a person resumes it anyway. A run that ended
+Failed or Blocked counts as a failure; Deferred, Refused and Aborted don't. So
+paused means that a person stopped it, and blocked that a failure did.
+
+A person can also stop one run of a schedule: agents that run finish, and no
+other starts.
 
 **Schedules and groups are kept apart.** A schedule decides when. A group
 decides who may be down together. If ldap01 and ldap02 end up in schedules
@@ -477,9 +480,11 @@ Raft), never two. Two nodes can't tell a dead peer from a cut network.
     In the list of groups, those that run or need attention come first.
   - **A schedule:** its agents against its last runs, as a grid, and who
     changed it, when and why. Pause, resume, run now and edit are here.
-    Pausing says what it does to a run that is going on.
+    Pausing says what it does to a run that is going on. A blocked schedule
+    says which run blocked it. A run of a schedule can be stopped.
   - **The schedule editor:** the job, the groups and agents in order, the
-    days, an exact time or a window, and how many at a time. Beside it are the
+    days, an exact time or a window, how many at a time, and whether a
+    failure stops it. Beside it are the
     next runs, how long past runs say it takes, and warnings: an agent
     without the job, an agent that another schedule has too, a window that may
     be too short. Saving shows what changes and asks why. Leaving with changes
