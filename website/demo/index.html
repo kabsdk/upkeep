@@ -308,8 +308,8 @@ const DEF=[
  ['lb01','lb','lb'],['lb02','lb','lb'],['ldap01','ldap','ldap'],['ldap02','ldap','ldap'],
  ['k3s01','k3s','k3s'],['k3s02','k3s','k3s'],['k3s03','k3s','k3s'],
  ['ceph01','ceph','ceph'],['ceph02','ceph','ceph'],['ceph03','ceph','ceph'],
- ['patch01',null,'upkeep'],['jen01',null,'jen'],['ha02',null,'ha'],['app01',null,'app',{compose:'/srv/compose/apps'}],
- ['game01',null,'game'],['plex01',null,'plex',{window:'02:00-05:00'}],['matrix01',null,'matrix',{compose:'/srv/compose/matrix'}],
+ ['patch01',null,'upkeep'],['jen01',null,'jen'],['ha02',null,'ha'],['app01',null,'app'],
+ ['game01',null,'game'],['plex01',null,'plex',{window:'02:00-05:00'}],['matrix01',null,'matrix'],
  ['backup01',null,'backup'],['storage01',null,'storage'],
 ];
 const GORD=['lb','ldap','k3s','ceph'];
@@ -322,7 +322,7 @@ const CHK={
  upkeep:[C('unit-active','upkeep-server.service'),C('tcp','127.0.0.1:8443')],
  jen:[C('unit-active','jenkins.service'),C('http','http://127.0.0.1:8080/login')],
  ha:[C('http','http://127.0.0.1:8123/')],
- app:[C('unit-active','docker.service'),C('compose-healthy','/srv/compose/apps')],
+ app:[C('unit-active','docker.service'),C('http','http://127.0.0.1:8080/status')],
  game:[C('unit-active','gameserver.service')],
  plex:[C('unit-active','plexmediaserver.service'),C('http','http://127.0.0.1:32400/identity')],
  matrix:[C('unit-active','docker.service'),C('http','http://127.0.0.1:8008/health')],
@@ -336,7 +336,6 @@ const GRP={
  ceph:{peer:[C('tcp','{peer}:3300')],shared:[]},
 };
 const SVC={lb:['haproxy.service'],ldap:['slapd.service'],k3s:['k3s.service'],ceph:[],upkeep:['upkeep-server.service'],jen:['jenkins.service'],ha:['docker.service'],app:['docker.service'],game:['gameserver.service'],plex:['plexmediaserver.service'],matrix:['docker.service'],backup:[],storage:['nfs-server.service']};
-const COMPOSE={apps:['traefik','nextcloud','vaultwarden','gitea'],matrix:['synapse','postgres','element']};
 const PODS={k3s01:['media/jellyfin-7c9d8f6b5-x2lpk','monitoring/grafana-6f8b9c7d4-7qzrt','default/whoami-5d8f7c9b6-k2mfn'],k3s02:['media/postgres-0','monitoring/prometheus-0','web/blog-84c7d9f5b-9mtzq'],k3s03:['web/wiki-6c9f8d7b5-p4kxw','media/sonarr-5b8c7d6f9-h2rnv','monitoring/alertmanager-0']};
 // [name, version, size in MB, install or upgrade, security]
 const POOL=[['openssl-libs','1:3.2.2-6.el9_5.1',2.3,'u',1],['openssl','1:3.2.2-6.el9_5.1',1.4,'u',1],['glibc','2.34-125.el9_5.3',2.0,'u',1],['glibc-common','2.34-125.el9_5.3',.3,'u',1],['systemd','252-46.el9_5.3',4.2,'u',0],['systemd-libs','252-46.el9_5.3',.7,'u',0],['curl','7.76.1-31.el9_5.1',.3,'u',1],['libcurl','7.76.1-31.el9_5.1',.3,'u',1],['sudo','1.9.5p2-10.el9_5.1',1.0,'u',1],['python3-libs','3.9.21-1.el9_5',7.8,'u',0],['tzdata','2024b-2.el9',.8,'u',0],['libxml2','2.9.13-6.el9_5.2',.7,'u',1],['NetworkManager','1:1.48.10-5.el9_5',2.3,'u',0],['openssh-server','8.7p1-43.el9_5',.5,'u',1],['openssh-clients','8.7p1-43.el9_5',.7,'u',1],['krb5-libs','1.21.1-4.el9_5',.8,'u',1],['vim-minimal','2:8.2.2637-21.el9_5',.7,'u',0],['rsync','3.2.3-20.el9_5.1',.4,'u',0],['expat','2.5.0-3.el9_5.1',.1,'u',1],['iptables-libs','1.8.10-5.el9_5',.4,'u',0],['microcode_ctl','4:20240910-1.el9_5',8.0,'u',0],['bind-libs','32:9.16.23-24.el9_5',1.3,'u',1],['libssh','0.10.4-13.el9_5',.2,'u',1],['pam','1.5.1-22.el9_5',.6,'u',0]];
@@ -351,13 +350,12 @@ const SCH=[
  {name:'apps',job:'patch',targets:['app01','game01','plex01','matrix01','backup01'],day:0,from:'02:00',to:'05:00',conc:1,join:11},
  {name:'lb-ldap',job:'patch',targets:['group:lb','group:ldap'],day:1,from:'02:00',to:'04:00',conc:2,join:9},
  {name:'k3s',job:'patch',targets:['group:k3s'],day:2,from:'02:00',to:'05:00',conc:1,join:7},
- {name:'compose',job:'compose-update',targets:['app01','matrix01'],day:3,from:'04:00',to:'05:00',conc:1,join:11},
  {name:'storage',job:'patch',targets:['group:ceph','storage01'],day:5,from:'03:00',to:'07:00',conc:1,join:4},
  {name:'daily-check',job:'check',targets:['group:lb','group:ldap','group:k3s','group:ceph','patch01','jen01','ha02','app01','game01','plex01','matrix01','backup01','storage01'],day:null,from:'06:00',to:'07:00',conc:4,join:13},
 ];
 // The schedules are one document with a revision, applied with upkeepctl or Ansible. A pause is kept apart from it.
 let DOC={rev:0,t:0,who:''};
-const REVS=[[13,'added daily-check'],[12,'added tools and upkeep-server'],[11,'added apps and compose'],[9,'added lb-ldap'],[7,'added k3s'],[4,'added storage']];
+const REVS=[[13,'added daily-check'],[12,'added tools and upkeep-server'],[11,'added apps'],[9,'added lb-ldap'],[7,'added k3s'],[4,'added storage']];
 function applyDoc(who,what){DOC={rev:DOC.rev+1,t:now(),who};act('person',`${esc(who)} applied revision ${DOC.rev} of the <a href="#/schedules">schedules</a>: ${esc(what)}.`)}
 function pauseSched(sc,who,reason){sc.paused=sc.paused?null:{t:now(),who,reason};act('person',`${esc(who)} ${sc.paused?'paused':'resumed'} schedule ${scL(sc)}${reason?`: “${esc(reason)}”`:''}`);dirty()}
 const scL=sc=>`<a href="#/schedule/${sc.name}">${sc.name}</a>`;
@@ -383,7 +381,6 @@ function jobsFor(a){
  if(k==='ceph'){p.pre=[C('ceph-ok-to-stop'),...ck];p.drain=[LIB+'jobs/ceph-maintenance','enter'];p.undrain=[LIB+'jobs/ceph-maintenance','exit'];p.post=[...ck,C('ceph-health-ok')];p.retry={every:60,give:12*3600}}
  J.patch=p;
  J.reboot={disruptive:true,pre:p.pre,drain:p.drain,undrain:p.undrain,reboot:'always',post:p.post,retry:p.retry};
- if(a.x.compose)J['compose-update']={disruptive:true,run:[LIB+'jobs/compose-update',a.x.compose],post:[...ck]};
  return J;
 }
 const PH=['pre','lease','drain','run','reboot','undrain','post','unlease'];
@@ -455,7 +452,6 @@ function checkRun(a,argv,P){
    return ok(['HEALTH_OK',`OSD(s) ${n*2-2},${n*2-1} are ok to stop without reducing availability or risking data, provided there are no other concurrent failures or interventions.`,`quorum should be preserved (${G.ceph.members.filter(x=>x!==a.id).map(x=>A[x].host).join(',')}) after stopping [${a.host}]`])}
   case 'ceph-health-ok':return now()<a.healT?bad(1,[`HEALTH_WARN Degraded data redundancy: ${rint(900,4000)}/1236120 objects degraded, ${rint(4,30)} pgs degraded`]):ok(['HEALTH_OK']);
   case 'zfs-pool-ok':return a.resilver?bad(12,["pool 'tank' is resilvering (41% done)"]):ok(["pool 'tank' is healthy",`zfs module built for ${K(a.kinst)}`]);
-  case 'compose-healthy':return ok(['4 of 4 stacks up, 11 containers healthy']);
   case 'borg-repo-ok':if(a.x.borgBad||a.x.borgFlaky>0){if(a.x.borgFlaky>0)a.x.borgFlaky--;return bad(2,['Failed to create/acquire the lock /srv/borg/lab/lock.exclusive (timeout).'])}return ok(['/srv/borg/lab: 214 archives, newest 01:12, consistent']);
  }
  return ok([]);
@@ -567,12 +563,6 @@ async function runScript(r,pi,p,a,d){
   await facts(r,pi,a,{'updates.pending':0,'updates.installed':pk.length,summary:sum});
   if(rb)await E([[.05,'ex','exit 10']]);
   return {exit:rb?10:0,note:`“${sum}”`};
- }
- if(s==='compose-update'){
-  const dir=d.run[1],svc=COMPOSE[base(dir)]||['app'],upd=svc.filter(()=>R()<.45),stk=base(dir);
-  await E([[.4,'cmd2',`docker compose -f ${dir}/compose.yaml pull`],...svc.map(x=>[rnd(1,5),'out',` ${x} ${upd.includes(x)?'Pulled':'Pulled (image is up to date)'}`]),[.4,'cmd2',`docker compose -f ${dir}/compose.yaml up -d --remove-orphans`],...svc.flatMap(x=>upd.includes(x)?[[.6,'out',` Container ${stk}-${x}-1  Recreate`],[2,'out',` Container ${stk}-${x}-1  Recreated`],[1.5,'out',` Container ${stk}-${x}-1  Started`]]:[[.2,'out',` Container ${stk}-${x}-1  Running`]])]);
-  await facts(r,pi,a,{summary:upd.length?`${pl(upd.length,'container')} recreated`:'all images up to date'});
-  return {exit:0,note:`“${r.facts.summary}”`};
  }
  return {exit:0};
 }
@@ -759,7 +749,7 @@ async function buildHistory(){
  }
  for(const [w,what] of REVS)ev.push([T0-w*7*DAY-10*HOUR,()=>applyDoc('ansible',what)]);
  ev.push([T0-9*DAY+12.6*HOUR,()=>applyDoc('ansible','storage now ends at 07:00, not 06:00')]);
- ev.push([T0-DAY+13.2*HOUR,()=>pauseSched(SCH.find(x=>x.name==='compose'),'alice (admin)','matrix01 moves to a new Synapse first')]);
+ ev.push([T0-DAY+13.2*HOUR,()=>pauseSched(SCH.find(x=>x.name==='storage'),'alice (admin)','new disks in ceph02 this week')]);
  for(const [t,h,job,who,reason] of ADHOC)ev.push([t,()=>runJob(A[F(h)],job,{type:'person',who,reason})]);
  for(const [t,h,len] of NETBLIP)ev.push([t,async()=>{const a=A[F(h)];setConn(a,'lost','connection lost: no keepalive answer for 60 s');await sleep(len/1000);setConn(a,'online',`reconnected after ${el(len)}; sent the spooled output`)}]);
  for(const [t,f] of ev)hpush(t,()=>{f()});
@@ -1214,12 +1204,12 @@ const DEMO=[
   ['publish',()=>'Publish new updates (kernel 16)','New packages appear in the mirrors. Agents see them at their next check; run the daily-check schedule now to see the facts change.',()=>{KREL.push([16,now()]);for(const a of all())a.pkgT=Math.min(a.pkgT,now()-6*DAY);toast('Published')}],
  ]],
  ['Changing the schedules',[
-  ['apply',()=>`Ansible moves compose to ${SCH.find(x=>x.name==='compose').from==='04:00'?'03:00':'04:00'}`,'The schedules get a new revision. If compose is paused, it stays paused: only a person resumes it.',()=>{const sc=SCH.find(x=>x.name==='compose'),b=sc.from==='04:00';[sc.from,sc.to]=b?['03:00','04:00']:['04:00','05:00'];sc.nextT=nextFire(sc,now());applyDoc('ansible',`compose now runs ${sc.from}–${sc.to}`);toast(`Revision ${DOC.rev} applied`)}],
+  ['apply',()=>`Ansible moves storage to ${SCH.find(x=>x.name==='storage').from==='03:00'?'02:00':'03:00'}`,'The schedules get a new revision. If storage is paused, it stays paused: only a person resumes it.',()=>{const sc=SCH.find(x=>x.name==='storage'),b=sc.from==='03:00';[sc.from,sc.to]=b?['02:00','06:00']:['03:00','07:00'];sc.nextT=nextFire(sc,now());applyDoc('ansible',`storage now runs ${sc.from}–${sc.to}`);toast(`Revision ${DOC.rev} applied`)}],
   ['stale',()=>'Apply an old copy of the schedules','Someone edits a copy from before the last apply. The Upkeep server refuses it, so nobody\'s change is lost.',()=>{act('person',`alice (admin) tried to apply <a href="#/schedules">schedules</a> that started from revision ${DOC.rev-1}. The current one is ${DOC.rev}, so it was refused and nothing changed.`);toast('Refused: not the current revision');go('#/activity?f=person')}],
  ]],
  ['A hijacked Upkeep server',[
   ['both',()=>'Patch ldap01 and ldap02 at the same time','The second one finds the lease taken and is deferred. Nothing breaks.',()=>{for(const h of ['ldap01','ldap02'])runJob(S(h),'patch',{type:'person',who:'hijacked server',reason:'both at once'});go('#/group/ldap')}],
-  ['nojob',()=>'Ask plex01 for compose-update','plex01 has no such job in its config, so the agent refuses. The server can only name jobs; it can\'t define them.',()=>{const a=S('plex01'),n=(a.jobN['compose-update']||0)+1;runJob(a,'compose-update',{type:'person',who:'hijacked server',reason:'run a job it doesn\'t have'});go(`#/agent/${a.id}/compose-update/${n}`)}],
+  ['nojob',()=>'Ask plex01 for a job called wipe','plex01 has no such job in its config, so the agent refuses. The server can only name jobs; it can\'t define them.',()=>{const a=S('plex01'),n=(a.jobN.wipe||0)+1;runJob(a,'wipe',{type:'person',who:'hijacked server',reason:'run a job it doesn\'t have'});go(`#/agent/${a.id}/wipe/${n}`)}],
   ['forge',()=>'Forge a lease grant for lb02','lb02 checks the signature against the Upkeep CA and the keeper\'s name, and drops it.',()=>{const a=S('lb02');a.cev.unshift([now(),'dropped a lease grant: not signed by keeper lb01, nonce unknown']);act('alert',`${aL(a)} dropped a forged lease grant: not signed by ${F('lb01')}, and its nonce answers no request.`);toast('lb02 dropped the forged grant')}],
  ]],
 ];

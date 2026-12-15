@@ -156,10 +156,16 @@ group:
 #       - [/usr/libexec/upkeep/checks/ceph-health-ok]
 #     post_check_retry: {retry_every: 1m, give_up_after: 12h}
 #
-# app01 and matrix01 (single): one more job.
-#   compose-update:
+# matrix01 (single): its patch also updates containers. Upkeep has nothing for
+# that, so run names a script of your own: it calls dnf-patch, then does the
+# rest, and ends with the exit code that is true for both. That is 10 if a
+# reboot is needed, and 11 only if neither changed anything, because 11 skips
+# post_check.
+#   patch:
 #     disruptive: true
-#     run: [/usr/libexec/upkeep/jobs/compose-update, /srv/compose/matrix]
+#     pre_check: *checks
+#     run: [/usr/local/libexec/patch-with-containers]
+#     reboot: if_requested
 #     post_check: *checks
 
 # The agent opens no port of its own. It writes its metrics (blocked since,

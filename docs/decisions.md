@@ -32,6 +32,10 @@ lives in the `upkeep_scripts` Ansible role, versioned and tested with Upkeep.
   "pre-check, run, post-check" with nothing else, where scripts reboot by
   themselves. No script can hold the group's lease across its own reboot, and
   the checks between installing and rebooting would be lost.
+- **Compose stacks are out of scope, in the scripts too** (the owner, 15
+  December 2026). Whoever wants them updated does it in their own patch
+  script. They then share the patch's checks, lease and reboot, with no second
+  job or schedule to keep in step.
 
 ### 2. The agent owns phases and reboots
 

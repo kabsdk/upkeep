@@ -433,6 +433,8 @@ Raft), never two. Two nodes can't tell a dead peer from a cut network.
 ## What Upkeep won't do
 
 - Know packages, kernels, package managers or clusters. Scripts do.
+- Update containers, not even in the scripts that come with it. Your own patch
+  script can, in the same run.
 - Roll anything back. A blocked agent waits for a person.
 - Run a command it was sent. There is no remote shell.
 - Hold checks, jobs or groups on the server.
@@ -453,8 +455,12 @@ not code in the agent.
 | `checks/ceph-ok-to-stop`, `checks/ceph-health-ok` | ceph01-03 | `ok-to-stop` for its daemons; HEALTH_OK |
 | `checks/ceph-not-in-maintenance` | k3s01-03 | exit 12 while a Ceph node is in maintenance |
 | `checks/zfs-pool-ok` | storage01 | pool clean, no resilver, module built for the installed kernel |
-| `jobs/compose-update` | app01, matrix01 | pull and restart the given Compose stacks |
 | `checks/tcp`, `checks/unit-active`, and per-service checks | everywhere | |
+
+Containers aren't in it ([decision 1](decisions.md)). A machine that should
+update its Compose stacks does it in a patch script of its own, which calls
+`dnf-patch` and then updates them. It exits 11 only if neither changed
+anything, because 11 skips Post-check.
 
 ## What it's built from
 
@@ -470,9 +476,10 @@ a cloud. dnf-automatic has no groups, and kured covers only Kubernetes.
 
 ## First deployment: the lab
 
-- **What it replaces.** The Jenkins autopatch and Compose update jobs, their
-  SSH rules, and the su_autopatch and su_compose_update accounts. After that,
-  Jenkins can go.
+- **What it replaces.** The Jenkins autopatch job, its SSH rules and the
+  su_autopatch account. The Compose update job isn't part of Upkeep: it goes
+  once the lab's own patch script for app01 and matrix01 updates their stacks.
+  After that, Jenkins can go.
 - **Where the Upkeep server runs.** patch01.infra.aslot-int.dk, its own VM in
   the services network: not in k3s, which would drain it, and not in VLAN
   113. Agents reach it directly on port 8443.
