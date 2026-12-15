@@ -445,25 +445,33 @@ Raft), never two. Two nodes can't tell a dead peer from a cut network.
     runs, the text in their output, and "Run patch on ldap01". The Upkeep
     server keeps the index for it. When no agent matches by name, group or
     status, facts count too: `kernel` lists every agent with its kernel.
-  - **Agents**, the landing page: one table, sorted by name. It can show only
-    one group, the singles, one status, or those that need attention. Each
-    agent has **one** status, the first of these that is true: refused,
+  - **Agents**, the landing page: one table, sorted by name. A click on a
+    column's title opens the values in that column, with how many agents have
+    each, to tick and untick: "Blocked" and "Running patch" under Status, days
+    under Next change. Nothing ticked shows everything. The same menu sorts.
+    What is ticked stands above the table and in the page's address, so a
+    filtered list can be bookmarked. Each agent has **one** status, the first of these that is true: refused,
     quarantined, lost, down, blocked, config differs, running, certificate
     expires, reboot pending, paused, online. Beside it are its last run, green
     or red, and its next disruptive one. A job that failed or was deferred
     stays the last run, and under Needs attention, until that job passes, so a
     later check doesn't hide it.
-  - **An agent:** its jobs, like a Jenkins server's, and the runs of one job.
-    A run is a bar of its named steps, each as wide as it took, and
-    underlined while it held the group's lease. Any number of steps fits.
-    Then its facts, its connection and its config.
+  - **An agent:** a table of its jobs, like a Jenkins server's: each job with
+    its steps under its name, its last run, the runs before that, and its
+    next. Then its facts, its connection and its config.
+  - **A job on an agent** has a page of its own: its steps in order, with the
+    part that needs the group's lease underlined, and its runs. A run is a bar
+    of those steps, each as wide as it took. Any number of steps fits.
   - **A run:** its steps on the left, with their time, and the output on the
     right, live, with search in it. It opens at the step that failed. One
     line says what went wrong, whether anything was changed or put back, and
     what to do. Its facts, before and after, are beside the output. Abort and
     Run again.
-  - **A group:** a board of its members that shows who holds the lease, and
-    a time line of each past round, so you can see who was out when.
+  - **A group:** on top, whether something is running now: which job, what
+    each member is doing, who holds the lease and who waits for it, or when
+    the next run is. Below it, one line for each past run over the group: its
+    result, its members, when and how long. A line opens the time line, which
+    shows who was out when.
   - **A schedule:** its agents against its last runs, as a grid, and who
     changed it, when and why. Pause, resume, run now and edit are here.
     Pausing says what it does to a run that is going on.

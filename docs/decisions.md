@@ -351,7 +351,7 @@ jobs:
       - name: failback
         lease: true
         run: [/usr/local/libexec/pg-failback]
-      - name: check
+      - name: post-check
         lease: true
         run: [/usr/local/libexec/pg-cluster-ok]
         retry: {every: 30s, for: 1h}

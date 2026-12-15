@@ -14,6 +14,7 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 - Schedules can be changed in the UI, as well as by `upkeepctl` and the API: days, an exact time or a time window, and
   what they run on. Every change is logged with who, why and what changed (decision 18).
 - The UI no longer names Ansible or any other tool that writes the config.
-- A run's facts are shown from before and after the change (decision 22). The agent list is sorted by name and can show
-  one group or one status. A pending reboot says which run asked for it and what it waits for.
+- A run's facts are shown from before and after the change (decision 22). The agent list is sorted by name, and a
+  click on a column's title filters it with tick boxes, the day of the next change too. A pending reboot says which run asked for it and what it waits for.
+- Each job on an agent has a page of its own in the UI demo, and a group's page says on top what is running now.
 - Proposed decision 21: a job is the owner's list of steps, and the owner says which of them need the lease.
