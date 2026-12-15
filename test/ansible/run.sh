@@ -1,0 +1,219 @@
+#!/usr/bin/env bash
+# The agent role's test: kabsdk.upkeep.agent run on a machine with systemd (a container, reached with the docker
+# connection), as people run it: as a user of its own, deploy, with become through sudo.
+#   1. A first run in check mode passes and changes nothing. A first run installs the agent and writes a config the
+#      agent accepts, root's and mode 0640, and shows the agent's warnings (the certificates aren't there yet).
+#   2. A second run changes nothing.
+#   3. A job whose script isn't there fails the run with the agent's own message, at its field, in check mode too, and
+#      the installed config stays as it was.
+#   4. Settings that would overwrite what the role writes are refused before anything changes.
+#   5. A new job changes the config, and the agent accepts it.
+#   6. A command argument Ansible's YAML 1.1 turns into a number (22:00 is 1320), a template that gives a number, and
+#      a job named on (true in YAML 1.1) are refused, each naming what to quote.
+#   7. A directory above a script that became writable by others fails the run, in check mode too, though the config
+#      didn't change.
+# Usage: test/ansible/run.sh [IMAGE] (make ansible-test). IMAGE, or BASE_IMAGE, is almalinux:9 unless given, such as
+# ubuntu:24.04; KEEP=1 leaves the container running.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+repo=$PWD
+[ -x bin/upkeep-agent ] || { echo "bin/upkeep-agent is missing: make build first" >&2; exit 1; }
+
+[ $# -le 1 ] || { echo "usage: $0 [IMAGE]" >&2; exit 2; }
+base=${1:-${BASE_IMAGE:-almalinux:9}}
+tag=upkeep-ansible-test:$(echo "$base" | tr ':/' '--')
+name=upkeep-ansible-web01
+work=$(mktemp -d)
+cleanup() {
+	if [ "${KEEP:-}" = 1 ]; then echo "KEEP=1: container $name and $work are left"; return; fi
+	docker rm -f "$name" >/dev/null 2>&1 || true
+	rm -rf -- "${work:?}"
+}
+trap cleanup EXIT
+pass=0
+ok() { pass=$((pass + 1)); echo "PASS $*"; }
+fail() { echo "FAIL $*" >&2; exit 1; }
+
+# A machine with systemd, Python for Ansible and sudo for become, and nothing of Upkeep's.
+case "$base" in
+ubuntu* | debian*) install='apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q systemd systemd-sysv python3 sudo && apt-get clean' ;;
+*) install='dnf install -y -q systemd procps-ng python3 sudo && dnf clean all' ;;
+esac
+printf 'FROM %s\nRUN %s\nRUN echo "Defaults !pam_acct_mgmt" > /etc/sudoers.d/test && chmod 0440 /etc/sudoers.d/test\nRUN useradd -m deploy && echo "deploy ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/deploy && chmod 0440 /etc/sudoers.d/deploy\nSTOPSIGNAL SIGRTMIN+3\nCMD ["/sbin/init"]\n' \
+	"$base" "$install" | docker build -q -t "$tag" - >/dev/null
+docker rm -f "$name" >/dev/null 2>&1 || true
+docker run -d --name "$name" --hostname web01.test.example --privileged --cgroupns=private \
+	--tmpfs /run --tmpfs /run/lock --tmpfs /tmp "$tag" >/dev/null
+for _ in $(seq 60); do
+	case "$(docker exec "$name" systemctl is-system-running 2>/dev/null || true)" in running | degraded) break ;; esac
+	sleep 1
+done
+
+# The collection as people install it, from this checkout.
+mkdir -p "$work/collections/ansible_collections/kabsdk"
+ln -s "$repo/ansible" "$work/collections/ansible_collections/kabsdk/upkeep"
+export ANSIBLE_COLLECTIONS_PATH="$work/collections:$HOME/.ansible/collections:/usr/share/ansible/collections"
+export ANSIBLE_FORCE_COLOR=0 ANSIBLE_NOCOLOR=1 ANSIBLE_HOST_KEY_CHECKING=0 ANSIBLE_RETRY_FILES_ENABLED=0
+
+cat >"$work/inventory.yml" <<EOF
+all:
+  hosts:
+    web01.test.example:
+      ansible_connection: community.docker.docker
+      ansible_host: $name
+      ansible_user: deploy
+  vars:
+    upkeep_server_name: patch01.test.example
+    upkeep_agent_binary: $repo/bin/upkeep-agent
+    upkeep_agent_group:
+      name: web
+      members: [web01.test.example, web02.test.example]
+      peer_check:
+        - [/usr/libexec/upkeep/checks/tcp, "{peer}:443"]
+EOF
+cat >"$work/jobs.yml" <<'EOF'
+ports: ["127.0.0.1:443", "127.0.0.1:80"]
+service_checks: "{{ ['/usr/libexec/upkeep/checks/tcp'] | product(ports) | list }}"
+upkeep_agent_jobs:
+  find-updates:
+    steps:
+      - name: list-updates
+        run: [/usr/libexec/upkeep/jobs/dnf-check]
+        timeout: 5m
+  patch:
+    steps:
+      - name: pre-check
+        run: "{{ service_checks }}"
+      - name: pause
+        lease: true
+        undo: resume
+        run: [/usr/libexec/upkeep/checks/tcp, pause]
+      - name: patch
+        lease: true
+        run: [/usr/libexec/upkeep/jobs/dnf-patch]
+      - name: reboot
+        lease: true
+        reboot: if_requested
+      - name: resume
+        lease: true
+        run: [/usr/libexec/upkeep/checks/tcp, resume]
+        retry: {every: 30s, for: 15m}
+      - name: post-check
+        lease: true
+        run: "{{ service_checks }}"
+        retry: {every: 30s, for: 1h}
+upkeep_agent_settings:
+  reboot_limit: {min_uptime: 2h, window: "02:00-05:00"}
+EOF
+
+play() { # play LOG [ansible-playbook args]: run the test playbook, output in LOG
+	local log=$1
+	shift
+	ansible-playbook -i "$work/inventory.yml" test/ansible/site.yml -e "@$work/jobs.yml" "$@" >"$log" 2>&1
+}
+changed() { sed -n 's/.*web01.test.example *: .*changed=\([0-9]*\).*/\1/p' "$1"; }
+config_sum() { docker exec "$name" sha256sum /etc/upkeep/agent.yaml | cut -d' ' -f1; }
+
+# 1. A first run, in check mode, then for real.
+play "$work/0.log" --check || { cat "$work/0.log"; fail "1: the first run in check mode failed"; }
+if docker exec "$name" test -e /usr/bin/upkeep-agent; then fail "1: check mode installed the program"; fi
+play "$work/1.log" || { cat "$work/1.log"; fail "1: the first run failed"; }
+out=$(docker exec "$name" upkeep-agent check-config) || fail "1: the agent refuses the config it was given: $out"
+grep -q '^/etc/upkeep/agent.yaml: ok$' <<<"$out" || fail "1: check-config said: $out"
+grep -q 'group   web: 2 members, keeper web01.test.example' <<<"$out" || fail "1: no group in: $out"
+grep -q 'find-updates  list-updates; never with the lease$' <<<"$out" || fail "1: no find-updates in: $out"
+patch1='patch         pre-check; with the lease: pause, patch, reboot (if requested), resume, post-check; point of no return: patch'
+grep -qF "$patch1" <<<"$out" || fail "1: no patch in: $out"
+docker exec "$name" grep -A20 'name: post-check' /etc/upkeep/agent.yaml | grep -q '127.0.0.1:80' || fail "1: the shared list of checks isn't in the config"
+grep -qF "$patch1" "$work/1.log" || { cat "$work/1.log"; fail "1: the run doesn't show which steps hold the lease"; }
+[ "$(docker exec "$name" stat -c '%U:%G %a' /etc/upkeep/agent.yaml)" = "root:root 640" ] || fail "1: owner or mode"
+[ "$(docker exec "$name" stat -c '%U:%G %a' /usr/bin/upkeep-agent)" = "root:root 755" ] || fail "1: the program"
+docker exec "$name" grep -q 'window: 02:00-05:00' /etc/upkeep/agent.yaml || fail "1: the settings aren't in the config"
+grep -q 'warning: tls.ca: /etc/upkeep/tls/ca.pem' "$work/1.log" || { cat "$work/1.log"; fail "1: the agent's warnings aren't shown"; }
+ok "1: the first run, as deploy with sudo, installs the agent and a config it accepts, and shows its warnings"
+
+# 2. Run again: nothing changes.
+play "$work/2.log" || { cat "$work/2.log"; fail "2: the second run failed"; }
+[ "$(changed "$work/2.log")" = 0 ] || { cat "$work/2.log"; fail "2: the second run changed something"; }
+if grep -q 'with the lease' "$work/2.log"; then fail "2: the jobs are shown although nothing changed"; fi
+ok "2: a second run changes nothing"
+
+# 3. A job whose script isn't there: refused by the agent, and the installed config is left alone.
+before=$(config_sum)
+jobs3='{"upkeep_agent_jobs": {"patch": {"steps": [{"name": "patch", "lease": true, "run": ["/usr/libexec/upkeep/jobs/apt-patch"]}]}}}'
+if play "$work/3c.log" --check -e "$jobs3"; then
+	fail "3: check mode passed a job whose script isn't there"
+fi
+grep -q 'jobs.patch.steps\[patch\].run: /usr/libexec/upkeep/jobs/apt-patch' "$work/3c.log" || { cat "$work/3c.log"; fail "3: no message in check mode"; }
+if play "$work/3.log" -e "$jobs3"; then
+	fail "3: a job whose script isn't there was installed"
+fi
+grep -q 'jobs.patch.steps\[patch\].run: /usr/libexec/upkeep/jobs/apt-patch' "$work/3.log" || { cat "$work/3.log"; fail "3: the agent's message isn't shown"; }
+if grep -q 'belongs to user' "$work/3.log"; then cat "$work/3.log"; fail "3: a warning about Ansible's own temporary directory"; fi
+[ "$(config_sum)" = "$before" ] || fail "3: the installed config changed"
+ok "3: a config the agent refuses isn't installed, and the agent's message says why"
+
+# 4. Settings that would overwrite the role's own parts.
+if play "$work/4.log" -e '{"upkeep_agent_settings": {"agent_name": "other.test.example"}}'; then
+	fail "4: settings overwrote agent_name"
+fi
+grep -q 'upkeep_agent_settings sets agent_name' "$work/4.log" || { cat "$work/4.log"; fail "4: no clear message"; }
+[ "$(config_sum)" = "$before" ] || fail "4: the installed config changed"
+ok "4: settings can't overwrite what the role writes"
+
+# 5. A new job. In check mode the run shows that a step lacks the lease, and what the agent warns about.
+forgot='{"upkeep_agent_jobs": {"patch": {"steps": [{"name": "patch", "run": ["/usr/libexec/upkeep/jobs/dnf-patch"]}, {"name": "reboot", "lease": true, "reboot": "if_requested"}]}}}'
+play "$work/5c.log" --check -e "$forgot" || { cat "$work/5c.log"; fail "5: the run in check mode failed"; }
+grep -q 'patch  patch; with the lease: reboot (if requested)' "$work/5c.log" || { cat "$work/5c.log"; fail "5: check mode doesn't show which steps hold the lease"; }
+grep -q 'warning: jobs.patch.steps\[reboot\]: only steps without the lease can ask for this reboot' "$work/5c.log" || { cat "$work/5c.log"; fail "5: check mode doesn't show the agent's warnings"; }
+jobs5='{"upkeep_agent_jobs": {"find-updates": {"steps": [{"name": "list-updates", "run": ["/usr/libexec/upkeep/jobs/dnf-check"]}]}, "update": {"steps": [{"name": "patch", "lease": true, "run": ["/usr/libexec/upkeep/jobs/dnf-patch"]}, {"name": "reboot", "lease": true, "reboot": "always"}, {"name": "post-check", "lease": true, "run": ["/usr/libexec/upkeep/checks/tcp", "127.0.0.1:443"]}]}}}'
+play "$work/5.log" -e "$jobs5" ||
+	{ cat "$work/5.log"; fail "5: the run failed"; }
+[ "$(changed "$work/5.log")" = 1 ] || { cat "$work/5.log"; fail "5: want exactly one change, the config"; }
+docker exec "$name" upkeep-agent check-config | grep -q 'update        with the lease: patch, reboot, post-check; point of no return: patch$' || fail "5: the new job isn't there"
+ok "5: a new job reaches the config"
+
+# 6. YAML 1.1: Ansible reads 22:00 as 1320.
+before=$(config_sum)
+printf 'upkeep_agent_jobs:\n  patch:\n    steps:\n      - name: pre-check\n        run:\n          - [/usr/libexec/upkeep/checks/tcp, 22:00]\n' >"$work/yaml11.yml"
+if play "$work/6.log" -e "@$work/yaml11.yml"; then
+	fail "6: a command part Ansible turned into a number was installed"
+fi
+grep -q 'jobs.patch.steps\[pre-check\].run\[0\]\[1\] is the number 1320, not text' "$work/6.log" || { cat "$work/6.log"; fail "6: no message naming the part"; }
+[ "$(config_sum)" = "$before" ] || fail "6: the installed config changed"
+printf 'ldap_port: 636\nupkeep_agent_jobs:\n  patch:\n    steps:\n      - name: pre-check\n        run: [/usr/libexec/upkeep/checks/tcp, "{{ ldap_port }}"]\n' >"$work/template.yml"
+if play "$work/6t.log" -e "@$work/template.yml"; then
+	fail "6: a template that gives a number was installed"
+fi
+grep -q 'jobs.patch.steps\[pre-check\].run\[1\] is the number 636, not text: .* end its template with | string' "$work/6t.log" ||
+	{ cat "$work/6t.log"; fail "6: no message for the template"; }
+printf 'upkeep_agent_jobs:\n  on:\n    steps:\n      - name: off\n        run: [/usr/libexec/upkeep/jobs/dnf-check]\n' >"$work/on.yml"
+if play "$work/6o.log" -e "@$work/on.yml"; then
+	fail "6: a job named on was installed as true"
+fi
+grep -q 'jobs has a job named the boolean true, not text' "$work/6o.log" || { cat "$work/6o.log"; fail "6: no message for the job name"; }
+grep -q 'jobs.True.steps\[0\].name is the boolean false, not text' "$work/6o.log" || { cat "$work/6o.log"; fail "6: no message for the step name"; }
+[ "$(config_sum)" = "$before" ] || fail "6: the installed config changed"
+ok "6: what Ansible's YAML 1.1 or a template changed is refused, naming what to quote"
+
+# 7. The machine changed under an unchanged config: a directory above a script is now writable by its group. The
+# variables are those of 5, so that the config doesn't change and only the check of the installed config can fail.
+# The check of the installed config is the one task that runs check-config with no file: validate gives it a copy.
+failed_check() { grep -q '^fatal: .*"cmd": \["/usr/bin/upkeep-agent", "check-config"\]' "$1"; }
+docker exec "$name" chmod 0775 /usr/libexec
+if play "$work/7c.log" --check -e "$jobs5"; then
+	docker exec "$name" chmod 0755 /usr/libexec
+	fail "7: the run in check mode passed with a script others can replace"
+fi
+if play "$work/7.log" -e "$jobs5"; then
+	docker exec "$name" chmod 0755 /usr/libexec
+	fail "7: the run passed with a script others can replace"
+fi
+docker exec "$name" chmod 0755 /usr/libexec
+grep -q 'directory /usr/libexec is writable by its group' "$work/7.log" || { cat "$work/7.log"; fail "7: no message"; }
+grep -q 'directory /usr/libexec is writable by its group' "$work/7c.log" || { cat "$work/7c.log"; fail "7: no message in check mode"; }
+failed_check "$work/7.log" || { cat "$work/7.log"; fail "7: another task failed"; }
+failed_check "$work/7c.log" || { cat "$work/7c.log"; fail "7: another task failed in check mode"; }
+ok "7: every run, in check mode too, checks the installed config, and fails when the machine changed under it"
+
+echo "all $pass passed on $base"

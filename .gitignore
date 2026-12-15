@@ -12,5 +12,6 @@
 .idea/
 *:Zone.Identifier
 
-# ansible-lint caches the collection here
+# ansible-lint caches the collection here, and Python its compiled filters
 /ansible/.ansible/
+__pycache__/
