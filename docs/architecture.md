@@ -403,9 +403,10 @@ Raft), never two. Two nodes can't tell a dead peer from a cut network.
     - a certificate expires within 30 days.
 - **UI.** Built around agents, like Jenkins around jobs.
   - **Fleet**, the landing page: a status line (connected, rebooting, lost,
-    blocked, running), what is running now, and Needs attention. Below them,
-    every agent under its group, singles last, with what it is doing now, its
-    last run per job and its next. A fact column is optional and off by
+    blocked, running), what is running now, how the schedule runs of the last
+    24 hours went, and Needs attention. Below them, every agent under its
+    group, singles last, with what it is doing now, its last run per job and
+    its next disruptive one. A fact column is optional and off by
     default.
   - **An agent:** its jobs, and for each job a stage view: runs as rows,
     phases as columns, with durations, the next run and the usual time per
@@ -420,9 +421,13 @@ Raft), never two. Two nodes can't tell a dead peer from a cut network.
     lease is one line; its file and log are folded away.
   - **Schedules:** each schedule and its runs, with every agent's phases side
     by side. Pause, resume and run now are here; changing a schedule is done
-    through the API, and the page says so.
+    through the API, and the page says how. It shows the document's revision,
+    who applied it and when. A paused schedule shows who paused it, since
+    when and why, here and under Needs attention; so does a paused agent.
+    Pausing says what it does to a run that is going on.
   - **Activity:** one feed of runs, connections, alerts and what people did.
-  - A tree of groups and agents on the left of every page but Fleet.
+  - A tree of groups, agents and schedules on the left of every page but
+    Fleet.
   - Schedules skip a blocked agent for disruptive jobs, and say so.
 
 ## What Upkeep won't do

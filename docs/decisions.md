@@ -250,8 +250,7 @@ schedules; the UI first for patching and day-to-day work.
   - Schedules in `server.yaml`, with no API.
   - A create, update and delete call per schedule: Ansible and `upkeepctl`
     would drift apart one schedule at a time.
-  - A schedule editor in the UI, as the demo has. It goes when the UI is
-    built.
+  - A schedule editor in the UI, as the first demo had.
 
 ### 19. Each way in takes one kind of credential
 
