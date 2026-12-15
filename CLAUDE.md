@@ -1,12 +1,13 @@
 # CLAUDE.md: standing rules for Upkeep
 
-Upkeep runs jobs on a fleet of Linux machines at the right time, and never on two members of a group at once. One
-Upkeep server decides **when**; each agent's config, written by Ansible, decides **what** a job does and **whether**
-it is safe.
+Upkeep runs the maintenance jobs you define on each Linux machine, one group member at a time, and doesn't let the
+next one start until the last is proven healthy. One Upkeep server decides **when**; each agent's config, written by
+Ansible, decides **what** a job does and **whether** it is safe.
 
 **Scope: a generic job runner** (decision 1). Upkeep knows steps, exit codes, output, groups, leases and reboots.
 It never knows a package manager, a kernel, a cluster or a service: that lives in scripts. Do not add an adapter, a
-parser of a tool's output, or a rollback (decision 4).
+parser of a tool's output, or a rollback (decision 4). What else it never does, such as commands and parameters typed
+when a job runs, or workflows across machines, is decision 25.
 
 **One server, no high availability** (decision 13). Nothing about safety depends on the server. Do not propose HA.
 

@@ -35,6 +35,7 @@ groups, Ceph and storage01.
 
 ## Later
 
-Revocation in full (decision 16), activity feed and alerts, the agent
-updating itself (open question 1), publishing the documentation on GitHub
-Pages.
+Limits on a job that the agent enforces itself, such as once a day or only at
+night (decision 25). Revocation in full (decision 16), activity feed and
+alerts, the agent updating itself (open question 1), publishing the
+documentation on GitHub Pages.

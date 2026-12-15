@@ -1,7 +1,8 @@
 # Upkeep
 
-Upkeep runs jobs on a fleet of Linux machines at the right time, and never on two members of a group at once. It
-replaces cron jobs and Jenkins jobs that SSH into machines to patch them.
+Upkeep runs the maintenance jobs you define on each Linux machine, one group member at a time, and doesn't let the
+next one start until the last is proven healthy. It replaces cron jobs and Jenkins jobs that SSH into machines to
+patch them.
 
 - An agent on each machine dials one Upkeep server and keeps a connection open. No machine opens a port.
 - The Upkeep server decides **when**: schedules, and people pressing Run.

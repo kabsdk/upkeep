@@ -8,9 +8,11 @@ order the rest comes, is in [roadmap.md](roadmap.md). The demo UI is in
 
 ## In short
 
-Upkeep runs jobs on machines, at the right time, and never on two members of
-a group at once. Every machine runs an agent, which keeps a connection open to
-the Upkeep server.
+Upkeep runs the maintenance jobs you define on each Linux machine, one group
+member at a time, and doesn't let the next one start until the last is proven
+healthy. "One at a time" goes for the steps that you mark with `lease: true`:
+only you know which ones take a machine down. Every machine runs an agent,
+which keeps a connection open to the Upkeep server.
 
 - The Upkeep server decides **when**: schedules, and people pressing Run.
 - Each agent's config, written by Ansible, decides **what** a job does and
@@ -573,9 +575,19 @@ Raft), never two. Two nodes can't tell a dead peer from a cut network.
 
 ## What Upkeep won't do
 
-- Know packages, kernels, package managers or clusters. Scripts do.
+The reasons are in [decision 25](decisions.md).
+
+- Know packages, kernels, package managers or clusters, or read a tool's
+  output. Scripts do.
 - Roll anything back. A blocked agent waits for a person.
 - Run a command it was sent. There is no remote shell.
+- Take a parameter, a file or a secret when a job is started. A job is always
+  run as the agent's config has it.
+- Run a workflow across machines, where one machine's job starts another's or
+  passes something on to it.
+- Let a fact decide anything. Only exit codes do.
+- Start a job because something happened. Schedules start jobs, and people do,
+  in the UI, with `upkeepctl` or through the API.
 - Hold checks, jobs or groups on the server.
 - Keep an inventory or report vulnerabilities; that's Telltale.
 

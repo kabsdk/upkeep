@@ -4,6 +4,7 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+- What Upkeep is for, and what it will never do, is decision 25.
 - A job is a list of steps that its owner names, and marks with `lease: true` where the group's lease is needed
   (decision 21). A step has `undo`, `timeout` and `retry` of its own.
 - `upkeep-agent check-config` reads `/etc/upkeep/agent.yaml` strictly and checks it: unknown keys, keys with no

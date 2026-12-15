@@ -5,11 +5,11 @@ complete agent config is in [agent.yaml](agent.yaml).
 
 ## In one paragraph
 
-Upkeep is a generic job runner for machines that must not all go down at
-once. The Upkeep server decides **when** a job runs. The agent's config,
-written by Ansible, decides **what** the job does and **whether** it is safe:
-a job is a list of steps that run scripts, and the Upkeep server can only ask
-for it by name. Upkeep knows no package manager, kernel or cluster. It knows
+Upkeep is a generic job runner for the maintenance of machines that must not
+all go down at once. The Upkeep server decides **when** a job runs. The
+agent's config, written by Ansible, decides **what** the job does and
+**whether** it is safe: a job is a list of steps that run scripts, and the
+Upkeep server can only ask for it by name. Upkeep knows no package manager, kernel or cluster. It knows
 steps, exit codes, output, groups, leases and reboots. Scripts may report
 facts, which Upkeep shows but never acts on. There is no rollback: an agent
 that ends unhealthy blocks until a person clears it. Each agent dials out and
@@ -382,10 +382,9 @@ jobs:
   `run`, `undrain` and so on), as this decision first said. Safer by default,
   but the owner has to learn Upkeep's words to describe their own work.
 
-**What the phases gave for free** needed rules of its own. They follow from
-the decision, but the owner hasn't confirmed each of them. They bind from the
-increment that runs jobs (increment 3), and can change until then. The full
-text is in [architecture.md](architecture.md), "Jobs and steps".
+**What the phases gave for free** needed rules of its own. The owner confirmed
+them on 15 December 2026. The full text is in
+[architecture.md](architecture.md), "Jobs and steps".
 
 1. **What a failure means.** In a step with the lease: Blocked, and the lease
    stays held. In one without it: Failed, what was done is put back, and the
@@ -398,13 +397,72 @@ text is in [architecture.md](architecture.md), "Jobs and steps".
    `undo`. Once it has started, a run can't be aborted. Once its first command
    has passed, exit 11 means go on and 12 is a failure.
 4. **The closing check** is the last step with the lease, with `retry`, which
-   also says that it may run again. The lease is never
-   given back without it: not at the end, not when a run ends early, and not
-   by `upkeep unblock`, which runs the same step.
+   also says that it may run again. The lease is never given back without it:
+   not at the end, not when a run ends early, and not by `upkeep unblock`,
+   which runs the same step.
 5. **What is tried again.** Only a step with `retry`.
 6. **A reboot that isn't allowed now** is skipped alone. The steps after it
    run, and the result says "reboot pending".
 7. **One job at a time.** An agent that runs a job refuses another.
+
+### 24. A command's program is never a shell, an interpreter or a launcher
+
+Decided by the owner, 15 December 2026.
+
+`[/usr/bin/python3, /srv/backup.py]` and `[/bin/sh, -c, "..."]` are refused,
+as are `env`, `nice`, `sudo` and their like. The script's own path is the
+program, and its `#!` line says what runs it.
+
+- **Why:** the agent checks that root alone can write the program and the
+  interpreter of its `#!` line. It can't check what an interpreter finds in
+  its arguments: `python3` is root's, and `/srv/backup.py` may be anybody's.
+  `sh -c` is also the shell string that Upkeep never runs.
+- **What it isn't:** a defence against root. It catches a mistake, from a list
+  of the usual programs. An argument that is a program itself gets a warning,
+  which says so if others can write that file.
+- **A script of your own** may have such a name, such as a check called `time`:
+  the agent checks the interpreter in its `#!` line.
+
+### 25. Upkeep is for maintenance, and what it will never do
+
+Decided by the owner, 15 December 2026.
+
+> Upkeep runs the maintenance jobs you define on each Linux machine, one group
+> member at a time, and doesn't let the next one start until the last is
+> proven healthy.
+
+Since decision 21 a job can be anything: a certificate, a deployment, a
+backup. That is fine, but it doesn't make Upkeep a general automation engine.
+What it adds to a script is a lease that survives the reboot and the failure,
+and a closing check before the next member may go.
+
+**The test for a new feature:** does it make it safer to take a machine out of
+service and put it back? If not, it belongs in a script or in another tool.
+
+Upkeep never gets:
+
+- **Commands, parameters or environment variables typed when a job starts.** A
+  job runs as the agent's config has it, or not at all.
+- **Files or secrets sent with a job.** Scripts read their secrets from files
+  that Ansible wrote on the machine.
+- **Workflows across machines**, where one machine's job starts another's or
+  passes something on to it.
+- **Conditions on facts.** A fact never starts, skips or fails anything. A
+  script's exit code can hold a job back (12), but never start one.
+- **Jobs started by an event**, such as a webhook. A program with an API token
+  may ask for a job by name, as a person does.
+- **Parsers of a tool's output** (decision 1) and **rollback** (decision 4).
+
+- **Why:** most of it follows from decisions 3, 4, 6 and 21, and from the
+  rule that nothing a person or the server typed reaches a script. It is
+  written down because each of these is a normal feature elsewhere, and
+  somebody will ask for it. Rundeck, Semaphore, AWX and Jenkins do them well.
+- **The old sentence**, "never on two members of a group at once", was only
+  true for jobs that take the lease.
+- **Later:** optional limits on a job, such as once a day or only at night,
+  which the agent enforces itself. A restore or a failover at the wrong moment
+  does harm, and whoever controls the server can start one. Until then
+  `remote: false` lets only root on the machine start such a job.
 
 ## Proposed: waiting for your OK
 
@@ -420,23 +478,6 @@ text is in [architecture.md](architecture.md), "Jobs and steps".
 
 Until it is revoked, a stolen key can block its group but not take it down,
 because every other member checks its peers' services directly.
-
-### 24. A command's program is never a shell, an interpreter or a launcher
-
-Already in the agent's checks, which refused only `env` before. `[/usr/bin/python3,
-/srv/backup.py]` and `[/bin/sh, -c, "..."]` are refused, as are `env`, `nice`,
-`sudo` and their like. The script's own path is the program, and its `#!` line
-says what runs it.
-
-- **Why:** the agent checks that root alone can write the program and the
-  interpreter of its `#!` line. It can't check what an interpreter finds in
-  its arguments: `python3` is root's, and `/srv/backup.py` may be anybody's.
-  `sh -c` is also the shell string that Upkeep never runs.
-- **What it isn't:** a defence against root. It catches a mistake, from a list
-  of the usual programs. An argument that is a program itself gets a warning,
-  which says so if others can write that file.
-- **A script of your own** may have such a name, such as a check called `time`:
-  the agent checks the interpreter in its `#!` line.
 
 ## Still open
 

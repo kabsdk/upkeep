@@ -3,7 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Upkeep documentation</title>
-<meta name="description" content="Upkeep runs jobs on a fleet of Linux machines at the right time, and never on two members of a group at once.">
+<meta name="description" content="Upkeep runs the maintenance jobs you define on each Linux machine, one group member at a time, and doesn't let the next one start until the last is proven healthy.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23101418'/%3E%3Cpath d='M9 9v8a7 7 0 0 0 14 0V9' stroke='%23ffd84a' stroke-width='3.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -120,8 +120,9 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
 <header class="sub">
   <div class="eyebrow">Documentation</div>
   <h1>Upkeep</h1>
-  <p class="lede">Upkeep runs jobs on a fleet of Linux machines at the right time, and never on two members of a group
-    at once. Patching is its first job. Nobody logs in to a machine to patch it, and no machine opens a port.</p>
+  <p class="lede">Upkeep runs the maintenance jobs you define on each Linux machine, one group member at a time, and
+    doesn't let the next one start until the last is proven healthy. Patching is its first job. Nobody logs in to a
+    machine to patch it, and no machine opens a port.</p>
   <div class="cards">
     <div><b>Status</b><span>In development: see <a href="#status">Status</a></span></div>
     <div><b>Runs on</b><span>Linux with systemd</span></div>
@@ -138,9 +139,9 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <li>Each <b>agent's config</b>, written by Ansible, decides <b>what</b> a job does and <b>whether</b> it is safe
       right now. The server can only ask for a job by name.</li>
   </ul>
-  <p>Upkeep knows no package manager, kernel or cluster. A job is a few scripts: check, run, check again. The agent
-    owns what no script can do safely on its own: taking the group's lease, rebooting, and carrying on after the
-    reboot.</p>
+  <p>Upkeep knows no package manager, kernel or cluster. A job is a list of steps that you name, and each runs a script. You
+    mark the steps that may take the machine down, and only one member of a group is in those at a time. The agent owns
+    what no script can do safely on its own: taking the group's lease, rebooting, and carrying on after the reboot.</p>
 
   <div class="sub" id="words">
     <h3>Words</h3>
@@ -163,9 +164,13 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
   <div class="sub" id="wont">
     <h3>What it won't do</h3>
     <ul>
-      <li>Know packages, kernels, package managers or clusters. Scripts do.</li>
+      <li>Know packages, kernels, package managers or clusters, or read a tool's output. Scripts do.</li>
       <li>Roll anything back. A blocked agent waits for a person, who decides what to undo.</li>
       <li>Run a command it was sent. There is no remote shell.</li>
+      <li>Take a parameter, a file or a secret when a job is started. A job always runs as the agent's config has it.</li>
+      <li>Run a workflow across machines, where one machine's job starts another's.</li>
+      <li>Let a fact decide anything. Only exit codes do.</li>
+      <li>Start a job because something happened. Schedules and people start jobs.</li>
       <li>Hold jobs, checks or groups on the server.</li>
     </ul>
   </div>
