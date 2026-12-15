@@ -4,7 +4,7 @@ Upkeep runs jobs on a fleet of Linux machines at the right time, and never on tw
 Upkeep server decides **when**; each agent's config, written by Ansible, decides **what** a job does and **whether**
 it is safe.
 
-**Scope: a generic job runner** (decision 1). Upkeep knows phases, exit codes, output, groups, leases and reboots.
+**Scope: a generic job runner** (decision 1). Upkeep knows steps, exit codes, output, groups, leases and reboots.
 It never knows a package manager, a kernel, a cluster or a service: that lives in scripts. Do not add an adapter, a
 parser of a tool's output, or a rollback (decision 4).
 
@@ -58,8 +58,8 @@ Read the spec, and the decisions it points to, before changing anything.
   change it. Commands must be root-owned files that only root can write, or the agent refuses them.
 - **Fail closed.** An unknown key, a value that doesn't parse, a group whose members disagree, an agent that isn't in
   the list: refuse, and say exactly what and where.
-- **Only the lease's holder releases it**, after Post-check passes. Root on the keeper can clear it. The server never
-  can, and a timer never does.
+- **Only the lease's holder releases it**, after its last step with the lease has passed, or what it did was put back.
+  Root on the keeper can clear it. The server never can, and a timer never does.
 - **Facts never change what the agent does.** Only exit codes do.
 - **Every action is audited**, on the server with who asked and why, and on the agent in the systemd journal.
 - **No secrets** in logs, argv, metrics, the UI, API or CLI output. Keys never leave the machine they were made on.

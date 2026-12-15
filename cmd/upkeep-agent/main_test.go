@@ -44,17 +44,30 @@ agent_name: web01.infra.example.com
 upkeep_server: {name: patch01.infra.example.com}
 tls: {ca: @/tls/ca.pem, cert: @/tls/agent.pem, key: @/tls/agent.key, crl: @/tls/crl.pem}
 jobs:
-  check:
-    run: [@/jobs/dnf-check]
+  find-updates:
+    steps:
+      - name: list
+        run: [@/jobs/dnf-check]
   patch:
-    disruptive: true
-    pre_check: [[@/checks/tcp, "127.0.0.1:443"]]
-    run: [@/jobs/dnf-patch]
-    reboot: if_requested
-    post_check: [[@/checks/tcp, "127.0.0.1:443"]]
+    steps:
+      - name: pre-check
+        run: [@/checks/tcp, "127.0.0.1:443"]
+      - name: patch
+        lease: true
+        run: [@/jobs/dnf-patch]
+      - name: reboot
+        lease: true
+        reboot: if_requested
+      - name: post-check
+        lease: true
+        run: [@/checks/tcp, "127.0.0.1:443"]
+      - name: report
+        run: [@/jobs/dnf-check]
   local-only:
     remote: false
-    run: [@/jobs/dnf-check]
+    steps:
+      - name: list
+        run: [@/jobs/dnf-check]
 group:
   name: web
   members: [web01.infra.example.com, web02.infra.example.com]
@@ -72,9 +85,9 @@ func TestCheckConfigOK(t *testing.T) {
 		"  agent   web01.infra.example.com\n",
 		"  server  patch01.infra.example.com at patch01.infra.example.com:8443\n",
 		"  group   web: 2 members, keeper web01.infra.example.com, hash ",
-		"  jobs    check       run\n",
-		"          local-only  run; remote: false\n",
-		"          patch       disruptive; pre_check, run, reboot: if_requested, post_check\n",
+		"  jobs    find-updates  list; never with the lease\n",
+		"          local-only    list; never with the lease; remote: false\n",
+		"          patch         pre-check; with the lease: patch, reboot (if requested), post-check; then: report\n",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("no %q in\n%s", want, out.String())
@@ -100,8 +113,8 @@ func TestCheckConfigProblems(t *testing.T) {
 	}
 	for _, want := range []string{
 		path + ": 2 problems; the agent can't use it\n",
-		"  jobs.patch.reboot: \"sometimes\" isn't known; use never, if_requested or always\n",
-		"  jobs.patch.run: " + dir + "/jobs/dnf-patch is writable by its group (mode 0775)",
+		"  jobs.patch.steps[reboot].reboot: \"sometimes\" isn't known; use if_requested or always\n",
+		"  jobs.patch.steps[patch].run: " + dir + "/jobs/dnf-patch is writable by its group (mode 0775)",
 		"warning: tls.crl: " + dir + "/tls/crl.pem doesn't exist; the agent won't connect",
 	} {
 		if !strings.Contains(errs.String(), want) {
@@ -144,7 +157,7 @@ func TestCheckConfigNotRoot(t *testing.T) {
 
 func TestCheckConfigParseProblems(t *testing.T) {
 	dir, files := machine(t)
-	path := writeConfig(t, dir, strings.Replace(strings.Replace(config, "disruptive: true", "disruptiv: true", 1),
+	path := writeConfig(t, dir, strings.Replace(strings.Replace(config, "lease: true", "leas: true", 1),
 		"version: 1", `version: "1"`, 1))
 	var out, errs bytes.Buffer
 	if code := checkConfig(path, files, &out, &errs); code != 1 {
@@ -152,7 +165,7 @@ func TestCheckConfigParseProblems(t *testing.T) {
 	}
 	want := path + ": 2 problems; the agent can't use it\n" +
 		"  version: expected a number, got \"1\"; write it without quotes (line 1)\n" +
-		"  jobs.patch: unknown key disruptiv; did you mean disruptive? (line 9)\n"
+		"  jobs.patch.steps[1]: unknown key leas; did you mean lease? (line 15)\n"
 	if errs.String() != want {
 		t.Errorf("got\n%s\nwant\n%s", errs.String(), want)
 	}

@@ -28,18 +28,30 @@ upkeep_agent_group:
 
 # host_vars or group_vars: the jobs
 upkeep_agent_jobs:
-  check:
-    run: [/usr/libexec/upkeep/jobs/dnf-check]
-    timeout: 5m
+  find-updates:
+    steps:
+      - name: list-updates
+        run: [/usr/libexec/upkeep/jobs/dnf-check]
+        timeout: 5m
   patch:
-    disruptive: true
-    pre_check:
-      - [/usr/libexec/upkeep/checks/unit-active, slapd.service]
-    run: [/usr/libexec/upkeep/jobs/dnf-patch]
-    reboot: if_requested
-    post_check:
-      - [/usr/libexec/upkeep/checks/unit-active, slapd.service]
+    steps:
+      - name: pre-check
+        run: [/usr/libexec/upkeep/checks/unit-active, slapd.service]
+      - name: patch
+        lease: true                # you decide which steps need the group's lease
+        run: [/usr/libexec/upkeep/jobs/dnf-patch]
+      - name: reboot
+        lease: true
+        reboot: if_requested
+      - name: post-check
+        lease: true
+        run: [/usr/libexec/upkeep/checks/unit-active, slapd.service]
+        retry: {every: 30s, for: 1h}
 ```
+
+The steps, their names and their order are yours; `docs/agent.yaml` explains every key. `upkeep-agent check-config`
+on the machine lists each job's steps and which of them hold the lease. Look there after a change: the agent can't
+know that a script takes the machine down.
 
 ```yaml
 - hosts: upkeep_agents
@@ -53,6 +65,6 @@ runs: the agent refuses a command whose file isn't there, isn't root's, or can b
 
 Ansible reads variables as YAML 1.1, where `22:00` is a number and `on` is true, and a template such as
 `"{{ port }}"` gives a number when the variable is one. Quote such command arguments and job names, and write
-`"{{ port | string }}"`; the role refuses a job name or a part of a command that isn't text, and names it. Every run,
+`"{{ port | string }}"`; the role refuses the name of a job or a step, or a part of a command, that isn't text, and names it. Every run,
 in check mode too, checks the installed config again and shows the agent's warnings. In check mode, the installed
 agent also checks the config the run would write, unless the agent itself would change.

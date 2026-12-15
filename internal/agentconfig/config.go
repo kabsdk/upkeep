@@ -26,10 +26,9 @@ type Config struct {
 	UpkeepServer Server          `yaml:"upkeep_server"`
 	TLS          TLS             `yaml:"tls"`
 	Connection   Connection      `yaml:"connection"`
-	Checks       Commands        `yaml:"checks"` // only a place for YAML anchors that several jobs use
-	CheckTimeout Duration        `yaml:"check_timeout"`
+	Checks       Commands        `yaml:"checks"`        // only a place for YAML anchors that several jobs use
+	CheckTimeout Duration        `yaml:"check_timeout"` // each of the group's peer and shared checks
 	Jobs         map[string]*Job `yaml:"jobs"`
-	PostCheck    Retry           `yaml:"post_check"`
 	RebootLimit  RebootLimit     `yaml:"reboot_limit"`
 	Runs         Runs            `yaml:"runs"`
 	Group        *Group          `yaml:"group"`
@@ -59,38 +58,55 @@ type Connection struct {
 	ReconnectMax Duration `yaml:"reconnect_max"`
 }
 
-// Job is a named set of commands the Upkeep server may ask for.
+// Job is a list of steps that the Upkeep server may ask for by the job's name. The steps, their names and which of them
+// need the group's lease are the owner's (decision 21).
 type Job struct {
-	Disruptive     bool     `yaml:"disruptive"`
-	Remote         *bool    `yaml:"remote"` // nil means true: the Upkeep server may ask for it
-	PreCheck       Commands `yaml:"pre_check"`
-	Drain          Command  `yaml:"drain"`
-	Run            Command  `yaml:"run"`
-	Reboot         Reboot   `yaml:"reboot"`
-	Undrain        Command  `yaml:"undrain"`
-	PostCheck      Commands `yaml:"post_check"`
-	Timeout        Duration `yaml:"timeout"`       // the Run phase
-	DrainTimeout   Duration `yaml:"drain_timeout"` // Drain, and Undrain, each
-	PostCheckRetry *Retry   `yaml:"post_check_retry"`
+	Remote *bool   `yaml:"remote"` // nil means true: the Upkeep server may ask for it
+	Steps  []*Step `yaml:"steps"`
 }
 
 // RemoteAllowed says whether the Upkeep server may ask for the job, or only root through the local socket.
 func (j *Job) RemoteAllowed() bool { return j.Remote == nil || *j.Remote }
 
-// Reboot says when a job reboots the machine.
+// LeaseSteps is the stretch of the job that needs the group's lease: the index of its first step, and the one after
+// its last. Both are 0 when no step needs it. Check refuses a step in between that isn't marked.
+func (j *Job) LeaseSteps() (from, to int) {
+	for i, s := range j.Steps {
+		if s == nil || !s.Lease {
+			continue
+		}
+		if to == 0 {
+			from = i
+		}
+		to = i + 1
+	}
+	return from, to
+}
+
+// Step is one step of a job: commands to run, or the reboot.
+type Step struct {
+	Name    string   `yaml:"name"`
+	Lease   bool     `yaml:"lease"`   // the machine may be down or half changed from here: only with the group's lease
+	Run     Run      `yaml:"run"`     // one command, or a list of them
+	Reboot  Reboot   `yaml:"reboot"`  // instead of run; the agent reboots by itself
+	Undo    string   `yaml:"undo"`    // the later step that also runs when the job is called off after this one started
+	Timeout Duration `yaml:"timeout"` // for one try of the step, all its commands together
+	Retry   *Retry   `yaml:"retry"`   // nil means a failure is final
+}
+
+// Reboot says when a reboot step reboots the machine.
 type Reboot string
 
 // The values of reboot:.
 const (
-	RebootNever       Reboot = "never"
-	RebootIfRequested Reboot = "if_requested"
+	RebootIfRequested Reboot = "if_requested" // when an earlier step exited 10
 	RebootAlways      Reboot = "always"
 )
 
-// Retry is how Post-check is retried.
+// Retry is how a step that fails is tried again.
 type Retry struct {
-	RetryEvery  Duration `yaml:"retry_every"`
-	GiveUpAfter Duration `yaml:"give_up_after"`
+	Every Duration `yaml:"every"`
+	For   Duration `yaml:"for"`
 }
 
 // RebootLimit is how soon the machine may reboot again, and how long a boot may take.
@@ -154,8 +170,39 @@ func (c *Command) UnmarshalYAML(n *yaml.Node) error {
 	return nil
 }
 
-// Commands is a list of commands, such as pre_check.
+// Commands is a list of commands, such as peer_check.
 type Commands []Command
+
+// Run is what a step runs: one command, or a list of commands that run in order.
+type Run []Command
+
+// UnmarshalYAML reads a step's run. A list whose first part is a list is a list of commands; any other is one command.
+// Parse has already checked its shape.
+func (r *Run) UnmarshalYAML(n *yaml.Node) error {
+	if !isCommandList(n) {
+		var c Command
+		if err := c.UnmarshalYAML(n); err != nil {
+			return err
+		}
+		*r = Run{c}
+		return nil
+	}
+	out := make(Run, 0, len(n.Content))
+	for _, e := range n.Content {
+		var c Command
+		if err := c.UnmarshalYAML(resolveAlias(e)); err != nil {
+			return err
+		}
+		out = append(out, c)
+	}
+	*r = out
+	return nil
+}
+
+// isCommandList says whether run holds a list of commands, and not one command: its first part isn't a single value.
+func isCommandList(n *yaml.Node) bool {
+	return n.Kind == yaml.SequenceNode && len(n.Content) > 0 && resolveAlias(n.Content[0]).Kind != yaml.ScalarNode
+}
 
 func resolveAlias(n *yaml.Node) *yaml.Node {
 	for n.Kind == yaml.AliasNode && n.Alias != nil {
@@ -178,10 +225,9 @@ const (
 	defaultReconnectMin = time.Second
 	defaultReconnectMax = time.Minute
 	defaultCheckTimeout = 2 * time.Minute
-	defaultRunTimeout   = time.Hour
-	defaultDrainTimeout = 30 * time.Minute
+	defaultStepTimeout  = time.Hour
 	defaultRetryEvery   = 30 * time.Second
-	defaultGiveUpAfter  = time.Hour
+	defaultRetryFor     = time.Hour
 	defaultMinUptime    = 2 * time.Hour
 	defaultBootTimeout  = 15 * time.Minute
 	defaultKeep         = 30 * 24 * time.Hour
@@ -207,20 +253,19 @@ func (c *Config) applyDefaults() {
 	c.Connection.ReconnectMin.orDefault(defaultReconnectMin)
 	c.Connection.ReconnectMax.orDefault(defaultReconnectMax)
 	c.CheckTimeout.orDefault(defaultCheckTimeout)
-	c.PostCheck.RetryEvery.orDefault(defaultRetryEvery)
-	c.PostCheck.GiveUpAfter.orDefault(defaultGiveUpAfter)
 	for _, j := range c.Jobs {
 		if j == nil {
 			continue
 		}
-		if j.Reboot == "" {
-			j.Reboot = RebootNever
-		}
-		j.Timeout.orDefault(defaultRunTimeout)
-		j.DrainTimeout.orDefault(defaultDrainTimeout)
-		if j.PostCheckRetry != nil {
-			j.PostCheckRetry.RetryEvery.orDefault(c.PostCheck.RetryEvery.Duration)
-			j.PostCheckRetry.GiveUpAfter.orDefault(c.PostCheck.GiveUpAfter.Duration)
+		for _, s := range j.Steps {
+			if s == nil || s.Reboot != "" {
+				continue
+			}
+			s.Timeout.orDefault(defaultStepTimeout)
+			if s.Retry != nil {
+				s.Retry.Every.orDefault(defaultRetryEvery)
+				s.Retry.For.orDefault(defaultRetryFor)
+			}
 		}
 	}
 	c.RebootLimit.MinUptime.orDefault(defaultMinUptime)
@@ -232,14 +277,6 @@ func (c *Config) applyDefaults() {
 	}
 	str(&c.Paths.State, defaultState)
 	str(&c.LocalSocket, defaultSocket)
-}
-
-// PostCheckRetry is the retry that applies to job: its own, or the config's.
-func (c *Config) PostCheckRetry(j *Job) Retry {
-	if j.PostCheckRetry != nil {
-		return *j.PostCheckRetry
-	}
-	return c.PostCheck
 }
 
 func str(s *string, def string) {

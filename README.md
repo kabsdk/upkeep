@@ -7,7 +7,7 @@ replaces cron jobs and Jenkins jobs that SSH into machines to patch them.
 - The Upkeep server decides **when**: schedules, and people pressing Run.
 - Each agent's config, written by Ansible, decides **what** a job does and **whether** it is safe right now. The
   server can only ask for a job by name.
-- Upkeep knows phases, exit codes, output, groups, leases and reboots, and no package manager, kernel or cluster.
+- Upkeep knows steps, exit codes, output, groups, leases and reboots, and no package manager, kernel or cluster.
   The work is done by scripts.
 
 **Status:** in development. What is built, and what comes next: [docs/roadmap.md](docs/roadmap.md).

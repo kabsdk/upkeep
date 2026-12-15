@@ -37,8 +37,10 @@ argument_specs:
         required: true
         description:
           - The jobs the Upkeep server may ask this agent for, by name, as in the jobs section of docs/agent.yaml.
+          - Each job has steps, a list that runs in order. A step has a name, and run or reboot. lease set to true marks the
+            steps that need the group's lease. Only you know which ones do.
           - Each command is a list, the program's absolute path and then its arguments, such as
-            ['/usr/libexec/upkeep/jobs/dnf-patch']. pre_check and post_check are lists of such commands.
+            ['/usr/libexec/upkeep/jobs/dnf-patch']. run takes one such command, or a list of them.
       upkeep_agent_group:
         type: dict
         default: {}
@@ -50,7 +52,7 @@ argument_specs:
         type: dict
         default: {}
         description:
-          - Any other part of the config, as docs/agent.yaml names it, such as reboot_limit, post_check, runs or metrics.
+          - Any other part of the config, as docs/agent.yaml names it, such as reboot_limit, check_timeout, runs or metrics.
             Left out, the agent's defaults apply.
           - It can't set version, agent_name, upkeep_server, jobs or group; the role writes those from the variables
             above.

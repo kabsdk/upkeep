@@ -119,32 +119,29 @@ func report(path string, r *agentconfig.Report, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// describe says in a few words what a job does, with the config's own keys.
+// describe lists a job's steps, and says which of them hold the group's lease: a forgotten lease: true shows here.
 func describe(j *agentconfig.Job) string {
+	from, to := j.LeaseSteps()
+	names := make([]string, len(j.Steps))
+	for i, s := range j.Steps {
+		names[i] = s.Name
+		if s.Reboot == agentconfig.RebootIfRequested {
+			names[i] += " (if requested)"
+		}
+	}
+	list := func(s []string) string { return strings.Join(s, ", ") }
 	var parts []string
-	if j.Disruptive {
-		parts = append(parts, "disruptive")
+	if to == 0 {
+		parts = append(parts, list(names)+"; never with the lease")
+	} else {
+		if from > 0 {
+			parts = append(parts, list(names[:from]))
+		}
+		parts = append(parts, "with the lease: "+list(names[from:to]))
+		if to < len(names) {
+			parts = append(parts, "then: "+list(names[to:]))
+		}
 	}
-	var phases []string
-	if len(j.PreCheck) > 0 {
-		phases = append(phases, "pre_check")
-	}
-	if len(j.Drain) > 0 {
-		phases = append(phases, "drain")
-	}
-	if len(j.Run) > 0 {
-		phases = append(phases, "run")
-	}
-	if j.Reboot != agentconfig.RebootNever {
-		phases = append(phases, "reboot: "+string(j.Reboot))
-	}
-	if len(j.Undrain) > 0 {
-		phases = append(phases, "undrain")
-	}
-	if len(j.PostCheck) > 0 {
-		phases = append(phases, "post_check")
-	}
-	parts = append(parts, strings.Join(phases, ", "))
 	if !j.RemoteAllowed() {
 		parts = append(parts, "remote: false")
 	}

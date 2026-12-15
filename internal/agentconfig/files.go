@@ -84,6 +84,12 @@ func (f Files) trusted(path string, k kind) error {
 	return about(path, f.trustedDepth(path, k, 0))
 }
 
+// program says whether path is a file that somebody could run. It says nothing about who may write it.
+func (f Files) program(path string) bool {
+	_, fi, err := f.resolve(path, false)
+	return err == nil && fi != nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0
+}
+
 // about says which file a problem is on the way to, unless the problem already starts with its name.
 func about(path string, err error) error {
 	if err == nil || strings.HasPrefix(err.Error(), show(path)) {

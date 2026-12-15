@@ -1,5 +1,5 @@
 # Copyright: the Upkeep maintainers. Licensed as the rest of the collection.
-"""The filter kabsdk.upkeep.command_problems: every job name and part of a command that Ansible made into something else.
+"""The filter kabsdk.upkeep.command_problems: every name and part of a command that Ansible made into something else.
 
 Ansible reads variables as YAML 1.1, which turns some unquoted words into other values: 22:00 into 1320, 0755 into 493,
 on into true, ~ into null. A template such as "{{ port }}" gives a number too. The agent would run the result, or offer
@@ -11,11 +11,11 @@ import datetime
 DOCUMENTATION = r"""
 name: command_problems
 author: Upkeep maintainers
-short_description: Every job name and part of a command that YAML 1.1 or a template made into something other than text
+short_description: Every name and part of a command that YAML 1.1 or a template made into something other than text
 description:
-  - Takes the agent's config as the role builds it, and returns one message for each job name and each part of a
-    command that is a number, a boolean, a date or null instead of text, naming the field, such as
-    C(jobs.patch.pre_check[0][1]). A list or a mapping is left to the agent, which says what it expects.
+  - Takes the agent's config as the role builds it, and returns one message for each job or step name and each part of
+    a command that is a number, a boolean, a date or null instead of text, naming the field, such as
+    C(jobs.patch.steps[0].run[1]). A list or a mapping is left to the agent, which says what it expects.
 options:
   _input:
     description: The agent's config.
@@ -29,10 +29,6 @@ _value:
   type: list
   elements: str
 """
-
-LISTS = ("pre_check", "post_check")  # lists of commands in a job
-SINGLE = ("drain", "run", "undrain")  # one command each
-
 
 WHY = "Ansible reads unquoted variables as YAML 1.1, where 22:00, 0755, on and ~ aren't text, and a template gives a "
 WHY += "number as a number."
@@ -71,6 +67,20 @@ def _check_list(field, commands, out):
             _check("%s[%d]" % (field, i), command, out)
 
 
+def _check_step(field, step, out):
+    for key in ("name", "undo"):
+        what = _what(step[key]) if key in step else None
+        if what:
+            out.append("%s.%s is %s, not text: %s Quote it." % (field, key, what, WHY))
+    run = step.get("run")
+    if not isinstance(run, list):
+        return
+    if run and isinstance(run[0], list):  # a list of commands; otherwise one command
+        _check_list(field + ".run", run, out)
+    else:
+        _check(field + ".run", run, out)
+
+
 def command_problems(config):
     out = []
     for name, job in (config.get("jobs") or {}).items():
@@ -78,13 +88,11 @@ def command_problems(config):
         if what:
             out.append("jobs has a job named %s, not text: %s Quote the name." % (what, WHY))
             name = str(name)
-        if not isinstance(job, dict):
+        if not isinstance(job, dict) or not isinstance(job.get("steps"), list):
             continue
-        for key in LISTS:
-            _check_list("jobs.%s.%s" % (name, key), job.get(key), out)
-        for key in SINGLE:
-            if key in job:
-                _check("jobs.%s.%s" % (name, key), job[key], out)
+        for i, step in enumerate(job["steps"]):
+            if isinstance(step, dict):
+                _check_step("jobs.%s.steps[%d]" % (name, i), step, out)
     group = config.get("group") or {}
     if isinstance(group, dict):
         for key in ("peer_check", "shared_check"):

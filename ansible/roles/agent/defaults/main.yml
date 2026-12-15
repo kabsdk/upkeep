@@ -5,6 +5,6 @@ upkeep_agent_name: "{{ inventory_hostname }}"
 upkeep_server_address: ""
 # The group block, the same on every member: set it in group_vars. Empty for a single agent.
 upkeep_agent_group: {}
-# Any other part of the config, as docs/agent.yaml names it: reboot_limit, post_check, check_timeout, runs, metrics,
+# Any other part of the config, as docs/agent.yaml names it: reboot_limit, check_timeout, runs, metrics,
 # connection, tls, paths, local_socket. Empty means the agent's defaults.
 upkeep_agent_settings: {}

@@ -8,7 +8,7 @@
       upkeep_agent_group instead.
     quiet: true
 
-- name: Check that every job name and every part of every command is text
+- name: Check that every name and every part of every command is text
   ansible.builtin.assert:
     that: _upkeep_agent_config | kabsdk.upkeep.command_problems | length == 0
     fail_msg: "{{ _upkeep_agent_config | kabsdk.upkeep.command_problems }}"

@@ -188,6 +188,7 @@ func Check(c *Config, f Files) *Report {
 
 var (
 	jobName   = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
+	stepName  = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 	groupName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
 	dnsLabel  = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 	window    = regexp.MustCompile(`^([01][0-9]|2[0-3]):([0-5][0-9])-([01][0-9]|2[0-3]):([0-5][0-9])$`)
@@ -223,7 +224,6 @@ func check(c *Config, f Files, r *Report) {
 			c.Connection.ReconnectMin)
 	}
 	checkPositive(r, "check_timeout", c.CheckTimeout)
-	checkRetry(r, "post_check", c.PostCheck)
 	checkJobs(c, f, r)
 	checkRebootLimit(c, r)
 	checkRuns(c, r)
@@ -320,11 +320,11 @@ func checkPositive(r *Report, field string, d Duration) {
 }
 
 func checkRetry(r *Report, field string, rt Retry) {
-	if rt.RetryEvery.Duration < time.Second {
-		r.problem(field+".retry_every", "%s is too short; retry at most once a second", rt.RetryEvery)
+	if rt.Every.Duration < time.Second {
+		r.problem(field+".every", "%s is too short; try again at most once a second", rt.Every)
 	}
-	if rt.GiveUpAfter.Duration < rt.RetryEvery.Duration {
-		r.problem(field+".give_up_after", "%s is shorter than retry_every, %s", rt.GiveUpAfter, rt.RetryEvery)
+	if rt.For.Duration < rt.Every.Duration {
+		r.problem(field+".for", "%s is shorter than every, %s", rt.For, rt.Every)
 	}
 }
 
@@ -341,58 +341,159 @@ func checkJobs(c *Config, f Files, r *Report) {
 				"digits and hyphens", name)
 		}
 		if j == nil {
-			r.problem(field, "empty; a job has at least one of pre_check, run, reboot: always or post_check")
+			r.problem(field, "empty; a job is a list of steps")
 			continue
 		}
 		checkJob(c, f, r, field, j)
 	}
 }
 
+// UndoNone is the undo of a step that leaves nothing to put back, such as a check.
+const UndoNone = "none"
+
 func checkJob(c *Config, f Files, r *Report, field string, j *Job) {
-	switch j.Reboot {
-	case RebootNever, RebootIfRequested, RebootAlways:
-	default:
-		r.problem(field+".reboot", "%q isn't known; use never, if_requested or always", j.Reboot)
+	if len(j.Steps) == 0 {
+		r.problem(field, "no steps; a job is a list of steps, each with a name and run or reboot")
+		return
 	}
-	if len(j.PreCheck) == 0 && len(j.Run) == 0 && len(j.PostCheck) == 0 && j.Reboot != RebootAlways {
-		r.problem(field, "does nothing; a job has at least one of pre_check, run, reboot: always or post_check")
-	}
-	if len(j.Drain) > 0 && len(j.Undrain) == 0 {
-		r.problem(field+".undrain", "missing; a job that drains the machine must put it back in service")
-	}
-	if len(j.Undrain) > 0 && len(j.Drain) == 0 {
-		r.problem(field+".drain", "missing; undrain only runs after drain")
-	}
-	if !j.Disruptive {
-		if len(j.Drain) > 0 {
-			r.problem(field+".drain", "needs disruptive: true; taking the machine out of service is disruptive")
+	names := map[string]int{} // each name's first step
+	fields := make([]string, len(j.Steps))
+	for i, s := range j.Steps {
+		fields[i] = fmt.Sprintf("%s.steps[%d]", field, i)
+		switch {
+		case s == nil:
+			r.problem(fields[i], "empty; a step has a name and run or reboot")
+		case s.Name == "":
+			r.problem(fields[i]+".name", "missing; the output, the UI and the log show the step by its name")
+		case !stepName.MatchString(s.Name) || s.Name == UndoNone:
+			r.problem(fields[i]+".name", "%q isn't a valid step name: a lower-case letter, then up to 31 lower-case "+
+				"letters, digits and hyphens, and not none", s.Name)
+		default:
+			if _, ok := names[s.Name]; ok {
+				r.problem(fields[i]+".name", "%s is the name of an earlier step too; each step has its own", s.Name)
+				continue
+			}
+			names[s.Name] = i
+			fields[i] = fmt.Sprintf("%s.steps[%s]", field, s.Name)
 		}
-		if j.Reboot == RebootIfRequested || j.Reboot == RebootAlways {
-			r.problem(field+".reboot", "needs disruptive: true; a reboot is disruptive")
+	}
+	if slices.Contains(j.Steps, nil) {
+		return
+	}
+	for i, s := range j.Steps {
+		checkStep(f, r, fields[i], s)
+	}
+	checkLease(r, fields, j)
+	checkReboot(r, fields, j)
+	checkUndo(r, fields, j, names)
+}
+
+// checkStep checks what a step says by itself.
+func checkStep(f Files, r *Report, field string, s *Step) {
+	switch {
+	case s.Run == nil && s.Reboot == "":
+		r.problem(field, "does nothing; give it run, or reboot")
+		return
+	case s.Run != nil && s.Reboot != "":
+		r.problem(field+".reboot", "a step runs commands or reboots, not both; make the reboot a step of its own")
+	case s.Reboot != "":
+		switch s.Reboot {
+		case RebootIfRequested, RebootAlways:
+		default:
+			r.problem(field+".reboot", "%q isn't known; use if_requested or always", s.Reboot)
 		}
+		if s.Timeout.IsSet() {
+			r.problem(field+".timeout", "a reboot has none; reboot_limit.boot_timeout says how long it may take")
+		}
+		if s.Retry != nil {
+			r.problem(field+".retry", "a reboot isn't tried again")
+		}
+		return
 	}
-	if j.Reboot == RebootIfRequested && len(j.Run) == 0 {
-		r.problem(field+".reboot", "if_requested needs a run command; only run can ask for a reboot, by exiting 10")
+	checkPositive(r, field+".timeout", s.Timeout)
+	if s.Retry != nil {
+		checkRetry(r, field+".retry", *s.Retry)
 	}
-	checkPositive(r, field+".timeout", j.Timeout)
-	checkPositive(r, field+".drain_timeout", j.DrainTimeout)
-	if j.PostCheckRetry != nil {
-		checkRetry(r, field+".post_check_retry", *j.PostCheckRetry)
-	}
-	for i, cmd := range j.PreCheck {
-		checkCommand(f, r, fmt.Sprintf("%s.pre_check[%d]", field, i), cmd, false)
-	}
-	checkOptional(f, r, field+".drain", j.Drain)
-	checkOptional(f, r, field+".run", j.Run)
-	checkOptional(f, r, field+".undrain", j.Undrain)
-	for i, cmd := range j.PostCheck {
-		checkCommand(f, r, fmt.Sprintf("%s.post_check[%d]", field, i), cmd, false)
+	for i, cmd := range s.Run {
+		at := field + ".run"
+		if len(s.Run) > 1 {
+			at = fmt.Sprintf("%s.run[%d]", field, i)
+		}
+		checkCommand(f, r, at, cmd, false)
 	}
 }
 
-func checkOptional(f Files, r *Report, field string, cmd Command) {
-	if cmd != nil {
-		checkCommand(f, r, field, cmd, false)
+// checkLease refuses a step without the mark between two that have it: the agent takes the lease once, and holds it
+// until the last step that needs it has passed.
+func checkLease(r *Report, fields []string, j *Job) {
+	from, to := j.LeaseSteps()
+	for i := from; i < to; i++ {
+		if s := j.Steps[i]; !s.Lease {
+			r.problem(fields[i]+".lease", "needs lease: true, as the steps before and after it have; the agent holds the "+
+				"lease from the first to the last of them")
+		}
+	}
+	if to > 0 && j.Steps[to-1].Reboot != "" {
+		r.warn(fields[to-1], "nothing checks the machine after this reboot; the last step with the lease decides whether "+
+			"the next member may go")
+	}
+}
+
+func checkReboot(r *Report, fields []string, j *Job) {
+	runs, first := false, -1
+	for i, s := range j.Steps {
+		if s.Reboot == "" {
+			runs = true
+			continue
+		}
+		if !s.Lease {
+			r.problem(fields[i]+".lease", "needs lease: true; a reboot takes the machine down")
+		}
+		if s.Reboot == RebootIfRequested && !runs {
+			r.problem(fields[i]+".reboot", "if_requested needs an earlier step with run; only a command can ask for a "+
+				"reboot, by exiting 10")
+		}
+		if first >= 0 {
+			r.problem(fields[i]+".reboot", "a job reboots at most once, and step %s does already", j.Steps[first].Name)
+		} else {
+			first = i
+		}
+	}
+}
+
+// checkUndo checks what puts things back when a job is called off: by exit 11 or 12, or an abort. Exit 11 and 12 can do
+// that until a step with the lease and without an undo has passed, an abort until one has started.
+func checkUndo(r *Report, fields []string, j *Job, names map[string]int) {
+	final := -1 // the first step with the lease and without an undo
+	for i, s := range j.Steps {
+		switch field := fields[i] + ".undo"; {
+		case s.Undo == "":
+			if s.Lease && final < 0 {
+				final = i
+			}
+		case s.Reboot != "":
+			r.problem(field, "a reboot can't be undone")
+		case !s.Lease:
+			r.problem(field, "needs lease: true; a step without the lease changes nothing that has to be put back")
+		case s.Undo == UndoNone:
+		default:
+			k, ok := names[s.Undo]
+			switch {
+			case !ok:
+				r.problem(field, "this job has no step called %s%s", s.Undo, suggest(s.Undo, slices.Sorted(maps.Keys(names))))
+			case k <= i:
+				r.problem(field, "%s has to be a later step; it runs in its own place too when the job isn't called off",
+					s.Undo)
+			case j.Steps[k].Reboot != "":
+				r.problem(field, "%s is a reboot; what puts things back is a step with run", s.Undo)
+			case !j.Steps[k].Lease:
+				r.problem(field, "%s needs lease: true; the lease is held until things are put back", s.Undo)
+			case final >= 0:
+				r.problem(field, "has no effect: the job can't be called off once step %s has passed, because that has the "+
+					"lease and no undo. If %s leaves nothing to put back, give it undo: none",
+					j.Steps[final].Name, j.Steps[final].Name)
+			}
+		}
 	}
 }
 
@@ -430,19 +531,55 @@ func checkCommand(f Files, r *Report, field string, cmd Command, peer bool) {
 			"/usr/libexec/upkeep/checks/tcp", show(prog))
 		return
 	}
-	if filepath.Base(prog) == "env" {
-		r.problem(field, "%s only looks the program up on PATH; give the program's own absolute path, such as "+
-			"/usr/bin/python3, and the agent sets the environment", show(prog))
+	if msg := runsAnother(f, prog); msg != "" {
+		r.problem(field, "%s %s", show(prog), msg)
 		return
 	}
 	if err := f.trusted(prog, executable); err != nil {
 		r.programProblem(field, prog, err)
 	}
+	for _, a := range cmd[1:] {
+		if filepath.IsAbs(a) && filepath.Clean(a) == a && f.program(a) {
+			r.warn(field, "%s is a program too, and here it is only an argument of %s; to run both, write a list of "+
+				"commands, each a list of its own", show(a), show(prog))
+		}
+	}
 }
 
-// checkUnitPath checks the directories of the PATH every command gets. A script that runs dnf or systemctl by name,
-// and a program such as env, nice or timeout given a name, look it up there: a program put in one of them would run
-// as root instead.
+var (
+	interpreter = regexp.MustCompile(`^(ba|da|a|z|k|mk|c|tc|fi|rba|pw)?sh$|^ksh[0-9]+$|` +
+		`^(platform-)?(python|pypy|perl|ruby|php|lua|luajit|tclsh|node|nodejs)[0-9.]*$|^[gmn]?awk$|^(expect|Rscript|osascript)$`)
+	launcher = regexp.MustCompile(`^(env|nice|ionice|chrt|taskset|timeout|time|nohup|setsid|stdbuf|sudo|doas|su|runuser|` +
+		`setpriv|chroot|nsenter|unshare|systemd-run|systemd-inhibit|xargs|flock|busybox|toybox)$`)
+)
+
+// runsAnother says what is wrong with a program that runs another one, named in its arguments, or "". The agent checks
+// the command's program, and nothing it would find in the arguments: [python3, /srv/x.py] would run a file that
+// anybody may be able to write, and [sh, -c, ...] is a shell string.
+//
+// The list is of the usual ones. It is there to catch a mistake, not root, who can write any script.
+func runsAnother(f Files, prog string) string {
+	names := []string{filepath.Base(prog)}
+	if real, _, err := f.resolve(prog, false); err == nil {
+		if n := filepath.Base(real); n != "busybox" && n != "toybox" { // there, the name given says what it does
+			names = append(names, n)
+		}
+	}
+	for _, n := range names {
+		switch {
+		case interpreter.MatchString(n):
+			return "runs whatever script it is given, and the agent can't check that. Give the script's own path as the " +
+				"program: its #! line says what runs it, and the agent checks both"
+		case launcher.MatchString(n):
+			return "runs the program it is given, and the agent can't check that. Give that program's own path; the agent " +
+				"sets the environment and the timeout"
+		}
+	}
+	return ""
+}
+
+// checkUnitPath checks the directories of the PATH every command gets. A script that runs dnf or systemctl by name looks
+// it up there: a program put in one of them would run as root instead.
 func checkUnitPath(f Files, r *Report) {
 	for _, dir := range filepath.SplitList(UnitPath) {
 		if err := f.writableDir(dir); err != nil {

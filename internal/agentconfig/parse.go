@@ -102,6 +102,7 @@ const (
 var (
 	commandType  = reflect.TypeFor[Command]()
 	commandsType = reflect.TypeFor[Commands]()
+	runType      = reflect.TypeFor[Run]()
 )
 
 // required are the keys a config can't leave out, with an example of each.
@@ -171,6 +172,8 @@ func (w *walker) check(n *yaml.Node, t reflect.Type, path string, at use) {
 		w.commands(n, path, at)
 	case t == commandType:
 		w.command(n, path, at)
+	case t == runType:
+		w.run(n, path, at)
 	case reflect.PointerTo(t).Implements(reflect.TypeFor[yaml.Unmarshaler]()) || isLeaf(t):
 		w.leaf(n, t, path, at)
 	case t.Kind() == reflect.Struct || t.Kind() == reflect.Map:
@@ -328,7 +331,7 @@ func (w *walker) leaf(n *yaml.Node, t reflect.Type, path string, at use) {
 	}
 }
 
-// commands checks a list of commands, such as pre_check, and says so when one is written as a single command or as
+// commands checks a list of commands, such as peer_check, and says so when one is written as a single command or as
 // strings.
 func (w *walker) commands(n *yaml.Node, path string, at use) {
 	if n.Kind != yaml.SequenceNode {
@@ -357,6 +360,23 @@ func (w *walker) commands(n *yaml.Node, path string, at use) {
 			w.check(e, commandType, fmt.Sprintf("%s[%d]", path, i), at)
 		}
 	}
+}
+
+// run checks what a step runs: one command, or a list of commands. A command whose first part has a space in it was
+// meant as a string, which is never split into words.
+func (w *walker) run(n *yaml.Node, path string, at use) {
+	if isCommandList(n) {
+		w.commands(n, path, at)
+		return
+	}
+	if n.Kind == yaml.SequenceNode && len(n.Content) > 0 {
+		if first := resolveAlias(n.Content[0]); strings.ContainsAny(first.Value, " \t") {
+			w.add(path, at, n, "a command is a list, the program and then its arguments, never a string: write it as ["+
+				listed(strings.Fields(first.Value), nil)+"], and several commands as a list of such lists")
+			return
+		}
+	}
+	w.command(n, path, at)
 }
 
 // command checks one command: a list of single values.
@@ -442,8 +462,10 @@ func syntaxProblem(err error, data []byte) Problem {
 	if m := lineMsg.FindStringSubmatch(msg); m != nil {
 		n, _ := strconv.Atoi(m[1])
 		lines := bytes.Split(data, []byte("\n"))
-		if n >= 1 && n <= len(lines) && bytes.ContainsRune(lines[n-1], '\t') {
-			return Problem{Msg: fmt.Sprintf("line %d has a tab; indent with spaces, never tabs", n)}
+		for i := max(n, 1); i <= min(n+1, len(lines)); i++ { // the line it names, or the one after
+			if bytes.ContainsRune(lines[i-1], '\t') {
+				return Problem{Msg: fmt.Sprintf("line %d has a tab; indent with spaces, never tabs", i)}
+			}
 		}
 		return Problem{Msg: fmt.Sprintf("the YAML can't be read on line %d: %s", n, m[2])}
 	}
@@ -471,7 +493,11 @@ func wanted(goType string) string {
 	case "[]string":
 		return "a list"
 	case "agentconfig.Job":
-		return "a job: its keys, such as run and disruptive"
+		return "a job: its steps, under the key steps"
+	case "agentconfig.Step":
+		return "a step: its keys, such as name and run"
+	case "[]*agentconfig.Step":
+		return "a list of steps, each with a name and run or reboot"
 	case "map[string]*agentconfig.Job":
 		return "the jobs: each one's name, and under it its keys"
 	case "agentconfig.Config":
