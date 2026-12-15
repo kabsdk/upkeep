@@ -22,7 +22,7 @@ of Jenkins**. Groups and leases follow in 0.2, then the rest of the lab.
 | 5 | Certificates | The `upkeep_ca` role: the CA key in Vault, the agent's key made on the machine, certificates with the right usage, the CRL | |
 | 6 | Server and connection | `upkeep-server`, `server.yaml` with the list of agents, the agent port, the gRPC stream and Hello; unknown names refused; quarantine. Where the server keeps its data is decided here | |
 | 7 | Runs over the stream | Job requests by name, live output, the spool and its acknowledgements, a year of history; the people API with API tokens; `upkeepctl` | |
-| 8 | UI, first part | OIDC sign-in, Fleet, an agent's page, a run's page with live output; Run now and Abort | |
+| 8 | UI, first part | OIDC sign-in, the list of agents, search, an agent's page, a run's page with live output; Run now and Abort | |
 | 9 | Schedules | The schedules document with revisions, `upkeepctl schedules apply`, the Ansible task that applies it, schedule runs and their page | |
 | 10 | Packages and install | `.rpm` and `.deb` packages, the collection's site playbook, an install test on AlmaLinux and Ubuntu; the lab's scripts in `upkeep_scripts` | |
 | 11 | Lab, first machines | jen01 and ha02, then app01, game01, plex01, matrix01 and backup01 | |

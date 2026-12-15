@@ -155,9 +155,9 @@ the lease holder if it's a keeper.
 ### 14. Runs are shown per agent, like Jenkins builds
 
 Runs are numbered per agent and job (`ldap02.infra.aslot-int.dk › patch
-#15`). An agent's page is its jobs, each with a stage view of its runs. A run
-shows its phases, the time in each, and every line of output, live. The agent
-spools output while the stream is down. The Upkeep server keeps a year.
+#15`). An agent's page is its jobs, each with its runs. A run shows its
+steps, the time in each, and every line of output, live. The agent spools
+output while the stream is down. The Upkeep server keeps a year.
 
 - **Why:** this is what the Jenkins jobs give today, and the earlier global
   list of runs was hard to follow.
@@ -314,6 +314,55 @@ trusted. Lease messages are signed with the agent's own key.
 
 Until it is revoked, a stolen key can block its group but not take it down,
 because every other member checks its peers' services directly.
+
+### 21. A job's steps have the owner's own names, in fixed sections
+
+Proposed 15 December 2026. Not in the spec or the agent yet; the demo shows it
+on db01 and db02.
+
+Upkeep keeps its sections: `pre_check`, `drain`, `run`, `reboot`, `undrain`
+and `post_check`. Each is a list of steps, as long as the job needs, and a
+step may have a name. A PostgreSQL pair under repmgr:
+
+```yaml
+patch:
+  disruptive: true
+  pre_check:
+    - [/usr/local/libexec/pg-ready]
+  drain:
+    - failover: [/usr/local/libexec/pg-failover]
+    - post-failover-check: [/usr/local/libexec/pg-cluster-ok]
+  run:
+    - patch: [/usr/libexec/upkeep/jobs/dnf-patch]
+  reboot: if_requested
+  undrain:
+    - failback: [/usr/local/libexec/pg-failback]
+  post_check:
+    - check: [/usr/local/libexec/pg-cluster-ok]
+```
+
+- **Names** match `[a-z][a-z0-9-]{0,31}`. The output, the journal, the API
+  and the UI show them. A step without one has its section's name. Commands
+  that follow each other with the same name are one step.
+- Upkeep's own steps keep their names: take lease, reboot, release lease. A
+  step can't be called that, or have another section's name.
+- **Every section becomes a list.** Today `drain`, `run` and `undrain` take
+  one command. A bare command is refused, with the line to write instead.
+- Scripts get `UPKEEP_STEP`. `UPKEEP_PHASE` stays the section.
+- **Why not free steps without sections?** A step's place tells the agent
+  what Upkeep must know about it: before the lease nothing may change; a
+  `drain` is always followed by `undrain`, also when it stops halfway; a
+  `run` that fails blocks the agent and can't be aborted; only `post_check`
+  is retried, and only it releases the lease. With free steps the owner
+  would have to set all of that per step, and one mistake would let two
+  members go down.
+- **Why not only fixed words?** A run that says "drain 15s" hides that it
+  was a failover. With the owner's names, the output needs no translation.
+- **Mind:** `undrain` also runs when `drain` stopped halfway, so a failback
+  must be able to find nothing to undo.
+- **Cost:** small now, as increment 1 isn't merged: the parser, its checks,
+  `docs/agent.yaml` and the Ansible role. After 0.1 it would be a new config
+  version.
 
 ## Still open
 

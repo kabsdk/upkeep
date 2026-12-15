@@ -143,7 +143,7 @@ For example, `dnf-check` writes `updates.pending=12`, `updates.security=3` and
 - Keys match `[a-z][a-z0-9_.]{0,63}`, values are at most 256 bytes, and a run
   reports at most 64 facts.
 - The UI shows each agent's latest facts, with the run that reported them and
-  when, and can show one fact as a column in the fleet.
+  when, and finds agents by them.
 - Upkeep never interprets a fact, and a fact never changes what the agent
   does. Swapping dnf for apt changes the script and nothing else.
 - One key is shown specially: `summary`, a line the UI shows as the run's
@@ -401,33 +401,37 @@ Raft), never two. Two nodes can't tell a dead peer from a cut network.
     - a job hasn't succeeded for N days;
     - a group's members disagree;
     - a certificate expires within 30 days.
-- **UI.** Built around agents, like Jenkins around jobs.
-  - **Fleet**, the landing page: a status line (connected, rebooting, lost,
-    blocked, running), what is running now, how the schedule runs of the last
-    24 hours went, and Needs attention. Below them, every agent under its
-    group, singles last, with what it is doing now, its last run per job and
-    its next disruptive one. A fact column is optional and off by
-    default.
-  - **An agent:** its jobs, and for each job a stage view: runs as rows,
-    phases as columns, with durations, the next run and the usual time per
-    phase. Then its facts, all its runs, its connection and its config.
-  - **A run:** phases on the left with time and exit code, and the output on
-    the right, live. It opens at the phase that failed. A running phase shows
-    how long it usually takes and when its timeout would block the agent.
-    The result says in words what it means: whether anything changed, and
-    whether the agent still takes jobs. What a script reported is quoted as
-    the script's words, apart from Upkeep's own. Abort and Run again.
-  - **A group:** its members, and a grid of each night's runs by member. The
-    lease is one line; its file and log are folded away.
-  - **Schedules:** each schedule and its runs, with every agent's phases side
-    by side. Pause, resume and run now are here; changing a schedule is done
-    through the API, and the page says how. It shows the document's revision,
-    who applied it and when. A paused schedule shows who paused it, since
-    when and why, here and under Needs attention; so does a paused agent.
-    Pausing says what it does to a run that is going on.
-  - **Activity:** one feed of runs, connections, alerts and what people did.
-  - A tree of groups, agents and schedules on the left of every page but
-    Fleet.
+- **UI.** Names, colours and times instead of sentences, and each kind of
+  page looks like what it shows. Four lists in the side rail: Agents, Groups,
+  Schedules, Activity.
+  - **Search**, from every page with `/` or Ctrl+K: agents, groups, schedules,
+    runs, the text in their output, and "Run patch on ldap01". The Upkeep
+    server keeps the index for it. When no agent matches by name, group or
+    status, facts count too: `kernel` lists every agent with its kernel.
+  - **Agents**, the landing page: one table, with those that need attention
+    first. Each agent has **one** status, the first of these that is true:
+    refused, quarantined, lost, down, blocked, config differs, running,
+    certificate expires, reboot pending, paused, online. Beside it are its
+    last run, green or red, and its next disruptive one. A job that failed
+    or was deferred stays the last run, and under Needs attention, until that
+    job passes, so a later check doesn't hide it.
+  - **An agent:** its jobs, like a Jenkins server's, and the runs of one job.
+    A run is a bar of its named steps, each as wide as it took, and
+    underlined while it held the group's lease. Any number of steps fits.
+    Then its facts, its connection and its config.
+  - **A run:** its steps on the left, with their time, and the output on the
+    right, live, with search in it. It opens at the step that failed. One
+    line says what went wrong, whether anything was changed or put back, and
+    what to do. Abort and Run again.
+  - **A group:** a board of its members that shows who holds the lease, and
+    a time line of each past round, so you can see who was out when.
+  - **A schedule:** its agents against its last runs, as a grid. Pause,
+    resume and run now are here; changing a schedule is done through the API,
+    and the page says how. It shows who paused it, when and why. Pausing says
+    what it does to a run that is going on.
+  - **Activity:** one feed of runs, connections, alerts and what people did,
+    with a filter.
+  - Every action asks for a reason, for the audit log.
   - Schedules skip a blocked agent for disruptive jobs, and say so.
 
 ## What Upkeep won't do
