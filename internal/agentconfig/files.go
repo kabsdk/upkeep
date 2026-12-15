@@ -78,6 +78,10 @@ const (
 // errNotExist is wrapped when the file, or a directory on the way to it, doesn't exist.
 var errNotExist = errors.New("doesn't exist")
 
+// CheckProgram checks a command's program as Check does, for when it is about to run: its file, the interpreter of its
+// "#!" line, and every directory on the way to either.
+func (f Files) CheckProgram(path string) error { return f.trusted(path, executable) }
+
 // trusted checks the file at path, which must be absolute, as one of kind k. Every directory on the way must belong
 // to f.Owner and be writable by it alone, so nobody else can swap a file or a link in it. Symbolic links are
 // followed as the kernel follows them, and the directories on the way to each target are checked the same way. An

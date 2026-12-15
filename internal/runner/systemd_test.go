@@ -1,0 +1,454 @@
+package runner
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	osexec "os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+// These tests start real units, as root, on a machine made for them: test/systemd/run.sh runs them in a container.
+// Anywhere else they are skipped. UPKEEP_SYSTEMD_TEST says which part to run: 1, before-restart or after-restart.
+const (
+	testHelper = "/usr/bin/upkeep-agent"
+	testSpool  = "/var/lib/upkeep/runs"
+	testBin    = "/usr/libexec/upkeep-test"
+)
+
+func onSystemd(t *testing.T, part string) *Runner {
+	t.Helper()
+	if os.Getenv("UPKEEP_SYSTEMD_TEST") != part {
+		t.Skipf("needs UPKEEP_SYSTEMD_TEST=%s: see test/systemd/run.sh", part)
+	}
+	return New(testSpool, testHelper)
+}
+
+// script writes a program for a test, as Ansible would: root's, and writable by root only.
+func script(t *testing.T, body string) string {
+	t.Helper()
+	if err := os.MkdirAll(testBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(testBin, strings.ReplaceAll(t.Name(), "/", "-"))
+	if err := os.WriteFile(path, []byte("#!/bin/bash\n"+body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+var lastRun uint64
+
+// command is a command of a run of its own.
+func command(argv ...string) Command {
+	lastRun++
+	return Command{Run: lastRun, N: 1, Job: "patch", Step: "post-check", Argv: argv, Timeout: time.Minute}
+}
+
+type result struct {
+	lines []Line
+	exit  Exit
+	err   error
+}
+
+func (r result) text() string {
+	var b strings.Builder
+	for _, l := range r.lines {
+		b.WriteString(l.Text + "\n")
+	}
+	return b.String()
+}
+
+func runIt(t *testing.T, r *Runner, c Command) result {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	var res result
+	res.exit, res.err = r.Run(ctx, c, func(l Line) { res.lines = append(res.lines, l) })
+	if res.err != nil {
+		t.Fatalf("run %d: %v", c.Run, res.err)
+	}
+	return res
+}
+
+func sh(t *testing.T, name string, args ...string) string {
+	t.Helper()
+	b, err := osexec.Command(name, args...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%s %v: %v\n%s", name, args, err, b)
+	}
+	return strings.TrimSpace(string(b))
+}
+
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for range 100 {
+		if ok() {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("never happened: %s", what)
+}
+
+func running(t *testing.T, r *Runner, c Command) bool {
+	t.Helper()
+	ended, err := r.systemd.ended(t.Context(), unitName(c.Run, c.N))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return !ended
+}
+
+func TestSystemdWhatACommandGets(t *testing.T) {
+	r := onSystemd(t, "1")
+	c := command(script(t, `
+echo out; echo err >&2; echo out again
+printf '<%s>\n' "$@"
+echo "cwd $PWD"; readlink /proc/self/fd/0
+echo facts=1 >"$UPKEEP_FACTS"
+env | grep -E '^(PATH|HOME|UPKEEP_)' | sort
+yes | head -1; echo "pipe ${PIPESTATUS[0]}"
+cut -d/ -f2,3 /proc/self/cgroup
+echo -n "no newline"
+exit 10
+`), "$HOME", "${PATH}", "%n %%", ";", `a "b" 'c' \d`, "", "two\nlines", "-x", "æ")
+	c.Peer = "ldap02.example.com"
+	got := runIt(t, r, c)
+	dir := r.dir(c.Run)
+	want := `out
+err
+out again
+<$HOME>
+<${PATH}>
+<%n %%>
+<;>
+<a "b" 'c' \d>
+<>
+<two
+lines>
+<-x>
+<æ>
+cwd /
+/dev/null
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
+UPKEEP_FACTS=` + dir + `/01.facts
+UPKEEP_JOB=patch
+UPKEEP_PEER=ldap02.example.com
+UPKEEP_RUN=` + strconv.FormatUint(c.Run, 10) + `
+UPKEEP_STEP=post-check
+y
+pipe 141
+upkeep.slice/` + unitName(c.Run, 1) + `
+no newline
+`
+	if got.text() != want {
+		t.Errorf("output:\n%s\nwant:\n%s", got.text(), want)
+	}
+	if !got.exit.Exited || got.exit.Code != 10 || got.exit.Note != "" || time.Since(got.exit.At) > time.Minute {
+		t.Errorf("exit: %+v", got.exit)
+	}
+	if b, err := os.ReadFile(r.file(c.Run, 1, "facts")); string(b) != "facts=1\n" {
+		t.Errorf("facts: %q, %v", b, err)
+	}
+	for path, mode := range map[string]os.FileMode{dir: 0o700 | os.ModeDir, dir + "/01.out": 0o600, dir + "/01.exit": 0o600} {
+		if fi, err := os.Stat(path); err != nil || fi.Mode() != mode {
+			t.Errorf("%s: %v, %v; want %v", path, fi, err, mode)
+		}
+	}
+}
+
+func TestSystemdExit(t *testing.T) {
+	r := onSystemd(t, "1")
+	for _, tc := range []struct {
+		name, script string
+		timeout      time.Duration
+		want         Exit
+	}{
+		{"ok", "exit 0", 0, Exit{Exited: true, Code: 0}},
+		{"not now", "exit 12", 0, Exit{Exited: true, Code: 12}},
+		{"failed", "exit 1", 0, Exit{Exited: true, Code: 1}},
+		{"killed", "kill -KILL $$", 0, Exit{Code: -1, Note: "killed by SIGKILL"}},
+		{"ends itself with SIGTERM", "kill $$; sleep 9", 0, Exit{Code: -1, Note: "killed by SIGTERM"}},
+		{"timeout", "sleep 60", time.Second, Exit{Code: -1, Note: "timed out"}},
+		{"timeout, and says it is fine", "trap 'exit 0' TERM; sleep 60 & wait", time.Second,
+			Exit{Code: -1, Note: "timed out, or left a process behind that didn't stop for SIGTERM; it exited 0"}},
+		{"doesn't stop for SIGTERM", "trap '' TERM; sleep 60 & sleep 60; wait", time.Second, Exit{Code: -1, Note: "timed out"}},
+	} {
+		c := command(script(t, "")) // numbered before the tests run at once
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			c.Argv = []string{script(t, tc.script)}
+			if tc.timeout != 0 {
+				c.Timeout = tc.timeout
+			}
+			got := runIt(t, New(testSpool, testHelper), c).exit
+			got.At = time.Time{}
+			if got != tc.want {
+				t.Errorf("got %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+	t.Run("not a program", func(t *testing.T) {
+		path := script(t, "")
+		if err := os.WriteFile(path, []byte("\x00\x01garbage"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if got := runIt(t, r, command(path)).exit; !got.Exited || got.Code != 203 || got.Note == "" {
+			t.Errorf("got %+v", got)
+		}
+	})
+}
+
+// What a script leaves running is stopped when the script ends, and leaves no failed unit behind.
+func TestSystemdNothingIsLeft(t *testing.T) {
+	r := onSystemd(t, "1")
+	pid := filepath.Join(t.TempDir(), "pid")
+	c := command(script(t, `setsid sleep 300 >/dev/null 2>&1 & echo $! >`+pid+`; exit 3`))
+	if got := runIt(t, r, c).exit; got.Code != 3 {
+		t.Errorf("exit: %+v", got)
+	}
+	b, err := os.ReadFile(pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat("/proc/" + strings.TrimSpace(string(b))); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the process it left is still there: %v", err)
+	}
+	if out := sh(t, "systemctl", "list-units", "--all", "--plain", "--no-legend", unitName(c.Run, 1)); out != "" {
+		t.Errorf("the unit is still there: %s", out)
+	}
+}
+
+func TestSystemdUnit(t *testing.T) {
+	r := onSystemd(t, "1")
+	c := command(script(t, "sleep 60"))
+	c.Timeout = 90 * time.Second
+	if err := r.start(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
+	show := sh(t, "systemctl", "show", unitName(c.Run, 1), "-p", "Description,Slice,RuntimeMaxUSec,TimeoutStopUSec,Type,ActiveState")
+	for _, want := range []string{fmt.Sprintf("Description=Upkeep run %d: patch, step post-check", c.Run), "Slice=upkeep.slice",
+		"RuntimeMaxUSec=1min 30s", "TimeoutStopUSec=30s", "Type=exec"} {
+		if !slices.Contains(strings.Split(show, "\n"), want) {
+			t.Errorf("no %s in:\n%s", want, show)
+		}
+	}
+	// The number is used, and so is the unit's name.
+	if err := r.start(t.Context(), c); !errors.Is(err, os.ErrExist) {
+		t.Errorf("the same command again: %v", err)
+	}
+	if err := r.systemd.start(t.Context(), unit{name: unitName(c.Run, 1), argv: c.Argv, atEnd: c.Argv, timeout: time.Second}); err == nil ||
+		errors.Is(err, errNoAnswer) {
+		t.Errorf("the same unit again: %v", err)
+	}
+
+	// Stopped: whoever follows it sees how it ended.
+	if err := r.Stop(t.Context(), c.Run, 1); err != nil {
+		t.Fatal(err)
+	}
+	e, err := r.Attach(t.Context(), c.Run, 1, 0, func(Line) {})
+	if err != nil || e.Exited || e.Note != "killed by SIGTERM" {
+		t.Errorf("after Stop: %+v, %v", e, err)
+	}
+	if err := r.Stop(t.Context(), c.Run, 1); err != nil {
+		t.Errorf("Stop, when it has ended: %v", err)
+	}
+}
+
+// The program is checked when it is about to run, not only when the agent read its config.
+func TestSystemdProgramOthersCanWrite(t *testing.T) {
+	r := onSystemd(t, "1")
+	c := command(script(t, "echo it ran >/run/it-ran"))
+	if err := os.Chmod(c.Argv[0], 0o757); err != nil {
+		t.Fatal(err)
+	}
+	_, err := r.Run(t.Context(), c, func(Line) {})
+	if err == nil || !strings.Contains(err.Error(), "writable by others") {
+		t.Errorf("err = %v", err)
+	}
+	if _, err := os.Stat("/run/it-ran"); err == nil {
+		t.Error("it ran")
+	}
+}
+
+// TestMain also plays the agent: a process of its own, in a service of its own, that starts a command, follows it and
+// writes down how far it read.
+func TestMain(m *testing.M) {
+	if argv := os.Getenv("UPKEEP_FAKE_AGENT"); argv != "" {
+		run, _ := strconv.ParseUint(os.Getenv("UPKEEP_FAKE_AGENT_RUN"), 10, 64)
+		c := Command{Run: run, N: 1, Job: "patch", Step: "patch", Argv: []string{argv}, Timeout: time.Minute}
+		_, err := New(testSpool, testHelper).Run(context.Background(), c, func(l Line) {
+			_ = os.WriteFile("/run/fake-agent", []byte(strconv.FormatInt(l.Next, 10)), 0o600)
+		})
+		fmt.Fprintln(os.Stderr, "the fake agent saw the end:", err)
+		os.Exit(1)
+	}
+	os.Exit(m.Run())
+}
+
+func fakeAgent(t *testing.T, argv string) Command {
+	t.Helper()
+	c := command(argv)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove("/run/fake-agent")
+	sh(t, "systemd-run", "--unit=fake-agent", "--collect", "--setenv=UPKEEP_FAKE_AGENT="+argv,
+		fmt.Sprintf("--setenv=UPKEEP_FAKE_AGENT_RUN=%d", c.Run), self)
+	return c
+}
+
+func TestSystemdAgentRestarts(t *testing.T) {
+	r := onSystemd(t, "1")
+	for _, tc := range []struct {
+		name  string
+		while string // what the command does until the agent is back: it is still running, or has ended
+		back  func(c Command) bool
+	}{
+		{"still running", "while [ ! -e /run/back ]; do sleep 0.1; done", func(c Command) bool { return running(t, r, c) }},
+		{"ended meanwhile", ":", func(c Command) bool { return !running(t, r, c) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_ = os.Remove("/run/back")
+			_ = os.Remove("/run/gone")
+			c := fakeAgent(t, script(t, "echo one; echo two; while [ ! -e /run/gone ]; do sleep 0.1; done; echo three; "+tc.while+"; echo four; exit 10"))
+			eventually(t, "the agent has read two lines", func() bool {
+				b, _ := os.ReadFile("/run/fake-agent")
+				return string(b) == "8"
+			})
+			sh(t, "systemctl", "kill", "--kill-whom=main", "-s", "KILL", "fake-agent")
+			eventually(t, "the agent is gone", func() bool {
+				return osexec.Command("systemctl", "is-active", "-q", "fake-agent").Run() != nil
+			})
+			if !running(t, r, c) {
+				t.Fatal("the command died with its agent")
+			}
+			if err := os.WriteFile("/run/gone", nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, "the third line", func() bool {
+				b, _ := os.ReadFile(r.file(c.Run, 1, "out"))
+				return strings.Contains(string(b), "three\n") && tc.back(c)
+			})
+			if n, err := r.Last(c.Run); n != 1 || err != nil {
+				t.Errorf("Last = %d, %v", n, err)
+			}
+			var lines []Line
+			e, err := r.Attach(t.Context(), c.Run, 1, 8, func(l Line) {
+				lines = append(lines, l)
+				if l.Text == "three" {
+					_ = os.WriteFile("/run/back", nil, 0o600)
+				}
+			})
+			if err != nil || !e.Exited || e.Code != 10 {
+				t.Errorf("exit: %+v, %v", e, err)
+			}
+			if len(lines) != 2 || lines[0].Text != "three" || !lines[0].CaughtUp || lines[1].Text != "four" ||
+				lines[1].CaughtUp != (tc.name == "ended meanwhile") {
+				t.Errorf("lines: %+v", lines)
+			}
+		})
+	}
+}
+
+// An update of systemd or of the bus in the middle of a command, as a patch does, changes nothing for the command.
+func TestSystemdRestartsUnderACommand(t *testing.T) {
+	r := onSystemd(t, "1")
+	for _, tc := range []struct{ name, do string }{
+		{"daemon-reload", "systemctl daemon-reload"},
+		{"daemon-reexec", "systemctl daemon-reexec"},
+		{"the bus restarts", `pid() { systemctl show -p MainPID --value dbus.service; }; old=$(pid)
+systemctl restart "$(systemctl show -p Id --value dbus.service)" || systemctl kill -s KILL dbus.service
+sleep 1; [ "$(pid)" != "$old" ] || { echo "the bus is still $old"; exit 1; }`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := runIt(t, r, command(script(t, "sleep 1; "+tc.do+"; sleep 5; echo done; exit 10"), "$HOME", ";", "%n"))
+			if !got.exit.Exited || got.exit.Code != 10 || !strings.HasSuffix(got.text(), "done\n") {
+				t.Errorf("%+v\n%s", got.exit, got.text())
+			}
+			// And the next command starts.
+			if got := runIt(t, r, command(script(t, "echo next"))); got.text() != "next\n" || got.exit.Code != 0 {
+				t.Errorf("the next command: %+v\n%s", got.exit, got.text())
+			}
+		})
+	}
+}
+
+// Short commands started while systemd executes itself again and again: none may be lost or run twice.
+func TestSystemdReexecWhileStarting(t *testing.T) {
+	r := onSystemd(t, "1")
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for ctx.Err() == nil {
+			_ = osexec.Command("systemctl", "daemon-reexec").Run()
+			time.Sleep(300 * time.Millisecond)
+		}
+	}()
+	counter := filepath.Join(t.TempDir(), "n")
+	path := script(t, "echo x >>"+counter)
+	const n = 40
+	for range n {
+		if got := runIt(t, r, command(path)).exit; !got.Exited || got.Code != 0 {
+			t.Errorf("%+v", got)
+		}
+	}
+	cancel()
+	<-done
+	if b, _ := os.ReadFile(counter); len(b) != 2*n {
+		t.Errorf("%d commands ran, want %d", len(b)/2, n)
+	}
+}
+
+// A full disk: the command's end can't be written down, so it has failed.
+func TestSystemdDiskFull(t *testing.T) {
+	onSystemd(t, "1")
+	spool := "/mnt/upkeep-full"
+	if err := os.MkdirAll(spool, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sh(t, "mount", "-t", "tmpfs", "-o", "size=256k,mode=0700", "tmpfs", spool)
+	defer sh(t, "umount", spool)
+	r := New(spool, testHelper)
+	got := runIt(t, r, command(script(t, "head -c 1000000 /dev/zero; exit 0"))).exit
+	if got.Exited || got.Code != -1 || got.Note != cutOff.Note {
+		t.Errorf("got %+v", got)
+	}
+}
+
+const restartRun = 4000000000
+
+func TestBeforeRestart(t *testing.T) {
+	r := onSystemd(t, "before-restart")
+	c := Command{Run: restartRun, N: 1, Job: "patch", Step: "patch", Argv: []string{script(t, "echo started; sleep 300")}, Timeout: time.Hour}
+	if err := r.start(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "it writes", func() bool {
+		b, _ := os.ReadFile(r.file(c.Run, 1, "out"))
+		return string(b) == "started\n"
+	})
+	osexec.Command("sync").Run()
+}
+
+func TestAfterRestart(t *testing.T) {
+	r := onSystemd(t, "after-restart")
+	n, err := r.Last(restartRun)
+	if n != 1 || err != nil {
+		t.Fatalf("Last = %d, %v", n, err)
+	}
+	var text string
+	e, err := r.Attach(t.Context(), restartRun, n, 0, func(l Line) { text += l.Text })
+	if err != nil || e.Exited || e.Code != -1 || e.Note != cutOff.Note || text != "started" {
+		t.Errorf("%+v, %v, %q", e, err, text)
+	}
+}

@@ -4,6 +4,11 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+- The command runner: each command runs in its own transient systemd unit, with its output and how it ended in files in
+  the run's folder, and carries on when the agent, systemd or the D-Bus bus restarts. The agent checks the program's file
+  again right before each start. Nothing uses the runner yet. Tested against systemd 252 and 255 with
+  `make systemd-test`.
+- `check-config` refuses a `runs.spool` with a `$` in it.
 - What Upkeep is for, and what it will never do, is decision 25.
 - A job is a list of steps that its owner names, and marks with `lease: true` where the group's lease is needed
   (decision 21). A step has `undo`, `timeout` and `retry` of its own.

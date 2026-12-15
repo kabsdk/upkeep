@@ -5,6 +5,8 @@
 //
 // check-config exits 0 when the config can be used, 1 when it can't, and 2 when it was called wrongly or couldn't
 // read the file, as when it isn't run as root. Ansible runs it on every new config before putting it in place.
+//
+// upkeep-agent record-exit FILE is for systemd alone: it runs when a job's command has ended, and writes how.
 package main
 
 import (
@@ -14,8 +16,10 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
+	"github.com/kabsdk/upkeep/internal/runner"
 	"github.com/kabsdk/upkeep/internal/version"
 )
 
@@ -51,6 +55,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return checkConfigData(stdin, agentconfig.Machine, stdout, stderr)
 		}
 		return checkConfig(path, agentconfig.Machine, stdout, stderr)
+	case "record-exit":
+		if len(args) != 2 {
+			fmt.Fprintln(stderr, "upkeep-agent record-exit is run by systemd, with the file to write")
+			return 2
+		}
+		if err := runner.RecordExit(args[1], os.Getenv, time.Now()); err != nil {
+			fmt.Fprintf(stderr, "upkeep-agent record-exit: %v\n", err)
+			return 1
+		}
+		return 0
 	case "version", "--version":
 		fmt.Fprintln(stdout, "upkeep-agent", version.Version)
 		return 0

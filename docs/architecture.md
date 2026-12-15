@@ -219,12 +219,12 @@ transient systemd unit over D-Bus, as `systemd-run` does
 | | |
 |---|---|
 | Unit | `upkeep-<run>-<n>.service` in `upkeep.slice`, such as `upkeep-1187-04.service` for the fourth command of run 1187 |
-| Command | `ExecStartEx` is the argv from the config, as it is, with `no-env-expand`, so systemd expands no `$VAR`. No shell. Right before each start the agent checks the program's file again, as `check-config` does |
+| Command | `ExecStart` is the argv from the config. Every argument reaches the program as it is, `$VAR` included. No shell. Right before each start the agent checks the program's file again, as `check-config` does |
 | Input | `/dev/null` |
 | Output | stdout and stderr, in order, to `/var/lib/upkeep/runs/1187/04.out` |
 | Exit | an `ExecStopPost=` helper, `upkeep-agent record-exit`, writes the result and exit status to `04.exit` |
 | Timeout | `RuntimeMaxSec=` is what is left of the step's timeout; `TimeoutStopSec=30s` |
-| Environment | `UPKEEP_RUN`, `UPKEEP_JOB`, `UPKEEP_STEP`, `UPKEEP_PEER` (in a peer check), `UPKEEP_FACTS`, and `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin`. systemd adds `LANG` and a few of its own. There is no `HOME` |
+| Environment | `UPKEEP_RUN`, `UPKEEP_JOB`, `UPKEEP_STEP`, `UPKEEP_PEER` (empty outside a peer check), `UPKEEP_FACTS`, and `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin`. systemd adds `LANG` and a few of its own. There is no `HOME` |
 | Directory | `/` |
 | Signals | `IgnoreSIGPIPE=no`, so a pipe in a script ends as it does in a terminal |
 
@@ -245,6 +245,10 @@ restarts, the command carries on, and the agent picks up where it stopped: it
 follows the file of a unit that still runs, and reads `.exit` for one that has
 ended. Lines written while nobody read them get the time they are read, marked
 as caught up.
+
+systemd itself may be updated in the middle of a command, and the D-Bus bus
+restarted: the command carries on, and the agent asks again. It needs systemd
+240 or newer and the system bus.
 
 A command with neither a unit nor an `.exit` was cut off, and has failed. Most
 often that is a reboot nobody asked for. A full disk, where the helper

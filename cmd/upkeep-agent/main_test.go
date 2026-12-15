@@ -207,3 +207,28 @@ func TestUsage(t *testing.T) {
 		t.Errorf("check-config --help: exit %d, %q", code, out.String())
 	}
 }
+
+// systemd runs this with how the command ended in the environment; a person who tries it changes nothing.
+func TestRecordExit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "04.exit")
+	var out, errs bytes.Buffer
+	if code := run([]string{"record-exit", path}, nil, &out, &errs); code != 1 || !strings.Contains(errs.String(), "only systemd runs this") {
+		t.Errorf("by hand: exit %d, %s", code, errs.String())
+	}
+	if code := run([]string{"record-exit"}, nil, &out, &errs); code != 2 {
+		t.Errorf("without a file: exit %d", code)
+	}
+	if _, err := os.Stat(path); err == nil {
+		t.Error("it wrote the file")
+	}
+	t.Setenv("SERVICE_RESULT", "exit-code")
+	t.Setenv("EXIT_CODE", "exited")
+	t.Setenv("EXIT_STATUS", "10")
+	errs.Reset()
+	if code := run([]string{"record-exit", path}, nil, &out, &errs); code != 0 || errs.Len() != 0 {
+		t.Errorf("exit %d, %s", code, errs.String())
+	}
+	if b, err := os.ReadFile(path); err != nil || !strings.Contains(string(b), `"status":"10"`) {
+		t.Errorf("%s, %v", b, err)
+	}
+}

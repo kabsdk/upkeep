@@ -677,6 +677,9 @@ func checkRuns(c *Config, r *Report) {
 	if c.Runs.MaxOutput.Bytes < 64<<10 {
 		r.problem("runs.max_output", "%s is too small; at least 64KB", c.Runs.MaxOutput)
 	}
+	if strings.Contains(c.Runs.Spool, "$") {
+		r.problem("runs.spool", "%s has a $ in it, which systemd takes for a variable; use another path", show(c.Runs.Spool))
+	}
 }
 
 // checkPaths checks where the agent writes as root: its state, its spool, its log, its socket and its metrics.

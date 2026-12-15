@@ -303,13 +303,23 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       stopped.</p>
     <div class="tw"><table>
       <tr><td>Unit</td><td><code>upkeep-&lt;run&gt;-&lt;n&gt;.service</code> in <code>upkeep.slice</code>, such as <code>upkeep-1187-04.service</code> for the fourth command of run 1187</td></tr>
-      <tr><td>Command</td><td>The argv from the config, as it is. No shell. Input is <code>/dev/null</code></td></tr>
+      <tr><td>Command</td><td>The argv from the config, as it is. No shell. The program's file is checked again right before each start. Input is <code>/dev/null</code>, the directory <code>/</code></td></tr>
       <tr><td>Output</td><td>stdout and stderr, in order, to <code>/var/lib/upkeep/runs/1187/04.out</code>. That file is also the spool</td></tr>
       <tr><td>Exit</td><td>A helper writes the result and exit status to <code>04.exit</code></td></tr>
       <tr><td>Timeout</td><td>What is left of the step's timeout, then SIGTERM, and SIGKILL after 30 seconds</td></tr>
     </table></div>
-    <p>A command with neither a running unit nor an <code>.exit</code> file was cut off by a reboot that nobody asked
-      for, and its step has failed.</p>
+    <p><b>For the scripts you write:</b></p>
+    <ul>
+      <li>A script runs as root with a service's environment: <code>PATH</code>, <code>LANG</code> and the
+        <code>UPKEEP_</code> variables. There is no <code>HOME</code>.</li>
+      <li>It ends when its own process ends. What it left running in the background is stopped then. To leave
+        something running, start a systemd unit for it.</li>
+      <li>On a machine with SELinux, systemd can't start a program under <code>/srv</code> or a home directory.
+        <code>/usr/libexec</code>, <code>/usr/local/libexec</code> and <code>/usr/local/bin</code> are fine.</li>
+    </ul>
+    <p>A command with neither a running unit nor an <code>.exit</code> file was cut off, and its step has failed. Most
+      often the machine rebooted under it. A full disk looks the same, because the file couldn't be written:
+      <code>journalctl -u upkeep-1187-04</code> tells.</p>
   </div>
 
   <div class="sub" id="facts">
@@ -601,7 +611,7 @@ $ sudo upkeep-agent check-config
     <tr><th>Increment</th><th>Delivers</th></tr>
     <tr><td>Repository and process <span class="tag built">done</span></td><td>The repository, the review process and this site</td></tr>
     <tr><td>Agent config <span class="tag built">done</span></td><td>The agent's config checked strictly, and the Ansible role that writes it</td></tr>
-    <tr><td>Command runner</td><td>Each command in its own transient systemd unit</td></tr>
+    <tr><td>Command runner <span class="tag built">done</span></td><td>Each command in its own transient systemd unit</td></tr>
     <tr><td>Jobs on one machine</td><td>Steps, exit codes, results and facts; <code>upkeep run</code> as root</td></tr>
     <tr><td>Reboots</td><td>The reboot limit, resuming after a boot, blocked and <code>upkeep unblock</code></td></tr>
     <tr><td>Certificates</td><td>Ansible's CA, the agents' keys and certificates</td></tr>

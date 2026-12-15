@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# The command runner's tests against a real systemd: internal/runner/systemd_test.go, run as root in a container that
+# boots systemd. Then the container is killed under a running command and started again, as after a power cut.
+# Usage: test/systemd/run.sh [IMAGE] (make systemd-test). IMAGE, or BASE_IMAGE, is almalinux:9 unless given, such as
+# ubuntu:24.04; KEEP=1 leaves the container running.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+[ -x bin/upkeep-agent ] || { echo "bin/upkeep-agent is missing: make build first" >&2; exit 1; }
+[ $# -le 1 ] || { echo "usage: $0 [IMAGE]" >&2; exit 2; }
+base=${1:-${BASE_IMAGE:-almalinux:9}}
+tag=upkeep-systemd-test:$(echo "$base" | tr ':/' '--')
+name=upkeep-systemd-test-$$
+work=$(mktemp -d)
+cleanup() {
+	if [ "${KEEP:-}" = 1 ]; then echo "KEEP=1: container $name is left"; else docker rm -f "$name" >/dev/null 2>&1 || true; fi
+	rm -rf -- "${work:?}"
+}
+trap cleanup EXIT
+fail() { echo "FAIL $*" >&2; exit 1; }
+
+case "$base" in
+ubuntu* | debian*) install='apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q systemd systemd-sysv dbus && apt-get clean' ;;
+*) install='dnf install -y -q systemd procps-ng && dnf clean all' ;;
+esac
+printf 'FROM %s\nRUN %s\nSTOPSIGNAL SIGRTMIN+3\nCMD ["/sbin/init"]\n' "$base" "$install" | docker build -q -t "$tag" - >/dev/null
+docker rm -f "$name" >/dev/null 2>&1 || true
+docker run -d --name "$name" --privileged --cgroupns=private --tmpfs /run --tmpfs /run/lock "$tag" >/dev/null
+
+booted() {
+	for _ in $(seq 60); do
+		case "$(docker exec "$name" systemctl is-system-running 2>/dev/null || true)" in running | degraded) return ;; esac
+		sleep 1
+	done
+	fail "systemd didn't boot in the container"
+}
+booted
+docker exec "$name" systemctl --version | head -1
+
+CGO_ENABLED=0 go test -c -o "$work/runner.test" ./internal/runner
+docker cp -q bin/upkeep-agent "$name:/usr/bin/upkeep-agent"
+docker cp -q "$work/runner.test" "$name:/usr/bin/runner.test"
+docker exec "$name" chown root:root /usr/bin/upkeep-agent /usr/bin/runner.test
+
+part() { # part NAME PATTERN: run one part, which must run something and skip nothing
+	docker exec -e UPKEEP_SYSTEMD_TEST="$1" "$name" /usr/bin/runner.test -test.v -test.timeout 5m -test.run "$2" | tee "$work/log" |
+		grep -E '^ *(---|[a-z_]+_test.go)|^FAIL|^PASS|^panic' || true
+	grep -q '^PASS$' "$work/log" || { cat "$work/log"; fail "$1 on $base"; }
+	if ! grep -q '^--- PASS' "$work/log" || grep -q -- '--- SKIP' "$work/log"; then fail "$1 on $base: tests were skipped"; fi
+}
+part 1 '^TestSystemd'
+left=$(docker exec "$name" systemctl list-units --all --plain --no-legend 'upkeep-*') || fail "can't list the units"
+[ -z "$left" ] || fail "commands left units behind: $left"
+part before-restart '^TestBeforeRestart$'
+docker kill "$name" >/dev/null
+docker start "$name" >/dev/null
+booted
+part after-restart '^TestAfterRestart$'
+echo "all passed on $base"

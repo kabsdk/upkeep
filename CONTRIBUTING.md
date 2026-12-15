@@ -13,6 +13,7 @@ make build          # bin/upkeep-agent
 make test           # go vet and the unit tests
 make check          # everything a pull request must pass: formatting, vet, staticcheck, tests, ansible-lint
 make ansible-test   # the Ansible role on a container with systemd, run twice: the second run changes nothing
+make systemd-test   # the command runner against a real systemd, in a container
 make docs           # the documentation site on http://127.0.0.1:8088/
 ```
 
@@ -35,7 +36,8 @@ Nothing is pushed to `main` or `dev` directly.
    decides them.
 2. **Build.** Code with its tests, the Ansible change that deploys it, and the documents: `docs/architecture.md`,
    `docs/agent.yaml` when the config changes, `website/index.html` and a line under *Unreleased* in `CHANGELOG.md`.
-3. **Check.** `make check` passes, and `make ansible-test` when the role changed.
+3. **Check.** `make check` passes, `make ansible-test` when the role changed, and `make systemd-test` when anything that
+   starts units did.
 4. **Review.** Three reviews, one per lens, as [CHANGE_REVIEW.md](CHANGE_REVIEW.md) describes. The author answers each
    finding in the pull request, and fixes the must-fixes.
 5. **Merge.** Once the must-fixes are in and `make check` passes, the increment is squashed onto `dev`, and

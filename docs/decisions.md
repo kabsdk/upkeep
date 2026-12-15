@@ -172,16 +172,17 @@ process, and never through a shell. For each command of a step it starts a
 transient unit over D-Bus, as `systemd-run` does, and watches it.
 
 - **The unit:** `upkeep-<run>-<n>.service` in `upkeep.slice`, such as
-  `upkeep-1187-04.service`. Its `ExecStartEx` is the argv from the agent's
-  config, as it is, with the `no-env-expand` flag: systemd would otherwise
-  expand `$VAR` in it. Input is `/dev/null`. `PATH` is
+  `upkeep-1187-04.service`. Its `ExecStart` is the argv from the agent's
+  config, with every `$` doubled: systemd would otherwise expand `$VAR` in it,
+  and makes `$$` into `$`. Input is `/dev/null`. `PATH` is
   `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin`, the one the config
   check uses for `#!/usr/bin/env`.
 - **Output:** stdout and stderr go to one file in the run's folder,
   `/var/lib/upkeep/runs/1187/04.out`, so their order is kept. The agent reads
   the file as it grows, stamps each line and sends it. The file is the spool.
-- **Exit code:** an `ExecStopPost=` helper from the Upkeep package writes the
-  unit's result and exit status to `04.exit`.
+- **Exit code:** an `ExecStopPost=` helper, the agent's own program run as
+  `upkeep-agent record-exit`, writes the unit's result and exit status to
+  `04.exit`.
 - **Timeout:** `RuntimeMaxSec=` is what is left of the step's timeout. Then
   systemd sends SIGTERM to every process in the unit, and SIGKILL 30 seconds
   later.
@@ -210,6 +211,11 @@ transient unit over D-Bus, as `systemd-run` does, and watches it.
     takes the argv directly.
   - Output to the journal: the run folder is already the spool, and keeps 30
     days whatever the machine's journald limits are.
+  - `ExecStartEx` with its `no-env-expand` flag, as this decision first said.
+    systemd 252, AlmaLinux 9's, writes it to the unit's file under that name
+    and can't read it back. At the next `daemon-reload`, which every update of
+    a service does, it forgot the helper, and the exit code was lost. The
+    tests against a real systemd found it.
   - A small exec wrapper, like Podman's conmon, that would also tag stderr
     and stamp lines while the agent is down: more of Upkeep's own code in
     the path of every command. Not now.
