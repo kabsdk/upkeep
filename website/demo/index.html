@@ -41,7 +41,7 @@ main.fit{height:100vh;display:flex;flex-direction:column;padding-bottom:18px;max
 .hd{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 24px;min-height:40px}.hd .sub{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 18px;margin-top:5px}
 .bc{font-size:13.5px;color:var(--mu);margin:0 0 4px}.bc a:hover{color:var(--ink)}
 .acts{display:flex;flex-wrap:wrap;gap:8px}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:0 14px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);font-weight:700;white-space:nowrap}.btn:hover:not(:disabled){border-color:var(--ink);text-decoration:none}.btn:disabled{opacity:.45;cursor:not-allowed}.btn.sm{min-height:30px;padding:0 10px;font-size:13.5px}.btn.red{color:var(--bad)}.btn.go{border:2px solid var(--ink)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:0 14px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);font-weight:700;white-space:nowrap}.btn:hover:not(:disabled){border-color:var(--ink);text-decoration:none}.btn:disabled{opacity:.45;cursor:not-allowed}.btn.sm{min-height:30px;padding:0 10px;font-size:13.5px}.btn.red{color:var(--bad)}.btn.q{border-color:transparent}
 input.f,select.f{border:1px solid var(--bd);border-radius:8px;min-height:38px;padding:0 12px;background:var(--bg);width:min(340px,100%)}input::placeholder{color:var(--mu)}
 .tabs{display:flex;gap:22px;border-bottom:1px solid var(--ln);margin:14px 0 0;overflow-x:auto}.tabs a{flex:none;padding:9px 0 8px;font-weight:700;color:var(--mu);border-bottom:3px solid transparent}.tabs a:hover{color:var(--ink);text-decoration:none}.tabs a[aria-current]{color:var(--ink);border-color:var(--ink)}.tabs a:focus-visible{outline-offset:-2px}.tabs i{font-style:normal;font-weight:500;font-size:13.5px;margin-left:3px;font-variant-numeric:tabular-nums}.tabs i.bad{color:var(--bad);font-weight:800}
 .tw{overflow-x:auto;position:relative}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:9px 18px 9px 0;border-bottom:1px solid var(--ln);vertical-align:middle}th{font-size:13.5px;font-weight:600;color:var(--mu);white-space:nowrap}th button{background:none;border:0;padding:0;font-weight:600;color:inherit}th button:hover,th[aria-sort] button{color:var(--ink)}th[aria-sort=ascending] button::after{content:" ↑"}th[aria-sort=descending] button::after{content:" ↓"}
@@ -87,7 +87,7 @@ tr.ch td{font-weight:700}tr.ch td:nth-child(3){background:var(--tok)}.fct th sma
 /* the schedule editor */
 .frm{display:grid;grid-template-columns:minmax(0,560px) minmax(0,320px);gap:20px 56px;margin-top:20px}.fld{border:0;padding:0;margin:0 0 24px}.fld>label,.fld>legend{display:block;font-weight:700;padding:0;margin:0 0 6px}.fld .mu{margin:6px 0 0}.f.t{width:84px;text-align:center;font-variant-numeric:tabular-nums}
 .tg{list-style:none;margin:0 0 8px;padding:0}.tg li{display:flex;align-items:center;gap:4px;padding:5px 0;border-bottom:1px solid var(--ln)}.tg li>span{flex:1;overflow:hidden;text-overflow:ellipsis}.tg .btn{min-width:32px;padding:0}
-.sug{border:1px solid var(--bd);border-radius:8px;margin-top:4px;max-height:212px;overflow:auto;width:min(340px,100%)}.sug button{display:block;width:100%;text-align:left;background:none;border:0;padding:7px 12px}.sug button:hover,.sug button:focus-visible{background:var(--pl);outline-offset:-2px}.sug p{padding:7px 12px;margin:0!important}
+#e-err:empty{margin:0;min-height:0}#e-to{margin-left:4px}.sug{border:1px solid var(--bd);border-radius:8px;margin-top:4px;max-height:212px;overflow:auto;width:min(340px,100%)}.sug div{padding:7px 12px;cursor:pointer}.sug div:hover,.sug [aria-selected=true]{background:var(--pl)}.sug p{padding:7px 12px;margin:0!important}
 .days{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.days label{position:relative}.days input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}.days span{display:block;border:1px solid var(--bd);border-radius:8px;padding:6px 10px;font-weight:600;color:var(--mu)}.days input:checked+span{border-color:var(--ink);background:var(--ink);color:var(--bg)}.days input:focus-visible+span{outline:2px solid var(--run);outline-offset:2px}.days .btn{min-height:36px}
 .tm{display:flex;flex-wrap:wrap;gap:8px 22px;align-items:center;margin-bottom:8px}.tw2{gap:8px}.tm input[type=radio]{accent-color:var(--ink);margin:0 4px 0 0}.prv h2{margin:0 0 8px}.prv ul{list-style:none;padding:0;margin:0 0 14px}.prv li{padding:5px 0;border-bottom:1px solid var(--ln)}.prv .note{display:block;margin:10px 0 0}
 .btn[aria-disabled=true]{opacity:.45;pointer-events:none}a.btn:hover{text-decoration:none}pre.doc{max-height:38vh}dialog ul{padding-left:20px;margin:0 0 12px;overflow-wrap:anywhere}
@@ -117,7 +117,7 @@ dialog{border:1px solid var(--bd);border-radius:14px;padding:22px;width:min(540p
 <dialog id="pal" aria-label="Search"><input id="pal-q" type="text" placeholder="Search agents, groups, schedules, runs and output" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="pal-r"><div id="pal-r" role="listbox"></div></dialog>
 <dialog id="dlg" aria-labelledby="m-title"><form id="mform" method="dialog"><h2 id="m-title"></h2><div id="m-body"></div>
  <div id="m-in"><label for="m-reason">Reason<input type="text" id="m-reason" class="f" autocomplete="off"></label><label id="m-otp-row" for="m-otp">Second factor<input type="text" id="m-otp" class="f" inputmode="numeric" autocomplete="one-time-code" placeholder="Any 6 digits in this demo"></label><p class="err" id="m-err" role="alert"></p></div>
- <div class="acts"><button class="btn" type="button" id="m-cancel">Cancel</button><button class="btn go" type="submit" id="m-ok">Run</button></div></form></dialog>
+ <div class="acts"><button class="btn q" type="button" id="m-cancel">Cancel</button><button class="btn" type="submit" id="m-ok">Run</button></div></form></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
 <script>
 (()=>{'use strict';
@@ -328,7 +328,7 @@ function dnf(pk){
 function checkRun(a,argv,P){
  const s=base(argv[0]),arg=argv[1]||'',ok=lines=>({ok:true,exit:0,lines}),bad=(exit,lines)=>({ok:false,exit,lines});
  switch(s){
-  case 'unit-active':return a.x.svcDown===arg?bad(3,['inactive']):ok(['active']);
+  case 'unit-active':return a.x.svcDown===arg?bad(3,[`${arg} is inactive`]):ok([`${arg} is active`]);
   case 'tcp':{const t=A[arg.split(':')[0]];return t&&!healthy(t)?bad(1,[`connect to ${arg}: Connection refused`]):ok([`connected to ${arg} in ${rint(1,6)} ms`])}
   case 'http':return ok(['HTTP/1.1 200 OK']);
   case 'pg-cluster-ok':return ok(pgShow(G.postgres.primary));
@@ -783,6 +783,7 @@ function parse(){
 }
 function route(){
  const p=parse(),key=JSON.stringify(p);if(key===cur.key)return;
+ if(cur.page==='sedit'&&edDirty()){const to=location.hash;history.pushState(null,'',edUrl);if(!dlg.open)ask('Discard your changes?',`<p>${ED.old?`Your changes to schedule ${ED.name} aren't saved.`:"The new schedule isn't saved."}</p>`,()=>{ED=null;go(to)},'Discard',true);return}
  const was=cur,keep=was.page===p.page&&was.id===p.id&&was.name===p.name&&was.n===p.n&&was.job===p.job;
  cur={...p,key};
  if(keep&&p.page==='run'&&!was.nf&&p.q.view===was.q.view&&p.q.view!=='facts'){RV.sel=p.q.step!==undefined?+p.q.step:RV.sel;RV.auto=false;RV.n=-1;PAGES.run.upd(p);return}
@@ -942,30 +943,32 @@ schedules:{title:()=>'Schedules',
   set($('#x-hi'),HIST.slice(0,8).map(histH).join(''));
   set($('#x-b'),SCH.map(sc=>{const l=SR.find(x=>x.sched===sc.name),e=SR.find(x=>x.sched===sc.name&&x.end),bad=x=>{const B=x.items.filter(i=>!['ok','none'].includes(i.st));return !B.length?'':(B.length>2?B.length+' agents':B.map(i=>A[i.a].host).join(', '))+', '};return `<tr data-h="#/schedule/${sc.name}"><td class="nw"><a href="#/schedule/${sc.name}"><b>${sc.name}</b></a></td><td data-l="Runs">${esc(sc.job)}</td><td data-l="On">${onH(sc)}</td><td data-l="When" class="wn">${week(sc)} <span class="nw">${timeT(sc)}</span></td><td data-l="Last run" class="nw">${e?S2(RC[e.status],word(e.status),`${bad(e)}${TA(e.end)}`):'<small>never</small>'}</td><td data-l="Next" class="nw">${l?.status==='running'?S2('run','Running','for '+TL(l.t)):sc.paused?S2('idle','Paused'):when(nextOf(sc))}</td></tr>`}).join(''))}},
 schedule:{title:p=>p.name,
- mount(p){const sc=SCH.find(x=>x.name===p.name);if(!sc)return notFound('schedule called '+p.name);
-  return `<p class="bc"><a href="#/schedules">Schedules</a></p><header class="hd"><div><h1>${sc.name}</h1><div class="sub" id="x-d"></div></div><div class="acts" id="x-a"></div></header><div id="x-ban"></div>
-  <h2>Its agents, in order, and their last runs</h2><div class="tw"><table class="mx" id="x-mx"></table></div><h2>Changes</h2><ul class="feed" id="x-hi"></ul>`},
+ mount(p){const sc=SCH.find(x=>x.name===p.name);if(!sc&&!HIST.some(x=>x.name===p.name)&&!SR.some(x=>x.sched===p.name))return notFound('schedule called '+p.name);
+  return `<p class="bc"><a href="#/schedules">Schedules</a></p><header class="hd"><div><h1>${esc(p.name)}</h1><div class="sub" id="x-d"></div></div><div class="acts" id="x-a"></div></header><div id="x-ban"></div>
+  <h2>${sc?'Its agents, in order, and their last runs':'Its last runs'}</h2><div class="tw"><table class="mx" id="x-mx"></table></div><h2>Changes</h2><ul class="feed" id="x-hi"></ul>`},
  upd(p){
-  const sc=SCH.find(x=>x.name===p.name);if(!sc)return;const no=can('operator')?'':'disabled title="Viewers can\'t change anything"',on=SR.some(x=>x.sched===sc.name&&x.status==='running');
+  const sc=SCH.find(x=>x.name===p.name),L=SR.filter(x=>x.sched===p.name).slice(0,12),hi=HIST.filter(x=>x.name===p.name);
+  set($('#x-hi'),hi.slice(0,8).map(histH).join(''));
+  if(sc){const no=can('operator')?'':'disabled title="Viewers can\'t change anything"',on=SR.some(x=>x.sched===sc.name&&x.status==='running');
   set($('#x-d'),`<span>${esc(sc.job)}</span><span>${week(sc)} ${timeT(sc)}</span><span>${sc.conc} at a time</span><span><small>next</small> ${sc.paused?'none, paused':when(nextOf(sc))}</span>`);
   set($('#x-a'),`<button class="btn" type="button" data-act="spause" data-s="${sc.name}" ${no}>${sc.paused?'Resume':'Pause'}</button><button class="btn" type="button" data-act="srun" data-s="${sc.name}" ${no||(on?'disabled title="It is running now"':'')}>Run now…</button><a class="btn" href="#/schedule/${sc.name}/edit" ${no?'aria-disabled="true" title="Viewers can\'t change anything"':''}>Edit</a>`);
-  set($('#x-hi'),HIST.filter(x=>x.name===sc.name).slice(0,8).map(histH).join(''));
   set($('#x-ban'),sc.paused?`<div class="note"><div><b>Paused</b> since ${when(sc.paused.t)}, by ${esc(sc.paused.who)}${sc.paused.reason?`: ${esc(sc.paused.reason)}`:''}</div></div>`:'');
-  const L=SR.filter(x=>x.sched===sc.name).slice(0,12);
-  set($('#x-mx'),`<thead><tr><th></th>${L.map(sr=>`<th><a href="${srH(sr)}">#${sr.n}<br>${day2(sr.t)}</a></th>`).join('')}</tr></thead><tbody>${expand(sc.targets).map(id=>`<tr><td>${aL(A[id])}${A[id].grp?` <small>${A[id].grp}</small>`:''}</td>${L.map(sr=>{const it=sr.items.find(x=>x.a===id),r=it&&RI.get(it.run);return `<td>${r?`<a class="${RC[r.status]}" href="${rH(r)}" title="${esc(`${A[id].host}: ${word(r.status)}${r.at?' at '+r.at.name:''}`)}">${ic(RC[r.status])}<span class="sr">${word(r.status)}</span></a>`:`<span title="${it?esc(RS[it.st]+(it.note?': '+it.note:'')):'Not in it then'}">${it?ic(it.st==='queued'?'wait':'idle'):''}</span>`}</td>`}).join('')}</tr>`).join('')}</tbody>`);
+  }else{const d=hi[0];set($('#x-d'),'');set($('#x-a'),'');set($('#x-ban'),`<div class="note"><div><b>Deleted</b>${d?` ${when(d.t)}, by ${esc(d.who)}${d.reason?`: ${esc(d.reason)}`:''}`:''}</div></div>`)}
+  const ids=sc?expand(sc.targets):[...new Set(L.flatMap(x=>x.items.map(i=>i.a)))];
+  set($('#x-mx'),`<thead><tr><th></th>${L.map(sr=>`<th><a href="${srH(sr)}">#${sr.n}<br>${day2(sr.t)}</a></th>`).join('')}</tr></thead><tbody>${ids.map(id=>`<tr><td>${aL(A[id])}${A[id].grp?` <small>${A[id].grp}</small>`:''}</td>${L.map(sr=>{const it=sr.items.find(x=>x.a===id),r=it&&RI.get(it.run);return `<td>${r?`<a class="${RC[r.status]}" href="${rH(r)}" title="${esc(`${A[id].host}: ${word(r.status)}${r.at?' at '+r.at.name:''}`)}">${ic(RC[r.status])}<span class="sr">${word(r.status)}</span></a>`:`<span title="${it?esc(RS[it.st]+(it.note?': '+it.note:'')):'Not in it then'}">${it?ic(it.st==='queued'?'wait':'idle'):''}</span>`}</td>`}).join('')}</tr>`).join('')}</tbody>`);
  }},
 sedit:{title:p=>p.name?`Edit ${p.name}`:'New schedule',
  mount(p){
-  const sc=p.name&&SCH.find(x=>x.name===p.name);if(p.name&&!sc)return notFound('schedule called '+p.name);
+  ED=null;edUrl=location.hash;const sc=p.name&&SCH.find(x=>x.name===p.name);if(p.name&&!sc)return notFound('schedule called '+p.name);
   if(!can('operator'))return `<h1>${p.name?'Edit '+esc(p.name):'New schedule'}</h1><p class="mu">Viewers can't change schedules.</p>`;
-  const c=sc?core(sc):{name:'',job:'patch',targets:[],dow:[],from:'02:00',to:null,conc:1};
-  ED={...c,old:sc?c:null,targets:[...c.targets],dow:c.dow?[...c.dow]:[...D7],win:!!c.to,to:c.to||at2(c.from,60)};
+  const c=sc?core(sc):{name:'',job:'',targets:[],dow:[],from:'02:00',to:null,conc:1};
+  ED={...c,old:sc?c:null,targets:[...c.targets],dow:c.dow?[...c.dow]:[...D7],win:!!c.to,to:c.to||at2(c.from,60)};ED.was=JSON.stringify(edVal());
   const J=[...new Set(all().flatMap(a=>Object.keys(a.jobs)))];
   return `<p class="bc"><a href="#/schedules">Schedules</a>${sc?` / <a href="#/schedule/${sc.name}">${sc.name}</a>`:''}</p><h1>${sc?'Edit '+sc.name:'New schedule'}</h1><div id="x-ban"></div>
   <div class="frm"><form id="e-f" novalidate>
    ${sc?'':'<div class="fld"><label for="e-name">Name</label><input class="f" id="e-name" autocomplete="off" spellcheck="false" maxlength="32" placeholder="web-servers"></div>'}
-   <div class="fld"><label for="e-job">Job</label><select class="f" id="e-job">${J.map(j=>`<option ${j===ED.job?'selected':''}>${esc(j)}</option>`).join('')}</select></div>
-   <fieldset class="fld"><legend>Runs on, in this order</legend><ol class="tg" id="e-tg"></ol><input class="f" id="e-add" autocomplete="off" spellcheck="false" placeholder="Add a group or an agent" aria-label="Add a group or an agent"><div class="sug" id="e-sug" hidden></div></fieldset>
+   <div class="fld"><label for="e-job">Job</label><select class="f" id="e-job">${sc?'':'<option value="" selected disabled>Choose a job</option>'}${J.map(j=>`<option ${j===ED.job?'selected':''}>${esc(j)}</option>`).join('')}</select></div>
+   <fieldset class="fld"><legend>Runs on, in this order</legend><ol class="tg" id="e-tg"></ol><input class="f" id="e-add" autocomplete="off" spellcheck="false" placeholder="Add a group or an agent" aria-label="Add a group or an agent" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="e-sug"><div class="sug" id="e-sug" role="listbox" aria-label="Groups and agents" tabindex="-1" hidden></div></fieldset>
    <fieldset class="fld"><legend>Days</legend><div class="days">${D7.map(d=>`<label><input type="checkbox" value="${d}" ${ED.dow.includes(d)?'checked':''}><span>${DOW[d]}</span></label>`).join('')}<button class="btn sm" type="button" id="e-all">Every day</button></div></fieldset>
    <fieldset class="fld"><legend>Time</legend>
     <div class="tm"><label><input type="radio" name="e-win" value="" ${ED.win?'':'checked'}> At an exact time</label><label><input type="radio" name="e-win" value="1" ${ED.win?'checked':''}> In a time window</label></div>
@@ -973,7 +976,7 @@ sedit:{title:p=>p.name?`Edit ${p.name}`:'New schedule',
     <p class="mu" id="e-tx"></p></fieldset>
    <div class="fld"><label for="e-conc">Agents at a time</label><input class="f t" id="e-conc" inputmode="numeric" maxlength="2" value="${ED.conc}"><p class="mu">Never two members of one group, whatever you set here.</p></div>
    <p class="err" id="e-err" role="alert"></p>
-   <div class="acts"><button class="btn go" type="submit">Save…</button><a class="btn" href="#/${sc?'schedule/'+sc.name:'schedules'}">Cancel</a>${sc?'<button class="btn red" type="button" data-act="sdel" style="margin-left:auto">Delete…</button>':''}</div>
+   <div class="acts"><button class="btn" type="submit">Save…</button><a class="btn q" href="#/${sc?'schedule/'+sc.name:'schedules'}">Cancel</a>${sc?'<button class="btn red" type="button" data-act="sdel" style="margin-left:auto">Delete…</button>':''}</div>
   </form><aside class="prv" id="e-pv" aria-live="polite"></aside></div>`;
  },
  after(){
@@ -986,22 +989,24 @@ sedit:{title:p=>p.name?`Edit ${p.name}`:'New schedule',
    if(t.type==='checkbox')ED.dow=[...f.querySelectorAll('.days input:checked')].map(x=>+x.value);
    edDraw()});
   // "130" or "1:30" becomes "01:30" when you leave the field.
-  f.addEventListener('focusout',e=>{const t=e.target;if(t.id==='e-add')setTimeout(()=>{if($('#e-add')!==document.activeElement&&$('#e-sug'))$('#e-sug').hidden=true},0);if(t.id!=='e-from'&&t.id!=='e-to')return;const m=/^(\d{1,2})[:.]?(\d{2})?$/.exec(t.value.trim());if(m&&t.value!==''){t.value=pad(+m[1])+':'+(m[2]||'00');ED[t.id.slice(2)]=t.value;edDraw()}});
+  f.addEventListener('focusout',e=>{const t=e.target;if(!ED)return;if(t.id==='e-add')sugHide();if(t.id!=='e-from'&&t.id!=='e-to')return;const m=/^(\d{1,2})[:.]?(\d{2})?$/.exec(t.value.trim());if(m&&t.value!==''){t.value=pad(+m[1])+':'+(m[2]||'00');ED[t.id.slice(2)]=t.value;edDraw()}});
   $('#e-add').addEventListener('focus',edSug);
-  $('#e-add').addEventListener('keydown',e=>{const B=[...$('#e-sug').querySelectorAll('button')];if(e.key==='Enter'){e.preventDefault();B[0]?.click()}else if(e.key==='ArrowDown'&&B.length){e.preventDefault();B[0].focus()}else if(e.key==='Escape')$('#e-sug').hidden=true});
+  $('#e-add').addEventListener('keydown',e=>{
+   const B=[...$('#e-sug').children].filter(x=>x.dataset.t),d=e.key==='ArrowDown'?1:e.key==='ArrowUp'?-1:0;
+   if(e.key==='Enter'){e.preventDefault();if(!$('#e-sug').hidden)B[sugI]?.click()}else if(d){e.preventDefault();if($('#e-sug').hidden)edSug();else if(B.length)sugMark((sugI+d+B.length)%B.length)}else if(e.key==='Escape')sugHide()});
   $('#e-sug').addEventListener('mousedown',e=>e.preventDefault());
-  $('#e-sug').addEventListener('keydown',e=>{if(e.key!=='ArrowDown'&&e.key!=='ArrowUp')return;e.preventDefault();const n=document.activeElement[e.key==='ArrowDown'?'nextElementSibling':'previousElementSibling'];(n||$('#e-add')).focus()});
   $('#e-sug').addEventListener('click',e=>{const b=e.target.closest('[data-t]');if(!b)return;ED.targets.push(b.dataset.t);$('#e-add').value='';$('#e-add').focus();edDraw();edSug()});
-  $('#e-tg').addEventListener('click',e=>{const b=e.target.closest('[data-i]');if(!b)return;const i=+b.dataset.i,T=ED.targets,o=b.dataset.o;if(o==='x')T.splice(i,1);else{const k=o==='u'?i-1:i+1;[T[i],T[k]]=[T[k],T[i]]}edDraw()});
+  $('#e-tg').addEventListener('click',e=>{const b=e.target.closest('[data-i]');if(!b)return;const i=+b.dataset.i,T=ED.targets,o=b.dataset.o;let k=i;if(o==='x')T.splice(i,1);if(o!=='x'){k=o==='u'?i-1:i+1;[T[i],T[k]]=[T[k],T[i]]}edDraw();const n=w=>$(`#e-tg [data-i="${k}"][data-o="${w}"]:not(:disabled)`);(o==='x'?$('#e-add'):n(o)||n(o==='u'?'d':'u'))?.focus()});
   $('#e-all').addEventListener('click',()=>{for(const x of f.querySelectorAll('.days input'))x.checked=true;ED.dow=[...D7];edDraw()});
  },
  upd(p){if(!ED?.old||!$('#e-f'))return;const sc=SCH.find(x=>x.name===p.name),h=HIST.find(x=>x.name===p.name);
-  set($('#x-ban'),sc&&JSON.stringify(core(sc))===JSON.stringify(ED.old)?'':`<div class="note bad"><div><b>${esc(h?.who||'Someone')} ${h?.verb||'changed'} this schedule while you were editing.</b> ${esc(h?.what.join('; ')||'')}</div>${sc?'<button class="btn sm" type="button" data-act="sreload">Start from the new version</button>':''}</div>`)}},
+  set($('#x-ban'),sc&&JSON.stringify(core(sc))===JSON.stringify(ED.old)?'':`<div class="note bad"><div><b>${esc(h?.who||'Someone')} ${h?.verb||'changed'} this schedule while you were editing.</b> ${esc(h?.what.join('; ')||'')}</div>${sc?'<button class="btn sm" type="button" data-act="sreload">Drop mine and load the new version</button>':''}</div>`)}},
 srun:{title:p=>`${p.name} #${p.n}`,
  mount(p){const sr=SR.find(x=>x.sched===p.name&&x.n===p.n);if(!sr)return notFound(`run #${p.n} of schedule ${p.name}`);
-  return `<p class="bc"><a href="#/schedules">Schedules</a> / <a href="#/schedule/${sr.sched}">${sr.sched}</a></p><header class="hd"><div><h1>${sr.sched} #${sr.n}</h1><div class="sub" id="x-m"></div></div></header><div id="x-ls" style="margin-top:22px"></div><details><summary>Log</summary><pre class="y" id="x-log"></pre></details>`},
+  return `<p class="bc"><a href="#/schedules">Schedules</a> / <a href="#/schedule/${sr.sched}">${sr.sched}</a></p><header class="hd"><div><h1>${sr.sched} #${sr.n}</h1><div class="sub" id="x-m"></div></div></header><p class="lg" id="x-lg" style="margin:18px 0 0" hidden><i></i>while it holds the lease</p><div id="x-ls" style="margin-top:14px"></div><details><summary>Log</summary><pre class="y" id="x-log"></pre></details>`},
  upd(p){const sr=SR.find(x=>x.sched===p.name&&x.n===p.n);if(!sr)return;const okN=sr.items.filter(x=>['ok','okrb','none'].includes(x.st)).length;
-  set($('#x-m'),`<span>${S2(RC[sr.status],word(sr.status),`${okN} of ${sr.items.length} agents`)}</span><span>${sr.end?el(sr.end-sr.t):TL(sr.t)}</span><small>${when(sr.t)}${sr.trig.type==='person'?`, by ${esc(sr.trig.who)}${sr.trig.reason?`: ${esc(sr.trig.reason)}`:''}`:''}</small>`);
+  const n=sr.items.length;set($('#x-m'),`<span>${S2(RC[sr.status],word(sr.status),sr.status==='running'?`${sr.items.filter(x=>x.st!=='queued'&&x.st!=='running').length} of ${n} done`:okN===n?pl(n,'agent'):sr.status==='issues'?`${okN} of ${n}`:`${okN} of ${n} passed`)}</span><span>${sr.end?el(sr.end-sr.t):TL(sr.t)}</span><small>${when(sr.t)}${sr.trig.type==='person'?`, by ${esc(sr.trig.who)}${sr.trig.reason?`: ${esc(sr.trig.reason)}`:''}`:''}</small>`);
+  $('#x-lg').hidden=!sr.items.some(x=>RI.get(x.run)?.ph.some(h=>h.k==='lease'&&h.t));
   set($('#x-ls'),lanes(sr.items.map(it=>({a:A[it.a],r:RI.get(it.run),note:it.st==='queued'?(A[it.a].paused?'Will be skipped: paused':'Waiting for its turn'):`Skipped${it.note?': '+esc(it.note):''}`}))));
   set($('#x-log'),esc(sr.log.map(([t,x])=>hms(t)+'  '+x).join('\n')))}},
 // ---------- activity and the server ----------
@@ -1036,45 +1041,51 @@ function schedDiff(o,n){
 const histH=x=>`<li><small>${when(x.t)}</small><span>${esc(x.who)} ${x.verb} <a href="#/schedule/${x.name}">${x.name}</a>${x.what.length?`: ${esc(x.what.join('; '))}`:''}${x.reason?` <small>“${esc(x.reason)}”</small>`:''}</span></li>`;
 function docYaml(){return [`revision: ${DOC.rev}`,'schedules:',...SCH.flatMap(s=>[`  - name: ${s.name}`,`    job: ${s.job}`,'    run_on:',...s.targets.map(x=>`      - ${x.startsWith('group:')?`group: ${x.slice(6)}`:`agent: ${F(x)}`}`),`    days: ${!s.dow||s.dow.length===7?'every_day':`[${core(s).dow.map(d=>DOW[d].toLowerCase()).join(', ')}]`}`,s.to?`    window: {from: "${s.from}", to: "${s.to}"}`:`    at: "${s.from}"`,`    at_a_time: ${s.conc}`])].join('\n')}
 let ED=null;
-const edVal=()=>core({...ED,to:ED.win?ED.to:null});
+const edVal=()=>core({...ED,to:ED.win?ED.to:null}),edDirty=()=>!!ED&&JSON.stringify(edVal())!==ED.was;
+let edUrl='';
 function edCheck(){
  if(!ED.old){if(!/^[a-z][a-z0-9-]{0,31}$/.test(ED.name))return ['e-name','Give it a name: small letters, digits and dashes, starting with a letter.'];if(ED.name==='new'||SCH.some(x=>x.name===ED.name))return ['e-name',`There is already a schedule called ${ED.name}.`]}
- if(!ED.targets.length)return ['e-add','Choose at least one group or agent.'];if(!ED.dow.length)return ['e-all','Choose at least one day.'];
+ if(!ED.job)return ['e-job','Choose a job.'];if(!ED.targets.length)return ['e-add','Choose at least one group or agent.'];if(!ED.dow.length)return ['e-all','Choose at least one day.'];
  if(!isT(ED.from))return ['e-from','Write the time as HH:MM, such as 02:00.'];if(ED.win&&!isT(ED.to))return ['e-to','Write the end as HH:MM, such as 05:00.'];if(ED.win&&ED.to===ED.from)return ['e-to','The window has to end at another time than it starts.'];
  if(!(ED.conc>=1))return ['e-conc','Write how many agents may run at a time.'];return null;
 }
 // How long the schedule takes, from each agent's past runs of the job. Null when an agent has none.
-function guess(s){
- const D=new Map();for(const id of expand(s.targets)){const x=runs.filter(r=>r.agent===id&&r.job===s.job&&['ok','okrb'].includes(r.status)).slice(0,10).map(r=>r.end-r.t).sort((a,b)=>a-b);if(!x.length)return null;D.set(id,x[Math.floor(x.length*.8)])}
- const Q=[...D.keys()];let on=[],t=0;while(Q.length||on.length){let i;while(on.length<s.conc&&(i=Q.findIndex(id=>!(A[id].grp&&on.some(x=>A[x.id].grp===A[id].grp))))>=0){const [id]=Q.splice(i,1);on.push({id,e:t+D.get(id)})}on.sort((a,b)=>a.e-b.e);t=on.shift().e}
- return t;
+function guess(s,q){
+ const D=new Map();for(const id of expand(s.targets)){const x=runs.filter(r=>r.agent===id&&r.job===s.job&&['ok','okrb'].includes(r.status)).slice(0,10).map(r=>r.end-r.t).sort((a,b)=>a-b);if(!x.length)return null;D.set(id,x[Math.floor((x.length-1)*q)])}
+ const Q=[...D.keys()];let on=[],t=0,last=0;while(Q.length||on.length){let i;while(on.length<s.conc&&(i=Q.findIndex(id=>!(A[id].grp&&on.some(x=>A[x.id].grp===A[id].grp))))>=0){const [id]=Q.splice(i,1);last=t;on.push({id,e:t+D.get(id)})}on.sort((a,b)=>a.e-b.e);t=on.shift().e}
+ return {t,last};
 }
 function edDraw(){
  const T=ED.targets,s=edVal(),ok=!edCheck()||edCheck()[0]==='e-name',IDS=expand(T);
  $('#e-tg').innerHTML=T.map((x,i)=>{const g=x.startsWith('group:')&&G[x.slice(6)],b=(o,l,t,dis)=>`<button class="btn sm" type="button" data-i="${i}" data-o="${o}" aria-label="${l} ${esc(tgT(x))}" ${dis?'disabled':''}>${t}</button>`;return `<li><span>${g?`<b>${g.name}</b> <small>group, ${pl(g.members.length,'agent')}</small>`:aT(A[F(x)])}</span>${b('u','Earlier:','↑',!i)}${b('d','Later:','↓',i===T.length-1)}${b('x','Remove','×')}</li>`}).join('');
- $('#e-tow').hidden=!ED.win;$('#e-tx').textContent=`${ED.win?`Starts at ${ED.from}. No agent starts after ${ED.to}; those that are left are skipped.`:`Starts at ${ED.from}, and goes on until every agent has had its turn.`} Server time, ${TZ}.`;
- const W=[],no=IDS.filter(id=>!A[id].jobs[s.job]),ms=ok&&guess(s),twice=IDS.filter((x,i)=>IDS.indexOf(x)!==i);
- if(ms&&ED.win){let w=(at(0,0,ED.to)-at(0,0,ED.from)+DAY)%DAY;if(ms>w)W.push('That is longer than the window. The last agents may not get their turn.')}
+ $('#e-tow').hidden=!ED.win;$('#e-tx').textContent=`${ED.win?`Starts at ${ED.from}. No agent starts after ${ED.to}${isT(ED.to)&&ED.to<ED.from?' the next day':''}; those that are left are skipped.`:`Starts at ${ED.from}, and goes on until every agent has had its turn.`} Server time, ${TZ}.`;
+ const W=[],no=s.job?IDS.filter(id=>!A[id].jobs[s.job]):[],us=ok&&guess(s,.5),mx=ok&&guess(s,1),mT=x=>el(Math.ceil(x.t/MIN)*MIN).replace(/ 00s$/,''),twice=IDS.filter((x,i)=>IDS.indexOf(x)!==i);
+ if(mx&&ED.win){const w=(at(0,0,ED.to)-at(0,0,ED.from)+DAY)%DAY;if(mx.last>w)W.push('That can be longer than the window. The last agents may not get their turn.')}
  if(no.length)W.push(`No job ${esc(s.job)} on ${andL(no)}.`);
  for(const o of SCH)if(o.name!==ED.name&&o.job===s.job){const both=IDS.filter(id=>expand(o.targets).includes(id));if(both.length)W.push(`${both.length>3?pl(both.length,'agent')+' are':andL(both.map(x=>A[x].host))+(both.length>1?' are':' is')} also in schedule <a href="#/schedule/${o.name}">${o.name}</a>.`)}
  if(ED.old&&SR.some(x=>x.sched===ED.name&&x.status==='running'))W.push('It is running now. A change counts from its next run.');
  let L=[],t=now();if(ok)for(let i=0;i<4;i++){t=nextFire(s,t);if(t===Infinity)break;L.push(t)}
- $('#e-pv').innerHTML=`<h2>Next runs</h2>${L.length?`<ul>${L.map(t=>`<li>${when(t)}</li>`).join('')}</ul>`:'<p class="mu">Choose what it runs on, the days and the time.</p>'}${ms?`<p>Takes about <b>${el(Math.ceil(ms/MIN)*MIN).replace(/ 00s$/,'')}</b> <small>going by past runs</small></p>`:''}${W.map(x=>`<p class="note warn">${x}</p>`).join('')}`;
+ $('#e-pv').innerHTML=`<h2>Next runs</h2>${ED.old&&SCH.find(x=>x.name===ED.name)?.paused?'<p class="note warn">It is paused, so none of these start until somebody resumes it.</p>':''}${L.length?`<ul>${L.map(t=>`<li>${when(t)}</li>`).join('')}</ul>`:'<p class="mu">Choose the job, what it runs on, the days and the time.</p>'}${us?`<p>Usually takes <b>${mT(us)}</b>${mT(mx)===mT(us)?'':`, at most <b>${mT(mx)}</b>`} <small>going by past runs</small></p>`:''}${W.map(x=>`<p class="note warn">${x}</p>`).join('')}`;
  $('#e-err').textContent='';
 }
+let sugI=0;
+function sugMark(i){sugI=i;for(const x of $('#e-sug').children)x.setAttribute('aria-selected',x.id==='es-'+i);$('#e-add').setAttribute('aria-activedescendant','es-'+i);$('#es-'+i).scrollIntoView({block:'nearest'})}
+function sugHide(){const x=$('#e-sug');if(!x)return;x.hidden=true;$('#e-add').setAttribute('aria-expanded','false');$('#e-add').removeAttribute('aria-activedescendant')}
 function edSug(){
  const q=terms($('#e-add').value),hd=x=>q[0]&&!x.t.replace('group:','').startsWith(q[0])?1:0,IN=new Set(expand(ED.targets)),O=[...GORD.filter(g=>!ED.targets.includes('group:'+g)).map(g=>({t:'group:'+g,h:`group ${g} ${G[g].members.map(m=>A[m].host).join(' ')}`,l:`<b>${g}</b> <small>group, ${pl(G[g].members.length,'agent')}</small>`})),...all().filter(a=>!IN.has(a.id)).map(a=>({t:a.host,h:a.id,l:aT(a)+(a.grp?` <small>${a.grp}</small>`:'')}))].filter(x=>q.every(t=>x.h.includes(t))).sort((x,y)=>hd(x)-hd(y));
- $('#e-sug').hidden=false;$('#e-sug').innerHTML=O.map(x=>`<button type="button" data-t="${x.t}">${x.l}</button>`).join('')||'<p class="mu">Nothing matches.</p>';
+ const got=O.length||!q.length?'':andL([...IN].filter(id=>q.every(t=>id.includes(t))).slice(0,3).map(id=>A[id].host+(ED.targets.includes('group:'+A[id].grp)?` (group ${A[id].grp})`:'')));
+ $('#e-sug').innerHTML=O.map((x,i)=>`<div role="option" id="es-${i}" data-t="${x.t}">${x.l}</div>`).join('')||`<p class="mu">${got?`Already in the list: ${esc(got)}.`:'Nothing matches.'}</p>`;
+ $('#e-sug').hidden=false;$('#e-add').setAttribute('aria-expanded','true');if(O.length)sugMark(0);
 }
+function edErr(id,t){const x=$('#'+id),e=$('#e-err');x.closest('.fld').append(e);e.textContent=t;x.focus({preventScroll:true});e.scrollIntoView({block:'center'})}
 function edSave(){
- const bad=edCheck();if(bad){$('#e-err').textContent=bad[1];$('#'+bad[0])?.focus();return}
+ const bad=edCheck();if(bad){edErr(...bad);return}
  const n=edVal(),sc=SCH.find(x=>x.name===ED.name),same=()=>!ED.old||sc&&JSON.stringify(core(sc))===JSON.stringify(ED.old);
- if(!same()){$('#e-err').textContent='It was changed while you were editing. Look above.';scrollTo(0,0);return}
- const D=schedDiff(ED.old,n),old=ED.old;if(!D.length){toast('Nothing changed');go('#/schedule/'+n.name);return}
- ask(old?`Save ${n.name}?`:`Add schedule ${n.name}?`,`<ul>${D.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`,({reason})=>{
-  if(!same()){PAGES.sedit.upd(cur);return}
+ if(!same()){edErr('e-conc','It was changed while you were editing. Look above.');scrollTo(0,0);return}
+ const D=schedDiff(ED.old,n),old=ED.old;if(!D.length){toast('Nothing changed');ED=null;go('#/schedule/'+n.name);return}
+ ask(old?`Save ${n.name}?`:`Add schedule ${n.name}?`,`<ul>${D.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`,Object.assign(({reason})=>{
   if(old)Object.assign(sc,n,{nextT:nextFire(n,now())});else SCH.push({...n,n:0,nextT:nextFire(n,now())});
-  applyDoc(me(),old?'changed':'added',n.name,D,reason);toast('Saved');go('#/schedule/'+n.name)},'Save')}
+  applyDoc(me(),old?'changed':'added',n.name,D,reason);toast('Saved');ED=null;go('#/schedule/'+n.name)},{check:()=>{if(same())return '';PAGES.sedit.upd(cur);scrollTo(0,0);return 'Not saved: somebody changed it while you were editing. Cancel to see what.'}}),'Save')}
 const onH=sc=>sc.targets.length>3?`${expand(sc.targets).length} agents`:sc.targets.map(x=>x.startsWith('group:')?`${gL(x.slice(6))} <small>group</small>`:aL(A[F(x)])).join(', ');
 const week=sc=>`<span class="wk" role="img" aria-label="${daysT(sc.dow)}">${[1,2,3,4,5,6,0].map(d=>`<i class="${sc.dow===null||sc.dow.includes(d)?'on':''}">${DOW[d][0]}</i>`).join('')}</span>`;
 const keyH=g=>{const L=g.lease;return L.holder?`<span class="nw kh"><span class="s">${ic('key')}${A[L.holder].id} holds the lease</span><small>for ${TL(L.since)}</small></span>`:`<span class="s idle">${ic('key')}Lease is free</span>`};
@@ -1123,7 +1134,7 @@ function cfgYaml(a){
    if(x.k==='post'&&d.disruptive)L.push(`        retry: {every: ${dur(d.retry?.every||30)}, for: ${dur(d.retry?.give||3600)}}`);
   }
  }
- L.push('',`reboot_limit: {min_uptime: 2h, window: "${a.x.window||''}", boot_timeout: 15m}`);
+ L.push('',`reboot_limit: {min_uptime: 2h, window: ${a.x.window?`"${a.x.window}"`:'null'}, boot_timeout: 15m}`);
  if(a.grp){const g=G[a.grp];L.push('','group:',`  name: ${g.name}`,'  members:',...(a.tamper?[`    - ${a.id}    # changed by hand on this machine`]:g.members.map(m=>'    - '+m)),...arr('peer_check',GRP[g.name].peer,'  '),...arr('shared_check',GRP[g.name].shared,'  '))}
  return L.join('\n');
 }
@@ -1171,15 +1182,17 @@ pal.addEventListener('click',e=>{if(e.target===pal)pal.close()});
 addEventListener('keydown',e=>{const t=/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName);if(e.key==='/'&&!t&&!e.ctrlKey&&!e.metaKey||e.key.toLowerCase()==='k'&&(e.ctrlKey||e.metaKey)){e.preventDefault();palOpen()}});
 
 // ---------- dialogs and actions ----------
-const dlg=$('#dlg');let onOk=null,plain=false;
-function ask(title,body,fn,ok='Run'){
- plain=!fn;$('#m-title').textContent=title;$('#m-body').innerHTML=body;$('#m-ok').textContent=fn?ok:'Close';$('#m-cancel').hidden=!fn;$('#m-in').hidden=!fn;$('#m-reason').value='';$('#m-otp').value='';$('#m-err').textContent='';
- $('#m-otp-row').hidden=mfa;onOk=fn;dlg.showModal();(fn?$('#m-reason'):$('#m-ok')).focus();
+const dlg=$('#dlg');let onOk=null,plain=false,bare=false;
+function ask(title,body,fn,ok='Run',quiet=false){
+ plain=!fn;bare=quiet;$('#m-title').textContent=title;$('#m-body').innerHTML=body;$('#m-ok').textContent=fn?ok:'Close';$('#m-cancel').hidden=!fn;$('#m-in').hidden=!fn||quiet;$('#m-reason').value='';$('#m-otp').value='';$('#m-err').textContent='';
+ $('#m-otp-row').hidden=mfa;onOk=fn;dlg.showModal();$('#m-cancel').textContent=quiet?'Keep editing':'Cancel';(quiet?$('#m-cancel'):fn?$('#m-reason'):$('#m-ok')).focus();
 }
 $('#mform').addEventListener('submit',e=>{
  if(plain)return;
+ if(bare){const f=onOk;onOk=null;setTimeout(()=>f?.({}),0);return}
  const reason=$('#m-reason').value.trim();if(!reason){e.preventDefault();$('#m-err').textContent='Give a reason. It goes into the log.';$('#m-reason').focus();return}
  if(!mfa&&!/^\d{6}$/.test($('#m-otp').value.trim())){e.preventDefault();$('#m-err').textContent='Enter the 6-digit code.';$('#m-otp').focus();return}
+ const no=onOk?.check?.();if(no){e.preventDefault();$('#m-err').textContent=no;return}
  mfa=true;const f=onOk;onOk=null;setTimeout(()=>f?.({reason}),0);
 });
 $('#m-cancel').addEventListener('click',()=>{onOk=null;dlg.close()});
@@ -1195,8 +1208,8 @@ const ACTS={
  newer:()=>{actHeld=0;scrollTo(0,0);PAGES.activity.upd(cur)},
  more:()=>{const t=$('#x-rl')||$('#x-rd');t._lim=(t._lim||(t.id==='x-rl'?12:6))*2;PAGES[cur.page].upd(cur);fill(document)},
  how:()=>ask('The schedules as a file',`<p>Anything that can run a command or call the API can read and change them too.</p><pre class="y cmd">upkeepctl schedules get > schedules.yaml\nupkeepctl schedules apply schedules.yaml</pre><pre class="y doc">${esc(docYaml())}</pre>`),
- sreload:()=>{cur.key=null;route()},
- sdel:()=>{const sc=SCH.find(x=>x.name===ED.name);if(!sc)return;ask(`Delete schedule ${sc.name}?`,`<p>It starts no more runs. Its past runs stay.</p>${goingOn(sc)}`,({reason})=>{SCH.splice(SCH.indexOf(sc),1);applyDoc(me(),'deleted',sc.name,[],reason);toast('Deleted');go('#/schedules')},'Delete')},
+ sreload:()=>{ED=null;cur.key=null;route()},
+ sdel:()=>{const sc=SCH.find(x=>x.name===ED.name);if(!sc)return;ask(`Delete schedule ${sc.name}?`,`<p>It starts no more runs. Its past runs stay.</p>${goingOn(sc)}`,({reason})=>{SCH.splice(SCH.indexOf(sc),1);applyDoc(me(),'deleted',sc.name,[],reason);toast('Deleted');ED=null;go('#/schedules')},'Delete')},
  abort:b=>{const r=RI.get(+b.dataset.r);ask(`Abort ${r.job} #${r.n}?`,'<p>Nothing has been changed yet. It puts back what it moved, and releases the lease.</p>',()=>{if(r.started||r.end){toast(r.end?'It has already ended':'Too late: the change has started');return}r.abort=true;r.abortBy=me();toast('Abort sent')},'Abort')},
  pause:b=>{const a=A[b.dataset.a];ask(`${a.paused?'Resume':'Pause'} ${a.id}?`,a.paused?'<p>Schedules include it again.</p>':`<p>Schedules skip it until someone resumes it.</p>${pausedNow(a)}`,({reason})=>{a.paused=a.paused?null:{t:now(),who:me(),reason};act('person',`${me()} ${a.paused?'paused':'resumed'} schedules for ${aL(a)}${reason?`: “${esc(reason)}”`:''}`);toast(a.paused?'Paused':'Resumed');dirty()},a.paused?'Resume':'Pause')},
  quar:b=>{const a=A[b.dataset.a];ask(`${a.quar?'Lift the quarantine on':'Quarantine'} ${a.id}?`,a.quar?'<p>It may connect again.</p>':'<p>The server drops its connection and refuses it. If its key may be stolen, revoke its certificate too.</p>',({reason})=>{a.quar=!a.quar;if(a.quar)setConn(a,'refused','quarantined by an admin');else setConn(a,'online','connected again after the quarantine was lifted');act('person',`${me()} ${a.quar?'quarantined':'lifted the quarantine on'} ${aL(a)}${reason?`: “${esc(reason)}”`:''}`)},a.quar?'Lift':'Quarantine')},
@@ -1252,7 +1265,7 @@ function demoPanel(){
  <div class="brd" style="margin:0"><label>You are<select class="f" id="d-role">${['viewer','operator','admin'].map(r=>`<option ${r===role?'selected':''}>${r}</option>`).join('')}</select></label><label>Clock<select class="f" id="d-rate">${[[1,'real time'],[10,'10 times faster'],[60,'60 times faster']].map(([v,l])=>`<option value="${v}" ${v===rate?'selected':''}>${l}</option>`).join('')}</select></label></div>
  ${DEMO.map(([h,L])=>`<h3>${h}</h3>${L.map(([k,l,p])=>`<div class="row"><b id="dl-${k}">${esc(l())}</b><small>${esc(p)}</small><button class="btn sm" type="button" data-demo="${k}">Do it</button></div>`).join('')}`).join('')}<p style="margin-top:20px"><button class="btn sm" type="button" onclick="location.reload()">Start again</button></p>`;
  $('#demo-x').onclick=()=>{d.hidden=true;$('#demo-btn').setAttribute('aria-expanded','false')};
- $('#d-role').onchange=e=>{role=e.target.value;cur.key=null;route()};
+ $('#d-role').onchange=e=>{role=e.target.value;ED=null;cur.key=null;route()};
  $('#d-rate').onchange=e=>setRate(+e.target.value);
  for(const b of d.querySelectorAll('[data-demo]'))b.onclick=()=>{const X=DEMO.flatMap(x=>x[1]);X.find(x=>x[0]===b.dataset.demo)[3]();for(const [k,l] of X)set($('#dl-'+k),esc(l()));dirty()};
 }
@@ -1264,7 +1277,7 @@ $('#demo-btn').onclick=()=>{const d=$('#demo'),o=d.hidden;if(o)demoPanel();d.hid
  await buildHistory();
  live=true;rT0=performance.now();vT0=T0;
  liveSched();
- addEventListener('hashchange',route);route();
+ addEventListener('hashchange',route);addEventListener('beforeunload',e=>{if(cur.page==='sedit'&&edDirty())e.preventDefault()});route();
  setInterval(render,1000);
  window.claude?.use?.('downloads').then(d=>{DL=d},()=>{});
 })();

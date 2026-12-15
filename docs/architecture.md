@@ -470,8 +470,10 @@ Raft), never two. Two nodes can't tell a dead peer from a cut network.
   - **The schedule editor:** the job, the groups and agents in order, the
     days, an exact time or a window, and how many at a time. Beside it are the
     next runs, how long past runs say it takes, and warnings: an agent
-    without the job, an agent that another schedule has too, a window that is
-    too short. Saving shows what changes and asks why.
+    without the job, an agent that another schedule has too, a window that may
+    be too short. Saving shows what changes and asks why. Leaving with changes
+    that aren't saved asks first. A deleted schedule keeps its page, with its
+    runs, its changes, and who deleted it.
   - **Activity:** one feed of runs, connections, alerts and what people did,
     with a filter.
   - Every action asks for a reason, for the audit log.
