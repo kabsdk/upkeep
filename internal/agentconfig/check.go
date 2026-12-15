@@ -105,7 +105,7 @@ func CheckFile(path string, f Files) *Report {
 		r.NotRead = err
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
-			r.problem("", "%s doesn't exist; Ansible's role kabsdk.upkeep.agent writes it", show(path))
+			r.problem("", "%s doesn't exist; the agent can't start without its config", show(path))
 		case errors.Is(err, fs.ErrPermission):
 			r.problem("", "%s can't be read as user %d; run check-config as root", show(path), os.Getuid())
 		default:
