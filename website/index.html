@@ -133,7 +133,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
   <p>Every machine runs an agent, which keeps a connection open to one Upkeep server.</p>
   <ul>
     <li>The <b>Upkeep server</b> decides <b>when</b>: schedules, and people pressing Run.</li>
-    <li>Each <b>agent's config</b>, written by Ansible, decides <b>what</b> a job does and <b>whether</b> it is safe
+    <li>Each <b>agent's config</b>, a file on the machine, decides <b>what</b> a job does and <b>whether</b> it is safe
       right now. The server can only ask for a job by name.</li>
   </ul>
   <p>Upkeep knows no package manager, kernel or cluster. A job is a few scripts: check, run, check again. The agent
@@ -153,7 +153,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <tr><td>Run</td><td>One job on one agent, numbered like a Jenkins build: <code>ldap02.infra.aslot-int.dk › patch #15</code>.</td></tr>
       <tr><td>Phase</td><td>One part of a run: Pre-check, Take lease, Drain, Run, Reboot, Undrain, Post-check, Release lease.</td></tr>
       <tr><td>Fact</td><td>A <code>key=value</code> a script reports, such as <code>updates.pending=12</code>. Shown, never acted on.</td></tr>
-      <tr><td>Schedule</td><td>A job, a list of groups and agents, a window, and how many run at once.</td></tr>
+      <tr><td>Schedule</td><td>A job, a list of groups and agents, the days, an exact time or a time window, and how many run at once.</td></tr>
       <tr><td>Blocked</td><td>A run changed something and didn't end healthy. The agent takes no more disruptive jobs until root on the machine clears it.</td></tr>
     </table></div>
   </div>
@@ -323,26 +323,33 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
 <section class="chapter" id="setup">
   <div class="eyebrow">4</div>
   <h2>Set up, configure, run</h2>
-  <p>Ansible sets Upkeep up, the API configures it, and the UI is where it is run day to day.</p>
+  <p>Files set Upkeep up, and the UI is where it is run day to day. Upkeep doesn't know what writes those files. A
+    collection for Ansible comes with it; Puppet or an editor works as well.</p>
 
   <div class="sub" id="who">
     <h3>Who does what where</h3>
     <div class="tw"><table>
       <tr><th>What</th><th>Where</th><th>Not here</th></tr>
-      <tr><td>Install</td><td><b>Ansible only:</b> the server, the agents, their certificates, and the server's list of agents</td><td>Nobody adds an agent from the UI or the API</td></tr>
-      <tr><td>Jobs</td><td><b>The agent's config,</b> written by Ansible: commands, checks, group, reboot limit</td><td>The API and the UI show it, never change it</td></tr>
-      <tr><td>Schedules</td><td><b>The API:</b> <code>upkeepctl schedules apply</code>, or Ansible running the same apply</td><td>The UI shows schedules and doesn't edit them</td></tr>
-      <tr><td>Day to day</td><td><b>The UI first:</b> status, run now, abort, pause, quarantine, output. Also the API and <code>upkeepctl</code></td><td></td></tr>
+      <tr><td>Install</td><td><b>Packages and files:</b> the server, the agents, their certificates, and the server's list of agents</td><td>Nobody adds an agent from the UI or the API</td></tr>
+      <tr><td>Jobs</td><td><b>The agent's config,</b> a file: commands, checks, group, reboot limit</td><td>The API and the UI show it, never change it</td></tr>
+      <tr><td>Schedules</td><td><b>The UI,</b> <code>upkeepctl</code> or the API, whichever suits</td><td></td></tr>
+      <tr><td>Day to day</td><td><b>The UI first:</b> status, run now, abort, pause, quarantine, output, schedules. Also the API and <code>upkeepctl</code></td><td></td></tr>
       <tr><td>Break glass</td><td><b>Root on the machine:</b> <code>upkeep unblock</code>, <code>upkeep lease clear</code>, overriding the reboot limit</td><td>The Upkeep server never can</td></tr>
     </table></div>
   </div>
 
   <div class="sub" id="schedules">
     <h3>Schedules</h3>
-    <p>The schedules are one document on the Upkeep server, with a revision number. An apply shows what changes, and
-      replaces the whole document only if the revision it started from is still current. Ansible and
-      <code>upkeepctl</code> never silently overwrite each other, and every change is audited. Pausing a schedule is
-      day-to-day work, so it is kept apart: an apply never resumes a paused schedule.</p>
+    <p>A schedule runs one job on a list of groups and agents, on the days you choose. When it starts is one of two:</p>
+    <ul>
+      <li><b>An exact time,</b> such as 02:00. It starts then and goes on until every agent has had its turn.</li>
+      <li><b>A time window,</b> such as 01:00&ndash;02:00. It starts when the window opens, and no agent starts after
+        it closes.</li>
+    </ul>
+    <p>Change schedules in the UI, or load them from a file with <code>upkeepctl</code> or the API. They are one
+      document on the Upkeep server, with a revision number. A change shows what is different, and is refused if
+      somebody else changed the schedules in the meantime. Every change is logged with who and why. Pausing is kept
+      apart: a change never resumes a paused schedule.</p>
     <p class="note">Not built yet. The commands and the document's format are described here as each increment
       delivers them.</p>
   </div>

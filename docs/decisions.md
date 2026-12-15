@@ -86,18 +86,19 @@ command or an argument.
 
 ### 6. The Upkeep server decides when, the agent config decides what and whether
 
-The Upkeep server holds schedules, windows, the order of agents, how many run
-at once and which agents are paused. The agent config holds the agent's name,
-its jobs, its group and its reboot limit.
+The Upkeep server holds schedules, the order of agents, how many run at once
+and which agents are paused. The agent config holds the agent's name, its
+jobs, its group and its reboot limit.
 
 - **Why:** whoever controls the Upkeep server, a person or an attacker, can
   get the timing wrong but can't make a job unsafe or run anything new.
 
 ### 7. Schedules and groups are different things
 
-A **schedule** is a job, a list of groups and agents, a window and how many
-run at once. A **group** says who may never be down together, with any number
-of members. An agent is in a group or **single**.
+A **schedule** is a job, a list of groups and agents, the days, an exact time
+or a time window, and how many run at once. A **group** says who may never be
+down together, with any number of members. An agent is in a group or
+**single**.
 
 - **Why:** the Upkeep server can put two members of a group in schedules
   that run at once, and nothing breaks, because the lease lets only one go.
@@ -207,54 +208,57 @@ transient unit over D-Bus, as `systemd-run` does, and watches it.
     and stamp lines while the agent is down: more of Upkeep's own code in
     the path of every command. Not now.
 
-### 18. Ansible deploys, the API configures, the UI operates
+### 18. Files deploy, the API configures, the UI operates and edits schedules
 
-Decided 14 December 2026, from the owner's three rules: IaC first for
-deployment and registering agents; the API, Ansible and the CLI for jobs and
-schedules; the UI first for patching and day-to-day work.
+Decided 14 December 2026, changed 15 December by the owner: schedules can be
+changed in the UI too, and Upkeep isn't tied to Ansible.
 
-- **Deployment and registration: Ansible only.** The Ansible collection
-  installs the Upkeep server and the agents, issues their certificates
-  (decision 15), writes each agent's config, and writes the server's list of
-  agents from the inventory. An agent exists for Upkeep once Ansible has put
-  it in that list. No button, API call or join token adds one, and taking it
-  out of the inventory and running the playbook removes it.
-- **Jobs: the agent's config.** A job's commands stay in the config Ansible
-  writes (decision 6). The API lists them and never changes them.
-- **Schedules: the API, with Ansible and `upkeepctl` as its clients.**
-  - The schedules are one document on the Upkeep server, with a revision
-    number. `PUT /api/v1/schedules` replaces the whole document, and only if
-    the revision it names is still the current one.
-  - `upkeepctl schedules apply schedules.yaml` shows what changes and applies
-    it. Ansible runs the same apply, and reports a change only when the
-    document changed.
-  - Every change is audited with who made it and the new revision.
-  - Pausing a schedule is day-to-day work, not configuration. It is kept
-    apart from the document, so an apply never resumes a paused schedule.
+- **Deployment and registration: files.** The server and the agents are
+  installed from packages and read files: certificates (decision 15), each
+  agent's config, and the server's list of agents. No button, API call or
+  join token adds an agent.
+- **Upkeep doesn't know what writes those files.** The owner uses Ansible, so
+  the collection in `ansible/` comes with Upkeep and is tested with it.
+  Someone else may use Puppet or an editor. No text in the UI, the API,
+  `upkeepctl` or the agent names such a tool. Everything the collection sets
+  is documented as a file.
+- **Jobs: the agent's config.** A job's commands stay in that file
+  (decision 6). The API lists them and never changes them.
+- **Schedules: the UI, `upkeepctl` or the API.**
+  - They are one document on the Upkeep server, with a revision number.
+    `PUT /api/v1/schedules` replaces it, and only if the revision it names is
+    still the current one. The UI's editor makes the same call.
+  - Every change is audited with who, why and what changed.
+  - Pausing is kept apart from the document, so a change never resumes a
+    paused schedule.
 - **Day-to-day work: the UI first.** Everything an operator does has a place
-  in the UI: see what is going on, run a job now, abort, pause an agent or a
-  schedule, quarantine an agent, read output. The UI is a client of the API,
-  so each of these is also in `upkeepctl`. The UI shows where schedules and
-  jobs come from, and doesn't edit them.
+  in the UI: see what is going on, run a job now, abort, pause, quarantine,
+  read output, change a schedule. The UI is a client of the API, so each of
+  these is also in `upkeepctl`.
 - **Root on the machine** keeps what only root may do: `upkeep unblock`,
   `upkeep lease clear` and overriding the reboot limit (decisions 4, 9, 11).
 - **Why:**
-  - What Upkeep may run, and on which machines, is decided where everything
-    else Ansible does is reviewed. Someone with only the UI can't add a
-    machine or change what runs.
-  - Timing changes more often, so it has an API. One document with a
-    revision stops Ansible and `upkeepctl` from silently overwriting each
-    other's changes.
-  - Day-to-day work is where people need to see things, so it is in the UI.
-- **This changes earlier advice:** schedules were to be in `server.yaml`.
-  There only Ansible could change them, and an API and a CLI were asked for
-  too. `server.yaml` keeps what the server needs to start: its addresses,
-  certificates, sign-in, API tokens and the list of agents.
+  - What Upkeep may run, and on which machines, is decided in files that root
+    on each machine controls. Someone with only the UI can't add a machine or
+    change what runs.
+  - Timing changes more often and is harmless to get wrong, so people change
+    it where they see it.
+  - One document with a revision stops the UI, `upkeepctl` and other programs
+    from silently overwriting each other.
+- **Proposed, for your OK:**
+  - An installation that runs every night must not undo what someone changed
+    in the UI. So `upkeepctl schedules seed` loads a file only into a server
+    that never had schedules, and the Ansible role uses that. `upkeepctl
+    schedules apply` is refused if the file is older than the server's
+    revision, unless `--force` says that the file wins.
+  - Operators may change schedules, not only admins. They can run any job at
+    once already, and timing is never safety (decision 6).
 - **Rejected:**
   - Schedules in `server.yaml`, with no API.
-  - A create, update and delete call per schedule: Ansible and `upkeepctl`
-    would drift apart one schedule at a time.
-  - A schedule editor in the UI, as the first demo had.
+  - A create, update and delete call per schedule: programs would drift apart
+    one schedule at a time.
+  - Schedules that only a file or the API can change, as this decision said
+    at first.
 
 ### 19. Each way in takes one kind of credential
 
@@ -315,54 +319,100 @@ trusted. Lease messages are signed with the agent's own key.
 Until it is revoked, a stolen key can block its group but not take it down,
 because every other member checks its peers' services directly.
 
-### 21. A job's steps have the owner's own names, in fixed sections
+### 21. A job is the owner's list of steps, and the owner says which need the lease
 
-Proposed 15 December 2026. Not in the spec or the agent yet; the demo shows it
-on db01 and db02.
+Direction from the owner, 15 December 2026: the owner names the steps, and
+says which of them need the lease. The points marked **OK?** follow from that
+and still need an answer. Not in the agent yet; the demo shows it, with a
+failover on db01 and db02 and a work queue on wrk01 to wrk05.
 
-Upkeep keeps its sections: `pre_check`, `drain`, `run`, `reboot`, `undrain`
-and `post_check`. Each is a list of steps, as long as the job needs, and a
-step may have a name. A PostgreSQL pair under repmgr:
+A job is one list of steps, run in order. There are no fixed phases. A
+PostgreSQL pair under repmgr:
 
 ```yaml
-patch:
-  disruptive: true
-  pre_check:
-    - [/usr/local/libexec/pg-ready]
-  drain:
-    - failover: [/usr/local/libexec/pg-failover]
-    - post-failover-check: [/usr/local/libexec/pg-cluster-ok]
-  run:
-    - patch: [/usr/libexec/upkeep/jobs/dnf-patch]
-  reboot: if_requested
-  undrain:
-    - failback: [/usr/local/libexec/pg-failback]
-  post_check:
-    - check: [/usr/local/libexec/pg-cluster-ok]
+jobs:
+  patch:
+    steps:
+      - name: pre-check
+        run: [/usr/local/libexec/pg-ready]
+      - name: failover
+        lease: true
+        undo: failback
+        run: [/usr/local/libexec/pg-failover]
+      - name: post-failover-check
+        lease: true
+        run: [/usr/local/libexec/pg-cluster-ok]
+      - name: patch
+        lease: true
+        run: [/usr/libexec/upkeep/jobs/dnf-patch]
+      - name: reboot
+        lease: true
+        reboot: if_requested
+      - name: failback
+        lease: true
+        run: [/usr/local/libexec/pg-failback]
+      - name: check
+        lease: true
+        run: [/usr/local/libexec/pg-cluster-ok]
+        retry: {every: 30s, for: 1h}
 ```
 
-- **Names** match `[a-z][a-z0-9-]{0,31}`. The output, the journal, the API
-  and the UI show them. A step without one has its section's name. Commands
-  that follow each other with the same name are one step.
-- Upkeep's own steps keep their names: take lease, reboot, release lease. A
-  step can't be called that, or have another section's name.
-- **Every section becomes a list.** Today `drain`, `run` and `undrain` take
-  one command. A bare command is refused, with the line to write instead.
-- Scripts get `UPKEEP_STEP`. `UPKEEP_PHASE` stays the section.
-- **Why not free steps without sections?** A step's place tells the agent
-  what Upkeep must know about it: before the lease nothing may change; a
-  `drain` is always followed by `undrain`, also when it stops halfway; a
-  `run` that fails blocks the agent and can't be aborted; only `post_check`
-  is retried, and only it releases the lease. With free steps the owner
-  would have to set all of that per step, and one mistake would let two
-  members go down.
-- **Why not only fixed words?** A run that says "drain 15s" hides that it
-  was a failover. With the owner's names, the output needs no translation.
-- **Mind:** `undrain` also runs when `drain` stopped halfway, so a failback
-  must be able to find nothing to undo.
-- **Cost:** small now, as increment 1 isn't merged: the parser, its checks,
-  `docs/agent.yaml` and the Ansible role. After 0.1 it would be a new config
-  version.
+- **Names** match `[a-z][a-z0-9-]{0,31}` and are unique in the job. The
+  output, the journal, the API and the UI show them.
+- **`run`** is one command, or a list of commands that run in order.
+- **`lease: true`.** The agent takes the group's lease before the first such
+  step and releases it after the last one has passed. In between it never
+  lets go. On a single there is no lease to take, but the mark still means
+  that the machine may be down or half changed from here.
+- **Upkeep keeps two things of its own:** taking and releasing the lease, and
+  `reboot`, because no script can carry on after its own reboot.
+- The peer checks run before the lease is taken and before a reboot, and the
+  shared checks before it is released, as now.
+
+Three rules that the phases gave for free need a place now:
+
+1. **What a failure means. OK?** Before the first step with the lease:
+   Failed, and nothing was changed. From there on: Blocked, and the lease
+   stays held.
+2. **What puts things back. OK?** `undo: failback` names a later step that
+   also runs when the job stops early, on exit 12 ("not now") or an abort.
+   A run can be aborted until a step with the lease and without an `undo` has
+   started, other than that of a check.
+3. **What is retried. OK?** Only a step with `retry`.
+
+- **The risk, and what limits it.** With fixed phases, `run` always needed
+  the lease. Now a forgotten `lease: true` on `patch` lets two members patch
+  at once, and Upkeep can't know that a script is dangerous. So
+  `check-config`:
+  - refuses a `reboot` without the lease in a group;
+  - refuses a step without the mark between two that have it;
+  - prints each job's steps with the stretch that holds the lease, and the UI
+    underlines the same stretch in yellow.
+- **Why:** the owner knows which steps are dangerous, and the output says
+  "failover", not "drain". A phase nobody needs is gone.
+- **Rejected:** the owner's names inside Upkeep's own sections (`drain`,
+  `run`, `undrain` and so on), as this decision first said. Safer by default,
+  but the owner has to learn Upkeep's words to describe their own work.
+- **Cost:** the parser of increment 1, its checks, `docs/agent.yaml` and the
+  Ansible role, before that increment merges. After 0.1 it would be a new
+  config version.
+
+### 22. A run keeps its facts from before and after the change
+
+Direction from the owner, 15 December 2026: facts are in two groups, before
+and after, and can be inspected per job.
+
+- **Before** is what steps report ahead of the first step that needs the
+  lease. **After** is what they report from that step on. The last value of a
+  fact in each group counts.
+- The run's page and the job's page show the two side by side, with what
+  changed on top. A job with no step that needs the lease has one group.
+- The agent's page keeps the latest value of each fact.
+- **Why by the lease:** Upkeep doesn't know which step is the patch. It does
+  know where the machine starts to change, as the owner marked it.
+- **What it asks of the owner:** a script that reports facts, in a step
+  before and in one after. `dnf-facts` is the part of `dnf-check` that does
+  that, as a script of its own.
 
 ## Still open
 

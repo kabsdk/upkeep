@@ -11,4 +11,9 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
   and can be paused and resumed. Pausing an agent also takes it out of a schedule run it is waiting in.
 - The UI demo is new: a searchable list of agents with one status each, search from every page, runs as bars of named
   steps, a board and time lines for a group, a grid for a schedule, and the output with its own search.
-- Proposed decision 21: a job's steps have the owner's own names, in Upkeep's fixed sections.
+- Schedules can be changed in the UI, as well as by `upkeepctl` and the API: days, an exact time or a time window, and
+  what they run on. Every change is logged with who, why and what changed (decision 18).
+- The UI no longer names Ansible or any other tool that writes the config.
+- A run's facts are shown from before and after the change (decision 22). The agent list is sorted by name and can show
+  one group or one status. A pending reboot says which run asked for it and what it waits for.
+- Proposed decision 21: a job is the owner's list of steps, and the owner says which of them need the lease.

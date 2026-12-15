@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Upkeep demo</title>
-<meta name="claude:search" content="An interactive demo of Upkeep, a generic job runner for a fleet of Linux machines. A searchable list shows every agent with one status, its last run and its next. Each agent has its jobs and their runs, drawn as bars of named steps; a run shows its steps beside its live output. A group page is a board of who holds the group's lease, which lets one member be down at a time, with timelines of past rounds. Dark side rail, dense tables, one yellow accent for the lease. Like Jenkins or a deployment console.">
+<meta name="claude:search" content="An interactive demo of Upkeep, a generic job runner for a fleet of Linux machines. A searchable list shows every agent with one status, its last run and its next. Each agent has its jobs and their runs, drawn as bars of steps the owner named; a run shows its live output, and its facts before and after the change. A group page is a board of who holds the lease that lets one member be down at a time, with timelines of past rounds. Schedules are edited in a form, at an exact time or in a window. Dark side rail, dense tables, one yellow accent for the lease. Like Jenkins or a deployment console.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -49,6 +49,7 @@ tr[data-h]{cursor:pointer}tr[data-h]:hover{background:var(--pl)}td:first-child,t
 .s{font-weight:700;white-space:nowrap}.s .ic{margin-right:6px}.s.on{font-weight:500}.s.ok{color:var(--ok)}.s.bad{color:var(--bad)}.s.warn{color:var(--warn)}.s.run{color:var(--run)}.s.idle{color:var(--mu)}.s+small{margin-left:4px}
 .none{color:var(--mu);padding:26px 10px}
 .note{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;border-radius:8px;padding:11px 14px;margin:14px 0 0;background:var(--pl)}.note.bad{background:var(--tbad)}.note.warn{background:var(--twarn)}.note>div{flex:1 1 320px}.note code{background:light-dark(#ffffffb0,#00000050)}
+.flt{flex-wrap:nowrap}.flt select.f{width:auto;min-width:130px}.flt input.f{width:320px}
 /* an agent: its jobs, and the runs of one */
 .two{display:grid;grid-template-columns:220px minmax(0,1fr);gap:32px;margin-top:16px}
 .jl{display:flex;flex-direction:column;gap:2px}.jl a{display:grid;grid-template-columns:minmax(0,1fr) auto;padding:9px 12px;border-radius:8px}.jl a:hover{background:var(--pl);text-decoration:none}.jl a[aria-current]{background:var(--pl);box-shadow:inset 3px 0 0 var(--ink)}.jl b{font-weight:700}.jl small{grid-column:1/3}
@@ -69,7 +70,7 @@ tr[data-h]{cursor:pointer}tr[data-h]:hover{background:var(--pl)}td:first-child,t
 .brd{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:12px;margin:18px 0 0}
 .tl{display:block;border-radius:12px;background:var(--pl);padding:14px 16px 13px;border:2px solid transparent;position:relative;overflow:hidden}.tl:hover{border-color:var(--bd);text-decoration:none}.tl .nm{display:block;overflow:hidden;text-overflow:ellipsis;font-size:15.5px}.tl .w{display:block;margin-top:22px;font-weight:800;font-size:19px;line-height:1.2}.tl p{margin:2px 0 0;font-size:13.5px;color:var(--mu);min-height:20px}
 .tl.key{background:var(--key);color:var(--kink)}.tl.key .dom,.tl.key p{color:#4a4216}.tl .ky{position:absolute;right:14px;bottom:8px;width:58px;height:58px;padding:0;background:none;stroke-width:1.5}.tl .w .ic{width:17px;height:17px}.tl.key .w .ic{color:var(--kink)}.tl.bad:not(.key) .w{color:var(--bad)}.tl.run:not(.key) .w{color:var(--run)}.tl.key.bad{border-color:var(--bad)}.tl.key.bad .w{color:#8f1d0d}
-.brd.mini{margin:10px 0 0}.brd.mini .tl{padding:10px 14px}.brd.mini .w{margin-top:6px;font-size:15px}.brd.mini .ky{width:34px;height:34px}
+.brd.many{grid-template-columns:repeat(auto-fill,minmax(min(100%,208px),1fr))}.brd.many .tl{padding:10px 13px}.brd.many .nm{font-size:14px}.brd.many .w{margin-top:8px;font-size:15px}.brd.many .ky{width:30px;height:30px}.brd.mini{margin:10px 0 0}.brd.mini .tl{padding:10px 14px}.brd.mini .w{margin-top:6px;font-size:15px}.brd.mini .ky{width:34px;height:34px}
 .gr{padding:20px 0;border-bottom:1px solid var(--ln)}.gr h2{margin:0;font-size:20px}.gr h2 a{display:inline-block}
 .rd{margin:0 0 26px}.rd h3 small{font-weight:500}.rd h3{font-size:14.5px;font-weight:700;margin:0 0 8px;display:flex;flex-wrap:wrap;gap:2px 14px;align-items:center}
 .ln{display:grid;grid-template-columns:230px minmax(0,1fr);gap:14px;align-items:center;min-height:38px}.ln>:first-child{overflow:hidden;text-overflow:ellipsis}
@@ -81,18 +82,27 @@ details{border-top:1px solid var(--ln);margin-top:8px}summary{cursor:pointer;fon
 .mx{width:auto}.mx th,.mx td{border:0;padding:3px 3px}.mx th{text-align:center;font-size:13px;line-height:1.25;vertical-align:bottom;font-weight:600}.mx th:first-child,.mx td:first-child{padding:3px 24px 3px 0;text-align:left;white-space:nowrap}.mx th a{display:block;padding:2px 4px}.mx td:not(:first-child)>*{display:grid;place-items:center;width:100%;min-width:44px;height:30px;border-radius:6px;background:var(--pl)}.mx td:not(:first-child) a:hover{outline:2px solid var(--ink)}.mx td .bad{background:var(--tbad)}.mx td .warn{background:var(--twarn)}.mx td .run{background:var(--trun)}
 .feed{list-style:none;margin:0;padding:0}.feed li{display:grid;grid-template-columns:150px minmax(0,1fr);gap:14px;padding:9px 0 9px 10px;border-bottom:1px solid var(--ln)}.feed li.alert{box-shadow:inset 3px 0 0 var(--bad)}.feed a{font-weight:700}
 dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:8px 28px;margin:18px 0 0}dt{color:var(--mu)}dd{margin:0}
+tr.ch td{font-weight:700}tr.ch td:nth-child(3){background:var(--tok)}.fct th small{font-weight:500}.fct .mu{margin-top:12px}.fct td:nth-child(3){padding-left:10px}.fct th:nth-child(3){padding-left:10px}
+.fsel{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:14px 0 4px}.fsel .btn+.btn{margin-left:-6px}
+/* the schedule editor */
+.frm{display:grid;grid-template-columns:minmax(0,560px) minmax(0,320px);gap:20px 56px;margin-top:20px}.fld{border:0;padding:0;margin:0 0 24px}.fld>label,.fld>legend{display:block;font-weight:700;padding:0;margin:0 0 6px}.fld .mu{margin:6px 0 0}.f.t{width:84px;text-align:center;font-variant-numeric:tabular-nums}
+.tg{list-style:none;margin:0 0 8px;padding:0}.tg li{display:flex;align-items:center;gap:4px;padding:5px 0;border-bottom:1px solid var(--ln)}.tg li>span{flex:1;overflow:hidden;text-overflow:ellipsis}.tg .btn{min-width:32px;padding:0}
+.sug{border:1px solid var(--bd);border-radius:8px;margin-top:4px;max-height:212px;overflow:auto;width:min(340px,100%)}.sug button{display:block;width:100%;text-align:left;background:none;border:0;padding:7px 12px}.sug button:hover,.sug button:focus-visible{background:var(--pl);outline-offset:-2px}.sug p{padding:7px 12px;margin:0!important}
+.days{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.days label{position:relative}.days input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}.days span{display:block;border:1px solid var(--bd);border-radius:8px;padding:6px 10px;font-weight:600;color:var(--mu)}.days input:checked+span{border-color:var(--ink);background:var(--ink);color:var(--bg)}.days input:focus-visible+span{outline:2px solid var(--run);outline-offset:2px}.days .btn{min-height:36px}
+.tm{display:flex;flex-wrap:wrap;gap:8px 22px;align-items:center;margin-bottom:8px}.tw2{gap:8px}.tm input[type=radio]{accent-color:var(--ink);margin:0 4px 0 0}.prv h2{margin:0 0 8px}.prv ul{list-style:none;padding:0;margin:0 0 14px}.prv li{padding:5px 0;border-bottom:1px solid var(--ln)}.prv .note{display:block;margin:10px 0 0}
+.btn[aria-disabled=true]{opacity:.45;pointer-events:none}a.btn:hover{text-decoration:none}pre.doc{max-height:38vh}dialog ul{padding-left:20px;margin:0 0 12px;overflow-wrap:anywhere}
 /* search, dialogs, demo */
 dialog{border:1px solid var(--bd);border-radius:14px;padding:22px;width:min(540px,calc(100% - 32px));background:var(--bg);color:var(--ink);box-shadow:0 24px 70px #0006}dialog::backdrop{background:#0d0f11a0}dialog h2{margin:0 0 10px;font-size:20px}dialog label{display:block;font-weight:700;font-size:14px;margin-top:14px}dialog .f{width:100%;margin-top:4px}dialog .acts{justify-content:flex-end;margin-top:18px}dialog ol{padding-left:20px;margin:0 0 12px}.err{color:var(--bad);font-weight:700;min-height:1.4em;margin:8px 0 0}
 #pal{padding:0;margin-top:9vh;width:min(680px,calc(100% - 24px));overflow:hidden}#pal-q{width:100%;border:0;border-bottom:1px solid var(--ln);background:none;padding:17px 20px;font-size:18px;outline:0}#pal-r{max-height:min(58vh,520px);overflow:auto;padding:6px 8px 10px}#pal-r h3{font-size:13px;font-weight:600;color:var(--mu);margin:10px 12px 3px}#pal-r a{display:flex;gap:4px 14px;justify-content:space-between;align-items:baseline;padding:8px 12px;border-radius:8px}#pal-r a:hover,#pal-r a.on{background:var(--pl);text-decoration:none}#pal-r a.on{box-shadow:inset 3px 0 0 var(--ink)}#pal-r a>:last-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#pal-r a>:first-child{flex:none;max-width:75%;overflow:hidden;text-overflow:ellipsis}#pal-r mark{background:var(--key);color:var(--kink)}
 #toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:9px;font-weight:700;opacity:0;transition:opacity .2s;pointer-events:none;z-index:60}#toast.on{opacity:1}
 .side{position:fixed;inset:0 0 0 auto;width:min(480px,100%);background:var(--bg);border-left:1px solid var(--ln);box-shadow:-16px 0 50px #0004;overflow:auto;z-index:30;padding:20px}.side h2{margin:0;font-size:21px}.side h3{font-size:15px;margin:22px 0 4px}.side .row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 14px;align-items:center;padding:10px 0;border-top:1px solid var(--ln)}.side .row small{grid-column:1}.side .row .btn{grid-area:1/2/3/3}.side label{font-weight:700;font-size:14px}.side select{margin:4px 0 0;width:100%}
 @media(max-width:980px){.rr{grid-template-columns:42px minmax(0,1fr) 70px}.rr .bar{grid-row:2;grid-column:1/4;margin:5px 0}.rr>:nth-child(5){grid-row:3;grid-column:1/4}.two{gap:20px;grid-template-columns:180px minmax(0,1fr)}.ln{grid-template-columns:minmax(0,1fr);gap:2px;margin-bottom:8px}.ax{margin-left:0}}
-@media(max-width:820px){body{display:block}.rail{position:static;height:auto;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;padding:10px 12px 0;gap:8px}.brand{padding:0}.sbtn{margin:0}.sbtn kbd{display:none}.rail nav{grid-column:1/4;flex-direction:row;overflow-x:auto;margin:0 -4px}.rail nav a{flex:none;padding:9px 10px 10px;border-radius:8px 8px 0 0}.rail nav i{margin:0}.rail nav .mob{display:flex}.foot{margin:0;grid-area:1/3;flex-direction:row}.foot a,.foot span{display:none}.foot button{border:1px solid #3a4148}
+@media(max-width:820px){body{display:block}.frm{grid-template-columns:minmax(0,1fr)}.rail{position:static;height:auto;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;padding:10px 12px 0;gap:8px}.brand{padding:0}.sbtn{margin:0}.sbtn kbd{display:none}.rail nav{grid-column:1/4;flex-direction:row;overflow-x:auto;margin:0 -4px}.rail nav a{flex:none;padding:9px 10px 10px;border-radius:8px 8px 0 0}.rail nav i{margin:0}.rail nav .mob{display:flex}.foot{margin:0;grid-area:1/3;flex-direction:row}.foot a,.foot span{display:none}.foot button{border:1px solid #3a4148}
  main.fit{height:auto;display:block}.two,.runv{grid-template-columns:minmax(0,1fr)}.jl{flex-direction:row;overflow-x:auto}.jl a{flex:0 0 auto;min-width:150px}.out{height:72vh;margin-top:10px}.steps{max-height:38vh}.feed li{grid-template-columns:minmax(0,1fr);gap:0}
 }
 @media(min-width:1260px){.wn{white-space:nowrap}}
 @media(max-width:1180px){.stack thead{display:none}.stack tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 18px;padding:11px 10px;border-bottom:1px solid var(--ln)}.stack td{border:0;padding:2px 0}.stack td:first-child{padding:0}.stack td[data-l]{padding-left:74px}.stack td[data-l]::before{content:attr(data-l) " ";color:var(--mu);font-size:13.5px;display:inline-block;width:74px;margin-left:-74px}}
-@media(max-width:620px){.stack td.lo{display:none}.stack tr{grid-template-columns:minmax(0,1fr)}.hd input.f{width:100%}dl{grid-template-columns:minmax(0,1fr);gap:0}dd{margin-bottom:10px}}
+@media(max-width:620px){.kh,.kh .s{white-space:normal}.flt{width:100%}.flt select.f{width:auto;flex:none}.flt input.f{width:auto!important;flex:1}.stack td.lo{display:none}.stack tr{grid-template-columns:minmax(0,1fr)}.hd input.f{width:100%}dl{grid-template-columns:minmax(0,1fr);gap:0}dd{margin-bottom:10px}}
 </style>
 </head>
 <body>
@@ -150,7 +160,6 @@ const whenS=t=>`${dayL(t)} ${hms(t)}`;
 function el(ms){ms=Math.max(0,ms);const s=Math.round(ms/1000);if(s<60)return s+'s';const m=Math.floor(s/60);if(m<60)return `${m}m ${pad(s%60)}s`;const h=Math.floor(m/60);if(h<48)return `${h}h ${pad(m%60)}m`;return `${Math.floor(h/24)}d ${h%24}h`}
 function ago(t){if(!t)return 'never';const d=now()-t;if(d<MIN)return 'just now';if(d<HOUR)return Math.floor(d/MIN)+' min ago';if(d<36*HOUR)return Math.floor(d/HOUR)+'h ago';const n=Math.round(d/DAY);return n===1?'1 day ago':n+' days ago'}
 const msgT=r=>[r.status==='refused'?'':r.msg,r.summary?`script: “${r.summary}”`:''].filter(Boolean).join(' · ');
-const msgH=r=>`${r.msg?esc(r.msg):''}${r.summary?`${r.msg?' · ':''}<span class="scr">script: “${esc(r.summary)}”</span>`:''}`;
 const dot=x=>String(x).replace(/[.\s]+$/,'')+'.';
 const cap=x=>x.charAt(0).toUpperCase()+x.slice(1);
 const pl=(n,w,ws=w+'s')=>`${n} ${n===1?w:ws}`;
@@ -159,12 +168,13 @@ const pl=(n,w,ws=w+'s')=>`${n} ${n===1?w:ws}`;
 const DEF=[
  ['lb01','lb','lb'],['lb02','lb','lb'],['ldap01','ldap','ldap'],['ldap02','ldap','ldap'],['db01','postgres','pg'],['db02','postgres','pg'],
  ['k3s01','k3s','k3s'],['k3s02','k3s','k3s'],['k3s03','k3s','k3s'],
+ ['wrk01','wrk','wrk'],['wrk02','wrk','wrk'],['wrk03','wrk','wrk'],['wrk04','wrk','wrk'],['wrk05','wrk','wrk'],
  ['ceph01','ceph','ceph'],['ceph02','ceph','ceph'],['ceph03','ceph','ceph'],
  ['patch01',null,'upkeep'],['jen01',null,'jen'],['ha02',null,'ha'],['app01',null,'app'],
  ['game01',null,'game'],['plex01',null,'plex',{window:'02:00-05:00'}],['matrix01',null,'matrix'],
  ['backup01',null,'backup'],['storage01',null,'storage'],
 ];
-const GORD=['lb','ldap','postgres','k3s','ceph'];
+const GORD=['lb','ldap','postgres','k3s','wrk','ceph'];
 const C=(s,...x)=>[LIB+'checks/'+s,...x];
 const OWN=(s,...x)=>['/usr/local/libexec/'+s,...x]; // scripts the machine's owner wrote
 const CHK={
@@ -173,6 +183,7 @@ const CHK={
  ldap:[C('unit-active','slapd.service'),C('tcp','127.0.0.1:636'),C('ldap-search')],
  k3s:[C('unit-active','k3s.service'),C('k8s-node-ready')],
  ceph:[C('unit-active','ceph.target')],
+ wrk:[C('unit-active','worker.service'),C('http','http://127.0.0.1:9000/healthz')],
  upkeep:[C('unit-active','upkeep-server.service'),C('tcp','127.0.0.1:8443')],
  jen:[C('unit-active','jenkins.service'),C('http','http://127.0.0.1:8080/login')],
  ha:[C('http','http://127.0.0.1:8123/')],
@@ -188,9 +199,10 @@ const GRP={
  ldap:{peer:[C('tcp','{peer}:636'),C('ldap-replication','{peer}')],shared:[C('tcp','ldap.'+DOM+':636')]},
  postgres:{peer:[C('tcp','{peer}:5432'),OWN('pg-streaming','{peer}')],shared:[C('tcp','db.'+DOM+':5432')]},
  k3s:{peer:[C('k8s-node-ready','{peer}')],shared:[C('tcp','k3s.'+DOM+':6443')]},
+ wrk:{peer:[C('tcp','{peer}:9000')],shared:[C('tcp','wrk.'+DOM+':9000')]},
  ceph:{peer:[C('tcp','{peer}:3300')],shared:[]},
 };
-const SVC={pg:['postgresql-16.service'],lb:['haproxy.service'],ldap:['slapd.service'],k3s:['k3s.service'],ceph:[],upkeep:['upkeep-server.service'],jen:['jenkins.service'],ha:['docker.service'],app:['docker.service'],game:['gameserver.service'],plex:['plexmediaserver.service'],matrix:['docker.service'],backup:[],storage:['nfs-server.service']};
+const SVC={pg:['postgresql-16.service'],lb:['haproxy.service'],ldap:['slapd.service'],k3s:['k3s.service'],wrk:['worker.service'],ceph:[],upkeep:['upkeep-server.service'],jen:['jenkins.service'],ha:['docker.service'],app:['docker.service'],game:['gameserver.service'],plex:['plexmediaserver.service'],matrix:['docker.service'],backup:[],storage:['nfs-server.service']};
 const PODS={k3s01:['media/jellyfin-7c9d8f6b5-x2lpk','monitoring/grafana-6f8b9c7d4-7qzrt','default/whoami-5d8f7c9b6-k2mfn'],k3s02:['media/postgres-0','monitoring/prometheus-0','web/blog-84c7d9f5b-9mtzq'],k3s03:['web/wiki-6c9f8d7b5-p4kxw','media/sonarr-5b8c7d6f9-h2rnv','monitoring/alertmanager-0']};
 // [name, version, size in MB, install or upgrade, security]
 const POOL=[['openssl-libs','1:3.2.2-6.el9_5.1',2.3,'u',1],['openssl','1:3.2.2-6.el9_5.1',1.4,'u',1],['glibc','2.34-125.el9_5.3',2.0,'u',1],['glibc-common','2.34-125.el9_5.3',.3,'u',1],['systemd','252-46.el9_5.3',4.2,'u',0],['systemd-libs','252-46.el9_5.3',.7,'u',0],['curl','7.76.1-31.el9_5.1',.3,'u',1],['libcurl','7.76.1-31.el9_5.1',.3,'u',1],['sudo','1.9.5p2-10.el9_5.1',1.0,'u',1],['python3-libs','3.9.21-1.el9_5',7.8,'u',0],['tzdata','2024b-2.el9',.8,'u',0],['libxml2','2.9.13-6.el9_5.2',.7,'u',1],['NetworkManager','1:1.48.10-5.el9_5',2.3,'u',0],['openssh-server','8.7p1-43.el9_5',.5,'u',1],['openssh-clients','8.7p1-43.el9_5',.7,'u',1],['krb5-libs','1.21.1-4.el9_5',.8,'u',1],['vim-minimal','2:8.2.2637-21.el9_5',.7,'u',0],['rsync','3.2.3-20.el9_5.1',.4,'u',0],['expat','2.5.0-3.el9_5.1',.1,'u',1],['iptables-libs','1.8.10-5.el9_5',.4,'u',0],['microcode_ctl','4:20240910-1.el9_5',8.0,'u',0],['bind-libs','32:9.16.23-24.el9_5',1.3,'u',1],['libssh','0.10.4-13.el9_5',.2,'u',1],['pam','1.5.1-22.el9_5',.6,'u',0]];
@@ -198,30 +210,36 @@ const KPKG=n=>[['kernel',K(n),.2,'i',1,n],['kernel-core',K(n),17.8,'i',1],['kern
 const KREL=[[11,87],[12,66],[13,45],[14,24],[15,3]].map(([n,d])=>[n,T0-d*DAY]);
 const latestK=t=>KREL.reduce((m,[n,rt])=>rt<=t?Math.max(m,n):m,10);
 
-// Schedules belong to the Upkeep server. "day" is relative to today's weekday; null means every day.
+// Schedules belong to the Upkeep server. "days" are relative to today's weekday here; null means every day. A schedule has
+// an exact time (from), or a window (from and to): then no agent starts after its end.
 const SCH=[
- {name:'tools',job:'patch',targets:['jen01','ha02'],day:-1,from:'01:00',to:'02:00',conc:1,join:12},
- {name:'upkeep-server',job:'patch',targets:['patch01'],day:-1,from:'05:00',to:'06:00',conc:1,join:12},
- {name:'apps',job:'patch',targets:['app01','game01','plex01','matrix01','backup01'],day:0,from:'02:00',to:'05:00',conc:1,join:11},
- {name:'postgres',job:'patch',targets:['group:postgres'],day:0,from:'02:00',to:'04:00',conc:1,join:8},
- {name:'lb-ldap',job:'patch',targets:['group:lb','group:ldap'],day:1,from:'02:00',to:'04:00',conc:2,join:9},
- {name:'k3s',job:'patch',targets:['group:k3s'],day:2,from:'02:00',to:'05:00',conc:1,join:7},
- {name:'storage',job:'patch',targets:['group:ceph','storage01'],day:5,from:'03:00',to:'07:00',conc:1,join:4},
- {name:'daily-check',job:'check',targets:['group:lb','group:ldap','group:postgres','group:k3s','group:ceph','patch01','jen01','ha02','app01','game01','plex01','matrix01','backup01','storage01'],day:null,from:'06:00',to:'07:00',conc:4,join:13},
+ {name:'tools',job:'patch',targets:['jen01','ha02'],days:[-1],from:'01:00',to:'02:00',conc:1,join:12},
+ {name:'upkeep-server',job:'patch',targets:['patch01'],days:[-1],from:'05:00',to:null,conc:1,join:12},
+ {name:'apps',job:'patch',targets:['app01','game01','plex01','matrix01','backup01'],days:[0],from:'02:00',to:'05:00',conc:1,join:11},
+ {name:'postgres',job:'patch',targets:['group:postgres'],days:[0],from:'02:00',to:'04:00',conc:1,join:8},
+ {name:'wrk',job:'patch',targets:['group:wrk'],days:[0,3],from:'02:00',to:null,conc:1,join:6},
+ {name:'lb-ldap',job:'patch',targets:['group:lb','group:ldap'],days:[1],from:'02:00',to:'04:00',conc:2,join:9},
+ {name:'k3s',job:'patch',targets:['group:k3s'],days:[2],from:'02:00',to:'05:00',conc:1,join:7},
+ {name:'storage',job:'patch',targets:['group:ceph','storage01'],days:[5],from:'03:00',to:'07:00',conc:1,join:4},
+ {name:'daily-check',job:'check',targets:['group:lb','group:ldap','group:postgres','group:k3s','group:wrk','group:ceph','patch01','jen01','ha02','app01','game01','plex01','matrix01','backup01','storage01'],days:null,from:'06:00',to:null,conc:4,join:13},
 ];
-// The schedules are one document with a revision, applied with upkeepctl or Ansible. A pause is kept apart from it.
-let DOC={rev:0,t:0,who:''};
-const REVS=[[13,'added daily-check'],[12,'added tools and upkeep-server'],[11,'added apps'],[9,'added lb-ldap'],[8,'added postgres'],[7,'added k3s'],[4,'added storage']];
-function applyDoc(who,what){DOC={rev:DOC.rev+1,t:now(),who};act('person',`${esc(who)} applied revision ${DOC.rev} of the <a href="#/schedules">schedules</a>: ${esc(what)}.`)}
+// The schedules are one document with a revision, whoever changes them: a person here, upkeepctl, or any program with an
+// API token. A pause is kept apart from it.
+const TOKEN='deploy (API token)';
+let DOC={rev:0,t:0,who:''};const HIST=[];
+const REVS=[[13,'daily-check',TOKEN],[12,'tools',TOKEN],[12,'upkeep-server',TOKEN],[11,'apps',TOKEN],[9,'lb-ldap',TOKEN],[8,'postgres','alice (admin)','the new database pair'],[7,'k3s',TOKEN],[6,'wrk','alice (admin)','the new workers'],[4,'storage',TOKEN]];
+// verb: added, changed or removed. what: the changes, one line each.
+function applyDoc(who,verb,name,what,reason){
+ DOC={rev:DOC.rev+1,t:now(),who};HIST.unshift({rev:DOC.rev,t:DOC.t,who,verb,name,what,reason});
+ act('person',`${esc(who)} ${verb} schedule <a href="#/schedule/${name}">${name}</a>${what.length?`: ${esc(what.join('; '))}`:''}${reason?`: “${esc(reason)}”`:''}`);
+}
 function pauseSched(sc,who,reason){sc.paused=sc.paused?null:{t:now(),who,reason};act('person',`${esc(who)} ${sc.paused?'paused':'resumed'} schedule ${scL(sc)}${reason?`: “${esc(reason)}”`:''}`);dirty()}
 const scL=sc=>`<a href="#/schedule/${sc.name}">${sc.name}</a>`;
 const expand=t=>t.flatMap(x=>x.startsWith('group:')?DEF.filter(d=>d[1]===x.slice(6)).map(d=>F(d[0])):[F(x)]);
-const tgtL=x=>x.startsWith('group:')?`<a href="#/group/${x.slice(6)}">group ${x.slice(6)}</a>`:aL(A[F(x)]);
 
 // ---------- state ----------
-let A={},G={},runs=[],ACT=[],seq=1000,sseq=0,crl=17,srvUp=T0-21*HOUR,role='operator',mfa=false,factCol='',DL=null;
+let A={},G={},runs=[],ACT=[],seq=1000,sseq=0,crl=17,srvUp=T0-21*HOUR,role='operator',mfa=false,DL=null;
 const pref=(k,v)=>{try{if(v===undefined)return localStorage.getItem('upkeep.'+k);localStorage.setItem('upkeep.'+k,v)}catch(e){return null}};
-factCol=pref('fact')||'';
 const RI=new Map(),RJ=new Map(),SR=[],SRI=new Map();
 const all=()=>Object.values(A);
 const up=m=>m.conn==='online';
@@ -229,15 +247,18 @@ const healthy=m=>m&&up(m)&&m.state!=='blocked'&&!m.maint&&!m.x.unhealthy;
 const ghash=a=>fnv(JSON.stringify([a.grp,a.tamper?[a.id]:G[a.grp].members,GRP[a.grp]]));
 const disagree=g=>new Set(G[g].members.map(m=>ghash(A[m]))).size>1;
 
-// A job has sections, whose meaning Upkeep knows. Each holds steps, whose names and number are the owner's.
+// A job is a list of steps. Their names, their number and which of them need the lease are the owner's. The simulation
+// keeps them in sections (pre, drain, run, reboot, undrain, post) to know which of its scripts to play; in all but pre,
+// a step needs the lease.
 const st=(name,...cmds)=>({name,cmds});
 function jobsFor(a){
- const k=a.kind,ck=CHK[k],J={};
+ const k=a.kind,ck=[...CHK[k],[LIB+'jobs/dnf-facts'],...(k==='pg'?[OWN('pg-facts')]:[])],J={};
  J.check={run:[st('check',[LIB+'jobs/dnf-check'])],timeout:'5m'};
  const p={disruptive:true,pre:[st('pre-check',...ck)],run:[st('patch',[LIB+'jobs/dnf-patch'])],reboot:'if_requested',post:[st('post-check',...ck)],timeout:'60m'};
  if(k==='k3s'){p.pre=[st('pre-check',C('ceph-not-in-maintenance'),...ck)];p.drain=[st('drain',[LIB+'jobs/k8s-drain','--timeout=15m'])];p.undrain=[st('uncordon',[LIB+'jobs/k8s-uncordon'])]}
- if(k==='ceph'){p.pre=[st('pre-check',C('ceph-ok-to-stop'),...ck)];p.drain=[st('enter-maintenance',[LIB+'jobs/ceph-maintenance','enter'])];p.undrain=[st('leave-maintenance',[LIB+'jobs/ceph-maintenance','exit'])];p.post=[st('post-check',...ck,C('ceph-health-ok'))];p.retry={every:60,give:12*3600}}
- if(k==='pg'){p.drain=[st('failover',OWN('pg-failover')),st('post-failover-check',OWN('pg-cluster-ok'))];p.undrain=[st('failback',OWN('pg-failback'))];p.post=[st('check',...ck,OWN('pg-cluster-ok'))]}
+ if(k==='ceph'){p.pre=[st('pre-check',C('ceph-ok-to-stop'),...ck)];p.drain=[st('enter-maintenance',[LIB+'jobs/ceph-maintenance','enter'])];p.undrain=[st('leave-maintenance',[LIB+'jobs/ceph-maintenance','exit'])];p.post=[st('post-check',C('ceph-health-ok'),...ck)];p.retry={every:60,give:12*3600}}
+ if(k==='pg'){p.drain=[st('failover',OWN('pg-failover')),st('post-failover-check',OWN('pg-cluster-ok'))];p.undrain=[st('failback',OWN('pg-failback'))];p.post=[st('check',OWN('pg-cluster-ok'),...ck)]}
+ if(k==='wrk'){p.drain=[st('pause-work',OWN('worker-pause'))];p.undrain=[st('resume-work',OWN('worker-resume'))];p.post=[st('check',...ck)]}
  J.patch=p;
  J.reboot={disruptive:true,pre:p.pre,drain:p.drain,undrain:p.undrain,reboot:'always',post:p.post,retry:p.retry};
  return J;
@@ -256,14 +277,14 @@ function stepsOf(a,j){
 }
 
 function init(){
- for(const sc of SCH){sc.n=0;sc.dow=sc.day===null?null:(new Date(T0).getDay()+sc.day+7)%7}
+ for(const sc of SCH){sc.n=0;sc.dow=sc.days&&sc.days.map(d=>(new Date(T0).getDay()+d+7)%7)}
  for(const [h,grp,kind,x={}] of DEF){
   const id=F(h),sc=SCH.find(s=>s.job==='patch'&&expand(s.targets).includes(id)),join=T0-(sc?sc.join:12)*7*DAY-DAY,kn=latestK(join);
   const a={id,host:h,grp,kind,x:{...x},boot:hex(8),bootT:join-2*DAY,conn:'online',connT:join,seen:join,rbT:0,cev:[[join,'connected for the first time']],ver:'0.5.0',
    cert:{serial:hex(12).toUpperCase(),exp:h==='storage01'?24:110+rint(0,220)},state:'idle',run:null,block:null,rbPend:null,paused:false,quar:false,revoked:false,tamper:false,
    jobN:{},facts:{},last:{},joinT:join,kn,kinst:kn,pkgs:[],pkgT:join,maint:false,resilver:false,failBoot:false,onBack:null,cutT:null,seq:200+rint(0,300),healT:0};
   a.jobs=jobsFor(a);A[id]=a;
-  if(grp)(G[grp]??={name:grp,members:[],lease:{holder:null,epoch:{lb:11,ldap:30,postgres:8,k3s:6,ceph:4}[grp],since:join,run:null},log:[]}).members.push(id);
+  if(grp)(G[grp]??={name:grp,members:[],lease:{holder:null,epoch:{lb:11,ldap:30,postgres:8,k3s:6,wrk:19,ceph:4}[grp],since:join,run:null},log:[]}).members.push(id);
  }
  G.postgres.primary=F('db01');
 }
@@ -332,7 +353,7 @@ function checkRun(a,argv,P){
 // ---------- runs: phases, output, facts ----------
 function newRun(a,job,trig){
  a.jobN[job]=(a.jobN[job]||0)+1;
- const r={id:++seq,agent:a.id,job,n:a.jobN[job],trig,t:now(),end:0,status:'running',msg:'',ph:[],out:[],cur:-1,facts:{},started:false,abort:false};
+ const r={id:++seq,agent:a.id,job,n:a.jobN[job],trig,t:now(),end:0,status:'running',msg:'',ph:[],out:[],cur:-1,facts:{},fb:{},fa:{},started:false,abort:false};
  runs.unshift(r);RI.set(r.id,r);RJ.set(`${a.id}|${job}|${r.n}`,r);dirty();return r;
 }
 function put(r,pi,k,x){r.out.push([now(),pi,k,x]);dirty()}
@@ -346,6 +367,7 @@ const skip=(r,k,note)=>{for(const p of r.ph)if(p.k===k&&p.st==='pending'){p.st='
 const U=(r,argv)=>`upkeep-${r.id}-${pad(r.step=(r.step||0)+1)}.service\t${argv.join(' ')}`;
 async function checks(r,pi,a,list,peer,quiet){
  for(const c of list){
+  if(/-facts$/.test(c[0])){await emit(r,pi,[[rnd(.2,.5),'cmd',U(r,c)]]);await sleep(rnd(.8,2));await facts(r,pi,a,factsOf(a,base(c[0])));continue}
   const argv=c.map(x=>peer?x.replace('{peer}',peer):x),res=checkRun(a,argv,peer&&A[peer]),u=U(r,argv);
   if(!quiet)await emit(r,pi,[[rnd(.2,.7),'cmd',u],...res.lines.map(l=>[.05,res.ok?'out':'err',l]),...(res.ok?[]:[[.02,'ex',`exit ${res.exit}`]])]);
   else await sleep(rnd(.2,.7));
@@ -353,7 +375,13 @@ async function checks(r,pi,a,list,peer,quiet){
  }
  return null;
 }
-async function facts(r,pi,a,f){Object.assign(r.facts,f);for(const [k,v] of Object.entries(f))a.facts[k]={v:String(v),run:r.id,t:now()};await emit(r,pi,[[.05,'ag',`facts reported: ${Object.entries(f).map(([k,v])=>`${k}=${v}`).join(', ')}`]])}
+// What a step reports before the first step that needs the lease is a fact from before the change; the rest is from after.
+async function facts(r,pi,a,f){Object.assign(r.facts,f);const T=a.jobs[r.job]?.disruptive&&r.ph[pi].k==='pre'?r.fb:r.fa;for(const [k,v] of Object.entries(f)){a.facts[k]={v:String(v),run:r.id,t:now()};T[k]={v:String(v),step:r.ph[pi].name}}await emit(r,pi,[[.05,'ag',`facts reported: ${Object.entries(f).map(([k,v])=>`${k}=${v}`).join(', ')}`]])}
+
+function factsOf(a,s){
+ if(s==='pg-facts'){const p=G.postgres.primary;return {'postgres.primary':A[p].host,'postgres.role':p===a.id?'primary':'standby'}}
+ refresh(a);return {'updates.pending':a.pkgs.length,'updates.security':a.pkgs.filter(x=>x[4]).length,'reboot.required':a.kinst>a.kn?1:0,'kernel.running':K(a.kn)};
+}
 
 async function preCheck(r,pi,p,a,d,g){
  let n=0;
@@ -415,6 +443,7 @@ async function drain(r,pi,p,a,d){
   await E([...pods.map(x=>[rnd(3,12),'out',`pod/${x.split('/')[1]} evicted`]),[.4,'out',`node/${a.host} drained`]]);
   return {exit:0,note:`${pods.length} pods moved`};
  }
+ if(a.kind==='wrk'){const n=rint(1,4);await E([[.4,'out',`${a.host} takes no new work; ${pl(n,'task')} still running`],[rnd(4,11),'out','no task left']]);a.maint=true;return {exit:0,note:'out of the pool'}}
  if(a.kind==='ceph'){
   const o=G.ceph.members.filter(x=>x!==a.id).map(x=>A[x].host);
   await E([[.5,'cmd2',`ceph mgr fail ${a.host}`],[2,'out',`active mgr moved to ${o[0]}`],[.5,'cmd2',`ceph orch host maintenance enter ${a.host}`],[8,'out',`Daemons for Ceph cluster 5d3c0e8a-41c7-11ef-9b6e-525400c3a1f2 stopped on host ${a.host}. Host ${a.host} moved to maintenance mode`]]);
@@ -428,6 +457,7 @@ async function undrain(r,pi,p,a,d){
  await E([[.4,'cmd',U(r,p.cmds[0])]]);
  if(a.kind==='k3s'){await E([[.5,'cmd2',`kubectl uncordon ${a.host}`],[.6,'out',`node/${a.host} uncordoned`]]);a.maint=false;return {exit:0,note:'back in service'}}
  if(a.kind==='ceph'){await E([[.5,'cmd2',`ceph orch host maintenance exit ${a.host}`],[6,'out',`Ceph cluster 5d3c0e8a-41c7-11ef-9b6e-525400c3a1f2 on ${a.host} has exited maintenance mode`]]);a.maint=false;a.healT=now()+(a.x.heal||rnd(40,110))*1000;return {exit:0,note:'back in service'}}
+ if(a.kind==='wrk')await E([[.6,'out',`${a.host} takes work again`]]);
  a.maint=false;return {exit:0};
 }
 async function runScript(r,pi,p,a,d){
@@ -457,8 +487,8 @@ async function runScript(r,pi,p,a,d){
  return {exit:0};
 }
 function limitWhy(a){
- const u=now()-a.bootT;if(u<2*HOUR)return `up ${el(u)}; reboot_limit.min_uptime is 2h`;
- if(a.x.window){const [f,t]=a.x.window.split('-'),d=new Date(now()),m=d.getHours()*60+d.getMinutes(),mm=s=>{const [h,x]=s.split(':');return +h*60+ +x};if(m<mm(f)||m>=mm(t))return `outside its reboot window ${a.x.window} (reboot_limit.window)`}
+ const u=now()-a.bootT;if(u<2*HOUR)return `up for only ${el(u)}, and its config asks for 2h between reboots (reboot_limit.min_uptime)`;
+ if(a.x.window){const [f,t]=a.x.window.split('-'),d=new Date(now()),m=d.getHours()*60+d.getMinutes(),mm=s=>{const [h,x]=s.split(':');return +h*60+ +x};if(m<mm(f)||m>=mm(t))return `it may only reboot at ${a.x.window.replace('-','–')} (reboot_limit.window)`}
  return null;
 }
 async function reboot(r,pi,p,a,g){
@@ -514,8 +544,8 @@ async function flow(r,a,job){
  if(r.abort)return ab();
  r.started=true;
  if(has('run')){if(await sec('run',(pi,p)=>runScript(r,pi,p,a,d))!=='ok')return blocked();const X=ix('run').map(i=>r.ph[i].exit);if(X.includes(10))rebootNeeded=true;nothing=X.every(x=>x===11)}
- if(has('reboot')){if(!rebootNeeded)skip(r,'reboot',nothing?'nothing to do':'not needed');else{s=await sec('reboot',(pi,p)=>reboot(r,pi,p,a,g));if(s==='failed')return blocked();if(s==='warn'){rbNote=at.note;a.rbPend=a.rbPend||now()}}}
- else if(rebootNeeded){rbNote='a reboot is needed, and this job never reboots';a.rbPend=a.rbPend||now()}
+ if(has('reboot')){if(!rebootNeeded)skip(r,'reboot',nothing?'nothing to do':'not needed');else{s=await sec('reboot',(pi,p)=>reboot(r,pi,p,a,g));if(s==='failed')return blocked();if(s==='warn'){rbNote=at.note;a.rbPend=a.rbPend||now();a.rbRun=r.id;a.rbWhy=at.note}}}
+ else if(rebootNeeded){rbNote='a reboot is needed, and this job never reboots';a.rbPend=a.rbPend||now();a.rbRun=r.id;a.rbWhy=rbNote}
  if(drained){if(await sec('undrain',(pi,p)=>undrain(r,pi,p,a,d))!=='ok')return blocked();drained=false}
  if(has('post')){if(nothing)skip(r,'post','nothing to do');else if(await sec('post',(pi,p)=>postCheck(r,pi,p,a,d,g))!=='ok')return blocked()}
  if(leased){await sec('unlease',(pi,p)=>releaseLease(r,pi,p,a,g));leased=false}
@@ -550,9 +580,9 @@ function finish(r,a,res){
 }
 
 // ---------- schedules ----------
-async function runSchedule(sc,trig){
- const sr={id:++sseq,sched:sc.name,n:++sc.n,t:now(),end:0,status:'running',trig,items:[],log:[],until:at(now(),0,sc.to)+(sc.to<=sc.from?DAY:0)};
- if(trig.type==='person')sr.until=now()+3*HOUR;
+async function runSchedule(sched,trig){
+ const n=++sched.n,sc={...sched}; // a run keeps the settings it started with
+ const sr={id:++sseq,sched:sc.name,n,t:now(),end:0,status:'running',trig,items:[],log:[],until:sc.to&&trig.type!=='person'?at(now(),0,sc.to)+(sc.to<=sc.from?DAY:0):Infinity};
  SR.unshift(sr);SRI.set(sr.id,sr);
  const L=(x)=>sr.log.push([now(),x]);
  const list=expand(sc.targets).filter(id=>A[id].joinT<=now());
@@ -583,14 +613,12 @@ async function runSchedule(sc,trig){
  if(sc.job!=='check'||bad.length)act('run',`Schedule run ${srL(sr)} finished: ${esc(sr.sum)}`);
  dirty();return sr;
 }
-function nextFire(sc,after){for(let i=-1;i<16;i++){const t=at(after,i,sc.from);if(t>after&&(sc.dow===null||new Date(t).getDay()===sc.dow))return t}return Infinity}
+function nextFire(sc,after){for(let i=-1;i<16;i++){const t=at(after,i,sc.from);if(t>after&&(sc.dow===null||sc.dow.includes(new Date(t).getDay())))return t}return Infinity}
 function liveSched(){for(const sc of SCH){if(sc.nextT===undefined)sc.nextT=nextFire(sc,T0-1);if(now()>=sc.nextT){sc.nextT=nextFire(sc,sc.nextT);if(!sc.paused)runSchedule(sc,{type:'schedule',who:'schedule '+sc.name})}}}
 const schedsOf=a=>SCH.filter(sc=>expand(sc.targets).includes(a.id));
 const schedsFor=(a,job)=>schedsOf(a).filter(sc=>job?sc.job===job:a.jobs[sc.job]?.disruptive);
 function pausedNow(a){const q=queuedAt(a),r=a.run;return r?`<p><b>${esc(r.job)} #${r.n} is running on it now and finishes.</b></p>`:q?`<p><b>${q.sr.sched} #${q.sr.n} is waiting to run it, and will skip it.</b></p>`:''}
 function nextFor(a,job){let best=null;if(a.paused)return null;for(const sc of schedsFor(a,job)){if(sc.paused)continue;const t=sc.nextT??nextFire(sc,now());if(!best||t<best.t)best={sc,t}}return best}
-// Why nothing is next for an agent, when a pause is the reason.
-function pauseWhy(a,job){const L=schedsFor(a,job);if(!L.length)return '';if(a.paused)return 'schedules are paused for this agent';const p=L.filter(sc=>sc.paused);return p.length===L.length?`${p.length>1?'schedules':'schedule'} ${andL(p.map(scL))} ${p.length>1?'are':'is'} paused`:''}
 const queuedIn=a=>a.paused?null:queuedAt(a);
 const queuedAt=a=>{for(const sr of SR){if(sr.status!=='running')continue;const i=sr.items.findIndex(x=>x.a===a.id);if(i>=0&&sr.items[i].st==='queued')return {sr,pos:i+1}}return null};
 
@@ -623,6 +651,7 @@ const SCEN={
  'postgres@3':()=>tmp(A[F('db01')],'pgLag',true,1),
  'lb-ldap@3':()=>tmp(A[F('ldap01')],'replLag',true,2),
  'lb-ldap@6':()=>tmp(A[F('ldap02')],'slowBoot',660,3),
+ 'wrk@2':()=>tmp(A[F('wrk04')],'svcDown','worker.service',1),
  'k3s@3':()=>tmp(A[F('k3s02')],'pdb',true,3),
  'storage@1':()=>tmp(A[F('ceph02')],'heal',380,5),
  'storage@2':()=>{const s=A[F('storage01')];s.resilver=true;(async()=>{await sleep(5*3600);s.resilver=false})()},
@@ -639,11 +668,11 @@ async function buildHistory(){
  const ev=[];
  for(const sc of SCH){
   const first=T0-sc.join*7*DAY,trig={type:'schedule',who:'schedule '+sc.name};
-  if(sc.day===null){for(let d=1;d<=sc.join*7;d++){const t=at(T0,-d,sc.from);if(t>=first)ev.push([t,()=>runSchedule(sc,trig)])}}
-  else for(let w=0;w<=sc.join;w++){const t=at(T0,sc.day-7*w,sc.from);if(t>=first&&t<T0)ev.push([t,()=>{SCEN[sc.name+'@'+w]?.();return runSchedule(sc,trig)}])}
+  if(sc.days===null){for(let d=1;d<=sc.join*7;d++){const t=at(T0,-d,sc.from);if(t>=first)ev.push([t,()=>runSchedule(sc,trig)])}}
+  else for(const dd of sc.days)for(let w=0;w<=sc.join;w++){const t=at(T0,dd-7*w,sc.from);if(t>=first&&t<T0)ev.push([t,()=>{if(dd===sc.days[0])SCEN[sc.name+'@'+w]?.();return runSchedule(sc,trig)}])}
  }
- for(const [w,what] of REVS)ev.push([T0-w*7*DAY-10*HOUR,()=>applyDoc('ansible',what)]);
- ev.push([T0-9*DAY+12.6*HOUR,()=>applyDoc('ansible','storage now ends at 07:00, not 06:00')]);
+ for(const [w,name,who,reason] of REVS)ev.push([T0-w*7*DAY-10*HOUR,()=>applyDoc(who,'added',name,[],reason)]);
+ ev.push([T0-9*DAY+12.6*HOUR,()=>applyDoc('alice (admin)','changed','storage',['When: 03:00–06:00 → 03:00–07:00'],'Ceph takes longer since the new disks')]);
  ev.push([T0-DAY+13.2*HOUR,()=>pauseSched(SCH.find(x=>x.name==='storage'),'alice (admin)','new disks in ceph02 this week')]);
  for(const [t,h,job,who,reason] of ADHOC)ev.push([t,()=>runJob(A[F(h)],job,{type:'person',who,reason})]);
  for(const [t,h,len] of NETBLIP)ev.push([t,async()=>{const a=A[F(h)];setConn(a,'lost','connection lost: no keepalive answer for 60 s');await sleep(len/1000);setConn(a,'online',`reconnected after ${el(len)}; sent the spooled output`)}]);
@@ -690,7 +719,7 @@ function status(a){
  if(a.grp&&disagree(a.grp)){const c=a.cev.find(x=>x[1].includes('group hash differs'));return ['bad','Config differs',c&&a.tamper?`changed ${TA(c[0])}`:'from its group']}
  if(a.run){const p=stepNow(a.run);return ['run','Running',`${esc(a.run.job)} #${a.run.n}${p?': '+esc(p.name)+' '+TL(p.t):''}`]}
  if(a.cert.exp<30)return ['warn','Certificate',`expires in ${a.cert.exp} days`];
- if(a.rbPend)return ['warn','Reboot pending',''];
+ if(a.rbPend)return ['warn','Reboot pending',a.x.window?`waits for ${a.x.window.replace('-','–')}`:`since ${TA(a.rbPend)}`];
  if(a.paused)return ['idle','Paused',''];
  return ['on','Online',''];
 }
@@ -742,21 +771,22 @@ function lanes(items){
 }
 
 // ---------- router ----------
-let cur={page:null,key:null},listQ='',SORT={k:'status',d:1};
-const VIEW={agent:'agents',run:'agents',group:'groups',schedule:'schedules',srun:'schedules'};
+let cur={page:null,key:null},listQ='',SORT={k:'name',d:1};
+const VIEW={agent:'agents',run:'agents',group:'groups',schedule:'schedules',srun:'schedules',sedit:'schedules'};
 function parse(){
  const h=location.hash.replace(/^#\/?/,''),[path,qs]=h.split('?'),seg=path.split('/').filter(Boolean).map(decodeURIComponent),q=Object.fromEntries(new URLSearchParams(qs||''));
  if(seg[0]==='agent'&&seg[1])return seg[2]&&seg[3]?{page:'run',id:seg[1],job:seg[2],n:+seg[3],q}:{page:'agent',id:seg[1],q};
  if(seg[0]==='group'&&seg[1])return {page:'group',name:seg[1],q};
- if(seg[0]==='schedule'&&seg[1])return seg[2]?{page:'srun',name:seg[1],n:+seg[2],q}:{page:'schedule',name:seg[1],q};
+ if(seg[0]==='schedules'&&seg[1]==='new')return {page:'sedit',name:null,q};
+ if(seg[0]==='schedule'&&seg[1])return seg[2]==='edit'?{page:'sedit',name:seg[1],q}:seg[2]?{page:'srun',name:seg[1],n:+seg[2],q}:{page:'schedule',name:seg[1],q};
  return {page:['groups','schedules','activity','server'].includes(seg[0])?seg[0]:'agents',q};
 }
 function route(){
  const p=parse(),key=JSON.stringify(p);if(key===cur.key)return;
  const was=cur,keep=was.page===p.page&&was.id===p.id&&was.name===p.name&&was.n===p.n&&was.job===p.job;
  cur={...p,key};
- if(keep&&p.page==='run'&&!was.nf){RV.sel=p.q.step!==undefined?+p.q.step:RV.sel;RV.auto=false;RV.n=-1;PAGES.run.upd(p);return}
- const P=PAGES[p.page],html=P.mount(p);cur.nf=html.startsWith('<h1>Not found');const m=$('#main');m.className=p.page==='run'&&!cur.nf?'fit':'';m.innerHTML=html;document.title=P.title(p)+' · Upkeep';
+ if(keep&&p.page==='run'&&!was.nf&&p.q.view===was.q.view&&p.q.view!=='facts'){RV.sel=p.q.step!==undefined?+p.q.step:RV.sel;RV.auto=false;RV.n=-1;PAGES.run.upd(p);return}
+ const P=PAGES[p.page],html=P.mount(p);cur.nf=html.startsWith('<h1>Not found');const m=$('#main');m.className=p.page==='run'&&!cur.nf&&p.q.view!=='facts'?'fit':'';m.innerHTML=html;document.title=P.title(p)+' · Upkeep';
  for(const x of document.querySelectorAll('.rail nav a'))x.toggleAttribute('aria-current',x.dataset.v===(VIEW[p.page]||p.page));
  actHeld=0;if(!keep)window.scrollTo(0,0);if(!cur.nf){P.upd?.(p);P.after?.(p)}rail();fill(document);
 }
@@ -764,13 +794,14 @@ const notFound=w=>`<h1>Not found</h1><p class="mu">There is no ${esc(w)} here. <
 const tabs=(L,sel)=>`<nav class="tabs" aria-label="Show">${L.map(([k,l,h,n,c])=>`<a href="${h}" ${k===sel?'aria-current="true"':''}>${l}${n===undefined?'':`<i class="${c||''}">${n}</i>`}</a>`).join('')}</nav>`;
 const terms=q=>q.toLowerCase().split(/\s+/).filter(Boolean);
 const strip=h=>h.replace(/<[^>]*>/g,'');
-const hay=a=>{const r=lastRun(a);return `${a.id} ${a.grp?'group '+a.grp:'single'} ${strip(status(a).join(' '))} ${a.paused?'paused':''} ${offline(a)?'offline':'online'} ${queuedIn(a)?'waiting':''} ${r?word(r.status)+' '+r.job:''}`.toLowerCase()};
+const hay=a=>{const r=lastRun(a);return `${a.id} ${a.grp?'group '+a.grp:'single'} ${strip(status(a).join(' '))} ${a.paused?'paused':''} ${offline(a)?'offline':''} ${queuedIn(a)?'waiting':''} ${r?word(r.status)+' '+r.job:''}`.toLowerCase()};
 // The agents where every word matches. Only when there are none, the facts count too: "kernel" then lists every agent
 // with its kernel. Returns the facts that matched beside each agent.
 function find(T){const L=all(),D=L.filter(a=>{const h=hay(a);return T.every(t=>h.includes(t))});return D.length?D.map(a=>[a,[]]):L.map(a=>[a,match(a,T)]).filter(x=>x[1])}
 function match(a,T){const h=hay(a),L=[];for(const t of T){if(h.includes(t))continue;const f=Object.entries(a.facts).find(([k,f])=>(k+'='+f.v).toLowerCase().includes(t));if(!f)return null;L.push(f[0]+'='+f[1].v)}return [...new Set(L)]}
 
-const AF=[['all','All',()=>true],['needs','Needs attention',needs],['running','Running',a=>!!a.run],['online','Online',a=>!offline(a)],['offline','Offline',offline],['paused','Paused',a=>!!a.paused]];
+const AF=[['all','All',()=>true],['needs','Needs attention',needs],['online','Online',a=>status(a)[0]==='on'],['running','Running',a=>!!a.run],['paused','Paused',a=>!!a.paused],['offline','Offline',offline]];
+const inG=(a,g)=>!g||(g==='single'?!a.grp:a.grp===g),agH=(f,g)=>'#/'+(f&&f!=='all'||g?'?':'')+[f&&f!=='all'?'f='+f:'',g?'g='+g:''].filter(Boolean).join('&');
 const RANK={bad:0,warn:1,run:2,idle:3,on:4};
 const COLS=[['name','Agent',a=>a.id],['group','Group',a=>a.grp||'~'],['status','Status',a=>Math.min(RANK[status(a)[0]],unmet(a)?1.5:9)],['last','Last run',a=>{const r=lastRun(a);return r?[{bad:0,warn:1}[RC[r.status]]??2,-r.t]:[3,0]}],['next','Next change',a=>a.state==='blocked'?Infinity:queuedIn(a)?0:nextFor(a)?.t??Infinity]];
 const cmpv=(x,y)=>Array.isArray(x)?cmpv(x[0],y[0])||cmpv(x[1],y[1]):x<y?-1:x>y?1:0;
@@ -778,13 +809,13 @@ const cmpv=(x,y)=>Array.isArray(x)?cmpv(x[0],y[0])||cmpv(x[1],y[1]):x<y?-1:x>y?1
 const PAGES={
 // ---------- agents ----------
 agents:{title:()=>'Agents',
- mount(){return `<header class="hd"><h1>Agents</h1><input class="f" type="search" id="x-q" placeholder="Filter by name, group, status or fact" aria-label="Filter agents" value="${esc(listQ)}"></header><div id="x-tabs"></div>
-  <table class="stack"><thead><tr>${COLS.map(([k,l])=>`<th id="th-${k}"><button type="button" data-act="sort" data-k="${k}">${l}</button></th>`).join('')}</tr></thead><tbody id="x-b"></tbody></table><p class="none" id="x-none" hidden>No agent matches.</p>`},
- after(){$('#x-q').addEventListener('input',e=>{listQ=e.target.value;PAGES.agents.upd(cur)})},
+ mount(p){return `<header class="hd"><h1>Agents</h1><div class="acts flt"><select class="f" id="x-g" aria-label="Show only one group"><option value="">All groups</option><option value="single" ${p.q.g==='single'?'selected':''}>single</option>${GORD.map(g=>`<option ${p.q.g===g?'selected':''}>${g}</option>`).join('')}</select><input class="f" type="search" id="x-q" placeholder="Filter by name, group, status or fact" aria-label="Filter agents" value="${esc(listQ)}"></div></header><div id="x-tabs"></div>
+  <table class="stack"><thead><tr>${COLS.map(([k,l])=>`<th id="th-${k}"><button type="button" data-act="sort" data-k="${k}">${l}</button></th>`).join('')}</tr></thead><tbody id="x-b"></tbody></table><p class="none" id="x-none" hidden>No agent matches. <button class="btn sm" type="button" data-act="unfilter">Show all</button></p>`},
+ after(p){$('#x-g').addEventListener('change',e=>{location.hash=agH(p.q.f,e.target.value)});$('#x-q').addEventListener('input',e=>{listQ=e.target.value;PAGES.agents.upd(cur)})},
  upd(p){
-  const f=AF.find(x=>x[0]===p.q.f)||AF[0],Q=terms(listQ),L=all(),M=new Map(find(Q));
-  set($('#x-tabs'),tabs(AF.map(([k,l,fn])=>{const n=L.filter(fn).length;return [k,l,k==='all'?'#/':'#/?f='+k,n,(k==='needs'||k==='offline')&&n?'bad':'']}),f[0]));
-  const col=COLS.find(c=>c[0]===SORT.k),V=L.map((a,i)=>({a,i,v:col[2](a),m:M.get(a)})).filter(x=>f[2](x.a)&&x.m).sort((x,y)=>cmpv(x.v,y.v)*SORT.d||x.i-y.i);
+  const f=AF.find(x=>x[0]===p.q.f)||AF[0],Q=terms(listQ),L=all().sort((x,y)=>cmpv(x.id,y.id)),M=new Map(find(Q)),V0=L.filter(a=>inG(a,p.q.g)&&M.has(a));
+  set($('#x-tabs'),tabs(AF.map(([k,l,fn])=>{const n=V0.filter(fn).length;return [k,l,agH(k,p.q.g),n,(k==='needs'||k==='offline')&&n?'bad':'']}),f[0]));
+  const col=COLS.find(c=>c[0]===SORT.k),V=L.map((a,i)=>({a,i,v:col[2](a),m:M.get(a)})).filter(x=>f[2](x.a)&&x.m&&inG(x.a,p.q.g)).sort((x,y)=>cmpv(x.v,y.v)*SORT.d||x.i-y.i);
   for(const [k] of COLS){const h=$('#th-'+k);if(k===SORT.k)h.setAttribute('aria-sort',SORT.d>0?'ascending':'descending');else h.removeAttribute('aria-sort')}
   set($('#x-b'),V.map(({a,m})=>`<tr data-h="#/agent/${a.id}"><td>${aL(a)}${m.map(x=>`<br><code>${esc(x)}</code>`).join('')}</td><td data-l="Group" class="lo">${a.grp?gL(a.grp):'<small>single</small>'}</td><td data-l="Status">${statusH(a)}</td><td data-l="Last run">${lastH(lastRun(a))}</td><td data-l="Next" class="nw">${nextH(a)}</td></tr>`).join(''));
   $('#x-none').hidden=V.length>0;
@@ -795,10 +826,10 @@ agent:{title:p=>A[p.id]?A[p.id].host:'Not found',
   const a=A[p.id];if(!a)return notFound('agent called '+p.id);
   const t=['facts','connection','config'].includes(p.q.tab)?p.q.tab:'jobs',T=(k,l)=>[k,l,`#/agent/${a.id}${k==='jobs'?'':'?tab='+k}`];
   return `<p class="bc"><a href="#/">Agents</a></p><header class="hd"><div><h1>${a.host}<span class="dom">.${DOM}</span></h1><div class="sub" id="x-st"></div></div><div class="acts" id="x-acts"></div></header><div id="x-ban"></div>
-  ${tabs([T('jobs','Jobs'),T('facts','Facts'),T('connection','Connection'),T('config','Config')],t)}
-  ${t==='jobs'?`<div class="two"><nav class="jl" id="x-jl" aria-label="Jobs"></nav><section><header class="jh" id="x-jh"></header><div id="x-fl"></div><div id="x-rl"></div><p><button class="btn sm" type="button" data-act="more" id="x-more" style="margin-top:12px">Older runs</button></p></section></div>`
+  ${tabs([T('jobs','Jobs'),T('facts','Latest facts'),T('connection','Connection'),T('config','Config')],t)}
+  ${t==='jobs'?`<div class="two"><nav class="jl" id="x-jl" aria-label="Jobs"></nav><section><header class="jh" id="x-jh"></header><div id="x-fl"></div>${tabs([['runs','Runs',''],['facts','Facts','']].map(([k,l])=>[k,l,`#/agent/${a.id}?job=${encodeURIComponent(p.q.job||'')}${k==='facts'?'&view=facts':''}`]),p.q.view==='facts'?'facts':'runs')}${p.q.view==='facts'?'<div class="fsel" id="x-fs"></div><div id="x-ft" class="fct"></div>':''}<div id="x-rl" ${p.q.view==='facts'?'hidden':''}></div><p><button class="btn sm" type="button" data-act="more" id="x-more" style="margin-top:12px">Older runs</button></p></section></div>`
    :t==='facts'?'<div class="tw"><table class="stack"><thead><tr><th>Fact</th><th>Value</th><th>From</th><th>When</th></tr></thead><tbody id="x-facts"></tbody></table></div>'
-   :t==='connection'?'<dl id="x-cn"></dl><h2>Events</h2><ul class="feed" id="x-cev"></ul>':'<p class="mu" style="margin-top:14px">Written by Ansible. The Upkeep server can\'t change it.</p><pre class="y" id="x-cfg"></pre>'}`;
+   :t==='connection'?'<dl id="x-cn"></dl><h2>Events</h2><ul class="feed" id="x-cev"></ul>':'<p class="mu" style="margin-top:14px"><code>/etc/upkeep/agent.yaml</code> on the machine. The Upkeep server can\'t change it.</p><pre class="y" id="x-cfg"></pre>'}`;
  },
  upd(p){
   const a=A[p.id];if(!a)return;const no=can('operator')?'':'disabled title="Viewers can\'t change anything"';
@@ -807,14 +838,14 @@ agent:{title:p=>A[p.id]?A[p.id].host:'Not found',
   set($('#x-acts'),`<button class="btn" type="button" data-act="pause" data-a="${a.id}" ${no}>${a.paused?'Resume':'Pause'}</button>${can('admin')?`<button class="btn red" type="button" data-act="quar" data-a="${a.id}">${a.quar?'Lift quarantine':'Quarantine'}</button>`:''}`);
   const B=[],r0=a.block&&RI.get(a.block.run);
   if(a.state==='blocked')B.push(`<div class="note bad"><div><b>Blocked since ${when(a.block.t)}.</b> ${esc(r0?.at?.line?dot(r0.at.line):cap(dot(a.block.why)))} ${r0?`<a href="${rH(r0)}?step=${Math.max(0,r0.ph.indexOf(r0.at))}"><u>See the output</u></a>`:''}<br>Fix it on the machine, then run there: <code>sudo upkeep unblock</code></div><button class="btn sm" type="button" data-act="copy" data-t="sudo upkeep unblock">Copy</button></div>`);
-  if(a.revoked)B.push('<div class="note bad"><div><b>Its certificate is revoked,</b> so the Upkeep server refuses it. Rebuild the machine, then let Ansible give it a new certificate.</div></div>');
+  if(a.revoked)B.push('<div class="note bad"><div><b>Its certificate is revoked,</b> so the Upkeep server refuses it. It needs a new key and certificate.</div></div>');
   else if(a.quar)B.push('<div class="note bad"><div><b>An admin quarantined it.</b> The Upkeep server refuses it until an admin lifts that.</div></div>');
   else if(a.conn==='lost')B.push(`<div class="note bad"><div><b>No connection for ${TL(a.cutT||a.seen)}.</b> Check its network and the agent there: <code>systemctl status upkeep-agent</code><br>What it was running carries on, and its output arrives when it is back.</div></div>`);
-  if(a.grp&&disagree(a.grp))B.push(`<div class="note bad"><div><b>The members of group ${gL(a.grp)} have different configs.</b> None of them gets a disruptive job until Ansible makes them equal.</div></div>`);
-  if(!a.revoked&&a.cert.exp<30)B.push(`<div class="note warn"><div><b>Its certificate expires in ${a.cert.exp} days.</b> Ansible should have renewed it at 60. Run the Upkeep playbook for this machine.</div></div>`);
+  if(a.grp&&disagree(a.grp))B.push(`<div class="note bad"><div><b>The members of group ${gL(a.grp)} have different configs.</b> None of them can take the lease until they are the same.</div></div>`);
+  if(!a.revoked&&a.cert.exp<30)B.push(`<div class="note warn"><div><b>Its certificate expires in ${a.cert.exp} days.</b> Without a new one it can't connect after that.</div></div>`);
   if(a.conn==='down')B.push(goneH(a));
   if(a.paused)B.push(`<div class="note"><div><b>Schedules skip it</b> since ${when(a.paused.t)}, by ${esc(a.paused.who)}${a.paused.reason?`: ${esc(a.paused.reason)}`:''}</div></div>`);
-  if(a.rbPend&&a.state!=='blocked')B.push(`<div class="note warn"><div><b>Reboot pending since ${when(a.rbPend)}.</b> Its reboot limit held it back. The next patch or reboot does it.</div></div>`);
+  if(a.rbPend&&a.state!=='blocked')B.push(`<div class="note warn"><div><b>Reboot pending since ${when(a.rbPend)}.</b> ${(x=>x?`${rL(x)} asked for a reboot, but ${esc(dot(a.rbWhy.replace('not rebooted: ','')))}`:'')(RI.get(a.rbRun))}<br>${a.x.window?`The next patch or reboot between ${a.x.window.replace('-',' and ')} does it.`:'The next patch or reboot does it.'}</div></div>`);
   set($('#x-ban'),B.join(''));
   if($('#x-jl')){
    const J=Object.keys(a.jobs),sel=a.jobs[p.q.job]?p.q.job:unmet(a)?lastRun(a).job:J.includes('patch')?'patch':J[0],lim=$('#x-rl')._lim||12,L=runs.filter(r=>r.agent===a.id&&r.job===sel),why=runWhy(a,sel),mw=mainW(),BW=innerWidth>980?mw-252-46-128-72-176-76:innerWidth>820?mw-220:mw-20;
@@ -823,7 +854,9 @@ agent:{title:p=>A[p.id]?A[p.id].host:'Not found',
    const S=stepsOf(a,sel);let k=false;
    set($('#x-fl'),`<ol class="flow" aria-label="Its steps">${S.map(x=>{if(x.k==='lease'){k=true;return ''}if(x.k==='unlease')return '';return `<li class="${k?'k':''}" ${k?`title="Only while it holds the lease of group ${a.grp}"`:''}><span>${esc(x.name)}${x.k==='reboot'&&!x.always?' <em>if needed</em>':''}</span></li>`}).join('')}</ol>${k?`<p class="lg"><i></i>while it holds the lease of group ${gL(a.grp)}</p>`:''}`);
    set($('#x-rl'),L.slice(0,lim).map(r=>`<a class="rr" href="${rH(r)}"><b>#${r.n}</b><span>${endWord(r)}</span>${barH(r,BW)}<span class="nw">${r.end?el(r.end-r.t):TL(r.t)}</span><small title="${esc(r.trig.who+(r.trig.reason?': '+r.trig.reason:''))}">${when(r.t)}${r.trig.sr?'':', '+esc(byWho(r))}</small></a>`).join('')||'<p class="none">Never run.</p>');
-   $('#x-more').hidden=L.length<=lim;
+   $('#x-more').hidden=L.length<=lim||p.q.view==='facts';
+   if($('#x-ft')){const D=L.filter(r=>r.ph.length),i=Math.max(0,D.findIndex(r=>String(r.n)===p.q.run)),r=D[i],h=x=>`#/agent/${a.id}?job=${encodeURIComponent(sel)}&view=facts&run=${x.n}`,nb=(x,t,l)=>x?`<a class="btn sm" href="${h(x)}" aria-label="${l}">${t}</a>`:`<button class="btn sm" type="button" disabled aria-label="${l}">${t}</button>`;
+    set($('#x-fs'),r?`${nb(D[i+1],'←','Older run')}${nb(D[i-1],'→','Newer run')}<a href="${rH(r)}"><b>${esc(sel)} #${r.n}</b></a>${endWord(r)}<small>${when(r.t)}</small>`:'');set($('#x-ft'),r?factH(r):'<p class="none">Never run.</p>')}
   }
   if($('#x-facts'))set($('#x-facts'),Object.entries(a.facts).sort().map(([k,f])=>{const r=RI.get(f.run);return `<tr><td><code>${esc(k)}</code></td><td data-l="Value">${esc(f.v)}</td><td data-l="From">${r?rL(r):''}</td><td data-l="When">${TA(f.t)}</td></tr>`}).join('')||'<tr><td colspan="4" class="mu">Its scripts have reported nothing yet.</td></tr>');
   if($('#x-cn')){const c=connInfo(a);
@@ -832,16 +865,16 @@ agent:{title:p=>A[p.id]?A[p.id].host:'Not found',
   if($('#x-cfg'))set($('#x-cfg'),esc(cfgYaml(a)));
  }},
 // ---------- one run: its steps beside its output ----------
-run:{title:p=>RJ.get(`${p.id}|${p.job}|${p.n}`)?`${p.job} #${p.n} · ${A[p.id].host}`:'Not found',
+run:{facts:p=>p.q.view==='facts',title:p=>RJ.get(`${p.id}|${p.job}|${p.n}`)?`${p.job} #${p.n} · ${A[p.id].host}`:'Not found',
  mount(p){
   const r=RJ.get(`${p.id}|${p.job}|${p.n}`);if(!r)return notFound('run '+p.job+' #'+p.n+' on '+p.id);
   const a=A[r.agent];RV={r,n:-1,sel:null,auto:true,q:p.q.find||'',hit:0};
   if(RV.q){RV.sel='all';RV.auto=false}else if(p.q.step!==undefined&&r.ph[+p.q.step]){RV.sel=+p.q.step;RV.auto=false}
   return `<p class="bc"><a href="#/">Agents</a> / <a href="#/agent/${a.id}">${a.id}</a> / <a href="#/agent/${a.id}?job=${encodeURIComponent(r.job)}">${esc(r.job)}</a></p>
-  <header class="hd"><div><h1>${esc(r.job)} #${r.n}</h1><div class="sub" id="x-m"></div></div><div class="acts" id="x-acts"></div></header><div id="x-res"></div>
-  <div class="runv"><nav class="steps" id="x-steps" aria-label="Steps"></nav><section class="out" aria-label="Output"><div class="obar"><input type="search" id="o-q" placeholder="Find in output" aria-label="Find in output" value="${esc(RV.q)}"><span id="o-n"></span><span class="r"><label><input type="checkbox" id="o-wrap" ${pref('wrap')==='0'?'':'checked'}> Wrap</label><button type="button" data-act="dl">Download</button></span></div><div class="log${pref('wrap')==='0'?'':' wrap'}" id="o-log" tabindex="0"></div><button class="jump" id="o-jump" type="button" hidden>Newest output</button></section></div>`},
- after(){
-  const log=$('#o-log');
+  <header class="hd"><div><h1>${esc(r.job)} #${r.n}</h1><div class="sub" id="x-m"></div></div><div class="acts" id="x-acts"></div></header><div id="x-res"></div><div id="x-tb"></div>
+  ${PAGES.run.facts(p)?'<div id="x-ft" class="fct"></div>':`<div class="runv"><nav class="steps" id="x-steps" aria-label="Steps"></nav><section class="out" aria-label="Output"><div class="obar"><input type="search" id="o-q" placeholder="Find in output" aria-label="Find in output" value="${esc(RV.q)}"><span id="o-n"></span><span class="r"><label><input type="checkbox" id="o-wrap" ${pref('wrap')==='0'?'':'checked'}> Wrap</label><button type="button" data-act="dl">Download</button></span></div><div class="log${pref('wrap')==='0'?'':' wrap'}" id="o-log" tabindex="0"></div><button class="jump" id="o-jump" type="button" hidden>Newest output</button></section></div>`}`},
+ after(p){
+  const log=$('#o-log');if(!log)return;
   $('#o-wrap').addEventListener('change',e=>{log.classList.toggle('wrap',e.target.checked);pref('wrap',e.target.checked?'1':'0')});
   $('#o-q').addEventListener('input',e=>{RV.q=e.target.value.trim();RV.hit=0;RV.n=-1;if(RV.q){RV.sel='all';RV.auto=false}PAGES.run.upd(cur);findGo(0)});
   $('#o-q').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();findGo(e.shiftKey?-1:1)}});
@@ -850,7 +883,7 @@ run:{title:p=>RJ.get(`${p.id}|${p.job}|${p.n}`)?`${p.job} #${p.n} · ${A[p.id].h
   if(RV.q)findGo(0);
  },
  upd(){
-  const r=RV.r,a=A[r.agent],log=$('#o-log');if(!log)return;
+  const r=RV.r,a=A[r.agent],log=$('#o-log');
   // While the connection is lost, show only what had arrived.
   const cut=a.conn==='lost'&&a.cutT&&r.t<=a.cutT&&(!r.end||r.end>a.cutT)?a.cutT:null,vst=x=>!cut||x.st==='pending'?x.st:x.st==='skipped'?(r.ph.slice(r.ph.indexOf(x)).some(y=>y.t&&y.t<=cut)?'skipped':'pending'):x.t>cut?'pending':!x.end||x.end>cut?'running':x.st,live1=cut&&(!r.end||r.end>cut)?'running':r.status;
   const sr=r.trig.sr&&SRI.get(r.trig.sr);
@@ -858,6 +891,8 @@ run:{title:p=>RJ.get(`${p.id}|${p.job}|${p.n}`)?`${p.job} #${p.n} · ${A[p.id].h
   const canAb=!r.started&&can('operator');
   set($('#x-acts'),live1==='running'?`<button class="btn red" type="button" data-act="abort" data-r="${r.id}" ${canAb?'':`disabled title="${can('operator')?'The change has started, so stopping now could leave the machine half done':"Viewers can't abort"}"`}>Abort</button>`:`<button class="btn" type="button" data-act="run" data-a="${a.id}" data-j="${esc(r.job)}" ${runWhy(a,r.job)?`disabled title="${esc(runWhy(a,r.job))}"`:''}>Run again…</button>`);
   set($('#x-res'),resultH(r,a,live1,cut));
+  set($('#x-tb'),tabs([['out','Output',rH(r)],['facts','Facts',rH(r)+'?view=facts',(n=>n?n+' changed':undefined)(factRows(r).filter(x=>x.ch).length)]],log?'out':'facts'));
+  if(!log){set($('#x-ft'),factH(r));return}
   if(RV.auto){const i=r.status==='running'?r.cur:r.at?r.ph.indexOf(r.at):r.ph.findIndex(x=>x.k==='run'&&x.t);const s=r.ph.length?Math.max(0,i):-1;if(s!==RV.sel){RV.sel=s;RV.n=-1}}
   let key=false;const row=(s,st,name,t,c='',note='')=>`<button type="button" data-s="${s}" class="${c}" ${RV.sel===s?'aria-current="true"':''}>${ic(st)}<span class="${st==='wait'||st==='idle'?'off':''}">${esc(name)}</span><small>${t}</small>${note?`<em>${note}</em>`:''}</button>`;
   set($('#x-steps'),row('all','idle','all output','')+row(-1,r.ph.length?'ok':'warn','request','')+r.ph.map((x,i)=>{const s=vst(x);if(x.k==='lease'&&s==='ok')key=true;const k=key;if(x.k==='unlease')key=false;const u=s==='running'&&usual(a,r.job,x.name);
@@ -883,13 +918,13 @@ groups:{title:()=>'Groups',
 group:{title:p=>G[p.name]?p.name:'Not found',
  mount(p){const g=G[p.name];if(!g)return notFound('group called '+p.name);
   return `<p class="bc"><a href="#/groups">Groups</a></p><header class="hd"><h1>${g.name}</h1><span id="x-k"></span></header><div id="x-ban"></div><div id="x-bd"></div>
-  <div class="hd"><h2>Disruptive runs</h2><p class="lg"><i></i>while it holds the lease</p></div><div id="x-rd"></div><p><button class="btn sm" type="button" data-act="more" id="x-more">Older rounds</button></p>
+  <div class="hd"><h2>Runs with the lease</h2><p class="lg"><i></i>while it holds the lease</p></div><div id="x-rd"></div><p><button class="btn sm" type="button" data-act="more" id="x-more">Older rounds</button></p>
   <details><summary>What its members check on each other</summary><pre class="y">${esc([...GRP[g.name].peer.map(c=>'each member:  '+c.join(' ')),...GRP[g.name].shared.map(c=>'the service:  '+c.join(' '))].join('\n'))}</pre></details>
   <details><summary>The lease's log</summary><p class="mu">${A[g.members[0]].id} keeps it, in <code>/var/lib/upkeep/lease/${g.name}.json</code>. Only the member that has it gives it back, after its last check passes.</p><div class="tw"><table><thead><tr><th>When</th><th>Member</th><th></th><th>For</th><th>Epoch</th></tr></thead><tbody id="x-kl"></tbody></table></div></details>`},
  upd(p){
   const g=G[p.name];if(!g)return;
   set($('#x-k'),keyH(g));set($('#x-bd'),board(g));
-  set($('#x-ban'),disagree(g.name)?'<div class="note bad"><div><b>Its members have different group configs.</b> None of them gets a disruptive job until Ansible makes them equal.</div></div>':'');
+  set($('#x-ban'),disagree(g.name)?'<div class="note bad"><div><b>Its members have different group configs.</b> None of them can take the lease until they are the same.</div></div>':'');
   const M=new Map(),lim=($('#x-rd')._lim||6);
   for(const r of runs){if(!g.members.includes(r.agent)||!A[r.agent].jobs[r.job]?.disruptive)continue;const k=r.trig.sr?'s'+r.trig.sr:'r'+r.id;if(!M.has(k)){if(M.size>lim)break;M.set(k,{r,c:{}})}M.get(k).c[r.agent]??=r}
   const L=[...M.values()];
@@ -901,21 +936,67 @@ group:{title:p=>G[p.name]?p.name:'Not found',
 // ---------- schedules ----------
 schedules:{title:()=>'Schedules',
  mount(){return `<header class="hd"><h1>Schedules</h1><div class="acts" id="x-a"></div></header>
-  <table class="stack" style="margin-top:14px"><thead><tr><th>Schedule</th><th>Runs</th><th>On</th><th>When</th><th>Last run</th><th>Next</th></tr></thead><tbody id="x-b"></tbody></table>`},
- upd(){set($('#x-a'),`<small style="align-self:center">Revision ${DOC.rev}, ${day2(DOC.t)}, by ${esc(DOC.who)}</small><button class="btn" type="button" data-act="how">Change…</button>`);
-  set($('#x-b'),SCH.map(sc=>{const l=SR.find(x=>x.sched===sc.name),e=SR.find(x=>x.sched===sc.name&&x.end),bad=x=>{const B=x.items.filter(i=>!['ok','none'].includes(i.st));return !B.length?'':(B.length>2?B.length+' agents':B.map(i=>A[i.a].host).join(', '))+', '};return `<tr data-h="#/schedule/${sc.name}"><td class="nw"><a href="#/schedule/${sc.name}"><b>${sc.name}</b></a></td><td data-l="Runs">${esc(sc.job)}</td><td data-l="On">${onH(sc)}</td><td data-l="When" class="wn">${week(sc)} <span class="nw">${sc.from}–${sc.to}</span></td><td data-l="Last run" class="nw">${e?S2(RC[e.status],word(e.status),`${bad(e)}${TA(e.end)}`):'<small>never</small>'}</td><td data-l="Next" class="nw">${l?.status==='running'?S2('run','Running','for '+TL(l.t)):sc.paused?S2('idle','Paused'):when(nextOf(sc))}</td></tr>`}).join(''))}},
+  <table class="stack" style="margin-top:14px"><thead><tr><th>Schedule</th><th>Runs</th><th>On</th><th>When</th><th>Last run</th><th>Next</th></tr></thead><tbody id="x-b"></tbody></table>
+  <h2>Changes</h2><ul class="feed" id="x-hi"></ul>`},
+ upd(){const no=can('operator')?'':'aria-disabled="true" title="Viewers can\'t change anything"';set($('#x-a'),`<button class="btn" type="button" data-act="how">As a file…</button><a class="btn" href="#/schedules/new" ${no}>New schedule</a>`);
+  set($('#x-hi'),HIST.slice(0,8).map(histH).join(''));
+  set($('#x-b'),SCH.map(sc=>{const l=SR.find(x=>x.sched===sc.name),e=SR.find(x=>x.sched===sc.name&&x.end),bad=x=>{const B=x.items.filter(i=>!['ok','none'].includes(i.st));return !B.length?'':(B.length>2?B.length+' agents':B.map(i=>A[i.a].host).join(', '))+', '};return `<tr data-h="#/schedule/${sc.name}"><td class="nw"><a href="#/schedule/${sc.name}"><b>${sc.name}</b></a></td><td data-l="Runs">${esc(sc.job)}</td><td data-l="On">${onH(sc)}</td><td data-l="When" class="wn">${week(sc)} <span class="nw">${timeT(sc)}</span></td><td data-l="Last run" class="nw">${e?S2(RC[e.status],word(e.status),`${bad(e)}${TA(e.end)}`):'<small>never</small>'}</td><td data-l="Next" class="nw">${l?.status==='running'?S2('run','Running','for '+TL(l.t)):sc.paused?S2('idle','Paused'):when(nextOf(sc))}</td></tr>`}).join(''))}},
 schedule:{title:p=>p.name,
  mount(p){const sc=SCH.find(x=>x.name===p.name);if(!sc)return notFound('schedule called '+p.name);
   return `<p class="bc"><a href="#/schedules">Schedules</a></p><header class="hd"><div><h1>${sc.name}</h1><div class="sub" id="x-d"></div></div><div class="acts" id="x-a"></div></header><div id="x-ban"></div>
-  <h2>Its agents, in order, and their last runs</h2><div class="tw"><table class="mx" id="x-mx"></table></div>`},
+  <h2>Its agents, in order, and their last runs</h2><div class="tw"><table class="mx" id="x-mx"></table></div><h2>Changes</h2><ul class="feed" id="x-hi"></ul>`},
  upd(p){
   const sc=SCH.find(x=>x.name===p.name);if(!sc)return;const no=can('operator')?'':'disabled title="Viewers can\'t change anything"',on=SR.some(x=>x.sched===sc.name&&x.status==='running');
-  set($('#x-d'),`<span>${esc(sc.job)}</span><span>${week(sc)} ${sc.from}–${sc.to}</span><span>${sc.conc} at a time</span><span><small>next</small> ${sc.paused?'none, paused':when(nextOf(sc))}</span>`);
-  set($('#x-a'),`<button class="btn" type="button" data-act="spause" data-s="${sc.name}" ${no}>${sc.paused?'Resume':'Pause'}</button><button class="btn" type="button" data-act="srun" data-s="${sc.name}" ${no||(on?'disabled title="It is running now"':'')}>Run now…</button><button class="btn" type="button" data-act="how">Change…</button>`);
+  set($('#x-d'),`<span>${esc(sc.job)}</span><span>${week(sc)} ${timeT(sc)}</span><span>${sc.conc} at a time</span><span><small>next</small> ${sc.paused?'none, paused':when(nextOf(sc))}</span>`);
+  set($('#x-a'),`<button class="btn" type="button" data-act="spause" data-s="${sc.name}" ${no}>${sc.paused?'Resume':'Pause'}</button><button class="btn" type="button" data-act="srun" data-s="${sc.name}" ${no||(on?'disabled title="It is running now"':'')}>Run now…</button><a class="btn" href="#/schedule/${sc.name}/edit" ${no?'aria-disabled="true" title="Viewers can\'t change anything"':''}>Edit</a>`);
+  set($('#x-hi'),HIST.filter(x=>x.name===sc.name).slice(0,8).map(histH).join(''));
   set($('#x-ban'),sc.paused?`<div class="note"><div><b>Paused</b> since ${when(sc.paused.t)}, by ${esc(sc.paused.who)}${sc.paused.reason?`: ${esc(sc.paused.reason)}`:''}</div></div>`:'');
   const L=SR.filter(x=>x.sched===sc.name).slice(0,12);
   set($('#x-mx'),`<thead><tr><th></th>${L.map(sr=>`<th><a href="${srH(sr)}">#${sr.n}<br>${day2(sr.t)}</a></th>`).join('')}</tr></thead><tbody>${expand(sc.targets).map(id=>`<tr><td>${aL(A[id])}${A[id].grp?` <small>${A[id].grp}</small>`:''}</td>${L.map(sr=>{const it=sr.items.find(x=>x.a===id),r=it&&RI.get(it.run);return `<td>${r?`<a class="${RC[r.status]}" href="${rH(r)}" title="${esc(`${A[id].host}: ${word(r.status)}${r.at?' at '+r.at.name:''}`)}">${ic(RC[r.status])}<span class="sr">${word(r.status)}</span></a>`:`<span title="${it?esc(RS[it.st]+(it.note?': '+it.note:'')):'Not in it then'}">${it?ic(it.st==='queued'?'wait':'idle'):''}</span>`}</td>`}).join('')}</tr>`).join('')}</tbody>`);
  }},
+sedit:{title:p=>p.name?`Edit ${p.name}`:'New schedule',
+ mount(p){
+  const sc=p.name&&SCH.find(x=>x.name===p.name);if(p.name&&!sc)return notFound('schedule called '+p.name);
+  if(!can('operator'))return `<h1>${p.name?'Edit '+esc(p.name):'New schedule'}</h1><p class="mu">Viewers can't change schedules.</p>`;
+  const c=sc?core(sc):{name:'',job:'patch',targets:[],dow:[],from:'02:00',to:null,conc:1};
+  ED={...c,old:sc?c:null,targets:[...c.targets],dow:c.dow?[...c.dow]:[...D7],win:!!c.to,to:c.to||at2(c.from,60)};
+  const J=[...new Set(all().flatMap(a=>Object.keys(a.jobs)))];
+  return `<p class="bc"><a href="#/schedules">Schedules</a>${sc?` / <a href="#/schedule/${sc.name}">${sc.name}</a>`:''}</p><h1>${sc?'Edit '+sc.name:'New schedule'}</h1><div id="x-ban"></div>
+  <div class="frm"><form id="e-f" novalidate>
+   ${sc?'':'<div class="fld"><label for="e-name">Name</label><input class="f" id="e-name" autocomplete="off" spellcheck="false" maxlength="32" placeholder="web-servers"></div>'}
+   <div class="fld"><label for="e-job">Job</label><select class="f" id="e-job">${J.map(j=>`<option ${j===ED.job?'selected':''}>${esc(j)}</option>`).join('')}</select></div>
+   <fieldset class="fld"><legend>Runs on, in this order</legend><ol class="tg" id="e-tg"></ol><input class="f" id="e-add" autocomplete="off" spellcheck="false" placeholder="Add a group or an agent" aria-label="Add a group or an agent"><div class="sug" id="e-sug" hidden></div></fieldset>
+   <fieldset class="fld"><legend>Days</legend><div class="days">${D7.map(d=>`<label><input type="checkbox" value="${d}" ${ED.dow.includes(d)?'checked':''}><span>${DOW[d]}</span></label>`).join('')}<button class="btn sm" type="button" id="e-all">Every day</button></div></fieldset>
+   <fieldset class="fld"><legend>Time</legend>
+    <div class="tm"><label><input type="radio" name="e-win" value="" ${ED.win?'':'checked'}> At an exact time</label><label><input type="radio" name="e-win" value="1" ${ED.win?'checked':''}> In a time window</label></div>
+    <div class="tm tw2"><input class="f t" id="e-from" inputmode="numeric" maxlength="5" aria-label="Start, as HH:MM" value="${ED.from}"><span id="e-tow" ${ED.win?'':'hidden'}>to <input class="f t" id="e-to" inputmode="numeric" maxlength="5" aria-label="End, as HH:MM" value="${ED.to}"></span></div>
+    <p class="mu" id="e-tx"></p></fieldset>
+   <div class="fld"><label for="e-conc">Agents at a time</label><input class="f t" id="e-conc" inputmode="numeric" maxlength="2" value="${ED.conc}"><p class="mu">Never two members of one group, whatever you set here.</p></div>
+   <p class="err" id="e-err" role="alert"></p>
+   <div class="acts"><button class="btn go" type="submit">Save…</button><a class="btn" href="#/${sc?'schedule/'+sc.name:'schedules'}">Cancel</a>${sc?'<button class="btn red" type="button" data-act="sdel" style="margin-left:auto">Delete…</button>':''}</div>
+  </form><aside class="prv" id="e-pv" aria-live="polite"></aside></div>`;
+ },
+ after(){
+  const f=$('#e-f');if(!f)return;edDraw();
+  f.addEventListener('submit',e=>{e.preventDefault();edSave()});
+  f.addEventListener('input',e=>{const t=e.target;
+   if(t.id==='e-add'){edSug();return}
+   if(t.id==='e-name')ED.name=t.value.trim();if(t.id==='e-job')ED.job=t.value;if(t.id==='e-from')ED.from=t.value.trim();if(t.id==='e-to')ED.to=t.value.trim();if(t.id==='e-conc')ED.conc=+t.value||0;
+   if(t.name==='e-win'){ED.win=!!t.value;if(ED.win&&isT(ED.from)&&(!isT(ED.to)||ED.to===ED.from))$('#e-to').value=ED.to=at2(ED.from,60)}
+   if(t.type==='checkbox')ED.dow=[...f.querySelectorAll('.days input:checked')].map(x=>+x.value);
+   edDraw()});
+  // "130" or "1:30" becomes "01:30" when you leave the field.
+  f.addEventListener('focusout',e=>{const t=e.target;if(t.id==='e-add')setTimeout(()=>{if($('#e-add')!==document.activeElement&&$('#e-sug'))$('#e-sug').hidden=true},0);if(t.id!=='e-from'&&t.id!=='e-to')return;const m=/^(\d{1,2})[:.]?(\d{2})?$/.exec(t.value.trim());if(m&&t.value!==''){t.value=pad(+m[1])+':'+(m[2]||'00');ED[t.id.slice(2)]=t.value;edDraw()}});
+  $('#e-add').addEventListener('focus',edSug);
+  $('#e-add').addEventListener('keydown',e=>{const B=[...$('#e-sug').querySelectorAll('button')];if(e.key==='Enter'){e.preventDefault();B[0]?.click()}else if(e.key==='ArrowDown'&&B.length){e.preventDefault();B[0].focus()}else if(e.key==='Escape')$('#e-sug').hidden=true});
+  $('#e-sug').addEventListener('mousedown',e=>e.preventDefault());
+  $('#e-sug').addEventListener('keydown',e=>{if(e.key!=='ArrowDown'&&e.key!=='ArrowUp')return;e.preventDefault();const n=document.activeElement[e.key==='ArrowDown'?'nextElementSibling':'previousElementSibling'];(n||$('#e-add')).focus()});
+  $('#e-sug').addEventListener('click',e=>{const b=e.target.closest('[data-t]');if(!b)return;ED.targets.push(b.dataset.t);$('#e-add').value='';$('#e-add').focus();edDraw();edSug()});
+  $('#e-tg').addEventListener('click',e=>{const b=e.target.closest('[data-i]');if(!b)return;const i=+b.dataset.i,T=ED.targets,o=b.dataset.o;if(o==='x')T.splice(i,1);else{const k=o==='u'?i-1:i+1;[T[i],T[k]]=[T[k],T[i]]}edDraw()});
+  $('#e-all').addEventListener('click',()=>{for(const x of f.querySelectorAll('.days input'))x.checked=true;ED.dow=[...D7];edDraw()});
+ },
+ upd(p){if(!ED?.old||!$('#e-f'))return;const sc=SCH.find(x=>x.name===p.name),h=HIST.find(x=>x.name===p.name);
+  set($('#x-ban'),sc&&JSON.stringify(core(sc))===JSON.stringify(ED.old)?'':`<div class="note bad"><div><b>${esc(h?.who||'Someone')} ${h?.verb||'changed'} this schedule while you were editing.</b> ${esc(h?.what.join('; ')||'')}</div>${sc?'<button class="btn sm" type="button" data-act="sreload">Start from the new version</button>':''}</div>`)}},
 srun:{title:p=>`${p.name} #${p.n}`,
  mount(p){const sr=SR.find(x=>x.sched===p.name&&x.n===p.n);if(!sr)return notFound(`run #${p.n} of schedule ${p.name}`);
   return `<p class="bc"><a href="#/schedules">Schedules</a> / <a href="#/schedule/${sr.sched}">${sr.sched}</a></p><header class="hd"><div><h1>${sr.sched} #${sr.n}</h1><div class="sub" id="x-m"></div></div></header><div id="x-ls" style="margin-top:22px"></div><details><summary>Log</summary><pre class="y" id="x-log"></pre></details>`},
@@ -933,18 +1014,72 @@ activity:{title:()=>'Activity',
 server:{title:()=>'Upkeep server',
  mount(){return `<header class="hd"><h1>Upkeep server</h1></header><dl id="x-sv"></dl><h2>Metrics</h2><pre class="y" id="x-met"></pre>`},
  upd(){
-  set($('#x-sv'),`<dt>Status</dt><dd>${S2('ok','Up',`for ${TL(srvUp)}`)}</dd><dt>Runs on</dt><dd>${aL(A[F('patch01')])}</dd><dt>Agents</dt><dd>${all().filter(up).length} of ${all().length} connected <small>port 8443, client certificates</small></dd><dt>People and API</dt><dd>port 443 <small>OIDC with a second factor, or an API token</small></dd><dt>Schedules</dt><dd><a href="#/schedules">Revision ${DOC.rev}</a> <small>${when(DOC.t)}, by ${esc(DOC.who)}</small></dd><dt>Revoked certificates</dt><dd>list #${crl}</dd><dt>Kept</dt><dd>${runs.length} runs, for a year</dd>`);
+  set($('#x-sv'),`<dt>Status</dt><dd>${S2('ok','Up',`for ${TL(srvUp)}`)}</dd><dt>Runs on</dt><dd>${aL(A[F('patch01')])}</dd><dt>Agents</dt><dd>${all().filter(up).length} of ${all().length} connected <small>port 8443, client certificates</small></dd><dt>People and API</dt><dd>port 443 <small>OIDC with a second factor, or an API token</small></dd><dt>Schedules</dt><dd><a href="#/schedules">${pl(SCH.length,'schedule')}</a> <small>revision ${DOC.rev}, ${when(DOC.t)}, by ${esc(DOC.who)}</small></dd><dt>Revoked certificates</dt><dd>list #${crl}</dd><dt>Kept</dt><dd>${runs.length} runs, for a year</dd>`);
   const L=[];for(const a of all())L.push(`upkeep_agent_connected{agent="${a.id}"} ${up(a)?1:0}`);for(const a of all())L.push(`upkeep_agent_blocked{agent="${a.id}"} ${a.state==='blocked'?1:0}`);
   for(const a of all())for(const [j,t] of Object.entries(a.last))L.push(`upkeep_job_last_success_timestamp_seconds{agent="${a.id}",job="${j}"} ${Math.floor(t/1000)}`);
   for(const g of GORD)L.push(`upkeep_lease_held{group="${g}",holder="${G[g].lease.holder||''}"} ${G[g].lease.holder?1:0}`);
   set($('#x-met'),esc(L.join('\n')))}},
 };
 const nextOf=sc=>sc.nextT??nextFire(sc,now());
+// ---------- a schedule in words, what changed in it, and its editor ----------
+const D7=[1,2,3,4,5,6,0],isT=t=>/^([01]\d|2[0-3]):[0-5]\d$/.test(t),TZ=Intl.DateTimeFormat().resolvedOptions().timeZone;
+const at2=(t,m)=>{const [h,x]=t.split(':').map(Number),n=(h*60+x+m)%1440;return pad(Math.floor(n/60))+':'+pad(n%60)};
+const core=s=>({name:s.name,job:s.job,targets:[...s.targets],dow:s.dow&&s.dow.length<7?D7.filter(d=>s.dow.includes(d)):null,from:s.from,to:s.to||null,conc:s.conc});
+const daysT=d=>!d||d.length===7?'every day':D7.filter(x=>d.includes(x)).map(x=>DOW[x]).join(', '),timeT=s=>s.to?`${s.from}–${s.to}`:s.from,tgT=x=>x.startsWith('group:')?'group '+x.slice(6):F(x);
+function schedDiff(o,n){
+ const L=[],w=s=>`${daysT(s.dow)} ${timeT(s)}`,j=x=>x.map(tgT).join(', ');if(!o)return [`Job: ${n.job}`,`Runs on: ${j(n.targets)}`,`When: ${w(n)}`,`At a time: ${n.conc}`];
+ if(o.job!==n.job)L.push(`Job: ${o.job} → ${n.job}`);if(w(o)!==w(n))L.push(`When: ${w(o)} → ${w(n)}`);
+ const add=n.targets.filter(x=>!o.targets.includes(x)),del=o.targets.filter(x=>!n.targets.includes(x));
+ if(add.length)L.push(`Also on: ${j(add)}`);if(del.length)L.push(`No longer on: ${j(del)}`);if(!add.length&&!del.length&&j(o.targets)!==j(n.targets))L.push(`Order: ${j(n.targets)}`);
+ if(o.conc!==n.conc)L.push(`At a time: ${o.conc} → ${n.conc}`);return L;
+}
+const histH=x=>`<li><small>${when(x.t)}</small><span>${esc(x.who)} ${x.verb} <a href="#/schedule/${x.name}">${x.name}</a>${x.what.length?`: ${esc(x.what.join('; '))}`:''}${x.reason?` <small>“${esc(x.reason)}”</small>`:''}</span></li>`;
+function docYaml(){return [`revision: ${DOC.rev}`,'schedules:',...SCH.flatMap(s=>[`  - name: ${s.name}`,`    job: ${s.job}`,'    run_on:',...s.targets.map(x=>`      - ${x.startsWith('group:')?`group: ${x.slice(6)}`:`agent: ${F(x)}`}`),`    days: ${!s.dow||s.dow.length===7?'every_day':`[${core(s).dow.map(d=>DOW[d].toLowerCase()).join(', ')}]`}`,s.to?`    window: {from: "${s.from}", to: "${s.to}"}`:`    at: "${s.from}"`,`    at_a_time: ${s.conc}`])].join('\n')}
+let ED=null;
+const edVal=()=>core({...ED,to:ED.win?ED.to:null});
+function edCheck(){
+ if(!ED.old){if(!/^[a-z][a-z0-9-]{0,31}$/.test(ED.name))return ['e-name','Give it a name: small letters, digits and dashes, starting with a letter.'];if(ED.name==='new'||SCH.some(x=>x.name===ED.name))return ['e-name',`There is already a schedule called ${ED.name}.`]}
+ if(!ED.targets.length)return ['e-add','Choose at least one group or agent.'];if(!ED.dow.length)return ['e-all','Choose at least one day.'];
+ if(!isT(ED.from))return ['e-from','Write the time as HH:MM, such as 02:00.'];if(ED.win&&!isT(ED.to))return ['e-to','Write the end as HH:MM, such as 05:00.'];if(ED.win&&ED.to===ED.from)return ['e-to','The window has to end at another time than it starts.'];
+ if(!(ED.conc>=1))return ['e-conc','Write how many agents may run at a time.'];return null;
+}
+// How long the schedule takes, from each agent's past runs of the job. Null when an agent has none.
+function guess(s){
+ const D=new Map();for(const id of expand(s.targets)){const x=runs.filter(r=>r.agent===id&&r.job===s.job&&['ok','okrb'].includes(r.status)).slice(0,10).map(r=>r.end-r.t).sort((a,b)=>a-b);if(!x.length)return null;D.set(id,x[Math.floor(x.length*.8)])}
+ const Q=[...D.keys()];let on=[],t=0;while(Q.length||on.length){let i;while(on.length<s.conc&&(i=Q.findIndex(id=>!(A[id].grp&&on.some(x=>A[x.id].grp===A[id].grp))))>=0){const [id]=Q.splice(i,1);on.push({id,e:t+D.get(id)})}on.sort((a,b)=>a.e-b.e);t=on.shift().e}
+ return t;
+}
+function edDraw(){
+ const T=ED.targets,s=edVal(),ok=!edCheck()||edCheck()[0]==='e-name',IDS=expand(T);
+ $('#e-tg').innerHTML=T.map((x,i)=>{const g=x.startsWith('group:')&&G[x.slice(6)],b=(o,l,t,dis)=>`<button class="btn sm" type="button" data-i="${i}" data-o="${o}" aria-label="${l} ${esc(tgT(x))}" ${dis?'disabled':''}>${t}</button>`;return `<li><span>${g?`<b>${g.name}</b> <small>group, ${pl(g.members.length,'agent')}</small>`:aT(A[F(x)])}</span>${b('u','Earlier:','↑',!i)}${b('d','Later:','↓',i===T.length-1)}${b('x','Remove','×')}</li>`}).join('');
+ $('#e-tow').hidden=!ED.win;$('#e-tx').textContent=`${ED.win?`Starts at ${ED.from}. No agent starts after ${ED.to}; those that are left are skipped.`:`Starts at ${ED.from}, and goes on until every agent has had its turn.`} Server time, ${TZ}.`;
+ const W=[],no=IDS.filter(id=>!A[id].jobs[s.job]),ms=ok&&guess(s),twice=IDS.filter((x,i)=>IDS.indexOf(x)!==i);
+ if(ms&&ED.win){let w=(at(0,0,ED.to)-at(0,0,ED.from)+DAY)%DAY;if(ms>w)W.push('That is longer than the window. The last agents may not get their turn.')}
+ if(no.length)W.push(`No job ${esc(s.job)} on ${andL(no)}.`);
+ for(const o of SCH)if(o.name!==ED.name&&o.job===s.job){const both=IDS.filter(id=>expand(o.targets).includes(id));if(both.length)W.push(`${both.length>3?pl(both.length,'agent')+' are':andL(both.map(x=>A[x].host))+(both.length>1?' are':' is')} also in schedule <a href="#/schedule/${o.name}">${o.name}</a>.`)}
+ if(ED.old&&SR.some(x=>x.sched===ED.name&&x.status==='running'))W.push('It is running now. A change counts from its next run.');
+ let L=[],t=now();if(ok)for(let i=0;i<4;i++){t=nextFire(s,t);if(t===Infinity)break;L.push(t)}
+ $('#e-pv').innerHTML=`<h2>Next runs</h2>${L.length?`<ul>${L.map(t=>`<li>${when(t)}</li>`).join('')}</ul>`:'<p class="mu">Choose what it runs on, the days and the time.</p>'}${ms?`<p>Takes about <b>${el(Math.ceil(ms/MIN)*MIN).replace(/ 00s$/,'')}</b> <small>going by past runs</small></p>`:''}${W.map(x=>`<p class="note warn">${x}</p>`).join('')}`;
+ $('#e-err').textContent='';
+}
+function edSug(){
+ const q=terms($('#e-add').value),hd=x=>q[0]&&!x.t.replace('group:','').startsWith(q[0])?1:0,IN=new Set(expand(ED.targets)),O=[...GORD.filter(g=>!ED.targets.includes('group:'+g)).map(g=>({t:'group:'+g,h:`group ${g} ${G[g].members.map(m=>A[m].host).join(' ')}`,l:`<b>${g}</b> <small>group, ${pl(G[g].members.length,'agent')}</small>`})),...all().filter(a=>!IN.has(a.id)).map(a=>({t:a.host,h:a.id,l:aT(a)+(a.grp?` <small>${a.grp}</small>`:'')}))].filter(x=>q.every(t=>x.h.includes(t))).sort((x,y)=>hd(x)-hd(y));
+ $('#e-sug').hidden=false;$('#e-sug').innerHTML=O.map(x=>`<button type="button" data-t="${x.t}">${x.l}</button>`).join('')||'<p class="mu">Nothing matches.</p>';
+}
+function edSave(){
+ const bad=edCheck();if(bad){$('#e-err').textContent=bad[1];$('#'+bad[0])?.focus();return}
+ const n=edVal(),sc=SCH.find(x=>x.name===ED.name),same=()=>!ED.old||sc&&JSON.stringify(core(sc))===JSON.stringify(ED.old);
+ if(!same()){$('#e-err').textContent='It was changed while you were editing. Look above.';scrollTo(0,0);return}
+ const D=schedDiff(ED.old,n),old=ED.old;if(!D.length){toast('Nothing changed');go('#/schedule/'+n.name);return}
+ ask(old?`Save ${n.name}?`:`Add schedule ${n.name}?`,`<ul>${D.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`,({reason})=>{
+  if(!same()){PAGES.sedit.upd(cur);return}
+  if(old)Object.assign(sc,n,{nextT:nextFire(n,now())});else SCH.push({...n,n:0,nextT:nextFire(n,now())});
+  applyDoc(me(),old?'changed':'added',n.name,D,reason);toast('Saved');go('#/schedule/'+n.name)},'Save')}
 const onH=sc=>sc.targets.length>3?`${expand(sc.targets).length} agents`:sc.targets.map(x=>x.startsWith('group:')?`${gL(x.slice(6))} <small>group</small>`:aL(A[F(x)])).join(', ');
-const week=sc=>`<span class="wk" role="img" aria-label="${sc.dow===null?'every day':'on '+DOWL[sc.dow]+'s'}">${[1,2,3,4,5,6,0].map(d=>`<i class="${sc.dow===null||sc.dow===d?'on':''}">${DOW[d][0]}</i>`).join('')}</span>`;
-const keyH=g=>{const L=g.lease;return L.holder?`<span class="nw"><span class="s">${ic('key')}${A[L.holder].id} holds the lease</span><small>for ${TL(L.since)}</small></span>`:`<span class="s idle">${ic('key')}Lease is free</span>`};
+const week=sc=>`<span class="wk" role="img" aria-label="${daysT(sc.dow)}">${[1,2,3,4,5,6,0].map(d=>`<i class="${sc.dow===null||sc.dow.includes(d)?'on':''}">${DOW[d][0]}</i>`).join('')}</span>`;
+const keyH=g=>{const L=g.lease;return L.holder?`<span class="nw kh"><span class="s">${ic('key')}${A[L.holder].id} holds the lease</span><small>for ${TL(L.since)}</small></span>`:`<span class="s idle">${ic('key')}Lease is free</span>`};
 function board(g,mini){
- return `<div class="brd ${mini?'mini':''}">${g.members.map(m=>{const a=A[m],h=g.lease.holder===m,q=queuedIn(a);let [c,w,d]=status(a);
+ return `<div class="brd ${mini?'mini':''} ${g.members.length>4?'many':''}">${g.members.map(m=>{const a=A[m],h=g.lease.holder===m,q=queuedIn(a);let [c,w,d]=status(a);
   if(c==='run'&&a.run){const p=stepNow(a.run);w=ic('run')+' '+(p?esc(p.name):'starting');d=`${h?'Out for':'Before'} ${esc(a.run.job)} #${a.run.n}, ${TL(h?g.lease.since:a.run.t)}`}
   else if(c!=='bad'&&q){w='Waiting its turn';d=`${q.sr.sched} #${q.sr.n}`}
   else if(c==='on'||c==='idle'){w='In service';const r=runs.find(x=>x.agent===m&&a.jobs[x.job]?.disruptive&&x.status!=='running');d=r?`last out ${TA(r.end)}`:''}
@@ -966,12 +1101,28 @@ function resultH(r,a,st,cut){
  return '';
 }
 function runWhy(a,j){const d=a.jobs[j];if(!can('operator'))return "Viewers can't run jobs";if(!d)return `${a.id} has no job ${j}`;if(a.revoked||a.quar)return 'It is refused';if(!up(a))return "It isn't connected";if(a.run)return `It is running ${a.run.job} #${a.run.n}`;if(a.state==='blocked'&&d.disruptive)return 'It is blocked';if(a.grp&&d.disruptive&&disagree(a.grp))return `The members of group ${a.grp} have different configs`;return ''}
+// The facts of a run: before the change and after it, with those that changed first.
+function factRows(r){return [...new Set([...Object.keys(r.fb),...Object.keys(r.fa)])].filter(k=>k!=='summary').sort().map(k=>{const b=r.fb[k],a=r.fa[k];return {k,b,a,ch:!!(b&&a&&b.v!==a.v)}}).sort((x,y)=>y.ch-x.ch)}
+function factH(r){
+ const R=factRows(r),by=o=>[...new Set(r.ph.map(x=>x.name))].filter(n=>Object.values(o).some(x=>x.step===n)).join(', '),two=A[r.agent].jobs[r.job]?.disruptive,td=(x,l)=>`<td data-l="${l}">${x?esc(x.v):'<small>not reported</small>'}</td>`;
+ if(!R.length)return `<p class="none">${r.status==='running'?'Nothing reported yet.':'Its steps reported no facts.'}</p>`;
+ if(!two)return `<table class="stack"><thead><tr><th>Fact</th><th>Value</th><th>Reported by</th></tr></thead><tbody>${R.map(x=>`<tr><td><code>${esc(x.k)}</code></td>${td(x.a,'Value')}<td data-l="By">${esc(x.a.step)}</td></tr>`).join('')}</tbody></table>`;
+ return `<table class="stack"><thead><tr><th>Fact</th><th>Before <small>${esc(by(r.fb))}</small></th><th>After <small>${esc(by(r.fa))}</small></th></tr></thead><tbody>${R.map(x=>`<tr class="${x.ch?'ch':''}"><td><code>${esc(x.k)}</code></td>${td(x.b,'Before')}${td(x.a,'After')}</tr>`).join('')}</tbody></table><p class="mu">Before: reported ahead of the first step that needs the lease. After: from that step on.</p>`;
+}
 function usual(a,job,name){const xs=[];for(const r of runs){if(r.agent!==a.id||r.job!==job||!['ok','okrb'].includes(r.status))continue;const p=r.ph.find(x=>x.name===name);if(p&&p.st==='ok'&&p.end)xs.push(p.end-p.t);if(xs.length>=15)break}if(xs.length<3)return null;xs.sort((x,y)=>x-y);return xs[xs.length>>1]}
 function cfgYaml(a){
- const q=c=>`[${c.map(v=>/[{}:#]/.test(v)?`"${v}"`:v).join(', ')}]`,arr=(k,l,ind)=>l&&l.length?[`${ind}${k}:`,...l.map(c=>`${ind}  - ${q(c)}`)]:[];
- const sec=(k,L)=>L&&L.length?[`    ${k}:`,...L.flatMap(x=>x.cmds.map(c=>`      - ${x.name===k.replace('_','-')?'':x.name+': '}${q(c)}`))]:[];
+ const q=c=>`[${c.map(v=>/[{}:#]/.test(v)?`"${v}"`:v).join(', ')}]`,arr=(k,l,ind)=>l&&l.length?[`${ind}${k}:`,...l.map(c=>`${ind}  - ${q(c)}`)]:[],dur=s=>s%3600?s%60?s+'s':s/60+'m':s/3600+'h';
  const L=['version: 1',`agent_name: ${a.id}`,'','upkeep_server:',`  name: ${F('patch01')}`,`  address: ${F('patch01')}:8443`,'','jobs:'];
- for(const [j,d] of Object.entries(a.jobs)){L.push(`  ${j}:`);if(d.disruptive)L.push('    disruptive: true');L.push(...sec('pre_check',d.pre),...sec('drain',d.drain),...sec('run',d.run));if(d.reboot)L.push(`    reboot: ${d.reboot}`);L.push(...sec('undrain',d.undrain),...sec('post_check',d.post));if(d.retry)L.push(`    post_check_retry: {retry_every: ${d.retry.every}s, give_up_after: ${d.retry.give/3600}h}`)}
+ for(const [j,d] of Object.entries(a.jobs)){
+  L.push(`  ${j}:`,'    steps:');const S=stepsOf({...a,grp:null},j),back=S.find(x=>x.k==='undrain')?.name;let first=true;
+  for(const x of S){
+   L.push(`      - name: ${x.name}`);if(d.disruptive&&x.k!=='pre')L.push('        lease: true');
+   if(x.k==='drain'&&first&&back){L.push(`        undo: ${back}`);first=false}
+   if(x.k==='reboot')L.push(`        reboot: ${d.reboot}`);
+   else if(x.cmds.length===1)L.push(`        run: ${q(x.cmds[0])}`);else L.push('        run:',...x.cmds.map(c=>`          - ${q(c)}`));
+   if(x.k==='post'&&d.disruptive)L.push(`        retry: {every: ${dur(d.retry?.every||30)}, for: ${dur(d.retry?.give||3600)}}`);
+  }
+ }
  L.push('',`reboot_limit: {min_uptime: 2h, window: "${a.x.window||''}", boot_timeout: 15m}`);
  if(a.grp){const g=G[a.grp];L.push('','group:',`  name: ${g.name}`,'  members:',...(a.tamper?[`    - ${a.id}    # changed by hand on this machine`]:g.members.map(m=>'    - '+m)),...arr('peer_check',GRP[g.name].peer,'  '),...arr('shared_check',GRP[g.name].shared,'  '))}
  return L.join('\n');
@@ -993,7 +1144,7 @@ function palList(q){
  const add=(h,items,max)=>{if(items.length)L.push([h,items.slice(0,max),items.length])};
  const ag=a=>({n:a.host,href:'#/agent/'+a.id,l:aT(a),r:statusH(a)});
  if(!T.length){add('Needs attention',all().filter(needs).map(ag),6);add('Running now',all().filter(a=>a.run).map(a=>({href:rH(a.run),l:`<b>${esc(a.run.job)} #${a.run.n}</b> on ${a.id}`,r:statusH(a)})),6);return L}
- const doIt=()=>{if(can('operator'))add('Do',all().flatMap(a=>Object.keys(a.jobs).filter(j=>!runWhy(a,j)&&hit(`run ${j} on ${a.id}`)).map(j=>({act:()=>runAsk(a,j),l:`Run <b>${esc(j)}</b> on ${a.id}…`,r:''}))),T.includes('run')?8:3);};if(T[0]==='run')doIt();
+ const doIt=()=>{if(can('operator'))add('Schedules',[...(hit('new schedule add')?[{href:'#/schedules/new',l:'New schedule…',r:''}]:[]),...(T.some(t=>'edit'.startsWith(t)||'change'.startsWith(t))&&T.length>1?SCH.filter(x=>hit(`edit change schedule ${x.name}`)).map(x=>({href:`#/schedule/${x.name}/edit`,l:`Edit schedule <b>${x.name}</b>…`,r:''})):[])],4);if(can('operator'))add('Do',all().flatMap(a=>Object.keys(a.jobs).filter(j=>!runWhy(a,j)&&hit(`run ${j} on ${a.id}`)).map(j=>({act:()=>runAsk(a,j),l:`Run <b>${esc(j)}</b> on ${a.id}…`,r:''}))),T.includes('run')?8:3);};if(T[0]==='run')doIt();
  add('Agents',find(T).map(([a,m])=>({...ag(a),...(m.length?{r:m.map(x=>`<code>${esc(x)}</code>`).join(' ')}:{})})).sort(first),7);
  add('Groups',GORD.filter(g=>hit(`group ${g} ${G[g].members.map(m=>A[m].host).join(' ')}`)).map(g=>({href:'#/group/'+g,l:`<b>${g}</b>`,r:G[g].lease.holder?A[G[g].lease.holder].host+' holds the lease':`${G[g].members.length} members`})),4);
  add('Schedules',SCH.filter(s=>hit(`schedule ${s.name} ${s.job}${s.paused?' paused':''} ${s.targets.length>9?'':expand(s.targets).map(x=>A[x].host+' '+(A[x].grp||'')).join(' ')}`)).map(s=>({href:'#/schedule/'+s.name,l:`<b>${s.name}</b>`,r:s.paused?'paused':'next '+when(nextOf(s))})),4);
@@ -1037,13 +1188,16 @@ const go=h=>{location.hash=h};
 function runAsk(a,j){const d=a.jobs[j],S=stepsOf(a,j).filter(x=>x.k!=='lease'&&x.k!=='unlease').map(x=>x.name+(x.k==='reboot'&&!x.always?' if needed':''));
  ask(`Run ${j} on ${a.id}?`,`<p>${S.map(esc).join(' → ')}</p>${d.disruptive&&a.grp?`<p class="mu">It needs the lease of group ${esc(a.grp)}${G[a.grp].lease.holder?`, which ${A[G[a.grp].lease.holder].host} holds now`:''}.</p>`:''}`,({reason})=>{const n=(a.jobN[j]||0)+1;runJob(a,j,{type:'person',who:me(),reason});go(`#/agent/${a.id}/${encodeURIComponent(j)}/${n}`)},`Run ${j}`)}
 const ACTS={
+ unfilter:()=>{listQ='';$('#x-q').value='';if(location.hash==='#/')PAGES.agents.upd(cur);else location.hash='#/'},
  find:palOpen,run:b=>runAsk(A[b.dataset.a],b.dataset.j),
  sort:b=>{SORT=SORT.k===b.dataset.k?{k:SORT.k,d:-SORT.d}:{k:b.dataset.k,d:1};PAGES.agents.upd(cur)},
  copy:b=>{(navigator.clipboard?.writeText(b.dataset.t)||Promise.reject()).then(()=>toast('Copied'),()=>toast('Copying is blocked here'))},
  newer:()=>{actHeld=0;scrollTo(0,0);PAGES.activity.upd(cur)},
  more:()=>{const t=$('#x-rl')||$('#x-rd');t._lim=(t._lim||(t.id==='x-rl'?12:6))*2;PAGES[cur.page].upd(cur);fill(document)},
- how:()=>ask('Change the schedules',`<ol><li>Edit <code>schedules.yaml</code>.</li><li>Run <code>upkeepctl schedules apply schedules.yaml</code>, or let Ansible apply it.</li></ol><p class="mu">Now in use: revision ${DOC.rev}, applied ${when(DOC.t)} by ${esc(DOC.who)}. A copy that started from an older one is refused. Paused schedules stay paused.</p>`),
- abort:b=>{const r=RI.get(+b.dataset.r);ask(`Abort ${r.job} #${r.n}?`,'<p>Nothing has been changed yet. It puts back what it moved, and releases the lease.</p>',()=>{r.abort=true;r.abortBy=me();toast('Abort sent')},'Abort')},
+ how:()=>ask('The schedules as a file',`<p>Anything that can run a command or call the API can read and change them too.</p><pre class="y cmd">upkeepctl schedules get > schedules.yaml\nupkeepctl schedules apply schedules.yaml</pre><pre class="y doc">${esc(docYaml())}</pre>`),
+ sreload:()=>{cur.key=null;route()},
+ sdel:()=>{const sc=SCH.find(x=>x.name===ED.name);if(!sc)return;ask(`Delete schedule ${sc.name}?`,`<p>It starts no more runs. Its past runs stay.</p>${goingOn(sc)}`,({reason})=>{SCH.splice(SCH.indexOf(sc),1);applyDoc(me(),'deleted',sc.name,[],reason);toast('Deleted');go('#/schedules')},'Delete')},
+ abort:b=>{const r=RI.get(+b.dataset.r);ask(`Abort ${r.job} #${r.n}?`,'<p>Nothing has been changed yet. It puts back what it moved, and releases the lease.</p>',()=>{if(r.started||r.end){toast(r.end?'It has already ended':'Too late: the change has started');return}r.abort=true;r.abortBy=me();toast('Abort sent')},'Abort')},
  pause:b=>{const a=A[b.dataset.a];ask(`${a.paused?'Resume':'Pause'} ${a.id}?`,a.paused?'<p>Schedules include it again.</p>':`<p>Schedules skip it until someone resumes it.</p>${pausedNow(a)}`,({reason})=>{a.paused=a.paused?null:{t:now(),who:me(),reason};act('person',`${me()} ${a.paused?'paused':'resumed'} schedules for ${aL(a)}${reason?`: “${esc(reason)}”`:''}`);toast(a.paused?'Paused':'Resumed');dirty()},a.paused?'Resume':'Pause')},
  quar:b=>{const a=A[b.dataset.a];ask(`${a.quar?'Lift the quarantine on':'Quarantine'} ${a.id}?`,a.quar?'<p>It may connect again.</p>':'<p>The server drops its connection and refuses it. If its key may be stolen, revoke its certificate too.</p>',({reason})=>{a.quar=!a.quar;if(a.quar)setConn(a,'refused','quarantined by an admin');else setConn(a,'online','connected again after the quarantine was lifted');act('person',`${me()} ${a.quar?'quarantined':'lifted the quarantine on'} ${aL(a)}${reason?`: “${esc(reason)}”`:''}`)},a.quar?'Lift':'Quarantine')},
  spause:b=>{const sc=SCH.find(x=>x.name===b.dataset.s);ask(`${sc.paused?'Resume':'Pause'} schedule ${sc.name}?`,sc.paused?`<p>Next run: ${when(nextOf(sc))}. Missed runs aren't made up.</p>`:`<p>It starts no new run until someone resumes it.</p>${goingOn(sc)}`,({reason})=>{pauseSched(sc,me(),reason);toast(sc.paused?'Paused':'Resumed')},sc.paused?'Resume':'Pause')},
@@ -1069,21 +1223,21 @@ function unblock(a){
 }
 const DEMO=[
  ['Things going wrong',[
-  ['net',()=>S('game01').conn==='lost'?"Restore game01's network":"Cut game01's network",'Its job carries on, and the output arrives later.',()=>{const a=S('game01');if(a.conn==='lost')setConn(a,'online',`reconnected after ${el(now()-a.seen)}; sent the spooled output`);else setConn(a,'lost','connection lost: no keepalive answer for 60 s')}],
+  ['net',()=>S('game01').conn==='lost'?"Restore game01's network":"Cut game01's network",'Its job carries on, and the output arrives later.',()=>{const a=S('game01');if(a.conn==='reboot'){toast('game01 is rebooting. Try again when it is back');return}if(a.conn==='lost')setConn(a,'online',`reconnected after ${el(now()-a.seen)}; sent the spooled output`);else setConn(a,'lost','connection lost: no keepalive answer for 60 s')}],
   ['boot',()=>S('ldap02').failBoot&&S('ldap02').onBack?'Fix ldap02 at the console':"Make ldap02's next boot hang",'Then run patch on it. It never comes back, keeps the lease, and ldap01 can\'t go.',()=>{const a=S('ldap02');if(a.failBoot&&a.onBack)a.onBack();else{a.failBoot=true;a.pkgs.push(...KPKG(16).filter(()=>a.kinst<16));toast('ldap02 will hang on its next boot')}}],
   ['pglag',()=>S('db01').x.pgLag?'db01 has caught up':'Let db01 fall behind after its failover','Then run patch on it. Its post-failover-check says not now, and failback moves the primary back.',()=>{const a=S('db01');if(a.x.pgLag)delete a.x.pgLag;else a.x.pgLag=true;toast(a.x.pgLag?'db01 will fall behind':'db01 has caught up')}],
-  ['tamper',()=>S('ldap02').tamper?"Ansible restores ldap02's config":"Root edits ldap02's group block",'The members no longer agree, so none of them gets a disruptive job.',()=>{const a=S('ldap02');a.tamper=!a.tamper;a.cev.unshift([now(),a.tamper?'reconnected with a changed config: group hash differs':'reconnected with the config from Ansible']);act('alert',a.tamper?`${gL('ldap')} disagrees: ${aL(a)} reports a different group block.`:`${gL('ldap')} agrees again.`);dirty()}],
+  ['tamper',()=>S('ldap02').tamper?"Put ldap02's config right":"Root edits ldap02's group block",'The members no longer agree, so none of them can take the lease.',()=>{const a=S('ldap02');a.tamper=!a.tamper;a.cev.unshift([now(),a.tamper?'reconnected with a changed config: group hash differs':'reconnected with its config put right']);act('alert',a.tamper?`${gL('ldap')} disagrees: ${aL(a)} reports a different group block.`:`${gL('ldap')} agrees again.`);dirty()}],
   ['resilver',()=>S('storage01').resilver?'storage01: the resilver finished':'storage01: start a resilver','Its pre-check says not now, so a patch is deferred.',()=>{const a=S('storage01');a.resilver=!a.resilver;toast(a.resilver?'Resilvering':'Resilver done')}],
   ['dnf',()=>S('matrix01').x.dnfFail?"matrix01's packages are fine again":"Break matrix01's package database",'Its patch fails halfway, so it blocks.',()=>{const a=S('matrix01');a.x.dnfFail=!a.x.dnfFail;if(a.x.dnfFail&&!a.pkgs.length)a.pkgs.push(POOL[0],POOL[2])}],
  ]],
  ['People on the machines',[
   ['unblock',()=>{const a=all().find(x=>x.state==='blocked');return a?`Root fixes ${a.host} and runs upkeep unblock`:'Root runs upkeep unblock (nothing is blocked)'},'Its post-check runs again. If that passes, it is unblocked.',()=>{const a=all().find(x=>x.state==='blocked');if(!a){toast('Nothing is blocked');return}for(const k of ['borgBad','borgFlaky','svcDown','dnfFail'])delete a.x[k];unblock(a)}],
-  ['revoke',()=>S('ldap02').revoked?'Rebuild ldap02 with a new certificate':"Revoke ldap02's certificate",'The server refuses it until Ansible gives it a new one.',()=>{const a=S('ldap02');if(!a.revoked){a.revoked=true;crl++;setConn(a,'refused',`certificate revoked (CRL #${crl})`);act('person',`ansible revoked ${aL(a)}'s certificate: CRL #${crl}`)}else{a.revoked=false;a.cert={serial:hex(12).toUpperCase(),exp:365};a.tamper=false;a.boot=hex(8);a.bootT=now();setConn(a,'online',`connected with a new certificate, serial ${a.cert.serial}`);act('person',`ansible rebuilt ${aL(a)} with a new certificate; its peers need no change`)}}],
+  ['revoke',()=>S('ldap02').revoked?'Give ldap02 a new certificate':"Revoke ldap02's certificate",'The server refuses it until it has a new one.',()=>{const a=S('ldap02');if(!a.revoked){a.revoked=true;crl++;setConn(a,'refused',`certificate revoked (CRL #${crl})`);act('person',`${TOKEN} revoked ${aL(a)}'s certificate: list #${crl}`)}else{a.revoked=false;a.cert={serial:hex(12).toUpperCase(),exp:365};a.tamper=false;a.boot=hex(8);a.bootT=now();setConn(a,'online',`connected with a new certificate, serial ${a.cert.serial}`);act('person',`${aL(a)} has a new certificate.`)}}],
   ['publish',()=>'Publish new updates (kernel 16)','Agents see them at their next check.',()=>{KREL.push([16,now()]);for(const a of all())a.pkgT=Math.min(a.pkgT,now()-6*DAY);toast('Published')}],
  ]],
  ['Changing the schedules',[
-  ['apply',()=>`Ansible moves storage to ${SCH.find(x=>x.name==='storage').from==='03:00'?'02:00':'03:00'}`,'A new revision. A paused schedule stays paused.',()=>{const sc=SCH.find(x=>x.name==='storage'),b=sc.from==='03:00';[sc.from,sc.to]=b?['02:00','06:00']:['03:00','07:00'];sc.nextT=nextFire(sc,now());applyDoc('ansible',`storage now runs ${sc.from}–${sc.to}`);toast(`Revision ${DOC.rev} applied`)}],
-  ['stale',()=>'Apply an old copy of the schedules','The server refuses it, so nobody\'s change is lost.',()=>{act('person',`alice (admin) tried to apply <a href="#/schedules">schedules</a> that started from revision ${DOC.rev-1}. The current one is ${DOC.rev}, so it was refused and nothing changed.`);toast('Refused: not the current revision');go('#/activity?f=person')}],
+  ['apply',()=>`A file with the schedules moves storage to ${SCH.find(x=>x.name==='storage')?.from==='03:00'?'02:00':'03:00'}`,'As upkeepctl or a program with an API token would. A paused schedule stays paused.',()=>{const sc=SCH.find(x=>x.name==='storage');if(!sc){toast('There is no schedule storage');return}const o=core(sc),b=sc.from==='03:00';[sc.from,sc.to]=b?['02:00','06:00']:['03:00','07:00'];sc.nextT=nextFire(sc,now());applyDoc(TOKEN,'changed','storage',schedDiff(o,core(sc)),'');toast(`Revision ${DOC.rev} applied`)}],
+  ['stale',()=>'Load an old copy of that file','The server refuses it, so nobody\'s change is lost.',()=>{act('person',`alice (admin) tried to apply <a href="#/schedules">schedules</a> that started from revision ${DOC.rev-1}. The current one is ${DOC.rev}, so it was refused and nothing changed.`);toast('Refused: not the current revision');go('#/activity?f=person')}],
  ]],
  ['A hijacked Upkeep server',[
   ['both',()=>'Patch ldap01 and ldap02 at the same time','The second finds the lease taken. Nothing breaks.',()=>{for(const h of ['ldap01','ldap02'])runJob(S(h),'patch',{type:'person',who:'hijacked server',reason:'both at once'});go('#/group/ldap')}],
