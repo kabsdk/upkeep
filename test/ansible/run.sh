@@ -122,7 +122,10 @@ config_sum() { docker exec "$name" sha256sum /etc/upkeep/agent.yaml | cut -d' ' 
 play "$work/0.log" --check || { cat "$work/0.log"; fail "1: the first run in check mode failed"; }
 if docker exec "$name" test -e /usr/bin/upkeep-agent; then fail "1: check mode installed the program"; fi
 case "$base" in
-ubuntu* | debian*) if docker exec "$name" test -e /run/dbus/system_bus_socket; then fail "1: the machine has a system bus already"; fi ;;
+ubuntu* | debian*)
+	if docker exec "$name" test -e /run/dbus/system_bus_socket; then fail "1: the machine has a system bus already"; fi
+	grep -q 'A run without --check installs dbus' "$work/0.log" || fail "1: check mode doesn't say that dbus is missing"
+	;;
 esac
 play "$work/1.log" || { cat "$work/1.log"; fail "1: the first run failed"; }
 out=$(docker exec "$name" upkeep-agent check-config) || fail "1: the agent refuses the config it was given: $out"
@@ -241,7 +244,8 @@ printf '\177ELF not for this machine' >"$work/other"
 if play "$work/8.log" -e "$jobs5" -e "upkeep_agent_binary=$work/other"; then
 	fail "8: a program that can't run was installed"
 fi
-grep -q 'Exec format error: .*source' "$work/8.log" || { cat "$work/8.log"; fail "8: no message"; }
+grep -q 'Exec format error: .*source' "$work/8.log" && grep -q 'built for another processor' "$work/8.log" ||
+	{ cat "$work/8.log"; fail "8: no message"; }
 [ "$(docker exec "$name" sha256sum /usr/bin/upkeep-agent)" = "$before" ] || fail "8: the installed program changed"
 ok "8: an agent program that can't run on the machine is refused, and the old one stays"
 

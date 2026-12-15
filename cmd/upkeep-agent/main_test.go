@@ -208,24 +208,23 @@ func TestUsage(t *testing.T) {
 	}
 }
 
-// systemd runs this; a person who tries it changes nothing.
+// systemd runs this; a person who tries it changes nothing, also when sudo lets them run it as root.
 func TestUnit(t *testing.T) {
 	var out, errs bytes.Buffer
 	if code := run([]string{"unit"}, nil, &out, &errs); code != 2 || !strings.Contains(errs.String(), "systemd runs this") {
 		t.Errorf("exit %d, %s", code, errs.String())
 	}
-	base := filepath.Join(t.TempDir(), "04")
-	t.Setenv("SERVICE_RESULT", "exit-code")
-	t.Setenv("EXIT_CODE", "exited")
-	t.Setenv("EXIT_STATUS", "10")
-	if err := os.WriteFile(base+".out", nil, 0o600); err != nil {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o777); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("SERVICE_RESULT", "success")
 	errs.Reset()
-	if code := run([]string{"unit", "ended", base}, nil, &out, &errs); code != 0 || errs.Len() != 0 {
+	if code := run([]string{"unit", "ended", filepath.Join(dir, "04")}, nil, &out, &errs); code != 1 ||
+		!strings.Contains(errs.String(), "it must") {
 		t.Errorf("exit %d, %s", code, errs.String())
 	}
-	if b, err := os.ReadFile(base + ".exit"); err != nil || !strings.Contains(string(b), `"status":"10"`) {
-		t.Errorf("%s, %v", b, err)
+	if left, err := os.ReadDir(dir); len(left) != 0 || err != nil {
+		t.Errorf("it wrote there: %v, %v", left, err)
 	}
 }

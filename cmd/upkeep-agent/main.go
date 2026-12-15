@@ -55,7 +55,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return checkConfig(path, agentconfig.Machine, stdout, stderr)
 	case "unit":
-		return runner.UnitCommand(args[1:], os.Getenv, stderr)
+		return runner.UnitCommand(args[1:], agentconfig.Machine, os.Getenv, stderr)
 	case "version", "--version":
 		fmt.Fprintln(stdout, "upkeep-agent", version.Version)
 		return 0

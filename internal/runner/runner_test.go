@@ -76,7 +76,7 @@ func newRunner(t *testing.T, f *fakeSystemd) (*Runner, Command) {
 	}
 	r := &Runner{spool: filepath.Join(dir, "runs"), helper: helper, systemd: f, poll: time.Millisecond,
 		unitPoll: time.Millisecond, patience: 50 * time.Millisecond,
-		files: agentconfig.Files{FS: agentconfig.OS, Owner: uint32(os.Getuid()), Top: dir}}
+		files: ownFiles(dir)}
 	return r, Command{Run: 1187, N: 4, Job: "patch", Step: "post-check", Argv: []string{prog, "$HOME"}, Timeout: time.Hour}
 }
 
@@ -90,7 +90,7 @@ func TestRun(t *testing.T) {
 	}
 	dir := filepath.Join(r.spool, "1187")
 	want := unit{name: "upkeep-1187-04.service", description: "Upkeep run 1187: patch, step post-check", helper: r.helper, base: dir + "/04",
-		env: []string{"PATH=" + agentconfig.UnitPath, "UPKEEP_RUN=1187", "UPKEEP_JOB=patch", "UPKEEP_STEP=post-check", "UPKEEP_PEER=",
+		env: []string{"PATH=" + agentconfig.UnitPath, "HOME=/root", "USER=root", "LOGNAME=root", "UPKEEP_RUN=1187", "UPKEEP_JOB=patch", "UPKEEP_STEP=post-check", "UPKEEP_PEER=",
 			"UPKEEP_FACTS=" + dir + "/04.facts"}, timeout: time.Hour}
 	if len(f.started) != 1 || !reflect.DeepEqual(f.started[0], want) {
 		t.Errorf("started %+v\nwant %+v", f.started, want)
@@ -353,6 +353,52 @@ func TestStop(t *testing.T) {
 	f.stops = []func(unit) error{says(errNotSent)}
 	if err := r.Stop(t.Context(), c.Run, c.N); err == nil || !strings.Contains(err.Error(), "upkeep-1187-04.service may still run") {
 		t.Errorf("systemd stays away: %v", err)
+	}
+	// It exits with a code that would pass, and the unit couldn't note that it was stopped: it wasn't done all the same.
+	if err := ended(r.base(c.Run, c.N), env("exit-code", "exited", "10"), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if e, err := r.Attach(t.Context(), c.Run, c.N, 0, func(Line) {}); err != nil || e.Exited || e.Note != noteStopped {
+		t.Errorf("%+v, %v", e, err)
+	}
+}
+
+// An abort as soon as there is a command to stop: when Stop says yes, the command doesn't run.
+func TestStopDuringTheStart(t *testing.T) {
+	for range 200 {
+		f := &fakeSystemd{starts: []func(unit) error{func(u unit) error {
+			if _, err := claim(u.base); err != nil {
+				return nil // what the unit does then: nothing
+			}
+			t.Error("it started after Stop said yes")
+			return nil
+		}}, gone: isGone}
+		r, c := newRunner(t, f)
+		start := f.starts[0]
+		stopped := make(chan struct{})
+		f.starts[0] = func(u unit) error { <-stopped; return start(u) }
+		go func() {
+			defer close(stopped)
+			for errors.Is(r.Stop(context.Background(), c.Run, c.N), os.ErrNotExist) {
+			}
+		}()
+		if e, err := r.Run(t.Context(), c, func(Line) {}); err != nil || e.Exited || e.Note != noteStopped {
+			t.Fatalf("%+v, %v", e, err)
+		}
+	}
+}
+
+// The agent dies while it makes a command's files.
+func TestAttachWithoutAnOutputFile(t *testing.T) {
+	r, c := newRunner(t, &fakeSystemd{gone: isGone})
+	if err := r.makeFiles(c); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(r.base(c.Run, c.N) + ".out"); err != nil {
+		t.Fatal(err)
+	}
+	if e, err := r.Attach(t.Context(), c.Run, c.N, 0, func(Line) {}); err != nil || e.Note != noteNeverStarted {
+		t.Errorf("%+v, %v", e, err)
 	}
 }
 

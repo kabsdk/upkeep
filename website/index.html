@@ -310,8 +310,10 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     </table></div>
     <p><b>For the scripts you write:</b></p>
     <ul>
-      <li>A script runs as root with a service's environment: <code>PATH</code>, <code>LANG</code> and the
-        <code>UPKEEP_</code> variables. There is no <code>HOME</code>.</li>
+      <li>A script runs as root, with <code>HOME=/root</code>, <code>USER</code>, <code>LOGNAME</code>,
+        <code>PATH</code>, <code>LANG</code> and the <code>UPKEEP_</code> variables. So programs find root's settings,
+        as in a root shell. Let Ansible write the ones a job needs: what somebody once set up by hand is gone when the
+        machine is rebuilt.</li>
       <li>It ends when its own process ends. What it left running in the background is stopped then, which can take
         30 seconds more. To leave something running, start a systemd unit for it.</li>
       <li>It is started once. A command that was stopped has failed, also when the script catches SIGTERM and exits
@@ -324,11 +326,14 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <tr><td>killed, out of memory</td><td>By a signal, or by the kernel because memory ran out</td></tr>
       <tr><td>cut off</td><td>Most often the machine went down under it. A full disk looks the same, because the end
         couldn't be written down: <code>journalctl -t upkeep-agent</code> tells</td></tr>
-      <tr><td>never started</td><td>The agent or the machine went down first</td></tr>
+      <tr><td>never started</td><td>The agent or the machine went down first, or systemd couldn't run
+        <code>upkeep-agent</code>: <code>journalctl -u upkeep-1187-04</code> tells</td></tr>
+      <tr><td>couldn't be started</td><td>The program can't be run, with the reason, such as a script without a
+        <code>#!</code> line; or systemd couldn't be reached for a minute</td></tr>
     </table></div>
     <p class="muted">The agent needs systemd 236 or newer and the D-Bus system bus. It is tested on AlmaLinux 9 and
       Ubuntu 24.04. On Debian and Ubuntu the Ansible role also tells <code>needrestart</code> to leave running commands
-      alone: after an update it restarts services, and would kill a patch in the middle.</p>
+      alone: after any apt install it restarts services, and would kill a command that is running at the time.</p>
   </div>
 
   <div class="sub" id="facts">
@@ -506,7 +511,8 @@ upkeep_agent_jobs:
         directory env looks in before it. The certificates must be root's, and the key readable by root only. Where
         the agent writes as root, its state, spool, log and socket, every directory that exists must be root's and
         writable by root only, and a file already there must be a regular file or a socket, never a link. Every
-        directory on the commands' <code>PATH</code> must be root's alone too, since scripts run programs by name.</li>
+        directory on the commands' <code>PATH</code> must be root's alone too, since scripts run programs by name, and
+        so must <code>/root</code>, their <code>HOME</code>.</li>
       <li><b>Programs that run another one</b> can't be a command's program: a shell, an interpreter such as
         <code>python3</code>, or <code>env</code>, <code>nice</code> or <code>sudo</code>. The agent couldn't check
         what they run. Give the script's own path: its <code>#!</code> line says what runs it.</li>

@@ -20,8 +20,8 @@ trap cleanup EXIT
 fail() { echo "FAIL $*" >&2; exit 1; }
 
 case "$base" in
-ubuntu* | debian*) install='apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q systemd systemd-sysv dbus && apt-get clean' ;;
-*) install='dnf install -y -q systemd procps-ng && dnf clean all' ;;
+ubuntu* | debian*) install='apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q systemd systemd-sysv dbus e2fsprogs && apt-get clean' ;;
+*) install='dnf install -y -q systemd procps-ng e2fsprogs && dnf clean all' ;;
 esac
 printf 'FROM %s\nRUN %s\nSTOPSIGNAL SIGRTMIN+3\nCMD ["/sbin/init"]\n' "$base" "$install" | docker build -q -t "$tag" - >/dev/null
 docker rm -f "$name" >/dev/null 2>&1 || true

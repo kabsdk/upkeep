@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kabsdk/upkeep/internal/agentconfig"
 )
 
 func env(result, code, status string) func(string) string {
@@ -16,7 +18,15 @@ func env(result, code, status string) func(string) string {
 	}
 }
 
-func mainPID(string) string { return "4711" }
+// stops is what systemd says when it stops a command: for, such as timeout at its timeout, or success.
+func stops(why string) func(string) string {
+	return func(name string) string { return map[string]string{"MAINPID": "4711", "SERVICE_RESULT": why}[name] }
+}
+
+// ownFiles trusts what belongs to whoever runs the test, from dir down.
+func ownFiles(dir string) agentconfig.Files {
+	return agentconfig.Files{FS: agentconfig.OS, Owner: uint32(os.Getuid()), Top: dir}
+}
 
 // started makes the files of a command that has started.
 func started(t *testing.T) string {
@@ -37,32 +47,33 @@ func TestEnded(t *testing.T) {
 	now := time.Date(2026, 12, 15, 2, 10, 0, 5, time.UTC)
 	for _, tc := range []struct {
 		name, result, code, status string
-		stopped                    bool
+		stopping                   func(string) string // what ExecStop= sees; nil if systemd doesn't run it, or it failed
 		want                       Exit
 	}{
-		{"ok", "success", "exited", "0", false, Exit{Exited: true, Code: 0}},
-		{"reboot needed", "exit-code", "exited", "10", false, Exit{Exited: true, Code: 10}},
-		{"left a process", "timeout", "exited", "10", false, Exit{Exited: true, Code: 10,
+		{"ok", "success", "exited", "0", env("success", "exited", "0"), Exit{Exited: true, Code: 0}},
+		{"reboot needed", "exit-code", "exited", "10", nil, Exit{Exited: true, Code: 10}},
+		{"left a process", "timeout", "exited", "0", env("success", "exited", "0"), Exit{Exited: true, Code: 0,
 			Note: "it left a process behind that didn't stop for SIGTERM, and was killed 30 seconds later"}},
-		{"crash", "core-dump", "dumped", "SEGV", false, Exit{Code: -1, Note: "killed by SIGSEGV"}},
-		{"SIGTERM from its own script", "success", "killed", "TERM", false, Exit{Code: -1, Note: "killed by SIGTERM"}},
-		{"never started", "resources", "", "", false, Exit{Code: -1, Note: "systemd couldn't start it: resources"}},
+		{"crash", "core-dump", "dumped", "SEGV", nil, Exit{Code: -1, Note: "killed by SIGSEGV"}},
+		{"SIGTERM from its own script", "success", "killed", "TERM", env("success", "killed", "TERM"), Exit{Code: -1, Note: "killed by SIGTERM"}},
+		{"never started", "resources", "", "", nil, Exit{Code: -1, Note: "systemd couldn't start it: resources"}},
 		// Whatever it exited with, it wasn't done.
-		{"stopped", "success", "killed", "TERM", true, Exit{Code: -1, Note: noteStopped}},
-		{"stopped, then exit 0", "success", "exited", "0", true, Exit{Code: -1, Note: noteStopped}},
-		{"stopped, then exit 10", "exit-code", "exited", "10", true, Exit{Code: -1, Note: noteStopped}},
-		{"timeout", "timeout", "killed", "TERM", true, Exit{Code: -1, Note: "timed out"}},
-		{"timeout, then exit 0", "timeout", "exited", "0", true, Exit{Code: -1, Note: "timed out"}},
-		{"out of memory", "oom-kill", "exited", "0", true, Exit{Code: -1, Note: "out of memory: the kernel killed one of its processes"}},
+		{"stopped", "success", "killed", "TERM", stops("success"), Exit{Code: -1, Note: noteStopped}},
+		{"stopped, then exit 0", "success", "exited", "0", stops("success"), Exit{Code: -1, Note: noteStopped}},
+		{"stopped, then exit 10", "exit-code", "exited", "10", stops("success"), Exit{Code: -1, Note: noteStopped}},
+		{"stopped, and didn't listen", "timeout", "killed", "KILL", stops("success"), Exit{Code: -1, Note: noteStopped}},
+		{"timeout", "timeout", "killed", "TERM", stops("timeout"), Exit{Code: -1, Note: "timed out"}},
+		{"timeout, then exit 0", "timeout", "exited", "0", stops("timeout"), Exit{Code: -1, Note: "timed out"}},
+		{"timeout, then exit 10", "timeout", "exited", "10", nil, Exit{Code: -1, Note: "timed out"}},
+		{"timeout, then exit 0, and nobody noted it", "timeout", "exited", "0", nil, Exit{Code: -1, Note: "timed out"}},
+		{"out of memory", "oom-kill", "exited", "0", stops("oom-kill"), Exit{Code: -1, Note: "out of memory: the kernel killed one of its processes"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			base := started(t)
-			if tc.stopped {
-				if err := stopping(base, mainPID); err != nil {
+			if tc.stopping != nil {
+				if err := stopping(base, tc.stopping); err != nil {
 					t.Fatal(err)
 				}
-			} else if err := stopping(base, env(tc.result, tc.code, tc.status)); err != nil { // systemd runs it then too
-				t.Fatal(err)
 			}
 			if err := ended(base, env(tc.result, tc.code, tc.status), now); err != nil {
 				t.Fatal(err)
@@ -89,24 +100,42 @@ func TestClaimOnce(t *testing.T) {
 	if err := os.WriteFile(base+".todo", []byte(`["/bin/x"]`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := stopping(base, mainPID); err != nil {
+	if err := stopping(base, stops("success")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := claim(base); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("after it was stopped: %v", err)
 	}
-	if err := stopping(base, mainPID); err == nil {
-		t.Error("a stop that can't be written down passed")
+	if err := stopping(base, stops("success")); err != nil {
+		t.Errorf("Stop was faster to note it: %v", err)
 	}
 }
 
 func TestUnitCommand(t *testing.T) {
-	base := filepath.Join(t.TempDir(), "04")
+	dir := t.TempDir()
+	base, files := filepath.Join(dir, "04"), ownFiles(dir)
 	for _, args := range [][]string{nil, {"run"}, {"run", "04"}, {"run", base + " "}, {"run", base, "x"}, {"shell", base}} {
 		var errs strings.Builder
-		if code := UnitCommand(args, os.Getenv, &errs); code != 2 || errs.Len() == 0 {
+		if code := UnitCommand(args, files, os.Getenv, &errs); code != 2 || errs.Len() == 0 {
 			t.Errorf("%q: exit %d, %q", args, code, errs.String())
 		}
+	}
+	// Files that somebody else could have put there.
+	if err := os.Chmod(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	for _, what := range []string{"run", "stopping", "ended"} {
+		var errs strings.Builder
+		if code := UnitCommand([]string{what, base}, files, env("success", "exited", "0"), &errs); code != 1 ||
+			!strings.Contains(errs.String(), "is writable by") {
+			t.Errorf("%s in a folder others can write to: exit %d, %q", what, code, errs.String())
+		}
+	}
+	if left, err := os.ReadDir(dir); len(left) != 0 || err != nil {
+		t.Errorf("it wrote there: %v, %v", left, err)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
 	}
 	if err := ended(base, env("", "", ""), time.Now()); err == nil || !strings.Contains(err.Error(), "only systemd runs this") {
 		t.Errorf("by hand: %v", err)
@@ -115,25 +144,53 @@ func TestUnitCommand(t *testing.T) {
 	if err := os.WriteFile(base+".todo", []byte(`["/does/not/exist"]`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := become(base); err == nil || !waiting(base) {
+	if err := become(base, files); err == nil || !waiting(base) {
 		t.Errorf("without an output file: %v", err)
 	}
 	if err := os.WriteFile(base+".out", nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	// execTo would turn this process's own output into the command's: only what comes before it is tried here.
-	if err := os.WriteFile(base+".todo", []byte(`[]`), 0o600); err != nil {
+	prog := filepath.Join(dir, "prog")
+	if err := os.WriteFile(prog, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := become(base); err == nil {
-		t.Error("no error")
+	if err := os.Chmod(prog, 0o777); err != nil {
+		t.Fatal(err)
 	}
-	if err := ended(base, env("exit-code", "exited", "1"), time.Now()); err != nil {
-		t.Error(err)
+	for argv, want := range map[string]string{`[]`: "its argv can't be read", `["` + prog + `"]`: prog + " is writable by"} {
+		if err := os.WriteFile(base+".todo", []byte(argv), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var errs strings.Builder
+		if code := UnitCommand([]string{"run", base}, files, os.Getenv, &errs); code != 1 || errs.Len() != 0 {
+			t.Errorf("exit %d, %q", code, errs.String())
+		}
+		if err := ended(base, env("exit-code", "exited", "1"), time.Now()); err != nil {
+			t.Error(err)
+		}
+		if e, done, err := readExit(base); err != nil || !done || e.Exited || e.Code != -1 ||
+			!strings.HasPrefix(e.Note, "couldn't be started: "+want) {
+			t.Errorf("%+v, %v, %v", e, done, err)
+		}
 	}
-	if e, done, err := readExit(base); err != nil || !done || e.Exited || e.Code != -1 ||
-		!strings.HasPrefix(e.Note, "couldn't be started: its argv can't be read") {
+}
+
+// What the agent waits for is there first, whatever the disk does with the rest.
+func TestExitFileFirst(t *testing.T) {
+	base := filepath.Join(t.TempDir(), "04")
+	if err := ended(base, env("exit-code", "exited", "10"), time.Now()); err == nil {
+		t.Error("no error without an output file")
+	}
+	if e, done, err := readExit(base); err != nil || !done || e.Code != 10 {
 		t.Errorf("%+v, %v, %v", e, done, err)
+	}
+	// After a power cut it may be empty: then it says nothing.
+	if err := os.Truncate(base+".exit", 0); err != nil {
+		t.Fatal(err)
+	}
+	if e, done, err := readExit(base); err != nil || done || e.Exited {
+		t.Errorf("empty: %+v, %v, %v", e, done, err)
 	}
 }
 
@@ -150,7 +207,7 @@ func TestReadExitFromANewerVersion(t *testing.T) {
 
 // An exit file that can't be understood never counts as an exit code.
 func TestReadExitMalformed(t *testing.T) {
-	for _, text := range []string{"", "0", "{}", "null", `{"result":"success"`, `{"result":"success","code":"exited","status":""}`,
+	for _, text := range []string{"0", "{}", "null", `{"result":"success"`, `{"result":"success","code":"exited","status":""}`,
 		`{"result":"exit-code","code":"exited","status":"256"}`, `{"result":"exit-code","code":"exited","status":"-1"}`,
 		`{"result":"success","code":"exited","status":"1"}`, `{"result":"exit-code","code":"exited","status":"0"}`,
 		`{"result":"surprise","code":"exited","status":"0"}`, `{"result":"success","code":"gone","status":"0"}`,

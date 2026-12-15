@@ -224,7 +224,7 @@ transient systemd unit over D-Bus, as `systemd-run` does
 | Output | stdout and stderr, in order, to `/var/lib/upkeep/runs/1187/04.out` |
 | Exit | `upkeep-agent unit ended`, the unit's `ExecStopPost=`, writes the result and exit status to `04.exit` |
 | Timeout | `RuntimeMaxSec=` is what is left of the step's timeout; `TimeoutStopSec=30s` |
-| Environment | `UPKEEP_RUN`, `UPKEEP_JOB`, `UPKEEP_STEP`, `UPKEEP_PEER` (empty outside a peer check), `UPKEEP_FACTS`, and `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin`. systemd adds `LANG` and a few of its own. There is no `HOME` |
+| Environment | `UPKEEP_RUN`, `UPKEEP_JOB`, `UPKEEP_STEP`, `UPKEEP_PEER` (empty outside a peer check), `UPKEEP_FACTS`, `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin`, `HOME=/root`, `USER=root` and `LOGNAME=root`. systemd adds `LANG` and a few of its own |
 | Directory | `/` |
 | Signals | `IgnoreSIGPIPE=no`, so a pipe in a script ends as it does in a terminal |
 
@@ -240,13 +240,16 @@ transient systemd unit over D-Bus, as `systemd-run` does
 - It is started once. If it is stopped (an abort, a shutdown, `systemctl stop`
   or `restart`), the step has failed, also when the script catches SIGTERM and
   exits 0, and nothing starts it again.
+- Programs read root's settings in `/root`, as in a root shell: a login that
+  somebody once did by hand there makes a job work, until the machine is
+  rebuilt. Let Ansible write what a job needs.
 - The run's folder is root's alone (mode 0700).
 
 **Its files.** In `/var/lib/upkeep/runs/1187` for the fourth command:
 
 | | |
 |---|---|
-| `04.todo`, `04.cmd`, `04.stopped` | the argv, in one file whose name says how far it got: not started; started; stopped before it was done |
+| `04.todo`, `04.cmd`, `04.stopped`, `04.done` | the argv, in one file whose name says how far it got: not started; started; stopped before it was done; ended by itself with exit code 0 |
 | `04.out` | what it wrote |
 | `04.exit` | how it ended, written when its last process is gone |
 | `04.facts` | the facts it reported |
@@ -263,18 +266,21 @@ restarted: the command carries on, and the agent asks again. The agent needs
 systemd 236 or newer and the D-Bus system bus. It is tested with systemd 252
 (AlmaLinux 9) and 255 (Ubuntu 24.04).
 
-`needrestart`, which Ubuntu runs after each apt install, restarts services
-that use a library that was replaced, and would kill a patch in the middle.
-The Ansible role tells it to leave the units of commands alone.
+`needrestart`, which Ubuntu runs after each apt install, also those of
+`unattended-upgrades`, restarts services that use a library that was replaced.
+That would kill a command that is running at the time. The Ansible role tells
+it to leave the units of commands alone.
 
 A command with neither a unit nor an `.exit` has failed, and the name of its
 argv file says how:
 
-- *Cut off* (`.cmd`): most often a reboot nobody asked for. A full disk, where
-  `.exit` couldn't be written, looks the same, and then
+- *Cut off* (`.cmd` or `.done`): most often a reboot nobody asked for. A full
+  disk, where `.exit` couldn't be written, looks the same, and then
   `journalctl -t upkeep-agent` says so.
 - *Stopped* (`.stopped`).
-- *Never started* (`.todo`): the agent or the machine went down first.
+- *Never started* (`.todo`): the agent or the machine went down first, or
+  systemd couldn't run `upkeep-agent`, and then `journalctl -u upkeep-1187-04`
+  says why.
 
 `<n>` counts every command the run starts, retries and undo steps included.
 The agent never uses a number again, so an old `.exit` is never read twice.
@@ -395,7 +401,8 @@ of every run, so a machine that changed under an unchanged config is found.
   directory that exists must be root's and writable by root only. A file
   already there must be what the agent makes, a regular file or a socket, and
   never a symbolic link. Every directory on the commands' `PATH` must be
-  root's and writable by root only, since scripts run programs by name.
+  root's and writable by root only, since scripts run programs by name. So
+  must `/root`, the commands' `HOME`.
 - **Programs that run another one** are refused as a command's program: a
   shell, an interpreter such as `python3`, or a launcher such as `env`,
   `nice` or `sudo`. The agent checks the program, and couldn't check what it

@@ -229,7 +229,7 @@ func check(c *Config, f Files, r *Report) {
 	checkRuns(c, r)
 	checkGroup(c, f, r)
 	checkPaths(c, f, r)
-	checkUnitPath(f, r)
+	checkUnitDirs(f, r)
 	for i, cmd := range c.Checks {
 		// Only anchors live here; the jobs that use them are checked. Still, nothing here may be malformed.
 		if len(cmd) == 0 {
@@ -645,9 +645,13 @@ func runsAnother(f Files, prog string) string {
 // systemDirs are where a distribution's own programs are.
 var systemDirs = map[string]bool{"/usr/bin": true, "/usr/sbin": true, "/bin": true, "/sbin": true}
 
-// checkUnitPath checks the directories of the PATH every command gets. A script that runs dnf or systemctl by name looks
-// it up there: a program put in one of them would run as root instead.
-func checkUnitPath(f Files, r *Report) {
+// checkUnitDirs checks the directories of the PATH every command gets, and its HOME. A script that runs dnf or systemctl
+// by name looks it up on the PATH: a program put there would run as root instead. And many programs do what the files in
+// HOME say.
+func checkUnitDirs(f Files, r *Report) {
+	if err := f.writableDir(UnitHome); err != nil {
+		r.problem("", "%v; %s is every command's HOME, and programs read their settings there", about(UnitHome, err), UnitHome)
+	}
 	for _, dir := range filepath.SplitList(UnitPath) {
 		if err := f.writableDir(dir); err != nil {
 			r.problem("", "%v; %s is on the PATH every command gets, and a program put there would run as root in "+

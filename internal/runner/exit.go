@@ -22,7 +22,8 @@ const (
 	noteStopped = "stopped before it was done: by an abort, with systemctl, or because the machine was shutting down"
 	noteCutOff  = "cut off: the machine went down under it, or the disk was full and its end couldn't be written down; " +
 		"if it was the disk, journalctl -t upkeep-agent says so"
-	noteNeverStarted = "never started: the agent or the machine went down first"
+	noteNeverStarted = "never started: the agent or the machine went down first, or systemd couldn't run upkeep-agent, " +
+		"and then its journal says why"
 )
 
 // withoutExit is the end of a command that has neither a unit nor an exit file.
@@ -47,10 +48,10 @@ func (rec record) exit() (Exit, error) {
 		e.Note = "couldn't be started: " + rec.Error
 	case rec.Result == "oom-kill":
 		e.Note = "out of memory: the kernel killed one of its processes"
-	case rec.Result == "timeout" && rec.Stopped:
-		e.Note = "timed out"
 	case rec.Stopped:
 		e.Note = noteStopped
+	case rec.Result == "timeout" && !rec.Done:
+		e.Note = "timed out"
 	case rec.Code == "":
 		e.Note = "systemd couldn't start it: " + rec.Result
 	case rec.Code == "killed" || rec.Code == "dumped":
@@ -62,7 +63,7 @@ func (rec record) exit() (Exit, error) {
 		}
 		switch {
 		case rec.Result == "success" && code == 0, rec.Result == "exit-code" && code != 0:
-		case rec.Result == "timeout":
+		case rec.Result == "timeout" && code == 0:
 			e.Note = "it left a process behind that didn't stop for SIGTERM, and was killed 30 seconds later"
 		default:
 			return e, fmt.Errorf("systemd says %s, with exit code %d", rec.Result, code)

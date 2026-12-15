@@ -3,8 +3,8 @@
 // systemd is the command's parent, not the agent, so a command outlives an agent that crashes, is updated or gets a new
 // config. Everything that matters is in files in the run's folder, where the agent finds it again:
 //
-//	<spool>/1187/04.cmd     the argv of the fourth command of run 1187: .todo until it has started, and .stopped if it
-//	                        was stopped before it was done
+//	<spool>/1187/04.cmd     the argv of the fourth command of run 1187: .todo until it has started, .stopped if it was
+//	                        stopped before it was done, and .done if it ended by itself with exit code 0
 //	<spool>/1187/04.out     what it wrote, stdout and stderr in order
 //	<spool>/1187/04.exit    how it ended, written when systemd has stopped its last process
 //	<spool>/1187/04.facts   the facts it reported, if any
@@ -23,6 +23,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -47,6 +48,8 @@ type Runner struct {
 	helper  string
 	files   agentconfig.Files
 	systemd systemd
+
+	making sync.Mutex // held while a command's files are made, so that Stop finds either none of them or all
 
 	poll     time.Duration // how often the files are looked at
 	unitPoll time.Duration // how often systemd is asked whether the unit is still there
@@ -84,13 +87,17 @@ func (r *Runner) Attach(ctx context.Context, run uint64, n int, from int64, out 
 // asked to start yet never starts. Stop doesn't wait; whoever follows the command sees how it ended. A command that has
 // already ended is fine. An error means that it may still run.
 func (r *Runner) Stop(ctx context.Context, run uint64, n int) error {
-	if err := r.known(run, n); err != nil {
+	base := r.base(run, n)
+	r.making.Lock()
+	err := r.known(run, n)
+	withdrawn := err == nil && withdraw(base)
+	r.making.Unlock()
+	if err != nil || withdrawn {
 		return err
 	}
-	if withdraw(r.base(run, n)) {
-		return nil
-	}
-	err := r.insist(ctx, func() error { return r.systemd.stop(ctx, unitName(run, n)) })
+	// The unit notes this too, but it may not be able to. From here on the command has failed, whatever it exits with.
+	_, _ = move(base, cmdExt, stoppedExt)
+	err = r.insist(ctx, func() error { return r.systemd.stop(ctx, unitName(run, n)) })
 	if err != nil {
 		return fmt.Errorf("%s may still run, because it couldn't be stopped: %w", unitName(run, n), err)
 	}
@@ -173,6 +180,37 @@ func (r *Runner) start(ctx context.Context, c Command) error {
 			return err
 		}
 	}
+	if err := r.makeFiles(c); err != nil {
+		return err
+	}
+	u := unit{
+		name:        unitName(c.Run, c.N),
+		description: fmt.Sprintf("Upkeep run %d: %s, step %s", c.Run, c.Job, c.Step),
+		helper:      r.helper,
+		base:        base,
+		env: []string{
+			"PATH=" + agentconfig.UnitPath,
+			// Set here and not with User=root, which also sets SHELL, to another path on each distribution. Without
+			// either, newer versions of systemd set USER and older ones don't.
+			"HOME=" + agentconfig.UnitHome, "USER=root", "LOGNAME=root",
+			"UPKEEP_RUN=" + strconv.FormatUint(c.Run, 10),
+			"UPKEEP_JOB=" + c.Job,
+			"UPKEEP_STEP=" + c.Step,
+			"UPKEEP_PEER=" + c.Peer,
+			"UPKEEP_FACTS=" + base + ".facts",
+		},
+		timeout: c.Timeout,
+	}
+	if err := r.startUnit(ctx, u); err != nil {
+		return fmt.Errorf("can't start %s: %w", u.name, err)
+	}
+	return nil
+}
+
+// makeFiles makes the file with a new command's argv and its empty output.
+func (r *Runner) makeFiles(c Command) error {
+	r.making.Lock()
+	defer r.making.Unlock()
 	if err := os.MkdirAll(r.dir(c.Run), 0o700); err != nil {
 		return err
 	}
@@ -187,29 +225,10 @@ func (r *Runner) start(ctx context.Context, c Command) error {
 	if err != nil {
 		return err
 	}
-	// On disk before the command starts: after a crash, the agent must see that this number was used.
-	if err := errors.Join(writeFile(base+".out", nil), writeFile(base+"."+todoExt, argv), syncFile(r.spool)); err != nil {
-		return err
-	}
-	u := unit{
-		name:        unitName(c.Run, c.N),
-		description: fmt.Sprintf("Upkeep run %d: %s, step %s", c.Run, c.Job, c.Step),
-		helper:      r.helper,
-		base:        base,
-		env: []string{
-			"PATH=" + agentconfig.UnitPath,
-			"UPKEEP_RUN=" + strconv.FormatUint(c.Run, 10),
-			"UPKEEP_JOB=" + c.Job,
-			"UPKEEP_STEP=" + c.Step,
-			"UPKEEP_PEER=" + c.Peer,
-			"UPKEEP_FACTS=" + base + ".facts",
-		},
-		timeout: c.Timeout,
-	}
-	if err := r.startUnit(ctx, u); err != nil {
-		return fmt.Errorf("can't start %s: %w", u.name, err)
-	}
-	return nil
+	// On disk before the command starts: after a crash, the agent must see that this number was used. The argv first:
+	// as long as it is there, the command hasn't started.
+	base := r.base(c.Run, c.N)
+	return errors.Join(writeFile(base+"."+todoExt, argv), writeFile(base+".out", nil), syncFile(r.spool))
 }
 
 // startUnit asks systemd to start a unit, again if the question may have got lost. That can't start the command twice,
@@ -294,7 +313,7 @@ func (r *Runner) follow(ctx context.Context, run uint64, n int, from int64, late
 			}
 			return unknown, ctx.Err()
 		case done:
-			if outErr != nil {
+			if outErr != nil && !waiting(base) { // one that never started may have no output file
 				e.Note = strings.TrimPrefix(e.Note+"; some of its output is lost: "+outErr.Error(), "; ")
 			}
 			return e, nil

@@ -6,10 +6,11 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 - The command runner: each command runs in its own transient systemd unit, with its output and how it ended in files in
   the run's folder, and carries on when the agent, systemd or the D-Bus bus restarts. No command is started twice, and
-  one that was stopped has failed, whatever its exit code. The agent checks the program's file again right before each
+  one that was stopped has failed, whatever its exit code. Commands get `HOME=/root`, `USER` and `LOGNAME`. The agent checks the program's file again right before each
   start. Nothing uses the runner yet. It needs systemd 236 or newer and the D-Bus system bus, and is tested against
   systemd 252 and 255 with `make systemd-test`.
-- `check-config` refuses a `runs.spool` with anything but letters, digits and `. _ - /` in it.
+- `check-config` refuses a `runs.spool` with anything but letters, digits and `. _ - /` in it, and a `/root` that others
+  can write to.
 - The Ansible role `agent` installs the D-Bus system bus on a Debian or Ubuntu without one, tells `needrestart` to leave
   running commands alone, and refuses an agent program that can't run on the machine.
 - What Upkeep is for, and what it will never do, is decision 25.

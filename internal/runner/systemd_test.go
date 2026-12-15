@@ -113,7 +113,7 @@ echo out; echo err >&2; echo out again
 printf '<%s>\n' "$@"
 echo "cwd $PWD"; readlink /proc/self/fd/0
 echo facts=1 >"$UPKEEP_FACTS"
-env | grep -E '^(PATH|HOME|UPKEEP_|JOURNAL_)' | sort
+env | grep -E '^(PATH|HOME|USER|LOGNAME|SHELL|UPKEEP_|JOURNAL_)' | sort
 yes | head -1; echo "pipe ${PIPESTATUS[0]}"
 cut -d/ -f2,3 /proc/self/cgroup
 echo "pid $PPID"; ulimit -Sn; grep -E '^Sig(Blk|Ign)' /proc/self/status
@@ -138,12 +138,15 @@ lines>
 <æ>
 cwd /
 /dev/null
+HOME=/root
+LOGNAME=root
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
 UPKEEP_FACTS=` + dir + `/01.facts
 UPKEEP_JOB=patch
 UPKEEP_PEER=ldap02.example.com
 UPKEEP_RUN=` + strconv.FormatUint(c.Run, 10) + `
 UPKEEP_STEP=post-check
+USER=root
 y
 pipe 141
 upkeep.slice/` + unitName(c.Run, 1) + `
@@ -294,6 +297,116 @@ func TestSystemdStop(t *testing.T) {
 			t.Errorf("%s: it ran more than once: %q, %v", who, b, err)
 		}
 	}
+}
+
+// A script that doesn't listen is killed, and was stopped all the same: it didn't time out.
+func TestSystemdStopStubborn(t *testing.T) {
+	r := onSystemd(t, "1")
+	c := command(script(t, "trap '' TERM; echo ready; while :; do sleep 1; done"))
+	if err := r.start(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "it is ready", func() bool {
+		b, _ := os.ReadFile(r.base(c.Run, 1) + ".out")
+		return len(b) > 0
+	})
+	sh(t, "systemctl", "stop", unitName(c.Run, 1)) // and not Stop, which notes it itself
+	if e, err := r.Attach(t.Context(), c.Run, 1, 0, func(Line) {}); err != nil || e.Exited || e.Note != noteStopped {
+		t.Errorf("%+v, %v", e, err)
+	}
+}
+
+// A script that has used up its unit's processes: upkeep-agent unit can't run when it is stopped.
+func TestSystemdNoProcessesLeft(t *testing.T) {
+	r := onSystemd(t, "1")
+	dropIn := "/run/systemd/system/upkeep-.service.d"
+	if err := os.MkdirAll(dropIn, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dropIn+"/test.conf", []byte("[Service]\nTasksMax=12\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sh(t, "systemctl", "daemon-reload")
+	defer func() {
+		_ = os.Remove(dropIn + "/test.conf")
+		sh(t, "systemctl", "daemon-reload")
+	}()
+	for _, tc := range []struct {
+		name, exit string
+		timeout    time.Duration
+		note       string
+	}{
+		{"timeout", "0", 2 * time.Second, "timed out"},
+		{"stopped", "10", time.Minute, noteStopped},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := command(script(t, "trap 'exit "+tc.exit+"' TERM; for i in 1 2 3 4 5 6 7 8 9 10; do sleep 60 & done; echo ready; wait"))
+			c.Timeout = tc.timeout
+			if err := r.start(t.Context(), c); err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, "it is ready", func() bool {
+				b, _ := os.ReadFile(r.base(c.Run, 1) + ".out")
+				return string(b) == "ready\n"
+			})
+			if tc.name == "stopped" {
+				if err := r.Stop(t.Context(), c.Run, 1); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if e, err := r.Attach(t.Context(), c.Run, 1, 0, func(Line) {}); err != nil || e.Exited || e.Note != tc.note {
+				t.Errorf("%+v, %v", e, err)
+			}
+			if out := sh(t, "journalctl", "-u", unitName(c.Run, 1), "-o", "cat", "--no-pager"); !strings.Contains(out, "failed to create new OS thread") {
+				t.Errorf("upkeep-agent unit could run after all:\n%s", out)
+			}
+		})
+	}
+}
+
+// What is on the disk when the power goes while a command runs. The container's own restart doesn't show that: the
+// kernel keeps what isn't on the disk yet. So the spool is a file system in a file, and the file is copied.
+func TestSystemdPowerCut(t *testing.T) {
+	onSystemd(t, "1")
+	dir := "/var/lib/upkeep-power" // and not below /tmp, where others can write
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mount := func(image string) string {
+		at := strings.TrimSuffix(image, ".img")
+		if err := os.MkdirAll(at, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		sh(t, "mount", "-o", "loop", image, at)
+		t.Cleanup(func() { sh(t, "umount", at) })
+		return at
+	}
+	live, cut := filepath.Join(dir, "live.img"), filepath.Join(dir, "cut.img")
+	sh(t, "truncate", "-s", "32M", live)
+	sh(t, "mkfs.ext4", "-q", live)
+	r := New(mount(live)+"/runs", testHelper)
+	c := command(script(t, "echo ready; sleep 60"))
+	if err := r.start(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "it runs", func() bool {
+		b, _ := os.ReadFile(r.base(c.Run, 1) + ".out")
+		return len(b) > 0
+	})
+	sh(t, "cp", live, cut)
+	after := New(mount(cut)+"/runs", testHelper)
+	after.systemd = &fakeSystemd{gone: isGone}
+	// What it wrote isn't on the disk yet, or it is: no matter. But it did start.
+	if e, err := after.Attach(t.Context(), c.Run, 1, 6, func(Line) {}); err != nil || e.Exited || !strings.HasPrefix(e.Note, noteCutOff) {
+		t.Errorf("%+v, %v", e, err)
+	}
+	if err := r.Stop(t.Context(), c.Run, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Attach(t.Context(), c.Run, 1, 0, func(Line) {}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the unit is gone", func() bool { return !running(t, r, c) })
 }
 
 // The program is checked when it is about to run, not only when the agent read its config.

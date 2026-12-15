@@ -174,7 +174,8 @@ transient unit over D-Bus, as `systemd-run` does, and watches it.
 - **The unit:** `upkeep-<run>-<n>.service` in `upkeep.slice`, such as
   `upkeep-1187-04.service`. Input is `/dev/null`. `PATH` is
   `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin`, the one the config
-  check uses for `#!/usr/bin/env`.
+  check uses for `#!/usr/bin/env`. `HOME` is `/root`, and `USER` and
+  `LOGNAME` are `root`.
 - **The argv:** the agent writes it to a file in the run's folder, `04.todo`.
   The unit starts the agent's own program, `upkeep-agent unit run`, which
   opens the output file, renames `04.todo` to `04.cmd`, and becomes the
@@ -189,9 +190,9 @@ transient unit over D-Bus, as `systemd-run` does, and watches it.
 - **Exit code:** at the unit's end (`ExecStopPost=`) `upkeep-agent unit
   ended` writes its result and exit status to `04.exit`.
 - **Stopped:** when systemd stops a command that still runs (`ExecStop=`),
-  because of its timeout, an abort or a shutdown, `upkeep-agent unit
-  stopping` first renames `04.cmd` to `04.stopped`. Such a command has
-  failed, also when it catches SIGTERM and exits 0.
+  for an abort or a shutdown, `upkeep-agent unit stopping` first renames
+  `04.cmd` to `04.stopped`. Such a command has failed, also when it catches
+  SIGTERM and exits 0, and so has one that was stopped at its timeout.
 - **Timeout:** `RuntimeMaxSec=` is what is left of the step's timeout. Then
   systemd sends SIGTERM to every process in the unit, and SIGKILL 30 seconds
   later.
@@ -210,9 +211,16 @@ transient unit over D-Bus, as `systemd-run` does, and watches it.
     just one process.
   - Everything a command leaves behind is in one folder, which survives the
     agent and the reboot.
+  - A script that worked by hand as root works here. Without `HOME`, `git`,
+    `restic` and `kubectl` fail or leave out their settings, and `rm -rf
+    "$HOME/.cache"` means `/.cache`.
 - **Cost:** stdout and stderr are one stream, so the UI can't show stderr in
   another colour. Lines written while the agent was down get the time the
-  agent read them, marked as caught up.
+  agent read them, marked as caught up. And root's own files in `/root`,
+  which Ansible may not manage, can change what a job does.
+- **Decided 15 December 2026,** by the three reviewers of increment 2, whom
+  the owner asked: the argv in a file, unanimously, and `HOME`, `USER` and
+  `LOGNAME`.
 - **Rejected:**
   - Running commands as the agent's own child: an agent restart kills or
     orphans them.
@@ -227,6 +235,14 @@ transient unit over D-Bus, as `systemd-run` does, and watches it.
     forgets the helpers, so the exit code is lost. Without the flag `$` must
     be doubled, and a reload just before the start gives the command other
     arguments than the config's. Tests against a real systemd showed both.
+    Refusing `$` and `;` in the config would do, as far as four versions of
+    systemd were tested. But it is a rule for every job's author, a unit that
+    is restarted runs its command again, and with SELinux systemd can't start
+    a script everywhere.
+  - No `HOME`, or a setting for it: the script would have to know, or the
+    config's author. A script can still set its own.
+  - `User=root` in the unit, for the same variables: it also sets `SHELL`, to
+    another path on each distribution.
   - A small wrapper that stays while the command runs, like Podman's conmon,
     and would also tag stderr and stamp lines while the agent is down: more of
     Upkeep's own code in the path of every command. Not now.
