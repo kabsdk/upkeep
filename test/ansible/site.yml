@@ -1,0 +1,26 @@
+---
+# The playbook the role's test runs: an agent, as people install one. The jobs and settings come from extra vars.
+- name: An Upkeep agent
+  hosts: all
+  become: true
+  gather_facts: false
+  pre_tasks:
+    - name: Create the scripts' directories
+      ansible.builtin.file:
+        path: "/usr/libexec/upkeep/{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop: [jobs, checks]
+
+    - name: Install the jobs' scripts, as kabsdk.upkeep.scripts will
+      ansible.builtin.copy:
+        content: "#!/bin/sh\nexit 0\n"
+        dest: "/usr/libexec/upkeep/{{ item }}"
+        owner: root
+        group: root
+        mode: "0755"
+      loop: [jobs/dnf-check, jobs/dnf-patch, checks/tcp]
+  roles:
+    - kabsdk.upkeep.agent

@@ -1,12 +1,13 @@
 # CLAUDE.md: standing rules for Upkeep
 
-Upkeep runs jobs on a fleet of Linux machines at the right time, and never on two members of a group at once. One
-Upkeep server decides **when**; each agent's config, written by Ansible, decides **what** a job does and **whether**
-it is safe.
+Upkeep runs the maintenance jobs you define on each Linux machine, one group member at a time, and doesn't let the
+next one start until the last is proven healthy. One Upkeep server decides **when**; each agent's config, written by
+Ansible, decides **what** a job does and **whether** it is safe.
 
-**Scope: a generic job runner** (decision 1). Upkeep knows phases, exit codes, output, groups, leases and reboots.
+**Scope: a generic job runner** (decision 1). Upkeep knows steps, exit codes, output, groups, leases and reboots.
 It never knows a package manager, a kernel, a cluster or a service: that lives in scripts. Do not add an adapter, a
-parser of a tool's output, or a rollback (decision 4).
+parser of a tool's output, or a rollback (decision 4). What else it never does, such as commands and parameters typed
+when a job runs, or workflows across machines, is decision 25.
 
 **One server, no high availability** (decision 13). Nothing about safety depends on the server. Do not propose HA.
 
@@ -60,10 +61,10 @@ Read the spec, and the decisions it points to, before changing anything.
   change it. Commands must be root-owned files that only root can write, or the agent refuses them.
 - **Fail closed.** An unknown key, a value that doesn't parse, a group whose members disagree, an agent that isn't in
   the list: refuse, and say exactly what and where.
-- **Only the lease's holder releases it**, after Post-check passes. Root on the keeper can clear it. The server never
-  can, and a timer never does.
+- **Only the lease's holder releases it**, after its closing check, the last step with the lease, has passed. Root on
+  the keeper can clear it. The server never can, and a timer never does.
 - **Facts never change what the agent does.** Only exit codes do.
-- **Every action is audited**, on the server with who asked and why, and on the agent in its job log.
+- **Every action is audited**, on the server with who asked and why, and on the agent in the systemd journal.
 - **No secrets** in logs, argv, metrics, the UI, API or CLI output. Keys never leave the machine they were made on.
 - **Each way in takes one kind of credential** (decision 19): agents a client certificate on the agent port; people
   OIDC or an API token on the people port; root its user ID on the local socket.

@@ -31,9 +31,11 @@ ansible-lint:
 # Everything a pull request must pass.
 check: fmt-check test lint ansible-lint
 
-# The Ansible role on a container with systemd, run twice: the second run changes nothing.
+# The Ansible role on containers with systemd, AlmaLinux 9 and Ubuntu 24.04: run twice, the second run changes
+# nothing; a config the agent refuses is never installed. One distribution: bash test/ansible/run.sh debian:13
 ansible-test: build
 	bash test/ansible/run.sh
+	bash test/ansible/run.sh ubuntu:24.04
 
 # The documentation site, on loopback only.
 docs:

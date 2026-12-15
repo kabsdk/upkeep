@@ -1,0 +1,60 @@
+---
+argument_specs:
+  main:
+    short_description: An Upkeep agent, with its config written from variables and checked by the agent
+    description:
+      - Installs upkeep-agent and writes /etc/upkeep/agent.yaml from the variables below. The agent checks the new config
+        (upkeep-agent check-config) before it replaces the old one, so a config it can't use is never put in place.
+      - Install the jobs' scripts before this role runs. The agent refuses a command whose file isn't there, isn't
+        root's, or can be written by anyone but root.
+      - Every run checks the installed config again, and shows the agent's warnings. A run that changes the config, or
+        would in check mode, also shows each job's steps and which of them hold the group's lease.
+      - Quote names and command arguments that YAML 1.1 reads as something else, such as "22:00", "0755" or "on". The
+        role refuses the name of a job or a step, an undo, or a part of a command, that isn't text.
+      - The agent doesn't run as a service yet; that comes with the job runner.
+    options:
+      upkeep_agent_binary:
+        type: path
+        required: true
+        description:
+          - The upkeep-agent program on the Ansible controller, such as bin/upkeep-agent from make build.
+          - Until Upkeep has packages, the role copies it to /usr/bin/upkeep-agent.
+      upkeep_agent_name:
+        type: str
+        default: "{{ inventory_hostname }}"
+        description:
+          - The agent's full DNS name, in lower case, such as ldap01.infra.example.com. It is the agent's name everywhere
+            in Upkeep and must match its certificate. It is never read from the machine.
+      upkeep_server_name:
+        type: str
+        required: true
+        description: The Upkeep server's full DNS name, as in its certificate.
+      upkeep_server_address:
+        type: str
+        default: ""
+        description: The address the agent dials, as host:port. Empty means upkeep_server_name on port 8443.
+      upkeep_agent_jobs:
+        type: dict
+        required: true
+        description:
+          - The jobs the Upkeep server may ask this agent for, by name, as in the jobs section of docs/agent.yaml.
+          - Each job has steps, a list that runs in order. A step has a name, and run or reboot. lease set to true marks the
+            steps that need the group's lease. Only you know which ones do.
+          - Each command is a list, the program's absolute path and then its arguments, such as
+            ['/usr/libexec/upkeep/jobs/dnf-patch']. run takes one such command, or a list of them. The program can't be a
+            shell, an interpreter such as python3 or a launcher such as env; give the script's own path.
+      upkeep_agent_group:
+        type: dict
+        default: {}
+        description:
+          - The group block, as in docs/agent.yaml, with name, members, peer_check and shared_check. It must be the same
+            on every member, so set it once in group_vars. The first member is the keeper.
+          - Empty for an agent in no group.
+      upkeep_agent_settings:
+        type: dict
+        default: {}
+        description:
+          - Any other part of the config, as docs/agent.yaml names it, such as reboot_limit, check_timeout, runs or metrics.
+            Left out, the agent's defaults apply.
+          - It can't set version, agent_name, upkeep_server, jobs or group; the role writes those from the variables
+            above.

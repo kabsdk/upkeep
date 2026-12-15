@@ -1,0 +1,316 @@
+// Package agentconfig reads and checks the agent's config, /etc/upkeep/agent.yaml.
+//
+// Ansible writes the file. The agent trusts it to say what each job runs, so it is read strictly: an unknown key, a
+// second document, a value that doesn't parse or a command that isn't a list is an error, never ignored. Check then
+// looks at what the values mean, and at every file a command or a key names. docs/agent.yaml is the reference.
+package agentconfig
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"go.yaml.in/yaml/v3"
+)
+
+// DefaultPath is where Ansible writes the agent's config.
+const DefaultPath = "/etc/upkeep/agent.yaml"
+
+// MaxSize is the largest config file read. A real one is a few kilobytes.
+const MaxSize = 1 << 20
+
+// Config is the agent's config. Parse fills in the defaults for whatever the file leaves out.
+type Config struct {
+	Version      int             `yaml:"version"`
+	AgentName    string          `yaml:"agent_name"`
+	UpkeepServer Server          `yaml:"upkeep_server"`
+	TLS          TLS             `yaml:"tls"`
+	Connection   Connection      `yaml:"connection"`
+	Checks       Commands        `yaml:"checks"`        // only a place for YAML anchors that several jobs use
+	CheckTimeout Duration        `yaml:"check_timeout"` // each of the group's peer and shared checks
+	Jobs         map[string]*Job `yaml:"jobs"`
+	RebootLimit  RebootLimit     `yaml:"reboot_limit"`
+	Runs         Runs            `yaml:"runs"`
+	Group        *Group          `yaml:"group"`
+	Metrics      Metrics         `yaml:"metrics"`
+	Paths        Paths           `yaml:"paths"`
+	LocalSocket  string          `yaml:"local_socket"`
+}
+
+// Server is the Upkeep server the agent dials.
+type Server struct {
+	Name    string `yaml:"name"`    // the name its certificate must carry
+	Address string `yaml:"address"` // host:port; name:8443 if left out
+}
+
+// TLS names the agent's certificate files, all written by Ansible.
+type TLS struct {
+	CA   string `yaml:"ca"`
+	Cert string `yaml:"cert"`
+	Key  string `yaml:"key"`
+	CRL  string `yaml:"crl"`
+}
+
+// Connection is how the agent keeps its stream open.
+type Connection struct {
+	Keepalive    Duration `yaml:"keepalive"`
+	ReconnectMin Duration `yaml:"reconnect_min"`
+	ReconnectMax Duration `yaml:"reconnect_max"`
+}
+
+// Job is a list of steps that the Upkeep server may ask for by the job's name. The steps, their names and which of them
+// need the group's lease are the owner's (decision 21).
+type Job struct {
+	Remote *bool   `yaml:"remote"` // nil means true: the Upkeep server may ask for it
+	Steps  []*Step `yaml:"steps"`
+}
+
+// RemoteAllowed says whether the Upkeep server may ask for the job, or only root through the local socket.
+func (j *Job) RemoteAllowed() bool { return j.Remote == nil || *j.Remote }
+
+// LeaseSteps is the stretch of the job that needs the group's lease: the index of its first step, and the one after
+// its last. Both are 0 when no step needs it. Check refuses a step in between that isn't marked.
+func (j *Job) LeaseSteps() (from, to int) {
+	for i, s := range j.Steps {
+		if s == nil || !s.NeedsLease() {
+			continue
+		}
+		if to == 0 {
+			from = i
+		}
+		to = i + 1
+	}
+	return from, to
+}
+
+// NoReturn is the index of the job's point of no return, the first step with the lease and without an undo, or -1. Once
+// it has started, nobody can abort the job.
+func (j *Job) NoReturn() int {
+	for i, s := range j.Steps {
+		if s != nil && s.NeedsLease() && s.Undo == "" {
+			return i
+		}
+	}
+	return -1
+}
+
+// Step is one step of a job: commands to run, or the reboot.
+type Step struct {
+	Name    string   `yaml:"name"`
+	Lease   *bool    `yaml:"lease"`   // true: only with the group's lease; nil is false, and Check asks where that looks forgotten
+	Run     Run      `yaml:"run"`     // one command, or a list of them
+	Reboot  Reboot   `yaml:"reboot"`  // instead of run; the agent reboots by itself
+	Undo    string   `yaml:"undo"`    // the later step that also runs when the run ends early after this one started
+	Timeout Duration `yaml:"timeout"` // for one try of the step, all its commands together
+	Retry   *Retry   `yaml:"retry"`   // nil means a failure is final
+}
+
+// NeedsLease says whether the step runs only with the group's lease.
+func (s *Step) NeedsLease() bool { return s.Lease != nil && *s.Lease }
+
+// ClosingCheck is the index of the step that decides whether the lease may be given back, or -1 when the job has none:
+// the last step with the lease. It may run again, when a run ends early and for upkeep unblock, so it must have a
+// retry, which says that it can. It is never a reboot, the point of no return or a step that puts things back.
+func (j *Job) ClosingCheck() int {
+	_, to := j.LeaseSteps()
+	if to == 0 {
+		return -1
+	}
+	last := j.Steps[to-1]
+	if last.Retry == nil || to-1 == j.NoReturn() || slices.ContainsFunc(j.Steps, func(s *Step) bool { return s.Undo == last.Name }) {
+		return -1
+	}
+	return to - 1
+}
+
+// Reboot says when a reboot step reboots the machine.
+type Reboot string
+
+// The values of reboot:.
+const (
+	RebootIfRequested Reboot = "if_requested" // when an earlier step exited 10
+	RebootAlways      Reboot = "always"
+)
+
+// Retry is how a step that fails is tried again.
+type Retry struct {
+	Every Duration `yaml:"every"`
+	For   Duration `yaml:"for"`
+}
+
+// RebootLimit is how soon the machine may reboot again, and how long a boot may take.
+type RebootLimit struct {
+	MinUptime   Duration `yaml:"min_uptime"`
+	Window      string   `yaml:"window"` // "02:00-05:00" local time, or empty for any time
+	BootTimeout Duration `yaml:"boot_timeout"`
+}
+
+// Runs is where the agent keeps each run's output, and for how long.
+type Runs struct {
+	Spool     string   `yaml:"spool"`
+	Keep      Duration `yaml:"keep"`
+	MaxOutput Size     `yaml:"max_output"`
+}
+
+// Group is the group block, identical on every member. Its JSON is what Hash hashes: a list left out and an empty
+// one are the same.
+type Group struct {
+	Name        string   `yaml:"name" json:"name"`
+	Members     []string `yaml:"members" json:"members"`
+	PeerCheck   Commands `yaml:"peer_check" json:"peer_check,omitempty"`
+	SharedCheck Commands `yaml:"shared_check" json:"shared_check,omitempty"`
+}
+
+// Keeper is the member that holds the group's lease file: the first one.
+func (g *Group) Keeper() string {
+	if len(g.Members) == 0 {
+		return ""
+	}
+	return g.Members[0]
+}
+
+// Metrics is where the agent writes its metrics for node_exporter.
+type Metrics struct {
+	Textfile string `yaml:"textfile"`
+}
+
+// Paths is where the agent keeps its state. Its job log is the systemd journal (decision 20).
+type Paths struct {
+	State string `yaml:"state"`
+}
+
+// Command is an argv list: the program's absolute path, then its arguments. Never a shell string.
+type Command []string
+
+// UnmarshalYAML reads a command. Parse has already checked its shape, and said where it is wrong.
+func (c *Command) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind != yaml.SequenceNode {
+		return typeError(n, "a command is a list, never a string")
+	}
+	argv := []string{} // not nil: "run: []" is an empty command, which Check refuses, not a missing one
+	for _, e := range n.Content {
+		e = resolveAlias(e)
+		if e.Kind != yaml.ScalarNode {
+			return typeError(e, "each part of a command is a single value")
+		}
+		argv = append(argv, e.Value)
+	}
+	*c = argv
+	return nil
+}
+
+// Commands is a list of commands, such as peer_check.
+type Commands []Command
+
+// Run is what a step runs: one command, or a list of commands that run in order.
+type Run []Command
+
+// UnmarshalYAML reads a step's run. A list whose first part is a list is a list of commands; any other is one command.
+// Parse has already checked its shape.
+func (r *Run) UnmarshalYAML(n *yaml.Node) error {
+	if !isCommandList(n) {
+		var c Command
+		if err := c.UnmarshalYAML(n); err != nil {
+			return err
+		}
+		*r = Run{c}
+		return nil
+	}
+	out := make(Run, 0, len(n.Content))
+	for _, e := range n.Content {
+		var c Command
+		if err := c.UnmarshalYAML(resolveAlias(e)); err != nil {
+			return err
+		}
+		out = append(out, c)
+	}
+	*r = out
+	return nil
+}
+
+// isCommandList says whether run holds a list of commands, and not one command: its first part isn't a single value.
+func isCommandList(n *yaml.Node) bool {
+	return n.Kind == yaml.SequenceNode && len(n.Content) > 0 && resolveAlias(n.Content[0]).Kind != yaml.ScalarNode
+}
+
+func resolveAlias(n *yaml.Node) *yaml.Node {
+	for n.Kind == yaml.AliasNode && n.Alias != nil {
+		n = n.Alias
+	}
+	return n
+}
+
+// typeError is how a value's own decoder reports a problem: decoding goes on, so every problem is found at once.
+func typeError(n *yaml.Node, msg string) error {
+	return &yaml.TypeError{Errors: []string{fmt.Sprintf("line %d: %s", n.Line, msg)}}
+}
+
+func (c Command) String() string { return "[" + strings.Join(c, " ") + "]" }
+
+// Defaults, as docs/agent.yaml gives them.
+const (
+	defaultPort         = "8443"
+	defaultKeepalive    = 20 * time.Second
+	defaultReconnectMin = time.Second
+	defaultReconnectMax = time.Minute
+	defaultCheckTimeout = 2 * time.Minute
+	defaultStepTimeout  = time.Hour
+	defaultRetryEvery   = 30 * time.Second
+	defaultRetryFor     = time.Hour
+	defaultMinUptime    = 2 * time.Hour
+	defaultBootTimeout  = 15 * time.Minute
+	defaultKeep         = 30 * 24 * time.Hour
+	defaultMaxOutput    = 5 << 20
+	defaultSpool        = "/var/lib/upkeep/runs"
+	defaultState        = "/var/lib/upkeep"
+	defaultSocket       = "/run/upkeep/agent.sock"
+	defaultCA           = "/etc/upkeep/tls/ca.pem"
+	defaultCert         = "/etc/upkeep/tls/agent.pem"
+	defaultKey          = "/etc/upkeep/tls/agent.key"
+	defaultCRL          = "/etc/upkeep/tls/crl.pem"
+)
+
+func (c *Config) applyDefaults() {
+	if c.UpkeepServer.Address == "" && c.UpkeepServer.Name != "" {
+		c.UpkeepServer.Address = c.UpkeepServer.Name + ":" + defaultPort
+	}
+	str(&c.TLS.CA, defaultCA)
+	str(&c.TLS.Cert, defaultCert)
+	str(&c.TLS.Key, defaultKey)
+	str(&c.TLS.CRL, defaultCRL)
+	c.Connection.Keepalive.orDefault(defaultKeepalive)
+	c.Connection.ReconnectMin.orDefault(defaultReconnectMin)
+	c.Connection.ReconnectMax.orDefault(defaultReconnectMax)
+	c.CheckTimeout.orDefault(defaultCheckTimeout)
+	for _, j := range c.Jobs {
+		if j == nil {
+			continue
+		}
+		for _, s := range j.Steps {
+			if s == nil || s.Reboot != "" {
+				continue
+			}
+			s.Timeout.orDefault(defaultStepTimeout)
+			if s.Retry != nil {
+				s.Retry.Every.orDefault(defaultRetryEvery)
+				s.Retry.For.orDefault(defaultRetryFor)
+			}
+		}
+	}
+	c.RebootLimit.MinUptime.orDefault(defaultMinUptime)
+	c.RebootLimit.BootTimeout.orDefault(defaultBootTimeout)
+	str(&c.Runs.Spool, defaultSpool)
+	c.Runs.Keep.orDefault(defaultKeep)
+	if !c.Runs.MaxOutput.set {
+		c.Runs.MaxOutput = Size{Bytes: defaultMaxOutput}
+	}
+	str(&c.Paths.State, defaultState)
+	str(&c.LocalSocket, defaultSocket)
+}
+
+func str(s *string, def string) {
+	if *s == "" {
+		*s = def
+	}
+}
