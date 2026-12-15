@@ -1230,13 +1230,13 @@ function cfgYaml(a){
   L.push(`  ${j}:`,'    steps:');const S=stepsOf({...a,grp:null},j),back=S.find(x=>x.k==='undrain')?.name;let first=true;
   for(const x of S){
    L.push(`      - name: ${x.name}`);if(d.disruptive&&x.k!=='pre')L.push('        lease: true');
-   if(x.k==='drain'&&first&&back){L.push(`        undo: ${back}`);first=false}
+   if(x.k==='drain'&&back){L.push(`        undo: ${first?back:'none'}`);first=false}
    if(x.k==='reboot')L.push(`        reboot: ${d.reboot}`);
    else if(x.cmds.length===1)L.push(`        run: ${q(x.cmds[0])}`);else L.push('        run:',...x.cmds.map(c=>`          - ${q(c)}`));
    if(x.k==='post'&&d.disruptive)L.push(`        retry: {every: ${dur(d.retry?.every||30)}, for: ${dur(d.retry?.give||3600)}}`);
   }
  }
- L.push('',`reboot_limit: {min_uptime: 2h, window: ${a.x.window?`"${a.x.window}"`:'null'}, boot_timeout: 15m}`);
+ L.push('',`reboot_limit: {min_uptime: 2h, ${a.x.window?`window: "${a.x.window}", `:''}boot_timeout: 15m}`);
  if(a.grp){const g=G[a.grp];L.push('','group:',`  name: ${g.name}`,'  members:',...(a.tamper?[`    - ${a.id}    # changed by hand on this machine`]:g.members.map(m=>'    - '+m)),...arr('peer_check',GRP[g.name].peer,'  '),...arr('shared_check',GRP[g.name].shared,'  '))}
  return L.join('\n');
 }

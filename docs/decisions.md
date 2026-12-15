@@ -245,8 +245,8 @@ changed in the UI too, and Upkeep isn't tied to Ansible.
   - What Upkeep may run, and on which machines, is decided in files that root
     on each machine controls. Someone with only the UI can't add a machine or
     change what runs.
-  - Timing changes more often and is harmless to get wrong, so people change
-    it where they see it.
+  - Timing changes more often, and a mistake in it runs nothing new, so people
+    change it where they see it.
   - One document with a revision stops the UI, `upkeepctl` and other programs
     from silently overwriting each other.
 - **Rejected:**
