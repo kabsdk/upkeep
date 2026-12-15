@@ -103,6 +103,8 @@ var (
 	commandType  = reflect.TypeFor[Command]()
 	commandsType = reflect.TypeFor[Commands]()
 	runType      = reflect.TypeFor[Run]()
+	stepType     = reflect.TypeFor[Step]()
+	stepsType    = reflect.TypeFor[[]*Step]()
 )
 
 // required are the keys a config can't leave out, with an example of each.
@@ -183,17 +185,36 @@ func (w *walker) check(n *yaml.Node, t reflect.Type, path string, at use) {
 			w.add(path, at, n, "expected "+wanted(t.String())+", got "+got(n.ShortTag(), n.Value))
 			return
 		}
+		names := map[string]bool{}
 		for i, e := range n.Content {
 			p := fmt.Sprintf("%s[%d]", path, i)
 			if isNull(e) {
 				w.add(p, at, e, "has no value; if you mean the text, quote it")
 				continue
 			}
+			if name := nameOf(e); t == stepsType && stepName.MatchString(name) && !names[name] {
+				names[name] = true
+				p = fmt.Sprintf("%s[%s]", path, name) // as checkJob names it
+			}
 			w.check(e, t.Elem(), p, at)
 		}
 	default:
 		w.leaf(n, t, path, at)
 	}
+}
+
+// nameOf is the value of a mapping's key name, or "".
+func nameOf(n *yaml.Node) string {
+	n = resolveAlias(n)
+	if n.Kind != yaml.MappingNode {
+		return ""
+	}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if v := resolveAlias(n.Content[i+1]); n.Content[i].Value == "name" && v.Kind == yaml.ScalarNode {
+			return v.Value
+		}
+	}
+	return ""
 }
 
 func isLeaf(t reflect.Type) bool {
@@ -220,7 +241,11 @@ func (w *walker) mapping(n *yaml.Node, t reflect.Type, path string, at use) {
 		} else if f, ok := fieldByTag(t, k.Value); ok {
 			vt = f.Type
 		} else {
-			w.add(path, at, k, "unknown key "+k.Value+suggest(k.Value, keysAt(path)))
+			msg := suggest(k.Value, keysAt(path))
+			if _, ok := fieldByTag(stepType, k.Value); ok && t == reflect.TypeFor[Job]() {
+				msg = "; it belongs to a step, in the list under steps"
+			}
+			w.add(path, at, k, "unknown key "+k.Value+msg)
 			continue
 		}
 		if isNull(v) {
@@ -231,6 +256,10 @@ func (w *walker) mapping(n *yaml.Node, t reflect.Type, path string, at use) {
 				msg = "has no value; give one, such as " + ex
 			}
 			w.add(p, at, k, msg)
+			continue
+		}
+		if r := resolveAlias(v); t == stepType && r.Kind == yaml.ScalarNode && r.Value == "" {
+			w.add(p, at, k, "is empty; give a value, or leave the key out")
 			continue
 		}
 		w.check(v, vt, p, at)
@@ -498,6 +527,8 @@ func wanted(goType string) string {
 		return "a step: its keys, such as name and run"
 	case "[]*agentconfig.Step":
 		return "a list of steps, each with a name and run or reboot"
+	case "agentconfig.Retry":
+		return "how often to try again and for how long, such as {every: 30s, for: 1h}"
 	case "map[string]*agentconfig.Job":
 		return "the jobs: each one's name, and under it its keys"
 	case "agentconfig.Config":

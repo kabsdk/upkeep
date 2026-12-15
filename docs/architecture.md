@@ -104,10 +104,10 @@ after it, and a machine with nothing to drain has no step for it.
 | `name` | A lower-case letter, then up to 31 lower-case letters, digits and hyphens; its own within the job. Shown everywhere |
 | `run` | One command, or a list of commands that run in order. The step fails at the first that fails |
 | `reboot` | Instead of `run`: `always`, or `if_requested`, when an earlier step exited 10. At most one in a job |
-| `lease: true` | The machine may be down or half changed in this step |
+| `lease: true` | The machine may be down or half changed in this step, or the step checks that it is healthy again |
 | `undo` | The later step that puts back what this one did, or `none` if it leaves nothing to put back |
 | `timeout` | For one try of the step, all its commands together. 1 hour |
-| `retry` | Try the step again when it fails, such as `{every: 30s, for: 1h}`. Left out, a failure is final |
+| `retry` | Try the step again when it fails, such as `{every: 30s, for: 1h}`. Left out, a failure is final. The first step after a reboot needs it: services may still be starting |
 
 **The lease is the owner's to mark.** Only the owner knows which steps take
 the machine down. The agent takes the lease before the first step with
@@ -123,9 +123,15 @@ lease to take, and the mark says the same: from here the machine may be down.
 | When | What happens | If it fails |
 |---|---|---|
 | Before the first step with the lease, in a group | The peer and shared checks, then it asks the keeper for the lease | Deferred. No step with the lease has started |
-| Before a reboot | The reboot limit, and in a group the peer checks again | The reboot is skipped, and the run ends as "reboot pending" |
+| Before a reboot | The reboot limit, and in a group the peer checks again | Only the reboot is skipped. The steps after it run as usual, and the result is "reboot pending" |
 | After a reboot | It carries on with the next step | Not back within `boot_timeout`: Blocked |
 | After the last step with the lease, in a group | The shared checks, as part of that step and retried with it. Then it gives the lease back | Blocked |
+
+**The closing check** is the last step with the lease, such as `post-check`.
+It decides whether the next member may go, so it passes only with exit 0 or
+10. It also runs when a run ends early, and for `upkeep unblock`. If the last
+step with the lease is a reboot or the change itself, there is no closing
+check, only the shared checks, and `check-config` warns about it.
 
 **One job at a time.** An agent that is running a job refuses another.
 
@@ -140,13 +146,16 @@ whoever controls it, can start every other job at any time.
   that nobody else can write.
 - Exit codes, the same in every step:
   - `0`: ok.
-  - `10`: ok, and a reboot is needed. The job's reboot step does it. A job
-    without one ends as "reboot pending".
+  - `10`: ok, and a reboot is needed. The job's reboot step does it. If there
+    is none, or it has passed already, the run ends as "reboot pending".
   - `11`: nothing to do, so skip the rest of the job.
   - `12`: not now, try the job again later.
   - Anything else, a signal or a timeout: failed.
-- With `11` and `12` a step says that it changed nothing itself. They call the
-  job off, as described below.
+- With `11` and `12` a command says that it changed nothing itself. They end
+  the run early, as described below.
+- So a command is a script that keeps to this. A tool whose own exit codes mean
+  something else, such as rsync's 10, 11 and 12, needs a script around it.
+- A peer check or a shared check passes only with `0`.
 - Scripts never reboot the machine themselves. They exit 10, and the agent
   reboots it.
 - Scripts get `UPKEEP_RUN`, `UPKEEP_JOB`, `UPKEEP_STEP`, `UPKEEP_PEER` and
@@ -155,19 +164,30 @@ whoever controls it, can start every other job at any time.
 - Each step has a timeout. At the timeout every process the script started
   gets SIGTERM, then SIGKILL after 30 seconds.
 
-**Calling a job off.** Exit 11 or 12, or a person's abort, ends a job early
-and leaves the machine as it was:
+**When a run ends early.** A script can end it (exit 11 or 12), a person can
+abort it, the lease may not be free, and a step without the lease can fail.
+Then the agent puts back what was done:
 
-1. The step that runs is stopped, if a person aborted it.
-2. Every step named by the `undo` of a step that has started runs, once each
-   and in the job's order.
-3. The shared checks run, and the lease is given back.
+1. After an abort, a step that has an undo step finishes first: a whole
+   failover is easier to put back than half of one. Any other step is stopped.
+2. The undo steps of all steps that have started run, in the job's order. One
+   that has already run in its own place doesn't run again.
+3. If the agent has the lease, it runs the closing check, unless that was one
+   of them, and the shared checks. Then it gives the lease back.
 
-That works until the point of no return: the first step with the lease and
-without an `undo`, such as `patch`. Once it has started, an abort is refused,
-because the machine may be half updated. Once it has passed, exit 11 and 12
-are failures like any other. A check between two steps says `undo: none`, so
-that it isn't taken for that point. An `undo` that fails blocks the agent.
+Here only exit 0 or 10 passes. Anything else blocks the agent if it has the
+lease. None of this can be aborted.
+
+**The point of no return** is the first step with the lease and without an
+`undo`, such as `patch`. From there the run goes on to its end:
+
+- Once the step has started, an abort is refused, because the machine may be
+  half updated.
+- Exit 11 or 12 from its first command, at the first try, still ends the run
+  early. After that, 11 means that there was nothing to do here, and the run
+  goes on. 12 is a failure.
+- A check that comes before it says `undo: none`, so that the check isn't
+  taken for that point.
 
 ```yaml
 - name: failover
@@ -179,6 +199,9 @@ that it isn't taken for that point. An `undo` that fails blocks the agent.
   undo: none                            # it only looks
   run: [/usr/local/libexec/pg-cluster-ok]
 ```
+
+**When a step with the lease fails,** nothing more runs, no undo either: the
+agent is blocked, and a person looks at it.
 
 **How a command runs.** The agent starts each command of a step as a
 transient systemd unit over D-Bus, as `systemd-run` does
@@ -198,7 +221,8 @@ The agent reads the output file as it grows, stamps each line and sends it.
 If the agent restarts, the command carries on, and the agent picks up where it
 stopped: it follows the file of a unit that still runs, and reads `.exit` for
 one that has ended. A command with neither a unit nor an `.exit` was cut off by
-a reboot that nobody asked for. Its step has failed, and isn't tried again.
+a reboot that nobody asked for. `<n>` counts every command the run starts,
+retries and undo steps included, so an old `.exit` is never read twice.
 
 **Facts.** A script may write `key=value` lines to the file in `$UPKEEP_FACTS`.
 For example, `dnf-check` writes `updates.pending=12`, `updates.security=3` and
@@ -220,8 +244,12 @@ its own reboot:
 2. It writes the run, the step and its boot ID to disk.
 3. It reboots.
 4. On start, it reads that note before it dials. A new boot ID means it
-   carries on with the step after the reboot. A boot ID that changed in the
-   middle of any other step is an unexpected reboot, and that step has failed.
+   carries on with the step after the reboot.
+
+A new boot ID without that note is an unexpected reboot, also between two
+steps or while the agent waits for a retry. The run has failed, and nothing is
+tried again: the agent is blocked if it was between the first and the last
+step with the lease.
 
 **Results.**
 
@@ -229,18 +257,17 @@ its own reboot:
 |---|---|
 | Succeeded | Everything passed |
 | Succeeded, reboot pending | A step asked for a reboot, but the reboot limit or a peer check said no, or the job has no reboot step. The next run tries again |
-| Nothing to do | A script exited 11, and what the steps before it did was put back |
+| Nothing to do | A script exited 11 and ended the run. What was done was put back |
 | Deferred | Not now: a peer is unhealthy, the lease is taken, or a script exited 12. What was done was put back |
 | Refused | Not started: no such job, offline or quarantined, another job is running, blocked (for a job that needs the lease), group disagrees |
 | Aborted | Stopped by a person, and what was done was put back |
-| Failed | A step that doesn't need the lease failed. The lease isn't held, and the agent takes other jobs |
+| Failed | A step without the lease failed. What was done was put back, and the agent takes other jobs |
 | Blocked | A step with the lease failed, so the machine may be down or half changed. The agent keeps the lease, alerts and takes no more jobs that need it until root runs `upkeep unblock` |
 
 There is no rollback. A blocked agent needs a person, and that person decides
-what to undo. `upkeep unblock` then runs the job's last step with the lease
-again, with the shared checks, and gives the lease back if they pass. If that
-step is a reboot, it runs only the shared checks, and doesn't reboot. So the
-last step with the lease should be the one that checks the machine.
+what to undo, and does by hand what the steps that didn't run would have done,
+such as an uncordon. `upkeep unblock` then runs the closing check and the
+shared checks, and gives the lease back if they pass.
 
 **Output.** The agent streams each step's start and end, each command's
 exit code, and every line the command writes, stdout and stderr together in
@@ -299,8 +326,8 @@ of every run, so a machine that changed under an unchanged config is found.
   document, a value that doesn't parse, a command written as a string, a step
   that does nothing or has another step's name, a reboot without the lease or
   with nothing that could ask for it, a step without the lease between two
-  that have it, an `undo` that isn't a later step or comes after the point of
-  no return, `{peer}` outside the peer checks, and a group this agent isn't
+  that have it, an `undo` that isn't a later step, has the lease when its step
+  doesn't or comes after the point of no return, `{peer}` outside the peer checks, and a group this agent isn't
   in.
 - **Files:** a command's program, and every directory above it, must be root's
   and writable by root only. Symbolic links are followed as the kernel follows
@@ -318,12 +345,15 @@ of every run, so a machine that changed under an unchanged config is found.
   shell, an interpreter such as `python3`, or a launcher such as `env`,
   `nice` or `sudo`. The agent checks the program, and couldn't check what it
   is told to run. The script's own path goes there, and its `#!` line says
-  what runs it. This catches mistakes. Root can still write any script.
+  what runs it. This catches mistakes. Root can still write any script. A
+  second command written as one string is refused too.
 - **Warnings:** a certificate file that isn't there yet, a metrics
   directory that is missing or not root's, a directory above the
-  installed config that others can write, a reboot that no step checks
-  afterwards, and an argument that is a program, which may have been meant as
-  a second command. The agent still runs local jobs,
+  installed config that others can write, and an argument that is a program,
+  which may have been meant as a second command. Also what looks like a
+  forgotten `lease: true` or `retry`: a job that gives the lease back without a
+  closing check, a reboot that only steps without the lease could ask for, and
+  a step with one try right after a reboot. The agent still runs local jobs,
   and says what it can't do.
 - **Every problem names the field,** such as
   `jobs.patch.steps[post-check].run`, what is wrong
@@ -336,7 +366,8 @@ of every run, so a machine that changed under an unchanged config is found.
 So someone with access to Upkeep alone can start the jobs an agent has, see
 status and change schedules. They can't run anything else, change a script,
 take an agent out of its group or take a whole group down. They can still
-reboot single agents when those agents' limits allow, and delay jobs.
+reboot single agents when those agents' limits allow, abort runs before their
+point of no return, and delay jobs.
 
 **Set up by Ansible, configured through the API, run from the UI**
 ([decision 18](decisions.md)):
@@ -390,8 +421,8 @@ group:
 - **Taking it.** The keeper takes it by writing its own name. Any other
   member asks the keeper through the Upkeep server. The keeper writes the
   file first, then sends a grant signed with its own key.
-- **Giving it back.** Only the holder releases it, after its last step with
-  the lease has passed, or after what it did was put back. A timer never releases it. Only root on the keeper can clear it by
+- **Giving it back.** Only the holder releases it, after its closing check and
+  the shared checks have passed. A timer never releases it. Only root on the keeper can clear it by
   hand, with `upkeep lease clear`. The Upkeep server never can.
 - **Any size.** Every member asks the same keeper, so only one member is down
   at a time. If the keeper itself is down, nobody gets the lease, which is

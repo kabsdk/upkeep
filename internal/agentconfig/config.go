@@ -83,6 +83,17 @@ func (j *Job) LeaseSteps() (from, to int) {
 	return from, to
 }
 
+// NoReturn is the index of the job's point of no return, the first step with the lease and without an undo, or -1. Once
+// it has started, nobody can abort the job.
+func (j *Job) NoReturn() int {
+	for i, s := range j.Steps {
+		if s != nil && s.Lease && s.Undo == "" {
+			return i
+		}
+	}
+	return -1
+}
+
 // Step is one step of a job: commands to run, or the reboot.
 type Step struct {
 	Name    string   `yaml:"name"`

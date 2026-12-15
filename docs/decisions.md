@@ -61,8 +61,8 @@ run and the time they came from.
 
 When a step with the lease fails, the agent is **blocked**. It keeps the
 lease, alerts, and takes no more jobs that need it until root on the machine
-runs `upkeep unblock`. That runs the job's last step with the lease again, and
-releases the lease if it passes.
+runs `upkeep unblock`. That runs the job's closing check again, and releases
+the lease if it passes.
 
 - **Why:** a real rollback isn't available on these machines. `dnf history
   undo` fails once the mirrors drop old versions, scriptlets and data
@@ -114,8 +114,9 @@ group block is identical on every member, and each agent sends its hash.
 
 The keeper is the first agent in `members`. Its file
 `/var/lib/upkeep/lease/<group>.json` says `free` or who holds the lease. Only
-the holder releases it, after its last step with the lease has passed. Root on
-the keeper can clear it by hand. The Upkeep server never can.
+the holder releases it, after its last step with the lease, the closing check,
+has passed. Root on the keeper can clear it by hand. The Upkeep server never
+can.
 
 - **Why:** a single place that says who holds the lease, and it fails the
   right way: if the keeper is down, a member is already down.
@@ -353,6 +354,7 @@ jobs:
       - name: failback
         lease: true
         run: [/usr/local/libexec/pg-failback]
+        retry: {every: 30s, for: 15m}
       - name: post-check
         lease: true
         run: [/usr/local/libexec/pg-cluster-ok]
@@ -370,33 +372,36 @@ jobs:
 - **The risk, and what limits it.** With fixed phases, a patch always needed
   the lease. Now a forgotten `lease: true` lets two members go down at once,
   and Upkeep can't know that a script is dangerous. So `check-config` refuses
-  a reboot without the lease and a gap between two steps that have it, and
-  prints each job's steps with those that hold the lease. The UI marks them.
+  a reboot without the lease and a gap between two steps that have it. It
+  warns when nothing checks the machine before the lease goes back, and when
+  only steps without the lease could ask for a reboot. It prints each job's
+  steps with those that hold the lease, the Ansible role shows that whenever a
+  config changes, and the UI marks them.
 - **Rejected:** the owner's names inside Upkeep's own sections (`drain`,
   `run`, `undrain` and so on), as this decision first said. Safer by default,
   but the owner has to learn Upkeep's words to describe their own work.
 
 **What the phases gave for free** needed rules of its own. They follow from
 the decision, but the owner hasn't confirmed each of them. They bind from the
-increment that runs jobs (increment 3), and can change until then:
+increment that runs jobs (increment 3), and can change until then. The full
+text is in [architecture.md](architecture.md), "Jobs and steps".
 
-1. **What a failure means.** In a step without the lease: Failed, and nothing
-   more. In one with it: Blocked, and the lease stays held. Failed doesn't
-   claim that nothing changed, since only the script knows that.
+1. **What a failure means.** In a step with the lease: Blocked, and the lease
+   stays held. In one without it: Failed, what was done is put back, and the
+   agent takes other jobs.
 2. **What puts things back.** `undo: failback` names a later step that also
-   runs when the job is called off: by exit 11 or 12, or by an abort. `undo:
-   none` says that there is nothing to put back, as after a check. The first
-   step with the lease and without an `undo` is the point of no return. Once
-   it has started an abort is refused. Once it has passed, exit 11 and 12 are
-   failures.
-3. **What is tried again.** Only a step with `retry`. The shared checks, which
-   run before the lease is released, are tried again with the last step that
-   has the lease.
-4. **What `upkeep unblock` runs.** That same last step and the shared checks,
-   never a reboot.
-5. **Exit 10 from any step** asks for the job's reboot step. A job without one
-   ends as "reboot pending".
-6. **One job at a time.** An agent that runs a job refuses another.
+   runs when the run ends early: by exit 11 or 12, by an abort, or because a
+   step without the lease failed. `undo: none` says that there is nothing to
+   put back, as after a check.
+3. **The point of no return** is the first step with the lease and without an
+   `undo`. From there a run can't be aborted, and goes on to its end.
+4. **The closing check** is the last step with the lease. The lease is never
+   given back without it: not at the end, not when a run ends early, and not
+   by `upkeep unblock`, which runs the same step.
+5. **What is tried again.** Only a step with `retry`.
+6. **A reboot that isn't allowed now** is skipped alone. The steps after it
+   run, and the result says "reboot pending".
+7. **One job at a time.** An agent that runs a job refuses another.
 
 ## Proposed: waiting for your OK
 
@@ -425,7 +430,10 @@ says what runs it.
   its arguments: `python3` is root's, and `/srv/backup.py` may be anybody's.
   `sh -c` is also the shell string that Upkeep never runs.
 - **What it isn't:** a defence against root. It catches a mistake, from a list
-  of the usual programs.
+  of the usual programs. An argument that is a program itself gets a warning,
+  which says so if others can write that file.
+- **A script of your own** may have such a name, such as a check called `time`:
+  the agent checks the interpreter in its `#!` line.
 
 ## Still open
 

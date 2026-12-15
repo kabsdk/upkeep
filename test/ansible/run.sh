@@ -72,6 +72,8 @@ all:
         - [/usr/libexec/upkeep/checks/tcp, "{peer}:443"]
 EOF
 cat >"$work/jobs.yml" <<'EOF'
+ports: ["127.0.0.1:443", "127.0.0.1:80"]
+service_checks: "{{ ['/usr/libexec/upkeep/checks/tcp'] | product(ports) | list }}"
 upkeep_agent_jobs:
   find-updates:
     steps:
@@ -81,18 +83,24 @@ upkeep_agent_jobs:
   patch:
     steps:
       - name: pre-check
-        run:
-          - [/usr/libexec/upkeep/checks/tcp, "127.0.0.1:443"]
-          - [/usr/libexec/upkeep/checks/tcp, "127.0.0.1:80"]
+        run: "{{ service_checks }}"
+      - name: pause
+        lease: true
+        undo: resume
+        run: [/usr/libexec/upkeep/checks/tcp, pause]
       - name: patch
         lease: true
         run: [/usr/libexec/upkeep/jobs/dnf-patch]
       - name: reboot
         lease: true
         reboot: if_requested
+      - name: resume
+        lease: true
+        run: [/usr/libexec/upkeep/checks/tcp, resume]
+        retry: {every: 30s, for: 15m}
       - name: post-check
         lease: true
-        run: [/usr/libexec/upkeep/checks/tcp, "127.0.0.1:443"]
+        run: "{{ service_checks }}"
         retry: {every: 30s, for: 1h}
 upkeep_agent_settings:
   reboot_limit: {min_uptime: 2h, window: "02:00-05:00"}
@@ -114,7 +122,10 @@ out=$(docker exec "$name" upkeep-agent check-config) || fail "1: the agent refus
 grep -q '^/etc/upkeep/agent.yaml: ok$' <<<"$out" || fail "1: check-config said: $out"
 grep -q 'group   web: 2 members, keeper web01.test.example' <<<"$out" || fail "1: no group in: $out"
 grep -q 'find-updates  list-updates; never with the lease$' <<<"$out" || fail "1: no find-updates in: $out"
-grep -q 'patch         pre-check; with the lease: patch, reboot (if requested), post-check$' <<<"$out" || fail "1: no patch in: $out"
+patch1='patch         pre-check; with the lease: pause, patch, reboot (if requested), resume, post-check; can be called off until patch'
+grep -qF "$patch1" <<<"$out" || fail "1: no patch in: $out"
+docker exec "$name" grep -A20 'name: post-check' /etc/upkeep/agent.yaml | grep -q '127.0.0.1:80' || fail "1: the shared list of checks isn't in the config"
+grep -qF "$patch1" "$work/1.log" || { cat "$work/1.log"; fail "1: the run doesn't show which steps hold the lease"; }
 [ "$(docker exec "$name" stat -c '%U:%G %a' /etc/upkeep/agent.yaml)" = "root:root 640" ] || fail "1: owner or mode"
 [ "$(docker exec "$name" stat -c '%U:%G %a' /usr/bin/upkeep-agent)" = "root:root 755" ] || fail "1: the program"
 docker exec "$name" grep -q 'window: 02:00-05:00' /etc/upkeep/agent.yaml || fail "1: the settings aren't in the config"
@@ -124,6 +135,7 @@ ok "1: the first run, as deploy with sudo, installs the agent and a config it ac
 # 2. Run again: nothing changes.
 play "$work/2.log" || { cat "$work/2.log"; fail "2: the second run failed"; }
 [ "$(changed "$work/2.log")" = 0 ] || { cat "$work/2.log"; fail "2: the second run changed something"; }
+if grep -q 'with the lease' "$work/2.log"; then fail "2: the jobs are shown although nothing changed"; fi
 ok "2: a second run changes nothing"
 
 # 3. A job whose script isn't there: refused by the agent, and the installed config is left alone.
@@ -149,12 +161,16 @@ grep -q 'upkeep_agent_settings sets agent_name' "$work/4.log" || { cat "$work/4.
 [ "$(config_sum)" = "$before" ] || fail "4: the installed config changed"
 ok "4: settings can't overwrite what the role writes"
 
-# 5. A new job.
+# 5. A new job. In check mode the run shows that a step lacks the lease, and what the agent warns about.
+forgot='{"upkeep_agent_jobs": {"patch": {"steps": [{"name": "patch", "run": ["/usr/libexec/upkeep/jobs/dnf-patch"]}, {"name": "reboot", "lease": true, "reboot": "if_requested"}]}}}'
+play "$work/5c.log" --check -e "$forgot" || { cat "$work/5c.log"; fail "5: the run in check mode failed"; }
+grep -q 'patch  patch; with the lease: reboot (if requested)' "$work/5c.log" || { cat "$work/5c.log"; fail "5: check mode doesn't show which steps hold the lease"; }
+grep -q 'warning: jobs.patch.steps\[reboot\]: only steps without the lease can ask for this reboot' "$work/5c.log" || { cat "$work/5c.log"; fail "5: check mode doesn't show the agent's warnings"; }
 jobs5='{"upkeep_agent_jobs": {"find-updates": {"steps": [{"name": "list-updates", "run": ["/usr/libexec/upkeep/jobs/dnf-check"]}]}, "update": {"steps": [{"name": "patch", "lease": true, "run": ["/usr/libexec/upkeep/jobs/dnf-patch"]}, {"name": "reboot", "lease": true, "reboot": "always"}, {"name": "post-check", "lease": true, "run": ["/usr/libexec/upkeep/checks/tcp", "127.0.0.1:443"]}]}}}'
 play "$work/5.log" -e "$jobs5" ||
 	{ cat "$work/5.log"; fail "5: the run failed"; }
 [ "$(changed "$work/5.log")" = 1 ] || { cat "$work/5.log"; fail "5: want exactly one change, the config"; }
-docker exec "$name" upkeep-agent check-config | grep -q 'update        with the lease: patch, reboot, post-check$' || fail "5: the new job isn't there"
+docker exec "$name" upkeep-agent check-config | grep -q 'update        with the lease: patch, reboot, post-check; can be called off until patch$' || fail "5: the new job isn't there"
 ok "5: a new job reaches the config"
 
 # 6. YAML 1.1: Ansible reads 22:00 as 1320.
@@ -163,13 +179,13 @@ printf 'upkeep_agent_jobs:\n  patch:\n    steps:\n      - name: pre-check\n     
 if play "$work/6.log" -e "@$work/yaml11.yml"; then
 	fail "6: a command part Ansible turned into a number was installed"
 fi
-grep -q 'jobs.patch.steps\[0\].run\[0\]\[1\] is the number 1320, not text' "$work/6.log" || { cat "$work/6.log"; fail "6: no message naming the part"; }
+grep -q 'jobs.patch.steps\[pre-check\].run\[0\]\[1\] is the number 1320, not text' "$work/6.log" || { cat "$work/6.log"; fail "6: no message naming the part"; }
 [ "$(config_sum)" = "$before" ] || fail "6: the installed config changed"
 printf 'ldap_port: 636\nupkeep_agent_jobs:\n  patch:\n    steps:\n      - name: pre-check\n        run: [/usr/libexec/upkeep/checks/tcp, "{{ ldap_port }}"]\n' >"$work/template.yml"
 if play "$work/6t.log" -e "@$work/template.yml"; then
 	fail "6: a template that gives a number was installed"
 fi
-grep -q 'jobs.patch.steps\[0\].run\[1\] is the number 636, not text: .* end its template with | string' "$work/6t.log" ||
+grep -q 'jobs.patch.steps\[pre-check\].run\[1\] is the number 636, not text: .* end its template with | string' "$work/6t.log" ||
 	{ cat "$work/6t.log"; fail "6: no message for the template"; }
 printf 'upkeep_agent_jobs:\n  on:\n    steps:\n      - name: off\n        run: [/usr/libexec/upkeep/jobs/dnf-check]\n' >"$work/on.yml"
 if play "$work/6o.log" -e "@$work/on.yml"; then

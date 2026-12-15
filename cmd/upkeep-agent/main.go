@@ -142,6 +142,9 @@ func describe(j *agentconfig.Job) string {
 			parts = append(parts, "then: "+list(names[to:]))
 		}
 	}
+	if i := j.NoReturn(); i >= 0 {
+		parts = append(parts, "can be called off until "+j.Steps[i].Name)
+	}
 	if !j.RemoteAllowed() {
 		parts = append(parts, "remote: false")
 	}

@@ -26,9 +26,9 @@
 #   11  nothing to do: skip the rest of the job
 #   12  not now: try the job again later
 #   any other code, a signal or a timeout: failed
-# With 11 and 12 a step says that it changed nothing itself. They call the job
-# off, and what the steps before it did is put back: see undo. Once a step that
-# can't be put back has passed, 11 and 12 are failures like any other.
+# With 11 and 12 a command says that it changed nothing itself, and the run ends
+# early: see undo. Put a script around a tool whose own exit codes mean
+# something else, such as rsync's 10, 11 and 12.
 #
 # Every command is an argv list, never a shell string: the program's absolute
 # path, then its arguments. The program's file must be owned by root and
@@ -90,30 +90,36 @@ checks: &checks
 #            reboots by itself, within reboot_limit, and carries on afterwards.
 #
 # And, if you need them:
-#   lease: true   The machine may be down or half changed in this step. In a
-#                 group, the agent takes the lease before the first step with
-#                 this mark, and gives it back when the last one has passed, so
-#                 that only one member is in between at a time. A reboot needs
-#                 it, and so does every step between two that have it.
+#   lease: true   The machine may be down or half changed in this step, or the
+#                 step checks that it is healthy again. In a group, the agent
+#                 takes the lease before the first step with this mark, and
+#                 gives it back when the last one has passed, so that only one
+#                 member is in between at a time. A reboot needs it, and so
+#                 does every step between two that have it. On a single agent
+#                 there is no lease to take, but the mark still decides what a
+#                 failure means: see below.
 #                 ONLY YOU KNOW which steps need it. Forget it on a step that
 #                 takes the machine down, and two members can go down at once.
-#                 Let the last step with the lease be the one that checks that
-#                 the machine is healthy: `upkeep unblock` runs it again.
+#                 Let the last step with the lease be a check: it decides
+#                 whether the next member may go, and `upkeep unblock` runs it.
 #   undo: NAME    The later step that puts back what this one did. It also runs
-#                 if the job is called off after this step has started: by exit
-#                 11 or 12, or by a person's abort. `undo: none` says that there
-#                 is nothing to put back, as after a check. A step with the
-#                 lease and without an undo is the point of no return: once it
-#                 has started nobody can abort the job, and once it has passed
-#                 exit 11 and 12 are failures.
+#                 when the run ends early: by exit 11 or 12, by a person's
+#                 abort, or because a step without the lease failed.
+#                 `undo: none` says that there is nothing to put back, as after
+#                 a check. The first step with the lease and without an undo,
+#                 such as a patch, is the point of no return: from there nobody
+#                 can abort the run, 11 means go on, and 12 is a failure.
 #   timeout: 1h   For one try of the step, all its commands together.
 #   retry: {every: 30s, for: 1h}
 #                 Try the step again when it fails. Left out, a failure is
-#                 final.
+#                 final. Give it to the first step after a reboot, when
+#                 services may still be starting.
 #
-# When a step with the lease fails, the agent is blocked: it keeps the lease,
-# and takes no other job that needs one, until root has run `upkeep unblock` on
-# this machine. When another step fails, the job has failed and that is all.
+# When a step with the lease fails, the agent is blocked: no later step and no
+# undo runs, it keeps the lease, and it takes no other job that needs one. A
+# person looks at the machine, does what is left, and runs `upkeep unblock` as
+# root on it. When another step fails, what was done is put back, and the job
+# has failed. That is all.
 #
 # remote: false, beside steps, means that only root can start the job, through
 # the local socket. The Upkeep server can start every other job at any time.
@@ -164,8 +170,8 @@ reboot_limit:
   boot_timeout: 15m                   # not back by then: blocked, and alerting
 
 # Every run's steps and output. Each command runs in its own transient
-# systemd unit, upkeep-<run>-<step>.service, and writes its stdout and stderr
-# to <spool>/<run>/<step>.out. The agent streams them to the Upkeep server as
+# systemd unit, upkeep-<run>-<n>.service, and writes its stdout and stderr
+# to <spool>/<run>/<n>.out. The agent streams them to the Upkeep server as
 # they happen. While the stream is down it keeps them here and sends them
 # when it reconnects, so no output is lost across a reboot or an agent restart.
 runs:
@@ -219,6 +225,7 @@ group:
 #       - name: uncordon
 #         lease: true
 #         run: [/usr/libexec/upkeep/jobs/k8s-uncordon]
+#         retry: {every: 30s, for: 15m}
 #       - name: post-check
 #         lease: true
 #         run: [/usr/libexec/upkeep/checks/k8s-node-ready]
@@ -246,6 +253,7 @@ group:
 #       - name: failback
 #         lease: true
 #         run: [/usr/local/libexec/pg-failback]
+#         retry: {every: 30s, for: 15m}
 #       - name: post-check
 #         lease: true
 #         run: [/usr/local/libexec/pg-cluster-ok]

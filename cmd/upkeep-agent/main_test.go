@@ -61,6 +61,7 @@ jobs:
       - name: post-check
         lease: true
         run: [@/checks/tcp, "127.0.0.1:443"]
+        retry: {every: 30s, for: 15m}
       - name: report
         run: [@/jobs/dnf-check]
   local-only:
@@ -87,7 +88,7 @@ func TestCheckConfigOK(t *testing.T) {
 		"  group   web: 2 members, keeper web01.infra.example.com, hash ",
 		"  jobs    find-updates  list; never with the lease\n",
 		"          local-only    list; never with the lease; remote: false\n",
-		"          patch         pre-check; with the lease: patch, reboot (if requested), post-check; then: report\n",
+		"          patch         pre-check; with the lease: patch, reboot (if requested), post-check; then: report; can be called off until patch\n",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("no %q in\n%s", want, out.String())
@@ -165,7 +166,7 @@ func TestCheckConfigParseProblems(t *testing.T) {
 	}
 	want := path + ": 2 problems; the agent can't use it\n" +
 		"  version: expected a number, got \"1\"; write it without quotes (line 1)\n" +
-		"  jobs.patch.steps[1]: unknown key leas; did you mean lease? (line 15)\n"
+		"  jobs.patch.steps[patch]: unknown key leas; did you mean lease? (line 15)\n"
 	if errs.String() != want {
 		t.Errorf("got\n%s\nwant\n%s", errs.String(), want)
 	}

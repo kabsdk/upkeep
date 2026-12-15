@@ -7,9 +7,10 @@ argument_specs:
         (upkeep-agent check-config) before it replaces the old one, so a config it can't use is never put in place.
       - Install the jobs' scripts before this role runs. The agent refuses a command whose file isn't there, isn't
         root's, or can be written by anyone but root.
-      - Every run checks the installed config again, and shows the agent's warnings.
-      - Quote command arguments that YAML 1.1 reads as something else, such as "22:00", "0755" or "on". The role
-        refuses any part of a command that isn't text.
+      - Every run checks the installed config again, and shows the agent's warnings. A run that changes the config, or
+        would in check mode, also shows each job's steps and which of them hold the group's lease.
+      - Quote names and command arguments that YAML 1.1 reads as something else, such as "22:00", "0755" or "on". The
+        role refuses the name of a job or a step, an undo, or a part of a command, that isn't text.
       - The agent doesn't run as a service yet; that comes with the job runner.
     options:
       upkeep_agent_binary:
@@ -40,7 +41,8 @@ argument_specs:
           - Each job has steps, a list that runs in order. A step has a name, and run or reboot. lease set to true marks the
             steps that need the group's lease. Only you know which ones do.
           - Each command is a list, the program's absolute path and then its arguments, such as
-            ['/usr/libexec/upkeep/jobs/dnf-patch']. run takes one such command, or a list of them.
+            ['/usr/libexec/upkeep/jobs/dnf-patch']. run takes one such command, or a list of them. The program can't be a
+            shell, an interpreter such as python3 or a launcher such as env; give the script's own path.
       upkeep_agent_group:
         type: dict
         default: {}

@@ -26,7 +26,11 @@ upkeep_agent_group:
   peer_check:
     - [/usr/libexec/upkeep/checks/tcp, "{peer}:636"]
 
-# host_vars or group_vars: the jobs
+# host_vars or group_vars: the jobs. A list of checks that two steps share is a variable of your own.
+service_checks:
+  - [/usr/libexec/upkeep/checks/unit-active, slapd.service]
+  - [/usr/libexec/upkeep/checks/tcp, "127.0.0.1:636"]
+
 upkeep_agent_jobs:
   find-updates:
     steps:
@@ -36,7 +40,7 @@ upkeep_agent_jobs:
   patch:
     steps:
       - name: pre-check
-        run: [/usr/libexec/upkeep/checks/unit-active, slapd.service]
+        run: "{{ service_checks }}"
       - name: patch
         lease: true                # you decide which steps need the group's lease
         run: [/usr/libexec/upkeep/jobs/dnf-patch]
@@ -45,13 +49,16 @@ upkeep_agent_jobs:
         reboot: if_requested
       - name: post-check
         lease: true
-        run: [/usr/libexec/upkeep/checks/unit-active, slapd.service]
+        run: "{{ service_checks }}"
         retry: {every: 30s, for: 1h}
 ```
 
-The steps, their names and their order are yours; `docs/agent.yaml` explains every key. `upkeep-agent check-config`
-on the machine lists each job's steps and which of them hold the lease. Look there after a change: the agent can't
-know that a script takes the machine down.
+The steps, their names and their order are yours; `docs/agent.yaml` explains every key. Jobs that many machines share
+and some add to go together as `"{{ common_jobs | combine(extra_jobs) }}"`.
+
+**Look at the output of a run that changes the config**, also with `--check`. It shows each job's steps and which of
+them hold the lease. The agent can't know that a script takes the machine down, so only you can see that a
+`lease: true` is missing.
 
 ```yaml
 - hosts: upkeep_agents
@@ -64,7 +71,11 @@ The inventory name is the agent's name, and must be its full DNS name. Install t
 runs: the agent refuses a command whose file isn't there, isn't root's, or can be written by anyone but root.
 
 Ansible reads variables as YAML 1.1, where `22:00` is a number and `on` is true, and a template such as
-`"{{ port }}"` gives a number when the variable is one. Quote such command arguments and job names, and write
-`"{{ port | string }}"`; the role refuses the name of a job or a step, or a part of a command, that isn't text, and names it. Every run,
+`"{{ port }}"` gives a number when the variable is one. Quote such arguments and names, and write
+`"{{ port | string }}"`. The role refuses the name of a job or a step, an `undo`, or a part of a command, that isn't
+text, and names it. The agent refuses a shell, an interpreter such as `python3` or a launcher such as `env` as a
+command's program: give the script's own path.
+
+Every run,
 in check mode too, checks the installed config again and shows the agent's warnings. In check mode, the installed
 agent also checks the config the run would write, unless the agent itself would change.

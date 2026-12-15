@@ -357,6 +357,7 @@ func checkJob(c *Config, f Files, r *Report, field string, j *Job) {
 		return
 	}
 	names := map[string]int{} // each name's first step
+	clash := false
 	fields := make([]string, len(j.Steps))
 	for i, s := range j.Steps {
 		fields[i] = fmt.Sprintf("%s.steps[%d]", field, i)
@@ -371,6 +372,7 @@ func checkJob(c *Config, f Files, r *Report, field string, j *Job) {
 		default:
 			if _, ok := names[s.Name]; ok {
 				r.problem(fields[i]+".name", "%s is the name of an earlier step too; each step has its own", s.Name)
+				clash = true
 				continue
 			}
 			names[s.Name] = i
@@ -385,7 +387,9 @@ func checkJob(c *Config, f Files, r *Report, field string, j *Job) {
 	}
 	checkLease(r, fields, j)
 	checkReboot(r, fields, j)
-	checkUndo(r, fields, j, names)
+	if !clash { // an undo could mean either step
+		checkUndo(r, fields, j, names)
+	}
 }
 
 // checkStep checks what a step says by itself.
@@ -396,6 +400,7 @@ func checkStep(f Files, r *Report, field string, s *Step) {
 		return
 	case s.Run != nil && s.Reboot != "":
 		r.problem(field+".reboot", "a step runs commands or reboots, not both; make the reboot a step of its own")
+		return
 	case s.Reboot != "":
 		switch s.Reboot {
 		case RebootIfRequested, RebootAlways:
@@ -428,71 +433,88 @@ func checkStep(f Files, r *Report, field string, s *Step) {
 func checkLease(r *Report, fields []string, j *Job) {
 	from, to := j.LeaseSteps()
 	for i := from; i < to; i++ {
-		if s := j.Steps[i]; !s.Lease {
+		if s := j.Steps[i]; !s.Lease && s.Reboot == "" { // checkReboot tells about a reboot
 			r.problem(fields[i]+".lease", "needs lease: true, as the steps before and after it have; the agent holds the "+
 				"lease from the first to the last of them")
 		}
 	}
-	if to > 0 && j.Steps[to-1].Reboot != "" {
-		r.warn(fields[to-1], "nothing checks the machine after this reboot; the last step with the lease decides whether "+
-			"the next member may go")
+	if to == 0 || (j.Steps[to-1].Reboot == "" && to-1 != j.NoReturn()) {
+		return
 	}
+	msg := "nothing checks the machine before the lease is given back and the next member may go; let the last step " +
+		"with the lease be a check"
+	if to < len(j.Steps) && j.Steps[to].Reboot == "" {
+		msg = fmt.Sprintf("%s runs after the lease is given back, when the next member may already go; give it "+
+			"lease: true if it checks the machine", j.Steps[to].Name)
+	}
+	r.warn(fields[to-1], "%s", msg)
 }
 
 func checkReboot(r *Report, fields []string, j *Job) {
-	runs, first := false, -1
+	runs, leased, first := false, false, -1 // whether a step with run came before, and one with the lease
 	for i, s := range j.Steps {
 		if s.Reboot == "" {
-			runs = true
+			runs, leased = true, leased || s.Lease
 			continue
 		}
 		if !s.Lease {
 			r.problem(fields[i]+".lease", "needs lease: true; a reboot takes the machine down")
 		}
-		if s.Reboot == RebootIfRequested && !runs {
+		switch {
+		case s.Reboot != RebootIfRequested:
+		case !runs:
 			r.problem(fields[i]+".reboot", "if_requested needs an earlier step with run; only a command can ask for a "+
 				"reboot, by exiting 10")
+		case !leased:
+			r.warn(fields[i], "only steps without the lease can ask for this reboot; a step that changes the machine, "+
+				"such as one that patches it, needs lease: true")
 		}
 		if first >= 0 {
 			r.problem(fields[i]+".reboot", "a job reboots at most once, and step %s does already", j.Steps[first].Name)
-		} else {
-			first = i
+			continue
+		}
+		first = i
+		if i+1 < len(j.Steps) {
+			if next := j.Steps[i+1]; next.Reboot == "" && next.Retry == nil {
+				r.warn(fields[i+1], "runs right after a reboot, when services may still be starting, and has one try; "+
+					"give it retry, such as {every: 30s, for: 15m}")
+			}
 		}
 	}
 }
 
-// checkUndo checks what puts things back when a job is called off: by exit 11 or 12, or an abort. Exit 11 and 12 can do
-// that until a step with the lease and without an undo has passed, an abort until one has started.
+// checkUndo checks what puts things back when a job is called off.
 func checkUndo(r *Report, fields []string, j *Job, names map[string]int) {
-	final := -1 // the first step with the lease and without an undo
+	final := j.NoReturn()
 	for i, s := range j.Steps {
-		switch field := fields[i] + ".undo"; {
-		case s.Undo == "":
-			if s.Lease && final < 0 {
-				final = i
-			}
-		case s.Reboot != "":
+		if s.Undo == "" || (s.Undo == UndoNone && s.Reboot == "") {
+			continue
+		}
+		field := fields[i] + ".undo"
+		if s.Reboot != "" {
 			r.problem(field, "a reboot can't be undone")
-		case !s.Lease:
-			r.problem(field, "needs lease: true; a step without the lease changes nothing that has to be put back")
-		case s.Undo == UndoNone:
-		default:
-			k, ok := names[s.Undo]
-			switch {
-			case !ok:
-				r.problem(field, "this job has no step called %s%s", s.Undo, suggest(s.Undo, slices.Sorted(maps.Keys(names))))
-			case k <= i:
-				r.problem(field, "%s has to be a later step; it runs in its own place too when the job isn't called off",
-					s.Undo)
-			case j.Steps[k].Reboot != "":
-				r.problem(field, "%s is a reboot; what puts things back is a step with run", s.Undo)
-			case !j.Steps[k].Lease:
-				r.problem(field, "%s needs lease: true; the lease is held until things are put back", s.Undo)
-			case final >= 0:
-				r.problem(field, "has no effect: the job can't be called off once step %s has passed, because that has the "+
-					"lease and no undo. If %s leaves nothing to put back, give it undo: none",
-					j.Steps[final].Name, j.Steps[final].Name)
-			}
+			continue
+		}
+		k, ok := names[s.Undo]
+		switch {
+		case !ok:
+			r.problem(field, "this job has no step called %s%s", s.Undo, suggest(s.Undo, slices.Sorted(maps.Keys(names))))
+		case k <= i:
+			r.problem(field, "%s has to be a later step; it runs in its own place too when the job isn't called off",
+				s.Undo)
+		case j.Steps[k].Reboot != "":
+			r.problem(field, "%s is a reboot; what puts things back is a step with run", s.Undo)
+		case s.Lease && !j.Steps[k].Lease && slices.ContainsFunc(j.Steps[k:], func(s *Step) bool { return s.Lease }):
+			// checkLease told that the undo step needs the mark
+		case s.Lease && !j.Steps[k].Lease:
+			r.problem(field, "%s needs lease: true, as this step has; the lease is held until things are put back", s.Undo)
+		case !s.Lease && j.Steps[k].Lease:
+			r.problem(field, "%s has lease: true and this step doesn't; the job could be called off before it has the "+
+				"lease", s.Undo)
+		case s.Lease && final >= 0 && final < i:
+			r.problem(field, "has no effect: the job can't be called off once step %s has passed, because that has the "+
+				"lease and no undo. If %s leaves nothing to put back, give it undo: none",
+				j.Steps[final].Name, j.Steps[final].Name)
 		}
 	}
 }
@@ -539,31 +561,48 @@ func checkCommand(f Files, r *Report, field string, cmd Command, peer bool) {
 		r.programProblem(field, prog, err)
 	}
 	for _, a := range cmd[1:] {
-		if filepath.IsAbs(a) && filepath.Clean(a) == a && f.program(a) {
+		first, rest, _ := strings.Cut(a, " ")
+		switch {
+		case !filepath.IsAbs(first) || filepath.Clean(first) != first || !f.program(first):
+		case strings.TrimSpace(rest) != "":
+			r.problem(field, "%s is a command written as a string, and here it is only an argument of %s; to run both, "+
+				"write a list of commands, each a list of its own: - [%s]", show(a), show(prog), listed(strings.Fields(a), nil))
+		default:
+			msg := ""
+			if err := f.trusted(first, executable); err != nil {
+				msg = fmt.Sprintf(". If %s runs it, it runs as root, and %v", show(prog), err)
+			}
 			r.warn(field, "%s is a program too, and here it is only an argument of %s; to run both, write a list of "+
-				"commands, each a list of its own", show(a), show(prog))
+				"commands, each a list of its own%s", show(a), show(prog), msg)
 		}
 	}
 }
 
 var (
 	interpreter = regexp.MustCompile(`^(ba|da|a|z|k|mk|c|tc|fi|rba|pw)?sh$|^ksh[0-9]+$|` +
-		`^(platform-)?(python|pypy|perl|ruby|php|lua|luajit|tclsh|node|nodejs)[0-9.]*$|^[gmn]?awk$|^(expect|Rscript|osascript)$`)
-	launcher = regexp.MustCompile(`^(env|nice|ionice|chrt|taskset|timeout|time|nohup|setsid|stdbuf|sudo|doas|su|runuser|` +
-		`setpriv|chroot|nsenter|unshare|systemd-run|systemd-inhibit|xargs|flock|busybox|toybox)$`)
+		`^(platform-)?(python|pypy|perl|ruby|php|lua|luajit|tclsh|node|nodejs)[0-9.]*(-dbg)?$|^[gmn]?awk$|` +
+		`^(expect|Rscript|java)$`)
+	launcher = regexp.MustCompile(`^(env|nice|ionice|chrt|taskset|timeout|time|nohup|setsid|stdbuf|sudo|doas|su|gosu|runuser|` +
+		`setpriv|setarch|prlimit|chroot|nsenter|unshare|systemd-run|systemd-cat|systemd-inhibit|xargs|parallel|watch|` +
+		`run-parts|strace|flock|busybox|toybox|ld-linux.*)$`)
 )
 
 // runsAnother says what is wrong with a program that runs another one, named in its arguments, or "". The agent checks
 // the command's program, and nothing it would find in the arguments: [python3, /srv/x.py] would run a file that
 // anybody may be able to write, and [sh, -c, ...] is a shell string.
 //
-// The list is of the usual ones. It is there to catch a mistake, not root, who can write any script.
+// The list is of the usual ones. It is there to catch a mistake, not root, who can write any script. A script of the
+// owner's that happens to have one of these names, such as a check called time, is not one of them.
 func runsAnother(f Files, prog string) string {
-	names := []string{filepath.Base(prog)}
-	if real, _, err := f.resolve(prog, false); err == nil {
+	names, real := []string{filepath.Base(prog)}, prog
+	if p, _, err := f.resolve(prog, false); err == nil {
+		real = p
 		if n := filepath.Base(real); n != "busybox" && n != "toybox" { // there, the name given says what it does
 			names = append(names, n)
 		}
+	}
+	if head, err := f.FS.ReadHead(real, 2); err == nil && string(head) == "#!" && !systemDirs[filepath.Dir(real)] {
+		return ""
 	}
 	for _, n := range names {
 		switch {
@@ -577,6 +616,9 @@ func runsAnother(f Files, prog string) string {
 	}
 	return ""
 }
+
+// systemDirs are where a distribution's own programs are.
+var systemDirs = map[string]bool{"/usr/bin": true, "/usr/sbin": true, "/bin": true, "/sbin": true}
 
 // checkUnitPath checks the directories of the PATH every command gets. A script that runs dnf or systemctl by name looks
 // it up there: a program put in one of them would run as root instead.

@@ -50,6 +50,8 @@ type Files struct {
 	// Top is the highest directory that is checked; the ones above it are walked but not checked. "/", or anything
 	// that isn't an absolute path, checks every directory, as the agent does. Tests set it to their own directory.
 	Top string
+
+	unchecked bool // resolve only looks where a path leads, and checks no directory
 }
 
 // Machine is how the agent checks files: every one root's, all the way up to /.
@@ -84,10 +86,11 @@ func (f Files) trusted(path string, k kind) error {
 	return about(path, f.trustedDepth(path, k, 0))
 }
 
-// program says whether path is a file that somebody could run. It says nothing about who may write it.
+// program says whether path is a file that somebody could run, whoever may write it or the directories on the way.
 func (f Files) program(path string) bool {
+	f.unchecked = true
 	_, fi, err := f.resolve(path, false)
-	return err == nil && fi != nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0
+	return err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0
 }
 
 // about says which file a problem is on the way to, unless the problem already starts with its name.
@@ -291,6 +294,9 @@ func (f Files) checkDirInfo(dir string, fi fs.FileInfo) error {
 
 // checked says whether dir is at or below f.Top.
 func (f Files) checked(dir string) bool {
+	if f.unchecked {
+		return false
+	}
 	if !filepath.IsAbs(f.Top) {
 		return true // a Files without a Top checks everything
 	}
