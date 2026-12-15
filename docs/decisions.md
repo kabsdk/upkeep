@@ -341,8 +341,9 @@ The owner decided the first part on 15 December 2026. The rest is **proposed**.
 - **Decided:** when the job fails on an agent, the schedule stops, by default.
   Each schedule has a switch for it.
 - **What stops.** Agents that already run finish. No other agent starts in
-  that run. A failure is a run that ended Failed or Blocked. Deferred, Refused
-  and Aborted aren't: nothing broke.
+  that run. A failure is a run that ended Failed or Blocked, or an agent that
+  isn't back from its reboot within its `boot_timeout`: the schedule doesn't
+  wait for it any longer. Deferred, Refused and Aborted aren't: nothing broke.
 - **The schedule is then blocked, not paused.** It stays enabled, with the
   same settings and revision, and starts no run.
   - **Paused** always means that a person stopped it, and only a person

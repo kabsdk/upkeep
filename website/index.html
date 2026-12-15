@@ -351,7 +351,8 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       somebody else changed the schedules in the meantime. Every change is logged with who and why. Pausing is kept
       apart: a change never resumes a paused schedule.</p>
     <p>When the job fails on an agent, the schedule stops, unless you turn that off for it. The agents that are left
-      are skipped, and the schedule is blocked until the job has passed there, or until somebody resumes it anyway.</p>
+      are skipped, and the schedule is blocked until the job has passed there, or until somebody resumes it anyway.
+      An agent that isn't back from its reboot in time counts as failed.</p>
     <p class="note">Not built yet. The commands and the document's format are described here as each increment
       delivers them.</p>
   </div>

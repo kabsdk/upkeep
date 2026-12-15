@@ -282,8 +282,10 @@ schedule stops, unless it is set to go on. Agents that already run finish, the
 rest of that run is skipped, and the schedule is **blocked**: it keeps its
 settings but starts no run. It goes on by itself once the job has passed on
 every agent that failed, or when a person resumes it anyway. A run that ended
-Failed or Blocked counts as a failure; Deferred, Refused and Aborted don't. So
-paused means that a person stopped it, and blocked that a failure did.
+Failed or Blocked counts as a failure, and so does an agent that isn't back
+from its reboot within its `boot_timeout`. Deferred, Refused and Aborted don't.
+So paused means that a person stopped it, and blocked that a failure did. A
+schedule can be both.
 
 A person can also stop one run of a schedule: agents that run finish, and no
 other starts.
@@ -481,7 +483,8 @@ Raft), never two. Two nodes can't tell a dead peer from a cut network.
   - **A schedule:** its agents against its last runs, as a grid, and who
     changed it, when and why. Pause, resume, run now and edit are here.
     Pausing says what it does to a run that is going on. A blocked schedule
-    says which run blocked it. A run of a schedule can be stopped.
+    says which agents failed, where, and what has to happen before it goes
+    on. A run of a schedule can be stopped.
   - **The schedule editor:** the job, the groups and agents in order, the
     days, an exact time or a window, how many at a time, and whether a
     failure stops it. Beside it are the
