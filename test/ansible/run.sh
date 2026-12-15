@@ -122,7 +122,7 @@ out=$(docker exec "$name" upkeep-agent check-config) || fail "1: the agent refus
 grep -q '^/etc/upkeep/agent.yaml: ok$' <<<"$out" || fail "1: check-config said: $out"
 grep -q 'group   web: 2 members, keeper web01.test.example' <<<"$out" || fail "1: no group in: $out"
 grep -q 'find-updates  list-updates; never with the lease$' <<<"$out" || fail "1: no find-updates in: $out"
-patch1='patch         pre-check; with the lease: pause, patch, reboot (if requested), resume, post-check; can be called off until patch'
+patch1='patch         pre-check; with the lease: pause, patch, reboot (if requested), resume, post-check; point of no return: patch'
 grep -qF "$patch1" <<<"$out" || fail "1: no patch in: $out"
 docker exec "$name" grep -A20 'name: post-check' /etc/upkeep/agent.yaml | grep -q '127.0.0.1:80' || fail "1: the shared list of checks isn't in the config"
 grep -qF "$patch1" "$work/1.log" || { cat "$work/1.log"; fail "1: the run doesn't show which steps hold the lease"; }
@@ -170,7 +170,7 @@ jobs5='{"upkeep_agent_jobs": {"find-updates": {"steps": [{"name": "list-updates"
 play "$work/5.log" -e "$jobs5" ||
 	{ cat "$work/5.log"; fail "5: the run failed"; }
 [ "$(changed "$work/5.log")" = 1 ] || { cat "$work/5.log"; fail "5: want exactly one change, the config"; }
-docker exec "$name" upkeep-agent check-config | grep -q 'update        with the lease: patch, reboot, post-check; can be called off until patch$' || fail "5: the new job isn't there"
+docker exec "$name" upkeep-agent check-config | grep -q 'update        with the lease: patch, reboot, post-check; point of no return: patch$' || fail "5: the new job isn't there"
 ok "5: a new job reaches the config"
 
 # 6. YAML 1.1: Ansible reads 22:00 as 1320.

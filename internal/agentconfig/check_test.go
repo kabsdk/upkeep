@@ -195,6 +195,8 @@ func TestProblems(t *testing.T) {
 			"jobs.patch.steps[pre-check].undo", "post-check has lease: true and this step doesn't"},
 		{"an undo that isn't a step", dnfPatch, dnfPatch + "        undo: post-chek\n", "jobs.patch.steps[patch].undo",
 			"no step called post-chek; did you mean post-check?"},
+		{"an undo that is nothing like a step", dnfPatch, dnfPatch + "        undo: unpause\n", "jobs.patch.steps[patch].undo",
+			"no step called unpause; its steps are patch, post-check, pre-check, reboot"},
 		{"an undo that comes first", dnfPatch, dnfPatch + "        undo: pre-check\n", "jobs.patch.steps[patch].undo",
 			"has to be a later step"},
 		{"its own undo", dnfPatch, dnfPatch + "        undo: patch\n", "jobs.patch.steps[patch].undo", "has to be a later step"},
@@ -204,7 +206,7 @@ func TestProblems(t *testing.T) {
 			"      - name: patch\n        lease: true\n" + dnfPatch + "        undo: post-check\n      - name: post-check\n",
 			"jobs.patch.steps[patch].undo", "post-check needs lease: true"},
 		{"an undo after the point of no return", "      - name: reboot\n", "      - name: late\n        lease: true\n" + dnfPatch +
-			"        undo: post-check\n      - name: reboot\n", "jobs.patch.steps[late].undo", "step patch has passed"},
+			"        undo: post-check\n      - name: reboot\n", "jobs.patch.steps[late].undo", "step patch is the point of no return"},
 		{"a zero timeout", dnfCheck, dnfCheck + "        timeout: 0s\n", "jobs.check.steps[list].timeout", "longer than 0"},
 		{"a relative program", "run: [/usr/libexec/upkeep/jobs/dnf-check]", "run: [dnf-check]", "jobs.check.steps[list].run",
 			"isn't a clean absolute path"},
@@ -357,51 +359,78 @@ const (
 	leased = "lease: true"
 )
 
-// TestSteps: jobs that pass, with the warning each gets, if any.
+// TestSteps: jobs that pass, each with the warnings it gets.
 func TestSteps(t *testing.T) {
+	const noCheck, forgotten = "nothing checks this machine before the lease is given back", "runs after the lease is given back"
+	type warnings map[string]string // by step
 	for _, tc := range []struct {
-		name, yaml  string
-		from, to    int // the steps with the lease
-		noReturn    int
-		field, warn string
+		name, yaml string
+		group      bool
+		from, to   int // the steps with the lease
+		noReturn   int
+		closing    int
+		warn       warnings
 	}{
 		{"drained, then patched", steps("{name: drain, lease: true, undo: uncordon, "+drain+"}", "{name: look, lease: true, undo: none, "+tcp+"}",
 			"{name: patch, lease: true, "+patch+"}", "{name: reboot, lease: true, reboot: always}", "{name: uncordon, lease: true, "+back+", "+again+"}",
-			"{name: post-check, lease: true, "+tcp+"}", "{name: report, "+tcp+"}"), 0, 6, 2, "", ""},
-		{"never with the lease", steps("{name: snapshot, undo: remove, "+drain+"}", "{name: dump, "+patch+"}", "{name: remove, "+back+"}"), 0, 0, -1, "", ""},
+			"{name: post-check, lease: true, "+tcp+", "+again+"}", "{name: report, lease: false, "+tcp+"}"), true, 0, 6, 2, 5, nil},
+		{"never with the lease", steps("{name: dump, " + patch + "}"), true, 0, 0, -1, -1, nil},
+		{"a snapshot, on a single", steps("{name: snapshot, undo: remove, "+drain+"}", "{name: dump, "+patch+"}", "{name: remove, "+back+"}"), false, 0, 0, -1, -1, nil},
+		{"a snapshot, in a group", steps("{name: snapshot, undo: remove, "+drain+"}", "{name: dump, "+patch+"}", "{name: remove, "+back+"}"), true, 0, 0, -1, -1,
+			warnings{"snapshot": "give it and remove lease: true, or two members can be out at once; if it doesn't, lease: false"}},
+		{"a snapshot, in a group, meant", steps("{name: snapshot, lease: false, undo: remove, "+drain+"}", "{name: remove, "+back+"}"), true, 0, 0, -1, -1, nil},
+		{"a drain without the lease", steps("{name: drain, undo: uncordon, "+drain+"}", "{name: patch, lease: true, "+patch+"}",
+			"{name: post-check, lease: true, "+tcp+", "+again+"}", "{name: uncordon, "+back+"}"), true, 1, 3, 1, 2,
+			warnings{"drain": "has something to put back and runs without the lease"}},
+		{"a drain without the lease, on a single", steps("{name: drain, undo: uncordon, "+drain+"}", "{name: patch, lease: true, "+patch+"}",
+			"{name: post-check, lease: true, "+tcp+", "+again+"}", "{name: uncordon, "+back+"}"), false, 1, 3, 1, 2, warnings{"uncordon": forgotten}},
 		{"everything can be put back", steps("{name: failover, lease: true, undo: failback, "+drain+"}", "{name: look, lease: true, undo: none, "+tcp+"}",
-			"{name: failback, lease: true, undo: none, "+back+"}", "{name: notify, "+tcp+"}"), 0, 3, -1, "", ""},
-		{"nothing checks the reboot", steps("{name: patch, lease: true, "+patch+"}", "{name: reboot, lease: true, reboot: if_requested}"), 0, 2, 0,
-			"jobs.job.steps[reboot]", "let the last step with the lease be a check"},
-		{"nothing checks the patch", steps("{name: patch, lease: true, " + patch + "}"), 0, 1, 0, "jobs.job.steps[patch]", "let the last step with the lease be a check"},
-		{"the check comes after the lease", steps("{name: patch, lease: true, "+patch+"}", "{name: post-check, "+tcp+"}"), 0, 1, 0,
-			"jobs.job.steps[patch]", "post-check runs after the lease is given back, when the next member may already go; give it lease: true if it checks"},
-		{"one try after a reboot", steps("{name: reboot, lease: true, reboot: always}", "{name: uncordon, lease: true, "+back+"}", "{name: post-check, lease: true, "+tcp+"}"),
-			0, 3, 0, "jobs.job.steps[uncordon]", "runs right after a reboot, when services may still be starting, and has one try"},
+			"{name: failback, lease: true, undo: none, "+back+"}", "{name: post-check, lease: true, undo: none, "+tcp+", "+again+"}"), true, 0, 4, -1, 3, nil},
+		{"it ends with putting things back", steps("{name: failover, lease: true, undo: failback, "+drain+"}", "{name: patch, lease: true, "+patch+"}",
+			"{name: failback, lease: true, "+back+", "+again+"}"), true, 0, 3, 1, -1, warnings{"failback": noCheck}},
+		{"nothing checks the reboot", steps("{name: patch, lease: true, "+patch+"}", "{name: reboot, lease: true, reboot: if_requested}"), true, 0, 2, 0, -1,
+			warnings{"reboot": noCheck}},
+		{"nothing checks the patch", steps("{name: patch, lease: true, " + patch + ", " + again + "}"), true, 0, 1, 0, -1, warnings{"patch": noCheck}},
+		{"the check comes after the lease", steps("{name: patch, lease: true, "+patch+"}", "{name: restart, lease: true, "+back+"}", "{name: post-check, "+tcp+"}"),
+			true, 0, 2, 0, -1, warnings{"post-check": forgotten}},
+		{"the last step with the lease has one try", steps("{name: patch, lease: true, "+patch+"}", "{name: restart, lease: true, "+back+"}"), true, 0, 2, 0, -1,
+			warnings{"restart": "If it is a check, give it retry, such as {every: 30s, for: 1h}; otherwise put a check after it"}},
+		{"one try after a reboot", steps("{name: reboot, lease: true, reboot: always}", "{name: uncordon, lease: true, "+back+"}",
+			"{name: post-check, lease: true, "+tcp+", "+again+"}"), true, 0, 3, 0, 2,
+			warnings{"uncordon": "runs right after a reboot, when services may still be starting, and has one try"}},
 		{"a patch without the lease", steps("{name: patch, "+patch+"}", "{name: reboot, lease: true, reboot: if_requested}", "{name: post-check, lease: true, "+tcp+", "+again+"}"),
-			1, 3, 1, "jobs.job.steps[reboot]", "only steps without the lease can ask for this reboot"},
-		{"a second program on a line of its own", steps("{name: look, run: [/usr/libexec/upkeep/checks/tcp, /usr/libexec/upkeep/jobs/dnf-check]}"), 0, 0, -1,
-			"jobs.job.steps[look].run", "/usr/libexec/upkeep/jobs/dnf-check is a program too, and here it is only an argument of /usr/libexec/upkeep/checks/tcp"},
-		{"an argument that others can write", steps("{name: look, run: [/usr/libexec/upkeep/checks/tcp, /opt/venv/bin/python]}"), 0, 0, -1,
-			"jobs.job.steps[look].run", "If /usr/libexec/upkeep/checks/tcp runs it, it runs as root, and /opt/venv/bin/python: directory /opt/venv is writable"},
+			true, 1, 3, 1, 2, warnings{"reboot": "only steps without the lease can ask for this reboot"}},
+		{"only a look at whether it needs a reboot", steps("{name: look, lease: false, "+tcp+"}", "{name: reboot, lease: true, reboot: if_requested}",
+			"{name: post-check, lease: true, "+tcp+", "+again+"}"), true, 1, 3, 1, 2, nil},
+		{"a second program on a line of its own", steps("{name: look, run: [/usr/libexec/upkeep/checks/tcp, /usr/libexec/upkeep/jobs/dnf-check]}"), true, 0, 0, -1, -1,
+			warnings{"look": "/usr/libexec/upkeep/jobs/dnf-check is a program too, and here it is only an argument of /usr/libexec/upkeep/checks/tcp"}},
+		{"a program as an option's value", steps("{name: look, run: [/usr/libexec/upkeep/checks/tcp, --use, \"/usr/libexec/upkeep/jobs/dnf-check -9\", -p, /usr/libexec/upkeep/jobs/dnf-check]}"),
+			true, 0, 0, -1, -1, nil},
+		{"an argument that others can write", steps("{name: look, run: [/usr/libexec/upkeep/checks/tcp, /opt/venv/bin/python]}"), true, 0, 0, -1, -1,
+			warnings{"look": "If /usr/libexec/upkeep/checks/tcp runs it, it runs as root, and /opt/venv/bin/python: directory /opt/venv is writable"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.group {
+				tc.yaml += group
+			}
 			c, err := Parse([]byte(tc.yaml))
 			if err != nil {
 				t.Fatal(err)
 			}
 			j := c.Jobs["job"]
-			if from, to := j.LeaseSteps(); from != tc.from || to != tc.to || j.NoReturn() != tc.noReturn {
-				t.Errorf("with the lease %d to %d, no return from %d; want %d to %d, %d", from, to, j.NoReturn(), tc.from, tc.to, tc.noReturn)
+			if from, to := j.LeaseSteps(); from != tc.from || to != tc.to || j.NoReturn() != tc.noReturn || j.ClosingCheck() != tc.closing {
+				t.Errorf("with the lease %d to %d, no return from %d, closing check %d; want %d to %d, %d, %d", from, to, j.NoReturn(), j.ClosingCheck(),
+					tc.from, tc.to, tc.noReturn, tc.closing)
 			}
 			r := Check(c, machineFS().files())
-			switch {
-			case !r.OK():
-				t.Errorf("problems %v", r.Problems)
-			case tc.warn == "" && len(r.Warnings) > 0:
-				t.Errorf("warnings %v", r.Warnings)
-			case tc.warn != "" && (len(r.Warnings) != 1 || r.Warnings[0].Field != tc.field || !strings.Contains(r.Warnings[0].Msg, tc.warn)):
-				t.Errorf("warnings %v, want one, %s: %q", r.Warnings, tc.field, tc.warn)
+			if !r.OK() || len(r.Warnings) != len(tc.warn) {
+				t.Fatalf("problems %v, warnings %v; want no problem and %d warnings", r.Problems, r.Warnings, len(tc.warn))
+			}
+			for _, w := range r.Warnings {
+				step := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSuffix(w.Field, ".run"), "jobs.job.steps["), "]")
+				if want, ok := tc.warn[step]; !ok || !strings.Contains(w.Msg, want) {
+					t.Errorf("%v; want %q", w, tc.warn)
+				}
 			}
 		})
 	}

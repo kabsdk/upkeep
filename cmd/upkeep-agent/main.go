@@ -143,7 +143,7 @@ func describe(j *agentconfig.Job) string {
 		}
 	}
 	if i := j.NoReturn(); i >= 0 {
-		parts = append(parts, "can be called off until "+j.Steps[i].Name)
+		parts = append(parts, "point of no return: "+j.Steps[i].Name)
 	}
 	if !j.RemoteAllowed() {
 		parts = append(parts, "remote: false")

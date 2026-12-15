@@ -7,6 +7,7 @@ package agentconfig
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -72,7 +73,7 @@ func (j *Job) RemoteAllowed() bool { return j.Remote == nil || *j.Remote }
 // its last. Both are 0 when no step needs it. Check refuses a step in between that isn't marked.
 func (j *Job) LeaseSteps() (from, to int) {
 	for i, s := range j.Steps {
-		if s == nil || !s.Lease {
+		if s == nil || !s.NeedsLease() {
 			continue
 		}
 		if to == 0 {
@@ -87,7 +88,7 @@ func (j *Job) LeaseSteps() (from, to int) {
 // it has started, nobody can abort the job.
 func (j *Job) NoReturn() int {
 	for i, s := range j.Steps {
-		if s != nil && s.Lease && s.Undo == "" {
+		if s != nil && s.NeedsLease() && s.Undo == "" {
 			return i
 		}
 	}
@@ -97,12 +98,30 @@ func (j *Job) NoReturn() int {
 // Step is one step of a job: commands to run, or the reboot.
 type Step struct {
 	Name    string   `yaml:"name"`
-	Lease   bool     `yaml:"lease"`   // the machine may be down or half changed from here: only with the group's lease
+	Lease   *bool    `yaml:"lease"`   // true: only with the group's lease; nil is false, and Check asks where that looks forgotten
 	Run     Run      `yaml:"run"`     // one command, or a list of them
 	Reboot  Reboot   `yaml:"reboot"`  // instead of run; the agent reboots by itself
-	Undo    string   `yaml:"undo"`    // the later step that also runs when the job is called off after this one started
+	Undo    string   `yaml:"undo"`    // the later step that also runs when the run ends early after this one started
 	Timeout Duration `yaml:"timeout"` // for one try of the step, all its commands together
 	Retry   *Retry   `yaml:"retry"`   // nil means a failure is final
+}
+
+// NeedsLease says whether the step runs only with the group's lease.
+func (s *Step) NeedsLease() bool { return s.Lease != nil && *s.Lease }
+
+// ClosingCheck is the index of the step that decides whether the lease may be given back, or -1 when the job has none:
+// the last step with the lease. It may run again, when a run ends early and for upkeep unblock, so it must have a
+// retry, which says that it can. It is never a reboot, the point of no return or a step that puts things back.
+func (j *Job) ClosingCheck() int {
+	_, to := j.LeaseSteps()
+	if to == 0 {
+		return -1
+	}
+	last := j.Steps[to-1]
+	if last.Retry == nil || to-1 == j.NoReturn() || slices.ContainsFunc(j.Steps, func(s *Step) bool { return s.Undo == last.Name }) {
+		return -1
+	}
+	return to - 1
 }
 
 // Reboot says when a reboot step reboots the machine.

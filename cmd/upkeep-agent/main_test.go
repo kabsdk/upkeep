@@ -63,6 +63,7 @@ jobs:
         run: [@/checks/tcp, "127.0.0.1:443"]
         retry: {every: 30s, for: 15m}
       - name: report
+        lease: false
         run: [@/jobs/dnf-check]
   local-only:
     remote: false
@@ -88,7 +89,7 @@ func TestCheckConfigOK(t *testing.T) {
 		"  group   web: 2 members, keeper web01.infra.example.com, hash ",
 		"  jobs    find-updates  list; never with the lease\n",
 		"          local-only    list; never with the lease; remote: false\n",
-		"          patch         pre-check; with the lease: patch, reboot (if requested), post-check; then: report; can be called off until patch\n",
+		"          patch         pre-check; with the lease: patch, reboot (if requested), post-check; then: report; point of no return: patch\n",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("no %q in\n%s", want, out.String())

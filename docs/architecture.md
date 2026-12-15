@@ -104,10 +104,10 @@ after it, and a machine with nothing to drain has no step for it.
 | `name` | A lower-case letter, then up to 31 lower-case letters, digits and hyphens; its own within the job. Shown everywhere |
 | `run` | One command, or a list of commands that run in order. The step fails at the first that fails |
 | `reboot` | Instead of `run`: `always`, or `if_requested`, when an earlier step exited 10. At most one in a job |
-| `lease: true` | The machine may be down or half changed in this step, or the step checks that it is healthy again |
+| `lease: true` | The machine may be down or half changed in this step, or the step checks that it is healthy again. `lease: false` says that a step doesn't need it, where `check-config` asks |
 | `undo` | The later step that puts back what this one did, or `none` if it leaves nothing to put back |
 | `timeout` | For one try of the step, all its commands together. 1 hour |
-| `retry` | Try the step again when it fails, such as `{every: 30s, for: 1h}`. Left out, a failure is final. The first step after a reboot needs it: services may still be starting |
+| `retry` | Try the step again when it fails, such as `{every: 30s, for: 1h}`. Left out, a failure is final. It also says that the step may run more than once. The first step after a reboot needs it: services may still be starting |
 
 **The lease is the owner's to mark.** Only the owner knows which steps take
 the machine down. The agent takes the lease before the first step with
@@ -115,8 +115,10 @@ the machine down. The agent takes the lease before the first step with
 between has the mark too. A reboot always needs it. Upkeep can't know that a
 script is dangerous: if the mark is forgotten on a step that takes the
 machine down, two members can go down at once. `check-config` and the UI show
-each job's steps and which of them hold the lease. On a single there is no
-lease to take, and the mark says the same: from here the machine may be down.
+each job's steps and which of them hold the lease, and `check-config` asks
+where a mark looks forgotten. On a single there is no lease to take, and the
+mark says the same: from here the machine may be down. Below, a single "has
+the lease" from its first step with the mark until the last one has passed.
 
 **What the agent adds**, around the owner's steps:
 
@@ -129,9 +131,10 @@ lease to take, and the mark says the same: from here the machine may be down.
 
 **The closing check** is the last step with the lease, such as `post-check`.
 It decides whether the next member may go, so it passes only with exit 0 or
-10. It also runs when a run ends early, and for `upkeep unblock`. If the last
-step with the lease is a reboot or the change itself, there is no closing
-check, only the shared checks, and `check-config` warns about it.
+10. It also runs when a run ends early, and for `upkeep unblock`, so it needs
+`retry`. If the last step with the lease has none, or is a reboot, the change
+itself or an undo step, there is no closing check, only the shared checks, and
+`check-config` warns about it.
 
 **One job at a time.** An agent that is running a job refuses another.
 
@@ -147,7 +150,8 @@ whoever controls it, can start every other job at any time.
 - Exit codes, the same in every step:
   - `0`: ok.
   - `10`: ok, and a reboot is needed. The job's reboot step does it. If there
-    is none, or it has passed already, the run ends as "reboot pending".
+    is none, or it has passed already, the run ends as "reboot pending". A 10
+    from any command counts, at any try.
   - `11`: nothing to do, so skip the rest of the job.
   - `12`: not now, try the job again later.
   - Anything else, a signal or a timeout: failed.
@@ -168,15 +172,18 @@ whoever controls it, can start every other job at any time.
 abort it, the lease may not be free, and a step without the lease can fail.
 Then the agent puts back what was done:
 
-1. After an abort, a step that has an undo step finishes first: a whole
-   failover is easier to put back than half of one. Any other step is stopped.
+1. After an abort, a step that has an undo step, or is one, finishes the try it
+   is in: a whole failover is easier to put back than half of one. The UI says
+   what the abort waits for. Any other step is stopped at once.
 2. The undo steps of all steps that have started run, in the job's order. One
-   that has already run in its own place doesn't run again.
-3. If the agent has the lease, it runs the closing check, unless that was one
-   of them, and the shared checks. Then it gives the lease back.
+   that has already passed in its own place doesn't run again.
+3. If the agent has the lease, it runs the closing check and the shared checks.
+   Then it gives the lease back.
 
-Here only exit 0 or 10 passes. Anything else blocks the agent if it has the
-lease. None of this can be aborted.
+Here only exit 0 or 10 passes, and nobody can abort it. If something fails and
+the agent has the lease, it is blocked, and nothing more runs. Without the
+lease the other undo steps still run, and the run has Failed, with the name of
+the undo step that did.
 
 **The point of no return** is the first step with the lease and without an
 `undo`, such as `patch`. From there the run goes on to its end:
@@ -185,7 +192,7 @@ lease. None of this can be aborted.
   half updated.
 - Exit 11 or 12 from its first command, at the first try, still ends the run
   early. After that, 11 means that there was nothing to do here, and the run
-  goes on. 12 is a failure.
+  goes on, except in the closing check. 12 is a failure.
 - A check that comes before it says `undo: none`, so that the check isn't
   taken for that point.
 
@@ -246,17 +253,16 @@ its own reboot:
 4. On start, it reads that note before it dials. A new boot ID means it
    carries on with the step after the reboot.
 
-A new boot ID without that note is an unexpected reboot, also between two
-steps or while the agent waits for a retry. The run has failed, and nothing is
-tried again: the agent is blocked if it was between the first and the last
-step with the lease.
+A new boot ID without that note is an unexpected reboot, whatever the agent
+was doing. Nothing is tried again. If the agent has the lease or has asked for
+it, it is blocked. Otherwise the run has failed, and the undo steps run.
 
 **Results.**
 
 | Result | Meaning |
 |---|---|
 | Succeeded | Everything passed |
-| Succeeded, reboot pending | A step asked for a reboot, but the reboot limit or a peer check said no, or the job has no reboot step. The next run tries again |
+| Succeeded, reboot pending | A step asked for a reboot, but the reboot limit or a peer check said no, or the job has no reboot step left. The next run tries again |
 | Nothing to do | A script exited 11 and ended the run. What was done was put back |
 | Deferred | Not now: a peer is unhealthy, the lease is taken, or a script exited 12. What was done was put back |
 | Refused | Not started: no such job, offline or quarantined, another job is running, blocked (for a job that needs the lease), group disagrees |
@@ -350,10 +356,11 @@ of every run, so a machine that changed under an unchanged config is found.
 - **Warnings:** a certificate file that isn't there yet, a metrics
   directory that is missing or not root's, a directory above the
   installed config that others can write, and an argument that is a program,
-  which may have been meant as a second command. Also what looks like a
-  forgotten `lease: true` or `retry`: a job that gives the lease back without a
-  closing check, a reboot that only steps without the lease could ask for, and
-  a step with one try right after a reboot. The agent still runs local jobs,
+  which may have been meant as a second command. Also a step with
+  one try right after a reboot, and what looks like a forgotten `lease: true`:
+  a step after the lease is given back, a step in a group with something to put
+  back, a reboot that only steps without the lease could ask for, and a job
+  without a closing check. `lease: false` on the step answers the question. The agent still runs local jobs,
   and says what it can't do.
 - **Every problem names the field,** such as
   `jobs.patch.steps[post-check].run`, what is wrong

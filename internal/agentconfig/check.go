@@ -385,7 +385,7 @@ func checkJob(c *Config, f Files, r *Report, field string, j *Job) {
 	for i, s := range j.Steps {
 		checkStep(f, r, fields[i], s)
 	}
-	checkLease(r, fields, j)
+	checkLease(c, r, fields, j)
 	checkReboot(r, fields, j)
 	if !clash { // an undo could mean either step
 		checkUndo(r, fields, j, names)
@@ -429,35 +429,58 @@ func checkStep(f Files, r *Report, field string, s *Step) {
 }
 
 // checkLease refuses a step without the mark between two that have it: the agent takes the lease once, and holds it
-// until the last step that needs it has passed.
-func checkLease(r *Report, fields []string, j *Job) {
+// until the last step that needs it has passed. It warns where the mark looks forgotten: only the owner knows whether
+// it is, and lease: false says that it isn't.
+func checkLease(c *Config, r *Report, fields []string, j *Job) {
 	from, to := j.LeaseSteps()
 	for i := from; i < to; i++ {
-		if s := j.Steps[i]; !s.Lease && s.Reboot == "" { // checkReboot tells about a reboot
+		if s := j.Steps[i]; !s.NeedsLease() && s.Reboot == "" { // checkReboot tells about a reboot
 			r.problem(fields[i]+".lease", "needs lease: true, as the steps before and after it have; the agent holds the "+
 				"lease from the first to the last of them")
 		}
 	}
-	if to == 0 || (j.Steps[to-1].Reboot == "" && to-1 != j.NoReturn()) {
+	asked := map[string]bool{} // the undo steps that the question about their step covers
+	if c.Group != nil {
+		for i, s := range j.Steps {
+			if s.Undo == "" || s.Undo == UndoNone || s.Lease != nil {
+				continue
+			}
+			asked[s.Undo] = true
+			r.warn(fields[i], "has something to put back and runs without the lease. If it takes this machine out of "+
+				"service, give it and %s lease: true, or two members can be out at once; if it doesn't, lease: false", s.Undo)
+		}
+	}
+	if to == 0 {
 		return
 	}
-	msg := "nothing checks the machine before the lease is given back and the next member may go; let the last step " +
-		"with the lease be a check"
-	if to < len(j.Steps) && j.Steps[to].Reboot == "" {
-		msg = fmt.Sprintf("%s runs after the lease is given back, when the next member may already go; give it "+
-			"lease: true if it checks the machine", j.Steps[to].Name)
+	after := false
+	for i := to; i < len(j.Steps); i++ {
+		if s := j.Steps[i]; s.Lease == nil && s.Reboot == "" && !asked[s.Name] {
+			after = true
+			r.warn(fields[i], "runs after the lease is given back, when the next member may already go. If it checks this "+
+				"machine or puts it back in service, give it lease: true; if it doesn't, lease: false")
+		}
+	}
+	if after || j.ClosingCheck() >= 0 {
+		return
+	}
+	msg := "nothing checks this machine before the lease is given back and the next member may go; let the last step " +
+		"with the lease be a check, with retry"
+	if last := j.Steps[to-1]; last.Reboot == "" && last.Retry == nil && to-1 != j.NoReturn() {
+		msg = "is the last step with the lease, and decides whether the next member may go. If it is a check, give it " +
+			"retry, such as {every: 30s, for: 1h}; otherwise put a check after it"
 	}
 	r.warn(fields[to-1], "%s", msg)
 }
 
 func checkReboot(r *Report, fields []string, j *Job) {
-	runs, leased, first := false, false, -1 // whether a step with run came before, and one with the lease
+	runs, asks, first := false, false, -1 // whether a step with run came before, and one that has the mark or says why not
 	for i, s := range j.Steps {
 		if s.Reboot == "" {
-			runs, leased = true, leased || s.Lease
+			runs, asks = true, asks || s.Lease != nil
 			continue
 		}
-		if !s.Lease {
+		if !s.NeedsLease() {
 			r.problem(fields[i]+".lease", "needs lease: true; a reboot takes the machine down")
 		}
 		switch {
@@ -465,16 +488,16 @@ func checkReboot(r *Report, fields []string, j *Job) {
 		case !runs:
 			r.problem(fields[i]+".reboot", "if_requested needs an earlier step with run; only a command can ask for a "+
 				"reboot, by exiting 10")
-		case !leased:
-			r.warn(fields[i], "only steps without the lease can ask for this reboot; a step that changes the machine, "+
-				"such as one that patches it, needs lease: true")
+		case !asks:
+			r.warn(fields[i], "only steps without the lease can ask for this reboot. A step that changes the machine, "+
+				"such as one that patches it, needs lease: true; one that only looks, lease: false")
 		}
 		if first >= 0 {
 			r.problem(fields[i]+".reboot", "a job reboots at most once, and step %s does already", j.Steps[first].Name)
 			continue
 		}
 		first = i
-		if i+1 < len(j.Steps) {
+		if _, to := j.LeaseSteps(); i+1 < to-1 { // checkLease tells about the last step with the lease
 			if next := j.Steps[i+1]; next.Reboot == "" && next.Retry == nil {
 				r.warn(fields[i+1], "runs right after a reboot, when services may still be starting, and has one try; "+
 					"give it retry, such as {every: 30s, for: 15m}")
@@ -483,7 +506,7 @@ func checkReboot(r *Report, fields []string, j *Job) {
 	}
 }
 
-// checkUndo checks what puts things back when a job is called off.
+// checkUndo checks what puts things back when a run ends early.
 func checkUndo(r *Report, fields []string, j *Job, names map[string]int) {
 	final := j.NoReturn()
 	for i, s := range j.Steps {
@@ -498,22 +521,23 @@ func checkUndo(r *Report, fields []string, j *Job, names map[string]int) {
 		k, ok := names[s.Undo]
 		switch {
 		case !ok:
-			r.problem(field, "this job has no step called %s%s", s.Undo, suggest(s.Undo, slices.Sorted(maps.Keys(names))))
+			r.problem(field, "this job has no step called %s%s", s.Undo, strings.Replace(
+				suggest(s.Undo, slices.Sorted(maps.Keys(names))), "the keys here are", "its steps are", 1))
 		case k <= i:
-			r.problem(field, "%s has to be a later step; it runs in its own place too when the job isn't called off",
+			r.problem(field, "%s has to be a later step; it runs in its own place too when the run doesn't end early",
 				s.Undo)
 		case j.Steps[k].Reboot != "":
 			r.problem(field, "%s is a reboot; what puts things back is a step with run", s.Undo)
-		case s.Lease && !j.Steps[k].Lease && slices.ContainsFunc(j.Steps[k:], func(s *Step) bool { return s.Lease }):
+		case s.NeedsLease() && !j.Steps[k].NeedsLease() && slices.ContainsFunc(j.Steps[k:], func(s *Step) bool { return s.NeedsLease() }):
 			// checkLease told that the undo step needs the mark
-		case s.Lease && !j.Steps[k].Lease:
+		case s.NeedsLease() && !j.Steps[k].NeedsLease():
 			r.problem(field, "%s needs lease: true, as this step has; the lease is held until things are put back", s.Undo)
-		case !s.Lease && j.Steps[k].Lease:
-			r.problem(field, "%s has lease: true and this step doesn't; the job could be called off before it has the "+
+		case !s.NeedsLease() && j.Steps[k].NeedsLease():
+			r.problem(field, "%s has lease: true and this step doesn't; the run could end early before it has the "+
 				"lease", s.Undo)
-		case s.Lease && final >= 0 && final < i:
-			r.problem(field, "has no effect: the job can't be called off once step %s has passed, because that has the "+
-				"lease and no undo. If %s leaves nothing to put back, give it undo: none",
+		case s.NeedsLease() && final >= 0 && final < i:
+			r.problem(field, "has no effect: step %s is the point of no return, because it has the lease and no undo. If %s "+
+				"leaves nothing to put back, give it undo: none",
 				j.Steps[final].Name, j.Steps[final].Name)
 		}
 	}
@@ -560,9 +584,10 @@ func checkCommand(f Files, r *Report, field string, cmd Command, peer bool) {
 	if err := f.trusted(prog, executable); err != nil {
 		r.programProblem(field, prog, err)
 	}
-	for _, a := range cmd[1:] {
+	for i, a := range cmd[1:] {
 		first, rest, _ := strings.Cut(a, " ")
 		switch {
+		case i > 0 && strings.HasPrefix(cmd[i], "-"): // the value of an option, such as --rsh "/usr/bin/ssh -p 2222"
 		case !filepath.IsAbs(first) || filepath.Clean(first) != first || !f.program(first):
 		case strings.TrimSpace(rest) != "":
 			r.problem(field, "%s is a command written as a string, and here it is only an argument of %s; to run both, "+

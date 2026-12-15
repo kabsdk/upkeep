@@ -38,7 +38,7 @@
 # looks in on the way. Every directory on the commands' PATH must be root's
 # alone. A command's program can't be a shell, an interpreter such as python3,
 # or a program that starts another one, such as env or sudo: the agent couldn't
-# check what they run. Name the script itself. Otherwise the config is refused.
+# check what they run. Name the script itself.
 
 version: 1
 
@@ -100,15 +100,19 @@ checks: &checks
 #                 failure means: see below.
 #                 ONLY YOU KNOW which steps need it. Forget it on a step that
 #                 takes the machine down, and two members can go down at once.
-#                 Let the last step with the lease be a check: it decides
-#                 whether the next member may go, and `upkeep unblock` runs it.
+#                 Where the mark looks forgotten, check-config asks, until the
+#                 step says lease: true or lease: false.
+#                 Let the last step with the lease be a check, with retry: it
+#                 decides whether the next member may go, and `upkeep unblock`
+#                 runs it again.
 #   undo: NAME    The later step that puts back what this one did. It also runs
-#                 when the run ends early: by exit 11 or 12, by a person's
-#                 abort, or because a step without the lease failed.
-#                 `undo: none` says that there is nothing to put back, as after
-#                 a check. The first step with the lease and without an undo,
-#                 such as a patch, is the point of no return: from there nobody
-#                 can abort the run, 11 means go on, and 12 is a failure.
+#                 when the run ends early: by exit 11 or 12, by an abort, or
+#                 because a step without the lease failed. `undo: none` says
+#                 that there is nothing to put back, as after a check.
+#                 The first step with the lease and without an undo, such as a
+#                 patch, is the point of no return: once it has started nobody
+#                 can abort the run, and after its first command 12 is a
+#                 failure and 11 means go on.
 #   timeout: 1h   For one try of the step, all its commands together.
 #   retry: {every: 30s, for: 1h}
 #                 Try the step again when it fails. Left out, a failure is
@@ -119,7 +123,7 @@ checks: &checks
 # undo runs, it keeps the lease, and it takes no other job that needs one. A
 # person looks at the machine, does what is left, and runs `upkeep unblock` as
 # root on it. When another step fails, what was done is put back, and the job
-# has failed. That is all.
+# has failed.
 #
 # remote: false, beside steps, means that only root can start the job, through
 # the local socket. The Upkeep server can start every other job at any time.

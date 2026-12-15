@@ -220,19 +220,17 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <tr><td><code>name</code></td><td>Lower-case letters, digits and hyphens, at most 32; its own within the job</td></tr>
       <tr><td><code>run</code></td><td>One command, or a list of commands that run in order</td></tr>
       <tr><td><code>reboot</code></td><td>Instead of <code>run</code>: <code>always</code>, or <code>if_requested</code>, when an earlier step exited 10</td></tr>
-      <tr><td><code>lease: true</code></td><td>The machine may be down or half changed in this step, or the step checks that it is healthy again</td></tr>
+      <tr><td><code>lease: true</code></td><td>The machine may be down or half changed in this step, or the step checks that it is healthy again. On a single agent there is no lease to take, but the mark still decides what a failure means. <code>lease: false</code> says that a step doesn't need it, where check-config asks</td></tr>
       <tr><td><code>undo</code></td><td>The later step that puts back what this one did, or <code>none</code> if it leaves nothing to put back</td></tr>
       <tr><td><code>timeout</code></td><td>For one try of the step, all its commands together. Default: 1h</td></tr>
       <tr><td><code>retry</code></td><td>Try again when it fails: <code>{every: 30s, for: 1h}</code>. Left out, a failure is final. The first step after a reboot needs it: services may still be starting</td></tr>
     </table></div>
     <p class="warn">Only you know which steps take the machine down. In a group, the agent takes the lease before the
       first step with <code>lease: true</code> and gives it back after the last, so one member is in between at a time.
-      If you forget it on such a step, two members can go down at once, and Upkeep can't tell. Look at what
-      <a href="#check-config">check-config</a> prints. On a single agent there is no lease to take, but the mark still
-      decides what a failure means.</p>
-    <p>Let the last step with the lease be a check. It is the <b>closing check</b>: it decides whether the next member
-      may go, so it passes only with exit 0 or 10. It also runs when a run ends early, and for
-      <code>upkeep unblock</code>.</p>
+      If you forget it on such a step, two members can go down at once. <a href="#check-config">check-config</a> asks
+      where a mark looks forgotten, but only you can know.</p>
+    <p>Let the last step with the lease be a check, with <code>retry</code>. It is the <b>closing check</b>: it decides whether the next member
+      may go, so it passes only with exit 0 or 10.</p>
     <p>Around your steps, the agent adds:</p>
     <div class="tw"><table>
       <tr><th>When</th><th>What happens</th><th>If it fails</th></tr>
@@ -274,7 +272,9 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <h3>When a run ends early</h3>
     <p>A script can end a run (exit 11 or 12), a person can abort it, the lease may not be free, and a step without
       the lease can fail. Then the agent puts back what was done: it runs the <code>undo</code> of every step that has started, and if it has the
-      lease, the closing check and the shared checks before it gives the lease back.</p>
+      lease, the closing check and the shared checks before it gives the lease back. After an abort, a step with an
+      <code>undo</code> step finishes first. Any other is stopped at once. If putting things back fails, the agent is
+      blocked if it has the lease.</p>
 <pre><code>- name: failover
   lease: true
   undo: failback                        <span class="c"># a later step of this job</span>
@@ -334,7 +334,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <div class="tw"><table>
       <tr><th>Result</th><th>Meaning</th></tr>
       <tr><td>Succeeded</td><td>Everything passed</td></tr>
-      <tr><td>Succeeded, reboot pending</td><td>A step asked for a reboot, but the reboot limit or a peer check said no, or the job has no reboot step. The next run tries again</td></tr>
+      <tr><td>Succeeded, reboot pending</td><td>A step asked for a reboot, but the reboot limit or a peer check said no, or the job has no reboot step left. The next run tries again</td></tr>
       <tr><td>Nothing to do</td><td>A script exited 11 and ended the run. What was done was put back</td></tr>
       <tr><td>Deferred</td><td>Not now: a peer is unhealthy, the lease is taken, or a script exited 12. What was done was put back</td></tr>
       <tr><td>Refused</td><td>Not started: no such job, offline or quarantined, another job is running, blocked, or the group disagrees</td></tr>
@@ -343,7 +343,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <tr><td>Blocked</td><td>A step with the lease failed, so the machine may be down or half changed. The agent keeps the lease and takes no more jobs that need it until root runs <code>upkeep unblock</code></td></tr>
     </table></div>
     <p><code>upkeep unblock</code> runs the closing check and the shared checks, and gives the lease back if they
-      pass. It never reboots.</p>
+      pass.</p>
   </div>
 </section>
 
@@ -489,7 +489,7 @@ upkeep_agent_jobs:
       <li><b>Warnings,</b> which don't stop the agent: a certificate that isn't there yet, a metrics directory that is
         missing or not root's, a directory above the installed config that others can write, and an argument that is a
         program, which may have been meant as a second command. Also what looks like a forgotten
-        <code>lease: true</code> or <code>retry</code>.</li>
+        <code>lease: true</code> or <code>retry</code>: add it, or write <code>lease: false</code> on the step.</li>
     </ul>
     <div class="tw"><table>
       <tr><th>Key</th><th>Default</th><th>Meaning</th></tr>
@@ -517,8 +517,8 @@ upkeep_agent_jobs:
   server  patch01.infra.example.com at patch01.infra.example.com:8443
   group   ldap: 2 members, keeper ldap01.infra.example.com, hash 3f2a9c0b1d4e
   jobs    find-updates  list-updates; never with the lease
-          patch         pre-check; with the lease: patch, reboot (if requested), post-check; can be called off until patch
-          reboot        pre-check; with the lease: reboot, post-check; can be called off until reboot
+          patch         pre-check; with the lease: patch, reboot (if requested), post-check; point of no return: patch
+          reboot        pre-check; with the lease: reboot, post-check; point of no return: reboot
 
 $ sudo upkeep-agent check-config
 /etc/upkeep/agent.yaml: 1 problem; the agent can't use it

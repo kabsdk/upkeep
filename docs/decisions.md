@@ -373,8 +373,9 @@ jobs:
   the lease. Now a forgotten `lease: true` lets two members go down at once,
   and Upkeep can't know that a script is dangerous. So `check-config` refuses
   a reboot without the lease and a gap between two steps that have it. It
-  warns when nothing checks the machine before the lease goes back, and when
-  only steps without the lease could ask for a reboot. It prints each job's
+  asks wherever a mark looks forgotten, until the step says `lease: true` or
+  `lease: false`, and warns when nothing checks the machine before the lease
+  goes back. It prints each job's
   steps with those that hold the lease, the Ansible role shows that whenever a
   config changes, and the UI marks them.
 - **Rejected:** the owner's names inside Upkeep's own sections (`drain`,
@@ -394,8 +395,10 @@ text is in [architecture.md](architecture.md), "Jobs and steps".
    step without the lease failed. `undo: none` says that there is nothing to
    put back, as after a check.
 3. **The point of no return** is the first step with the lease and without an
-   `undo`. From there a run can't be aborted, and goes on to its end.
-4. **The closing check** is the last step with the lease. The lease is never
+   `undo`. Once it has started, a run can't be aborted. Once its first command
+   has passed, exit 11 means go on and 12 is a failure.
+4. **The closing check** is the last step with the lease, with `retry`, which
+   also says that it may run again. The lease is never
    given back without it: not at the end, not when a run ends early, and not
    by `upkeep unblock`, which runs the same step.
 5. **What is tried again.** Only a step with `retry`.
