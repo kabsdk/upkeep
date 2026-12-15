@@ -219,10 +219,10 @@ transient systemd unit over D-Bus, as `systemd-run` does
 | | |
 |---|---|
 | Unit | `upkeep-<run>-<n>.service` in `upkeep.slice`, such as `upkeep-1187-04.service` for the fourth command of run 1187 |
-| Command | `ExecStart` is the argv from the config. Every argument reaches the program as it is, `$VAR` included. No shell. Right before each start the agent checks the program's file again, as `check-config` does |
+| Command | the argv from the config, as it is, `$VAR` included. No shell. It is in a file, and the unit starts `upkeep-agent unit run`, which becomes the command. Right before each start the agent checks the program's file again, as `check-config` does |
 | Input | `/dev/null` |
 | Output | stdout and stderr, in order, to `/var/lib/upkeep/runs/1187/04.out` |
-| Exit | an `ExecStopPost=` helper, `upkeep-agent record-exit`, writes the result and exit status to `04.exit` |
+| Exit | `upkeep-agent unit ended`, the unit's `ExecStopPost=`, writes the result and exit status to `04.exit` |
 | Timeout | `RuntimeMaxSec=` is what is left of the step's timeout; `TimeoutStopSec=30s` |
 | Environment | `UPKEEP_RUN`, `UPKEEP_JOB`, `UPKEEP_STEP`, `UPKEEP_PEER` (empty outside a peer check), `UPKEEP_FACTS`, and `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin`. systemd adds `LANG` and a few of its own. There is no `HOME` |
 | Directory | `/` |
@@ -231,13 +231,25 @@ transient systemd unit over D-Bus, as `systemd-run` does
 **What a script can count on.**
 
 - It runs as root, as a service does: in its own control group, and on a
-  machine with SELinux as `unconfined_service_t`. There, systemd can't start
-  a program under `/srv` or a home directory. `/usr/libexec`,
-  `/usr/local/libexec` and `/usr/local/bin` are fine.
+  machine with SELinux as `unconfined_service_t`. It can be in any directory
+  that only root can write.
 - It ends when its own process ends. What it left running in the background
-  is stopped then, the same way as at a timeout. A script that should leave
-  something running starts a systemd unit for it.
+  is stopped then, the same way as at a timeout, so the step can take up to
+  30 seconds longer. Its exit code counts as usual. A script that should
+  leave something running starts a systemd unit for it.
+- It is started once. If it is stopped (an abort, a shutdown, `systemctl stop`
+  or `restart`), the step has failed, also when the script catches SIGTERM and
+  exits 0, and nothing starts it again.
 - The run's folder is root's alone (mode 0700).
+
+**Its files.** In `/var/lib/upkeep/runs/1187` for the fourth command:
+
+| | |
+|---|---|
+| `04.todo`, `04.cmd`, `04.stopped` | the argv, in one file whose name says how far it got: not started; started; stopped before it was done |
+| `04.out` | what it wrote |
+| `04.exit` | how it ended, written when its last process is gone |
+| `04.facts` | the facts it reported |
 
 **Following it.** The agent reads the output file as it grows, stamps each
 line and sends it. A line longer than 16 KiB is sent in parts. If the agent
@@ -247,15 +259,25 @@ ended. Lines written while nobody read them get the time they are read, marked
 as caught up.
 
 systemd itself may be updated in the middle of a command, and the D-Bus bus
-restarted: the command carries on, and the agent asks again. It needs systemd
-240 or newer and the system bus.
+restarted: the command carries on, and the agent asks again. The agent needs
+systemd 236 or newer and the D-Bus system bus. It is tested with systemd 252
+(AlmaLinux 9) and 255 (Ubuntu 24.04).
 
-A command with neither a unit nor an `.exit` was cut off, and has failed. Most
-often that is a reboot nobody asked for. A full disk, where the helper
-couldn't write `.exit`, looks the same; systemd's journal for the unit says
-so. `<n>` counts every command the run starts, retries and undo steps
-included, and the agent never starts one whose files exist, so an old `.exit`
-is never read twice.
+`needrestart`, which Ubuntu runs after each apt install, restarts services
+that use a library that was replaced, and would kill a patch in the middle.
+The Ansible role tells it to leave the units of commands alone.
+
+A command with neither a unit nor an `.exit` has failed, and the name of its
+argv file says how:
+
+- *Cut off* (`.cmd`): most often a reboot nobody asked for. A full disk, where
+  `.exit` couldn't be written, looks the same, and then
+  `journalctl -t upkeep-agent` says so.
+- *Stopped* (`.stopped`).
+- *Never started* (`.todo`): the agent or the machine went down first.
+
+`<n>` counts every command the run starts, retries and undo steps included.
+The agent never uses a number again, so an old `.exit` is never read twice.
 
 **Facts.** A script may write `key=value` lines to the file in `$UPKEEP_FACTS`.
 Each command has a file of its own, such as `04.facts` in the run's folder.

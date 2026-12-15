@@ -303,23 +303,32 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       stopped.</p>
     <div class="tw"><table>
       <tr><td>Unit</td><td><code>upkeep-&lt;run&gt;-&lt;n&gt;.service</code> in <code>upkeep.slice</code>, such as <code>upkeep-1187-04.service</code> for the fourth command of run 1187</td></tr>
-      <tr><td>Command</td><td>The argv from the config, as it is. No shell. The program's file is checked again right before each start. Input is <code>/dev/null</code>, the directory <code>/</code></td></tr>
+      <tr><td>Command</td><td>The argv from the config, as it is. No shell. The unit starts <code>upkeep-agent unit run</code>, which becomes the command. The program's file is checked again right before each start. Input is <code>/dev/null</code>, the directory <code>/</code></td></tr>
       <tr><td>Output</td><td>stdout and stderr, in order, to <code>/var/lib/upkeep/runs/1187/04.out</code>. That file is also the spool</td></tr>
-      <tr><td>Exit</td><td>A helper writes the result and exit status to <code>04.exit</code></td></tr>
+      <tr><td>Exit</td><td>When the last process is gone, the result and exit status are written to <code>04.exit</code></td></tr>
       <tr><td>Timeout</td><td>What is left of the step's timeout, then SIGTERM, and SIGKILL after 30 seconds</td></tr>
     </table></div>
     <p><b>For the scripts you write:</b></p>
     <ul>
       <li>A script runs as root with a service's environment: <code>PATH</code>, <code>LANG</code> and the
         <code>UPKEEP_</code> variables. There is no <code>HOME</code>.</li>
-      <li>It ends when its own process ends. What it left running in the background is stopped then. To leave
-        something running, start a systemd unit for it.</li>
-      <li>On a machine with SELinux, systemd can't start a program under <code>/srv</code> or a home directory.
-        <code>/usr/libexec</code>, <code>/usr/local/libexec</code> and <code>/usr/local/bin</code> are fine.</li>
+      <li>It ends when its own process ends. What it left running in the background is stopped then, which can take
+        30 seconds more. To leave something running, start a systemd unit for it.</li>
+      <li>It is started once. A command that was stopped has failed, also when the script catches SIGTERM and exits
+        0.</li>
     </ul>
-    <p>A command with neither a running unit nor an <code>.exit</code> file was cut off, and its step has failed. Most
-      often the machine rebooted under it. A full disk looks the same, because the file couldn't be written:
-      <code>journalctl -u upkeep-1187-04</code> tells.</p>
+    <p><b>When a command has no exit code,</b> its step has failed, and the run says why:</p>
+    <div class="tw"><table>
+      <tr><td>timed out</td><td>It took longer than its step's timeout</td></tr>
+      <tr><td>stopped</td><td>An abort, <code>systemctl</code>, or the machine was shutting down</td></tr>
+      <tr><td>killed, out of memory</td><td>By a signal, or by the kernel because memory ran out</td></tr>
+      <tr><td>cut off</td><td>Most often the machine went down under it. A full disk looks the same, because the end
+        couldn't be written down: <code>journalctl -t upkeep-agent</code> tells</td></tr>
+      <tr><td>never started</td><td>The agent or the machine went down first</td></tr>
+    </table></div>
+    <p class="muted">The agent needs systemd 236 or newer and the D-Bus system bus. It is tested on AlmaLinux 9 and
+      Ubuntu 24.04. On Debian and Ubuntu the Ansible role also tells <code>needrestart</code> to leave running commands
+      alone: after an update it restarts services, and would kill a patch in the middle.</p>
   </div>
 
   <div class="sub" id="facts">

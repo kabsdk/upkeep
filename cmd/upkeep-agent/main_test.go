@@ -208,27 +208,24 @@ func TestUsage(t *testing.T) {
 	}
 }
 
-// systemd runs this with how the command ended in the environment; a person who tries it changes nothing.
-func TestRecordExit(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "04.exit")
+// systemd runs this; a person who tries it changes nothing.
+func TestUnit(t *testing.T) {
 	var out, errs bytes.Buffer
-	if code := run([]string{"record-exit", path}, nil, &out, &errs); code != 1 || !strings.Contains(errs.String(), "only systemd runs this") {
-		t.Errorf("by hand: exit %d, %s", code, errs.String())
+	if code := run([]string{"unit"}, nil, &out, &errs); code != 2 || !strings.Contains(errs.String(), "systemd runs this") {
+		t.Errorf("exit %d, %s", code, errs.String())
 	}
-	if code := run([]string{"record-exit"}, nil, &out, &errs); code != 2 {
-		t.Errorf("without a file: exit %d", code)
-	}
-	if _, err := os.Stat(path); err == nil {
-		t.Error("it wrote the file")
-	}
+	base := filepath.Join(t.TempDir(), "04")
 	t.Setenv("SERVICE_RESULT", "exit-code")
 	t.Setenv("EXIT_CODE", "exited")
 	t.Setenv("EXIT_STATUS", "10")
+	if err := os.WriteFile(base+".out", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	errs.Reset()
-	if code := run([]string{"record-exit", path}, nil, &out, &errs); code != 0 || errs.Len() != 0 {
+	if code := run([]string{"unit", "ended", base}, nil, &out, &errs); code != 0 || errs.Len() != 0 {
 		t.Errorf("exit %d, %s", code, errs.String())
 	}
-	if b, err := os.ReadFile(path); err != nil || !strings.Contains(string(b), `"status":"10"`) {
+	if b, err := os.ReadFile(base + ".exit"); err != nil || !strings.Contains(string(b), `"status":"10"`) {
 		t.Errorf("%s, %v", b, err)
 	}
 }

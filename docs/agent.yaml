@@ -178,8 +178,8 @@ reboot_limit:
 # to <spool>/<run>/<n>.out. The agent streams them to the Upkeep server as
 # they happen. While the stream is down it keeps them here and sends them
 # when it reconnects, so no output is lost across a reboot or an agent restart.
-# How each command ended is beside it, in <n>.exit. The spool's path can't have
-# a $ in it.
+# How each command ended is beside it, in <n>.exit. The spool's path can have
+# only letters, digits and . _ - / in it.
 runs:
   spool: /var/lib/upkeep/runs
   keep: 30d                           # the Upkeep server keeps its own copy for a year

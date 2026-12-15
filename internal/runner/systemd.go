@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -14,8 +13,7 @@ import (
 
 // systemd is what the runner asks of systemd: the machine's own (bus), or a test's.
 type systemd interface {
-	// start starts a unit. errNotSent means that systemd wasn't there to ask, and errNoAnswer that it was asked and may
-	// or may not have started the unit.
+	// start starts a unit.
 	start(ctx context.Context, u unit) error
 	// stop stops a unit, and is fine with one that is gone.
 	stop(ctx context.Context, name string) error
@@ -27,10 +25,9 @@ type systemd interface {
 type unit struct {
 	name        string
 	description string
-	argv        []string // the command
+	helper      string   // the upkeep-agent program
+	base        string   // the start of the command's file names
 	env         []string // NAME=value
-	output      string   // the file stdout and stderr are appended to
-	atEnd       []string // the command that is run when the last process is gone
 	timeout     time.Duration
 }
 
@@ -49,8 +46,8 @@ const (
 )
 
 var (
-	errNotSent  = errors.New("can't reach systemd over the D-Bus system bus")
-	errNoAnswer = errors.New("systemd didn't answer")
+	errNotSent  = errors.New("can't reach systemd over the D-Bus system bus") // it did nothing
+	errNoAnswer = errors.New("systemd didn't answer")                         // it may have done what it was asked, or not
 	errExists   = errors.New("there is a unit of this name already")
 )
 
@@ -71,18 +68,10 @@ type execLine struct {
 	IgnoreFailure bool
 }
 
-// exec is a command line that reaches the program as it is. systemd puts environment variables in place of $NAME, and
-// makes $$ into $, so every $ is doubled.
-//
-// ExecStartEx has a flag for this, no-env-expand, and can't be used: systemd 252 writes the unit's file with that name,
-// doesn't know it when it reads the file again, and so forgets the command and the one at its end at the next
-// daemon-reload. Every package update that brings a unit file does one.
-func exec(argv []string) []execLine {
-	args := make([]string, len(argv))
-	for i, a := range argv {
-		args[i] = strings.ReplaceAll(a, "$", "$$")
-	}
-	return []execLine{{Path: argv[0], Argv: args}}
+// exec is a line of the unit that runs upkeep-agent unit. None of its parts has a character that systemd, or the file
+// it writes the unit to, reads as anything but itself: start has checked that.
+func (u unit) exec(what string) []execLine {
+	return []execLine{{Path: u.helper, Argv: []string{u.helper, "unit", what, u.base}}}
 }
 
 func (u unit) properties() []property {
@@ -90,13 +79,15 @@ func (u unit) properties() []property {
 	return []property{
 		p("Description", u.description),
 		p("Slice", slice),
-		p("Type", "exec"),
-		p("ExecStart", exec(u.argv)),
-		p("ExecStopPost", exec(u.atEnd)),
+		p("ExecStart", u.exec("run")),
+		p("ExecStop", u.exec("stopping")),
+		p("ExecStopPost", u.exec("ended")),
 		p("Environment", u.env),
 		p("StandardInput", "null"),
-		p("StandardOutputFileToAppend", u.output),
-		p("StandardErrorFileToAppend", u.output),
+		// Only for what upkeep-agent unit itself has to say: the command's output goes to its file.
+		p("StandardOutput", "journal"),
+		p("StandardError", "journal"),
+		p("SyslogIdentifier", "upkeep-agent"),
 		p("RuntimeMaxUSec", uint64(u.timeout.Microseconds())),
 		p("TimeoutStopUSec", uint64(stopTimeout.Microseconds())),
 		// Services ignore SIGPIPE unless told otherwise, and so would every program in a script's pipe.
@@ -144,12 +135,18 @@ func (b *bus) start(ctx context.Context, u unit) error {
 	// "fail": a unit of this name that already exists is an error, as is a machine that is shutting down.
 	var job dbus.ObjectPath
 	err = manager(conn).CallWithContext(ctx, managerAPI+"StartTransientUnit", 0, u.name, "fail", u.properties(), []aux{}).Store(&job)
+	if isError(err, unitExists) {
+		return errExists
+	}
+	return sorted(err)
+}
+
+// sorted tells systemd's own errors from those that say that it couldn't be asked, or that no answer came.
+func sorted(err error) error {
 	var answer dbus.Error
 	switch {
 	case err == nil:
 		return nil
-	case isError(err, unitExists):
-		return errExists
 	case isError(err, busError+"ServiceUnknown") || isError(err, busError+"NameHasNoOwner"):
 		return fmt.Errorf("%w: %v", errNotSent, err)
 	case !errors.As(err, &answer) || slices.Contains(noReply, answer.Name):
@@ -170,7 +167,7 @@ func (b *bus) stop(ctx context.Context, name string) error {
 	if isError(err, noSuchUnit) {
 		return nil
 	}
-	return err
+	return sorted(err)
 }
 
 func (b *bus) ended(ctx context.Context, name string) (bool, error) {

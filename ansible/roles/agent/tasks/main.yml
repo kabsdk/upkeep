@@ -14,6 +14,57 @@
     fail_msg: "{{ _upkeep_agent_config | kabsdk.upkeep.command_problems }}"
     quiet: true
 
+- name: Find out which distribution this is
+  ansible.builtin.setup:
+    gather_subset: ["!all", "!min", distribution]
+  when: ansible_facts.os_family is not defined
+
+# The agent asks systemd to run each command over D-Bus. Every ordinary install has the system bus; a minimal Debian or
+# Ubuntu doesn't.
+- name: Look for the D-Bus system bus
+  ansible.builtin.stat:
+    path: /run/dbus/system_bus_socket
+  register: _upkeep_agent_bus
+
+- name: Install the D-Bus system bus
+  when: not _upkeep_agent_bus.stat.exists and ansible_facts.os_family == 'Debian' and not ansible_check_mode
+  block:
+    - name: Install dbus
+      ansible.builtin.apt:
+        name: dbus
+        update_cache: true
+    - name: Start the D-Bus system bus
+      ansible.builtin.systemd_service:
+        name: dbus.socket
+        state: started
+
+- name: Check that the machine has a D-Bus system bus
+  ansible.builtin.assert:
+    that: _upkeep_agent_bus.stat.exists or ansible_facts.os_family == 'Debian'
+    fail_msg: "/run/dbus/system_bus_socket isn't there: install and start the D-Bus system bus, dbus-broker or dbus"
+    quiet: true
+
+# needrestart runs at the end of every apt install and restarts the services that use a library that was replaced. A
+# command that updates packages is such a service: it would be killed in the middle.
+- name: Create needrestart's config directory
+  ansible.builtin.file:
+    path: /etc/needrestart/conf.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: ansible_facts.os_family == 'Debian'
+
+- name: Keep needrestart away from running commands
+  ansible.builtin.copy:
+    src: needrestart.conf
+    dest: /etc/needrestart/conf.d/upkeep.conf
+    owner: root
+    group: root
+    mode: "0644"
+  when: ansible_facts.os_family == 'Debian'
+
+# One that can't run here, such as a build for another processor, never replaces the one that does.
 - name: Install the agent program
   ansible.builtin.copy:
     src: "{{ upkeep_agent_binary }}"
@@ -21,6 +72,7 @@
     owner: root
     group: root
     mode: "0755"
+    validate: "%s version"
   register: _upkeep_agent_program
 
 - name: Create /etc/upkeep

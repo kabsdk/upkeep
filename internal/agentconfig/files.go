@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -77,6 +78,12 @@ const (
 
 // errNotExist is wrapped when the file, or a directory on the way to it, doesn't exist.
 var errNotExist = errors.New("doesn't exist")
+
+var plainPath = regexp.MustCompile(`^/[A-Za-z0-9/._-]+$`)
+
+// PlainPath says whether path is absolute and means the same to everybody who reads it. systemd's unit files give other
+// characters, such as $, %, ; or a newline, a meaning of their own.
+func PlainPath(path string) bool { return plainPath.MatchString(path) }
 
 // CheckProgram checks a command's program as Check does, for when it is about to run: its file, the interpreter of its
 // "#!" line, and every directory on the way to either.

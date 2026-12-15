@@ -3,8 +3,10 @@
 // systemd is the command's parent, not the agent, so a command outlives an agent that crashes, is updated or gets a new
 // config. Everything that matters is in files in the run's folder, where the agent finds it again:
 //
-//	<spool>/1187/04.out     what the fourth command of run 1187 wrote, stdout and stderr in order
-//	<spool>/1187/04.exit    how it ended, written by upkeep-agent record-exit when systemd has stopped its last process
+//	<spool>/1187/04.cmd     the argv of the fourth command of run 1187: .todo until it has started, and .stopped if it
+//	                        was stopped before it was done
+//	<spool>/1187/04.out     what it wrote, stdout and stderr in order
+//	<spool>/1187/04.exit    how it ended, written when systemd has stopped its last process
 //	<spool>/1187/04.facts   the facts it reported, if any
 //
 // What an exit code means for the job, and what runs next, isn't decided here.
@@ -12,6 +14,7 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -21,7 +24,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
@@ -48,19 +50,19 @@ type Runner struct {
 
 	poll     time.Duration // how often the files are looked at
 	unitPoll time.Duration // how often systemd is asked whether the unit is still there
-	patience time.Duration // how long a start waits for a systemd that isn't there
+	patience time.Duration // how long Run and Stop wait for a systemd that doesn't answer
 }
 
 // New makes a runner that keeps its files in spool, the config's runs.spool. helper is the upkeep-agent program, which
-// systemd runs as "upkeep-agent record-exit FILE" when a command has ended.
+// each unit runs as "upkeep-agent unit": see UnitCommand.
 func New(spool, helper string) *Runner {
 	return &Runner{spool: spool, helper: helper, files: agentconfig.Machine, systemd: &bus{},
 		poll: 200 * time.Millisecond, unitPoll: 2 * time.Second, patience: time.Minute}
 }
 
-// Run starts a command and follows it until it has ended, giving every line it writes to out. An error means that the
-// command wasn't started, or that how it ended can't be told. When ctx ends, Run stops following and returns its error;
-// the command carries on, and Attach finds it again.
+// Run starts a command and follows it until it has ended, giving every line it writes to out. When ctx ends, Run stops
+// following and returns ctx's error; the command carries on, and Attach finds it again. Any other error means that the
+// command wasn't started, or that it has ended and nobody can tell how: it never still runs.
 func (r *Runner) Run(ctx context.Context, c Command, out func(Line)) (Exit, error) {
 	if err := r.start(ctx, c); err != nil {
 		return Exit{Code: -1}, err
@@ -70,23 +72,60 @@ func (r *Runner) Run(ctx context.Context, c Command, out func(Line)) (Exit, erro
 
 // Attach follows a command that was started earlier, from the byte of its output where the reader stopped: the Next of
 // its last line, or 0. Lines that were already there are marked as caught up. If the command has ended, Attach gives
-// what is left of its output and how it ended.
+// what is left of its output and how it ended. Its errors are Run's.
 func (r *Runner) Attach(ctx context.Context, run uint64, n int, from int64, out func(Line)) (Exit, error) {
-	return r.follow(ctx, run, n, from, true, out)
+	if err := r.known(run, n); err != nil {
+		return Exit{Code: -1}, err
+	}
+	return r.follow(ctx, run, n, max(from, 0), true, out)
 }
 
-// Stop ends a command: every process it started gets SIGTERM, and SIGKILL 30 seconds later. It doesn't wait; whoever
-// follows the command sees how it ended. A command that has already ended is fine.
+// Stop ends a command: every process it started gets SIGTERM, and SIGKILL 30 seconds later. One that systemd wasn't
+// asked to start yet never starts. Stop doesn't wait; whoever follows the command sees how it ended. A command that has
+// already ended is fine. An error means that it may still run.
 func (r *Runner) Stop(ctx context.Context, run uint64, n int) error {
-	if err := r.systemd.stop(ctx, unitName(run, n)); err != nil {
-		return fmt.Errorf("can't stop %s: %w", unitName(run, n), err)
+	if err := r.known(run, n); err != nil {
+		return err
+	}
+	if withdraw(r.base(run, n)) {
+		return nil
+	}
+	err := r.insist(ctx, func() error { return r.systemd.stop(ctx, unitName(run, n)) })
+	if err != nil {
+		return fmt.Errorf("%s may still run, because it couldn't be stopped: %w", unitName(run, n), err)
 	}
 	return nil
 }
 
-var outName = regexp.MustCompile(`^([0-9]{2,})\.out$`)
+// insist asks systemd for something until it answers or patience is over. systemd doesn't answer for a moment when it
+// executes itself again, and can't be reached when the bus restarts. Both happen when they are updated.
+func (r *Runner) insist(ctx context.Context, ask func() error) error {
+	for giveUp := time.Now().Add(r.patience); ; {
+		err := ask()
+		if !errors.Is(err, errNotSent) && !errors.Is(err, errNoAnswer) || time.Now().After(giveUp) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(r.poll):
+		}
+	}
+}
 
-// Last is the number of the last command that was started in a run, or 0. It is the only one that may still be running.
+// known gives an error if a run has no such command.
+func (r *Runner) known(run uint64, n int) error {
+	last, err := r.Last(run)
+	if err == nil && (n < 1 || n > last) {
+		err = fmt.Errorf("run %d has no command %d: %w", run, n, fs.ErrNotExist)
+	}
+	return err
+}
+
+var fileName = regexp.MustCompile(`^([0-9]{2,})\.`)
+
+// Last is the highest number that a command of a run has used, or 0. That command is the only one that may still run.
+// Any of a command's files counts, so a number isn't used again when some of them were deleted.
 func (r *Runner) Last(run uint64) (int, error) {
 	entries, err := os.ReadDir(r.dir(run))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -97,7 +136,7 @@ func (r *Runner) Last(run uint64) (int, error) {
 	}
 	last := 0
 	for _, e := range entries {
-		if m := outName.FindStringSubmatch(e.Name()); m != nil {
+		if m := fileName.FindStringSubmatch(e.Name()); m != nil {
 			n, err := strconv.Atoi(m[1])
 			if err != nil {
 				return 0, fmt.Errorf("%s: %w", filepath.Join(r.dir(run), e.Name()), err)
@@ -112,56 +151,60 @@ func unitName(run uint64, n int) string { return fmt.Sprintf("upkeep-%d-%02d.ser
 
 func (r *Runner) dir(run uint64) string { return filepath.Join(r.spool, strconv.FormatUint(run, 10)) }
 
-// file is one of a command's files, such as 04.out.
-func (r *Runner) file(run uint64, n int, ext string) string {
-	return filepath.Join(r.dir(run), fmt.Sprintf("%02d.%s", n, ext))
+// base is the start of the names of a command's files, such as /var/lib/upkeep/runs/1187/04.
+func (r *Runner) base(run uint64, n int) string {
+	return filepath.Join(r.dir(run), fmt.Sprintf("%02d", n))
 }
 
-// start checks a command, makes its output file and asks systemd to start it.
+// start checks a command, makes its files and asks systemd to start it.
 func (r *Runner) start(ctx context.Context, c Command) error {
 	if err := c.check(); err != nil {
 		return err
 	}
-	// The config was checked when the agent started. The file may have changed since.
-	if err := r.files.CheckProgram(c.Argv[0]); err != nil {
-		return err
+	base := r.base(c.Run, c.N)
+	for _, p := range []string{r.helper, base} {
+		if !agentconfig.PlainPath(p) {
+			return fmt.Errorf("%s: systemd might take it for another path: only letters, digits and . _ - / can be in it", p)
+		}
 	}
-	out := r.file(c.Run, c.N, "out")
+	// The config was checked when the agent started. The files may have changed since.
+	for _, p := range []string{c.Argv[0], r.helper} {
+		if err := r.files.CheckProgram(p); err != nil {
+			return err
+		}
+	}
 	if err := os.MkdirAll(r.dir(c.Run), 0o700); err != nil {
 		return err
 	}
-	// O_EXCL: a number is used once, so an old exit file is never taken for this command's.
-	f, err := os.OpenFile(out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	last, err := r.Last(c.Run)
 	if err != nil {
 		return err
 	}
-	if err := f.Close(); err != nil {
+	if c.N <= last {
+		return fmt.Errorf("run %d has had a command %d already: %w", c.Run, last, fs.ErrExist)
+	}
+	argv, err := json.Marshal(c.Argv)
+	if err != nil {
 		return err
 	}
 	// On disk before the command starts: after a crash, the agent must see that this number was used.
-	if err := errors.Join(syncDir(r.dir(c.Run)), syncDir(r.spool)); err != nil {
+	if err := errors.Join(writeFile(base+".out", nil), writeFile(base+"."+todoExt, argv), syncFile(r.spool)); err != nil {
 		return err
 	}
 	u := unit{
 		name:        unitName(c.Run, c.N),
 		description: fmt.Sprintf("Upkeep run %d: %s, step %s", c.Run, c.Job, c.Step),
-		argv:        c.Argv,
+		helper:      r.helper,
+		base:        base,
 		env: []string{
 			"PATH=" + agentconfig.UnitPath,
 			"UPKEEP_RUN=" + strconv.FormatUint(c.Run, 10),
 			"UPKEEP_JOB=" + c.Job,
 			"UPKEEP_STEP=" + c.Step,
 			"UPKEEP_PEER=" + c.Peer,
-			"UPKEEP_FACTS=" + r.file(c.Run, c.N, "facts"),
+			"UPKEEP_FACTS=" + base + ".facts",
 		},
-		output:  out,
-		atEnd:   []string{r.helper, "record-exit", r.file(c.Run, c.N, "exit")},
 		timeout: c.Timeout,
-	}
-	for _, a := range u.atEnd {
-		if strings.Contains(a, "$") {
-			return fmt.Errorf("%s can't have a $ in it: after a daemon-reload, systemd would look for another file", a)
-		}
 	}
 	if err := r.startUnit(ctx, u); err != nil {
 		return fmt.Errorf("can't start %s: %w", u.name, err)
@@ -169,43 +212,33 @@ func (r *Runner) start(ctx context.Context, c Command) error {
 	return nil
 }
 
-// startUnit asks systemd to start a unit. When systemd executes itself again or the bus restarts, as both do when they
-// are updated, a question can get lost. It is asked again only when systemd says that there is no such unit and the
-// command has left no trace. An error means that the unit wasn't started; nil, that following it will tell.
+// startUnit asks systemd to start a unit, again if the question may have got lost. That can't start the command twice,
+// because the unit takes the file with the argv. An error means that the command wasn't started and never will be; nil,
+// that following it will tell.
 func (r *Runner) startUnit(ctx context.Context, u unit) error {
 	lost := false
-	for giveUp := time.Now().Add(r.patience); ; {
-		err := r.systemd.start(ctx, u)
-		switch {
-		case errors.Is(err, errExists) && lost: // it did get through
+	err := r.insist(ctx, func() error {
+		if !waiting(u.base) { // it did get through, or Stop was faster
 			return nil
-		case errors.Is(err, errNoAnswer):
-			lost = true
-			if ended, askErr := r.systemd.ended(ctx, u.name); askErr != nil || !ended || r.ran(u) {
-				return nil
-			}
-		case !errors.Is(err, errNotSent):
-			return err
 		}
-		if time.Now().After(giveUp) {
-			return err
+		err := r.systemd.start(ctx, u)
+		if lost && errors.Is(err, errExists) {
+			return nil
 		}
-		select {
-		case <-ctx.Done():
-			return err
-		case <-time.After(r.poll):
-		}
+		lost = lost || errors.Is(err, errNoAnswer)
+		return err
+	})
+	if err == nil || !withdraw(u.base) {
+		return nil
 	}
+	// For whoever asks later.
+	return errors.Join(err, writeRecord(u.base, record{Result: "start", Error: err.Error(), At: time.Now().UTC()}))
 }
 
-// ran says whether a command has left a trace: its exit file, or any output.
-func (r *Runner) ran(u unit) bool {
-	_, err := os.Lstat(u.atEnd[len(u.atEnd)-1])
-	fi, outErr := os.Stat(u.output)
-	return !errors.Is(err, fs.ErrNotExist) || outErr != nil || fi.Size() > 0
-}
+// plainName is a job, a step or a peer. The config's own check is stricter.
+var plainName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
-// check refuses what systemd would take for something else, or not take at all. The config's own check is stricter.
+// check refuses what isn't a command.
 func (c Command) check() error {
 	switch {
 	case c.Run == 0 || c.N < 1:
@@ -214,8 +247,8 @@ func (c Command) check() error {
 		return errors.New("a command starts with the program's absolute path")
 	case c.Timeout < time.Millisecond:
 		return errors.New("no time is left for this command") // and to systemd, 0 means no limit
-	case !plain(c.Job) || c.Job == "" || !plain(c.Step) || c.Step == "" || !plain(c.Peer):
-		return errors.New("the job, the step and the peer are plain names")
+	case !plainName.MatchString(c.Job) || !plainName.MatchString(c.Step) || c.Peer != "" && !plainName.MatchString(c.Peer):
+		return fmt.Errorf("job %q, step %q, peer %q: these are names", c.Job, c.Step, c.Peer)
 	}
 	for _, a := range c.Argv {
 		if !utf8.ValidString(a) || strings.ContainsRune(a, 0) {
@@ -225,17 +258,12 @@ func (c Command) check() error {
 	return nil
 }
 
-func plain(s string) bool {
-	return utf8.ValidString(s) && !strings.ContainsFunc(s, unicode.IsControl)
-}
-
-// follow gives a command's output to out, from byte from on, until the command has ended, and says how it ended.
+// follow gives a command's output to out, from byte from on, until the command has ended, and says how it ended. As long
+// as the command may be running, only ctx ends it: a file that can't be read now is tried again.
 func (r *Runner) follow(ctx context.Context, run uint64, n int, from int64, late bool, out func(Line)) (Exit, error) {
 	unknown := Exit{Code: -1}
-	t, err := openTail(r.file(run, n, "out"), from, late)
-	if err != nil {
-		return unknown, err
-	}
+	base, name := r.base(run, n), unitName(run, n)
+	t := &tail{path: base + ".out", next: from, late: late}
 	defer t.close()
 	tick := time.NewTicker(r.poll)
 	defer tick.Stop()
@@ -244,47 +272,38 @@ func (r *Runner) follow(ctx context.Context, run uint64, n int, from int64, late
 	for {
 		// The exit file before the output: it is written after the last process is gone, so once it is there, so is
 		// all of the output.
-		e, ended, err := readExit(r.file(run, n, "exit"))
-		if err != nil {
-			return unknown, err
-		}
-		if !ended && time.Since(asked) >= r.unitPoll {
-			var gone bool
-			gone, unanswered = r.systemd.ended(ctx, unitName(run, n))
+		e, done, err := readExit(base)
+		gone := false
+		if !done && time.Since(asked) >= r.unitPoll {
+			gone, unanswered = r.systemd.ended(ctx, name)
 			asked = time.Now()
 			if gone {
 				// The unit goes away after its exit file was written, so if there is none now, there never will be.
-				if e, ended, err = readExit(r.file(run, n, "exit")); err != nil {
-					return unknown, err
-				}
-				if !ended {
-					e, ended = cutOff, true
-				}
+				e, done, err = readExit(base)
 			}
 		}
-		if err := t.read(ctx, ended, out); err != nil {
-			return unknown, err
+		if gone && !done && err == nil {
+			e, done = withoutExit(base), true
 		}
-		if ended {
+		outErr := t.read(ctx, done || gone, out)
+		switch {
+		case ctx.Err() != nil:
+			// systemd not answering isn't the end of a command, so it is only worth a word here.
+			if unanswered != nil {
+				return unknown, fmt.Errorf("%w; systemd didn't say whether %s still runs: %v", ctx.Err(), name, unanswered)
+			}
+			return unknown, ctx.Err()
+		case done:
+			if outErr != nil {
+				e.Note = strings.TrimPrefix(e.Note+"; some of its output is lost: "+outErr.Error(), "; ")
+			}
 			return e, nil
+		case gone:
+			return unknown, err
 		}
 		select {
 		case <-ctx.Done():
-			// systemd not answering isn't the end of a command, so it is only worth a word here.
-			if unanswered != nil {
-				return unknown, fmt.Errorf("%w; systemd didn't say whether %s still runs: %v", ctx.Err(), unitName(run, n), unanswered)
-			}
-			return unknown, ctx.Err()
 		case <-tick.C:
 		}
 	}
-}
-
-func syncDir(dir string) error {
-	d, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	return d.Sync()
 }

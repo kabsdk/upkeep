@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The command runner's tests against a real systemd: internal/runner/systemd_test.go, run as root in a container that
-# boots systemd. Then the container is killed under a running command and started again, as after a power cut.
+# boots systemd. Then, under a running command, the container is killed and started again, as after a power cut, and shut
+# down in order and started again.
 # Usage: test/systemd/run.sh [IMAGE] (make systemd-test). IMAGE, or BASE_IMAGE, is almalinux:9 unless given, such as
 # ubuntu:24.04; KEEP=1 leaves the container running.
 set -euo pipefail
@@ -55,4 +56,9 @@ docker kill "$name" >/dev/null
 docker start "$name" >/dev/null
 booted
 part after-restart '^TestAfterRestart$'
+part before-restart '^TestBeforeRestart$'
+docker stop -t 60 "$name" >/dev/null
+docker start "$name" >/dev/null
+booted
+part after-shutdown '^TestAfterShutdown$'
 echo "all passed on $base"

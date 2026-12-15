@@ -172,25 +172,35 @@ process, and never through a shell. For each command of a step it starts a
 transient unit over D-Bus, as `systemd-run` does, and watches it.
 
 - **The unit:** `upkeep-<run>-<n>.service` in `upkeep.slice`, such as
-  `upkeep-1187-04.service`. Its `ExecStart` is the argv from the agent's
-  config, with every `$` doubled: systemd would otherwise expand `$VAR` in it,
-  and makes `$$` into `$`. Input is `/dev/null`. `PATH` is
+  `upkeep-1187-04.service`. Input is `/dev/null`. `PATH` is
   `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin`, the one the config
   check uses for `#!/usr/bin/env`.
+- **The argv:** the agent writes it to a file in the run's folder, `04.todo`.
+  The unit starts the agent's own program, `upkeep-agent unit run`, which
+  opens the output file, renames `04.todo` to `04.cmd`, and becomes the
+  command (`execve`, with the argv as it is). Nothing of Upkeep's is left in
+  the command's process or beside it.
+- **Never twice:** only one process can rename the file, and the command
+  runs only after it. Whoever starts the unit again, such as Ubuntu's
+  `needrestart` after an update of a library, starts nothing.
 - **Output:** stdout and stderr go to one file in the run's folder,
   `/var/lib/upkeep/runs/1187/04.out`, so their order is kept. The agent reads
   the file as it grows, stamps each line and sends it. The file is the spool.
-- **Exit code:** an `ExecStopPost=` helper, the agent's own program run as
-  `upkeep-agent record-exit`, writes the unit's result and exit status to
-  `04.exit`.
+- **Exit code:** at the unit's end (`ExecStopPost=`) `upkeep-agent unit
+  ended` writes its result and exit status to `04.exit`.
+- **Stopped:** when systemd stops a command that still runs (`ExecStop=`),
+  because of its timeout, an abort or a shutdown, `upkeep-agent unit
+  stopping` first renames `04.cmd` to `04.stopped`. Such a command has
+  failed, also when it catches SIGTERM and exits 0.
 - **Timeout:** `RuntimeMaxSec=` is what is left of the step's timeout. Then
   systemd sends SIGTERM to every process in the unit, and SIGKILL 30 seconds
   later.
 - **When the agent restarts:** it finds each unfinished command in the run's
   folder. If the unit is still running, it carries on reading the file from
   where it stopped. If the unit has ended, it reads `.exit`. If there is
-  neither a unit nor an `.exit`, the machine rebooted under the command: that
-  is an unexpected reboot, and its step has failed.
+  neither a unit nor an `.exit`, its step has failed: the machine rebooted
+  under the command, unless the argv file's name says that it was stopped or
+  never started.
 - **Why:**
   - A command must outlive the agent. The agent will restart while jobs run:
     when it crashes, when Ansible changes its config, and when it is updated.
@@ -206,19 +216,20 @@ transient unit over D-Bus, as `systemd-run` does, and watches it.
 - **Rejected:**
   - Running commands as the agent's own child: an agent restart kills or
     orphans them.
-  - A fixed template unit, `upkeep-job@.service`: its instance name would
-    have to be mapped to a command through another file. A transient unit
-    takes the argv directly.
+  - A fixed template unit, `upkeep-job@.service`: one more file to install
+    and keep in step with the agent, and it can't have each step's own timeout.
   - Output to the journal: the run folder is already the spool, and keeps 30
     days whatever the machine's journald limits are.
-  - `ExecStartEx` with its `no-env-expand` flag, as this decision first said.
-    systemd 252, AlmaLinux 9's, writes it to the unit's file under that name
-    and can't read it back. At the next `daemon-reload`, which every update of
-    a service does, it forgot the helper, and the exit code was lost. The
-    tests against a real systemd found it.
-  - A small exec wrapper, like Podman's conmon, that would also tag stderr
-    and stamp lines while the agent is down: more of Upkeep's own code in
-    the path of every command. Not now.
+  - The argv in the unit's `ExecStart=`, as this decision first said. systemd
+    writes a unit to a file and reads it back at every `daemon-reload`, which
+    each update of a service does. With the `no-env-expand` flag
+    (`ExecStartEx`), systemd 252, AlmaLinux 9's, can't read it back and
+    forgets the helpers, so the exit code is lost. Without the flag `$` must
+    be doubled, and a reload just before the start gives the command other
+    arguments than the config's. Tests against a real systemd showed both.
+  - A small wrapper that stays while the command runs, like Podman's conmon,
+    and would also tag stderr and stamp lines while the agent is down: more of
+    Upkeep's own code in the path of every command. Not now.
 
 ### 18. Ansible deploys, the API configures, the UI operates
 

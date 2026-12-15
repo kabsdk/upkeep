@@ -37,8 +37,8 @@ func (o outFile) write(text string) {
 
 func (o outFile) tail(from int64, late bool) *tail {
 	o.t.Helper()
-	t, err := openTail(o.path, from, late)
-	if err != nil {
+	t := &tail{path: o.path, next: from, late: late}
+	if err := t.open(); err != nil {
 		o.t.Fatal(err)
 	}
 	o.t.Cleanup(t.close)
@@ -136,13 +136,8 @@ func TestTailCaughtUp(t *testing.T) {
 	}
 }
 
-func TestTailRefuses(t *testing.T) {
+func TestTailCutShort(t *testing.T) {
 	o := newOut(t, "one\n")
-	for _, from := range []int64{-1, 5} {
-		if _, err := openTail(o.path, from, true); err == nil || !strings.Contains(err.Error(), "it can't be read from byte") {
-			t.Errorf("from %d: %v", from, err)
-		}
-	}
 	tl := o.tail(0, false)
 	read(t, tl, false)
 	if err := os.Truncate(o.path, 1); err != nil {

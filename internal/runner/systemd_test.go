@@ -113,9 +113,10 @@ echo out; echo err >&2; echo out again
 printf '<%s>\n' "$@"
 echo "cwd $PWD"; readlink /proc/self/fd/0
 echo facts=1 >"$UPKEEP_FACTS"
-env | grep -E '^(PATH|HOME|UPKEEP_)' | sort
+env | grep -E '^(PATH|HOME|UPKEEP_|JOURNAL_)' | sort
 yes | head -1; echo "pipe ${PIPESTATUS[0]}"
 cut -d/ -f2,3 /proc/self/cgroup
+echo "pid $PPID"; ulimit -Sn; grep -E '^Sig(Blk|Ign)' /proc/self/status
 echo -n "no newline"
 exit 10
 `), "$HOME", "${PATH}", "%n %%", ";", `a "b" 'c' \d`, "", "two\nlines", "-x", "æ")
@@ -146,6 +147,10 @@ UPKEEP_STEP=post-check
 y
 pipe 141
 upkeep.slice/` + unitName(c.Run, 1) + `
+pid 1
+1024
+SigBlk:	0000000000000000
+SigIgn:	0000000000000000
 no newline
 `
 	if got.text() != want {
@@ -154,10 +159,11 @@ no newline
 	if !got.exit.Exited || got.exit.Code != 10 || got.exit.Note != "" || time.Since(got.exit.At) > time.Minute {
 		t.Errorf("exit: %+v", got.exit)
 	}
-	if b, err := os.ReadFile(r.file(c.Run, 1, "facts")); string(b) != "facts=1\n" {
+	if b, err := os.ReadFile(r.base(c.Run, 1) + ".facts"); string(b) != "facts=1\n" {
 		t.Errorf("facts: %q, %v", b, err)
 	}
-	for path, mode := range map[string]os.FileMode{dir: 0o700 | os.ModeDir, dir + "/01.out": 0o600, dir + "/01.exit": 0o600} {
+	for path, mode := range map[string]os.FileMode{dir: 0o700 | os.ModeDir, dir + "/01.out": 0o600, dir + "/01.exit": 0o600,
+		dir + "/01.cmd": 0o600} {
 		if fi, err := os.Stat(path); err != nil || fi.Mode() != mode {
 			t.Errorf("%s: %v, %v; want %v", path, fi, err, mode)
 		}
@@ -177,8 +183,9 @@ func TestSystemdExit(t *testing.T) {
 		{"killed", "kill -KILL $$", 0, Exit{Code: -1, Note: "killed by SIGKILL"}},
 		{"ends itself with SIGTERM", "kill $$; sleep 9", 0, Exit{Code: -1, Note: "killed by SIGTERM"}},
 		{"timeout", "sleep 60", time.Second, Exit{Code: -1, Note: "timed out"}},
-		{"timeout, and says it is fine", "trap 'exit 0' TERM; sleep 60 & wait", time.Second,
-			Exit{Code: -1, Note: "timed out, or left a process behind that didn't stop for SIGTERM; it exited 0"}},
+		{"timeout, and says it is fine", "trap 'exit 0' TERM; sleep 60 & wait", time.Second, Exit{Code: -1, Note: "timed out"}},
+		{"leaves what doesn't stop", "(trap '' TERM; exec setsid sleep 60) >/dev/null 2>&1 & sleep 0.3; exit 0", 0,
+			Exit{Exited: true, Code: 0, Note: "it left a process behind that didn't stop for SIGTERM, and was killed 30 seconds later"}},
 		{"doesn't stop for SIGTERM", "trap '' TERM; sleep 60 & sleep 60; wait", time.Second, Exit{Code: -1, Note: "timed out"}},
 	} {
 		c := command(script(t, "")) // numbered before the tests run at once
@@ -200,7 +207,7 @@ func TestSystemdExit(t *testing.T) {
 		if err := os.WriteFile(path, []byte("\x00\x01garbage"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if got := runIt(t, r, command(path)).exit; !got.Exited || got.Code != 203 || got.Note == "" {
+		if got := runIt(t, r, command(path)).exit; got.Exited || got.Note != "couldn't be started: "+path+": exec format error" {
 			t.Errorf("got %+v", got)
 		}
 	})
@@ -235,7 +242,7 @@ func TestSystemdUnit(t *testing.T) {
 	}
 	show := sh(t, "systemctl", "show", unitName(c.Run, 1), "-p", "Description,Slice,RuntimeMaxUSec,TimeoutStopUSec,Type,ActiveState")
 	for _, want := range []string{fmt.Sprintf("Description=Upkeep run %d: patch, step post-check", c.Run), "Slice=upkeep.slice",
-		"RuntimeMaxUSec=1min 30s", "TimeoutStopUSec=30s", "Type=exec"} {
+		"RuntimeMaxUSec=1min 30s", "TimeoutStopUSec=30s"} {
 		if !slices.Contains(strings.Split(show, "\n"), want) {
 			t.Errorf("no %s in:\n%s", want, show)
 		}
@@ -244,21 +251,48 @@ func TestSystemdUnit(t *testing.T) {
 	if err := r.start(t.Context(), c); !errors.Is(err, os.ErrExist) {
 		t.Errorf("the same command again: %v", err)
 	}
-	if err := r.systemd.start(t.Context(), unit{name: unitName(c.Run, 1), argv: c.Argv, atEnd: c.Argv, timeout: time.Second}); err == nil ||
-		errors.Is(err, errNoAnswer) {
+	if err := r.systemd.start(t.Context(), unit{name: unitName(c.Run, 1), helper: testHelper, base: "/x", timeout: time.Second}); !errors.Is(err, errExists) {
 		t.Errorf("the same unit again: %v", err)
 	}
 
-	// Stopped: whoever follows it sees how it ended.
 	if err := r.Stop(t.Context(), c.Run, 1); err != nil {
 		t.Fatal(err)
 	}
-	e, err := r.Attach(t.Context(), c.Run, 1, 0, func(Line) {})
-	if err != nil || e.Exited || e.Note != "killed by SIGTERM" {
+	if e, err := r.Attach(t.Context(), c.Run, 1, 0, func(Line) {}); err != nil || e.Exited {
 		t.Errorf("after Stop: %+v, %v", e, err)
 	}
 	if err := r.Stop(t.Context(), c.Run, 1); err != nil {
 		t.Errorf("Stop, when it has ended: %v", err)
+	}
+}
+
+// Stopped, a script may say that all is well. It isn't: it wasn't done.
+func TestSystemdStop(t *testing.T) {
+	r := onSystemd(t, "1")
+	for _, who := range []string{"Stop", "stop", "restart"} {
+		c := command(script(t, "trap 'exit 0' TERM; echo ready; echo x >>/run/stopped-"+who+"; sleep 60 & wait"))
+		if err := r.start(t.Context(), c); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, "it is ready", func() bool {
+			b, _ := os.ReadFile(r.base(c.Run, 1) + ".out")
+			return len(b) > 0
+		})
+		if who == "Stop" {
+			if err := r.Stop(t.Context(), c.Run, 1); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			sh(t, "systemctl", who, unitName(c.Run, 1)) // needrestart, on Ubuntu, restarts services after an update
+		}
+		e, err := r.Attach(t.Context(), c.Run, 1, 0, func(Line) {})
+		if err != nil || e.Exited || e.Code != -1 || !strings.HasPrefix(e.Note, "stopped before it was done") {
+			t.Errorf("%s: %+v, %v", who, e, err)
+		}
+		eventually(t, "the unit is gone", func() bool { return !running(t, r, c) })
+		if b, err := os.ReadFile("/run/stopped-" + who); string(b) != "x\n" {
+			t.Errorf("%s: it ran more than once: %q, %v", who, b, err)
+		}
 	}
 }
 
@@ -335,7 +369,7 @@ func TestSystemdAgentRestarts(t *testing.T) {
 				t.Fatal(err)
 			}
 			eventually(t, "the third line", func() bool {
-				b, _ := os.ReadFile(r.file(c.Run, 1, "out"))
+				b, _ := os.ReadFile(r.base(c.Run, 1) + ".out")
 				return strings.Contains(string(b), "three\n") && tc.back(c)
 			})
 			if n, err := r.Last(c.Run); n != 1 || err != nil {
@@ -382,30 +416,39 @@ sleep 1; [ "$(pid)" != "$old" ] || { echo "the bus is still $old"; exit 1; }`},
 	}
 }
 
-// Short commands started while systemd executes itself again and again: none may be lost or run twice.
-func TestSystemdReexecWhileStarting(t *testing.T) {
+// Short commands started while systemd reads its files again, or executes itself again, over and over: none is lost, runs
+// twice or gets other arguments than its own.
+func TestSystemdChangesWhileStarting(t *testing.T) {
 	r := onSystemd(t, "1")
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for ctx.Err() == nil {
-			_ = osexec.Command("systemctl", "daemon-reexec").Run()
-			time.Sleep(300 * time.Millisecond)
-		}
-	}()
-	counter := filepath.Join(t.TempDir(), "n")
-	path := script(t, "echo x >>"+counter)
-	const n = 40
-	for range n {
-		if got := runIt(t, r, command(path)).exit; !got.Exited || got.Code != 0 {
-			t.Errorf("%+v", got)
-		}
-	}
-	cancel()
-	<-done
-	if b, _ := os.ReadFile(counter); len(b) != 2*n {
-		t.Errorf("%d commands ran, want %d", len(b)/2, n)
+	for _, verb := range []string{"daemon-reload", "daemon-reexec"} {
+		t.Run(verb, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				for ctx.Err() == nil {
+					_ = osexec.Command("systemctl", verb).Run()
+					if verb == "daemon-reexec" {
+						time.Sleep(300 * time.Millisecond)
+					}
+				}
+			}()
+			counter := filepath.Join(t.TempDir(), "n")
+			path := script(t, "echo x >>"+counter+`; printf '%s\n' "$@"`)
+			args := []string{"$HOME", "^sda[0-9]$", ";", "a;b", "%n", "$$", "${PATH}", `\x41`}
+			const n = 100
+			for range n {
+				got := runIt(t, r, command(append([]string{path}, args...)...))
+				if !got.exit.Exited || got.exit.Code != 0 || got.text() != strings.Join(args, "\n")+"\n" {
+					t.Errorf("%+v %q", got.exit, got.text())
+				}
+			}
+			cancel()
+			<-done
+			if b, _ := os.ReadFile(counter); len(b) != 2*n {
+				t.Errorf("%d commands ran, want %d", len(b)/2, n)
+			}
+		})
 	}
 }
 
@@ -420,35 +463,48 @@ func TestSystemdDiskFull(t *testing.T) {
 	defer sh(t, "umount", spool)
 	r := New(spool, testHelper)
 	got := runIt(t, r, command(script(t, "head -c 1000000 /dev/zero; exit 0"))).exit
-	if got.Exited || got.Code != -1 || got.Note != cutOff.Note {
+	if got.Exited || got.Code != -1 || got.Note != noteCutOff {
 		t.Errorf("got %+v", got)
 	}
+	eventually(t, "the reason in the journal", func() bool {
+		return strings.Contains(sh(t, "journalctl", "-t", "upkeep-agent", "-o", "cat", "--no-pager"), "01: unit ended: write "+spool)
+	})
 }
 
 const restartRun = 4000000000
 
 func TestBeforeRestart(t *testing.T) {
 	r := onSystemd(t, "before-restart")
-	c := Command{Run: restartRun, N: 1, Job: "patch", Step: "patch", Argv: []string{script(t, "echo started; sleep 300")}, Timeout: time.Hour}
+	last, err := r.Last(restartRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := Command{Run: restartRun, N: last + 1, Job: "patch", Step: "patch",
+		Argv: []string{script(t, "trap 'exit 0' TERM; echo started; sleep 300 & wait")}, Timeout: time.Hour}
 	if err := r.start(t.Context(), c); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "it writes", func() bool {
-		b, _ := os.ReadFile(r.file(c.Run, 1, "out"))
+		b, _ := os.ReadFile(r.base(c.Run, c.N) + ".out")
 		return string(b) == "started\n"
 	})
 	osexec.Command("sync").Run()
 }
 
-func TestAfterRestart(t *testing.T) {
-	r := onSystemd(t, "after-restart")
+func TestAfterRestart(t *testing.T) { afterRestart(t, "after-restart", noteCutOff) }
+
+// In order, systemd stops the command first, and it may say that all is well.
+func TestAfterShutdown(t *testing.T) { afterRestart(t, "after-shutdown", "stopped before it was done") }
+
+func afterRestart(t *testing.T, part, note string) {
+	r := onSystemd(t, part)
 	n, err := r.Last(restartRun)
-	if n != 1 || err != nil {
+	if n == 0 || err != nil {
 		t.Fatalf("Last = %d, %v", n, err)
 	}
 	var text string
 	e, err := r.Attach(t.Context(), restartRun, n, 0, func(l Line) { text += l.Text })
-	if err != nil || e.Exited || e.Code != -1 || e.Note != cutOff.Note || text != "started" {
+	if err != nil || e.Exited || e.Code != -1 || !strings.HasPrefix(e.Note, note) || text != "started" {
 		t.Errorf("%+v, %v, %q", e, err, text)
 	}
 }
