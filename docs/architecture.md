@@ -551,9 +551,10 @@ Raft), never two. Two nodes can't tell a dead peer from a cut network.
     - a certificate expires within 30 days.
 - **UI.** Built around agents, like Jenkins around jobs.
   - **Fleet**, the landing page: a status line (connected, rebooting, lost,
-    blocked, running), what is running now, and Needs attention. Below them,
-    every agent under its group, singles last, with what it is doing now, its
-    last run per job and its next. A fact column is optional and off by
+    blocked, running), what is running now, how the schedule runs of the last
+    24 hours went, and Needs attention. Below them, every agent under its
+    group, singles last, with what it is doing now, its last run per job and
+    its next disruptive one. A fact column is optional and off by
     default.
   - **An agent:** its jobs, and for each job a stage view: runs as rows,
     phases as columns, with durations, the next run and the usual time per
@@ -568,9 +569,13 @@ Raft), never two. Two nodes can't tell a dead peer from a cut network.
     lease is one line; its file and log are folded away.
   - **Schedules:** each schedule and its runs, with every agent's phases side
     by side. Pause, resume and run now are here; changing a schedule is done
-    through the API, and the page says so.
+    through the API, and the page says how. It shows the document's revision,
+    who applied it and when. A paused schedule shows who paused it, since
+    when and why, here and under Needs attention; so does a paused agent.
+    Pausing says what it does to a run that is going on.
   - **Activity:** one feed of runs, connections, alerts and what people did.
-  - A tree of groups and agents on the left of every page but Fleet.
+  - A tree of groups, agents and schedules on the left of every page but
+    Fleet.
   - Schedules skip a blocked agent for jobs that need the lease, and say so.
 
 ## What Upkeep won't do
@@ -579,6 +584,8 @@ The reasons are in [decision 25](decisions.md).
 
 - Know packages, kernels, package managers or clusters, or read a tool's
   output. Scripts do.
+- Update containers, not even in the scripts that come with it. Your own patch
+  script can, in the same run.
 - Roll anything back. A blocked agent waits for a person.
 - Run a command it was sent. There is no remote shell.
 - Take a parameter, a file or a secret when a job is started. A job is always
@@ -606,8 +613,12 @@ tests, not code in the agent.
 | `checks/ceph-ok-to-stop`, `checks/ceph-health-ok` | ceph01-03 | `ok-to-stop` for its daemons; HEALTH_OK |
 | `checks/ceph-not-in-maintenance` | k3s01-03 | exit 12 while a Ceph node is in maintenance |
 | `checks/zfs-pool-ok` | storage01 | pool clean, no resilver, module built for the installed kernel |
-| `jobs/compose-update` | app01, matrix01 | pull and restart the given Compose stacks |
 | `checks/tcp`, `checks/unit-active`, and per-service checks | everywhere | |
+
+Containers aren't in it ([decision 1](decisions.md)). A machine that should
+update its Compose stacks does it in a patch script of its own, which calls
+`dnf-patch` and then updates them. It exits 11 only if neither changed
+anything, because 11 skips the rest of the job, the reboot included.
 
 ## What it's built from
 
@@ -623,9 +634,10 @@ a cloud. dnf-automatic has no groups, and kured covers only Kubernetes.
 
 ## First deployment: the lab
 
-- **What it replaces.** The Jenkins autopatch and Compose update jobs, their
-  SSH rules, and the su_autopatch and su_compose_update accounts. After that,
-  Jenkins can go.
+- **What it replaces.** The Jenkins autopatch job, its SSH rules and the
+  su_autopatch account. The Compose update job isn't part of Upkeep: it goes
+  once the lab's own patch script for app01 and matrix01 updates their stacks.
+  After that, Jenkins can go.
 - **Where the Upkeep server runs.** patch01.infra.aslot-int.dk, its own VM in
   the services network: not in k3s, which would drain it, and not in VLAN
   113. Agents reach it directly on port 8443.

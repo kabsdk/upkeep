@@ -32,6 +32,10 @@ in the Ansible role `kabsdk.upkeep.scripts`, versioned and tested with Upkeep.
   "pre-check, run, post-check" with nothing else, where scripts reboot by
   themselves. No script can hold the group's lease across its own reboot, and
   the checks between installing and rebooting would be lost.
+- **Compose stacks are out of scope, in the scripts too** (the owner, 15
+  December 2026). Whoever wants them updated does it in their own patch
+  script. They then share the patch's checks, lease and reboot, with no second
+  job or schedule to keep in step.
 
 ### 2. The agent owns the lease and the reboot
 
@@ -257,8 +261,7 @@ schedules; the UI first for patching and day-to-day work.
   - Schedules in `server.yaml`, with no API.
   - A create, update and delete call per schedule: Ansible and `upkeepctl`
     would drift apart one schedule at a time.
-  - A schedule editor in the UI, as the demo has. It goes when the UI is
-    built.
+  - A schedule editor in the UI, as the first demo had.
 
 ### 19. Each way in takes one kind of credential
 

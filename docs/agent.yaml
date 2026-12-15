@@ -262,6 +262,26 @@ group:
 #         lease: true
 #         run: [/usr/local/libexec/pg-cluster-ok]
 #         retry: {every: 30s, for: 1h}
+#
+# matrix01 (single): its patch also updates containers. Upkeep has nothing for
+# that, so the step runs a script of your own: it calls dnf-patch, then does
+# the rest, and ends with the exit code that is true for both. That is 10 if a
+# reboot is needed, and 11 only if neither changed anything, because 11 skips
+# the reboot.
+#   patch:
+#     steps:
+#       - name: pre-check
+#         run: *checks
+#       - name: patch
+#         lease: true
+#         run: [/usr/local/libexec/patch-with-containers]
+#       - name: reboot
+#         lease: true
+#         reboot: if_requested
+#       - name: post-check
+#         lease: true
+#         run: *checks
+#         retry: {every: 30s, for: 1h}
 
 # The agent opens no port of its own. It writes its metrics (blocked since,
 # last success per job, the step it is in and since when, and the lease
