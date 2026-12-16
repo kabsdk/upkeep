@@ -110,7 +110,9 @@ type Run struct {
 	WaitUntil time.Time     `json:"wait_until,omitzero"` // when the next try starts, while a step waits for it
 	Used      time.Duration `json:"used,omitempty"`      // how long this try's commands have run
 	Away      time.Duration `json:"away,omitempty"`      // how long it stood still before its point of no return, because the agent was away
-	NoRoom    time.Duration `json:"no_room,omitempty"`   // and because its files couldn't be written: see late
+	Waited    time.Duration `json:"waited,omitempty"`    // and for another reason, mostly a full disk: see late
+	Lost      time.Duration `json:"lost,omitempty"`      // how long it stood still since the step began, where that counts for its retry
+	Unwritten bool          `json:"unwritten,omitempty"` // its files couldn't be written at some time
 
 	Held      bool   `json:"held"`                 // the agent has the lease; on a single, the machine may be down
 	RebootBy  string `json:"reboot_by,omitempty"`  // the step that asked for a reboot, which hasn't happened
@@ -222,7 +224,7 @@ func (r *Run) due(now time.Time) {
 		return
 	}
 	if r.Try == 1 {
-		r.StepSince, r.Steps[r.Step].Started = now, now
+		r.StepSince, r.Steps[r.Step].Started, r.Lost = now, now, 0
 	} else if since(&r.StepSince, now) > r.Plan.Steps[r.Step].For+slack {
 		r.takeBack()
 		r.missed(now)
@@ -247,16 +249,21 @@ func (r *Run) missed(now time.Time) {
 // it. Before the point of no return the run may not stand still for long at all: see tooLate.
 func (r *Run) late(from, to time.Time) {
 	by := to.Sub(from)
-	if r.Step == r.Plan.Closing || r.isUndo() {
+	keeps := r.Step == r.Plan.Closing || r.isUndo()
+	if keeps {
 		r.StepSince = r.StepSince.Add(by)
 	}
-	switch {
-	case !r.canTurnBack():
-	case by < retryDisk/2: // the agent always sees the end of a command a moment late, and a step may have thousands
-	case r.back.After(from):
+	// The agent always sees the end of a command a moment late, and a step may have thousands.
+	if by < retryDisk/2 || !r.canTurnBack() {
+		return
+	}
+	if !keeps {
+		r.Lost += by
+	}
+	if r.back.After(from) {
 		r.Away += by
-	default:
-		r.NoRoom += by
+	} else {
+		r.Waited += by
 	}
 }
 
@@ -266,10 +273,14 @@ func (r *Run) heldUp() string {
 	if r.Away > 0 {
 		why = append(why, "the agent was away")
 	}
-	if r.NoRoom > 0 {
-		why = append(why, "its files couldn't be written (is the disk full?)")
+	switch {
+	case r.Waited == 0:
+	case r.Unwritten:
+		why = append(why, "its files couldn't be written (is the disk full? See journalctl -t upkeep-agent)")
+	default:
+		why = append(why, "the machine stood still")
 	}
-	return "held up for " + show(r.Away+r.NoRoom) + " because " + strings.Join(why, " and ")
+	return "held up for " + show(r.Away+r.Waited) + " in all because " + strings.Join(why, " and ")
 }
 
 // maxHeldUp is how long a run may stand still before its point of no return (decision 28).
@@ -278,7 +289,7 @@ const maxHeldUp = 15 * time.Minute
 // tooLate ends the run early if it was held up for so long that its checks are old, and that this may be a bad moment to
 // patch the machine. As after an abort, a step with an undo finishes the try it is in first.
 func (r *Run) tooLate(now time.Time) bool {
-	if r.Plan.NoReturn < 0 || !r.canTurnBack() || r.Away+r.NoRoom <= maxHeldUp || r.halfway() {
+	if r.Plan.NoReturn < 0 || !r.canTurnBack() || r.Away+r.Waited <= maxHeldUp || r.halfway() {
 		return false
 	}
 	if r.Running {
@@ -496,14 +507,18 @@ func (r *Run) isUndo() bool {
 
 func (r *Run) tryFailed(why string, now time.Time) {
 	s := r.Plan.Steps[r.Step]
-	switch {
-	case s.Every == 0 || since(&r.StepSince, now)+s.Every > s.For:
+	next := since(&r.StepSince, now) + s.Every
+	if s.Every == 0 || next-r.Lost > s.For {
 		r.stepFailed(why, now)
+		return
+	}
+	r.Steps[r.Step].Note = why
+	switch {
 	case r.AbortedBy != "" && r.Phase == Forward:
-		r.Steps[r.Step].Note = why
 		r.endEarly(Aborted, "aborted by "+r.AbortedBy, now)
+	case next > s.For: // there would be time for another try if the run hadn't stood still
+		r.missed(now)
 	default:
-		r.Steps[r.Step].Note = why
 		r.WaitUntil = now.Add(s.Every)
 	}
 }

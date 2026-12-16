@@ -610,10 +610,10 @@ Decided by the owner, 16 December 2026.
   between two tries.
 - **Why:** a run that passes its checks at 02:00, and then waits until 10:00 for
   room on the disk, would patch and reboot the machine in working hours.
-- **A missed retry.** A step that failed, and missed its next try because the run
-  stood still, ends the run in the same way. Without this, an agent that was away
-  for 10 minutes during a drain would be blocked, and after 20 minutes it
-  wouldn't.
+- **A missed retry.** A step that failed, and has no time left for another try
+  only because the run stood still, ends the run in the same way. Without this,
+  an agent that was away for 10 minutes during a drain would be blocked, and
+  after 20 minutes it wouldn't.
 - **Past that point the run goes on,** however late it is: the machine is half
   changed, and finishing is the way back.
 - **No setting,** until somebody needs another time.

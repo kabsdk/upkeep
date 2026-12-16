@@ -594,7 +594,7 @@ func TestUsable(t *testing.T) {
 		"putting back, and nobody says why": func(r *Run) { r.Step, r.Phase = 4, Back },
 		"a time below zero":                 func(r *Run) { r.Used = -1 },
 		"away for less than no time":        func(r *Run) { r.Away = -1 },
-		"no room for less than no time":     func(r *Run) { r.NoRoom = -1 },
+		"no room for less than no time":     func(r *Run) { r.Waited = -1 },
 		"a command in no try":               func(r *Run) { r.Running = true },
 		"a command of a reboot step":        func(r *Run) { r.Step, r.Try, r.Running = 3, 1, true },
 		"in the middle of a reboot step":    func(r *Run) { r.Step, r.Try = 3, 1 },
@@ -999,7 +999,7 @@ func TestDiskFullForHours(t *testing.T) {
 				time.Sleep(8 * time.Hour)
 				room()
 				m.Wait()
-				if r := m.read(id); r.Result != Deferred || !strings.HasPrefix(r.Why, "held up for 15m") || !strings.Contains(r.Why, " because its files couldn't be written (is the disk full?); its checks are old by now, so step patch isn't started until the job runs again") || m.cmds.steps() != "pre-check drain uncordon post-check" || m.agent.Blocked != nil {
+				if r := m.read(id); r.Result != Deferred || !strings.HasPrefix(r.Why, "held up for 15m") || !strings.Contains(r.Why, " because its files couldn't be written (is the disk full? See journalctl -t upkeep-agent); its checks are old by now, so step patch isn't started until the job runs again") || m.cmds.steps() != "pre-check drain uncordon post-check" || m.agent.Blocked != nil {
 					t.Errorf("%s: %s: %s", r.Result, r.Why, m.cmds.steps())
 				}
 			})
@@ -1022,10 +1022,47 @@ func TestAwayTwice(t *testing.T) {
 		m.Wait()
 		m.down()
 		if r := m.read(id); r.Result != Deferred || m.cmds.steps() != "pre-check drain uncordon post-check" ||
-			r.Why != "held up for 15m59s because the agent was away; its checks are old by now, so step patch isn't started until the job runs again" {
+			r.Why != "held up for 15m59s in all because the agent was away; its checks are old by now, so step patch isn't started until the job runs again" {
 			t.Errorf("%s: %s: %s", r.Result, r.Why, m.cmds.steps())
 		}
 	})
+}
+
+// A drain that works at its fourth try, with a minute between two tries and five minutes for all. The longer the agent is
+// away after the first, the fewer are left. That never blocks the agent: for the drain it makes no difference who lost
+// the time.
+func TestAwayDuringARetry(t *testing.T) {
+	for _, c := range []struct {
+		away time.Duration
+		ends Result
+		ran  string
+	}{
+		{0, Succeeded, "pre-check drain=1 drain=1 drain=1 drain patch patch uncordon post-check"},
+		{2 * time.Minute, Succeeded, "pre-check drain=1 drain=1 drain=1 drain patch patch uncordon post-check"},
+		{3 * time.Minute, Deferred, "pre-check drain=1 drain=1 drain=1 uncordon post-check"},
+		{4*time.Minute + 30*time.Second, Deferred, "pre-check drain=1 drain=1 uncordon post-check"},
+		{5 * time.Minute, Deferred, "pre-check drain=1 drain=1 uncordon post-check"},
+		{6 * time.Minute, Deferred, "pre-check drain=1 uncordon post-check"},
+		{20 * time.Minute, Deferred, "pre-check drain=1 uncordon post-check"},
+	} {
+		t.Run(c.away.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m := newMachine(t)
+				m.cmds.exits["drain"] = []int{1, 1, 1}
+				m.up()
+				id := m.start("k3s")
+				time.Sleep(10 * time.Second)
+				m.down()
+				time.Sleep(c.away)
+				m.up()
+				m.Wait()
+				m.down()
+				if r := m.read(id); r.Result != c.ends || m.cmds.steps() != c.ran {
+					t.Errorf("%s: %s: %s", r.Result, r.Why, m.cmds.steps())
+				}
+			})
+		})
+	}
 }
 
 // A run that waits for room on the disk can be aborted, and says so if that can't be written down.

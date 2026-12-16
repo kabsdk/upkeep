@@ -346,9 +346,10 @@ before its point of no return, because the agent was away or the disk was full,
 it ends as Deferred, and what was done is put back. Its checks are old by then,
 and it may be the middle of the day. As after an abort, a step with an undo step
 finishes the try it is in first. The same goes for a step that has failed, and
-then missed its next try because the run stood still: otherwise a short while of
-standing still would block the agent, and a long one wouldn't. Past the point of
-no return, the run goes on however late it is ([decision 28](decisions.md)).
+that has no time left for another try only because the run stood still: otherwise
+a short while of standing still would block the agent, and a long one wouldn't.
+Past the point of no return, the run goes on however late it is
+([decision 28](decisions.md)).
 
 A job without a point of no return goes on too. If one of its steps with the
 lease misses its next try, what was done is put back as well; a step without the

@@ -645,8 +645,9 @@ $ sudo upkeep-agent check-config
       started, it has failed.</li>
     <li><b>A run is held up before the patch,</b> for more than 15 minutes in all, because the agent was away or the disk
       was full. It ends as Deferred, and what was done is put back: its checks are old, and it may be the middle of the
-      day. The same goes for a step that missed its next try in that time. Once the patch has started, the run goes on
-      however late it is.</li>
+      day. The same goes for a step that failed and then missed its next try because the run stood still, however short
+      that was. In a job without the lease, such as a backup, that step has failed. Once the patch has started, the run
+      goes on however late it is.</li>
     <li><b>The agent can't read back where a run was.</b> It is blocked, because the machine may be half changed. Look at
       it, then run <code>upkeep unblock</code>.</li>
     <li><b>The agent doesn't start because of <code>/var/lib/upkeep/agent.json</code>.</b> That file says whether the

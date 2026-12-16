@@ -442,7 +442,7 @@ func (r *Run) usable(id runner.RunID) error {
 // placed says whether a run is at a place in its plan that it can have come to, as far as it relies on that.
 func (r *Run) placed() bool {
 	if len(r.Steps) != len(r.Plan.Steps) || r.Step < 0 || r.Step >= len(r.Steps) || r.Try < 0 || r.Command < 0 || r.Next < 0 ||
-		r.Used < 0 || r.Away < 0 || r.NoRoom < 0 {
+		r.Used < 0 || r.Away < 0 || r.Waited < 0 || r.Lost < 0 {
 		return false
 	}
 	s := r.Plan.Steps[r.Step]
@@ -495,7 +495,9 @@ func (e *Engine) drive(ctx context.Context, r *Run) {
 		// Before it happens: an agent that finds a command's number used knows that it may have run.
 		written := e.insist(ctx, r.ID, func() error {
 			r.due(time.Now())
-			return writeJSON(e.runFile(r.ID), r)
+			err := writeJSON(e.runFile(r.ID), r)
+			r.Unwritten = r.Unwritten || err != nil
+			return err
 		}, abort)
 		switch { // by the run and not by next: if that had to wait, the run may have been aborted, or it was too late
 		case !written:
@@ -521,7 +523,7 @@ func (e *Engine) drive(ctx context.Context, r *Run) {
 					e.log.Error("the run waits, because a command can't be started", "run", r.ID.String(), "error", err)
 					said = now
 				}
-				r.begun = false
+				r.begun, r.Unwritten = false, true
 				if r.AbortedBy != "" {
 					r.giveUp(now)
 				}
