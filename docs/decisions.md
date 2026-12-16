@@ -88,18 +88,19 @@ command or an argument.
 
 ### 6. The Upkeep server decides when, the agent config decides what and whether
 
-The Upkeep server holds schedules, windows, the order of agents, how many run
-at once and which agents are paused. The agent config holds the agent's name,
-its jobs, its group and its reboot limit.
+The Upkeep server holds schedules, the order of agents, how many run at once
+and which agents are paused. The agent config holds the agent's name, its
+jobs, its group and its reboot limit.
 
 - **Why:** whoever controls the Upkeep server, a person or an attacker, can
   get the timing wrong but can't make a job unsafe or run anything new.
 
 ### 7. Schedules and groups are different things
 
-A **schedule** is a job, a list of groups and agents, a window and how many
-run at once. A **group** says who may never be down together, with any number
-of members. An agent is in a group or **single**.
+A **schedule** is a job, a list of groups and agents, the days, an exact time
+or a time window, and how many run at once. A **group** says who may never be
+down together, with any number of members. An agent is in a group or
+**single**.
 
 - **Why:** the Upkeep server can put two members of a group in schedules
   that run at once, and nothing breaks, because the lease lets only one go.
@@ -158,9 +159,9 @@ the lease holder if it's a keeper.
 ### 14. Runs are shown per agent, like Jenkins builds
 
 Runs are numbered per agent and job (`ldap02.infra.aslot-int.dk › patch
-#15`). An agent's page is its jobs, each with a stage view of its runs. A run
-shows its steps, the time in each, and every line of output, live. The agent
-spools output while the stream is down. The Upkeep server keeps a year.
+#15`). An agent's page is its jobs, each with its runs. A run shows its
+steps, the time in each, and every line of output, live. The agent spools
+output while the stream is down. The Upkeep server keeps a year.
 
 - **Why:** this is what the Jenkins jobs give today, and the earlier global
   list of runs was hard to follow.
@@ -247,54 +248,54 @@ transient unit over D-Bus, as `systemd-run` does, and watches it.
     and would also tag stderr and stamp lines while the agent is down: more of
     Upkeep's own code in the path of every command. Not now.
 
-### 18. Ansible deploys, the API configures, the UI operates
+### 18. Files deploy, the API configures, the UI operates and edits schedules
 
-Decided 14 December 2026, from the owner's three rules: IaC first for
-deployment and registering agents; the API, Ansible and the CLI for jobs and
-schedules; the UI first for patching and day-to-day work.
+Decided 14 December 2026, changed 15 December by the owner: schedules can be
+changed in the UI too, and Upkeep isn't tied to Ansible.
 
-- **Deployment and registration: Ansible only.** The Ansible collection
-  installs the Upkeep server and the agents, issues their certificates
-  (decision 15), writes each agent's config, and writes the server's list of
-  agents from the inventory. An agent exists for Upkeep once Ansible has put
-  it in that list. No button, API call or join token adds one, and taking it
-  out of the inventory and running the playbook removes it.
-- **Jobs: the agent's config.** A job's commands stay in the config Ansible
-  writes (decision 6). The API lists them and never changes them.
-- **Schedules: the API, with Ansible and `upkeepctl` as its clients.**
-  - The schedules are one document on the Upkeep server, with a revision
-    number. `PUT /api/v1/schedules` replaces the whole document, and only if
-    the revision it names is still the current one.
-  - `upkeepctl schedules apply schedules.yaml` shows what changes and applies
-    it. Ansible runs the same apply, and reports a change only when the
-    document changed.
-  - Every change is audited with who made it and the new revision.
-  - Pausing a schedule is day-to-day work, not configuration. It is kept
-    apart from the document, so an apply never resumes a paused schedule.
+- **Deployment and registration: files.** The server and the agents are
+  installed from packages and read files: certificates (decision 15), each
+  agent's config, and the server's list of agents. No button, API call or
+  join token adds an agent.
+- **Upkeep doesn't know what writes those files.** The owner uses Ansible, so
+  the collection in `ansible/` comes with Upkeep and is tested with it.
+  Someone else may use Puppet or an editor. No text in the UI, the API,
+  `upkeepctl` or the agent names such a tool. Everything the collection sets
+  is documented as a file.
+- **Jobs: the agent's config.** A job's commands stay in that file
+  (decision 6). The API lists them and never changes them.
+- **Schedules: the API, and nothing else.**
+  - The UI, `upkeepctl` and any other program are its clients. The server
+    reads no file with schedules, and a new server has none: you make them
+    in the UI.
+  - They are one document on the Upkeep server, with a revision number.
+    `PUT /api/v1/schedules` replaces it, and only if the revision it names is
+    still the current one. The UI's editor makes the same call.
+  - Operators may change them, not only admins.
+  - Every change is audited with who, why and what changed.
+  - Pausing is kept apart from the document, so a change never resumes a
+    paused schedule.
 - **Day-to-day work: the UI first.** Everything an operator does has a place
-  in the UI: see what is going on, run a job now, abort, pause an agent or a
-  schedule, quarantine an agent, read output. The UI is a client of the API,
-  so each of these is also in `upkeepctl`. The UI shows where schedules and
-  jobs come from, and doesn't edit them.
+  in the UI: see what is going on, run a job now, abort, pause, quarantine,
+  read output, change a schedule. The UI is a client of the API, so each of
+  these is also in `upkeepctl`.
 - **Root on the machine** keeps what only root may do: `upkeep unblock`,
   `upkeep lease clear` and overriding the reboot limit (decisions 4, 9, 11).
 - **Why:**
-  - What Upkeep may run, and on which machines, is decided where everything
-    else Ansible does is reviewed. Someone with only the UI can't add a
-    machine or change what runs.
-  - Timing changes more often, so it has an API. One document with a
-    revision stops Ansible and `upkeepctl` from silently overwriting each
-    other's changes.
-  - Day-to-day work is where people need to see things, so it is in the UI.
-- **This changes earlier advice:** schedules were to be in `server.yaml`.
-  There only Ansible could change them, and an API and a CLI were asked for
-  too. `server.yaml` keeps what the server needs to start: its addresses,
-  certificates, sign-in, API tokens and the list of agents.
+  - What Upkeep may run, and on which machines, is decided in files that root
+    on each machine controls. Someone with only the UI can't add a machine or
+    change what runs.
+  - Timing changes more often, and a mistake in it runs nothing new, so people
+    change it where they see it.
+  - One document with a revision stops the UI, `upkeepctl` and other programs
+    from silently overwriting each other.
 - **Rejected:**
-  - Schedules in `server.yaml`, with no API.
-  - A create, update and delete call per schedule: Ansible and `upkeepctl`
-    would drift apart one schedule at a time.
-  - A schedule editor in the UI, as the first demo had.
+  - Schedules in `server.yaml` or any other file that the server loads, also
+    once into a new server. Then there are two places to change them, and a
+    rule for which one wins.
+  - A create, update and delete call per schedule: programs would drift apart
+    one schedule at a time.
+  - Schedules that the UI only shows, as this decision said at first.
 
 ### 19. Each way in takes one kind of credential
 
@@ -440,6 +441,62 @@ them on 15 December 2026. The full text is in
 6. **A reboot that isn't allowed now** is skipped alone. The steps after it
    run, and the result says "reboot pending".
 7. **One job at a time.** An agent that runs a job refuses another.
+
+### 22. A run keeps its facts from before and after the change
+
+Decided by the owner, 15 December 2026: facts are in two groups, before and
+after, and can be inspected per job. Which steps need the lease is decision
+21.
+
+- **Before** is what steps report ahead of the first step that needs the
+  lease. **After** is what they report from that step on. The last value of a
+  fact in each group counts.
+- The run's page and the job's page show the two side by side, with what
+  changed on top. A job with no step that needs the lease has one group.
+- The agent's page keeps the latest value of each fact.
+- **Why by the lease:** Upkeep doesn't know which step is the patch. It does
+  know where the machine starts to change, as the owner marked it.
+- **What it asks of the owner:** a script that reports facts, in a step
+  before and in one after. `dnf-facts` is the part of `dnf-check` that does
+  that, as a script of its own.
+
+### 23. A failure stops the schedule
+
+Decided by the owner, 15 December 2026.
+
+- **When the job fails on an agent, the schedule stops.** Each schedule has a
+  switch for it.
+- **The default depends on the job.** The switch is on if the job has a step
+  with `lease: true` on any of the schedule's agents, and off if it has none,
+  such as a backup. The Upkeep server fills it in when the schedule is saved
+  without it, and the UI shows it before that. It is on when an agent hasn't
+  sent its config yet. A later change of the config doesn't change it.
+- **What stops.** Agents that already run finish. No other agent starts in
+  that run. A failure is a run that ended Failed or Blocked, or an agent that
+  isn't back from its reboot within its `boot_timeout`: the schedule doesn't
+  wait for it any longer. Deferred, Refused and Aborted aren't: nothing broke.
+- **The schedule is then blocked, not paused.** It stays enabled, with the
+  same settings and revision, and starts no run.
+  - **Paused** always means that a person stopped it, and only a person
+    resumes it.
+  - **Blocked** always means that something failed, as it does for an agent.
+    It says which run caused it.
+- **What clears it:** the job passes on every agent that failed, in any run or
+  through `upkeep unblock`. Or a person presses Resume anyway, with a reason.
+  Taking the agent out of the schedule, or turning the switch off, clears it
+  too. Starts that were missed aren't made up.
+- **Run now** works on a blocked schedule, because a person asks for it.
+- **Stop this run** is a button on a schedule's run. Agents that run finish,
+  and no other starts. The next run isn't affected.
+- **Why:**
+  - A bad update should reach one agent, not all of them.
+  - One backup that fails says nothing about the others, and stopping them
+    makes it worse.
+  - If a failure paused the schedule, nobody could tell it from a pause that
+    a person meant, and somebody would have to remember to resume it. Blocked
+    goes away with its cause.
+- **What it doesn't do:** it is timing, so it isn't what keeps a group safe.
+  That is still the lease.
 
 ### 24. A command's program is never a shell, an interpreter or a launcher
 

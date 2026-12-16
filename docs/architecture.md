@@ -44,8 +44,9 @@ reboot. Nobody logs in to a machine to patch it, and no machine opens a port.
   build: `ldap02.infra.aslot-int.dk › patch #15`.
 - **Fact.** A `key=value` a script reports, such as `updates.pending=12`.
   Upkeep shows facts but never acts on them.
-- **Schedule.** A job, a list of groups and agents, a window and how many run
-  at once. A schedule run is one firing of a schedule, numbered per schedule.
+- **Schedule.** A job, a list of groups and agents, the days, an exact time or
+  a time window, and how many run at once. A schedule run is one firing of a
+  schedule, numbered per schedule.
 - **Blocked.** A run failed in a step that needs the lease, so the machine may
   be down or half changed. The agent takes no more jobs that need the lease
   until root on the machine clears it.
@@ -293,7 +294,12 @@ For example, `dnf-check` writes `updates.pending=12`, `updates.security=3` and
 - Keys match `[a-z][a-z0-9_.]{0,63}`, values are at most 256 bytes, and a run
   reports at most 64 facts.
 - The UI shows each agent's latest facts, with the run that reported them and
-  when, and can show one fact as a column in the fleet.
+  when, and finds agents by them.
+- A run keeps its facts in two groups: those reported **before** the first
+  step that needs the lease, and those from then on, **after**. The UI shows
+  them side by side for each run, with what changed on top. To see what a
+  patch changed, run a script that reports facts in a step before it and in
+  one after it.
 - Upkeep never interprets a fact, and a fact never changes what the agent
   does. Swapping dnf for apt changes the script and nothing else.
 - One key is shown specially: `summary`, a line the UI shows as the run's
@@ -432,21 +438,58 @@ take an agent out of its group or take a whole group down. They can still
 reboot single agents when those agents' limits allow, abort runs before their
 point of no return, and delay jobs.
 
-**Set up by Ansible, configured through the API, run from the UI**
+**Set up with files, scheduled and run from the UI or the API**
 ([decision 18](decisions.md)):
 
 | What | Where it is done | Who can't |
 |---|---|---|
-| Installing the server and the agents, their certificates, the list of agents | Ansible only | Nobody adds an agent from the UI or the API |
-| What a job does: its commands, checks, group and reboot limit | the agent's config, written by Ansible | The API and the UI can show it, never change it |
-| When jobs run: schedules | the API: `upkeepctl schedules apply`, or Ansible running the same apply | The UI shows schedules and where they come from, and doesn't edit them |
+| Installing the server and the agents, their certificates, the list of agents | files on the machines | Nobody adds an agent from the UI or the API |
+| What a job does: its commands, checks, group and reboot limit | the agent's config | The API and the UI can show it, never change it |
+| When jobs run: schedules | the UI, `upkeepctl` or the API, whichever suits | Viewers |
 | Day to day: status, run now, abort, pause, quarantine, output | the UI first; also the API and `upkeepctl` | |
 | Unblock, clear a lease, override the reboot limit | root on the machine | The Upkeep server never can |
 
-The schedules are one document with a revision number. An apply replaces the
-whole document, and only if the revision it started from is still current, so
-Ansible and `upkeepctl` never silently overwrite each other. A paused schedule
-stays paused through an apply.
+**Upkeep doesn't know what writes those files.** The lab uses the Ansible
+collection in `ansible/`; Puppet or an editor does as well. The UI, the API
+and every message name the file and the problem, never a tool.
+
+**Schedules** live on the Upkeep server, as one document with a revision
+number. Every change, from anywhere, makes a new revision and is logged with
+who, why and what changed.
+
+- A change names the revision it started from, and is refused if the document
+  has changed since. So the UI, `upkeepctl` and other programs never silently
+  overwrite each other. The UI tries again by itself when the other change
+  was to another schedule.
+- The API is the only way in, and the UI and `upkeepctl` are its clients. The
+  server reads no file with schedules, and a new server has none.
+- A paused schedule stays paused when it is changed.
+
+**When a schedule runs.** On chosen days of the week, in the Upkeep server's
+time zone, and either
+
+- **at an exact time**, such as 02:00: it starts then, and goes on until every
+  agent has had its turn; or
+- **in a time window**, such as 01:00–02:00: it starts when the window opens,
+  and no agent starts after it closes. Those that are left are skipped. A
+  window may cross midnight.
+
+A start that was missed, because the server was down or the schedule paused,
+isn't made up. A run keeps the settings it started with.
+
+**When an agent fails** ([decision 23](decisions.md)), the schedule stops,
+unless it is set to go on. Stopping is the default for a job with a step that
+needs the lease; for others, such as a backup, going on is. Agents that
+already run finish, the rest of that run is skipped, and the schedule is
+**blocked**: it keeps its settings but starts no run. It goes on by itself once the job has passed on
+every agent that failed, or when a person resumes it anyway. A run that ended
+Failed or Blocked counts as a failure, and so does an agent that isn't back
+from its reboot within its `boot_timeout`. Deferred, Refused and Aborted don't.
+So paused means that a person stopped it, and blocked that a failure did. A
+schedule can be both.
+
+A person can also stop one run of a schedule: agents that run finish, and no
+other starts.
 
 **Schedules and groups are kept apart.** A schedule decides when. A group
 decides who may be down together. If ldap01 and ldap02 end up in schedules
@@ -603,33 +646,62 @@ Raft), never two. Two nodes can't tell a dead peer from a cut network.
     - a job hasn't succeeded for N days;
     - a group's members disagree;
     - a certificate expires within 30 days.
-- **UI.** Built around agents, like Jenkins around jobs.
-  - **Fleet**, the landing page: a status line (connected, rebooting, lost,
-    blocked, running), what is running now, how the schedule runs of the last
-    24 hours went, and Needs attention. Below them, every agent under its
-    group, singles last, with what it is doing now, its last run per job and
-    its next disruptive one. A fact column is optional and off by
-    default.
-  - **An agent:** its jobs, and for each job a stage view: runs as rows,
-    phases as columns, with durations, the next run and the usual time per
-    phase. Then its facts, all its runs, its connection and its config.
-  - **A run:** phases on the left with time and exit code, and the output on
-    the right, live. It opens at the phase that failed. A running phase shows
-    how long it usually takes and when its timeout would block the agent.
-    The result says in words what it means: whether anything changed, and
-    whether the agent still takes jobs. What a script reported is quoted as
-    the script's words, apart from Upkeep's own. Abort and Run again.
-  - **A group:** its members, and a grid of each night's runs by member. The
-    lease is one line; its file and log are folded away.
-  - **Schedules:** each schedule and its runs, with every agent's phases side
-    by side. Pause, resume and run now are here; changing a schedule is done
-    through the API, and the page says how. It shows the document's revision,
-    who applied it and when. A paused schedule shows who paused it, since
-    when and why, here and under Needs attention; so does a paused agent.
-    Pausing says what it does to a run that is going on.
-  - **Activity:** one feed of runs, connections, alerts and what people did.
-  - A tree of groups, agents and schedules on the left of every page but
-    Fleet.
+- **UI.** Names, colours and times instead of sentences, and each kind of
+  page looks like what it shows. Four lists in the side rail: Agents, Groups,
+  Schedules, Activity.
+  - **Search**, from every page with `/` or Ctrl+K: agents, groups, schedules,
+    runs, the text in their output, and "Run patch on ldap01". The Upkeep
+    server keeps the index for it. When no agent matches by name, group or
+    status, facts count too: `kernel` lists every agent with its kernel.
+  - **Agents**, the landing page: one table, sorted by name. A click on a
+    column's title opens the values in that column, with how many agents have
+    each, to tick and untick: "Blocked" and "Running patch" under Status, days
+    under Next change. Nothing ticked shows everything. The same menu sorts,
+    and nothing in it moves while it is open. What is ticked stands beside the
+    search box and in the page's address, so a filtered list can be
+    bookmarked.
+    Each agent has **one** status, the first of these that is true: refused,
+    quarantined, lost, down, blocked, config differs, running, certificate
+    expires, reboot pending, paused, online. Beside it are its last run, green
+    or red, and the next job that needs the lease. A job that failed or was
+    deferred stays the last run, and under Needs attention, until that job passes, so a
+    later check doesn't hide it.
+  - **An agent:** a table of its jobs, like a Jenkins server's: each job with
+    its steps under its name, its last run, the runs before that, and its
+    next. Then its facts, its connection and its config.
+  - **A job on an agent** has a page of its own: its steps in order, with the
+    part that needs the group's lease underlined, and its runs. A run is a bar
+    of those steps, each as wide as it took. Any number of steps fits.
+  - **A run:** its steps on the left, with their time, and the output on the
+    right, live, with search in it. It opens at the step that failed. One
+    line says what went wrong, whether anything was changed or put back, and
+    what to do. Its facts, before and after, are beside the output. Abort and
+    Run again.
+  - **A group:** on top, whether something is running now: which job, what
+    each member is doing, who holds the lease and who waits for it, or when
+    the next run is. Below it, one line for each past run over the group: its
+    result, its members, when and how long. A line opens the time line, which
+    shows who was out when, with a link to the output of a member that failed.
+    In the list of groups, those that run or need attention come first.
+  - **A schedule:** its agents against its last runs, as a grid, and who
+    changed it, when and why. Pause, resume, run now and edit are here.
+    Pausing says what it does to a run that is going on. A blocked schedule
+    says which agents failed, where, and what has to happen before it goes
+    on. A run of a schedule can be stopped.
+  - **The schedule editor:** the job, the groups and agents in order, the
+    days, an exact time or a window, how many at a time, and whether a
+    failure stops it. Beside it are the
+    next runs, how long past runs say it takes, and warnings: an agent
+    without the job, an agent that another schedule has too, a window that may
+    be too short. Saving shows what changes and asks why. Leaving with changes
+    that aren't saved asks first. A deleted schedule keeps its page, with its
+    runs, its changes, and who deleted it.
+  - **Activity:** one feed of runs, connections, alerts and what people did,
+    with a filter.
+  - Every action asks for a reason, for the audit log.
+  - A status that needs attention says which run caused it and which rule
+    applied, such as "patch #11 asked for a reboot, but it may only reboot at
+    02:00–05:00".
   - Schedules skip a blocked agent for jobs that need the lease, and say so.
 
 ## What Upkeep won't do

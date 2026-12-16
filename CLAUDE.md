@@ -25,13 +25,15 @@ Read the spec, and the decisions it points to, before changing anything.
 
 ## How it is set up, configured and run (decision 18)
 
-- **Ansible first for deployment and registering agents.** Installing the server and agents, certificates, each
-  agent's config and the server's list of agents come from the Ansible collection in `ansible/`. There is no button,
-  API call or join token that adds an agent. Every setting a feature adds is set by the collection in the same change.
-- **The API for configuration, with Ansible and `upkeepctl` as its clients.** Schedules are one document with a
-  revision. Jobs stay in the agent's config.
-- **The UI first for day-to-day work.** Status, run now, abort, pause, quarantine and output. The UI and `upkeepctl`
-  are thin clients of the API: logic and checks live behind the API, never in a client.
+- **Files for deployment and registering agents.** Certificates, each agent's config and the server's list of agents
+  are files. There is no button, API call or join token that adds an agent.
+- **Upkeep isn't tied to Ansible.** It is how the owner writes those files; others may use Puppet or an editor. No text
+  in the UI, the API, the CLI or the agent's messages names such a tool. The collection in `ansible/` still sets every
+  setting a feature adds, in the same change.
+- **Schedules in the UI, `upkeepctl` or the API,** whichever suits. They are one document with a revision. Jobs stay
+  in the agent's config.
+- **The UI first for day-to-day work.** Status, run now, abort, pause, quarantine, output and schedules. The UI and
+  `upkeepctl` are thin clients of the API: logic and checks live behind the API, never in a client.
 
 ## How to work
 
