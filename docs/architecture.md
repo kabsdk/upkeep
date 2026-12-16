@@ -111,7 +111,7 @@ after it, and a machine with nothing to drain has no step for it.
 | `reboot` | Instead of `run`: `always`, or `if_requested`, when an earlier step exited 10. At most one in a job |
 | `lease: true` | The machine may be down or half changed in this step, or the step checks that it is healthy again. `lease: false` says that a step doesn't need it, where `check-config` asks |
 | `undo` | The later step that puts back what this one did, or `none` if it leaves nothing to put back |
-| `timeout` | For one try of the step, all its commands together. 1 hour |
+| `timeout` | For one try of the step, all its commands together. 1 hour. With `retry`, give it a much shorter one, such as `2m` for a check: a try that hangs takes all of it, and `check-config` warns if that leaves no time for another |
 | `retry` | Try the step again when it fails, from its first command, such as `{every: 30s, for: 1h}`: 30 seconds after the last try ended, and no new try later than an hour after the step began. Left out, a failure is final. It also says that the step may run more than once. The first step after a reboot needs it: services may still be starting |
 
 **The lease is the owner's to mark.** Only the owner knows which steps take
@@ -146,8 +146,16 @@ itself or an undo step, there is no closing check, only the shared checks, and
 **A run keeps the job it started with.** If the agent gets a new config while a
 job runs, the run goes on with the steps, commands and timeouts it began with,
 which it keeps in its folder. The next run uses the new config. Undo steps and
-a closing check only make sense for the steps that went before them. Each
-program's file is still checked right before it starts.
+a closing check only make sense for the steps that went before them.
+
+- **The scripts aren't kept.** A run starts each program as it is on the machine
+  at that moment, with the arguments it began with, and checks its file right
+  before. So give a script whose arguments change a new name, and remove the old
+  one when no run uses it any more.
+- **The group is the new config's** until the run gets to its first step with
+  the lease. If the machine isn't a single any more by then, the run needs that
+  group's lease. Until the agent can take one, it ends as Deferred. A run that
+  has the lease goes on to its end.
 
 **Jobs the server can't start.** A job with `remote: false` beside its steps
 can only be started by root on the machine. Use it for a job that does harm
@@ -184,10 +192,11 @@ abort it, the lease may not be free, and a step without the lease can fail.
 Then the agent puts back what was done:
 
 1. After an abort, a step that has an undo step, or is one, finishes the try it
-   is in: a whole failover is easier to put back than half of one. The UI says
-   what the abort waits for. If that try fails, it isn't tried again; if it was
-   the step's last try anyway, the step has failed, and what follows is what
-   follows any failure. Any other step is stopped at once.
+   is in: a whole failover is easier to put back than half of one. That can take
+   as long as the step's timeout, and the UI says what the abort waits for. If
+   that try fails, it isn't tried again; if it was the step's last try anyway,
+   the step has failed, and what follows is what follows any failure: with the
+   lease, the agent is blocked. Any other step is stopped at once.
 2. The undo steps of all steps that have started run, in the job's order. One
    that has already passed in its own place doesn't run again.
 3. If the agent has the lease, it runs the closing check and the shared checks.
@@ -306,10 +315,27 @@ it, so it can carry on after a restart:
   that is going on, and whether the agent is blocked, since when and by which
   run.
 
-If one of them can't be written, as on a full disk, the run waits and the agent
-says so in the journal; nothing more runs until it can. If the agent can't read
-back the run that was going on, it is blocked, because nobody knows whether the
-machine is half changed. If it can't read `agent.json`, it doesn't start.
+**A full disk.** If one of them can't be written, or a command's own files can't
+be made, the run waits and the agent says so in the journal. Nothing more starts
+until it can, and then the run goes on. It can be aborted meanwhile. A command
+that is running when the disk is full has failed if its end can't be written
+down: see *cut off* above.
+
+**Time that the agent lost.** When the agent was away, or the run waited for
+room on the disk, that time doesn't count for a step's `timeout`; only the
+command that ran meanwhile has used its own. The closing check, and the steps
+that put something back, also keep all the time of their `retry`: they bring the
+machine back, and are as good an hour later. No other step is tried again later
+than its `retry` says, because nobody expects it to change the machine then. It
+has failed.
+
+**Files that can't be read.** If the agent can't read back the run that was going
+on, it is blocked, because nobody knows whether the machine is half changed. If
+a command of that run is still running, no other job starts before it has ended.
+If `agent.json` is gone, the agent finds out what it said from each job's last
+run. If it is there and can't be read, the agent doesn't start, and says what to
+do. The same goes for a file with something in it that this version doesn't
+know, which a newer version wrote: it might be a lease.
 
 **Facts.** A script may write `key=value` lines to the file in `$UPKEEP_FACTS`.
 Each command has a file of its own, such as `04.facts` in the run's folder.

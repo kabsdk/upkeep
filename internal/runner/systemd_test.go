@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -575,13 +576,29 @@ func TestSystemdDiskFull(t *testing.T) {
 	sh(t, "mount", "-t", "tmpfs", "-o", "size=256k,mode=0700", "tmpfs", spool)
 	defer sh(t, "umount", spool)
 	r := New(spool, testHelper)
-	got := runIt(t, r, command(script(t, "head -c 1000000 /dev/zero; exit 0"))).exit
+	c := command(script(t, "head -c 1000000 /dev/zero; exit 0"))
+	got := runIt(t, r, c).exit
 	if got.Exited || got.Code != -1 || got.Note != noteCutOff {
 		t.Errorf("got %+v", got)
 	}
 	eventually(t, "the reason in the journal", func() bool {
 		return strings.Contains(sh(t, "journalctl", "-t", "upkeep-agent", "-o", "cat", "--no-pager"), "01: unit ended: write "+spool)
 	})
+
+	// The next command isn't started, and leaves nothing. Once there is room it is, with the same number.
+	c.N, c.Argv = 2, []string{script(t, "exit 0")}
+	if _, err := r.Run(t.Context(), c, func(Line) {}); !errors.Is(err, ErrNotMade) || !errors.Is(err, syscall.ENOSPC) {
+		t.Errorf("err = %v", err)
+	}
+	if n, err := r.Last(c.Run); n != 1 || err != nil {
+		t.Errorf("Last = %d, %v", n, err)
+	}
+	if err := os.Truncate(r.base(c.Run, 1)+".out", 0); err != nil {
+		t.Fatal(err)
+	}
+	if e, err := r.Run(t.Context(), c, func(Line) {}); err != nil || !e.Exited || e.Code != 0 {
+		t.Errorf("with room again: %+v, %v", e, err)
+	}
 }
 
 var restartRun = RunID{"patch", 4000000000}

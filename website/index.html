@@ -103,7 +103,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <li><a href="#what">What Upkeep is</a>
       <ol><li><a href="#words">Words</a></li><li><a href="#wont">What it won't do</a></li></ol></li>
     <li><a href="#how">How it works</a>
-      <ol><li><a href="#parts">The parts</a></li><li><a href="#steps">Jobs and steps</a></li><li><a href="#contract">The script contract</a></li><li><a href="#units">How a command runs</a></li><li><a href="#facts">Facts</a></li><li><a href="#reboots">Reboots</a></li><li><a href="#results">Results</a></li></ol></li>
+      <ol><li><a href="#parts">The parts</a></li><li><a href="#steps">Jobs and steps</a></li><li><a href="#contract">The script contract</a></li><li><a href="#units">How a command runs</a></li><li><a href="#meanwhile">Changes during a run</a></li><li><a href="#facts">Facts</a></li><li><a href="#reboots">Reboots</a></li><li><a href="#results">Results</a></li></ol></li>
     <li><a href="#groups">Groups and leases</a></li>
     <li><a href="#setup">Set up, configure, run</a>
       <ol><li><a href="#who">Who does what where</a></li><li><a href="#schedules">Schedules</a></li></ol></li>
@@ -227,7 +227,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <tr><td><code>reboot</code></td><td>Instead of <code>run</code>: <code>always</code>, or <code>if_requested</code>, when an earlier step exited 10</td></tr>
       <tr><td><code>lease: true</code></td><td>The machine may be down or half changed in this step, or the step checks that it is healthy again. On a single agent there is no lease to take, but the mark still decides what a failure means. <code>lease: false</code> says that a step doesn't need it, where check-config asks</td></tr>
       <tr><td><code>undo</code></td><td>The later step that puts back what this one did, or <code>none</code> if it leaves nothing to put back</td></tr>
-      <tr><td><code>timeout</code></td><td>For one try of the step, all its commands together. Default: 1h</td></tr>
+      <tr><td><code>timeout</code></td><td>For one try of the step, all its commands together. Default: 1h. With <code>retry</code>, give it a much shorter one, such as 2m for a check: a try that hangs takes all of it</td></tr>
       <tr><td><code>retry</code></td><td>Try again when it fails: <code>{every: 30s, for: 1h}</code>, 30 seconds after the last try ended, and no new try later than an hour after the step began. Left out, a failure is final. The first step after a reboot needs it: services may still be starting</td></tr>
     </table></div>
     <p class="warn">Only you know which steps take the machine down. In a group, the agent takes the lease before the
@@ -277,9 +277,11 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <h3>When a run ends early</h3>
     <p>A script can end a run (exit 11 or 12), a person can abort it, the lease may not be free, and a step without
       the lease can fail. Then the agent puts back what was done: it runs the <code>undo</code> of every step that has started, and if it has the
-      lease, the closing check and the shared checks before it gives the lease back. After an abort, a step with an
-      <code>undo</code> step finishes first. Any other is stopped at once. If putting things back fails, the agent is
+      lease, the closing check and the shared checks before it gives the lease back. If putting things back fails, the agent is
       blocked if it has the lease.</p>
+    <p><b>After an abort,</b> a step with an <code>undo</code> finishes the try it is in, which can take as long as its
+      timeout: a whole failover is easier to put back than half of one. If that was its last try and it fails, the
+      agent is blocked like after any failure with the lease. Any other step is stopped at once.</p>
 <pre><code>- name: failover
   lease: true
   undo: failback                        <span class="c"># a later step of this job</span>
@@ -334,6 +336,15 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <p class="muted">The agent needs systemd 236 or newer and the D-Bus system bus. It is tested on AlmaLinux 9 and
       Ubuntu 24.04. On Debian and Ubuntu the Ansible role also tells <code>needrestart</code> to leave running commands
       alone: after any apt install it restarts services, and would kill a command that is running at the time.</p>
+  </div>
+
+  <div class="sub" id="meanwhile">
+    <h3>Changes during a run</h3>
+    <p>When the config changes, a run that is going on keeps the steps, commands and timeouts it began with. The next run
+      uses the new config.</p>
+    <p>The scripts aren't kept: the run starts each one as it is on the machine at that moment, with the arguments it
+      began with. So give a script whose arguments change a new name, and remove the old one when no run uses it any
+      more.</p>
   </div>
 
   <div class="sub" id="facts">
@@ -487,6 +498,7 @@ upkeep_agent_jobs:
       - name: post-check
         lease: true
         run: [/usr/libexec/upkeep/checks/unit-active, slapd.service]
+        timeout: 2m
         retry: {every: 30s, for: 1h}</code></pre>
     <div class="tw"><table>
       <tr><th>Variable</th><th>Meaning</th></tr>
@@ -531,7 +543,8 @@ upkeep_agent_jobs:
       <li><b>Warnings,</b> which don't stop the agent: a certificate that isn't there yet, a metrics directory that is
         missing or not root's, a directory above the installed config that others can write, and an argument that is a
         program, which may have been meant as a second command. Also what looks like a forgotten
-        <code>lease: true</code> or <code>retry</code>: add it, or write <code>lease: false</code> on the step.</li>
+        <code>lease: true</code> or <code>retry</code>: add it, or write <code>lease: false</code> on the step. And a step
+        with <code>retry</code> whose <code>timeout</code> is so long that one try that hangs is its only one.</li>
     </ul>
     <div class="tw"><table>
       <tr><th>Key</th><th>Default</th><th>Meaning</th></tr>
@@ -623,11 +636,18 @@ $ sudo upkeep-agent check-config
     <li><b>An agent loses its connection.</b> The UI shows it at once. A planned reboot shows as "rebooting" until
       <code>boot_timeout</code> runs out.</li>
     <li><b>The agent itself restarts mid-job.</b> The command keeps running in its own unit, and the agent finds it
-      again. The run goes on with the steps it started with, also when the config has changed.</li>
+      again. The closing check and the steps that put something back lose no time of their <code>retry</code> when the
+      agent was away. Any other step isn't tried again later than its <code>retry</code> says: it has failed.</li>
+    <li><b>The agent can't read back where a run was.</b> It is blocked, because the machine may be half changed. Look at
+      it, then run <code>upkeep unblock</code>.</li>
+    <li><b>The agent doesn't start because of <code>/var/lib/upkeep/agent.json</code>.</b> That file says whether the
+      agent is blocked, and which run was going on. If a newer version of the agent wrote it, install that one. If it is
+      damaged, look at the machine, and then delete the file: the agent finds out the same from its runs.</li>
     <li><b>The machine reboots by itself mid-job.</b> Nothing is tried again. If the agent has the lease, it is blocked.
       Otherwise the run has failed, and what was done is put back.</li>
     <li><b>The disk is full.</b> The agent starts nothing that it can't write down first. The run waits until there is
-      room, and <code>journalctl -t upkeep-agent</code> says so.</li>
+      room, and <code>journalctl -t upkeep-agent</code> says so. It can be aborted meanwhile. A command that was running
+      has failed if its end couldn't be written down.</li>
     <li><b>A machine doesn't come back.</b> Its lease stays taken, so no other member goes down too.</li>
     <li><b>A machine is rebuilt.</b> Ansible gives it a new key and certificate under the same name.</li>
   </ul>

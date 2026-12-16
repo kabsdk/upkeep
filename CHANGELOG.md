@@ -6,8 +6,11 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 - Jobs: the agent can run a whole job on a single machine, with exit codes, timeouts, tries, facts, undo steps, the
   closing check, abort and blocked as decision 21 says. After a restart it carries on where it was; an unexpected reboot
-  ends the run. A run keeps the steps it started with when the config changes. Nothing starts a job yet. A job that needs
-  a group's lease is refused, and a reboot step is skipped as "reboot pending", until the agent can do them.
+  ends the run. A run keeps the steps it started with when the config changes, and waits when the disk is full. Its result
+  says which step, try and command it was, and who asked for a reboot that hasn't happened. Nothing starts a job yet. A
+  job that needs a group's lease is refused, and a reboot step is skipped as "reboot pending", until the agent can do
+  them.
+- `check-config` warns about a step with `retry` whose `timeout` is so long that one try that hangs is its only one.
 - A run has one name: `patch #15` is `patch-15` in the names of its folder and units, in `UPKEEP_RUN` and in the journal.
 - Decision 26: `upkeep run` starts a job and shows its output, Ctrl+C only stops watching, and `upkeep abort` stops the
   job.

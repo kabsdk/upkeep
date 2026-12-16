@@ -18,6 +18,9 @@ type Exit struct {
 	At     time.Time // when it ended; zero if nobody saw it
 }
 
+// NoteTimedOut is the note of a command that was stopped when its time was up.
+const NoteTimedOut = "timed out"
+
 const (
 	noteStopped = "stopped before it was done: by an abort, with systemctl, or because the machine was shutting down"
 	noteCutOff  = "cut off: the machine went down under it, or the disk was full and its end couldn't be written down; " +
@@ -51,7 +54,7 @@ func (rec record) exit() (Exit, error) {
 	case rec.Stopped:
 		e.Note = noteStopped
 	case rec.Result == "timeout" && !rec.Done:
-		e.Note = "timed out"
+		e.Note = NoteTimedOut
 	case rec.Code == "":
 		e.Note = "systemd couldn't start it: " + rec.Result
 	case rec.Code == "killed" || rec.Code == "dumped":

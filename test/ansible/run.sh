@@ -101,10 +101,12 @@ upkeep_agent_jobs:
       - name: resume
         lease: true
         run: [/usr/libexec/upkeep/checks/tcp, resume]
+        timeout: 2m
         retry: {every: 30s, for: 15m}
       - name: post-check
         lease: true
         run: "{{ service_checks }}"
+        timeout: 2m
         retry: {every: 30s, for: 1h}
 upkeep_agent_settings:
   reboot_limit: {min_uptime: 2h, window: "02:00-05:00"}
@@ -147,7 +149,7 @@ ubuntu* | debian*)
 	docker exec "$name" perl -e 'our %nrconf = (override_rc => {}); my $f = "/etc/needrestart/conf.d/upkeep.conf";
 		eval do { local (@ARGV, $/) = $f; <> }; die $@ if $@;
 		my ($re, $restart) = %{$nrconf{override_rc}};
-		exit !("upkeep-patch-15-04.service" =~ /$re/ && $restart eq "0" && "upkeep-agent.service" !~ /$re/)' ||
+		exit !("upkeep-patch-15-04.service" =~ /$re/ && "upkeep-patch-2-3-100.service" =~ /$re/ && $restart eq "0" && "upkeep-agent.service" !~ /$re/)' ||
 		fail "1: needrestart would restart a running command"
 	;;
 *) if docker exec "$name" test -e /etc/needrestart; then fail "1: needrestart's config on $base"; fi ;;

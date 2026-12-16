@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -75,7 +76,7 @@ func newRunner(t *testing.T, f *fakeSystemd) (*Runner, Command) {
 		}
 	}
 	r := &Runner{spool: filepath.Join(dir, "runs"), helper: helper, systemd: f, poll: time.Millisecond,
-		unitPoll: time.Millisecond, patience: 50 * time.Millisecond,
+		unitPoll: time.Millisecond, patience: time.Minute,
 		files: ownFiles(dir)}
 	return r, Command{Run: RunID{"patch", 15}, N: 4, Step: "post-check", Argv: []string{prog, "$HOME"}, Timeout: time.Hour}
 }
@@ -160,6 +161,13 @@ func TestRunRefuses(t *testing.T) {
 func TestRunWhenSystemdIsAway(t *testing.T) {
 	lost, away := says(errNoAnswer), says(errNotSent)
 	unsure := func(string) (bool, error) { return false, errNoAnswer }
+	var others sync.WaitGroup
+	later := func(f func()) {
+		others.Go(func() {
+			time.Sleep(20 * time.Millisecond)
+			f()
+		})
+	}
 	for _, tc := range []struct {
 		name   string
 		starts []func(unit) error
@@ -178,19 +186,23 @@ func TestRunWhenSystemdIsAway(t *testing.T) {
 		{"it has run", []func(unit) error{func(u unit) error { _ = runs(t, "x")(u); return errNoAnswer }}, isGone, 1, ""},
 		{"it runs", []func(unit) error{func(u unit) error {
 			_, err := claim(u.base)
-			time.AfterFunc(20*time.Millisecond, func() { ends(t, u, "x") })
+			later(func() { ends(t, u, "x") })
 			return errors.Join(err, errNoAnswer)
 		}}, isThere, 1, ""},
 		{"it got through after all", []func(unit) error{lost, func(u unit) error {
-			time.AfterFunc(20*time.Millisecond, func() { _ = runs(t, "x")(u) })
+			later(func() { _ = runs(t, "x")(u) })
 			return errExists
 		}}, isThere, 2, ""},
 		// It ran, wrote nothing, and its end couldn't be written down either: that it started is still known.
 		{"it ran without a trace", []func(unit) error{func(u unit) error { _, _ = claim(u.base); return errNoAnswer }}, isGone, 1, "cut off"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			defer others.Wait() // the unit may still be busy with its files, which go away with the test
 			f := &fakeSystemd{starts: tc.starts, gone: tc.gone}
 			r, c := newRunner(t, f)
+			if tc.asked == 0 { // systemd stays away
+				r.patience = 50 * time.Millisecond
+			}
 			e, err := r.Run(t.Context(), c, func(Line) {})
 			if tc.want == "" && (err != nil || !e.Exited || e.Code != 0) {
 				t.Errorf("%+v, %v", e, err)
@@ -381,7 +393,7 @@ func TestStop(t *testing.T) {
 	if err := r.Stop(t.Context(), c.Run, c.N); err != nil || len(f.stopped) != 3 || f.stopped[0] != "upkeep-patch-15-04.service" {
 		t.Errorf("%v, %v", err, f.stopped)
 	}
-	f.stops = []func(unit) error{says(errNotSent)}
+	f.stops, r.patience = []func(unit) error{says(errNotSent)}, 50*time.Millisecond
 	if err := r.Stop(t.Context(), c.Run, c.N); err == nil || !strings.Contains(err.Error(), "upkeep-patch-15-04.service may still run") {
 		t.Errorf("systemd stays away: %v", err)
 	}
@@ -416,6 +428,33 @@ func TestStopDuringTheStart(t *testing.T) {
 		if e, err := r.Run(t.Context(), c, func(Line) {}); err != nil || e.Exited || e.Note != noteStopped {
 			t.Fatalf("%+v, %v", e, err)
 		}
+	}
+}
+
+// A command whose files can't be made wasn't started. Later it can be, with the same number. The test with a full disk is
+// TestSystemdDiskFull.
+func TestRunFilesNotMade(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can write anywhere")
+	}
+	f := &fakeSystemd{starts: []func(unit) error{runs(t, "x")}, gone: isGone}
+	r, c := newRunner(t, f)
+	for _, dir := range []string{filepath.Dir(r.spool), r.Dir(c.Run)} { // the run's folder can't be made, and then nothing in it
+		if err := errors.Join(os.MkdirAll(dir, 0o700), os.Chmod(dir, 0o500)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.Run(t.Context(), c, func(Line) {}); !errors.Is(err, ErrNotMade) || !errors.Is(err, os.ErrPermission) || len(f.started) != 0 {
+			t.Errorf("%s: err = %v, started %d times", dir, err, len(f.started))
+		}
+		if n, err := r.Last(c.Run); n != 0 || err != nil {
+			t.Errorf("%s: Last = %d, %v", dir, n, err)
+		}
+		if err := os.Chmod(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if e, err := r.Run(t.Context(), c, func(Line) {}); err != nil || !e.Exited {
+		t.Errorf("%+v, %v", e, err)
 	}
 }
 

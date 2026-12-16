@@ -396,10 +396,12 @@ jobs:
       - name: failback
         lease: true
         run: [/usr/local/libexec/pg-failback]
+        timeout: 5m
         retry: {every: 30s, for: 15m}
       - name: post-check
         lease: true
         run: [/usr/local/libexec/pg-cluster-ok]
+        timeout: 2m
         retry: {every: 30s, for: 1h}
 ```
 
@@ -599,3 +601,8 @@ because every other member checks its peers' services directly.
    that possible. Should Ceph's `patch` use it?
 3. **How people sign in with `upkeepctl`:** OIDC's device flow, or a
    personal API token made in the UI.
+4. **The runs of a machine that was rebuilt.** Its agent starts at `patch #1`
+   again, and the server has a `patch #1` of that agent already. For the
+   increment that sends runs to the server. One way: the agent makes a random ID
+   together with `agent.json` and sends it with Hello, so the server can tell the
+   new `patch #1` from the old one.

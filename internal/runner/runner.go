@@ -74,6 +74,10 @@ func New(spool, helper string) *Runner {
 		poll: 200 * time.Millisecond, unitPoll: 2 * time.Second, patience: time.Minute}
 }
 
+// ErrNotMade says that a command wasn't started because its files couldn't be made, as on a full disk. Nothing of it is
+// left, so it can be started again with the same number.
+var ErrNotMade = errors.New("its files can't be made")
+
 // Run starts a command and follows it until it has ended, giving every line it writes to out. When ctx ends, Run stops
 // following and returns ctx's error; the command carries on, and Attach finds it again. Any other error means that the
 // command wasn't started, or that it has ended and nobody can tell how: it never still runs.
@@ -236,11 +240,11 @@ func (r *Runner) makeFiles(c Command) error {
 	r.making.Lock()
 	defer r.making.Unlock()
 	if err := os.MkdirAll(r.Dir(c.Run), 0o700); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrNotMade, err)
 	}
 	last, err := r.Last(c.Run)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrNotMade, err)
 	}
 	if c.N <= last {
 		return fmt.Errorf("%s has had a command %d already: %w", c.Run, last, fs.ErrExist)
@@ -252,7 +256,22 @@ func (r *Runner) makeFiles(c Command) error {
 	// On disk before the command starts: after a crash, the agent must see that this number was used. The argv first:
 	// as long as it is there, the command hasn't started.
 	base := r.base(c.Run, c.N)
-	return errors.Join(durable.WriteFile(base+"."+todoExt, argv), durable.WriteFile(base+".out", nil), durable.Sync(r.spool))
+	err = durable.WriteFile(base+"."+todoExt, argv)
+	if err == nil {
+		err = durable.WriteFile(base+".out", nil)
+	}
+	if err == nil {
+		err = durable.Sync(r.spool)
+	}
+	if err == nil {
+		return nil
+	}
+	for _, ext := range []string{todoExt, todoExt + ".tmp", "out", "out.tmp"} {
+		if gone := os.Remove(base + "." + ext); gone != nil && !errors.Is(gone, fs.ErrNotExist) {
+			return errors.Join(err, gone) // the number is used
+		}
+	}
+	return fmt.Errorf("%w: %w", ErrNotMade, err)
 }
 
 // startUnit asks systemd to start a unit, again if the question may have got lost. That can't start the command twice,

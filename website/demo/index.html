@@ -513,7 +513,7 @@ async function reboot(r,pi,p,a,g){
  if(why){await E([[.2,'ag',`reboot limit: ${why}; not rebooting`]]);return {st:'warn',note:`not rebooted: ${why}`}}
  await E([[.2,'ag',`reboot limit: up ${el(now()-a.bootT)}${a.x.window?', inside its reboot window '+a.x.window:''}: ok`]]);
  if(g)for(const m of g.members){if(m===a.id)continue;await E([[.1,'ag',`peer ${m}, once more before the reboot:`]]);const f=await checks(r,pi,a,GRP[g.name].peer,m);if(f)return {st:'warn',note:`not rebooted: peer ${m} isn't healthy`}}
- await E([[.3,'ag',`wrote /var/lib/upkeep/runs/${onM(r)}/resume: step reboot, boot_id ${a.boot}`],[.3,'ag','rebooting now: systemctl reboot']]);
+ await E([[.3,'ag',`wrote /var/lib/upkeep/runs/${onM(r)}/run.json: step reboot, boot_id ${a.boot}`],[.3,'ag','rebooting now: systemctl reboot']]);
  const t0=now();a.rbT=t0;
  setConn(a,'reboot','stream closed: rebooting');
  put(r,pi,'note',`Stream closed at ${hms(t0)}. The agent spools its output and sends it when it is back.`);
@@ -1258,8 +1258,8 @@ function cfgYaml(a){
    if(x.k==='drain'&&back){L.push(`        undo: ${first?back:'none'}`);first=false}
    if(x.k==='reboot')L.push(`        reboot: ${d.reboot}`);
    else if(x.cmds.length===1)L.push(`        run: ${q(x.cmds[0])}`);else L.push('        run:',...x.cmds.map(c=>`          - ${q(c)}`));
-   if(x.k==='undrain'&&S[S.indexOf(x)-1]?.k==='reboot')L.push('        retry: {every: 30s, for: 15m}');
-   if(x.k==='post'&&d.disruptive)L.push(`        retry: {every: ${dur(d.retry?.every||30)}, for: ${dur(d.retry?.give||3600)}}`);
+   if(x.k==='undrain'&&S[S.indexOf(x)-1]?.k==='reboot')L.push('        timeout: 2m','        retry: {every: 30s, for: 15m}');
+   if(x.k==='post'&&d.disruptive)L.push('        timeout: 2m',`        retry: {every: ${dur(d.retry?.every||30)}, for: ${dur(d.retry?.give||3600)}}`);
   }
  }
  L.push('',`reboot_limit: {min_uptime: 2h, ${a.x.window?`window: "${a.x.window}", `:''}boot_timeout: 15m}`);

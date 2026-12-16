@@ -418,6 +418,10 @@ func checkStep(f Files, r *Report, field string, s *Step) {
 	checkPositive(r, field+".timeout", s.Timeout)
 	if s.Retry != nil {
 		checkRetry(r, field+".retry", *s.Retry)
+		if s.Timeout.Duration+s.Retry.Every.Duration > s.Retry.For.Duration && s.Retry.For.Duration >= s.Retry.Every.Duration {
+			r.warn(field, "isn't tried again if it hangs: one try may take %s, its timeout, and retry starts none later than "+
+				"%s after the step began. Give it a much shorter timeout, such as 2m for a check", s.Timeout, s.Retry.For)
+		}
 	}
 	for i, cmd := range s.Run {
 		at := field + ".run"
@@ -468,7 +472,7 @@ func checkLease(c *Config, r *Report, fields []string, j *Job) {
 		"with the lease be a check, with retry"
 	if last := j.Steps[to-1]; last.Reboot == "" && last.Retry == nil && to-1 != j.NoReturn() {
 		msg = "is the last step with the lease, and decides whether the next member may go. If it is a check, give it " +
-			"retry, such as {every: 30s, for: 1h}; otherwise put a check after it"
+			"retry, such as {every: 30s, for: 1h}, and a timeout, such as 2m; otherwise put a check after it"
 	}
 	r.warn(fields[to-1], "%s", msg)
 }
@@ -500,7 +504,7 @@ func checkReboot(r *Report, fields []string, j *Job) {
 		if _, to := j.LeaseSteps(); i+1 < to-1 { // checkLease tells about the last step with the lease
 			if next := j.Steps[i+1]; next.Reboot == "" && next.Retry == nil {
 				r.warn(fields[i+1], "runs right after a reboot, when services may still be starting, and has one try; "+
-					"give it retry, such as {every: 30s, for: 15m}")
+					"give it retry, such as {every: 30s, for: 15m}, and a timeout, such as 2m")
 			}
 		}
 	}

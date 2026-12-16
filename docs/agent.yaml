@@ -113,12 +113,14 @@ checks: &checks
 #                 patch, is the point of no return: once it has started nobody
 #                 can abort the run, and after its first command 12 is a
 #                 failure and 11 means go on.
-#   timeout: 1h   For one try of the step, all its commands together.
+#   timeout: 1h   For one try of the step, all its commands together. With
+#                 retry, give it a much shorter one, such as 2m for a check: a
+#                 try that hangs takes all of it.
 #   retry: {every: 30s, for: 1h}
 #                 Try the step again when it fails, 30 seconds after the last
 #                 try ended, and start no new try later than an hour after the
-#                 step began. Left out, a failure is final. Give it to the first step after a reboot, when
-#                 services may still be starting.
+#                 step began. Left out, a failure is final. Give it to the first
+#                 step after a reboot, when services may still be starting.
 #
 # When a step with the lease fails, the agent is blocked: no later step and no
 # undo runs, it keeps the lease, and it takes no other job that needs one. A
@@ -233,10 +235,12 @@ group:
 #       - name: uncordon
 #         lease: true
 #         run: [/usr/libexec/upkeep/jobs/k8s-uncordon]
+#         timeout: 2m
 #         retry: {every: 30s, for: 15m}
 #       - name: post-check
 #         lease: true
 #         run: [/usr/libexec/upkeep/checks/k8s-node-ready]
+#         timeout: 2m
 #         retry: {every: 30s, for: 1h}
 #
 # db01 and db02 (group postgres): the primary moves away first, and back again.
@@ -261,10 +265,12 @@ group:
 #       - name: failback
 #         lease: true
 #         run: [/usr/local/libexec/pg-failback]
+#         timeout: 5m
 #         retry: {every: 30s, for: 15m}
 #       - name: post-check
 #         lease: true
 #         run: [/usr/local/libexec/pg-cluster-ok]
+#         timeout: 2m
 #         retry: {every: 30s, for: 1h}
 #
 # matrix01 (single): its patch also updates containers. Upkeep has nothing for
@@ -285,6 +291,7 @@ group:
 #       - name: post-check
 #         lease: true
 #         run: *checks
+#         timeout: 2m
 #         retry: {every: 30s, for: 1h}
 
 # The agent opens no port of its own. It writes its metrics (blocked since,

@@ -9,7 +9,10 @@ package jobs
 import (
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/runner"
@@ -96,18 +99,19 @@ type Run struct {
 	BootID  string       `json:"boot_id"`
 	Plan    Plan         `json:"plan"`
 
-	Phase     Phase     `json:"phase"`
-	Step      int       `json:"step"`    // the step it is at
-	Try       int       `json:"try"`     // which try of that step, from 1; 0 before the first
-	Next      int       `json:"next"`    // the command of the step that runs, or is next
-	Command   int       `json:"command"` // the number of the run's last command, as in 04.out
-	Running   bool      `json:"running"` // that command was started, or was about to be, and nobody has seen its end
-	StepSince time.Time `json:"step_since"`
-	TrySince  time.Time `json:"try_since"`
-	WaitUntil time.Time `json:"wait_until,omitzero"` // when the next try starts, while a step waits for it
+	Phase     Phase         `json:"phase"`
+	Step      int           `json:"step"`                // the step it is at
+	Try       int           `json:"try"`                 // which try of that step, from 1; 0 before the first
+	Next      int           `json:"next"`                // the command of the step that runs, or is next
+	Command   int           `json:"command"`             // the number of the run's last command, as in 04.out
+	Running   bool          `json:"running"`             // that command was started, or was about to be, and nobody has seen its end
+	Began     time.Time     `json:"began,omitzero"`      // when that was; while none runs, when this try or the last command's end was
+	StepSince time.Time     `json:"step_since"`          // when the step began, for its retry: see late
+	WaitUntil time.Time     `json:"wait_until,omitzero"` // when the next try starts, while a step waits for it
+	Used      time.Duration `json:"used,omitempty"`      // how long this try's commands have run
 
 	Held      bool   `json:"held"`                 // the agent has the lease; on a single, the machine may be down
-	Reboot    bool   `json:"reboot,omitempty"`     // a reboot was asked for, and hasn't happened
+	RebootBy  string `json:"reboot_by,omitempty"`  // the step that asked for a reboot, which hasn't happened
 	AbortedBy string `json:"aborted_by,omitempty"` // who aborted it
 	Early     Result `json:"early,omitempty"`      // what it will have ended as, once things are put back
 
@@ -116,6 +120,9 @@ type Run struct {
 	Ended  time.Time    `json:"ended,omitzero"`
 	Steps  []StepRecord `json:"steps"` // what became of each step
 	Facts  Facts        `json:"facts"`
+
+	noLease func() string // why the agent can't take the lease now, or nothing if it can
+	begun   bool          // the running command may have been started; if not, it can still be taken back
 }
 
 // StepRecord is what became of a step. One that ran again to put things back tells about that time.
@@ -150,6 +157,14 @@ func (r *Run) next(now time.Time) action {
 	for r.Result == "" {
 		s := &r.Plan.Steps[r.Step]
 		if r.Try == 0 {
+			if r.Phase == Forward && !r.Held && r.Step >= r.Plan.LeaseFrom && r.Step < r.Plan.LeaseTo {
+				// Start asked this too, but the config may have changed since.
+				if why := r.noLease(); why != "" {
+					r.endEarly(Deferred, fmt.Sprintf("step %s needs the lease, and %s", s.Name, why), now)
+					continue
+				}
+				r.Held = true
+			}
 			r.begin(now)
 			if s.Reboot != "" {
 				r.reboot(now)
@@ -161,21 +176,66 @@ func (r *Run) next(now time.Time) action {
 				r.WaitUntil = now.Add(left)
 				return action{wait: left}
 			}
+			r.late(now.Sub(r.WaitUntil))
 			r.startTry(now)
 		}
-		left := s.Timeout - since(&r.TrySince, now)
+		left := s.Timeout - r.Used
 		if !r.Running {
 			if left < time.Millisecond {
-				r.tryFailed(fmt.Sprintf("timed out: its commands together took longer than %s", agentconfig.Duration{Duration: s.Timeout}), now)
+				r.tryFailed("its commands together took longer than its timeout, "+show(s.Timeout), now)
 				continue
 			}
 			r.Command++
-			r.Running = true
+			r.Running, r.begun = true, false
 		}
 		return action{argv: s.Run[r.Next], timeout: max(left, time.Millisecond)}
 	}
 	return action{}
 }
+
+// due notes, just before the run is written down, that the command that next gave starts now. If the agent was away, or
+// the run had to wait because the disk was full, it may have become too late for this try.
+func (r *Run) due(now time.Time) {
+	if !r.Running || r.begun {
+		return
+	}
+	if r.Try == 1 && r.Next == 0 {
+		r.StepSince, r.Steps[r.Step].Started = now, now
+	} else {
+		r.late(now.Sub(r.Began))
+	}
+	r.Began = now
+	if s := r.Plan.Steps[r.Step]; r.Try > 1 && r.Next == 0 && since(&r.StepSince, now) > s.For+slack {
+		r.takeBack()
+		r.stepFailed(r.Steps[r.Step].Note+"; by the time the agent could try again, it was too late for that", now)
+	}
+}
+
+// late notes that the agent was away for a while, or waited for room on the disk. For the closing check and the steps
+// that put things back, that time doesn't count for their retry: they bring the machine back, and are as good an hour
+// later. Any other step may change the machine, and isn't tried again after the time its owner gave it.
+func (r *Run) late(by time.Duration) {
+	if by > 0 && (r.Step == r.Plan.Closing || r.isUndo()) {
+		r.StepSince = r.StepSince.Add(by)
+	}
+}
+
+// takeBack takes back the command that next gave, which hasn't been started.
+func (r *Run) takeBack() {
+	r.Running = false
+	r.Command--
+	if r.Next > 0 {
+		return
+	}
+	r.Try--
+	r.Steps[r.Step].Tries = r.Try
+	if r.Try == 0 { // the step hasn't started, so there is nothing to put back
+		r.Steps[r.Step] = StepRecord{}
+	}
+}
+
+// slack is how much later than it was due a step's last try may start, on a machine that is busy.
+const slack = 10 * time.Second
 
 // since is how long ago t was. A clock that was set back makes it now.
 func since(t *time.Time, now time.Time) time.Duration {
@@ -187,9 +247,6 @@ func since(t *time.Time, now time.Time) time.Duration {
 
 // begin starts the step the run is at.
 func (r *Run) begin(now time.Time) {
-	if r.Phase == Forward && r.Step >= r.Plan.LeaseFrom && r.Step < r.Plan.LeaseTo {
-		r.Held = true
-	}
 	r.StepSince = now
 	r.Steps[r.Step] = StepRecord{Started: now, Undo: r.Phase == Back}
 	r.startTry(now)
@@ -197,33 +254,44 @@ func (r *Run) begin(now time.Time) {
 
 func (r *Run) startTry(now time.Time) {
 	r.Try++
-	r.Next, r.TrySince, r.WaitUntil = 0, now, time.Time{}
+	r.Next, r.Used, r.Began, r.WaitUntil = 0, 0, now, time.Time{}
 	r.Steps[r.Step].Tries = r.Try
 }
+
+const (
+	notNeeded   = "not needed"
+	notRebooted = "not rebooted: this version of the agent can't reboot the machine yet"
+)
 
 // reboot is the reboot step. This version of the agent can't reboot yet, which is the same as a limit that says not now:
 // only the reboot is skipped.
 func (r *Run) reboot(now time.Time) {
 	s, rec := r.Plan.Steps[r.Step], &r.Steps[r.Step]
-	if s.Reboot == agentconfig.RebootAlways {
-		r.Reboot = true
+	if s.Reboot == agentconfig.RebootAlways && r.RebootBy == "" {
+		r.RebootBy = s.Name
 	}
-	rec.Note = "not needed"
-	if r.Reboot {
-		rec.Note = "not rebooted: this version of the agent can't reboot the machine yet"
+	rec.Note = notNeeded
+	if r.RebootBy != "" {
+		rec.Note = notRebooted
 	}
 	r.stepPassed(now)
 }
 
-// ended takes in how the running command ended.
+// ended takes in how the running command ended. All of it counts from when it ended, which is a while ago if the agent
+// was away.
 func (r *Run) ended(e runner.Exit, now time.Time) {
+	if !e.At.IsZero() && e.At.Before(now) {
+		now = e.At.In(now.Location())
+	}
 	r.Running = false
+	r.Used += max(0, now.Sub(r.Began))
+	r.Began = now
 	code := -1
 	if e.Exited {
 		code = e.Code
 	}
 	if code == exitReboot {
-		r.Reboot = true
+		r.RebootBy = r.Plan.Steps[r.Step].Name
 	}
 	if r.AbortedBy != "" && r.Phase == Forward && !r.finishes() {
 		r.Steps[r.Step].Note = "stopped: the run was aborted"
@@ -235,9 +303,9 @@ func (r *Run) ended(e runner.Exit, now time.Time) {
 		case r.AbortedBy != "":
 			r.endEarly(Aborted, "aborted by "+r.AbortedBy, now)
 		case code == exitNothing:
-			r.endEarly(NothingToDo, r.at(code, e.Note), now)
+			r.endEarly(NothingToDo, r.where(now)+r.at(code, e.Note), now)
 		default:
-			r.endEarly(Deferred, r.at(code, e.Note), now)
+			r.endEarly(Deferred, r.where(now)+r.at(code, e.Note), now)
 		}
 		return
 	}
@@ -246,7 +314,7 @@ func (r *Run) ended(e runner.Exit, now time.Time) {
 	fine := code == 0 || code == exitReboot || code == exitNothing && r.Phase == Forward && r.Step != r.Plan.Closing
 	switch {
 	case !fine:
-		r.tryFailed(r.at(code, e.Note), now)
+		r.tryFailed(r.at(code, e.Note)+r.whyNot(code), now)
 	case r.Next+1 < len(r.Plan.Steps[r.Step].Run):
 		r.Next++
 	default:
@@ -254,16 +322,71 @@ func (r *Run) ended(e runner.Exit, now time.Time) {
 	}
 }
 
-// at says which command ended how, such as "command 04, /usr/libexec/upkeep/checks/tcp: exit code 1".
+// where says which step the run is at, and which try of it: "step post-check, try 120 in 59m30s: ".
+func (r *Run) where(now time.Time) string {
+	s := "step " + r.Plan.Steps[r.Step].Name
+	if r.Try > 1 {
+		s += fmt.Sprintf(", try %d in %s", r.Try, show(since(&r.StepSince, now)))
+	}
+	return s + ": "
+}
+
+// at says which command ended how: "command 04, /usr/libexec/upkeep/checks/tcp 127.0.0.1:636: exit code 1". Its number
+// is in the name of the file with its output.
 func (r *Run) at(code int, note string) string {
-	s := fmt.Sprintf("command %02d, %s: ", r.Command, r.Plan.Steps[r.Step].Run[r.Next][0])
+	step := r.Plan.Steps[r.Step]
+	s := fmt.Sprintf("command %02d, %s: ", r.Command, showArgv(step.Run[r.Next]))
 	switch {
+	case code < 0 && note == runner.NoteTimedOut:
+		return s + "timed out; the timeout of the step is " + show(step.Timeout)
 	case code < 0:
 		return s + note
-	case note != "":
-		return s + fmt.Sprintf("exit code %d; %s", code, note)
 	}
-	return s + fmt.Sprintf("exit code %d", code)
+	s += fmt.Sprintf("exit code %d", code)
+	switch code {
+	case exitNothing:
+		s += " (nothing to do)"
+	case exitNotNow:
+		s += " (not now)"
+	}
+	if note != "" {
+		s += "; " + note
+	}
+	return s
+}
+
+// whyNot says why an exit code that can be fine isn't here.
+func (r *Run) whyNot(code int) string {
+	switch {
+	case code != exitNothing && code != exitNotNow:
+		return ""
+	case r.Step == r.Plan.Closing:
+		return ", but the closing check passes only with 0 or 10"
+	case r.Phase == Back:
+		return ", but putting things back passes only with 0 or 10"
+	}
+	return fmt.Sprintf(", but the run is past its point of no return, step %s", r.Plan.Steps[r.Plan.NoReturn].Name)
+}
+
+func show(d time.Duration) string {
+	return agentconfig.Duration{Duration: d.Round(time.Second)}.String()
+}
+
+// showArgv is a command as a person reads it. The config shows it to everybody who may see the agent, so it holds no
+// secrets.
+func showArgv(argv []string) string {
+	var parts []string
+	for _, a := range argv {
+		if a == "" || strings.ContainsFunc(a, func(c rune) bool { return unicode.IsSpace(c) || !unicode.IsPrint(c) }) {
+			a = strconv.Quote(a)
+		}
+		parts = append(parts, a)
+	}
+	s := []rune(strings.Join(parts, " "))
+	if len(s) > 200 {
+		return string(s[:200]) + "…"
+	}
+	return string(s)
 }
 
 // mayEnd says whether exit 11 or 12 ends the run here: until the point of no return has run its first command.
@@ -273,9 +396,10 @@ func (r *Run) mayEnd() bool {
 }
 
 // finishes says whether the step the run is at finishes its try after an abort: it has an undo step, or is one.
-func (r *Run) finishes() bool {
-	return r.Plan.Steps[r.Step].Undo != 0 ||
-		slices.ContainsFunc(r.Plan.Steps, func(s Step) bool { return s.Undo != 0 && s.Undo == r.Step })
+func (r *Run) finishes() bool { return r.Plan.Steps[r.Step].Undo != 0 || r.isUndo() }
+
+func (r *Run) isUndo() bool {
+	return slices.ContainsFunc(r.Plan.Steps, func(s Step) bool { return s.Undo != 0 && s.Undo == r.Step })
 }
 
 func (r *Run) tryFailed(why string, now time.Time) {
@@ -314,7 +438,7 @@ func (r *Run) stepPassed(now time.Time) {
 		case r.Step+1 < len(r.Plan.Steps):
 			r.Step++
 			r.Try = 0
-		case r.Reboot:
+		case r.RebootBy != "":
 			r.finish(RebootPending, now)
 		default:
 			r.finish(Succeeded, now)
@@ -327,7 +451,7 @@ func (r *Run) stepPassed(now time.Time) {
 func (r *Run) stepFailed(why string, now time.Time) {
 	rec := &r.Steps[r.Step]
 	rec.Failed, rec.Ended, rec.Note = true, now, why
-	r.failed("step "+r.Plan.Steps[r.Step].Name+": "+why, now)
+	r.failed(r.where(now)+why, now)
 }
 
 func (r *Run) failed(why string, now time.Time) {
@@ -382,7 +506,27 @@ func (r *Run) putBack(now time.Time) {
 	r.finish(r.Early, now)
 }
 
-func (r *Run) finish(as Result, now time.Time) { r.Result, r.Ended = as, now }
+func (r *Run) finish(as Result, now time.Time) {
+	r.Result, r.Ended = as, now
+	if r.RebootBy == "" {
+		return
+	}
+	why := "a reboot is still needed: step " + r.RebootBy + " asked for it"
+	switch i := slices.IndexFunc(r.Plan.Steps, func(s Step) bool { return s.Reboot != "" }); {
+	case i < 0:
+		why += ", and this job has no reboot step"
+	case r.Steps[i].Started.IsZero():
+		why += ", and the run ended before its reboot step"
+	case r.Steps[i].Note == notNeeded:
+		why += " after the job's reboot step"
+	default:
+		why += "; " + r.Steps[i].Note
+	}
+	if r.Why != "" {
+		why = r.Why + "; " + why
+	}
+	r.Why = why
+}
 
 // abort ends the run early, because a person asked for it. stop says that the running command is to be stopped: without
 // it, the step finishes its try first. An error says why it can't be aborted.
@@ -399,18 +543,34 @@ func (r *Run) abort(by string, now time.Time) (stop bool, err error) {
 			"goes on to its end", r.ID.Title(), r.Plan.Steps[n].Name)
 	}
 	r.AbortedBy = by
-	if !r.Running { // it waits for its next try
-		r.endEarly(Aborted, "aborted by "+by, now)
-		return false, nil
+	if r.Running && r.begun {
+		return !r.finishes(), nil
 	}
-	return !r.finishes(), nil
+	r.giveUp(now)
+	return false, nil
+}
+
+// giveUp ends an aborted run while nothing runs: it waits for a step's next try, or for room on the disk. If it waits in
+// the middle of a try that has to be finished, it goes on with that. Once it is putting things back, there is nothing
+// more to give up.
+func (r *Run) giveUp(now time.Time) {
+	if r.Phase != Forward {
+		return
+	}
+	if r.Running {
+		if r.finishes() && r.Next > 0 {
+			return
+		}
+		r.takeBack()
+	}
+	r.endEarly(Aborted, "aborted by "+r.AbortedBy, now)
 }
 
 // rebooted ends what was going on when the machine went down without the agent's doing. Nothing is tried again.
 func (r *Run) rebooted(bootID string, now time.Time) {
 	const why = "the machine rebooted, and not because the agent rebooted it"
 	started := r.Try > 0
-	r.BootID, r.Running, r.Reboot, r.WaitUntil = bootID, false, false, time.Time{}
+	r.BootID, r.Running, r.RebootBy, r.WaitUntil = bootID, false, "", time.Time{}
 	switch {
 	case r.Result != "":
 	case started:
