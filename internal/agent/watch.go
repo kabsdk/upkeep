@@ -41,9 +41,9 @@ type Message struct {
 // Status is what the agent does, and whether it has to be restarted.
 type Status struct {
 	jobs.Status
-	// What has changed on the disk since the agent started, such as its config, and what to do to use it. The agent goes on
-	// with what it had then.
-	Changed []string `json:"changed,omitempty"`
+	// What has changed on the disk since the agent started, such as its config, and what to do to use it; empty if nothing
+	// has. The agent goes on with what it had then.
+	Changed string `json:"changed,omitempty"`
 }
 
 // hub passes what happens in the runs on to whoever watches. A run never waits for them.

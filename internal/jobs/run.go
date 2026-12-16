@@ -157,12 +157,11 @@ func newRun(id runner.RunID, j *agentconfig.Job, by, bootID string, now time.Tim
 
 // newUnblock is the run that unblocks the agent: the closing check of the job that blocked it, as the config has it now.
 // The owner may have had to repair that check. The agent still has the lease. If the job has no closing check, there is
-// nothing to run, and the run has ended already.
+// nothing to run: see next.
 func newUnblock(id, blocked runner.RunID, j *agentconfig.Job, by, bootID string, now time.Time) *Run {
 	r := newRun(id, j, by, bootID, now)
 	if r.Plan.Closing < 0 {
-		r.Unblocks, r.Why = &blocked, "nothing was checked, because job "+id.Job+" has no closing check"
-		r.finish(Succeeded, now)
+		r.Unblocks = &blocked
 		return r
 	}
 	r.Plan = Plan{Steps: r.Plan.Steps[r.Plan.Closing:][:1], LeaseTo: 1, NoReturn: -1}
@@ -181,6 +180,10 @@ type action struct {
 // next says what the run needs next. A command that it says is to run counts as running from then on: until ended, next
 // gives the same one.
 func (r *Run) next(now time.Time) action {
+	if r.Unblocks != nil && r.Plan.Closing < 0 && r.Result == "" {
+		r.because("nothing was checked, because job " + r.ID.Job + " has no closing check")
+		r.finish(Succeeded, now)
+	}
 	for r.Result == "" {
 		s := &r.Plan.Steps[r.Step]
 		if r.Try == 0 {

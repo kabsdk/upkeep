@@ -91,7 +91,7 @@ type server struct {
 	log    *slog.Logger
 	root   uint32 // the only user ID that may ask: 0, but for a test
 	// changed says what has changed on the disk since the agent started.
-	changed func() []string
+	changed func() string
 }
 
 // serve takes connections until ctx ends. Then it closes the socket.
@@ -145,7 +145,7 @@ func (s *server) answer(ctx context.Context, conn *net.UnixConn) {
 		return
 	}
 	if req.Do == DoRun || req.Do == DoUnblock {
-		for _, c := range s.changed() {
+		if c := s.changed(); c != "" {
 			_ = to.Encode(Message{Kind: Notice, Text: c})
 		}
 	}

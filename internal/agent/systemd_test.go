@@ -350,7 +350,7 @@ func TestSystemdOlderService(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const changed = "Changed:  " + serviceFile + " isn't the one that the agent started with. To use it: sudo systemctl daemon-reload && sudo upkeep-agent check-config && "
+	const changed = "Changed:  " + serviceFile + " changed, and the agent doesn't use that yet. To use it: sudo systemctl daemon-reload && sudo upkeep-agent check-config && "
 	older := func() bool { out, _ := sh(t, "/usr/bin/upkeep", "status"); return strings.Contains(out, changed) }
 	pid := func() string {
 		return strings.TrimSpace(must(t, "systemctl", "show", "-p", "MainPID", "--value", service))

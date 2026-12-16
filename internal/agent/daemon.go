@@ -10,6 +10,8 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"slices"
+	"strings"
 	"syscall"
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
@@ -88,27 +90,26 @@ type file struct {
 }
 
 // changes looks which files and whether the program are no longer what the agent started with, and says what to do.
-func changes(files []file, program os.FileInfo, path string) func() []string {
-	return func() []string {
+func changes(files []file, program os.FileInfo, path string) func() string {
+	return func() string {
 		var all []string
-		changed := func(path, first string) {
-			all = append(all, path+" isn't the one that the agent started with. To use it: "+first+
-				"sudo upkeep-agent check-config && sudo systemctl restart upkeep-agent")
-		}
 		for _, f := range files {
-			if b, err := os.ReadFile(f.path); err == nil && sha256.Sum256(b) == f.sum {
-				continue
+			if b, err := os.ReadFile(f.path); err != nil || sha256.Sum256(b) != f.sum {
+				all = append(all, f.path)
 			}
-			first := ""
-			if f.path == serviceFile {
-				first = "sudo systemctl daemon-reload && "
-			}
-			changed(f.path, first)
 		}
 		if fi, err := os.Stat(path); err != nil || !os.SameFile(fi, program) {
-			changed(path, "")
+			all = append(all, path)
 		}
-		return all
+		if len(all) == 0 {
+			return ""
+		}
+		reload := ""
+		if slices.Contains(all, serviceFile) {
+			reload = "sudo systemctl daemon-reload && "
+		}
+		return strings.Join(all, " and ") + " changed, and the agent doesn't use that yet. To use it: " + reload +
+			"sudo upkeep-agent check-config && sudo systemctl restart upkeep-agent"
 	}
 }
 

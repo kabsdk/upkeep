@@ -122,7 +122,7 @@ func TestShowStatus(t *testing.T) {
 				{Job: "patch", Run: id("patch", 15), Result: jobs.Blocked, Why: "step patch: exit code 1", Ended: at.Add(-48 * time.Hour), Unblocked: id("patch", 16)},
 			},
 		},
-		Changed: []string{"/etc/upkeep/agent.yaml has changed"},
+		Changed: "/etc/upkeep/agent.yaml has changed",
 	}
 	stuck := agent.Status{Status: jobs.Status{Running: &jobs.Running{Run: *id("backup", 313), By: "root", Since: at, Step: "dump", StepSince: at, Try: 2,
 		NextTry: at.Add(time.Minute), Failed: "command 02, /dump: exit code 1", Stuck: "it waits, because the disk is full"}}}

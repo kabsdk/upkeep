@@ -1,6 +1,7 @@
 package jobs
 
 import (
+	"errors"
 	"os"
 	"slices"
 	"strings"
@@ -102,13 +103,22 @@ func TestUnblockByTheConfig(t *testing.T) {
 			m.Wait()
 			m.events = nil
 			ran := len(m.cmds.all)
-			id := m.unblock()
+			// One that was written down, and then the disk was full and it couldn't begin, has unblocked nothing.
+			id := runner.RunID{Job: "unchecked", Number: 2}
+			if err := errors.Join(os.Mkdir(m.cmds.Dir(id), 0o700),
+				writeJSON(m.runFile(id), newUnblock(id, runner.RunID{Job: "unchecked", Number: 1}, m.cfg.Jobs["unchecked"], "root", m.boot, time.Now()))); err != nil {
+				t.Fatal(err)
+			}
+			if s, err := m.Status(); err != nil || s.Blocked == nil || slices.ContainsFunc(s.Jobs, func(l LastRun) bool { return l.Unblocked != nil }) {
+				t.Errorf("%+v, %v", s, err)
+			}
+			id = m.unblock()
 			m.Wait()
 			if r := m.read(id); r.Result != Succeeded || r.Unblocks == nil || m.agent.Blocked != nil || len(m.cmds.all) != ran {
 				t.Errorf("%+v; blocked: %+v", r, m.agent.Blocked)
 			}
-			if got, want := m.told(), `unchecked-2: started, to unblock the agent, which unchecked #1 blocked, asked for by kabs as root
-unchecked-2: the agent takes every job again: nothing was checked, because job unchecked has no closing check
+			if got, want := m.told(), `unchecked-3: started, to unblock the agent, which unchecked #1 blocked, asked for by kabs as root
+unchecked-3: the agent takes every job again: nothing was checked, because job unchecked has no closing check
 `; got != want {
 				t.Errorf("got\n%s", got)
 			}

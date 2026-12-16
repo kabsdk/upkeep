@@ -31,7 +31,7 @@ type fakeEngine struct {
 	abort   func(run runner.RunID, by string) error
 	unblock func(by string) (runner.RunID, error)
 	status  error
-	changed []string
+	changed string
 }
 
 func (f *fakeEngine) Start(job, by string) (runner.RunID, error) { return f.start(job, by) }
@@ -59,7 +59,7 @@ func servingTo(t *testing.T, f *fakeEngine, root int) (s *server, socket string,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s = &server{engine: f, hub: new(hub), log: slog.New(slog.NewTextHandler(t.Output(), nil)), root: uint32(root),
-		changed: func() []string { return f.changed }}
+		changed: func() string { return f.changed }}
 	done := make(chan error, 1)
 	go func() { done <- s.serve(ctx, l) }()
 	stop = func() {
@@ -151,7 +151,7 @@ func TestAsk(t *testing.T) {
 // Whoever starts something hears first that the agent has an older config than the disk, also if it refuses. And where the
 // output is of a run that ended badly.
 func TestNotices(t *testing.T) {
-	f := &fakeEngine{changed: []string{"agent.yaml has changed"}, running: true}
+	f := &fakeEngine{changed: "agent.yaml has changed", running: true}
 	s, socket, _ := serving(t, f)
 	ends := jobs.Failed
 	f.start = func(job, _ string) (runner.RunID, error) {
@@ -219,14 +219,14 @@ func TestWatch(t *testing.T) {
 }
 
 func TestStatus(t *testing.T) {
-	f := &fakeEngine{changed: []string{"agent.yaml has changed"}}
+	f := &fakeEngine{changed: "agent.yaml has changed"}
 	_, socket, _ := serving(t, f)
 	for range 2 {
 		var got *Status
 		if err := Ask(t.Context(), socket, Request{Do: DoStatus}, func(m Message) { got = m.Status }); err != nil {
 			t.Fatal(err)
 		}
-		if f.status == nil && (got == nil || got.Blocked.Run != patch15 || len(got.Changed) != 1) || f.status != nil && got != nil {
+		if f.status == nil && (got == nil || got.Blocked.Run != patch15 || got.Changed != f.changed) || f.status != nil && got != nil {
 			t.Errorf("%+v", got)
 		}
 		f.status = errors.New("too many open files")
@@ -250,22 +250,29 @@ func TestChanges(t *testing.T) {
 	}
 	one := sha256.Sum256([]byte("one"))
 	c := changes([]file{{config, one}}, fi, program)
-	const what, then = " isn't the one that the agent started with. To use it: ", "sudo upkeep-agent check-config && sudo systemctl restart upkeep-agent"
+	says := func(got, want string) {
+		t.Helper()
+		if want != "" {
+			want = strings.Replace(want, ":", " changed, and the agent doesn't use that yet. To use it:", 1) + "sudo upkeep-agent check-config && sudo systemctl restart upkeep-agent"
+		}
+		if got != want {
+			t.Errorf("got  %q\nwant %q", got, want)
+		}
+	}
 	write(config, "one")
-	is(t, c())
+	says(c(), "")
 	write(config, "two")
-	is(t, c(), config+what+then)
+	says(c(), config+": ")
 	write(program, "one")
-	is(t, c(), config+what+then, program+what+then)
+	says(c(), config+" and "+program+": ")
 	write(config, "one")
-	is(t, c(), program+what+then)
+	says(c(), program+": ")
 	if err := os.Remove(config); err != nil {
 		t.Fatal(err)
 	}
-	is(t, c(), config+what+then, program+what+then)
-	if c := changes([]file{{serviceFile, one}}, fi, program)(); c[0] != serviceFile+what+"sudo systemctl daemon-reload && "+then { // it isn't there
-		t.Errorf("%q", c)
-	}
+	says(c(), config+" and "+program+": ")
+	says(changes([]file{{config, one}, {serviceFile, one}}, fi, program)(), // it isn't there
+		config+" and "+serviceFile+" and "+program+": sudo systemctl daemon-reload && ")
 }
 
 // What can't be a request is refused, and nothing is done.

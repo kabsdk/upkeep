@@ -172,8 +172,8 @@ func show(to io.Writer, s agent.Status) {
 			fmt.Fprintln(to, "          "+jobs.ThenUnblock)
 		}
 	}
-	for _, c := range s.Changed {
-		fmt.Fprintln(to, "Changed: ", c)
+	if s.Changed != "" {
+		fmt.Fprintln(to, "Changed: ", s.Changed)
 	}
 	fmt.Fprintln(to)
 	t := tabwriter.NewWriter(to, 0, 0, 2, ' ', 0)
