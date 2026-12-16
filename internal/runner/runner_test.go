@@ -77,7 +77,7 @@ func newRunner(t *testing.T, f *fakeSystemd) (*Runner, Command) {
 	r := &Runner{spool: filepath.Join(dir, "runs"), helper: helper, systemd: f, poll: time.Millisecond,
 		unitPoll: time.Millisecond, patience: 50 * time.Millisecond,
 		files: ownFiles(dir)}
-	return r, Command{Run: 1187, N: 4, Job: "patch", Step: "post-check", Argv: []string{prog, "$HOME"}, Timeout: time.Hour}
+	return r, Command{Run: RunID{"patch", 15}, N: 4, Step: "post-check", Argv: []string{prog, "$HOME"}, Timeout: time.Hour}
 }
 
 func TestRun(t *testing.T) {
@@ -88,14 +88,14 @@ func TestRun(t *testing.T) {
 	if err != nil || !e.Exited || e.Code != 0 || !slices.Equal(texts(lines), []string{"one", "two"}) {
 		t.Errorf("%+v, %v, %+v", e, err, lines)
 	}
-	dir := filepath.Join(r.spool, "1187")
-	want := unit{name: "upkeep-1187-04.service", description: "Upkeep run 1187: patch, step post-check", helper: r.helper, base: dir + "/04",
-		env: []string{"PATH=" + agentconfig.UnitPath, "HOME=/root", "USER=root", "LOGNAME=root", "UPKEEP_RUN=1187", "UPKEEP_JOB=patch", "UPKEEP_STEP=post-check", "UPKEEP_PEER=",
+	dir := filepath.Join(r.spool, "patch-15")
+	want := unit{name: "upkeep-patch-15-04.service", description: "Upkeep patch #15, step post-check", helper: r.helper, base: dir + "/04",
+		env: []string{"PATH=" + agentconfig.UnitPath, "HOME=/root", "USER=root", "LOGNAME=root", "UPKEEP_RUN=patch-15", "UPKEEP_JOB=patch", "UPKEEP_STEP=post-check", "UPKEEP_PEER=",
 			"UPKEEP_FACTS=" + dir + "/04.facts"}, timeout: time.Hour}
 	if len(f.started) != 1 || !reflect.DeepEqual(f.started[0], want) {
 		t.Errorf("started %+v\nwant %+v", f.started, want)
 	}
-	if n, err := r.Last(1187); n != 4 || err != nil {
+	if n, err := r.Last(c.Run); n != 4 || err != nil {
 		t.Errorf("Last = %d, %v", n, err)
 	}
 	if b, err := os.ReadFile(dir + "/04.cmd"); err != nil || !strings.Contains(string(b), `"$HOME"`) {
@@ -121,7 +121,7 @@ func TestRunRefuses(t *testing.T) {
 		change func(*Runner, *Command)
 		want   string
 	}{
-		{"no run", func(_ *Runner, c *Command) { c.Run = 0 }, "numbered from 1"},
+		{"no run", func(_ *Runner, c *Command) { c.Run.Number = 0 }, "numbered from 1"},
 		{"no number", func(_ *Runner, c *Command) { c.N = 0 }, "numbered from 1"},
 		{"no command", func(_ *Runner, c *Command) { c.Argv = nil }, "absolute path"},
 		{"a relative program", func(_ *Runner, c *Command) { c.Argv = []string{"dnf"} }, "absolute path"},
@@ -129,7 +129,9 @@ func TestRunRefuses(t *testing.T) {
 		{"less than systemd can count", func(_ *Runner, c *Command) { c.Timeout = time.Nanosecond }, "no time is left"},
 		{"no step", func(_ *Runner, c *Command) { c.Step = "" }, "these are names"},
 		{"a second line in a name", func(_ *Runner, c *Command) { c.Peer = "a\nPATH=/tmp" }, "these are names"},
-		{"a variable in a name", func(_ *Runner, c *Command) { c.Job = "patch$PATH" }, "these are names"},
+		{"a variable in a name", func(_ *Runner, c *Command) { c.Run.Job = "patch$PATH" }, "these are names"},
+		{"a job that is another folder", func(_ *Runner, c *Command) { c.Run.Job = "../patch" }, "these are names"},
+		{"no job", func(_ *Runner, c *Command) { c.Run.Job = "" }, "these are names"},
 		{"a NUL", func(_ *Runner, c *Command) { c.Argv = append(c.Argv, "a\x00b") }, "isn't text"},
 		{"not UTF-8", func(_ *Runner, c *Command) { c.Argv = append(c.Argv, "\xff") }, "isn't text"},
 		{"a program others can write", func(_ *Runner, c *Command) { _ = os.Chmod(c.Argv[0], 0o777) }, "writable by"},
@@ -336,6 +338,34 @@ func TestAttach(t *testing.T) {
 	}
 }
 
+// A command whose folder can't be read for a moment may still run, so only the caller can end the waiting.
+func TestAttachUnreadableFolder(t *testing.T) {
+	f := &fakeSystemd{starts: []func(unit) error{runs(t, "one\n")}, gone: isGone}
+	r, c := newRunner(t, f)
+	if err := r.start(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
+	dir := r.Dir(c.Run)
+	if err := errors.Join(os.Rename(dir, dir+".away"), os.Symlink(dir, dir)); err != nil { // a loop
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := r.Attach(ctx, c.Run, c.N, 0, func(Line) {}); !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), dir) {
+		t.Errorf("while it can't be read: %v", err)
+	}
+	time.AfterFunc(20*time.Millisecond, func() {
+		if err := errors.Join(os.Remove(dir), os.Rename(dir+".away", dir)); err != nil {
+			t.Error(err)
+		}
+	})
+	var lines []Line
+	e, err := r.Attach(t.Context(), c.Run, c.N, 0, func(l Line) { lines = append(lines, l) })
+	if err != nil || !e.Exited || e.Code != 0 || !slices.Equal(texts(lines), []string{"one"}) {
+		t.Errorf("after that: %+v, %v, %+v", e, err, lines)
+	}
+}
+
 func TestStop(t *testing.T) {
 	f := &fakeSystemd{starts: []func(unit) error{func(u unit) error { _, err := claim(u.base); return err }}, gone: isThere}
 	r, c := newRunner(t, f)
@@ -347,11 +377,11 @@ func TestStop(t *testing.T) {
 	}
 	// systemd is updated meanwhile: Stop asks again.
 	f.stops = []func(unit) error{says(errNotSent), says(errNoAnswer), says(nil)}
-	if err := r.Stop(t.Context(), c.Run, c.N); err != nil || len(f.stopped) != 3 || f.stopped[0] != "upkeep-1187-04.service" {
+	if err := r.Stop(t.Context(), c.Run, c.N); err != nil || len(f.stopped) != 3 || f.stopped[0] != "upkeep-patch-15-04.service" {
 		t.Errorf("%v, %v", err, f.stopped)
 	}
 	f.stops = []func(unit) error{says(errNotSent)}
-	if err := r.Stop(t.Context(), c.Run, c.N); err == nil || !strings.Contains(err.Error(), "upkeep-1187-04.service may still run") {
+	if err := r.Stop(t.Context(), c.Run, c.N); err == nil || !strings.Contains(err.Error(), "upkeep-patch-15-04.service may still run") {
 		t.Errorf("systemd stays away: %v", err)
 	}
 	// It exits with a code that would pass, and the unit couldn't note that it was stopped: it wasn't done all the same.
@@ -420,18 +450,19 @@ func TestStopBeforeTheStart(t *testing.T) {
 
 func TestLast(t *testing.T) {
 	r, _ := newRunner(t, &fakeSystemd{})
-	if n, err := r.Last(7); n != 0 || err != nil {
+	run := RunID{"patch", 7}
+	if n, err := r.Last(run); n != 0 || err != nil {
 		t.Errorf("no such run: %d, %v", n, err)
 	}
-	if err := os.MkdirAll(r.dir(7), 0o700); err != nil {
+	if err := os.MkdirAll(r.Dir(run), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"01.out", "02.todo", "99.out", "100.exit.tmp", "x.out", "run.json"} {
-		if err := os.WriteFile(filepath.Join(r.dir(7), name), nil, 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(r.Dir(run), name), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if n, err := r.Last(7); n != 100 || err != nil {
+	if n, err := r.Last(run); n != 100 || err != nil {
 		t.Errorf("Last = %d, %v", n, err)
 	}
 }

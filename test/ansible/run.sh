@@ -147,7 +147,7 @@ ubuntu* | debian*)
 	docker exec "$name" perl -e 'our %nrconf = (override_rc => {}); my $f = "/etc/needrestart/conf.d/upkeep.conf";
 		eval do { local (@ARGV, $/) = $f; <> }; die $@ if $@;
 		my ($re, $restart) = %{$nrconf{override_rc}};
-		exit !("upkeep-1187-04.service" =~ /$re/ && $restart eq "0" && "upkeep-agent.service" !~ /$re/)' ||
+		exit !("upkeep-patch-15-04.service" =~ /$re/ && $restart eq "0" && "upkeep-agent.service" !~ /$re/)' ||
 		fail "1: needrestart would restart a running command"
 	;;
 *) if docker exec "$name" test -e /etc/needrestart; then fail "1: needrestart's config on $base"; fi ;;

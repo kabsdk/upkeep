@@ -3,11 +3,11 @@
 // systemd is the command's parent, not the agent, so a command outlives an agent that crashes, is updated or gets a new
 // config. Everything that matters is in files in the run's folder, where the agent finds it again:
 //
-//	<spool>/1187/04.cmd     the argv of the fourth command of run 1187: .todo until it has started, .stopped if it was
-//	                        stopped before it was done, and .done if it ended by itself with exit code 0
-//	<spool>/1187/04.out     what it wrote, stdout and stderr in order
-//	<spool>/1187/04.exit    how it ended, written when systemd has stopped its last process
-//	<spool>/1187/04.facts   the facts it reported, if any
+//	<spool>/patch-15/04.cmd     the argv of the fourth command of patch #15: .todo until it has started, .stopped if it
+//	                            was stopped before it was done, and .done if it ended by itself with exit code 0
+//	<spool>/patch-15/04.out     what it wrote, stdout and stderr in order
+//	<spool>/patch-15/04.exit    how it ended, written when systemd has stopped its last process
+//	<spool>/patch-15/04.facts   the facts it reported, if any
 //
 // What an exit code means for the job, and what runs next, isn't decided here.
 package runner
@@ -28,14 +28,22 @@ import (
 	"unicode/utf8"
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
+	"github.com/kabsdk/upkeep/internal/durable"
 )
+
+// RunID says which run of a job this is, from 1. Its name, such as patch-15, is in the names of its folder and its units.
+type RunID struct {
+	Job    string `json:"job"`
+	Number uint64 `json:"number"`
+}
+
+func (id RunID) String() string { return fmt.Sprintf("%s-%d", id.Job, id.Number) }
 
 // Command is one command of a run. Its argv is from the agent's config, and nothing in it is ever from the server or a
 // person. There is no way to add an environment variable.
 type Command struct {
-	Run     uint64        // the run's number
+	Run     RunID
 	N       int           // which command of the run this is, from 1; a retry gets a number of its own
-	Job     string        // the job's name
 	Step    string        // the step's name
 	Peer    string        // the member that a peer check looks at; empty for any other command
 	Argv    []string      // the program's absolute path, then its arguments
@@ -76,17 +84,28 @@ func (r *Runner) Run(ctx context.Context, c Command, out func(Line)) (Exit, erro
 // Attach follows a command that was started earlier, from the byte of its output where the reader stopped: the Next of
 // its last line, or 0. Lines that were already there are marked as caught up. If the command has ended, Attach gives
 // what is left of its output and how it ended. Its errors are Run's.
-func (r *Runner) Attach(ctx context.Context, run uint64, n int, from int64, out func(Line)) (Exit, error) {
-	if err := r.known(run, n); err != nil {
-		return Exit{Code: -1}, err
+func (r *Runner) Attach(ctx context.Context, run RunID, n int, from int64, out func(Line)) (Exit, error) {
+	for {
+		err := r.known(run, n)
+		if err == nil {
+			return r.follow(ctx, run, n, max(from, 0), true, out)
+		}
+		if errors.Is(err, fs.ErrNotExist) {
+			return Exit{Code: -1}, err
+		}
+		// The folder can't be read now, as when the agent has too many files open. The command may still run.
+		select {
+		case <-ctx.Done():
+			return Exit{Code: -1}, fmt.Errorf("%w; %v", ctx.Err(), err)
+		case <-time.After(r.poll):
+		}
 	}
-	return r.follow(ctx, run, n, max(from, 0), true, out)
 }
 
 // Stop ends a command: every process it started gets SIGTERM, and SIGKILL 30 seconds later. One that systemd wasn't
 // asked to start yet never starts. Stop doesn't wait; whoever follows the command sees how it ended. A command that has
 // already ended is fine. An error means that it may still run.
-func (r *Runner) Stop(ctx context.Context, run uint64, n int) error {
+func (r *Runner) Stop(ctx context.Context, run RunID, n int) error {
 	base := r.base(run, n)
 	r.making.Lock()
 	err := r.known(run, n)
@@ -121,10 +140,10 @@ func (r *Runner) insist(ctx context.Context, ask func() error) error {
 }
 
 // known gives an error if a run has no such command.
-func (r *Runner) known(run uint64, n int) error {
+func (r *Runner) known(run RunID, n int) error {
 	last, err := r.Last(run)
 	if err == nil && (n < 1 || n > last) {
-		err = fmt.Errorf("run %d has no command %d: %w", run, n, fs.ErrNotExist)
+		err = fmt.Errorf("%s has no command %d: %w", run, n, fs.ErrNotExist)
 	}
 	return err
 }
@@ -133,8 +152,8 @@ var fileName = regexp.MustCompile(`^([0-9]{2,})\.`)
 
 // Last is the highest number that a command of a run has used, or 0. That command is the only one that may still run.
 // Any of a command's files counts, so a number isn't used again when some of them were deleted.
-func (r *Runner) Last(run uint64) (int, error) {
-	entries, err := os.ReadDir(r.dir(run))
+func (r *Runner) Last(run RunID) (int, error) {
+	entries, err := os.ReadDir(r.Dir(run))
 	if errors.Is(err, fs.ErrNotExist) {
 		return 0, nil
 	}
@@ -146,7 +165,7 @@ func (r *Runner) Last(run uint64) (int, error) {
 		if m := fileName.FindStringSubmatch(e.Name()); m != nil {
 			n, err := strconv.Atoi(m[1])
 			if err != nil {
-				return 0, fmt.Errorf("%s: %w", filepath.Join(r.dir(run), e.Name()), err)
+				return 0, fmt.Errorf("%s: %w", filepath.Join(r.Dir(run), e.Name()), err)
 			}
 			last = max(last, n)
 		}
@@ -154,13 +173,14 @@ func (r *Runner) Last(run uint64) (int, error) {
 	return last, nil
 }
 
-func unitName(run uint64, n int) string { return fmt.Sprintf("upkeep-%d-%02d.service", run, n) }
+func unitName(run RunID, n int) string { return fmt.Sprintf("upkeep-%s-%02d.service", run, n) }
 
-func (r *Runner) dir(run uint64) string { return filepath.Join(r.spool, strconv.FormatUint(run, 10)) }
+// Dir is the folder of a run.
+func (r *Runner) Dir(run RunID) string { return filepath.Join(r.spool, run.String()) }
 
-// base is the start of the names of a command's files, such as /var/lib/upkeep/runs/1187/04.
-func (r *Runner) base(run uint64, n int) string {
-	return filepath.Join(r.dir(run), fmt.Sprintf("%02d", n))
+// base is the start of the names of a command's files, such as /var/lib/upkeep/runs/patch-15/04.
+func (r *Runner) base(run RunID, n int) string {
+	return filepath.Join(r.Dir(run), fmt.Sprintf("%02d", n))
 }
 
 // start checks a command, makes its files and asks systemd to start it.
@@ -185,7 +205,7 @@ func (r *Runner) start(ctx context.Context, c Command) error {
 	}
 	u := unit{
 		name:        unitName(c.Run, c.N),
-		description: fmt.Sprintf("Upkeep run %d: %s, step %s", c.Run, c.Job, c.Step),
+		description: fmt.Sprintf("Upkeep %s #%d, step %s", c.Run.Job, c.Run.Number, c.Step),
 		helper:      r.helper,
 		base:        base,
 		env: []string{
@@ -193,8 +213,8 @@ func (r *Runner) start(ctx context.Context, c Command) error {
 			// Set here and not with User=root, which also sets SHELL, to another path on each distribution. Without
 			// either, newer versions of systemd set USER and older ones don't.
 			"HOME=" + agentconfig.UnitHome, "USER=root", "LOGNAME=root",
-			"UPKEEP_RUN=" + strconv.FormatUint(c.Run, 10),
-			"UPKEEP_JOB=" + c.Job,
+			"UPKEEP_RUN=" + c.Run.String(),
+			"UPKEEP_JOB=" + c.Run.Job,
 			"UPKEEP_STEP=" + c.Step,
 			"UPKEEP_PEER=" + c.Peer,
 			"UPKEEP_FACTS=" + base + ".facts",
@@ -211,7 +231,7 @@ func (r *Runner) start(ctx context.Context, c Command) error {
 func (r *Runner) makeFiles(c Command) error {
 	r.making.Lock()
 	defer r.making.Unlock()
-	if err := os.MkdirAll(r.dir(c.Run), 0o700); err != nil {
+	if err := os.MkdirAll(r.Dir(c.Run), 0o700); err != nil {
 		return err
 	}
 	last, err := r.Last(c.Run)
@@ -219,7 +239,7 @@ func (r *Runner) makeFiles(c Command) error {
 		return err
 	}
 	if c.N <= last {
-		return fmt.Errorf("run %d has had a command %d already: %w", c.Run, last, fs.ErrExist)
+		return fmt.Errorf("%s has had a command %d already: %w", c.Run, last, fs.ErrExist)
 	}
 	argv, err := json.Marshal(c.Argv)
 	if err != nil {
@@ -228,7 +248,7 @@ func (r *Runner) makeFiles(c Command) error {
 	// On disk before the command starts: after a crash, the agent must see that this number was used. The argv first:
 	// as long as it is there, the command hasn't started.
 	base := r.base(c.Run, c.N)
-	return errors.Join(writeFile(base+"."+todoExt, argv), writeFile(base+".out", nil), syncFile(r.spool))
+	return errors.Join(durable.WriteFile(base+"."+todoExt, argv), durable.WriteFile(base+".out", nil), durable.Sync(r.spool))
 }
 
 // startUnit asks systemd to start a unit, again if the question may have got lost. That can't start the command twice,
@@ -254,20 +274,25 @@ func (r *Runner) startUnit(ctx context.Context, u unit) error {
 	return errors.Join(err, writeRecord(u.base, record{Result: "start", Error: err.Error(), At: time.Now().UTC()}))
 }
 
-// plainName is a job, a step or a peer. The config's own check is stricter.
-var plainName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+// plainName is a step or a peer. The config's own check is stricter. A job's name is also in the names of folders and
+// units. It may have hyphens and digits itself, but the number is always what comes after the last hyphen, so no two
+// runs have the same name.
+var (
+	plainName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	jobName   = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+)
 
 // check refuses what isn't a command.
 func (c Command) check() error {
 	switch {
-	case c.Run == 0 || c.N < 1:
-		return fmt.Errorf("run %d, command %d: both are numbered from 1", c.Run, c.N)
+	case c.Run.Number == 0 || c.N < 1:
+		return fmt.Errorf("%s, command %d: both are numbered from 1", c.Run, c.N)
 	case len(c.Argv) == 0 || !filepath.IsAbs(c.Argv[0]):
 		return errors.New("a command starts with the program's absolute path")
 	case c.Timeout < time.Millisecond:
 		return errors.New("no time is left for this command") // and to systemd, 0 means no limit
-	case !plainName.MatchString(c.Job) || !plainName.MatchString(c.Step) || c.Peer != "" && !plainName.MatchString(c.Peer):
-		return fmt.Errorf("job %q, step %q, peer %q: these are names", c.Job, c.Step, c.Peer)
+	case !jobName.MatchString(c.Run.Job) || !plainName.MatchString(c.Step) || c.Peer != "" && !plainName.MatchString(c.Peer):
+		return fmt.Errorf("job %q, step %q, peer %q: these are names", c.Run.Job, c.Step, c.Peer)
 	}
 	for _, a := range c.Argv {
 		if !utf8.ValidString(a) || strings.ContainsRune(a, 0) {
@@ -279,7 +304,7 @@ func (c Command) check() error {
 
 // follow gives a command's output to out, from byte from on, until the command has ended, and says how it ended. As long
 // as the command may be running, only ctx ends it: a file that can't be read now is tried again.
-func (r *Runner) follow(ctx context.Context, run uint64, n int, from int64, late bool, out func(Line)) (Exit, error) {
+func (r *Runner) follow(ctx context.Context, run RunID, n int, from int64, late bool, out func(Line)) (Exit, error) {
 	unknown := Exit{Code: -1}
 	base, name := r.base(run, n), unitName(run, n)
 	t := &tail{path: base + ".out", next: from, late: late}

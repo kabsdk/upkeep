@@ -14,10 +14,11 @@ import (
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
+	"github.com/kabsdk/upkeep/internal/durable"
 )
 
 // A command's unit runs the agent's own program three times, each with the start of the command's file names, such as
-// /var/lib/upkeep/runs/1187/04. The argv isn't in the unit: systemd writes a unit to a file, and after a daemon-reload
+// /var/lib/upkeep/runs/patch-15/04. The argv isn't in the unit: systemd writes a unit to a file, and after a daemon-reload
 // reads some characters in it, $ among them, in another way than it wrote them.
 //
 //	upkeep-agent unit run BASE        ExecStart=      becomes the command
@@ -144,7 +145,7 @@ func claim(base string) ([]string, error) {
 		return nil, err
 	}
 	// On disk before the command does anything: if it takes the machine down, nobody must read that it never started.
-	return argv, syncFile(filepath.Dir(base))
+	return argv, durable.Sync(filepath.Dir(base))
 }
 
 // stopping runs when systemd is about to stop what is left of a unit. Without $MAINPID the command has ended by itself,
@@ -215,34 +216,7 @@ func writeRecord(base string, rec record) error {
 	if err := os.Rename(tmp, path); err != nil {
 		return err
 	}
-	return errors.Join(syncFile(path), syncFile(filepath.Dir(path)), syncFile(base+".out"))
-}
-
-// writeFile writes a file that is either there with all of its data or not there, whenever the machine goes down.
-func writeFile(path string, data []byte) error {
-	tmp := path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = f.Write(data)
-	if err := errors.Join(err, f.Sync(), f.Close()); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		return err
-	}
-	return syncFile(filepath.Dir(path))
-}
-
-// syncFile waits until a file, or the names in a directory, are on the disk.
-func syncFile(path string) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	return f.Sync()
+	return errors.Join(durable.Sync(path), durable.Sync(filepath.Dir(path)), durable.Sync(base+".out"))
 }
 
 const maxRecord = 64 << 10
