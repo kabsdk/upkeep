@@ -38,7 +38,7 @@ func Ask(ctx context.Context, socket string, req Request, each func(Message)) er
 			return ErrCutOff
 		}
 		each(m)
-		if m.Kind == Ended || m.Kind == Refused {
+		if m.Kind == Ended || m.Kind == Refused || m.Kind == State {
 			return nil
 		}
 	}

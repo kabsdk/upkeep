@@ -1,0 +1,89 @@
+package jobs
+
+import (
+	"errors"
+	"io/fs"
+	"maps"
+	"slices"
+	"time"
+
+	"github.com/kabsdk/upkeep/internal/runner"
+)
+
+// Status is what the agent is doing, and how its jobs ended last.
+type Status struct {
+	Running *Running  `json:"running,omitempty"`
+	Blocked *Block    `json:"blocked,omitempty"`
+	Jobs    []LastRun `json:"jobs"` // every job of the config, by name
+}
+
+// Running is the run that is going on.
+type Running struct {
+	Run   runner.RunID `json:"run"`
+	By    string       `json:"by"`
+	Since time.Time    `json:"since"`
+	Step  string       `json:"step"`
+	// When the step began. Zero before that.
+	StepSince time.Time `json:"step_since,omitzero"`
+}
+
+// LastRun is how a job ended the last time. One that only unblocked the agent doesn't count.
+type LastRun struct {
+	Job       string        `json:"job"`
+	Run       *runner.RunID `json:"run,omitempty"` // nil if it has never run
+	Result    Result        `json:"result,omitempty"`
+	Why       string        `json:"why,omitempty"`
+	Ended     time.Time     `json:"ended,omitzero"`
+	Unblocked *runner.RunID `json:"unblocked,omitempty"` // the run that unblocked the agent after it
+}
+
+// Status reads it from the runs' own files, which say where each run is before it goes on.
+func (e *Engine) Status() (Status, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var s Status
+	if b := e.agent.Blocked; b != nil {
+		blocked := *b
+		s.Blocked = &blocked
+	}
+	if c := e.agent.Current; c != nil {
+		id := *c
+		s.Running = &Running{Run: id}
+		if r, err := e.load(id); err == nil {
+			s.Running.By, s.Running.Since = r.By, r.Started
+			s.Running.Step, s.Running.StepSince = r.Plan.Steps[r.Step].Name, r.Steps[r.Step].Started
+		}
+	}
+	runs, err := e.numbers()
+	if err != nil {
+		return s, err
+	}
+	for _, job := range slices.Sorted(maps.Keys(e.cfg.Jobs)) {
+		s.Jobs = append(s.Jobs, e.lastRun(job, runs[job]))
+	}
+	return s, nil
+}
+
+// lastRun looks for the last of a job's runs that has ended.
+func (e *Engine) lastRun(job string, numbers []uint64) LastRun {
+	l := LastRun{Job: job}
+	for _, n := range numbers {
+		id := runner.RunID{Job: job, Number: n}
+		r, err := e.load(id)
+		switch {
+		case errors.Is(err, fs.ErrNotExist): // a folder that isn't a run's
+		case err != nil:
+			l.Run, l.Why = &id, "it can't be read: "+err.Error()
+			return l
+		case r.Result == "": // it goes on, or never began
+		case r.Unblocks != nil:
+			if r.Result != Blocked && l.Unblocked == nil {
+				l.Unblocked = &id
+			}
+		default:
+			l.Run, l.Result, l.Why, l.Ended = &id, r.Result, r.Why, r.Ended
+			return l
+		}
+	}
+	return l
+}

@@ -15,12 +15,13 @@ import (
 // Kind says what a Message is about.
 type Kind string
 
-// The kinds. After Ended and Refused comes nothing more.
+// The kinds. After Ended, Refused and State comes nothing more.
 const (
 	Happened Kind = "event"   // Text is something that happened in the run
 	Output   Kind = "output"  // Text is a line that a command wrote
 	Ended    Kind = "ended"   // the run has ended with Result, or there was nothing to run; Text says how it went
 	Refused  Kind = "refused" // nothing was done; Text says why
+	State    Kind = "status"  // Status is what was asked for
 )
 
 // Message is one line of the agent's answer on its local socket.
@@ -30,33 +31,71 @@ type Message struct {
 	Run    string      `json:"run,omitempty"` // as people say it, such as patch #15
 	Text   string      `json:"text"`
 	Result jobs.Result `json:"result,omitempty"`
+	Status *Status     `json:"status,omitempty"`
 
 	lost int // this many lines of output were left out here
+}
+
+// Status is what the agent does, and whether it has to be restarted.
+type Status struct {
+	jobs.Status
+	// What has changed on the disk since the agent started, such as its config. It goes on with what it had then.
+	Changed []string `json:"changed,omitempty"`
 }
 
 // hub passes what happens in the runs on to whoever watches. A run never waits for them.
 type hub struct {
 	mu       sync.Mutex
 	watchers []*watcher
+	last     []Message // of the last run, for somebody who comes later; without the oldest if there are too many
+	size     int       // of last
+	lost     int       // how many of its lines of output aren't in last any more
 }
 
-// maxWaiting is how much output may wait for somebody whose terminal is slow, in bytes. What comes then is left out.
-const maxWaiting = 1 << 20
+// maxWaiting is how much may wait for somebody whose terminal is slow, and how much is kept of the last run, in bytes.
+const maxWaiting = 4 << 20
+
+// cost is what a message takes of that, more or less.
+func (m Message) cost() int { return len(m.Text) + 200 }
 
 // watcher is somebody who watches, with what they haven't got yet.
 type watcher struct {
 	hub     *hub
 	more    chan struct{} // holds one: there is something in queue
 	queue   []Message     // the hub's lock guards this and waiting
-	waiting int           // bytes of output in queue
+	waiting int           // what the output in queue costs
 }
 
-func (h *hub) watch() *watcher {
+// watch gives what happens from now on, after what has happened already in the last run if that is asked for.
+func (h *hub) watch(already bool) *watcher {
 	w := &watcher{hub: h, more: make(chan struct{}, 1)}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if already && len(h.last) > 0 {
+		if h.lost > 0 {
+			w.queue = append(w.queue, Message{Kind: Happened, At: h.last[0].At, Run: h.last[0].Run, lost: h.lost})
+		}
+		w.queue = append(w.queue, h.last...)
+		w.more <- struct{}{}
+	}
 	h.watchers = append(h.watchers, w)
 	return w
+}
+
+// keep keeps a message for somebody who comes later.
+func (h *hub) keep(m Message) {
+	if len(h.last) > 0 && h.last[0].Run != m.Run {
+		h.last, h.size, h.lost = nil, 0, 0
+	}
+	h.last = append(h.last, m)
+	h.size += m.cost()
+	for h.size > maxWaiting {
+		if h.last[0].Kind == Output {
+			h.lost++
+		}
+		h.size -= h.last[0].cost()
+		h.last = h.last[1:]
+	}
 }
 
 func (w *watcher) close() {
@@ -77,6 +116,7 @@ func (w *watcher) take() []Message {
 func (h *hub) send(m Message) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.keep(m)
 	for _, w := range h.watchers {
 		w.add(m)
 		select {
@@ -91,8 +131,8 @@ func (w *watcher) add(m Message) {
 		w.queue = append(w.queue, m)
 		return
 	}
-	if w.waiting+len(m.Text) <= maxWaiting {
-		w.waiting += len(m.Text)
+	if w.waiting+m.cost() <= maxWaiting {
+		w.waiting += m.cost()
 		w.queue = append(w.queue, m)
 		return
 	}
@@ -122,6 +162,6 @@ func (m Message) text(run runner.RunID) string {
 	if m.lost == 0 {
 		return m.Text
 	}
-	return fmt.Sprintf("%d lines of output came too fast and are left out here: see %s", m.lost,
+	return fmt.Sprintf("%d lines of output are left out here: see %s", m.lost,
 		filepath.Join(agentconfig.RunsDir, run.String()))
 }

@@ -185,6 +185,12 @@
 - name: Run the agent
   when: not (ansible_check_mode and _upkeep_agent_unit is changed)
   block:
+    # An earlier run may have been cut off before it restarted the agent, or somebody changed the config by hand.
+    - name: Ask the agent whether it runs with an older program or config
+      ansible.builtin.command: /usr/bin/upkeep status
+      register: _upkeep_agent_status
+      changed_when: false
+      failed_when: false  # it may not run yet
     - name: Start the agent, and restart it if its program, config or service changed
       ansible.builtin.systemd_service:
         name: upkeep-agent.service
@@ -192,9 +198,9 @@
         enabled: true
         state: >-
           {{ 'restarted' if _upkeep_agent_program is changed or _upkeep_agent_written is changed or _upkeep_agent_unit is changed
-             else 'started' }}
-    - name: Check that the agent stays up
-      ansible.builtin.command: systemctl is-active upkeep-agent.service
+             or 'Changed:' in _upkeep_agent_status.stdout | default('') else 'started' }}
+    - name: Check that the agent answers
+      ansible.builtin.command: /usr/bin/upkeep status
       changed_when: false
   rescue:
     - name: Ask the agent why it doesn't run

@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -35,7 +36,11 @@ const (
 	DoRun     = "run"
 	DoAbort   = "abort"
 	DoUnblock = "unblock"
+	DoWatch   = "watch"
+	DoStatus  = "status"
 )
+
+var verbs = []string{DoRun, DoAbort, DoUnblock, DoWatch, DoStatus}
 
 const (
 	maxRequest  = 4 << 10
@@ -75,6 +80,7 @@ type engine interface {
 	Current() (runner.RunID, bool)
 	Abort(ctx context.Context, run runner.RunID, by string) error
 	Unblock(by string) (run runner.RunID, checked bool, err error)
+	Status() (jobs.Status, error)
 }
 
 // server answers on the local socket.
@@ -83,6 +89,8 @@ type server struct {
 	hub    *hub
 	log    *slog.Logger
 	root   uint32 // the only user ID that may ask: 0, but for a test
+	// changed says what has changed on the disk since the agent started.
+	changed func() []string
 }
 
 // serve takes connections until ctx ends.
@@ -122,7 +130,16 @@ func (s *server) answer(ctx context.Context, conn *net.UnixConn) {
 		_ = to.Encode(Message{Kind: Refused, Text: err.Error()})
 		return
 	}
-	w := s.hub.watch() // before anything starts
+	if req.Do == DoStatus {
+		st, err := s.engine.Status()
+		if err != nil {
+			_ = to.Encode(Message{Kind: Refused, Text: err.Error()})
+			return
+		}
+		_ = to.Encode(Message{Kind: State, At: time.Now(), Status: &Status{st, s.changed()}})
+		return
+	}
+	w := s.hub.watch(req.Do == DoWatch) // before anything starts
 	defer w.close()
 	run, done, err := s.do(ctx, req, by)
 	if err != nil {
@@ -163,10 +180,13 @@ func (s *server) do(ctx context.Context, req Request, by string) (run runner.Run
 	case DoRun:
 		run, err = s.engine.Start(req.Job, by)
 		return run, "", err
-	case DoAbort:
+	case DoAbort, DoWatch:
 		run, ok := s.engine.Current()
 		if !ok {
 			return run, "", jobs.Refused{Why: "no job is running"}
+		}
+		if req.Do == DoWatch {
+			return run, "", nil
 		}
 		err := s.engine.Abort(ctx, run, by)
 		if err != nil && !errors.As(err, new(jobs.Refused)) { // it is being aborted all the same
@@ -200,8 +220,8 @@ func readRequest(conn net.Conn) (Request, error) {
 		return req, errors.New("the request can't be read: there is more after its end")
 	}
 	switch {
-	case req.Do != DoRun && req.Do != DoAbort && req.Do != DoUnblock:
-		return req, fmt.Errorf("the agent can't %q; it can run, abort and unblock", req.Do)
+	case !slices.Contains(verbs, req.Do):
+		return req, fmt.Errorf("the agent can't %q; it can %s", req.Do, strings.Join(verbs, ", "))
 	case (req.Do == DoRun) != (req.Job != ""):
 		return req, errors.New("run needs a job, and nothing else takes one")
 	}

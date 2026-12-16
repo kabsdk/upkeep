@@ -9,9 +9,11 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kabsdk/upkeep/internal/agent"
 	"github.com/kabsdk/upkeep/internal/jobs"
+	"github.com/kabsdk/upkeep/internal/runner"
 )
 
 // answering is an agent that gives the same answer to everybody, and then hangs up or waits.
@@ -85,8 +87,8 @@ func TestShow(t *testing.T) {
 func TestStopWatching(t *testing.T) {
 	socket := answering(t, false, agent.Message{Kind: agent.Happened, Run: "patch #15", Text: "started"})
 	for do, want := range map[string]string{
-		"run":   "\nupkeep: stopped watching; patch #15 goes on. To stop it: sudo upkeep abort\n",
-		"abort": "\nupkeep: stopped watching; patch #15 goes on\n",
+		"run":   "\nupkeep: stopped watching; patch #15 goes on\nTo see it again: sudo upkeep watch\nTo stop it:      sudo upkeep abort\n",
+		"abort": "\nupkeep: stopped watching; patch #15 goes on\nTo see it again: sudo upkeep watch\n",
 	} {
 		ctx, interrupt := context.WithCancel(t.Context())
 		var stderr bytes.Buffer
@@ -102,6 +104,51 @@ func TestStopWatching(t *testing.T) {
 	}
 }
 
+func TestShowStatus(t *testing.T) {
+	at := time.Date(2026, 12, 16, 2, 0, 4, 0, time.Local)
+	id := func(job string, n uint64) *runner.RunID { return &runner.RunID{Job: job, Number: n} }
+	never := agent.Status{Status: jobs.Status{Jobs: []jobs.LastRun{{Job: "patch"}}}}
+	busy := agent.Status{
+		Status: jobs.Status{
+			Running: &jobs.Running{Run: *id("backup", 312), By: "kabs as root", Since: at, Step: "dump", StepSince: at.Add(time.Minute)},
+			Blocked: &jobs.Block{Run: *id("patch", 17), Why: "step patch: command 03, /patch: exit code 1", Since: at.Add(-time.Hour)},
+			Jobs: []jobs.LastRun{
+				{Job: "backup", Run: id("backup", 311), Result: jobs.Succeeded, Ended: at.Add(-24 * time.Hour)},
+				{Job: "find-updates", Run: id("find-updates", 3), Why: "it can't be read: run.json: it is empty or cut off"},
+				{Job: "patch", Run: id("patch", 15), Result: jobs.Blocked, Why: "step patch: exit code 1", Ended: at.Add(-48 * time.Hour), Unblocked: id("patch", 16)},
+			},
+		},
+		Changed: []string{"/etc/upkeep/agent.yaml"},
+	}
+	for want, s := range map[string]agent.Status{
+		`Running:  nothing
+Blocked:  no
+
+JOB    LAST RUN  ENDED  RESULT
+patch  never            
+`: never,
+		`Running:  backup #312 since 2026-12-16 02:00:04, asked for by kabs as root
+          step dump since 2026-12-16 02:01:04
+Blocked:  since 2026-12-16 01:00:04, by patch #17: step patch: command 03, /patch: exit code 1
+          Look at the machine, do what is left, and then: sudo upkeep unblock
+Changed:  /etc/upkeep/agent.yaml, since the agent started. To use it: sudo systemctl restart upkeep-agent
+
+JOB           LAST RUN  ENDED                RESULT
+backup        #311      2026-12-15 02:00:04  succeeded
+find-updates  #3                             it can't be read: run.json: it is empty or cut off
+patch         #15       2026-12-14 02:00:04  blocked, unblocked since by patch #16: step patch: exit code 1
+`: busy,
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := ask(t.Context(), answering(t, false, agent.Message{Kind: agent.State, Status: &s}), agent.Request{Do: "status"}, &stdout, &stderr); code != 0 || stderr.Len() > 0 {
+			t.Errorf("%d, %q", code, stderr.String())
+		}
+		if stdout.String() != want {
+			t.Errorf("got\n%s", stdout.String())
+		}
+	}
+}
+
 type writer func([]byte)
 
 func (w writer) Write(b []byte) (int, error) { w(b); return len(b), nil }
@@ -111,7 +158,7 @@ func TestUpkeepArguments(t *testing.T) {
 		args string
 		code int
 	}{
-		{"", 2}, {"run", 2}, {"run patch now", 2}, {"run --help", 2}, {"abort patch", 2}, {"unblock now", 2}, {"start patch", 2},
+		{"", 2}, {"run", 2}, {"run patch now", 2}, {"run --help", 2}, {"abort patch", 2}, {"unblock now", 2}, {"watch patch", 2}, {"status -v", 2}, {"start patch", 2},
 		{"help", 0}, {"--help", 0}, {"version", 0},
 	} {
 		var stdout, stderr bytes.Buffer

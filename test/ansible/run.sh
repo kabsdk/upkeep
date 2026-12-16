@@ -216,7 +216,13 @@ play "$work/5.log" -e "$jobs5" ||
 out=$(upkeep run update) && fail "5: a member of a group ran a job that needs the lease: $out"
 grep -q "update needs the lease, and this version of the agent can't take the lease of group web yet" <<<"$out" || fail "5: upkeep run said: $out"
 docker exec "$name" upkeep-agent check-config | grep -q 'update        with the lease: patch, reboot, post-check; point of no return: patch$' || fail "5: the new job isn't there"
-ok "5: a new job reaches the config and the agent"
+# The same config, and an agent that started with another one, as when a run is cut off before the restart.
+docker exec "$name" sh -c 'cd /etc/upkeep && cp -p agent.yaml /root/ && echo "# by hand" >>agent.yaml && systemctl restart upkeep-agent && cp -p /root/agent.yaml .'
+grep -q '^Changed:  /etc/upkeep/agent.yaml' <<<"$(upkeep status)" || fail "5: upkeep status said: $(upkeep status)"
+play "$work/5r.log" -e "$jobs5" || { cat "$work/5r.log"; fail "5: the run for the restart failed"; }
+[ "$(changed "$work/5r.log")" = 1 ] || { cat "$work/5r.log"; fail "5: want exactly one change, the restart"; }
+if grep -q '^Changed:' <<<"$(upkeep status)"; then fail "5: the agent wasn't restarted"; fi
+ok "5: a new job reaches the config and the agent, also when an earlier run was cut off"
 
 # 6. YAML 1.1: Ansible reads 22:00 as 1320.
 before=$(config_sum)

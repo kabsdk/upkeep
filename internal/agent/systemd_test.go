@@ -7,6 +7,7 @@ import (
 	osexec "os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -91,13 +92,26 @@ func says(t *testing.T, args string, code int, want ...string) {
 type watching struct {
 	t   *testing.T
 	cmd *osexec.Cmd
+	mu  sync.Mutex
 	out bytes.Buffer
+}
+
+func (w *watching) Write(b []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.out.Write(b)
+}
+
+func (w *watching) said() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.out.String()
 }
 
 func watch(t *testing.T, args ...string) *watching {
 	t.Helper()
 	w := &watching{t: t, cmd: osexec.Command("/usr/bin/upkeep", args...)}
-	w.cmd.Stdout, w.cmd.Stderr = &w.out, &w.out
+	w.cmd.Stdout, w.cmd.Stderr = w, w
 	if err := w.cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -107,8 +121,8 @@ func watch(t *testing.T, args ...string) *watching {
 func (w *watching) ends(code int, want string) {
 	w.t.Helper()
 	_ = w.cmd.Wait()
-	if got := w.cmd.ProcessState.ExitCode(); got != code || !strings.Contains(w.out.String(), want) {
-		w.t.Errorf("exit code %d, want %d and %q:\n%s", got, code, want, w.out.String())
+	if got := w.cmd.ProcessState.ExitCode(); got != code || !strings.Contains(w.said(), want) {
+		w.t.Errorf("exit code %d, want %d and %q:\n%s", got, code, want, w.said())
 	}
 }
 
@@ -214,7 +228,7 @@ func TestSystemdCtrlC(t *testing.T) {
 	if err := w.cmd.Process.Signal(os.Interrupt); err != nil {
 		t.Fatal(err)
 	}
-	w.ends(130, "upkeep: stopped watching; patch #1 goes on. To stop it: sudo upkeep abort\n")
+	w.ends(130, "upkeep: stopped watching; patch #1 goes on\nTo see it again: sudo upkeep watch\nTo stop it:      sudo upkeep abort\n")
 	goOn()
 	until(t, "patch #1 has succeeded", func() bool {
 		b, _ := os.ReadFile(agentconfig.RunsDir + "/patch-1/run.json")
@@ -244,7 +258,10 @@ func TestSystemdAbort(t *testing.T) {
 func TestSystemdRestart(t *testing.T) {
 	needs(t, "agent")
 	setUp(t)
-	for _, how := range [][]string{{"systemctl", "restart", service}, {"systemctl", "kill", "-s", "KILL", service}} {
+	for _, how := range [][]string{{"systemctl", "restart", service}, {"kill", "-KILL", ""}} {
+		if how[2] == "" {
+			how[2] = strings.TrimSpace(must(t, "systemctl", "show", "-p", "MainPID", "--value", service))
+		}
 		write(t, play+"ran", "", 0o600)
 		held, goOn := holds(t, "patch")
 		w := watch(t, "run", "patch")
@@ -255,11 +272,16 @@ func TestSystemdRestart(t *testing.T) {
 			out, _ := sh(t, "/usr/bin/upkeep", "abort")
 			return strings.Contains(out, "point of no return")
 		})
+		says(t, "status", 0, "Running:  patch #", "\n          step patch since ")
+		w = watch(t, "watch")
+		until(t, "upkeep watch shows what has happened", func() bool { return strings.Contains(w.said(), "  doing patch\n") })
 		goOn()
-		until(t, "the job has ended", func() bool {
-			out, _ := sh(t, "/usr/bin/upkeep", "abort")
-			return strings.Contains(out, "no job is running")
-		})
+		w.ends(0, " succeeded after ")
+		for _, want := range []string{" the agent is back, and carries on with step patch\n", " step uncordon passed in "} {
+			if !strings.Contains(w.said(), want) {
+				t.Errorf("upkeep watch doesn't say %q:\n%s", want, w.said())
+			}
+		}
 		if ran() != "look drain patch uncordon healthy" {
 			t.Errorf("%v: ran %q", how, ran())
 		}
@@ -276,6 +298,7 @@ func TestSystemdBlocked(t *testing.T) {
 	says(t, "unblock", 1, "patch #2 started, to unblock the agent: the closing check of the job of patch #1", "the next try is in 1s",
 		"\npatch #2 the agent stays blocked: step post-check, try ")
 	must(t, "systemctl", "restart", service) // which doesn't forget it
+	says(t, "status", 0, "Running:  nothing\nBlocked:  since ", ", by patch #1: step patch: command 03, /usr/libexec/upkeep-test/do patch: exit code 3\n")
 	os.Remove(play + "healthy")
 	says(t, "unblock", 0, "\npatch #3 the closing check passed, so the agent takes every job again\n")
 	os.Remove(play + "patch")

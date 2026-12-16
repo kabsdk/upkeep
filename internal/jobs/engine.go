@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -136,12 +137,12 @@ func (e *Engine) read() error {
 // runs. But somebody may have deleted the file, and that mustn't make the agent forget that it is blocked or in the
 // middle of a run.
 func (e *Engine) recall() error {
-	last, err := e.lastRuns()
+	runs, err := e.numbers()
 	if err != nil {
 		return err
 	}
-	for _, job := range slices.Sorted(maps.Keys(last)) {
-		id := runner.RunID{Job: job, Number: last[job]}
+	for _, job := range slices.Sorted(maps.Keys(runs)) {
+		id := runner.RunID{Job: job, Number: runs[job][0]}
 		r, err := e.load(id)
 		switch {
 		case errors.Is(err, fs.ErrNotExist): // a folder that isn't a run's
@@ -384,27 +385,30 @@ func (e *Engine) noLease() string {
 
 // number is the next run's number: higher than the last one's, and than any folder's, in case agent.json was deleted.
 func (e *Engine) number(job string) (uint64, error) {
-	last, err := e.lastRuns()
-	return max(e.agent.Numbers[job], last[job]) + 1, err
+	runs, err := e.numbers()
+	return max(e.agent.Numbers[job], slices.Max(append(runs[job], 0))) + 1, err
 }
 
-// lastRuns is the highest number of each job that has a folder.
-func (e *Engine) lastRuns() (map[string]uint64, error) {
+// numbers are those of each job's runs that have a folder, the highest first.
+func (e *Engine) numbers() (map[string][]uint64, error) {
 	entries, err := os.ReadDir(e.runsDir())
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	last := map[string]uint64{}
+	runs := map[string][]uint64{}
 	for _, d := range entries {
 		i := strings.LastIndexByte(d.Name(), '-')
 		if i < 1 {
 			continue
 		}
 		if n, err := strconv.ParseUint(d.Name()[i+1:], 10, 63); err == nil {
-			last[d.Name()[:i]] = max(last[d.Name()[:i]], n)
+			runs[d.Name()[:i]] = append(runs[d.Name()[:i]], n)
 		}
 	}
-	return last, nil
+	for _, n := range runs {
+		slices.SortFunc(n, func(a, b uint64) int { return cmp.Compare(b, a) })
+	}
+	return runs, nil
 }
 
 // change changes agent.json. If it says that it couldn't, the agent goes on as if nothing had changed, but the file may
@@ -521,7 +525,8 @@ func (e *Engine) resume() error {
 		r.rebooted(e.bootID, time.Now())
 	}
 	r.back = time.Now()
-	e.log.Info("the agent is back, and carries on with it", "run", id.String(), "job", id.Job, "step", r.Plan.Steps[r.Step].Name)
+	step := r.Plan.Steps[r.Step].Name
+	e.tell(Event{Run: id, At: r.back, Step: step, Text: "the agent is back, and carries on with step " + step})
 	e.spawn(r)
 	return nil
 }

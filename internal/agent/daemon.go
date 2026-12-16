@@ -4,6 +4,7 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -37,6 +38,10 @@ func Daemon(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	program, err := os.Stat("/proc/self/exe") // the program that runs, also when there is another at its path by now
+	if err != nil {
+		return err
+	}
 	ctx, stop := context.WithCancel(ctx)
 	h := new(hub)
 	e, err := jobs.Open(ctx, r.Config, runner.New(agentconfig.RunsDir, helper), log, h)
@@ -55,10 +60,24 @@ func Daemon(ctx context.Context, log *slog.Logger) error {
 	if err := ready(os.Getenv); err != nil {
 		return err
 	}
-	s := &server{engine: e, hub: h, log: log}
+	s := &server{engine: e, hub: h, log: log, changed: changes(agentconfig.DefaultPath, r.Sum, program, helper)}
 	err = s.serve(ctx, l)
 	log.Info("the agent stops")
 	return err
+}
+
+// changes looks whether the config and the program are still what the agent started with.
+func changes(config string, sum [sha256.Size]byte, program os.FileInfo, path string) func() []string {
+	return func() []string {
+		var all []string
+		if b, err := os.ReadFile(config); err != nil || sha256.Sum256(b) != sum {
+			all = append(all, config)
+		}
+		if fi, err := os.Stat(path); err != nil || !os.SameFile(fi, program) {
+			all = append(all, path)
+		}
+		return all
+	}
 }
 
 // ready tells systemd that the service has started.

@@ -3,6 +3,7 @@ package agent
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -28,10 +29,14 @@ type fakeEngine struct {
 	running bool
 	abort   func(run runner.RunID, by string) error
 	unblock func(by string) (runner.RunID, bool, error)
+	status  error
 }
 
 func (f *fakeEngine) Start(job, by string) (runner.RunID, error) { return f.start(job, by) }
 func (f *fakeEngine) Current() (runner.RunID, bool)              { return patch15, f.running }
+func (f *fakeEngine) Status() (jobs.Status, error) {
+	return jobs.Status{Blocked: &jobs.Block{Run: patch15}}, f.status
+}
 func (f *fakeEngine) Unblock(by string) (runner.RunID, bool, error) {
 	return f.unblock(by)
 }
@@ -53,7 +58,8 @@ func servingTo(t *testing.T, f *fakeEngine, root int) (s *server, socket string,
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s = &server{engine: f, hub: new(hub), log: slog.New(slog.NewTextHandler(t.Output(), nil)), root: uint32(root)}
+	s = &server{engine: f, hub: new(hub), log: slog.New(slog.NewTextHandler(t.Output(), nil)), root: uint32(root),
+		changed: func() []string { return []string{"/etc/upkeep/agent.yaml"} }}
 	done := make(chan error, 1)
 	go func() { done <- s.serve(ctx, l) }()
 	stop = func() {
@@ -137,6 +143,88 @@ func TestAsk(t *testing.T) {
 	f.unblock = func(string) (runner.RunID, bool, error) { return runner.RunID{}, false, nil }
 	is(t, asked(t, socket, Request{Do: DoUnblock}),
 		"ended : the agent takes every job again. Nothing was checked: the job that blocked it has no closing check succeeded")
+}
+
+// Somebody who comes later sees what has happened in the run already, and nothing of the run before it.
+func TestWatch(t *testing.T) {
+	f := &fakeEngine{}
+	s, socket, _ := serving(t, f)
+	is(t, asked(t, socket, Request{Do: DoWatch}), "refused : refused: no job is running")
+	s.hub.Event(jobs.Event{Run: runner.RunID{Job: "patch", Number: 14}, Text: "succeeded", Result: jobs.Succeeded})
+	f.running = true
+	s.hub.Event(jobs.Event{Run: patch15, Text: "started"})
+	s.hub.Output(patch15, 1, runner.Line{Text: "Installing"})
+	var got []string
+	err := Ask(t.Context(), socket, Request{Do: DoWatch}, func(m Message) {
+		if got = append(got, m.Text); m.Kind == Output {
+			s.hub.Event(jobs.Event{Run: patch15, Text: "succeeded", Result: jobs.Succeeded})
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	is(t, got, "started", "Installing", "succeeded")
+
+	// Only the end of a long one.
+	const lines = 100000
+	for n := range lines {
+		s.hub.Output(patch15, 2, runner.Line{Text: strconv.Itoa(n)})
+	}
+	s.hub.Event(jobs.Event{Run: patch15, Text: "succeeded", Result: jobs.Succeeded})
+	if len(s.hub.last)*200 > maxWaiting {
+		t.Errorf("%d messages are kept", len(s.hub.last))
+	}
+	w := s.hub.watch(true)
+	defer w.close()
+	q := w.take()
+	if last := q[len(q)-2]; last.Text != strconv.Itoa(lines-1) || q[0].lost+len(q)-2 != lines+1 {
+		t.Errorf("%d left out, then %d, ending in %+v", q[0].lost, len(q)-2, last)
+	}
+}
+
+func TestStatus(t *testing.T) {
+	f := &fakeEngine{}
+	_, socket, _ := serving(t, f)
+	for range 2 {
+		var got *Status
+		if err := Ask(t.Context(), socket, Request{Do: DoStatus}, func(m Message) { got = m.Status }); err != nil {
+			t.Fatal(err)
+		}
+		if f.status == nil && (got == nil || got.Blocked.Run != patch15 || len(got.Changed) != 1) || f.status != nil && got != nil {
+			t.Errorf("%+v", got)
+		}
+		f.status = errors.New("too many open files")
+	}
+}
+
+func TestChanges(t *testing.T) {
+	dir := t.TempDir()
+	config, program := filepath.Join(dir, "agent.yaml"), filepath.Join(dir, "upkeep-agent")
+	write := func(path, text string) {
+		t.Helper()
+		if err := errors.Join(os.WriteFile(path+".new", []byte(text), 0o600), os.Rename(path+".new", path)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(config, "one")
+	write(program, "one")
+	fi, err := os.Stat(program)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := changes(config, sha256.Sum256([]byte("one")), fi, program)
+	write(config, "one")
+	is(t, c())
+	write(config, "two")
+	is(t, c(), config)
+	write(program, "one")
+	is(t, c(), config, program)
+	write(config, "one")
+	is(t, c(), program)
+	if err := os.Remove(config); err != nil {
+		t.Fatal(err)
+	}
+	is(t, c(), config, program)
 }
 
 // What can't be a request is refused, and nothing is done.
@@ -278,13 +366,13 @@ func TestSlowWatcher(t *testing.T) {
 		watched = len(s.hub.watchers) == 1
 		s.hub.mu.Unlock()
 	}
-	const lines = 10000
-	for range lines {
-		s.hub.Output(patch15, 1, runner.Line{Text: strings.Repeat("x", 1000)})
+	const lines = 50000
+	for n := range lines { // some of them empty, which take memory too
+		s.hub.Output(patch15, 1, runner.Line{Text: strings.Repeat("x", n%2*1000)})
 	}
 	s.hub.mu.Lock()
-	if n := s.hub.watchers[0].waiting; n > maxWaiting {
-		t.Errorf("%d bytes wait", n)
+	if w := s.hub.watchers[0]; w.waiting > maxWaiting || len(w.queue)*200 > maxWaiting {
+		t.Errorf("%d messages wait, %d bytes", len(w.queue), w.waiting)
 	}
 	s.hub.mu.Unlock()
 	s.hub.Event(jobs.Event{Run: patch15, Text: "step patch passed"})
@@ -300,7 +388,7 @@ func TestSlowWatcher(t *testing.T) {
 		switch {
 		case m.Kind == Output:
 			got++
-		case strings.HasSuffix(m.Text, " lines of output came too fast and are left out here: see /var/lib/upkeep/runs/patch-15"):
+		case strings.HasSuffix(m.Text, " lines of output are left out here: see /var/lib/upkeep/runs/patch-15"):
 			n, _ := strconv.Atoi(strings.Fields(m.Text)[0])
 			left += n
 		default:

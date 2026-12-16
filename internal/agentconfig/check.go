@@ -43,6 +43,8 @@ type Report struct {
 	Warnings []Problem
 	// NotRead is why the file couldn't be read at all, or nil.
 	NotRead error
+	// Sum is that of the file's contents: another one means that the file has changed.
+	Sum [sha256.Size]byte
 
 	programs map[string]*programProblem // a program used in several commands is reported once
 	order    []string
@@ -120,6 +122,7 @@ func checkFile(path string, f Files, others func(r *Report, field, format string
 		}
 		return r
 	}
+	r.Sum = sha256.Sum256(data)
 	if err := f.ownFile(path); err != nil {
 		others(r, "", "%v; the agent refuses to start with a config that root doesn't own or that others can write", err)
 	} else if path == installedPath {
