@@ -154,6 +154,9 @@ func TestWatch(t *testing.T) {
 	f.running = true
 	s.hub.Event(jobs.Event{Run: patch15, Text: "started"})
 	s.hub.Output(patch15, 1, runner.Line{Text: "Installing"})
+	if len(s.hub.last) != 2 {
+		t.Errorf("it keeps the run before this one too: %+v", s.hub.last)
+	}
 	var got []string
 	err := Ask(t.Context(), socket, Request{Do: DoWatch}, func(m Message) {
 		if got = append(got, m.Text); m.Kind == Output {
@@ -329,6 +332,11 @@ func TestCutOff(t *testing.T) {
 	if err := Ask(t.Context(), socket, Request{Do: DoRun, Job: "patch"}, func(Message) { go stop() }); !errors.Is(err, ErrCutOff) {
 		t.Errorf("err = %v", err)
 	}
+	// While it stops, and once it has.
+	if err := Ask(t.Context(), socket, Request{Do: DoAbort}, nil); !errors.Is(err, ErrNoAnswer) {
+		t.Errorf("err = %v", err)
+	}
+	stop()
 	if err := Ask(t.Context(), socket, Request{Do: DoAbort}, nil); !errors.Is(err, ErrNoAnswer) || !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("err = %v", err)
 	}
@@ -345,6 +353,23 @@ func TestCutOff(t *testing.T) {
 	}()
 	if err := Ask(t.Context(), socket, Request{Do: DoAbort}, nil); !errors.Is(err, ErrNoAnswer) {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// Once a line had to be left out, so are the shorter ones after it, until there is room for all.
+func TestLeftOut(t *testing.T) {
+	h := new(hub)
+	w := h.watch(false)
+	for n := range 10000 {
+		h.Output(patch15, 1, runner.Line{Text: strings.Repeat("x", n%2*1000)})
+	}
+	q := w.take()
+	if i := slices.IndexFunc(q, func(m Message) bool { return m.lost > 0 }); i != len(q)-1 || q[i].lost != 10000-i {
+		t.Errorf("lines are left out after message %d of %d", i, len(q))
+	}
+	h.Output(patch15, 1, runner.Line{Text: "there is room again"})
+	if q := w.take(); len(q) != 1 || q[0].Text != "there is room again" {
+		t.Errorf("%+v", q)
 	}
 }
 

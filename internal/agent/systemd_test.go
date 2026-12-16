@@ -191,6 +191,9 @@ func TestSystemdService(t *testing.T) {
 	if !strings.HasPrefix(log, "patch-1: succeeded after ") || strings.Count(log, "\n") != 1 {
 		t.Errorf("the job log says %q", log)
 	}
+	// A job may update systemd, which makes the journal's socket again.
+	must(t, "systemctl", "stop", "systemd-journald.service", "systemd-journald.socket")
+	must(t, "systemctl", "start", "systemd-journald.socket", "systemd-journald.service")
 	says(t, "run pacth", 1, `upkeep: refused: the config has no job "pacth"; its jobs are patch`)
 	if log := must(t, "journalctl", "-t", "upkeep-agent", "UPKEEP_JOB=pacth", "-o", "cat"); !strings.Contains(log, "not started: refused: the config has no job") {
 		t.Errorf("the job log says %q", log)

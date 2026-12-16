@@ -93,13 +93,17 @@ type server struct {
 	changed func() []string
 }
 
-// serve takes connections until ctx ends.
+// serve takes connections until ctx ends. Then it closes the socket.
 func (s *server) serve(ctx context.Context, l *net.UnixListener) error {
+	defer l.Close()
 	defer context.AfterFunc(ctx, func() { l.Close() })()
 	for {
 		conn, err := l.AcceptUnix()
 		switch {
 		case ctx.Err() != nil:
+			if err == nil { // it came in just then
+				conn.Close()
+			}
 			return nil
 		case err != nil:
 			// Such as too many open files. The runs go on meanwhile.
