@@ -106,7 +106,7 @@ func TestRun(t *testing.T) {
 	// is never taken for a new command's.
 	for _, gone := range []string{"/none", "/04.out", "/04.cmd"} {
 		_ = os.Remove(dir + gone)
-		if _, err := r.Run(t.Context(), c, func(Line) {}); !errors.Is(err, os.ErrExist) || len(f.started) != 1 {
+		if e, err := r.Run(t.Context(), c, func(Line) {}); !errors.Is(err, os.ErrExist) || len(f.started) != 1 || e.NeverStarted {
 			t.Errorf("the same number again, without %s: %v, started %d times", gone, err, len(f.started))
 		}
 	}
@@ -147,7 +147,7 @@ func TestRunRefuses(t *testing.T) {
 			r, c := newRunner(t, f)
 			tc.change(r, &c)
 			e, err := r.Run(t.Context(), c, func(Line) {})
-			if err == nil || !strings.Contains(err.Error(), tc.want) || e.Exited || e.Code != -1 {
+			if err == nil || !strings.Contains(err.Error(), tc.want) || e.Exited || e.Code != -1 || !e.NeverStarted {
 				t.Errorf("%+v, %v; want %q", e, err, tc.want)
 			}
 			if len(f.started) != 0 {
@@ -204,6 +204,9 @@ func TestRunWhenSystemdIsAway(t *testing.T) {
 				r.patience = 50 * time.Millisecond
 			}
 			e, err := r.Run(t.Context(), c, func(Line) {})
+			if e.NeverStarted != (err != nil) {
+				t.Errorf("%+v, %v", e, err)
+			}
 			if tc.want == "" && (err != nil || !e.Exited || e.Code != 0) {
 				t.Errorf("%+v, %v", e, err)
 			}
@@ -226,7 +229,7 @@ func TestRunWhenSystemdIsAway(t *testing.T) {
 			}
 			f.gone = isGone
 			if e, err := r.Attach(t.Context(), c.Run, c.N, 0, func(Line) {}); err != nil || e.Exited ||
-				!strings.HasPrefix(e.Note, "couldn't be started: ") || !strings.Contains(e.Note, tc.want) {
+				!e.NeverStarted || !strings.HasPrefix(e.Note, "couldn't be started: ") || !strings.Contains(e.Note, tc.want) {
 				t.Errorf("later: %+v, %v", e, err)
 			}
 		})
@@ -268,16 +271,51 @@ func TestAttach(t *testing.T) {
 	}
 	base := next()
 	f.gone = isGone
-	if e, err := attach(); err != nil || e.Note != noteNeverStarted {
-		t.Errorf("it hasn't started: %+v, %v", e, err)
+	for range 2 {
+		if e, err := attach(); err != nil || e.Note != noteNeverStarted || !e.NeverStarted {
+			t.Errorf("it hasn't started: %+v, %v", e, err)
+		}
 	}
+	if _, err := claim(base); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("it can still start: %v", err)
+	}
+	// Its unit has ended, and what ran was only upkeep-agent: the exit code isn't the command's.
+	for _, tc := range []struct{ result, code, status, note string }{
+		{"exit-code", "exited", "1", noteNeverStarted},
+		{"resources", "", "", "systemd couldn't start it: resources"},
+		{"signal", "killed", "KILL", "killed by SIGKILL"},
+	} {
+		base := next()
+		if err := ended(base, env(tc.result, tc.code, tc.status), time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if e, err := attach(); err != nil || e.Exited || e.Code != -1 || e.Note != tc.note || !e.NeverStarted || e.At.IsZero() {
+				t.Errorf("%s: %+v, %v", tc.result, e, err)
+			}
+		}
+		if _, err := claim(base); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s: it can still start: %v", tc.result, err)
+		}
+	}
+	// Its unit isn't there yet, and is when the agent looks again.
+	next()
+	f.gone = func(string) (bool, error) {
+		f.gone = isThere
+		return true, runs(t, "late")(f.started[len(f.started)-1])
+	}
+	if e, err := attach(); err != nil || !e.Exited || e.NeverStarted {
+		t.Errorf("it has started after all: %+v, %v", e, err)
+	}
+	f.gone = isGone
+	base = next()
 	if _, err := claim(base); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(base+".out", []byte("half a li"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if e, err := attach(); err != nil || e.Note != noteCutOff || !slices.Equal(texts(lines), []string{"half a li"}) {
+	if e, err := attach(); err != nil || e.Note != noteCutOff || e.NeverStarted || !slices.Equal(texts(lines), []string{"half a li"}) {
 		t.Errorf("%+v, %v, %+v", e, err, lines)
 	}
 	// The agent had read more than was on the disk when the power went.
@@ -467,7 +505,7 @@ func TestAttachWithoutAnOutputFile(t *testing.T) {
 	if err := os.Remove(r.base(c.Run, c.N) + ".out"); err != nil {
 		t.Fatal(err)
 	}
-	if e, err := r.Attach(t.Context(), c.Run, c.N, 0, func(Line) {}); err != nil || e.Note != noteNeverStarted {
+	if e, err := r.Attach(t.Context(), c.Run, c.N, 0, func(Line) {}); err != nil || e.Note != noteNeverStarted || !e.NeverStarted {
 		t.Errorf("%+v, %v", e, err)
 	}
 }

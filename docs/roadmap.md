@@ -18,7 +18,7 @@ of Jenkins**. Groups and leases follow in 0.2, then the rest of the lab.
 | 1 | Agent config | `agent.yaml` loaded and checked strictly; `upkeep-agent check-config`; the Ansible role `kabsdk.upkeep.agent` writes the config and has the agent check it before it is put in place | Done |
 | 2 | Command runner | Each command in its own transient systemd unit (decision 17): output file, exit file, timeout, re-attaching after the agent restarts. Tested against a real systemd | Done |
 | 3a | Jobs: the logic | Steps, exit codes, results, facts, undo, abort, retries and timeouts, one job at a time (decision 21), and blocked. A run carries on after the agent restarts, and an unexpected reboot ends it | |
-| 3b | The agent as a service | `upkeep-agent` runs under systemd, set up by the Ansible role. `upkeep run`, `upkeep abort` and `upkeep unblock` as root through the local socket (decision 26), and the agent's job log | |
+| 3b | The agent as a service | `upkeep-agent` runs under systemd, set up by the Ansible role, and waits for a disk that is mounted at `/var/lib/upkeep` (decision 27). `upkeep run`, `upkeep abort` and `upkeep unblock` as root through the local socket (decision 26), and the agent's job log | |
 | 3c | Keeping runs | The limit on a run's output (`max_output`), and deleting old runs (`keep`) | |
 | 4 | Reboots | The reboot limit, and carrying on after the boot; metrics for node_exporter | |
 | 5 | Certificates | The `kabsdk.upkeep.ca` role: the CA key in Vault, the agent's key made on the machine, certificates with the right usage, the CRL | |

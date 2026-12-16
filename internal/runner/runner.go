@@ -3,11 +3,11 @@
 // systemd is the command's parent, not the agent, so a command outlives an agent that crashes, is updated or gets a new
 // config. Everything that matters is in files in the run's folder, where the agent finds it again:
 //
-//	<spool>/patch-15/04.cmd     the argv of the fourth command of patch #15: .todo until it has started, .stopped if it
+//	runs/patch-15/04.cmd     the argv of the fourth command of patch #15: .todo until it has started, .stopped if it
 //	                            was stopped before it was done, and .done if it ended by itself with exit code 0
-//	<spool>/patch-15/04.out     what it wrote, stdout and stderr in order
-//	<spool>/patch-15/04.exit    how it ended, written when systemd has stopped its last process
-//	<spool>/patch-15/04.facts   the facts it reported, if any
+//	runs/patch-15/04.out     what it wrote, stdout and stderr in order
+//	runs/patch-15/04.exit    how it ended, written when systemd has stopped its last process
+//	runs/patch-15/04.facts   the facts it reported, if any
 //
 // What an exit code means for the job, and what runs next, isn't decided here.
 package runner
@@ -67,8 +67,8 @@ type Runner struct {
 	patience time.Duration // how long Run and Stop wait for a systemd that doesn't answer
 }
 
-// New makes a runner that keeps its files in spool, the config's runs.spool. helper is the upkeep-agent program, which
-// each unit runs as "upkeep-agent unit": see UnitCommand.
+// New makes a runner that keeps its files in spool: agentconfig.RunsDir, but for a test. helper is the upkeep-agent
+// program, which each unit runs as "upkeep-agent unit": see UnitCommand.
 func New(spool, helper string) *Runner {
 	return &Runner{spool: spool, helper: helper, files: agentconfig.Machine, systemd: &bus{},
 		poll: 200 * time.Millisecond, unitPoll: 2 * time.Second, patience: time.Minute}
@@ -80,11 +80,12 @@ var ErrNotMade = errors.New("its files can't be made")
 
 // Run starts a command and follows it until it has ended, giving every line it writes to out. When ctx ends, Run stops
 // following and returns ctx's error; the command carries on, and Attach finds it again. Any other error means that the
-// command wasn't started, or that it has ended and nobody can tell how: it never still runs.
+// command wasn't started, and then Exit.NeverStarted says so, or that it has ended and nobody can tell how: it never still
+// runs.
 func (r *Runner) Run(ctx context.Context, c Command, out func(Line)) (Exit, error) {
 	// An agent that is about to stop doesn't leave a command half started, which nobody could tell from a failure.
 	if err := r.start(context.WithoutCancel(ctx), c); err != nil {
-		return Exit{Code: -1}, err
+		return Exit{Code: -1, NeverStarted: !errors.Is(err, fs.ErrExist)}, err // if the number was used, by whom?
 	}
 	return r.follow(ctx, c.Run, c.N, 0, false, out)
 }
@@ -294,7 +295,7 @@ func (r *Runner) startUnit(ctx context.Context, u unit) error {
 		return nil
 	}
 	// For whoever asks later.
-	return errors.Join(err, writeRecord(u.base, record{Result: "start", Error: err.Error(), At: time.Now().UTC()}))
+	return errors.Join(err, writeRecord(u.base, record{Result: resultStart, Error: err.Error(), At: time.Now().UTC()}))
 }
 
 // plainName is a step or a peer. The config's own check is stricter. A job's name is also in the names of folders and
@@ -349,7 +350,15 @@ func (r *Runner) follow(ctx context.Context, run RunID, n int, from int64, late 
 				e, done, err = readExit(base)
 			}
 		}
-		if gone && !done && err == nil {
+		if (done || gone) && err == nil && !e.NeverStarted && waiting(base) {
+			why := e.Note
+			if !done || e.Exited { // then the exit code is upkeep-agent's own
+				why = noteNeverStarted
+			}
+			if e, done = never(base, why); !done { // it has started just now
+				gone, asked = false, time.Time{}
+			}
+		} else if gone && !done && err == nil {
 			e, done = withoutExit(base), true
 		}
 		outErr := t.read(ctx, done || gone, out)
@@ -361,7 +370,7 @@ func (r *Runner) follow(ctx context.Context, run RunID, n int, from int64, late 
 			}
 			return unknown, ctx.Err()
 		case done:
-			if outErr != nil && !waiting(base) { // one that never started may have no output file
+			if outErr != nil && !e.NeverStarted { // then it may have no output file
 				e.Note = strings.TrimPrefix(e.Note+"; some of its output is lost: "+outErr.Error(), "; ")
 			}
 			return e, nil

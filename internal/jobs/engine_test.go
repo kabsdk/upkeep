@@ -33,9 +33,10 @@ type fakeCommands struct {
 	mu       sync.Mutex
 	all      []*fakeCommand
 	twice    bool
-	unread   int // how many times Last can't tell
-	notMade  int // how many times a command's files can't be made
-	stopLate int // how many times Stop doesn't work
+	unread   int    // how many times Last can't tell
+	notMade  int    // how many times a command's files can't be made
+	gone     string // a step whose program isn't there
+	stopLate int    // how many times Stop doesn't work
 }
 
 type fakeCommand struct {
@@ -84,6 +85,10 @@ func (f *fakeCommands) Run(ctx context.Context, c runner.Command, out func(runne
 		f.mu.Unlock()
 		time.Sleep(100 * time.Millisecond)
 		return runner.Exit{Code: -1}, fmt.Errorf("%w: no space left on device", runner.ErrNotMade)
+	}
+	if f.gone == c.Step {
+		f.mu.Unlock()
+		return runner.Exit{Code: -1, NeverStarted: true}, fmt.Errorf("%s doesn't exist", c.Argv[0])
 	}
 	f.twice = f.twice || f.find(c.Run, c.N) != nil
 	code := 0
@@ -157,6 +162,7 @@ func (f *fakeCommands) steps() string {
 // machine is an agent's machine: its disk and what runs on it stay when the agent restarts.
 type machine struct {
 	t    *testing.T
+	dir  string // the agent's, which has its runs in runs
 	cfg  *agentconfig.Config
 	cmds *fakeCommands
 	boot string
@@ -168,17 +174,16 @@ type machine struct {
 
 func newMachine(t *testing.T) *machine {
 	t.Helper()
-	dir := t.TempDir()
-	cfg := testConfig(t)
-	cfg.Paths.State, cfg.Runs.Spool = filepath.Join(dir, "state"), filepath.Join(dir, "state/runs")
-	return &machine{t: t, cfg: cfg, boot: "one", cmds: &fakeCommands{spool: cfg.Runs.Spool, takes: time.Second, exits: map[string][]int{}}}
+	dir := filepath.Join(t.TempDir(), "upkeep")
+	return &machine{t: t, dir: dir, cfg: testConfig(t), boot: "one",
+		cmds: &fakeCommands{spool: filepath.Join(dir, "runs"), takes: time.Second, exits: map[string][]int{}}}
 }
 
 // up starts the agent. down stops it, and waits until it has.
 func (m *machine) up() {
 	m.t.Helper()
 	ctx, kill := context.WithCancel(context.Background())
-	e, err := open(&Engine{life: ctx, cfg: m.cfg, commands: m.cmds, log: slog.New(slog.NewTextHandler(io.Discard, nil)), bootID: m.boot,
+	e, err := open(&Engine{life: ctx, state: m.dir, cfg: m.cfg, commands: m.cmds, log: slog.New(slog.NewTextHandler(io.Discard, nil)), bootID: m.boot,
 		output: func(_ runner.RunID, _ int, l runner.Line) { m.out = append(m.out, l.Text) }})
 	if err != nil {
 		kill()
@@ -290,6 +295,7 @@ func TestRestartAnywhere(t *testing.T) {
 		{"k3s", map[string][]int{"drain": {1, 12}, "uncordon": {1}}, Deferred},
 		{"pg", map[string][]int{"check": {12}, "failback": {1, 1}}, Blocked},
 		{"quiet", map[string][]int{"pre-check": {1}, "unsilence": {1}}, Failed},
+		{"pg", map[string][]int{"patch": {never}, "failback": {1}}, Failed},
 	} {
 		t.Run(tc.job, func(t *testing.T) {
 			run := func(t *testing.T, at, away time.Duration) (steps string, r Run) {
@@ -348,6 +354,28 @@ func TestBlocked(t *testing.T) {
 			m.up()
 		}
 		m.down()
+	})
+}
+
+// A patch that can't be started has changed nothing, and nobody has to look at the machine.
+func TestNeverStarted(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMachine(t)
+		m.up()
+		defer m.down()
+		m.cmds.gone = "patch"
+		id := m.start("pg")
+		m.Wait()
+		if r := m.read(id); r.Result != Failed || r.Why != "step patch: command 05, /patch: /patch doesn't exist" || r.Held ||
+			m.cmds.steps() != "pre-check failover failover check failback post-check" {
+			t.Errorf("%s: %s: %s", r.Result, r.Why, m.cmds.steps())
+		}
+		m.cmds.gone = ""
+		id = m.start("pg")
+		m.Wait()
+		if r := m.read(id); r.Result != Succeeded {
+			t.Errorf("the next one: %s: %s", r.Result, r.Why)
+		}
 	})
 }
 
@@ -546,7 +574,7 @@ func TestUnreadable(t *testing.T) {
 		if err := os.WriteFile(m.agentFile(), []byte(text), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := open(&Engine{cfg: m.cfg, commands: m.cmds}); err == nil || !strings.Contains(err.Error(), m.agentFile()) {
+		if _, err := open(&Engine{state: m.dir, cfg: m.cfg, commands: m.cmds}); err == nil || !strings.Contains(err.Error(), m.agentFile()) {
 			t.Errorf("agent.json is %s: %v", name, err)
 		}
 	}
@@ -600,7 +628,7 @@ func TestFormat(t *testing.T) {
 	id := runner.RunID{Job: "k3s", Number: 3}
 	fresh := func(t *testing.T) *machine {
 		m := newMachine(t)
-		for from, to := range map[string]string{"agent.json": m.cfg.Paths.State, "run.json": m.cmds.Dir(id)} {
+		for from, to := range map[string]string{"agent.json": m.dir, "run.json": m.cmds.Dir(id)} {
 			b, err := os.ReadFile(filepath.Join("testdata", from))
 			if err != nil {
 				t.Fatal(err)
@@ -631,7 +659,7 @@ func TestFormat(t *testing.T) {
 		t.Errorf("%+v, %v", blocked, err)
 	}
 	for name, change := range map[string]func(m *machine) string{
-		"agent.json": func(m *machine) string { return filepath.Join(m.cfg.Paths.State, "agent.json") },
+		"agent.json": func(m *machine) string { return filepath.Join(m.dir, "agent.json") },
 		"run.json":   func(m *machine) string { return filepath.Join(m.cmds.Dir(id), "run.json") },
 	} {
 		synctest.Test(t, func(t *testing.T) {
@@ -643,7 +671,7 @@ func TestFormat(t *testing.T) {
 			if err := os.WriteFile(change(m), []byte(strings.Replace(string(b), "{", `{"lease_of": "app",`, 1)), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			e, err := open(&Engine{life: t.Context(), cfg: m.cfg, commands: m.cmds, log: slog.New(slog.DiscardHandler)})
+			e, err := open(&Engine{life: t.Context(), state: m.dir, cfg: m.cfg, commands: m.cmds, log: slog.New(slog.DiscardHandler)})
 			if err == nil {
 				e.Wait()
 				_, err = e.Start("patch", "root")
@@ -659,7 +687,7 @@ func TestFormat(t *testing.T) {
 func TestAgentFileGone(t *testing.T) {
 	forget := func(m *machine) {
 		m.t.Helper()
-		if err := os.Remove(filepath.Join(m.cfg.Paths.State, "agent.json")); err != nil {
+		if err := os.Remove(filepath.Join(m.dir, "agent.json")); err != nil {
 			m.t.Fatal(err)
 		}
 	}
@@ -726,7 +754,7 @@ func TestAgentFileGone(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			m := newMachine(t)
 			r := newRun(runner.RunID{Job: "patch", Number: 4}, m.cfg.Jobs["patch"], "root", m.boot, time.Now())
-			if err := errors.Join(os.MkdirAll(m.cmds.Dir(r.ID), 0o700), os.MkdirAll(filepath.Join(m.cfg.Runs.Spool, "lost+found-2"), 0o700)); err != nil {
+			if err := errors.Join(os.MkdirAll(m.cmds.Dir(r.ID), 0o700), os.MkdirAll(filepath.Join(m.cmds.spool, "lost+found-2"), 0o700)); err != nil {
 				t.Fatal(err)
 			}
 			if err := writeJSON(filepath.Join(m.cmds.Dir(r.ID), "run.json"), r); err != nil {

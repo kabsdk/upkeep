@@ -18,23 +18,16 @@ import (
 // These tests run whole jobs with the real command runner and systemd, as root, on a machine made for them:
 // test/systemd/run.sh runs them in a container. Anywhere else they are skipped.
 
-const (
-	systemdState = "/var/lib/upkeep-jobs"
-	systemdSpool = systemdState + "/runs"
-)
-
 const systemdJobs = `
 version: 1
 agent_name: app01.example.com
 upkeep_server: {name: patch01.example.com}
-paths: {state: ` + systemdState + `}
-runs: {spool: ` + systemdSpool + `}
 jobs:
   patch:
     steps:
       - {name: pre-check, run: [/usr/libexec/upkeep-test/step, look]}
       - {name: drain, lease: true, undo: uncordon, run: [/usr/libexec/upkeep-test/step, drain]}
-      - {name: patch, lease: true, run: [[/usr/libexec/upkeep-test/step, patch], [/usr/libexec/upkeep-test/step, clean]]}
+      - {name: patch, lease: true, run: [[/usr/libexec/upkeep-test/patch, patch], [/usr/libexec/upkeep-test/step, clean]]}
       - {name: uncordon, lease: true, run: [/usr/libexec/upkeep-test/step, uncordon], retry: {every: 1s, for: 1m}}
       - {name: post-check, lease: true, run: [/usr/libexec/upkeep-test/step, healthy], retry: {every: 1s, for: 1m}}
 `
@@ -58,7 +51,7 @@ func up(t *testing.T) onMachine {
 		t.Fatal(r.Problems)
 	}
 	ctx, kill := context.WithCancel(context.Background())
-	e, err := Open(ctx, r.Config, runner.New(r.Config.Runs.Spool, "/usr/bin/upkeep-agent"), slog.New(slog.NewTextHandler(t.Output(), nil)),
+	e, err := Open(ctx, r.Config, runner.New(agentconfig.RunsDir, "/usr/bin/upkeep-agent"), slog.New(slog.NewTextHandler(t.Output(), nil)),
 		func(runner.RunID, int, runner.Line) {})
 	if err != nil {
 		t.Fatal(err)
@@ -75,18 +68,20 @@ func TestSystemdJobs(t *testing.T) {
 	if err := os.MkdirAll("/usr/libexec/upkeep-test", 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile("/usr/libexec/upkeep-test/step", []byte(stepProgram), 0o755); err != nil {
+	for _, name := range []string{"step", "patch"} {
+		if err := os.WriteFile("/usr/libexec/upkeep-test/"+name, []byte(stepProgram), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(agentconfig.StateDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(systemdState, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	// A small disk, which one of the tests fills.
-	if out, err := osexec.Command("mount", "-t", "tmpfs", "-o", "size=1m,mode=0700", "tmpfs", systemdState).CombinedOutput(); err != nil {
+	// A disk of its own, as somebody may give it. It is small, and one of the tests fills it.
+	if out, err := osexec.Command("mount", "-t", "tmpfs", "-o", "size=1m,mode=0700", "tmpfs", agentconfig.StateDir).CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
 	defer func() {
-		if out, err := osexec.Command("umount", systemdState).CombinedOutput(); err != nil {
+		if out, err := osexec.Command("umount", agentconfig.StateDir).CombinedOutput(); err != nil {
 			t.Errorf("%v: %s", err, out)
 		}
 	}()
@@ -112,6 +107,8 @@ func TestSystemdJobs(t *testing.T) {
 		{"all is well", nil, nil, all, Succeeded, ""},
 		{"a reboot is needed", map[string]string{"patch": "exit 10"}, nil, all, RebootPending, ""},
 		{"not now", map[string]string{"drain": "exit 12"}, nil, "look drain uncordon healthy", Deferred, "exit code 12"},
+		{"the patch is gone", map[string]string{"drain": "mv /usr/libexec/upkeep-test/patch /usr/libexec/upkeep-test/gone", "uncordon": "mv /usr/libexec/upkeep-test/gone /usr/libexec/upkeep-test/patch"},
+			nil, "look drain uncordon healthy", Failed, "step patch: command 03, /usr/libexec/upkeep-test/patch patch: /usr/libexec/upkeep-test/patch doesn't exist"},
 		{"tries", map[string]string{"healthy": "rm /run/upkeep-test/healthy; exit 1"}, nil, all + " healthy", Succeeded, ""},
 		{"abort", map[string]string{"look": "trap 'exit 0' TERM; sleep 60 & wait"}, func(t *testing.T, m onMachine, id runner.RunID) onMachine {
 			waitFor(t, "look")
@@ -127,9 +124,9 @@ func TestSystemdJobs(t *testing.T) {
 		}, all, RebootPending, ""},
 		{"the disk is full for a while", map[string]string{"healthy": "rm /run/upkeep-test/healthy; exit 1"}, func(t *testing.T, m onMachine, id runner.RunID) onMachine {
 			for r := (Run{}); r.WaitUntil.IsZero(); time.Sleep(10 * time.Millisecond) { // for the second try of healthy, a second later
-				_ = readJSON(filepath.Join(systemdSpool, id.String(), "run.json"), &r)
+				_ = readJSON(filepath.Join(agentconfig.RunsDir, id.String(), "run.json"), &r)
 			}
-			const filler = systemdState + "/filler"
+			const filler = agentconfig.StateDir + "/filler"
 			if out, err := osexec.Command("dd", "if=/dev/zero", "of="+filler, "bs=4k").CombinedOutput(); err == nil || !strings.Contains(string(out), "No space left") {
 				t.Errorf("%v: %s", err, out)
 			}
@@ -149,7 +146,7 @@ func TestSystemdJobs(t *testing.T) {
 				t.Errorf("%v: %s", err, out)
 			}
 			return m
-		}, "look drain patch", Blocked, "step patch: command 03, /usr/libexec/upkeep-test/step patch: stopped before it was done"},
+		}, "look drain patch", Blocked, "step patch: command 03, /usr/libexec/upkeep-test/patch patch: stopped before it was done"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := errors.Join(os.RemoveAll("/run/upkeep-test"), os.MkdirAll("/run/upkeep-test", 0o755)); err != nil {
@@ -171,7 +168,7 @@ func TestSystemdJobs(t *testing.T) {
 			m.Wait()
 			m.down()
 			var r Run
-			if err := readJSON(filepath.Join(systemdSpool, id.String(), "run.json"), &r); err != nil {
+			if err := readJSON(filepath.Join(agentconfig.RunsDir, id.String(), "run.json"), &r); err != nil {
 				t.Fatal(err)
 			}
 			b, _ := os.ReadFile("/run/upkeep-test/ran")

@@ -35,6 +35,7 @@ type commands interface {
 // Engine runs the agent's jobs, one at a time.
 type Engine struct {
 	life     context.Context // when it ends, the agent stops; commands carry on
+	state    string          // agentconfig.StateDir, but for a test
 	cfg      *agentconfig.Config
 	commands commands
 	log      *slog.Logger
@@ -88,12 +89,12 @@ func Open(ctx context.Context, cfg *agentconfig.Config, r *runner.Runner, log *s
 	if err != nil {
 		return nil, err
 	}
-	return open(&Engine{life: ctx, cfg: cfg, commands: r, log: log, output: output, bootID: strings.TrimSpace(string(b))})
+	return open(&Engine{life: ctx, state: agentconfig.StateDir, cfg: cfg, commands: r, log: log, output: output, bootID: strings.TrimSpace(string(b))})
 }
 
 func open(e *Engine) (*Engine, error) {
 	e.aborts = make(chan abortRequest)
-	if err := os.MkdirAll(e.cfg.Paths.State, 0o700); err != nil {
+	if err := os.MkdirAll(e.state, 0o700); err != nil {
 		return nil, err
 	}
 	err := readJSON(e.agentFile(), &e.agent)
@@ -107,7 +108,7 @@ func open(e *Engine) (*Engine, error) {
 		// It may say that the agent is blocked, so it can't be taken for empty.
 		return nil, fmt.Errorf("%w. This file says whether the agent is blocked, and which run was going on. If a newer "+
 			"version of the agent wrote it, install that one. If it is damaged, look at the machine first, and then delete "+
-			"the file: the agent finds out the same from its runs in %s", err, e.cfg.Runs.Spool)
+			"the file: the agent finds out the same from its runs in %s", err, e.runsDir())
 	case e.agent.Format != agentFormat:
 		return nil, fmt.Errorf("%s has format %d, and this version of the agent knows %d. A newer version wrote it: install "+
 			"that one", e.agentFile(), e.agent.Format, agentFormat)
@@ -119,8 +120,8 @@ func open(e *Engine) (*Engine, error) {
 }
 
 // recall finds out from the runs' own files what agent.json would say, when there is none. On a new machine there are no
-// runs. But somebody may have deleted the file, or the config names another state directory, and that mustn't make the
-// agent forget that it is blocked or in the middle of a run.
+// runs. But somebody may have deleted the file, and that mustn't make the agent forget that it is blocked or in the
+// middle of a run.
 func (e *Engine) recall() error {
 	last, err := e.lastRuns()
 	if err != nil {
@@ -153,7 +154,9 @@ func (a *agentState) block(id runner.RunID, why string, since time.Time) {
 	}
 }
 
-func (e *Engine) agentFile() string { return filepath.Join(e.cfg.Paths.State, "agent.json") }
+func (e *Engine) agentFile() string { return filepath.Join(e.state, "agent.json") }
+
+func (e *Engine) runsDir() string { return filepath.Join(e.state, "runs") }
 
 func (e *Engine) runFile(id runner.RunID) string {
 	return filepath.Join(e.commands.Dir(id), "run.json")
@@ -225,7 +228,7 @@ func (e *Engine) Start(job, by string) (runner.RunID, error) {
 	if err := os.MkdirAll(e.commands.Dir(r.ID), 0o700); err != nil {
 		return none, err
 	}
-	if err := errors.Join(writeJSON(e.runFile(r.ID), r), durable.Sync(e.cfg.Runs.Spool)); err != nil {
+	if err := errors.Join(writeJSON(e.runFile(r.ID), r), durable.Sync(e.runsDir())); err != nil {
 		return none, err
 	}
 	err = e.change(func(a *agentState) {
@@ -261,7 +264,7 @@ func (e *Engine) number(job string) (uint64, error) {
 
 // lastRuns is the highest number of each job that has a folder.
 func (e *Engine) lastRuns() (map[string]uint64, error) {
-	entries, err := os.ReadDir(e.cfg.Runs.Spool)
+	entries, err := os.ReadDir(e.runsDir())
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
@@ -585,7 +588,7 @@ func (e *Engine) command(ctx context.Context, r *Run, next action) (runner.Exit,
 				return runner.Exit{}, d.err
 			}
 			// It wasn't started, or nobody can tell how it ended: it has failed either way.
-			return runner.Exit{Code: -1, Note: d.err.Error()}, nil
+			return runner.Exit{Code: -1, Note: d.err.Error(), NeverStarted: d.exit.NeverStarted}, nil
 		case a := <-e.aborts:
 			if e.abort(r, a) {
 				go e.stop(stopping, c)

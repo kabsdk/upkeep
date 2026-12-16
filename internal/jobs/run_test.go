@@ -89,6 +89,7 @@ const cantReboot = "; not rebooted: this version of the agent can't reboot the m
 const (
 	timedOut = -1
 	killed   = -2
+	never    = -3
 )
 
 func exit(code int) runner.Exit {
@@ -97,6 +98,8 @@ func exit(code int) runner.Exit {
 		return runner.Exit{Code: -1, Note: runner.NoteTimedOut}
 	case killed:
 		return runner.Exit{Code: -1, Note: "killed by SIGKILL"}
+	case never:
+		return runner.Exit{Code: -1, Note: "it doesn't exist", NeverStarted: true}
 	}
 	return runner.Exit{Exited: true, Code: code}
 }
@@ -233,6 +236,39 @@ func TestRun(t *testing.T) {
 		{"the closing check fails after an early end", "pg", exits{"check": {11}, "post-check": {1, 1}}, "", "", "pre-check failover failover check=11 failback post-check=1 30s post-check=1", Blocked,
 			"step check: command 04, /check: exit code 11 (nothing to do); then step post-check, try 2 in 32s: command 07, /post-check: exit code 1"},
 
+		// A command that never started has changed nothing. Until the point of no return has begun, what was done is put back.
+		{"the patch never starts", "pg", exits{"patch": {never}}, "", "", "pre-check failover failover check patch=-3 failback post-check", Failed,
+			"step patch: command 05, /patch: it doesn't exist"},
+		{"nor at any try", "k3s", exits{"patch": {never, never, never, never, never, never}}, "", "",
+			"pre-check drain patch=-3 1m0s patch=-3 1m0s patch=-3 1m0s patch=-3 1m0s patch=-3 uncordon post-check", Failed,
+			"step patch, try 5 in 4m5s: command 07, /patch 1: it doesn't exist"},
+		{"it starts at its second try", "k3s", exits{"patch": {never}}, "", "", "pre-check drain patch=-3 1m0s patch patch uncordon post-check", Succeeded, ""},
+		{"it ran, and then never starts again", "k3s", exits{"patch": {1, never, never, never, never, never}}, "", "",
+			"pre-check drain patch=1 1m0s patch=-3 1m0s patch=-3 1m0s patch=-3 1m0s patch=-3", Blocked, "step patch, try 5 in 4m5s: command 07, /patch 1: it doesn't exist"},
+		{"its second command never starts", "k3s", exits{"patch": {0, never, 0, never, 0, never, 0, never, 0, never, 0, never}}, "", "",
+			"pre-check drain patch patch=-3 1m0s patch patch=-3 1m0s patch patch=-3 1m0s patch patch=-3 1m0s patch patch=-3", Blocked,
+			"step patch, try 5 in 4m10s: command 12, /patch 2: it doesn't exist"},
+		{"a step with an undo never starts", "pg", exits{"failover": {never}}, "", "", "pre-check failover=-3 post-check", Failed,
+			"step failover: command 02, /failover 1: it doesn't exist"},
+		{"half of a step with an undo never starts", "pg", exits{"failover": {0, never}}, "", "", "pre-check failover failover=-3", Blocked,
+			"step failover: command 03, /failover 2: it doesn't exist"},
+		{"a check before the point of no return never starts", "pg", exits{"check": {never}}, "", "", "pre-check failover failover check=-3 failback post-check", Failed,
+			"step check: command 04, /check: it doesn't exist"},
+		{"a step after it never starts", "pg", exits{"failback": {never, never}}, "", "", "pre-check failover failover check patch failback=-3 30s failback=-3", Blocked,
+			"step failback, try 2 in 32s: command 07, /failback: it doesn't exist"},
+		{"the closing check never starts", "patch", exits{"post-check": {never, never, never, never}}, "", "",
+			"pre-check pre-check patch post-check=-3 30s post-check=-3 30s post-check=-3 30s post-check=-3", Blocked, "step post-check, try 4 in 1m34s: command 07, /post-check: it doesn't exist"},
+		{"nothing was changed, and the closing check fails", "pg", exits{"patch": {never}, "post-check": {1, 1}}, "", "",
+			"pre-check failover failover check patch=-3 failback post-check=1 30s post-check=1", Blocked,
+			"step patch: command 05, /patch: it doesn't exist; then step post-check, try 2 in 32s: command 08, /post-check: exit code 1"},
+		{"what puts things back never starts", "pg", exits{"check": {12}, "failback": {never, never}}, "", "", "pre-check failover failover check=12 failback=-3 30s failback=-3", Blocked,
+			"step check: command 04, /check: exit code 12 (not now); then step failback, try 2 in 32s: command 06, /failback: it doesn't exist"},
+		{"nor in a job without such a point", "move", exits{"look": {12}, "back": {never, never}}, "", "", "away look=12 back=-3 30s back=-3", Blocked,
+			"step look: command 02, /look: exit code 12 (not now); then step back, try 2 in 32s: command 04, /back: it doesn't exist"},
+		{"a step of a job without such a point never starts", "move", exits{"look": {never}}, "", "", "away look=-3 back post-check", Failed,
+			"step look: command 02, /look: it doesn't exist"},
+		{"without the lease", "quiet", exits{"hold": {never}}, "", "", "silence hold=-3 unsilence", Failed, "step hold: command 02, /hold: it doesn't exist"},
+
 		// Tries and timeouts. A try starts at most `for` after the step began.
 		{"the last try passes", "patch", exits{"post-check": {1, 1, 1}}, "", "", "pre-check pre-check patch post-check=1 30s post-check=1 30s post-check=1 30s post-check", Succeeded, ""},
 		{"the tries are used up", "patch", exits{"post-check": {1, 1, 1, 1, 1}}, "", "", "pre-check pre-check patch post-check=1 30s post-check=1 30s post-check=1 30s post-check=1", Blocked,
@@ -258,6 +294,8 @@ func TestRun(t *testing.T) {
 		{"under a check", "quiet", nil, "", "pre-check", "silence hold pre-check! unsilence release", Failed, "step pre-check: the machine rebooted, and not because the agent rebooted it"},
 		{"which was asked for", "k3s", exits{"pre-check": {10}}, "", "drain", "pre-check=10 drain!", Blocked, "step drain: the machine rebooted, and not because the agent rebooted it"},
 		{"under a step with the lease", "patch", nil, "", "patch", "pre-check pre-check patch!", Blocked, "step patch: the machine rebooted, and not because the agent rebooted it"},
+		{"while a step that never started waits for its next try", "k3s", exits{"patch": {never}}, "", "wait", "pre-check drain patch=-3 wait!", Blocked,
+			"step patch: the machine rebooted, and not because the agent rebooted it"},
 		{"while a step waits for its next try", "patch", exits{"post-check": {1}}, "", "wait", "pre-check pre-check patch post-check=1 wait!", Blocked,
 			"step post-check: the machine rebooted, and not because the agent rebooted it"},
 		{"while things are put back", "quiet", exits{"pre-check": {12}}, "", "unsilence", "silence hold pre-check=12 unsilence! release", Failed,
@@ -281,7 +319,7 @@ func TestRun(t *testing.T) {
 				t.Errorf("%s, and has the lease: %v", r.Result, r.Held)
 			}
 			for i, rec := range r.Steps {
-				if rec.Started.IsZero() != rec.Ended.IsZero() || rec.Ended.Before(rec.Started) {
+				if rec.Started.IsZero() != rec.Ended.IsZero() || rec.Ended.Before(rec.Started) || rec.Commands > 0 && rec.Tries == 0 {
 					t.Errorf("step %s: %+v", r.Plan.Steps[i].Name, rec)
 				}
 			}
@@ -300,7 +338,10 @@ type player struct {
 func (p *player) starts(step string, timeout time.Duration) {
 	p.Helper()
 	a := p.next(p.now)
-	p.due(p.now)
+	if p.due(p.now); !p.Running { // it was too late for the try that next gave
+		a = p.next(p.now)
+		p.due(p.now)
+	}
 	if p.Result != "" || !p.Running || p.Plan.Steps[p.Step].Name != step || a.timeout != timeout {
 		p.Fatalf("step %s, %+v, %s: %s; want %s started, with %s", p.Plan.Steps[p.Step].Name, a, p.Result, p.Why, step, timeout)
 	}
@@ -385,6 +426,20 @@ func TestLate(t *testing.T) {
 		p.starts("patch", run)
 		p.ends(0, 5*time.Hour)
 		p.starts("patch", run-time.Second)
+	})
+	t.Run("it has never started", func(t *testing.T) {
+		p := drain(t)
+		p.ends(0, 0)
+		p.starts("patch", run)
+		p.ends(never, 0)
+		p.now = p.now.Add(3 * time.Hour)
+		p.starts("uncordon", run)
+		p.ends(0, 0)
+		p.starts("post-check", run)
+		p.ends(0, 0)
+		if p.Result != Failed || p.Why != "step patch: command 03, /patch 1: it doesn't exist; by the time the agent could try again, it was too late for that" {
+			t.Errorf("%s: %s", p.Result, p.Why)
+		}
 	})
 	t.Run("the disk is full before its first try", func(t *testing.T) {
 		p := play(t, "k3s")

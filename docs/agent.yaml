@@ -126,7 +126,8 @@ checks: &checks
 # undo runs, it keeps the lease, and it takes no other job that needs one. A
 # person looks at the machine, does what is left, and runs `upkeep unblock` as
 # root on it. When another step fails, what was done is put back, and the job
-# has failed.
+# has failed. The same goes for a step up to the point of no return whose
+# script could never be started, as when it is missing: it has changed nothing.
 #
 # remote: false, beside steps, means that only root can start the job, through
 # the local socket. The Upkeep server can start every other job at any time.
@@ -179,13 +180,11 @@ reboot_limit:
 # Every run's steps and output. Each command runs in its own transient
 # systemd unit, upkeep-<run>-<n>.service, such as upkeep-patch-15-04.service
 # for the fourth command of patch #15, and writes its stdout and stderr to
-# <spool>/<run>/<n>.out. The agent streams them to the Upkeep server as
-# they happen. While the stream is down it keeps them here and sends them
-# when it reconnects, so no output is lost across a reboot or an agent restart.
-# How each command ended is beside it, in <n>.exit. The spool's path can have
-# only letters, digits and . _ - / in it.
+# /var/lib/upkeep/runs/patch-15/04.out. The agent streams them to the Upkeep
+# server as they happen. While the stream is down it keeps them here and sends
+# them when it reconnects, so no output is lost across a reboot or an agent
+# restart. How each command ended is beside it, in 04.exit.
 runs:
-  spool: /var/lib/upkeep/runs
   keep: 30d                           # the Upkeep server keeps its own copy for a year
   max_output: 5MB                     # per run; beyond it, the middle is cut. KB, MB, GB
 
@@ -301,12 +300,12 @@ group:
 metrics:
   textfile: /var/lib/node_exporter/textfile_collector/upkeep.prom
 
-# The agent writes here as root. Every directory of it that exists must be
-# root's and writable by root only. The job log, every job this agent ran and
-# who asked, goes to the systemd journal: journalctl -t upkeep-agent.
-paths:
-  state: /var/lib/upkeep              # agent.json: each job's last run, the run going on, whether the agent is
-                                      # blocked; and lease/<group>.json on a keeper
+# The agent keeps its files in /var/lib/upkeep, on every machine: each job's
+# last run, the run going on and whether the agent is blocked, in agent.json;
+# the runs; and the lease on a keeper. To have them on another disk, mount it
+# there. The directory must be root's and writable by root only. The job log,
+# every job this agent ran and who asked, goes to the systemd journal:
+# journalctl -t upkeep-agent.
 
 # Root-only: `upkeep run <job>`, `upkeep abort`, `upkeep unblock`,
 # `upkeep lease clear`, `upkeep reboot-limit override`.

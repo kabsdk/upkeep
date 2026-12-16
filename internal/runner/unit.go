@@ -113,7 +113,7 @@ func become(base string, files agentconfig.Files) error {
 	if err == nil {
 		err = execTo(out, argv)
 	}
-	if w := writeRecord(base, record{Result: "exec", Error: err.Error(), At: time.Now().UTC()}); w != nil {
+	if w := writeRecord(base, record{Result: resultExec, Error: err.Error(), At: time.Now().UTC()}); w != nil {
 		return errors.Join(err, w)
 	}
 	return errWritten
@@ -173,7 +173,7 @@ func stopping(base string, getenv func(string) string) error {
 
 // record is what an exit file holds: what systemd said about the command, as it said it, or why it wasn't started.
 type record struct {
-	Result  string    `json:"result"`            // $SERVICE_RESULT, such as success, exit-code, signal or timeout
+	Result  string    `json:"result"`            // $SERVICE_RESULT, such as success, exit-code, signal or timeout; or one of ours
 	Code    string    `json:"code"`              // $EXIT_CODE: exited, killed or dumped; empty when no process was started
 	Status  string    `json:"status"`            // $EXIT_STATUS: the exit code, or the signal's name without SIG
 	Stopped bool      `json:"stopped,omitempty"` // it was stopped before it was done, and not at its timeout
@@ -181,6 +181,14 @@ type record struct {
 	Error   string    `json:"error,omitempty"`   // why the program couldn't be run
 	At      time.Time `json:"at"`
 }
+
+// What a record's result says when systemd has nothing to say about the command, because it wasn't started. Error says
+// why.
+const (
+	resultStart = "start" // systemd wouldn't start it, or couldn't be reached
+	resultExec  = "exec"  // the program can't be run
+	resultNever = "never" // its unit is gone, and nobody knows why
+)
 
 // ended writes how the command ended, when its last process is gone. systemd says how in the environment.
 func ended(base string, getenv func(string) string, now time.Time) error {

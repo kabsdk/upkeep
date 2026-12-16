@@ -432,7 +432,10 @@ them on 15 December 2026. The full text is in
 
 1. **What a failure means.** In a step with the lease: Blocked, and the lease
    stays held. In one without it: Failed, what was done is put back, and the
-   agent takes other jobs.
+   agent takes other jobs. The owner added on 16 December 2026: the same goes
+   for a step up to the point of no return whose first command certainly never
+   started. It has changed nothing, so nobody has to log in because a script
+   was missing. The closing check still decides.
 2. **What puts things back.** `undo: failback` names a later step that also
    runs when the run ends early: by exit 11 or 12, by an abort, or because a
    step without the lease failed. `undo: none` says that there is nothing to
@@ -578,6 +581,22 @@ Decided by the owner, 16 December 2026.
   never stopped one. Ctrl+C that does would make two ways to leave behave
   differently, and people press it out of habit.
 - **Rejected:** Ctrl+C aborts the job.
+
+### 27. The agent's files are always in `/var/lib/upkeep`
+
+Decided by the owner, 16 December 2026.
+
+- **No setting names another place.** The agent's state, its runs and the leases
+  it keeps are in `/var/lib/upkeep` on every machine. `paths.state` and
+  `runs.spool` are gone from the config.
+- **Another disk** is mounted there. The agent's unit waits for it
+  (`RequiresMountsFor=`, with increment 3b), or the agent would start with an
+  empty directory.
+- **Why:** those files say whether the machine is blocked and which run is going
+  on. With a setting, a change of config could make the agent lose a run that was
+  going on, or forget that it was blocked and patch again.
+- **Rejected:** keep the settings, and let a run finish where it started. If both
+  had changed on a blocked machine, the agent would still have forgotten it.
 
 ## Proposed: waiting for your OK
 

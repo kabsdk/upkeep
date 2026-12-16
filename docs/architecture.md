@@ -232,6 +232,15 @@ the undo step that did.
 **When a step with the lease fails,** nothing more runs, no undo either: the
 agent is blocked, and a person looks at it.
 
+There is one exception: a step whose first command certainly never started, at
+any try. Its script is missing or others can write to it, say, or systemd can't
+be reached. Such a step has changed nothing. If it is the point of no return, or
+comes before it, the run ends early: what the steps before it did is put back,
+the closing check runs, and the result is Failed. If the closing check fails,
+the agent is blocked after all. After the point of no return the machine has
+changed, so there a step that never started blocks the agent like any other
+failure.
+
 **How a command runs.** The agent starts each command of a step as a
 transient systemd unit over D-Bus, as `systemd-run` does
 ([decision 17](decisions.md)):
@@ -301,19 +310,20 @@ argv file says how:
 - *Never started* (`.todo`): the agent or the machine went down first, or
   systemd couldn't run `upkeep-agent`, and then
   `journalctl -u upkeep-patch-15-04`
-  says why.
+  says why. The agent takes the argv file away before it says so, so the command
+  can't start late.
 
 `<n>` counts every command the run starts, retries and undo steps included.
 The agent never uses a number again, so an old `.exit` is never read twice.
 
 **Where a run is.** The agent writes down what it is about to do before it does
-it, so it can carry on after a restart:
+it, so it can carry on after a restart. Its files are in `/var/lib/upkeep` on
+every machine ([decision 27](decisions.md)):
 
 - `run.json`, in the run's folder: the steps it started with, the step and the
   try it is at, what became of each step, its facts, and how it ended and why.
-- `agent.json`, in `/var/lib/upkeep`: the number of each job's last run, the run
-  that is going on, and whether the agent is blocked, since when and by which
-  run.
+- `agent.json`: the number of each job's last run, the run that is going on, and
+  whether the agent is blocked, since when and by which run.
 
 **A full disk.** If one of them can't be written, or a command's own files can't
 be made, the run waits and the agent says so in the journal. Nothing more starts
@@ -380,7 +390,7 @@ it, it is blocked. Otherwise the run has failed, and the undo steps run.
 | Deferred | Not now: a peer is unhealthy, the lease is taken, or a script exited 12. What was done was put back |
 | Refused | Not started: no such job, offline or quarantined, another job is running, blocked (for a job that needs the lease), group disagrees |
 | Aborted | Stopped by a person, and what was done was put back |
-| Failed | A step without the lease failed. What was done was put back, and the agent takes other jobs |
+| Failed | A step without the lease failed, or one that could never be started. What was done was put back, and the agent takes other jobs |
 | Blocked | A step with the lease failed, so the machine may be down or half changed. The agent keeps the lease, alerts and takes no more jobs that need it until root runs `upkeep unblock` |
 
 There is no rollback. A blocked agent needs a person, and that person decides
@@ -456,7 +466,7 @@ of every run, so a machine that changed under an unchanged config is found.
   is the program env would find on the units' `PATH`, and every directory env
   looks in before it; env with options is refused.
   The certificate files must be root's, and the key readable by root only.
-  Where the agent writes as root (its state, spool, log and socket), every
+  Where the agent writes as root (`/var/lib/upkeep` and its socket), every
   directory that exists must be root's and writable by root only. A file
   already there must be what the agent makes, a regular file or a socket, and
   never a symbolic link. Every directory on the commands' `PATH` must be

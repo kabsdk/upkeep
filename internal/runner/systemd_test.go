@@ -211,7 +211,7 @@ func TestSystemdExit(t *testing.T) {
 		if err := os.WriteFile(path, []byte("\x00\x01garbage"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if got := runIt(t, r, command(path)).exit; got.Exited || got.Note != "couldn't be started: "+path+": exec format error" {
+		if got := runIt(t, r, command(path)).exit; got.Exited || !got.NeverStarted || got.Note != "couldn't be started: "+path+": exec format error" {
 			t.Errorf("got %+v", got)
 		}
 	})

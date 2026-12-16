@@ -130,10 +130,12 @@ type StepRecord struct {
 	Started time.Time `json:"started,omitzero"`
 	Ended   time.Time `json:"ended,omitzero"`
 	Tries   int       `json:"tries,omitempty"`
-	Passed  bool      `json:"passed,omitempty"`
-	Failed  bool      `json:"failed,omitempty"`
-	Undo    bool      `json:"undo,omitempty"` // it ran because the run ended early
-	Note    string    `json:"note,omitempty"` // why it failed, or why a reboot didn't happen
+	// How many commands it has started, in all its tries. Without any, it has changed nothing.
+	Commands int    `json:"commands,omitempty"`
+	Passed   bool   `json:"passed,omitempty"`
+	Failed   bool   `json:"failed,omitempty"`
+	Undo     bool   `json:"undo,omitempty"` // it ran because the run ended early
+	Note     string `json:"note,omitempty"` // why it failed, or why a reboot didn't happen
 }
 
 const runFormat = 1
@@ -186,6 +188,7 @@ func (r *Run) next(now time.Time) action {
 				continue
 			}
 			r.Command++
+			r.Steps[r.Step].Commands++
 			r.Running, r.begun = true, false
 		}
 		return action{argv: s.Run[r.Next], timeout: max(left, time.Millisecond)}
@@ -224,6 +227,7 @@ func (r *Run) late(by time.Duration) {
 func (r *Run) takeBack() {
 	r.Running = false
 	r.Command--
+	r.Steps[r.Step].Commands--
 	if r.Next > 0 {
 		return
 	}
@@ -286,6 +290,9 @@ func (r *Run) ended(e runner.Exit, now time.Time) {
 	r.Running = false
 	r.Used += max(0, now.Sub(r.Began))
 	r.Began = now
+	if e.NeverStarted {
+		r.Steps[r.Step].Commands--
+	}
 	code := -1
 	if e.Exited {
 		code = e.Code
@@ -446,17 +453,28 @@ func (r *Run) stepPassed(now time.Time) {
 	}
 }
 
-// stepFailed ends a step that has failed and isn't tried again. With the lease nothing more runs, no undo either: the
-// machine may be down or half changed, and a person has to look at it.
+// stepFailed ends a step that has failed and isn't tried again.
 func (r *Run) stepFailed(why string, now time.Time) {
-	rec := &r.Steps[r.Step]
-	rec.Failed, rec.Ended, rec.Note = true, now, why
-	r.failed(r.where(now)+why, now)
+	r.Steps[r.Step].failed(why, now)
+	r.failed(r.where(now)+why, r.Held && !r.unchanged(), now)
 }
 
-func (r *Run) failed(why string, now time.Time) {
+func (rec *StepRecord) failed(why string, now time.Time) {
+	rec.Failed, rec.Ended, rec.Note = true, now, why
+}
+
+// unchanged says whether the machine is as the steps before this one left it, so that it can be put back: no command of
+// this step has started, at any try, and the point of no return is this step or a later one.
+func (r *Run) unchanged() bool {
+	n := r.Plan.NoReturn
+	return r.Phase == Forward && r.Steps[r.Step].Commands == 0 && (n < 0 || r.Step <= n)
+}
+
+// failed goes on after a failure. With the lease nothing more runs, no undo either: the machine may be down or half
+// changed, and a person has to look at it.
+func (r *Run) failed(why string, blocked bool, now time.Time) {
 	switch {
-	case r.Held:
+	case blocked:
 		r.because(why)
 		r.finish(Blocked, now)
 	case r.Phase == Forward:
@@ -486,13 +504,13 @@ func (r *Run) endEarly(as Result, why string, now time.Time) {
 	r.putBack(now)
 }
 
-// putBack goes to the next undo step, in the job's order: one that belongs to a step that has started, and hasn't passed
+// putBack goes to the next undo step, in the job's order: one that belongs to a step that has run, and hasn't passed
 // in its own place. After the last one comes the closing check, if the agent has the lease.
 func (r *Run) putBack(now time.Time) {
 	r.Try = 0
 	for next := r.Step + 1; next < len(r.Plan.Steps); next++ {
 		for i, s := range r.Plan.Steps {
-			if s.Undo == next && s.Undo != 0 && !r.Steps[i].Started.IsZero() && !r.Steps[next].Passed {
+			if s.Undo == next && s.Undo != 0 && r.Steps[i].Commands > 0 && !r.Steps[next].Passed {
 				r.Step = next
 				return
 			}
@@ -574,11 +592,12 @@ func (r *Run) rebooted(bootID string, now time.Time) {
 	switch {
 	case r.Result != "":
 	case started:
-		r.stepFailed(why, now)
+		r.Steps[r.Step].failed(why, now)
+		r.failed(r.where(now)+why, r.Held, now)
 	case r.Phase == Back && !r.Held: // between two undo steps: the next one still runs
 		r.because(why)
 		r.Early = Failed
 	default:
-		r.failed(why, now)
+		r.failed(why, r.Held, now)
 	}
 }

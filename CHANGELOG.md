@@ -19,8 +19,11 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
   one that was stopped has failed, whatever its exit code. Commands get `HOME=/root`, `USER` and `LOGNAME`. The agent checks the program's file again right before each
   start. Nothing uses the runner yet. It needs systemd 236 or newer and the D-Bus system bus, and is tested against
   systemd 252 and 255 with `make systemd-test`.
-- `check-config` refuses a `runs.spool` with anything but letters, digits and `. _ - /` in it, and a `/root` that others
-  can write to.
+- The agent keeps its files in `/var/lib/upkeep` on every machine. `paths.state` and `runs.spool` are gone from its
+  config, which is refused if it still has them (decision 27).
+- A step up to the point of no return whose script could never be started doesn't block the agent: what was done is put
+  back, and the run has failed (decision 21).
+- `check-config` refuses a `/root` that others can write to.
 - The Ansible role `agent` installs the D-Bus system bus on a Debian or Ubuntu without one, tells `needrestart` to leave
   running commands alone, and refuses an agent program that can't run on the machine.
 - What Upkeep is for, and what it will never do, is decision 25.

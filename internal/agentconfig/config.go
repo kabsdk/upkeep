@@ -34,7 +34,6 @@ type Config struct {
 	Runs         Runs            `yaml:"runs"`
 	Group        *Group          `yaml:"group"`
 	Metrics      Metrics         `yaml:"metrics"`
-	Paths        Paths           `yaml:"paths"`
 	LocalSocket  string          `yaml:"local_socket"`
 }
 
@@ -146,9 +145,8 @@ type RebootLimit struct {
 	BootTimeout Duration `yaml:"boot_timeout"`
 }
 
-// Runs is where the agent keeps each run's output, and for how long.
+// Runs is how much of the runs' output the agent keeps, and for how long.
 type Runs struct {
-	Spool     string   `yaml:"spool"`
 	Keep      Duration `yaml:"keep"`
 	MaxOutput Size     `yaml:"max_output"`
 }
@@ -173,11 +171,6 @@ func (g *Group) Keeper() string {
 // Metrics is where the agent writes its metrics for node_exporter.
 type Metrics struct {
 	Textfile string `yaml:"textfile"`
-}
-
-// Paths is where the agent keeps its state. Its job log is the systemd journal (decision 20).
-type Paths struct {
-	State string `yaml:"state"`
 }
 
 // Command is an argv list: the program's absolute path, then its arguments. Never a shell string.
@@ -248,6 +241,13 @@ func typeError(n *yaml.Node, msg string) error {
 
 func (c Command) String() string { return "[" + strings.Join(c, " ") + "]" }
 
+// Where the agent keeps its files, on every machine (decision 27): whether it is blocked, the run that is going on, the
+// leases that it keeps for its group, and in RunsDir a folder for each run.
+const (
+	StateDir = "/var/lib/upkeep"
+	RunsDir  = StateDir + "/runs"
+)
+
 // Defaults, as docs/agent.yaml gives them.
 const (
 	defaultPort         = "8443"
@@ -262,8 +262,6 @@ const (
 	defaultBootTimeout  = 15 * time.Minute
 	defaultKeep         = 30 * 24 * time.Hour
 	defaultMaxOutput    = 5 << 20
-	defaultSpool        = "/var/lib/upkeep/runs"
-	defaultState        = "/var/lib/upkeep"
 	defaultSocket       = "/run/upkeep/agent.sock"
 	defaultCA           = "/etc/upkeep/tls/ca.pem"
 	defaultCert         = "/etc/upkeep/tls/agent.pem"
@@ -300,12 +298,10 @@ func (c *Config) applyDefaults() {
 	}
 	c.RebootLimit.MinUptime.orDefault(defaultMinUptime)
 	c.RebootLimit.BootTimeout.orDefault(defaultBootTimeout)
-	str(&c.Runs.Spool, defaultSpool)
 	c.Runs.Keep.orDefault(defaultKeep)
 	if !c.Runs.MaxOutput.set {
 		c.Runs.MaxOutput = Size{Bytes: defaultMaxOutput}
 	}
-	str(&c.Paths.State, defaultState)
 	str(&c.LocalSocket, defaultSocket)
 }
 

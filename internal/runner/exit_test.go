@@ -169,7 +169,7 @@ func TestUnitCommand(t *testing.T) {
 		if err := ended(base, env("exit-code", "exited", "1"), time.Now()); err != nil {
 			t.Error(err)
 		}
-		if e, done, err := readExit(base); err != nil || !done || e.Exited || e.Code != -1 ||
+		if e, done, err := readExit(base); err != nil || !done || e.Exited || e.Code != -1 || !e.NeverStarted ||
 			!strings.HasPrefix(e.Note, "couldn't be started: "+want) {
 			t.Errorf("%+v, %v, %v", e, done, err)
 		}

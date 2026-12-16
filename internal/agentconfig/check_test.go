@@ -238,18 +238,13 @@ func TestProblems(t *testing.T) {
 		{"an empty window", "jobs:", "reboot_limit: {window: \"02:00-02:00\"}\njobs:", "reboot_limit.window",
 			"starts and ends at the same time"},
 		{"a tiny output limit", "jobs:", "runs: {max_output: 1KB}\njobs:", "runs.max_output", "too small"},
-		{"a relative spool", "jobs:", "runs: {spool: runs}\njobs:", "runs.spool", "isn't a clean absolute path"},
-		{"a spool with a $", "jobs:", "runs: {spool: /var/lib/$upkeep}\njobs:", "runs.spool", "can have only letters"},
-		{"a spool with a second line", "jobs:", "runs: {spool: \"/var/lib/x\\nExecStopPost=/bin/id\"}\njobs:", "runs.spool", "can have only letters"},
 		{"a relative socket", "jobs:", "local_socket: agent.sock\njobs:", "local_socket", "isn't a clean absolute path"},
-		{"a state directory others can write", "jobs:", "paths: {state: /tmp/upkeep}\njobs:", "paths.state",
-			"directory /tmp is writable by its group and others (mode 1777)"},
 		{"a socket in a directory others can write", "jobs:", "local_socket: /tmp/agent.sock\njobs:", "local_socket",
 			"directory /tmp is writable"},
 		{"a socket that is a link", "jobs:", "local_socket: /run/upkeep/link.sock\njobs:", "local_socket",
 			"is a symbolic link"},
 
-		{"a NUL in a path", "jobs:", "paths: {state: \"/var/lib/upkeep\\0x\"}\njobs:", "paths.state", "NUL"},
+		{"a NUL in a path", "jobs:", "local_socket: \"/run/upkeep\\0x\"\njobs:", "local_socket", "NUL"},
 		{"a certificate path with ..", "jobs:", "tls: {ca: /etc/upkeep/../upkeep/tls/ca.pem}\njobs:", "tls.ca",
 			"isn't a clean absolute path"},
 		{"a script whose interpreter others can write", "run: [/usr/libexec/upkeep/jobs/dnf-check]",
@@ -574,7 +569,7 @@ func TestParseErrors(t *testing.T) {
 		{"a merge bringing in many keys many times", "upkeep_server: {name: x, <<: [&a {" + manyKeys(2000) + "}" +
 			strings.Repeat(", *a", 100) + "]}\n", "more than 100000 values"},
 		{"a job log, which is the journal", base + "paths: {log: /var/lib/upkeep/jobs.log}\n",
-			"paths: unknown key log; the keys here are state"},
+			"unknown key paths"},
 		{"a required key with no value", strings.Replace(base, "version: 1", "version:", 1),
 			"version: has no value; give one, such as 1 (line 1)"},
 		{"a group with no members", base + "group:\n  name: web\n  members:\n", "group.members: has no value; give one, such as ["},
@@ -752,6 +747,28 @@ func TestUnitDirs(t *testing.T) {
 		if len(r.Problems) != 1 || !strings.Contains(r.Problems[0].String(), want) {
 			t.Errorf("got %v, want one problem with %q", r.Problems, want)
 		}
+	}
+}
+
+// TestStateDirectory checks where the agent keeps its files, which is no setting: it must be root's alone.
+func TestStateDirectory(t *testing.T) {
+	c, err := Parse([]byte(base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for dir, mode := range map[string]fs.FileMode{StateDir: 0o775, RunsDir: 0o757} {
+		m := machineFS()
+		m.add(dir, fakeEntry{mode: fs.ModeDir | mode})
+		r := Check(c, m.files())
+		if len(r.Problems) != 1 || !strings.Contains(r.Problems[0].String(), "directory "+dir+" is writable by ") ||
+			!strings.HasSuffix(r.Problems[0].String(), "; the agent keeps its files here, as root") {
+			t.Errorf("%s with mode %o: got %v", dir, mode, r.Problems)
+		}
+	}
+	m := machineFS()
+	m.add(StateDir, fakeEntry{mode: 0o600})
+	if r := Check(c, m.files()); len(r.Problems) != 1 {
+		t.Errorf("a file at %s: got %v", StateDir, r.Problems)
 	}
 }
 
