@@ -4,6 +4,13 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+- Jobs: the agent can run a whole job on a single machine, with exit codes, timeouts, tries, facts, undo steps, the
+  closing check, abort and blocked as decision 21 says. After a restart it carries on where it was; an unexpected reboot
+  ends the run. A run keeps the steps it started with when the config changes. Nothing starts a job yet. A job that needs
+  a group's lease is refused, and a reboot step is skipped as "reboot pending", until the agent can do them.
+- A run has one name: `patch #15` is `patch-15` in the names of its folder and units, in `UPKEEP_RUN` and in the journal.
+- Decision 26: `upkeep run` starts a job and shows its output, Ctrl+C only stops watching, and `upkeep abort` stops the
+  job.
 - The command runner: each command runs in its own transient systemd unit, with its output and how it ended in files in
   the run's folder, and carries on when the agent, systemd or the D-Bus bus restarts. No command is started twice, and
   one that was stopped has failed, whatever its exit code. Commands get `HOME=/root`, `USER` and `LOGNAME`. The agent checks the program's file again right before each

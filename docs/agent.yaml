@@ -298,7 +298,8 @@ metrics:
 # root's and writable by root only. The job log, every job this agent ran and
 # who asked, goes to the systemd journal: journalctl -t upkeep-agent.
 paths:
-  state: /var/lib/upkeep              # boot ID, sequence numbers, and lease/<group>.json on a keeper
+  state: /var/lib/upkeep              # agent.json: each job's last run, the run going on, whether the agent is
+                                      # blocked; and lease/<group>.json on a keeper
 
 # Root-only: `upkeep run <job>`, `upkeep abort`, `upkeep unblock`,
 # `upkeep lease clear`, `upkeep reboot-limit override`.

@@ -39,6 +39,9 @@ type RunID struct {
 
 func (id RunID) String() string { return fmt.Sprintf("%s-%d", id.Job, id.Number) }
 
+// Title is the run as people say it, and as the UI shows it: patch #15.
+func (id RunID) Title() string { return fmt.Sprintf("%s #%d", id.Job, id.Number) }
+
 // Command is one command of a run. Its argv is from the agent's config, and nothing in it is ever from the server or a
 // person. There is no way to add an environment variable.
 type Command struct {
@@ -75,7 +78,8 @@ func New(spool, helper string) *Runner {
 // following and returns ctx's error; the command carries on, and Attach finds it again. Any other error means that the
 // command wasn't started, or that it has ended and nobody can tell how: it never still runs.
 func (r *Runner) Run(ctx context.Context, c Command, out func(Line)) (Exit, error) {
-	if err := r.start(ctx, c); err != nil {
+	// An agent that is about to stop doesn't leave a command half started, which nobody could tell from a failure.
+	if err := r.start(context.WithoutCancel(ctx), c); err != nil {
 		return Exit{Code: -1}, err
 	}
 	return r.follow(ctx, c.Run, c.N, 0, false, out)
@@ -205,7 +209,7 @@ func (r *Runner) start(ctx context.Context, c Command) error {
 	}
 	u := unit{
 		name:        unitName(c.Run, c.N),
-		description: fmt.Sprintf("Upkeep %s #%d, step %s", c.Run.Job, c.Run.Number, c.Step),
+		description: fmt.Sprintf("Upkeep %s, step %s", c.Run.Title(), c.Step),
 		helper:      r.helper,
 		base:        base,
 		env: []string{

@@ -297,13 +297,28 @@ argv file says how:
 `<n>` counts every command the run starts, retries and undo steps included.
 The agent never uses a number again, so an old `.exit` is never read twice.
 
+**Where a run is.** The agent writes down what it is about to do before it does
+it, so it can carry on after a restart:
+
+- `run.json`, in the run's folder: the steps it started with, the step and the
+  try it is at, what became of each step, its facts, and how it ended and why.
+- `agent.json`, in `/var/lib/upkeep`: the number of each job's last run, the run
+  that is going on, and whether the agent is blocked, since when and by which
+  run.
+
+If one of them can't be written, as on a full disk, the run waits and the agent
+says so in the journal; nothing more runs until it can. If the agent can't read
+back the run that was going on, it is blocked, because nobody knows whether the
+machine is half changed. If it can't read `agent.json`, it doesn't start.
+
 **Facts.** A script may write `key=value` lines to the file in `$UPKEEP_FACTS`.
 Each command has a file of its own, such as `04.facts` in the run's folder.
 For example, `dnf-check` writes `updates.pending=12`, `updates.security=3` and
 `reboot.required=0`.
 
-- Keys match `[a-z][a-z0-9_.]{0,63}`, values are at most 256 bytes, and a run
-  reports at most 64 facts.
+- Keys match `[a-z][a-z0-9_.]{0,63}`, values are plain text of at most 256
+  bytes, and a run reports at most 64 facts. A line that breaks these rules is
+  left out, and the run says why. It doesn't fail the step.
 - The UI shows each agent's latest facts, with the run that reported them and
   when, and finds agents by them.
 - A run keeps its facts in two groups: those reported **before** the first

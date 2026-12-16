@@ -228,7 +228,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <tr><td><code>lease: true</code></td><td>The machine may be down or half changed in this step, or the step checks that it is healthy again. On a single agent there is no lease to take, but the mark still decides what a failure means. <code>lease: false</code> says that a step doesn't need it, where check-config asks</td></tr>
       <tr><td><code>undo</code></td><td>The later step that puts back what this one did, or <code>none</code> if it leaves nothing to put back</td></tr>
       <tr><td><code>timeout</code></td><td>For one try of the step, all its commands together. Default: 1h</td></tr>
-      <tr><td><code>retry</code></td><td>Try again when it fails: <code>{every: 30s, for: 1h}</code>. Left out, a failure is final. The first step after a reboot needs it: services may still be starting</td></tr>
+      <tr><td><code>retry</code></td><td>Try again when it fails: <code>{every: 30s, for: 1h}</code>, 30 seconds after the last try ended, and no new try later than an hour after the step began. Left out, a failure is final. The first step after a reboot needs it: services may still be starting</td></tr>
     </table></div>
     <p class="warn">Only you know which steps take the machine down. In a group, the agent takes the lease before the
       first step with <code>lease: true</code> and gives it back after the last, so one member is in between at a time.
@@ -342,8 +342,9 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <code>updates.pending=12</code>. The UI shows each agent's latest facts with the run that reported them. Upkeep
       never interprets a fact, and a fact never changes what the agent does. The key <code>summary</code> is shown as
       the run's summary, quoted as the script's words.</p>
-    <p class="muted">Keys match <code>[a-z][a-z0-9_.]{0,63}</code>, values are at most 256 bytes, and a run reports at
-      most 64 facts.</p>
+    <p class="muted">Keys match <code>[a-z][a-z0-9_.]{0,63}</code>, values are plain text of at most 256 bytes, and a
+      run reports at most 64 facts. A line that breaks these rules is left out, and the run says why. It doesn't fail the
+      step.</p>
   </div>
 
   <div class="sub" id="reboots">
@@ -622,7 +623,11 @@ $ sudo upkeep-agent check-config
     <li><b>An agent loses its connection.</b> The UI shows it at once. A planned reboot shows as "rebooting" until
       <code>boot_timeout</code> runs out.</li>
     <li><b>The agent itself restarts mid-job.</b> The command keeps running in its own unit, and the agent finds it
-      again.</li>
+      again. The run goes on with the steps it started with, also when the config has changed.</li>
+    <li><b>The machine reboots by itself mid-job.</b> Nothing is tried again. If the agent has the lease, it is blocked.
+      Otherwise the run has failed, and what was done is put back.</li>
+    <li><b>The disk is full.</b> The agent starts nothing that it can't write down first. The run waits until there is
+      room, and <code>journalctl -t upkeep-agent</code> says so.</li>
     <li><b>A machine doesn't come back.</b> Its lease stays taken, so no other member goes down too.</li>
     <li><b>A machine is rebuilt.</b> Ansible gives it a new key and certificate under the same name.</li>
   </ul>
