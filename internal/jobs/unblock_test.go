@@ -1,0 +1,402 @@
+package jobs
+
+import (
+	"errors"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/kabsdk/upkeep/internal/runner"
+)
+
+// blocked gives a machine whose patch #1 has blocked it.
+func blocked(t *testing.T) *machine {
+	t.Helper()
+	m := newMachine(t)
+	m.cmds.exits["patch"] = []int{1}
+	m.up()
+	id := m.start("patch")
+	m.Wait()
+	if b := m.agent.Blocked; b == nil || b.Run != id {
+		t.Fatalf("blocked: %+v", b)
+	}
+	m.events = nil
+	return m
+}
+
+// unblock asks for it, and waits until it is over.
+func (m *machine) unblock() runner.RunID {
+	m.t.Helper()
+	id, err := m.Unblock("kabs as root")
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	return id
+}
+
+func TestUnblock(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := blocked(t)
+		// The check fails, and is tried again as its retry says. Nothing else runs meanwhile, not even a job without the
+		// lease.
+		m.cmds.exits["post-check"] = []int{1, 1, 1, 1, 1, 1}
+		id := m.unblock()
+		_, err := m.Start("backup", "root")
+		refuses(t, err, "it is running patch #2, and runs one job at a time")
+		_, err = m.Unblock("root")
+		refuses(t, err, "it is running patch #2")
+		m.Wait()
+		if r := m.read(id); r.Result != Blocked || m.agent.Blocked == nil || m.agent.Blocked.Run.Number != 1 {
+			t.Errorf("%s: %s; blocked: %+v", r.Result, r.Why, m.agent.Blocked)
+		}
+		_, err = m.Start("patch", "root")
+		refuses(t, err, "blocked since")
+
+		// Then it passes at the second try.
+		m.cmds.set(func(f *fakeCommands) { f.exits["post-check"] = []int{1, 10} })
+		id = m.unblock()
+		m.Wait()
+		defer m.down()
+		r := m.read(id)
+		if r.Result != RebootPending || *r.Unblocks != (runner.RunID{Job: "patch", Number: 1}) || r.By != "kabs as root" || m.agent.Blocked != nil {
+			t.Errorf("%s: %s; %+v; blocked: %+v", r.Result, r.Why, r, m.agent.Blocked)
+		}
+		if got, want := m.told(), `patch-2: started, to unblock the agent, which patch #1 blocked, asked for by kabs as root
+patch-2: step post-check, closing check: command 01, /post-check
+patch-2: step post-check: command 01, /post-check: exit code 1; the next try is in 30s
+patch-2: step post-check, try 2, closing check: command 02, /post-check
+patch-2: step post-check: command 02, /post-check: exit code 1; the next try is in 30s
+patch-2: step post-check, try 3, closing check: command 03, /post-check
+patch-2: step post-check: command 03, /post-check: exit code 1; the next try is in 30s
+patch-2: step post-check, try 4, closing check: command 04, /post-check
+patch-2: step post-check failed after 1m34s: command 04, /post-check: exit code 1
+patch-2: the agent stays blocked: step post-check, try 4 in 1m34s: command 04, /post-check: exit code 1. Look at the machine, do what is left, and then: sudo upkeep unblock
+patch-3: started, to unblock the agent, which patch #1 blocked, asked for by kabs as root
+patch-3: step post-check, closing check: command 01, /post-check
+patch-3: step post-check: command 01, /post-check: exit code 1; the next try is in 30s
+patch-3: step post-check, try 2, closing check: command 02, /post-check
+patch-3: step post-check passed in 32s
+patch-3: the closing check passed, so the agent takes every job again: a reboot is still needed: step post-check asked for it
+`; got != want {
+			t.Errorf("got\n%s", got)
+		}
+		_, err = m.Unblock("root")
+		refuses(t, err, "it isn't blocked")
+		m.start("patch")
+		m.Wait()
+	})
+}
+
+// A job without a closing check has nothing to run, and neither has one that left the config. The closing check is the
+// one that the config has now.
+func TestUnblockByTheConfig(t *testing.T) {
+	t.Run("no closing check", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			m := newMachine(t)
+			m.cmds.exits["patch"] = []int{1, 1}
+			m.up()
+			defer m.down()
+			m.start("unchecked")
+			m.Wait()
+			m.events = nil
+			ran := len(m.cmds.all)
+			// One that was written down, and then the disk was full and it couldn't begin, has unblocked nothing.
+			id := runner.RunID{Job: "unchecked", Number: 2}
+			if err := errors.Join(os.Mkdir(m.cmds.Dir(id), 0o700),
+				writeJSON(m.runFile(id), newUnblock(id, runner.RunID{Job: "unchecked", Number: 1}, m.cfg.Jobs["unchecked"], "root", m.boot, time.Now()))); err != nil {
+				t.Fatal(err)
+			}
+			if s, err := m.Status(); err != nil || s.Blocked == nil || slices.ContainsFunc(s.Jobs, func(l LastRun) bool { return l.Unblocked != nil }) {
+				t.Errorf("%+v, %v", s, err)
+			}
+			id = m.unblock()
+			m.Wait()
+			if r := m.read(id); r.Result != Succeeded || r.Unblocks == nil || m.agent.Blocked != nil || len(m.cmds.all) != ran {
+				t.Errorf("%+v; blocked: %+v", r, m.agent.Blocked)
+			}
+			if got, want := m.told(), `unchecked-3: started, to unblock the agent, which unchecked #1 blocked, asked for by kabs as root
+unchecked-3: the agent takes every job again: nothing was checked, because job unchecked has no closing check
+`; got != want {
+				t.Errorf("got\n%s", got)
+			}
+			// Another job blocks the agent. Without agent.json, the runs still say which one that was.
+			m.start("patch")
+			m.Wait()
+			m.down()
+			m.forget()
+			m.up()
+			if b := m.agent.Blocked; b == nil || b.Run.Job != "patch" {
+				t.Errorf("blocked: %+v", b)
+			}
+		})
+	})
+	t.Run("the job is gone", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			m := blocked(t)
+			m.down()
+			job := m.cfg.Jobs["patch"]
+			delete(m.cfg.Jobs, "patch")
+			m.up()
+			_, err := m.Unblock("root")
+			refuses(t, err, "it was blocked by patch #1, and the config has no job patch any more")
+			m.down()
+			m.cfg.Jobs["patch"] = job
+			job.Steps[3].Run[0][0] = "/repaired"
+			m.up()
+			defer m.down()
+			m.unblock()
+			m.Wait()
+			if last := m.cmds.all[len(m.cmds.all)-1]; last.Argv[0] != "/repaired" || m.agent.Blocked != nil {
+				t.Errorf("it ran %v; blocked: %+v", last.Argv, m.agent.Blocked)
+			}
+		})
+	})
+}
+
+// Whatever happens to the agent and the machine while the check runs, only one that passed unblocks it.
+func TestUnblockInterrupted(t *testing.T) {
+	for name, c := range map[string]struct {
+		meanwhile func(m *machine)
+		unblocked bool
+	}{
+		"the agent restarts":                       {func(m *machine) {}, true},
+		"the agent is away for hours":              {func(m *machine) { time.Sleep(5 * time.Hour) }, true},
+		"the machine reboots":                      {func(m *machine) { m.boot = "two" }, false},
+		"agent.json is gone":                       {func(m *machine) { m.forget() }, true},
+		"agent.json is gone, and the machine down": {func(m *machine) { m.forget(); m.boot = "two" }, false},
+	} {
+		for _, at := range []time.Duration{0, 500 * time.Millisecond, 10 * time.Second} { // before it, under it, between two tries
+			t.Run(name+", "+at.String(), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					m := blocked(t)
+					m.cmds.exits["post-check"] = []int{1}
+					if at == 0 {
+						m.cmds.notMade = 1 << 30
+					}
+					id := m.unblock()
+					time.Sleep(max(at, time.Millisecond))
+					m.down()
+					c.meanwhile(m)
+					m.cmds.notMade = 0
+					m.up()
+					m.Wait()
+					m.down()
+					r := m.read(id)
+					if (m.agent.Blocked == nil) != c.unblocked || (r.Result == Blocked) == c.unblocked {
+						t.Errorf("%s: %s; blocked: %+v", r.Result, r.Why, m.agent.Blocked)
+					}
+					// The runs alone say the same.
+					m.forget()
+					m.up()
+					defer m.down()
+					if (m.agent.Blocked == nil) != c.unblocked {
+						t.Errorf("without agent.json, blocked: %+v", m.agent.Blocked)
+					}
+				})
+			})
+		}
+	}
+}
+
+// The check in the config may be wrong, and then nobody wants to wait until its last try. It can be stopped at any time,
+// and the agent stays blocked.
+func TestUnblockAborted(t *testing.T) {
+	for name, c := range map[string]struct {
+		at      time.Duration
+		notMade bool // the check can't start, because the disk is full
+		restart bool // while it is being aborted
+		forget  bool // agent.json is gone before that, and the agent restarts
+	}{
+		"while it waits for the disk":  {time.Second, true, false, false},
+		"under the check":              {500 * time.Millisecond, false, false, false},
+		"and then a restart":           {500 * time.Millisecond, false, true, false},
+		"between two tries":            {10 * time.Second, false, false, false},
+		"after agent.json was deleted": {500 * time.Millisecond, false, false, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m := blocked(t)
+				m.cmds.exits["post-check"] = []int{1, 0}
+				if c.notMade {
+					m.cmds.notMade = 1 << 30
+				}
+				if c.restart {
+					m.cmds.stopLate = 1
+				}
+				id := m.unblock()
+				time.Sleep(c.at)
+				if c.forget {
+					m.down()
+					m.forget()
+					m.up()
+				}
+				if err := m.Abort(t.Context(), id, "kabs as root"); err != nil {
+					t.Fatal(err)
+				}
+				if c.restart {
+					m.down()
+					m.up()
+				}
+				refuses(t, m.Abort(t.Context(), id, "root"), "patch #2 ")
+				m.Wait()
+				if r := m.read(id); r.Result != Aborted || r.Why != "aborted by kabs as root" || len(m.cmds.all) > 4 {
+					t.Errorf("%s: %s, after %d commands", r.Result, r.Why, len(m.cmds.all))
+				}
+				if got, want := m.told(), "patch-2: the agent stays blocked: aborted by kabs as root. Look at the machine, do what is left, and then: sudo upkeep unblock\n"; !strings.HasSuffix(got, want) {
+					t.Errorf("got\n%s", got)
+				}
+				if s, err := m.Status(); err != nil || s.Blocked == nil || s.Jobs[slices.IndexFunc(s.Jobs, func(l LastRun) bool { return l.Job == "patch" })].Unblocked != nil {
+					t.Errorf("%+v, %v", s, err)
+				}
+				m.down()
+				m.forget() // the runs alone say the same
+				m.cmds.notMade = 0
+				m.up()
+				defer m.down()
+				if b := m.agent.Blocked; b == nil || b.Run.Number != 1 || !strings.Contains(b.Why, "patch #2 didn't unblock it: aborted by kabs as root") {
+					t.Errorf("blocked: %+v", b)
+				}
+				m.cmds.set(func(f *fakeCommands) { f.exits["post-check"] = nil })
+				m.unblock()
+				m.Wait()
+				if m.agent.Blocked != nil {
+					t.Errorf("blocked: %+v", m.agent.Blocked)
+				}
+			})
+		})
+	}
+}
+
+// Before it has run anything, the run that unblocks must not make the agent forget that it is blocked either.
+func TestUnblockNotBegun(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := blocked(t)
+		room := m.full(m.agentFile())
+		if _, err := m.Unblock("root"); err == nil || m.agent.Blocked == nil {
+			t.Errorf("err = %v; blocked: %+v", err, m.agent.Blocked)
+		}
+		room()
+		id := runner.RunID{Job: "patch", Number: 2}
+		if r := m.read(id); r.Result != Blocked || !strings.HasPrefix(r.Why, "never started: ") {
+			t.Errorf("%s: %s", r.Result, r.Why)
+		}
+		m.down()
+		// The agent went down after it had made the run, and before it had noted that.
+		id.Number = 3
+		if err := os.Mkdir(m.cmds.Dir(id), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		r := newUnblock(id, runner.RunID{Job: "patch", Number: 1}, m.cfg.Jobs["patch"], "root", m.boot, time.Now())
+		if err := writeJSON(m.runFile(id), r); err != nil {
+			t.Fatal(err)
+		}
+		m.forget()
+		m.cmds.exits["post-check"] = []int{1, 1, 1, 1}
+		m.up()
+		defer m.down()
+		m.Wait()
+		if r := m.read(id); r.Result != Blocked || m.agent.Blocked == nil {
+			t.Errorf("%s: %s; blocked: %+v", r.Result, r.Why, m.agent.Blocked)
+		}
+	})
+}
+
+func (m *machine) forget() {
+	if err := os.Remove(m.agentFile()); err != nil {
+		m.t.Fatal(err)
+	}
+}
+
+// What whoever watches a run hears.
+func TestEvents(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMachine(t)
+		m.cmds.exits["drain"] = []int{1}
+		m.cmds.exits["patch"] = []int{0, 10}
+		m.up()
+		m.start("k3s")
+		m.Wait()
+		m.cmds.set(func(f *fakeCommands) { f.exits["failover"] = []int{0, 1}; f.gone = "failback" })
+		m.start("pg")
+		time.Sleep(1500 * time.Millisecond)
+		if err := m.Abort(t.Context(), runner.RunID{Job: "pg", Number: 1}, "kabs as root"); err != nil {
+			t.Fatal(err)
+		}
+		m.Wait()
+		m.down()
+		want := `k3s-1: started, asked for by root
+k3s-1: step pre-check: command 01, /pre-check
+k3s-1: step pre-check passed in 1s
+k3s-1: step drain: command 02, /drain
+k3s-1: step drain: command 02, /drain: exit code 1; the next try is in 1m
+k3s-1: step drain, try 2: command 03, /drain
+k3s-1: step drain passed in 1m2s
+k3s-1: step patch: command 04, /patch 1
+k3s-1: step patch: command 05, /patch 2
+k3s-1: step patch passed in 2s
+k3s-1: step reboot: not rebooted: this version of the agent can't reboot the machine yet
+k3s-1: step uncordon: command 06, /uncordon
+k3s-1: step uncordon passed in 1s
+k3s-1: step post-check: command 07, /post-check
+k3s-1: step post-check passed in 1s
+k3s-1: reboot pending after 1m7s: a reboot is still needed: step patch asked for it; not rebooted: this version of the agent can't reboot the machine yet
+pg-1: started, asked for by root
+pg-1: step pre-check: command 01, /pre-check
+pg-1: step pre-check passed in 1s
+pg-1: step failover: command 02, /failover 1
+pg-1: aborted by kabs as root; step failover finishes its try first, which can take up to 1h
+pg-1: step failover: command 03, /failover 2
+pg-1: step failover failed after 2s: command 03, /failover 2: exit code 1
+pg-1: blocked after 3s: step failover: command 03, /failover 2: exit code 1. Look at the machine, do what is left, and then: sudo upkeep unblock
+`
+		if got := m.told(); got != want {
+			t.Errorf("got\n%s", got)
+		}
+		for i, v := range m.events {
+			if last := strings.Contains(v.Text, " after ") && v.Step == ""; last != (v.Result != "") || v.At.IsZero() {
+				t.Errorf("event %d: %+v", i, v)
+			}
+		}
+	})
+}
+
+// A run that ends early says so once, and not again when it goes from the undo steps to the closing check. After a reboot
+// nothing is carried on with.
+func TestEventsOfAnEarlyEnd(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMachine(t)
+		m.cmds.exits["patch"] = []int{12}
+		m.up()
+		m.start("k3s")
+		m.Wait()
+		if got := m.told(); strings.Count(got, "k3s-1: it ends early, as deferred: ") != 1 || !strings.Contains(got, "uncordon passed") {
+			t.Errorf("got\n%s", got)
+		}
+		m.start("k3s")
+		time.Sleep(2500 * time.Millisecond)
+		m.down()
+		m.boot = "two"
+		m.up()
+		m.Wait()
+		m.down()
+		if got := m.told(); !strings.Contains(got, "k3s-2: the agent is back after a reboot\nk3s-2: blocked after ") || strings.Contains(got, "carries on") {
+			t.Errorf("got\n%s", got)
+		}
+	})
+}
+
+// Two engines on one machine would start every command twice.
+func TestTwoAgents(t *testing.T) {
+	m := newMachine(t)
+	m.up()
+	if _, err := open(&Engine{life: t.Context(), state: m.dir, cfg: m.cfg, commands: m.cmds, log: m.log, watcher: &m.seen}); err == nil ||
+		err.Error() != "another upkeep-agent is running on this machine already" {
+		t.Errorf("err = %v", err)
+	}
+	m.down()
+	m.up()
+	m.down()
+}

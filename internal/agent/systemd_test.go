@@ -1,0 +1,480 @@
+package agent
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	osexec "os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/kabsdk/upkeep/internal/agentconfig"
+)
+
+// These tests run the agent as its service, and ask it with the upkeep command, as root on a machine made for them:
+// test/systemd/run.sh runs them in a container, with the program and the service in place. Anywhere else they are
+// skipped.
+
+const serviceConfig = `
+version: 1
+agent_name: app01.example.com
+upkeep_server: {name: patch01.example.com}
+jobs:
+  patch:
+    steps:
+      - {name: pre-check, run: [/usr/libexec/upkeep-test/do, look]}
+      - {name: drain, lease: true, undo: uncordon, run: [/usr/libexec/upkeep-test/do, drain]}
+      - {name: patch, lease: true, run: [/usr/libexec/upkeep-test/do, patch]}
+      - {name: uncordon, lease: true, run: [/usr/libexec/upkeep-test/do, uncordon], retry: {every: 1s, for: 1m}}
+      - {name: post-check, lease: true, run: [/usr/libexec/upkeep-test/do, healthy], retry: {every: 1s, for: 3s}}
+`
+
+const (
+	play    = "/run/upkeep-test/" // what each program does now, by its argument, and what ran
+	service = "upkeep-agent.service"
+)
+
+func needs(t *testing.T, part string) {
+	t.Helper()
+	if os.Getenv("UPKEEP_SYSTEMD_TEST") != part {
+		t.Skip("needs UPKEEP_SYSTEMD_TEST=" + part + ": see test/systemd/run.sh")
+	}
+}
+
+func write(t *testing.T, path, text string, mode os.FileMode) {
+	t.Helper()
+	if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o755), os.WriteFile(path, []byte(text), mode)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// sh runs a command, and gives what it said and its exit code.
+func sh(t *testing.T, argv ...string) (string, int) {
+	t.Helper()
+	out, err := osexec.Command(argv[0], argv[1:]...).CombinedOutput()
+	if exit := (*osexec.ExitError)(nil); errors.As(err, &exit) {
+		return string(out), exit.ExitCode()
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	return string(out), 0
+}
+
+// must runs a command that has to work.
+func must(t *testing.T, argv ...string) string {
+	t.Helper()
+	out, code := sh(t, argv...)
+	if code != 0 {
+		t.Fatalf("%s: exit code %d\n%s", strings.Join(argv, " "), code, out)
+	}
+	return out
+}
+
+// says runs upkeep, and checks its exit code and that its answer has all of this.
+func says(t *testing.T, args string, code int, want ...string) {
+	t.Helper()
+	out, got := sh(t, append([]string{"/usr/bin/upkeep"}, strings.Fields(args)...)...)
+	if got != code {
+		t.Errorf("upkeep %s: exit code %d, want %d\n%s", args, got, code, out)
+	}
+	for _, w := range want {
+		if !strings.Contains(out, w) {
+			t.Errorf("upkeep %s doesn't say %q:\n%s", args, w, out)
+		}
+	}
+}
+
+// jobLog gives the messages in the job log that match, once the journal has written down all that it got.
+func jobLog(t *testing.T, match ...string) string {
+	t.Helper()
+	must(t, "journalctl", "--sync")
+	return must(t, append([]string{"journalctl", "-t", "upkeep-agent", "_UID=0", "-o", "cat"}, match...)...)
+}
+
+// watching is an upkeep that still runs.
+type watching struct {
+	t   *testing.T
+	cmd *osexec.Cmd
+	mu  sync.Mutex
+	out bytes.Buffer
+}
+
+func (w *watching) Write(b []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.out.Write(b)
+}
+
+func (w *watching) said() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.out.String()
+}
+
+func watch(t *testing.T, args ...string) *watching {
+	t.Helper()
+	w := &watching{t: t, cmd: osexec.Command("/usr/bin/upkeep", args...)}
+	w.cmd.Stdout, w.cmd.Stderr = w, w
+	if err := w.cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+func (w *watching) ends(code int, want string) {
+	w.t.Helper()
+	_ = w.cmd.Wait()
+	if got := w.cmd.ProcessState.ExitCode(); got != code || !strings.Contains(w.said(), want) {
+		w.t.Errorf("exit code %d, want %d and %q:\n%s", got, code, want, w.said())
+	}
+}
+
+// until waits until something is so.
+func until(t *testing.T, what string, so func() bool) {
+	t.Helper()
+	for start := time.Now(); !so(); time.Sleep(50 * time.Millisecond) {
+		if time.Since(start) > time.Minute {
+			t.Fatalf("after a minute, still not: %s\n%s", what, jobLog(t, "-n", "50"))
+		}
+	}
+}
+
+func ran() string {
+	b, _ := os.ReadFile(play + "ran")
+	return strings.Join(strings.Fields(string(b)), " ")
+}
+
+// holds makes a program wait, once it is started, until it may go on.
+func holds(t *testing.T, name string) (started func(), goOn func()) {
+	t.Helper()
+	os.Remove(play + "go")
+	write(t, play+name, "touch "+play+"held; while [ ! -e "+play+"go ]; do sleep 0.1; done", 0o600)
+	os.Remove(play + "held")
+	started = func() {
+		t.Helper()
+		until(t, name+" runs", func() bool { _, err := os.Stat(play + "held"); return err == nil })
+	}
+	goOn = func() {
+		os.Remove(play + name)
+		write(t, play+"go", "", 0o600)
+	}
+	return started, goOn
+}
+
+func setUp(t *testing.T) {
+	t.Helper()
+	// No command of the test before this one may be left, or its files.
+	must(t, "systemctl", "stop", service)
+	must(t, "systemctl", "stop", "upkeep-patch-*")
+	for _, dir := range []string{play, agentconfig.StateDir} {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(t, "/usr/libexec/upkeep-test/do",
+		"#!/bin/sh\necho \"doing $1\"\necho \"$1\" >>"+play+"ran\nif [ -e "+play+"$1 ]; then . "+play+"$1; fi\n", 0o755)
+	write(t, play+"ran", "", 0o600)
+	write(t, agentconfig.DefaultPath, serviceConfig, 0o640)
+	write(t, "/etc/systemd/system/upkeep-agent.service.d/test.conf", "[Service]\nRestartSec=1s\n", 0o644)
+	must(t, "systemctl", "daemon-reload")
+	must(t, "systemctl", "restart", service)
+}
+
+func TestSystemdService(t *testing.T) {
+	needs(t, "agent")
+	setUp(t)
+	all := "look drain patch uncordon healthy"
+
+	says(t, "run patch", 0, " patch #1 started, asked for by ", "step patch: command 03, /usr/libexec/upkeep-test/do patch\n  doing patch\n",
+		"step patch passed in ", "\npatch #1 succeeded after ")
+	if ran() != all {
+		t.Errorf("ran %q", ran())
+	}
+	log := jobLog(t, "UPKEEP_RUN=patch-1", "UPKEEP_JOB=patch", "UPKEEP_RESULT=succeeded")
+	if !strings.HasPrefix(log, "patch-1: succeeded after ") || strings.Count(log, "\n") != 1 {
+		t.Errorf("the job log says %q", log)
+	}
+	// A job may stop the journal for a while. The agent goes on without it, and one that starts meanwhile does too.
+	journal := []string{"systemd-journald.service", "systemd-journald.socket", "systemd-journald-dev-log.socket"}
+	pid := func() string { return must(t, "systemctl", "show", "-p", "MainPID", "--value", service) }
+	for _, restart := range []bool{false, true} {
+		must(t, append([]string{"systemctl", "stop"}, journal...)...)
+		if restart {
+			must(t, "systemctl", "restart", service)
+		}
+		was := pid()
+		says(t, "run unheard", 1, "refused: the config has no job")
+		must(t, append([]string{"systemctl", "start"}, journal...)...)
+		says(t, "run pacth", 1, `upkeep: refused: the config has no job "pacth"; its jobs are patch`)
+		if pid() != was {
+			t.Errorf("it ended while the journal was stopped; started meanwhile: %v", restart)
+		}
+	}
+	if log := jobLog(t, "UPKEEP_JOB=pacth"); strings.Count(log, "not started: refused: the config has no job") != 2 {
+		t.Errorf("the job log says %q", log)
+	}
+	says(t, "abort", 1, "upkeep: refused: no job is running")
+	says(t, "unblock", 1, "upkeep: refused: it isn't blocked")
+
+	// The socket is root's alone, and the kernel says who asks.
+	if out := must(t, "stat", "-c", "%U %a", "/run/upkeep", "/run/upkeep/agent.sock"); out != "root 700\nroot 600\n" {
+		t.Errorf("the socket and its directory: %q", out)
+	}
+	if out, code := sh(t, "setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", "/usr/bin/upkeep", "abort"); code != 2 || !strings.Contains(out, "only root may do this: sudo upkeep abort") {
+		t.Errorf("as nobody: %d, %s", code, out)
+	}
+
+	// A second agent would start every command twice.
+	if out, code := sh(t, "/usr/bin/upkeep-agent", "daemon"); code != 1 || !strings.Contains(out, "another upkeep-agent is running on this machine already") {
+		t.Errorf("a second agent: %d, %s", code, out)
+	}
+	says(t, "abort", 1, "no job is running") // and the first one still answers
+}
+
+func TestSystemdCtrlC(t *testing.T) {
+	needs(t, "agent")
+	setUp(t)
+	held, goOn := holds(t, "patch")
+	w := watch(t, "run", "patch")
+	held()
+	says(t, "run patch", 1, "refused: it is running patch #1, and runs one job at a time")
+	says(t, "abort", 1, "refused: patch #1 is past its point of no return, step patch")
+	before := must(t, "systemctl", "show", "-p", "Before", "upkeep-patch-1-03.service")
+	if !strings.Contains(before, service) {
+		t.Errorf("when the machine shuts down, the agent doesn't stop before its command: %s", before)
+	}
+	if err := w.cmd.Process.Signal(os.Interrupt); err != nil {
+		t.Fatal(err)
+	}
+	w.ends(130, "upkeep: stopped watching; patch #1 goes on\nTo see it again: sudo upkeep watch\nTo stop it:      sudo upkeep abort\n")
+	goOn()
+	until(t, "patch #1 has succeeded", func() bool {
+		b, _ := os.ReadFile(agentconfig.RunsDir + "/patch-1/run.json")
+		return strings.Contains(string(b), `"result": "succeeded"`)
+	})
+}
+
+func TestSystemdAbort(t *testing.T) {
+	needs(t, "agent")
+	setUp(t)
+	held, goOn := holds(t, "drain")
+	w := watch(t, "run", "patch")
+	held()
+	a := watch(t, "abort")
+	until(t, "the agent has taken in the abort", func() bool {
+		return strings.Contains(jobLog(t, "-n", "20"), "root; step drain finishes its try first")
+	})
+	goOn()
+	a.ends(0, "\npatch #1 aborted after ")
+	w.ends(1, "\npatch #1 aborted after ")
+	if ran() != "look drain uncordon healthy" {
+		t.Errorf("ran %q", ran())
+	}
+}
+
+func TestSystemdRestart(t *testing.T) {
+	needs(t, "agent")
+	setUp(t)
+	for _, how := range [][]string{{"systemctl", "restart", service}, {"kill", "-KILL", ""}} {
+		if how[2] == "" {
+			how[2] = strings.TrimSpace(must(t, "systemctl", "show", "-p", "MainPID", "--value", service))
+		}
+		write(t, play+"ran", "", 0o600)
+		held, goOn := holds(t, "patch")
+		w := watch(t, "run", "patch")
+		held()
+		must(t, how...)
+		w.ends(2, "upkeep: the agent has stopped answering, as when it restarts; patch #")
+		until(t, "the agent answers again", func() bool {
+			out, _ := sh(t, "/usr/bin/upkeep", "abort")
+			return strings.Contains(out, "point of no return")
+		})
+		says(t, "status", 0, "Running:  patch #", "\n          step patch since ")
+		w = watch(t, "watch")
+		until(t, "upkeep watch shows what has happened", func() bool { return strings.Contains(w.said(), "  doing patch\n") })
+		goOn()
+		w.ends(0, " succeeded after ")
+		for _, want := range []string{" the agent is back, and carries on with step patch\n", " step uncordon passed in "} {
+			if !strings.Contains(w.said(), want) {
+				t.Errorf("upkeep watch doesn't say %q:\n%s", want, w.said())
+			}
+		}
+		if ran() != "look drain patch uncordon healthy" {
+			t.Errorf("%v: ran %q", how, ran())
+		}
+	}
+}
+
+func TestSystemdBlocked(t *testing.T) {
+	needs(t, "agent")
+	since := time.Now().Format("2006-01-02 15:04:05.000000")
+	setUp(t)
+	write(t, play+"patch", "exit 3", 0o600)
+	write(t, play+"healthy", "exit 1", 0o600)
+	says(t, "run patch", 1, "step patch failed after ", "exit code 3", "\npatch #1 blocked after ")
+	says(t, "run patch", 1, "refused: it is blocked since ", "then run upkeep unblock on it, as root")
+	says(t, "unblock", 1, "patch #2 started, to unblock the agent, which patch #1 blocked", "the next try is in 1s",
+		"\npatch #2 the agent stays blocked: step post-check, try ")
+	must(t, "systemctl", "restart", service) // which doesn't forget it
+	says(t, "status", 0, "Running:  nothing\nBlocked:  since ", ", by patch #1: step patch: command 03, /usr/libexec/upkeep-test/do patch: exit code 3\n")
+	// The check hangs. Whoever sees that stops it, and the agent stays blocked.
+	write(t, play+"healthy", "touch "+play+"held; sleep 1000", 0o600)
+	os.Remove(play + "held")
+	w := watch(t, "unblock")
+	until(t, "the check runs", func() bool { _, err := os.Stat(play + "held"); return err == nil })
+	says(t, "status", 0, "Running:  patch #3, to unblock the agent, which patch #1 blocked, since ", "\nBlocked:  since ")
+	says(t, "abort", 0, "\npatch #3 the agent stays blocked: aborted by ")
+	w.ends(1, "\npatch #3 the agent stays blocked: aborted by ")
+	os.Remove(play + "healthy")
+	says(t, "unblock", 0, "\npatch #4 the closing check passed, so the agent takes every job again\n")
+	os.Remove(play + "patch")
+	says(t, "run patch", 0, "\npatch #5 succeeded after ")
+	// Whoever searches for patches that succeeded doesn't find the one that only unblocked.
+	for result, want := range map[string]string{"succeeded": "patch-5: ", "unblocked": "patch-4: "} {
+		if log := jobLog(t, "UPKEEP_JOB=patch", "UPKEEP_RESULT="+result, "--since", since); !strings.HasPrefix(log, want) || strings.Count(log, "\n") != 1 {
+			t.Errorf("%s: %q", result, log)
+		}
+	}
+}
+
+// The agent runs with the service that systemd has read, and that may be an older one than the file on the disk. It says so
+// also if it started after the file had changed, and after systemd has read it.
+func TestSystemdOlderService(t *testing.T) {
+	needs(t, "agent")
+	setUp(t)
+	b, err := os.ReadFile(serviceFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const changed = "Changed:  " + serviceFile + " changed, and the agent doesn't use that yet. To use it: sudo systemctl daemon-reload && sudo upkeep-agent check-config && "
+	older := func() bool { out, _ := sh(t, "/usr/bin/upkeep", "status"); return strings.Contains(out, changed) }
+	pid := func() string {
+		return strings.TrimSpace(must(t, "systemctl", "show", "-p", "MainPID", "--value", service))
+	}
+	if older() {
+		t.Error("it says so at once")
+	}
+	write(t, serviceFile, string(b)+"# changed\n", 0o644)
+	defer func() {
+		write(t, serviceFile, string(b), 0o644)
+		must(t, "systemctl", "daemon-reload")
+		must(t, "systemctl", "restart", service)
+	}()
+	if !older() {
+		t.Error("it doesn't say that the file has changed")
+	}
+	was := pid()
+	must(t, "kill", "-KILL", was)
+	until(t, "the agent is back", func() bool {
+		out, _ := sh(t, "/usr/bin/upkeep", "status")
+		return pid() != was && strings.Contains(out, "Running:")
+	})
+	for _, when := range []string{"it started again", "systemd has read the file"} {
+		if !older() {
+			t.Errorf("after %s, it doesn't say that it runs with the older service", when)
+		}
+		must(t, "systemctl", "daemon-reload")
+	}
+	must(t, "systemctl", "restart", service)
+	if older() {
+		t.Error("it still says so after the restart")
+	}
+}
+
+// The agent can't read back where a run was. Whoever watches hears that, and how it ends.
+func TestSystemdUnreadable(t *testing.T) {
+	needs(t, "agent")
+	setUp(t)
+	held, goOn := holds(t, "patch")
+	w := watch(t, "run", "patch")
+	held()
+	must(t, "systemctl", "stop", service)
+	w.ends(2, "")
+	write(t, agentconfig.RunsDir+"/patch-1/run.json", "{", 0o600)
+	must(t, "systemctl", "start", service)
+	const why = "the agent restarted and can't carry on with it: /var/lib/upkeep/runs/patch-1/run.json: it is empty or cut off"
+	says(t, "status", 0, "Running:  patch #1\nBlocked:  since ", ", by patch #1: "+why+"\n")
+	w = watch(t, "watch")
+	until(t, "upkeep watch says why", func() bool { return strings.Contains(w.said(), why+". It waits for the last command to end\n") })
+	goOn()
+	w.ends(1, "\npatch #1 blocked: "+why+". Look at the machine")
+}
+
+// An agent that can't start says why, and starts by itself once that is repaired.
+func TestSystemdCantStart(t *testing.T) {
+	needs(t, "agent")
+	setUp(t)
+	active := func() bool { out, _ := sh(t, "systemctl", "is-active", service); return out == "active\n" }
+	for name, c := range map[string]struct{ path, text, repaired, why string }{
+		"the config is wrong":   {agentconfig.DefaultPath, strings.Replace(serviceConfig, "upkeep_server:", "upkeep_sever:", 1), serviceConfig, "upkeep_sever"},
+		"agent.json is damaged": {agentconfig.StateDir + "/agent.json", "{", `{"format": 1, "numbers": {}}`, "agent.json: it is empty or cut off"},
+	} {
+		write(t, c.path, c.text, 0o600)
+		if out, code := sh(t, "systemctl", "restart", service); code == 0 || active() {
+			t.Errorf("%s: it started: %s", name, out)
+		}
+		says(t, "abort", 2, "the agent doesn't answer", "See sudo journalctl -t upkeep-agent _UID=0 -n 20")
+		if log := jobLog(t, "-p", "err", "-n", "5"); !strings.Contains(log, c.why) {
+			t.Errorf("%s: the log says %s", name, log)
+		}
+		write(t, c.path, c.repaired, 0o600)
+		until(t, name+", repaired: the agent runs", active)
+	}
+	if err := os.Chmod(agentconfig.DefaultPath, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if _, code := sh(t, "systemctl", "restart", service); code == 0 {
+		t.Error("it started with a config that anybody can write")
+	}
+	if err := os.Chmod(agentconfig.DefaultPath, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	until(t, "the agent runs", active)
+
+	// Its directory is a disk of its own, which can't be mounted.
+	must(t, "systemctl", "stop", service)
+	unit := "/etc/systemd/system/var-lib-upkeep.mount"
+	write(t, unit, "[Mount]\nWhat=none\nWhere=/var/lib/upkeep\nType=nosuchfs\n", 0o644)
+	must(t, "systemctl", "daemon-reload")
+	if out, code := sh(t, "systemctl", "start", service); code == 0 || !strings.Contains(out, "dependency") {
+		t.Errorf("it started without its disk: %s", out)
+	}
+	if err := os.Remove(unit); err != nil {
+		t.Fatal(err)
+	}
+	must(t, "systemctl", "daemon-reload")
+	must(t, "systemctl", "start", service)
+}
+
+// The machine shuts down under a running command. The agent goes first, so it hasn't seen the command end.
+func TestServiceBeforeShutdown(t *testing.T) {
+	needs(t, "agent-before-shutdown")
+	setUp(t)
+	held, _ := holds(t, "patch")
+	w := watch(t, "run", "patch")
+	held()
+	if err := w.cmd.Process.Signal(syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	must(t, "systemctl", "disable", service)
+}
+
+func TestServiceAfterShutdown(t *testing.T) {
+	needs(t, "agent-after-shutdown")
+	b, err := os.ReadFile(agentconfig.RunsDir + "/patch-1/run.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := string(b); !strings.Contains(s, `"running": true`) || strings.Contains(s, `"result"`) {
+		t.Errorf("the agent went on with it: %s", s)
+	}
+	must(t, "systemctl", "enable", "--now", service)
+	until(t, "the agent is blocked", func() bool {
+		out, _ := sh(t, "/usr/bin/upkeep", "run", "patch")
+		return strings.Contains(out, "refused: it is blocked since ")
+	})
+}

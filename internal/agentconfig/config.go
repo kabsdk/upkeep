@@ -17,6 +17,9 @@ import (
 // DefaultPath is where Ansible writes the agent's config.
 const DefaultPath = "/etc/upkeep/agent.yaml"
 
+// DefaultSocket is where the agent listens for root on the machine, unless the config says otherwise.
+const DefaultSocket = "/run/upkeep/agent.sock"
+
 // MaxSize is the largest config file read. A real one is a few kilobytes.
 const MaxSize = 1 << 20
 
@@ -262,7 +265,6 @@ const (
 	defaultBootTimeout  = 15 * time.Minute
 	defaultKeep         = 30 * 24 * time.Hour
 	defaultMaxOutput    = 5 << 20
-	defaultSocket       = "/run/upkeep/agent.sock"
 	defaultCA           = "/etc/upkeep/tls/ca.pem"
 	defaultCert         = "/etc/upkeep/tls/agent.pem"
 	defaultKey          = "/etc/upkeep/tls/agent.key"
@@ -302,7 +304,7 @@ func (c *Config) applyDefaults() {
 	if !c.Runs.MaxOutput.set {
 		c.Runs.MaxOutput = Size{Bytes: defaultMaxOutput}
 	}
-	str(&c.LocalSocket, defaultSocket)
+	str(&c.LocalSocket, DefaultSocket)
 }
 
 func str(s *string, def string) {

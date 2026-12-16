@@ -219,12 +219,18 @@ func ended(base string, getenv func(string) string, now time.Time) error {
 	if _, err := os.Lstat(base + ".exit"); err == nil {
 		return nil // it couldn't be run, and the file says why
 	}
-	for ext, is := range map[string]*bool{stoppedExt: &rec.Stopped, doneExt: &rec.Done} {
+	var todo, cmd bool
+	for ext, is := range map[string]*bool{todoExt: &todo, cmdExt: &cmd, stoppedExt: &rec.Stopped, doneExt: &rec.Done} {
 		_, err := os.Lstat(base + "." + ext)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 		*is = err == nil
+	}
+	if !todo && !cmd && !rec.Stopped && !rec.Done {
+		// Somebody emptied the agent's directory while this command ran. This may be a later run's folder by now, and
+		// that run must not take this end for its own command's.
+		return errors.New("the file with its argv is gone, so its end isn't written down")
 	}
 	return writeRecord(base, rec)
 }

@@ -306,7 +306,7 @@ argv file says how:
 
 - *Cut off* (`.cmd` or `.done`): most often a reboot nobody asked for. A full
   disk, where `.exit` couldn't be written, looks the same, and then
-  `journalctl -t upkeep-agent` says so.
+  `journalctl -t upkeep-agent _UID=0` says so.
 - *Stopped* (`.stopped`).
 - *Never started* (`.todo`): the agent or the machine went down first, or
   systemd couldn't run `upkeep-agent`, and then
@@ -346,9 +346,10 @@ before its point of no return, because the agent was away or the disk was full,
 it ends as Deferred, and what was done is put back. Its checks are old by then,
 and it may be the middle of the day. As after an abort, a step with an undo step
 finishes the try it is in first. The same goes for a step that has failed, and
-then missed its next try because the run stood still: otherwise a short while of
-standing still would block the agent, and a long one wouldn't. Past the point of
-no return, the run goes on however late it is ([decision 28](decisions.md)).
+that has no time left for another try only because the run stood still: otherwise
+a short while of standing still would block the agent, and a long one wouldn't.
+Past the point of no return, the run goes on however late it is
+([decision 28](decisions.md)).
 
 A job without a point of no return goes on too. If one of its steps with the
 lease misses its next try, what was done is put back as well; a step without the
@@ -411,7 +412,21 @@ it, it is blocked. Otherwise the run has failed, and the undo steps run.
 There is no rollback. A blocked agent needs a person, and that person decides
 what to undo, and does by hand what the steps that didn't run would have done,
 such as an uncordon. `upkeep unblock` then runs the closing check and the
-shared checks, and gives the lease back if they pass.
+shared checks, and gives the lease back if they pass:
+
+- It is the closing check of the config that the agent runs with now, because the
+  owner may have had to repair it. Restart the agent after that repair:
+  `upkeep run` and `upkeep unblock` say so if the config on the disk is another
+  one. If it has no such job any more, the unblock is refused. If the job
+  has no closing check, there is nothing to run, and the agent is unblocked at
+  once. Its run says that nothing was checked.
+- It is a run of its own, such as `patch #16`, with that check as its only step
+  ([decision 26](decisions.md)). `patch #15` stays Blocked in the history, and
+  `patch #16` is marked as an unblock and doesn't count as a patch. If the check
+  fails with its last try, or the machine reboots meanwhile, the agent stays
+  blocked.
+- It can be aborted at any time, because it only checks. The agent then stays
+  blocked. No other job runs meanwhile.
 
 **Output.** The agent streams each step's start and end, each command's
 exit code, and every line the command writes, stdout and stderr together in
@@ -419,6 +434,74 @@ the order they were written, as they happen. While the stream is down, as
 during a reboot, it spools them to `/var/lib/upkeep/runs` and sends them when
 it reconnects. The Upkeep server keeps runs and their output for a year, and
 the agent for 30 days.
+
+## On the machine
+
+**The agent is a service,** `upkeep-agent.service`, which runs
+`upkeep-agent daemon`:
+
+- **It checks its config when it starts,** as `check-config` does, and refuses one
+  that anybody but root could have written. Then it doesn't run, says why in the
+  journal, and systemd starts it again every 30 seconds: once the file is
+  repaired, it comes up by itself. The same goes for files of its own that it
+  can't read.
+- **It reads the config only then.** After a change, restart it. That is safe at
+  any time: a command that is running carries on in its own unit, and the agent
+  picks the run up again. `upkeep status` says when the agent runs with an older
+  config, program or service than the ones on the disk.
+- **Only one runs on a machine.** A second one, such as one started by hand, finds
+  the lock in `/var/lib/upkeep` and stops.
+- **It waits for its disk,** if one is mounted at `/var/lib/upkeep` or at `runs` in
+  it, and doesn't start without it.
+- **When the machine shuts down, the agent stops before its commands do.** Else it
+  would see its command end, and begin to put things back on a machine that is
+  going down. After the boot it finds the same as after a power cut.
+
+**Root asks it with `upkeep`** ([decision 26](decisions.md)), which is the same
+program file under another name, so the two are never of different versions:
+
+| Command | What it does |
+|---|---|
+| `upkeep run <job>` | Starts a job, and shows its output until it ends |
+| `upkeep watch` | Shows the run that is going on until it ends, with what it did before: the last 4 MB of it, and after a restart of the agent only from then on |
+| `upkeep abort` | Aborts that run, and shows how it puts things back |
+| `upkeep unblock` | Runs the closing check of the job that blocked the agent, and unblocks it if that passes |
+| `upkeep status` | What is running, why it doesn't get on if it doesn't, whether the agent is blocked and why, and how each job ended last |
+
+- Ctrl+C, or a dropped connection, only stops the watching.
+- The exit code is 0 if that went well: the job succeeded, also with a reboot
+  pending or nothing to do, the abort aborted it, or the agent is unblocked. It is
+  1 if it didn't or was refused, 2 if the agent couldn't be asked or stopped
+  answering, and 130 after Ctrl+C.
+- A terminal that is too slow for a command's output misses lines of it, and is
+  told so. The run never waits for whoever watches; the whole output is in the
+  run's folder.
+
+**The local socket,** `/run/upkeep/agent.sock`, is root's alone, and the agent asks
+the kernel for the caller's user ID on every connection
+([decision 19](decisions.md)). A request says what to do, and for `run` the job's
+name. It has no field for anything else, and one with an unknown field is refused.
+Who asked is what the kernel says too: the person who logged in, also after `sudo`,
+such as "kabs as root".
+
+**The job log** is the systemd journal ([decision 20](decisions.md)):
+`journalctl -t upkeep-agent _UID=0` shows every run, each of its steps and
+commands, how it ended and why, who asked for it or aborted it, and every request
+to change something that was refused. Any user on the machine may write to the
+journal, also under the agent's name. `_UID` is who wrote a line, and the journal
+has that from the kernel, so `_UID=0` leaves out what others wrote. Each line has
+fields to search by, such as
+`journalctl _UID=0 UPKEEP_JOB=patch UPKEEP_RESULT=failed`:
+
+| Field | |
+|---|---|
+| `UPKEEP_RUN`, `UPKEEP_JOB`, `UPKEEP_STEP` | the run, such as `patch-15`, its job, and the step it is about |
+| `UPKEEP_BY` | who asked for it |
+| `UPKEEP_RESULT` | on a run's last line, how it ended; for an unblock `unblocked` or `blocked`, so that a search for patches that succeeded finds only patches |
+| `UPKEEP_UNBLOCKS` | on an unblock's lines, the run that blocked the agent |
+
+What the commands write isn't in the journal, only in the run's folder. While the
+journal itself is stopped, the agent goes on, and its lines of that time are lost.
 
 ## The connection
 

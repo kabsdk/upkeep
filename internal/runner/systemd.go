@@ -33,6 +33,7 @@ type unit struct {
 
 const (
 	slice       = "upkeep.slice"
+	agentUnit   = "upkeep-agent.service"
 	stopTimeout = 30 * time.Second // from SIGTERM to SIGKILL
 	callTimeout = 25 * time.Second // for one answer from systemd
 
@@ -79,6 +80,9 @@ func (u unit) properties() []property {
 	return []property{
 		p("Description", u.description),
 		p("Slice", slice),
+		// Units stop in the opposite order: when the machine shuts down, the agent goes first. Else it would see its command
+		// end, and begin to put things back on a machine that is going down.
+		p("Before", []string{agentUnit}),
 		p("ExecStart", u.exec("run")),
 		p("ExecStop", u.exec("stopping")),
 		p("ExecStopPost", u.exec("ended")),
@@ -177,8 +181,7 @@ func (b *bus) ended(ctx context.Context, name string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	var path dbus.ObjectPath
-	err = manager(conn).CallWithContext(ctx, managerAPI+"GetUnit", 0, name).Store(&path)
+	path, err := unitPath(ctx, conn, name)
 	if isError(err, noSuchUnit) {
 		return true, nil
 	}
@@ -199,6 +202,32 @@ func (b *bus) ended(ctx context.Context, name string) (bool, error) {
 		return false, err
 	}
 	return job.ID == 0 && (state == "inactive" || state == "failed"), nil
+}
+
+// OldService says whether systemd has read an older file of the agent's service than the one on the disk. An agent that it
+// starts runs with the older one then.
+func OldService(ctx context.Context) (old bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	conn, err := new(bus).connect(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer conn.Close()
+	path, err := unitPath(ctx, conn, agentUnit)
+	if isError(err, noSuchUnit) { // somebody started the agent by hand
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	err = get(ctx, conn, path, "NeedDaemonReload", &old)
+	return old, err
+}
+
+func unitPath(ctx context.Context, conn *dbus.Conn, name string) (path dbus.ObjectPath, err error) {
+	err = manager(conn).CallWithContext(ctx, managerAPI+"GetUnit", 0, name).Store(&path)
+	return path, err
 }
 
 func manager(conn *dbus.Conn) dbus.BusObject { return conn.Object(dest, "/org/freedesktop/systemd1") }

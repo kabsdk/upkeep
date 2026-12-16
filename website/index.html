@@ -106,7 +106,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <ol><li><a href="#parts">The parts</a></li><li><a href="#steps">Jobs and steps</a></li><li><a href="#contract">The script contract</a></li><li><a href="#units">How a command runs</a></li><li><a href="#meanwhile">Changes during a run</a></li><li><a href="#facts">Facts</a></li><li><a href="#reboots">Reboots</a></li><li><a href="#results">Results</a></li></ol></li>
     <li><a href="#groups">Groups and leases</a></li>
     <li><a href="#setup">Set up, configure, run</a>
-      <ol><li><a href="#who">Who does what where</a></li><li><a href="#schedules">Schedules</a></li></ol></li>
+      <ol><li><a href="#who">Who does what where</a></li><li><a href="#schedules">Schedules</a></li><li><a href="#machine">On the machine</a></li></ol></li>
     <li><a href="#agent">Installing an agent</a>
       <ol><li><a href="#role">The Ansible role</a></li><li><a href="#config">The agent's config</a></li><li><a href="#check-config">check-config</a></li></ol></li>
     <li><a href="#security">Security</a>
@@ -330,7 +330,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <tr><td>stopped</td><td>An abort, <code>systemctl</code>, or the machine was shutting down</td></tr>
       <tr><td>killed, out of memory</td><td>By a signal, or by the kernel because memory ran out</td></tr>
       <tr><td>cut off</td><td>Most often the machine went down under it. A full disk looks the same, because the end
-        couldn't be written down: <code>journalctl -t upkeep-agent</code> tells</td></tr>
+        couldn't be written down: <code>journalctl -t upkeep-agent _UID=0</code> tells</td></tr>
       <tr><td>never started</td><td>The agent or the machine went down first, or systemd couldn't run
         <code>upkeep-agent</code>: <code>journalctl -u upkeep-patch-15-04</code> tells</td></tr>
       <tr><td>couldn't be started</td><td>The program can't be run, with the reason, such as a script without a
@@ -386,8 +386,8 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <tr><td>Failed</td><td>A step without the lease failed, or one up to the point of no return could never be started. What was done was put back, and the agent takes other jobs</td></tr>
       <tr><td>Blocked</td><td>A step with the lease failed, so the machine may be down or half changed. The agent keeps the lease and takes no more jobs that need it until root runs <code>upkeep unblock</code></td></tr>
     </table></div>
-    <p><code>upkeep unblock</code> runs the closing check and the shared checks, and gives the lease back if they
-      pass.</p>
+    <p><code>upkeep unblock</code>, <a href="#machine">on the machine</a>, runs the closing check and the shared checks,
+      and gives the lease back if they pass.</p>
   </div>
 </section>
 
@@ -454,6 +454,53 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <p class="note">Not built yet. The commands and the document's format are described here as each increment
       delivers them.</p>
   </div>
+
+  <div class="sub" id="machine">
+    <h3>On the machine</h3>
+    <p>Root on the machine asks the agent with <code>upkeep</code>:</p>
+    <div class="tw"><table>
+      <tr><td><code>upkeep run &lt;job&gt;</code></td><td>Starts a job, and shows its output until it ends</td></tr>
+      <tr><td><code>upkeep watch</code></td><td>Shows the job that is running, from any terminal, with what it did before</td></tr>
+      <tr><td><code>upkeep abort</code></td><td>Stops that job, and shows how it puts things back</td></tr>
+      <tr><td><code>upkeep unblock</code></td><td>Runs the closing check of the job that blocked the agent, and unblocks it if that passes</td></tr>
+      <tr><td><code>upkeep status</code></td><td>What is running, why it doesn't get on if it doesn't, whether the agent is blocked and why, and how each job ended last</td></tr>
+    </table></div>
+<pre><code>$ sudo upkeep run patch
+02:00:00 patch #15 started, asked for by kabs as root
+02:00:00 step pre-check: command 01, /usr/libexec/upkeep/checks/unit-active slapd.service
+  slapd.service is active
+02:00:01 step pre-check passed in 1s
+02:00:01 step patch: command 02, /usr/libexec/upkeep/jobs/dnf-patch
+  Upgraded: openldap-2.6.8-4.el9.x86_64
+^C
+upkeep: stopped watching; patch #15 goes on
+To see it again: sudo upkeep watch
+To stop it:      sudo upkeep abort
+
+$ sudo upkeep status
+Running:  nothing
+Blocked:  since 2026-12-16 03:02:11, by patch #15: step post-check, try 120 in 59m30s: command 122, /usr/libexec/upkeep/checks/unit-active slapd.service: exit code 1
+          Look at the machine, do what is left, and then: sudo upkeep unblock
+
+JOB           LAST RUN  ENDED                RESULT
+find-updates  #42       2026-12-15 22:00:03  succeeded
+patch         #15       2026-12-16 03:02:11  blocked: step post-check, try 120 in 59m30s: …</code></pre>
+    <ul>
+      <li><b>Ctrl+C only stops the watching,</b> and so does a dropped connection. The job carries on.</li>
+      <li><b>The exit code</b> is 0 if it went well, also with a reboot pending or nothing to do; 1 if it didn't or was
+        refused; 2 if the agent couldn't be asked or stopped answering; 130 after Ctrl+C.</li>
+      <li><b>An unblock is a run of its own,</b> such as patch #16, with only the closing check, or without any if the job
+        has none. Patch #15 stays Blocked in the history. <code>upkeep abort</code> stops the check, and the agent stays
+        blocked. If you repaired the check in the config, restart the agent first.</li>
+      <li><b>After a change of the config,</b> run
+        <code>sudo upkeep-agent check-config &amp;&amp; sudo systemctl restart upkeep-agent</code>: the agent reads it only when it
+        starts, and doesn't start with one it can't use. A job that is running carries on.</li>
+      <li><b>The job log</b> is the systemd journal: every run, step and command, how it ended, who asked, and what was
+        refused. Search it by field, such as <code>journalctl _UID=0 UPKEEP_JOB=patch UPKEEP_RESULT=failed</code>.
+        <code>_UID=0</code> leaves out what other users wrote to the journal under the agent's name. What the
+        commands wrote is in the run's folder, <code>/var/lib/upkeep/runs/patch-15</code>.</li>
+    </ul>
+  </div>
 </section>
 
 <section class="chapter" id="agent">
@@ -470,6 +517,9 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       config it can't use is never put in place, and the run fails with the agent's own message. Every run checks the
       installed config again, and shows the agent's warnings. A run that changes the config shows each job's steps and
       which of them hold the lease: look there for a <code>lease: true</code> that is missing.</p>
+    <p>The agent runs as the service <code>upkeep-agent</code>. The role restarts it when its program, config or service
+      changed; a job that is running carries on meanwhile. A new program is checked with the new config before either is
+      put in place, and the run fails, with the agent's own words, if the agent doesn't run afterwards.</p>
 <pre><code><span class="c"># group_vars/all.yml</span>
 upkeep_server_name: patch01.infra.example.com
 upkeep_agent_binary: "{{ playbook_dir }}/bin/upkeep-agent"   <span class="c"># until Upkeep has packages</span>
@@ -561,7 +611,9 @@ upkeep_agent_jobs:
       blocked. To have them on another disk, mount it there. On a machine that has run jobs, stop the agent and copy the
       files to the disk first: with an empty directory, it doesn't know that it is blocked.</p>
     <p class="muted">Lengths of time are written 30s, 15m, 2h or 30d; sizes 512KB, 5MB or 1GB. The agent's job log,
-      every job it ran and who asked, is in the systemd journal: <code>journalctl -t upkeep-agent</code>.</p>
+      every job it ran and who asked, is in the systemd journal: <code>journalctl -t upkeep-agent _UID=0</code>. The agent reads its
+      config when it starts: after a change by hand, <code>upkeep-agent check-config &amp;&amp; systemctl restart
+      upkeep-agent</code>.</p>
   </div>
 
   <div class="sub" id="check-config">
@@ -645,17 +697,20 @@ $ sudo upkeep-agent check-config
       started, it has failed.</li>
     <li><b>A run is held up before the patch,</b> for more than 15 minutes in all, because the agent was away or the disk
       was full. It ends as Deferred, and what was done is put back: its checks are old, and it may be the middle of the
-      day. The same goes for a step that missed its next try in that time. Once the patch has started, the run goes on
-      however late it is.</li>
+      day. The same goes for a step that failed and then missed its next try because the run stood still, however short
+      that was. In a job without the lease, such as a backup, that step has failed. Once the patch has started, the run
+      goes on however late it is.</li>
     <li><b>The agent can't read back where a run was.</b> It is blocked, because the machine may be half changed. Look at
       it, then run <code>upkeep unblock</code>.</li>
+    <li><b>The agent can't use its config.</b> It doesn't start, <code>journalctl -t upkeep-agent _UID=0</code> says why, and it
+      tries again every 30 seconds. Once the file is repaired, it comes up by itself.</li>
     <li><b>The agent doesn't start because of <code>/var/lib/upkeep/agent.json</code>.</b> That file says whether the
       agent is blocked, and which run was going on. If a newer version of the agent wrote it, install that one. If it is
       damaged, look at the machine, and then delete the file: the agent finds out the same from its runs.</li>
     <li><b>The machine reboots by itself mid-job.</b> Nothing is tried again. If the agent has the lease, it is blocked.
       Otherwise the run has failed, and what was done is put back.</li>
     <li><b>The disk is full.</b> The agent starts nothing that it can't write down first. The run waits for
-      room, and <code>journalctl -t upkeep-agent</code> says so. It can be aborted meanwhile. A command that was running
+      room, and <code>journalctl -t upkeep-agent _UID=0</code> says so. It can be aborted meanwhile. A command that was running
       has failed if its end couldn't be written down.</li>
     <li><b>A machine doesn't come back.</b> Its lease stays taken, so no other member goes down too.</li>
     <li><b>A machine is rebuilt.</b> Ansible gives it a new key and certificate under the same name.</li>
@@ -672,8 +727,8 @@ $ sudo upkeep-agent check-config
     <tr><td>Repository and process <span class="tag built">done</span></td><td>The repository, the review process and this site</td></tr>
     <tr><td>Agent config <span class="tag built">done</span></td><td>The agent's config checked strictly, and the Ansible role that writes it</td></tr>
     <tr><td>Command runner <span class="tag built">done</span></td><td>Each command in its own transient systemd unit</td></tr>
-    <tr><td>Jobs</td><td>Steps, exit codes, results, facts, undo, abort and blocked</td></tr>
-    <tr><td>The agent as a service</td><td><code>upkeep run</code>, <code>upkeep abort</code> and <code>upkeep unblock</code> as root</td></tr>
+    <tr><td>Jobs <span class="tag built">done</span></td><td>Steps, exit codes, results, facts, undo, abort and blocked</td></tr>
+    <tr><td>The agent as a service</td><td><code>upkeep run</code>, <code>watch</code>, <code>abort</code>, <code>unblock</code> and <code>status</code> as root</td></tr>
     <tr><td>Keeping runs</td><td>The limit on a run's output, and deleting old runs</td></tr>
     <tr><td>Reboots</td><td>The reboot limit, and carrying on after the boot</td></tr>
     <tr><td>Certificates</td><td>Ansible's CA, the agents' keys and certificates</td></tr>

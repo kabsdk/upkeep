@@ -772,7 +772,9 @@ func TestStateDirectory(t *testing.T) {
 	}
 }
 
-func TestInstalledConfigDirectory(t *testing.T) {
+// TestInstalledConfig: the agent can't use a config that others can write or replace. A copy elsewhere, such as the one
+// Ansible checks, may be where others can write, and whose it is only gives a warning.
+func TestInstalledConfig(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "agent.yaml")
 	if err := os.WriteFile(path, []byte(base), 0o640); err != nil {
@@ -783,17 +785,27 @@ func TestInstalledConfigDirectory(t *testing.T) {
 	}
 	defer func(p string) { installedPath = p }(installedPath)
 	f := Files{FS: OS, Owner: uint32(os.Getuid()), Top: dir}
-	want := "is writable by its group and others (mode 0777); it must be writable by its owner only; whoever can write " +
-		"there can replace the config"
+	says := func(all []Problem, what string) bool {
+		return slices.ContainsFunc(all, func(p Problem) bool { return strings.Contains(p.Msg, what) })
+	}
+	const directory, file = "it must be writable by its owner only; whoever can write there can replace the config",
+		"the agent refuses to start with a config that root doesn't own or that others can write"
 	for _, installed := range []bool{true, false} {
 		installedPath = "/etc/upkeep/agent.yaml"
 		if installed {
 			installedPath = path
 		}
-		r := CheckFile(path, f)
-		found := slices.ContainsFunc(r.Warnings, func(p Problem) bool { return strings.Contains(p.Msg, want) })
-		if found != installed {
-			t.Errorf("installed %v: got warnings %v", installed, r.Warnings)
+		if err := os.Chmod(path, 0o640); err != nil {
+			t.Fatal(err)
+		}
+		if r := CheckFile(path, f); says(r.Problems, directory) != installed || says(r.Warnings, directory) {
+			t.Errorf("the directory, installed %v: %v, warnings %v", installed, r.Problems, r.Warnings)
+		}
+		if err := os.Chmod(path, 0o666); err != nil {
+			t.Fatal(err)
+		}
+		if r := CheckFile(path, f); says(r.Problems, file) != installed || says(r.Warnings, file) == installed {
+			t.Errorf("the file, installed %v: %v, warnings %v", installed, r.Problems, r.Warnings)
 		}
 	}
 }

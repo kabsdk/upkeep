@@ -308,8 +308,11 @@ metrics:
 # the disk first: with an empty directory, it doesn't know that it is blocked.
 # The directory must be root's and writable by root only. The job log, every
 # job this agent ran and who asked, goes to the systemd journal:
-# journalctl -t upkeep-agent.
+# journalctl -t upkeep-agent _UID=0.
 
-# Root-only: `upkeep run <job>`, `upkeep abort`, `upkeep unblock`,
-# `upkeep lease clear`, `upkeep reboot-limit override`.
+# Where the agent listens for root on this machine: `upkeep run <job>`,
+# `upkeep watch`, `upkeep abort`, `upkeep unblock` and `upkeep status`. Later also
+# `upkeep lease clear` and `upkeep reboot-limit override`. The agent makes the
+# socket, for root alone. It reads this file when it starts: after a change,
+# restart it, which a running job survives.
 local_socket: /run/upkeep/agent.sock

@@ -1,5 +1,6 @@
-// Command upkeep-agent is Upkeep's agent. So far it checks its config:
+// Command upkeep-agent is Upkeep's agent.
 //
+//	upkeep-agent daemon                run the agent, as the upkeep-agent service does
 //	upkeep-agent check-config [FILE]   check the config, /etc/upkeep/agent.yaml if no FILE is given, or stdin for -
 //	upkeep-agent version               print the version
 //
@@ -7,27 +8,40 @@
 // read the file, as when it isn't run as root. Ansible runs it on every new config before putting it in place.
 //
 // upkeep-agent unit is for systemd alone: the units of a job's commands run it. See internal/runner.
+//
+// Under the name upkeep, it is the command with which root on the machine asks the agent for something: see upkeep. One
+// program file under two names can't be of two versions.
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"maps"
 	"os"
+	"os/signal"
+	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
+	"github.com/kabsdk/upkeep/internal/agent"
 	"github.com/kabsdk/upkeep/internal/agentconfig"
+	"github.com/kabsdk/upkeep/internal/journal"
 	"github.com/kabsdk/upkeep/internal/runner"
 	"github.com/kabsdk/upkeep/internal/version"
 )
 
 const usage = `Usage:
+  upkeep-agent daemon                run the agent; the service upkeep-agent does this
   upkeep-agent check-config [FILE]   check the agent's config (default ` + agentconfig.DefaultPath + `; - for stdin)
   upkeep-agent version               print the version
 `
 
 func main() {
+	if filepath.Base(os.Args[0]) == "upkeep" {
+		os.Exit(upkeep(os.Args[1:], os.Stdout, os.Stderr))
+	}
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
@@ -54,6 +68,21 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return checkConfigData(stdin, agentconfig.Machine, stdout, stderr)
 		}
 		return checkConfig(path, agentconfig.Machine, stdout, stderr)
+	case "daemon":
+		if len(args) > 1 {
+			fmt.Fprint(stderr, usage)
+			return 2
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		// Else a write to stderr would kill the agent while the journal at its other end is stopped.
+		signal.Ignore(syscall.SIGPIPE)
+		log := journal.Logger(stderr, os.Getenv)
+		if err := agent.Daemon(ctx, log); err != nil {
+			log.Error("the agent can't run", "error", err)
+			return 1
+		}
+		return 0
 	case "unit":
 		return runner.UnitCommand(args[1:], agentconfig.Machine, os.Getenv, stderr)
 	case "version", "--version":

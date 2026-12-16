@@ -43,6 +43,8 @@ type Report struct {
 	Warnings []Problem
 	// NotRead is why the file couldn't be read at all, or nil.
 	NotRead error
+	// Sum is that of the file's contents: another one means that the file has changed.
+	Sum [sha256.Size]byte
 
 	programs map[string]*programProblem // a program used in several commands is reported once
 	order    []string
@@ -92,9 +94,9 @@ func (r *Report) warn(field, format string, a ...any) {
 
 // CheckFile reads the config at path and checks it, with files checked as f says.
 //
-// Only the config file itself is checked, not the directories above it, because Ansible checks a new config in a
-// temporary directory of its own before it puts it in place. Its owner and mode are a warning here; the agent refuses
-// to start with a config that root doesn't own or that others can write.
+// The installed config can't be used if anybody but root could have written it, or can replace it. Of any other file
+// only its owner and mode are looked at, and are a warning: Ansible checks a new config in a temporary directory of its
+// own before it puts it in place.
 func CheckFile(path string, f Files) *Report {
 	r := &Report{}
 	if abs, err := filepath.Abs(path); err == nil {
@@ -113,18 +115,23 @@ func CheckFile(path string, f Files) *Report {
 		}
 		return r
 	}
+	r.Sum = sha256.Sum256(data)
+	installed := path == installedPath
 	if err := f.ownFile(path); err != nil {
-		r.warn("", "%v; the agent refuses to start with a config that root doesn't own or that others can write", err)
-	} else if path == installedPath {
-		// The installed config, and not a copy Ansible is checking in a directory of its own: its directories too.
+		note := r.warn
+		if installed {
+			note = r.problem
+		}
+		note("", "%v; the agent refuses to start with a config that root doesn't own or that others can write", err)
+	} else if installed {
 		if err := f.writableDir(filepath.Dir(path)); err != nil {
-			r.warn("", "%v; whoever can write there can replace the config", about(filepath.Dir(path), err))
+			r.problem("", "%v; whoever can write there can replace the config", about(filepath.Dir(path), err))
 		}
 	}
 	return checkData(data, f, r)
 }
 
-// installedPath is the config whose directories CheckFile checks too: DefaultPath, or a test's.
+// installedPath is the config that the agent uses: DefaultPath, or a test's.
 var installedPath = DefaultPath
 
 // CheckData checks a config given as its contents, such as the one an Ansible run in check mode would write. There is

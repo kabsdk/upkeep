@@ -1,0 +1,113 @@
+package jobs
+
+import (
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/kabsdk/upkeep/internal/runner"
+)
+
+// Event is something that happened in a run. It goes to the job log, and to whoever watches the run.
+type Event struct {
+	Run    runner.RunID
+	At     time.Time
+	Text   string // as a person reads it, without the run's name
+	Step   string // the step it is about, if any
+	By     string // who asked for it, if somebody did
+	Bad    bool   // something failed
+	Result Result // how the run ended; only its last event has one
+	// The run that blocked the agent, if this one is to unblock it.
+	Unblocks *runner.RunID
+}
+
+// ThenUnblock is what to do once a run has blocked the agent.
+const ThenUnblock = "Look at the machine, do what is left, and then: sudo upkeep unblock"
+
+// Watcher gets what happens in the runs. Neither may take long: the run waits for it.
+type Watcher interface {
+	Event(Event)
+	// Output gets every line that a command writes. After a restart of the agent it gets the running command's lines from
+	// the first one again.
+	Output(run runner.RunID, command int, line runner.Line)
+}
+
+// snapshot is a run as it is now, to compare it with later.
+func (r *Run) snapshot() *Run {
+	was := *r
+	was.Steps, was.told = slices.Clone(r.Steps), nil
+	return &was
+}
+
+// news is what has happened to a run since the last time it was asked, but for its end: see verdict.
+func (r *Run) news(now time.Time) []Event {
+	was := r.told
+	r.told = r.snapshot()
+	var all []Event
+	add := func(step string, bad bool, format string, a ...any) {
+		all = append(all, Event{Run: r.ID, At: now, Step: step, Bad: bad, Text: fmt.Sprintf(format, a...), Unblocks: r.Unblocks})
+	}
+	if r.AbortedBy != was.AbortedBy {
+		finishes := ""
+		if r.Running && r.Phase == Forward && r.finishes() {
+			finishes = fmt.Sprintf("; step %s finishes its try first, which can take up to %s", r.Plan.Steps[r.Step].Name,
+				show(r.Plan.Steps[r.Step].Timeout))
+		}
+		add("", false, "aborted by %s%s", r.AbortedBy, finishes)
+		all[0].By = r.AbortedBy
+	}
+	for i, rec := range r.Steps {
+		name := r.Plan.Steps[i].Name
+		switch {
+		case rec == was.Steps[i]:
+		case rec.Failed && !(was.Steps[i].Failed && rec.Ended.Equal(was.Steps[i].Ended)):
+			add(name, true, "step %s failed after %s: %s", name, show(rec.Ended.Sub(rec.Started)), rec.Note)
+		case rec.Passed && r.Plan.Steps[i].Reboot != "":
+			add(name, false, "step %s: %s", name, rec.Note)
+		case rec.Passed && !(was.Steps[i].Passed && rec.Ended.Equal(was.Steps[i].Ended)):
+			add(name, false, "step %s passed in %s", name, show(rec.Ended.Sub(rec.Started)))
+		}
+	}
+	if r.Phase != Forward && was.Phase == Forward && r.Result == "" && r.Early != Aborted {
+		add("", r.Early == Failed, "it ends early, as %s: %s", r.Early, r.Why)
+	}
+	s := r.Plan.Steps[r.Step]
+	switch {
+	case !r.WaitUntil.IsZero() && (was.WaitUntil.IsZero() || r.Command != was.Command):
+		add(s.Name, true, "step %s: %s; the next try is in %s", s.Name, r.Steps[r.Step].Note, show(r.WaitUntil.Sub(now)))
+	case r.Running && (!was.Running || r.Command != was.Command):
+		what := "step " + s.Name
+		if r.Try > 1 {
+			what += fmt.Sprintf(", try %d", r.Try)
+		}
+		if r.Phase != Forward {
+			what += ", " + string(r.Phase)
+		}
+		add(s.Name, false, "%s: command %02d, %s", what, r.Command, showArgv(s.Run[r.Next]))
+	}
+	return all
+}
+
+// verdict is a run's last event.
+func (r *Run) verdict(now time.Time) Event {
+	e := Event{Run: r.ID, At: now, Result: r.Result, Bad: r.Result == Failed || r.Result == Blocked, Unblocks: r.Unblocks}
+	e.Text = fmt.Sprintf("%s after %s", r.Result, show(r.Ended.Sub(r.Started)))
+	if r.Unblocks != nil {
+		e.Bad = !r.unblocked()
+		switch {
+		case e.Bad:
+			e.Text = "the agent stays blocked"
+		case r.Plan.Closing < 0:
+			e.Text = "the agent takes every job again"
+		default:
+			e.Text = "the closing check passed, so the agent takes every job again"
+		}
+	}
+	if r.Why != "" {
+		e.Text += ": " + r.Why
+	}
+	if r.Result == Blocked || r.Unblocks != nil && e.Bad {
+		e.Text += ". " + ThenUnblock
+	}
+	return e
+}

@@ -9,11 +9,11 @@ operation before it lands. [CLAUDE.md](CLAUDE.md) has the rules every change kee
 You need Linux (WSL2 works), Go 1.26, Docker, Python 3 and ansible-core 2.20 with ansible-lint.
 
 ```sh
-make build          # bin/upkeep-agent
+make build          # bin/upkeep-agent, which is the command upkeep too, under that name
 make test           # go vet and the unit tests
 make check          # everything a pull request must pass: formatting, vet, staticcheck, tests, ansible-lint
 make ansible-test   # the Ansible role on a container with systemd, run twice: the second run changes nothing
-make systemd-test   # the command runner against a real systemd, in a container
+make systemd-test   # commands, jobs and the agent's service against a real systemd, in a container
 make docs           # the documentation site on http://127.0.0.1:8088/
 ```
 

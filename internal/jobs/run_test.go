@@ -354,8 +354,8 @@ type player struct {
 
 // Why a run was held up.
 const (
-	agentAway = " because the agent was away"
-	noRoom    = " because its files couldn't be written (is the disk full?)"
+	agentAway  = " because the agent was away"
+	stoodStill = " because the machine stood still"
 )
 
 // starts checks that a command of a step is started now, and how long it gets.
@@ -423,7 +423,7 @@ func TestLate(t *testing.T) {
 	t.Run("a step fails while the agent is away for longer than its retry", func(t *testing.T) {
 		p := drain(t)
 		p.ends(1, 10*time.Minute)
-		turnsBack(p, "9m"+agentAway) // the wait for its next try isn't standing still
+		turnsBack(p, "9m in all"+agentAway) // the wait for its next try isn't standing still
 		if rec := p.Steps[1]; rec.Ended.Sub(rec.Started) < 10*time.Minute || rec.Failed || rec.Note != "command 02, /drain: exit code 1" {
 			t.Errorf("%+v", rec)
 		}
@@ -434,7 +434,7 @@ func TestLate(t *testing.T) {
 		p.waits(time.Minute)
 		p.now = p.now.Add(10 * time.Minute)
 		p.back = p.now
-		turnsBack(p, "9m"+agentAway)
+		turnsBack(p, "9m in all"+agentAway)
 	})
 	t.Run("the disk is full before its second try, for longer than its retry", func(t *testing.T) {
 		p := drain(t)
@@ -445,7 +445,7 @@ func TestLate(t *testing.T) {
 			t.Fatalf("%+v", a)
 		}
 		p.now = p.now.Add(10 * time.Minute)
-		turnsBack(p, "10m"+noRoom)
+		turnsBack(p, "10m in all"+stoodStill)
 	})
 	t.Run("and for less than that", func(t *testing.T) {
 		p := drain(t)
@@ -472,7 +472,70 @@ func TestLate(t *testing.T) {
 		p.ends(0, 0)
 		p.starts("post-check", run)
 		p.ends(0, 0)
-		if p.Result != Deferred || p.Why != "step patch: command 03, /patch 1: it doesn't exist; then held up for 9m"+noRoom+", and it was too late for another try" {
+		if p.Result != Deferred || p.Why != "step patch: command 03, /patch 1: it doesn't exist; then held up for 9m in all"+stoodStill+", and it was too late for another try" {
+			t.Errorf("%s: %s", p.Result, p.Why)
+		}
+	})
+	t.Run("its tries never started, because the agent was away", func(t *testing.T) {
+		for _, tries := range []int{1, 2} {
+			p := drain(t)
+			if tries == 2 {
+				p.ends(1, 0)
+				p.waits(time.Minute)
+				p.now = p.now.Add(time.Minute)
+				p.starts("drain", run)
+			}
+			p.now = p.now.Add(10 * time.Minute)
+			p.back = p.now
+			p.ended(runner.Exit{Code: -1, Note: "never started", NeverStarted: true, At: p.now}, p.now)
+			if tries == 2 {
+				p.starts("uncordon", run)
+				p.ends(0, 0)
+			}
+			p.starts("post-check", run)
+			p.ends(0, 0)
+			if p.Result != Deferred || !strings.HasSuffix(p.Why, "never started; then held up for 10m in all"+agentAway+", and it was too late for another try") {
+				t.Errorf("%s: %s", p.Result, p.Why)
+			}
+		}
+	})
+	t.Run("its time is up, and not because the run stood still", func(t *testing.T) {
+		p := drain(t)
+		p.ends(1, 0)
+		p.waits(time.Minute)
+		p.now = p.now.Add(time.Minute + 30*time.Second)
+		p.starts("drain", run)
+		p.now = p.now.Add(4 * time.Minute) // the drain itself took that long
+		p.ends(1, 0)
+		if p.Result != Blocked || !strings.HasSuffix(p.Why, "/drain: exit code 1") {
+			t.Errorf("%s: %s", p.Result, p.Why)
+		}
+	})
+	t.Run("the time that an earlier step lost isn't this one's", func(t *testing.T) {
+		p := play(t, "k3s")
+		p.starts("pre-check", run)
+		p.ends(0, 4*time.Minute)
+		p.starts("drain", run)
+		p.now = p.now.Add(5 * time.Minute)
+		p.ends(1, 0)
+		if p.Result != Blocked {
+			t.Errorf("%s: %s", p.Result, p.Why)
+		}
+	})
+	t.Run("it is aborted in a try that came late", func(t *testing.T) {
+		p := drain(t)
+		p.ends(1, 3*time.Minute)
+		p.starts("drain", run)
+		if _, err := p.abort("root", p.now); err != nil {
+			t.Fatal(err)
+		}
+		p.now = p.now.Add(90 * time.Second)
+		p.ends(1, 0)
+		p.starts("uncordon", run)
+		p.ends(0, 0)
+		p.starts("post-check", run)
+		p.ends(0, 0)
+		if p.Result != Aborted || p.Why != "aborted by root" {
 			t.Errorf("%s: %s", p.Result, p.Why)
 		}
 	})
@@ -483,7 +546,7 @@ func TestLate(t *testing.T) {
 		p.ends(1, 10*time.Minute)
 		p.next(p.now)
 		p.due(p.now)
-		if p.Result != Deferred || p.Why != "step pre-check: command 01, /pre-check: exit code 1; then held up for 9m"+agentAway+", and it was too late for another try" {
+		if p.Result != Deferred || p.Why != "step pre-check: command 01, /pre-check: exit code 1; then held up for 9m in all"+agentAway+", and it was too late for another try" {
 			t.Errorf("%s: %s", p.Result, p.Why)
 		}
 	})
@@ -519,7 +582,21 @@ func TestLate(t *testing.T) {
 		p.ends(0, 0)
 		p.starts("post-check", run)
 		p.ends(0, 0)
-		if p.Result != Deferred || p.Why != "step away: command 01, /away: exit code 1; then held up for 9m"+agentAway+", and it was too late for another try" {
+		if p.Result != Deferred || p.Why != "step away: command 01, /away: exit code 1; then held up for 9m in all"+agentAway+", and it was too late for another try" {
+			t.Errorf("%s: %s", p.Result, p.Why)
+		}
+	})
+	t.Run("a step that puts things back, in its own place in such a job", func(t *testing.T) {
+		p := play(t, "move")
+		p.starts("away", run)
+		p.ends(0, 0)
+		p.starts("look", run)
+		p.ends(0, 0)
+		p.starts("back", run)
+		p.ends(1, 10*time.Minute) // it keeps its time, so it can't miss a try
+		p.starts("back", run)
+		p.ends(1, 0)
+		if p.Result != Blocked {
 			t.Errorf("%s: %s", p.Result, p.Why)
 		}
 	})
@@ -678,21 +755,21 @@ func TestHeldUp(t *testing.T) {
 		p := play(t, "k3s")
 		p.now = p.now.Add(long)
 		p.back = p.now
-		deferred(p, "15m1s"+agentAway, "patch")
+		deferred(p, "15m1s in all"+agentAway, "patch")
 		ran(p, "")
 	})
 	t.Run("a check ended while the agent was away", func(t *testing.T) {
 		p := play(t, "k3s")
 		p.starts("pre-check", run)
 		p.ends(0, 8*time.Hour)
-		deferred(p, "8h"+agentAway, "patch")
+		deferred(p, "8h in all"+agentAway, "patch")
 		ran(p, "pre-check")
 	})
 	t.Run("the step before the patch did", func(t *testing.T) {
 		p := play(t, "k3s", "pre-check")
 		p.starts("drain", run)
 		p.ends(0, long)
-		deferred(p, "15m1s"+agentAway, "patch")
+		deferred(p, "15m1s in all"+agentAway, "patch")
 		ran(p, "pre-check drain uncordon post-check")
 	})
 	t.Run("the disk is full before the patch", func(t *testing.T) {
@@ -700,7 +777,7 @@ func TestHeldUp(t *testing.T) {
 		for p.next(p.now); p.Phase == Forward; p.due(p.now) { // each time it tries to write the run down
 			p.now = p.now.Add(retryDisk)
 		}
-		deferred(p, "15m5s"+noRoom, "patch")
+		deferred(p, "15m5s in all"+stoodStill, "patch")
 		ran(p, "pre-check drain uncordon post-check")
 	})
 	t.Run("a bit at a time", func(t *testing.T) {
@@ -709,7 +786,7 @@ func TestHeldUp(t *testing.T) {
 		p.ends(0, 8*time.Minute)
 		p.starts("drain", run)
 		p.ends(0, 8*time.Minute)
-		deferred(p, "16m"+agentAway, "patch")
+		deferred(p, "16m in all"+agentAway, "patch")
 		ran(p, "pre-check drain uncordon post-check")
 	})
 	t.Run("while a step waits for its next try", func(t *testing.T) {
@@ -720,7 +797,7 @@ func TestHeldUp(t *testing.T) {
 		p.now = p.now.Add(time.Minute + long)
 		p.next(p.now)
 		p.due(p.now)
-		deferred(p, "15m1s"+noRoom, "patch")
+		deferred(p, "15m1s in all"+stoodStill, "patch")
 		ran(p, "pre-check drain uncordon post-check")
 	})
 	t.Run("a step never started, because the agent was away", func(t *testing.T) {
@@ -734,7 +811,7 @@ func TestHeldUp(t *testing.T) {
 		p.now = p.now.Add(time.Minute)
 		p.next(p.now)
 		p.due(p.now)
-		deferred(p, "15m1s"+agentAway, "patch")
+		deferred(p, "15m1s in all"+agentAway, "patch")
 		ran(p, "pre-check post-check")
 	})
 	t.Run("halfway through a step with an undo", func(t *testing.T) {
@@ -743,7 +820,7 @@ func TestHeldUp(t *testing.T) {
 		p.ends(0, long)
 		p.starts("failover", run-time.Second)
 		p.ends(0, 0)
-		deferred(p, "15m1s"+agentAway, "patch")
+		deferred(p, "15m1s in all"+agentAway, "patch")
 		if p.Command != 5 || p.Steps[2].Commands != 0 { // check, the next step, hasn't run
 			t.Errorf("%d commands: %+v", p.Command, p.Steps)
 		}
@@ -774,7 +851,7 @@ func TestHeldUp(t *testing.T) {
 		p.next(p.now)
 		p.now = p.now.Add(8 * time.Minute)
 		p.due(p.now)
-		deferred(p, "16m because the agent was away and its files couldn't be written (is the disk full?)", "patch")
+		deferred(p, "16m in all because the agent was away and the machine stood still", "patch")
 	})
 	t.Run("a step couldn't be started, soon after the agent went away", func(t *testing.T) {
 		p := play(t, "k3s", "pre-check")
@@ -812,14 +889,14 @@ func TestHeldUp(t *testing.T) {
 			p.now = p.now.Add(d)
 			p.due(p.now)
 		}
-		deferred(p, "16m because the agent was away and its files couldn't be written (is the disk full?)", "patch")
+		deferred(p, "16m in all because the agent was away and the machine stood still", "patch")
 		ran(p, "pre-check post-check") // it had taken the lease
 	})
 	t.Run("a reboot is the point of no return", func(t *testing.T) {
 		p := play(t, "reboot")
 		p.starts("pre-check", run)
 		p.ends(0, long)
-		deferred(p, "15m1s"+agentAway, "reboot")
+		deferred(p, "15m1s in all"+agentAway, "reboot")
 		ran(p, "pre-check")
 	})
 
@@ -855,8 +932,8 @@ func TestHeldUp(t *testing.T) {
 		p.ends(0, 8*time.Hour)
 		p.starts("post-check", run)
 		p.ends(0, 0)
-		if p.Result != Succeeded || p.Away+p.NoRoom != 0 {
-			t.Errorf("%s: %s, after %s", p.Result, p.Why, p.Away+p.NoRoom)
+		if p.Result != Succeeded || p.Away+p.Waited != 0 {
+			t.Errorf("%s: %s, after %s", p.Result, p.Why, p.Away+p.Waited)
 		}
 	})
 	t.Run("in a job without such a point", func(t *testing.T) {
@@ -868,8 +945,8 @@ func TestHeldUp(t *testing.T) {
 }
 
 // Thousands of runs in which anything goes wrong at any time. Whatever happens, what is written down can be read back, no
-// command with the lease runs in a group whose lease the run hasn't got, the lease is only given back after a closing
-// check that passed, and the machine isn't patched after the run stood still for too long.
+// step on the way forward runs in a group with a lease that the run hasn't got, the lease is only given back after a
+// closing check that passed, and the machine isn't patched after the run stood still for too long.
 func TestRandomRuns(t *testing.T) {
 	c := testConfig(t, rebootFirst)
 	jobs := slices.Sorted(maps.Keys(c.Jobs))
@@ -891,8 +968,11 @@ func TestRandomRuns(t *testing.T) {
 		still := func() (d time.Duration) {
 			if one(20) {
 				d = time.Duration(rnd.IntN(int(10 * time.Minute)))
-				if one(5) {
+				switch rnd.IntN(5) {
+				case 0:
 					d /= 100
+				case 1:
+					d *= 10
 				}
 				now = now.Add(d)
 				trace = append(trace, d.String())

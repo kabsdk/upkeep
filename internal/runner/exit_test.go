@@ -225,7 +225,10 @@ func TestUnitCommand(t *testing.T) {
 
 // What the agent waits for is there first, whatever the disk does with the rest.
 func TestExitFileFirst(t *testing.T) {
-	base := filepath.Join(t.TempDir(), "04")
+	base := started(t)
+	if err := os.Remove(base + ".out"); err != nil {
+		t.Fatal(err)
+	}
 	if err := ended(base, env("exit-code", "exited", "10"), time.Now()); err == nil {
 		t.Error("no error without an output file")
 	}
@@ -238,6 +241,20 @@ func TestExitFileFirst(t *testing.T) {
 	}
 	if e, done, err := readExit(base); err != nil || done || e.Exited {
 		t.Errorf("empty: %+v, %v, %v", e, done, err)
+	}
+}
+
+// Somebody emptied the agent's directory while a command ran, and by now its number is that of another run's command.
+func TestEndedElsewhere(t *testing.T) {
+	base := started(t)
+	if err := os.Remove(base + "." + cmdExt); err != nil {
+		t.Fatal(err)
+	}
+	if err := ended(base, env("success", "exited", "0"), time.Now()); err == nil || !strings.Contains(err.Error(), "its argv is gone") {
+		t.Errorf("err = %v", err)
+	}
+	if _, done, err := readExit(base); done || err != nil {
+		t.Errorf("it wrote down an end: %v", err)
 	}
 }
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# The tests of the command runner and of whole jobs against a real systemd: systemd_test.go in internal/runner and
-# internal/jobs, run as root in a container that boots systemd. Then, under a running command, the container is killed
-# and started again, as after a power cut, and shut down in order and started again.
+# The tests of the command runner, of whole jobs and of the agent's service against a real systemd: systemd_test.go in
+# internal/runner, internal/jobs and internal/agent, run as root in a container that boots systemd. Then, under a running
+# command, the container is killed and started again, as after a power cut, and shut down in order and started again.
 # Usage: test/systemd/run.sh [IMAGE] (make systemd-test). IMAGE, or BASE_IMAGE, is almalinux:9 unless given, such as
 # ubuntu:24.04; KEEP=1 leaves the container running.
 set -euo pipefail
@@ -39,10 +39,15 @@ docker exec "$name" systemctl --version | head -1
 
 CGO_ENABLED=0 go test -c -o "$work/runner.test" ./internal/runner
 CGO_ENABLED=0 go test -c -o "$work/jobs.test" ./internal/jobs
+CGO_ENABLED=0 go test -c -o "$work/agent.test" ./internal/agent
 docker cp -q bin/upkeep-agent "$name:/usr/bin/upkeep-agent"
 docker cp -q "$work/runner.test" "$name:/usr/bin/runner.test"
 docker cp -q "$work/jobs.test" "$name:/usr/bin/jobs.test"
-docker exec "$name" chown root:root /usr/bin/upkeep-agent /usr/bin/runner.test /usr/bin/jobs.test
+docker cp -q "$work/agent.test" "$name:/usr/bin/agent.test"
+docker cp -q ansible/roles/agent/files/upkeep-agent.service "$name:/etc/systemd/system/upkeep-agent.service"
+docker exec "$name" ln -s upkeep-agent /usr/bin/upkeep
+docker exec "$name" chown root:root /usr/bin/upkeep-agent /usr/bin/runner.test /usr/bin/jobs.test /usr/bin/agent.test \
+	/etc/systemd/system/upkeep-agent.service
 
 part() { # part NAME PATTERN [PROGRAM]: run one part, which must run something and skip nothing
 	docker exec -e UPKEEP_SYSTEMD_TEST="$1" "$name" "/usr/bin/${3:-runner.test}" -test.v -test.timeout 5m -test.run "$2" | tee "$work/log" |
@@ -64,4 +69,10 @@ docker stop -t 60 "$name" >/dev/null
 docker start "$name" >/dev/null
 booted
 part after-shutdown '^TestAfterShutdown$'
+part agent '^TestSystemd' agent.test
+part agent-before-shutdown '^TestServiceBeforeShutdown$' agent.test
+docker stop -t 60 "$name" >/dev/null
+docker start "$name" >/dev/null
+booted
+part agent-after-shutdown '^TestServiceAfterShutdown$' agent.test
 echo "all passed on $base"

@@ -52,14 +52,14 @@ func up(t *testing.T) onMachine {
 	}
 	ctx, kill := context.WithCancel(context.Background())
 	e, err := Open(ctx, r.Config, runner.New(agentconfig.RunsDir, "/usr/bin/upkeep-agent"), slog.New(slog.NewTextHandler(t.Output(), nil)),
-		func(runner.RunID, int, runner.Line) {})
+		new(seen))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return onMachine{e, kill}
 }
 
-func (m onMachine) down() { m.kill(); m.Wait() }
+func (m onMachine) down() { m.kill(); m.Close() }
 
 func TestSystemdJobs(t *testing.T) {
 	if os.Getenv("UPKEEP_SYSTEMD_TEST") != "jobs" {
