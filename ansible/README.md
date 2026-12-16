@@ -7,7 +7,7 @@ hand or from the UI (decision 18 in `docs/decisions.md`).
 
 | Role | Does |
 | --- | --- |
-| `kabsdk.upkeep.agent` | Installs `upkeep-agent` and writes `/etc/upkeep/agent.yaml` from variables. The agent checks every new config before it replaces the old one. |
+| `kabsdk.upkeep.agent` | Installs `upkeep-agent`, writes `/etc/upkeep/agent.yaml` from variables, and runs the agent as a service. The agent checks every new config before it replaces the old one. |
 
 The roles' variables are in each role's `meta/argument_specs.yml`, and `ansible-doc -t role kabsdk.upkeep.agent`
 shows them.
@@ -73,8 +73,14 @@ or Ubuntu without one, the role installs `dbus`. There it also writes `/etc/need
 `needrestart` restarts services after every apt install, also those of `unattended-upgrades`, and would otherwise kill a
 command that is running at the time. The role is tested on AlmaLinux 9 and Ubuntu 24.04.
 
-The role runs the agent program once before it installs it, from Ansible's temporary directory on the machine. If that
-is on a file system that is mounted `noexec`, set another one with `ansible_remote_tmp`.
+**When the agent restarts.** The role restarts it when its program, config or service changed, and when `upkeep status`
+says that it runs with an older one, as after a run that was cut off. A job that is running carries on meanwhile. The
+role fails if the agent doesn't run afterwards, and shows what the agent says about it.
+
+**An update.** The role runs a new agent program once before it installs it, from Ansible's temporary directory on the
+machine, to see whether it can use the config that the run would write. If not, the old program, its config and the
+running agent stay as they are. If that directory is on a file system that is mounted `noexec`, set another one with
+`ansible_remote_tmp`.
 
 The inventory name is the agent's name, and must be its full DNS name. Install the jobs' scripts before the role
 runs: the agent refuses a command whose file isn't there, isn't root's, or can be written by anyone but root.

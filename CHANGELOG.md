@@ -4,10 +4,20 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+- The agent runs as a service, `upkeep-agent`, which the Ansible role installs, starts, and restarts when its program,
+  config or service changed. A job that is running carries on meanwhile. A new program is checked with the new config
+  before either is put in place. If the agent can't use its config it says why in the journal, and starts by itself once
+  that is repaired. It waits for a disk that is mounted at `/var/lib/upkeep`.
+- `upkeep run`, `watch`, `abort`, `unblock` and `status`, for root on the machine, over a local socket (decision 26). An
+  unblock is a run of its own, marked as such.
+- The job log in the systemd journal, with fields such as `UPKEEP_RUN` and `UPKEEP_RESULT`: every run, step and command,
+  who asked, and what was refused (decision 20).
+- A run that stood still for some minutes during a step's tries no longer blocks the agent if one late try still fitted in
+  (decision 28), and a full disk is only named as the cause if a write has failed.
 - Jobs: the agent can run a whole job on a single machine, with exit codes, timeouts, tries, facts, undo steps, the
   closing check, abort and blocked as decision 21 says. After a restart it carries on where it was; an unexpected reboot
   ends the run. A run keeps the steps it started with when the config changes, and waits when the disk is full. Its result
-  says which step, try and command it was, and who asked for a reboot that hasn't happened. Nothing starts a job yet. A
+  says which step, try and command it was, and who asked for a reboot that hasn't happened. A
   job that needs a group's lease is refused, and a reboot step is skipped as "reboot pending", until the agent can do
   them.
 - `check-config` warns about a step with `retry` whose `timeout` is so long that one try that hangs is its only one.
@@ -17,7 +27,7 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 - The command runner: each command runs in its own transient systemd unit, with its output and how it ended in files in
   the run's folder, and carries on when the agent, systemd or the D-Bus bus restarts. No command is started twice, and
   one that was stopped has failed, whatever its exit code. Commands get `HOME=/root`, `USER` and `LOGNAME`. The agent checks the program's file again right before each
-  start. Nothing uses the runner yet. It needs systemd 236 or newer and the D-Bus system bus, and is tested against
+  start. It needs systemd 236 or newer and the D-Bus system bus, and is tested against
   systemd 252 and 255 with `make systemd-test`.
 - The agent keeps its files in `/var/lib/upkeep` on every machine. `paths.state` and `runs.spool` are gone from its
   config, which is refused if it still has them (decision 27).

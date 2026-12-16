@@ -4,8 +4,12 @@ import (
 	"bytes"
 	"errors"
 	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestFields(t *testing.T) {
@@ -28,6 +32,31 @@ func TestFields(t *testing.T) {
 			t.Errorf("%s: %d bytes, ending in %q", level, len(s), s[len(s)-60:])
 		}
 	}
+}
+
+// The journal's socket is made again while the agent runs, as when systemd is updated.
+func TestSocketMadeAgain(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "socket")
+	log := slog.New(&handler{to: to(path)})
+	for range 2 {
+		conn, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Name: path, Net: "unixgram"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		log.Info("ready")
+		b := make([]byte, 1000)
+		if err := conn.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := conn.Read(b); err != nil || !strings.Contains(string(b[:n]), "MESSAGE=ready\n") {
+			t.Errorf("%q, %v", b[:n], err)
+		}
+		conn.Close()
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	log.Info("nobody hears this, and it doesn't hurt")
 }
 
 // Without a journal, as in a terminal, the log goes to stderr.

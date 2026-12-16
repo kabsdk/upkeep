@@ -580,7 +580,15 @@ Decided by the owner, 16 December 2026.
 - **Why:** a command lives in its own unit (decision 17), so a lost terminal
   never stopped one. Ctrl+C that does would make two ways to leave behave
   differently, and people press it out of habit.
-- **Rejected:** Ctrl+C aborts the job.
+- **`upkeep watch`** shows the run that is going on again, after Ctrl+C or from
+  another terminal. **`upkeep status`** says what is running, whether the agent is
+  blocked and why, and how each job ended last. Until the UI is there, nothing
+  else shows that in one place.
+- **`upkeep unblock`** runs the closing check as a run of its own. If `patch #15`
+  blocked the agent, `patch #16` is the unblock: only that check, marked as such,
+  and not counted as a patch. `patch #15` stays Blocked in the history.
+- **Rejected:** Ctrl+C aborts the job. The unblock as a part of `patch #15`: a run
+  that had ended would change afterwards.
 
 ### 27. The agent's files are always in `/var/lib/upkeep`
 
@@ -590,8 +598,8 @@ Decided by the owner, 16 December 2026.
   it keeps are in `/var/lib/upkeep` on every machine. `paths.state` and
   `runs.spool` are gone from the config.
 - **Another disk** is mounted there, or at `runs` in it. The agent's unit waits
-  for either (`RequiresMountsFor=/var/lib/upkeep/runs`, with increment 3b), or the
-  agent would start with an empty directory. A disk that is mounted over files in
+  for either (`RequiresMountsFor=/var/lib/upkeep/runs`), or the agent would start
+  with an empty directory. A disk that is mounted over files in
   use hides them in the same way, so they are copied to it first.
 - **Why:** those files say whether the machine is blocked and which run is going
   on. With a setting, a change of config could make the agent lose a run that was
@@ -614,6 +622,10 @@ Decided by the owner, 16 December 2026.
   only because the run stood still, ends the run in the same way. Without this,
   an agent that was away for 10 minutes during a drain would be blocked, and
   after 20 minutes it wouldn't.
+- **A job without a point of no return,** such as one that moves a VM away and
+  back, can be put back at any step. So if one of its steps with the lease misses
+  its next try, that ends the run as Deferred too. Without the lease, as in a
+  backup, there is nothing to put back, and the step has failed.
 - **Past that point the run goes on,** however late it is: the machine is half
   changed, and finishing is the way back.
 - **No setting,** until somebody needs another time.

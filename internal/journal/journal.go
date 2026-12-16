@@ -13,6 +13,7 @@ import (
 	"net"
 	"os"
 	"strings"
+	"time"
 )
 
 const (
@@ -24,11 +25,25 @@ const (
 // Logger writes to the journal if systemd has connected stderr to it, as it does for a service, and else to stderr.
 func Logger(stderr io.Writer, getenv func(string) string) *slog.Logger {
 	if getenv("JOURNAL_STREAM") != "" {
-		if conn, err := net.DialUnix("unixgram", nil, &net.UnixAddr{Name: socket, Net: "unixgram"}); err == nil {
-			return slog.New(&handler{to: conn})
-		}
+		return slog.New(&handler{to: to(socket)})
 	}
 	return slog.New(slog.NewTextHandler(stderr, nil))
+}
+
+// to is the journal's socket. Every entry connects anew: a job may update systemd, which makes the socket again.
+type to string
+
+func (path to) Write(entry []byte) (int, error) {
+	conn, err := net.DialUnix("unixgram", nil, &net.UnixAddr{Name: string(path), Net: "unixgram"})
+	if err != nil {
+		return 0, err
+	}
+	defer conn.Close()
+	// A run waits for this, and goes on without it if the journal hangs.
+	if err := conn.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		return 0, err
+	}
+	return conn.Write(entry)
 }
 
 // handler gives every attribute of a record a field of its own: run is UPKEEP_RUN. journalctl shows only the message
