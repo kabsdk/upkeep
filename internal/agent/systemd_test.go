@@ -341,6 +341,50 @@ func TestSystemdBlocked(t *testing.T) {
 	}
 }
 
+// The agent runs with the service that systemd has read, and that may be an older one than the file on the disk. It says so
+// also if it started after the file had changed, and after systemd has read it.
+func TestSystemdOlderService(t *testing.T) {
+	needs(t, "agent")
+	setUp(t)
+	b, err := os.ReadFile(serviceFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const changed = "Changed:  " + serviceFile + " isn't the one that the agent started with. To use it: sudo systemctl daemon-reload && sudo upkeep-agent check-config && "
+	older := func() bool { out, _ := sh(t, "/usr/bin/upkeep", "status"); return strings.Contains(out, changed) }
+	pid := func() string {
+		return strings.TrimSpace(must(t, "systemctl", "show", "-p", "MainPID", "--value", service))
+	}
+	if older() {
+		t.Error("it says so at once")
+	}
+	write(t, serviceFile, string(b)+"# changed\n", 0o644)
+	defer func() {
+		write(t, serviceFile, string(b), 0o644)
+		must(t, "systemctl", "daemon-reload")
+		must(t, "systemctl", "restart", service)
+	}()
+	if !older() {
+		t.Error("it doesn't say that the file has changed")
+	}
+	was := pid()
+	must(t, "kill", "-KILL", was)
+	until(t, "the agent is back", func() bool {
+		out, _ := sh(t, "/usr/bin/upkeep", "status")
+		return pid() != was && strings.Contains(out, "Running:")
+	})
+	for _, when := range []string{"it started again", "systemd has read the file"} {
+		if !older() {
+			t.Errorf("after %s, it doesn't say that it runs with the older service", when)
+		}
+		must(t, "systemctl", "daemon-reload")
+	}
+	must(t, "systemctl", "restart", service)
+	if older() {
+		t.Error("it still says so after the restart")
+	}
+}
+
 // The agent can't read back where a run was. Whoever watches hears that, and how it ends.
 func TestSystemdUnreadable(t *testing.T) {
 	needs(t, "agent")

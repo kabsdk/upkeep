@@ -198,11 +198,13 @@ func TestUnblockAborted(t *testing.T) {
 		at      time.Duration
 		notMade bool // the check can't start, because the disk is full
 		restart bool // while it is being aborted
+		forget  bool // agent.json is gone before that, and the agent restarts
 	}{
-		"while it waits for the disk": {time.Second, true, false},
-		"under the check":             {500 * time.Millisecond, false, false},
-		"and then a restart":          {500 * time.Millisecond, false, true},
-		"between two tries":           {10 * time.Second, false, false},
+		"while it waits for the disk":  {time.Second, true, false, false},
+		"under the check":              {500 * time.Millisecond, false, false, false},
+		"and then a restart":           {500 * time.Millisecond, false, true, false},
+		"between two tries":            {10 * time.Second, false, false, false},
+		"after agent.json was deleted": {500 * time.Millisecond, false, false, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -216,6 +218,11 @@ func TestUnblockAborted(t *testing.T) {
 				}
 				id := m.unblock()
 				time.Sleep(c.at)
+				if c.forget {
+					m.down()
+					m.forget()
+					m.up()
+				}
 				if err := m.Abort(t.Context(), id, "kabs as root"); err != nil {
 					t.Fatal(err)
 				}

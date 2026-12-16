@@ -44,7 +44,15 @@ func Daemon(ctx context.Context, log *slog.Logger) error {
 	}
 	files := []file{{agentconfig.DefaultPath, r.Sum}}
 	if b, err := os.ReadFile(serviceFile); err == nil {
-		files = append(files, file{serviceFile, sha256.Sum256(b)})
+		f := file{serviceFile, sha256.Sum256(b)}
+		old, err := runner.OldService(ctx)
+		if err != nil {
+			log.Warn("can't tell whether systemd has read the agent's service file since it changed", "error", err)
+		}
+		if old {
+			f.sum = [sha256.Size]byte{} // the agent runs with one that isn't there any more
+		}
+		files = append(files, f)
 	}
 	ctx, stop := context.WithCancel(ctx)
 	h := new(hub)

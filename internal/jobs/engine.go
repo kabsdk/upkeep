@@ -156,6 +156,9 @@ func (e *Engine) recall() error {
 		case r.Result != "" || r.Command == 0 && r.Unblocks == nil: // it has ended, or never began
 		case e.agent.Current == nil:
 			e.agent.Current = &id
+			if r.Unblocks != nil { // until it has passed
+				e.agent.block(*r.Unblocks, "agent.json is gone, and "+id.Title()+" hasn't unblocked it yet", r.Started)
+			}
 		default:
 			e.agent.block(id, "agent.json is gone, and two runs haven't ended", time.Now())
 		}
@@ -680,10 +683,10 @@ func (e *Engine) drive(ctx context.Context, r *Run) {
 			}
 		case r.Running:
 			r.begun = true
+			e.waits("")
 			exit, err := e.command(ctx, r, next)
 			switch now := time.Now(); {
 			case err == nil:
-				e.waits("")
 				r.report(filepath.Join(e.commands.Dir(r.ID), fmt.Sprintf("%02d.facts", r.Command)), now)
 				r.ended(exit, now)
 			case !errors.Is(err, runner.ErrNotMade): // ctx ended

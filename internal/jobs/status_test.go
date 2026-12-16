@@ -102,9 +102,19 @@ func TestStatusOfTrouble(t *testing.T) {
 		if r := running(); r.Try != 2 || r.Failed == "" || !r.NextTry.IsZero() || r.Stuck != "it waits, because a command can't be started: its files can't be made: no space left on device" {
 			t.Errorf("the command's files: %+v", r)
 		}
+		m.cmds.set(func(f *fakeCommands) { f.notMade = 1; f.takes = time.Minute })
+		time.Sleep(30 * time.Second)
+		if r := running(); r.Stuck != "" || r.Try != 2 {
+			t.Errorf("there is room again, and the command runs: %+v", r)
+		}
+		m.Wait()
+
+		m.cmds.set(func(f *fakeCommands) { f.exits["dump"] = []int{1}; f.takes = time.Second })
+		id = m.start("backup")
+		time.Sleep(time.Minute)
 		room := m.full(m.runFile(id))
-		m.cmds.set(func(f *fakeCommands) { f.notMade = 0; f.takes = time.Minute })
-		time.Sleep(10 * time.Second)
+		m.cmds.set(func(f *fakeCommands) { f.takes = time.Minute })
+		time.Sleep(10 * time.Minute)
 		if r := running(); !strings.HasPrefix(r.Stuck, "it waits, because where it is can't be written down: ") {
 			t.Errorf("the run's file: %+v", r)
 		}
