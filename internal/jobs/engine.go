@@ -380,7 +380,7 @@ func (e *Engine) resume() error {
 	if r.BootID != e.bootID {
 		r.rebooted(e.bootID, time.Now())
 	}
-	r.resumed(time.Now())
+	r.back = time.Now()
 	e.spawn(r)
 	return nil
 }
@@ -442,7 +442,7 @@ func (r *Run) usable(id runner.RunID) error {
 // placed says whether a run is at a place in its plan that it can have come to, as far as it relies on that.
 func (r *Run) placed() bool {
 	if len(r.Steps) != len(r.Plan.Steps) || r.Step < 0 || r.Step >= len(r.Steps) || r.Try < 0 || r.Command < 0 || r.Next < 0 ||
-		r.Used < 0 || r.HeldUp < 0 {
+		r.Used < 0 || r.Away < 0 || r.NoRoom < 0 {
 		return false
 	}
 	s := r.Plan.Steps[r.Step]

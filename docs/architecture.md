@@ -188,8 +188,8 @@ whoever controls it, can start every other job at any time.
   gets SIGTERM, then SIGKILL after 30 seconds.
 
 **When a run ends early.** A script can end it (exit 11 or 12), a person can
-abort it, the lease may not be free, and a step without the lease can fail.
-Then the agent puts back what was done:
+abort it, the lease may not be free, a step without the lease can fail, and the
+run can be held up for too long. Then the agent puts back what was done:
 
 1. After an abort, a step that has an undo step, or is one, finishes the try it
    is in: a whole failover is easier to put back than half of one. That can take
@@ -338,16 +338,21 @@ room on the disk, that time doesn't count for a step's `timeout`; only the
 command that ran meanwhile has used its own. The closing check, and the steps
 that put something back, also keep all the time of their `retry`: they bring the
 machine back, and are as good an hour later. No other step is tried again later
-than its `retry` says, because nobody expects it to change the machine then. It
-has failed.
+than its `retry` says, because nobody expects it to change the machine then. From
+the point of no return on, it has failed. Before that the run was held up.
 
 **A run that was held up.** If a run stood still for more than 15 minutes in all
 before its point of no return, because the agent was away or the disk was full,
 it ends as Deferred, and what was done is put back. Its checks are old by then,
 and it may be the middle of the day. As after an abort, a step with an undo step
-finishes the try it is in first. Past the point of no return, and in a job
-without one, the run goes on however late it is
-([decision 28](decisions.md)).
+finishes the try it is in first. The same goes for a step that has failed, and
+then missed its next try because the run stood still: otherwise a short while of
+standing still would block the agent, and a long one wouldn't. Past the point of
+no return, the run goes on however late it is ([decision 28](decisions.md)).
+
+A job without a point of no return goes on too. If one of its steps with the
+lease misses its next try, what was done is put back as well; a step without the
+lease has failed.
 
 **Files that can't be read.** If the agent can't read back the run that was going
 on, it is blocked, because nobody knows whether the machine is half changed. If

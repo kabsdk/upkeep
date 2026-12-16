@@ -210,7 +210,7 @@ func (m *machine) start(job string) runner.RunID {
 func (m *machine) read(id runner.RunID) Run {
 	m.t.Helper()
 	var r Run
-	if err := readJSON(m.runFile(id), &r); err != nil {
+	if err := errors.Join(readJSON(m.runFile(id), &r), r.usable(id)); err != nil {
 		m.t.Fatal(err)
 	}
 	return r
@@ -593,7 +593,8 @@ func TestUsable(t *testing.T) {
 		"no such phase":                     func(r *Run) { r.Phase = "resting" },
 		"putting back, and nobody says why": func(r *Run) { r.Step, r.Phase = 4, Back },
 		"a time below zero":                 func(r *Run) { r.Used = -1 },
-		"held up for less than no time":     func(r *Run) { r.HeldUp = -1 },
+		"away for less than no time":        func(r *Run) { r.Away = -1 },
+		"no room for less than no time":     func(r *Run) { r.NoRoom = -1 },
 		"a command in no try":               func(r *Run) { r.Running = true },
 		"a command of a reboot step":        func(r *Run) { r.Step, r.Try, r.Running = 3, 1, true },
 		"in the middle of a reboot step":    func(r *Run) { r.Step, r.Try = 3, 1 },
@@ -998,7 +999,7 @@ func TestDiskFullForHours(t *testing.T) {
 				time.Sleep(8 * time.Hour)
 				room()
 				m.Wait()
-				if r := m.read(id); r.Result != Deferred || !strings.HasPrefix(r.Why, "held up for 15m") || m.cmds.steps() != "pre-check drain uncordon post-check" || m.agent.Blocked != nil {
+				if r := m.read(id); r.Result != Deferred || !strings.HasPrefix(r.Why, "held up for 15m") || !strings.Contains(r.Why, " because its files couldn't be written (is the disk full?); its checks are old by now, so step patch isn't started until the job runs again") || m.cmds.steps() != "pre-check drain uncordon post-check" || m.agent.Blocked != nil {
 					t.Errorf("%s: %s: %s", r.Result, r.Why, m.cmds.steps())
 				}
 			})
@@ -1020,7 +1021,8 @@ func TestAwayTwice(t *testing.T) {
 		}
 		m.Wait()
 		m.down()
-		if r := m.read(id); r.Result != Deferred || m.cmds.steps() != "pre-check drain uncordon post-check" {
+		if r := m.read(id); r.Result != Deferred || m.cmds.steps() != "pre-check drain uncordon post-check" ||
+			r.Why != "held up for 15m59s because the agent was away; its checks are old by now, so step patch isn't started until the job runs again" {
 			t.Errorf("%s: %s: %s", r.Result, r.Why, m.cmds.steps())
 		}
 	})

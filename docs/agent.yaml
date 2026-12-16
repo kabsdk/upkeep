@@ -106,13 +106,14 @@ checks: &checks
 #                 decides whether the next member may go, and `upkeep unblock`
 #                 runs it again.
 #   undo: NAME    The later step that puts back what this one did. It also runs
-#                 when the run ends early: by exit 11 or 12, by an abort, or
-#                 because a step without the lease failed. `undo: none` says
-#                 that there is nothing to put back, as after a check.
+#                 when the run ends early: by exit 11 or 12, by an abort,
+#                 because a step without the lease failed, or because the run
+#                 was held up for too long. `undo: none` says that there is
+#                 nothing to put back, as after a check.
 #                 The first step with the lease and without an undo, such as a
-#                 patch, is the point of no return: once it has started nobody
-#                 can abort the run, and after its first command 12 is a
-#                 failure and 11 means go on.
+#                 patch, is the point of no return: once its first command has
+#                 started nobody can abort the run, and after that command 12
+#                 is a failure and 11 means go on.
 #   timeout: 1h   For one try of the step, all its commands together. With
 #                 retry, give it a much shorter one, such as 2m for a check: a
 #                 try that hangs takes all of it.

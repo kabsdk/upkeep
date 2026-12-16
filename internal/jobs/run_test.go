@@ -1,7 +1,10 @@
 package jobs
 
 import (
+	"encoding/json"
 	"fmt"
+	"maps"
+	"math/rand/v2"
 	"slices"
 	"strings"
 	"testing"
@@ -65,9 +68,18 @@ const testJobs = `
       - {name: copy, run: [/copy]}
 `
 
-func testConfig(t testing.TB) *agentconfig.Config {
+// rebootFirst is a job whose first step with the lease is a reboot, which this version skips.
+const rebootFirst = `  first:
+    steps:
+      - {name: pre-check, run: [/pre-check]}
+      - {name: reboot, lease: true, reboot: if_requested}
+      - {name: patch, lease: true, run: [/patch]}
+      - {name: post-check, lease: true, run: [/post-check], retry: {every: 30s, for: 1m}}
+`
+
+func testConfig(t testing.TB, more ...string) *agentconfig.Config {
 	t.Helper()
-	c, err := agentconfig.Parse([]byte("version: 1\nagent_name: app01.example.com\nupkeep_server: {name: patch01.example.com}\njobs:" + testJobs))
+	c, err := agentconfig.Parse([]byte("version: 1\nagent_name: app01.example.com\nupkeep_server: {name: patch01.example.com}\njobs:" + testJobs + strings.Join(more, "")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,6 +132,9 @@ func (s *simulation) run(t *testing.T, r *Run) {
 	for range 1000 {
 		a := r.next(s.now)
 		r.due(s.now)
+		if err := r.usable(r.ID); err != nil {
+			t.Fatalf("it can't be read back: %v: %+v", err, r)
+		}
 		r.begun = r.Running
 		at := "wait"
 		if a.argv != nil {
@@ -337,6 +352,12 @@ type player struct {
 	now time.Time
 }
 
+// Why a run was held up.
+const (
+	agentAway = " because the agent was away"
+	noRoom    = " because its files couldn't be written (is the disk full?)"
+)
+
 // starts checks that a command of a step is started now, and how long it gets.
 func (p *player) starts(step string, timeout time.Duration) {
 	p.Helper()
@@ -356,6 +377,9 @@ func (p *player) ends(code int, away time.Duration) {
 	e := exit(code)
 	e.At = p.now.Add(time.Second)
 	p.now = e.At.Add(away)
+	if away > 0 {
+		p.back = p.now
+	}
 	p.ended(e, p.now)
 }
 
@@ -379,21 +403,28 @@ func TestLate(t *testing.T) {
 		p.starts("drain", run)
 		return p
 	}
-	// blocked checks that the run has ended because it was too late to try drain again.
-	blocked := func(p *player) {
+	// turnsBack checks that the run puts things back because it was too late to try drain again.
+	turnsBack := func(p *player, heldUp string) {
 		p.Helper()
 		p.next(p.now)
 		p.due(p.now)
-		if p.Result != Blocked || p.Running || p.Command != 2 || p.Why != "step drain: command 02, /drain: exit code 1; by the time the agent could try again, it was too late for that" {
-			p.Errorf("command %d, %s: %s", p.Command, p.Result, p.Why)
+		if p.Running || p.Command != 2 {
+			p.Errorf("command %d, running: %v", p.Command, p.Running)
+		}
+		p.starts("uncordon", run)
+		p.ends(0, 0)
+		p.starts("post-check", run)
+		p.ends(0, 0)
+		if p.Result != Deferred || p.Why != "step drain: command 02, /drain: exit code 1; then held up for "+heldUp+", and it was too late for another try" {
+			p.Errorf("%s: %s", p.Result, p.Why)
 		}
 	}
 
 	t.Run("a step fails while the agent is away for longer than its retry", func(t *testing.T) {
 		p := drain(t)
 		p.ends(1, 10*time.Minute)
-		blocked(p)
-		if rec := p.Steps[1]; rec.Ended.Sub(rec.Started) < 10*time.Minute || !rec.Failed {
+		turnsBack(p, "9m"+agentAway) // the wait for its next try isn't standing still
+		if rec := p.Steps[1]; rec.Ended.Sub(rec.Started) < 10*time.Minute || rec.Failed || rec.Note != "command 02, /drain: exit code 1" {
 			t.Errorf("%+v", rec)
 		}
 	})
@@ -402,7 +433,8 @@ func TestLate(t *testing.T) {
 		p.ends(1, 0)
 		p.waits(time.Minute)
 		p.now = p.now.Add(10 * time.Minute)
-		blocked(p)
+		p.back = p.now
+		turnsBack(p, "9m"+agentAway)
 	})
 	t.Run("the disk is full before its second try, for longer than its retry", func(t *testing.T) {
 		p := drain(t)
@@ -413,7 +445,7 @@ func TestLate(t *testing.T) {
 			t.Fatalf("%+v", a)
 		}
 		p.now = p.now.Add(10 * time.Minute)
-		blocked(p)
+		turnsBack(p, "10m"+noRoom)
 	})
 	t.Run("and for less than that", func(t *testing.T) {
 		p := drain(t)
@@ -440,7 +472,54 @@ func TestLate(t *testing.T) {
 		p.ends(0, 0)
 		p.starts("post-check", run)
 		p.ends(0, 0)
-		if p.Result != Failed || p.Why != "step patch: command 03, /patch 1: it doesn't exist; by the time the agent could try again, it was too late for that; the step has changed nothing" {
+		if p.Result != Deferred || p.Why != "step patch: command 03, /patch 1: it doesn't exist; then held up for 9m"+noRoom+", and it was too late for another try" {
+			t.Errorf("%s: %s", p.Result, p.Why)
+		}
+	})
+	t.Run("a check before the lease", func(t *testing.T) {
+		p := play(t, "k3s")
+		p.Plan.Steps[0].Every, p.Plan.Steps[0].For = time.Minute, 5*time.Minute
+		p.starts("pre-check", run)
+		p.ends(1, 10*time.Minute)
+		p.next(p.now)
+		p.due(p.now)
+		if p.Result != Deferred || p.Why != "step pre-check: command 01, /pre-check: exit code 1; then held up for 9m"+agentAway+", and it was too late for another try" {
+			t.Errorf("%s: %s", p.Result, p.Why)
+		}
+	})
+	t.Run("the patch has started", func(t *testing.T) {
+		p := drain(t)
+		p.ends(0, 0)
+		p.starts("patch", run)
+		p.ends(1, 10*time.Minute)
+		p.next(p.now)
+		p.due(p.now)
+		if p.Result != Blocked || p.Why != "step patch: command 03, /patch 1: exit code 1; by the time the agent could try again, it was too late for that" {
+			t.Errorf("%s: %s", p.Result, p.Why)
+		}
+	})
+	t.Run("a job without the lease", func(t *testing.T) {
+		p := play(t, "backup")
+		p.starts("dump", run)
+		p.ends(1, 2*time.Hour)
+		p.next(p.now)
+		p.due(p.now)
+		if p.Result != Failed || p.Why != "step dump: command 01, /dump: exit code 1; by the time the agent could try again, it was too late for that" {
+			t.Errorf("%s: %s", p.Result, p.Why)
+		}
+	})
+	t.Run("with the lease, in a job without a point of no return", func(t *testing.T) {
+		p := play(t, "move")
+		p.Plan.Steps[0].Every, p.Plan.Steps[0].For = time.Minute, 5*time.Minute
+		p.starts("away", run)
+		p.ends(1, 10*time.Minute)
+		p.next(p.now)
+		p.due(p.now)
+		p.starts("back", run)
+		p.ends(0, 0)
+		p.starts("post-check", run)
+		p.ends(0, 0)
+		if p.Result != Deferred || p.Why != "step away: command 01, /away: exit code 1; then held up for 9m"+agentAway+", and it was too late for another try" {
 			t.Errorf("%s: %s", p.Result, p.Why)
 		}
 	})
@@ -518,7 +597,7 @@ func TestLate(t *testing.T) {
 			p := healthy(t, []string{"/post-check"})
 			p.starts("post-check", 2*time.Minute)
 			p.now = start.Add(9 * time.Hour)
-			p.resumed(p.now)
+			p.back = p.now
 			p.ended(e, p.now)
 			for range 3 { // it still gets all its tries
 				p.waits(30 * time.Second)
@@ -536,7 +615,7 @@ func TestLate(t *testing.T) {
 		p.starts("post-check", 2*time.Minute)
 		began := p.now
 		p.now = start.Add(9 * time.Hour)
-		p.resumed(p.now)
+		p.back = p.now
 		// It ran for two of the minutes that it has for its tries, so there is no other.
 		p.ended(runner.Exit{Code: -1, Note: runner.NoteTimedOut, At: began.Add(2 * time.Minute)}, p.now)
 		if p.next(p.now); p.Result != Blocked {
@@ -564,7 +643,7 @@ func TestHeldUp(t *testing.T) {
 	long, short := maxHeldUp+time.Second, maxHeldUp-time.Second
 	deferred := func(p *player, d, step string) {
 		p.Helper()
-		why := "held up for " + d + ", because the agent was away or the disk was full; after more than 15m, step " + step + " isn't started any more"
+		why := "held up for " + d + "; its checks are old by now, so step " + step + " isn't started until the job runs again"
 		for p.next(p.now); p.Result == ""; p.next(p.now) {
 			p.due(p.now)
 			p.begun = true
@@ -598,21 +677,22 @@ func TestHeldUp(t *testing.T) {
 	t.Run("before its first command", func(t *testing.T) {
 		p := play(t, "k3s")
 		p.now = p.now.Add(long)
-		deferred(p, "15m1s", "patch")
+		p.back = p.now
+		deferred(p, "15m1s"+agentAway, "patch")
 		ran(p, "")
 	})
 	t.Run("a check ended while the agent was away", func(t *testing.T) {
 		p := play(t, "k3s")
 		p.starts("pre-check", run)
 		p.ends(0, 8*time.Hour)
-		deferred(p, "8h", "patch")
+		deferred(p, "8h"+agentAway, "patch")
 		ran(p, "pre-check")
 	})
 	t.Run("the step before the patch did", func(t *testing.T) {
 		p := play(t, "k3s", "pre-check")
 		p.starts("drain", run)
 		p.ends(0, long)
-		deferred(p, "15m1s", "patch")
+		deferred(p, "15m1s"+agentAway, "patch")
 		ran(p, "pre-check drain uncordon post-check")
 	})
 	t.Run("the disk is full before the patch", func(t *testing.T) {
@@ -620,7 +700,7 @@ func TestHeldUp(t *testing.T) {
 		for p.next(p.now); p.Phase == Forward; p.due(p.now) { // each time it tries to write the run down
 			p.now = p.now.Add(retryDisk)
 		}
-		deferred(p, "15m5s", "patch")
+		deferred(p, "15m5s"+noRoom, "patch")
 		ran(p, "pre-check drain uncordon post-check")
 	})
 	t.Run("a bit at a time", func(t *testing.T) {
@@ -629,7 +709,7 @@ func TestHeldUp(t *testing.T) {
 		p.ends(0, 8*time.Minute)
 		p.starts("drain", run)
 		p.ends(0, 8*time.Minute)
-		deferred(p, "16m", "patch")
+		deferred(p, "16m"+agentAway, "patch")
 		ran(p, "pre-check drain uncordon post-check")
 	})
 	t.Run("while a step waits for its next try", func(t *testing.T) {
@@ -640,7 +720,7 @@ func TestHeldUp(t *testing.T) {
 		p.now = p.now.Add(time.Minute + long)
 		p.next(p.now)
 		p.due(p.now)
-		deferred(p, "15m1s", "patch")
+		deferred(p, "15m1s"+noRoom, "patch")
 		ran(p, "pre-check drain uncordon post-check")
 	})
 	t.Run("a step never started, because the agent was away", func(t *testing.T) {
@@ -648,13 +728,13 @@ func TestHeldUp(t *testing.T) {
 		p.Plan.Steps[1].For = 2 * time.Hour
 		p.starts("drain", run)
 		p.now = p.now.Add(long)
-		p.resumed(p.now)
+		p.back = p.now
 		p.ended(runner.Exit{Code: -1, Note: "never started", NeverStarted: true, At: p.now}, p.now)
 		p.waits(time.Minute)
 		p.now = p.now.Add(time.Minute)
 		p.next(p.now)
 		p.due(p.now)
-		deferred(p, "15m1s", "patch")
+		deferred(p, "15m1s"+agentAway, "patch")
 		ran(p, "pre-check post-check")
 	})
 	t.Run("halfway through a step with an undo", func(t *testing.T) {
@@ -663,7 +743,7 @@ func TestHeldUp(t *testing.T) {
 		p.ends(0, long)
 		p.starts("failover", run-time.Second)
 		p.ends(0, 0)
-		deferred(p, "15m1s", "patch")
+		deferred(p, "15m1s"+agentAway, "patch")
 		if p.Command != 5 || p.Steps[2].Commands != 0 { // check, the next step, hasn't run
 			t.Errorf("%d commands: %+v", p.Command, p.Steps)
 		}
@@ -687,6 +767,28 @@ func TestHeldUp(t *testing.T) {
 			t.Errorf("%s: %s", p.Result, p.Why)
 		}
 	})
+	t.Run("the agent was away, and then the disk is full", func(t *testing.T) {
+		p := play(t, "k3s")
+		p.starts("pre-check", run)
+		p.ends(0, 8*time.Minute)
+		p.next(p.now)
+		p.now = p.now.Add(8 * time.Minute)
+		p.due(p.now)
+		deferred(p, "16m because the agent was away and its files couldn't be written (is the disk full?)", "patch")
+	})
+	t.Run("a step couldn't be started, soon after the agent went away", func(t *testing.T) {
+		p := play(t, "k3s", "pre-check")
+		p.Plan.Steps[1].For = 2 * time.Hour
+		p.starts("drain", run)
+		at := p.now.Add(time.Second)
+		p.now = p.now.Add(10 * time.Minute)
+		p.back = p.now
+		p.ended(runner.Exit{Code: -1, Note: "couldn't be started", NeverStarted: true, At: at}, p.now)
+		p.starts("drain", run)
+		if p.Away != 9*time.Minute-time.Second {
+			t.Errorf("away for %s", p.Away)
+		}
+	})
 	t.Run("somebody aborts it between two tries of such a step", func(t *testing.T) {
 		p := play(t, "pg", "pre-check")
 		p.Plan.Steps[1].Every, p.Plan.Steps[1].For = time.Minute, 5*time.Minute
@@ -705,21 +807,38 @@ func TestHeldUp(t *testing.T) {
 		p.starts("pre-check", run)
 		p.ends(0, 8*time.Minute)
 		p.next(p.now)
+		p.back = time.Time{}                                             // the agent's own clock isn't set back
 		for _, d := range []time.Duration{-time.Hour, 8 * time.Minute} { // each time it tries to write the run down
 			p.now = p.now.Add(d)
 			p.due(p.now)
 		}
-		deferred(p, "16m", "patch")
+		deferred(p, "16m because the agent was away and its files couldn't be written (is the disk full?)", "patch")
 		ran(p, "pre-check post-check") // it had taken the lease
 	})
 	t.Run("a reboot is the point of no return", func(t *testing.T) {
 		p := play(t, "reboot")
 		p.starts("pre-check", run)
 		p.ends(0, long)
-		deferred(p, "15m1s", "reboot")
+		deferred(p, "15m1s"+agentAway, "reboot")
 		ran(p, "pre-check")
 	})
 
+	// The agent looks every 200 ms whether a command has ended, so it always sees that a moment late.
+	t.Run("thousands of quick tries", func(t *testing.T) {
+		p := play(t, "k3s", "pre-check")
+		p.Plan.Steps[1].Every, p.Plan.Steps[1].For = time.Second, 12*time.Hour
+		for range 10000 {
+			p.starts("drain", run)
+			e := exit(1)
+			e.At = p.now.Add(time.Second)
+			p.now = e.At.Add(200 * time.Millisecond)
+			p.ended(e, p.now)
+			p.now = p.now.Add(p.next(p.now).wait + 100*time.Millisecond)
+		}
+		p.starts("drain", run)
+		p.ends(0, 0)
+		p.starts("patch", run)
+	})
 	t.Run("not for that long", func(t *testing.T) {
 		p := play(t, "k3s", "pre-check")
 		p.starts("drain", run)
@@ -736,8 +855,8 @@ func TestHeldUp(t *testing.T) {
 		p.ends(0, 8*time.Hour)
 		p.starts("post-check", run)
 		p.ends(0, 0)
-		if p.Result != Succeeded || p.HeldUp != 0 {
-			t.Errorf("%s: %s, after %s", p.Result, p.Why, p.HeldUp)
+		if p.Result != Succeeded || p.Away+p.NoRoom != 0 {
+			t.Errorf("%s: %s, after %s", p.Result, p.Why, p.Away+p.NoRoom)
 		}
 	})
 	t.Run("in a job without such a point", func(t *testing.T) {
@@ -746,6 +865,165 @@ func TestHeldUp(t *testing.T) {
 		p.ends(0, 8*time.Hour)
 		p.starts("copy", run)
 	})
+}
+
+// Thousands of runs in which anything goes wrong at any time. Whatever happens, what is written down can be read back, no
+// command with the lease runs in a group whose lease the run hasn't got, the lease is only given back after a closing
+// check that passed, and the machine isn't patched after the run stood still for too long.
+func TestRandomRuns(t *testing.T) {
+	c := testConfig(t, rebootFirst)
+	jobs := slices.Sorted(maps.Keys(c.Jobs))
+	results := map[Result]int{}
+	for seed := range uint64(20000) {
+		rnd := rand.New(rand.NewPCG(seed, 15))
+		one := func(in int) bool { return rnd.IntN(in) == 0 }
+		r := testRun(c, jobs[rnd.IntN(len(jobs))])
+		n, now, group := r.Plan.NoReturn, start, false
+		var trace []string
+		fail := func(format string, a ...any) {
+			t.Fatalf("seed %d, %s: %s\n%s\n%s: %s", seed, r.ID, fmt.Sprintf(format, a...), strings.Join(trace, " "), r.Result, r.Why)
+		}
+		leased := false         // it has run a command with the lease
+		closed := false         // the last one was a closing check that passed
+		patched := false        // the point of no return has run a command
+		turned := false         // the first one, and it said 11 or 12
+		var stood time.Duration // how long it stood still before that
+		still := func() (d time.Duration) {
+			if one(20) {
+				d = time.Duration(rnd.IntN(int(10 * time.Minute)))
+				if one(5) {
+					d /= 100
+				}
+				now = now.Add(d)
+				trace = append(trace, d.String())
+			}
+			return d
+		}
+		// stands counts it. Moments don't count: see late.
+		stands := func(d time.Duration) {
+			if d >= retryDisk/2 {
+				stood += d
+			}
+		}
+		readable := func() {
+			if err := r.usable(r.ID); err != nil {
+				fail("it can't be read back: %v: %+v", err, r)
+			}
+		}
+		// restart is what is left of the run when the agent comes back.
+		restart := func(begun bool) {
+			b, err := json.Marshal(r)
+			if err != nil {
+				fail("%v", err)
+			}
+			was := r
+			r = new(Run)
+			if err := json.Unmarshal(b, r); err != nil {
+				fail("%v", err)
+			}
+			r.begun, r.back = begun, now
+			group = group || one(4)
+			r.noLease = was.noLease
+			trace = append(trace, "restart")
+		}
+		r.noLease = func() string {
+			if group {
+				return "it can't take it"
+			}
+			return ""
+		}
+		for steps := 0; ; steps++ {
+			if steps > 2000 {
+				fail("it doesn't end")
+			}
+			a := r.next(now)
+			readable()
+			if d := still(); r.WaitUntil.IsZero() {
+				stands(d)
+			} else {
+				stands(d - a.wait)
+				a.wait = max(0, a.wait-d)
+			}
+			r.due(now)
+			readable()
+			if r.Result != "" {
+				break
+			}
+			if one(40) {
+				_, _ = r.abort("root", now)
+				readable()
+				continue
+			}
+			if !r.Running {
+				now = now.Add(a.wait)
+				if one(10) {
+					restart(false)
+				}
+				continue
+			}
+			if one(20) { // its files can't be made
+				now = now.Add(retryDisk)
+				stands(retryDisk)
+				if one(3) {
+					restart(false)
+				}
+				continue
+			}
+			step, name := r.Step, r.Plan.Steps[r.Step].Name
+			withLease := step >= r.Plan.LeaseFrom && step < r.Plan.LeaseTo
+			r.begun = true
+			code := []int{0, 0, 0, 0, 0, 0, 1, 10, 11, 12, timedOut, killed, never}[rnd.IntN(13)]
+			if code != never {
+				if r.Phase == Forward && withLease && group && !leased {
+					fail("step %s runs in a group, without its lease", name)
+				}
+				if r.Phase == Forward && step == n && !patched && stood > maxHeldUp {
+					fail("step %s starts after the run stood still for %s", name, stood)
+				}
+				if r.Phase == Forward && step == n {
+					turned = !patched && (code == exitNothing || code == exitNotNow)
+					patched = true
+				}
+				if withLease {
+					leased, closed = true, step == r.Plan.Closing && (code == 0 || code == exitReboot)
+				}
+			}
+			trace = append(trace, fmt.Sprintf("%s=%d", name, code))
+			now = now.Add(time.Second)
+			switch {
+			case one(40):
+				r.rebooted("another boot", now)
+				trace = append(trace, "reboot")
+				closed = closed && !withLease
+				continue
+			case one(10):
+				restart(true)
+			}
+			e := exit(code)
+			e.At = now
+			d := still()
+			if r.ended(e, now); r.WaitUntil.IsZero() {
+				stands(d)
+			} else {
+				stands(now.Sub(r.WaitUntil))
+			}
+			readable()
+		}
+		results[r.Result]++
+		switch {
+		case r.Held != (r.Result == Blocked):
+			fail("it has the lease: %v", r.Held)
+		case r.Result != Blocked && leased && !closed && r.Plan.Closing >= 0:
+			fail("it has given the lease back without a closing check that passed")
+		case patched && !turned && slices.Contains([]Result{NothingToDo, Deferred, Aborted}, r.Result):
+			fail("it has patched the machine")
+		}
+	}
+	for _, want := range []Result{Succeeded, RebootPending, NothingToDo, Deferred, Aborted, Failed, Blocked} {
+		if results[want] < 200 {
+			t.Errorf("only %d runs %s: %v", results[want], want, results)
+		}
+	}
 }
 
 // An abort while the disk is full, so that the next command could not be started yet.
@@ -826,7 +1104,7 @@ func TestRebootedBeforeTheStart(t *testing.T) {
 			r.due(s.now)
 			r.begun = false
 			r.rebooted("another boot", s.now)
-			r.resumed(s.now)
+			r.back = s.now
 			s.run(t, r)
 			if got := strings.Join(s.trace, " "); got != tc.want || r.Result != tc.as || r.Held != (tc.as == Blocked) || r.Command != len(s.trace) {
 				t.Errorf("%s: %s: %s, %d commands; has the lease: %v", r.Result, r.Why, got, r.Command, r.Held)

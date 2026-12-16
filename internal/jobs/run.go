@@ -109,7 +109,8 @@ type Run struct {
 	StepSince time.Time     `json:"step_since"`          // when the step began, for its retry: see late
 	WaitUntil time.Time     `json:"wait_until,omitzero"` // when the next try starts, while a step waits for it
 	Used      time.Duration `json:"used,omitempty"`      // how long this try's commands have run
-	HeldUp    time.Duration `json:"held_up,omitempty"`   // how long the run stood still before its point of no return: see late
+	Away      time.Duration `json:"away,omitempty"`      // how long it stood still before its point of no return, because the agent was away
+	NoRoom    time.Duration `json:"no_room,omitempty"`   // and because its files couldn't be written: see late
 
 	Held      bool   `json:"held"`                 // the agent has the lease; on a single, the machine may be down
 	RebootBy  string `json:"reboot_by,omitempty"`  // the step that asked for a reboot, which hasn't happened
@@ -162,17 +163,18 @@ func (r *Run) next(now time.Time) action {
 	for r.Result == "" {
 		s := &r.Plan.Steps[r.Step]
 		if r.Try == 0 {
-			r.late(now.Sub(r.Began))
+			r.late(r.Began, now)
 			if r.tooLate(now) {
 				continue
 			}
 		}
-		if r.Phase == Forward && !r.Held && r.Step >= r.Plan.LeaseFrom && r.Step < r.Plan.LeaseTo {
+		if r.Phase == Forward && r.Step >= r.Plan.LeaseFrom && r.Step < r.Plan.LeaseTo && !r.leased() {
 			// Start asked this too, but the config may have changed since.
 			if why := r.noLease(); why != "" {
 				if r.Running {
 					r.takeBack()
 				}
+				r.Held = false // nothing has run with it, so there is nothing to check
 				r.endEarly(Deferred, fmt.Sprintf("step %s needs the lease, and %s", s.Name, why), now)
 				continue
 			}
@@ -190,7 +192,7 @@ func (r *Run) next(now time.Time) action {
 				r.WaitUntil = now.Add(left)
 				return action{wait: left}
 			}
-			r.late(now.Sub(r.WaitUntil))
+			r.late(r.WaitUntil, now)
 			r.startTry(now)
 		}
 		left := s.Timeout - r.Used
@@ -214,7 +216,7 @@ func (r *Run) due(now time.Time) {
 	if !r.Running || r.begun {
 		return
 	}
-	r.late(now.Sub(r.Began))
+	r.late(r.Began, now)
 	r.Began = now
 	if r.tooLate(now) || r.Next > 0 {
 		return
@@ -223,24 +225,51 @@ func (r *Run) due(now time.Time) {
 		r.StepSince, r.Steps[r.Step].Started = now, now
 	} else if since(&r.StepSince, now) > r.Plan.Steps[r.Step].For+slack {
 		r.takeBack()
-		r.stepFailed(r.Steps[r.Step].Note+"; by the time the agent could try again, it was too late for that", now)
+		r.missed(now)
 	}
+}
+
+// missed ends a step whose next try didn't come in time, because the run stood still. Where the run can still turn back
+// this is no failure, or a short while of standing still would end worse than a long one, which tooLate ends (decision
+// 28). A job without the lease has nothing to turn back for, and has failed.
+func (r *Run) missed(now time.Time) {
+	why := r.Steps[r.Step].Note
+	if r.canTurnBack() && (r.Plan.NoReturn >= 0 || r.Held) {
+		r.endEarly(Deferred, r.where(now)+why+"; then "+r.heldUp()+", and it was too late for another try", now)
+		return
+	}
+	r.stepFailed(why+"; by the time the agent could try again, it was too late for that", now)
 }
 
 // late notes that the run stood still for a while: the agent was away, or waited for room on the disk. For the closing
 // check and the steps that put things back, that time doesn't count for their retry: they bring the machine back, and
 // are as good an hour later. Any other step may change the machine, and isn't tried again after the time its owner gave
 // it. Before the point of no return the run may not stand still for long at all: see tooLate.
-func (r *Run) late(by time.Duration) {
-	if by <= 0 {
-		return
-	}
+func (r *Run) late(from, to time.Time) {
+	by := to.Sub(from)
 	if r.Step == r.Plan.Closing || r.isUndo() {
 		r.StepSince = r.StepSince.Add(by)
 	}
-	if r.canTurnBack() {
-		r.HeldUp += by
+	switch {
+	case !r.canTurnBack():
+	case by < retryDisk/2: // the agent always sees the end of a command a moment late, and a step may have thousands
+	case r.back.After(from):
+		r.Away += by
+	default:
+		r.NoRoom += by
 	}
+}
+
+// heldUp says for how long the run stood still before its point of no return, and why.
+func (r *Run) heldUp() string {
+	var why []string
+	if r.Away > 0 {
+		why = append(why, "the agent was away")
+	}
+	if r.NoRoom > 0 {
+		why = append(why, "its files couldn't be written (is the disk full?)")
+	}
+	return "held up for " + show(r.Away+r.NoRoom) + " because " + strings.Join(why, " and ")
 }
 
 // maxHeldUp is how long a run may stand still before its point of no return (decision 28).
@@ -249,14 +278,14 @@ const maxHeldUp = 15 * time.Minute
 // tooLate ends the run early if it was held up for so long that its checks are old, and that this may be a bad moment to
 // patch the machine. As after an abort, a step with an undo finishes the try it is in first.
 func (r *Run) tooLate(now time.Time) bool {
-	if r.Plan.NoReturn < 0 || !r.canTurnBack() || r.HeldUp <= maxHeldUp || r.halfway() {
+	if r.Plan.NoReturn < 0 || !r.canTurnBack() || r.Away+r.NoRoom <= maxHeldUp || r.halfway() {
 		return false
 	}
 	if r.Running {
 		r.takeBack()
 	}
-	r.endEarly(Deferred, fmt.Sprintf("held up for %s, because the agent was away or the disk was full; after more than %s, "+
-		"step %s isn't started any more", show(r.HeldUp), show(maxHeldUp), r.Plan.Steps[r.Plan.NoReturn].Name), now)
+	r.endEarly(Deferred, fmt.Sprintf("%s; its checks are old by now, so step %s isn't started until the job runs again",
+		r.heldUp(), r.Plan.Steps[r.Plan.NoReturn].Name), now)
 	return true
 }
 
@@ -329,7 +358,11 @@ func (r *Run) ended(e runner.Exit, now time.Time) {
 		r.Steps[r.Step].Commands--
 	}
 	if (e.At.IsZero() || e.NeverStarted) && r.back.After(r.Began) { // nobody saw its end, because the agent was away
-		r.late(min(now.Sub(r.Began), r.back.Sub(r.Began)))
+		until := r.back
+		if now.Before(until) {
+			until = now
+		}
+		r.late(r.Began, until)
 	}
 	r.Used += max(0, now.Sub(r.Began))
 	r.Began = now
@@ -496,7 +529,7 @@ func (r *Run) stepPassed(now time.Time) {
 			r.endEarly(Aborted, "aborted by "+r.AbortedBy, now)
 		case r.Step+1 < len(r.Plan.Steps):
 			r.Step++
-			r.Try = 0
+			r.Try, r.Next = 0, 0
 		case r.RebootBy != "":
 			r.finish(RebootPending, now)
 		default:
@@ -517,6 +550,14 @@ func (r *Run) stepFailed(why string, now time.Time) {
 
 func (rec *StepRecord) failed(why string, now time.Time) {
 	rec.Failed, rec.Ended, rec.Note = true, now, why
+}
+
+// leased says whether the run has the lease and has started a command with it. Until then it asks for the lease again
+// before each command: the agent may have restarted with a config that puts the machine in a group. A reboot step
+// doesn't count, because this version skips it.
+func (r *Run) leased() bool {
+	before := r.Steps[r.Plan.LeaseFrom:r.Step]
+	return r.Held && (r.touched() || slices.ContainsFunc(before, func(s StepRecord) bool { return s.Commands > 0 }))
 }
 
 // canTurnBack says whether what the run did can still be put back: the point of no return hasn't started a command.
@@ -566,7 +607,7 @@ func (r *Run) endEarly(as Result, why string, now time.Time) {
 // putBack goes to the next undo step from a step on, in the job's order: one that belongs to a step that has run, and
 // hasn't passed in its own place. After the last one comes the closing check, if the agent has the lease.
 func (r *Run) putBack(from int, now time.Time) {
-	r.Try = 0
+	r.Try, r.Next = 0, 0
 	for next := from; next < len(r.Plan.Steps); next++ {
 		for i, s := range r.Plan.Steps {
 			if s.Undo == next && s.Undo != 0 && r.Steps[i].Commands > 0 && !r.Steps[next].Passed {
@@ -641,15 +682,6 @@ func (r *Run) giveUp(now time.Time) {
 		r.takeBack()
 	}
 	r.endEarly(Aborted, "aborted by "+r.AbortedBy, now)
-}
-
-// resumed takes the run up again after the agent was away. Until the first command with the lease has started, the run
-// asks for the lease again: the config may have put the machine in a group meanwhile.
-func (r *Run) resumed(now time.Time) {
-	r.back = now
-	if r.Result == "" && r.Phase == Forward && r.Step == r.Plan.LeaseFrom && !r.touched() {
-		r.Held = false
-	}
 }
 
 // rebooted ends what was going on when the machine went down without the agent's doing. Nothing is tried again.

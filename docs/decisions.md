@@ -437,11 +437,11 @@ them on 15 December 2026. The full text is in
    started. It has changed nothing, so nobody has to log in because a script
    was missing. The closing check still decides.
 2. **What puts things back.** `undo: failback` names a later step that also
-   runs when the run ends early: by exit 11 or 12, by an abort, or because a
-   step without the lease failed. `undo: none` says that there is nothing to
-   put back, as after a check.
+   runs when the run ends early: by exit 11 or 12, by an abort, because a step
+   without the lease failed, or because the run was held up (decision 28).
+   `undo: none` says that there is nothing to put back, as after a check.
 3. **The point of no return** is the first step with the lease and without an
-   `undo`. Once it has started, a run can't be aborted. Once its first command
+   `undo`. Once its first command has started, a run can't be aborted. Once that
    has passed, exit 11 means go on and 12 is a failure.
 4. **The closing check** is the last step with the lease, with `retry`, which
    also says that it may run again. The lease is never given back without it:
@@ -610,6 +610,10 @@ Decided by the owner, 16 December 2026.
   between two tries.
 - **Why:** a run that passes its checks at 02:00, and then waits until 10:00 for
   room on the disk, would patch and reboot the machine in working hours.
+- **A missed retry.** A step that failed, and missed its next try because the run
+  stood still, ends the run in the same way. Without this, an agent that was away
+  for 10 minutes during a drain would be blocked, and after 20 minutes it
+  wouldn't.
 - **Past that point the run goes on,** however late it is: the machine is half
   changed, and finishing is the way back.
 - **No setting,** until somebody needs another time.

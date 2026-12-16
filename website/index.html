@@ -275,8 +275,8 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
 
   <div class="sub" id="early">
     <h3>When a run ends early</h3>
-    <p>A script can end a run (exit 11 or 12), a person can abort it, the lease may not be free, and a step without
-      the lease can fail. Then the agent puts back what was done: it runs the <code>undo</code> of every step that has started, and if it has the
+    <p>A script can end a run (exit 11 or 12), a person can abort it, the lease may not be free, a step without
+      the lease can fail, and the run can be held up for too long. Then the agent puts back what was done: it runs the <code>undo</code> of every step that has started, and if it has the
       lease, the closing check and the shared checks before it gives the lease back. If putting things back fails, the agent is
       blocked if it has the lease.</p>
     <p><b>After an abort,</b> a step with an <code>undo</code>, or one that puts something back, finishes the try it is in, which can take as long as its
@@ -641,10 +641,12 @@ $ sudo upkeep-agent check-config
       <code>boot_timeout</code> runs out.</li>
     <li><b>The agent itself restarts mid-job.</b> The command keeps running in its own unit, and the agent finds it
       again. The closing check and the steps that put something back lose no time of their <code>retry</code> when the
-      agent was away. Any other step isn't tried again later than its <code>retry</code> says: it has failed.</li>
+      agent was away. Any other step isn't tried again later than its <code>retry</code> says: after the patch has
+      started, it has failed.</li>
     <li><b>A run is held up before the patch,</b> for more than 15 minutes in all, because the agent was away or the disk
       was full. It ends as Deferred, and what was done is put back: its checks are old, and it may be the middle of the
-      day. Once the patch has started, the run goes on however late it is.</li>
+      day. The same goes for a step that missed its next try in that time. Once the patch has started, the run goes on
+      however late it is.</li>
     <li><b>The agent can't read back where a run was.</b> It is blocked, because the machine may be half changed. Look at
       it, then run <code>upkeep unblock</code>.</li>
     <li><b>The agent doesn't start because of <code>/var/lib/upkeep/agent.json</code>.</b> That file says whether the
