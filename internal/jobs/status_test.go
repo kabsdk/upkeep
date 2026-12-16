@@ -92,7 +92,7 @@ func TestStatusOfTrouble(t *testing.T) {
 			return *s.Running
 		}
 		began := time.Now()
-		id := m.start("backup")
+		m.start("backup")
 		time.Sleep(time.Minute)
 		if r := running(); r.Try != 1 || r.Failed != "command 01, /dump: exit code 1" || !r.NextTry.Equal(began.Add(10*time.Minute+time.Second)) || r.Stuck != "" {
 			t.Errorf("between two tries: %+v", r)
@@ -110,7 +110,7 @@ func TestStatusOfTrouble(t *testing.T) {
 		m.Wait()
 
 		m.cmds.set(func(f *fakeCommands) { f.exits["dump"] = []int{1}; f.takes = time.Second })
-		id = m.start("backup")
+		id := m.start("backup")
 		time.Sleep(time.Minute)
 		room := m.full(m.runFile(id))
 		m.cmds.set(func(f *fakeCommands) { f.takes = time.Minute })
