@@ -87,7 +87,9 @@
 
 - name: Check that /usr/bin/upkeep is free
   ansible.builtin.assert:
-    that: not _upkeep_agent_command.stat.exists or _upkeep_agent_command.stat.islnk
+    that: >-
+      not _upkeep_agent_command.stat.exists
+      or _upkeep_agent_command.stat.lnk_target | default('') in ['upkeep-agent', '/usr/bin/upkeep-agent']
     fail_msg: >-
       /usr/bin/upkeep is there already, and isn't the link to upkeep-agent that this role makes. If nothing needs it,
       remove it and run this again.
@@ -200,7 +202,7 @@
   when: not (ansible_check_mode and _upkeep_agent_unit is changed)
   block:
     # An earlier run may have been cut off before it restarted the agent, or somebody changed a file by hand. An agent that
-    # doesn't answer may listen on the socket of the config before this one, or wait until systemd starts it again.
+    # doesn't answer may wait until systemd starts it again.
     - name: Ask the agent whether it runs with an older program, config or service
       ansible.builtin.command: /usr/bin/upkeep status
       register: _upkeep_agent_status

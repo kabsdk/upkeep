@@ -277,8 +277,8 @@ func (e *Engine) takes(by string) error {
 
 // Unblock makes a blocked agent take every job again, for whoever by names, if the closing check of the job that blocked
 // it passes. That is a run of its own, so that it can be looked up like any other, and goes on after a restart. If the job
-// has no closing check, the run has none either, and unblocks the agent at once. A Refused error says why nothing was
-// done.
+// never had a closing check, the run has none either, and unblocks the agent at once. If it had one when it blocked the
+// agent, only a check can unblock that. A Refused error says why nothing was done.
 func (e *Engine) Unblock(by string) (runner.RunID, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -302,6 +302,17 @@ func (e *Engine) unblock(by string) (runner.RunID, error) {
 	if !ok {
 		return none, refused("it was blocked by %s, and the config has no job %s any more, so its closing check can't "+
 			"run. Put the job back in %s, restart the agent, and unblock it then", b.Run.Title(), b.Run.Job, agentconfig.DefaultPath)
+	}
+	if j.ClosingCheck() < 0 {
+		const again = "Let the last step with the lease be a check with retry in %s, restart the agent, and unblock it then"
+		switch r, err := e.load(b.Run); {
+		case err != nil: // such as the reason why it is blocked
+			return none, refused("it was blocked by %s, and that can't be read, so nobody knows whether a closing check has to "+
+				"pass: %v. Job %s has none in the config. "+again, b.Run.Title(), err, b.Run.Job, agentconfig.DefaultPath)
+		case r.Plan.Closing >= 0:
+			return none, refused("it was blocked by %s, whose closing check was step %s, and job %s has no closing check in "+
+				"the config any more. "+again, b.Run.Title(), r.Plan.Steps[r.Plan.Closing].Name, b.Run.Job, agentconfig.DefaultPath)
+		}
 	}
 	return e.begin(b.Run.Job, func(id runner.RunID) *Run { return newUnblock(id, b.Run, j, by, e.bootID, time.Now()) })
 }

@@ -154,6 +154,84 @@ unchecked-3: the agent takes every job again: nothing was checked, because job u
 			}
 		})
 	})
+	// Else a retry that somebody took out would unblock the agent without a check.
+	t.Run("the closing check is gone", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			m := blocked(t)
+			m.down()
+			check := m.cfg.Jobs["patch"].Steps[3]
+			retry := check.Retry
+			check.Retry = nil
+			m.up()
+			ran := len(m.cmds.all)
+			_, err := m.Unblock("root")
+			refuses(t, err, "it was blocked by patch #1, whose closing check was step post-check, and job patch has no closing check in "+
+				"the config any more. Let the last step with the lease be a check with retry in /etc/upkeep/agent.yaml, restart the "+
+				"agent, and unblock it then")
+			if m.agent.Blocked == nil || m.agent.Current != nil || m.agent.Numbers["patch"] != 1 || len(m.cmds.all) != ran {
+				t.Errorf("%+v", m.agent)
+			}
+			// When the run can't be read either, nobody knows whether it had one.
+			id := runner.RunID{Job: "patch", Number: 1}
+			if err := os.WriteFile(m.runFile(id), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err = m.Unblock("root")
+			refuses(t, err, "and that can't be read, so nobody knows whether a closing check has to pass: ")
+			m.down()
+			// With a closing check in the config it doesn't matter what the run said.
+			check.Retry = retry
+			m.up()
+			defer m.down()
+			m.unblock()
+			m.Wait()
+			if m.agent.Blocked != nil || len(m.cmds.all) != ran+1 {
+				t.Errorf("blocked: %+v", m.agent.Blocked)
+			}
+		})
+	})
+}
+
+// A command that passed may still have something to say, such as that some of its output is lost. That is told, and kept
+// with the step, and changes nothing about the result.
+func TestWarning(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMachine(t)
+		const lost = "some of its output is lost: input/output error"
+		m.cmds.notes = map[string]string{"pre-check": lost}
+		m.cmds.exits["post-check"] = []int{1}
+		m.up()
+		id := m.start("patch")
+		m.Wait()
+		m.down()
+		const first, second = "command 01, /pre-check a: exit code 0; " + lost, "command 02, /pre-check b: exit code 0; " + lost
+		if r := m.read(id); r.Result != Succeeded || r.Why != "" || r.Steps[0].Warning != first+"; "+second || !r.Steps[0].Passed || r.Steps[1].Warning != "" {
+			t.Errorf("%s: %s; %+v", r.Result, r.Why, r.Steps)
+		}
+		if got, want := m.told(), `patch-1: started, asked for by root
+patch-1: step pre-check: command 01, /pre-check a
+patch-1: step pre-check: `+first+`
+patch-1: step pre-check: command 02, /pre-check b
+patch-1: step pre-check: `+second+`
+patch-1: step pre-check passed in 2s
+`; !strings.HasPrefix(got, want) {
+			t.Errorf("got\n%s", got)
+		}
+		for _, v := range m.events {
+			if v.Bad != (strings.Contains(v.Text, lost) || strings.Contains(v.Text, "the next try")) {
+				t.Errorf("%+v", v)
+			}
+		}
+		// Each try begins without the warnings of the one before it.
+		m.cmds.set(func(f *fakeCommands) { f.notes = map[string]string{"patch": lost}; f.exits["patch"] = []int{0, 1} })
+		m.up()
+		defer m.down()
+		id = m.start("k3s")
+		m.Wait()
+		if r := m.read(id); r.Result != Succeeded || r.Steps[2].Tries != 2 || strings.Count(r.Steps[2].Warning, lost) != 2 || strings.Contains(r.Steps[2].Warning, "command 03") {
+			t.Errorf("%s: %s; %+v", r.Result, r.Why, r.Steps[2])
+		}
+	})
 }
 
 // Whatever happens to the agent and the machine while the check runs, only one that passed unblocks it.

@@ -4,6 +4,18 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+- `upkeep unblock` is refused if the job has lost the closing check that it had when it blocked the agent. Without its
+  `retry`, the agent was unblocked with nothing checked.
+- Exit 11 and 12 from the closing check are failed tries in every job. In one without a point of no return they ended the
+  run as nothing to do or deferred.
+- A command that passed but whose output was partly lost, or that left a process behind that had to be killed, gives a
+  warning in the job log and with its step. Nothing said so before.
+- The agent's socket is `/run/upkeep/agent.sock` on every machine. `local_socket` is gone from the config, which is
+  refused if it still has it (decision 27).
+- `upkeep status` gives up after 30 seconds if the agent doesn't answer.
+- The Ansible role no longer replaces a link at `/usr/bin/upkeep` that points to another program.
+- Decided, and not built yet: a pending reboot stays the agent's until the machine reboots (decision 29), and neither an
+  unblock nor a run with nothing to do makes a blocked schedule go on (decision 23).
 - The agent runs as a service, `upkeep-agent`, which the Ansible role installs, starts, and restarts when its program,
   config or service changed. A job that is running carries on meanwhile. A new program is checked with the new config
   before either is put in place. If the agent can't use its config it says why in the journal, and starts by itself once

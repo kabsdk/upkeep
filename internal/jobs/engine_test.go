@@ -28,6 +28,7 @@ type fakeCommands struct {
 	spool string
 	takes time.Duration
 	exits map[string][]int  // what a step's commands give, one after the other, and 0 after that
+	notes map[string]string // what there is to say about a step's commands besides
 	facts map[string]string // what a step's commands write to their file with facts
 
 	mu       sync.Mutex
@@ -102,7 +103,7 @@ func (f *fakeCommands) Run(ctx context.Context, c runner.Command, out func(runne
 		}
 	}
 	e := exit(code)
-	e.At = time.Now().Add(f.takes)
+	e.At, e.Note = time.Now().Add(f.takes), e.Note+f.notes[c.Step]
 	f.all = append(f.all, &fakeCommand{c, e.At, e})
 	f.mu.Unlock()
 	return f.Attach(ctx, c.Run, c.N, 0, out)

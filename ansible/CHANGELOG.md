@@ -8,3 +8,4 @@
 - The role installs the service `upkeep-agent` and the command `upkeep`, enables and starts the service, also if somebody
   stopped or disabled it, and restarts it when its program, config or service changed. It fails if the agent doesn't
   answer after that, and shows why.
+- The role stops if `/usr/bin/upkeep` is a link to another program, as it does for a file. It replaced the link.

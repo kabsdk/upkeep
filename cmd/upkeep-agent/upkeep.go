@@ -59,16 +59,7 @@ func upkeep(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return ask(ctx, localSocket(), req, stdout, stderr)
-}
-
-// localSocket is where the config says that the agent listens. A config that can't be read now doesn't matter: the agent
-// may run with the one before it, and has to be reached.
-func localSocket() string {
-	if r := agentconfig.CheckFile(agentconfig.DefaultPath, agentconfig.Machine); r.Config != nil {
-		return r.Config.LocalSocket
-	}
-	return agentconfig.DefaultSocket
+	return ask(ctx, agentconfig.Socket, req, stdout, stderr)
 }
 
 // ask asks the agent, and shows its answer until the run has ended.

@@ -23,7 +23,8 @@
 # Exit codes every step's commands may use:
 #   0   ok
 #   10  ok, and a reboot is needed: the job's reboot step does it
-#   11  nothing to do: skip the rest of the job
+#   11  nothing to do: skip the rest of the job, the reboot too; if the machine
+#       still needs one, exit 10
 #   12  not now: try the job again later
 #   any other code, a signal or a timeout: failed
 # With 11 and 12 a command says that it changed nothing itself, and the run ends
@@ -147,7 +148,7 @@ jobs:
       - name: patch
         lease: true
         run: [/usr/libexec/upkeep/jobs/dnf-patch]   # restarts what it updated;
-        timeout: 1h                                 # exits 10 if a reboot is needed
+        timeout: 1h                                 # exits 10 as long as a reboot is needed
       - name: reboot
         lease: true
         reboot: if_requested
@@ -276,8 +277,8 @@ group:
 # matrix01 (single): its patch also updates containers. Upkeep has nothing for
 # that, so the step runs a script of your own: it calls dnf-patch, then does
 # the rest, and ends with the exit code that is true for both. That is 10 if a
-# reboot is needed, and 11 only if neither changed anything, because 11 skips
-# the reboot.
+# reboot is needed, also if neither changed anything, and 11 only if there is
+# nothing at all to do, because 11 skips the reboot.
 #   patch:
 #     steps:
 #       - name: pre-check
@@ -309,10 +310,9 @@ metrics:
 # The directory must be root's and writable by root only. The job log, every
 # job this agent ran and who asked, goes to the systemd journal:
 # journalctl -t upkeep-agent _UID=0.
-
-# Where the agent listens for root on this machine: `upkeep run <job>`,
-# `upkeep watch`, `upkeep abort`, `upkeep unblock` and `upkeep status`. Later also
-# `upkeep lease clear` and `upkeep reboot-limit override`. The agent makes the
-# socket, for root alone. It reads this file when it starts: after a change,
-# restart it, which a running job survives.
-local_socket: /run/upkeep/agent.sock
+#
+# Root on this machine asks the agent with `upkeep run <job>`, `upkeep watch`,
+# `upkeep abort`, `upkeep unblock` and `upkeep status`. Later also
+# `upkeep lease clear` and `upkeep reboot-limit override`. The agent listens on
+# /run/upkeep/agent.sock, a socket for root alone. It reads this file when it
+# starts: after a change, restart it, which a running job survives.

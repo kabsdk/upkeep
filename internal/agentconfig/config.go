@@ -17,9 +17,6 @@ import (
 // DefaultPath is where Ansible writes the agent's config.
 const DefaultPath = "/etc/upkeep/agent.yaml"
 
-// DefaultSocket is where the agent listens for root on the machine, unless the config says otherwise.
-const DefaultSocket = "/run/upkeep/agent.sock"
-
 // MaxSize is the largest config file read. A real one is a few kilobytes.
 const MaxSize = 1 << 20
 
@@ -37,7 +34,6 @@ type Config struct {
 	Runs         Runs            `yaml:"runs"`
 	Group        *Group          `yaml:"group"`
 	Metrics      Metrics         `yaml:"metrics"`
-	LocalSocket  string          `yaml:"local_socket"`
 }
 
 // Server is the Upkeep server the agent dials.
@@ -245,10 +241,11 @@ func typeError(n *yaml.Node, msg string) error {
 func (c Command) String() string { return "[" + strings.Join(c, " ") + "]" }
 
 // Where the agent keeps its files, on every machine (decision 27): whether it is blocked, the run that is going on, the
-// leases that it keeps for its group, and in RunsDir a folder for each run.
+// leases that it keeps for its group, and in RunsDir a folder for each run. Socket is where it listens for root.
 const (
 	StateDir = "/var/lib/upkeep"
 	RunsDir  = StateDir + "/runs"
+	Socket   = "/run/upkeep/agent.sock"
 )
 
 // Defaults, as docs/agent.yaml gives them.
@@ -304,7 +301,6 @@ func (c *Config) applyDefaults() {
 	if !c.Runs.MaxOutput.set {
 		c.Runs.MaxOutput = Size{Bytes: defaultMaxOutput}
 	}
-	str(&c.LocalSocket, DefaultSocket)
 }
 
 func str(s *string, def string) {

@@ -237,18 +237,15 @@ function applyDoc(who,verb,name,what,reason){
  act('person',`${esc(who)} ${verb} schedule <a href="#/schedule/${name}">${name}</a>${what.length?`: ${esc(what.join('; '))}`:''}${reason?`: “${esc(reason)}”`:''}`);
 }
 function pauseSched(sc,who,reason){sc.paused=sc.paused?null:{t:now(),who,reason};act('person',`${esc(who)} ${sc.paused?'paused':'resumed'} schedule ${scL(sc)}${reason?`: “${esc(reason)}”`:''}`);dirty()}
-// A pause is a person's. A block comes from a failure, and goes away when the job passes on every agent that failed, or
+// A pause is a person's. A block comes from a failure, and goes away when the job succeeds on every agent that failed, or
 // when a person resumes the schedule anyway. Both leave the schedule's settings as they are.
 for(const sc of SCH)sc.stop??=true;
 const offS=sc=>[sc.block&&'blocked',sc.paused&&'paused'].filter(Boolean).join(' and '),offOf=L=>L.find(x=>x.block)||L.find(x=>x.paused),byB=sc=>andL([...new Set(sc.block.by.map(([id])=>A[id].host))]);
 function blockSched(sc,r){if(!sc.stop||!SCH.includes(sc))return;if(!sc.block){sc.block={t:now(),by:[]};act('alert',`Schedule ${scL(sc)} is blocked: ${whyB(r)}. ${rL(r)}`)}sc.block.by.push([r.agent,r.id])}
 // Why a run blocks its schedule, and what has to happen before the schedule goes on.
 const whyB=r=>gone(r)?`${aL(A[r.agent])} isn't back from its reboot`:`${esc(r.job)} failed on ${aL(A[r.agent])}${r.at?' at '+esc(r.at.name):''}`;
-function untilB(sc){
- const ids=[...new Set(sc.block.by.map(x=>x[0]))],U=ids.filter(id=>A[id].conn==='down'||A[id].state==='blocked'&&RI.get(A[id].block.run)?.job===sc.job),P=ids.filter(id=>!U.includes(id)),h=L=>andL(L.map(id=>A[id].host));
- return [U.length&&`${h(U)} ${U.length>1?'are':'is'} unblocked`,P.length&&`${esc(sc.job)} passes on ${h(P)}`].filter(Boolean).join(' and ');
-}
-function passedOn(a,job,why){for(const sc of SCH)if(sc.block&&sc.job===job)holdCheck(sc,x=>x!==a.id,why||`${esc(job)} passed on ${aL(a)}`)}
+const untilB=sc=>`${esc(sc.job)} succeeds on ${byB(sc)}`;
+function succeededOn(a,job){for(const sc of SCH)if(sc.block&&sc.job===job)holdCheck(sc,x=>x!==a.id,`${esc(job)} succeeded on ${aL(a)}`)}
 function holdCheck(sc,keep,why){if(!sc.block)return;const n=sc.block.by.length;sc.block.by=sc.stop?sc.block.by.filter(([id])=>keep(id)):[];if(sc.block.by.length===n)return;if(!sc.block.by.length){sc.block=null;act('run',`Schedule ${scL(sc)} is no longer blocked: ${why}.${sc.paused?' It is still paused.':''}`)}dirty()}
 function resumeAnyway(sc,who,reason){const h=byB(sc);sc.block=null;act('person',`${esc(who)} resumed schedule ${scL(sc)}, which ${h} had blocked${reason?`: “${esc(reason)}”`:''}`);dirty()}
 const scL=sc=>`<a href="#/schedule/${sc.name}">${sc.name}</a>`;
@@ -592,7 +589,8 @@ function finish(r,a,res){
  r.status=res.status;r.msg=res.msg||'';r.at=res.step||null;r.summary=r.facts.summary||'';r.end=now();a.run=null;
  if(a.state!=='blocked')a.state='idle';
  if(res.status==='blocked'){a.state='blocked';a.block={t:now(),why:r.msg,run:r.id,step:res.step?.name,cmd:res.step?.cmd};act('alert',`${aL(a)} is blocked: ${esc(dot(r.msg))} ${rL(r)}`)}
- if(['ok','okrb','none'].includes(res.status)){a.last[r.job]=now();passedOn(a,r.job)}
+ if(['ok','okrb','none'].includes(res.status))a.last[r.job]=now();
+ if(res.status==='ok')succeededOn(a,r.job);
  if(!['ok','none'].includes(res.status)||a.jobs[r.job]?.disruptive)if(!r.trig.sr||!['ok','none'].includes(res.status))act('run',`${rL(r)} on ${aL(a)}: ${RS[res.status].toLowerCase()}${msgT(r)?` (${esc(msgT(r))})`:''}`);
  dirty();
 }
@@ -1153,7 +1151,7 @@ function edDraw(){
  const T=ED.targets,s=edVal(),ok=!edCheck()||edCheck()[0]==='e-name',IDS=expand(T);
  $('#e-tg').innerHTML=T.map((x,i)=>{const g=x.startsWith('group:')&&G[x.slice(6)],b=(o,l,t,dis)=>`<button class="btn sm" type="button" data-i="${i}" data-o="${o}" aria-label="${l} ${esc(tgT(x))}" ${dis?'disabled':''}>${t}</button>`;return `<li><span>${g?`<b>${g.name}</b> <small>group, ${pl(g.members.length,'agent')}</small>`:aT(A[F(x)])}</span>${b('u','Earlier:','↑',!i)}${b('d','Later:','↓',i===T.length-1)}${b('x','Remove','×')}</li>`}).join('');
  $('#e-tow').hidden=!ED.win;$('#e-tx').textContent=`${ED.win?`Starts at ${ED.from}. No agent starts after ${ED.to}${isT(ED.to)&&ED.to<ED.from?' the next day':''}; those that are left are skipped.`:`Starts at ${ED.from}, and goes on until every agent has had its turn.`} Server time, ${TZ}.`;
- $('#e-sx').textContent=ED.stop?'The agents that are left are skipped. The schedule goes on by itself once the job has passed there.':'The other agents still get their turn, and so does the next run.'+(stopDef(ED)?'':` That is the default, because ${ED.job} takes no agent down.`);
+ $('#e-sx').textContent=ED.stop?'The agents that are left are skipped. The schedule goes on by itself once the job has succeeded there.':'The other agents still get their turn, and so does the next run.'+(stopDef(ED)?'':` That is the default, because ${ED.job} takes no agent down.`);
  const W=[],no=s.job?IDS.filter(id=>!A[id].jobs[s.job]):[],us=ok&&guess(s,.5),mx=ok&&guess(s,1),mT=x=>el(Math.ceil(x.t/MIN)*MIN).replace(/ 00s$/,''),twice=IDS.filter((x,i)=>IDS.indexOf(x)!==i);
  if(mx&&ED.win){const w=(at(0,0,ED.to)-at(0,0,ED.from)+DAY)%DAY;if(mx.last>w)W.push('That can be longer than the window. The last agents may not get their turn.')}
  if(no.length)W.push(`No job ${esc(s.job)} on ${andL(no)}.`);
@@ -1364,10 +1362,10 @@ function unblock(a){
  const d=a.jobs[RI.get(a.block.run)?.job]||a.jobs.patch,g=a.grp?G[a.grp]:null,list=[...(d.post||[]).flatMap(x=>x.cmds),...(g?GRP[g.name].shared:[])];
  const f=list.map(c=>[c,checkRun(a,c)]).find(([,x])=>!x.ok);
  if(f){a.cev.unshift([now(),`root ran upkeep unblock: post-check still fails (${base(f[0][0])})`]);act('person',`root on ${aL(a)} ran <code>upkeep unblock</code>, but ${esc(base(f[0][0]))} still fails, so it stays blocked.`);toast('Post-check still fails');dirty();return}
- const bj=RI.get(a.block.run)?.job;a.state='idle';a.block=null;let rel='';
+ a.state='idle';a.block=null;let rel='';
  if(g&&g.lease.holder===a.id){const e=g.lease.epoch;g.lease={holder:null,epoch:e,since:now(),run:null};g.log.unshift([now(),e,a.id,'released by upkeep unblock',null]);rel=` and released the ${g.name} lease`}
  a.cev.unshift([now(),'root ran upkeep unblock: post-check passed']);
- act('person',`root on ${aL(a)} ran <code>upkeep unblock</code>: the post-check passed, so it is unblocked${rel}.`);toast(`${a.host} unblocked`);if(bj)passedOn(a,bj,`${aL(a)} was unblocked`);dirty();
+ act('person',`root on ${aL(a)} ran <code>upkeep unblock</code>: the post-check passed, so it is unblocked${rel}.`);toast(`${a.host} unblocked`);dirty();
 }
 const DEMO=[
  ['Things going wrong',[
@@ -1376,7 +1374,7 @@ const DEMO=[
   ['pglag',()=>S('db01').x.pgLag?'db01 has caught up':'Let db01 fall behind after its failover','Then run patch on it. Its post-failover-check says not now, and failback moves the primary back.',()=>{const a=S('db01');if(a.x.pgLag)delete a.x.pgLag;else a.x.pgLag=true;toast(a.x.pgLag?'db01 will fall behind':'db01 has caught up')}],
   ['tamper',()=>S('ldap02').tamper?"Put ldap02's config right":"Root edits ldap02's group block",'The members no longer agree, so none of them can take the lease.',()=>{const a=S('ldap02');a.tamper=!a.tamper;a.cev.unshift([now(),a.tamper?'reconnected with a changed config: group hash differs':'reconnected with its config put right']);act('alert',a.tamper?`${gL('ldap')} disagrees: ${aL(a)} reports a different group block.`:`${gL('ldap')} agrees again.`);dirty()}],
   ['resilver',()=>S('storage01').resilver?'storage01: the resilver finished':'storage01: start a resilver','Its pre-check says not now, so a patch is deferred.',()=>{const a=S('storage01');a.resilver=!a.resilver;toast(a.resilver?'Resilvering':'Resilver done')}],
-  ['dnf',()=>S('matrix01').x.dnfFail?"matrix01's packages are fine again":"Break matrix01's package database",'Its patch fails when schedule apps gets to it. The agents after it are skipped, and the schedule is blocked until matrix01 is unblocked.',()=>{const a=S('matrix01');a.x.dnfFail=!a.x.dnfFail;if(a.x.dnfFail&&!a.pkgs.length)a.pkgs.push(POOL[0],POOL[2])}],
+  ['dnf',()=>S('matrix01').x.dnfFail?"matrix01's packages are fine again":"Break matrix01's package database",'Its patch fails when schedule apps gets to it. The agents after it are skipped, and the schedule is blocked until the patch succeeds on matrix01 or somebody resumes it.',()=>{const a=S('matrix01');a.x.dnfFail=!a.x.dnfFail;if(a.x.dnfFail&&!a.pkgs.length)a.pkgs.push(POOL[0],POOL[2])}],
  ]],
  ['People on the machines',[
   ['unblock',()=>{const a=all().find(x=>x.state==='blocked');return a?`Root fixes ${a.host} and runs upkeep unblock`:'Root runs upkeep unblock (nothing is blocked)'},'Its post-check runs again. If that passes, it is unblocked.',()=>{const a=all().find(x=>x.state==='blocked');if(!a){toast('Nothing is blocked');return}for(const k of ['borgBad','borgFlaky','svcDown','dnfFail'])delete a.x[k];unblock(a)}],

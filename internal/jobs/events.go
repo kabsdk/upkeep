@@ -3,6 +3,7 @@ package jobs
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/runner"
@@ -58,6 +59,9 @@ func (r *Run) news(now time.Time) []Event {
 	}
 	for i, rec := range r.Steps {
 		name := r.Plan.Steps[i].Name
+		if rec.Warning != "" && rec.Warning != was.Steps[i].Warning {
+			add(name, true, "step %s: %s", name, strings.TrimPrefix(rec.Warning, was.Steps[i].Warning+"; "))
+		}
 		switch {
 		case rec == was.Steps[i]:
 		case rec.Failed && !(was.Steps[i].Failed && rec.Ended.Equal(was.Steps[i].Ended)):
