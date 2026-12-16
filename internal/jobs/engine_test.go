@@ -170,7 +170,37 @@ type machine struct {
 
 	*Engine
 	kill context.CancelFunc
-	out  []string
+	seen
+}
+
+// seen is what a watcher of the runs saw.
+type seen struct {
+	mu     sync.Mutex
+	out    []string
+	events []Event
+}
+
+func (s *seen) Event(v Event) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.events = append(s.events, v)
+}
+
+func (s *seen) Output(_ runner.RunID, _ int, l runner.Line) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.out = append(s.out, l.Text)
+}
+
+// told is what it heard, one line for each event.
+func (s *seen) told() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var b strings.Builder
+	for _, v := range s.events {
+		fmt.Fprintf(&b, "%s: %s\n", v.Run, v.Text)
+	}
+	return b.String()
 }
 
 func newMachine(t *testing.T) *machine {
@@ -185,7 +215,7 @@ func (m *machine) up() {
 	m.t.Helper()
 	ctx, kill := context.WithCancel(context.Background())
 	e, err := open(&Engine{life: ctx, state: m.dir, cfg: m.cfg, commands: m.cmds, log: slog.New(slog.NewTextHandler(io.Discard, nil)), bootID: m.boot,
-		output: func(_ runner.RunID, _ int, l runner.Line) { m.out = append(m.out, l.Text) }})
+		watcher: &m.seen})
 	if err != nil {
 		kill()
 		m.t.Fatal(err)
@@ -195,7 +225,7 @@ func (m *machine) up() {
 
 func (m *machine) down() {
 	m.kill()
-	m.Wait()
+	m.Close()
 }
 
 func (m *machine) start(job string) runner.RunID {

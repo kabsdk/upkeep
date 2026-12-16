@@ -33,6 +33,7 @@ type unit struct {
 
 const (
 	slice       = "upkeep.slice"
+	agentUnit   = "upkeep-agent.service"
 	stopTimeout = 30 * time.Second // from SIGTERM to SIGKILL
 	callTimeout = 25 * time.Second // for one answer from systemd
 
@@ -79,6 +80,9 @@ func (u unit) properties() []property {
 	return []property{
 		p("Description", u.description),
 		p("Slice", slice),
+		// Units stop in the opposite order: when the machine shuts down, the agent goes first. Else it would see its command
+		// end, and begin to put things back on a machine that is going down.
+		p("Before", []string{agentUnit}),
 		p("ExecStart", u.exec("run")),
 		p("ExecStop", u.exec("stopping")),
 		p("ExecStopPost", u.exec("ended")),

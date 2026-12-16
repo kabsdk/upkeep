@@ -1,0 +1,280 @@
+package jobs
+
+import (
+	"os"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/kabsdk/upkeep/internal/runner"
+)
+
+// blocked gives a machine whose patch #1 has blocked it.
+func blocked(t *testing.T) *machine {
+	t.Helper()
+	m := newMachine(t)
+	m.cmds.exits["patch"] = []int{1}
+	m.up()
+	id := m.start("patch")
+	m.Wait()
+	if b := m.agent.Blocked; b == nil || b.Run != id {
+		t.Fatalf("blocked: %+v", b)
+	}
+	m.events = nil
+	return m
+}
+
+// unblock asks for it, and waits until it is over.
+func (m *machine) unblock() runner.RunID {
+	m.t.Helper()
+	id, checked, err := m.Unblock("kabs as root")
+	if err != nil || !checked {
+		m.t.Fatalf("%v, checked: %v", err, checked)
+	}
+	return id
+}
+
+func TestUnblock(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := blocked(t)
+		// The check fails, and is tried again as its retry says. Nothing else runs meanwhile, not even a job without the
+		// lease, and nobody can stop it.
+		m.cmds.exits["post-check"] = []int{1, 1, 1, 1, 1, 1}
+		id := m.unblock()
+		_, err := m.Start("backup", "root")
+		refuses(t, err, "it is running patch #2, and runs one job at a time")
+		_, _, err = m.Unblock("root")
+		refuses(t, err, "it is running patch #2")
+		refuses(t, m.Abort(t.Context(), id, "root"), "patch #2 only checks whether the machine is healthy, and changes nothing")
+		m.Wait()
+		if r := m.read(id); r.Result != Blocked || m.agent.Blocked == nil || m.agent.Blocked.Run.Number != 1 {
+			t.Errorf("%s: %s; blocked: %+v", r.Result, r.Why, m.agent.Blocked)
+		}
+		_, err = m.Start("patch", "root")
+		refuses(t, err, "blocked since")
+
+		// Then it passes at the second try.
+		m.cmds.set(func(f *fakeCommands) { f.exits["post-check"] = []int{1, 10} })
+		id = m.unblock()
+		m.Wait()
+		defer m.down()
+		r := m.read(id)
+		if r.Result != RebootPending || *r.Unblocks != (runner.RunID{Job: "patch", Number: 1}) || r.By != "kabs as root" || m.agent.Blocked != nil {
+			t.Errorf("%s: %s; %+v; blocked: %+v", r.Result, r.Why, r, m.agent.Blocked)
+		}
+		if got, want := m.told(), `patch-2: started, to unblock the agent: the closing check of the job of patch #1, asked for by kabs as root
+patch-2: step post-check, closing check: command 01, /post-check
+patch-2: step post-check: command 01, /post-check: exit code 1; the next try is in 30s
+patch-2: step post-check, try 2, closing check: command 02, /post-check
+patch-2: step post-check: command 02, /post-check: exit code 1; the next try is in 30s
+patch-2: step post-check, try 3, closing check: command 03, /post-check
+patch-2: step post-check: command 03, /post-check: exit code 1; the next try is in 30s
+patch-2: step post-check, try 4, closing check: command 04, /post-check
+patch-2: step post-check failed after 1m34s: command 04, /post-check: exit code 1
+patch-2: the agent stays blocked: step post-check, try 4 in 1m34s: command 04, /post-check: exit code 1
+patch-3: started, to unblock the agent: the closing check of the job of patch #1, asked for by kabs as root
+patch-3: step post-check, closing check: command 01, /post-check
+patch-3: step post-check: command 01, /post-check: exit code 1; the next try is in 30s
+patch-3: step post-check, try 2, closing check: command 02, /post-check
+patch-3: step post-check passed in 32s
+patch-3: the closing check passed, so the agent takes every job again: a reboot is still needed: step post-check asked for it
+`; got != want {
+			t.Errorf("got\n%s", got)
+		}
+		_, _, err = m.Unblock("root")
+		refuses(t, err, "it isn't blocked")
+		m.start("patch")
+		m.Wait()
+	})
+}
+
+// A job without a closing check has nothing to run, and neither has one that left the config. The closing check is the
+// one that the config has now.
+func TestUnblockByTheConfig(t *testing.T) {
+	t.Run("no closing check", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			m := newMachine(t)
+			m.cmds.exits["patch"] = []int{1}
+			m.up()
+			defer m.down()
+			m.start("unchecked")
+			m.Wait()
+			if id, checked, err := m.Unblock("root"); err != nil || checked || id.Number != 0 || m.agent.Blocked != nil {
+				t.Errorf("%v, checked: %v, %v; blocked: %+v", id, checked, err, m.agent.Blocked)
+			}
+		})
+	})
+	t.Run("the job is gone", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			m := blocked(t)
+			m.down()
+			job := m.cfg.Jobs["patch"]
+			delete(m.cfg.Jobs, "patch")
+			m.up()
+			_, _, err := m.Unblock("root")
+			refuses(t, err, "it was blocked by patch #1, and the config has no job patch any more")
+			m.down()
+			m.cfg.Jobs["patch"] = job
+			job.Steps[3].Run[0][0] = "/repaired"
+			m.up()
+			defer m.down()
+			m.unblock()
+			m.Wait()
+			if last := m.cmds.all[len(m.cmds.all)-1]; last.Argv[0] != "/repaired" || m.agent.Blocked != nil {
+				t.Errorf("it ran %v; blocked: %+v", last.Argv, m.agent.Blocked)
+			}
+		})
+	})
+}
+
+// Whatever happens to the agent and the machine while the check runs, only one that passed unblocks it.
+func TestUnblockInterrupted(t *testing.T) {
+	for name, c := range map[string]struct {
+		meanwhile func(m *machine)
+		unblocked bool
+	}{
+		"the agent restarts":                       {func(m *machine) {}, true},
+		"the agent is away for hours":              {func(m *machine) { time.Sleep(5 * time.Hour) }, true},
+		"the machine reboots":                      {func(m *machine) { m.boot = "two" }, false},
+		"agent.json is gone":                       {func(m *machine) { m.forget() }, true},
+		"agent.json is gone, and the machine down": {func(m *machine) { m.forget(); m.boot = "two" }, false},
+	} {
+		for _, at := range []time.Duration{0, 500 * time.Millisecond, 10 * time.Second} { // before it, under it, between two tries
+			t.Run(name+", "+at.String(), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					m := blocked(t)
+					m.cmds.exits["post-check"] = []int{1}
+					if at == 0 {
+						m.cmds.notMade = 1 << 30
+					}
+					id := m.unblock()
+					time.Sleep(max(at, time.Millisecond))
+					m.down()
+					c.meanwhile(m)
+					m.cmds.notMade = 0
+					m.up()
+					m.Wait()
+					m.down()
+					r := m.read(id)
+					if (m.agent.Blocked == nil) != c.unblocked || (r.Result == Blocked) == c.unblocked {
+						t.Errorf("%s: %s; blocked: %+v", r.Result, r.Why, m.agent.Blocked)
+					}
+					// The runs alone say the same.
+					m.forget()
+					m.up()
+					defer m.down()
+					if (m.agent.Blocked == nil) != c.unblocked {
+						t.Errorf("without agent.json, blocked: %+v", m.agent.Blocked)
+					}
+				})
+			})
+		}
+	}
+}
+
+// Before it has run anything, the run that unblocks must not make the agent forget that it is blocked either.
+func TestUnblockNotBegun(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := blocked(t)
+		room := m.full(m.agentFile())
+		if _, _, err := m.Unblock("root"); err == nil || m.agent.Blocked == nil {
+			t.Errorf("err = %v; blocked: %+v", err, m.agent.Blocked)
+		}
+		room()
+		id := runner.RunID{Job: "patch", Number: 2}
+		if r := m.read(id); r.Result != Blocked || !strings.HasPrefix(r.Why, "never started: ") {
+			t.Errorf("%s: %s", r.Result, r.Why)
+		}
+		m.down()
+		// The agent went down after it had made the run, and before it had noted that.
+		id.Number = 3
+		if err := os.Mkdir(m.cmds.Dir(id), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		r := newUnblock(id, runner.RunID{Job: "patch", Number: 1}, m.cfg.Jobs["patch"], "root", m.boot, time.Now())
+		if err := writeJSON(m.runFile(id), r); err != nil {
+			t.Fatal(err)
+		}
+		m.forget()
+		m.cmds.exits["post-check"] = []int{1, 1, 1, 1}
+		m.up()
+		defer m.down()
+		m.Wait()
+		if r := m.read(id); r.Result != Blocked || m.agent.Blocked == nil {
+			t.Errorf("%s: %s; blocked: %+v", r.Result, r.Why, m.agent.Blocked)
+		}
+	})
+}
+
+func (m *machine) forget() {
+	if err := os.Remove(m.agentFile()); err != nil {
+		m.t.Fatal(err)
+	}
+}
+
+// What whoever watches a run hears.
+func TestEvents(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMachine(t)
+		m.cmds.exits["drain"] = []int{1}
+		m.cmds.exits["patch"] = []int{0, 10}
+		m.up()
+		m.start("k3s")
+		m.Wait()
+		m.cmds.set(func(f *fakeCommands) { f.exits["failover"] = []int{0, 1}; f.gone = "failback" })
+		m.start("pg")
+		time.Sleep(1500 * time.Millisecond)
+		if err := m.Abort(t.Context(), runner.RunID{Job: "pg", Number: 1}, "kabs as root"); err != nil {
+			t.Fatal(err)
+		}
+		m.Wait()
+		m.down()
+		want := `k3s-1: started, asked for by root
+k3s-1: step pre-check: command 01, /pre-check
+k3s-1: step pre-check passed in 1s
+k3s-1: step drain: command 02, /drain
+k3s-1: step drain: command 02, /drain: exit code 1; the next try is in 1m
+k3s-1: step drain, try 2: command 03, /drain
+k3s-1: step drain passed in 1m2s
+k3s-1: step patch: command 04, /patch 1
+k3s-1: step patch: command 05, /patch 2
+k3s-1: step patch passed in 2s
+k3s-1: step reboot: not rebooted: this version of the agent can't reboot the machine yet
+k3s-1: step uncordon: command 06, /uncordon
+k3s-1: step uncordon passed in 1s
+k3s-1: step post-check: command 07, /post-check
+k3s-1: step post-check passed in 1s
+k3s-1: reboot pending after 1m7s: a reboot is still needed: step patch asked for it; not rebooted: this version of the agent can't reboot the machine yet
+pg-1: started, asked for by root
+pg-1: step pre-check: command 01, /pre-check
+pg-1: step pre-check passed in 1s
+pg-1: step failover: command 02, /failover 1
+pg-1: aborted by kabs as root; step failover finishes its try first, which can take up to 1h
+pg-1: step failover: command 03, /failover 2
+pg-1: step failover failed after 2s: command 03, /failover 2: exit code 1
+pg-1: blocked after 3s: step failover: command 03, /failover 2: exit code 1
+`
+		if got := m.told(); got != want {
+			t.Errorf("got\n%s", got)
+		}
+		for i, v := range m.events {
+			if last := strings.Contains(v.Text, " after ") && v.Step == ""; last != (v.Result != "") || v.At.IsZero() {
+				t.Errorf("event %d: %+v", i, v)
+			}
+		}
+	})
+}
+
+// Two engines on one machine would start every command twice.
+func TestTwoAgents(t *testing.T) {
+	m := newMachine(t)
+	m.up()
+	if _, err := open(&Engine{life: t.Context(), state: m.dir, cfg: m.cfg, commands: m.cmds, log: m.log, watcher: &m.seen}); err == nil ||
+		err.Error() != "another upkeep-agent is running on this machine already" {
+		t.Errorf("err = %v", err)
+	}
+	m.down()
+	m.up()
+	m.down()
+}

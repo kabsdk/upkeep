@@ -98,6 +98,8 @@ type Run struct {
 	Started time.Time    `json:"started"`
 	BootID  string       `json:"boot_id"`
 	Plan    Plan         `json:"plan"`
+	// The run that blocked the agent, if this one is to unblock it. Its only step is the closing check.
+	Unblocks *runner.RunID `json:"unblocks,omitempty"`
 
 	Phase     Phase         `json:"phase"`
 	Step      int           `json:"step"`                // the step it is at
@@ -128,6 +130,7 @@ type Run struct {
 	noLease func() string // why the agent can't take the lease now, or nothing if it can
 	begun   bool          // the running command may have been started; if not, it can still be taken back
 	back    time.Time     // when the agent took the run up again after it was away; zero if it wasn't
+	told    *Run          // the run as the last event told it: see news
 }
 
 // StepRecord is what became of a step. One that ran again to put things back tells about that time.
@@ -150,6 +153,16 @@ func newRun(id runner.RunID, j *agentconfig.Job, by, bootID string, now time.Tim
 	p := newPlan(j)
 	return &Run{Format: runFormat, ID: id, By: by, Started: now, Began: now, BootID: bootID, Plan: p, Phase: Forward,
 		Steps: make([]StepRecord, len(p.Steps))}
+}
+
+// newUnblock is the run that unblocks the agent: the closing check of the job that blocked it, as the config has it now.
+// The owner may have had to repair that check. The agent still has the lease.
+func newUnblock(id, blocked runner.RunID, j *agentconfig.Job, by, bootID string, now time.Time) *Run {
+	r := newRun(id, j, by, bootID, now)
+	r.Plan = Plan{Steps: r.Plan.Steps[r.Plan.Closing:][:1], LeaseTo: 1, NoReturn: -1}
+	r.Steps = make([]StepRecord, 1)
+	r.Phase, r.Early, r.Held, r.Unblocks = Closing, Succeeded, true, &blocked
+	return r
 }
 
 // action is what a run needs next: a command, or a while of waiting. Neither means that it has ended.
@@ -534,7 +547,11 @@ func (r *Run) stepPassed(now time.Time) {
 		r.putBack(r.Step+1, now)
 	case Closing:
 		r.Held = false
-		r.finish(r.Early, now)
+		as := r.Early
+		if as == Succeeded && r.RebootBy != "" {
+			as = RebootPending
+		}
+		r.finish(as, now)
 	default:
 		if r.Step+1 == r.Plan.LeaseTo {
 			r.Held = false
@@ -646,6 +663,7 @@ func (r *Run) finish(as Result, now time.Time) {
 	}
 	why := "a reboot is still needed: step " + r.RebootBy + " asked for it"
 	switch i := slices.IndexFunc(r.Plan.Steps, func(s Step) bool { return s.Reboot != "" }); {
+	case r.Unblocks != nil:
 	case i < 0:
 		why += ", and this job has no reboot step"
 	case r.Steps[i].Started.IsZero():
@@ -667,6 +685,9 @@ func (r *Run) abort(by string, now time.Time) (stop bool, err error) {
 	switch {
 	case r.Result != "":
 		return false, fmt.Errorf("%s has ended: %s", r.ID.Title(), r.Result)
+	case r.Unblocks != nil:
+		return false, fmt.Errorf("%s only checks whether the machine is healthy, and changes nothing. It goes on until that "+
+			"passes or no try is left", r.ID.Title())
 	case r.AbortedBy != "":
 		return false, fmt.Errorf("%s is being aborted already, by %s", r.ID.Title(), r.AbortedBy)
 	case r.Phase != Forward:

@@ -1,0 +1,21 @@
+[Unit]
+Description=Upkeep agent
+# The directory may be a disk of its own. It says whether the agent is blocked and which job was running, so without the
+# disk the agent must not start.
+RequiresMountsFor=/var/lib/upkeep/runs
+# It never gives up, however often it was started: see Restart.
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+ExecStart=/usr/bin/upkeep-agent daemon
+# Also when the config can't be used: the agent starts by itself once that is repaired. The commands of a job that is
+# running have units of their own, and carry on meanwhile.
+Restart=always
+RestartSec=30s
+UMask=0077
+# No network: the agent's only socket is a local one.
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

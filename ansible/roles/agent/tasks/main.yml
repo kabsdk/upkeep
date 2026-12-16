@@ -71,26 +71,6 @@
     mode: "0644"
   when: ansible_facts.os_family == 'Debian'
 
-# One that can't run here, such as a build for another processor, never replaces the one that does.
-- name: Install the agent program, if it can run on this machine
-  block:
-    - name: Install the agent program
-      ansible.builtin.copy:
-        src: "{{ upkeep_agent_binary }}"
-        dest: /usr/bin/upkeep-agent
-        owner: root
-        group: root
-        mode: "0755"
-        validate: "%s version"
-      register: _upkeep_agent_program
-  rescue:
-    - name: Say why the agent program may not have run
-      ansible.builtin.fail:
-        msg: >-
-          The agent program wasn't installed: see the error above. If it couldn't run, then {{ upkeep_agent_binary }} is
-          damaged or built for another processor, or Ansible's temporary directory on the machine is on a file system
-          that is mounted noexec. Set another one with ansible_remote_tmp.
-
 - name: Create /etc/upkeep
   ansible.builtin.file:
     path: /etc/upkeep
@@ -98,6 +78,50 @@
     owner: root
     group: root
     mode: "0755"
+
+# A new program replaces the one that works only if it can run here, and can use the config that this run writes.
+- name: Install the agent program, if it can use the new config
+  block:
+    - name: Write the new config where the new program can check it
+      ansible.builtin.template:
+        src: agent.yaml.j2
+        dest: /etc/upkeep/agent.yaml.new
+        owner: root
+        group: root
+        mode: "0640"
+      changed_when: false
+      when: not ansible_check_mode
+    - name: Install the agent program
+      ansible.builtin.copy:
+        src: "{{ upkeep_agent_binary }}"
+        dest: /usr/bin/upkeep-agent
+        owner: root
+        group: root
+        mode: "0755"
+        validate: "%s check-config /etc/upkeep/agent.yaml.new"
+      register: _upkeep_agent_program
+  rescue:
+    - name: Say why the agent program may have been refused
+      ansible.builtin.fail:
+        msg: >-
+          The agent program wasn't installed, and the config is as it was: see the error above. If it lists problems in
+          the config, then the new program can't use that. If the program couldn't run, then {{ upkeep_agent_binary }} is
+          damaged or built for another processor, or Ansible's temporary directory on the machine is on a file system
+          that is mounted noexec. Set another one with ansible_remote_tmp.
+  always:
+    - name: Remove the copy of the new config
+      ansible.builtin.file:
+        path: /etc/upkeep/agent.yaml.new
+        state: absent
+      changed_when: false
+
+# The same file under a second name: the command for root on the machine. In check mode the program may not be there yet.
+- name: Install the upkeep command
+  ansible.builtin.file:
+    src: upkeep-agent
+    dest: /usr/bin/upkeep
+    state: link
+    force: "{{ ansible_check_mode }}"
 
 # The agent checks the new config before it replaces the old one: a config the agent can't use never reaches it.
 - name: Write the agent's config
@@ -147,3 +171,36 @@
   vars:
     _upkeep_agent_said: "{{ _upkeep_agent_check if _upkeep_agent_check_new is skipped else _upkeep_agent_check_new }}"
   when: _upkeep_agent_said.stderr | default('') | length > 0
+
+- name: Install the agent's service
+  ansible.builtin.copy:
+    src: upkeep-agent.service
+    dest: /etc/systemd/system/upkeep-agent.service
+    owner: root
+    group: root
+    mode: "0644"
+  register: _upkeep_agent_unit
+
+# A job that is running carries on while the agent restarts.
+- name: Run the agent
+  when: not (ansible_check_mode and _upkeep_agent_unit is changed)
+  block:
+    - name: Start the agent, and restart it if its program, config or service changed
+      ansible.builtin.systemd_service:
+        name: upkeep-agent.service
+        daemon_reload: "{{ _upkeep_agent_unit is changed }}"
+        enabled: true
+        state: >-
+          {{ 'restarted' if _upkeep_agent_program is changed or _upkeep_agent_written is changed or _upkeep_agent_unit is changed
+             else 'started' }}
+    - name: Check that the agent stays up
+      ansible.builtin.command: systemctl is-active upkeep-agent.service
+      changed_when: false
+  rescue:
+    - name: Ask the agent why it doesn't run
+      ansible.builtin.command: journalctl -t upkeep-agent -n 10 -o cat --no-pager
+      register: _upkeep_agent_log
+      changed_when: false
+    - name: Say why the agent doesn't run
+      ansible.builtin.fail:
+        msg: "The agent doesn't run. The last lines of journalctl -t upkeep-agent: {{ _upkeep_agent_log.stdout_lines }}"

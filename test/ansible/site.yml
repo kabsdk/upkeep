@@ -22,5 +22,13 @@
         group: root
         mode: "0755"
       loop: [jobs/dnf-check, jobs/dnf-patch, checks/tcp]
+
+    - name: Install a job's script that runs until the test lets it go on
+      ansible.builtin.copy:
+        content: "#!/bin/sh\necho begins\nwhile [ ! -e /run/go-on ]; do sleep 0.2; done\n"
+        dest: /usr/libexec/upkeep/jobs/slow
+        owner: root
+        group: root
+        mode: "0755"
   roles:
     - kabsdk.upkeep.agent

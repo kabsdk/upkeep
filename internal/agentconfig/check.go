@@ -95,7 +95,14 @@ func (r *Report) warn(field, format string, a ...any) {
 // Only the config file itself is checked, not the directories above it, because Ansible checks a new config in a
 // temporary directory of its own before it puts it in place. Its owner and mode are a warning here; the agent refuses
 // to start with a config that root doesn't own or that others can write.
-func CheckFile(path string, f Files) *Report {
+func CheckFile(path string, f Files) *Report { return checkFile(path, f, (*Report).warn) }
+
+// LoadFile is CheckFile for the agent itself, which refuses to start with a config that anybody but root could have
+// written.
+func LoadFile(path string, f Files) *Report { return checkFile(path, f, (*Report).problem) }
+
+// checkFile checks a config. others notes that somebody else than root could have written it.
+func checkFile(path string, f Files, others func(r *Report, field, format string, a ...any)) *Report {
 	r := &Report{}
 	if abs, err := filepath.Abs(path); err == nil {
 		path = abs
@@ -114,11 +121,11 @@ func CheckFile(path string, f Files) *Report {
 		return r
 	}
 	if err := f.ownFile(path); err != nil {
-		r.warn("", "%v; the agent refuses to start with a config that root doesn't own or that others can write", err)
+		others(r, "", "%v; the agent refuses to start with a config that root doesn't own or that others can write", err)
 	} else if path == installedPath {
 		// The installed config, and not a copy Ansible is checking in a directory of its own: its directories too.
 		if err := f.writableDir(filepath.Dir(path)); err != nil {
-			r.warn("", "%v; whoever can write there can replace the config", about(filepath.Dir(path), err))
+			others(r, "", "%v; whoever can write there can replace the config", about(filepath.Dir(path), err))
 		}
 	}
 	return checkData(data, f, r)
