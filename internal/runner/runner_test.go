@@ -43,7 +43,7 @@ func (f *fakeSystemd) ended(_ context.Context, name string) (bool, error) { retu
 // runs is systemd starting the command, which writes text and ends with exit code 0 at once.
 func runs(t *testing.T, text string) func(unit) error {
 	return func(u unit) error {
-		if _, err := claim(u.base); err != nil {
+		if err := claim(u.base); err != nil {
 			t.Error(err)
 		}
 		ends(t, u, text)
@@ -185,7 +185,7 @@ func TestRunWhenSystemdIsAway(t *testing.T) {
 		// Started, though the answer never came: never a second time.
 		{"it has run", []func(unit) error{func(u unit) error { _ = runs(t, "x")(u); return errNoAnswer }}, isGone, 1, ""},
 		{"it runs", []func(unit) error{func(u unit) error {
-			_, err := claim(u.base)
+			err := claim(u.base)
 			later(func() { ends(t, u, "x") })
 			return errors.Join(err, errNoAnswer)
 		}}, isThere, 1, ""},
@@ -194,7 +194,7 @@ func TestRunWhenSystemdIsAway(t *testing.T) {
 			return errExists
 		}}, isThere, 2, ""},
 		// It ran, wrote nothing, and its end couldn't be written down either: that it started is still known.
-		{"it ran without a trace", []func(unit) error{func(u unit) error { _, _ = claim(u.base); return errNoAnswer }}, isGone, 1, "cut off"},
+		{"it ran without a trace", []func(unit) error{func(u unit) error { _ = claim(u.base); return errNoAnswer }}, isGone, 1, "cut off"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			defer others.Wait() // the unit may still be busy with its files, which go away with the test
@@ -204,7 +204,9 @@ func TestRunWhenSystemdIsAway(t *testing.T) {
 				r.patience = 50 * time.Millisecond
 			}
 			e, err := r.Run(t.Context(), c, func(Line) {})
-			if e.NeverStarted != (err != nil) {
+			// If the name is taken, it may be by the same command, of a run that the agent has forgotten.
+			taken := errors.Is(err, errExists)
+			if e.NeverStarted != (err != nil && !taken) {
 				t.Errorf("%+v, %v", e, err)
 			}
 			if tc.want == "" && (err != nil || !e.Exited || e.Code != 0) {
@@ -224,13 +226,46 @@ func TestRunWhenSystemdIsAway(t *testing.T) {
 				return
 			}
 			// It wasn't started, so it never may be, even if the question reaches systemd late. And who asks later hears why.
-			if _, err := claim(r.base(c.Run, c.N)); !errors.Is(err, os.ErrNotExist) {
+			if err := claim(r.base(c.Run, c.N)); !errors.Is(err, errTwice) {
 				t.Errorf("it can still start: %v", err)
 			}
 			f.gone = isGone
 			if e, err := r.Attach(t.Context(), c.Run, c.N, 0, func(Line) {}); err != nil || e.Exited ||
-				!e.NeverStarted || !strings.HasPrefix(e.Note, "couldn't be started: ") || !strings.Contains(e.Note, tc.want) {
+				e.NeverStarted == taken || !strings.HasPrefix(e.Note, "couldn't be started: ") || !strings.Contains(e.Note, tc.want) {
 				t.Errorf("later: %+v, %v", e, err)
+			}
+		})
+	}
+}
+
+// The first unit fails before it becomes the command, as on a machine that is out of file handles, and systemd's answer
+// gets lost. Then the command must not run in a second unit while the first one's exit file says that it never started.
+func TestRunWhenTheFirstUnitFails(t *testing.T) {
+	ran := false
+	second := func(u unit) error {
+		if claim(u.base) == nil {
+			ran = true
+		}
+		return nil
+	}
+	for name, first := range map[string]func(r *Runner, u unit) error{
+		"without its output file": func(r *Runner, u unit) error {
+			return errors.Join(os.Rename(u.base+".out", u.base+".gone"), become(u.base, r.files), os.Rename(u.base+".gone", u.base+".out"))
+		},
+		"before it can claim it": func(_ *Runner, u unit) error {
+			return ended(u.base, env("exit-code", "exited", "1"), time.Now())
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &fakeSystemd{gone: isGone}
+			r, c := newRunner(t, f)
+			f.starts = []func(unit) error{func(u unit) error { _ = first(r, u); return errNoAnswer }, second}
+			e, err := r.Run(t.Context(), c, func(Line) {})
+			if err != nil || e.Exited || !e.NeverStarted || ran {
+				t.Errorf("%+v, %v; it ran: %v", e, err, ran)
+			}
+			if claim(r.base(c.Run, c.N)) == nil {
+				t.Error("it can still start")
 			}
 		})
 	}
@@ -276,7 +311,7 @@ func TestAttach(t *testing.T) {
 			t.Errorf("it hasn't started: %+v, %v", e, err)
 		}
 	}
-	if _, err := claim(base); !errors.Is(err, os.ErrNotExist) {
+	if err := claim(base); !errors.Is(err, errTwice) {
 		t.Errorf("it can still start: %v", err)
 	}
 	// Its unit has ended, and what ran was only upkeep-agent: the exit code isn't the command's.
@@ -294,7 +329,7 @@ func TestAttach(t *testing.T) {
 				t.Errorf("%s: %+v, %v", tc.result, e, err)
 			}
 		}
-		if _, err := claim(base); !errors.Is(err, os.ErrNotExist) {
+		if err := claim(base); !errors.Is(err, errTwice) {
 			t.Errorf("%s: it can still start: %v", tc.result, err)
 		}
 	}
@@ -309,7 +344,7 @@ func TestAttach(t *testing.T) {
 	}
 	f.gone = isGone
 	base = next()
-	if _, err := claim(base); err != nil {
+	if err := claim(base); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(base+".out", []byte("half a li"), 0o600); err != nil {
@@ -418,7 +453,7 @@ func TestAttachUnreadableFolder(t *testing.T) {
 }
 
 func TestStop(t *testing.T) {
-	f := &fakeSystemd{starts: []func(unit) error{func(u unit) error { _, err := claim(u.base); return err }}, gone: isThere}
+	f := &fakeSystemd{starts: []func(unit) error{func(u unit) error { return claim(u.base) }}, gone: isThere}
 	r, c := newRunner(t, f)
 	if err := r.Stop(t.Context(), c.Run, c.N); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a command there isn't: %v", err)
@@ -448,7 +483,7 @@ func TestStop(t *testing.T) {
 func TestStopDuringTheStart(t *testing.T) {
 	for range 200 {
 		f := &fakeSystemd{starts: []func(unit) error{func(u unit) error {
-			if _, err := claim(u.base); err != nil {
+			if err := claim(u.base); err != nil {
 				return nil // what the unit does then: nothing
 			}
 			t.Error("it started after Stop said yes")

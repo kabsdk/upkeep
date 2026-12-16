@@ -36,6 +36,7 @@ type fakeCommands struct {
 	unread   int    // how many times Last can't tell
 	notMade  int    // how many times a command's files can't be made
 	gone     string // a step whose program isn't there
+	full     string // a step whose commands' files can't be made
 	stopLate int    // how many times Stop doesn't work
 }
 
@@ -80,7 +81,7 @@ func (f *fakeCommands) Last(run runner.RunID) (int, error) {
 
 func (f *fakeCommands) Run(ctx context.Context, c runner.Command, out func(runner.Line)) (runner.Exit, error) {
 	f.mu.Lock()
-	if f.notMade > 0 {
+	if f.notMade > 0 || f.full == c.Step {
 		f.notMade--
 		f.mu.Unlock()
 		time.Sleep(100 * time.Millisecond)
@@ -366,7 +367,7 @@ func TestNeverStarted(t *testing.T) {
 		m.cmds.gone = "patch"
 		id := m.start("pg")
 		m.Wait()
-		if r := m.read(id); r.Result != Failed || r.Why != "step patch: command 05, /patch: /patch doesn't exist" || r.Held ||
+		if r := m.read(id); r.Result != Failed || r.Why != "step patch: command 05, /patch: couldn't be started: /patch doesn't exist; the step has changed nothing" || r.Held ||
 			m.cmds.steps() != "pre-check failover failover check failback post-check" {
 			t.Errorf("%s: %s: %s", r.Result, r.Why, m.cmds.steps())
 		}
@@ -590,8 +591,14 @@ func TestUsable(t *testing.T) {
 		"a step after the last":             func(r *Run) { r.Step = len(r.Steps) },
 		"a command the step hasn't":         func(r *Run) { r.Next = 1 },
 		"no such phase":                     func(r *Run) { r.Phase = "resting" },
-		"putting back, and nobody says why": func(r *Run) { r.Phase = Back },
+		"putting back, and nobody says why": func(r *Run) { r.Step, r.Phase = 4, Back },
 		"a time below zero":                 func(r *Run) { r.Used = -1 },
+		"held up for less than no time":     func(r *Run) { r.HeldUp = -1 },
+		"a command in no try":               func(r *Run) { r.Running = true },
+		"a command of a reboot step":        func(r *Run) { r.Step, r.Try, r.Running = 3, 1, true },
+		"in the middle of a reboot step":    func(r *Run) { r.Step, r.Try = 3, 1 },
+		"putting back with another step":    func(r *Run) { r.Step, r.Phase, r.Early = 2, Back, Failed },
+		"another step as the closing check": func(r *Run) { r.Step, r.Phase, r.Early = 4, Closing, Failed },
 		"a step without commands":           func(r *Run) { r.Plan.Steps[2].Run = nil },
 		"a command without a program":       func(r *Run) { r.Plan.Steps[2].Run[1] = nil },
 		"a step without a timeout":          func(r *Run) { r.Plan.Steps[2].Timeout = 0 },
@@ -750,6 +757,25 @@ func TestAgentFileGone(t *testing.T) {
 			refuses(t, err, "agent.json is gone, and this run can't be read")
 		})
 	})
+	t.Run("a run has ended early", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			m := newMachine(t)
+			m.up()
+			m.cmds.exits["copy"] = []int{1}
+			id := m.start("backup")
+			m.Wait()
+			m.down()
+			if r := m.read(id); r.Result != Failed {
+				t.Fatalf("%s: %s", r.Result, r.Why)
+			}
+			forget(m)
+			m.up()
+			defer m.down()
+			if m.agent.Blocked != nil {
+				t.Errorf("%+v", m.agent.Blocked)
+			}
+		})
+	})
 	t.Run("a run was never started", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			m := newMachine(t)
@@ -837,18 +863,27 @@ func TestDiskFull(t *testing.T) {
 				m.cmds.takes = 10 * time.Second
 				m.up()
 				id := m.start("patch")
-				for _, at := range []string{"pre-check", "pre-check pre-check pre-check"} {
-					time.Sleep(9 * time.Second) // under the first or the third command
+				for _, full := range []struct {
+					after time.Duration
+					at    string
+					wait  time.Duration
+				}{
+					// Under the first command, the third, and the patch. Before that, the run may not stand still for long.
+					{9 * time.Second, "pre-check", 2 * time.Minute},
+					{9 * time.Second, "pre-check pre-check pre-check", 2 * time.Minute},
+					{time.Second, "pre-check pre-check pre-check patch", 5 * time.Hour},
+				} {
+					time.Sleep(full.after)
 					room := tc.full(m, id)
-					time.Sleep(time.Hour)
+					time.Sleep(full.wait)
 					if tc.away {
 						m.down()
-						time.Sleep(time.Hour)
+						time.Sleep(full.wait)
 						m.up()
-						time.Sleep(time.Hour)
+						time.Sleep(full.wait)
 					}
-					if got := m.cmds.steps(); got != at {
-						t.Fatalf("ran %s, want %s", got, at)
+					if got := m.cmds.steps(); got != full.at {
+						t.Fatalf("ran %s, want %s", got, full.at)
 					}
 					room()
 					time.Sleep(7 * time.Second) // the next command started up to 5 seconds later
@@ -864,8 +899,8 @@ func TestDiskFull(t *testing.T) {
 				if got, want := m.cmds.all[2].Timeout, 2*time.Minute-20*time.Second; got != want {
 					t.Errorf("the third command of pre-check has %s left, want %s", got, want)
 				}
-				if rec := r.Steps[1]; rec.Started.Sub(r.Steps[0].Ended) < 50*time.Minute || rec.Ended.Sub(rec.Started) != 10*time.Second {
-					t.Errorf("step patch: %+v", rec)
+				if rec := r.Steps[3]; rec.Started.Sub(r.Steps[1].Ended) < 4*time.Hour || rec.Ended.Sub(rec.Started) != 10*time.Second {
+					t.Errorf("step post-check: %+v", rec)
 				}
 			})
 		})
@@ -918,7 +953,7 @@ func TestDiskFull(t *testing.T) {
 	})
 }
 
-// The agent noted that it is about to start a command, and was then away for hours.
+// The agent noted that it is about to start a command, and was then away for a while.
 func TestAwayBeforeTheStart(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
@@ -933,12 +968,60 @@ func TestAwayBeforeTheStart(t *testing.T) {
 		if r := m.read(id); !r.Running || r.Command != 2 || m.cmds.steps() != "pre-check" {
 			t.Fatalf("%+v: %s", r, m.cmds.steps())
 		}
-		time.Sleep(3 * time.Hour)
+		time.Sleep(14 * time.Minute)
 		m.up()
 		m.Wait()
 		m.down()
 		if r := m.read(id); r.Result != Succeeded || m.cmds.all[2].Timeout != 2*time.Minute-2*time.Second {
 			t.Errorf("%s: %s: the third command had %s left", r.Result, r.Why, m.cmds.all[2].Timeout)
+		}
+	})
+}
+
+// The disk is full at two, and there is room at ten: then the machine isn't patched any more.
+func TestDiskFullForHours(t *testing.T) {
+	for name, full := range map[string]func(m *machine, id runner.RunID) (room func()){
+		"the run's own file": func(m *machine, id runner.RunID) func() { return m.full(m.runFile(id)) },
+		"the command's files": func(m *machine, _ runner.RunID) func() {
+			m.cmds.set(func(f *fakeCommands) { f.full = "patch" })
+			return func() {}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m := newMachine(t)
+				m.up()
+				defer m.down()
+				id := m.start("k3s")
+				time.Sleep(1500 * time.Millisecond) // under drain
+				room := full(m, id)
+				time.Sleep(8 * time.Hour)
+				room()
+				m.Wait()
+				if r := m.read(id); r.Result != Deferred || !strings.HasPrefix(r.Why, "held up for 15m") || m.cmds.steps() != "pre-check drain uncordon post-check" || m.agent.Blocked != nil {
+					t.Errorf("%s: %s: %s", r.Result, r.Why, m.cmds.steps())
+				}
+			})
+		})
+	}
+}
+
+// The agent is away twice, for eight minutes each time.
+func TestAwayTwice(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMachine(t)
+		m.up()
+		id := m.start("k3s")
+		for range 2 { // under pre-check, and under drain
+			time.Sleep(500 * time.Millisecond)
+			m.down()
+			time.Sleep(8 * time.Minute)
+			m.up()
+		}
+		m.Wait()
+		m.down()
+		if r := m.read(id); r.Result != Deferred || m.cmds.steps() != "pre-check drain uncordon post-check" {
+			t.Errorf("%s: %s: %s", r.Result, r.Why, m.cmds.steps())
 		}
 	})
 }
@@ -953,8 +1036,9 @@ func TestAbortOnAFullDisk(t *testing.T) {
 		steps string
 	}{
 		{"under a command", "k3s", 500 * time.Millisecond, 0, "pre-check stopped"},
-		{"while it waits", "k3s", 500 * time.Millisecond, time.Hour, "pre-check post-check"}, // it has the lease already
-		{"while it waits in a step that finishes its try", "pg", 1500 * time.Millisecond, time.Hour, "pre-check failover failover failback post-check"},
+		{"while it waits", "k3s", 500 * time.Millisecond, 10 * time.Minute, "pre-check post-check"}, // it has the lease already
+		{"before the patch", "patch", 1500 * time.Millisecond, 10 * time.Minute, "pre-check pre-check post-check"},
+		{"while it waits in a step that finishes its try", "pg", 1500 * time.Millisecond, 10 * time.Minute, "pre-check failover failover failback post-check"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -997,6 +1081,7 @@ func TestFilesNotMade(t *testing.T) {
 	}{
 		{"for a while", "patch", 2500 * time.Millisecond, false, Succeeded, "pre-check pre-check patch post-check"},
 		{"and a person aborts it", "patch", 500 * time.Millisecond, true, Aborted, "pre-check"},
+		{"and a person aborts it before the patch", "patch", 1500 * time.Millisecond, true, Aborted, "pre-check pre-check post-check"},
 		{"and it finishes its try first", "pg", 1500 * time.Millisecond, true, Aborted, "pre-check failover failover failback post-check"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1008,13 +1093,17 @@ func TestFilesNotMade(t *testing.T) {
 				time.Sleep(tc.at)
 				ran := m.cmds.steps()
 				m.cmds.set(func(f *fakeCommands) { f.notMade = 1000 }) // more than an hour
-				time.Sleep(time.Hour)
+				wait := time.Hour
+				if tc.abort { // before the patch, so it doesn't wait for long
+					wait = 10 * time.Minute
+				}
+				time.Sleep(wait)
 				if got := m.cmds.steps(); got != ran {
 					t.Errorf("ran %s, and then %s", ran, got)
 				}
 				m.cmds.set(func(f *fakeCommands) {
-					if tries := 1000 - f.notMade; tries < 600 || tries > 720 {
-						t.Errorf("it tried %d times in an hour", tries)
+					if tries, most := 1000-f.notMade, int(wait/retryDisk); tries < most*5/6 || tries > most {
+						t.Errorf("it tried %d times in %s", tries, wait)
 					}
 				})
 				if tc.abort {
@@ -1065,29 +1154,44 @@ func TestAbortWhileFilesAreNotMade(t *testing.T) {
 
 // The config puts the machine in a group while a run goes on that takes it for a single.
 func TestGroupUnderARun(t *testing.T) {
+	const cant = " needs the lease, and this version of the agent can't take the lease of group app yet"
 	for _, tc := range []struct {
+		name  string
+		job   string
 		at    time.Duration
+		set   func(f *fakeCommands) // from the start until the agent restarts
 		want  Result
 		why   string
 		steps string
 	}{
-		{500 * time.Millisecond, Deferred, "step patch needs the lease, and this version of the agent can't take the lease of group app yet", "silence hold pre-check unsilence release"},
+		{"before the first step with the lease", "quiet", 500 * time.Millisecond, nil, Deferred, "step patch" + cant, "silence hold pre-check unsilence release"},
+		{"its script is missing", "k3s", time.Minute, func(f *fakeCommands) { f.gone = "drain" }, Deferred, "step drain" + cant, "pre-check"},
+		{"the disk is full", "k3s", time.Minute, func(f *fakeCommands) { f.full = "drain" }, Deferred, "step drain" + cant, "pre-check"},
 		// It has begun to change the machine, and goes on to its end.
-		{3500 * time.Millisecond, Succeeded, "", "silence hold pre-check patch post-check report unsilence release"},
+		{"after it", "quiet", 3500 * time.Millisecond, nil, Succeeded, "", "silence hold pre-check patch post-check report unsilence release"},
 	} {
-		synctest.Test(t, func(t *testing.T) {
-			m := newMachine(t)
-			m.up()
-			id := m.start("quiet")
-			time.Sleep(tc.at)
-			m.down()
-			m.cfg.Group = &agentconfig.Group{Name: "app", Members: []string{"app01.example.com", "app02.example.com"}}
-			m.up()
-			m.Wait()
-			m.down()
-			if r := m.read(id); r.Result != tc.want || r.Why != tc.why || m.cmds.steps() != tc.steps {
-				t.Errorf("after %s: %s: %s: %s", tc.at, r.Result, r.Why, m.cmds.steps())
-			}
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m := newMachine(t)
+				if tc.set != nil {
+					m.cmds.set(tc.set)
+				}
+				m.up()
+				id := m.start(tc.job)
+				time.Sleep(tc.at)
+				m.down()
+				if r := m.read(id); r.Result != "" {
+					t.Fatalf("%s: %s", r.Result, r.Why)
+				}
+				m.cmds.set(func(f *fakeCommands) { f.gone, f.full = "", "" })
+				m.cfg.Group = &agentconfig.Group{Name: "app", Members: []string{"app01.example.com", "app02.example.com"}}
+				m.up()
+				m.Wait()
+				m.down()
+				if r := m.read(id); r.Result != tc.want || r.Why != tc.why || m.cmds.steps() != tc.steps {
+					t.Errorf("%s: %s: %s", r.Result, r.Why, m.cmds.steps())
+				}
+			})
 		})
 	}
 }

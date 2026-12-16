@@ -279,7 +279,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       the lease can fail. Then the agent puts back what was done: it runs the <code>undo</code> of every step that has started, and if it has the
       lease, the closing check and the shared checks before it gives the lease back. If putting things back fails, the agent is
       blocked if it has the lease.</p>
-    <p><b>After an abort,</b> a step with an <code>undo</code> finishes the try it is in, which can take as long as its
+    <p><b>After an abort,</b> a step with an <code>undo</code>, or one that puts something back, finishes the try it is in, which can take as long as its
       timeout: a whole failover is easier to put back than half of one. If that was its last try and it fails, the
       agent is blocked like after any failure with the lease. Any other step is stopped at once.</p>
 <pre><code>- name: failover
@@ -291,8 +291,8 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
   undo: none                            <span class="c"># it only looks</span>
   run: [/usr/local/libexec/pg-cluster-ok]</code></pre>
     <p><b>The point of no return</b> is the first step with the lease and without an <code>undo</code>, such as
-      <code>patch</code>. Once it has started, an abort is refused, because the machine may be half updated. After its
-      first command, 11 means go on and 12 is a failure. Give a check that comes before it <code>undo: none</code>, or
+      <code>patch</code>. Once its first command has started, an abort is refused, because the machine may be half updated. After that
+      command, 11 means go on and 12 is a failure. Give a check that comes before it <code>undo: none</code>, or
       the check is taken for that point.</p>
     <p><b>When a step with the lease fails,</b> no later step and no undo runs. The agent is blocked, and a person does
       what is left, such as an uncordon, before <code>upkeep unblock</code>.</p>
@@ -380,10 +380,10 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <tr><td>Succeeded</td><td>Everything passed</td></tr>
       <tr><td>Succeeded, reboot pending</td><td>A step asked for a reboot, but the reboot limit or a peer check said no, or the job has no reboot step left. The next run tries again</td></tr>
       <tr><td>Nothing to do</td><td>A script exited 11 and ended the run. What was done was put back</td></tr>
-      <tr><td>Deferred</td><td>Not now: a peer is unhealthy, the lease is taken, or a script exited 12. What was done was put back</td></tr>
+      <tr><td>Deferred</td><td>Not now: a peer is unhealthy, the lease is taken, a script exited 12, or the run was held up for too long. What was done was put back</td></tr>
       <tr><td>Refused</td><td>Not started: no such job, offline or quarantined, another job is running, blocked, or the group disagrees</td></tr>
       <tr><td>Aborted</td><td>Stopped by a person, and what was done was put back</td></tr>
-      <tr><td>Failed</td><td>A step without the lease failed, or one that could never be started. What was done was put back, and the agent takes other jobs</td></tr>
+      <tr><td>Failed</td><td>A step without the lease failed, or one up to the point of no return could never be started. What was done was put back, and the agent takes other jobs</td></tr>
       <tr><td>Blocked</td><td>A step with the lease failed, so the machine may be down or half changed. The agent keeps the lease and takes no more jobs that need it until root runs <code>upkeep unblock</code></td></tr>
     </table></div>
     <p><code>upkeep unblock</code> runs the closing check and the shared checks, and gives the lease back if they
@@ -558,7 +558,8 @@ upkeep_agent_jobs:
       <tr><td><code>runs</code></td><td>30d, 5MB</td><td>How long the agent keeps output, and how much per run</td></tr>
     </table></div>
     <p>The agent keeps its own files in <code>/var/lib/upkeep</code> on every machine: each run's output, and whether it is
-      blocked. To have them on another disk, mount it there.</p>
+      blocked. To have them on another disk, mount it there. On a machine that has run jobs, stop the agent and copy the
+      files to the disk first: with an empty directory, it doesn't know that it is blocked.</p>
     <p class="muted">Lengths of time are written 30s, 15m, 2h or 30d; sizes 512KB, 5MB or 1GB. The agent's job log,
       every job it ran and who asked, is in the systemd journal: <code>journalctl -t upkeep-agent</code>.</p>
   </div>
@@ -641,6 +642,9 @@ $ sudo upkeep-agent check-config
     <li><b>The agent itself restarts mid-job.</b> The command keeps running in its own unit, and the agent finds it
       again. The closing check and the steps that put something back lose no time of their <code>retry</code> when the
       agent was away. Any other step isn't tried again later than its <code>retry</code> says: it has failed.</li>
+    <li><b>A run is held up before the patch,</b> for more than 15 minutes in all, because the agent was away or the disk
+      was full. It ends as Deferred, and what was done is put back: its checks are old, and it may be the middle of the
+      day. Once the patch has started, the run goes on however late it is.</li>
     <li><b>The agent can't read back where a run was.</b> It is blocked, because the machine may be half changed. Look at
       it, then run <code>upkeep unblock</code>.</li>
     <li><b>The agent doesn't start because of <code>/var/lib/upkeep/agent.json</code>.</b> That file says whether the
@@ -648,7 +652,7 @@ $ sudo upkeep-agent check-config
       damaged, look at the machine, and then delete the file: the agent finds out the same from its runs.</li>
     <li><b>The machine reboots by itself mid-job.</b> Nothing is tried again. If the agent has the lease, it is blocked.
       Otherwise the run has failed, and what was done is put back.</li>
-    <li><b>The disk is full.</b> The agent starts nothing that it can't write down first. The run waits until there is
+    <li><b>The disk is full.</b> The agent starts nothing that it can't write down first. The run waits for
       room, and <code>journalctl -t upkeep-agent</code> says so. It can be aborted meanwhile. A command that was running
       has failed if its end couldn't be written down.</li>
     <li><b>A machine doesn't come back.</b> Its lease stays taken, so no other member goes down too.</li>

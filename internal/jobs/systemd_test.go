@@ -108,7 +108,7 @@ func TestSystemdJobs(t *testing.T) {
 		{"a reboot is needed", map[string]string{"patch": "exit 10"}, nil, all, RebootPending, ""},
 		{"not now", map[string]string{"drain": "exit 12"}, nil, "look drain uncordon healthy", Deferred, "exit code 12"},
 		{"the patch is gone", map[string]string{"drain": "mv /usr/libexec/upkeep-test/patch /usr/libexec/upkeep-test/gone", "uncordon": "mv /usr/libexec/upkeep-test/gone /usr/libexec/upkeep-test/patch"},
-			nil, "look drain uncordon healthy", Failed, "step patch: command 03, /usr/libexec/upkeep-test/patch patch: /usr/libexec/upkeep-test/patch doesn't exist"},
+			nil, "look drain uncordon healthy", Failed, "step patch: command 03, /usr/libexec/upkeep-test/patch patch: couldn't be started: /usr/libexec/upkeep-test/patch doesn't exist; the step has changed nothing"},
 		{"tries", map[string]string{"healthy": "rm /run/upkeep-test/healthy; exit 1"}, nil, all + " healthy", Succeeded, ""},
 		{"abort", map[string]string{"look": "trap 'exit 0' TERM; sleep 60 & wait"}, func(t *testing.T, m onMachine, id runner.RunID) onMachine {
 			waitFor(t, "look")

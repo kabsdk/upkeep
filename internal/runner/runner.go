@@ -85,7 +85,8 @@ var ErrNotMade = errors.New("its files can't be made")
 func (r *Runner) Run(ctx context.Context, c Command, out func(Line)) (Exit, error) {
 	// An agent that is about to stop doesn't leave a command half started, which nobody could tell from a failure.
 	if err := r.start(context.WithoutCancel(ctx), c); err != nil {
-		return Exit{Code: -1, NeverStarted: !errors.Is(err, fs.ErrExist)}, err // if the number was used, by whom?
+		taken := errors.Is(err, fs.ErrExist) || errors.Is(err, errExists)
+		return Exit{Code: -1, NeverStarted: !taken}, err
 	}
 	return r.follow(ctx, c.Run, c.N, 0, false, out)
 }
@@ -295,7 +296,11 @@ func (r *Runner) startUnit(ctx context.Context, u unit) error {
 		return nil
 	}
 	// For whoever asks later.
-	return errors.Join(err, writeRecord(u.base, record{Result: resultStart, Error: err.Error(), At: time.Now().UTC()}))
+	rec := record{Result: resultStart, Error: err.Error(), At: time.Now().UTC()}
+	if errors.Is(err, errExists) {
+		rec.Result = resultTaken
+	}
+	return errors.Join(err, writeRecord(u.base, rec))
 }
 
 // plainName is a step or a peer. The config's own check is stricter. A job's name is also in the names of folders and

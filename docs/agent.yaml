@@ -303,8 +303,10 @@ metrics:
 # The agent keeps its files in /var/lib/upkeep, on every machine: each job's
 # last run, the run going on and whether the agent is blocked, in agent.json;
 # the runs; and the lease on a keeper. To have them on another disk, mount it
-# there. The directory must be root's and writable by root only. The job log,
-# every job this agent ran and who asked, goes to the systemd journal:
+# there. On a machine that has run jobs, stop the agent and copy the files to
+# the disk first: with an empty directory, it doesn't know that it is blocked.
+# The directory must be root's and writable by root only. The job log, every
+# job this agent ran and who asked, goes to the systemd journal:
 # journalctl -t upkeep-agent.
 
 # Root-only: `upkeep run <job>`, `upkeep abort`, `upkeep unblock`,

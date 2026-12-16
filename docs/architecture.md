@@ -152,10 +152,10 @@ a closing check only make sense for the steps that went before them.
   at that moment, with the arguments it began with, and checks its file right
   before. So give a script whose arguments change a new name, and remove the old
   one when no run uses it any more.
-- **The group is the new config's** until the run gets to its first step with
-  the lease. If the machine isn't a single any more by then, the run needs that
-  group's lease. Until the agent can take one, it ends as Deferred. A run that
-  has the lease goes on to its end.
+- **The group is the new config's** until the run has started its first command
+  with the lease. If the machine isn't a single any more by then, the run needs
+  that group's lease. Until the agent can take one, it ends as Deferred. After
+  that command the run goes on to its end.
 
 **Jobs the server can't start.** A job with `remote: false` beside its steps
 can only be started by root on the machine. Use it for a job that does harm
@@ -210,11 +210,12 @@ the undo step that did.
 **The point of no return** is the first step with the lease and without an
 `undo`, such as `patch`. From there the run goes on to its end:
 
-- Once the step has started, an abort is refused, because the machine may be
-  half updated.
-- Exit 11 or 12 from its first command, at the first try, still ends the run
-  early. After that, 11 means that there was nothing to do here, and the run
-  goes on, except in the closing check. 12 is a failure.
+- Once one of its commands has started, an abort is refused, because the machine
+  may be half updated. While the step waits because nothing could be started yet,
+  the run can be aborted.
+- Exit 11 or 12 from the first command that it starts still ends the run early.
+  After that, 11 means that there was nothing to do here, and the run goes on,
+  except in the closing check. 12 is a failure.
 - A check that comes before it says `undo: none`, so that the check isn't
   taken for that point.
 
@@ -234,7 +235,7 @@ agent is blocked, and a person looks at it.
 
 There is one exception: a step whose first command certainly never started, at
 any try. Its script is missing or others can write to it, say, or systemd can't
-be reached. Such a step has changed nothing. If it is the point of no return, or
+be reached. Such a step has changed nothing, and the run says so. If it is the point of no return, or
 comes before it, the run ends early: what the steps before it did is put back,
 the closing check runs, and the result is Failed. If the closing check fails,
 the agent is blocked after all. After the point of no return the machine has
@@ -327,7 +328,8 @@ every machine ([decision 27](decisions.md)):
 
 **A full disk.** If one of them can't be written, or a command's own files can't
 be made, the run waits and the agent says so in the journal. Nothing more starts
-until it can, and then the run goes on. It can be aborted meanwhile. A command
+until it can, and then the run goes on, if it hasn't been held up for too long.
+It can be aborted meanwhile. A command
 that is running when the disk is full has failed if its end can't be written
 down: see *cut off* above.
 
@@ -338,6 +340,14 @@ that put something back, also keep all the time of their `retry`: they bring the
 machine back, and are as good an hour later. No other step is tried again later
 than its `retry` says, because nobody expects it to change the machine then. It
 has failed.
+
+**A run that was held up.** If a run stood still for more than 15 minutes in all
+before its point of no return, because the agent was away or the disk was full,
+it ends as Deferred, and what was done is put back. Its checks are old by then,
+and it may be the middle of the day. As after an abort, a step with an undo step
+finishes the try it is in first. Past the point of no return, and in a job
+without one, the run goes on however late it is
+([decision 28](decisions.md)).
 
 **Files that can't be read.** If the agent can't read back the run that was going
 on, it is blocked, because nobody knows whether the machine is half changed. If
@@ -387,10 +397,10 @@ it, it is blocked. Otherwise the run has failed, and the undo steps run.
 | Succeeded | Everything passed |
 | Succeeded, reboot pending | A step asked for a reboot, but the reboot limit or a peer check said no, or the job has no reboot step left. The next run tries again |
 | Nothing to do | A script exited 11 and ended the run. What was done was put back |
-| Deferred | Not now: a peer is unhealthy, the lease is taken, or a script exited 12. What was done was put back |
+| Deferred | Not now: a peer is unhealthy, the lease is taken, a script exited 12, or the run was held up for too long. What was done was put back |
 | Refused | Not started: no such job, offline or quarantined, another job is running, blocked (for a job that needs the lease), group disagrees |
 | Aborted | Stopped by a person, and what was done was put back |
-| Failed | A step without the lease failed, or one that could never be started. What was done was put back, and the agent takes other jobs |
+| Failed | A step without the lease failed, or one up to the point of no return could never be started. What was done was put back, and the agent takes other jobs |
 | Blocked | A step with the lease failed, so the machine may be down or half changed. The agent keeps the lease, alerts and takes no more jobs that need it until root runs `upkeep unblock` |
 
 There is no rollback. A blocked agent needs a person, and that person decides

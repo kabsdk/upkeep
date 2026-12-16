@@ -2,7 +2,6 @@ package runner
 
 import (
 	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -35,9 +34,11 @@ func started(t *testing.T) string {
 	if err := errors.Join(os.WriteFile(base+".todo", []byte(`["/bin/x","$HOME"]`), 0o600), os.WriteFile(base+".out", nil, 0o600)); err != nil {
 		t.Fatal(err)
 	}
-	argv, err := claim(base)
-	if err != nil || len(argv) != 2 || argv[1] != "$HOME" {
-		t.Fatalf("claim: %v, %v", argv, err)
+	if err := claim(base); err != nil {
+		t.Fatal(err)
+	}
+	if argv, err := readArgv(base); err != nil || len(argv) != 2 || argv[1] != "$HOME" {
+		t.Fatalf("argv: %v, %v", argv, err)
 	}
 	return base
 }
@@ -92,7 +93,7 @@ func TestEnded(t *testing.T) {
 // A command starts once, whatever systemd is asked how often.
 func TestClaimOnce(t *testing.T) {
 	base := started(t)
-	if _, err := claim(base); !errors.Is(err, fs.ErrNotExist) {
+	if err := claim(base); !errors.Is(err, errTwice) {
 		t.Errorf("a second time: %v", err)
 	}
 	// Stopped before it has started: then it never does.
@@ -103,11 +104,46 @@ func TestClaimOnce(t *testing.T) {
 	if err := stopping(base, stops("success")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := claim(base); !errors.Is(err, fs.ErrNotExist) {
+	if err := claim(base); !errors.Is(err, errTwice) {
 		t.Errorf("after it was stopped: %v", err)
 	}
 	if err := stopping(base, stops("success")); err != nil {
 		t.Errorf("Stop was faster to note it: %v", err)
+	}
+	// Its end is known already, as when a unit failed before it could claim it.
+	base = filepath.Join(t.TempDir(), "06")
+	if err := errors.Join(os.WriteFile(base+".todo", []byte(`["/bin/x"]`), 0o600), os.WriteFile(base+".exit", nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if err := claim(base); !errors.Is(err, errTwice) || !waiting(base) {
+		t.Errorf("after its end: %v", err)
+	}
+}
+
+// A command that is said to have never started can't start late, also when the disk has no room to write that down.
+func TestNeverIsCertain(t *testing.T) {
+	for _, full := range []bool{false, true} {
+		base := filepath.Join(t.TempDir(), "04")
+		if err := os.WriteFile(base+".todo", []byte(`["/bin/x"]`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if full {
+			if err := os.Mkdir(base+".exit.tmp", 0o700); err != nil { // so the exit file can't be written
+				t.Fatal(err)
+			}
+		}
+		if e, ok := never(base, "because"); !ok || !e.NeverStarted || e.Note != "because" {
+			t.Errorf("%+v, %v", e, ok)
+		}
+		if _, err := os.Lstat(base + ".exit"); full != errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the exit file, with a full disk %v: %v", full, err)
+		}
+		if err := claim(base); !errors.Is(err, errTwice) {
+			t.Errorf("it can still start, with a full disk %v: %v", full, err)
+		}
+	}
+	if e, ok := never(started(t), "because"); ok || e.NeverStarted {
+		t.Errorf("one that has started: %+v, %v", e, ok)
 	}
 }
 
@@ -144,11 +180,22 @@ func TestUnitCommand(t *testing.T) {
 	if err := os.WriteFile(base+".todo", []byte(`["/does/not/exist"]`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := become(base, files); err == nil || !waiting(base) {
+	// Without an output file, and then a second unit, because systemd was asked twice: it says nothing about the end.
+	if err := become(base, files); err == nil || waiting(base) {
 		t.Errorf("without an output file: %v", err)
 	}
 	if err := os.WriteFile(base+".out", nil, 0o600); err != nil {
 		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(base + ".exit")
+	if err := become(base, files); !errors.Is(err, errTwice) {
+		t.Errorf("a second unit: %v", err)
+	}
+	if after, _ := os.ReadFile(base + ".exit"); len(before) == 0 || string(after) != string(before) {
+		t.Errorf("it said\n%s, and then\n%s", before, after)
+	}
+	if e, done, err := readExit(base); err != nil || !done || !e.NeverStarted || !strings.Contains(e.Note, "04.out: no such file") {
+		t.Errorf("%+v, %v, %v", e, done, err)
 	}
 	// execTo would turn this process's own output into the command's: only what comes before it is tried here.
 	prog := filepath.Join(dir, "prog")
@@ -159,7 +206,7 @@ func TestUnitCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	for argv, want := range map[string]string{`[]`: "its argv can't be read", `["` + prog + `"]`: prog + " is writable by"} {
-		if err := os.WriteFile(base+".todo", []byte(argv), 0o600); err != nil {
+		if err := errors.Join(os.Remove(base+".exit"), os.WriteFile(base+".todo", []byte(argv), 0o600)); err != nil {
 			t.Fatal(err)
 		}
 		var errs strings.Builder

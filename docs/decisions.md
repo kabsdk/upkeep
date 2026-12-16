@@ -589,14 +589,31 @@ Decided by the owner, 16 December 2026.
 - **No setting names another place.** The agent's state, its runs and the leases
   it keeps are in `/var/lib/upkeep` on every machine. `paths.state` and
   `runs.spool` are gone from the config.
-- **Another disk** is mounted there. The agent's unit waits for it
-  (`RequiresMountsFor=`, with increment 3b), or the agent would start with an
-  empty directory.
+- **Another disk** is mounted there, or at `runs` in it. The agent's unit waits
+  for either (`RequiresMountsFor=/var/lib/upkeep/runs`, with increment 3b), or the
+  agent would start with an empty directory. A disk that is mounted over files in
+  use hides them in the same way, so they are copied to it first.
 - **Why:** those files say whether the machine is blocked and which run is going
   on. With a setting, a change of config could make the agent lose a run that was
   going on, or forget that it was blocked and patch again.
 - **Rejected:** keep the settings, and let a run finish where it started. If both
   had changed on a blocked machine, the agent would still have forgotten it.
+
+### 28. A run that was held up doesn't patch later
+
+Decided by the owner, 16 December 2026.
+
+- **More than 15 minutes** of standing still before the point of no return, in
+  all, ends the run as Deferred. What was done is put back, and the next run
+  starts with fresh checks. Standing still means that the agent was away or that
+  the disk was full. The time that commands take doesn't count, nor the wait
+  between two tries.
+- **Why:** a run that passes its checks at 02:00, and then waits until 10:00 for
+  room on the disk, would patch and reboot the machine in working hours.
+- **Past that point the run goes on,** however late it is: the machine is half
+  changed, and finishing is the way back.
+- **No setting,** until somebody needs another time.
+- **Rejected:** patch as soon as it is possible again.
 
 ## Proposed: waiting for your OK
 

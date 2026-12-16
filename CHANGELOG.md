@@ -23,6 +23,8 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
   config, which is refused if it still has them (decision 27).
 - A step up to the point of no return whose script could never be started doesn't block the agent: what was done is put
   back, and the run has failed (decision 21).
+- A run that stood still for more than 15 minutes before its point of no return, because the agent was away or the disk
+  was full, ends as Deferred instead of patching hours later (decision 28).
 - `check-config` refuses a `/root` that others can write to.
 - The Ansible role `agent` installs the D-Bus system bus on a Debian or Ubuntu without one, tells `needrestart` to leave
   running commands alone, and refuses an agent program that can't run on the machine.

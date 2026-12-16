@@ -18,7 +18,8 @@ type Exit struct {
 	At     time.Time // when it ended; zero if nobody saw it
 
 	// NeverStarted is true when it is certain that the program never ran and never will, so it has changed nothing. Note
-	// says why.
+	// says why. A command whose name or number was taken isn't one: the other may be the same command, of a run that the
+	// agent has forgotten.
 	NeverStarted bool
 }
 
@@ -65,7 +66,7 @@ func (rec record) exit() (Exit, error) {
 	case rec.Result == resultNever:
 		e.Note, e.NeverStarted = rec.Error, true
 	case rec.Error != "":
-		e.Note, e.NeverStarted = "couldn't be started: "+rec.Error, true
+		e.Note, e.NeverStarted = "couldn't be started: "+rec.Error, rec.Result != resultTaken
 	case rec.Result == "oom-kill":
 		e.Note = "out of memory: the kernel killed one of its processes"
 	case rec.Stopped:

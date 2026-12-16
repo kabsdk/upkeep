@@ -380,6 +380,7 @@ func (e *Engine) resume() error {
 	if r.BootID != e.bootID {
 		r.rebooted(e.bootID, time.Now())
 	}
+	r.resumed(time.Now())
 	e.spawn(r)
 	return nil
 }
@@ -432,12 +433,35 @@ func (r *Run) usable(id runner.RunID) error {
 		return fmt.Errorf("its run.json has format %d, and this version of the agent knows %d", r.Format, runFormat)
 	case r.ID != id:
 		return fmt.Errorf("its run.json is %s's", r.ID)
-	case r.Used < 0 || !r.Plan.sound() || len(r.Steps) != len(r.Plan.Steps) || r.Step < 0 || r.Step >= len(r.Steps) || r.Try < 0 ||
-		r.Command < 0 || r.Next < 0 || r.Next > 0 && r.Next >= len(r.Plan.Steps[r.Step].Run) ||
-		!slices.Contains([]Phase{Forward, Back, Closing}, r.Phase) || r.Phase != Forward && r.Early == "":
+	case !r.Plan.sound() || !r.placed():
 		return errors.New("its run.json makes no sense")
 	}
 	return nil
+}
+
+// placed says whether a run is at a place in its plan that it can have come to, as far as it relies on that.
+func (r *Run) placed() bool {
+	if len(r.Steps) != len(r.Plan.Steps) || r.Step < 0 || r.Step >= len(r.Steps) || r.Try < 0 || r.Command < 0 || r.Next < 0 ||
+		r.Used < 0 || r.HeldUp < 0 {
+		return false
+	}
+	s := r.Plan.Steps[r.Step]
+	if r.Next > 0 && r.Next >= len(s.Run) || r.Phase != Forward && r.Early == "" {
+		return false
+	}
+	going := r.Result == "" // once it has ended, only its result counts
+	if going && (r.Running && r.Try == 0 || s.Reboot != "" && r.Try > 0) {
+		return false
+	}
+	switch r.Phase {
+	case Forward:
+		return true
+	case Back:
+		return !going || r.isUndo()
+	case Closing:
+		return r.Step == r.Plan.Closing
+	}
+	return false
 }
 
 // sound says whether a plan is one that newPlan could have made, as far as a run relies on it.
@@ -588,7 +612,11 @@ func (e *Engine) command(ctx context.Context, r *Run, next action) (runner.Exit,
 				return runner.Exit{}, d.err
 			}
 			// It wasn't started, or nobody can tell how it ended: it has failed either way.
-			return runner.Exit{Code: -1, Note: d.err.Error(), NeverStarted: d.exit.NeverStarted}, nil
+			note := d.err.Error()
+			if d.exit.NeverStarted {
+				note = "couldn't be started: " + note
+			}
+			return runner.Exit{Code: -1, Note: note, NeverStarted: d.exit.NeverStarted}, nil
 		case a := <-e.aborts:
 			if e.abort(r, a) {
 				go e.stop(stopping, c)
