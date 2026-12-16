@@ -159,12 +159,17 @@ the lease holder if it's a keeper.
 ### 14. Runs are shown per agent, like Jenkins builds
 
 Runs are numbered per agent and job (`ldap02.infra.aslot-int.dk › patch
-#15`). An agent's page is its jobs, each with its runs. A run shows its
+#15`), by the agent. On the machine the same run is `patch-15`, in the names of
+its folder and its units and in the journal. An agent's page is its jobs, each with its runs. A run shows its
 steps, the time in each, and every line of output, live. The agent spools
 output while the stream is down. The Upkeep server keeps a year.
 
 - **Why:** this is what the Jenkins jobs give today, and the earlier global
   list of runs was hard to follow.
+- **Rejected,** by the owner, 16 December 2026: a second number on the
+  machine, such as 1187, that counts all jobs together. Somebody who reads
+  "patch #15" in the UI would have to look it up before they could find its
+  files.
 
 ### 17. Each command runs in its own transient systemd unit
 
@@ -173,7 +178,7 @@ process, and never through a shell. For each command of a step it starts a
 transient unit over D-Bus, as `systemd-run` does, and watches it.
 
 - **The unit:** `upkeep-<run>-<n>.service` in `upkeep.slice`, such as
-  `upkeep-1187-04.service`. Input is `/dev/null`. `PATH` is
+  `upkeep-patch-15-04.service`. Input is `/dev/null`. `PATH` is
   `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin`, the one the config
   check uses for `#!/usr/bin/env`. `HOME` is `/root`, and `USER` and
   `LOGNAME` are `root`.
@@ -186,7 +191,7 @@ transient unit over D-Bus, as `systemd-run` does, and watches it.
   runs only after it. Whoever starts the unit again, such as Ubuntu's
   `needrestart` after an update of a library, starts nothing.
 - **Output:** stdout and stderr go to one file in the run's folder,
-  `/var/lib/upkeep/runs/1187/04.out`, so their order is kept. The agent reads
+  `/var/lib/upkeep/runs/patch-15/04.out`, so their order is kept. The agent reads
   the file as it grows, stamps each line and sends it. The file is the spool.
 - **Exit code:** at the unit's end (`ExecStopPost=`) `upkeep-agent unit
   ended` writes its result and exit status to `04.exit`.
@@ -556,6 +561,21 @@ Upkeep never gets:
   which the agent enforces itself. A restore or a failover at the wrong moment
   does harm, and whoever controls the server can start one. Until then
   `remote: false` lets only root on the machine start such a job.
+
+### 26. Root on the machine runs, watches and aborts with `upkeep`
+
+Decided by the owner, 16 December 2026.
+
+- **`upkeep run <job>`** starts a job through the local socket and shows its
+  output until it ends. Ctrl+C only stops watching, and so does a dropped SSH
+  connection: the job carries on, and `upkeep run` says so and how to abort it.
+- **`upkeep abort`** stops the run that is going on, and what was done is put
+  back, with the same rules as Abort in the UI. It is refused after the point
+  of no return.
+- **Why:** a command lives in its own unit (decision 17), so a lost terminal
+  never stopped one. Ctrl+C that does would make two ways to leave behave
+  differently, and people press it out of habit.
+- **Rejected:** Ctrl+C aborts the job.
 
 ## Proposed: waiting for your OK
 

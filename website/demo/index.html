@@ -381,7 +381,7 @@ async function emit(r,pi,L){
 async function phase(r,pi,fn){const p=r.ph[pi];p.st='running';p.t=now();r.cur=pi;dirty();const res=(await fn(pi,p))||{};p.st=res.st||'ok';if(res.exit!==undefined)p.exit=res.exit;if(res.note!==undefined)p.note=res.note;if(res.f){p.cmd=base(res.f.argv[0]);p.line=res.f.line}p.end=now();dirty();return p.st}
 const skip=(r,k,note)=>{for(const p of r.ph)if(p.k===k&&p.st==='pending'){p.st='skipped';p.note=note}};
 // Each command runs in its own transient unit, upkeep-<run>-<n>.service (decision 17).
-const U=(r,argv)=>`upkeep-${r.id}-${pad(r.step=(r.step||0)+1)}.service\t${argv.join(' ')}`;
+const onM=r=>`${r.job}-${r.n}`,U=(r,argv)=>`upkeep-${onM(r)}-${pad(r.step=(r.step||0)+1)}.service\t${argv.join(' ')}`;
 async function checks(r,pi,a,list,peer,quiet){
  for(const c of list){
   if(/-facts$/.test(c[0])){await emit(r,pi,[[rnd(.2,.5),'cmd',U(r,c)]]);await sleep(rnd(.8,2));await facts(r,pi,a,factsOf(a,base(c[0])));continue}
@@ -513,7 +513,7 @@ async function reboot(r,pi,p,a,g){
  if(why){await E([[.2,'ag',`reboot limit: ${why}; not rebooting`]]);return {st:'warn',note:`not rebooted: ${why}`}}
  await E([[.2,'ag',`reboot limit: up ${el(now()-a.bootT)}${a.x.window?', inside its reboot window '+a.x.window:''}: ok`]]);
  if(g)for(const m of g.members){if(m===a.id)continue;await E([[.1,'ag',`peer ${m}, once more before the reboot:`]]);const f=await checks(r,pi,a,GRP[g.name].peer,m);if(f)return {st:'warn',note:`not rebooted: peer ${m} isn't healthy`}}
- await E([[.3,'ag',`wrote /var/lib/upkeep/runs/${r.id}/resume: step reboot, boot_id ${a.boot}`],[.3,'ag','rebooting now: systemctl reboot']]);
+ await E([[.3,'ag',`wrote /var/lib/upkeep/runs/${onM(r)}/resume: step reboot, boot_id ${a.boot}`],[.3,'ag','rebooting now: systemctl reboot']]);
  const t0=now();a.rbT=t0;
  setConn(a,'reboot','stream closed: rebooting');
  put(r,pi,'note',`Stream closed at ${hms(t0)}. The agent spools its output and sends it when it is back.`);
@@ -524,7 +524,7 @@ async function reboot(r,pi,p,a,g){
  } else await sleep(a.x.slowBoot||rnd(55,95));
  const took=now()-t0;
  a.boot=hex(8);a.bootT=now()-rnd(15,30)*1000;a.kn=a.kinst;a.rbPend=null;
- await E([[0,'ag',`agent started on boot_id ${a.boot}; found run ${r.id} in /var/lib/upkeep/runs; carrying on`]]);
+ await E([[0,'ag',`agent started on boot_id ${a.boot}; found run ${onM(r)} in /var/lib/upkeep/runs; carrying on`]]);
  setConn(a,'online',`reconnected after its reboot (${el(took)}), boot_id ${a.boot}`);
  if(a.kind==='upkeep'){srvUp=now();for(const m of all())if(m!==a&&m.joinT<=now()&&up(m)){m.connT=now()+rnd(2,40)*1000;m.cev.unshift([now(),'reconnected: the Upkeep server restarted'])}act('conn',`The Upkeep server restarted: ${aL(a)} rebooted. All agents reconnected within 40 s.`)}
  put(r,pi,'ag','reconnected; sent the spooled output');
@@ -577,12 +577,12 @@ async function runJob(a,job,trig,onRun){
  if(trig.type==='person')act('person',`${esc(trig.who)} ran ${rL(r)} on ${aL(a)}${trig.reason?`: “${esc(trig.reason)}”`:''}`);
  const sref=a.revoked?'its certificate is revoked':a.quar?'it is quarantined':!up(a)?`it isn't connected (${connInfo(a)[1].toLowerCase()})`:a.grp&&d?.disruptive&&disagree(a.grp)?`group ${a.grp} disagrees: its members report different group configs`:null;
  if(sref)return refuse(r,a,`by the Upkeep server: ${sref}`);
- put(r,-1,'ag',`Upkeep server → ${a.id}: JobRequest{run: ${r.id}, job: "${job}", seq: ${++a.seq}, boot_id: ${a.boot}}`);
+ put(r,-1,'ag',`Upkeep server → ${a.id}: JobRequest{job: "${job}", seq: ${++a.seq}, boot_id: ${a.boot}}`);
  const aref=!d?`there is no job "${job}" in its config`:a.state==='blocked'&&d.disruptive?`it is blocked since ${whenS(a.block.t)}; root must run upkeep unblock`:a.run?`it is busy with ${a.run.job} #${a.run.n}`:null;
  if(aref){await sleep(.3);put(r,-1,'ag',`${a.id}: refused: ${aref}`);return refuse(r,a,`by the agent: ${aref}`)}
  r.ph=stepsOf(a,job).map(x=>({...x,st:'pending',t:0,end:0,note:'',exit:null}));
  a.run=r;a.state=a.state==='blocked'?'blocked':'running';
- await sleep(.3);put(r,-1,'ag',`${a.id}: accepted run ${r.id}; each command runs in its own transient unit, upkeep-${r.id}-<n>.service, with its output in /var/lib/upkeep/runs/${r.id}/`);
+ await sleep(.3);put(r,-1,'ag',`${a.id}: accepted as run ${onM(r)}; each command runs in its own transient unit, upkeep-${onM(r)}-<n>.service, with its output in /var/lib/upkeep/runs/${onM(r)}/`);
  const res=await flow(r,a,job);
  finish(r,a,res);return r;
 }

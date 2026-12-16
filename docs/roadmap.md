@@ -17,8 +17,10 @@ of Jenkins**. Groups and leases follow in 0.2, then the rest of the lab.
 | 0 | Repository and process | This repository, the review process, the documentation site, decisions 18 and 19 | Done |
 | 1 | Agent config | `agent.yaml` loaded and checked strictly; `upkeep-agent check-config`; the Ansible role `kabsdk.upkeep.agent` writes the config and has the agent check it before it is put in place | Done |
 | 2 | Command runner | Each command in its own transient systemd unit (decision 17): output file, exit file, timeout, re-attaching after the agent restarts. Tested against a real systemd | Done |
-| 3 | Jobs on one machine | Steps, exit codes, results, facts, undo, retries and timeouts, one job at a time (decision 21). The limit on a run's output (`max_output`). `upkeep run <job>` as root through the local socket, and the agent's job log | |
-| 4 | Reboots | The reboot limit, the resume note and the boot ID; blocked, and `upkeep unblock`; metrics for node_exporter | |
+| 3a | Jobs: the logic | Steps, exit codes, results, facts, undo, abort, retries and timeouts, one job at a time (decision 21), and blocked. A run carries on after the agent restarts, and an unexpected reboot ends it | |
+| 3b | The agent as a service | `upkeep-agent` runs under systemd, set up by the Ansible role. `upkeep run`, `upkeep abort` and `upkeep unblock` as root through the local socket (decision 26), and the agent's job log | |
+| 3c | Keeping runs | The limit on a run's output (`max_output`), and deleting old runs (`keep`) | |
+| 4 | Reboots | The reboot limit, and carrying on after the boot; metrics for node_exporter | |
 | 5 | Certificates | The `kabsdk.upkeep.ca` role: the CA key in Vault, the agent's key made on the machine, certificates with the right usage, the CRL | |
 | 6 | Server and connection | `upkeep-server`, `server.yaml` with the list of agents, the agent port, the gRPC stream and Hello; unknown names refused; quarantine. Where the server keeps its data is decided here | |
 | 7 | Runs over the stream | Job requests by name, live output, the spool and its acknowledgements, a year of history; the people API with API tokens; `upkeepctl` | |

@@ -41,7 +41,9 @@ reboot. Nobody logs in to a machine to patch it, and no machine opens a port.
 - **Step.** One part of a job, such as `pre-check`, `failover` or `patch`. It
   has a name, and commands to run or a reboot. The names are the owner's.
 - **Run.** One job on one agent, numbered per agent and job, like a Jenkins
-  build: `ldap02.infra.aslot-int.dk › patch #15`.
+  build: `ldap02.infra.aslot-int.dk › patch #15`. On the machine the same run
+  is `patch-15`: its folder, its systemd units and its lines in the journal
+  have that name.
 - **Fact.** A `key=value` a script reports, such as `updates.pending=12`.
   Upkeep shows facts but never acts on them.
 - **Schedule.** A job, a list of groups and agents, the days, an exact time or
@@ -110,7 +112,7 @@ after it, and a machine with nothing to drain has no step for it.
 | `lease: true` | The machine may be down or half changed in this step, or the step checks that it is healthy again. `lease: false` says that a step doesn't need it, where `check-config` asks |
 | `undo` | The later step that puts back what this one did, or `none` if it leaves nothing to put back |
 | `timeout` | For one try of the step, all its commands together. 1 hour |
-| `retry` | Try the step again when it fails, such as `{every: 30s, for: 1h}`. Left out, a failure is final. It also says that the step may run more than once. The first step after a reboot needs it: services may still be starting |
+| `retry` | Try the step again when it fails, from its first command, such as `{every: 30s, for: 1h}`: 30 seconds after the last try ended, and no new try later than an hour after the step began. Left out, a failure is final. It also says that the step may run more than once. The first step after a reboot needs it: services may still be starting |
 
 **The lease is the owner's to mark.** Only the owner knows which steps take
 the machine down. The agent takes the lease before the first step with
@@ -140,6 +142,12 @@ itself or an undo step, there is no closing check, only the shared checks, and
 `check-config` warns about it.
 
 **One job at a time.** An agent that is running a job refuses another.
+
+**A run keeps the job it started with.** If the agent gets a new config while a
+job runs, the run goes on with the steps, commands and timeouts it began with,
+which it keeps in its folder. The next run uses the new config. Undo steps and
+a closing check only make sense for the steps that went before them. Each
+program's file is still checked right before it starts.
 
 **Jobs the server can't start.** A job with `remote: false` beside its steps
 can only be started by root on the machine. Use it for a job that does harm
@@ -177,7 +185,9 @@ Then the agent puts back what was done:
 
 1. After an abort, a step that has an undo step, or is one, finishes the try it
    is in: a whole failover is easier to put back than half of one. The UI says
-   what the abort waits for. Any other step is stopped at once.
+   what the abort waits for. If that try fails, it isn't tried again; if it was
+   the step's last try anyway, the step has failed, and what follows is what
+   follows any failure. Any other step is stopped at once.
 2. The undo steps of all steps that have started run, in the job's order. One
    that has already passed in its own place doesn't run again.
 3. If the agent has the lease, it runs the closing check and the shared checks.
@@ -219,10 +229,10 @@ transient systemd unit over D-Bus, as `systemd-run` does
 
 | | |
 |---|---|
-| Unit | `upkeep-<run>-<n>.service` in `upkeep.slice`, such as `upkeep-1187-04.service` for the fourth command of run 1187 |
+| Unit | `upkeep-<run>-<n>.service` in `upkeep.slice`, such as `upkeep-patch-15-04.service` for the fourth command of `patch #15` |
 | Command | the argv from the config, as it is, `$VAR` included. No shell. It is in a file, and the unit starts `upkeep-agent unit run`, which becomes the command. Right before each start the agent checks the program's file again, as `check-config` does |
 | Input | `/dev/null` |
-| Output | stdout and stderr, in order, to `/var/lib/upkeep/runs/1187/04.out` |
+| Output | stdout and stderr, in order, to `/var/lib/upkeep/runs/patch-15/04.out` |
 | Exit | `upkeep-agent unit ended`, the unit's `ExecStopPost=`, writes the result and exit status to `04.exit` |
 | Timeout | `RuntimeMaxSec=` is what is left of the step's timeout; `TimeoutStopSec=30s` |
 | Environment | `UPKEEP_RUN`, `UPKEEP_JOB`, `UPKEEP_STEP`, `UPKEEP_PEER` (empty outside a peer check), `UPKEEP_FACTS`, `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin`, `HOME=/root`, `USER=root` and `LOGNAME=root`. systemd adds `LANG` and a few of its own |
@@ -246,7 +256,7 @@ transient systemd unit over D-Bus, as `systemd-run` does
   rebuilt. Let Ansible write what a job needs.
 - The run's folder is root's alone (mode 0700).
 
-**Its files.** In `/var/lib/upkeep/runs/1187` for the fourth command:
+**Its files.** In `/var/lib/upkeep/runs/patch-15` for the fourth command:
 
 | | |
 |---|---|
@@ -280,7 +290,8 @@ argv file says how:
   `journalctl -t upkeep-agent` says so.
 - *Stopped* (`.stopped`).
 - *Never started* (`.todo`): the agent or the machine went down first, or
-  systemd couldn't run `upkeep-agent`, and then `journalctl -u upkeep-1187-04`
+  systemd couldn't run `upkeep-agent`, and then
+  `journalctl -u upkeep-patch-15-04`
   says why.
 
 `<n>` counts every command the run starts, retries and undo steps included.
@@ -357,16 +368,17 @@ service Upkeep {
   rpc Session(stream AgentMsg) returns (stream ServerMsg);
 }
 // AgentMsg:  Hello{name, boot_id, version, config, group_hash, resuming[]},
-//            Accepted{run}, Refused{run, reason},
+//            Accepted{seq, run}, Refused{seq, reason},
 //            StepStarted{run, step, at}, Output{run, step, stream, at, line},
 //            StepEnded{run, step, exit_code, note, at}, Facts{run, at, map},
 //            RunEnded{run, result, summary}, LeaseMsg
-// ServerMsg: JobRequest{run, job, seq, boot_id, requested_by, reason},
+// ServerMsg: JobRequest{job, seq, boot_id, requested_by, reason},
 //            Abort{run}, Ack{run, upto}, LeaseMsg, Crl, Ping
 ```
 
-`Ack` tells the agent which output the Upkeep server has stored, so the agent
-can drop it from its spool.
+The agent numbers its runs, because root can start one while the server is
+down: `Accepted` says which run a request became. `Ack` tells the agent which
+output the Upkeep server has stored, so the agent can drop it from its spool.
 
 The Upkeep server doesn't dial because then every machine, Ceph and storage01
 included, would listen on a port and need a server certificate, and the Upkeep

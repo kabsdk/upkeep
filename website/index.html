@@ -302,9 +302,9 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       The command outlives the agent: if the agent restarts, the command carries on, and the agent picks up where it
       stopped.</p>
     <div class="tw"><table>
-      <tr><td>Unit</td><td><code>upkeep-&lt;run&gt;-&lt;n&gt;.service</code> in <code>upkeep.slice</code>, such as <code>upkeep-1187-04.service</code> for the fourth command of run 1187</td></tr>
+      <tr><td>Unit</td><td><code>upkeep-&lt;run&gt;-&lt;n&gt;.service</code> in <code>upkeep.slice</code>, such as <code>upkeep-patch-15-04.service</code> for the fourth command of patch #15</td></tr>
       <tr><td>Command</td><td>The argv from the config, as it is. No shell. The unit starts <code>upkeep-agent unit run</code>, which becomes the command. The program's file is checked again right before each start. Input is <code>/dev/null</code>, the directory <code>/</code></td></tr>
-      <tr><td>Output</td><td>stdout and stderr, in order, to <code>/var/lib/upkeep/runs/1187/04.out</code>. That file is also the spool</td></tr>
+      <tr><td>Output</td><td>stdout and stderr, in order, to <code>/var/lib/upkeep/runs/patch-15/04.out</code>. That file is also the spool</td></tr>
       <tr><td>Exit</td><td>When the last process is gone, the result and exit status are written to <code>04.exit</code></td></tr>
       <tr><td>Timeout</td><td>What is left of the step's timeout, then SIGTERM, and SIGKILL after 30 seconds</td></tr>
     </table></div>
@@ -327,7 +327,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <tr><td>cut off</td><td>Most often the machine went down under it. A full disk looks the same, because the end
         couldn't be written down: <code>journalctl -t upkeep-agent</code> tells</td></tr>
       <tr><td>never started</td><td>The agent or the machine went down first, or systemd couldn't run
-        <code>upkeep-agent</code>: <code>journalctl -u upkeep-1187-04</code> tells</td></tr>
+        <code>upkeep-agent</code>: <code>journalctl -u upkeep-patch-15-04</code> tells</td></tr>
       <tr><td>couldn't be started</td><td>The program can't be run, with the reason, such as a script without a
         <code>#!</code> line; or systemd couldn't be reached for a minute</td></tr>
     </table></div>
@@ -638,8 +638,10 @@ $ sudo upkeep-agent check-config
     <tr><td>Repository and process <span class="tag built">done</span></td><td>The repository, the review process and this site</td></tr>
     <tr><td>Agent config <span class="tag built">done</span></td><td>The agent's config checked strictly, and the Ansible role that writes it</td></tr>
     <tr><td>Command runner <span class="tag built">done</span></td><td>Each command in its own transient systemd unit</td></tr>
-    <tr><td>Jobs on one machine</td><td>Steps, exit codes, results and facts; <code>upkeep run</code> as root</td></tr>
-    <tr><td>Reboots</td><td>The reboot limit, resuming after a boot, blocked and <code>upkeep unblock</code></td></tr>
+    <tr><td>Jobs</td><td>Steps, exit codes, results, facts, undo, abort and blocked</td></tr>
+    <tr><td>The agent as a service</td><td><code>upkeep run</code>, <code>upkeep abort</code> and <code>upkeep unblock</code> as root</td></tr>
+    <tr><td>Keeping runs</td><td>The limit on a run's output, and deleting old runs</td></tr>
+    <tr><td>Reboots</td><td>The reboot limit, and carrying on after the boot</td></tr>
     <tr><td>Certificates</td><td>Ansible's CA, the agents' keys and certificates</td></tr>
     <tr><td>Server and connection</td><td>The Upkeep server, its list of agents, the agents' stream</td></tr>
     <tr><td>Runs, UI, schedules</td><td>Jobs requested by name with live output; the UI; the schedules API</td></tr>

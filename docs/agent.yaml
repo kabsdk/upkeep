@@ -115,8 +115,9 @@ checks: &checks
 #                 failure and 11 means go on.
 #   timeout: 1h   For one try of the step, all its commands together.
 #   retry: {every: 30s, for: 1h}
-#                 Try the step again when it fails. Left out, a failure is
-#                 final. Give it to the first step after a reboot, when
+#                 Try the step again when it fails, 30 seconds after the last
+#                 try ended, and start no new try later than an hour after the
+#                 step began. Left out, a failure is final. Give it to the first step after a reboot, when
 #                 services may still be starting.
 #
 # When a step with the lease fails, the agent is blocked: no later step and no
@@ -174,8 +175,9 @@ reboot_limit:
   boot_timeout: 15m                   # not back by then: blocked, and alerting
 
 # Every run's steps and output. Each command runs in its own transient
-# systemd unit, upkeep-<run>-<n>.service, and writes its stdout and stderr
-# to <spool>/<run>/<n>.out. The agent streams them to the Upkeep server as
+# systemd unit, upkeep-<run>-<n>.service, such as upkeep-patch-15-04.service
+# for the fourth command of patch #15, and writes its stdout and stderr to
+# <spool>/<run>/<n>.out. The agent streams them to the Upkeep server as
 # they happen. While the stream is down it keeps them here and sends them
 # when it reconnects, so no output is lost across a reboot or an agent restart.
 # How each command ended is beside it, in <n>.exit. The spool's path can have
@@ -298,6 +300,6 @@ metrics:
 paths:
   state: /var/lib/upkeep              # boot ID, sequence numbers, and lease/<group>.json on a keeper
 
-# Root-only break-glass: `upkeep run <job>`, `upkeep unblock`,
+# Root-only: `upkeep run <job>`, `upkeep abort`, `upkeep unblock`,
 # `upkeep lease clear`, `upkeep reboot-limit override`.
 local_socket: /run/upkeep/agent.sock
