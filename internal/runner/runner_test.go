@@ -355,7 +355,8 @@ func TestAttachUnreadableFolder(t *testing.T) {
 		t.Errorf("while it can't be read: %v", err)
 	}
 	time.AfterFunc(20*time.Millisecond, func() {
-		if err := errors.Join(os.Remove(dir), os.Rename(dir+".away", dir)); err != nil {
+		// In one step: there is never no folder, which would mean that there is no such command.
+		if err := errors.Join(os.Symlink(dir+".away", dir+".new"), os.Rename(dir+".new", dir)); err != nil {
 			t.Error(err)
 		}
 	})
