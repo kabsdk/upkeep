@@ -8,7 +8,7 @@ STATICCHECK ?= $(shell command -v staticcheck 2>/dev/null || ls $(HOME)/go/bin/s
 DOCS_PORT   ?= 8088
 GO_FILES     = $(shell find . -name '*.go' -not -path './.cache/*' -not -path './ansible/.ansible/*')
 
-.PHONY: build test vet fmt-check lint ansible-lint check ansible-test docs
+.PHONY: build test vet fmt-check lint ansible-lint check ansible-test systemd-test docs
 
 build:
 	$(GO) build -trimpath -o bin/ ./cmd/...
@@ -36,6 +36,12 @@ check: fmt-check test lint ansible-lint
 ansible-test: build
 	bash test/ansible/run.sh
 	bash test/ansible/run.sh ubuntu:24.04
+
+# The command runner against a real systemd, in a container: AlmaLinux 9 (systemd 252) and Ubuntu 24.04 (255). One
+# distribution: bash test/systemd/run.sh debian:13
+systemd-test: build
+	bash test/systemd/run.sh
+	bash test/systemd/run.sh ubuntu:24.04
 
 # The documentation site, on loopback only.
 docs:

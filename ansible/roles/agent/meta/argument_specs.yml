@@ -9,6 +9,9 @@ argument_specs:
         root's, or can be written by anyone but root.
       - Every run checks the installed config again, and shows the agent's warnings. A run that changes the config, or
         would in check mode, also shows each job's steps and which of them hold the group's lease.
+      - The machine needs systemd 236 or newer and the D-Bus system bus. On Debian and Ubuntu the role installs dbus when
+        there is no system bus, and writes /etc/needrestart/conf.d/upkeep.conf, so that needrestart doesn't restart a
+        command that is running.
       - Quote names and command arguments that YAML 1.1 reads as something else, such as "22:00", "0755" or "on". The
         role refuses the name of a job or a step, an undo, or a part of a command, that isn't text.
       - The agent doesn't run as a service yet; that comes with the job runner.
@@ -18,7 +21,7 @@ argument_specs:
         required: true
         description:
           - The upkeep-agent program on the Ansible controller, such as bin/upkeep-agent from make build.
-          - Until Upkeep has packages, the role copies it to /usr/bin/upkeep-agent.
+          - Until Upkeep has packages, the role copies it to /usr/bin/upkeep-agent, if it can run on the machine.
       upkeep_agent_name:
         type: str
         default: "{{ inventory_hostname }}"

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -60,6 +61,9 @@ var Machine = Files{FS: OS, Owner: 0, Top: "/"}
 // UnitPath is the PATH every command's unit gets. A script's "#!/usr/bin/env name" is looked up on it.
 const UnitPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin"
 
+// UnitHome is the HOME every command's unit gets: root's, as in a root shell.
+const UnitHome = "/root"
+
 const (
 	maxLinks       = 40  // symbolic links on one path, as Linux allows
 	maxInterpreter = 4   // a script's interpreter may itself be a script, as Linux allows, this many deep
@@ -77,6 +81,29 @@ const (
 
 // errNotExist is wrapped when the file, or a directory on the way to it, doesn't exist.
 var errNotExist = errors.New("doesn't exist")
+
+var plainPath = regexp.MustCompile(`^/[A-Za-z0-9/._-]+$`)
+
+// PlainPath says whether path is absolute and means the same to everybody who reads it. systemd's unit files give other
+// characters, such as $, %, ; or a newline, a meaning of their own.
+func PlainPath(path string) bool { return plainPath.MatchString(path) }
+
+// CheckProgram checks a command's program as Check does, for when it is about to run: its file, the interpreter of its
+// "#!" line, and every directory on the way to either.
+func (f Files) CheckProgram(path string) error { return f.trusted(path, executable) }
+
+// CheckDir checks a directory whose files the agent trusts, and every directory above it: all must be there, be root's
+// and be writable by root only.
+func (f Files) CheckDir(path string) error {
+	real, fi, err := f.resolve(path, false)
+	if err == nil && !fi.IsDir() {
+		err = fmt.Errorf("%s isn't a directory", show(real))
+	}
+	if err == nil {
+		err = f.checkDirInfo(real, fi)
+	}
+	return about(path, err)
+}
 
 // trusted checks the file at path, which must be absolute, as one of kind k. Every directory on the way must belong
 // to f.Owner and be writable by it alone, so nobody else can swap a file or a link in it. Symbolic links are

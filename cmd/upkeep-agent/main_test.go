@@ -207,3 +207,24 @@ func TestUsage(t *testing.T) {
 		t.Errorf("check-config --help: exit %d, %q", code, out.String())
 	}
 }
+
+// systemd runs this; a person who tries it changes nothing, also when sudo lets them run it as root.
+func TestUnit(t *testing.T) {
+	var out, errs bytes.Buffer
+	if code := run([]string{"unit"}, nil, &out, &errs); code != 2 || !strings.Contains(errs.String(), "systemd runs this") {
+		t.Errorf("exit %d, %s", code, errs.String())
+	}
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SERVICE_RESULT", "success")
+	errs.Reset()
+	if code := run([]string{"unit", "ended", filepath.Join(dir, "04")}, nil, &out, &errs); code != 1 ||
+		!strings.Contains(errs.String(), "it must") {
+		t.Errorf("exit %d, %s", code, errs.String())
+	}
+	if left, err := os.ReadDir(dir); len(left) != 0 || err != nil {
+		t.Errorf("it wrote there: %v, %v", left, err)
+	}
+}

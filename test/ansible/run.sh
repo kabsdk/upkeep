@@ -2,7 +2,9 @@
 # The agent role's test: kabsdk.upkeep.agent run on a machine with systemd (a container, reached with the docker
 # connection), as people run it: as a user of its own, deploy, with become through sudo.
 #   1. A first run in check mode passes and changes nothing. A first run installs the agent and writes a config the
-#      agent accepts, root's and mode 0640, and shows the agent's warnings (the certificates aren't there yet).
+#      agent accepts, root's and mode 0640, and shows the agent's warnings (the certificates aren't there yet). On
+#      Ubuntu, where the test's machine has no D-Bus system bus, it installs one and tells needrestart to leave running
+#      commands alone.
 #   2. A second run changes nothing.
 #   3. A job whose script isn't there fails the run with the agent's own message, at its field, in check mode too, and
 #      the installed config stays as it was.
@@ -12,6 +14,7 @@
 #      a job named on (true in YAML 1.1) are refused, each naming what to quote.
 #   7. A directory above a script that became writable by others fails the run, in check mode too, though the config
 #      didn't change.
+#   8. An agent program that can't run on the machine is refused, and the old one stays.
 # Usage: test/ansible/run.sh [IMAGE] (make ansible-test). IMAGE, or BASE_IMAGE, is almalinux:9 unless given, such as
 # ubuntu:24.04; KEEP=1 leaves the container running.
 set -euo pipefail
@@ -22,7 +25,7 @@ repo=$PWD
 [ $# -le 1 ] || { echo "usage: $0 [IMAGE]" >&2; exit 2; }
 base=${1:-${BASE_IMAGE:-almalinux:9}}
 tag=upkeep-ansible-test:$(echo "$base" | tr ':/' '--')
-name=upkeep-ansible-web01
+name=upkeep-ansible-test-$$
 work=$(mktemp -d)
 cleanup() {
 	if [ "${KEEP:-}" = 1 ]; then echo "KEEP=1: container $name and $work are left"; return; fi
@@ -34,9 +37,10 @@ pass=0
 ok() { pass=$((pass + 1)); echo "PASS $*"; }
 fail() { echo "FAIL $*" >&2; exit 1; }
 
-# A machine with systemd, Python for Ansible and sudo for become, and nothing of Upkeep's.
+# A machine with systemd, Python for Ansible and sudo for become, and nothing of Upkeep's. On Ubuntu, as small as it
+# gets: without the packages that systemd only recommends, dbus among them.
 case "$base" in
-ubuntu* | debian*) install='apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q systemd systemd-sysv python3 sudo && apt-get clean' ;;
+ubuntu* | debian*) install='apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends systemd systemd-sysv python3 sudo && apt-get clean' ;;
 *) install='dnf install -y -q systemd procps-ng python3 sudo && dnf clean all' ;;
 esac
 printf 'FROM %s\nRUN %s\nRUN echo "Defaults !pam_acct_mgmt" > /etc/sudoers.d/test && chmod 0440 /etc/sudoers.d/test\nRUN useradd -m deploy && echo "deploy ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/deploy && chmod 0440 /etc/sudoers.d/deploy\nSTOPSIGNAL SIGRTMIN+3\nCMD ["/sbin/init"]\n' \
@@ -117,6 +121,12 @@ config_sum() { docker exec "$name" sha256sum /etc/upkeep/agent.yaml | cut -d' ' 
 # 1. A first run, in check mode, then for real.
 play "$work/0.log" --check || { cat "$work/0.log"; fail "1: the first run in check mode failed"; }
 if docker exec "$name" test -e /usr/bin/upkeep-agent; then fail "1: check mode installed the program"; fi
+case "$base" in
+ubuntu* | debian*)
+	if docker exec "$name" test -e /run/dbus/system_bus_socket; then fail "1: the machine has a system bus already"; fi
+	grep -q 'A run without --check installs dbus' "$work/0.log" || fail "1: check mode doesn't say that dbus is missing"
+	;;
+esac
 play "$work/1.log" || { cat "$work/1.log"; fail "1: the first run failed"; }
 out=$(docker exec "$name" upkeep-agent check-config) || fail "1: the agent refuses the config it was given: $out"
 grep -q '^/etc/upkeep/agent.yaml: ok$' <<<"$out" || fail "1: check-config said: $out"
@@ -130,6 +140,18 @@ grep -qF "$patch1" "$work/1.log" || { cat "$work/1.log"; fail "1: the run doesn'
 [ "$(docker exec "$name" stat -c '%U:%G %a' /usr/bin/upkeep-agent)" = "root:root 755" ] || fail "1: the program"
 docker exec "$name" grep -q 'window: 02:00-05:00' /etc/upkeep/agent.yaml || fail "1: the settings aren't in the config"
 grep -q 'warning: tls.ca: /etc/upkeep/tls/ca.pem' "$work/1.log" || { cat "$work/1.log"; fail "1: the agent's warnings aren't shown"; }
+docker exec "$name" busctl --system list >/dev/null || fail "1: there is no D-Bus system bus"
+case "$base" in
+ubuntu* | debian*)
+	# As needrestart reads it: perl, after its own list of exceptions.
+	docker exec "$name" perl -e 'our %nrconf = (override_rc => {}); my $f = "/etc/needrestart/conf.d/upkeep.conf";
+		eval do { local (@ARGV, $/) = $f; <> }; die $@ if $@;
+		my ($re, $restart) = %{$nrconf{override_rc}};
+		exit !("upkeep-1187-04.service" =~ /$re/ && $restart eq "0" && "upkeep-agent.service" !~ /$re/)' ||
+		fail "1: needrestart would restart a running command"
+	;;
+*) if docker exec "$name" test -e /etc/needrestart; then fail "1: needrestart's config on $base"; fi ;;
+esac
 ok "1: the first run, as deploy with sudo, installs the agent and a config it accepts, and shows its warnings"
 
 # 2. Run again: nothing changes.
@@ -215,5 +237,16 @@ grep -q 'directory /usr/libexec is writable by its group' "$work/7c.log" || { ca
 failed_check "$work/7.log" || { cat "$work/7.log"; fail "7: another task failed"; }
 failed_check "$work/7c.log" || { cat "$work/7c.log"; fail "7: another task failed in check mode"; }
 ok "7: every run, in check mode too, checks the installed config, and fails when the machine changed under it"
+
+# 8. A program that can't run here, such as a build for another processor.
+before=$(docker exec "$name" sha256sum /usr/bin/upkeep-agent)
+printf '\177ELF not for this machine' >"$work/other"
+if play "$work/8.log" -e "$jobs5" -e "upkeep_agent_binary=$work/other"; then
+	fail "8: a program that can't run was installed"
+fi
+grep -q 'Exec format error: .*source' "$work/8.log" && grep -q 'built for another processor' "$work/8.log" ||
+	{ cat "$work/8.log"; fail "8: no message"; }
+[ "$(docker exec "$name" sha256sum /usr/bin/upkeep-agent)" = "$before" ] || fail "8: the installed program changed"
+ok "8: an agent program that can't run on the machine is refused, and the old one stays"
 
 echo "all $pass passed on $base"

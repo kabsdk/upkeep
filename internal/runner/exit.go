@@ -1,0 +1,76 @@
+package runner
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"strconv"
+	"time"
+)
+
+// Exit is how a command ended.
+type Exit struct {
+	// Exited is true when the command ended by itself. Only then is Code its exit code; otherwise Code is -1, the
+	// command has failed, and Note says why.
+	Exited bool
+	Code   int
+	Note   string    // what there is to say besides the code, such as "timed out"; often empty
+	At     time.Time // when it ended; zero if nobody saw it
+}
+
+const (
+	noteStopped = "stopped before it was done: by an abort, with systemctl, or because the machine was shutting down"
+	noteCutOff  = "cut off: the machine went down under it, or the disk was full and its end couldn't be written down; " +
+		"if it was the disk, journalctl -t upkeep-agent says so"
+	noteNeverStarted = "never started: the agent or the machine went down first, or systemd couldn't run upkeep-agent, " +
+		"and then its journal says why"
+)
+
+// withoutExit is the end of a command that has neither a unit nor an exit file.
+func withoutExit(base string) Exit {
+	e := Exit{Code: -1, Note: noteCutOff}
+	if waiting(base) {
+		e.Note = noteNeverStarted
+	} else if _, err := os.Lstat(base + "." + stoppedExt); err == nil {
+		e.Note = noteStopped
+	}
+	return e
+}
+
+// exit says what systemd's words mean. The exit code counts only if the command ended by itself: a script that catches
+// SIGTERM at its timeout and exits 0 has still timed out.
+func (rec record) exit() (Exit, error) {
+	e := Exit{Code: -1, At: rec.At}
+	switch {
+	case rec.Result == "":
+		return e, errors.New("it has no result")
+	case rec.Error != "":
+		e.Note = "couldn't be started: " + rec.Error
+	case rec.Result == "oom-kill":
+		e.Note = "out of memory: the kernel killed one of its processes"
+	case rec.Stopped:
+		e.Note = noteStopped
+	case rec.Result == "timeout" && !rec.Done:
+		e.Note = "timed out"
+	case rec.Code == "":
+		e.Note = "systemd couldn't start it: " + rec.Result
+	case rec.Code == "killed" || rec.Code == "dumped":
+		e.Note = "killed by SIG" + rec.Status
+	case rec.Code == "exited":
+		code, err := strconv.Atoi(rec.Status)
+		if err != nil || code < 0 || code > 255 {
+			return e, fmt.Errorf("%q isn't an exit code", rec.Status)
+		}
+		switch {
+		case rec.Result == "success" && code == 0, rec.Result == "exit-code" && code != 0:
+		case rec.Result == "timeout" && code == 0:
+			e.Note = "it left a process behind that didn't stop for SIGTERM, and was killed 30 seconds later"
+		default:
+			return e, fmt.Errorf("systemd says %s, with exit code %d", rec.Result, code)
+		}
+		e.Exited, e.Code = true, code
+	default:
+		return e, fmt.Errorf("systemd says %s (%s %s)", rec.Result, rec.Code, rec.Status)
+	}
+	return e, nil
+}

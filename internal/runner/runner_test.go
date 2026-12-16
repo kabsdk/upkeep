@@ -1,0 +1,437 @@
+package runner
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kabsdk/upkeep/internal/agentconfig"
+)
+
+// fakeSystemd stands in for systemd. Each call of start takes the next of its answers; the last one stays.
+type fakeSystemd struct {
+	starts  []func(u unit) error
+	started []unit
+	stopped []string
+	stops   []func(unit) error // its answers to stop, as for start; empty for yes
+	gone    func(name string) (bool, error)
+}
+
+func (f *fakeSystemd) start(_ context.Context, u unit) error {
+	answer := f.starts[min(len(f.started), len(f.starts)-1)]
+	f.started = append(f.started, u)
+	return answer(u)
+}
+
+func (f *fakeSystemd) stop(_ context.Context, name string) error {
+	f.stopped = append(f.stopped, name)
+	if len(f.stops) == 0 {
+		return nil
+	}
+	return f.stops[min(len(f.stopped), len(f.stops))-1](unit{})
+}
+
+func (f *fakeSystemd) ended(_ context.Context, name string) (bool, error) { return f.gone(name) }
+
+// runs is systemd starting the command, which writes text and ends with exit code 0 at once.
+func runs(t *testing.T, text string) func(unit) error {
+	return func(u unit) error {
+		if _, err := claim(u.base); err != nil {
+			t.Error(err)
+		}
+		ends(t, u, text)
+		return nil
+	}
+}
+
+func ends(t *testing.T, u unit, text string) {
+	if err := os.WriteFile(u.base+".out", []byte(text), 0o600); err != nil {
+		t.Error(err)
+	}
+	if err := ended(u.base, env("success", "exited", "0"), time.Now()); err != nil {
+		t.Error(err)
+	}
+}
+
+func says(err error) func(unit) error { return func(unit) error { return err } }
+
+func isGone(string) (bool, error)  { return true, nil }
+func isThere(string) (bool, error) { return false, nil }
+
+// newRunner makes a runner in a directory of its own, whose files belong to whoever runs the test, and a command.
+func newRunner(t *testing.T, f *fakeSystemd) (*Runner, Command) {
+	t.Helper()
+	dir := t.TempDir()
+	prog, helper := filepath.Join(dir, "dnf-patch"), filepath.Join(dir, "upkeep-agent")
+	for _, p := range []string{prog, helper} {
+		if err := os.WriteFile(p, []byte("a program"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := &Runner{spool: filepath.Join(dir, "runs"), helper: helper, systemd: f, poll: time.Millisecond,
+		unitPoll: time.Millisecond, patience: 50 * time.Millisecond,
+		files: ownFiles(dir)}
+	return r, Command{Run: 1187, N: 4, Job: "patch", Step: "post-check", Argv: []string{prog, "$HOME"}, Timeout: time.Hour}
+}
+
+func TestRun(t *testing.T) {
+	f := &fakeSystemd{starts: []func(unit) error{runs(t, "one\ntwo\n")}, gone: isGone}
+	r, c := newRunner(t, f)
+	var lines []Line
+	e, err := r.Run(t.Context(), c, func(l Line) { lines = append(lines, l) })
+	if err != nil || !e.Exited || e.Code != 0 || !slices.Equal(texts(lines), []string{"one", "two"}) {
+		t.Errorf("%+v, %v, %+v", e, err, lines)
+	}
+	dir := filepath.Join(r.spool, "1187")
+	want := unit{name: "upkeep-1187-04.service", description: "Upkeep run 1187: patch, step post-check", helper: r.helper, base: dir + "/04",
+		env: []string{"PATH=" + agentconfig.UnitPath, "HOME=/root", "USER=root", "LOGNAME=root", "UPKEEP_RUN=1187", "UPKEEP_JOB=patch", "UPKEEP_STEP=post-check", "UPKEEP_PEER=",
+			"UPKEEP_FACTS=" + dir + "/04.facts"}, timeout: time.Hour}
+	if len(f.started) != 1 || !reflect.DeepEqual(f.started[0], want) {
+		t.Errorf("started %+v\nwant %+v", f.started, want)
+	}
+	if n, err := r.Last(1187); n != 4 || err != nil {
+		t.Errorf("Last = %d, %v", n, err)
+	}
+	if b, err := os.ReadFile(dir + "/04.cmd"); err != nil || !strings.Contains(string(b), `"$HOME"`) {
+		t.Errorf("the argv: %s, %v", b, err)
+	}
+	// The number is used, whatever became of the command, and whichever of its files somebody deleted. An old exit file
+	// is never taken for a new command's.
+	for _, gone := range []string{"/none", "/04.out", "/04.cmd"} {
+		_ = os.Remove(dir + gone)
+		if _, err := r.Run(t.Context(), c, func(Line) {}); !errors.Is(err, os.ErrExist) || len(f.started) != 1 {
+			t.Errorf("the same number again, without %s: %v, started %d times", gone, err, len(f.started))
+		}
+	}
+	c.N = 3
+	if _, err := r.Run(t.Context(), c, func(Line) {}); !errors.Is(err, os.ErrExist) {
+		t.Errorf("an earlier number: %v", err)
+	}
+}
+
+func TestRunRefuses(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*Runner, *Command)
+		want   string
+	}{
+		{"no run", func(_ *Runner, c *Command) { c.Run = 0 }, "numbered from 1"},
+		{"no number", func(_ *Runner, c *Command) { c.N = 0 }, "numbered from 1"},
+		{"no command", func(_ *Runner, c *Command) { c.Argv = nil }, "absolute path"},
+		{"a relative program", func(_ *Runner, c *Command) { c.Argv = []string{"dnf"} }, "absolute path"},
+		{"no time left", func(_ *Runner, c *Command) { c.Timeout = 0 }, "no time is left"},
+		{"less than systemd can count", func(_ *Runner, c *Command) { c.Timeout = time.Nanosecond }, "no time is left"},
+		{"no step", func(_ *Runner, c *Command) { c.Step = "" }, "these are names"},
+		{"a second line in a name", func(_ *Runner, c *Command) { c.Peer = "a\nPATH=/tmp" }, "these are names"},
+		{"a variable in a name", func(_ *Runner, c *Command) { c.Job = "patch$PATH" }, "these are names"},
+		{"a NUL", func(_ *Runner, c *Command) { c.Argv = append(c.Argv, "a\x00b") }, "isn't text"},
+		{"not UTF-8", func(_ *Runner, c *Command) { c.Argv = append(c.Argv, "\xff") }, "isn't text"},
+		{"a program others can write", func(_ *Runner, c *Command) { _ = os.Chmod(c.Argv[0], 0o777) }, "writable by"},
+		{"no program", func(_ *Runner, c *Command) { _ = os.Remove(c.Argv[0]) }, "doesn't exist"},
+		{"a $ in the spool", func(r *Runner, _ *Command) { r.spool += "$x" }, "only letters, digits"},
+		{"a second line in the spool", func(r *Runner, _ *Command) { r.spool += "\nUser=x" }, "only letters, digits"},
+		{"a helper others can write", func(r *Runner, _ *Command) { _ = os.Chmod(r.helper, 0o777) }, "writable by"},
+		{"no helper", func(r *Runner, _ *Command) { _ = os.Remove(r.helper) }, "doesn't exist"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeSystemd{starts: []func(unit) error{says(nil)}, gone: isGone}
+			r, c := newRunner(t, f)
+			tc.change(r, &c)
+			e, err := r.Run(t.Context(), c, func(Line) {})
+			if err == nil || !strings.Contains(err.Error(), tc.want) || e.Exited || e.Code != -1 {
+				t.Errorf("%+v, %v; want %q", e, err, tc.want)
+			}
+			if len(f.started) != 0 {
+				t.Error("it was started")
+			}
+		})
+	}
+}
+
+// What happens when systemd or the bus goes away while it is asked to start a command.
+func TestRunWhenSystemdIsAway(t *testing.T) {
+	lost, away := says(errNoAnswer), says(errNotSent)
+	unsure := func(string) (bool, error) { return false, errNoAnswer }
+	for _, tc := range []struct {
+		name   string
+		starts []func(unit) error
+		gone   func(string) (bool, error)
+		asked  int    // how many times it was asked to start it; 0 for any number
+		want   string // the error, or empty if the command ran
+	}{
+		{"comes back", []func(unit) error{away, away, runs(t, "x")}, isGone, 3, ""},
+		{"stays away", []func(unit) error{away}, isGone, 0, "can't reach systemd"},
+		{"says no", []func(unit) error{says(errors.New("no"))}, isGone, 1, "no"},
+		{"the name is taken", []func(unit) error{says(errExists)}, isThere, 1, "already"},
+		{"the question was lost", []func(unit) error{lost, runs(t, "x")}, isGone, 2, ""},
+		{"lost and then away", []func(unit) error{lost, away, away, runs(t, "x")}, unsure, 4, ""},
+		{"never an answer", []func(unit) error{lost}, unsure, 0, "systemd didn't answer"},
+		// Started, though the answer never came: never a second time.
+		{"it has run", []func(unit) error{func(u unit) error { _ = runs(t, "x")(u); return errNoAnswer }}, isGone, 1, ""},
+		{"it runs", []func(unit) error{func(u unit) error {
+			_, err := claim(u.base)
+			time.AfterFunc(20*time.Millisecond, func() { ends(t, u, "x") })
+			return errors.Join(err, errNoAnswer)
+		}}, isThere, 1, ""},
+		{"it got through after all", []func(unit) error{lost, func(u unit) error {
+			time.AfterFunc(20*time.Millisecond, func() { _ = runs(t, "x")(u) })
+			return errExists
+		}}, isThere, 2, ""},
+		// It ran, wrote nothing, and its end couldn't be written down either: that it started is still known.
+		{"it ran without a trace", []func(unit) error{func(u unit) error { _, _ = claim(u.base); return errNoAnswer }}, isGone, 1, "cut off"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeSystemd{starts: tc.starts, gone: tc.gone}
+			r, c := newRunner(t, f)
+			e, err := r.Run(t.Context(), c, func(Line) {})
+			if tc.want == "" && (err != nil || !e.Exited || e.Code != 0) {
+				t.Errorf("%+v, %v", e, err)
+			}
+			if tc.want == "cut off" {
+				if err != nil || e.Exited || e.Note != noteCutOff {
+					t.Errorf("%+v, %v", e, err)
+				}
+			} else if tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want) || e.Code != -1) {
+				t.Errorf("%+v, %v; want %q", e, err, tc.want)
+			}
+			if tc.asked != 0 && len(f.started) != tc.asked {
+				t.Errorf("asked %d times, want %d", len(f.started), tc.asked)
+			}
+			if err == nil {
+				return
+			}
+			// It wasn't started, so it never may be, even if the question reaches systemd late. And who asks later hears why.
+			if _, err := claim(r.base(c.Run, c.N)); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("it can still start: %v", err)
+			}
+			f.gone = isGone
+			if e, err := r.Attach(t.Context(), c.Run, c.N, 0, func(Line) {}); err != nil || e.Exited ||
+				!strings.HasPrefix(e.Note, "couldn't be started: ") || !strings.Contains(e.Note, tc.want) {
+				t.Errorf("later: %+v, %v", e, err)
+			}
+		})
+	}
+}
+
+func TestAttach(t *testing.T) {
+	asks := 0
+	f := &fakeSystemd{starts: []func(unit) error{says(nil)}}
+	r, c := newRunner(t, f)
+	if err := r.start(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
+
+	// It runs, and systemd doesn't always answer: that isn't the end of it.
+	f.gone = func(string) (bool, error) {
+		if asks++; asks == 5 {
+			return false, runs(t, "late\n")(f.started[0])
+		}
+		return false, errNotSent
+	}
+	var lines []Line
+	e, err := r.Attach(t.Context(), c.Run, c.N, 0, func(l Line) { lines = append(lines, l) })
+	if err != nil || !e.Exited || len(lines) != 1 {
+		t.Errorf("%+v, %v, %+v", e, err, lines)
+	}
+
+	// No unit and no exit file: cut off, with the output there is.
+	next := func() string {
+		c.N++
+		if err := r.start(t.Context(), c); err != nil {
+			t.Fatal(err)
+		}
+		return r.base(c.Run, c.N)
+	}
+	attach := func() (Exit, error) {
+		lines = nil
+		return r.Attach(t.Context(), c.Run, c.N, 0, func(l Line) { lines = append(lines, l) })
+	}
+	base := next()
+	f.gone = isGone
+	if e, err := attach(); err != nil || e.Note != noteNeverStarted {
+		t.Errorf("it hasn't started: %+v, %v", e, err)
+	}
+	if _, err := claim(base); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(base+".out", []byte("half a li"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if e, err := attach(); err != nil || e.Note != noteCutOff || !slices.Equal(texts(lines), []string{"half a li"}) {
+		t.Errorf("%+v, %v, %+v", e, err, lines)
+	}
+	// The agent had read more than was on the disk when the power went.
+	if e, err := r.Attach(t.Context(), c.Run, c.N, 17000, func(l Line) { t.Errorf("a line: %+v", l) }); err != nil || e.Exited ||
+		!strings.HasPrefix(e.Note, noteCutOff) || !strings.Contains(e.Note, "the last 16991 bytes that were read") {
+		t.Errorf("from beyond the end: %+v, %v", e, err)
+	}
+
+	// The exit file is written just before the unit goes away, and after the agent last looked.
+	next()
+	f.gone = func(string) (bool, error) { return true, runs(t, "")(f.started[len(f.started)-1]) }
+	if e, err := attach(); err != nil || !e.Exited {
+		t.Errorf("%+v, %v", e, err)
+	}
+
+	// Files that can't be read are no reason to say anything while the command runs.
+	base = next()
+	if err := os.Rename(base+".out", base+".away"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(base+".exit", []byte("garbage"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	asks = 0
+	f.gone = func(string) (bool, error) {
+		if asks++; asks == 5 {
+			return false, errors.Join(os.Remove(base+".exit"), os.Rename(base+".away", base+".out"), runs(t, "x\n")(f.started[len(f.started)-1]))
+		}
+		return false, nil
+	}
+	if e, err := attach(); err != nil || !e.Exited || e.Note != "" || len(lines) != 1 {
+		t.Errorf("%+v, %v, %+v", e, err, lines)
+	}
+	// When it is over, they are.
+	base = next()
+	f.gone = isGone
+	if err := os.WriteFile(base+".exit", []byte("garbage"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if e, err := attach(); err == nil || e.Exited || e.Code != -1 {
+		t.Errorf("an exit file nobody understands: %+v, %v", e, err)
+	}
+	base = next()
+	if err := errors.Join(runs(t, "")(f.started[len(f.started)-1]), os.Remove(base+".out")); err != nil {
+		t.Fatal(err)
+	}
+	if e, err := attach(); err != nil || !e.Exited || !strings.HasPrefix(e.Note, "some of its output is lost") {
+		t.Errorf("no output file: %+v, %v", e, err)
+	}
+
+	// The agent stops: the command isn't stopped, and nothing is said about how it ended.
+	c.N++
+	if err := r.start(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
+	f.gone = func(string) (bool, error) { return false, errNoAnswer }
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	e, err = r.Attach(ctx, c.Run, c.N, 0, func(Line) {})
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "systemd didn't say") || e.Exited || e.Code != -1 {
+		t.Errorf("%+v, %v", e, err)
+	}
+	if len(f.stopped) != 0 {
+		t.Errorf("stopped %v", f.stopped)
+	}
+
+	f.gone = isGone
+	if _, err := r.Attach(t.Context(), c.Run, 99, 0, func(Line) {}); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a command there never was: %v", err)
+	}
+}
+
+func TestStop(t *testing.T) {
+	f := &fakeSystemd{starts: []func(unit) error{func(u unit) error { _, err := claim(u.base); return err }}, gone: isThere}
+	r, c := newRunner(t, f)
+	if err := r.Stop(t.Context(), c.Run, c.N); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a command there isn't: %v", err)
+	}
+	if err := r.start(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
+	// systemd is updated meanwhile: Stop asks again.
+	f.stops = []func(unit) error{says(errNotSent), says(errNoAnswer), says(nil)}
+	if err := r.Stop(t.Context(), c.Run, c.N); err != nil || len(f.stopped) != 3 || f.stopped[0] != "upkeep-1187-04.service" {
+		t.Errorf("%v, %v", err, f.stopped)
+	}
+	f.stops = []func(unit) error{says(errNotSent)}
+	if err := r.Stop(t.Context(), c.Run, c.N); err == nil || !strings.Contains(err.Error(), "upkeep-1187-04.service may still run") {
+		t.Errorf("systemd stays away: %v", err)
+	}
+	// It exits with a code that would pass, and the unit couldn't note that it was stopped: it wasn't done all the same.
+	if err := ended(r.base(c.Run, c.N), env("exit-code", "exited", "10"), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if e, err := r.Attach(t.Context(), c.Run, c.N, 0, func(Line) {}); err != nil || e.Exited || e.Note != noteStopped {
+		t.Errorf("%+v, %v", e, err)
+	}
+}
+
+// An abort as soon as there is a command to stop: when Stop says yes, the command doesn't run.
+func TestStopDuringTheStart(t *testing.T) {
+	for range 200 {
+		f := &fakeSystemd{starts: []func(unit) error{func(u unit) error {
+			if _, err := claim(u.base); err != nil {
+				return nil // what the unit does then: nothing
+			}
+			t.Error("it started after Stop said yes")
+			return nil
+		}}, gone: isGone}
+		r, c := newRunner(t, f)
+		start := f.starts[0]
+		stopped := make(chan struct{})
+		f.starts[0] = func(u unit) error { <-stopped; return start(u) }
+		go func() {
+			defer close(stopped)
+			for errors.Is(r.Stop(context.Background(), c.Run, c.N), os.ErrNotExist) {
+			}
+		}()
+		if e, err := r.Run(t.Context(), c, func(Line) {}); err != nil || e.Exited || e.Note != noteStopped {
+			t.Fatalf("%+v, %v", e, err)
+		}
+	}
+}
+
+// The agent dies while it makes a command's files.
+func TestAttachWithoutAnOutputFile(t *testing.T) {
+	r, c := newRunner(t, &fakeSystemd{gone: isGone})
+	if err := r.makeFiles(c); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(r.base(c.Run, c.N) + ".out"); err != nil {
+		t.Fatal(err)
+	}
+	if e, err := r.Attach(t.Context(), c.Run, c.N, 0, func(Line) {}); err != nil || e.Note != noteNeverStarted {
+		t.Errorf("%+v, %v", e, err)
+	}
+}
+
+// An abort while systemd is away: the command never starts, also not when systemd is back.
+func TestStopBeforeTheStart(t *testing.T) {
+	f := &fakeSystemd{gone: isGone}
+	r, c := newRunner(t, f)
+	f.starts = []func(unit) error{func(unit) error {
+		if err := r.Stop(t.Context(), c.Run, c.N); err != nil {
+			t.Errorf("Stop: %v", err)
+		}
+		return errNotSent
+	}, runs(t, "it ran")}
+	e, err := r.Run(t.Context(), c, func(l Line) { t.Errorf("a line: %+v", l) })
+	if err != nil || e.Exited || e.Note != noteStopped || len(f.started) != 1 {
+		t.Errorf("%+v, %v, asked %d times", e, err, len(f.started))
+	}
+}
+
+func TestLast(t *testing.T) {
+	r, _ := newRunner(t, &fakeSystemd{})
+	if n, err := r.Last(7); n != 0 || err != nil {
+		t.Errorf("no such run: %d, %v", n, err)
+	}
+	if err := os.MkdirAll(r.dir(7), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"01.out", "02.todo", "99.out", "100.exit.tmp", "x.out", "run.json"} {
+		if err := os.WriteFile(filepath.Join(r.dir(7), name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, err := r.Last(7); n != 100 || err != nil {
+		t.Errorf("Last = %d, %v", n, err)
+	}
+}

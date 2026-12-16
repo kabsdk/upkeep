@@ -5,6 +5,8 @@
 //
 // check-config exits 0 when the config can be used, 1 when it can't, and 2 when it was called wrongly or couldn't
 // read the file, as when it isn't run as root. Ansible runs it on every new config before putting it in place.
+//
+// upkeep-agent unit is for systemd alone: the units of a job's commands run it. See internal/runner.
 package main
 
 import (
@@ -16,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
+	"github.com/kabsdk/upkeep/internal/runner"
 	"github.com/kabsdk/upkeep/internal/version"
 )
 
@@ -51,6 +54,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return checkConfigData(stdin, agentconfig.Machine, stdout, stderr)
 		}
 		return checkConfig(path, agentconfig.Machine, stdout, stderr)
+	case "unit":
+		return runner.UnitCommand(args[1:], agentconfig.Machine, os.Getenv, stderr)
 	case "version", "--version":
 		fmt.Fprintln(stdout, "upkeep-agent", version.Version)
 		return 0

@@ -67,6 +67,14 @@ them hold the lease. The agent can't know that a script takes the machine down, 
     - kabsdk.upkeep.agent
 ```
 
+The machine needs systemd 236 or newer and the D-Bus system bus, which every ordinary install has. On a minimal Debian
+or Ubuntu without one, the role installs `dbus`. There it also writes `/etc/needrestart/conf.d/upkeep.conf`:
+`needrestart` restarts services after every apt install, also those of `unattended-upgrades`, and would otherwise kill a
+command that is running at the time. The role is tested on AlmaLinux 9 and Ubuntu 24.04.
+
+The role runs the agent program once before it installs it, from Ansible's temporary directory on the machine. If that
+is on a file system that is mounted `noexec`, set another one with `ansible_remote_tmp`.
+
 The inventory name is the agent's name, and must be its full DNS name. Install the jobs' scripts before the role
 runs: the agent refuses a command whose file isn't there, isn't root's, or can be written by anyone but root.
 
@@ -76,6 +84,5 @@ Ansible reads variables as YAML 1.1, where `22:00` is a number and `on` is true,
 text, and names it. The agent refuses a shell, an interpreter such as `python3` or a launcher such as `env` as a
 command's program: give the script's own path.
 
-Every run,
-in check mode too, checks the installed config again and shows the agent's warnings. In check mode, the installed
+Every run, in check mode too, checks the installed config again and shows the agent's warnings. In check mode, the installed
 agent also checks the config the run would write, unless the agent itself would change.

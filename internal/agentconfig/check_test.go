@@ -237,6 +237,8 @@ func TestProblems(t *testing.T) {
 			"starts and ends at the same time"},
 		{"a tiny output limit", "jobs:", "runs: {max_output: 1KB}\njobs:", "runs.max_output", "too small"},
 		{"a relative spool", "jobs:", "runs: {spool: runs}\njobs:", "runs.spool", "isn't a clean absolute path"},
+		{"a spool with a $", "jobs:", "runs: {spool: /var/lib/$upkeep}\njobs:", "runs.spool", "can have only letters"},
+		{"a spool with a second line", "jobs:", "runs: {spool: \"/var/lib/x\\nExecStopPost=/bin/id\"}\njobs:", "runs.spool", "can have only letters"},
 		{"a relative socket", "jobs:", "local_socket: agent.sock\njobs:", "local_socket", "isn't a clean absolute path"},
 		{"a state directory others can write", "jobs:", "paths: {state: /tmp/upkeep}\njobs:", "paths.state",
 			"directory /tmp is writable by its group and others (mode 1777)"},
@@ -702,18 +704,22 @@ func manyKeys(n int) string {
 	return strings.Join(keys, ", ")
 }
 
-func TestUnitPath(t *testing.T) {
-	m := machineFS()
-	m.add("/usr/local/bin", fakeEntry{mode: fs.ModeDir | fs.ModeSetgid | 0o775})
+func TestUnitDirs(t *testing.T) {
 	c, err := Parse([]byte(base))
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := Check(c, m.files())
-	want := "directory /usr/local/bin is writable by its group (mode 2775); it must be writable by its owner only; " +
-		"/usr/local/bin is on the PATH every command gets"
-	if len(r.Problems) != 1 || !strings.Contains(r.Problems[0].String(), want) {
-		t.Fatalf("got %v, want one problem with %q", r.Problems, want)
+	for dir, want := range map[string]string{
+		"/usr/local/bin": "/usr/local/bin is on the PATH every command gets",
+		"/root":          "/root is every command's HOME",
+	} {
+		m := machineFS()
+		m.add(dir, fakeEntry{mode: fs.ModeDir | fs.ModeSetgid | 0o775})
+		r := Check(c, m.files())
+		want = "directory " + dir + " is writable by its group (mode 2775); it must be writable by its owner only; " + want
+		if len(r.Problems) != 1 || !strings.Contains(r.Problems[0].String(), want) {
+			t.Errorf("got %v, want one problem with %q", r.Problems, want)
+		}
 	}
 }
 
