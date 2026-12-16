@@ -73,9 +73,10 @@ or Ubuntu without one, the role installs `dbus`. There it also writes `/etc/need
 `needrestart` restarts services after every apt install, also those of `unattended-upgrades`, and would otherwise kill a
 command that is running at the time. The role is tested on AlmaLinux 9 and Ubuntu 24.04.
 
-**When the agent restarts.** The role restarts it when its program, config or service changed, and when `upkeep status`
-says that it runs with an older one, as after a run that was cut off. A job that is running carries on meanwhile. The
-role fails if the agent doesn't run afterwards, and shows what the agent says about it.
+**When the agent restarts.** The role restarts it when its program, config or service changed, when `upkeep status` says
+that it runs with an older one, as after a run that was cut off, and when it doesn't answer. `--check` says so too. A job
+that is running carries on meanwhile. The role fails if the agent doesn't answer afterwards, and shows what the journal
+says about it.
 
 **An update.** The role runs a new agent program once before it installs it, from Ansible's temporary directory on the
 machine, to see whether it can use the config that the run would write. If not, the old program, its config and the

@@ -19,6 +19,7 @@ type Kind string
 const (
 	Happened Kind = "event"   // Text is something that happened in the run
 	Output   Kind = "output"  // Text is a line that a command wrote
+	Notice   Kind = "notice"  // Text is what whoever asks should know first
 	Ended    Kind = "ended"   // the run has ended with Result; Text says how it went
 	Refused  Kind = "refused" // nothing was done; Text says why
 	State    Kind = "status"  // Status is what was asked for
@@ -31,6 +32,7 @@ type Message struct {
 	Run    string      `json:"run,omitempty"` // as people say it, such as patch #15
 	Text   string      `json:"text"`
 	Result jobs.Result `json:"result,omitempty"`
+	Folder string      `json:"folder,omitempty"` // where the output is of a run that ended badly
 	Status *Status     `json:"status,omitempty"`
 
 	lost int // this many lines of output were left out here
@@ -39,7 +41,8 @@ type Message struct {
 // Status is what the agent does, and whether it has to be restarted.
 type Status struct {
 	jobs.Status
-	// What has changed on the disk since the agent started, such as its config. It goes on with what it had then.
+	// What has changed on the disk since the agent started, such as its config, and what to do to use it. The agent goes on
+	// with what it had then.
 	Changed []string `json:"changed,omitempty"`
 }
 

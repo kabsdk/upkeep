@@ -31,6 +31,7 @@ type fakeEngine struct {
 	abort   func(run runner.RunID, by string) error
 	unblock func(by string) (runner.RunID, error)
 	status  error
+	changed []string
 }
 
 func (f *fakeEngine) Start(job, by string) (runner.RunID, error) { return f.start(job, by) }
@@ -58,7 +59,7 @@ func servingTo(t *testing.T, f *fakeEngine, root int) (s *server, socket string,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s = &server{engine: f, hub: new(hub), log: slog.New(slog.NewTextHandler(t.Output(), nil)), root: uint32(root),
-		changed: func() []string { return []string{"/etc/upkeep/agent.yaml"} }}
+		changed: func() []string { return f.changed }}
 	done := make(chan error, 1)
 	go func() { done <- s.serve(ctx, l) }()
 	stop = func() {
@@ -147,6 +148,36 @@ func TestAsk(t *testing.T) {
 	is(t, asked(t, socket, Request{Do: DoUnblock}), all...)
 }
 
+// Whoever starts something hears first that the agent has an older config than the disk, also if it refuses. And where the
+// output is of a run that ended badly.
+func TestNotices(t *testing.T) {
+	f := &fakeEngine{changed: []string{"agent.yaml has changed"}, running: true}
+	s, socket, _ := serving(t, f)
+	ends := jobs.Failed
+	f.start = func(job, _ string) (runner.RunID, error) {
+		if job != "patch" {
+			return runner.RunID{}, jobs.Refused{Why: "the config has no such job"}
+		}
+		s.hub.Event(jobs.Event{Run: patch15, Text: "it ended", Result: ends})
+		return patch15, nil
+	}
+	f.unblock = func(by string) (runner.RunID, error) { return f.start("patch", by) }
+	f.abort = func(_ runner.RunID, by string) error { _, err := f.start("patch", by); return err }
+	const notice = "notice : agent.yaml has changed"
+	is(t, asked(t, socket, Request{Do: DoRun, Job: "new"}), notice, "refused : refused: the config has no such job")
+	is(t, asked(t, socket, Request{Do: DoUnblock}), notice, "ended patch #15: it ended failed")
+	is(t, asked(t, socket, Request{Do: DoAbort}), "ended patch #15: it ended failed")
+	for ends = range map[jobs.Result]bool{jobs.Failed: true, jobs.Blocked: true, jobs.Succeeded: false, jobs.Deferred: false} {
+		var last Message
+		if err := Ask(t.Context(), socket, Request{Do: DoRun, Job: "patch"}, func(m Message) { last = m }); err != nil {
+			t.Fatal(err)
+		}
+		if bad := ends == jobs.Failed || ends == jobs.Blocked; last.Result != ends || bad != (last.Folder == "/var/lib/upkeep/runs/patch-15") || !bad && last.Folder != "" {
+			t.Errorf("%+v", last)
+		}
+	}
+}
+
 // Somebody who comes later sees what has happened in the run already, and nothing of the run before it.
 func TestWatch(t *testing.T) {
 	f := &fakeEngine{}
@@ -188,7 +219,7 @@ func TestWatch(t *testing.T) {
 }
 
 func TestStatus(t *testing.T) {
-	f := &fakeEngine{}
+	f := &fakeEngine{changed: []string{"agent.yaml has changed"}}
 	_, socket, _ := serving(t, f)
 	for range 2 {
 		var got *Status
@@ -217,19 +248,24 @@ func TestChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := changes(config, sha256.Sum256([]byte("one")), fi, program)
+	one := sha256.Sum256([]byte("one"))
+	c := changes([]file{{config, one}}, fi, program)
+	const what, then = " isn't the one that the agent started with. To use it: ", "sudo upkeep-agent check-config && sudo systemctl restart upkeep-agent"
 	write(config, "one")
 	is(t, c())
 	write(config, "two")
-	is(t, c(), config)
+	is(t, c(), config+what+then)
 	write(program, "one")
-	is(t, c(), config, program)
+	is(t, c(), config+what+then, program+what+then)
 	write(config, "one")
-	is(t, c(), program)
+	is(t, c(), program+what+then)
 	if err := os.Remove(config); err != nil {
 		t.Fatal(err)
 	}
-	is(t, c(), config, program)
+	is(t, c(), config+what+then, program+what+then)
+	if c := changes([]file{{serviceFile, one}}, fi, program)(); c[0] != serviceFile+what+"sudo systemctl daemon-reload && "+then { // it isn't there
+		t.Errorf("%q", c)
+	}
 }
 
 // What can't be a request is refused, and nothing is done.

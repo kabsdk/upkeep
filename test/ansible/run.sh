@@ -9,15 +9,16 @@
 #   3. A job whose script isn't there fails the run with the agent's own message, at its field, in check mode too, and
 #      the installed config stays as it was.
 #   4. Settings that would overwrite what the role writes are refused before anything changes.
-#   5. A new job changes the config, and the agent accepts it.
+#   5. A new job changes the config, and the agent accepts it. An agent that runs with an older config or service, or
+#      listens on another socket, because a run was cut off before the restart, is restarted by the next one.
 #   6. A command argument Ansible's YAML 1.1 turns into a number (22:00 is 1320), a template that gives a number, and
 #      a job named on (true in YAML 1.1) are refused, each naming what to quote.
 #   7. A directory above a script that became writable by others fails the run, in check mode too, though the config
 #      didn't change.
 #   8. An agent program that can't run on the machine is refused, and the old one stays. So is one that can't use the
-#      config, and the agent isn't restarted.
+#      config, and the agent isn't restarted. Another program at /usr/bin/upkeep isn't replaced.
 #   9. A new agent program is installed while a job runs: the agent restarts, and the job carries on.
-#  10. An agent that can't start fails the run, with what it says itself.
+#  10. An agent that can't start fails the run, with what it says itself, or systemd if it was never started.
 # The agent runs as a service from the first run on. It restarts only when its config, program or service changed.
 # Usage: test/ansible/run.sh [IMAGE] (make ansible-test). IMAGE, or BASE_IMAGE, is almalinux:9 unless given, such as
 # ubuntu:24.04; KEEP=1 leaves the container running.
@@ -222,6 +223,21 @@ grep -q '^Changed:  /etc/upkeep/agent.yaml' <<<"$(upkeep status)" || fail "5: up
 play "$work/5r.log" -e "$jobs5" || { cat "$work/5r.log"; fail "5: the run for the restart failed"; }
 [ "$(changed "$work/5r.log")" = 1 ] || { cat "$work/5r.log"; fail "5: want exactly one change, the restart"; }
 if grep -q '^Changed:' <<<"$(upkeep status)"; then fail "5: the agent wasn't restarted"; fi
+# One that listens on the socket of the config before this one, and one that runs with the service before this one, which
+# systemd has read again since, as it does when any package is installed.
+docker exec "$name" sh -c 'cd /etc/upkeep && echo "local_socket: /run/upkeep/other.sock" >>agent.yaml && systemctl restart upkeep-agent && cp -p /root/agent.yaml .'
+upkeep status >/dev/null && fail "5: the agent still listens on the same socket"
+play "$work/5s.log" -e "$jobs5" || { cat "$work/5s.log"; fail "5: the run failed with an agent on another socket"; }
+[ "$(changed "$work/5s.log")" = 1 ] || { cat "$work/5s.log"; fail "5: want exactly one change, the restart, with another socket"; }
+upkeep status >/dev/null || fail "5: the agent doesn't answer on its new socket"
+docker exec "$name" sh -c 'cd /etc/systemd/system && cp -p upkeep-agent.service /root/ && echo "Environment=OLD=1" >/root/old && sed -i "/^Type=/r /root/old" upkeep-agent.service &&
+	systemctl daemon-reload && systemctl restart upkeep-agent && cp -p /root/upkeep-agent.service . && systemctl daemon-reload'
+play "$work/5uc.log" --check -e "$jobs5" || { cat "$work/5uc.log"; fail "5: check mode failed with an older service"; }
+[ "$(changed "$work/5uc.log")" = 1 ] || { cat "$work/5uc.log"; fail "5: check mode doesn't say that the agent would restart"; }
+docker exec "$name" sh -c 'grep -qz OLD=1 "/proc/$(systemctl show -p MainPID --value upkeep-agent)/environ"' || fail "5: the agent doesn't run with the older service"
+play "$work/5u.log" -e "$jobs5" || { cat "$work/5u.log"; fail "5: the run failed with an older service"; }
+[ "$(changed "$work/5u.log")" = 1 ] || { cat "$work/5u.log"; fail "5: want exactly one change, the restart, with an older service"; }
+if docker exec "$name" sh -c 'grep -qz OLD=1 "/proc/$(systemctl show -p MainPID --value upkeep-agent)/environ"'; then fail "5: the agent still runs with the older service"; fi
 ok "5: a new job reaches the config and the agent, also when an earlier run was cut off"
 
 # 6. YAML 1.1: Ansible reads 22:00 as 1320.
@@ -284,6 +300,12 @@ grep -q 'check-config /etc/upkeep/agent.yaml.new: jobs.update: a key that this v
 if docker exec "$name" test -e /etc/upkeep/agent.yaml.new; then fail "8: the copy of the config is left"; fi
 [ "$(docker exec "$name" sha256sum /usr/bin/upkeep-agent)" = "$before" ] || fail "8: the installed program changed"
 [ "$(pid)" = "$was" ] || fail "8: the agent was restarted"
+docker exec "$name" sh -c 'rm /usr/bin/upkeep && cp /bin/true /usr/bin/upkeep'
+for check in "" --check; do
+	if play "$work/8u.log" $check -e "$jobs5" -e "upkeep_agent_binary=$work/newer"; then fail "8: another /usr/bin/upkeep was replaced"; fi
+	grep -q "/usr/bin/upkeep is there already, and isn't the link" "$work/8u.log" || { cat "$work/8u.log"; fail "8: no message for another /usr/bin/upkeep"; }
+done
+docker exec "$name" ln -sf upkeep-agent /usr/bin/upkeep
 ok "8: an agent program that can't run on the machine, or can't use its config, is refused, and the old one stays"
 
 # 9. A new program, and a new job, while a job runs.
@@ -295,7 +317,7 @@ for _ in $(seq 100); do if grep -q '^  begins$' "$work/slow.log"; then break; fi
 was=$(pid)
 play "$work/9.log" -e "$slow" -e "upkeep_agent_binary=$work/next" || { cat "$work/9.log"; fail "9: the run with a new program failed"; }
 wait $! && fail "9: upkeep run didn't notice that the agent stopped: $(cat "$work/slow.log")"
-grep -q 'the agent has stopped answering; slow #1 goes on when it is back' "$work/slow.log" || fail "9: upkeep run said: $(cat "$work/slow.log")"
+grep -q 'the agent has stopped answering, as when it restarts; slow #1 goes on' "$work/slow.log" || fail "9: upkeep run said: $(cat "$work/slow.log")"
 [ "$(pid)" != "$was" ] || fail "9: the old program still runs"
 [ "$(docker exec "$name" upkeep version)" = "upkeep 9.9.9" ] || fail "9: the upkeep command isn't the new program"
 out=$(upkeep run slow) && fail "9: the agent has forgotten its job: $out"
@@ -315,12 +337,16 @@ for n in 1 2; do # the second time systemd is trying again all the while
 	if play "$work/10.log" -e "$slow" -e "upkeep_agent_binary=$work/next"; then
 		fail "10: run $n passed, and the agent doesn't run"
 	fi
-	grep -q "The agent doesn't run.*agent.json: it is empty or cut off" "$work/10.log" || { cat "$work/10.log"; fail "10: run $n doesn't say why"; }
+	grep -q "The agent doesn't run, or doesn't answer: .*upkeep-agent.service.*agent.json: it is empty or cut off" "$work/10.log" || { cat "$work/10.log"; fail "10: run $n doesn't say why"; }
 done
+# Repaired, while systemd waits its 30 seconds before it tries again.
 docker exec "$name" cp /root/agent.json /var/lib/upkeep/agent.json
-docker exec "$name" systemctl restart upkeep-agent
 play "$work/10r.log" -e "$slow" -e "upkeep_agent_binary=$work/next" || { cat "$work/10r.log"; fail "10: the run failed after the repair"; }
-[ "$(changed "$work/10r.log")" = 0 ] || { cat "$work/10r.log"; fail "10: the run after the repair changed something"; }
-ok "10: an agent that can't start fails the run, with what it says itself"
+[ "$(changed "$work/10r.log")" = 1 ] || { cat "$work/10r.log"; fail "10: want exactly one change after the repair, the restart"; }
+# Its disk can't be mounted, so it isn't even started, and has nothing to say.
+docker exec "$name" sh -c 'systemctl stop upkeep-agent && printf "[Mount]\nWhat=none\nWhere=/var/lib/upkeep\nType=nosuchfs\n" >/etc/systemd/system/var-lib-upkeep.mount && systemctl daemon-reload'
+if play "$work/10d.log" -e "$slow" -e "upkeep_agent_binary=$work/next"; then fail "10: the run passed without the agent's disk"; fi
+grep -q "The agent doesn't run, or doesn't answer: .*Dependency failed for " "$work/10d.log" || { cat "$work/10d.log"; fail "10: the run doesn't say that the disk is missing"; }
+ok "10: an agent that can't start fails the run, with why, and one that is repaired is started again at once"
 
 echo "all $pass passed on $base"

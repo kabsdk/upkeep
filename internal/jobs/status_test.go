@@ -3,6 +3,7 @@ package jobs
 import (
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -72,5 +73,56 @@ func TestStatus(t *testing.T) {
 		if l := last("patch"); *l.Run != id || l.Result != "" || l.Why == "" {
 			t.Errorf("unreadable: %+v", l)
 		}
+	})
+}
+
+// Whoever asks how the run is hears that it fails again and again, or that it stands still.
+func TestStatusOfTrouble(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMachine(t)
+		m.cmds.exits["dump"] = []int{1}
+		m.up()
+		defer m.down()
+		running := func() Running {
+			t.Helper()
+			s, err := m.Status()
+			if err != nil || s.Running == nil {
+				t.Fatalf("%+v, %v", s, err)
+			}
+			return *s.Running
+		}
+		began := time.Now()
+		id := m.start("backup")
+		time.Sleep(time.Minute)
+		if r := running(); r.Try != 1 || r.Failed != "command 01, /dump: exit code 1" || !r.NextTry.Equal(began.Add(10*time.Minute+time.Second)) || r.Stuck != "" {
+			t.Errorf("between two tries: %+v", r)
+		}
+		m.cmds.set(func(f *fakeCommands) { f.notMade = 1 << 30 })
+		time.Sleep(10 * time.Minute)
+		if r := running(); r.Try != 2 || r.Failed == "" || !r.NextTry.IsZero() || r.Stuck != "it waits, because a command can't be started: its files can't be made: no space left on device" {
+			t.Errorf("the command's files: %+v", r)
+		}
+		room := m.full(m.runFile(id))
+		m.cmds.set(func(f *fakeCommands) { f.notMade = 0; f.takes = time.Minute })
+		time.Sleep(10 * time.Second)
+		if r := running(); !strings.HasPrefix(r.Stuck, "it waits, because where it is can't be written down: ") {
+			t.Errorf("the run's file: %+v", r)
+		}
+		room()
+		time.Sleep(10 * time.Second)
+		if r := running(); r.Stuck != "" || r.Try != 2 || r.Failed == "" {
+			t.Errorf("there is room again: %+v", r)
+		}
+		m.Wait()
+
+		m.cmds.set(func(f *fakeCommands) { f.takes = time.Second; f.exits["patch"] = []int{1} })
+		blocked := m.start("patch")
+		m.Wait()
+		m.unblock()
+		time.Sleep(500 * time.Millisecond)
+		if r := running(); r.Unblocks == nil || *r.Unblocks != blocked || r.Step != "post-check" || r.Try != 1 || r.Failed != "" {
+			t.Errorf("an unblock: %+v", r)
+		}
+		m.Wait()
 	})
 }

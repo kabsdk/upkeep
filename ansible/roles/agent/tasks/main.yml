@@ -79,6 +79,20 @@
     group: root
     mode: "0755"
 
+# Before anything is installed: the new program and its config must not be left without the rest.
+- name: Look for another /usr/bin/upkeep
+  ansible.builtin.stat:
+    path: /usr/bin/upkeep
+  register: _upkeep_agent_command
+
+- name: Check that /usr/bin/upkeep is free
+  ansible.builtin.assert:
+    that: not _upkeep_agent_command.stat.exists or _upkeep_agent_command.stat.islnk
+    fail_msg: >-
+      /usr/bin/upkeep is there already, and isn't the link to upkeep-agent that this role makes. If nothing needs it,
+      remove it and run this again.
+    quiet: true
+
 # A new program replaces the one that works only if it can run here, and can use the config that this run writes.
 - name: Install the agent program, if it can use the new config
   block:
@@ -115,14 +129,6 @@
         state: absent
       changed_when: false
 
-# The same file under a second name: the command for root on the machine. In check mode the program may not be there yet.
-- name: Install the upkeep command
-  ansible.builtin.file:
-    src: upkeep-agent
-    dest: /usr/bin/upkeep
-    state: link
-    force: "{{ ansible_check_mode }}"
-
 # The agent checks the new config before it replaces the old one: a config the agent can't use never reaches it.
 - name: Write the agent's config
   ansible.builtin.template:
@@ -133,6 +139,14 @@
     mode: "0640"
     validate: /usr/bin/upkeep-agent check-config %s
   register: _upkeep_agent_written
+
+# The same file under a second name: the command for root on the machine. In check mode the program may not be there yet.
+- name: Install the upkeep command
+  ansible.builtin.file:
+    src: upkeep-agent
+    dest: /usr/bin/upkeep
+    state: link
+    force: "{{ ansible_check_mode }}"
 
 # In check mode the template's validate doesn't run: the installed agent checks the config this run would write
 # instead, unless the agent itself would change.
@@ -185,28 +199,34 @@
 - name: Run the agent
   when: not (ansible_check_mode and _upkeep_agent_unit is changed)
   block:
-    # An earlier run may have been cut off before it restarted the agent, or somebody changed the config by hand.
-    - name: Ask the agent whether it runs with an older program or config
+    # An earlier run may have been cut off before it restarted the agent, or somebody changed a file by hand. An agent that
+    # doesn't answer may listen on the socket of the config before this one, or wait until systemd starts it again.
+    - name: Ask the agent whether it runs with an older program, config or service
       ansible.builtin.command: /usr/bin/upkeep status
       register: _upkeep_agent_status
       changed_when: false
-      failed_when: false  # it may not run yet
+      check_mode: false
+      failed_when: false
     - name: Start the agent, and restart it if its program, config or service changed
       ansible.builtin.systemd_service:
         name: upkeep-agent.service
-        daemon_reload: "{{ _upkeep_agent_unit is changed }}"
+        daemon_reload: true
         enabled: true
         state: >-
           {{ 'restarted' if _upkeep_agent_program is changed or _upkeep_agent_written is changed or _upkeep_agent_unit is changed
-             or 'Changed:' in _upkeep_agent_status.stdout | default('') else 'started' }}
+             or _upkeep_agent_status.rc != 0 or 'Changed:' in _upkeep_agent_status.stdout else 'started' }}
     - name: Check that the agent answers
       ansible.builtin.command: /usr/bin/upkeep status
       changed_when: false
   rescue:
-    - name: Ask the agent why it doesn't run
-      ansible.builtin.command: journalctl -t upkeep-agent _UID=0 -n 10 -o cat --no-pager
+    # What the agent said, and what systemd said about it, such as that its disk couldn't be mounted.
+    - name: Ask the journal why the agent doesn't run
+      ansible.builtin.command: >-
+        journalctl -n 10 -o cat --no-pager SYSLOG_IDENTIFIER=upkeep-agent _UID=0 + UNIT=upkeep-agent.service _PID=1
       register: _upkeep_agent_log
       changed_when: false
     - name: Say why the agent doesn't run
       ansible.builtin.fail:
-        msg: "The agent doesn't run. The last lines of journalctl -t upkeep-agent _UID=0: {{ _upkeep_agent_log.stdout_lines }}"
+        msg: >-
+          The agent doesn't run, or doesn't answer: {{ ansible_failed_result.stderr | default(ansible_failed_result.msg, true) }}
+          The last lines about it in the journal: {{ _upkeep_agent_log.stdout_lines }}

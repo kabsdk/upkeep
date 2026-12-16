@@ -17,7 +17,12 @@ type Event struct {
 	By     string // who asked for it, if somebody did
 	Bad    bool   // something failed
 	Result Result // how the run ended; only its last event has one
+	// The run that blocked the agent, if this one is to unblock it.
+	Unblocks *runner.RunID
 }
+
+// ThenUnblock is what to do once a run has blocked the agent.
+const ThenUnblock = "Look at the machine, do what is left, and then: sudo upkeep unblock"
 
 // Watcher gets what happens in the runs. Neither may take long: the run waits for it.
 type Watcher interface {
@@ -40,7 +45,7 @@ func (r *Run) news(now time.Time) []Event {
 	r.told = r.snapshot()
 	var all []Event
 	add := func(step string, bad bool, format string, a ...any) {
-		all = append(all, Event{Run: r.ID, At: now, Step: step, Bad: bad, Text: fmt.Sprintf(format, a...)})
+		all = append(all, Event{Run: r.ID, At: now, Step: step, Bad: bad, Text: fmt.Sprintf(format, a...), Unblocks: r.Unblocks})
 	}
 	if r.AbortedBy != was.AbortedBy {
 		finishes := ""
@@ -63,7 +68,7 @@ func (r *Run) news(now time.Time) []Event {
 			add(name, false, "step %s passed in %s", name, show(rec.Ended.Sub(rec.Started)))
 		}
 	}
-	if r.Phase != was.Phase && r.Result == "" && r.Early != Aborted {
+	if r.Phase != Forward && was.Phase == Forward && r.Result == "" && r.Early != Aborted {
 		add("", r.Early == Failed, "it ends early, as %s: %s", r.Early, r.Why)
 	}
 	s := r.Plan.Steps[r.Step]
@@ -85,9 +90,10 @@ func (r *Run) news(now time.Time) []Event {
 
 // verdict is a run's last event.
 func (r *Run) verdict(now time.Time) Event {
-	e := Event{Run: r.ID, At: now, Result: r.Result, Bad: r.Result == Failed || r.Result == Blocked}
+	e := Event{Run: r.ID, At: now, Result: r.Result, Bad: r.Result == Failed || r.Result == Blocked, Unblocks: r.Unblocks}
 	e.Text = fmt.Sprintf("%s after %s", r.Result, show(r.Ended.Sub(r.Started)))
 	if r.Unblocks != nil {
+		e.Bad = !r.unblocked()
 		switch {
 		case e.Bad:
 			e.Text = "the agent stays blocked"
@@ -99,6 +105,9 @@ func (r *Run) verdict(now time.Time) Event {
 	}
 	if r.Why != "" {
 		e.Text += ": " + r.Why
+	}
+	if r.Result == Blocked || r.Unblocks != nil && e.Bad {
+		e.Text += ". " + ThenUnblock
 	}
 	return e
 }

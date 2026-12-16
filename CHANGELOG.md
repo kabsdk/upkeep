@@ -9,9 +9,11 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
   before either is put in place. If the agent can't use its config it says why in the journal, and starts by itself once
   that is repaired. It waits for a disk that is mounted at `/var/lib/upkeep`.
 - `upkeep run`, `watch`, `abort`, `unblock` and `status`, for root on the machine, over a local socket (decision 26). An
-  unblock is a run of its own, marked as such.
+  unblock is a run of its own, marked as such, and can be aborted.
 - The job log in the systemd journal, with fields such as `UPKEEP_RUN` and `UPKEEP_RESULT`: every run, step and command,
-  who asked, and what was refused (decision 20).
+  who asked, and what was refused (decision 20). `journalctl -t upkeep-agent _UID=0` shows it without what other users
+  wrote under the agent's name.
+- `check-config` refuses the installed config if anybody but root can write it, as the agent does. It was a warning.
 - A run that stood still for some minutes during a step's tries no longer blocks the agent if one late try still fitted in
   (decision 28), and a full disk is only named as the cause if a write has failed.
 - Jobs: the agent can run a whole job on a single machine, with exit codes, timeouts, tries, facts, undo steps, the

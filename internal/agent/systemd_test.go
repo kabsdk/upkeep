@@ -288,7 +288,7 @@ func TestSystemdRestart(t *testing.T) {
 		w := watch(t, "run", "patch")
 		held()
 		must(t, how...)
-		w.ends(2, "upkeep: the agent has stopped answering; patch #")
+		w.ends(2, "upkeep: the agent has stopped answering, as when it restarts; patch #")
 		until(t, "the agent answers again", func() bool {
 			out, _ := sh(t, "/usr/bin/upkeep", "abort")
 			return strings.Contains(out, "point of no return")
@@ -311,6 +311,7 @@ func TestSystemdRestart(t *testing.T) {
 
 func TestSystemdBlocked(t *testing.T) {
 	needs(t, "agent")
+	since := time.Now().Format("2006-01-02 15:04:05.000000")
 	setUp(t)
 	write(t, play+"patch", "exit 3", 0o600)
 	write(t, play+"healthy", "exit 1", 0o600)
@@ -320,10 +321,43 @@ func TestSystemdBlocked(t *testing.T) {
 		"\npatch #2 the agent stays blocked: step post-check, try ")
 	must(t, "systemctl", "restart", service) // which doesn't forget it
 	says(t, "status", 0, "Running:  nothing\nBlocked:  since ", ", by patch #1: step patch: command 03, /usr/libexec/upkeep-test/do patch: exit code 3\n")
+	// The check hangs. Whoever sees that stops it, and the agent stays blocked.
+	write(t, play+"healthy", "touch "+play+"held; sleep 1000", 0o600)
+	os.Remove(play + "held")
+	w := watch(t, "unblock")
+	until(t, "the check runs", func() bool { _, err := os.Stat(play + "held"); return err == nil })
+	says(t, "status", 0, "Running:  patch #3, to unblock the agent, which patch #1 blocked, since ", "\nBlocked:  since ")
+	says(t, "abort", 0, "\npatch #3 the agent stays blocked: aborted by ")
+	w.ends(1, "\npatch #3 the agent stays blocked: aborted by ")
 	os.Remove(play + "healthy")
-	says(t, "unblock", 0, "\npatch #3 the closing check passed, so the agent takes every job again\n")
+	says(t, "unblock", 0, "\npatch #4 the closing check passed, so the agent takes every job again\n")
 	os.Remove(play + "patch")
-	says(t, "run patch", 0, "\npatch #4 succeeded after ")
+	says(t, "run patch", 0, "\npatch #5 succeeded after ")
+	// Whoever searches for patches that succeeded doesn't find the one that only unblocked.
+	for result, want := range map[string]string{"succeeded": "patch-5: ", "unblocked": "patch-4: "} {
+		if log := jobLog(t, "UPKEEP_JOB=patch", "UPKEEP_RESULT="+result, "--since", since); !strings.HasPrefix(log, want) || strings.Count(log, "\n") != 1 {
+			t.Errorf("%s: %q", result, log)
+		}
+	}
+}
+
+// The agent can't read back where a run was. Whoever watches hears that, and how it ends.
+func TestSystemdUnreadable(t *testing.T) {
+	needs(t, "agent")
+	setUp(t)
+	held, goOn := holds(t, "patch")
+	w := watch(t, "run", "patch")
+	held()
+	must(t, "systemctl", "stop", service)
+	w.ends(2, "")
+	write(t, agentconfig.RunsDir+"/patch-1/run.json", "{", 0o600)
+	must(t, "systemctl", "start", service)
+	const why = "the agent restarted and can't carry on with it: /var/lib/upkeep/runs/patch-1/run.json: it is empty or cut off"
+	says(t, "status", 0, "Running:  patch #1\nBlocked:  since ", ", by patch #1: "+why+"\n")
+	w = watch(t, "watch")
+	until(t, "upkeep watch says why", func() bool { return strings.Contains(w.said(), why+". It waits for the last command to end\n") })
+	goOn()
+	w.ends(1, "\npatch #1 blocked: "+why+". Look at the machine")
 }
 
 // An agent that can't start says why, and starts by itself once that is repaired.
@@ -339,7 +373,7 @@ func TestSystemdCantStart(t *testing.T) {
 		if out, code := sh(t, "systemctl", "restart", service); code == 0 || active() {
 			t.Errorf("%s: it started: %s", name, out)
 		}
-		says(t, "abort", 2, "the agent doesn't answer", "See systemctl status upkeep-agent")
+		says(t, "abort", 2, "the agent doesn't answer", "See sudo journalctl -t upkeep-agent _UID=0 -n 20")
 		if log := jobLog(t, "-p", "err", "-n", "5"); !strings.Contains(log, c.why) {
 			t.Errorf("%s: the log says %s", name, log)
 		}

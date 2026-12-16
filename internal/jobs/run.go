@@ -403,7 +403,7 @@ func (r *Run) ended(e runner.Exit, now time.Time) {
 	if code == exitReboot {
 		r.RebootBy = r.Plan.Steps[r.Step].Name
 	}
-	if r.AbortedBy != "" && r.Phase == Forward && !r.finishes() {
+	if r.stops() {
 		r.Steps[r.Step].Note = "stopped: the run was aborted"
 		r.endEarly(Aborted, "aborted by "+r.AbortedBy, now)
 		return
@@ -516,6 +516,16 @@ func (r *Run) touched() bool {
 
 // finishes says whether the step the run is at finishes its try after an abort: it has an undo step, or is one.
 func (r *Run) finishes() bool { return r.Plan.Steps[r.Step].Undo != 0 || r.isUndo() }
+
+// stops says whether an abort stops the command that is running.
+func (r *Run) stops() bool {
+	return r.AbortedBy != "" && (r.Phase == Forward && !r.finishes() || r.Unblocks != nil)
+}
+
+// unblocked says whether this run has unblocked the agent.
+func (r *Run) unblocked() bool {
+	return r.Unblocks != nil && (r.Result == Succeeded || r.Result == RebootPending)
+}
 
 // halfway says whether the next command is in the middle of a try that has to be finished.
 func (r *Run) halfway() bool { return r.Running && r.Next > 0 && r.finishes() }
@@ -638,6 +648,10 @@ func (r *Run) endEarly(as Result, why string, now time.Time) {
 	}
 	r.WaitUntil = time.Time{}
 	r.because(why)
+	if r.Unblocks != nil { // it has nothing to put back, and the check hasn't passed
+		r.finish(as, now)
+		return
+	}
 	r.Early, r.Phase = as, Back
 	r.putBack(0, now)
 }
@@ -691,11 +705,9 @@ func (r *Run) abort(by string, now time.Time) (stop bool, err error) {
 	switch {
 	case r.Result != "":
 		return false, fmt.Errorf("%s has ended: %s", r.ID.Title(), r.Result)
-	case r.Unblocks != nil:
-		return false, fmt.Errorf("%s only checks whether the machine is healthy, and changes nothing. It goes on until that "+
-			"passes or no try is left", r.ID.Title())
 	case r.AbortedBy != "":
 		return false, fmt.Errorf("%s is being aborted already, by %s", r.ID.Title(), r.AbortedBy)
+	case r.Unblocks != nil: // it only checks, so it can be stopped at any time
 	case r.Phase != Forward:
 		return false, fmt.Errorf("%s is ending already, as %s, and is putting back what it did", r.ID.Title(), r.Early)
 	case !r.canTurnBack():
@@ -714,7 +726,7 @@ func (r *Run) abort(by string, now time.Time) (stop bool, err error) {
 // the middle of a try that has to be finished, it goes on with that. Once it is putting things back, there is nothing
 // more to give up.
 func (r *Run) giveUp(now time.Time) {
-	if r.Phase != Forward {
+	if r.Phase != Forward && r.Unblocks == nil {
 		return
 	}
 	if r.halfway() {

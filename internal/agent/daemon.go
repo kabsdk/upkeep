@@ -24,7 +24,7 @@ func Daemon(ctx context.Context, log *slog.Logger) error {
 		return errors.New("the agent runs as root only")
 	}
 	syscall.Umask(0o077)
-	r := agentconfig.LoadFile(agentconfig.DefaultPath, agentconfig.Machine)
+	r := agentconfig.CheckFile(agentconfig.DefaultPath, agentconfig.Machine)
 	if !r.OK() {
 		for _, p := range r.Problems {
 			log.Error(agentconfig.DefaultPath + ": " + p.String())
@@ -41,6 +41,10 @@ func Daemon(ctx context.Context, log *slog.Logger) error {
 	program, err := os.Stat("/proc/self/exe") // the program that runs, also when there is another at its path by now
 	if err != nil {
 		return err
+	}
+	files := []file{{agentconfig.DefaultPath, r.Sum}}
+	if b, err := os.ReadFile(serviceFile); err == nil {
+		files = append(files, file{serviceFile, sha256.Sum256(b)})
 	}
 	ctx, stop := context.WithCancel(ctx)
 	h := new(hub)
@@ -60,21 +64,41 @@ func Daemon(ctx context.Context, log *slog.Logger) error {
 	if err := ready(os.Getenv); err != nil {
 		return err
 	}
-	s := &server{engine: e, hub: h, log: log, changed: changes(agentconfig.DefaultPath, r.Sum, program, helper)}
+	s := &server{engine: e, hub: h, log: log, changed: changes(files, program, helper)}
 	err = s.serve(ctx, l)
 	log.Info("the agent stops")
 	return err
 }
 
-// changes looks whether the config and the program are still what the agent started with.
-func changes(config string, sum [sha256.Size]byte, program os.FileInfo, path string) func() []string {
+// serviceFile is the agent's unit, where the one who installs it writes it.
+const serviceFile = "/etc/systemd/system/upkeep-agent.service"
+
+// file is one that the agent started with, as it was then.
+type file struct {
+	path string
+	sum  [sha256.Size]byte
+}
+
+// changes looks which files and whether the program are no longer what the agent started with, and says what to do.
+func changes(files []file, program os.FileInfo, path string) func() []string {
 	return func() []string {
 		var all []string
-		if b, err := os.ReadFile(config); err != nil || sha256.Sum256(b) != sum {
-			all = append(all, config)
+		changed := func(path, first string) {
+			all = append(all, path+" isn't the one that the agent started with. To use it: "+first+
+				"sudo upkeep-agent check-config && sudo systemctl restart upkeep-agent")
+		}
+		for _, f := range files {
+			if b, err := os.ReadFile(f.path); err == nil && sha256.Sum256(b) == f.sum {
+				continue
+			}
+			first := ""
+			if f.path == serviceFile {
+				first = "sudo systemctl daemon-reload && "
+			}
+			changed(f.path, first)
 		}
 		if fi, err := os.Stat(path); err != nil || !os.SameFile(fi, program) {
-			all = append(all, path)
+			changed(path, "")
 		}
 		return all
 	}

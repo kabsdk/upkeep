@@ -25,6 +25,14 @@ type Running struct {
 	Step  string       `json:"step"`
 	// When the step began. Zero before that.
 	StepSince time.Time `json:"step_since,omitzero"`
+	// Which try of the step it is, or the last one while it waits for the next, and why the last one that ended failed.
+	Try     int       `json:"try,omitempty"`
+	Failed  string    `json:"failed,omitempty"`
+	NextTry time.Time `json:"next_try,omitzero"`
+	// What keeps the run from going on, such as a full disk.
+	Stuck string `json:"stuck,omitempty"`
+	// The run that blocked the agent, if this one is to unblock it.
+	Unblocks *runner.RunID `json:"unblocks,omitempty"`
 }
 
 // LastRun is how a job ended the last time. One that only unblocked the agent doesn't count.
@@ -48,10 +56,14 @@ func (e *Engine) Status() (Status, error) {
 	}
 	if c := e.agent.Current; c != nil {
 		id := *c
-		s.Running = &Running{Run: id}
+		s.Running = &Running{Run: id, Stuck: e.stuck}
 		if r, err := e.load(id); err == nil {
-			s.Running.By, s.Running.Since = r.By, r.Started
-			s.Running.Step, s.Running.StepSince = r.Plan.Steps[r.Step].Name, r.Steps[r.Step].Started
+			step := r.Steps[r.Step]
+			s.Running = &Running{Run: id, By: r.By, Since: r.Started, Step: r.Plan.Steps[r.Step].Name, StepSince: step.Started,
+				Try: r.Try, NextTry: r.WaitUntil, Stuck: e.stuck, Unblocks: r.Unblocks}
+			if r.Try > 1 || !r.WaitUntil.IsZero() {
+				s.Running.Failed = step.Note
+			}
 		}
 	}
 	runs, err := e.numbers()
@@ -77,7 +89,7 @@ func (e *Engine) lastRun(job string, numbers []uint64) LastRun {
 			return l
 		case r.Result == "": // it goes on, or never began
 		case r.Unblocks != nil:
-			if r.Result != Blocked && l.Unblocked == nil {
+			if r.unblocked() && l.Unblocked == nil {
 				l.Unblocked = &id
 			}
 		default:

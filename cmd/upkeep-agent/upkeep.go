@@ -47,6 +47,9 @@ func upkeep(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprint(stdout, upkeepUsage)
 		return 0
 	default:
+		if len(args) > 0 && !slices.Contains([]string{agent.DoRun, agent.DoWatch, agent.DoAbort, agent.DoUnblock, agent.DoStatus, "version", "help"}, args[0]) {
+			fmt.Fprintf(stderr, "upkeep: there is no command %q\n", args[0])
+		}
 		fmt.Fprint(stderr, upkeepUsage)
 		return 2
 	}
@@ -77,11 +80,13 @@ func ask(ctx context.Context, socket string, req agent.Request, stdout, stderr i
 			fmt.Fprintln(stdout, "  "+plain(m.Text))
 		case agent.Refused:
 			fmt.Fprintln(stderr, "upkeep: "+plain(m.Text))
+		case agent.Notice:
+			fmt.Fprintln(stderr, "upkeep: note: "+plain(m.Text))
 		case agent.Ended:
-			if m.Run != "" {
-				m.Text = m.Run + " " + m.Text
+			fmt.Fprintln(stdout, m.Run, plain(m.Text))
+			if m.Folder != "" {
+				fmt.Fprintln(stdout, "The output of each command is in "+m.Folder)
 			}
-			fmt.Fprintln(stdout, plain(m.Text))
 			if wanted(req, m.Result) {
 				code = 0
 			}
@@ -105,18 +110,21 @@ func ask(ctx context.Context, socket string, req agent.Request, stdout, stderr i
 		return code
 	case ctx.Err() != nil:
 		goesOn += "\nTo see it again: sudo upkeep watch"
-		if req.Do == agent.DoRun || req.Do == agent.DoWatch {
+		if req.Do != agent.DoAbort {
 			goesOn += "\nTo stop it:      sudo upkeep abort"
 		}
 		fmt.Fprintf(stderr, "\nupkeep: stopped watching; %s\n", goesOn)
 		return 130
 	case errors.Is(err, agent.ErrCutOff):
-		fmt.Fprintf(stderr, "upkeep: %v; %s when it is back: see journalctl -t upkeep-agent _UID=0\n", err, goesOn)
+		fmt.Fprintf(stderr, "upkeep: %v, as when it restarts; %s\nTo see it again: sudo upkeep watch\nWhy it stopped:  %s\n", err, goesOn, seeLog)
 	default:
-		fmt.Fprintf(stderr, "upkeep: %v\nIs it running? See systemctl status upkeep-agent\n", err)
+		fmt.Fprintf(stderr, "upkeep: %v\nIs it running? See %s\n", err, seeLog)
 	}
 	return 2
 }
+
+// seeLog shows what the agent said last. systemctl status doesn't, once an agent that can't start has ended.
+const seeLog = "sudo journalctl -t upkeep-agent _UID=0 -n 20"
 
 // wanted says whether a run ended as whoever asked for it wanted.
 func wanted(req agent.Request, as jobs.Result) bool {
@@ -133,19 +141,39 @@ func show(to io.Writer, s agent.Status) {
 	if r := s.Running; r == nil {
 		fmt.Fprintln(to, "Running:  nothing")
 	} else {
-		fmt.Fprintf(to, "Running:  %s since %s, asked for by %s\n", r.Run.Title(), at(r.Since), plain(r.By))
+		fmt.Fprint(to, "Running:  ", r.Run.Title())
+		if r.Unblocks != nil {
+			fmt.Fprintf(to, ", to unblock the agent, which %s blocked,", r.Unblocks.Title())
+		}
+		if r.By != "" { // else the run can't be read
+			fmt.Fprintf(to, " since %s, asked for by %s", at(r.Since), plain(r.By))
+		}
+		fmt.Fprintln(to)
 		if !r.StepSince.IsZero() {
 			fmt.Fprintf(to, "          step %s since %s\n", r.Step, at(r.StepSince))
+		}
+		if r.Failed != "" {
+			fmt.Fprintf(to, "          its last try failed: %s\n", plain(r.Failed))
+		}
+		if !r.NextTry.IsZero() {
+			fmt.Fprintf(to, "          try %d starts at %s\n", r.Try+1, at(r.NextTry))
+		} else if r.Try > 1 {
+			fmt.Fprintf(to, "          this is try %d\n", r.Try)
+		}
+		if r.Stuck != "" {
+			fmt.Fprintf(to, "          %s\n", plain(r.Stuck))
 		}
 	}
 	if b := s.Blocked; b == nil {
 		fmt.Fprintln(to, "Blocked:  no")
 	} else {
 		fmt.Fprintf(to, "Blocked:  since %s, by %s: %s\n", at(b.Since), b.Run.Title(), plain(b.Why))
-		fmt.Fprintln(to, "          Look at the machine, do what is left, and then: sudo upkeep unblock")
+		if s.Running == nil || s.Running.Unblocks == nil {
+			fmt.Fprintln(to, "          "+jobs.ThenUnblock)
+		}
 	}
 	for _, c := range s.Changed {
-		fmt.Fprintf(to, "Changed:  %s, since the agent started. To use it: sudo systemctl restart upkeep-agent\n", c)
+		fmt.Fprintln(to, "Changed: ", c)
 	}
 	fmt.Fprintln(to)
 	t := tabwriter.NewWriter(to, 0, 0, 2, ' ', 0)

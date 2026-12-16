@@ -45,8 +45,9 @@ type Engine struct {
 	watcher  Watcher
 	locked   *os.File // held open for its lock
 
-	mu    sync.Mutex // guards agent
+	mu    sync.Mutex // guards agent and stuck
 	agent agentState // Current is a run that this process is busy with, until life ends
+	stuck string     // what keeps that run from going on, if anything does
 
 	aborts chan abortRequest // to the run that is going on
 	runs   sync.WaitGroup
@@ -148,6 +149,8 @@ func (e *Engine) recall() error {
 		case errors.Is(err, fs.ErrNotExist): // a folder that isn't a run's
 		case err != nil:
 			e.agent.block(id, "agent.json is gone, and this run can't be read: "+err.Error(), time.Now())
+		case r.Unblocks != nil && r.Result != "" && !r.unblocked():
+			e.agent.block(*r.Unblocks, "agent.json is gone, and "+id.Title()+" didn't unblock it: "+r.Why, r.Ended)
 		case r.Result == Blocked:
 			e.agent.block(id, r.Why, r.Ended)
 		case r.Result != "" || r.Command == 0 && r.Unblocks == nil: // it has ended, or never began
@@ -336,7 +339,7 @@ func (e *Engine) begin(job string, plan func(runner.RunID) *Run) (runner.RunID, 
 	if b := r.Unblocks; b != nil {
 		what = "started, to unblock the agent, which " + b.Title() + " blocked"
 	}
-	e.tell(Event{Run: r.ID, At: r.Started, By: r.By, Text: what + ", asked for by " + r.By})
+	e.tell(Event{Run: r.ID, At: r.Started, By: r.By, Text: what + ", asked for by " + r.By, Unblocks: r.Unblocks})
 	e.spawn(r)
 	return r.ID, nil
 }
@@ -348,7 +351,19 @@ func (e *Engine) tell(v Event) {
 		level = slog.LevelWarn
 	}
 	attrs := []slog.Attr{slog.String("run", v.Run.String()), slog.String("job", v.Run.Job)}
-	for _, a := range []slog.Attr{slog.String("step", v.Step), slog.String("by", v.By), slog.String("result", string(v.Result))} {
+	result := string(v.Result)
+	if v.Unblocks != nil {
+		attrs = append(attrs, slog.String("unblocks", v.Unblocks.String()))
+		// Whoever searches for the patches that succeeded mustn't find this one.
+		switch {
+		case result == "":
+		case v.Bad:
+			result = string(Blocked)
+		default:
+			result = "unblocked"
+		}
+	}
+	for _, a := range []slog.Attr{slog.String("step", v.Step), slog.String("by", v.By), slog.String("result", result)} {
 		if a.Value.String() != "" {
 			attrs = append(attrs, a)
 		}
@@ -363,9 +378,16 @@ func (e *Engine) tellNews(r *Run) {
 	}
 }
 
-// trouble tells that something keeps a run from going on.
-func (e *Engine) trouble(id runner.RunID, what string, err error) {
-	e.tell(Event{Run: id, At: time.Now(), Bad: true, Text: what + ": " + err.Error()})
+// trouble tells what keeps a run from going on.
+func (e *Engine) trouble(id runner.RunID, what string) {
+	e.tell(Event{Run: id, At: time.Now(), Bad: true, Text: what})
+}
+
+// waits notes what the run waits for, until it is called with nothing.
+func (e *Engine) waits(what string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.stuck = what
 }
 
 // noLease says why the agent can't take the lease now, or nothing if it can: on a single there is none to take.
@@ -514,13 +536,16 @@ func (e *Engine) resume() error {
 		n, err := e.commands.Last(id)
 		r.begun = err != nil || n >= r.Command // if that can't be told, it may have
 	}
+	r.back = time.Now()
+	if step := r.Plan.Steps[r.Step].Name; r.Result == "" {
+		text := "the agent is back, and carries on with step " + step
+		if r.BootID != e.bootID {
+			text = "the agent is back after a reboot"
+		}
+		e.tell(Event{Run: id, At: r.back, Step: step, Text: text, Unblocks: r.Unblocks})
+	}
 	if r.BootID != e.bootID {
 		r.rebooted(e.bootID, time.Now())
-	}
-	r.back = time.Now()
-	if r.Result == "" {
-		step := r.Plan.Steps[r.Step].Name
-		e.tell(Event{Run: id, At: r.back, Step: step, Text: "the agent is back, and carries on with step " + step})
 	}
 	e.spawn(r)
 	return nil
@@ -558,7 +583,7 @@ func (e *Engine) outlast(ctx context.Context, id runner.RunID, why string) {
 				defer e.mu.Unlock()
 				return e.change(func(a *agentState) { a.Current = nil })
 			}, no) {
-				e.tell(Event{Run: id, At: time.Now(), Bad: true, Result: Blocked, Text: string(Blocked) + ": " + why})
+				e.tell(Event{Run: id, At: time.Now(), Bad: true, Result: Blocked, Text: string(Blocked) + ": " + why + ". " + ThenUnblock})
 			}
 			return
 		case a := <-e.aborts:
@@ -623,7 +648,7 @@ func (p Plan) sound() bool {
 }
 
 func (e *Engine) spawn(r *Run) {
-	r.noLease, r.told = e.noLease, r.snapshot()
+	r.noLease, r.told, e.stuck = e.noLease, r.snapshot(), ""
 	e.runs.Go(func() { e.drive(e.life, r) })
 }
 
@@ -658,13 +683,16 @@ func (e *Engine) drive(ctx context.Context, r *Run) {
 			exit, err := e.command(ctx, r, next)
 			switch now := time.Now(); {
 			case err == nil:
+				e.waits("")
 				r.report(filepath.Join(e.commands.Dir(r.ID), fmt.Sprintf("%02d.facts", r.Command)), now)
 				r.ended(exit, now)
 			case !errors.Is(err, runner.ErrNotMade): // ctx ended
 				return
 			default:
+				why := "it waits, because a command can't be started: " + err.Error()
+				e.waits(why)
 				if now.Sub(said) >= time.Minute {
-					e.trouble(r.ID, "it waits, because a command can't be started", err)
+					e.trouble(r.ID, why)
 					said = now
 				}
 				r.begun, r.Unwritten = false, true
@@ -690,7 +718,7 @@ func (e *Engine) over(ctx context.Context, r *Run) {
 			switch {
 			case r.Result == Blocked:
 				a.block(r.ID, r.Why, r.Ended)
-			case r.Unblocks != nil && (r.Result == Succeeded || r.Result == RebootPending):
+			case r.unblocked():
 				a.Blocked = nil
 			}
 		})
@@ -710,10 +738,15 @@ func (e *Engine) insist(ctx context.Context, id runner.RunID, write func() error
 	for tries := 0; ; tries++ {
 		err := write()
 		if err == nil {
+			if tries > 0 {
+				e.waits("")
+			}
 			return true
 		}
+		why := "it waits, because where it is can't be written down: " + err.Error()
+		e.waits(why)
 		if tries%12 == 0 { // once a minute
-			e.trouble(id, "it waits, because where it is can't be written down", err)
+			e.trouble(id, why)
 		}
 		select {
 		case <-ctx.Done():
@@ -752,7 +785,7 @@ func (e *Engine) command(ctx context.Context, r *Run, next action) (runner.Exit,
 	}()
 	stopping, stopped := context.WithCancel(ctx)
 	defer stopped()
-	if r.AbortedBy != "" && r.Phase == Forward && !r.finishes() { // before the restart
+	if r.stops() { // since before the restart
 		go e.stop(stopping, c)
 	}
 	for {
@@ -793,12 +826,17 @@ func (e *Engine) follow(ctx context.Context, c runner.Command) (runner.Exit, err
 // last is the number of the last command that a run started. While that can't be told, nothing is started a second time:
 // it waits. It says false when ctx ended.
 func (e *Engine) last(ctx context.Context, id runner.RunID) (int, bool) {
-	for {
+	for tries := 0; ; tries++ {
 		n, err := e.commands.Last(id)
 		if err == nil {
+			if tries > 0 {
+				e.waits("")
+			}
 			return n, true
 		}
-		e.trouble(id, "it waits, because its folder can't be read", err)
+		why := "it waits, because its folder can't be read: " + err.Error()
+		e.waits(why)
+		e.trouble(id, why)
 		select {
 		case <-ctx.Done():
 			return 0, false
@@ -817,7 +855,7 @@ func (e *Engine) stop(ctx context.Context, c runner.Command) {
 		}
 		again := 100 * time.Millisecond
 		if !errors.Is(err, fs.ErrNotExist) && ctx.Err() == nil {
-			e.trouble(c.Run, fmt.Sprintf("command %02d was aborted, and couldn't be stopped yet", c.N), err)
+			e.trouble(c.Run, fmt.Sprintf("command %02d was aborted, and couldn't be stopped yet: %v", c.N, err))
 			again = 5 * time.Second
 		}
 		select {

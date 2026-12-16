@@ -63,15 +63,19 @@ func TestShow(t *testing.T) {
 		{"nothing to do", "run", false, []agent.Message{ended(jobs.NothingToDo)}, 0, "patch #15 nothing to do after 3m\n", ""},
 		{"a reboot is pending", "run", false, []agent.Message{ended(jobs.RebootPending)}, 0, "patch #15 reboot pending after 3m\n", ""},
 		{"deferred", "run", false, []agent.Message{ended(jobs.Deferred)}, 1, "patch #15 deferred after 3m\n", ""},
-		{"blocked", "run", false, []agent.Message{ended(jobs.Blocked)}, 1, "patch #15 blocked after 3m\n", ""},
+		{"blocked", "run", false, []agent.Message{{Kind: agent.Ended, Run: run, Text: "blocked after 3m", Result: jobs.Blocked, Folder: "/runs/patch-15"}}, 1,
+			"patch #15 blocked after 3m\nThe output of each command is in /runs/patch-15\n", ""},
+		{"with an older config", "run", false, []agent.Message{{Kind: agent.Notice, Text: "agent.yaml has changed"}, ended(jobs.Succeeded)}, 0,
+			"patch #15 succeeded after 3m\n", "upkeep: note: agent.yaml has changed\n"},
 		{"somebody aborts it", "run", false, []agent.Message{ended(jobs.Aborted)}, 1, "patch #15 aborted after 3m\n", ""},
 		{"an abort", "abort", false, []agent.Message{ended(jobs.Aborted)}, 0, "patch #15 aborted after 3m\n", ""},
 		{"an abort that came too late", "abort", false, []agent.Message{ended(jobs.Succeeded)}, 1, "patch #15 succeeded after 3m\n", ""},
 		{"refused", "run", false, []agent.Message{{Kind: agent.Refused, Text: "refused: it is blocked"}}, 1, "", "upkeep: refused: it is blocked\n"},
-		{"unblocked without a check", "unblock", false, []agent.Message{{Kind: agent.Ended, Text: "the agent takes every job again", Result: jobs.Succeeded}}, 0,
-			"the agent takes every job again\n", ""},
+		{"an unblock", "unblock", false, []agent.Message{ended(jobs.Succeeded)}, 0, "patch #15 succeeded after 3m\n", ""},
+		{"an unblock that somebody aborts", "unblock", false, []agent.Message{ended(jobs.Aborted)}, 1, "patch #15 aborted after 3m\n", ""},
 		{"the agent stops", "run", true, []agent.Message{started}, 2, "TIME patch #15 started, asked for by root\n",
-			"upkeep: the agent has stopped answering; patch #15 goes on when it is back: see journalctl -t upkeep-agent _UID=0\n"},
+			"upkeep: the agent has stopped answering, as when it restarts; patch #15 goes on\nTo see it again: sudo upkeep watch\n" +
+				"Why it stopped:  sudo journalctl -t upkeep-agent _UID=0 -n 20\n"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
@@ -99,7 +103,7 @@ func TestStopWatching(t *testing.T) {
 	}
 	var stderr bytes.Buffer
 	if code := ask(t.Context(), socket+".gone", agent.Request{Do: "abort"}, &stderr, &stderr); code != 2 ||
-		!strings.HasPrefix(stderr.String(), "upkeep: the agent doesn't answer") || !strings.HasSuffix(stderr.String(), "See systemctl status upkeep-agent\n") {
+		!strings.HasPrefix(stderr.String(), "upkeep: the agent doesn't answer") || !strings.HasSuffix(stderr.String(), "See sudo journalctl -t upkeep-agent _UID=0 -n 20\n") {
 		t.Errorf("%d, %q", code, stderr.String())
 	}
 }
@@ -118,8 +122,15 @@ func TestShowStatus(t *testing.T) {
 				{Job: "patch", Run: id("patch", 15), Result: jobs.Blocked, Why: "step patch: exit code 1", Ended: at.Add(-48 * time.Hour), Unblocked: id("patch", 16)},
 			},
 		},
-		Changed: []string{"/etc/upkeep/agent.yaml"},
+		Changed: []string{"/etc/upkeep/agent.yaml has changed"},
 	}
+	stuck := agent.Status{Status: jobs.Status{Running: &jobs.Running{Run: *id("backup", 313), By: "root", Since: at, Step: "dump", StepSince: at, Try: 2,
+		NextTry: at.Add(time.Minute), Failed: "command 02, /dump: exit code 1", Stuck: "it waits, because the disk is full"}}}
+	unblocking := agent.Status{Status: jobs.Status{
+		Running: &jobs.Running{Run: *id("patch", 18), By: "root", Since: at, Step: "post-check", StepSince: at, Try: 3, Failed: "exit code 1", Unblocks: id("patch", 17)},
+		Blocked: &jobs.Block{Run: *id("patch", 17), Why: "exit code 1", Since: at},
+	}}
+	unreadable := agent.Status{Status: jobs.Status{Running: &jobs.Running{Run: *id("patch", 18)}}}
 	for want, s := range map[string]agent.Status{
 		`Running:  nothing
 Blocked:  no
@@ -131,13 +142,35 @@ patch  never
           step dump since 2026-12-16 02:01:04
 Blocked:  since 2026-12-16 01:00:04, by patch #17: step patch: command 03, /patch: exit code 1
           Look at the machine, do what is left, and then: sudo upkeep unblock
-Changed:  /etc/upkeep/agent.yaml, since the agent started. To use it: sudo systemctl restart upkeep-agent
+Changed:  /etc/upkeep/agent.yaml has changed
 
 JOB           LAST RUN  ENDED                RESULT
 backup        #311      2026-12-15 02:00:04  succeeded
 find-updates  #3                             it can't be read: run.json: it is empty or cut off
 patch         #15       2026-12-14 02:00:04  blocked, unblocked since by patch #16: step patch: exit code 1
 `: busy,
+		`Running:  backup #313 since 2026-12-16 02:00:04, asked for by root
+          step dump since 2026-12-16 02:00:04
+          its last try failed: command 02, /dump: exit code 1
+          try 3 starts at 2026-12-16 02:01:04
+          it waits, because the disk is full
+Blocked:  no
+
+JOB  LAST RUN  ENDED  RESULT
+`: stuck,
+		`Running:  patch #18, to unblock the agent, which patch #17 blocked, since 2026-12-16 02:00:04, asked for by root
+          step post-check since 2026-12-16 02:00:04
+          its last try failed: exit code 1
+          this is try 3
+Blocked:  since 2026-12-16 02:00:04, by patch #17: exit code 1
+
+JOB  LAST RUN  ENDED  RESULT
+`: unblocking,
+		`Running:  patch #18
+Blocked:  no
+
+JOB  LAST RUN  ENDED  RESULT
+`: unreadable,
 	} {
 		var stdout, stderr bytes.Buffer
 		if code := ask(t.Context(), answering(t, false, agent.Message{Kind: agent.State, Status: &s}), agent.Request{Do: "status"}, &stdout, &stderr); code != 0 || stderr.Len() > 0 {
@@ -164,6 +197,9 @@ func TestUpkeepArguments(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		if code := upkeep(strings.Fields(c.args), &stdout, &stderr); code != c.code || (stdout.Len() > 0) != (code == 0) || (stderr.Len() > 0) == (code == 0) {
 			t.Errorf("upkeep %s: %d, %q, %q", c.args, code, stdout.String(), stderr.String())
+		}
+		if unknown := strings.HasPrefix(stderr.String(), `upkeep: there is no command "start"`); unknown != (c.args == "start patch") {
+			t.Errorf("upkeep %s: %q", c.args, stderr.String())
 		}
 	}
 }

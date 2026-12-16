@@ -414,8 +414,10 @@ what to undo, and does by hand what the steps that didn't run would have done,
 such as an uncordon. `upkeep unblock` then runs the closing check and the
 shared checks, and gives the lease back if they pass:
 
-- It is the closing check that the config has now, because the owner may have had
-  to repair it. If the config has no such job any more, it is refused. If the job
+- It is the closing check of the config that the agent runs with now, because the
+  owner may have had to repair it. Restart the agent after that repair:
+  `upkeep run` and `upkeep unblock` say so if the config on the disk is another
+  one. If it has no such job any more, the unblock is refused. If the job
   has no closing check, there is nothing to run, and the agent is unblocked at
   once. Its run says that nothing was checked.
 - It is a run of its own, such as `patch #16`, with that check as its only step
@@ -423,7 +425,8 @@ shared checks, and gives the lease back if they pass:
   `patch #16` is marked as an unblock and doesn't count as a patch. If the check
   fails with its last try, or the machine reboots meanwhile, the agent stays
   blocked.
-- Nobody can abort it, because it changes nothing. No other job runs meanwhile.
+- It can be aborted at any time, because it only checks. The agent then stays
+  blocked. No other job runs meanwhile.
 
 **Output.** The agent streams each step's start and end, each command's
 exit code, and every line the command writes, stdout and stderr together in
@@ -445,7 +448,7 @@ the agent for 30 days.
 - **It reads the config only then.** After a change, restart it. That is safe at
   any time: a command that is running carries on in its own unit, and the agent
   picks the run up again. `upkeep status` says when the agent runs with an older
-  config or program than the ones on the disk.
+  config, program or service than the ones on the disk.
 - **Only one runs on a machine.** A second one, such as one started by hand, finds
   the lock in `/var/lib/upkeep` and stops.
 - **It waits for its disk,** if one is mounted at `/var/lib/upkeep` or at `runs` in
@@ -463,7 +466,7 @@ program file under another name, so the two are never of different versions:
 | `upkeep watch` | Shows the run that is going on until it ends, with what it did before: the last 4 MB of it, and after a restart of the agent only from then on |
 | `upkeep abort` | Aborts that run, and shows how it puts things back |
 | `upkeep unblock` | Runs the closing check of the job that blocked the agent, and unblocks it if that passes |
-| `upkeep status` | What is running, whether the agent is blocked and why, and how each job ended last |
+| `upkeep status` | What is running, why it doesn't get on if it doesn't, whether the agent is blocked and why, and how each job ended last |
 
 - Ctrl+C, or a dropped connection, only stops the watching.
 - The exit code is 0 if that went well: the job succeeded, also with a reboot
@@ -494,7 +497,8 @@ fields to search by, such as
 |---|---|
 | `UPKEEP_RUN`, `UPKEEP_JOB`, `UPKEEP_STEP` | the run, such as `patch-15`, its job, and the step it is about |
 | `UPKEEP_BY` | who asked for it |
-| `UPKEEP_RESULT` | on a run's last line, how it ended |
+| `UPKEEP_RESULT` | on a run's last line, how it ended; for an unblock `unblocked` or `blocked`, so that a search for patches that succeeded finds only patches |
+| `UPKEEP_UNBLOCKS` | on an unblock's lines, the run that blocked the agent |
 
 What the commands write isn't in the journal, only in the run's folder. While the
 journal itself is stopped, the agent goes on, and its lines of that time are lost.

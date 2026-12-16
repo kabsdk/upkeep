@@ -463,7 +463,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <tr><td><code>upkeep watch</code></td><td>Shows the job that is running, from any terminal, with what it did before</td></tr>
       <tr><td><code>upkeep abort</code></td><td>Stops that job, and shows how it puts things back</td></tr>
       <tr><td><code>upkeep unblock</code></td><td>Runs the closing check of the job that blocked the agent, and unblocks it if that passes</td></tr>
-      <tr><td><code>upkeep status</code></td><td>What is running, whether the agent is blocked and why, and how each job ended last</td></tr>
+      <tr><td><code>upkeep status</code></td><td>What is running, why it doesn't get on if it doesn't, whether the agent is blocked and why, and how each job ended last</td></tr>
     </table></div>
 <pre><code>$ sudo upkeep run patch
 02:00:00 patch #15 started, asked for by kabs as root
@@ -490,7 +490,11 @@ patch         #15       2026-12-16 03:02:11  blocked: step post-check, try 120 i
       <li><b>The exit code</b> is 0 if it went well, also with a reboot pending or nothing to do; 1 if it didn't or was
         refused; 2 if the agent couldn't be asked or stopped answering; 130 after Ctrl+C.</li>
       <li><b>An unblock is a run of its own,</b> such as patch #16, with only the closing check, or without any if the job
-        has none. Patch #15 stays Blocked in the history.</li>
+        has none. Patch #15 stays Blocked in the history. <code>upkeep abort</code> stops the check, and the agent stays
+        blocked. If you repaired the check in the config, restart the agent first.</li>
+      <li><b>After a change of the config,</b> run
+        <code>sudo upkeep-agent check-config &amp;&amp; sudo systemctl restart upkeep-agent</code>: the agent reads it only when it
+        starts, and doesn't start with one it can't use. A job that is running carries on.</li>
       <li><b>The job log</b> is the systemd journal: every run, step and command, how it ended, who asked, and what was
         refused. Search it by field, such as <code>journalctl _UID=0 UPKEEP_JOB=patch UPKEEP_RESULT=failed</code>.
         <code>_UID=0</code> leaves out what other users wrote to the journal under the agent's name. What the
@@ -608,7 +612,8 @@ upkeep_agent_jobs:
       files to the disk first: with an empty directory, it doesn't know that it is blocked.</p>
     <p class="muted">Lengths of time are written 30s, 15m, 2h or 30d; sizes 512KB, 5MB or 1GB. The agent's job log,
       every job it ran and who asked, is in the systemd journal: <code>journalctl -t upkeep-agent _UID=0</code>. The agent reads its
-      config when it starts: after a change by hand, <code>systemctl restart upkeep-agent</code>.</p>
+      config when it starts: after a change by hand, <code>upkeep-agent check-config &amp;&amp; systemctl restart
+      upkeep-agent</code>.</p>
   </div>
 
   <div class="sub" id="check-config">
