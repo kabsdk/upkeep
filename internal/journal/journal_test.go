@@ -59,11 +59,19 @@ func TestSocketMadeAgain(t *testing.T) {
 	log.Info("nobody hears this, and it doesn't hurt")
 }
 
-// Without a journal, as in a terminal, the log goes to stderr.
-func TestNoJournal(t *testing.T) {
-	var b bytes.Buffer
-	Logger(&b, func(string) string { return "" }).Info("ready", "run", "patch-15")
-	if !strings.Contains(b.String(), "msg=ready run=patch-15") {
-		t.Errorf("%q", b.String())
+// Without a journal, as in a terminal, the log goes to stderr. A service that started while the journal was stopped has
+// only NOTIFY_SOCKET.
+func TestLogger(t *testing.T) {
+	for name, toJournal := range map[string]bool{"": false, "JOURNAL_STREAM": true, "NOTIFY_SOCKET": true} {
+		var b bytes.Buffer
+		log := Logger(&b, func(n string) string { return map[string]string{name: "set"}[n] })
+		if _, ok := log.Handler().(*handler); ok != toJournal {
+			t.Errorf("with %q: %T", name, log.Handler())
+		}
+		if !toJournal {
+			if log.Info("ready", "run", "patch-15"); !strings.Contains(b.String(), "msg=ready run=patch-15") {
+				t.Errorf("%q", b.String())
+			}
+		}
 	}
 }

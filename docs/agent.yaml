@@ -308,7 +308,7 @@ metrics:
 # the disk first: with an empty directory, it doesn't know that it is blocked.
 # The directory must be root's and writable by root only. The job log, every
 # job this agent ran and who asked, goes to the systemd journal:
-# journalctl -t upkeep-agent.
+# journalctl -t upkeep-agent _UID=0.
 
 # Where the agent listens for root on this machine: `upkeep run <job>`,
 # `upkeep watch`, `upkeep abort`, `upkeep unblock` and `upkeep status`. Later also

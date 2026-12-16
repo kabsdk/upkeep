@@ -19,7 +19,7 @@ type Kind string
 const (
 	Happened Kind = "event"   // Text is something that happened in the run
 	Output   Kind = "output"  // Text is a line that a command wrote
-	Ended    Kind = "ended"   // the run has ended with Result, or there was nothing to run; Text says how it went
+	Ended    Kind = "ended"   // the run has ended with Result; Text says how it went
 	Refused  Kind = "refused" // nothing was done; Text says why
 	State    Kind = "status"  // Status is what was asked for
 )

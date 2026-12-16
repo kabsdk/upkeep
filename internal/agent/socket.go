@@ -79,7 +79,7 @@ type engine interface {
 	Start(job, by string) (runner.RunID, error)
 	Current() (runner.RunID, bool)
 	Abort(ctx context.Context, run runner.RunID, by string) error
-	Unblock(by string) (run runner.RunID, checked bool, err error)
+	Unblock(by string) (runner.RunID, error)
 	Status() (jobs.Status, error)
 }
 
@@ -145,13 +145,9 @@ func (s *server) answer(ctx context.Context, conn *net.UnixConn) {
 	}
 	w := s.hub.watch(req.Do == DoWatch) // before anything starts
 	defer w.close()
-	run, done, err := s.do(ctx, req, by)
+	run, err := s.do(ctx, req, by)
 	if err != nil {
 		_ = to.Encode(Message{Kind: Refused, Text: err.Error()})
-		return
-	}
-	if done != "" {
-		_ = to.Encode(Message{Kind: Ended, At: time.Now(), Text: done, Result: jobs.Succeeded})
 		return
 	}
 	ctx, gone := context.WithCancel(ctx)
@@ -178,32 +174,31 @@ func (s *server) answer(ctx context.Context, conn *net.UnixConn) {
 	}
 }
 
-// do does what was asked. It gives the run to watch, or says what was done if there is none.
-func (s *server) do(ctx context.Context, req Request, by string) (run runner.RunID, done string, err error) {
+// do does what was asked, and gives the run to watch.
+func (s *server) do(ctx context.Context, req Request, by string) (runner.RunID, error) {
 	switch req.Do {
 	case DoRun:
-		run, err = s.engine.Start(req.Job, by)
-		return run, "", err
-	case DoAbort, DoWatch:
-		run, ok := s.engine.Current()
-		if !ok {
-			return run, "", jobs.Refused{Why: "no job is running"}
-		}
-		if req.Do == DoWatch {
-			return run, "", nil
-		}
-		err := s.engine.Abort(ctx, run, by)
-		if err != nil && !errors.As(err, new(jobs.Refused)) { // it is being aborted all the same
-			s.hub.Event(jobs.Event{Run: run, At: time.Now(), Text: err.Error()})
-			err = nil
-		}
-		return run, "", err
+		return s.engine.Start(req.Job, by)
+	case DoUnblock:
+		return s.engine.Unblock(by)
 	}
-	run, checked, err := s.engine.Unblock(by)
-	if err == nil && !checked {
-		done = "the agent takes every job again. Nothing was checked: the job that blocked it has no closing check"
+	run, ok := s.engine.Current()
+	if !ok {
+		err := jobs.Refused{Why: "no job is running"}
+		if req.Do == DoAbort { // the engine logs what it refuses itself
+			s.log.Warn("not aborted", "by", by, "error", err)
+		}
+		return run, err
 	}
-	return run, done, err
+	if req.Do == DoWatch {
+		return run, nil
+	}
+	err := s.engine.Abort(ctx, run, by)
+	if err != nil && !errors.As(err, new(jobs.Refused)) { // it is being aborted all the same
+		s.hub.Event(jobs.Event{Run: run, At: time.Now(), Text: err.Error()})
+		err = nil
+	}
+	return run, err
 }
 
 func readRequest(conn net.Conn) (Request, error) {

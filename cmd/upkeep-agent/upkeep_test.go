@@ -71,7 +71,7 @@ func TestShow(t *testing.T) {
 		{"unblocked without a check", "unblock", false, []agent.Message{{Kind: agent.Ended, Text: "the agent takes every job again", Result: jobs.Succeeded}}, 0,
 			"the agent takes every job again\n", ""},
 		{"the agent stops", "run", true, []agent.Message{started}, 2, "TIME patch #15 started, asked for by root\n",
-			"upkeep: the agent has stopped answering; patch #15 goes on when it is back: see journalctl -t upkeep-agent\n"},
+			"upkeep: the agent has stopped answering; patch #15 goes on when it is back: see journalctl -t upkeep-agent _UID=0\n"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer

@@ -88,6 +88,13 @@ func says(t *testing.T, args string, code int, want ...string) {
 	}
 }
 
+// jobLog gives the messages in the job log that match, once the journal has written down all that it got.
+func jobLog(t *testing.T, match ...string) string {
+	t.Helper()
+	must(t, "journalctl", "--sync")
+	return must(t, append([]string{"journalctl", "-t", "upkeep-agent", "_UID=0", "-o", "cat"}, match...)...)
+}
+
 // watching is an upkeep that still runs.
 type watching struct {
 	t   *testing.T
@@ -131,7 +138,7 @@ func until(t *testing.T, what string, so func() bool) {
 	t.Helper()
 	for start := time.Now(); !so(); time.Sleep(50 * time.Millisecond) {
 		if time.Since(start) > time.Minute {
-			t.Fatalf("after a minute, still not: %s\n%s", what, must(t, "journalctl", "-t", "upkeep-agent", "-n", "50", "-o", "cat"))
+			t.Fatalf("after a minute, still not: %s\n%s", what, jobLog(t, "-n", "50"))
 		}
 	}
 }
@@ -187,15 +194,27 @@ func TestSystemdService(t *testing.T) {
 	if ran() != all {
 		t.Errorf("ran %q", ran())
 	}
-	log := must(t, "journalctl", "-t", "upkeep-agent", "UPKEEP_RUN=patch-1", "UPKEEP_JOB=patch", "UPKEEP_RESULT=succeeded", "-o", "cat")
+	log := jobLog(t, "UPKEEP_RUN=patch-1", "UPKEEP_JOB=patch", "UPKEEP_RESULT=succeeded")
 	if !strings.HasPrefix(log, "patch-1: succeeded after ") || strings.Count(log, "\n") != 1 {
 		t.Errorf("the job log says %q", log)
 	}
-	// A job may update systemd, which makes the journal's socket again.
-	must(t, "systemctl", "stop", "systemd-journald.service", "systemd-journald.socket")
-	must(t, "systemctl", "start", "systemd-journald.socket", "systemd-journald.service")
-	says(t, "run pacth", 1, `upkeep: refused: the config has no job "pacth"; its jobs are patch`)
-	if log := must(t, "journalctl", "-t", "upkeep-agent", "UPKEEP_JOB=pacth", "-o", "cat"); !strings.Contains(log, "not started: refused: the config has no job") {
+	// A job may stop the journal for a while. The agent goes on without it, and one that starts meanwhile does too.
+	journal := []string{"systemd-journald.service", "systemd-journald.socket", "systemd-journald-dev-log.socket"}
+	pid := func() string { return must(t, "systemctl", "show", "-p", "MainPID", "--value", service) }
+	for _, restart := range []bool{false, true} {
+		must(t, append([]string{"systemctl", "stop"}, journal...)...)
+		if restart {
+			must(t, "systemctl", "restart", service)
+		}
+		was := pid()
+		says(t, "run unheard", 1, "refused: the config has no job")
+		must(t, append([]string{"systemctl", "start"}, journal...)...)
+		says(t, "run pacth", 1, `upkeep: refused: the config has no job "pacth"; its jobs are patch`)
+		if pid() != was {
+			t.Errorf("it ended while the journal was stopped; started meanwhile: %v", restart)
+		}
+	}
+	if log := jobLog(t, "UPKEEP_JOB=pacth"); strings.Count(log, "not started: refused: the config has no job") != 2 {
 		t.Errorf("the job log says %q", log)
 	}
 	says(t, "abort", 1, "upkeep: refused: no job is running")
@@ -247,8 +266,7 @@ func TestSystemdAbort(t *testing.T) {
 	held()
 	a := watch(t, "abort")
 	until(t, "the agent has taken in the abort", func() bool {
-		return strings.Contains(must(t, "journalctl", "-t", "upkeep-agent", "-n", "20", "-o", "cat"), "as root; step drain finishes its try first") ||
-			strings.Contains(must(t, "journalctl", "-t", "upkeep-agent", "-n", "20", "-o", "cat"), "aborted by root; step drain finishes its try first")
+		return strings.Contains(jobLog(t, "-n", "20"), "root; step drain finishes its try first")
 	})
 	goOn()
 	a.ends(0, "\npatch #1 aborted after ")
@@ -298,7 +316,7 @@ func TestSystemdBlocked(t *testing.T) {
 	write(t, play+"healthy", "exit 1", 0o600)
 	says(t, "run patch", 1, "step patch failed after ", "exit code 3", "\npatch #1 blocked after ")
 	says(t, "run patch", 1, "refused: it is blocked since ", "then run upkeep unblock on it, as root")
-	says(t, "unblock", 1, "patch #2 started, to unblock the agent: the closing check of the job of patch #1", "the next try is in 1s",
+	says(t, "unblock", 1, "patch #2 started, to unblock the agent, which patch #1 blocked", "the next try is in 1s",
 		"\npatch #2 the agent stays blocked: step post-check, try ")
 	must(t, "systemctl", "restart", service) // which doesn't forget it
 	says(t, "status", 0, "Running:  nothing\nBlocked:  since ", ", by patch #1: step patch: command 03, /usr/libexec/upkeep-test/do patch: exit code 3\n")
@@ -322,7 +340,7 @@ func TestSystemdCantStart(t *testing.T) {
 			t.Errorf("%s: it started: %s", name, out)
 		}
 		says(t, "abort", 2, "the agent doesn't answer", "See systemctl status upkeep-agent")
-		if log := must(t, "journalctl", "-t", "upkeep-agent", "-p", "err", "-n", "5", "-o", "cat"); !strings.Contains(log, c.why) {
+		if log := jobLog(t, "-p", "err", "-n", "5"); !strings.Contains(log, c.why) {
 			t.Errorf("%s: the log says %s", name, log)
 		}
 		write(t, c.path, c.repaired, 0o600)

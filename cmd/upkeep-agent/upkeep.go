@@ -111,7 +111,7 @@ func ask(ctx context.Context, socket string, req agent.Request, stdout, stderr i
 		fmt.Fprintf(stderr, "\nupkeep: stopped watching; %s\n", goesOn)
 		return 130
 	case errors.Is(err, agent.ErrCutOff):
-		fmt.Fprintf(stderr, "upkeep: %v; %s when it is back: see journalctl -t upkeep-agent\n", err, goesOn)
+		fmt.Fprintf(stderr, "upkeep: %v; %s when it is back: see journalctl -t upkeep-agent _UID=0\n", err, goesOn)
 	default:
 		fmt.Fprintf(stderr, "upkeep: %v\nIs it running? See systemctl status upkeep-agent\n", err)
 	}

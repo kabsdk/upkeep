@@ -98,7 +98,7 @@ type Run struct {
 	Started time.Time    `json:"started"`
 	BootID  string       `json:"boot_id"`
 	Plan    Plan         `json:"plan"`
-	// The run that blocked the agent, if this one is to unblock it. Its only step is the closing check.
+	// The run that blocked the agent, if this one is to unblock it. The closing check is all that it runs.
 	Unblocks *runner.RunID `json:"unblocks,omitempty"`
 
 	Phase     Phase         `json:"phase"`
@@ -156,9 +156,15 @@ func newRun(id runner.RunID, j *agentconfig.Job, by, bootID string, now time.Tim
 }
 
 // newUnblock is the run that unblocks the agent: the closing check of the job that blocked it, as the config has it now.
-// The owner may have had to repair that check. The agent still has the lease.
+// The owner may have had to repair that check. The agent still has the lease. If the job has no closing check, there is
+// nothing to run, and the run has ended already.
 func newUnblock(id, blocked runner.RunID, j *agentconfig.Job, by, bootID string, now time.Time) *Run {
 	r := newRun(id, j, by, bootID, now)
+	if r.Plan.Closing < 0 {
+		r.Unblocks, r.Why = &blocked, "nothing was checked, because job "+id.Job+" has no closing check"
+		r.finish(Succeeded, now)
+		return r
+	}
 	r.Plan = Plan{Steps: r.Plan.Steps[r.Plan.Closing:][:1], LeaseTo: 1, NoReturn: -1}
 	r.Steps = make([]StepRecord, 1)
 	r.Phase, r.Early, r.Held, r.Unblocks = Closing, Succeeded, true, &blocked
@@ -289,7 +295,7 @@ func (r *Run) heldUp() string {
 	switch {
 	case r.Waited == 0:
 	case r.Unwritten:
-		why = append(why, "its files couldn't be written (is the disk full? See journalctl -t upkeep-agent)")
+		why = append(why, "its files couldn't be written (is the disk full? See journalctl -t upkeep-agent _UID=0)")
 	default:
 		why = append(why, "the machine stood still")
 	}

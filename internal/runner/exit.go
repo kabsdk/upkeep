@@ -29,7 +29,7 @@ const NoteTimedOut = "timed out"
 const (
 	noteStopped = "stopped before it was done: by an abort, with systemctl, or because the machine was shutting down"
 	noteCutOff  = "cut off: the machine went down under it, or the disk was full and its end couldn't be written down; " +
-		"if it was the disk, journalctl -t upkeep-agent says so"
+		"if it was the disk, journalctl -t upkeep-agent _UID=0 says so"
 	noteNeverStarted = "never started: the agent or the machine went down first, or systemd couldn't run upkeep-agent, " +
 		"and then its journal says why"
 )

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -28,7 +29,7 @@ type fakeEngine struct {
 	start   func(job, by string) (runner.RunID, error)
 	running bool
 	abort   func(run runner.RunID, by string) error
-	unblock func(by string) (runner.RunID, bool, error)
+	unblock func(by string) (runner.RunID, error)
 	status  error
 }
 
@@ -37,9 +38,7 @@ func (f *fakeEngine) Current() (runner.RunID, bool)              { return patch1
 func (f *fakeEngine) Status() (jobs.Status, error) {
 	return jobs.Status{Blocked: &jobs.Block{Run: patch15}}, f.status
 }
-func (f *fakeEngine) Unblock(by string) (runner.RunID, bool, error) {
-	return f.unblock(by)
-}
+func (f *fakeEngine) Unblock(by string) (runner.RunID, error) { return f.unblock(by) }
 func (f *fakeEngine) Abort(_ context.Context, run runner.RunID, by string) error {
 	return f.abort(run, by)
 }
@@ -120,7 +119,13 @@ func TestAsk(t *testing.T) {
 	}
 	is(t, asked(t, socket, Request{Do: DoRun, Job: "pacth"}), "refused : refused: the config has no job pacth")
 
+	// The engine, which logs what it refuses, isn't even asked then.
+	var log bytes.Buffer
+	s.log = slog.New(slog.NewTextHandler(&log, nil))
 	is(t, asked(t, socket, Request{Do: DoAbort}), "refused : refused: no job is running")
+	if s := strings.ReplaceAll(log.String(), `"`, ""); !strings.Contains(s, "msg=not aborted by="+by+" error=refused: no job is running\n") {
+		t.Errorf("the log says %q", log.String())
+	}
 	f.running = true
 	f.abort = func(run runner.RunID, _ string) error {
 		if run != patch15 {
@@ -138,11 +143,8 @@ func TestAsk(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 
-	f.unblock = func(string) (runner.RunID, bool, error) { tell(); return patch15, true, nil }
+	f.unblock = func(string) (runner.RunID, error) { tell(); return patch15, nil }
 	is(t, asked(t, socket, Request{Do: DoUnblock}), all...)
-	f.unblock = func(string) (runner.RunID, bool, error) { return runner.RunID{}, false, nil }
-	is(t, asked(t, socket, Request{Do: DoUnblock}),
-		"ended : the agent takes every job again. Nothing was checked: the job that blocked it has no closing check succeeded")
 }
 
 // Somebody who comes later sees what has happened in the run already, and nothing of the run before it.

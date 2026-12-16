@@ -330,7 +330,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <tr><td>stopped</td><td>An abort, <code>systemctl</code>, or the machine was shutting down</td></tr>
       <tr><td>killed, out of memory</td><td>By a signal, or by the kernel because memory ran out</td></tr>
       <tr><td>cut off</td><td>Most often the machine went down under it. A full disk looks the same, because the end
-        couldn't be written down: <code>journalctl -t upkeep-agent</code> tells</td></tr>
+        couldn't be written down: <code>journalctl -t upkeep-agent _UID=0</code> tells</td></tr>
       <tr><td>never started</td><td>The agent or the machine went down first, or systemd couldn't run
         <code>upkeep-agent</code>: <code>journalctl -u upkeep-patch-15-04</code> tells</td></tr>
       <tr><td>couldn't be started</td><td>The program can't be run, with the reason, such as a script without a
@@ -489,10 +489,11 @@ patch         #15       2026-12-16 03:02:11  blocked: step post-check, try 120 i
       <li><b>Ctrl+C only stops the watching,</b> and so does a dropped connection. The job carries on.</li>
       <li><b>The exit code</b> is 0 if it went well, also with a reboot pending or nothing to do; 1 if it didn't or was
         refused; 2 if the agent couldn't be asked or stopped answering; 130 after Ctrl+C.</li>
-      <li><b>An unblock is a run of its own,</b> such as patch #16, with only the closing check. Patch #15 stays Blocked in
-        the history.</li>
+      <li><b>An unblock is a run of its own,</b> such as patch #16, with only the closing check, or without any if the job
+        has none. Patch #15 stays Blocked in the history.</li>
       <li><b>The job log</b> is the systemd journal: every run, step and command, how it ended, who asked, and what was
-        refused. Search it by field, such as <code>journalctl UPKEEP_JOB=patch UPKEEP_RESULT=failed</code>. What the
+        refused. Search it by field, such as <code>journalctl _UID=0 UPKEEP_JOB=patch UPKEEP_RESULT=failed</code>.
+        <code>_UID=0</code> leaves out what other users wrote to the journal under the agent's name. What the
         commands wrote is in the run's folder, <code>/var/lib/upkeep/runs/patch-15</code>.</li>
     </ul>
   </div>
@@ -606,7 +607,7 @@ upkeep_agent_jobs:
       blocked. To have them on another disk, mount it there. On a machine that has run jobs, stop the agent and copy the
       files to the disk first: with an empty directory, it doesn't know that it is blocked.</p>
     <p class="muted">Lengths of time are written 30s, 15m, 2h or 30d; sizes 512KB, 5MB or 1GB. The agent's job log,
-      every job it ran and who asked, is in the systemd journal: <code>journalctl -t upkeep-agent</code>. The agent reads its
+      every job it ran and who asked, is in the systemd journal: <code>journalctl -t upkeep-agent _UID=0</code>. The agent reads its
       config when it starts: after a change by hand, <code>systemctl restart upkeep-agent</code>.</p>
   </div>
 
@@ -696,7 +697,7 @@ $ sudo upkeep-agent check-config
       goes on however late it is.</li>
     <li><b>The agent can't read back where a run was.</b> It is blocked, because the machine may be half changed. Look at
       it, then run <code>upkeep unblock</code>.</li>
-    <li><b>The agent can't use its config.</b> It doesn't start, <code>journalctl -t upkeep-agent</code> says why, and it
+    <li><b>The agent can't use its config.</b> It doesn't start, <code>journalctl -t upkeep-agent _UID=0</code> says why, and it
       tries again every 30 seconds. Once the file is repaired, it comes up by itself.</li>
     <li><b>The agent doesn't start because of <code>/var/lib/upkeep/agent.json</code>.</b> That file says whether the
       agent is blocked, and which run was going on. If a newer version of the agent wrote it, install that one. If it is
@@ -704,7 +705,7 @@ $ sudo upkeep-agent check-config
     <li><b>The machine reboots by itself mid-job.</b> Nothing is tried again. If the agent has the lease, it is blocked.
       Otherwise the run has failed, and what was done is put back.</li>
     <li><b>The disk is full.</b> The agent starts nothing that it can't write down first. The run waits for
-      room, and <code>journalctl -t upkeep-agent</code> says so. It can be aborted meanwhile. A command that was running
+      room, and <code>journalctl -t upkeep-agent _UID=0</code> says so. It can be aborted meanwhile. A command that was running
       has failed if its end couldn't be written down.</li>
     <li><b>A machine doesn't come back.</b> Its lease stays taken, so no other member goes down too.</li>
     <li><b>A machine is rebuilt.</b> Ansible gives it a new key and certificate under the same name.</li>

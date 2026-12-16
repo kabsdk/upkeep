@@ -302,7 +302,7 @@ out=$(upkeep run slow) && fail "9: the agent has forgotten its job: $out"
 grep -q 'it is running slow #1' <<<"$out" || fail "9: upkeep run said: $out"
 docker exec "$name" touch /run/go-on
 for _ in $(seq 100); do
-	out=$(docker exec "$name" journalctl -t upkeep-agent UPKEEP_RUN=slow-1 UPKEEP_RESULT=succeeded -o cat)
+	out=$(docker exec "$name" journalctl -t upkeep-agent _UID=0 UPKEEP_RUN=slow-1 UPKEEP_RESULT=succeeded -o cat)
 	if grep -q 'slow-1: succeeded after' <<<"$out"; then break; fi
 	sleep 0.1
 done

@@ -1,6 +1,9 @@
 // Package journal writes the agent's log to the systemd journal (decision 20), with fields that can be searched for:
 //
-//	journalctl -t upkeep-agent UPKEEP_JOB=patch UPKEEP_RESULT=failed
+//	journalctl -t upkeep-agent _UID=0 UPKEEP_JOB=patch UPKEEP_RESULT=failed
+//
+// Any user may write to the journal, with any field. Only the ones that start with _ are the journal's own: _UID=0 leaves
+// out what others wrote.
 package journal
 
 import (
@@ -22,9 +25,10 @@ const (
 	maxField   = 16 << 10 // an entry has to fit in a datagram
 )
 
-// Logger writes to the journal if systemd has connected stderr to it, as it does for a service, and else to stderr.
+// Logger writes to the journal if systemd started the agent, and else to stderr. While the journal is stopped, systemd
+// can't connect stderr to it, and doesn't set JOURNAL_STREAM. But the journal will be back.
 func Logger(stderr io.Writer, getenv func(string) string) *slog.Logger {
-	if getenv("JOURNAL_STREAM") != "" {
+	if getenv("JOURNAL_STREAM") != "" || getenv("NOTIFY_SOCKET") != "" {
 		return slog.New(&handler{to: to(socket)})
 	}
 	return slog.New(slog.NewTextHandler(stderr, nil))

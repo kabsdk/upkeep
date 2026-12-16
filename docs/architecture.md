@@ -306,7 +306,7 @@ argv file says how:
 
 - *Cut off* (`.cmd` or `.done`): most often a reboot nobody asked for. A full
   disk, where `.exit` couldn't be written, looks the same, and then
-  `journalctl -t upkeep-agent` says so.
+  `journalctl -t upkeep-agent _UID=0` says so.
 - *Stopped* (`.stopped`).
 - *Never started* (`.todo`): the agent or the machine went down first, or
   systemd couldn't run `upkeep-agent`, and then
@@ -417,7 +417,7 @@ shared checks, and gives the lease back if they pass:
 - It is the closing check that the config has now, because the owner may have had
   to repair it. If the config has no such job any more, it is refused. If the job
   has no closing check, there is nothing to run, and the agent is unblocked at
-  once.
+  once. Its run says that nothing was checked.
 - It is a run of its own, such as `patch #16`, with that check as its only step
   ([decision 26](decisions.md)). `patch #15` stays Blocked in the history, and
   `patch #16` is marked as an unblock and doesn't count as a patch. If the check
@@ -482,10 +482,13 @@ Who asked is what the kernel says too: the person who logged in, also after `sud
 such as "kabs as root".
 
 **The job log** is the systemd journal ([decision 20](decisions.md)):
-`journalctl -t upkeep-agent` shows every run, each of its steps and commands, how
-it ended and why, who asked for it or aborted it, and every request that was
-refused. Each line has fields to search by, such as
-`journalctl UPKEEP_JOB=patch UPKEEP_RESULT=failed`:
+`journalctl -t upkeep-agent _UID=0` shows every run, each of its steps and
+commands, how it ended and why, who asked for it or aborted it, and every request
+to change something that was refused. Any user on the machine may write to the
+journal, also under the agent's name. `_UID` is who wrote a line, and the journal
+has that from the kernel, so `_UID=0` leaves out what others wrote. Each line has
+fields to search by, such as
+`journalctl _UID=0 UPKEEP_JOB=patch UPKEEP_RESULT=failed`:
 
 | Field | |
 |---|---|
@@ -493,7 +496,8 @@ refused. Each line has fields to search by, such as
 | `UPKEEP_BY` | who asked for it |
 | `UPKEEP_RESULT` | on a run's last line, how it ended |
 
-What the commands write isn't in the journal, only in the run's folder.
+What the commands write isn't in the journal, only in the run's folder. While the
+journal itself is stopped, the agent goes on, and its lines of that time are lost.
 
 ## The connection
 

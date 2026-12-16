@@ -28,9 +28,9 @@ func blocked(t *testing.T) *machine {
 // unblock asks for it, and waits until it is over.
 func (m *machine) unblock() runner.RunID {
 	m.t.Helper()
-	id, checked, err := m.Unblock("kabs as root")
-	if err != nil || !checked {
-		m.t.Fatalf("%v, checked: %v", err, checked)
+	id, err := m.Unblock("kabs as root")
+	if err != nil {
+		m.t.Fatal(err)
 	}
 	return id
 }
@@ -44,7 +44,7 @@ func TestUnblock(t *testing.T) {
 		id := m.unblock()
 		_, err := m.Start("backup", "root")
 		refuses(t, err, "it is running patch #2, and runs one job at a time")
-		_, _, err = m.Unblock("root")
+		_, err = m.Unblock("root")
 		refuses(t, err, "it is running patch #2")
 		refuses(t, m.Abort(t.Context(), id, "root"), "patch #2 only checks whether the machine is healthy, and changes nothing")
 		m.Wait()
@@ -63,7 +63,7 @@ func TestUnblock(t *testing.T) {
 		if r.Result != RebootPending || *r.Unblocks != (runner.RunID{Job: "patch", Number: 1}) || r.By != "kabs as root" || m.agent.Blocked != nil {
 			t.Errorf("%s: %s; %+v; blocked: %+v", r.Result, r.Why, r, m.agent.Blocked)
 		}
-		if got, want := m.told(), `patch-2: started, to unblock the agent: the closing check of the job of patch #1, asked for by kabs as root
+		if got, want := m.told(), `patch-2: started, to unblock the agent, which patch #1 blocked, asked for by kabs as root
 patch-2: step post-check, closing check: command 01, /post-check
 patch-2: step post-check: command 01, /post-check: exit code 1; the next try is in 30s
 patch-2: step post-check, try 2, closing check: command 02, /post-check
@@ -73,7 +73,7 @@ patch-2: step post-check: command 03, /post-check: exit code 1; the next try is 
 patch-2: step post-check, try 4, closing check: command 04, /post-check
 patch-2: step post-check failed after 1m34s: command 04, /post-check: exit code 1
 patch-2: the agent stays blocked: step post-check, try 4 in 1m34s: command 04, /post-check: exit code 1
-patch-3: started, to unblock the agent: the closing check of the job of patch #1, asked for by kabs as root
+patch-3: started, to unblock the agent, which patch #1 blocked, asked for by kabs as root
 patch-3: step post-check, closing check: command 01, /post-check
 patch-3: step post-check: command 01, /post-check: exit code 1; the next try is in 30s
 patch-3: step post-check, try 2, closing check: command 02, /post-check
@@ -82,7 +82,7 @@ patch-3: the closing check passed, so the agent takes every job again: a reboot 
 `; got != want {
 			t.Errorf("got\n%s", got)
 		}
-		_, _, err = m.Unblock("root")
+		_, err = m.Unblock("root")
 		refuses(t, err, "it isn't blocked")
 		m.start("patch")
 		m.Wait()
@@ -95,13 +95,31 @@ func TestUnblockByTheConfig(t *testing.T) {
 	t.Run("no closing check", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			m := newMachine(t)
-			m.cmds.exits["patch"] = []int{1}
+			m.cmds.exits["patch"] = []int{1, 1}
 			m.up()
 			defer m.down()
 			m.start("unchecked")
 			m.Wait()
-			if id, checked, err := m.Unblock("root"); err != nil || checked || id.Number != 0 || m.agent.Blocked != nil {
-				t.Errorf("%v, checked: %v, %v; blocked: %+v", id, checked, err, m.agent.Blocked)
+			m.events = nil
+			ran := len(m.cmds.all)
+			id := m.unblock()
+			m.Wait()
+			if r := m.read(id); r.Result != Succeeded || r.Unblocks == nil || m.agent.Blocked != nil || len(m.cmds.all) != ran {
+				t.Errorf("%+v; blocked: %+v", r, m.agent.Blocked)
+			}
+			if got, want := m.told(), `unchecked-2: started, to unblock the agent, which unchecked #1 blocked, asked for by kabs as root
+unchecked-2: the agent takes every job again: nothing was checked, because job unchecked has no closing check
+`; got != want {
+				t.Errorf("got\n%s", got)
+			}
+			// Another job blocks the agent. Without agent.json, the runs still say which one that was.
+			m.start("patch")
+			m.Wait()
+			m.down()
+			m.forget()
+			m.up()
+			if b := m.agent.Blocked; b == nil || b.Run.Job != "patch" {
+				t.Errorf("blocked: %+v", b)
 			}
 		})
 	})
@@ -112,7 +130,7 @@ func TestUnblockByTheConfig(t *testing.T) {
 			job := m.cfg.Jobs["patch"]
 			delete(m.cfg.Jobs, "patch")
 			m.up()
-			_, _, err := m.Unblock("root")
+			_, err := m.Unblock("root")
 			refuses(t, err, "it was blocked by patch #1, and the config has no job patch any more")
 			m.down()
 			m.cfg.Jobs["patch"] = job
@@ -178,7 +196,7 @@ func TestUnblockNotBegun(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := blocked(t)
 		room := m.full(m.agentFile())
-		if _, _, err := m.Unblock("root"); err == nil || m.agent.Blocked == nil {
+		if _, err := m.Unblock("root"); err == nil || m.agent.Blocked == nil {
 			t.Errorf("err = %v; blocked: %+v", err, m.agent.Blocked)
 		}
 		room()

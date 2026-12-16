@@ -270,41 +270,34 @@ func (e *Engine) takes(by string) error {
 }
 
 // Unblock makes a blocked agent take every job again, for whoever by names, if the closing check of the job that blocked
-// it passes. That check is a run of its own, so that what it did can be looked up like any other, and goes on after a
-// restart. If the job has no closing check there is none to run, and the agent is unblocked at once: then checked is
-// false. A Refused error says why nothing was done.
-func (e *Engine) Unblock(by string) (run runner.RunID, checked bool, err error) {
+// it passes. That is a run of its own, so that it can be looked up like any other, and goes on after a restart. If the job
+// has no closing check, the run has none either, and unblocks the agent at once. A Refused error says why nothing was
+// done.
+func (e *Engine) Unblock(by string) (runner.RunID, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if run, checked, err = e.unblock(by); err != nil {
+	id, err := e.unblock(by)
+	if err != nil {
 		e.log.Warn("not unblocked", "by", by, "error", err)
 	}
-	return run, checked, err
+	return id, err
 }
 
-func (e *Engine) unblock(by string) (runner.RunID, bool, error) {
+func (e *Engine) unblock(by string) (runner.RunID, error) {
 	none := runner.RunID{}
 	if err := e.takes(by); err != nil {
-		return none, false, err
+		return none, err
 	}
 	b := e.agent.Blocked
 	if b == nil {
-		return none, false, refused("it isn't blocked")
+		return none, refused("it isn't blocked")
 	}
 	j, ok := e.cfg.Jobs[b.Run.Job]
-	switch {
-	case !ok:
-		return none, false, refused("it was blocked by %s, and the config has no job %s any more, so its closing check can't "+
+	if !ok {
+		return none, refused("it was blocked by %s, and the config has no job %s any more, so its closing check can't "+
 			"run. Put the job back in %s, restart the agent, and unblock it then", b.Run.Title(), b.Run.Job, agentconfig.DefaultPath)
-	case j.ClosingCheck() < 0:
-		if err := e.change(func(a *agentState) { a.Blocked = nil }); err != nil {
-			return none, false, err
-		}
-		e.log.Warn("unblocked without a check: the job has no closing check", "run", b.Run.String(), "by", by)
-		return none, false, nil
 	}
-	id, err := e.begin(b.Run.Job, func(id runner.RunID) *Run { return newUnblock(id, b.Run, j, by, e.bootID, time.Now()) })
-	return id, true, err
+	return e.begin(b.Run.Job, func(id runner.RunID) *Run { return newUnblock(id, b.Run, j, by, e.bootID, time.Now()) })
 }
 
 // begin makes a job's next run and starts it.
@@ -341,7 +334,7 @@ func (e *Engine) begin(job string, plan func(runner.RunID) *Run) (runner.RunID, 
 	}
 	what := "started"
 	if b := r.Unblocks; b != nil {
-		what = "started, to unblock the agent: the closing check of the job of " + b.Title()
+		what = "started, to unblock the agent, which " + b.Title() + " blocked"
 	}
 	e.tell(Event{Run: r.ID, At: r.Started, By: r.By, Text: what + ", asked for by " + r.By})
 	e.spawn(r)
@@ -510,11 +503,11 @@ func (e *Engine) resume() error {
 	if err != nil {
 		// Nobody knows whether the machine is down or half changed, so a person has to look.
 		why := "the agent restarted and can't carry on with it: " + err.Error()
-		e.log.Error("blocked", "run", id.String(), "why", why)
+		e.tell(Event{Run: id, At: time.Now(), Bad: true, Text: why + ". It waits for the last command to end"})
 		if err := e.change(func(a *agentState) { a.block(id, why, time.Now()) }); err != nil {
 			return err
 		}
-		e.runs.Go(func() { e.outlast(e.life, id) })
+		e.runs.Go(func() { e.outlast(e.life, id, why) })
 		return nil
 	}
 	if r.Running {
@@ -525,8 +518,10 @@ func (e *Engine) resume() error {
 		r.rebooted(e.bootID, time.Now())
 	}
 	r.back = time.Now()
-	step := r.Plan.Steps[r.Step].Name
-	e.tell(Event{Run: id, At: r.back, Step: step, Text: "the agent is back, and carries on with step " + step})
+	if r.Result == "" {
+		step := r.Plan.Steps[r.Step].Name
+		e.tell(Event{Run: id, At: r.back, Step: step, Text: "the agent is back, and carries on with step " + step})
+	}
 	e.spawn(r)
 	return nil
 }
@@ -542,7 +537,7 @@ func (e *Engine) load(id runner.RunID) (*Run, error) {
 
 // outlast waits for the last command of a run that the agent can't carry on with. Until it has ended, no other job runs
 // beside it.
-func (e *Engine) outlast(ctx context.Context, id runner.RunID) {
+func (e *Engine) outlast(ctx context.Context, id runner.RunID, why string) {
 	no := func(a abortRequest) {
 		a.reply <- refused("the agent can't carry on with %s, and only waits for its last command to end", id.Title())
 	}
@@ -558,12 +553,12 @@ func (e *Engine) outlast(ctx context.Context, id runner.RunID) {
 	for {
 		select {
 		case ok := <-done:
-			if ok {
-				e.insist(ctx, id, func() error {
-					e.mu.Lock()
-					defer e.mu.Unlock()
-					return e.change(func(a *agentState) { a.Current = nil })
-				}, no)
+			if ok && e.insist(ctx, id, func() error {
+				e.mu.Lock()
+				defer e.mu.Unlock()
+				return e.change(func(a *agentState) { a.Current = nil })
+			}, no) {
+				e.tell(Event{Run: id, At: time.Now(), Bad: true, Result: Blocked, Text: string(Blocked) + ": " + why})
 			}
 			return
 		case a := <-e.aborts:

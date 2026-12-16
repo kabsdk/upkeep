@@ -204,9 +204,9 @@
       changed_when: false
   rescue:
     - name: Ask the agent why it doesn't run
-      ansible.builtin.command: journalctl -t upkeep-agent -n 10 -o cat --no-pager
+      ansible.builtin.command: journalctl -t upkeep-agent _UID=0 -n 10 -o cat --no-pager
       register: _upkeep_agent_log
       changed_when: false
     - name: Say why the agent doesn't run
       ansible.builtin.fail:
-        msg: "The agent doesn't run. The last lines of journalctl -t upkeep-agent: {{ _upkeep_agent_log.stdout_lines }}"
+        msg: "The agent doesn't run. The last lines of journalctl -t upkeep-agent _UID=0: {{ _upkeep_agent_log.stdout_lines }}"

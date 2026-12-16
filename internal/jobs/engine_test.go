@@ -595,6 +595,11 @@ func TestUnreadable(t *testing.T) {
 				if b := m.agent.Blocked; b == nil || b.Run != id {
 					t.Errorf("blocked: %+v", b)
 				}
+				// Whoever watches hears how it ended, and that it has.
+				ends := slices.DeleteFunc(m.events, func(v Event) bool { return v.Run != id || v.Result == "" })
+				if len(ends) != 1 || ends[0].Result != Blocked || !strings.Contains(ends[0].Text, tc.why) {
+					t.Errorf("it ended %d times: %+v", len(ends), ends)
+				}
 			})
 		})
 	}
@@ -709,7 +714,7 @@ func TestFormat(t *testing.T) {
 			if err := os.WriteFile(change(m), []byte(strings.Replace(string(b), "{", `{"lease_of": "app",`, 1)), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			e, err := open(&Engine{life: t.Context(), state: m.dir, cfg: m.cfg, commands: m.cmds, log: slog.New(slog.DiscardHandler)})
+			e, err := open(&Engine{life: t.Context(), state: m.dir, cfg: m.cfg, commands: m.cmds, log: slog.New(slog.DiscardHandler), watcher: &m.seen})
 			if err == nil {
 				e.Wait()
 				_, err = e.Start("patch", "root")
@@ -1029,7 +1034,7 @@ func TestDiskFullForHours(t *testing.T) {
 				time.Sleep(8 * time.Hour)
 				room()
 				m.Wait()
-				if r := m.read(id); r.Result != Deferred || !strings.HasPrefix(r.Why, "held up for 15m") || !strings.Contains(r.Why, " because its files couldn't be written (is the disk full? See journalctl -t upkeep-agent); its checks are old by now, so step patch isn't started until the job runs again") || m.cmds.steps() != "pre-check drain uncordon post-check" || m.agent.Blocked != nil {
+				if r := m.read(id); r.Result != Deferred || !strings.HasPrefix(r.Why, "held up for 15m") || !strings.Contains(r.Why, " because its files couldn't be written (is the disk full? See journalctl -t upkeep-agent _UID=0); its checks are old by now, so step patch isn't started until the job runs again") || m.cmds.steps() != "pre-check drain uncordon post-check" || m.agent.Blocked != nil {
 					t.Errorf("%s: %s: %s", r.Result, r.Why, m.cmds.steps())
 				}
 			})
