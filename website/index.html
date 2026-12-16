@@ -103,7 +103,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <li><a href="#what">What Upkeep is</a>
       <ol><li><a href="#words">Words</a></li><li><a href="#wont">What it won't do</a></li></ol></li>
     <li><a href="#how">How it works</a>
-      <ol><li><a href="#parts">The parts</a></li><li><a href="#steps">Jobs and steps</a></li><li><a href="#contract">The script contract</a></li><li><a href="#units">How a command runs</a></li><li><a href="#facts">Facts</a></li><li><a href="#reboots">Reboots</a></li><li><a href="#results">Results</a></li></ol></li>
+      <ol><li><a href="#parts">The parts</a></li><li><a href="#steps">Jobs and steps</a></li><li><a href="#contract">The script contract</a></li><li><a href="#units">How a command runs</a></li><li><a href="#meanwhile">Changes during a run</a></li><li><a href="#facts">Facts</a></li><li><a href="#reboots">Reboots</a></li><li><a href="#results">Results</a></li></ol></li>
     <li><a href="#groups">Groups and leases</a></li>
     <li><a href="#setup">Set up, configure, run</a>
       <ol><li><a href="#who">Who does what where</a></li><li><a href="#schedules">Schedules</a></li></ol></li>
@@ -227,8 +227,8 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <tr><td><code>reboot</code></td><td>Instead of <code>run</code>: <code>always</code>, or <code>if_requested</code>, when an earlier step exited 10</td></tr>
       <tr><td><code>lease: true</code></td><td>The machine may be down or half changed in this step, or the step checks that it is healthy again. On a single agent there is no lease to take, but the mark still decides what a failure means. <code>lease: false</code> says that a step doesn't need it, where check-config asks</td></tr>
       <tr><td><code>undo</code></td><td>The later step that puts back what this one did, or <code>none</code> if it leaves nothing to put back</td></tr>
-      <tr><td><code>timeout</code></td><td>For one try of the step, all its commands together. Default: 1h</td></tr>
-      <tr><td><code>retry</code></td><td>Try again when it fails: <code>{every: 30s, for: 1h}</code>. Left out, a failure is final. The first step after a reboot needs it: services may still be starting</td></tr>
+      <tr><td><code>timeout</code></td><td>For one try of the step, all its commands together. Default: 1h. With <code>retry</code>, give it a much shorter one, such as 2m for a check: a try that hangs takes all of it</td></tr>
+      <tr><td><code>retry</code></td><td>Try again when it fails: <code>{every: 30s, for: 1h}</code>, 30 seconds after the last try ended, and no new try later than an hour after the step began. Left out, a failure is final. The first step after a reboot needs it: services may still be starting</td></tr>
     </table></div>
     <p class="warn">Only you know which steps take the machine down. In a group, the agent takes the lease before the
       first step with <code>lease: true</code> and gives it back after the last, so one member is in between at a time.
@@ -275,11 +275,13 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
 
   <div class="sub" id="early">
     <h3>When a run ends early</h3>
-    <p>A script can end a run (exit 11 or 12), a person can abort it, the lease may not be free, and a step without
-      the lease can fail. Then the agent puts back what was done: it runs the <code>undo</code> of every step that has started, and if it has the
-      lease, the closing check and the shared checks before it gives the lease back. After an abort, a step with an
-      <code>undo</code> step finishes first. Any other is stopped at once. If putting things back fails, the agent is
+    <p>A script can end a run (exit 11 or 12), a person can abort it, the lease may not be free, a step without
+      the lease can fail, and the run can be held up for too long. Then the agent puts back what was done: it runs the <code>undo</code> of every step that has started, and if it has the
+      lease, the closing check and the shared checks before it gives the lease back. If putting things back fails, the agent is
       blocked if it has the lease.</p>
+    <p><b>After an abort,</b> a step with an <code>undo</code>, or one that puts something back, finishes the try it is in, which can take as long as its
+      timeout: a whole failover is easier to put back than half of one. If that was its last try and it fails, the
+      agent is blocked like after any failure with the lease. Any other step is stopped at once.</p>
 <pre><code>- name: failover
   lease: true
   undo: failback                        <span class="c"># a later step of this job</span>
@@ -289,11 +291,14 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
   undo: none                            <span class="c"># it only looks</span>
   run: [/usr/local/libexec/pg-cluster-ok]</code></pre>
     <p><b>The point of no return</b> is the first step with the lease and without an <code>undo</code>, such as
-      <code>patch</code>. Once it has started, an abort is refused, because the machine may be half updated. After its
-      first command, 11 means go on and 12 is a failure. Give a check that comes before it <code>undo: none</code>, or
+      <code>patch</code>. Once its first command has started, an abort is refused, because the machine may be half updated. After that
+      command, 11 means go on and 12 is a failure. Give a check that comes before it <code>undo: none</code>, or
       the check is taken for that point.</p>
     <p><b>When a step with the lease fails,</b> no later step and no undo runs. The agent is blocked, and a person does
       what is left, such as an uncordon, before <code>upkeep unblock</code>.</p>
+    <p>Except when a step up to the point of no return could never be started, as when its script is missing. It has
+      changed nothing, so what the steps before it did is put back and the closing check runs. If that passes, the
+      run has failed, and nobody has to log in to the machine.</p>
   </div>
 
   <div class="sub" id="units">
@@ -302,9 +307,9 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       The command outlives the agent: if the agent restarts, the command carries on, and the agent picks up where it
       stopped.</p>
     <div class="tw"><table>
-      <tr><td>Unit</td><td><code>upkeep-&lt;run&gt;-&lt;n&gt;.service</code> in <code>upkeep.slice</code>, such as <code>upkeep-1187-04.service</code> for the fourth command of run 1187</td></tr>
+      <tr><td>Unit</td><td><code>upkeep-&lt;run&gt;-&lt;n&gt;.service</code> in <code>upkeep.slice</code>, such as <code>upkeep-patch-15-04.service</code> for the fourth command of patch #15</td></tr>
       <tr><td>Command</td><td>The argv from the config, as it is. No shell. The unit starts <code>upkeep-agent unit run</code>, which becomes the command. The program's file is checked again right before each start. Input is <code>/dev/null</code>, the directory <code>/</code></td></tr>
-      <tr><td>Output</td><td>stdout and stderr, in order, to <code>/var/lib/upkeep/runs/1187/04.out</code>. That file is also the spool</td></tr>
+      <tr><td>Output</td><td>stdout and stderr, in order, to <code>/var/lib/upkeep/runs/patch-15/04.out</code>. That file is also the spool</td></tr>
       <tr><td>Exit</td><td>When the last process is gone, the result and exit status are written to <code>04.exit</code></td></tr>
       <tr><td>Timeout</td><td>What is left of the step's timeout, then SIGTERM, and SIGKILL after 30 seconds</td></tr>
     </table></div>
@@ -327,7 +332,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <tr><td>cut off</td><td>Most often the machine went down under it. A full disk looks the same, because the end
         couldn't be written down: <code>journalctl -t upkeep-agent</code> tells</td></tr>
       <tr><td>never started</td><td>The agent or the machine went down first, or systemd couldn't run
-        <code>upkeep-agent</code>: <code>journalctl -u upkeep-1187-04</code> tells</td></tr>
+        <code>upkeep-agent</code>: <code>journalctl -u upkeep-patch-15-04</code> tells</td></tr>
       <tr><td>couldn't be started</td><td>The program can't be run, with the reason, such as a script without a
         <code>#!</code> line; or systemd couldn't be reached for a minute</td></tr>
     </table></div>
@@ -336,14 +341,24 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       alone: after any apt install it restarts services, and would kill a command that is running at the time.</p>
   </div>
 
+  <div class="sub" id="meanwhile">
+    <h3>Changes during a run</h3>
+    <p>When the config changes, a run that is going on keeps the steps, commands and timeouts it began with. The next run
+      uses the new config.</p>
+    <p>The scripts aren't kept: the run starts each one as it is on the machine at that moment, with the arguments it
+      began with. So give a script whose arguments change a new name, and remove the old one when no run uses it any
+      more.</p>
+  </div>
+
   <div class="sub" id="facts">
     <h3>Facts</h3>
     <p>A script may write <code>key=value</code> lines to the file in <code>$UPKEEP_FACTS</code>, such as
       <code>updates.pending=12</code>. The UI shows each agent's latest facts with the run that reported them. Upkeep
       never interprets a fact, and a fact never changes what the agent does. The key <code>summary</code> is shown as
       the run's summary, quoted as the script's words.</p>
-    <p class="muted">Keys match <code>[a-z][a-z0-9_.]{0,63}</code>, values are at most 256 bytes, and a run reports at
-      most 64 facts.</p>
+    <p class="muted">Keys match <code>[a-z][a-z0-9_.]{0,63}</code>, values are plain text of at most 256 bytes, and a
+      run reports at most 64 facts. A line that breaks these rules is left out, and the run says why. It doesn't fail the
+      step.</p>
   </div>
 
   <div class="sub" id="reboots">
@@ -365,10 +380,10 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <tr><td>Succeeded</td><td>Everything passed</td></tr>
       <tr><td>Succeeded, reboot pending</td><td>A step asked for a reboot, but the reboot limit or a peer check said no, or the job has no reboot step left. The next run tries again</td></tr>
       <tr><td>Nothing to do</td><td>A script exited 11 and ended the run. What was done was put back</td></tr>
-      <tr><td>Deferred</td><td>Not now: a peer is unhealthy, the lease is taken, or a script exited 12. What was done was put back</td></tr>
+      <tr><td>Deferred</td><td>Not now: a peer is unhealthy, the lease is taken, a script exited 12, or the run was held up for too long. What was done was put back</td></tr>
       <tr><td>Refused</td><td>Not started: no such job, offline or quarantined, another job is running, blocked, or the group disagrees</td></tr>
       <tr><td>Aborted</td><td>Stopped by a person, and what was done was put back</td></tr>
-      <tr><td>Failed</td><td>A step without the lease failed. What was done was put back, and the agent takes other jobs</td></tr>
+      <tr><td>Failed</td><td>A step without the lease failed, or one up to the point of no return could never be started. What was done was put back, and the agent takes other jobs</td></tr>
       <tr><td>Blocked</td><td>A step with the lease failed, so the machine may be down or half changed. The agent keeps the lease and takes no more jobs that need it until root runs <code>upkeep unblock</code></td></tr>
     </table></div>
     <p><code>upkeep unblock</code> runs the closing check and the shared checks, and gives the lease back if they
@@ -486,6 +501,7 @@ upkeep_agent_jobs:
       - name: post-check
         lease: true
         run: [/usr/libexec/upkeep/checks/unit-active, slapd.service]
+        timeout: 2m
         retry: {every: 30s, for: 1h}</code></pre>
     <div class="tw"><table>
       <tr><th>Variable</th><th>Meaning</th></tr>
@@ -520,7 +536,7 @@ upkeep_agent_jobs:
         Symbolic links are followed as the kernel follows them, and checked the same way. A script's <code>#!</code>
         interpreter is checked too; for <code>#!/usr/bin/env name</code>, so is the program env finds, and every
         directory env looks in before it. The certificates must be root's, and the key readable by root only. Where
-        the agent writes as root, its state, spool, log and socket, every directory that exists must be root's and
+        the agent writes as root, <code>/var/lib/upkeep</code> and its socket, every directory that exists must be root's and
         writable by root only, and a file already there must be a regular file or a socket, never a link. Every
         directory on the commands' <code>PATH</code> must be root's alone too, since scripts run programs by name, and
         so must <code>/root</code>, their <code>HOME</code>.</li>
@@ -530,7 +546,8 @@ upkeep_agent_jobs:
       <li><b>Warnings,</b> which don't stop the agent: a certificate that isn't there yet, a metrics directory that is
         missing or not root's, a directory above the installed config that others can write, and an argument that is a
         program, which may have been meant as a second command. Also what looks like a forgotten
-        <code>lease: true</code> or <code>retry</code>: add it, or write <code>lease: false</code> on the step.</li>
+        <code>lease: true</code> or <code>retry</code>: add it, or write <code>lease: false</code> on the step. And a step
+        with <code>retry</code> whose <code>timeout</code> is so long that one try that hangs is its only one.</li>
     </ul>
     <div class="tw"><table>
       <tr><th>Key</th><th>Default</th><th>Meaning</th></tr>
@@ -539,9 +556,10 @@ upkeep_agent_jobs:
       <tr><td><code>check_timeout</code></td><td>2m</td><td>The timeout of each of the group's peer and shared checks</td></tr>
       <tr><td><code>reboot_limit</code></td><td>2h, none, 15m</td><td>Minimum uptime, window, boot timeout</td></tr>
       <tr><td><code>runs</code></td><td>30d, 5MB</td><td>How long the agent keeps output, and how much per run</td></tr>
-      <tr><td><code>paths.state</code>, <code>runs.spool</code></td><td><code>/var/lib/upkeep</code>,
-        <code>/var/lib/upkeep/runs</code></td><td>The agent's state, and each run's output</td></tr>
     </table></div>
+    <p>The agent keeps its own files in <code>/var/lib/upkeep</code> on every machine: each run's output, and whether it is
+      blocked. To have them on another disk, mount it there. On a machine that has run jobs, stop the agent and copy the
+      files to the disk first: with an empty directory, it doesn't know that it is blocked.</p>
     <p class="muted">Lengths of time are written 30s, 15m, 2h or 30d; sizes 512KB, 5MB or 1GB. The agent's job log,
       every job it ran and who asked, is in the systemd journal: <code>journalctl -t upkeep-agent</code>.</p>
   </div>
@@ -622,7 +640,23 @@ $ sudo upkeep-agent check-config
     <li><b>An agent loses its connection.</b> The UI shows it at once. A planned reboot shows as "rebooting" until
       <code>boot_timeout</code> runs out.</li>
     <li><b>The agent itself restarts mid-job.</b> The command keeps running in its own unit, and the agent finds it
-      again.</li>
+      again. The closing check and the steps that put something back lose no time of their <code>retry</code> when the
+      agent was away. Any other step isn't tried again later than its <code>retry</code> says: after the patch has
+      started, it has failed.</li>
+    <li><b>A run is held up before the patch,</b> for more than 15 minutes in all, because the agent was away or the disk
+      was full. It ends as Deferred, and what was done is put back: its checks are old, and it may be the middle of the
+      day. The same goes for a step that missed its next try in that time. Once the patch has started, the run goes on
+      however late it is.</li>
+    <li><b>The agent can't read back where a run was.</b> It is blocked, because the machine may be half changed. Look at
+      it, then run <code>upkeep unblock</code>.</li>
+    <li><b>The agent doesn't start because of <code>/var/lib/upkeep/agent.json</code>.</b> That file says whether the
+      agent is blocked, and which run was going on. If a newer version of the agent wrote it, install that one. If it is
+      damaged, look at the machine, and then delete the file: the agent finds out the same from its runs.</li>
+    <li><b>The machine reboots by itself mid-job.</b> Nothing is tried again. If the agent has the lease, it is blocked.
+      Otherwise the run has failed, and what was done is put back.</li>
+    <li><b>The disk is full.</b> The agent starts nothing that it can't write down first. The run waits for
+      room, and <code>journalctl -t upkeep-agent</code> says so. It can be aborted meanwhile. A command that was running
+      has failed if its end couldn't be written down.</li>
     <li><b>A machine doesn't come back.</b> Its lease stays taken, so no other member goes down too.</li>
     <li><b>A machine is rebuilt.</b> Ansible gives it a new key and certificate under the same name.</li>
   </ul>
@@ -638,8 +672,10 @@ $ sudo upkeep-agent check-config
     <tr><td>Repository and process <span class="tag built">done</span></td><td>The repository, the review process and this site</td></tr>
     <tr><td>Agent config <span class="tag built">done</span></td><td>The agent's config checked strictly, and the Ansible role that writes it</td></tr>
     <tr><td>Command runner <span class="tag built">done</span></td><td>Each command in its own transient systemd unit</td></tr>
-    <tr><td>Jobs on one machine</td><td>Steps, exit codes, results and facts; <code>upkeep run</code> as root</td></tr>
-    <tr><td>Reboots</td><td>The reboot limit, resuming after a boot, blocked and <code>upkeep unblock</code></td></tr>
+    <tr><td>Jobs</td><td>Steps, exit codes, results, facts, undo, abort and blocked</td></tr>
+    <tr><td>The agent as a service</td><td><code>upkeep run</code>, <code>upkeep abort</code> and <code>upkeep unblock</code> as root</td></tr>
+    <tr><td>Keeping runs</td><td>The limit on a run's output, and deleting old runs</td></tr>
+    <tr><td>Reboots</td><td>The reboot limit, and carrying on after the boot</td></tr>
     <tr><td>Certificates</td><td>Ansible's CA, the agents' keys and certificates</td></tr>
     <tr><td>Server and connection</td><td>The Upkeep server, its list of agents, the agents' stream</td></tr>
     <tr><td>Runs, UI, schedules</td><td>Jobs requested by name with live output; the UI; the schedules API</td></tr>

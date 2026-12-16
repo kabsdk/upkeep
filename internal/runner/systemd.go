@@ -48,7 +48,7 @@ const (
 var (
 	errNotSent  = errors.New("can't reach systemd over the D-Bus system bus") // it did nothing
 	errNoAnswer = errors.New("systemd didn't answer")                         // it may have done what it was asked, or not
-	errExists   = errors.New("there is a unit of this name already")
+	errExists   = errors.New("there is a unit of this name already, maybe of a run that the agent has forgotten")
 )
 
 // property, aux and execLine are D-Bus structures of StartTransientUnit: (sv), (sa(sv)) and (sasb).

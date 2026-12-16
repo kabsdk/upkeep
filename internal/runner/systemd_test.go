@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -48,7 +49,7 @@ var lastRun uint64
 // command is a command of a run of its own.
 func command(argv ...string) Command {
 	lastRun++
-	return Command{Run: lastRun, N: 1, Job: "patch", Step: "post-check", Argv: argv, Timeout: time.Minute}
+	return Command{Run: RunID{"patch", lastRun}, N: 1, Step: "post-check", Argv: argv, Timeout: time.Minute}
 }
 
 type result struct {
@@ -72,7 +73,7 @@ func runIt(t *testing.T, r *Runner, c Command) result {
 	var res result
 	res.exit, res.err = r.Run(ctx, c, func(l Line) { res.lines = append(res.lines, l) })
 	if res.err != nil {
-		t.Fatalf("run %d: %v", c.Run, res.err)
+		t.Fatalf("%s: %v", c.Run, res.err)
 	}
 	return res
 }
@@ -122,7 +123,7 @@ exit 10
 `), "$HOME", "${PATH}", "%n %%", ";", `a "b" 'c' \d`, "", "two\nlines", "-x", "æ")
 	c.Peer = "ldap02.example.com"
 	got := runIt(t, r, c)
-	dir := r.dir(c.Run)
+	dir := r.Dir(c.Run)
 	want := `out
 err
 out again
@@ -144,7 +145,7 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
 UPKEEP_FACTS=` + dir + `/01.facts
 UPKEEP_JOB=patch
 UPKEEP_PEER=ldap02.example.com
-UPKEEP_RUN=` + strconv.FormatUint(c.Run, 10) + `
+UPKEEP_RUN=` + c.Run.String() + `
 UPKEEP_STEP=post-check
 USER=root
 y
@@ -210,7 +211,7 @@ func TestSystemdExit(t *testing.T) {
 		if err := os.WriteFile(path, []byte("\x00\x01garbage"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if got := runIt(t, r, command(path)).exit; got.Exited || got.Note != "couldn't be started: "+path+": exec format error" {
+		if got := runIt(t, r, command(path)).exit; got.Exited || !got.NeverStarted || got.Note != "couldn't be started: "+path+": exec format error" {
 			t.Errorf("got %+v", got)
 		}
 	})
@@ -244,7 +245,7 @@ func TestSystemdUnit(t *testing.T) {
 		t.Fatal(err)
 	}
 	show := sh(t, "systemctl", "show", unitName(c.Run, 1), "-p", "Description,Slice,RuntimeMaxUSec,TimeoutStopUSec,Type,ActiveState")
-	for _, want := range []string{fmt.Sprintf("Description=Upkeep run %d: patch, step post-check", c.Run), "Slice=upkeep.slice",
+	for _, want := range []string{fmt.Sprintf("Description=Upkeep patch #%d, step post-check", c.Run.Number), "Slice=upkeep.slice",
 		"RuntimeMaxUSec=1min 30s", "TimeoutStopUSec=30s"} {
 		if !slices.Contains(strings.Split(show, "\n"), want) {
 			t.Errorf("no %s in:\n%s", want, show)
@@ -430,7 +431,7 @@ func TestSystemdProgramOthersCanWrite(t *testing.T) {
 func TestMain(m *testing.M) {
 	if argv := os.Getenv("UPKEEP_FAKE_AGENT"); argv != "" {
 		run, _ := strconv.ParseUint(os.Getenv("UPKEEP_FAKE_AGENT_RUN"), 10, 64)
-		c := Command{Run: run, N: 1, Job: "patch", Step: "patch", Argv: []string{argv}, Timeout: time.Minute}
+		c := Command{Run: RunID{"patch", run}, N: 1, Step: "patch", Argv: []string{argv}, Timeout: time.Minute}
 		_, err := New(testSpool, testHelper).Run(context.Background(), c, func(l Line) {
 			_ = os.WriteFile("/run/fake-agent", []byte(strconv.FormatInt(l.Next, 10)), 0o600)
 		})
@@ -449,7 +450,7 @@ func fakeAgent(t *testing.T, argv string) Command {
 	}
 	_ = os.Remove("/run/fake-agent")
 	sh(t, "systemd-run", "--unit=fake-agent", "--collect", "--setenv=UPKEEP_FAKE_AGENT="+argv,
-		fmt.Sprintf("--setenv=UPKEEP_FAKE_AGENT_RUN=%d", c.Run), self)
+		fmt.Sprintf("--setenv=UPKEEP_FAKE_AGENT_RUN=%d", c.Run.Number), self)
 	return c
 }
 
@@ -575,16 +576,32 @@ func TestSystemdDiskFull(t *testing.T) {
 	sh(t, "mount", "-t", "tmpfs", "-o", "size=256k,mode=0700", "tmpfs", spool)
 	defer sh(t, "umount", spool)
 	r := New(spool, testHelper)
-	got := runIt(t, r, command(script(t, "head -c 1000000 /dev/zero; exit 0"))).exit
+	c := command(script(t, "head -c 1000000 /dev/zero; exit 0"))
+	got := runIt(t, r, c).exit
 	if got.Exited || got.Code != -1 || got.Note != noteCutOff {
 		t.Errorf("got %+v", got)
 	}
 	eventually(t, "the reason in the journal", func() bool {
 		return strings.Contains(sh(t, "journalctl", "-t", "upkeep-agent", "-o", "cat", "--no-pager"), "01: unit ended: write "+spool)
 	})
+
+	// The next command isn't started, and leaves nothing. Once there is room it is, with the same number.
+	c.N, c.Argv = 2, []string{script(t, "exit 0")}
+	if _, err := r.Run(t.Context(), c, func(Line) {}); !errors.Is(err, ErrNotMade) || !errors.Is(err, syscall.ENOSPC) {
+		t.Errorf("err = %v", err)
+	}
+	if n, err := r.Last(c.Run); n != 1 || err != nil {
+		t.Errorf("Last = %d, %v", n, err)
+	}
+	if err := os.Truncate(r.base(c.Run, 1)+".out", 0); err != nil {
+		t.Fatal(err)
+	}
+	if e, err := r.Run(t.Context(), c, func(Line) {}); err != nil || !e.Exited || e.Code != 0 {
+		t.Errorf("with room again: %+v, %v", e, err)
+	}
 }
 
-const restartRun = 4000000000
+var restartRun = RunID{"patch", 4000000000}
 
 func TestBeforeRestart(t *testing.T) {
 	r := onSystemd(t, "before-restart")
@@ -592,7 +609,7 @@ func TestBeforeRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := Command{Run: restartRun, N: last + 1, Job: "patch", Step: "patch",
+	c := Command{Run: restartRun, N: last + 1, Step: "patch",
 		Argv: []string{script(t, "trap 'exit 0' TERM; echo started; sleep 300 & wait")}, Timeout: time.Hour}
 	if err := r.start(t.Context(), c); err != nil {
 		t.Fatal(err)

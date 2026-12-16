@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# The command runner's tests against a real systemd: internal/runner/systemd_test.go, run as root in a container that
-# boots systemd. Then, under a running command, the container is killed and started again, as after a power cut, and shut
-# down in order and started again.
+# The tests of the command runner and of whole jobs against a real systemd: systemd_test.go in internal/runner and
+# internal/jobs, run as root in a container that boots systemd. Then, under a running command, the container is killed
+# and started again, as after a power cut, and shut down in order and started again.
 # Usage: test/systemd/run.sh [IMAGE] (make systemd-test). IMAGE, or BASE_IMAGE, is almalinux:9 unless given, such as
 # ubuntu:24.04; KEEP=1 leaves the container running.
 set -euo pipefail
@@ -38,17 +38,20 @@ booted
 docker exec "$name" systemctl --version | head -1
 
 CGO_ENABLED=0 go test -c -o "$work/runner.test" ./internal/runner
+CGO_ENABLED=0 go test -c -o "$work/jobs.test" ./internal/jobs
 docker cp -q bin/upkeep-agent "$name:/usr/bin/upkeep-agent"
 docker cp -q "$work/runner.test" "$name:/usr/bin/runner.test"
-docker exec "$name" chown root:root /usr/bin/upkeep-agent /usr/bin/runner.test
+docker cp -q "$work/jobs.test" "$name:/usr/bin/jobs.test"
+docker exec "$name" chown root:root /usr/bin/upkeep-agent /usr/bin/runner.test /usr/bin/jobs.test
 
-part() { # part NAME PATTERN: run one part, which must run something and skip nothing
-	docker exec -e UPKEEP_SYSTEMD_TEST="$1" "$name" /usr/bin/runner.test -test.v -test.timeout 5m -test.run "$2" | tee "$work/log" |
+part() { # part NAME PATTERN [PROGRAM]: run one part, which must run something and skip nothing
+	docker exec -e UPKEEP_SYSTEMD_TEST="$1" "$name" "/usr/bin/${3:-runner.test}" -test.v -test.timeout 5m -test.run "$2" | tee "$work/log" |
 		grep -E '^ *(---|[a-z_]+_test.go)|^FAIL|^PASS|^panic' || true
 	grep -q '^PASS$' "$work/log" || { cat "$work/log"; fail "$1 on $base"; }
 	if ! grep -q '^--- PASS' "$work/log" || grep -q -- '--- SKIP' "$work/log"; then fail "$1 on $base: tests were skipped"; fi
 }
 part 1 '^TestSystemd'
+part jobs '^TestSystemdJobs$' jobs.test
 left=$(docker exec "$name" systemctl list-units --all --plain --no-legend 'upkeep-*') || fail "can't list the units"
 [ -z "$left" ] || fail "commands left units behind: $left"
 part before-restart '^TestBeforeRestart$'

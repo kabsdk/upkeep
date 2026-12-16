@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -106,6 +107,7 @@ jobs:
         run:
           - [/usr/libexec/upkeep/checks/tcp, "127.0.0.1:443"]
           - [/usr/libexec/upkeep/checks/tcp, "127.0.0.1:80"]
+        timeout: 2m
         retry: {every: 30s, for: 15m}
 `
 
@@ -236,18 +238,13 @@ func TestProblems(t *testing.T) {
 		{"an empty window", "jobs:", "reboot_limit: {window: \"02:00-02:00\"}\njobs:", "reboot_limit.window",
 			"starts and ends at the same time"},
 		{"a tiny output limit", "jobs:", "runs: {max_output: 1KB}\njobs:", "runs.max_output", "too small"},
-		{"a relative spool", "jobs:", "runs: {spool: runs}\njobs:", "runs.spool", "isn't a clean absolute path"},
-		{"a spool with a $", "jobs:", "runs: {spool: /var/lib/$upkeep}\njobs:", "runs.spool", "can have only letters"},
-		{"a spool with a second line", "jobs:", "runs: {spool: \"/var/lib/x\\nExecStopPost=/bin/id\"}\njobs:", "runs.spool", "can have only letters"},
 		{"a relative socket", "jobs:", "local_socket: agent.sock\njobs:", "local_socket", "isn't a clean absolute path"},
-		{"a state directory others can write", "jobs:", "paths: {state: /tmp/upkeep}\njobs:", "paths.state",
-			"directory /tmp is writable by its group and others (mode 1777)"},
 		{"a socket in a directory others can write", "jobs:", "local_socket: /tmp/agent.sock\njobs:", "local_socket",
 			"directory /tmp is writable"},
 		{"a socket that is a link", "jobs:", "local_socket: /run/upkeep/link.sock\njobs:", "local_socket",
 			"is a symbolic link"},
 
-		{"a NUL in a path", "jobs:", "paths: {state: \"/var/lib/upkeep\\0x\"}\njobs:", "paths.state", "NUL"},
+		{"a NUL in a path", "jobs:", "local_socket: \"/run/upkeep\\0x\"\njobs:", "local_socket", "NUL"},
 		{"a certificate path with ..", "jobs:", "tls: {ca: /etc/upkeep/../upkeep/tls/ca.pem}\njobs:", "tls.ca",
 			"isn't a clean absolute path"},
 		{"a script whose interpreter others can write", "run: [/usr/libexec/upkeep/jobs/dnf-check]",
@@ -357,7 +354,7 @@ const (
 	patch  = "run: [/usr/libexec/upkeep/jobs/dnf-patch]"
 	drain  = "run: [/usr/libexec/upkeep/jobs/k8s-drain]"
 	back   = "run: [/usr/libexec/upkeep/jobs/k8s-uncordon]"
-	again  = "retry: {every: 30s}"
+	again  = "timeout: 2m, retry: {every: 30s}"
 	leased = "lease: true"
 )
 
@@ -396,7 +393,10 @@ func TestSteps(t *testing.T) {
 		{"the check comes after the lease", steps("{name: patch, lease: true, "+patch+"}", "{name: restart, lease: true, "+back+"}", "{name: post-check, "+tcp+"}"),
 			true, 0, 2, 0, -1, warnings{"post-check": forgotten}},
 		{"the last step with the lease has one try", steps("{name: patch, lease: true, "+patch+"}", "{name: restart, lease: true, "+back+"}"), true, 0, 2, 0, -1,
-			warnings{"restart": "If it is a check, give it retry, such as {every: 30s, for: 1h}; otherwise put a check after it"}},
+			warnings{"restart": "If it is a check, give it retry, such as {every: 30s, for: 1h}, and a timeout, such as 2m; otherwise put a check after it"}},
+		{"a try that hangs uses up the time for tries", steps("{name: a, lease: false, "+tcp+", retry: {every: 30s}}", "{name: b, "+tcp+", timeout: 14m, retry: {every: 61s, for: 15m}}",
+			"{name: c, "+tcp+", timeout: 14m, retry: {every: 1m, for: 15m}}"), true, 0, 0, -1, -1,
+			warnings{"a": "isn't tried again if it hangs: one try may take 1h, its timeout, and retry starts none later than 1h after the step began", "b": "one try may take 14m"}},
 		{"one try after a reboot", steps("{name: reboot, lease: true, reboot: always}", "{name: uncordon, lease: true, "+back+"}",
 			"{name: post-check, lease: true, "+tcp+", "+again+"}"), true, 0, 3, 0, 2,
 			warnings{"uncordon": "runs right after a reboot, when services may still be starting, and has one try"}},
@@ -435,6 +435,33 @@ func TestSteps(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestExamples checks the jobs that docs/agent.yaml shows in comments, for other machines.
+func TestExamples(t *testing.T) {
+	data, err := os.ReadFile("../../docs/agent.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, _, _ := strings.Cut(string(data), "\njobs:\n") // with the list of checks that some of them use
+	examples := regexp.MustCompile(`(?m)^#   patch:\n(#    .*\n)+`).FindAllString(string(data), -1)
+	if len(examples) != 3 {
+		t.Errorf("found %d examples", len(examples))
+	}
+	for _, e := range examples {
+		e = strings.ReplaceAll("\n"+e, "\n#", "\n")
+		machine := machineFS()
+		for _, p := range regexp.MustCompile(`/usr/local/[a-z/-]+|/usr/libexec/upkeep/[a-z0-9/-]+`).FindAllString(e, -1) {
+			machine.script(p, "\x7fELF")
+		}
+		c, err := Parse([]byte(head + "\njobs:" + e + group))
+		if err != nil {
+			t.Fatalf("%v in%s", err, e)
+		}
+		if r := Check(c, machine.files()); len(r.Problems) != 1 || len(r.Warnings) > 0 { // the one is that this machine isn't in that group
+			t.Errorf("problems %v, warnings %v, in%s", r.Problems, r.Warnings, e)
+		}
 	}
 }
 
@@ -531,9 +558,9 @@ func TestParseErrors(t *testing.T) {
 		{"a merge key with a list", strings.Replace(base, "  check:\n    steps:", "  check:\n    <<: [x]\n    steps:", 1),
 			"jobs.check: a merge key (<<) takes keys and their values, an alias of them, or a list of those (line 6)"},
 		{"a key given twice beside a merge key", strings.Replace(mergeConfig, "    remote: false\n", "    remote: false\n    remote: false\n", 1),
-			"jobs.again.remote: the key remote is given twice, here and on line 27 (line 28)"},
+			"jobs.again.remote: the key remote is given twice, here and on line 28 (line 29)"},
 		{"two merge keys", strings.Replace(mergeConfig, "    <<: *check\n", "    <<: *check\n    <<: *check\n", 1),
-			"jobs.again: a second merge key (<<), after the one on line 26; give one, with a list of what it merges: <<: [*a, *b] (line 27)"},
+			"jobs.again: a second merge key (<<), after the one on line 27; give one, with a list of what it merges: <<: [*a, *b] (line 28)"},
 		{"a list in a merge list", strings.Replace(mergeConfig, "    <<: *check\n", "    <<: [[*check]]\n", 1),
 			"jobs.again: a merge key (<<) takes keys and their values, an alias of them, or a list of those"},
 		{"a list as a job's name", base + "  ? [x, y]\n  : {steps: []}\n", "jobs: a key is a single value, not a list or keys"},
@@ -542,7 +569,7 @@ func TestParseErrors(t *testing.T) {
 		{"a merge bringing in many keys many times", "upkeep_server: {name: x, <<: [&a {" + manyKeys(2000) + "}" +
 			strings.Repeat(", *a", 100) + "]}\n", "more than 100000 values"},
 		{"a job log, which is the journal", base + "paths: {log: /var/lib/upkeep/jobs.log}\n",
-			"paths: unknown key log; the keys here are state"},
+			"unknown key paths"},
 		{"a required key with no value", strings.Replace(base, "version: 1", "version:", 1),
 			"version: has no value; give one, such as 1 (line 1)"},
 		{"a group with no members", base + "group:\n  name: web\n  members:\n", "group.members: has no value; give one, such as ["},
@@ -720,6 +747,28 @@ func TestUnitDirs(t *testing.T) {
 		if len(r.Problems) != 1 || !strings.Contains(r.Problems[0].String(), want) {
 			t.Errorf("got %v, want one problem with %q", r.Problems, want)
 		}
+	}
+}
+
+// TestStateDirectory checks where the agent keeps its files, which is no setting: it must be root's alone.
+func TestStateDirectory(t *testing.T) {
+	c, err := Parse([]byte(base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for dir, mode := range map[string]fs.FileMode{StateDir: 0o775, RunsDir: 0o757} {
+		m := machineFS()
+		m.add(dir, fakeEntry{mode: fs.ModeDir | mode})
+		r := Check(c, m.files())
+		if len(r.Problems) != 1 || !strings.Contains(r.Problems[0].String(), "directory "+dir+" is writable by ") ||
+			!strings.HasSuffix(r.Problems[0].String(), "; the agent keeps its files here, as root") {
+			t.Errorf("%s with mode %o: got %v", dir, mode, r.Problems)
+		}
+	}
+	m := machineFS()
+	m.add(StateDir, fakeEntry{mode: 0o600})
+	if r := Check(c, m.files()); len(r.Problems) != 1 {
+		t.Errorf("a file at %s: got %v", StateDir, r.Problems)
 	}
 }
 

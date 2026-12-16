@@ -418,6 +418,10 @@ func checkStep(f Files, r *Report, field string, s *Step) {
 	checkPositive(r, field+".timeout", s.Timeout)
 	if s.Retry != nil {
 		checkRetry(r, field+".retry", *s.Retry)
+		if s.Timeout.Duration+s.Retry.Every.Duration > s.Retry.For.Duration && s.Retry.For.Duration >= s.Retry.Every.Duration {
+			r.warn(field, "isn't tried again if it hangs: one try may take %s, its timeout, and retry starts none later than "+
+				"%s after the step began. Give it a much shorter timeout, such as 2m for a check", s.Timeout, s.Retry.For)
+		}
 	}
 	for i, cmd := range s.Run {
 		at := field + ".run"
@@ -468,7 +472,7 @@ func checkLease(c *Config, r *Report, fields []string, j *Job) {
 		"with the lease be a check, with retry"
 	if last := j.Steps[to-1]; last.Reboot == "" && last.Retry == nil && to-1 != j.NoReturn() {
 		msg = "is the last step with the lease, and decides whether the next member may go. If it is a check, give it " +
-			"retry, such as {every: 30s, for: 1h}; otherwise put a check after it"
+			"retry, such as {every: 30s, for: 1h}, and a timeout, such as 2m; otherwise put a check after it"
 	}
 	r.warn(fields[to-1], "%s", msg)
 }
@@ -500,7 +504,7 @@ func checkReboot(r *Report, fields []string, j *Job) {
 		if _, to := j.LeaseSteps(); i+1 < to-1 { // checkLease tells about the last step with the lease
 			if next := j.Steps[i+1]; next.Reboot == "" && next.Retry == nil {
 				r.warn(fields[i+1], "runs right after a reboot, when services may still be starting, and has one try; "+
-					"give it retry, such as {every: 30s, for: 15m}")
+					"give it retry, such as {every: 30s, for: 15m}, and a timeout, such as 2m")
 			}
 		}
 	}
@@ -681,32 +685,20 @@ func checkRuns(c *Config, r *Report) {
 	if c.Runs.MaxOutput.Bytes < 64<<10 {
 		r.problem("runs.max_output", "%s is too small; at least 64KB", c.Runs.MaxOutput)
 	}
-	if p := c.Runs.Spool; filepath.IsAbs(p) && !PlainPath(p) {
-		r.problem("runs.spool", "%s can have only letters, digits and . _ - / in it, because it is in systemd's units", show(p))
-	}
 }
 
-// checkPaths checks where the agent writes as root: its state, its spool, its log, its socket and its metrics.
-// Directories that exist must be root's and writable by root only; the rest the agent makes itself.
+// checkPaths checks where the agent writes as root: its own directory, its socket and its metrics. Directories that
+// exist must be root's and writable by root only; the rest the agent makes itself.
 func checkPaths(c *Config, f Files, r *Report) {
-	for _, p := range []struct {
-		field, path string
-		dir         bool
-		want        fs.FileMode
-	}{
-		{"paths.state", c.Paths.State, true, 0},
-		{"runs.spool", c.Runs.Spool, true, 0},
-		{"local_socket", c.LocalSocket, false, fs.ModeSocket},
-	} {
-		if !cleanPath(r, p.field, p.path) {
-			continue
+	for _, dir := range []string{StateDir, RunsDir} {
+		if err := f.writableDir(dir); err != nil {
+			r.problem("", "%v; the agent keeps its files here, as root", about(dir, err))
+			break // the other one says the same
 		}
-		check := f.writableDir
-		if !p.dir {
-			check = func(path string) error { return f.writableFile(path, p.want) }
-		}
-		if err := check(p.path); err != nil {
-			r.problem(p.field, "%v; the agent writes here as root", about(p.path, err))
+	}
+	if cleanPath(r, "local_socket", c.LocalSocket) {
+		if err := f.writableFile(c.LocalSocket, fs.ModeSocket); err != nil {
+			r.problem("local_socket", "%v; the agent writes here as root", about(c.LocalSocket, err))
 		}
 	}
 	t := c.Metrics.Textfile

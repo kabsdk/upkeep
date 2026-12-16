@@ -41,7 +41,9 @@ reboot. Nobody logs in to a machine to patch it, and no machine opens a port.
 - **Step.** One part of a job, such as `pre-check`, `failover` or `patch`. It
   has a name, and commands to run or a reboot. The names are the owner's.
 - **Run.** One job on one agent, numbered per agent and job, like a Jenkins
-  build: `ldap02.infra.aslot-int.dk › patch #15`.
+  build: `ldap02.infra.aslot-int.dk › patch #15`. On the machine the same run
+  is `patch-15`: its folder, its systemd units and its lines in the journal
+  have that name.
 - **Fact.** A `key=value` a script reports, such as `updates.pending=12`.
   Upkeep shows facts but never acts on them.
 - **Schedule.** A job, a list of groups and agents, the days, an exact time or
@@ -109,8 +111,8 @@ after it, and a machine with nothing to drain has no step for it.
 | `reboot` | Instead of `run`: `always`, or `if_requested`, when an earlier step exited 10. At most one in a job |
 | `lease: true` | The machine may be down or half changed in this step, or the step checks that it is healthy again. `lease: false` says that a step doesn't need it, where `check-config` asks |
 | `undo` | The later step that puts back what this one did, or `none` if it leaves nothing to put back |
-| `timeout` | For one try of the step, all its commands together. 1 hour |
-| `retry` | Try the step again when it fails, such as `{every: 30s, for: 1h}`. Left out, a failure is final. It also says that the step may run more than once. The first step after a reboot needs it: services may still be starting |
+| `timeout` | For one try of the step, all its commands together. 1 hour. With `retry`, give it a much shorter one, such as `2m` for a check: a try that hangs takes all of it, and `check-config` warns if that leaves no time for another |
+| `retry` | Try the step again when it fails, from its first command, such as `{every: 30s, for: 1h}`: 30 seconds after the last try ended, and no new try later than an hour after the step began. Left out, a failure is final. It also says that the step may run more than once. The first step after a reboot needs it: services may still be starting |
 
 **The lease is the owner's to mark.** Only the owner knows which steps take
 the machine down. The agent takes the lease before the first step with
@@ -140,6 +142,20 @@ itself or an undo step, there is no closing check, only the shared checks, and
 `check-config` warns about it.
 
 **One job at a time.** An agent that is running a job refuses another.
+
+**A run keeps the job it started with.** If the agent gets a new config while a
+job runs, the run goes on with the steps, commands and timeouts it began with,
+which it keeps in its folder. The next run uses the new config. Undo steps and
+a closing check only make sense for the steps that went before them.
+
+- **The scripts aren't kept.** A run starts each program as it is on the machine
+  at that moment, with the arguments it began with, and checks its file right
+  before. So give a script whose arguments change a new name, and remove the old
+  one when no run uses it any more.
+- **The group is the new config's** until the run has started its first command
+  with the lease. If the machine isn't a single any more by then, the run needs
+  that group's lease. Until the agent can take one, it ends as Deferred. After
+  that command the run goes on to its end.
 
 **Jobs the server can't start.** A job with `remote: false` beside its steps
 can only be started by root on the machine. Use it for a job that does harm
@@ -172,12 +188,15 @@ whoever controls it, can start every other job at any time.
   gets SIGTERM, then SIGKILL after 30 seconds.
 
 **When a run ends early.** A script can end it (exit 11 or 12), a person can
-abort it, the lease may not be free, and a step without the lease can fail.
-Then the agent puts back what was done:
+abort it, the lease may not be free, a step without the lease can fail, and the
+run can be held up for too long. Then the agent puts back what was done:
 
 1. After an abort, a step that has an undo step, or is one, finishes the try it
-   is in: a whole failover is easier to put back than half of one. The UI says
-   what the abort waits for. Any other step is stopped at once.
+   is in: a whole failover is easier to put back than half of one. That can take
+   as long as the step's timeout, and the UI says what the abort waits for. If
+   that try fails, it isn't tried again; if it was the step's last try anyway,
+   the step has failed, and what follows is what follows any failure: with the
+   lease, the agent is blocked. Any other step is stopped at once.
 2. The undo steps of all steps that have started run, in the job's order. One
    that has already passed in its own place doesn't run again.
 3. If the agent has the lease, it runs the closing check and the shared checks.
@@ -191,11 +210,12 @@ the undo step that did.
 **The point of no return** is the first step with the lease and without an
 `undo`, such as `patch`. From there the run goes on to its end:
 
-- Once the step has started, an abort is refused, because the machine may be
-  half updated.
-- Exit 11 or 12 from its first command, at the first try, still ends the run
-  early. After that, 11 means that there was nothing to do here, and the run
-  goes on, except in the closing check. 12 is a failure.
+- Once one of its commands has started, an abort is refused, because the machine
+  may be half updated. While the step waits because nothing could be started yet,
+  the run can be aborted.
+- Exit 11 or 12 from the first command that it starts still ends the run early.
+  After that, 11 means that there was nothing to do here, and the run goes on,
+  except in the closing check. 12 is a failure.
 - A check that comes before it says `undo: none`, so that the check isn't
   taken for that point.
 
@@ -213,16 +233,25 @@ the undo step that did.
 **When a step with the lease fails,** nothing more runs, no undo either: the
 agent is blocked, and a person looks at it.
 
+There is one exception: a step whose first command certainly never started, at
+any try. Its script is missing or others can write to it, say, or systemd can't
+be reached. Such a step has changed nothing, and the run says so. If it is the point of no return, or
+comes before it, the run ends early: what the steps before it did is put back,
+the closing check runs, and the result is Failed. If the closing check fails,
+the agent is blocked after all. After the point of no return the machine has
+changed, so there a step that never started blocks the agent like any other
+failure.
+
 **How a command runs.** The agent starts each command of a step as a
 transient systemd unit over D-Bus, as `systemd-run` does
 ([decision 17](decisions.md)):
 
 | | |
 |---|---|
-| Unit | `upkeep-<run>-<n>.service` in `upkeep.slice`, such as `upkeep-1187-04.service` for the fourth command of run 1187 |
+| Unit | `upkeep-<run>-<n>.service` in `upkeep.slice`, such as `upkeep-patch-15-04.service` for the fourth command of `patch #15` |
 | Command | the argv from the config, as it is, `$VAR` included. No shell. It is in a file, and the unit starts `upkeep-agent unit run`, which becomes the command. Right before each start the agent checks the program's file again, as `check-config` does |
 | Input | `/dev/null` |
-| Output | stdout and stderr, in order, to `/var/lib/upkeep/runs/1187/04.out` |
+| Output | stdout and stderr, in order, to `/var/lib/upkeep/runs/patch-15/04.out` |
 | Exit | `upkeep-agent unit ended`, the unit's `ExecStopPost=`, writes the result and exit status to `04.exit` |
 | Timeout | `RuntimeMaxSec=` is what is left of the step's timeout; `TimeoutStopSec=30s` |
 | Environment | `UPKEEP_RUN`, `UPKEEP_JOB`, `UPKEEP_STEP`, `UPKEEP_PEER` (empty outside a peer check), `UPKEEP_FACTS`, `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin`, `HOME=/root`, `USER=root` and `LOGNAME=root`. systemd adds `LANG` and a few of its own |
@@ -246,7 +275,7 @@ transient systemd unit over D-Bus, as `systemd-run` does
   rebuilt. Let Ansible write what a job needs.
 - The run's folder is root's alone (mode 0700).
 
-**Its files.** In `/var/lib/upkeep/runs/1187` for the fourth command:
+**Its files.** In `/var/lib/upkeep/runs/patch-15` for the fourth command:
 
 | | |
 |---|---|
@@ -280,19 +309,67 @@ argv file says how:
   `journalctl -t upkeep-agent` says so.
 - *Stopped* (`.stopped`).
 - *Never started* (`.todo`): the agent or the machine went down first, or
-  systemd couldn't run `upkeep-agent`, and then `journalctl -u upkeep-1187-04`
-  says why.
+  systemd couldn't run `upkeep-agent`, and then
+  `journalctl -u upkeep-patch-15-04`
+  says why. The agent takes the argv file away before it says so, so the command
+  can't start late.
 
 `<n>` counts every command the run starts, retries and undo steps included.
 The agent never uses a number again, so an old `.exit` is never read twice.
+
+**Where a run is.** The agent writes down what it is about to do before it does
+it, so it can carry on after a restart. Its files are in `/var/lib/upkeep` on
+every machine ([decision 27](decisions.md)):
+
+- `run.json`, in the run's folder: the steps it started with, the step and the
+  try it is at, what became of each step, its facts, and how it ended and why.
+- `agent.json`: the number of each job's last run, the run that is going on, and
+  whether the agent is blocked, since when and by which run.
+
+**A full disk.** If one of them can't be written, or a command's own files can't
+be made, the run waits and the agent says so in the journal. Nothing more starts
+until it can, and then the run goes on, if it hasn't been held up for too long.
+It can be aborted meanwhile. A command
+that is running when the disk is full has failed if its end can't be written
+down: see *cut off* above.
+
+**Time that the agent lost.** When the agent was away, or the run waited for
+room on the disk, that time doesn't count for a step's `timeout`; only the
+command that ran meanwhile has used its own. The closing check, and the steps
+that put something back, also keep all the time of their `retry`: they bring the
+machine back, and are as good an hour later. No other step is tried again later
+than its `retry` says, because nobody expects it to change the machine then. From
+the point of no return on, it has failed. Before that the run was held up.
+
+**A run that was held up.** If a run stood still for more than 15 minutes in all
+before its point of no return, because the agent was away or the disk was full,
+it ends as Deferred, and what was done is put back. Its checks are old by then,
+and it may be the middle of the day. As after an abort, a step with an undo step
+finishes the try it is in first. The same goes for a step that has failed, and
+then missed its next try because the run stood still: otherwise a short while of
+standing still would block the agent, and a long one wouldn't. Past the point of
+no return, the run goes on however late it is ([decision 28](decisions.md)).
+
+A job without a point of no return goes on too. If one of its steps with the
+lease misses its next try, what was done is put back as well; a step without the
+lease has failed.
+
+**Files that can't be read.** If the agent can't read back the run that was going
+on, it is blocked, because nobody knows whether the machine is half changed. If
+a command of that run is still running, no other job starts before it has ended.
+If `agent.json` is gone, the agent finds out what it said from each job's last
+run. If it is there and can't be read, the agent doesn't start, and says what to
+do. The same goes for a file with something in it that this version doesn't
+know, which a newer version wrote: it might be a lease.
 
 **Facts.** A script may write `key=value` lines to the file in `$UPKEEP_FACTS`.
 Each command has a file of its own, such as `04.facts` in the run's folder.
 For example, `dnf-check` writes `updates.pending=12`, `updates.security=3` and
 `reboot.required=0`.
 
-- Keys match `[a-z][a-z0-9_.]{0,63}`, values are at most 256 bytes, and a run
-  reports at most 64 facts.
+- Keys match `[a-z][a-z0-9_.]{0,63}`, values are plain text of at most 256
+  bytes, and a run reports at most 64 facts. A line that breaks these rules is
+  left out, and the run says why. It doesn't fail the step.
 - The UI shows each agent's latest facts, with the run that reported them and
   when, and finds agents by them.
 - A run keeps its facts in two groups: those reported **before** the first
@@ -325,10 +402,10 @@ it, it is blocked. Otherwise the run has failed, and the undo steps run.
 | Succeeded | Everything passed |
 | Succeeded, reboot pending | A step asked for a reboot, but the reboot limit or a peer check said no, or the job has no reboot step left. The next run tries again |
 | Nothing to do | A script exited 11 and ended the run. What was done was put back |
-| Deferred | Not now: a peer is unhealthy, the lease is taken, or a script exited 12. What was done was put back |
+| Deferred | Not now: a peer is unhealthy, the lease is taken, a script exited 12, or the run was held up for too long. What was done was put back |
 | Refused | Not started: no such job, offline or quarantined, another job is running, blocked (for a job that needs the lease), group disagrees |
 | Aborted | Stopped by a person, and what was done was put back |
-| Failed | A step without the lease failed. What was done was put back, and the agent takes other jobs |
+| Failed | A step without the lease failed, or one up to the point of no return could never be started. What was done was put back, and the agent takes other jobs |
 | Blocked | A step with the lease failed, so the machine may be down or half changed. The agent keeps the lease, alerts and takes no more jobs that need it until root runs `upkeep unblock` |
 
 There is no rollback. A blocked agent needs a person, and that person decides
@@ -357,16 +434,17 @@ service Upkeep {
   rpc Session(stream AgentMsg) returns (stream ServerMsg);
 }
 // AgentMsg:  Hello{name, boot_id, version, config, group_hash, resuming[]},
-//            Accepted{run}, Refused{run, reason},
+//            Accepted{seq, run}, Refused{seq, reason},
 //            StepStarted{run, step, at}, Output{run, step, stream, at, line},
 //            StepEnded{run, step, exit_code, note, at}, Facts{run, at, map},
 //            RunEnded{run, result, summary}, LeaseMsg
-// ServerMsg: JobRequest{run, job, seq, boot_id, requested_by, reason},
+// ServerMsg: JobRequest{job, seq, boot_id, requested_by, reason},
 //            Abort{run}, Ack{run, upto}, LeaseMsg, Crl, Ping
 ```
 
-`Ack` tells the agent which output the Upkeep server has stored, so the agent
-can drop it from its spool.
+The agent numbers its runs, because root can start one while the server is
+down: `Accepted` says which run a request became. `Ack` tells the agent which
+output the Upkeep server has stored, so the agent can drop it from its spool.
 
 The Upkeep server doesn't dial because then every machine, Ceph and storage01
 included, would listen on a port and need a server certificate, and the Upkeep
@@ -403,7 +481,7 @@ of every run, so a machine that changed under an unchanged config is found.
   is the program env would find on the units' `PATH`, and every directory env
   looks in before it; env with options is refused.
   The certificate files must be root's, and the key readable by root only.
-  Where the agent writes as root (its state, spool, log and socket), every
+  Where the agent writes as root (`/var/lib/upkeep` and its socket), every
   directory that exists must be root's and writable by root only. A file
   already there must be what the agent makes, a regular file or a socket, and
   never a symbolic link. Every directory on the commands' `PATH` must be

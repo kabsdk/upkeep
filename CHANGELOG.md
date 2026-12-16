@@ -4,13 +4,29 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+- Jobs: the agent can run a whole job on a single machine, with exit codes, timeouts, tries, facts, undo steps, the
+  closing check, abort and blocked as decision 21 says. After a restart it carries on where it was; an unexpected reboot
+  ends the run. A run keeps the steps it started with when the config changes, and waits when the disk is full. Its result
+  says which step, try and command it was, and who asked for a reboot that hasn't happened. Nothing starts a job yet. A
+  job that needs a group's lease is refused, and a reboot step is skipped as "reboot pending", until the agent can do
+  them.
+- `check-config` warns about a step with `retry` whose `timeout` is so long that one try that hangs is its only one.
+- A run has one name: `patch #15` is `patch-15` in the names of its folder and units, in `UPKEEP_RUN` and in the journal.
+- Decision 26: `upkeep run` starts a job and shows its output, Ctrl+C only stops watching, and `upkeep abort` stops the
+  job.
 - The command runner: each command runs in its own transient systemd unit, with its output and how it ended in files in
   the run's folder, and carries on when the agent, systemd or the D-Bus bus restarts. No command is started twice, and
   one that was stopped has failed, whatever its exit code. Commands get `HOME=/root`, `USER` and `LOGNAME`. The agent checks the program's file again right before each
   start. Nothing uses the runner yet. It needs systemd 236 or newer and the D-Bus system bus, and is tested against
   systemd 252 and 255 with `make systemd-test`.
-- `check-config` refuses a `runs.spool` with anything but letters, digits and `. _ - /` in it, and a `/root` that others
-  can write to.
+- The agent keeps its files in `/var/lib/upkeep` on every machine. `paths.state` and `runs.spool` are gone from its
+  config, which is refused if it still has them (decision 27).
+- A step up to the point of no return whose script could never be started doesn't block the agent: what was done is put
+  back, and the run has failed (decision 21).
+- A run that stood still for more than 15 minutes before its point of no return, because the agent was away or the disk
+  was full, ends as Deferred instead of patching hours later. A step that missed its retry in that time doesn't block the
+  agent either (decision 28).
+- `check-config` refuses a `/root` that others can write to.
 - The Ansible role `agent` installs the D-Bus system bus on a Debian or Ubuntu without one, tells `needrestart` to leave
   running commands alone, and refuses an agent program that can't run on the machine.
 - What Upkeep is for, and what it will never do, is decision 25.

@@ -16,7 +16,15 @@ type Exit struct {
 	Code   int
 	Note   string    // what there is to say besides the code, such as "timed out"; often empty
 	At     time.Time // when it ended; zero if nobody saw it
+
+	// NeverStarted is true when it is certain that the program never ran and never will, so it has changed nothing. Note
+	// says why. A command whose name or number was taken isn't one: the other may be the same command, of a run that the
+	// agent has forgotten.
+	NeverStarted bool
 }
+
+// NoteTimedOut is the note of a command that was stopped when its time was up.
+const NoteTimedOut = "timed out"
 
 const (
 	noteStopped = "stopped before it was done: by an abort, with systemctl, or because the machine was shutting down"
@@ -26,12 +34,23 @@ const (
 		"and then its journal says why"
 )
 
-// withoutExit is the end of a command that has neither a unit nor an exit file.
+// never is the end of a command whose unit is gone, and whose argv still waits. It takes the argv away, so that the
+// command can't start any more, not even if systemd was asked twice, and notes the end for whoever asks later. It says
+// false if the command has started after all.
+func never(base, why string) (Exit, bool) {
+	if !withdraw(base) {
+		return Exit{Code: -1}, false
+	}
+	rec := record{Result: resultNever, Error: why, At: time.Now().UTC()}
+	e, _ := rec.exit()
+	_ = writeRecord(base, rec) // without it, who asks later hears that it was stopped
+	return e, true
+}
+
+// withoutExit is the end of a command that has started, and has neither a unit nor an exit file.
 func withoutExit(base string) Exit {
 	e := Exit{Code: -1, Note: noteCutOff}
-	if waiting(base) {
-		e.Note = noteNeverStarted
-	} else if _, err := os.Lstat(base + "." + stoppedExt); err == nil {
+	if _, err := os.Lstat(base + "." + stoppedExt); err == nil {
 		e.Note = noteStopped
 	}
 	return e
@@ -44,14 +63,16 @@ func (rec record) exit() (Exit, error) {
 	switch {
 	case rec.Result == "":
 		return e, errors.New("it has no result")
+	case rec.Result == resultNever:
+		e.Note, e.NeverStarted = rec.Error, true
 	case rec.Error != "":
-		e.Note = "couldn't be started: " + rec.Error
+		e.Note, e.NeverStarted = "couldn't be started: "+rec.Error, rec.Result != resultTaken
 	case rec.Result == "oom-kill":
 		e.Note = "out of memory: the kernel killed one of its processes"
 	case rec.Stopped:
 		e.Note = noteStopped
 	case rec.Result == "timeout" && !rec.Done:
-		e.Note = "timed out"
+		e.Note = NoteTimedOut
 	case rec.Code == "":
 		e.Note = "systemd couldn't start it: " + rec.Result
 	case rec.Code == "killed" || rec.Code == "dumped":

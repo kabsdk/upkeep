@@ -61,6 +61,7 @@ jobs:
       - name: post-check
         lease: true
         run: [@/checks/tcp, "127.0.0.1:443"]
+        timeout: 2m
         retry: {every: 30s, for: 15m}
       - name: report
         lease: false

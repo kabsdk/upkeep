@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "numbers": {
+    "backup": 41,
+    "k3s": 3,
+    "patch": 8
+  },
+  "current": {
+    "job": "k3s",
+    "number": 3
+  }
+}

@@ -159,12 +159,17 @@ the lease holder if it's a keeper.
 ### 14. Runs are shown per agent, like Jenkins builds
 
 Runs are numbered per agent and job (`ldap02.infra.aslot-int.dk › patch
-#15`). An agent's page is its jobs, each with its runs. A run shows its
+#15`), by the agent. On the machine the same run is `patch-15`, in the names of
+its folder and its units and in the journal. An agent's page is its jobs, each with its runs. A run shows its
 steps, the time in each, and every line of output, live. The agent spools
 output while the stream is down. The Upkeep server keeps a year.
 
 - **Why:** this is what the Jenkins jobs give today, and the earlier global
   list of runs was hard to follow.
+- **Rejected,** by the owner, 16 December 2026: a second number on the
+  machine, such as 1187, that counts all jobs together. Somebody who reads
+  "patch #15" in the UI would have to look it up before they could find its
+  files.
 
 ### 17. Each command runs in its own transient systemd unit
 
@@ -173,7 +178,7 @@ process, and never through a shell. For each command of a step it starts a
 transient unit over D-Bus, as `systemd-run` does, and watches it.
 
 - **The unit:** `upkeep-<run>-<n>.service` in `upkeep.slice`, such as
-  `upkeep-1187-04.service`. Input is `/dev/null`. `PATH` is
+  `upkeep-patch-15-04.service`. Input is `/dev/null`. `PATH` is
   `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin`, the one the config
   check uses for `#!/usr/bin/env`. `HOME` is `/root`, and `USER` and
   `LOGNAME` are `root`.
@@ -186,7 +191,7 @@ transient unit over D-Bus, as `systemd-run` does, and watches it.
   runs only after it. Whoever starts the unit again, such as Ubuntu's
   `needrestart` after an update of a library, starts nothing.
 - **Output:** stdout and stderr go to one file in the run's folder,
-  `/var/lib/upkeep/runs/1187/04.out`, so their order is kept. The agent reads
+  `/var/lib/upkeep/runs/patch-15/04.out`, so their order is kept. The agent reads
   the file as it grows, stamps each line and sends it. The file is the spool.
 - **Exit code:** at the unit's end (`ExecStopPost=`) `upkeep-agent unit
   ended` writes its result and exit status to `04.exit`.
@@ -391,10 +396,12 @@ jobs:
       - name: failback
         lease: true
         run: [/usr/local/libexec/pg-failback]
+        timeout: 5m
         retry: {every: 30s, for: 15m}
       - name: post-check
         lease: true
         run: [/usr/local/libexec/pg-cluster-ok]
+        timeout: 2m
         retry: {every: 30s, for: 1h}
 ```
 
@@ -425,13 +432,16 @@ them on 15 December 2026. The full text is in
 
 1. **What a failure means.** In a step with the lease: Blocked, and the lease
    stays held. In one without it: Failed, what was done is put back, and the
-   agent takes other jobs.
+   agent takes other jobs. The owner added on 16 December 2026: the same goes
+   for a step up to the point of no return whose first command certainly never
+   started. It has changed nothing, so nobody has to log in because a script
+   was missing. The closing check still decides.
 2. **What puts things back.** `undo: failback` names a later step that also
-   runs when the run ends early: by exit 11 or 12, by an abort, or because a
-   step without the lease failed. `undo: none` says that there is nothing to
-   put back, as after a check.
+   runs when the run ends early: by exit 11 or 12, by an abort, because a step
+   without the lease failed, or because the run was held up (decision 28).
+   `undo: none` says that there is nothing to put back, as after a check.
 3. **The point of no return** is the first step with the lease and without an
-   `undo`. Once it has started, a run can't be aborted. Once its first command
+   `undo`. Once its first command has started, a run can't be aborted. Once that
    has passed, exit 11 means go on and 12 is a failure.
 4. **The closing check** is the last step with the lease, with `retry`, which
    also says that it may run again. The lease is never given back without it:
@@ -557,6 +567,58 @@ Upkeep never gets:
   does harm, and whoever controls the server can start one. Until then
   `remote: false` lets only root on the machine start such a job.
 
+### 26. Root on the machine runs, watches and aborts with `upkeep`
+
+Decided by the owner, 16 December 2026.
+
+- **`upkeep run <job>`** starts a job through the local socket and shows its
+  output until it ends. Ctrl+C only stops watching, and so does a dropped SSH
+  connection: the job carries on, and `upkeep run` says so and how to abort it.
+- **`upkeep abort`** stops the run that is going on, and what was done is put
+  back, with the same rules as Abort in the UI. It is refused after the point
+  of no return.
+- **Why:** a command lives in its own unit (decision 17), so a lost terminal
+  never stopped one. Ctrl+C that does would make two ways to leave behave
+  differently, and people press it out of habit.
+- **Rejected:** Ctrl+C aborts the job.
+
+### 27. The agent's files are always in `/var/lib/upkeep`
+
+Decided by the owner, 16 December 2026.
+
+- **No setting names another place.** The agent's state, its runs and the leases
+  it keeps are in `/var/lib/upkeep` on every machine. `paths.state` and
+  `runs.spool` are gone from the config.
+- **Another disk** is mounted there, or at `runs` in it. The agent's unit waits
+  for either (`RequiresMountsFor=/var/lib/upkeep/runs`, with increment 3b), or the
+  agent would start with an empty directory. A disk that is mounted over files in
+  use hides them in the same way, so they are copied to it first.
+- **Why:** those files say whether the machine is blocked and which run is going
+  on. With a setting, a change of config could make the agent lose a run that was
+  going on, or forget that it was blocked and patch again.
+- **Rejected:** keep the settings, and let a run finish where it started. If both
+  had changed on a blocked machine, the agent would still have forgotten it.
+
+### 28. A run that was held up doesn't patch later
+
+Decided by the owner, 16 December 2026.
+
+- **More than 15 minutes** of standing still before the point of no return, in
+  all, ends the run as Deferred. What was done is put back, and the next run
+  starts with fresh checks. Standing still means that the agent was away or that
+  the disk was full. The time that commands take doesn't count, nor the wait
+  between two tries.
+- **Why:** a run that passes its checks at 02:00, and then waits until 10:00 for
+  room on the disk, would patch and reboot the machine in working hours.
+- **A missed retry.** A step that failed, and missed its next try because the run
+  stood still, ends the run in the same way. Without this, an agent that was away
+  for 10 minutes during a drain would be blocked, and after 20 minutes it
+  wouldn't.
+- **Past that point the run goes on,** however late it is: the machine is half
+  changed, and finishing is the way back.
+- **No setting,** until somebody needs another time.
+- **Rejected:** patch as soon as it is possible again.
+
 ## Proposed: waiting for your OK
 
 ### 16. Revoking a compromised agent
@@ -579,3 +641,8 @@ because every other member checks its peers' services directly.
    that possible. Should Ceph's `patch` use it?
 3. **How people sign in with `upkeepctl`:** OIDC's device flow, or a
    personal API token made in the UI.
+4. **The runs of a machine that was rebuilt.** Its agent starts at `patch #1`
+   again, and the server has a `patch #1` of that agent already. For the
+   increment that sends runs to the server. One way: the agent makes a random ID
+   together with `agent.json` and sends it with Hello, so the server can tell the
+   new `patch #1` from the old one.

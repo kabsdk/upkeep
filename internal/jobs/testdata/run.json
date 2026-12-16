@@ -1,0 +1,139 @@
+{
+  "format": 1,
+  "run": {
+    "job": "k3s",
+    "number": 3
+  },
+  "by": "timer",
+  "started": "2000-01-01T01:00:00+01:00",
+  "boot_id": "one",
+  "plan": {
+    "steps": [
+      {
+        "name": "pre-check",
+        "run": [
+          [
+            "/pre-check"
+          ]
+        ],
+        "timeout": 3600000000000
+      },
+      {
+        "name": "drain",
+        "run": [
+          [
+            "/drain"
+          ]
+        ],
+        "undo": 4,
+        "timeout": 3600000000000,
+        "every": 60000000000,
+        "for": 300000000000
+      },
+      {
+        "name": "patch",
+        "run": [
+          [
+            "/patch",
+            "1"
+          ],
+          [
+            "/patch",
+            "2"
+          ]
+        ],
+        "timeout": 3600000000000,
+        "every": 60000000000,
+        "for": 300000000000
+      },
+      {
+        "name": "reboot",
+        "reboot": "if_requested"
+      },
+      {
+        "name": "uncordon",
+        "run": [
+          [
+            "/uncordon"
+          ]
+        ],
+        "timeout": 3600000000000,
+        "every": 30000000000,
+        "for": 60000000000
+      },
+      {
+        "name": "post-check",
+        "run": [
+          [
+            "/post-check"
+          ]
+        ],
+        "timeout": 3600000000000,
+        "every": 30000000000,
+        "for": 60000000000
+      }
+    ],
+    "lease_from": 1,
+    "lease_to": 6,
+    "no_return": 2,
+    "closing": 5
+  },
+  "phase": "putting back",
+  "step": 4,
+  "try": 1,
+  "next": 0,
+  "command": 3,
+  "running": false,
+  "began": "2000-01-01T01:00:03+01:00",
+  "step_since": "2000-01-01T01:00:02+01:00",
+  "wait_until": "2000-01-01T01:00:33+01:00",
+  "used": 1000000000,
+  "held": true,
+  "reboot_by": "pre-check",
+  "aborted_by": "root",
+  "early": "aborted",
+  "why": "aborted by root",
+  "steps": [
+    {
+      "started": "2000-01-01T01:00:00+01:00",
+      "ended": "2000-01-01T01:00:01+01:00",
+      "tries": 1,
+      "commands": 1,
+      "passed": true
+    },
+    {
+      "started": "2000-01-01T01:00:01+01:00",
+      "ended": "2000-01-01T01:00:02+01:00",
+      "tries": 1,
+      "commands": 1,
+      "passed": true
+    },
+    {},
+    {},
+    {
+      "started": "2000-01-01T01:00:02+01:00",
+      "tries": 1,
+      "commands": 1,
+      "undo": true,
+      "note": "command 03, /uncordon: exit code 1"
+    },
+    {}
+  ],
+  "facts": {
+    "before": {
+      "updates.pending": {
+        "value": "12",
+        "step": "pre-check",
+        "at": "2000-01-01T01:00:01+01:00"
+      }
+    },
+    "after": {
+      "pods": {
+        "value": "3",
+        "step": "drain",
+        "at": "2000-01-01T01:00:02+01:00"
+      }
+    },
+    "dropped": "command 02, line 1: a fact is key=value"
+  }
+}

@@ -14,10 +14,11 @@ import (
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
+	"github.com/kabsdk/upkeep/internal/durable"
 )
 
 // A command's unit runs the agent's own program three times, each with the start of the command's file names, such as
-// /var/lib/upkeep/runs/1187/04. The argv isn't in the unit: systemd writes a unit to a file, and after a daemon-reload
+// /var/lib/upkeep/runs/patch-15/04. The argv isn't in the unit: systemd writes a unit to a file, and after a daemon-reload
 // reads some characters in it, $ among them, in another way than it wrote them.
 //
 //	upkeep-agent unit run BASE        ExecStart=      becomes the command
@@ -58,8 +59,11 @@ func withdraw(base string) bool {
 	return ok
 }
 
-// errWritten is an error that the exit file tells already.
-var errWritten = errors.New("the exit file says why")
+var (
+	// errWritten is an error that the exit file tells already.
+	errWritten = errors.New("the exit file says why")
+	errTwice   = errors.New("it was started or stopped before, and no command is started twice")
+)
 
 // UnitCommand is what upkeep-agent unit does, and gives its exit code. systemd runs it, never a person. When it starts
 // a command it doesn't come back: the process is the command's then.
@@ -96,23 +100,29 @@ func UnitCommand(args []string, files agentconfig.Files, getenv func(string) str
 // become runs the command in place of this process, with its environment and its output file. Only an error comes back,
 // and it is written to the exit file here: ended couldn't tell it from the command's own exit code.
 func become(base string, files agentconfig.Files) error {
+	// First of all. The agent may ask systemd twice, if the first answer got lost: only the unit that has claimed the
+	// command may say that it couldn't be started, because then no other can start it.
+	if err := claim(base); err != nil {
+		return err
+	}
 	// Opened here and not by systemd. On a machine with SELinux systemd may write only in some directories, and start
 	// programs only from some. This process, a service without limits of its own, may do both anywhere.
 	out, err := os.OpenFile(base+".out", os.O_WRONLY|os.O_APPEND, 0)
-	if err != nil {
-		return err
-	}
-	argv, err := claim(base)
-	if errors.Is(err, fs.ErrNotExist) {
-		return errors.New("it was started or stopped before, and no command is started twice")
+	var argv []string
+	if err == nil {
+		argv, err = readArgv(base)
 	}
 	if err == nil {
 		err = files.CheckProgram(argv[0]) // checked before systemd was asked, which may be a minute ago
 	}
 	if err == nil {
+		// On disk before the command does anything: if it takes the machine down, nobody must read that it never started.
+		err = durable.Sync(filepath.Dir(base))
+	}
+	if err == nil {
 		err = execTo(out, argv)
 	}
-	if w := writeRecord(base, record{Result: "exec", Error: err.Error(), At: time.Now().UTC()}); w != nil {
+	if w := writeRecord(base, record{Result: resultExec, Error: err.Error(), At: time.Now().UTC()}); w != nil {
 		return errors.Join(err, w)
 	}
 	return errWritten
@@ -129,22 +139,32 @@ func execTo(out *os.File, argv []string) error {
 	return fmt.Errorf("%s: %w", argv[0], syscall.Exec(argv[0], argv, env))
 }
 
-// claim reads the argv, and notes that the command has started. A second time, there is nothing to claim.
-func claim(base string) ([]string, error) {
-	f, err := os.Open(base + "." + todoExt)
+// claim takes the command for this process: no other can start it then. One that has ended already can't be claimed
+// either, also when the start of its unit failed before it could claim it.
+func claim(base string) error {
+	if _, err := os.Lstat(base + ".exit"); err == nil {
+		return errTwice
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	ok, err := move(base, todoExt, cmdExt)
+	if err == nil && !ok {
+		return errTwice
+	}
+	return err
+}
+
+// readArgv reads the argv of a command that was claimed.
+func readArgv(base string) ([]string, error) {
+	b, err := os.ReadFile(base + "." + cmdExt)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
 	var argv []string
-	if err := json.NewDecoder(f).Decode(&argv); err != nil || len(argv) == 0 {
+	if err := json.Unmarshal(b, &argv); err != nil || len(argv) == 0 {
 		return nil, fmt.Errorf("its argv can't be read: %v", err)
 	}
-	if err := os.Rename(base+"."+todoExt, base+"."+cmdExt); err != nil {
-		return nil, err
-	}
-	// On disk before the command does anything: if it takes the machine down, nobody must read that it never started.
-	return argv, syncFile(filepath.Dir(base))
+	return argv, nil
 }
 
 // stopping runs when systemd is about to stop what is left of a unit. Without $MAINPID the command has ended by itself,
@@ -172,7 +192,7 @@ func stopping(base string, getenv func(string) string) error {
 
 // record is what an exit file holds: what systemd said about the command, as it said it, or why it wasn't started.
 type record struct {
-	Result  string    `json:"result"`            // $SERVICE_RESULT, such as success, exit-code, signal or timeout
+	Result  string    `json:"result"`            // $SERVICE_RESULT, such as success, exit-code, signal or timeout; or one of ours
 	Code    string    `json:"code"`              // $EXIT_CODE: exited, killed or dumped; empty when no process was started
 	Status  string    `json:"status"`            // $EXIT_STATUS: the exit code, or the signal's name without SIG
 	Stopped bool      `json:"stopped,omitempty"` // it was stopped before it was done, and not at its timeout
@@ -180,6 +200,15 @@ type record struct {
 	Error   string    `json:"error,omitempty"`   // why the program couldn't be run
 	At      time.Time `json:"at"`
 }
+
+// What a record's result says when systemd has nothing to say about the command, because it wasn't started. Error says
+// why.
+const (
+	resultStart = "start" // systemd wouldn't start it, or couldn't be reached
+	resultExec  = "exec"  // the program can't be run
+	resultNever = "never" // its unit is gone, and nobody knows why
+	resultTaken = "taken" // there is a unit of its name already, and who knows what that does
+)
 
 // ended writes how the command ended, when its last process is gone. systemd says how in the environment.
 func ended(base string, getenv func(string) string, now time.Time) error {
@@ -215,34 +244,7 @@ func writeRecord(base string, rec record) error {
 	if err := os.Rename(tmp, path); err != nil {
 		return err
 	}
-	return errors.Join(syncFile(path), syncFile(filepath.Dir(path)), syncFile(base+".out"))
-}
-
-// writeFile writes a file that is either there with all of its data or not there, whenever the machine goes down.
-func writeFile(path string, data []byte) error {
-	tmp := path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = f.Write(data)
-	if err := errors.Join(err, f.Sync(), f.Close()); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		return err
-	}
-	return syncFile(filepath.Dir(path))
-}
-
-// syncFile waits until a file, or the names in a directory, are on the disk.
-func syncFile(path string) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	return f.Sync()
+	return errors.Join(durable.Sync(path), durable.Sync(filepath.Dir(path)), durable.Sync(base+".out"))
 }
 
 const maxRecord = 64 << 10
