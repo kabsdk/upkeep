@@ -51,8 +51,8 @@ func Daemon(ctx context.Context, log *slog.Logger) error {
 		if err != nil {
 			log.Warn("can't tell whether systemd has read the agent's service file since it changed", "error", err)
 		}
-		if old {
-			f.sum = [sha256.Size]byte{} // the agent runs with one that isn't there any more
+		if old || err != nil {
+			f.sum = [sha256.Size]byte{} // the agent may run with one that isn't there any more
 		}
 		files = append(files, f)
 	}

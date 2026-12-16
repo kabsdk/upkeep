@@ -223,15 +223,16 @@ grep -q '^Changed:  /etc/upkeep/agent.yaml' <<<"$(upkeep status)" || fail "5: up
 play "$work/5r.log" -e "$jobs5" || { cat "$work/5r.log"; fail "5: the run for the restart failed"; }
 [ "$(changed "$work/5r.log")" = 1 ] || { cat "$work/5r.log"; fail "5: want exactly one change, the restart"; }
 if grep -q '^Changed:' <<<"$(upkeep status)"; then fail "5: the agent wasn't restarted"; fi
-# One that listens on the socket of the config before this one, and one that runs with the service before this one, which
-# systemd has read again since, as it does when any package is installed.
+# One that listens on the socket of the config before this one, and one that runs with the service before this one: it
+# started when the new file was there and systemd hadn't read it yet. Since then systemd has, as it does when any package
+# is installed.
 docker exec "$name" sh -c 'cd /etc/upkeep && echo "local_socket: /run/upkeep/other.sock" >>agent.yaml && systemctl restart upkeep-agent && cp -p /root/agent.yaml .'
 upkeep status >/dev/null && fail "5: the agent still listens on the same socket"
 play "$work/5s.log" -e "$jobs5" || { cat "$work/5s.log"; fail "5: the run failed with an agent on another socket"; }
 [ "$(changed "$work/5s.log")" = 1 ] || { cat "$work/5s.log"; fail "5: want exactly one change, the restart, with another socket"; }
 upkeep status >/dev/null || fail "5: the agent doesn't answer on its new socket"
 docker exec "$name" sh -c 'cd /etc/systemd/system && cp -p upkeep-agent.service /root/ && echo "Environment=OLD=1" >/root/old && sed -i "/^Type=/r /root/old" upkeep-agent.service &&
-	systemctl daemon-reload && systemctl restart upkeep-agent && cp -p /root/upkeep-agent.service . && systemctl daemon-reload'
+	systemctl daemon-reload && cp -p /root/upkeep-agent.service . && touch upkeep-agent.service && systemctl restart upkeep-agent && systemctl daemon-reload'
 play "$work/5uc.log" --check -e "$jobs5" || { cat "$work/5uc.log"; fail "5: check mode failed with an older service"; }
 [ "$(changed "$work/5uc.log")" = 1 ] || { cat "$work/5uc.log"; fail "5: check mode doesn't say that the agent would restart"; }
 docker exec "$name" sh -c 'grep -qz OLD=1 "/proc/$(systemctl show -p MainPID --value upkeep-agent)/environ"' || fail "5: the agent doesn't run with the older service"
