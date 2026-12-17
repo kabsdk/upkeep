@@ -499,11 +499,11 @@ Decided by the owner, 15 December 2026.
   the schedule, or turning the switch off, clears it too. Starts that were
   missed aren't made up.
 - **What doesn't,** changed by the owner on 16 December 2026: `upkeep unblock`,
-  which cleared it at first, and a run with nothing to do or with a reboot
-  pending. They say that the machine is healthy, not that the update is good.
-  Somebody who holds a bad package back on ldap01 and unblocks it would
-  otherwise send that package to ldap02. Upkeep can't know what was updated
-  (decision 1), so a person says it with Resume.
+  which cleared it at first. And, decided by the owner on 17 December 2026, a run
+  with nothing to do or with a reboot pending. They say that the machine is
+  healthy, not that the update is good. Somebody who holds a bad package back on
+  ldap01 and unblocks it would otherwise send that package to ldap02. Upkeep can't
+  know what was updated (decision 1), so a person says it with Resume.
 - **What Succeeded proves:** that the job did its work there, and that the machine
   passed its checks afterwards. Not that it installed the same update. So whoever
   holds a package back on one member holds it back on the others first, before the

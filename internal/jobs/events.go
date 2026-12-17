@@ -125,7 +125,7 @@ func (r *Run) verdict(now time.Time) Event {
 		case r.Plan.Closing < 0:
 			e.Text = "the agent takes every job again"
 		default:
-			e.Text = "the closing check passed, so the agent takes every job again"
+			e.Text = "the closing check passed" + WithWarning(r.warned()) + ", so the agent takes every job again"
 		}
 	}
 	if r.Why != "" {

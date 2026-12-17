@@ -89,6 +89,7 @@
   ansible.builtin.assert:
     that: >-
       not _upkeep_agent_command.stat.exists
+      or _upkeep_agent_command.stat.lnk_target | default('') == 'upkeep-agent'
       or _upkeep_agent_command.stat.lnk_source | default('') == '/usr/bin/upkeep-agent'
     fail_msg: >-
       /usr/bin/upkeep is there already, and isn't the link to upkeep-agent that this role makes, but

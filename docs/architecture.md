@@ -560,15 +560,16 @@ service Upkeep {
 ```
 
 The agent numbers its runs, because root can start one while the server is
-down: `Accepted` says which run a request became. The highest number of a request
-that the agent has seen is in `agent.json`, with the answer, and is written there
-before a run starts. One that it refused counts too. A request with that number
-again, because the answer was lost or the agent restarted, gets the same answer,
-also after a reboot. One with a lower number, or a new one with an older boot ID,
-is refused. So nothing starts twice. `Hello` says that number, so that a server
-that was restored from an older backup goes on after it. `Ack` tells the agent
-which output the Upkeep server has stored, so the agent can drop it from its
-spool.
+down: `Accepted` says which run a request became. The number of the last request
+is in `agent.json`, with the answer, and is written there before a run starts.
+One that the agent refused counts too. `Hello` says that number, and the next
+request has the one after it, also from a server that was restored from an older
+backup. The same number again, because the answer was lost or the agent
+restarted, gets the same answer, also after a reboot. So nothing starts twice.
+Any other number is refused and not written down, or a hijacked server could use
+them all up. A new request with an older boot ID is refused too. `Ack` tells the
+agent which output the Upkeep server has stored, so the agent can drop it from
+its spool.
 
 The Upkeep server doesn't dial because then every machine, Ceph and storage01
 included, would listen on a port and need a server certificate, and the Upkeep

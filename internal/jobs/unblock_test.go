@@ -143,7 +143,7 @@ unchecked-3: the agent takes every job again: nothing was checked, because job u
 			delete(m.cfg.Jobs, "patch")
 			m.up()
 			_, err := m.Unblock("root")
-			refuses(t, err, "it was blocked by patch #1, and the config that the agent runs with has no job patch any more")
+			refuses(t, err, "it was blocked by patch #1, and the config that the agent runs with has no job patch any more. Put the job back in /etc/upkeep/agent.yaml, and then: ")
 			m.down()
 			m.cfg.Jobs["patch"] = job
 			job.Steps[3].Run[0][0] = "/repaired"
@@ -206,13 +206,45 @@ unchecked-3: the agent takes every job again: nothing was checked, because job u
 	}
 }
 
+// An agent.json of an older version doesn't name the closing check. The run does.
+func TestUnblockAfterUpdate(t *testing.T) {
+	for _, job := range []string{"patch", "unchecked"} {
+		t.Run(job, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m := newMachine(t)
+				m.cmds.exits["patch"] = []int{1}
+				m.up()
+				m.start(job)
+				m.Wait()
+				m.down()
+				m.agent.Blocked.Closing = nil
+				if err := writeJSON(m.agentFile(), m.agent); err != nil {
+					t.Fatal(err)
+				}
+				if job == "patch" {
+					m.cfg.Jobs[job].Steps[3].Retry = nil
+				}
+				m.up()
+				defer m.down()
+				_, err := m.Unblock("root")
+				m.Wait()
+				if job == "patch" {
+					refuses(t, err, "step post-check has no retry")
+				} else if err != nil || m.agent.Blocked != nil {
+					t.Errorf("err = %v; blocked: %+v", err, m.agent.Blocked)
+				}
+			})
+		})
+	}
+}
+
 // The agent can't carry on with a run whose file it can't read. agent.json still says whether that had a closing check.
 // Without that too, only a check will do, whatever it is called.
 func TestUnblockUnreadable(t *testing.T) {
 	for _, c := range []struct {
 		job    string
 		forget bool
-	}{{"patch", false}, {"patch", true}, {"backup", false}, {"backup", true}} {
+	}{{"patch", false}, {"patch", true}, {"move", true}, {"backup", false}, {"backup", true}} {
 		t.Run(fmt.Sprintf("%s, without agent.json: %t", c.job, c.forget), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				m := newMachine(t)
@@ -228,16 +260,20 @@ func TestUnblockUnreadable(t *testing.T) {
 				}
 				j := m.cfg.Jobs[c.job]
 				check := *testConfig(t).Jobs["patch"].Steps[3]
-				if c.job == "patch" {
+				if c.job != "backup" {
 					j.Steps[3].Retry = nil
 				}
 				m.up()
 				m.Wait()
 				ran := len(m.cmds.all)
 				switch _, err := m.Unblock("root"); {
-				case c.forget:
+				case c.forget && c.job != "backup": // move has no point of no return, so there the check needs undo: none
 					refuses(t, err, "it was blocked by "+id.Title()+", and nobody knows any more whether that had a closing check")
+					refuses(t, err, "Let its last step with the lease be a check, with undo: none and retry, in /etc/upkeep/agent.yaml")
+					j.Steps[3].Undo, j.Steps[3].Retry = agentconfig.UndoNone, check.Retry
+				case c.forget:
 					refuses(t, err, "Give it a last step that checks the machine, with lease: true, undo: none and retry, in /etc/upkeep/agent.yaml")
+					refuses(t, err, "sudo upkeep unblock. Take the step out again afterwards")
 					check.Name, check.Undo, check.Run = "healthy", agentconfig.UndoNone, agentconfig.Run{{"/healthy"}}
 					j.Steps = append(j.Steps, &check)
 				case c.job == "patch":
@@ -246,7 +282,7 @@ func TestUnblockUnreadable(t *testing.T) {
 				case err != nil:
 					t.Error(err)
 				}
-				if c.job == "patch" || c.forget {
+				if c.job != "backup" || c.forget {
 					m.down()
 					m.up()
 					m.unblock()
@@ -292,6 +328,18 @@ patch-1: step pre-check passed in 2s
 				t.Errorf("%+v", v)
 			}
 		}
+		// Nor does an unblock pass without a word about it.
+		m.cmds.set(func(f *fakeCommands) { f.notes = map[string]string{"post-check": lost}; f.exits["patch"] = []int{1} })
+		m.up()
+		m.start("patch")
+		m.Wait()
+		m.unblock()
+		m.Wait()
+		m.down()
+		if last := m.events[len(m.events)-1].Text; last != "the closing check passed, with a warning at step post-check, so the agent takes every job again" {
+			t.Error(last)
+		}
+		m.cmds.set(func(f *fakeCommands) { f.notes = map[string]string{"pre-check": lost} })
 		// A step that failed all the same has no warning beside its failure.
 		m.cmds.set(func(f *fakeCommands) { f.exits["pre-check"] = []int{0, 1} })
 		m.up()

@@ -303,10 +303,11 @@ if docker exec "$name" test -e /etc/upkeep/agent.yaml.new; then fail "8: the cop
 [ "$(docker exec "$name" sha256sum /usr/bin/upkeep-agent)" = "$before" ] || fail "8: the installed program changed"
 [ "$(pid)" = "$was" ] || fail "8: the agent was restarted"
 for other in "cp /bin/true" "ln -s /bin/true"; do
+	if [ "$other" = "cp /bin/true" ]; then what="a file or directory of its own"; else what="a link to /bin/true"; fi
 	docker exec "$name" sh -c "rm /usr/bin/upkeep && $other /usr/bin/upkeep"
 	for check in "" --check; do
 		if play "$work/8u.log" $check -e "$jobs5" -e "upkeep_agent_binary=$work/newer"; then fail "8: another /usr/bin/upkeep was replaced ($other)"; fi
-		grep -q "/usr/bin/upkeep is there already, and isn't the link to upkeep-agent that this role makes, but a" "$work/8u.log" || { cat "$work/8u.log"; fail "8: no message for another /usr/bin/upkeep ($other)"; }
+		grep -q "/usr/bin/upkeep is there already, and isn't the link to upkeep-agent that this role makes, but $what" "$work/8u.log" || { cat "$work/8u.log"; fail "8: no message for another /usr/bin/upkeep ($other)"; }
 	done
 done
 for link in /usr/bin/upkeep-agent ../bin/upkeep-agent; do
@@ -314,6 +315,10 @@ for link in /usr/bin/upkeep-agent ../bin/upkeep-agent; do
 	play "$work/8l.log" -e "$jobs5" || { cat "$work/8l.log"; fail "8: the run failed with a link to $link"; }
 	[ "$(changed "$work/8l.log")" = 1 ] || { cat "$work/8l.log"; fail "8: want exactly one change, the link to $link"; }
 done
+# The program may be a link itself: then the role's own link leads somewhere else.
+docker exec "$name" sh -c 'mv /usr/bin/upkeep-agent /opt/ && ln -s /opt/upkeep-agent /usr/bin/upkeep-agent'
+play "$work/8p.log" -e "$jobs5" || { cat "$work/8p.log"; fail "8: the run refused its own link, because the program is a link"; }
+if docker exec "$name" test -L /usr/bin/upkeep-agent; then fail "8: the program is still a link"; fi
 ok "8: an agent program that can't run on the machine, or can't use its config, is refused, and the old one stays"
 
 # 9. A new program, and a new job, while a job runs.

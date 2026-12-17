@@ -78,8 +78,8 @@ type Block struct {
 	Run   runner.RunID `json:"run"`
 	Why   string       `json:"why"`
 	Since time.Time    `json:"since"`
-	// The name of the run's closing check, empty if it had none. Only that check unblocks the agent. nil if nobody knows,
-	// because both agent.json and the run's own file were lost.
+	// The name of the run's closing check, empty if it had none. Only that check unblocks the agent. nil if an older
+	// version of the agent wrote this, or if both agent.json and the run's own file were lost, and then nobody knows.
 	Closing *string `json:"closing,omitempty"`
 }
 
@@ -310,14 +310,23 @@ func (e *Engine) unblock(by string) (runner.RunID, error) {
 	const again = "in %s, and then: sudo upkeep-agent check-config && sudo systemctl restart upkeep-agent && sudo upkeep unblock"
 	j, ok := e.cfg.Jobs[b.Run.Job]
 	if !ok {
-		return none, refused("it was blocked by %s, and the config that the agent runs with has no job %s any more, so its closing "+
-			"check can't run. Put the job back "+again, b.Run.Title(), b.Run.Job, agentconfig.DefaultPath)
+		return none, refused("it was blocked by %s, and the config that the agent runs with has no job %s any more. Put the job back "+again,
+			b.Run.Title(), b.Run.Job, agentconfig.DefaultPath)
 	}
-	switch c := b.Closing; {
+	c := b.Closing
+	if c == nil { // an older version of the agent wrote agent.json, or it was lost
+		if r, err := e.load(b.Run); err == nil {
+			c = r.closing()
+		}
+	}
+	switch {
 	case c == nil && j.ClosingCheck() < 0:
+		repair, after := "Let its last step with the lease be a check, with undo: none and retry, ", ""
+		if _, to := j.LeaseSteps(); to == 0 {
+			repair, after = "Give it a last step that checks the machine, with lease: true, undo: none and retry, ", ". Take the step out again afterwards"
+		}
 		return none, refused("it was blocked by %s, and nobody knows any more whether that had a closing check, which would "+
-			"have to pass. Job %s has none in the config that the agent runs with. Give it a last step that checks the machine, "+
-			"with lease: true, undo: none and retry, "+again, b.Run.Title(), b.Run.Job, agentconfig.DefaultPath)
+			"have to pass. Job %s has none in the config that the agent runs with. "+repair+again+after, b.Run.Title(), b.Run.Job, agentconfig.DefaultPath)
 	case c != nil && *c != "":
 		if why := j.WhyNotClosing(*c); why != "" {
 			return none, refused("it was blocked by %s, and only its closing check, step %s, can unblock it. In the config that "+
