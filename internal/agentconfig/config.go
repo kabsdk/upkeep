@@ -42,12 +42,16 @@ type Server struct {
 	Address string `yaml:"address"` // host:port; name:8443 if left out
 }
 
-// TLS names the agent's certificate files, all written by Ansible.
+// TLS names the agent's certificate files.
 type TLS struct {
-	CA   string `yaml:"ca"`
+	CA string `yaml:"ca"`
+	// The connection's. The part of the agent that talks to the network has these two, and no other.
 	Cert string `yaml:"cert"`
 	Key  string `yaml:"key"`
-	CRL  string `yaml:"crl"`
+	// Those that sign this machine's lease messages. They never leave the agent's root process.
+	LeaseCert string `yaml:"lease_cert"`
+	LeaseKey  string `yaml:"lease_key"`
+	CRL       string `yaml:"crl"`
 }
 
 // Connection is how the agent keeps its stream open.
@@ -344,6 +348,8 @@ const (
 	defaultCA           = "/etc/upkeep/tls/ca.pem"
 	defaultCert         = "/etc/upkeep/tls/agent.pem"
 	defaultKey          = "/etc/upkeep/tls/agent.key"
+	defaultLeaseCert    = "/etc/upkeep/tls/lease.pem"
+	defaultLeaseKey     = "/etc/upkeep/tls/lease.key"
 	defaultCRL          = "/etc/upkeep/tls/crl.pem"
 )
 
@@ -354,6 +360,8 @@ func (c *Config) applyDefaults() {
 	str(&c.TLS.CA, defaultCA)
 	str(&c.TLS.Cert, defaultCert)
 	str(&c.TLS.Key, defaultKey)
+	str(&c.TLS.LeaseCert, defaultLeaseCert)
+	str(&c.TLS.LeaseKey, defaultLeaseKey)
 	str(&c.TLS.CRL, defaultCRL)
 	c.Connection.Keepalive.orDefault(defaultKeepalive)
 	c.Connection.ReconnectMin.orDefault(defaultReconnectMin)

@@ -224,7 +224,7 @@ func check(c *Config, f Files, r *Report) {
 		r.problem("agent_name", "%s", msg)
 	}
 	checkServer(c, r)
-	checkTLS(c, f, r)
+	c.identity(f, r)
 	checkPositive(r, "connection.keepalive", c.Connection.Keepalive)
 	checkPositive(r, "connection.reconnect_min", c.Connection.ReconnectMin)
 	checkPositive(r, "connection.reconnect_max", c.Connection.ReconnectMax)
@@ -294,31 +294,6 @@ func checkServer(c *Config, r *Report) {
 	}
 	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
 		r.problem("upkeep_server.address", "%q has no valid port; the Upkeep server listens on 8443", s.Address)
-	}
-}
-
-func checkTLS(c *Config, f Files, r *Report) {
-	files := []struct {
-		field, path string
-		k           kind
-	}{
-		{"tls.ca", c.TLS.CA, readable},
-		{"tls.cert", c.TLS.Cert, readable},
-		{"tls.key", c.TLS.Key, private},
-		{"tls.crl", c.TLS.CRL, readable},
-	}
-	for _, t := range files {
-		if !cleanPath(r, t.field, t.path) {
-			continue
-		}
-		err := f.trusted(t.path, t.k)
-		switch {
-		case errors.Is(err, errNotExist):
-			// The agent still runs jobs from the local socket without them; it can't connect until they are there.
-			r.warn(t.field, "%v; the agent won't connect to the Upkeep server until it does", err)
-		case err != nil:
-			r.problem(t.field, "%v", err)
-		}
 	}
 }
 

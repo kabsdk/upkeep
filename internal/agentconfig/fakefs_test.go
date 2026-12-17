@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+
+	"github.com/kabsdk/upkeep/internal/identity/identitytest"
 )
 
 // fakeFS is a file system for tests: paths to entries. Directories that aren't listed don't exist.
@@ -71,7 +73,9 @@ func (m fakeFS) script(p, head string) fakeFS {
 	return m.add(p, fakeEntry{mode: 0o755, head: head})
 }
 
-func (m fakeFS) files() Files { return Files{FS: m, Owner: 0, Top: "/"} }
+func (m fakeFS) files() Files {
+	return Files{FS: m, Owner: 0, Top: "/", Now: func() time.Time { return identitytest.Now }}
+}
 
 type fakeInfo struct {
 	name string

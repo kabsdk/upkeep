@@ -2,6 +2,7 @@
 //
 //	upkeep-agent daemon                run the agent, as the upkeep-agent service does
 //	upkeep-agent check-config [FILE]   check the config, /etc/upkeep/agent.yaml if no FILE is given, or stdin for -
+//	upkeep-agent certificates          how it is with the agent's certificates; with --requests, what has to be signed
 //	upkeep-agent version               print the version
 //
 // check-config exits 0 when the config can be used, 1 when it can't, and 2 when it was called wrongly or couldn't
@@ -35,6 +36,9 @@ import (
 const usage = `Usage:
   upkeep-agent daemon                run the agent; the service upkeep-agent does this
   upkeep-agent check-config [FILE]   check the agent's config (default ` + agentconfig.DefaultPath + `; - for stdin)
+  upkeep-agent certificates          show until when the agent's certificates are good
+  upkeep-agent certificates --requests
+                                     make the keys that aren't there yet, and print as JSON what the CA has to sign
   upkeep-agent version               print the version
 `
 
@@ -68,6 +72,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return checkConfigData(stdin, agentconfig.Machine, stdout, stderr)
 		}
 		return checkConfig(path, agentconfig.Machine, stdout, stderr)
+	case "certificates":
+		if len(args) > 2 || len(args) == 2 && args[1] != "--requests" {
+			fmt.Fprint(stderr, usage)
+			return 2
+		}
+		return certificates(agentconfig.DefaultPath, agentconfig.Machine, len(args) == 2, stdout, stderr)
 	case "daemon":
 		if len(args) > 1 {
 			fmt.Fprint(stderr, usage)

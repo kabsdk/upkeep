@@ -6,8 +6,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
+	"github.com/kabsdk/upkeep/internal/identity/identitytest"
 )
 
 // machine makes a directory with the scripts a config names, and the agent's certificates, owned by the test's user.
@@ -16,18 +18,38 @@ func machine(t *testing.T) (string, agentconfig.Files) {
 	dir := t.TempDir()
 	for name, mode := range map[string]os.FileMode{
 		"jobs/dnf-check": 0o755, "jobs/dnf-patch": 0o755, "checks/tcp": 0o755,
-		"tls/ca.pem": 0o644, "tls/agent.pem": 0o644, "tls/agent.key": 0o600, "tls/crl.pem": 0o644,
+		"tls/ca.pem": 0o644, "tls/agent.pem": 0o644, "tls/agent.key": 0o600, "tls/lease.pem": 0o644, "tls/lease.key": 0o600, "tls/crl.pem": 0o644,
 	} {
 		p := filepath.Join(dir, name)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(p, []byte("x\n"), mode); err != nil {
+		data := []byte("x\n")
+		if tls := tlsFiles[name]; tls != nil {
+			data = tls
+		}
+		if err := os.WriteFile(p, data, mode); err != nil {
 			t.Fatal(err)
 		}
 	}
-	return dir, agentconfig.Files{FS: agentconfig.OS, Owner: uint32(os.Getuid()), Top: dir}
+	return dir, agentconfig.Files{FS: agentconfig.OS, Owner: uint32(os.Getuid()), Top: dir, Now: func() time.Time { return identitytest.Now }}
 }
+
+// tlsFiles are what the CA and the machine of these tests have.
+var (
+	testCA     = identitytest.New("Upkeep CA")
+	agentKey   = identitytest.Key()
+	leaseKey   = identitytest.Key()
+	testMember = "web01.infra.example.com"
+	tlsFiles   = map[string][]byte{
+		"tls/ca.pem":    identitytest.PEM(testCA.Cert),
+		"tls/crl.pem":   testCA.Revoke(),
+		"tls/agent.key": identitytest.KeyPEM(agentKey),
+		"tls/lease.key": identitytest.KeyPEM(leaseKey),
+		"tls/agent.pem": identitytest.PEM(testCA.Issue(testMember, &agentKey.PublicKey, identitytest.ForClient)),
+		"tls/lease.pem": identitytest.PEM(testCA.Issue(testMember, &leaseKey.PublicKey, identitytest.ForLeases)),
+	}
+)
 
 func writeConfig(t *testing.T, dir, body string) string {
 	t.Helper()
@@ -42,7 +64,7 @@ func writeConfig(t *testing.T, dir, body string) string {
 const config = `version: 1
 agent_name: web01.infra.example.com
 upkeep_server: {name: patch01.infra.example.com}
-tls: {ca: @/tls/ca.pem, cert: @/tls/agent.pem, key: @/tls/agent.key, crl: @/tls/crl.pem}
+tls: {ca: @/tls/ca.pem, cert: @/tls/agent.pem, key: @/tls/agent.key, lease_cert: @/tls/lease.pem, lease_key: @/tls/lease.key, crl: @/tls/crl.pem}
 jobs:
   find-updates:
     steps:
