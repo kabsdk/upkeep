@@ -493,7 +493,7 @@ shared checks, and the lease is over if they pass:
 - Only the step that was the closing check when the job blocked the agent can
   unblock it. `agent.json` has its name. If that step isn't the closing check in
   the config any more, the unblock is refused, and says why: a `retry` that
-  somebody took out mustn't give the lease back unchecked, and a patch that has
+  somebody took out mustn't end the lease unchecked, and a patch that has
   become the last step with the lease mustn't run as the check.
 - Only if the job had no closing check when it blocked the agent is it unblocked
   unchecked, at once, and its run says so. If the config has one by now, that
@@ -721,7 +721,7 @@ of every run, so a machine that changed under an unchanged config is found.
   installed config that others can write, and an argument that is a program,
   which may have been meant as a second command. Also a step with
   one try right after a reboot, and what looks like a forgotten `lease: true`:
-  a step after the lease is given back, a step in a group with something to put
+  a step after the lease is over, a step in a group with something to put
   back, a reboot that only steps without the lease could ask for, and a job
   without a closing check. `lease: false` on the step answers the question. The agent still runs local jobs,
   and says what it can't do.
