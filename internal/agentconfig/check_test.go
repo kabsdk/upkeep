@@ -236,6 +236,7 @@ func TestProblems(t *testing.T) {
 			"isn't a window"},
 		{"an empty window", "jobs:", "reboot_limit: {window: \"02:00-02:00\"}\njobs:", "reboot_limit.window",
 			"starts and ends at the same time"},
+		{"runs for minutes", "jobs:", "runs: {keep: 30m}\njobs:", "runs.keep", "30m is too short; at least 1d"},
 		{"a tiny output limit", "jobs:", "runs: {max_output: 1KB}\njobs:", "runs.max_output", "too small"},
 		{"a relative path", "jobs:", "metrics: {textfile: upkeep.prom}\njobs:", "metrics.textfile", "isn't a clean absolute path"},
 		{"a NUL in a path", "jobs:", "metrics: {textfile: \"/run/upkeep\\0x.prom\"}\njobs:", "metrics.textfile", "NUL"},

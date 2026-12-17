@@ -3,7 +3,6 @@ package jobs
 import (
 	"bytes"
 	"errors"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -74,6 +73,31 @@ func TestTrim(t *testing.T) {
 	})
 }
 
+// Also when the agent can't read the run, and only waits for its last command to end.
+func TestTrimUnreadable(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMachine(t)
+		m.cmds.over = 3 << 20
+		m.up()
+		id := m.start("patch")
+		time.Sleep(500 * time.Millisecond)
+		m.down()
+		if err := os.WriteFile(m.runFile(id), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		m.up()
+		defer m.down()
+		m.Wait()
+		if got := m.cmds.trims; !slices.Equal(got, []string{"trim patch-1 to 5242880", "patch-1 in place"}) {
+			t.Errorf("%q", got)
+		}
+		const want = "patch-1: its commands wrote more than runs.max_output, 5MB, so 3MB was cut out of the middle\npatch-1: blocked: "
+		if got := m.told(); strings.Count(got, want) != 1 {
+			t.Errorf("got\n%s", got)
+		}
+	})
+}
+
 // That the output can't be cut is no reason for a run not to end.
 func TestTrimFails(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -96,6 +120,8 @@ func TestTrimFails(t *testing.T) {
 func TestOldRuns(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
+		var log bytes.Buffer
+		m.logs = &log
 		m.cfg.Runs.Keep = agentconfig.Duration{Duration: 10 * 24 * time.Hour}
 		m.up()
 		for range 3 {
@@ -165,8 +191,6 @@ func TestOldRuns(t *testing.T) {
 		}
 		m.Wait()
 
-		var log bytes.Buffer
-		m.log = slog.New(slog.NewTextHandler(&log, nil))
 		changed(2*keep, "backup-4")
 		time.Sleep(4 * time.Hour) // nobody has to do anything for it
 		synctest.Wait()
@@ -174,7 +198,7 @@ func TestOldRuns(t *testing.T) {
 		if got := there(); got != want {
 			t.Errorf("got  %s\nwant %s", got, want)
 		}
-		if got := log.String(); !strings.Contains(got, "deleted what is older than runs.keep, 10d: ") || strings.Count(got, "#") != 7 || !strings.Contains(got, "patch #1") {
+		if got := log.String(); strings.Count(got, `msg="deleted, as it is older than runs.keep, 10d" run=`) != 7 || !strings.Contains(got, " run=patch-1 job=patch\n") {
 			t.Errorf("the log says %s", got)
 		}
 		if s, err := m.Status(); err != nil || *s.Jobs[slices.IndexFunc(s.Jobs, func(l LastRun) bool { return l.Job == "patch" })].Run != s.Blocked[0].Run {
@@ -213,6 +237,7 @@ func TestNeededRuns(t *testing.T) {
 		m.start("patch")
 		m.Wait()
 		going := m.start("backup")
+		synctest.Wait() // else it may write into the folder after Chtimes
 		byHand := runner.RunID{Job: "backup", Number: 9}
 		if err := os.Mkdir(m.cmds.Dir(byHand), 0o700); err != nil {
 			t.Fatal(err)

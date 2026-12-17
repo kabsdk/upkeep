@@ -472,12 +472,13 @@ the agent for 30 days.
 
 **How much the agent keeps** is `runs.max_output`, 5MB unless the config says
 otherwise, for all that the commands of one run write. The run keeps the first
-half of that and the last half, and the middle is cut:
+half of that and the last half, and the middle is cut. The last 4KB of every
+command stay too, beyond the limit, so that one that failed still says why:
 
-- **While the run goes on,** the agent gives the disk back the blocks of the
-  middle, a few times a second, also in the files of the commands before. So a
-  script that loops doesn't fill the disk, and doesn't notice. Somebody who looks
-  into a file then may find zeros in the middle.
+- **While a command writes,** the agent gives the disk back the blocks of its
+  middle, a few times a second. What has to go of the commands before it goes when
+  the next one starts. So a script that loops doesn't fill the disk, and doesn't
+  notice. Somebody who looks into a file then may find zeros in the middle.
 - **Once the run has ended,** the files are plain text, with a line where something
   is missing: `[upkeep: 1.2GB of output was cut here: see runs.max_output]`. The
   job log says how much it was. It isn't a warning.
@@ -487,9 +488,10 @@ half of that and the last half, and the middle is cut:
   middle of a file, such as an old NFS, that only happens once the run has ended.
 - A run keeps the limit that it started with.
 
-**How long** is `runs.keep`. When it starts, and then every hour, the agent deletes
-the runs in whose folders nothing has changed for that long, and the job log names
-them. It never deletes:
+**How long** is `runs.keep`: 30 days unless the config says otherwise, and at least
+one. When it starts, and then every hour, the agent deletes the runs in whose
+folders nothing has changed for that long, and the job log has a line for each. It
+never deletes:
 
 - the run that is going on;
 - one that blocks the agent;

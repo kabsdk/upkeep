@@ -3,7 +3,6 @@ package jobs
 import (
 	"context"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/runner"
@@ -27,19 +26,15 @@ func (e *Engine) deleteOld(ctx context.Context, now time.Time) {
 	if err != nil {
 		e.log.Warn("can't look for old runs", "error", err)
 	}
-	var gone []string
 	for _, id := range old {
 		if ctx.Err() != nil {
 			break
 		}
 		if err := os.RemoveAll(e.commands.Dir(id)); err != nil {
-			e.log.Warn("this old run couldn't be deleted", "run", id.String(), "error", err)
+			e.log.Warn("this old run couldn't be deleted", "run", id.String(), "job", id.Job, "error", err)
 			continue
 		}
-		gone = append(gone, id.Title())
-	}
-	if len(gone) > 0 {
-		e.log.Info("deleted what is older than runs.keep, " + e.cfg.Runs.Keep.String() + ": " + strings.Join(gone, ", "))
+		e.log.Info("deleted, as it is older than runs.keep, "+e.cfg.Runs.Keep.String(), "run", id.String(), "job", id.Job)
 	}
 }
 

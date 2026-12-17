@@ -688,7 +688,10 @@ func checkRebootLimit(c *Config, r *Report) {
 }
 
 func checkRuns(c *Config, r *Report) {
-	checkPositive(r, "runs.keep", c.Runs.Keep)
+	// The agent deletes what is older as soon as it starts, and m is easily taken for months.
+	if c.Runs.Keep.Duration < 24*time.Hour {
+		r.problem("runs.keep", "%s is too short; at least 1d", c.Runs.Keep)
+	}
 	if c.Runs.MaxOutput.Bytes < 64<<10 {
 		r.problem("runs.max_output", "%s is too small; at least 64KB", c.Runs.MaxOutput)
 	}

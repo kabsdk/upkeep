@@ -570,12 +570,21 @@ func TestLast(t *testing.T) {
 	if err := os.MkdirAll(r.Dir(run), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"01.out", "02.todo", "99.out", "100.exit.tmp", "x.out", "run.json"} {
+	for _, name := range []string{"01.out", "02.todo", "99.out", "100.exit.tmp", "x.out", "run.json", "20261217.log", "20261218.out.gz"} {
 		if err := os.WriteFile(filepath.Join(r.Dir(run), name), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if n, err := r.Last(run); n != 100 || err != nil {
 		t.Errorf("Last = %d, %v", n, err)
+	}
+	// Any one of a command's files is enough.
+	for i, ext := range []string{"todo", "cmd", "stopped", "done", "out", "cut", "exit", "facts"} {
+		if err := os.WriteFile(r.base(run, 101+i)+"."+ext, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := r.Last(run); n != 101+i || err != nil {
+			t.Errorf("with a file .%s, Last = %d, %v", ext, n, err)
+		}
 	}
 }

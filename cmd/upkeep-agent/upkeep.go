@@ -101,7 +101,7 @@ func ask(ctx context.Context, socket string, req agent.Request, stdout, stderr i
 		case agent.DoUnblock:
 			starts = "If the unblock hasn't started yet, it won't now. To see whether it has: sudo upkeep status\n"
 		case agent.DoAbort:
-			starts = "It may still abort the job once it answers again\n"
+			starts = "It may still abort the job once it answers again. If the agent restarts first, abort it again\n"
 		}
 	}
 	switch {
@@ -117,6 +117,8 @@ func ask(ctx context.Context, socket string, req agent.Request, stdout, stderr i
 		}
 		fmt.Fprintf(stderr, "\nupkeep: stopped watching; %s\n", goesOn)
 		return 130
+	case errors.Is(err, agent.ErrCutOff) && starts != "":
+		fmt.Fprintf(stderr, "upkeep: %v, as when it restarts\n%sWhy it stopped:  %s\n", err, starts, seeLog)
 	case errors.Is(err, agent.ErrCutOff):
 		fmt.Fprintf(stderr, "upkeep: %v, as when it restarts; %s\nTo see it again: sudo upkeep watch\nWhy it stopped:  %s\n", err, goesOn, seeLog)
 	case errors.Is(err, os.ErrDeadlineExceeded):

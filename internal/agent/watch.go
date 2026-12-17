@@ -32,7 +32,7 @@ type Message struct {
 	Run    string      `json:"run,omitempty"` // as people say it, such as patch #15
 	Text   string      `json:"text"`
 	Result jobs.Result `json:"result,omitempty"`
-	Folder string      `json:"folder,omitempty"` // where the output is of a run that ended badly
+	Folder string      `json:"folder,omitempty"` // where the output is of a run that ended badly, or that still blocks the agent
 	Status *Status     `json:"status,omitempty"`
 
 	lost int // this many lines of output were left out here
@@ -152,6 +152,13 @@ func (h *hub) Event(v jobs.Event) {
 	m := Message{Kind: Happened, At: v.At, Run: v.Run.Title(), Text: v.Text, Result: v.Result}
 	if v.Result != "" {
 		m.Kind = Ended
+	}
+	if v.Result == jobs.Failed || v.Result == jobs.Blocked {
+		from := v.Run
+		if v.StillBlocks != nil {
+			from = *v.StillBlocks
+		}
+		m.Folder = filepath.Join(agentconfig.RunsDir, from.String())
 	}
 	h.send(m)
 }

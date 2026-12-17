@@ -31,6 +31,7 @@ func answering(t *testing.T, hangUp bool, answer ...agent.Message) (socket strin
 			if err != nil {
 				return
 			}
+			_ = json.NewDecoder(conn).Decode(new(agent.Request))
 			for _, m := range answer {
 				_ = json.NewEncoder(conn).Encode(m)
 			}
@@ -76,10 +77,13 @@ func TestShow(t *testing.T) {
 		{"the agent stops", "run", true, []agent.Message{started}, 2, "TIME patch #15 started, asked for by root\n",
 			"upkeep: the agent has stopped answering, as when it restarts; patch #15 goes on\nTo see it again: sudo upkeep watch\n" +
 				"Why it stopped:  sudo journalctl -t upkeep-agent _UID=0 -n 20\n"},
+		{"the agent stops before it answers", "run", true, nil, 2, "", "upkeep: the agent has stopped answering, as when it restarts\n" +
+			"If patch hasn't started yet, it won't now. To see whether it has: sudo upkeep status\n" +
+			"Why it stopped:  sudo journalctl -t upkeep-agent _UID=0 -n 20\n"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
-			code := ask(t.Context(), answering(t, c.hangUp, c.answer...), agent.Request{Do: c.do}, &stdout, &stderr)
+			code := ask(t.Context(), answering(t, c.hangUp, c.answer...), agent.Request{Do: c.do, Job: "patch"}, &stdout, &stderr)
 			got := regexp.MustCompile(`(?m)^\d\d:\d\d:\d\d `).ReplaceAllString(stdout.String(), "TIME ")
 			if code != c.code || got != c.stdout || stderr.String() != c.stderr {
 				t.Errorf("%d\n%q\n%q\nwant %d\n%q\n%q", code, got, stderr.String(), c.code, c.stdout, c.stderr)
@@ -105,7 +109,7 @@ func TestStopWatching(t *testing.T) {
 	for do, want := range map[string]string{
 		"run":     "\nupkeep: stopped waiting; the agent hasn't answered yet\nIf patch hasn't started yet, it won't now. To see whether it has: sudo upkeep status\n",
 		"unblock": "\nupkeep: stopped waiting; the agent hasn't answered yet\nIf the unblock hasn't started yet, it won't now. To see whether it has: sudo upkeep status\n",
-		"abort":   "\nupkeep: stopped waiting; the agent hasn't answered yet\nIt may still abort the job once it answers again\n",
+		"abort":   "\nupkeep: stopped waiting; the agent hasn't answered yet\nIt may still abort the job once it answers again. If the agent restarts first, abort it again\n",
 		"watch":   "\nupkeep: stopped watching; what runs goes on\nTo see it again: sudo upkeep watch\nTo stop it:      sudo upkeep abort\n",
 	} {
 		ctx, interrupt := context.WithCancel(t.Context())

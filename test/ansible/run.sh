@@ -115,6 +115,7 @@ upkeep_agent_jobs:
         retry: {every: 30s, for: 1h}
 upkeep_agent_settings:
   reboot_limit: {min_uptime: 2h, window: "02:00-05:00"}
+  runs: {keep: 14d, max_output: 1MB}
 EOF
 
 play() { # play LOG [ansible-playbook args]: run the test playbook, output in LOG
@@ -148,7 +149,9 @@ docker exec "$name" grep -A20 'name: post-check' /etc/upkeep/agent.yaml | grep -
 grep -qF "$patch1" "$work/1.log" || { cat "$work/1.log"; fail "1: the run doesn't show which steps hold the lease"; }
 [ "$(docker exec "$name" stat -c '%U:%G %a' /etc/upkeep/agent.yaml)" = "root:root 640" ] || fail "1: owner or mode"
 [ "$(docker exec "$name" stat -c '%U:%G %a' /usr/bin/upkeep-agent)" = "root:root 755" ] || fail "1: the program"
-docker exec "$name" grep -q 'window: 02:00-05:00' /etc/upkeep/agent.yaml || fail "1: the settings aren't in the config"
+for setting in 'window: 02:00-05:00' 'keep: 14d' 'max_output: 1MB'; do
+	docker exec "$name" grep -q "$setting" /etc/upkeep/agent.yaml || fail "1: the setting $setting isn't in the config"
+done
 grep -q 'warning: tls.ca: /etc/upkeep/tls/ca.pem' "$work/1.log" || { cat "$work/1.log"; fail "1: the agent's warnings aren't shown"; }
 [ "$(docker exec "$name" systemctl is-active upkeep-agent)" = active ] && [ "$(docker exec "$name" systemctl is-enabled upkeep-agent)" = enabled ] ||
 	{ cat "$work/1.log"; fail "1: the agent doesn't run"; }

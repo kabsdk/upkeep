@@ -380,7 +380,7 @@ func TestSystemdLoop(t *testing.T) {
 	must(t, "touch", "-d", "40 days ago", dir)
 	must(t, "systemctl", "restart", service)
 	until(t, "patch #1 is deleted", func() bool { _, err := os.Stat(dir); return errors.Is(err, os.ErrNotExist) })
-	if log := jobLog(t, "-n", "20"); !strings.Contains(log, "deleted what is older than runs.keep, 30d: patch #1\n") {
+	if log := jobLog(t, "UPKEEP_RUN=patch-1", "UPKEEP_JOB=patch"); !strings.Contains(log, "patch-1: deleted, as it is older than runs.keep, 30d\n") {
 		t.Errorf("the job log says %q", log)
 	}
 	says(t, "status", 0, "patch  #2")

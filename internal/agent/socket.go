@@ -20,7 +20,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/jobs"
 	"github.com/kabsdk/upkeep/internal/runner"
 )
@@ -173,9 +172,6 @@ func (s *server) answer(ctx context.Context, conn *net.UnixConn) {
 				continue
 			}
 			m.Text = m.text(run)
-			if m.Result == jobs.Failed || m.Result == jobs.Blocked {
-				m.Folder = filepath.Join(agentconfig.RunsDir, run.String())
-			}
 			if err := to.Encode(m); err != nil || m.Kind == Ended {
 				return
 			}

@@ -78,13 +78,16 @@ func (e *Engine) lastRun(job string, numbers []uint64) LastRun {
 	l := LastRun{Job: job}
 	for _, n := range numbers {
 		id := runner.RunID{Job: job, Number: n}
+		if c := e.agent.Current; c != nil && c.RunID == id {
+			continue // until its first command, its file says that it never began
+		}
 		r, err := e.load(id)
 		switch {
 		case errors.Is(err, fs.ErrNotExist): // a folder that isn't a run's
 		case err != nil:
 			l.Run, l.Why = &id, "it can't be read: "+err.Error()
 			return l
-		case r.Result == "": // it goes on, or never began
+		case r.Result == "":
 		case r.Unblocks != nil:
 			if r.unblocked() && l.Unblocked == nil {
 				l.Unblocked = &id

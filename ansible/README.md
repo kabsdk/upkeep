@@ -86,9 +86,11 @@ running agent stay as they are. If that directory is on a file system that is mo
 The inventory name is the agent's name, and must be its full DNS name. Install the jobs' scripts before the role
 runs: the agent refuses a command whose file isn't there, isn't root's, or can be written by anyone but root.
 
-A new config doesn't touch a run that is going on: it keeps the steps and arguments it began with. But it starts each
-script as it is on the machine at that moment. So when a script's arguments change, install it under a new name, and
+A new config doesn't touch a run that is going on: it keeps the steps, arguments and `max_output` it began with. But it
+starts each script as it is on the machine at that moment. So when a script's arguments change, install it under a new name, and
 remove the old one in a later play, when no run uses it any more.
+
+A shorter `runs.keep` deletes the older runs as soon as the role restarts the agent, and `--check` doesn't say that.
 
 Ansible reads variables as YAML 1.1, where `22:00` is a number and `on` is true, and a template such as
 `"{{ port }}"` gives a number when the variable is one. Quote such arguments and names, and write

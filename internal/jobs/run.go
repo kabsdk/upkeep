@@ -167,6 +167,13 @@ func newUnblock(id, blocked runner.RunID, j *agentconfig.Job, by, bootID string,
 	return r
 }
 
+// neverBegan is the run as it is written down until it begins.
+func (r *Run) neverBegan(now time.Time) *Run {
+	n := r.snapshot()
+	n.endEarly(Aborted, "it never began, because the agent stopped or its disk was full", now)
+	return n
+}
+
 // closing is the name of the run's closing check, or empty if it has none.
 func (r *Run) closing() *string {
 	name := ""

@@ -183,6 +183,12 @@ func TestNotices(t *testing.T) {
 			t.Errorf("%+v", last)
 		}
 	}
+	// It unblocked the agent from one run, and another one still blocks it.
+	var last Message
+	s.hub.Event(jobs.Event{Run: patch15, Text: "it ended", Result: jobs.Blocked, StillBlocks: &runner.RunID{Job: "k3s", Number: 3}})
+	if last = s.hub.last[len(s.hub.last)-1]; last.Folder != "/var/lib/upkeep/runs/k3s-3" {
+		t.Errorf("%+v", last)
+	}
 }
 
 // Somebody who comes later sees what has happened in the run already, and nothing of the run before it.
@@ -461,14 +467,14 @@ func TestCutOff(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 	// While it stops, and once it has.
-	if err := Ask(t.Context(), socket, Request{Do: DoAbort}, nil); !errors.Is(err, ErrNoAnswer) {
+	if err := Ask(t.Context(), socket, Request{Do: DoAbort}, nil); !errors.Is(err, ErrNoAnswer) && !errors.Is(err, ErrCutOff) {
 		t.Errorf("err = %v", err)
 	}
 	stop()
 	if err := Ask(t.Context(), socket, Request{Do: DoAbort}, nil); !errors.Is(err, ErrNoAnswer) || !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("err = %v", err)
 	}
-	// Something that hangs up without a word.
+	// It stops after it was asked, and before it has answered: it may have done it.
 	l, err := listen(socket)
 	if err != nil {
 		t.Fatal(err)
@@ -476,10 +482,11 @@ func TestCutOff(t *testing.T) {
 	defer l.Close()
 	go func() {
 		if conn, err := l.Accept(); err == nil {
+			_, _ = conn.Read(make([]byte, 100))
 			conn.Close()
 		}
 	}()
-	if err := Ask(t.Context(), socket, Request{Do: DoAbort}, nil); !errors.Is(err, ErrNoAnswer) {
+	if err := Ask(t.Context(), socket, Request{Do: DoAbort}, nil); !errors.Is(err, ErrCutOff) {
 		t.Errorf("err = %v", err)
 	}
 }

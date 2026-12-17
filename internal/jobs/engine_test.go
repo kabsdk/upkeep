@@ -189,6 +189,7 @@ type machine struct {
 	cfg  *agentconfig.Config
 	cmds *fakeCommands
 	boot string
+	logs io.Writer // what the agent logs
 
 	*Engine
 	kill context.CancelFunc
@@ -228,7 +229,7 @@ func (s *seen) told() string {
 func newMachine(t *testing.T) *machine {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "upkeep")
-	return &machine{t: t, dir: dir, cfg: testConfig(t), boot: "one",
+	return &machine{t: t, dir: dir, cfg: testConfig(t), boot: "one", logs: io.Discard,
 		cmds: &fakeCommands{spool: filepath.Join(dir, "runs"), takes: time.Second, exits: map[string][]int{}}}
 }
 
@@ -236,7 +237,7 @@ func newMachine(t *testing.T) *machine {
 func (m *machine) up() {
 	m.t.Helper()
 	ctx, kill := context.WithCancel(context.Background())
-	e, err := open(&Engine{life: ctx, state: m.dir, cfg: m.cfg, commands: m.cmds, log: slog.New(slog.NewTextHandler(io.Discard, nil)), bootID: m.boot,
+	e, err := open(&Engine{life: ctx, state: m.dir, cfg: m.cfg, commands: m.cmds, log: slog.New(slog.NewTextHandler(m.logs, nil)), bootID: m.boot,
 		watcher: &m.seen})
 	if err != nil {
 		kill()
@@ -690,8 +691,8 @@ func TestUsable(t *testing.T) {
 	}
 }
 
-// The files in testdata are what version 1 of the format looks like. An agent must still read them after an update, and
-// refuse what a newer one has added.
+// The files in testdata are what version 1 of the format looks like, which the first release fixes. From then on an agent must
+// still read them after an update, and refuse what a newer one has added.
 func TestFormat(t *testing.T) {
 	id := runner.RunID{Job: "k3s", Number: 3}
 	fresh := func(t *testing.T) *machine {
@@ -847,7 +848,7 @@ func TestAgentFileGone(t *testing.T) {
 	t.Run("a run was never started", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			m := newMachine(t)
-			r := newRun(runner.RunID{Job: "patch", Number: 4}, m.cfg.Jobs["patch"], "root", m.boot, time.Now())
+			r := newRun(runner.RunID{Job: "patch", Number: 4}, m.cfg.Jobs["patch"], "root", m.boot, time.Now()).neverBegan(time.Now())
 			if err := errors.Join(os.MkdirAll(m.cmds.Dir(r.ID), 0o700), os.MkdirAll(filepath.Join(m.cmds.spool, "lost+found-2"), 0o700)); err != nil {
 				t.Fatal(err)
 			}
@@ -896,7 +897,9 @@ func TestBlockedKeepsItsReason(t *testing.T) {
 // The disk may hang while a job is being started. If whoever asked has given up by then, it doesn't start, also not when the
 // agent is being restarted meanwhile.
 func TestGoneBeforeItStarts(t *testing.T) {
-	for name, stops := range map[string]bool{"the agent goes on": false, "the agent is stopping": true} {
+	const had, never = "kabs as root had stopped waiting before it could begin", "it never began, because the agent stopped or its disk was full"
+	for name, why := range map[string]string{"the agent goes on": had, "the agent is stopping": never} {
+		stops := why == never
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				m := newMachine(t)
@@ -924,7 +927,7 @@ func TestGoneBeforeItStarts(t *testing.T) {
 						m.up()
 					}
 					m.Wait()
-					if r := m.read(id); r.Result != Aborted || r.Why != "kabs as root had stopped waiting before it could begin" {
+					if r := m.read(id); r.Result != Aborted || r.Why != why {
 						t.Errorf("%s: %s: %s", id, r.Result, r.Why)
 					}
 					if _, ok := m.Current(); ok || m.cmds.steps() != ran || m.agent.blocked() == nil || m.agent.blocked().Run != was {
@@ -1046,7 +1049,7 @@ func TestDiskFull(t *testing.T) {
 		}
 		room()
 		id.Number = 2
-		if r := m.read(id); r.Result != Failed || !strings.HasPrefix(r.Why, "never started: ") {
+		if r := m.read(id); r.Result != Aborted || !strings.HasPrefix(r.Why, "it never began") {
 			t.Errorf("%s: %s", r.Result, r.Why)
 		}
 		ran := m.cmds.steps()

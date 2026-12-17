@@ -159,7 +159,9 @@ func (r *Runner) known(run RunID, n int) error {
 	return err
 }
 
-var fileName = regexp.MustCompile(`^([0-9]{2,})\.`)
+// fileName is the name of a command's file. A script may leave others there, such as 20261217.log.
+var fileName = regexp.MustCompile(`^([0-9]{2,})\.(?:` + strings.Join([]string{todoExt, cmdExt, stoppedExt, doneExt, cutExt, "out", "exit", "facts"}, "|") +
+	`)(?:\.tmp)?$`)
 
 // Last is the highest number that a command of a run has used, or 0. That command is the only one that may still run.
 // Any of a command's files counts, so a number isn't used again when some of them were deleted.
@@ -368,7 +370,7 @@ func (r *Runner) follow(ctx context.Context, c Command, from int64, late bool, o
 			e, done = withoutExit(base), true
 		}
 		if t.all == nil {
-			t.all, _ = r.output(c.Run, c.N, c.Limit) // if it can't tell now, the next time
+			t.all, _ = r.following(c.Run, c.N, c.Limit) // if it can't tell now, the next time
 		}
 		outErr := t.read(ctx, done || gone, out)
 		switch {

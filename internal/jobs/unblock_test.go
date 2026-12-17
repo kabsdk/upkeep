@@ -492,26 +492,19 @@ func TestUnblockNotBegun(t *testing.T) {
 		}
 		room()
 		id := runner.RunID{Job: "patch", Number: 2}
-		if r := m.read(id); r.Result != Blocked || !strings.HasPrefix(r.Why, "never started: ") {
+		if r := m.read(id); r.Result != Aborted || !strings.HasPrefix(r.Why, "it never began") {
 			t.Errorf("%s: %s", r.Result, r.Why)
 		}
 		m.down()
-		// The agent went down after it had made the run, and before it had noted that.
-		id.Number = 3
-		if err := os.Mkdir(m.cmds.Dir(id), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		r := newUnblock(id, runner.RunID{Job: "patch", Number: 1}, m.cfg.Jobs["patch"], "root", m.boot, time.Now())
-		if err := writeJSON(m.runFile(id), r); err != nil {
+		// The runs alone say the same. The disk was already full when the last one was to be written down.
+		if err := os.Mkdir(m.cmds.Dir(runner.RunID{Job: "patch", Number: 3}), 0o700); err != nil {
 			t.Fatal(err)
 		}
 		m.forget()
-		m.cmds.exits["post-check"] = []int{1, 1, 1, 1}
 		m.up()
 		defer m.down()
-		m.Wait()
-		if r := m.read(id); r.Result != Blocked || m.agent.blocked() == nil {
-			t.Errorf("%s: %s; blocked: %+v", r.Result, r.Why, m.agent.blocked())
+		if b := m.agent.blocked(); b == nil || b.Run.Number != 1 || !strings.Contains(b.Why, "patch #2 didn't unblock it: it never began") {
+			t.Errorf("blocked: %+v", b)
 		}
 	})
 }
@@ -549,9 +542,10 @@ func TestUnblockTwo(t *testing.T) {
 		m.Wait()
 		_, err := m.Start("patch", "root", here)
 		refuses(t, err, "The reason is patch #1, step patch: ")
-		const want = "k3s-2: k3s #1 doesn't block the agent any more, but patch #1 does: step patch: command 03, /patch: exit code 1. " + ThenUnblock + "\n"
-		if got := m.told(); !strings.HasSuffix(got, want) || m.events[len(m.events)-1].Result != Blocked {
-			t.Errorf("got\n%s", got)
+		const want = "k3s-2: the closing check passed, so k3s #1 doesn't block the agent any more, but patch #1 does: step patch: command 03, " +
+			"/patch: exit code 1. " + ThenUnblock + "\n"
+		if last := m.events[len(m.events)-1]; !strings.HasSuffix(m.told(), want) || last.Result != Blocked || last.StillBlocks == nil || *last.StillBlocks != patch {
+			t.Errorf("%+v, got\n%s", last, m.told())
 		}
 		// It stays so without agent.json, and after the second one nothing is left.
 		m.down()

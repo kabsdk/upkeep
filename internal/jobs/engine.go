@@ -164,17 +164,23 @@ func (e *Engine) recall() error {
 		return err
 	}
 	for _, job := range slices.Sorted(maps.Keys(runs)) {
-		id := runner.RunID{Job: job, Number: runs[job][0]}
-		r, err := e.load(id)
+		id := runner.RunID{Job: job}
+		var r *Run
+		for _, id.Number = range runs[job] {
+			// Without run.json it is no run's folder, or the disk was full when the run was to begin.
+			if r, err = e.load(id); !errors.Is(err, fs.ErrNotExist) {
+				break
+			}
+		}
 		switch {
-		case errors.Is(err, fs.ErrNotExist): // a folder that isn't a run's
+		case errors.Is(err, fs.ErrNotExist):
 		case err != nil:
 			e.agent.block(current{RunID: id}, "agent.json is gone, and this run can't be read: "+err.Error(), time.Now())
 		case r.Unblocks != nil && r.Result != "" && !r.unblocked():
 			e.agent.block(current{*r.Unblocks, r.closing()}, "agent.json is gone, and "+id.Title()+" didn't unblock it: "+r.Why, r.Ended)
 		case r.Result == Blocked:
 			e.agent.block(current{id, r.closing()}, r.Why, r.Ended)
-		case r.Result != "" || r.Command == 0 && r.Unblocks == nil: // it has ended, or never began
+		case r.Result != "":
 		case e.agent.Current == nil:
 			e.agent.Current = &current{id, r.closing()}
 			if r.Unblocks != nil { // until it has passed
@@ -360,13 +366,15 @@ func (e *Engine) begin(job string, there func() bool, plan func(runner.RunID) *R
 	if err != nil {
 		return none, err
 	}
-	// The run's own file first: the agent's then never names a run that isn't there.
+	// The run's own file first: the agent's then never names a run that isn't there. It says that the run never began until
+	// drive writes it, right before the first command. If the agent goes down in between, whoever asked for the run may have
+	// given up, and the next agent mustn't begin it.
 	r := plan(runner.RunID{Job: job, Number: number})
 	r.MaxOutput = e.cfg.Runs.MaxOutput.Bytes
 	if err := os.MkdirAll(e.commands.Dir(r.ID), 0o700); err != nil {
 		return none, err
 	}
-	if err := errors.Join(writeJSON(e.runFile(r.ID), r), durable.Sync(e.runsDir())); err != nil {
+	if err := errors.Join(writeJSON(e.runFile(r.ID), r.neverBegan(time.Now())), durable.Sync(e.runsDir())); err != nil {
 		return none, err
 	}
 	err = e.change(func(a *agentState) {
@@ -374,22 +382,10 @@ func (e *Engine) begin(job string, there func() bool, plan func(runner.RunID) *R
 		a.Current = &current{r.ID, r.closing()}
 	})
 	if err != nil {
-		// It may be on the disk all the same. Then the next start of the agent must find a run that has ended.
-		r.because("never started: " + err.Error())
-		as := Failed
-		if r.Unblocks != nil {
-			as = Blocked
-		}
-		r.finish(as, time.Now())
-		if again := writeJSON(e.runFile(r.ID), r); again != nil {
-			return none, fmt.Errorf("%w; %s wasn't started, but may be when the agent restarts", err, r.ID.Title())
-		}
 		return none, err
 	}
 	if !there() {
 		r.endEarly(Aborted, r.By+" had stopped waiting before it could begin", time.Now())
-		// drive writes it too, but not if the agent is being stopped. Then the next one would begin the run.
-		_ = writeJSON(e.runFile(r.ID), r)
 	}
 	what := "started"
 	if b := r.Unblocks; b != nil {
@@ -635,6 +631,9 @@ func (e *Engine) outlast(ctx context.Context, id runner.RunID, why string) {
 	for {
 		select {
 		case ok := <-done:
+			if ok {
+				e.trimLost(id)
+			}
 			if ok && e.insist(ctx, id, func() error {
 				e.mu.Lock()
 				defer e.mu.Unlock()
@@ -805,13 +804,30 @@ func (e *Engine) trim(ctx context.Context, r *Run) bool {
 		if !e.insist(ctx, r.ID, func() error { return writeJSON(e.runFile(r.ID), r) }, func(a abortRequest) { e.abort(r, a) }) {
 			return false
 		}
-		e.tell(Event{Run: r.ID, At: time.Now(), Unblocks: r.Unblocks, Text: fmt.Sprintf("its commands wrote more than runs.max_output, %s, so %s was cut "+
-			"out of the middle", agentconfig.Size{Bytes: r.MaxOutput}, agentconfig.Size{Bytes: cut}.About())})
+		e.tellTrimmed(r.ID, r.Unblocks, r.MaxOutput, cut)
 	}
 	if err := e.commands.Trimmed(r.ID); err != nil {
 		e.trouble(r.ID, "its output without the middle couldn't be put in place, and is in the files that end in .cut: "+err.Error())
 	}
 	return true
+}
+
+// trimLost does the same for a run whose file can't be read, with the limit that its last command was followed with.
+func (e *Engine) trimLost(id runner.RunID) {
+	limit := e.cfg.Runs.MaxOutput.Bytes
+	cut, err := e.commands.Trim(id, limit)
+	if err == nil && cut > 0 {
+		e.tellTrimmed(id, nil, limit, cut)
+		err = e.commands.Trimmed(id)
+	}
+	if err != nil {
+		e.trouble(id, "its output couldn't be cut, and may have zeros where the middle was: "+err.Error())
+	}
+}
+
+func (e *Engine) tellTrimmed(id runner.RunID, unblocks *runner.RunID, limit, cut int64) {
+	e.tell(Event{Run: id, At: time.Now(), Unblocks: unblocks, Text: fmt.Sprintf("its commands wrote more than runs.max_output, %s, so %s was cut "+
+		"out of the middle", agentconfig.Size{Bytes: limit}, agentconfig.Size{Bytes: cut}.About())})
 }
 
 // retryDisk is how long a run waits before it tries again to write something down.

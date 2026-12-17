@@ -136,3 +136,33 @@ func TestStatusOfTrouble(t *testing.T) {
 		m.Wait()
 	})
 }
+
+// Until its first command, a run's file says that it never began. Nobody is to hear that while it waits for the disk.
+func TestStatusBeforeTheFirstCommand(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMachine(t)
+		m.up()
+		defer m.down()
+		var room func()
+		id, err := m.Start("patch", "root", func() bool {
+			room = m.full(m.runFile(runner.RunID{Job: "patch", Number: 1}))
+			return true
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Minute)
+		s, err := m.Status()
+		if err != nil || s.Running == nil || s.Running.Run != id || s.Running.Step != "pre-check" || s.Running.Stuck == "" || m.cmds.steps() != "" {
+			t.Errorf("%+v, %v; ran %s", s.Running, err, m.cmds.steps())
+		}
+		if i := slices.IndexFunc(s.Jobs, func(l LastRun) bool { return l.Run != nil }); i >= 0 {
+			t.Errorf("%+v", s.Jobs[i])
+		}
+		room()
+		m.Wait()
+		if r := m.read(id); r.Result != Succeeded || r.Why != "" {
+			t.Errorf("%s: %s", r.Result, r.Why)
+		}
+	})
+}

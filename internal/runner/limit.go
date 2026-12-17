@@ -3,9 +3,11 @@ package runner
 import (
 	"errors"
 	"io"
-	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -14,11 +16,12 @@ import (
 )
 
 // output is all that a run's commands have written: their files, one after the other, as if they were one. Of that the run
-// keeps the first and the last half of its limit, and the middle is cut. What that is follows from the files' sizes alone,
-// so nothing has to be remembered.
+// keeps the first and the last half of its limit, and the middle is cut, but for the end of each command's output: one that
+// failed says why there. What is cut follows from the files' sizes alone, so nothing has to be remembered.
 //
 // While a command writes, the agent only gives the disk back the blocks of the middle. The file keeps its size, with a
-// hole that reads as zeros, so the command can write on at its end. Once the run has ended, Trim writes the files anew.
+// hole that reads as zeros, so the command can write on at its end. Once the run has ended, Trim writes the files anew, so
+// nothing may be freed that isn't cut in the end.
 type output struct {
 	limit int64 // 0 for none
 	files []outputFile
@@ -36,8 +39,16 @@ type gap struct {
 	from, to int64
 }
 
-// minGap is the smallest. A smaller one isn't cut: the line that tells of it would be as long.
-const minGap = 128
+const (
+	// minGap is the smallest. A smaller one isn't cut: the line that tells of it would be as long.
+	minGap = 128
+	// keptEnd is how much of the end of each command's output stays. Half the limit is never less, or what was freed while
+	// the command was the last one could be too much.
+	keptEnd = 4 << 10
+	// freedBy is what is freed at once, at least. A file system only frees whole blocks, and a script may write less than
+	// one between two looks.
+	freedBy = 1 << 20
+)
 
 // note is the line where something was cut.
 func (g gap) note() string {
@@ -46,16 +57,40 @@ func (g gap) note() string {
 
 // output looks at the files of a run's commands, up to the one with the number last.
 func (r *Runner) output(run RunID, last int, limit int64) (*output, error) {
-	o := &output{limit: limit}
-	for n := 1; n <= last; n++ {
-		f := outputFile{path: r.base(run, n) + ".out"}
-		fi, err := os.Stat(f.path)
-		if err == nil {
-			f.size = fi.Size()
-		} else if !errors.Is(err, fs.ErrNotExist) {
+	entries, err := os.ReadDir(r.Dir(run))
+	if err != nil {
+		return nil, err
+	}
+	sizes := map[int]int64{last: 0}
+	for _, e := range entries {
+		number, isOut := strings.CutSuffix(e.Name(), ".out")
+		n, err := strconv.Atoi(number)
+		if !isOut || err != nil || n < 1 || n > last || r.base(run, n) != filepath.Join(r.Dir(run), number) || !e.Type().IsRegular() {
+			continue
+		}
+		fi, err := e.Info()
+		if err != nil {
 			return nil, err
 		}
-		o.files = append(o.files, f)
+		sizes[n] = fi.Size()
+	}
+	o := &output{limit: limit}
+	for _, n := range slices.Sorted(maps.Keys(sizes)) {
+		o.files = append(o.files, outputFile{path: r.base(run, n) + ".out", size: sizes[n]})
+	}
+	return o, nil
+}
+
+// following is the output while its last command may still write. Of the others it frees what is cut even if that one
+// writes nothing. The rest waits until that one has ended: a command may empty its own file again.
+func (r *Runner) following(run RunID, last int, limit int64) (*output, error) {
+	o, err := r.output(run, last, limit)
+	if err != nil {
+		return nil, err
+	}
+	o.files[len(o.files)-1].size = 0
+	for _, g := range o.gaps() {
+		_ = o.files[g.file].free(g)
 	}
 	return o, nil
 }
@@ -71,7 +106,11 @@ func (o *output) gaps() (all []gap) {
 	}
 	first, last, start := o.limit/2, total-o.limit/2, int64(0)
 	for i, f := range o.files {
-		if g := (gap{i, max(0, first-start), min(f.size, last-start)}); g.to-g.from >= minGap {
+		g := gap{i, max(0, first-start), last - start}
+		if i < len(o.files)-1 {
+			g.to = min(g.to, f.size-keptEnd)
+		}
+		if g.to-g.from >= minGap {
 			all = append(all, g)
 		}
 		start += f.size
@@ -79,10 +118,9 @@ func (o *output) gaps() (all []gap) {
 	return all
 }
 
-// grown takes in how large the last file is now, and gives the disk back what is to be cut. It says what that is of the
-// last file.
+// grown takes in how large the last file is now, and gives the disk back what is to be cut of it. It says what that is.
 func (o *output) grown(size int64) (g gap) {
-	if o == nil || len(o.files) == 0 {
+	if o == nil {
 		return g
 	}
 	f := &o.files[len(o.files)-1]
@@ -90,21 +128,20 @@ func (o *output) grown(size int64) (g gap) {
 		f.freed = 0
 	}
 	f.size = size
-	for _, now := range o.gaps() {
-		// If it can't be freed, as on a file system that has no holes, it is cut when the run has ended.
-		_ = o.files[now.file].free(now)
-		if now.file == len(o.files)-1 {
-			g = now
-		}
+	if all := o.gaps(); len(all) > 0 && all[len(all)-1].file == len(o.files)-1 {
+		g = all[len(all)-1]
+		_ = f.free(g)
 	}
 	return g
 }
 
+// free gives the disk back a gap. If that can't be done, as on a file system that has no holes, it is cut when the run has
+// ended.
 func (f *outputFile) free(g gap) error {
-	from := max(g.from, f.freed)
-	if from >= g.to {
+	if f.freed >= g.to {
 		return nil
 	}
+	from := max(g.from, f.freed/freedBy*freedBy) // the last piece again, now that it is whole
 	file, err := os.OpenFile(f.path, os.O_WRONLY, 0)
 	if err != nil {
 		return err

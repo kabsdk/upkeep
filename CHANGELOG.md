@@ -4,10 +4,11 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
-- `runs.max_output` works: a run keeps the first and the last half of that, and the middle is cut, also while a command is
-  still writing. A script that loops doesn't fill the disk any more. The file and the job log say how much is missing.
+- `runs.max_output` works: a run keeps the first and the last half of that, and the last 4KB of each command. The middle is
+  cut, also while a command is still writing. A script that loops doesn't fill the disk any more. The file and the job log
+  say how much is missing.
 - `runs.keep` works: once an hour and when it starts, the agent deletes older runs, but never the one that is going on, one
-  that blocks the agent, or a job's last one.
+  that blocks the agent, or a job's last one. Less than `1d` is refused.
 - If `agent.json` was lost and a run can't be read either, the agent may be blocked by two jobs. It remembers both now,
   and each needs an unblock of its own. It remembered only one, and unblocking that let every job run again.
 - `upkeep unblock` is refused, and says what to repair, if the step that was the job's closing check when it blocked the
@@ -22,7 +23,8 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 - The agent's socket is `/run/upkeep/agent.sock` on every machine. `local_socket` is gone from the config, which is
   refused if it still has it (decision 27).
 - `upkeep` gives up if the agent doesn't begin to answer within 30 seconds, and says how to restart it. A job that
-  somebody asked for and gave up on before it had started doesn't start any more. It did, whenever the agent went on.
+  somebody asked for and gave up on before it had started doesn't start any more. It did, whenever the agent went on or was
+  restarted.
 - The Ansible role no longer replaces a link at `/usr/bin/upkeep` that points to another program.
 - Decided, and not built yet: a pending reboot stays the agent's until the machine reboots (decision 29), and neither an
   unblock nor a run with nothing to do makes a blocked schedule go on (decision 23).

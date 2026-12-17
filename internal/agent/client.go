@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"os"
 	"time"
 )
 
@@ -40,7 +41,7 @@ func Ask(ctx context.Context, socket string, req Request, each func(Message)) er
 			switch {
 			case ctx.Err() != nil:
 				return ctx.Err()
-			case first:
+			case first && (asked != nil || errors.Is(err, os.ErrDeadlineExceeded)):
 				return errors.Join(ErrNoAnswer, asked, err)
 			}
 			return ErrCutOff
