@@ -206,6 +206,8 @@ const (
 	maxArgs   = 64
 	maxArgLen = 4096
 	peerToken = "{peer}"
+	// jobByHand is lease.JobByHand, the job of a lease that root takes to work on the machine.
+	jobByHand = "lease"
 )
 
 func check(c *Config, f Files, r *Report) {
@@ -355,6 +357,9 @@ func checkJobs(c *Config, f Files, r *Report) {
 		if !jobName.MatchString(name) {
 			r.problem(field, "%q isn't a valid job name: a lower-case letter, then up to 62 lower-case letters, "+
 				"digits and hyphens", name)
+		}
+		if name == jobByHand {
+			r.problem(field, "that name is taken: the runs of upkeep lease have it. Give the job another one")
 		}
 		if j == nil {
 			r.problem(field, "empty; a job is a list of steps")
@@ -519,7 +524,7 @@ func checkLease(c *Config, r *Report, fields []string, j *Job) {
 				"machine or puts it back in service, give it lease: true; if it doesn't, lease: false")
 		}
 	}
-	if after || j.ClosingCheck() >= 0 {
+	if j.ClosingCheck() >= 0 || after && c.Group == nil {
 		return
 	}
 	msg := "nothing checks this machine before the lease is given back and the next member may go; let the last step " +
@@ -527,6 +532,10 @@ func checkLease(c *Config, r *Report, fields []string, j *Job) {
 	if last := j.Steps[to-1]; last.Reboot == "" && last.Retry == nil && to-1 != j.NoReturn() {
 		msg = "is the last step with the lease, and decides whether the next member may go. If it is a check, give it " +
 			"retry, such as {every: 30s, for: 1h}, and a timeout, such as 2m; otherwise put a check after it"
+	}
+	if c.Group != nil { // the agent runs the shared checks with that check
+		r.problem(fields[to-1], "%s. A job of a group needs such a check", msg)
+		return
 	}
 	r.warn(fields[to-1], "%s", msg)
 }

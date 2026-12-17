@@ -125,6 +125,10 @@ func WithWarning(steps []string) string {
 // verdict is a run's last event. left is what blocks the agent after it, if anything does.
 func (r *Run) verdict(now time.Time, left *Block) Event {
 	e := Event{Run: r.ID, At: now, Result: r.Result, Bad: r.Result == Failed || r.Result == Blocked, Unblocks: r.Unblocks}
+	if r.Hand != "" {
+		e.Text = r.handVerdict()
+		return e
+	}
 	e.Text = fmt.Sprintf("%s after %s%s", r.Result, show(r.Ended.Sub(r.Started)), WithWarning(r.warned()))
 	if r.unblocked() && left != nil { // whoever asked wants to know whether the agent takes every job again
 		e.Bad, e.Result, e.StillBlocks = true, Blocked, &left.Run

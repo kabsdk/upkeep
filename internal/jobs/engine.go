@@ -426,6 +426,12 @@ func (e *Engine) begin(job string, there func() bool, plan func(runner.RunID) *R
 	if b := r.Unblocks; b != nil {
 		what = "started, to unblock the agent, which " + b.Title() + " blocked"
 	}
+	switch r.Hand {
+	case Take:
+		what = "started, to take the lease to work on the machine by hand"
+	case Release:
+		what = "started, to end the lease that the machine has for work by hand"
+	}
 	what += ", asked for by " + r.By
 	if r.IgnoreLimit {
 		what += ", ignoring the reboot limit"
@@ -702,7 +708,7 @@ func (r *Run) usable(id runner.RunID) error {
 		return fmt.Errorf("its run.json has format %d, and this version of the agent knows %d", r.Format, runFormat)
 	case r.ID != id:
 		return fmt.Errorf("its run.json is %s's", r.ID)
-	case !r.Plan.sound() || !r.placed():
+	case r.Hand == "" && !r.Plan.sound() || r.Hand != "" && !r.isHand() || !r.placed():
 		return errors.New("its run.json makes no sense")
 	}
 	return nil
@@ -859,6 +865,9 @@ func (e *Engine) over(ctx context.Context, r *Run) {
 		}) {
 			return
 		}
+	}
+	if r.Hand == Release && r.Result == Succeeded && !insist(func() error { return e.lease.Over(lease.Lease.ByHand) }) {
+		return
 	}
 	if change(func(a *agentState) {
 		a.Current = nil

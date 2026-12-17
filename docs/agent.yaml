@@ -108,7 +108,7 @@ checks: &checks
 #                 step says lease: true or lease: false.
 #                 Let the last step with the lease be a check, with retry: it
 #                 decides whether the next member may go, and `upkeep unblock`
-#                 runs it again.
+#                 runs it again. In a group every job with the lease needs it.
 #   undo: NAME    The later step that puts back what this one did. It also runs
 #                 when the run ends early: by exit 11 or 12, by an abort,
 #                 because a step without the lease failed, or because the run
@@ -342,7 +342,7 @@ metrics:
 # journalctl -t upkeep-agent _UID=0.
 #
 # Root on this machine asks the agent with `upkeep run <job>`, `upkeep watch`,
-# `upkeep abort`, `upkeep unblock` and `upkeep status`. Later also
-# `upkeep lease take` and `upkeep lease release`. The agent listens on
-# /run/upkeep/agent.sock, a socket for root alone. It reads this file when it
-# starts: after a change, restart it, which a running job survives.
+# `upkeep abort`, `upkeep unblock` and `upkeep status`, and in a group with
+# `upkeep lease`, `upkeep lease take` and `upkeep lease release`. The agent
+# listens on /run/upkeep/agent.sock, a socket for root alone. It reads this file
+# when it starts: after a change, restart it, which a running job survives.

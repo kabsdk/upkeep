@@ -57,7 +57,7 @@ part() { # part NAME PATTERN [PROGRAM]: run one part, which must run something a
 	if ! grep -q '^--- PASS' "$work/log" || grep -q -- '--- SKIP' "$work/log"; then fail "$1 on $base: tests were skipped"; fi
 }
 part 1 '^TestSystemd'
-part jobs '^TestSystemdJobs$' jobs.test
+part jobs '^TestSystemd' jobs.test
 left=$(docker exec "$name" systemctl list-units --all --plain --no-legend 'upkeep-*') || fail "can't list the units"
 [ -z "$left" ] || fail "commands left units behind: $left"
 part before-restart '^TestBeforeRestart$'

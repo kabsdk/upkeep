@@ -1,0 +1,253 @@
+package jobs
+
+import (
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/kabsdk/upkeep/internal/runner"
+)
+
+// hand runs what root asks for, and checks how it has ended.
+func (m *member) hand(what func(by string, there func() bool) (runner.RunID, error), as Result, told string) {
+	m.t.Helper()
+	id, err := what("kabs as root", here)
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	m.Wait()
+	last := m.events[len(m.events)-1]
+	if r := m.read(id); r.Result != as || last.Run != id || last.Result != as || !strings.HasPrefix(last.Text, told) {
+		m.t.Errorf("%s: %s\n%s", r.Result, last.Text, m.told())
+	}
+}
+
+const (
+	handTaken    = "the machine has the lease, and no other member goes down for a job until it is over. "
+	handReleased = "the lease is over, and another member can have it"
+)
+
+func TestByHand(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := newGroup(t, 2)
+		defer n.down()
+		one, two := n.all[0], n.all[1]
+		one.hand(one.Take, Succeeded, handTaken)
+		one.has("to work on it by hand")
+		if got := one.cmds.steps(); got != "peer app02 shared" {
+			t.Errorf("it ran %s", got)
+		}
+
+		// Nobody else goes down now, nor does a job here.
+		id := two.start("k3s")
+		two.Wait()
+		two.ended(id, Deferred, "step drain needs the lease, and app01.example.com has it since ", "pre-check")
+		if why := two.read(id).Why; !strings.HasSuffix(why, ", to work on it by hand, asked for by kabs as root") {
+			t.Error(why)
+		}
+		_, err := two.Take("root", here)
+		if err != nil {
+			t.Error(err)
+		}
+		two.Wait()
+		if got := two.told(); !strings.Contains(got, "lease-1: the machine doesn't have the lease: app01.example.com has it since ") {
+			t.Error(got)
+		}
+		_, err = one.Start("k3s", "root", false, here)
+		refuses(t, err, "k3s needs the lease, and root has it since ")
+		_, err = one.Take("root", here)
+		refuses(t, err, "the machine has the lease already, to work on it by hand, since ")
+		one.start("backup")
+		one.Wait()
+
+		// It is only given back when the service is well.
+		one.cmds.set(func(f *fakeCommands) { f.exits["shared"] = []int{1} })
+		one.hand(one.Release, Failed, "failed: the shared check didn't pass: command 01, /shared: exit code 1. The machine keeps the lease")
+		one.has("to work on it by hand")
+		one.hand(one.Release, Succeeded, handReleased)
+		one.has("")
+		_, err = one.Release("root", here)
+		refuses(t, err, "the machine doesn't have the lease")
+		id = two.start("k3s")
+		two.Wait()
+		if r := two.read(id); r.Result != Succeeded {
+			t.Errorf("%s: %s", r.Result, r.reason())
+		}
+	})
+}
+
+// Whatever happens meanwhile, the machine keeps the lease that root took until root gives it back.
+func TestByHandMeanwhile(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		does func(*testing.T, *network, *member)
+	}{
+		{"nothing", func(*testing.T, *network, *member) {}},
+		{"the agent restarts", func(_ *testing.T, _ *network, m *member) {
+			m.down()
+			m.up()
+		}},
+		{"the machine reboots", func(_ *testing.T, _ *network, m *member) { m.boots(time.Hour) }},
+		{"it is rebuilt", func(t *testing.T, _ *network, m *member) {
+			m.down()
+			m.forget()
+			m.boot = "another"
+			for _, f := range []string{"lease.json", "runs"} {
+				m.deletes(f)
+			}
+			m.up()
+			time.Sleep(6 * time.Minute)
+		}},
+		{"its lease is lost", func(_ *testing.T, _ *network, m *member) {
+			m.down()
+			m.deletes("lease.json")
+			m.boot = "another"
+			m.up()
+			time.Sleep(6 * time.Minute)
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n := newGroup(t, 2)
+				defer n.down()
+				one, two := n.all[0], n.all[1]
+				one.hand(one.Take, Succeeded, handTaken)
+				c.does(t, n, one)
+				time.Sleep(time.Second)
+				one.has("to work on it by hand")
+				if b := one.block(); b != nil {
+					t.Errorf("it is blocked: %+v", b)
+				}
+				id := two.start("k3s")
+				two.Wait()
+				two.ended(id, Deferred, "step drain needs the lease, and app01.example.com has it since ", "pre-check")
+				one.hand(one.Release, Succeeded, handReleased)
+				one.has("")
+			})
+		})
+	}
+}
+
+// Taking it, or giving it back, is cut short.
+func TestByHandCutShort(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		what  Hand
+		does  func(*testing.T, *network, *member)
+		as    Result
+		told  string
+		still string // what it has the lease for then
+	}{
+		{"nobody answers", Take, func(_ *testing.T, n *network, _ *member) { n.all[1].down() }, Deferred,
+			"the machine doesn't have the lease: app02.example.com didn't answer", ""},
+		{"a peer isn't healthy", Take, func(_ *testing.T, _ *network, m *member) { m.cmds.exits["peer app02"] = []int{1} }, Deferred,
+			"the machine doesn't have the lease: the peer check of app02.example.com didn't pass: command 01, /peer app02.example.com: exit code 1", ""},
+		{"taking it is aborted", Take, func(t *testing.T, _ *network, m *member) {
+			time.Sleep(500 * time.Millisecond)
+			m.aborts(t)
+		}, Aborted, "the machine doesn't have the lease: aborted by kabs", ""},
+		{"giving it back is aborted", Release, func(t *testing.T, _ *network, m *member) {
+			time.Sleep(500 * time.Millisecond)
+			m.aborts(t)
+		}, Aborted, "aborted: aborted by kabs. The machine keeps the lease", "to work on it by hand"},
+		{"the agent restarts while it takes it", Take, func(t *testing.T, _ *network, m *member) {
+			time.Sleep(500 * time.Millisecond)
+			m.down()
+			m.up()
+		}, Succeeded, handTaken, "to work on it by hand"},
+		{"the agent restarts while it gives it back", Release, func(t *testing.T, _ *network, m *member) {
+			time.Sleep(500 * time.Millisecond)
+			m.down()
+			m.up()
+		}, Succeeded, handReleased, ""},
+		{"the agent is away for long while it takes it", Take, func(t *testing.T, _ *network, m *member) {
+			time.Sleep(500 * time.Millisecond)
+			m.down()
+			time.Sleep(time.Hour)
+			m.up()
+		}, Deferred, "the machine doesn't have the lease: held up for 1h1s in all because the agent was away", ""},
+		// It may be a backup of that moment.
+		{"the machine goes down while it takes it", Take, func(t *testing.T, _ *network, m *member) {
+			time.Sleep(500 * time.Millisecond)
+			m.boots(time.Minute)
+			time.Sleep(time.Second)
+		}, Failed, "failed: the machine rebooted, and not because the agent rebooted it, and may have had the lease. To see whether it has it: sudo upkeep lease",
+			"to work on it by hand"},
+		{"the machine goes down while it gives it back", Release, func(t *testing.T, _ *network, m *member) {
+			time.Sleep(500 * time.Millisecond)
+			m.boots(time.Minute)
+			time.Sleep(time.Second)
+		}, Failed, "failed: the machine rebooted, and not because the agent rebooted it. The machine keeps the lease", "to work on it by hand"},
+		{"its file can't be written for a while", Release, func(t *testing.T, _ *network, m *member) {
+			time.Sleep(500 * time.Millisecond)
+			m.fills("lease.json")
+			time.Sleep(time.Minute)
+			m.has("to work on it by hand")
+			m.room()
+		}, Succeeded, handReleased, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n := newGroup(t, 2)
+				defer n.down()
+				one := n.all[0]
+				what := one.Take
+				if c.what == Release {
+					one.hand(one.Take, Succeeded, handTaken)
+					what = one.Release
+				}
+				id, err := what("kabs as root", here)
+				if err != nil {
+					t.Fatal(err)
+				}
+				c.does(t, n, one)
+				one.Wait()
+				if r := one.read(id); r.Result != c.as || !strings.HasPrefix(r.handVerdict(), c.told) {
+					t.Errorf("%s: %s\n%s", r.Result, r.handVerdict(), one.told())
+				}
+				one.has(c.still)
+				if b := one.block(); b != nil {
+					t.Errorf("it is blocked: %+v", b)
+				}
+				if _, ok := one.Current(); ok {
+					t.Error("it is still running")
+				}
+			})
+		})
+	}
+}
+
+// What has nothing to take, or to give back.
+func TestByHandRefused(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMachine(t)
+		m.up()
+		_, err := m.Take("root", here)
+		refuses(t, err, "this machine is in no group, so there is no lease to take")
+		_, err = m.Release("root", here)
+		refuses(t, err, "the machine doesn't have the lease")
+		m.down()
+	})
+	synctest.Test(t, func(t *testing.T) {
+		n := newGroup(t, 2)
+		defer n.down()
+		one := n.all[0]
+		n.set(func(n *network) { n.cut = one.name })
+		_, err := one.Take("root", here)
+		refuses(t, err, noConnection)
+		n.set(func(n *network) { n.cut = "" })
+		one.cmds.exits["patch"] = []int{1}
+		one.start("patch")
+		_, err = one.Take("root", here)
+		refuses(t, err, "it is running patch #1, and runs one job at a time")
+		one.Wait()
+		_, err = one.Take("root", here)
+		refuses(t, err, "the machine has the lease already, because patch #1 blocked the agent. It keeps it until upkeep unblock")
+		_, err = one.Release("root", here)
+		refuses(t, err, "the machine has the lease for patch #1, and not to work on it by hand")
+		if s, err := one.Status(); err != nil || s.Lease == nil || !s.Lease.Held || s.Lease.Mine.Run.Job != "patch" {
+			t.Errorf("%+v, %v", s.Lease, err)
+		}
+	})
+}

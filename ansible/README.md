@@ -69,9 +69,10 @@ into the server. The window is in the machine's local time. It binds people in t
 outside it does that as root on the machine. `min_interval` counts from when the last run began. So for a job that runs
 every night take no more than 24 hours less the window, such as `16h` with `22:00-06:00`.
 
-**The closing check in a group** has to go on passing for 1 minute, so that the next member doesn't go down when a service
-came up for a moment. `stable` in its `retry` is another time, and `stable: 0s` turns it off. The agent warns about a group
-without a `peer_check`; `peer_check: []` says that there is none on purpose.
+**The closing check in a group** is the last step with the lease, such as `post-check` above, and needs a `retry`. The agent
+refuses a group's job that needs the lease and has none. The check has to go on passing for 1 minute, so that the next member
+doesn't go down when a service came up for a moment. `stable` in its `retry` is another time, and `stable: 0s` turns it off.
+The agent warns about a group without a `peer_check`; `peer_check: []` says that there is none on purpose.
 
 ```yaml
 - hosts: upkeep_agents

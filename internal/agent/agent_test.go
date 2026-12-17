@@ -30,6 +30,7 @@ type fakeEngine struct {
 	running bool
 	abort   func(run runner.RunID, by string) error
 	unblock func(by string) (runner.RunID, error)
+	hand    func(by string, there func() bool, what string) (runner.RunID, error)
 	status  error
 	changed string
 	there   func() bool // whether whoever asked last is still there
@@ -47,6 +48,12 @@ func (f *fakeEngine) Status() (jobs.Status, error) {
 func (f *fakeEngine) Unblock(by string, there func() bool) (runner.RunID, error) {
 	f.there = there
 	return f.unblock(by)
+}
+func (f *fakeEngine) Take(by string, there func() bool) (runner.RunID, error) {
+	return f.hand(by, there, "take")
+}
+func (f *fakeEngine) Release(by string, there func() bool) (runner.RunID, error) {
+	return f.hand(by, there, "release")
 }
 func (f *fakeEngine) Abort(_ context.Context, run runner.RunID, by string) error {
 	return f.abort(run, by)
@@ -158,6 +165,19 @@ func TestAsk(t *testing.T) {
 
 	f.unblock = func(string) (runner.RunID, error) { tell(); return patch15, nil }
 	is(t, asked(t, socket, Request{Do: DoUnblock}), all...)
+
+	did := ""
+	f.hand = func(_ string, _ func() bool, what string) (runner.RunID, error) {
+		did += what
+		tell()
+		return patch15, nil
+	}
+	is(t, asked(t, socket, Request{Do: DoTake}), all...)
+	is(t, asked(t, socket, Request{Do: DoRelease}), all...)
+	if did != "takerelease" {
+		t.Errorf("it did %s", did)
+	}
+	is(t, asked(t, socket, Request{Do: DoTake, Job: "patch"}), "refused : run needs a job, and nothing else takes one")
 }
 
 // Whoever starts something hears first that the agent has an older config than the disk, also if it refuses. And where the

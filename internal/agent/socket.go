@@ -40,9 +40,11 @@ const (
 	DoUnblock = "unblock"
 	DoWatch   = "watch"
 	DoStatus  = "status"
+	DoTake    = "take" // the lease, to work on the machine by hand
+	DoRelease = "release"
 )
 
-var verbs = []string{DoRun, DoAbort, DoUnblock, DoWatch, DoStatus}
+var verbs = []string{DoRun, DoAbort, DoUnblock, DoWatch, DoStatus, DoTake, DoRelease}
 
 const (
 	maxRequest  = 4 << 10
@@ -82,6 +84,8 @@ type engine interface {
 	Current() (runner.RunID, bool)
 	Abort(ctx context.Context, run runner.RunID, by string) error
 	Unblock(by string, there func() bool) (runner.RunID, error)
+	Take(by string, there func() bool) (runner.RunID, error)
+	Release(by string, there func() bool) (runner.RunID, error)
 	Status() (jobs.Status, error)
 }
 
@@ -145,7 +149,7 @@ func (s *server) answer(ctx context.Context, conn *net.UnixConn) {
 		_ = to.Encode(Message{Kind: State, At: time.Now(), Status: &Status{st, s.changed()}})
 		return
 	}
-	if req.Do == DoRun || req.Do == DoUnblock {
+	if slices.Contains([]string{DoRun, DoUnblock, DoTake, DoRelease}, req.Do) {
 		if c := s.changed(); c != "" {
 			_ = to.Encode(Message{Kind: Notice, Text: c})
 		}
@@ -188,6 +192,10 @@ func (s *server) do(ctx context.Context, req Request, by string, there func() bo
 		return s.engine.Start(req.Job, by, req.IgnoreLimit, there)
 	case DoUnblock:
 		return s.engine.Unblock(by, there)
+	case DoTake:
+		return s.engine.Take(by, there)
+	case DoRelease:
+		return s.engine.Release(by, there)
 	}
 	run, ok := s.engine.Current()
 	if !ok {

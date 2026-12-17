@@ -853,6 +853,26 @@ Upkeep server that doesn't fit. Root on the machine isn't bound by it.
 - **Rejected:** a number of passes as the setting. People know for how long something has to be
   well, and the number follows from `every`.
 
+### 37. In a group, a job with the lease needs a closing check
+
+`check-config` refuses a group's job that has a step with `lease: true` and no closing check:
+its last step with the lease has no `retry`, or is a reboot, the change itself or an undo
+step. It warned before. On a single it still warns.
+
+- **Why:** the lease is over after that step, and the next member may go. Without a check,
+  that only says that a command ended, and not that the machine is well again. That is the one
+  thing a group is for.
+- **The shared checks need it too.** They run with the closing check and are tried again with
+  it: right after a machine is back, the service as clients see it may need a moment. Without
+  that step they would have no timeout and no second try, and a machine would be Blocked over
+  a service that was well a minute later.
+- **`upkeep unblock` needs it:** a job without one is unblocked with nothing checked, and in a
+  group the next member could go right after that.
+- **What it costs:** a job such as a plain restart of a service needs one more step in a group,
+  with a check that the peers use already.
+- **Rejected:** running the shared checks on their own after the last step. The agent would
+  have to make up how often and how long to try.
+
 ## Proposed: waiting for your OK
 
 ### 16. Revoking a compromised agent

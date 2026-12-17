@@ -25,6 +25,8 @@ const (
 	GuardLease Guard = "lease"
 	// After a boot: the lease again. The machine may have been restored from a backup of when it had it.
 	GuardBoot Guard = "boot"
+	// Before root's lease is over: the shared checks (decision 33).
+	GuardShared Guard = "shared"
 )
 
 // Confirm says what a run does after a boot if somebody doesn't say whether the machine still has the lease.
@@ -96,10 +98,19 @@ func (r *Run) guards(now time.Time) bool {
 func (r *Run) pass(now time.Time) { r.Guard, r.Confirm, r.Began = "", "", now }
 
 // notNow ends a run that doesn't get past the lease's guard.
-func (r *Run) notNow(why string, now time.Time) {
+func (r *Run) notNow(so, why string, now time.Time) {
 	r.pass(now)
-	r.endEarly(Deferred, "step "+r.Plan.Steps[r.Step].Name+" "+why, now)
+	if r.Hand == "" {
+		why = "step " + r.Plan.Steps[r.Step].Name + " " + so + why
+	}
+	r.endEarly(Deferred, why, now)
 }
+
+// What so says in notNow.
+const (
+	needsLease = "needs the lease, and "
+	notStarted = "isn't started, because "
+)
 
 // lose ends a run whose machine had the lease before it booted, and can't have it again.
 func (r *Run) lose(why string, now time.Time) {
@@ -112,6 +123,9 @@ func (r *Run) lose(why string, now time.Time) {
 	}
 	r.failed("the machine may have been restored from a backup of when it had the lease: "+why, true, now)
 }
+
+// givenUp says whether the run was aborted before its first step with the lease.
+func (r *Run) givenUp() bool { return r.Phase != Forward || r.Result != "" }
 
 // unconfirmed adds a warning to the reboot step.
 func (r *Run) unconfirmed(why string) {
@@ -206,13 +220,16 @@ func (e *Engine) block() *Block {
 // guard finds out what the run is to get past. It says false when ctx ended.
 func (e *Engine) guard(ctx context.Context, r *Run) bool {
 	defer e.waits("")
-	if r.Guard == GuardBoot {
+	var all []check
+	switch r.Guard {
+	case GuardBoot:
 		return e.confirm(ctx, r)
+	case GuardLease:
+		if !e.getLease(ctx, r) || r.Guard == "" {
+			return ctx.Err() == nil
+		}
+		all = e.peerChecks()
 	}
-	if !e.getLease(ctx, r) || r.Guard == "" {
-		return ctx.Err() == nil
-	}
-	all := e.peerChecks()
 	checks, _ := e.shared()
 	for _, c := range checks {
 		all = append(all, check{"the shared check", "", c})
@@ -221,10 +238,14 @@ func (e *Engine) guard(ctx context.Context, r *Run) bool {
 	switch now := time.Now(); {
 	case !ok:
 		return false
-	case r.Phase != Forward: // aborted
+	case r.givenUp():
 		r.pass(now)
+	case why != "" && r.Hand == Release:
+		r.pass(now)
+		r.because(why)
+		r.finish(Failed, now)
 	case why != "":
-		r.notNow("isn't started, because "+why, now)
+		r.notNow(notStarted, why, now)
 	default:
 		r.past = true
 		r.pass(now)
@@ -244,20 +265,20 @@ func (e *Engine) getLease(ctx context.Context, r *Run) bool {
 		v, now := e.lease.View(), time.Now()
 		b := e.block()
 		switch {
-		case r.Phase != Forward: // aborted
+		case r.givenUp():
 			r.pass(now)
 			return true
 		case b != nil: // since it has started: another member has told the machine of a lease that it had
-			r.notNow("needs the lease, and the agent is blocked by "+b.Run.Title()+", "+b.Why, now)
+			r.notNow(needsLease, "the agent is blocked by "+b.Run.Title()+", "+b.Why, now)
 			return true
 		case v.Mine == nil || v.Mine.Run != r.ID:
-			r.notNow("needs the lease, and the machine has it for something else: see upkeep status", now)
+			r.notNow(needsLease, "the machine has it for something else: see upkeep status", now)
 			return true
 		case v.Held:
-			e.tell(Event{Run: r.ID, At: now, Text: "the machine has the lease"})
+			e.tell(Event{Run: r.ID, At: now, Text: "every other member says yes to the lease"})
 			return true
 		case v.Refused != "":
-			r.notNow("needs the lease, and "+v.Refused, now)
+			r.notNow(needsLease, v.Refused, now)
 			return true
 		}
 		select {
@@ -267,7 +288,7 @@ func (e *Engine) getLease(ctx context.Context, r *Run) bool {
 			abort(a)
 		case <-v.Changed:
 		case <-late:
-			r.notNow("needs the lease, and "+e.silent(), time.Now())
+			r.notNow(needsLease, e.silent(), time.Now())
 			return true
 		}
 	}
@@ -323,7 +344,7 @@ func (e *Engine) confirm(ctx context.Context, r *Run) bool {
 // runs. It says false when ctx ended.
 func (e *Engine) checks(ctx context.Context, r *Run, all []check) (why string, ok bool) {
 	abort := func(a abortRequest) { e.abort(r, a) }
-	timeout, phase := e.cfg.CheckTimeout.Duration, r.Phase
+	timeout, before := e.cfg.CheckTimeout.Duration, r.AbortedBy
 	for _, c := range all {
 		r.Command++
 		r.Checking = true
@@ -332,7 +353,7 @@ func (e *Engine) checks(ctx context.Context, r *Run, all []check) (why string, o
 			return "", false
 		}
 		e.tell(Event{Run: r.ID, At: time.Now(), Text: fmt.Sprintf("%s: command %02d, %s", c.what, r.Command, showArgv(c.argv))})
-		for r.Phase == phase {
+		for r.AbortedBy == before {
 			exit, err := e.command(ctx, r, runner.Command{Run: r.ID, N: r.Command, Step: r.Plan.Steps[r.Step].Name, Peer: c.peer, Argv: c.argv,
 				Timeout: timeout, Limit: r.MaxOutput})
 			if errors.Is(err, runner.ErrNotMade) {
@@ -351,7 +372,7 @@ func (e *Engine) checks(ctx context.Context, r *Run, all []check) (why string, o
 			break
 		}
 		r.Checking = false
-		if why != "" || r.Phase != phase {
+		if why != "" || r.AbortedBy != before {
 			return why, true
 		}
 	}
@@ -383,7 +404,7 @@ func (e *Engine) write(r *Run) error {
 	if err := durable.WriteJSON(e.runFile(r.ID), r); err != nil {
 		return err
 	}
-	if r.Held || r.Guard == GuardLease || r.Unblocks != nil { // for an unblock, see over
+	if r.Held || r.Guard == GuardLease || r.Unblocks != nil || r.Hand == Release { // for the last two, see over
 		return nil
 	}
 	return e.lease.Over(func(l lease.Lease) bool { return l.Run == r.ID && e.block() == nil })

@@ -1149,7 +1149,7 @@ func TestRandomRuns(t *testing.T) {
 				case one(40): // nobody knows whether it had the lease already
 					r.rebooted("another boot", now)
 				case r.Guard == GuardLease && one(5):
-					r.notNow("has to wait", now)
+					r.notNow(needsLease, "has to wait", now)
 				case r.Guard == GuardBoot && one(5):
 					asked = false
 					r.lose("app02 has it", now)

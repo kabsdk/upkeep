@@ -487,8 +487,9 @@ func TestSteps(t *testing.T) {
 		{"nothing checks the reboot", steps("{name: patch, lease: true, "+patch+"}", "{name: reboot, lease: true, reboot: if_requested}"), true, 0, 2, 0, -1,
 			warnings{"reboot": noCheck}},
 		{"nothing checks the patch", steps("{name: patch, lease: true, " + patch + ", " + again + "}"), true, 0, 1, 0, -1, warnings{"patch": noCheck}},
+		{"nothing checks the patch on a single", steps("{name: patch, lease: true, " + patch + ", " + again + "}"), false, 0, 1, 0, -1, warnings{"patch": noCheck}},
 		{"the check comes after the lease", steps("{name: patch, lease: true, "+patch+"}", "{name: restart, lease: true, "+back+"}", "{name: post-check, "+tcp+"}"),
-			true, 0, 2, 0, -1, warnings{"post-check": forgotten}},
+			true, 0, 2, 0, -1, warnings{"post-check": forgotten, "restart": "put a check after it"}},
 		{"the last step with the lease has one try", steps("{name: patch, lease: true, "+patch+"}", "{name: restart, lease: true, "+back+"}"), true, 0, 2, 0, -1,
 			warnings{"restart": "If it is a check, give it retry, such as {every: 30s, for: 1h}, and a timeout, such as 2m; otherwise put a check after it"}},
 		{"a try that hangs uses up the time for tries", steps("{name: a, lease: false, "+tcp+", retry: {every: 30s}}", "{name: b, "+tcp+", timeout: 14m, retry: {every: 61s, for: 15m}}",
@@ -527,10 +528,14 @@ func TestSteps(t *testing.T) {
 				}
 			}
 			r := Check(c, machineFS().files())
-			if !r.OK() || len(r.Warnings) != len(tc.warn) {
-				t.Fatalf("problems %v, warnings %v; want no problem and %d warnings", r.Problems, r.Warnings, len(tc.warn))
+			wrong := 0
+			if tc.group && tc.to > 0 && tc.closing < 0 { // a group's job without a closing check, and only that, is refused
+				wrong = 1
 			}
-			for _, w := range r.Warnings {
+			if len(r.Problems) != wrong || len(r.Problems)+len(r.Warnings) != len(tc.warn) || wrong > 0 && !strings.HasSuffix(r.Problems[0].Msg, ". A job of a group needs such a check") {
+				t.Fatalf("problems %v, warnings %v; want %d of both, and %d problems", r.Problems, r.Warnings, len(tc.warn), wrong)
+			}
+			for _, w := range append(r.Warnings, r.Problems...) {
 				step := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSuffix(w.Field, ".run"), "jobs.job.steps["), "]")
 				if want, ok := tc.warn[step]; !ok || !strings.Contains(w.Msg, want) {
 					t.Errorf("%v; want %q", w, tc.warn)

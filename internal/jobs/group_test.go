@@ -32,6 +32,7 @@ type member struct {
 	*machine
 	name  string
 	alive sync.RWMutex // held for writing while its agent isn't there
+	off   bool
 }
 
 // network is the Upkeep server to a group: it carries their messages, or does worse.
@@ -125,11 +126,13 @@ func (m *member) up() {
 	m.t.Helper()
 	m.room()
 	m.machine.up()
+	m.off = false
 	m.alive.Unlock()
 }
 
 func (m *member) down() {
 	m.alive.Lock()
+	m.off = true
 	m.machine.down()
 }
 
@@ -159,7 +162,9 @@ func (m *member) boots(away time.Duration) {
 
 func (n *network) down() {
 	for _, m := range n.all {
-		m.down()
+		if !m.off {
+			m.down()
+		}
 	}
 }
 
@@ -285,6 +290,7 @@ func TestGroupNotNow(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				n := newGroup(t, 3)
+				defer n.down()
 				one, began := n.all[0], time.Now()
 				id := one.start("k3s")
 				c.set(t, n, one)
@@ -297,12 +303,6 @@ func TestGroupNotNow(t *testing.T) {
 					t.Error("it is still running")
 				}
 				one.has("")
-				for _, m := range n.all {
-					if m.alive.TryLock() { // stopped before
-						m.alive.Unlock()
-						m.down()
-					}
-				}
 			})
 		})
 	}
@@ -723,32 +723,64 @@ func randomGroup(t *testing.T, seed uint64, results map[Result]int) {
 		defer mu.Unlock()
 		story = append(story, time.Now().Format("04:05.000 ")+fmt.Sprintf(format, a...))
 	}
+	goesDown := func(m *member) { // with mu
+		down[m.name] = true
+		for other, isDown := range down {
+			if isDown && other != m.name {
+				t.Errorf("%s and %s are down", m.name, other)
+			}
+		}
+	}
+	// byHand is root, who takes the lease, works on the machine, and gives it back some time later.
+	byHand := func(m *member) {
+		if l := m.Member().View().Mine; l != nil && l.ByHand() {
+			mu.Lock()
+			down[m.name] = false
+			mu.Unlock()
+			_, err := m.Release("root", here)
+			tell("%s: root gives the lease back: %v", m.name[:5], err)
+			return
+		}
+		id, err := m.Take("root", here)
+		tell("%s: root takes the lease: %v", m.name[:5], err)
+		if err != nil {
+			return
+		}
+		for range 180 { // for ever, if the disk is full
+			if _, ok := m.Current(); !ok {
+				break
+			}
+			time.Sleep(time.Second)
+		}
+		if m.read(id).Result == Succeeded && m.Member().View().Held {
+			tell("%s: root works on it", m.name[:5])
+			mu.Lock()
+			defer mu.Unlock()
+			goesDown(m)
+		}
+	}
 	for _, m := range n.all {
 		m.cmds.starts = func(c *fakeCommand) {
 			mu.Lock()
 			defer mu.Unlock()
-			what, goesDown := "reboots", true
-			if c != nil {
+			what, isDown := "reboots", true
+			if c != nil && c.Run.Job == lease.JobByHand {
+				what, isDown = fmt.Sprintf("%s: %s=%d", c.Run, c.name, c.exit.Code), false
+			} else if c != nil {
 				j := m.cfg.Jobs[c.Run.Job]
 				from, to := j.LeaseSteps()
 				at := slices.IndexFunc(j.Steps, func(s *agentconfig.Step) bool { return s.Name == c.Step })
 				if last := m.cmds.all[:len(m.cmds.all)-1]; len(last) > 0 && last[len(last)-1].ends.After(time.Now()) {
 					t.Errorf("%s runs two commands at once", m.name)
 				}
-				what, goesDown = fmt.Sprintf("%s: %s=%d", c.Run, c.name, c.exit.Code), at >= from && at < to-1 && c.name == c.Step
+				what, isDown = fmt.Sprintf("%s: %s=%d", c.Run, c.name, c.exit.Code), at >= from && at < to-1 && c.name == c.Step
 				if at == to-1 && c.name == "shared" && c.exit.Code == 0 {
 					down[m.name] = false
 				}
 			}
 			story = append(story, time.Now().Format("04:05.000 ")+m.name[:5]+" "+what)
-			if !goesDown {
-				return
-			}
-			down[m.name] = true
-			for other, isDown := range down {
-				if isDown && other != m.name {
-					t.Errorf("%s and %s are down", m.name, other)
-				}
+			if isDown {
+				goesDown(m)
 			}
 		}
 	}
@@ -768,7 +800,7 @@ func randomGroup(t *testing.T, seed uint64, results map[Result]int) {
 	var restore func()
 	var restored bool
 	var kept string
-	for range 80 {
+	for range 90 {
 		m := n.all[rnd.IntN(len(n.all))]
 		switch what := rnd.IntN(20); {
 		case m.cmds.askedToReboot():
@@ -822,6 +854,8 @@ func randomGroup(t *testing.T, seed uint64, results map[Result]int) {
 			m.boot += "+"
 			m.cmds.set(func(f *fakeCommands) { f.reboots = 0 })
 			m.up()
+		case what == 18:
+			byHand(m)
 		case what == 13:
 			id, err := m.Unblock("root", here)
 			tell("%s: unblock: %v %v", m.name[:5], id, err)
@@ -859,6 +893,10 @@ func randomGroup(t *testing.T, seed uint64, results map[Result]int) {
 	for range 6 { // each may hear of several leases that it has forgotten
 		for _, m := range n.all {
 			m.cmds.set(func(f *fakeCommands) { clear(f.exits) })
+			m.settles()
+			if l := m.Member().View().Mine; l != nil && l.ByHand() {
+				byHand(m)
+			}
 			for m.settles(); ; m.settles() {
 				if _, err := m.Unblock("root", here); err != nil {
 					break
@@ -914,4 +952,11 @@ func (m *member) settles() {
 
 func (n *network) deliverLater(msg lease.Message) {
 	time.AfterFunc(time.Millisecond, func() { n.deliver(msg) })
+}
+
+// deletes deletes one of the agent's files.
+func (m *member) deletes(file string) {
+	if err := os.RemoveAll(filepath.Join(m.dir, file)); err != nil {
+		m.t.Fatal(err)
+	}
 }

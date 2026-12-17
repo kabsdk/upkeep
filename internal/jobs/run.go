@@ -96,9 +96,11 @@ type Run struct {
 	BootID  string       `json:"boot_id"`
 	Plan    Plan         `json:"plan"`
 	// The run that blocked the agent, if this one is to unblock it. The closing check is all that it runs.
-	Unblocks  *runner.RunID `json:"unblocks,omitempty"`
-	MaxOutput int64         `json:"max_output,omitempty"` // how many bytes of its output it keeps; 0 for all
-	Cut       int64         `json:"cut,omitempty"`        // how many were cut, once it has ended
+	Unblocks *runner.RunID `json:"unblocks,omitempty"`
+	// What it does for root, who works on the machine by hand, if it is no job's.
+	Hand      Hand  `json:"hand,omitempty"`
+	MaxOutput int64 `json:"max_output,omitempty"` // how many bytes of its output it keeps; 0 for all
+	Cut       int64 `json:"cut,omitempty"`        // how many were cut, once it has ended
 	// Whoever asked for it lets it reboot the machine whatever the reboot limit says.
 	IgnoreLimit bool `json:"ignore_reboot_limit,omitempty"`
 	// The reboot that an earlier run asked for, and that hadn't happened when this one began.
@@ -216,6 +218,9 @@ func (r *Run) next(now time.Time) action {
 		r.finish(Succeeded, now)
 	}
 	r.Guard = ""
+	if r.Hand != "" && r.Result == "" {
+		r.byHand(now)
+	}
 	for r.Result == "" && r.Guard == "" {
 		s := &r.Plan.Steps[r.Step]
 		if r.Try == 0 {
@@ -706,7 +711,7 @@ func (r *Run) endEarly(as Result, why string, now time.Time) {
 	}
 	r.WaitUntil = time.Time{}
 	r.because(why)
-	if r.Unblocks != nil { // it has nothing to put back, and the check hasn't passed
+	if r.Unblocks != nil || r.Hand == Release { // it has nothing to put back, and the check hasn't passed
 		r.finish(as, now)
 		return
 	}
@@ -821,6 +826,9 @@ func (r *Run) rebooted(bootID string, now time.Time) {
 	r.Held = r.Held || r.Guard == GuardLease // it may have got it since: this may be a backup
 	r.BootID, r.Running, r.RebootBy, r.WaitUntil, r.Guard, r.Checking = bootID, false, "", time.Time{}, "", false
 	switch {
+	case r.Hand != "": // root looks at the machine anyway
+		r.because(why)
+		r.finish(Failed, now)
 	case started:
 		r.Steps[r.Step].failed(why, now)
 		r.failed(r.where(now)+why, r.Held, now)
