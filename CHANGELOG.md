@@ -4,10 +4,16 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
-- `remote_limit` beside a job's steps is when the Upkeep server may start it: a `window`, and a `min_interval` since the job
-  last changed the machine (decision 35). Root can start it at any time. `check-config` shows it.
+- `remote_limit` beside a job's steps is when the Upkeep server may start it: a `window`, and a `min_interval` since the job's
+  last run began (decision 35). Root can start it at any time. `check-config` shows it, and says "at any time" for a job
+  without one.
+- `check-config` warns when the windows for the Upkeep server and for reboots don't overlap. `peer_check: []` says that a
+  group has no peer check on purpose.
+- A job without a point of no return that couldn't start its first command for 15 minutes isn't started any more. It ended
+  up running hours later, when the disk had room again.
 - `stable` in a step's `retry` is how long the step has to go on passing (decision 36). **The closing check in a group has 1
-  minute unless the config says otherwise,** so a run takes at least a minute longer there. `upkeep status` and the job log
+  minute unless the config says otherwise,** so a run takes at least one more try there: a minute, or `every` if that is
+  longer. `upkeep status` and the job log
   say how many times it has passed.
 - `check-config` warns about a group without a `peer_check`, and about a peer check without `{peer}`.
 - Decided, and built as a protocol that no agent uses yet: a group's lease is every other member's yes (decision 31). There

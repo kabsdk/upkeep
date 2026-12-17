@@ -8,6 +8,13 @@
 - The role installs the service `upkeep-agent` and the command `upkeep`, enables and starts the service, also if somebody
   stopped or disabled it, and restarts it when its program, config or service changed, or when it hasn't answered in 30
   seconds. It fails if the agent doesn't answer after that, and shows why.
+- A job can have a `remote_limit`: when the Upkeep server may start it. The agent refuses one that limits nothing, as from an
+  empty variable.
+- The closing check in a group has to go on passing for 1 minute, also with a config that hasn't changed. `stable: 0s` in its
+  `retry` turns that off.
+- The agent warns about a group without a `peer_check`. `peer_check: []` says that it has none on purpose.
+- The role also shows each job as the agent reads it when only the program changed. It names a key of a job or its
+  `remote_limit` that is `default(omit)`.
 - A job with a reboot step reboots the machine now, also while a play runs on it: see the README. On AlmaLinux and its like
   the role installs `rpm-plugin-systemd-inhibit`, so that the agent doesn't do that while rpm installs something.
 - `upkeep_agent_settings` no longer takes `local_socket`: the socket is `/run/upkeep/agent.sock` on every machine.

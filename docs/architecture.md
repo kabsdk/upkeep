@@ -151,7 +151,11 @@ step is tried again, every `every`, until it has passed every time for that long
   says, except to finish a count that has begun.
 - **The default** is 1 minute for the closing check in a group, and nothing for any
   other step and for a single. `stable: 0s` is for one pass.
-- **It shows** in `upkeep status` and in the job log: "passed 2 of 3 times in a row".
+- **`upkeep unblock` waits for it too,** so in a group it takes at least a minute.
+- **At most** `1d`, because the whole group waits. `check-config` warns if `for` is too
+  short to start the count again: then one failure after a pass may be final.
+- **It shows** in `upkeep status` and in the job log: "passed 2 of 3 times in a row", and
+  `check-config` says for how long each step has to stay well.
 
 **One job at a time.** An agent that is running a job refuses another.
 
@@ -186,17 +190,34 @@ jobs:
 
 - `window`: the server starts it only then, in the machine's local time. It may cross
   midnight, as the one in `reboot_limit` may.
-- `min_interval`: no sooner than this after the job last changed the machine, whoever
-  started it. That is from the start of its last run that began a command with the
-  lease, or any command in a job without such a step. So a run that was Deferred
-  before it changed anything can be tried again the same night. It can't be longer
-  than `runs.keep`, because the agent goes by the runs that it still has.
+- `min_interval`: no sooner than this after the job's last run began, whoever started
+  it. A run counts once it has started a command, also if it was aborted or has failed.
+  Otherwise the server could start and abort a job without end, and the steps before
+  the lease with it. Only a run of a job with the lease that ended as Deferred or
+  Nothing to do before its first step with it doesn't count, so a schedule can try that
+  again the same night. The run of an `upkeep unblock` doesn't count either.
+- For a job that runs every night, take no more than 24 hours less the window, such as
+  16h with 22:00-06:00. The agent may have its turn at 05:00 one night and at 22:00 the
+  next. The longest is `runs.keep`, because the agent goes by the runs that it still has.
 - The agent refuses anything else, whoever asked the server for it, and says why and
-  that root can: "the config doesn't let the Upkeep server start patch now: it is
-  14:02, and remote_limit.window is 22:00-06:00". If it can't read its last runs or
-  the machine's time zone, it refuses as well.
+  that root can: "the config doesn't let the Upkeep server start patch now: it is 14:02
+  by this machine's clock, and remote_limit.window is 22:00-06:00". If it can't read its
+  last runs or the machine's time zone, it refuses as well.
 - **Root on the machine is never bound by it.** `sudo upkeep run patch` starts the job
-  at any time.
+  at any time. So after a repair, start the patch that failed there.
+
+**Three windows** can have a say in one patch:
+
+| Window | Whose clock | What it decides |
+|---|---|---|
+| A schedule's, on the Upkeep server | the server's time zone | when the next agent may start |
+| `remote_limit.window`, in the agent's config | the machine's local time | when the server may start this job, also for a person in the UI |
+| `reboot_limit.window`, in the agent's config | the machine's local time | when the agent may reboot the machine, also in a run that root started |
+
+Each is only asked when something is about to begin, and a run that has begun goes on
+after it. A patch from 05:59 runs to its end. If the window for reboots has closed by
+then, the run ends as "reboot pending". `check-config` warns about a job with a reboot
+step whose last two windows don't overlap.
 
 **The script contract.**
 
@@ -399,7 +420,8 @@ a short while of standing still would block the agent, and a long one wouldn't.
 Past the point of no return, the run goes on however late it is
 ([decision 28](decisions.md)).
 
-A job without a point of no return goes on too. If one of its steps with the
+A job without a point of no return goes on too, unless it hasn't started any command
+yet: nobody expects that run any more, so it ends as Deferred. If one of its steps with the
 lease misses its next try, what was done is put back as well; a step without the
 lease has failed.
 
@@ -513,7 +535,7 @@ boot ID, whoever rebooted it.
 | Succeeded, reboot pending | A step asked for a reboot, but the machine couldn't reboot now, or the job has no reboot step left. Or, in a job with a reboot step, an earlier run asked for one, and the machine hasn't rebooted since. The next run that gets to its reboot step tries again |
 | Nothing to do | A script exited 11 and ended the run. What was done was put back. In a job with a reboot step, also no reboot is pending |
 | Deferred | Not now: a peer is unhealthy, the run can't have the lease (another member has it, doesn't answer, or has another group block), a script exited 12, or the run was held up for too long. What was done was put back |
-| Refused | Not started: no such job, offline or quarantined, another job is running, blocked (for a job that needs the lease), or the Upkeep server sees that the group's members have different group blocks |
+| Refused | Not started: no such job, offline or quarantined, another job is running, blocked (for a job that needs the lease), `remote: false` or `remote_limit` doesn't let the Upkeep server start it now, or the Upkeep server sees that the group's members have different group blocks |
 | Aborted | Stopped by a person, and what was done was put back |
 | Failed | A step without the lease failed, or one up to the point of no return could never be started. What was done was put back, and the agent takes other jobs |
 | Blocked | A step with the lease failed, so the machine may be down or half changed. The agent keeps the lease, alerts and takes no more jobs that need it until root runs `upkeep unblock` |
@@ -704,7 +726,7 @@ agent which output the Upkeep server has stored, so the agent can drop it from
 its spool.
 
 `requested_by` is what the Upkeep server says, and the agent can't check it. So its
-job log says "asked for by the Upkeep server, for kabs".
+job log says "asked for by the Upkeep server, for kabs", also if the name is `root`.
 
 The Upkeep server doesn't dial because then every machine, Ceph and storage01
 included, would listen on a port and need a server certificate, and the Upkeep
@@ -716,7 +738,8 @@ server would need a way into every VLAN.
   run at once, which agents are paused. Also the runs, the UI and the audit
   log.
 - **The agent config:** the agent's name, its jobs and their scripts, its
-  group, its reboot limit.
+  group, its reboot limit, and for each job whether and when the Upkeep server may
+  start it.
 
 The agent sends its config when it connects. The Upkeep server shows it but
 can't change it. A request for a job the config doesn't have is refused and
@@ -732,8 +755,8 @@ of every run, so a machine that changed under an unchanged config is found.
   that does nothing or has another step's name, a reboot without the lease or
   with nothing that could ask for it, a step without the lease between two
   that have it, an `undo` that isn't a later step, has the lease when its step
-  doesn't or comes after the point of no return, `{peer}` outside the peer checks, and a group this agent isn't
-  in.
+  doesn't or comes after the point of no return, `{peer}` outside the peer checks, a
+  `remote_limit` that limits nothing, and a group this agent isn't in.
 - **Files:** a command's program, and every directory above it, must be root's
   and writable by root only. Symbolic links are followed as the kernel follows
   them, and checked the same way. A script's `#!` line is read as the kernel
@@ -762,7 +785,9 @@ of every run, so a machine that changed under an unchanged config is found.
   back, a reboot that only steps without the lease could ask for, and a job
   without a closing check. `lease: false` on the step answers the question. And a
   group without a `peer_check`, or with one that has no `{peer}` and so checks no
-  member. The agent still runs local jobs, and says what it can't do.
+  member; `peer_check: []` says that there is none on purpose. And a `retry` that is too
+  short for its `stable`, and a `remote_limit.window` that doesn't overlap with the
+  window for reboots. The agent still runs local jobs, and says what it can't do.
 - **Every problem names the field,** such as
   `jobs.patch.steps[post-check].run`, what is wrong
   and what is expected, with the line for problems in the YAML itself. A
@@ -777,7 +802,8 @@ script, take an agent out of its group or give the lease to two members of it at
 timing alone can do harm too: they can start a job at a bad moment, reboot all the
 single agents on one night when their limits allow it, abort runs before their point
 of no return, or let nothing run at all. What each agent allows is its `remote_limit`
-and `reboot_limit`, and those are on the agent. A job that hasn't succeeded for days
+and `reboot_limit`, and those are on the agent. A job without a `remote_limit` can be
+started at any time, over and over. A job that hasn't succeeded for days
 shows as an alert.
 
 **Set up with files, scheduled and run from the UI or the API**
@@ -815,6 +841,9 @@ time zone, and either
 - **in a time window**, such as 01:00–02:00: it starts when the window opens,
   and no agent starts after it closes. Those that are left are skipped. A
   window may cross midnight.
+
+An agent whose `remote_limit` doesn't let the job start at its turn is skipped, and the
+schedule run says why. It isn't tried again in that run.
 
 A start that was missed, because the server was down or the schedule paused,
 isn't made up. A run keeps the settings it started with.
@@ -1041,8 +1070,9 @@ services' own ports.
 
 1. **Jobs by name only.** The Upkeep server can pick a job the agent's config
    has, and nothing else. Scripts, checks and the agent itself come from
-   Ansible. A hijacked Upkeep server can at worst start those jobs, and only as
-   often and when each job's `remote_limit` lets it.
+   Ansible. A hijacked Upkeep server can at worst start those jobs, when and as often
+   as each job's `remote_limit` lets it. Without one that is at any time, also at a bad
+   moment.
 2. **The agent's config decides.** Its jobs, its group and its peers come
    from Ansible, so the Upkeep server can't split a group into singles. Whoever
    has that Ansible, or whatever else writes these files as root, has every machine.
@@ -1209,7 +1239,7 @@ Raft), never two. Two nodes can't tell a dead peer from a cut network.
     failure stops it. Beside it are the
     next runs, how long past runs say it takes, and warnings: an agent
     without the job, an agent that another schedule has too, a window that may
-    be too short. Saving shows what changes and asks why. Leaving with changes
+    be too short, a time outside an agent's `remote_limit`. Saving shows what changes and asks why. Leaving with changes
     that aren't saved asks first. A deleted schedule keeps its page, with its
     runs, its changes, and who deleted it.
   - **Activity:** one feed of runs, connections, alerts and what people did,

@@ -12,8 +12,8 @@ argument_specs:
         running carries on meanwhile. The run fails if the agent doesn't run afterwards, with the last lines of its log.
       - A new agent program is checked with the config that the run would write, before either is put in place.
       - Root on the machine uses the command upkeep, such as upkeep status. It is the same program under a second name.
-      - Every run checks the installed config again, and shows the agent's warnings. A run that changes the config, or
-        would in check mode, also shows each job's steps and which of them hold the group's lease.
+      - Every run checks the installed config again, and shows the agent's warnings. A run that changes the config or the program, or
+        would change the config in check mode, also shows each job's steps and which of them hold the group's lease.
       - The machine needs systemd 237 or newer and the D-Bus system bus. On Debian and Ubuntu the role installs dbus when
         there is no system bus, and writes /etc/needrestart/conf.d/upkeep.conf, so that needrestart doesn't restart a
         command that is running. On AlmaLinux and its like it installs rpm-plugin-systemd-inhibit, so that the agent doesn't
@@ -51,6 +51,11 @@ argument_specs:
           - The jobs the Upkeep server may ask this agent for, by name, as in the jobs section of docs/agent.yaml.
           - Each job has steps, a list that runs in order. A step has a name, and run or reboot. lease set to true marks the
             steps that need the group's lease. Only you know which ones do.
+          - Beside its steps, remote set to false lets only root on the machine start the job. remote_limit says when the
+            Upkeep server may, with a window, such as "22:00-06:00" in the machine's local time, and a min_interval, such as
+            16h since its last run began. It also binds people in the UI. Without it the server may at any time.
+          - A step's retry has every, for and stable. stable is how long the step has to go on passing. The closing check in a
+            group has 1 minute, and 0s turns that off.
           - Each command is a list, the program's absolute path and then its arguments, such as
             ['/usr/libexec/upkeep/jobs/dnf-patch']. run takes one such command, or a list of them. The program can't be a
             shell, an interpreter such as python3 or a launcher such as env; give the script's own path.
@@ -61,6 +66,7 @@ argument_specs:
           - The group block, as in docs/agent.yaml, with name, members, peer_check and shared_check. It must be the same
             on every member, so set it once in group_vars. Put machines in one group that mustn't be down together,
             whatever runs on them.
+          - The agent warns about a group without a peer_check. An empty list says that it has none on purpose.
           - Empty for an agent in no group.
       upkeep_agent_settings:
         type: dict

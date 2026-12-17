@@ -10,8 +10,10 @@
 # kabsdk.upkeep.scripts, to come). The Upkeep server can only ask for a job
 # by name.
 #
-# There are no schedules or windows in this file, because the Upkeep server
-# owns those. Until Upkeep 0.1, names may still change.
+# There are no schedules in this file, because the Upkeep server owns those.
+# The windows here are limits, in the machine's local time: when the server may
+# start a job at all, and when the machine may reboot. Until Upkeep 0.1, names
+# may still change.
 #
 # `upkeep-agent check-config` checks the file; run it as root. Ansible runs it
 # on every new version before putting it in place, and again on every run, and
@@ -142,9 +144,12 @@ checks: &checks
 #   remote_limit: {window: "22:00-06:00", min_interval: 16h}
 #                 When the Upkeep server may start the job: in this window, in
 #                 the machine's local time, and no sooner than this after the
-#                 job last changed the machine, whoever started it. Left out, it
-#                 can at any time, and so can whoever breaks into it. Root on
-#                 the machine can start the job at any time all the same.
+#                 job's last run began, whoever started it. A run that said 11
+#                 or 12 before its first step with the lease doesn't count. For
+#                 a job that runs every night, take no more than 24 hours less
+#                 the window. Left out, the server can start it at any time,
+#                 and so can whoever breaks into it. Root on the machine can
+#                 start the job at any time all the same.
 jobs:
   find-updates:                       # never takes the lease; reports facts
     steps:

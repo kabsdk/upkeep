@@ -808,7 +808,7 @@ Decisions 35 and 36 are from the same review. They are the proposal of increment
 ### 35. The agent limits when the Upkeep server may start a job
 
 `remote_limit` beside a job's steps has a `window` in the machine's local time, and a
-`min_interval` since the job last changed the machine. The agent refuses a start by the
+`min_interval` since the job's last run began. The agent refuses a start by the
 Upkeep server that doesn't fit. Root on the machine isn't bound by it.
 
 - **Why:** the server can only name a job, but nothing on the machine kept it from naming
@@ -816,9 +816,13 @@ Upkeep server that doesn't fit. Root on the machine isn't bound by it.
   restarts services too. A mistake in a schedule does the same as a break-in.
 - **It binds people in the UI too.** The agent can't tell them from a hijacked server. A
   person who must start it now does that as root on the machine.
-- **What counts as a change:** a run that began a command with the lease, or any command in
-  a job without such a step. One that was Deferred before that doesn't, so a schedule can
-  try again the same night. Failed and Blocked runs do.
+- **What counts:** every run that has started a command, also one that was aborted or has
+  failed. Only a run that ended as Deferred or Nothing to do before its first step with the
+  lease doesn't, so a schedule can try again the same night. At first, no run that ended
+  before that step counted. The security review started a job and aborted it 50 times in a
+  row, and the steps before the lease ran each time.
+- **A limit that limits nothing is refused,** such as an empty one from an Ansible variable
+  that isn't set. Whoever wrote it thinks that there is a limit.
 - **No file of its own.** The agent finds that run among those it keeps. So `min_interval`
   can't be longer than `runs.keep`, and a machine that was rebuilt starts anew.
 - **Not for a lease.** A limit doesn't decide who may be down together. That is the group's.
@@ -837,11 +841,13 @@ Upkeep server that doesn't fit. Root on the machine isn't bound by it.
 - **Counted, not timed.** With a try every 30 seconds, 1 minute is three passes in a row. The
   clock may jump right after a boot, and a count can't.
 - **A failure starts the count again,** and `for` still says when to give up.
-- **What it costs:** a minute per member and run. A single has no next member, so there it is
-  off.
+- **What it costs:** at least one more try per member and run, so a minute, or `every` if that
+  is longer. `upkeep unblock` waits for it as well. A single has no next member, so there it
+  is off.
 - **`check-config` warns** about a group without a `peer_check`, and about a peer check without
   `{peer}`. Without one, the lease keeps two members from being down for a job at once, but
-  nobody looks whether the other one serves.
+  nobody looks whether the other one serves. `peer_check: []` says that there is none on
+  purpose.
 - **A wait between two agents** in a schedule is for what a check can't see within minutes. It is
   the server's, so no safety rests on it. It comes with the schedules.
 - **Rejected:** a number of passes as the setting. People know for how long something has to be
