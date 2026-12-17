@@ -51,8 +51,8 @@ func TestReference(t *testing.T) {
 	if !r.OK() || len(r.Warnings) > 0 {
 		t.Fatalf("problems %v, warnings %v", r.Problems, r.Warnings)
 	}
-	if c.AgentName != "ldap01.infra.aslot-int.dk" || c.Group.Keeper() != "ldap01.infra.aslot-int.dk" {
-		t.Errorf("agent %q, keeper %q", c.AgentName, c.Group.Keeper())
+	if c.AgentName != "ldap01.infra.aslot-int.dk" || !slices.Contains(c.Group.Members, c.AgentName) {
+		t.Errorf("agent %q, group %v", c.AgentName, c.Group.Members)
 	}
 	if c.UpkeepServer.Address != "patch01.infra.aslot-int.dk:8443" {
 		t.Errorf("address %q", c.UpkeepServer.Address)
@@ -779,7 +779,7 @@ func TestGroupHash(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c1.Group.Hash() == c3.Group.Hash() {
-		t.Fatal("another keeper hashes the same")
+		t.Fatal("another order hashes the same, and it decides which of two goes first")
 	}
 }
 

@@ -200,33 +200,37 @@ runs:
 #
 # It must be identical on every member: Ansible writes it once, from
 # group_vars. The agent hashes this block, and only this block, and sends the
-# hash with Hello and with every lease message. If the members' hashes differ,
-# the keeper refuses lease requests and the Upkeep server alerts and schedules
-# no member of the group.
+# hash with every lease message. If the members' hashes differ, they say no to
+# each other, and no member goes down until they agree.
+#
+# Put machines in one group that mustn't be down together, whatever runs on
+# them. A member goes down only when every other one has said yes to it. So one
+# that is gone for good has to be taken out here, on the others.
 group:
   name: ldap
-  members:                            # the first member is the keeper
+  members:                            # if two ask for the lease at once, the first of them gets it
     - ldap01.infra.aslot-int.dk
     - ldap02.infra.aslot-int.dk
   # Run against every other member, directly and never through the Upkeep
-  # server: before taking the lease, and again before a reboot. {peer} is
-  # replaced by the other member's name.
+  # server: with the lease and before anything changes, and again before a
+  # reboot. {peer} is replaced by the other member's name.
   peer_check:
     - [/usr/libexec/upkeep/checks/tcp, "{peer}:636"]
     - [/usr/libexec/upkeep/checks/ldap-replication, "{peer}"]
-  # The group's service as clients see it: before taking the lease, and again
-  # before giving it back.
+  # The group's service as clients see it: with the lease and before anything
+  # changes, and again before the lease is over.
   shared_check:
     - [/usr/libexec/upkeep/checks/tcp, "ldap.infra.aslot-int.dk:636"]
 
 # Other machines differ only in their checks and jobs. For example:
 #
-# k3s01-03 (group k3s): the node is drained around the patch. If the drain
-# says not now (12), uncordon runs and the lease is given back.
+# k3s01-03: the node is drained around the patch. If the drain says not now
+# (12), uncordon runs and the lease is over. The nodes keep their disks in Ceph,
+# so they are in one group with ceph01-03. A pre-check that looks whether a Ceph
+# node is in maintenance isn't enough: a Ceph node's own job could look at the
+# same moment, and then both go down.
 #   patch:
 #     steps:
-#       - name: pre-check
-#         run: [/usr/libexec/upkeep/checks/ceph-not-in-maintenance]   # 12 = not now
 #       - name: drain
 #         lease: true
 #         undo: uncordon
@@ -301,24 +305,24 @@ group:
 #         retry: {every: 30s, for: 1h}
 
 # The agent opens no port of its own. It writes its metrics (blocked since,
-# last success per job, the step it is in and since when, and the lease
-# holder if it is a keeper) for node_exporter's textfile collector.
+# last success per job, the step it is in and since when, and since when it has
+# the lease) for node_exporter's textfile collector.
 # Left out, the agent writes no metrics.
 metrics:
   textfile: /var/lib/node_exporter/textfile_collector/upkeep.prom
 
-# The agent keeps its files in /var/lib/upkeep, on every machine: each job's
-# last run, the run going on, whether the agent is blocked, and the reboot that
-# the machine still needs, in agent.json;
-# the runs; and the lease on a keeper. To have them on another disk, mount it
-# there. On a machine that has run jobs, stop the agent and copy the files to
-# the disk first: with an empty directory, it doesn't know that it is blocked.
+# The agent keeps its files in /var/lib/upkeep, on every machine: in agent.json
+# each job's last run, the run going on, whether the agent is blocked, and the
+# reboot that the machine still needs; in lease.json what it knows about its
+# group's lease; and the runs. To have them on another disk, mount it there. On a
+# machine that has run jobs, stop the agent and copy the files to the disk first:
+# with an empty directory, it doesn't know that it is blocked.
 # The directory must be root's and writable by root only. The job log, every
 # job this agent ran and who asked, goes to the systemd journal:
 # journalctl -t upkeep-agent _UID=0.
 #
 # Root on this machine asks the agent with `upkeep run <job>`, `upkeep watch`,
 # `upkeep abort`, `upkeep unblock` and `upkeep status`. Later also
-# `upkeep lease clear`. The agent listens on /run/upkeep/agent.sock, a socket
-# for root alone. It reads this file when it
+# `upkeep lease take` and `upkeep lease release`. The agent listens on
+# /run/upkeep/agent.sock, a socket for root alone. It reads this file when it
 # starts: after a change, restart it, which a running job survives.

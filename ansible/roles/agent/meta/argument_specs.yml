@@ -59,7 +59,8 @@ argument_specs:
         default: {}
         description:
           - The group block, as in docs/agent.yaml, with name, members, peer_check and shared_check. It must be the same
-            on every member, so set it once in group_vars. The first member is the keeper.
+            on every member, so set it once in group_vars. Put machines in one group that mustn't be down together,
+            whatever runs on them.
           - Empty for an agent in no group.
       upkeep_agent_settings:
         type: dict

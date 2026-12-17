@@ -1,8 +1,8 @@
 # Security
 
 Upkeep starts jobs as root on every machine it manages, so a hole in it is a hole everywhere. Its design limits what
-a compromised Upkeep server can do: it can start only the jobs each agent's config already has, by name, and never
-send a command ([docs/architecture.md](docs/architecture.md), "What keeps it safe").
+a compromised Upkeep server can do: it can start only the jobs each agent's config already has, by name, never send a
+command, and never have two members of a group down at once. It can start those jobs at a bad moment, or not at all ([docs/architecture.md](docs/architecture.md), "What keeps it safe").
 
 ## Reporting
 
@@ -15,7 +15,8 @@ Anything that lets someone:
 
 - run a command, or pass an argument, environment variable or path to a script, from the server, the API, the UI or
   the local socket;
-- take down more than one member of a group at once, or release a lease they don't hold;
+- take down more than one member of a group at once, or end another machine's lease;
+- get from `upkeep-connect` to root, or make it hand the agent anything but what the server may say;
 - connect as an agent or as the server without the matching certificate, or as a person without signing in;
 - read a key, token or password from logs, output, metrics or the UI;
 - make the agent trust a command file that isn't root-owned and writable only by root.

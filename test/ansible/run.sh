@@ -141,7 +141,7 @@ esac
 play "$work/1.log" || { cat "$work/1.log"; fail "1: the first run failed"; }
 out=$(docker exec "$name" upkeep-agent check-config) || fail "1: the agent refuses the config it was given: $out"
 grep -q '^/etc/upkeep/agent.yaml: ok$' <<<"$out" || fail "1: check-config said: $out"
-grep -q 'group   web: 2 members, keeper web01.test.example' <<<"$out" || fail "1: no group in: $out"
+grep -q 'group   web: web01.test.example, ' <<<"$out" || fail "1: no group in: $out"
 grep -q 'find-updates  list-updates; never with the lease$' <<<"$out" || fail "1: no find-updates in: $out"
 patch1='patch         pre-check; with the lease: pause, patch, reboot (if requested), resume, post-check; point of no return: patch'
 grep -qF "$patch1" <<<"$out" || fail "1: no patch in: $out"

@@ -7,10 +7,11 @@ Ansible and simple operation before it lands on `dev`
 The plan for each one is in its pull request. This page only says what each
 increment delivers, and where it stands.
 
-The first goal is **0.1: the lab's single machines patched by Upkeep instead
-of Jenkins**. Groups and leases follow in 0.2, then the rest of the lab.
+The first goal is **0.1: one group, safely** ([decision 34](decisions.md)). Two load
+balancers are patched one after the other, for real, with everything tried that can go
+wrong. Only if that is clearly better than a playbook does the rest follow.
 
-## 0.1: single machines
+## 0.1: one group, safely
 
 | # | Increment | Delivers | Status |
 |---|---|---|---|
@@ -21,24 +22,27 @@ of Jenkins**. Groups and leases follow in 0.2, then the rest of the lab.
 | 3b | The agent as a service | `upkeep-agent` runs under systemd, set up by the Ansible role, and waits for a disk that is mounted at `/var/lib/upkeep` (decision 27). The role installs a new program only if that accepts the config. `upkeep run`, `watch`, `abort`, `unblock` and `status` as root through the local socket (decision 26), and the agent's job log | Done |
 | 3c | Keeping runs | The limit on a run's output (`max_output`), and deleting old runs (`keep`), but never the run that is going on, the one that blocked the agent, or a job's last one | Done |
 | 4a | Reboots | The agent reboots the machine at a job's reboot step and carries on after the boot; the reboot limit, and root's option to ignore it (decision 30); a pending reboot that no later run hides (decision 29) | Done |
-| 4b | Metrics | The agent's metrics for node_exporter (decision 12) | |
-| 5 | Certificates | The `kabsdk.upkeep.ca` role: the CA key in Vault, the agent's key made on the machine, certificates with the right usage, the CRL | |
-| 6 | Server and connection | `upkeep-server`, `server.yaml` with the list of agents, the agent port, the gRPC stream and Hello; unknown names refused; quarantine. Where the server keeps its data is decided here | |
-| 7 | Runs over the stream | Job requests by name, live output, the spool and its acknowledgements, a year of history; the people API with API tokens; `upkeepctl` | |
-| 8 | UI, first part | OIDC sign-in, the list of agents, search, an agent's page, a run's page with live output; Run now and Abort | |
-| 9 | Schedules | The schedules document with revisions, exact times and time windows, the editor in the UI and the same in `upkeepctl`, schedule runs and their page, stopping when an agent fails (decision 23) | |
-| 10 | Packages and install | `.rpm` and `.deb` packages, the collection's site playbook, an install test on AlmaLinux and Ubuntu; the lab's scripts in `kabsdk.upkeep.scripts` | |
-| 11 | Lab, first machines | jen01 and ha02, then app01, game01, plex01, matrix01 and backup01 | |
+| 4b | The lease, on paper and as a protocol | Decisions 31 to 34, the spec, and `internal/lease`: how members say yes to each other, with a test that tries every order of events | Done |
+| 4c | Limits and health | What the agent itself allows the server: how often and when it may start a job. A closing check that has to stay well for a while. Warnings for groups without checks | |
+| 5 | Groups in the agent | The lease around a run, the peer and shared checks, what happens to a machine that has forgotten its lease, and `upkeep lease take` and `release` (decision 33). Tested with several agents in one process and a hostile server between them | |
+| 6 | Certificates | The `kabsdk.upkeep.ca` role: the CA key in Vault, an agent's two keys made on the machine, certificates that are each good for one thing, the CRL; lease messages signed and checked | |
+| 7 | Connection | `upkeep-connect`, which isn't root (decision 32), and an `upkeep-server` that knows its list of agents and passes lease messages on. Nothing else yet: jobs are started with `upkeep run`. Trials in containers, with machines that are killed, restored and cut off | |
+| 8 | Metrics | The agent's metrics for node_exporter (decision 12), and the alerts | |
+| 9 | The first pair | The lab's load balancers, with the trial in decision 34, beside a playbook. **The owner decides here whether Upkeep goes on** | |
 
-## 0.2: groups
+## 0.2: the server starts jobs
 
-Groups and leases: the keeper's lease file, signed lease messages, peer and
-shared checks, the group hash, the group page. Then the lb, ldap and k3s
-groups, Ceph and storage01.
+| # | Increment | Delivers |
+|---|---|---|
+| 10 | Runs over the stream | Job requests by name, live output, the spool and its acknowledgements; the people API with API tokens; `upkeepctl`. Where the server keeps its data is decided here |
+| 11 | Schedules | The schedules document with revisions, exact times and time windows, a wait between two agents, schedule runs, stopping when an agent fails (decision 23); made with `upkeepctl` and the API |
+| 12 | A page to look at | The list of agents and groups, a run with its output. It changes nothing yet |
+| 13 | Packages and install | `.rpm` and `.deb` packages, the collection's site playbook, an install test on AlmaLinux and Ubuntu; the lab's scripts in `kabsdk.upkeep.scripts` |
+| 14 | The lab | The ldap group and the single machines, then k3s and Ceph as one group, and storage01 |
 
 ## Later
 
-Limits on a job that the agent enforces itself, such as once a day or only at
-night (decision 25). Revocation in full (decision 16), activity feed and
-alerts, the agent updating itself (open question 1), publishing the
+The rest of the UI: OIDC sign-in and the second factor, run now and abort, the schedule
+editor, facts before and after, the activity feed, search in a year of output. Revocation in
+full (decision 16), the agent updating itself (open question 1), publishing the
 documentation on GitHub Pages.

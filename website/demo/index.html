@@ -298,7 +298,7 @@ function init(){
    cert:{serial:hex(12).toUpperCase(),exp:h==='storage01'?24:110+rint(0,220)},state:'idle',run:null,block:null,rbPend:null,paused:false,quar:false,revoked:false,tamper:false,
    jobN:{},facts:{},last:{},joinT:join,kn,kinst:kn,pkgs:[],pkgT:join,maint:false,resilver:false,failBoot:false,onBack:null,cutT:null,seq:200+rint(0,300),healT:0};
   a.jobs=jobsFor(a);A[id]=a;
-  if(grp)(G[grp]??={name:grp,members:[],lease:{holder:null,epoch:{lb:11,ldap:30,postgres:8,k3s:6,wrk:19,ceph:4}[grp],since:join,run:null},log:[]}).members.push(id);
+  if(grp)(G[grp]??={name:grp,members:[],lease:{holder:null,since:join,run:null},log:[]}).members.push(id);
  }
  G.postgres.primary=F('db01');
 }
@@ -400,11 +400,13 @@ function factsOf(a,s){
 async function preCheck(r,pi,p,a,d,g){
  let n=0;
  if(p.cmds.length){const f=await checks(r,pi,a,p.cmds);if(f)return f.exit===12?{st:'deferred',exit:12,note:`not now: ${f.line}`,f}:{st:'failed',exit:f.exit,note:`${base(f.argv[0])} ${f.argv.slice(1).join(' ')}: ${f.line}`,f};n+=p.cmds.length}
- if(g&&p.last){const gx=GRP[g.name];
-  for(const m of g.members){if(m===a.id)continue;await emit(r,pi,[[.1,'ag',`peer ${m}, checked directly:`]]);const f=await checks(r,pi,a,gx.peer,m);if(f)return {st:'deferred',exit:f.exit,note:`peer ${m} isn't healthy: ${f.line}`,f};n+=gx.peer.length}
-  if(gx.shared.length){await emit(r,pi,[[.1,'ag',`group ${g.name}, as clients see it:`]]);const f=await checks(r,pi,a,gx.shared);if(f)return {st:'deferred',exit:f.exit,note:`shared check failed: ${f.line}`,f};n+=gx.shared.length}
- }
  return {exit:0,note:`${pl(n,'check')} pass`};
+}
+// With the lease, and before anything changes: the other members, and the service as clients see it.
+async function groupChecks(r,pi,a,g){
+ const gx=GRP[g.name];
+ for(const m of g.members){if(m===a.id)continue;await emit(r,pi,[[.1,'ag',`peer ${m}, checked directly:`]]);const f=await checks(r,pi,a,gx.peer,m);if(f)return {st:'deferred',exit:f.exit,note:`peer ${m} isn't healthy: ${f.line}`,f}}
+ if(gx.shared.length){await emit(r,pi,[[.1,'ag',`group ${g.name}, as clients see it:`]]);const f=await checks(r,pi,a,gx.shared);if(f)return {st:'deferred',exit:f.exit,note:`shared check failed: ${f.line}`,f}}
 }
 // The owner's own scripts on the postgres pair: move the primary away, check, move it back.
 const pgShow=p=>[' ID | Name | Role    | Status    | Upstream',' ---+------+---------+-----------+---------',...G.postgres.members.map((m,i)=>` ${i+1}  | ${A[m].host} | ${m===p?'primary':'standby'} | ${m===p?'* running':'  running'} | ${m===p?'':A[p].host}`)];
@@ -423,21 +425,23 @@ async function pgStep(r,pi,p,a){
  delete a.x.pgWas;await pgMove(E,peer,a);return {exit:0,note:`primary is ${a.host} again`};
 }
 async function takeLease(r,pi,p,a,g){
- const k=A[g.members[0]],L=g.lease;
- if(L.holder&&L.holder!==a.id){await emit(r,pi,[[.3,'ag',`lease ${g.name} is held by ${L.holder} since ${whenS(L.since)}: not now`]]);return {st:'deferred',note:`lease held by ${L.holder}`}}
- if(k!==a&&!up(k)){await emit(r,pi,[[.3,'ag',`keeper ${k.id} isn't connected, so the lease can't be asked for`]]);return {st:'deferred',note:`keeper ${k.id} not reachable`}}
- const e=L.epoch+1,nonce=hex(8);
- // The keeper checks and writes the lease file in one step, so two requests can never both get it.
- g.lease={holder:a.id,epoch:e,since:now(),run:r.id};g.log.unshift([now(),e,a.id,'took',r.id]);
- if(k===a)await emit(r,pi,[[.2,'ag',`this agent is the keeper: wrote /var/lib/upkeep/lease/${g.name}.json: holder ${a.id}, epoch ${e}`]]);
- else await emit(r,pi,[[.2,'ag',`→ lease request to keeper ${k.id}, through the Upkeep server: nonce ${nonce}, group hash ${ghash(a)}`],[rnd(.3,.9),'ag',`← grant from ${k.id}: epoch ${e}, nonce ${nonce}, signature checked against the Upkeep CA`]]);
- return {note:`taken, lease epoch ${e}`};
+ const L=g.lease,E=x=>emit(r,pi,x),O=g.members.filter(m=>m!==a.id).map(m=>A[m]),off=O.find(x=>!up(x)&&L.holder!==x.id);
+ await E([[.2,'ag',`wrote to /var/lib/upkeep/lease.json that this machine wants the lease of group ${g.name}; asking every other member`]]);
+ if(L.holder&&L.holder!==a.id){await E([[.3,'ag',`← ${L.holder}: no, I have it since ${whenS(L.since)}`]]);return {st:'deferred',note:`${A[L.holder].host} has the lease`}}
+ if(off){await E([[2,'ag',`${off.id} hasn't answered for 1m`]]);return {st:'deferred',note:`${off.host} doesn't answer`}}
+ // From here on this member says no to the others, so two that ask at once never both get it.
+ g.lease={holder:a.id,since:now(),run:r.id};
+ const free=()=>{g.lease={holder:null,since:now(),run:null}};
+ for(const x of O)await E([[rnd(.2,.5),'ag',`← ${x.id}: yes, and noted; signature checked against the Upkeep CA`]]);
+ const f=await groupChecks(r,pi,a,g);
+ if(f){free();await E([[.1,'ag','nothing was changed, so the lease is over']]);return f}
+ g.log.unshift([now(),a.id,'took',r.id]);
+ return {note:`yes from ${O.map(x=>x.host).join(' and ')}`};
 }
 async function releaseLease(r,pi,p,a,g){
- const k=A[g.members[0]],e=g.lease.epoch;
- await emit(r,pi,k===a?[[.2,'ag',`this agent is the keeper: wrote /var/lib/upkeep/lease/${g.name}.json: free, epoch ${e}`]]:[[.2,'ag',`→ signed release to keeper ${k.id}, through the Upkeep server`],[rnd(.3,.8),'ag',`← ${k.id}: lease ${g.name} is free, epoch ${e}`]]);
- g.lease={holder:null,epoch:e,since:now(),run:null};g.log.unshift([now(),e,a.id,'released',r.id]);
- return {note:`free, epoch ${e}`};
+ await emit(r,pi,[[.2,'ag','wrote to /var/lib/upkeep/lease.json that the lease is over']]);
+ g.lease={holder:null,since:now(),run:null};g.log.unshift([now(),a.id,'was done',r.id]);
+ return {note:'over'};
 }
 async function drain(r,pi,p,a,d){
  const E=x=>emit(r,pi,x);
@@ -1002,7 +1006,7 @@ group:{title:p=>G[p.name]?p.name:'Not found',
   return `<p class="bc"><a href="#/groups">Groups</a></p><h1>${g.name}</h1><div id="x-ban"></div><div id="x-now"></div>
   <h2>Past runs</h2><div id="x-rd"></div><p><button class="btn sm" type="button" data-act="more" id="x-more" style="margin-top:12px">Older runs</button></p>
   <details><summary>What its members check on each other</summary><pre class="y">${esc([...GRP[g.name].peer.map(c=>'each member:  '+c.join(' ')),...GRP[g.name].shared.map(c=>'the service:  '+c.join(' '))].join('\n'))}</pre></details>
-  <details><summary>The lease's log</summary><p class="mu">${A[g.members[0]].id} keeps it, in <code>/var/lib/upkeep/lease/${g.name}.json</code>. Only the member that has it gives it back, after its last check passes.</p><div class="tw"><table><thead><tr><th>When</th><th>Member</th><th></th><th>For</th><th>Epoch</th></tr></thead><tbody id="x-kl"></tbody></table></div></details>`},
+  <details><summary>The lease's log</summary><p class="mu">A member has the lease when every other one has said yes. It ends when that member's last check passes. Nobody else can end it.</p><div class="tw"><table><thead><tr><th>When</th><th>Member</th><th></th><th>For</th></tr></thead><tbody id="x-kl"></tbody></table></div></details>`},
  upd(p){
   const g=G[p.name];if(!g)return;
   set($('#x-now'),nowCard(g));
@@ -1012,7 +1016,7 @@ group:{title:p=>G[p.name]?p.name:'Not found',
   const L=[...M.values()];
   set($('#x-rd'),L.slice(0,lim).map(R=>roundH(g,R)).join('')||'<p class="none">No member has had one yet.</p>');
   $('#x-more').hidden=L.length<=lim;
-  set($('#x-kl'),g.log.slice(0,40).map(([t,e,m,x,rid])=>`<tr><td class="nw">${when(t)}</td><td>${aL(A[m])}</td><td>${esc(x)}</td><td>${rid&&RI.get(rid)?rL(RI.get(rid)):''}</td><td>${e}</td></tr>`).join(''));
+  set($('#x-kl'),g.log.slice(0,40).map(([t,m,x,rid])=>`<tr><td class="nw">${when(t)}</td><td>${aL(A[m])}</td><td>${esc(x)}</td><td>${rid&&RI.get(rid)?rL(RI.get(rid)):''}</td></tr>`).join(''));
  }},
 // ---------- schedules ----------
 schedules:{title:()=>'Schedules',
@@ -1363,7 +1367,7 @@ function unblock(a){
  const f=list.map(c=>[c,checkRun(a,c)]).find(([,x])=>!x.ok);
  if(f){a.cev.unshift([now(),`root ran upkeep unblock: post-check still fails (${base(f[0][0])})`]);act('person',`root on ${aL(a)} ran <code>upkeep unblock</code>, but ${esc(base(f[0][0]))} still fails, so it stays blocked.`);toast('Post-check still fails');dirty();return}
  a.state='idle';a.block=null;let rel='';
- if(g&&g.lease.holder===a.id){const e=g.lease.epoch;g.lease={holder:null,epoch:e,since:now(),run:null};g.log.unshift([now(),e,a.id,'released by upkeep unblock',null]);rel=` and released the ${g.name} lease`}
+ if(g&&g.lease.holder===a.id){g.lease={holder:null,since:now(),run:null};g.log.unshift([now(),a.id,'was unblocked',null]);rel=`, and its ${g.name} lease is over`}
  a.cev.unshift([now(),'root ran upkeep unblock: post-check passed']);
  act('person',`root on ${aL(a)} ran <code>upkeep unblock</code>: the post-check passed, so it is unblocked${rel}.`);toast(`${a.host} unblocked`);dirty();
 }
@@ -1388,7 +1392,7 @@ const DEMO=[
  ['A hijacked Upkeep server',[
   ['both',()=>'Patch ldap01 and ldap02 at the same time','The second finds the lease taken. Nothing breaks.',()=>{for(const h of ['ldap01','ldap02'])runJob(S(h),'patch',{type:'person',who:'hijacked server',reason:'both at once'});go('#/group/ldap')}],
   ['nojob',()=>'Ask plex01 for a job called wipe','It has no such job, so the agent refuses.',()=>{const a=S('plex01'),n=(a.jobN.wipe||0)+1;runJob(a,'wipe',{type:'person',who:'hijacked server',reason:'run a job it doesn\'t have'});go(`#/agent/${a.id}/wipe/${n}`)}],
-  ['forge',()=>'Forge a lease grant for lb02','lb02 checks who signed it, and drops it.',()=>{const a=S('lb02');a.cev.unshift([now(),'dropped a lease grant: not signed by keeper lb01, nonce unknown']);act('alert',`${aL(a)} dropped a forged lease grant: not signed by ${F('lb01')}, and its nonce answers no request.`);toast('lb02 dropped the forged grant')}],
+  ['forge',()=>'Forge a yes to lb02','lb02 checks who signed it, and drops it.',()=>{const a=S('lb02');a.cev.unshift([now(),'dropped a yes from lb01: lb01 didn\'t sign it']);act('alert',`${aL(a)} dropped a forged yes: ${F('lb01')} didn't sign it, and lb02 hasn't asked for the lease.`);toast('lb02 dropped the forged yes')}],
  ]],
 ];
 

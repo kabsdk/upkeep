@@ -15,7 +15,6 @@ type net struct {
 	t        *testing.T
 	machines map[string]*Machine
 	drop     func(Message) bool
-	last     Out // what came of the last message that changed something for whoever asked
 	asked    int
 }
 
