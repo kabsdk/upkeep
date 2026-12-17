@@ -45,7 +45,7 @@ reboot limit and peer checks, and carries on after the boot. It takes the lease
 before the first step that needs it, and gives it back after the last.
 
 - **Why:** this is the part that is hard and the same everywhere. The lease is
-  held across the reboot, until the machine has proven healthy, and an
+  held across the reboot, until the machine has passed its checks, and an
   unexpected reboot is noticed.
 - **Changed by decision 21:** the agent had a fixed set of phases (Pre-check,
   Drain, Run, Reboot, Undrain, Post-check). The steps and their names are the
@@ -604,8 +604,8 @@ Decided by the owner, 16 December 2026.
 
 Decided by the owner, 16 December 2026.
 
-- **No setting names another place.** The agent's state, its runs and the leases
-  it keeps are in `/var/lib/upkeep` on every machine. `paths.state` and
+- **No setting names another place.** The agent's state, its runs and what it
+  knows about leases are in `/var/lib/upkeep` on every machine. `paths.state` and
   `runs.spool` are gone from the config. So is `local_socket`, also on 16
   December 2026: the socket is `/run/upkeep/agent.sock`.
 - **Another disk** is mounted there, or at `runs` in it. The agent's unit waits
@@ -697,7 +697,8 @@ it is fixed is the proposal of increment 4b, and the owner confirms it by mergin
 It replaces decision 9. An agent that wants the lease writes that down and asks every
 other member. A member says yes only if it neither has the lease nor wants it, and first
 writes down whom it says yes to. After its closing check, the agent writes down that its
-lease is over. How it works in full is in
+lease is over. Until a member has heard that a lease it has noted is over, it says yes to
+nobody, and keeps asking the machine whose lease it is. How it works in full is in
 [architecture.md](architecture.md#groups-and-leases).
 
 - **What was wrong with the keeper.** Its file was the only place that said who had the
@@ -711,14 +712,23 @@ lease is over. How it works in full is in
 - **Why this is better:**
   - Every machine protects itself. It goes down only if it has heard from each of the
     others, and no third machine's file can make it do otherwise.
-  - One machine may lose its files at any moment. The others have noted its lease.
+  - One machine may lose its files at any moment, also when a member joins in the same
+    change. The others have noted its lease, and tell it soon after it is back.
   - Nothing gives a lease back, so nothing can be lost on the way, and a run doesn't wait
     for the Upkeep server to end its lease.
   - No command clears a lease on another machine, so nobody can clear the wrong one.
   - No machine differs from the rest.
 - **What it costs:** every member has to answer before one goes down. With a keeper, only
   that one had to. But the peer checks ask that every member is healthy anyway. A member
-  that is gone for good has to be taken out of `members`.
+  that is gone for good has to be taken out of the group.
+- **What it doesn't survive:** a second member that loses its files while one has the
+  lease, a virtual machine that is put back with its memory, and a holder that is taken
+  out of `members` while it still works. No protocol with two machines could do the first.
+- **The same machine, restored from a backup of when it had the lease,** believes that it
+  still has it. Decision 4 has it blocked after any boot that the agent didn't ask for. For
+  a backup from the moment of that reboot, the run asks for the lease again if the machine
+  was away for longer than `boot_timeout`. Asking after every reboot would be simpler, but
+  then a patched node stays out of service as long as the Upkeep server is down.
 - **"Several sources of truth"** was the reason to reject a record on every member. There
   is still one: whether ldap01 has the lease is for ldap01 to say. The others' notes only
   count when it has forgotten.
@@ -737,16 +747,19 @@ lease is over. How it works in full is in
 the Upkeep server, and hands messages to the agent over a local socket,
 `/run/upkeep/connect.sock`. The agent takes from it what the Upkeep server may say and
 nothing else: start this job, abort this run, this output is stored, a lease message from
-another member.
+another member, and a new CRL, which the agent checks against the CA itself.
 
 - **Why:** the agent runs as root. If it also spoke TLS, HTTP/2 and protobuf to a server
   that may be hijacked, one hole in any of those would be root on every machine, and "the
   server can only name a job" would rest on that code. Now it rests on one small parser,
   and systemd refuses the root process any socket but a local one
   (`RestrictAddressFamilies=AF_UNIX`), as it has since increment 3b.
-- **Two keys.** The connection's, which systemd hands to `upkeep-connect`, and one that
-  signs lease messages, which only root reads. With one key for both, whoever broke into
-  `upkeep-connect` could say yes to a lease.
+- **Two keys.** The connection's, and one that signs lease messages, which never leaves the
+  root process. With one key for both, whoever broke into `upkeep-connect` could say yes
+  to a lease.
+- **`upkeep-connect` reads none of Upkeep's files.** The agent gives it the server's address
+  and the connection's certificate and key over the socket when it starts. So everything in
+  `/etc/upkeep` stays root's alone, and it works with any systemd that the agent does.
 - **Cost:** a second service, user, key and certificate on each machine. The Ansible role
   installs them all.
 - **It is decided now** because it is cheap before the connection exists, and expensive
@@ -756,7 +769,8 @@ another member.
 
 `sudo upkeep lease take` gets the lease as a job does, with the peer and shared checks.
 The machine has it until `sudo upkeep lease release`, also after a reboot.
-`sudo upkeep lease` shows who has it.
+`sudo upkeep lease` shows whether this machine has it, and which leases of others it has
+noted. Who has it is in the UI: a note may be of a lease that is over.
 
 - **Why:** people will always patch some machines by hand. Without a way to take the lease,
   the next member's job starts in the middle of that, and the group's promise is gone
@@ -797,9 +811,10 @@ real pair uses them before anything else is built.
    until it has new certificates or is out of `members`.
 4. **Rebuild:** new keys and certificates under the same name.
 
-Until it is revoked, a stolen key can keep its group from getting the lease. With the
-Upkeep server as well, whoever has it can say yes for that one member while it is down,
-and then only the peer checks stand between one more member and its patch.
+Until both its certificates are revoked, whoever stole its keys can say yes for that one
+member while it is down, and then only the peer checks stand between one more member and
+its patch. They can also keep the group from getting the lease, and have its members
+blocked.
 
 ## Still open
 
@@ -813,3 +828,8 @@ and then only the peer checks stand between one more member and its patch.
    increment that sends runs to the server. One way: the agent makes a random ID
    together with `agent.json` and sends it with Hello, so the server can tell the
    new `patch #1` from the old one.
+5. **Two connections under one name.** For the increment that builds the connection. One
+   way: the newer one counts, because the old one may be what a cut network left behind,
+   and an alert says so if it happens again and again.
+6. **The two certificates in `agent.yaml`.** `tls` has room for one certificate and key. For
+   the increment that makes them.

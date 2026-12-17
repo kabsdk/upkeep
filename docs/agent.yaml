@@ -205,7 +205,8 @@ runs:
 #
 # Put machines in one group that mustn't be down together, whatever runs on
 # them. A member goes down only when every other one has said yes to it. So one
-# that is gone for good has to be taken out here, on the others.
+# that is gone for good has to be taken out here, on the others. In a group of
+# two, leave the whole block out of the one that is left.
 group:
   name: ldap
   members:                            # of two that ask at once, the first gets it
@@ -228,7 +229,9 @@ group:
 # (12), uncordon runs and the lease is over. The nodes keep their disks in Ceph,
 # so they are in one group with ceph01-03. A pre-check that looks whether a Ceph
 # node is in maintenance isn't enough: a Ceph node's own job could look at the
-# same moment, and then both go down.
+# same moment, and then both go down. The block is the same on all six, so every
+# node runs each of its checks: node-ok only looks at ports, and needs no access to
+# the other cluster.
 #   patch:
 #     steps:
 #       - name: drain

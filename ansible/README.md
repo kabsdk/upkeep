@@ -74,6 +74,17 @@ or Ubuntu without one, the role installs `dbus`. There it also writes `/etc/need
 command that is running at the time. On AlmaLinux and its like it installs `rpm-plugin-systemd-inhibit`, so that the agent
 doesn't reboot the machine while rpm installs something. The role is tested on AlmaLinux 9 and Ubuntu 24.04.
 
+**Changing a group.** The members say no to each other until they all have the same group block. So:
+
+- Run the play on all members, not with `--limit` on some, and while no member has the lease. If the group is one in the
+  inventory, the block can take its members from there, and is the same on each of them also with `--limit`:
+  `members: "{{ groups['ldap'] | sort }}"`.
+- A new member needs its agent first, and then its name in `members`. From then on it has to answer, or nobody gets the
+  lease.
+- A member that is gone for good has to be taken out, or nobody gets the lease. If it was one of two, the other becomes a
+  single: `upkeep_agent_group: {}`. It then runs without the peer and shared checks.
+- Only take out a member that still runs while it has no lease. The others don't ask it any more.
+
 **Reboots.** A job with a reboot step reboots the machine, also while a play runs on it. The play then fails, or the machine
 is unreachable for it: run it again after the boot. Unless the config says otherwise, the agent may reboot at any time, 2
 hours after the last boot. This keeps it to the night, in the machine's local time. Don't run plays then.

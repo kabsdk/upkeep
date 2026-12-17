@@ -374,15 +374,15 @@ func TestNotForThisMachine(t *testing.T) {
 	lease := Lease{ID: "x", Run: runner.RunID{Job: "patch", Number: 1}, By: "kabs"}
 	ask := Message{Kind: Ask, Block: "block", From: "ldap02", To: "ldap01", Lease: lease}
 	for what, change := range map[string]func(*Message){
-		"for another machine":                         func(m *Message) { m.To = "ldap02" },
-		"from itself":                                 func(m *Message) { m.From = "ldap01" },
-		"of no known kind":                            func(m *Message) { m.Kind = "grant" },
-		"without an ID":                               func(m *Message) { m.Lease.ID = "" },
-		"with a long ID":                              func(m *Message) { m.Lease.ID = strings.Repeat("a", 65) },
-		"for a job with no name":                      func(m *Message) { m.Lease.Run.Job = "" },
-		"by a terminal's escape":                      func(m *Message) { m.Lease.By = "kabs\x1b[2J" },
-		"by somebody with a line of their own":        func(m *Message) { m.Lease.By = "kabs\nok" },
-		"a lease from a machine outside":              func(m *Message) { m.Kind, m.From = Open, "web01" },
+		"for another machine":                  func(m *Message) { m.To = "ldap02" },
+		"from itself":                          func(m *Message) { m.From = "ldap01" },
+		"of no known kind":                     func(m *Message) { m.Kind = "grant" },
+		"without an ID":                        func(m *Message) { m.Lease.ID = "" },
+		"with a long ID":                       func(m *Message) { m.Lease.ID = strings.Repeat("a", 65) },
+		"for a job with no name":               func(m *Message) { m.Lease.Run.Job = "" },
+		"by a terminal's escape":               func(m *Message) { m.Lease.By = "kabs\x1b[2J" },
+		"by somebody with a line of their own": func(m *Message) { m.Lease.By = "kabs\nok" },
+		"a lease from a machine outside":       func(m *Message) { m.Kind, m.From = Open, "web01" },
 	} {
 		m, msg := fresh(), ask
 		change(&msg)
