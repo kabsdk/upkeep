@@ -49,6 +49,7 @@ jobs:
       - name: list
         run: [@/jobs/dnf-check]
   patch:
+    remote_limit: {window: "22:00-06:00", min_interval: 20h}
     steps:
       - name: pre-check
         run: [@/checks/tcp, "127.0.0.1:443"]
@@ -74,6 +75,7 @@ jobs:
 group:
   name: web
   members: [web01.infra.example.com, web02.infra.example.com]
+  peer_check: [[@/checks/tcp, "{peer}:443"]]
 `
 
 func TestCheckConfigOK(t *testing.T) {
@@ -90,7 +92,8 @@ func TestCheckConfigOK(t *testing.T) {
 		"  group   web: web01.infra.example.com, web02.infra.example.com; hash ",
 		"  jobs    find-updates  list; never with the lease\n",
 		"          local-only    list; never with the lease; remote: false\n",
-		"          patch         pre-check; with the lease: patch, reboot (if requested), post-check; then: report; point of no return: patch\n",
+		"          patch         pre-check; with the lease: patch, reboot (if requested), post-check; then: report; point of no return: patch; " +
+			"the Upkeep server may start it 22:00-06:00 at most every 20h\n",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("no %q in\n%s", want, out.String())
@@ -168,7 +171,7 @@ func TestCheckConfigParseProblems(t *testing.T) {
 	}
 	want := path + ": 2 problems; the agent can't use it\n" +
 		"  version: expected a number, got \"1\"; write it without quotes (line 1)\n" +
-		"  jobs.patch.steps[patch]: unknown key leas; did you mean lease? (line 15)\n"
+		"  jobs.patch.steps[patch]: unknown key leas; did you mean lease? (line 16)\n"
 	if errs.String() != want {
 		t.Errorf("got\n%s\nwant\n%s", errs.String(), want)
 	}

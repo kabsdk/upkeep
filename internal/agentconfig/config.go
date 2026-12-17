@@ -60,8 +60,20 @@ type Connection struct {
 // Job is a list of steps that the Upkeep server may ask for by the job's name. The steps, their names and which of them
 // need the group's lease are the owner's (decision 21).
 type Job struct {
-	Remote *bool   `yaml:"remote"` // nil means true: the Upkeep server may ask for it
-	Steps  []*Step `yaml:"steps"`
+	Remote      *bool        `yaml:"remote"`       // nil means true: the Upkeep server may ask for it
+	RemoteLimit *RemoteLimit `yaml:"remote_limit"` // nil means at any time
+	Steps       []*Step      `yaml:"steps"`
+}
+
+// RemoteLimit is when the Upkeep server may start a job (decision 35). It never keeps root on the machine from it.
+type RemoteLimit struct {
+	Window      string   `yaml:"window"`       // "22:00-06:00" local time, or empty for any time
+	MinInterval Duration `yaml:"min_interval"` // since the job last changed the machine, whoever started it; 0 for none
+}
+
+// WhyNot says why the Upkeep server may not start the job now, or nothing if it may. now is in the machine's time zone.
+func (l RemoteLimit) WhyNot(now time.Time) string {
+	return outside("remote_limit.window", l.Window, now)
 }
 
 // RemoteAllowed says whether the Upkeep server may ask for the job, or only root through the local socket.
@@ -154,10 +166,21 @@ const (
 	RebootAlways      Reboot = "always"
 )
 
-// Retry is how a step that fails is tried again.
+// Retry is how a step that fails is tried again, and how long it has to go on passing.
 type Retry struct {
 	Every Duration `yaml:"every"`
 	For   Duration `yaml:"for"`
+	// A service may come up and go down again a moment later. So the step is tried again after it has passed too, until it
+	// has passed every time for as long as this (decision 36).
+	Stable Duration `yaml:"stable"`
+}
+
+// Passes is how many times in a row the step has to pass.
+func (r Retry) Passes() int {
+	if r.Stable.Duration <= 0 || r.Every.Duration <= 0 {
+		return 1
+	}
+	return 1 + int((r.Stable.Duration+r.Every.Duration-1)/r.Every.Duration)
 }
 
 // RebootLimit is how soon the machine may reboot again, and how long a boot may take.
@@ -172,10 +195,15 @@ func (l RebootLimit) WhyNot(now time.Time, up time.Duration) string {
 	if up < l.MinUptime.Duration {
 		return fmt.Sprintf("the machine has been up for %s, and reboot_limit.min_uptime is %s", Duration{Duration: up.Truncate(time.Second)}, l.MinUptime)
 	}
-	if l.Window == "" {
+	return outside("reboot_limit.window", l.Window, now)
+}
+
+// outside says that now isn't in a window such as 02:00-05:00, the one of this key, or nothing if it is.
+func outside(key, window string, now time.Time) string {
+	if window == "" {
 		return ""
 	}
-	from, to, _ := strings.Cut(l.Window, "-")
+	from, to, _ := strings.Cut(window, "-")
 	at := now.Format("15:04")
 	in := from <= at && at < to
 	if to < from { // it crosses midnight
@@ -184,7 +212,7 @@ func (l RebootLimit) WhyNot(now time.Time, up time.Duration) string {
 	if in {
 		return ""
 	}
-	return fmt.Sprintf("it is %s, and reboot_limit.window is %s", at, l.Window)
+	return fmt.Sprintf("it is %s, and %s is %s", at, key, window)
 }
 
 // Runs is how much of the runs' output the agent keeps, and for how long.
@@ -293,6 +321,7 @@ const (
 	defaultStepTimeout  = time.Hour
 	defaultRetryEvery   = 30 * time.Second
 	defaultRetryFor     = time.Hour
+	defaultStable       = time.Minute // of the closing check in a group; no other step has one
 	defaultMinUptime    = 2 * time.Hour
 	defaultBootTimeout  = 15 * time.Minute
 	defaultKeep         = 30 * 24 * time.Hour
@@ -327,6 +356,11 @@ func (c *Config) applyDefaults() {
 			if s.Retry != nil {
 				s.Retry.Every.orDefault(defaultRetryEvery)
 				s.Retry.For.orDefault(defaultRetryFor)
+			}
+		}
+		if c.Group != nil && !slices.Contains(j.Steps, nil) {
+			if i := j.ClosingCheck(); i >= 0 {
+				j.Steps[i].Retry.Stable.orDefault(defaultStable)
 			}
 		}
 	}

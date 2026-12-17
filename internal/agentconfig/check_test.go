@@ -141,6 +141,55 @@ func TestBase(t *testing.T) {
 	}
 }
 
+// TestNoPeerCheck: without a look at the others, the lease alone doesn't keep the service up.
+func TestNoPeerCheck(t *testing.T) {
+	const check = `  peer_check: [[/usr/libexec/upkeep/checks/tcp, "{peer}:443"]]
+`
+	for with, want := range map[string]string{
+		"":                   "group.peer_check: missing, so the agent takes this machine down without a look at whether the other members serve",
+		"  peer_check: []\n": "group.peer_check: missing, so",
+		"  peer_check: [[/usr/libexec/upkeep/checks/tcp, \"web02.infra.example.com:443\"]]\n": "group.peer_check[0]: doesn't say which member it checks",
+	} {
+		r := checkYAML(t, base+strings.Replace(group, check, with, 1))
+		if !r.OK() || len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0].String(), want) {
+			t.Errorf("with %q: problems %v, warnings %v; want %q", with, r.Problems, r.Warnings, want)
+		}
+	}
+}
+
+// TestStable: how long a step has to go on passing, and that only the closing check in a group does without being told.
+func TestStable(t *testing.T) {
+	for _, tc := range []struct {
+		retry string
+		group bool
+		want  int
+	}{
+		{"", false, 1},
+		{"", true, 3}, // 1m, every 30s
+		{", stable: 0s", true, 1},
+		{", stable: 2m", false, 5},
+		{", stable: 31s", false, 3},
+		{", stable: 10s", true, 2},
+	} {
+		y := strings.Replace(base, "retry: {every: 30s, for: 15m", "retry: {every: 30s, for: 15m"+tc.retry, 1)
+		y = strings.Replace(y, preCheck, preCheck+"\n        timeout: 1m\n        retry: {every: 30s}", 1)
+		if tc.group {
+			y += group
+		}
+		r := checkYAML(t, y)
+		if !r.OK() || len(r.Warnings) > 0 {
+			t.Fatalf("%+v: problems %v, warnings %v", tc, r.Problems, r.Warnings)
+		}
+		steps := r.Config.Jobs["patch"].Steps
+		if got := steps[len(steps)-1].Retry.Passes(); got != tc.want {
+			t.Errorf("%+v: the closing check has to pass %d times", tc, got)
+		}
+		if got := steps[0].Retry.Passes(); got != 1 {
+			t.Errorf("%+v: step %s has to pass %d times", tc, steps[0].Name, got)
+		}
+	}
+}
+
 func TestProblems(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -234,6 +283,12 @@ func TestProblems(t *testing.T) {
 			"connection.reconnect_max", "less than reconnect_min"},
 		{"a window without minutes", "jobs:", "reboot_limit: {window: 2-5}\njobs:", "reboot_limit.window",
 			"isn't a window"},
+		{"a server that may start it never and at times", "jobs:\n", "jobs:\n  x:\n    remote: false\n    remote_limit: {min_interval: 1h}\n    steps: [{name: a, " +
+			preCheck + "}]\n", "jobs.x.remote_limit", "has no effect beside remote: false"},
+		{"a server's window without minutes", "jobs:\n", "jobs:\n  x:\n    remote_limit: {window: 2-5}\n    steps: [{name: a, " + preCheck + "}]\n",
+			"jobs.x.remote_limit.window", "isn't a window"},
+		{"an interval longer than runs are kept", "jobs:\n", "jobs:\n  x:\n    remote_limit: {min_interval: 31d}\n    steps: [{name: a, " + preCheck + "}]\n",
+			"jobs.x.remote_limit.min_interval", "31d is longer than runs.keep, 30d"},
 		{"an empty window", "jobs:", "reboot_limit: {window: \"02:00-02:00\"}\njobs:", "reboot_limit.window",
 			"starts and ends at the same time"},
 		{"runs for minutes", "jobs:", "runs: {keep: 30m}\njobs:", "runs.keep", "30m is too short; at least 1d"},

@@ -181,6 +181,16 @@ func describe(j *agentconfig.Job) string {
 	if !j.RemoteAllowed() {
 		parts = append(parts, "remote: false")
 	}
+	if l := j.RemoteLimit; l != nil {
+		limit := "the Upkeep server may start it"
+		if l.Window != "" {
+			limit += " " + l.Window
+		}
+		if l.MinInterval.Duration > 0 {
+			limit += fmt.Sprintf(" at most every %s", l.MinInterval)
+		}
+		parts = append(parts, limit)
+	}
 	return strings.Join(parts, "; ")
 }
 

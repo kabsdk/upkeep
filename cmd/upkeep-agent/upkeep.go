@@ -177,6 +177,9 @@ func show(to io.Writer, s agent.Status) {
 		if r.Failed != "" {
 			fmt.Fprintf(to, "          its last try failed: %s\n", plain(r.Failed))
 		}
+		if r.Passed > 0 {
+			fmt.Fprintf(to, "          it has passed %d of %d times in a row\n", r.Passed, r.Passes)
+		}
 		if !r.NextTry.IsZero() {
 			fmt.Fprintf(to, "          try %d starts at %s\n", r.Try+1, at(r.NextTry))
 		} else if r.Try > 1 {

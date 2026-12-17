@@ -77,6 +77,16 @@ const rebootFirst = `  first:
       - {name: post-check, lease: true, run: [/post-check], retry: {every: 30s, for: 1m}}
 `
 
+// steady is a job with steps that have to go on passing: the closing check three times in a row.
+const steady = `  steady:
+    steps:
+      - {name: pre-check, run: [/pre-check], retry: {every: 10s, for: 1m, stable: 10s}}
+      - {name: drain, lease: true, undo: uncordon, run: [/drain]}
+      - {name: patch, lease: true, run: [/patch]}
+      - {name: uncordon, lease: true, run: [/uncordon]}
+      - {name: post-check, lease: true, run: [/post-check], retry: {every: 30s, for: 1m, stable: 1m}}
+`
+
 func testConfig(t testing.TB, more ...string) *agentconfig.Config {
 	t.Helper()
 	c, err := agentconfig.Parse([]byte("version: 1\nagent_name: app01.example.com\nupkeep_server: {name: patch01.example.com}\njobs:" + testJobs + strings.Join(more, "")))
@@ -358,6 +368,53 @@ func TestRun(t *testing.T) {
 				if rec.Started.IsZero() != rec.Ended.IsZero() || rec.Ended.Before(rec.Started) || rec.Commands > 0 && rec.Tries == 0 {
 					t.Errorf("step %s: %+v", r.Plan.Steps[i].Name, rec)
 				}
+			}
+		})
+	}
+}
+
+// A service may come up and go down again. A step that has to stay well is tried until it has passed often enough in a row.
+func TestSteady(t *testing.T) {
+	type exits = map[string][]int
+	const before, well = "pre-check 10s pre-check drain patch uncordon ", "post-check 30s post-check 30s post-check"
+	for _, tc := range []struct {
+		name  string
+		exits exits
+		abort string
+		down  string
+		trace string
+		want  Result
+		why   string
+	}{
+		{"it stays well", nil, "", "", before + well, Succeeded, ""},
+		{"it needs a while", exits{"post-check": {1}}, "", "", before + "post-check=1 30s " + well, Succeeded, ""},
+		{"it goes down again", exits{"post-check": {0, 0, 1}}, "", "", before + "post-check 30s post-check 30s post-check=1", Blocked,
+			"step post-check, try 3 in 1m3s: it had passed 2 times in a row, and then command 08, /post-check: exit code 1"},
+		{"it goes down again, with no time left for another try", exits{"post-check": {0, 1}}, "", "", before + "post-check 30s post-check=1", Blocked,
+			"step post-check, try 2 in 32s: it had passed once, and then command 07, /post-check: exit code 1"},
+		{"it goes down again, with time for another try", exits{"pre-check": {0, 1}}, "", "", "pre-check 10s pre-check=1 10s " + before + well, Succeeded, ""},
+		{"it is well at the last moment", exits{"post-check": {1, 0, 0, 0}}, "", "", before + "post-check=1 30s " + well, Succeeded, ""},
+		{"a reboot is wanted all the time", exits{"post-check": {10, 10, 10}}, "", "", before + "post-check=10 30s post-check=10 30s post-check=10", RebootPending,
+			"a reboot is still needed: step post-check asked for it, and this job has no reboot step"},
+		{"it ends early, after a drain", exits{"patch": {12}}, "", "", "pre-check 10s pre-check drain patch=12 uncordon " + well, Deferred,
+			"step patch: command 04, /patch: exit code 12 (not now)"},
+		{"aborted between two checks", nil, "wait", "", "pre-check", Aborted, "aborted by root"},
+		{"aborted under the drain", nil, "drain", "", "pre-check 10s pre-check drain uncordon " + well, Aborted, "aborted by root"},
+		{"the machine goes down between two checks", exits{"pre-check": {0, 0}}, "", "post-check", before + "post-check!", Blocked,
+			"step post-check: the machine rebooted, and not because the agent rebooted it"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := testRun(testConfig(t, steady), "steady")
+			s := &simulation{exits: tc.exits, abort: tc.abort, down: tc.down, now: start}
+			if s.exits == nil {
+				s.exits = exits{}
+			}
+			s.run(t, r)
+			if got := strings.Join(s.trace, " "); got != tc.trace {
+				t.Errorf("ran  %s\nwant %s", got, tc.trace)
+			}
+			if r.Result != tc.want || r.reason() != tc.why || s.err != nil || r.Held != (r.Result == Blocked) {
+				t.Errorf("%s: %s (%v), held %v\nwant %s: %s", r.Result, r.reason(), s.err, r.Held, tc.want, tc.why)
 			}
 		})
 	}
@@ -967,7 +1024,7 @@ func TestHeldUp(t *testing.T) {
 // closing check that passed, and the machine isn't patched after the run stood still for too long. It reboots only if a step
 // asked for that and the reboot limit allows it, and a reboot that is still needed is never left unsaid.
 func TestRandomRuns(t *testing.T) {
-	c := testConfig(t, rebootFirst)
+	c := testConfig(t, rebootFirst, steady)
 	jobs := slices.Sorted(maps.Keys(c.Jobs))
 	results := map[Result]int{}
 	rebooted := 0
@@ -986,6 +1043,7 @@ func TestRandomRuns(t *testing.T) {
 		}
 		leased := false         // it has run a command with the lease
 		closed := false         // the last one was a closing check that passed
+		inARow := 0             // how many times the closing check has passed since it last failed
 		var before [2]bool      // leased and patched, before the reboot was asked for
 		patched := false        // the point of no return has run a command
 		turned := false         // the first one, and it said 11 or 12
@@ -1139,6 +1197,9 @@ func TestRandomRuns(t *testing.T) {
 				}
 				if withLease {
 					leased, closed = true, step == r.Plan.Closing && (code == 0 || code == runner.ExitReboot)
+					if inARow++; !closed {
+						inARow = 0
+					}
 				}
 			}
 			trace = append(trace, fmt.Sprintf("%s=%d", name, code))
@@ -1168,6 +1229,8 @@ func TestRandomRuns(t *testing.T) {
 			fail("it has the lease: %v", r.Held)
 		case r.Result != Blocked && leased && !closed && r.Plan.Closing >= 0:
 			fail("it has given the lease back without a closing check that passed")
+		case r.Result != Blocked && leased && r.Plan.Closing >= 0 && inARow < r.Plan.Steps[r.Plan.Closing].Passes:
+			fail("it has given the lease back after its closing check passed %d times in a row", inARow)
 		case patched && !turned && slices.Contains([]Result{NothingToDo, Deferred, Aborted}, r.Result):
 			fail("it has patched the machine")
 		}

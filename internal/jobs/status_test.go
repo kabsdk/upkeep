@@ -76,6 +76,41 @@ func TestStatus(t *testing.T) {
 	})
 }
 
+// Between the tries of a step that has to stay well, whoever asks hears how far it is, and not that the last one failed.
+func TestStatusOfSteady(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMachine(t)
+		m.cfg = testConfig(t, steady)
+		m.cmds.exits["post-check"] = []int{1}
+		m.up()
+		defer m.down()
+		running := func() Running {
+			t.Helper()
+			s, err := m.Status()
+			if err != nil || s.Running == nil {
+				t.Fatal(s, err)
+			}
+			return *s.Running
+		}
+		m.start("steady")
+		time.Sleep(25 * time.Second) // the checks before the drain take 12 seconds, the next three steps 3, and the first try 1
+		if r := running(); r.Step != "post-check" || r.Try != 1 || r.Failed == "" || r.Passed != 0 || r.NextTry.IsZero() {
+			t.Errorf("after a try that failed: %+v", r)
+		}
+		time.Sleep(30 * time.Second)
+		if r := running(); r.Step != "post-check" || r.Try != 2 || r.Failed != "" || r.Passed != 1 || r.Passes != 3 || r.NextTry.IsZero() {
+			t.Errorf("after one that passed: %+v", r)
+		}
+		m.Wait()
+		for _, want := range []string{"step post-check: command 06, /post-check: exit code 1; the next try is in 30s\n", "step post-check passed 1 of 3 times in a row; the next try is in 30s\n",
+			"step post-check passed 2 of 3 times in a row; the next try is in 30s\n", "step post-check passed in 1m34s\n"} {
+			if n := strings.Count(m.told(), want); n != 1 {
+				t.Errorf("%d times %q in\n%s", n, want, m.told())
+			}
+		}
+	})
+}
+
 // Whoever asks how the run is hears that it fails again and again, or that it stands still.
 func TestStatusOfTrouble(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

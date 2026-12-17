@@ -351,7 +351,37 @@ func checkJobs(c *Config, f Files, r *Report) {
 			r.problem(field, "empty; a job is a list of steps")
 			continue
 		}
+		checkRemoteLimit(c, r, field+".remote_limit", j)
 		checkJob(c, f, r, field, j)
+	}
+}
+
+func checkRemoteLimit(c *Config, r *Report, field string, j *Job) {
+	l := j.RemoteLimit
+	if l == nil {
+		return
+	}
+	if !j.RemoteAllowed() {
+		r.problem(field, "has no effect beside remote: false, with which the Upkeep server can't start the job at all")
+	}
+	checkWindow(r, field+".window", l.Window)
+	// The agent goes by the runs that it still has.
+	if l.MinInterval.Duration > c.Runs.Keep.Duration {
+		r.problem(field+".min_interval", "%s is longer than runs.keep, %s, and after that the agent doesn't know any more when "+
+			"the job ran", l.MinInterval, c.Runs.Keep)
+	}
+}
+
+// checkWindow checks a window in the machine's local time, or none.
+func checkWindow(r *Report, field, w string) {
+	if w == "" {
+		return
+	}
+	m := window.FindStringSubmatch(w)
+	if m == nil {
+		r.problem(field, "%q isn't a window; write it as 02:00-05:00, in local time", w)
+	} else if m[1] == m[3] && m[2] == m[4] {
+		r.problem(field, "%q starts and ends at the same time", w)
 	}
 }
 
@@ -677,14 +707,7 @@ func checkRebootLimit(c *Config, r *Report) {
 		r.problem("reboot_limit.min_uptime", "can't be negative")
 	}
 	checkPositive(r, "reboot_limit.boot_timeout", l.BootTimeout)
-	if l.Window != "" {
-		m := window.FindStringSubmatch(l.Window)
-		if m == nil {
-			r.problem("reboot_limit.window", "%q isn't a window; write it as 02:00-05:00, in local time", l.Window)
-		} else if m[1] == m[3] && m[2] == m[4] {
-			r.problem("reboot_limit.window", "%q starts and ends at the same time", l.Window)
-		}
-	}
+	checkWindow(r, "reboot_limit.window", l.Window)
 }
 
 func checkRuns(c *Config, r *Report) {
@@ -771,8 +794,17 @@ func checkGroup(c *Config, f Files, r *Report) {
 		r.problem("group.members", "this agent, %s, isn't a member; every member's config has the same group block, "+
 			"listing all of them", c.AgentName)
 	}
+	if len(g.PeerCheck) == 0 {
+		r.warn("group.peer_check", "missing, so the agent takes this machine down without a look at whether the other members "+
+			"serve. Give it a check of their service, with %s where the other member's name goes", peerToken)
+	}
 	for i, cmd := range g.PeerCheck {
-		checkCommand(f, r, fmt.Sprintf("group.peer_check[%d]", i), cmd, true)
+		field := fmt.Sprintf("group.peer_check[%d]", i)
+		checkCommand(f, r, field, cmd, true)
+		if !slices.ContainsFunc(cmd, func(a string) bool { return strings.Contains(a, peerToken) }) {
+			r.warn(field, "doesn't say which member it checks. Put %s where that member's name goes; a check of the service as a "+
+				"whole goes in shared_check", peerToken)
+		}
 	}
 	for i, cmd := range g.SharedCheck {
 		checkCommand(f, r, fmt.Sprintf("group.shared_check[%d]", i), cmd, false)
