@@ -833,6 +833,23 @@ func TestHeldUp(t *testing.T) {
 		deferred(p, "15m1s in all"+agentAway, "patch")
 		ran(p, "")
 	})
+	t.Run("a job without a point of no return", func(t *testing.T) {
+		p := play(t, "backup")
+		if p.Plan.NoReturn >= 0 {
+			t.Fatal("it has one")
+		}
+		p.now = p.now.Add(long)
+		p.back = p.now
+		if p.next(p.now); p.Result != Deferred || p.Why != "held up for 15m1s in all"+agentAway+"; it had run nothing yet, and isn't started this late" {
+			t.Errorf("%s: %s", p.Result, p.Why)
+		}
+		p = play(t, "backup")
+		p.starts(p.Plan.Steps[0].Name, run)
+		p.ends(0, 8*time.Hour)
+		if p.next(p.now); p.Result == Deferred {
+			t.Errorf("it had begun: %s", p.Why)
+		}
+	})
 	t.Run("a check ended while the agent was away", func(t *testing.T) {
 		p := play(t, "k3s")
 		p.starts("pre-check", run)

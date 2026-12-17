@@ -111,6 +111,25 @@ func TestStatusOfSteady(t *testing.T) {
 	})
 }
 
+// A run that has ended, and waits because agent.json can't be written, has no step that has to pass again.
+func TestStatusAfterTheEnd(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMachine(t)
+		m.cfg = testConfig(t, steady)
+		m.up()
+		defer m.down()
+		m.start("steady")
+		time.Sleep(time.Second)
+		room := m.full(m.agentFile())
+		time.Sleep(time.Hour)
+		if s, err := m.Status(); err != nil || s.Running == nil || s.Running.Passed != 0 || s.Running.Passes != 0 {
+			t.Errorf("%+v, %v", s.Running, err)
+		}
+		room()
+		m.Wait()
+	})
+}
+
 // Whoever asks how the run is hears that it fails again and again, or that it stands still.
 func TestStatusOfTrouble(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

@@ -280,8 +280,12 @@ func (e *Engine) Start(job, by string, ignoreLimit bool, there func() bool) (run
 }
 
 // StartRemote is Start for the Upkeep server, on behalf of whoever by names. It starts only what the config lets the
-// server start, and when (decision 35), and never ignores the reboot limit.
+// server start, and when (decision 35), and never ignores the reboot limit. The agent can't check who asked the server,
+// so the job log says that the server says so.
 func (e *Engine) StartRemote(job, by string, there func() bool) (runner.RunID, error) {
+	if by != "" {
+		by = "the Upkeep server, for " + by
+	}
 	return e.startFor(job, by, func(j *agentconfig.Job) error { return e.remote(job, j) }, false, there)
 }
 
@@ -304,9 +308,6 @@ func (e *Engine) start(job, by string, may func(*agentconfig.Job) error, ignoreL
 	if !ok {
 		return none, refused("the config has no job %q; its jobs are %s", job, strings.Join(slices.Sorted(maps.Keys(e.cfg.Jobs)), ", "))
 	}
-	if err := may(j); err != nil {
-		return none, err
-	}
 	if ignoreLimit && !slices.ContainsFunc(j.Steps, func(s *agentconfig.Step) bool { return s.Reboot != "" }) {
 		return none, refused("%s has no reboot step, so there is no reboot limit to ignore", job)
 	}
@@ -318,6 +319,9 @@ func (e *Engine) start(job, by string, may func(*agentconfig.Job) error, ignoreL
 		if why := e.noLease(); why != "" {
 			return none, refused("%s needs the lease, and %s", job, why)
 		}
+	}
+	if err := may(j); err != nil { // last: what it refuses says that root can start the job
+		return none, err
 	}
 	return e.begin(job, there, func(id runner.RunID) *Run {
 		r := newRun(id, j, by, e.bootID, time.Now())
@@ -711,7 +715,7 @@ func (r *Run) usable(id runner.RunID) error {
 // placed says whether a run is at a place in its plan that it can have come to, as far as it relies on that.
 func (r *Run) placed() bool {
 	if len(r.Steps) != len(r.Plan.Steps) || r.Step < 0 || r.Step >= len(r.Steps) || r.Try < 0 || r.Command < 0 || r.Next < 0 ||
-		r.Passed < 0 || r.Used < 0 || r.Away < 0 || r.Waited < 0 || r.Lost < 0 || r.MaxOutput < 0 || r.Cut < 0 {
+		r.Passed < 0 || r.Started.IsZero() || r.Used < 0 || r.Away < 0 || r.Waited < 0 || r.Lost < 0 || r.MaxOutput < 0 || r.Cut < 0 {
 		return false
 	}
 	s := r.Plan.Steps[r.Step]
@@ -719,7 +723,7 @@ func (r *Run) placed() bool {
 		return false
 	}
 	going := r.Result == "" // once it has ended, only its result counts
-	if going && r.Running && r.Try == 0 {
+	if going && (r.Running && r.Try == 0 || r.Try > 0 && r.Passed > 0 && r.Passed >= s.Passes) {
 		return false
 	}
 	if going && s.Reboot != "" && (r.Try > 0 && !r.Running || r.Try > maxReboots || r.Running && r.RebootBy == "" && r.Pending == nil) {

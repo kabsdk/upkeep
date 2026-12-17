@@ -326,12 +326,21 @@ func checkPositive(r *Report, field string, d Duration) {
 	}
 }
 
+// maxStable is how long a step may have to go on passing. It keeps a slip such as 1000h from holding up a group for weeks.
+const maxStable = 24 * time.Hour
+
 func checkRetry(r *Report, field string, rt Retry) {
 	if rt.Every.Duration < time.Second {
 		r.problem(field+".every", "%s is too short; try again at most once a second", rt.Every)
 	}
 	if rt.For.Duration < rt.Every.Duration {
 		r.problem(field+".for", "%s is shorter than every, %s", rt.For, rt.Every)
+	}
+	if rt.Stable.Duration > maxStable {
+		r.problem(field+".stable", "%s is too long; at most %s, because the whole group waits while a step has the lease", rt.Stable, Duration{Duration: maxStable})
+	} else if rt.Passes() > 1 && rt.For.Duration < rt.Stable.Duration+rt.Every.Duration {
+		r.warn(field+".for", "%s is too short to start the count again: once the step has passed, one failure may be final, because it has to "+
+			"go on passing for %s, its stable. Make for longer, or stable shorter", rt.For, rt.Stable)
 	}
 }
 
@@ -364,7 +373,15 @@ func checkRemoteLimit(c *Config, r *Report, field string, j *Job) {
 	if !j.RemoteAllowed() {
 		r.problem(field, "has no effect beside remote: false, with which the Upkeep server can't start the job at all")
 	}
+	if l.Window == "" && l.MinInterval.Duration <= 0 {
+		r.problem(field, "limits nothing, so the Upkeep server could start the job at any time. Give it a window, such as \"22:00-06:00\", or a "+
+			"min_interval, such as 16h, or leave it out")
+	}
 	checkWindow(r, field+".window", l.Window)
+	if w := c.RebootLimit.Window; window.MatchString(l.Window) && window.MatchString(w) && !overlap(l.Window, w) && slices.ContainsFunc(j.Steps, func(s *Step) bool { return s != nil && s.Reboot != "" }) {
+		r.warn(field+".window", "%s doesn't overlap with reboot_limit.window, %s, so a run that the Upkeep server starts may never be allowed to "+
+			"reboot the machine", l.Window, w)
+	}
 	// The agent goes by the runs that it still has.
 	if l.MinInterval.Duration > c.Runs.Keep.Duration {
 		r.problem(field+".min_interval", "%s is longer than runs.keep, %s, and after that the agent doesn't know any more when "+
@@ -794,9 +811,9 @@ func checkGroup(c *Config, f Files, r *Report) {
 		r.problem("group.members", "this agent, %s, isn't a member; every member's config has the same group block, "+
 			"listing all of them", c.AgentName)
 	}
-	if len(g.PeerCheck) == 0 {
+	if g.PeerCheck == nil {
 		r.warn("group.peer_check", "missing, so the agent takes this machine down without a look at whether the other members "+
-			"serve. Give it a check of their service, with %s where the other member's name goes", peerToken)
+			"serve. Give it a check of their service, with %s where the other member's name goes, or peer_check: [] if none can be made", peerToken)
 	}
 	for i, cmd := range g.PeerCheck {
 		field := fmt.Sprintf("group.peer_check[%d]", i)

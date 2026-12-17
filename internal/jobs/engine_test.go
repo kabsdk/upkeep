@@ -674,6 +674,8 @@ func TestUsable(t *testing.T) {
 		"a time below zero":                 func(r *Run) { r.Used = -1 },
 		"away for less than no time":        func(r *Run) { r.Away = -1 },
 		"no room for less than no time":     func(r *Run) { r.Waited = -1 },
+		"it never started":                  func(r *Run) { r.Started = time.Time{} },
+		"tried again after the last pass":   func(r *Run) { r.Step, r.Try, r.Passed = 5, 4, r.Plan.Steps[5].Passes },
 		"a command in no try":               func(r *Run) { r.Running = true },
 		"a reboot asked for too often":      func(r *Run) { r.Step, r.Try, r.Running, r.RebootBy = 3, maxReboots+1, true, "patch" },
 		"a reboot that nobody asked for":    func(r *Run) { r.Step, r.Try, r.Running = 3, 1, true },

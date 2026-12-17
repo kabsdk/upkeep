@@ -147,10 +147,13 @@ func TestNoPeerCheck(t *testing.T) {
 `
 	for with, want := range map[string]string{
 		"":                   "group.peer_check: missing, so the agent takes this machine down without a look at whether the other members serve",
-		"  peer_check: []\n": "group.peer_check: missing, so",
+		"  peer_check: []\n": "", // none, on purpose
 		"  peer_check: [[/usr/libexec/upkeep/checks/tcp, \"web02.infra.example.com:443\"]]\n": "group.peer_check[0]: doesn't say which member it checks",
 	} {
 		r := checkYAML(t, base+strings.Replace(group, check, with, 1))
+		if want == "" && r.OK() && len(r.Warnings) == 0 {
+			continue
+		}
 		if !r.OK() || len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0].String(), want) {
 			t.Errorf("with %q: problems %v, warnings %v; want %q", with, r.Problems, r.Warnings, want)
 		}
@@ -279,6 +282,10 @@ func TestProblems(t *testing.T) {
 		{"a zero retry", dnfPatch, dnfPatch + "        retry: {every: 0s}\n", "jobs.patch.steps[patch].retry.every", "too short"},
 		{"giving up before retrying", dnfPatch, dnfPatch + "        retry: {every: 1m, for: 30s}\n",
 			"jobs.patch.steps[patch].retry.for", "shorter than every"},
+		{"well for weeks", dnfPatch, dnfPatch + "        retry: {every: 30s, for: 1h, stable: 1000h}\n",
+			"jobs.patch.steps[patch].retry.stable", "1000h is too long; at most 1d"},
+		{"well for longer than there are numbers", dnfPatch, dnfPatch + "        retry: {every: 1s, for: 1h, stable: 2562047h47m}\n",
+			"jobs.patch.steps[patch].retry.stable", "is too long"},
 		{"reconnecting backwards", "jobs:", "connection: {reconnect_min: 2m, reconnect_max: 1m}\njobs:",
 			"connection.reconnect_max", "less than reconnect_min"},
 		{"a window without minutes", "jobs:", "reboot_limit: {window: 2-5}\njobs:", "reboot_limit.window",
@@ -287,6 +294,8 @@ func TestProblems(t *testing.T) {
 			preCheck + "}]\n", "jobs.x.remote_limit", "has no effect beside remote: false"},
 		{"a server's window without minutes", "jobs:\n", "jobs:\n  x:\n    remote_limit: {window: 2-5}\n    steps: [{name: a, " + preCheck + "}]\n",
 			"jobs.x.remote_limit.window", "isn't a window"},
+		{"such a window beside the one for reboots", "jobs:\n", "reboot_limit: {window: \"02:00-05:00\"}\njobs:\n  x:\n    remote_limit: {window: 2-5}\n" +
+			"    steps: [{name: a, " + preCheck + "}, {name: b, reboot: always, undo: none}]\n", "jobs.x.remote_limit.window", "isn't a window"},
 		{"an interval longer than runs are kept", "jobs:\n", "jobs:\n  x:\n    remote_limit: {min_interval: 31d}\n    steps: [{name: a, " + preCheck + "}]\n",
 			"jobs.x.remote_limit.min_interval", "31d is longer than runs.keep, 30d"},
 		{"an empty window", "jobs:", "reboot_limit: {window: \"02:00-02:00\"}\njobs:", "reboot_limit.window",
@@ -333,17 +342,17 @@ func TestRebootLimit(t *testing.T) {
 		{"", "14:00", 2*time.Hour - time.Millisecond, "the machine has been up for 1h59m59s, and reboot_limit.min_uptime is 2h"},
 		{"min_uptime: 0", "14:00", 0, ""},
 		{"min_uptime: 1d", "14:00", 23 * time.Hour, "the machine has been up for 23h, and reboot_limit.min_uptime is 1d"},
-		{`window: "02:00-05:00"`, "01:59", day, "it is 01:59, and reboot_limit.window is 02:00-05:00"},
+		{`window: "02:00-05:00"`, "01:59", day, "it is 01:59 by this machine's clock, and reboot_limit.window is 02:00-05:00"},
 		{`window: "02:00-05:00"`, "02:00", day, ""},
 		{`window: "02:00-05:00"`, "04:59", day, ""},
-		{`window: "02:00-05:00"`, "05:00", day, "it is 05:00, and reboot_limit.window is 02:00-05:00"},
+		{`window: "02:00-05:00"`, "05:00", day, "it is 05:00 by this machine's clock, and reboot_limit.window is 02:00-05:00"},
 		{`window: "02:00-05:00"`, "03:00", time.Hour, "the machine has been up for 1h, and reboot_limit.min_uptime is 2h"},
-		{`window: "23:30-01:00"`, "23:29", day, "it is 23:29, and reboot_limit.window is 23:30-01:00"},
+		{`window: "23:30-01:00"`, "23:29", day, "it is 23:29 by this machine's clock, and reboot_limit.window is 23:30-01:00"},
 		{`window: "23:30-01:00"`, "23:30", day, ""},
 		{`window: "23:30-01:00"`, "00:00", day, ""},
-		{`window: "23:30-01:00"`, "01:00", day, "it is 01:00, and reboot_limit.window is 23:30-01:00"},
+		{`window: "23:30-01:00"`, "01:00", day, "it is 01:00 by this machine's clock, and reboot_limit.window is 23:30-01:00"},
 		{`window: "23:30-00:00"`, "23:59", day, ""},
-		{`window: "23:30-00:00"`, "00:00", day, "it is 00:00, and reboot_limit.window is 23:30-00:00"},
+		{`window: "23:30-00:00"`, "00:00", day, "it is 00:00 by this machine's clock, and reboot_limit.window is 23:30-00:00"},
 	} {
 		cfg, err := Parse([]byte("version: 1\nreboot_limit: {" + c.limit + "}\n"))
 		if err != nil {

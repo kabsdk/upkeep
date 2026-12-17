@@ -338,16 +338,22 @@ func (r *Run) heldUp() string {
 const maxHeldUp = 15 * time.Minute
 
 // tooLate ends the run early if it was held up for so long that its checks are old, and that this may be a bad moment to
-// patch the machine. As after an abort, a step with an undo finishes the try it is in first.
+// patch the machine. As after an abort, a step with an undo finishes the try it is in first. A run without a point of no
+// return goes on, unless it hasn't run anything yet: whoever asked for it doesn't expect it any more.
 func (r *Run) tooLate(now time.Time) bool {
-	if r.Plan.NoReturn < 0 || !r.canTurnBack() || r.Away+r.Waited <= maxHeldUp || r.halfway() {
+	if !r.canTurnBack() || r.Away+r.Waited <= maxHeldUp || r.halfway() {
+		return false
+	}
+	why := "it had run nothing yet, and isn't started this late"
+	if n := r.Plan.NoReturn; n >= 0 {
+		why = fmt.Sprintf("its checks are old by now, so step %s isn't started until the job runs again", r.Plan.Steps[n].Name)
+	} else if r.touched() || r.Step > 0 {
 		return false
 	}
 	if r.Running {
 		r.takeBack()
 	}
-	r.endEarly(Deferred, fmt.Sprintf("%s; its checks are old by now, so step %s isn't started until the job runs again",
-		r.heldUp(), r.Plan.Steps[r.Plan.NoReturn].Name), now)
+	r.endEarly(Deferred, r.heldUp()+"; "+why, now)
 	return true
 }
 

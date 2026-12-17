@@ -250,7 +250,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <p>An agent runs one job at a time, and refuses another meanwhile. A job with <code>remote: false</code> beside its
       steps can only be started by root on the machine. Use it for a job that does harm at the wrong moment, such as
       restoring a backup.</p>
-    <p id="remote-limit">For the others, <code>remote_limit: {window: "22:00-06:00", min_interval: 20h}</code> is when the
+    <p id="remote-limit">For the others, <code>remote_limit: {window: "22:00-06:00", min_interval: 16h}</code> is when the
       Upkeep server may start the job: in this window, in the machine's local time, and no sooner than this after the job last
       changed the machine. The agent refuses anything else, also when a person asks for it in the UI. Without it the server can
       start the job at any time, and so can whoever breaks into it. Root on the machine is never bound by it:

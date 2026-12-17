@@ -180,7 +180,7 @@ at the wrong moment, such as restoring a backup.
 ```yaml
 jobs:
   patch:
-    remote_limit: {window: "22:00-06:00", min_interval: 20h}
+    remote_limit: {window: "22:00-06:00", min_interval: 16h}
     steps: [...]
 ```
 

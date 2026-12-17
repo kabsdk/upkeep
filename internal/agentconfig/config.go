@@ -200,19 +200,25 @@ func (l RebootLimit) WhyNot(now time.Time, up time.Duration) string {
 
 // outside says that now isn't in a window such as 02:00-05:00, the one of this key, or nothing if it is.
 func outside(key, window string, now time.Time) string {
-	if window == "" {
-		return ""
-	}
-	from, to, _ := strings.Cut(window, "-")
 	at := now.Format("15:04")
-	in := from <= at && at < to
-	if to < from { // it crosses midnight
-		in = from <= at || at < to
-	}
-	if in {
+	if window == "" || within(window, at) {
 		return ""
 	}
-	return fmt.Sprintf("it is %s, and %s is %s", at, key, window)
+	return fmt.Sprintf("it is %s by this machine's clock, and %s is %s", at, key, window)
+}
+
+// within says whether a time of the day, such as 02:00, is in a window, which may cross midnight.
+func within(window, at string) bool {
+	from, to, _ := strings.Cut(window, "-")
+	if to < from {
+		return from <= at || at < to
+	}
+	return from <= at && at < to
+}
+
+// overlap says whether there is a time of the day in both windows. If there is, one of them begins in the other.
+func overlap(a, b string) bool {
+	return within(a, b[:5]) || within(b, a[:5])
 }
 
 // Runs is how much of the runs' output the agent keeps, and for how long.

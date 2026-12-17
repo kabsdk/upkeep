@@ -139,7 +139,7 @@ checks: &checks
 #
 # Beside a job's steps, if you need them:
 #   remote: false  Only root can start the job, through the local socket.
-#   remote_limit: {window: "22:00-06:00", min_interval: 20h}
+#   remote_limit: {window: "22:00-06:00", min_interval: 16h}
 #                 When the Upkeep server may start the job: in this window, in
 #                 the machine's local time, and no sooner than this after the
 #                 job last changed the machine, whoever started it. Left out, it
@@ -153,7 +153,7 @@ jobs:
         timeout: 5m
 
   patch:
-    remote_limit: {window: "22:00-06:00", min_interval: 20h}
+    remote_limit: {window: "22:00-06:00", min_interval: 16h}
     steps:
       - name: pre-check
         run: *checks

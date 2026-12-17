@@ -66,8 +66,8 @@ func (e *Engine) Status() (Status, error) {
 			if r.Try > 1 || !r.WaitUntil.IsZero() {
 				s.Running.Failed = step.Note
 			}
-			if r.Passed > 0 {
-				s.Running.Passed, s.Running.Passes = r.Passed, r.Plan.Steps[r.Step].Passes
+			if passes := r.Plan.Steps[r.Step].Passes; r.Passed > 0 && passes > 1 && r.Result == "" {
+				s.Running.Passed, s.Running.Passes = r.Passed, passes
 			}
 		}
 	}

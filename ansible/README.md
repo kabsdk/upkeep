@@ -38,7 +38,7 @@ upkeep_agent_jobs:
         run: [/usr/libexec/upkeep/jobs/dnf-check]
         timeout: 5m
   patch:
-    remote_limit: {window: "22:00-06:00", min_interval: 20h}   # when the Upkeep server may start it
+    remote_limit: {window: "22:00-06:00", min_interval: 16h}   # when the Upkeep server may start it
     steps:
       - name: pre-check
         run: "{{ service_checks }}"

@@ -17,6 +17,7 @@ description:
   - Takes the agent's config as the role builds it, and returns one message for each job or step name and each part of
     a command that is a number, a boolean, a date or null instead of text, naming the field, such as
     C(jobs.patch.steps[pre-check].run[1]). A list or a mapping is left to the agent, which says what it expects.
+  - Also one for each key of a job, its remote_limit or a step that is default(omit).
 options:
   _input:
     description: The agent's config.
@@ -81,13 +82,19 @@ def _check_list(field, commands, out):
             _check("%s[%d]" % (field, i), command, out)
 
 
-def _check_step(field, step, out):
-    omitted = [key for key, value in step.items() if _omitted(value)]
+def _check_omitted(field, mapping, out):
+    """Reports each key that is default(omit), and returns them."""
+    omitted = [key for key, value in mapping.items() if _omitted(value)]
     for key in omitted:
         out.append(
             "%s.%s is default(omit), which only works in a task's own options. Add the key with combine, only when "
             "there is a value." % (field, key)
         )
+    return omitted
+
+
+def _check_step(field, step, out):
+    omitted = _check_omitted(field, step, out)
     for key in ("name", "undo"):
         if key in step and key not in omitted:
             _text("%s.%s" % (field, key), step[key], out)
@@ -125,7 +132,12 @@ def command_problems(config):
                 "jobs has a job named %s, not text: %s Quote the name." % (_what(name) or "nothing (null)", WHY)
             )
             name = str(name)
-        if isinstance(job, dict) and isinstance(job.get("steps"), LIST):
+        if not isinstance(job, dict):
+            continue
+        _check_omitted("jobs.%s" % name, job, out)
+        if isinstance(job.get("remote_limit"), dict):
+            _check_omitted("jobs.%s.remote_limit" % name, job["remote_limit"], out)
+        if isinstance(job.get("steps"), LIST):
             _check_steps("jobs.%s.steps" % name, job["steps"], out)
     group = config.get("group") or {}
     if isinstance(group, dict):

@@ -49,7 +49,7 @@ jobs:
       - name: list
         run: [@/jobs/dnf-check]
   patch:
-    remote_limit: {window: "22:00-06:00", min_interval: 20h}
+    remote_limit: {window: "22:00-06:00", min_interval: 16h}
     steps:
       - name: pre-check
         run: [@/checks/tcp, "127.0.0.1:443"]
@@ -90,10 +90,10 @@ func TestCheckConfigOK(t *testing.T) {
 		"  agent   web01.infra.example.com\n",
 		"  server  patch01.infra.example.com at patch01.infra.example.com:8443\n",
 		"  group   web: web01.infra.example.com, web02.infra.example.com; hash ",
-		"  jobs    find-updates  list; never with the lease\n",
-		"          local-only    list; never with the lease; remote: false\n",
-		"          patch         pre-check; with the lease: patch, reboot (if requested), post-check; then: report; point of no return: patch; " +
-			"the Upkeep server may start it 22:00-06:00 at most every 20h\n",
+		"  jobs    find-updates  list; never with the lease; the Upkeep server may start it at any time\n",
+		"          local-only    list; never with the lease; only root can start it\n",
+		"          patch         pre-check; with the lease: patch, reboot (if requested), post-check (until well for 1m); then: report; point of no return: patch; " +
+			"the Upkeep server may start it 22:00-06:00 at most every 16h\n",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("no %q in\n%s", want, out.String())
