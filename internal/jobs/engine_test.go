@@ -39,6 +39,9 @@ type fakeCommands struct {
 	gone     string // a step whose program isn't there
 	full     string // a step whose commands' files can't be made
 	stopLate int    // how many times Stop doesn't work
+	over     int64  // how much there is to cut of a run's output
+	trims    []string
+	limits   []int64 // of the commands that were followed
 }
 
 type fakeCommand struct {
@@ -106,14 +109,15 @@ func (f *fakeCommands) Run(ctx context.Context, c runner.Command, out func(runne
 	e.At, e.Note = time.Now().Add(f.takes), e.Note+f.notes[c.Step]
 	f.all = append(f.all, &fakeCommand{c, e.At, e})
 	f.mu.Unlock()
-	return f.Attach(ctx, c.Run, c.N, 0, out)
+	return f.Attach(ctx, c, 0, out)
 }
 
-func (f *fakeCommands) Attach(ctx context.Context, run runner.RunID, n int, _ int64, out func(runner.Line)) (runner.Exit, error) {
-	out(runner.Line{Text: fmt.Sprint("output of ", run, " ", n)})
+func (f *fakeCommands) Attach(ctx context.Context, which runner.Command, _ int64, out func(runner.Line)) (runner.Exit, error) {
+	out(runner.Line{Text: fmt.Sprint("output of ", which.Run, " ", which.N)})
 	for {
 		f.mu.Lock()
-		c := *f.find(run, n)
+		c := *f.find(which.Run, which.N)
+		f.limits = append(f.limits, which.Limit)
 		f.mu.Unlock()
 		if !time.Now().Before(c.ends) {
 			return c.exit, nil
@@ -140,6 +144,23 @@ func (f *fakeCommands) Stop(_ context.Context, run runner.RunID, n int) error {
 	if time.Now().Before(c.ends) {
 		c.ends, c.exit = time.Now(), runner.Exit{Code: -1, Note: "stopped", At: time.Now()}
 	}
+	return nil
+}
+
+func (f *fakeCommands) Trim(run runner.RunID, limit int64) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.trims = append(f.trims, fmt.Sprint("trim ", run, " to ", limit))
+	if f.over < 0 {
+		return 0, errors.New("no space left on device")
+	}
+	return f.over, nil
+}
+
+func (f *fakeCommands) Trimmed(run runner.RunID) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.trims = append(f.trims, fmt.Sprint(run, " in place"))
 	return nil
 }
 

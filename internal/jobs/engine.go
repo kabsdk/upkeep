@@ -28,10 +28,12 @@ import (
 // commands is what the engine asks of the command runner, or of a test's.
 type commands interface {
 	Run(ctx context.Context, c runner.Command, out func(runner.Line)) (runner.Exit, error)
-	Attach(ctx context.Context, run runner.RunID, n int, from int64, out func(runner.Line)) (runner.Exit, error)
+	Attach(ctx context.Context, c runner.Command, from int64, out func(runner.Line)) (runner.Exit, error)
 	Stop(ctx context.Context, run runner.RunID, n int) error
 	Last(run runner.RunID) (int, error)
 	Dir(run runner.RunID) string
+	Trim(run runner.RunID, limit int64) (int64, error)
+	Trimmed(run runner.RunID) error
 }
 
 // Engine runs the agent's jobs, one at a time.
@@ -51,6 +53,7 @@ type Engine struct {
 
 	aborts chan abortRequest // to the run that is going on
 	runs   sync.WaitGroup
+	tidies sync.WaitGroup
 }
 
 type abortRequest struct {
@@ -124,6 +127,7 @@ func open(e *Engine) (*Engine, error) {
 		e.locked.Close()
 		return nil, err
 	}
+	e.tidies.Go(func() { e.tidy(e.life) })
 	return e, nil
 }
 
@@ -358,6 +362,7 @@ func (e *Engine) begin(job string, there func() bool, plan func(runner.RunID) *R
 	}
 	// The run's own file first: the agent's then never names a run that isn't there.
 	r := plan(runner.RunID{Job: job, Number: number})
+	r.MaxOutput = e.cfg.Runs.MaxOutput.Bytes
 	if err := os.MkdirAll(e.commands.Dir(r.ID), 0o700); err != nil {
 		return none, err
 	}
@@ -561,6 +566,7 @@ func (e *Engine) Wait() { e.runs.Wait() }
 // Close is for an engine whose ctx has ended: it comes back when nothing of it is left, and another may be opened.
 func (e *Engine) Close() {
 	e.Wait()
+	e.tidies.Wait()
 	e.locked.Close()
 }
 
@@ -621,7 +627,7 @@ func (e *Engine) outlast(ctx context.Context, id runner.RunID, why string) {
 	go func() {
 		n, ok := e.last(ctx, id)
 		if ok && n > 0 {
-			_, err := e.follow(ctx, runner.Command{Run: id, N: n})
+			_, err := e.follow(ctx, runner.Command{Run: id, N: n, Limit: e.cfg.Runs.MaxOutput.Bytes})
 			ok = ctx.Err() == nil || err == nil
 		}
 		done <- ok
@@ -659,7 +665,7 @@ func (r *Run) usable(id runner.RunID) error {
 // placed says whether a run is at a place in its plan that it can have come to, as far as it relies on that.
 func (r *Run) placed() bool {
 	if len(r.Steps) != len(r.Plan.Steps) || r.Step < 0 || r.Step >= len(r.Steps) || r.Try < 0 || r.Command < 0 || r.Next < 0 ||
-		r.Used < 0 || r.Away < 0 || r.Waited < 0 || r.Lost < 0 {
+		r.Used < 0 || r.Away < 0 || r.Waited < 0 || r.Lost < 0 || r.MaxOutput < 0 || r.Cut < 0 {
 		return false
 	}
 	s := r.Plan.Steps[r.Step]
@@ -761,6 +767,9 @@ func (e *Engine) drive(ctx context.Context, r *Run) {
 // over notes in agent.json that a run has ended, and whether the agent is blocked now. Only then is it told: whoever
 // hears it may start the next job at once.
 func (e *Engine) over(ctx context.Context, r *Run) {
+	if !e.trim(ctx, r) {
+		return
+	}
 	var left *Block
 	noted := e.insist(ctx, r.ID, func() error {
 		e.mu.Lock()
@@ -779,6 +788,30 @@ func (e *Engine) over(ctx context.Context, r *Run) {
 	if noted {
 		e.tell(r.verdict(time.Now(), left))
 	}
+}
+
+// trim cuts what is over the limit out of the run's output. First it makes the new files, then the run notes that, and then
+// they take the old ones' place: after a restart it goes on where it was. It says false when ctx ended.
+func (e *Engine) trim(ctx context.Context, r *Run) bool {
+	if r.Cut == 0 {
+		cut, err := e.commands.Trim(r.ID, r.MaxOutput)
+		if err != nil { // no reason to hold up the run's end
+			e.trouble(r.ID, "its output couldn't be cut, and may have zeros where the middle was: "+err.Error())
+		}
+		if err != nil || cut == 0 {
+			return true
+		}
+		r.Cut = cut
+		if !e.insist(ctx, r.ID, func() error { return writeJSON(e.runFile(r.ID), r) }, func(a abortRequest) { e.abort(r, a) }) {
+			return false
+		}
+		e.tell(Event{Run: r.ID, At: time.Now(), Unblocks: r.Unblocks, Text: fmt.Sprintf("its commands wrote more than runs.max_output, %s, so %s was cut "+
+			"out of the middle", agentconfig.Size{Bytes: r.MaxOutput}, agentconfig.Size{Bytes: cut}.About())})
+	}
+	if err := e.commands.Trimmed(r.ID); err != nil {
+		e.trouble(r.ID, "its output without the middle couldn't be put in place, and is in the files that end in .cut: "+err.Error())
+	}
+	return true
 }
 
 // retryDisk is how long a run waits before it tries again to write something down.
@@ -826,7 +859,7 @@ func (e *Engine) pause(ctx context.Context, r *Run, d time.Duration) bool {
 // command runs the command that a run is at, or follows it if it was started before the agent restarted. An error is
 // runner.ErrNotMade, and it wasn't started; or ctx ended, and it carries on.
 func (e *Engine) command(ctx context.Context, r *Run, next action) (runner.Exit, error) {
-	c := runner.Command{Run: r.ID, N: r.Command, Step: r.Plan.Steps[r.Step].Name, Argv: next.argv, Timeout: next.timeout}
+	c := runner.Command{Run: r.ID, N: r.Command, Step: r.Plan.Steps[r.Step].Name, Argv: next.argv, Timeout: next.timeout, Limit: r.MaxOutput}
 	type end struct {
 		exit runner.Exit
 		err  error
@@ -873,7 +906,7 @@ func (e *Engine) follow(ctx context.Context, c runner.Command) (runner.Exit, err
 	case last < c.N:
 		return e.commands.Run(ctx, c, out)
 	}
-	return e.commands.Attach(ctx, c.Run, c.N, 0, out)
+	return e.commands.Attach(ctx, c, 0, out)
 }
 
 // last is the number of the last command that a run started. While that can't be told, nothing is started a second time:

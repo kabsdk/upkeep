@@ -100,6 +100,19 @@ func (s Size) String() string {
 	}
 }
 
+// About is the size as a person reads it, such as 1.2GB.
+func (s Size) About() string {
+	for _, u := range []struct {
+		name  string
+		bytes int64
+	}{{"GB", 1 << 30}, {"MB", 1 << 20}, {"KB", 1 << 10}} {
+		if s.Bytes >= u.bytes {
+			return strings.TrimSuffix(strconv.FormatFloat(float64(s.Bytes)/float64(u.bytes), 'f', 1, 64), ".0") + u.name
+		}
+	}
+	return s.String()
+}
+
 func parseSize(s string) (int64, error) {
 	bad := fmt.Errorf("%q isn't a size: use a number and a unit, such as 512KB, 5MB or 1GB", s)
 	units := []struct {

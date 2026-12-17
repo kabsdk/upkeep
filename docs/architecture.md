@@ -468,8 +468,34 @@ exit code, and every line the command writes, stdout and stderr together in
 the order they were written, as they happen. While the stream is down, as
 during a reboot, it spools them to `/var/lib/upkeep/runs` and sends them when
 it reconnects. The Upkeep server keeps runs and their output for a year, and
-the agent for 30 days. The agent never deletes the run that is going on, the one
-that blocked it, or a job's last one.
+the agent for 30 days.
+
+**How much the agent keeps** is `runs.max_output`, 5MB unless the config says
+otherwise, for all that the commands of one run write. The run keeps the first
+half of that and the last half, and the middle is cut:
+
+- **While the run goes on,** the agent gives the disk back the blocks of the
+  middle, a few times a second, also in the files of the commands before. So a
+  script that loops doesn't fill the disk, and doesn't notice. Somebody who looks
+  into a file then may find zeros in the middle.
+- **Once the run has ended,** the files are plain text, with a line where something
+  is missing: `[upkeep: 1.2GB of output was cut here: see runs.max_output]`. The
+  job log says how much it was. It isn't a warning.
+- Whoever watches sees every line, unless the script writes faster than the agent
+  can read. Then what is cut is left out, with the same line in its place.
+- While the agent is down, nothing is cut. On a file system that can't free the
+  middle of a file, such as an old NFS, that only happens once the run has ended.
+- A gap of less than 128 bytes isn't cut.
+- A run keeps the limit that it started with.
+
+**How long** is `runs.keep`. When it starts, and then every hour, the agent deletes
+the runs in whose folders nothing has changed for that long, and the job log names
+them. It never deletes:
+
+- the run that is going on;
+- one that blocks the agent;
+- a job's last one, also if the job isn't in the config any more, and the unblocks
+  after it. `upkeep status` shows those.
 
 ## On the machine
 

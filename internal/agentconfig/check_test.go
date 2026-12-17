@@ -685,6 +685,11 @@ func TestUnits(t *testing.T) {
 			t.Errorf("%q: no error", s)
 		}
 	}
+	for n, want := range map[int64]string{0: "0B", 1023: "1023B", 1024: "1KB", 1290: "1.3KB", 5 << 20: "5MB", 5<<20 - 1: "5MB", 1288490189: "1.2GB", 3 << 40: "3072GB"} {
+		if got := (Size{Bytes: n}).About(); got != want {
+			t.Errorf("about %d: %s, want %s", n, got, want)
+		}
+	}
 	for s, d := range map[string]time.Duration{"30d": 30 * 24 * time.Hour, "2h": 2 * time.Hour, "1h30m": 90 * time.Minute, "45s": 45 * time.Second} {
 		if got := (Duration{Duration: d}).String(); got != s {
 			t.Errorf("%v written as %s, want %s", d, got, s)

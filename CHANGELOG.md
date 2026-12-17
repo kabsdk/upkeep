@@ -4,6 +4,10 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+- `runs.max_output` works: a run keeps the first and the last half of that, and the middle is cut, also while a command is
+  still writing. A script that loops doesn't fill the disk any more. The file and the job log say how much is missing.
+- `runs.keep` works: once an hour and when it starts, the agent deletes older runs, but never the one that is going on, one
+  that blocks the agent, or a job's last one.
 - If `agent.json` was lost and a run can't be read either, the agent may be blocked by two jobs. It remembers both now,
   and each needs an unblock of its own. It remembered only one, and unblocking that let every job run again.
 - `upkeep unblock` is refused, and says what to repair, if the step that was the job's closing check when it blocked the

@@ -328,6 +328,64 @@ func TestSystemdRestart(t *testing.T) {
 	}
 }
 
+// A script that loops writes 800 MB on a disk of 256 MB, and the agent restarts meanwhile. The script doesn't notice, and
+// what is left is plain text, as much as the limit allows.
+func TestSystemdLoop(t *testing.T) {
+	needs(t, "agent")
+	setUp(t)
+	must(t, "systemctl", "stop", service)
+	must(t, "mount", "-t", "tmpfs", "-o", "size=256m,mode=0700", "tmpfs", agentconfig.StateDir)
+	defer func() {
+		must(t, "systemctl", "stop", service)
+		must(t, "umount", agentconfig.StateDir)
+	}()
+	write(t, agentconfig.DefaultPath, serviceConfig+"runs: {max_output: 1MB}\n", 0o640)
+	write(t, play+"look", "yes 'before the patch' | head -c 2000000", 0o600)
+	write(t, play+"patch", "for i in $(seq 80); do echo \"round $i\"; yes 'the same again' | head -c 10000000 || exit 1; sleep 0.05; done", 0o600)
+	must(t, "systemctl", "start", service)
+	w := watch(t, "run", "patch")
+	dir := agentconfig.RunsDir + "/patch-1/"
+	until(t, "the script has written 200 MB", func() bool {
+		fi, err := os.Stat(dir + "03.out")
+		return err == nil && fi.Size() > 200e6
+	})
+	must(t, "systemctl", "restart", service)
+	w.ends(2, "the agent has stopped answering")
+	until(t, "the agent answers again", func() bool { _, code := sh(t, "/usr/bin/upkeep", "status"); return code == 0 })
+	w = watch(t, "watch")
+	w.ends(0, " its commands wrote more than runs.max_output, 1MB, so 7")
+	if !strings.Contains(w.said(), "MB of output was cut here: see runs.max_output]\n") {
+		t.Errorf("upkeep watch doesn't say that lines are missing: %.2000s", w.said())
+	}
+	var all string
+	for _, n := range []string{"01", "02", "03", "04", "05"} {
+		b, err := os.ReadFile(dir + n + ".out")
+		if err != nil {
+			t.Fatal(err)
+		}
+		all += string(b)
+	}
+	if len(all) < 1<<20 || len(all) > 1<<20+300 || strings.Contains(all, "\x00") || strings.Count(all, " of output was cut here") != 2 ||
+		!strings.HasPrefix(all, "doing look\nbefore the patch\n") || !strings.HasSuffix(all, "doing uncordon\ndoing healthy\n") {
+		t.Errorf("%d bytes are left, ending in %q", len(all), all[max(0, len(all)-200):])
+	}
+
+	// And after a month the run goes, but not while it is the job's last one.
+	must(t, "touch", "-d", "40 days ago", dir)
+	must(t, "systemctl", "restart", service)
+	says(t, "run patch", 0)
+	if _, err := os.Stat(dir); err != nil {
+		t.Error(err)
+	}
+	must(t, "touch", "-d", "40 days ago", dir)
+	must(t, "systemctl", "restart", service)
+	until(t, "patch #1 is deleted", func() bool { _, err := os.Stat(dir); return errors.Is(err, os.ErrNotExist) })
+	if log := jobLog(t, "-n", "20"); !strings.Contains(log, "deleted what is older than runs.keep, 30d: patch #1\n") {
+		t.Errorf("the job log says %q", log)
+	}
+	says(t, "status", 0, "patch  #2")
+}
+
 func TestSystemdBlocked(t *testing.T) {
 	needs(t, "agent")
 	since := time.Now().Format("2006-01-02 15:04:05.000000")

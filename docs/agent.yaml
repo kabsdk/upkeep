@@ -185,10 +185,11 @@ reboot_limit:
 # /var/lib/upkeep/runs/patch-15/04.out. The agent streams them to the Upkeep
 # server as they happen. While the stream is down it keeps them here and sends
 # them when it reconnects, so no output is lost across a reboot or an agent
-# restart. How each command ended is beside it, in 04.exit.
+# restart. How each command ended is beside it, in 04.exit. The Upkeep server
+# keeps its own copy for a year.
 runs:
-  keep: 30d                           # the Upkeep server keeps its own copy for a year
-  max_output: 5MB                     # per run; beyond it, the middle is cut. KB, MB, GB
+  keep: 30d                           # older runs are deleted, but never a job's last one
+  max_output: 5MB                     # per run; beyond it, the middle is cut. KB, MB, GB; at least 64KB
 
 # The group this agent is in. Leave the block out for a single agent. A
 # group has at least two members, and this agent is one of them.

@@ -92,7 +92,9 @@ type Run struct {
 	BootID  string       `json:"boot_id"`
 	Plan    Plan         `json:"plan"`
 	// The run that blocked the agent, if this one is to unblock it. The closing check is all that it runs.
-	Unblocks *runner.RunID `json:"unblocks,omitempty"`
+	Unblocks  *runner.RunID `json:"unblocks,omitempty"`
+	MaxOutput int64         `json:"max_output,omitempty"` // how many bytes of its output it keeps; 0 for all
+	Cut       int64         `json:"cut,omitempty"`        // how many were cut, once it has ended
 
 	Phase     Phase         `json:"phase"`
 	Step      int           `json:"step"`                // the step it is at

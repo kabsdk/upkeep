@@ -106,7 +106,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <ol><li><a href="#parts">The parts</a></li><li><a href="#steps">Jobs and steps</a></li><li><a href="#contract">The script contract</a></li><li><a href="#units">How a command runs</a></li><li><a href="#meanwhile">Changes during a run</a></li><li><a href="#facts">Facts</a></li><li><a href="#reboots">Reboots</a></li><li><a href="#results">Results</a></li></ol></li>
     <li><a href="#groups">Groups and leases</a></li>
     <li><a href="#setup">Set up, configure, run</a>
-      <ol><li><a href="#who">Who does what where</a></li><li><a href="#schedules">Schedules</a></li><li><a href="#machine">On the machine</a></li></ol></li>
+      <ol><li><a href="#who">Who does what where</a></li><li><a href="#schedules">Schedules</a></li><li><a href="#machine">On the machine</a></li><li><a href="#kept">What the agent keeps</a></li></ol></li>
     <li><a href="#agent">Installing an agent</a>
       <ol><li><a href="#role">The Ansible role</a></li><li><a href="#config">The agent's config</a></li><li><a href="#check-config">check-config</a></li></ol></li>
     <li><a href="#security">Security</a>
@@ -510,6 +510,21 @@ patch         #15       2026-12-16 03:02:11  blocked: step post-check, try 120 i
         commands wrote is in the run's folder, <code>/var/lib/upkeep/runs/patch-15</code>.</li>
     </ul>
   </div>
+
+  <div class="sub" id="kept">
+    <h3>What the agent keeps</h3>
+    <ul>
+      <li><b>5MB of output per run,</b> unless <code>runs.max_output</code> says otherwise: the first half and the last
+        half of all that its commands wrote. The middle is cut, also while a script is writing, so one that loops doesn't
+        fill the disk. Where something is missing, the file has a line such as
+        <code>[upkeep: 1.2GB of output was cut here: see runs.max_output]</code>. Until the run has ended, the file may
+        have zeros there.</li>
+      <li><b>Runs for 30 days,</b> unless <code>runs.keep</code> says otherwise. The agent deletes older ones by itself, and
+        the job log names them. It keeps each job's last run, the one that is going on, and one that blocks the agent.</li>
+      <li>The limit doesn't work while the agent is down. On a file system that can't free the middle of a file, such as an
+        old NFS, it works once the run has ended.</li>
+    </ul>
+  </div>
 </section>
 
 <section class="chapter" id="agent">
@@ -614,7 +629,7 @@ upkeep_agent_jobs:
       <tr><td><code>jobs.&lt;name&gt;.steps</code></td><td></td><td>The job's <a href="#steps">steps</a>, in order</td></tr>
       <tr><td><code>check_timeout</code></td><td>2m</td><td>The timeout of each of the group's peer and shared checks</td></tr>
       <tr><td><code>reboot_limit</code></td><td>2h, none, 15m</td><td>Minimum uptime, window, boot timeout</td></tr>
-      <tr><td><code>runs</code></td><td>30d, 5MB</td><td>How long the agent keeps output, and how much per run</td></tr>
+      <tr><td><code>runs</code></td><td>30d, 5MB</td><td><code>keep</code> and <code>max_output</code>: how long the agent keeps a run, and how much of its output. See <a href="#kept">What the agent keeps</a></td></tr>
     </table></div>
     <p>The agent keeps its own files in <code>/var/lib/upkeep</code> on every machine: each run's output, and whether it is
       blocked. To have them on another disk, mount it there. On a machine that has run jobs, stop the agent and copy the
@@ -739,8 +754,8 @@ $ sudo upkeep-agent check-config
     <tr><td>Agent config <span class="tag built">done</span></td><td>The agent's config checked strictly, and the Ansible role that writes it</td></tr>
     <tr><td>Command runner <span class="tag built">done</span></td><td>Each command in its own transient systemd unit</td></tr>
     <tr><td>Jobs <span class="tag built">done</span></td><td>Steps, exit codes, results, facts, undo, abort and blocked</td></tr>
-    <tr><td>The agent as a service</td><td><code>upkeep run</code>, <code>watch</code>, <code>abort</code>, <code>unblock</code> and <code>status</code> as root</td></tr>
-    <tr><td>Keeping runs</td><td>The limit on a run's output, and deleting old runs</td></tr>
+    <tr><td>The agent as a service <span class="tag built">done</span></td><td><code>upkeep run</code>, <code>watch</code>, <code>abort</code>, <code>unblock</code> and <code>status</code> as root</td></tr>
+    <tr><td>Keeping runs <span class="tag built">done</span></td><td>The limit on a run's output, and deleting old runs</td></tr>
     <tr><td>Reboots</td><td>The reboot limit, and carrying on after the boot</td></tr>
     <tr><td>Certificates</td><td>Ansible's CA, the agents' keys and certificates</td></tr>
     <tr><td>Server and connection</td><td>The Upkeep server, its list of agents, the agents' stream</td></tr>
