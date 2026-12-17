@@ -228,7 +228,7 @@ play "$work/5.log" -e "$jobs5" ||
 [ "$(pid)" != "$was" ] || fail "5: the agent still runs with the old config"
 out=$(upkeep run update) && fail "5: a member of a group ran a job that needs the lease: $out"
 grep -q "update needs the lease, and this version of the agent can't take the lease of group web yet" <<<"$out" || fail "5: upkeep run said: $out"
-docker exec "$name" upkeep-agent check-config | grep -q 'update        with the lease: patch, reboot, post-check; point of no return: patch$' || fail "5: the new job isn't there"
+docker exec "$name" upkeep-agent check-config | grep -q 'update        with the lease: patch, reboot, post-check; point of no return: patch; the Upkeep server may start it at any time$' || fail "5: the new job isn't there"
 # The same config, and an agent that started with another one, as when a run is cut off before the restart.
 docker exec "$name" sh -c 'cd /etc/upkeep && cp -p agent.yaml /root/ && echo "# by hand" >>agent.yaml && systemctl restart upkeep-agent && cp -p /root/agent.yaml .'
 grep -q '^Changed:  /etc/upkeep/agent.yaml' <<<"$(upkeep status)" || fail "5: upkeep status said: $(upkeep status)"
