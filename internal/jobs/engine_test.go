@@ -940,6 +940,33 @@ func TestGoneBeforeItStarts(t *testing.T) {
 	}
 }
 
+// The journal may hang too, and whoever asked hears nothing until it has the first line.
+func TestGoneWhileItIsLogged(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMachine(t)
+		m.logs = slow{}
+		m.up()
+		synctest.Wait() // the clock stands still while tidy waits for the lock that Start holds
+		asked := time.Now()
+		id, err := m.Start("patch", "root", func() bool { return time.Since(asked) < 2*time.Second })
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.Wait()
+		m.down()
+		if r := m.read(id); r.Result != Aborted || m.cmds.steps() != "" {
+			t.Errorf("%s: %s: ran %s", r.Result, r.Why, m.cmds.steps())
+		}
+	})
+}
+
+type slow struct{}
+
+func (slow) Write(b []byte) (int, error) {
+	time.Sleep(5 * time.Second)
+	return len(b), nil
+}
+
 // full makes a run's file impossible to write, as on a full disk, until the function it gives is called.
 func (m *machine) full(path string) (room func()) {
 	m.t.Helper()

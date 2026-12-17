@@ -338,9 +338,10 @@ every machine ([decision 27](decisions.md)):
 **A full disk.** If one of them can't be written, or a command's own files can't
 be made, the run waits and the agent says so in the journal. Nothing more starts
 until it can, and then the run goes on, if it hasn't been held up for too long.
-It can be aborted meanwhile. A command
-that is running when the disk is full has failed if its end can't be written
-down: see *cut off* above.
+It can be aborted meanwhile. If the agent restarts before the run's first
+command, the run ends as Aborted and has run nothing. A command that is running
+when the disk is full has failed if its end can't be written down: see *cut off*
+above.
 
 **Time that the agent lost.** When the agent was away, or the run waited for
 room on the disk, that time doesn't count for a step's `timeout`; only the
@@ -486,7 +487,8 @@ command stay too, beyond the limit, so that one that failed still says why:
   can read. Then what is cut is left out, with the same line in its place.
 - While the agent is down, nothing is cut. On a file system that can't free the
   middle of a file, such as an old NFS, that only happens once the run has ended.
-- A run keeps the limit that it started with.
+- A run keeps the limit that it started with. If its `run.json` can't be read any
+  more, the config's counts, and if that was raised meanwhile, zeros may stay.
 
 **How long** is `runs.keep`: 30 days unless the config says otherwise, and at least
 one. When it starts, and then every hour, the agent deletes the runs in whose

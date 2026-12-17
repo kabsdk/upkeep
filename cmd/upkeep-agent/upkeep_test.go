@@ -75,8 +75,11 @@ func TestShow(t *testing.T) {
 		{"an unblock", "unblock", false, []agent.Message{ended(jobs.Succeeded)}, 0, "patch #15 succeeded after 3m\n", ""},
 		{"an unblock that somebody aborts", "unblock", false, []agent.Message{ended(jobs.Aborted)}, 1, "patch #15 aborted after 3m\n", ""},
 		{"the agent stops", "run", true, []agent.Message{started}, 2, "TIME patch #15 started, asked for by root\n",
-			"upkeep: the agent has stopped answering, as when it restarts; patch #15 goes on\nTo see it again: sudo upkeep watch\n" +
-				"Why it stopped:  sudo journalctl -t upkeep-agent _UID=0 -n 20\n"},
+			"upkeep: the agent has stopped answering, as when it restarts; patch #15 goes on if its first command had started\n" +
+				"To see whether it does: sudo upkeep status\nTo see it again:        sudo upkeep watch\n" +
+				"Why it stopped:         sudo journalctl -t upkeep-agent _UID=0 -n 20\n"},
+		{"the agent stops before it answers an abort", "abort", true, nil, 2, "", "upkeep: the agent has stopped answering, as when it restarts\n" +
+			"If the job still runs, abort it again: sudo upkeep abort\nWhy it stopped:  sudo journalctl -t upkeep-agent _UID=0 -n 20\n"},
 		{"the agent stops before it answers", "run", true, nil, 2, "", "upkeep: the agent has stopped answering, as when it restarts\n" +
 			"If patch hasn't started yet, it won't now. To see whether it has: sudo upkeep status\n" +
 			"Why it stopped:  sudo journalctl -t upkeep-agent _UID=0 -n 20\n"},

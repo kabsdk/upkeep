@@ -519,7 +519,7 @@ patch         #15       2026-12-16 03:02:11  blocked: step post-check, try 120 i
         writing, so one that loops doesn't fill the disk. Where something is missing, the file has a line such as
         <code>[upkeep: 1.2GB of output was cut here: see runs.max_output]</code>. Until the run has ended, the file may
         have zeros there.</li>
-      <li><b>Runs for 30 days,</b> unless <code>runs.keep</code> says otherwise, with at least one. The agent deletes older
+      <li><b>Runs for 30 days,</b> unless <code>runs.keep</code> says otherwise (at least 1d). The agent deletes older
         ones by itself, and the job log names them. It keeps each job's last run, the one that is going on, and one that
         blocks the agent.</li>
       <li>The limit doesn't work while the agent is down. On a file system that can't free the middle of a file, such as an

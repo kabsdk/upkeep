@@ -97,6 +97,17 @@ func TestTrim(t *testing.T) {
 	}
 }
 
+// Somebody may have deleted the run's folder.
+func TestTrimNothing(t *testing.T) {
+	r, run := wrote(t)
+	if err := os.Remove(r.Dir(run)); err != nil {
+		t.Fatal(err)
+	}
+	if cut, err := r.Trim(run, 1000); err != nil || cut != 0 {
+		t.Errorf("cut %d, %v", cut, err)
+	}
+}
+
 // A file that can't be written leaves everything as it was.
 func TestTrimFails(t *testing.T) {
 	a := strings.Repeat("a", 1000)

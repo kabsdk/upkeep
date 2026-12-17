@@ -3,6 +3,7 @@ package runner
 import (
 	"errors"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -58,7 +59,7 @@ func (g gap) note() string {
 // output looks at the files of a run's commands, up to the one with the number last.
 func (r *Runner) output(run RunID, last int, limit int64) (*output, error) {
 	entries, err := os.ReadDir(r.Dir(run))
-	if err != nil {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) { // without a folder there is no output
 		return nil, err
 	}
 	sizes := map[int]int64{last: 0}

@@ -536,13 +536,21 @@ func TestUnblockTwo(t *testing.T) {
 		if s, err := m.Status(); err != nil || len(s.Blocked) != 2 || s.Blocked[0].Run != k3s || s.Blocked[1].Run != patch {
 			t.Fatalf("%+v, %v", s, err)
 		}
+		m.cmds.set(func(f *fakeCommands) { f.exits["post-check"] = []int{10} })
 		if id := m.unblock(); id.Job != "k3s" {
 			t.Errorf("it began with %s", id)
 		}
+		// The disk is full when the first one goes. A try that fails must leave the list as it was.
+		room := m.full(m.agentFile())
+		time.Sleep(time.Minute)
+		room()
 		m.Wait()
+		if len(m.agent.Blocked) != 1 || m.agent.blocked().Run != patch {
+			t.Errorf("%+v", m.agent.Blocked)
+		}
 		_, err := m.Start("patch", "root", here)
 		refuses(t, err, "The reason is patch #1, step patch: ")
-		const want = "k3s-2: the closing check passed, so k3s #1 doesn't block the agent any more, but patch #1 does: step patch: command 03, " +
+		const want = "k3s-2: the closing check passed (a reboot is still needed: step post-check asked for it), so k3s #1 doesn't block the agent any more, but patch #1 does: step patch: command 03, " +
 			"/patch: exit code 1. " + ThenUnblock + "\n"
 		if last := m.events[len(m.events)-1]; !strings.HasSuffix(m.told(), want) || last.Result != Blocked || last.StillBlocks == nil || *last.StillBlocks != patch {
 			t.Errorf("%+v, got\n%s", last, m.told())

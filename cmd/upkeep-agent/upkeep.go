@@ -118,9 +118,13 @@ func ask(ctx context.Context, socket string, req agent.Request, stdout, stderr i
 		fmt.Fprintf(stderr, "\nupkeep: stopped watching; %s\n", goesOn)
 		return 130
 	case errors.Is(err, agent.ErrCutOff) && starts != "":
+		if req.Do == agent.DoAbort { // a new agent doesn't know of it, unless the run had taken it in
+			starts = "If the job still runs, abort it again: sudo upkeep abort\n"
+		}
 		fmt.Fprintf(stderr, "upkeep: %v, as when it restarts\n%sWhy it stopped:  %s\n", err, starts, seeLog)
 	case errors.Is(err, agent.ErrCutOff):
-		fmt.Fprintf(stderr, "upkeep: %v, as when it restarts; %s\nTo see it again: sudo upkeep watch\nWhy it stopped:  %s\n", err, goesOn, seeLog)
+		fmt.Fprintf(stderr, "upkeep: %v, as when it restarts; %s if its first command had started\nTo see whether it does: sudo upkeep status\n"+
+			"To see it again:        sudo upkeep watch\nWhy it stopped:         %s\n", err, goesOn, seeLog)
 	case errors.Is(err, os.ErrDeadlineExceeded):
 		fmt.Fprintf(stderr, "upkeep: the agent runs, but hasn't answered in 30 seconds. Its disk may hang. A job that is running carries on, also "+
 			"if you restart the agent.\n%sWhat it said last:   %s\nTo restart it:       sudo systemctl restart upkeep-agent\n", starts, seeLog)

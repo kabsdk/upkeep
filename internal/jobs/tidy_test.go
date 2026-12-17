@@ -88,8 +88,8 @@ func TestTrimUnreadable(t *testing.T) {
 		m.up()
 		defer m.down()
 		m.Wait()
-		if got := m.cmds.trims; !slices.Equal(got, []string{"trim patch-1 to 5242880", "patch-1 in place"}) {
-			t.Errorf("%q", got)
+		if got := m.cmds.trims; !slices.Equal(got, []string{"trim patch-1 to 5242880", "patch-1 in place"}) || slices.Contains(m.cmds.limits, 0) {
+			t.Errorf("%q, followed with %d", got, m.cmds.limits)
 		}
 		const want = "patch-1: its commands wrote more than runs.max_output, 5MB, so 3MB was cut out of the middle\npatch-1: blocked: "
 		if got := m.told(); strings.Count(got, want) != 1 {

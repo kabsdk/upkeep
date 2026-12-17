@@ -384,14 +384,14 @@ func (e *Engine) begin(job string, there func() bool, plan func(runner.RunID) *R
 	if err != nil {
 		return none, err
 	}
-	if !there() {
-		r.endEarly(Aborted, r.By+" had stopped waiting before it could begin", time.Now())
-	}
 	what := "started"
 	if b := r.Unblocks; b != nil {
 		what = "started, to unblock the agent, which " + b.Title() + " blocked"
 	}
 	e.tell(Event{Run: r.ID, At: r.Started, By: r.By, Text: what + ", asked for by " + r.By, Unblocks: r.Unblocks})
+	if !there() { // last of all: the disk may hang, and the journal too
+		r.endEarly(Aborted, r.By+" had stopped waiting before it could begin", time.Now())
+	}
 	e.spawn(r)
 	return r.ID, nil
 }

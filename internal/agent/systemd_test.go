@@ -365,7 +365,8 @@ func TestSystemdLoop(t *testing.T) {
 		}
 		all += string(b)
 	}
-	if len(all) < 1<<20 || len(all) > 1<<20+300 || strings.Contains(all, "\x00") || strings.Count(all, " of output was cut here") != 2 ||
+	// The limit, the last 4KB of the first command, and the two lines that say what is missing.
+	if len(all) < 1<<20+4<<10 || len(all) > 1<<20+4<<10+300 || strings.Contains(all, "\x00") || strings.Count(all, " of output was cut here") != 2 ||
 		!strings.HasPrefix(all, "doing look\nbefore the patch\n") || !strings.HasSuffix(all, "doing uncordon\ndoing healthy\n") {
 		t.Errorf("%d bytes are left, ending in %q", len(all), all[max(0, len(all)-200):])
 	}

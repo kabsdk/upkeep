@@ -124,6 +124,8 @@ func (r *Run) verdict(now time.Time, left *Block) Event {
 		passed := "the closing check passed" + WithWarning(r.warned())
 		if r.Plan.Closing < 0 {
 			passed = r.Why
+		} else if r.Why != "" { // a reboot is still needed
+			passed += " (" + r.Why + ")"
 		}
 		e.Text = fmt.Sprintf("%s, so %s doesn't block the agent any more, but %s does: %s. %s", passed, r.Unblocks.Title(), left.Run.Title(), left.Why, ThenUnblock)
 		return e
