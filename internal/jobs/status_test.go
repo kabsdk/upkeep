@@ -30,7 +30,7 @@ func TestStatus(t *testing.T) {
 			all := status().Jobs
 			return all[slices.IndexFunc(all, func(l LastRun) bool { return l.Job == job })]
 		}
-		if s := status(); s.Running != nil || s.Blocked != nil || len(s.Jobs) != len(m.cfg.Jobs) || slices.ContainsFunc(s.Jobs, func(l LastRun) bool { return l.Run != nil }) {
+		if s := status(); s.Running != nil || len(s.Blocked) > 0 || len(s.Jobs) != len(m.cfg.Jobs) || slices.ContainsFunc(s.Jobs, func(l LastRun) bool { return l.Run != nil }) {
 			t.Errorf("a new machine: %+v", s)
 		}
 
@@ -51,12 +51,12 @@ func TestStatus(t *testing.T) {
 		m.cmds.set(func(f *fakeCommands) { f.exits["post-check"] = []int{1, 1, 1, 1} })
 		m.unblock()
 		m.Wait()
-		if s, l := status(), last("patch"); s.Blocked == nil || s.Blocked.Run != id || *l.Run != id || l.Result != Blocked || l.Unblocked != nil {
+		if s, l := status(), last("patch"); len(s.Blocked) == 0 || s.Blocked[0].Run != id || *l.Run != id || l.Result != Blocked || l.Unblocked != nil {
 			t.Errorf("blocked: %+v, %+v", s.Blocked, l)
 		}
 		by := m.unblock()
 		m.Wait()
-		if s, l := status(), last("patch"); s.Blocked != nil || *l.Run != id || l.Result != Blocked || l.Unblocked == nil || *l.Unblocked != by {
+		if s, l := status(), last("patch"); len(s.Blocked) > 0 || *l.Run != id || l.Result != Blocked || l.Unblocked == nil || *l.Unblocked != by {
 			t.Errorf("unblocked: %+v, %+v", s.Blocked, l)
 		}
 
@@ -134,5 +134,35 @@ func TestStatusOfTrouble(t *testing.T) {
 			t.Errorf("an unblock: %+v", r)
 		}
 		m.Wait()
+	})
+}
+
+// Until its first command, a run's file says that it never began. Nobody is to hear that while it waits for the disk.
+func TestStatusBeforeTheFirstCommand(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMachine(t)
+		m.up()
+		defer m.down()
+		var room func()
+		id, err := m.Start("patch", "root", func() bool {
+			room = m.full(m.runFile(runner.RunID{Job: "patch", Number: 1}))
+			return true
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Minute)
+		s, err := m.Status()
+		if err != nil || s.Running == nil || s.Running.Run != id || s.Running.Step != "pre-check" || s.Running.Stuck == "" || m.cmds.steps() != "" {
+			t.Errorf("%+v, %v; ran %s", s.Running, err, m.cmds.steps())
+		}
+		if i := slices.IndexFunc(s.Jobs, func(l LastRun) bool { return l.Run != nil }); i >= 0 {
+			t.Errorf("%+v", s.Jobs[i])
+		}
+		room()
+		m.Wait()
+		if r := m.read(id); r.Result != Succeeded || r.Why != "" {
+			t.Errorf("%s: %s", r.Result, r.Why)
+		}
 	})
 }

@@ -265,7 +265,7 @@ func TestSystemdUnit(t *testing.T) {
 	if err := r.Stop(t.Context(), c.Run, 1); err != nil {
 		t.Fatal(err)
 	}
-	if e, err := r.Attach(t.Context(), c.Run, 1, 0, func(Line) {}); err != nil || e.Exited {
+	if e, err := r.Attach(t.Context(), Command{Run: c.Run, N: 1}, 0, func(Line) {}); err != nil || e.Exited {
 		t.Errorf("after Stop: %+v, %v", e, err)
 	}
 	if err := r.Stop(t.Context(), c.Run, 1); err != nil {
@@ -292,7 +292,7 @@ func TestSystemdStop(t *testing.T) {
 		} else {
 			sh(t, "systemctl", who, unitName(c.Run, 1)) // needrestart, on Ubuntu, restarts services after an update
 		}
-		e, err := r.Attach(t.Context(), c.Run, 1, 0, func(Line) {})
+		e, err := r.Attach(t.Context(), Command{Run: c.Run, N: 1}, 0, func(Line) {})
 		if err != nil || e.Exited || e.Code != -1 || !strings.HasPrefix(e.Note, "stopped before it was done") {
 			t.Errorf("%s: %+v, %v", who, e, err)
 		}
@@ -315,7 +315,7 @@ func TestSystemdStopStubborn(t *testing.T) {
 		return len(b) > 0
 	})
 	sh(t, "systemctl", "stop", unitName(c.Run, 1)) // and not Stop, which notes it itself
-	if e, err := r.Attach(t.Context(), c.Run, 1, 0, func(Line) {}); err != nil || e.Exited || e.Note != noteStopped {
+	if e, err := r.Attach(t.Context(), Command{Run: c.Run, N: 1}, 0, func(Line) {}); err != nil || e.Exited || e.Note != noteStopped {
 		t.Errorf("%+v, %v", e, err)
 	}
 }
@@ -358,7 +358,7 @@ func TestSystemdNoProcessesLeft(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if e, err := r.Attach(t.Context(), c.Run, 1, 0, func(Line) {}); err != nil || e.Exited || e.Note != tc.note {
+			if e, err := r.Attach(t.Context(), Command{Run: c.Run, N: 1}, 0, func(Line) {}); err != nil || e.Exited || e.Note != tc.note {
 				t.Errorf("%+v, %v", e, err)
 			}
 			if out := sh(t, "journalctl", "-u", unitName(c.Run, 1), "-o", "cat", "--no-pager"); !strings.Contains(out, "failed to create new OS thread") {
@@ -401,13 +401,13 @@ func TestSystemdPowerCut(t *testing.T) {
 	after := New(mount(cut)+"/runs", testHelper)
 	after.systemd = &fakeSystemd{gone: isGone}
 	// What it wrote isn't on the disk yet, or it is: no matter. But it did start.
-	if e, err := after.Attach(t.Context(), c.Run, 1, 6, func(Line) {}); err != nil || e.Exited || !strings.HasPrefix(e.Note, noteCutOff) {
+	if e, err := after.Attach(t.Context(), Command{Run: c.Run, N: 1}, 6, func(Line) {}); err != nil || e.Exited || !strings.HasPrefix(e.Note, noteCutOff) {
 		t.Errorf("%+v, %v", e, err)
 	}
 	if err := r.Stop(t.Context(), c.Run, 1); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.Attach(t.Context(), c.Run, 1, 0, func(Line) {}); err != nil {
+	if _, err := r.Attach(t.Context(), Command{Run: c.Run, N: 1}, 0, func(Line) {}); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "the unit is gone", func() bool { return !running(t, r, c) })
@@ -493,7 +493,7 @@ func TestSystemdAgentRestarts(t *testing.T) {
 				t.Errorf("Last = %d, %v", n, err)
 			}
 			var lines []Line
-			e, err := r.Attach(t.Context(), c.Run, 1, 8, func(l Line) {
+			e, err := r.Attach(t.Context(), Command{Run: c.Run, N: 1}, 8, func(l Line) {
 				lines = append(lines, l)
 				if l.Text == "three" {
 					_ = os.WriteFile("/run/back", nil, 0o600)
@@ -636,7 +636,7 @@ func afterRestart(t *testing.T, part, note string) {
 		t.Fatalf("Last = %d, %v", n, err)
 	}
 	var text string
-	e, err := r.Attach(t.Context(), restartRun, n, 0, func(l Line) { text += l.Text })
+	e, err := r.Attach(t.Context(), Command{Run: restartRun, N: n}, 0, func(l Line) { text += l.Text })
 	if err != nil || e.Exited || e.Code != -1 || !strings.HasPrefix(e.Note, note) || text != "started" {
 		t.Errorf("%+v, %v, %q", e, err, text)
 	}

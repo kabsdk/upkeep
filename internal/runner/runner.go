@@ -51,6 +51,7 @@ type Command struct {
 	Peer    string        // the member that a peer check looks at; empty for any other command
 	Argv    []string      // the program's absolute path, then its arguments
 	Timeout time.Duration // what is left of the step's timeout; never zero
+	Limit   int64         // how many bytes of all its commands' output the run keeps; 0 for all of them
 }
 
 // Runner starts commands and follows them. Only one command of a run runs at a time.
@@ -88,17 +89,17 @@ func (r *Runner) Run(ctx context.Context, c Command, out func(Line)) (Exit, erro
 		taken := errors.Is(err, fs.ErrExist) || errors.Is(err, errExists)
 		return Exit{Code: -1, NeverStarted: !taken}, err
 	}
-	return r.follow(ctx, c.Run, c.N, 0, false, out)
+	return r.follow(ctx, c, 0, false, out)
 }
 
 // Attach follows a command that was started earlier, from the byte of its output where the reader stopped: the Next of
 // its last line, or 0. Lines that were already there are marked as caught up. If the command has ended, Attach gives
-// what is left of its output and how it ended. Its errors are Run's.
-func (r *Runner) Attach(ctx context.Context, run RunID, n int, from int64, out func(Line)) (Exit, error) {
+// what is left of its output and how it ended. Its errors are Run's. Of c it needs the run, the number and the limit.
+func (r *Runner) Attach(ctx context.Context, c Command, from int64, out func(Line)) (Exit, error) {
 	for {
-		err := r.known(run, n)
+		err := r.known(c.Run, c.N)
 		if err == nil {
-			return r.follow(ctx, run, n, max(from, 0), true, out)
+			return r.follow(ctx, c, max(from, 0), true, out)
 		}
 		if errors.Is(err, fs.ErrNotExist) {
 			return Exit{Code: -1}, err
@@ -158,7 +159,9 @@ func (r *Runner) known(run RunID, n int) error {
 	return err
 }
 
-var fileName = regexp.MustCompile(`^([0-9]{2,})\.`)
+// fileName is the name of a command's file. A script may leave others there, such as 20261217.log.
+var fileName = regexp.MustCompile(`^([0-9]{2,})\.(?:` + strings.Join([]string{todoExt, cmdExt, stoppedExt, doneExt, cutExt, "out", "exit", "facts"}, "|") +
+	`)(?:\.tmp)?$`)
 
 // Last is the highest number that a command of a run has used, or 0. That command is the only one that may still run.
 // Any of a command's files counts, so a number isn't used again when some of them were deleted.
@@ -333,9 +336,9 @@ func (c Command) check() error {
 
 // follow gives a command's output to out, from byte from on, until the command has ended, and says how it ended. As long
 // as the command may be running, only ctx ends it: a file that can't be read now is tried again.
-func (r *Runner) follow(ctx context.Context, run RunID, n int, from int64, late bool, out func(Line)) (Exit, error) {
+func (r *Runner) follow(ctx context.Context, c Command, from int64, late bool, out func(Line)) (Exit, error) {
 	unknown := Exit{Code: -1}
-	base, name := r.base(run, n), unitName(run, n)
+	base, name := r.base(c.Run, c.N), unitName(c.Run, c.N)
 	t := &tail{path: base + ".out", next: from, late: late}
 	defer t.close()
 	tick := time.NewTicker(r.poll)
@@ -365,6 +368,9 @@ func (r *Runner) follow(ctx context.Context, run RunID, n int, from int64, late 
 			}
 		} else if gone && !done && err == nil {
 			e, done = withoutExit(base), true
+		}
+		if t.all == nil {
+			t.all, _ = r.following(c.Run, c.N, c.Limit) // if it can't tell now, the next time
 		}
 		outErr := t.read(ctx, done || gone, out)
 		switch {

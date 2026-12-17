@@ -230,7 +230,7 @@ func TestRunWhenSystemdIsAway(t *testing.T) {
 				t.Errorf("it can still start: %v", err)
 			}
 			f.gone = isGone
-			if e, err := r.Attach(t.Context(), c.Run, c.N, 0, func(Line) {}); err != nil || e.Exited ||
+			if e, err := r.Attach(t.Context(), c, 0, func(Line) {}); err != nil || e.Exited ||
 				e.NeverStarted == taken || !strings.HasPrefix(e.Note, "couldn't be started: ") || !strings.Contains(e.Note, tc.want) {
 				t.Errorf("later: %+v, %v", e, err)
 			}
@@ -287,7 +287,7 @@ func TestAttach(t *testing.T) {
 		return false, errNotSent
 	}
 	var lines []Line
-	e, err := r.Attach(t.Context(), c.Run, c.N, 0, func(l Line) { lines = append(lines, l) })
+	e, err := r.Attach(t.Context(), c, 0, func(l Line) { lines = append(lines, l) })
 	if err != nil || !e.Exited || len(lines) != 1 {
 		t.Errorf("%+v, %v, %+v", e, err, lines)
 	}
@@ -302,7 +302,7 @@ func TestAttach(t *testing.T) {
 	}
 	attach := func() (Exit, error) {
 		lines = nil
-		return r.Attach(t.Context(), c.Run, c.N, 0, func(l Line) { lines = append(lines, l) })
+		return r.Attach(t.Context(), c, 0, func(l Line) { lines = append(lines, l) })
 	}
 	base := next()
 	f.gone = isGone
@@ -354,7 +354,7 @@ func TestAttach(t *testing.T) {
 		t.Errorf("%+v, %v, %+v", e, err, lines)
 	}
 	// The agent had read more than was on the disk when the power went.
-	if e, err := r.Attach(t.Context(), c.Run, c.N, 17000, func(l Line) { t.Errorf("a line: %+v", l) }); err != nil || e.Exited ||
+	if e, err := r.Attach(t.Context(), c, 17000, func(l Line) { t.Errorf("a line: %+v", l) }); err != nil || e.Exited ||
 		!strings.HasPrefix(e.Note, noteCutOff) || !strings.Contains(e.Note, "the last 16991 bytes that were read") {
 		t.Errorf("from beyond the end: %+v, %v", e, err)
 	}
@@ -409,7 +409,7 @@ func TestAttach(t *testing.T) {
 	f.gone = func(string) (bool, error) { return false, errNoAnswer }
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
-	e, err = r.Attach(ctx, c.Run, c.N, 0, func(Line) {})
+	e, err = r.Attach(ctx, c, 0, func(Line) {})
 	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "systemd didn't say") || e.Exited || e.Code != -1 {
 		t.Errorf("%+v, %v", e, err)
 	}
@@ -418,7 +418,7 @@ func TestAttach(t *testing.T) {
 	}
 
 	f.gone = isGone
-	if _, err := r.Attach(t.Context(), c.Run, 99, 0, func(Line) {}); !errors.Is(err, os.ErrNotExist) {
+	if _, err := r.Attach(t.Context(), Command{Run: c.Run, N: 99}, 0, func(Line) {}); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a command there never was: %v", err)
 	}
 }
@@ -436,7 +436,7 @@ func TestAttachUnreadableFolder(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
-	if _, err := r.Attach(ctx, c.Run, c.N, 0, func(Line) {}); !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), dir) {
+	if _, err := r.Attach(ctx, c, 0, func(Line) {}); !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), dir) {
 		t.Errorf("while it can't be read: %v", err)
 	}
 	time.AfterFunc(20*time.Millisecond, func() {
@@ -446,7 +446,7 @@ func TestAttachUnreadableFolder(t *testing.T) {
 		}
 	})
 	var lines []Line
-	e, err := r.Attach(t.Context(), c.Run, c.N, 0, func(l Line) { lines = append(lines, l) })
+	e, err := r.Attach(t.Context(), c, 0, func(l Line) { lines = append(lines, l) })
 	if err != nil || !e.Exited || e.Code != 0 || !slices.Equal(texts(lines), []string{"one"}) {
 		t.Errorf("after that: %+v, %v, %+v", e, err, lines)
 	}
@@ -474,7 +474,7 @@ func TestStop(t *testing.T) {
 	if err := ended(r.base(c.Run, c.N), env("exit-code", "exited", "10"), time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if e, err := r.Attach(t.Context(), c.Run, c.N, 0, func(Line) {}); err != nil || e.Exited || e.Note != noteStopped {
+	if e, err := r.Attach(t.Context(), c, 0, func(Line) {}); err != nil || e.Exited || e.Note != noteStopped {
 		t.Errorf("%+v, %v", e, err)
 	}
 }
@@ -540,7 +540,7 @@ func TestAttachWithoutAnOutputFile(t *testing.T) {
 	if err := os.Remove(r.base(c.Run, c.N) + ".out"); err != nil {
 		t.Fatal(err)
 	}
-	if e, err := r.Attach(t.Context(), c.Run, c.N, 0, func(Line) {}); err != nil || e.Note != noteNeverStarted || !e.NeverStarted {
+	if e, err := r.Attach(t.Context(), c, 0, func(Line) {}); err != nil || e.Note != noteNeverStarted || !e.NeverStarted {
 		t.Errorf("%+v, %v", e, err)
 	}
 }
@@ -570,12 +570,21 @@ func TestLast(t *testing.T) {
 	if err := os.MkdirAll(r.Dir(run), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"01.out", "02.todo", "99.out", "100.exit.tmp", "x.out", "run.json"} {
+	for _, name := range []string{"01.out", "02.todo", "99.out", "100.exit.tmp", "x.out", "run.json", "20261217.log", "20261218.out.gz"} {
 		if err := os.WriteFile(filepath.Join(r.Dir(run), name), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if n, err := r.Last(run); n != 100 || err != nil {
 		t.Errorf("Last = %d, %v", n, err)
+	}
+	// Any one of a command's files is enough.
+	for i, ext := range []string{"todo", "cmd", "stopped", "done", "out", "cut", "exit", "facts"} {
+		if err := os.WriteFile(r.base(run, 101+i)+"."+ext, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := r.Last(run); n != 101+i || err != nil {
+			t.Errorf("with a file .%s, Last = %d, %v", ext, n, err)
+		}
 	}
 }

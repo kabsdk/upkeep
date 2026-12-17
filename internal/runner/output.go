@@ -25,8 +25,9 @@ const maxLine = 16 << 10
 // tail reads a command's output file as it grows.
 type tail struct {
 	path    string
-	next    int64 // where the next line starts
-	late    bool  // what is in the file when it is opened was written before anybody read it
+	all     *output // the run's, with this file as the last one; nil for no limit
+	next    int64   // where the next line starts
+	late    bool    // what is in the file when it is opened was written before anybody read it
 	f       *os.File
 	old     int64  // lines that start before this were there when reading started
 	missing int64  // bytes that were read once and are gone
@@ -66,7 +67,8 @@ func (t *tail) close() {
 
 // read gives out every complete line written so far. A last line without a newline waits for the rest of it, or until
 // the command has ended. Lines written meanwhile are for the next read, so that a command which never stops writing
-// can't keep the agent from seeing that it has ended.
+// can't keep the agent from seeing that it has ended. What is cut meanwhile isn't given out, or a command that writes
+// faster than this reads would fill the disk.
 func (t *tail) read(ctx context.Context, ended bool, out func(Line)) error {
 	if err := t.open(); err != nil {
 		return err
@@ -76,6 +78,7 @@ func (t *tail) read(ctx context.Context, ended bool, out func(Line)) error {
 		return err
 	}
 	at := t.next + int64(len(t.pending))
+	cut := t.all.grown(fi.Size())
 	if fi.Size() < at {
 		return fmt.Errorf("%s was cut short while it was read", t.path)
 	}
@@ -84,7 +87,15 @@ func (t *tail) read(ctx context.Context, ended bool, out func(Line)) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		n, err := t.f.ReadAt(buf[:min(int64(len(buf)), fi.Size()-at)], at)
+		end := fi.Size()
+		if at < cut.from {
+			end = cut.from
+		} else if at < cut.to {
+			t.skip(gap{from: at, to: cut.to}, out)
+			at = cut.to
+			continue
+		}
+		n, err := t.f.ReadAt(buf[:min(int64(len(buf)), end-at)], at)
 		if err != nil && !errors.Is(err, io.EOF) {
 			return err
 		}
@@ -103,6 +114,16 @@ func (t *tail) read(ctx context.Context, ended bool, out func(Line)) error {
 		return fmt.Errorf("the last %d bytes that were read of %s didn't reach the disk", t.missing, t.path)
 	}
 	return nil
+}
+
+// skip says what was cut, in place of it.
+func (t *tail) skip(g gap, out func(Line)) {
+	if len(t.pending) > 0 {
+		t.give(t.pending, 0, out)
+		t.pending = nil
+	}
+	t.next = g.to
+	out(Line{Text: g.note(), Next: t.next, At: time.Now(), CaughtUp: t.next <= t.old})
 }
 
 // lines gives out the lines in pending, and keeps the start of the last one.

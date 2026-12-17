@@ -236,6 +236,7 @@ func TestProblems(t *testing.T) {
 			"isn't a window"},
 		{"an empty window", "jobs:", "reboot_limit: {window: \"02:00-02:00\"}\njobs:", "reboot_limit.window",
 			"starts and ends at the same time"},
+		{"runs for minutes", "jobs:", "runs: {keep: 30m}\njobs:", "runs.keep", "30m is too short; at least 1d"},
 		{"a tiny output limit", "jobs:", "runs: {max_output: 1KB}\njobs:", "runs.max_output", "too small"},
 		{"a relative path", "jobs:", "metrics: {textfile: upkeep.prom}\njobs:", "metrics.textfile", "isn't a clean absolute path"},
 		{"a NUL in a path", "jobs:", "metrics: {textfile: \"/run/upkeep\\0x.prom\"}\njobs:", "metrics.textfile", "NUL"},
@@ -683,6 +684,11 @@ func TestUnits(t *testing.T) {
 	for _, s := range []string{"", "5", "5 MB", "5mb", "-1MB", "1TB", "99999999GB"} {
 		if _, err := parseSize(s); err == nil {
 			t.Errorf("%q: no error", s)
+		}
+	}
+	for n, want := range map[int64]string{0: "0B", 1023: "1023B", 1024: "1KB", 1290: "1.3KB", 5 << 20: "5MB", 5<<20 - 1: "5MB", 1288490189: "1.2GB", 3 << 40: "3072GB"} {
+		if got := (Size{Bytes: n}).About(); got != want {
+			t.Errorf("about %d: %s, want %s", n, got, want)
 		}
 	}
 	for s, d := range map[string]time.Duration{"30d": 30 * 24 * time.Hour, "2h": 2 * time.Hour, "1h30m": 90 * time.Minute, "45s": 45 * time.Second} {

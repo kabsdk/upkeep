@@ -20,7 +20,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/jobs"
 	"github.com/kabsdk/upkeep/internal/runner"
 )
@@ -77,10 +76,10 @@ func listen(path string) (*net.UnixListener, error) {
 
 // engine is what the server asks of a jobs.Engine.
 type engine interface {
-	Start(job, by string) (runner.RunID, error)
+	Start(job, by string, there func() bool) (runner.RunID, error)
 	Current() (runner.RunID, bool)
 	Abort(ctx context.Context, run runner.RunID, by string) error
-	Unblock(by string) (runner.RunID, error)
+	Unblock(by string, there func() bool) (runner.RunID, error)
 	Status() (jobs.Status, error)
 }
 
@@ -151,7 +150,7 @@ func (s *server) answer(ctx context.Context, conn *net.UnixConn) {
 	}
 	w := s.hub.watch(req.Do == DoWatch) // before anything starts
 	defer w.close()
-	run, err := s.do(ctx, req, by)
+	run, err := s.do(ctx, req, by, func() bool { return there(conn) })
 	if err != nil {
 		_ = to.Encode(Message{Kind: Refused, Text: err.Error()})
 		return
@@ -173,9 +172,6 @@ func (s *server) answer(ctx context.Context, conn *net.UnixConn) {
 				continue
 			}
 			m.Text = m.text(run)
-			if m.Result == jobs.Failed || m.Result == jobs.Blocked {
-				m.Folder = filepath.Join(agentconfig.RunsDir, run.String())
-			}
 			if err := to.Encode(m); err != nil || m.Kind == Ended {
 				return
 			}
@@ -184,12 +180,12 @@ func (s *server) answer(ctx context.Context, conn *net.UnixConn) {
 }
 
 // do does what was asked, and gives the run to watch.
-func (s *server) do(ctx context.Context, req Request, by string) (runner.RunID, error) {
+func (s *server) do(ctx context.Context, req Request, by string, there func() bool) (runner.RunID, error) {
 	switch req.Do {
 	case DoRun:
-		return s.engine.Start(req.Job, by)
+		return s.engine.Start(req.Job, by, there)
 	case DoUnblock:
-		return s.engine.Unblock(by)
+		return s.engine.Unblock(by, there)
 	}
 	run, ok := s.engine.Current()
 	if !ok {
@@ -208,6 +204,22 @@ func (s *server) do(ctx context.Context, req Request, by string) (runner.RunID, 
 		err = nil
 	}
 	return run, err
+}
+
+// there says whether whoever asked hasn't closed the connection. Nothing else comes from there after the request.
+func there(conn *net.UnixConn) bool {
+	raw, err := conn.SyscallConn()
+	if err != nil {
+		return false
+	}
+	var n int
+	var got error
+	if err := raw.Control(func(fd uintptr) {
+		n, _, got = syscall.Recvfrom(int(fd), make([]byte, 1), syscall.MSG_PEEK|syscall.MSG_DONTWAIT)
+	}); err != nil {
+		return false
+	}
+	return n > 0 || errors.Is(got, syscall.EAGAIN)
 }
 
 func readRequest(conn net.Conn) (Request, error) {

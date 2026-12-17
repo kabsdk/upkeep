@@ -92,13 +92,24 @@ func ask(ctx context.Context, socket string, req agent.Request, stdout, stderr i
 			fmt.Fprintln(stdout, m.At.Local().Format(time.TimeOnly), plain(m.Text))
 		}
 	})
-	goesOn := run + " goes on"
+	goesOn, starts := run+" goes on", ""
 	if run == "" {
 		goesOn = "what runs goes on"
+		switch req.Do {
+		case agent.DoRun:
+			starts = "If " + req.Job + " hasn't started yet, it won't now. To see whether it has: sudo upkeep status\n"
+		case agent.DoUnblock:
+			starts = "If the unblock hasn't started yet, it won't now. To see whether it has: sudo upkeep status\n"
+		case agent.DoAbort:
+			starts = "It may still abort the job once it answers again. If the agent restarts first, abort it again\n"
+		}
 	}
 	switch {
 	case err == nil:
 		return code
+	case ctx.Err() != nil && starts != "":
+		fmt.Fprintf(stderr, "\nupkeep: stopped waiting; the agent hasn't answered yet\n%s", starts)
+		return 130
 	case ctx.Err() != nil:
 		goesOn += "\nTo see it again: sudo upkeep watch"
 		if req.Do != agent.DoAbort {
@@ -106,11 +117,17 @@ func ask(ctx context.Context, socket string, req agent.Request, stdout, stderr i
 		}
 		fmt.Fprintf(stderr, "\nupkeep: stopped watching; %s\n", goesOn)
 		return 130
+	case errors.Is(err, agent.ErrCutOff) && starts != "":
+		if req.Do == agent.DoAbort { // a new agent doesn't know of it, unless the run had taken it in
+			starts = "If the job still runs, abort it again: sudo upkeep abort\n"
+		}
+		fmt.Fprintf(stderr, "upkeep: %v, as when it restarts\n%sWhy it stopped:  %s\n", err, starts, seeLog)
 	case errors.Is(err, agent.ErrCutOff):
-		fmt.Fprintf(stderr, "upkeep: %v, as when it restarts; %s\nTo see it again: sudo upkeep watch\nWhy it stopped:  %s\n", err, goesOn, seeLog)
+		fmt.Fprintf(stderr, "upkeep: %v, as when it restarts; %s if its first command had started\nTo see whether it does: sudo upkeep status\n"+
+			"To see it again:        sudo upkeep watch\nWhy it stopped:         %s\n", err, goesOn, seeLog)
 	case errors.Is(err, os.ErrDeadlineExceeded):
 		fmt.Fprintf(stderr, "upkeep: the agent runs, but hasn't answered in 30 seconds. Its disk may hang. A job that is running carries on, also "+
-			"if you restart the agent.\nWhat it said last:   %s\nTo restart it:       sudo systemctl restart upkeep-agent\n", seeLog)
+			"if you restart the agent.\n%sWhat it said last:   %s\nTo restart it:       sudo systemctl restart upkeep-agent\n", starts, seeLog)
 	default:
 		fmt.Fprintf(stderr, "upkeep: %v\nIs it running? See %s\n", err, seeLog)
 	}
@@ -158,13 +175,18 @@ func show(to io.Writer, s agent.Status) {
 			fmt.Fprintf(to, "          %s\n", plain(r.Stuck))
 		}
 	}
-	if b := s.Blocked; b == nil {
+	if len(s.Blocked) == 0 {
 		fmt.Fprintln(to, "Blocked:  no")
-	} else {
-		fmt.Fprintf(to, "Blocked:  since %s, by %s: %s\n", at(b.Since), b.Run.Title(), plain(b.Why))
-		if s.Running == nil || s.Running.Unblocks == nil {
-			fmt.Fprintln(to, "          "+jobs.ThenUnblock)
+	}
+	for i, b := range s.Blocked {
+		label := "Blocked:  "
+		if i > 0 {
+			label = "          and "
 		}
+		fmt.Fprintf(to, "%ssince %s, by %s: %s\n", label, at(b.Since), b.Run.Title(), plain(b.Why))
+	}
+	if len(s.Blocked) > 0 && (s.Running == nil || s.Running.Unblocks == nil) {
+		fmt.Fprintln(to, "          "+jobs.ThenUnblock)
 	}
 	if s.Changed != "" {
 		fmt.Fprintln(to, "Changed: ", s.Changed)

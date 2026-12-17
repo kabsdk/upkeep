@@ -333,14 +333,15 @@ every machine ([decision 27](decisions.md)):
 - `run.json`, in the run's folder: the steps it started with, the step and the
   try it is at, what became of each step, its facts, and how it ended and why.
 - `agent.json`: the number of each job's last run, the run that is going on, and
-  whether the agent is blocked, since when and by which run.
+  whether the agent is blocked, since when and by which runs.
 
 **A full disk.** If one of them can't be written, or a command's own files can't
 be made, the run waits and the agent says so in the journal. Nothing more starts
 until it can, and then the run goes on, if it hasn't been held up for too long.
-It can be aborted meanwhile. A command
-that is running when the disk is full has failed if its end can't be written
-down: see *cut off* above.
+It can be aborted meanwhile. If the agent restarts before the run's first
+command, the run ends as Aborted and has run nothing. A command that is running
+when the disk is full has failed if its end can't be written down: see *cut off*
+above.
 
 **Time that the agent lost.** When the agent was away, or the run waited for
 room on the disk, that time doesn't count for a step's `timeout`; only the
@@ -459,14 +460,45 @@ shared checks, and gives the lease back if they pass:
   blocked.
 - It can be aborted at any time, because it only checks. The agent then stays
   blocked. No other job runs meanwhile.
+- Two jobs can have blocked the agent, if a run couldn't be read back. Each needs
+  an unblock of its own, and the agent takes every job again after the last one.
+  `upkeep status` shows them all, and `upkeep unblock` takes the first.
 
 **Output.** The agent streams each step's start and end, each command's
 exit code, and every line the command writes, stdout and stderr together in
 the order they were written, as they happen. While the stream is down, as
 during a reboot, it spools them to `/var/lib/upkeep/runs` and sends them when
 it reconnects. The Upkeep server keeps runs and their output for a year, and
-the agent for 30 days. The agent never deletes the run that is going on, the one
-that blocked it, or a job's last one.
+the agent for 30 days.
+
+**How much the agent keeps** is `runs.max_output`, 5MB unless the config says
+otherwise, for all that the commands of one run write. The run keeps the first
+half of that and the last half, and the middle is cut. The last 4KB of every
+command stay too, beyond the limit, so that one that failed still says why:
+
+- **While a command writes,** the agent gives the disk back the blocks of its
+  middle, a few times a second. What has to go of the commands before it goes when
+  the next one starts. So a script that loops doesn't fill the disk, and doesn't
+  notice. Somebody who looks into a file then may find zeros in the middle.
+- **Once the run has ended,** the files are plain text, with a line where something
+  is missing: `[upkeep: 1.2GB of output was cut here: see runs.max_output]`. The
+  job log says how much it was. It isn't a warning.
+- Whoever watches sees every line, unless the script writes faster than the agent
+  can read. Then what is cut is left out, with the same line in its place.
+- While the agent is down, nothing is cut. On a file system that can't free the
+  middle of a file, such as an old NFS, that only happens once the run has ended.
+- A run keeps the limit that it started with. If its `run.json` can't be read any
+  more, the config's counts, and if that was raised meanwhile, zeros may stay.
+
+**How long** is `runs.keep`: 30 days unless the config says otherwise, and at least
+one. When it starts, and then every hour, the agent deletes the runs in whose
+folders nothing has changed for that long, and the job log has a line for each. It
+never deletes:
+
+- the run that is going on;
+- one that blocks the agent;
+- a job's last one, also if the job isn't in the config any more, and the unblocks
+  after it. `upkeep status` shows those.
 
 ## On the machine
 
@@ -501,12 +533,14 @@ program file under another name, so the two are never of different versions:
 | `upkeep unblock` | Runs the closing check of the job that blocked the agent, and unblocks it if that passes |
 | `upkeep status` | What is running, why it doesn't get on if it doesn't, whether the agent is blocked and why, and how each job ended last |
 
-- Ctrl+C, or a dropped connection, only stops the watching.
+- Ctrl+C, or a dropped connection, only stops the watching. But if that comes
+  before the job has started, because the agent hangs or its disk does, the job
+  doesn't start any more: the run ends as Aborted and has run nothing.
 - The exit code is 0 if that went well: the job succeeded, also with a reboot
   pending or nothing to do, the abort aborted it, or the agent is unblocked. It is
   1 if it didn't or was refused, 2 if the agent couldn't be asked or stopped
-  answering, and 130 after Ctrl+C. `upkeep status` waits 30 seconds at most, so
-  that a program that asks isn't held up by an agent that hangs.
+  answering, and 130 after Ctrl+C. The agent has 30 seconds to begin its answer, so
+  that a program that asks isn't held up by one that hangs.
 - A terminal that is too slow for a command's output misses lines of it, and is
   told so. The run never waits for whoever watches; the whole output is in the
   run's folder.

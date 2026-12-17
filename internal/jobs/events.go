@@ -20,6 +20,8 @@ type Event struct {
 	Result Result // how the run ended; only its last event has one
 	// The run that blocked the agent, if this one is to unblock it.
 	Unblocks *runner.RunID
+	// The run that blocks the agent now that this one has unblocked it from another.
+	StillBlocks *runner.RunID
 }
 
 // ThenUnblock is what to do once a run has blocked the agent.
@@ -113,10 +115,21 @@ func WithWarning(steps []string) string {
 	return ", with warnings at steps " + strings.Join(steps, ", ")
 }
 
-// verdict is a run's last event.
-func (r *Run) verdict(now time.Time) Event {
+// verdict is a run's last event. left is what blocks the agent after it, if anything does.
+func (r *Run) verdict(now time.Time, left *Block) Event {
 	e := Event{Run: r.ID, At: now, Result: r.Result, Bad: r.Result == Failed || r.Result == Blocked, Unblocks: r.Unblocks}
 	e.Text = fmt.Sprintf("%s after %s%s", r.Result, show(r.Ended.Sub(r.Started)), WithWarning(r.warned()))
+	if r.unblocked() && left != nil { // whoever asked wants to know whether the agent takes every job again
+		e.Bad, e.Result, e.StillBlocks = true, Blocked, &left.Run
+		passed := "the closing check passed" + WithWarning(r.warned())
+		if r.Plan.Closing < 0 {
+			passed = r.Why
+		} else if r.Why != "" { // a reboot is still needed
+			passed += " (" + r.Why + ")"
+		}
+		e.Text = fmt.Sprintf("%s, so %s doesn't block the agent any more, but %s does: %s. %s", passed, r.Unblocks.Title(), left.Run.Title(), left.Why, ThenUnblock)
+		return e
+	}
 	if r.Unblocks != nil {
 		e.Bad = !r.unblocked()
 		switch {

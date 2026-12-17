@@ -64,5 +64,6 @@ argument_specs:
         description:
           - Any other part of the config, as docs/agent.yaml names it, such as reboot_limit, check_timeout, runs or metrics.
             Left out, the agent's defaults apply.
+          - A shorter runs.keep deletes the older runs as soon as the role restarts the agent.
           - It can't set version, agent_name, upkeep_server, jobs or group; the role writes those from the variables
             above.

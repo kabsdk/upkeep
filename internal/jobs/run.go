@@ -92,7 +92,9 @@ type Run struct {
 	BootID  string       `json:"boot_id"`
 	Plan    Plan         `json:"plan"`
 	// The run that blocked the agent, if this one is to unblock it. The closing check is all that it runs.
-	Unblocks *runner.RunID `json:"unblocks,omitempty"`
+	Unblocks  *runner.RunID `json:"unblocks,omitempty"`
+	MaxOutput int64         `json:"max_output,omitempty"` // how many bytes of its output it keeps; 0 for all
+	Cut       int64         `json:"cut,omitempty"`        // how many were cut, once it has ended
 
 	Phase     Phase         `json:"phase"`
 	Step      int           `json:"step"`                // the step it is at
@@ -163,6 +165,13 @@ func newUnblock(id, blocked runner.RunID, j *agentconfig.Job, by, bootID string,
 	r.Steps = make([]StepRecord, 1)
 	r.Phase, r.Early, r.Held, r.Unblocks = Closing, Succeeded, true, &blocked
 	return r
+}
+
+// neverBegan is the run as it is written down until it begins.
+func (r *Run) neverBegan(now time.Time) *Run {
+	n := r.snapshot()
+	n.endEarly(Aborted, "it never began, because the agent stopped or its disk was full", now)
+	return n
 }
 
 // closing is the name of the run's closing check, or empty if it has none.
