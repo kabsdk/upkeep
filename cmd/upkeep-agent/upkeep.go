@@ -108,6 +108,9 @@ func ask(ctx context.Context, socket string, req agent.Request, stdout, stderr i
 		return 130
 	case errors.Is(err, agent.ErrCutOff):
 		fmt.Fprintf(stderr, "upkeep: %v, as when it restarts; %s\nTo see it again: sudo upkeep watch\nWhy it stopped:  %s\n", err, goesOn, seeLog)
+	case errors.Is(err, os.ErrDeadlineExceeded):
+		fmt.Fprintf(stderr, "upkeep: the agent runs, but hasn't answered in 30 seconds. Its disk may hang. A job that is running carries on, also "+
+			"if you restart the agent.\nWhat it said last:   %s\nTo restart it:       sudo systemctl restart upkeep-agent\n", seeLog)
 	default:
 		fmt.Fprintf(stderr, "upkeep: %v\nIs it running? See %s\n", err, seeLog)
 	}
@@ -178,7 +181,7 @@ func show(to io.Writer, s agent.Status) {
 		if !l.Ended.IsZero() {
 			ended = at(l.Ended)
 		}
-		for _, s := range []string{string(l.Result), plain(l.Why)} {
+		for _, s := range []string{string(l.Result) + jobs.WithWarning(l.Warned), plain(l.Why)} {
 			if s != "" {
 				result = append(result, s)
 			}

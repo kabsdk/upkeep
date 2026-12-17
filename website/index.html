@@ -320,7 +320,10 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
         as in a root shell. Let Ansible write the ones a job needs: what somebody once set up by hand is gone when the
         machine is rebuilt.</li>
       <li>It ends when its own process ends. What it left running in the background is stopped then, which can take
-        30 seconds more. To leave something running, start a systemd unit for it.</li>
+        30 seconds more. If it had to be killed, the step gets a warning. To leave something running, start a systemd unit
+        for it.</li>
+      <li>Its exit code decides, also if some of its output was lost. The step gets a warning then, and the run says
+        "succeeded, with a warning at step dump".</li>
       <li>It is started once. A command that was stopped has failed, also when the script catches SIGTERM and exits
         0.</li>
     </ul>
@@ -336,7 +339,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <tr><td>couldn't be started</td><td>The program can't be run, with the reason, such as a script without a
         <code>#!</code> line; or systemd couldn't be reached for a minute</td></tr>
     </table></div>
-    <p class="muted">The agent needs systemd 236 or newer and the D-Bus system bus. It is tested on AlmaLinux 9 and
+    <p class="muted">The agent needs systemd 237 or newer and the D-Bus system bus. It is tested on AlmaLinux 9 and
       Ubuntu 24.04. On Debian and Ubuntu the Ansible role also tells <code>needrestart</code> to leave running commands
       alone: after any apt install it restarts services, and would kill a command that is running at the time.</p>
   </div>
@@ -377,9 +380,9 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <h3>Results</h3>
     <div class="tw"><table>
       <tr><th>Result</th><th>Meaning</th></tr>
-      <tr><td>Succeeded</td><td>Everything passed</td></tr>
-      <tr><td>Succeeded, reboot pending</td><td>A step asked for a reboot, but the reboot limit or a peer check said no, or the job has no reboot step left. Or an earlier run did, and the machine hasn't rebooted since. The next run that gets to its reboot step tries again</td></tr>
-      <tr><td>Nothing to do</td><td>A script exited 11 and ended the run, and no reboot is pending. What was done was put back</td></tr>
+      <tr><td>Succeeded</td><td>Everything passed. In a job with a reboot step, also no reboot is pending</td></tr>
+      <tr><td>Succeeded, reboot pending</td><td>A step asked for a reboot, but the reboot limit or a peer check said no, or the job has no reboot step left. Or, in a job with a reboot step, an earlier run asked for one, and the machine hasn't rebooted since. The next run that gets to its reboot step tries again</td></tr>
+      <tr><td>Nothing to do</td><td>A script exited 11 and ended the run. What was done was put back. In a job with a reboot step, also no reboot is pending</td></tr>
       <tr><td>Deferred</td><td>Not now: a peer is unhealthy, the lease is taken, a script exited 12, or the run was held up for too long. What was done was put back</td></tr>
       <tr><td>Refused</td><td>Not started: no such job, offline or quarantined, another job is running, blocked, or the group disagrees</td></tr>
       <tr><td>Aborted</td><td>Stopped by a person, and what was done was put back</td></tr>
@@ -387,8 +390,9 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <tr><td>Blocked</td><td>A step with the lease failed, so the machine may be down or half changed. The agent keeps the lease and takes no more jobs that need it until root runs <code>upkeep unblock</code></td></tr>
     </table></div>
     <p><code>upkeep unblock</code>, <a href="#machine">on the machine</a>, runs the closing check and the shared checks,
-      and gives the lease back if they pass. If the job had a closing check when it blocked the agent and has none in the
-      config any more, the unblock is refused until it has one again.</p>
+      and gives the lease back if they pass. Only the step that was the closing check when the job blocked the agent can
+      unblock it. If that step isn't the closing check in the config any more, such as without its <code>retry</code>, the
+      unblock is refused, and says what to repair.</p>
   </div>
 </section>
 
@@ -490,9 +494,10 @@ patch         #15       2026-12-16 03:02:11  blocked: step post-check, try 120 i
     <ul>
       <li><b>Ctrl+C only stops the watching,</b> and so does a dropped connection. The job carries on.</li>
       <li><b>The exit code</b> is 0 if it went well, also with a reboot pending or nothing to do; 1 if it didn't or was
-        refused; 2 if the agent couldn't be asked or stopped answering; 130 after Ctrl+C.</li>
+        refused; 2 if the agent couldn't be asked or stopped answering; 130 after Ctrl+C. <code>upkeep status</code> waits
+        30 seconds at most.</li>
       <li><b>An unblock is a run of its own,</b> such as patch #16, with only the closing check, or without any if the job
-        never had one. Patch #15 stays Blocked in the history. <code>upkeep abort</code> stops the check, and the agent stays
+        had none when it blocked the agent. Patch #15 stays Blocked in the history. <code>upkeep abort</code> stops the check, and the agent stays
         blocked. If you repaired the check in the config, restart the agent first.</li>
       <li><b>After a change of the config,</b> run
         <code>sudo upkeep-agent check-config &amp;&amp; sudo systemctl restart upkeep-agent</code>: the agent reads it only when it
@@ -704,7 +709,8 @@ $ sudo upkeep-agent check-config
       that was. In a job without the lease, such as a backup, that step has failed. Once the patch has started, the run
       goes on however late it is.</li>
     <li><b>The agent can't read back where a run was.</b> It is blocked, because the machine may be half changed. Look at
-      it, then run <code>upkeep unblock</code>.</li>
+      it, then run <code>upkeep unblock</code>. If that is refused, it says what the job's closing check needs in the
+      config.</li>
     <li><b>The agent can't use its config.</b> It doesn't start, <code>journalctl -t upkeep-agent _UID=0</code> says why, and it
       tries again every 30 seconds. Once the file is repaired, it comes up by itself.</li>
     <li><b>The agent doesn't start because of <code>/var/lib/upkeep/agent.json</code>.</b> That file says whether the

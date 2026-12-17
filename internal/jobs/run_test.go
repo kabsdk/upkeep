@@ -1064,11 +1064,11 @@ func TestRandomRuns(t *testing.T) {
 					fail("step %s starts after the run stood still for %s", name, stood)
 				}
 				if r.Phase == Forward && step == n {
-					turned = !patched && (code == exitNothing || code == exitNotNow)
+					turned = !patched && (code == runner.ExitNothing || code == runner.ExitNotNow)
 					patched = true
 				}
 				if withLease {
-					leased, closed = true, step == r.Plan.Closing && (code == 0 || code == exitReboot)
+					leased, closed = true, step == r.Plan.Closing && (code == 0 || code == runner.ExitReboot)
 				}
 			}
 			trace = append(trace, fmt.Sprintf("%s=%d", name, code))

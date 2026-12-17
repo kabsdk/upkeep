@@ -255,7 +255,7 @@ transient systemd unit over D-Bus, as `systemd-run` does
 | Command | the argv from the config, as it is, `$VAR` included. No shell. It is in a file, and the unit starts `upkeep-agent unit run`, which becomes the command. Right before each start the agent checks the program's file again, as `check-config` does |
 | Input | `/dev/null` |
 | Output | stdout and stderr, in order, to `/var/lib/upkeep/runs/patch-15/04.out` |
-| Exit | `upkeep-agent unit ended`, the unit's `ExecStopPost=`, writes the result and exit status to `04.exit` |
+| Exit | `upkeep-agent unit ended`, the unit's `ExecStopPost=`, writes the result and exit status to `04.exit`. 10, 11 and 12 count as success for systemd too (`SuccessExitStatus=`) |
 | Timeout | `RuntimeMaxSec=` is what is left of the step's timeout; `TimeoutStopSec=30s` |
 | Environment | `UPKEEP_RUN`, `UPKEEP_JOB`, `UPKEEP_STEP`, `UPKEEP_PEER` (empty outside a peer check), `UPKEEP_FACTS`, `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin`, `HOME=/root`, `USER=root` and `LOGNAME=root`. systemd adds `LANG` and a few of its own |
 | Directory | `/` |
@@ -282,15 +282,16 @@ transient systemd unit over D-Bus, as `systemd-run` does
 
 | | |
 |---|---|
-| `04.todo`, `04.cmd`, `04.stopped`, `04.done` | the argv, in one file whose name says how far it got: not started; started; stopped before it was done; ended by itself with exit code 0 |
+| `04.todo`, `04.cmd`, `04.stopped`, `04.done` | the argv, in one file whose name says how far it got: not started; started; stopped before it was done; ended by itself with exit code 0, 10, 11 or 12 |
 | `04.out` | what it wrote |
 | `04.exit` | how it ended, written when its last process is gone |
 | `04.facts` | the facts it reported |
 
 **Lost output.** If the agent can't read all of a command's output, the exit code
 still decides. The run keeps a warning with the step, and the job log and whoever
-watches get it too. The same goes for a process that a command left behind and
-that had to be killed.
+watches get it too. The run's last line and `upkeep status` say which step has
+one: "succeeded, with a warning at step dump". The same goes for a process that
+such a command left behind and that had to be killed.
 
 **Following it.** The agent reads the output file as it grows, stamps each
 line and sends it. A line longer than 16 KiB is sent in parts. If the agent
@@ -301,7 +302,7 @@ as caught up.
 
 systemd itself may be updated in the middle of a command, and the D-Bus bus
 restarted: the command carries on, and the agent asks again. The agent needs
-systemd 236 or newer and the D-Bus system bus. It is tested with systemd 252
+systemd 237 or newer and the D-Bus system bus. It is tested with systemd 252
 (AlmaLinux 9) and 255 (Ubuntu 24.04).
 
 `needrestart`, which Ubuntu runs after each apt install, also those of
@@ -423,9 +424,9 @@ boot ID, whoever rebooted it.
 
 | Result | Meaning |
 |---|---|
-| Succeeded | Everything passed |
-| Succeeded, reboot pending | A step asked for a reboot, but the reboot limit or a peer check said no, or the job has no reboot step left. Or an earlier run did, and the machine hasn't rebooted since. The next run that gets to its reboot step tries again |
-| Nothing to do | A script exited 11 and ended the run, and no reboot is pending. What was done was put back |
+| Succeeded | Everything passed. In a job with a reboot step, also no reboot is pending |
+| Succeeded, reboot pending | A step asked for a reboot, but the reboot limit or a peer check said no, or the job has no reboot step left. Or, in a job with a reboot step, an earlier run asked for one, and the machine hasn't rebooted since. The next run that gets to its reboot step tries again |
+| Nothing to do | A script exited 11 and ended the run. What was done was put back. In a job with a reboot step, also no reboot is pending |
 | Deferred | Not now: a peer is unhealthy, the lease is taken, a script exited 12, or the run was held up for too long. What was done was put back |
 | Refused | Not started: no such job, offline or quarantined, another job is running, blocked (for a job that needs the lease), group disagrees |
 | Aborted | Stopped by a person, and what was done was put back |
@@ -441,11 +442,16 @@ shared checks, and gives the lease back if they pass:
   owner may have had to repair it. Restart the agent after that repair:
   `upkeep run` and `upkeep unblock` say so if the config on the disk is another
   one. If it has no such job any more, the unblock is refused.
-- If the job had a closing check when it blocked the agent, and has none in the
-  config any more, the unblock is refused too: a `retry` that somebody took out
-  mustn't give the lease back unchecked. The same goes if the run can't be read,
-  because then nobody knows. If the job never had one, there is nothing to run,
-  and the agent is unblocked at once. Its run says that nothing was checked.
+- Only the step that was the closing check when the job blocked the agent can
+  unblock it. `agent.json` has its name. If that step isn't the closing check in
+  the config any more, the unblock is refused, and says why: a `retry` that
+  somebody took out mustn't give the lease back unchecked, and a patch that has
+  become the last step with the lease mustn't run as the check.
+- Only if the job had no closing check when it blocked the agent is it unblocked
+  unchecked, at once, and its run says so. If the config has one by now, that
+  runs.
+- If `agent.json` was lost, and the run can't be read, nobody knows. Then any
+  closing check in the config will do, and without one the unblock is refused.
 - It is a run of its own, such as `patch #16`, with that check as its only step
   ([decision 26](decisions.md)). `patch #15` stays Blocked in the history, and
   `patch #16` is marked as an unblock and doesn't count as a patch. If the check
@@ -459,7 +465,8 @@ exit code, and every line the command writes, stdout and stderr together in
 the order they were written, as they happen. While the stream is down, as
 during a reboot, it spools them to `/var/lib/upkeep/runs` and sends them when
 it reconnects. The Upkeep server keeps runs and their output for a year, and
-the agent for 30 days.
+the agent for 30 days. The agent never deletes the run that is going on, the one
+that blocked it, or a job's last one.
 
 ## On the machine
 
@@ -543,7 +550,7 @@ journal itself is stopped, the agent goes on, and its lines of that time are los
 service Upkeep {
   rpc Session(stream AgentMsg) returns (stream ServerMsg);
 }
-// AgentMsg:  Hello{name, boot_id, version, config, group_hash, resuming[]},
+// AgentMsg:  Hello{name, boot_id, version, config, group_hash, last_seq, resuming[]},
 //            Accepted{seq, run}, Refused{seq, reason},
 //            StepStarted{run, step, at}, Output{run, step, stream, at, line},
 //            StepEnded{run, step, exit_code, note, at}, Facts{run, at, map},
@@ -553,11 +560,15 @@ service Upkeep {
 ```
 
 The agent numbers its runs, because root can start one while the server is
-down: `Accepted` says which run a request became. It writes a request's number
-down together with that run, before the run starts. If the same request comes
-again, because the answer was lost or the agent restarted, it gets the same
-answer and starts nothing. `Ack` tells the agent which output the Upkeep
-server has stored, so the agent can drop it from its spool.
+down: `Accepted` says which run a request became. The highest number of a request
+that the agent has seen is in `agent.json`, with the answer, and is written there
+before a run starts. One that it refused counts too. A request with that number
+again, because the answer was lost or the agent restarted, gets the same answer,
+also after a reboot. One with a lower number, or a new one with an older boot ID,
+is refused. So nothing starts twice. `Hello` says that number, so that a server
+that was restored from an older backup goes on after it. `Ack` tells the agent
+which output the Upkeep server has stored, so the agent can drop it from its
+spool.
 
 The Upkeep server doesn't dial because then every machine, Ceph and storage01
 included, would listen on a port and need a server certificate, and the Upkeep

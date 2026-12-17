@@ -7,6 +7,7 @@
   },
   "current": {
     "job": "k3s",
-    "number": 3
+    "number": 3,
+    "closing": "post-check"
   }
 }

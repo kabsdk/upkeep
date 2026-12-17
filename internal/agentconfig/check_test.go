@@ -418,6 +418,11 @@ func TestSteps(t *testing.T) {
 				t.Errorf("with the lease %d to %d, no return from %d, closing check %d; want %d to %d, %d, %d", from, to, j.NoReturn(), j.ClosingCheck(),
 					tc.from, tc.to, tc.noReturn, tc.closing)
 			}
+			for i, s := range j.Steps {
+				if why := j.WhyNotClosing(s.Name); (why == "") != (i == tc.closing) {
+					t.Errorf("step %s isn't the closing check: %q", s.Name, why)
+				}
+			}
 			r := Check(c, machineFS().files())
 			if !r.OK() || len(r.Warnings) != len(tc.warn) {
 				t.Fatalf("problems %v, warnings %v; want no problem and %d warnings", r.Problems, r.Warnings, len(tc.warn))
@@ -429,6 +434,29 @@ func TestSteps(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestWhyNotClosing(t *testing.T) {
+	const run, lease, retry = "run: [/x]", "lease: true, run: [/x]", "retry: {every: 30s}"
+	for _, tc := range []struct{ steps, why string }{
+		{"{name: check, " + lease + ", undo: none, " + retry + "}", ""},
+		{"{name: patch, " + lease + "}, {name: check, " + lease + ", " + retry + "}", ""},
+		{"{name: patch, " + lease + "}", "the job has no step check"},
+		{"{name: patch, " + lease + "}, {name: check, " + run + ", " + retry + "}", "step check has no lease: true"},
+		{"{name: check, " + lease + ", " + retry + "}, {name: patch, " + lease + "}", "step patch has the lease after step check"},
+		{"{name: patch, " + lease + "}, {name: check, lease: true, reboot: always}", "step check is a reboot"},
+		{"{name: drain, " + lease + ", undo: check}, {name: check, " + lease + ", " + retry + "}", "step check is the undo of step drain"},
+		{"{name: patch, " + lease + "}, {name: check, " + lease + "}", "step check has no retry"},
+		{"{name: check, " + lease + ", " + retry + "}", "step check is the point of no return, as no step before it has lease: true without an undo"},
+	} {
+		c, err := Parse([]byte("version: 1\nagent_name: a.example.com\nupkeep_server: {name: b.example.com}\njobs: {job: {steps: [" + tc.steps + "]}}\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if why := c.Jobs["job"].WhyNotClosing("check"); why != tc.why {
+			t.Errorf("%s: %q", tc.steps, why)
+		}
 	}
 }
 

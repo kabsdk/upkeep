@@ -167,7 +167,7 @@ no newline
 		t.Errorf("facts: %q, %v", b, err)
 	}
 	for path, mode := range map[string]os.FileMode{dir: 0o700 | os.ModeDir, dir + "/01.out": 0o600, dir + "/01.exit": 0o600,
-		dir + "/01.cmd": 0o600} {
+		dir + "/01.done": 0o600} {
 		if fi, err := os.Stat(path); err != nil || fi.Mode() != mode {
 			t.Errorf("%s: %v, %v; want %v", path, fi, err, mode)
 		}
@@ -190,6 +190,9 @@ func TestSystemdExit(t *testing.T) {
 		{"timeout, and says it is fine", "trap 'exit 0' TERM; sleep 60 & wait", time.Second, Exit{Code: -1, Note: "timed out"}},
 		{"leaves what doesn't stop", "(trap '' TERM; exec setsid sleep 60) >/dev/null 2>&1 & sleep 0.3; exit 0", 0,
 			Exit{Exited: true, Code: 0, Note: "it left a process behind that didn't stop for SIGTERM, and was killed 30 seconds later"}},
+		{"leaves what doesn't stop, and needs a reboot", "(trap '' TERM; exec setsid sleep 60) >/dev/null 2>&1 & sleep 0.3; exit 10", 0,
+			Exit{Exited: true, Code: 10, Note: "it left a process behind that didn't stop for SIGTERM, and was killed 30 seconds later"}},
+		{"timeout, and says a reboot is needed", "trap 'exit 10' TERM; sleep 60 & wait", time.Second, Exit{Code: -1, Note: "timed out"}},
 		{"doesn't stop for SIGTERM", "trap '' TERM; sleep 60 & sleep 60; wait", time.Second, Exit{Code: -1, Note: "timed out"}},
 	} {
 		c := command(script(t, "")) // numbered before the tests run at once

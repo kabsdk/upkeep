@@ -19,7 +19,7 @@ of Jenkins**. Groups and leases follow in 0.2, then the rest of the lab.
 | 2 | Command runner | Each command in its own transient systemd unit (decision 17): output file, exit file, timeout, re-attaching after the agent restarts. Tested against a real systemd | Done |
 | 3a | Jobs: the logic | Steps, exit codes, results, facts, undo, abort, retries and timeouts, one job at a time (decision 21), and blocked. A run carries on after the agent restarts, and an unexpected reboot ends it | Done |
 | 3b | The agent as a service | `upkeep-agent` runs under systemd, set up by the Ansible role, and waits for a disk that is mounted at `/var/lib/upkeep` (decision 27). The role installs a new program only if that accepts the config. `upkeep run`, `watch`, `abort`, `unblock` and `status` as root through the local socket (decision 26), and the agent's job log | Done |
-| 3c | Keeping runs | The limit on a run's output (`max_output`), and deleting old runs (`keep`) | |
+| 3c | Keeping runs | The limit on a run's output (`max_output`), and deleting old runs (`keep`), but never the run that is going on, the one that blocked the agent, or a job's last one | |
 | 4 | Reboots | The reboot limit, carrying on after the boot, and a pending reboot that no later run hides (decision 29); metrics for node_exporter | |
 | 5 | Certificates | The `kabsdk.upkeep.ca` role: the CA key in Vault, the agent's key made on the machine, certificates with the right usage, the CRL | |
 | 6 | Server and connection | `upkeep-server`, `server.yaml` with the list of agents, the agent port, the gRPC stream and Hello; unknown names refused; quarantine. Where the server keeps its data is decided here | |

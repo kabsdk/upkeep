@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"time"
 )
@@ -22,6 +23,19 @@ type Exit struct {
 	// agent has forgotten.
 	NeverStarted bool
 }
+
+// Exit codes with a meaning of their own. 0 is ok, and any other is a failure.
+const (
+	ExitReboot  = 10 // ok, and a reboot is needed
+	ExitNothing = 11 // nothing to do
+	ExitNotNow  = 12 // try again later
+)
+
+// good says whether a command that ended by itself with this code did what it should. systemd is told the same: only
+// then does it run ExecStop=, and say that what the command left running had to be killed.
+func good(code int) bool { return code == 0 || slices.Contains(goodCodes, int32(code)) }
+
+var goodCodes = []int32{ExitReboot, ExitNothing, ExitNotNow}
 
 // NoteTimedOut is the note of a command that was stopped when its time was up.
 const NoteTimedOut = "timed out"
@@ -83,8 +97,8 @@ func (rec record) exit() (Exit, error) {
 			return e, fmt.Errorf("%q isn't an exit code", rec.Status)
 		}
 		switch {
-		case rec.Result == "success" && code == 0, rec.Result == "exit-code" && code != 0:
-		case rec.Result == "timeout" && code == 0:
+		case rec.Result == "success" && good(code), rec.Result == "exit-code" && code != 0:
+		case rec.Result == "timeout" && good(code):
 			e.Note = "it left a process behind that didn't stop for SIGTERM, and was killed 30 seconds later"
 		default:
 			return e, fmt.Errorf("systemd says %s, with exit code %d", rec.Result, code)

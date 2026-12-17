@@ -448,7 +448,8 @@ them on 15 December 2026. The full text is in
    not at the end, not when a run ends early, and not by `upkeep unblock`,
    which runs the same step. The owner added on 16 December 2026: if the config
    has lost the check that the job had when it blocked the agent, the unblock is
-   refused. Only a job that never had one is unblocked unchecked.
+   refused. Only if the job had none when it blocked the agent is it unblocked
+   unchecked.
 5. **What is tried again.** Only a step with `retry`.
 6. **A reboot that isn't allowed now** is skipped alone. The steps after it
    run, and the result says "reboot pending" (decision 29).
@@ -503,6 +504,10 @@ Decided by the owner, 15 December 2026.
   Somebody who holds a bad package back on ldap01 and unblocks it would
   otherwise send that package to ldap02. Upkeep can't know what was updated
   (decision 1), so a person says it with Resume.
+- **What Succeeded proves:** that the job did its work there, and that the machine
+  passed its checks afterwards. Not that it installed the same update. So whoever
+  holds a package back on one member holds it back on the others first, before the
+  job runs there again.
 - **Run now** works on a blocked schedule, because a person asks for it.
 - **Stop this run** is a button on a schedule's run. Agents that run finish,
   and no other starts. The next run isn't affected.
@@ -512,7 +517,7 @@ Decided by the owner, 15 December 2026.
     makes it worse.
   - If a failure paused the schedule, nobody could tell it from a pause that
     a person meant, and somebody would have to remember to resume it. Blocked
-    goes away with its cause.
+    goes away once the job succeeds there.
 - **What it doesn't do:** it is timing, so it isn't what keeps a group safe.
   That is still the lease.
 

@@ -63,8 +63,14 @@ type abortRequest struct {
 type agentState struct {
 	Format  int               `json:"format"`
 	Numbers map[string]uint64 `json:"numbers"`           // the number of each job's last run
-	Current *runner.RunID     `json:"current,omitempty"` // the run that is going on, or was when the agent stopped
+	Current *current          `json:"current,omitempty"` // the run that is going on, or was when the agent stopped
 	Blocked *Block            `json:"blocked,omitempty"`
+}
+
+// current is a run, with what has to be known about it if its own file can't be read any more.
+type current struct {
+	runner.RunID
+	Closing *string `json:"closing,omitempty"` // as in Block
 }
 
 // Block says why the agent takes no more jobs that need the lease, until root has looked at the machine.
@@ -72,6 +78,9 @@ type Block struct {
 	Run   runner.RunID `json:"run"`
 	Why   string       `json:"why"`
 	Since time.Time    `json:"since"`
+	// The name of the run's closing check, empty if it had none. Only that check unblocks the agent. nil if nobody knows,
+	// because both agent.json and the run's own file were lost.
+	Closing *string `json:"closing,omitempty"`
 }
 
 const agentFormat = 1
@@ -148,19 +157,19 @@ func (e *Engine) recall() error {
 		switch {
 		case errors.Is(err, fs.ErrNotExist): // a folder that isn't a run's
 		case err != nil:
-			e.agent.block(id, "agent.json is gone, and this run can't be read: "+err.Error(), time.Now())
+			e.agent.block(current{RunID: id}, "agent.json is gone, and this run can't be read: "+err.Error(), time.Now())
 		case r.Unblocks != nil && r.Result != "" && !r.unblocked():
-			e.agent.block(*r.Unblocks, "agent.json is gone, and "+id.Title()+" didn't unblock it: "+r.Why, r.Ended)
+			e.agent.block(current{*r.Unblocks, r.closing()}, "agent.json is gone, and "+id.Title()+" didn't unblock it: "+r.Why, r.Ended)
 		case r.Result == Blocked:
-			e.agent.block(id, r.Why, r.Ended)
+			e.agent.block(current{id, r.closing()}, r.Why, r.Ended)
 		case r.Result != "" || r.Command == 0 && r.Unblocks == nil: // it has ended, or never began
 		case e.agent.Current == nil:
-			e.agent.Current = &id
+			e.agent.Current = &current{id, r.closing()}
 			if r.Unblocks != nil { // until it has passed
-				e.agent.block(*r.Unblocks, "agent.json is gone, and "+id.Title()+" hasn't unblocked it yet", r.Started)
+				e.agent.block(current{*r.Unblocks, r.closing()}, "agent.json is gone, and "+id.Title()+" hasn't unblocked it yet", r.Started)
 			}
 		default:
-			e.agent.block(id, "agent.json is gone, and two runs haven't ended", time.Now())
+			e.agent.block(current{id, r.closing()}, "agent.json is gone, and two runs haven't ended", time.Now())
 		}
 	}
 	return nil
@@ -168,9 +177,9 @@ func (e *Engine) recall() error {
 
 // block notes that the agent is blocked. A reason that is there already stays: it is that run's job whose closing check
 // has to pass.
-func (a *agentState) block(id runner.RunID, why string, since time.Time) {
+func (a *agentState) block(by current, why string, since time.Time) {
 	if a.Blocked == nil {
-		a.Blocked = &Block{Run: id, Why: why, Since: since}
+		a.Blocked = &Block{Run: by.RunID, Why: why, Since: since, Closing: by.Closing}
 	}
 }
 
@@ -277,8 +286,8 @@ func (e *Engine) takes(by string) error {
 
 // Unblock makes a blocked agent take every job again, for whoever by names, if the closing check of the job that blocked
 // it passes. That is a run of its own, so that it can be looked up like any other, and goes on after a restart. If the job
-// never had a closing check, the run has none either, and unblocks the agent at once. If it had one when it blocked the
-// agent, only a check can unblock that. A Refused error says why nothing was done.
+// had no closing check when it blocked the agent, and has none now, the run has none either, and unblocks the agent at
+// once. If it had one, only the step of that name can, as the config has it now. A Refused error says why nothing was done.
 func (e *Engine) Unblock(by string) (runner.RunID, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -298,20 +307,22 @@ func (e *Engine) unblock(by string) (runner.RunID, error) {
 	if b == nil {
 		return none, refused("it isn't blocked")
 	}
+	const again = "in %s, and then: sudo upkeep-agent check-config && sudo systemctl restart upkeep-agent && sudo upkeep unblock"
 	j, ok := e.cfg.Jobs[b.Run.Job]
 	if !ok {
-		return none, refused("it was blocked by %s, and the config has no job %s any more, so its closing check can't "+
-			"run. Put the job back in %s, restart the agent, and unblock it then", b.Run.Title(), b.Run.Job, agentconfig.DefaultPath)
+		return none, refused("it was blocked by %s, and the config that the agent runs with has no job %s any more, so its closing "+
+			"check can't run. Put the job back "+again, b.Run.Title(), b.Run.Job, agentconfig.DefaultPath)
 	}
-	if j.ClosingCheck() < 0 {
-		const again = "Let the last step with the lease be a check with retry in %s, restart the agent, and unblock it then"
-		switch r, err := e.load(b.Run); {
-		case err != nil: // such as the reason why it is blocked
-			return none, refused("it was blocked by %s, and that can't be read, so nobody knows whether a closing check has to "+
-				"pass: %v. Job %s has none in the config. "+again, b.Run.Title(), err, b.Run.Job, agentconfig.DefaultPath)
-		case r.Plan.Closing >= 0:
-			return none, refused("it was blocked by %s, whose closing check was step %s, and job %s has no closing check in "+
-				"the config any more. "+again, b.Run.Title(), r.Plan.Steps[r.Plan.Closing].Name, b.Run.Job, agentconfig.DefaultPath)
+	switch c := b.Closing; {
+	case c == nil && j.ClosingCheck() < 0:
+		return none, refused("it was blocked by %s, and nobody knows any more whether that had a closing check, which would "+
+			"have to pass. Job %s has none in the config that the agent runs with. Give it a last step that checks the machine, "+
+			"with lease: true, undo: none and retry, "+again, b.Run.Title(), b.Run.Job, agentconfig.DefaultPath)
+	case c != nil && *c != "":
+		if why := j.WhyNotClosing(*c); why != "" {
+			return none, refused("it was blocked by %s, and only its closing check, step %s, can unblock it. In the config that "+
+				"the agent runs with, that isn't the closing check of job %s any more: %s. Repair that "+again,
+				b.Run.Title(), *c, b.Run.Job, why, agentconfig.DefaultPath)
 		}
 	}
 	return e.begin(b.Run.Job, func(id runner.RunID) *Run { return newUnblock(id, b.Run, j, by, e.bootID, time.Now()) })
@@ -334,7 +345,7 @@ func (e *Engine) begin(job string, plan func(runner.RunID) *Run) (runner.RunID, 
 	}
 	err = e.change(func(a *agentState) {
 		a.Numbers[job] = number
-		a.Current = &runner.RunID{Job: job, Number: number}
+		a.Current = &current{r.ID, r.closing()}
 	})
 	if err != nil {
 		// It may be on the disk all the same. Then the next start of the agent must find a run that has ended.
@@ -460,7 +471,7 @@ func (e *Engine) Current() (runner.RunID, bool) {
 	if e.agent.Current == nil {
 		return runner.RunID{}, false
 	}
-	return *e.agent.Current, true
+	return e.agent.Current.RunID, true
 }
 
 // Abort ends a run that is going on, for whoever by names. It comes back when the run has taken it in, not when it has
@@ -534,13 +545,13 @@ func (e *Engine) resume() error {
 	if e.agent.Current == nil {
 		return nil
 	}
-	id := *e.agent.Current
+	id := e.agent.Current.RunID
 	r, err := e.load(id)
 	if err != nil {
 		// Nobody knows whether the machine is down or half changed, so a person has to look.
 		why := "the agent restarted and can't carry on with it: " + err.Error()
 		e.tell(Event{Run: id, At: time.Now(), Bad: true, Text: why + ". It waits for the last command to end"})
-		if err := e.change(func(a *agentState) { a.block(id, why, time.Now()) }); err != nil {
+		if err := e.change(func(a *agentState) { a.block(*a.Current, why, time.Now()) }); err != nil {
 			return err
 		}
 		e.runs.Go(func() { e.outlast(e.life, id, why) })
@@ -731,7 +742,7 @@ func (e *Engine) over(ctx context.Context, r *Run) {
 			a.Current = nil
 			switch {
 			case r.Result == Blocked:
-				a.block(r.ID, r.Why, r.Ended)
+				a.block(current{r.ID, r.closing()}, r.Why, r.Ended)
 			case r.unblocked():
 				a.Blocked = nil
 			}

@@ -115,11 +115,34 @@ func (j *Job) ClosingCheck() int {
 	if to == 0 {
 		return -1
 	}
-	last := j.Steps[to-1]
-	if last.Retry == nil || to-1 == j.NoReturn() || slices.ContainsFunc(j.Steps, func(s *Step) bool { return s.Undo == last.Name }) {
+	if j.WhyNotClosing(j.Steps[to-1].Name) != "" {
 		return -1
 	}
 	return to - 1
+}
+
+// WhyNotClosing says what keeps the step of this name from being the closing check, or nothing if it is.
+func (j *Job) WhyNotClosing(name string) string {
+	_, to := j.LeaseSteps()
+	i := slices.IndexFunc(j.Steps, func(s *Step) bool { return s.Name == name })
+	undoes := slices.IndexFunc(j.Steps, func(s *Step) bool { return s.Undo == name })
+	switch {
+	case i < 0:
+		return "the job has no step " + name
+	case !j.Steps[i].NeedsLease():
+		return "step " + name + " has no lease: true"
+	case i != to-1:
+		return "step " + j.Steps[to-1].Name + " has the lease after step " + name
+	case j.Steps[i].Reboot != "":
+		return "step " + name + " is a reboot"
+	case undoes >= 0:
+		return "step " + name + " is the undo of step " + j.Steps[undoes].Name
+	case j.Steps[i].Retry == nil:
+		return "step " + name + " has no retry"
+	case i == j.NoReturn():
+		return "step " + name + " is the point of no return, as no step before it has lease: true without an undo"
+	}
+	return ""
 }
 
 // Reboot says when a reboot step reboots the machine.

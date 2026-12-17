@@ -117,7 +117,7 @@ func TestShowStatus(t *testing.T) {
 			Running: &jobs.Running{Run: *id("backup", 312), By: "kabs as root", Since: at, Step: "dump", StepSince: at.Add(time.Minute)},
 			Blocked: &jobs.Block{Run: *id("patch", 17), Why: "step patch: command 03, /patch: exit code 1", Since: at.Add(-time.Hour)},
 			Jobs: []jobs.LastRun{
-				{Job: "backup", Run: id("backup", 311), Result: jobs.Succeeded, Ended: at.Add(-24 * time.Hour)},
+				{Job: "backup", Run: id("backup", 311), Result: jobs.Succeeded, Ended: at.Add(-24 * time.Hour), Warned: []string{"dump"}},
 				{Job: "find-updates", Run: id("find-updates", 3), Why: "it can't be read: run.json: it is empty or cut off"},
 				{Job: "patch", Run: id("patch", 15), Result: jobs.Blocked, Why: "step patch: exit code 1", Ended: at.Add(-48 * time.Hour), Unblocked: id("patch", 16)},
 			},
@@ -145,7 +145,7 @@ Blocked:  since 2026-12-16 01:00:04, by patch #17: step patch: command 03, /patc
 Changed:  /etc/upkeep/agent.yaml has changed
 
 JOB           LAST RUN  ENDED                RESULT
-backup        #311      2026-12-15 02:00:04  succeeded
+backup        #311      2026-12-15 02:00:04  succeeded, with a warning at step dump
 find-updates  #3                             it can't be read: run.json: it is empty or cut off
 patch         #15       2026-12-14 02:00:04  blocked, unblocked since by patch #16: step patch: exit code 1
 `: busy,

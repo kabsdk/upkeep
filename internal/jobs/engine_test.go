@@ -691,6 +691,7 @@ func TestFormat(t *testing.T) {
 		// It was aborted, and its step uncordon waited for its second try.
 		r := m.read(id)
 		if r.Result != Aborted || r.By != "timer" || r.AbortedBy != "root" || r.Facts.Before["updates.pending"].Value != "12" || r.Command != 5 ||
+			!strings.HasPrefix(r.Steps[1].Warning, "command 02, /drain: ") ||
 			m.cmds.steps() != "uncordon post-check" || !strings.HasPrefix(r.Why, "aborted by root; a reboot is still needed: step pre-check asked for it") {
 			t.Errorf("%+v: %s", r, m.cmds.steps())
 		}
@@ -699,7 +700,8 @@ func TestFormat(t *testing.T) {
 		}
 	})
 	var blocked agentState
-	if err := readJSON("testdata/agent-blocked.json", &blocked); err != nil || blocked.Blocked.Run.String() != "patch-8" || blocked.Blocked.Why == "" || blocked.Blocked.Since.IsZero() {
+	if err := readJSON("testdata/agent-blocked.json", &blocked); err != nil || blocked.Blocked.Run.String() != "patch-8" || blocked.Blocked.Why == "" || blocked.Blocked.Since.IsZero() ||
+		*blocked.Blocked.Closing != "post-check" {
 		t.Errorf("%+v, %v", blocked, err)
 	}
 	for name, change := range map[string]func(m *machine) string{
@@ -771,6 +773,11 @@ func TestAgentFileGone(t *testing.T) {
 			if now, ok := m.Current(); !ok || now != id {
 				t.Errorf("Current = %v, %v", now, ok)
 			}
+			m.Engine.mu.Lock()
+			if c := m.agent.Current.Closing; c == nil || *c != "post-check" {
+				t.Error("it has forgotten the run's closing check")
+			}
+			m.Engine.mu.Unlock()
 			m.Wait()
 			if r := m.read(id); r.Result != Succeeded || m.cmds.twice || m.agent.Blocked != nil {
 				t.Errorf("%s: %s: %s", r.Result, r.Why, m.cmds.steps())
@@ -972,7 +979,7 @@ func TestDiskFull(t *testing.T) {
 			t.Errorf("%s: %s", r.Result, r.Why)
 		}
 		ran := m.cmds.steps()
-		m.agent.Current = &id
+		m.agent.Current = &current{RunID: id}
 		if err := writeJSON(m.agentFile(), m.agent); err != nil {
 			t.Fatal(err)
 		}

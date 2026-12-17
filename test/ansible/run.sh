@@ -10,7 +10,7 @@
 #      the installed config stays as it was.
 #   4. Settings that would overwrite what the role writes are refused before anything changes.
 #   5. A new job changes the config, and the agent accepts it. An agent that runs with an older config or service, because
-#      a run was cut off before the restart, or that doesn't answer, is restarted by the next one.
+#      a run was cut off before the restart, or that hangs, is restarted by the next one.
 #   6. A command argument Ansible's YAML 1.1 turns into a number (22:00 is 1320), a template that gives a number, and
 #      a job named on (true in YAML 1.1) are refused, each naming what to quote.
 #   7. A directory above a script that became writable by others fails the run, in check mode too, though the config
@@ -223,13 +223,14 @@ grep -q '^Changed:  /etc/upkeep/agent.yaml' <<<"$(upkeep status)" || fail "5: up
 play "$work/5r.log" -e "$jobs5" || { cat "$work/5r.log"; fail "5: the run for the restart failed"; }
 [ "$(changed "$work/5r.log")" = 1 ] || { cat "$work/5r.log"; fail "5: want exactly one change, the restart"; }
 if grep -q '^Changed:' <<<"$(upkeep status)"; then fail "5: the agent wasn't restarted"; fi
-# One that doesn't answer, because somebody deleted its socket, and one that runs with the service before this one: it
+# One that hangs, and one that runs with the service before this one: it
 # started when the new file was there and systemd hadn't read it yet. Since then systemd has, as it does when any package
 # is installed.
-docker exec "$name" rm /run/upkeep/agent.sock
-upkeep status >/dev/null && fail "5: the agent answers without its socket"
-play "$work/5s.log" -e "$jobs5" || { cat "$work/5s.log"; fail "5: the run failed with an agent that doesn't answer"; }
-[ "$(changed "$work/5s.log")" = 1 ] || { cat "$work/5s.log"; fail "5: want exactly one change, the restart, with an agent that doesn't answer"; }
+docker exec "$name" systemctl kill -s STOP upkeep-agent
+out=$(upkeep status) && fail "5: the agent answers while it hangs: $out"
+grep -q "the agent runs, but hasn't answered in 30 seconds" <<<"$out" || fail "5: upkeep status said: $out"
+play "$work/5s.log" -e "$jobs5" || { cat "$work/5s.log"; fail "5: the run failed with an agent that hangs"; }
+[ "$(changed "$work/5s.log")" = 1 ] || { cat "$work/5s.log"; fail "5: want exactly one change, the restart, with an agent that hangs"; }
 upkeep status >/dev/null || fail "5: the agent still doesn't answer"
 docker exec "$name" sh -c 'cd /etc/systemd/system && cp -p upkeep-agent.service /root/ && echo "Environment=OLD=1" >/root/old && sed -i "/^Type=/r /root/old" upkeep-agent.service &&
 	systemctl daemon-reload && cp -p /root/upkeep-agent.service . && touch upkeep-agent.service && systemctl restart upkeep-agent && systemctl daemon-reload'
@@ -305,11 +306,14 @@ for other in "cp /bin/true" "ln -s /bin/true"; do
 	docker exec "$name" sh -c "rm /usr/bin/upkeep && $other /usr/bin/upkeep"
 	for check in "" --check; do
 		if play "$work/8u.log" $check -e "$jobs5" -e "upkeep_agent_binary=$work/newer"; then fail "8: another /usr/bin/upkeep was replaced ($other)"; fi
-		grep -q "/usr/bin/upkeep is there already, and isn't the link" "$work/8u.log" || { cat "$work/8u.log"; fail "8: no message for another /usr/bin/upkeep ($other)"; }
+		grep -q "/usr/bin/upkeep is there already, and isn't the link to upkeep-agent that this role makes, but a" "$work/8u.log" || { cat "$work/8u.log"; fail "8: no message for another /usr/bin/upkeep ($other)"; }
 	done
 done
-docker exec "$name" ln -sf /usr/bin/upkeep-agent /usr/bin/upkeep
-play "$work/8l.log" -e "$jobs5" || { cat "$work/8l.log"; fail "8: the run failed with a link by its full path"; }
+for link in /usr/bin/upkeep-agent ../bin/upkeep-agent; do
+	docker exec "$name" ln -sf "$link" /usr/bin/upkeep
+	play "$work/8l.log" -e "$jobs5" || { cat "$work/8l.log"; fail "8: the run failed with a link to $link"; }
+	[ "$(changed "$work/8l.log")" = 1 ] || { cat "$work/8l.log"; fail "8: want exactly one change, the link to $link"; }
+done
 ok "8: an agent program that can't run on the machine, or can't use its config, is refused, and the old one stays"
 
 # 9. A new program, and a new job, while a job runs.
