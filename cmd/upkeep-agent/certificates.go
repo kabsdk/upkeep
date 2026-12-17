@@ -21,7 +21,7 @@ const renewBefore = 60 * 24 * time.Hour
 
 // request is what a machine wants signed, for whoever has the CA's key.
 type request struct {
-	For string `json:"for"`  // connection or lease
+	Use string `json:"use"`  // connection or lease
 	To  string `json:"file"` // where the certificate goes
 	Why string `json:"why"`
 	CSR string `json:"csr"`

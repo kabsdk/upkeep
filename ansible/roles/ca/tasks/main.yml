@@ -1,0 +1,122 @@
+---
+# All of this runs once, on the controller, as the user who runs Ansible.
+- name: Upkeep's CA
+  delegate_to: localhost
+  become: false
+  run_once: true
+  block:
+    - name: Read the CA's key
+      community.crypto.openssl_privatekey_info:
+        content: "{{ upkeep_ca_key }}"
+      register: _upkeep_ca_key_info
+      failed_when: false
+      no_log: true
+    - name: Check that it can be read
+      ansible.builtin.assert:
+        that: _upkeep_ca_key_info.public_key is defined
+        fail_msg: upkeep_ca_key isn't a private key as PEM, without a passphrase. The README of the collection shows how to make one.
+        quiet: true
+
+    - name: Create the CA's directories
+      ansible.builtin.file:
+        path: "{{ upkeep_ca_dir }}/{{ item }}"
+        state: directory
+        mode: "0755"
+      loop: [issued, revoked]
+
+    - name: Look for the CA's certificate
+      ansible.builtin.stat:
+        path: "{{ upkeep_ca_dir }}/ca.pem"
+      register: _upkeep_ca_there
+
+    - name: Make the CA's certificate, the first time
+      when: not _upkeep_ca_there.stat.exists
+      block:
+        - name: Say what the certificate is for
+          community.crypto.openssl_csr_pipe:
+            privatekey_content: "{{ upkeep_ca_key }}"
+            common_name: Upkeep CA
+            use_common_name_for_san: false
+            basic_constraints: ["CA:TRUE", "pathlen:0"]
+            basic_constraints_critical: true
+            key_usage: [keyCertSign, cRLSign]
+            key_usage_critical: true
+          register: _upkeep_ca_csr
+          changed_when: false
+          no_log: true
+        - name: Sign it
+          community.crypto.x509_certificate_pipe:
+            provider: selfsigned
+            csr_content: "{{ _upkeep_ca_csr.csr }}"
+            privatekey_content: "{{ upkeep_ca_key }}"
+            selfsigned_not_before: "-1d"
+            selfsigned_not_after: "+3650d"
+          register: _upkeep_ca_made
+          no_log: true
+        - name: Keep it
+          ansible.builtin.copy:
+            content: "{{ _upkeep_ca_made.certificate }}"
+            dest: "{{ upkeep_ca_dir }}/ca.pem"
+            mode: "0644"
+
+    - name: Say that the CA would be made
+      ansible.builtin.debug:
+        msg: "There is no {{ upkeep_ca_dir }}/ca.pem. A run without --check makes the CA's certificate, and signs one for every agent."
+      when: ansible_check_mode and not _upkeep_ca_there.stat.exists
+
+    - name: What the CA has revoked
+      when: _upkeep_ca_there.stat.exists or not ansible_check_mode
+      block:
+        - name: Read the CA's certificate
+          community.crypto.x509_certificate_info:
+            path: "{{ upkeep_ca_dir }}/ca.pem"
+          register: _upkeep_ca_info
+        - name: Check that they belong together
+          ansible.builtin.assert:
+            that: _upkeep_ca_info.public_key == _upkeep_ca_key_info.public_key
+            fail_msg: >-
+              upkeep_ca_key isn't the key of {{ upkeep_ca_dir }}/ca.pem. With another CA, every agent needs another certificate, and no
+              group gets its lease until all of its members have one. If that is what you want, move the whole directory away.
+            quiet: true
+
+        - name: Find the certificates of the agents in upkeep_revoked_agents
+          ansible.builtin.find:
+            paths: "{{ upkeep_revoked_agents | map('regex_replace', '^', upkeep_ca_dir ~ '/issued/') }}"
+            patterns: "*.pem"
+          register: _upkeep_ca_to_revoke
+          when: upkeep_revoked_agents | length > 0
+        # A copy first, and only then the original: a run that is cut off in between revokes the rest the next time.
+        - name: Move them to the revoked ones
+          ansible.builtin.copy:
+            src: "{{ item.path }}"
+            dest: "{{ upkeep_ca_dir }}/revoked/{{ item.path | dirname | basename }}-{{ item.path | basename }}"
+            mode: "0644"
+          loop: "{{ _upkeep_ca_to_revoke.files | default([]) }}"
+          loop_control:
+            label: "{{ item.path }}"
+        - name: Take them from the issued ones
+          ansible.builtin.file:
+            path: "{{ item.path }}"
+            state: absent
+          loop: "{{ _upkeep_ca_to_revoke.files | default([]) }}"
+          loop_control:
+            label: "{{ item.path }}"
+
+        - name: Find every revoked certificate
+          ansible.builtin.find:
+            paths: "{{ upkeep_ca_dir }}/revoked"
+            patterns: "*.pem"
+          register: _upkeep_ca_revoked
+        - name: Sign the CRL
+          community.crypto.x509_crl:
+            path: "{{ upkeep_ca_dir }}/crl.pem"
+            privatekey_content: "{{ upkeep_ca_key }}"
+            issuer: "{{ _upkeep_ca_info.subject }}"
+            revoked_certificates: >-
+              {{ dict(_upkeep_ca_revoked.files | map(attribute='path') | sort | zip_longest([], fillvalue='+0s'))
+                 | dict2items(key_name='path', value_name='revocation_date') }}
+            last_update: "+0s"
+            next_update: "+3650d"
+            ignore_timestamps: true
+            mode: "0644"
+          no_log: true

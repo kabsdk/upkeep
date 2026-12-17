@@ -64,6 +64,16 @@ func TestIdentity(t *testing.T) {
 			}
 		})
 	}
+	// A machine that has none yet gets one warning, and not one for each file.
+	none := machineFS()
+	for p := range none {
+		if strings.HasPrefix(p, dir) {
+			delete(none, p)
+		}
+	}
+	if r := checkOn(c, none); !r.OK() || len(r.Warnings) != 1 || !strings.HasPrefix(r.Warnings[0].String(), "tls: there are no certificates yet, such as /etc/upkeep/tls/agent.pem") {
+		t.Errorf("problems %v, warnings %v", r.Problems, r.Warnings)
+	}
 	// A key that others can read isn't one any more.
 	m := machineFS()
 	m[dir+"lease.key"] = fakeEntry{mode: fs.FileMode(0o640)}

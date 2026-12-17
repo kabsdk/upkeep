@@ -1,0 +1,57 @@
+---
+# One certificate that a machine asks for. The request comes from a machine that somebody else may have by now, and the CA puts
+# in the certificate what is in the request. So it may ask for this, and for nothing else: a name that isn't its own, or the
+# right to sign certificates itself, would be another machine's yes to a lease.
+- name: Sign a certificate
+  delegate_to: localhost
+  become: false
+  block:
+    - name: Read what the machine asks for
+      community.crypto.openssl_csr_info:
+        content: "{{ upkeep_ca_request.csr }}"
+      register: _upkeep_ca_asked
+    - name: Check that it asks for its own name, for one use, and for nothing else
+      ansible.builtin.assert:
+        that:
+          - upkeep_ca_request.use in _upkeep_ca_usages
+          - _upkeep_ca_asked.signature_valid
+          - _upkeep_ca_asked.public_key_type == 'ECC'
+          - _upkeep_ca_asked.public_key_data.curve == 'secp256r1'
+          - _upkeep_ca_asked.subject | dict2items | length == 1 and _upkeep_ca_asked.subject.commonName == upkeep_ca_machine[:64]
+          - _upkeep_ca_asked.subject_alt_name == ['DNS:' ~ upkeep_ca_machine]
+          - _upkeep_ca_asked.basic_constraints == ['CA:FALSE'] and _upkeep_ca_asked.basic_constraints_critical
+          - _upkeep_ca_asked.key_usage == ['Digital Signature'] and _upkeep_ca_asked.key_usage_critical
+          - _upkeep_ca_asked.extended_key_usage == [_upkeep_ca_usages[upkeep_ca_request.use].name]
+          - _upkeep_ca_asked.extensions_by_oid | length == 4
+        fail_msg: >-
+          {{ upkeep_ca_machine }} asks for a certificate that isn't just its own for {{ upkeep_ca_request.use }}. The agent never does that, so
+          find out who has changed something on that machine. It asked for {{ _upkeep_ca_asked.subject_alt_name }},
+          {{ _upkeep_ca_asked.basic_constraints }}, {{ _upkeep_ca_asked.extended_key_usage }}.
+        quiet: true
+
+    - name: Sign it
+      community.crypto.x509_certificate_pipe:
+        provider: ownca
+        csr_content: "{{ upkeep_ca_request.csr }}"
+        ownca_path: "{{ upkeep_ca_dir }}/ca.pem"
+        ownca_privatekey_content: "{{ upkeep_ca_key }}"
+        ownca_not_before: "-1h"  # for a machine whose clock is behind
+        ownca_not_after: "+365d"
+      register: _upkeep_ca_signed
+      no_log: true
+    - name: Read its number
+      community.crypto.x509_certificate_info:
+        content: "{{ _upkeep_ca_signed.certificate }}"
+      register: _upkeep_ca_signed_info
+
+    # Before the machine gets it, or nobody could revoke it.
+    - name: Create the directory of the machine's certificates
+      ansible.builtin.file:
+        path: "{{ upkeep_ca_dir }}/issued/{{ upkeep_ca_machine }}"
+        state: directory
+        mode: "0755"
+    - name: Keep the certificate
+      ansible.builtin.copy:
+        content: "{{ _upkeep_ca_signed.certificate }}"
+        dest: "{{ upkeep_ca_dir }}/issued/{{ upkeep_ca_machine }}/{{ upkeep_ca_request.use }}-{{ _upkeep_ca_signed_info.serial_number }}.pem"
+        mode: "0644"

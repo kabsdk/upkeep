@@ -1,0 +1,6 @@
+---
+# Where the controller keeps what the CA has made: its certificate, the CRL, and every certificate that it has signed. None of
+# it is secret. Keep it with the inventory, in git: without it nobody can revoke a certificate that was signed before.
+upkeep_ca_dir: "{{ inventory_dir }}/upkeep-ca"
+# Agents whose certificates are revoked, by name. Until a name is off this list, its machine gets no others.
+upkeep_revoked_agents: []

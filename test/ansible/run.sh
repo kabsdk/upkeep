@@ -21,6 +21,9 @@
 #   9. A new agent program is installed while a job runs: the agent restarts, and the job carries on. The run shows the
 #      jobs as that program reads them.
 #  10. An agent that can't start fails the run, with what it says itself, or systemd if it was never started.
+#  11. With the key of Upkeep's CA, the machine makes its keys and gets its certificates, and a second run changes nothing.
+#      Its keys are nowhere else. The CA signs no request for another name or another use. A machine that is revoked gets no
+#      certificate until it has been rebuilt, and the CRL has the old ones from then on.
 # The agent runs as a service from the first run on. It restarts only when its config, program or service changed.
 # Usage: test/ansible/run.sh [IMAGE] (make ansible-test). IMAGE, or BASE_IMAGE, is almalinux:9 unless given, such as
 # ubuntu:24.04; KEEP=1 leaves the container running.
@@ -155,7 +158,7 @@ grep -qF "$patch1" "$work/1.log" || { cat "$work/1.log"; fail "1: the run doesn'
 for setting in 'window: 02:00-05:00' 'keep: 14d' 'max_output: 1MB'; do
 	docker exec "$name" grep -q "$setting" /etc/upkeep/agent.yaml || fail "1: the setting $setting isn't in the config"
 done
-grep -q 'warning: tls.ca: /etc/upkeep/tls/ca.pem' "$work/1.log" || { cat "$work/1.log"; fail "1: the agent's warnings aren't shown"; }
+grep -q 'warning: tls: there are no certificates yet' "$work/1.log" || { cat "$work/1.log"; fail "1: the agent's warnings aren't shown"; }
 [ "$(docker exec "$name" systemctl is-active upkeep-agent)" = active ] && [ "$(docker exec "$name" systemctl is-enabled upkeep-agent)" = enabled ] ||
 	{ cat "$work/1.log"; fail "1: the agent doesn't run"; }
 [ "$(docker exec "$name" stat -c '%U:%G %a' /etc/systemd/system/upkeep-agent.service)" = "root:root 644" ] || fail "1: the service's file"
@@ -391,5 +394,72 @@ docker exec "$name" sh -c 'systemctl stop upkeep-agent && printf "[Mount]\nWhat=
 if play "$work/10d.log" -e "$slow" -e "upkeep_agent_binary=$work/next"; then fail "10: the run passed without the agent's disk"; fi
 grep -q "The agent doesn't run, or doesn't answer: .*Dependency failed for " "$work/10d.log" || { cat "$work/10d.log"; fail "10: the run doesn't say that the disk is missing"; }
 ok "10: an agent that can't start fails the run, with why, and one that is repaired is started again at once"
+
+# 11. The CA, with its key as it comes from Vault, and its directory on the controller.
+docker exec "$name" sh -c 'rm /etc/systemd/system/var-lib-upkeep.mount && systemctl daemon-reload'
+ca="$work/ca"
+{ echo "upkeep_ca_key: |" && openssl ecparam -genkey -name prime256v1 -noout | openssl pkcs8 -topk8 -nocrypt | sed 's/^/  /' && echo "upkeep_ca_dir: $ca"; } >"$work/ca.yml"
+before=$(docker exec "$name" find /etc/upkeep)
+play "$work/11c.log" --check -e "@$work/ca.yml" || { cat "$work/11c.log"; fail "11: the run in check mode failed"; }
+grep -q "There is no $ca/ca.pem. A run without --check makes the CA's certificate" "$work/11c.log" || { cat "$work/11c.log"; fail "11: check mode doesn't say that there is no CA yet"; }
+if [ -e "$ca" ] || [ "$(docker exec "$name" find /etc/upkeep)" != "$before" ]; then fail "11: check mode made something"; fi
+play "$work/11.log" -e "@$work/ca.yml" || { cat "$work/11.log"; fail "11: the run with a CA failed"; }
+out=$(docker exec "$name" upkeep-agent certificates 2>&1) || fail "11: the agent can't use its certificates: $out"
+[ "$(grep -c ': good until ' <<<"$out")" = 2 ] || fail "11: upkeep-agent certificates said: $out"
+if grep -q 'warning: tls' "$work/11.log"; then cat "$work/11.log"; fail "11: the agent still warns about its certificates"; fi
+out=$(docker exec "$name" sh -c 'cd /etc/upkeep/tls && stat -c "%n %U:%G %a" *' | tr '\n' ',')
+[ "$out" = "agent.key root:root 600,agent.pem root:root 644,ca.pem root:root 644,crl.pem root:root 644,lease.key root:root 600,lease.pem root:root 644," ] ||
+	fail "11: the files are $out"
+if grep -rq 'PRIVATE KEY' "$ca" "$work"/11*.log; then fail "11: a key is on the controller, or in what Ansible says"; fi
+issued=$(find "$ca/issued/web01.test.example" -name '*.pem' | wc -l)
+[ "$issued" = 2 ] || fail "11: the controller has $issued certificates of the machine"
+for check in "" --check; do
+	play "$work/112.log" $check -e "@$work/ca.yml" || { cat "$work/112.log"; fail "11: the second run failed ($check)"; }
+	[ "$(changed "$work/112.log")" = 0 ] || { cat "$work/112.log"; fail "11: the second run changed something ($check)"; }
+done
+# Somebody has the machine, and asks for more than its own.
+leaf="basicConstraints=critical,CA:FALSE" digital="keyUsage=critical,digitalSignature" lease="extendedKeyUsage=1.3.6.1.5.5.7.3.36" own="subjectAltName=DNS:web01.test.example"
+openssl ecparam -genkey -name prime256v1 -noout -out "$work/stolen.key"
+asks() { # asks USE SUBJECT EXTENSION...: what the CA does with such a request
+	local use=$1 subject=$2 all=() x
+	shift 2
+	for x; do all+=(-addext "$x"); done
+	openssl req -new -key "$work/stolen.key" -subj "/CN=$subject" "${all[@]}" -out "$work/asks.csr"
+	ansible-playbook -i "$work/inventory.yml" test/ansible/sign.yml -e "@$work/ca.yml" -e "use=$use csr=$work/asks.csr" >"$work/11a.log" 2>&1
+}
+refused() { # refused WHAT, and then as for asks
+	local what=$1
+	shift
+	if asks "$@"; then cat "$work/11a.log"; fail "11: the CA signed a request for $what"; fi
+	grep -q "web01.test.example asks for a certificate that isn't just its own" "$work/11a.log" || { cat "$work/11a.log"; fail "11: no message for a request for $what"; }
+}
+refused "another name" lease web01.test.example "subjectAltName=DNS:web02.test.example" "$leaf" "$digital" "$lease"
+refused "two names" lease web01.test.example "$own,DNS:web02.test.example" "$leaf" "$digital" "$lease"
+refused "another subject" lease web02.test.example "$own" "$leaf" "$digital" "$lease"
+refused "a CA" lease web01.test.example "$own" "basicConstraints=critical,CA:TRUE" "$digital" "$lease"
+refused "a key that signs certificates" lease web01.test.example "$own" "$leaf" "keyUsage=critical,digitalSignature,keyCertSign" "$lease"
+refused "another use" connection web01.test.example "$own" "$leaf" "$digital" "$lease"
+refused "the server's use" lease web01.test.example "$own" "$leaf" "$digital" "extendedKeyUsage=serverAuth"
+refused "two uses" lease web01.test.example "$own" "$leaf" "$digital" "$lease,clientAuth"
+refused "something more" lease web01.test.example "$own" "$leaf" "$digital" "$lease" "nsComment=hello"
+refused "a use that there isn't" ../x web01.test.example "$own" "$leaf" "$digital" "$lease"
+[ "$(find "$ca/issued" -name '*.pem' | wc -l)" = 2 ] || fail "11: the CA has signed something all the same"
+asks lease web01.test.example "$own" "$leaf" "$digital" "$lease" || { cat "$work/11a.log"; fail "11: the CA refused a good request"; } # or the others say nothing
+# Revoked, and then rebuilt.
+if play "$work/11v.log" -e "@$work/ca.yml" -e '{"upkeep_revoked_agents": ["web01.test.example"]}'; then fail "11: a revoked machine got its certificates"; fi
+grep -q 'web01.test.example is in upkeep_revoked_agents, so it gets no certificate' "$work/11v.log" || { cat "$work/11v.log"; fail "11: no message for a revoked machine"; }
+revoked() { openssl crl -in "$ca/crl.pem" -noout -text | grep -c 'Serial Number: '; }
+[ "$(revoked)" = 3 ] || fail "11: the CRL has $(revoked) certificates"
+play "$work/11o.log" -e "@$work/ca.yml" && { cat "$work/11o.log"; fail "11: the machine got new certificates though it wasn't rebuilt"; }
+grep -q 'it is revoked. Rebuild the machine' "$work/11o.log" || { cat "$work/11o.log"; fail "11: no message for a machine that wasn't rebuilt"; }
+docker exec "$name" rm -r /etc/upkeep/tls
+play "$work/11b.log" -e "@$work/ca.yml" || { cat "$work/11b.log"; fail "11: the run on the rebuilt machine failed"; }
+docker exec "$name" upkeep-agent certificates >/dev/null || fail "11: the rebuilt machine can't use its certificates"
+[ "$(revoked)" = 3 ] || fail "11: the CRL has $(revoked) certificates after the rebuild"
+# The key of another CA.
+{ echo "upkeep_ca_key: |" && openssl ecparam -genkey -name prime256v1 -noout | openssl pkcs8 -topk8 -nocrypt | sed 's/^/  /' && echo "upkeep_ca_dir: $ca"; } >"$work/ca2.yml"
+if play "$work/11k.log" -e "@$work/ca2.yml"; then fail "11: the run passed with another CA's key"; fi
+grep -q "upkeep_ca_key isn't the key of $ca/ca.pem" "$work/11k.log" || { cat "$work/11k.log"; fail "11: no message for another CA's key"; }
+ok "11: the machine makes its own keys, and the CA signs what is the machine's, and nothing else"
 
 echo "all $pass passed on $base"

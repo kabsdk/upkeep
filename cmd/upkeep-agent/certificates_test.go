@@ -37,7 +37,7 @@ func TestCertificates(t *testing.T) {
 		}
 		by := map[string]request{}
 		for _, r := range all {
-			by[r.For] = r
+			by[r.Use] = r
 		}
 		return by
 	}

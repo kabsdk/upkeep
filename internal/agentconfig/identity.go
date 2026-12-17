@@ -34,9 +34,16 @@ const warnBefore = 30 * 24 * time.Hour
 // Identity reads them.
 func (c *Config) Identity(f Files) Identity { return c.identity(f, new(Report)) }
 
-func (c *Config) identity(f Files, r *Report) Identity {
+func (c *Config) identity(f Files, to *Report) Identity {
 	const until = "the agent won't connect to the Upkeep server until "
-	now := f.now()
+	now, r, missing := f.now(), new(Report), 0
+	defer func() {
+		if missing == 6 { // a machine that nobody has given any yet
+			r.Warnings = nil
+			r.warn("tls", "there are no certificates yet, such as %s; "+until+"there are", c.TLS.Cert)
+		}
+		to.Problems, to.Warnings = append(to.Problems, r.Problems...), append(to.Warnings, r.Warnings...)
+	}()
 	read := func(field, path string, k kind) ([]byte, error) {
 		if !cleanPath(r, field, path) {
 			return nil, errors.New("its path isn't good")
@@ -44,6 +51,7 @@ func (c *Config) identity(f Files, r *Report) Identity {
 		b, err := f.read(path, k)
 		switch {
 		case errors.Is(err, errNotExist):
+			missing++
 			r.warn(field, "%v; "+until+"it does", err)
 		case err != nil:
 			r.problem(field, "%v", err)
