@@ -208,7 +208,7 @@ runs:
 # that is gone for good has to be taken out here, on the others.
 group:
   name: ldap
-  members:                            # if two ask for the lease at once, the first of them gets it
+  members:                            # of two that ask at once, the first gets it
     - ldap01.infra.aslot-int.dk
     - ldap02.infra.aslot-int.dk
   # Run against every other member, directly and never through the Upkeep

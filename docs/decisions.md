@@ -124,8 +124,8 @@ the first agent in `members`, and its file said who had the lease.
 ### 10. Agents never connect to each other
 
 Lease messages travel over the streams that are already open, signed by their
-sender, and each names the one lease that it is about by a random ID. Peer checks reach the peers' services
-directly, on their own ports.
+sender, and each names the one lease that it is about by a random ID. Peer checks
+reach the peers' services directly, on their own ports.
 
 - **Why:** no port is opened for Upkeep. The Upkeep server can delay a lease
   message, which only stops jobs, but can't forge one.

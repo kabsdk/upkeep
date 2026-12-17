@@ -1173,5 +1173,6 @@ all of them together on plain Linux, with no root in the part that is always on.
 
   pve04 stays out.
 - **What it gains.** Ceph and storage01 get patched without a way in for the
-  scheduler. Ansible still reaches them over SSH, when a person runs it. jen01's shared passwords and SSH reach disappear. Every run has its steps
-  and full output, per machine, as in Jenkins, kept for a year.
+  scheduler. Ansible still reaches them over SSH, when a person runs it. jen01's
+  shared passwords and SSH reach disappear. Every run has its steps and full
+  output, per machine, as in Jenkins, kept for a year.
