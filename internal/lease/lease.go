@@ -237,7 +237,9 @@ func (m *Machine) Start() Out {
 		return Out{}
 	case m.State.Again:
 		m.yes, m.waits = map[string]bool{}, map[string]string{}
-		return Out{Send: m.Asks()}
+		out := m.all() // the others may have been taken out of the group since, and then there is nobody to ask
+		out.Send = m.Asks()
+		return out
 	}
 	return m.Done()
 }
@@ -249,7 +251,7 @@ func (m *Machine) Want(run runner.RunID, by string, now time.Time) Out {
 
 func (m *Machine) want(l Lease) Out {
 	l.ID = m.NewID()
-	m.State.Mine, m.State.Held, m.State.Alone, m.State.BootID = &l, false, len(m.others()) == 0, m.BootID
+	m.State.Mine, m.State.Held, m.State.Alone, m.State.BootID = &l, false, false, m.BootID
 	m.yes, m.waits = map[string]bool{}, map[string]string{}
 	out := m.all() // there may be nobody to ask
 	out.Changed, out.Send = true, m.Asks()
@@ -298,17 +300,20 @@ func (m *Machine) silent() []string {
 	return slices.DeleteFunc(m.others(), func(o string) bool { return m.yes[o] })
 }
 
+// mute are the members that haven't said anything since the machine has asked.
+func (m *Machine) mute() []string {
+	return slices.DeleteFunc(m.silent(), func(o string) bool { return m.waits[o] != "" })
+}
+
 // Waits says what the machine still waits for while it asks, for a run that gives up.
 func (m *Machine) Waits() string {
-	var all, mute []string
+	var all []string
 	for _, o := range m.silent() {
 		if why := m.waits[o]; why != "" {
 			all = append(all, why)
-		} else {
-			mute = append(mute, o)
 		}
 	}
-	if len(mute) > 0 {
+	if mute := m.mute(); len(mute) > 0 {
 		all = slices.Insert(all, 0, strings.Join(mute, " and ")+" didn't answer")
 	}
 	for _, o := range m.open() {
@@ -430,7 +435,7 @@ func (m *Machine) all() Out {
 		return Out{}
 	}
 	m.over(m.State.Instead) // everybody who had noted one of them has noted Mine now
-	m.State.Held, m.State.Again, m.State.Instead = true, false, nil
+	m.State.Held, m.State.Alone, m.State.Again, m.State.Instead = true, len(m.others()) == 0, false, nil
 	return Out{Changed: true, Got: true}
 }
 

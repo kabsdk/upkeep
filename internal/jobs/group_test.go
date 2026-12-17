@@ -381,7 +381,8 @@ func TestGroupReboot(t *testing.T) {
 		{name: "it was away for long, and they answer", away: time.Hour, as: Succeeded, steps: before + "peer app02 post-check shared",
 			warns: "the machine was away for 1h, and reboot_limit.boot_timeout is 15m"},
 		{name: "it was away for long, and nobody answers", away: time.Hour, set: func(n *network) { n.cut = "app02.example.com" }, as: Blocked,
-			why:   "the machine may have been restored from a backup of when it had the lease: app02.example.com didn't answer",
+			why: "the machine was away for longer than reboot_limit.boot_timeout, 15m, or its clock is behind. So it may have been restored from a backup of " +
+				"when it had the lease: app02.example.com didn't answer. Nobody gets the lease until every member answers",
 			steps: before + "peer app02", warns: "the machine was away for 1h, and reboot_limit.boot_timeout is 15m"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -459,9 +460,12 @@ func TestGroupRestoredWithTheLease(t *testing.T) {
 		one.boot = "a third"
 		one.up()
 		one.Wait()
-		one.ended(id, Blocked, "the machine may have been restored from a backup of when it had the lease: app02.example.com has it since ",
+		one.ended(id, Blocked, "another member has the lease now, and this machine had it before it booted or joined the group: app02.example.com has it since ",
 			"pre-check peer app02 shared")
 		one.has("again for reboot #1")
+		_, err := one.Take("root", here)
+		refuses(t, err, "this machine had the lease for reboot #1, and isn't sure of it since it booted, joined the group or lost its files. Don't take it down "+
+			"before sudo upkeep lease says that it has it. Now: app02.example.com has it since ")
 		two.Wait()
 		one.unblocks(t)
 		one.has("")
@@ -497,7 +501,7 @@ func TestGroupHearsItLate(t *testing.T) {
 		time.Sleep(2 * time.Minute) // its post-check runs
 		n.set(func(n *network) { n.cut = "" })
 		one.Wait()
-		one.ended(id, Blocked, "the machine may have been restored from a backup of when it had the lease: app02.example.com has it since ",
+		one.ended(id, Blocked, "another member has the lease now, and this machine had it before it booted or joined the group: app02.example.com has it since ",
 			"pre-check peer app02 shared post-check")
 		two.Wait()
 	})

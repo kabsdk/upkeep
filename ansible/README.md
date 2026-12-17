@@ -89,14 +89,17 @@ doesn't reboot the machine while rpm installs something. The role is tested on A
 
 **Changing a group.** The members say no to each other until they all have the same group block. So:
 
-- Run the play on all members, not with `--limit` on some, and while no member has the lease. If the group is one in the
-  inventory, the block can take its members from there, and is the same on each of them also with `--limit`:
-  `members: "{{ groups['ldap'] | sort }}"`.
+- Run the play on all members, not with `--limit` on some, and while no member has the lease: `sudo upkeep lease` on each
+  one says so. If the group is one in the inventory, the block can take its members from there, and is the same on each of
+  them also with `--limit`: `members: "{{ groups['ldap'] | sort }}"`.
 - A new member needs its agent first, and then its name in `members`. From then on it has to answer, or nobody gets the
   lease.
 - A member that is gone for good has to be taken out, or nobody gets the lease. If it was one of two, the other becomes a
   single: `upkeep_agent_group: {}`. It then runs without the peer and shared checks.
 - Only take out a member that still runs while it has no lease. The others don't ask it any more.
+
+**Other plays.** A play or a person who takes a member down, such as for an upgrade by hand, takes the lease first:
+`sudo upkeep lease take`. It fails if another member has it or isn't healthy. `sudo upkeep lease release` gives it back.
 
 **Reboots.** A job with a reboot step reboots the machine, also while a play runs on it. The play then fails, or the machine
 is unreachable for it: run it again after the boot. Unless the config says otherwise, the agent may reboot at any time, 2
@@ -133,9 +136,10 @@ doesn't start. Install the newer one again.
 The inventory name is the agent's name, and must be its full DNS name. Install the jobs' scripts before the role
 runs: the agent refuses a command whose file isn't there, isn't root's, or can be written by anyone but root.
 
-A new config doesn't touch a run that is going on: it keeps the steps, arguments and `max_output` it began with. But it
-starts each script as it is on the machine at that moment. So when a script's arguments change, install it under a new name, and
-remove the old one in a later play, when no run uses it any more.
+A new config doesn't touch a run that is going on: it keeps the steps, arguments and `max_output` it began with. Only
+the group's peer and shared checks are always the new config's, so a mistake in one can block a machine that is well.
+And it starts each script as it is on the machine at that moment. So when a script's arguments change, install it
+under a new name, and remove the old one in a later play, when no run uses it any more.
 
 A shorter `runs.keep` deletes the older runs as soon as the role restarts the agent, and `--check` doesn't say that.
 

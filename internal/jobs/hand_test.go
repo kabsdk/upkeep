@@ -1,6 +1,7 @@
 package jobs
 
 import (
+	"os"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -150,7 +151,7 @@ func TestByHandCutShort(t *testing.T) {
 		{"giving it back is aborted", Release, func(t *testing.T, _ *network, m *member) {
 			time.Sleep(500 * time.Millisecond)
 			m.aborts(t)
-		}, Aborted, "aborted: aborted by kabs. The machine keeps the lease", "to work on it by hand"},
+		}, Aborted, "aborted by kabs. The machine keeps the lease", "to work on it by hand"},
 		{"the agent restarts while it takes it", Take, func(t *testing.T, _ *network, m *member) {
 			time.Sleep(500 * time.Millisecond)
 			m.down()
@@ -172,7 +173,7 @@ func TestByHandCutShort(t *testing.T) {
 			time.Sleep(500 * time.Millisecond)
 			m.boots(time.Minute)
 			time.Sleep(time.Second)
-		}, Failed, "failed: the machine rebooted, and not because the agent rebooted it, and may have had the lease. To see whether it has it: sudo upkeep lease",
+		}, Failed, "failed: the machine rebooted, and not because the agent rebooted it, and may have had the lease. To see whether the machine has the lease: sudo upkeep lease",
 			"to work on it by hand"},
 		{"the machine goes down while it gives it back", Release, func(t *testing.T, _ *network, m *member) {
 			time.Sleep(500 * time.Millisecond)
@@ -216,6 +217,99 @@ func TestByHandCutShort(t *testing.T) {
 			})
 		})
 	}
+}
+
+// The agent can't read the run with which root takes the lease, or ends it. That blocks nothing: no job could be unblocked
+// for it. The machine keeps what it had.
+func TestByHandUnreadable(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		what  Hand
+		gone  string // a file that is deleted as well
+		still string
+	}{
+		{"taking it", Take, "", "to work on it by hand"},
+		{"taking it, and agent.json is gone", Take, "agent.json", "to work on it by hand"},
+		{"giving it back", Release, "", "to work on it by hand"},
+		{"giving it back, and agent.json is gone", Release, "agent.json", "to work on it by hand"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n := newGroup(t, 2)
+				defer n.down()
+				one := n.all[0]
+				what := one.Take
+				if c.what == Release {
+					one.hand(one.Take, Succeeded, handTaken)
+					what = one.Release
+				}
+				id, err := what("kabs as root", here)
+				if err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(500 * time.Millisecond) // it checks
+				if s, err := one.Status(); err != nil || s.Lease == nil || (s.Lease.Checks == ChecksRun) != (c.what == Take) {
+					t.Errorf("%+v, %v", s.Lease, err)
+				}
+				one.down()
+				if err := os.WriteFile(one.runFile(id), []byte("{"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if c.gone != "" {
+					one.deletes(c.gone)
+				}
+				one.up()
+				one.Wait()
+				if b := one.block(); b != nil {
+					t.Errorf("it is blocked: %+v", b)
+				}
+				if s, err := one.Status(); err != nil || s.Running != nil || s.Lease == nil || (s.Lease.Checks == ChecksCut) != (c.what == Take) {
+					t.Errorf("%+v, %+v, %v", s.Running, s.Lease, err)
+				}
+				one.has(c.still)
+				one.hand(one.Release, Succeeded, handReleased)
+				one.has("")
+				one.start("k3s")
+				one.Wait()
+			})
+		})
+	}
+}
+
+// A member that can't write lease.json answers nobody. It says so itself, or nobody would know where to look.
+func TestGroupCantWrite(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := newGroup(t, 2)
+		defer n.down()
+		one, two := n.all[0], n.all[1]
+		two.fills("lease.json")
+		mute := func(is bool) {
+			t.Helper()
+			if s, err := two.Status(); err != nil || s.Lease == nil || (s.Lease.Mute != "") != is {
+				t.Errorf("%+v, %v", s.Lease, err)
+			}
+		}
+		mute(false)
+		id := one.start("k3s")
+		time.Sleep(30 * time.Second)
+		mute(true)
+		if s, err := one.Status(); err != nil || s.Running == nil || s.Running.Stuck != "it asks the other members of the group for the lease" {
+			t.Errorf("%+v, %v", s.Running, err)
+		}
+		one.Wait()
+		one.ended(id, Deferred, "step drain needs the lease, and app02.example.com didn't answer. Nobody gets the lease until every member answers: see whether "+
+			"each is up and its agent runs, and take one that is gone for good out of the group's members", "pre-check")
+		mute(true)
+		two.room()
+		time.Sleep(10 * time.Second)
+		mute(false)
+		one.start("k3s")
+		time.Sleep(1500 * time.Millisecond)
+		if s, err := one.Status(); err != nil || s.Running == nil || s.Running.Stuck != "it runs the peer check of app02.example.com" {
+			t.Errorf("%+v, %v", s.Running, err)
+		}
+		one.Wait()
+	})
 }
 
 // What has nothing to take, or to give back.

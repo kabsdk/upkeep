@@ -175,8 +175,14 @@ func at(t time.Time) string { return t.Local().Format(time.DateTime) }
 // leaseLines say what the agent knows of its group's lease, beginning with this machine.
 func leaseLines(l jobs.Lease) (lines []string) {
 	switch m := l.Mine; {
+	case l.Group == "" && m != nil:
+		lines = append(lines, fmt.Sprintf("this machine is in no group any more, and root has the lease since %s, %s, asked for by %s. Until it is over, "+
+			"no job runs that needs it", at(m.Since), m.Purpose(), plain(m.By)))
 	case m == nil:
 		lines = append(lines, "this machine doesn't have the lease of group "+l.Group)
+	case l.Held && l.Checks == jobs.ChecksRun:
+		lines = append(lines, fmt.Sprintf("this machine has every other member's yes to the lease of group %s, %s, asked for by %s, and checks now whether "+
+			"they are well. Don't start yet", l.Group, m.Purpose(), plain(m.By)))
 	case l.Held:
 		lines = append(lines, fmt.Sprintf("this machine has the lease of group %s since %s, %s, asked for by %s", l.Group, at(m.Since), m.Purpose(), plain(m.By)))
 	case l.Again:
@@ -185,12 +191,24 @@ func leaseLines(l jobs.Lease) (lines []string) {
 	default:
 		lines = append(lines, fmt.Sprintf("this machine asks for the lease of group %s, %s: %s", l.Group, m.Purpose(), plain(l.Waits)))
 	}
-	if m := l.Mine; m != nil && m.ByHand() && l.Held {
-		lines = append(lines, "When the machine is well again: sudo upkeep lease release")
+	if m := l.Mine; m != nil && m.ByHand() {
+		switch {
+		case !l.Held && l.Again:
+			lines = append(lines, "don't go on before this says that the machine has it. Or give it up: sudo upkeep lease release")
+		case !l.Held || l.Checks == jobs.ChecksRun:
+		case l.Checks == jobs.ChecksCut:
+			lines = append(lines, "but the checks of the other members were cut off, so nobody knows whether they are well. Before you take this one down: "+
+				"sudo upkeep lease release, and then sudo upkeep lease take")
+		default:
+			lines = append(lines, "when the machine is well again: sudo upkeep lease release")
+		}
 	}
 	for _, o := range l.Others {
-		lines = append(lines, fmt.Sprintf("%s may have it, %s, asked for by %s: this machine said yes to it, and hasn't heard that it is over",
-			o.Member, o.Purpose(), plain(o.By)))
+		lines = append(lines, fmt.Sprintf("another member may have it: %s, since %s, %s, asked for by %s. This machine said yes to that, and hasn't heard "+
+			"that it is over", o.Member, at(o.Since), o.Purpose(), plain(o.By)))
+	}
+	if l.Mute != "" {
+		lines = append(lines, "this machine answers no other member, so none of them gets the lease: "+plain(l.Mute))
 	}
 	if l.Down != "" {
 		lines = append(lines, plain(l.Down))
@@ -260,13 +278,16 @@ func showStatus(to io.Writer, s agent.Status) {
 	}
 	if p := s.Reboot; p != nil {
 		fmt.Fprintf(to, "Reboot:   pending since %s, asked for by step %s of %s\n", at(p.Since), p.Step, p.Run.Title())
-		switch {
+		switch l, first := s.Lease, ""; {
 		case s.Running != nil: // a reboot would cut it off
-		case len(s.Blocked) > 0:
+		case l != nil && !l.Held && (l.Mine != nil || len(s.Blocked) > 0):
+			fmt.Fprintln(to, "          Don't do it before the machine has the lease: another member may be down")
+		case len(s.Blocked) > 0 || l != nil && l.Held:
 			fmt.Fprintln(to, "          To do it now: sudo systemctl reboot")
+		case l != nil && l.Down != "":
+			fmt.Fprintln(to, "          The machine can't ask for the lease. To do it now, see that every other member is well, and then: sudo systemctl reboot")
 		default:
-			first := ""
-			if s.Lease != nil && !s.Lease.Held {
+			if l != nil {
 				first = "sudo upkeep lease take, and then "
 			}
 			fmt.Fprintln(to, "          The next run that gets to a reboot step does it. To do it now: sudo upkeep run JOB --ignore-reboot-limit,\n"+

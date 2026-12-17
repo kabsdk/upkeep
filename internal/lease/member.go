@@ -37,6 +37,7 @@ type Member struct {
 	machine Machine
 	refused string
 	unsaid  time.Time // when it was last logged that the file can't be written
+	lost    string    // why the last change couldn't be written down, or nothing if it could
 
 	view atomic.Pointer[View]
 }
@@ -46,6 +47,10 @@ type View struct {
 	State          // not to be changed
 	Refused string // why another member says no to Mine, if that is no use waiting for
 	Waits   string // what it waits for otherwise, as long as it asks
+	// Those that haven't answered, as long as it asks.
+	Mute []string
+	// Why the file can't be written, or nothing if it can. Until it can, the machine answers nobody.
+	Lost    string
 	Changed <-chan struct{}
 
 	changed chan struct{}
@@ -100,6 +105,7 @@ func (m *Member) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case now := <-tick.C:
+			m.mend()
 			if now.Sub(last) >= openEvery {
 				last = now
 				m.Connected()
@@ -107,6 +113,16 @@ func (m *Member) Run(ctx context.Context) {
 				m.send((*Machine).Asks)
 			}
 		}
+	}
+}
+
+// mend finds out whether the file can be written again, if it couldn't.
+func (m *Member) mend() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.lost != "" && durable.WriteJSON(m.path, m.machine.State) == nil {
+		m.lost = ""
+		m.publish()
 	}
 }
 
@@ -194,10 +210,10 @@ func (m *Member) Alone() bool { return len(m.machine.others()) == 0 }
 func (m *Member) View() View { return *m.view.Load() }
 
 func (m *Member) publish() {
-	v := &View{State: m.machine.State.clone(), Refused: m.refused, changed: make(chan struct{})}
+	v := &View{State: m.machine.State.clone(), Refused: m.refused, Lost: m.lost, changed: make(chan struct{})}
 	v.Changed = v.changed
 	if v.Mine != nil && !v.Held {
-		v.Waits = m.machine.Waits()
+		v.Waits, v.Mute = m.machine.Waits(), m.machine.mute()
 	}
 	if was := m.view.Swap(v); was != nil {
 		close(was.changed)
@@ -221,8 +237,13 @@ func (m *Member) do(what func(*Machine) Out) error {
 		return durable.WriteJSON(m.path, s)
 	})
 	if err != nil {
+		m.lost = err.Error()
+		m.publish()
 		m.mu.Unlock()
 		return err
+	}
+	if out.Changed {
+		m.lost = ""
 	}
 	now := m.machine.State
 	if out.Refused != "" {
@@ -261,7 +282,7 @@ func (m *Member) say(was, now State, out Out) {
 	case now.Held && !was.Held:
 		m.log.Info("this machine has the lease "+mine.Purpose(), "lease", mine.ID, "by", mine.By)
 	case now.Again && (was.Mine == nil || was.Mine.ID != mine.ID):
-		m.log.Info("this machine had the lease "+mine.Purpose()+" before it booted, and asks for it again", "lease", mine.ID, "by", mine.By)
+		m.log.Info("this machine had the lease "+mine.Purpose()+", and asks for it again", "lease", mine.ID, "by", mine.By)
 	case mine == nil && (was.Held || was.Again):
 		m.log.Info("this machine's lease "+was.Mine.Purpose()+" is over", "lease", was.Mine.ID)
 	}

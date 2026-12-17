@@ -956,7 +956,8 @@ What follows from that:
 that it has or wants, the IDs of its last ones that are over, and for each other
 member the last lease that it said yes to, until it hears that this is over. It is
 written before anything is sent, to a temporary file, with fsync and a rename. If
-it can't be written, nothing has happened, and nothing is sent.
+it can't be written, nothing has happened, and nothing is sent. So a member with a
+full disk holds up its group, and `upkeep status` on it says so.
 
 It is also written before the first command with the lease runs. A lease is only over
 once the run's own file says so, and after an unblock once `agent.json` says that the
@@ -1046,7 +1047,8 @@ The lease can't know everything. It is only as good as:
 checks, and says why if it can't ([decision 33](decisions.md)). It is a run like any
 other, such as "lease #3": one at a time, in the job log with who asked, and
 `upkeep abort` stops it. If the agent is blocked, the machine has the lease already, and
-keeps it until `upkeep unblock`.
+keeps it until `upkeep unblock`, unless it has booted since: then `upkeep lease` says
+whether it still has it.
 
 - **The machine has it** until `sudo upkeep lease release`. Every job that needs the
   lease is refused on it meanwhile, and Deferred on the other members: "ldap01 has it
@@ -1058,9 +1060,12 @@ keeps it until `upkeep unblock`.
 - **The release** runs the shared checks first. If one fails, the machine keeps the
   lease, and the command ends with exit code 1. No job ran, so there is no closing check.
 - **If the machine goes down while it takes or ends the lease,** it keeps it, and root
-  releases it later. Nothing is blocked.
+  releases it later. Nothing is blocked. If the checks of the other members were cut off,
+  `upkeep lease` says so: release it and take it again before you go on.
 - **If the machine is rebuilt or restored meanwhile,** it hears of that lease from the
   others, and `upkeep lease release` ends it then too.
+- **If the machine is taken out of its group meanwhile,** root still has the lease, and
+  no job that needs it runs there until `upkeep lease release`.
 - **If somebody forgets it,** an alert says that a member has had the lease for long.
 - **`sudo upkeep lease`** shows what this machine knows: whether it has the lease, since
   when and for what, and which leases of others it has noted. Who has it is in the UI,

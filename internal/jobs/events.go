@@ -70,6 +70,7 @@ func (r *Run) news(now time.Time) []Event {
 		case rec == was.Steps[i]:
 		case rec.Failed && !(was.Steps[i].Failed && rec.Ended.Equal(was.Steps[i].Ended)):
 			add(name, true, "step %s failed after %s: %s", name, show(rec.Ended.Sub(rec.Started)), rec.Note)
+		case rec.Passed && r.Plan.Steps[i].Reboot != "" && was.Steps[i].Passed && rec.Note == was.Steps[i].Note: // only another warning
 		case rec.Passed && r.Plan.Steps[i].Reboot != "":
 			add(name, false, "step %s: %s", name, rec.Note)
 		case rec.Passed && !(was.Steps[i].Passed && rec.Ended.Equal(was.Steps[i].Ended)):

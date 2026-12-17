@@ -212,6 +212,7 @@ func (e *Engine) recall() error {
 		}
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
+		case job == lease.JobByHand && (err != nil || r.Result == "" && e.agent.Current != nil): // it ran nothing but checks
 		case err != nil:
 			e.agent.block(current{RunID: id}, "agent.json is gone, and this run can't be read: "+err.Error(), time.Now())
 		case r.Unblocks != nil && r.Result != "" && !r.unblocked():
@@ -313,7 +314,7 @@ func (e *Engine) start(job, by string, may func(*agentconfig.Job) error, ignoreL
 				"then run upkeep unblock on it, as root", b.Since.Format(time.DateTime), job, b.Run.Title(), b.Why)
 		}
 		if l := e.lease.View().Mine; l != nil && l.ByHand() {
-			return none, refused("%s needs the lease, and root has it since %s, %s, asked for by %s: see sudo upkeep lease", job,
+			return none, refused("%s needs the lease, and root has it since %s, %s, asked for by %s. When the machine is well again: sudo upkeep lease release", job,
 				l.Since.Local().Format(time.DateTime), l.Purpose(), l.By)
 		}
 		if why := e.lease.Down(); why != "" {
@@ -619,8 +620,10 @@ func (e *Engine) resume() error {
 		// Nobody knows whether the machine is down or half changed, so a person has to look.
 		why := "the agent restarted and can't carry on with it: " + err.Error()
 		e.tell(Event{Run: id, At: time.Now(), Bad: true, Text: why + ". It waits for the last command to end"})
-		if err := e.change(func(a *agentState) { a.block(*a.Current, why, time.Now()) }); err != nil {
-			return err
+		if id.Job != lease.JobByHand { // such a run has changed nothing, and root looks after the machine anyway
+			if err := e.change(func(a *agentState) { a.block(*a.Current, why, time.Now()) }); err != nil {
+				return err
+			}
 		}
 		e.runs.Go(func() { e.outlast(e.life, id, why) })
 		return nil
@@ -692,7 +695,11 @@ func (e *Engine) outlast(ctx context.Context, id runner.RunID, why string) {
 				defer e.mu.Unlock()
 				return e.change(func(a *agentState) { a.Current = nil })
 			}, no) {
-				e.tell(Event{Run: id, At: time.Now(), Bad: true, Result: Blocked, Text: string(Blocked) + ": " + why + ". " + ThenUnblock})
+				as, then := Blocked, ThenUnblock
+				if id.Job == lease.JobByHand {
+					as, then = Failed, seeLease
+				}
+				e.tell(Event{Run: id, At: time.Now(), Bad: true, Result: as, Text: string(as) + ": " + why + ". " + then})
 			}
 			return
 		case a := <-e.aborts:

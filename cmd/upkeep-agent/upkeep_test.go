@@ -229,7 +229,7 @@ JOB  LAST RUN  ENDED  RESULT
 		`Running:  nothing
 Blocked:  no
 Lease:    this machine doesn't have the lease of group app
-          app02.example.com may have it, for patch #7, asked for by root: this machine said yes to it, and hasn't heard that it is over
+          another member may have it: app02.example.com, since 2026-12-16 02:00:04, for patch #7, asked for by root. This machine said yes to that, and hasn't heard that it is over
 Reboot:   pending since 2026-12-16 02:00:04, asked for by step patch of patch #15
           The next run that gets to a reboot step does it. To do it now: sudo upkeep run JOB --ignore-reboot-limit,
           with a job that has one, or sudo upkeep lease take, and then sudo systemctl reboot
@@ -259,13 +259,54 @@ func TestShowLease(t *testing.T) {
 		"This machine has the lease of group app since 2026-12-16 02:00:04, to work on it by hand, asked for by kabs as root\n" +
 			"When the machine is well again: sudo upkeep lease release\n": {Group: "app", Mine: byHand, Held: true},
 		"This machine had the lease of group app, to work on it by hand, asked for by kabs as root, before it booted, joined the group or lost its files. " +
-			"It isn't sure of it, and asks the others again: app02 didn't answer\n": {Group: "app", Mine: byHand, Again: true, Waits: "app02 didn't answer"},
-		"This machine asks for the lease of group app, for patch #7: app02 didn't answer\n": {Group: "app", Mine: patch, Waits: "app02 didn't answer"},
+			"It isn't sure of it, and asks the others again: app02 didn't answer\n" +
+			"Don't go on before this says that the machine has it. Or give it up: sudo upkeep lease release\n": {Group: "app", Mine: byHand, Again: true, Waits: "app02 didn't answer"},
+		"This machine has every other member's yes to the lease of group app, to work on it by hand, asked for by kabs as root, and checks now whether they are well. " +
+			"Don't start yet\n": {Group: "app", Mine: byHand, Held: true, Checks: jobs.ChecksRun},
+		"This machine has the lease of group app since 2026-12-16 02:00:04, to work on it by hand, asked for by kabs as root\n" +
+			"But the checks of the other members were cut off, so nobody knows whether they are well. Before you take this one down: sudo upkeep lease release, " +
+			"and then sudo upkeep lease take\n": {Group: "app", Mine: byHand, Held: true, Checks: jobs.ChecksCut},
+		"This machine is in no group any more, and root has the lease since 2026-12-16 02:00:04, to work on it by hand, asked for by kabs as root. Until it is over, " +
+			"no job runs that needs it\nWhen the machine is well again: sudo upkeep lease release\n": {Mine: byHand, Held: true},
+		"This machine doesn't have the lease of group app\nThis machine answers no other member, so none of them gets the lease: no space left\n": {Group: "app", Mute: "no space left"},
+		"This machine asks for the lease of group app, for patch #7: app02 didn't answer\n":                                                       {Group: "app", Mine: patch, Waits: "app02 didn't answer"},
 	} {
 		var out bytes.Buffer
 		showLease(&out, agent.Status{Status: jobs.Status{Lease: l}})
 		if out.String() != want {
 			t.Errorf("got\n%s, want\n%s", out.String(), want)
+		}
+	}
+}
+
+// How to do a reboot that is still needed, by what the machine has. Two members may not be down at once.
+func TestShowPendingReboot(t *testing.T) {
+	at := time.Date(2026, 12, 16, 2, 0, 4, 0, time.Local)
+	pending := &jobs.PendingReboot{Run: runner.RunID{Job: "patch", Number: 15}, Step: "patch", Since: at}
+	mine := &lease.Lease{ID: "b", Run: runner.RunID{Job: lease.JobByHand, Number: 3}, By: "root", Since: at}
+	blocked := []jobs.Block{{Run: pending.Run, Since: at, Why: "exit code 1"}}
+	const now, take, not = "To do it now: sudo systemctl reboot\n", "or sudo upkeep lease take, and then sudo systemctl reboot\n",
+		"Don't do it before the machine has the lease: another member may be down\n"
+	for _, c := range []struct {
+		name string
+		s    jobs.Status
+		want string
+	}{
+		{"in no group", jobs.Status{}, "or sudo systemctl reboot\n"},
+		{"in no group, blocked", jobs.Status{Blocked: blocked}, now},
+		{"in a group", jobs.Status{Lease: &jobs.Lease{Group: "app"}}, take},
+		{"root has the lease", jobs.Status{Lease: &jobs.Lease{Group: "app", Mine: mine, Held: true}}, now},
+		{"blocked", jobs.Status{Blocked: blocked, Lease: &jobs.Lease{Group: "app", Mine: mine, Held: true}}, now},
+		{"blocked, and not sure of the lease", jobs.Status{Blocked: blocked, Lease: &jobs.Lease{Group: "app", Mine: mine, Again: true}}, not},
+		{"not sure of the lease", jobs.Status{Lease: &jobs.Lease{Group: "app", Mine: mine, Again: true}}, not},
+		{"it can't ask", jobs.Status{Lease: &jobs.Lease{Group: "app", Down: "no server"}},
+			"The machine can't ask for the lease. To do it now, see that every other member is well, and then: sudo systemctl reboot\n"},
+	} {
+		var out bytes.Buffer
+		c.s.Reboot = pending
+		showStatus(&out, agent.Status{Status: c.s})
+		if !strings.Contains(out.String(), c.want) {
+			t.Errorf("%s: no %q in\n%s", c.name, c.want, out.String())
 		}
 	}
 }

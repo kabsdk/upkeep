@@ -85,6 +85,7 @@ func ownDisk(t *testing.T) {
 // neighbour is the other member of the group, and the server between them.
 type neighbour struct {
 	other *lease.Member
+	on    sync.WaitGroup // the messages on their way
 	mu    sync.Mutex
 	agent *lease.Member // of the machine that is tested; nil while it isn't there
 }
@@ -92,7 +93,7 @@ type neighbour struct {
 func (n *neighbour) Down() string { return "" }
 
 func (n *neighbour) Send(m lease.Message) {
-	go func() {
+	n.on.Go(func() {
 		n.mu.Lock()
 		agent := n.agent
 		n.mu.Unlock()
@@ -102,7 +103,7 @@ func (n *neighbour) Send(m lease.Message) {
 		case agent != nil:
 			agent.Receive(m)
 		}
-	}()
+	})
 }
 
 func (n *neighbour) knows(m *lease.Member) {
@@ -134,12 +135,13 @@ if [ "$1" = peer ]; then trap 'exit 0' TERM; sleep 3 & wait; fi
 		t.Fatal(err)
 	}
 	const peer, shared = "peer:app02.example.com:app02.example.com", "shared::"
-	n := new(neighbour)
+	dir, n := t.TempDir(), new(neighbour)
+	t.Cleanup(func() { n.knows(nil); n.on.Wait() }) // else it still writes in dir while that is deleted
 	g, err := agentconfig.Parse([]byte(config))
 	if err != nil {
 		t.Fatal(err)
 	}
-	n.other, err = lease.Join(filepath.Join(t.TempDir(), "lease.json"), "app02.example.com", "1", lease.Group{Members: g.Group.Members, Block: g.Group.Hash()}, n,
+	n.other, err = lease.Join(filepath.Join(dir, "lease.json"), "app02.example.com", "1", lease.Group{Members: g.Group.Members, Block: g.Group.Hash()}, n,
 		slog.New(slog.DiscardHandler), func(lease.Lease) error { return nil })
 	if err != nil {
 		t.Fatal(err)

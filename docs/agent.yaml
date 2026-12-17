@@ -85,7 +85,8 @@ checks: &checks
 # The jobs the Upkeep server may ask for, by name. A request for any other
 # job is refused, and the refusal is logged here and on the Upkeep server. The
 # names of jobs and steps are yours: a lower-case letter, then lower-case
-# letters, digits and hyphens.
+# letters, digits and hyphens. Only a job named lease is refused: that is what
+# `upkeep lease take` is called in the list of runs.
 #
 # A job is a list of steps, run in this order. Each has a name and either
 #   run      one command, or a list of commands that run in order; or

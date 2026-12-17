@@ -11,7 +11,9 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 - `upkeep lease take` and `upkeep lease release`, for work on a member by hand (decision 33), and `upkeep lease`, which shows
   whether the machine has the lease and which other member may have it. `upkeep status` shows that as well.
 - **`check-config` refuses a job of a group that needs the lease and has no closing check** (decision 37). It only warned. It
-  also refuses a job named `lease`, as the runs of `upkeep lease` have that name.
+  also refuses a job named `lease`, as the runs of `upkeep lease` have that name. If such a job has blocked a machine, unblock
+  it before the update.
+- For a reboot that is still needed, `upkeep status` says how to do it without taking down a second member of the group.
 - The agent has a new file, `/var/lib/upkeep/lease.json`, also on a single. If it can't be read, the agent doesn't start.
 - The job log says that the machine reboots once nothing keeps it from that any more. It said so before it had looked.
 - `remote_limit` beside a job's steps is when the Upkeep server may start it: a `window`, and a `min_interval` since the job's
