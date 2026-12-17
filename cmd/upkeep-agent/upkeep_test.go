@@ -101,6 +101,20 @@ func TestStopWatching(t *testing.T) {
 			t.Errorf("%s: %d, %q", do, code, stderr.String())
 		}
 	}
+	// Before the agent has said anything, nobody can tell whether the job has started.
+	for do, want := range map[string]string{
+		"run":     "\nupkeep: stopped waiting; the agent hasn't answered yet\nIf patch hasn't started yet, it won't now. To see whether it has: sudo upkeep status\n",
+		"unblock": "\nupkeep: stopped waiting; the agent hasn't answered yet\nIf the unblock hasn't started yet, it won't now. To see whether it has: sudo upkeep status\n",
+		"abort":   "\nupkeep: stopped waiting; the agent hasn't answered yet\nIt may still abort the job once it answers again\n",
+		"watch":   "\nupkeep: stopped watching; what runs goes on\nTo see it again: sudo upkeep watch\nTo stop it:      sudo upkeep abort\n",
+	} {
+		ctx, interrupt := context.WithCancel(t.Context())
+		interrupt()
+		var stderr bytes.Buffer
+		if code := ask(ctx, socket, agent.Request{Do: do, Job: "patch"}, &stderr, &stderr); code != 130 || stderr.String() != want {
+			t.Errorf("%s: %d, %q", do, code, stderr.String())
+		}
+	}
 	var stderr bytes.Buffer
 	if code := ask(t.Context(), socket+".gone", agent.Request{Do: "abort"}, &stderr, &stderr); code != 2 ||
 		!strings.HasPrefix(stderr.String(), "upkeep: the agent doesn't answer") || !strings.HasSuffix(stderr.String(), "See sudo journalctl -t upkeep-agent _UID=0 -n 20\n") {

@@ -504,12 +504,14 @@ program file under another name, so the two are never of different versions:
 | `upkeep unblock` | Runs the closing check of the job that blocked the agent, and unblocks it if that passes |
 | `upkeep status` | What is running, why it doesn't get on if it doesn't, whether the agent is blocked and why, and how each job ended last |
 
-- Ctrl+C, or a dropped connection, only stops the watching.
+- Ctrl+C, or a dropped connection, only stops the watching. But if that comes
+  before the job has started, because the agent hangs or its disk does, the job
+  doesn't start any more: the run ends as Aborted and has run nothing.
 - The exit code is 0 if that went well: the job succeeded, also with a reboot
   pending or nothing to do, the abort aborted it, or the agent is unblocked. It is
   1 if it didn't or was refused, 2 if the agent couldn't be asked or stopped
-  answering, and 130 after Ctrl+C. `upkeep status` waits 30 seconds at most, so
-  that a program that asks isn't held up by an agent that hangs.
+  answering, and 130 after Ctrl+C. The agent has 30 seconds to begin its answer, so
+  that a program that asks isn't held up by one that hangs.
 - A terminal that is too slow for a command's output misses lines of it, and is
   told so. The run never waits for whoever watches; the whole output is in the
   run's folder.

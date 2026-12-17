@@ -32,7 +32,7 @@ func blocked(t *testing.T) *machine {
 // unblock asks for it, and waits until it is over.
 func (m *machine) unblock() runner.RunID {
 	m.t.Helper()
-	id, err := m.Unblock("kabs as root")
+	id, err := m.Unblock("kabs as root", here)
 	if err != nil {
 		m.t.Fatal(err)
 	}
@@ -46,15 +46,15 @@ func TestUnblock(t *testing.T) {
 		// lease.
 		m.cmds.exits["post-check"] = []int{1, 1, 1, 1, 1, 1}
 		id := m.unblock()
-		_, err := m.Start("backup", "root")
+		_, err := m.Start("backup", "root", here)
 		refuses(t, err, "it is running patch #2, and runs one job at a time")
-		_, err = m.Unblock("root")
+		_, err = m.Unblock("root", here)
 		refuses(t, err, "it is running patch #2")
 		m.Wait()
 		if r := m.read(id); r.Result != Blocked || m.agent.blocked() == nil || m.agent.blocked().Run.Number != 1 {
 			t.Errorf("%s: %s; blocked: %+v", r.Result, r.Why, m.agent.blocked())
 		}
-		_, err = m.Start("patch", "root")
+		_, err = m.Start("patch", "root", here)
 		refuses(t, err, "blocked since")
 
 		// Then it passes at the second try.
@@ -85,7 +85,7 @@ patch-3: the closing check passed, so the agent takes every job again: a reboot 
 `; got != want {
 			t.Errorf("got\n%s", got)
 		}
-		_, err = m.Unblock("root")
+		_, err = m.Unblock("root", here)
 		refuses(t, err, "it isn't blocked")
 		m.start("patch")
 		m.Wait()
@@ -142,7 +142,7 @@ unchecked-3: the agent takes every job again: nothing was checked, because job u
 			job := m.cfg.Jobs["patch"]
 			delete(m.cfg.Jobs, "patch")
 			m.up()
-			_, err := m.Unblock("root")
+			_, err := m.Unblock("root", here)
 			refuses(t, err, "it was blocked by patch #1, and the config that the agent runs with has no job patch any more. Put the job back in /etc/upkeep/agent.yaml, and then: ")
 			m.down()
 			m.cfg.Jobs["patch"] = job
@@ -184,7 +184,7 @@ unchecked-3: the agent takes every job again: nothing was checked, because job u
 						m.forget()
 					}
 					m.up()
-					_, err := m.Unblock("root")
+					_, err := m.Unblock("root", here)
 					refuses(t, err, "it was blocked by patch #1, and only its closing check, step post-check, can unblock it. In the config that the agent "+
 						"runs with, that isn't the closing check of job patch any more: "+c.why+". Repair that in /etc/upkeep/agent.yaml, and then: "+
 						"sudo upkeep-agent check-config && sudo systemctl restart upkeep-agent && sudo upkeep unblock")
@@ -226,7 +226,7 @@ func TestUnblockAfterUpdate(t *testing.T) {
 				}
 				m.up()
 				defer m.down()
-				_, err := m.Unblock("root")
+				_, err := m.Unblock("root", here)
 				m.Wait()
 				if job == "patch" {
 					refuses(t, err, "step post-check has no retry")
@@ -266,7 +266,7 @@ func TestUnblockUnreadable(t *testing.T) {
 				m.up()
 				m.Wait()
 				ran := len(m.cmds.all)
-				switch _, err := m.Unblock("root"); {
+				switch _, err := m.Unblock("root", here); {
 				case c.forget && c.job != "backup": // move has no point of no return, so there the check needs undo: none
 					refuses(t, err, "it was blocked by "+id.Title()+", and nobody knows any more whether that had a closing check")
 					refuses(t, err, "Let its last step with the lease be a check, with undo: none and retry, in /etc/upkeep/agent.yaml")
@@ -487,7 +487,7 @@ func TestUnblockNotBegun(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := blocked(t)
 		room := m.full(m.agentFile())
-		if _, err := m.Unblock("root"); err == nil || m.agent.blocked() == nil {
+		if _, err := m.Unblock("root", here); err == nil || m.agent.blocked() == nil {
 			t.Errorf("err = %v; blocked: %+v", err, m.agent.blocked())
 		}
 		room()
@@ -547,7 +547,7 @@ func TestUnblockTwo(t *testing.T) {
 			t.Errorf("it began with %s", id)
 		}
 		m.Wait()
-		_, err := m.Start("patch", "root")
+		_, err := m.Start("patch", "root", here)
 		refuses(t, err, "The reason is patch #1, step patch: ")
 		const want = "k3s-2: k3s #1 doesn't block the agent any more, but patch #1 does: step patch: command 03, /patch: exit code 1. " + ThenUnblock + "\n"
 		if got := m.told(); !strings.HasSuffix(got, want) || m.events[len(m.events)-1].Result != Blocked {

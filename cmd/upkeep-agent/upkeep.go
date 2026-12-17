@@ -92,13 +92,24 @@ func ask(ctx context.Context, socket string, req agent.Request, stdout, stderr i
 			fmt.Fprintln(stdout, m.At.Local().Format(time.TimeOnly), plain(m.Text))
 		}
 	})
-	goesOn := run + " goes on"
+	goesOn, starts := run+" goes on", ""
 	if run == "" {
 		goesOn = "what runs goes on"
+		switch req.Do {
+		case agent.DoRun:
+			starts = "If " + req.Job + " hasn't started yet, it won't now. To see whether it has: sudo upkeep status\n"
+		case agent.DoUnblock:
+			starts = "If the unblock hasn't started yet, it won't now. To see whether it has: sudo upkeep status\n"
+		case agent.DoAbort:
+			starts = "It may still abort the job once it answers again\n"
+		}
 	}
 	switch {
 	case err == nil:
 		return code
+	case ctx.Err() != nil && starts != "":
+		fmt.Fprintf(stderr, "\nupkeep: stopped waiting; the agent hasn't answered yet\n%s", starts)
+		return 130
 	case ctx.Err() != nil:
 		goesOn += "\nTo see it again: sudo upkeep watch"
 		if req.Do != agent.DoAbort {
@@ -110,7 +121,7 @@ func ask(ctx context.Context, socket string, req agent.Request, stdout, stderr i
 		fmt.Fprintf(stderr, "upkeep: %v, as when it restarts; %s\nTo see it again: sudo upkeep watch\nWhy it stopped:  %s\n", err, goesOn, seeLog)
 	case errors.Is(err, os.ErrDeadlineExceeded):
 		fmt.Fprintf(stderr, "upkeep: the agent runs, but hasn't answered in 30 seconds. Its disk may hang. A job that is running carries on, also "+
-			"if you restart the agent.\nWhat it said last:   %s\nTo restart it:       sudo systemctl restart upkeep-agent\n", seeLog)
+			"if you restart the agent.\n%sWhat it said last:   %s\nTo restart it:       sudo systemctl restart upkeep-agent\n", starts, seeLog)
 	default:
 		fmt.Fprintf(stderr, "upkeep: %v\nIs it running? See %s\n", err, seeLog)
 	}

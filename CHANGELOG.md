@@ -17,7 +17,8 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
   the step. Nothing said so before. The agent needs systemd 237 for that instead of 236.
 - The agent's socket is `/run/upkeep/agent.sock` on every machine. `local_socket` is gone from the config, which is
   refused if it still has it (decision 27).
-- `upkeep status` gives up after 30 seconds if the agent doesn't answer, and says how to restart it.
+- `upkeep` gives up if the agent doesn't begin to answer within 30 seconds, and says how to restart it. A job that
+  somebody asked for and gave up on before it had started doesn't start any more. It did, whenever the agent went on.
 - The Ansible role no longer replaces a link at `/usr/bin/upkeep` that points to another program.
 - Decided, and not built yet: a pending reboot stays the agent's until the machine reboots (decision 29), and neither an
   unblock nor a run with nothing to do makes a blocked schedule go on (decision 23).

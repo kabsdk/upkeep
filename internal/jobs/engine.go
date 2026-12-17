@@ -248,17 +248,20 @@ func writeJSON(path string, v any) error {
 }
 
 // Start starts a job, for whoever by names, and says which run it became. A Refused error says why it wasn't started.
-func (e *Engine) Start(job, by string) (runner.RunID, error) {
+//
+// there says whether whoever asked still waits to hear that. The disk may hang for a while, and they may have given up
+// by then: the run ends as aborted, and has run nothing.
+func (e *Engine) Start(job, by string, there func() bool) (runner.RunID, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	id, err := e.start(job, by)
+	id, err := e.start(job, by, there)
 	if err != nil {
 		e.log.Warn("not started", "job", job, "by", by, "error", err)
 	}
 	return id, err
 }
 
-func (e *Engine) start(job, by string) (runner.RunID, error) {
+func (e *Engine) start(job, by string, there func() bool) (runner.RunID, error) {
 	none := runner.RunID{}
 	if err := e.takes(by); err != nil {
 		return none, err
@@ -276,7 +279,7 @@ func (e *Engine) start(job, by string) (runner.RunID, error) {
 			return none, refused("%s needs the lease, and %s", job, why)
 		}
 	}
-	return e.begin(job, func(id runner.RunID) *Run { return newRun(id, j, by, e.bootID, time.Now()) })
+	return e.begin(job, there, func(id runner.RunID) *Run { return newRun(id, j, by, e.bootID, time.Now()) })
 }
 
 // takes says why the agent takes nothing from whoever by names now, or nothing if it does.
@@ -295,18 +298,19 @@ func (e *Engine) takes(by string) error {
 // Unblock makes a blocked agent take every job again, for whoever by names, if the closing check of the job that blocked
 // it passes. If more than one job did, each needs an Unblock of its own. That is a run of its own, so that it can be looked up like any other, and goes on after a restart. If the job
 // had no closing check when it blocked the agent, and has none now, the run has none either, and unblocks the agent at
-// once. If it had one, only the step of that name can, as the config has it now. A Refused error says why nothing was done.
-func (e *Engine) Unblock(by string) (runner.RunID, error) {
+// once. If it had one, only the step of that name can, as the config has it now. A Refused error says why nothing was done. there is as
+// for Start.
+func (e *Engine) Unblock(by string, there func() bool) (runner.RunID, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	id, err := e.unblock(by)
+	id, err := e.unblock(by, there)
 	if err != nil {
 		e.log.Warn("not unblocked", "by", by, "error", err)
 	}
 	return id, err
 }
 
-func (e *Engine) unblock(by string) (runner.RunID, error) {
+func (e *Engine) unblock(by string, there func() bool) (runner.RunID, error) {
 	none := runner.RunID{}
 	if err := e.takes(by); err != nil {
 		return none, err
@@ -342,11 +346,11 @@ func (e *Engine) unblock(by string) (runner.RunID, error) {
 				b.Run.Title(), *c, b.Run.Job, why, agentconfig.DefaultPath)
 		}
 	}
-	return e.begin(b.Run.Job, func(id runner.RunID) *Run { return newUnblock(id, b.Run, j, by, e.bootID, time.Now()) })
+	return e.begin(b.Run.Job, there, func(id runner.RunID) *Run { return newUnblock(id, b.Run, j, by, e.bootID, time.Now()) })
 }
 
 // begin makes a job's next run and starts it.
-func (e *Engine) begin(job string, plan func(runner.RunID) *Run) (runner.RunID, error) {
+func (e *Engine) begin(job string, there func() bool, plan func(runner.RunID) *Run) (runner.RunID, error) {
 	none := runner.RunID{}
 	number, err := e.number(job)
 	if err != nil {
@@ -376,6 +380,11 @@ func (e *Engine) begin(job string, plan func(runner.RunID) *Run) (runner.RunID, 
 			return none, fmt.Errorf("%w; %s wasn't started, but may be when the agent restarts", err, r.ID.Title())
 		}
 		return none, err
+	}
+	if !there() {
+		r.endEarly(Aborted, r.By+" had stopped waiting before it could begin", time.Now())
+		// drive writes it too, but not if the agent is being stopped. Then the next one would begin the run.
+		_ = writeJSON(e.runFile(r.ID), r)
 	}
 	what := "started"
 	if b := r.Unblocks; b != nil {

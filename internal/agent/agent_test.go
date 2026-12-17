@@ -32,14 +32,21 @@ type fakeEngine struct {
 	unblock func(by string) (runner.RunID, error)
 	status  error
 	changed string
+	there   func() bool // whether whoever asked last is still there
 }
 
-func (f *fakeEngine) Start(job, by string) (runner.RunID, error) { return f.start(job, by) }
-func (f *fakeEngine) Current() (runner.RunID, bool)              { return patch15, f.running }
+func (f *fakeEngine) Start(job, by string, there func() bool) (runner.RunID, error) {
+	f.there = there
+	return f.start(job, by)
+}
+func (f *fakeEngine) Current() (runner.RunID, bool) { return patch15, f.running }
 func (f *fakeEngine) Status() (jobs.Status, error) {
 	return jobs.Status{Blocked: []jobs.Block{{Run: patch15}}}, f.status
 }
-func (f *fakeEngine) Unblock(by string) (runner.RunID, error) { return f.unblock(by) }
+func (f *fakeEngine) Unblock(by string, there func() bool) (runner.RunID, error) {
+	f.there = there
+	return f.unblock(by)
+}
 func (f *fakeEngine) Abort(_ context.Context, run runner.RunID, by string) error {
 	return f.abort(run, by)
 }
@@ -218,19 +225,80 @@ func TestWatch(t *testing.T) {
 	}
 }
 
-// Ansible waits for the answer, so there has to be an end to it.
-func TestStatusWithoutAnswer(t *testing.T) {
+// lateEngine only says whether whoever asks is still there.
+type lateEngine struct {
+	fakeEngine
+	asked chan bool
+}
+
+func (l *lateEngine) Start(_, by string, there func() bool) (runner.RunID, error) {
+	return l.Unblock(by, there)
+}
+func (l *lateEngine) Unblock(_ string, there func() bool) (runner.RunID, error) {
+	l.asked <- there()
+	return patch15, jobs.Refused{}
+}
+
+// Ansible waits for the answer, so there has to be an end to it. And a job that somebody has given up on mustn't start
+// hours later, when the disk is back.
+func TestWithoutAnswer(t *testing.T) {
 	socket := filepath.Join(t.TempDir(), "agent.sock")
 	l, err := listen(socket) // and nobody who takes the connection
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer l.Close()
-	defer func(was time.Duration) { statusTime = was }(statusTime)
-	statusTime = 50 * time.Millisecond
-	if err := Ask(t.Context(), socket, Request{Do: DoStatus}, nil); !errors.Is(err, ErrNoAnswer) || !errors.Is(err, os.ErrDeadlineExceeded) {
+	defer func(was time.Duration) { answerTime = was }(answerTime)
+	answerTime = 50 * time.Millisecond
+	for _, req := range []Request{{Do: DoStatus}, {Do: DoRun, Job: "patch"}, {Do: DoUnblock}} {
+		if err := Ask(t.Context(), socket, req, nil); !errors.Is(err, ErrNoAnswer) || !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Errorf("%s: err = %v", req.Do, err)
+		}
+	}
+
+	// The agent takes the connections now.
+	asked := make(chan bool, 2)
+	s := &server{engine: &lateEngine{asked: asked}, hub: new(hub), log: slog.New(slog.DiscardHandler), root: uint32(os.Getuid()), changed: func() string { return "" }}
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	go func() { _ = s.serve(ctx, l) }()
+	for range 2 {
+		if <-asked {
+			t.Error("whoever has given up counts as still there")
+		}
+	}
+}
+
+// An agent that hangs may still say that it has an older config than the disk. That isn't its answer yet. Once it has begun
+// to answer, a job may take hours.
+func TestAnswerTime(t *testing.T) {
+	defer func(was time.Duration) { answerTime = was }(answerTime)
+	answerTime = 100 * time.Millisecond
+	f := &fakeEngine{changed: "agent.yaml has changed"}
+	s, socket, _ := serving(t, f)
+	hung := make(chan bool)
+	f.start = func(string, string) (runner.RunID, error) {
+		if !f.there() {
+			t.Error("whoever waits counts as gone")
+		}
+		<-hung
+		if f.there() {
+			t.Error("whoever has given up counts as still there")
+		}
+		hung <- false
+		return patch15, jobs.Refused{}
+	}
+	if err := Ask(t.Context(), socket, Request{Do: DoRun, Job: "patch"}, func(Message) {}); !errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Errorf("err = %v", err)
 	}
+	hung <- false
+	<-hung
+	f.start = func(string, string) (runner.RunID, error) {
+		s.hub.Event(jobs.Event{Run: patch15, Text: "started"})
+		time.AfterFunc(3*answerTime, func() { s.hub.Event(jobs.Event{Run: patch15, Text: "succeeded", Result: jobs.Succeeded}) })
+		return patch15, nil
+	}
+	is(t, asked(t, socket, Request{Do: DoRun, Job: "patch"}), "notice : agent.yaml has changed", "event patch #15: started", "ended patch #15: succeeded succeeded")
 }
 
 func TestStatus(t *testing.T) {

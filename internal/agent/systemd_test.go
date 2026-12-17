@@ -258,6 +258,25 @@ func TestSystemdCtrlC(t *testing.T) {
 	})
 }
 
+// Whoever gives up on an agent that hangs mustn't find the job running later.
+func TestSystemdGivenUp(t *testing.T) {
+	needs(t, "agent")
+	setUp(t)
+	must(t, "systemctl", "kill", "-s", "STOP", service)
+	out, code := sh(t, "timeout", "--preserve-status", "-s", "INT", "2", "/usr/bin/upkeep", "run", "patch")
+	must(t, "systemctl", "kill", "-s", "CONT", service)
+	if code != 130 || !strings.Contains(out, "If patch hasn't started yet, it won't now.") {
+		t.Errorf("%d, %s", code, out)
+	}
+	until(t, "patch #1 has ended", func() bool {
+		out, _ := sh(t, "/usr/bin/upkeep", "status")
+		return strings.Contains(out, "had stopped waiting before it could begin")
+	})
+	if _, err := os.Stat(agentconfig.RunsDir + "/patch-1/01.out"); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a command ran: %v", err)
+	}
+}
+
 func TestSystemdAbort(t *testing.T) {
 	needs(t, "agent")
 	setUp(t)

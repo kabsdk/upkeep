@@ -229,9 +229,12 @@ func (m *machine) down() {
 	m.Close()
 }
 
+// here is whoever waits for the answer, and goes nowhere.
+func here() bool { return true }
+
 func (m *machine) start(job string) runner.RunID {
 	m.t.Helper()
-	id, err := m.Start(job, "root")
+	id, err := m.Start(job, "root", here)
 	if err != nil {
 		m.t.Fatal(err)
 	}
@@ -266,7 +269,7 @@ func TestEngine(t *testing.T) {
 		if now, ok := m.Current(); !ok || now != id || id.String() != "patch-1" {
 			t.Errorf("Current = %v, %v", now, ok)
 		}
-		_, err := m.Start("backup", "root")
+		_, err := m.Start("backup", "root", here)
 		refuses(t, err, "it is running patch #1, and runs one job at a time")
 		m.Wait()
 		r := m.read(id)
@@ -311,7 +314,7 @@ func TestEngine(t *testing.T) {
 			t.Error("a command ran twice")
 		}
 		m.kill()
-		_, err = m.Start("patch", "root")
+		_, err = m.Start("patch", "root", here)
 		refuses(t, err, "the agent is stopping")
 	})
 }
@@ -378,7 +381,7 @@ func TestBlocked(t *testing.T) {
 		m.start("patch")
 		m.Wait()
 		for range 2 { // also after a restart
-			_, err := m.Start("patch", "root")
+			_, err := m.Start("patch", "root", here)
 			refuses(t, err, "patch needs the lease. The reason is patch #1, step patch: command 03, /patch: exit code 1. Look at the machine, then run upkeep unblock on it")
 			m.start("backup") // needs no lease
 			m.Wait()
@@ -416,16 +419,16 @@ func TestStartRefuses(t *testing.T) {
 	m.cfg.Group = &agentconfig.Group{Name: "app", Members: []string{"app01.example.com", "app02.example.com"}}
 	m.up()
 	defer m.down()
-	_, err := m.Start("pacth", "root")
+	_, err := m.Start("pacth", "root", here)
 	refuses(t, err, `the config has no job "pacth"; its jobs are backup, k3s, move, patch, pg, quiet, reboot, unchecked`)
-	_, err = m.Start("backup", "")
+	_, err = m.Start("backup", "", here)
 	refuses(t, err, "nobody is named who asks for it")
 	// Two members at once is the one thing that must never happen.
 	for job := range m.cfg.Jobs {
 		if job == "backup" {
 			continue
 		}
-		_, err = m.Start(job, "root")
+		_, err = m.Start(job, "root", here)
 		refuses(t, err, job+" needs the lease, and this version of the agent can't take the lease of group app yet")
 	}
 	if len(m.cmds.all) != 0 {
@@ -548,7 +551,7 @@ func TestMachineRebooted(t *testing.T) {
 				t.Errorf("after %s: %s: %s: %s", tc.at, r.Result, r.Why, m.cmds.steps())
 			}
 			m.up()
-			_, err := m.Start("patch", "root")
+			_, err := m.Start("patch", "root", here)
 			if blocked := tc.want == Blocked; blocked != (err != nil) {
 				t.Errorf("after %s, the next patch: %v", tc.at, err)
 			}
@@ -581,14 +584,14 @@ func TestUnreadable(t *testing.T) {
 				// The agent can't carry on with the run. Its command still runs, and until it has ended nothing else does.
 				for range 2 { // also after another restart
 					m.up()
-					_, err := m.Start("backup", "root")
+					_, err := m.Start("backup", "root", here)
 					refuses(t, err, "it is running patch #1, and runs one job at a time")
 					refuses(t, m.Abort(t.Context(), id, "root"), "the agent can't carry on with patch #1, and only waits for its last command to end")
 					m.down()
 				}
 				m.up()
 				m.Wait()
-				_, err := m.Start("patch", "root")
+				_, err := m.Start("patch", "root", here)
 				refuses(t, err, tc.why)
 				m.start("backup")
 				m.Wait()
@@ -720,7 +723,7 @@ func TestFormat(t *testing.T) {
 			e, err := open(&Engine{life: t.Context(), state: m.dir, cfg: m.cfg, commands: m.cmds, log: slog.New(slog.DiscardHandler), watcher: &m.seen})
 			if err == nil {
 				e.Wait()
-				_, err = e.Start("patch", "root")
+				_, err = e.Start("patch", "root", here)
 			}
 			if err == nil || !strings.Contains(err.Error(), `unknown field "lease_of"`) {
 				t.Errorf("%s has something new: %v", name, err)
@@ -751,7 +754,7 @@ func TestAgentFileGone(t *testing.T) {
 			forget(m)
 			m.up()
 			defer m.down()
-			_, err := m.Start("k3s", "root")
+			_, err := m.Start("k3s", "root", here)
 			refuses(t, err, "The reason is patch #1, step patch: command 03, /patch: exit code 1.")
 			if b := m.agent.blocked(); b.Run != id || !b.Since.Equal(since) {
 				t.Errorf("%+v, want it since %s", b, since)
@@ -797,7 +800,7 @@ func TestAgentFileGone(t *testing.T) {
 			}
 			m.up()
 			defer m.down()
-			_, err := m.Start("patch", "root")
+			_, err := m.Start("patch", "root", here)
 			refuses(t, err, "agent.json is gone, and this run can't be read")
 		})
 	})
@@ -867,6 +870,50 @@ func TestBlockedKeepsItsReason(t *testing.T) {
 			t.Errorf("%+v", m.agent.Blocked)
 		}
 	})
+}
+
+// The disk may hang while a job is being started. If whoever asked has given up by then, it doesn't start, also not when the
+// agent is being restarted meanwhile.
+func TestGoneBeforeItStarts(t *testing.T) {
+	for name, stops := range map[string]bool{"the agent goes on": false, "the agent is stopping": true} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m := newMachine(t)
+				m.cmds.exits["patch"] = []int{1}
+				m.up()
+				m.start("patch")
+				m.Wait()
+				ran, was := m.cmds.steps(), m.agent.blocked().Run
+				left := func() bool {
+					if stops {
+						m.kill()
+					}
+					return false
+				}
+				for _, ask := range []func() (runner.RunID, error){
+					func() (runner.RunID, error) { return m.Start("backup", "kabs as root", left) },
+					func() (runner.RunID, error) { return m.Unblock("kabs as root", left) },
+				} {
+					id, err := ask()
+					if err != nil {
+						t.Fatal(err)
+					}
+					if stops {
+						m.Close()
+						m.up()
+					}
+					m.Wait()
+					if r := m.read(id); r.Result != Aborted || r.Why != "kabs as root had stopped waiting before it could begin" {
+						t.Errorf("%s: %s: %s", id, r.Result, r.Why)
+					}
+					if _, ok := m.Current(); ok || m.cmds.steps() != ran || m.agent.blocked() == nil || m.agent.blocked().Run != was {
+						t.Errorf("%s: ran %s; %+v", id, m.cmds.steps(), m.agent)
+					}
+				}
+				m.down()
+			})
+		})
+	}
 }
 
 // full makes a run's file impossible to write, as on a full disk, until the function it gives is called.
@@ -970,7 +1017,7 @@ func TestDiskFull(t *testing.T) {
 
 		// A run that can't be written down at all isn't started, also not when the agent restarts and finds it.
 		room = m.full(m.agentFile())
-		if _, err := m.Start("patch", "root"); err == nil || errors.As(err, new(Refused)) {
+		if _, err := m.Start("patch", "root", here); err == nil || errors.As(err, new(Refused)) {
 			t.Errorf("err = %v", err)
 		}
 		if _, ok := m.Current(); ok || m.agent.Numbers["patch"] != 1 {
@@ -1289,10 +1336,10 @@ func TestRightAfterAnother(t *testing.T) {
 		defer m.down()
 		for range 50 {
 			m.start("backup")
-			id, err := m.Start("patch", "root")
+			id, err := m.Start("patch", "root", here)
 			for errors.As(err, new(Refused)) {
 				time.Sleep(time.Millisecond)
-				id, err = m.Start("patch", "root")
+				id, err = m.Start("patch", "root", here)
 			}
 			if err != nil {
 				t.Fatal(err)

@@ -493,10 +493,11 @@ JOB           LAST RUN  ENDED                RESULT
 find-updates  #42       2026-12-15 22:00:03  succeeded
 patch         #15       2026-12-16 03:02:11  blocked: step post-check, try 120 in 59m30s: …</code></pre>
     <ul>
-      <li><b>Ctrl+C only stops the watching,</b> and so does a dropped connection. The job carries on.</li>
+      <li><b>Ctrl+C only stops the watching,</b> and so does a dropped connection. The job carries on. If it hadn't
+        started yet, because the agent hangs or its disk does, it doesn't start any more.</li>
       <li><b>The exit code</b> is 0 if it went well, also with a reboot pending or nothing to do; 1 if it didn't or was
-        refused; 2 if the agent couldn't be asked or stopped answering; 130 after Ctrl+C. <code>upkeep status</code> waits
-        30 seconds at most.</li>
+        refused; 2 if the agent couldn't be asked or stopped answering; 130 after Ctrl+C. The agent
+        has 30 seconds to begin its answer.</li>
       <li><b>An unblock is a run of its own,</b> such as patch #16, with only the closing check, or without any if the job
         had none when it blocked the agent. Patch #15 stays Blocked in the history. <code>upkeep abort</code> stops the check, and the agent stays
         blocked. If you repaired the check in the config, restart the agent first.</li>
