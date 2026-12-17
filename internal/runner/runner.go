@@ -147,6 +147,9 @@ func (r *Runner) Reboot(ctx context.Context) (asked bool, err error) {
 	return asked, err
 }
 
+// GoingDown says whether the machine is on its way down already.
+func (r *Runner) GoingDown(ctx context.Context) bool { return r.systemd.goingDown(ctx) }
+
 // insist asks systemd for something until it answers or patience is over. systemd doesn't answer for a moment when it
 // executes itself again, and can't be reached when the bus restarts. Both happen when they are updated.
 func (r *Runner) insist(ctx context.Context, ask func() error) error {

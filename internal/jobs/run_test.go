@@ -1087,7 +1087,7 @@ func TestRandomRuns(t *testing.T) {
 				switch {
 				case r.RebootBy == "" && r.Pending == nil:
 					fail("it reboots, and no step asked for that")
-				case limited && !r.IgnoreLimit && !r.begun:
+				case limited && !r.IgnoreLimit:
 					fail("it reboots, and the limit doesn't allow it")
 				case group && !leased:
 					fail("it reboots in a group, without its lease")
@@ -1106,11 +1106,15 @@ func TestRandomRuns(t *testing.T) {
 					readable()
 					continue
 				}
+				if one(8) { // it isn't as if the reboot had begun
+					leased, patched = before[0], before[1]
+					restart(false)
+					r.rebootAgain(now)
+					readable()
+					continue
+				}
 				leased, closed, patched = true, false, patched || step == n
 				switch {
-				case one(8):
-					restart(true)
-					r.rebootAgain(now)
 				case one(8):
 					r.stillUp("it is still up", now)
 				default:

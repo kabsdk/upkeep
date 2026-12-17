@@ -2,7 +2,9 @@ package jobs
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"slices"
 	"strconv"
@@ -58,7 +60,7 @@ func (r *Run) rebootAsked() string {
 	return "step " + r.Pending.Step + " of " + r.Pending.Run.Title()
 }
 
-// reboots decides at the reboot step whether the machine reboots. If it doesn't, only the reboot is skipped.
+// reboots says whether the machine needs a reboot at the reboot step the run is at. due asks whether it may.
 func (r *Run) reboots(now time.Time) bool {
 	s := r.Plan.Steps[r.Step]
 	if s.Reboot == agentconfig.RebootAlways && r.RebootBy == "" {
@@ -71,7 +73,7 @@ func (r *Run) reboots(now time.Time) bool {
 	}
 	r.Running, r.begun = true, false
 	r.Steps[r.Step].Commands++
-	return r.mayReboot(now)
+	return true
 }
 
 // mayReboot asks the reboot limit, and skips the reboot if that says no.
@@ -113,10 +115,10 @@ func (r *Run) stillUp(why string, now time.Time) {
 	r.stepFailed(why, now)
 }
 
-// rebootAgain asks for the reboot again: the agent has restarted, and the machine hasn't rebooted. The agent may have
-// stopped right before it asked, or just after.
+// rebootAgain goes back to right before the reboot: the agent has restarted, and the machine hasn't rebooted and isn't on its
+// way down. The agent may have stopped before it asked. Whatever says that a reboot may not begin now counts again, such as
+// the limit.
 func (r *Run) rebootAgain(now time.Time) {
-	r.begun = true
 	if r.Try >= maxReboots {
 		r.stillUp(fmt.Sprintf("the agent has asked for the reboot %d times, and the machine's boot ID is still the same", r.Try), now)
 		return
@@ -125,11 +127,18 @@ func (r *Run) rebootAgain(now time.Time) {
 	r.Steps[r.Step].Tries = r.Try
 }
 
-// reboot asks for the machine's reboot, and waits for it, which ends ctx. It says false then. If the machine stays up, the
-// run goes on.
+// reboot asks for the machine's reboot, unless an agent before this one has, and waits for it, which ends ctx. It says false
+// then. If the machine stays up, the run goes on.
 func (e *Engine) reboot(ctx context.Context, r *Run) bool {
+	ask := !r.begun
+	if ask && !r.mayReboot(time.Now()) { // due has asked, but writing the run down may have taken long
+		return true
+	}
 	r.begun = true
-	e.waits("")
+	timeout := e.cfg.RebootLimit.BootTimeout.Duration
+	waits := "it waits for the machine to reboot; if that is still up at " + time.Now().Add(timeout).Format(time.TimeOnly) + ", the agent is blocked"
+	e.waits(waits)
+	defer e.waits("")
 	type answer struct {
 		asked bool
 		err   error
@@ -137,11 +146,12 @@ func (e *Engine) reboot(ctx context.Context, r *Run) bool {
 	answered := make(chan answer, 1)
 	asking, stop := context.WithCancel(ctx)
 	defer stop()
-	go func() {
-		asked, err := e.commands.Reboot(asking)
-		answered <- answer{asked, err}
-	}()
-	timeout := e.cfg.RebootLimit.BootTimeout.Duration
+	if ask {
+		go func() {
+			asked, err := e.commands.Reboot(asking)
+			answered <- answer{asked, err}
+		}()
+	}
 	late := time.After(timeout)
 	for {
 		select {
@@ -155,7 +165,9 @@ func (e *Engine) reboot(ctx context.Context, r *Run) bool {
 				r.notRebooted(a.err.Error(), time.Now())
 				return true
 			case a.err != nil:
-				e.trouble(r.ID, "it waits for the reboot, though nobody knows whether it comes: "+a.err.Error())
+				const unsure = "nobody knows whether it comes: "
+				e.waits(waits + "; " + unsure + a.err.Error())
+				e.tell(Event{Run: r.ID, At: time.Now(), Bad: true, Reboots: true, Text: "it waits for the reboot, though " + unsure + a.err.Error()})
 			}
 		case a := <-e.aborts:
 			e.abort(r, a)
@@ -173,7 +185,28 @@ func (e *Engine) rebootLimit(now time.Time) string {
 	if err != nil {
 		return "the agent can't tell how long the machine has been up: " + err.Error()
 	}
+	if e.cfg.RebootLimit.Window != "" {
+		if now, err = localTime(now, e.zone); err != nil {
+			return "the agent can't tell the machine's local time: " + err.Error()
+		}
+	}
 	return e.cfg.RebootLimit.WhyNot(now, up)
+}
+
+// localTime is a time in the machine's time zone. Go goes by the one that it found when the agent started.
+func localTime(t time.Time, file string) (time.Time, error) {
+	b, err := os.ReadFile(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return t.UTC(), nil
+	}
+	if err != nil {
+		return t, err
+	}
+	zone, err := time.LoadLocationFromTZData("Local", b)
+	if err != nil {
+		return t, fmt.Errorf("%s: %w", file, err)
+	}
+	return t.In(zone), nil
 }
 
 // uptime is how long the machine has been up.

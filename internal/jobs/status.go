@@ -45,6 +45,7 @@ type LastRun struct {
 	Ended     time.Time     `json:"ended,omitzero"`
 	Warned    []string      `json:"warned,omitempty"`    // the steps that passed with a warning
 	Unblocked *runner.RunID `json:"unblocked,omitempty"` // the run that unblocked the agent after it
+	Rebooted  bool          `json:"rebooted,omitempty"`  // it says that a reboot is still needed, and the machine has rebooted since
 }
 
 // Status reads it from the runs' own files, which say where each run is before it goes on.
@@ -95,6 +96,7 @@ func (e *Engine) lastRun(job string, numbers []uint64) LastRun {
 			}
 		default:
 			l.Run, l.Result, l.Why, l.Ended, l.Warned = &id, r.Result, r.Why, r.Ended, r.warned()
+			l.Rebooted = r.BootID != e.bootID && (r.Result == RebootPending || r.RebootBy != "")
 			return l
 		}
 	}

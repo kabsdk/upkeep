@@ -31,20 +31,21 @@ type fakeCommands struct {
 	notes map[string]string // what there is to say about a step's commands besides
 	facts map[string]string // what a step's commands write to their file with facts
 
-	mu       sync.Mutex
-	all      []*fakeCommand
-	twice    bool
-	unread   int    // how many times Last can't tell
-	notMade  int    // how many times a command's files can't be made
-	gone     string // a step whose program isn't there
-	full     string // a step whose commands' files can't be made
-	stopLate int    // how many times Stop doesn't work
-	over     int64  // how much there is to cut of a run's output
-	trims    []string
-	limits   []int64 // of the commands that were followed
-	reboots  int     // how many times it was asked to reboot the machine
-	staysUp  error   // why the machine doesn't reboot
-	unsure   error   // why nobody knows whether it does
+	mu        sync.Mutex
+	all       []*fakeCommand
+	twice     bool
+	unread    int    // how many times Last can't tell
+	notMade   int    // how many times a command's files can't be made
+	gone      string // a step whose program isn't there
+	full      string // a step whose commands' files can't be made
+	stopLate  int    // how many times Stop doesn't work
+	over      int64  // how much there is to cut of a run's output
+	trims     []string
+	limits    []int64 // of the commands that were followed
+	reboots   int     // how many times it was asked to reboot the machine
+	staysUp   error   // why the machine doesn't reboot
+	goingDown bool    // it is on its way down
+	unsure    error   // why nobody knows whether it does
 }
 
 type fakeCommand struct {
@@ -177,6 +178,8 @@ func (f *fakeCommands) Reboot(context.Context) (bool, error) {
 	return true, f.unsure
 }
 
+func (f *fakeCommands) GoingDown(context.Context) bool { return f.goingDown }
+
 // steps are the steps of the commands that ran, in order, with the exit codes that aren't 0.
 func (f *fakeCommands) steps() string {
 	f.mu.Lock()
@@ -203,6 +206,7 @@ type machine struct {
 	cmds  *fakeCommands
 	boot  string
 	upFor time.Duration // how long the machine has been up
+	zone  string        // the file with its time zone, which is UTC without one
 	logs  io.Writer     // what the agent logs
 
 	*Engine
@@ -252,7 +256,7 @@ func (m *machine) up() {
 	m.t.Helper()
 	ctx, kill := context.WithCancel(context.Background())
 	e, err := open(&Engine{life: ctx, state: m.dir, cfg: m.cfg, commands: m.cmds, log: slog.New(slog.NewTextHandler(m.logs, nil)), bootID: m.boot,
-		uptime: func() (time.Duration, error) { return m.upFor, nil }, watcher: &m.seen})
+		uptime: func() (time.Duration, error) { return m.upFor, nil }, zone: m.zone, watcher: &m.seen})
 	if err != nil {
 		kill()
 		m.t.Fatal(err)
@@ -671,7 +675,8 @@ func TestUsable(t *testing.T) {
 		"away for less than no time":        func(r *Run) { r.Away = -1 },
 		"no room for less than no time":     func(r *Run) { r.Waited = -1 },
 		"a command in no try":               func(r *Run) { r.Running = true },
-		"a reboot asked for too often":      func(r *Run) { r.Step, r.Try, r.Running = 3, maxReboots+1, true },
+		"a reboot asked for too often":      func(r *Run) { r.Step, r.Try, r.Running, r.RebootBy = 3, maxReboots+1, true, "patch" },
+		"a reboot that nobody asked for":    func(r *Run) { r.Step, r.Try, r.Running = 3, 1, true },
 		"in the middle of a reboot step":    func(r *Run) { r.Step, r.Try = 3, 1 },
 		"putting back with another step":    func(r *Run) { r.Step, r.Phase, r.Early = 2, Back, Failed },
 		"another step as the closing check": func(r *Run) { r.Step, r.Phase, r.Early = 4, Closing, Failed },

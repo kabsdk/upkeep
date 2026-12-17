@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -22,6 +21,8 @@ type systemd interface {
 	ended(ctx context.Context, name string) (bool, error)
 	// reboot reboots the machine, in order. Asked again while it goes down, it says the same.
 	reboot(ctx context.Context) error
+	// goingDown says whether it is on its way down, as far as that can be told.
+	goingDown(ctx context.Context) bool
 }
 
 // unit is a command as systemd gets it.
@@ -47,9 +48,6 @@ const (
 	unitAPI    = "org.freedesktop.systemd1.Unit"
 	noSuchUnit = "org.freedesktop.systemd1.NoSuchUnit"
 	unitExists = "org.freedesktop.systemd1.UnitExists"
-
-	loginDest = "org.freedesktop.login1"
-	loginAPI  = "org.freedesktop.login1.Manager."
 )
 
 var (
@@ -214,55 +212,6 @@ func (b *bus) ended(ctx context.Context, name string) (bool, error) {
 	return job.ID == 0 && (state == "inactive" || state == "failed"), nil
 }
 
-// reboot asks logind, as systemctl reboot does: it gives programs that want to know of a shutdown, such as a kubelet, a
-// moment first. Without logind it asks systemd itself.
-func (b *bus) reboot(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
-	defer cancel()
-	conn, err := b.connect(ctx)
-	if err != nil {
-		return err
-	}
-	login := conn.Object(loginDest, "/org/freedesktop/login1")
-	var locks []inhibitor
-	err = login.CallWithContext(ctx, loginAPI+"ListInhibitors", 0).Store(&locks)
-	if errors.Is(sorted(err), errNoAnswer) {
-		return fmt.Errorf("%w: %v", errNotSent, err) // not the question that counts
-	}
-	if err == nil {
-		if why := blocks(locks); why != "" {
-			return errors.New(why)
-		}
-		err = login.CallWithContext(ctx, loginAPI+"Reboot", 0, false).Err
-		if err == nil || isError(err, loginDest+".OperationInProgress") {
-			return nil
-		}
-		refused := isError(err, busError+"AccessDenied") || isError(err, loginDest+".BlockedByInhibitorLock")
-		if refused || errors.Is(sorted(err), errNoAnswer) {
-			return sorted(err)
-		}
-	}
-	return sorted(manager(conn).CallWithContext(ctx, managerAPI+"StartUnit", 0, "reboot.target", "replace-irreversibly").Err)
-}
-
-// inhibitor is a lock of a program that doesn't want the machine to go down now: (ssssuu).
-type inhibitor struct {
-	What, Who, Why, Mode string
-	UID, PID             uint32
-}
-
-// blocks says which of root's programs keeps the machine from shutting down, or nothing if none does. rpm and apt do while
-// they install something. systemd lets root reboot all the same before version 257. The lock of another user doesn't count,
-// or anybody on the machine could keep it from rebooting.
-func blocks(locks []inhibitor) string {
-	for _, l := range locks {
-		if l.UID == 0 && l.Mode == "block" && slices.Contains(strings.Split(l.What, ":"), "shutdown") {
-			return fmt.Sprintf("%s (process %d) keeps the machine from shutting down: %s. See systemd-inhibit --list", l.Who, l.PID, l.Why)
-		}
-	}
-	return ""
-}
-
 // OldService says whether systemd has read an older file of the agent's service than the one on the disk. An agent that it
 // starts runs with the older one then.
 func OldService(ctx context.Context) (old bool, err error) {
@@ -292,10 +241,12 @@ func unitPath(ctx context.Context, conn *dbus.Conn, name string) (path dbus.Obje
 func manager(conn *dbus.Conn) dbus.BusObject { return conn.Object(dest, "/org/freedesktop/systemd1") }
 
 func get(ctx context.Context, conn *dbus.Conn, path dbus.ObjectPath, name string, to any) error {
+	return propertyOf(ctx, conn.Object(dest, path), unitAPI, name, to)
+}
+
+func propertyOf(ctx context.Context, of dbus.BusObject, api, name string, to any) error {
 	var v dbus.Variant
-	err := conn.Object(dest, path).CallWithContext(ctx, "org.freedesktop.DBus.Properties.Get", 0,
-		unitAPI, name).Store(&v)
-	if err != nil {
+	if err := of.CallWithContext(ctx, "org.freedesktop.DBus.Properties.Get", 0, api, name).Store(&v); err != nil {
 		return err
 	}
 	return v.Store(to)

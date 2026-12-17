@@ -79,6 +79,13 @@ func TestShow(t *testing.T) {
 			"upkeep: the agent has stopped answering, as when it restarts; patch #15 goes on if its first command had started\n" +
 				"To see whether it does: sudo upkeep status\nTo see it again:        sudo upkeep watch\n" +
 				"Why it stopped:         sudo journalctl -t upkeep-agent _UID=0 -n 20\n"},
+		{"the machine reboots", "run", true, []agent.Message{started, {Kind: agent.Happened, Run: run, Text: "it reboots", Reboots: true}}, 2,
+			"TIME patch #15 started, asked for by root\nTIME it reboots\n", "upkeep: the machine reboots, and patch #15 goes on after the boot\n" +
+				"To see it then:          sudo upkeep watch\nTo see how it has ended: sudo upkeep status\n"},
+		{"the agent stops after a reboot that was skipped", "run", true, []agent.Message{{Kind: agent.Happened, Run: run, Text: "it reboots", Reboots: true}, step}, 2,
+			"TIME patch #15 it reboots\nTIME step patch passed in 3m\n", "upkeep: the agent has stopped answering, as when it restarts; patch #15 goes on if its first command had started\n" +
+				"To see whether it does: sudo upkeep status\nTo see it again:        sudo upkeep watch\n" +
+				"Why it stopped:         sudo journalctl -t upkeep-agent _UID=0 -n 20\n"},
 		{"the agent stops before it answers an abort", "abort", true, nil, 2, "", "upkeep: the agent has stopped answering, as when it restarts\n" +
 			"If the job still runs, abort it again: sudo upkeep abort\nWhy it stopped:  sudo journalctl -t upkeep-agent _UID=0 -n 20\n"},
 		{"the agent stops before it answers", "run", true, nil, 2, "", "upkeep: the agent has stopped answering, as when it restarts\n" +
@@ -143,6 +150,8 @@ func TestShowStatus(t *testing.T) {
 				{Job: "backup", Run: id("backup", 311), Result: jobs.Succeeded, Ended: at.Add(-24 * time.Hour), Warned: []string{"dump"}},
 				{Job: "find-updates", Run: id("find-updates", 3), Why: "it can't be read: run.json: it is empty or cut off"},
 				{Job: "patch", Run: id("patch", 15), Result: jobs.Blocked, Why: "step patch: exit code 1", Ended: at.Add(-48 * time.Hour), Unblocked: id("patch", 16)},
+				{Job: "reboot", Run: id("reboot", 4), Result: jobs.RebootPending, Why: "a reboot is still needed", Ended: at.Add(-48 * time.Hour), Rebooted: true},
+				{Job: "update", Run: id("update", 5), Result: jobs.Failed, Why: "exit code 1; a reboot is still needed", Ended: at.Add(-48 * time.Hour), Rebooted: true},
 			},
 		},
 		Changed: "/etc/upkeep/agent.yaml has changed",
@@ -168,12 +177,16 @@ Blocked:  since 2026-12-16 01:00:04, by patch #17: step patch: command 03, /patc
           and since 2026-12-16 01:30:04, by backup #309: its run.json is empty
           Look at the machine, do what is left, and then: sudo upkeep unblock
 Reboot:   pending since 2026-12-14 02:00:04, asked for by step patch of patch #15
+          The next run that gets to a reboot step does it. To do it now: sudo upkeep run JOB --ignore-reboot-limit,
+          with a job that has one, or sudo systemctl reboot
 Changed:  /etc/upkeep/agent.yaml has changed
 
 JOB           LAST RUN  ENDED                RESULT
 backup        #311      2026-12-15 02:00:04  succeeded, with a warning at step dump
 find-updates  #3                             it can't be read: run.json: it is empty or cut off
 patch         #15       2026-12-14 02:00:04  blocked, unblocked since by patch #16: step patch: exit code 1
+reboot        #4        2026-12-14 02:00:04  reboot pending, rebooted since
+update        #5        2026-12-14 02:00:04  failed, rebooted since: exit code 1; a reboot is still needed
 `: busy,
 		`Running:  backup #313 since 2026-12-16 02:00:04, asked for by root
           step dump since 2026-12-16 02:00:04

@@ -167,7 +167,7 @@ type RebootLimit struct {
 	BootTimeout Duration `yaml:"boot_timeout"`
 }
 
-// WhyNot says why a machine that has been up for so long may not reboot now, or nothing if it may.
+// WhyNot says why a machine that has been up for so long may not reboot now, or nothing if it may. now is in its time zone.
 func (l RebootLimit) WhyNot(now time.Time, up time.Duration) string {
 	if up < l.MinUptime.Duration {
 		return fmt.Sprintf("the machine has been up for %s, and reboot_limit.min_uptime is %s", Duration{Duration: up.Truncate(time.Second)}, l.MinUptime)
@@ -176,7 +176,7 @@ func (l RebootLimit) WhyNot(now time.Time, up time.Duration) string {
 		return ""
 	}
 	from, to, _ := strings.Cut(l.Window, "-")
-	at := now.Local().Format("15:04")
+	at := now.Format("15:04")
 	in := from <= at && at < to
 	if to < from { // it crosses midnight
 		in = from <= at || at < to

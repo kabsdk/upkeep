@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/godbus/dbus/v5"
+
 	"github.com/kabsdk/upkeep/internal/agentconfig"
 )
 
@@ -49,6 +51,8 @@ func (f *fakeSystemd) reboot(context.Context) error {
 	}
 	return err
 }
+
+func (f *fakeSystemd) goingDown(context.Context) bool { return false }
 
 // runs is systemd starting the command, which writes text and ends with exit code 0 at once.
 func runs(t *testing.T, text string) func(unit) error {
@@ -624,6 +628,40 @@ func TestReboot(t *testing.T) {
 	}
 }
 
+// fakePower is a machine whose logind knows these locks. From systemd 257 on, strict, any of them makes it refuse.
+type fakePower struct {
+	locks           []inhibitor
+	strict, noLogin bool
+	unread          error // why the list of them can't be read
+	says, noTarget  error
+	asked           string
+}
+
+func (p *fakePower) inhibited() (string, error) {
+	if p.noLogin {
+		return "", dbus.Error{Name: busError + "ServiceUnknown"}
+	}
+	what := "idle"
+	for _, l := range p.locks {
+		if l.Mode == "block" {
+			what += ":" + l.What
+		}
+	}
+	return what, nil
+}
+
+func (p *fakePower) inhibitors() ([]inhibitor, error) { return p.locks, p.unread }
+
+func (p *fakePower) reboot() error {
+	p.asked += "logind "
+	if what, _ := p.inhibited(); p.strict && shutdown(what) {
+		return dbus.Error{Name: loginDest + ".BlockedByInhibitorLock", Body: []any{"Access denied due to active block inhibitor"}}
+	}
+	return p.says
+}
+
+func (p *fakePower) target() error { p.asked += "systemd "; return p.noTarget }
+
 func TestInhibitors(t *testing.T) {
 	rpm := inhibitor{What: "sleep:shutdown:idle", Who: "RPM", Why: "Transaction running", Mode: "block", PID: 4711}
 	with := func(change func(*inhibitor)) inhibitor {
@@ -631,18 +669,37 @@ func TestInhibitors(t *testing.T) {
 		change(&l)
 		return l
 	}
-	for name, l := range map[string]inhibitor{
-		"only wants a moment":  with(func(l *inhibitor) { l.Mode = "delay" }),
-		"only for others":      with(func(l *inhibitor) { l.Mode = "block-weak" }),
-		"only keeps it awake":  with(func(l *inhibitor) { l.What = "sleep:handle-lid-switch" }),
-		"another user's, kabs": with(func(l *inhibitor) { l.UID = 1000 }),
+	delay, kabs := with(func(l *inhibitor) { l.Mode = "delay" }), with(func(l *inhibitor) { l.UID = 1000 })
+	no := func(name, text string) error { return dbus.Error{Name: name, Body: []any{text}} }
+	const held = "RPM (process 4711) keeps the machine from shutting down: Transaction running. See systemd-inhibit --list"
+	for name, c := range map[string]struct {
+		p          fakePower
+		asked, err string
+	}{
+		"nothing holds it up":                    {fakePower{}, "logind ", ""},
+		"a lock that only wants a moment":        {fakePower{locks: []inhibitor{delay}, strict: true}, "logind ", ""},
+		"a lock for others only":                 {fakePower{locks: []inhibitor{with(func(l *inhibitor) { l.Mode = "block-weak" })}, strict: true}, "logind ", ""},
+		"a lock that keeps it awake":             {fakePower{locks: []inhibitor{with(func(l *inhibitor) { l.What = "sleep:handle-lid-switch" })}, strict: true}, "logind ", ""},
+		"a package manager's":                    {fakePower{locks: []inhibitor{delay, kabs, rpm}}, "", held},
+		"another user's":                         {fakePower{locks: []inhibitor{kabs}}, "logind ", ""},
+		"another user's, and a kubelet's":        {fakePower{locks: []inhibitor{delay, kabs}}, "logind ", ""},
+		"another user's, and a systemd from 257": {fakePower{locks: []inhibitor{kabs}, strict: true}, "logind systemd ", ""},
+		"more delay locks than can be read":      {fakePower{locks: []inhibitor{delay}, unread: errors.New("too large")}, "logind ", ""},
+		"a lock that can't be read": {fakePower{locks: []inhibitor{kabs}, unread: errors.New("too large")}, "",
+			"a program keeps the machine from shutting down, and the agent can't find out which: too large"},
+		"no logind":           {fakePower{noLogin: true}, "systemd ", ""},
+		"it goes down by now": {fakePower{says: no(loginDest+".OperationInProgress", "")}, "logind ", ""},
+		"logind says no":      {fakePower{says: no(busError+"AccessDenied", "Permission denied")}, "logind ", "systemd refused the reboot: Permission denied"},
+		"logind is broken": {fakePower{says: no(busError+"Failed", "?"), noTarget: no(busError+"AccessDenied", "Unit reboot.target is masked.")}, "logind systemd ",
+			"systemd refused the reboot: Unit reboot.target is masked."},
+		"logind doesn't answer": {fakePower{says: no(noReply[0], "gone")}, "logind ", errNoAnswer.Error() + ": gone"},
 	} {
-		if why := blocks([]inhibitor{l}); why != "" {
-			t.Errorf("%s: %s", name, why)
+		got := ""
+		if err := reboot(&c.p); err != nil {
+			got = err.Error()
 		}
-	}
-	const want = "RPM (process 4711) keeps the machine from shutting down: Transaction running. See systemd-inhibit --list"
-	if why := blocks([]inhibitor{with(func(l *inhibitor) { l.Mode = "delay" }), rpm}); why != want {
-		t.Errorf("%q", why)
+		if got != c.err || c.p.asked != c.asked {
+			t.Errorf("%s: it asked %q: %q", name, c.p.asked, got)
+		}
 	}
 }

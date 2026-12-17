@@ -241,7 +241,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <tr><th>When</th><th>What happens</th><th>If it fails</th></tr>
       <tr><td>Before the first step with the lease, in a group</td><td>The peer and shared checks, then it asks the keeper for the lease</td><td>Deferred</td></tr>
       <tr><td>Before a reboot</td><td>The <a href="#reboots">reboot limit</a>, and in a group the peer checks again</td><td>Only the reboot is skipped. The steps after it run as usual, and the result is "reboot pending"</td></tr>
-      <tr><td>After a reboot</td><td>It carries on with the next step</td><td>Still up <code>boot_timeout</code> after it asked for the reboot: Blocked</td></tr>
+      <tr><td>After a reboot</td><td>It carries on with the next step</td><td>Still up <code>boot_timeout</code> after it asked for the reboot, and the agent still runs: Blocked</td></tr>
       <tr><td>After the last step with the lease, in a group</td><td>The shared checks, retried with that step. Then it gives the lease back</td><td>Blocked</td></tr>
     </table></div>
     <p>An agent runs one job at a time, and refuses another meanwhile. A job with <code>remote: false</code> beside its
@@ -339,8 +339,8 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <tr><td>couldn't be started</td><td>The program can't be run, with the reason, such as a script without a
         <code>#!</code> line; or systemd couldn't be reached for a minute</td></tr>
     </table></div>
-    <p class="muted">The agent needs systemd 237 or newer and the D-Bus system bus. It is tested on AlmaLinux 9 and
-      Ubuntu 24.04. On Debian and Ubuntu the Ansible role also tells <code>needrestart</code> to leave running commands
+    <p class="muted">The agent needs systemd 237 or newer and the D-Bus system bus. It is tested on AlmaLinux 9,
+      Ubuntu 24.04 and Debian 13. On Debian and Ubuntu the Ansible role also tells <code>needrestart</code> to leave running commands
       alone: after any apt install it restarts services, and would kill a command that is running at the time.</p>
   </div>
 
@@ -379,15 +379,18 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <ul>
       <li>the reboot limit says no. Root can ignore it for one run:
         <code>sudo upkeep run reboot --ignore-reboot-limit</code>;</li>
-      <li>another program keeps the machine from shutting down, as rpm and apt do while they install something.
-        <code>systemd-inhibit --list</code> shows it.</li>
+      <li>another of root's programs keeps the machine from shutting down, as apt does while it installs something.
+        <code>systemd-inhibit --list</code> shows it. rpm, and so dnf, does that only with the package
+        <code>rpm-plugin-systemd-inhibit</code>. The Ansible role installs it. Without it the agent may reboot the machine
+        in the middle of a <code>dnf upgrade</code> that somebody else started.</li>
     </ul>
     <p><b>The machine needs that reboot until it has booted again,</b> whoever reboots it. <code>upkeep status</code> shows
       it. The next run that gets to a reboot step does it, also if its own steps didn't ask for one. Until then, a
       run of a job with a reboot step ends as "reboot pending" and not as "succeeded" or "nothing to do".</p>
     <p><b>If the machine is back later than <code>boot_timeout</code>,</b> 15 minutes by default, the run goes on, with a
       warning that says how long it was away. The closing check decides whether the machine is well. If it is still up
-      that long after the agent asked for the reboot, the agent is blocked.</p>
+      that long after the agent asked for the reboot, the agent is blocked, if it still runs: see
+      <a href="#failures">when something fails</a>.</p>
   </div>
 
   <div class="sub" id="results">
@@ -480,11 +483,11 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <h3>On the machine</h3>
     <p>Root on the machine asks the agent with <code>upkeep</code>:</p>
     <div class="tw"><table>
-      <tr><td><code>upkeep run &lt;job&gt;</code></td><td>Starts a job, and shows its output until it ends</td></tr>
+      <tr><td><code>upkeep run &lt;job&gt;</code></td><td>Starts a job, and shows its output until it ends. With <code>--ignore-reboot-limit</code>, this run may reboot the machine whatever the reboot limit says</td></tr>
       <tr><td><code>upkeep watch</code></td><td>Shows the job that is running, from any terminal, with what it did before</td></tr>
       <tr><td><code>upkeep abort</code></td><td>Stops that job, and shows how it puts things back</td></tr>
       <tr><td><code>upkeep unblock</code></td><td>Runs the closing check of the job that blocked the agent, and unblocks it if that passes</td></tr>
-      <tr><td><code>upkeep status</code></td><td>What is running, why it doesn't get on if it doesn't, whether the agent is blocked and why, and how each job ended last</td></tr>
+      <tr><td><code>upkeep status</code></td><td>What is running, why it doesn't get on if it doesn't, whether the agent is blocked and why, whether the machine still needs a reboot, and how each job ended last</td></tr>
     </table></div>
 <pre><code>$ sudo upkeep run patch
 02:00:00 patch #15 started, asked for by kabs as root
@@ -510,7 +513,7 @@ patch         #15       2026-12-16 03:02:11  blocked: step post-check, try 120 i
       <li><b>Ctrl+C only stops the watching,</b> and so does a dropped connection. The job carries on. If it hadn't
         started yet, because the agent hangs or its disk does, it doesn't start any more.</li>
       <li><b>The exit code</b> is 0 if it went well, also with a reboot pending or nothing to do; 1 if it didn't or was
-        refused; 2 if the agent couldn't be asked or stopped answering; 130 after Ctrl+C. The agent
+        refused; 2 if the agent couldn't be asked or stopped answering, as when the job reboots the machine; 130 after Ctrl+C. The agent
         has 30 seconds to begin its answer.</li>
       <li><b>An unblock is a run of its own,</b> such as patch #16, with only the closing check, or without any if the job
         had none when it blocked the agent. Patch #15 stays Blocked in the history. <code>upkeep abort</code> stops the check, and the agent stays
@@ -737,6 +740,9 @@ $ sudo upkeep-agent check-config
       again. The closing check and the steps that put something back lose no time of their <code>retry</code> when the
       agent was away. Any other step isn't tried again later than its <code>retry</code> says: after the patch has
       started, it has failed.</li>
+    <li><b>The machine hangs while it shuts down for a reboot.</b> systemd has stopped the agent by then, so
+      <code>upkeep status</code> says that it doesn't answer. <code>systemctl list-jobs</code> shows which service systemd
+      waits for. Once the machine has booted, the run goes on by itself.</li>
     <li><b>A run is held up before the patch,</b> for more than 15 minutes in all, because the agent was away or the disk
       was full. It ends as Deferred, and what was done is put back: its checks are old, and it may be the middle of the
       day. The same goes for a step that failed and then missed its next try because the run stood still, however short

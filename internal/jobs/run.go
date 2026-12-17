@@ -268,10 +268,11 @@ func (r *Run) due(now time.Time) {
 	}
 	if r.Try == 1 {
 		r.StepSince, r.Steps[r.Step].Started, r.Lost = now, now, 0
-		if r.atReboot() {
-			r.mayReboot(now)
-		}
-	} else if since(&r.StepSince, now) > r.Plan.Steps[r.Step].For+slack {
+	}
+	switch {
+	case r.atReboot():
+		r.mayReboot(now)
+	case r.Try > 1 && since(&r.StepSince, now) > r.Plan.Steps[r.Step].For+slack:
 		r.takeBack()
 		r.missed(now)
 	}
@@ -358,6 +359,9 @@ func (r *Run) takeBack() {
 	}
 	r.Try--
 	r.Steps[r.Step].Tries = r.Try
+	if r.atReboot() { // the machine is still up, however often the agent has asked
+		r.Try = 0
+	}
 	if r.Try == 0 { // the step hasn't started
 		r.Steps[r.Step] = StepRecord{Commands: r.Steps[r.Step].Commands}
 	}
@@ -755,14 +759,16 @@ func (r *Run) giveUp(now time.Time) {
 
 // rebooted ends what was going on when the machine went down without the agent's doing. Nothing is tried again.
 func (r *Run) rebooted(bootID string, now time.Time) {
+	if r.Result != "" { // it had ended, and its boot ID says that the reboot it may still have needed has happened
+		return
+	}
 	const why = "the machine rebooted, and not because the agent rebooted it"
 	if r.Running && !r.begun {
 		r.takeBack()
 	}
 	started := r.Try > 0
-	r.BootID, r.Running, r.RebootBy, r.Pending, r.WaitUntil = bootID, false, "", nil, time.Time{}
+	r.BootID, r.Running, r.RebootBy, r.WaitUntil = bootID, false, "", time.Time{}
 	switch {
-	case r.Result != "":
 	case started:
 		r.Steps[r.Step].failed(why, now)
 		r.failed(r.where(now)+why, r.Held, now)

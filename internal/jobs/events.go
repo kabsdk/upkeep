@@ -18,6 +18,8 @@ type Event struct {
 	By     string // who asked for it, if somebody did
 	Bad    bool   // something failed, or passed with a warning
 	Result Result // how the run ended; only its last event has one
+	// The agent has asked for the machine's reboot, so this may be the last thing it says before that.
+	Reboots bool
 	// The run that blocked the agent, if this one is to unblock it.
 	Unblocks *runner.RunID
 	// The run that blocks the agent now that this one has unblocked it from another.
@@ -87,7 +89,8 @@ func (r *Run) news(now time.Time) []Event {
 			if r.RebootBy != s.Name {
 				why = ", because " + r.rebootAsked() + " asked for it"
 			}
-			add(s.Name, false, "step %s: the machine reboots now%s. The run goes on after the boot", s.Name, why)
+			add(s.Name, false, "step %s: the agent asks systemd to reboot the machine%s. The run goes on after the boot", s.Name, why)
+			all[len(all)-1].Reboots = true
 		}
 	case r.Running && (!was.Running || r.Command != was.Command):
 		what := "step " + s.Name

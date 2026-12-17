@@ -525,7 +525,7 @@ async function reboot(r,pi,p,a,g){
  setConn(a,'online',`reconnected after its reboot (${el(took)}), boot_id ${a.boot}`);
  if(a.kind==='upkeep'){srvUp=now();for(const m of all())if(m!==a&&m.joinT<=now()&&up(m)){m.connT=now()+rnd(2,40)*1000;m.cev.unshift([now(),'reconnected: the Upkeep server restarted'])}act('conn',`The Upkeep server restarted: ${aL(a)} rebooted. All agents reconnected within 40 s.`)}
  put(r,pi,'ag','reconnected; sent the spooled output');
- if(took>15*MIN)return {st:'failed',note:`back after ${el(took)}, past boot_timeout 15m`};
+ if(took>15*MIN)return {exit:0,note:`back after ${el(took)}; warning: boot_timeout is 15m`};
  return {exit:0,note:`back after ${el(took)}`};
 }
 async function postCheck(r,pi,p,a,d,g){
@@ -1216,7 +1216,7 @@ function board(g,mini,N){
 }
 let RV={};
 const jH=(a,j)=>`#/agent/${a.id}/${encodeURIComponent(j)}`;
-const goneH=a=>`<div class="note bad"><div><b>Not back from its reboot after ${TL(a.rbT)}.</b>${a.grp?' It keeps the lease, so no other member goes down.':''}<br>Look at its console. Once it is back, run there: <code>sudo upkeep unblock</code></div></div>`;
+const goneH=a=>`<div class="note bad"><div><b>Not back from its reboot after ${TL(a.rbT)}.</b>${a.grp?' It keeps the lease, so no other member goes down.':''}<br>Look at its console. Once it is back, the run goes on by itself.</div></div>`;
 const mark=(x,q)=>{let o='',i=0,l=x.toLowerCase(),j;while((j=l.indexOf(q,i))>=0){o+=esc(x.slice(i,j))+'<mark>'+esc(x.slice(j,j+q.length))+'</mark>';i=j+q.length}return o+esc(x.slice(i))};
 const findN=()=>{const n=document.querySelectorAll('#o-log mark').length;$('#o-n').textContent=n?`${Math.min(RV.hit+1,n)} of ${n}`:'no match'};
 function findGo(d){const M=[...document.querySelectorAll('#o-log mark')];if(!M.length){if(RV.q)findN();return}RV.hit=(RV.hit+d+M.length)%M.length;M.forEach((m,i)=>m.classList.toggle('on',i===RV.hit));const log=$('#o-log'),m=M[RV.hit];log.scrollTop+=m.getBoundingClientRect().top-log.getBoundingClientRect().top-log.clientHeight/3;findN()}

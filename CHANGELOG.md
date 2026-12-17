@@ -5,13 +5,13 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 ## Unreleased
 
 - The agent reboots the machine at a job's reboot step and carries on after the boot. It skipped every reboot before. It
-  keeps to `reboot_limit`, and waits for another time while a package manager installs something. What keeps it from
-  rebooting only skips the reboot, and the run says what that was.
+  keeps to `reboot_limit`, and waits for another time while a package manager installs something; for rpm that takes the
+  package `rpm-plugin-systemd-inhibit`. What keeps it from rebooting only skips the reboot, and the run says what that was.
 - A reboot that a step asked for stays pending until the machine has booted again, and `upkeep status` shows it (decision
   29). A later run of a job with a reboot step does it, or ends as "reboot pending" too.
 - `upkeep run <job> --ignore-reboot-limit`, for root and for that run only (decision 30).
 - A machine that comes back later than `reboot_limit.boot_timeout` gives the run a warning. The spec said Blocked
-  (decision 30). A machine that is still up by then blocks the agent.
+  (decision 30). A machine that is still up by then, with the agent still running, blocks the agent.
 - `runs.max_output` works: a run keeps the first and the last half of that, and the last 4KB of each command. The middle is
   cut, also while a command is still writing. A script that loops doesn't fill the disk any more. The file and the job log
   say how much is missing.

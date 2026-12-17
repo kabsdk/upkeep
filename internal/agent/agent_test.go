@@ -188,6 +188,12 @@ func TestNotices(t *testing.T) {
 			t.Errorf("%+v", last)
 		}
 	}
+	for _, reboots := range []bool{true, false} {
+		s.hub.Event(jobs.Event{Run: patch15, Text: "it goes on", Reboots: reboots})
+		if last := s.hub.last[len(s.hub.last)-1]; last.Reboots != reboots {
+			t.Errorf("%+v", last)
+		}
+	}
 	// It unblocked the agent from one run, and another one still blocks it.
 	var last Message
 	s.hub.Event(jobs.Event{Run: patch15, Text: "it ended", Result: jobs.Blocked, StillBlocks: &runner.RunID{Job: "k3s", Number: 3}})

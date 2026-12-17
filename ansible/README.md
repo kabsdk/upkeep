@@ -71,7 +71,29 @@ them hold the lease. The agent can't know that a script takes the machine down, 
 The machine needs systemd 237 or newer and the D-Bus system bus, which every ordinary install has. On a minimal Debian
 or Ubuntu without one, the role installs `dbus`. There it also writes `/etc/needrestart/conf.d/upkeep.conf`:
 `needrestart` restarts services after every apt install, also those of `unattended-upgrades`, and would otherwise kill a
-command that is running at the time. The role is tested on AlmaLinux 9 and Ubuntu 24.04.
+command that is running at the time. On AlmaLinux and its like it installs `rpm-plugin-systemd-inhibit`, so that the agent
+doesn't reboot the machine while rpm installs something. The role is tested on AlmaLinux 9 and Ubuntu 24.04.
+
+**Reboots.** A job with a reboot step reboots the machine, also while a play runs on it. The play then fails, or the machine
+is unreachable for it: run it again after the boot. Unless the config says otherwise, the agent may reboot at any time, 2
+hours after the last boot. This keeps it to the night, in the machine's local time. Don't run plays then.
+
+```yaml
+upkeep_agent_settings:
+  reboot_limit: {window: "02:00-05:00"}
+```
+
+On a distribution that keeps the journal in memory, such as AlmaLinux, each reboot empties it, and with it the agent's log of
+who started which job. The role leaves that as it is, because it is a setting of the whole machine. To keep the journal:
+
+```yaml
+- name: Create the directory that makes journald keep the journal on disk
+  ansible.builtin.file: {path: /var/log/journal, state: directory, mode: "2755", owner: root, group: systemd-journal}
+  register: journal_directory
+- name: Restart journald to use it
+  ansible.builtin.systemd_service: {name: systemd-journald, state: restarted}
+  when: journal_directory is changed
+```
 
 **When the agent restarts.** The role restarts it when its program, config or service changed, when `upkeep status` says
 that it runs with an older one, as after a run that was cut off, and when it hasn't answered in 30 seconds. `--check`
@@ -81,7 +103,8 @@ shows what the journal says about it.
 **An update.** The role runs a new agent program once before it installs it, from Ansible's temporary directory on the
 machine, to see whether it can use the config that the run would write. If not, the old program, its config and the
 running agent stay as they are. If that directory is on a file system that is mounted `noexec`, set another one with
-`ansible_remote_tmp`.
+`ansible_remote_tmp`. It doesn't check the agent's own files: an older agent may refuse what a newer one wrote, and then
+doesn't start. Install the newer one again.
 
 The inventory name is the agent's name, and must be its full DNS name. Install the jobs' scripts before the role
 runs: the agent refuses a command whose file isn't there, isn't root's, or can be written by anyone but root.

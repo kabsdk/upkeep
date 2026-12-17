@@ -285,7 +285,7 @@ changed in the UI too, and Upkeep isn't tied to Ansible.
   read output, change a schedule. The UI is a client of the API, so each of
   these is also in `upkeepctl`.
 - **Root on the machine** keeps what only root may do: `upkeep unblock`,
-  `upkeep lease clear` and overriding the reboot limit (decisions 4, 9, 11).
+  `upkeep lease clear` and ignoring the reboot limit (decisions 4, 9, 30).
 - **Why:**
   - What Upkeep may run, and on which machines, is decided in files that root
     on each machine controls. Someone with only the UI can't add a machine or
@@ -683,7 +683,7 @@ Decided by the owner, 17 December 2026.
   took 20 minutes. And the agent can only measure it by the machine's clock, which
   may be wrong right after a boot.
 - **What is blocked:** a machine that is still up `boot_timeout` after the agent
-  asked for the reboot. Nobody knows what state it is in.
+  asked for the reboot, if the agent still runs. Nobody knows what state it is in.
 - **`upkeep run <job> --ignore-reboot-limit`** is how root reboots sooner than the
   limit allows. It counts for that run only, and the job log says who asked for it.
   The Upkeep server has no way to ask for it.

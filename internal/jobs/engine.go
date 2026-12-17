@@ -35,6 +35,7 @@ type commands interface {
 	Trim(run runner.RunID, limit int64) (int64, error)
 	Trimmed(run runner.RunID) error
 	Reboot(ctx context.Context) (asked bool, err error)
+	GoingDown(ctx context.Context) bool
 }
 
 // Engine runs the agent's jobs, one at a time.
@@ -46,6 +47,7 @@ type Engine struct {
 	log      *slog.Logger
 	bootID   string
 	uptime   func() (time.Duration, error)
+	zone     string // the file with the machine's time zone
 	watcher  Watcher
 	locked   *os.File // held open for its lock
 
@@ -115,7 +117,8 @@ func Open(ctx context.Context, cfg *agentconfig.Config, r *runner.Runner, log *s
 	if err != nil {
 		return nil, err
 	}
-	return open(&Engine{life: ctx, state: agentconfig.StateDir, cfg: cfg, commands: r, log: log, watcher: w, bootID: strings.TrimSpace(string(b)), uptime: uptime})
+	return open(&Engine{life: ctx, state: agentconfig.StateDir, cfg: cfg, commands: r, log: log, watcher: w, bootID: strings.TrimSpace(string(b)), uptime: uptime,
+		zone: "/etc/localtime"})
 }
 
 func open(e *Engine) (*Engine, error) {
@@ -621,6 +624,8 @@ func (e *Engine) resume() error {
 	}
 	was := r.snapshot()
 	switch rebooting := r.Running && r.atReboot(); {
+	case rebooting && r.BootID == e.bootID && e.commands.GoingDown(e.life):
+		r.begun = true
 	case rebooting && r.BootID == e.bootID:
 		r.rebootAgain(time.Now())
 	case rebooting:
@@ -701,7 +706,10 @@ func (r *Run) placed() bool {
 		return false
 	}
 	going := r.Result == "" // once it has ended, only its result counts
-	if going && (r.Running && r.Try == 0 || s.Reboot != "" && (r.Try > 0 && !r.Running || r.Try > maxReboots)) {
+	if going && r.Running && r.Try == 0 {
+		return false
+	}
+	if going && s.Reboot != "" && (r.Try > 0 && !r.Running || r.Try > maxReboots || r.Running && r.RebootBy == "" && r.Pending == nil) {
 		return false
 	}
 	switch r.Phase {

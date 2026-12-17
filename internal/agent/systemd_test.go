@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
@@ -601,7 +602,15 @@ func TestServiceBeforeReboot(t *testing.T) {
 		"\npatch #1 reboot pending after ")
 	says(t, "status", 0, "\nReboot:   pending since ", ", asked for by step patch of patch #1\n")
 
-	if _, code := sh(t, "systemctl", "is-active", "systemd-logind.service"); code == 0 {
+	_, code := sh(t, "systemctl", "is-active", "systemd-logind.service")
+	logind := code == 0
+	if logind {
+		// Somebody at the console holds one until the reboot. From systemd 257 on, logind refuses root too then.
+		write(t, "/etc/polkit-1/rules.d/49-upkeep-test.rules",
+			`polkit.addRule(function(a, s) { if (a.id.indexOf("org.freedesktop.login1.inhibit-") == 0) return polkit.Result.YES; });`, 0o644)
+		must(t, "systemctl", "restart", "polkit.service")
+		must(t, "systemd-run", "--unit=upkeep-test-console", "-p", "User=nobody", "systemd-inhibit", "--what=shutdown", "--who=kabs", "--mode=block", "sleep", "600")
+		until(t, "the lock is there", func() bool { return strings.Contains(must(t, "systemd-inhibit", "--list"), "kabs") })
 		// A package manager holds such a lock while it installs something.
 		lock := osexec.Command("systemd-inhibit", "--what=shutdown", "--who=RPM", "--why=Transaction running", "--mode=block", "sleep", "60")
 		if err := lock.Start(); err != nil {
@@ -625,7 +634,13 @@ func TestServiceBeforeReboot(t *testing.T) {
 	if err := w.cmd.Process.Signal(syscall.SIGKILL); err != nil {
 		t.Fatal(err)
 	}
-	must(t, "systemd-run", "--on-active=2s", "touch", play+"go")
+	if logind { // a kubelet takes its time, and the agent restarts meanwhile
+		write(t, "/etc/systemd/logind.conf.d/upkeep-test.conf", "[Login]\nInhibitDelayMaxSec=20\n", 0o644)
+		must(t, "systemctl", "restart", "systemd-logind.service")
+		must(t, "systemd-run", "--unit=upkeep-test-kubelet", "systemd-inhibit", "--what=shutdown", "--who=kubelet", "--mode=delay", "sleep", "600")
+		must(t, "systemd-run", "--on-active=8s", "--timer-property=AccuracySec=100ms", "systemctl", "restart", service)
+	}
+	must(t, "systemd-run", "--on-active=2s", "--timer-property=AccuracySec=100ms", "touch", play+"go")
 }
 
 func TestServiceAfterReboot(t *testing.T) {
@@ -639,10 +654,23 @@ func TestServiceAfterReboot(t *testing.T) {
 		t.Errorf("after the boot it ran %q\n%s", ran(), out)
 	}
 	log := jobLog(t, "UPKEEP_RUN=patch-3")
-	for _, want := range []string{"step reboot: the machine reboots now, because step patch of patch #1 asked for it. The run goes on after the boot\n",
+	for _, want := range []string{"step reboot: the agent asks systemd to reboot the machine, because step patch of patch #1 asked for it. The run goes on after the boot\n",
 		"the agent is back after a reboot\n", "step reboot: the machine was back after ", "patch-3: succeeded after "} {
 		if !strings.Contains(log, want) {
 			t.Errorf("the job log doesn't say %q:\n%s", want, log)
 		}
+	}
+	if strings.Count(log, "the agent asks systemd to reboot") != 1 {
+		t.Errorf("it asked more than once:\n%s", log)
+	}
+	// Where logind did it, the agent restarted while that waited for the kubelet. From systemd 257 on it refuses, because of
+	// the lock at the console, and systemd itself doesn't wait.
+	version := 0
+	if _, err := fmt.Sscanf(must(t, "systemctl", "--version"), "systemd %d", &version); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat("/etc/systemd/logind.conf.d/upkeep-test.conf"); err == nil && version < 257 &&
+		!strings.Contains(log, "the agent is back, and carries on with step reboot\n") {
+		t.Errorf("the agent didn't restart during the shutdown:\n%s", log)
 	}
 }

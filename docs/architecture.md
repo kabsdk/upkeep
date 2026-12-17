@@ -131,7 +131,7 @@ the lease" from its first step with the mark until the last one has passed.
 |---|---|---|
 | Before the first step with the lease, in a group | The peer and shared checks, then it asks the keeper for the lease | Deferred. No step with the lease has started |
 | Before a reboot | The reboot limit, and whether another program keeps the machine from shutting down. In a group, the peer checks again | Only the reboot is skipped. The steps after it run as usual, and the result is "reboot pending" |
-| After a reboot | It carries on with the next step. Back later than `boot_timeout`: a warning | Still up `boot_timeout` after the agent asked for the reboot: Blocked |
+| After a reboot | It carries on with the next step. Back later than `boot_timeout`: a warning | Still up `boot_timeout` after the agent asked for the reboot, and the agent still runs: Blocked |
 | After the last step with the lease, in a group | The shared checks, as part of that step and retried with it. Then it gives the lease back | Blocked |
 
 **The closing check** is the last step with the lease, such as `post-check`.
@@ -304,7 +304,7 @@ as caught up.
 systemd itself may be updated in the middle of a command, and the D-Bus bus
 restarted: the command carries on, and the agent asks again. The agent needs
 systemd 237 or newer and the D-Bus system bus. It is tested with systemd 252
-(AlmaLinux 9) and 255 (Ubuntu 24.04).
+(AlmaLinux 9), 255 (Ubuntu 24.04) and 257 (Debian 13).
 
 `needrestart`, which Ubuntu runs after each apt install, also those of
 `unattended-upgrades`, restarts services that use a library that was replaced.
@@ -414,10 +414,10 @@ it, it is blocked. Otherwise the run has failed, and the undo steps run.
 - `min_uptime`: no reboot sooner than this after the last boot. 2 hours unless the
   config says otherwise.
 - `window`, such as `02:00-05:00`: no reboot outside it. It is in the machine's
-  local time, may cross midnight, and ends at its second time. None unless the config
-  has one.
+  local time, may cross midnight, and ends at its second time. Another time zone counts
+  at once, without a restart of the agent. None unless the config has one.
 - The agent checks both again right before it asks for the reboot. If the disk was
-  full until the window had closed, the machine doesn't reboot.
+  full or the agent was away until the window had closed, the machine doesn't reboot.
 - Root can ignore the limit for one run, with
   `upkeep run <job> --ignore-reboot-limit` ([decision 30](decisions.md)). The job log
   says so. The Upkeep server can't ask for that.
@@ -425,9 +425,12 @@ it, it is blocked. Otherwise the run has failed, and the undo steps run.
 **A reboot that can't be now is skipped**, whatever the reason, and the steps after it
 run. Besides the limit, that is so when:
 
-- another of root's programs keeps the machine from shutting down, as rpm and apt do
-  while they install something: a `block` lock of `systemd-inhibit` for `shutdown`.
-  The run says which program it is, and `--ignore-reboot-limit` doesn't change it;
+- another of root's programs keeps the machine from shutting down: a `block` lock of
+  `systemd-inhibit` for `shutdown`. apt holds one while it installs something. rpm, and
+  so dnf, does only with the package `rpm-plugin-systemd-inhibit`, which a small install
+  leaves out. The Ansible role installs it. The run says which program it is, and
+  `--ignore-reboot-limit` doesn't change it. No other user can hold up the reboot like
+  that;
 - systemd refuses, or can't be reached for a minute.
 
 **How long a reboot may take** is `boot_timeout`, 15 minutes unless the config says
@@ -436,10 +439,15 @@ otherwise ([decision 30](decisions.md)):
 - If the machine is back later than that, the run goes on, with a warning that says
   how long it was away. The closing check decides whether the machine is well.
 - If it is still up that long after the agent asked for the reboot, the agent is
-  blocked: the machine may be half shut down.
-- If the agent restarts meanwhile, and the boot ID is still the same, it asks again,
-  three times in all. Then it is blocked. Some containers have the boot ID of their
-  host, and would reboot for ever.
+  blocked: the machine may be half shut down. `upkeep status` says until when it waits.
+- systemd stops the agent early in a shutdown. If that hangs later, because another
+  service doesn't stop, nothing is blocked: `upkeep` says that the agent doesn't answer,
+  `systemctl list-jobs` shows what systemd waits for, and the run goes on after the boot.
+- If the agent restarts meanwhile, and the machine is on its way down, it goes on
+  waiting. If it isn't, the run is back at right before the reboot: the limit, the lease
+  and the 15 minutes of [decision 28](decisions.md) count again, and then it asks again,
+  three times in all. Then it is blocked. Some containers have the boot ID of their host,
+  and would reboot for ever.
 
 **A pending reboot is the agent's,** not the run's
 ([decision 29](decisions.md)). When a run ends and a reboot that was asked for
@@ -448,7 +456,8 @@ asked for it, when, and the boot ID. It is pending until the machine has another
 boot ID, whoever rebooted it.
 
 - `upkeep status`, the metrics and the UI show it by itself, beside how each job
-  ended last. If more than one run asked, they show the first.
+  ended last. If more than one run asked, they show the first. Once the machine has
+  rebooted, a run that said that it still needs to shows as "rebooted since".
 - `reboot: if_requested` reboots for it too, as if a step of this run had exited
   10.
 - A run of a job with a reboot step that would end as Succeeded or Nothing to do

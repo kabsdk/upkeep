@@ -27,10 +27,11 @@ const upkeepUsage = `Usage, as root:
   upkeep watch      show the output of the job that is running, until it ends
   upkeep abort      stop the job that is running, and put back what it did
   upkeep unblock    run the closing check of the job that blocked the agent; if it passes, the agent takes every job again
-  upkeep status     show what is running, whether the agent is blocked, and how each job ended last
+  upkeep status     show what is running, whether the agent is blocked or the machine needs a reboot, and how each job ended last
   upkeep version    print the version
 
-It ends with exit code 0 if that went well, 1 if it didn't or was refused, and 2 if the agent couldn't be asked.
+It ends with exit code 0 if that went well, 1 if it didn't or was refused, and 2 if the agent couldn't be asked or has
+stopped answering, as when the job reboots the machine.
 `
 
 const ignoreLimit = "--ignore-reboot-limit"
@@ -71,7 +72,7 @@ func upkeep(args []string, stdout, stderr io.Writer) int {
 
 // ask asks the agent, and shows its answer until the run has ended.
 func ask(ctx context.Context, socket string, req agent.Request, stdout, stderr io.Writer) int {
-	run, code := "", 1
+	run, code, reboots := "", 1, false
 	err := agent.Ask(ctx, socket, req, func(m agent.Message) {
 		switch m.Kind {
 		case agent.Output:
@@ -95,7 +96,7 @@ func ask(ctx context.Context, socket string, req agent.Request, stdout, stderr i
 			if run == "" {
 				m.Text = m.Run + " " + m.Text
 			}
-			run = m.Run
+			run, reboots = m.Run, m.Reboots
 			fmt.Fprintln(stdout, m.At.Local().Format(time.TimeOnly), plain(m.Text))
 		}
 	})
@@ -129,6 +130,9 @@ func ask(ctx context.Context, socket string, req agent.Request, stdout, stderr i
 			starts = "If the job still runs, abort it again: sudo upkeep abort\n"
 		}
 		fmt.Fprintf(stderr, "upkeep: %v, as when it restarts\n%sWhy it stopped:  %s\n", err, starts, seeLog)
+	case errors.Is(err, agent.ErrCutOff) && reboots:
+		fmt.Fprintf(stderr, "upkeep: the machine reboots, and %s after the boot\nTo see it then:          sudo upkeep watch\n"+
+			"To see how it has ended: sudo upkeep status\n", goesOn)
 	case errors.Is(err, agent.ErrCutOff):
 		fmt.Fprintf(stderr, "upkeep: %v, as when it restarts; %s if its first command had started\nTo see whether it does: sudo upkeep status\n"+
 			"To see it again:        sudo upkeep watch\nWhy it stopped:         %s\n", err, goesOn, seeLog)
@@ -197,6 +201,8 @@ func show(to io.Writer, s agent.Status) {
 	}
 	if p := s.Reboot; p != nil {
 		fmt.Fprintf(to, "Reboot:   pending since %s, asked for by step %s of %s\n", at(p.Since), p.Step, p.Run.Title())
+		fmt.Fprintln(to, "          The next run that gets to a reboot step does it. To do it now: sudo upkeep run JOB --ignore-reboot-limit,\n"+
+			"          with a job that has one, or sudo systemctl reboot")
 	}
 	if s.Changed != "" {
 		fmt.Fprintln(to, "Changed: ", s.Changed)
@@ -213,6 +219,9 @@ func show(to io.Writer, s agent.Status) {
 		if !l.Ended.IsZero() {
 			ended = at(l.Ended)
 		}
+		if l.Rebooted && l.Result == jobs.RebootPending {
+			l.Why = "" // it only says that the machine still needs a reboot
+		}
 		for _, s := range []string{string(l.Result) + jobs.WithWarning(l.Warned), plain(l.Why)} {
 			if s != "" {
 				result = append(result, s)
@@ -220,6 +229,9 @@ func show(to io.Writer, s agent.Status) {
 		}
 		if l.Unblocked != nil {
 			result[0] += ", unblocked since by " + l.Unblocked.Title()
+		}
+		if l.Rebooted {
+			result[0] += ", rebooted since"
 		}
 		fmt.Fprintf(t, "%s\t#%d\t%s\t%s\n", l.Job, l.Run.Number, ended, strings.Join(result, ": "))
 	}

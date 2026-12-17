@@ -294,11 +294,11 @@ func TestRebootLimit(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		now, err := time.ParseInLocation("15:04", c.at, time.Local)
+		now, err := time.ParseInLocation("15:04", c.at, time.FixedZone("", 9*60*60))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if why := cfg.RebootLimit.WhyNot(now.UTC(), c.up); why != c.why {
+		if why := cfg.RebootLimit.WhyNot(now, c.up); why != c.why {
 			t.Errorf("{%s} at %s, up for %s: %q, want %q", c.limit, c.at, c.up, why, c.why)
 		}
 	}
