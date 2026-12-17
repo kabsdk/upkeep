@@ -218,20 +218,15 @@ func TestGroupDownBeforeTheReboot(t *testing.T) {
 // one group in the middle of their runs, and both are down.
 func TestGroupHearsItInTime(t *testing.T) {
 	for _, c := range []struct {
-		name, steps string
-		until       func(one *member, hears func())
+		name, job, steps string
+		until            func(one *member, hears func())
 	}{
-		{"during the peer checks before the reboot", "pre-check pre-check patch=10 peer app02", func(one *member, hears func()) {
+		{"during the peer checks before the reboot", "patch", "pre-check pre-check patch=10 peer app02", func(one *member, hears func()) {
 			one.nth("peer app02", 1, func() { time.AfterFunc(0, hears) })
 			time.Sleep(time.Hour)
 		}},
-		{"while the disk is full", "pre-check pre-check patch=10", func(one *member, hears func()) {
-			one.fills("runs/patch-1/run.json")
-			time.Sleep(3 * time.Minute)
-			hears()
-			time.Sleep(time.Second)
-			one.room()
-		}},
+		{"while the disk is full, before the reboot", "patch", "pre-check pre-check patch=10", fullDisk("patch")},
+		{"while the disk is full, before a command", "k3s", "pre-check drain patch=10", fullDisk("k3s")},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -249,7 +244,7 @@ func TestGroupHearsItInTime(t *testing.T) {
 				joins(nil)
 				one.cmds.exits["patch"] = []int{10}
 				one.cmds.takes, two.cmds.takes = 10*time.Second, 2*time.Hour
-				id := one.start("patch")
+				id := one.start(c.job)
 				two.start("move")
 				time.Sleep(25 * time.Second) // one patches
 				two.has("for move #1")
@@ -267,6 +262,16 @@ func TestGroupHearsItInTime(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func fullDisk(job string) func(one *member, hears func()) {
+	return func(one *member, hears func()) {
+		one.fills("runs/" + job + "-1/run.json")
+		time.Sleep(3 * time.Minute)
+		hears()
+		time.Sleep(time.Second)
+		one.room()
 	}
 }
 

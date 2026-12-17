@@ -475,3 +475,22 @@ func TestByHandBlockedMeanwhile(t *testing.T) {
 		one.has("")
 	})
 }
+
+// While root asks for the lease, the machine hears of a job's lease that it had forgotten. Root's was never there, so the
+// unblock ends all of it.
+func TestByHandAskedAndBlocked(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := newGroup(t, 2)
+		defer n.down()
+		one := n.all[0]
+		n.set(func(n *network) { n.cut = n.all[1].name })
+		time.AfterFunc(10*time.Second, func() {
+			n.deliver(lease.Message{Kind: lease.Open, Block: one.cfg.Group.Hash(), From: n.all[1].name, To: one.name,
+				Lease: lease.Lease{ID: "old", Run: runner.RunID{Job: "k3s", Number: 1}, By: "root", Since: time.Now()}})
+		})
+		one.hand(one.Take, Deferred, "the machine doesn't have the lease: the agent is blocked by k3s #1, ")
+		n.set(func(n *network) { n.cut = "" })
+		one.unblocks(t)
+		one.has("")
+	})
+}

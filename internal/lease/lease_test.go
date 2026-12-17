@@ -444,6 +444,14 @@ func TestOtherBlock(t *testing.T) {
 			t.Errorf("%s: ldap02 noted it all the same", name)
 		}
 	}
+	// After a boot it may have the lease still: the other block doesn't say that anybody else has it.
+	again := newNet(t, "ldap01", "ldap02")
+	again.got("ldap01")
+	again.machines["ldap02"].Group.Block = "another"
+	again.boots("ldap01")
+	if one := again.machines["ldap01"]; !strings.Contains(one.Waits(), "group block") || one.Third() != "" {
+		t.Errorf("it waits for %q, and a third one: %q", one.Waits(), one.Third())
+	}
 	// A lease that was noted with the old block is still noted, and a machine hears of it also with another.
 	n := newNet(t, "ldap01", "ldap02")
 	n.got("ldap01")
