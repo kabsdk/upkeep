@@ -439,8 +439,9 @@ them on 15 December 2026. The full text is in
    has passed, exit 11 means go on and 12 is a failure.
 4. **The closing check** is the last step with the lease, with `retry`, which
    also says that it may run again. Once a step with the lease has started a
-   command, the lease never ends without this check: not at the end, not when a run ends early, and not by `upkeep unblock`,
-   which runs the same step. The owner added on 16 December 2026: if the config
+   command, the lease never ends without this check: not at the end, not when a
+   run ends early, and not by `upkeep unblock`, which runs the same step. The
+   owner added on 16 December 2026: if the config
    has lost the check that the job had when it blocked the agent, the unblock is
    refused. Only if the job had none when it blocked the agent is it unblocked
    unchecked.
