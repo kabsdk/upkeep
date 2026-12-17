@@ -230,7 +230,10 @@ func TestRun(t *testing.T) {
 		{"not now, after it", "k3s", exits{"uncordon": {12, 12}}, "", "", "pre-check drain patch patch uncordon=12 30s uncordon=12", Blocked,
 			"step uncordon, try 2 in 32s: command 06, /uncordon: exit code 12 (not now), but the run is past its point of no return, step patch"},
 		{"nothing to do isn't healthy", "patch", exits{"post-check": {11}}, "", "", "pre-check pre-check patch post-check=11 30s post-check", Succeeded, ""},
-		{"nothing to do, in the closing check before any change", "move", exits{"post-check": {11, 11}}, "", "", "away look back post-check=11 post-check=11 30s post-check", NothingToDo, "step post-check: command 04, /post-check: exit code 11 (nothing to do)"},
+		{"nor in a job without a point of no return", "move", exits{"post-check": {11}}, "", "", "away look back post-check=11 30s post-check", Succeeded, ""},
+		{"nor is not now", "move", exits{"post-check": {12}}, "", "", "away look back post-check=12 30s post-check", Succeeded, ""},
+		{"nor is not now, until its tries are used up", "move", exits{"post-check": {12, 12}}, "", "", "away look back post-check=12 30s post-check=12", Blocked,
+			"step post-check, try 2 in 32s: command 05, /post-check: exit code 12 (not now), but the closing check passes only with 0 or 10"},
 		{"not now, without the lease, after it", "quiet", exits{"report": {12}}, "", "", "silence hold pre-check patch post-check report=12 unsilence release", Failed,
 			"step report: command 06, /report: exit code 12 (not now), but the run is past its point of no return, step patch"},
 		{"not now, without the lease", "backup", exits{"copy": {12}}, "", "", "dump copy=12", Deferred, "step copy: command 02, /copy: exit code 12 (not now)"},
@@ -1061,11 +1064,11 @@ func TestRandomRuns(t *testing.T) {
 					fail("step %s starts after the run stood still for %s", name, stood)
 				}
 				if r.Phase == Forward && step == n {
-					turned = !patched && (code == exitNothing || code == exitNotNow)
+					turned = !patched && (code == runner.ExitNothing || code == runner.ExitNotNow)
 					patched = true
 				}
 				if withLease {
-					leased, closed = true, step == r.Plan.Closing && (code == 0 || code == exitReboot)
+					leased, closed = true, step == r.Plan.Closing && (code == 0 || code == runner.ExitReboot)
 				}
 			}
 			trace = append(trace, fmt.Sprintf("%s=%d", name, code))

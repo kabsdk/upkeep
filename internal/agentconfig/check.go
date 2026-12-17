@@ -703,10 +703,8 @@ func checkPaths(c *Config, f Files, r *Report) {
 			break // the other one says the same
 		}
 	}
-	if cleanPath(r, "local_socket", c.LocalSocket) {
-		if err := f.writableFile(c.LocalSocket, fs.ModeSocket); err != nil {
-			r.problem("local_socket", "%v; the agent writes here as root", about(c.LocalSocket, err))
-		}
+	if err := f.writableFile(Socket, fs.ModeSocket); err != nil {
+		r.problem("", "%v; the agent makes its socket here, as root", about(Socket, err))
 	}
 	t := c.Metrics.Textfile
 	if t == "" {

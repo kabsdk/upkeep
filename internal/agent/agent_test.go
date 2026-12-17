@@ -218,6 +218,21 @@ func TestWatch(t *testing.T) {
 	}
 }
 
+// Ansible waits for the answer, so there has to be an end to it.
+func TestStatusWithoutAnswer(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "agent.sock")
+	l, err := listen(socket) // and nobody who takes the connection
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	defer func(was time.Duration) { statusTime = was }(statusTime)
+	statusTime = 50 * time.Millisecond
+	if err := Ask(t.Context(), socket, Request{Do: DoStatus}, nil); !errors.Is(err, ErrNoAnswer) || !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Errorf("err = %v", err)
+	}
+}
+
 func TestStatus(t *testing.T) {
 	f := &fakeEngine{changed: "agent.yaml has changed"}
 	_, socket, _ := serving(t, f)

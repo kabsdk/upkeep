@@ -11,6 +11,7 @@
       "number": 8
     },
     "why": "step patch: command 03, /patch: exit code 1",
-    "since": "2000-01-01T01:00:03.5+01:00"
+    "since": "2000-01-01T01:00:03.5+01:00",
+    "closing": "post-check"
   }
 }

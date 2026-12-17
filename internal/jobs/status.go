@@ -42,6 +42,7 @@ type LastRun struct {
 	Result    Result        `json:"result,omitempty"`
 	Why       string        `json:"why,omitempty"`
 	Ended     time.Time     `json:"ended,omitzero"`
+	Warned    []string      `json:"warned,omitempty"`    // the steps that passed with a warning
 	Unblocked *runner.RunID `json:"unblocked,omitempty"` // the run that unblocked the agent after it
 }
 
@@ -55,7 +56,7 @@ func (e *Engine) Status() (Status, error) {
 		s.Blocked = &blocked
 	}
 	if c := e.agent.Current; c != nil {
-		id := *c
+		id := c.RunID
 		s.Running = &Running{Run: id, Stuck: e.stuck}
 		if r, err := e.load(id); err == nil {
 			step := r.Steps[r.Step]
@@ -93,7 +94,7 @@ func (e *Engine) lastRun(job string, numbers []uint64) LastRun {
 				l.Unblocked = &id
 			}
 		default:
-			l.Run, l.Result, l.Why, l.Ended = &id, r.Result, r.Why, r.Ended
+			l.Run, l.Result, l.Why, l.Ended, l.Warned = &id, r.Result, r.Why, r.Ended, r.warned()
 			return l
 		}
 	}

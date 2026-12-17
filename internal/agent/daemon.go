@@ -65,9 +65,9 @@ func Daemon(ctx context.Context, log *slog.Logger) error {
 	}
 	defer e.Close()
 	defer stop()
-	l, err := listen(r.Config.LocalSocket)
+	l, err := listen(agentconfig.Socket)
 	if err != nil {
-		return fmt.Errorf("local_socket: %w", err)
+		return fmt.Errorf("the local socket: %w", err)
 	}
 	defer l.Close()
 	log.Info("the agent is ready", "agent", r.Config.AgentName, "version", version.Version)

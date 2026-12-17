@@ -446,10 +446,13 @@ them on 15 December 2026. The full text is in
 4. **The closing check** is the last step with the lease, with `retry`, which
    also says that it may run again. The lease is never given back without it:
    not at the end, not when a run ends early, and not by `upkeep unblock`,
-   which runs the same step.
+   which runs the same step. The owner added on 16 December 2026: if the config
+   has lost the check that the job had when it blocked the agent, the unblock is
+   refused. Only if the job had none when it blocked the agent is it unblocked
+   unchecked.
 5. **What is tried again.** Only a step with `retry`.
 6. **A reboot that isn't allowed now** is skipped alone. The steps after it
-   run, and the result says "reboot pending".
+   run, and the result says "reboot pending" (decision 29).
 7. **One job at a time.** An agent that runs a job refuses another.
 
 ### 22. A run keeps its facts from before and after the change
@@ -491,10 +494,20 @@ Decided by the owner, 15 December 2026.
     resumes it.
   - **Blocked** always means that something failed, as it does for an agent.
     It says which run caused it.
-- **What clears it:** the job passes on every agent that failed, in any run or
-  through `upkeep unblock`. Or a person presses Resume anyway, with a reason.
-  Taking the agent out of the schedule, or turning the switch off, clears it
-  too. Starts that were missed aren't made up.
+- **What clears it:** the job succeeds on every agent that failed, in any run.
+  Or a person presses Resume anyway, with a reason. Taking the agent out of
+  the schedule, or turning the switch off, clears it too. Starts that were
+  missed aren't made up.
+- **What doesn't,** changed by the owner on 16 December 2026: `upkeep unblock`,
+  which cleared it at first. And, decided by the owner on 17 December 2026, a run
+  with nothing to do or with a reboot pending. They say that the machine is
+  healthy, not that the update is good. Somebody who holds a bad package back on
+  ldap01 and unblocks it would otherwise send that package to ldap02. Upkeep can't
+  know what was updated (decision 1), so a person says it with Resume.
+- **What Succeeded proves:** that the job did its work there, and that the machine
+  passed its checks afterwards. Not that it installed the same update. So whoever
+  holds a package back on one member holds it back on the others first, before the
+  job runs there again.
 - **Run now** works on a blocked schedule, because a person asks for it.
 - **Stop this run** is a button on a schedule's run. Agents that run finish,
   and no other starts. The next run isn't affected.
@@ -504,7 +517,7 @@ Decided by the owner, 15 December 2026.
     makes it worse.
   - If a failure paused the schedule, nobody could tell it from a pause that
     a person meant, and somebody would have to remember to resume it. Blocked
-    goes away with its cause.
+    goes away once the job succeeds there.
 - **What it doesn't do:** it is timing, so it isn't what keeps a group safe.
   That is still the lease.
 
@@ -590,13 +603,14 @@ Decided by the owner, 16 December 2026.
 - **Rejected:** Ctrl+C aborts the job. The unblock as a part of `patch #15`: a run
   that had ended would change afterwards.
 
-### 27. The agent's files are always in `/var/lib/upkeep`
+### 27. The agent's files and its socket are always in the same place
 
 Decided by the owner, 16 December 2026.
 
 - **No setting names another place.** The agent's state, its runs and the leases
   it keeps are in `/var/lib/upkeep` on every machine. `paths.state` and
-  `runs.spool` are gone from the config.
+  `runs.spool` are gone from the config. So is `local_socket`, also on 16
+  December 2026: the socket is `/run/upkeep/agent.sock`.
 - **Another disk** is mounted there, or at `runs` in it. The agent's unit waits
   for either (`RequiresMountsFor=/var/lib/upkeep/runs`), or the agent would start
   with an empty directory. A disk that is mounted over files in
@@ -604,6 +618,10 @@ Decided by the owner, 16 December 2026.
 - **Why:** those files say whether the machine is blocked and which run is going
   on. With a setting, a change of config could make the agent lose a run that was
   going on, or forget that it was blocked and patch again.
+- **Why the socket:** `upkeep` took its place from the config on the disk, which
+  the agent may have refused or not read yet. Then it asked in the wrong place.
+  And a path that was too long passed `check-config`, but the agent couldn't
+  listen on it.
 - **Rejected:** keep the settings, and let a run finish where it started. If both
   had changed on a blocked machine, the agent would still have forgotten it.
 
@@ -630,6 +648,27 @@ Decided by the owner, 16 December 2026.
   changed, and finishing is the way back.
 - **No setting,** until somebody needs another time.
 - **Rejected:** patch as soon as it is possible again.
+
+### 29. A pending reboot is the agent's, until the machine reboots
+
+Decided by the owner, 16 December 2026. Built with the reboots, increment 4.
+
+- **The agent writes it down** with the boot ID when a run ends and a reboot that
+  was asked for hasn't happened. It is gone once the machine has another boot ID.
+- **A later run doesn't hide it.** With nothing to do, or when all else passed, a
+  run of a job with a reboot step ends as "reboot pending". Jobs without one,
+  such as a backup, end as they would.
+- **`if_requested` reboots for it too.** Exit 11 still skips the reboot step, so a
+  script exits 10 as long as the machine needs a reboot, also if it found nothing
+  to do. `dnf-patch` does.
+- **Why:** it was a part of the run's result. `patch #15` ended as "reboot
+  pending", `patch #16` found nothing to install, and nothing said any more that
+  the machine still ran the old kernel.
+- **`reboot:` is Upkeep's own operation,** like the lease, because no script can
+  carry on after its own reboot (decision 21). A step or a job that is called
+  `reboot` is only a name.
+- **Rejected:** go on to the reboot after an exit 11. That code means that nothing
+  after it runs, and a second meaning would make it depend on an earlier run.
 
 ## Proposed: waiting for your OK
 

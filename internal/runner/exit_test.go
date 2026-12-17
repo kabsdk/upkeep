@@ -52,8 +52,11 @@ func TestEnded(t *testing.T) {
 		want                       Exit
 	}{
 		{"ok", "success", "exited", "0", env("success", "exited", "0"), Exit{Exited: true, Code: 0}},
-		{"reboot needed", "exit-code", "exited", "10", nil, Exit{Exited: true, Code: 10}},
+		{"reboot needed", "success", "exited", "10", env("success", "exited", "10"), Exit{Exited: true, Code: 10}},
+		{"failed", "exit-code", "exited", "3", nil, Exit{Exited: true, Code: 3}},
 		{"left a process", "timeout", "exited", "0", env("success", "exited", "0"), Exit{Exited: true, Code: 0,
+			Note: "it left a process behind that didn't stop for SIGTERM, and was killed 30 seconds later"}},
+		{"left a process, and needs a reboot", "timeout", "exited", "10", env("success", "exited", "10"), Exit{Exited: true, Code: 10,
 			Note: "it left a process behind that didn't stop for SIGTERM, and was killed 30 seconds later"}},
 		{"crash", "core-dump", "dumped", "SEGV", nil, Exit{Code: -1, Note: "killed by SIGSEGV"}},
 		{"SIGTERM from its own script", "success", "killed", "TERM", env("success", "killed", "TERM"), Exit{Code: -1, Note: "killed by SIGTERM"}},
@@ -61,7 +64,7 @@ func TestEnded(t *testing.T) {
 		// Whatever it exited with, it wasn't done.
 		{"stopped", "success", "killed", "TERM", stops("success"), Exit{Code: -1, Note: noteStopped}},
 		{"stopped, then exit 0", "success", "exited", "0", stops("success"), Exit{Code: -1, Note: noteStopped}},
-		{"stopped, then exit 10", "exit-code", "exited", "10", stops("success"), Exit{Code: -1, Note: noteStopped}},
+		{"stopped, then exit 10", "success", "exited", "10", stops("success"), Exit{Code: -1, Note: noteStopped}},
 		{"stopped, and didn't listen", "timeout", "killed", "KILL", stops("success"), Exit{Code: -1, Note: noteStopped}},
 		{"timeout", "timeout", "killed", "TERM", stops("timeout"), Exit{Code: -1, Note: "timed out"}},
 		{"timeout, then exit 0", "timeout", "exited", "0", stops("timeout"), Exit{Code: -1, Note: "timed out"}},

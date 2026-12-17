@@ -31,7 +31,6 @@ func machineFS() fakeFS {
 	out := newFS(m)
 	out.add("/tmp", fakeEntry{mode: fs.ModeDir | fs.ModeSticky | 0o777})
 	out.add("/run/upkeep/agent.sock", fakeEntry{mode: fs.ModeSocket | 0o600})
-	out.link("/run/upkeep/link.sock", "agent.sock")
 	out.script("/opt/venv/bin/python", "\x7fELF")
 	out.add("/opt/venv", fakeEntry{mode: fs.ModeDir | 0o777})
 	out.script("/usr/libexec/upkeep/jobs/venv-job", "#!/opt/venv/bin/python\n")
@@ -238,13 +237,8 @@ func TestProblems(t *testing.T) {
 		{"an empty window", "jobs:", "reboot_limit: {window: \"02:00-02:00\"}\njobs:", "reboot_limit.window",
 			"starts and ends at the same time"},
 		{"a tiny output limit", "jobs:", "runs: {max_output: 1KB}\njobs:", "runs.max_output", "too small"},
-		{"a relative socket", "jobs:", "local_socket: agent.sock\njobs:", "local_socket", "isn't a clean absolute path"},
-		{"a socket in a directory others can write", "jobs:", "local_socket: /tmp/agent.sock\njobs:", "local_socket",
-			"directory /tmp is writable"},
-		{"a socket that is a link", "jobs:", "local_socket: /run/upkeep/link.sock\njobs:", "local_socket",
-			"is a symbolic link"},
-
-		{"a NUL in a path", "jobs:", "local_socket: \"/run/upkeep\\0x\"\njobs:", "local_socket", "NUL"},
+		{"a relative path", "jobs:", "metrics: {textfile: upkeep.prom}\njobs:", "metrics.textfile", "isn't a clean absolute path"},
+		{"a NUL in a path", "jobs:", "metrics: {textfile: \"/run/upkeep\\0x.prom\"}\njobs:", "metrics.textfile", "NUL"},
 		{"a certificate path with ..", "jobs:", "tls: {ca: /etc/upkeep/../upkeep/tls/ca.pem}\njobs:", "tls.ca",
 			"isn't a clean absolute path"},
 		{"a script whose interpreter others can write", "run: [/usr/libexec/upkeep/jobs/dnf-check]",
@@ -424,6 +418,11 @@ func TestSteps(t *testing.T) {
 				t.Errorf("with the lease %d to %d, no return from %d, closing check %d; want %d to %d, %d, %d", from, to, j.NoReturn(), j.ClosingCheck(),
 					tc.from, tc.to, tc.noReturn, tc.closing)
 			}
+			for i, s := range j.Steps {
+				if why := j.WhyNotClosing(s.Name); (why == "") != (i == tc.closing) {
+					t.Errorf("step %s isn't the closing check: %q", s.Name, why)
+				}
+			}
 			r := Check(c, machineFS().files())
 			if !r.OK() || len(r.Warnings) != len(tc.warn) {
 				t.Fatalf("problems %v, warnings %v; want no problem and %d warnings", r.Problems, r.Warnings, len(tc.warn))
@@ -435,6 +434,29 @@ func TestSteps(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestWhyNotClosing(t *testing.T) {
+	const run, lease, retry = "run: [/x]", "lease: true, run: [/x]", "retry: {every: 30s}"
+	for _, tc := range []struct{ steps, why string }{
+		{"{name: check, " + lease + ", undo: none, " + retry + "}", ""},
+		{"{name: patch, " + lease + "}, {name: check, " + lease + ", " + retry + "}", ""},
+		{"{name: patch, " + lease + "}", "the job has no step check"},
+		{"{name: patch, " + lease + "}, {name: check, " + run + ", " + retry + "}", "step check has no lease: true"},
+		{"{name: check, " + lease + ", " + retry + "}, {name: patch, " + lease + "}", "step patch has the lease after step check"},
+		{"{name: patch, " + lease + "}, {name: check, lease: true, reboot: always}", "step check is a reboot"},
+		{"{name: drain, " + lease + ", undo: check}, {name: check, " + lease + ", " + retry + "}", "step check is the undo of step drain"},
+		{"{name: patch, " + lease + "}, {name: check, " + lease + "}", "step check has no retry"},
+		{"{name: check, " + lease + ", " + retry + "}", "step check is the point of no return, as no step before it has lease: true without an undo"},
+	} {
+		c, err := Parse([]byte("version: 1\nagent_name: a.example.com\nupkeep_server: {name: b.example.com}\njobs: {job: {steps: [" + tc.steps + "]}}\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if why := c.Jobs["job"].WhyNotClosing("check"); why != tc.why {
+			t.Errorf("%s: %q", tc.steps, why)
+		}
 	}
 }
 
@@ -747,6 +769,32 @@ func TestUnitDirs(t *testing.T) {
 		if len(r.Problems) != 1 || !strings.Contains(r.Problems[0].String(), want) {
 			t.Errorf("got %v, want one problem with %q", r.Problems, want)
 		}
+	}
+}
+
+// TestSocket checks where the agent listens for root, which is no setting either.
+func TestSocket(t *testing.T) {
+	c, err := Parse([]byte(base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for why, change := range map[string]func(fakeFS){
+		"directory /run/upkeep is writable by its group": func(m fakeFS) {
+			m.add("/run/upkeep", fakeEntry{mode: fs.ModeDir | 0o775})
+		},
+		"is a symbolic link": func(m fakeFS) { m.link(Socket, "/run/other.sock") },
+		"is a regular file":  func(m fakeFS) { m.add(Socket, fakeEntry{mode: 0o600}) },
+	} {
+		m := machineFS()
+		change(m)
+		r := Check(c, m.files())
+		if len(r.Problems) != 1 || !strings.Contains(r.Problems[0].String(), why) ||
+			!strings.HasSuffix(r.Problems[0].String(), "; the agent makes its socket here, as root") {
+			t.Errorf("%s: got %v", why, r.Problems)
+		}
+	}
+	if _, err := Parse([]byte(base + "local_socket: /run/other.sock\n")); err == nil || !strings.Contains(err.Error(), "local_socket") {
+		t.Errorf("a config that still sets it: %v", err)
 	}
 }
 

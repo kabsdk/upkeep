@@ -4,6 +4,21 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+- `upkeep unblock` is refused, and says what to repair, if the step that was the job's closing check when it blocked the
+  agent isn't that in the config any more. Without its `retry`, the agent was unblocked with nothing checked, or with
+  another step, such as the patch, run as the check. `agent.json` keeps the step's name, also for when the run can't be
+  read.
+- Exit 11 and 12 from the closing check are failed tries in every job. In one without a point of no return they ended the
+  run as nothing to do or deferred.
+- A command that passed but whose output was partly lost, or that left a process behind that had to be killed, gives a
+  warning in the job log and with its step, also with exit code 10 or 11. The run's last line and `upkeep status` name
+  the step. Nothing said so before. The agent needs systemd 237 for that instead of 236.
+- The agent's socket is `/run/upkeep/agent.sock` on every machine. `local_socket` is gone from the config, which is
+  refused if it still has it (decision 27).
+- `upkeep status` gives up after 30 seconds if the agent doesn't answer, and says how to restart it.
+- The Ansible role no longer replaces a link at `/usr/bin/upkeep` that points to another program.
+- Decided, and not built yet: a pending reboot stays the agent's until the machine reboots (decision 29), and neither an
+  unblock nor a run with nothing to do makes a blocked schedule go on (decision 23).
 - The agent runs as a service, `upkeep-agent`, which the Ansible role installs, starts, and restarts when its program,
   config or service changed. A job that is running carries on meanwhile. A new program is checked with the new config
   before either is put in place. If the agent can't use its config it says why in the journal, and starts by itself once
@@ -29,7 +44,7 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 - The command runner: each command runs in its own transient systemd unit, with its output and how it ended in files in
   the run's folder, and carries on when the agent, systemd or the D-Bus bus restarts. No command is started twice, and
   one that was stopped has failed, whatever its exit code. Commands get `HOME=/root`, `USER` and `LOGNAME`. The agent checks the program's file again right before each
-  start. It needs systemd 236 or newer and the D-Bus system bus, and is tested against
+  start. It needs systemd 237 or newer and the D-Bus system bus, and is tested against
   systemd 252 and 255 with `make systemd-test`.
 - The agent keeps its files in `/var/lib/upkeep` on every machine. `paths.state` and `runs.spool` are gone from its
   config, which is refused if it still has them (decision 27).

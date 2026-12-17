@@ -106,7 +106,8 @@
       "ended": "2000-01-01T01:00:02+01:00",
       "tries": 1,
       "commands": 1,
-      "passed": true
+      "passed": true,
+      "warning": "command 02, /drain: exit code 0; some of its output is lost: input/output error"
     },
     {},
     {},

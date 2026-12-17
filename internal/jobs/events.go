@@ -3,6 +3,7 @@ package jobs
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/runner"
@@ -15,7 +16,7 @@ type Event struct {
 	Text   string // as a person reads it, without the run's name
 	Step   string // the step it is about, if any
 	By     string // who asked for it, if somebody did
-	Bad    bool   // something failed
+	Bad    bool   // something failed, or passed with a warning
 	Result Result // how the run ended; only its last event has one
 	// The run that blocked the agent, if this one is to unblock it.
 	Unblocks *runner.RunID
@@ -58,6 +59,9 @@ func (r *Run) news(now time.Time) []Event {
 	}
 	for i, rec := range r.Steps {
 		name := r.Plan.Steps[i].Name
+		if rec.Warning != "" && rec.Warning != was.Steps[i].Warning {
+			add(name, true, "step %s: warning: %s", name, strings.TrimPrefix(rec.Warning, was.Steps[i].Warning+"; "))
+		}
 		switch {
 		case rec == was.Steps[i]:
 		case rec.Failed && !(was.Steps[i].Failed && rec.Ended.Equal(was.Steps[i].Ended)):
@@ -88,10 +92,31 @@ func (r *Run) news(now time.Time) []Event {
 	return all
 }
 
+// warned names the steps that passed with a warning.
+func (r *Run) warned() (steps []string) {
+	for i, rec := range r.Steps {
+		if rec.Warning != "" && rec.Passed {
+			steps = append(steps, r.Plan.Steps[i].Name)
+		}
+	}
+	return steps
+}
+
+// WithWarning is what to say after a run's result about the steps that passed with a warning: nothing if there are none.
+func WithWarning(steps []string) string {
+	switch len(steps) {
+	case 0:
+		return ""
+	case 1:
+		return ", with a warning at step " + steps[0]
+	}
+	return ", with warnings at steps " + strings.Join(steps, ", ")
+}
+
 // verdict is a run's last event.
 func (r *Run) verdict(now time.Time) Event {
 	e := Event{Run: r.ID, At: now, Result: r.Result, Bad: r.Result == Failed || r.Result == Blocked, Unblocks: r.Unblocks}
-	e.Text = fmt.Sprintf("%s after %s", r.Result, show(r.Ended.Sub(r.Started)))
+	e.Text = fmt.Sprintf("%s after %s%s", r.Result, show(r.Ended.Sub(r.Started)), WithWarning(r.warned()))
 	if r.Unblocks != nil {
 		e.Bad = !r.unblocked()
 		switch {
@@ -100,7 +125,7 @@ func (r *Run) verdict(now time.Time) Event {
 		case r.Plan.Closing < 0:
 			e.Text = "the agent takes every job again"
 		default:
-			e.Text = "the closing check passed, so the agent takes every job again"
+			e.Text = "the closing check passed" + WithWarning(r.warned()) + ", so the agent takes every job again"
 		}
 	}
 	if r.Why != "" {

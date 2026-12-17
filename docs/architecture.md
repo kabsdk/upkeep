@@ -136,10 +136,10 @@ the lease" from its first step with the mark until the last one has passed.
 
 **The closing check** is the last step with the lease, such as `post-check`.
 It decides whether the next member may go, so it passes only with exit 0 or
-10. It also runs when a run ends early, and for `upkeep unblock`, so it needs
-`retry`. If the last step with the lease has none, or is a reboot, the change
-itself or an undo step, there is no closing check, only the shared checks, and
-`check-config` warns about it.
+10: there 11 and 12 are failures, in any job. It also runs when a run ends
+early, and for `upkeep unblock`, so it needs `retry`. If the last step with the
+lease has none, or is a reboot, the change itself or an undo step, there is no
+closing check, only the shared checks, and `check-config` warns about it.
 
 **One job at a time.** An agent that is running a job refuses another.
 
@@ -171,7 +171,9 @@ whoever controls it, can start every other job at any time.
   - `10`: ok, and a reboot is needed. The job's reboot step does it. If there
     is none, or it has passed already, the run ends as "reboot pending". A 10
     from any command counts, at any try.
-  - `11`: nothing to do, so skip the rest of the job.
+  - `11`: nothing to do, so skip the rest of the job, its reboot step too. A
+    script that finds nothing to do on a machine that still needs a reboot
+    exits 10.
   - `12`: not now, try the job again later.
   - Anything else, a signal or a timeout: failed.
 - With `11` and `12` a command says that it changed nothing itself. They end
@@ -180,7 +182,8 @@ whoever controls it, can start every other job at any time.
   something else, such as rsync's 10, 11 and 12, needs a script around it.
 - A peer check or a shared check passes only with `0`.
 - Scripts never reboot the machine themselves. They exit 10, and the agent
-  reboots it.
+  reboots it. If a script reboots it all the same, that is an unexpected reboot,
+  as described below.
 - Scripts get `UPKEEP_RUN`, `UPKEEP_JOB`, `UPKEEP_STEP`, `UPKEEP_PEER` and
   `UPKEEP_FACTS`. Nothing the Upkeep server or a person typed ever reaches a
   script.
@@ -252,7 +255,7 @@ transient systemd unit over D-Bus, as `systemd-run` does
 | Command | the argv from the config, as it is, `$VAR` included. No shell. It is in a file, and the unit starts `upkeep-agent unit run`, which becomes the command. Right before each start the agent checks the program's file again, as `check-config` does |
 | Input | `/dev/null` |
 | Output | stdout and stderr, in order, to `/var/lib/upkeep/runs/patch-15/04.out` |
-| Exit | `upkeep-agent unit ended`, the unit's `ExecStopPost=`, writes the result and exit status to `04.exit` |
+| Exit | `upkeep-agent unit ended`, the unit's `ExecStopPost=`, writes the result and exit status to `04.exit`. 10, 11 and 12 count as success for systemd too (`SuccessExitStatus=`) |
 | Timeout | `RuntimeMaxSec=` is what is left of the step's timeout; `TimeoutStopSec=30s` |
 | Environment | `UPKEEP_RUN`, `UPKEEP_JOB`, `UPKEEP_STEP`, `UPKEEP_PEER` (empty outside a peer check), `UPKEEP_FACTS`, `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin`, `HOME=/root`, `USER=root` and `LOGNAME=root`. systemd adds `LANG` and a few of its own |
 | Directory | `/` |
@@ -279,10 +282,16 @@ transient systemd unit over D-Bus, as `systemd-run` does
 
 | | |
 |---|---|
-| `04.todo`, `04.cmd`, `04.stopped`, `04.done` | the argv, in one file whose name says how far it got: not started; started; stopped before it was done; ended by itself with exit code 0 |
+| `04.todo`, `04.cmd`, `04.stopped`, `04.done` | the argv, in one file whose name says how far it got: not started; started; stopped before it was done; ended by itself with exit code 0, 10, 11 or 12 |
 | `04.out` | what it wrote |
 | `04.exit` | how it ended, written when its last process is gone |
 | `04.facts` | the facts it reported |
+
+**Lost output.** If the agent can't read all of a command's output, the exit code
+still decides. The run keeps a warning with the step, and the job log and whoever
+watches get it too. The run's last line and `upkeep status` say which step has
+one: "succeeded, with a warning at step dump". The same goes for a process that
+such a command left behind and that had to be killed.
 
 **Following it.** The agent reads the output file as it grows, stamps each
 line and sends it. A line longer than 16 KiB is sent in parts. If the agent
@@ -293,7 +302,7 @@ as caught up.
 
 systemd itself may be updated in the middle of a command, and the D-Bus bus
 restarted: the command carries on, and the agent asks again. The agent needs
-systemd 236 or newer and the D-Bus system bus. It is tested with systemd 252
+systemd 237 or newer and the D-Bus system bus. It is tested with systemd 252
 (AlmaLinux 9) and 255 (Ubuntu 24.04).
 
 `needrestart`, which Ubuntu runs after each apt install, also those of
@@ -396,13 +405,28 @@ A new boot ID without that note is an unexpected reboot, whatever the agent
 was doing. Nothing is tried again. If the agent has the lease or has asked for
 it, it is blocked. Otherwise the run has failed, and the undo steps run.
 
+**A pending reboot is the agent's,** not the run's
+([decision 29](decisions.md)). When a run ends and a reboot that was asked for
+hasn't happened, the agent writes down in `agent.json` which step of which run
+asked for it, when, and the boot ID. It is pending until the machine has another
+boot ID, whoever rebooted it.
+
+- `upkeep status`, the metrics and the UI show it by itself, beside how each job
+  ended last.
+- `reboot: if_requested` reboots for it too, as if a step of this run had exited
+  10.
+- A run of a job with a reboot step that would end as Succeeded or Nothing to do
+  ends as "reboot pending" as long as it is there. So a patch that finds nothing
+  to install doesn't hide it.
+- Exit 11 skips the reboot step all the same: only exit codes decide.
+
 **Results.**
 
 | Result | Meaning |
 |---|---|
-| Succeeded | Everything passed |
-| Succeeded, reboot pending | A step asked for a reboot, but the reboot limit or a peer check said no, or the job has no reboot step left. The next run tries again |
-| Nothing to do | A script exited 11 and ended the run. What was done was put back |
+| Succeeded | Everything passed. In a job with a reboot step, also no reboot is pending |
+| Succeeded, reboot pending | A step asked for a reboot, but the reboot limit or a peer check said no, or the job has no reboot step left. Or, in a job with a reboot step, an earlier run asked for one, and the machine hasn't rebooted since. The next run that gets to its reboot step tries again |
+| Nothing to do | A script exited 11 and ended the run. What was done was put back. In a job with a reboot step, also no reboot is pending |
 | Deferred | Not now: a peer is unhealthy, the lease is taken, a script exited 12, or the run was held up for too long. What was done was put back |
 | Refused | Not started: no such job, offline or quarantined, another job is running, blocked (for a job that needs the lease), group disagrees |
 | Aborted | Stopped by a person, and what was done was put back |
@@ -417,9 +441,17 @@ shared checks, and gives the lease back if they pass:
 - It is the closing check of the config that the agent runs with now, because the
   owner may have had to repair it. Restart the agent after that repair:
   `upkeep run` and `upkeep unblock` say so if the config on the disk is another
-  one. If it has no such job any more, the unblock is refused. If the job
-  has no closing check, there is nothing to run, and the agent is unblocked at
-  once. Its run says that nothing was checked.
+  one. If it has no such job any more, the unblock is refused.
+- Only the step that was the closing check when the job blocked the agent can
+  unblock it. `agent.json` has its name. If that step isn't the closing check in
+  the config any more, the unblock is refused, and says why: a `retry` that
+  somebody took out mustn't give the lease back unchecked, and a patch that has
+  become the last step with the lease mustn't run as the check.
+- Only if the job had no closing check when it blocked the agent is it unblocked
+  unchecked, at once, and its run says so. If the config has one by now, that
+  runs.
+- If `agent.json` was lost, and the run can't be read, nobody knows. Then any
+  closing check in the config will do, and without one the unblock is refused.
 - It is a run of its own, such as `patch #16`, with that check as its only step
   ([decision 26](decisions.md)). `patch #15` stays Blocked in the history, and
   `patch #16` is marked as an unblock and doesn't count as a patch. If the check
@@ -433,7 +465,8 @@ exit code, and every line the command writes, stdout and stderr together in
 the order they were written, as they happen. While the stream is down, as
 during a reboot, it spools them to `/var/lib/upkeep/runs` and sends them when
 it reconnects. The Upkeep server keeps runs and their output for a year, and
-the agent for 30 days.
+the agent for 30 days. The agent never deletes the run that is going on, the one
+that blocked it, or a job's last one.
 
 ## On the machine
 
@@ -472,17 +505,18 @@ program file under another name, so the two are never of different versions:
 - The exit code is 0 if that went well: the job succeeded, also with a reboot
   pending or nothing to do, the abort aborted it, or the agent is unblocked. It is
   1 if it didn't or was refused, 2 if the agent couldn't be asked or stopped
-  answering, and 130 after Ctrl+C.
+  answering, and 130 after Ctrl+C. `upkeep status` waits 30 seconds at most, so
+  that a program that asks isn't held up by an agent that hangs.
 - A terminal that is too slow for a command's output misses lines of it, and is
   told so. The run never waits for whoever watches; the whole output is in the
   run's folder.
 
-**The local socket,** `/run/upkeep/agent.sock`, is root's alone, and the agent asks
-the kernel for the caller's user ID on every connection
-([decision 19](decisions.md)). A request says what to do, and for `run` the job's
-name. It has no field for anything else, and one with an unknown field is refused.
-Who asked is what the kernel says too: the person who logged in, also after `sudo`,
-such as "kabs as root".
+**The local socket** is `/run/upkeep/agent.sock` on every machine
+([decision 27](decisions.md)). It is root's alone, and the agent asks the kernel
+for the caller's user ID on every connection ([decision 19](decisions.md)). A
+request says what to do, and for `run` the job's name. It has no field for anything
+else, and one with an unknown field is refused. Who asked is what the kernel
+says too: the person who logged in, also after `sudo`, such as "kabs as root".
 
 **The job log** is the systemd journal ([decision 20](decisions.md)):
 `journalctl -t upkeep-agent _UID=0` shows every run, each of its steps and
@@ -516,7 +550,7 @@ journal itself is stopped, the agent goes on, and its lines of that time are los
 service Upkeep {
   rpc Session(stream AgentMsg) returns (stream ServerMsg);
 }
-// AgentMsg:  Hello{name, boot_id, version, config, group_hash, resuming[]},
+// AgentMsg:  Hello{name, boot_id, version, config, group_hash, last_seq, resuming[]},
 //            Accepted{seq, run}, Refused{seq, reason},
 //            StepStarted{run, step, at}, Output{run, step, stream, at, line},
 //            StepEnded{run, step, exit_code, note, at}, Facts{run, at, map},
@@ -526,8 +560,16 @@ service Upkeep {
 ```
 
 The agent numbers its runs, because root can start one while the server is
-down: `Accepted` says which run a request became. `Ack` tells the agent which
-output the Upkeep server has stored, so the agent can drop it from its spool.
+down: `Accepted` says which run a request became. The number of the last request
+is in `agent.json`, with the answer, and is written there before a run starts.
+One that the agent refused counts too. `Hello` says that number, and the next
+request has the one after it, also from a server that was restored from an older
+backup. The same number again, because the answer was lost or the agent
+restarted, gets the same answer, also after a reboot. So nothing starts twice.
+Any other number is refused and not written down, or a hijacked server could use
+them all up. A new request with an older boot ID is refused too. `Ack` tells the
+agent which output the Upkeep server has stored, so the agent can drop it from
+its spool.
 
 The Upkeep server doesn't dial because then every machine, Ceph and storage01
 included, would listen on a port and need a server certificate, and the Upkeep
@@ -642,8 +684,11 @@ isn't made up. A run keeps the settings it started with.
 unless it is set to go on. Stopping is the default for a job with a step that
 needs the lease; for others, such as a backup, going on is. Agents that
 already run finish, the rest of that run is skipped, and the schedule is
-**blocked**: it keeps its settings but starts no run. It goes on by itself once the job has passed on
-every agent that failed, or when a person resumes it anyway. A run that ended
+**blocked**: it keeps its settings but starts no run. It goes on by itself once
+the job has succeeded on every agent that failed, or when a person resumes it
+anyway. Nothing to do and reboot pending aren't enough, and neither is
+`upkeep unblock`: they don't say that the update is good for the next agent. A
+run that ended
 Failed or Blocked counts as a failure, and so does an agent that isn't back
 from its reboot within its `boot_timeout`. Deferred, Refused and Aborted don't.
 So paused means that a person stopped it, and blocked that a failure did. A
@@ -703,7 +748,7 @@ services' own ports.
 | Scenario | What stops it |
 |---|---|
 | The Upkeep server asks ldap01 and ldap02 to reboot at once | Both need the lease, and the file names one holder |
-| The same request arrives twice | The agent refuses a duplicate sequence number |
+| The same request arrives twice | The agent knows its sequence number, also after a restart, answers the same as the first time, and starts nothing |
 | ldap02 holds the lease and never comes back | The file stays held until root on ldap01 clears it |
 | The agent program crashes in the middle of a run | The file still says held, and the command carries on in its unit |
 | A hijacked Upkeep server forges or replays a grant or a release | Signatures checked against Ansible's CA, plus the nonce and epoch |
@@ -894,7 +939,7 @@ tests, not code in the agent.
 | Script | Used by | Does |
 |---|---|---|
 | `jobs/dnf-check` | every agent, job `find-updates` | `dnf check-update` and `needs-restarting -r`; writes facts |
-| `jobs/dnf-patch` | every agent, job `patch` | `dnf upgrade`, restarts what it updated, exits 10 if a reboot is needed |
+| `jobs/dnf-patch` | every agent, job `patch` | `dnf upgrade`, restarts what it updated, exits 10 if a reboot is needed, also when there was nothing to install |
 | `jobs/k8s-drain`, `jobs/k8s-uncordon` | k3s01-03 | cordon and drain within 15 minutes (exit 12 if a PodDisruptionBudget blocks), uncordon |
 | `jobs/ceph-maintenance` | ceph01-03 | enter and exit maintenance mode |
 | `checks/ceph-ok-to-stop`, `checks/ceph-health-ok` | ceph01-03 | `ok-to-stop` for its daemons; HEALTH_OK |
@@ -905,7 +950,8 @@ tests, not code in the agent.
 Containers aren't in it ([decision 1](decisions.md)). A machine that should
 update its Compose stacks does it in a patch script of its own, which calls
 `dnf-patch` and then updates them. It exits 11 only if neither changed
-anything, because 11 skips the rest of the job, the reboot included.
+anything and no reboot is needed, because 11 skips the rest of the job, the
+reboot included.
 
 ## What it's built from
 

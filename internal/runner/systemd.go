@@ -63,6 +63,9 @@ type aux struct {
 	Properties []property
 }
 
+// exitStatus is (aiai): exit codes and signals.
+type exitStatus struct{ Codes, Signals []int32 }
+
 type execLine struct {
 	Path          string
 	Argv          []string
@@ -86,6 +89,7 @@ func (u unit) properties() []property {
 		p("ExecStart", u.exec("run")),
 		p("ExecStop", u.exec("stopping")),
 		p("ExecStopPost", u.exec("ended")),
+		p("SuccessExitStatus", exitStatus{Codes: goodCodes, Signals: []int32{}}),
 		p("Environment", u.env),
 		p("StandardInput", "null"),
 		// Only for what upkeep-agent unit itself has to say: the command's output goes to its file.

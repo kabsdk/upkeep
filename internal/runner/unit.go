@@ -35,7 +35,7 @@ const (
 	todoExt    = "todo"    // not started
 	cmdExt     = "cmd"     // started
 	stoppedExt = "stopped" // stopped before it was done, or before it started
-	doneExt    = "done"    // ended by itself, with exit code 0: after any other, systemd doesn't run ExecStop=
+	doneExt    = "done"    // ended by itself, with a good exit code: after any other, systemd doesn't run ExecStop=
 )
 
 // waiting says whether a command hasn't started yet.
@@ -168,7 +168,7 @@ func readArgv(base string) ([]string, error) {
 }
 
 // stopping runs when systemd is about to stop what is left of a unit. Without $MAINPID the command has ended by itself,
-// with exit code 0, and only what it left running is stopped. With it the command is stopped: at its timeout, by Stop,
+// with a good exit code, and only what it left running is stopped. With it the command is stopped: at its timeout, by Stop,
 // with systemctl, or because the machine shuts down. A script may catch SIGTERM and exit 0, and that must not count as
 // done.
 //
@@ -196,7 +196,7 @@ type record struct {
 	Code    string    `json:"code"`              // $EXIT_CODE: exited, killed or dumped; empty when no process was started
 	Status  string    `json:"status"`            // $EXIT_STATUS: the exit code, or the signal's name without SIG
 	Stopped bool      `json:"stopped,omitempty"` // it was stopped before it was done, and not at its timeout
-	Done    bool      `json:"done,omitempty"`    // it ended by itself, with exit code 0
+	Done    bool      `json:"done,omitempty"`    // it ended by itself, with a good exit code
 	Error   string    `json:"error,omitempty"`   // why the program couldn't be run
 	At      time.Time `json:"at"`
 }

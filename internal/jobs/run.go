@@ -32,13 +32,6 @@ const (
 	Blocked       Result = "blocked"
 )
 
-// Exit codes with a meaning of their own. 0 is ok, and any other is a failure.
-const (
-	exitReboot  = 10 // ok, and a reboot is needed
-	exitNothing = 11 // nothing to do
-	exitNotNow  = 12 // try again later
-)
-
 // Phase is which part of a run is going on.
 type Phase string
 
@@ -145,6 +138,8 @@ type StepRecord struct {
 	Failed   bool   `json:"failed,omitempty"`
 	Undo     bool   `json:"undo,omitempty"` // it ran because the run ended early
 	Note     string `json:"note,omitempty"` // why it failed, or why a reboot didn't happen
+	// What there is to say about the commands of its last try that passed all the same, such as that output was lost.
+	Warning string `json:"warning,omitempty"`
 }
 
 const runFormat = 1
@@ -168,6 +163,15 @@ func newUnblock(id, blocked runner.RunID, j *agentconfig.Job, by, bootID string,
 	r.Steps = make([]StepRecord, 1)
 	r.Phase, r.Early, r.Held, r.Unblocks = Closing, Succeeded, true, &blocked
 	return r
+}
+
+// closing is the name of the run's closing check, or empty if it has none.
+func (r *Run) closing() *string {
+	name := ""
+	if c := r.Plan.Closing; c >= 0 {
+		name = r.Plan.Steps[c].Name
+	}
+	return &name
 }
 
 // action is what a run needs next: a command, or a while of waiting. Neither means that it has ended.
@@ -358,7 +362,7 @@ func (r *Run) begin(now time.Time) {
 func (r *Run) startTry(now time.Time) {
 	r.Try++
 	r.Next, r.Used, r.Began, r.WaitUntil = 0, 0, now, time.Time{}
-	r.Steps[r.Step].Tries = r.Try
+	r.Steps[r.Step].Tries, r.Steps[r.Step].Warning = r.Try, ""
 }
 
 const (
@@ -403,7 +407,7 @@ func (r *Run) ended(e runner.Exit, now time.Time) {
 	if e.Exited {
 		code = e.Code
 	}
-	if code == exitReboot {
+	if code == runner.ExitReboot {
 		r.RebootBy = r.Plan.Steps[r.Step].Name
 	}
 	if r.stops() {
@@ -411,11 +415,11 @@ func (r *Run) ended(e runner.Exit, now time.Time) {
 		r.endEarly(Aborted, "aborted by "+r.AbortedBy, now)
 		return
 	}
-	if (code == exitNothing || code == exitNotNow) && r.Phase == Forward && r.mayEnd() {
+	if (code == runner.ExitNothing || code == runner.ExitNotNow) && r.Phase == Forward && r.mayEnd() {
 		switch {
 		case r.AbortedBy != "":
 			r.endEarly(Aborted, "aborted by "+r.AbortedBy, now)
-		case code == exitNothing:
+		case code == runner.ExitNothing:
 			r.endEarly(NothingToDo, r.where(now)+r.at(code, e.Note), now)
 		default:
 			r.endEarly(Deferred, r.where(now)+r.at(code, e.Note), now)
@@ -424,7 +428,10 @@ func (r *Run) ended(e runner.Exit, now time.Time) {
 	}
 	// Past the point of no return, 11 says that there was nothing to do here. A check that decides whether the lease may
 	// be given back, and what puts things back, has to say that all is well.
-	fine := code == 0 || code == exitReboot || code == exitNothing && r.Phase == Forward && r.Step != r.Plan.Closing
+	fine := code == 0 || code == runner.ExitReboot || code == runner.ExitNothing && r.Phase == Forward && r.Step != r.Plan.Closing
+	if rec := &r.Steps[r.Step]; fine && e.Note != "" {
+		rec.Warning = strings.TrimPrefix(rec.Warning+"; "+r.at(code, e.Note), "; ")
+	}
 	switch {
 	case !fine:
 		r.tryFailed(r.at(code, e.Note)+r.whyNot(code), now)
@@ -457,9 +464,9 @@ func (r *Run) at(code int, note string) string {
 	}
 	s += fmt.Sprintf("exit code %d", code)
 	switch code {
-	case exitNothing:
+	case runner.ExitNothing:
 		s += " (nothing to do)"
-	case exitNotNow:
+	case runner.ExitNotNow:
 		s += " (not now)"
 	}
 	if note != "" {
@@ -471,7 +478,7 @@ func (r *Run) at(code int, note string) string {
 // whyNot says why an exit code that can be fine isn't here.
 func (r *Run) whyNot(code int) string {
 	switch {
-	case code != exitNothing && code != exitNotNow:
+	case code != runner.ExitNothing && code != runner.ExitNotNow:
 		return ""
 	case r.Step == r.Plan.Closing:
 		return ", but the closing check passes only with 0 or 10"
@@ -502,10 +509,11 @@ func showArgv(argv []string) string {
 	return string(s)
 }
 
-// mayEnd says whether exit 11 or 12 ends the run here: until the point of no return has run its first command.
+// mayEnd says whether exit 11 or 12 ends the run here: until the point of no return has run its first command, and never
+// in the closing check, which only says whether the machine is healthy.
 func (r *Run) mayEnd() bool {
 	n := r.Plan.NoReturn
-	return n < 0 || r.Step < n || r.Step == n && r.Steps[n].Commands == 1
+	return r.Step != r.Plan.Closing && (n < 0 || r.Step < n || r.Step == n && r.Steps[n].Commands == 1)
 }
 
 // touched says whether a command of the step the run is at has started, at any try, or may have.
