@@ -729,7 +729,8 @@ nobody, and keeps asking the machine whose lease it is. How it works in full is 
   still has it. So after every boot it asks the others for the lease again, whatever the
   lease was for, and is blocked if another one has it. If nobody answers, the run goes on
   only if the machine was back within `boot_timeout` by its own clock: a patched node
-  mustn't stay out of service as long as the Upkeep server is down. At first it asked only
+  mustn't stay out of service as long as the Upkeep server is down. But if a member that
+  answers knows of a third one's lease, the run waits for the end of that. At first it asked only
   after a slow boot. A review found three ways around that: a clock that is behind, a
   container with the boot ID of its host, and a lease taken by hand.
 - **"Several sources of truth"** was the reason to reject a record on every member. There
@@ -784,6 +785,8 @@ that is over.
 - **Meanwhile** every job on that machine that needs the lease is refused, and says who took
   it and when. So are those on the other members.
 - **Only root on that machine** can do either. The Upkeep server can't ask for it.
+- **If a job blocked the agent too,** the release is refused until `upkeep unblock` has passed.
+  Otherwise it would let the next member go while this machine is half changed.
 
 ### 34. Groups come first, and have to prove themselves on one pair
 

@@ -172,8 +172,8 @@ func wanted(req agent.Request, as jobs.Result) bool {
 
 func at(t time.Time) string { return t.Local().Format(time.DateTime) }
 
-// leaseLines say what the agent knows of its group's lease, beginning with this machine.
-func leaseLines(l jobs.Lease) (lines []string) {
+// leaseLines say what the agent knows of its group's lease, beginning with this machine. blocked is what blocks it.
+func leaseLines(l jobs.Lease, blocked []jobs.Block) (lines []string) {
 	switch m := l.Mine; {
 	case l.Group == "" && m != nil:
 		lines = append(lines, fmt.Sprintf("this machine is in no group any more, and root has the lease since %s, %s, asked for by %s. Until it is over, "+
@@ -193,6 +193,9 @@ func leaseLines(l jobs.Lease) (lines []string) {
 	}
 	if m := l.Mine; m != nil && m.ByHand() {
 		switch {
+		case len(blocked) > 0:
+			lines = append(lines, "the agent is blocked too, by "+blocked[0].Run.Title()+". The machine keeps the lease until you have run both, in this order: "+
+				"sudo upkeep unblock, and then sudo upkeep lease release")
 		case !l.Held && l.Again:
 			lines = append(lines, "don't go on before this says that the machine has it. Or give it up: sudo upkeep lease release")
 		case !l.Held || l.Checks == jobs.ChecksRun:
@@ -222,7 +225,7 @@ func showLease(to io.Writer, s agent.Status) {
 		fmt.Fprintln(to, "This machine is in no group, so there is no lease.")
 		return
 	}
-	for _, l := range leaseLines(*s.Lease) {
+	for _, l := range leaseLines(*s.Lease, s.Blocked) {
 		fmt.Fprintln(to, strings.ToUpper(l[:1])+l[1:])
 	}
 }
@@ -272,7 +275,7 @@ func showStatus(to io.Writer, s agent.Status) {
 		fmt.Fprintln(to, "          "+jobs.ThenUnblock)
 	}
 	if s.Lease != nil {
-		for i, l := range leaseLines(*s.Lease) {
+		for i, l := range leaseLines(*s.Lease, s.Blocked) {
 			fmt.Fprintln(to, []string{"Lease:    ", "          "}[min(i, 1)]+l)
 		}
 	}

@@ -277,6 +277,12 @@ func TestShowLease(t *testing.T) {
 			t.Errorf("got\n%s, want\n%s", out.String(), want)
 		}
 	}
+	var out bytes.Buffer
+	showLease(&out, agent.Status{Status: jobs.Status{Lease: &jobs.Lease{Group: "app", Mine: byHand, Held: true}, Blocked: []jobs.Block{{Run: patch.Run, Since: at, Why: "exit code 1"}}}})
+	if want := "\nThe agent is blocked too, by patch #7. The machine keeps the lease until you have run both, in this order: sudo upkeep unblock, and then " +
+		"sudo upkeep lease release\n"; !strings.HasSuffix(out.String(), want) {
+		t.Errorf("got\n%s, want\n%s", out.String(), want)
+	}
 }
 
 // How to do a reboot that is still needed, by what the machine has. Two members may not be down at once.

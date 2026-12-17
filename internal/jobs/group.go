@@ -41,8 +41,12 @@ const (
 	ConfirmMust Confirm = "must"
 )
 
-// askFor is how long a run waits for members that don't answer. One may just be restarting its agent.
-const askFor = time.Minute
+const (
+	// askFor is how long a run waits for members that don't answer. One may just be restarting its agent.
+	askFor = time.Minute
+	// fresh is how old the checks of the others may be when the command or the reboot that they were for starts.
+	fresh = time.Minute
+)
 
 // What a Run decides about the lease.
 
@@ -50,6 +54,7 @@ const askFor = time.Minute
 type group struct {
 	others bool          // there is somebody to ask
 	gone   func() string // why the run may not go on with the lease that it had, or nothing if it may
+	third  func() bool   // another member may have got the lease since, and nobody knows: see confirm
 	shared func() ([]agentconfig.Command, time.Duration)
 }
 
@@ -74,17 +79,26 @@ func (r *Run) guards(now time.Time) bool {
 	case r.Held && r.Confirm != "":
 		r.Guard = GuardBoot
 		return true
-	case r.Held && r.group.gone != nil:
+	case r.unsure():
 		if why := r.group.gone(); why != "" {
 			r.lose(why, now)
 			return true
 		}
+		if r.Running {
+			r.takeBack()
+		}
+		r.Guard, r.Confirm = GuardBoot, ConfirmMay
+		return true
 	}
 	if !r.withLease() || r.leased() {
 		return false
 	}
-	if r.group.others && !r.past {
+	if r.group.others && r.old(now) {
 		if r.Running {
+			r.late(r.Began, now)
+			if r.tooLate(now) {
+				return true
+			}
 			r.takeBack()
 		}
 		r.Held, r.Guard, r.Began = false, GuardLease, now
@@ -92,6 +106,20 @@ func (r *Run) guards(now time.Time) bool {
 	}
 	r.Held = true
 	return false
+}
+
+// unsure says whether the run had the lease, and has heard since that another member has it, or may have it.
+func (r *Run) unsure() bool {
+	return r.Held && r.group.gone != nil && (r.group.gone() != "" || r.group.third())
+}
+
+// old says whether the checks of the others haven't passed yet in this process, or too long ago.
+func (r *Run) old(now time.Time) bool { return r.checked.IsZero() || now.Sub(r.checked) > fresh }
+
+// needsChecks says whether the first command with the lease, or the reboot, has waited for so long that the checks of the
+// others are old by now.
+func (r *Run) needsChecks(now time.Time) bool {
+	return r.group.others && r.withLease() && !r.leased() && r.old(now)
 }
 
 // pass goes on after a guard. How long that took doesn't count as standing still.
@@ -193,6 +221,7 @@ func (e *Engine) inGroup(r *Run) group {
 	g := group{others: !e.lease.Alone(), shared: e.shared}
 	if r.Unblocks == nil { // that only looks at the machine, and then the lease is over, whoever else has it
 		g.gone = func() string { return e.gone(r.ID) }
+		g.third = func() bool { v := e.lease.View(); return v.Again && v.Third != "" }
 	}
 	return g
 }
@@ -238,6 +267,9 @@ func (e *Engine) guard(ctx context.Context, r *Run) bool {
 		all = append(all, check{"the shared check", "", c})
 	}
 	why, ok := e.checks(ctx, r, all)
+	if b := e.block(); ok && why == "" && b != nil && r.Hand == Release { // since it has started
+		why = b.Run.Title() + " blocked the agent meanwhile, " + b.Why
+	}
 	switch now := time.Now(); {
 	case !ok:
 		return false
@@ -250,7 +282,7 @@ func (e *Engine) guard(ctx context.Context, r *Run) bool {
 	case why != "":
 		r.notNow(notStarted, why, now)
 	default:
-		r.past = true
+		r.checked = now
 		r.pass(now)
 	}
 	return true
@@ -275,6 +307,12 @@ func (e *Engine) getLease(ctx context.Context, r *Run) bool {
 			return true
 		case b != nil: // since it has started: another member has told the machine of a lease that it had
 			r.notNow(needsLease, "the agent is blocked by "+b.Run.Title()+", "+b.Why, now)
+			return true
+		case r.Hand == Take && v.Forgot: // it isn't this run's, also if that has the same number
+			r.pass(now)
+			r.Held = true
+			r.because("root had the lease before, and this machine had forgotten that. Another member says so")
+			r.finish(Deferred, now)
 			return true
 		case v.Mine == nil || v.Mine.Run != r.ID:
 			r.notNow(needsLease, "the machine has it for something else: see upkeep status", now)
@@ -314,17 +352,25 @@ func (e *Engine) silent() (why, then string) {
 }
 
 // confirm waits until the other members have said yes again after a boot (decision 31). If they don't, and the run goes on
-// all the same, it may still hear a no later: see gone.
+// all the same, it may still hear a no later: see unsure.
+//
+// One that answers may have noted the lease of a third member, which may be down now. Then the run waits for longer, also if
+// the machine was back in time, and doesn't go on until that lease is over.
 func (e *Engine) confirm(ctx context.Context, r *Run) bool {
-	waits, limit := "it asks the other members of the group for the lease again, because the machine has booted. ", askFor
+	long := max(askFor, e.cfg.RebootLimit.BootTimeout.Duration)
+	waits, limit := "it asks the other members of the group for the lease again, because the machine has booted or joined the group. ", askFor
 	if r.Confirm == ConfirmMust {
-		limit = max(limit, e.cfg.RebootLimit.BootTimeout.Duration)
+		limit = long
 		waits += "It was away for long, or its clock is behind, so if one doesn't answer within " + show(limit) + ", the agent is blocked"
 	} else {
 		waits += "If one doesn't answer within " + show(limit) + ", the run goes on"
 	}
-	e.waits(waits)
-	e.tell(Event{Run: r.ID, At: time.Now(), Text: waits})
+	say := func(what string) {
+		e.waits(what)
+		e.tell(Event{Run: r.ID, At: time.Now(), Text: what})
+	}
+	say(waits)
+	waited := false // for a third one
 	for late := time.After(limit); ; {
 		v := e.lease.View()
 		if why := e.gone(r.ID); why != "" {
@@ -343,12 +389,21 @@ func (e *Engine) confirm(ctx context.Context, r *Run) bool {
 			e.abort(r, a)
 		case <-v.Changed:
 		case <-late:
-			if why, then := e.silent(); r.Confirm == ConfirmMust {
+			why, then := e.silent()
+			third := e.lease.View().Third
+			switch {
+			case r.Confirm == ConfirmMust:
 				r.lose("the machine was away for longer than reboot_limit.boot_timeout, "+show(e.cfg.RebootLimit.BootTimeout.Duration)+", or its clock is "+
 					"behind. So it may have been restored from a backup of when it had the lease: "+why+then, time.Now())
-			} else {
+			case third == "":
 				r.unconfirmed(why)
 				r.pass(time.Now())
+			case waited:
+				r.lose("another member may have the lease now, and this machine had it before it booted or joined the group: "+third, time.Now())
+			default:
+				waited, late = true, time.After(long)
+				say("another member may have the lease now: " + third + ". Unless that changes within " + show(long) + ", the agent is blocked")
+				continue
 			}
 			return true
 		}

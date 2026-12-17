@@ -738,11 +738,13 @@ func randomGroup(t *testing.T, seed uint64, results map[Result]int) {
 	// byHand is root, who takes the lease, works on the machine, and gives it back some time later.
 	byHand := func(m *member) {
 		if l := m.Member().View().Mine; l != nil && l.ByHand() {
-			mu.Lock()
-			down[m.name] = false
-			mu.Unlock()
 			_, err := m.Release("root", here)
 			tell("%s: root gives the lease back: %v", m.name[:5], err)
+			if err == nil { // root has finished; if a job blocked the agent, only its closing check says that the machine is well
+				mu.Lock()
+				down[m.name] = false
+				mu.Unlock()
+			}
 			return
 		}
 		id, err := m.Take("root", here)
@@ -898,13 +900,14 @@ func randomGroup(t *testing.T, seed uint64, results map[Result]int) {
 		for _, m := range n.all {
 			m.cmds.set(func(f *fakeCommands) { clear(f.exits) })
 			m.settles()
-			if l := m.Member().View().Mine; l != nil && l.ByHand() {
-				byHand(m)
-			}
 			for m.settles(); ; m.settles() {
 				if _, err := m.Unblock("root", here); err != nil {
 					break
 				}
+			}
+			if l := m.Member().View().Mine; l != nil && l.ByHand() {
+				byHand(m)
+				m.settles()
 			}
 		}
 		time.Sleep(10 * time.Minute)

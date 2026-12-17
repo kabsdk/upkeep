@@ -462,7 +462,9 @@ For example, `dnf-check` writes `updates.pending=12`, `updates.security=3` and
 its own reboot:
 
 1. It checks its reboot limit. In a group it runs the peer checks again, unless the
-   reboot is the first step with the lease: then they have just passed.
+   reboot is the first step with the lease: then they have just passed. If more than a
+   minute goes by before it can ask for the reboot, as with a full disk, it does all this
+   again.
 2. It writes the run, the step and its boot ID to disk.
 3. It asks systemd for the reboot, as `systemctl reboot` does, so every service is
    stopped in order.
@@ -925,7 +927,8 @@ machine keeps it for the others.
    yes to. Any other says no, and why.
 4. With a yes from every other member, the agent has the lease.
 5. It runs the peer checks and the shared checks, one after the other. If one fails,
-   the lease is over at once, and the run is Deferred: nothing was changed.
+   the lease is over at once, and the run is Deferred: nothing was changed. If the first
+   step can't start within a minute after them, they run again.
 6. After the closing check the agent writes down that its lease is over, and tells
    the others.
 
@@ -995,6 +998,9 @@ was for. It says no to everybody, as before, and asks every member for the lease
   block is another doesn't say that, so it counts as one that doesn't answer. If the
   machine was away for longer, or its clock is behind what it was before the boot, the
   run waits for the answers for up to `boot_timeout` more, and is Blocked without them.
+- **A member knows of a third one's lease that may still be on.** That one may be down
+  now. The run waits for up to `boot_timeout` more, and is Blocked if that lease isn't
+  over by then.
 
 It asks with a new ID, so a yes from before the boot doesn't count, and names the old one
 too. A member that has noted the old lease puts the new one in its place. The old one
@@ -1016,9 +1022,9 @@ lease at the same time:
    then. Putting a virtual machine back to a snapshot with its memory goes unnoticed,
    and so does restoring a container that has the boot ID of its host.
 4. `members` only changes as [Changing a group](#changing-a-group) says.
-5. While the Upkeep server is down, nobody restores a machine, within `boot_timeout`,
-   from a backup of the moment when the agent rebooted it. Nothing tells that boot from
-   the one that the agent asked for.
+5. Nobody restores a machine, within `boot_timeout`, from a backup of the moment when
+   the agent rebooted it. Nothing tells that boot from the one that the agent asked for.
+   It only matters while another member has the lease and nobody who knows that answers.
 
 Messages may be lost, late, doubled or in any order, because the Upkeep server
 passes them on, and that may be in somebody else's hands. The tests try every order
@@ -1063,7 +1069,9 @@ whether it still has it.
   releases it later. Nothing is blocked. If the checks of the other members were cut off,
   `upkeep lease` says so: release it and take it again before you go on.
 - **If the machine is rebuilt or restored meanwhile,** it hears of that lease from the
-  others, and `upkeep lease release` ends it then too.
+  others, and only `upkeep lease release` ends it then too.
+- **If a job blocked the agent as well,** run `upkeep unblock` first. The release is refused
+  until then, because only the closing check says whether the machine is well.
 - **If the machine is taken out of its group meanwhile,** root still has the lease, and
   no job that needs it runs there until `upkeep lease release`.
 - **If somebody forgets it,** an alert says that a member has had the lease for long.

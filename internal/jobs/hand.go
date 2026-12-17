@@ -36,7 +36,7 @@ func (r *Run) isHand() bool {
 // byHand is what next does for such a run.
 func (r *Run) byHand(now time.Time) {
 	switch {
-	case r.past:
+	case !r.checked.IsZero():
 		r.Held = r.Hand == Take
 		r.finish(Succeeded, now)
 	case r.Hand == Release:
@@ -61,8 +61,8 @@ func (r *Run) handVerdict() string {
 		return "the machine has the lease, and no other member goes down for a job until it is over. When the machine is well again: sudo upkeep lease release"
 	case r.Result == Succeeded:
 		return "the lease is over, and another member can have it"
-	case r.Hand == Take && r.Held: // it went down meanwhile
-		return string(r.Result) + ": " + r.Why + ", and may have had the lease. " + seeLease
+	case r.Hand == Take && r.Held: // it went down meanwhile, or had it before
+		return string(r.Result) + ": " + r.Why + ". " + seeLease
 	case r.Hand == Take:
 		return "the machine doesn't have the lease: " + r.Why
 	}
@@ -94,15 +94,18 @@ func (e *Engine) Take(by string, there func() bool) (runner.RunID, error) {
 	})
 }
 
-// Release ends the lease that Take took, if the group's shared checks pass.
+// Release ends the lease that Take took, if the group's shared checks pass. Not while the agent is blocked: the machine may
+// be down or half changed, and only the closing check says whether it is well.
 func (e *Engine) Release(by string, there func() bool) (runner.RunID, error) {
 	return e.hand(Release, by, there, func() error {
-		switch l := e.lease.View().Mine; {
+		switch l, b := e.lease.View().Mine, e.agent.blocked(); {
 		case l == nil:
 			return refused("the machine doesn't have the lease")
 		case !l.ByHand():
 			return refused("the machine has the lease %s, and not to work on it by hand. It is over once the closing check has passed: upkeep unblock runs "+
 				"that", l.Purpose())
+		case b != nil:
+			return refused("%s blocked the agent, so the machine keeps the lease. First: sudo upkeep unblock. Then end the lease", b.Run.Title())
 		}
 		return nil
 	})

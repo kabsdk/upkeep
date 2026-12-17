@@ -646,11 +646,11 @@ func (e *Engine) resume() error {
 	}
 	was := r.snapshot()
 	switch rebooting := r.Running && r.atReboot(); {
-	case rebooting && r.BootID == e.bootID && e.commands.GoingDown(e.life):
+	case rebooting && r.BootID == e.bootID && !r.Checking && e.commands.GoingDown(e.life):
 		r.begun = true
 	case rebooting && r.BootID == e.bootID:
 		r.rebootAgain(time.Now())
-	case rebooting:
+	case rebooting && !r.Checking: // while it checked the others, it hadn't asked yet
 		r.booted(e.bootID, e.cfg.RebootLimit.BootTimeout.Duration, time.Now())
 	case r.BootID != e.bootID:
 		r.rebooted(e.bootID, time.Now())
@@ -735,7 +735,7 @@ func (r *Run) placed() bool {
 	if going && (r.Running && r.Try == 0 || r.Try > 0 && r.Passed > 0 && r.Passed >= s.Passes) {
 		return false
 	}
-	if going && (r.Guard == GuardLease && (r.Held || !r.withLease()) || r.Guard == GuardBoot && !r.Held) {
+	if going && (r.Guard == GuardLease && (r.Held || !r.withLease()) || r.Guard == GuardBoot && !r.Held || r.Reboots < 0 || r.Reboots > maxReboots) {
 		return false
 	}
 	if going && s.Reboot != "" && (r.Try > 0 && !r.Running || r.Try > maxReboots || r.Running && r.RebootBy == "" && r.Pending == nil) {
@@ -873,7 +873,9 @@ func (e *Engine) over(ctx context.Context, r *Run) {
 			return
 		}
 	}
-	if r.Hand == Release && r.Result == Succeeded && !insist(func() error { return e.lease.Over(lease.Lease.ByHand) }) {
+	if r.Hand == Release && r.Result == Succeeded && !insist(func() error {
+		return e.lease.Over(func(l lease.Lease) bool { return l.ByHand() && e.block() == nil })
+	}) {
 		return
 	}
 	if change(func(a *agentState) {
@@ -883,7 +885,11 @@ func (e *Engine) over(ctx context.Context, r *Run) {
 			a.block(current{r.ID, r.closing()}, r.Why, r.Ended)
 		}
 	}) {
-		e.tell(r.verdict(time.Now(), left))
+		v := r.verdict(time.Now(), left)
+		if l := e.lease.View().Mine; r.unblocked() && left == nil && l != nil && l.ByHand() {
+			v.Text += ". Root has the lease too, until sudo upkeep lease release"
+		}
+		e.tell(v)
 	}
 }
 

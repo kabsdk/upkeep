@@ -128,11 +128,11 @@ func (r *Run) rebootAgain(now time.Time) {
 	if r.Checking { // it hadn't asked yet
 		return
 	}
-	if r.Try >= maxReboots {
-		r.stillUp(fmt.Sprintf("the agent has asked for the reboot %d times, and the machine's boot ID is still the same", r.Try), now)
+	if r.Reboots++; r.Reboots >= maxReboots {
+		r.stillUp(fmt.Sprintf("the agent has asked for the reboot %d times, and the machine's boot ID is still the same", r.Reboots), now)
 		return
 	}
-	r.Try++
+	r.Try = r.Reboots + 1
 	r.Steps[r.Step].Tries = r.Try
 }
 
@@ -203,34 +203,43 @@ func (e *Engine) tellReboot(r *Run) {
 }
 
 // mayReboot looks whether the machine may reboot now, with the peer checks if it is in a group. If not, the reboot is skipped
-// or the run is aborted, and it isn't Running any more. It says false when ctx ended.
+// or taken back, or the run is aborted, and it isn't Running any more. It says false when ctx ended.
+//
+// Whatever it waits for may take hours, such as room on the disk. So it looks at everything again after that.
 func (e *Engine) mayReboot(ctx context.Context, r *Run) bool {
-	if !r.mayReboot(time.Now()) { // due has asked, but writing the run down may have taken long
-		return true
+	for passed := !r.leased(); ; passed = true { // if nothing has run since, those of the guard are as good
+		now := time.Now()
+		switch {
+		case !r.Running: // aborted
+			return true
+		case r.unsure():
+			r.takeBack()
+			return true
+		case !r.mayReboot(now) || passed && !r.old(now):
+			return true
+		}
+		checks := e.peerChecks()
+		if len(checks) == 0 {
+			return true
+		}
+		why, ok := e.checks(ctx, r, checks)
+		if !ok {
+			return false
+		}
+		if !r.Running {
+			return true
+		}
+		now = time.Now()
+		if why != "" {
+			r.notRebooted(why, now)
+			return true
+		}
+		r.Began, r.checked = now, now
+		// From here on, an agent that comes back has to take it that the machine was asked to reboot.
+		if !e.insist(ctx, r.ID, func() error { return e.write(r) }, func(a abortRequest) { e.abort(r, a) }) {
+			return false
+		}
 	}
-	if !r.leased() { // they have just passed, and nothing has happened since
-		return true
-	}
-	checks := e.peerChecks()
-	if len(checks) == 0 {
-		return true
-	}
-	why, ok := e.checks(ctx, r, checks)
-	switch now := time.Now(); {
-	case !ok:
-		return false
-	case !r.Running: // aborted
-		return true
-	case why != "":
-		r.notRebooted(why, now)
-		return true
-	case !r.mayReboot(now):
-		return true
-	default:
-		r.Began = now
-	}
-	// From here on, an agent that comes back has to take it that the machine was asked to reboot.
-	return e.insist(ctx, r.ID, func() error { return e.write(r) }, func(a abortRequest) { e.abort(r, a) })
 }
 
 // rebootLimit says why the machine may not reboot now, or nothing if it may. It is the limit that the agent runs with now,

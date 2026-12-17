@@ -7,6 +7,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/kabsdk/upkeep/internal/lease"
 	"github.com/kabsdk/upkeep/internal/runner"
 )
 
@@ -343,5 +344,134 @@ func TestByHandRefused(t *testing.T) {
 		if s, err := one.Status(); err != nil || s.Lease == nil || !s.Lease.Held || s.Lease.Mine.Run.Job != "patch" {
 			t.Errorf("%+v, %v", s.Lease, err)
 		}
+	})
+}
+
+// Root has the lease, and a job blocked the agent: the machine doesn't know of one of the two until later. Neither upkeep
+// unblock nor upkeep lease release alone ends both.
+func TestByHandAndBlocked(t *testing.T) {
+	blocks := func(m *member) {
+		m.cmds.set(func(f *fakeCommands) { f.exits["post-check"] = []int{1, 1, 1} })
+		m.start("k3s")
+		m.Wait()
+	}
+	for _, c := range []struct {
+		name string
+		job  string // of the block
+		how  func(t *testing.T, n *network, one *member)
+	}{
+		// A server that is in bad hands kept a question from long ago, and the machine was rebuilt since.
+		{"an old question about a lease by hand", "k3s #1", func(t *testing.T, n *network, one *member) {
+			one.hand(one.Take, Succeeded, handTaken)
+			old := one.Member().View().Mine
+			one.hand(one.Release, Succeeded, handReleased)
+			one.down()
+			one.deletes("")
+			one.cmds.set(func(f *fakeCommands) { f.all = nil })
+			one.up()
+			blocks(one)
+			n.set(func(n *network) { n.cut = one.name })
+			one.boots(time.Minute)
+			n.deliver(lease.Message{Kind: lease.Open, Block: one.cfg.Group.Hash(), From: n.all[1].name, To: one.name, Lease: *old})
+			n.set(func(n *network) { n.cut = "" })
+		}},
+		{"an old question about a job's, after a restore", "k3s #1", func(t *testing.T, n *network, one *member) {
+			one.hand(one.Take, Succeeded, handTaken)
+			old := *one.Member().View().Mine
+			old.ID, old.Run = "old", runner.RunID{Job: "k3s", Number: 1}
+			n.set(func(n *network) { n.cut = one.name })
+			one.boots(time.Minute)
+			n.deliver(lease.Message{Kind: lease.Open, Block: one.cfg.Group.Hash(), From: n.all[1].name, To: one.name, Lease: old})
+			n.set(func(n *network) { n.cut = "" })
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n := newGroup(t, 2)
+				defer n.down()
+				one, two := n.all[0], n.all[1]
+				c.how(t, n, one)
+				time.Sleep(10 * time.Second)
+				one.has("to work on it by hand")
+				_, err := one.Start("patch", "root", false, here)
+				refuses(t, err, c.job)
+				_, err = one.Release("root", here)
+				refuses(t, err, c.job+" blocked the agent, so the machine keeps the lease. First: sudo upkeep unblock")
+				defers := func() {
+					t.Helper()
+					id := two.start("patch")
+					two.Wait()
+					if r := two.read(id); r.Result != Deferred {
+						t.Errorf("app02 went down: %s: %s", r.Result, r.reason())
+					}
+				}
+				defers()
+				one.cmds.set(func(f *fakeCommands) { clear(f.exits) })
+				one.unblocks(t)
+				if s, _ := one.Status(); len(s.Blocked) > 0 {
+					t.Errorf("%+v", s.Blocked)
+				}
+				if !strings.HasSuffix(one.told(), "Root has the lease too, until sudo upkeep lease release\n") {
+					t.Error(one.told())
+				}
+				one.has("to work on it by hand")
+				defers()
+				one.hand(one.Release, Succeeded, handReleased)
+				one.has("")
+				id := two.start("patch")
+				two.Wait()
+				if r := two.read(id); r.Result != Succeeded {
+					t.Errorf("%s: %s", r.Result, r.reason())
+				}
+			})
+		})
+	}
+}
+
+// A machine was restored, and doesn't know that root has the lease. Root takes it again, and that run has the same number.
+// What becomes of it doesn't end the first one.
+func TestByHandForgottenAndTaken(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := newGroup(t, 2)
+		defer n.down()
+		one := n.all[0]
+		restore := one.keep()
+		one.hand(one.Take, Succeeded, handTaken)
+		one.down()
+		restore()
+		one.boot = "another"
+		n.set(func(n *network) { n.cut = one.name })
+		one.up()
+		n.set(func(n *network) { n.cut = "" })
+		one.cmds.set(func(f *fakeCommands) { f.exits["peer app02"] = []int{1} })
+		one.hand(one.Take, Deferred, "deferred: root had the lease before, and this machine had forgotten that. Another member says so. "+seeLease)
+		time.Sleep(10 * time.Second)
+		one.has("to work on it by hand")
+		one.hand(one.Release, Succeeded, handReleased)
+		one.has("")
+	})
+}
+
+// While the checks of the release run, the machine hears of a job's lease that it had forgotten.
+func TestByHandBlockedMeanwhile(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := newGroup(t, 2)
+		defer n.down()
+		one := n.all[0]
+		one.hand(one.Take, Succeeded, handTaken)
+		old := *one.Member().View().Mine
+		old.ID, old.Run = "old", runner.RunID{Job: "k3s", Number: 1}
+		n.set(func(n *network) { n.cut = one.name })
+		one.boots(time.Minute)
+		time.AfterFunc(500*time.Millisecond, func() {
+			n.deliver(lease.Message{Kind: lease.Open, Block: one.cfg.Group.Hash(), From: n.all[1].name, To: one.name, Lease: old})
+		})
+		one.hand(one.Release, Failed, "failed: k3s #1 blocked the agent meanwhile, the machine had the lease for it, ")
+		n.set(func(n *network) { n.cut = "" })
+		time.Sleep(10 * time.Second)
+		one.has("to work on it by hand")
+		one.unblocks(t)
+		one.hand(one.Release, Succeeded, handReleased)
+		one.has("")
 	})
 }

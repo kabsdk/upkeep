@@ -53,7 +53,7 @@ func (n *net) boots(who string) Out {
 	m.BootID += "+"
 	n.machines[who] = m
 	out := m.Start()
-	if o := n.pass(out.Send); !out.Forgot {
+	if o := n.pass(out.Send); out.Forgot == nil {
 		return o
 	}
 	return out
@@ -70,7 +70,7 @@ func (n *net) pass(queue []Message) (got Out) {
 		}
 		o := to.Take(msg)
 		queue = append(queue, o.Send...)
-		if o.Got || o.Refused != "" || o.Forgot {
+		if o.Got || o.Refused != "" || o.Forgot != nil {
 			got = o
 		}
 	}
@@ -87,7 +87,7 @@ func (n *net) wants(who string) Out {
 
 func (n *net) asks(who string) Out {
 	for range 5 {
-		if o := n.pass(n.machines[who].Asks()); o.Got || o.Refused != "" || o.Forgot {
+		if o := n.pass(n.machines[who].Asks()); o.Got || o.Refused != "" || o.Forgot != nil {
 			return o
 		}
 	}
@@ -149,7 +149,7 @@ func TestAlone(t *testing.T) {
 		t.Errorf("%+v, %+v", o, one.State)
 	}
 	one.BootID = "another"
-	if o := one.Start(); !o.Got || o.Forgot || !one.State.Held || len(one.State.Instead) > 0 {
+	if o := one.Start(); !o.Got || o.Forgot != nil || !one.State.Held || len(one.State.Instead) > 0 {
 		t.Errorf("after a boot: %+v, %+v", o, one.State)
 	}
 	one.Done()
@@ -284,7 +284,7 @@ func TestForgottenOnce(t *testing.T) {
 	queue := append(one.Asks(), n.machines["ldap02"].Opens()...)
 	for len(queue) > 0 {
 		o := n.machines[queue[0].To].Take(queue[0])
-		if queue = append(queue[1:], o.Send...); o.Forgot {
+		if queue = append(queue[1:], o.Send...); o.Forgot != nil {
 			forgot = append(forgot, one.State.Mine.Run.Title())
 		}
 	}
@@ -323,18 +323,18 @@ func TestStart(t *testing.T) {
 		return n.machines["ldap01"]
 	}
 	m := asking()
-	if o := m.Start(); !o.Changed || o.Forgot || m.State.Mine != nil || !slices.Equal(m.State.Past, []string{"id1"}) {
+	if o := m.Start(); !o.Changed || o.Forgot != nil || m.State.Mine != nil || !slices.Equal(m.State.Past, []string{"id1"}) {
 		t.Errorf("after a restart of the agent: %+v, %+v", o, m.State)
 	}
 	// It may be a backup of the machine from that moment, and it may have had the lease later on.
 	m = asking()
 	for i, forgot := range []bool{true, false} {
 		m.BootID = fmt.Sprint(i)
-		if o := m.Start(); !o.Changed || o.Forgot != forgot || m.State.Held || !m.State.Again || len(m.State.Instead) != i+1 {
+		if o := m.Start(); !o.Changed || o.Forgot != nil != forgot || m.State.Held || !m.State.Again || len(m.State.Instead) != i+1 {
 			t.Errorf("after boot %d: %+v, %+v", i+1, o, m.State)
 		}
 	}
-	if o := m.Start(); o.Changed || o.Forgot || len(o.Send) != 1 || !m.State.Again {
+	if o := m.Start(); o.Changed || o.Forgot != nil || len(o.Send) != 1 || !m.State.Again {
 		t.Errorf("after a restart of the agent since: %+v, %+v", o, m.State)
 	}
 }
@@ -579,5 +579,39 @@ func TestPastIsShort(t *testing.T) {
 	}
 	if len(m.State.Past) != maxPast || m.State.Past[maxPast-1] != fmt.Sprint(maxPast+9) {
 		t.Errorf("%d, the last is %s", len(m.State.Past), m.State.Past[len(m.State.Past)-1])
+	}
+}
+
+// What a machine remembers of its leases from before each boot has an end, and so has what it takes from another one. If a
+// member has noted one that is too old, the machine hears of it again.
+func TestInsteadIsShort(t *testing.T) {
+	n := newNet(t, "ldap01", "ldap02")
+	n.got("ldap01")
+	n.lost(func() {
+		for range maxInstead + 10 {
+			n.boots("ldap01")
+		}
+	})
+	one, two := n.machines["ldap01"], n.machines["ldap02"]
+	if got := one.State.Instead; len(got) != maxInstead || slices.Contains(got, "id1") || two.State.Notes["ldap01"].ID != "id1" {
+		t.Fatalf("%d: %v", len(got), got)
+	}
+	n.pass(two.Opens())
+	if n.pass(one.Asks()); !one.State.Held {
+		t.Errorf("it doesn't get its lease again: %s", one.Waits())
+	}
+	n.done("ldap01")
+	n.got("ldap02")
+	n.done("ldap02")
+
+	ask := Message{Kind: Ask, Block: one.Group.Block, From: "ldap01", To: "ldap02", Lease: Lease{ID: "x", Run: runner.RunID{Job: "patch", Number: 1}}}
+	for what, instead := range map[string][]string{"too many": slices.Repeat([]string{"a"}, maxInstead+1), "no ID": {"A\x1b"}} {
+		ask.Instead = instead
+		if o := two.Take(ask); o.Changed || len(o.Send) > 0 {
+			t.Errorf("%s: %+v", what, o)
+		}
+	}
+	if ask.Instead = slices.Repeat([]string{"a"}, maxInstead); !two.Take(ask).Changed {
+		t.Error("as many as there may be are refused")
 	}
 }

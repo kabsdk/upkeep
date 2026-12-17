@@ -49,6 +49,8 @@ type View struct {
 	Waits   string // what it waits for otherwise, as long as it asks
 	// Those that haven't answered, as long as it asks.
 	Mute []string
+	// Those that have noted the lease of a third one, which may have got it since this machine had it. See Machine.Third.
+	Third string
 	// Why the file can't be written, or nothing if it can. Until it can, the machine answers nobody.
 	Lost    string
 	Changed <-chan struct{}
@@ -93,7 +95,7 @@ func (s State) sound() bool {
 			return false
 		}
 	}
-	return s.Mine == nil && !s.Held && !s.Again && len(s.Instead) == 0 || s.Mine != nil && s.Mine.sound() && !(s.Held && s.Again)
+	return s.Mine == nil && !s.Held && !s.Again && !s.Forgot && len(s.Instead) == 0 || s.Mine != nil && s.Mine.sound() && !(s.Held && s.Again)
 }
 
 // Run sends again what may have got lost, until ctx ends.
@@ -213,7 +215,7 @@ func (m *Member) publish() {
 	v := &View{State: m.machine.State.clone(), Refused: m.refused, Lost: m.lost, changed: make(chan struct{})}
 	v.Changed = v.changed
 	if v.Mine != nil && !v.Held {
-		v.Waits, v.Mute = m.machine.Waits(), m.machine.mute()
+		v.Waits, v.Mute, v.Third = m.machine.Waits(), m.machine.mute(), m.machine.Third()
 	}
 	if was := m.view.Swap(v); was != nil {
 		close(was.changed)
@@ -229,8 +231,8 @@ func (m *Member) do(what func(*Machine) Out) error {
 		out = what(x)
 		return out
 	}, func(s State) error {
-		if out.Forgot {
-			if err := m.forgot(*s.Mine); err != nil {
+		if out.Forgot != nil {
+			if err := m.forgot(*out.Forgot); err != nil {
 				return err
 			}
 		}
@@ -277,8 +279,9 @@ func (m *Member) say(was, now State, out Out) {
 	}
 	mine := now.Mine
 	switch {
-	case out.Forgot:
-		m.log.Warn("this machine had the lease "+mine.Purpose()+", or may have had it, and doesn't know how that ended. It asks for it again", "lease", mine.ID, "by", mine.By)
+	case out.Forgot != nil:
+		m.log.Warn("this machine had the lease "+out.Forgot.Purpose()+", or may have had it, and doesn't know how that ended. It asks for it again",
+			"lease", mine.ID, "by", out.Forgot.By)
 	case now.Held && !was.Held:
 		m.log.Info("this machine has the lease "+mine.Purpose(), "lease", mine.ID, "by", mine.By)
 	case now.Again && (was.Mine == nil || was.Mine.ID != mine.ID):

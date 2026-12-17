@@ -126,6 +126,7 @@ type Run struct {
 	Guard     Guard   `json:"guard,omitempty"`      // what it has to get past now, before anything else happens
 	Confirm   Confirm `json:"confirm,omitempty"`    // it has booted with the lease, and has to get past GuardBoot
 	Checking  bool    `json:"checking,omitempty"`   // the last command is a check for that, or before a reboot, and nobody has seen its end
+	Reboots   int     `json:"reboots,omitempty"`    // how often the agent has asked for the reboot, and the machine has come back with the same boot ID
 	RebootBy  string  `json:"reboot_by,omitempty"`  // the first step that asked for a reboot, which hasn't happened
 	AbortedBy string  `json:"aborted_by,omitempty"` // who aborted it
 	Early     Result  `json:"early,omitempty"`      // what it will have ended as, once things are put back
@@ -138,12 +139,12 @@ type Run struct {
 	Steps []StepRecord `json:"steps"` // what became of each step
 	Facts Facts        `json:"facts"`
 
-	group group
-	past  bool                       // it has got past GuardLease in this process
-	limit func(now time.Time) string // why the machine may not reboot now, or nothing if it may
-	begun bool                       // the running command, or the reboot, may have been started; if not, it can still be taken back
-	back  time.Time                  // when the agent took the run up again after it was away; zero if it wasn't
-	told  *Run                       // the run as the last event told it: see news
+	group   group
+	checked time.Time                  // when the checks of its guard passed in this process, or those before a reboot; zero if they haven't
+	limit   func(now time.Time) string // why the machine may not reboot now, or nothing if it may
+	begun   bool                       // the running command, or the reboot, may have been started; if not, it can still be taken back
+	back    time.Time                  // when the agent took the run up again after it was away; zero if it wasn't
+	told    *Run                       // the run as the last event told it: see news
 }
 
 // StepRecord is what became of a step. One that ran again to put things back tells about that time.
@@ -275,7 +276,14 @@ func (r *Run) due(now time.Time) {
 	}
 	r.late(r.Began, now)
 	r.Began = now
-	if r.tooLate(now) || r.Next > 0 {
+	if r.tooLate(now) {
+		return
+	}
+	if r.unsure() || r.needsChecks(now) { // then next has it get past its guard first
+		r.takeBack()
+		return
+	}
+	if r.Next > 0 {
 		return
 	}
 	if r.Try == 1 {
@@ -377,7 +385,7 @@ func (r *Run) takeBack() {
 	}
 	r.Try--
 	r.Steps[r.Step].Tries = r.Try
-	if r.atReboot() { // the machine is still up, however often the agent has asked
+	if r.atReboot() { // the machine is still up, however often the agent has asked; Reboots says how often
 		r.Try = 0
 	}
 	if r.Try == 0 { // the step hasn't started
@@ -405,6 +413,9 @@ func (r *Run) begin(now time.Time) {
 
 func (r *Run) startTry(now time.Time) {
 	r.Try++
+	if r.atReboot() {
+		r.Try = r.Reboots + 1
+	}
 	r.Next, r.Used, r.Began, r.WaitUntil = 0, 0, now, time.Time{}
 	r.Steps[r.Step].Tries, r.Steps[r.Step].Warning = r.Try, ""
 	r.share()
@@ -709,7 +720,7 @@ func (r *Run) endEarly(as Result, why string, now time.Time) {
 	if rec := &r.Steps[r.Step]; !rec.Started.IsZero() {
 		rec.Ended = now
 	}
-	r.WaitUntil = time.Time{}
+	r.WaitUntil, r.Guard = time.Time{}, ""
 	r.because(why)
 	if r.Unblocks != nil || r.Hand == Release { // it has nothing to put back, and the check hasn't passed
 		r.finish(as, now)
@@ -818,7 +829,7 @@ func (r *Run) rebooted(bootID string, now time.Time) {
 	if r.Result != "" { // it had ended, and its boot ID says that the reboot it may still have needed has happened
 		return
 	}
-	const why = "the machine rebooted, and not because the agent rebooted it"
+	why := "the machine rebooted, and not because the agent rebooted it"
 	if r.Running && !r.begun {
 		r.takeBack()
 	}
@@ -827,6 +838,9 @@ func (r *Run) rebooted(bootID string, now time.Time) {
 	r.BootID, r.Running, r.RebootBy, r.WaitUntil, r.Guard, r.Checking = bootID, false, "", time.Time{}, "", false
 	switch {
 	case r.Hand != "": // root looks at the machine anyway
+		if r.Hand == Take && r.Held {
+			why += ", and may have had the lease"
+		}
 		r.because(why)
 		r.finish(Failed, now)
 	case started:

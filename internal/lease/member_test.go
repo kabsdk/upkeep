@@ -236,7 +236,7 @@ func TestMemberUnreadable(t *testing.T) {
 
 // Nothing that a State has is lost in its copy, or the file would say less than what the machine does.
 func TestClone(t *testing.T) {
-	s := State{Format: Format, BootID: "1", Mine: &Lease{ID: "x"}, Held: true, Alone: true, Again: true, Instead: []string{"a"}, Past: []string{"b"},
+	s := State{Format: Format, BootID: "1", Mine: &Lease{ID: "x"}, Held: true, Alone: true, Again: true, Forgot: true, Instead: []string{"a"}, Past: []string{"b"},
 		Notes: map[string]Lease{"app02": {ID: "y"}}}
 	v := reflect.ValueOf(s)
 	for i := range v.NumField() {
