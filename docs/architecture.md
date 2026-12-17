@@ -485,7 +485,6 @@ half of that and the last half, and the middle is cut:
   can read. Then what is cut is left out, with the same line in its place.
 - While the agent is down, nothing is cut. On a file system that can't free the
   middle of a file, such as an old NFS, that only happens once the run has ended.
-- A gap of less than 128 bytes isn't cut.
 - A run keeps the limit that it started with.
 
 **How long** is `runs.keep`. When it starts, and then every hour, the agent deletes

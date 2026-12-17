@@ -300,10 +300,10 @@ func (e *Engine) takes(by string) error {
 }
 
 // Unblock makes a blocked agent take every job again, for whoever by names, if the closing check of the job that blocked
-// it passes. If more than one job did, each needs an Unblock of its own. That is a run of its own, so that it can be looked up like any other, and goes on after a restart. If the job
-// had no closing check when it blocked the agent, and has none now, the run has none either, and unblocks the agent at
-// once. If it had one, only the step of that name can, as the config has it now. A Refused error says why nothing was done. there is as
-// for Start.
+// it passes. If more than one job did, each needs an Unblock of its own. It is a run of its own, so that it can be looked
+// up like any other, and goes on after a restart. If the job had no closing check when it blocked the agent, and has none
+// now, the run has none either, and unblocks the agent at once. If it had one, only the step of that name can, as the
+// config has it now. A Refused error says why nothing was done. there is as for Start.
 func (e *Engine) Unblock(by string, there func() bool) (runner.RunID, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
