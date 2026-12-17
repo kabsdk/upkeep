@@ -90,6 +90,7 @@ upkeep_agent_jobs:
         run: [/usr/libexec/upkeep/jobs/dnf-check]
         timeout: 5m
   patch:
+    remote_limit: {window: "22:00-06:00", min_interval: 20h}
     steps:
       - name: pre-check
         run: "{{ service_checks }}"
@@ -143,7 +144,7 @@ out=$(docker exec "$name" upkeep-agent check-config) || fail "1: the agent refus
 grep -q '^/etc/upkeep/agent.yaml: ok$' <<<"$out" || fail "1: check-config said: $out"
 grep -q 'group   web: web01.test.example, web02.test.example; hash ' <<<"$out" || fail "1: no group in: $out"
 grep -q 'find-updates  list-updates; never with the lease$' <<<"$out" || fail "1: no find-updates in: $out"
-patch1='patch         pre-check; with the lease: pause, patch, reboot (if requested), resume, post-check; point of no return: patch'
+patch1='patch         pre-check; with the lease: pause, patch, reboot (if requested), resume, post-check; point of no return: patch; the Upkeep server may start it 22:00-06:00 at most every 20h'
 grep -qF "$patch1" <<<"$out" || fail "1: no patch in: $out"
 docker exec "$name" grep -A20 'name: post-check' /etc/upkeep/agent.yaml | grep -q '127.0.0.1:80' || fail "1: the shared list of checks isn't in the config"
 grep -qF "$patch1" "$work/1.log" || { cat "$work/1.log"; fail "1: the run doesn't show which steps hold the lease"; }

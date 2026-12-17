@@ -29,7 +29,7 @@ jobs:
       - {name: drain, lease: true, undo: uncordon, run: [/usr/libexec/upkeep-test/step, drain]}
       - {name: patch, lease: true, run: [[/usr/libexec/upkeep-test/patch, patch], [/usr/libexec/upkeep-test/step, clean]]}
       - {name: uncordon, lease: true, run: [/usr/libexec/upkeep-test/step, uncordon], retry: {every: 1s, for: 1m}}
-      - {name: post-check, lease: true, run: [/usr/libexec/upkeep-test/step, healthy], retry: {every: 1s, for: 1m}}
+      - {name: post-check, lease: true, run: [/usr/libexec/upkeep-test/step, healthy], retry: {every: 1s, for: 1m, stable: 1s}}
 `
 
 // The program writes down what it was asked, and the first time it does what /run/upkeep-test/NAME says.
@@ -85,7 +85,7 @@ func TestSystemdJobs(t *testing.T) {
 			t.Errorf("%v: %s", err, out)
 		}
 	}()
-	const all = "look drain patch clean uncordon healthy"
+	const all = "look drain patch clean uncordon healthy healthy"
 	waitFor := func(t *testing.T, step string) {
 		t.Helper()
 		for range 200 {
@@ -106,9 +106,9 @@ func TestSystemdJobs(t *testing.T) {
 	}{
 		{"all is well", nil, nil, all, Succeeded, ""},
 		{"a reboot is needed", map[string]string{"patch": "exit 10"}, nil, all, RebootPending, ""},
-		{"not now", map[string]string{"drain": "exit 12"}, nil, "look drain uncordon healthy", Deferred, "exit code 12"},
+		{"not now", map[string]string{"drain": "exit 12"}, nil, "look drain uncordon healthy healthy", Deferred, "exit code 12"},
 		{"the patch is gone", map[string]string{"drain": "mv /usr/libexec/upkeep-test/patch /usr/libexec/upkeep-test/gone", "uncordon": "mv /usr/libexec/upkeep-test/gone /usr/libexec/upkeep-test/patch"},
-			nil, "look drain uncordon healthy", Failed, "step patch: command 03, /usr/libexec/upkeep-test/patch patch: couldn't be started: /usr/libexec/upkeep-test/patch doesn't exist; the step has changed nothing"},
+			nil, "look drain uncordon healthy healthy", Failed, "step patch: command 03, /usr/libexec/upkeep-test/patch patch: couldn't be started: /usr/libexec/upkeep-test/patch doesn't exist; the step has changed nothing"},
 		{"tries", map[string]string{"healthy": "rm /run/upkeep-test/healthy; exit 1"}, nil, all + " healthy", Succeeded, ""},
 		{"abort", map[string]string{"look": "trap 'exit 0' TERM; sleep 60 & wait"}, func(t *testing.T, m onMachine, id runner.RunID) onMachine {
 			waitFor(t, "look")
