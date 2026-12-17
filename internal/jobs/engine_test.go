@@ -42,6 +42,9 @@ type fakeCommands struct {
 	over     int64  // how much there is to cut of a run's output
 	trims    []string
 	limits   []int64 // of the commands that were followed
+	reboots  int     // how many times it was asked to reboot the machine
+	staysUp  error   // why the machine doesn't reboot
+	unsure   error   // why nobody knows whether it does
 }
 
 type fakeCommand struct {
@@ -164,6 +167,16 @@ func (f *fakeCommands) Trimmed(run runner.RunID) error {
 	return nil
 }
 
+func (f *fakeCommands) Reboot(context.Context) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reboots++
+	if f.staysUp != nil {
+		return false, f.staysUp
+	}
+	return true, f.unsure
+}
+
 // steps are the steps of the commands that ran, in order, with the exit codes that aren't 0.
 func (f *fakeCommands) steps() string {
 	f.mu.Lock()
@@ -184,12 +197,13 @@ func (f *fakeCommands) steps() string {
 
 // machine is an agent's machine: its disk and what runs on it stay when the agent restarts.
 type machine struct {
-	t    *testing.T
-	dir  string // the agent's, which has its runs in runs
-	cfg  *agentconfig.Config
-	cmds *fakeCommands
-	boot string
-	logs io.Writer // what the agent logs
+	t     *testing.T
+	dir   string // the agent's, which has its runs in runs
+	cfg   *agentconfig.Config
+	cmds  *fakeCommands
+	boot  string
+	upFor time.Duration // how long the machine has been up
+	logs  io.Writer     // what the agent logs
 
 	*Engine
 	kill context.CancelFunc
@@ -229,7 +243,7 @@ func (s *seen) told() string {
 func newMachine(t *testing.T) *machine {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "upkeep")
-	return &machine{t: t, dir: dir, cfg: testConfig(t), boot: "one", logs: io.Discard,
+	return &machine{t: t, dir: dir, cfg: testConfig(t), boot: "one", upFor: time.Hour, logs: io.Discard, // the reboot limit is 2h
 		cmds: &fakeCommands{spool: filepath.Join(dir, "runs"), takes: time.Second, exits: map[string][]int{}}}
 }
 
@@ -238,7 +252,7 @@ func (m *machine) up() {
 	m.t.Helper()
 	ctx, kill := context.WithCancel(context.Background())
 	e, err := open(&Engine{life: ctx, state: m.dir, cfg: m.cfg, commands: m.cmds, log: slog.New(slog.NewTextHandler(m.logs, nil)), bootID: m.boot,
-		watcher: &m.seen})
+		uptime: func() (time.Duration, error) { return m.upFor, nil }, watcher: &m.seen})
 	if err != nil {
 		kill()
 		m.t.Fatal(err)
@@ -256,7 +270,7 @@ func here() bool { return true }
 
 func (m *machine) start(job string) runner.RunID {
 	m.t.Helper()
-	id, err := m.Start(job, "root", here)
+	id, err := m.Start(job, "root", false, here)
 	if err != nil {
 		m.t.Fatal(err)
 	}
@@ -291,7 +305,7 @@ func TestEngine(t *testing.T) {
 		if now, ok := m.Current(); !ok || now != id || id.String() != "patch-1" {
 			t.Errorf("Current = %v, %v", now, ok)
 		}
-		_, err := m.Start("backup", "root", here)
+		_, err := m.Start("backup", "root", false, here)
 		refuses(t, err, "it is running patch #1, and runs one job at a time")
 		m.Wait()
 		r := m.read(id)
@@ -336,7 +350,7 @@ func TestEngine(t *testing.T) {
 			t.Error("a command ran twice")
 		}
 		m.kill()
-		_, err = m.Start("patch", "root", here)
+		_, err = m.Start("patch", "root", false, here)
 		refuses(t, err, "the agent is stopping")
 	})
 }
@@ -403,7 +417,7 @@ func TestBlocked(t *testing.T) {
 		m.start("patch")
 		m.Wait()
 		for range 2 { // also after a restart
-			_, err := m.Start("patch", "root", here)
+			_, err := m.Start("patch", "root", false, here)
 			refuses(t, err, "patch needs the lease. The reason is patch #1, step patch: command 03, /patch: exit code 1. Look at the machine, then run upkeep unblock on it")
 			m.start("backup") // needs no lease
 			m.Wait()
@@ -441,16 +455,16 @@ func TestStartRefuses(t *testing.T) {
 	m.cfg.Group = &agentconfig.Group{Name: "app", Members: []string{"app01.example.com", "app02.example.com"}}
 	m.up()
 	defer m.down()
-	_, err := m.Start("pacth", "root", here)
+	_, err := m.Start("pacth", "root", false, here)
 	refuses(t, err, `the config has no job "pacth"; its jobs are backup, k3s, move, patch, pg, quiet, reboot, unchecked`)
-	_, err = m.Start("backup", "", here)
+	_, err = m.Start("backup", "", false, here)
 	refuses(t, err, "nobody is named who asks for it")
 	// Two members at once is the one thing that must never happen.
 	for job := range m.cfg.Jobs {
 		if job == "backup" {
 			continue
 		}
-		_, err = m.Start(job, "root", here)
+		_, err = m.Start(job, "root", false, here)
 		refuses(t, err, job+" needs the lease, and this version of the agent can't take the lease of group app yet")
 	}
 	if len(m.cmds.all) != 0 {
@@ -573,7 +587,7 @@ func TestMachineRebooted(t *testing.T) {
 				t.Errorf("after %s: %s: %s: %s", tc.at, r.Result, r.Why, m.cmds.steps())
 			}
 			m.up()
-			_, err := m.Start("patch", "root", here)
+			_, err := m.Start("patch", "root", false, here)
 			if blocked := tc.want == Blocked; blocked != (err != nil) {
 				t.Errorf("after %s, the next patch: %v", tc.at, err)
 			}
@@ -606,14 +620,14 @@ func TestUnreadable(t *testing.T) {
 				// The agent can't carry on with the run. Its command still runs, and until it has ended nothing else does.
 				for range 2 { // also after another restart
 					m.up()
-					_, err := m.Start("backup", "root", here)
+					_, err := m.Start("backup", "root", false, here)
 					refuses(t, err, "it is running patch #1, and runs one job at a time")
 					refuses(t, m.Abort(t.Context(), id, "root"), "the agent can't carry on with patch #1, and only waits for its last command to end")
 					m.down()
 				}
 				m.up()
 				m.Wait()
-				_, err := m.Start("patch", "root", here)
+				_, err := m.Start("patch", "root", false, here)
 				refuses(t, err, tc.why)
 				m.start("backup")
 				m.Wait()
@@ -657,7 +671,7 @@ func TestUsable(t *testing.T) {
 		"away for less than no time":        func(r *Run) { r.Away = -1 },
 		"no room for less than no time":     func(r *Run) { r.Waited = -1 },
 		"a command in no try":               func(r *Run) { r.Running = true },
-		"a command of a reboot step":        func(r *Run) { r.Step, r.Try, r.Running = 3, 1, true },
+		"a reboot asked for too often":      func(r *Run) { r.Step, r.Try, r.Running = 3, maxReboots+1, true },
 		"in the middle of a reboot step":    func(r *Run) { r.Step, r.Try = 3, 1 },
 		"putting back with another step":    func(r *Run) { r.Step, r.Phase, r.Early = 2, Back, Failed },
 		"another step as the closing check": func(r *Run) { r.Step, r.Phase, r.Early = 4, Closing, Failed },
@@ -720,13 +734,17 @@ func TestFormat(t *testing.T) {
 			m.cmds.steps() != "uncordon post-check" || !strings.HasPrefix(r.Why, "aborted by root; a reboot is still needed: step pre-check asked for it") {
 			t.Errorf("%+v: %s", r, m.cmds.steps())
 		}
+		if p := m.agent.Reboot; !r.IgnoreLimit || r.Pending == nil || p == nil || *p != *r.Pending || p.Run.String() != "patch-7" || p.Step != "patch" || p.Since.IsZero() {
+			t.Errorf("ignoring the limit: %v; pending: %+v, and then %+v", r.IgnoreLimit, r.Pending, p)
+		}
 		if m.agent.Numbers["backup"] != 41 || m.agent.Current != nil {
 			t.Errorf("%+v", m.agent)
 		}
 	})
 	var blocked agentState
 	if err := readJSON("testdata/agent-blocked.json", &blocked); err != nil || len(blocked.Blocked) != 1 || blocked.blocked().Run.String() != "patch-8" ||
-		blocked.blocked().Why == "" || blocked.blocked().Since.IsZero() || *blocked.blocked().Closing != "post-check" {
+		blocked.blocked().Why == "" || blocked.blocked().Since.IsZero() || *blocked.blocked().Closing != "post-check" ||
+		blocked.Reboot.Run.String() != "patch-7" || blocked.Reboot.BootID != "one" {
 		t.Errorf("%+v, %v", blocked, err)
 	}
 	for name, change := range map[string]func(m *machine) string{
@@ -745,7 +763,7 @@ func TestFormat(t *testing.T) {
 			e, err := open(&Engine{life: t.Context(), state: m.dir, cfg: m.cfg, commands: m.cmds, log: slog.New(slog.DiscardHandler), watcher: &m.seen})
 			if err == nil {
 				e.Wait()
-				_, err = e.Start("patch", "root", here)
+				_, err = e.Start("patch", "root", false, here)
 			}
 			if err == nil || !strings.Contains(err.Error(), `unknown field "lease_of"`) {
 				t.Errorf("%s has something new: %v", name, err)
@@ -776,7 +794,7 @@ func TestAgentFileGone(t *testing.T) {
 			forget(m)
 			m.up()
 			defer m.down()
-			_, err := m.Start("k3s", "root", here)
+			_, err := m.Start("k3s", "root", false, here)
 			refuses(t, err, "The reason is patch #1, step patch: command 03, /patch: exit code 1.")
 			if b := m.agent.blocked(); b.Run != id || !b.Since.Equal(since) {
 				t.Errorf("%+v, want it since %s", b, since)
@@ -822,7 +840,7 @@ func TestAgentFileGone(t *testing.T) {
 			}
 			m.up()
 			defer m.down()
-			_, err := m.Start("patch", "root", here)
+			_, err := m.Start("patch", "root", false, here)
 			refuses(t, err, "agent.json is gone, and this run can't be read")
 		})
 	})
@@ -915,7 +933,7 @@ func TestGoneBeforeItStarts(t *testing.T) {
 					return false
 				}
 				for _, ask := range []func() (runner.RunID, error){
-					func() (runner.RunID, error) { return m.Start("backup", "kabs as root", left) },
+					func() (runner.RunID, error) { return m.Start("backup", "kabs as root", false, left) },
 					func() (runner.RunID, error) { return m.Unblock("kabs as root", left) },
 				} {
 					id, err := ask()
@@ -948,7 +966,7 @@ func TestGoneWhileItIsLogged(t *testing.T) {
 		m.up()
 		synctest.Wait() // the clock stands still while tidy waits for the lock that Start holds
 		asked := time.Now()
-		id, err := m.Start("patch", "root", func() bool { return time.Since(asked) < 2*time.Second })
+		id, err := m.Start("patch", "root", false, func() bool { return time.Since(asked) < 2*time.Second })
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1068,7 +1086,7 @@ func TestDiskFull(t *testing.T) {
 
 		// A run that can't be written down at all isn't started, also not when the agent restarts and finds it.
 		room = m.full(m.agentFile())
-		if _, err := m.Start("patch", "root", here); err == nil || errors.As(err, new(Refused)) {
+		if _, err := m.Start("patch", "root", false, here); err == nil || errors.As(err, new(Refused)) {
 			t.Errorf("err = %v", err)
 		}
 		if _, ok := m.Current(); ok || m.agent.Numbers["patch"] != 1 {
@@ -1387,10 +1405,10 @@ func TestRightAfterAnother(t *testing.T) {
 		defer m.down()
 		for range 50 {
 			m.start("backup")
-			id, err := m.Start("patch", "root", here)
+			id, err := m.Start("patch", "root", false, here)
 			for errors.As(err, new(Refused)) {
 				time.Sleep(time.Millisecond)
-				id, err = m.Start("patch", "root", here)
+				id, err = m.Start("patch", "root", false, here)
 			}
 			if err != nil {
 				t.Fatal(err)

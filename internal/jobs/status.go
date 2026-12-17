@@ -12,9 +12,10 @@ import (
 
 // Status is what the agent is doing, and how its jobs ended last.
 type Status struct {
-	Running *Running  `json:"running,omitempty"`
-	Blocked []Block   `json:"blocked,omitempty"` // by what, if it is; upkeep unblock takes the first
-	Jobs    []LastRun `json:"jobs"`              // every job of the config, by name
+	Running *Running       `json:"running,omitempty"`
+	Blocked []Block        `json:"blocked,omitempty"` // by what, if it is; upkeep unblock takes the first
+	Reboot  *PendingReboot `json:"reboot,omitempty"`  // the one that the machine still needs, if it does
+	Jobs    []LastRun      `json:"jobs"`              // every job of the config, by name
 }
 
 // Running is the run that is going on.
@@ -50,7 +51,7 @@ type LastRun struct {
 func (e *Engine) Status() (Status, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	s := Status{Blocked: slices.Clone(e.agent.Blocked)}
+	s := Status{Blocked: slices.Clone(e.agent.Blocked), Reboot: e.agent.Reboot}
 	if c := e.agent.Current; c != nil {
 		id := c.RunID
 		s.Running = &Running{Run: id, Stuck: e.stuck}

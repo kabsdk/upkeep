@@ -46,7 +46,7 @@ func TestUnblock(t *testing.T) {
 		// lease.
 		m.cmds.exits["post-check"] = []int{1, 1, 1, 1, 1, 1}
 		id := m.unblock()
-		_, err := m.Start("backup", "root", here)
+		_, err := m.Start("backup", "root", false, here)
 		refuses(t, err, "it is running patch #2, and runs one job at a time")
 		_, err = m.Unblock("root", here)
 		refuses(t, err, "it is running patch #2")
@@ -54,7 +54,7 @@ func TestUnblock(t *testing.T) {
 		if r := m.read(id); r.Result != Blocked || m.agent.blocked() == nil || m.agent.blocked().Run.Number != 1 {
 			t.Errorf("%s: %s; blocked: %+v", r.Result, r.Why, m.agent.blocked())
 		}
-		_, err = m.Start("patch", "root", here)
+		_, err = m.Start("patch", "root", false, here)
 		refuses(t, err, "blocked since")
 
 		// Then it passes at the second try.
@@ -548,7 +548,7 @@ func TestUnblockTwo(t *testing.T) {
 		if len(m.agent.Blocked) != 1 || m.agent.blocked().Run != patch {
 			t.Errorf("%+v", m.agent.Blocked)
 		}
-		_, err := m.Start("patch", "root", here)
+		_, err := m.Start("patch", "root", false, here)
 		refuses(t, err, "The reason is patch #1, step patch: ")
 		const want = "k3s-2: the closing check passed (a reboot is still needed: step post-check asked for it), so k3s #1 doesn't block the agent any more, but patch #1 does: step patch: command 03, " +
 			"/patch: exit code 1. " + ThenUnblock + "\n"
@@ -597,12 +597,12 @@ k3s-1: step drain passed in 1m2s
 k3s-1: step patch: command 04, /patch 1
 k3s-1: step patch: command 05, /patch 2
 k3s-1: step patch passed in 2s
-k3s-1: step reboot: not rebooted: this version of the agent can't reboot the machine yet
+k3s-1: step reboot: not rebooted: the machine has been up for 1h, and reboot_limit.min_uptime is 2h
 k3s-1: step uncordon: command 06, /uncordon
 k3s-1: step uncordon passed in 1s
 k3s-1: step post-check: command 07, /post-check
 k3s-1: step post-check passed in 1s
-k3s-1: reboot pending after 1m7s: a reboot is still needed: step patch asked for it; not rebooted: this version of the agent can't reboot the machine yet
+k3s-1: reboot pending after 1m7s: a reboot is still needed: step patch asked for it; not rebooted: the machine has been up for 1h, and reboot_limit.min_uptime is 2h
 pg-1: started, asked for by root
 pg-1: step pre-check: command 01, /pre-check
 pg-1: step pre-check passed in 1s

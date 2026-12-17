@@ -556,3 +556,93 @@ func TestServiceAfterShutdown(t *testing.T) {
 		return strings.Contains(out, "refused: it is blocked since ")
 	})
 }
+
+const rebootConfig = `
+version: 1
+agent_name: app01.example.com
+upkeep_server: {name: patch01.example.com}
+reboot_limit: {min_uptime: 10000d}
+jobs:
+  patch:
+    steps:
+      - {name: patch, lease: true, run: [/usr/libexec/upkeep-test/do, patch]}
+      - {name: reboot, lease: true, reboot: if_requested}
+      - {name: post-check, lease: true, run: [/usr/libexec/upkeep-test/do, healthy], retry: {every: 1s, for: 1m}}
+`
+
+// bootUnit gives the container a boot ID of its own, as a machine has: a container has the one of its host. /run is empty
+// after a boot.
+const bootUnit = `
+[Unit]
+DefaultDependencies=no
+Before=sysinit.target upkeep-agent.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'mkdir -p ` + play + `; cat /proc/sys/kernel/random/uuid >/run/boot-id; mount --bind /run/boot-id /proc/sys/kernel/random/boot_id'
+[Install]
+WantedBy=sysinit.target
+`
+
+// The agent reboots the machine under a job that asks for it. This test ends just before that, or it would go down too.
+func TestServiceBeforeReboot(t *testing.T) {
+	needs(t, "agent-before-reboot")
+	setUp(t)
+	write(t, "/etc/systemd/system/upkeep-test-boot.service", bootUnit, 0o644)
+	// AlmaLinux keeps the journal in memory unless it finds this directory.
+	must(t, "mkdir", "-p", "/var/log/journal")
+	must(t, "systemctl", "restart", "systemd-journald.service")
+	must(t, "journalctl", "--flush")
+	write(t, agentconfig.DefaultPath, rebootConfig, 0o640)
+	must(t, "systemctl", "enable", "upkeep-test-boot.service", service)
+	must(t, "systemctl", "restart", service)
+	write(t, play+"patch", "exit 10", 0o600)
+	says(t, "run patch", 0, "step reboot: not rebooted: the machine has been up for ", ", and reboot_limit.min_uptime is 10000d\n",
+		"\npatch #1 reboot pending after ")
+	says(t, "status", 0, "\nReboot:   pending since ", ", asked for by step patch of patch #1\n")
+
+	if _, code := sh(t, "systemctl", "is-active", "systemd-logind.service"); code == 0 {
+		// A package manager holds such a lock while it installs something.
+		lock := osexec.Command("systemd-inhibit", "--what=shutdown", "--who=RPM", "--why=Transaction running", "--mode=block", "sleep", "60")
+		if err := lock.Start(); err != nil {
+			t.Fatal(err)
+		}
+		locked := func() bool { return strings.Contains(must(t, "systemd-inhibit", "--list"), "RPM") }
+		until(t, "the lock is there", locked)
+		says(t, "run patch --ignore-reboot-limit", 0, "ignoring the reboot limit\n", "step reboot: not rebooted: RPM (process ",
+			") keeps the machine from shutting down: Transaction running. See systemd-inhibit --list\n")
+		_ = lock.Process.Kill()
+		_ = lock.Wait()
+		until(t, "the lock is gone", func() bool { return !locked() })
+	} else { // as in AlmaLinux's container: systemd itself reboots the machine
+		says(t, "run patch", 0, "patch #2 reboot pending after ")
+	}
+
+	// The patch finds nothing to install this time, and the reboot is still needed.
+	held, _ := holds(t, "patch")
+	w := watch(t, "run", "patch", "--ignore-reboot-limit")
+	held()
+	if err := w.cmd.Process.Signal(syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	must(t, "systemd-run", "--on-active=2s", "touch", play+"go")
+}
+
+func TestServiceAfterReboot(t *testing.T) {
+	needs(t, "agent-after-reboot")
+	until(t, "patch #3 has ended", func() bool {
+		out, _ := sh(t, "/usr/bin/upkeep", "status")
+		return strings.Contains(out, "patch  #3")
+	})
+	out := must(t, "/usr/bin/upkeep", "status")
+	if !strings.Contains(out, "  succeeded") || strings.Contains(out, "Reboot:") || ran() != "healthy" {
+		t.Errorf("after the boot it ran %q\n%s", ran(), out)
+	}
+	log := jobLog(t, "UPKEEP_RUN=patch-3")
+	for _, want := range []string{"step reboot: the machine reboots now, because step patch of patch #1 asked for it. The run goes on after the boot\n",
+		"the agent is back after a reboot\n", "step reboot: the machine was back after ", "patch-3: succeeded after "} {
+		if !strings.Contains(log, want) {
+			t.Errorf("the job log doesn't say %q:\n%s", want, log)
+		}
+	}
+}

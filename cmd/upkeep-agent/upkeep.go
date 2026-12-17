@@ -23,6 +23,7 @@ import (
 
 const upkeepUsage = `Usage, as root:
   upkeep run JOB    start a job, and show its output until it ends; Ctrl+C only stops watching
+      --ignore-reboot-limit   this run may reboot the machine whatever reboot_limit in the config says
   upkeep watch      show the output of the job that is running, until it ends
   upkeep abort      stop the job that is running, and put back what it did
   upkeep unblock    run the closing check of the job that blocked the agent; if it passes, the agent takes every job again
@@ -32,12 +33,18 @@ const upkeepUsage = `Usage, as root:
 It ends with exit code 0 if that went well, 1 if it didn't or was refused, and 2 if the agent couldn't be asked.
 `
 
+const ignoreLimit = "--ignore-reboot-limit"
+
 // upkeep is the command for root on the machine. It asks the agent on its local socket, and decides nothing itself.
 func upkeep(args []string, stdout, stderr io.Writer) int {
 	var req agent.Request
+	asked := strings.Join(args, " ")
+	if i := slices.Index(args, ignoreLimit); len(args) == 3 && args[0] == agent.DoRun && i > 0 {
+		args, req.IgnoreLimit = slices.Delete(slices.Clone(args), i, i+1), true
+	}
 	switch {
 	case len(args) == 2 && args[0] == agent.DoRun && !strings.HasPrefix(args[1], "-"):
-		req = agent.Request{Do: agent.DoRun, Job: args[1]}
+		req.Do, req.Job = agent.DoRun, args[1]
 	case len(args) == 1 && slices.Contains([]string{agent.DoWatch, agent.DoAbort, agent.DoUnblock, agent.DoStatus}, args[0]):
 		req = agent.Request{Do: args[0]}
 	case len(args) == 1 && (args[0] == "version" || args[0] == "--version"):
@@ -54,7 +61,7 @@ func upkeep(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if os.Geteuid() != 0 {
-		fmt.Fprintf(stderr, "upkeep: only root may do this: sudo upkeep %s\n", strings.Join(args, " "))
+		fmt.Fprintf(stderr, "upkeep: only root may do this: sudo upkeep %s\n", asked)
 		return 2
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -187,6 +194,9 @@ func show(to io.Writer, s agent.Status) {
 	}
 	if len(s.Blocked) > 0 && (s.Running == nil || s.Running.Unblocks == nil) {
 		fmt.Fprintln(to, "          "+jobs.ThenUnblock)
+	}
+	if p := s.Reboot; p != nil {
+		fmt.Fprintf(to, "Reboot:   pending since %s, asked for by step %s of %s\n", at(p.Since), p.Step, p.Run.Title())
 	}
 	if s.Changed != "" {
 		fmt.Fprintln(to, "Changed: ", s.Changed)

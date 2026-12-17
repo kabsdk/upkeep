@@ -158,7 +158,7 @@ func TestSystemdJobs(t *testing.T) {
 				}
 			}
 			m := up(t)
-			id, err := m.Start("patch", "root", here)
+			id, err := m.Start("patch", "root", false, here)
 			if err != nil {
 				t.Fatal(err)
 			}

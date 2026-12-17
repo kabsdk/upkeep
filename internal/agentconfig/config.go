@@ -167,6 +167,26 @@ type RebootLimit struct {
 	BootTimeout Duration `yaml:"boot_timeout"`
 }
 
+// WhyNot says why a machine that has been up for so long may not reboot now, or nothing if it may.
+func (l RebootLimit) WhyNot(now time.Time, up time.Duration) string {
+	if up < l.MinUptime.Duration {
+		return fmt.Sprintf("the machine has been up for %s, and reboot_limit.min_uptime is %s", Duration{Duration: up.Truncate(time.Second)}, l.MinUptime)
+	}
+	if l.Window == "" {
+		return ""
+	}
+	from, to, _ := strings.Cut(l.Window, "-")
+	at := now.Local().Format("15:04")
+	in := from <= at && at < to
+	if to < from { // it crosses midnight
+		in = from <= at || at < to
+	}
+	if in {
+		return ""
+	}
+	return fmt.Sprintf("it is %s, and reboot_limit.window is %s", at, l.Window)
+}
+
 // Runs is how much of the runs' output the agent keeps, and for how long.
 type Runs struct {
 	Keep      Duration `yaml:"keep"`

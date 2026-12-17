@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -146,6 +147,7 @@ func TestShowStatus(t *testing.T) {
 		},
 		Changed: "/etc/upkeep/agent.yaml has changed",
 	}
+	busy.Reboot = &jobs.PendingReboot{Run: *id("patch", 15), Step: "patch", Since: at.Add(-48 * time.Hour)}
 	stuck := agent.Status{Status: jobs.Status{Running: &jobs.Running{Run: *id("backup", 313), By: "root", Since: at, Step: "dump", StepSince: at, Try: 2,
 		NextTry: at.Add(time.Minute), Failed: "command 02, /dump: exit code 1", Stuck: "it waits, because the disk is full"}}}
 	unblocking := agent.Status{Status: jobs.Status{
@@ -165,6 +167,7 @@ patch  never
 Blocked:  since 2026-12-16 01:00:04, by patch #17: step patch: command 03, /patch: exit code 1
           and since 2026-12-16 01:30:04, by backup #309: its run.json is empty
           Look at the machine, do what is left, and then: sudo upkeep unblock
+Reboot:   pending since 2026-12-14 02:00:04, asked for by step patch of patch #15
 Changed:  /etc/upkeep/agent.yaml has changed
 
 JOB           LAST RUN  ENDED                RESULT
@@ -215,6 +218,7 @@ func TestUpkeepArguments(t *testing.T) {
 		code int
 	}{
 		{"", 2}, {"run", 2}, {"run patch now", 2}, {"run --help", 2}, {"abort patch", 2}, {"unblock now", 2}, {"watch patch", 2}, {"status -v", 2}, {"start patch", 2},
+		{"run --ignore-reboot-limit", 2}, {"run patch now --ignore-reboot-limit", 2}, {"status --ignore-reboot-limit", 2}, {"run patch --ignore-reboot-limits", 2},
 		{"help", 0}, {"--help", 0}, {"version", 0},
 	} {
 		var stdout, stderr bytes.Buffer
@@ -223,6 +227,15 @@ func TestUpkeepArguments(t *testing.T) {
 		}
 		if unknown := strings.HasPrefix(stderr.String(), `upkeep: there is no command "start"`); unknown != (c.args == "start patch") {
 			t.Errorf("upkeep %s: %q", c.args, stderr.String())
+		}
+	}
+	if os.Geteuid() == 0 {
+		return
+	}
+	for _, args := range []string{"run patch --ignore-reboot-limit", "run --ignore-reboot-limit patch"} {
+		var stdout, stderr bytes.Buffer
+		if code := upkeep(strings.Fields(args), &stdout, &stderr); code != 2 || stderr.String() != "upkeep: only root may do this: sudo upkeep "+args+"\n" {
+			t.Errorf("upkeep %s: %d, %q", args, code, stderr.String())
 		}
 	}
 }

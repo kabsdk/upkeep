@@ -95,13 +95,17 @@ type Run struct {
 	Unblocks  *runner.RunID `json:"unblocks,omitempty"`
 	MaxOutput int64         `json:"max_output,omitempty"` // how many bytes of its output it keeps; 0 for all
 	Cut       int64         `json:"cut,omitempty"`        // how many were cut, once it has ended
+	// Whoever asked for it lets it reboot the machine whatever the reboot limit says.
+	IgnoreLimit bool `json:"ignore_reboot_limit,omitempty"`
+	// The reboot that an earlier run asked for, and that hadn't happened when this one began.
+	Pending *PendingReboot `json:"pending,omitempty"`
 
 	Phase     Phase         `json:"phase"`
 	Step      int           `json:"step"`                // the step it is at
 	Try       int           `json:"try"`                 // which try of that step, from 1; 0 before the first
 	Next      int           `json:"next"`                // the command of the step that runs, or is next
 	Command   int           `json:"command"`             // the number of the run's last command, as in 04.out
-	Running   bool          `json:"running"`             // that command was started, or was about to be, and nobody has seen its end
+	Running   bool          `json:"running"`             // that command was started, or was about to be, and nobody has seen its end; or the machine's reboot was
 	Began     time.Time     `json:"began,omitzero"`      // when that was; while none runs, when this try or the last command's end was
 	StepSince time.Time     `json:"step_since"`          // when the step began, for its retry: see late
 	WaitUntil time.Time     `json:"wait_until,omitzero"` // when the next try starts, while a step waits for it
@@ -112,7 +116,7 @@ type Run struct {
 	Unwritten bool          `json:"unwritten,omitempty"` // its files couldn't be written at some time
 
 	Held      bool   `json:"held"`                 // the agent has the lease; on a single, the machine may be down
-	RebootBy  string `json:"reboot_by,omitempty"`  // the step that asked for a reboot, which hasn't happened
+	RebootBy  string `json:"reboot_by,omitempty"`  // the first step that asked for a reboot, which hasn't happened
 	AbortedBy string `json:"aborted_by,omitempty"` // who aborted it
 	Early     Result `json:"early,omitempty"`      // what it will have ended as, once things are put back
 
@@ -122,10 +126,11 @@ type Run struct {
 	Steps  []StepRecord `json:"steps"` // what became of each step
 	Facts  Facts        `json:"facts"`
 
-	noLease func() string // why the agent can't take the lease now, or nothing if it can
-	begun   bool          // the running command may have been started; if not, it can still be taken back
-	back    time.Time     // when the agent took the run up again after it was away; zero if it wasn't
-	told    *Run          // the run as the last event told it: see news
+	noLease func() string              // why the agent can't take the lease now, or nothing if it can
+	limit   func(now time.Time) string // why the machine may not reboot now, or nothing if it may
+	begun   bool                       // the running command, or the reboot, may have been started; if not, it can still be taken back
+	back    time.Time                  // when the agent took the run up again after it was away; zero if it wasn't
+	told    *Run                       // the run as the last event told it: see news
 }
 
 // StepRecord is what became of a step. One that ran again to put things back tells about that time.
@@ -134,7 +139,7 @@ type StepRecord struct {
 	Ended   time.Time `json:"ended,omitzero"`
 	Tries   int       `json:"tries,omitempty"`
 	// How many commands it has started, in all its tries, also before things were put back. Without any, it has changed
-	// nothing.
+	// nothing. A reboot counts as one.
 	Commands int    `json:"commands,omitempty"`
 	Passed   bool   `json:"passed,omitempty"`
 	Failed   bool   `json:"failed,omitempty"`
@@ -183,15 +188,16 @@ func (r *Run) closing() *string {
 	return &name
 }
 
-// action is what a run needs next: a command, or a while of waiting. Neither means that it has ended.
+// action is what a run needs next: a command, the machine's reboot, or a while of waiting. None means that it has ended.
 type action struct {
 	argv    []string
 	timeout time.Duration
+	reboot  bool
 	wait    time.Duration
 }
 
 // next says what the run needs next. A command that it says is to run counts as running from then on: until ended, next
-// gives the same one.
+// gives the same one. So does a reboot: see booted.
 func (r *Run) next(now time.Time) action {
 	if r.Unblocks != nil && r.Plan.Closing < 0 && r.Result == "" {
 		r.because("nothing was checked, because job " + r.ID.Job + " has no closing check")
@@ -219,10 +225,12 @@ func (r *Run) next(now time.Time) action {
 		}
 		if r.Try == 0 {
 			r.begin(now)
-			if s.Reboot != "" {
-				r.reboot(now)
+			if s.Reboot != "" && !r.reboots(now) {
 				continue
 			}
+		}
+		if s.Reboot != "" {
+			return action{reboot: true}
 		}
 		if !r.WaitUntil.IsZero() {
 			if left := min(r.WaitUntil.Sub(now), s.Every); left > 0 { // min: the clock may have been set back
@@ -247,8 +255,8 @@ func (r *Run) next(now time.Time) action {
 	return action{}
 }
 
-// due notes, just before the run is written down, that the command that next gave starts now. If the agent was away, or
-// the run had to wait because the disk was full, it may have become too late for this try.
+// due notes, just before the run is written down, that the command or the reboot that next gave starts now. If the agent was
+// away, or the run had to wait because the disk was full, it may have become too late for it.
 func (r *Run) due(now time.Time) {
 	if !r.Running || r.begun {
 		return
@@ -260,6 +268,9 @@ func (r *Run) due(now time.Time) {
 	}
 	if r.Try == 1 {
 		r.StepSince, r.Steps[r.Step].Started, r.Lost = now, now, 0
+		if r.atReboot() {
+			r.mayReboot(now)
+		}
 	} else if since(&r.StepSince, now) > r.Plan.Steps[r.Step].For+slack {
 		r.takeBack()
 		r.missed(now)
@@ -335,10 +346,12 @@ func (r *Run) tooLate(now time.Time) bool {
 	return true
 }
 
-// takeBack takes back the command that next gave, which hasn't been started.
+// takeBack takes back the command or the reboot that next gave, which hasn't been started.
 func (r *Run) takeBack() {
 	r.Running = false
-	r.Command--
+	if !r.atReboot() {
+		r.Command--
+	}
 	r.Steps[r.Step].Commands--
 	if r.Next > 0 {
 		return
@@ -374,25 +387,6 @@ func (r *Run) startTry(now time.Time) {
 	r.Steps[r.Step].Tries, r.Steps[r.Step].Warning = r.Try, ""
 }
 
-const (
-	notNeeded   = "not needed"
-	notRebooted = "not rebooted: this version of the agent can't reboot the machine yet"
-)
-
-// reboot is the reboot step. This version of the agent can't reboot yet, which is the same as a limit that says not now:
-// only the reboot is skipped.
-func (r *Run) reboot(now time.Time) {
-	s, rec := r.Plan.Steps[r.Step], &r.Steps[r.Step]
-	if s.Reboot == agentconfig.RebootAlways && r.RebootBy == "" {
-		r.RebootBy = s.Name
-	}
-	rec.Note = notNeeded
-	if r.RebootBy != "" {
-		rec.Note = notRebooted
-	}
-	r.stepPassed(now)
-}
-
 // ended takes in how the running command ended. All of it counts from when it ended, which is a while ago if the agent
 // was away.
 func (r *Run) ended(e runner.Exit, now time.Time) {
@@ -416,7 +410,7 @@ func (r *Run) ended(e runner.Exit, now time.Time) {
 	if e.Exited {
 		code = e.Code
 	}
-	if code == runner.ExitReboot {
+	if code == runner.ExitReboot && r.RebootBy == "" {
 		r.RebootBy = r.Plan.Steps[r.Step].Name
 	}
 	if r.stops() {
@@ -583,11 +577,7 @@ func (r *Run) stepPassed(now time.Time) {
 		r.putBack(r.Step+1, now)
 	case Closing:
 		r.Held = false
-		as := r.Early
-		if as == Succeeded && r.RebootBy != "" {
-			as = RebootPending
-		}
-		r.finish(as, now)
+		r.finish(r.Early, now)
 	default:
 		if r.Step+1 == r.Plan.LeaseTo {
 			r.Held = false
@@ -598,8 +588,6 @@ func (r *Run) stepPassed(now time.Time) {
 		case r.Step+1 < len(r.Plan.Steps):
 			r.Step++
 			r.Try, r.Next = 0, 0
-		case r.RebootBy != "":
-			r.finish(RebootPending, now)
 		default:
 			r.finish(Succeeded, now)
 		}
@@ -621,8 +609,8 @@ func (rec *StepRecord) failed(why string, now time.Time) {
 }
 
 // leased says whether the run has the lease and has started a command with it. Until then it asks for the lease again
-// before each command: the agent may have restarted with a config that puts the machine in a group. A reboot step
-// doesn't count, because this version skips it.
+// before each command: the agent may have restarted with a config that puts the machine in a group. A reboot that was
+// skipped doesn't count.
 func (r *Run) leased() bool {
 	before := r.Steps[r.Plan.LeaseFrom:r.Step]
 	return r.Held && (r.touched() || slices.ContainsFunc(before, func(s StepRecord) bool { return s.Commands > 0 }))
@@ -696,22 +684,29 @@ func (r *Run) putBack(from int, now time.Time) {
 	r.finish(r.Early, now)
 }
 
+// finish ends the run. As long as the machine needs a reboot, a run that would have ended well says so (decision 29). A job
+// without a reboot step only says what its own steps asked for.
 func (r *Run) finish(as Result, now time.Time) {
 	r.Result, r.Ended = as, now
-	if r.RebootBy == "" {
+	step := slices.IndexFunc(r.Plan.Steps, func(s Step) bool { return s.Reboot != "" })
+	if r.RebootBy == "" && (r.Pending == nil || step < 0 || r.Unblocks != nil || as != Succeeded && as != NothingToDo) {
 		return
 	}
-	why := "a reboot is still needed: step " + r.RebootBy + " asked for it"
-	switch i := slices.IndexFunc(r.Plan.Steps, func(s Step) bool { return s.Reboot != "" }); {
+	if as == Succeeded || as == NothingToDo && step >= 0 {
+		r.Result = RebootPending
+	}
+	why := "a reboot is still needed: " + r.rebootAsked() + " asked for it"
+	switch {
 	case r.Unblocks != nil:
-	case i < 0:
+	case step < 0:
 		why += ", and this job has no reboot step"
-	case r.Steps[i].Started.IsZero():
+	case r.Steps[step].Started.IsZero():
 		why += ", and the run ended before its reboot step"
-	case r.Steps[i].Note == notNeeded:
+	case r.Steps[step].Failed: // the run says why already
+	case r.Steps[step].Note == notNeeded || r.Steps[step].Commands > 0:
 		why += " after the job's reboot step"
 	default:
-		why += "; " + r.Steps[i].Note
+		why += "; " + r.Steps[step].Note
 	}
 	if r.Why != "" {
 		why = r.Why + "; " + why
@@ -765,7 +760,7 @@ func (r *Run) rebooted(bootID string, now time.Time) {
 		r.takeBack()
 	}
 	started := r.Try > 0
-	r.BootID, r.Running, r.RebootBy, r.WaitUntil = bootID, false, "", time.Time{}
+	r.BootID, r.Running, r.RebootBy, r.Pending, r.WaitUntil = bootID, false, "", nil, time.Time{}
 	switch {
 	case r.Result != "":
 	case started:

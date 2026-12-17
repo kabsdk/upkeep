@@ -4,6 +4,14 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+- The agent reboots the machine at a job's reboot step and carries on after the boot. It skipped every reboot before. It
+  keeps to `reboot_limit`, and waits for another time while a package manager installs something. What keeps it from
+  rebooting only skips the reboot, and the run says what that was.
+- A reboot that a step asked for stays pending until the machine has booted again, and `upkeep status` shows it (decision
+  29). A later run of a job with a reboot step does it, or ends as "reboot pending" too.
+- `upkeep run <job> --ignore-reboot-limit`, for root and for that run only (decision 30).
+- A machine that comes back later than `reboot_limit.boot_timeout` gives the run a warning. The spec said Blocked
+  (decision 30). A machine that is still up by then blocks the agent.
 - `runs.max_output` works: a run keeps the first and the last half of that, and the last 4KB of each command. The middle is
   cut, also while a command is still writing. A script that loops doesn't fill the disk any more. The file and the job log
   say how much is missing.
@@ -26,8 +34,8 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
   somebody asked for and gave up on before it had started doesn't start any more. It did, whenever the agent went on or was
   restarted.
 - The Ansible role no longer replaces a link at `/usr/bin/upkeep` that points to another program.
-- Decided, and not built yet: a pending reboot stays the agent's until the machine reboots (decision 29), and neither an
-  unblock nor a run with nothing to do makes a blocked schedule go on (decision 23).
+- Decided, and not built yet: neither an unblock nor a run with nothing to do makes a blocked schedule go on (decision
+  23).
 - The agent runs as a service, `upkeep-agent`, which the Ansible role installs, starts, and restarts when its program,
   config or service changed. A job that is running carries on meanwhile. A new program is checked with the new config
   before either is put in place. If the agent can't use its config it says why in the journal, and starts by itself once
@@ -43,9 +51,8 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 - Jobs: the agent can run a whole job on a single machine, with exit codes, timeouts, tries, facts, undo steps, the
   closing check, abort and blocked as decision 21 says. After a restart it carries on where it was; an unexpected reboot
   ends the run. A run keeps the steps it started with when the config changes, and waits when the disk is full. Its result
-  says which step, try and command it was, and who asked for a reboot that hasn't happened. A
-  job that needs a group's lease is refused, and a reboot step is skipped as "reboot pending", until the agent can do
-  them.
+  says which step, try and command it was, and who asked for a reboot that hasn't happened. A job that needs a group's
+  lease is refused until the agent can take one.
 - `check-config` warns about a step with `retry` whose `timeout` is so long that one try that hangs is its only one.
 - A run has one name: `patch #15` is `patch-15` in the names of its folder and units, in `UPKEEP_RUN` and in the journal.
 - Decision 26: `upkeep run` starts a job and shows its output, Ctrl+C only stops watching, and `upkeep abort` stops the

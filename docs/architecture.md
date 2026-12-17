@@ -130,8 +130,8 @@ the lease" from its first step with the mark until the last one has passed.
 | When | What happens | If it fails |
 |---|---|---|
 | Before the first step with the lease, in a group | The peer and shared checks, then it asks the keeper for the lease | Deferred. No step with the lease has started |
-| Before a reboot | The reboot limit, and in a group the peer checks again | Only the reboot is skipped. The steps after it run as usual, and the result is "reboot pending" |
-| After a reboot | It carries on with the next step | Not back within `boot_timeout`: Blocked |
+| Before a reboot | The reboot limit, and whether another program keeps the machine from shutting down. In a group, the peer checks again | Only the reboot is skipped. The steps after it run as usual, and the result is "reboot pending" |
+| After a reboot | It carries on with the next step. Back later than `boot_timeout`: a warning | Still up `boot_timeout` after the agent asked for the reboot: Blocked |
 | After the last step with the lease, in a group | The shared checks, as part of that step and retried with it. Then it gives the lease back | Blocked |
 
 **The closing check** is the last step with the lease, such as `post-check`.
@@ -152,6 +152,7 @@ a closing check only make sense for the steps that went before them.
   at that moment, with the arguments it began with, and checks its file right
   before. So give a script whose arguments change a new name, and remove the old
   one when no run uses it any more.
+- **The reboot limit is the new config's** at the moment of the reboot.
 - **The group is the new config's** until the run has started its first command
   with the lease. If the machine isn't a single any more by then, the run needs
   that group's lease. Until the agent can take one, it ends as Deferred. After
@@ -332,8 +333,9 @@ every machine ([decision 27](decisions.md)):
 
 - `run.json`, in the run's folder: the steps it started with, the step and the
   try it is at, what became of each step, its facts, and how it ended and why.
-- `agent.json`: the number of each job's last run, the run that is going on, and
-  whether the agent is blocked, since when and by which runs.
+- `agent.json`: the number of each job's last run, the run that is going on,
+  whether the agent is blocked, since when and by which runs, and the reboot that
+  the machine still needs.
 
 **A full disk.** If one of them can't be written, or a command's own files can't
 be made, the run waits and the agent says so in the journal. Nothing more starts
@@ -398,13 +400,46 @@ its own reboot:
 
 1. It checks its reboot limit, and runs the peer checks again.
 2. It writes the run, the step and its boot ID to disk.
-3. It reboots.
+3. It asks systemd for the reboot, as `systemctl reboot` does, so every service is
+   stopped in order.
 4. On start, it reads that note before it dials. A new boot ID means it
    carries on with the step after the reboot.
 
 A new boot ID without that note is an unexpected reboot, whatever the agent
 was doing. Nothing is tried again. If the agent has the lease or has asked for
 it, it is blocked. Otherwise the run has failed, and the undo steps run.
+
+**The reboot limit** is `reboot_limit` in the config:
+
+- `min_uptime`: no reboot sooner than this after the last boot. 2 hours unless the
+  config says otherwise.
+- `window`, such as `02:00-05:00`: no reboot outside it. It is in the machine's
+  local time, may cross midnight, and ends at its second time. None unless the config
+  has one.
+- The agent checks both again right before it asks for the reboot. If the disk was
+  full until the window had closed, the machine doesn't reboot.
+- Root can ignore the limit for one run, with
+  `upkeep run <job> --ignore-reboot-limit` ([decision 30](decisions.md)). The job log
+  says so. The Upkeep server can't ask for that.
+
+**A reboot that can't be now is skipped**, whatever the reason, and the steps after it
+run. Besides the limit, that is so when:
+
+- another of root's programs keeps the machine from shutting down, as rpm and apt do
+  while they install something: a `block` lock of `systemd-inhibit` for `shutdown`.
+  The run says which program it is, and `--ignore-reboot-limit` doesn't change it;
+- systemd refuses, or can't be reached for a minute.
+
+**How long a reboot may take** is `boot_timeout`, 15 minutes unless the config says
+otherwise ([decision 30](decisions.md)):
+
+- If the machine is back later than that, the run goes on, with a warning that says
+  how long it was away. The closing check decides whether the machine is well.
+- If it is still up that long after the agent asked for the reboot, the agent is
+  blocked: the machine may be half shut down.
+- If the agent restarts meanwhile, and the boot ID is still the same, it asks again,
+  three times in all. Then it is blocked. Some containers have the boot ID of their
+  host, and would reboot for ever.
 
 **A pending reboot is the agent's,** not the run's
 ([decision 29](decisions.md)). When a run ends and a reboot that was asked for
@@ -413,7 +448,7 @@ asked for it, when, and the boot ID. It is pending until the machine has another
 boot ID, whoever rebooted it.
 
 - `upkeep status`, the metrics and the UI show it by itself, beside how each job
-  ended last.
+  ended last. If more than one run asked, they show the first.
 - `reboot: if_requested` reboots for it too, as if a step of this run had exited
   10.
 - A run of a job with a reboot step that would end as Succeeded or Nothing to do
@@ -426,7 +461,7 @@ boot ID, whoever rebooted it.
 | Result | Meaning |
 |---|---|
 | Succeeded | Everything passed. In a job with a reboot step, also no reboot is pending |
-| Succeeded, reboot pending | A step asked for a reboot, but the reboot limit or a peer check said no, or the job has no reboot step left. Or, in a job with a reboot step, an earlier run asked for one, and the machine hasn't rebooted since. The next run that gets to its reboot step tries again |
+| Succeeded, reboot pending | A step asked for a reboot, but the machine couldn't reboot now, or the job has no reboot step left. Or, in a job with a reboot step, an earlier run asked for one, and the machine hasn't rebooted since. The next run that gets to its reboot step tries again |
 | Nothing to do | A script exited 11 and ended the run. What was done was put back. In a job with a reboot step, also no reboot is pending |
 | Deferred | Not now: a peer is unhealthy, the lease is taken, a script exited 12, or the run was held up for too long. What was done was put back |
 | Refused | Not started: no such job, offline or quarantined, another job is running, blocked (for a job that needs the lease), group disagrees |
@@ -527,11 +562,11 @@ program file under another name, so the two are never of different versions:
 
 | Command | What it does |
 |---|---|
-| `upkeep run <job>` | Starts a job, and shows its output until it ends |
+| `upkeep run <job>` | Starts a job, and shows its output until it ends. With `--ignore-reboot-limit`, this run may reboot the machine whatever the reboot limit says |
 | `upkeep watch` | Shows the run that is going on until it ends, with what it did before: the last 4 MB of it, and after a restart of the agent only from then on |
 | `upkeep abort` | Aborts that run, and shows how it puts things back |
 | `upkeep unblock` | Runs the closing check of the job that blocked the agent, and unblocks it if that passes |
-| `upkeep status` | What is running, why it doesn't get on if it doesn't, whether the agent is blocked and why, and how each job ended last |
+| `upkeep status` | What is running, why it doesn't get on if it doesn't, whether the agent is blocked and why, whether the machine still needs a reboot, and how each job ended last |
 
 - Ctrl+C, or a dropped connection, only stops the watching. But if that comes
   before the job has started, because the agent hangs or its disk does, the job
@@ -548,8 +583,9 @@ program file under another name, so the two are never of different versions:
 **The local socket** is `/run/upkeep/agent.sock` on every machine
 ([decision 27](decisions.md)). It is root's alone, and the agent asks the kernel
 for the caller's user ID on every connection ([decision 19](decisions.md)). A
-request says what to do, and for `run` the job's name. It has no field for anything
-else, and one with an unknown field is refused. Who asked is what the kernel
+request says what to do, and for `run` the job's name and whether it may ignore the
+reboot limit. It has no field for anything else, and one with an unknown field is
+refused. Who asked is what the kernel
 says too: the person who logged in, also after `sudo`, such as "kabs as root".
 
 **The job log** is the systemd journal ([decision 20](decisions.md)):
@@ -570,6 +606,10 @@ fields to search by, such as
 
 What the commands write isn't in the journal, only in the run's folder. While the
 journal itself is stopped, the agent goes on, and its lines of that time are lost.
+
+**A reboot empties the journal** on distributions that keep it in memory, such as
+AlmaLinux, unless the machine has a directory `/var/log/journal`. Then the job log of
+what led to the reboot is gone. How every run ended is still in `/var/lib/upkeep/runs`.
 
 ## The connection
 
@@ -684,7 +724,7 @@ point of no return, and delay jobs.
 | What a job does: its commands, checks, group and reboot limit | the agent's config | The API and the UI can show it, never change it |
 | When jobs run: schedules | the UI, `upkeepctl` or the API, whichever suits | Viewers |
 | Day to day: status, run now, abort, pause, quarantine, output | the UI first; also the API and `upkeepctl` | |
-| Unblock, clear a lease, override the reboot limit | root on the machine | The Upkeep server never can |
+| Unblock, clear a lease, ignore the reboot limit | root on the machine | The Upkeep server never can |
 
 **Upkeep doesn't know what writes those files.** The lab uses the Ansible
 collection in `ansible/`; Puppet or an editor does as well. The UI, the API

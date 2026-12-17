@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The tests of the command runner, of whole jobs and of the agent's service against a real systemd: systemd_test.go in
 # internal/runner, internal/jobs and internal/agent, run as root in a container that boots systemd. Then, under a running
-# command, the container is killed and started again, as after a power cut, and shut down in order and started again.
+# command, the container is killed and started again, as after a power cut, and shut down in order and started again. At the
+# end the agent itself reboots it.
 # Usage: test/systemd/run.sh [IMAGE] (make systemd-test). IMAGE, or BASE_IMAGE, is almalinux:9 unless given, such as
 # ubuntu:24.04; KEEP=1 leaves the container running.
 set -euo pipefail
@@ -75,4 +76,9 @@ docker stop -t 60 "$name" >/dev/null
 docker start "$name" >/dev/null
 booted
 part agent-after-shutdown '^TestServiceAfterShutdown$' agent.test
+part agent-before-reboot '^TestServiceBeforeReboot$' agent.test
+timeout 90 docker wait "$name" >/dev/null || fail "the agent didn't reboot the machine"
+docker start "$name" >/dev/null
+booted
+part agent-after-reboot '^TestServiceAfterReboot$' agent.test
 echo "all passed on $base"

@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -22,6 +23,7 @@ type fakeSystemd struct {
 	stopped []string
 	stops   []func(unit) error // its answers to stop, as for start; empty for yes
 	gone    func(name string) (bool, error)
+	reboots []error // its answers to reboot; the last one stays
 }
 
 func (f *fakeSystemd) start(_ context.Context, u unit) error {
@@ -39,6 +41,14 @@ func (f *fakeSystemd) stop(_ context.Context, name string) error {
 }
 
 func (f *fakeSystemd) ended(_ context.Context, name string) (bool, error) { return f.gone(name) }
+
+func (f *fakeSystemd) reboot(context.Context) error {
+	err := f.reboots[0]
+	if len(f.reboots) > 1 {
+		f.reboots = f.reboots[1:]
+	}
+	return err
+}
 
 // runs is systemd starting the command, which writes text and ends with exit code 0 at once.
 func runs(t *testing.T, text string) func(unit) error {
@@ -586,5 +596,53 @@ func TestLast(t *testing.T) {
 		if n, err := r.Last(run); n != 101+i || err != nil {
 			t.Errorf("with a file .%s, Last = %d, %v", ext, n, err)
 		}
+	}
+}
+
+// asked says whether the machine goes down, or may.
+func TestReboot(t *testing.T) {
+	away, refused := fmt.Errorf("%w: gone", errNotSent), errors.New("RPM keeps it up")
+	for name, c := range map[string]struct {
+		answers []error
+		asked   bool
+		err     error
+	}{
+		"it reboots":                             {[]error{nil}, true, nil},
+		"it doesn't":                             {[]error{refused}, false, refused},
+		"systemd is back soon":                   {[]error{away, errNoAnswer, nil}, true, nil},
+		"systemd stays away":                     {[]error{away}, false, errNotSent},
+		"systemd never answers":                  {[]error{errNoAnswer}, true, errNoAnswer},
+		"it was asked, and then is away":         {[]error{errNoAnswer, away}, true, errNotSent},
+		"it didn't answer, and then says no":     {[]error{errNoAnswer, refused}, false, refused},
+		"it is asked in vain, and then can't be": {[]error{away, refused}, false, refused},
+	} {
+		r, _ := newRunner(t, &fakeSystemd{reboots: c.answers})
+		r.patience = 20 * time.Millisecond
+		if asked, err := r.Reboot(t.Context()); asked != c.asked || !errors.Is(err, c.err) {
+			t.Errorf("%s: %v, %v", name, asked, err)
+		}
+	}
+}
+
+func TestInhibitors(t *testing.T) {
+	rpm := inhibitor{What: "sleep:shutdown:idle", Who: "RPM", Why: "Transaction running", Mode: "block", PID: 4711}
+	with := func(change func(*inhibitor)) inhibitor {
+		l := rpm
+		change(&l)
+		return l
+	}
+	for name, l := range map[string]inhibitor{
+		"only wants a moment":  with(func(l *inhibitor) { l.Mode = "delay" }),
+		"only for others":      with(func(l *inhibitor) { l.Mode = "block-weak" }),
+		"only keeps it awake":  with(func(l *inhibitor) { l.What = "sleep:handle-lid-switch" }),
+		"another user's, kabs": with(func(l *inhibitor) { l.UID = 1000 }),
+	} {
+		if why := blocks([]inhibitor{l}); why != "" {
+			t.Errorf("%s: %s", name, why)
+		}
+	}
+	const want = "RPM (process 4711) keeps the machine from shutting down: Transaction running. See systemd-inhibit --list"
+	if why := blocks([]inhibitor{with(func(l *inhibitor) { l.Mode = "delay" }), rpm}); why != want {
+		t.Errorf("%q", why)
 	}
 }

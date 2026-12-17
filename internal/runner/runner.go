@@ -134,6 +134,19 @@ func (r *Runner) Stop(ctx context.Context, run RunID, n int) error {
 	return nil
 }
 
+// Reboot asks systemd to reboot the machine, and doesn't wait for that. asked says that the machine goes down, or may: with
+// an error, no answer came. Without asked it stays up, and the error says why.
+func (r *Runner) Reboot(ctx context.Context) (asked bool, err error) {
+	err = r.insist(ctx, func() error {
+		err := r.systemd.reboot(ctx)
+		if !errors.Is(err, errNotSent) { // that one says nothing about the question before it
+			asked = err == nil || errors.Is(err, errNoAnswer)
+		}
+		return err
+	})
+	return asked, err
+}
+
 // insist asks systemd for something until it answers or patience is over. systemd doesn't answer for a moment when it
 // executes itself again, and can't be reached when the bus restarts. Both happen when they are updated.
 func (r *Runner) insist(ctx context.Context, ask func() error) error {
