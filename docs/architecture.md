@@ -333,7 +333,7 @@ every machine ([decision 27](decisions.md)):
 - `run.json`, in the run's folder: the steps it started with, the step and the
   try it is at, what became of each step, its facts, and how it ended and why.
 - `agent.json`: the number of each job's last run, the run that is going on, and
-  whether the agent is blocked, since when and by which run.
+  whether the agent is blocked, since when and by which runs.
 
 **A full disk.** If one of them can't be written, or a command's own files can't
 be made, the run waits and the agent says so in the journal. Nothing more starts
@@ -459,6 +459,9 @@ shared checks, and gives the lease back if they pass:
   blocked.
 - It can be aborted at any time, because it only checks. The agent then stays
   blocked. No other job runs meanwhile.
+- Two jobs can have blocked the agent, if a run couldn't be read back. Each needs
+  an unblock of its own, and the agent takes every job again after the last one.
+  `upkeep status` shows them all, and `upkeep unblock` takes the first.
 
 **Output.** The agent streams each step's start and end, each command's
 exit code, and every line the command writes, stdout and stderr together in

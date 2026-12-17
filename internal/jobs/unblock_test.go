@@ -22,7 +22,7 @@ func blocked(t *testing.T) *machine {
 	m.up()
 	id := m.start("patch")
 	m.Wait()
-	if b := m.agent.Blocked; b == nil || b.Run != id {
+	if b := m.agent.blocked(); b == nil || b.Run != id {
 		t.Fatalf("blocked: %+v", b)
 	}
 	m.events = nil
@@ -51,8 +51,8 @@ func TestUnblock(t *testing.T) {
 		_, err = m.Unblock("root")
 		refuses(t, err, "it is running patch #2")
 		m.Wait()
-		if r := m.read(id); r.Result != Blocked || m.agent.Blocked == nil || m.agent.Blocked.Run.Number != 1 {
-			t.Errorf("%s: %s; blocked: %+v", r.Result, r.Why, m.agent.Blocked)
+		if r := m.read(id); r.Result != Blocked || m.agent.blocked() == nil || m.agent.blocked().Run.Number != 1 {
+			t.Errorf("%s: %s; blocked: %+v", r.Result, r.Why, m.agent.blocked())
 		}
 		_, err = m.Start("patch", "root")
 		refuses(t, err, "blocked since")
@@ -63,8 +63,8 @@ func TestUnblock(t *testing.T) {
 		m.Wait()
 		defer m.down()
 		r := m.read(id)
-		if r.Result != RebootPending || *r.Unblocks != (runner.RunID{Job: "patch", Number: 1}) || r.By != "kabs as root" || m.agent.Blocked != nil {
-			t.Errorf("%s: %s; %+v; blocked: %+v", r.Result, r.Why, r, m.agent.Blocked)
+		if r.Result != RebootPending || *r.Unblocks != (runner.RunID{Job: "patch", Number: 1}) || r.By != "kabs as root" || m.agent.blocked() != nil {
+			t.Errorf("%s: %s; %+v; blocked: %+v", r.Result, r.Why, r, m.agent.blocked())
 		}
 		if got, want := m.told(), `patch-2: started, to unblock the agent, which patch #1 blocked, asked for by kabs as root
 patch-2: step post-check, closing check: command 01, /post-check
@@ -116,8 +116,8 @@ func TestUnblockByTheConfig(t *testing.T) {
 			}
 			id = m.unblock()
 			m.Wait()
-			if r := m.read(id); r.Result != Succeeded || r.Unblocks == nil || m.agent.Blocked != nil || len(m.cmds.all) != ran {
-				t.Errorf("%+v; blocked: %+v", r, m.agent.Blocked)
+			if r := m.read(id); r.Result != Succeeded || r.Unblocks == nil || m.agent.blocked() != nil || len(m.cmds.all) != ran {
+				t.Errorf("%+v; blocked: %+v", r, m.agent.blocked())
 			}
 			if got, want := m.told(), `unchecked-3: started, to unblock the agent, which unchecked #1 blocked, asked for by kabs as root
 unchecked-3: the agent takes every job again: nothing was checked, because job unchecked has no closing check
@@ -130,7 +130,7 @@ unchecked-3: the agent takes every job again: nothing was checked, because job u
 			m.down()
 			m.forget()
 			m.up()
-			if b := m.agent.Blocked; b == nil || b.Run.Job != "patch" {
+			if b := m.agent.blocked(); b == nil || b.Run.Job != "patch" {
 				t.Errorf("blocked: %+v", b)
 			}
 		})
@@ -151,8 +151,8 @@ unchecked-3: the agent takes every job again: nothing was checked, because job u
 			defer m.down()
 			m.unblock()
 			m.Wait()
-			if last := m.cmds.all[len(m.cmds.all)-1]; last.Argv[0] != "/repaired" || m.agent.Blocked != nil {
-				t.Errorf("it ran %v; blocked: %+v", last.Argv, m.agent.Blocked)
+			if last := m.cmds.all[len(m.cmds.all)-1]; last.Argv[0] != "/repaired" || m.agent.blocked() != nil {
+				t.Errorf("it ran %v; blocked: %+v", last.Argv, m.agent.blocked())
 			}
 		})
 	})
@@ -188,7 +188,7 @@ unchecked-3: the agent takes every job again: nothing was checked, because job u
 					refuses(t, err, "it was blocked by patch #1, and only its closing check, step post-check, can unblock it. In the config that the agent "+
 						"runs with, that isn't the closing check of job patch any more: "+c.why+". Repair that in /etc/upkeep/agent.yaml, and then: "+
 						"sudo upkeep-agent check-config && sudo systemctl restart upkeep-agent && sudo upkeep unblock")
-					if m.agent.Blocked == nil || m.agent.Current != nil || m.agent.Numbers["patch"] > 1 || len(m.cmds.all) != ran {
+					if m.agent.blocked() == nil || m.agent.Current != nil || m.agent.Numbers["patch"] > 1 || len(m.cmds.all) != ran {
 						t.Errorf("%+v", m.agent)
 					}
 					m.down()
@@ -198,8 +198,8 @@ unchecked-3: the agent takes every job again: nothing was checked, because job u
 				defer m.down()
 				m.unblock()
 				m.Wait()
-				if m.agent.Blocked != nil || m.cmds.all[ran].Argv[0] != "/post-check" || len(m.cmds.all) != ran+1 {
-					t.Errorf("blocked: %+v", m.agent.Blocked)
+				if m.agent.blocked() != nil || m.cmds.all[ran].Argv[0] != "/post-check" || len(m.cmds.all) != ran+1 {
+					t.Errorf("blocked: %+v", m.agent.blocked())
 				}
 			})
 		})
@@ -217,7 +217,7 @@ func TestUnblockAfterUpdate(t *testing.T) {
 				m.start(job)
 				m.Wait()
 				m.down()
-				m.agent.Blocked.Closing = nil
+				m.agent.blocked().Closing = nil
 				if err := writeJSON(m.agentFile(), m.agent); err != nil {
 					t.Fatal(err)
 				}
@@ -230,8 +230,8 @@ func TestUnblockAfterUpdate(t *testing.T) {
 				m.Wait()
 				if job == "patch" {
 					refuses(t, err, "step post-check has no retry")
-				} else if err != nil || m.agent.Blocked != nil {
-					t.Errorf("err = %v; blocked: %+v", err, m.agent.Blocked)
+				} else if err != nil || m.agent.blocked() != nil {
+					t.Errorf("err = %v; blocked: %+v", err, m.agent.blocked())
 				}
 			})
 		})
@@ -290,8 +290,8 @@ func TestUnblockUnreadable(t *testing.T) {
 				}
 				defer m.down()
 				m.Wait()
-				if m.agent.Blocked != nil || len(m.cmds.all) != ran {
-					t.Errorf("ran %s; blocked: %+v", m.cmds.steps(), m.agent.Blocked)
+				if m.agent.blocked() != nil || len(m.cmds.all) != ran {
+					t.Errorf("ran %s; blocked: %+v", m.cmds.steps(), m.agent.blocked())
 				}
 			})
 		})
@@ -394,14 +394,14 @@ func TestUnblockInterrupted(t *testing.T) {
 					m.Wait()
 					m.down()
 					r := m.read(id)
-					if (m.agent.Blocked == nil) != c.unblocked || (r.Result == Blocked) == c.unblocked {
-						t.Errorf("%s: %s; blocked: %+v", r.Result, r.Why, m.agent.Blocked)
+					if (m.agent.blocked() == nil) != c.unblocked || (r.Result == Blocked) == c.unblocked {
+						t.Errorf("%s: %s; blocked: %+v", r.Result, r.Why, m.agent.blocked())
 					}
 					// The runs alone say the same.
 					m.forget()
 					m.up()
 					defer m.down()
-					if b := m.agent.Blocked; (b == nil) != c.unblocked || b != nil && (b.Closing == nil || *b.Closing != "post-check") {
+					if b := m.agent.blocked(); (b == nil) != c.unblocked || b != nil && (b.Closing == nil || *b.Closing != "post-check") {
 						t.Errorf("without agent.json, blocked: %+v", b)
 					}
 				})
@@ -460,7 +460,7 @@ func TestUnblockAborted(t *testing.T) {
 				if s, err := m.Status(); err != nil || s.Blocked == nil || s.Jobs[slices.IndexFunc(s.Jobs, func(l LastRun) bool { return l.Job == "patch" })].Unblocked != nil {
 					t.Errorf("%+v, %v", s, err)
 				}
-				if b := m.agent.Blocked; b.Closing == nil || *b.Closing != "post-check" {
+				if b := m.agent.blocked(); b.Closing == nil || *b.Closing != "post-check" {
 					t.Errorf("it has forgotten the closing check: %+v", b)
 				}
 				m.down()
@@ -468,14 +468,14 @@ func TestUnblockAborted(t *testing.T) {
 				m.cmds.notMade = 0
 				m.up()
 				defer m.down()
-				if b := m.agent.Blocked; b == nil || b.Run.Number != 1 || !strings.Contains(b.Why, "patch #2 didn't unblock it: aborted by kabs as root") {
+				if b := m.agent.blocked(); b == nil || b.Run.Number != 1 || !strings.Contains(b.Why, "patch #2 didn't unblock it: aborted by kabs as root") {
 					t.Errorf("blocked: %+v", b)
 				}
 				m.cmds.set(func(f *fakeCommands) { f.exits["post-check"] = nil })
 				m.unblock()
 				m.Wait()
-				if m.agent.Blocked != nil {
-					t.Errorf("blocked: %+v", m.agent.Blocked)
+				if m.agent.blocked() != nil {
+					t.Errorf("blocked: %+v", m.agent.blocked())
 				}
 			})
 		})
@@ -487,8 +487,8 @@ func TestUnblockNotBegun(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := blocked(t)
 		room := m.full(m.agentFile())
-		if _, err := m.Unblock("root"); err == nil || m.agent.Blocked == nil {
-			t.Errorf("err = %v; blocked: %+v", err, m.agent.Blocked)
+		if _, err := m.Unblock("root"); err == nil || m.agent.blocked() == nil {
+			t.Errorf("err = %v; blocked: %+v", err, m.agent.blocked())
 		}
 		room()
 		id := runner.RunID{Job: "patch", Number: 2}
@@ -510,8 +510,8 @@ func TestUnblockNotBegun(t *testing.T) {
 		m.up()
 		defer m.down()
 		m.Wait()
-		if r := m.read(id); r.Result != Blocked || m.agent.Blocked == nil {
-			t.Errorf("%s: %s; blocked: %+v", r.Result, r.Why, m.agent.Blocked)
+		if r := m.read(id); r.Result != Blocked || m.agent.blocked() == nil {
+			t.Errorf("%s: %s; blocked: %+v", r.Result, r.Why, m.agent.blocked())
 		}
 	})
 }
@@ -520,6 +520,52 @@ func (m *machine) forget() {
 	if err := os.Remove(m.agentFile()); err != nil {
 		m.t.Fatal(err)
 	}
+}
+
+// More than one job may have blocked the agent, as when agent.json was lost and a run can't be read. Each has to be
+// unblocked, or the check of one would let the other patch a machine that is half changed.
+func TestUnblockTwo(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMachine(t)
+		m.up()
+		k3s := m.start("k3s")
+		m.Wait()
+		m.cmds.exits["patch"] = []int{1}
+		patch := m.start("patch")
+		m.Wait()
+		m.down()
+		m.forget()
+		if err := os.WriteFile(m.runFile(k3s), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		m.up()
+		defer func() { m.down() }()
+		if s, err := m.Status(); err != nil || len(s.Blocked) != 2 || s.Blocked[0].Run != k3s || s.Blocked[1].Run != patch {
+			t.Fatalf("%+v, %v", s, err)
+		}
+		if id := m.unblock(); id.Job != "k3s" {
+			t.Errorf("it began with %s", id)
+		}
+		m.Wait()
+		_, err := m.Start("patch", "root")
+		refuses(t, err, "The reason is patch #1, step patch: ")
+		const want = "k3s-2: k3s #1 doesn't block the agent any more, but patch #1 does: step patch: command 03, /patch: exit code 1. " + ThenUnblock + "\n"
+		if got := m.told(); !strings.HasSuffix(got, want) || m.events[len(m.events)-1].Result != Blocked {
+			t.Errorf("got\n%s", got)
+		}
+		// It stays so without agent.json, and after the second one nothing is left.
+		m.down()
+		m.forget()
+		m.up()
+		if len(m.agent.Blocked) != 1 || m.agent.blocked().Run != patch {
+			t.Errorf("%+v", m.agent.Blocked)
+		}
+		m.unblock()
+		m.Wait()
+		if got := m.told(); !strings.HasSuffix(got, "patch-2: the closing check passed, so the agent takes every job again\n") || m.agent.blocked() != nil {
+			t.Errorf("%+v, got\n%s", m.agent.Blocked, got)
+		}
+	})
 }
 
 // What whoever watches a run hears.

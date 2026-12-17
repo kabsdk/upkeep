@@ -158,13 +158,18 @@ func show(to io.Writer, s agent.Status) {
 			fmt.Fprintf(to, "          %s\n", plain(r.Stuck))
 		}
 	}
-	if b := s.Blocked; b == nil {
+	if len(s.Blocked) == 0 {
 		fmt.Fprintln(to, "Blocked:  no")
-	} else {
-		fmt.Fprintf(to, "Blocked:  since %s, by %s: %s\n", at(b.Since), b.Run.Title(), plain(b.Why))
-		if s.Running == nil || s.Running.Unblocks == nil {
-			fmt.Fprintln(to, "          "+jobs.ThenUnblock)
+	}
+	for i, b := range s.Blocked {
+		label := "Blocked:  "
+		if i > 0 {
+			label = "          and "
 		}
+		fmt.Fprintf(to, "%ssince %s, by %s: %s\n", label, at(b.Since), b.Run.Title(), plain(b.Why))
+	}
+	if len(s.Blocked) > 0 && (s.Running == nil || s.Running.Unblocks == nil) {
+		fmt.Fprintln(to, "          "+jobs.ThenUnblock)
 	}
 	if s.Changed != "" {
 		fmt.Fprintln(to, "Changed: ", s.Changed)

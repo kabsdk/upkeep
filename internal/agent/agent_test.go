@@ -37,7 +37,7 @@ type fakeEngine struct {
 func (f *fakeEngine) Start(job, by string) (runner.RunID, error) { return f.start(job, by) }
 func (f *fakeEngine) Current() (runner.RunID, bool)              { return patch15, f.running }
 func (f *fakeEngine) Status() (jobs.Status, error) {
-	return jobs.Status{Blocked: &jobs.Block{Run: patch15}}, f.status
+	return jobs.Status{Blocked: []jobs.Block{{Run: patch15}}}, f.status
 }
 func (f *fakeEngine) Unblock(by string) (runner.RunID, error) { return f.unblock(by) }
 func (f *fakeEngine) Abort(_ context.Context, run runner.RunID, by string) error {
@@ -241,7 +241,7 @@ func TestStatus(t *testing.T) {
 		if err := Ask(t.Context(), socket, Request{Do: DoStatus}, func(m Message) { got = m.Status }); err != nil {
 			t.Fatal(err)
 		}
-		if f.status == nil && (got == nil || got.Blocked.Run != patch15 || got.Changed != f.changed) || f.status != nil && got != nil {
+		if f.status == nil && (got == nil || got.Blocked[0].Run != patch15 || got.Changed != f.changed) || f.status != nil && got != nil {
 			t.Errorf("%+v", got)
 		}
 		f.status = errors.New("too many open files")

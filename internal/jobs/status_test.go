@@ -30,7 +30,7 @@ func TestStatus(t *testing.T) {
 			all := status().Jobs
 			return all[slices.IndexFunc(all, func(l LastRun) bool { return l.Job == job })]
 		}
-		if s := status(); s.Running != nil || s.Blocked != nil || len(s.Jobs) != len(m.cfg.Jobs) || slices.ContainsFunc(s.Jobs, func(l LastRun) bool { return l.Run != nil }) {
+		if s := status(); s.Running != nil || len(s.Blocked) > 0 || len(s.Jobs) != len(m.cfg.Jobs) || slices.ContainsFunc(s.Jobs, func(l LastRun) bool { return l.Run != nil }) {
 			t.Errorf("a new machine: %+v", s)
 		}
 
@@ -51,12 +51,12 @@ func TestStatus(t *testing.T) {
 		m.cmds.set(func(f *fakeCommands) { f.exits["post-check"] = []int{1, 1, 1, 1} })
 		m.unblock()
 		m.Wait()
-		if s, l := status(), last("patch"); s.Blocked == nil || s.Blocked.Run != id || *l.Run != id || l.Result != Blocked || l.Unblocked != nil {
+		if s, l := status(), last("patch"); len(s.Blocked) == 0 || s.Blocked[0].Run != id || *l.Run != id || l.Result != Blocked || l.Unblocked != nil {
 			t.Errorf("blocked: %+v, %+v", s.Blocked, l)
 		}
 		by := m.unblock()
 		m.Wait()
-		if s, l := status(), last("patch"); s.Blocked != nil || *l.Run != id || l.Result != Blocked || l.Unblocked == nil || *l.Unblocked != by {
+		if s, l := status(), last("patch"); len(s.Blocked) > 0 || *l.Run != id || l.Result != Blocked || l.Unblocked == nil || *l.Unblocked != by {
 			t.Errorf("unblocked: %+v, %+v", s.Blocked, l)
 		}
 

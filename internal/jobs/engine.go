@@ -64,7 +64,15 @@ type agentState struct {
 	Format  int               `json:"format"`
 	Numbers map[string]uint64 `json:"numbers"`           // the number of each job's last run
 	Current *current          `json:"current,omitempty"` // the run that is going on, or was when the agent stopped
-	Blocked *Block            `json:"blocked,omitempty"`
+	Blocked []Block           `json:"blocked,omitempty"` // one for each job that blocked it; upkeep unblock takes the first
+}
+
+// blocked is the block that has to go first, or nil if the agent isn't blocked.
+func (a *agentState) blocked() *Block {
+	if len(a.Blocked) == 0 {
+		return nil
+	}
+	return &a.Blocked[0]
 }
 
 // current is a run, with what has to be known about it if its own file can't be read any more.
@@ -175,11 +183,11 @@ func (e *Engine) recall() error {
 	return nil
 }
 
-// block notes that the agent is blocked. A reason that is there already stays: it is that run's job whose closing check
-// has to pass.
+// block notes that a run has blocked the agent. If one of the same job has already, that one stays: the same closing
+// check has to pass.
 func (a *agentState) block(by current, why string, since time.Time) {
-	if a.Blocked == nil {
-		a.Blocked = &Block{Run: by.RunID, Why: why, Since: since, Closing: by.Closing}
+	if !slices.ContainsFunc(a.Blocked, func(b Block) bool { return b.Run.Job == by.Job }) {
+		a.Blocked = append(a.Blocked, Block{Run: by.RunID, Why: why, Since: since, Closing: by.Closing})
 	}
 }
 
@@ -260,7 +268,7 @@ func (e *Engine) start(job, by string) (runner.RunID, error) {
 		return none, refused("the config has no job %q; its jobs are %s", job, strings.Join(slices.Sorted(maps.Keys(e.cfg.Jobs)), ", "))
 	}
 	if _, to := j.LeaseSteps(); to > 0 {
-		if b := e.agent.Blocked; b != nil {
+		if b := e.agent.blocked(); b != nil {
 			return none, refused("it is blocked since %s, and %s needs the lease. The reason is %s, %s. Look at the machine, "+
 				"then run upkeep unblock on it, as root", b.Since.Format(time.DateTime), job, b.Run.Title(), b.Why)
 		}
@@ -285,7 +293,7 @@ func (e *Engine) takes(by string) error {
 }
 
 // Unblock makes a blocked agent take every job again, for whoever by names, if the closing check of the job that blocked
-// it passes. That is a run of its own, so that it can be looked up like any other, and goes on after a restart. If the job
+// it passes. If more than one job did, each needs an Unblock of its own. That is a run of its own, so that it can be looked up like any other, and goes on after a restart. If the job
 // had no closing check when it blocked the agent, and has none now, the run has none either, and unblocks the agent at
 // once. If it had one, only the step of that name can, as the config has it now. A Refused error says why nothing was done.
 func (e *Engine) Unblock(by string) (runner.RunID, error) {
@@ -303,7 +311,7 @@ func (e *Engine) unblock(by string) (runner.RunID, error) {
 	if err := e.takes(by); err != nil {
 		return none, err
 	}
-	b := e.agent.Blocked
+	b := e.agent.blocked()
 	if b == nil {
 		return none, refused("it isn't blocked")
 	}
@@ -464,7 +472,7 @@ func (e *Engine) numbers() (map[string][]uint64, error) {
 // have.
 func (e *Engine) change(how func(*agentState)) error {
 	a := e.agent
-	a.Numbers = maps.Clone(a.Numbers)
+	a.Numbers, a.Blocked = maps.Clone(a.Numbers), slices.Clone(a.Blocked)
 	how(&a)
 	if err := writeJSON(e.agentFile(), a); err != nil {
 		return err
@@ -744,6 +752,7 @@ func (e *Engine) drive(ctx context.Context, r *Run) {
 // over notes in agent.json that a run has ended, and whether the agent is blocked now. Only then is it told: whoever
 // hears it may start the next job at once.
 func (e *Engine) over(ctx context.Context, r *Run) {
+	var left *Block
 	noted := e.insist(ctx, r.ID, func() error {
 		e.mu.Lock()
 		defer e.mu.Unlock()
@@ -753,12 +762,13 @@ func (e *Engine) over(ctx context.Context, r *Run) {
 			case r.Result == Blocked:
 				a.block(current{r.ID, r.closing()}, r.Why, r.Ended)
 			case r.unblocked():
-				a.Blocked = nil
+				a.Blocked = slices.DeleteFunc(a.Blocked, func(b Block) bool { return b.Run.Job == r.ID.Job })
 			}
+			left = a.blocked()
 		})
 	}, func(a abortRequest) { e.abort(r, a) })
 	if noted {
-		e.tell(r.verdict(time.Now()))
+		e.tell(r.verdict(time.Now(), left))
 	}
 }
 

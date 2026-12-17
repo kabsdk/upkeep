@@ -115,7 +115,8 @@ func TestShowStatus(t *testing.T) {
 	busy := agent.Status{
 		Status: jobs.Status{
 			Running: &jobs.Running{Run: *id("backup", 312), By: "kabs as root", Since: at, Step: "dump", StepSince: at.Add(time.Minute)},
-			Blocked: &jobs.Block{Run: *id("patch", 17), Why: "step patch: command 03, /patch: exit code 1", Since: at.Add(-time.Hour)},
+			Blocked: []jobs.Block{{Run: *id("patch", 17), Why: "step patch: command 03, /patch: exit code 1", Since: at.Add(-time.Hour)},
+				{Run: *id("backup", 309), Why: "its run.json is empty", Since: at.Add(-30 * time.Minute)}},
 			Jobs: []jobs.LastRun{
 				{Job: "backup", Run: id("backup", 311), Result: jobs.Succeeded, Ended: at.Add(-24 * time.Hour), Warned: []string{"dump"}},
 				{Job: "find-updates", Run: id("find-updates", 3), Why: "it can't be read: run.json: it is empty or cut off"},
@@ -128,7 +129,7 @@ func TestShowStatus(t *testing.T) {
 		NextTry: at.Add(time.Minute), Failed: "command 02, /dump: exit code 1", Stuck: "it waits, because the disk is full"}}}
 	unblocking := agent.Status{Status: jobs.Status{
 		Running: &jobs.Running{Run: *id("patch", 18), By: "root", Since: at, Step: "post-check", StepSince: at, Try: 3, Failed: "exit code 1", Unblocks: id("patch", 17)},
-		Blocked: &jobs.Block{Run: *id("patch", 17), Why: "exit code 1", Since: at},
+		Blocked: []jobs.Block{{Run: *id("patch", 17), Why: "exit code 1", Since: at}},
 	}}
 	unreadable := agent.Status{Status: jobs.Status{Running: &jobs.Running{Run: *id("patch", 18)}}}
 	for want, s := range map[string]agent.Status{
@@ -141,6 +142,7 @@ patch  never
 		`Running:  backup #312 since 2026-12-16 02:00:04, asked for by kabs as root
           step dump since 2026-12-16 02:01:04
 Blocked:  since 2026-12-16 01:00:04, by patch #17: step patch: command 03, /patch: exit code 1
+          and since 2026-12-16 01:30:04, by backup #309: its run.json is empty
           Look at the machine, do what is left, and then: sudo upkeep unblock
 Changed:  /etc/upkeep/agent.yaml has changed
 

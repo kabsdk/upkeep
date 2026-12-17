@@ -593,7 +593,7 @@ func TestUnreadable(t *testing.T) {
 				m.start("backup")
 				m.Wait()
 				m.down()
-				if b := m.agent.Blocked; b == nil || b.Run != id {
+				if b := m.agent.blocked(); b == nil || b.Run != id {
 					t.Errorf("blocked: %+v", b)
 				}
 				// Whoever watches hears how it ended, and that it has.
@@ -700,8 +700,8 @@ func TestFormat(t *testing.T) {
 		}
 	})
 	var blocked agentState
-	if err := readJSON("testdata/agent-blocked.json", &blocked); err != nil || blocked.Blocked.Run.String() != "patch-8" || blocked.Blocked.Why == "" || blocked.Blocked.Since.IsZero() ||
-		*blocked.Blocked.Closing != "post-check" {
+	if err := readJSON("testdata/agent-blocked.json", &blocked); err != nil || len(blocked.Blocked) != 1 || blocked.blocked().Run.String() != "patch-8" ||
+		blocked.blocked().Why == "" || blocked.blocked().Since.IsZero() || *blocked.blocked().Closing != "post-check" {
 		t.Errorf("%+v, %v", blocked, err)
 	}
 	for name, change := range map[string]func(m *machine) string{
@@ -746,14 +746,14 @@ func TestAgentFileGone(t *testing.T) {
 			m.Wait()
 			m.start("backup")
 			m.Wait()
-			since := m.agent.Blocked.Since
+			since := m.agent.blocked().Since
 			m.down()
 			forget(m)
 			m.up()
 			defer m.down()
 			_, err := m.Start("k3s", "root")
 			refuses(t, err, "The reason is patch #1, step patch: command 03, /patch: exit code 1.")
-			if b := m.agent.Blocked; b.Run != id || !b.Since.Equal(since) {
+			if b := m.agent.blocked(); b.Run != id || !b.Since.Equal(since) {
 				t.Errorf("%+v, want it since %s", b, since)
 			}
 		})
@@ -779,7 +779,7 @@ func TestAgentFileGone(t *testing.T) {
 			}
 			m.Engine.mu.Unlock()
 			m.Wait()
-			if r := m.read(id); r.Result != Succeeded || m.cmds.twice || m.agent.Blocked != nil {
+			if r := m.read(id); r.Result != Succeeded || m.cmds.twice || m.agent.blocked() != nil {
 				t.Errorf("%s: %s: %s", r.Result, r.Why, m.cmds.steps())
 			}
 		})
@@ -815,8 +815,8 @@ func TestAgentFileGone(t *testing.T) {
 			forget(m)
 			m.up()
 			defer m.down()
-			if m.agent.Blocked != nil {
-				t.Errorf("%+v", m.agent.Blocked)
+			if m.agent.blocked() != nil {
+				t.Errorf("%+v", m.agent.blocked())
 			}
 		})
 	})
@@ -843,8 +843,8 @@ func TestAgentFileGone(t *testing.T) {
 	})
 }
 
-// While the agent is blocked, another run can't be carried on with. The reason of the first stays: it is that one's
-// closing check that has to pass.
+// While the agent is blocked, another run can't be carried on with. The reason of the first stays, and the other job has to
+// be unblocked too.
 func TestBlockedKeepsItsReason(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
@@ -860,8 +860,11 @@ func TestBlockedKeepsItsReason(t *testing.T) {
 		m.up()
 		m.Wait()
 		m.down()
-		if b := m.agent.Blocked; b == nil || b.Run != id || b.Why != "step patch: command 03, /patch: exit code 1" {
+		if b := m.agent.blocked(); b == nil || b.Run != id || b.Why != "step patch: command 03, /patch: exit code 1" {
 			t.Errorf("%+v", b)
+		}
+		if len(m.agent.Blocked) != 2 || m.agent.Blocked[1].Run != backup {
+			t.Errorf("%+v", m.agent.Blocked)
 		}
 	})
 }
@@ -986,7 +989,7 @@ func TestDiskFull(t *testing.T) {
 		m.down()
 		m.up()
 		m.Wait()
-		if _, ok := m.Current(); ok || m.cmds.steps() != ran || m.agent.Blocked != nil {
+		if _, ok := m.Current(); ok || m.cmds.steps() != ran || m.agent.blocked() != nil {
 			t.Errorf("%+v: %s", m.agent, m.cmds.steps())
 		}
 		if id := m.start("patch"); id.Number != 3 {
@@ -1042,7 +1045,7 @@ func TestDiskFullForHours(t *testing.T) {
 				time.Sleep(8 * time.Hour)
 				room()
 				m.Wait()
-				if r := m.read(id); r.Result != Deferred || !strings.HasPrefix(r.Why, "held up for 15m") || !strings.Contains(r.Why, " because its files couldn't be written (is the disk full? See journalctl -t upkeep-agent _UID=0); its checks are old by now, so step patch isn't started until the job runs again") || m.cmds.steps() != "pre-check drain uncordon post-check" || m.agent.Blocked != nil {
+				if r := m.read(id); r.Result != Deferred || !strings.HasPrefix(r.Why, "held up for 15m") || !strings.Contains(r.Why, " because its files couldn't be written (is the disk full? See journalctl -t upkeep-agent _UID=0); its checks are old by now, so step patch isn't started until the job runs again") || m.cmds.steps() != "pre-check drain uncordon post-check" || m.agent.blocked() != nil {
 					t.Errorf("%s: %s: %s", r.Result, r.Why, m.cmds.steps())
 				}
 			})

@@ -392,7 +392,8 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <p><code>upkeep unblock</code>, <a href="#machine">on the machine</a>, runs the closing check and the shared checks,
       and gives the lease back if they pass. Only the step that was the closing check when the job blocked the agent can
       unblock it. If that step isn't the closing check in the config any more, such as without its <code>retry</code>, the
-      unblock is refused, and says what to repair.</p>
+      unblock is refused, and says what to repair. If two jobs have blocked the agent, each needs an unblock of its
+      own.</p>
   </div>
 </section>
 
