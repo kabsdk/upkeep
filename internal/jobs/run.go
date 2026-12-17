@@ -120,11 +120,13 @@ type Run struct {
 	AbortedBy string `json:"aborted_by,omitempty"` // who aborted it
 	Early     Result `json:"early,omitempty"`      // what it will have ended as, once things are put back
 
-	Result Result       `json:"result,omitempty"` // empty while it runs
-	Why    string       `json:"why,omitempty"`    // what made it end as it did
-	Ended  time.Time    `json:"ended,omitzero"`
-	Steps  []StepRecord `json:"steps"` // what became of each step
-	Facts  Facts        `json:"facts"`
+	Result Result `json:"result,omitempty"` // empty while it runs
+	Why    string `json:"why,omitempty"`    // what made it end as it did
+	// The reboot that the machine still needed then. Once it has rebooted, nobody is told of that any more.
+	Needs string       `json:"needs,omitempty"`
+	Ended time.Time    `json:"ended,omitzero"`
+	Steps []StepRecord `json:"steps"` // what became of each step
+	Facts Facts        `json:"facts"`
 
 	noLease func() string              // why the agent can't take the lease now, or nothing if it can
 	limit   func(now time.Time) string // why the machine may not reboot now, or nothing if it may
@@ -712,10 +714,15 @@ func (r *Run) finish(as Result, now time.Time) {
 	default:
 		why += "; " + r.Steps[step].Note
 	}
-	if r.Why != "" {
-		why = r.Why + "; " + why
+	r.Needs = why
+}
+
+// reason is why the run ended as it did, and which reboot the machine still needed then.
+func (r *Run) reason() string {
+	if r.Why != "" && r.Needs != "" {
+		return r.Why + "; " + r.Needs
 	}
-	r.Why = why
+	return r.Why + r.Needs
 }
 
 // abort ends the run early, because a person asked for it. stop says that the running command is to be stopped: without

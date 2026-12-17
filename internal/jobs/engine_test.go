@@ -399,13 +399,13 @@ func TestRestartAnywhere(t *testing.T) {
 			tries := regexp.MustCompile(` in [0-9ms]+: `) // a step tries for longer if the agent was away meanwhile
 			want, whole := run(t, 0, 0)
 			if whole.Result != tc.want {
-				t.Fatalf("%s: %s", whole.Result, whole.Why)
+				t.Fatalf("%s: %s", whole.Result, whole.reason())
 			}
 			length := whole.Ended.Sub(whole.Started)
 			for at := 500 * time.Millisecond; at < length; at += 500 * time.Millisecond {
 				for _, away := range []time.Duration{time.Millisecond, 10 * time.Second} {
-					if steps, r := run(t, at, away); steps != want || r.Result != whole.Result || tries.ReplaceAllString(r.Why, ": ") != tries.ReplaceAllString(whole.Why, ": ") || r.Held != whole.Held {
-						t.Errorf("stopped after %s for %s: %s, %s: %s\nwant %s, %s: %s", at, away, steps, r.Result, r.Why, want, whole.Result, whole.Why)
+					if steps, r := run(t, at, away); steps != want || r.Result != whole.Result || tries.ReplaceAllString(r.reason(), ": ") != tries.ReplaceAllString(whole.reason(), ": ") || r.Held != whole.Held {
+						t.Errorf("stopped after %s for %s: %s, %s: %s\nwant %s, %s: %s", at, away, steps, r.Result, r.reason(), want, whole.Result, whole.reason())
 					}
 				}
 			}
@@ -441,15 +441,15 @@ func TestNeverStarted(t *testing.T) {
 		m.cmds.gone = "patch"
 		id := m.start("pg")
 		m.Wait()
-		if r := m.read(id); r.Result != Failed || r.Why != "step patch: command 05, /patch: couldn't be started: /patch doesn't exist; the step has changed nothing" || r.Held ||
+		if r := m.read(id); r.Result != Failed || r.reason() != "step patch: command 05, /patch: couldn't be started: /patch doesn't exist; the step has changed nothing" || r.Held ||
 			m.cmds.steps() != "pre-check failover failover check failback post-check" {
-			t.Errorf("%s: %s: %s", r.Result, r.Why, m.cmds.steps())
+			t.Errorf("%s: %s: %s", r.Result, r.reason(), m.cmds.steps())
 		}
 		m.cmds.gone = ""
 		id = m.start("pg")
 		m.Wait()
 		if r := m.read(id); r.Result != Succeeded {
-			t.Errorf("the next one: %s: %s", r.Result, r.Why)
+			t.Errorf("the next one: %s: %s", r.Result, r.reason())
 		}
 	})
 }
@@ -534,7 +534,7 @@ func TestAbort(t *testing.T) {
 				}
 				r := m.read(id)
 				if r.Result != want || m.cmds.steps() != tc.steps {
-					t.Errorf("%s: %s: %s", r.Result, r.Why, m.cmds.steps())
+					t.Errorf("%s: %s: %s", r.Result, r.reason(), m.cmds.steps())
 				}
 				if d := r.Ended.Sub(r.Started); tc.late && !tc.restart && d < 15*time.Second {
 					t.Errorf("it asked systemd four times in %s", d)
@@ -587,8 +587,8 @@ func TestMachineRebooted(t *testing.T) {
 			m.up()
 			m.Wait()
 			m.down()
-			if r := m.read(id); r.Result != tc.want || !strings.Contains(r.Why, "the machine rebooted") || r.BootID != "two" || m.cmds.steps() != tc.runs {
-				t.Errorf("after %s: %s: %s: %s", tc.at, r.Result, r.Why, m.cmds.steps())
+			if r := m.read(id); r.Result != tc.want || !strings.Contains(r.reason(), "the machine rebooted") || r.BootID != "two" || m.cmds.steps() != tc.runs {
+				t.Errorf("after %s: %s: %s: %s", tc.at, r.Result, r.reason(), m.cmds.steps())
 			}
 			m.up()
 			_, err := m.Start("patch", "root", false, here)
@@ -736,7 +736,7 @@ func TestFormat(t *testing.T) {
 		r := m.read(id)
 		if r.Result != Aborted || r.By != "timer" || r.AbortedBy != "root" || r.Facts.Before["updates.pending"].Value != "12" || r.Command != 5 ||
 			!strings.HasPrefix(r.Steps[1].Warning, "command 02, /drain: ") ||
-			m.cmds.steps() != "uncordon post-check" || !strings.HasPrefix(r.Why, "aborted by root; a reboot is still needed: step pre-check asked for it") {
+			m.cmds.steps() != "uncordon post-check" || !strings.HasPrefix(r.reason(), "aborted by root; a reboot is still needed: step pre-check asked for it") {
 			t.Errorf("%+v: %s", r, m.cmds.steps())
 		}
 		if p := m.agent.Reboot; !r.IgnoreLimit || r.Pending == nil || p == nil || *p != *r.Pending || p.Run.String() != "patch-7" || p.Step != "patch" || p.Since.IsZero() {
@@ -828,7 +828,7 @@ func TestAgentFileGone(t *testing.T) {
 			m.Engine.mu.Unlock()
 			m.Wait()
 			if r := m.read(id); r.Result != Succeeded || m.cmds.twice || m.agent.blocked() != nil {
-				t.Errorf("%s: %s: %s", r.Result, r.Why, m.cmds.steps())
+				t.Errorf("%s: %s: %s", r.Result, r.reason(), m.cmds.steps())
 			}
 		})
 	})
@@ -858,7 +858,7 @@ func TestAgentFileGone(t *testing.T) {
 			m.Wait()
 			m.down()
 			if r := m.read(id); r.Result != Failed {
-				t.Fatalf("%s: %s", r.Result, r.Why)
+				t.Fatalf("%s: %s", r.Result, r.reason())
 			}
 			forget(m)
 			m.up()
@@ -950,8 +950,8 @@ func TestGoneBeforeItStarts(t *testing.T) {
 						m.up()
 					}
 					m.Wait()
-					if r := m.read(id); r.Result != Aborted || r.Why != why {
-						t.Errorf("%s: %s: %s", id, r.Result, r.Why)
+					if r := m.read(id); r.Result != Aborted || r.reason() != why {
+						t.Errorf("%s: %s: %s", id, r.Result, r.reason())
 					}
 					if _, ok := m.Current(); ok || m.cmds.steps() != ran || m.agent.blocked() == nil || m.agent.blocked().Run != was {
 						t.Errorf("%s: ran %s; %+v", id, m.cmds.steps(), m.agent)
@@ -978,7 +978,7 @@ func TestGoneWhileItIsLogged(t *testing.T) {
 		m.Wait()
 		m.down()
 		if r := m.read(id); r.Result != Aborted || m.cmds.steps() != "" {
-			t.Errorf("%s: %s: ran %s", r.Result, r.Why, m.cmds.steps())
+			t.Errorf("%s: %s: ran %s", r.Result, r.reason(), m.cmds.steps())
 		}
 	})
 }
@@ -1062,7 +1062,7 @@ func TestDiskFull(t *testing.T) {
 				m.down()
 				r := m.read(id)
 				if r.Result != Succeeded || m.cmds.twice || m.cmds.steps() != "pre-check pre-check pre-check patch post-check" {
-					t.Errorf("%s: %s: %s", r.Result, r.Why, m.cmds.steps())
+					t.Errorf("%s: %s: %s", r.Result, r.reason(), m.cmds.steps())
 				}
 				if got, want := m.cmds.all[2].Timeout, 2*time.Minute-20*time.Second; got != want {
 					t.Errorf("the third command of pre-check has %s left, want %s", got, want)
@@ -1099,8 +1099,8 @@ func TestDiskFull(t *testing.T) {
 		}
 		room()
 		id.Number = 2
-		if r := m.read(id); r.Result != Aborted || !strings.HasPrefix(r.Why, "it never began") {
-			t.Errorf("%s: %s", r.Result, r.Why)
+		if r := m.read(id); r.Result != Aborted || !strings.HasPrefix(r.reason(), "it never began") {
+			t.Errorf("%s: %s", r.Result, r.reason())
 		}
 		ran := m.cmds.steps()
 		m.agent.Current = &current{RunID: id}
@@ -1141,7 +1141,7 @@ func TestAwayBeforeTheStart(t *testing.T) {
 		m.Wait()
 		m.down()
 		if r := m.read(id); r.Result != Succeeded || m.cmds.all[2].Timeout != 2*time.Minute-2*time.Second {
-			t.Errorf("%s: %s: the third command had %s left", r.Result, r.Why, m.cmds.all[2].Timeout)
+			t.Errorf("%s: %s: the third command had %s left", r.Result, r.reason(), m.cmds.all[2].Timeout)
 		}
 	})
 }
@@ -1166,8 +1166,8 @@ func TestDiskFullForHours(t *testing.T) {
 				time.Sleep(8 * time.Hour)
 				room()
 				m.Wait()
-				if r := m.read(id); r.Result != Deferred || !strings.HasPrefix(r.Why, "held up for 15m") || !strings.Contains(r.Why, " because its files couldn't be written (is the disk full? See journalctl -t upkeep-agent _UID=0); its checks are old by now, so step patch isn't started until the job runs again") || m.cmds.steps() != "pre-check drain uncordon post-check" || m.agent.blocked() != nil {
-					t.Errorf("%s: %s: %s", r.Result, r.Why, m.cmds.steps())
+				if r := m.read(id); r.Result != Deferred || !strings.HasPrefix(r.reason(), "held up for 15m") || !strings.Contains(r.reason(), " because its files couldn't be written (is the disk full? See journalctl -t upkeep-agent _UID=0); its checks are old by now, so step patch isn't started until the job runs again") || m.cmds.steps() != "pre-check drain uncordon post-check" || m.agent.blocked() != nil {
+					t.Errorf("%s: %s: %s", r.Result, r.reason(), m.cmds.steps())
 				}
 			})
 		})
@@ -1189,8 +1189,8 @@ func TestAwayTwice(t *testing.T) {
 		m.Wait()
 		m.down()
 		if r := m.read(id); r.Result != Deferred || m.cmds.steps() != "pre-check drain uncordon post-check" ||
-			r.Why != "held up for 15m59s in all because the agent was away; its checks are old by now, so step patch isn't started until the job runs again" {
-			t.Errorf("%s: %s: %s", r.Result, r.Why, m.cmds.steps())
+			r.reason() != "held up for 15m59s in all because the agent was away; its checks are old by now, so step patch isn't started until the job runs again" {
+			t.Errorf("%s: %s: %s", r.Result, r.reason(), m.cmds.steps())
 		}
 	})
 }
@@ -1225,7 +1225,7 @@ func TestAwayDuringARetry(t *testing.T) {
 				m.Wait()
 				m.down()
 				if r := m.read(id); r.Result != c.ends || m.cmds.steps() != c.ran {
-					t.Errorf("%s: %s: %s", r.Result, r.Why, m.cmds.steps())
+					t.Errorf("%s: %s: %s", r.Result, r.reason(), m.cmds.steps())
 				}
 			})
 		})
@@ -1268,7 +1268,7 @@ func TestAbortOnAFullDisk(t *testing.T) {
 				room()
 				m.Wait()
 				if r := m.read(id); r.Result != Aborted || r.AbortedBy != "root" || m.cmds.steps() != tc.steps {
-					t.Errorf("%s: %s: %s", r.Result, r.Why, m.cmds.steps())
+					t.Errorf("%s: %s: %s", r.Result, r.reason(), m.cmds.steps())
 				}
 			})
 		})
@@ -1319,7 +1319,7 @@ func TestFilesNotMade(t *testing.T) {
 				}
 				m.Wait()
 				if r := m.read(id); r.Result != tc.want || m.cmds.steps() != tc.steps || m.cmds.twice {
-					t.Errorf("%s: %s: %s", r.Result, r.Why, m.cmds.steps())
+					t.Errorf("%s: %s: %s", r.Result, r.reason(), m.cmds.steps())
 				}
 			})
 		})
@@ -1341,7 +1341,7 @@ func TestAbortWhileFilesAreNotMade(t *testing.T) {
 		}
 		m.Wait()
 		if r := m.read(id); r.Result != Aborted || m.cmds.steps() != "pre-check post-check" || time.Since(before) > 2*time.Second {
-			t.Errorf("after %s: %s: %s: %s", time.Since(before), r.Result, r.Why, m.cmds.steps())
+			t.Errorf("after %s: %s: %s: %s", time.Since(before), r.Result, r.reason(), m.cmds.steps())
 		}
 
 		// And for the steps that put things back: they wait, and the run doesn't end early a second time.
@@ -1352,8 +1352,8 @@ func TestAbortWhileFilesAreNotMade(t *testing.T) {
 			t.Error(err)
 		}
 		m.Wait()
-		if r := m.read(id); r.Result != Aborted || r.Why != "aborted by root" || r.Ended.Sub(r.Started) < 50*time.Second {
-			t.Errorf("after %s: %s: %s: %s", r.Ended.Sub(r.Started), r.Result, r.Why, m.cmds.steps())
+		if r := m.read(id); r.Result != Aborted || r.reason() != "aborted by root" || r.Ended.Sub(r.Started) < 50*time.Second {
+			t.Errorf("after %s: %s: %s: %s", r.Ended.Sub(r.Started), r.Result, r.reason(), m.cmds.steps())
 		}
 	})
 }
@@ -1387,15 +1387,15 @@ func TestGroupUnderARun(t *testing.T) {
 				time.Sleep(tc.at)
 				m.down()
 				if r := m.read(id); r.Result != "" {
-					t.Fatalf("%s: %s", r.Result, r.Why)
+					t.Fatalf("%s: %s", r.Result, r.reason())
 				}
 				m.cmds.set(func(f *fakeCommands) { f.gone, f.full = "", "" })
 				m.cfg.Group = &agentconfig.Group{Name: "app", Members: []string{"app01.example.com", "app02.example.com"}}
 				m.up()
 				m.Wait()
 				m.down()
-				if r := m.read(id); r.Result != tc.want || r.Why != tc.why || m.cmds.steps() != tc.steps {
-					t.Errorf("%s: %s: %s", r.Result, r.Why, m.cmds.steps())
+				if r := m.read(id); r.Result != tc.want || r.reason() != tc.why || m.cmds.steps() != tc.steps {
+					t.Errorf("%s: %s: %s", r.Result, r.reason(), m.cmds.steps())
 				}
 			})
 		})
@@ -1439,7 +1439,7 @@ func TestFolderUnreadable(t *testing.T) {
 		m.Wait()
 		m.down()
 		if r := m.read(id); r.Result != Succeeded || m.cmds.twice || m.cmds.steps() != "pre-check pre-check patch post-check" {
-			t.Errorf("%s: %s: %s", r.Result, r.Why, m.cmds.steps())
+			t.Errorf("%s: %s: %s", r.Result, r.reason(), m.cmds.steps())
 		}
 	})
 }
@@ -1456,7 +1456,7 @@ func TestConfigChangesUnderARun(t *testing.T) {
 		m.up()
 		m.Wait()
 		if r := m.read(id); r.Result != Succeeded || m.cmds.steps() != "pre-check pre-check patch post-check" {
-			t.Errorf("%s: %s: %s", r.Result, r.Why, m.cmds.steps())
+			t.Errorf("%s: %s: %s", r.Result, r.reason(), m.cmds.steps())
 		}
 		m.start("patch")
 		m.Wait()

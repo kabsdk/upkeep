@@ -526,7 +526,7 @@ patch         #15       2026-12-16 03:02:11  blocked: step post-check, try 120 i
         <code>_UID=0</code> leaves out what other users wrote to the journal under the agent's name. What the
         commands wrote is in the run's folder, <code>/var/lib/upkeep/runs/patch-15</code>. On a distribution that keeps
         the journal in memory, such as AlmaLinux, a reboot empties it. To keep it, make the directory
-        <code>/var/log/journal</code> and restart <code>systemd-journald</code>.</li>
+        <code>/var/log/journal</code> and run <code>journalctl --flush</code>.</li>
     </ul>
   </div>
 
@@ -741,8 +741,8 @@ $ sudo upkeep-agent check-config
       agent was away. Any other step isn't tried again later than its <code>retry</code> says: after the patch has
       started, it has failed.</li>
     <li><b>The machine hangs while it shuts down for a reboot.</b> systemd has stopped the agent by then, so
-      <code>upkeep status</code> says that it doesn't answer. <code>systemctl list-jobs</code> shows which service systemd
-      waits for. Once the machine has booted, the run goes on by itself.</li>
+      <code>upkeep status</code> says that it doesn't answer. The line with <code>running</code> in <code>systemctl list-jobs</code> is
+      what systemd waits for. Once the machine has booted, the run goes on by itself.</li>
     <li><b>A run is held up before the patch,</b> for more than 15 minutes in all, because the agent was away or the disk
       was full. It ends as Deferred, and what was done is put back: its checks are old, and it may be the middle of the
       day. The same goes for a step that failed and then missed its next try because the run stood still, however short

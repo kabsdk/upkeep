@@ -52,7 +52,7 @@ func TestUnblock(t *testing.T) {
 		refuses(t, err, "it is running patch #2")
 		m.Wait()
 		if r := m.read(id); r.Result != Blocked || m.agent.blocked() == nil || m.agent.blocked().Run.Number != 1 {
-			t.Errorf("%s: %s; blocked: %+v", r.Result, r.Why, m.agent.blocked())
+			t.Errorf("%s: %s; blocked: %+v", r.Result, r.reason(), m.agent.blocked())
 		}
 		_, err = m.Start("patch", "root", false, here)
 		refuses(t, err, "blocked since")
@@ -64,7 +64,7 @@ func TestUnblock(t *testing.T) {
 		defer m.down()
 		r := m.read(id)
 		if r.Result != RebootPending || *r.Unblocks != (runner.RunID{Job: "patch", Number: 1}) || r.By != "kabs as root" || m.agent.blocked() != nil {
-			t.Errorf("%s: %s; %+v; blocked: %+v", r.Result, r.Why, r, m.agent.blocked())
+			t.Errorf("%s: %s; %+v; blocked: %+v", r.Result, r.reason(), r, m.agent.blocked())
 		}
 		if got, want := m.told(), `patch-2: started, to unblock the agent, which patch #1 blocked, asked for by kabs as root
 patch-2: step post-check, closing check: command 01, /post-check
@@ -311,8 +311,8 @@ func TestWarning(t *testing.T) {
 		m.Wait()
 		m.down()
 		const first, second = "command 01, /pre-check a: exit code 0; " + lost, "command 02, /pre-check b: exit code 0; " + lost
-		if r := m.read(id); r.Result != Succeeded || r.Why != "" || r.Steps[0].Warning != first+"; "+second || !r.Steps[0].Passed || r.Steps[1].Warning != "" {
-			t.Errorf("%s: %s; %+v", r.Result, r.Why, r.Steps)
+		if r := m.read(id); r.Result != Succeeded || r.reason() != "" || r.Steps[0].Warning != first+"; "+second || !r.Steps[0].Passed || r.Steps[1].Warning != "" {
+			t.Errorf("%s: %s; %+v", r.Result, r.reason(), r.Steps)
 		}
 		if got, want := m.told(), `patch-1: started, asked for by root
 patch-1: step pre-check: command 01, /pre-check a
@@ -356,7 +356,7 @@ patch-1: step pre-check passed in 2s
 		id = m.start("k3s")
 		m.Wait()
 		if r := m.read(id); r.Result != Succeeded || r.Steps[2].Tries != 2 || strings.Count(r.Steps[2].Warning, lost) != 2 || strings.Contains(r.Steps[2].Warning, "command 03") {
-			t.Errorf("%s: %s; %+v", r.Result, r.Why, r.Steps[2])
+			t.Errorf("%s: %s; %+v", r.Result, r.reason(), r.Steps[2])
 		}
 		s, err := m.Status()
 		if err != nil || !slices.ContainsFunc(s.Jobs, func(l LastRun) bool { return l.Job == "k3s" && slices.Equal(l.Warned, []string{"patch"}) }) {
@@ -395,7 +395,7 @@ func TestUnblockInterrupted(t *testing.T) {
 					m.down()
 					r := m.read(id)
 					if (m.agent.blocked() == nil) != c.unblocked || (r.Result == Blocked) == c.unblocked {
-						t.Errorf("%s: %s; blocked: %+v", r.Result, r.Why, m.agent.blocked())
+						t.Errorf("%s: %s; blocked: %+v", r.Result, r.reason(), m.agent.blocked())
 					}
 					// The runs alone say the same.
 					m.forget()
@@ -451,8 +451,8 @@ func TestUnblockAborted(t *testing.T) {
 				}
 				refuses(t, m.Abort(t.Context(), id, "root"), "patch #2 ")
 				m.Wait()
-				if r := m.read(id); r.Result != Aborted || r.Why != "aborted by kabs as root" || len(m.cmds.all) > 4 {
-					t.Errorf("%s: %s, after %d commands", r.Result, r.Why, len(m.cmds.all))
+				if r := m.read(id); r.Result != Aborted || r.reason() != "aborted by kabs as root" || len(m.cmds.all) > 4 {
+					t.Errorf("%s: %s, after %d commands", r.Result, r.reason(), len(m.cmds.all))
 				}
 				if got, want := m.told(), "patch-2: the agent stays blocked: aborted by kabs as root. Look at the machine, do what is left, and then: sudo upkeep unblock\n"; !strings.HasSuffix(got, want) {
 					t.Errorf("got\n%s", got)
@@ -492,8 +492,8 @@ func TestUnblockNotBegun(t *testing.T) {
 		}
 		room()
 		id := runner.RunID{Job: "patch", Number: 2}
-		if r := m.read(id); r.Result != Aborted || !strings.HasPrefix(r.Why, "it never began") {
-			t.Errorf("%s: %s", r.Result, r.Why)
+		if r := m.read(id); r.Result != Aborted || !strings.HasPrefix(r.reason(), "it never began") {
+			t.Errorf("%s: %s", r.Result, r.reason())
 		}
 		m.down()
 		// The runs alone say the same. The disk was already full when the last one was to be written down.

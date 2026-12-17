@@ -348,8 +348,8 @@ func TestRun(t *testing.T) {
 			if got := strings.Join(s.trace, " "); got != tc.trace {
 				t.Errorf("ran  %s\nwant %s", got, tc.trace)
 			}
-			if r.Result != tc.want || r.Why != tc.why || s.err != nil {
-				t.Errorf("%s: %s (%v)\nwant %s: %s", r.Result, r.Why, s.err, tc.want, tc.why)
+			if r.Result != tc.want || r.reason() != tc.why || s.err != nil {
+				t.Errorf("%s: %s (%v)\nwant %s: %s", r.Result, r.reason(), s.err, tc.want, tc.why)
 			}
 			if r.Held != (r.Result == Blocked) {
 				t.Errorf("%s, and has the lease: %v", r.Result, r.Held)
@@ -982,7 +982,7 @@ func TestRandomRuns(t *testing.T) {
 		r.IgnoreLimit = one(5)
 		var trace []string
 		fail := func(format string, a ...any) {
-			t.Fatalf("seed %d, %s: %s\n%s\n%s: %s", seed, r.ID, fmt.Sprintf(format, a...), strings.Join(trace, " "), r.Result, r.Why)
+			t.Fatalf("seed %d, %s: %s\n%s\n%s: %s", seed, r.ID, fmt.Sprintf(format, a...), strings.Join(trace, " "), r.Result, r.reason())
 		}
 		leased := false         // it has run a command with the lease
 		closed := false         // the last one was a closing check that passed
@@ -1174,7 +1174,7 @@ func TestRandomRuns(t *testing.T) {
 		reboots := slices.ContainsFunc(r.Plan.Steps, func(s Step) bool { return s.Reboot != "" })
 		needed := r.RebootBy != "" || reboots && r.Pending != nil
 		well := r.Result == Succeeded || r.Result == NothingToDo && reboots
-		if well && needed || r.Result == RebootPending && !needed || r.RebootBy != "" && !strings.Contains(r.Why, "a reboot is still needed") {
+		if well && needed || r.Result == RebootPending && !needed || r.RebootBy != "" && !strings.Contains(r.reason(), "a reboot is still needed") {
 			fail("step %q asked for a reboot, and an earlier run: %+v", r.RebootBy, r.Pending)
 		}
 	}
@@ -1225,8 +1225,8 @@ func TestAbortBeforeTheStart(t *testing.T) {
 				t.Errorf("abort: %v, %v", stop, err)
 			}
 			s.run(t, r)
-			if got := strings.Join(s.trace, " "); got != tc.want || r.Result != Aborted || r.Why != "aborted by root" {
-				t.Errorf("%s: %s: %s\nwant %s", r.Result, r.Why, got, tc.want)
+			if got := strings.Join(s.trace, " "); got != tc.want || r.Result != Aborted || r.reason() != "aborted by root" {
+				t.Errorf("%s: %s: %s\nwant %s", r.Result, r.reason(), got, tc.want)
 			}
 			for _, step := range s.trace {
 				i := slices.IndexFunc(r.Plan.Steps, func(s Step) bool { return s.Name == step })
@@ -1269,7 +1269,7 @@ func TestRebootedBeforeTheStart(t *testing.T) {
 			r.back = s.now
 			s.run(t, r)
 			if got := strings.Join(s.trace, " "); got != tc.want || r.Result != tc.as || r.Held != (tc.as == Blocked) || r.Command != len(s.trace) {
-				t.Errorf("%s: %s: %s, %d commands; has the lease: %v", r.Result, r.Why, got, r.Command, r.Held)
+				t.Errorf("%s: %s: %s, %d commands; has the lease: %v", r.Result, r.reason(), got, r.Command, r.Held)
 			}
 		})
 	}
@@ -1287,11 +1287,11 @@ func TestUndoOfAnUndo(t *testing.T) {
 	s := &simulation{exits: map[string][]int{"b": {1, never}}, now: start}
 	s.run(t, r)
 	if got := strings.Join(s.trace, " "); got != "a b=1 b=-3 c" || r.Result != Failed {
-		t.Errorf("%s: %s: %s", r.Result, r.Why, got)
+		t.Errorf("%s: %s: %s", r.Result, r.reason(), got)
 	}
 
 	// The same, and the machine goes down when b was about to put things back.
-	r.Result, r.Why, r.Early, r.Phase, r.Step, r.Try, r.Steps = "", "", "", Forward, 0, 0, make([]StepRecord, 3)
+	r.Result, r.Why, r.Needs, r.Early, r.Phase, r.Step, r.Try, r.Steps = "", "", "", "", Forward, 0, 0, make([]StepRecord, 3)
 	for _, code := range []int{0, 1} {
 		r.next(start)
 		r.due(start)
@@ -1304,7 +1304,7 @@ func TestUndoOfAnUndo(t *testing.T) {
 	s = &simulation{exits: map[string][]int{"b": {never}}, now: start}
 	s.run(t, r)
 	if got := strings.Join(s.trace, " "); got != "b=-3 c" || r.Result != Failed {
-		t.Errorf("after the machine went down: %s: %s: %s", r.Result, r.Why, got)
+		t.Errorf("after the machine went down: %s: %s: %s", r.Result, r.reason(), got)
 	}
 }
 

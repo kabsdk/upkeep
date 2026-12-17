@@ -429,9 +429,10 @@ run. Besides the limit, that is so when:
   `systemd-inhibit` for `shutdown`. apt holds one while it installs something. rpm, and
   so dnf, does only with the package `rpm-plugin-systemd-inhibit`, which a small install
   leaves out. The Ansible role installs it. The run says which program it is, and
-  `--ignore-reboot-limit` doesn't change it. No other user can hold up the reboot like
-  that;
-- systemd refuses, or can't be reached for a minute.
+  `--ignore-reboot-limit` doesn't change it. Another user's lock doesn't count. Only
+  somebody at the machine's own console can still hold up the reboot, with so many locks
+  that the agent can't read the list of them, and the run says that it can't;
+- systemd refuses, or it or its logind can't be reached for a minute.
 
 **How long a reboot may take** is `boot_timeout`, 15 minutes unless the config says
 otherwise ([decision 30](decisions.md)):
@@ -439,10 +440,11 @@ otherwise ([decision 30](decisions.md)):
 - If the machine is back later than that, the run goes on, with a warning that says
   how long it was away. The closing check decides whether the machine is well.
 - If it is still up that long after the agent asked for the reboot, the agent is
-  blocked: the machine may be half shut down. `upkeep status` says until when it waits.
+  blocked: the machine may be half shut down. `upkeep status` says so while it waits.
 - systemd stops the agent early in a shutdown. If that hangs later, because another
   service doesn't stop, nothing is blocked: `upkeep` says that the agent doesn't answer,
-  `systemctl list-jobs` shows what systemd waits for, and the run goes on after the boot.
+  the line with `running` in `systemctl list-jobs` is what systemd waits for, and the run
+  goes on after the boot.
 - If the agent restarts meanwhile, and the machine is on its way down, it goes on
   waiting. If it isn't, the run is back at right before the reboot: the limit, the lease
   and the 15 minutes of [decision 28](decisions.md) count again, and then it asks again,
@@ -457,7 +459,8 @@ boot ID, whoever rebooted it.
 
 - `upkeep status`, the metrics and the UI show it by itself, beside how each job
   ended last. If more than one run asked, they show the first. Once the machine has
-  rebooted, a run that said that it still needs to shows as "rebooted since".
+  rebooted, a run that ended as reboot pending shows as "rebooted since", and no other
+  says any more that it needs one.
 - `reboot: if_requested` reboots for it too, as if a step of this run had exited
   10.
 - A run of a job with a reboot step that would end as Succeeded or Nothing to do

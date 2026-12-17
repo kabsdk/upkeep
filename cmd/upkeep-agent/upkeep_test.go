@@ -150,8 +150,7 @@ func TestShowStatus(t *testing.T) {
 				{Job: "backup", Run: id("backup", 311), Result: jobs.Succeeded, Ended: at.Add(-24 * time.Hour), Warned: []string{"dump"}},
 				{Job: "find-updates", Run: id("find-updates", 3), Why: "it can't be read: run.json: it is empty or cut off"},
 				{Job: "patch", Run: id("patch", 15), Result: jobs.Blocked, Why: "step patch: exit code 1", Ended: at.Add(-48 * time.Hour), Unblocked: id("patch", 16)},
-				{Job: "reboot", Run: id("reboot", 4), Result: jobs.RebootPending, Why: "a reboot is still needed", Ended: at.Add(-48 * time.Hour), Rebooted: true},
-				{Job: "update", Run: id("update", 5), Result: jobs.Failed, Why: "exit code 1; a reboot is still needed", Ended: at.Add(-48 * time.Hour), Rebooted: true},
+				{Job: "reboot", Run: id("reboot", 4), Result: jobs.RebootPending, Ended: at.Add(-48 * time.Hour), Rebooted: true},
 			},
 		},
 		Changed: "/etc/upkeep/agent.yaml has changed",
@@ -163,6 +162,9 @@ func TestShowStatus(t *testing.T) {
 		Running: &jobs.Running{Run: *id("patch", 18), By: "root", Since: at, Step: "post-check", StepSince: at, Try: 3, Failed: "exit code 1", Unblocks: id("patch", 17)},
 		Blocked: []jobs.Block{{Run: *id("patch", 17), Why: "exit code 1", Since: at}},
 	}}
+	pending := &jobs.PendingReboot{Run: *id("patch", 15), Step: "patch", Since: at}
+	needsReboot := agent.Status{Status: jobs.Status{Reboot: pending}}
+	blockedToo := agent.Status{Status: jobs.Status{Reboot: pending, Blocked: []jobs.Block{{Run: *id("patch", 15), Why: "exit code 1", Since: at}}}}
 	unreadable := agent.Status{Status: jobs.Status{Running: &jobs.Running{Run: *id("patch", 18)}}}
 	for want, s := range map[string]agent.Status{
 		`Running:  nothing
@@ -177,8 +179,6 @@ Blocked:  since 2026-12-16 01:00:04, by patch #17: step patch: command 03, /patc
           and since 2026-12-16 01:30:04, by backup #309: its run.json is empty
           Look at the machine, do what is left, and then: sudo upkeep unblock
 Reboot:   pending since 2026-12-14 02:00:04, asked for by step patch of patch #15
-          The next run that gets to a reboot step does it. To do it now: sudo upkeep run JOB --ignore-reboot-limit,
-          with a job that has one, or sudo systemctl reboot
 Changed:  /etc/upkeep/agent.yaml has changed
 
 JOB           LAST RUN  ENDED                RESULT
@@ -186,7 +186,6 @@ backup        #311      2026-12-15 02:00:04  succeeded, with a warning at step d
 find-updates  #3                             it can't be read: run.json: it is empty or cut off
 patch         #15       2026-12-14 02:00:04  blocked, unblocked since by patch #16: step patch: exit code 1
 reboot        #4        2026-12-14 02:00:04  reboot pending, rebooted since
-update        #5        2026-12-14 02:00:04  failed, rebooted since: exit code 1; a reboot is still needed
 `: busy,
 		`Running:  backup #313 since 2026-12-16 02:00:04, asked for by root
           step dump since 2026-12-16 02:00:04
@@ -205,6 +204,22 @@ Blocked:  since 2026-12-16 02:00:04, by patch #17: exit code 1
 
 JOB  LAST RUN  ENDED  RESULT
 `: unblocking,
+		`Running:  nothing
+Blocked:  no
+Reboot:   pending since 2026-12-16 02:00:04, asked for by step patch of patch #15
+          The next run that gets to a reboot step does it. To do it now: sudo upkeep run JOB --ignore-reboot-limit,
+          with a job that has one, or sudo systemctl reboot
+
+JOB  LAST RUN  ENDED  RESULT
+`: needsReboot,
+		`Running:  nothing
+Blocked:  since 2026-12-16 02:00:04, by patch #15: exit code 1
+          Look at the machine, do what is left, and then: sudo upkeep unblock
+Reboot:   pending since 2026-12-16 02:00:04, asked for by step patch of patch #15
+          To do it now: sudo systemctl reboot
+
+JOB  LAST RUN  ENDED  RESULT
+`: blockedToo,
 		`Running:  patch #18
 Blocked:  no
 

@@ -201,8 +201,14 @@ func show(to io.Writer, s agent.Status) {
 	}
 	if p := s.Reboot; p != nil {
 		fmt.Fprintf(to, "Reboot:   pending since %s, asked for by step %s of %s\n", at(p.Since), p.Step, p.Run.Title())
-		fmt.Fprintln(to, "          The next run that gets to a reboot step does it. To do it now: sudo upkeep run JOB --ignore-reboot-limit,\n"+
-			"          with a job that has one, or sudo systemctl reboot")
+		switch {
+		case s.Running != nil: // a reboot would cut it off
+		case len(s.Blocked) > 0:
+			fmt.Fprintln(to, "          To do it now: sudo systemctl reboot")
+		default:
+			fmt.Fprintln(to, "          The next run that gets to a reboot step does it. To do it now: sudo upkeep run JOB --ignore-reboot-limit,\n"+
+				"          with a job that has one, or sudo systemctl reboot")
+		}
 	}
 	if s.Changed != "" {
 		fmt.Fprintln(to, "Changed: ", s.Changed)
@@ -218,9 +224,6 @@ func show(to io.Writer, s agent.Status) {
 		ended, result := "", []string{}
 		if !l.Ended.IsZero() {
 			ended = at(l.Ended)
-		}
-		if l.Rebooted && l.Result == jobs.RebootPending {
-			l.Why = "" // it only says that the machine still needs a reboot
 		}
 		for _, s := range []string{string(l.Result) + jobs.WithWarning(l.Warned), plain(l.Why)} {
 			if s != "" {

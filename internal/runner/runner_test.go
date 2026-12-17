@@ -632,13 +632,14 @@ func TestReboot(t *testing.T) {
 type fakePower struct {
 	locks           []inhibitor
 	strict, noLogin bool
+	broken          bool  // there is a logind, and it has failed
 	unread          error // why the list of them can't be read
 	says, noTarget  error
 	asked           string
 }
 
 func (p *fakePower) inhibited() (string, error) {
-	if p.noLogin {
+	if p.noLogin || p.broken {
 		return "", dbus.Error{Name: busError + "ServiceUnknown"}
 	}
 	what := "idle"
@@ -651,6 +652,8 @@ func (p *fakePower) inhibited() (string, error) {
 }
 
 func (p *fakePower) inhibitors() ([]inhibitor, error) { return p.locks, p.unread }
+
+func (p *fakePower) hasLogin() (bool, error) { return !p.noLogin, nil }
 
 func (p *fakePower) reboot() error {
 	p.asked += "logind "
@@ -688,6 +691,7 @@ func TestInhibitors(t *testing.T) {
 		"a lock that can't be read": {fakePower{locks: []inhibitor{kabs}, unread: errors.New("too large")}, "",
 			"a program keeps the machine from shutting down, and the agent can't find out which: too large"},
 		"no logind":           {fakePower{noLogin: true}, "systemd ", ""},
+		"logind has failed":   {fakePower{locks: []inhibitor{rpm}, broken: true}, "", errNotSent.Error() + ": systemd-logind: " + busError + "ServiceUnknown"},
 		"it goes down by now": {fakePower{says: no(loginDest+".OperationInProgress", "")}, "logind ", ""},
 		"logind says no":      {fakePower{says: no(busError+"AccessDenied", "Permission denied")}, "logind ", "systemd refused the reboot: Permission denied"},
 		"logind is broken": {fakePower{says: no(busError+"Failed", "?"), noTarget: no(busError+"AccessDenied", "Unit reboot.target is masked.")}, "logind systemd ",

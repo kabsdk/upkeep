@@ -69,8 +69,8 @@ func TestReboot(t *testing.T) {
 		m.boots(90 * time.Second)
 		m.Wait()
 		r := m.read(id)
-		if r.Result != Succeeded || r.Why != "" || r.Held || r.BootID != "one+" || m.cmds.steps() != "pre-check drain patch patch=10 uncordon post-check" || m.cmds.reboots != 1 {
-			t.Errorf("%s: %s: %s, %d reboots", r.Result, r.Why, m.cmds.steps(), m.cmds.reboots)
+		if r.Result != Succeeded || r.reason() != "" || r.Held || r.BootID != "one+" || m.cmds.steps() != "pre-check drain patch patch=10 uncordon post-check" || m.cmds.reboots != 1 {
+			t.Errorf("%s: %s: %s, %d reboots", r.Result, r.reason(), m.cmds.steps(), m.cmds.reboots)
 		}
 		_, told, _ := strings.Cut(m.told(), "step patch passed in 2s\n")
 		want := `k3s-1: step reboot: the agent asks systemd to reboot the machine, because step patch asked for it. The run goes on after the boot
@@ -130,7 +130,7 @@ func TestRebootAgain(t *testing.T) {
 		m.Wait()
 		m.down()
 		if r := m.read(id); r.Result != Succeeded || r.Steps[1].Tries != 2 {
-			t.Errorf("%s: %s: %+v", r.Result, r.Why, r.Steps[1])
+			t.Errorf("%s: %s: %+v", r.Result, r.reason(), r.Steps[1])
 		}
 	})
 	// A shutdown that has begun goes on, however often the agent restarts and whatever the limit says by now.
@@ -148,7 +148,7 @@ func TestRebootAgain(t *testing.T) {
 		m.Wait()
 		m.down()
 		if r := m.read(id); r.Result != Succeeded || r.Steps[1].Tries != 1 || m.cmds.reboots != 1 {
-			t.Errorf("%s: %s: %+v, %d reboots", r.Result, r.Why, r.Steps[1], m.cmds.reboots)
+			t.Errorf("%s: %s: %+v, %d reboots", r.Result, r.reason(), r.Steps[1], m.cmds.reboots)
 		}
 	})
 	// A machine whose boot ID never changes, such as some containers, doesn't reboot for ever.
@@ -166,8 +166,8 @@ func TestRebootAgain(t *testing.T) {
 		m.Wait()
 		defer m.down()
 		if r := m.read(id); r.Result != Blocked || m.cmds.reboots != maxReboots ||
-			!strings.Contains(r.Why, "the agent has asked for the reboot 3 times, and the machine's boot ID is still the same") {
-			t.Errorf("%s: %s, %d reboots", r.Result, r.Why, m.cmds.reboots)
+			!strings.Contains(r.reason(), "the agent has asked for the reboot 3 times, and the machine's boot ID is still the same") {
+			t.Errorf("%s: %s, %d reboots", r.Result, r.reason(), m.cmds.reboots)
 		}
 	})
 }
@@ -204,8 +204,8 @@ func TestNoRebootAgain(t *testing.T) {
 			m.up()
 			m.Wait()
 			defer m.down()
-			if r := m.read(id); r.Result != c.as || !strings.HasPrefix(r.Why, c.why) || m.cmds.steps() != c.steps || m.cmds.reboots != 1 {
-				t.Errorf("%s: %s: %s: %s, %d reboots", c.name, r.Result, r.Why, m.cmds.steps(), m.cmds.reboots)
+			if r := m.read(id); r.Result != c.as || !strings.HasPrefix(r.reason(), c.why) || m.cmds.steps() != c.steps || m.cmds.reboots != 1 {
+				t.Errorf("%s: %s: %s: %s, %d reboots", c.name, r.Result, r.reason(), m.cmds.steps(), m.cmds.reboots)
 			}
 			if p := m.pending(); p == nil {
 				t.Errorf("%s: no reboot is pending", c.name)
@@ -225,7 +225,7 @@ func TestRebootedBeforeItAsked(t *testing.T) {
 		m.Wait()
 		m.down()
 		if r := m.read(id); r.Result != Succeeded || m.cmds.reboots != 0 {
-			t.Errorf("%s: %s", r.Result, r.Why)
+			t.Errorf("%s: %s", r.Result, r.reason())
 		}
 	})
 }
@@ -241,7 +241,7 @@ func TestStillUp(t *testing.T) {
 			id := m.rebooting("patch")
 			time.Sleep(14 * time.Minute)
 			if r := m.read(id); r.Result != "" {
-				t.Errorf("after 14 minutes: %s: %s", r.Result, r.Why)
+				t.Errorf("after 14 minutes: %s: %s", r.Result, r.reason())
 			}
 			s, err := m.Status()
 			if err != nil || s.Running == nil {
@@ -250,15 +250,15 @@ func TestStillUp(t *testing.T) {
 			stuck := s.Running.Stuck
 			m.Wait()
 			defer m.down()
-			if r := m.read(id); r.Result != Blocked || m.cmds.steps() != "pre-check pre-check patch=10" || r.Why != "step reboot: the agent asked for the reboot, and "+
+			if r := m.read(id); r.Result != Blocked || m.cmds.steps() != "pre-check pre-check patch=10" || r.reason() != "step reboot: the agent asked for the reboot, and "+
 				"the machine is still up after 15m, its reboot_limit.boot_timeout; a reboot is still needed: step patch asked for it" {
-				t.Errorf("%s: %s: %s", r.Result, r.Why, m.cmds.steps())
+				t.Errorf("%s: %s: %s", r.Result, r.reason(), m.cmds.steps())
 			} else if took := r.Ended.Sub(r.Started); took > 16*time.Minute {
 				t.Errorf("it waited for %s", took)
 			}
 			_, waits, _ := strings.Cut(stuck, "the agent is blocked")
 			if want := map[bool]string{false: "", true: "; nobody knows whether it comes: systemd didn't answer"}[unsure != nil]; waits != want ||
-				!strings.HasPrefix(stuck, "it waits for the machine to reboot; if that is still up at ") {
+				!strings.HasPrefix(stuck, "it waits for the machine to reboot; if that is still up after 15m, ") {
 				t.Errorf("status says %q", stuck)
 			}
 			if s, err := m.Status(); err != nil || s.Running != nil || m.stuck != "" {
@@ -298,24 +298,24 @@ func TestPendingReboot(t *testing.T) {
 		const limit = "; not rebooted: the machine has been up for 1h, and reboot_limit.min_uptime is 2h"
 		m.up()
 		defer func() { m.down() }()
-		if r := run("patch", 10); r.Result != RebootPending || r.Why != "a reboot is still needed: step patch asked for it"+limit {
-			t.Errorf("%s: %s", r.Result, r.Why)
+		if r := run("patch", 10); r.Result != RebootPending || r.reason() != "a reboot is still needed: step patch asked for it"+limit {
+			t.Errorf("%s: %s", r.Result, r.reason())
 		}
 		is("patch")
 		restart()
 		is("patch")
-		if r := run("patch", 0); r.Result != RebootPending || r.Why != "a reboot is still needed: step patch of patch #1 asked for it"+limit {
-			t.Errorf("nothing new: %s: %s", r.Result, r.Why)
+		if r := run("patch", 0); r.Result != RebootPending || r.reason() != "a reboot is still needed: step patch of patch #1 asked for it"+limit {
+			t.Errorf("nothing new: %s: %s", r.Result, r.reason())
 		}
 		if r := run("patch", 11); r.Result != RebootPending ||
-			r.Why != "step patch: command 03, /patch: exit code 11 (nothing to do); a reboot is still needed: step patch of patch #1 asked for it, and the run ended before its reboot step" {
-			t.Errorf("nothing to do: %s: %s", r.Result, r.Why)
+			r.reason() != "step patch: command 03, /patch: exit code 11 (nothing to do); a reboot is still needed: step patch of patch #1 asked for it, and the run ended before its reboot step" {
+			t.Errorf("nothing to do: %s: %s", r.Result, r.reason())
 		}
-		if r := run("patch", 12); r.Result != Deferred || strings.Contains(r.Why, "reboot") {
-			t.Errorf("not now: %s: %s", r.Result, r.Why)
+		if r := run("patch", 12); r.Result != Deferred || strings.Contains(r.reason(), "reboot") {
+			t.Errorf("not now: %s: %s", r.Result, r.reason())
 		}
-		if r := run("backup", 0); r.Result != Succeeded || r.Why != "" {
-			t.Errorf("a job without a reboot step: %s: %s", r.Result, r.Why)
+		if r := run("backup", 0); r.Result != Succeeded || r.reason() != "" {
+			t.Errorf("a job without a reboot step: %s: %s", r.Result, r.reason())
 		}
 		run("patch", 10) // it asks again
 		is("patch")
@@ -343,10 +343,10 @@ func TestPendingReboot(t *testing.T) {
 			t.Errorf("pending: %+v", p)
 		}
 		if r := m.read(id); r.Result != Succeeded {
-			t.Errorf("the run that rebooted: %s: %s", r.Result, r.Why)
+			t.Errorf("the run that rebooted: %s: %s", r.Result, r.reason())
 		}
 		if r := run("patch", 0); r.Result != Succeeded {
-			t.Errorf("after the reboot: %s: %s", r.Result, r.Why)
+			t.Errorf("after the reboot: %s: %s", r.Result, r.reason())
 		}
 	})
 }
@@ -385,7 +385,7 @@ func TestRebootedBySomebody(t *testing.T) {
 			id := m.start("patch")
 			m.Wait()
 			if r := m.read(id); r.Result != Succeeded {
-				t.Errorf("without agent.json %v: %s: %s", lost, r.Result, r.Why)
+				t.Errorf("without agent.json %v: %s: %s", lost, r.Result, r.reason())
 			}
 			m.boots(time.Minute)
 			if l := last(); l.Rebooted {
@@ -395,19 +395,26 @@ func TestRebootedBySomebody(t *testing.T) {
 	}
 }
 
-// A run that failed may have needed one too.
-func TestFailedAndRebooted(t *testing.T) {
+// A run that blocked the agent may have needed one too. Once the machine has rebooted, nothing says so any more.
+func TestBlockedAndRebooted(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
 		m.cmds.exits["pre-check"], m.cmds.exits["patch"] = []int{10}, []int{1}
 		m.up()
 		m.start("patch")
 		m.Wait()
+		const needs = "a reboot is still needed: step pre-check asked for it"
+		if !strings.Contains(m.told(), needs) {
+			t.Errorf("it told\n%s", m.told())
+		}
 		for _, rebooted := range []bool{false, true} {
 			s, err := m.Status()
 			i := slices.IndexFunc(s.Jobs, func(l LastRun) bool { return l.Job == "patch" })
-			if err != nil || s.Jobs[i].Result != Blocked || s.Jobs[i].Rebooted != rebooted {
-				t.Errorf("%+v, %v", s, err)
+			if err != nil || len(s.Blocked) != 1 || strings.Contains(s.Blocked[0].Why, "reboot") {
+				t.Fatalf("%+v, %v", s, err)
+			}
+			if l := s.Jobs[i]; l.Result != Blocked || l.Rebooted || !strings.HasPrefix(l.Why, s.Blocked[0].Why) || strings.Contains(l.Why, needs) == rebooted {
+				t.Errorf("rebooted %v: %+v", rebooted, l)
 			}
 			m.boots(time.Minute)
 		}
@@ -426,7 +433,7 @@ func TestRebootedAtTheEnd(t *testing.T) {
 		room := m.full(m.agentFile())
 		time.Sleep(time.Minute)
 		if r := m.read(id); r.Result != RebootPending {
-			t.Fatalf("%s: %s", r.Result, r.Why)
+			t.Fatalf("%s: %s", r.Result, r.reason())
 		}
 		m.down()
 		room()
@@ -477,8 +484,8 @@ func TestUnblockWhileAReboot(t *testing.T) {
 	blocked := runner.RunID{Job: "uncheckable", Number: 1}
 	r := newUnblock(runner.RunID{Job: "uncheckable", Number: 2}, blocked, c.Jobs["uncheckable"], "root", "one", start)
 	r.Pending = &PendingReboot{Run: blocked, Step: "patch", Since: start, BootID: "one"}
-	if r.next(start); r.Result != Succeeded || strings.Contains(r.Why, "reboot") {
-		t.Errorf("%s: %s", r.Result, r.Why)
+	if r.next(start); r.Result != Succeeded || strings.Contains(r.reason(), "reboot") {
+		t.Errorf("%s: %s", r.Result, r.reason())
 	}
 }
 
@@ -493,8 +500,8 @@ func TestNotRebooted(t *testing.T) {
 		id := m.start("reboot")
 		m.Wait()
 		if r := m.read(id); r.Result != RebootPending || m.cmds.steps() != "pre-check post-check" || m.cmds.reboots != 1 ||
-			r.Why != "a reboot is still needed: step reboot asked for it; not rebooted: RPM keeps the machine from shutting down" || r.Steps[1].Commands != 0 {
-			t.Errorf("%s: %s: %s", r.Result, r.Why, m.cmds.steps())
+			r.reason() != "a reboot is still needed: step reboot asked for it; not rebooted: RPM keeps the machine from shutting down" || r.Steps[1].Commands != 0 {
+			t.Errorf("%s: %s: %s", r.Result, r.reason(), m.cmds.steps())
 		}
 	})
 	// It becomes too late while the run is being written down.
@@ -512,7 +519,7 @@ func TestNotRebooted(t *testing.T) {
 		id := m.start("reboot")
 		m.Wait()
 		if r := m.read(id); r.Result != RebootPending || m.cmds.reboots != 0 {
-			t.Errorf("%s: %s, %d reboots", r.Result, r.Why, m.cmds.reboots)
+			t.Errorf("%s: %s, %d reboots", r.Result, r.reason(), m.cmds.reboots)
 		}
 	})
 	// The window closes while the disk is full.
@@ -531,8 +538,8 @@ func TestNotRebooted(t *testing.T) {
 		time.Sleep(10 * time.Minute)
 		room()
 		m.Wait()
-		if r := m.read(id); r.Result != RebootPending || m.cmds.reboots != 0 || !strings.Contains(r.Why, "; not rebooted: it is ") || m.cmds.steps() != "pre-check pre-check patch=10 post-check" {
-			t.Errorf("%s: %s: %s, %d reboots", r.Result, r.Why, m.cmds.steps(), m.cmds.reboots)
+		if r := m.read(id); r.Result != RebootPending || m.cmds.reboots != 0 || !strings.Contains(r.reason(), "; not rebooted: it is ") || m.cmds.steps() != "pre-check pre-check patch=10 post-check" {
+			t.Errorf("%s: %s: %s, %d reboots", r.Result, r.reason(), m.cmds.steps(), m.cmds.reboots)
 		}
 	})
 }
@@ -551,7 +558,7 @@ func TestHeldUpBeforeTheReboot(t *testing.T) {
 		room()
 		m.Wait()
 		if r := m.read(id); r.Result != Deferred || r.Command != 2 || m.cmds.twice || m.cmds.steps() != "pre-check post-check" || m.cmds.reboots != 0 {
-			t.Errorf("%s: %s: %s, %d reboots", r.Result, r.Why, m.cmds.steps(), m.cmds.reboots)
+			t.Errorf("%s: %s: %s, %d reboots", r.Result, r.reason(), m.cmds.steps(), m.cmds.reboots)
 		}
 	})
 }
@@ -575,12 +582,12 @@ func TestIgnoreLimit(t *testing.T) {
 		m.boots(time.Minute)
 		m.Wait()
 		if r := m.read(id); r.Result != Succeeded {
-			t.Errorf("%s: %s", r.Result, r.Why)
+			t.Errorf("%s: %s", r.Result, r.reason())
 		}
 		id = m.start("reboot")
 		m.Wait()
 		if r := m.read(id); r.Result != RebootPending || m.cmds.reboots != 1 {
-			t.Errorf("the next one ignored it too: %s: %s", r.Result, r.Why)
+			t.Errorf("the next one ignored it too: %s: %s", r.Result, r.reason())
 		}
 	})
 }
@@ -599,7 +606,7 @@ func TestRebootInAGroup(t *testing.T) {
 		m.Wait()
 		m.down()
 		if r := m.read(id); r.Result != Deferred || m.cmds.reboots != 0 {
-			t.Errorf("%s: %s, %d reboots", r.Result, r.Why, m.cmds.reboots)
+			t.Errorf("%s: %s, %d reboots", r.Result, r.reason(), m.cmds.reboots)
 		}
 	})
 }

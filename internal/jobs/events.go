@@ -134,9 +134,9 @@ func (r *Run) verdict(now time.Time, left *Block) Event {
 		e.Bad, e.Result, e.StillBlocks = true, Blocked, &left.Run
 		passed := "the closing check passed" + WithWarning(r.warned())
 		if r.Plan.Closing < 0 {
-			passed = r.Why
-		} else if r.Why != "" { // a reboot is still needed
-			passed += " (" + r.Why + ")"
+			passed = r.reason()
+		} else if r.Needs != "" {
+			passed += " (" + r.Needs + ")"
 		}
 		e.Text = fmt.Sprintf("%s, so %s doesn't block the agent any more, but %s does: %s. %s", passed, r.Unblocks.Title(), left.Run.Title(), left.Why, ThenUnblock)
 		return e
@@ -152,8 +152,8 @@ func (r *Run) verdict(now time.Time, left *Block) Event {
 			e.Text = "the closing check passed" + WithWarning(r.warned()) + ", so the agent takes every job again"
 		}
 	}
-	if r.Why != "" {
-		e.Text += ": " + r.Why
+	if why := r.reason(); why != "" {
+		e.Text += ": " + why
 	}
 	if r.Result == Blocked || r.Unblocks != nil && e.Bad {
 		e.Text += ". " + ThenUnblock

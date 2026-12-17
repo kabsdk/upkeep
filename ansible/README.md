@@ -90,8 +90,8 @@ who started which job. The role leaves that as it is, because it is a setting of
 - name: Create the directory that makes journald keep the journal on disk
   ansible.builtin.file: {path: /var/log/journal, state: directory, mode: "2755", owner: root, group: systemd-journal}
   register: journal_directory
-- name: Restart journald to use it
-  ansible.builtin.systemd_service: {name: systemd-journald, state: restarted}
+- name: Move the journal there
+  ansible.builtin.command: journalctl --flush
   when: journal_directory is changed
 ```
 

@@ -34,6 +34,8 @@ type power interface {
 	// inhibited says what the "block" locks of all users keep the machine from doing, such as "shutdown:sleep".
 	inhibited() (string, error)
 	inhibitors() ([]inhibitor, error)
+	// hasLogin says whether the machine has a logind, also if that doesn't run now.
+	hasLogin() (bool, error)
 	// reboot asks logind, and target systemd itself.
 	reboot() error
 	target() error
@@ -53,8 +55,12 @@ func reboot(p power) error {
 	case why != "":
 		return errors.New(why)
 	case errors.Is(sorted(err), errNoAnswer):
-		return fmt.Errorf("%w: %v", errNotSent, err) // not the question that counts
-	case err != nil: // there is no logind
+		return fmt.Errorf("%w: systemd-logind: %v", errNotSent, err) // not the question that counts
+	case err != nil:
+		// A logind that has failed, as in the middle of an update of systemd, can't say that rpm holds a lock.
+		if has, err2 := p.hasLogin(); has || err2 != nil {
+			return fmt.Errorf("%w: systemd-logind: %v", errNotSent, errors.Join(err, err2))
+		}
 		return refused(p.target())
 	}
 	err = p.reboot()
@@ -129,6 +135,16 @@ func (b busPower) inhibited() (what string, err error) {
 func (b busPower) inhibitors() (all []inhibitor, err error) {
 	err = b.login().CallWithContext(b.ctx, loginAPI+".ListInhibitors", 0).Store(&all)
 	return all, err
+}
+
+func (b busPower) hasLogin() (bool, error) {
+	var path dbus.ObjectPath
+	if err := manager(b.conn).CallWithContext(b.ctx, managerAPI+"LoadUnit", 0, "systemd-logind.service").Store(&path); err != nil {
+		return false, err
+	}
+	var state string
+	err := get(b.ctx, b.conn, path, "LoadState", &state)
+	return state != "masked" && state != "not-found", err
 }
 
 func (b busPower) reboot() error {

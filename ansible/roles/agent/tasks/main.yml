@@ -52,11 +52,18 @@
 
 # apt holds such a lock by itself. rpm does with this plugin, which a small install leaves out, and without it the agent
 # could reboot the machine in the middle of somebody's dnf upgrade.
+- name: Look for the plugin with which rpm keeps the machine from shutting down
+  ansible.builtin.stat:
+    path: /usr/lib64/rpm-plugins/systemd_inhibit.so
+  register: _upkeep_agent_rpm_plugin
+  when: ansible_facts.os_family == 'RedHat'
+
+# Only if it isn't there: dnf fails on any repository that can't be reached, also with nothing to install.
 - name: Let rpm keep the machine from shutting down while it installs something
   ansible.builtin.package:
     name: rpm-plugin-systemd-inhibit
     state: present
-  when: ansible_facts.os_family == 'RedHat'
+  when: ansible_facts.os_family == 'RedHat' and not _upkeep_agent_rpm_plugin.stat.exists
 
 # needrestart runs at the end of every apt install, unattended-upgrades' too, and restarts the services that use a
 # library that was replaced. A command that runs meanwhile is such a service, and would be killed. Only the command that

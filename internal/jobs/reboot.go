@@ -136,7 +136,7 @@ func (e *Engine) reboot(ctx context.Context, r *Run) bool {
 	}
 	r.begun = true
 	timeout := e.cfg.RebootLimit.BootTimeout.Duration
-	waits := "it waits for the machine to reboot; if that is still up at " + time.Now().Add(timeout).Format(time.TimeOnly) + ", the agent is blocked"
+	waits := "it waits for the machine to reboot; if that is still up after " + show(timeout) + ", the agent is blocked"
 	e.waits(waits)
 	defer e.waits("")
 	type answer struct {
