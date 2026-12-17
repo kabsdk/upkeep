@@ -227,7 +227,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <tr><td><code>lease: true</code></td><td>The machine may be down or half changed in this step, or the step checks that it is healthy again. On a single agent there is no lease to take, but the mark still decides what a failure means. <code>lease: false</code> says that a step doesn't need it, where check-config asks</td></tr>
       <tr><td><code>undo</code></td><td>The later step that puts back what this one did, or <code>none</code> if it leaves nothing to put back</td></tr>
       <tr><td><code>timeout</code></td><td>For one try of the step, all its commands together. Default: 1h. With <code>retry</code>, give it a much shorter one, such as 2m for a check: a try that hangs takes all of it</td></tr>
-      <tr><td><code>retry</code></td><td>Try again when it fails: <code>{every: 30s, for: 1h}</code>, 30 seconds after the last try ended, and no new try later than an hour after the step began. Left out, a failure is final. The first step after a reboot needs it: services may still be starting</td></tr>
+      <tr><td><code>retry</code></td><td>Try again when it fails: <code>{every: 30s, for: 1h}</code>, 30 seconds after the last try ended, and no new try later than an hour after the step began. Left out, a failure is final. The first step after a reboot needs it: services may still be starting. With <code>stable: 5m</code>, the step also has to <a href="#stable">go on passing</a> for that long</td></tr>
     </table></div>
     <p class="warn">Only you know which steps take the machine down. In a group, the agent takes the lease before the
       first step with <code>lease: true</code>, and it is over after the last, so one member is in between at a time.
@@ -235,6 +235,10 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       where a mark looks forgotten, but only you can know.</p>
     <p>Let the last step with the lease be a check, with <code>retry</code>. It is the <b>closing check</b>: it decides whether the next member
       may go, so it passes only with exit 0 or 10. There, 11 and 12 are failures.</p>
+    <p id="stable">A service may come up, pass its check and fail a moment later. So in a group the closing check has to go on
+      passing for a minute: with a try every 30 seconds, three times in a row. A failure starts the count again. Write
+      <code>stable: 5m</code> in its <code>retry</code> for longer, or <code>0s</code> for one pass. Any other step, and a
+      single, has none unless you write it.</p>
     <p>Around your steps, the agent adds:</p>
     <div class="tw"><table>
       <tr><th>When</th><th>What happens</th><th>If it fails</th></tr>
@@ -246,6 +250,11 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <p>An agent runs one job at a time, and refuses another meanwhile. A job with <code>remote: false</code> beside its
       steps can only be started by root on the machine. Use it for a job that does harm at the wrong moment, such as
       restoring a backup.</p>
+    <p id="remote-limit">For the others, <code>remote_limit: {window: "22:00-06:00", min_interval: 20h}</code> is when the
+      Upkeep server may start the job: in this window, in the machine's local time, and no sooner than this after the job last
+      changed the machine. The agent refuses anything else, also when a person asks for it in the UI. Without it the server can
+      start the job at any time, and so can whoever breaks into it. Root on the machine is never bound by it:
+      <code>sudo upkeep run patch</code>.</p>
   </div>
 
   <div class="sub" id="contract">
@@ -659,11 +668,13 @@ upkeep_agent_jobs:
         missing or not root's, a directory above the installed config that others can write, and an argument that is a
         program, which may have been meant as a second command. Also what looks like a forgotten
         <code>lease: true</code> or <code>retry</code>: add it, or write <code>lease: false</code> on the step. And a step
-        with <code>retry</code> whose <code>timeout</code> is so long that one try that hangs is its only one.</li>
+        with <code>retry</code> whose <code>timeout</code> is so long that one try that hangs is its only one. And a group
+        without a <code>peer_check</code>, or with one that has no <code>{peer}</code> and so checks no member.</li>
     </ul>
     <div class="tw"><table>
       <tr><th>Key</th><th>Default</th><th>Meaning</th></tr>
       <tr><td><code>jobs.&lt;name&gt;.remote</code></td><td>true</td><td>false: only root can start the job, on the machine. The Upkeep server can't</td></tr>
+      <tr><td><code>jobs.&lt;name&gt;.remote_limit</code></td><td>none</td><td><code>window</code> and <code>min_interval</code>: <a href="#remote-limit">when the Upkeep server may start the job</a></td></tr>
       <tr><td><code>jobs.&lt;name&gt;.steps</code></td><td></td><td>The job's <a href="#steps">steps</a>, in order</td></tr>
       <tr><td><code>check_timeout</code></td><td>2m</td><td>The timeout of each of the group's peer and shared checks</td></tr>
       <tr><td><code>reboot_limit</code></td><td>2h, none, 15m</td><td><code>min_uptime</code>: no reboot sooner after the last boot; 0 for none. <code>window</code>, such as <code>"02:00-05:00"</code>: no reboot outside it, in the machine's local time. <code>boot_timeout</code>: how long a reboot may take. See <a href="#reboots">Reboots</a></td></tr>
@@ -715,7 +726,7 @@ $ sudo upkeep-agent check-config
     <h3>What keeps it safe</h3>
     <ol>
       <li><b>Jobs by name only.</b> The Upkeep server can pick a job the agent's config has, and nothing else. A
-        hijacked server can start those, also at a bad moment, or let none run.</li>
+        hijacked server can start those when their <a href="#remote-limit">limits</a> allow it, or let none run.</li>
       <li><b>The agent's config decides.</b> Its jobs, its group and its peers come from Ansible, so the server can't
         split a group into singles. Whoever has that Ansible has every machine: Upkeep doesn't protect against that.</li>
       <li><b>Checks run on the agent,</b> against its peers' services directly, never through the server.</li>
@@ -807,7 +818,7 @@ $ sudo upkeep-agent check-config
     <tr><td>Keeping runs <span class="tag built">done</span></td><td>The limit on a run's output, and deleting old runs</td></tr>
     <tr><td>Reboots <span class="tag built">done</span></td><td>The reboot limit, carrying on after the boot, and reboots that are still needed</td></tr>
     <tr><td>The lease, as a protocol <span class="tag built">done</span></td><td>How members say yes to each other, with a test that tries every order of events</td></tr>
-    <tr><td>Limits and health</td><td>How often the server may start a job, and checks that have to stay well for a while</td></tr>
+    <tr><td>Limits and health <span class="tag built">done</span></td><td>How often the server may start a job, and checks that have to stay well for a while</td></tr>
     <tr><td>Groups in the agent</td><td>The lease around a run, the peer and shared checks, and taking the lease by hand</td></tr>
     <tr><td>Certificates, connection</td><td>The agents' keys, and an Upkeep server that passes messages on</td></tr>
     <tr><td>Metrics, the first pair</td><td>Alerts, and the trial on two load balancers</td></tr>

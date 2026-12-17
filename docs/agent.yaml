@@ -124,6 +124,11 @@ checks: &checks
 #                 try ended, and start no new try later than an hour after the
 #                 step began. Left out, a failure is final. Give it to the first
 #                 step after a reboot, when services may still be starting.
+#                 With stable: 5m beside them, the step also has to go on passing
+#                 for that long. A failure starts the count again. In a group,
+#                 the last check with the lease has stable: 1m unless you say
+#                 otherwise, so here it passes three times in a row before the
+#                 next member may go. 0s is for one pass.
 #
 # When a step with the lease fails, the agent is blocked: no later step and no
 # undo runs, it keeps the lease, and it takes no other job that needs one. A
@@ -132,8 +137,14 @@ checks: &checks
 # has failed. The same goes for a step up to the point of no return whose
 # script could never be started, as when it is missing: it has changed nothing.
 #
-# remote: false, beside steps, means that only root can start the job, through
-# the local socket. The Upkeep server can start every other job at any time.
+# Beside a job's steps, if you need them:
+#   remote: false  Only root can start the job, through the local socket.
+#   remote_limit: {window: "22:00-06:00", min_interval: 20h}
+#                 When the Upkeep server may start the job: in this window, in
+#                 the machine's local time, and no sooner than this after the
+#                 job last changed the machine, whoever started it. Left out, it
+#                 can at any time, and so can whoever breaks into it. Root on
+#                 the machine can start the job at any time all the same.
 jobs:
   find-updates:                       # never takes the lease; reports facts
     steps:
@@ -142,6 +153,7 @@ jobs:
         timeout: 5m
 
   patch:
+    remote_limit: {window: "22:00-06:00", min_interval: 20h}
     steps:
       - name: pre-check
         run: *checks

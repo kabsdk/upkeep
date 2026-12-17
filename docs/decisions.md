@@ -803,6 +803,50 @@ real pair uses them before anything else is built.
   on a member does the same in 35 lines. It goes through the same trial. If Upkeep isn't
   clearly better there, only the agent is kept, for single machines and by hand.
 
+Decisions 35 and 36 are from the same review. They are the proposal of increment 4c.
+
+### 35. The agent limits when the Upkeep server may start a job
+
+`remote_limit` beside a job's steps has a `window` in the machine's local time, and a
+`min_interval` since the job last changed the machine. The agent refuses a start by the
+Upkeep server that doesn't fit. Root on the machine isn't bound by it.
+
+- **Why:** the server can only name a job, but nothing on the machine kept it from naming
+  `patch` at noon, or every ten minutes. `reboot_limit` is only about reboots, and a patch
+  restarts services too. A mistake in a schedule does the same as a break-in.
+- **It binds people in the UI too.** The agent can't tell them from a hijacked server. A
+  person who must start it now does that as root on the machine.
+- **What counts as a change:** a run that began a command with the lease, or any command in
+  a job without such a step. One that was Deferred before that doesn't, so a schedule can
+  try again the same night. Failed and Blocked runs do.
+- **No file of its own.** The agent finds that run among those it keeps. So `min_interval`
+  can't be longer than `runs.keep`, and a machine that was rebuilt starts anew.
+- **Not for a lease.** A limit doesn't decide who may be down together. That is the group's.
+- **Rejected:**
+  - A limit on the server. That is the part it is meant against.
+  - One limit for the whole agent. `find-updates` may run by day, and `patch` may not.
+
+### 36. The closing check has to stay well, and a group without checks gets a warning
+
+`retry` has `stable`: how long a step has to go on passing. The closing check in a group has
+1 minute unless the config says otherwise.
+
+- **Why:** the closing check is all that the next member goes by. One pass right after a
+  restart says that the service came up, not that it stays up. A service that crashes every
+  20 seconds passed, and the next member went down.
+- **Counted, not timed.** With a try every 30 seconds, 1 minute is three passes in a row. The
+  clock may jump right after a boot, and a count can't.
+- **A failure starts the count again,** and `for` still says when to give up.
+- **What it costs:** a minute per member and run. A single has no next member, so there it is
+  off.
+- **`check-config` warns** about a group without a `peer_check`, and about a peer check without
+  `{peer}`. Without one, the lease keeps two members from being down for a job at once, but
+  nobody looks whether the other one serves.
+- **A wait between two agents** in a schedule is for what a check can't see within minutes. It is
+  the server's, so no safety rests on it. It comes with the schedules.
+- **Rejected:** a number of passes as the setting. People know for how long something has to be
+  well, and the number follows from `every`.
+
 ## Proposed: waiting for your OK
 
 ### 16. Revoking a compromised agent
@@ -837,3 +881,7 @@ blocked.
    and an alert says so if it happens again and again.
 6. **The two certificates in `agent.yaml`.** `tls` has room for one certificate and key. For
    the increment that makes them.
+7. **A `remote_limit` unless the config says otherwise?** There is none now, so without the
+   setting the Upkeep server can start a job at any time. One way: 1 hour as `min_interval`
+   for a job that needs the lease, so that a hijacked server can't patch a machine over and
+   over. It would also keep somebody from running a patch from the UI twice in an hour.

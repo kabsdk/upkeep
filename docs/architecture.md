@@ -111,7 +111,7 @@ after it, and a machine with nothing to drain has no step for it.
 | `lease: true` | The machine may be down or half changed in this step, or the step checks that it is healthy again. `lease: false` says that a step doesn't need it, where `check-config` asks |
 | `undo` | The later step that puts back what this one did, or `none` if it leaves nothing to put back |
 | `timeout` | For one try of the step, all its commands together. 1 hour. With `retry`, give it a much shorter one, such as `2m` for a check: a try that hangs takes all of it, and `check-config` warns if that leaves no time for another |
-| `retry` | Try the step again when it fails, from its first command, such as `{every: 30s, for: 1h}`: 30 seconds after the last try ended, and no new try later than an hour after the step began. Left out, a failure is final. It also says that the step may run more than once. The first step after a reboot needs it: services may still be starting |
+| `retry` | Try the step again when it fails, from its first command, such as `{every: 30s, for: 1h}`: 30 seconds after the last try ended, and no new try later than an hour after the step began. Left out, a failure is final. It also says that the step may run more than once. The first step after a reboot needs it: services may still be starting. With `stable: 5m` beside them, the step also has to go on passing for that long: see below |
 
 **The lease is the owner's to mark.** Only the owner knows which steps take
 the machine down. The agent takes the lease before the first step with
@@ -140,6 +140,19 @@ early, and for `upkeep unblock`, so it needs `retry`. If the last step with the
 lease has none, or is a reboot, the change itself or an undo step, there is no
 closing check, only the shared checks, and `check-config` warns about it.
 
+**A check that has to stay well** ([decision 36](decisions.md)). A service may come
+up, pass its check and fail a moment later. So `retry` has `stable`: after a pass the
+step is tried again, every `every`, until it has passed every time for that long.
+
+- **How often that is:** with `{every: 30s, for: 1h, stable: 1m}`, three times in a
+  row. The passes are counted, not timed, because the clock may be set right just
+  after a boot.
+- **A failure in between** starts the count again. No new try begins later than `for`
+  says, except to finish a count that has begun.
+- **The default** is 1 minute for the closing check in a group, and nothing for any
+  other step and for a single. `stable: 0s` is for one pass.
+- **It shows** in `upkeep status` and in the job log: "passed 2 of 3 times in a row".
+
 **One job at a time.** An agent that is running a job refuses another.
 
 **A run keeps the job it started with.** If the agent gets a new config while a
@@ -159,8 +172,31 @@ a closing check only make sense for the steps that went before them.
 
 **Jobs the server can't start.** A job with `remote: false` beside its steps
 can only be started by root on the machine. Use it for a job that does harm
-at the wrong moment, such as restoring a backup: the Upkeep server, or
-whoever controls it, can start every other job at any time.
+at the wrong moment, such as restoring a backup.
+
+**When the server may start the others** ([decision 35](decisions.md)) is
+`remote_limit`, also beside the job's steps. Without it, that is at any time.
+
+```yaml
+jobs:
+  patch:
+    remote_limit: {window: "22:00-06:00", min_interval: 20h}
+    steps: [...]
+```
+
+- `window`: the server starts it only then, in the machine's local time. It may cross
+  midnight, as the one in `reboot_limit` may.
+- `min_interval`: no sooner than this after the job last changed the machine, whoever
+  started it. That is from the start of its last run that began a command with the
+  lease, or any command in a job without such a step. So a run that was Deferred
+  before it changed anything can be tried again the same night. It can't be longer
+  than `runs.keep`, because the agent goes by the runs that it still has.
+- The agent refuses anything else, whoever asked the server for it, and says why and
+  that root can: "the config doesn't let the Upkeep server start patch now: it is
+  14:02, and remote_limit.window is 22:00-06:00". If it can't read its last runs or
+  the machine's time zone, it refuses as well.
+- **Root on the machine is never bound by it.** `sudo upkeep run patch` starts the job
+  at any time.
 
 **The script contract.**
 
@@ -724,8 +760,9 @@ of every run, so a machine that changed under an unchanged config is found.
   one try right after a reboot, and what looks like a forgotten `lease: true`:
   a step after the lease is over, a step in a group with something to put
   back, a reboot that only steps without the lease could ask for, and a job
-  without a closing check. `lease: false` on the step answers the question. The agent still runs local jobs,
-  and says what it can't do.
+  without a closing check. `lease: false` on the step answers the question. And a
+  group without a `peer_check`, or with one that has no `{peer}` and so checks no
+  member. The agent still runs local jobs, and says what it can't do.
 - **Every problem names the field,** such as
   `jobs.patch.steps[post-check].run`, what is wrong
   and what is expected, with the line for problems in the YAML itself. A
@@ -739,8 +776,9 @@ status and output, and change schedules. They can't run anything else, change a
 script, take an agent out of its group or give the lease to two members of it at once. But
 timing alone can do harm too: they can start a job at a bad moment, reboot all the
 single agents on one night when their limits allow it, abort runs before their point
-of no return, or let nothing run at all. The last shows as an alert, because a job
-hasn't succeeded for days.
+of no return, or let nothing run at all. What each agent allows is its `remote_limit`
+and `reboot_limit`, and those are on the agent. A job that hasn't succeeded for days
+shows as an alert.
 
 **Set up with files, scheduled and run from the UI or the API**
 ([decision 18](decisions.md)):
@@ -780,6 +818,11 @@ time zone, and either
 
 A start that was missed, because the server was down or the schedule paused,
 isn't made up. A run keeps the settings it started with.
+
+A schedule can **wait between two agents**, such as 10 minutes from when one has ended
+until the next starts. That is for what a check can't see, such as memory that fills
+up, and gives a person the time to pause the schedule. It is the server's, so no
+safety rests on it: what the next member goes by is the closing check.
 
 **When an agent fails** ([decision 23](decisions.md)), the schedule stops,
 unless it is set to go on. Stopping is the default for a job with a step that
@@ -998,7 +1041,8 @@ services' own ports.
 
 1. **Jobs by name only.** The Upkeep server can pick a job the agent's config
    has, and nothing else. Scripts, checks and the agent itself come from
-   Ansible. A hijacked Upkeep server can at worst start those jobs.
+   Ansible. A hijacked Upkeep server can at worst start those jobs, and only as
+   often and when each job's `remote_limit` lets it.
 2. **The agent's config decides.** Its jobs, its group and its peers come
    from Ansible, so the Upkeep server can't split a group into singles. Whoever
    has that Ansible, or whatever else writes these files as root, has every machine.

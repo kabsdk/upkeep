@@ -542,11 +542,15 @@ async function reboot(r,pi,p,a,g){
 }
 async function postCheck(r,pi,p,a,d,g){
  const every=d.retry?.every||30,give=d.retry?.give||3600,t0=now(),list=[...p.cmds,...(g&&p.last?GRP[g.name].shared:[])];
+ // In a group, the closing check has to go on passing for a minute.
+ const need=g&&p.last?1+Math.ceil(60/every):1;let ok=0,failed=0;
  for(let att=1;;att++){
   const quiet=att>3;
   if(att>1&&!quiet)await emit(r,pi,[[0,'ag',`attempt ${att}:`]]);
   const f=await checks(r,pi,a,list,null,quiet);
-  if(!f){if(quiet)await emit(r,pi,[[0,'ag',`attempt ${att}: all checks pass`]]);return {exit:0,note:att>1?`passed on attempt ${att}`:`${pl(list.length,'check')} pass`}}
+  if(!f&&++ok<need){p.note=`passed ${ok} of ${need} times in a row`;await emit(r,pi,[[0,'ag',`${p.note}; the next try is in ${every}s`]]);await sleep(every);continue}
+  if(!f){if(quiet)await emit(r,pi,[[0,'ag',`attempt ${att}: all checks pass`]]);return {exit:0,note:`${failed?`passed on attempt ${att}`:`${pl(list.length,'check')} pass`}${need>1?`, ${need} times in a row`:''}`}}
+  ok=0;failed++;
   if(now()-t0+every*1000>give*1000){await emit(r,pi,[[0,'ag',`still failing after ${el(now()-t0)}: giving up; this agent is now blocked`]]);return {st:'failed',exit:f.exit,note:`${base(f.argv[0])} kept failing for ${el(now()-t0)}: ${f.line}`,f}}
   p.note=`attempt ${att}: ${base(f.argv[0])} failed; trying every ${every}s`;
   if(!quiet||att%10===0)await emit(r,pi,[[0,'ag',quiet?`attempt ${att}: ${base(f.argv[0])} still failing (exit ${f.exit})`:`trying again in ${every}s`]]);

@@ -2,8 +2,8 @@
 
 Upkeep starts jobs as root on every machine it manages, so a hole in it is a hole everywhere. Its design limits what
 a compromised Upkeep server can do: it can start only the jobs each agent's config already has, by name, never send a
-command, and never give two members of a group the lease at once. It can start those jobs at a bad moment, or not at
-all ([docs/architecture.md](docs/architecture.md), "What keeps it safe").
+command, and never give two members of a group the lease at once. It can start those jobs when the agent's limits
+allow it, or not at all ([docs/architecture.md](docs/architecture.md), "What keeps it safe").
 
 ## Reporting
 
