@@ -140,7 +140,7 @@ directly, on their own ports.
 ### 11. The reboot limit lives in each agent's config
 
 A minimum uptime of 2 hours by default, or a window, plus a boot timeout.
-Root can override it locally.
+Root can ignore it for one run (decision 30).
 
 ### 12. The agent writes its metrics for node_exporter
 
@@ -651,7 +651,7 @@ Decided by the owner, 16 December 2026.
 
 ### 29. A pending reboot is the agent's, until the machine reboots
 
-Decided by the owner, 16 December 2026. Built with the reboots, increment 4.
+Decided by the owner, 16 December 2026.
 
 - **The agent writes it down** with the boot ID when a run ends and a reboot that
   was asked for hasn't happened. It is gone once the machine has another boot ID.
@@ -669,6 +669,26 @@ Decided by the owner, 16 December 2026. Built with the reboots, increment 4.
   `reboot` is only a name.
 - **Rejected:** go on to the reboot after an exit 11. That code means that nothing
   after it runs, and a second meaning would make it depend on an earlier run.
+
+### 30. A slow boot isn't a failure, and root ignores the reboot limit for one run
+
+Decided by the owner, 17 December 2026.
+
+- **A machine that comes back after its `boot_timeout`** goes on with the run. The
+  steps after the reboot run, the closing check decides whether the machine is
+  healthy, and the run has a warning that says how long it was away. Until it is
+  back it counts as down: alerts fire, and the schedule stops (decision 23).
+- **Why:** this said Blocked at first. Then a person would have to unblock a
+  machine that has just passed its closing check, only because a firmware update
+  took 20 minutes. And the agent can only measure it by the machine's clock, which
+  may be wrong right after a boot.
+- **What is blocked:** a machine that is still up `boot_timeout` after the agent
+  asked for the reboot. Nobody knows what state it is in.
+- **`upkeep run <job> --ignore-reboot-limit`** is how root reboots sooner than the
+  limit allows. It counts for that run only, and the job log says who asked for it.
+  The Upkeep server has no way to ask for it.
+- **Rejected:** `upkeep reboot-limit override`, a command of its own. It would stay
+  in force until the next reboot, and a scheduled run could be the one to use it.
 
 ## Proposed: waiting for your OK
 
