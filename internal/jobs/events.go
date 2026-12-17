@@ -88,16 +88,7 @@ func (r *Run) news(now time.Time) []Event {
 		}
 	case !r.WaitUntil.IsZero() && (was.WaitUntil.IsZero() || r.Command != was.Command):
 		add(s.Name, true, "step %s: %s; the next try is in %s", s.Name, r.Steps[r.Step].Note, show(r.WaitUntil.Sub(now)))
-	case r.Running && r.atReboot():
-		if !was.Running || !was.atReboot() || r.Try != was.Try {
-			why := ""
-			if r.RebootBy != s.Name {
-				why = ", because " + r.rebootAsked() + " asked for it"
-			}
-			add(s.Name, false, "step %s: the agent asks systemd to reboot the machine%s. The run goes on after the boot", s.Name, why)
-			all[len(all)-1].Reboots = true
-		}
-	case r.Running && (!was.Running || r.Command != was.Command):
+	case r.Running && !r.atReboot() && (!was.Running || r.Command != was.Command):
 		what := "step " + s.Name
 		if r.Try > 1 {
 			what += fmt.Sprintf(", try %d", r.Try)

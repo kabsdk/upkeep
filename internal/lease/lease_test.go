@@ -136,7 +136,7 @@ func TestOneAfterTheOther(t *testing.T) {
 			t.Errorf("%s still has notes: %v", name, m.State.Notes)
 		}
 	}
-	n.machines["ldap03"].Want(runner.RunID{Job: ByHand, Number: 3}, "kabs as root", night)
+	n.machines["ldap03"].Want(runner.RunID{Job: JobByHand, Number: 3}, "kabs as root", night)
 	n.asks("ldap03")
 	n.refused("ldap01", "ldap03 has it since 2026-12-17 02:00:00, to work on it by hand, asked for by kabs as root")
 }
@@ -411,7 +411,7 @@ func TestAgainAndForgotten(t *testing.T) {
 func TestNothingIsSureAfterABoot(t *testing.T) {
 	for name, gets := range map[string]func(*net){
 		"by hand": func(n *net) {
-			n.machines["ldap02"].Want(runner.RunID{Job: ByHand, Number: 1}, "root", night)
+			n.machines["ldap02"].Want(runner.RunID{Job: JobByHand, Number: 1}, "root", night)
 			n.asks("ldap02")
 		},
 		"forgotten": func(n *net) { n.got("ldap02"); n.rebuilt("ldap02"); n.pass(n.machines["ldap01"].Opens()) },

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
+	"github.com/kabsdk/upkeep/internal/durable"
 	"github.com/kabsdk/upkeep/internal/runner"
 )
 
@@ -61,7 +62,7 @@ func TestTrim(t *testing.T) {
 		m.cmds.set(func(f *fakeCommands) { f.trims = nil })
 		agent := m.agent
 		agent.Current = &current{RunID: id}
-		if err := writeJSON(m.agentFile(), agent); err != nil {
+		if err := durable.WriteJSON(m.agentFile(), agent); err != nil {
 			t.Fatal(err)
 		}
 		m.up()

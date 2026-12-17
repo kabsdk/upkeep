@@ -99,13 +99,19 @@ func (r *Run) notRebooted(why string, now time.Time) {
 // booted goes on after the reboot that the agent asked for. If the machine was away for long, the closing check says
 // whether it is well all the same (decision 30).
 func (r *Run) booted(bootID string, limit time.Duration, now time.Time) {
+	if r.Held && r.group.others {
+		r.Confirm = ConfirmMay
+		if now.Before(r.Began) || now.Sub(r.Began) > limit {
+			r.Confirm = ConfirmMust
+		}
+	}
 	took := since(&r.Began, now)
 	rec := &r.Steps[r.Step]
 	rec.Note = "the machine was back after " + show(took)
 	if took > limit {
 		rec.Warning = fmt.Sprintf("the machine was away for %s, and reboot_limit.boot_timeout is %s", show(took), show(limit))
 	}
-	r.BootID, r.Running, r.RebootBy, r.Pending, r.Began = bootID, false, "", nil, now
+	r.BootID, r.Running, r.RebootBy, r.Pending, r.Began, r.Checking = bootID, false, "", nil, now, false
 	r.stepPassed(now)
 }
 
@@ -119,6 +125,9 @@ func (r *Run) stillUp(why string, now time.Time) {
 // way down. The agent may have stopped before it asked. Whatever says that a reboot may not begin now counts again, such as
 // the limit.
 func (r *Run) rebootAgain(now time.Time) {
+	if r.Checking { // it hadn't asked yet
+		return
+	}
 	if r.Try >= maxReboots {
 		r.stillUp(fmt.Sprintf("the agent has asked for the reboot %d times, and the machine's boot ID is still the same", r.Try), now)
 		return
@@ -131,8 +140,14 @@ func (r *Run) rebootAgain(now time.Time) {
 // then. If the machine stays up, the run goes on.
 func (e *Engine) reboot(ctx context.Context, r *Run) bool {
 	ask := !r.begun
-	if ask && !r.mayReboot(time.Now()) { // due has asked, but writing the run down may have taken long
+	if ask && !e.mayReboot(ctx, r) {
+		return false
+	}
+	if !r.Running {
 		return true
+	}
+	if ask {
+		e.tellReboot(r)
 	}
 	r.begun = true
 	timeout := e.cfg.RebootLimit.BootTimeout.Duration
@@ -176,6 +191,46 @@ func (e *Engine) reboot(ctx context.Context, r *Run) bool {
 			return true
 		}
 	}
+}
+
+func (e *Engine) tellReboot(r *Run) {
+	step, why := r.Plan.Steps[r.Step].Name, ""
+	if r.RebootBy != step {
+		why = ", because " + r.rebootAsked() + " asked for it"
+	}
+	e.tell(Event{Run: r.ID, At: time.Now(), Step: step, Reboots: true,
+		Text: "step " + step + ": the agent asks systemd to reboot the machine" + why + ". The run goes on after the boot"})
+}
+
+// mayReboot looks whether the machine may reboot now, with the peer checks if it is in a group. If not, the reboot is skipped
+// or the run is aborted, and it isn't Running any more. It says false when ctx ended.
+func (e *Engine) mayReboot(ctx context.Context, r *Run) bool {
+	if !r.mayReboot(time.Now()) { // due has asked, but writing the run down may have taken long
+		return true
+	}
+	if !r.leased() { // they have just passed, and nothing has happened since
+		return true
+	}
+	checks := e.peerChecks()
+	if len(checks) == 0 {
+		return true
+	}
+	why, ok := e.checks(ctx, r, checks)
+	switch now := time.Now(); {
+	case !ok:
+		return false
+	case !r.Running: // aborted
+		return true
+	case why != "":
+		r.notRebooted(why, now)
+		return true
+	case !r.mayReboot(now):
+		return true
+	default:
+		r.Began = now
+	}
+	// From here on, an agent that comes back has to take it that the machine was asked to reboot.
+	return e.insist(ctx, r.ID, func() error { return e.write(r) }, func(a abortRequest) { e.abort(r, a) })
 }
 
 // rebootLimit says why the machine may not reboot now, or nothing if it may. It is the limit that the agent runs with now,

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
+	"github.com/kabsdk/upkeep/internal/durable"
 	"github.com/kabsdk/upkeep/internal/runner"
 )
 
@@ -52,7 +53,7 @@ func up(t *testing.T) onMachine {
 	}
 	ctx, kill := context.WithCancel(context.Background())
 	e, err := Open(ctx, r.Config, runner.New(agentconfig.RunsDir, "/usr/bin/upkeep-agent"), slog.New(slog.NewTextHandler(t.Output(), nil)),
-		new(seen))
+		new(seen), noServer{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +125,7 @@ func TestSystemdJobs(t *testing.T) {
 		}, all, RebootPending, ""},
 		{"the disk is full for a while", map[string]string{"healthy": "rm /run/upkeep-test/healthy; exit 1"}, func(t *testing.T, m onMachine, id runner.RunID) onMachine {
 			for r := (Run{}); r.WaitUntil.IsZero(); time.Sleep(10 * time.Millisecond) { // for the second try of healthy, a second later
-				_ = readJSON(filepath.Join(agentconfig.RunsDir, id.String(), "run.json"), &r)
+				_ = durable.ReadJSON(filepath.Join(agentconfig.RunsDir, id.String(), "run.json"), &r)
 			}
 			const filler = agentconfig.StateDir + "/filler"
 			if out, err := osexec.Command("dd", "if=/dev/zero", "of="+filler, "bs=4k").CombinedOutput(); err == nil || !strings.Contains(string(out), "No space left") {
@@ -168,7 +169,7 @@ func TestSystemdJobs(t *testing.T) {
 			m.Wait()
 			m.down()
 			var r Run
-			if err := readJSON(filepath.Join(agentconfig.RunsDir, id.String(), "run.json"), &r); err != nil {
+			if err := durable.ReadJSON(filepath.Join(agentconfig.RunsDir, id.String(), "run.json"), &r); err != nil {
 				t.Fatal(err)
 			}
 			b, _ := os.ReadFile("/run/upkeep-test/ran")

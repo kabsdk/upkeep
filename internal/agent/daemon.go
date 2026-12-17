@@ -16,6 +16,7 @@ import (
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/jobs"
+	"github.com/kabsdk/upkeep/internal/lease"
 	"github.com/kabsdk/upkeep/internal/runner"
 	"github.com/kabsdk/upkeep/internal/version"
 )
@@ -58,7 +59,7 @@ func Daemon(ctx context.Context, log *slog.Logger) error {
 	}
 	ctx, stop := context.WithCancel(ctx)
 	h := new(hub)
-	e, err := jobs.Open(ctx, r.Config, runner.New(agentconfig.RunsDir, helper), log, h)
+	e, err := jobs.Open(ctx, r.Config, runner.New(agentconfig.RunsDir, helper), log, h, noServer{r.Config})
 	if err != nil {
 		stop()
 		return err
@@ -78,6 +79,16 @@ func Daemon(ctx context.Context, log *slog.Logger) error {
 	err = s.serve(ctx, l)
 	log.Info("the agent stops")
 	return err
+}
+
+// noServer stands in for the connection to the Upkeep server, which this version of the agent hasn't got. Nothing that
+// needs the lease of a group starts with it.
+type noServer struct{ *agentconfig.Config }
+
+func (noServer) Send(lease.Message) {}
+
+func (n noServer) Down() string {
+	return fmt.Sprintf("this version of the agent can't take the lease of group %s yet", n.Group.Name)
 }
 
 // serviceFile is the agent's unit, where the one who installs it writes it.

@@ -441,6 +441,8 @@ func TestEveryOrder(t *testing.T) {
 		{"a third member joins", trial{asks: []int{1, 1, 1}, joins: true}},
 		{"a third member joins, and one loses its files", trial{asks: []int{2, 0, 1}, losses: 1, joins: true}},
 		{"a third member joins, and one boots and loses its files", trial{asks: []int{1, 0, 1}, losses: 1, boots: 1, joins: true}},
+		// Not if it loses its files: nobody else knows of the lease that it had alone.
+		{"a single and another one become a group", trial{asks: []int{2, 2}, boots: 2, joins: true}},
 		{"a third member joins, and one is restored", trial{asks: []int{1, 0, 1}, losses: 1, restores: true, joins: true}},
 	} {
 		t.Run(c.name, func(t *testing.T) {

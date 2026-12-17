@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
+	"github.com/kabsdk/upkeep/internal/durable"
+	"github.com/kabsdk/upkeep/internal/lease"
 	"github.com/kabsdk/upkeep/internal/runner"
 )
 
@@ -46,12 +48,26 @@ type fakeCommands struct {
 	staysUp   error   // why the machine doesn't reboot
 	goingDown bool    // it is on its way down
 	unsure    error   // why nobody knows whether it does
+	starts    func(*fakeCommand)
 }
 
 type fakeCommand struct {
 	runner.Command
+	name string
 	ends time.Time
 	exit runner.Exit
+}
+
+// called is the name of a command in a test: its step's, or for the checks of a group "peer app02" or "shared".
+func called(c runner.Command) string {
+	switch {
+	case c.Argv[0] == "/shared":
+		return "shared"
+	case c.Peer != "":
+		peer, _, _ := strings.Cut(c.Peer, ".")
+		return "peer " + peer
+	}
+	return c.Step
 }
 
 // set changes how it plays while a run goes on.
@@ -89,29 +105,33 @@ func (f *fakeCommands) Last(run runner.RunID) (int, error) {
 
 func (f *fakeCommands) Run(ctx context.Context, c runner.Command, out func(runner.Line)) (runner.Exit, error) {
 	f.mu.Lock()
-	if f.notMade > 0 || f.full == c.Step {
+	name := called(c)
+	if f.notMade > 0 || f.full == name {
 		f.notMade--
 		f.mu.Unlock()
 		time.Sleep(100 * time.Millisecond)
 		return runner.Exit{Code: -1}, fmt.Errorf("%w: no space left on device", runner.ErrNotMade)
 	}
-	if f.gone == c.Step {
+	if f.gone == name {
 		f.mu.Unlock()
 		return runner.Exit{Code: -1, NeverStarted: true}, fmt.Errorf("%s doesn't exist", c.Argv[0])
 	}
 	f.twice = f.twice || f.find(c.Run, c.N) != nil
 	code := 0
-	if e := f.exits[c.Step]; len(e) > 0 {
-		code, f.exits[c.Step] = e[0], e[1:]
+	if e := f.exits[name]; len(e) > 0 {
+		code, f.exits[name] = e[0], e[1:]
 	}
-	if facts := f.facts[c.Step]; facts != "" {
+	if facts := f.facts[name]; facts != "" {
 		if err := os.WriteFile(filepath.Join(f.Dir(c.Run), fmt.Sprintf("%02d.facts", c.N)), []byte(facts), 0o600); err != nil {
 			panic(err)
 		}
 	}
 	e := exit(code)
-	e.At, e.Note = time.Now().Add(f.takes), e.Note+f.notes[c.Step]
-	f.all = append(f.all, &fakeCommand{c, e.At, e})
+	e.At, e.Note = time.Now().Add(f.takes), e.Note+f.notes[name]
+	f.all = append(f.all, &fakeCommand{c, name, e.At, e})
+	if f.starts != nil {
+		f.starts(f.all[len(f.all)-1])
+	}
 	f.mu.Unlock()
 	return f.Attach(ctx, c, 0, out)
 }
@@ -171,9 +191,11 @@ func (f *fakeCommands) Trimmed(run runner.RunID) error {
 func (f *fakeCommands) Reboot(context.Context) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.reboots++
-	if f.staysUp != nil {
+	if f.reboots++; f.staysUp != nil {
 		return false, f.staysUp
+	}
+	if f.starts != nil {
+		f.starts(nil)
 	}
 	return true, f.unsure
 }
@@ -188,11 +210,11 @@ func (f *fakeCommands) steps() string {
 	for _, c := range f.all {
 		switch {
 		case !c.exit.Exited:
-			s = append(s, c.Step+" "+c.exit.Note)
+			s = append(s, c.name+" "+c.exit.Note)
 		case c.exit.Code != 0:
-			s = append(s, fmt.Sprintf("%s=%d", c.Step, c.exit.Code))
+			s = append(s, fmt.Sprintf("%s=%d", c.name, c.exit.Code))
 		default:
-			s = append(s, c.Step)
+			s = append(s, c.name)
 		}
 	}
 	return strings.Join(s, " ")
@@ -208,6 +230,7 @@ type machine struct {
 	upFor time.Duration // how long the machine has been up
 	zone  string        // the file with its time zone, which is UTC without one
 	logs  io.Writer     // what the agent logs
+	wire  lease.Wire    // to the other members of its group
 
 	*Engine
 	kill context.CancelFunc
@@ -247,16 +270,24 @@ func (s *seen) told() string {
 func newMachine(t *testing.T) *machine {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "upkeep")
-	return &machine{t: t, dir: dir, cfg: testConfig(t), boot: "one", upFor: time.Hour, logs: io.Discard, // the reboot limit is 2h
+	return &machine{t: t, dir: dir, cfg: testConfig(t), boot: "one", upFor: time.Hour, logs: io.Discard, wire: noServer{}, // the reboot limit is 2h
 		cmds: &fakeCommands{spool: filepath.Join(dir, "runs"), takes: time.Second, exits: map[string][]int{}}}
 }
+
+// noServer is the wire of a machine that has no connection.
+type noServer struct{}
+
+func (noServer) Send(lease.Message) {}
+func (noServer) Down() string       { return noConnection }
+
+const noConnection = "this machine has no connection to the Upkeep server"
 
 // up starts the agent. down stops it, and waits until it has.
 func (m *machine) up() {
 	m.t.Helper()
 	ctx, kill := context.WithCancel(context.Background())
 	e, err := open(&Engine{life: ctx, state: m.dir, cfg: m.cfg, commands: m.cmds, log: slog.New(slog.NewTextHandler(m.logs, nil)), bootID: m.boot,
-		uptime: func() (time.Duration, error) { return m.upFor, nil }, zone: m.zone, watcher: &m.seen})
+		uptime: func() (time.Duration, error) { return m.upFor, nil }, zone: m.zone, watcher: &m.seen, wire: m.wire})
 	if err != nil {
 		kill()
 		m.t.Fatal(err)
@@ -284,7 +315,7 @@ func (m *machine) start(job string) runner.RunID {
 func (m *machine) read(id runner.RunID) Run {
 	m.t.Helper()
 	var r Run
-	if err := errors.Join(readJSON(m.runFile(id), &r), r.usable(id)); err != nil {
+	if err := errors.Join(durable.ReadJSON(m.runFile(id), &r), r.usable(id)); err != nil {
 		m.t.Fatal(err)
 	}
 	return r
@@ -469,7 +500,7 @@ func TestStartRefuses(t *testing.T) {
 			continue
 		}
 		_, err = m.Start(job, "root", false, here)
-		refuses(t, err, job+" needs the lease, and this version of the agent can't take the lease of group app yet")
+		refuses(t, err, job+" needs the lease, and "+noConnection)
 	}
 	if len(m.cmds.all) != 0 {
 		t.Errorf("ran %s", m.cmds.steps())
@@ -749,7 +780,7 @@ func TestFormat(t *testing.T) {
 		}
 	})
 	var blocked agentState
-	if err := readJSON("testdata/agent-blocked.json", &blocked); err != nil || len(blocked.Blocked) != 1 || blocked.blocked().Run.String() != "patch-8" ||
+	if err := durable.ReadJSON("testdata/agent-blocked.json", &blocked); err != nil || len(blocked.Blocked) != 1 || blocked.blocked().Run.String() != "patch-8" ||
 		blocked.blocked().Why == "" || blocked.blocked().Since.IsZero() || *blocked.blocked().Closing != "post-check" ||
 		blocked.Reboot.Run.String() != "patch-7" || blocked.Reboot.BootID != "one" {
 		t.Errorf("%+v, %v", blocked, err)
@@ -877,7 +908,7 @@ func TestAgentFileGone(t *testing.T) {
 			if err := errors.Join(os.MkdirAll(m.cmds.Dir(r.ID), 0o700), os.MkdirAll(filepath.Join(m.cmds.spool, "lost+found-2"), 0o700)); err != nil {
 				t.Fatal(err)
 			}
-			if err := writeJSON(filepath.Join(m.cmds.Dir(r.ID), "run.json"), r); err != nil {
+			if err := durable.WriteJSON(filepath.Join(m.cmds.Dir(r.ID), "run.json"), r); err != nil {
 				t.Fatal(err)
 			}
 			m.up()
@@ -1106,7 +1137,7 @@ func TestDiskFull(t *testing.T) {
 		}
 		ran := m.cmds.steps()
 		m.agent.Current = &current{RunID: id}
-		if err := writeJSON(m.agentFile(), m.agent); err != nil {
+		if err := durable.WriteJSON(m.agentFile(), m.agent); err != nil {
 			t.Fatal(err)
 		}
 		m.down()
@@ -1362,7 +1393,7 @@ func TestAbortWhileFilesAreNotMade(t *testing.T) {
 
 // The config puts the machine in a group while a run goes on that takes it for a single.
 func TestGroupUnderARun(t *testing.T) {
-	const cant = " needs the lease, and this version of the agent can't take the lease of group app yet"
+	const cant = " needs the lease, and " + noConnection
 	for _, tc := range []struct {
 		name  string
 		job   string

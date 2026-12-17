@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
+	"github.com/kabsdk/upkeep/internal/durable"
 	"github.com/kabsdk/upkeep/internal/runner"
 )
 
@@ -108,7 +109,7 @@ func TestUnblockByTheConfig(t *testing.T) {
 			// One that was written down, and then the disk was full and it couldn't begin, has unblocked nothing.
 			id := runner.RunID{Job: "unchecked", Number: 2}
 			if err := errors.Join(os.Mkdir(m.cmds.Dir(id), 0o700),
-				writeJSON(m.runFile(id), newUnblock(id, runner.RunID{Job: "unchecked", Number: 1}, m.cfg.Jobs["unchecked"], "root", m.boot, time.Now()))); err != nil {
+				durable.WriteJSON(m.runFile(id), newUnblock(id, runner.RunID{Job: "unchecked", Number: 1}, m.cfg.Jobs["unchecked"], "root", m.boot, time.Now()))); err != nil {
 				t.Fatal(err)
 			}
 			if s, err := m.Status(); err != nil || s.Blocked == nil || slices.ContainsFunc(s.Jobs, func(l LastRun) bool { return l.Unblocked != nil }) {
@@ -218,7 +219,7 @@ func TestUnblockAfterUpdate(t *testing.T) {
 				m.Wait()
 				m.down()
 				m.agent.blocked().Closing = nil
-				if err := writeJSON(m.agentFile(), m.agent); err != nil {
+				if err := durable.WriteJSON(m.agentFile(), m.agent); err != nil {
 					t.Fatal(err)
 				}
 				if job == "patch" {
@@ -545,8 +546,8 @@ func TestUnblockTwo(t *testing.T) {
 		time.Sleep(time.Minute)
 		room()
 		m.Wait()
-		if len(m.agent.Blocked) != 1 || m.agent.blocked().Run != patch {
-			t.Errorf("%+v", m.agent.Blocked)
+		if len(m.agent.Blocked) != 1 || m.agent.blocked().Run != patch || m.Member().View().Mine == nil {
+			t.Errorf("%+v, the lease: %+v", m.agent.Blocked, m.Member().View())
 		}
 		_, err := m.Start("patch", "root", false, here)
 		refuses(t, err, "The reason is patch #1, step patch: ")
@@ -564,8 +565,8 @@ func TestUnblockTwo(t *testing.T) {
 		}
 		m.unblock()
 		m.Wait()
-		if got := m.told(); !strings.HasSuffix(got, "patch-2: the closing check passed, so the agent takes every job again\n") || m.agent.blocked() != nil {
-			t.Errorf("%+v, got\n%s", m.agent.Blocked, got)
+		if got := m.told(); !strings.HasSuffix(got, "patch-2: the closing check passed, so the agent takes every job again\n") || m.agent.blocked() != nil || m.Member().View().Mine != nil {
+			t.Errorf("%+v, the lease: %+v, got\n%s", m.agent.Blocked, m.Member().View(), got)
 		}
 	})
 }

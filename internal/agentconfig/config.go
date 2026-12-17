@@ -261,6 +261,15 @@ func (c *Command) UnmarshalYAML(n *yaml.Node) error {
 	return nil
 }
 
+// ForPeer is a peer check with the name of the member that it looks at.
+func (c Command) ForPeer(member string) Command {
+	c = slices.Clone(c)
+	for i := range c {
+		c[i] = strings.ReplaceAll(c[i], peerToken, member)
+	}
+	return c
+}
+
 // Commands is a list of commands, such as peer_check.
 type Commands []Command
 
