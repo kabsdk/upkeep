@@ -130,7 +130,7 @@ the lease" from its first step with the mark until the last one has passed.
 |---|---|---|
 | Before the first step with the lease, in a group | It asks every other member for the lease. Once it has it, the peer and shared checks | Deferred, and the lease is over. No step with the lease has started |
 | Before a reboot | The reboot limit, and whether another program keeps the machine from shutting down. In a group, the peer checks again | Only the reboot is skipped. The steps after it run as usual, and the result is "reboot pending" |
-| After a reboot | It carries on with the next step. Back later than `boot_timeout`: a warning, and in a group it first asks every member for the lease again | Still up `boot_timeout` after the agent asked for the reboot, and the agent still runs: Blocked |
+| After a reboot | In a group it first asks every member for the lease again. Then it carries on with the next step. Back later than `boot_timeout`: a warning | Another member has the lease: Blocked. Nobody answers: see [After a boot](#after-a-boot). Still up `boot_timeout` after the agent asked for the reboot, and the agent still runs: Blocked |
 | After the last step with the lease, in a group | The shared checks, as part of that step and retried with it. Then the lease is over | Blocked |
 
 **The closing check** is the last step with the lease, such as `post-check`.
@@ -438,7 +438,8 @@ run. Besides the limit, that is so when:
 otherwise ([decision 30](decisions.md)):
 
 - If the machine is back later than that, the run goes on, with a warning that says
-  how long it was away. The closing check decides whether the machine is well.
+  how long it was away. The closing check decides whether the machine is well. In a
+  group it first needs [the lease again](#after-a-boot).
 - If it is still up that long after the agent asked for the reboot, the agent is
   blocked: the machine may be half shut down. `upkeep status` says so while it waits.
 - systemd stops the agent early in a shutdown. If that hangs later, because another
@@ -872,17 +873,38 @@ it can't be written, nothing has happened, and nothing is sent.
 **A machine that has lost its files.** If ldap01 is rebuilt or restored from a
 backup while it has the lease, it doesn't know that any more, and may be half
 changed. ldap02 does know, and asks about that lease within five minutes after ldap01
-is back. Then ldap01 has the lease again and is Blocked. Somebody looks at ldap01,
-and `upkeep unblock` runs the closing check there. Until then nobody else gets the
-lease, because ldap02 says yes to nobody. It also happens if the lease was over
-already and ldap02 hadn't heard that yet. ldap01 can't tell the two apart.
+is back. Then ldap01 asks for the lease again and is Blocked. Somebody looks at
+ldap01, and `upkeep unblock` runs the closing check there. Until then nobody else gets
+the lease, because ldap02 says yes to nobody, and neither does ldap01.
 
-**A machine that may have been restored.** A backup from a moment when ldap01 had the
-lease says that it still has it. After any boot that the agent didn't ask for, it is
-Blocked and runs nothing. If the backup is from the moment when the agent rebooted
-the machine, the boot looks like the one it asked for. So if the machine was away for
-longer than `boot_timeout`, the run first asks every member for the lease again, and
-goes on once it has every yes. If it can't get them, the agent is Blocked.
+It also happens if the lease was over already and ldap02 hadn't heard that yet. ldap01
+can't tell the two apart. So a hijacked Upkeep server that kept old questions can have
+a machine that was rebuilt blocked, once for each of its old leases. That stops jobs,
+and never takes two machines down.
+
+#### After a boot
+
+A machine's files may be from a backup of a moment when it had the lease, and others may
+have had the lease since. So after a boot it isn't sure of a lease any more, whatever it
+was for. It says no to everybody, as before, and asks every member for the lease again:
+
+- **Everybody says yes.** It has the lease, and the run goes on. That takes a moment.
+- **Another member has it.** The agent is Blocked and says who. Somebody looks at both.
+- **Nobody has it, and somebody doesn't answer within a minute.** The run goes on all the
+  same if the machine was back within `boot_timeout`, so an Upkeep server that is down
+  doesn't keep a patched node out of service. It goes on asking meanwhile, and starts no
+  other command once it hears that another member has the lease. If the machine was away
+  for longer, or its clock is behind what it was before the boot, the run waits for the
+  answers for up to `boot_timeout` more, and is Blocked without them.
+
+It asks with a new ID, so a yes from before the boot doesn't count, and names the old one
+too. A member that has noted the old lease puts the new one in its place. The old one
+isn't over before everybody has done that, or somebody has looked at the machine: until
+then, such a note may be all that is left if the machine loses its files.
+
+After a boot that the agent didn't ask for, the agent is Blocked anyway if a run had the
+lease. So it is if the machine only wanted the lease when it went down: it may be a
+backup from that moment.
 
 **What it relies on.** While these hold, two members of a group never have the
 lease at the same time:
@@ -891,16 +913,20 @@ lease at the same time:
 2. From when a machine asks for the lease until that is over, no second member loses
    its files or gets older ones back. So if several members are restored from a
    backup, pause their schedules, and look at each before the next job runs.
-3. A machine that gets older files back boots when it does. Putting a virtual
-   machine back to a snapshot with its memory goes unnoticed.
+3. A machine that gets older files back boots when it does, and has another boot ID
+   then. Putting a virtual machine back to a snapshot with its memory goes unnoticed,
+   and so does restoring a container that has the boot ID of its host.
 4. `members` only changes as [Changing a group](#changing-a-group) says.
+5. While the Upkeep server is down, nobody restores a machine, within `boot_timeout`,
+   from a backup of the moment when the agent rebooted it. Nothing tells that boot from
+   the one that the agent asked for.
 
 Messages may be lost, late, doubled or in any order, because the Upkeep server
 passes them on, and that may be in somebody else's hands. The tests try every order
-of events for two and three members that ask once or twice, also with one that loses
-its files at any moment and with one that joins, and with the code that the agent
-runs (`internal/lease`). They also check that from every one of those moments a
-member can get the lease again.
+of events for two and three members that ask once or twice, with the code that the
+agent runs (`internal/lease`): also with one that boots, that loses its files or that
+gets older ones back at any moment, and with one that joins. They also check that from
+every one of those moments a member can get the lease again.
 
 The lease can't know everything. It is only as good as:
 
@@ -915,14 +941,17 @@ The lease can't know everything. It is only as good as:
 `sudo upkeep lease take` gets the lease as a job does, with the peer and shared
 checks, and says why if it can't ([decision 33](decisions.md)).
 
-- **The machine has it** until `sudo upkeep lease release`, also after a reboot. Every
-  job that needs the lease is refused on it meanwhile, and Deferred on the other
-  members: "ldap01 has it since 14:02, to work on it by hand, asked for by kabs as
-  root".
+- **The machine has it** until `sudo upkeep lease release`. Every job that needs the
+  lease is refused on it meanwhile, and Deferred on the other members: "ldap01 has it
+  since 14:02, to work on it by hand, asked for by kabs as root".
+- **After a reboot** it asks for the lease again, as [every machine does](#after-a-boot).
+  Don't go on before `sudo upkeep lease` says that it has it: the machine may have been
+  restored, and another one may have the lease by now. Until it has heard from all,
+  it says "had it before the boot, and ldap02 hasn't confirmed it yet".
 - **The release** runs the shared checks first, and is refused if they fail. No job
   ran, so there is no closing check.
-- **If the machine is rebuilt or restored meanwhile,** it has that lease again, and
-  `upkeep lease release` ends it then too.
+- **If the machine is rebuilt or restored meanwhile,** it hears of that lease from the
+  others, and `upkeep lease release` ends it then too.
 - **If somebody forgets it,** an alert says that a member has had the lease for long.
 - **`sudo upkeep lease`** shows what this machine knows: whether it has the lease, since
   when and for what, and which leases of others it has noted. Who has it is in the UI,
@@ -959,7 +988,7 @@ services' own ports.
 | ldap02 has the lease and never comes back | It doesn't answer, so nobody gets the lease until it is out of `members` |
 | ldap02 is restored from last night's backup while it has the lease | ldap01 has noted that lease. It says yes to nobody, and ldap02 is blocked until somebody has looked |
 | In the same change, ldap03 joins and asks for the lease | ldap01 says no to it as well, for the same reason |
-| ldap02 is restored from a backup of when it had the lease, while ldap01 has it | ldap02 is blocked, because the agent didn't ask for that boot |
+| ldap02 is restored from a backup of when it had the lease, while ldap01 has it | ldap02 asks for it again after the boot, hears that ldap01 has it, and is blocked |
 | The agent program crashes in the middle of a run | `lease.json` still says that it has the lease, and the command carries on in its unit |
 | The Upkeep server goes down in the middle of a run | The run goes on to its end, and its lease is over. Nobody gets the next one until the server is back |
 | A hijacked Upkeep server forges a yes | Signatures checked against Ansible's CA |

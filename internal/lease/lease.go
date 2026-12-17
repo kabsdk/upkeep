@@ -9,6 +9,9 @@
 // asks the machine whose lease it is. So a machine that has lost its files hears from any other member that it had the
 // lease.
 //
+// A machine has the lease only as long as it knows that for sure. After a boot it may be one that was restored, and its
+// lease long over. So it says no to everybody, and asks them all again.
+//
 // Machine only decides. It sends and writes nothing itself, so the test that tries every order of events runs the code
 // that the agent runs. Use it through Do, which has its State on the disk before anything that it gave is sent or is
 // acted on.
@@ -31,6 +34,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/kabsdk/upkeep/internal/runner"
 )
@@ -59,12 +63,16 @@ func (l Lease) purpose() string {
 type State struct {
 	Format int    `json:"format"`
 	BootID string `json:"boot_id"` // the machine's, when Mine was written
-	// The lease that this machine has, or only wants as long as it isn't Held. While it is here, the machine says no to
-	// everybody.
+	// The lease that this machine has or wants. While it is here, the machine says no to everybody.
 	Mine *Lease `json:"mine,omitempty"`
-	Held bool   `json:"held,omitempty"`
-	// The machine had the lease before it booted, and asks for it Again.
+	// Every other member has said yes to Mine, and the machine hasn't booted since.
+	Held bool `json:"held,omitempty"`
+	// The machine had the lease, or may have had it, before it booted or lost its files, and asks for it again. It may be
+	// half changed, so it doesn't give up.
 	Again bool `json:"again,omitempty"`
+	// The IDs that Mine had before that. They aren't over: if this machine loses its files now, a member that has noted one
+	// of them is the only one to know.
+	Instead []string `json:"instead,omitempty"`
 	// The IDs of this machine's last leases that are over, the newest last.
 	Past []string `json:"past,omitempty"`
 	// The last lease of each other member that this machine said yes to, until it has heard that it is over.
@@ -99,6 +107,8 @@ type Message struct {
 	From  string `json:"from"`
 	To    string `json:"to"`
 	Lease Lease  `json:"lease"` // the one that it is about; for Yes and No the one that was asked for
+	// Ask: the IDs that the same lease had before: see State.Instead.
+	Instead []string `json:"instead,omitempty"`
 
 	// No: the lease that stands in the way, and whose it is. Either the sender has or wants it, and Held says which; or
 	// the sender has noted it. Without one, the sender's group block is another.
@@ -115,7 +125,8 @@ var (
 // sound says whether a lease that came in a message is one that a machine can have made. What is in it is shown to
 // people, and what a script or a terminal could take for more than text has no place there.
 func (l Lease) sound() bool {
-	return leaseID.MatchString(l.ID) && jobName.MatchString(l.Run.Job) && len(l.By) <= 200 && !strings.ContainsFunc(l.By, func(c rune) bool { return !unicode.IsPrint(c) })
+	return leaseID.MatchString(l.ID) && jobName.MatchString(l.Run.Job) && len(l.By) <= 200 && utf8.ValidString(l.By) &&
+		!strings.ContainsFunc(l.By, func(c rune) bool { return !unicode.IsPrint(c) })
 }
 
 // Group is what a machine has to know about its group.
@@ -130,6 +141,7 @@ type Machine struct {
 	BootID string
 	Group  Group
 	State  State
+	NewID  func() string     // gives the next lease its ID: random, and never the same twice
 	yes    map[string]bool   // who has said yes to State.Mine, as far as this process has heard
 	waits  map[string]string // what each of the others that said no waits for
 }
@@ -154,7 +166,7 @@ func (s State) clone() State {
 		l := *s.Mine
 		s.Mine = &l
 	}
-	s.Notes, s.Past = maps.Clone(s.Notes), slices.Clone(s.Past)
+	s.Notes, s.Past, s.Instead = maps.Clone(s.Notes), slices.Clone(s.Past), slices.Clone(s.Instead)
 	return s
 }
 
@@ -162,10 +174,12 @@ func (s State) clone() State {
 type Out struct {
 	Changed bool // State has to be written down before anything else happens: see Do
 	Send    []Message
-	Got     bool   // the machine has the lease now
-	Refused string // why it can't have it now: it gives up, and whoever uses it calls Done
-	// Another member has noted a lease of this machine's that this one doesn't know. It had the lease, or may have had it,
-	// when it lost its State. So it has it again, until somebody has looked at the machine.
+	Got     bool // the machine has the lease now
+	// Why it can't have it now. If it only wants it, it gives up, and whoever uses it calls Done. If it asks Again, nothing
+	// more may run on it until somebody has looked.
+	Refused string
+	// The machine had the lease when it lost its State, or may have had it. So it asks for it Again, and nothing may run on
+	// it until somebody has looked.
 	Forgot bool
 }
 
@@ -194,41 +208,53 @@ func (m *Machine) Opens() []Message {
 	return all
 }
 
-// Start is for a process that has just read the State. The machine asks for nothing any more: what it heard is gone, and
-// whoever wants the lease asks anew. But if the machine has booted since it asked, it may be one that was restored from a
-// backup of that moment, and that had the lease later on. Then it has it, until somebody has looked.
+// Start is for a process that has just read the State.
 //
-// A machine that has the lease still has it. If it has booted, that may be from a backup too, and its lease long over. So
-// no step runs after a boot that the agent didn't ask for, and after one that took long only when it has the lease Again.
+// Within one boot, a machine that has the lease still has it. One that only wanted it doesn't any more: what it heard is
+// gone, and whoever wants the lease asks anew.
+//
+// After a boot the State may be from a backup, and the lease long over. So the machine asks for it Again. If it only
+// wanted it, it may have got it after that backup, so somebody has to look.
 func (m *Machine) Start() Out {
 	switch {
-	case m.State.Mine == nil || m.State.Held:
+	case m.State.Mine == nil:
 		return Out{}
 	case m.State.BootID != m.BootID:
-		m.State.Held, m.State.Again = true, false
-		return Out{Changed: true, Forgot: true}
-	case m.State.Again:
+		had := m.State.Held || m.State.Again
+		out := m.again(*m.State.Mine)
+		out.Forgot = !had
+		return out
+	case m.State.Held:
 		return Out{}
+	case m.State.Again:
+		m.yes, m.waits = map[string]bool{}, map[string]string{}
+		return Out{Send: m.Asks()}
 	}
 	return m.Done()
 }
 
-// Want begins to ask for the lease. The machine may not have it or want it already. id has to be new and random.
-func (m *Machine) Want(id string, run runner.RunID, by string, now time.Time) Out {
-	m.State.Mine = &Lease{ID: id, Run: run, By: by, Since: now}
-	m.State.Held, m.State.Again, m.State.BootID, m.yes, m.waits = false, false, m.BootID, map[string]bool{}, map[string]string{}
-	return Out{Changed: true, Send: m.Asks()}
+// Want begins to ask for the lease. The machine may not have it or want it already.
+func (m *Machine) Want(run runner.RunID, by string, now time.Time) Out {
+	return m.want(Lease{Run: run, By: by, Since: now})
 }
 
-// Again asks for the lease anew for a machine that may have been restored from a backup of a moment when it had it. Others
-// may have had the lease since. Until everybody has said yes again, the machine says no to them, whatever comes of it: it
-// may be half changed. So it doesn't give up, and Done is only for when somebody has looked at it.
-func (m *Machine) Again(id string) Out {
-	was := *m.State.Mine
-	m.over(was)
-	out := m.Want(id, was.Run, was.By, was.Since)
-	m.State.Again = true
+func (m *Machine) want(l Lease) Out {
+	l.ID = m.NewID()
+	m.State.Mine, m.State.Held, m.State.BootID, m.yes, m.waits = &l, false, m.BootID, map[string]bool{}, map[string]string{}
+	out := m.all() // there may be nobody to ask
+	out.Changed, out.Send = true, m.Asks()
 	return out
+}
+
+// again asks anew for a lease that the machine had, or may have had. Others may have had the lease since, so the answers
+// that it got then don't count, and it gets a new ID. Until it is over, the machine says no to everybody.
+func (m *Machine) again(l Lease) Out {
+	if m.State.Mine != nil && m.State.Mine.ID != l.ID {
+		m.State.Instead = append(m.State.Instead, m.State.Mine.ID)
+	}
+	m.State.Instead = append(m.State.Instead, l.ID)
+	m.State.Again = true
+	return m.want(l)
 }
 
 // Asks is what to send, again and again until the machine has the lease or gives up: an Ask to every member that hasn't
@@ -239,7 +265,9 @@ func (m *Machine) Asks() []Message {
 	}
 	all := m.Opens()
 	for _, o := range m.silent() {
-		all = append(all, m.message(Ask, o, *m.State.Mine))
+		ask := m.message(Ask, o, *m.State.Mine)
+		ask.Instead = slices.Clone(m.State.Instead)
+		all = append(all, ask)
 	}
 	return all
 }
@@ -276,19 +304,20 @@ func (m *Machine) Done() Out {
 	if m.State.Mine == nil {
 		return Out{}
 	}
-	was := *m.State.Mine
-	m.over(was)
-	m.State.Mine, m.State.Held, m.State.Again, m.yes, m.waits = nil, false, false, nil, nil
-	out := Out{Changed: true}
+	out, l, ids := Out{Changed: true}, *m.State.Mine, append(slices.Clone(m.State.Instead), m.State.Mine.ID)
+	m.over(ids)
+	m.State.Mine, m.State.Held, m.State.Again, m.State.Instead, m.yes, m.waits = nil, false, false, nil, nil, nil
 	for _, o := range m.others() {
-		out.Send = append(out.Send, m.message(Over, o, was))
+		for _, l.ID = range ids {
+			out.Send = append(out.Send, m.message(Over, o, l))
+		}
 	}
 	return out
 }
 
-// over notes that a lease of this machine's is over.
-func (m *Machine) over(l Lease) {
-	past := append(slices.Clone(m.State.Past), l.ID)
+// over notes that leases of this machine's are over.
+func (m *Machine) over(ids []string) {
+	past := append(slices.Clone(m.State.Past), ids...)
 	m.State.Past = past[max(0, len(past)-maxPast):]
 }
 
@@ -327,13 +356,14 @@ func (m *Machine) asked(msg Message, member bool) Out {
 		return Out{Send: []Message{no}}
 	}
 	if m.State.Mine != nil {
-		no.Has, no.Whose, no.Held = m.State.Mine, m.Me, m.State.Held
+		no.Has, no.Whose, no.Held = m.State.Mine, m.Me, m.State.Held || m.State.Again
 		return Out{Send: []Message{no}}
 	}
 	if m.State.Notes[msg.From].ID == msg.Lease.ID { // it asks again
 		return Out{Send: []Message{m.message(Yes, msg.From, msg.Lease)}}
 	}
-	if open := m.open(); len(open) > 0 {
+	same := func(o string) bool { return o == msg.From && slices.Contains(msg.Instead, m.State.Notes[o].ID) }
+	if open := slices.DeleteFunc(m.open(), same); len(open) > 0 {
 		l := m.State.Notes[open[0]]
 		no.Has, no.Whose = &l, open[0]
 		return Out{Send: append([]Message{no}, m.Opens()...)}
@@ -347,8 +377,8 @@ func (m *Machine) asked(msg Message, member bool) Out {
 
 func (m *Machine) answered(msg Message) Out {
 	mine := m.State.Mine
-	if mine == nil || m.State.Held || mine.ID != msg.Lease.ID || m.yes[msg.From] || m.yes == nil {
-		return Out{} // the answer to another question, or to one from before this process began
+	if mine == nil || m.State.Held || mine.ID != msg.Lease.ID || m.yes[msg.From] {
+		return Out{} // the answer to another question
 	}
 	if msg.Kind == Yes {
 		m.yes[msg.From] = true
@@ -363,10 +393,10 @@ func (m *Machine) answered(msg Message) Out {
 		m.waits[msg.From] = fmt.Sprintf("%s hasn't heard whether the lease that %s got %s is over", msg.From, msg.Whose, has.purpose())
 	case msg.Held:
 		return Out{Refused: fmt.Sprintf("%s has it since %s, %s, asked for by %s", msg.From, has.Since.Local().Format(time.DateTime), has.purpose(), has.By)}
-	case slices.Index(m.Group.Members, m.Me) > slices.Index(m.Group.Members, msg.From):
+	case !m.State.Again && slices.Index(m.Group.Members, m.Me) > slices.Index(m.Group.Members, msg.From):
 		return Out{Refused: fmt.Sprintf("%s asks for it too, %s, and comes first in the group's members", msg.From, has.purpose())}
 	}
-	return Out{} // if both ask, this machine comes first: it goes on, and the other one gives up
+	return Out{} // if both ask, this machine comes first, or had it already: it goes on, and the other one gives up
 }
 
 // all gives the machine the lease if everybody has said yes, and it knows of no other lease that isn't over.
@@ -374,7 +404,8 @@ func (m *Machine) all() Out {
 	if m.State.Mine == nil || m.State.Held || len(m.silent()) > 0 || len(m.open()) > 0 {
 		return Out{}
 	}
-	m.State.Held, m.State.Again = true, false
+	m.over(m.State.Instead) // everybody who had noted one of them has noted Mine now
+	m.State.Held, m.State.Again, m.State.Instead = true, false, nil
 	return Out{Changed: true, Got: true}
 }
 
@@ -384,12 +415,10 @@ func (m *Machine) askedAbout(msg Message) Out {
 	if slices.Contains(m.State.Past, l.ID) {
 		return Out{Send: []Message{m.message(Over, msg.From, l)}}
 	}
-	if mine != nil && (mine.ID == l.ID || m.State.Held) {
-		return Out{} // it isn't over
+	if mine != nil && (mine.ID == l.ID || m.State.Held || slices.Contains(m.State.Instead, l.ID)) {
+		return Out{} // it isn't over, or the question is an old one: everybody has said yes to Mine since
 	}
-	if mine != nil { // it only asked for that one
-		m.over(*mine)
-	}
-	m.State.Mine, m.State.Held, m.State.Again, m.State.BootID, m.yes, m.waits = &l, true, false, m.BootID, nil, nil
-	return Out{Changed: true, Forgot: true}
+	out := m.again(l)
+	out.Forgot = true
+	return out
 }

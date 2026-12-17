@@ -21,6 +21,7 @@ type net struct {
 	machines map[string]*Machine
 	drop     func(Message) bool
 	asked    int
+	ids      int
 }
 
 func newNet(t *testing.T, members ...string) *net {
@@ -33,7 +34,7 @@ func newNet(t *testing.T, members ...string) *net {
 func (n *net) config(block string, members ...string) {
 	for _, m := range members {
 		if n.machines[m] == nil {
-			n.machines[m] = &Machine{Me: m, BootID: "boot"}
+			n.machines[m] = &Machine{Me: m, BootID: "boot", NewID: func() string { n.ids++; return fmt.Sprint("id", n.ids) }}
 		}
 		n.machines[m].Group = Group{Members: members, Block: block}
 	}
@@ -41,10 +42,21 @@ func (n *net) config(block string, members ...string) {
 
 // rebuilt is a machine that has lost its files.
 func (n *net) rebuilt(who string) *Machine {
-	m := n.machines[who]
-	m.State, m.yes, m.BootID = State{}, nil, m.BootID+"+"
-	n.pass(m.Start().Send)
-	return m
+	n.machines[who].State = State{}
+	n.boots(who)
+	return n.machines[who]
+}
+
+// boots is the machine after a boot, and gives what came of it.
+func (n *net) boots(who string) Out {
+	m := restarted(n.machines[who])
+	m.BootID += "+"
+	n.machines[who] = m
+	out := m.Start()
+	if o := n.pass(out.Send); !out.Forgot {
+		return o
+	}
+	return out
 }
 
 // pass passes messages on until there are none left, and gives what came of them that a run would hear.
@@ -69,7 +81,7 @@ func (n *net) pass(queue []Message) (got Out) {
 func (n *net) wants(who string) Out {
 	n.asked++
 	m := n.machines[who]
-	m.Want(fmt.Sprint("id", n.asked), runner.RunID{Job: "patch", Number: uint64(n.asked)}, "kabs", night)
+	m.Want(runner.RunID{Job: "patch", Number: uint64(n.asked)}, "kabs", night)
 	return n.asks(who)
 }
 
@@ -82,11 +94,9 @@ func (n *net) asks(who string) Out {
 	return Out{Refused: n.machines[who].Waits()}
 }
 
-// restarted is the machine with another process of the agent.
+// restarted is the machine with another process of the agent, before its Start.
 func restarted(m *Machine) *Machine {
-	now := &Machine{Me: m.Me, BootID: m.BootID, Group: m.Group, State: m.State}
-	now.Start()
-	return now
+	return &Machine{Me: m.Me, BootID: m.BootID, Group: m.Group, State: m.State, NewID: m.NewID}
 }
 
 func (n *net) got(who string) {
@@ -126,9 +136,26 @@ func TestOneAfterTheOther(t *testing.T) {
 			t.Errorf("%s still has notes: %v", name, m.State.Notes)
 		}
 	}
-	n.machines["ldap03"].Want("hand", runner.RunID{Job: ByHand, Number: 3}, "kabs as root", night)
+	n.machines["ldap03"].Want(runner.RunID{Job: ByHand, Number: 3}, "kabs as root", night)
 	n.asks("ldap03")
 	n.refused("ldap01", "ldap03 has it since 2026-12-17 02:00:00, to work on it by hand, asked for by kabs as root")
+}
+
+// A machine in no group is the only member of its own, and asks nobody.
+func TestAlone(t *testing.T) {
+	n := newNet(t, "storage01")
+	one := n.machines["storage01"]
+	if o := one.Want(runner.RunID{Job: "patch", Number: 1}, "kabs", night); !o.Got || !o.Changed || !one.State.Held {
+		t.Errorf("%+v, %+v", o, one.State)
+	}
+	one.BootID = "another"
+	if o := one.Start(); !o.Got || o.Forgot || !one.State.Held || len(one.State.Instead) > 0 {
+		t.Errorf("after a boot: %+v, %+v", o, one.State)
+	}
+	one.Done()
+	if one.State.Mine != nil || len(one.State.Past) != 2 {
+		t.Errorf("when it is over: %+v", one.State)
+	}
 }
 
 // Nothing has to arrive for a lease to be over, so the group never waits for a message that was lost.
@@ -193,8 +220,8 @@ func TestBothAsk(t *testing.T) {
 	}
 }
 
-// A machine that was rebuilt while it had the lease hears of it, has it again, and nobody else gets it until somebody has
-// looked.
+// A machine that was rebuilt while it had the lease hears of it, asks for it again, and nobody else gets it until somebody
+// has looked.
 func TestForgotten(t *testing.T) {
 	for name, hears := range map[string]func(*net) Out{
 		"as soon as it is back":           func(n *net) Out { return n.pass(n.machines["ldap02"].Opens()) },
@@ -205,11 +232,14 @@ func TestForgotten(t *testing.T) {
 		n := newNet(t, "ldap01", "ldap02")
 		n.got("ldap01")
 		one := n.rebuilt("ldap01")
-		if o := hears(n); o.Got {
-			t.Fatalf("%s: somebody got the lease: %+v", name, o)
+		hears(n)
+		for who, m := range n.machines {
+			if who != "ldap01" && m.State.Held {
+				t.Fatalf("%s: %s got the lease", name, who)
+			}
 		}
-		if one.State.Mine == nil || !one.State.Held || one.State.Mine.ID != "id1" || one.State.Mine.Run.Title() != "patch #1" {
-			t.Fatalf("%s: ldap01 has %+v", name, one.State.Mine)
+		if l := one.State.Mine; l == nil || !one.State.Held && !slices.Contains(one.State.Instead, "id1") || l.ID == "id1" || l.Run.Title() != "patch #1" {
+			t.Fatalf("%s: ldap01 has %+v", name, one.State)
 		}
 		for who := range n.machines {
 			if who != "ldap01" {
@@ -249,16 +279,20 @@ func TestForgottenOnce(t *testing.T) {
 	n.rebuilt("ldap01")
 	n.wants("ldap01") // ldap03 has noted id2
 	n.drop = nil
-	looked := 0
-	for o := n.asks("ldap01"); !o.Got; o = n.wants("ldap01") {
-		if looked++; !o.Forgot || looked > 1 {
-			t.Fatalf("after somebody has looked %d times: %+v", looked-1, o)
+	var forgot []string
+	one := n.machines["ldap01"]
+	queue := append(one.Asks(), n.machines["ldap02"].Opens()...)
+	for len(queue) > 0 {
+		o := n.machines[queue[0].To].Take(queue[0])
+		if queue = append(queue[1:], o.Send...); o.Forgot {
+			forgot = append(forgot, one.State.Mine.Run.Title())
 		}
-		n.done("ldap01")
 	}
-	if looked != 1 {
-		t.Error("it never heard that it had asked before")
+	if !slices.Equal(forgot, []string{"patch #1"}) || !one.State.Held {
+		t.Fatalf("it has forgotten %v; %+v", forgot, one.State)
 	}
+	n.done("ldap01") // somebody has looked
+	n.got("ldap01")
 }
 
 // One that is rebuilt when it has no lease needs nobody.
@@ -294,53 +328,108 @@ func TestStart(t *testing.T) {
 	}
 	// It may be a backup of the machine from that moment, and it may have had the lease later on.
 	m = asking()
-	m.BootID = "another"
-	if o := m.Start(); !o.Changed || !o.Forgot || !m.State.Held {
-		t.Errorf("after a boot: %+v, %+v", o, m.State)
+	for i, forgot := range []bool{true, false} {
+		m.BootID = fmt.Sprint(i)
+		if o := m.Start(); !o.Changed || o.Forgot != forgot || m.State.Held || !m.State.Again || len(m.State.Instead) != i+1 {
+			t.Errorf("after boot %d: %+v, %+v", i+1, o, m.State)
+		}
 	}
-	if o := m.Start(); o.Changed || o.Forgot {
-		t.Errorf("after the next one: %+v", o)
+	if o := m.Start(); o.Changed || o.Forgot || len(o.Send) != 1 || !m.State.Again {
+		t.Errorf("after a restart of the agent since: %+v, %+v", o, m.State)
 	}
 }
 
-// A machine that was away for long asks for its lease again. Until it has it, and whatever happens, no other gets it.
+// A machine that has booted asks for its lease again. Until it has it, and whatever happens, no other gets it.
 func TestAgain(t *testing.T) {
 	n := newNet(t, "ldap01", "ldap02")
 	n.got("ldap02")
-	two := n.machines["ldap02"]
-	backup := two.State.clone()
-	two.BootID = "another"
-	if o := two.Start(); o.Changed || !two.State.Held {
-		t.Errorf("after the boot: %+v", o)
+	backup := n.machines["ldap02"].State.clone()
+	if o := n.boots("ldap02"); !o.Got || !n.machines["ldap02"].State.Held {
+		t.Fatalf("after a boot: %+v", o)
 	}
-	n.lost(func() { two.Again("fresh") })
-	two = restarted(two) // while it asks
+	n.lost(func() { n.boots("ldap02") })
+	n.lost(func() { n.boots("ldap02") })
+	two := restarted(n.machines["ldap02"]) // while it asks
 	n.machines["ldap02"] = two
-	if o := two.Take(Message{Kind: Yes, Block: "block", From: "ldap01", To: "ldap02", Lease: *two.State.Mine}); o.Changed {
-		t.Errorf("a late yes: %+v", o)
+	n.lost(func() { n.pass(two.Start().Send) })
+	old := *two.State.Mine
+	old.ID = backup.Mine.ID
+	if o := two.Take(Message{Kind: Yes, Block: "block", From: "ldap01", To: "ldap02", Lease: old}); o.Changed || two.State.Held {
+		t.Errorf("a yes from before the boots: %+v", o)
 	}
-	if o := n.wants("ldap01"); o.Got || two.State.Mine == nil {
-		t.Errorf("ldap01 got %+v; ldap02 has %+v", o, two.State.Mine)
+	// The others say no to each other all the while, and whoever wants the lease itself doesn't keep it from this machine.
+	if o := n.wants("ldap01"); o.Got || !strings.Contains(o.Refused, "ldap02 has it since 2026-12-17 02:00:00, for patch #1") {
+		t.Errorf("ldap01 got %+v", o)
+	}
+	if o := n.asks("ldap02"); o.Got || o.Refused != "ldap01 didn't answer" && o.Refused != "" {
+		t.Errorf("while ldap01 asks too, ldap02 got %+v", o)
+	}
+	if !two.State.Again || len(n.machines["ldap01"].State.Notes) != 1 {
+		t.Errorf("ldap02 has %+v, ldap01 noted %+v", two.State, n.machines["ldap01"].State.Notes)
 	}
 	n.done("ldap01")
-	two.Again("fresher")
-	if o := n.asks("ldap02"); !o.Got || two.State.Again {
+	if o := n.asks("ldap02"); !o.Got || two.State.Again || len(two.State.Instead) > 0 {
 		t.Errorf("ldap02 asked again, and got %+v", o)
 	}
 	n.done("ldap02")
+	if l := n.machines["ldap01"].State.Notes; len(l) > 0 {
+		t.Errorf("ldap01 still has %+v", l)
+	}
 
 	// This time it was restored, while another has the lease.
 	n.got("ldap01")
-	two.State, two.BootID = backup, "a third"
-	two.Start()
-	two.Again("freshest")
-	if o := n.asks("ldap02"); o.Got || !strings.Contains(o.Refused, "ldap01 has it since") {
+	two.State = backup
+	if o := n.boots("ldap02"); o.Got || !strings.Contains(o.Refused, "ldap01 has it since") {
 		t.Errorf("the restored ldap02 got %+v", o)
 	}
 	n.done("ldap01")
-	n.refused("ldap01", "ldap02") // until somebody has looked at ldap02
+	n.refused("ldap01", "ldap02 has it since") // until somebody has looked at ldap02
 	n.done("ldap02")
 	n.got("ldap01")
+}
+
+// The lease from before the boot isn't over because the machine asks for it again: if it loses its files then, a member
+// that has noted the old one is the only one to know.
+func TestAgainAndForgotten(t *testing.T) {
+	n := newNet(t, "ldap01", "ldap02")
+	n.got("ldap02")
+	n.lost(func() { n.boots("ldap02") })
+	n.pass(n.machines["ldap01"].Opens())
+	if l := n.machines["ldap01"].State.Notes["ldap02"]; l.ID != "id1" {
+		t.Fatalf("ldap01 has noted %+v", l)
+	}
+	n.rebuilt("ldap02")
+	if o := n.wants("ldap01"); o.Got {
+		t.Error("ldap01 got the lease, and nobody has looked at ldap02")
+	}
+	if !n.machines["ldap02"].State.Again {
+		t.Errorf("ldap02 has %+v", n.machines["ldap02"].State)
+	}
+}
+
+// A lease by hand, or one that a machine only knows of from others, is no surer after a boot than any other.
+func TestNothingIsSureAfterABoot(t *testing.T) {
+	for name, gets := range map[string]func(*net){
+		"by hand": func(n *net) {
+			n.machines["ldap02"].Want(runner.RunID{Job: ByHand, Number: 1}, "root", night)
+			n.asks("ldap02")
+		},
+		"forgotten": func(n *net) { n.got("ldap02"); n.rebuilt("ldap02"); n.pass(n.machines["ldap01"].Opens()) },
+	} {
+		n := newNet(t, "ldap01", "ldap02")
+		gets(n)
+		two := n.machines["ldap02"]
+		backup := two.State.clone()
+		if !two.State.Held {
+			t.Fatalf("%s: ldap02 has %+v", name, two.State)
+		}
+		n.done("ldap02")
+		n.got("ldap01")
+		two.State = backup
+		if o := n.boots("ldap02"); o.Got || o.Refused == "" || n.machines["ldap02"].State.Held {
+			t.Errorf("%s: after a restore, ldap02 got %+v", name, o)
+		}
+	}
 }
 
 func TestOtherBlock(t *testing.T) {
@@ -362,14 +451,14 @@ func TestOtherBlock(t *testing.T) {
 	n.refused("ldap02", "group block")
 	one := n.rebuilt("ldap01")
 	n.pass(n.machines["ldap02"].Opens())
-	if !one.State.Held {
+	if !one.State.Again {
 		t.Error("ldap01 didn't hear of its lease")
 	}
 }
 
 func TestNotForThisMachine(t *testing.T) {
 	fresh := func() *Machine {
-		return &Machine{Me: "ldap01", Group: Group{Members: []string{"ldap01", "ldap02"}, Block: "block"}}
+		return &Machine{Me: "ldap01", Group: Group{Members: []string{"ldap01", "ldap02"}, Block: "block"}, NewID: func() string { return "x" }}
 	}
 	lease := Lease{ID: "x", Run: runner.RunID{Job: "patch", Number: 1}, By: "kabs"}
 	ask := Message{Kind: Ask, Block: "block", From: "ldap02", To: "ldap01", Lease: lease}
@@ -382,6 +471,7 @@ func TestNotForThisMachine(t *testing.T) {
 		"for a job with no name":               func(m *Message) { m.Lease.Run.Job = "" },
 		"by a terminal's escape":               func(m *Message) { m.Lease.By = "kabs\x1b[2J" },
 		"by somebody with a line of their own": func(m *Message) { m.Lease.By = "kabs\nok" },
+		"by what isn't text":                   func(m *Message) { m.Lease.By = "kabs\x9b2J" },
 		"a lease from a machine outside":       func(m *Message) { m.Kind, m.From = Open, "web01" },
 	} {
 		m, msg := fresh(), ask
@@ -396,7 +486,7 @@ func TestNotForThisMachine(t *testing.T) {
 		"with the lease of somebody not in the group": {Has: &lease, Whose: "web01\nok"},
 	} {
 		asking := fresh()
-		asking.Want("x", lease.Run, "kabs", night)
+		asking.Want(lease.Run, "kabs", night)
 		no.Kind, no.Block, no.From, no.To, no.Lease = No, "block", "ldap02", "ldap01", lease
 		if o := asking.Take(no); o.Refused != "" || asking.Waits() != "ldap02 didn't answer" {
 			t.Errorf("%s: %+v, %s", what, o, asking.Waits())
@@ -460,12 +550,12 @@ func TestChanged(t *testing.T) {
 		for _, who := range slices.Sorted(maps.Keys(n.machines)) {
 			m := n.machines[who]
 			pass(check(m, "Want", func() Out {
-				return m.Want(fmt.Sprint(who, i), runner.RunID{Job: "patch", Number: 1}, "kabs", time.Time{})
+				return m.Want(runner.RunID{Job: "patch", Number: 1}, "kabs", time.Time{})
 			}).Send)
 			pass(m.Asks())
 			if i == 1 && who == "a" {
-				pass(check(m, "Again", func() Out { return m.Again("again") }).Send)
-				pass(m.Asks())
+				m.BootID = "another"
+				pass(check(m, "Start", m.Start).Send)
 			}
 			if !m.State.Held {
 				t.Fatalf("%s didn't get it: %s", who, m.Waits())
@@ -481,9 +571,10 @@ func clean(s State) State {
 }
 
 func TestPastIsShort(t *testing.T) {
-	m := &Machine{Me: "a", Group: Group{Members: []string{"a", "b"}}}
-	for i := range maxPast + 10 {
-		m.Want(fmt.Sprint(i), runner.RunID{Job: "patch", Number: 1}, "kabs", time.Time{})
+	ids := -1
+	m := &Machine{Me: "a", Group: Group{Members: []string{"a", "b"}}, NewID: func() string { ids++; return fmt.Sprint(ids) }}
+	for range maxPast + 10 {
+		m.Want(runner.RunID{Job: "patch", Number: 1}, "kabs", time.Time{})
 		m.Done()
 	}
 	if len(m.State.Past) != maxPast || m.State.Past[maxPast-1] != fmt.Sprint(maxPast+9) {

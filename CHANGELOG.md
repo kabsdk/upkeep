@@ -6,8 +6,8 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 - Decided, and built as a protocol that no agent uses yet: a group's lease is every other member's yes (decision 31). There
   is no keeper and no `upkeep lease clear` any more. A machine that is restored from a backup while it has the lease no
-  longer lets another one go down, also if a new member joins at the same time. A test tries every order of events, and
-  checks that the group never gets stuck.
+  longer lets another one go down, also if a new member joins at the same time. After a boot, a machine that had the lease
+  asks for it again. A test tries every order of events, and checks that the group never gets stuck.
 - Decided, and not built yet: the part of the agent that talks to the network isn't root (decision 32), root can take the
   lease to work by hand (decision 33), and groups come before the UI and have to prove themselves on one pair (decision 34).
 - `upkeep-agent check-config` names the members of the group instead of its keeper.

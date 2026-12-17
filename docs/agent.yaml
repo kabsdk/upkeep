@@ -95,7 +95,7 @@ checks: &checks
 #   lease: true   The machine may be down or half changed in this step, or the
 #                 step checks that it is healthy again. In a group, the agent
 #                 takes the lease before the first step with this mark, and
-#                 gives it back when the last one has passed, so that only one
+#                 it is over when the last one has passed, so that only one
 #                 member is in between at a time. A reboot needs it, and so
 #                 does every step between two that have it. On a single agent
 #                 there is no lease to take, but the mark still decides what a

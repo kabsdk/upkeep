@@ -726,10 +726,12 @@ nobody, and keeps asking the machine whose lease it is. How it works in full is 
   lease, a virtual machine that is put back with its memory, and a holder that is taken
   out of `members` while it still works. No protocol with two machines could do the first.
 - **The same machine, restored from a backup of when it had the lease,** believes that it
-  still has it. Decision 4 has it blocked after any boot that the agent didn't ask for. For
-  a backup from the moment of that reboot, the run asks for the lease again if the machine
-  was away for longer than `boot_timeout`. Asking after every reboot would be simpler, but
-  then a patched node stays out of service as long as the Upkeep server is down.
+  still has it. So after every boot it asks the others for the lease again, whatever the
+  lease was for, and is blocked if another one has it. If nobody answers, the run goes on
+  only if the machine was back within `boot_timeout` by its own clock: a patched node
+  mustn't stay out of service as long as the Upkeep server is down. At first it asked only
+  after a slow boot. A review found three ways around that: a clock that is behind, a
+  container with the boot ID of its host, and a lease taken by hand.
 - **"Several sources of truth"** was the reason to reject a record on every member. There
   is still one: whether ldap01 has the lease is for ldap01 to say. The others' notes only
   count when it has forgotten.
@@ -769,9 +771,10 @@ another member, and a new CRL, which the agent checks against the CA itself.
 ### 33. Root takes the lease to work on a machine by hand
 
 `sudo upkeep lease take` gets the lease as a job does, with the peer and shared checks.
-The machine has it until `sudo upkeep lease release`, also after a reboot.
-`sudo upkeep lease` shows whether this machine has it, and which leases of others it has
-noted. Who has it is in the UI: a note may be of a lease that is over.
+The machine has it until `sudo upkeep lease release`. After a reboot it asks for it again,
+like any other (decision 31). `sudo upkeep lease` shows whether this machine has it, and
+which leases of others it has noted. Who has it is in the UI: a note may be of a lease
+that is over.
 
 - **Why:** people will always patch some machines by hand. Without a way to take the lease,
   the next member's job starts in the middle of that, and the group's promise is gone
