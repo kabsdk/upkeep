@@ -643,7 +643,7 @@ func TestLocalTime(t *testing.T) {
 	c := testConfig(t)
 	c.RebootLimit.Window = "00:00-01:00"
 	e := &Engine{cfg: c, uptime: func() (time.Duration, error) { return 100 * time.Hour, nil }, zone: file}
-	for rule, want := range map[string]string{"JST-9": "", "UTC0": "it is 15:18, and reboot_limit.window is 00:00-01:00", "half": "the agent can't tell the machine's local time: "} {
+	for rule, want := range map[string]string{"JST-9": "", "UTC0": "it is 15:18 by this machine's clock, and reboot_limit.window is 00:00-01:00", "half": "the agent can't tell the machine's local time: "} {
 		text := tz(rule)
 		if rule == "half" {
 			text = []byte(rule)

@@ -12,12 +12,13 @@
 #   5. A new job changes the config, and the agent accepts it. An agent that runs with an older config or service, because
 #      a run was cut off before the restart, or that hangs, is restarted by the next one.
 #   6. A command argument Ansible's YAML 1.1 turns into a number (22:00 is 1320), a template that gives a number, and
-#      a job named on (true in YAML 1.1) are refused, each naming what to quote.
+#      a job named on (true in YAML 1.1) are refused, each naming what to quote. So is default(omit) beside a job's steps.
 #   7. A directory above a script that became writable by others fails the run, in check mode too, though the config
 #      didn't change.
 #   8. An agent program that can't run on the machine is refused, and the old one stays. So is one that can't use the
 #      config, and the agent isn't restarted. Another program at /usr/bin/upkeep, or a link to one, isn't replaced.
-#   9. A new agent program is installed while a job runs: the agent restarts, and the job carries on.
+#   9. A new agent program is installed while a job runs: the agent restarts, and the job carries on. The run shows the
+#      jobs as that program reads them.
 #  10. An agent that can't start fails the run, with what it says itself, or systemd if it was never started.
 # The agent runs as a service from the first run on. It restarts only when its config, program or service changed.
 # Usage: test/ansible/run.sh [IMAGE] (make ansible-test). IMAGE, or BASE_IMAGE, is almalinux:9 unless given, such as
@@ -90,6 +91,7 @@ upkeep_agent_jobs:
         run: [/usr/libexec/upkeep/jobs/dnf-check]
         timeout: 5m
   patch:
+    remote_limit: {window: "22:00-06:00", min_interval: 16h}
     steps:
       - name: pre-check
         run: "{{ service_checks }}"
@@ -142,8 +144,8 @@ play "$work/1.log" || { cat "$work/1.log"; fail "1: the first run failed"; }
 out=$(docker exec "$name" upkeep-agent check-config) || fail "1: the agent refuses the config it was given: $out"
 grep -q '^/etc/upkeep/agent.yaml: ok$' <<<"$out" || fail "1: check-config said: $out"
 grep -q 'group   web: web01.test.example, web02.test.example; hash ' <<<"$out" || fail "1: no group in: $out"
-grep -q 'find-updates  list-updates; never with the lease$' <<<"$out" || fail "1: no find-updates in: $out"
-patch1='patch         pre-check; with the lease: pause, patch, reboot (if requested), resume, post-check; point of no return: patch'
+grep -q 'find-updates  list-updates; never with the lease; the Upkeep server may start it at any time$' <<<"$out" || fail "1: no find-updates in: $out"
+patch1='patch         pre-check; with the lease: pause, patch, reboot (if requested), resume, post-check (until well for 1m); point of no return: patch; the Upkeep server may start it 22:00-06:00 at most every 16h'
 grep -qF "$patch1" <<<"$out" || fail "1: no patch in: $out"
 docker exec "$name" grep -A20 'name: post-check' /etc/upkeep/agent.yaml | grep -q '127.0.0.1:80' || fail "1: the shared list of checks isn't in the config"
 grep -qF "$patch1" "$work/1.log" || { cat "$work/1.log"; fail "1: the run doesn't show which steps hold the lease"; }
@@ -226,7 +228,7 @@ play "$work/5.log" -e "$jobs5" ||
 [ "$(pid)" != "$was" ] || fail "5: the agent still runs with the old config"
 out=$(upkeep run update) && fail "5: a member of a group ran a job that needs the lease: $out"
 grep -q "update needs the lease, and this version of the agent can't take the lease of group web yet" <<<"$out" || fail "5: upkeep run said: $out"
-docker exec "$name" upkeep-agent check-config | grep -q 'update        with the lease: patch, reboot, post-check; point of no return: patch$' || fail "5: the new job isn't there"
+docker exec "$name" upkeep-agent check-config | grep -q 'update        with the lease: patch, reboot, post-check; point of no return: patch; the Upkeep server may start it at any time$' || fail "5: the new job isn't there"
 # The same config, and an agent that started with another one, as when a run is cut off before the restart.
 docker exec "$name" sh -c 'cd /etc/upkeep && cp -p agent.yaml /root/ && echo "# by hand" >>agent.yaml && systemctl restart upkeep-agent && cp -p /root/agent.yaml .'
 grep -q '^Changed:  /etc/upkeep/agent.yaml' <<<"$(upkeep status)" || fail "5: upkeep status said: $(upkeep status)"
@@ -272,6 +274,13 @@ if play "$work/6o.log" -e "@$work/on.yml"; then
 fi
 grep -q 'jobs has a job named the boolean true, not text' "$work/6o.log" || { cat "$work/6o.log"; fail "6: no message for the job name"; }
 grep -q 'jobs.True.steps\[0\].name is the boolean false, not text' "$work/6o.log" || { cat "$work/6o.log"; fail "6: no message for the step name"; }
+printf 'upkeep_agent_jobs:\n  patch:\n    remote: "{{ a_flag | default(omit) }}"\n    remote_limit: {window: "{{ a_window | default(omit) }}"}\n    steps:\n      - name: pre-check\n        run: [/usr/libexec/upkeep/jobs/dnf-check]\n' >"$work/omit.yml"
+if play "$work/6d.log" -e "@$work/omit.yml"; then
+	fail "6: default(omit) was installed"
+fi
+for key in remote remote_limit.window; do
+	grep -q "jobs.patch.$key is default(omit), which only works in a task's own options" "$work/6d.log" || { cat "$work/6d.log"; fail "6: no message for $key"; }
+done
 [ "$(config_sum)" = "$before" ] || fail "6: the installed config changed"
 ok "6: what Ansible's YAML 1.1 or a template changed is refused, naming what to quote"
 
@@ -339,6 +348,7 @@ upkeep run slow >"$work/slow.log" &
 for _ in $(seq 100); do if grep -q '^  begins$' "$work/slow.log"; then break; fi; sleep 0.1; done
 was=$(pid)
 play "$work/9.log" -e "$slow" -e "upkeep_agent_binary=$work/next" || { cat "$work/9.log"; fail "9: the run with a new program failed"; }
+grep -q 'slow *wait; never with the lease; the Upkeep server may start it at any time' "$work/9.log" || { cat "$work/9.log"; fail "9: the run doesn't show how the new program reads the jobs"; }
 wait $! && fail "9: upkeep run didn't notice that the agent stopped: $(cat "$work/slow.log")"
 grep -q 'the agent has stopped answering, as when it restarts; slow #1 goes on' "$work/slow.log" || fail "9: upkeep run said: $(cat "$work/slow.log")"
 [ "$(pid)" != "$was" ] || fail "9: the old program still runs"

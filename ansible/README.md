@@ -38,6 +38,7 @@ upkeep_agent_jobs:
         run: [/usr/libexec/upkeep/jobs/dnf-check]
         timeout: 5m
   patch:
+    remote_limit: {window: "22:00-06:00", min_interval: 16h}   # when the Upkeep server may start it
     steps:
       - name: pre-check
         run: "{{ service_checks }}"
@@ -55,11 +56,22 @@ upkeep_agent_jobs:
 ```
 
 The steps, their names and their order are yours; `docs/agent.yaml` explains every key. Jobs that many machines share
-and some add to go together as `"{{ common_jobs | combine(extra_jobs) }}"`.
+and some add to go together as `"{{ common_jobs | combine(extra_jobs) }}"`. To change a part of a job on one host, such as
+its limit, use `combine({'patch': {'remote_limit': {'min_interval': '8h'}}}, recursive=True)`. Without `recursive`, the job
+loses its steps, and the agent refuses it.
 
-**Look at the output of a run that changes the config**, also with `--check`. It shows each job's steps and which of
-them hold the lease. The agent can't know that a script takes the machine down, so only you can see that a
-`lease: true` is missing.
+**Look at the output of a run that changes the config or the program.** It shows each job's steps, which of them hold the
+lease, and when the Upkeep server may start the job. With `--check` it does too, if only the config would change. The agent can't know that a script takes the
+machine down, so only you can see that a `lease: true` is missing.
+
+**When the Upkeep server may start a job** is its `remote_limit`. Without one that is at any time, also for whoever breaks
+into the server. The window is in the machine's local time. It binds people in the UI too: whoever must start the job
+outside it does that as root on the machine. `min_interval` counts from when the last run began. So for a job that runs
+every night take no more than 24 hours less the window, such as `16h` with `22:00-06:00`.
+
+**The closing check in a group** has to go on passing for 1 minute, so that the next member doesn't go down when a service
+came up for a moment. `stable` in its `retry` is another time, and `stable: 0s` turns it off. The agent warns about a group
+without a `peer_check`; `peer_check: []` says that there is none on purpose.
 
 ```yaml
 - hosts: upkeep_agents
@@ -129,7 +141,8 @@ A shorter `runs.keep` deletes the older runs as soon as the role restarts the ag
 Ansible reads variables as YAML 1.1, where `22:00` is a number and `on` is true, and a template such as
 `"{{ port }}"` gives a number when the variable is one. Quote such arguments and names, and write
 `"{{ port | string }}"`. The role refuses the name of a job or a step, an `undo`, or a part of a command, that isn't
-text, and names it. The agent refuses a shell, an interpreter such as `python3` or a launcher such as `env` as a
+text, and names it. It also refuses `default(omit)` for a key of a job, its `remote_limit` or a step, which only works in a
+task's own options. The agent refuses a shell, an interpreter such as `python3` or a launcher such as `env` as a
 command's program: give the script's own path.
 
 Every run, in check mode too, checks the installed config again and shows the agent's warnings. In check mode, the installed

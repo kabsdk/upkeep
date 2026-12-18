@@ -258,7 +258,7 @@ func (w *walker) mapping(n *yaml.Node, t reflect.Type, path string, at use) {
 			w.add(p, at, k, msg)
 			continue
 		}
-		if r := resolveAlias(v); t == stepType && r.Kind == yaml.ScalarNode && r.Value == "" {
+		if r := resolveAlias(v); (t == stepType || t == reflect.TypeFor[RemoteLimit]()) && r.Kind == yaml.ScalarNode && r.Value == "" {
 			w.add(p, at, k, "is empty; give a value, or leave the key out")
 			continue
 		}

@@ -188,14 +188,14 @@
   check_mode: false
   when: not (ansible_check_mode and (_upkeep_agent_program is changed or _upkeep_agent_written is changed))
 
-# Only a person can see that a step that takes the machine down has no lease: true.
-- name: Show the new config's jobs, and which steps hold the lease
+# Only a person can see that a step that takes the machine down has no lease: true. A new program may have other defaults.
+- name: Show the jobs as the agent reads them, and which steps hold the lease
   ansible.builtin.debug:
     msg: "{{ _upkeep_agent_said.stdout_lines }}"
   vars:
     _upkeep_agent_said: "{{ _upkeep_agent_check if _upkeep_agent_check_new is skipped else _upkeep_agent_check_new }}"
   when:
-    - _upkeep_agent_written is changed
+    - _upkeep_agent_written is changed or _upkeep_agent_program is changed
     - _upkeep_agent_said.stdout is defined
 
 - name: Show the agent's warnings

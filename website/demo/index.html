@@ -542,11 +542,15 @@ async function reboot(r,pi,p,a,g){
 }
 async function postCheck(r,pi,p,a,d,g){
  const every=d.retry?.every||30,give=d.retry?.give||3600,t0=now(),list=[...p.cmds,...(g&&p.last?GRP[g.name].shared:[])];
+ // In a group, the closing check has to go on passing for a minute.
+ const need=g&&p.last?1+Math.ceil(60/every):1;let ok=0,failed=0;
  for(let att=1;;att++){
   const quiet=att>3;
   if(att>1&&!quiet)await emit(r,pi,[[0,'ag',`attempt ${att}:`]]);
   const f=await checks(r,pi,a,list,null,quiet);
-  if(!f){if(quiet)await emit(r,pi,[[0,'ag',`attempt ${att}: all checks pass`]]);return {exit:0,note:att>1?`passed on attempt ${att}`:`${pl(list.length,'check')} pass`}}
+  if(!f&&++ok<need){p.note=`passed ${ok} of ${need} times in a row`;await emit(r,pi,[[0,'ag',`${p.note}; the next try is in ${every}s`]]);await sleep(every);continue}
+  if(!f){if(quiet)await emit(r,pi,[[0,'ag',`attempt ${att}: all checks pass`]]);return {exit:0,note:`${failed?`passed on attempt ${att}`:`${pl(list.length,'check')} pass`}${need>1?`, ${need} times in a row`:''}`}}
+  ok=0;failed++;
   if(now()-t0+every*1000>give*1000){await emit(r,pi,[[0,'ag',`still failing after ${el(now()-t0)}: giving up; this agent is now blocked`]]);return {st:'failed',exit:f.exit,note:`${base(f.argv[0])} kept failing for ${el(now()-t0)}: ${f.line}`,f}}
   p.note=`attempt ${att}: ${base(f.argv[0])} failed; trying every ${every}s`;
   if(!quiet||att%10===0)await emit(r,pi,[[0,'ag',quiet?`attempt ${att}: ${base(f.argv[0])} still failing (exit ${f.exit})`:`trying again in ${every}s`]]);
@@ -1370,9 +1374,13 @@ document.addEventListener('click',e=>{
 
 // ---------- demo controls ----------
 const S=h=>A[F(h)];
-function unblock(a){
+async function unblock(a){
+ if(a.unblocking){toast('Its post-check is already running');return}
  const d=a.jobs[RI.get(a.block.run)?.job]||a.jobs.patch,g=a.grp?G[a.grp]:null,list=[...(d.post||[]).flatMap(x=>x.cmds),...(g?GRP[g.name].shared:[])];
- const f=list.map(c=>[c,checkRun(a,c)]).find(([,x])=>!x.ok);
+ const bad=()=>list.map(c=>[c,checkRun(a,c)]).find(([,x])=>!x.ok),every=d.retry?.every||30;
+ let f=bad();
+ // In a group, it has to go on passing for a minute, as after a run.
+ if(!f&&g){a.unblocking=true;toast('Its post-check passed, and has to for a minute');for(let n=Math.ceil(60/every);n&&!f;n--){await sleep(every);f=bad()}a.unblocking=false}
  if(f){a.cev.unshift([now(),`root ran upkeep unblock: post-check still fails (${base(f[0][0])})`]);act('person',`root on ${aL(a)} ran <code>upkeep unblock</code>, but ${esc(base(f[0][0]))} still fails, so it stays blocked.`);toast('Post-check still fails');dirty();return}
  a.state='idle';a.block=null;let rel='';
  if(g&&g.lease.holder===a.id){g.lease={holder:null,since:now(),run:null};g.log.unshift([now(),a.id,'was unblocked',null]);rel=`, and its ${g.name} lease is over`}
@@ -1389,7 +1397,7 @@ const DEMO=[
   ['dnf',()=>S('matrix01').x.dnfFail?"matrix01's packages are fine again":"Break matrix01's package database",'Its patch fails when schedule apps gets to it. The agents after it are skipped, and the schedule is blocked until the patch succeeds on matrix01 or somebody resumes it.',()=>{const a=S('matrix01');a.x.dnfFail=!a.x.dnfFail;if(a.x.dnfFail&&!a.pkgs.length)a.pkgs.push(POOL[0],POOL[2])}],
  ]],
  ['People on the machines',[
-  ['unblock',()=>{const a=all().find(x=>x.state==='blocked');return a?`Root fixes ${a.host} and runs upkeep unblock`:'Root runs upkeep unblock (nothing is blocked)'},'Its post-check runs again. If that passes, it is unblocked.',()=>{const a=all().find(x=>x.state==='blocked');if(!a){toast('Nothing is blocked');return}for(const k of ['borgBad','borgFlaky','svcDown','dnfFail'])delete a.x[k];unblock(a)}],
+  ['unblock',()=>{const a=all().find(x=>x.state==='blocked');return a?`Root fixes ${a.host} and runs upkeep unblock`:'Root runs upkeep unblock (nothing is blocked)'},'Its post-check runs again. If that passes, and in a group goes on passing for a minute, it is unblocked.',()=>{const a=all().find(x=>x.state==='blocked');if(!a){toast('Nothing is blocked');return}for(const k of ['borgBad','borgFlaky','svcDown','dnfFail'])delete a.x[k];unblock(a)}],
   ['revoke',()=>S('ldap02').revoked?'Give ldap02 a new certificate':"Revoke ldap02's certificate",'The server refuses it until it has a new one.',()=>{const a=S('ldap02');if(!a.revoked){a.revoked=true;crl++;setConn(a,'refused',`certificate revoked (CRL #${crl})`);act('person',`${TOKEN} revoked ${aL(a)}'s certificate: list #${crl}`)}else{a.revoked=false;a.cert={serial:hex(12).toUpperCase(),exp:365};a.tamper=false;a.boot=hex(8);a.bootT=now();setConn(a,'online',`connected with a new certificate, serial ${a.cert.serial}`);act('person',`${aL(a)} has a new certificate.`)}}],
   ['publish',()=>'Publish new updates (kernel 16)','Agents see them at their next check.',()=>{KREL.push([16,now()]);for(const a of all())a.pkgT=Math.min(a.pkgT,now()-6*DAY);toast('Published')}],
  ]],

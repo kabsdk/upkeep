@@ -10,8 +10,10 @@
 # kabsdk.upkeep.scripts, to come). The Upkeep server can only ask for a job
 # by name.
 #
-# There are no schedules or windows in this file, because the Upkeep server
-# owns those. Until Upkeep 0.1, names may still change.
+# There are no schedules in this file, because the Upkeep server owns those.
+# The windows here are limits, in the machine's local time: when the server may
+# start a job at all, and when the machine may reboot. Until Upkeep 0.1, names
+# may still change.
 #
 # `upkeep-agent check-config` checks the file; run it as root. Ansible runs it
 # on every new version before putting it in place, and again on every run, and
@@ -124,6 +126,11 @@ checks: &checks
 #                 try ended, and start no new try later than an hour after the
 #                 step began. Left out, a failure is final. Give it to the first
 #                 step after a reboot, when services may still be starting.
+#                 With stable: 5m beside them, the step also has to go on passing
+#                 for that long. A failure starts the count again. In a group,
+#                 the last check with the lease has stable: 1m unless you say
+#                 otherwise, so here it passes three times in a row before the
+#                 next member may go. 0s is for one pass.
 #
 # When a step with the lease fails, the agent is blocked: no later step and no
 # undo runs, it keeps the lease, and it takes no other job that needs one. A
@@ -132,8 +139,17 @@ checks: &checks
 # has failed. The same goes for a step up to the point of no return whose
 # script could never be started, as when it is missing: it has changed nothing.
 #
-# remote: false, beside steps, means that only root can start the job, through
-# the local socket. The Upkeep server can start every other job at any time.
+# Beside a job's steps, if you need them:
+#   remote: false  Only root can start the job, through the local socket.
+#   remote_limit: {window: "22:00-06:00", min_interval: 16h}
+#                 When the Upkeep server may start the job: in this window, in
+#                 the machine's local time, and no sooner than this after the
+#                 job's last run began, whoever started it. A run that said 11
+#                 or 12 before its first step with the lease doesn't count. For
+#                 a job that runs every night, take no more than 24 hours less
+#                 the window. Left out, the server can start it at any time,
+#                 and so can whoever breaks into it. Root on the machine can
+#                 start the job at any time all the same.
 jobs:
   find-updates:                       # never takes the lease; reports facts
     steps:
@@ -142,6 +158,7 @@ jobs:
         timeout: 5m
 
   patch:
+    remote_limit: {window: "22:00-06:00", min_interval: 16h}
     steps:
       - name: pre-check
         run: *checks

@@ -81,6 +81,11 @@ func (r *Run) news(now time.Time) []Event {
 	}
 	s := r.Plan.Steps[r.Step]
 	switch {
+	case !r.WaitUntil.IsZero() && r.Passed > 0:
+		if r.Command != was.Command || r.Passed != was.Passed {
+			add(s.Name, false, "step %s passed %d of %d times in a row; the next try is in %s", s.Name, r.Passed, s.Passes,
+				show(r.WaitUntil.Sub(now)))
+		}
 	case !r.WaitUntil.IsZero() && (was.WaitUntil.IsZero() || r.Command != was.Command):
 		add(s.Name, true, "step %s: %s; the next try is in %s", s.Name, r.Steps[r.Step].Note, show(r.WaitUntil.Sub(now)))
 	case r.Running && r.atReboot():

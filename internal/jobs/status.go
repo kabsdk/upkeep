@@ -30,6 +30,9 @@ type Running struct {
 	Try     int       `json:"try,omitempty"`
 	Failed  string    `json:"failed,omitempty"`
 	NextTry time.Time `json:"next_try,omitzero"`
+	// How many times in a row the step has passed, if it has to more than once and has, and how many times it has to.
+	Passed int `json:"passed,omitempty"`
+	Passes int `json:"passes,omitempty"`
 	// What keeps the run from going on, such as a full disk.
 	Stuck string `json:"stuck,omitempty"`
 	// The run that blocked the agent, if this one is to unblock it.
@@ -62,6 +65,9 @@ func (e *Engine) Status() (Status, error) {
 				Try: r.Try, NextTry: r.WaitUntil, Stuck: e.stuck, Unblocks: r.Unblocks}
 			if r.Try > 1 || !r.WaitUntil.IsZero() {
 				s.Running.Failed = step.Note
+			}
+			if passes := r.Plan.Steps[r.Step].Passes; r.Passed > 0 && passes > 1 && r.Result == "" {
+				s.Running.Passed, s.Running.Passes = r.Passed, passes
 			}
 		}
 	}

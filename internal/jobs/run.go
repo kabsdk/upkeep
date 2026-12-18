@@ -61,6 +61,7 @@ type Step struct {
 	Timeout time.Duration      `json:"timeout,omitempty"`
 	Every   time.Duration      `json:"every,omitempty"` // when a failure is tried again, and until when; 0 for never
 	For     time.Duration      `json:"for,omitempty"`
+	Passes  int                `json:"passes,omitempty"` // how many times in a row it has to pass; 0 is once
 }
 
 func newPlan(j *agentconfig.Job) Plan {
@@ -72,7 +73,7 @@ func newPlan(j *agentconfig.Job) Plan {
 			step.Run = append(step.Run, c)
 		}
 		if s.Retry != nil {
-			step.Every, step.For = s.Retry.Every.Duration, s.Retry.For.Duration
+			step.Every, step.For, step.Passes = s.Retry.Every.Duration, s.Retry.For.Duration, s.Retry.Passes()
 		}
 		if s.Undo != "" && s.Undo != agentconfig.UndoNone {
 			step.Undo = slices.IndexFunc(j.Steps, func(u *agentconfig.Step) bool { return u.Name == s.Undo })
@@ -103,6 +104,7 @@ type Run struct {
 	Phase     Phase         `json:"phase"`
 	Step      int           `json:"step"`                // the step it is at
 	Try       int           `json:"try"`                 // which try of that step, from 1; 0 before the first
+	Passed    int           `json:"passed,omitempty"`    // how many times in a row the step has passed, if it has to more than once
 	Next      int           `json:"next"`                // the command of the step that runs, or is next
 	Command   int           `json:"command"`             // the number of the run's last command, as in 04.out
 	Running   bool          `json:"running"`             // that command was started, or was about to be, and nobody has seen its end; or the machine's reboot was
@@ -274,7 +276,7 @@ func (r *Run) due(now time.Time) {
 	switch {
 	case r.atReboot():
 		r.mayReboot(now)
-	case r.Try > 1 && since(&r.StepSince, now) > r.Plan.Steps[r.Step].For+slack:
+	case r.Try > 1 && r.Passed == 0 && since(&r.StepSince, now) > r.Plan.Steps[r.Step].For+slack:
 		r.takeBack()
 		r.missed(now)
 	}
@@ -336,16 +338,22 @@ func (r *Run) heldUp() string {
 const maxHeldUp = 15 * time.Minute
 
 // tooLate ends the run early if it was held up for so long that its checks are old, and that this may be a bad moment to
-// patch the machine. As after an abort, a step with an undo finishes the try it is in first.
+// patch the machine. As after an abort, a step with an undo finishes the try it is in first. A run without a point of no
+// return goes on, unless it hasn't run anything yet: whoever asked for it doesn't expect it any more.
 func (r *Run) tooLate(now time.Time) bool {
-	if r.Plan.NoReturn < 0 || !r.canTurnBack() || r.Away+r.Waited <= maxHeldUp || r.halfway() {
+	if !r.canTurnBack() || r.Away+r.Waited <= maxHeldUp || r.halfway() {
+		return false
+	}
+	why := "it had run nothing yet, and isn't started this late"
+	if n := r.Plan.NoReturn; n >= 0 {
+		why = fmt.Sprintf("its checks are old by now, so step %s isn't started until the job runs again", r.Plan.Steps[n].Name)
+	} else if r.touched() || r.Step > 0 {
 		return false
 	}
 	if r.Running {
 		r.takeBack()
 	}
-	r.endEarly(Deferred, fmt.Sprintf("%s; its checks are old by now, so step %s isn't started until the job runs again",
-		r.heldUp(), r.Plan.Steps[r.Plan.NoReturn].Name), now)
+	r.endEarly(Deferred, r.heldUp()+"; "+why, now)
 	return true
 }
 
@@ -382,7 +390,7 @@ func since(t *time.Time, now time.Time) time.Duration {
 
 // begin starts the step the run is at.
 func (r *Run) begin(now time.Time) {
-	r.StepSince = now
+	r.StepSince, r.Passed = now, 0
 	r.Steps[r.Step] = StepRecord{Started: now, Commands: r.Steps[r.Step].Commands, Undo: r.Phase == Back}
 	r.startTry(now)
 }
@@ -447,8 +455,22 @@ func (r *Run) ended(e runner.Exit, now time.Time) {
 	case r.Next+1 < len(r.Plan.Steps[r.Step].Run):
 		r.Next++
 	default:
-		r.stepPassed(now)
+		r.tryPassed(now)
 	}
+}
+
+// tryPassed goes on after a try of a step that passed. A step that has to stay well is tried again all the same. That is
+// counted and not timed, because the clock may be set right soon after a boot. An abort doesn't wait for it, but the
+// closing check that runs then does.
+func (r *Run) tryPassed(now time.Time) {
+	r.Passed++
+	s := r.Plan.Steps[r.Step]
+	if r.Passed >= s.Passes || r.AbortedBy != "" && r.Phase == Forward {
+		r.stepPassed(now)
+		return
+	}
+	r.Steps[r.Step].Note = ""
+	r.WaitUntil = now.Add(s.Every)
 }
 
 // where says which step the run is at, and which try of it: "step post-check, try 120 in 59m30s: ".
@@ -495,6 +517,13 @@ func (r *Run) whyNot(code int) string {
 		return ", but putting things back passes only with 0 or 10"
 	}
 	return fmt.Sprintf(", but the run is past its point of no return, step %s", r.Plan.Steps[r.Plan.NoReturn].Name)
+}
+
+func inARow(n int) string {
+	if n == 1 {
+		return "once"
+	}
+	return fmt.Sprintf("%d times in a row", n)
 }
 
 func show(d time.Duration) string {
@@ -555,6 +584,10 @@ func (r *Run) isUndo() bool {
 }
 
 func (r *Run) tryFailed(why string, now time.Time) {
+	if r.Passed > 0 {
+		why = fmt.Sprintf("it had passed %s, and then %s", inARow(r.Passed), why)
+		r.Passed = 0
+	}
 	s := r.Plan.Steps[r.Step]
 	next := since(&r.StepSince, now) + s.Every
 	if s.Every == 0 || next-r.Lost > s.For {

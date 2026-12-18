@@ -276,16 +276,30 @@ func writeJSON(path string, v any) error {
 // there says whether whoever asked still waits to hear that. The disk may hang for a while, and they may have given up
 // by then: the run ends as aborted, and has run nothing.
 func (e *Engine) Start(job, by string, ignoreLimit bool, there func() bool) (runner.RunID, error) {
+	return e.startFor(job, by, func(*agentconfig.Job) error { return nil }, ignoreLimit, there)
+}
+
+// StartRemote is Start for the Upkeep server, on behalf of whoever by names. It starts only what the config lets the
+// server start, and when (decision 35), and never ignores the reboot limit. The agent can't check who asked the server,
+// so the job log says that the server says so.
+func (e *Engine) StartRemote(job, by string, there func() bool) (runner.RunID, error) {
+	if by != "" {
+		by = "the Upkeep server, for " + by
+	}
+	return e.startFor(job, by, func(j *agentconfig.Job) error { return e.remote(job, j) }, false, there)
+}
+
+func (e *Engine) startFor(job, by string, may func(*agentconfig.Job) error, ignoreLimit bool, there func() bool) (runner.RunID, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	id, err := e.start(job, by, ignoreLimit, there)
+	id, err := e.start(job, by, may, ignoreLimit, there)
 	if err != nil {
 		e.log.Warn("not started", "job", job, "by", by, "error", err)
 	}
 	return id, err
 }
 
-func (e *Engine) start(job, by string, ignoreLimit bool, there func() bool) (runner.RunID, error) {
+func (e *Engine) start(job, by string, may func(*agentconfig.Job) error, ignoreLimit bool, there func() bool) (runner.RunID, error) {
 	none := runner.RunID{}
 	if err := e.takes(by); err != nil {
 		return none, err
@@ -305,6 +319,9 @@ func (e *Engine) start(job, by string, ignoreLimit bool, there func() bool) (run
 		if why := e.noLease(); why != "" {
 			return none, refused("%s needs the lease, and %s", job, why)
 		}
+	}
+	if err := may(j); err != nil { // last: what it refuses says that root can start the job
+		return none, err
 	}
 	return e.begin(job, there, func(id runner.RunID) *Run {
 		r := newRun(id, j, by, e.bootID, time.Now())
@@ -698,7 +715,7 @@ func (r *Run) usable(id runner.RunID) error {
 // placed says whether a run is at a place in its plan that it can have come to, as far as it relies on that.
 func (r *Run) placed() bool {
 	if len(r.Steps) != len(r.Plan.Steps) || r.Step < 0 || r.Step >= len(r.Steps) || r.Try < 0 || r.Command < 0 || r.Next < 0 ||
-		r.Used < 0 || r.Away < 0 || r.Waited < 0 || r.Lost < 0 || r.MaxOutput < 0 || r.Cut < 0 {
+		r.Passed < 0 || r.Started.IsZero() || r.Used < 0 || r.Away < 0 || r.Waited < 0 || r.Lost < 0 || r.MaxOutput < 0 || r.Cut < 0 {
 		return false
 	}
 	s := r.Plan.Steps[r.Step]
@@ -706,7 +723,7 @@ func (r *Run) placed() bool {
 		return false
 	}
 	going := r.Result == "" // once it has ended, only its result counts
-	if going && r.Running && r.Try == 0 {
+	if going && (r.Running && r.Try == 0 || r.Try > 0 && r.Passed > 0 && r.Passed >= s.Passes) {
 		return false
 	}
 	if going && s.Reboot != "" && (r.Try > 0 && !r.Running || r.Try > maxReboots || r.Running && r.RebootBy == "" && r.Pending == nil) {
@@ -733,6 +750,7 @@ func (p Plan) sound() bool {
 	for i, s := range p.Steps {
 		runs := len(s.Run) > 0 && !slices.ContainsFunc(s.Run, func(argv []string) bool { return len(argv) == 0 })
 		if runs == (s.Reboot != "") || runs && s.Timeout <= 0 || !runs && (i == p.Closing || s.Every != 0) || s.Every < 0 ||
+			s.Passes < 0 || s.Passes > 1 && s.Every == 0 ||
 			s.Undo != 0 && (s.Undo <= i || s.Undo >= n || p.Steps[s.Undo].Reboot != "") {
 			return false
 		}

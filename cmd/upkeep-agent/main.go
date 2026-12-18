@@ -161,6 +161,9 @@ func describe(j *agentconfig.Job) string {
 		if s.Reboot == agentconfig.RebootIfRequested {
 			names[i] += " (if requested)"
 		}
+		if s.Retry != nil && s.Retry.Passes() > 1 {
+			names[i] += fmt.Sprintf(" (until well for %s)", s.Retry.Stable)
+		}
 	}
 	list := func(s []string) string { return strings.Join(s, ", ") }
 	var parts []string
@@ -179,9 +182,20 @@ func describe(j *agentconfig.Job) string {
 		parts = append(parts, "point of no return: "+j.Steps[i].Name)
 	}
 	if !j.RemoteAllowed() {
-		parts = append(parts, "remote: false")
+		return strings.Join(append(parts, "only root can start it"), "; ")
 	}
-	return strings.Join(parts, "; ")
+	limit := "the Upkeep server may start it"
+	if l := j.RemoteLimit; l == nil {
+		limit += " at any time"
+	} else {
+		if l.Window != "" {
+			limit += " " + l.Window
+		}
+		if l.MinInterval.Duration > 0 {
+			limit += fmt.Sprintf(" at most every %s", l.MinInterval)
+		}
+	}
+	return strings.Join(append(parts, limit), "; ")
 }
 
 func printWarnings(w io.Writer, warnings []agentconfig.Problem) {
