@@ -3,6 +3,7 @@ package durable
 import (
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 
@@ -39,5 +40,17 @@ func TestWriteFile(t *testing.T) {
 	}
 	if _, err := os.Lstat(path + ".tmp"); err == nil {
 		t.Fatal("the temporary file is left")
+	}
+}
+
+func TestWriteReadable(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent.pem")
+	old := syscall.Umask(0o077) // as in the agent's service
+	defer syscall.Umask(old)
+	if err := WriteReadable(path, []byte("certificate")); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0o644 {
+		t.Fatalf("%v %v", fi, err)
 	}
 }

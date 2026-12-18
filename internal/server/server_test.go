@@ -85,7 +85,7 @@ func (w *world) files() agentconfig.Files {
 	return agentconfig.Files{FS: agentconfig.OS, Owner: uint32(os.Getuid()), Top: w.dir, Now: w.clock}
 }
 
-// write writes a file, and gives it a time of its own, as a file that Ansible copied has.
+// write writes a file, and gives it a time of its own, as a file that a deployment tool copied has.
 func (w *world) write(name string, data []byte) {
 	w.t.Helper()
 	if err := os.WriteFile(w.path(name), data, 0o600); err != nil {

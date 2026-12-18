@@ -1,8 +1,0 @@
----
-profile: production
-exclude_paths:
-  - .ansible/
-skip_list:
-  # Settings shared by several roles keep one name in all of them: upkeep_server_name is the same in the agent role
-  # and, later, the server role.
-  - var-naming[no-role-prefix]

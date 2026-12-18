@@ -31,7 +31,7 @@ func onSystemd(t *testing.T, part string) *Runner {
 	return New(testSpool, testHelper)
 }
 
-// script writes a program for a test, as Ansible would: root's, and writable by root only.
+// script writes a program for a test, as a deployment would: root's, and writable by root only.
 func script(t *testing.T, body string) string {
 	t.Helper()
 	if err := os.MkdirAll(testBin, 0o755); err != nil {

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The container trial: the Upkeep server and three agents of one group, each a container with systemd, installed by the
-# play as people install them. The server's machine is an agent too, a single. Each member serves a page, which the
+# The container trial: the Upkeep server and three agents of one group, each a container with systemd, installed from
+# files as the guide installs them. The server's machine is an agent too, a single. Each member serves a page, which the
 # group's job takes down: its step stop stops the service, and its closing check asks it again. The trial kills members,
 # shuts them down, restores them from older copies of their disks, cuts them off from the server and from each other,
 # and kills their agents and the server. After each of those it reads the witness: a file outside every machine, where
@@ -9,12 +9,13 @@
 #   - no member goes down while another is down, from its step stop until its closing check passed;
 #   - no machine shuts down by itself unless it is down: the agent reboots only with the lease.
 # The parts:
-#   0. The play installs all four, twice: the second run changes nothing. Each agent is connected.
+#   0. All four are installed from files, with the certificates that upkeep-ca signs. Each agent is connected.
 #   1. Each case that the spec names, once, and what must follow.
 #   2. All of them at random, for TRIAL_MINUTES (15), from TRIAL_SEED (random, and printed). Each tick draws its numbers
 #      from the seed and the tick's number. What they lead to depends on the machines too, such as whether one has booted
 #      yet, so a seed repeats a run as far as the machines are in the same state at each tick.
-#   3. At the end the group gets quiet, nobody is down, the play changes nothing, and each member's run ends well.
+#   3. At the end the group gets quiet, nobody is down, each machine can still use its config and certificates, and
+#      each member's run ends well.
 # What the trial never does, because the lease relies on it (What it relies on, in docs/architecture.md):
 #   - restore a second member before the group has been quiet since the first was restored;
 #   - restore a copy before it is older than boot_timeout, as it may be of the moment that the agent rebooted it;
@@ -22,8 +23,8 @@
 # A member that is blocked is unblocked at once, as the person who looks would: its service started, and upkeep unblock.
 # The peer check asks a second service that the job never stops, so that it doesn't hold back a member that the lease
 # lets go by mistake.
-# Usage: test/trial/run.sh (make trial). A failure keeps the witness, each machine's journal and the play's logs in the
-# folder that it names. KEEP=1 leaves the containers, their copies and their networks as well, and says how to remove them.
+# Usage: test/trial/run.sh (make trial). A failure keeps the witness and each machine's journal in the folder that it
+# names. KEEP=1 leaves the containers, their copies and their networks as well, and says how to remove them.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 repo=$PWD
@@ -48,7 +49,7 @@ machines=(upkeep "${members[@]}")
 nets=(peers to-web01 to-web02 to-web03)
 witness=$work/witness/log
 boot_timeout=30 # seconds: reboot_limit.boot_timeout in the inventory
-installed=""    # once the play has installed the trial's units
+installed=""    # once the trial's units are installed
 failed=""       # the folder that keeps what explains a failure
 mkdir "$work/witness"
 : >"$witness"
@@ -65,7 +66,7 @@ cleanup() {
 	docker image ls -q "$net-copy" | sort -u | xargs -r docker rmi -f >/dev/null 2>&1 || true
 	for n in "${nets[@]}"; do docker network rm "$net-$n" >/dev/null 2>&1 || true; done
 	if [ -n "$failed" ]; then
-		rm -rf -- "$work/ca.yml" "$work/collections"
+		rm -rf -- "$work/ca.key" "$work"/root-*
 		echo "What explains the failure is in $failed" >&2
 		return
 	fi
@@ -114,7 +115,7 @@ checks fails $'web01 down' end
 checks fails $'web01 what'
 
 # The group test's machine, with a journal that a boot keeps.
-printf 'FROM almalinux:9\nRUN dnf install -y -q systemd procps-ng python3 sudo && dnf clean all\nRUN mkdir -p /var/log/journal\nRUN echo "Defaults !pam_acct_mgmt" > /etc/sudoers.d/test && chmod 0440 /etc/sudoers.d/test\nRUN useradd -m deploy && echo "deploy ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/deploy && chmod 0440 /etc/sudoers.d/deploy\nSTOPSIGNAL SIGRTMIN+3\nCMD ["/sbin/init"]\n' |
+printf 'FROM almalinux:9\nRUN dnf install -y -q systemd procps-ng python3 tar && dnf clean all\nRUN mkdir -p /var/log/journal\nSTOPSIGNAL SIGRTMIN+3\nCMD ["/sbin/init"]\n' |
 	docker build -q -t "$tag" - >/dev/null
 for n in "${nets[@]}"; do dk network create "$net-$n"; done
 
@@ -153,7 +154,8 @@ declare -A copied=()
 copy() { # copy MEMBER NAME: its disk as it is now, as a backup taken while it runs. Paused, so that the witness agrees.
 	dk pause "$net-$1"
 	act "$1" copy "$2"
-	dk commit --pause=false "$net-$1" "$net-copy:$2"
+	# Docker's store has failed a commit now and then ("content digest … not found"): the member is still paused, so once more
+	docker commit --pause=false "$net-$1" "$net-copy:$2" >/dev/null 2>&1 || { sleep 2; dk commit --pause=false "$net-$1" "$net-copy:$2"; }
 	dk unpause "$net-$1"
 	copied[$2]=$SECONDS
 }
@@ -233,83 +235,89 @@ all_quiet() { for m in "${members[@]}"; do running "$m" && quiet "$m" || return 
 for m in "${machines[@]}"; do act "$m" create; create "$m"; done
 for m in "${machines[@]}"; do booted "$m"; done
 
-mkdir -p "$work/collections/ansible_collections/kabsdk"
-ln -s "$repo/ansible" "$work/collections/ansible_collections/kabsdk/upkeep"
-export ANSIBLE_COLLECTIONS_PATH="$work/collections:$HOME/.ansible/collections:/usr/share/ansible/collections"
-export ANSIBLE_FORCE_COLOR=0 ANSIBLE_NOCOLOR=1 ANSIBLE_HOST_KEY_CHECKING=0 ANSIBLE_RETRY_FILES_ENABLED=0
-{
-	echo "upkeep_ca_key: |"
-	openssl ecparam -genkey -name prime256v1 -noout | openssl pkcs8 -topk8 -nocrypt | sed 's/^/  /'
-	echo "upkeep_ca_dir: $work/ca"
-} >"$work/ca.yml"
-cat >"$work/inventory.yml" <<EOI
-all:
-  vars:
-    ansible_connection: community.docker.docker
-    ansible_user: deploy
-    upkeep_server_name: upkeep.test.example
-  children:
-    upkeep_servers:
-      hosts:
-        upkeep.test.example: {ansible_host: $net-upkeep}
-      vars:
-        upkeep_server_binary: $repo/bin/upkeep-server
-    upkeep_agents:
-      vars:
-        upkeep_agent_binary: $repo/bin/upkeep-agent
-        upkeep_connect_binary: $repo/bin/upkeep-connect
-        upkeep_agent_settings:
-          reboot_limit: {min_uptime: 0s, boot_timeout: ${boot_timeout}s}
-          connection: {reconnect_max: 5s}
-      hosts:
-        upkeep.test.example:
-          ansible_host: $net-upkeep
-          upkeep_agent_jobs:
-            patch:
-              steps:
-                - {name: check, run: [/usr/bin/curl, -sf, -o, /dev/null, --max-time, "2", "http://localhost:8080/"]}
-      children:
-        web:
-          hosts:
-            web01.test.example: {ansible_host: $net-web01}
-            web02.test.example: {ansible_host: $net-web02}
-            web03.test.example: {ansible_host: $net-web03}
-          vars:
-            upkeep_agent_group:
-              name: web
-              members: [web01.test.example, web02.test.example, web03.test.example]
-              peer_check:
-                - [/usr/bin/curl, -sf, -o, /dev/null, --max-time, "2", "http://{peer}:8081/"]
-            upkeep_agent_jobs:
-              patch:
-                steps:
-                  - {name: stop, lease: true, run: [/usr/libexec/trial/stop]}
-                  - {name: reboot, lease: true, reboot: if_requested}
-                  - {name: start, lease: true, run: [/usr/bin/systemctl, start, trial-web.service]}
-                  - {name: check, lease: true, run: [/usr/libexec/trial/check], retry: {every: 1s, for: 30s, stable: 0s}}
-EOI
-play() { # play LOG [ansible-playbook args]
-	local log=$1
-	shift
-	ansible-playbook -i "$work/inventory.yml" test/trial/site.yml -e "@$work/ca.yml" "$@" >"$log" 2>&1
+# What each machine is given, as files: its programs, their units and its config, as the guide installs them, and the
+# trial's units and scripts.
+agent_yaml() { # agent_yaml MACHINE
+	echo "version: 1"
+	echo "agent_name: $1.test.example"
+	echo "upkeep_server: {name: upkeep.test.example}"
+	echo "jobs:"
+	echo "  patch:"
+	echo "    steps:"
+	if [ "$1" = upkeep ]; then
+		echo '      - {name: check, run: [/usr/bin/curl, -sf, -o, /dev/null, --max-time, "2", "http://localhost:8080/"]}'
+	else
+		echo "      - {name: stop, lease: true, run: [/usr/libexec/trial/stop]}"
+		echo "      - {name: reboot, lease: true, reboot: if_requested}"
+		echo "      - {name: start, lease: true, run: [/usr/bin/systemctl, start, trial-web.service]}"
+		echo "      - {name: check, lease: true, run: [/usr/libexec/trial/check], retry: {every: 1s, for: 30s, stable: 0s}}"
+		echo "group:"
+		echo "  name: web"
+		echo "  members: [web01.test.example, web02.test.example, web03.test.example]"
+		echo "  peer_check:"
+		echo '    - [/usr/bin/curl, -sf, -o, /dev/null, --max-time, "2", "http://{peer}:8081/"]'
+	fi
+	echo "reboot_limit: {min_uptime: 0s, boot_timeout: ${boot_timeout}s}"
+	echo "connection: {reconnect_max: 5s}"
 }
-changed() { sed -n "s/^$1 *: .*changed=\([0-9]*\).*/\1/p" "$2"; }
-unchanged() { # unchanged LOG WHAT: the play changed none of the machines
-	local m
-	for m in "${machines[@]}"; do
-		[ "$(changed "$m.test.example" "$1")" = 0 ] || { cat "$1"; fail "$2: the play changed $m"; }
-	done
+stage() { # stage MACHINE: its files, in $work/root-MACHINE, root's
+	local d=$work/root-$1
+	mkdir -p "$d/usr/bin" "$d/usr/libexec/trial" "$d/usr/share/trial-web" "$d/etc/systemd/system" "$d/etc/upkeep/tls"
+	cp bin/upkeep-agent bin/upkeep-connect "$d/usr/bin/"
+	ln -s upkeep-agent "$d/usr/bin/upkeep"
+	cp dist/systemd/upkeep-agent.service dist/systemd/upkeep-connect.service "$d/etc/systemd/system/"
+	agent_yaml "$1" >"$d/etc/upkeep/agent.yaml"
+	chmod 0640 "$d/etc/upkeep/agent.yaml"
+	if [ "$1" = upkeep ]; then
+		cp bin/upkeep-server "$d/usr/bin/"
+		cp dist/systemd/upkeep-server.service "$d/etc/systemd/system/"
+		printf 'version: 1\nname: upkeep.test.example\nagents:\n%s\n' "$(printf -- '  - %s.test.example\n' "${machines[@]}" | sort)" \
+			>"$d/etc/upkeep/server.yaml"
+	fi
+	cp test/trial/files/boot test/trial/files/halt test/trial/files/stop test/trial/files/check "$d/usr/libexec/trial/"
+	cp test/trial/files/*.service "$d/etc/systemd/system/"
+	echo up >"$d/usr/share/trial-web/index.html"
+	find "$d" -type d -exec chmod 0755 {} +
+	chmod 0755 "$d"/usr/bin/* "$d"/usr/libexec/trial/*
+}
+certify() { # certify MACHINE PROGRAM [--server]: the keys it makes, and the certificates that upkeep-ca signs for them,
+	# with the CA and its CRL
+	local m=$1 program=$2 asked=$work/$1-$2.requests signed=$work/$1-$2.signed out
+	on "$m" "$program" certificates --requests >"$asked" || fail "0: $m: $program certificates --requests failed"
+	bin/upkeep-ca sign "$work/ca" "$m.test.example" --key "$work/ca.key" ${3:-} <"$asked" >"$signed" 2>"$work/ca.err" ||
+		fail "0: $m: upkeep-ca sign refused: $(cat "$work/ca.err")"
+	out=$(docker exec -i "$net-$m" "$program" certificates --install <"$signed" 2>&1) || fail "0: $m: $program certificates --install failed: $out"
+	out=$(on "$m" "$program" certificates 2>&1) || fail "0: $m: $program can't use its certificates: $out"
+}
+install() { # install MACHINE: as the guide does it
+	local m=$1 out
+	stage "$m"
+	tar -C "$work/root-$m" --owner=0 --group=0 --numeric-owner -cf - etc usr | docker exec -i "$net-$m" tar -C / -xf - --no-overwrite-dir ||
+		fail "0: $m: its files can't be copied"
+	on "$m" groupadd -r upkeep-connect
+	on "$m" useradd -r -g upkeep-connect -s /usr/sbin/nologin -d /nonexistent -M upkeep-connect
+	out=$(on "$m" upkeep-agent check-config 2>&1) || fail "0: $m: its config can't be used: $out"
+	certify "$m" upkeep-agent
+	if [ "$m" = upkeep ]; then
+		on "$m" groupadd -r upkeep-server
+		on "$m" useradd -r -g upkeep-server -s /usr/sbin/nologin -d /nonexistent -M upkeep-server
+		out=$(on "$m" upkeep-server check-config 2>&1) || fail "0: $m: the server's config can't be used: $out"
+		certify "$m" upkeep-server --server
+	fi
+	on "$m" systemctl daemon-reload
+	on "$m" systemctl enable -q --now trial-machine.service trial-web.service trial-peer.service
+	on "$m" systemctl enable -q --now upkeep-agent.service upkeep-connect.service
+	[ "$m" != upkeep ] || on "$m" systemctl enable -q --now upkeep-server.service
 }
 
-# 0. The play.
-play "$work/0.log" -e upkeep_ca_create=true || { cat "$work/0.log"; fail "0: the first run failed"; }
+# 0. The install.
+bin/upkeep-ca init "$work/ca" --key "$work/ca.key" >/dev/null || fail "0: upkeep-ca init failed"
+for m in "${members[@]}" upkeep; do install "$m"; done
 installed=1
-play "$work/0b.log" || { cat "$work/0b.log"; fail "0: the second run failed"; }
-unchanged "$work/0b.log" "0: the second run"
 for m in "${machines[@]}"; do until_says "$m" 90 '^Server:   connected since ' "0: $m isn't connected"; done
 out=$(on upkeep upkeep run patch 2>&1) || fail "0: the server's own job didn't end well: $out"
 witness_ok "0"
-ok "0: the play installs the server, which is an agent too, and the three members, and a second run changes nothing"
+ok "0: the server, which is an agent too, and the three members are installed from files, with what upkeep-ca signed"
 
 # 1. Each case once.
 m=$(mark)
@@ -566,9 +574,11 @@ ok "2: $minutes minutes at random, $tick ticks: members went down $(($(downs) - 
 
 # 3. The end.
 witness_ok "3" end
-play "$work/3.log" || { cat "$work/3.log"; fail "3: the play failed"; }
-unchanged "$work/3.log" "3: after the trial"
+for m in "${machines[@]}"; do
+	out=$(on "$m" upkeep-agent check-config 2>&1) || fail "3: $m's config can't be used: $out"
+	out=$(on "$m" upkeep-agent certificates 2>&1) || fail "3: $m can't use its certificates: $out"
+done
 for m in "${members[@]}"; do runs_well "$m" 120 "3"; done
 witness_ok "3" end
-ok "3: the group is quiet, nobody is down, the play changes nothing, and each member's run ends well"
+ok "3: the group is quiet, nobody is down, each machine can use its config and certificates, and each member's run ends well"
 echo "all $pass passed, TRIAL_SEED=$seed"

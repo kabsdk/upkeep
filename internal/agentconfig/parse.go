@@ -456,7 +456,7 @@ func listed(words []string, nodes []*yaml.Node) string {
 
 var plainWord = regexp.MustCompile(`^[A-Za-z_./@%+=-][A-Za-z0-9_./@%+=-]*$`)
 
-// plainOrQuoted quotes a part that YAML, in Ansible's version 1.1 too, might read as something other than this text.
+// plainOrQuoted quotes a part that YAML, in version 1.1 too, as some deployment tools read it, might read as something other than this text.
 func plainOrQuoted(s string) string {
 	switch strings.ToLower(s) {
 	case "y", "n", "yes", "no", "on", "off", "true", "false", "null", "~":

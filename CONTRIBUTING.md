@@ -6,13 +6,12 @@ lands. [CLAUDE.md](CLAUDE.md) has the rules every change keeps, and
 
 ## Building and testing
 
-You need Linux (WSL2 works), Go 1.26, Docker, Python 3 and ansible-core 2.20 with ansible-lint.
+You need Linux (WSL2 works), Go 1.26, Docker and Python 3.
 
 ```sh
 make build          # bin/upkeep-agent, which is the command upkeep too, under that name; they report the commit
 make test           # go vet and the unit tests
-make check          # everything a pull request must pass: formatting, vet, staticcheck, tests, ansible-lint
-make ansible-test   # the old Ansible collection in ansible/, until the lab's own role replaces it
+make check          # everything a pull request must pass: formatting, vet, staticcheck, tests
 make systemd-test   # commands, jobs and the agent's service against a real systemd, in a container
 make trial          # the container trial: a group of three killed, restored and cut off at random; no two down at once
 make alerts-test    # the alerts in monitoring/ with promtool, in a container, against the metrics that the agent writes
@@ -41,7 +40,7 @@ Nothing is pushed to `main` or `dev` directly.
 3. **Check.** `make check` passes, and `make systemd-test` when anything that
    starts units did. `make alerts-test` when the metrics or the alerts changed. `make trial` when the lease, the agent's
    runs or the connection changed, and before `dev` goes to `main`. A failed trial prints `TRIAL_SEED`, and keeps the
-   witness, each machine's journal and the play's logs in the folder that it names. The same seed draws the same numbers
+   witness and each machine's journal in the folder that it names. The same seed draws the same numbers
    at each tick, but what they lead to also depends on the machines, so it repeats a run only as far as they are in the
    same state.
 4. **Review.** Two reviews, one per lens, as [CHANGE_REVIEW.md](CHANGE_REVIEW.md) describes. The author answers each

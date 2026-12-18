@@ -9,9 +9,9 @@ DOCS_PORT   ?= 8088
 # The version that the programs report: the commit, and -dirty when the tree has changes, so that whoever installs a
 # build can check which it is. A release sets it: make build VERSION=0.1.0.
 VERSION     ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
-GO_FILES     = $(shell find . -name '*.go' -not -path './.cache/*' -not -path './ansible/.ansible/*')
+GO_FILES     = $(shell find . -name '*.go' -not -path './.cache/*')
 
-.PHONY: build test vet fmt-check lint ansible-lint check ansible-test systemd-test trial alerts-test docs proto
+.PHONY: build test vet fmt-check lint check systemd-test trial alerts-test docs proto
 
 build:
 	$(GO) build -trimpath -ldflags "-X github.com/kabsdk/upkeep/internal/version.Version=$(VERSION)" -o bin/ ./cmd/...
@@ -28,23 +28,13 @@ fmt-check:
 # staticcheck if it is installed: go install honnef.co/go/tools/cmd/staticcheck@2026.2.2
 lint:
 	@if [ -n "$(STATICCHECK)" ]; then $(STATICCHECK) ./...; else echo "staticcheck is not installed: skipped"; fi
-ansible-lint:
-	@if [ -d ansible ]; then cd ansible && ansible-lint --profile production; fi
 
 # The Go code of the protocol, from proto/, with a pinned protoc. Only after a change to a .proto file.
 proto:
 	bash tools/proto.sh
 
 # Everything a pull request must pass.
-check: fmt-check test lint ansible-lint
-
-# The Ansible role on containers with systemd, AlmaLinux 9 and Ubuntu 24.04: run twice, the second run changes
-# nothing; a config the agent refuses is never installed. One distribution: bash test/ansible/run.sh debian:13. Then the
-# server and two agents of one group, which take the lease one at a time.
-ansible-test: build
-	bash test/ansible/run.sh
-	bash test/ansible/run.sh ubuntu:24.04
-	bash test/ansible/group.sh
+check: fmt-check test lint
 
 # The command runner against a real systemd, in a container: AlmaLinux 9 (systemd 252) and Ubuntu 24.04 (255). One
 # distribution: bash test/systemd/run.sh debian:13
@@ -53,7 +43,7 @@ systemd-test: build
 	bash test/systemd/run.sh ubuntu:24.04
 	bash test/systemd/run.sh debian:13
 
-# The container trial: the server and a group of three, in containers with systemd, installed by the play. Its members
+# The container trial: the server and a group of three, in containers with systemd, installed from files. Its members
 # are killed, restored from older copies of their disks and cut off, each case once and then at random for TRIAL_MINUTES
 # (15), and no two may go down at once. About 35 minutes. TRIAL_SEED draws the same numbers again.
 trial: build

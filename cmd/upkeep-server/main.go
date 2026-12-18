@@ -3,7 +3,8 @@
 //
 //	upkeep-server daemon               run the server, as the upkeep-server service does
 //	upkeep-server check-config [FILE]  check the config, /etc/upkeep/server.yaml if no FILE is given, or stdin for -
-//	upkeep-server certificates         how it is with the server's certificate; with --requests, what has to be signed
+//	upkeep-server certificates         how it is with the server's certificate; with --requests, what has to be signed;
+//	                                   with --install, put in place what the CA signed
 //	upkeep-server version              print the version
 //
 // check-config exits 0 when the config can be used, 1 when it can't, and 2 when it was called wrongly or couldn't
@@ -23,6 +24,7 @@ import (
 	"os/signal"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -41,6 +43,8 @@ const usage = `Usage:
   upkeep-server certificates --requests [--dry-run]
                                       make the server's key if there is none, and print as JSON what the CA has to
                                       sign; with --dry-run, make nothing and say only what it would ask for
+  upkeep-server certificates --install < SIGNED
+                                      check what upkeep-ca sign --server printed, and put it where the config says
   upkeep-server version               print the version
 `
 
@@ -85,6 +89,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return 0
 	case "certificates":
+		if len(args) == 2 && args[1] == "--install" {
+			return install(server.DefaultPath, checking(), stdin, stdout, stderr)
+		}
 		ask, dryRun := len(args) > 1 && args[1] == "--requests", len(args) > 2 && args[2] == "--dry-run"
 		if len(args) > 3 || len(args) > 1 && !ask || len(args) > 2 && !dryRun {
 			fmt.Fprint(stderr, usage)
@@ -219,7 +226,7 @@ func checkConfig(path string, files agentconfig.Files, stdin io.Reader, stdout, 
 	} else if abs, _ := filepath.Abs(path); abs == installed {
 		c, err = server.ReadConfig(path, files)
 	} else {
-		// Another file, such as the one that Ansible checks before it puts it in place, in a directory of its own.
+		// Another file, such as the one that a deployment tool checks before it puts it in place, in a directory of its own.
 		c, draft, err = server.ReadDraft(path, files)
 	}
 	if re := (*server.ReadError)(nil); errors.As(err, &re) {
@@ -244,6 +251,15 @@ func checkConfig(path string, files agentconfig.Files, stdin io.Reader, stdout, 
 		var more []string
 		problems, more, until = server.Check(c, files)
 		warnings = append(warnings, more...)
+		// Whoever wrote the files may have given them modes that root can read through and the server can't.
+		if abs, _ := filepath.Abs(path); abs == installed {
+			if a, ok := serverAccount(); !ok {
+				warnings = append(warnings, fmt.Sprintf("there is no user %s, which the service runs as: make it, a system user "+
+					"and group with no shell and no home", server.User))
+			} else {
+				problems = append(problems, a.cannotRead(path, c.TLS.CA, c.TLS.CRL, c.TLS.Cert, c.TLS.Key)...)
+			}
+		}
 	}
 	if n := len(problems); n > 0 {
 		word := "problems"
@@ -265,6 +281,85 @@ func checkConfig(path string, files agentconfig.Files, stdin io.Reader, stdout, 
 	}
 	printWarnings(stderr, warnings)
 	return 0
+}
+
+// account is the server's own user, with its groups.
+type account struct {
+	uid  uint32
+	gids []uint32
+}
+
+// serverAccount finds the server's own user. Tests replace it.
+var serverAccount = func() (account, bool) {
+	u, err := user.Lookup(server.User)
+	if err != nil {
+		return account{}, false
+	}
+	uid, err := strconv.ParseUint(u.Uid, 10, 32)
+	if err != nil {
+		return account{}, false
+	}
+	a := account{uid: uint32(uid)}
+	groups, _ := u.GroupIds()
+	for _, g := range append(groups, u.Gid) {
+		if id, err := strconv.ParseUint(g, 10, 32); err == nil {
+			a.gids = append(a.gids, uint32(id))
+		}
+	}
+	return a, true
+}
+
+// cannotRead says which of the files the account can't read, for the mode of the file or of a directory on the way.
+// A file that isn't there, or can't be looked at, is left to the other checks.
+func (a account) cannotRead(paths ...string) []string {
+	var problems []string
+	for _, p := range paths {
+		real, err := filepath.EvalSymlinks(p)
+		if err != nil {
+			real = filepath.Clean(p) // as when this user can't search a directory on the way either
+		}
+		parts := strings.Split(strings.TrimPrefix(real, "/"), "/")
+		for i := range parts {
+			at := "/" + strings.Join(parts[:i+1], "/")
+			bit, need := os.FileMode(0o1), "search"
+			if i == len(parts)-1 {
+				bit, need = 0o4, "read"
+			}
+			if i == 0 {
+				if ok, why := a.may(filepath.Dir(at), 0o1); !ok {
+					problems = append(problems, fmt.Sprintf("%s: user %s can't search /, %s", p, server.User, why))
+					break
+				}
+			}
+			if ok, why := a.may(at, bit); !ok {
+				problems = append(problems, fmt.Sprintf("%s: user %s can't %s %s, %s; the server runs as that user", p,
+					server.User, need, at, why))
+				break
+			}
+		}
+	}
+	return problems
+}
+
+// may says whether the account has the permission bit, 1 to search or 4 to read, on path, and if not, why not.
+func (a account) may(path string, bit os.FileMode) (bool, string) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return true, ""
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return true, ""
+	}
+	mode := fi.Mode().Perm()
+	why := fmt.Sprintf("which has mode %04o and belongs to user %d, group %d", mode, st.Uid, st.Gid)
+	switch {
+	case st.Uid == a.uid:
+		return mode&(bit<<6) != 0, why
+	case slices.Contains(a.gids, st.Gid):
+		return mode&(bit<<3) != 0, why
+	}
+	return mode&bit != 0, why
 }
 
 func printWarnings(w io.Writer, warnings []string) {

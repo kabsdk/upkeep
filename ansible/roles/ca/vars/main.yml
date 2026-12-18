@@ -1,8 +1,0 @@
----
-# What each certificate is good for, and nothing else. The lease messages' usage is "document signing" (RFC 9336): no program
-# takes such a certificate for a client or a server.
-_upkeep_ca_usages:
-  connection: {name: TLS Web Client Authentication, oid: 1.3.6.1.5.5.7.3.2}
-  lease: {name: 1.3.6.1.5.5.7.3.36, oid: 1.3.6.1.5.5.7.3.36}
-  # The Upkeep server's end of the connection. Only the machine named upkeep_server_name gets one.
-  server: {name: TLS Web Server Authentication, oid: 1.3.6.1.5.5.7.3.1}

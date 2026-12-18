@@ -63,6 +63,7 @@ func TestConfigRefuses(t *testing.T) {
 		{"no port", good + "listen: 192.0.2.10\n", `listen: "192.0.2.10" isn't host:port`},
 		{"port 0", good + "listen: ':0'\n", "isn't an IP address and a port"},
 		{"a relative path", good + "tls: {cert: tls/server.pem}\n", `tls.cert: "tls/server.pem" isn't a clean absolute path`},
+		{"a certificate in the key's file", good + "tls: {cert: /etc/upkeep/tls/server.key}\n", `tls.key: it is tls.cert's file too`},
 		{"a path with ..", good + "tls: {crl: /etc/upkeep/../crl.pem}\n", "tls.crl: "},
 		{"an agent twice", good + "agents: [a.example.com, b.example.com, a.example.com]\n", "agents[2]: a.example.com is there twice"},
 		{"an agent that isn't a name", good + "agents: [a.example.com, 'b c']\n", "agents[1]: "},

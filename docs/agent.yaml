@@ -1,22 +1,22 @@
 # /etc/upkeep/agent.yaml: the complete agent config, shown for ldap01.
 #
-# Ansible writes this file (role kabsdk.upkeep.agent), and the next run
-# overwrites any change made by hand. The agent sends its contents to the
+# The machine's deployment writes this file, configuration management or an
+# editor, and its next run overwrites any change made by hand. The agent sends its contents to the
 # Upkeep server when it connects. The Upkeep server shows it but can never
 # change it.
 #
 # Upkeep itself knows no package manager, kernel or cluster. A job is a list
-# of steps, and each step runs a script that Ansible installed (role
-# kabsdk.upkeep.scripts, to come). The Upkeep server can only ask for a job
-# by name.
+# of steps, and each step runs a script that the deployment installed. The
+# Upkeep server can only ask for a job by name.
 #
 # There are no schedules in this file, because the Upkeep server owns those.
 # The windows here are limits, in the machine's local time: when the server may
 # start a job at all, and when the machine may reboot. Until Upkeep 0.1, names
 # may still change.
 #
-# `upkeep-agent check-config` checks the file; run it as root. Ansible runs it
-# on every new version before putting it in place, and again on every run, and
+# `upkeep-agent check-config` checks the file; run it as root. The deployment
+# runs it on every new version before putting it in place, and again on every
+# run, and
 # the agent refuses a config it can't use: an unknown key, a key with no
 # value, a value that doesn't parse, a command written as a string, a job that
 # makes no sense, a file that isn't root's. Everything left out below has the
@@ -46,8 +46,8 @@
 version: 1
 
 # Who this agent is: always the full name. It must match the name in the
-# agent's certificate, or the agent refuses to connect. Ansible takes it from
-# the inventory, never from `hostname -f`.
+# agent's certificate, or the agent refuses to connect. The deployment takes it
+# from its list of machines, never from `hostname -f`.
 agent_name: ldap01.infra.aslot-int.dk
 
 # The Upkeep server to dial. The agent keeps one gRPC stream open to it, and
@@ -61,9 +61,11 @@ upkeep_server:
 # one thing only (decision 38). If one isn't there yet, has expired or can't be
 # used, the config is still accepted, with a warning: the agent runs local jobs,
 # but can't connect, and the others don't take its lease messages.
-# upkeep-agent certificates shows until when each is good.
+# upkeep-agent certificates shows until when each is good. With --requests it
+# makes the keys and says what upkeep-ca has to sign; --install takes what it
+# signed, with the CA and the CRL, and puts each where this section says.
 tls:
-  ca: /etc/upkeep/tls/ca.pem          # Ansible's Upkeep CA, the only CA trusted
+  ca: /etc/upkeep/tls/ca.pem          # the Upkeep CA, the only CA trusted
   cert: /etc/upkeep/tls/agent.pem     # for the connection to the Upkeep server
   key: /etc/upkeep/tls/agent.key      # made on this machine; it never leaves it
   lease_cert: /etc/upkeep/tls/lease.pem  # for signing lease messages
@@ -226,8 +228,8 @@ runs:
 # The group this agent is in. Leave the block out for a single agent. A
 # group has at least two members, and this agent is one of them.
 #
-# It must be identical on every member: Ansible writes it once, from
-# group_vars. The agent hashes this block, and only this block, and sends the
+# It must be identical on every member: write it once, from one place for
+# all of them. The agent hashes this block, and only this block, and sends the
 # hash with every lease message. If the members' hashes differ, they say no to
 # each other, and no member goes down until they agree.
 #

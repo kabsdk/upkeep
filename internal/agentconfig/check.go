@@ -37,9 +37,9 @@ func (p Problem) String() string {
 // Report is what Check found.
 type Report struct {
 	Config *Config // nil when the file couldn't be read or parsed
-	// Problems make the config unusable: the agent refuses to start with it, and it mustn't be installed. check-config adds
-	// those of a config that takes out a member whose lease this machine noted, which the agent starts with all the same
-	// (decision 43).
+	// Problems make the config unusable: the agent refuses to start with it, and the deployment doesn't install it.
+	// check-config adds those of a config that takes out a member whose lease this machine noted, which the agent starts
+	// with all the same (decision 43).
 	Problems []Problem
 	// Warnings don't stop the agent, but something needs attention, such as a certificate that isn't there yet.
 	Warnings []Problem
@@ -99,7 +99,7 @@ func (r *Report) warn(field, format string, a ...any) {
 // CheckFile reads the config at path and checks it, with files checked as f says.
 //
 // The installed config can't be used if anybody but root could have written it, or can replace it. Of any other file
-// only its owner and mode are looked at, and are a warning: Ansible checks a new config in a temporary directory of its
+// only its owner and mode are looked at, and are a warning: a deployment tool checks a new config in a temporary directory of its
 // own before it puts it in place.
 func CheckFile(path string, f Files) *Report {
 	r := &Report{}
@@ -138,7 +138,7 @@ func CheckFile(path string, f Files) *Report {
 // installedPath is the config that the agent uses: DefaultPath, or a test's.
 var installedPath = DefaultPath
 
-// CheckData checks a config given as its contents, such as the one an Ansible run in check mode would write. There is
+// CheckData checks a config given as its contents, such as the one a deployment's dry run would write. There is
 // no file, so nothing about one is checked.
 func CheckData(data []byte, f Files) *Report {
 	r := &Report{}
@@ -191,7 +191,7 @@ func readLimited(path string) ([]byte, error) {
 }
 
 // ReadDraft reads a config that isn't in place yet, as check-config does: at most MaxSize bytes of a regular file, such
-// as the one that Ansible checks in a temporary directory of its own before it puts it in place. owner is what is wrong
+// as the one that a deployment tool checks in a temporary directory of its own before it puts it in place. owner is what is wrong
 // with the file itself, not with the directories above it: the program refuses that once the config is in place.
 func (f Files) ReadDraft(path string) (data []byte, owner, err error) {
 	if data, err = readLimited(path); err != nil {

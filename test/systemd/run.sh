@@ -48,7 +48,7 @@ docker cp -q bin/upkeep-connect "$name:/usr/bin/upkeep-connect"
 docker cp -q "$work/runner.test" "$name:/usr/bin/runner.test"
 docker cp -q "$work/jobs.test" "$name:/usr/bin/jobs.test"
 docker cp -q "$work/agent.test" "$name:/usr/bin/agent.test"
-docker cp -q ansible/roles/agent/files/upkeep-agent.service "$name:/etc/systemd/system/upkeep-agent.service"
+docker cp -q dist/systemd/upkeep-agent.service "$name:/etc/systemd/system/upkeep-agent.service"
 docker exec "$name" ln -s upkeep-agent /usr/bin/upkeep
 docker exec "$name" chown root:root /usr/bin/upkeep-agent /usr/bin/upkeep-connect /usr/bin/runner.test /usr/bin/jobs.test /usr/bin/agent.test \
 	/etc/systemd/system/upkeep-agent.service

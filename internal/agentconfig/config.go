@@ -1,6 +1,6 @@
 // Package agentconfig reads and checks the agent's config, /etc/upkeep/agent.yaml.
 //
-// Ansible writes the file. The agent trusts it to say what each job runs, so it is read strictly: an unknown key, a
+// The machine's deployment writes the file. The agent trusts it to say what each job runs, so it is read strictly: an unknown key, a
 // second document, a value that doesn't parse or a command that isn't a list is an error, never ignored. Check then
 // looks at what the values mean, and at every file a command or a key names. docs/agent.yaml is the reference.
 package agentconfig
@@ -14,7 +14,7 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// DefaultPath is where Ansible writes the agent's config.
+// DefaultPath is where the deployment writes the agent's config.
 const DefaultPath = "/etc/upkeep/agent.yaml"
 
 // MaxSize is the largest config file read. A real one is a few kilobytes.

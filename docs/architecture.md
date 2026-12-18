@@ -15,7 +15,8 @@ only you know which ones take a machine down. Every machine runs an agent,
 which keeps a connection open to the Upkeep server.
 
 - The Upkeep server decides **when**: schedules, and people pressing Run.
-- Each agent's config, written by Ansible, decides **what** a job does and
+- Each agent's config, written by whatever deploys the machine, configuration
+  management or an editor, decides **what** a job does and
   **whether** it is safe right now.
 
 Upkeep knows no package manager, kernel or cluster. A job is a list of steps,
@@ -61,7 +62,7 @@ reboot. Nobody logs in to a machine to patch it, and no machine opens a port.
      +--------+--------+
    agent    agent    agent     one on every machine
      |
-  job scripts and checks       on the machine, installed by Ansible
+  job scripts and checks       on the machine, installed by the deployment
 ```
 
 - **Upkeep server.** Holds the schedules, the web UI, and every run with its
@@ -71,8 +72,8 @@ reboot. Nobody logs in to a machine to patch it, and no machine opens a port.
   each command in its own transient systemd unit, never through a shell,
   streams its output, owns the lease and the reboot, and never listens on a
   port.
-- **Scripts.** The actual work, installed by the Ansible role
-  `kabsdk.upkeep.scripts` and versioned with it: `dnf-check`, `dnf-patch`,
+- **Scripts.** The actual work, installed by the deployment and versioned
+  with it: `dnf-check`, `dnf-patch`,
   `k8s-drain`, `ceph-maintenance`, the checks. This is the only place that knows dnf,
   Kubernetes, Ceph or ZFS. In the lab they come from today's autopatch role.
 
@@ -336,7 +337,7 @@ transient systemd unit over D-Bus, as `systemd-run` does
   exits 0, and nothing starts it again.
 - Programs read root's settings in `/root`, as in a root shell: a login that
   somebody once did by hand there makes a job work, until the machine is
-  rebuilt. Let Ansible write what a job needs.
+  rebuilt. Let the deployment write what a job needs.
 - The run's folder is root's alone (mode 0700).
 
 **Its files.** In `/var/lib/upkeep/runs/patch-15` for the fourth command:
@@ -368,8 +369,9 @@ systemd 237 or newer and the D-Bus system bus. It is tested with systemd 252
 
 `needrestart`, which Ubuntu runs after each apt install, also those of
 `unattended-upgrades`, restarts services that use a library that was replaced.
-That would kill a command that is running at the time. The Ansible role tells
-it to leave the units of commands alone.
+That would kill a command that is running at the time.
+`dist/needrestart/upkeep.conf`, in `/etc/needrestart/conf.d/`, tells it to leave
+the units of commands alone.
 
 A command with neither a unit nor an `.exit` has failed, and the name of its
 argv file says how:
@@ -494,7 +496,7 @@ run. Besides the limit, that is so when:
 - another of root's programs keeps the machine from shutting down: a `block` lock of
   `systemd-inhibit` for `shutdown`. apt holds one while it installs something. rpm, and
   so dnf, does only with the package `rpm-plugin-systemd-inhibit`, which a small install
-  leaves out. The Ansible role installs it. The run says which program it is, and
+  leaves out, so the deployment installs it. The run says which program it is, and
   `--ignore-reboot-limit` doesn't change it. Another user's lock doesn't count. Only
   somebody at the machine's own console can still hold up the reboot, with so many locks
   that the agent can't read the list of them, and the run says that it can't;
@@ -838,9 +840,9 @@ can't change it. A request for a job the config doesn't have is refused and
 logged on both sides.
 
 **The config is checked before it is used.** `upkeep-agent check-config`
-reads it strictly. Ansible runs it on every new version before putting it in
-place, so a config the agent can't use never reaches it, and again at the end
-of every run, so a machine that changed under an unchanged config is found.
+reads it strictly. The deployment runs it on every new version before putting
+it in place, so a config the agent can't use never reaches it, and again each
+time it runs, so a machine that changed under an unchanged config is found.
 
 - **Refused:** an unknown or duplicate key, a key with no value, a second YAML
   document, a value that doesn't parse, a command written as a string, a step
@@ -891,9 +893,9 @@ of every run, so a machine that changed under an unchanged config is found.
   `jobs.patch.steps[post-check].run`, what is wrong
   and what is expected, with the line for problems in the YAML itself. A
   program used in several commands is reported once.
-- **Ansible's YAML 1.1.** Ansible reads variables as YAML 1.1, where `22:00`
-  is a number and `on` is true. The role refuses any name or part of a
-  command that isn't text after Ansible read it, and names the part to quote.
+- **YAML 1.1.** A deployment tool that reads YAML 1.1 takes `22:00` as a
+  number and `on` as true. When `check-config` writes a command back, it quotes
+  each part that could be read so.
 
 So someone with access to Upkeep alone can start the jobs an agent has, see
 status and output, and change schedules. They can't run anything else, change a
@@ -916,9 +918,10 @@ shows as an alert.
 | Day to day: status, run now, abort, pause, quarantine, output | the UI first; also the API and `upkeepctl` | |
 | Unblock, take the lease for work by hand and end it, ignore the reboot limit | root on the machine | The Upkeep server never can |
 
-**Upkeep doesn't know what writes those files.** The lab uses the Ansible
-collection in `ansible/`; Puppet or an editor does as well. The UI, the API
-and every message name the file and the problem, never a tool.
+**Upkeep doesn't know what writes those files.** Configuration management does,
+or an editor. `dist/` has the files that go with the programs: the systemd units
+and the needrestart setting. The UI, the API and every message name the file
+and the problem, never a tool.
 
 **Schedules** live on the Upkeep server, as one document with a revision
 number. Every change, from anywhere, makes a new revision and is logged with
@@ -977,8 +980,8 @@ members of a group the lease at once.
 
 ## Groups and leases
 
-The group block is identical on every member. Ansible writes it once, from
-group_vars:
+The group block is identical on every member, written from one place for all
+of them:
 
 ```yaml
 group:
@@ -990,7 +993,7 @@ group:
   shared_check: [...]            # the service as clients see it
 ```
 
-- `agent_name` comes from the Ansible inventory, not from `hostname -f`. The
+- `agent_name` comes from the deployment's list of machines, not from `hostname -f`. The
   agent refuses to start if its name isn't in `members` exactly once, and
   refuses to connect with a certificate for any other name.
 - Every lease message has a hash of the sender's `group` block. If someone
@@ -1135,7 +1138,7 @@ agents that stop between two writes, machines that go down, one that is restored
 root who takes the lease by hand. No two are ever down at once, and in the end each of
 them gets the lease.
 
-The container trial (`make trial`) does the same with the real programs, installed by the play
+The container trial (`make trial`) does the same with the real programs, installed from files
 in containers with systemd: the Upkeep server and a group of three, whose job stops a
 service and starts it again. It kills members and shuts them down, restores them from
 older copies of their disks, cuts them off from the server and from each other, and
@@ -1243,30 +1246,30 @@ services' own ports.
 | ldap02 is restored from a backup of when it had the lease, while ldap01 has it | ldap02 asks for it again after the boot, hears that ldap01 has it, and is blocked |
 | The agent program crashes in the middle of a run | `lease.json` still says that it has the lease, and the command carries on in its unit |
 | The Upkeep server goes down in the middle of a run | The run goes on to its end, and its lease is over. Nobody gets the next one until the server is back |
-| A hijacked Upkeep server forges a yes | Signatures checked against Ansible's CA |
+| A hijacked Upkeep server forges a yes | Signatures checked against the Upkeep CA, which the server doesn't hold |
 | It keeps an old yes and sends it again | A yes names the one lease that it is for, by a random ID that is never used again |
 
 ## What keeps it safe
 
 1. **Jobs by name only.** The Upkeep server can pick a job the agent's config
    has, and nothing else. Scripts, checks and the agent itself come from
-   Ansible. A hijacked Upkeep server can at worst start those jobs, when and as often
+   the deployment. A hijacked Upkeep server can at worst start those jobs, when and as often
    as each job's `remote_limit` lets it. Without one that is at any time, also at a bad
    moment.
 2. **The agent's config decides.** Its jobs, its group and its peers come
-   from Ansible, so the Upkeep server can't split a group into singles. Whoever
-   has that Ansible, or whatever else writes these files as root, has every machine.
+   from the deployment, so the Upkeep server can't split a group into singles. Whoever
+   has the deployment, or anything else that writes these files as root, has every machine.
    Upkeep doesn't protect against that. It only keeps the part that is always on
    from having the same power.
 3. **Checks run on the agent,** against its peers' services directly, never
    through the Upkeep server.
 4. **The agent only connects out,** from a process that isn't root. No machine
    opens a port for Upkeep, and no password is shared between machines.
-5. **Each agent has its own certificate, from Ansible.** The Upkeep server
+5. **Each agent has its own certificate, from the Upkeep CA.** The Upkeep server
    doesn't hold the CA, so it can't create an identity or claim to be ldap02.
 6. **Every member protects itself.** A machine goes down only with a yes from each
    other member, signed with a key that only root on that member can read, and checked
-   against Ansible's CA and `members`. The Upkeep server passes messages on and can't
+   against the Upkeep CA and `members`. The Upkeep server passes messages on and can't
    make one up, and no member can say yes for another.
 7. **Requests can't be replayed.** Each carries the agent's name, its boot ID
    and a sequence number. Each lease has a random ID, which every message about it
@@ -1307,7 +1310,7 @@ read, and never prints them.
   others alert after 4 hours that they wait for that to end. If it is gone for good,
   forget its lease on the others, then take it out of the group: see
   [Changing a group](#changing-a-group).
-- **A machine is rebuilt.** Ansible gives it new keys and certificates under the
+- **A machine is rebuilt.** The deployment gives it new keys and certificates under the
   same name and revokes the old ones. Its peers need no change. If it had the lease
   when it was lost, it is blocked within minutes after it is back, until somebody has
   looked: see [Groups and leases](#groups-and-leases).
@@ -1315,7 +1318,7 @@ read, and never prints them.
 ## One Upkeep server
 
 There is one Upkeep server. Who may be down together doesn't depend on it: jobs,
-groups and keys come from Ansible, leases live on the members, and alerts come from
+groups and keys come from the deployment, leases live on the members, and alerts come from
 the agents. When it is down, jobs wait and nothing breaks. It runs its own
 `patch` job like any single agent, in its own schedule.
 
@@ -1384,7 +1387,7 @@ certificate, the CA and the CRL must be root's and writable by root only, in
 directories that are root's and writable by root only. The key must belong to
 the user the server runs as, which isn't root, and be readable by it alone
 (0600). `check-config` reads them as the server would. Another config than
-`server.yaml`, such as the one Ansible checks before it puts it in place, is
+`server.yaml`, such as a new one checked before it is put in place, is
 checked by itself, not the directories above it, and a file that isn't root's
 is a warning there. A file that isn't there
 yet is a warning, as the server doesn't start without it, and so are an empty
@@ -1394,62 +1397,83 @@ or can't be read.
 
 ## Certificates and revocation
 
-- **No join token.** Ansible runs a small CA for Upkeep, the role
-  `kabsdk.upkeep.ca`, with its key in Vault on the controller
-  ([decision 38](decisions.md)). On each machine, `upkeep-agent certificates
-  --requests` makes two keys, which never leave it, and asks for a certificate for
-  `agent_name` with each: one for the connection, and one that signs lease messages
-  and that only the agent's root process reads. The CA signs a request only if it
-  asks for that and nothing else, and nothing for a key that a revoked certificate
-  has. The CA's own certificate is made once, on a play run with
-  `upkeep_ca_create`.
+- **No join token.** Upkeep's CA is `upkeep-ca`, run where the deployment keeps
+  its secrets, never on the Upkeep server ([decision 38](decisions.md)). `upkeep-ca
+  init DIR --key FILE` makes it once: a P-256 key in `FILE`, readable by its owner
+  alone and never in `DIR`, and `DIR/ca.pem`, good for ten years, and an empty
+  `DIR/crl.pem`. Whoever can change `DIR`, such as by a push to its git
+  repository, may plant links in it, so `upkeep-ca` follows none there.
+- **Three steps, for each machine.** On the machine, `upkeep-agent certificates
+  --requests` makes two keys, which never leave it, and prints as JSON a request
+  for `agent_name` with each: one for the connection, and one that signs lease
+  messages and that only the agent's root process reads. `--dry-run` only says
+  what it would ask for. Where the CA's key is, `upkeep-ca sign DIR MACHINE --key
+  FILE` reads that and prints what it signed, with the CA's certificate and its
+  CRL. Back on the machine, `upkeep-agent certificates --install` reads that, and
+  puts each part in the file that the config names, once it has checked all of
+  them: each certificate against the machine's name, its own key for that use and
+  the CA; the CA against the one the machine has, if it has one; and the CRL
+  against the machine's, which it must revoke all of and may not be older than.
+  If one is wrong, it installs none: another CA, or a CRL that revokes less,
+  means that the CA's folder is another or old, and would take back what was
+  revoked. A CA or CRL on the machine that is there and can't be used isn't
+  replaced either: only one that isn't there is a new machine's. The agent uses them once
+  it is restarted. When nothing is due, the first prints `[]` and the others bring
+  only a newer CRL, so all three can run on every deployment.
+- **What `upkeep-ca` signs.** The machine may be in somebody else's hands, so the
+  CA signs only a request for the machine's own name, as its subject and its only
+  DNS name, for one use that it may have, once, with a P-256 key and with no other
+  extension; else nothing. It never signs a key that a revoked certificate has.
+  Each certificate is kept in `DIR/issued/MACHINE/` before it is printed, so that
+  it can be revoked. What a person mixes up, such as an agent's requests signed
+  with `--server` or another machine's file, is said as such.
 - **The Upkeep server's certificate** comes from the same CA, for the server's
   use alone and for its name alone. `upkeep-server certificates --requests`
   makes its key if there is none, owned by the user `upkeep-server` and
-  readable by it alone, and says what the CA has to sign; `--dry-run` only says
-  what it would ask for. Without `--requests` it shows the CA, what it has
-  revoked, and until when the certificate is good. A server whose name is in
-  `upkeep_revoked_agents` is left out of the play, and asked for nothing.
+  readable by it alone, and says what the CA has to sign: `upkeep-ca sign` with
+  `--server`, which signs nothing else then. `upkeep-server certificates
+  --install` checks and installs it, with the CA and the CRL, as an agent does. Without `--requests` or `--install` it shows
+  the CA, what it has revoked, and until when the certificate is good.
 - **Files.** `tls.cert` and `tls.key` for the connection, `tls.lease_cert` and
   `tls.lease_key` for lease messages, `tls.ca` and `tls.crl`, all in
-  `/etc/upkeep/tls`. One file for both keys is refused, and the same key in both
-  makes the lease's certificate one that can't be used. `upkeep-agent
-  certificates` shows the CA, what it has revoked, and until when each
-  certificate is good.
-- **Lifetime.** A year. A play asks for a new one when 60 days are left,
-  `check-config` warns at 30, and an alert fires then too.
+  `/etc/upkeep/tls`. Two fields with one file are refused, as `--install` would
+  write one over the other, and the same key in both makes the lease's
+  certificate one that can't be used. `upkeep-agent certificates` shows the CA,
+  what it has revoked, and until when each certificate is good.
+- **Lifetime.** A year, and never past the CA's own end. A machine asks for a new
+  one when 60 days are left, `check-config` warns at 30, and an alert fires then
+  too.
 - **Usage.** Each certificate is good for one thing only: an agent's connection
   (`clientAuth`), an agent's lease messages ("document signing", RFC 9336), or the
   Upkeep server (`serverAuth`). Each has one DNS name, its machine's, and none is a
   CA.
-- **What the controller keeps,** in `upkeep_ca_dir`: the CA's certificate, the CRL,
-  and every certificate that the CA has signed, by machine. None of it is secret.
-  Keep it with the inventory, in git, and commit it after every play that signed or
-  revoked something: without it nobody can revoke a certificate that was signed
-  before. A play fails on a machine that trusts another CA's certificate, or has a
-  CRL that revokes more: such a directory is lost or old, and would take back what
-  was revoked. The CA's settings must be the same for every machine of a play.
+- **What the CA keeps,** in `DIR`: its certificate, the CRL, and every certificate
+  that it has signed, by machine. None of it is secret. Keep it with the
+  deployment's other files, such as in git, and commit it after every sign and
+  revoke: without it nobody can revoke a certificate that was signed before. The
+  key is secret, and never goes in `DIR`.
 - **A certificate that is missing, expired or wrong** is a warning, and the agent
   runs root's jobs all the same. It can't connect, and the others don't take its
   lease messages. A member without a CRL takes no lease messages at all. A lease
   message is taken only as an agent writes it, byte for byte, so that no reader
   sees another sender in it.
-- **The list of agents.** Ansible writes the agents' names into
-  `server.yaml` from the inventory. An agent with a valid certificate whose
+- **The list of agents.** The deployment writes the agents' names into
+  `server.yaml` from its list of machines. An agent with a valid certificate whose
   name isn't in the list is refused, and that alerts.
 - **Revoking a compromised agent.**
   1. An admin quarantines it in the UI. The Upkeep server drops its stream
      and refuses it.
-  2. Its name goes into `upkeep_revoked_agents`, and the play adds all its
-     certificates to the CRL, signs it, and writes it to the Upkeep server and every
-     other agent. The play leaves the machine out. A name for which the CA has
-     signed nothing fails the play. The play restarts each agent that gets the
-     new CRL, as an agent reads it only when it starts. The CA signs the CRL, and
-     the agent checks that.
-  3. The machine gets no new certificates until its name is off that list. Its
-     agent asks for none while its certificates are revoked, and the CA signs
-     nothing for its old keys. Root on it could still make new keys, so its name
-     comes off the list only once it has been rebuilt.
+  2. `upkeep-ca revoke DIR MACHINE --key FILE` moves every certificate signed for
+     it to `DIR/revoked/`, adds them to the CRL and signs that again. The CRL keeps
+     all that the one before it revoked, also if a file in `revoked/` was lost, and
+     its number counts seconds, so that it grows also after a CRL was lost. The
+     three steps give the new CRL to the Upkeep server, which reads it again by
+     itself, and to every other agent, which reads it only when it starts, so it
+     is restarted.
+  3. A machine with revoked certificates and none issued gets nothing from
+     `upkeep-ca` until `sign` is given `--rebuilt`. The machine's agent asks for
+     nothing while its certificates are revoked, but root on it could make new
+     keys, so use `--rebuilt` only once it has been rebuilt.
   4. From then on, no member takes its lease messages. So nobody in its group goes
      down until it has new certificates, or is out of `members` and the others have
      forgotten its lease, if they had noted one.
@@ -1463,7 +1487,7 @@ or can't be read.
   |---|---|---|
   | Agent port, 8443 | agents | a client certificate from the Upkeep CA, for a name in the list of agents |
   | People port, 443 | people in a browser | OIDC as viewer, operator or admin; a second factor once per session for changes |
-  | People port, 443 | Ansible and scripts | an API token with a role and an expiry; its SHA-256 is in `server.yaml` |
+  | People port, 443 | `upkeepctl` and scripts | an API token with a role and an expiry; its SHA-256 is in `server.yaml` |
   | Local socket | root | the caller's user ID; on the server, the break-glass way in |
   | The agent's socket for `upkeep-connect` | that service | the caller's user ID |
 
@@ -1598,9 +1622,9 @@ The reasons are in [decision 25](decisions.md).
 
 ## The lab's scripts
 
-The role `kabsdk.upkeep.scripts` installs these under `/usr/libexec/upkeep`.
-It is versioned and tested with Upkeep, so the "adapters" are scripts with
-tests, not code in the agent.
+The lab's deployment installs these under `/usr/libexec/upkeep`, with the
+machines' other files. They are kept and tested there, so the "adapters" are
+scripts with tests, not code in the agent.
 
 | Script | Used by | Does |
 |---|---|---|
@@ -1658,6 +1682,6 @@ all of them together on plain Linux, without a server that has root everywhere.
 
   pve04 stays out.
 - **What it gains.** Ceph and storage01 get patched without a way in for the
-  scheduler. Ansible still reaches them over SSH, when a person runs it. jen01's
+  scheduler. The lab's configuration management still reaches them over SSH, when a person runs it. jen01's
   shared passwords and SSH reach disappear. Every run has its steps and full
   output, per machine, as in Jenkins, kept for a year.

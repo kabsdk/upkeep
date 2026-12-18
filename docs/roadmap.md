@@ -1,8 +1,8 @@
 # Upkeep: roadmap
 
 Upkeep is built in increments. Each one is small enough to review in one
-sitting, works on its own, and is reviewed for security, deployment with
-Ansible and simple operation before it lands on `dev`
+sitting, works on its own, and is reviewed for security and simple operation
+before it lands on `dev`
 ([CONTRIBUTING.md](../CONTRIBUTING.md), [CHANGE_REVIEW.md](../CHANGE_REVIEW.md)).
 The plan for each one is in its pull request. This page only says what each
 increment delivers, and where it stands.
@@ -38,9 +38,10 @@ wrong. Only if that is clearly better than a playbook does the rest follow.
 | # | Increment | Delivers |
 |---|---|---|
 | 10 | Runs over the stream | Job requests by name, live output, the spool and its acknowledgements; the people API with API tokens; `upkeepctl`. The server keeps its data in SQLite (decision 42). Built; not yet in the lab |
+| 10b | Installed from files | Upkeep doesn't know what writes its files (decision 18): the collection is gone, and the units are in `dist/`. `upkeep-ca` is the CA, and `certificates --install` on each machine checks what it signed, with the CA and the CRL, before it puts any in place (decision 38). The container trial installs from files |
 | 11 | Schedules | The schedules document with revisions, exact times and time windows, a wait between two agents, schedule runs, stopping when an agent fails (decision 23); made with `upkeepctl` and the API |
 | 12 | A page to look at | The list of agents and groups, a run with its output. It changes nothing yet |
-| 13 | Packages and install | `.rpm` and `.deb` packages, the collection's site playbook, an install test on AlmaLinux and Ubuntu; the lab's scripts in `kabsdk.upkeep.scripts` |
+| 13 | Packages and install | `.rpm` and `.deb` packages with the programs, their units and users, and an install test on AlmaLinux and Ubuntu |
 | 14 | The lab | The ldap group and the single machines, then k3s and Ceph as one group, and storage01 |
 
 ## Later

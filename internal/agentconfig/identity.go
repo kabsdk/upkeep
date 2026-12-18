@@ -119,6 +119,15 @@ func (c *Config) identity(f Files, to *Report) Identity {
 		r.problem("tls.lease_key", "it is tls.key's file too; each use needs a key of its own, so that whoever has the connection's "+
 			"key can't sign lease messages. Give it another file, such as /etc/upkeep/tls/lease.key")
 	}
+	// certificates --install would write one over the other, such as a certificate over a key.
+	files := map[string]string{}
+	for _, x := range [][2]string{{"tls.ca", c.TLS.CA}, {"tls.crl", c.TLS.CRL}, {"tls.cert", c.TLS.Cert}, {"tls.key", c.TLS.Key},
+		{"tls.lease_cert", c.TLS.LeaseCert}, {"tls.lease_key", c.TLS.LeaseKey}} {
+		if other, ok := files[x[1]]; ok && !(other == "tls.key" && x[0] == "tls.lease_key") {
+			r.problem(x[0], "it is %s's file too; each needs a file of its own", other)
+		}
+		files[x[1]] = x[0]
+	}
 	for _, x := range []struct {
 		*Credential
 		cert, key string

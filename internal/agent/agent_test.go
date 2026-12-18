@@ -292,7 +292,7 @@ func (l *lateEngine) Unblock(_ string, there func() bool) (runner.RunID, error) 
 	return patch15, jobs.Refused{}
 }
 
-// Ansible waits for the answer, so there has to be an end to it. And a job that somebody has given up on mustn't start
+// A deployment waits for the answer, so there has to be an end to it. And a job that somebody has given up on mustn't start
 // hours later, when the disk is back.
 func TestWithoutAnswer(t *testing.T) {
 	socket := filepath.Join(t.TempDir(), "agent.sock")

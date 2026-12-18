@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kabsdk/upkeep/internal/identity"
 	"github.com/kabsdk/upkeep/internal/identity/identitytest"
 )
 
@@ -159,8 +160,8 @@ func TestCertificates(t *testing.T) {
 	}
 	files.Now = func() time.Time { return identitytest.Now }
 
-	// Without the CRL it says so, and still asks for nothing; without the CA it can't check a thing, and asks for nothing
-	// either. Else it would ask on every run.
+	// Without the CRL it says so, and still asks for nothing. Without the CA it can't check a thing, as on a new machine,
+	// and asks for both: the CA comes with them.
 	if err := os.Rename(filepath.Join(dir, "tls/crl.pem"), filepath.Join(dir, "crl.pem")); err != nil {
 		t.Fatal(err)
 	}
@@ -177,8 +178,8 @@ func TestCertificates(t *testing.T) {
 	if err := os.Rename(filepath.Join(dir, "tls/ca.pem"), filepath.Join(dir, "ca.pem")); err != nil {
 		t.Fatal(err)
 	}
-	if out, errs := run(true, 1); out != "" || !strings.HasPrefix(errs, "@/tls/ca.pem, the CA: @/tls/ca.pem doesn't exist. Without it no certificate can be checked") {
-		t.Errorf("got %s%s", out, errs)
+	if got := asks(); len(got) != 2 || got["lease"].Why != "there is no CA to check it" || got["lease"].CSR == "" {
+		t.Errorf("it asks for %v", got)
 	}
 	if _, errs := run(false, 1); !strings.Contains(errs, "@/tls/crl.pem, what the CA has revoked: there is no CA to check it") {
 		t.Errorf("got %s", errs)
@@ -223,5 +224,138 @@ func TestCertificates(t *testing.T) {
 	}
 	if b, err := os.ReadFile(filepath.Join(dir, "tls/lease.key")); err != nil || string(b) != "damaged" {
 		t.Errorf("%s, %v", b, err)
+	}
+}
+
+func TestInstall(t *testing.T) {
+	dir, files := machine(t)
+	path := writeConfig(t, dir, config)
+	running := ""
+	was := agentChanged
+	t.Cleanup(func() { agentChanged = was })
+	agentChanged = func() string { return running }
+	run := func(in string, code int) (string, string) {
+		t.Helper()
+		var out, errs bytes.Buffer
+		if got := install(path, files, strings.NewReader(in), &out, &errs); got != code {
+			t.Fatalf("exit %d, want %d\n%s%s", got, code, out.String(), errs.String())
+		}
+		return strings.ReplaceAll(out.String(), dir, "@"), strings.ReplaceAll(errs.String(), dir, "@")
+	}
+	crl := testCA.Revoke() // newer than the machine's
+	signedBy := func(ca *identitytest.CA, crl []byte, all ...[2]any) string {
+		t.Helper()
+		s := identity.Signed{CA: string(identitytest.PEM(ca.Cert)), CRL: string(crl), Certificates: []identity.Certificate{}}
+		for _, c := range all {
+			s.Certificates = append(s.Certificates, identity.Certificate{Use: c[0].(string), Certificate: string(identitytest.PEM(c[1].(*x509.Certificate)))})
+		}
+		b, err := json.Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	signed := func(all ...[2]any) string { return signedBy(testCA, crl, all...) }
+	has := func(name string, want []byte) bool {
+		b, err := os.ReadFile(filepath.Join(dir, "tls", name))
+		return err == nil && bytes.Equal(b, want)
+	}
+	connection := testCA.Issue(testMember, &agentKey.PublicKey, identitytest.ForClient)
+	lease := testCA.Issue(testMember, &leaseKey.PublicKey, identitytest.ForLeases)
+
+	if out, _ := run(signed([2]any{"connection", connection}, [2]any{"lease", lease}), 0); out != "@/tls/crl.pem, what the CA has revoked: installed\n"+
+		"@/tls/agent.pem, for the connection to the Upkeep server: installed\n@/tls/lease.pem, for lease messages: installed\n"+
+		"The agent uses them once it is restarted: sudo systemctl restart upkeep-agent\n" {
+		t.Errorf("got %s", out)
+	}
+	if !has("agent.pem", identitytest.PEM(connection)) || !has("lease.pem", identitytest.PEM(lease)) || !has("crl.pem", crl) {
+		t.Error("they aren't installed")
+	}
+	if fi, err := os.Stat(filepath.Join(dir, "tls/lease.pem")); err != nil || fi.Mode().Perm() != 0o644 {
+		t.Errorf("%v, %v", fi, err)
+	}
+	if out, _ := run(signed([2]any{"lease", lease}), 0); out != "Nothing has changed: this machine has all of it already\n" {
+		t.Errorf("again: %s", out)
+	}
+	// Again, after a run that wasn't followed by a restart: the agent says so.
+	running = "@/tls/crl.pem; restart the agent"
+	if out, _ := run(signed(), 0); out != "The files are in place already, but the agent doesn't use all of them yet: @/tls/crl.pem; restart the agent\n" {
+		t.Errorf("not restarted: %s", out)
+	}
+	running = ""
+
+	// Anything wrong, and nothing is installed.
+	newer := testCA.Issue(testMember, &agentKey.PublicKey, identitytest.ForClient)
+	other := identitytest.New("Upkeep CA")
+	for _, c := range []struct {
+		in   string
+		code int
+		want string
+	}{
+		{signed([2]any{"connection", newer}, [2]any{"lease", testCA.Issue(testMember, &agentKey.PublicKey, identitytest.ForLeases)}), 1,
+			"@/tls/lease.pem, for lease messages: it is for another key than this machine's. Nothing is installed"},
+		{signed([2]any{"connection", newer}, [2]any{"lease", testCA.Issue(testMember, &leaseKey.PublicKey, identitytest.ForClient)}), 1,
+			"@/tls/lease.pem, for lease messages: it isn't for lease messages alone"},
+		{signed([2]any{"connection", newer}, [2]any{"lease", testCA.Issue("web02.infra.example.com", &leaseKey.PublicKey, identitytest.ForLeases)}), 1,
+			`not for "web01.infra.example.com" alone`},
+		{signed([2]any{"connection", newer}, [2]any{"lease", other.Issue(testMember, &leaseKey.PublicKey, identitytest.ForLeases)}), 1,
+			"the CA didn't sign it"},
+		{signed([2]any{"connection", newer}, [2]any{"server", testCA.Issue(testMember, &leaseKey.PublicKey, identitytest.ForServer)}), 1,
+			`stdin: a certificate for "server"; an agent has one for connection and one for lease`},
+		{signed([2]any{"connection", newer}, [2]any{"connection", newer}), 2, `stdin: it has two certificates for "connection"`},
+		{`[]`, 2, "stdin: it isn't what upkeep-ca sign prints"},
+		// Another CA's folder, or an old one, that would take back what was revoked.
+		{signedBy(other, other.Revoke(), [2]any{"connection", other.Issue(testMember, &agentKey.PublicKey, identitytest.ForClient)}), 1,
+			"the CA that came with them isn't the one this machine has"},
+		{signedBy(testCA, tlsFiles["tls/crl.pem"], [2]any{"connection", newer}), 1, "the CRL that came with them is older than the one this machine has"},
+	} {
+		out, errs := run(c.in, c.code)
+		if out != "" || !strings.Contains(errs, c.want) {
+			t.Errorf("%s: got %s%s", c.want, out, errs)
+		}
+		if !has("agent.pem", identitytest.PEM(connection)) || !has("crl.pem", crl) {
+			t.Fatalf("%s: it installed something", c.want)
+		}
+	}
+	// A certificate that the new CRL revokes.
+	if _, errs := run(signedBy(testCA, testCA.Revoke(newer), [2]any{"connection", newer}), 1); !strings.Contains(errs, "it is revoked") {
+		t.Errorf("got %s", errs)
+	}
+
+	// Without the key, as before certificates --requests.
+	if err := os.Remove(filepath.Join(dir, "tls/lease.key")); err != nil {
+		t.Fatal(err)
+	}
+	if _, errs := run(signed([2]any{"lease", lease}), 1); !strings.Contains(errs, "@/tls/lease.pem, for lease messages: this machine has no key for it") {
+		t.Errorf("got %s", errs)
+	}
+	// A CA or CRL that is there and can't be used isn't replaced: it is compared with nothing.
+	for _, f := range []string{"crl.pem", "ca.pem"} {
+		good, _ := os.ReadFile(filepath.Join(dir, "tls", f))
+		os.WriteFile(filepath.Join(dir, "tls", f), []byte("damaged\n"), 0o644)
+		fix := map[string]string{"ca.pem": "if the CA was made again on purpose, delete @/tls/ca.pem and @/tls/crl.pem",
+			"crl.pem": "Repair it, or delete it: then the CRL that comes with the certificates is taken"}[f]
+		if _, errs := run(signedBy(other, other.Revoke()), 1); !strings.Contains(errs, "@/tls/"+f+" can't be used: ") ||
+			!strings.Contains(errs, fix) {
+			t.Errorf("%s: got %s", f, errs)
+		}
+		os.WriteFile(filepath.Join(dir, "tls", f), good, 0o644)
+	}
+	// A config that the agent can't use: it says so, and what isn't done.
+	writeConfig(t, dir, strings.Replace(config, "agent_name: web01.infra.example.com", "agent_name: Web01", 1))
+	if _, errs := run(signed(), 2); !strings.HasPrefix(errs, "@/agent.yaml: 2 problems; the agent can't use it, so nothing is installed\n  agent_name") {
+		t.Errorf("got %s", errs)
+	}
+	path = writeConfig(t, dir, config)
+
+	// A new machine, without a CA: it gets this one.
+	for _, f := range []string{"ca.pem", "crl.pem"} {
+		if err := os.Remove(filepath.Join(dir, "tls", f)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out, _ := run(signedBy(other, other.Revoke()), 0); !strings.HasPrefix(out, "@/tls/ca.pem, the CA: installed\n@/tls/crl.pem, what the CA has revoked: installed\n") ||
+		!has("ca.pem", identitytest.PEM(other.Cert)) {
+		t.Errorf("got %s", out)
 	}
 }

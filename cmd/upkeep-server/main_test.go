@@ -35,7 +35,7 @@ func TestRun(t *testing.T) {
 	os.WriteFile(open, []byte("version: 1\nname: upkeep.example.com\n"), 0o600)
 	os.Chmod(open, 0o666)
 	// The installed config is checked as the server reads it. Another is a draft: only the file itself is checked, and
-	// a warning, as Ansible checks one in a temporary directory of its own, which root needn't own.
+	// a warning, as a deployment tool checks one in a temporary directory of its own, which root needn't own.
 	oldInstalled := installed
 	installed = open
 	t.Cleanup(func() { installed = oldInstalled })
@@ -45,8 +45,8 @@ func TestRun(t *testing.T) {
 	tmp := filepath.Join(dir, "tmp")
 	os.Mkdir(tmp, 0o700)
 	os.Chmod(tmp, 0o777)
-	ansible := filepath.Join(tmp, ".source.yaml")
-	os.WriteFile(ansible, []byte("version: 1\nname: upkeep.example.com\n"), 0o600)
+	draft := filepath.Join(tmp, ".source.yaml")
+	os.WriteFile(draft, []byte("version: 1\nname: upkeep.example.com\n"), 0o600)
 	os.Mkdir(filepath.Join(dir, "a-directory.yaml"), 0o700)
 	missing := "warning: tls.cert: /etc/upkeep/tls/server.pem: /etc/upkeep doesn't exist; the server doesn't start until it is there\n"
 	if _, err := os.Stat("/etc/upkeep/tls/server.pem"); err == nil {
@@ -65,7 +65,7 @@ func TestRun(t *testing.T) {
 		{[]string{"check-config", open}, "", 1, "", "open.yaml: 1 problem; the server can't use it\n  " + open + " is writable by its group and others (mode 0666)"},
 		{[]string{"check-config", filepath.Join(dir, "none.yaml")}, "", 2, "", "none.yaml doesn't exist; the server can't start without its config\n"},
 		{[]string{"check-config", loose}, "", 0, "loose.yaml: ok\n", "warning: " + loose + " is writable by its group and others (mode 0666); it must be writable by its owner only; the server refuses to start with a config that root doesn't own or that others can write\n"},
-		{[]string{"check-config", ansible}, "", 0, ".source.yaml: ok\n", ""},
+		{[]string{"check-config", draft}, "", 0, ".source.yaml: ok\n", ""},
 		{[]string{"check-config", filepath.Join(dir, "a-directory.yaml")}, "", 2, "", "a-directory.yaml isn't a regular file\n"},
 		{[]string{"check-config", "-"}, "version: 1\nname: upkeep.example.com\n", 0, "stdin: ok\n", "warning: agents: none; the server takes no agent\n"},
 		{[]string{"check-config", "--file"}, "", 2, "", "Usage:"},
@@ -148,5 +148,28 @@ func TestCheckDataDir(t *testing.T) {
 	}
 	if err := checkDataDir(data); err != nil {
 		t.Errorf("0700: %v", err)
+	}
+}
+
+// check-config finds what root can read and the server's own user can't, by the modes on the way.
+func TestCannotRead(t *testing.T) {
+	dir := t.TempDir()
+	tls := filepath.Join(dir, "tls")
+	os.Mkdir(tls, 0o755)
+	ca := filepath.Join(tls, "ca.pem")
+	os.WriteFile(ca, []byte("x"), 0o644)
+	me := account{uid: uint32(os.Getuid())}
+	if got := me.cannotRead(ca, filepath.Join(dir, "missing")); len(got) != 0 {
+		t.Errorf("got %v", got)
+	}
+	os.Chmod(tls, 0o055) // as if the server's user owned it, and only others could search it
+	t.Cleanup(func() { os.Chmod(tls, 0o755) })
+	if got := me.cannotRead(ca); len(got) != 1 || !strings.Contains(got[0], "user upkeep-server can't search "+tls+", which has mode 0055") {
+		t.Errorf("got %v", got)
+	}
+	os.Chmod(tls, 0o755)
+	os.Chmod(ca, 0o044)
+	if got := me.cannotRead(ca); len(got) != 1 || !strings.Contains(got[0], "can't read "+ca+", which has mode 0044") {
+		t.Errorf("got %v", got)
 	}
 }

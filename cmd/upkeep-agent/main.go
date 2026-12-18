@@ -2,12 +2,13 @@
 //
 //	upkeep-agent daemon                run the agent, as the upkeep-agent service does
 //	upkeep-agent check-config [FILE]   check the config, /etc/upkeep/agent.yaml if no FILE is given, or stdin for -
-//	upkeep-agent certificates          how it is with the agent's certificates; with --requests, what has to be signed
+//	upkeep-agent certificates          how it is with the agent's certificates; with --requests, what has to be signed;
+//	                                   with --install, put in place what the CA signed
 //	upkeep-agent version               print the version
 //
 // check-config exits 0 when the config can be used, 1 when it can't, and 2 when it was called wrongly or couldn't
-// read the file, as when it isn't run as root. Run it on every new config before putting it in place: it also refuses one
-// that takes a machine out of the group whose lease this machine said yes to (decision 43).
+// read the file, as when it isn't run as root. The deployment runs it on every new config before putting it in place: it
+// also refuses one that takes a machine out of the group whose lease this machine said yes to (decision 43).
 //
 // upkeep-agent unit is for systemd alone: the units of a job's commands run it. See internal/runner.
 //
@@ -23,6 +24,7 @@ import (
 	"maps"
 	"os"
 	"os/signal"
+	"os/user"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -33,6 +35,7 @@ import (
 	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/journal"
 	"github.com/kabsdk/upkeep/internal/lease"
+	"github.com/kabsdk/upkeep/internal/link"
 	"github.com/kabsdk/upkeep/internal/runner"
 	"github.com/kabsdk/upkeep/internal/version"
 )
@@ -44,6 +47,8 @@ const usage = `Usage:
   upkeep-agent certificates --requests [--dry-run]
                                      make the keys that aren't there yet, and print as JSON what the CA has to sign;
                                      with --dry-run, make nothing, and print only what it would ask for
+  upkeep-agent certificates --install < SIGNED
+                                     check what upkeep-ca sign printed for this machine, and put it where the config says
   upkeep-agent version               print the version
 `
 
@@ -76,8 +81,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if path == "-" {
 			return checkConfigData(stdin, agentconfig.Machine, leaseFile, stdout, stderr)
 		}
-		return checkConfig(path, agentconfig.Machine, leaseFile, stdout, stderr)
+		code := checkConfig(path, agentconfig.Machine, leaseFile, stdout, stderr)
+		if _, err := user.Lookup(link.User); err != nil && path == agentconfig.DefaultPath && code != 2 {
+			fmt.Fprintf(stderr, "warning: there is no user %s, which upkeep-connect runs as: make it, a system user and "+
+				"group with no shell and no home\n", link.User)
+		}
+		return code
 	case "certificates":
+		if len(args) == 2 && args[1] == "--install" {
+			return install(agentconfig.DefaultPath, agentconfig.Machine, stdin, stdout, stderr)
+		}
 		ask, dryRun := len(args) > 1 && args[1] == "--requests", len(args) > 2 && args[2] == "--dry-run"
 		if len(args) > 3 || len(args) > 1 && !ask || len(args) > 2 && !dryRun {
 			fmt.Fprint(stderr, usage)
@@ -124,7 +137,7 @@ func checkConfig(path string, files agentconfig.Files, leases string, stdout, st
 	return report(path, r, stdout, stderr)
 }
 
-// checkConfigData checks a config read from stdin, such as one that a deployment tool would write.
+// checkConfigData checks a config read from stdin, such as the one a deployment's dry run would write.
 func checkConfigData(stdin io.Reader, files agentconfig.Files, leases string, stdout, stderr io.Writer) int {
 	data, err := io.ReadAll(io.LimitReader(stdin, agentconfig.MaxSize+1))
 	if err != nil {

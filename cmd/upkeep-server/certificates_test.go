@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kabsdk/upkeep/internal/identity"
 	"github.com/kabsdk/upkeep/internal/identity/identitytest"
 	"github.com/kabsdk/upkeep/internal/server"
 )
@@ -62,10 +63,10 @@ func TestCertificates(t *testing.T) {
 		return all
 	}
 
-	// Without a CA, nothing can be checked.
-	if code, out, errs := run(true, false); code != 1 || out != "" || !strings.Contains(errs, "Without it no certificate can be checked, so none is asked for") {
-		t.Fatalf("%d\n%s%s", code, out, errs)
-	}
+	// Without a CA, as on a new machine, it asks: the CA comes with the certificate. That makes the key.
+	asks(true, "doesn't exist")
+	asks(false, "doesn't exist")
+	os.Remove(file("server.key"))
 	os.WriteFile(file("ca.pem"), identitytest.PEM(ca.Cert), 0o600)
 	os.WriteFile(file("crl.pem"), ca.Revoke(), 0o600)
 
@@ -212,4 +213,70 @@ func identityKey(t *testing.T, pub any) *ecdsa.PublicKey {
 		t.Fatalf("%T", pub)
 	}
 	return k
+}
+
+// What upkeep-ca sign --server printed is installed once it is checked, and nothing else.
+func TestInstall(t *testing.T) {
+	dir := t.TempDir()
+	files := mine(t, dir)
+	me := uint32(os.Getuid())
+	files.KeyOwner = &me
+	files.Now = func() time.Time { return identitytest.Now }
+	ca, key := identitytest.New("Upkeep CA"), identitytest.Key()
+	path := filepath.Join(dir, "server.yaml")
+	os.WriteFile(path, []byte(fmt.Sprintf("version: 1\nname: upkeep.example.com\nagents: [a.example.com]\ntls:\n"+
+		"  cert: %[1]s/server.pem\n  key: %[1]s/server.key\n  ca: %[1]s/ca.pem\n  crl: %[1]s/crl.pem\n", dir)), 0o600)
+	file := func(name string) string { return filepath.Join(dir, name) }
+	os.WriteFile(file("server.key"), identitytest.KeyPEM(key), 0o600)
+	crl := ca.Revoke()
+	signed := func(use string, c *x509.Certificate) string {
+		s := identity.Signed{CA: string(identitytest.PEM(ca.Cert)), CRL: string(crl), Certificates: []identity.Certificate{}}
+		if c != nil {
+			s.Certificates = append(s.Certificates, identity.Certificate{Use: use, Certificate: string(identitytest.PEM(c))})
+		}
+		b, _ := json.Marshal(s)
+		return string(b)
+	}
+	run := func(in string, code int, want string) {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		got := install(path, files, strings.NewReader(in), &stdout, &stderr)
+		if got != code || !strings.Contains(stdout.String()+stderr.String(), want) {
+			t.Fatalf("exit %d, want %d and %q\n%s%s", got, code, want, stdout.String(), stderr.String())
+		}
+	}
+	good := ca.Issue("upkeep.example.com", &key.PublicKey, identitytest.ForServer)
+	run(signed("server", ca.Issue("upkeep.example.com", &key.PublicKey, identitytest.ForClient)), 1, "it isn't for the Upkeep server alone. Nothing is installed")
+	run(signed("server", ca.Issue("upkeep.example.com", &identitytest.Key().PublicKey, identitytest.ForServer)), 1, "it is for another key than this machine's")
+	run(signed("server", ca.Issue("a.example.com", &key.PublicKey, identitytest.ForServer)), 1, `not for "upkeep.example.com" alone`)
+	run(signed("connection", ca.Issue("upkeep.example.com", &key.PublicKey, identitytest.ForClient)), 1, `stdin: a certificate for "connection"; the Upkeep server has one, for server`)
+	run("[]", 2, "stdin: it isn't what upkeep-ca sign prints")
+	for _, f := range []string{"server.pem", "ca.pem", "crl.pem"} {
+		if _, err := os.Lstat(file(f)); err == nil {
+			t.Fatalf("it installed %s with one that was refused", f)
+		}
+	}
+	run(signed("server", good), 0, file("ca.pem")+", the CA: installed\n"+file("crl.pem")+", what the CA has revoked: installed\n"+
+		file("server.pem")+", for the Upkeep server: installed\nThe server uses its certificate once it is restarted")
+	if b, err := os.ReadFile(file("server.pem")); err != nil || !bytes.Equal(b, identitytest.PEM(good)) {
+		t.Fatalf("%s, %v", b, err)
+	}
+	run(signed("server", good), 0, "Nothing has changed")
+	// A newer CRL alone, as after a revoke: the server reads it by itself.
+	first := crl
+	crl = ca.Revoke()
+	run(signed("", nil), 0, file("crl.pem")+", what the CA has revoked: installed\n")
+	// An older one, or another CA's, is refused.
+	crl = first
+	run(signed("", nil), 1, "the CRL that came with them is older than the one this machine has, number 2")
+	other := identitytest.New("Upkeep CA")
+	b, _ := json.Marshal(identity.Signed{CA: string(identitytest.PEM(other.Cert)), CRL: string(other.Revoke()), Certificates: []identity.Certificate{}})
+	run(string(b), 1, "the CA that came with them isn't the one this machine has")
+	// A CA that can't be used isn't replaced.
+	os.WriteFile(file("ca.pem"), []byte("damaged\n"), 0o600)
+	run(string(b), 1, file("ca.pem")+" can't be used: ")
+	os.WriteFile(file("ca.pem"), identitytest.PEM(ca.Cert), 0o600)
+	// One that the CA has revoked.
+	crl = ca.Revoke(good)
+	run(signed("server", good), 1, "it is revoked")
 }

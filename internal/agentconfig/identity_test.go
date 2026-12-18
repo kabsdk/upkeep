@@ -4,6 +4,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"io/fs"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -122,6 +123,17 @@ func TestIdentity(t *testing.T) {
 	if r, id := Check(same, m.files()), same.Identity(m.files()); len(r.Problems) != 1 || r.Problems[0].Field != "tls.lease_key" ||
 		!strings.Contains(r.Problems[0].String(), "it is tls.key's file too") || !errors.Is(id.Lease.Why, ErrSharedKey) {
 		t.Errorf("problems %v; %v", r.Problems, id.Lease.Why)
+	}
+
+	// A certificate in a key's file: certificates --install would write it over the key.
+	over, err := Parse([]byte(base + "tls: {cert: /etc/upkeep/tls/lease.key}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := Check(over, m.files()); !slices.ContainsFunc(r.Problems, func(p Problem) bool {
+		return p.Field == "tls.lease_key" && strings.Contains(p.String(), "it is tls.cert's file too")
+	}) {
+		t.Errorf("problems %v", r.Problems)
 	}
 
 	// A key that others can read isn't one any more.

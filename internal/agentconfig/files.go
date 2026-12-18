@@ -352,7 +352,7 @@ func typeName(t fs.FileMode) string {
 	return "a special file"
 }
 
-// ownFile checks only the config file itself, not the directories above it: Ansible checks a new config in a
+// ownFile checks only the config file itself, not the directories above it: a deployment tool checks a new config in a
 // temporary directory of its own before it puts it in place.
 func (f Files) ownFile(path string) error {
 	fi, err := f.FS.Lstat(path)

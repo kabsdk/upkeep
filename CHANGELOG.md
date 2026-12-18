@@ -4,6 +4,24 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+- Upkeep is installed from files, and doesn't know what writes them. The Ansible collection is gone; the systemd units
+  and the needrestart setting are in `dist/`. The website's guide says which files go where, with which owner and mode.
+- `upkeep-ca`, Upkeep's CA: `init` makes it, `sign` checks and signs what a machine asks for, for its own name and one
+  use, never for a key that a revoked certificate has, and `revoke` revokes a machine by name and signs nothing more for
+  it until it has been rebuilt. Its folder isn't secret, and is kept with the deployment's files, such as in git; its
+  key is, and is refused in the folder. It follows no link in the folder. Its CRL keeps all that the one before it
+  revoked, and its number counts seconds, so that a lost file takes back nothing.
+- `upkeep-agent certificates --install` and `upkeep-server certificates --install` take what `upkeep-ca sign` printed:
+  the certificates, the CA and the CRL. Each certificate must be for the machine's name and its own key for that use,
+  the CA the one the machine has, and the CRL must revoke all that the machine's does; if one is wrong, nothing is
+  installed. A CA or CRL on the machine that can't be used isn't replaced. When nothing changed and the agent still
+  runs with older files, it says so. Without a CA, as on a new machine, `certificates --requests` asks for every
+  certificate instead of refusing.
+- The agent's config and the server's refuse two TLS fields with one file. The server's `check-config` says which file
+  its own user can't read, for the mode of the file or of a directory on the way, and warns when that user isn't there;
+  the agent's warns when the user `upkeep-connect` isn't there.
+- The container trial installs the server and the agents from files, with `upkeep-ca`.
+
 - The Upkeep server can ask an agent for a job by name, through `upkeep-connect`, and the agent answers with the run it
   started or why not. The agent's config decides, as for `upkeep run`, with its `remote_limit`. Each request has a
   number: the same one again gets the same answer, with the job it was for, also after a restart, so a job never starts

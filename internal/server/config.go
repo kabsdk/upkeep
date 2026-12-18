@@ -81,7 +81,7 @@ func ReadConfig(path string, f agentconfig.Files) (*Config, error) {
 	return ParseConfig(data)
 }
 
-// ReadDraft reads a config that isn't in place yet, such as the one that Ansible checks in a temporary directory of its
+// ReadDraft reads a config that isn't in place yet, such as the one that a deployment tool checks in a temporary directory of its
 // own before it puts it in place. Only the file itself is checked, and warning says what is wrong with it: the server
 // refuses that once the config is in place.
 func ReadDraft(path string, f agentconfig.Files) (c *Config, warning string, err error) {
@@ -105,7 +105,7 @@ type ReadError struct{ error }
 func (e *ReadError) Unwrap() error { return e.error }
 
 // Check reads the files that a config names, as New does, and says what is wrong with them. A problem keeps the server
-// from starting. A file that isn't there yet is a warning, as Ansible may write it after the config; the server doesn't
+// from starting. A file that isn't there yet is a warning, as the deployment may write it after the config; the server doesn't
 // start without it either. until is when the server's certificate expires, or zero if it can't be read.
 func Check(cfg *Config, f agentconfig.Files) (problems, warnings []string, until time.Time) {
 	now := time.Now
@@ -243,10 +243,15 @@ func (c *Config) check() []string {
 			}
 		}
 	}
+	files := map[string]string{}
 	for _, x := range []struct{ key, path string }{{"tls.cert", c.TLS.Cert}, {"tls.key", c.TLS.Key}, {"tls.ca", c.TLS.CA}, {"tls.crl", c.TLS.CRL}} {
 		if !strings.HasPrefix(x.path, "/") || path.Clean(x.path) != x.path {
 			problem(x.key, "%q isn't a clean absolute path", x.path)
+		} else if other, ok := files[x.path]; ok {
+			// certificates --install would write one over the other, such as the certificate over the key.
+			problem(x.key, "it is %s's file too; each needs a file of its own", other)
 		}
+		files[x.path] = x.key
 	}
 	seen := map[string]bool{}
 	for i, a := range c.Agents {

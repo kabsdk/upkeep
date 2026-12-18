@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/x509"
 	"encoding/json"
@@ -59,11 +60,7 @@ func certificates(path string, files agentconfig.Files, ask, dryRun bool, stdout
 	tls := cfg.TLS
 	ca, err := readCA(tls, files)
 	switch {
-	case ask && ca == nil:
-		// Nothing can be checked, so it would ask on every run.
-		fmt.Fprintf(stderr, "%s, the CA: %v. Without it no certificate can be checked, so none is asked for\n", tls.CA, err)
-		return 1
-	case ask:
+	case ask: // without a CA, as on a new machine, it asks: the CA comes with the certificate
 	case ca == nil:
 		say(false, "%s, the CA: %v", tls.CA, err)
 	case now.After(ca.Until()):
@@ -194,7 +191,7 @@ func makeKey(path string, files agentconfig.Files, why error) (*ecdsa.PrivateKey
 	if err != nil || uid == 0 {
 		return nil, fmt.Errorf("user %s has the user ID %q; it needs one of its own", server.User, u.Uid)
 	}
-	if err := files.CheckDir(filepath.Dir(path)); err != nil {
+	if err := checkDir(files, filepath.Dir(path)); err != nil {
 		return nil, err
 	}
 	data, err := identity.NewKey()
@@ -205,4 +202,106 @@ func makeKey(path string, files agentconfig.Files, why error) (*ecdsa.PrivateKey
 		return nil, err
 	}
 	return identity.Key(data)
+}
+
+// install puts what upkeep-ca sign --server printed in the files that the config names: the CA, its CRL, and the
+// server's certificate, once it has checked them as an agent does, against the server's name and its own key.
+func install(path string, files agentconfig.Files, stdin io.Reader, stdout, stderr io.Writer) int {
+	cfg, err := server.ReadConfig(path, files)
+	if err != nil {
+		fmt.Fprintf(stderr, "%v\n", err)
+		return 2
+	}
+	signed, err := identity.ReadSigned(stdin)
+	if err != nil {
+		fmt.Fprintf(stderr, "stdin: %v\n", err)
+		return 2
+	}
+	now := time.Now()
+	if files.Now != nil {
+		now = files.Now()
+	}
+	tls := cfg.TLS
+	// Only a CA or CRL that isn't there is a new machine's. One that can't be used is compared with nothing, so it
+	// isn't replaced.
+	had, caWhy := readCA(tls, files)
+	damaged, why := "", caWhy
+	if had == nil && !errors.Is(caWhy, agentconfig.ErrNotExist) {
+		damaged = tls.CA
+	}
+	if had != nil {
+		if why = readCRL(had, tls, files); why != nil && !errors.Is(why, agentconfig.ErrNotExist) {
+			damaged = tls.CRL
+		}
+	}
+	if damaged != "" {
+		fix := fmt.Sprintf("Repair it; or, if the CA was made again on purpose, delete %s and %s", tls.CA, tls.CRL)
+		if damaged == tls.CRL {
+			fix = "Repair it, or delete it: then the CRL that comes with the certificates is taken"
+		}
+		fmt.Fprintf(stderr, "%s can't be used: %v. %s. Nothing is installed\n", damaged, why, fix)
+		return 1
+	}
+	ca, err := signed.Trust(had)
+	if err != nil {
+		fmt.Fprintf(stderr, "%v. Nothing is installed\n", err)
+		return 1
+	}
+	key, keyWhy := readKey(tls, files)
+	if errors.Is(keyWhy, fs.ErrPermission) {
+		fmt.Fprintf(stderr, "%s can't be read as user %d; run this as root\n", tls.Key, os.Geteuid())
+		return 2
+	}
+	type file struct {
+		path, what string
+		data       []byte
+	}
+	caFile, crlFile := ca.Files()
+	todo := []file{{tls.CA, "the CA", caFile}, {tls.CRL, "what the CA has revoked", crlFile}}
+	for _, s := range signed.Certificates {
+		if s.Use != "server" {
+			fmt.Fprintf(stderr, "stdin: a certificate for %q; the Upkeep server has one, for server. Nothing is installed\n", s.Use)
+			return 1
+		}
+		data, err := ca.Installable(s, cfg.Name, identity.Server, key, now)
+		if err != nil {
+			fmt.Fprintf(stderr, "%s, for %s: %v. Nothing is installed\n", tls.Cert, identity.Server, err)
+			return 1
+		}
+		todo = append(todo, file{tls.Cert, "for " + identity.Server.String(), data})
+	}
+	for _, f := range todo {
+		if err := checkDir(files, filepath.Dir(f.path)); err != nil {
+			fmt.Fprintf(stderr, "%v. Nothing is installed\n", err)
+			return 1
+		}
+	}
+	changed := 0
+	for _, f := range todo {
+		if was, err := files.ReadFile(f.path); err == nil && bytes.Equal(was, f.data) {
+			continue
+		}
+		if err := durable.WriteReadable(f.path, f.data); err != nil {
+			fmt.Fprintf(stderr, "%v\n", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "%s, %s: installed\n", f.path, f.what)
+		changed++
+	}
+	switch {
+	case changed == 0:
+		fmt.Fprintln(stdout, "Nothing has changed: the server has all of it already")
+	case len(signed.Certificates) > 0:
+		fmt.Fprintln(stdout, "The server uses its certificate once it is restarted: sudo systemctl restart upkeep-server")
+	}
+	return 0
+}
+
+// checkDir checks the directory of the server's certificate, and says how to make it when it isn't there.
+func checkDir(files agentconfig.Files, dir string) error {
+	err := files.CheckDir(dir)
+	if errors.Is(err, agentconfig.ErrNotExist) {
+		return fmt.Errorf("%w: make it, root's, mode 0755", err)
+	}
+	return err
 }

@@ -54,7 +54,12 @@ func WriteJSON(path string, v any) error {
 func WriteFile(path string, data []byte) error { return WriteFileFor(path, data, -1) }
 
 // WriteFileFor is WriteFile for the user uid, who owns the file from the start. With -1 it is the caller's.
-func WriteFileFor(path string, data []byte, uid int) error {
+func WriteFileFor(path string, data []byte, uid int) error { return write(path, data, uid, 0o600) }
+
+// WriteReadable is WriteFile for a file that everybody may read, such as a certificate.
+func WriteReadable(path string, data []byte) error { return write(path, data, -1, 0o644) }
+
+func write(path string, data []byte, uid int, perm os.FileMode) error {
 	tmp := path + ".tmp"
 	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
@@ -62,6 +67,9 @@ func WriteFileFor(path string, data []byte, uid int) error {
 	}
 	if uid >= 0 {
 		err = f.Chown(uid, -1)
+	}
+	if err == nil && perm != 0o600 {
+		err = f.Chmod(perm) // whatever the umask
 	}
 	if err == nil {
 		_, err = f.Write(data)

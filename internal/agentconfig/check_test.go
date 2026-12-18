@@ -1025,7 +1025,7 @@ func TestStateDirectory(t *testing.T) {
 }
 
 // TestInstalledConfig: the agent can't use a config that others can write or replace. A copy elsewhere, such as the one
-// Ansible checks, may be where others can write, and whose it is only gives a warning.
+// a deployment tool checks, may be where others can write, and whose it is only gives a warning.
 func TestInstalledConfig(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "agent.yaml")

@@ -108,7 +108,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <li><a href="#setup">Set up, configure, run</a>
       <ol><li><a href="#who">Who does what where</a></li><li><a href="#schedules">Schedules</a></li><li><a href="#machine">On the machine</a></li><li><a href="#kept">What the agent keeps</a></li><li><a href="#metrics">Metrics and alerts</a></li></ol></li>
     <li><a href="#agent">Installing Upkeep</a>
-      <ol><li><a href="#role">The Ansible role</a></li><li><a href="#config">The agent's config</a></li><li><a href="#check-config">check-config</a></li><li><a href="#server">The server</a></li></ol></li>
+      <ol><li><a href="#install">On each machine</a></li><li><a href="#certificates">Certificates</a></li><li><a href="#config">The agent's config</a></li><li><a href="#check-config">check-config</a></li><li><a href="#server">The server</a></li></ol></li>
     <li><a href="#security">Security</a>
       <ol><li><a href="#safe">What keeps it safe</a></li><li><a href="#waysin">Ways in</a></li></ol></li>
     <li><a href="#failures">When something fails</a></li>
@@ -187,7 +187,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
      +--------+--------+
    agent    agent    agent     one on every machine
      |
-  job scripts and checks       on the machine, installed by Ansible</code></pre>
+  job scripts and checks       on the machine, installed with its files</code></pre>
     <ul>
       <li><b>Upkeep server.</b> Holds the schedules, the web UI, and every run with its output. It can ask an agent to
         run a job by name. It can't say what the job does, and it can't make the agent run it.</li>
@@ -195,7 +195,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
         part that talks to the network and isn't root. Runs each command in its own transient
         systemd unit, never through a shell, streams its output, owns the lease and the reboot, and never listens on a
         port.</li>
-      <li><b>Scripts.</b> The actual work, installed by Ansible: patch with dnf, drain a Kubernetes node, put a Ceph
+      <li><b>Scripts.</b> The actual work, installed with the machine's other files: patch with dnf, drain a Kubernetes node, put a Ceph
         node in maintenance, check a service. The only place that knows any of these tools.</li>
     </ul>
   </div>
@@ -336,7 +336,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <ul>
       <li>A script runs as root, with <code>HOME=/root</code>, <code>USER</code>, <code>LOGNAME</code>,
         <code>PATH</code>, <code>LANG</code> and the <code>UPKEEP_</code> variables. So programs find root's settings,
-        as in a root shell. Let Ansible write the ones a job needs: what somebody once set up by hand is gone when the
+        as in a root shell. Let the deployment write the ones a job needs: what somebody once set up by hand is gone when the
         machine is rebuilt.</li>
       <li>It ends when its own process ends. What it left running in the background is stopped then, which can take
         30 seconds more. If it had to be killed, the step gets a warning. To leave something running, start a systemd unit
@@ -359,7 +359,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
         <code>#!</code> line; or systemd couldn't be reached for a minute</td></tr>
     </table></div>
     <p class="muted">The agent needs systemd 237 or newer and the D-Bus system bus. It is tested on AlmaLinux 9,
-      Ubuntu 24.04 and Debian 13. On Debian and Ubuntu the Ansible role also tells <code>needrestart</code> to leave running commands
+      Ubuntu 24.04 and Debian 13. On Debian and Ubuntu, <code>dist/needrestart/upkeep.conf</code> tells <code>needrestart</code> to leave running commands
       alone: after any apt install it restarts services, and would kill a command that is running at the time.</p>
   </div>
 
@@ -400,7 +400,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
         <code>sudo upkeep run reboot --ignore-reboot-limit</code>;</li>
       <li>another of root's programs keeps the machine from shutting down, as apt does while it installs something.
         <code>systemd-inhibit --list</code> shows it. rpm, and so dnf, does that only with the package
-        <code>rpm-plugin-systemd-inhibit</code>. The Ansible role installs it. Without it the agent may reboot the machine
+        <code>rpm-plugin-systemd-inhibit</code>: install it with the agent. Without it the agent may reboot the machine
         in the middle of a <code>dnf upgrade</code> that somebody else started.</li>
     </ul>
     <p><b>The machine needs that reboot until it has booted again,</b> whoever reboots it. <code>upkeep status</code> shows
@@ -492,8 +492,8 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
 <section class="chapter" id="setup">
   <div class="eyebrow">4</div>
   <h2>Set up, configure, run</h2>
-  <p>Files set Upkeep up, and the UI is where it is run day to day. Upkeep doesn't know what writes those files. A
-    collection for Ansible comes with it; Puppet or an editor works as well.</p>
+  <p>Files set Upkeep up, and the UI is where it is run day to day. Upkeep doesn't know what writes those files:
+    any tool that writes files will do, or an editor.</p>
 
   <div class="sub" id="who">
     <h3>Who does what where</h3>
@@ -639,88 +639,76 @@ patch         #15       2026-12-16 03:02:11  blocked: step post-check, try 120 i
 <section class="chapter" id="agent">
   <div class="eyebrow">5</div>
   <h2>Installing Upkeep</h2>
-  <p>Ansible installs every agent and the Upkeep server, and writes their configs, from the inventory and its variables.
-    Nobody adds an agent by hand or from the UI.</p>
+  <p>Upkeep is installed from files: its programs, their systemd units, a config for each machine, and certificates.
+    Whatever writes the rest of a machine can write them, or a person with an editor. Nobody adds an agent from the UI.
+    The repository's <code>dist/</code> folder has the units. Until there are packages, <code>make build</code> puts
+    the programs in <code>bin/</code>: static files for any of the distributions. <code>upkeep-ca</code> goes where the
+    CA's key is kept, never on the Upkeep server.</p>
 
-  <div class="sub" id="role">
-    <h3>The Ansible role</h3>
-    <p>The collection <code>kabsdk.upkeep</code> is in the repository's <code>ansible/</code> folder. Its role
-      <code>kabsdk.upkeep.agent</code> installs <code>upkeep-agent</code> and writes
-      <code>/etc/upkeep/agent.yaml</code>. The agent checks every new config before it replaces the old one, so a
-      config it can't use is never put in place, and the run fails with the agent's own message. Every run checks the
-      installed config again, and shows the agent's warnings. A run that changes the config shows each job's steps and
-      which of them hold the lease: look there for a <code>lease: true</code> that is missing.</p>
-    <p>The agent runs as the service <code>upkeep-agent</code>, as root, and never listens on a network port. Beside it
-      runs <code>upkeep-connect</code>, as a user of its own, which keeps the connection to the Upkeep server and passes
-      messages between it and the agent's socket. The agent checks every one of them, and gives
-      <code>upkeep-connect</code> the connection's key, never the one that signs lease messages.</p>
-    <p>The role restarts the agent when its program, config, service, certificates, CA or CRL changed, or the program or
-      user of <code>upkeep-connect</code>; a job that is running carries on meanwhile. A new program is checked with the new config before either is
-      put in place, and the run fails, with the agent's own words, if the agent doesn't run afterwards.</p>
-<pre><code><span class="c"># group_vars/all.yml</span>
-upkeep_server_name: patch01.infra.example.com
-upkeep_agent_binary: "{{ playbook_dir }}/bin/upkeep-agent"     <span class="c"># until Upkeep has packages</span>
-upkeep_connect_binary: "{{ playbook_dir }}/bin/upkeep-connect"
-
-<span class="c"># group_vars/ldap.yml: the group block, the same on every member</span>
-upkeep_agent_group:
-  name: ldap
-  members: [ldap01.infra.example.com, ldap02.infra.example.com]
-  peer_check:
-    - [/usr/libexec/upkeep/checks/tcp, "{peer}:636"]
-
-<span class="c"># the jobs</span>
-upkeep_agent_jobs:
-  find-updates:
-    steps:
-      - name: list-updates
-        run: [/usr/libexec/upkeep/jobs/dnf-check]
-        timeout: 5m
-  patch:
-    steps:
-      - name: pre-check
-        run: [/usr/libexec/upkeep/checks/unit-active, slapd.service]
-      - name: patch
-        lease: true                                          <span class="c"># you decide which steps need it</span>
-        run: [/usr/libexec/upkeep/jobs/dnf-patch]
-      - name: reboot
-        lease: true
-        reboot: if_requested
-      - name: post-check
-        lease: true
-        run: [/usr/libexec/upkeep/checks/unit-active, slapd.service]
-        timeout: 2m
-        retry: {every: 30s, for: 1h}</code></pre>
-    <div class="tw"><table>
-      <tr><th>Variable</th><th>Meaning</th></tr>
-      <tr><td><code>upkeep_agent_name</code></td><td>The agent's full DNS name, in lower case. Default: the inventory name. Never read from the machine</td></tr>
-      <tr><td><code>upkeep_server_name</code></td><td>Required. The Upkeep server's full name, as in its certificate</td></tr>
-      <tr><td><code>upkeep_server_address</code></td><td>host:port to dial. Default: the server's name, port 8443</td></tr>
-      <tr><td><code>upkeep_agent_jobs</code></td><td>Required. The jobs, as in <a href="#config">the config</a></td></tr>
-      <tr><td><code>upkeep_agent_group</code></td><td>The group block, set once in group_vars. Empty for a single agent</td></tr>
-      <tr><td><code>upkeep_agent_settings</code></td><td>Anything else in the config, such as <code>reboot_limit</code> or <code>runs</code>. Left out, the defaults apply. Not <code>tls</code> while <code>upkeep_ca_key</code> is set</td></tr>
-      <tr><td><code>upkeep_agent_binary</code></td><td>Required for now: the program on the controller, from <code>make build</code></td></tr>
-      <tr><td><code>upkeep_connect_binary</code></td><td>Required for now: <code>upkeep-connect</code> on the controller, from <code>make build</code></td></tr>
-      <tr><td><code>upkeep_ca_key</code></td><td>The private key of Upkeep's CA, from Vault. With it the role gives the agent its certificates. Empty: none</td></tr>
-      <tr><td><code>upkeep_ca_create</code></td><td>Make the CA's certificate. Only on the first run, with <code>-e upkeep_ca_create=true</code></td></tr>
-      <tr><td><code>upkeep_ca_dir</code></td><td>Where the controller keeps the CA's certificate, the CRL and what it has signed. Default: <code>upkeep-ca</code> beside the inventory. Keep it in git, and commit it after every run that signed or revoked something</td></tr>
-      <tr><td><code>upkeep_revoked_agents</code></td><td>Full names whose certificates are revoked. The play leaves such a machine out. Take a name off only once the machine has been rebuilt</td></tr>
+  <div class="sub" id="install">
+    <h3>On each machine</h3>
+<div class="tw"><table>
+      <tr><th>File</th><th>Owner, mode</th><th>What</th></tr>
+      <tr><td><code>/usr/bin/upkeep-agent</code></td><td>root, 0755</td><td>The agent</td></tr>
+      <tr><td><code>/usr/bin/upkeep</code></td><td>a link to <code>upkeep-agent</code></td><td>The command with which root asks the agent for something</td></tr>
+      <tr><td><code>/usr/bin/upkeep-connect</code></td><td>root, 0755</td><td>Keeps the connection to the Upkeep server</td></tr>
+      <tr><td><code>/etc/systemd/system/upkeep-agent.service</code>, <code>upkeep-connect.service</code></td><td>root, 0644</td><td>From <code>dist/systemd/</code></td></tr>
+      <tr><td><code>/etc/upkeep/agent.yaml</code></td><td>root, 0640</td><td><a href="#config">The agent's config</a></td></tr>
+      <tr><td><code>/etc/upkeep/tls/</code></td><td>root, 0755</td><td>The keys, the certificates, the CA and what it has revoked: see <a href="#certificates">Certificates</a></td></tr>
+      <tr><td><code>/etc/needrestart/conf.d/upkeep.conf</code></td><td>root, 0644</td><td>On Debian and Ubuntu, from <code>dist/needrestart/</code>: after an apt install, needrestart would kill a command that is running</td></tr>
     </table></div>
-    <p><b>Certificates.</b> Each machine makes its two keys itself, and they never leave it: one for the connection, and
-      one for lease messages. The CA on the controller signs a certificate for the machine's own name and that one use,
-      and fails the play if a machine asks for more. A play asks for a new one when 60 days are left, so run it at
-      least once a month. <code>sudo upkeep-agent certificates</code> shows the CA, what it has revoked, and until when
-      each certificate is good. The collection's README shows how to make the CA's key.</p>
-    <p>Set the three CA variables in <code>group_vars/all</code>: the CA's tasks run once for the whole play, and a run
-      fails if a machine has other values. A play also fails on a machine that trusts another CA's certificate, or has a
-      CRL that revokes more than the one in <code>upkeep_ca_dir</code>: that directory is lost or old, and would take
-      back what was revoked. Take the one that is up to date.</p>
-    <p>Install the jobs' scripts before the role runs. <code>ansible-doc -t role kabsdk.upkeep.agent</code> shows every
-      variable.</p>
-    <p class="warn">Ansible reads variables as YAML 1.1, where <code>22:00</code> is the number 1320, <code>0755</code>
-      is 493 and <code>on</code> is true, and a template such as <code>"{{ port }}"</code> gives a number when the
-      variable is one. Quote such arguments and names, and write <code>"{{ port | string }}"</code>. The role
-      refuses the name of a job or a step, or a part of a command, that isn't text, and names it.</p>
+    <p>Also the system user and group <code>upkeep-connect</code>, with no shell and no home. On AlmaLinux and RHEL, the
+      package <code>rpm-plugin-systemd-inhibit</code>, without which the agent may reboot the machine in the middle of a
+      <code>dnf upgrade</code>; on Debian, <code>dbus</code>. Install the jobs' scripts too.</p>
+<pre><code>$ sudo upkeep-agent check-config
+<span class="c"># its certificates: see Certificates</span>
+$ sudo systemctl daemon-reload
+$ sudo systemctl enable --now upkeep-agent upkeep-connect</code></pre>
+    <p>The agent runs as root and never listens on a network port. <code>upkeep-connect</code> runs as its own user,
+      keeps the connection to the Upkeep server and passes messages between it and the agent's socket. The agent checks
+      every one of them, and gives <code>upkeep-connect</code> the connection's key, never the one that signs lease
+      messages.</p>
+    <p>Check a new config before it replaces the old one, with the program that will read it:
+      <code>upkeep-agent check-config agent.yaml.new</code>, or <code>-</code> for stdin. A config the agent can't use is
+      then never put in place. The output shows each job's steps and which of them hold the lease: look there for a
+      <code>lease: true</code> that is missing. Restart the agent when its program, config, service, certificates, CA or
+      CRL changed, or the program or user of <code>upkeep-connect</code>. A job that is running carries on meanwhile.
+      <code>sudo upkeep status</code> says what has changed since the agent started.</p>
+    <p class="warn">YAML 1.1, which many tools write, reads <code>22:00</code> as the number 1320, <code>0755</code> as
+      493 and <code>on</code> as true. Quote such arguments and names. The agent refuses a name, or a part of a command,
+      that isn't text, and names it.</p>
+  </div>
+
+  <div class="sub" id="certificates">
+    <h3>Certificates</h3>
+    <p>Each machine makes its keys itself, and they never leave it: one for the connection, and one for lease messages.
+      <code>upkeep-ca</code> signs a certificate for the machine's own name and one use, for a year, and refuses a
+      request for anything more. What it prints has the CA and its CRL too. The machine checks all of it before it puts it
+      in place: each certificate against its own keys, and the CA and the CRL against those it has. Another CA, or a CRL
+      older than its own, is refused: the CA's folder that they came from is another, or old, and would take back what
+      was revoked.</p>
+<pre><code><span class="c"># once, where the CA's key is kept</span>
+$ upkeep-ca init upkeep-ca --key ~/upkeep-ca.key
+
+<span class="c"># for each machine</span>
+ldap01$ sudo upkeep-agent certificates --requests &gt;ldap01.json
+$ upkeep-ca sign upkeep-ca ldap01.infra.example.com --key ~/upkeep-ca.key &lt;ldap01.json &gt;ldap01.signed
+ldap01$ sudo upkeep-agent certificates --install &lt;ldap01.signed
+ldap01$ sudo systemctl restart upkeep-agent</code></pre>
+    <p>The folder <code>upkeep-ca</code> has <code>ca.pem</code>, <code>crl.pem</code> and every certificate signed. It
+      isn't secret: keep it with the rest of the machines' files, such as in git, and commit it after every sign and
+      revoke. Without it nobody can revoke what was signed. The key is secret, and never goes in the folder.</p>
+    <p>A machine asks for a new certificate when 60 days are left, so run the three steps at least once a month. When
+      nothing is due, <code>--requests</code> prints <code>[]</code>, and the other two bring only a newer CRL. Restart
+      the agent when <code>--install</code> says that it installed something, or that the agent doesn't use all of
+      them yet. Each exits 0 when it did it, 1 when it refused and changed nothing, and 2 when it was called wrongly or
+      couldn't read its input or config.
+      <code>sudo upkeep-agent certificates</code> shows the CA, what it has revoked, and until when each certificate is
+      good.</p>
+    <p><b>Revoking.</b> <code>upkeep-ca revoke upkeep-ca MACHINE --key FILE</code> revokes every certificate of that
+      machine, and signs nothing more for it until it has been rebuilt: then sign with <code>--rebuilt</code>. Run the
+      three steps on every other machine to give it the new CRL, and restart its agent. The server reads it again by
+      itself.</p>
   </div>
 
   <div class="sub" id="config">
@@ -804,44 +792,37 @@ $ sudo upkeep-agent check-config
 
   <div class="sub" id="server">
     <h3>The server</h3>
-    <p>There is one Upkeep server. The role <code>kabsdk.upkeep.server</code> installs <code>upkeep-server</code> and
-      writes <code>/etc/upkeep/server.yaml</code> with the server's name and the agents of the inventory group
-      <code>upkeep_agents</code>. The server takes no agent that isn't in that list, also not one with a good
-      certificate, so run the play on the server when an agent is added or taken out. The role runs on the server
-      alone, whose name in the inventory is the server's name, and fails on any other host.</p>
-<pre><code><span class="c"># site.yml: the agents first, so that they get a new CRL also when the server is down</span>
-- hosts: upkeep_agents
-  become: true
-  roles:
-    - kabsdk.upkeep.agent
-
-- hosts: upkeep_servers
-  become: true
-  roles:
-    - kabsdk.upkeep.server</code></pre>
-    <p>It runs as the service <code>upkeep-server</code>, as the user <code>upkeep-server</code>, and listens on port
-      8443 for the agents; open that port to them alone. It makes its key itself, readable by its own user alone, and
-      the CA signs its certificate for the server's name and use. The role restarts it when its program, config,
-      service, certificate or key changed, also after a run that was cut off before the restart. It reads the CA and
-      the CRL again by itself, and ends the stream of an agent that the CRL revokes. <code>sudo upkeep-server
-      check-config</code> checks its config and files, and <code>sudo upkeep-server certificates</code> says until when
-      its certificate is good.</p>
-    <p>The server's machine can be an agent too, with jobs of its own, such as its patch: put it in
-      <code>upkeep_agents</code> as well, as a single. Both roles give it the same CA and CRL, and its agent connects to
-      the server on the same machine. Its agent has the server's name, and both roles refuse another, so that revoking the
-      name revokes both. A machine restored from a backup has the backup's programs, config and CRL until the play runs on
-      it again: run it once the machine is back.</p>
-    <p>A server that somebody broke into is revoked like an agent: its name in <code>upkeep_revoked_agents</code>, which
-      revokes its agent too, if it is one. The play then leaves it out and asks it for nothing, and the agents get the new CRL and take that machine as the server
-      no more.</p>
-    <div class="tw"><table>
-      <tr><th>Variable</th><th>Meaning</th></tr>
-      <tr><td><code>upkeep_server_name</code></td><td>Required. The server's full DNS name, as the agents dial it</td></tr>
-      <tr><td><code>upkeep_server_binary</code></td><td>Required for now: <code>upkeep-server</code> on the controller, from <code>make build</code></td></tr>
-      <tr><td><code>upkeep_server_agents_group</code></td><td>The inventory group of the agents that the server takes. Default: <code>upkeep_agents</code></td></tr>
-      <tr><td><code>upkeep_server_settings</code></td><td>Anything else in <code>server.yaml</code>, such as <code>listen</code>. Not <code>tls</code> while <code>upkeep_ca_key</code> is set</td></tr>
-      <tr><td><code>upkeep_ca_key</code>, <code>upkeep_ca_dir</code>, <code>upkeep_revoked_agents</code></td><td>The CA, as for the agents, and the same values: set them in <code>group_vars/all</code>. Without <code>upkeep_ca_key</code>, put the certificate and the key, owned by <code>upkeep-server</code>, mode 0600, in <code>/etc/upkeep/tls</code> first</td></tr>
-    </table></div>
+    <p>There is one Upkeep server. It runs as the service <code>upkeep-server</code>, as the system user
+      <code>upkeep-server</code>, and listens on port 8443 for the agents; open that port to them alone. It needs:</p>
+    <ul>
+      <li><code>/usr/bin/upkeep-server</code>, root's, mode 0755, and its unit from <code>dist/systemd/</code>, mode 0644;</li>
+      <li>the system user and group <code>upkeep-server</code>, with no shell and no home;</li>
+      <li><code>/etc/upkeep</code> and <code>/etc/upkeep/tls</code>, root's, mode 0755, so that its user can read in them;</li>
+      <li><code>/etc/upkeep/server.yaml</code>, root's, mode 0644:</li>
+    </ul>
+<pre><code>version: 1
+name: patch01.infra.example.com
+agents:
+  - ldap01.infra.example.com
+  - ldap02.infra.example.com</code></pre>
+    <p>The server takes no agent that isn't in that list, also not one with a good certificate. Restart it when an agent
+      is added or taken out, and when its program, config, service, certificate or key changed. It reads the CA and the
+      CRL again by itself, and ends the stream of an agent that the CRL revokes.</p>
+    <p>It makes its key itself, readable by its own user alone, and gets its certificate, the CA and the CRL as an agent
+      does:</p>
+<pre><code>patch01$ sudo upkeep-server check-config
+patch01$ sudo upkeep-server certificates --requests &gt;patch01.json
+$ upkeep-ca sign upkeep-ca patch01.infra.example.com --server --key ~/upkeep-ca.key &lt;patch01.json &gt;patch01.signed
+patch01$ sudo upkeep-server certificates --install &lt;patch01.signed
+patch01$ sudo systemctl daemon-reload
+patch01$ sudo systemctl enable --now upkeep-server</code></pre>
+    <p><code>sudo upkeep-server check-config</code> checks its config and files, also whether its user can read them,
+      and <code>sudo upkeep-server certificates</code> says until when its certificate is good. Restart it when
+      <code>--install</code> says that it installed its certificate.</p>
+    <p>The server's machine can be an agent too, with jobs of its own, such as its patch, as a single. Its agent has the
+      server's name, so that revoking the name revokes both. A machine restored from a backup has the backup's programs,
+      config and CRL: write them again once it is back. A server that somebody broke into is revoked like an agent; the
+      agents get the new CRL and take that machine as the server no more.</p>
   </div>
 </section>
 
@@ -855,11 +836,11 @@ $ sudo upkeep-agent check-config
       <li><b>Jobs by name only.</b> The Upkeep server can pick a job the agent's config has, and nothing else. A
         hijacked server can start those at a bad moment, or let none run. A job's <a href="#remote-limit">limit</a> says
         when and how often. Without one, that is at any time.</li>
-      <li><b>The agent's config decides.</b> Its jobs, its group and its peers come from Ansible, so the server can't
-        split a group into singles. Whoever has that Ansible has every machine: Upkeep doesn't protect against that.</li>
+      <li><b>The agent's config decides.</b> Its jobs, its group and its peers come from the machine's files, so the
+        server can't split a group into singles. Whoever writes those files has every machine: Upkeep doesn't protect against that.</li>
       <li><b>Checks run on the agent,</b> against its peers' services directly, never through the server.</li>
       <li><b>The agent only connects out,</b> from a process that isn't root. No machine opens a port for Upkeep.</li>
-      <li><b>Each agent has its own certificates, from Ansible.</b> The server doesn't hold the CA, so it can't create
+      <li><b>Each agent has its own certificates.</b> The server doesn't hold the CA, so it can't create
         an identity. One certificate is for the connection and one for lease messages, so whoever breaks into the part
         that connects can't say yes for the machine.</li>
       <li><b>Every member protects itself.</b> A machine goes down only with a yes from each other member, signed with a
@@ -948,35 +929,35 @@ $ sudo upkeep-agent check-config
     <li><b>A machine doesn't come back from its reboot.</b> It answers nobody, so no other member goes down too. Once
       it is back, however late, the run goes on by itself. If it is gone for good, forget its lease on the others, then
       take it <a href="#groups">out of the group</a>.</li>
-    <li><b>A machine is rebuilt.</b> Ansible gives it new keys and certificates under the same name. If it had the group's
+    <li><b>A machine is rebuilt.</b> It makes new keys, and gets new certificates under the same name. If it had the group's
       lease when it was lost, it is blocked within minutes after it is back, until you have looked at it and run
       <code>upkeep unblock</code>.</li>
     <li><b>Somebody has broken into a machine.</b> Whoever has its keys can say yes for it to the others in its group.
       <ol>
         <li>Quarantine it in the UI, and take its name out of its group's <code>members</code>.</li>
-        <li>Put its name in <code>upkeep_revoked_agents</code>, and run the play on all machines. It revokes both its
-          certificates, leaves it out, and gives every other machine the new CRL, and restarts its agent, which reads the
-          CRL when it starts. From then on no member takes its lease messages. Commit <code>upkeep_ca_dir</code>.</li>
-        <li>Rebuild it. Only then take its name off the list, and run the play again. Until then the list is what keeps
-          it from getting new certificates, as root on it can make new keys. The CA signs nothing for its old keys.</li>
+        <li><code>upkeep-ca revoke upkeep-ca MACHINE --key FILE</code> revokes every certificate of it, and commit the
+          folder. Then run the three steps of <a href="#certificates">Certificates</a> on every other machine, which
+          gives it the new CRL, and restart its agent, which reads the CRL when it starts; the server reads it by itself.
+          From then on no member takes its lease messages.</li>
+        <li>Rebuild it, and sign its new requests with <code>--rebuilt</code>. Until then <code>upkeep-ca</code> signs
+          nothing for it, as root on it can make new keys, and it never signs a key that a revoked certificate has.</li>
       </ol></li>
     <li><b>An agent can't use its certificates.</b> <code>check-config</code> warns, and <code>sudo upkeep-agent
       certificates</code> says which and why, such as a clock that is wrong. The agent runs root's jobs all the same.
-      The play fails when a certificate that it has just installed can't be used, so that it doesn't sign new ones on
-      every run.</li>
+      <code>certificates --install</code> refuses one that can't be used, so that none is signed again on every run.</li>
   </ul>
 </section>
 
 <section class="chapter" id="status">
   <div class="eyebrow">8</div>
   <h2>Status</h2>
-  <p>Upkeep is built in increments, each reviewed for security, deployment with Ansible and simple operation. The
+  <p>Upkeep is built in increments, each reviewed for security and simple operation. The
     first goal is one group, safely: two load balancers patched one after the other, with everything tried that can go
     wrong.</p>
   <div class="tw"><table>
     <tr><th>Increment</th><th>Delivers</th></tr>
     <tr><td>Repository and process <span class="tag built">done</span></td><td>The repository, the review process and this site</td></tr>
-    <tr><td>Agent config <span class="tag built">done</span></td><td>The agent's config checked strictly, and the Ansible role that writes it</td></tr>
+    <tr><td>Agent config <span class="tag built">done</span></td><td>The agent's config, checked strictly</td></tr>
     <tr><td>Command runner <span class="tag built">done</span></td><td>Each command in its own transient systemd unit</td></tr>
     <tr><td>Jobs <span class="tag built">done</span></td><td>Steps, exit codes, results, facts, undo, abort and blocked</td></tr>
     <tr><td>The agent as a service <span class="tag built">done</span></td><td><code>upkeep run</code>, <code>watch</code>, <code>abort</code>, <code>unblock</code> and <code>status</code> as root</td></tr>
@@ -985,15 +966,16 @@ $ sudo upkeep-agent check-config
     <tr><td>The lease, as a protocol <span class="tag built">done</span></td><td>How members say yes to each other, with a test that tries every order of events</td></tr>
     <tr><td>Limits and health <span class="tag built">done</span></td><td>How often the server may start a job, and checks that have to stay well for a while</td></tr>
     <tr><td>Groups in the agent <span class="tag built">done</span></td><td>The lease around a run, the peer and shared checks, and taking the lease by hand</td></tr>
-    <tr><td>Certificates <span class="tag built">done</span></td><td>The CA on the controller, each agent's two keys, made on the machine, and revoking</td></tr>
+    <tr><td>Certificates <span class="tag built">done</span></td><td>Upkeep's CA, each agent's two keys, made on the machine, and revoking</td></tr>
     <tr><td>The stream <span class="tag">built</span></td><td>An Upkeep server that passes lease messages on, and <code>upkeep-connect</code>, which keeps the stream to it and isn't root</td></tr>
     <tr><td>The agent on the wire <span class="tag">built</span></td><td>The agent's lease messages through <code>upkeep-connect</code>, signed and checked</td></tr>
-    <tr><td>Installed <span class="tag">built</span></td><td>The Ansible role for the server, and <code>upkeep-connect</code> on every agent, tested with a server and two agents of one group</td></tr>
+    <tr><td>Installed <span class="tag">built</span></td><td>The server, and <code>upkeep-connect</code> on every agent, tested with a server and two agents of one group</td></tr>
     <tr><td>Tried <span class="tag">built</span></td><td>Trials with machines that are killed, restored from an older copy, and cut off</td></tr>
     <tr><td>Metrics <span class="tag">built</span></td><td>The agent's metrics for node_exporter, and the alerts as Prometheus rules</td></tr>
     <tr><td>The first pair <span class="tag">built</span></td><td>The trial on two load balancers, beside a playbook: <code>docs/first-pair.md</code></td></tr>
     <tr><td>Runs, schedules, UI</td><td>Jobs requested by name with live output; schedules; the UI</td></tr>
-    <tr><td>Packages and install</td><td><code>.rpm</code> and <code>.deb</code> packages, and a playbook that installs everything</td></tr>
+    <tr><td>Installed from files <span class="tag">built</span></td><td>The programs, their units and configs as files; <code>upkeep-ca</code>, and <code>certificates --install</code>, which checks all that the CA gives before it puts any in place</td></tr>
+    <tr><td>Packages and install</td><td><code>.rpm</code> and <code>.deb</code> packages with the programs, their units and users</td></tr>
   </table></div>
   <p class="muted">The full list, with what each increment delivers: <code>docs/roadmap.md</code> in the repository.</p>
 </section>
