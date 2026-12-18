@@ -1,0 +1,408 @@
+// Package connect is upkeep-connect: the one part of an agent that speaks to the network (decision 32). It runs as a
+// user of its own, and reads no file of Upkeep's: the agent gives it its settings on the local socket. It keeps a
+// stream to the Upkeep server, passes lease messages both ways, and tells the agent whether it is connected, and if
+// not, why.
+//
+// It checks the server's certificate, which the agent can't, as it never sees the connection. It doesn't check the
+// lease messages: they are sealed, and the agent checks each one it gets (decision 38).
+package connect
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"math/rand/v2"
+	"net"
+	"strconv"
+	"sync"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/keepalive"
+	"google.golang.org/grpc/status"
+
+	"github.com/kabsdk/upkeep/internal/agentconfig"
+	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
+	"github.com/kabsdk/upkeep/internal/identity"
+	"github.com/kabsdk/upkeep/internal/link"
+	"github.com/kabsdk/upkeep/internal/sealed"
+	"github.com/kabsdk/upkeep/internal/version"
+)
+
+const (
+	maxMessage    = 256 << 10        // the longest message that is read from the server, as the server reads the agents'
+	welcomeWithin = 30 * time.Second // after the Hello
+	queue         = 64               // lease messages from the agent that wait for the stream; more are dropped
+	writeWithin   = 10 * time.Second // for the agent to read what upkeep-connect tells it
+	// A stream that lasted this long was a good one: after it, upkeep-connect tries again at once.
+	lasted = time.Minute
+)
+
+// Problem says what is wrong with settings, or "" if nothing is.
+func Problem(s *link.Settings) string {
+	switch {
+	case agentconfig.NameProblem(s.Name) != "":
+		return "this agent's name: " + agentconfig.NameProblem(s.Name)
+	case agentconfig.NameProblem(s.Server) != "":
+		return "the Upkeep server's name: " + agentconfig.NameProblem(s.Server)
+	case s.BootID == "":
+		return "no boot ID"
+	case s.Keepalive < 10*time.Second || s.Keepalive > time.Hour:
+		return fmt.Sprintf("a keepalive of %s; it is from 10s to 1h", s.Keepalive)
+	case s.ReconnectMin < time.Second || s.ReconnectMax < s.ReconnectMin || s.ReconnectMax > time.Hour:
+		return fmt.Sprintf("a wait before connecting again of %s to %s; it is from 1s to 1h, the first no longer than the second",
+			s.ReconnectMin, s.ReconnectMax)
+	}
+	host, port, err := net.SplitHostPort(s.Address)
+	if n, perr := strconv.Atoi(port); err != nil || host == "" || perr != nil || n < 1 || n > 65535 {
+		return fmt.Sprintf("the Upkeep server's address %q isn't host:port", s.Address)
+	}
+	return ""
+}
+
+// client is upkeep-connect's end of the agent's socket.
+type client struct {
+	agent net.Conn
+	log   *slog.Logger
+	now   func() time.Time // for the certificates
+	end   context.CancelCauseFunc
+
+	wmu  sync.Mutex
+	told *link.State // what the agent was told last
+}
+
+// Run serves the agent on its socket until the agent ends the connection, or ctx ends. It says why it ended.
+func Run(ctx context.Context, agent net.Conn, log *slog.Logger) error {
+	return (&client{agent: agent, log: log, now: time.Now}).run(ctx)
+}
+
+func (c *client) run(ctx context.Context) error {
+	ctx, c.end = context.WithCancelCause(ctx)
+	defer c.end(nil)
+	go func() {
+		<-ctx.Done()
+		c.agent.Close() // which ends a read
+	}()
+	r := link.NewReader(c.agent, link.ToConnect, link.KindSettings|link.KindLease)
+	m, err := r.Read()
+	if err != nil {
+		return fmt.Errorf("the agent: %w", err)
+	}
+	if m.Settings == nil {
+		return errors.New("the agent's first message isn't the settings")
+	}
+	settings, leases := make(chan *link.Settings, 1), make(chan *link.Lease, queue)
+	go c.read(r, settings, leases)
+
+	cur, attempt := m.Settings, 0
+	for {
+		since := time.Now()
+		up, next, err := c.session(ctx, cur, settings, leases)
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
+		if next != nil { // connect again at once with the new ones
+			cur, attempt = next, 0
+			continue
+		}
+		if up && time.Since(since) >= lasted {
+			attempt = 0
+		}
+		c.tell(link.State{Why: err.Error()})
+		t := time.NewTimer(wait(cur, attempt, rand.N[time.Duration]))
+		attempt++
+	waiting:
+		for {
+			select {
+			case <-t.C:
+				break waiting
+			case s := <-settings:
+				if *s != *cur {
+					t.Stop()
+					cur, attempt = s, 0
+					break waiting
+				}
+			case <-leases: // nobody would get it, and the protocol asks again (decision 31)
+			case <-ctx.Done():
+				t.Stop()
+				return context.Cause(ctx)
+			}
+		}
+	}
+}
+
+// read reads what the agent sends, until it ends the connection.
+func (c *client) read(r *link.Reader, settings chan *link.Settings, leases chan *link.Lease) {
+	for {
+		m, err := r.Read()
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				err = errors.New("the agent ended the connection")
+			} else {
+				err = fmt.Errorf("the agent: %w", err)
+			}
+			c.end(err)
+			return
+		}
+		switch {
+		case m.Settings != nil:
+			select {
+			case <-settings: // the newer settings count
+			default:
+			}
+			settings <- m.Settings
+		case m.Lease != nil:
+			select {
+			case leases <- m.Lease:
+			default: // the stream doesn't take them as fast as the agent sends them
+			}
+		}
+	}
+}
+
+// write tells the agent something. If it can't, the connection to the agent is over.
+func (c *client) write(m link.Msg) {
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	err := c.agent.SetWriteDeadline(time.Now().Add(writeWithin))
+	if err == nil {
+		err = link.Write(c.agent, m)
+	}
+	if err != nil {
+		c.end(fmt.Errorf("the agent: %w", err))
+	}
+}
+
+// tell tells the agent whether it is connected, when that changed.
+func (c *client) tell(s link.State) {
+	c.wmu.Lock()
+	same := c.told != nil && *c.told == s
+	c.told = &s
+	c.wmu.Unlock()
+	if same {
+		return
+	}
+	if s.Up {
+		c.log.Info("connected to the Upkeep server")
+	} else {
+		c.log.Warn("not connected to the Upkeep server", "why", s.Why)
+	}
+	c.write(link.Msg{State: &s})
+}
+
+// wait is how long to wait before the attempt-th try to connect again: at random between ReconnectMin and a limit that
+// doubles with each attempt, up to ReconnectMax. So agents that lost the server at the same moment don't all come back
+// at the same moment.
+func wait(s *link.Settings, attempt int, random func(time.Duration) time.Duration) time.Duration {
+	top := s.ReconnectMin
+	for range attempt {
+		if top >= s.ReconnectMax/2 {
+			top = s.ReconnectMax
+			break
+		}
+		top *= 2
+	}
+	return s.ReconnectMin + random(top-s.ReconnectMin+1)
+}
+
+// session connects once, and passes messages on until the stream ends, the settings change, or ctx ends. It says whether
+// the server welcomed the agent, and the new settings or why it ended.
+func (c *client) session(ctx context.Context, s *link.Settings, settings chan *link.Settings, leases chan *link.Lease) (bool, *link.Settings, error) {
+	if p := Problem(s); p != "" {
+		return false, nil, errors.New("the agent's settings: " + p)
+	}
+	// What went wrong in the dial or the check of the server's certificate, which gRPC says less plainly.
+	var noted struct {
+		sync.Mutex
+		err      error
+		verified bool // the server's certificate
+	}
+	note := func(err error) error {
+		noted.Lock()
+		defer noted.Unlock()
+		if err != nil {
+			noted.err = err
+		} else {
+			noted.verified = true
+		}
+		return err
+	}
+	why := func(up bool, err error) error {
+		noted.Lock()
+		defer noted.Unlock()
+		switch {
+		case up:
+		case noted.err != nil:
+			return fmt.Errorf("the Upkeep server at %s: %w", s.Address, noted.err)
+		case noted.verified && status.Code(err) == codes.Unavailable:
+			// In TLS 1.3 the server checks the agent's certificate after the agent thinks they are done, and it says
+			// no as it closes the connection, which the agent may see in one of several ways.
+			return fmt.Errorf("the Upkeep server at %s closed the connection before it took the stream; it may refuse this agent's certificate, which its log says (%s)",
+				s.Address, status.Convert(err).Message())
+		}
+		return said(s, err)
+	}
+	creds, err := c.credentials(s, note)
+	if err != nil {
+		return false, nil, err
+	}
+	dial := func(ctx context.Context, addr string) (net.Conn, error) {
+		conn, err := new(net.Dialer).DialContext(ctx, "tcp", addr)
+		if err != nil {
+			return nil, note(err)
+		}
+		return conn, nil
+	}
+	conn, err := grpc.NewClient("dns:///"+s.Address, grpc.WithTransportCredentials(creds), grpc.WithContextDialer(dial),
+		grpc.WithUserAgent("upkeep-connect/"+version.Version),
+		grpc.WithKeepaliveParams(keepalive.ClientParameters{Time: s.Keepalive, Timeout: 20 * time.Second, PermitWithoutStream: true}),
+		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(maxMessage)))
+	if err != nil {
+		return false, nil, err
+	}
+	defer conn.Close()
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	stream, err := upkeepv1.NewUpkeepClient(conn).Session(ctx)
+	if err != nil {
+		return false, nil, why(false, err)
+	}
+	hello := &upkeepv1.Hello{Name: s.Name, BootId: s.BootID, Version: version.Version}
+	if err := stream.Send(&upkeepv1.AgentMsg{Msg: &upkeepv1.AgentMsg_Hello{Hello: hello}}); err != nil {
+		_, err = stream.Recv() // which says why
+		return false, nil, why(false, err)
+	}
+	in, failed := make(chan *upkeepv1.ServerMsg), make(chan error, 1)
+	go func() {
+		for {
+			m, err := stream.Recv()
+			if err != nil {
+				failed <- err
+				return
+			}
+			select {
+			case in <- m:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	welcome := time.NewTimer(welcomeWithin)
+	defer welcome.Stop()
+	for up := false; ; {
+		select {
+		case m := <-in:
+			switch l := m.GetLease(); {
+			case !up && m.GetWelcome() == nil:
+				return false, nil, fmt.Errorf("the Upkeep server at %s doesn't say welcome", s.Address)
+			case !up:
+				up = true
+				c.tell(link.State{Up: true})
+			case l == nil:
+				return up, nil, fmt.Errorf("the Upkeep server at %s sent what isn't a lease message", s.Address)
+			default:
+				if m := fromServer(s.Name, l); m != nil {
+					c.write(link.Msg{Lease: m})
+				} else {
+					c.log.Warn("the Upkeep server sent a lease message for another agent, or too long; dropped", "to", fmt.Sprintf("%q", l.To))
+				}
+			}
+		case l := <-leases:
+			if !up {
+				continue // nobody would get it yet
+			}
+			m := &upkeepv1.LeaseMsg{To: l.To, Body: l.Body, Cert: l.Cert, Sig: l.Sig}
+			if err := stream.Send(&upkeepv1.AgentMsg{Msg: &upkeepv1.AgentMsg_Lease{Lease: m}}); err != nil {
+				for { // Recv says why
+					select {
+					case <-in:
+					case err := <-failed:
+						return up, nil, why(up, err)
+					}
+				}
+			}
+		case err := <-failed:
+			return up, nil, why(up, err)
+		case <-welcome.C:
+			if !up {
+				return false, nil, fmt.Errorf("the Upkeep server at %s didn't say welcome within %s", s.Address, welcomeWithin)
+			}
+		case n := <-settings:
+			if *n != *s {
+				return up, n, nil
+			}
+		case <-ctx.Done():
+			return up, nil, ctx.Err()
+		}
+	}
+}
+
+// fromServer is the lease message from the server that the agent gets, or nil if it isn't for this agent, or too long.
+// The agent checks it again, and its seal, as the server may have been anyone's.
+func fromServer(name string, l *upkeepv1.LeaseMsg) *link.Lease {
+	m := &link.Lease{To: l.To, Message: sealed.Message{Body: l.Body, Cert: l.Cert, Sig: l.Sig}}
+	if l.To != name || m.TooLong() {
+		return nil
+	}
+	return m
+}
+
+// said says in words why a stream ended, as gRPC tells it.
+func said(s *link.Settings, err error) error {
+	if errors.Is(err, io.EOF) {
+		return fmt.Errorf("the Upkeep server at %s ended the stream", s.Address)
+	}
+	return fmt.Errorf("the Upkeep server at %s: %s", s.Address, status.Convert(err).Message())
+}
+
+// credentials are this agent's certificate, and the check of the server's.
+func (c *client) credentials(s *link.Settings, note func(error) error) (credentials.TransportCredentials, error) {
+	ca, err := identity.ReadCA([]byte(s.CA))
+	if err != nil {
+		return nil, fmt.Errorf("the CA's certificates: %w", err)
+	}
+	if err := ca.ReadCRL([]byte(s.CRL)); err != nil {
+		return nil, fmt.Errorf("the CRL: %w", err)
+	}
+	cert, err := identity.ReadCertificate([]byte(s.Cert))
+	if err != nil {
+		return nil, fmt.Errorf("this agent's certificate for the connection: %w", err)
+	}
+	key, err := identity.Key([]byte(s.Key))
+	if err != nil {
+		return nil, fmt.Errorf("this agent's key for the connection: %w", err)
+	}
+	if !key.PublicKey.Equal(cert.PublicKey) {
+		return nil, errors.New("this agent's certificate for the connection is for another key than its key")
+	}
+	if err := ca.Check(cert, s.Name, identity.Connection, c.now()); err != nil {
+		return nil, fmt.Errorf("this agent's certificate for the connection: %w", err)
+	}
+	return credentials.NewTLS(&tls.Config{
+		MinVersion:   tls.VersionTLS13,
+		Certificates: []tls.Certificate{{Certificate: [][]byte{cert.Raw}, PrivateKey: key, Leaf: cert}},
+		ServerName:   s.Server,
+		// Go's own check is off, and VerifyConnection makes Upkeep's, as the server does with the agent's: Go's would
+		// take a certificate for any use, and say less plainly what is wrong with it.
+		InsecureSkipVerify: true,
+		VerifyConnection: func(cs tls.ConnectionState) error {
+			if len(cs.PeerCertificates) == 0 {
+				return note(errors.New("the server has no certificate"))
+			}
+			server := cs.PeerCertificates[0]
+			err := ca.Check(server, s.Server, identity.Server, c.now())
+			if err == nil {
+				err = ca.SaysWhatItRevoked(server)
+			}
+			if err != nil {
+				err = fmt.Errorf("its certificate: %w", err)
+			}
+			return note(err)
+		},
+	}), nil
+}

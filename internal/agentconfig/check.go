@@ -225,9 +225,10 @@ func check(c *Config, f Files, r *Report) {
 	}
 	checkServer(c, r)
 	c.identity(f, r)
-	checkPositive(r, "connection.keepalive", c.Connection.Keepalive)
-	checkPositive(r, "connection.reconnect_min", c.Connection.ReconnectMin)
-	checkPositive(r, "connection.reconnect_max", c.Connection.ReconnectMax)
+	// As upkeep-connect takes them. gRPC pings no more often than every 10 seconds, and the Upkeep server takes that.
+	checkBetween(r, "connection.keepalive", c.Connection.Keepalive, 10*time.Second, time.Hour)
+	checkBetween(r, "connection.reconnect_min", c.Connection.ReconnectMin, time.Second, time.Hour)
+	checkBetween(r, "connection.reconnect_max", c.Connection.ReconnectMax, time.Second, time.Hour)
 	if c.Connection.ReconnectMax.Duration < c.Connection.ReconnectMin.Duration {
 		r.problem("connection.reconnect_max", "%s is less than reconnect_min, %s", c.Connection.ReconnectMax,
 			c.Connection.ReconnectMin)
@@ -247,6 +248,9 @@ func check(c *Config, f Files, r *Report) {
 	}
 	r.flushPrograms()
 }
+
+// NameProblem says what is wrong with name as a machine's full, lower-case DNS name, or "".
+func NameProblem(name string) string { return fqdnProblem(name) }
 
 // fqdnProblem says what is wrong with name as a full, lower-case DNS name, or "".
 func fqdnProblem(name string) string {
@@ -300,6 +304,12 @@ func checkServer(c *Config, r *Report) {
 func checkPositive(r *Report, field string, d Duration) {
 	if d.Duration <= 0 {
 		r.problem(field, "must be longer than 0")
+	}
+}
+
+func checkBetween(r *Report, field string, d Duration, least, most time.Duration) {
+	if d.Duration < least || d.Duration > most {
+		r.problem(field, "%s; it is from %s to %s", d, Duration{Duration: least}, Duration{Duration: most})
 	}
 }
 

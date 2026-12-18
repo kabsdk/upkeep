@@ -72,10 +72,13 @@ tls:
                                       # A newer CRL that the Upkeep server
                                       # passes on replaces it, if the CA signed it.
 
+# How upkeep-connect keeps the stream to the Upkeep server.
 connection:
-  keepalive: 20s                      # HTTP/2 ping interval
-  reconnect_min: 1s                   # backoff after a dropped stream, with
-  reconnect_max: 60s                  # random jitter between these two
+  keepalive: 20s                      # how often it pings: from 10s to 1h
+  reconnect_min: 1s                   # after a dropped stream, it waits at
+  reconnect_max: 60s                  # random between reconnect_min and a
+                                      # limit that doubles each time, up to
+                                      # reconnect_max. Each from 1s to 1h.
 
 # The timeout of each of the group's peer and shared checks.
 check_timeout: 2m

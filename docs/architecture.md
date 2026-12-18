@@ -707,8 +707,32 @@ what led to the reboot is gone. How every run ended is still in `/var/lib/upkeep
   and not the one that signs lease messages.
 - A request names a job. It has no field for a command or an argument, so the
   protocol can't express "run this".
-- Keepalive pings hold the stream open. The agent reconnects with a random
-  backoff.
+- **Who connects** ([decision 39](decisions.md)). Both ends use TLS 1.3 alone.
+  The Upkeep server takes a connection only with a certificate from the CA for
+  the connection, for one name, not revoked, and with a CRL of the CA that
+  signed it. On the stream, the name must be in its list of agents, and the
+  first message a `Hello` with that name, within 30 seconds. `upkeep-connect`
+  takes only a certificate from the CA for the Upkeep server, for
+  `upkeep_server.name`, that isn't revoked.
+- **While it is connected.** The server reads its CA and CRL again when they
+  change, looking every 30 seconds, and ends the stream of an agent whose
+  certificate is revoked or has expired. A newer stream under the same name ends
+  the older one, which may be what a cut network left behind.
+- **Lease messages.** The server passes each one on to the agent named in `to`,
+  if that agent is connected, and reads nothing else of it. It drops one for an
+  agent that isn't connected or isn't in its list, one for its sender, one that
+  is too long, and what an agent sends beyond 20 a second after a burst of 100.
+  At most 64 wait for an agent that doesn't take them. The journal says what was
+  dropped, at most once a minute for each sender.
+- **`upkeep-connect` tells the agent whether it is connected,** and if not, why,
+  in words, such as "the Upkeep server at patch01:8443: dial tcp ...: connection
+  refused".
+- Keepalive pings, every `connection.keepalive`, hold the stream open. After a
+  dropped stream, `upkeep-connect` waits at random between `reconnect_min` and a
+  limit that doubles each time, up to `reconnect_max`, so that agents that lost
+  the server together don't all come back together. After a stream that lasted
+  a minute, it starts again from `reconnect_min`. New settings from the agent
+  connect again at once.
 
 ```proto
 service Upkeep {
@@ -1196,6 +1220,26 @@ the agents. When it is down, jobs wait and nothing breaks. It runs its own
 
 If Upkeep ever needs HA, it will be three nodes with a quorum store (etcd or
 Raft), never two. Two nodes can't tell a dead peer from a cut network.
+
+Its config is `/etc/upkeep/server.yaml`, read as strictly as the agent's.
+`upkeep-server check-config` checks it. So far it has:
+
+```yaml
+version: 1
+name: patch01.infra.aslot-int.dk   # the server's name, as in its certificate
+listen: ":8443"                     # where agents connect: an IP address, or
+                                    # none for all, and a port
+tls:                                # these files unless it says otherwise
+  cert: /etc/upkeep/tls/server.pem
+  key: /etc/upkeep/tls/server.key   # readable by its owner only
+  ca: /etc/upkeep/tls/ca.pem
+  crl: /etc/upkeep/tls/crl.pem
+agents:                             # who may connect, by agent_name
+  - ldap01.infra.aslot-int.dk
+  - ldap02.infra.aslot-int.dk
+```
+
+The list of agents is read when the server starts.
 
 ## Certificates and revocation
 

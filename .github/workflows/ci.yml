@@ -25,6 +25,11 @@ jobs:
           ansible-galaxy collection install 'community.crypto:==3.0.0'
           echo "$HOME/go/bin" >> "$GITHUB_PATH"
       - run: make check
+      - name: The checked-in Go code of the protocol is what proto/ makes
+        run: |
+          make proto
+          git status --porcelain -- internal/api proto
+          test -z "$(git status --porcelain -- internal/api proto)"
 
   ansible:
     runs-on: ubuntu-24.04

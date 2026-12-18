@@ -8,7 +8,7 @@ STATICCHECK ?= $(shell command -v staticcheck 2>/dev/null || ls $(HOME)/go/bin/s
 DOCS_PORT   ?= 8088
 GO_FILES     = $(shell find . -name '*.go' -not -path './.cache/*' -not -path './ansible/.ansible/*')
 
-.PHONY: build test vet fmt-check lint ansible-lint check ansible-test systemd-test docs
+.PHONY: build test vet fmt-check lint ansible-lint check ansible-test systemd-test docs proto
 
 build:
 	$(GO) build -trimpath -o bin/ ./cmd/...
@@ -27,6 +27,10 @@ lint:
 	@if [ -n "$(STATICCHECK)" ]; then $(STATICCHECK) ./...; else echo "staticcheck is not installed: skipped"; fi
 ansible-lint:
 	@if [ -d ansible ]; then cd ansible && ansible-lint --profile production; fi
+
+# The Go code of the protocol, from proto/, with a pinned protoc. Only after a change to a .proto file.
+proto:
+	bash tools/proto.sh
 
 # Everything a pull request must pass.
 check: fmt-check test lint ansible-lint

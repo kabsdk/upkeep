@@ -191,7 +191,8 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <ul>
       <li><b>Upkeep server.</b> Holds the schedules, the web UI, and every run with its output. It can ask an agent to
         run a job by name. It can't say what the job does, and it can't make the agent run it.</li>
-      <li><b>Agent.</b> Dials the Upkeep server and keeps one stream open. Runs each command in its own transient
+      <li><b>Agent.</b> Dials the Upkeep server and keeps one stream open, through <code>upkeep-connect</code>, its
+        part that talks to the network and isn't root. Runs each command in its own transient
         systemd unit, never through a shell, streams its output, owns the lease and the reboot, and never listens on a
         port.</li>
       <li><b>Scripts.</b> The actual work, installed by Ansible: patch with dnf, drain a Kubernetes node, put a Ceph
@@ -792,7 +793,8 @@ $ sudo upkeep-agent check-config
       script prints a password, so let scripts read secrets from a file and never print them.</p>
     <p>The agent port serves only the agents' stream, and the people port never asks for a client certificate.
       Agents' certificates are for client use only, and the server's for server use only, so a stolen agent key can
-      neither call the API nor pose as the server.</p>
+      neither call the API nor pose as the server. When the CRL on the Upkeep server changes, it reads it within 30
+      seconds, and ends the stream of every agent that it revokes.</p>
   </div>
 </section>
 
@@ -877,7 +879,9 @@ $ sudo upkeep-agent check-config
     <tr><td>Limits and health <span class="tag built">done</span></td><td>How often the server may start a job, and checks that have to stay well for a while</td></tr>
     <tr><td>Groups in the agent <span class="tag built">done</span></td><td>The lease around a run, the peer and shared checks, and taking the lease by hand</td></tr>
     <tr><td>Certificates <span class="tag built">done</span></td><td>The CA on the controller, each agent's two keys, made on the machine, and revoking</td></tr>
-    <tr><td>Connection</td><td>An Upkeep server that passes lease messages on</td></tr>
+    <tr><td>The stream <span class="tag built">done</span></td><td>An Upkeep server that passes lease messages on, and <code>upkeep-connect</code>, which keeps the stream to it and isn't root</td></tr>
+    <tr><td>The agent on the wire</td><td>The agent's lease messages through <code>upkeep-connect</code>, signed and checked</td></tr>
+    <tr><td>Installed and tried</td><td>The Ansible role for the server, <code>upkeep-connect</code> on every agent, and trials with machines that are cut off</td></tr>
     <tr><td>Metrics, the first pair</td><td>Alerts, and the trial on two load balancers</td></tr>
     <tr><td>Runs, schedules, UI</td><td>Jobs requested by name with live output; schedules; the UI</td></tr>
     <tr><td>Packages and install</td><td><code>.rpm</code> and <code>.deb</code> packages, and a playbook that installs everything</td></tr>

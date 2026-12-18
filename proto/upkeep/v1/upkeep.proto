@@ -1,0 +1,53 @@
+// The protocol between upkeep-connect, on each machine, and the Upkeep server. The agent's root process never reads it:
+// upkeep-connect passes on what the agent may hear, over a local socket of its own (decision 32).
+//
+// Make the Go code again with `make proto` after a change.
+syntax = "proto3";
+
+package upkeep.v1;
+
+option go_package = "github.com/kabsdk/upkeep/internal/api/upkeepv1;upkeepv1";
+
+service Upkeep {
+  // One stream for each agent, opened by its upkeep-connect, for as long as it is connected. The first message is a
+  // Hello, and the server answers it with a Welcome, or ends the stream and says why.
+  rpc Session(stream AgentMsg) returns (stream ServerMsg);
+}
+
+// What an agent sends. More kinds come with the increments that need them: Accepted, Refused, StepStarted, Output,
+// StepEnded, Facts and RunEnded.
+message AgentMsg {
+  oneof msg {
+    Hello hello = 1;
+    LeaseMsg lease = 2;
+  }
+}
+
+// What the Upkeep server sends. Later also JobRequest, Abort, Ack and Crl.
+message ServerMsg {
+  oneof msg {
+    Welcome welcome = 1;
+    LeaseMsg lease = 2;
+  }
+}
+
+// Who the agent is: the name in its certificate, which has to be the same, and the boot it is in.
+message Hello {
+  string name = 1;
+  string boot_id = 2;
+  string version = 3;
+}
+
+// The server takes the agent.
+message Welcome {
+  string version = 1;
+}
+
+// A lease message, sealed by its sender (decision 38). The server passes it on to the agent named in `to`, and reads
+// nothing else of it. The agent that gets it checks the seal, and that it is for itself.
+message LeaseMsg {
+  string to = 1;
+  bytes body = 2;
+  bytes cert = 3;
+  bytes sig = 4;
+}
