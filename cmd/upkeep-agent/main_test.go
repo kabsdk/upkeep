@@ -87,7 +87,7 @@ func TestCheckConfigOK(t *testing.T) {
 		path + ": ok\n",
 		"  agent   web01.infra.example.com\n",
 		"  server  patch01.infra.example.com at patch01.infra.example.com:8443\n",
-		"  group   web: 2 members, keeper web01.infra.example.com, hash ",
+		"  group   web: web01.infra.example.com, web02.infra.example.com; hash ",
 		"  jobs    find-updates  list; never with the lease\n",
 		"          local-only    list; never with the lease; remote: false\n",
 		"          patch         pre-check; with the lease: patch, reboot (if requested), post-check; then: report; point of no return: patch\n",

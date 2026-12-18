@@ -1,0 +1,424 @@
+// Package lease lets one member of a group be down at a time (decision 31, and "Groups and leases" in
+// docs/architecture.md).
+//
+// The lease is every other member's yes. Before a machine may go down, it writes down that it wants to, and asks every
+// other member. A member says yes only if it neither has the lease nor wants it, and first writes down whom it says yes
+// to. When the machine is healthy again, it writes down that its lease is over, and says so to whoever asks.
+//
+// Until a member has heard that a lease it has noted is over, it says yes to nobody and doesn't get the lease itself. It
+// asks the machine whose lease it is. So a machine that has lost its files hears from any other member that it had the
+// lease.
+//
+// A machine has the lease only as long as it knows that for sure. After a boot it may be one that was restored, and its
+// lease long over. So it says no to everybody, and asks them all again.
+//
+// Machine only decides. It sends and writes nothing itself, so the test that tries every order of events runs the code
+// that the agent runs. Use it through Do, which has its State on the disk before anything that it gave is sent or is
+// acted on.
+//
+// What it relies on is in docs/architecture.md too:
+//   - A message is from the machine that it says it is from.
+//   - From when a machine asks for the lease until it is over, at most one machine of the group loses its State or gets an
+//     older one back, and that one boots when it does.
+//   - While a machine has the lease, it stays in the group, and no other that has one comes in.
+//
+// It relies on nothing else. Messages may be lost, late, doubled or in any order, because the Upkeep server passes them
+// on, and that may be in somebody else's hands.
+package lease
+
+import (
+	"fmt"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/kabsdk/upkeep/internal/runner"
+)
+
+// Lease is one time that a machine has the lease, or wants it.
+type Lease struct {
+	ID    string       `json:"id"`  // random: no two are ever the same
+	Run   runner.RunID `json:"run"` // what it is for
+	By    string       `json:"by"`  // who asked for that run
+	Since time.Time    `json:"since"`
+}
+
+// ByHand is the job of a lease that root took to work on the machine (decision 33).
+const ByHand = "lease"
+
+// purpose is what a lease is for, as a person reads it.
+func (l Lease) purpose() string {
+	if l.Run.Job == ByHand {
+		return "to work on it by hand"
+	}
+	return "for " + l.Run.Title()
+}
+
+// State is what a machine knows about leases, as it is in lease.json. All of it is in one file, so that it is never half
+// written.
+type State struct {
+	Format int    `json:"format"`
+	BootID string `json:"boot_id"` // the machine's, when Mine was written
+	// The lease that this machine has or wants. While it is here, the machine says no to everybody.
+	Mine *Lease `json:"mine,omitempty"`
+	// Every other member has said yes to Mine, and the machine hasn't booted since.
+	Held bool `json:"held,omitempty"`
+	// The machine had the lease, or may have had it, before it booted or lost its files, and asks for it again. It may be
+	// half changed, so it doesn't give up.
+	Again bool `json:"again,omitempty"`
+	// The IDs that Mine had before that. They aren't over: if this machine loses its files now, a member that has noted one
+	// of them is the only one to know.
+	Instead []string `json:"instead,omitempty"`
+	// The IDs of this machine's last leases that are over, the newest last.
+	Past []string `json:"past,omitempty"`
+	// The last lease of each other member that this machine said yes to, until it has heard that it is over.
+	Notes map[string]Lease `json:"notes,omitempty"`
+}
+
+const (
+	// Format is that of the State that this version of the agent writes.
+	Format = 1
+	// maxPast is how many leases a machine remembers, also those that it asked for and didn't get. If another member is
+	// away while this one asks more often than that, it may still have noted an older one. Then this machine takes that
+	// for one that it has forgotten, which is safe, and a nuisance.
+	maxPast = 1000
+)
+
+// Kind says what a Message is.
+type Kind string
+
+// The kinds of messages.
+const (
+	Ask  Kind = "ask"  // may I have this lease?
+	Yes  Kind = "yes"  // the answer to one Ask
+	No   Kind = "no"   // the same
+	Open Kind = "open" // I have noted this lease of yours; is it over?
+	Over Kind = "over" // this lease of mine is over
+)
+
+// Message is what one member tells another.
+type Message struct {
+	Kind  Kind   `json:"kind"`
+	Block string `json:"block"` // the hash of the sender's group block
+	From  string `json:"from"`
+	To    string `json:"to"`
+	Lease Lease  `json:"lease"` // the one that it is about; for Yes and No the one that was asked for
+	// Ask: the IDs that the same lease had before: see State.Instead.
+	Instead []string `json:"instead,omitempty"`
+
+	// No: the lease that stands in the way, and whose it is. Either the sender has or wants it, and Held says which; or
+	// the sender has noted it. Without one, the sender's group block is another.
+	Has   *Lease `json:"has,omitempty"`
+	Whose string `json:"whose,omitempty"`
+	Held  bool   `json:"held,omitempty"`
+}
+
+var (
+	leaseID = regexp.MustCompile(`^[a-z0-9]{1,64}$`)
+	jobName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
+)
+
+// sound says whether a lease that came in a message is one that a machine can have made. What is in it is shown to
+// people, and what a script or a terminal could take for more than text has no place there.
+func (l Lease) sound() bool {
+	return leaseID.MatchString(l.ID) && jobName.MatchString(l.Run.Job) && len(l.By) <= 200 && utf8.ValidString(l.By) &&
+		!strings.ContainsFunc(l.By, func(c rune) bool { return !unicode.IsPrint(c) })
+}
+
+// Group is what a machine has to know about its group.
+type Group struct {
+	Members []string
+	Block   string // the hash of the group block, with its name and its members
+}
+
+// Machine is one member of a group.
+type Machine struct {
+	Me     string
+	BootID string
+	Group  Group
+	State  State
+	NewID  func() string     // gives the next lease its ID: random, and never the same twice
+	yes    map[string]bool   // who has said yes to State.Mine, as far as this process has heard
+	waits  map[string]string // what each of the others that said no waits for
+}
+
+// Do changes a machine, such as with Take, and has write put its State on the disk if that has changed. If it can't,
+// nothing has happened: the message is lost, and whoever sent it sends it again.
+func (m *Machine) Do(what func(*Machine) Out, write func(State) error) (Out, error) {
+	was := *m
+	was.State, was.yes, was.waits = m.State.clone(), maps.Clone(m.yes), maps.Clone(m.waits)
+	out := what(m)
+	if out.Changed {
+		if err := write(m.State); err != nil {
+			*m = was
+			return Out{}, err
+		}
+	}
+	return out, nil
+}
+
+func (s State) clone() State {
+	if s.Mine != nil {
+		l := *s.Mine
+		s.Mine = &l
+	}
+	s.Notes, s.Past, s.Instead = maps.Clone(s.Notes), slices.Clone(s.Past), slices.Clone(s.Instead)
+	return s
+}
+
+// Out is what comes of something: what to write down, then what to send.
+type Out struct {
+	Changed bool // State has to be written down before anything else happens: see Do
+	Send    []Message
+	Got     bool // the machine has the lease now
+	// Why it can't have it now. If it only wants it, it gives up, and whoever uses it calls Done. If it asks Again, nothing
+	// more may run on it until somebody has looked.
+	Refused string
+	// The machine had the lease when it lost its State, or may have had it. So it asks for it Again, and nothing may run on
+	// it until somebody has looked.
+	Forgot bool
+}
+
+func (m *Machine) others() []string {
+	return slices.DeleteFunc(slices.Clone(m.Group.Members), func(o string) bool { return o == m.Me })
+}
+
+// message starts one about a lease.
+func (m *Machine) message(k Kind, to string, l Lease) Message {
+	return Message{Kind: k, Block: m.Group.Block, From: m.Me, To: to, Lease: l}
+}
+
+// open are the members with a lease that this machine has noted, and hasn't heard is over. One that was taken out of the
+// group doesn't count: whoever did that says that it is gone, or has no lease.
+func (m *Machine) open() []string {
+	return slices.DeleteFunc(m.others(), func(o string) bool { _, ok := m.State.Notes[o]; return !ok })
+}
+
+// Opens asks the other members about their leases that this machine has noted. Send them now and then, and when the agent
+// has connected: a message may have been lost, and a machine that was rebuilt while it had the lease hears of it so.
+func (m *Machine) Opens() []Message {
+	var all []Message
+	for _, o := range m.open() {
+		all = append(all, m.message(Open, o, m.State.Notes[o]))
+	}
+	return all
+}
+
+// Start is for a process that has just read the State.
+//
+// Within one boot, a machine that has the lease still has it. One that only wanted it doesn't any more: what it heard is
+// gone, and whoever wants the lease asks anew.
+//
+// After a boot the State may be from a backup, and the lease long over. So the machine asks for it Again. If it only
+// wanted it, it may have got it after that backup, so somebody has to look.
+func (m *Machine) Start() Out {
+	switch {
+	case m.State.Mine == nil:
+		return Out{}
+	case m.State.BootID != m.BootID:
+		had := m.State.Held || m.State.Again
+		out := m.again(*m.State.Mine)
+		out.Forgot = !had
+		return out
+	case m.State.Held:
+		return Out{}
+	case m.State.Again:
+		m.yes, m.waits = map[string]bool{}, map[string]string{}
+		return Out{Send: m.Asks()}
+	}
+	return m.Done()
+}
+
+// Want begins to ask for the lease. The machine may not have it or want it already.
+func (m *Machine) Want(run runner.RunID, by string, now time.Time) Out {
+	return m.want(Lease{Run: run, By: by, Since: now})
+}
+
+func (m *Machine) want(l Lease) Out {
+	l.ID = m.NewID()
+	m.State.Mine, m.State.Held, m.State.BootID, m.yes, m.waits = &l, false, m.BootID, map[string]bool{}, map[string]string{}
+	out := m.all() // there may be nobody to ask
+	out.Changed, out.Send = true, m.Asks()
+	return out
+}
+
+// again asks anew for a lease that the machine had, or may have had. Others may have had the lease since, so the answers
+// that it got then don't count, and it gets a new ID. Until it is over, the machine says no to everybody.
+func (m *Machine) again(l Lease) Out {
+	if m.State.Mine != nil && m.State.Mine.ID != l.ID {
+		m.State.Instead = append(m.State.Instead, m.State.Mine.ID)
+	}
+	m.State.Instead = append(m.State.Instead, l.ID)
+	m.State.Again = true
+	return m.want(l)
+}
+
+// Asks is what to send, again and again until the machine has the lease or gives up: an Ask to every member that hasn't
+// said yes, and Opens.
+func (m *Machine) Asks() []Message {
+	if m.State.Mine == nil || m.State.Held {
+		return nil
+	}
+	all := m.Opens()
+	for _, o := range m.silent() {
+		ask := m.message(Ask, o, *m.State.Mine)
+		ask.Instead = slices.Clone(m.State.Instead)
+		all = append(all, ask)
+	}
+	return all
+}
+
+// silent are the members that haven't said yes.
+func (m *Machine) silent() []string {
+	return slices.DeleteFunc(m.others(), func(o string) bool { return m.yes[o] })
+}
+
+// Waits says what the machine still waits for while it asks, for a run that gives up.
+func (m *Machine) Waits() string {
+	var all, mute []string
+	for _, o := range m.silent() {
+		if why := m.waits[o]; why != "" {
+			all = append(all, why)
+		} else {
+			mute = append(mute, o)
+		}
+	}
+	if len(mute) > 0 {
+		all = slices.Insert(all, 0, strings.Join(mute, " and ")+" didn't answer")
+	}
+	for _, o := range m.open() {
+		if m.yes[o] {
+			all = append(all, fmt.Sprintf("%s didn't say whether its lease %s is over", o, m.State.Notes[o].purpose()))
+		}
+	}
+	return strings.Join(all, "; ")
+}
+
+// Done says that the machine's lease is over, or that it doesn't want it any more. Only call it for a lease that it had
+// once the machine is known to be healthy.
+func (m *Machine) Done() Out {
+	if m.State.Mine == nil {
+		return Out{}
+	}
+	out, l, ids := Out{Changed: true}, *m.State.Mine, append(slices.Clone(m.State.Instead), m.State.Mine.ID)
+	m.over(ids)
+	m.State.Mine, m.State.Held, m.State.Again, m.State.Instead, m.yes, m.waits = nil, false, false, nil, nil, nil
+	for _, o := range m.others() {
+		for _, l.ID = range ids {
+			out.Send = append(out.Send, m.message(Over, o, l))
+		}
+	}
+	return out
+}
+
+// over notes that leases of this machine's are over.
+func (m *Machine) over(ids []string) {
+	past := append(slices.Clone(m.State.Past), ids...)
+	m.State.Past = past[max(0, len(past)-maxPast):]
+}
+
+// Take takes in a message from another machine.
+func (m *Machine) Take(msg Message) Out {
+	if msg.To != m.Me || msg.From == m.Me || !msg.Lease.sound() ||
+		msg.Has != nil && !(msg.Has.sound() && slices.Contains(m.Group.Members, msg.Whose)) {
+		return Out{}
+	}
+	member := slices.Contains(m.Group.Members, msg.From)
+	if msg.Kind == Ask {
+		return m.asked(msg, member)
+	}
+	if !member {
+		return Out{}
+	}
+	switch msg.Kind {
+	case Yes, No:
+		return m.answered(msg)
+	case Open:
+		return m.askedAbout(msg)
+	case Over:
+		if l, ok := m.State.Notes[msg.From]; ok && l.ID == msg.Lease.ID {
+			delete(m.State.Notes, msg.From)
+			out := m.all()
+			out.Changed = true
+			return out
+		}
+	}
+	return Out{}
+}
+
+func (m *Machine) asked(msg Message, member bool) Out {
+	no := m.message(No, msg.From, msg.Lease)
+	if !member || msg.Block != m.Group.Block {
+		return Out{Send: []Message{no}}
+	}
+	if m.State.Mine != nil {
+		no.Has, no.Whose, no.Held = m.State.Mine, m.Me, m.State.Held || m.State.Again
+		return Out{Send: []Message{no}}
+	}
+	if m.State.Notes[msg.From].ID == msg.Lease.ID { // it asks again
+		return Out{Send: []Message{m.message(Yes, msg.From, msg.Lease)}}
+	}
+	same := func(o string) bool { return o == msg.From && slices.Contains(msg.Instead, m.State.Notes[o].ID) }
+	if open := slices.DeleteFunc(m.open(), same); len(open) > 0 {
+		l := m.State.Notes[open[0]]
+		no.Has, no.Whose = &l, open[0]
+		return Out{Send: append([]Message{no}, m.Opens()...)}
+	}
+	if m.State.Notes == nil {
+		m.State.Notes = map[string]Lease{}
+	}
+	m.State.Notes[msg.From] = msg.Lease
+	return Out{Changed: true, Send: []Message{m.message(Yes, msg.From, msg.Lease)}}
+}
+
+func (m *Machine) answered(msg Message) Out {
+	mine := m.State.Mine
+	if mine == nil || m.State.Held || mine.ID != msg.Lease.ID || m.yes[msg.From] {
+		return Out{} // the answer to another question
+	}
+	if msg.Kind == Yes {
+		m.yes[msg.From] = true
+		return m.all()
+	}
+	has := msg.Has
+	switch {
+	case has == nil:
+		return Out{Refused: fmt.Sprintf("the group block in the config of %s isn't the same as this machine's. `upkeep-agent check-config` shows "+
+			"each one's hash; an agent uses a new config once it has been restarted", msg.From)}
+	case msg.Whose != msg.From:
+		m.waits[msg.From] = fmt.Sprintf("%s hasn't heard whether the lease that %s got %s is over", msg.From, msg.Whose, has.purpose())
+	case msg.Held:
+		return Out{Refused: fmt.Sprintf("%s has it since %s, %s, asked for by %s", msg.From, has.Since.Local().Format(time.DateTime), has.purpose(), has.By)}
+	case !m.State.Again && slices.Index(m.Group.Members, m.Me) > slices.Index(m.Group.Members, msg.From):
+		return Out{Refused: fmt.Sprintf("%s asks for it too, %s, and comes first in the group's members", msg.From, has.purpose())}
+	}
+	return Out{} // if both ask, this machine comes first, or had it already: it goes on, and the other one gives up
+}
+
+// all gives the machine the lease if everybody has said yes, and it knows of no other lease that isn't over.
+func (m *Machine) all() Out {
+	if m.State.Mine == nil || m.State.Held || len(m.silent()) > 0 || len(m.open()) > 0 {
+		return Out{}
+	}
+	m.over(m.State.Instead) // everybody who had noted one of them has noted Mine now
+	m.State.Held, m.State.Again, m.State.Instead = true, false, nil
+	return Out{Changed: true, Got: true}
+}
+
+// askedAbout is for a member that has noted a lease of this machine's.
+func (m *Machine) askedAbout(msg Message) Out {
+	l, mine := msg.Lease, m.State.Mine
+	if slices.Contains(m.State.Past, l.ID) {
+		return Out{Send: []Message{m.message(Over, msg.From, l)}}
+	}
+	if mine != nil && (mine.ID == l.ID || m.State.Held || slices.Contains(m.State.Instead, l.ID)) {
+		return Out{} // it isn't over, or the question is an old one: everybody has said yes to Mine since
+	}
+	out := m.again(l)
+	out.Forgot = true
+	return out
+}

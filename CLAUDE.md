@@ -1,7 +1,7 @@
 # CLAUDE.md: standing rules for Upkeep
 
 Upkeep runs the maintenance jobs you define on each Linux machine, one group member at a time, and doesn't let the
-next one start until the last is proven healthy. One Upkeep server decides **when**; each agent's config, written by
+next one start until the last has passed its checks. One Upkeep server decides **when**; each agent's config, written by
 Ansible, decides **what** a job does and **whether** it is safe.
 
 **Scope: a generic job runner** (decision 1). Upkeep knows steps, exit codes, output, groups, leases and reboots.
@@ -9,7 +9,7 @@ It never knows a package manager, a kernel, a cluster or a service: that lives i
 parser of a tool's output, or a rollback (decision 4). What else it never does, such as commands and parameters typed
 when a job runs, or workflows across machines, is decision 25.
 
-**One server, no high availability** (decision 13). Nothing about safety depends on the server. Do not propose HA.
+**One server, no high availability** (decision 13). Who may be down together doesn't depend on the server. Do not propose HA.
 
 | What | Where |
 | --- | --- |
@@ -56,18 +56,23 @@ Read the spec, and the decisions it points to, before changing anything.
   an argument, a script or an environment variable. Nothing a person or the server typed reaches a script.
 - **No shell, anywhere.** Commands are argv lists from the agent's config, run in transient systemd units
   (decision 17). Never `sh -c`, never a string split into words.
-- **The agent never listens on a network port.** It dials the server. Its only socket is the root-only local one.
+- **The agent never listens on a network port, and its root process never opens a network socket** (decision 32).
+  `upkeep-connect`, which isn't root, dials the server. The agent has two local sockets: root's, and the one for
+  `upkeep-connect`, which takes only what the server may say.
 - **The agent's config is the authority** for what runs and whether it is safe. The server shows it and can never
   change it. Commands must be root-owned files that only root can write, or the agent refuses them.
 - **Fail closed.** An unknown key, a value that doesn't parse, a group whose members disagree, an agent that isn't in
   the list: refuse, and say exactly what and where.
-- **Only the lease's holder releases it**, after its closing check, the last step with the lease, has passed. Root on
-  the keeper can clear it. The server never can, and a timer never does.
+- **A machine has the lease only with a yes from every other member** (decision 31), and writes down what it says or
+  wants before it sends it. Only that machine ends its lease: after its closing check, the last step with the lease,
+  has passed; before any step with the lease has started; or when root on it says so. No other machine, the server or a
+  timer can.
 - **Facts never change what the agent does.** Only exit codes do.
 - **Every action is audited**, on the server with who asked and why, and on the agent in the systemd journal.
 - **No secrets** in logs, argv, metrics, the UI, API or CLI output. Keys never leave the machine they were made on.
 - **Each way in takes one kind of credential** (decision 19): agents a client certificate on the agent port; people
-  OIDC or an API token on the people port; root its user ID on the local socket.
+  OIDC or an API token on the people port; root its user ID on the local socket, and `upkeep-connect` its own on the
+  other.
 
 ## Repository
 

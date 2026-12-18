@@ -9,8 +9,8 @@ order the rest comes, is in [roadmap.md](roadmap.md). The demo UI is in
 ## In short
 
 Upkeep runs the maintenance jobs you define on each Linux machine, one group
-member at a time, and doesn't let the next one start until the last is proven
-healthy. "One at a time" goes for the steps that you mark with `lease: true`:
+member at a time, and doesn't let the next one start until the last has passed
+its checks. "One at a time" goes for the steps that you mark with `lease: true`:
 only you know which ones take a machine down. Every machine runs an agent,
 which keeps a connection open to the Upkeep server.
 
@@ -30,12 +30,11 @@ reboot. Nobody logs in to a machine to patch it, and no machine opens a port.
 - **Agent.** A machine Upkeep runs jobs on, and the program on it. Always
   shown by its full name, ldap01.infra.aslot-int.dk, as in its config.
 - **Group.** Agents that must never be down at the same time, such as the two
-  LDAP servers or the three Ceph nodes. Any number of members. It comes from
-  the agents' own configs.
+  LDAP servers. Any number of members. It comes from the agents' own configs. It
+  is about what fails together, not about which service runs where.
 - **Single.** An agent in no group.
-- **Keeper.** The first member of a group. It holds the group's lease file.
-- **Lease.** Permission to take a member of a group down. One member holds it
-  at a time.
+- **Lease.** Permission to take a member of a group down: a yes from every other
+  member. One member has it at a time.
 - **Job.** A named list of steps in the agent's config, such as
   `find-updates`, `patch` or `reboot`.
 - **Step.** One part of a job, such as `pre-check`, `failover` or `patch`. It
@@ -129,10 +128,10 @@ the lease" from its first step with the mark until the last one has passed.
 
 | When | What happens | If it fails |
 |---|---|---|
-| Before the first step with the lease, in a group | The peer and shared checks, then it asks the keeper for the lease | Deferred. No step with the lease has started |
+| Before the first step with the lease, in a group | It asks every other member for the lease. Once it has it, the peer and shared checks | Deferred, and the lease is over. No step with the lease has started |
 | Before a reboot | The reboot limit, and whether another program keeps the machine from shutting down. In a group, the peer checks again | Only the reboot is skipped. The steps after it run as usual, and the result is "reboot pending" |
-| After a reboot | It carries on with the next step. Back later than `boot_timeout`: a warning | Still up `boot_timeout` after the agent asked for the reboot, and the agent still runs: Blocked |
-| After the last step with the lease, in a group | The shared checks, as part of that step and retried with it. Then it gives the lease back | Blocked |
+| After a reboot | In a group it first asks every member for the lease again. Then it carries on with the next step. Back later than `boot_timeout`: a warning | Another member has the lease: Blocked. Nobody answers: see [After a boot](#after-a-boot). Still up `boot_timeout` after the agent asked for the reboot, and the agent still runs: Blocked |
+| After the last step with the lease, in a group | The shared checks, as part of that step and retried with it. Then the lease is over | Blocked |
 
 **The closing check** is the last step with the lease, such as `post-check`.
 It decides whether the next member may go, so it passes only with exit 0 or
@@ -203,8 +202,9 @@ run can be held up for too long. Then the agent puts back what was done:
    lease, the agent is blocked. Any other step is stopped at once.
 2. The undo steps of all steps that have started run, in the job's order. One
    that has already passed in its own place doesn't run again.
-3. If the agent has the lease, it runs the closing check and the shared checks.
-   Then it gives the lease back.
+3. If a step with the lease has started a command, the closing check and the shared
+   checks run, and then the lease is over. If none has, there is nothing to check, and
+   it is over at once.
 
 Here only exit 0 or 10 passes, and nobody can abort it. If something fails and
 the agent has the lease, it is blocked, and nothing more runs. Without the
@@ -438,7 +438,8 @@ run. Besides the limit, that is so when:
 otherwise ([decision 30](decisions.md)):
 
 - If the machine is back later than that, the run goes on, with a warning that says
-  how long it was away. The closing check decides whether the machine is well.
+  how long it was away. The closing check decides whether the machine is well. In a
+  group it first needs [the lease again](#after-a-boot).
 - If it is still up that long after the agent asked for the reboot, the agent is
   blocked: the machine may be half shut down. `upkeep status` says so while it waits.
 - systemd stops the agent early in a shutdown. If that hangs later, because another
@@ -475,8 +476,8 @@ boot ID, whoever rebooted it.
 | Succeeded | Everything passed. In a job with a reboot step, also no reboot is pending |
 | Succeeded, reboot pending | A step asked for a reboot, but the machine couldn't reboot now, or the job has no reboot step left. Or, in a job with a reboot step, an earlier run asked for one, and the machine hasn't rebooted since. The next run that gets to its reboot step tries again |
 | Nothing to do | A script exited 11 and ended the run. What was done was put back. In a job with a reboot step, also no reboot is pending |
-| Deferred | Not now: a peer is unhealthy, the lease is taken, a script exited 12, or the run was held up for too long. What was done was put back |
-| Refused | Not started: no such job, offline or quarantined, another job is running, blocked (for a job that needs the lease), group disagrees |
+| Deferred | Not now: a peer is unhealthy, the run can't have the lease (another member has it, doesn't answer, or has another group block), a script exited 12, or the run was held up for too long. What was done was put back |
+| Refused | Not started: no such job, offline or quarantined, another job is running, blocked (for a job that needs the lease), or the Upkeep server sees that the group's members have different group blocks |
 | Aborted | Stopped by a person, and what was done was put back |
 | Failed | A step without the lease failed, or one up to the point of no return could never be started. What was done was put back, and the agent takes other jobs |
 | Blocked | A step with the lease failed, so the machine may be down or half changed. The agent keeps the lease, alerts and takes no more jobs that need it until root runs `upkeep unblock` |
@@ -484,7 +485,7 @@ boot ID, whoever rebooted it.
 There is no rollback. A blocked agent needs a person, and that person decides
 what to undo, and does by hand what the steps that didn't run would have done,
 such as an uncordon. `upkeep unblock` then runs the closing check and the
-shared checks, and gives the lease back if they pass:
+shared checks, and the lease is over if they pass:
 
 - It is the closing check of the config that the agent runs with now, because the
   owner may have had to repair it. Restart the agent after that repair:
@@ -493,7 +494,7 @@ shared checks, and gives the lease back if they pass:
 - Only the step that was the closing check when the job blocked the agent can
   unblock it. `agent.json` has its name. If that step isn't the closing check in
   the config any more, the unblock is refused, and says why: a `retry` that
-  somebody took out mustn't give the lease back unchecked, and a patch that has
+  somebody took out mustn't end the lease unchecked, and a patch that has
   become the last step with the lease mustn't run as the check.
 - Only if the job had no closing check when it blocked the agent is it unblocked
   unchecked, at once, and its run says so. If the config has one by now, that
@@ -627,6 +628,15 @@ what led to the reboot is gone. How every run ended is still in `/var/lib/upkeep
 
 - The agent dials the Upkeep server over mTLS on port 8443 and opens one
   bidirectional gRPC stream. The Upkeep server never dials an agent.
+- **The part that talks to the network isn't root**
+  ([decision 32](decisions.md)). It is a process of its own, `upkeep-connect`, with
+  a user of its own. The agent's root process has only local sockets, and systemd
+  doesn't let it open another kind (`RestrictAddressFamilies=AF_UNIX`).
+  `upkeep-connect` hands requests, output, lease messages and a new CRL over a local
+  socket that takes nothing else. It reads no file of Upkeep's: the agent gives it the
+  server's address and the connection's certificate and key when it starts. So whoever breaks into it through the network can do what
+  a hijacked Upkeep server can, and no more. It has the key for the connection,
+  and not the one that signs lease messages.
 - A request names a job. It has no field for a command or an argument, so the
   protocol can't express "run this".
 - Keepalive pings hold the stream open. The agent reconnects with a random
@@ -636,7 +646,7 @@ what led to the reboot is gone. How every run ended is still in `/var/lib/upkeep
 service Upkeep {
   rpc Session(stream AgentMsg) returns (stream ServerMsg);
 }
-// AgentMsg:  Hello{name, boot_id, version, config, group_hash, last_seq, resuming[]},
+// AgentMsg:  Hello{name, boot_id, version, config, last_seq, resuming[]},
 //            Accepted{seq, run}, Refused{seq, reason},
 //            StepStarted{run, step, at}, Output{run, step, stream, at, line},
 //            StepEnded{run, step, exit_code, note, at}, Facts{run, at, map},
@@ -656,6 +666,9 @@ Any other number is refused and not written down, or a hijacked server could use
 them all up. A new request with an older boot ID is refused too. `Ack` tells the
 agent which output the Upkeep server has stored, so the agent can drop it from
 its spool.
+
+`requested_by` is what the Upkeep server says, and the agent can't check it. So its
+job log says "asked for by the Upkeep server, for kabs".
 
 The Upkeep server doesn't dial because then every machine, Ceph and storage01
 included, would listen on a port and need a server certificate, and the Upkeep
@@ -709,7 +722,7 @@ of every run, so a machine that changed under an unchanged config is found.
   installed config that others can write, and an argument that is a program,
   which may have been meant as a second command. Also a step with
   one try right after a reboot, and what looks like a forgotten `lease: true`:
-  a step after the lease is given back, a step in a group with something to put
+  a step after the lease is over, a step in a group with something to put
   back, a reboot that only steps without the lease could ask for, and a job
   without a closing check. `lease: false` on the step answers the question. The agent still runs local jobs,
   and says what it can't do.
@@ -722,10 +735,12 @@ of every run, so a machine that changed under an unchanged config is found.
   command that isn't text after Ansible read it, and names the part to quote.
 
 So someone with access to Upkeep alone can start the jobs an agent has, see
-status and change schedules. They can't run anything else, change a script,
-take an agent out of its group or take a whole group down. They can still
-reboot single agents when those agents' limits allow, abort runs before their
-point of no return, and delay jobs.
+status and output, and change schedules. They can't run anything else, change a
+script, take an agent out of its group or give the lease to two members of it at once. But
+timing alone can do harm too: they can start a job at a bad moment, reboot all the
+single agents on one night when their limits allow it, abort runs before their point
+of no return, or let nothing run at all. The last shows as an alert, because a job
+hasn't succeeded for days.
 
 **Set up with files, scheduled and run from the UI or the API**
 ([decision 18](decisions.md)):
@@ -736,7 +751,7 @@ point of no return, and delay jobs.
 | What a job does: its commands, checks, group and reboot limit | the agent's config | The API and the UI can show it, never change it |
 | When jobs run: schedules | the UI, `upkeepctl` or the API, whichever suits | Viewers |
 | Day to day: status, run now, abort, pause, quarantine, output | the UI first; also the API and `upkeepctl` | |
-| Unblock, clear a lease, ignore the reboot limit | root on the machine | The Upkeep server never can |
+| Unblock, take the lease for work by hand and end it, ignore the reboot limit | root on the machine | The Upkeep server never can |
 
 **Upkeep doesn't know what writes those files.** The lab uses the Ansible
 collection in `ansible/`; Puppet or an editor does as well. The UI, the API
@@ -786,7 +801,8 @@ other starts.
 **Schedules and groups are kept apart.** A schedule decides when. A group
 decides who may be down together. If ldap01 and ldap02 end up in schedules
 that run at once, nothing breaks: the lease still lets only one of them go.
-A mistake on the Upkeep server costs timing, never safety.
+A mistake on the Upkeep server can start a job at a bad time. It can't give two
+members of a group the lease at once.
 
 ## Groups and leases
 
@@ -796,7 +812,7 @@ group_vars:
 ```yaml
 group:
   name: ldap
-  members:                       # the first is the keeper
+  members:
     - ldap01.infra.aslot-int.dk
     - ldap02.infra.aslot-int.dk
   peer_check: [...]              # run directly against every other member
@@ -806,25 +822,159 @@ group:
 - `agent_name` comes from the Ansible inventory, not from `hostname -f`. The
   agent refuses to start if its name isn't in `members` exactly once, and
   refuses to connect with a certificate for any other name.
-- Each agent sends a hash of its `group` block when it connects and with
-  every lease message. If someone changes the block on one member, the keeper
-  refuses that member, the Upkeep server alerts and schedules no member of
-  the group until they agree again.
+- Every lease message has a hash of the sender's `group` block. If someone
+  changes the block on one member, it and the others say no to each other, so
+  no member goes down until they agree again. The Upkeep server alerts.
 
-**The lease is a file on the keeper.**
+**What belongs in one group:** machines that mustn't be down together, whatever
+runs on them. If Kubernetes nodes keep their disks in Ceph, and a node of each
+can't be down at once, all of them are one group. Two groups whose scripts check
+each other don't do that: both can look at the same moment, see that all is well,
+and go.
 
-- `/var/lib/upkeep/lease/<group>.json` says `free`, or who holds the lease,
-  with an epoch, the holder's boot ID and since when. It is written
-  atomically: a temporary file, fsync, rename. That file is the lease.
-- **Taking it.** The keeper takes it by writing its own name. Any other
-  member asks the keeper through the Upkeep server. The keeper writes the
-  file first, then sends a grant signed with its own key.
-- **Giving it back.** Only the holder releases it, after its closing check and
-  the shared checks have passed. A timer never releases it. Only root on the keeper can clear it by
-  hand, with `upkeep lease clear`. The Upkeep server never can.
-- **Any size.** Every member asks the same keeper, so only one member is down
-  at a time. If the keeper itself is down, nobody gets the lease, which is
-  right: a member is already down.
+**The lease is every other member's yes** ([decision 31](decisions.md)). No
+machine keeps it for the others.
+
+1. The agent writes down that it wants the lease. From then on it says no to
+   everybody else.
+2. It asks every other member, through the Upkeep server.
+3. A member says yes only if it neither has the lease nor wants it, and knows of
+   no other member's lease that may still be on. It first writes down whom it says
+   yes to. Any other says no, and why.
+4. With a yes from every other member, the agent has the lease.
+5. It runs the peer checks and the shared checks. If one fails, the lease is over
+   at once, and the run is Deferred: nothing was changed.
+6. After the closing check the agent writes down that its lease is over, and tells
+   the others.
+
+What follows from that:
+
+- **No message can strand the lease.** If the last one is lost, as when the Upkeep
+  server is down, the run has ended all the same. A member that has noted a lease
+  asks the machine that had it, when it connects and then every five minutes, until
+  it hears that it is over.
+- **Every member has to answer.** If one is off, nobody gets the lease. That is
+  right, because a member is down already. So a machine that is down or blocked
+  holds up its group until somebody has looked at it.
+- **Nobody else can end a lease:** no other machine, not the Upkeep server, and no
+  timer. Only the machine that has it can, after its closing check.
+- **A no ends the asking at once,** when the other member has the lease, or asks for
+  it too and comes first in `members`. The order means nothing else.
+- **Silence is waited for, up to a minute,** because a member may just be restarting
+  its agent. Then the run is Deferred, and says who didn't answer. If this machine
+  has no connection to the Upkeep server itself, it says that instead.
+
+**What each machine writes down** is in `/var/lib/upkeep/lease.json`: the lease
+that it has or wants, the IDs of its last ones that are over, and for each other
+member the last lease that it said yes to, until it hears that this is over. It is
+written before anything is sent, to a temporary file, with fsync and a rename. If
+it can't be written, nothing has happened, and nothing is sent.
+
+**A machine that has lost its files.** If ldap01 is rebuilt or restored from a
+backup while it has the lease, it doesn't know that any more, and may be half
+changed. ldap02 does know, and asks about that lease within five minutes after ldap01
+is back. Then ldap01 asks for the lease again and is Blocked. Somebody looks at
+ldap01, and `upkeep unblock` runs the closing check there. Until then nobody else gets
+the lease, because ldap02 says yes to nobody, and neither does ldap01.
+
+It also happens if the lease was over already and ldap02 hadn't heard that yet. ldap01
+can't tell the two apart. So a hijacked Upkeep server that kept old questions can have
+a machine that was rebuilt blocked, once for each of its old leases. That stops jobs,
+and never takes two machines down.
+
+#### After a boot
+
+A machine's files may be from a backup of a moment when it had the lease, and others may
+have had the lease since. So after a boot it isn't sure of a lease any more, whatever it
+was for. It says no to everybody, as before, and asks every member for the lease again:
+
+- **Everybody says yes.** It has the lease, and the run goes on. That takes a moment.
+- **Another member has it.** The agent is Blocked and says who. Somebody looks at both.
+- **Nobody has it, and somebody doesn't answer within a minute.** The run goes on all the
+  same if the machine was back within `boot_timeout`, so an Upkeep server that is down
+  doesn't keep a patched node out of service. It goes on asking meanwhile, and starts no
+  other command once it hears that another member has the lease. If the machine was away
+  for longer, or its clock is behind what it was before the boot, the run waits for the
+  answers for up to `boot_timeout` more, and is Blocked without them.
+
+It asks with a new ID, so a yes from before the boot doesn't count, and names the old one
+too. A member that has noted the old lease puts the new one in its place. The old one
+isn't over before everybody has done that, or somebody has looked at the machine: until
+then, such a note may be all that is left if the machine loses its files.
+
+After a boot that the agent didn't ask for, the agent is Blocked anyway if a run had the
+lease. So it is if the machine only wanted the lease when it went down: it may be a
+backup from that moment.
+
+**What it relies on.** While these hold, two members of a group never have the
+lease at the same time:
+
+1. A message is from the machine that signed it.
+2. From when a machine asks for the lease until that is over, no second member loses
+   its files or gets older ones back. So if several members are restored from a
+   backup, pause their schedules, and look at each before the next job runs.
+3. A machine that gets older files back boots when it does, and has another boot ID
+   then. Putting a virtual machine back to a snapshot with its memory goes unnoticed,
+   and so does restoring a container that has the boot ID of its host.
+4. `members` only changes as [Changing a group](#changing-a-group) says.
+5. While the Upkeep server is down, nobody restores a machine, within `boot_timeout`,
+   from a backup of the moment when the agent rebooted it. Nothing tells that boot from
+   the one that the agent asked for.
+
+Messages may be lost, late, doubled or in any order, because the Upkeep server
+passes them on, and that may be in somebody else's hands. The tests try every order
+of events for two and three members that ask once or twice, with the code that the
+agent runs (`internal/lease`): also with one that boots, that loses its files or that
+gets older ones back at any moment, and with one that joins. They also check that from
+every one of those moments a member can get the lease again.
+
+The lease can't know everything. It is only as good as:
+
+- **The marks.** A step that takes the machine down without `lease: true` asks
+  nobody.
+- **The checks.** Upkeep only knows that a machine is healthy from the checks you
+  wrote.
+- **The people.** Whoever works on a member by hand takes the lease first.
+
+### Working on a member by hand
+
+`sudo upkeep lease take` gets the lease as a job does, with the peer and shared
+checks, and says why if it can't ([decision 33](decisions.md)).
+
+- **The machine has it** until `sudo upkeep lease release`. Every job that needs the
+  lease is refused on it meanwhile, and Deferred on the other members: "ldap01 has it
+  since 14:02, to work on it by hand, asked for by kabs as root".
+- **After a reboot** it asks for the lease again, as [every machine does](#after-a-boot).
+  Don't go on before `sudo upkeep lease` says that it has it: the machine may have been
+  restored, and another one may have the lease by now. Until it has heard from all,
+  it says "had it before the boot, and ldap02 hasn't confirmed it yet".
+- **The release** runs the shared checks first, and is refused if they fail. No job
+  ran, so there is no closing check.
+- **If the machine is rebuilt or restored meanwhile,** it hears of that lease from the
+  others, and `upkeep lease release` ends it then too.
+- **If somebody forgets it,** an alert says that a member has had the lease for long.
+- **`sudo upkeep lease`** shows what this machine knows: whether it has the lease, since
+  when and for what, and which leases of others it has noted. Who has it is in the UI,
+  from what each agent says about itself.
+
+### Changing a group
+
+- **Change it while no member has the lease,** and on all members in one go. Until
+  their blocks are the same they say no to each other, and no member goes down.
+- **A new member:** its agent first, then its name in `members`. From then on it has to
+  answer, or nobody gets the lease.
+- **A member that is gone for good:** take it out of `members` on the others. Nobody
+  gets the lease until then. In a group of two, take the whole group block out of the
+  one that is left. It is a single then, without peer and shared checks. Put the block
+  back when the other is there again. `lease.json` stays as it is.
+- **A member that still runs** is only taken out, or put in another group, while it has
+  no lease: the others don't ask it any more.
+- **A single that joins while a run has the machine down** says no to the others until
+  that run has ended.
+- The peer and shared checks, and the members they look at, are those of the config
+  that the agent has when they run, also in a run that began before.
+
+### What stops what
 
 Agents never connect to each other. Lease messages travel over the streams
 that are already open, and the Upkeep server only routes them. Peer checks do
@@ -833,11 +983,16 @@ services' own ports.
 
 | Scenario | What stops it |
 |---|---|
-| The Upkeep server asks ldap01 and ldap02 to reboot at once | Both need the lease, and the file names one holder |
+| The Upkeep server asks ldap01 and ldap02 to reboot at once | Each needs the other's yes, and neither says yes while it wants the lease itself |
 | The same request arrives twice | The agent knows its sequence number, also after a restart, answers the same as the first time, and starts nothing |
-| ldap02 holds the lease and never comes back | The file stays held until root on ldap01 clears it |
-| The agent program crashes in the middle of a run | The file still says held, and the command carries on in its unit |
-| A hijacked Upkeep server forges or replays a grant or a release | Signatures checked against Ansible's CA, plus the nonce and epoch |
+| ldap02 has the lease and never comes back | It doesn't answer, so nobody gets the lease until it is out of `members` |
+| ldap02 is restored from last night's backup while it has the lease | ldap01 has noted that lease. It says yes to nobody, and ldap02 is blocked until somebody has looked |
+| In the same change, ldap03 joins and asks for the lease | ldap01 says no to it as well, for the same reason |
+| ldap02 is restored from a backup of when it had the lease, while ldap01 has it | ldap02 asks for it again after the boot, hears that ldap01 has it, and is blocked |
+| The agent program crashes in the middle of a run | `lease.json` still says that it has the lease, and the command carries on in its unit |
+| The Upkeep server goes down in the middle of a run | The run goes on to its end, and its lease is over. Nobody gets the next one until the server is back |
+| A hijacked Upkeep server forges a yes | Signatures checked against Ansible's CA |
+| It keeps an old yes and sends it again | A yes names the one lease that it is for, by a random ID that is never used again |
 
 ## What keeps it safe
 
@@ -845,45 +1000,66 @@ services' own ports.
    has, and nothing else. Scripts, checks and the agent itself come from
    Ansible. A hijacked Upkeep server can at worst start those jobs.
 2. **The agent's config decides.** Its jobs, its group and its peers come
-   from Ansible, so the Upkeep server can't split a group into singles.
+   from Ansible, so the Upkeep server can't split a group into singles. Whoever
+   has that Ansible, or whatever else writes these files as root, has every machine.
+   Upkeep doesn't protect against that. It only keeps the part that is always on
+   from having the same power.
 3. **Checks run on the agent,** against its peers' services directly, never
    through the Upkeep server.
-4. **The agent only connects out.** No machine opens a port for Upkeep, and
-   no password is shared between machines.
+4. **The agent only connects out,** from a process that isn't root. No machine
+   opens a port for Upkeep, and no password is shared between machines.
 5. **Each agent has its own certificate, from Ansible.** The Upkeep server
    doesn't hold the CA, so it can't create an identity or claim to be ldap02.
-6. **Lease messages are signed** by each agent's own key and checked against
-   Ansible's CA and `members`. The Upkeep server can relay them but can't
-   forge one.
+6. **Every member protects itself.** A machine goes down only with a yes from each
+   other member, signed with a key that only root on that member can read, and checked
+   against Ansible's CA and `members`. The Upkeep server passes messages on and can't
+   make one up, and no member can say yes for another.
 7. **Requests can't be replayed.** Each carries the agent's name, its boot ID
-   and a sequence number. Lease messages carry a nonce and an epoch.
+   and a sequence number. Each lease has a random ID, which every message about it
+   names.
 8. **A local reboot limit** on each agent, so nobody can reboot it over and
    over.
 9. **An audit log on both sides.** The Upkeep server records who asked for
-   what, and why. The agent records every job it ran and who asked in the
-   systemd journal, with the run, the job and the result as fields
-   ([decision 20](decisions.md)).
+   what, and why. The agent records every job it ran in the systemd journal, with
+   the run, the job and the result as fields ([decision 20](decisions.md)), and who
+   asked: for root on the machine what the kernel says, and for the rest what the
+   Upkeep server says.
+
+**What stolen keys can do.** Whoever was root on one member may have both its keys.
+With them they can connect as that member while it is down, and say yes for it. Then
+only the peer checks keep one more from going down. They can also keep the group from
+getting the lease, and have the other members blocked, by asking about leases that
+never were. They can't say yes for a third. So revoke both certificates.
+
+**What the output gives away.** Upkeep can't know whether a script prints a password.
+The output of every job, for a year, and every agent's config are on the Upkeep server,
+for whoever gets into it. So a script reads its secrets from a file that only root can
+read, and never prints them.
 
 ## When something fails
 
 - **The Upkeep server is down.** Nothing new starts. A running job finishes,
   a rebooted agent carries on by itself, and output is spooled until the
   server is back. Alerts still fire, because they come through node_exporter.
-  A lease release waits, so that group stays blocked until the server is back.
+  A run that has the lease ends as usual, and then the lease is over. Nobody gets
+  the next one until the server is back.
 - **An agent loses its connection.** The UI shows it as lost at once. A
   planned reboot shows as "rebooting" until `boot_timeout` runs out. The job
   carries on, and its output arrives when it reconnects.
 - **The agent itself restarts mid-job.** The command keeps running in its
   own unit. The agent finds it again when it starts, and carries on.
-- **A machine doesn't come back.** Its lease stays taken, so no other member
-  goes down too. An alert says so.
-- **A machine is rebuilt.** Ansible gives it a new key and certificate under
-  the same name and revokes the old one. Its peers need no change.
+- **A machine doesn't come back.** It answers nobody, so no other member goes
+  down too. An alert says so. If it is gone for good, take it out of the group: see
+  [Changing a group](#changing-a-group).
+- **A machine is rebuilt.** Ansible gives it new keys and certificates under the
+  same name and revokes the old ones. Its peers need no change. If it had the lease
+  when it was lost, it is blocked within minutes after it is back, until somebody has
+  looked: see [Groups and leases](#groups-and-leases).
 
 ## One Upkeep server
 
-There is one Upkeep server. Nothing about safety depends on it: jobs, groups
-and keys come from Ansible, leases live on the keepers, and alerts come from
+There is one Upkeep server. Who may be down together doesn't depend on it: jobs,
+groups and keys come from Ansible, leases live on the members, and alerts come from
 the agents. When it is down, jobs wait and nothing breaks. It runs its own
 `patch` job like any single agent, in its own schedule.
 
@@ -893,25 +1069,27 @@ Raft), never two. Two nodes can't tell a dead peer from a cut network.
 ## Certificates and revocation
 
 - **No join token.** Ansible runs a small CA for Upkeep, with its key in Vault
-  on the controller. On each machine it creates the agent's key, which never
-  leaves the machine, and installs a certificate for `agent_name`. The Upkeep
+  on the controller. On each machine it creates two keys, which never leave it, and
+  installs a certificate for `agent_name` with each: one for the connection, and one
+  that signs lease messages and that only the agent's root process reads. The Upkeep
   server's certificate comes from the same CA.
 - **Lifetime.** A year. Ansible renews at 60 days left, and an alert fires at
   30.
-- **Usage.** Agents' certificates are for client use only (`clientAuth`), and
-  the Upkeep server's for server use only (`serverAuth`).
+- **Usage.** Each certificate is good for one thing only: an agent's connection
+  (`clientAuth`), an agent's lease messages (a usage of Upkeep's own), or the Upkeep
+  server (`serverAuth`).
 - **The list of agents.** Ansible writes the agents' names into
   `server.yaml` from the inventory. An agent with a valid certificate whose
   name isn't in the list is refused, and that alerts.
 - **Revoking a compromised agent.**
   1. An admin quarantines it in the UI. The Upkeep server drops its stream
      and refuses it.
-  2. A playbook adds the certificate to the CRL, signs it, and writes it to
+  2. A playbook adds both its certificates to the CRL, signs it, and writes it to
      the Upkeep server and every agent. The Upkeep server also passes it on at
-     once. The CA signs the CRL, so the server can't forge one.
-  3. From then on, the keepers refuse its lease requests and members refuse
-     its grants. A lease it holds stays held until root on the keeper clears
-     it.
+     once. The CA signs the CRL, and the agent's root process checks that, so the
+     server can't forge one.
+  3. From then on, no member takes its lease messages. So nobody in its group goes
+     down until it has new certificates or is out of `members`.
 
 ## Sign-in, monitoring and UI
 
@@ -924,12 +1102,13 @@ Raft), never two. Two nodes can't tell a dead peer from a cut network.
   | People port, 443 | people in a browser | OIDC as viewer, operator or admin; a second factor once per session for changes |
   | People port, 443 | Ansible and scripts | an API token with a role and an expiry; its SHA-256 is in `server.yaml` |
   | Local socket | root | the caller's user ID; on the server, the break-glass way in |
+  | The agent's socket for `upkeep-connect` | that service | the caller's user ID |
 
   The agent port serves only the agents' stream, and the people port never
   asks for a client certificate.
 - **Monitoring.** Each agent writes its own metrics for node_exporter's
-  textfile collector: blocked since, last success per job, and the step it
-  is in and since when. A keeper also writes who holds its lease.
+  textfile collector: blocked since, last success per job, the step it is in and
+  since when, and since when it has the lease.
   - **Alerts:**
     - the Upkeep server is down;
     - an agent is lost;
@@ -937,6 +1116,7 @@ Raft), never two. Two nodes can't tell a dead peer from a cut network.
     - an agent is blocked;
     - a job hasn't succeeded for N days;
     - a group's members disagree;
+    - a member has had the lease for long, such as after work by hand;
     - a certificate expires within 30 days.
 - **UI.** Names, colours and times instead of sentences, and each kind of
   page looks like what it shows. Four lists in the side rail: Agents, Groups,
@@ -1029,7 +1209,7 @@ tests, not code in the agent.
 | `jobs/k8s-drain`, `jobs/k8s-uncordon` | k3s01-03 | cordon and drain within 15 minutes (exit 12 if a PodDisruptionBudget blocks), uncordon |
 | `jobs/ceph-maintenance` | ceph01-03 | enter and exit maintenance mode |
 | `checks/ceph-ok-to-stop`, `checks/ceph-health-ok` | ceph01-03 | `ok-to-stop` for its daemons; HEALTH_OK |
-| `checks/ceph-not-in-maintenance` | k3s01-03 | exit 12 while a Ceph node is in maintenance |
+| `checks/node-ok` | k3s01-03, ceph01-03, as `peer_check` | the other node's ports answer: the API server and the kubelet, or the monitor and an OSD. So every node can check each of the six without access to the other cluster |
 | `checks/zfs-pool-ok` | storage01 | pool clean, no resilver, module built for the installed kernel |
 | `checks/tcp`, `checks/unit-active`, and per-service checks | everywhere | |
 
@@ -1044,12 +1224,20 @@ reboot included.
 - Holdfast's agent foundation: a pinned server, OIDC, metrics and packaging.
   Not its long-poll transport, and not its enrolment.
 - The lab's autopatch steps and checks, which become the scripts above.
-- FleetLock, Fedora CoreOS's reboot-lock protocol, as the model for the lease,
-  and kured's "reboot when the script says so" for the reboot.
+- kured's "reboot when the script says so" for the reboot.
 
-No existing product fits. Foreman, Uyuni/Salt, Rudder and ansible-pull run
-whatever the central server sends. AWX pushes over SSH. SSM and Azure Arc need
-a cloud. dnf-automatic has no groups, and kured covers only Kubernetes.
+**What others do,** as of December 2026. None of the parts is new. What Upkeep adds is
+all of them together on plain Linux, without a server that has root everywhere.
+
+| | What it does | Why not here |
+|---|---|---|
+| Ansible with `serial: 1`, its `reboot` module and a lease directory on a member | One at a time, with a check. Enough for whoever patches by hand | The controller has root everywhere, and a run stops with it |
+| kured | Reboots Kubernetes nodes one at a time | Checks no service before the next one goes, and only Kubernetes |
+| syseleven/rebootmgr | Reboots a group one at a time, with checks after the boot | Needs Consul, and only reboots |
+| Windows Cluster-Aware Updating | Drains, patches and reboots one node at a time | Only Windows clusters |
+| NRPE, Chef Push Jobs | Jobs by name, with the command in the machine's own config | No groups and no reboots |
+| Foreman, Uyuni/Salt, Rudder, AWX, Rundeck, Jenkins | Inventory, approvals, any command on many machines | Run what the central server sends |
+| SSM, Azure Arc | The same, in a cloud | Need the cloud |
 
 ## First deployment: the lab
 
@@ -1060,14 +1248,16 @@ a cloud. dnf-automatic has no groups, and kured covers only Kubernetes.
 - **Where the Upkeep server runs.** patch01.infra.aslot-int.dk, its own VM in
   the services network: not in k3s, which would drain it, and not in VLAN
   113. Agents reach it directly on port 8443.
-- **The order of the move.** One machine per commit:
-  1. jen01 and ha02, which nothing patches today.
-  2. app01, game01, plex01, matrix01 and backup01.
-  3. The lb and ldap groups.
-  4. The k3s nodes.
-  5. Ceph and storage01.
+- **The order of the move** ([decision 34](decisions.md)):
+  1. The lb group, for some months of patches, and with the trials in the decision.
+     If Upkeep isn't clearly better there than a playbook, it stops here.
+  2. The ldap group.
+  3. The single machines: jen01, ha02, app01, game01, plex01, matrix01 and backup01.
+  4. The k3s and Ceph nodes, as one group.
+  5. storage01.
 
   pve04 stays out.
-- **What it gains.** Ceph and storage01 get patched without opening a way in.
-  jen01's shared passwords and SSH reach disappear. Every run has its steps
-  and full output, per machine, as in Jenkins, kept for a year.
+- **What it gains.** Ceph and storage01 get patched without a way in for the
+  scheduler. Ansible still reaches them over SSH, when a person runs it. jen01's
+  shared passwords and SSH reach disappear. Every run has its steps and full
+  output, per machine, as in Jenkins, kept for a year.

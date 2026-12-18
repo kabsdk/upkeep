@@ -169,14 +169,14 @@ const pl=(n,w,ws=w+'s')=>`${n} ${n===1?w:ws}`;
 // ---------- the lab: agents, their checks, groups and schedules ----------
 const DEF=[
  ['lb01','lb','lb'],['lb02','lb','lb'],['ldap01','ldap','ldap'],['ldap02','ldap','ldap'],['db01','postgres','pg'],['db02','postgres','pg'],
- ['k3s01','k3s','k3s'],['k3s02','k3s','k3s'],['k3s03','k3s','k3s'],
+ ['k3s01','cluster','k3s'],['k3s02','cluster','k3s'],['k3s03','cluster','k3s'],
  ['wrk01','wrk','wrk'],['wrk02','wrk','wrk'],['wrk03','wrk','wrk'],['wrk04','wrk','wrk'],['wrk05','wrk','wrk'],
- ['ceph01','ceph','ceph'],['ceph02','ceph','ceph'],['ceph03','ceph','ceph'],
+ ['ceph01','cluster','ceph'],['ceph02','cluster','ceph'],['ceph03','cluster','ceph'],
  ['patch01',null,'upkeep'],['jen01',null,'jen'],['ha02',null,'ha'],['app01',null,'app'],
  ['game01',null,'game'],['plex01',null,'plex',{window:'02:00-05:00'}],['matrix01',null,'matrix'],
  ['backup01',null,'backup'],['storage01',null,'storage'],
 ];
-const GORD=['ceph','k3s','lb','ldap','postgres','wrk'];
+const GORD=['cluster','lb','ldap','postgres','wrk'];
 const C=(s,...x)=>[LIB+'checks/'+s,...x];
 const OWN=(s,...x)=>['/usr/local/libexec/'+s,...x]; // scripts the machine's owner wrote
 const CHK={
@@ -200,9 +200,9 @@ const GRP={
  lb:{peer:[C('tcp','{peer}:443'),C('haproxy-backends','{peer}')],shared:[C('tcp','lb.'+DOM+':443')]},
  ldap:{peer:[C('tcp','{peer}:636'),C('ldap-replication','{peer}')],shared:[C('tcp','ldap.'+DOM+':636')]},
  postgres:{peer:[C('tcp','{peer}:5432'),OWN('pg-streaming','{peer}')],shared:[C('tcp','db.'+DOM+':5432')]},
- k3s:{peer:[C('k8s-node-ready','{peer}')],shared:[C('tcp','k3s.'+DOM+':6443')]},
+ // The k3s nodes keep their disks in Ceph, so all six are one group: no two of them are ever down at once.
+ cluster:{peer:[C('node-ok','{peer}')],shared:[C('tcp','k3s.'+DOM+':6443')]},
  wrk:{peer:[C('tcp','{peer}:9000')],shared:[C('tcp','wrk.'+DOM+':9000')]},
- ceph:{peer:[C('tcp','{peer}:3300')],shared:[]},
 };
 const SVC={pg:['postgresql-16.service'],lb:['haproxy.service'],ldap:['slapd.service'],k3s:['k3s.service'],wrk:['worker.service'],ceph:[],upkeep:['upkeep-server.service'],jen:['jenkins.service'],ha:['docker.service'],app:['docker.service'],game:['gameserver.service'],plex:['plexmediaserver.service'],matrix:['docker.service'],backup:[],storage:['nfs-server.service']};
 const PODS={k3s01:['media/jellyfin-7c9d8f6b5-x2lpk','monitoring/grafana-6f8b9c7d4-7qzrt','default/whoami-5d8f7c9b6-k2mfn'],k3s02:['media/postgres-0','monitoring/prometheus-0','web/blog-84c7d9f5b-9mtzq'],k3s03:['web/wiki-6c9f8d7b5-p4kxw','media/sonarr-5b8c7d6f9-h2rnv','monitoring/alertmanager-0']};
@@ -222,15 +222,15 @@ const SCH=[
  {name:'postgres',job:'patch',targets:['group:postgres'],days:[0],from:'02:00',to:'04:00',conc:1,join:8},
  {name:'wrk',job:'patch',targets:['group:wrk'],days:[0,3],from:'02:00',to:null,conc:1,join:6},
  {name:'lb-ldap',job:'patch',targets:['group:lb','group:ldap'],days:[1],from:'02:00',to:'04:00',conc:2,join:9},
- {name:'k3s',job:'patch',targets:['group:k3s'],days:[2],from:'02:00',to:'05:00',conc:1,join:7},
- {name:'storage',job:'patch',targets:['group:ceph','storage01'],days:[5],from:'03:00',to:'07:00',conc:1,join:4},
- {name:'find-updates',job:'find-updates',stop:false,targets:['group:lb','group:ldap','group:postgres','group:k3s','group:wrk','group:ceph','patch01','jen01','ha02','app01','game01','plex01','matrix01','backup01','storage01'],days:null,from:'06:00',to:null,conc:4,join:13},
+ {name:'k3s',job:'patch',targets:['k3s01','k3s02','k3s03'],days:[2],from:'02:00',to:'05:00',conc:1,join:7},
+ {name:'storage',job:'patch',targets:['ceph01','ceph02','ceph03','storage01'],days:[5],from:'03:00',to:'07:00',conc:1,join:7},
+ {name:'find-updates',job:'find-updates',stop:false,targets:['group:lb','group:ldap','group:postgres','group:cluster','group:wrk','patch01','jen01','ha02','app01','game01','plex01','matrix01','backup01','storage01'],days:null,from:'06:00',to:null,conc:4,join:13},
 ];
 // The schedules are one document with a revision, whoever changes them: a person here, upkeepctl, or any program with an
 // API token. A pause is kept apart from it.
 const TOKEN='deploy (API token)';
 let DOC={rev:0,t:0,who:''};const HIST=[];
-const REVS=[[13,'find-updates',TOKEN],[12,'tools',TOKEN],[12,'upkeep-server',TOKEN],[11,'apps',TOKEN],[9,'lb-ldap',TOKEN],[8,'postgres','alice (admin)','the new database pair'],[7,'k3s',TOKEN],[6,'wrk','alice (admin)','the new workers'],[4,'storage',TOKEN]];
+const REVS=[[13,'find-updates',TOKEN],[12,'tools',TOKEN],[12,'upkeep-server',TOKEN],[11,'apps',TOKEN],[9,'lb-ldap',TOKEN],[8,'postgres','alice (admin)','the new database pair'],[7,'k3s',TOKEN],[7,'storage',TOKEN],[6,'wrk','alice (admin)','the new workers']];
 // verb: added, changed or removed. what: the changes, one line each.
 function applyDoc(who,verb,name,what,reason){
  DOC={rev:DOC.rev+1,t:now(),who};HIST.unshift({rev:DOC.rev,t:DOC.t,who,verb,name,what,reason});
@@ -258,7 +258,9 @@ const RI=new Map(),RJ=new Map(),SR=[],SRI=new Map();
 const all=()=>Object.values(A);
 const up=m=>m.conn==='online';
 const healthy=m=>m&&up(m)&&m.state!=='blocked'&&!m.maint&&!m.x.unhealthy;
-const ghash=a=>fnv(JSON.stringify([a.grp,a.tamper?[a.id]:G[a.grp].members,GRP[a.grp]]));
+// tamper: somebody took a peer check out of the group block on this machine.
+const peerOf=a=>a.tamper?GRP[a.grp].peer.slice(0,1):GRP[a.grp].peer;
+const ghash=a=>fnv(JSON.stringify([a.grp,G[a.grp].members,peerOf(a),GRP[a.grp].shared]));
 const disagree=g=>new Set(G[g].members.map(m=>ghash(A[m]))).size>1;
 
 // A job is a list of steps. Their names, their number and which of them need the lease are the owner's. The simulation
@@ -269,7 +271,7 @@ function jobsFor(a){
  const k=a.kind,ck=[...CHK[k],[LIB+'jobs/dnf-facts'],...(k==='pg'?[OWN('pg-facts')]:[])],J={};
  J['find-updates']={run:[st('list-updates',[LIB+'jobs/dnf-check'])],timeout:'5m'};
  const p={disruptive:true,pre:[st('pre-check',...ck)],run:[st('patch',[LIB+'jobs/dnf-patch'])],reboot:'if_requested',post:[st('post-check',...ck)],timeout:'60m'};
- if(k==='k3s'){p.pre=[st('pre-check',C('ceph-not-in-maintenance'),...ck)];p.drain=[st('drain',[LIB+'jobs/k8s-drain','--timeout=15m'])];p.undrain=[st('uncordon',[LIB+'jobs/k8s-uncordon'])]}
+ if(k==='k3s'){p.drain=[st('drain',[LIB+'jobs/k8s-drain','--timeout=15m'])];p.undrain=[st('uncordon',[LIB+'jobs/k8s-uncordon'])]}
  if(k==='ceph'){p.pre=[st('pre-check',C('ceph-ok-to-stop'),...ck)];p.drain=[st('enter-maintenance',[LIB+'jobs/ceph-maintenance','enter'])];p.undrain=[st('leave-maintenance',[LIB+'jobs/ceph-maintenance','exit'])];p.post=[st('post-check',C('ceph-health-ok'),...ck)];p.retry={every:60,give:12*3600}}
  if(k==='pg'){p.drain=[st('failover',OWN('pg-failover')),st('post-failover-check',OWN('pg-cluster-ok'))];p.undrain=[st('failback',OWN('pg-failback'))];p.post=[st('post-check',OWN('pg-cluster-ok'),...ck)]}
  if(k==='wrk'){p.drain=[st('pause-work',OWN('worker-pause'))];p.undrain=[st('resume-work',OWN('worker-resume'))];p.post=[st('post-check',...ck)]}
@@ -298,7 +300,7 @@ function init(){
    cert:{serial:hex(12).toUpperCase(),exp:h==='storage01'?24:110+rint(0,220)},state:'idle',run:null,block:null,rbPend:null,paused:false,quar:false,revoked:false,tamper:false,
    jobN:{},facts:{},last:{},joinT:join,kn,kinst:kn,pkgs:[],pkgT:join,maint:false,resilver:false,failBoot:false,onBack:null,cutT:null,seq:200+rint(0,300),healT:0};
   a.jobs=jobsFor(a);A[id]=a;
-  if(grp)(G[grp]??={name:grp,members:[],lease:{holder:null,epoch:{lb:11,ldap:30,postgres:8,k3s:6,wrk:19,ceph:4}[grp],since:join,run:null},log:[]}).members.push(id);
+  if(grp)(G[grp]??={name:grp,members:[],lease:{holder:null,since:join,run:null},log:[]}).members.push(id);
  }
  G.postgres.primary=F('db01');
 }
@@ -352,11 +354,10 @@ function checkRun(a,argv,P){
   case 'ldap-replication':return !healthy(P)?bad(1,[`${P.id}: can't reach slapd`]):P.x.replLag?bad(1,[`${a.id}: contextCSN 20261214013502.418812Z#000000#001#000000`,`${P.id}: contextCSN is 3h12m behind`]):ok([`${a.id}: contextCSN 20261214013502.418812Z#000000#001#000000`,`${P.id}: contextCSN 20261214013502.418812Z#000000#001#000000`,'in sync']);
   case 'haproxy-backends':return !healthy(P)?bad(1,[`${P.id}: HAProxy stats not answering on :8404`]):ok([`${P.id}: 6 of 6 backends UP`]);
   case 'k8s-node-ready':{const n=P||a;return !healthy(n)&&n!==a?bad(1,[`${n.host}   NotReady   <none>   41d   v1.31.4+k3s1`]):ok([`${n.host}   Ready    <none>   41d   v1.31.4+k3s1`])}
-  case 'ceph-not-in-maintenance':{const m=all().find(x=>x.kind==='ceph'&&x.maint);return m?bad(12,[`${m.host} is in Ceph maintenance`]):ok(['no Ceph host in maintenance'])}
-  case 'ceph-ok-to-stop':{const o=all().find(x=>x.kind==='ceph'&&x!==a&&(x.maint||!up(x))),k=all().find(x=>x.kind==='k3s'&&x.maint),n=+a.host.slice(-1);
+  case 'node-ok':{const L=P.kind==='ceph'?[3300,6800]:[6443,10250];return healthy(P)?ok([`${P.id}: ${L.join(' and ')} answer`]):bad(1,[`connect to ${P.id}:${L[0]}: Connection refused`])}
+  case 'ceph-ok-to-stop':{const o=all().find(x=>x.kind==='ceph'&&x!==a&&(x.maint||!up(x))),n=+a.host.slice(-1);
    if(o)return bad(12,[`HEALTH_WARN 1 host (2 osds) down: ${o.host} is ${o.maint?'in maintenance':'down'}`,'not ok to stop']);
-   if(k)return bad(12,[`${k.host} is being drained in Kubernetes`]);
-   return ok(['HEALTH_OK',`OSD(s) ${n*2-2},${n*2-1} are ok to stop without reducing availability or risking data, provided there are no other concurrent failures or interventions.`,`quorum should be preserved (${G.ceph.members.filter(x=>x!==a.id).map(x=>A[x].host).join(',')}) after stopping [${a.host}]`])}
+   return ok(['HEALTH_OK',`OSD(s) ${n*2-2},${n*2-1} are ok to stop without reducing availability or risking data, provided there are no other concurrent failures or interventions.`,`quorum should be preserved (${all().filter(x=>x.kind==='ceph'&&x!==a).map(x=>x.host).join(',')}) after stopping [${a.host}]`])}
   case 'ceph-health-ok':return now()<a.healT?bad(1,[`HEALTH_WARN Degraded data redundancy: ${rint(900,4000)}/1236120 objects degraded, ${rint(4,30)} pgs degraded`]):ok(['HEALTH_OK']);
   case 'zfs-pool-ok':return a.resilver?bad(12,["pool 'tank' is resilvering (41% done)"]):ok(["pool 'tank' is healthy",`zfs module built for ${K(a.kinst)}`]);
   case 'borg-repo-ok':if(a.x.borgBad||a.x.borgFlaky>0){if(a.x.borgFlaky>0)a.x.borgFlaky--;return bad(2,['Failed to create/acquire the lock /srv/borg/lab/lock.exclusive (timeout).'])}return ok(['/srv/borg/lab: 214 archives, newest 01:12, consistent']);
@@ -400,11 +401,13 @@ function factsOf(a,s){
 async function preCheck(r,pi,p,a,d,g){
  let n=0;
  if(p.cmds.length){const f=await checks(r,pi,a,p.cmds);if(f)return f.exit===12?{st:'deferred',exit:12,note:`not now: ${f.line}`,f}:{st:'failed',exit:f.exit,note:`${base(f.argv[0])} ${f.argv.slice(1).join(' ')}: ${f.line}`,f};n+=p.cmds.length}
- if(g&&p.last){const gx=GRP[g.name];
-  for(const m of g.members){if(m===a.id)continue;await emit(r,pi,[[.1,'ag',`peer ${m}, checked directly:`]]);const f=await checks(r,pi,a,gx.peer,m);if(f)return {st:'deferred',exit:f.exit,note:`peer ${m} isn't healthy: ${f.line}`,f};n+=gx.peer.length}
-  if(gx.shared.length){await emit(r,pi,[[.1,'ag',`group ${g.name}, as clients see it:`]]);const f=await checks(r,pi,a,gx.shared);if(f)return {st:'deferred',exit:f.exit,note:`shared check failed: ${f.line}`,f};n+=gx.shared.length}
- }
  return {exit:0,note:`${pl(n,'check')} pass`};
+}
+// With the lease, and before anything changes: the other members, and the service as clients see it.
+async function groupChecks(r,pi,a,g){
+ const gx=GRP[g.name];
+ for(const m of g.members){if(m===a.id)continue;await emit(r,pi,[[.1,'ag',`peer ${m}, checked directly:`]]);const f=await checks(r,pi,a,gx.peer,m);if(f)return {st:'deferred',exit:f.exit,note:`peer ${m} isn't healthy: ${f.line}`,f}}
+ if(gx.shared.length){await emit(r,pi,[[.1,'ag',`group ${g.name}, as clients see it:`]]);const f=await checks(r,pi,a,gx.shared);if(f)return {st:'deferred',exit:f.exit,note:`shared check failed: ${f.line}`,f}}
 }
 // The owner's own scripts on the postgres pair: move the primary away, check, move it back.
 const pgShow=p=>[' ID | Name | Role    | Status    | Upstream',' ---+------+---------+-----------+---------',...G.postgres.members.map((m,i)=>` ${i+1}  | ${A[m].host} | ${m===p?'primary':'standby'} | ${m===p?'* running':'  running'} | ${m===p?'':A[p].host}`)];
@@ -423,21 +426,30 @@ async function pgStep(r,pi,p,a){
  delete a.x.pgWas;await pgMove(E,peer,a);return {exit:0,note:`primary is ${a.host} again`};
 }
 async function takeLease(r,pi,p,a,g){
- const k=A[g.members[0]],L=g.lease;
- if(L.holder&&L.holder!==a.id){await emit(r,pi,[[.3,'ag',`lease ${g.name} is held by ${L.holder} since ${whenS(L.since)}: not now`]]);return {st:'deferred',note:`lease held by ${L.holder}`}}
- if(k!==a&&!up(k)){await emit(r,pi,[[.3,'ag',`keeper ${k.id} isn't connected, so the lease can't be asked for`]]);return {st:'deferred',note:`keeper ${k.id} not reachable`}}
- const e=L.epoch+1,nonce=hex(8);
- // The keeper checks and writes the lease file in one step, so two requests can never both get it.
- g.lease={holder:a.id,epoch:e,since:now(),run:r.id};g.log.unshift([now(),e,a.id,'took',r.id]);
- if(k===a)await emit(r,pi,[[.2,'ag',`this agent is the keeper: wrote /var/lib/upkeep/lease/${g.name}.json: holder ${a.id}, epoch ${e}`]]);
- else await emit(r,pi,[[.2,'ag',`→ lease request to keeper ${k.id}, through the Upkeep server: nonce ${nonce}, group hash ${ghash(a)}`],[rnd(.3,.9),'ag',`← grant from ${k.id}: epoch ${e}, nonce ${nonce}, signature checked against the Upkeep CA`]]);
- return {note:`taken, lease epoch ${e}`};
+ const E=x=>emit(r,pi,x);
+ await E([[.2,'ag',`wrote to /var/lib/upkeep/lease.json that this machine wants the lease of group ${g.name}; asking every other member`]]);
+ const L=g.lease,O=g.members.filter(m=>m!==a.id).map(m=>A[m]),off=O.filter(x=>!up(x)),h=L.holder&&L.holder!==a.id?A[L.holder]:null,hr=h&&RI.get(L.run),why=hr?`for ${hr.job} #${hr.n}`:'to work on it by hand';
+ // The one that has it says so. If that one is off, nobody can say whether its lease is over, so the others say no too.
+ if(h&&up(h)){await E([[.3,'ag',`← ${h.id}: no, it has it since ${whenS(L.since)}, ${why}`]]);return {st:'deferred',note:`${h.host} has the lease, ${why}`}}
+ if(off.length){
+  for(const x of O)if(up(x))await E([[rnd(.2,.5),'ag',h?`← ${x.id}: no, it hasn't heard whether the lease that ${h.id} got ${why} is over`:`← ${x.id}: yes, and noted; signature checked against the Upkeep CA`]]);
+  p.note='waiting for an answer';await sleep(60);
+  await E([[0,'ag',`${off.map(x=>x.id).join(' and ')} didn't answer within 1m; this machine doesn't want the lease any more, and tells the others`]]);
+  return {st:'deferred',note:`${off.map(x=>x.host).join(' and ')} didn't answer`};
+ }
+ // From here on this member says no to the others, so two that ask at once never both get it.
+ g.lease={holder:a.id,since:now(),run:r.id};
+ const free=()=>{g.lease={holder:null,since:now(),run:null}};
+ for(const x of O)await E([[rnd(.2,.5),'ag',`← ${x.id}: yes, and noted; signature checked against the Upkeep CA`]]);
+ const f=await groupChecks(r,pi,a,g);
+ if(f){free();await E([[.1,'ag','nothing was changed, so the lease is over']]);return f}
+ g.log.unshift([now(),a.id,'took',r.id]);
+ return {note:`yes from ${O.map(x=>x.host).join(' and ')}`};
 }
 async function releaseLease(r,pi,p,a,g){
- const k=A[g.members[0]],e=g.lease.epoch;
- await emit(r,pi,k===a?[[.2,'ag',`this agent is the keeper: wrote /var/lib/upkeep/lease/${g.name}.json: free, epoch ${e}`]]:[[.2,'ag',`→ signed release to keeper ${k.id}, through the Upkeep server`],[rnd(.3,.8),'ag',`← ${k.id}: lease ${g.name} is free, epoch ${e}`]]);
- g.lease={holder:null,epoch:e,since:now(),run:null};g.log.unshift([now(),e,a.id,'released',r.id]);
- return {note:`free, epoch ${e}`};
+ await emit(r,pi,[[.2,'ag','wrote to /var/lib/upkeep/lease.json that the lease is over']]);
+ g.lease={holder:null,since:now(),run:null};g.log.unshift([now(),a.id,'was done',r.id]);
+ return {note:'over'};
 }
 async function drain(r,pi,p,a,d){
  const E=x=>emit(r,pi,x);
@@ -459,7 +471,7 @@ async function drain(r,pi,p,a,d){
  }
  if(a.kind==='wrk'){const n=rint(1,4);await E([[.4,'out',`${a.host} takes no new work; ${pl(n,'task')} still running`],[rnd(4,11),'out','no task left']]);a.maint=true;return {exit:0,note:'out of the pool'}}
  if(a.kind==='ceph'){
-  const o=G.ceph.members.filter(x=>x!==a.id).map(x=>A[x].host);
+  const o=all().filter(x=>x.kind==='ceph'&&x!==a).map(x=>x.host);
   await E([[.5,'cmd2',`ceph mgr fail ${a.host}`],[2,'out',`active mgr moved to ${o[0]}`],[.5,'cmd2',`ceph orch host maintenance enter ${a.host}`],[8,'out',`Daemons for Ceph cluster 5d3c0e8a-41c7-11ef-9b6e-525400c3a1f2 stopped on host ${a.host}. Host ${a.host} moved to maintenance mode`]]);
   a.maint=true;return {exit:0,note:'in maintenance'};
  }
@@ -1002,7 +1014,7 @@ group:{title:p=>G[p.name]?p.name:'Not found',
   return `<p class="bc"><a href="#/groups">Groups</a></p><h1>${g.name}</h1><div id="x-ban"></div><div id="x-now"></div>
   <h2>Past runs</h2><div id="x-rd"></div><p><button class="btn sm" type="button" data-act="more" id="x-more" style="margin-top:12px">Older runs</button></p>
   <details><summary>What its members check on each other</summary><pre class="y">${esc([...GRP[g.name].peer.map(c=>'each member:  '+c.join(' ')),...GRP[g.name].shared.map(c=>'the service:  '+c.join(' '))].join('\n'))}</pre></details>
-  <details><summary>The lease's log</summary><p class="mu">${A[g.members[0]].id} keeps it, in <code>/var/lib/upkeep/lease/${g.name}.json</code>. Only the member that has it gives it back, after its last check passes.</p><div class="tw"><table><thead><tr><th>When</th><th>Member</th><th></th><th>For</th><th>Epoch</th></tr></thead><tbody id="x-kl"></tbody></table></div></details>`},
+  <details><summary>The lease's log</summary><p class="mu">A member has the lease when every other one has said yes. It ends when that member's last check passes. Nobody else can end it.</p><div class="tw"><table><thead><tr><th>When</th><th>Member</th><th></th><th>For</th></tr></thead><tbody id="x-kl"></tbody></table></div></details>`},
  upd(p){
   const g=G[p.name];if(!g)return;
   set($('#x-now'),nowCard(g));
@@ -1012,7 +1024,7 @@ group:{title:p=>G[p.name]?p.name:'Not found',
   const L=[...M.values()];
   set($('#x-rd'),L.slice(0,lim).map(R=>roundH(g,R)).join('')||'<p class="none">No member has had one yet.</p>');
   $('#x-more').hidden=L.length<=lim;
-  set($('#x-kl'),g.log.slice(0,40).map(([t,e,m,x,rid])=>`<tr><td class="nw">${when(t)}</td><td>${aL(A[m])}</td><td>${esc(x)}</td><td>${rid&&RI.get(rid)?rL(RI.get(rid)):''}</td><td>${e}</td></tr>`).join(''));
+  set($('#x-kl'),g.log.slice(0,40).map(([t,m,x,rid])=>`<tr><td class="nw">${when(t)}</td><td>${aL(A[m])}</td><td>${esc(x)}</td><td>${rid&&RI.get(rid)?rL(RI.get(rid)):''}</td></tr>`).join(''));
  }},
 // ---------- schedules ----------
 schedules:{title:()=>'Schedules',
@@ -1261,7 +1273,7 @@ function cfgYaml(a){
   }
  }
  L.push('',`reboot_limit: {min_uptime: 2h, ${a.x.window?`window: "${a.x.window}", `:''}boot_timeout: 15m}`);
- if(a.grp){const g=G[a.grp];L.push('','group:',`  name: ${g.name}`,'  members:',...(a.tamper?[`    - ${a.id}    # changed by hand on this machine`]:g.members.map(m=>'    - '+m)),...arr('peer_check',GRP[g.name].peer,'  '),...arr('shared_check',GRP[g.name].shared,'  '))}
+ if(a.grp){const g=G[a.grp];L.push('','group:',`  name: ${g.name}`,'  members:',...g.members.map(m=>'    - '+m),...arr('peer_check',peerOf(a),'  '),...(a.tamper?['    # a check was taken out by hand on this machine']:[]),...arr('shared_check',GRP[g.name].shared,'  '))}
  return L.join('\n');
 }
 
@@ -1363,7 +1375,7 @@ function unblock(a){
  const f=list.map(c=>[c,checkRun(a,c)]).find(([,x])=>!x.ok);
  if(f){a.cev.unshift([now(),`root ran upkeep unblock: post-check still fails (${base(f[0][0])})`]);act('person',`root on ${aL(a)} ran <code>upkeep unblock</code>, but ${esc(base(f[0][0]))} still fails, so it stays blocked.`);toast('Post-check still fails');dirty();return}
  a.state='idle';a.block=null;let rel='';
- if(g&&g.lease.holder===a.id){const e=g.lease.epoch;g.lease={holder:null,epoch:e,since:now(),run:null};g.log.unshift([now(),e,a.id,'released by upkeep unblock',null]);rel=` and released the ${g.name} lease`}
+ if(g&&g.lease.holder===a.id){g.lease={holder:null,since:now(),run:null};g.log.unshift([now(),a.id,'was unblocked',null]);rel=`, and its ${g.name} lease is over`}
  a.cev.unshift([now(),'root ran upkeep unblock: post-check passed']);
  act('person',`root on ${aL(a)} ran <code>upkeep unblock</code>: the post-check passed, so it is unblocked${rel}.`);toast(`${a.host} unblocked`);dirty();
 }
@@ -1372,7 +1384,7 @@ const DEMO=[
   ['net',()=>S('game01').conn==='lost'?"Restore game01's network":"Cut game01's network",'Its job carries on, and the output arrives later.',()=>{const a=S('game01');if(a.conn==='reboot'){toast('game01 is rebooting. Try again when it is back');return}if(a.conn==='lost')setConn(a,'online',`reconnected after ${el(now()-a.seen)}; sent the spooled output`);else setConn(a,'lost','connection lost: no keepalive answer for 60 s')}],
   ['boot',()=>S('ldap02').failBoot&&S('ldap02').onBack?'Fix ldap02 at the console':"Make ldap02's next boot hang",'Then run patch on it. It never comes back and keeps the lease, so ldap01 can\'t go. After 15 minutes it counts as failed.',()=>{const a=S('ldap02');if(a.failBoot&&a.onBack)a.onBack();else{a.failBoot=true;a.pkgs.push(...KPKG(16).filter(()=>a.kinst<16));toast('ldap02 will hang on its next boot')}}],
   ['pglag',()=>S('db01').x.pgLag?'db01 has caught up':'Let db01 fall behind after its failover','Then run patch on it. Its post-failover-check says not now, and failback moves the primary back.',()=>{const a=S('db01');if(a.x.pgLag)delete a.x.pgLag;else a.x.pgLag=true;toast(a.x.pgLag?'db01 will fall behind':'db01 has caught up')}],
-  ['tamper',()=>S('ldap02').tamper?"Put ldap02's config right":"Root edits ldap02's group block",'The members no longer agree, so none of them can take the lease.',()=>{const a=S('ldap02');a.tamper=!a.tamper;a.cev.unshift([now(),a.tamper?'reconnected with a changed config: group hash differs':'reconnected with its config put right']);act('alert',a.tamper?`${gL('ldap')} disagrees: ${aL(a)} reports a different group block.`:`${gL('ldap')} agrees again.`);dirty()}],
+  ['tamper',()=>S('ldap02').tamper?"Put ldap02's config right":"Root takes a check out of ldap02's group block",'The members no longer agree, so none of them can get the lease.',()=>{const a=S('ldap02');a.tamper=!a.tamper;a.cev.unshift([now(),a.tamper?'reconnected with a changed config: group hash differs':'reconnected with its config put right']);act('alert',a.tamper?`${gL('ldap')} disagrees: ${aL(a)} reports a different group block.`:`${gL('ldap')} agrees again.`);dirty()}],
   ['resilver',()=>S('storage01').resilver?'storage01: the resilver finished':'storage01: start a resilver','Its pre-check says not now, so a patch is deferred.',()=>{const a=S('storage01');a.resilver=!a.resilver;toast(a.resilver?'Resilvering':'Resilver done')}],
   ['dnf',()=>S('matrix01').x.dnfFail?"matrix01's packages are fine again":"Break matrix01's package database",'Its patch fails when schedule apps gets to it. The agents after it are skipped, and the schedule is blocked until the patch succeeds on matrix01 or somebody resumes it.',()=>{const a=S('matrix01');a.x.dnfFail=!a.x.dnfFail;if(a.x.dnfFail&&!a.pkgs.length)a.pkgs.push(POOL[0],POOL[2])}],
  ]],
@@ -1388,7 +1400,7 @@ const DEMO=[
  ['A hijacked Upkeep server',[
   ['both',()=>'Patch ldap01 and ldap02 at the same time','The second finds the lease taken. Nothing breaks.',()=>{for(const h of ['ldap01','ldap02'])runJob(S(h),'patch',{type:'person',who:'hijacked server',reason:'both at once'});go('#/group/ldap')}],
   ['nojob',()=>'Ask plex01 for a job called wipe','It has no such job, so the agent refuses.',()=>{const a=S('plex01'),n=(a.jobN.wipe||0)+1;runJob(a,'wipe',{type:'person',who:'hijacked server',reason:'run a job it doesn\'t have'});go(`#/agent/${a.id}/wipe/${n}`)}],
-  ['forge',()=>'Forge a lease grant for lb02','lb02 checks who signed it, and drops it.',()=>{const a=S('lb02');a.cev.unshift([now(),'dropped a lease grant: not signed by keeper lb01, nonce unknown']);act('alert',`${aL(a)} dropped a forged lease grant: not signed by ${F('lb01')}, and its nonce answers no request.`);toast('lb02 dropped the forged grant')}],
+  ['forge',()=>'Forge a yes to lb02','lb02 checks who signed it, and drops it.',()=>{const a=S('lb02');a.cev.unshift([now(),'dropped a yes from lb01: lb01 didn\'t sign it']);act('alert',`${aL(a)} dropped a forged yes: ${F('lb01')} didn't sign it, and lb02 hasn't asked for the lease.`);toast('lb02 dropped the forged yes')}],
  ]],
 ];
 

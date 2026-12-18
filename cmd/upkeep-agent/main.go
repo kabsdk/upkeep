@@ -132,8 +132,7 @@ func report(path string, r *agentconfig.Report, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "  agent   %s\n", c.AgentName)
 	fmt.Fprintf(stdout, "  server  %s at %s\n", c.UpkeepServer.Name, c.UpkeepServer.Address)
 	if g := c.Group; g != nil {
-		fmt.Fprintf(stdout, "  group   %s: %d members, keeper %s, hash %s\n", g.Name, len(g.Members), g.Keeper(),
-			g.Hash()[:12])
+		fmt.Fprintf(stdout, "  group   %s: %s; hash %s\n", g.Name, strings.Join(g.Members, ", "), g.Hash()[:12])
 	} else {
 		fmt.Fprintf(stdout, "  group   none: a single agent\n")
 	}

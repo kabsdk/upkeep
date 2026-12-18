@@ -202,14 +202,6 @@ type Group struct {
 	SharedCheck Commands `yaml:"shared_check" json:"shared_check,omitempty"`
 }
 
-// Keeper is the member that holds the group's lease file: the first one.
-func (g *Group) Keeper() string {
-	if len(g.Members) == 0 {
-		return ""
-	}
-	return g.Members[0]
-}
-
 // Metrics is where the agent writes its metrics for node_exporter.
 type Metrics struct {
 	Textfile string `yaml:"textfile"`
@@ -283,8 +275,8 @@ func typeError(n *yaml.Node, msg string) error {
 
 func (c Command) String() string { return "[" + strings.Join(c, " ") + "]" }
 
-// Where the agent keeps its files, on every machine (decision 27): whether it is blocked, the run that is going on, the
-// leases that it keeps for its group, and in RunsDir a folder for each run. Socket is where it listens for root.
+// Where the agent keeps its files, on every machine (decision 27): whether it is blocked, the run that is going on, what it
+// knows about its group's lease, and in RunsDir a folder for each run. Socket is where it listens for root.
 const (
 	StateDir = "/var/lib/upkeep"
 	RunsDir  = StateDir + "/runs"
