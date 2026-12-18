@@ -437,6 +437,7 @@ play "$work/11r.log" -e "@$work/ca.yml" || { cat "$work/11r.log"; fail "11: the 
 restarts "$work/11r.log" && [ "$(pid)" != "$was" ] || { cat "$work/11r.log"; fail "11: the agent wasn't restarted for its new certificate"; }
 if grep -q '^Changed:' <<<"$(upkeep status)"; then fail "11: upkeep status still asks for a restart: $(upkeep status)"; fi
 # Somebody has the machine, and asks for more than its own.
+signed=$(find "$ca/issued" -name '*.pem' | wc -l)
 leaf="basicConstraints=critical,CA:FALSE" digital="keyUsage=critical,digitalSignature" lease="extendedKeyUsage=1.3.6.1.5.5.7.3.36" own="subjectAltName=DNS:web01.test.example"
 openssl ecparam -genkey -name prime256v1 -noout -out "$work/stolen.key"
 asks() { # asks USE SUBJECT EXTENSION...: what the CA does with such a request
@@ -463,7 +464,7 @@ refused "the server's use" lease web01.test.example "$own" "$leaf" "$digital" "e
 refused "two uses" lease web01.test.example "$own" "$leaf" "$digital" "$lease,clientAuth"
 refused "something more" lease web01.test.example "$own" "$leaf" "$digital" "$lease" "nsComment=hello"
 refused "a use that there isn't" ../x web01.test.example "$own" "$leaf" "$digital" "$lease"
-[ "$(find "$ca/issued" -name '*.pem' | wc -l)" = 2 ] || fail "11: the CA has signed something all the same"
+[ "$(find "$ca/issued" -name '*.pem' | wc -l)" = "$signed" ] || fail "11: the CA has signed something all the same"
 asks lease web01.test.example "$own" "$leaf" "$digital" "$lease" || { cat "$work/11a.log"; fail "11: the CA refused a good request"; } # or the others say nothing
 # Settings for the CA that differ between machines, and names in upkeep_revoked_agents that the CA doesn't know: on the
 # controller alone, for machines that are only names.
@@ -490,7 +491,7 @@ cp -r "$ca" "$work/ca-old"
 play "$work/11v.log" -e "@$work/ca.yml" -e '{"upkeep_revoked_agents": ["web01.test.example"]}' || { cat "$work/11v.log"; fail "11: the run with a revoked machine failed"; }
 grep -q 'web01.test.example is in upkeep_revoked_agents: its certificates are revoked, and the play leaves it out' "$work/11v.log" || { cat "$work/11v.log"; fail "11: no message for a revoked machine"; }
 revoked() { openssl crl -in "$ca/crl.pem" -noout -text | grep -c 'Serial Number: '; }
-[ "$(revoked)" = 3 ] || fail "11: the CRL has $(revoked) certificates"
+[ "$(revoked)" = "$(find "$work/ca-old/issued" -name '*.pem' | wc -l)" ] || fail "11: the CRL has $(revoked) certificates, and not each one that was signed"
 [ "$(find "$ca/issued" -name '*.pem' | wc -l)" = 0 ] || fail "11: the revoked machine got a certificate"
 # Off the list, and not rebuilt: it asks for none, nor does it get one for its old keys.
 play "$work/11o.log" -e "@$work/ca.yml" && { cat "$work/11o.log"; fail "11: the machine got new certificates though it wasn't rebuilt"; }
