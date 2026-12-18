@@ -107,8 +107,8 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <li><a href="#groups">Groups and leases</a></li>
     <li><a href="#setup">Set up, configure, run</a>
       <ol><li><a href="#who">Who does what where</a></li><li><a href="#schedules">Schedules</a></li><li><a href="#machine">On the machine</a></li><li><a href="#kept">What the agent keeps</a></li></ol></li>
-    <li><a href="#agent">Installing an agent</a>
-      <ol><li><a href="#role">The Ansible role</a></li><li><a href="#config">The agent's config</a></li><li><a href="#check-config">check-config</a></li></ol></li>
+    <li><a href="#agent">Installing Upkeep</a>
+      <ol><li><a href="#role">The Ansible role</a></li><li><a href="#config">The agent's config</a></li><li><a href="#check-config">check-config</a></li><li><a href="#server">The server</a></li></ol></li>
     <li><a href="#security">Security</a>
       <ol><li><a href="#safe">What keeps it safe</a></li><li><a href="#waysin">Ways in</a></li></ol></li>
     <li><a href="#failures">When something fails</a></li>
@@ -598,9 +598,9 @@ patch         #15       2026-12-16 03:02:11  blocked: step post-check, try 120 i
 
 <section class="chapter" id="agent">
   <div class="eyebrow">5</div>
-  <h2>Installing an agent</h2>
-  <p>Ansible installs every agent and writes its config, from the inventory and its variables. Nobody adds an agent by
-    hand or from the UI.</p>
+  <h2>Installing Upkeep</h2>
+  <p>Ansible installs every agent and the Upkeep server, and writes their configs, from the inventory and its variables.
+    Nobody adds an agent by hand or from the UI.</p>
 
   <div class="sub" id="role">
     <h3>The Ansible role</h3>
@@ -610,12 +610,17 @@ patch         #15       2026-12-16 03:02:11  blocked: step post-check, try 120 i
       config it can't use is never put in place, and the run fails with the agent's own message. Every run checks the
       installed config again, and shows the agent's warnings. A run that changes the config shows each job's steps and
       which of them hold the lease: look there for a <code>lease: true</code> that is missing.</p>
-    <p>The agent runs as the service <code>upkeep-agent</code>. The role restarts it when its program, config, service,
-      certificates, CA or CRL changed; a job that is running carries on meanwhile. A new program is checked with the new config before either is
+    <p>The agent runs as the service <code>upkeep-agent</code>, as root, and never listens on a network port. Beside it
+      runs <code>upkeep-connect</code>, as a user of its own, which keeps the connection to the Upkeep server and passes
+      messages between it and the agent's socket. The agent checks every one of them, and gives
+      <code>upkeep-connect</code> the connection's key, never the one that signs lease messages.</p>
+    <p>The role restarts the agent when its program, config, service, certificates, CA or CRL changed, or the program or
+      user of <code>upkeep-connect</code>; a job that is running carries on meanwhile. A new program is checked with the new config before either is
       put in place, and the run fails, with the agent's own words, if the agent doesn't run afterwards.</p>
 <pre><code><span class="c"># group_vars/all.yml</span>
 upkeep_server_name: patch01.infra.example.com
-upkeep_agent_binary: "{{ playbook_dir }}/bin/upkeep-agent"   <span class="c"># until Upkeep has packages</span>
+upkeep_agent_binary: "{{ playbook_dir }}/bin/upkeep-agent"     <span class="c"># until Upkeep has packages</span>
+upkeep_connect_binary: "{{ playbook_dir }}/bin/upkeep-connect"
 
 <span class="c"># group_vars/ldap.yml: the group block, the same on every member</span>
 upkeep_agent_group:
@@ -655,6 +660,7 @@ upkeep_agent_jobs:
       <tr><td><code>upkeep_agent_group</code></td><td>The group block, set once in group_vars. Empty for a single agent</td></tr>
       <tr><td><code>upkeep_agent_settings</code></td><td>Anything else in the config, such as <code>reboot_limit</code> or <code>runs</code>. Left out, the defaults apply. Not <code>tls</code> while <code>upkeep_ca_key</code> is set</td></tr>
       <tr><td><code>upkeep_agent_binary</code></td><td>Required for now: the program on the controller, from <code>make build</code></td></tr>
+      <tr><td><code>upkeep_connect_binary</code></td><td>Required for now: <code>upkeep-connect</code> on the controller, from <code>make build</code></td></tr>
       <tr><td><code>upkeep_ca_key</code></td><td>The private key of Upkeep's CA, from Vault. With it the role gives the agent its certificates. Empty: none</td></tr>
       <tr><td><code>upkeep_ca_create</code></td><td>Make the CA's certificate. Only on the first run, with <code>-e upkeep_ca_create=true</code></td></tr>
       <tr><td><code>upkeep_ca_dir</code></td><td>Where the controller keeps the CA's certificate, the CRL and what it has signed. Default: <code>upkeep-ca</code> beside the inventory. Keep it in git, and commit it after every run that signed or revoked something</td></tr>
@@ -752,6 +758,43 @@ $ sudo upkeep-agent check-config
     <p>The YAML is read first: a key it doesn't know, or a value of the wrong kind, is reported before what the values
       mean.</p>
     <p>Members of a group must show the same hash: it is how Upkeep finds a member whose group block differs.</p>
+  </div>
+
+  <div class="sub" id="server">
+    <h3>The server</h3>
+    <p>There is one Upkeep server. The role <code>kabsdk.upkeep.server</code> installs <code>upkeep-server</code> and
+      writes <code>/etc/upkeep/server.yaml</code> with the server's name and the agents of the inventory group
+      <code>upkeep_agents</code>. The server takes no agent that isn't in that list, also not one with a good
+      certificate, so run the play on the server when an agent is added or taken out. The role runs on the server
+      alone, whose name in the inventory is the server's name, and fails on any other host.</p>
+<pre><code><span class="c"># site.yml: the agents first, so that they get a new CRL also when the server is down</span>
+- hosts: upkeep_agents
+  become: true
+  roles:
+    - kabsdk.upkeep.agent
+
+- hosts: upkeep_servers
+  become: true
+  roles:
+    - kabsdk.upkeep.server</code></pre>
+    <p>It runs as the service <code>upkeep-server</code>, as the user <code>upkeep-server</code>, and listens on port
+      8443 for the agents; open that port to them alone. It makes its key itself, readable by its own user alone, and
+      the CA signs its certificate for the server's name and use. The role restarts it when its program, config,
+      service, certificate or key changed, also after a run that was cut off before the restart. It reads the CA and
+      the CRL again by itself, and ends the stream of an agent that the CRL revokes. <code>sudo upkeep-server
+      check-config</code> checks its config and files, and <code>sudo upkeep-server certificates</code> says until when
+      its certificate is good.</p>
+    <p>A server that somebody broke into is revoked like an agent: its name in <code>upkeep_revoked_agents</code>. The
+      play then leaves it out and asks it for nothing, and the agents get the new CRL and take that machine as the server
+      no more.</p>
+    <div class="tw"><table>
+      <tr><th>Variable</th><th>Meaning</th></tr>
+      <tr><td><code>upkeep_server_name</code></td><td>Required. The server's full DNS name, as the agents dial it</td></tr>
+      <tr><td><code>upkeep_server_binary</code></td><td>Required for now: <code>upkeep-server</code> on the controller, from <code>make build</code></td></tr>
+      <tr><td><code>upkeep_server_agents_group</code></td><td>The inventory group of the agents that the server takes. Default: <code>upkeep_agents</code></td></tr>
+      <tr><td><code>upkeep_server_settings</code></td><td>Anything else in <code>server.yaml</code>, such as <code>listen</code>. Not <code>tls</code> while <code>upkeep_ca_key</code> is set</td></tr>
+      <tr><td><code>upkeep_ca_key</code>, <code>upkeep_ca_dir</code>, <code>upkeep_revoked_agents</code></td><td>The CA, as for the agents, and the same values: set them in <code>group_vars/all</code>. Without <code>upkeep_ca_key</code>, put the certificate and the key, owned by <code>upkeep-server</code>, mode 0600, in <code>/etc/upkeep/tls</code> first</td></tr>
+    </table></div>
   </div>
 </section>
 
@@ -882,9 +925,10 @@ $ sudo upkeep-agent check-config
     <tr><td>Limits and health <span class="tag built">done</span></td><td>How often the server may start a job, and checks that have to stay well for a while</td></tr>
     <tr><td>Groups in the agent <span class="tag built">done</span></td><td>The lease around a run, the peer and shared checks, and taking the lease by hand</td></tr>
     <tr><td>Certificates <span class="tag built">done</span></td><td>The CA on the controller, each agent's two keys, made on the machine, and revoking</td></tr>
-    <tr><td>The stream <span class="tag">built</span></td><td>An Upkeep server that passes lease messages on, and <code>upkeep-connect</code>, which keeps the stream to it and isn't root. Nothing installs them until <i>Installed and tried</i></td></tr>
-    <tr><td>The agent on the wire <span class="tag">built</span></td><td>The agent's lease messages through <code>upkeep-connect</code>, signed and checked. Nothing installs <code>upkeep-connect</code> until <i>Installed and tried</i></td></tr>
-    <tr><td>Installed and tried</td><td>The Ansible role for the server, <code>upkeep-connect</code> on every agent, and trials with machines that are cut off</td></tr>
+    <tr><td>The stream <span class="tag">built</span></td><td>An Upkeep server that passes lease messages on, and <code>upkeep-connect</code>, which keeps the stream to it and isn't root</td></tr>
+    <tr><td>The agent on the wire <span class="tag">built</span></td><td>The agent's lease messages through <code>upkeep-connect</code>, signed and checked</td></tr>
+    <tr><td>Installed <span class="tag">built</span></td><td>The Ansible role for the server, and <code>upkeep-connect</code> on every agent, tested with a server and two agents of one group</td></tr>
+    <tr><td>Tried</td><td>Trials with machines that are killed, restored from an older copy, and cut off</td></tr>
     <tr><td>Metrics, the first pair</td><td>Alerts, and the trial on two load balancers</td></tr>
     <tr><td>Runs, schedules, UI</td><td>Jobs requested by name with live output; schedules; the UI</td></tr>
     <tr><td>Packages and install</td><td><code>.rpm</code> and <code>.deb</code> packages, and a playbook that installs everything</td></tr>

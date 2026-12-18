@@ -7,9 +7,11 @@ argument_specs:
         (upkeep-agent check-config) before it replaces the old one, so a config it can't use is never put in place.
       - Install the jobs' scripts before this role runs. The agent refuses a command whose file isn't there, isn't
         root's, or can be written by anyone but root.
-      - The agent runs as a service, upkeep-agent. The role restarts it when its program, config, service, certificates,
-        CA or CRL changed, when the agent says that it runs with older ones, and when it hasn't answered in 30 seconds. A job that is
-        running carries on meanwhile. The run fails if the agent doesn't run afterwards, with the last lines of its log.
+      - The agent runs as a service, upkeep-agent. Its stream to the Upkeep server is the service upkeep-connect, which
+        runs as the user upkeep-connect that the role makes. The role restarts the agent when its program, config,
+        service, certificates, CA or CRL changed, when upkeep-connect's program or user did, when the agent says that it
+        runs with older ones, and when it hasn't answered in 30 seconds. A new program of either restarts both. A job that
+        is running carries on meanwhile. The run fails if the agent doesn't run afterwards, with the last lines of its log.
       - A new agent program is checked with the config that the run would write, before either is put in place.
       - Root on the machine uses the command upkeep, such as upkeep status. It is the same program under a second name.
       - Every run checks the installed config again, and shows the agent's warnings. A run that changes the config or the program, or
@@ -30,6 +32,14 @@ argument_specs:
           - The upkeep-agent program on the Ansible controller, such as bin/upkeep-agent from make build.
           - Until Upkeep has packages, the role copies it to /usr/bin/upkeep-agent, if it can run on the machine and can
             use the config.
+      upkeep_connect_binary:
+        type: path
+        required: true
+        description:
+          - The upkeep-connect program on the Ansible controller, such as bin/upkeep-connect from make build. It keeps the
+            agent's stream to the Upkeep server, as the user upkeep-connect, which the role makes.
+          - Until Upkeep has packages, the role copies it to /usr/bin/upkeep-connect. A new one of it or of upkeep-agent
+            restarts both, as each refuses what the other's version adds.
       upkeep_agent_name:
         type: str
         default: "{{ inventory_hostname }}"

@@ -1,0 +1,3 @@
+# /etc/upkeep/server.yaml, written by Ansible (kabsdk.upkeep.server).
+# A change made here by hand is undone by the next run. Check it with: upkeep-server check-config
+{{ _upkeep_server_config | to_nice_yaml(indent=2, width=1000, sort_keys=False) }}

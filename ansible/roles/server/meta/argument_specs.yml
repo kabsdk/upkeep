@@ -1,0 +1,71 @@
+---
+argument_specs:
+  main:
+    short_description: The one Upkeep server, with its list of agents from the inventory and its certificate from Upkeep's CA
+    description:
+      - Installs upkeep-server, and writes /etc/upkeep/server.yaml with upkeep_server_name and the agents of the inventory
+        group upkeep_server_agents_group. The server checks the new config (upkeep-server check-config) before it replaces
+        the old one, so a config it can't use is never put in place.
+      - The server runs as the service upkeep-server, as the user upkeep-server, which the role makes. It listens on port
+        8443 for the agents, unless upkeep_server_settings says otherwise. The role restarts it when its program, config,
+        service, certificate or key changed, also in an earlier run that was cut off before it restarted the server, and not
+        when the CA or the CRL did, which it reads again by itself within 30 seconds.
+      - The role runs on the server alone, whose name in the inventory is upkeep_server_name, and fails on any other host.
+        A server whose name is in upkeep_revoked_agents is left out, and gets no new certificate.
+      - With upkeep_ca_key the role gives the server its certificate, for the server's use alone. The server makes its key
+        itself, for its own user, mode 0600; it never leaves the machine.
+      - There is one Upkeep server. Nothing about the groups' safety depends on it.
+    options:
+      upkeep_server_binary:
+        type: path
+        required: true
+        description:
+          - The upkeep-server program on the Ansible controller, such as bin/upkeep-server from make build.
+          - Until Upkeep has packages, the role copies it to /usr/bin/upkeep-server, if it can run on the machine and can
+            use the config.
+      upkeep_server_name:
+        type: str
+        required: true
+        description:
+          - The server's full DNS name, in lower case, such as upkeep.infra.example.com. The agents dial it, and it is the
+            name in its certificate. The same for every machine, so set it in group_vars/all.
+      upkeep_server_settings:
+        type: dict
+        default: {}
+        description:
+          - Any other part of server.yaml, as docs/architecture.md names it, such as listen. Left out, the server's defaults
+            apply.
+          - It can't set version, name or agents; the role writes those from upkeep_server_name and the inventory. Nor tls
+            while upkeep_ca_key is set, as the role then puts the certificate where the server looks by default.
+      upkeep_server_agents_group:
+        type: str
+        default: upkeep_agents
+        description:
+          - The inventory group of the agents that the server takes, each by its upkeep_agent_name, or else its name in the
+            inventory. An agent that isn't in it is refused, and says so.
+      upkeep_ca_key:
+        type: str
+        default: ""
+        no_log: true
+        description:
+          - The private key of Upkeep's CA, as PEM, from Vault, as in the agent role.
+          - With it the role gives the server its certificate, in /etc/upkeep/tls. Empty means that the server gets none
+            from the role. Then put the certificate, the CA and the CRL there first, root's, and the key, owned by the user
+            upkeep-server and readable by it alone (0600). Until they are there the server doesn't start, and each run
+            fails and says why.
+      upkeep_ca_create:
+        type: bool
+        default: false
+        description: As in the agent role.
+      upkeep_ca_dir:
+        type: path
+        default: "{{ inventory_dir }}/upkeep-ca"
+        description: As in the agent role. The role copies the CA's certificate and the CRL from it to the server.
+      upkeep_revoked_agents:
+        type: list
+        elements: str
+        default: []
+        description:
+          - As in the agent role. The play that revokes an agent gives the server the new CRL too.
+          - The server's own name, upkeep_server_name, revokes its certificate. The role then leaves the server out, and
+            asks it for nothing. Run the play on the agents too, so that they take that machine as the server no more.

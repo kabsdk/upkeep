@@ -3,7 +3,8 @@ argument_specs:
   main:
     short_description: Upkeep's CA and its CRL, on the Ansible controller
     description:
-      - The kabsdk.upkeep.agent role runs this one by itself when upkeep_ca_key is set. Nothing of it runs on a machine.
+      - The kabsdk.upkeep.agent and kabsdk.upkeep.server roles run this one by themselves when upkeep_ca_key is set. Nothing
+        of it runs on a machine.
     options:
       upkeep_ca_key:
         type: str
@@ -21,10 +22,11 @@ argument_specs:
         elements: str
         default: []
         description:
-          - The full names of agents whose certificates are revoked, such as a machine that somebody has broken into.
+          - The full names of machines whose certificates are revoked, such as one that somebody has broken into. Agents, and
+            the Upkeep server by upkeep_server_name.
           - The play leaves such a machine out. Take its name off only once it has been rebuilt; until then this list is what
             stops it from getting new certificates. The old ones stay revoked.
-          - The same for every machine, so set it in group_vars/all.
+          - The same for every machine of every play, so set it in group_vars/all.
       upkeep_ca_create:
         type: bool
         default: false
@@ -50,4 +52,22 @@ argument_specs:
       upkeep_ca_request:
         type: dict
         required: true
-        description: What it asks for, as from `upkeep-agent certificates --requests`.
+        description: What it asks for, as from `upkeep-agent certificates --requests` or `upkeep-server certificates --requests`.
+      upkeep_server_name:
+        type: str
+        default: ""
+        description: The Upkeep server's full name. A certificate for the server's use is signed only for that machine.
+  trust:
+    short_description: Give a machine the CA's certificate and the CRL, unless upkeep_ca_dir is lost or old
+    description:
+      - Installs /etc/upkeep/tls/ca.pem and crl.pem from upkeep_ca_dir, for an agent or the Upkeep server.
+      - Fails if the machine trusts another CA, or has a CRL that revokes more than the one in upkeep_ca_dir.
+    options:
+      upkeep_ca_dir:
+        type: path
+        default: "{{ inventory_dir }}/upkeep-ca"
+        description: As above.
+      upkeep_ca_machine:
+        type: str
+        required: true
+        description: The full name of the machine, from the inventory.

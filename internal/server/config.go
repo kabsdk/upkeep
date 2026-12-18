@@ -62,6 +62,24 @@ func ReadConfig(path string, f agentconfig.Files) (*Config, error) {
 	return ParseConfig(data)
 }
 
+// ReadDraft reads a config that isn't in place yet, such as the one that Ansible checks in a temporary directory of its
+// own before it puts it in place. Only the file itself is checked, and warning says what is wrong with it: the server
+// refuses that once the config is in place.
+func ReadDraft(path string, f agentconfig.Files) (c *Config, warning string, err error) {
+	data, owner, err := f.ReadDraft(path)
+	if err != nil {
+		if pe := (*fs.PathError)(nil); !errors.As(err, &pe) {
+			err = fmt.Errorf("%s %w", path, err)
+		}
+		return nil, "", &ReadError{err}
+	}
+	if owner != nil {
+		warning = owner.Error() + "; the server refuses to start with a config that root doesn't own or that others can write"
+	}
+	c, err = ParseConfig(data)
+	return c, warning, err
+}
+
 // ReadError is a config that isn't there, or can't be read.
 type ReadError struct{ error }
 

@@ -1,14 +1,15 @@
 # kabsdk.upkeep
 
-Ansible sets Upkeep up: the agents, their configs, their certificates and, later, the server. Nobody adds an agent by
-hand or from the UI (decision 18 in `docs/decisions.md`).
+Ansible sets Upkeep up: the agents, their configs, their certificates, and the server with its list of agents. Nobody
+adds an agent by hand or from the UI (decision 18 in `docs/decisions.md`).
 
 ## Roles
 
 | Role | Does |
 | --- | --- |
-| `kabsdk.upkeep.agent` | Installs `upkeep-agent`, writes `/etc/upkeep/agent.yaml` from variables, and runs the agent as a service. The agent checks every new config before it replaces the old one. With `upkeep_ca_key`, it gives the agent its certificates. |
-| `kabsdk.upkeep.ca` | Upkeep's CA, on the controller: its certificate, the CRL, and signing what a machine asks for. The agent role runs it. |
+| `kabsdk.upkeep.agent` | Installs `upkeep-agent`, writes `/etc/upkeep/agent.yaml` from variables, and runs the agent as a service. The agent checks every new config before it replaces the old one. With `upkeep_ca_key`, it gives the agent its certificates. It also installs `upkeep-connect`, which keeps the connection to the Upkeep server as a user of its own. |
+| `kabsdk.upkeep.server` | Installs `upkeep-server` on one machine, writes `/etc/upkeep/server.yaml` with the agents of the inventory, and runs the server as a service. With `upkeep_ca_key`, it gives the server its certificate. |
+| `kabsdk.upkeep.ca` | Upkeep's CA, on the controller: its certificate, the CRL, and signing what a machine asks for. The agent and server roles run it. |
 
 The roles' variables are in each role's `meta/argument_specs.yml`, and `ansible-doc -t role kabsdk.upkeep.agent`
 shows them.
@@ -18,7 +19,8 @@ shows them.
 ```yaml
 # group_vars/all.yml
 upkeep_server_name: patch01.infra.example.com
-upkeep_agent_binary: "{{ playbook_dir }}/bin/upkeep-agent"   # until Upkeep has packages
+upkeep_agent_binary: "{{ playbook_dir }}/bin/upkeep-agent"     # until Upkeep has packages
+upkeep_connect_binary: "{{ playbook_dir }}/bin/upkeep-connect"
 
 # group_vars/ldap.yml: the group block, the same on every member
 upkeep_agent_group:
@@ -81,6 +83,13 @@ The agent warns about a group without a `peer_check`; `peer_check: []` says that
   roles:
     - kabsdk.upkeep.agent
 ```
+
+Each agent runs two services. `upkeep-agent` runs the jobs as root, and never listens on a network port. `upkeep-connect`
+keeps the connection to the Upkeep server, as the user `upkeep-connect`, which the role makes. It passes messages between
+the server and the agent's socket, and the agent checks every one of them. The agent gives it the connection's
+certificate and key through that socket, and never the key that signs lease messages. The role restarts both when the
+program of either changes. At the end it shows why the agent isn't connected to the Upkeep server, if it isn't, such as
+before the server is installed or when port 8443 is closed: `sudo upkeep status` says the same.
 
 The machine needs systemd 237 or newer and the D-Bus system bus, which every ordinary install has. On a minimal Debian
 or Ubuntu without one, the role installs `dbus`. There it also writes `/etc/needrestart/conf.d/upkeep.conf`:
@@ -172,7 +181,7 @@ who started which job. The role leaves that as it is, because it is a setting of
 ```
 
 **When the agent restarts.** The role restarts it when its program, config, service, certificates, CA or CRL changed,
-when `upkeep status` says that it runs with older ones, as after a run that was cut off, and when it hasn't answered in
+or the program or user of `upkeep-connect`, also after a run that was cut off before it restarted them, when `upkeep status` says that it runs with older ones, as after a run that was cut off, and when it hasn't answered in
 30 seconds. `--check` says so too. A job that is running carries on meanwhile. The role fails if the agent doesn't answer afterwards, and
 shows what the journal says about it.
 
@@ -201,3 +210,63 @@ command's program: give the script's own path.
 
 Every run, in check mode too, checks the installed config again and shows the agent's warnings. In check mode, the installed
 agent also checks the config the run would write, unless the agent itself would change.
+
+## The server
+
+There is one Upkeep server. It decides when jobs run, and passes lease messages between the members of a group. Nothing
+about the groups' safety depends on it: when it is down, jobs wait.
+
+```yaml
+# inventory: the server, and every agent in the group upkeep_agents
+upkeep_servers:
+  hosts:
+    patch01.infra.example.com:
+upkeep_agents:
+  hosts:
+    ldap01.infra.example.com:
+    ldap02.infra.example.com:
+
+# group_vars/all.yml, beside upkeep_server_name and the CA's variables
+upkeep_server_binary: "{{ playbook_dir }}/bin/upkeep-server"
+```
+
+The agents' play comes first. When every host of a play fails, as when the server is down or being rebuilt,
+`ansible-playbook` stops there, and the agents would get no new CRL. An agent that can't reach the server yet runs root's
+jobs all the same, and connects once the server is there.
+
+```yaml
+# site.yml
+- hosts: upkeep_agents
+  become: true
+  roles:
+    - kabsdk.upkeep.agent
+
+- hosts: upkeep_servers
+  become: true
+  roles:
+    - kabsdk.upkeep.server
+```
+
+- The role runs on the server alone, whose name in the inventory is `upkeep_server_name`, and fails on any other host:
+  every agent takes whatever has the server's certificate as the server.
+- It writes `/etc/upkeep/server.yaml` with `upkeep_server_name` and the agents in the inventory group `upkeep_agents`,
+  each by its `upkeep_agent_name`. Set `upkeep_server_agents_group` for another group. The server refuses an agent that
+  isn't in that list, also one with a good certificate. So run the play on the server after an agent is added or taken
+  out. `upkeep_server_settings` sets the rest of the config, such as `listen`.
+- It runs as the service `upkeep-server`, as the user `upkeep-server`, which the role makes, and listens on port 8443
+  unless `listen` says otherwise. Open that port to the agents, and only to them.
+- With `upkeep_ca_key`, the server makes its key itself, owned by its own user and readable by it alone, and the CA signs
+  its certificate, for its name and for the server's use alone. The key never leaves the machine. The CA's variables are
+  the agents': set them in `group_vars/all`. `sudo upkeep-server certificates` shows the CA, what it has revoked, and until
+  when the server's certificate is good, and `sudo upkeep-server check-config` checks the config and its files.
+- Without `upkeep_ca_key`, put the server's certificate, the CA and the CRL in `/etc/upkeep/tls` first, root's, and the key,
+  owned by `upkeep-server` and readable by it alone (0600). Until they are there the server doesn't start, and each run
+  fails and says why.
+- The role restarts the server when its program, config, service, certificate or key changed, also after a run that was
+  cut off before it restarted the server. The server reads the CA and the CRL again by itself, so the play that revokes an
+  agent ends that agent's connection without a restart.
+- Like the agent's, a new server program is run once before it is installed, to see whether it can use the new config,
+  and the server checks every new config before it replaces the old one.
+- **A server that somebody broke into** is revoked like an agent: put `upkeep_server_name` in `upkeep_revoked_agents`, and
+  run the play. The play leaves the server out and asks it for nothing, and the agents get the new CRL and take that
+  machine as the server no more. Then rebuild it, or set up the server on another machine, and take the name off the list.

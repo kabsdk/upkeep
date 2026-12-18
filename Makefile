@@ -36,10 +36,12 @@ proto:
 check: fmt-check test lint ansible-lint
 
 # The Ansible role on containers with systemd, AlmaLinux 9 and Ubuntu 24.04: run twice, the second run changes
-# nothing; a config the agent refuses is never installed. One distribution: bash test/ansible/run.sh debian:13
+# nothing; a config the agent refuses is never installed. One distribution: bash test/ansible/run.sh debian:13. Then the
+# server and two agents of one group, which take the lease one at a time.
 ansible-test: build
 	bash test/ansible/run.sh
 	bash test/ansible/run.sh ubuntu:24.04
+	bash test/ansible/group.sh
 
 # The command runner against a real systemd, in a container: AlmaLinux 9 (systemd 252) and Ubuntu 24.04 (255). One
 # distribution: bash test/systemd/run.sh debian:13

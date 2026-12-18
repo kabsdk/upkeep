@@ -45,6 +45,7 @@ jobs:
       - run: make build
       - run: bash test/ansible/run.sh
       - run: bash test/ansible/run.sh ubuntu:24.04
+      - run: bash test/ansible/group.sh
 
   systemd:
     runs-on: ubuntu-24.04

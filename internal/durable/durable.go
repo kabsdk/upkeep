@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"syscall"
 )
 
 // ReadJSON reads a file that WriteJSON wrote. It refuses a field that v hasn't: a newer agent may have written something
@@ -45,14 +46,23 @@ func WriteJSON(path string, v any) error {
 
 // WriteFile writes a file that is either there with all of its data or not there, whenever the machine goes down. If
 // there was one, it stays until the new one is complete. Only its owner can read it.
-func WriteFile(path string, data []byte) error {
+func WriteFile(path string, data []byte) error { return WriteFileFor(path, data, -1) }
+
+// WriteFileFor is WriteFile for the user uid, who owns the file from the start. With -1 it is the caller's.
+func WriteFileFor(path string, data []byte, uid int) error {
 	tmp := path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return err
 	}
-	_, err = f.Write(data)
+	if uid >= 0 {
+		err = f.Chown(uid, -1)
+	}
+	if err == nil {
+		_, err = f.Write(data)
+	}
 	if err := errors.Join(err, f.Sync(), f.Close()); err != nil {
+		os.Remove(tmp)
 		return err
 	}
 	if err := os.Rename(tmp, path); err != nil {

@@ -1,0 +1,7 @@
+---
+# The inventory group whose hosts are the agents that the server takes, each by its upkeep_agent_name.
+upkeep_server_agents_group: upkeep_agents
+# Upkeep's CA, as in the agent role. Empty: the server gets its certificate in another way.
+upkeep_ca_key: ""
+# Any other part of server.yaml, such as listen. Left out, the server's defaults apply.
+upkeep_server_settings: {}

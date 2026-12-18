@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **The `agent` role needs `upkeep_connect_binary` now:** the program `upkeep-connect`, from `make build`. The role installs
+  it with its own service and user, `upkeep-connect`, and restarts the agent and it when the program of either changes.
+- The `server` role: installs `upkeep-server` on one machine, writes `/etc/upkeep/server.yaml` with the agents of the
+  inventory group `upkeep_agents`, and runs the server as the user `upkeep-server`. The server checks every new config
+  before it is put in place. With `upkeep_ca_key` the server makes its key, and the CA signs its certificate, for the
+  server's use alone and for `upkeep_server_name` alone.
+- The `server` role runs on the server alone, whose inventory name is `upkeep_server_name`, and fails on another host.
+  `upkeep_server_settings` sets the rest of `server.yaml`, such as `listen`. A server whose name is in
+  `upkeep_revoked_agents` is left out, and asked for nothing. Run the agents' play before the server's: see the README.
+- Both roles restart a service that started before its program, config, service, certificate or key last changed, as
+  after a run that was cut off before the restart. The agent role shows why the agent isn't connected to the Upkeep
+  server, if it isn't.
+- The `ca` role signs a third use, `server`, and has a new entry point, `trust`, which gives a machine the CA and the CRL.
+  It checks that the machines of every play of a run have the same CA settings, not those of one play.
 - The role restarts the agent when its certificates, CA or CRL changed, also in check mode, where it can't ask the agent.
   It looks only at a line of `upkeep status` that begins with `Changed:`: the others may hold what the Upkeep server said.
 - The `ca` role: Upkeep's CA on the controller. Its key comes from Vault as `upkeep_ca_key`, and what it signs is kept in

@@ -4,6 +4,15 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+- The collection installs the Upkeep server (the role `kabsdk.upkeep.server`), and `upkeep-connect` on every agent. A
+  test installs a server and two agents of one group in containers, and checks that they take the lease in turn.
+- `upkeep-server certificates`: how it is with the server's certificate, until when it is good, and whether the CA has
+  revoked it. With `--requests` it makes the server's key if there is none, owned by user `upkeep-server` and readable by
+  it alone, and prints what the CA has to sign; `--dry-run` only says what it would ask for. Run by a user who can't
+  read the key, it says to run it as root, and exits 2.
+- `upkeep-server check-config FILE` checks a config other than `/etc/upkeep/server.yaml` by itself, not the directories
+  above it, and a file that isn't root's is a warning there, as with the agent. The installed config is checked as
+  strictly as before.
 - The agent's socket for `upkeep-connect`, `/run/upkeep/connect.sock` (decision 40). It takes only user `upkeep-connect`,
   and the agent makes it only if that user and its group exist, and neither has ID 0. **`/run/upkeep` is now mode 0711,
   not 0700,** so that `upkeep-connect` can reach its socket. Root's socket in it stays 0600. The journal says who was
@@ -25,18 +34,16 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
   root only, with the key the server's user's and readable by it alone. `upkeep-server check-config` checks them too,
   warns about a file that isn't there yet, an empty list of agents and a certificate that expires within 30 days, and
   says until when the certificate is good. The limits are for each agent, whichever of its streams it uses: 20 lease
-  messages a second after a burst of 100, and 4 connections. Every 30 seconds the journal says what was dropped. Nothing
-  installs it yet.
+  messages a second after a burst of 100, and 4 connections. Every 30 seconds the journal says what was dropped.
 - `upkeep-connect`, which keeps the agent's stream to the Upkeep server and isn't root (decision 32). It gets its settings
   from the agent on `/run/upkeep/connect.sock`, waiting for the agent when it isn't there, and tells the agent whether it
-  is connected and why not. Nothing starts it yet: the agent's end comes next.
+  is connected and why not. It runs as its own service, as user `upkeep-connect`.
 - **`check-config` refuses a `connection.keepalive` shorter than 10s, and a `reconnect_min` or `reconnect_max` shorter than
   1s.** None of the three may be longer than an hour. It took any length.
 - Certificates (decision 38): each agent has two, each with its own key, made on the machine. One is for the connection to
   the Upkeep server, the other for signing lease messages. `upkeep-agent certificates` shows the CA, what it has revoked,
   and until when the certificates are good, and exits 1 if one of them can't be used. With `--requests` it makes the keys
-  that are missing and says what the CA has to sign, and with `--dry-run` too, it only says what it would ask for. Nothing
-  uses them before the agent can connect.
+  that are missing and says what the CA has to sign, and with `--dry-run` too, it only says what it would ask for.
 - `tls.lease_cert` and `tls.lease_key` in the config, `/etc/upkeep/tls/lease.pem` and `lease.key` unless it says otherwise.
 - `check-config` warns about a certificate that has expired, expires within 30 days, is for another name or use, or that the
   CA didn't sign, and about a CA or CRL that can't be used. Each warning says what it means until it is repaired: no

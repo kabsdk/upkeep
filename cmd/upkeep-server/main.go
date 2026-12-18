@@ -3,10 +3,12 @@
 //
 //	upkeep-server daemon               run the server, as the upkeep-server service does
 //	upkeep-server check-config [FILE]  check the config, /etc/upkeep/server.yaml if no FILE is given, or stdin for -
+//	upkeep-server certificates         how it is with the server's certificate; with --requests, what has to be signed
 //	upkeep-server version              print the version
 //
 // check-config exits 0 when the config can be used, 1 when it can't, and 2 when it was called wrongly or couldn't
-// read the file.
+// read the file. certificates exits 0 when all is well or it could say what to sign, 1 when not, and 2 when the
+// config or the key can't be read.
 package main
 
 import (
@@ -20,6 +22,7 @@ import (
 	"os"
 	"os/signal"
 	"os/user"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -34,6 +37,10 @@ import (
 const usage = `Usage:
   upkeep-server daemon                run the server; the service upkeep-server does this
   upkeep-server check-config [FILE]   check the server's config (default ` + server.DefaultPath + `; - for stdin)
+  upkeep-server certificates          show until when the CA and the server's certificate are good, and what is revoked
+  upkeep-server certificates --requests [--dry-run]
+                                      make the server's key if there is none, and print as JSON what the CA has to
+                                      sign; with --dry-run, make nothing and say only what it would ask for
   upkeep-server version               print the version
 `
 
@@ -77,6 +84,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 1
 		}
 		return 0
+	case "certificates":
+		ask, dryRun := len(args) > 1 && args[1] == "--requests", len(args) > 2 && args[2] == "--dry-run"
+		if len(args) > 3 || len(args) > 1 && !ask || len(args) > 2 && !dryRun {
+			fmt.Fprint(stderr, usage)
+			return 2
+		}
+		return certificates(server.DefaultPath, checking(), ask, dryRun, stdout, stderr)
 	case "version", "--version":
 		fmt.Fprintln(stdout, "upkeep-server", version.Version)
 		return 0
@@ -110,10 +124,12 @@ func daemon(ctx context.Context, path string, files agentconfig.Files, log *slog
 	return s.Serve(ctx, l)
 }
 
-// owner is who the server's files belong to, and top the highest directory that is checked. Tests change them.
+// owner is who the server's files belong to, top the highest directory that is checked, and installed the config that
+// the server uses. Tests change them.
 var (
-	owner uint32 = 0
-	top          = "/"
+	owner     uint32 = 0
+	top              = "/"
+	installed        = server.DefaultPath
 )
 
 // checking is how check-config looks at files: as the server does, with its key owned by the user the server runs as,
@@ -133,6 +149,7 @@ func checking() agentconfig.Files {
 func checkConfig(path string, files agentconfig.Files, stdin io.Reader, stdout, stderr io.Writer) int {
 	var c *server.Config
 	var err error
+	var draft string
 	if path == "-" {
 		path = "stdin"
 		data, rerr := io.ReadAll(io.LimitReader(stdin, server.MaxSize+1))
@@ -141,12 +158,15 @@ func checkConfig(path string, files agentconfig.Files, stdin io.Reader, stdout, 
 			return 2
 		}
 		c, err = server.ParseConfig(data)
-	} else {
+	} else if abs, _ := filepath.Abs(path); abs == installed {
 		c, err = server.ReadConfig(path, files)
+	} else {
+		// Another file, such as the one that Ansible checks before it puts it in place, in a directory of its own.
+		c, draft, err = server.ReadDraft(path, files)
 	}
 	if re := (*server.ReadError)(nil); errors.As(err, &re) {
 		switch {
-		case errors.Is(err, agentconfig.ErrNotExist):
+		case errors.Is(err, agentconfig.ErrNotExist) || errors.Is(err, fs.ErrNotExist):
 			fmt.Fprintf(stderr, "%s doesn't exist; the server can't start without its config\n", path)
 		case errors.Is(err, fs.ErrPermission):
 			fmt.Fprintf(stderr, "%s can't be read as user %d; run this as root\n", path, os.Geteuid())
@@ -157,10 +177,15 @@ func checkConfig(path string, files agentconfig.Files, stdin io.Reader, stdout, 
 	}
 	var problems, warnings []string
 	var until time.Time
+	if draft != "" {
+		warnings = append(warnings, draft)
+	}
 	if err != nil {
 		problems = strings.Split(err.Error(), "\n")
 	} else {
-		problems, warnings, until = server.Check(c, files)
+		var more []string
+		problems, more, until = server.Check(c, files)
+		warnings = append(warnings, more...)
 	}
 	if n := len(problems); n > 0 {
 		word := "problems"

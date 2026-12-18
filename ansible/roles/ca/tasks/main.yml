@@ -14,7 +14,7 @@
   become: false
   run_once: true
   block:
-    # Also against the machines of earlier batches, with serial.
+    # Also against the machines of earlier batches, with serial, and of earlier plays, such as the server's and the agents'.
     - name: Check that every machine has the same settings for the CA
       ansible.builtin.assert:
         that: _upkeep_ca_others | length == 0
@@ -30,7 +30,7 @@
         label: "{{ item.name }}"
       vars:
         _upkeep_ca_others: >-
-          {{ ansible_play_hosts_all | map('extract', hostvars) | selectattr('_upkeep_ca_settings', 'defined')
+          {{ groups['all'] | map('extract', hostvars) | selectattr('_upkeep_ca_settings', 'defined')
              | rejectattr('_upkeep_ca_settings.' ~ item.key, 'equalto', _upkeep_ca_settings[item.key])
              | map(attribute='inventory_hostname') | list }}
 
@@ -133,7 +133,7 @@
           vars:
             _upkeep_ca_revoked_of: >-
               {{ query('ansible.builtin.fileglob', upkeep_ca_dir ~ '/revoked/*.pem') | map('basename')
-                 | select('match', '^' ~ (item | string | regex_escape) ~ '-(connection|lease)-[0-9]+\.pem$') }}
+                 | select('match', '^' ~ (item | string | regex_escape) ~ '-(connection|lease|server)-[0-9]+\.pem$') }}
 
         - name: Find the certificates of the agents in upkeep_revoked_agents
           ansible.builtin.find:

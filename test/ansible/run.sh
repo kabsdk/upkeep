@@ -33,7 +33,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 repo=$PWD
-[ -x bin/upkeep-agent ] || { echo "bin/upkeep-agent is missing: make build first" >&2; exit 1; }
+for program in upkeep-agent upkeep-connect upkeep-server; do
+	[ -x "bin/$program" ] || { echo "bin/$program is missing: make build first" >&2; exit 1; }
+done
 
 [ $# -le 1 ] || { echo "usage: $0 [IMAGE]" >&2; exit 2; }
 base=${1:-${BASE_IMAGE:-almalinux:9}}
@@ -82,6 +84,7 @@ all:
   vars:
     upkeep_server_name: patch01.test.example
     upkeep_agent_binary: $repo/bin/upkeep-agent
+    upkeep_connect_binary: $repo/bin/upkeep-connect
     upkeep_agent_group:
       name: web
       members: [web01.test.example, web02.test.example]
@@ -134,6 +137,7 @@ play() { # play LOG [ansible-playbook args]: run the test playbook, output in LO
 }
 # The agent's process, and an upkeep command on the machine.
 pid() { docker exec "$name" systemctl show -p MainPID --value upkeep-agent; }
+cpid() { docker exec "$name" systemctl show -p MainPID --value upkeep-connect; }
 upkeep() { docker exec "$name" upkeep "$@" 2>&1; }
 changed() { sed -n 's/.*web01.test.example *: .*changed=\([0-9]*\).*/\1/p' "$1"; }
 config_sum() { docker exec "$name" sha256sum /etc/upkeep/agent.yaml | cut -d' ' -f1; }
@@ -165,6 +169,21 @@ grep -q 'warning: tls: there are no certificates yet' "$work/1.log" || { cat "$w
 [ "$(docker exec "$name" systemctl is-active upkeep-agent)" = active ] && [ "$(docker exec "$name" systemctl is-enabled upkeep-agent)" = enabled ] ||
 	{ cat "$work/1.log"; fail "1: the agent doesn't run"; }
 [ "$(docker exec "$name" stat -c '%U:%G %a' /etc/systemd/system/upkeep-agent.service)" = "root:root 644" ] || fail "1: the service's file"
+# upkeep-connect runs as its own user, and the agent made its socket for it. Without certificates it can't connect, and
+# the agent says why.
+[ "$(docker exec "$name" systemctl is-active upkeep-connect)" = active ] && [ "$(docker exec "$name" systemctl is-enabled upkeep-connect)" = enabled ] ||
+	{ cat "$work/1.log"; fail "1: upkeep-connect doesn't run"; }
+[ "$(docker exec "$name" sh -c 'ps -o user= -p "$(systemctl show -p MainPID --value upkeep-connect)"')" = upkeep-connect ] || fail "1: upkeep-connect doesn't run as its own user"
+[ "$(docker exec "$name" stat -c '%U:%G %a' /usr/bin/upkeep-connect /run/upkeep/connect.sock)" = "root:root 755
+root:upkeep-connect 660" ] || fail "1: upkeep-connect's program, or its socket"
+until_ok() { # until_ok WHAT COMMAND...: tries for 20 seconds
+	local what=$1 i
+	shift
+	for i in $(seq 40); do "$@" >/dev/null 2>&1 && return 0; sleep 0.5; done
+	fail "$what"
+}
+until_ok "1: upkeep-connect never connected to the agent" sh -c "docker exec $name journalctl -u upkeep-agent -o cat | grep -q 'upkeep-connect connected to the agent, as PID'"
+grep -q "^Server:   not connected since .*: this machine's certificate or key for the connection" <<<"$(upkeep status)" || fail "1: upkeep status said: $(upkeep status)"
 if docker exec "$name" test -e /etc/upkeep/agent.yaml.new; then fail "1: the copy of the config is left"; fi
 out=$(upkeep run find-updates) || fail "1: the job failed: $out"
 grep -q '^find-updates #1 succeeded' <<<"$out" || fail "1: upkeep run said: $out"
@@ -362,12 +381,13 @@ play "$work/9a.log" -e "$slow" || { cat "$work/9a.log"; fail "9: the run failed"
 CGO_ENABLED=0 go build -trimpath -ldflags "-X github.com/kabsdk/upkeep/internal/version.Version=9.9.9" -o "$work/next" ./cmd/upkeep-agent
 upkeep run slow >"$work/slow.log" &
 for _ in $(seq 100); do if grep -q '^  begins$' "$work/slow.log"; then break; fi; sleep 0.1; done
-was=$(pid)
+was=$(pid) cwas=$(cpid)
 play "$work/9.log" -e "$slow" -e "upkeep_agent_binary=$work/next" || { cat "$work/9.log"; fail "9: the run with a new program failed"; }
 grep -q 'slow *wait; never with the lease; the Upkeep server may start it at any time' "$work/9.log" || { cat "$work/9.log"; fail "9: the run doesn't show how the new program reads the jobs"; }
 wait $! && fail "9: upkeep run didn't notice that the agent stopped: $(cat "$work/slow.log")"
 grep -q 'the agent has stopped answering, as when it restarts; slow #1 goes on' "$work/slow.log" || fail "9: upkeep run said: $(cat "$work/slow.log")"
 [ "$(pid)" != "$was" ] || fail "9: the old program still runs"
+[ "$(cpid)" != "$cwas" ] || fail "9: upkeep-connect wasn't restarted with the new agent"
 [ "$(docker exec "$name" upkeep version)" = "upkeep 9.9.9" ] || fail "9: the upkeep command isn't the new program"
 out=$(upkeep run slow) && fail "9: the agent has forgotten its job: $out"
 grep -q 'it is running slow #1' <<<"$out" || fail "9: upkeep run said: $out"
@@ -378,23 +398,44 @@ for _ in $(seq 100); do
 	sleep 0.1
 done
 grep -q 'slow-1: succeeded after' <<<"$out" || fail "9: the job that ran meanwhile didn't succeed: $out"
-ok "9: a new program restarts the agent, and the job that was running carries on"
+# A new upkeep-connect restarts both too: each refuses what the other's newer version adds.
+CGO_ENABLED=0 go build -trimpath -ldflags "-X github.com/kabsdk/upkeep/internal/version.Version=9.9.9" -o "$work/next-connect" ./cmd/upkeep-connect
+was=$(pid) cwas=$(cpid)
+play "$work/9c.log" -e "$slow" -e "upkeep_agent_binary=$work/next" -e "upkeep_connect_binary=$work/next-connect" ||
+	{ cat "$work/9c.log"; fail "9: the run with a new upkeep-connect failed"; }
+[ "$(pid)" != "$was" ] && [ "$(cpid)" != "$cwas" ] || { cat "$work/9c.log"; fail "9: a new upkeep-connect didn't restart both"; }
+[ "$(docker exec "$name" upkeep-connect version)" = "upkeep-connect 9.9.9" ] || fail "9: upkeep-connect isn't the new program"
+# A run that was cut off after it installed upkeep-connect, and before the restarts: the next run restarts both, and
+# --check says so.
+sleep 2 # the role takes a file changed within a second of the start as older
+docker exec "$name" touch /usr/bin/upkeep-connect
+was=$(pid) cwas=$(cpid)
+both=(-e "$slow" -e "upkeep_agent_binary=$work/next" -e "upkeep_connect_binary=$work/next-connect")
+play "$work/9t.log" --check "${both[@]}" || { cat "$work/9t.log"; fail "9: check mode after a cut-off run failed"; }
+for unit in 'the agent' upkeep-connect; do
+	grep -A1 "TASK \[.*Start $unit" "$work/9t.log" | grep -q '^changed:' || { cat "$work/9t.log"; fail "9: check mode doesn't say that $unit would restart after a cut-off run"; }
+done
+play "$work/9t.log" "${both[@]}" || { cat "$work/9t.log"; fail "9: the run after a cut-off run failed"; }
+[ "$(pid)" != "$was" ] && [ "$(cpid)" != "$cwas" ] || { cat "$work/9t.log"; fail "9: a run after a cut-off one didn't restart both"; }
+play "$work/9u.log" "${both[@]}" || { cat "$work/9u.log"; fail "9: the run after that failed"; }
+[ "$(changed "$work/9u.log")" = 0 ] || { cat "$work/9u.log"; fail "9: the run after the restarts changed something"; }
+ok "9: a new program of either restarts the agent and upkeep-connect, also after a cut-off run, and the job that was running carries on"
 
-# 10. An agent that can't start.
+# 10. An agent that can't start. The programs stay those of part 9, so that only the agent restarts.
 docker exec "$name" sh -c 'systemctl stop upkeep-agent && cp /var/lib/upkeep/agent.json /root/ && echo "{" >/var/lib/upkeep/agent.json'
 for n in 1 2; do # the second time systemd is trying again all the while
-	if play "$work/10.log" -e "$slow" -e "upkeep_agent_binary=$work/next"; then
+	if play "$work/10.log" "${both[@]}"; then
 		fail "10: run $n passed, and the agent doesn't run"
 	fi
 	grep -q "The agent doesn't run, or doesn't answer: .*upkeep-agent.service.*agent.json: it is empty or cut off" "$work/10.log" || { cat "$work/10.log"; fail "10: run $n doesn't say why"; }
 done
 # Repaired, while systemd waits its 30 seconds before it tries again.
 docker exec "$name" cp /root/agent.json /var/lib/upkeep/agent.json
-play "$work/10r.log" -e "$slow" -e "upkeep_agent_binary=$work/next" || { cat "$work/10r.log"; fail "10: the run failed after the repair"; }
+play "$work/10r.log" "${both[@]}" || { cat "$work/10r.log"; fail "10: the run failed after the repair"; }
 [ "$(changed "$work/10r.log")" = 1 ] || { cat "$work/10r.log"; fail "10: want exactly one change after the repair, the restart"; }
 # Its disk can't be mounted, so it isn't even started, and has nothing to say.
 docker exec "$name" sh -c 'systemctl stop upkeep-agent && printf "[Mount]\nWhat=none\nWhere=/var/lib/upkeep\nType=nosuchfs\n" >/etc/systemd/system/var-lib-upkeep.mount && systemctl daemon-reload'
-if play "$work/10d.log" -e "$slow" -e "upkeep_agent_binary=$work/next"; then fail "10: the run passed without the agent's disk"; fi
+if play "$work/10d.log" "${both[@]}"; then fail "10: the run passed without the agent's disk"; fi
 grep -q "The agent doesn't run, or doesn't answer: .*Dependency failed for " "$work/10d.log" || { cat "$work/10d.log"; fail "10: the run doesn't say that the disk is missing"; }
 ok "10: an agent that can't start fails the run, with why, and one that is repaired is started again at once"
 
@@ -461,6 +502,7 @@ refused "a CA" lease web01.test.example "$own" "basicConstraints=critical,CA:TRU
 refused "a key that signs certificates" lease web01.test.example "$own" "$leaf" "keyUsage=critical,digitalSignature,keyCertSign" "$lease"
 refused "another use" connection web01.test.example "$own" "$leaf" "$digital" "$lease"
 refused "the server's use" lease web01.test.example "$own" "$leaf" "$digital" "extendedKeyUsage=serverAuth"
+refused "the server's certificate" server web01.test.example "$own" "$leaf" "$digital" "extendedKeyUsage=serverAuth"
 refused "two uses" lease web01.test.example "$own" "$leaf" "$digital" "$lease,clientAuth"
 refused "something more" lease web01.test.example "$own" "$leaf" "$digital" "$lease" "nsComment=hello"
 refused "a use that there isn't" ../x web01.test.example "$own" "$leaf" "$digital" "$lease"

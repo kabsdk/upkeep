@@ -914,6 +914,10 @@ Proposed with increment 6. It answers open question 6, and says how decision 15 
 - **The machine makes its keys.** `upkeep-agent certificates --requests` makes those that
   are missing, and says what the CA has to sign: a request for each certificate that is
   missing, can't be used, or expires within 60 days. Only the requests leave the machine.
+- **The Upkeep server makes its key too** (proposed with increment 7c).
+  `upkeep-server certificates --requests` makes it if there is none, owned by the user the
+  server runs as and readable by it alone, and says what the CA has to sign. The CA signs
+  the server's use only for `upkeep_server_name`, so no agent can ask for it.
 - **The CA signs exactly that,** and nothing more: the machine's own name, one use, no CA.
   Otherwise the play fails, and says to find out who changed something on that machine. A
   request comes from a machine that may be in somebody else's hands, and the CA puts in the

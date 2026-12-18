@@ -1,0 +1,59 @@
+---
+# Gives a machine the CA's certificate and the CRL from upkeep_ca_dir, in /etc/upkeep/tls, for an agent and for the
+# Upkeep server alike. upkeep_ca_machine is its name.
+#
+# A CA's certificate that the machine doesn't trust yet, or a CRL that revokes less than the machine's, comes from a copy of
+# upkeep_ca_dir that is lost or old. Installed, it would take back what the CA has revoked.
+- name: Read whom the machine trusts now
+  ansible.builtin.slurp:
+    src: /etc/upkeep/tls/ca.pem
+  register: _upkeep_ca_had
+  failed_when: _upkeep_ca_had is failed and 'not found' not in _upkeep_ca_had.msg | default('')
+- name: Check that it is the CA in upkeep_ca_dir
+  ansible.builtin.assert:
+    that: >-
+      _upkeep_ca_had.content is not defined
+      or (_upkeep_ca_had.content | b64decode | trim) == (lookup('ansible.builtin.file', upkeep_ca_dir ~ '/ca.pem') | trim)
+    fail_msg: >-
+      {{ upkeep_ca_machine }} trusts another CA than the one in {{ upkeep_ca_dir }}/ca.pem. If that directory is a copy, such as
+      a clone of git, take the one that is up to date, and run this again. If the CA was made anew on purpose, see Certificates
+      in the README of the collection.
+    quiet: true
+- name: Read what the machine's CRL revokes
+  when: _upkeep_ca_had.content is defined
+  block:
+    - name: Read the machine's CRL
+      ansible.builtin.slurp:
+        src: /etc/upkeep/tls/crl.pem
+      register: _upkeep_ca_had_crl
+      failed_when: _upkeep_ca_had_crl is failed and 'not found' not in _upkeep_ca_had_crl.msg | default('')
+    - name: Read the serial numbers in it
+      community.crypto.x509_crl_info:
+        content: "{{ _upkeep_ca_had_crl.content | b64decode }}"
+      delegate_to: localhost
+      become: false
+      register: _upkeep_ca_had_crl_info
+      when: _upkeep_ca_had_crl.content is defined
+    - name: Check that the CRL in upkeep_ca_dir revokes all of them too
+      ansible.builtin.assert:
+        that: _upkeep_ca_unrevoked | length == 0
+        fail_msg: >-
+          {{ upkeep_ca_dir }}/crl.pem doesn't revoke the certificates {{ _upkeep_ca_unrevoked | join(', ') }}, which the CRL on
+          {{ upkeep_ca_machine }} does. So {{ upkeep_ca_dir }} is lost or old: take the one that is up to date, such as from git,
+          and run this again.
+        quiet: true
+      vars:
+        _upkeep_ca_unrevoked: >-
+          {{ _upkeep_ca_had_crl_info.revoked_certificates | map(attribute='serial_number')
+             | difference(_upkeep_ca_crl.revoked_certificates | default([]) | map(attribute='serial_number')) }}
+      when: _upkeep_ca_had_crl_info is not skipped
+
+- name: Install what says whom the machine trusts
+  ansible.builtin.copy:
+    src: "{{ upkeep_ca_dir }}/{{ item }}"
+    dest: "/etc/upkeep/tls/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [ca.pem, crl.pem]
+  register: _upkeep_ca_trust

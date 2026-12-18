@@ -15,6 +15,7 @@
       ansible.builtin.assert:
         that:
           - upkeep_ca_request.use is string and upkeep_ca_request.use in _upkeep_ca_usages
+          - upkeep_ca_request.use != 'server' or upkeep_ca_machine == upkeep_server_name | default('')
           - _upkeep_ca_asked.signature_valid
           - _upkeep_ca_asked.public_key_type == 'ECC'
           - _upkeep_ca_asked.public_key_data.curve == 'secp256r1'
@@ -26,7 +27,7 @@
           - _upkeep_ca_asked.extensions_by_oid | length == 4
         # All of it comes from the machine: only what can be printed is shown.
         fail_msg: >-
-          {{ upkeep_ca_machine }} asks for a certificate that isn't just its own for one use. The agent never asks for anything else,
+          {{ upkeep_ca_machine }} asks for a certificate that isn't just its own for one use. Upkeep never asks for anything else,
           so find out who has changed something on that machine. If it may have been broken into, revoke it: see Certificates in
           the README of the collection. {{ _upkeep_ca_shown | regex_replace('[^ -~]', '?') }}
         quiet: true
@@ -44,7 +45,7 @@
         path: "{{ upkeep_ca_dir }}/revoked/{{ item }}"
       loop: >-
         {{ query('ansible.builtin.fileglob', upkeep_ca_dir ~ '/revoked/*.pem') | map('basename')
-           | select('match', '^' ~ (upkeep_ca_machine | regex_escape) ~ '-(connection|lease)-[0-9]+\.pem$') }}
+           | select('match', '^' ~ (upkeep_ca_machine | regex_escape) ~ '-(connection|lease|server)-[0-9]+\.pem$') }}
       register: _upkeep_ca_revoked_keys
     - name: Check that its key isn't one that a revoked certificate has
       ansible.builtin.assert:

@@ -1,0 +1,208 @@
+---
+# The one Upkeep server (decision 13). It runs as a user of its own, which owns its key and nothing else.
+
+# The CA gives the server's certificate to whatever runs this role, and every agent takes it as the server.
+- name: Check that this is the server
+  ansible.builtin.assert:
+    that: upkeep_server_name in [inventory_hostname, upkeep_agent_name | default(inventory_hostname)]
+    fail_msg: >-
+      The server role runs on {{ inventory_hostname }}, and the Upkeep server is {{ upkeep_server_name }}. There is one
+      server, and only it gets the server's certificate. Run the role on that host alone, with its full DNS name as its name
+      in the inventory.
+    quiet: true
+
+- name: Check that the settings don't set what the role writes itself
+  ansible.builtin.assert:
+    that: upkeep_server_settings | default({}, true) | list | intersect(_upkeep_server_reserved) | length == 0
+    fail_msg: >-
+      upkeep_server_settings sets {{ upkeep_server_settings | default({}, true) | list | intersect(_upkeep_server_reserved) | join(', ') }}.
+      Set the name with upkeep_server_name, and the agents with the inventory group upkeep_server_agents_group, instead.
+    quiet: true
+
+# The role puts the certificate and the CA's files in /etc/upkeep/tls, where the server looks by default.
+- name: Check that the settings leave the certificate's paths alone when the role gives the server its certificate
+  ansible.builtin.assert:
+    that: upkeep_ca_key | length == 0 or 'tls' not in upkeep_server_settings | default({}, true)
+    fail_msg: >-
+      upkeep_server_settings sets tls, and upkeep_ca_key is set. Then the role gives the server its certificate, in
+      /etc/upkeep/tls, where the server looks for it by default. Leave tls out of upkeep_server_settings, or leave
+      upkeep_ca_key empty and give the server its certificate in another way.
+    quiet: true
+
+- name: Check that the inventory has the group of agents
+  ansible.builtin.assert:
+    that: upkeep_server_agents_group in groups
+    fail_msg: >-
+      The inventory has no group {{ upkeep_server_agents_group }}. The server takes the agents in that group, each by its
+      upkeep_agent_name. Put the agents in it, or set upkeep_server_agents_group to the group they are in.
+    quiet: true
+
+- name: Make the server's group
+  ansible.builtin.group:
+    name: upkeep-server
+    system: true
+- name: Make the server's user
+  ansible.builtin.user:
+    name: upkeep-server
+    group: upkeep-server
+    system: true
+    shell: /usr/sbin/nologin
+    home: /nonexistent
+    create_home: false
+
+- name: Create /etc/upkeep and its directory for certificates
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: [/etc/upkeep, /etc/upkeep/tls]
+
+# A new program replaces the one that works only if it can run here, and can use the config that this run writes.
+- name: Install the server program, if it can use the new config
+  block:
+    - name: Write the new config where the new program can check it
+      ansible.builtin.template:
+        src: server.yaml.j2
+        dest: /etc/upkeep/server.yaml.new
+        owner: root
+        group: root
+        mode: "0644"
+      changed_when: false
+      when: not ansible_check_mode
+    - name: Install the server program
+      ansible.builtin.copy:
+        src: "{{ upkeep_server_binary }}"
+        dest: /usr/bin/upkeep-server
+        owner: root
+        group: root
+        mode: "0755"
+        validate: "%s check-config /etc/upkeep/server.yaml.new"
+      register: _upkeep_server_program
+  rescue:
+    - name: Say why the server program may have been refused
+      ansible.builtin.fail:
+        msg: >-
+          The server program wasn't installed, and the config is as it was: see the error above. If it lists problems in
+          the config, then the new program can't use that. If the program couldn't run, then {{ upkeep_server_binary }} is
+          damaged or built for another processor, or Ansible's temporary directory on the machine is on a file system
+          that is mounted noexec. Set another one with ansible_remote_tmp.
+  always:
+    - name: Remove the copy of the new config
+      ansible.builtin.file:
+        path: /etc/upkeep/server.yaml.new
+        state: absent
+      changed_when: false
+
+# The server checks the new config before it replaces the old one: a config the server can't use never reaches it.
+- name: Write the server's config
+  ansible.builtin.template:
+    src: server.yaml.j2
+    dest: /etc/upkeep/server.yaml
+    owner: root
+    group: root
+    mode: "0644"
+    validate: /usr/bin/upkeep-server check-config %s
+  register: _upkeep_server_written
+
+# After the config, which upkeep-server certificates reads. On the controller: the CA's certificate, and the list of
+# those that it has revoked.
+- name: Prepare Upkeep's CA
+  ansible.builtin.include_role:
+    name: kabsdk.upkeep.ca
+    public: true
+  when: upkeep_ca_key | length > 0
+
+- name: Give the server its certificate
+  ansible.builtin.include_tasks: certificates.yml
+  when: upkeep_ca_key | length > 0 and (_upkeep_ca_there.stat.exists or not ansible_check_mode)
+
+# In check mode the template's validate doesn't run: the installed server checks the config this run would write
+# instead, unless the server itself would change.
+- name: Check the config this run would write
+  ansible.builtin.command:
+    cmd: /usr/bin/upkeep-server check-config -
+    stdin: "{{ lookup('ansible.builtin.template', 'server.yaml.j2') }}"
+  register: _upkeep_server_check_new
+  changed_when: false
+  check_mode: false
+  when: ansible_check_mode and _upkeep_server_written is changed and _upkeep_server_program is not changed
+
+# Every run: the installed config and its files, with the installed program, and the server's warnings.
+- name: Check the installed config
+  ansible.builtin.command: /usr/bin/upkeep-server check-config
+  register: _upkeep_server_check
+  changed_when: false
+  check_mode: false
+  when: not (ansible_check_mode and (_upkeep_server_program is changed or _upkeep_server_written is changed))
+
+- name: Show the server's warnings
+  ansible.builtin.debug:
+    msg: "{{ _upkeep_server_said.stderr_lines }}"
+  vars:
+    _upkeep_server_said: "{{ _upkeep_server_check if _upkeep_server_check_new is skipped else _upkeep_server_check_new }}"
+  when: _upkeep_server_said.stderr | default('') | length > 0
+
+- name: Install the server's service
+  ansible.builtin.copy:
+    src: upkeep-server.service
+    dest: /etc/systemd/system/upkeep-server.service
+    owner: root
+    group: root
+    mode: "0644"
+  register: _upkeep_server_unit
+
+# The server reads its CA and CRL again by itself. Its list, certificate and key it reads when it starts.
+- name: Run the server
+  when: not (ansible_check_mode and _upkeep_server_unit is changed)
+  block:
+    # A run that was cut off before it restarted the server, or a file changed by hand, leaves it running with older files.
+    - name: Look when the server started
+      ansible.builtin.systemd_service:
+        name: upkeep-server.service
+      environment: {TZ: UTC}
+      register: _upkeep_server_started
+      check_mode: false
+    - name: Look when what the server reads when it starts last changed
+      ansible.builtin.stat:
+        path: "{{ item }}"
+        get_checksum: false
+        get_mime: false
+        get_attributes: false
+      loop:
+        - /usr/bin/upkeep-server
+        - /etc/upkeep/server.yaml
+        - "{{ _upkeep_server_tls.cert }}"
+        - "{{ _upkeep_server_tls.key }}"
+        - /etc/systemd/system/upkeep-server.service
+      register: _upkeep_server_files
+    - name: Start the server, and restart it if its program, config, service, certificate or key changed
+      ansible.builtin.systemd_service:
+        name: upkeep-server.service
+        daemon_reload: true
+        enabled: true
+        state: >-
+          {{ 'restarted' if _upkeep_server_program is changed or _upkeep_server_written is changed
+             or _upkeep_server_unit is changed or _upkeep_server_asks | default({}) is changed
+             or _upkeep_server_would_ask | default({}) is changed
+             or _upkeep_server_files.results
+                | kabsdk.upkeep.changed_since(_upkeep_server_started.status.ExecMainStartTimestamp | default('')) | length > 0
+             else 'started' }}
+    - name: Check that the server takes connections
+      ansible.builtin.wait_for:
+        host: "{{ _upkeep_server_host }}"
+        port: "{{ _upkeep_server_port }}"
+        timeout: 30
+      when: not ansible_check_mode
+  rescue:
+    - name: Ask the journal why the server doesn't run
+      ansible.builtin.command: >-
+        journalctl -n 10 -o cat --no-pager SYSLOG_IDENTIFIER=upkeep-server + UNIT=upkeep-server.service _PID=1
+      register: _upkeep_server_log
+      changed_when: false
+    - name: Say why the server doesn't run
+      ansible.builtin.fail:
+        msg: >-
+          The Upkeep server doesn't run, or doesn't take connections on {{ _upkeep_server_listen }}:
+          {{ ansible_failed_result.msg | default('') }} The last lines about it in the journal: {{ _upkeep_server_log.stdout_lines }}

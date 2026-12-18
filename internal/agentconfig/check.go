@@ -188,6 +188,16 @@ func readLimited(path string) ([]byte, error) {
 	return data, nil
 }
 
+// ReadDraft reads a config that isn't in place yet, as check-config does: at most MaxSize bytes of a regular file, such
+// as the one that Ansible checks in a temporary directory of its own before it puts it in place. owner is what is wrong
+// with the file itself, not with the directories above it: the program refuses that once the config is in place.
+func (f Files) ReadDraft(path string) (data []byte, owner, err error) {
+	if data, err = readLimited(path); err != nil {
+		return nil, nil, err
+	}
+	return data, f.ownFile(path), nil
+}
+
 // Check checks a parsed config, with files checked as f says.
 func Check(c *Config, f Files) *Report {
 	r := &Report{Config: c}

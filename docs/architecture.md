@@ -1274,7 +1274,10 @@ The list of agents is read when the server starts.
 certificate, the CA and the CRL must be root's and writable by root only, in
 directories that are root's and writable by root only. The key must belong to
 the user the server runs as, which isn't root, and be readable by it alone
-(0600). `check-config` reads them as the server would. A file that isn't there
+(0600). `check-config` reads them as the server would. Another config than
+`server.yaml`, such as the one Ansible checks before it puts it in place, is
+checked by itself, not the directories above it, and a file that isn't root's
+is a warning there. A file that isn't there
 yet is a warning, as the server doesn't start without it, and so are an empty
 list of agents and a certificate that expires within 30 days. It says until
 when the server's certificate is good, and exits 2 if `server.yaml` isn't there
@@ -1289,8 +1292,15 @@ or can't be read.
   `agent_name` with each: one for the connection, and one that signs lease messages
   and that only the agent's root process reads. The CA signs a request only if it
   asks for that and nothing else, and nothing for a key that a revoked certificate
-  has. The Upkeep server's certificate comes from the same CA. The CA's own
-  certificate is made once, on a play run with `upkeep_ca_create`.
+  has. The CA's own certificate is made once, on a play run with
+  `upkeep_ca_create`.
+- **The Upkeep server's certificate** comes from the same CA, for the server's
+  use alone and for its name alone. `upkeep-server certificates --requests`
+  makes its key if there is none, owned by the user `upkeep-server` and
+  readable by it alone, and says what the CA has to sign; `--dry-run` only says
+  what it would ask for. Without `--requests` it shows the CA, what it has
+  revoked, and until when the certificate is good. A server whose name is in
+  `upkeep_revoked_agents` is left out of the play, and asked for nothing.
 - **Files.** `tls.cert` and `tls.key` for the connection, `tls.lease_cert` and
   `tls.lease_key` for lease messages, `tls.ca` and `tls.crl`, all in
   `/etc/upkeep/tls`. One file for both keys is refused, and the same key in both
