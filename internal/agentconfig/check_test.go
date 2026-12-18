@@ -317,6 +317,9 @@ func TestProblems(t *testing.T) {
 			"jobs.patch.steps[patch].retry.stable", "is too long"},
 		{"reconnecting backwards", "jobs:", "connection: {reconnect_min: 2m, reconnect_max: 1m}\njobs:",
 			"connection.reconnect_max", "less than reconnect_min"},
+		{"pinging too often", "jobs:", "connection: {keepalive: 5s}\njobs:", "connection.keepalive", "5s; it is from 10s to 1h"},
+		{"reconnecting at once", "jobs:", "connection: {reconnect_min: 100ms}\njobs:", "connection.reconnect_min", "100ms; it is from 1s to 1h"},
+		{"waiting for days", "jobs:", "connection: {reconnect_max: 25h}\njobs:", "connection.reconnect_max", "25h; it is from 1s to 1h"},
 		{"a window without minutes", "jobs:", "reboot_limit: {window: 2-5}\njobs:", "reboot_limit.window",
 			"isn't a window"},
 		{"a server that may start it never and at times", "jobs:\n", "jobs:\n  x:\n    remote: false\n    remote_limit: {min_interval: 1h}\n    steps: [{name: a, " +

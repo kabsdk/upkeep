@@ -14,10 +14,12 @@ import (
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/identity"
+	"github.com/kabsdk/upkeep/internal/sealed"
 )
 
 // Sealed is a lease message as it travels: through the part of the agent that talks to the network, the Upkeep server,
-// and the same on the other side. All of them can keep it, double it or lose it, and none can change it.
+// and the same on the other side. All of them can keep it, double it or lose it, and none can change it. Those that
+// pass it on have it as a sealed.Message, which is the same.
 type Sealed struct {
 	Body []byte // a Message, as JSON
 	Cert []byte // the sender's certificate for lease messages
@@ -25,12 +27,13 @@ type Sealed struct {
 }
 
 const (
-	maxBody = 64 << 10
-	maxCert = 8 << 10
-	maxSig  = 256
+	maxBody = sealed.MaxBody
 	// signedAs is in everything that is signed with such a key, so that no signature ever means something else.
 	signedAs = "Upkeep lease message, version 1\x00"
 )
+
+// TooLong says whether a sealed message is longer than any that is opened.
+func (s Sealed) TooLong() bool { return sealed.Message(s).TooLong() }
 
 func digest(body []byte) []byte {
 	h := sha256.New()
@@ -81,7 +84,7 @@ func (s Sealed) Open(ca *identity.CA, me string, now time.Time) (Message, error)
 }
 
 func (s Sealed) open(ca *identity.CA, me string, now time.Time) (m Message, err error) {
-	if len(s.Body) > maxBody || len(s.Cert) > maxCert || len(s.Sig) > maxSig {
+	if s.TooLong() {
 		return m, errors.New("a lease message that is too long")
 	}
 	c, err := x509.ParseCertificate(s.Cert)

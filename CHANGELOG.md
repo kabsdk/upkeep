@@ -4,6 +4,19 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+- `upkeep-server`, as far as it is built: it takes the agents in its list on port 8443, over TLS 1.3 with their
+  certificates for the connection, and passes lease messages from one to another (decision 39). It reads
+  `/etc/upkeep/server.yaml`, and checks it and the files it names as the agent checks its own: root's, and writable by
+  root only, with the key the server's user's and readable by it alone. `upkeep-server check-config` checks them too,
+  warns about a file that isn't there yet, an empty list of agents and a certificate that expires within 30 days, and
+  says until when the certificate is good. The limits are for each agent, whichever of its streams it uses: 20 lease
+  messages a second after a burst of 100, and 4 connections. Every 30 seconds the journal says what was dropped. Nothing
+  installs it yet.
+- `upkeep-connect`, which keeps the agent's stream to the Upkeep server and isn't root (decision 32). It gets its settings
+  from the agent on `/run/upkeep/connect.sock`, waiting for the agent when it isn't there, and tells the agent whether it
+  is connected and why not. Nothing starts it yet: the agent's end comes next.
+- **`check-config` refuses a `connection.keepalive` shorter than 10s, and a `reconnect_min` or `reconnect_max` shorter than
+  1s.** None of the three may be longer than an hour. It took any length.
 - Certificates (decision 38): each agent has two, each with its own key, made on the machine. One is for the connection to
   the Upkeep server, the other for signing lease messages. `upkeep-agent certificates` shows the CA, what it has revoked,
   and until when the certificates are good, and exits 1 if one of them can't be used. With `--requests` it makes the keys

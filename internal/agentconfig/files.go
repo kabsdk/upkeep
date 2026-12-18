@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -51,6 +52,9 @@ func (osFS) ReadHead(name string, n int) ([]byte, error) {
 type Files struct {
 	FS    FS
 	Owner uint32 // the user every trusted file and directory belongs to: root, 0
+	// KeyOwner is the user a key belongs to, if not Owner: the Upkeep server's own user, which isn't root. Its directories
+	// are Owner's all the same.
+	KeyOwner *uint32
 	// Top is the highest directory that is checked; the ones above it are walked but not checked. "/", or anything
 	// that isn't an absolute path, checks every directory, as the agent does. Tests set it to their own directory.
 	Top string
@@ -95,6 +99,9 @@ const (
 // errNotExist is wrapped when the file, or a directory on the way to it, doesn't exist.
 var errNotExist = errors.New("doesn't exist")
 
+// ErrNotExist is in the error of ReadFile and ReadKey when the file, or a directory on the way to it, isn't there.
+var ErrNotExist = errNotExist
+
 var plainPath = regexp.MustCompile(`^/[A-Za-z0-9/._-]+$`)
 
 // PlainPath says whether path is absolute and means the same to everybody who reads it. systemd's unit files give other
@@ -125,6 +132,13 @@ func (f Files) CheckDir(path string) error {
 func (f Files) trusted(path string, k kind) error {
 	return about(path, f.trustedDepth(path, k, 0))
 }
+
+// ReadFile checks a certificate, a CRL or a config as the agent does with its own, and reads it: a regular file of
+// Owner's that only Owner may write, in directories that only Owner may write, at most 1 MiB and one byte.
+func (f Files) ReadFile(path string) ([]byte, error) { return f.read(path, readable) }
+
+// ReadKey checks a key, which only its owner may read, and reads it.
+func (f Files) ReadKey(path string) ([]byte, error) { return f.read(path, private) }
 
 // read checks a file as trusted does, and reads it.
 func (f Files) read(path string, k kind) ([]byte, error) {
@@ -365,7 +379,11 @@ func (f Files) checkFile(asGiven, real string, fi fs.FileInfo, k kind) error {
 	if !fi.Mode().IsRegular() {
 		return fmt.Errorf("%s isn't a regular file", name)
 	}
-	if err := f.owned(name, fi); err != nil {
+	owner := f
+	if k == private && f.KeyOwner != nil {
+		owner.Owner = *f.KeyOwner
+	}
+	if err := owner.owned(name, fi); err != nil {
 		return err
 	}
 	perm := fi.Mode().Perm()
@@ -507,6 +525,9 @@ func (f Files) owned(name string, fi fs.FileInfo) error {
 func ownerName(uid uint32) string {
 	if uid == 0 {
 		return "root"
+	}
+	if u, err := user.LookupId(strconv.FormatUint(uint64(uid), 10)); err == nil {
+		return fmt.Sprintf("user %s (%d)", u.Username, uid)
 	}
 	return fmt.Sprintf("user %d", uid)
 }

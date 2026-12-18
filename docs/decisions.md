@@ -953,6 +953,57 @@ Proposed with increment 6. It answers open question 6, and says how decision 15 
     Ansible logs if somebody forgets `no_log`.
   - RSA. A request and a signature are larger, and nothing here needs it.
 
+### 39. The Upkeep server passes lease messages on, and the newer stream counts
+
+Proposed with increment 7a. It answers open question 5.
+
+- **The server passes a lease message on to the agent named in `to`,** if that agent is
+  connected, and reads nothing else of it. It can't make one: each is sealed by its sender
+  (decision 38).
+- **A message is dropped, not kept,** when its agent isn't connected. The protocol asks
+  again (decision 31), and a kept message would only be older when it arrived. The server
+  also drops a message for an agent that isn't in its list or for its sender, one that is
+  longer than an agent takes, and what an agent sends beyond 20 a second after a burst of
+  100, counted under its name, whichever of its streams it sends on. At most 64 wait for
+  an agent that doesn't take them, and the rest are dropped. Every 30 seconds the journal
+  says how many of each agent's were dropped, and why the last one was. One for an agent
+  that isn't connected is dropped without a word: that is how it is while a member
+  reboots, and the lease asks again.
+- **Limits on connections.** At most 4 under one name, and in all 4 for each agent in the
+  list, or 64 if that is more. Headers of at most 16 KiB, and a connection without a
+  stream is closed after 5 minutes. The journal says where each refused connection came
+  from and why, for the first 10 each minute, and counts the rest.
+- **The server's files are checked as the agent's are.** `server.yaml`, the certificate,
+  the CA and the CRL are root's and writable by root only. The key belongs to the user the
+  server runs as, which isn't root, and only that user reads it.
+- **The newer stream counts.** A second stream under the same name ends the first, which
+  may be what a cut network left behind. The journal says so.
+- **Who connects is checked at the connection, on each stream, and while it lasts.** The
+  server takes a connection certificate from the CA, for one name, not revoked, with a CRL
+  of the CA that signed it. On each stream it checks that again, as one connection can
+  carry many: the name must be in its list, and the first message a `Hello` with that
+  name, within 30 seconds. The server reads the CA and the CRL again
+  when they change, looking every 30 seconds, and ends the stream of an agent whose
+  certificate is revoked or has expired. `upkeep-connect` takes only a server
+  certificate from the CA, for `upkeep_server.name`, that isn't revoked. Both use TLS 1.3
+  alone.
+- **`upkeep-connect` tells the agent whether it is connected,** and if not, why, in words:
+  "the certificate of the Upkeep server at patch01:8443: it is for ..., and not for ...".
+- **gRPC with protobuf, and the generated Go code is checked in.** A build needs no
+  `protoc`. `make proto` makes the code again with a pinned `protoc` and its plugins, and
+  CI checks that it is what `proto/` makes.
+- **Why:** none of this is about safety. A server can delay, drop or repeat a lease
+  message, as a network can, and the lease allows for that. The limits keep one agent,
+  broken or hijacked, from keeping the server busy for all the others. They count by name,
+  not by stream or connection, as a new one costs an agent nothing.
+- **Rejected:**
+  - Keeping messages for an agent until it connects. They would be stale.
+  - The older stream counts, or the second one is refused. Then an agent whose network
+    was cut would stay out until the server's keepalive gave up on the old stream, up to
+    80 seconds.
+  - JSON messages over gRPC, without generated code. Simpler to build, but not the usual
+    way to write a gRPC service, and the next reader expects that.
+
 ## Still open
 
 1. **How the agent updates itself:** only from Ansible, or also as a job.
@@ -965,9 +1016,8 @@ Proposed with increment 6. It answers open question 6, and says how decision 15 
    increment that sends runs to the server. One way: the agent makes a random ID
    together with `agent.json` and sends it with Hello, so the server can tell the
    new `patch #1` from the old one.
-5. **Two connections under one name.** For the increment that builds the connection. One
-   way: the newer one counts, because the old one may be what a cut network left behind,
-   and an alert says so if it happens again and again.
+5. **Two connections under one name.** Proposed in decision 39: the newer one counts. An
+   alert when it happens again and again comes with the metrics.
 6. **The two certificates in `agent.yaml`.** Proposed in decision 38: `tls.lease_cert` and
    `tls.lease_key` beside the connection's.
 7. **A `remote_limit` unless the config says otherwise?** There is none now, so without the

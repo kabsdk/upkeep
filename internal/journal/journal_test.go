@@ -14,7 +14,7 @@ import (
 
 func TestFields(t *testing.T) {
 	var b bytes.Buffer
-	log := slog.New(&handler{to: &b}).With("agent", "app01.example.com")
+	log := slog.New(&handler{to: &b, program: "upkeep-agent"}).With("agent", "app01.example.com")
 	log.Debug("not this")
 	log.Warn("step patch failed", "run", "patch-15", "job", "patch", "error", errors.New("line 1\nline 2"))
 	want := "UPKEEP_AGENT=app01.example.com\nUPKEEP_RUN=patch-15\nUPKEEP_JOB=patch\n" +
@@ -23,6 +23,11 @@ func TestFields(t *testing.T) {
 		"PRIORITY=4\nSYSLOG_IDENTIFIER=upkeep-agent\n"
 	if b.String() != want {
 		t.Errorf("got  %q\nwant %q", b.String(), want)
+	}
+	b.Reset()
+	slog.New(&handler{to: &b, program: "upkeep-server"}).Info("x")
+	if !strings.HasSuffix(b.String(), "SYSLOG_IDENTIFIER=upkeep-server\n") {
+		t.Errorf("%q", b.String())
 	}
 
 	for level, p := range map[slog.Level]string{slog.LevelInfo: "6", slog.LevelError: "3"} {
@@ -37,7 +42,7 @@ func TestFields(t *testing.T) {
 // The journal's socket is made again while the agent runs, as when systemd is updated.
 func TestSocketMadeAgain(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "socket")
-	log := slog.New(&handler{to: to(path)})
+	log := slog.New(&handler{to: to(path), program: "upkeep-agent"})
 	for range 2 {
 		conn, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Name: path, Net: "unixgram"})
 		if err != nil {
@@ -64,7 +69,7 @@ func TestSocketMadeAgain(t *testing.T) {
 func TestLogger(t *testing.T) {
 	for name, toJournal := range map[string]bool{"": false, "JOURNAL_STREAM": true, "NOTIFY_SOCKET": true} {
 		var b bytes.Buffer
-		log := Logger(&b, func(n string) string { return map[string]string{name: "set"}[n] })
+		log := Logger(&b, func(n string) string { return map[string]string{name: "set"}[n] }, "upkeep-agent")
 		if _, ok := log.Handler().(*handler); ok != toJournal {
 			t.Errorf("with %q: %T", name, log.Handler())
 		}
