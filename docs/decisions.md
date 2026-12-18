@@ -1012,7 +1012,8 @@ Proposed with increment 7a. It answers open question 5.
 
 Proposed with increment 7b. The owner agreed to its three choices on 2026-12-18: the
 socket and how its caller is checked, certificates read when the agent starts, and a lease
-message that doesn't open dropped and logged.
+message that doesn't open dropped and logged. The rest came from the reviews of 7b, and is
+proposed until 7b is merged.
 
 - **`/run/upkeep/connect.sock`, `root:upkeep-connect`, mode 0660,** in `/run/upkeep`, mode
   0711. Others can go through the directory, but not list it, and only root and the group

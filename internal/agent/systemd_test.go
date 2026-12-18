@@ -261,7 +261,9 @@ func TestSystemdConnect(t *testing.T) {
 	if out := must(t, "stat", "-c", "%U %G %a", "/run/upkeep", "/run/upkeep/connect.sock"); out != "root root 711\nroot upkeep-connect 660\n" {
 		t.Errorf("the socket for upkeep-connect and its directory: %q", out)
 	}
-	says(t, "status", 0, "Server:   not connected since ", ": upkeep-connect hasn't connected to the agent")
+	// The machine has no certificates, which comes before whether upkeep-connect has connected.
+	says(t, "status", 0, "Server:   not connected since ", ": this machine's certificate or key for the connection, /etc/upkeep/tls/agent.pem or "+
+		"/etc/upkeep/tls/agent.key, can't be used: ")
 
 	// Nobody else can open the socket. One in its group is refused by user ID.
 	connect := func(group string) string {
