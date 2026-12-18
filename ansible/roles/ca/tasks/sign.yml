@@ -10,23 +10,50 @@
       community.crypto.openssl_csr_info:
         content: "{{ upkeep_ca_request.csr }}"
       register: _upkeep_ca_asked
+    # The subject as a list: as a dict it would keep only the last of two names.
     - name: Check that it asks for its own name, for one use, and for nothing else
       ansible.builtin.assert:
         that:
-          - upkeep_ca_request.use in _upkeep_ca_usages
+          - upkeep_ca_request.use is string and upkeep_ca_request.use in _upkeep_ca_usages
           - _upkeep_ca_asked.signature_valid
           - _upkeep_ca_asked.public_key_type == 'ECC'
           - _upkeep_ca_asked.public_key_data.curve == 'secp256r1'
-          - _upkeep_ca_asked.subject | dict2items | length == 1 and _upkeep_ca_asked.subject.commonName == upkeep_ca_machine[:64]
+          - _upkeep_ca_asked.subject_ordered == [['commonName', upkeep_ca_machine[:64]]]
           - _upkeep_ca_asked.subject_alt_name == ['DNS:' ~ upkeep_ca_machine]
           - _upkeep_ca_asked.basic_constraints == ['CA:FALSE'] and _upkeep_ca_asked.basic_constraints_critical
           - _upkeep_ca_asked.key_usage == ['Digital Signature'] and _upkeep_ca_asked.key_usage_critical
           - _upkeep_ca_asked.extended_key_usage == [_upkeep_ca_usages[upkeep_ca_request.use].name]
           - _upkeep_ca_asked.extensions_by_oid | length == 4
+        # All of it comes from the machine: only what can be printed is shown.
         fail_msg: >-
-          {{ upkeep_ca_machine }} asks for a certificate that isn't just its own for {{ upkeep_ca_request.use }}. The agent never does that, so
-          find out who has changed something on that machine. It asked for {{ _upkeep_ca_asked.subject_alt_name }},
-          {{ _upkeep_ca_asked.basic_constraints }}, {{ _upkeep_ca_asked.extended_key_usage }}.
+          {{ upkeep_ca_machine }} asks for a certificate that isn't just its own for one use. The agent never asks for anything else,
+          so find out who has changed something on that machine. If it may have been broken into, revoke it: see Certificates in
+          the README of the collection. {{ _upkeep_ca_shown | regex_replace('[^ -~]', '?') }}
+        quiet: true
+      vars:
+        _upkeep_ca_shown: >-
+          It asked for {{ upkeep_ca_request.use | string | truncate(40) }}: the subject {{ _upkeep_ca_asked.subject_ordered }}, the names
+          {{ _upkeep_ca_asked.subject_alt_name }}, a key of the type {{ _upkeep_ca_asked.public_key_type }}
+          {{ _upkeep_ca_asked.public_key_data.curve | default('') }}, the constraints {{ _upkeep_ca_asked.basic_constraints }}, the key
+          usage {{ _upkeep_ca_asked.key_usage }}, the uses {{ _upkeep_ca_asked.extended_key_usage }}, and the extensions
+          {{ _upkeep_ca_asked.extensions_by_oid | list }}.
+
+    # Once its name is off upkeep_revoked_agents, a machine that wasn't rebuilt could ask again with the old keys.
+    - name: Read the certificates of the machine that the CA has revoked
+      community.crypto.x509_certificate_info:
+        path: "{{ upkeep_ca_dir }}/revoked/{{ item }}"
+      loop: >-
+        {{ query('ansible.builtin.fileglob', upkeep_ca_dir ~ '/revoked/*.pem') | map('basename')
+           | select('match', '^' ~ (upkeep_ca_machine | regex_escape) ~ '-(connection|lease)-[0-9]+\.pem$') }}
+      register: _upkeep_ca_revoked_keys
+    - name: Check that its key isn't one that a revoked certificate has
+      ansible.builtin.assert:
+        that: >-
+          _upkeep_ca_asked.public_key_fingerprints.sha256
+          not in _upkeep_ca_revoked_keys.results | map(attribute='public_key_fingerprints.sha256')
+        fail_msg: >-
+          {{ upkeep_ca_machine }} asks for a certificate for a key that a revoked certificate has. A machine that has been rebuilt
+          has new keys, so this one wasn't. Put it back on upkeep_revoked_agents until it has been rebuilt.
         quiet: true
 
     - name: Sign it

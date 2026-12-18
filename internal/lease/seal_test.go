@@ -1,7 +1,10 @@
 package lease
 
 import (
+	"crypto/ecdsa"
+	"crypto/rand"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"strings"
@@ -64,12 +67,24 @@ func TestSeal(t *testing.T) {
 		f(&s)
 		return s
 	}
+	// What a machine with ldap02's key may sign, though no agent would.
+	signed := func(body string) Sealed {
+		sig, err := ecdsa.SignASN1(rand.Reader, two.key, digest([]byte(body)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return Sealed{[]byte(body), two.cert, sig}
+	}
+	body, err := json.Marshal(msg)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range []struct {
 		name string
 		s    Sealed
 		want string
 	}{
-		{"another member's certificate", seal(three, msg), `it is for ["ldap03.example.com"], and not for ldap02.example.com alone`},
+		{"another member's certificate", seal(three, msg), `it is for ["ldap03.example.com"], and not for "ldap02.example.com" alone`},
 		{"the connection's key", seal(connection, msg), "isn't for lease messages alone"},
 		{"another CA", seal(stranger, msg), "CA didn't sign it"},
 		{"another body", change(func(s *Sealed) { s.Body = []byte(strings.Replace(string(s.Body), `"yes"`, `"over"`, 1)) }), "wrong signature"},
@@ -79,6 +94,9 @@ func TestSeal(t *testing.T) {
 		{"ldap03's certificate on ldap02's message", change(func(s *Sealed) { s.Cert = seal(three, msg).Cert }), "wrong signature"},
 		{"too long", change(func(s *Sealed) { s.Body = make([]byte, 1<<20) }), "too long"},
 		{"for another machine", seal(two, Message{Kind: Yes, From: ldap02, To: ldap03, Lease: l}), "for another machine"},
+		// Go's reader would take the second "from", and another reader may take the first.
+		{"the sender twice", signed(`{"FROM":"ldap03.example.com",` + string(body[1:])), "isn't written as an agent writes it"},
+		{"a space more", signed(string(body) + " "), "isn't written as an agent writes it"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			m, err := c.s.Open(ca, ldap01, now)
@@ -98,6 +116,14 @@ func TestSeal(t *testing.T) {
 	}
 	if _, err := seal(two, msg).Open(ca, ldap01, now.AddDate(2, 0, 0)); !errors.As(err, new(*identity.TimeError)) {
 		t.Errorf("an expired certificate: %v", err)
+	}
+	// Who the sender says it is, is shown as text, whatever it is.
+	evil := msg
+	evil.From = ldap02 + "\n\x1b[2K"
+	if b, err := json.Marshal(evil); err != nil {
+		t.Fatal(err)
+	} else if _, err := signed(string(b)).Open(ca, ldap01, now); err == nil || strings.ContainsAny(err.Error(), "\n\x1b") {
+		t.Errorf("got %q", err)
 	}
 	if _, err := NewSigner(ldap02, cert, identitytest.Key()); err == nil {
 		t.Error("a certificate went with another key")

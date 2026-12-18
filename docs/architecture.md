@@ -790,8 +790,9 @@ of every run, so a machine that changed under an unchanged config is found.
   second command written as one string is refused too.
 - **Warnings:** a certificate that isn't there yet, can't be read, has expired or
   expires within 30 days, is for another name or use, or that the CA didn't sign,
-  and a CA or CRL that can't be used. A machine that has none at all gets one
-  warning. Also a metrics
+  a CA or CRL that can't be used, and the same key in both key files. Each says
+  what it means until it is repaired: no connection, or no lease for the group. A
+  machine that has none at all gets one warning. Also a metrics
   directory that is missing or not root's, a directory above the
   installed config that others can write, and an argument that is a program,
   which may have been meant as a second command. Also a step with
@@ -1204,11 +1205,15 @@ Raft), never two. Two nodes can't tell a dead peer from a cut network.
   --requests` makes two keys, which never leave it, and asks for a certificate for
   `agent_name` with each: one for the connection, and one that signs lease messages
   and that only the agent's root process reads. The CA signs a request only if it
-  asks for that and nothing else. The Upkeep server's certificate comes from the
-  same CA.
+  asks for that and nothing else, and nothing for a key that a revoked certificate
+  has. The Upkeep server's certificate comes from the same CA. The CA's own
+  certificate is made once, on a play run with `upkeep_ca_create`.
 - **Files.** `tls.cert` and `tls.key` for the connection, `tls.lease_cert` and
   `tls.lease_key` for lease messages, `tls.ca` and `tls.crl`, all in
-  `/etc/upkeep/tls`. `upkeep-agent certificates` shows until when each is good.
+  `/etc/upkeep/tls`. One file for both keys is refused, and the same key in both
+  makes the lease's certificate one that can't be used. `upkeep-agent
+  certificates` shows the CA, what it has revoked, and until when each
+  certificate is good.
 - **Lifetime.** A year. A play asks for a new one when 60 days are left,
   `check-config` warns at 30, and an alert fires then too.
 - **Usage.** Each certificate is good for one thing only: an agent's connection
@@ -1217,11 +1222,16 @@ Raft), never two. Two nodes can't tell a dead peer from a cut network.
   CA.
 - **What the controller keeps,** in `upkeep_ca_dir`: the CA's certificate, the CRL,
   and every certificate that the CA has signed, by machine. None of it is secret.
-  Keep it with the inventory, in git: without it nobody can revoke a certificate
-  that was signed before.
+  Keep it with the inventory, in git, and commit it after every play that signed or
+  revoked something: without it nobody can revoke a certificate that was signed
+  before. A play fails on a machine that trusts another CA's certificate, or has a
+  CRL that revokes more: such a directory is lost or old, and would take back what
+  was revoked. The CA's settings must be the same for every machine of a play.
 - **A certificate that is missing, expired or wrong** is a warning, and the agent
   runs root's jobs all the same. It can't connect, and the others don't take its
-  lease messages. A member without a CRL takes no lease messages at all.
+  lease messages. A member without a CRL takes no lease messages at all. A lease
+  message is taken only as an agent writes it, byte for byte, so that no reader
+  sees another sender in it.
 - **The list of agents.** Ansible writes the agents' names into
   `server.yaml` from the inventory. An agent with a valid certificate whose
   name isn't in the list is refused, and that alerts.
@@ -1230,11 +1240,15 @@ Raft), never two. Two nodes can't tell a dead peer from a cut network.
      and refuses it.
   2. Its name goes into `upkeep_revoked_agents`, and the play adds all its
      certificates to the CRL, signs it, and writes it to the Upkeep server and every
-     agent. The machine gets no new certificates until it has been rebuilt and its
-     name is off that list. The Upkeep server also passes it on at
+     other agent. The play leaves the machine out. A name for which the CA has
+     signed nothing fails the play. The Upkeep server also passes the CRL on at
      once. The CA signs the CRL, and the agent's root process checks that, so the
      server can't forge one.
-  3. From then on, no member takes its lease messages. So nobody in its group goes
+  3. The machine gets no new certificates until its name is off that list. Its
+     agent asks for none while its certificates are revoked, and the CA signs
+     nothing for its old keys. Root on it could still make new keys, so its name
+     comes off the list only once it has been rebuilt.
+  4. From then on, no member takes its lease messages. So nobody in its group goes
      down until it has new certificates or is out of `members`.
 
 ## Sign-in, monitoring and UI

@@ -650,17 +650,22 @@ upkeep_agent_jobs:
       <tr><td><code>upkeep_server_address</code></td><td>host:port to dial. Default: the server's name, port 8443</td></tr>
       <tr><td><code>upkeep_agent_jobs</code></td><td>Required. The jobs, as in <a href="#config">the config</a></td></tr>
       <tr><td><code>upkeep_agent_group</code></td><td>The group block, set once in group_vars. Empty for a single agent</td></tr>
-      <tr><td><code>upkeep_agent_settings</code></td><td>Anything else in the config, such as <code>reboot_limit</code> or <code>runs</code>. Left out, the defaults apply</td></tr>
+      <tr><td><code>upkeep_agent_settings</code></td><td>Anything else in the config, such as <code>reboot_limit</code> or <code>runs</code>. Left out, the defaults apply. Not <code>tls</code> while <code>upkeep_ca_key</code> is set</td></tr>
       <tr><td><code>upkeep_agent_binary</code></td><td>Required for now: the program on the controller, from <code>make build</code></td></tr>
       <tr><td><code>upkeep_ca_key</code></td><td>The private key of Upkeep's CA, from Vault. With it the role gives the agent its certificates. Empty: none</td></tr>
-      <tr><td><code>upkeep_ca_dir</code></td><td>Where the controller keeps the CA's certificate, the CRL and what it has signed. Default: <code>upkeep-ca</code> beside the inventory. Keep it in git</td></tr>
-      <tr><td><code>upkeep_revoked_agents</code></td><td>Names whose certificates are revoked. Such a machine gets no new ones until its name is off the list</td></tr>
+      <tr><td><code>upkeep_ca_create</code></td><td>Make the CA's certificate. Only on the first run, with <code>-e upkeep_ca_create=true</code></td></tr>
+      <tr><td><code>upkeep_ca_dir</code></td><td>Where the controller keeps the CA's certificate, the CRL and what it has signed. Default: <code>upkeep-ca</code> beside the inventory. Keep it in git, and commit it after every run that signed or revoked something</td></tr>
+      <tr><td><code>upkeep_revoked_agents</code></td><td>Full names whose certificates are revoked. The play leaves such a machine out. Take a name off only once the machine has been rebuilt</td></tr>
     </table></div>
     <p><b>Certificates.</b> Each machine makes its two keys itself, and they never leave it: one for the connection, and
       one for lease messages. The CA on the controller signs a certificate for the machine's own name and that one use,
       and fails the play if a machine asks for more. A play asks for a new one when 60 days are left, so run it at
-      least once a month. <code>sudo upkeep-agent certificates</code> shows until when each is good. The collection's
-      README shows how to make the CA's key.</p>
+      least once a month. <code>sudo upkeep-agent certificates</code> shows the CA, what it has revoked, and until when
+      each certificate is good. The collection's README shows how to make the CA's key.</p>
+    <p>Set the three CA variables in <code>group_vars/all</code>: the CA's tasks run once for the whole play, and a run
+      fails if a machine has other values. A play also fails on a machine that trusts another CA's certificate, or has a
+      CRL that revokes more than the one in <code>upkeep_ca_dir</code>: that directory is lost or old, and would take
+      back what was revoked. Take the one that is up to date.</p>
     <p>Install the jobs' scripts before the role runs. <code>ansible-doc -t role kabsdk.upkeep.agent</code> shows every
       variable.</p>
     <p class="warn">Ansible reads variables as YAML 1.1, where <code>22:00</code> is the number 1320, <code>0755</code>
@@ -678,12 +683,12 @@ upkeep_agent_jobs:
       <li><b>Refused:</b> an unknown or duplicate key, a key with no value, a second YAML document, a value that
         doesn't parse, a command written as a string, a step that does nothing or has another
         step's name, a reboot without the lease, a step without the lease between two that have it, an
-        <code>undo</code> that isn't a later step, <code>{peer}</code> outside the peer checks, and a group this agent
-        isn't in.</li>
+        <code>undo</code> that isn't a later step, <code>{peer}</code> outside the peer checks, a group this agent
+        isn't in, and one file for both keys.</li>
       <li><b>Files:</b> a command's program, and every directory above it, must be root's and writable by root only.
         Symbolic links are followed as the kernel follows them, and checked the same way. A script's <code>#!</code>
         interpreter is checked too; for <code>#!/usr/bin/env name</code>, so is the program env finds, and every
-        directory env looks in before it. The certificates must be root's, and the key readable by root only. Where
+        directory env looks in before it. The certificates must be root's, and both keys readable by root only. Where
         the agent writes as root, <code>/var/lib/upkeep</code> and its socket, every directory that exists must be root's and
         writable by root only, and a file already there must be a regular file or a socket, never a link. Every
         directory on the commands' <code>PATH</code> must be root's alone too, since scripts run programs by name, and
@@ -692,7 +697,8 @@ upkeep_agent_jobs:
         <code>python3</code>, or <code>env</code>, <code>nice</code> or <code>sudo</code>. The agent couldn't check
         what they run. Give the script's own path: its <code>#!</code> line says what runs it.</li>
       <li><b>Warnings,</b> which don't stop the agent: a certificate that isn't there yet, has expired or expires within
-        30 days, or is for another name or use, a metrics directory that is
+        30 days, or is for another name or use, a CA or CRL that isn't there or can't be used, and the same key in both
+        key files. Each says what it means until it is repaired: no connection, or no lease for the group. Also a metrics directory that is
         missing or not root's, a directory above the installed config that others can write, and an argument that is a
         program, which may have been meant as a second command. Also what looks like a forgotten
         <code>lease: true</code> or <code>retry</code>: add it, or write <code>lease: false</code> on the step. And a step
@@ -836,6 +842,19 @@ $ sudo upkeep-agent check-config
     <li><b>A machine is rebuilt.</b> Ansible gives it new keys and certificates under the same name. If it had the group's
       lease when it was lost, it is blocked within minutes after it is back, until you have looked at it and run
       <code>upkeep unblock</code>.</li>
+    <li><b>Somebody has broken into a machine.</b> Whoever has its keys can say yes for it to the others in its group.
+      <ol>
+        <li>Quarantine it in the UI, and take its name out of its group's <code>members</code>.</li>
+        <li>Put its name in <code>upkeep_revoked_agents</code>, and run the play on all machines. It revokes both its
+          certificates, leaves it out, and gives every other machine the new CRL. From then on no member takes its lease
+          messages. Commit <code>upkeep_ca_dir</code>.</li>
+        <li>Rebuild it. Only then take its name off the list, and run the play again. Until then the list is what keeps
+          it from getting new certificates, as root on it can make new keys. The CA signs nothing for its old keys.</li>
+      </ol></li>
+    <li><b>An agent can't use its certificates.</b> <code>check-config</code> warns, and <code>sudo upkeep-agent
+      certificates</code> says which and why, such as a clock that is wrong. The agent runs root's jobs all the same.
+      The play fails when a certificate that it has just installed can't be used, so that it doesn't sign new ones on
+      every run.</li>
   </ul>
 </section>
 

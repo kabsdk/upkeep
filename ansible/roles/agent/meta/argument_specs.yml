@@ -76,22 +76,33 @@ argument_specs:
         no_log: true
         description:
           - The private key of Upkeep's CA, as PEM, from Vault. The collection's README shows how to make it.
-          - With it the role makes the CA's certificate on the controller, the first time, and gives the agent its two
-            certificates. The machine makes their keys. Empty means that the agent gets none, and can't connect.
+          - With it the role gives the agent its two certificates, in /etc/upkeep/tls. The machine makes their keys. Empty
+            means that the agent gets none, and can't connect.
+          - The same for every machine, so set it in group_vars/all.
+      upkeep_ca_create:
+        type: bool
+        default: false
+        description:
+          - Make the CA's certificate on the controller when upkeep_ca_dir has none. Pass it with -e on the first run only.
+            Without it a run fails when there is no certificate, so that a lost directory isn't replaced by a new CA's.
       upkeep_ca_dir:
         type: path
         default: "{{ inventory_dir }}/upkeep-ca"
         description:
           - Where the controller keeps the CA's certificate, the CRL and every certificate that the CA has signed. None of it
-            is secret. Keep it in git, because without it nobody can revoke a certificate that was signed before.
+            is secret. Keep it in git, and commit it after every run that signed or revoked something. Without it nobody
+            can revoke a certificate that was signed before. A run fails if a machine has a CRL that revokes more.
+          - The same for every machine, so set it in group_vars/all.
       upkeep_revoked_agents:
         type: list
         elements: str
         default: []
         description:
-          - The names of agents whose certificates are revoked, such as a machine that somebody broke into. Run the play on
-            all machines afterwards, so that each has the new CRL.
-          - Such a machine gets no new certificates. Take its name off once it has been rebuilt.
+          - The full names of agents whose certificates are revoked, such as a machine that somebody broke into. Run the
+            play on all machines afterwards, so that each has the new CRL. The play leaves the revoked ones out.
+          - Take a name off only once its machine has been rebuilt; until then this list is what stops it from getting
+            new certificates.
+          - The same for every machine, so set it in group_vars/all.
       upkeep_agent_settings:
         type: dict
         default: {}
@@ -100,4 +111,5 @@ argument_specs:
             Left out, the agent's defaults apply.
           - A shorter runs.keep deletes the older runs as soon as the role restarts the agent.
           - It can't set version, agent_name, upkeep_server, jobs or group; the role writes those from the variables
-            above.
+            above. Nor tls while upkeep_ca_key is set, as the role then puts the certificates where the agent looks by
+            default.

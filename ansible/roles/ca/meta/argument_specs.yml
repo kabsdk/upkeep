@@ -13,14 +13,24 @@ argument_specs:
       upkeep_ca_dir:
         type: path
         default: "{{ inventory_dir }}/upkeep-ca"
-        description: Where the controller keeps the CA's certificate, the CRL and the certificates that it has signed. Not secret.
+        description:
+          - Where the controller keeps the CA's certificate, the CRL and the certificates that it has signed. Not secret.
+          - Keep it in git, and commit it after every run that signed or revoked something. Set it in group_vars/all.
       upkeep_revoked_agents:
         type: list
         elements: str
         default: []
         description:
-          - The names of agents whose certificates are revoked, such as a machine that somebody has broken into.
-          - Take a name off once the machine has been rebuilt. The old certificates stay revoked.
+          - The full names of agents whose certificates are revoked, such as a machine that somebody has broken into.
+          - The play leaves such a machine out. Take its name off only once it has been rebuilt; until then this list is what
+            stops it from getting new certificates. The old ones stay revoked.
+          - The same for every machine, so set it in group_vars/all.
+      upkeep_ca_create:
+        type: bool
+        default: false
+        description:
+          - Make the CA's certificate when upkeep_ca_dir has none. Pass it with -e on the first run only.
+          - Without it a run fails when there is no certificate, so that a lost directory isn't replaced by a new CA's.
   sign:
     short_description: Sign one certificate that a machine asks for
     options:

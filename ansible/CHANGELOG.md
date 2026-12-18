@@ -5,9 +5,17 @@
 - The `ca` role: Upkeep's CA on the controller. Its key comes from Vault as `upkeep_ca_key`, and what it signs is kept in
   `upkeep_ca_dir`, with the inventory. The `agent` role runs it when `upkeep_ca_key` is set, and gives the agent its two
   certificates. The machine makes the keys, and the CA signs only a request for the machine's own name and one use.
-- `upkeep_revoked_agents` revokes every certificate of a machine, and writes the CRL to every agent. The machine gets no new
-  ones until it has been rebuilt and is off the list.
-- The collection needs `community.crypto` 3.0.0 or newer, which `ansible-galaxy collection install` brings with it.
+- The CA's certificate is made only on a run with `-e upkeep_ca_create=true`. A run fails on a machine that trusts another
+  CA's certificate, or has a CRL that revokes more than the one in `upkeep_ca_dir`: that directory is lost or old.
+- `upkeep_revoked_agents` revokes every certificate of a machine, and writes the CRL to every agent. The play leaves that
+  machine out, and goes on for the others. It gets no new certificates until it has been rebuilt and is off the list, and
+  the CA signs nothing for a key that a revoked certificate has. A name for which the CA has signed nothing fails the run.
+- `upkeep_ca_key`, `upkeep_ca_dir` and `upkeep_revoked_agents` must be the same for every machine: set them in
+  `group_vars/all`. `upkeep_agent_settings` can't set `tls` while `upkeep_ca_key` is set.
+- After it has signed something, the role checks that the agent can use it, and fails if it can't, such as when the
+  machine's clock is wrong. In check mode it shows a certificate that a run would renew.
+- The collection needs `community.crypto` 3.0.0 or newer, which `ansible-galaxy collection install` brings with it, and the
+  Python library `cryptography` 3.3 or newer on the controller: see the README.
 - The `agent` role: installs `upkeep-agent` and writes `/etc/upkeep/agent.yaml` from variables, checked by the agent
   before it is put in place. An agent program that can't run on the machine isn't installed. On Debian and Ubuntu the
   role installs `dbus` if the machine has no system bus, and tells `needrestart` to leave running commands alone.

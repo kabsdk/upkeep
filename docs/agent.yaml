@@ -67,7 +67,7 @@ tls:
   cert: /etc/upkeep/tls/agent.pem     # for the connection to the Upkeep server
   key: /etc/upkeep/tls/agent.key      # made on this machine; it never leaves it
   lease_cert: /etc/upkeep/tls/lease.pem  # for signing lease messages
-  lease_key: /etc/upkeep/tls/lease.key   # made on this machine too
+  lease_key: /etc/upkeep/tls/lease.key   # made here too; never the same as key
   crl: /etc/upkeep/tls/crl.pem        # revoked certificates, signed by the CA.
                                       # A newer CRL that the Upkeep server
                                       # passes on replaces it, if the CA signed it.

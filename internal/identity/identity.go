@@ -146,7 +146,7 @@ func (ca *CA) Check(c *x509.Certificate, machine string, use Use, now time.Time)
 	case c.IsCA:
 		return errors.New("it is a CA's")
 	case !slices.Equal(c.DNSNames, []string{machine}) || len(c.IPAddresses)+len(c.URIs)+len(c.EmailAddresses) > 0:
-		return fmt.Errorf("it is for %q, and not for %s alone", c.DNSNames, machine)
+		return fmt.Errorf("it is for %q, and not for %q alone", c.DNSNames, machine) // who sent it says machine: show it as text
 	case !use.is(c):
 		return fmt.Errorf("it isn't for %s alone", use)
 	}
@@ -172,7 +172,7 @@ func (ca *CA) Check(c *x509.Certificate, machine string, use Use, now time.Time)
 			return &TimeError{fmt.Sprintf("%s isn't valid before %s, and this machine's clock says %s", x.whose, date(x.c.NotBefore), date(now))}
 		}
 		if now.After(x.c.NotAfter) {
-			return &TimeError{fmt.Sprintf("%s expired on %s", x.whose, date(x.c.NotAfter))}
+			return &TimeError{fmt.Sprintf("%s expired on %s, and this machine's clock says %s", x.whose, date(x.c.NotAfter), date(now))}
 		}
 	}
 	return nil
@@ -186,6 +186,26 @@ func (ca *CA) SaysWhatItRevoked(c *x509.Certificate) error {
 		}
 	}
 	return nil
+}
+
+// Until is when the last of the CAs' certificates expires.
+func (ca *CA) Until() time.Time {
+	var t time.Time
+	for _, a := range ca.all {
+		if a.cert.NotAfter.After(t) {
+			t = a.cert.NotAfter
+		}
+	}
+	return t
+}
+
+// Revoked is how many certificates the CAs have revoked.
+func (ca *CA) Revoked() int {
+	n := 0
+	for _, a := range ca.all {
+		n += len(a.revoked())
+	}
+	return n
 }
 
 func (a *authority) revoked() []x509.RevocationListEntry {

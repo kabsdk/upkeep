@@ -71,7 +71,7 @@ func TestCheck(t *testing.T) {
 		{"for anything", issue(), LeaseMessages, "isn't for lease messages alone"},
 		{"for two things", issue(identitytest.ForLeases, identitytest.ForClient), LeaseMessages, "isn't for lease messages alone"},
 		{"for any use, as a usage of its own", with(func(c *x509.Certificate) { c.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageAny} }), LeaseMessages, "alone"},
-		{"another machine's", ours.Issue(ldap02, &key.PublicKey, identitytest.ForLeases), LeaseMessages, `for ["ldap02.example.com"], and not for ldap01.example.com alone`},
+		{"another machine's", ours.Issue(ldap02, &key.PublicKey, identitytest.ForLeases), LeaseMessages, `for ["ldap02.example.com"], and not for "ldap01.example.com" alone`},
 		{"two machines'", with(func(c *x509.Certificate) { c.DNSNames = []string{ldap01, ldap02} }), LeaseMessages, "alone"},
 		{"a wildcard", with(func(c *x509.Certificate) { c.DNSNames = []string{"*.example.com"} }), LeaseMessages, "alone"},
 		{"only its subject's name", with(func(c *x509.Certificate) { c.DNSNames = nil }), LeaseMessages, "alone"},

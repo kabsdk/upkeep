@@ -9,5 +9,5 @@ upkeep_agent_group: {}
 # certificates. Empty means that the agent gets none, and can't connect.
 upkeep_ca_key: ""
 # Any other part of the config, as docs/agent.yaml names it: reboot_limit, check_timeout, runs, metrics,
-# connection, tls. Empty means the agent's defaults.
+# connection, and tls when upkeep_ca_key is empty. Empty means the agent's defaults.
 upkeep_agent_settings: {}

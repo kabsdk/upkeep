@@ -102,14 +102,19 @@ func (s Sealed) open(ca *identity.CA, me string, now time.Time) (m Message, err 
 	if _, err := d.Token(); !errors.Is(err, io.EOF) {
 		return m, errors.New("a lease message with something after it")
 	}
+	// Only as Seal writes it. Go's reader takes a key in any case, and the last of two, where another reader may take the
+	// first: then two readers would see two senders.
+	if again, err := json.Marshal(m); err != nil || !bytes.Equal(again, s.Body) {
+		return m, errors.New("a lease message that isn't written as an agent writes it")
+	}
 	if err := ca.Check(c, m.From, identity.LeaseMessages, now); err != nil {
 		return m, fmt.Errorf("a lease message whose certificate isn't good: %w", err)
 	}
 	if err := ca.SaysWhatItRevoked(c); err != nil {
-		return m, fmt.Errorf("a lease message from %s: %w", m.From, err)
+		return m, fmt.Errorf("a lease message from %q: %w", m.From, err)
 	}
 	if m.To != me {
-		return m, fmt.Errorf("a lease message from %s that is for another machine", m.From)
+		return m, fmt.Errorf("a lease message from %q that is for another machine", m.From)
 	}
 	return m, nil
 }

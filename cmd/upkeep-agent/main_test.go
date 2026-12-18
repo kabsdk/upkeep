@@ -143,7 +143,7 @@ func TestCheckConfigProblems(t *testing.T) {
 		path + ": 2 problems; the agent can't use it\n",
 		"  jobs.patch.steps[reboot].reboot: \"sometimes\" isn't known; use if_requested or always\n",
 		"  jobs.patch.steps[patch].run: " + dir + "/jobs/dnf-patch is writable by its group (mode 0775)",
-		"warning: tls.crl: " + dir + "/tls/crl.pem doesn't exist; the agent won't connect",
+		"warning: tls.crl: " + dir + "/tls/crl.pem doesn't exist; until it does, the agent takes no lease messages, and its group gets no lease\n",
 	} {
 		if !strings.Contains(errs.String(), want) {
 			t.Errorf("no %q in\n%s", want, errs.String())
@@ -178,7 +178,7 @@ func TestCheckConfigNotRoot(t *testing.T) {
 	if code := checkConfig(path, files, &out, &errs); code != 2 {
 		t.Fatalf("exit %d, want 2: %s", code, errs.String())
 	}
-	if !strings.Contains(errs.String(), "can't be read as user") || !strings.Contains(errs.String(), "run check-config as root") {
+	if !strings.Contains(errs.String(), "can't be read as user") || !strings.Contains(errs.String(), "run this as root") {
 		t.Errorf("got %s", errs.String())
 	}
 }

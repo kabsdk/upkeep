@@ -11,12 +11,20 @@ import (
 )
 
 // Identity is what the files under tls say: who this machine is, and who says who the others are. A file that isn't there,
-// or can't be used, doesn't stop the agent: it runs the jobs that root starts, and doesn't connect to the Upkeep server.
+// or can't be used, doesn't stop the agent: it runs the jobs that root starts, and doesn't connect to the Upkeep server, or
+// its group gets no lease.
 type Identity struct {
-	CA         *identity.CA // nil if it can't be used
-	Connection Credential
-	Lease      Credential
+	CA *identity.CA // nil if it can't be used
+	// Why the CA, or the list of what it has revoked, can't be used now, or nil if it can. Without that list the agent
+	// takes no lease messages.
+	CAWhy, CRLWhy error
+	Connection    Credential
+	Lease         Credential
 }
+
+// ErrSharedKey says that the key for lease messages is the connection's too. Then whoever breaks into the part of the
+// agent that connects could sign lease messages, which two keys are there to prevent.
+var ErrSharedKey = errors.New("it is the connection's key too, and each use needs a key of its own")
 
 // Credential is one of the machine's certificates, with its key.
 type Credential struct {
@@ -28,19 +36,32 @@ type Credential struct {
 	Why error
 }
 
-// warnBefore is how long before a certificate expires somebody should know that nobody has renewed it.
-const warnBefore = 30 * 24 * time.Hour
+// WarnBefore is how long before a certificate expires check-config warns that nobody has renewed it.
+const WarnBefore = 30 * 24 * time.Hour
 
 // Identity reads them.
 func (c *Config) Identity(f Files) Identity { return c.identity(f, new(Report)) }
 
 func (c *Config) identity(f Files, to *Report) Identity {
-	const until = "the agent won't connect to the Upkeep server until "
 	now, r, missing := f.now(), new(Report), 0
+	// What it means while the file of that field is missing or can't be used.
+	group := ""
+	if c.Group != nil {
+		group = ", and its group gets no lease"
+	}
+	meaning := map[string]string{
+		"tls.ca":         "the agent won't connect to the Upkeep server, nor take lease messages" + group,
+		"tls.crl":        "the agent takes no lease messages" + group,
+		"tls.cert":       "the agent won't connect to the Upkeep server",
+		"tls.key":        "the agent won't connect to the Upkeep server",
+		"tls.lease_cert": "the other members take no lease messages from this one" + group,
+		"tls.lease_key":  "the other members take no lease messages from this one" + group,
+	}
 	defer func() {
 		if missing == 6 { // a machine that nobody has given any yet
 			r.Warnings = nil
-			r.warn("tls", "there are no certificates yet, such as %s; "+until+"there are", c.TLS.Cert)
+			r.warn("tls", "there are no certificates yet, such as %s; until there are, the agent won't connect to the Upkeep server%s",
+				c.TLS.Cert, group)
 		}
 		to.Problems, to.Warnings = append(to.Problems, r.Problems...), append(to.Warnings, r.Warnings...)
 	}()
@@ -52,14 +73,14 @@ func (c *Config) identity(f Files, to *Report) Identity {
 		switch {
 		case errors.Is(err, errNotExist):
 			missing++
-			r.warn(field, "%v; "+until+"it does", err)
+			r.warn(field, "%v; until it does, %s", err, meaning[field])
 		case err != nil:
 			r.problem(field, "%v", err)
 		}
 		return b, err
 	}
 	repair := func(field, path string, err error) error {
-		r.warn(field, "%s: %v; "+until+"that is repaired", path, err)
+		r.warn(field, "%s: %v; until that is repaired, %s", path, err, meaning[field])
 		return err
 	}
 	id := Identity{
@@ -72,10 +93,21 @@ func (c *Config) identity(f Files, to *Report) Identity {
 			repair("tls.ca", c.TLS.CA, err)
 		}
 	}
-	if crl, err := read("tls.crl", c.TLS.CRL, readable); err == nil && id.CA != nil {
-		if err := id.CA.ReadCRL(crl); err != nil {
+	id.CAWhy = err
+	crl, err := read("tls.crl", c.TLS.CRL, readable)
+	switch {
+	case err != nil:
+	case id.CA == nil:
+		err = errors.New("there is no CA to check it")
+	default:
+		if err = id.CA.ReadCRL(crl); err != nil {
 			repair("tls.crl", c.TLS.CRL, err)
 		}
+	}
+	id.CRLWhy = err
+	if c.TLS.Key == c.TLS.LeaseKey {
+		r.problem("tls.lease_key", "it is tls.key's file too; each use needs a key of its own, so that whoever has the connection's "+
+			"key can't sign lease messages. Give it another file, such as /etc/upkeep/tls/lease.key")
 	}
 	for _, x := range []struct {
 		*Credential
@@ -88,6 +120,14 @@ func (c *Config) identity(f Files, to *Report) Identity {
 			}
 		}
 		x.Why = err
+		// Before the certificate: else a machine would ask for one for this key.
+		if x.Use == identity.LeaseMessages && x.Key != nil && id.Connection.Key != nil && x.Key.Equal(id.Connection.Key) {
+			if x.KeyFile != id.Connection.KeyFile { // else that is a problem already
+				r.warn(x.key, "%s has the key of %s, and each use needs a key of its own. Delete it, and upkeep-agent "+
+					"certificates --requests makes another; until then, %s", x.KeyFile, id.Connection.KeyFile, meaning[x.key])
+			}
+			x.Why = ErrSharedKey
+		}
 		cert, err := read(x.cert, x.File, readable)
 		if err == nil {
 			if x.Cert, err = identity.ReadCertificate(cert); err != nil {
@@ -103,7 +143,7 @@ func (c *Config) identity(f Files, to *Report) Identity {
 		default:
 			if err = id.CA.Check(x.Cert, c.AgentName, x.Use, now); err != nil {
 				repair(x.cert, x.File, err)
-			} else if x.Cert.NotAfter.Before(now.Add(warnBefore)) {
+			} else if x.Cert.NotAfter.Before(now.Add(WarnBefore)) {
 				r.warn(x.cert, "%s: it expires on %s, and nobody has renewed it", x.File, x.Cert.NotAfter.Local().Format(time.DateOnly))
 			}
 		}
