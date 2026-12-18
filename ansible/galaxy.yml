@@ -9,7 +9,8 @@ description: Install Upkeep's agents and server, and write their configs.
 license:
   - Apache-2.0
 tags: [patching, linux, systemd]
-dependencies: {}
+dependencies:
+  community.crypto: ">=3.0.0"
 repository: https://github.com/kabsdk/upkeep
 build_ignore:
   - .ansible

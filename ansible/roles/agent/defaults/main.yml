@@ -5,6 +5,9 @@ upkeep_agent_name: "{{ inventory_hostname }}"
 upkeep_server_address: ""
 # The group block, the same on every member: set it in group_vars. Empty for a single agent.
 upkeep_agent_group: {}
+# The private key of Upkeep's CA, as PEM, from Vault: see the collection's README. With it the role gives the agent its
+# certificates. Empty means that the agent gets none, and can't connect.
+upkeep_ca_key: ""
 # Any other part of the config, as docs/agent.yaml names it: reboot_limit, check_timeout, runs, metrics,
-# connection, tls. Empty means the agent's defaults.
+# connection, and tls when upkeep_ca_key is empty. Empty means the agent's defaults.
 upkeep_agent_settings: {}

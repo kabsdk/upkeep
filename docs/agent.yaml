@@ -56,13 +56,18 @@ upkeep_server:
   name: patch01.infra.aslot-int.dk
   address: patch01.infra.aslot-int.dk:8443
 
-# The certificate files must be root's and writable by root only; the key
-# readable by root only (0600). If one isn't there yet, the config is still
-# accepted, with a warning: the agent runs local jobs, but can't connect.
+# The certificate files must be root's and writable by root only; the keys
+# readable by root only (0600). Each certificate is for agent_name and good for
+# one thing only (decision 38). If one isn't there yet, has expired or can't be
+# used, the config is still accepted, with a warning: the agent runs local jobs,
+# but can't connect, and the others don't take its lease messages.
+# upkeep-agent certificates shows until when each is good.
 tls:
   ca: /etc/upkeep/tls/ca.pem          # Ansible's Upkeep CA, the only CA trusted
-  cert: /etc/upkeep/tls/agent.pem     # issued by Ansible for agent_name
+  cert: /etc/upkeep/tls/agent.pem     # for the connection to the Upkeep server
   key: /etc/upkeep/tls/agent.key      # made on this machine; it never leaves it
+  lease_cert: /etc/upkeep/tls/lease.pem  # for signing lease messages
+  lease_key: /etc/upkeep/tls/lease.key   # made here too; never the same as key
   crl: /etc/upkeep/tls/crl.pem        # revoked certificates, signed by the CA.
                                       # A newer CRL that the Upkeep server
                                       # passes on replaces it, if the CA signed it.

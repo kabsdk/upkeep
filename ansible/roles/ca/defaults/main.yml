@@ -1,0 +1,10 @@
+---
+# Where the controller keeps what the CA has made: its certificate, the CRL, and every certificate that it has signed. None of
+# it is secret. Keep it with the inventory, in git: without it nobody can revoke a certificate that was signed before.
+upkeep_ca_dir: "{{ inventory_dir }}/upkeep-ca"
+# Agents whose certificates are revoked, by full name. Until a name is off this list, its machine gets no others: take it off
+# only once the machine has been rebuilt. Set it, and upkeep_ca_dir, in group_vars/all: the CA's tasks run once for the play.
+upkeep_revoked_agents: []
+# Make the CA's certificate when upkeep_ca_dir has none. Only on the first run, with -e: a directory that is lost would
+# otherwise get a new certificate without a word, and a CRL that takes back every revocation.
+upkeep_ca_create: false

@@ -4,6 +4,17 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+- Certificates (decision 38): each agent has two, each with its own key, made on the machine. One is for the connection to
+  the Upkeep server, the other for signing lease messages. `upkeep-agent certificates` shows the CA, what it has revoked,
+  and until when the certificates are good, and exits 1 if one of them can't be used. With `--requests` it makes the keys
+  that are missing and says what the CA has to sign, and with `--dry-run` too, it only says what it would ask for. Nothing
+  uses them before the agent can connect.
+- `tls.lease_cert` and `tls.lease_key` in the config, `/etc/upkeep/tls/lease.pem` and `lease.key` unless it says otherwise.
+- `check-config` warns about a certificate that has expired, expires within 30 days, is for another name or use, or that the
+  CA didn't sign, and about a CA or CRL that can't be used. Each warning says what it means until it is repaired: no
+  connection, or no lease for the group. A machine without any certificates gets one warning instead of six. It refuses
+  one file for both keys, and the lease's certificate can't be used when both files have the same key.
+- A lease message is taken only as an agent writes it, and its sender's name is shown as quoted text.
 - Groups in the agent: before its first step with the lease, a run asks every other member for it, and then runs the peer and
   shared checks. The peer checks run again before a reboot. After a boot it asks for the lease again. The shared checks run
   with the closing check, and then the lease is over. **No installed agent can do this yet:** without a connection to an

@@ -1,0 +1,16 @@
+---
+- name: Have the CA sign it
+  ansible.builtin.include_role:
+    name: kabsdk.upkeep.ca
+    tasks_from: sign
+  vars:
+    upkeep_ca_machine: "{{ upkeep_agent_name }}"
+
+# Where the role puts it, whatever the machine said.
+- name: Install the certificate
+  ansible.builtin.copy:
+    content: "{{ _upkeep_ca_signed.certificate }}"
+    dest: "{{ _upkeep_agent_tls[upkeep_ca_request.use] }}"
+    owner: root
+    group: root
+    mode: "0644"

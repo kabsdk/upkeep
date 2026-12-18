@@ -12,6 +12,9 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
+
+	"github.com/kabsdk/upkeep/internal/identity"
 )
 
 // FS is how Check looks at files: the machine's own (OS), or a test's.
@@ -52,7 +55,17 @@ type Files struct {
 	// that isn't an absolute path, checks every directory, as the agent does. Tests set it to their own directory.
 	Top string
 
+	// Now is the machine's clock if it is nil. Tests set it.
+	Now func() time.Time
+
 	unchecked bool // resolve only looks where a path leads, and checks no directory
+}
+
+func (f Files) now() time.Time {
+	if f.Now != nil {
+		return f.Now()
+	}
+	return time.Now()
 }
 
 // Machine is how the agent checks files: every one root's, all the way up to /.
@@ -111,6 +124,19 @@ func (f Files) CheckDir(path string) error {
 // executable that starts with "#!" has its interpreter checked too.
 func (f Files) trusted(path string, k kind) error {
 	return about(path, f.trustedDepth(path, k, 0))
+}
+
+// read checks a file as trusted does, and reads it.
+func (f Files) read(path string, k kind) ([]byte, error) {
+	if err := f.trusted(path, k); err != nil {
+		return nil, err
+	}
+	real, _, err := f.resolve(path, false)
+	if err != nil {
+		return nil, about(path, err)
+	}
+	b, err := f.FS.ReadHead(real, identity.MaxFile+1) // what reads it refuses one that long
+	return b, about(path, err)
 }
 
 // program says whether path is a file that somebody could run, whoever may write it or the directories on the way.

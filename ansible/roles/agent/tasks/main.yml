@@ -8,6 +8,17 @@
       upkeep_agent_group instead.
     quiet: true
 
+# The role puts the certificates and the CA's files in /etc/upkeep/tls, where the agent looks by default. With other paths
+# the agent would find none of them, and ask for new certificates on every run.
+- name: Check that the settings leave the certificates' paths alone when the role gives the agent its certificates
+  ansible.builtin.assert:
+    that: upkeep_ca_key | length == 0 or 'tls' not in upkeep_agent_settings | default({}, true)
+    fail_msg: >-
+      upkeep_agent_settings sets tls, and upkeep_ca_key is set. Then the role gives the agent its certificates, in
+      /etc/upkeep/tls, where the agent looks for them by default. Leave tls out of upkeep_agent_settings, or leave
+      upkeep_ca_key empty and give the agent its certificates in another way.
+    quiet: true
+
 - name: Check that every name and every part of every command is text
   ansible.builtin.assert:
     that: _upkeep_agent_config | kabsdk.upkeep.command_problems | length == 0
@@ -166,6 +177,17 @@
     dest: /usr/bin/upkeep
     state: link
     force: "{{ ansible_check_mode }}"
+
+# On the controller: the CA's certificate, and the list of those that it has revoked.
+- name: Prepare Upkeep's CA
+  ansible.builtin.include_role:
+    name: kabsdk.upkeep.ca
+    public: true
+  when: upkeep_ca_key | length > 0
+
+- name: Give the agent its certificates
+  ansible.builtin.include_tasks: certificates.yml
+  when: upkeep_ca_key | length > 0 and (_upkeep_ca_there.stat.exists or not ansible_check_mode)
 
 # In check mode the template's validate doesn't run: the installed agent checks the config this run would write
 # instead, unless the agent itself would change.

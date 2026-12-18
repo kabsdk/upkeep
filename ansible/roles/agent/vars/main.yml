@@ -2,6 +2,9 @@
 # The parts of the config the role writes from its own variables. upkeep_agent_settings can't set these.
 _upkeep_agent_reserved: [version, agent_name, upkeep_server, jobs, group]
 
+# Where the role puts the agent's certificates, which are where the agent looks by default.
+_upkeep_agent_tls: {connection: /etc/upkeep/tls/agent.pem, lease: /etc/upkeep/tls/lease.pem}
+
 _upkeep_agent_config: >-
   {{ {'version': 1,
       'agent_name': upkeep_agent_name,

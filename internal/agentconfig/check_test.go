@@ -1,6 +1,7 @@
 package agentconfig
 
 import (
+	"crypto/ecdsa"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kabsdk/upkeep/internal/identity/identitytest"
 )
 
 // machineFS has every program the reference config and base name, and the agent's certificates.
@@ -19,6 +22,8 @@ func machineFS() fakeFS {
 		"/etc/upkeep/tls/ca.pem":                           0o644,
 		"/etc/upkeep/tls/agent.pem":                        0o644,
 		"/etc/upkeep/tls/agent.key":                        0o600,
+		"/etc/upkeep/tls/lease.pem":                        0o644,
+		"/etc/upkeep/tls/lease.key":                        0o600,
 		"/etc/upkeep/tls/crl.pem":                          0o644,
 		"/var/lib/node_exporter/textfile_collector/README": 0o644,
 	}
@@ -37,6 +42,30 @@ func machineFS() fakeFS {
 	return out
 }
 
+// testCA is the CA of every machine in these tests, and testKeys are their two keys.
+var (
+	testCA   = identitytest.New("Upkeep CA")
+	testKeys = []*ecdsa.PrivateKey{identitytest.Key(), identitytest.Key()}
+)
+
+// checkOn checks a config on a machine that has the certificates of the agent it is for, as far as it has files for them.
+func checkOn(c *Config, m fakeFS) *Report {
+	m.certify(c.AgentName)
+	return Check(c, m.files())
+}
+
+// certify writes what is in the certificate files that are there and empty.
+func (m fakeFS) certify(name string) {
+	connection, leases := testCA.Issue(name, &testKeys[0].PublicKey, identitytest.ForClient), testCA.Issue(name, &testKeys[1].PublicKey, identitytest.ForLeases)
+	for file, data := range map[string][]byte{"ca.pem": identitytest.PEM(testCA.Cert), "crl.pem": testCA.Revoke(), "agent.pem": identitytest.PEM(connection),
+		"agent.key": identitytest.KeyPEM(testKeys[0]), "lease.pem": identitytest.PEM(leases), "lease.key": identitytest.KeyPEM(testKeys[1])} {
+		if e, ok := m["/etc/upkeep/tls/"+file]; ok && e.head == "" {
+			e.head = string(data)
+			m["/etc/upkeep/tls/"+file] = e
+		}
+	}
+}
+
 // TestReference checks docs/agent.yaml, the config the documentation shows, on a machine that has its programs.
 func TestReference(t *testing.T) {
 	data, err := os.ReadFile("../../docs/agent.yaml")
@@ -47,7 +76,7 @@ func TestReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := Check(c, machineFS().files())
+	r := checkOn(c, machineFS())
 	if !r.OK() || len(r.Warnings) > 0 {
 		t.Fatalf("problems %v, warnings %v", r.Problems, r.Warnings)
 	}
@@ -130,7 +159,7 @@ func checkYAML(t *testing.T, y string) *Report {
 	if err != nil {
 		t.Fatalf("parse: %v\n%s", err, y)
 	}
-	return Check(c, machineFS().files())
+	return checkOn(c, machineFS())
 }
 
 func TestBase(t *testing.T) {
@@ -431,7 +460,7 @@ func TestRunsAnother(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		r := Check(c, m.files())
+		r := checkOn(c, m)
 		switch {
 		case want == "" && !r.OK():
 			t.Errorf("%s: %v", prog, r.Problems)
@@ -527,7 +556,7 @@ func TestSteps(t *testing.T) {
 					t.Errorf("step %s isn't the closing check: %q", s.Name, why)
 				}
 			}
-			r := Check(c, machineFS().files())
+			r := checkOn(c, machineFS())
 			wrong := 0
 			if tc.group && tc.to > 0 && tc.closing < 0 { // a group's job without a closing check, and only that, is refused
 				wrong = 1
@@ -589,7 +618,7 @@ func TestExamples(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%v in%s", err, e)
 		}
-		if r := Check(c, machine.files()); len(r.Problems) != 1 || len(r.Warnings) > 0 { // the one is that this machine isn't in that group
+		if r := checkOn(c, machine); len(r.Problems) != 1 || len(r.Warnings) > 0 { // the one is that this machine isn't in that group
 			t.Errorf("problems %v, warnings %v, in%s", r.Problems, r.Warnings, e)
 		}
 	}
@@ -634,7 +663,7 @@ func TestMissingCertificatesWarn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := Check(c, m.files())
+	r := checkOn(c, m)
 	if !r.OK() || len(r.Warnings) != 1 || r.Warnings[0].Field != "tls.cert" {
 		t.Fatalf("problems %v, warnings %v", r.Problems, r.Warnings)
 	}
@@ -877,7 +906,7 @@ func TestUnitDirs(t *testing.T) {
 	} {
 		m := machineFS()
 		m.add(dir, fakeEntry{mode: fs.ModeDir | fs.ModeSetgid | 0o775})
-		r := Check(c, m.files())
+		r := checkOn(c, m)
 		want = "directory " + dir + " is writable by its group (mode 2775); it must be writable by its owner only; " + want
 		if len(r.Problems) != 1 || !strings.Contains(r.Problems[0].String(), want) {
 			t.Errorf("got %v, want one problem with %q", r.Problems, want)
@@ -900,7 +929,7 @@ func TestSocket(t *testing.T) {
 	} {
 		m := machineFS()
 		change(m)
-		r := Check(c, m.files())
+		r := checkOn(c, m)
 		if len(r.Problems) != 1 || !strings.Contains(r.Problems[0].String(), why) ||
 			!strings.HasSuffix(r.Problems[0].String(), "; the agent makes its socket here, as root") {
 			t.Errorf("%s: got %v", why, r.Problems)
@@ -920,7 +949,7 @@ func TestStateDirectory(t *testing.T) {
 	for dir, mode := range map[string]fs.FileMode{StateDir: 0o775, RunsDir: 0o757} {
 		m := machineFS()
 		m.add(dir, fakeEntry{mode: fs.ModeDir | mode})
-		r := Check(c, m.files())
+		r := checkOn(c, m)
 		if len(r.Problems) != 1 || !strings.Contains(r.Problems[0].String(), "directory "+dir+" is writable by ") ||
 			!strings.HasSuffix(r.Problems[0].String(), "; the agent keeps its files here, as root") {
 			t.Errorf("%s with mode %o: got %v", dir, mode, r.Problems)
@@ -928,7 +957,7 @@ func TestStateDirectory(t *testing.T) {
 	}
 	m := machineFS()
 	m.add(StateDir, fakeEntry{mode: 0o600})
-	if r := Check(c, m.files()); len(r.Problems) != 1 {
+	if r := checkOn(c, m); len(r.Problems) != 1 {
 		t.Errorf("a file at %s: got %v", StateDir, r.Problems)
 	}
 }

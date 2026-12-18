@@ -1,0 +1,9 @@
+---
+# The CA's tasks for machines that are only names in the inventory, on the controller alone: see part 11 of run.sh.
+- name: Upkeep's CA for many machines
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Prepare Upkeep's CA
+      ansible.builtin.include_role:
+        name: kabsdk.upkeep.ca

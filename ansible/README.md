@@ -1,13 +1,14 @@
 # kabsdk.upkeep
 
-Ansible sets Upkeep up: the agents, their configs and, later, the server and the certificates. Nobody adds an agent by
+Ansible sets Upkeep up: the agents, their configs, their certificates and, later, the server. Nobody adds an agent by
 hand or from the UI (decision 18 in `docs/decisions.md`).
 
 ## Roles
 
 | Role | Does |
 | --- | --- |
-| `kabsdk.upkeep.agent` | Installs `upkeep-agent`, writes `/etc/upkeep/agent.yaml` from variables, and runs the agent as a service. The agent checks every new config before it replaces the old one. |
+| `kabsdk.upkeep.agent` | Installs `upkeep-agent`, writes `/etc/upkeep/agent.yaml` from variables, and runs the agent as a service. The agent checks every new config before it replaces the old one. With `upkeep_ca_key`, it gives the agent its certificates. |
+| `kabsdk.upkeep.ca` | Upkeep's CA, on the controller: its certificate, the CRL, and signing what a machine asks for. The agent role runs it. |
 
 The roles' variables are in each role's `meta/argument_specs.yml`, and `ansible-doc -t role kabsdk.upkeep.agent`
 shows them.
@@ -86,6 +87,54 @@ or Ubuntu without one, the role installs `dbus`. There it also writes `/etc/need
 `needrestart` restarts services after every apt install, also those of `unattended-upgrades`, and would otherwise kill a
 command that is running at the time. On AlmaLinux and its like it installs `rpm-plugin-systemd-inhibit`, so that the agent
 doesn't reboot the machine while rpm installs something. The role is tested on AlmaLinux 9 and Ubuntu 24.04.
+
+**Certificates.** Each agent has two: one for its connection to the Upkeep server, and one that signs its lease messages. Make
+the CA's key once, and keep it in Vault:
+
+```sh
+openssl ecparam -genkey -name prime256v1 -noout | openssl pkcs8 -topk8 -nocrypt |
+  ansible-vault encrypt_string --stdin-name upkeep_ca_key >> group_vars/all/vault.yml
+```
+
+- Set `upkeep_ca_key`, `upkeep_ca_dir` and `upkeep_revoked_agents` in `group_vars/all`: the CA's tasks run once for the
+  whole play, and a run fails if a machine has other values.
+- The first run makes the CA's certificate when you ask for it: `ansible-playbook site.yml -e upkeep_ca_create=true`. It goes
+  in `upkeep_ca_dir`, which is `upkeep-ca` beside the inventory unless you set it. Without `upkeep_ca_create`, a run with no
+  CA's certificate there fails.
+- Keep that directory in git, and commit it after every run that signed or revoked something. It holds the CA's
+  certificate, the CRL and every certificate that the CA has signed, and none of it is secret. Without it nobody can revoke
+  a certificate that was signed before. Pull it before you run the play from another checkout: a run fails on a machine
+  that trusts another CA's certificate, or has a CRL that revokes more than the one in the directory. After a conflict in
+  `crl.pem`, delete it: the next run signs it again from the certificates in `revoked/`.
+- The machine makes its keys itself, and they never leave it. The CA signs a certificate only for the machine's own name and
+  one use, and fails the play if the machine asks for more: then find out who changed something there.
+- A run asks for a new certificate when 60 days are left. So run the play at least once a month. `upkeep-agent check-config`
+  warns at 30 days, and `sudo upkeep-agent certificates` shows the CA, what it has revoked, and until when each certificate
+  is good. After a run that signed something, the play checks that the agent can use it, and fails if it can't, such as on
+  a machine whose clock is wrong.
+- **A machine that somebody broke into:**
+  1. Quarantine it in the UI, once there is one, and take its name out of its group's `members`.
+  2. Put its name in `upkeep_revoked_agents`, and run the play on all machines. The play revokes all its certificates, leaves
+     it out, and gives every other machine the new CRL. Commit `upkeep_ca_dir`.
+  3. Rebuild the machine. Only then take its name off the list, and run the play again: it makes new keys, and gets new
+     certificates. The old ones stay revoked, and the CA signs nothing for the old keys. Until the machine has been
+     rebuilt, the list is what keeps it from getting new certificates, because root on it can make new keys.
+- **A lost `upkeep_ca_dir`** can't be made again: the certificates it signed are gone, and so is the list of what it revoked.
+  Start a new CA: make a new key as above, delete `/etc/upkeep/tls/ca.pem` and `crl.pem` on every machine, and run the play
+  with `-e upkeep_ca_create=true`. Leave a machine that was revoked and not rebuilt out of that run, such as with
+  `--limit '!web01.infra.example.com'`. Each machine then asks for new certificates. While the members of a group have
+  certificates from different CAs, they take no lease messages from each other, so no member gets the lease.
+- Another key for the CA means another CA, and every agent needs new certificates. The role refuses that until you move
+  the old directory away.
+- With `upkeep_ca_key` set, the role puts the keys and certificates in `/etc/upkeep/tls`, where the agent looks by default,
+  and refuses `tls` in `upkeep_agent_settings`.
+
+**The controller.** The CA's tasks run on the controller, as the user who runs Ansible, with `delegate_to: localhost`. They
+need the collection `community.crypto` 3.0.0 or newer: `ansible-galaxy collection install` brings it with this one, but not
+with a checkout of it, so install it then with `ansible-galaxy collection install community.crypto`. They also need the
+Python library `cryptography` 3.3 or newer in the Python that runs them: Ansible's own, unless `localhost` is in the
+inventory with another `ansible_python_interpreter`. And they need the default strategy, `linear`: with `free` the CA's
+tasks run for each machine at the same time.
 
 **Changing a group.** The members say no to each other until they all have the same group block. So:
 
