@@ -369,7 +369,7 @@ func TestChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	one := sha256.Sum256([]byte("one"))
-	c := changes([]file{{config, one}}, fi, program)
+	c := changes([]file{{path: config, sum: one}}, fi, program)
 	says := func(got, want string) {
 		t.Helper()
 		if want != "" {
@@ -391,8 +391,22 @@ func TestChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	says(c(), config+" and "+program+": ")
-	says(changes([]file{{config, one}, {serviceFile, one}}, fi, program)(), // it isn't there
+	says(changes([]file{{path: config, sum: one}, {path: serviceFile, sum: one}}, fi, program)(), // it isn't there
 		config+" and "+serviceFile+" and "+program+": sudo systemctl daemon-reload && ")
+
+	// A certificate that wasn't there when the agent started, and is now.
+	write(config, "one")
+	if fi, err = os.Stat(program); err != nil {
+		t.Fatal(err)
+	}
+	cert := filepath.Join(dir, "agent.pem")
+	c = changes([]file{{path: config, sum: one}, asRead(cert, nil)}, fi, program)
+	says(c(), "")
+	write(cert, "one")
+	says(c(), cert+": ")
+	if f := asRead(cert, nil); f.absent || f.sum != one {
+		t.Fatalf("%+v", f)
+	}
 }
 
 // What can't be a request is refused, and nothing is done.

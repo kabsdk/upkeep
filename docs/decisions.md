@@ -1004,6 +1004,43 @@ Proposed with increment 7a. It answers open question 5.
   - JSON messages over gRPC, without generated code. Simpler to build, but not the usual
     way to write a gRPC service, and the next reader expects that.
 
+### 40. The agent's socket for upkeep-connect
+
+Proposed with increment 7b. The owner agreed to its three choices on 2026-12-18: the
+socket and how its caller is checked, certificates read when the agent starts, and a lease
+message that doesn't open dropped and logged.
+
+- **`/run/upkeep/connect.sock`, `root:upkeep-connect`, mode 0660,** in `/run/upkeep`, mode
+  0711. Others can go through the directory, but not list it, and only root and the group
+  can open the socket. Root's own socket stays 0600 beside it.
+- **The caller's user ID is the credential** (decision 19). The agent takes a caller only
+  if the kernel says that it is user `upkeep-connect` (`SO_PEERCRED`). One that is only in
+  the group is refused, and the journal says so. The file modes are a second fence.
+- **Without that user there is no socket.** The agent runs root's jobs all the same, and
+  `upkeep status` and the journal say why it can't connect. It looks for the user when it
+  starts.
+- **The agent gives `upkeep-connect` its settings** when it connects: the names, the
+  address, the timings, the connection's certificate and key, the CA and the CRL, as the
+  agent read them when it started. After a new certificate, CA or CRL, `upkeep status`
+  asks for a restart in its `Changed:` line, as after a new config.
+- **The agent seals each lease message it sends,** with its lease key, and opens each one
+  it gets, with the CA and the CRL. One that doesn't open is dropped. Every 30 seconds the
+  journal says how many were dropped, and why the last one was. So a hijacked server or
+  `upkeep-connect` can drop, delay or repeat lease messages, as decision 31 allows for,
+  and can't make one.
+- **A newer connection of `upkeep-connect` takes the place of the older one,** as after it
+  restarts.
+- **Why:** the socket is the one way from `upkeep-connect` into the root process. A user
+  ID is checked by the kernel, and can't be passed on as a file's group can.
+- **Rejected:**
+  - systemd's `DynamicUser` for `upkeep-connect`. There is no user to make, but its user
+    ID changes, so the agent would have to look at the caller's unit instead.
+  - Trusting the group alone. Any process that is given the group could then pose as
+    `upkeep-connect`.
+  - Reading a new certificate, CA or CRL while the agent runs. That is more code in the
+    root process for something that happens about once a year, and a restart is safe at
+    any time.
+
 ## Still open
 
 1. **How the agent updates itself:** only from Ansible, or also as a job.

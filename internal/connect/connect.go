@@ -86,9 +86,10 @@ type client struct {
 	told *link.State // what the agent was told last
 }
 
-// Run serves the agent on its socket until the agent ends the connection, or ctx ends. It says why it ended.
-func Run(ctx context.Context, agent net.Conn, log *slog.Logger) error {
-	return (&client{agent: agent, log: log, now: time.Now}).run(ctx)
+// Run serves the agent on its socket until the agent ends the connection, or ctx ends. It says why it ended. now is the
+// clock by which certificates are checked: time.Now, but for a test.
+func Run(ctx context.Context, agent net.Conn, log *slog.Logger, now func() time.Time) error {
+	return (&client{agent: agent, log: log, now: now}).run(ctx)
 }
 
 func (c *client) run(ctx context.Context) error {

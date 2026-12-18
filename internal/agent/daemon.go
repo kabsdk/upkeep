@@ -13,10 +13,11 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/jobs"
-	"github.com/kabsdk/upkeep/internal/lease"
+	"github.com/kabsdk/upkeep/internal/link"
 	"github.com/kabsdk/upkeep/internal/runner"
 	"github.com/kabsdk/upkeep/internal/version"
 )
@@ -45,9 +46,17 @@ func Daemon(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	files := []file{{agentconfig.DefaultPath, r.Sum}}
+	files := []file{{path: agentconfig.DefaultPath, sum: r.Sum}}
+	id, tls := r.Identity, r.Config.TLS
+	for _, x := range []struct {
+		path string
+		data []byte
+	}{{tls.CA, id.CAFile}, {tls.CRL, id.CRLFile}, {tls.Cert, id.Connection.CertData}, {tls.Key, id.Connection.KeyData},
+		{tls.LeaseCert, id.Lease.CertData}, {tls.LeaseKey, id.Lease.KeyData}} {
+		files = append(files, asRead(x.path, x.data))
+	}
 	if b, err := os.ReadFile(serviceFile); err == nil {
-		f := file{serviceFile, sha256.Sum256(b)}
+		f := file{path: serviceFile, sum: sha256.Sum256(b)}
 		old, err := runner.OldService(ctx)
 		if err != nil {
 			log.Warn("can't tell whether systemd has read the agent's service file since it changed", "error", err)
@@ -57,38 +66,47 @@ func Daemon(ctx context.Context, log *slog.Logger) error {
 		}
 		files = append(files, f)
 	}
+	boot, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	if err != nil {
+		return err
+	}
+	w := newWire(r.Config, r.Identity, strings.TrimSpace(string(boot)), log, time.Now)
 	ctx, stop := context.WithCancel(ctx)
 	h := new(hub)
-	e, err := jobs.Open(ctx, r.Config, runner.New(agentconfig.RunsDir, helper), log, h, noServer{r.Config})
+	e, err := jobs.Open(ctx, r.Config, runner.New(agentconfig.RunsDir, helper), log, h, w)
 	if err != nil {
 		stop()
 		return err
 	}
 	defer e.Close()
 	defer stop()
+	w.to(e.Member())
 	l, err := listen(agentconfig.Socket)
 	if err != nil {
 		return fmt.Errorf("the local socket: %w", err)
 	}
 	defer l.Close()
+	wl, err := w.listen(link.Socket)
+	if err != nil {
+		return fmt.Errorf("the socket for upkeep-connect: %w", err)
+	}
+	if wl != nil {
+		defer wl.Close()
+		defer context.AfterFunc(ctx, func() { wl.Close() })()
+		go w.serve(wl)
+		go w.watch(ctx, 30*time.Second)
+	} else {
+		why := w.Connection().Why
+		log.Warn("upkeep-connect can't connect the agent: "+why, "why", why)
+	}
 	log.Info("the agent is ready", "agent", r.Config.AgentName, "version", version.Version)
 	if err := ready(os.Getenv); err != nil {
 		return err
 	}
-	s := &server{engine: e, hub: h, log: log, changed: changes(files, program, helper)}
+	s := &server{engine: e, hub: h, log: log, changed: changes(files, program, helper), connection: w.Connection}
 	err = s.serve(ctx, l)
 	log.Info("the agent stops")
 	return err
-}
-
-// noServer stands in for the connection to the Upkeep server, which this version of the agent hasn't got. Nothing that
-// needs the lease of a group starts with it.
-type noServer struct{ *agentconfig.Config }
-
-func (noServer) Send(lease.Message) {}
-
-func (n noServer) Down() string {
-	return fmt.Sprintf("this version of the agent can't take the lease of group %s yet", n.Group.Name)
 }
 
 // serviceFile is the agent's unit, where the one who installs it writes it.
@@ -96,8 +114,21 @@ const serviceFile = "/etc/systemd/system/upkeep-agent.service"
 
 // file is one that the agent started with, as it was then.
 type file struct {
-	path string
-	sum  [sha256.Size]byte
+	path   string
+	sum    [sha256.Size]byte
+	absent bool // or couldn't be read
+}
+
+// asRead is a file as the agent read it when it started, or as it is now if it couldn't be read then.
+func asRead(path string, data []byte) file {
+	if data == nil {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return file{path: path, absent: true}
+		}
+		data = b
+	}
+	return file{path: path, sum: sha256.Sum256(data)}
 }
 
 // changes looks which files and whether the program are no longer what the agent started with, and says what to do.
@@ -105,7 +136,8 @@ func changes(files []file, program os.FileInfo, path string) func() string {
 	return func() string {
 		var all []string
 		for _, f := range files {
-			if b, err := os.ReadFile(f.path); err != nil || sha256.Sum256(b) != f.sum {
+			b, err := os.ReadFile(f.path)
+			if f.absent && err == nil || !f.absent && (err != nil || sha256.Sum256(b) != f.sum) {
 				all = append(all, f.path)
 			}
 		}

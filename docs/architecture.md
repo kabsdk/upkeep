@@ -645,7 +645,7 @@ program file under another name, so the two are never of different versions:
 | `upkeep watch` | Shows the run that is going on until it ends, with what it did before: the last 4 MB of it, and after a restart of the agent only from then on |
 | `upkeep abort` | Aborts that run, and shows how it puts things back |
 | `upkeep unblock` | Runs the closing check of the job that blocked the agent, and unblocks it if that passes |
-| `upkeep status` | What is running, why it doesn't get on if it doesn't, whether the agent is blocked and why, whether the machine still needs a reboot, and how each job ended last |
+| `upkeep status` | What is running, why it doesn't get on if it doesn't, whether the agent is blocked and why, whether it is connected to the Upkeep server, whether the machine still needs a reboot, and how each job ended last |
 | `upkeep lease` | Whether this machine has its group's lease, since when and for what, and which other member may have it |
 | `upkeep lease take`, `upkeep lease release` | Take it and give it back, to [work on the machine by hand](#working-on-a-member-by-hand) |
 
@@ -705,6 +705,19 @@ what led to the reboot is gone. How every run ended is still in `/var/lib/upkeep
   server's address and the connection's certificate and key when it starts. So whoever breaks into it through the network can do what
   a hijacked Upkeep server can, and no more. It has the key for the connection,
   and not the one that signs lease messages.
+- **The socket for `upkeep-connect`** ([decision 40](decisions.md)) is
+  `/run/upkeep/connect.sock`, `root:upkeep-connect` and mode 0660, in
+  `/run/upkeep`, mode 0711. The agent takes a caller there only with the user ID
+  of `upkeep-connect`, and without that user it makes no socket. It gives
+  `upkeep-connect` its settings as it read them when it started. After a new
+  certificate, CA or CRL, `upkeep status` asks for a restart.
+- **The agent seals each lease message it sends,** with its lease key, and opens
+  each one that comes in, with the CA and the CRL. One that doesn't open is
+  dropped, and every 30 seconds the journal says how many were dropped and why
+  the last one was.
+- **`upkeep status` says whether the agent is connected,** since when, and if
+  not, why: "Server:   not connected since 2026-12-18 09:00:00: the Upkeep server
+  at patch01:8443: dial tcp ...: connection refused".
 - A request names a job. It has no field for a command or an argument, so the
   protocol can't express "run this".
 - **Who connects** ([decision 39](decisions.md)). Both ends use TLS 1.3 alone.

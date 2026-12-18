@@ -15,6 +15,9 @@ import (
 // its group gets no lease.
 type Identity struct {
 	CA *identity.CA // nil if it can't be used
+	// The files as they were read, or nil if they couldn't be. The agent gives the connection's to upkeep-connect, and
+	// tells by them whether a file has changed since.
+	CAFile, CRLFile []byte
 	// Why the CA, or the list of what it has revoked, can't be used now, or nil if it can. Without that list the agent
 	// takes no lease messages.
 	CAWhy, CRLWhy error
@@ -32,6 +35,8 @@ type Credential struct {
 	File, KeyFile string
 	Cert          *x509.Certificate // nil if it can't be read
 	Key           *ecdsa.PrivateKey // nil if it can't be read
+	// What the files had, or nil if they couldn't be read.
+	CertData, KeyData []byte
 	// Why it can't be used now, or nil if it can.
 	Why error
 }
@@ -70,6 +75,9 @@ func (c *Config) identity(f Files, to *Report) Identity {
 			return nil, errors.New("its path isn't good")
 		}
 		b, err := f.read(path, k)
+		if err != nil {
+			b = nil
+		}
 		switch {
 		case errors.Is(err, errNotExist):
 			missing++
@@ -88,6 +96,7 @@ func (c *Config) identity(f Files, to *Report) Identity {
 		Lease:      Credential{Use: identity.LeaseMessages, File: c.TLS.LeaseCert, KeyFile: c.TLS.LeaseKey},
 	}
 	ca, err := read("tls.ca", c.TLS.CA, readable)
+	id.CAFile = ca
 	if err == nil {
 		if id.CA, err = identity.ReadCA(ca); err != nil {
 			repair("tls.ca", c.TLS.CA, err)
@@ -95,6 +104,7 @@ func (c *Config) identity(f Files, to *Report) Identity {
 	}
 	id.CAWhy = err
 	crl, err := read("tls.crl", c.TLS.CRL, readable)
+	id.CRLFile = crl
 	switch {
 	case err != nil:
 	case id.CA == nil:
@@ -114,6 +124,7 @@ func (c *Config) identity(f Files, to *Report) Identity {
 		cert, key string
 	}{{&id.Connection, "tls.cert", "tls.key"}, {&id.Lease, "tls.lease_cert", "tls.lease_key"}} {
 		key, err := read(x.key, x.KeyFile, private)
+		x.KeyData = key
 		if err == nil {
 			if x.Key, err = identity.Key(key); err != nil {
 				repair(x.key, x.KeyFile, err)
@@ -129,6 +140,7 @@ func (c *Config) identity(f Files, to *Report) Identity {
 			x.Why = ErrSharedKey
 		}
 		cert, err := read(x.cert, x.File, readable)
+		x.CertData = cert
 		if err == nil {
 			if x.Cert, err = identity.ReadCertificate(cert); err != nil {
 				repair(x.cert, x.File, err)

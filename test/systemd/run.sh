@@ -7,7 +7,9 @@
 # ubuntu:24.04; KEEP=1 leaves the container running.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-[ -x bin/upkeep-agent ] || { echo "bin/upkeep-agent is missing: make build first" >&2; exit 1; }
+for p in upkeep-agent upkeep-connect; do
+	[ -x "bin/$p" ] || { echo "bin/$p is missing: make build first" >&2; exit 1; }
+done
 [ $# -le 1 ] || { echo "usage: $0 [IMAGE]" >&2; exit 2; }
 base=${1:-${BASE_IMAGE:-almalinux:9}}
 tag=upkeep-systemd-test:$(echo "$base" | tr ':/' '--')
@@ -42,12 +44,13 @@ CGO_ENABLED=0 go test -c -o "$work/runner.test" ./internal/runner
 CGO_ENABLED=0 go test -c -o "$work/jobs.test" ./internal/jobs
 CGO_ENABLED=0 go test -c -o "$work/agent.test" ./internal/agent
 docker cp -q bin/upkeep-agent "$name:/usr/bin/upkeep-agent"
+docker cp -q bin/upkeep-connect "$name:/usr/bin/upkeep-connect"
 docker cp -q "$work/runner.test" "$name:/usr/bin/runner.test"
 docker cp -q "$work/jobs.test" "$name:/usr/bin/jobs.test"
 docker cp -q "$work/agent.test" "$name:/usr/bin/agent.test"
 docker cp -q ansible/roles/agent/files/upkeep-agent.service "$name:/etc/systemd/system/upkeep-agent.service"
 docker exec "$name" ln -s upkeep-agent /usr/bin/upkeep
-docker exec "$name" chown root:root /usr/bin/upkeep-agent /usr/bin/runner.test /usr/bin/jobs.test /usr/bin/agent.test \
+docker exec "$name" chown root:root /usr/bin/upkeep-agent /usr/bin/upkeep-connect /usr/bin/runner.test /usr/bin/jobs.test /usr/bin/agent.test \
 	/etc/systemd/system/upkeep-agent.service
 
 part() { # part NAME PATTERN [PROGRAM]: run one part, which must run something and skip nothing

@@ -4,6 +4,13 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+- The agent's socket for `upkeep-connect`, `/run/upkeep/connect.sock` (decision 40). It takes only user `upkeep-connect`,
+  and the agent makes it only if that user exists. **`/run/upkeep` is now mode 0711, not 0700,** so that
+  `upkeep-connect` can reach its socket. Root's socket in it stays 0600.
+- The agent seals the lease messages it sends and opens those it gets. One that doesn't open is dropped, and every 30
+  seconds the journal says how many and why. `upkeep status` says whether the agent is connected to the Upkeep server,
+  and if not, why. Until `upkeep-connect` is installed, it says that there is no user `upkeep-connect`.
+- A new certificate, CA or CRL shows in `upkeep status`'s `Changed:` line. Restart the agent to use it.
 - `upkeep-server`, as far as it is built: it takes the agents in its list on port 8443, over TLS 1.3 with their
   certificates for the connection, and passes lease messages from one to another (decision 39). It reads
   `/etc/upkeep/server.yaml`, and checks it and the files it names as the agent checks its own: root's, and writable by
