@@ -29,6 +29,8 @@ import (
 type Request struct {
 	Do  string `json:"do"`
 	Job string `json:"job,omitempty"`
+	// The job may reboot the machine whatever the reboot limit says, this once.
+	IgnoreLimit bool `json:"ignore_reboot_limit,omitempty"`
 }
 
 // What a Request may say to do.
@@ -76,7 +78,7 @@ func listen(path string) (*net.UnixListener, error) {
 
 // engine is what the server asks of a jobs.Engine.
 type engine interface {
-	Start(job, by string, there func() bool) (runner.RunID, error)
+	Start(job, by string, ignoreLimit bool, there func() bool) (runner.RunID, error)
 	Current() (runner.RunID, bool)
 	Abort(ctx context.Context, run runner.RunID, by string) error
 	Unblock(by string, there func() bool) (runner.RunID, error)
@@ -183,7 +185,7 @@ func (s *server) answer(ctx context.Context, conn *net.UnixConn) {
 func (s *server) do(ctx context.Context, req Request, by string, there func() bool) (runner.RunID, error) {
 	switch req.Do {
 	case DoRun:
-		return s.engine.Start(req.Job, by, there)
+		return s.engine.Start(req.Job, by, req.IgnoreLimit, there)
 	case DoUnblock:
 		return s.engine.Unblock(by, there)
 	}
@@ -244,6 +246,8 @@ func readRequest(conn net.Conn) (Request, error) {
 		return req, fmt.Errorf("the agent can't %q; it can %s", req.Do, strings.Join(verbs, ", "))
 	case (req.Do == DoRun) != (req.Job != ""):
 		return req, errors.New("run needs a job, and nothing else takes one")
+	case req.IgnoreLimit && req.Do != DoRun:
+		return req, errors.New("only run can ignore the reboot limit")
 	}
 	return req, conn.SetReadDeadline(time.Time{})
 }

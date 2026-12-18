@@ -42,6 +42,7 @@ ansible-test: build
 systemd-test: build
 	bash test/systemd/run.sh
 	bash test/systemd/run.sh ubuntu:24.04
+	bash test/systemd/run.sh debian:13
 
 # The documentation site, on loopback only.
 docs:

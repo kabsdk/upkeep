@@ -89,6 +89,7 @@ checks: &checks
 #   run      one command, or a list of commands that run in order; or
 #   reboot   always, or if_requested: when an earlier step exited 10. The agent
 #            reboots by itself, within reboot_limit, and carries on afterwards.
+#            If it can't reboot now, only the reboot is skipped.
 #
 # And, if you need them:
 #   lease: true   The machine may be down or half changed in this step, or the
@@ -173,11 +174,14 @@ jobs:
         retry: {every: 30s, for: 1h}
 
 # How soon this machine may reboot again, and how long it may take. Root can
-# override the limit through the local socket. The Upkeep server can't.
+# ignore the limit for one run, with `upkeep run <job> --ignore-reboot-limit`.
+# The Upkeep server can't.
 reboot_limit:
   min_uptime: 2h                      # refuse a reboot sooner than this after boot; 0 for none
   window: ""                          # or "02:00-05:00" local time: reboot only inside it
-  boot_timeout: 15m                   # not back by then: blocked, and alerting
+  boot_timeout: 15m                   # not back by then: down, and alerting; back later, the
+                                      # run goes on with a warning. Still up by then, with the
+                                      # agent still running: blocked
 
 # Every run's steps and output. Each command runs in its own transient
 # systemd unit, upkeep-<run>-<n>.service, such as upkeep-patch-15-04.service
@@ -304,7 +308,8 @@ metrics:
   textfile: /var/lib/node_exporter/textfile_collector/upkeep.prom
 
 # The agent keeps its files in /var/lib/upkeep, on every machine: each job's
-# last run, the run going on and whether the agent is blocked, in agent.json;
+# last run, the run going on, whether the agent is blocked, and the reboot that
+# the machine still needs, in agent.json;
 # the runs; and the lease on a keeper. To have them on another disk, mount it
 # there. On a machine that has run jobs, stop the agent and copy the files to
 # the disk first: with an empty directory, it doesn't know that it is blocked.
@@ -314,6 +319,6 @@ metrics:
 #
 # Root on this machine asks the agent with `upkeep run <job>`, `upkeep watch`,
 # `upkeep abort`, `upkeep unblock` and `upkeep status`. Later also
-# `upkeep lease clear` and `upkeep reboot-limit override`. The agent listens on
-# /run/upkeep/agent.sock, a socket for root alone. It reads this file when it
+# `upkeep lease clear`. The agent listens on /run/upkeep/agent.sock, a socket
+# for root alone. It reads this file when it
 # starts: after a change, restart it, which a running job survives.

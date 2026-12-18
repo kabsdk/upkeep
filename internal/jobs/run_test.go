@@ -68,7 +68,7 @@ const testJobs = `
       - {name: copy, run: [/copy]}
 `
 
-// rebootFirst is a job whose first step with the lease is a reboot, which this version skips.
+// rebootFirst is a job whose first step with the lease is a reboot.
 const rebootFirst = `  first:
     steps:
       - {name: pre-check, run: [/pre-check]}
@@ -90,12 +90,11 @@ func testConfig(t testing.TB, more ...string) *agentconfig.Config {
 func testRun(c *agentconfig.Config, job string) *Run {
 	r := newRun(runner.RunID{Job: job, Number: 15}, c.Jobs[job], "root", "a boot", start)
 	r.noLease = func() string { return "" }
+	r.limit = func(time.Time) string { return "" }
 	return r
 }
 
 var start = time.Date(2026, 12, 16, 2, 0, 0, 0, time.UTC)
-
-const cantReboot = "; not rebooted: this version of the agent can't reboot the machine yet"
 
 // Exits that aren't an exit code.
 const (
@@ -116,7 +115,8 @@ func exit(code int) runner.Exit {
 	return runner.Exit{Exited: true, Code: code}
 }
 
-// simulation plays systemd and the clock for a Run. Each command takes a second, or until it is stopped.
+// simulation plays systemd and the clock for a Run. Each command takes a second, or until it is stopped, and a reboot takes
+// a minute.
 type simulation struct {
 	exits map[string][]int // what a step's commands give, one after the other, and 0 after that
 	abort string           // the step in whose first command somebody aborts the run, or "wait" for the first wait
@@ -137,6 +137,12 @@ func (s *simulation) run(t *testing.T, r *Run) {
 		}
 		r.begun = r.Running
 		at := "wait"
+		if a.reboot {
+			s.trace = append(s.trace, "reboot")
+			s.now = s.now.Add(time.Minute)
+			r.booted("another boot", 15*time.Minute, s.now)
+			continue
+		}
 		if a.argv != nil {
 			at = r.Plan.Steps[r.Step].Name
 			if a.argv[0] != "/"+at {
@@ -202,13 +208,22 @@ func TestRun(t *testing.T) {
 	}{
 		// All is well.
 		{"all is well", "patch", nil, "", "", "pre-check pre-check patch post-check", Succeeded, ""},
-		{"a reboot this version can't do", "patch", exits{"patch": {10}}, "", "", "pre-check pre-check patch=10 post-check", RebootPending, "a reboot is still needed: step patch asked for it" + cantReboot},
-		{"a 10 from a check counts too", "patch", exits{"pre-check": {10}}, "", "", "pre-check=10 pre-check patch post-check", RebootPending, "a reboot is still needed: step pre-check asked for it" + cantReboot},
+		{"the patch asks for a reboot", "patch", exits{"patch": {10}}, "", "", "pre-check pre-check patch=10 reboot post-check", Succeeded, ""},
+		{"a 10 from a check counts too", "patch", exits{"pre-check": {10}}, "", "", "pre-check=10 pre-check patch reboot post-check", Succeeded, ""},
 		{"a 10 after the reboot step", "patch", exits{"post-check": {10}}, "", "", "pre-check pre-check patch post-check=10", RebootPending, "a reboot is still needed: step post-check asked for it after the job's reboot step"},
-		{"a 10 from a try that failed", "k3s", exits{"patch": {10, 1}}, "", "", "pre-check drain patch=10 patch=1 1m0s patch patch uncordon post-check", RebootPending, "a reboot is still needed: step patch asked for it" + cantReboot},
-		{"a reboot always", "reboot", nil, "", "", "pre-check post-check", RebootPending, "a reboot is still needed: step reboot asked for it" + cantReboot},
+		{"a 10 after the reboot", "patch", exits{"patch": {10}, "post-check": {10}}, "", "", "pre-check pre-check patch=10 reboot post-check=10", RebootPending, "a reboot is still needed: step post-check asked for it after the job's reboot step"},
+		{"a 10 from a try that failed", "k3s", exits{"patch": {10, 1}}, "", "", "pre-check drain patch=10 patch=1 1m0s patch patch reboot uncordon post-check", Succeeded, ""},
+		{"a reboot always", "reboot", nil, "", "", "pre-check reboot post-check", Succeeded, ""},
+		{"a 10, and then nothing to do", "patch", exits{"pre-check": {10}, "patch": {11}}, "", "", "pre-check=10 pre-check patch=11 post-check", RebootPending,
+			"step patch: command 03, /patch: exit code 11 (nothing to do); a reboot is still needed: step pre-check asked for it, and the run ended before its reboot step"},
+		{"the same in a job without a reboot step", "pg", exits{"pre-check": {10}, "check": {11}}, "", "", "pre-check=10 failover failover check=11 failback post-check", NothingToDo,
+			"step check: command 04, /check: exit code 11 (nothing to do); a reboot is still needed: step pre-check asked for it, and this job has no reboot step"},
+		{"the closing check fails after the reboot", "patch", exits{"patch": {10}, "post-check": {1, 1, 1, 1}}, "", "", "pre-check pre-check patch=10 reboot post-check=1 30s post-check=1 30s post-check=1 30s post-check=1", Blocked,
+			"step post-check, try 4 in 1m34s: command 07, /post-check: exit code 1"},
 		{"a 10 in a job without a reboot step", "pg", exits{"patch": {10}}, "", "", "pre-check failover failover check patch=10 failback post-check", RebootPending,
 			"a reboot is still needed: step patch asked for it, and this job has no reboot step"},
+		{"two steps ask for a reboot", "pg", exits{"pre-check": {10}, "patch": {10}}, "", "", "pre-check=10 failover failover check patch=10 failback post-check", RebootPending,
+			"a reboot is still needed: step pre-check asked for it, and this job has no reboot step"},
 		{"a 10 and then a failure", "patch", exits{"pre-check": {10}, "patch": {1}}, "", "", "pre-check=10 pre-check patch=1", Blocked,
 			"step patch: command 03, /patch: exit code 1; a reboot is still needed: step pre-check asked for it, and the run ended before its reboot step"},
 		{"without the lease", "backup", nil, "", "", "dump copy", Succeeded, ""},
@@ -333,8 +348,8 @@ func TestRun(t *testing.T) {
 			if got := strings.Join(s.trace, " "); got != tc.trace {
 				t.Errorf("ran  %s\nwant %s", got, tc.trace)
 			}
-			if r.Result != tc.want || r.Why != tc.why || s.err != nil {
-				t.Errorf("%s: %s (%v)\nwant %s: %s", r.Result, r.Why, s.err, tc.want, tc.why)
+			if r.Result != tc.want || r.reason() != tc.why || s.err != nil {
+				t.Errorf("%s: %s (%v)\nwant %s: %s", r.Result, r.reason(), s.err, tc.want, tc.why)
 			}
 			if r.Held != (r.Result == Blocked) {
 				t.Errorf("%s, and has the lease: %v", r.Result, r.Held)
@@ -949,22 +964,29 @@ func TestHeldUp(t *testing.T) {
 
 // Thousands of runs in which anything goes wrong at any time. Whatever happens, what is written down can be read back, no
 // step on the way forward runs in a group with a lease that the run hasn't got, the lease is only given back after a
-// closing check that passed, and the machine isn't patched after the run stood still for too long.
+// closing check that passed, and the machine isn't patched after the run stood still for too long. It reboots only if a step
+// asked for that and the reboot limit allows it, and a reboot that is still needed is never left unsaid.
 func TestRandomRuns(t *testing.T) {
 	c := testConfig(t, rebootFirst)
 	jobs := slices.Sorted(maps.Keys(c.Jobs))
 	results := map[Result]int{}
+	rebooted := 0
 	for seed := range uint64(20000) {
 		rnd := rand.New(rand.NewPCG(seed, 15))
 		one := func(in int) bool { return rnd.IntN(in) == 0 }
 		r := testRun(c, jobs[rnd.IntN(len(jobs))])
-		n, now, group := r.Plan.NoReturn, start, false
+		n, now, group, limited := r.Plan.NoReturn, start, false, false
+		if one(5) {
+			r.Pending = &PendingReboot{Run: runner.RunID{Job: "patch", Number: 7}, Step: "patch", Since: start, BootID: r.BootID}
+		}
+		r.IgnoreLimit = one(5)
 		var trace []string
 		fail := func(format string, a ...any) {
-			t.Fatalf("seed %d, %s: %s\n%s\n%s: %s", seed, r.ID, fmt.Sprintf(format, a...), strings.Join(trace, " "), r.Result, r.Why)
+			t.Fatalf("seed %d, %s: %s\n%s\n%s: %s", seed, r.ID, fmt.Sprintf(format, a...), strings.Join(trace, " "), r.Result, r.reason())
 		}
 		leased := false         // it has run a command with the lease
 		closed := false         // the last one was a closing check that passed
+		var before [2]bool      // leased and patched, before the reboot was asked for
 		patched := false        // the point of no return has run a command
 		turned := false         // the first one, and it said 11 or 12
 		var stood time.Duration // how long it stood still before that
@@ -1006,7 +1028,7 @@ func TestRandomRuns(t *testing.T) {
 			}
 			r.begun, r.back = begun, now
 			group = group || one(4)
-			r.noLease = was.noLease
+			r.noLease, r.limit = was.noLease, was.limit
 			trace = append(trace, "restart")
 		}
 		r.noLease = func() string {
@@ -1015,10 +1037,17 @@ func TestRandomRuns(t *testing.T) {
 			}
 			return ""
 		}
+		r.limit = func(time.Time) string {
+			if limited {
+				return "it may not"
+			}
+			return ""
+		}
 		for steps := 0; ; steps++ {
 			if steps > 2000 {
 				fail("it doesn't end")
 			}
+			limited = one(3)
 			a := r.next(now)
 			readable()
 			if d := still(); r.WaitUntil.IsZero() {
@@ -1047,13 +1076,54 @@ func TestRandomRuns(t *testing.T) {
 			if one(20) { // its files can't be made
 				now = now.Add(retryDisk)
 				stands(retryDisk)
-				if one(3) {
+				if one(3) && !r.atReboot() {
 					restart(false)
 				}
 				continue
 			}
 			step, name := r.Step, r.Plan.Steps[r.Step].Name
 			withLease := step >= r.Plan.LeaseFrom && step < r.Plan.LeaseTo
+			if r.atReboot() {
+				switch {
+				case r.RebootBy == "" && r.Pending == nil:
+					fail("it reboots, and no step asked for that")
+				case limited && !r.IgnoreLimit:
+					fail("it reboots, and the limit doesn't allow it")
+				case group && !leased:
+					fail("it reboots in a group, without its lease")
+				case step == n && !patched && stood > maxHeldUp:
+					fail("it reboots after the run stood still for %s", stood)
+				}
+				if r.Try == 1 {
+					before = [2]bool{leased, patched}
+				}
+				r.begun = true
+				now = now.Add(time.Minute)
+				trace = append(trace, "reboots")
+				if one(8) {
+					leased, patched = before[0], before[1] // the machine is as it was
+					r.notRebooted("systemd says no", now)
+					readable()
+					continue
+				}
+				if one(8) { // it isn't as if the reboot had begun
+					leased, patched = before[0], before[1]
+					restart(false)
+					r.rebootAgain(now)
+					readable()
+					continue
+				}
+				leased, closed, patched = true, false, patched || step == n
+				switch {
+				case one(8):
+					r.stillUp("it is still up", now)
+				default:
+					r.booted("another boot", 15*time.Minute, now)
+					rebooted++
+				}
+				readable()
+				continue
+			}
 			r.begun = true
 			code := []int{0, 0, 0, 0, 0, 0, 1, 10, 11, 12, timedOut, killed, never}[rnd.IntN(13)]
 			if code != never {
@@ -1101,11 +1171,20 @@ func TestRandomRuns(t *testing.T) {
 		case patched && !turned && slices.Contains([]Result{NothingToDo, Deferred, Aborted}, r.Result):
 			fail("it has patched the machine")
 		}
+		reboots := slices.ContainsFunc(r.Plan.Steps, func(s Step) bool { return s.Reboot != "" })
+		needed := r.RebootBy != "" || reboots && r.Pending != nil
+		well := r.Result == Succeeded || r.Result == NothingToDo && reboots
+		if well && needed || r.Result == RebootPending && !needed || r.RebootBy != "" && !strings.Contains(r.reason(), "a reboot is still needed") {
+			fail("step %q asked for a reboot, and an earlier run: %+v", r.RebootBy, r.Pending)
+		}
 	}
 	for _, want := range []Result{Succeeded, RebootPending, NothingToDo, Deferred, Aborted, Failed, Blocked} {
 		if results[want] < 200 {
 			t.Errorf("only %d runs %s: %v", results[want], want, results)
 		}
+	}
+	if rebooted < 500 {
+		t.Errorf("only %d reboots", rebooted)
 	}
 }
 
@@ -1146,8 +1225,8 @@ func TestAbortBeforeTheStart(t *testing.T) {
 				t.Errorf("abort: %v, %v", stop, err)
 			}
 			s.run(t, r)
-			if got := strings.Join(s.trace, " "); got != tc.want || r.Result != Aborted || r.Why != "aborted by root" {
-				t.Errorf("%s: %s: %s\nwant %s", r.Result, r.Why, got, tc.want)
+			if got := strings.Join(s.trace, " "); got != tc.want || r.Result != Aborted || r.reason() != "aborted by root" {
+				t.Errorf("%s: %s: %s\nwant %s", r.Result, r.reason(), got, tc.want)
 			}
 			for _, step := range s.trace {
 				i := slices.IndexFunc(r.Plan.Steps, func(s Step) bool { return s.Name == step })
@@ -1190,7 +1269,7 @@ func TestRebootedBeforeTheStart(t *testing.T) {
 			r.back = s.now
 			s.run(t, r)
 			if got := strings.Join(s.trace, " "); got != tc.want || r.Result != tc.as || r.Held != (tc.as == Blocked) || r.Command != len(s.trace) {
-				t.Errorf("%s: %s: %s, %d commands; has the lease: %v", r.Result, r.Why, got, r.Command, r.Held)
+				t.Errorf("%s: %s: %s, %d commands; has the lease: %v", r.Result, r.reason(), got, r.Command, r.Held)
 			}
 		})
 	}
@@ -1208,11 +1287,11 @@ func TestUndoOfAnUndo(t *testing.T) {
 	s := &simulation{exits: map[string][]int{"b": {1, never}}, now: start}
 	s.run(t, r)
 	if got := strings.Join(s.trace, " "); got != "a b=1 b=-3 c" || r.Result != Failed {
-		t.Errorf("%s: %s: %s", r.Result, r.Why, got)
+		t.Errorf("%s: %s: %s", r.Result, r.reason(), got)
 	}
 
 	// The same, and the machine goes down when b was about to put things back.
-	r.Result, r.Why, r.Early, r.Phase, r.Step, r.Try, r.Steps = "", "", "", Forward, 0, 0, make([]StepRecord, 3)
+	r.Result, r.Why, r.Needs, r.Early, r.Phase, r.Step, r.Try, r.Steps = "", "", "", "", Forward, 0, 0, make([]StepRecord, 3)
 	for _, code := range []int{0, 1} {
 		r.next(start)
 		r.due(start)
@@ -1225,7 +1304,7 @@ func TestUndoOfAnUndo(t *testing.T) {
 	s = &simulation{exits: map[string][]int{"b": {never}}, now: start}
 	s.run(t, r)
 	if got := strings.Join(s.trace, " "); got != "b=-3 c" || r.Result != Failed {
-		t.Errorf("after the machine went down: %s: %s: %s", r.Result, r.Why, got)
+		t.Errorf("after the machine went down: %s: %s: %s", r.Result, r.reason(), got)
 	}
 }
 

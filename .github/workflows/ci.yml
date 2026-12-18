@@ -50,3 +50,4 @@ jobs:
       - run: make build
       - run: bash test/systemd/run.sh
       - run: bash test/systemd/run.sh ubuntu:24.04
+      - run: bash test/systemd/run.sh debian:13

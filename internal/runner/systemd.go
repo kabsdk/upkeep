@@ -19,6 +19,10 @@ type systemd interface {
 	stop(ctx context.Context, name string) error
 	// ended says whether the unit is gone or has ended, with its exit file written.
 	ended(ctx context.Context, name string) (bool, error)
+	// reboot reboots the machine, in order. Asked again while it goes down, it says the same.
+	reboot(ctx context.Context) error
+	// goingDown says whether it is on its way down, as far as that can be told.
+	goingDown(ctx context.Context) bool
 }
 
 // unit is a command as systemd gets it.
@@ -237,10 +241,12 @@ func unitPath(ctx context.Context, conn *dbus.Conn, name string) (path dbus.Obje
 func manager(conn *dbus.Conn) dbus.BusObject { return conn.Object(dest, "/org/freedesktop/systemd1") }
 
 func get(ctx context.Context, conn *dbus.Conn, path dbus.ObjectPath, name string, to any) error {
+	return propertyOf(ctx, conn.Object(dest, path), unitAPI, name, to)
+}
+
+func propertyOf(ctx context.Context, of dbus.BusObject, api, name string, to any) error {
 	var v dbus.Variant
-	err := conn.Object(dest, path).CallWithContext(ctx, "org.freedesktop.DBus.Properties.Get", 0,
-		unitAPI, name).Store(&v)
-	if err != nil {
+	if err := of.CallWithContext(ctx, "org.freedesktop.DBus.Properties.Get", 0, api, name).Store(&v); err != nil {
 		return err
 	}
 	return v.Store(to)

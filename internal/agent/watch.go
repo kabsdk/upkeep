@@ -34,6 +34,8 @@ type Message struct {
 	Result jobs.Result `json:"result,omitempty"`
 	Folder string      `json:"folder,omitempty"` // where the output is of a run that ended badly, or that still blocks the agent
 	Status *Status     `json:"status,omitempty"`
+	// The agent has asked for the machine's reboot, so this may be the last message before that.
+	Reboots bool `json:"reboots,omitempty"`
 
 	lost int // this many lines of output were left out here
 }
@@ -149,7 +151,7 @@ func (w *watcher) add(m Message) {
 
 // Event and Output make the hub a jobs.Watcher.
 func (h *hub) Event(v jobs.Event) {
-	m := Message{Kind: Happened, At: v.At, Run: v.Run.Title(), Text: v.Text, Result: v.Result}
+	m := Message{Kind: Happened, At: v.At, Run: v.Run.Title(), Text: v.Text, Result: v.Result, Reboots: v.Reboots}
 	if v.Result != "" {
 		m.Kind = Ended
 	}

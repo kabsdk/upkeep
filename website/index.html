@@ -240,8 +240,8 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <div class="tw"><table>
       <tr><th>When</th><th>What happens</th><th>If it fails</th></tr>
       <tr><td>Before the first step with the lease, in a group</td><td>The peer and shared checks, then it asks the keeper for the lease</td><td>Deferred</td></tr>
-      <tr><td>Before a reboot</td><td>The reboot limit, and in a group the peer checks again</td><td>Only the reboot is skipped. The steps after it run as usual, and the result is "reboot pending"</td></tr>
-      <tr><td>After a reboot</td><td>It carries on with the next step</td><td>Not back within <code>boot_timeout</code>: Blocked</td></tr>
+      <tr><td>Before a reboot</td><td>The <a href="#reboots">reboot limit</a>, and in a group the peer checks again</td><td>Only the reboot is skipped. The steps after it run as usual, and the result is "reboot pending"</td></tr>
+      <tr><td>After a reboot</td><td>It carries on with the next step</td><td>Still up <code>boot_timeout</code> after it asked for the reboot, and the agent still runs: Blocked</td></tr>
       <tr><td>After the last step with the lease, in a group</td><td>The shared checks, retried with that step. Then it gives the lease back</td><td>Blocked</td></tr>
     </table></div>
     <p>An agent runs one job at a time, and refuses another meanwhile. A job with <code>remote: false</code> beside its
@@ -339,8 +339,8 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <tr><td>couldn't be started</td><td>The program can't be run, with the reason, such as a script without a
         <code>#!</code> line; or systemd couldn't be reached for a minute</td></tr>
     </table></div>
-    <p class="muted">The agent needs systemd 237 or newer and the D-Bus system bus. It is tested on AlmaLinux 9 and
-      Ubuntu 24.04. On Debian and Ubuntu the Ansible role also tells <code>needrestart</code> to leave running commands
+    <p class="muted">The agent needs systemd 237 or newer and the D-Bus system bus. It is tested on AlmaLinux 9,
+      Ubuntu 24.04 and Debian 13. On Debian and Ubuntu the Ansible role also tells <code>needrestart</code> to leave running commands
       alone: after any apt install it restarts services, and would kill a command that is running at the time.</p>
   </div>
 
@@ -370,10 +370,27 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <ol>
       <li>It checks its reboot limit, such as "not within 2 hours of the last boot", and runs the peer checks
         again.</li>
-      <li>It writes the run, the step and its boot ID to disk, and reboots.</li>
+      <li>It writes the run, the step and its boot ID to disk, and reboots as <code>systemctl reboot</code> does.</li>
       <li>On start, it reads that note before it dials. A new boot ID means it carries on with the step
         after the reboot.</li>
     </ol>
+    <p><b>If the machine can't reboot now,</b> only the reboot is skipped. The steps after it run, and the run ends as
+      "reboot pending" and says why:</p>
+    <ul>
+      <li>the reboot limit says no. Root can ignore it for one run:
+        <code>sudo upkeep run reboot --ignore-reboot-limit</code>;</li>
+      <li>another of root's programs keeps the machine from shutting down, as apt does while it installs something.
+        <code>systemd-inhibit --list</code> shows it. rpm, and so dnf, does that only with the package
+        <code>rpm-plugin-systemd-inhibit</code>. The Ansible role installs it. Without it the agent may reboot the machine
+        in the middle of a <code>dnf upgrade</code> that somebody else started.</li>
+    </ul>
+    <p><b>The machine needs that reboot until it has booted again,</b> whoever reboots it. <code>upkeep status</code> shows
+      it. The next run that gets to a reboot step does it, also if its own steps didn't ask for one. Until then, a
+      run of a job with a reboot step ends as "reboot pending" and not as "succeeded" or "nothing to do".</p>
+    <p><b>If the machine is back later than <code>boot_timeout</code>,</b> 15 minutes by default, the run goes on, with a
+      warning that says how long it was away. The closing check decides whether the machine is well. If it is still up
+      that long after the agent asked for the reboot, the agent is blocked, if it still runs: see
+      <a href="#failures">when something fails</a>.</p>
   </div>
 
   <div class="sub" id="results">
@@ -381,7 +398,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <div class="tw"><table>
       <tr><th>Result</th><th>Meaning</th></tr>
       <tr><td>Succeeded</td><td>Everything passed. In a job with a reboot step, also no reboot is pending</td></tr>
-      <tr><td>Succeeded, reboot pending</td><td>A step asked for a reboot, but the reboot limit or a peer check said no, or the job has no reboot step left. Or, in a job with a reboot step, an earlier run asked for one, and the machine hasn't rebooted since. The next run that gets to its reboot step tries again</td></tr>
+      <tr><td>Succeeded, reboot pending</td><td>A step asked for a reboot, but the machine couldn't reboot now, or the job has no reboot step left. Or, in a job with a reboot step, an earlier run asked for one, and the machine hasn't rebooted since. The next run that gets to its reboot step tries again</td></tr>
       <tr><td>Nothing to do</td><td>A script exited 11 and ended the run. What was done was put back. In a job with a reboot step, also no reboot is pending</td></tr>
       <tr><td>Deferred</td><td>Not now: a peer is unhealthy, the lease is taken, a script exited 12, or the run was held up for too long. What was done was put back</td></tr>
       <tr><td>Refused</td><td>Not started: no such job, offline or quarantined, another job is running, blocked, or the group disagrees</td></tr>
@@ -437,7 +454,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <tr><td>Jobs</td><td><b>The agent's config,</b> a file: commands, checks, group, reboot limit</td><td>The API and the UI show it, never change it</td></tr>
       <tr><td>Schedules</td><td><b>The UI,</b> <code>upkeepctl</code> or the API, whichever suits</td><td></td></tr>
       <tr><td>Day to day</td><td><b>The UI first:</b> status, run now, abort, pause, quarantine, output, schedules. Also the API and <code>upkeepctl</code></td><td></td></tr>
-      <tr><td>Break glass</td><td><b>Root on the machine:</b> <code>upkeep unblock</code>, <code>upkeep lease clear</code>, overriding the reboot limit</td><td>The Upkeep server never can</td></tr>
+      <tr><td>Break glass</td><td><b>Root on the machine:</b> <code>upkeep unblock</code>, <code>upkeep lease clear</code>, <code>upkeep run</code> with <code>--ignore-reboot-limit</code></td><td>The Upkeep server never can</td></tr>
     </table></div>
   </div>
 
@@ -466,11 +483,11 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <h3>On the machine</h3>
     <p>Root on the machine asks the agent with <code>upkeep</code>:</p>
     <div class="tw"><table>
-      <tr><td><code>upkeep run &lt;job&gt;</code></td><td>Starts a job, and shows its output until it ends</td></tr>
+      <tr><td><code>upkeep run &lt;job&gt;</code></td><td>Starts a job, and shows its output until it ends. With <code>--ignore-reboot-limit</code>, this run may reboot the machine whatever the reboot limit says</td></tr>
       <tr><td><code>upkeep watch</code></td><td>Shows the job that is running, from any terminal, with what it did before</td></tr>
       <tr><td><code>upkeep abort</code></td><td>Stops that job, and shows how it puts things back</td></tr>
       <tr><td><code>upkeep unblock</code></td><td>Runs the closing check of the job that blocked the agent, and unblocks it if that passes</td></tr>
-      <tr><td><code>upkeep status</code></td><td>What is running, why it doesn't get on if it doesn't, whether the agent is blocked and why, and how each job ended last</td></tr>
+      <tr><td><code>upkeep status</code></td><td>What is running, why it doesn't get on if it doesn't, whether the agent is blocked and why, whether the machine still needs a reboot, and how each job ended last</td></tr>
     </table></div>
 <pre><code>$ sudo upkeep run patch
 02:00:00 patch #15 started, asked for by kabs as root
@@ -496,7 +513,7 @@ patch         #15       2026-12-16 03:02:11  blocked: step post-check, try 120 i
       <li><b>Ctrl+C only stops the watching,</b> and so does a dropped connection. The job carries on. If it hadn't
         started yet, because the agent hangs or its disk does, it doesn't start any more.</li>
       <li><b>The exit code</b> is 0 if it went well, also with a reboot pending or nothing to do; 1 if it didn't or was
-        refused; 2 if the agent couldn't be asked or stopped answering; 130 after Ctrl+C. The agent
+        refused; 2 if the agent couldn't be asked or stopped answering, as when the job reboots the machine; 130 after Ctrl+C. The agent
         has 30 seconds to begin its answer.</li>
       <li><b>An unblock is a run of its own,</b> such as patch #16, with only the closing check, or without any if the job
         had none when it blocked the agent. Patch #15 stays Blocked in the history. <code>upkeep abort</code> stops the check, and the agent stays
@@ -507,7 +524,9 @@ patch         #15       2026-12-16 03:02:11  blocked: step post-check, try 120 i
       <li><b>The job log</b> is the systemd journal: every run, step and command, how it ended, who asked, and what was
         refused. Search it by field, such as <code>journalctl _UID=0 UPKEEP_JOB=patch UPKEEP_RESULT=failed</code>.
         <code>_UID=0</code> leaves out what other users wrote to the journal under the agent's name. What the
-        commands wrote is in the run's folder, <code>/var/lib/upkeep/runs/patch-15</code>.</li>
+        commands wrote is in the run's folder, <code>/var/lib/upkeep/runs/patch-15</code>. On a distribution that keeps
+        the journal in memory, such as AlmaLinux, a reboot empties it. To keep it, make the directory
+        <code>/var/log/journal</code> and run <code>journalctl --flush</code>.</li>
     </ul>
   </div>
 
@@ -629,7 +648,7 @@ upkeep_agent_jobs:
       <tr><td><code>jobs.&lt;name&gt;.remote</code></td><td>true</td><td>false: only root can start the job, on the machine. The Upkeep server can't</td></tr>
       <tr><td><code>jobs.&lt;name&gt;.steps</code></td><td></td><td>The job's <a href="#steps">steps</a>, in order</td></tr>
       <tr><td><code>check_timeout</code></td><td>2m</td><td>The timeout of each of the group's peer and shared checks</td></tr>
-      <tr><td><code>reboot_limit</code></td><td>2h, none, 15m</td><td>Minimum uptime, window, boot timeout</td></tr>
+      <tr><td><code>reboot_limit</code></td><td>2h, none, 15m</td><td><code>min_uptime</code>: no reboot sooner after the last boot; 0 for none. <code>window</code>, such as <code>"02:00-05:00"</code>: no reboot outside it, in the machine's local time. <code>boot_timeout</code>: how long a reboot may take. See <a href="#reboots">Reboots</a></td></tr>
       <tr><td><code>runs</code></td><td>30d, 5MB</td><td><code>keep</code> and <code>max_output</code>: how long the agent keeps a run, and how much of its output. See <a href="#kept">What the agent keeps</a></td></tr>
     </table></div>
     <p>The agent keeps its own files in <code>/var/lib/upkeep</code> on every machine: each run's output, and whether it is
@@ -721,6 +740,9 @@ $ sudo upkeep-agent check-config
       again. The closing check and the steps that put something back lose no time of their <code>retry</code> when the
       agent was away. Any other step isn't tried again later than its <code>retry</code> says: after the patch has
       started, it has failed.</li>
+    <li><b>The machine hangs while it shuts down for a reboot.</b> systemd has stopped the agent by then, so
+      <code>upkeep status</code> says that it doesn't answer. The line with <code>running</code> in <code>systemctl list-jobs</code> is
+      what systemd waits for. Once the machine has booted, the run goes on by itself.</li>
     <li><b>A run is held up before the patch,</b> for more than 15 minutes in all, because the agent was away or the disk
       was full. It ends as Deferred, and what was done is put back: its checks are old, and it may be the middle of the
       day. The same goes for a step that failed and then missed its next try because the run stood still, however short
@@ -739,7 +761,8 @@ $ sudo upkeep-agent check-config
     <li><b>The disk is full.</b> The agent starts nothing that it can't write down first. The run waits for
       room, and <code>journalctl -t upkeep-agent _UID=0</code> says so. It can be aborted meanwhile. A command that was running
       has failed if its end couldn't be written down.</li>
-    <li><b>A machine doesn't come back.</b> Its lease stays taken, so no other member goes down too.</li>
+    <li><b>A machine doesn't come back from its reboot.</b> Its lease stays taken, so no other member goes down too. Once
+      it is back, however late, the run goes on by itself.</li>
     <li><b>A machine is rebuilt.</b> Ansible gives it a new key and certificate under the same name.</li>
   </ul>
 </section>
@@ -757,7 +780,8 @@ $ sudo upkeep-agent check-config
     <tr><td>Jobs <span class="tag built">done</span></td><td>Steps, exit codes, results, facts, undo, abort and blocked</td></tr>
     <tr><td>The agent as a service <span class="tag built">done</span></td><td><code>upkeep run</code>, <code>watch</code>, <code>abort</code>, <code>unblock</code> and <code>status</code> as root</td></tr>
     <tr><td>Keeping runs <span class="tag built">done</span></td><td>The limit on a run's output, and deleting old runs</td></tr>
-    <tr><td>Reboots</td><td>The reboot limit, and carrying on after the boot</td></tr>
+    <tr><td>Reboots <span class="tag built">done</span></td><td>The reboot limit, carrying on after the boot, and reboots that are still needed</td></tr>
+    <tr><td>Metrics</td><td>The agent's metrics for node_exporter</td></tr>
     <tr><td>Certificates</td><td>Ansible's CA, the agents' keys and certificates</td></tr>
     <tr><td>Server and connection</td><td>The Upkeep server, its list of agents, the agents' stream</td></tr>
     <tr><td>Runs, UI, schedules</td><td>Jobs requested by name with live output; the UI; the schedules API</td></tr>

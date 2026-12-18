@@ -144,7 +144,7 @@ func TestStatusBeforeTheFirstCommand(t *testing.T) {
 		m.up()
 		defer m.down()
 		var room func()
-		id, err := m.Start("patch", "root", func() bool {
+		id, err := m.Start("patch", "root", false, func() bool {
 			room = m.full(m.runFile(runner.RunID{Job: "patch", Number: 1}))
 			return true
 		})

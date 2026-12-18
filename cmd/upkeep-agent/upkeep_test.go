@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -78,6 +79,13 @@ func TestShow(t *testing.T) {
 			"upkeep: the agent has stopped answering, as when it restarts; patch #15 goes on if its first command had started\n" +
 				"To see whether it does: sudo upkeep status\nTo see it again:        sudo upkeep watch\n" +
 				"Why it stopped:         sudo journalctl -t upkeep-agent _UID=0 -n 20\n"},
+		{"the machine reboots", "run", true, []agent.Message{started, {Kind: agent.Happened, Run: run, Text: "it reboots", Reboots: true}}, 2,
+			"TIME patch #15 started, asked for by root\nTIME it reboots\n", "upkeep: the machine reboots, and patch #15 goes on after the boot\n" +
+				"To see it then:          sudo upkeep watch\nTo see how it has ended: sudo upkeep status\n"},
+		{"the agent stops after a reboot that was skipped", "run", true, []agent.Message{{Kind: agent.Happened, Run: run, Text: "it reboots", Reboots: true}, step}, 2,
+			"TIME patch #15 it reboots\nTIME step patch passed in 3m\n", "upkeep: the agent has stopped answering, as when it restarts; patch #15 goes on if its first command had started\n" +
+				"To see whether it does: sudo upkeep status\nTo see it again:        sudo upkeep watch\n" +
+				"Why it stopped:         sudo journalctl -t upkeep-agent _UID=0 -n 20\n"},
 		{"the agent stops before it answers an abort", "abort", true, nil, 2, "", "upkeep: the agent has stopped answering, as when it restarts\n" +
 			"If the job still runs, abort it again: sudo upkeep abort\nWhy it stopped:  sudo journalctl -t upkeep-agent _UID=0 -n 20\n"},
 		{"the agent stops before it answers", "run", true, nil, 2, "", "upkeep: the agent has stopped answering, as when it restarts\n" +
@@ -142,16 +150,21 @@ func TestShowStatus(t *testing.T) {
 				{Job: "backup", Run: id("backup", 311), Result: jobs.Succeeded, Ended: at.Add(-24 * time.Hour), Warned: []string{"dump"}},
 				{Job: "find-updates", Run: id("find-updates", 3), Why: "it can't be read: run.json: it is empty or cut off"},
 				{Job: "patch", Run: id("patch", 15), Result: jobs.Blocked, Why: "step patch: exit code 1", Ended: at.Add(-48 * time.Hour), Unblocked: id("patch", 16)},
+				{Job: "reboot", Run: id("reboot", 4), Result: jobs.RebootPending, Ended: at.Add(-48 * time.Hour), Rebooted: true},
 			},
 		},
 		Changed: "/etc/upkeep/agent.yaml has changed",
 	}
+	busy.Reboot = &jobs.PendingReboot{Run: *id("patch", 15), Step: "patch", Since: at.Add(-48 * time.Hour)}
 	stuck := agent.Status{Status: jobs.Status{Running: &jobs.Running{Run: *id("backup", 313), By: "root", Since: at, Step: "dump", StepSince: at, Try: 2,
 		NextTry: at.Add(time.Minute), Failed: "command 02, /dump: exit code 1", Stuck: "it waits, because the disk is full"}}}
 	unblocking := agent.Status{Status: jobs.Status{
 		Running: &jobs.Running{Run: *id("patch", 18), By: "root", Since: at, Step: "post-check", StepSince: at, Try: 3, Failed: "exit code 1", Unblocks: id("patch", 17)},
 		Blocked: []jobs.Block{{Run: *id("patch", 17), Why: "exit code 1", Since: at}},
 	}}
+	pending := &jobs.PendingReboot{Run: *id("patch", 15), Step: "patch", Since: at}
+	needsReboot := agent.Status{Status: jobs.Status{Reboot: pending}}
+	blockedToo := agent.Status{Status: jobs.Status{Reboot: pending, Blocked: []jobs.Block{{Run: *id("patch", 15), Why: "exit code 1", Since: at}}}}
 	unreadable := agent.Status{Status: jobs.Status{Running: &jobs.Running{Run: *id("patch", 18)}}}
 	for want, s := range map[string]agent.Status{
 		`Running:  nothing
@@ -165,12 +178,14 @@ patch  never
 Blocked:  since 2026-12-16 01:00:04, by patch #17: step patch: command 03, /patch: exit code 1
           and since 2026-12-16 01:30:04, by backup #309: its run.json is empty
           Look at the machine, do what is left, and then: sudo upkeep unblock
+Reboot:   pending since 2026-12-14 02:00:04, asked for by step patch of patch #15
 Changed:  /etc/upkeep/agent.yaml has changed
 
 JOB           LAST RUN  ENDED                RESULT
 backup        #311      2026-12-15 02:00:04  succeeded, with a warning at step dump
 find-updates  #3                             it can't be read: run.json: it is empty or cut off
 patch         #15       2026-12-14 02:00:04  blocked, unblocked since by patch #16: step patch: exit code 1
+reboot        #4        2026-12-14 02:00:04  reboot pending, rebooted since
 `: busy,
 		`Running:  backup #313 since 2026-12-16 02:00:04, asked for by root
           step dump since 2026-12-16 02:00:04
@@ -189,6 +204,22 @@ Blocked:  since 2026-12-16 02:00:04, by patch #17: exit code 1
 
 JOB  LAST RUN  ENDED  RESULT
 `: unblocking,
+		`Running:  nothing
+Blocked:  no
+Reboot:   pending since 2026-12-16 02:00:04, asked for by step patch of patch #15
+          The next run that gets to a reboot step does it. To do it now: sudo upkeep run JOB --ignore-reboot-limit,
+          with a job that has one, or sudo systemctl reboot
+
+JOB  LAST RUN  ENDED  RESULT
+`: needsReboot,
+		`Running:  nothing
+Blocked:  since 2026-12-16 02:00:04, by patch #15: exit code 1
+          Look at the machine, do what is left, and then: sudo upkeep unblock
+Reboot:   pending since 2026-12-16 02:00:04, asked for by step patch of patch #15
+          To do it now: sudo systemctl reboot
+
+JOB  LAST RUN  ENDED  RESULT
+`: blockedToo,
 		`Running:  patch #18
 Blocked:  no
 
@@ -215,6 +246,7 @@ func TestUpkeepArguments(t *testing.T) {
 		code int
 	}{
 		{"", 2}, {"run", 2}, {"run patch now", 2}, {"run --help", 2}, {"abort patch", 2}, {"unblock now", 2}, {"watch patch", 2}, {"status -v", 2}, {"start patch", 2},
+		{"run --ignore-reboot-limit", 2}, {"run patch now --ignore-reboot-limit", 2}, {"status --ignore-reboot-limit", 2}, {"run patch --ignore-reboot-limits", 2},
 		{"help", 0}, {"--help", 0}, {"version", 0},
 	} {
 		var stdout, stderr bytes.Buffer
@@ -223,6 +255,15 @@ func TestUpkeepArguments(t *testing.T) {
 		}
 		if unknown := strings.HasPrefix(stderr.String(), `upkeep: there is no command "start"`); unknown != (c.args == "start patch") {
 			t.Errorf("upkeep %s: %q", c.args, stderr.String())
+		}
+	}
+	if os.Geteuid() == 0 {
+		return
+	}
+	for _, args := range []string{"run patch --ignore-reboot-limit", "run --ignore-reboot-limit patch"} {
+		var stdout, stderr bytes.Buffer
+		if code := upkeep(strings.Fields(args), &stdout, &stderr); code != 2 || stderr.String() != "upkeep: only root may do this: sudo upkeep "+args+"\n" {
+			t.Errorf("upkeep %s: %d, %q", args, code, stderr.String())
 		}
 	}
 }

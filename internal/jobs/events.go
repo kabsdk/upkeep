@@ -18,6 +18,8 @@ type Event struct {
 	By     string // who asked for it, if somebody did
 	Bad    bool   // something failed, or passed with a warning
 	Result Result // how the run ended; only its last event has one
+	// The agent has asked for the machine's reboot, so this may be the last thing it says before that.
+	Reboots bool
 	// The run that blocked the agent, if this one is to unblock it.
 	Unblocks *runner.RunID
 	// The run that blocks the agent now that this one has unblocked it from another.
@@ -81,6 +83,15 @@ func (r *Run) news(now time.Time) []Event {
 	switch {
 	case !r.WaitUntil.IsZero() && (was.WaitUntil.IsZero() || r.Command != was.Command):
 		add(s.Name, true, "step %s: %s; the next try is in %s", s.Name, r.Steps[r.Step].Note, show(r.WaitUntil.Sub(now)))
+	case r.Running && r.atReboot():
+		if !was.Running || !was.atReboot() || r.Try != was.Try {
+			why := ""
+			if r.RebootBy != s.Name {
+				why = ", because " + r.rebootAsked() + " asked for it"
+			}
+			add(s.Name, false, "step %s: the agent asks systemd to reboot the machine%s. The run goes on after the boot", s.Name, why)
+			all[len(all)-1].Reboots = true
+		}
 	case r.Running && (!was.Running || r.Command != was.Command):
 		what := "step " + s.Name
 		if r.Try > 1 {
@@ -123,9 +134,9 @@ func (r *Run) verdict(now time.Time, left *Block) Event {
 		e.Bad, e.Result, e.StillBlocks = true, Blocked, &left.Run
 		passed := "the closing check passed" + WithWarning(r.warned())
 		if r.Plan.Closing < 0 {
-			passed = r.Why
-		} else if r.Why != "" { // a reboot is still needed
-			passed += " (" + r.Why + ")"
+			passed = r.reason()
+		} else if r.Needs != "" {
+			passed += " (" + r.Needs + ")"
 		}
 		e.Text = fmt.Sprintf("%s, so %s doesn't block the agent any more, but %s does: %s. %s", passed, r.Unblocks.Title(), left.Run.Title(), left.Why, ThenUnblock)
 		return e
@@ -141,8 +152,8 @@ func (r *Run) verdict(now time.Time, left *Block) Event {
 			e.Text = "the closing check passed" + WithWarning(r.warned()) + ", so the agent takes every job again"
 		}
 	}
-	if r.Why != "" {
-		e.Text += ": " + r.Why
+	if why := r.reason(); why != "" {
+		e.Text += ": " + why
 	}
 	if r.Result == Blocked || r.Unblocks != nil && e.Bad {
 		e.Text += ". " + ThenUnblock

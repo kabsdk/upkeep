@@ -16,7 +16,10 @@ argument_specs:
         would in check mode, also shows each job's steps and which of them hold the group's lease.
       - The machine needs systemd 237 or newer and the D-Bus system bus. On Debian and Ubuntu the role installs dbus when
         there is no system bus, and writes /etc/needrestart/conf.d/upkeep.conf, so that needrestart doesn't restart a
-        command that is running.
+        command that is running. On AlmaLinux and its like it installs rpm-plugin-systemd-inhibit, so that the agent doesn't
+        reboot the machine while rpm installs something.
+      - A job with a reboot step reboots the machine, also while a play runs on it. reboot_limit in upkeep_agent_settings
+        says when it may. Without that it may at any time, 2 hours after the last boot.
       - Quote names and command arguments that YAML 1.1 reads as something else, such as "22:00", "0755" or "on". The
         role refuses the name of a job or a step, an undo, or a part of a command, that isn't text.
     options:

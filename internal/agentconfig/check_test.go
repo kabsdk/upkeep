@@ -266,6 +266,44 @@ func TestProblems(t *testing.T) {
 	}
 }
 
+func TestRebootLimit(t *testing.T) {
+	const day = 24 * time.Hour
+	for _, c := range []struct {
+		limit string
+		at    string
+		up    time.Duration
+		why   string
+	}{
+		{"", "14:00", 2 * time.Hour, ""},
+		{"", "14:00", 2*time.Hour - time.Millisecond, "the machine has been up for 1h59m59s, and reboot_limit.min_uptime is 2h"},
+		{"min_uptime: 0", "14:00", 0, ""},
+		{"min_uptime: 1d", "14:00", 23 * time.Hour, "the machine has been up for 23h, and reboot_limit.min_uptime is 1d"},
+		{`window: "02:00-05:00"`, "01:59", day, "it is 01:59, and reboot_limit.window is 02:00-05:00"},
+		{`window: "02:00-05:00"`, "02:00", day, ""},
+		{`window: "02:00-05:00"`, "04:59", day, ""},
+		{`window: "02:00-05:00"`, "05:00", day, "it is 05:00, and reboot_limit.window is 02:00-05:00"},
+		{`window: "02:00-05:00"`, "03:00", time.Hour, "the machine has been up for 1h, and reboot_limit.min_uptime is 2h"},
+		{`window: "23:30-01:00"`, "23:29", day, "it is 23:29, and reboot_limit.window is 23:30-01:00"},
+		{`window: "23:30-01:00"`, "23:30", day, ""},
+		{`window: "23:30-01:00"`, "00:00", day, ""},
+		{`window: "23:30-01:00"`, "01:00", day, "it is 01:00, and reboot_limit.window is 23:30-01:00"},
+		{`window: "23:30-00:00"`, "23:59", day, ""},
+		{`window: "23:30-00:00"`, "00:00", day, "it is 00:00, and reboot_limit.window is 23:30-00:00"},
+	} {
+		cfg, err := Parse([]byte("version: 1\nreboot_limit: {" + c.limit + "}\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		now, err := time.ParseInLocation("15:04", c.at, time.FixedZone("", 9*60*60))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if why := cfg.RebootLimit.WhyNot(now, c.up); why != c.why {
+			t.Errorf("{%s} at %s, up for %s: %q, want %q", c.limit, c.at, c.up, why, c.why)
+		}
+	}
+}
+
 func TestGroupProblems(t *testing.T) {
 	tests := []struct {
 		name     string

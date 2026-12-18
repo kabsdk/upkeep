@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -11,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/godbus/dbus/v5"
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
 )
@@ -22,6 +25,7 @@ type fakeSystemd struct {
 	stopped []string
 	stops   []func(unit) error // its answers to stop, as for start; empty for yes
 	gone    func(name string) (bool, error)
+	reboots []error // its answers to reboot; the last one stays
 }
 
 func (f *fakeSystemd) start(_ context.Context, u unit) error {
@@ -39,6 +43,16 @@ func (f *fakeSystemd) stop(_ context.Context, name string) error {
 }
 
 func (f *fakeSystemd) ended(_ context.Context, name string) (bool, error) { return f.gone(name) }
+
+func (f *fakeSystemd) reboot(context.Context) error {
+	err := f.reboots[0]
+	if len(f.reboots) > 1 {
+		f.reboots = f.reboots[1:]
+	}
+	return err
+}
+
+func (f *fakeSystemd) goingDown(context.Context) bool { return false }
 
 // runs is systemd starting the command, which writes text and ends with exit code 0 at once.
 func runs(t *testing.T, text string) func(unit) error {
@@ -585,6 +599,111 @@ func TestLast(t *testing.T) {
 		}
 		if n, err := r.Last(run); n != 101+i || err != nil {
 			t.Errorf("with a file .%s, Last = %d, %v", ext, n, err)
+		}
+	}
+}
+
+// asked says whether the machine goes down, or may.
+func TestReboot(t *testing.T) {
+	away, refused := fmt.Errorf("%w: gone", errNotSent), errors.New("RPM keeps it up")
+	for name, c := range map[string]struct {
+		answers []error
+		asked   bool
+		err     error
+	}{
+		"it reboots":                             {[]error{nil}, true, nil},
+		"it doesn't":                             {[]error{refused}, false, refused},
+		"systemd is back soon":                   {[]error{away, errNoAnswer, nil}, true, nil},
+		"systemd stays away":                     {[]error{away}, false, errNotSent},
+		"systemd never answers":                  {[]error{errNoAnswer}, true, errNoAnswer},
+		"it was asked, and then is away":         {[]error{errNoAnswer, away}, true, errNotSent},
+		"it didn't answer, and then says no":     {[]error{errNoAnswer, refused}, false, refused},
+		"it is asked in vain, and then can't be": {[]error{away, refused}, false, refused},
+	} {
+		r, _ := newRunner(t, &fakeSystemd{reboots: c.answers})
+		r.patience = 20 * time.Millisecond
+		if asked, err := r.Reboot(t.Context()); asked != c.asked || !errors.Is(err, c.err) {
+			t.Errorf("%s: %v, %v", name, asked, err)
+		}
+	}
+}
+
+// fakePower is a machine whose logind knows these locks. From systemd 257 on, strict, any of them makes it refuse.
+type fakePower struct {
+	locks           []inhibitor
+	strict, noLogin bool
+	broken          bool  // there is a logind, and it has failed
+	unread          error // why the list of them can't be read
+	says, noTarget  error
+	asked           string
+}
+
+func (p *fakePower) inhibited() (string, error) {
+	if p.noLogin || p.broken {
+		return "", dbus.Error{Name: busError + "ServiceUnknown"}
+	}
+	what := "idle"
+	for _, l := range p.locks {
+		if l.Mode == "block" {
+			what += ":" + l.What
+		}
+	}
+	return what, nil
+}
+
+func (p *fakePower) inhibitors() ([]inhibitor, error) { return p.locks, p.unread }
+
+func (p *fakePower) hasLogin() (bool, error) { return !p.noLogin, nil }
+
+func (p *fakePower) reboot() error {
+	p.asked += "logind "
+	if what, _ := p.inhibited(); p.strict && shutdown(what) {
+		return dbus.Error{Name: loginDest + ".BlockedByInhibitorLock", Body: []any{"Access denied due to active block inhibitor"}}
+	}
+	return p.says
+}
+
+func (p *fakePower) target() error { p.asked += "systemd "; return p.noTarget }
+
+func TestInhibitors(t *testing.T) {
+	rpm := inhibitor{What: "sleep:shutdown:idle", Who: "RPM", Why: "Transaction running", Mode: "block", PID: 4711}
+	with := func(change func(*inhibitor)) inhibitor {
+		l := rpm
+		change(&l)
+		return l
+	}
+	delay, kabs := with(func(l *inhibitor) { l.Mode = "delay" }), with(func(l *inhibitor) { l.UID = 1000 })
+	no := func(name, text string) error { return dbus.Error{Name: name, Body: []any{text}} }
+	const held = "RPM (process 4711) keeps the machine from shutting down: Transaction running. See systemd-inhibit --list"
+	for name, c := range map[string]struct {
+		p          fakePower
+		asked, err string
+	}{
+		"nothing holds it up":                    {fakePower{}, "logind ", ""},
+		"a lock that only wants a moment":        {fakePower{locks: []inhibitor{delay}, strict: true}, "logind ", ""},
+		"a lock for others only":                 {fakePower{locks: []inhibitor{with(func(l *inhibitor) { l.Mode = "block-weak" })}, strict: true}, "logind ", ""},
+		"a lock that keeps it awake":             {fakePower{locks: []inhibitor{with(func(l *inhibitor) { l.What = "sleep:handle-lid-switch" })}, strict: true}, "logind ", ""},
+		"a package manager's":                    {fakePower{locks: []inhibitor{delay, kabs, rpm}}, "", held},
+		"another user's":                         {fakePower{locks: []inhibitor{kabs}}, "logind ", ""},
+		"another user's, and a kubelet's":        {fakePower{locks: []inhibitor{delay, kabs}}, "logind ", ""},
+		"another user's, and a systemd from 257": {fakePower{locks: []inhibitor{kabs}, strict: true}, "logind systemd ", ""},
+		"more delay locks than can be read":      {fakePower{locks: []inhibitor{delay}, unread: errors.New("too large")}, "logind ", ""},
+		"a lock that can't be read": {fakePower{locks: []inhibitor{kabs}, unread: errors.New("too large")}, "",
+			"a program keeps the machine from shutting down, and the agent can't find out which: too large"},
+		"no logind":           {fakePower{noLogin: true}, "systemd ", ""},
+		"logind has failed":   {fakePower{locks: []inhibitor{rpm}, broken: true}, "", errNotSent.Error() + ": systemd-logind: " + busError + "ServiceUnknown"},
+		"it goes down by now": {fakePower{says: no(loginDest+".OperationInProgress", "")}, "logind ", ""},
+		"logind says no":      {fakePower{says: no(busError+"AccessDenied", "Permission denied")}, "logind ", "systemd refused the reboot: Permission denied"},
+		"logind is broken": {fakePower{says: no(busError+"Failed", "?"), noTarget: no(busError+"AccessDenied", "Unit reboot.target is masked.")}, "logind systemd ",
+			"systemd refused the reboot: Unit reboot.target is masked."},
+		"logind doesn't answer": {fakePower{says: no(noReply[0], "gone")}, "logind ", errNoAnswer.Error() + ": gone"},
+	} {
+		got := ""
+		if err := reboot(&c.p); err != nil {
+			got = err.Error()
+		}
+		if got != c.err || c.p.asked != c.asked {
+			t.Errorf("%s: it asked %q: %q", name, c.p.asked, got)
 		}
 	}
 }

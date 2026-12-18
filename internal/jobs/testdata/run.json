@@ -78,6 +78,16 @@
     "no_return": 2,
     "closing": 5
   },
+  "ignore_reboot_limit": true,
+  "pending": {
+    "run": {
+      "job": "patch",
+      "number": 7
+    },
+    "step": "patch",
+    "since": "1999-12-31T01:00:03.5+01:00",
+    "boot_id": "one"
+  },
   "phase": "putting back",
   "step": 4,
   "try": 1,

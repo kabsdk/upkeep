@@ -33,10 +33,11 @@ type fakeEngine struct {
 	status  error
 	changed string
 	there   func() bool // whether whoever asked last is still there
+	ignored bool        // whether they let it ignore the reboot limit
 }
 
-func (f *fakeEngine) Start(job, by string, there func() bool) (runner.RunID, error) {
-	f.there = there
+func (f *fakeEngine) Start(job, by string, ignoreLimit bool, there func() bool) (runner.RunID, error) {
+	f.there, f.ignored = there, ignoreLimit
 	return f.start(job, by)
 }
 func (f *fakeEngine) Current() (runner.RunID, bool) { return patch15, f.running }
@@ -122,8 +123,12 @@ func TestAsk(t *testing.T) {
 		return patch15, nil
 	}
 	is(t, asked(t, socket, Request{Do: DoRun, Job: "patch"}), all...)
-	if by == "" {
-		t.Error("nobody is named who asked for it")
+	if by == "" || f.ignored {
+		t.Errorf("asked for by %q, ignoring the reboot limit: %v", by, f.ignored)
+	}
+	is(t, asked(t, socket, Request{Do: DoRun, Job: "patch", IgnoreLimit: true}), all...)
+	if !f.ignored {
+		t.Error("it doesn't ignore the reboot limit")
 	}
 	is(t, asked(t, socket, Request{Do: DoRun, Job: "pacth"}), "refused : refused: the config has no job pacth")
 
@@ -183,6 +188,12 @@ func TestNotices(t *testing.T) {
 			t.Errorf("%+v", last)
 		}
 	}
+	for _, reboots := range []bool{true, false} {
+		s.hub.Event(jobs.Event{Run: patch15, Text: "it goes on", Reboots: reboots})
+		if last := s.hub.last[len(s.hub.last)-1]; last.Reboots != reboots {
+			t.Errorf("%+v", last)
+		}
+	}
 	// It unblocked the agent from one run, and another one still blocks it.
 	var last Message
 	s.hub.Event(jobs.Event{Run: patch15, Text: "it ended", Result: jobs.Blocked, StillBlocks: &runner.RunID{Job: "k3s", Number: 3}})
@@ -237,7 +248,7 @@ type lateEngine struct {
 	asked chan bool
 }
 
-func (l *lateEngine) Start(_, by string, there func() bool) (runner.RunID, error) {
+func (l *lateEngine) Start(_, by string, _ bool, there func() bool) (runner.RunID, error) {
 	return l.Unblock(by, there)
 }
 func (l *lateEngine) Unblock(_ string, there func() bool) (runner.RunID, error) {
@@ -369,10 +380,11 @@ func TestBadRequests(t *testing.T) {
 	_, socket, _ := serving(t, &fakeEngine{})
 	for req, why := range map[string]string{
 		"{\"do\": \"run\", \"job\": \"patch\", \"args\": [\"-x\"]}\n": `unknown field "args"`,
-		"{\"do\": \"run\"}\n":                         "run needs a job",
-		"{\"do\": \"abort\", \"job\": \"patch\"}\n":   "nothing else takes one",
-		"{\"do\": \"reboot\"}\n":                      `can't "reboot"`,
-		"{\"do\": \"abort\"} {\"do\": \"unblock\"}\n": "more after its end",
+		"{\"do\": \"run\"}\n":                                    "run needs a job",
+		"{\"do\": \"abort\", \"job\": \"patch\"}\n":              "nothing else takes one",
+		"{\"do\": \"reboot\"}\n":                                 `can't "reboot"`,
+		"{\"do\": \"unblock\", \"ignore_reboot_limit\": true}\n": "only run can ignore the reboot limit",
+		"{\"do\": \"abort\"} {\"do\": \"unblock\"}\n":            "more after its end",
 		"patch\n": "can't be read",
 		"\n":      "can't be read",
 		"{\"do\": \"" + strings.Repeat("x", maxRequest) + "\"}\n": "no line of at most 4096 bytes",

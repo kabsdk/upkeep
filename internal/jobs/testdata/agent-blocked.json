@@ -15,5 +15,14 @@
       "since": "2000-01-01T01:00:03.5+01:00",
       "closing": "post-check"
     }
-  ]
+  ],
+  "reboot": {
+    "run": {
+      "job": "patch",
+      "number": 7
+    },
+    "step": "patch",
+    "since": "1999-12-31T01:00:03.5+01:00",
+    "boot_id": "one"
+  }
 }

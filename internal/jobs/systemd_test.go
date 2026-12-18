@@ -158,7 +158,7 @@ func TestSystemdJobs(t *testing.T) {
 				}
 			}
 			m := up(t)
-			id, err := m.Start("patch", "root", here)
+			id, err := m.Start("patch", "root", false, here)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -180,8 +180,8 @@ func TestSystemdJobs(t *testing.T) {
 				}
 				ran = append(ran, f[2])
 			}
-			if r.Result != tc.want || !strings.Contains(r.Why, tc.why) || strings.Join(ran, " ") != tc.ran {
-				t.Errorf("%s: %s: ran %s\nwant %s: %s: %s", r.Result, r.Why, ran, tc.want, tc.why, tc.ran)
+			if r.Result != tc.want || !strings.Contains(r.reason(), tc.why) || strings.Join(ran, " ") != tc.ran {
+				t.Errorf("%s: %s: ran %s\nwant %s: %s: %s", r.Result, r.reason(), ran, tc.want, tc.why, tc.ran)
 			}
 			if r.Facts.Before["look.done"].Value != "1" || r.Facts.Dropped != "" {
 				t.Errorf("facts: %+v", r.Facts)

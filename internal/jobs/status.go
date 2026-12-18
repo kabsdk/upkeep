@@ -12,9 +12,10 @@ import (
 
 // Status is what the agent is doing, and how its jobs ended last.
 type Status struct {
-	Running *Running  `json:"running,omitempty"`
-	Blocked []Block   `json:"blocked,omitempty"` // by what, if it is; upkeep unblock takes the first
-	Jobs    []LastRun `json:"jobs"`              // every job of the config, by name
+	Running *Running       `json:"running,omitempty"`
+	Blocked []Block        `json:"blocked,omitempty"` // by what, if it is; upkeep unblock takes the first
+	Reboot  *PendingReboot `json:"reboot,omitempty"`  // the one that the machine still needs, if it does
+	Jobs    []LastRun      `json:"jobs"`              // every job of the config, by name
 }
 
 // Running is the run that is going on.
@@ -44,13 +45,14 @@ type LastRun struct {
 	Ended     time.Time     `json:"ended,omitzero"`
 	Warned    []string      `json:"warned,omitempty"`    // the steps that passed with a warning
 	Unblocked *runner.RunID `json:"unblocked,omitempty"` // the run that unblocked the agent after it
+	Rebooted  bool          `json:"rebooted,omitempty"`  // the machine has rebooted since a run that ended as reboot pending
 }
 
 // Status reads it from the runs' own files, which say where each run is before it goes on.
 func (e *Engine) Status() (Status, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	s := Status{Blocked: slices.Clone(e.agent.Blocked)}
+	s := Status{Blocked: slices.Clone(e.agent.Blocked), Reboot: e.agent.Reboot}
 	if c := e.agent.Current; c != nil {
 		id := c.RunID
 		s.Running = &Running{Run: id, Stuck: e.stuck}
@@ -93,7 +95,10 @@ func (e *Engine) lastRun(job string, numbers []uint64) LastRun {
 				l.Unblocked = &id
 			}
 		default:
-			l.Run, l.Result, l.Why, l.Ended, l.Warned = &id, r.Result, r.Why, r.Ended, r.warned()
+			l.Run, l.Result, l.Why, l.Ended, l.Warned = &id, r.Result, r.reason(), r.Ended, r.warned()
+			if r.BootID != e.bootID {
+				l.Why, l.Rebooted = r.Why, r.Result == RebootPending
+			}
 			return l
 		}
 	}

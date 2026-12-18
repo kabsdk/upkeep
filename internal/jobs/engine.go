@@ -34,6 +34,8 @@ type commands interface {
 	Dir(run runner.RunID) string
 	Trim(run runner.RunID, limit int64) (int64, error)
 	Trimmed(run runner.RunID) error
+	Reboot(ctx context.Context) (asked bool, err error)
+	GoingDown(ctx context.Context) bool
 }
 
 // Engine runs the agent's jobs, one at a time.
@@ -44,6 +46,8 @@ type Engine struct {
 	commands commands
 	log      *slog.Logger
 	bootID   string
+	uptime   func() (time.Duration, error)
+	zone     string // the file with the machine's time zone
 	watcher  Watcher
 	locked   *os.File // held open for its lock
 
@@ -68,6 +72,7 @@ type agentState struct {
 	Numbers map[string]uint64 `json:"numbers"`           // the number of each job's last run
 	Current *current          `json:"current,omitempty"` // the run that is going on, or was when the agent stopped
 	Blocked []Block           `json:"blocked,omitempty"` // one for each job that blocked it; upkeep unblock takes the first
+	Reboot  *PendingReboot    `json:"reboot,omitempty"`
 }
 
 // blocked is the block that has to go first, or nil if the agent isn't blocked.
@@ -112,7 +117,8 @@ func Open(ctx context.Context, cfg *agentconfig.Config, r *runner.Runner, log *s
 	if err != nil {
 		return nil, err
 	}
-	return open(&Engine{life: ctx, state: agentconfig.StateDir, cfg: cfg, commands: r, log: log, watcher: w, bootID: strings.TrimSpace(string(b))})
+	return open(&Engine{life: ctx, state: agentconfig.StateDir, cfg: cfg, commands: r, log: log, watcher: w, bootID: strings.TrimSpace(string(b)), uptime: uptime,
+		zone: "/etc/localtime"})
 }
 
 func open(e *Engine) (*Engine, error) {
@@ -152,6 +158,9 @@ func (e *Engine) read() error {
 	if e.agent.Numbers == nil {
 		e.agent.Numbers = map[string]uint64{}
 	}
+	if p := e.agent.Reboot; p != nil && p.BootID != e.bootID {
+		e.agent.Reboot = nil // it has happened
+	}
 	return e.resume()
 }
 
@@ -171,6 +180,9 @@ func (e *Engine) recall() error {
 			if r, err = e.load(id); !errors.Is(err, fs.ErrNotExist) {
 				break
 			}
+		}
+		if err == nil && r != nil {
+			e.agent.needsReboot(r, e.bootID)
 		}
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
@@ -259,19 +271,21 @@ func writeJSON(path string, v any) error {
 
 // Start starts a job, for whoever by names, and says which run it became. A Refused error says why it wasn't started.
 //
+// With ignoreLimit it reboots the machine also when the reboot limit says no. Only root may ask for that (decision 30).
+//
 // there says whether whoever asked still waits to hear that. The disk may hang for a while, and they may have given up
 // by then: the run ends as aborted, and has run nothing.
-func (e *Engine) Start(job, by string, there func() bool) (runner.RunID, error) {
+func (e *Engine) Start(job, by string, ignoreLimit bool, there func() bool) (runner.RunID, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	id, err := e.start(job, by, there)
+	id, err := e.start(job, by, ignoreLimit, there)
 	if err != nil {
 		e.log.Warn("not started", "job", job, "by", by, "error", err)
 	}
 	return id, err
 }
 
-func (e *Engine) start(job, by string, there func() bool) (runner.RunID, error) {
+func (e *Engine) start(job, by string, ignoreLimit bool, there func() bool) (runner.RunID, error) {
 	none := runner.RunID{}
 	if err := e.takes(by); err != nil {
 		return none, err
@@ -279,6 +293,9 @@ func (e *Engine) start(job, by string, there func() bool) (runner.RunID, error) 
 	j, ok := e.cfg.Jobs[job]
 	if !ok {
 		return none, refused("the config has no job %q; its jobs are %s", job, strings.Join(slices.Sorted(maps.Keys(e.cfg.Jobs)), ", "))
+	}
+	if ignoreLimit && !slices.ContainsFunc(j.Steps, func(s *agentconfig.Step) bool { return s.Reboot != "" }) {
+		return none, refused("%s has no reboot step, so there is no reboot limit to ignore", job)
 	}
 	if _, to := j.LeaseSteps(); to > 0 {
 		if b := e.agent.blocked(); b != nil {
@@ -289,7 +306,11 @@ func (e *Engine) start(job, by string, there func() bool) (runner.RunID, error) 
 			return none, refused("%s needs the lease, and %s", job, why)
 		}
 	}
-	return e.begin(job, there, func(id runner.RunID) *Run { return newRun(id, j, by, e.bootID, time.Now()) })
+	return e.begin(job, there, func(id runner.RunID) *Run {
+		r := newRun(id, j, by, e.bootID, time.Now())
+		r.IgnoreLimit = ignoreLimit
+		return r
+	})
 }
 
 // takes says why the agent takes nothing from whoever by names now, or nothing if it does.
@@ -370,7 +391,7 @@ func (e *Engine) begin(job string, there func() bool, plan func(runner.RunID) *R
 	// drive writes it, right before the first command. If the agent goes down in between, whoever asked for the run may have
 	// given up, and the next agent mustn't begin it.
 	r := plan(runner.RunID{Job: job, Number: number})
-	r.MaxOutput = e.cfg.Runs.MaxOutput.Bytes
+	r.MaxOutput, r.Pending = e.cfg.Runs.MaxOutput.Bytes, e.agent.Reboot
 	if err := os.MkdirAll(e.commands.Dir(r.ID), 0o700); err != nil {
 		return none, err
 	}
@@ -388,11 +409,15 @@ func (e *Engine) begin(job string, there func() bool, plan func(runner.RunID) *R
 	if b := r.Unblocks; b != nil {
 		what = "started, to unblock the agent, which " + b.Title() + " blocked"
 	}
-	e.tell(Event{Run: r.ID, At: r.Started, By: r.By, Text: what + ", asked for by " + r.By, Unblocks: r.Unblocks})
+	what += ", asked for by " + r.By
+	if r.IgnoreLimit {
+		what += ", ignoring the reboot limit"
+	}
+	e.tell(Event{Run: r.ID, At: r.Started, By: r.By, Text: what, Unblocks: r.Unblocks})
 	if !there() { // last of all: the disk may hang, and the journal too
 		r.endEarly(Aborted, r.By+" had stopped waiting before it could begin", time.Now())
 	}
-	e.spawn(r)
+	e.spawn(r, r.snapshot())
 	return r.ID, nil
 }
 
@@ -585,7 +610,7 @@ func (e *Engine) resume() error {
 		e.runs.Go(func() { e.outlast(e.life, id, why) })
 		return nil
 	}
-	if r.Running {
+	if r.Running && !r.atReboot() {
 		n, err := e.commands.Last(id)
 		r.begun = err != nil || n >= r.Command // if that can't be told, it may have
 	}
@@ -597,10 +622,19 @@ func (e *Engine) resume() error {
 		}
 		e.tell(Event{Run: id, At: r.back, Step: step, Text: text, Unblocks: r.Unblocks})
 	}
-	if r.BootID != e.bootID {
+	was := r.snapshot()
+	switch rebooting := r.Running && r.atReboot(); {
+	case rebooting && r.BootID == e.bootID && e.commands.GoingDown(e.life):
+		r.begun = true
+	case rebooting && r.BootID == e.bootID:
+		r.rebootAgain(time.Now())
+	case rebooting:
+		r.booted(e.bootID, e.cfg.RebootLimit.BootTimeout.Duration, time.Now())
+	case r.BootID != e.bootID:
 		r.rebooted(e.bootID, time.Now())
+		was = r.snapshot() // its end says that
 	}
-	e.spawn(r)
+	e.spawn(r, was)
 	return nil
 }
 
@@ -672,7 +706,10 @@ func (r *Run) placed() bool {
 		return false
 	}
 	going := r.Result == "" // once it has ended, only its result counts
-	if going && (r.Running && r.Try == 0 || s.Reboot != "" && r.Try > 0) {
+	if going && r.Running && r.Try == 0 {
+		return false
+	}
+	if going && s.Reboot != "" && (r.Try > 0 && !r.Running || r.Try > maxReboots || r.Running && r.RebootBy == "" && r.Pending == nil) {
 		return false
 	}
 	switch r.Phase {
@@ -703,8 +740,9 @@ func (p Plan) sound() bool {
 	return true
 }
 
-func (e *Engine) spawn(r *Run) {
-	r.noLease, r.told, e.stuck = e.noLease, r.snapshot(), ""
+// spawn drives a run to its end. told is the run as the last event told it.
+func (e *Engine) spawn(r, told *Run) {
+	r.noLease, r.limit, r.told, e.stuck = e.noLease, e.rebootLimit, told, ""
 	e.runs.Go(func() { e.drive(e.life, r) })
 }
 
@@ -732,6 +770,10 @@ func (e *Engine) drive(ctx context.Context, r *Run) {
 			return
 		case !r.WaitUntil.IsZero():
 			if !e.pause(ctx, r, min(next.wait, time.Until(r.WaitUntil))) {
+				return
+			}
+		case r.Running && r.atReboot():
+			if !e.reboot(ctx, r) {
 				return
 			}
 		case r.Running:
@@ -775,6 +817,7 @@ func (e *Engine) over(ctx context.Context, r *Run) {
 		defer e.mu.Unlock()
 		return e.change(func(a *agentState) {
 			a.Current = nil
+			a.needsReboot(r, e.bootID)
 			switch {
 			case r.Result == Blocked:
 				a.block(current{r.ID, r.closing()}, r.Why, r.Ended)

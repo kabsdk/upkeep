@@ -4,8 +4,8 @@
 #   1. A first run in check mode passes and changes nothing. A first run installs the agent and writes a config the
 #      agent accepts, root's and mode 0640, and shows the agent's warnings (the certificates aren't there yet). On
 #      Ubuntu, where the test's machine has no D-Bus system bus, it installs one and tells needrestart to leave running
-#      commands alone.
-#   2. A second run changes nothing.
+#      commands alone. On AlmaLinux it installs the plugin with which rpm keeps the machine up.
+#   2. A second run changes nothing, and needs no package repository.
 #   3. A job whose script isn't there fails the run with the agent's own message, at its field, in check mode too, and
 #      the installed config stays as it was.
 #   4. Settings that would overwrite what the role writes are refused before anything changes.
@@ -169,11 +169,18 @@ ubuntu* | debian*)
 		exit !("upkeep-patch-15-04.service" =~ /$re/ && "upkeep-patch-2-3-100.service" =~ /$re/ && $restart eq "0" && "upkeep-agent.service" !~ /$re/)' ||
 		fail "1: needrestart would restart a running command"
 	;;
-*) if docker exec "$name" test -e /etc/needrestart; then fail "1: needrestart's config on $base"; fi ;;
+*)
+	if docker exec "$name" test -e /etc/needrestart; then fail "1: needrestart's config on $base"; fi
+	docker exec "$name" rpm -q --quiet rpm-plugin-systemd-inhibit || fail "1: the agent could reboot the machine while rpm installs something"
+	;;
 esac
 ok "1: the first run, as deploy with sudo, installs the agent and a config it accepts, shows its warnings, and starts it"
 
-# 2. Run again: nothing changes.
+# 2. Run again: nothing changes, also with a repository that can't be reached.
+case "$base" in
+ubuntu* | debian*) ;;
+*) printf '[gone]\nname=gone\nbaseurl=http://127.0.0.1:1/\ngpgcheck=0\n' | docker exec -i "$name" tee /etc/yum.repos.d/gone.repo >/dev/null ;;
+esac
 was=$(pid)
 play "$work/2.log" || { cat "$work/2.log"; fail "2: the second run failed"; }
 [ "$(changed "$work/2.log")" = 0 ] || { cat "$work/2.log"; fail "2: the second run changed something"; }
