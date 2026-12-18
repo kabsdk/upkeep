@@ -139,7 +139,7 @@ func (e *RevokedError) Error() string { return e.msg }
 func (ca *CA) Check(c *x509.Certificate, machine string, use Use, now time.Time) error {
 	i := slices.IndexFunc(ca.all, func(a *authority) bool { return c.CheckSignatureFrom(a.cert) == nil })
 	if i < 0 {
-		return errors.New("Upkeep's CA didn't sign it")
+		return errors.New("the CA didn't sign it")
 	}
 	a := ca.all[i]
 	switch {
