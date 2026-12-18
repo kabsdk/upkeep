@@ -2,8 +2,11 @@ package agent
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/x509"
+	"errors"
+	"io"
 	"log/slog"
 	"net"
 	"os"
@@ -182,7 +185,7 @@ func TestWire(t *testing.T) {
 	a, b := newMember(t, ca, "a.example.com"), newMember(t, ca, "b.example.com")
 	w := newWired(t, a, "upkeep.example.com:8443")
 	w.downSays(t, "not connected to the Upkeep server: upkeep-connect hasn't connected to the agent")
-	w.Send(ask(a.name, b.name)) // dropped: there is nobody to send it to
+	w.Send(ask(a.name, "c.example.com")) // dropped: there is nobody to send it to
 
 	f := dialWire(t, w.path)
 	s := f.read().Settings
@@ -196,7 +199,7 @@ func TestWire(t *testing.T) {
 		t.Fatal("upkeep-connect got what is for lease messages")
 	}
 	w.downSays(t, "upkeep-connect hasn't said yet whether it is connected")
-	w.Send(ask(a.name, b.name)) // dropped: not connected to the server yet
+	w.Send(ask(a.name, "c.example.com")) // dropped: not connected to the server yet
 
 	f.send(link.Msg{State: &link.State{Up: true}})
 	eventually(t, "connected", func() bool { return w.Down() == "" && w.connected.Load() == 1 })
@@ -206,7 +209,7 @@ func TestWire(t *testing.T) {
 	out := ask(a.name, b.name)
 	w.Send(out)
 	l := f.read().Lease
-	if l == nil || l.To != b.name {
+	if l == nil || l.To != b.name { // and none of those before
 		t.Fatalf("%+v", l)
 	}
 	if got, err := lease.Sealed(l.Message).Open(b.ca, b.name, identitytest.Now); err != nil || !reflect.DeepEqual(got, out) {
@@ -261,9 +264,11 @@ func TestWireAgain(t *testing.T) {
 	newer.read()
 	w.downSays(t, "upkeep-connect hasn't said yet whether it is connected")
 	old.conn.SetReadDeadline(time.Now().Add(10 * time.Second))
-	if _, err := old.r.Read(); err == nil {
-		t.Fatal("the older connection goes on")
+	if _, err := old.r.Read(); !errors.Is(err, io.EOF) {
+		t.Fatalf("the agent didn't end the older connection: %v", err)
 	}
+	time.Sleep(100 * time.Millisecond) // for the end of the older one, which changes nothing
+	w.downSays(t, "upkeep-connect hasn't said yet whether it is connected")
 	newer.send(link.Msg{State: &link.State{Up: true}})
 	eventually(t, "connected again", func() bool { return w.Down() == "" && w.connected.Load() == 2 })
 	if !strings.Contains(w.logs.String(), "upkeep-connect connected again, and the agent ended the older connection") {
@@ -329,5 +334,26 @@ func TestWireCant(t *testing.T) {
 				t.Fatal(w.Down())
 			}
 		})
+	}
+}
+
+// What was dropped is said every so often, with how many of each.
+func TestWireWatch(t *testing.T) {
+	ca := identitytest.New("Upkeep CA")
+	w := newWired(t, newMember(t, ca, "a.example.com"), "upkeep.example.com:8443")
+	w.drop(cameIn, errors.New("first"))
+	w.drop(cameIn, errors.New("second"))
+	w.drop(toSend, errors.New("upkeep-connect doesn't take them as fast as the agent sends them"))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go w.watch(ctx, 10*time.Millisecond)
+	eventually(t, "the drops are said", func() bool {
+		l := w.logs.String()
+		return strings.Contains(l, `msg="dropped 2 lease messages that came in; the last because second" count=2`) &&
+			strings.Contains(l, `msg="dropped 1 lease message to send; the last because upkeep-connect doesn't take them as fast as the agent sends them" count=1`)
+	})
+	time.Sleep(50 * time.Millisecond)
+	if n := strings.Count(w.logs.String(), "dropped"); n != 2 {
+		t.Fatalf("said %d times:\n%s", n, w.logs)
 	}
 }

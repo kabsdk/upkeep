@@ -343,13 +343,13 @@ func (w *wire) handle(conn net.Conn) {
 	old := w.conn
 	w.conn = p
 	w.mu.Unlock()
-	if old != nil {
+	w.set(p, false, "upkeep-connect hasn't said yet whether it is connected")
+	if old != nil { // after the state is the newer one's, so that nothing of the older one's changes it
 		old.conn.Close()
 		w.log.Warn("upkeep-connect connected again, and the agent ended the older connection")
 	} else {
 		w.log.Info("upkeep-connect connected to the agent")
 	}
-	w.set(p, false, "upkeep-connect hasn't said yet whether it is connected")
 	done := make(chan struct{})
 	defer close(done)
 	go func() {
