@@ -291,7 +291,7 @@ func (c counting) ServerHandshake(raw net.Conn) (net.Conn, credentials.AuthInfo,
 	who := info.(credentials.TLSInfo).State.PeerCertificates[0].DNSNames[0] // as admit took it
 	if !c.s.enter(who) {
 		conn.Close()
-		err := fmt.Errorf("%s has %d connections already", who, perName)
+		err := fmt.Errorf("%s has %d connections already", short(who), perName)
 		c.s.refuse(raw.RemoteAddr().String(), err)
 		return nil, nil, err
 	}
@@ -363,8 +363,8 @@ func (s *Server) Session(stream upkeepv1.Upkeep_SessionServer) (err error) {
 	}
 	name := cert.DNSNames[0]
 	if !s.agents[name] {
-		s.log.Warn(fmt.Sprintf("%s isn't in the list of agents; refused", name), "agent", name, "from", from)
-		return status.Errorf(codes.PermissionDenied, "%s isn't in the Upkeep server's list of agents", name)
+		s.log.Warn(fmt.Sprintf("%s isn't in the list of agents; refused", short(name)), "agent", short(name), "from", from)
+		return status.Errorf(codes.PermissionDenied, "%s isn't in the Upkeep server's list of agents", short(name))
 	}
 	// Again: the connection may be older than the CRL, or the certificate's end.
 	if err := s.good(cert, name); err != nil {
