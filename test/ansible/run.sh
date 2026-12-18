@@ -502,7 +502,7 @@ grep -q 'web01.test.example asks for a certificate for a key that a revoked cert
 docker exec "$name" rm -r /etc/upkeep/tls
 play "$work/11b.log" -e "@$work/ca.yml" || { cat "$work/11b.log"; fail "11: the run on the rebuilt machine failed"; }
 docker exec "$name" upkeep-agent certificates >/dev/null || fail "11: the rebuilt machine can't use its certificates"
-[ "$(revoked)" = 3 ] || fail "11: the CRL has $(revoked) certificates after the rebuild"
+[ "$(revoked)" = "$(find "$work/ca-old/issued" -name '*.pem' | wc -l)" ] || fail "11: the CRL has $(revoked) certificates after the rebuild"
 # An old copy of the CA's directory, and one that was lost and made again: either would take back the revocations.
 if play "$work/11s.log" -e "@$work/ca.yml" -e "upkeep_ca_dir=$work/ca-old"; then fail "11: an old CRL was installed"; fi
 grep -q "$work/ca-old/crl.pem doesn't revoke the certificates .*, which the CRL on web01.test.example does" "$work/11s.log" || { cat "$work/11s.log"; fail "11: no message for an old CRL"; }
