@@ -380,7 +380,8 @@ func said(s *link.Settings, err error) error {
 	switch {
 	case errors.Is(err, io.EOF):
 		return fmt.Errorf("the Upkeep server at %s ended the stream", s.Address)
-	case st.Code() == codes.Unavailable && strings.HasSuffix(st.Message(), "EOF"):
+	case st.Code() == codes.Unavailable && (strings.HasSuffix(st.Message(), "EOF") || strings.HasSuffix(st.Message(), "connection reset by peer")):
+		// A reset is a close too, while something it hadn't read was still on its way.
 		return fmt.Errorf("the Upkeep server at %s closed the connection", s.Address)
 	case st.Code() == codes.Unavailable && strings.Contains(st.Message(), "keepalive"):
 		return fmt.Errorf("the Upkeep server at %s stopped answering, and the connection is lost", s.Address)

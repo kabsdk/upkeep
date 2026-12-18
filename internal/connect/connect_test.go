@@ -359,6 +359,8 @@ func TestSaid(t *testing.T) {
 	}{
 		{io.EOF, " ended the stream"},
 		{status.Error(codes.Unavailable, "error reading from server: EOF"), " closed the connection"},
+		{status.Error(codes.Unavailable, "error reading from server: read tcp 127.0.0.1:57348->127.0.0.1:35561: read: connection reset by peer"),
+			" closed the connection"},
 		{status.Error(codes.Unavailable, `connection error: desc = "transport: authentication handshake failed: context deadline exceeded"`),
 			" took the connection, and didn't answer in time"},
 		{status.Error(codes.Unavailable, `connection error: desc = "keepalive ping failed to receive ACK within timeout"`),
