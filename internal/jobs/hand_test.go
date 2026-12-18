@@ -452,6 +452,33 @@ func TestByHandForgottenAndTaken(t *testing.T) {
 	})
 }
 
+// A machine was restored, and hears from another member that root has the lease. The release that ends it doesn't take the
+// name of the run that took it.
+func TestByHandForgottenAndReleased(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := newGroup(t, 2)
+		defer n.down()
+		one := n.all[0]
+		restore := one.keep()
+		one.hand(one.Take, Succeeded, handTaken)
+		one.down()
+		restore()
+		one.boot = "another"
+		one.up()
+		time.Sleep(6 * time.Minute)
+		one.has("to work on it by hand")
+		id, err := one.Release("kabs as root", here)
+		if err != nil {
+			t.Fatal(err)
+		}
+		one.Wait()
+		if r := one.read(id); r.Result != Succeeded || id.Title() != "lease #2" {
+			t.Errorf("%s: %s: %s", id.Title(), r.Result, r.reason())
+		}
+		one.has("")
+	})
+}
+
 // While the checks of the release run, the machine hears of a job's lease that it had forgotten.
 func TestByHandBlockedMeanwhile(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

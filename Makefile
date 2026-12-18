@@ -6,12 +6,15 @@ export CGO_ENABLED ?= 0
 GO          ?= go
 STATICCHECK ?= $(shell command -v staticcheck 2>/dev/null || ls $(HOME)/go/bin/staticcheck 2>/dev/null)
 DOCS_PORT   ?= 8088
+# The version that the programs report: the commit, and -dirty when the tree has changes, so that whoever installs a
+# build can check which it is. A release sets it: make build VERSION=0.1.0.
+VERSION     ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 GO_FILES     = $(shell find . -name '*.go' -not -path './.cache/*' -not -path './ansible/.ansible/*')
 
 .PHONY: build test vet fmt-check lint ansible-lint check ansible-test systemd-test trial alerts-test docs proto
 
 build:
-	$(GO) build -trimpath -o bin/ ./cmd/...
+	$(GO) build -trimpath -ldflags "-X github.com/kabsdk/upkeep/internal/version.Version=$(VERSION)" -o bin/ ./cmd/...
 
 vet:
 	$(GO) vet ./...

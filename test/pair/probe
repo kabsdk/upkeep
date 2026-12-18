@@ -1,0 +1,33 @@
+#!/bin/bash
+# probe: asks a service as its users do, every half second, and writes one line for each answer, to see whether a
+# group's members were ever down at once while they patched (docs/first-pair.md).
+#
+#   probe OUT NAME=URL@ADDRESS...
+#
+# Each target is a URL asked at ADDRESS, as curl --resolve does, so that a name can be asked at each of the addresses
+# that serve it. A line is "TIME NAME CODE SECONDS", TIME when it was asked: the HTTP status, or 000 when nothing answered
+# within 2 seconds.
+# It runs until it is stopped. probe-summary reads what it wrote.
+set -u
+if [ $# -lt 2 ]; then echo "usage: probe OUT NAME=URL@ADDRESS..." >&2; exit 2; fi
+out=$1; shift
+names=() urls=() resolves=()
+for t in "$@"; do
+  name=${t%%=*} rest=${t#*=}
+  url=${rest%@*} address=${rest##*@}
+  hostport=${url#*://}; hostport=${hostport%%/*}
+  case $url in https://*) port=443 ;; *) port=80 ;; esac
+  [[ $hostport == *:* ]] && port=${hostport##*:}
+  host=${hostport%%:*}
+  names+=("$name") urls+=("$url") resolves+=("$host:$port:$address")
+done
+while :; do
+  for i in "${!names[@]}"; do
+    {
+      asked=$(date +%Y-%m-%dT%H:%M:%S.%3N)
+      r=$(curl -sk -o /dev/null --max-time 2 --resolve "${resolves[$i]}" -w '%{http_code} %{time_total}' "${urls[$i]}")
+      echo "$asked ${names[$i]} ${r:-000 2}"
+    } >> "$out" &
+  done
+  sleep 0.5
+done

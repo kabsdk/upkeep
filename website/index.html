@@ -565,7 +565,9 @@ patch         #15       2026-12-16 03:02:11  blocked: step post-check, try 120 i
         has 30 seconds to begin its answer.</li>
       <li><b>An unblock is a run of its own,</b> such as patch #16, with only the closing check, or without any if the job
         had none when it blocked the agent. Patch #15 stays Blocked in the history. <code>upkeep abort</code> stops the check, and the agent stays
-        blocked. If you repaired the check in the config, restart the agent first.</li>
+        blocked. If you repaired the check in the config, restart the agent first. On a machine that was restored, the run
+        that blocked it isn't in its history: the unblock has the next number after it, and <code>upkeep status</code> shows
+        the unblock with the run that it unblocked.</li>
       <li><b>After a change of the config, a certificate, the CA or the CRL,</b> run
         <code>sudo upkeep-agent check-config &amp;&amp; sudo systemctl restart upkeep-agent</code>: the agent reads them only when it
         starts, and doesn't start with a config it can't use. <code>upkeep status</code> says on its <code>Changed:</code> line
@@ -892,7 +894,9 @@ $ sudo upkeep-agent check-config
       itself, and output is kept until the server is back. Nobody gets a lease until then.</li>
     <li><b>A run is Deferred, because a member didn't answer.</b> Nobody goes down while a member is silent, because it may
       be down. See whether it is up and its agent runs, with <code>sudo upkeep status</code> on it. If its disk is full, that
-      says so. If it is gone for good, take it <a href="#groups">out of the group</a>.</li>
+      says so. If this machine noted that the silent one has the lease, the reason says that too, since when and for what:
+      it may be down in the middle of its run, so bring it back and look at it. Only if it is gone for good, take it
+      <a href="#groups">out of the group</a>.</li>
     <li><b>An agent is blocked, because another member has the lease.</b> The machine was away for long, or restored from a
       backup, and the other one has gone down meanwhile. Don't take this one down before that is over:
       <code>sudo upkeep lease</code> on the other one says what it is for. Then look at this one, and run
@@ -970,7 +974,7 @@ $ sudo upkeep-agent check-config
     <tr><td>Installed <span class="tag">built</span></td><td>The Ansible role for the server, and <code>upkeep-connect</code> on every agent, tested with a server and two agents of one group</td></tr>
     <tr><td>Tried <span class="tag">built</span></td><td>Trials with machines that are killed, restored from an older copy, and cut off</td></tr>
     <tr><td>Metrics <span class="tag">built</span></td><td>The agent's metrics for node_exporter, and the alerts as Prometheus rules</td></tr>
-    <tr><td>The first pair</td><td>The trial on two load balancers</td></tr>
+    <tr><td>The first pair <span class="tag">built</span></td><td>The trial on two load balancers, beside a playbook: <code>docs/first-pair.md</code></td></tr>
     <tr><td>Runs, schedules, UI</td><td>Jobs requested by name with live output; schedules; the UI</td></tr>
     <tr><td>Packages and install</td><td><code>.rpm</code> and <code>.deb</code> packages, and a playbook that installs everything</td></tr>
   </table></div>

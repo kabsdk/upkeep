@@ -1460,6 +1460,29 @@ func TestRightAfterAnother(t *testing.T) {
 }
 
 // Whether a command was started can't be told at first. It isn't started a second time.
+// A job whose last run has the highest number has no next one: the number never wraps, and never leaves the range that
+// the folders are read back in.
+func TestNumbersUsedUp(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMachine(t)
+		for _, n := range []uint64{runner.MaxNumber - 1, runner.MaxNumber} {
+			if err := os.MkdirAll(filepath.Join(m.cmds.spool, fmt.Sprintf("patch-%d", n)), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			m.up()
+			id, err := m.Start("patch", "root", false, here)
+			m.Wait()
+			m.down()
+			if n < runner.MaxNumber && (err != nil || id.Number != runner.MaxNumber) {
+				t.Errorf("after #%d: %v, %v", n, id, err)
+			}
+			if n == runner.MaxNumber && (err == nil || !strings.Contains(err.Error(), "job patch can't have another run: its last was #9007199254740992")) {
+				t.Errorf("after the highest: %v, %v", id, err)
+			}
+		}
+	})
+}
+
 func TestFolderUnreadable(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)

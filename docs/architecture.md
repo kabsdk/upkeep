@@ -572,6 +572,15 @@ shared checks, and the lease is over if they pass:
   `patch #16` is marked as an unblock and doesn't count as a patch. If the check
   fails with its last try, or the machine reboots meanwhile, the agent stays
   blocked.
+- On a machine that was restored or rebuilt (see [Groups and leases](#groups-and-leases)),
+  the run that blocked it isn't there: the machine only heard of it from the
+  others. The unblock's number is past that run's, so that the two never have
+  one name, and `upkeep status` shows the unblock as the job's last run: "it
+  unblocked the agent, which patch #15 had blocked. This machine has no record of
+  that run". A run that the machine starts before it hears of the lost one may
+  still have that one's number. A lease message for a run numbered outside 1 to
+  2^53 is dropped, as no machine can have made it; a job whose last run has the
+  highest number can't have another.
 - It can be aborted at any time, because it only checks. The agent then stays
   blocked. No other job runs meanwhile.
 - Two jobs can have blocked the agent, if a run couldn't be read back. Each needs
@@ -1006,8 +1015,12 @@ What follows from that:
   it too and comes first in `members`. The order means nothing else.
 - **Silence is waited for, up to a minute,** because a member may just be restarting
   its agent. Then the run is Deferred, and says who didn't answer. If this machine
-  has no connection to the Upkeep server itself, it says that instead. A job that needs
-  the lease isn't even started then.
+  noted that one of them has the lease, it says that too, since when and for what:
+  that one may be down in the middle of its run, and not gone for good. Then it
+  says to bring that one back and look at it, and to take it out of the group only
+  if it will never come back. If this machine has no connection to the Upkeep
+  server itself, it says that instead. A job that needs the lease isn't even
+  started then.
 - **Asking and checking don't count as being held up** ([decision 28](decisions.md)):
   what the steps before found is at most that much older. An abort is taken at any
   moment of it, and stops the check that runs.

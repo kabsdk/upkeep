@@ -4,6 +4,23 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+- `make build` stamps the programs with the commit they were built from, and `-dirty` when the tree had changes, so that
+  `upkeep-agent version` says which build a machine runs. A release sets `VERSION`.
+- `docs/first-pair.md`: the trial of decision 34 on the lab's load balancers, for Upkeep and for a playbook with
+  `serial: 1` (`test/rival/patch.yml`), as first written and again with an ssh keepalive, the holder's name in its lease
+  and a second check a minute after the first good one, case by case: whether both members were down, whether a person
+  had to step in, and what each told. `test/pair/probe` asks a pair's VIPs twice a second, and `test/pair/probe-summary` counts the
+  failed requests.
+- A machine that was restored or rebuilt, and hears from the others of the run that had its lease, numbers its next run
+  of that job past that one: the run of `upkeep unblock` no longer has the lost run's name, in the journal and in the
+  history. `upkeep status` shows such an unblock as the job's last run, with the run that it unblocked, and no longer
+  attaches it to an older run. Found on the lab's first pair. A lease message for a run numbered outside 1 to 2^53 is
+  dropped, and a job never numbers a run past that.
+- When a member that this machine knows has the lease doesn't answer, the reason the run or `upkeep lease take` was
+  refused says so, with when and for what it got the lease: it may be down in the middle of its run, which matters to
+  whoever thinks of taking it out of the group. Then it says to bring that member back and look at it, and to take it
+  out of the group only if it will never come back. Before, it said only that the member didn't answer, and to take one
+  that is gone for good out of the group. Found on the lab's first pair.
 - The agent writes its metrics to `metrics.textfile`, for node_exporter's textfile collector: when it starts, after each
   event of a run, and every 30 seconds (decisions 12 and 41). Whether it is blocked and since when, when each job last
   succeeded and when the agent first had it, a pending reboot, the step that runs now with its limit, the lease that the

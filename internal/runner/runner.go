@@ -37,6 +37,11 @@ type RunID struct {
 	Number uint64 `json:"number"`
 }
 
+// MaxNumber is the highest number that a run can have. A client that reads JSON numbers as floating point, such as a
+// browser, still reads it exactly, and it is far below the 63 bits in which a run's folder is read back. At a run a
+// second, a job gets there after 285 million years: only a number from somewhere else can.
+const MaxNumber = 1 << 53
+
 func (id RunID) String() string { return fmt.Sprintf("%s-%d", id.Job, id.Number) }
 
 // Title is the run as people say it, and as the UI shows it: patch #15.

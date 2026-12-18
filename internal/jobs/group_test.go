@@ -439,6 +439,28 @@ func (m *member) keep() (restore func()) {
 	}
 }
 
+// The member that has the lease is switched off in the middle of its run. The other says whose lease it waits for, and
+// doesn't advise to take that one out of the group, which would let it go down too.
+func TestGroupHolderSwitchedOff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := newGroup(t, 2)
+		defer n.down()
+		one, two := n.all[0], n.all[1]
+		two.rebooting("reboot")
+		two.down()
+		id := one.start("k3s")
+		one.Wait()
+		r := one.read(id)
+		why := r.reason()
+		if r.Result != Deferred || !strings.HasPrefix(why, "step drain needs the lease, and app02.example.com didn't answer; this machine noted that "+
+			"app02.example.com has the lease since ") || !strings.Contains(why, ", for reboot #1, asked for by root, and hasn't heard that it is over. "+
+			"Nobody gets the lease until every member answers. One that has the lease may be down in the middle of its run: bring it back, and see "+
+			"with upkeep status on it whether its run goes on or it is blocked. Take it out of the group's members only if it will never come back") {
+			t.Errorf("%s: %s", r.Result, why)
+		}
+	})
+}
+
 // A machine is restored from a backup of when it had the lease, and another one has it by now.
 func TestGroupRestoredWithTheLease(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -588,6 +610,8 @@ func TestGroupFilesDeleted(t *testing.T) {
 				two.Wait()
 				two.ended(id, Deferred, "step drain needs the lease, and app01.example.com has it since ", "pre-check")
 				one.Wait()
+				// A run that was lost never got to the failures of its post-check, which aren't the unblock's.
+				one.cmds.set(func(f *fakeCommands) { clear(f.exits) })
 				one.unblocks(t)
 				one.has("")
 			})
@@ -638,11 +662,12 @@ func TestGroupForgot(t *testing.T) {
 		rebuilt bool
 		job     string // what it runs before it hears of that
 		end     string
+		unblock string // the name of the run that unblocks it: never that of the run that had the lease
 	}{
-		{"restored", false, "", ""},
-		{"rebuilt", true, "backup", "succeeded"},
-		// It has the same number, and so the same name, as the run that had the lease.
-		{"rebuilt, and runs the same job", true, "k3s", "deferred: step drain needs the lease, and the agent is blocked by k3s #1, the machine had the lease for it, "},
+		{"restored", false, "", "", "k3s #2"},
+		{"rebuilt", true, "backup", "succeeded", "k3s #2"},
+		// It has the same number, and so the same name, as the run that had the lease: it hasn't heard of that one yet.
+		{"rebuilt, and runs the same job", true, "k3s", "deferred: step drain needs the lease, and the agent is blocked by k3s #1, the machine had the lease for it, ", "k3s #2"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -676,7 +701,26 @@ func TestGroupForgot(t *testing.T) {
 				other := two.start("k3s")
 				two.Wait()
 				two.ended(other, Deferred, "step drain needs the lease, and app01.example.com has it since ", "pre-check")
-				one.unblocks(t)
+				id, err := one.Unblock("root", here)
+				if err != nil {
+					t.Fatal(err)
+				}
+				one.Wait()
+				if r := one.read(id); r.Result != Succeeded || id.Title() != c.unblock {
+					t.Errorf("%s: %s: %s", id.Title(), r.Result, r.reason())
+				}
+				// The status shows the unblock with the run it unblocked, or by itself if that one isn't there. A run
+				// that has the same name stands in for it.
+				s, err := one.Status()
+				if err != nil {
+					t.Fatal(err)
+				}
+				l := s.Jobs[slices.IndexFunc(s.Jobs, func(l LastRun) bool { return l.Job == "k3s" })]
+				if c.job == "k3s" && (l.Unblocked == nil || *l.Unblocked != id) ||
+					c.job != "k3s" && (l.Run == nil || *l.Run != id || l.Result != Succeeded || l.Why !=
+						"it unblocked the agent, which k3s #1 had blocked. This machine has no record of that run: it was restored or rebuilt since") {
+					t.Errorf("the status: %+v", l)
+				}
 				one.has("")
 				other = two.start("k3s")
 				two.Wait()

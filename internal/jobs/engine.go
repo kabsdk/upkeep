@@ -496,7 +496,23 @@ func (e *Engine) waits(what string) {
 // number is the next run's number: higher than the last one's, and than any folder's, in case agent.json was deleted.
 func (e *Engine) number(job string) (uint64, error) {
 	runs, err := e.numbers()
-	return max(e.agent.Numbers[job], slices.Max(append(runs[job], 0))) + 1, err
+	n := max(e.agent.Numbers[job], slices.Max(append(runs[job], 0)))
+	// A machine that was restored or rebuilt hears from the others of its lease, and of the run that it was for, which its
+	// own files don't have. A run after that, such as the one that unblocks it, doesn't take that run's name.
+	for _, b := range e.agent.Blocked {
+		if b.Run.Job == job {
+			n = max(n, b.Run.Number)
+		}
+	}
+	if l := e.lease.View().Mine; l != nil && l.Run.Job == job {
+		n = max(n, l.Run.Number)
+	}
+	if err == nil && n >= runner.MaxNumber {
+		err = fmt.Errorf("job %s can't have another run: its last was #%d, and #%d is the highest that a run can have. The "+
+			"number is in %s, in the names of the folders in %s, and in a lease that the machine has or had", job, n,
+			uint64(runner.MaxNumber), e.agentFile(), e.runsDir())
+	}
+	return n + 1, err
 }
 
 // numbers are those of each job's runs that have a folder, the highest first.

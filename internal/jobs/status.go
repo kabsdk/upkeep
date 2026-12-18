@@ -98,8 +98,17 @@ func (e *Engine) lastRun(job string, numbers []uint64) LastRun {
 			return l
 		case r.Result == "":
 		case r.Unblocks != nil:
-			if r.unblocked() && l.Unblocked == nil {
-				l.Unblocked = &id
+			switch {
+			case !r.unblocked() || l.Unblocked != nil:
+			case r.Unblocks.Job == job && slices.Contains(numbers, r.Unblocks.Number):
+				l.Unblocked = &id // that run comes next
+			default:
+				// The run that blocked the agent isn't on this machine, which was restored or rebuilt since. Shown with
+				// a run before it, the unblock would seem to be that one's.
+				l.Run, l.Result, l.Ended, l.Warned = &id, r.Result, r.Ended, r.warned()
+				l.Why = "it unblocked the agent, which " + r.Unblocks.Title() + " had blocked. This machine has no record of " +
+					"that run: it was restored or rebuilt since"
+				return l
 			}
 		default:
 			l.Run, l.Result, l.Why, l.Ended, l.Warned = &id, r.Result, r.reason(), r.Ended, r.warned()

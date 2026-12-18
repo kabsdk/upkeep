@@ -344,7 +344,13 @@ func (e *Engine) silent() (why, then string) {
 		return why, ""
 	}
 	v := e.lease.View()
-	if len(v.Mute) > 0 {
+	switch {
+	case slices.ContainsFunc(v.Mute, func(o string) bool { _, ok := v.Notes[o]; return ok }):
+		// Taking that one out of the group is what would let this machine go down while it is down.
+		then = ". Nobody gets the lease until every member answers. One that has the lease may be down in the middle of its run: bring it " +
+			"back, and see with upkeep status on it whether its run goes on or it is blocked. Take it out of the group's members only if it " +
+			"will never come back"
+	case len(v.Mute) > 0:
 		then = ". Nobody gets the lease until every member answers: see whether each is up and its agent runs, and take one that is gone for good " +
 			"out of the group's members"
 	}

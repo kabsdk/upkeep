@@ -184,6 +184,25 @@ func TestLostOver(t *testing.T) {
 	}
 }
 
+// One that doesn't answer while it has the lease may be down in the middle of its run: the others say so, as somebody may
+// think of taking it out of the group.
+func TestHolderSilent(t *testing.T) {
+	n := newNet(t, "ldap01", "ldap02")
+	n.got("ldap01")
+	n.drop = func(m Message) bool { return m.From == "ldap01" }
+	if o := n.wants("ldap02"); o.Got || o.Refused != "ldap01 didn't answer; this machine noted that ldap01 has the lease since "+
+		"2026-12-17 02:00:00, for patch #1, asked for by kabs, and hasn't heard that it is over" {
+		t.Errorf("got %+v", o)
+	}
+	n.done("ldap02")
+	n.drop = nil
+	n.done("ldap01")
+	n.pass(n.machines["ldap02"].Opens())
+	if o := n.wants("ldap02"); !o.Got {
+		t.Errorf("after the lease was over: %+v", o)
+	}
+}
+
 func TestNobodyAnswers(t *testing.T) {
 	n := newNet(t, "ldap01", "ldap02", "ldap03")
 	n.drop = func(m Message) bool { return m.From != "ldap01" }
@@ -481,6 +500,9 @@ func TestNotForThisMachine(t *testing.T) {
 		"by somebody with a line of their own": func(m *Message) { m.Lease.By = "kabs\nok" },
 		"by what isn't text":                   func(m *Message) { m.Lease.By = "kabs\x9b2J" },
 		"a lease from a machine outside":       func(m *Message) { m.Kind, m.From = Open, "web01" },
+		"for a run numbered 0":                 func(m *Message) { m.Lease.Run.Number = 0 },
+		"for a run past the highest number":    func(m *Message) { m.Lease.Run.Number = runner.MaxNumber + 1 },
+		"for a run whose number would wrap":    func(m *Message) { m.Kind, m.Lease.Run.Number = Open, 1<<64-1 },
 	} {
 		m, msg := fresh(), ask
 		change(&msg)

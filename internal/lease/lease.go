@@ -137,9 +137,11 @@ var (
 
 // sound says whether a lease that came in a message is one that a machine can have made. What is in it is shown to
 // people, and what a script or a terminal could take for more than text has no place there.
+//
+// The run's number counts too: a machine that has forgotten its lease numbers its next run of that job past it.
 func (l Lease) sound() bool {
-	return leaseID.MatchString(l.ID) && jobName.MatchString(l.Run.Job) && len(l.By) <= maxBy && utf8.ValidString(l.By) &&
-		!strings.ContainsFunc(l.By, func(c rune) bool { return !unicode.IsPrint(c) })
+	return leaseID.MatchString(l.ID) && jobName.MatchString(l.Run.Job) && l.Run.Number >= 1 && l.Run.Number <= runner.MaxNumber &&
+		len(l.By) <= maxBy && utf8.ValidString(l.By) && !strings.ContainsFunc(l.By, func(c rune) bool { return !unicode.IsPrint(c) })
 }
 
 // sound says the same of a message that came in, beside whom it is from and to.
@@ -353,7 +355,16 @@ func (m *Machine) Waits() string {
 		}
 	}
 	if mute := m.mute(); len(mute) > 0 {
-		all = slices.Insert(all, 0, strings.Join(mute, " and ")+" didn't answer")
+		said := []string{strings.Join(mute, " and ") + " didn't answer"}
+		// One that is silent may be down in the middle of its own run. Whoever reads this may think of taking it out of the
+		// group, and needs to know that first.
+		for _, o := range mute {
+			if l, ok := m.State.Notes[o]; ok {
+				said = append(said, fmt.Sprintf("this machine noted that %s has the lease since %s, %s, asked for by %s, and hasn't "+
+					"heard that it is over", o, l.Since.Local().Format(time.DateTime), l.Purpose(), l.By))
+			}
+		}
+		all = slices.Insert(all, 0, said...)
 	}
 	for _, o := range m.open() {
 		if m.yes[o] {
