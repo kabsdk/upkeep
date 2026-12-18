@@ -62,6 +62,9 @@ type Step struct {
 	Every   time.Duration      `json:"every,omitempty"` // when a failure is tried again, and until when; 0 for never
 	For     time.Duration      `json:"for,omitempty"`
 	Passes  int                `json:"passes,omitempty"` // how many times in a row it has to pass; 0 is once
+	// How many of the last commands are the group's shared checks, and the timeout of each: see share.
+	Shared       int           `json:"shared,omitempty"`
+	CheckTimeout time.Duration `json:"check_timeout,omitempty"`
 }
 
 func newPlan(j *agentconfig.Job) Plan {
@@ -93,9 +96,11 @@ type Run struct {
 	BootID  string       `json:"boot_id"`
 	Plan    Plan         `json:"plan"`
 	// The run that blocked the agent, if this one is to unblock it. The closing check is all that it runs.
-	Unblocks  *runner.RunID `json:"unblocks,omitempty"`
-	MaxOutput int64         `json:"max_output,omitempty"` // how many bytes of its output it keeps; 0 for all
-	Cut       int64         `json:"cut,omitempty"`        // how many were cut, once it has ended
+	Unblocks *runner.RunID `json:"unblocks,omitempty"`
+	// What it does for root, who works on the machine by hand, if it is no job's.
+	Hand      Hand  `json:"hand,omitempty"`
+	MaxOutput int64 `json:"max_output,omitempty"` // how many bytes of its output it keeps; 0 for all
+	Cut       int64 `json:"cut,omitempty"`        // how many were cut, once it has ended
 	// Whoever asked for it lets it reboot the machine whatever the reboot limit says.
 	IgnoreLimit bool `json:"ignore_reboot_limit,omitempty"`
 	// The reboot that an earlier run asked for, and that hadn't happened when this one began.
@@ -117,10 +122,14 @@ type Run struct {
 	Lost      time.Duration `json:"lost,omitempty"`      // how long it stood still since the step began, where that counts for its retry
 	Unwritten bool          `json:"unwritten,omitempty"` // its files couldn't be written at some time
 
-	Held      bool   `json:"held"`                 // the agent has the lease; on a single, the machine may be down
-	RebootBy  string `json:"reboot_by,omitempty"`  // the first step that asked for a reboot, which hasn't happened
-	AbortedBy string `json:"aborted_by,omitempty"` // who aborted it
-	Early     Result `json:"early,omitempty"`      // what it will have ended as, once things are put back
+	Held      bool    `json:"held"`                 // the agent has the lease; on a single, the machine may be down
+	Guard     Guard   `json:"guard,omitempty"`      // what it has to get past now, before anything else happens
+	Confirm   Confirm `json:"confirm,omitempty"`    // it has booted with the lease, and has to get past GuardBoot
+	Checking  bool    `json:"checking,omitempty"`   // the last command is a check for that, or before a reboot, and nobody has seen its end
+	Reboots   int     `json:"reboots,omitempty"`    // how often the agent has asked for the reboot, and the machine has come back with the same boot ID
+	RebootBy  string  `json:"reboot_by,omitempty"`  // the first step that asked for a reboot, which hasn't happened
+	AbortedBy string  `json:"aborted_by,omitempty"` // who aborted it
+	Early     Result  `json:"early,omitempty"`      // what it will have ended as, once things are put back
 
 	Result Result `json:"result,omitempty"` // empty while it runs
 	Why    string `json:"why,omitempty"`    // what made it end as it did
@@ -130,7 +139,8 @@ type Run struct {
 	Steps []StepRecord `json:"steps"` // what became of each step
 	Facts Facts        `json:"facts"`
 
-	noLease func() string              // why the agent can't take the lease now, or nothing if it can
+	group   group
+	checked time.Time                  // when the checks of its guard passed in this process, or those before a reboot; zero if they haven't
 	limit   func(now time.Time) string // why the machine may not reboot now, or nothing if it may
 	begun   bool                       // the running command, or the reboot, may have been started; if not, it can still be taken back
 	back    time.Time                  // when the agent took the run up again after it was away; zero if it wasn't
@@ -192,7 +202,8 @@ func (r *Run) closing() *string {
 	return &name
 }
 
-// action is what a run needs next: a command, the machine's reboot, or a while of waiting. None means that it has ended.
+// action is what a run needs next: a command, the machine's reboot, or a while of waiting. None means that it has ended, or
+// has to get past its Guard first.
 type action struct {
 	argv    []string
 	timeout time.Duration
@@ -207,7 +218,11 @@ func (r *Run) next(now time.Time) action {
 		r.because("nothing was checked, because job " + r.ID.Job + " has no closing check")
 		r.finish(Succeeded, now)
 	}
-	for r.Result == "" {
+	r.Guard = ""
+	if r.Hand != "" && r.Result == "" {
+		r.byHand(now)
+	}
+	for r.Result == "" && r.Guard == "" {
 		s := &r.Plan.Steps[r.Step]
 		if r.Try == 0 {
 			r.late(r.Began, now)
@@ -215,17 +230,8 @@ func (r *Run) next(now time.Time) action {
 				continue
 			}
 		}
-		if r.Phase == Forward && r.Step >= r.Plan.LeaseFrom && r.Step < r.Plan.LeaseTo && !r.leased() {
-			// Start asked this too, but the config may have changed since.
-			if why := r.noLease(); why != "" {
-				if r.Running {
-					r.takeBack()
-				}
-				r.Held = false // nothing has run with it, so there is nothing to check
-				r.endEarly(Deferred, fmt.Sprintf("step %s needs the lease, and %s", s.Name, why), now)
-				continue
-			}
-			r.Held = true
+		if r.guards(now) {
+			continue
 		}
 		if r.Try == 0 {
 			r.begin(now)
@@ -245,6 +251,9 @@ func (r *Run) next(now time.Time) action {
 			r.startTry(now)
 		}
 		left := s.Timeout - r.Used
+		if s.isShared(r.Next) { // each has its own
+			left = s.CheckTimeout
+		}
 		if !r.Running {
 			if left < time.Millisecond {
 				r.tryFailed("its commands together took longer than its timeout, "+show(s.Timeout), now)
@@ -267,7 +276,14 @@ func (r *Run) due(now time.Time) {
 	}
 	r.late(r.Began, now)
 	r.Began = now
-	if r.tooLate(now) || r.Next > 0 {
+	if r.tooLate(now) {
+		return
+	}
+	if r.unsure() || r.needsChecks(now) { // then next has it get past its guard first
+		r.takeBack()
+		return
+	}
+	if r.Next > 0 {
 		return
 	}
 	if r.Try == 1 {
@@ -369,7 +385,7 @@ func (r *Run) takeBack() {
 	}
 	r.Try--
 	r.Steps[r.Step].Tries = r.Try
-	if r.atReboot() { // the machine is still up, however often the agent has asked
+	if r.atReboot() { // the machine is still up, however often the agent has asked; Reboots says how often
 		r.Try = 0
 	}
 	if r.Try == 0 { // the step hasn't started
@@ -397,8 +413,12 @@ func (r *Run) begin(now time.Time) {
 
 func (r *Run) startTry(now time.Time) {
 	r.Try++
+	if r.atReboot() {
+		r.Try = r.Reboots + 1
+	}
 	r.Next, r.Used, r.Began, r.WaitUntil = 0, 0, now, time.Time{}
 	r.Steps[r.Step].Tries, r.Steps[r.Step].Warning = r.Try, ""
+	r.share()
 }
 
 // ended takes in how the running command ended. All of it counts from when it ended, which is a while ago if the agent
@@ -420,11 +440,8 @@ func (r *Run) ended(e runner.Exit, now time.Time) {
 	}
 	r.Used += max(0, now.Sub(r.Began))
 	r.Began = now
-	code := -1
-	if e.Exited {
-		code = e.Code
-	}
-	if code == runner.ExitReboot && r.RebootBy == "" {
+	code, isShared := exitCode(e), r.Plan.Steps[r.Step].isShared(r.Next)
+	if code == runner.ExitReboot && r.RebootBy == "" && !isShared {
 		r.RebootBy = r.Plan.Steps[r.Step].Name
 	}
 	if r.stops() {
@@ -445,7 +462,7 @@ func (r *Run) ended(e runner.Exit, now time.Time) {
 	}
 	// Past the point of no return, 11 says that there was nothing to do here. A check that decides whether the lease may
 	// be given back, and what puts things back, has to say that all is well.
-	fine := code == 0 || code == runner.ExitReboot || code == runner.ExitNothing && r.Phase == Forward && r.Step != r.Plan.Closing
+	fine := code == 0 || code == runner.ExitReboot && !isShared || code == runner.ExitNothing && r.Phase == Forward && r.Step != r.Plan.Closing
 	if rec := &r.Steps[r.Step]; fine && e.Note != "" {
 		rec.Warning = strings.TrimPrefix(rec.Warning+"; "+r.at(code, e.Note), "; ")
 	}
@@ -482,14 +499,30 @@ func (r *Run) where(now time.Time) string {
 	return s + ": "
 }
 
-// at says which command ended how: "command 04, /usr/libexec/upkeep/checks/tcp 127.0.0.1:636: exit code 1". Its number
-// is in the name of the file with its output.
+// exitCode is the exit code of a command, or -1 if it has none.
+func exitCode(e runner.Exit) int {
+	if e.Exited {
+		return e.Code
+	}
+	return -1
+}
+
+// at says how the command that the run is at ended.
 func (r *Run) at(code int, note string) string {
-	step := r.Plan.Steps[r.Step]
-	s := fmt.Sprintf("command %02d, %s: ", r.Command, showArgv(step.Run[r.Next]))
+	s := r.Plan.Steps[r.Step]
+	if s.isShared(r.Next) {
+		return "the shared check, " + ending(r.Command, s.Run[r.Next], "check_timeout is "+show(s.CheckTimeout), code, note)
+	}
+	return ending(r.Command, s.Run[r.Next], "the timeout of the step is "+show(s.Timeout), code, note)
+}
+
+// ending says which command ended how: "command 04, /usr/libexec/upkeep/checks/tcp 127.0.0.1:636: exit code 1". Its number
+// is in the name of the file with its output.
+func ending(number int, argv []string, timeout string, code int, note string) string {
+	s := fmt.Sprintf("command %02d, %s: ", number, showArgv(argv))
 	switch {
 	case code < 0 && note == runner.NoteTimedOut:
-		return s + "timed out; the timeout of the step is " + show(step.Timeout)
+		return s + "timed out; " + timeout
 	case code < 0:
 		return s + note
 	}
@@ -509,6 +542,8 @@ func (r *Run) at(code int, note string) string {
 // whyNot says why an exit code that can be fine isn't here.
 func (r *Run) whyNot(code int) string {
 	switch {
+	case r.Plan.Steps[r.Step].isShared(r.Next) && code > 0:
+		return ", and it passes only with 0"
 	case code != runner.ExitNothing && code != runner.ExitNotNow:
 		return ""
 	case r.Step == r.Plan.Closing:
@@ -568,7 +603,7 @@ func (r *Run) finishes() bool { return r.Plan.Steps[r.Step].Undo != 0 || r.isUnd
 
 // stops says whether an abort stops the command that is running.
 func (r *Run) stops() bool {
-	return r.AbortedBy != "" && (r.Phase == Forward && !r.finishes() || r.Unblocks != nil)
+	return r.AbortedBy != "" && (r.Phase == Forward && !r.finishes() || r.Unblocks != nil || r.Checking)
 }
 
 // unblocked says whether this run has unblocked the agent.
@@ -647,14 +682,6 @@ func (rec *StepRecord) failed(why string, now time.Time) {
 	rec.Failed, rec.Ended, rec.Note = true, now, why
 }
 
-// leased says whether the run has the lease and has started a command with it. Until then it asks for the lease again
-// before each command: the agent may have restarted with a config that puts the machine in a group. A reboot that was
-// skipped doesn't count.
-func (r *Run) leased() bool {
-	before := r.Steps[r.Plan.LeaseFrom:r.Step]
-	return r.Held && (r.touched() || slices.ContainsFunc(before, func(s StepRecord) bool { return s.Commands > 0 }))
-}
-
 // canTurnBack says whether what the run did can still be put back: the point of no return hasn't started a command.
 func (r *Run) canTurnBack() bool {
 	n := r.Plan.NoReturn
@@ -693,9 +720,9 @@ func (r *Run) endEarly(as Result, why string, now time.Time) {
 	if rec := &r.Steps[r.Step]; !rec.Started.IsZero() {
 		rec.Ended = now
 	}
-	r.WaitUntil = time.Time{}
+	r.WaitUntil, r.Guard = time.Time{}, ""
 	r.because(why)
-	if r.Unblocks != nil { // it has nothing to put back, and the check hasn't passed
+	if r.Unblocks != nil || r.Hand == Release { // it has nothing to put back, and the check hasn't passed
 		r.finish(as, now)
 		return
 	}
@@ -778,7 +805,7 @@ func (r *Run) abort(by string, now time.Time) (stop bool, err error) {
 		return !r.finishes(), nil
 	}
 	r.giveUp(now)
-	return false, nil
+	return r.Checking, nil
 }
 
 // giveUp ends an aborted run while nothing runs: it waits for a step's next try, or for room on the disk. If it waits in
@@ -802,13 +829,20 @@ func (r *Run) rebooted(bootID string, now time.Time) {
 	if r.Result != "" { // it had ended, and its boot ID says that the reboot it may still have needed has happened
 		return
 	}
-	const why = "the machine rebooted, and not because the agent rebooted it"
+	why := "the machine rebooted, and not because the agent rebooted it"
 	if r.Running && !r.begun {
 		r.takeBack()
 	}
 	started := r.Try > 0
-	r.BootID, r.Running, r.RebootBy, r.WaitUntil = bootID, false, "", time.Time{}
+	r.Held = r.Held || r.Guard == GuardLease // it may have got it since: this may be a backup
+	r.BootID, r.Running, r.RebootBy, r.WaitUntil, r.Guard, r.Checking = bootID, false, "", time.Time{}, "", false
 	switch {
+	case r.Hand != "": // root looks at the machine anyway
+		if r.Hand == Take && r.Held {
+			why += ", and may have had the lease"
+		}
+		r.because(why)
+		r.finish(Failed, now)
 	case started:
 		r.Steps[r.Step].failed(why, now)
 		r.failed(r.where(now)+why, r.Held, now)

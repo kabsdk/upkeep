@@ -70,6 +70,7 @@ func (r *Run) news(now time.Time) []Event {
 		case rec == was.Steps[i]:
 		case rec.Failed && !(was.Steps[i].Failed && rec.Ended.Equal(was.Steps[i].Ended)):
 			add(name, true, "step %s failed after %s: %s", name, show(rec.Ended.Sub(rec.Started)), rec.Note)
+		case rec.Passed && r.Plan.Steps[i].Reboot != "" && was.Steps[i].Passed && rec.Note == was.Steps[i].Note: // only another warning
 		case rec.Passed && r.Plan.Steps[i].Reboot != "":
 			add(name, false, "step %s: %s", name, rec.Note)
 		case rec.Passed && !(was.Steps[i].Passed && rec.Ended.Equal(was.Steps[i].Ended)):
@@ -88,16 +89,7 @@ func (r *Run) news(now time.Time) []Event {
 		}
 	case !r.WaitUntil.IsZero() && (was.WaitUntil.IsZero() || r.Command != was.Command):
 		add(s.Name, true, "step %s: %s; the next try is in %s", s.Name, r.Steps[r.Step].Note, show(r.WaitUntil.Sub(now)))
-	case r.Running && r.atReboot():
-		if !was.Running || !was.atReboot() || r.Try != was.Try {
-			why := ""
-			if r.RebootBy != s.Name {
-				why = ", because " + r.rebootAsked() + " asked for it"
-			}
-			add(s.Name, false, "step %s: the agent asks systemd to reboot the machine%s. The run goes on after the boot", s.Name, why)
-			all[len(all)-1].Reboots = true
-		}
-	case r.Running && (!was.Running || r.Command != was.Command):
+	case r.Running && !r.atReboot() && (!was.Running || r.Command != was.Command):
 		what := "step " + s.Name
 		if r.Try > 1 {
 			what += fmt.Sprintf(", try %d", r.Try)
@@ -134,6 +126,10 @@ func WithWarning(steps []string) string {
 // verdict is a run's last event. left is what blocks the agent after it, if anything does.
 func (r *Run) verdict(now time.Time, left *Block) Event {
 	e := Event{Run: r.ID, At: now, Result: r.Result, Bad: r.Result == Failed || r.Result == Blocked, Unblocks: r.Unblocks}
+	if r.Hand != "" {
+		e.Text = r.handVerdict()
+		return e
+	}
 	e.Text = fmt.Sprintf("%s after %s%s", r.Result, show(r.Ended.Sub(r.Started)), WithWarning(r.warned()))
 	if r.unblocked() && left != nil { // whoever asked wants to know whether the agent takes every job again
 		e.Bad, e.Result, e.StillBlocks = true, Blocked, &left.Run

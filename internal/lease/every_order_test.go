@@ -308,7 +308,7 @@ func (s *search) goesOn(nodes [3]uint32, members []string) bool {
 			if out.Got {
 				return to == who
 			}
-			if out.Forgot { // somebody looks at it
+			if out.Forgot != nil { // somebody looks at it
 				out.Send = append(out.Send, to.Done().Send...)
 				if to == who {
 					if looked++; looked == len(members) {
@@ -441,6 +441,8 @@ func TestEveryOrder(t *testing.T) {
 		{"a third member joins", trial{asks: []int{1, 1, 1}, joins: true}},
 		{"a third member joins, and one loses its files", trial{asks: []int{2, 0, 1}, losses: 1, joins: true}},
 		{"a third member joins, and one boots and loses its files", trial{asks: []int{1, 0, 1}, losses: 1, boots: 1, joins: true}},
+		// Not if it loses its files: nobody else knows of the lease that it had alone.
+		{"a single and another one become a group", trial{asks: []int{2, 2}, boots: 2, joins: true}},
 		{"a third member joins, and one is restored", trial{asks: []int{1, 0, 1}, losses: 1, restores: true, joins: true}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -471,7 +473,7 @@ func TestEveryOrderFinds(t *testing.T) {
 		}},
 		{"a machine says of a lease that it doesn't know that it is over", trial{asks: []int{2, 1}, losses: 1},
 			func(before State, after *Machine, msg Message, out *Out) {
-				if out.Forgot && msg.Kind == Open {
+				if out.Forgot != nil && msg.Kind == Open {
 					after.State, after.yes, after.waits = before, map[string]bool{}, map[string]string{}
 					*out = Out{Send: []Message{after.message(Over, msg.From, msg.Lease)}}
 				}
@@ -512,7 +514,7 @@ func TestEveryOrderFinds(t *testing.T) {
 			}
 		}},
 		{"a machine forgets the lease that it only asked for", trial{asks: []int{2, 1, 1}, losses: 1}, func(before State, after *Machine, msg Message, out *Out) {
-			if out.Forgot && msg.Kind == Open && before.Mine != nil {
+			if out.Forgot != nil && msg.Kind == Open && before.Mine != nil {
 				after.State.Instead = slices.DeleteFunc(after.State.Instead, func(id string) bool { return id == before.Mine.ID })
 				out.Send = after.Asks()
 			}

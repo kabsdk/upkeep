@@ -27,6 +27,9 @@ const upkeepUsage = `Usage, as root:
   upkeep watch      show the output of the job that is running, until it ends
   upkeep abort      stop the job that is running, and put back what it did
   upkeep unblock    run the closing check of the job that blocked the agent; if it passes, the agent takes every job again
+  upkeep lease      show whether this machine has its group's lease, and which other member may have it
+  upkeep lease take      take it to work on the machine by hand, so that no other member goes down for a job meanwhile
+  upkeep lease release   give it back, once the group's shared checks pass
   upkeep status     show what is running, whether the agent is blocked or the machine needs a reboot, and how each job ended last
   upkeep version    print the version
 
@@ -34,11 +37,15 @@ It ends with exit code 0 if that went well, 1 if it didn't or was refused, and 2
 stopped answering, as when the job reboots the machine.
 `
 
-const ignoreLimit = "--ignore-reboot-limit"
+const (
+	ignoreLimit  = "--ignore-reboot-limit"
+	leaseCommand = "lease"
+)
 
 // upkeep is the command for root on the machine. It asks the agent on its local socket, and decides nothing itself.
 func upkeep(args []string, stdout, stderr io.Writer) int {
 	var req agent.Request
+	show := showStatus
 	asked := strings.Join(args, " ")
 	if i := slices.Index(args, ignoreLimit); len(args) == 3 && args[0] == agent.DoRun && i > 0 {
 		args, req.IgnoreLimit = slices.Delete(slices.Clone(args), i, i+1), true
@@ -48,6 +55,10 @@ func upkeep(args []string, stdout, stderr io.Writer) int {
 		req.Do, req.Job = agent.DoRun, args[1]
 	case len(args) == 1 && slices.Contains([]string{agent.DoWatch, agent.DoAbort, agent.DoUnblock, agent.DoStatus}, args[0]):
 		req = agent.Request{Do: args[0]}
+	case len(args) == 1 && args[0] == leaseCommand:
+		req.Do, show = agent.DoStatus, showLease
+	case len(args) == 2 && args[0] == leaseCommand && (args[1] == agent.DoTake || args[1] == agent.DoRelease):
+		req.Do = args[1]
 	case len(args) == 1 && (args[0] == "version" || args[0] == "--version"):
 		fmt.Fprintln(stdout, "upkeep", version.Version)
 		return 0
@@ -55,7 +66,7 @@ func upkeep(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprint(stdout, upkeepUsage)
 		return 0
 	default:
-		if len(args) > 0 && !slices.Contains([]string{agent.DoRun, agent.DoWatch, agent.DoAbort, agent.DoUnblock, agent.DoStatus, "version", "help"}, args[0]) {
+		if len(args) > 0 && !slices.Contains([]string{agent.DoRun, agent.DoWatch, agent.DoAbort, agent.DoUnblock, agent.DoStatus, leaseCommand, "version", "help"}, args[0]) {
 			fmt.Fprintf(stderr, "upkeep: there is no command %q\n", args[0])
 		}
 		fmt.Fprint(stderr, upkeepUsage)
@@ -67,11 +78,11 @@ func upkeep(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return ask(ctx, agentconfig.Socket, req, stdout, stderr)
+	return ask(ctx, agentconfig.Socket, req, show, stdout, stderr)
 }
 
-// ask asks the agent, and shows its answer until the run has ended.
-func ask(ctx context.Context, socket string, req agent.Request, stdout, stderr io.Writer) int {
+// ask asks the agent, and shows its answer until the run has ended. show is for its status.
+func ask(ctx context.Context, socket string, req agent.Request, show func(io.Writer, agent.Status), stdout, stderr io.Writer) int {
 	run, code, reboots := "", 1, false
 	err := agent.Ask(ctx, socket, req, func(m agent.Message) {
 		switch m.Kind {
@@ -108,6 +119,8 @@ func ask(ctx context.Context, socket string, req agent.Request, stdout, stderr i
 			starts = "If " + req.Job + " hasn't started yet, it won't now. To see whether it has: sudo upkeep status\n"
 		case agent.DoUnblock:
 			starts = "If the unblock hasn't started yet, it won't now. To see whether it has: sudo upkeep status\n"
+		case agent.DoTake, agent.DoRelease:
+			starts = "If that hasn't started yet, it won't now. To see whether the machine has the lease: sudo upkeep lease\n"
 		case agent.DoAbort:
 			starts = "It may still abort the job once it answers again. If the agent restarts first, abort it again\n"
 		}
@@ -157,9 +170,68 @@ func wanted(req agent.Request, as jobs.Result) bool {
 	return req.Do == agent.DoAbort && as == jobs.Aborted
 }
 
-// show prints the agent's status.
-func show(to io.Writer, s agent.Status) {
-	at := func(t time.Time) string { return t.Local().Format(time.DateTime) }
+func at(t time.Time) string { return t.Local().Format(time.DateTime) }
+
+// leaseLines say what the agent knows of its group's lease, beginning with this machine. blocked is what blocks it.
+func leaseLines(l jobs.Lease, blocked []jobs.Block) (lines []string) {
+	switch m := l.Mine; {
+	case l.Group == "" && m != nil:
+		lines = append(lines, fmt.Sprintf("this machine is in no group any more, and root has the lease since %s, %s, asked for by %s. Until it is over, "+
+			"no job runs that needs it", at(m.Since), m.Purpose(), plain(m.By)))
+	case m == nil:
+		lines = append(lines, "this machine doesn't have the lease of group "+l.Group)
+	case l.Held && l.Checks == jobs.ChecksRun:
+		lines = append(lines, fmt.Sprintf("this machine has every other member's yes to the lease of group %s, %s, asked for by %s, and checks now whether "+
+			"they are well. Don't start yet", l.Group, m.Purpose(), plain(m.By)))
+	case l.Held:
+		lines = append(lines, fmt.Sprintf("this machine has the lease of group %s since %s, %s, asked for by %s", l.Group, at(m.Since), m.Purpose(), plain(m.By)))
+	case l.Again:
+		lines = append(lines, fmt.Sprintf("this machine had the lease of group %s, %s, asked for by %s, before it booted, joined the group or lost its files. "+
+			"It isn't sure of it, and asks the others again: %s", l.Group, m.Purpose(), plain(m.By), plain(l.Waits)))
+	default:
+		lines = append(lines, fmt.Sprintf("this machine asks for the lease of group %s, %s: %s", l.Group, m.Purpose(), plain(l.Waits)))
+	}
+	if m := l.Mine; m != nil && m.ByHand() {
+		switch {
+		case len(blocked) > 0:
+			lines = append(lines, "the agent is blocked too, by "+blocked[0].Run.Title()+". The machine keeps the lease until you have run both, in this order: "+
+				"sudo upkeep unblock, and then sudo upkeep lease release")
+		case !l.Held && l.Again:
+			lines = append(lines, "don't go on before this says that the machine has it. Or give it up: sudo upkeep lease release")
+		case !l.Held || l.Checks == jobs.ChecksRun:
+		case l.Checks == jobs.ChecksCut:
+			lines = append(lines, "but the checks of the other members were cut off, so nobody knows whether they are well. Before you take this one down: "+
+				"sudo upkeep lease release, and then sudo upkeep lease take")
+		default:
+			lines = append(lines, "when the machine is well again: sudo upkeep lease release")
+		}
+	}
+	for _, o := range l.Others {
+		lines = append(lines, fmt.Sprintf("another member may have it: %s, since %s, %s, asked for by %s. This machine said yes to that, and hasn't heard "+
+			"that it is over", o.Member, at(o.Since), o.Purpose(), plain(o.By)))
+	}
+	if l.Mute != "" {
+		lines = append(lines, "this machine answers no other member, so none of them gets the lease: "+plain(l.Mute))
+	}
+	if l.Down != "" {
+		lines = append(lines, plain(l.Down))
+	}
+	return lines
+}
+
+// showLease prints what the agent knows of its group's lease.
+func showLease(to io.Writer, s agent.Status) {
+	if s.Lease == nil {
+		fmt.Fprintln(to, "This machine is in no group, so there is no lease.")
+		return
+	}
+	for _, l := range leaseLines(*s.Lease, s.Blocked) {
+		fmt.Fprintln(to, strings.ToUpper(l[:1])+l[1:])
+	}
+}
+
+// showStatus prints the agent's status.
+func showStatus(to io.Writer, s agent.Status) {
 	if r := s.Running; r == nil {
 		fmt.Fprintln(to, "Running:  nothing")
 	} else {
@@ -202,15 +274,27 @@ func show(to io.Writer, s agent.Status) {
 	if len(s.Blocked) > 0 && (s.Running == nil || s.Running.Unblocks == nil) {
 		fmt.Fprintln(to, "          "+jobs.ThenUnblock)
 	}
+	if s.Lease != nil {
+		for i, l := range leaseLines(*s.Lease, s.Blocked) {
+			fmt.Fprintln(to, []string{"Lease:    ", "          "}[min(i, 1)]+l)
+		}
+	}
 	if p := s.Reboot; p != nil {
 		fmt.Fprintf(to, "Reboot:   pending since %s, asked for by step %s of %s\n", at(p.Since), p.Step, p.Run.Title())
-		switch {
+		switch l, first := s.Lease, ""; {
 		case s.Running != nil: // a reboot would cut it off
-		case len(s.Blocked) > 0:
+		case l != nil && !l.Held && (l.Mine != nil || len(s.Blocked) > 0):
+			fmt.Fprintln(to, "          Don't do it before the machine has the lease: another member may be down")
+		case len(s.Blocked) > 0 || l != nil && l.Held:
 			fmt.Fprintln(to, "          To do it now: sudo systemctl reboot")
+		case l != nil && l.Down != "":
+			fmt.Fprintln(to, "          The machine can't ask for the lease. To do it now, see that every other member is well, and then: sudo systemctl reboot")
 		default:
+			if l != nil {
+				first = "sudo upkeep lease take, and then "
+			}
 			fmt.Fprintln(to, "          The next run that gets to a reboot step does it. To do it now: sudo upkeep run JOB --ignore-reboot-limit,\n"+
-				"          with a job that has one, or sudo systemctl reboot")
+				"          with a job that has one, or "+first+"sudo systemctl reboot")
 		}
 	}
 	if s.Changed != "" {

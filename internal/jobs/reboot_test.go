@@ -189,7 +189,7 @@ func TestNoRebootAgain(t *testing.T) {
 				"a reboot is still needed: step reboot asked for it, and the run ended before its reboot step", "pre-check post-check"},
 		{"it is in a group by now", "reboot", time.Minute, func(m *machine) {
 			m.cfg.Group = &agentconfig.Group{Name: "app", Members: []string{"app01.example.com", "app02.example.com"}}
-		}, Deferred, "step reboot needs the lease, and this version of the agent can't take the lease of group app yet; ", "pre-check"},
+		}, Deferred, "step reboot needs the lease, and " + noConnection + "; ", "pre-check"},
 	} {
 		synctest.Test(t, func(t *testing.T) {
 			m := newMachine(t)

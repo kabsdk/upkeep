@@ -54,6 +54,8 @@ argument_specs:
           - Beside its steps, remote set to false lets only root on the machine start the job. remote_limit says when the
             Upkeep server may, with a window, such as "22:00-06:00" in the machine's local time, and a min_interval, such as
             16h since its last run began. It also binds people in the UI. Without it the server may at any time.
+          - In a group, the last step with the lease has to be a check with a retry, the closing check. It says that the next
+            member may go. No job can be named lease.
           - A step's retry has every, for and stable. stable is how long the step has to go on passing. The closing check in a
             group has 1 minute, and 0s turns that off.
           - Each command is a list, the program's absolute path and then its arguments, such as

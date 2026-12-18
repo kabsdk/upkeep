@@ -234,7 +234,8 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       If you forget it on such a step, two members can go down at once. <a href="#check-config">check-config</a> asks
       where a mark looks forgotten, but only you can know.</p>
     <p>Let the last step with the lease be a check, with <code>retry</code>. It is the <b>closing check</b>: it decides whether the next member
-      may go, so it passes only with exit 0 or 10. There, 11 and 12 are failures.</p>
+      may go, so it passes only with exit 0 or 10. There, 11 and 12 are failures. In a group, a job with the lease that has
+      none is refused.</p>
     <p id="stable">A service may come up, pass its check and fail a moment later. So in a group the closing check has to go on
       passing for a minute: with a try every 30 seconds, three times in a row. A failure starts the count again. Write
       <code>stable: 5m</code> in its <code>retry</code> for longer, or <code>0s</code> for one pass. Any other step, and a
@@ -244,8 +245,8 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <tr><th>When</th><th>What happens</th><th>If it fails</th></tr>
       <tr><td>Before the first step with the lease, in a group</td><td>It asks every other member for the lease. Once it has it, the peer and shared checks</td><td>Deferred, and the lease is over: nothing was changed</td></tr>
       <tr><td>Before a reboot</td><td>The <a href="#reboots">reboot limit</a>, and in a group the peer checks again</td><td>Only the reboot is skipped. The steps after it run as usual, and the result is "reboot pending"</td></tr>
-      <tr><td>After a reboot</td><td>In a group, it first asks every member for the lease again: the machine may have been restored from a backup. Then it carries on with the next step</td><td>Another member has the lease: Blocked. Somebody doesn't answer within a minute: it goes on if the machine was back within <code>boot_timeout</code>, and otherwise waits that long once more, and is Blocked. Still up <code>boot_timeout</code> after it asked for the reboot, and the agent still runs: Blocked</td></tr>
-      <tr><td>After the last step with the lease, in a group</td><td>The shared checks, retried with that step. Then the lease is over</td><td>Blocked</td></tr>
+      <tr><td>After a reboot</td><td>In a group, it first asks every member for the lease again: the machine may have been restored from a backup. Then it carries on with the next step</td><td>Another member has the lease: Blocked. Somebody doesn't answer within a minute: it goes on if the machine was back within <code>boot_timeout</code>, and otherwise waits that long once more, and is Blocked. So it does if a member knows of a third one's lease that may still be on. Still up <code>boot_timeout</code> after it asked for the reboot, and the agent still runs: Blocked</td></tr>
+      <tr><td>After the closing check, in a group</td><td>The shared checks, tried again together with it. Then the lease is over</td><td>Blocked</td></tr>
     </table></div>
     <p>An agent runs one job at a time, and refuses another meanwhile. A job with <code>remote: false</code> beside its
       steps can only be started by root on the machine. Use it for a job that does harm at the wrong moment, such as
@@ -405,7 +406,8 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       it. The next run that gets to a reboot step does it, also if its own steps didn't ask for one. Until then, a
       run of a job with a reboot step ends as "reboot pending" and not as "succeeded" or "nothing to do".</p>
     <p><b>If the machine is back later than <code>boot_timeout</code>,</b> 15 minutes by default, the run goes on, with a
-      warning that says how long it was away. The closing check decides whether the machine is well. If it is still up
+      warning that says how long it was away. The closing check decides whether the machine is well. In a group, every other
+      member has to answer first, or the agent is blocked: see <a href="#groups">Groups and leases</a>. If it is still up
       that long after the agent asked for the reboot, the agent is blocked, if it still runs: see
       <a href="#failures">when something fails</a>.</p>
   </div>
@@ -438,6 +440,9 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
   <p>A group says who may never be down together. Put all machines in one group that mustn't be down at the same time,
     whatever runs on them, such as Kubernetes nodes and the Ceph nodes that hold their disks. The same group block is in
     every member's config:</p>
+  <p class="note">An agent that you install now can't take the lease of a group yet, so it refuses every job that needs it,
+    and <code>upkeep lease take</code>. For that it has to reach the other members through the Upkeep server, which comes with
+    a later increment: see <a href="#status">Status</a>. A single runs every job.</p>
 <pre><code>group:
   name: ldap
   members:
@@ -461,9 +466,11 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       each before the next job runs.</li>
     <li><b>A machine that is gone for good</b> is taken out of <code>members</code> on the others. In a group of two, take
       the whole group block out of the one that is left, and put it back when the other is there again.</li>
-    <li><b>Before you work on a member by hand,</b> take the lease: <code>sudo upkeep lease take</code>. It is refused if
+    <li><b>Before you work on a member by hand,</b> take the lease: <code>sudo upkeep lease take</code>. It tells you if
       another member has it or isn't healthy. Until <code>sudo upkeep lease release</code>, no job takes another member
-      down. If you reboot the machine, wait until <code>sudo upkeep lease</code> says that it has the lease again.</li>
+      down. If you reboot the machine, wait until <code>sudo upkeep lease</code> says that it has the lease again. The
+      release runs the shared checks, and the machine keeps the lease if one fails. If a job blocked the agent as well,
+      run <code>sudo upkeep unblock</code> first.</li>
     <li><b>Agents never connect to each other.</b> Lease messages travel over the streams already open, signed by
       their sender. The server routes them and can't forge one.</li>
     <li><b>Members must agree.</b> Every lease message has a hash of the group block. If one member's block differs, no
@@ -525,6 +532,8 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <tr><td><code>upkeep abort</code></td><td>Stops that job, and shows how it puts things back</td></tr>
       <tr><td><code>upkeep unblock</code></td><td>Runs the closing check of the job that blocked the agent, and unblocks it if that passes</td></tr>
       <tr><td><code>upkeep status</code></td><td>What is running, why it doesn't get on if it doesn't, whether the agent is blocked and why, whether the machine still needs a reboot, and how each job ended last</td></tr>
+      <tr><td><code>upkeep lease</code></td><td>Whether this machine has its <a href="#groups">group's lease</a>, since when and for what, and which other member may have it</td></tr>
+      <tr><td><code>upkeep lease take</code>, <code>release</code></td><td>Takes the lease before you work on the machine by hand, and gives it back afterwards</td></tr>
     </table></div>
 <pre><code>$ sudo upkeep run patch
 02:00:00 patch #15 started, asked for by kabs as root
@@ -777,6 +786,13 @@ $ sudo upkeep-agent check-config
   <ul>
     <li><b>The Upkeep server is down.</b> Nothing new starts. A running job finishes, a rebooted agent carries on by
       itself, and output is kept until the server is back. Nobody gets a lease until then.</li>
+    <li><b>A run is Deferred, because a member didn't answer.</b> Nobody goes down while a member is silent, because it may
+      be down. See whether it is up and its agent runs, with <code>sudo upkeep status</code> on it. If its disk is full, that
+      says so. If it is gone for good, take it <a href="#groups">out of the group</a>.</li>
+    <li><b>An agent is blocked, because another member has the lease.</b> The machine was away for long, or restored from a
+      backup, and the other one has gone down meanwhile. Don't take this one down before that is over:
+      <code>sudo upkeep lease</code> on the other one says what it is for. Then look at this one, and run
+      <code>upkeep unblock</code>.</li>
     <li><b>An agent loses its connection.</b> The UI shows it at once. A planned reboot shows as "rebooting" until
       <code>boot_timeout</code> runs out.</li>
     <li><b>The agent itself restarts mid-job.</b> The command keeps running in its own unit, and the agent finds it
@@ -830,7 +846,7 @@ $ sudo upkeep-agent check-config
     <tr><td>Reboots <span class="tag built">done</span></td><td>The reboot limit, carrying on after the boot, and reboots that are still needed</td></tr>
     <tr><td>The lease, as a protocol <span class="tag built">done</span></td><td>How members say yes to each other, with a test that tries every order of events</td></tr>
     <tr><td>Limits and health <span class="tag built">done</span></td><td>How often the server may start a job, and checks that have to stay well for a while</td></tr>
-    <tr><td>Groups in the agent</td><td>The lease around a run, the peer and shared checks, and taking the lease by hand</td></tr>
+    <tr><td>Groups in the agent <span class="tag built">done</span></td><td>The lease around a run, the peer and shared checks, and taking the lease by hand</td></tr>
     <tr><td>Certificates, connection</td><td>The agents' keys, and an Upkeep server that passes messages on</td></tr>
     <tr><td>Metrics, the first pair</td><td>Alerts, and the trial on two load balancers</td></tr>
     <tr><td>Runs, schedules, UI</td><td>Jobs requested by name with live output; schedules; the UI</td></tr>

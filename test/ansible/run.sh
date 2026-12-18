@@ -9,7 +9,8 @@
 #   3. A job whose script isn't there fails the run with the agent's own message, at its field, in check mode too, and
 #      the installed config stays as it was.
 #   4. Settings that would overwrite what the role writes are refused before anything changes.
-#   5. A new job changes the config, and the agent accepts it. An agent that runs with an older config or service, because
+#   5. A group's job without a closing check is refused, and the old config stays. A new job changes the config, and the
+#      agent accepts it. An agent that runs with an older config or service, because
 #      a run was cut off before the restart, or that hangs, is restarted by the next one.
 #   6. A command argument Ansible's YAML 1.1 turns into a number (22:00 is 1320), a template that gives a number, and
 #      a job named on (true in YAML 1.1) are refused, each naming what to quote. So is default(omit) beside a job's steps.
@@ -217,18 +218,27 @@ grep -q 'upkeep_agent_settings sets agent_name' "$work/4.log" || { cat "$work/4.
 ok "4: settings can't overwrite what the role writes"
 
 # 5. A new job. In check mode the run shows that a step lacks the lease, and what the agent warns about.
-forgot='{"upkeep_agent_jobs": {"patch": {"steps": [{"name": "patch", "run": ["/usr/libexec/upkeep/jobs/dnf-patch"]}, {"name": "reboot", "lease": true, "reboot": "if_requested"}]}}}'
+forgot='{"upkeep_agent_jobs": {"patch": {"steps": [{"name": "patch", "run": ["/usr/libexec/upkeep/jobs/dnf-patch"]}, {"name": "reboot", "lease": true, "reboot": "if_requested"}, {"name": "post-check", "lease": true, "run": ["/usr/libexec/upkeep/checks/tcp", "127.0.0.1:443"], "timeout": "2m", "retry": {"every": "30s", "for": "15m"}}]}}}'
 play "$work/5c.log" --check -e "$forgot" || { cat "$work/5c.log"; fail "5: the run in check mode failed"; }
-grep -q 'patch  patch; with the lease: reboot (if requested)' "$work/5c.log" || { cat "$work/5c.log"; fail "5: check mode doesn't show which steps hold the lease"; }
+grep -q 'patch  patch; with the lease: reboot (if requested), post-check (until well for 1m)' "$work/5c.log" || { cat "$work/5c.log"; fail "5: check mode doesn't show which steps hold the lease"; }
 grep -q 'warning: jobs.patch.steps\[reboot\]: only steps without the lease can ask for this reboot' "$work/5c.log" || { cat "$work/5c.log"; fail "5: check mode doesn't show the agent's warnings"; }
-jobs5='{"upkeep_agent_jobs": {"find-updates": {"steps": [{"name": "list-updates", "run": ["/usr/libexec/upkeep/jobs/dnf-check"]}]}, "update": {"steps": [{"name": "patch", "lease": true, "run": ["/usr/libexec/upkeep/jobs/dnf-patch"]}, {"name": "reboot", "lease": true, "reboot": "always"}, {"name": "post-check", "lease": true, "run": ["/usr/libexec/upkeep/checks/tcp", "127.0.0.1:443"]}]}}}'
+# In a group, nothing would say that the next member may go. Before, the agent only warned about that.
+before=$(config_sum)
+unchecked='{"upkeep_agent_jobs": {"update": {"steps": [{"name": "patch", "lease": true, "run": ["/usr/libexec/upkeep/jobs/dnf-patch"]}, {"name": "reboot", "lease": true, "reboot": "always"}]}}}'
+if play "$work/5n.log" -e "$unchecked"; then
+	fail "5: a group's job without a closing check was installed"
+fi
+grep -q 'jobs.update.steps\[reboot\]: .*A job of a group needs such a check' "$work/5n.log" || { cat "$work/5n.log"; fail "5: no message for a job without a closing check"; }
+[ "$(config_sum)" = "$before" ] || fail "5: the installed config changed"
+[ "$(pid)" = "$was" ] || fail "5: the agent was restarted"
+jobs5='{"upkeep_agent_jobs": {"find-updates": {"steps": [{"name": "list-updates", "run": ["/usr/libexec/upkeep/jobs/dnf-check"]}]}, "update": {"steps": [{"name": "patch", "lease": true, "run": ["/usr/libexec/upkeep/jobs/dnf-patch"]}, {"name": "reboot", "lease": true, "reboot": "always"}, {"name": "post-check", "lease": true, "run": ["/usr/libexec/upkeep/checks/tcp", "127.0.0.1:443"], "timeout": "2m", "retry": {"every": "30s", "for": "15m"}}]}}}'
 play "$work/5.log" -e "$jobs5" ||
 	{ cat "$work/5.log"; fail "5: the run failed"; }
 [ "$(changed "$work/5.log")" = 2 ] || { cat "$work/5.log"; fail "5: want exactly two changes, the config and the restart"; }
 [ "$(pid)" != "$was" ] || fail "5: the agent still runs with the old config"
 out=$(upkeep run update) && fail "5: a member of a group ran a job that needs the lease: $out"
 grep -q "update needs the lease, and this version of the agent can't take the lease of group web yet" <<<"$out" || fail "5: upkeep run said: $out"
-docker exec "$name" upkeep-agent check-config | grep -q 'update        with the lease: patch, reboot, post-check; point of no return: patch; the Upkeep server may start it at any time$' || fail "5: the new job isn't there"
+docker exec "$name" upkeep-agent check-config | grep -q 'update        with the lease: patch, reboot, post-check (until well for 1m); point of no return: patch; the Upkeep server may start it at any time$' || fail "5: the new job isn't there"
 # The same config, and an agent that started with another one, as when a run is cut off before the restart.
 docker exec "$name" sh -c 'cd /etc/upkeep && cp -p agent.yaml /root/ && echo "# by hand" >>agent.yaml && systemctl restart upkeep-agent && cp -p /root/agent.yaml .'
 grep -q '^Changed:  /etc/upkeep/agent.yaml' <<<"$(upkeep status)" || fail "5: upkeep status said: $(upkeep status)"

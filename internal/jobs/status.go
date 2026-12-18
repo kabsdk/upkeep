@@ -14,6 +14,7 @@ import (
 type Status struct {
 	Running *Running       `json:"running,omitempty"`
 	Blocked []Block        `json:"blocked,omitempty"` // by what, if it is; upkeep unblock takes the first
+	Lease   *Lease         `json:"lease,omitempty"`   // nil on a machine that is in no group
 	Reboot  *PendingReboot `json:"reboot,omitempty"`  // the one that the machine still needs, if it does
 	Jobs    []LastRun      `json:"jobs"`              // every job of the config, by name
 }
@@ -55,7 +56,7 @@ type LastRun struct {
 func (e *Engine) Status() (Status, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	s := Status{Blocked: slices.Clone(e.agent.Blocked), Reboot: e.agent.Reboot}
+	s := Status{Blocked: slices.Clone(e.agent.Blocked), Reboot: e.agent.Reboot, Lease: e.leaseStatus()}
 	if c := e.agent.Current; c != nil {
 		id := c.RunID
 		s.Running = &Running{Run: id, Stuck: e.stuck}

@@ -13,6 +13,9 @@
 - The closing check in a group has to go on passing for 1 minute, also with a config that hasn't changed. `stable: 0s` in its
   `retry` turns that off.
 - The agent warns about a group without a `peer_check`. `peer_check: []` says that it has none on purpose.
+- **The agent refuses a group's job that needs the lease and has no closing check.** It only warned before. Make the last step
+  with the lease a check with a `retry`, such as `post-check` in the README. It also refuses a job named `lease`: rename that
+  one, and if it has blocked a machine, run `upkeep unblock` there first.
 - The role also shows each job as the agent reads it when only the program changed. It names a key of a job or its
   `remote_limit` that is `default(omit)`.
 - A job with a reboot step reboots the machine now, also while a play runs on it: see the README. On AlmaLinux and its like

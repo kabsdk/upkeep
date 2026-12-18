@@ -4,6 +4,18 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+- Groups in the agent: before its first step with the lease, a run asks every other member for it, and then runs the peer and
+  shared checks. The peer checks run again before a reboot. After a boot it asks for the lease again. The shared checks run
+  with the closing check, and then the lease is over. **No installed agent can do this yet:** without a connection to an
+  Upkeep server, jobs with the lease are still refused in a group.
+- `upkeep lease take` and `upkeep lease release`, for work on a member by hand (decision 33), and `upkeep lease`, which shows
+  whether the machine has the lease and which other member may have it. `upkeep status` shows that as well.
+- **`check-config` refuses a job of a group that needs the lease and has no closing check** (decision 37). It only warned. It
+  also refuses a job named `lease`, as the runs of `upkeep lease` have that name. If such a job has blocked a machine, unblock
+  it before the update.
+- For a reboot that is still needed, `upkeep status` says how to do it without taking down a second member of the group.
+- The agent has a new file, `/var/lib/upkeep/lease.json`, also on a single. If it can't be read, the agent doesn't start.
+- The job log says that the machine reboots once nothing keeps it from that any more. It said so before it had looked.
 - `remote_limit` beside a job's steps is when the Upkeep server may start it: a `window`, and a `min_interval` since the job's
   last run began (decision 35). Root can start it at any time. `check-config` shows it, and says "at any time" for a job
   without one.
@@ -16,12 +28,12 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
   longer. `upkeep status` and the job log
   say how many times it has passed.
 - `check-config` warns about a group without a `peer_check`, and about a peer check without `{peer}`.
-- Decided, and built as a protocol that no agent uses yet: a group's lease is every other member's yes (decision 31). There
+- A group's lease is every other member's yes (decision 31). There
   is no keeper and no `upkeep lease clear` any more. A machine that is restored from a backup while it has the lease no
   longer lets another one go down, also if a new member joins at the same time. After a boot, a machine that had the lease
   asks for it again. A test tries every order of events, and checks that the group never gets stuck.
-- Decided, and not built yet: the part of the agent that talks to the network isn't root (decision 32), root can take the
-  lease to work by hand (decision 33), and groups come before the UI and have to prove themselves on one pair (decision 34).
+- Decided, and not built yet: the part of the agent that talks to the network isn't root (decision 32). And groups come
+  before the UI, and have to prove themselves on one pair (decision 34).
 - `upkeep-agent check-config` names the members of the group instead of its keeper.
 - The documents no longer promise what Upkeep can't know: "proven healthy" is "has passed its checks", and a hijacked
   server can start a job at a bad moment. They say that whoever has the Ansible that writes the configs has every machine.

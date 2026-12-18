@@ -99,7 +99,6 @@ func testConfig(t testing.TB, more ...string) *agentconfig.Config {
 // testRun is a run on a single.
 func testRun(c *agentconfig.Config, job string) *Run {
 	r := newRun(runner.RunID{Job: job, Number: 15}, c.Jobs[job], "root", "a boot", start)
-	r.noLease = func() string { return "" }
 	r.limit = func(time.Time) string { return "" }
 	return r
 }
@@ -1039,7 +1038,7 @@ func TestHeldUp(t *testing.T) {
 // Thousands of runs in which anything goes wrong at any time. Whatever happens, what is written down can be read back, no
 // step on the way forward runs in a group with a lease that the run hasn't got, the lease is only given back after a
 // closing check that passed, and the machine isn't patched after the run stood still for too long. It reboots only if a step
-// asked for that and the reboot limit allows it, and a reboot that is still needed is never left unsaid.
+// asked for that and the reboot limit allows it, and not for ever, and a reboot that is still needed is never left unsaid.
 func TestRandomRuns(t *testing.T) {
 	c := testConfig(t, rebootFirst, steady)
 	jobs := slices.Sorted(maps.Keys(c.Jobs))
@@ -1058,6 +1057,10 @@ func TestRandomRuns(t *testing.T) {
 		fail := func(format string, a ...any) {
 			t.Fatalf("seed %d, %s: %s\n%s\n%s: %s", seed, r.ID, fmt.Sprintf(format, a...), strings.Join(trace, " "), r.Result, r.reason())
 		}
+		var got time.Time       // when it got past the guard of the lease, since the agent started
+		again := 0              // how often the machine should have rebooted and has the same boot ID
+		unsure := false         // it went on after a boot, and nobody has said that it still has the lease
+		asked := false          // it has booted in a group, and hasn't asked for the lease again
 		leased := false         // it has run a command with the lease
 		closed := false         // the last one was a closing check that passed
 		inARow := 0             // how many times the closing check has passed since it last failed
@@ -1103,15 +1106,20 @@ func TestRandomRuns(t *testing.T) {
 			}
 			r.begun, r.back = begun, now
 			group = group || one(4)
-			r.noLease, r.limit = was.noLease, was.limit
+			r.group, r.limit = was.group, was.limit
+			r.group.others, got = group, time.Time{}
 			trace = append(trace, "restart")
 		}
-		r.noLease = func() string {
-			if group {
-				return "it can't take it"
+		if one(3) {
+			group, r.group.others = true, true
+		}
+		r.group.gone = func() string {
+			if unsure && one(10) {
+				return "app02 has it"
 			}
 			return ""
 		}
+		r.group.third = func() bool { return unsure && one(10) }
 		r.limit = func(time.Time) string {
 			if limited {
 				return "it may not"
@@ -1125,6 +1133,45 @@ func TestRandomRuns(t *testing.T) {
 			limited = one(3)
 			a := r.next(now)
 			readable()
+			if r.Guard != "" {
+				if !group || r.Held != (r.Guard == GuardBoot) || r.Running {
+					fail("it has to get past a guard: %+v", r)
+				}
+				trace = append(trace, "guard:"+string(r.Guard))
+				took := time.Duration(rnd.IntN(200)) * time.Second
+				now = now.Add(took)
+				switch {
+				case one(10):
+					restart(false)
+					stands(took)
+				case one(10): // it can't always be aborted, such as after its point of no return
+					if _, err := r.abort("root", now); err == nil && r.Confirm == "" {
+						readable()
+						if one(2) {
+							restart(false)
+						} else {
+							r.pass(now)
+						}
+					}
+				case one(40): // nobody knows whether it had the lease already
+					r.rebooted("another boot", now)
+				case r.Guard == GuardLease && one(5):
+					r.notNow(needsLease, "has to wait", now)
+				case r.Guard == GuardBoot && one(5):
+					asked = false
+					r.lose("app02 has it", now)
+				default:
+					asked = asked && r.Guard != GuardBoot
+					unsure = r.Guard == GuardBoot && one(2)
+					if r.Guard == GuardLease {
+						got = now
+					}
+					r.checked = got
+					r.pass(now)
+				}
+				readable()
+				continue
+			}
 			if d := still(); r.WaitUntil.IsZero() {
 				stands(d)
 			} else {
@@ -1152,6 +1199,7 @@ func TestRandomRuns(t *testing.T) {
 				now = now.Add(retryDisk)
 				stands(retryDisk)
 				if one(3) && !r.atReboot() {
+					stands(still())
 					restart(false)
 				}
 				continue
@@ -1164,8 +1212,10 @@ func TestRandomRuns(t *testing.T) {
 					fail("it reboots, and no step asked for that")
 				case limited && !r.IgnoreLimit:
 					fail("it reboots, and the limit doesn't allow it")
-				case group && !leased:
-					fail("it reboots in a group, without its lease")
+				case group && !leased && now.Sub(got) > fresh || asked:
+					fail("it reboots in a group, without its lease, or with old checks")
+				case again >= maxReboots:
+					fail("it reboots for ever")
 				case step == n && !patched && stood > maxHeldUp:
 					fail("it reboots after the run stood still for %s", stood)
 				}
@@ -1183,6 +1233,7 @@ func TestRandomRuns(t *testing.T) {
 				}
 				if one(8) { // it isn't as if the reboot had begun
 					leased, patched = before[0], before[1]
+					again++
 					restart(false)
 					r.rebootAgain(now)
 					readable()
@@ -1195,6 +1246,7 @@ func TestRandomRuns(t *testing.T) {
 				default:
 					r.booted("another boot", 15*time.Minute, now)
 					rebooted++
+					asked = group && r.Held
 				}
 				readable()
 				continue
@@ -1202,8 +1254,8 @@ func TestRandomRuns(t *testing.T) {
 			r.begun = true
 			code := []int{0, 0, 0, 0, 0, 0, 1, 10, 11, 12, timedOut, killed, never}[rnd.IntN(13)]
 			if code != never {
-				if r.Phase == Forward && withLease && group && !leased {
-					fail("step %s runs in a group, without its lease", name)
+				if r.Phase == Forward && withLease && group && !leased && now.Sub(got) > fresh || asked {
+					fail("step %s runs in a group, without its lease, or with old checks", name)
 				}
 				if r.Phase == Forward && step == n && !patched && stood > maxHeldUp {
 					fail("step %s starts after the run stood still for %s", name, stood)

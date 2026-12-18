@@ -14,6 +14,7 @@ import (
 
 	"github.com/kabsdk/upkeep/internal/agent"
 	"github.com/kabsdk/upkeep/internal/jobs"
+	"github.com/kabsdk/upkeep/internal/lease"
 	"github.com/kabsdk/upkeep/internal/runner"
 )
 
@@ -94,7 +95,7 @@ func TestShow(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
-			code := ask(t.Context(), answering(t, c.hangUp, c.answer...), agent.Request{Do: c.do, Job: "patch"}, &stdout, &stderr)
+			code := ask(t.Context(), answering(t, c.hangUp, c.answer...), agent.Request{Do: c.do, Job: "patch"}, showStatus, &stdout, &stderr)
 			got := regexp.MustCompile(`(?m)^\d\d:\d\d:\d\d `).ReplaceAllString(stdout.String(), "TIME ")
 			if code != c.code || got != c.stdout || stderr.String() != c.stderr {
 				t.Errorf("%d\n%q\n%q\nwant %d\n%q\n%q", code, got, stderr.String(), c.code, c.stdout, c.stderr)
@@ -112,7 +113,7 @@ func TestStopWatching(t *testing.T) {
 		ctx, interrupt := context.WithCancel(t.Context())
 		var stderr bytes.Buffer
 		stdout := writer(func(b []byte) { interrupt() })
-		if code := ask(ctx, socket, agent.Request{Do: do}, stdout, &stderr); code != 130 || stderr.String() != want {
+		if code := ask(ctx, socket, agent.Request{Do: do}, showStatus, stdout, &stderr); code != 130 || stderr.String() != want {
 			t.Errorf("%s: %d, %q", do, code, stderr.String())
 		}
 	}
@@ -126,12 +127,12 @@ func TestStopWatching(t *testing.T) {
 		ctx, interrupt := context.WithCancel(t.Context())
 		interrupt()
 		var stderr bytes.Buffer
-		if code := ask(ctx, socket, agent.Request{Do: do, Job: "patch"}, &stderr, &stderr); code != 130 || stderr.String() != want {
+		if code := ask(ctx, socket, agent.Request{Do: do, Job: "patch"}, showStatus, &stderr, &stderr); code != 130 || stderr.String() != want {
 			t.Errorf("%s: %d, %q", do, code, stderr.String())
 		}
 	}
 	var stderr bytes.Buffer
-	if code := ask(t.Context(), socket+".gone", agent.Request{Do: "abort"}, &stderr, &stderr); code != 2 ||
+	if code := ask(t.Context(), socket+".gone", agent.Request{Do: "abort"}, showStatus, &stderr, &stderr); code != 2 ||
 		!strings.HasPrefix(stderr.String(), "upkeep: the agent doesn't answer") || !strings.HasSuffix(stderr.String(), "See sudo journalctl -t upkeep-agent _UID=0 -n 20\n") {
 		t.Errorf("%d, %q", code, stderr.String())
 	}
@@ -225,13 +226,93 @@ Blocked:  no
 
 JOB  LAST RUN  ENDED  RESULT
 `: unreadable,
+		`Running:  nothing
+Blocked:  no
+Lease:    this machine doesn't have the lease of group app
+          another member may have it: app02.example.com, since 2026-12-16 02:00:04, for patch #7, asked for by root. This machine said yes to that, and hasn't heard that it is over
+Reboot:   pending since 2026-12-16 02:00:04, asked for by step patch of patch #15
+          The next run that gets to a reboot step does it. To do it now: sudo upkeep run JOB --ignore-reboot-limit,
+          with a job that has one, or sudo upkeep lease take, and then sudo systemctl reboot
+
+JOB  LAST RUN  ENDED  RESULT
+`: {Status: jobs.Status{Reboot: pending, Lease: &jobs.Lease{Group: "app", Others: []jobs.Other{
+			{Member: "app02.example.com", Lease: lease.Lease{ID: "a", Run: *id("patch", 7), By: "root", Since: at}}}}}},
 	} {
 		var stdout, stderr bytes.Buffer
-		if code := ask(t.Context(), answering(t, false, agent.Message{Kind: agent.State, Status: &s}), agent.Request{Do: "status"}, &stdout, &stderr); code != 0 || stderr.Len() > 0 {
+		if code := ask(t.Context(), answering(t, false, agent.Message{Kind: agent.State, Status: &s}), agent.Request{Do: "status"}, showStatus, &stdout, &stderr); code != 0 || stderr.Len() > 0 {
 			t.Errorf("%d, %q", code, stderr.String())
 		}
 		if stdout.String() != want {
 			t.Errorf("got\n%s", stdout.String())
+		}
+	}
+}
+
+func TestShowLease(t *testing.T) {
+	at := time.Date(2026, 12, 16, 2, 0, 4, 0, time.Local)
+	patch := &lease.Lease{ID: "a", Run: runner.RunID{Job: "patch", Number: 7}, By: "root", Since: at}
+	byHand := &lease.Lease{ID: "b", Run: runner.RunID{Job: lease.JobByHand, Number: 3}, By: "kabs as \x1b[1mroot", Since: at}
+	for want, l := range map[string]*jobs.Lease{
+		"This machine is in no group, so there is no lease.\n":                                                 nil,
+		"This machine doesn't have the lease of group app\nNo server\n":                                        {Group: "app", Down: "no server"},
+		"This machine has the lease of group app since 2026-12-16 02:00:04, for patch #7, asked for by root\n": {Group: "app", Mine: patch, Held: true},
+		"This machine has the lease of group app since 2026-12-16 02:00:04, to work on it by hand, asked for by kabs as root\n" +
+			"When the machine is well again: sudo upkeep lease release\n": {Group: "app", Mine: byHand, Held: true},
+		"This machine had the lease of group app, to work on it by hand, asked for by kabs as root, before it booted, joined the group or lost its files. " +
+			"It isn't sure of it, and asks the others again: app02 didn't answer\n" +
+			"Don't go on before this says that the machine has it. Or give it up: sudo upkeep lease release\n": {Group: "app", Mine: byHand, Again: true, Waits: "app02 didn't answer"},
+		"This machine has every other member's yes to the lease of group app, to work on it by hand, asked for by kabs as root, and checks now whether they are well. " +
+			"Don't start yet\n": {Group: "app", Mine: byHand, Held: true, Checks: jobs.ChecksRun},
+		"This machine has the lease of group app since 2026-12-16 02:00:04, to work on it by hand, asked for by kabs as root\n" +
+			"But the checks of the other members were cut off, so nobody knows whether they are well. Before you take this one down: sudo upkeep lease release, " +
+			"and then sudo upkeep lease take\n": {Group: "app", Mine: byHand, Held: true, Checks: jobs.ChecksCut},
+		"This machine is in no group any more, and root has the lease since 2026-12-16 02:00:04, to work on it by hand, asked for by kabs as root. Until it is over, " +
+			"no job runs that needs it\nWhen the machine is well again: sudo upkeep lease release\n": {Mine: byHand, Held: true},
+		"This machine doesn't have the lease of group app\nThis machine answers no other member, so none of them gets the lease: no space left\n": {Group: "app", Mute: "no space left"},
+		"This machine asks for the lease of group app, for patch #7: app02 didn't answer\n":                                                       {Group: "app", Mine: patch, Waits: "app02 didn't answer"},
+	} {
+		var out bytes.Buffer
+		showLease(&out, agent.Status{Status: jobs.Status{Lease: l}})
+		if out.String() != want {
+			t.Errorf("got\n%s, want\n%s", out.String(), want)
+		}
+	}
+	var out bytes.Buffer
+	showLease(&out, agent.Status{Status: jobs.Status{Lease: &jobs.Lease{Group: "app", Mine: byHand, Held: true}, Blocked: []jobs.Block{{Run: patch.Run, Since: at, Why: "exit code 1"}}}})
+	if want := "\nThe agent is blocked too, by patch #7. The machine keeps the lease until you have run both, in this order: sudo upkeep unblock, and then " +
+		"sudo upkeep lease release\n"; !strings.HasSuffix(out.String(), want) {
+		t.Errorf("got\n%s, want\n%s", out.String(), want)
+	}
+}
+
+// How to do a reboot that is still needed, by what the machine has. Two members may not be down at once.
+func TestShowPendingReboot(t *testing.T) {
+	at := time.Date(2026, 12, 16, 2, 0, 4, 0, time.Local)
+	pending := &jobs.PendingReboot{Run: runner.RunID{Job: "patch", Number: 15}, Step: "patch", Since: at}
+	mine := &lease.Lease{ID: "b", Run: runner.RunID{Job: lease.JobByHand, Number: 3}, By: "root", Since: at}
+	blocked := []jobs.Block{{Run: pending.Run, Since: at, Why: "exit code 1"}}
+	const now, take, not = "To do it now: sudo systemctl reboot\n", "or sudo upkeep lease take, and then sudo systemctl reboot\n",
+		"Don't do it before the machine has the lease: another member may be down\n"
+	for _, c := range []struct {
+		name string
+		s    jobs.Status
+		want string
+	}{
+		{"in no group", jobs.Status{}, "or sudo systemctl reboot\n"},
+		{"in no group, blocked", jobs.Status{Blocked: blocked}, now},
+		{"in a group", jobs.Status{Lease: &jobs.Lease{Group: "app"}}, take},
+		{"root has the lease", jobs.Status{Lease: &jobs.Lease{Group: "app", Mine: mine, Held: true}}, now},
+		{"blocked", jobs.Status{Blocked: blocked, Lease: &jobs.Lease{Group: "app", Mine: mine, Held: true}}, now},
+		{"blocked, and not sure of the lease", jobs.Status{Blocked: blocked, Lease: &jobs.Lease{Group: "app", Mine: mine, Again: true}}, not},
+		{"not sure of the lease", jobs.Status{Lease: &jobs.Lease{Group: "app", Mine: mine, Again: true}}, not},
+		{"it can't ask", jobs.Status{Lease: &jobs.Lease{Group: "app", Down: "no server"}},
+			"The machine can't ask for the lease. To do it now, see that every other member is well, and then: sudo systemctl reboot\n"},
+	} {
+		var out bytes.Buffer
+		c.s.Reboot = pending
+		showStatus(&out, agent.Status{Status: c.s})
+		if !strings.Contains(out.String(), c.want) {
+			t.Errorf("%s: no %q in\n%s", c.name, c.want, out.String())
 		}
 	}
 }
@@ -245,7 +326,7 @@ func TestUpkeepArguments(t *testing.T) {
 		args string
 		code int
 	}{
-		{"", 2}, {"run", 2}, {"run patch now", 2}, {"run --help", 2}, {"abort patch", 2}, {"unblock now", 2}, {"watch patch", 2}, {"status -v", 2}, {"start patch", 2},
+		{"", 2}, {"run", 2}, {"run patch now", 2}, {"run --help", 2}, {"abort patch", 2}, {"unblock now", 2}, {"watch patch", 2}, {"status -v", 2}, {"start patch", 2}, {"lease take now", 2}, {"lease steal", 2},
 		{"run --ignore-reboot-limit", 2}, {"run patch now --ignore-reboot-limit", 2}, {"status --ignore-reboot-limit", 2}, {"run patch --ignore-reboot-limits", 2},
 		{"help", 0}, {"--help", 0}, {"version", 0},
 	} {
@@ -260,7 +341,7 @@ func TestUpkeepArguments(t *testing.T) {
 	if os.Geteuid() == 0 {
 		return
 	}
-	for _, args := range []string{"run patch --ignore-reboot-limit", "run --ignore-reboot-limit patch"} {
+	for _, args := range []string{"lease", "lease take", "lease release", "run patch --ignore-reboot-limit", "run --ignore-reboot-limit patch"} {
 		var stdout, stderr bytes.Buffer
 		if code := upkeep(strings.Fields(args), &stdout, &stderr); code != 2 || stderr.String() != "upkeep: only root may do this: sudo upkeep "+args+"\n" {
 			t.Errorf("upkeep %s: %d, %q", args, code, stderr.String())

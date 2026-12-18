@@ -729,7 +729,8 @@ nobody, and keeps asking the machine whose lease it is. How it works in full is 
   still has it. So after every boot it asks the others for the lease again, whatever the
   lease was for, and is blocked if another one has it. If nobody answers, the run goes on
   only if the machine was back within `boot_timeout` by its own clock: a patched node
-  mustn't stay out of service as long as the Upkeep server is down. At first it asked only
+  mustn't stay out of service as long as the Upkeep server is down. But if a member that
+  answers knows of a third one's lease, the run waits for the end of that. At first it asked only
   after a slow boot. A review found three ways around that: a clock that is behind, a
   container with the boot ID of its host, and a lease taken by hand.
 - **"Several sources of truth"** was the reason to reject a record on every member. There
@@ -784,6 +785,8 @@ that is over.
 - **Meanwhile** every job on that machine that needs the lease is refused, and says who took
   it and when. So are those on the other members.
 - **Only root on that machine** can do either. The Upkeep server can't ask for it.
+- **If a job blocked the agent too,** the release is refused until `upkeep unblock` has passed.
+  Otherwise it would let the next member go while this machine is half changed.
 
 ### 34. Groups come first, and have to prove themselves on one pair
 
@@ -852,6 +855,26 @@ Upkeep server that doesn't fit. Root on the machine isn't bound by it.
   the server's, so no safety rests on it. It comes with the schedules.
 - **Rejected:** a number of passes as the setting. People know for how long something has to be
   well, and the number follows from `every`.
+
+### 37. In a group, a job with the lease needs a closing check
+
+`check-config` refuses a group's job that has a step with `lease: true` and no closing check:
+its last step with the lease has no `retry`, or is a reboot, the change itself or an undo
+step. It warned before. On a single it still warns.
+
+- **Why:** the lease is over after that step, and the next member may go. Without a check,
+  that only says that a command ended, and not that the machine is well again. That is the one
+  thing a group is for.
+- **The shared checks need it too.** They run with the closing check and are tried again with
+  it: right after a machine is back, the service as clients see it may need a moment. Without
+  that step they would have no timeout and no second try, and a machine would be Blocked over
+  a service that was well a minute later.
+- **`upkeep unblock` needs it:** a job without one is unblocked with nothing checked, and in a
+  group the next member could go right after that.
+- **What it costs:** a job such as a plain restart of a service needs one more step in a group,
+  with a check that the peers use already.
+- **Rejected:** running the shared checks on their own after the last step. The agent would
+  have to make up how often and how long to try.
 
 ## Proposed: waiting for your OK
 
