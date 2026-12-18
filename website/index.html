@@ -652,7 +652,15 @@ upkeep_agent_jobs:
       <tr><td><code>upkeep_agent_group</code></td><td>The group block, set once in group_vars. Empty for a single agent</td></tr>
       <tr><td><code>upkeep_agent_settings</code></td><td>Anything else in the config, such as <code>reboot_limit</code> or <code>runs</code>. Left out, the defaults apply</td></tr>
       <tr><td><code>upkeep_agent_binary</code></td><td>Required for now: the program on the controller, from <code>make build</code></td></tr>
+      <tr><td><code>upkeep_ca_key</code></td><td>The private key of Upkeep's CA, from Vault. With it the role gives the agent its certificates. Empty: none</td></tr>
+      <tr><td><code>upkeep_ca_dir</code></td><td>Where the controller keeps the CA's certificate, the CRL and what it has signed. Default: <code>upkeep-ca</code> beside the inventory. Keep it in git</td></tr>
+      <tr><td><code>upkeep_revoked_agents</code></td><td>Names whose certificates are revoked. Such a machine gets no new ones until its name is off the list</td></tr>
     </table></div>
+    <p><b>Certificates.</b> Each machine makes its two keys itself, and they never leave it: one for the connection, and
+      one for lease messages. The CA on the controller signs a certificate for the machine's own name and that one use,
+      and fails the play if a machine asks for more. A play asks for a new one when 60 days are left, so run it at
+      least once a month. <code>sudo upkeep-agent certificates</code> shows until when each is good. The collection's
+      README shows how to make the CA's key.</p>
     <p>Install the jobs' scripts before the role runs. <code>ansible-doc -t role kabsdk.upkeep.agent</code> shows every
       variable.</p>
     <p class="warn">Ansible reads variables as YAML 1.1, where <code>22:00</code> is the number 1320, <code>0755</code>
@@ -683,7 +691,8 @@ upkeep_agent_jobs:
       <li><b>Programs that run another one</b> can't be a command's program: a shell, an interpreter such as
         <code>python3</code>, or <code>env</code>, <code>nice</code> or <code>sudo</code>. The agent couldn't check
         what they run. Give the script's own path: its <code>#!</code> line says what runs it.</li>
-      <li><b>Warnings,</b> which don't stop the agent: a certificate that isn't there yet, a metrics directory that is
+      <li><b>Warnings,</b> which don't stop the agent: a certificate that isn't there yet, has expired or expires within
+        30 days, or is for another name or use, a metrics directory that is
         missing or not root's, a directory above the installed config that others can write, and an argument that is a
         program, which may have been meant as a second command. Also what looks like a forgotten
         <code>lease: true</code> or <code>retry</code>: add it, or write <code>lease: false</code> on the step. And a step
@@ -751,8 +760,9 @@ $ sudo upkeep-agent check-config
         split a group into singles. Whoever has that Ansible has every machine: Upkeep doesn't protect against that.</li>
       <li><b>Checks run on the agent,</b> against its peers' services directly, never through the server.</li>
       <li><b>The agent only connects out,</b> from a process that isn't root. No machine opens a port for Upkeep.</li>
-      <li><b>Each agent has its own certificate, from Ansible.</b> The server doesn't hold the CA, so it can't create
-        an identity.</li>
+      <li><b>Each agent has its own certificates, from Ansible.</b> The server doesn't hold the CA, so it can't create
+        an identity. One certificate is for the connection and one for lease messages, so whoever breaks into the part
+        that connects can't say yes for the machine.</li>
       <li><b>Every member protects itself.</b> A machine goes down only with a yes from each other member, signed with a
         key that only root on that member can read. The server can pass a yes on, not make one up.</li>
       <li><b>Requests can't be replayed:</b> each carries the agent's name, its boot ID and a sequence number, which the
@@ -847,7 +857,8 @@ $ sudo upkeep-agent check-config
     <tr><td>The lease, as a protocol <span class="tag built">done</span></td><td>How members say yes to each other, with a test that tries every order of events</td></tr>
     <tr><td>Limits and health <span class="tag built">done</span></td><td>How often the server may start a job, and checks that have to stay well for a while</td></tr>
     <tr><td>Groups in the agent <span class="tag built">done</span></td><td>The lease around a run, the peer and shared checks, and taking the lease by hand</td></tr>
-    <tr><td>Certificates, connection</td><td>The agents' keys, and an Upkeep server that passes messages on</td></tr>
+    <tr><td>Certificates <span class="tag built">done</span></td><td>The CA on the controller, each agent's two keys, made on the machine, and revoking</td></tr>
+    <tr><td>Connection</td><td>An Upkeep server that passes lease messages on</td></tr>
     <tr><td>Metrics, the first pair</td><td>Alerts, and the trial on two load balancers</td></tr>
     <tr><td>Runs, schedules, UI</td><td>Jobs requested by name with live output; schedules; the UI</td></tr>
     <tr><td>Packages and install</td><td><code>.rpm</code> and <code>.deb</code> packages, and a playbook that installs everything</td></tr>

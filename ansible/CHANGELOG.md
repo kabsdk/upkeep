@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- The `ca` role: Upkeep's CA on the controller. Its key comes from Vault as `upkeep_ca_key`, and what it signs is kept in
+  `upkeep_ca_dir`, with the inventory. The `agent` role runs it when `upkeep_ca_key` is set, and gives the agent its two
+  certificates. The machine makes the keys, and the CA signs only a request for the machine's own name and one use.
+- `upkeep_revoked_agents` revokes every certificate of a machine, and writes the CRL to every agent. The machine gets no new
+  ones until it has been rebuilt and is off the list.
+- The collection needs `community.crypto` 3.0.0 or newer, which `ansible-galaxy collection install` brings with it.
 - The `agent` role: installs `upkeep-agent` and writes `/etc/upkeep/agent.yaml` from variables, checked by the agent
   before it is put in place. An agent program that can't run on the machine isn't installed. On Debian and Ubuntu the
   role installs `dbus` if the machine has no system bus, and tells `needrestart` to leave running commands alone.

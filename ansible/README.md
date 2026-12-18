@@ -1,13 +1,14 @@
 # kabsdk.upkeep
 
-Ansible sets Upkeep up: the agents, their configs and, later, the server and the certificates. Nobody adds an agent by
+Ansible sets Upkeep up: the agents, their configs, their certificates and, later, the server. Nobody adds an agent by
 hand or from the UI (decision 18 in `docs/decisions.md`).
 
 ## Roles
 
 | Role | Does |
 | --- | --- |
-| `kabsdk.upkeep.agent` | Installs `upkeep-agent`, writes `/etc/upkeep/agent.yaml` from variables, and runs the agent as a service. The agent checks every new config before it replaces the old one. |
+| `kabsdk.upkeep.agent` | Installs `upkeep-agent`, writes `/etc/upkeep/agent.yaml` from variables, and runs the agent as a service. The agent checks every new config before it replaces the old one. With `upkeep_ca_key`, it gives the agent its certificates. |
+| `kabsdk.upkeep.ca` | Upkeep's CA, on the controller: its certificate, the CRL, and signing what a machine asks for. The agent role runs it. |
 
 The roles' variables are in each role's `meta/argument_specs.yml`, and `ansible-doc -t role kabsdk.upkeep.agent`
 shows them.
@@ -86,6 +87,27 @@ or Ubuntu without one, the role installs `dbus`. There it also writes `/etc/need
 `needrestart` restarts services after every apt install, also those of `unattended-upgrades`, and would otherwise kill a
 command that is running at the time. On AlmaLinux and its like it installs `rpm-plugin-systemd-inhibit`, so that the agent
 doesn't reboot the machine while rpm installs something. The role is tested on AlmaLinux 9 and Ubuntu 24.04.
+
+**Certificates.** Each agent has two: one for its connection to the Upkeep server, and one that signs its lease messages. Make
+the CA's key once, and keep it in Vault:
+
+```sh
+openssl ecparam -genkey -name prime256v1 -noout | openssl pkcs8 -topk8 -nocrypt |
+  ansible-vault encrypt_string --stdin-name upkeep_ca_key >> group_vars/all/vault.yml
+```
+
+- With `upkeep_ca_key` set, the role makes the CA's certificate on the first run, in `upkeep_ca_dir`: `upkeep-ca` beside the
+  inventory unless you set it. Keep that directory in git. It holds the CA's certificate, the CRL and every certificate
+  that the CA has signed, and none of it is secret. Without it nobody can revoke a certificate that was signed before.
+- The machine makes its keys itself, and they never leave it. The CA signs a certificate only for the machine's own name and
+  one use, and fails the play if the machine asks for more: then find out who changed something there.
+- A run asks for a new certificate when 60 days are left. So run the play at least once a month. `upkeep-agent check-config`
+  warns at 30 days, and `sudo upkeep-agent certificates` shows until when each is good.
+- **A machine that somebody broke into:** put its name in `upkeep_revoked_agents`, take it out of its group's `members`, and
+  run the play on all machines. Each gets the new CRL. Rebuild the machine, take its name off the list, and run the play again:
+  it gets new keys and certificates. The old ones stay revoked.
+- Another key for the CA means another CA, and every agent needs new certificates. The role refuses that until you move
+  the old directory away.
 
 **Changing a group.** The members say no to each other until they all have the same group block. So:
 

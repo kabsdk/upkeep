@@ -893,6 +893,46 @@ member while it is down, and then only the peer checks stand between one more me
 its patch. They can also keep the group from getting the lease, and have its members
 blocked.
 
+### 38. Each certificate is good for one thing, and the machine makes its keys
+
+Proposed with increment 6. It answers open question 6, and says how decision 15 is done.
+
+- **Two certificates for each agent,** each with a key of its own: `tls.cert` and `tls.key`
+  for the connection, `tls.lease_cert` and `tls.lease_key` for lease messages. The first is
+  only good for the client end of a connection. The second only has the usage "document
+  signing" (RFC 9336), which no program takes for a client or a server. The Upkeep server's
+  is only good for the server end.
+  - **Why:** the part of the agent that connects won't be root (decision 32), and has the
+    connection's key. Whoever breaks into it can't sign a lease message with that. A lease
+    key that was stolen can't connect, and neither can serve a connection.
+- **For one machine,** with exactly one DNS name, `agent_name`. ECDSA on P-256, for a year.
+- **The machine makes its keys.** `upkeep-agent certificates --requests` makes those that
+  are missing, and says what the CA has to sign: a request for each certificate that is
+  missing, can't be used, or expires within 60 days. Only the requests leave the machine.
+- **The CA signs exactly that,** and nothing more: the machine's own name, one use, no CA.
+  Otherwise the play fails, and says to find out who changed something on that machine. A
+  request comes from a machine that may be in somebody else's hands, and the CA puts in the
+  certificate what is in the request.
+- **What the controller keeps,** in `upkeep_ca_dir`, with the inventory in git: the CA's
+  certificate, the CRL, and every certificate that it has signed, by machine. None of it is
+  secret. Without the certificates that it signed, nobody could revoke one. The CA's key is
+  in Vault.
+- **Revoking is by name.** `upkeep_revoked_agents` revokes every certificate of a machine,
+  and the play gives it no new one until the name is off the list. A machine that was
+  revoked and not rebuilt gets no new certificates either: whoever has its keys may be in it.
+- **A certificate that is missing, expired or wrong is a warning,** not a refused config.
+  The agent still runs root's jobs. It just can't connect, and the others don't take its
+  lease messages. A key that others can read is refused, as before.
+- **The CRL comes only from the CA.** A member without one takes no lease messages. Its
+  `next_update` doesn't count: a machine that Ansible hasn't reached for a while still
+  knows what was revoked up to then, and goes on working. A newer one comes with the next
+  play, and from increment 7 through the Upkeep server too.
+- **Rejected:**
+  - One certificate for both. Then the part that connects could say yes for its machine.
+  - Keys made on the controller and copied. A key would then be in two places, and in what
+    Ansible logs if somebody forgets `no_log`.
+  - RSA. A request and a signature are larger, and nothing here needs it.
+
 ## Still open
 
 1. **How the agent updates itself:** only from Ansible, or also as a job.
@@ -908,8 +948,8 @@ blocked.
 5. **Two connections under one name.** For the increment that builds the connection. One
    way: the newer one counts, because the old one may be what a cut network left behind,
    and an alert says so if it happens again and again.
-6. **The two certificates in `agent.yaml`.** `tls` has room for one certificate and key. For
-   the increment that makes them.
+6. **The two certificates in `agent.yaml`.** Proposed in decision 38: `tls.lease_cert` and
+   `tls.lease_key` beside the connection's.
 7. **A `remote_limit` unless the config says otherwise?** There is none now, so without the
    setting the Upkeep server can start a job at any time. One way: 1 hour as `min_interval`
    for a job that needs the lease, so that a hijacked server can't patch a machine over and
