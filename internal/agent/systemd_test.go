@@ -247,10 +247,17 @@ func TestSystemdConnect(t *testing.T) {
 	if _, code := sh(t, "test", "-e", "/run/upkeep/connect.sock"); code == 0 {
 		t.Error("a socket for upkeep-connect, without a user for it")
 	}
-	says(t, "status", 0, "Server:   not connected since ", ": there is no user upkeep-connect on this machine, so upkeep-connect can't connect the agent")
+	says(t, "status", 0, "Server:   not connected since ", ": upkeep-connect isn't installed: there was no user upkeep-connect when the agent started. "+
+		"Once it is, restart the agent: sudo systemctl restart upkeep-agent")
 
+	// Once there is, the agent asks for a restart.
 	must(t, "useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", "upkeep-connect")
+	says(t, "status", 0, "Changed:  the user or group upkeep-connect changed, and the agent doesn't use that yet. To use it: "+
+		"sudo upkeep-agent check-config && sudo systemctl restart upkeep-agent")
 	must(t, "systemctl", "restart", service)
+	if out, _ := sh(t, "/usr/bin/upkeep", "status"); strings.Contains(out, "Changed:") {
+		t.Errorf("after the restart: %s", out)
+	}
 	if out := must(t, "stat", "-c", "%U %G %a", "/run/upkeep", "/run/upkeep/connect.sock"); out != "root root 711\nroot upkeep-connect 660\n" {
 		t.Errorf("the socket for upkeep-connect and its directory: %q", out)
 	}
@@ -264,16 +271,16 @@ func TestSystemdConnect(t *testing.T) {
 	if out := connect("65534"); !strings.Contains(out, "can't reach the agent: dial unix /run/upkeep/connect.sock: connect: permission denied") {
 		t.Errorf("as nobody: %s", out)
 	}
-	if out := connect("upkeep-connect"); !strings.Contains(out, "the connection to the agent ended: the agent ended the connection before it sent the settings") {
+	if out := connect("upkeep-connect"); !strings.Contains(out, "the connection to the agent ended: the agent ended the connection before it sent the settings. "+
+		"It takes only user upkeep-connect, and its journal says why") {
 		t.Errorf("as nobody in the group upkeep-connect: %s", out)
 	}
 	must(t, "journalctl", "--sync")
-	if log := must(t, "journalctl", "-u", service, "-o", "cat"); !strings.Contains(log, "refused on the socket for upkeep-connect: only user upkeep-connect may connect here, and this is user ID 65534") {
+	if log := must(t, "journalctl", "-u", service, "-o", "cat"); !strings.Contains(log, " is user ID 65534, and only user upkeep-connect may connect here") {
 		t.Errorf("the agent's journal: %s", log)
 	}
 
-	// upkeep-connect itself gets its settings, and tells the agent why it isn't connected: this machine has no
-	// certificates.
+	// upkeep-connect itself connects, and gets its settings. This machine has no certificates, and the agent says so.
 	cmd := osexec.Command("setpriv", "--reuid=upkeep-connect", "--regid=upkeep-connect", "--clear-groups", "/usr/bin/upkeep-connect", "daemon")
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -282,10 +289,13 @@ func TestSystemdConnect(t *testing.T) {
 		cmd.Process.Kill()
 		cmd.Wait()
 	})
-	until(t, "upkeep-connect has said why it isn't connected", func() bool {
-		out, _ := sh(t, "/usr/bin/upkeep", "status")
-		return strings.Contains(out, "Server:   not connected since ") && strings.Contains(out, ": the CA's certificates: ")
+	until(t, "upkeep-connect has connected", func() bool {
+		sh(t, "journalctl", "--sync")
+		out := must(t, "journalctl", "-u", service, "-o", "cat")
+		return strings.Contains(out, fmt.Sprintf("upkeep-connect connected to the agent, as PID %d", cmd.Process.Pid))
 	})
+	says(t, "status", 0, "Server:   not connected since ", ": this machine's certificate or key for the connection, /etc/upkeep/tls/agent.pem or "+
+		"/etc/upkeep/tls/agent.key, can't be used: ")
 }
 
 func TestSystemdCtrlC(t *testing.T) {

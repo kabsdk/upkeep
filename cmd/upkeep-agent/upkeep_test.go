@@ -167,6 +167,12 @@ func TestShowStatus(t *testing.T) {
 	needsReboot := agent.Status{Status: jobs.Status{Reboot: pending}}
 	blockedToo := agent.Status{Status: jobs.Status{Reboot: pending, Blocked: []jobs.Block{{Run: *id("patch", 15), Why: "exit code 1", Since: at}}}}
 	unreadable := agent.Status{Status: jobs.Status{Running: &jobs.Running{Run: *id("patch", 18)}}}
+	connected := agent.Status{Server: &agent.Connection{Up: true, Since: at}, Status: jobs.Status{Lease: &jobs.Lease{Group: "app"}}}
+	why := "the Upkeep server at upkeep.example.com:8443 refused this machine's certificate: it is revoked"
+	notConnected := agent.Status{Server: &agent.Connection{Why: why, Since: at},
+		Status: jobs.Status{Lease: &jobs.Lease{Group: "app", Down: agent.NotConnected(why)}}}
+	noCert := agent.Status{Server: &agent.Connection{Why: why, Since: at},
+		Status: jobs.Status{Lease: &jobs.Lease{Group: "app", Down: "this machine's certificate for lease messages, /etc/upkeep/tls/lease.pem, can't be used: it is revoked"}}}
 	for want, s := range map[string]agent.Status{
 		`Running:  nothing
 Blocked:  no
@@ -226,6 +232,28 @@ Blocked:  no
 
 JOB  LAST RUN  ENDED  RESULT
 `: unreadable,
+		`Running:  nothing
+Blocked:  no
+Server:   connected since 2026-12-16 02:00:04
+Lease:    this machine doesn't have the lease of group app
+
+JOB  LAST RUN  ENDED  RESULT
+`: connected,
+		`Running:  nothing
+Blocked:  no
+Server:   not connected since 2026-12-16 02:00:04: the Upkeep server at upkeep.example.com:8443 refused this machine's certificate: it is revoked
+Lease:    this machine doesn't have the lease of group app
+
+JOB  LAST RUN  ENDED  RESULT
+`: notConnected,
+		`Running:  nothing
+Blocked:  no
+Server:   not connected since 2026-12-16 02:00:04: the Upkeep server at upkeep.example.com:8443 refused this machine's certificate: it is revoked
+Lease:    this machine doesn't have the lease of group app
+          this machine's certificate for lease messages, /etc/upkeep/tls/lease.pem, can't be used: it is revoked
+
+JOB  LAST RUN  ENDED  RESULT
+`: noCert,
 		`Running:  nothing
 Blocked:  no
 Lease:    this machine doesn't have the lease of group app

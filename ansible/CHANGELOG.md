@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The role restarts the agent when its certificates, CA or CRL changed, also in check mode, where it can't ask the agent.
+  It looks only at a line of `upkeep status` that begins with `Changed:`: the others may hold what the Upkeep server said.
 - The `ca` role: Upkeep's CA on the controller. Its key comes from Vault as `upkeep_ca_key`, and what it signs is kept in
   `upkeep_ca_dir`, with the inventory. The `agent` role runs it when `upkeep_ca_key` is set, and gives the agent its two
   certificates. The machine makes the keys, and the CA signs only a request for the machine's own name and one use.

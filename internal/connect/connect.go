@@ -102,7 +102,8 @@ func (c *client) run(ctx context.Context) error {
 	r := link.NewReader(c.agent, link.ToConnect, link.KindSettings|link.KindLease)
 	m, err := r.Read()
 	if errors.Is(err, io.EOF) {
-		return errors.New("the agent ended the connection before it sent the settings")
+		return errors.New("the agent ended the connection before it sent the settings. It takes only user " + link.User +
+			", and its journal says why")
 	}
 	if err != nil {
 		return fmt.Errorf("the agent: %w", err)
@@ -160,7 +161,7 @@ func (c *client) read(r *link.Reader, settings chan *link.Settings, leases chan 
 		m, err := r.Read()
 		if err != nil {
 			if errors.Is(err, io.EOF) {
-				err = errors.New("the agent ended the connection")
+				err = errors.New("the agent ended the connection, and its journal says why")
 			} else {
 				err = fmt.Errorf("the agent: %w", err)
 			}

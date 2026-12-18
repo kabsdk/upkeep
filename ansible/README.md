@@ -171,9 +171,9 @@ who started which job. The role leaves that as it is, because it is a setting of
   when: journal_directory is changed
 ```
 
-**When the agent restarts.** The role restarts it when its program, config or service changed, when `upkeep status` says
-that it runs with an older one, as after a run that was cut off, and when it hasn't answered in 30 seconds. `--check`
-says so too. A job that is running carries on meanwhile. The role fails if the agent doesn't answer afterwards, and
+**When the agent restarts.** The role restarts it when its program, config, service, certificates, CA or CRL changed,
+when `upkeep status` says that it runs with older ones, as after a run that was cut off, and when it hasn't answered in
+30 seconds. `--check` says so too. A job that is running carries on meanwhile. The role fails if the agent doesn't answer afterwards, and
 shows what the journal says about it.
 
 **An update.** The role runs a new agent program once before it installs it, from Ansible's temporary directory on the

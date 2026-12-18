@@ -97,13 +97,13 @@ func Daemon(ctx context.Context, log *slog.Logger) error {
 		go w.watch(ctx, 30*time.Second)
 	} else {
 		why := w.Connection().Why
-		log.Warn("upkeep-connect can't connect the agent: "+why, "why", why)
+		log.Warn(why, "why", why)
 	}
 	log.Info("the agent is ready", "agent", r.Config.AgentName, "version", version.Version)
 	if err := ready(os.Getenv); err != nil {
 		return err
 	}
-	s := &server{engine: e, hub: h, log: log, changed: changes(files, program, helper), connection: w.Connection}
+	s := &server{engine: e, hub: h, log: log, changed: changes(files, program, helper, w.changed), connection: w.Connection}
 	err = s.serve(ctx, l)
 	log.Info("the agent stops")
 	return err
@@ -131,8 +131,9 @@ func asRead(path string, data []byte) file {
 	return file{path: path, sum: sha256.Sum256(data)}
 }
 
-// changes looks which files and whether the program are no longer what the agent started with, and says what to do.
-func changes(files []file, program os.FileInfo, path string) func() string {
+// changes looks which files and whether the program are no longer what the agent started with, and says what to do. more
+// says what else changed, or "".
+func changes(files []file, program os.FileInfo, path string, more func() string) func() string {
 	return func() string {
 		var all []string
 		for _, f := range files {
@@ -143,6 +144,9 @@ func changes(files []file, program os.FileInfo, path string) func() string {
 		}
 		if fi, err := os.Stat(path); err != nil || !os.SameFile(fi, program) {
 			all = append(all, path)
+		}
+		if m := more(); m != "" {
+			all = append(all, m)
 		}
 		if len(all) == 0 {
 			return ""

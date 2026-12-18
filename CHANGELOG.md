@@ -5,12 +5,20 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 ## Unreleased
 
 - The agent's socket for `upkeep-connect`, `/run/upkeep/connect.sock` (decision 40). It takes only user `upkeep-connect`,
-  and the agent makes it only if that user exists. **`/run/upkeep` is now mode 0711, not 0700,** so that
-  `upkeep-connect` can reach its socket. Root's socket in it stays 0600.
-- The agent seals the lease messages it sends and opens those it gets. One that doesn't open is dropped, and every 30
-  seconds the journal says how many and why. `upkeep status` says whether the agent is connected to the Upkeep server,
-  and if not, why. Until `upkeep-connect` is installed, it says that there is no user `upkeep-connect`.
-- A new certificate, CA or CRL shows in `upkeep status`'s `Changed:` line. Restart the agent to use it.
+  and the agent makes it only if that user and its group exist, and neither has ID 0. **`/run/upkeep` is now mode 0711,
+  not 0700,** so that `upkeep-connect` can reach its socket. Root's socket in it stays 0600. The journal says who was
+  refused, with the PID, for the first 10 a minute, and how many more.
+- The agent seals the lease messages it sends and opens those it gets, 20 a second at most after a burst of 100. One that
+  doesn't open is dropped, and every 30 seconds the journal says how many and why. `upkeep status` says whether the
+  agent is connected to the Upkeep server, and if not, why. Until `upkeep-connect` is installed, it says so, and how to
+  go on.
+- `upkeep-connect` gets the connection's key only with a certificate for it, for the connection alone. Never the key for
+  lease messages, even if the files are mixed up: then it gets no key, and `upkeep status` says why.
+- A clock that was wrong when the agent started no longer keeps its lease messages back once it is right: the agent looks
+  at its lease certificate's dates each time.
+- A new certificate, CA or CRL, or a user or group `upkeep-connect` that is new or made anew, shows in `upkeep status`'s
+  `Changed:` line. Restart the agent to use it. The CRL comes with the play, not through the Upkeep server, and the play
+  restarts the agent.
 - `upkeep-server`, as far as it is built: it takes the agents in its list on port 8443, over TLS 1.3 with their
   certificates for the connection, and passes lease messages from one to another (decision 39). It reads
   `/etc/upkeep/server.yaml`, and checks it and the files it names as the agent checks its own: root's, and writable by

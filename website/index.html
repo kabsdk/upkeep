@@ -566,9 +566,10 @@ patch         #15       2026-12-16 03:02:11  blocked: step post-check, try 120 i
       <li><b>An unblock is a run of its own,</b> such as patch #16, with only the closing check, or without any if the job
         had none when it blocked the agent. Patch #15 stays Blocked in the history. <code>upkeep abort</code> stops the check, and the agent stays
         blocked. If you repaired the check in the config, restart the agent first.</li>
-      <li><b>After a change of the config,</b> run
-        <code>sudo upkeep-agent check-config &amp;&amp; sudo systemctl restart upkeep-agent</code>: the agent reads it only when it
-        starts, and doesn't start with one it can't use. A job that is running carries on.</li>
+      <li><b>After a change of the config, a certificate, the CA or the CRL,</b> run
+        <code>sudo upkeep-agent check-config &amp;&amp; sudo systemctl restart upkeep-agent</code>: the agent reads them only when it
+        starts, and doesn't start with a config it can't use. <code>upkeep status</code> says on its <code>Changed:</code> line
+        what changed since. A job that is running carries on.</li>
       <li><b>The job log</b> is the systemd journal: every run, step and command, how it ended, who asked, and what was
         refused. Search it by field, such as <code>journalctl _UID=0 UPKEEP_JOB=patch UPKEEP_RESULT=failed</code>.
         <code>_UID=0</code> leaves out what other users wrote to the journal under the agent's name. What the
@@ -609,8 +610,8 @@ patch         #15       2026-12-16 03:02:11  blocked: step post-check, try 120 i
       config it can't use is never put in place, and the run fails with the agent's own message. Every run checks the
       installed config again, and shows the agent's warnings. A run that changes the config shows each job's steps and
       which of them hold the lease: look there for a <code>lease: true</code> that is missing.</p>
-    <p>The agent runs as the service <code>upkeep-agent</code>. The role restarts it when its program, config or service
-      changed; a job that is running carries on meanwhile. A new program is checked with the new config before either is
+    <p>The agent runs as the service <code>upkeep-agent</code>. The role restarts it when its program, config, service,
+      certificates, CA or CRL changed; a job that is running carries on meanwhile. A new program is checked with the new config before either is
       put in place, and the run fails, with the agent's own words, if the agent doesn't run afterwards.</p>
 <pre><code><span class="c"># group_vars/all.yml</span>
 upkeep_server_name: patch01.infra.example.com
@@ -850,8 +851,8 @@ $ sudo upkeep-agent check-config
       <ol>
         <li>Quarantine it in the UI, and take its name out of its group's <code>members</code>.</li>
         <li>Put its name in <code>upkeep_revoked_agents</code>, and run the play on all machines. It revokes both its
-          certificates, leaves it out, and gives every other machine the new CRL. From then on no member takes its lease
-          messages. Commit <code>upkeep_ca_dir</code>.</li>
+          certificates, leaves it out, and gives every other machine the new CRL, and restarts its agent, which reads the
+          CRL when it starts. From then on no member takes its lease messages. Commit <code>upkeep_ca_dir</code>.</li>
         <li>Rebuild it. Only then take its name off the list, and run the play again. Until then the list is what keeps
           it from getting new certificates, as root on it can make new keys. The CA signs nothing for its old keys.</li>
       </ol></li>

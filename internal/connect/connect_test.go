@@ -260,7 +260,7 @@ func TestAgentEnds(t *testing.T) {
 	a = w.agent(t, w.settings("a.example.com", false))
 	a.expectState(true, "")
 	a.conn.Close()
-	if err := <-a.done; err == nil || err.Error() != "the agent ended the connection" {
+	if err := <-a.done; err == nil || err.Error() != "the agent ended the connection, and its journal says why" {
 		t.Fatal(err)
 	}
 	a.done <- nil

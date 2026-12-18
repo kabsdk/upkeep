@@ -7,8 +7,8 @@ argument_specs:
         (upkeep-agent check-config) before it replaces the old one, so a config it can't use is never put in place.
       - Install the jobs' scripts before this role runs. The agent refuses a command whose file isn't there, isn't
         root's, or can be written by anyone but root.
-      - The agent runs as a service, upkeep-agent. The role restarts it when its program, config or service changed,
-        when the agent says that it runs with an older one, and when it hasn't answered in 30 seconds. A job that is
+      - The agent runs as a service, upkeep-agent. The role restarts it when its program, config, service, certificates,
+        CA or CRL changed, when the agent says that it runs with older ones, and when it hasn't answered in 30 seconds. A job that is
         running carries on meanwhile. The run fails if the agent doesn't run afterwards, with the last lines of its log.
       - A new agent program is checked with the config that the run would write, before either is put in place.
       - Root on the machine uses the command upkeep, such as upkeep status. It is the same program under a second name.

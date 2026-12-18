@@ -243,7 +243,7 @@ play "$work/5.log" -e "$jobs5" ||
 [ "$(changed "$work/5.log")" = 2 ] || { cat "$work/5.log"; fail "5: want exactly two changes, the config and the restart"; }
 [ "$(pid)" != "$was" ] || fail "5: the agent still runs with the old config"
 out=$(upkeep run update) && fail "5: a member of a group ran a job that needs the lease: $out"
-grep -q "update needs the lease, and this version of the agent can't take the lease of group web yet" <<<"$out" || fail "5: upkeep run said: $out"
+grep -q "update needs the lease, and this machine has no CA that it can use in /etc/upkeep/tls/ca.pem" <<<"$out" || fail "5: upkeep run said: $out"
 docker exec "$name" upkeep-agent check-config | grep -q 'update        with the lease: patch, reboot, post-check (until well for 1m); point of no return: patch; the Upkeep server may start it at any time$' || fail "5: the new job isn't there"
 # The same config, and an agent that started with another one, as when a run is cut off before the restart.
 docker exec "$name" sh -c 'cd /etc/upkeep && cp -p agent.yaml /root/ && echo "# by hand" >>agent.yaml && systemctl restart upkeep-agent && cp -p /root/agent.yaml .'
@@ -426,6 +426,16 @@ for check in "" --check; do
 	play "$work/112.log" $check -e "@$work/ca.yml" || { cat "$work/112.log"; fail "11: the second run failed ($check)"; }
 	[ "$(changed "$work/112.log")" = 0 ] || { cat "$work/112.log"; fail "11: the second run changed something ($check)"; }
 done
+# A certificate that is gone: --check says that the run would ask for it and restart the agent, which reads its
+# certificates only when it starts. The run does both.
+restarts() { grep -A1 'TASK \[.*Start the agent' "$1" | grep -q '^changed:'; }
+docker exec "$name" rm /etc/upkeep/tls/agent.pem
+was=$(pid)
+play "$work/11r.log" --check -e "@$work/ca.yml" || { cat "$work/11r.log"; fail "11: check mode failed without a certificate"; }
+restarts "$work/11r.log" || { cat "$work/11r.log"; fail "11: check mode doesn't say that the agent would restart for a new certificate"; }
+play "$work/11r.log" -e "@$work/ca.yml" || { cat "$work/11r.log"; fail "11: the run without a certificate failed"; }
+restarts "$work/11r.log" && [ "$(pid)" != "$was" ] || { cat "$work/11r.log"; fail "11: the agent wasn't restarted for its new certificate"; }
+if grep -q '^Changed:' <<<"$(upkeep status)"; then fail "11: upkeep status still asks for a restart: $(upkeep status)"; fi
 # Somebody has the machine, and asks for more than its own.
 leaf="basicConstraints=critical,CA:FALSE" digital="keyUsage=critical,digitalSignature" lease="extendedKeyUsage=1.3.6.1.5.5.7.3.36" own="subjectAltName=DNS:web01.test.example"
 openssl ecparam -genkey -name prime256v1 -noout -out "$work/stolen.key"

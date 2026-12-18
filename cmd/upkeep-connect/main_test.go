@@ -91,7 +91,7 @@ func TestServe(t *testing.T) {
 		conn.Close()
 	}
 	l.expect(t, `msg="reached the agent"`)
-	l.expect(t, `msg="the connection to the agent ended: the agent ended the connection before it sent the settings"`)
+	l.expect(t, `msg="the connection to the agent ended: the agent ended the connection before it sent the settings. It takes only user upkeep-connect, and its journal says why"`)
 	cancel()
 	select {
 	case <-done:
