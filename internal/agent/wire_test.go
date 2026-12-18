@@ -556,6 +556,11 @@ func TestWireRate(t *testing.T) {
 	}
 	g.send(link.Msg{Lease: &link.Lease{To: a.name, Message: sealed.Message(good)}})
 	g.send(junk)
+	eventually(t, "both dropped", func() bool {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return w.drops[cameIn].n == wireBurst+1
+	})
 	w.later.Store(int64(time.Second / wirePerSecond)) // one more
 	g.send(link.Msg{Lease: &link.Lease{To: a.name, Message: sealed.Message(good)}})
 	if got := w.next(t); !reflect.DeepEqual(got, in) {
@@ -703,5 +708,24 @@ func TestWireRevokedMember(t *testing.T) {
 	w.report()
 	if l := w.logs.String(); !strings.Contains(l, `msg="dropped 1 lease message that came in; the last because a lease message whose certificate isn't good: it is revoked"`) {
 		t.Fatal(l)
+	}
+
+	// Without a CRL the agent opens none, though this CA would open it: nobody knows what was revoked.
+	b := newMember(t, ca, "b.example.com")
+	id := a.identity()
+	id.CRLWhy = os.ErrNotExist
+	n := newWiredAs(t, a, id, "upkeep.example.com:8443", account{uid: uint32(os.Getuid()), gid: uint32(os.Getgid())})
+	g := dialWire(t, n.path)
+	g.read()
+	if s, err = b.signer.Seal(ask(b.name, a.name)); err != nil {
+		t.Fatal(err)
+	}
+	g.send(link.Msg{Lease: &link.Lease{To: a.name, Message: sealed.Message(s)}})
+	g.send(link.Msg{State: &link.State{Why: "after it"}}) // taken in order
+	eventually(t, "the state after it", func() bool { return n.Connection().Why == "after it" })
+	select {
+	case m := <-n.got:
+		t.Fatalf("got %+v without a CRL", m)
+	default:
 	}
 }
