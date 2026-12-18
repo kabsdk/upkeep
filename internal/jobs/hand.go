@@ -1,6 +1,10 @@
 package jobs
 
 import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
@@ -79,6 +83,8 @@ func (e *Engine) Take(by string, there func() bool) (runner.RunID, error) {
 		switch b := e.agent.blocked(); {
 		case e.lease.Alone():
 			return refused("this machine is in no group, so there is no lease to take")
+		case e.dropped() != "":
+			return refused("%s", e.dropped())
 		case mine != nil && !v.Held: // also if the agent is blocked
 			return refused("this machine had the lease %s, and isn't sure of it since it booted, joined the group or lost its files. Don't take it down before "+
 				"sudo upkeep lease says that it has it. Now: %s", mine.Purpose(), e.whyNot(v))
@@ -124,6 +130,35 @@ func (e *Engine) hand(what Hand, by string, there func() bool, may func() error)
 		e.log.Warn("the lease: not done", "what", string(what), "by", by, "error", err)
 	}
 	return id, err
+}
+
+// Forget is root's word that a machine whose lease this one said yes to is gone for good, or that its lease is over
+// (decision 43). This machine says yes to the other members again, and may have the lease itself. A Refused error says why
+// nothing was done; otherwise it says what was forgotten.
+func (e *Engine) Forget(o, by string) (string, error) {
+	if by == "" {
+		return "", refused("nobody is named who asks for it")
+	}
+	l, ok, err := e.lease.Forget(o)
+	switch {
+	case err != nil:
+		e.log.Warn("the lease: not forgotten", "member", o, "by", by, "error", err)
+		return "", err
+	case !ok: // as after it heard that the lease is over: run on each member, that is no mistake
+		said := "this machine has noted no lease of " + o + ", so there is nothing to forget"
+		if v := e.lease.View(); len(v.Notes) > 0 {
+			said += ". It has noted the lease of " + strings.Join(slices.Sorted(maps.Keys(v.Notes)), " and ")
+		}
+		e.log.Info("the lease: "+said, "member", o, "by", by)
+		return said, nil
+	}
+	e.log.Warn("forgot that "+o+" has the lease "+l.Purpose()+", which this machine had said yes to", "member", o, "lease", l.ID, "by", by)
+	said := fmt.Sprintf("this machine has forgotten that %s has the lease since %s, %s, asked for by %s", o, l.Since.Local().Format(time.DateTime),
+		l.Purpose(), l.By)
+	if g := e.cfg.Group; g != nil && slices.Contains(g.Members, o) {
+		said += ". " + o + " is still a member, so nobody gets the lease while it doesn't answer"
+	}
+	return said, nil
 }
 
 // whyNot says why a machine that asks for the lease doesn't have it yet.
@@ -174,6 +209,9 @@ type Lease struct {
 	Down string `json:"down,omitempty"`
 	// Why it answers nobody now, so that no other member gets the lease either.
 	Mute string `json:"mute,omitempty"`
+	// The leases that this machine has said yes to, and hasn't heard are over, of machines that aren't members any more.
+	// Until root forgets them, no job that needs the lease runs here, and no other member gets it (decision 43).
+	Dropped []Other `json:"dropped,omitempty"`
 }
 
 // Other is the lease of another member.
@@ -186,8 +224,9 @@ type Other struct {
 // needs it runs then.
 func (e *Engine) leaseStatus() *Lease {
 	g, v := e.cfg.Group, e.lease.View()
+	dropped := v.Gone
 	if g == nil {
-		if v.Mine == nil || !v.Mine.ByHand() {
+		if (v.Mine == nil || !v.Mine.ByHand()) && len(dropped) == 0 {
 			return nil
 		}
 		g = new(agentconfig.Group)
@@ -203,6 +242,9 @@ func (e *Engine) leaseStatus() *Lease {
 		if o, ok := v.Notes[m]; ok {
 			l.Others = append(l.Others, Other{m, o})
 		}
+	}
+	for _, m := range dropped {
+		l.Dropped = append(l.Dropped, Other{m, v.Notes[m]})
 	}
 	return l
 }

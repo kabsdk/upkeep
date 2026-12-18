@@ -3,6 +3,7 @@ package jobs
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -105,5 +106,167 @@ func TestLeaseOfAnOlderAgent(t *testing.T) {
 			}
 		}
 		one.has("")
+	})
+}
+
+// The owner makes this machine a single while the other member has the lease that it said yes to. That one may be down in
+// the middle of its run, so no job that needs the lease runs here until root says that it is gone for good (decision 43).
+func TestLeftAloneWithANote(t *testing.T) {
+	const why = "this machine said yes to the lease of app02.example.com since 2000-01-01 "
+	const then = ", to work on it by hand, asked for by kabs as root, and hasn't heard that it is over, and app02.example.com isn't in the " +
+		"group's members any more. It may be down in the middle of its run, and this machine waits until it says that it is over. If it can't, " +
+		"put it back in the group, or if it will never come back: sudo upkeep lease forget app02.example.com"
+	synctest.Test(t, func(t *testing.T) {
+		n := newGroup(t, 2)
+		defer n.down()
+		one, two := n.all[0], n.all[1]
+		two.hand(two.Take, Succeeded, handTaken)
+		two.down()
+		one.down()
+		one.alone()
+		one.up()
+		_, err := one.Start("k3s", "root", false, here)
+		refuses(t, err, "k3s needs the lease, and "+why)
+		refuses(t, err, then)
+		if a := one.Requested(1, one.boot, "k3s", "kabs"); a.Run.Number != 0 || !strings.HasPrefix(a.Refused, "k3s needs the lease, and "+why) {
+			t.Errorf("the server's request got %+v", a) // the same start
+		}
+		s, err := one.Status()
+		if err != nil || s.Lease == nil || s.Lease.Group != "" || len(s.Lease.Dropped) != 1 || s.Lease.Dropped[0].Member != two.name {
+			t.Errorf("the status says %+v, %v", s.Lease, err)
+		}
+		if g := one.Gauges(); len(g.Noted) != 1 || g.Noted[0].Member != two.name {
+			t.Errorf("the metrics say %+v", g.Noted)
+		}
+		backup := one.start("backup") // it needs no lease
+		one.Wait()
+		one.ended(backup, Succeeded, "", "dump copy")
+
+		said, err := one.Forget("app03.example.com", "root") // no mistake: as run on each member
+		if want := "this machine has noted no lease of app03.example.com, so there is nothing to forget. It has noted the lease of " +
+			"app02.example.com"; err != nil || said != want {
+			t.Errorf("%q, %v", said, err)
+		}
+		said, err = one.Forget(two.name, "root")
+		if err != nil || !strings.HasPrefix(said, "this machine has forgotten that app02.example.com has the lease since 2000-01-01 ") ||
+			strings.Contains(said, "still a member") {
+			t.Errorf("%q, %v", said, err)
+		}
+		if s, err := one.Status(); err != nil || s.Lease != nil {
+			t.Errorf("the status still says %+v, %v", s.Lease, err)
+		}
+		k3s := one.start("k3s")
+		one.Wait()
+		if r := one.read(k3s); r.Result != Succeeded {
+			t.Errorf("%s: %s", r.Result, r.reason())
+		}
+	})
+}
+
+// A run that began before the owner made the machine a single goes on after the agent's restart, and is Deferred at its
+// first step with the lease.
+func TestLeftAloneWithANoteMidRun(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := newGroup(t, 2)
+		defer n.down()
+		one, two := n.all[0], n.all[1]
+		two.hand(two.Take, Succeeded, handTaken)
+		one.cmds.takes = 10 * time.Second
+		id := one.start("k3s")
+		time.Sleep(5 * time.Second) // in its pre-check
+		one.down()
+		one.alone()
+		one.up()
+		one.Wait()
+		one.ended(id, Deferred, "step drain needs the lease, and this machine said yes to the lease of app02.example.com since ", "pre-check")
+		one.has("")
+	})
+}
+
+// Root may forget the lease of one that is still a member, before taking it out of the group. It is asked all the same.
+func TestForgetAMember(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := newGroup(t, 2)
+		defer n.down()
+		one, two := n.all[0], n.all[1]
+		two.hand(two.Take, Succeeded, handTaken)
+		two.down()
+		said, err := one.Forget(two.name, "root")
+		if err != nil || !strings.HasSuffix(said, ". app02.example.com is still a member, so nobody gets the lease while it doesn't answer") {
+			t.Errorf("%q, %v", said, err)
+		}
+		id := one.start("k3s")
+		one.Wait()
+		one.ended(id, Deferred, "step drain needs the lease, and app02.example.com didn't answer", "pre-check")
+	})
+}
+
+// A group of three loses the member that has the lease: the owner takes it out of members on the other two. Neither goes
+// down until root on each has said that it is gone for good (decision 43).
+// A member that is taken out while it has the lease, and can't be reached, still has the others among its members. When its
+// lease is over, it says so, and they go on without root.
+func TestTakenOutWhileItHasTheLease(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := newGroup(t, 3)
+		defer n.down()
+		one, two, three := n.all[0], n.all[1], n.all[2]
+		three.hand(three.Take, Succeeded, handTaken)
+		three.down()
+		g := *one.cfg.Group
+		g.Members = []string{one.name, two.name}
+		for _, m := range []*member{one, two} {
+			m.down()
+			m.cfg.Group = &g
+			m.up()
+		}
+		_, err := one.Start("k3s", "root", false, here)
+		refuses(t, err, "k3s needs the lease, and this machine said yes to the lease of app03.example.com since 2000-01-01 ")
+
+		three.up()
+		three.hand(three.Release, Succeeded, handReleased)
+		time.Sleep(time.Second)
+		id := one.start("k3s")
+		one.Wait()
+		if r := one.read(id); r.Result != Succeeded {
+			t.Errorf("%s: %s", r.Result, r.reason())
+		}
+	})
+}
+
+func TestGroupMemberTakenOut(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := newGroup(t, 3)
+		defer n.down()
+		one, two, three := n.all[0], n.all[1], n.all[2]
+		three.hand(three.Take, Succeeded, handTaken)
+		three.down()
+		g := *one.cfg.Group
+		g.Members = []string{one.name, two.name}
+		for _, m := range []*member{one, two} {
+			m.down()
+			m.cfg.Group = &g
+			m.up()
+		}
+		const noted = "this machine said yes to the lease of app03.example.com since 2000-01-01 "
+		_, err := one.Take("root", here)
+		refuses(t, err, noted)
+		_, err = one.Start("k3s", "root", false, here)
+		refuses(t, err, "k3s needs the lease, and "+noted)
+
+		if _, err := one.Forget(three.name, "root"); err != nil {
+			t.Fatal(err)
+		}
+		id := one.start("k3s")
+		one.Wait()
+		one.ended(id, Deferred, "step drain needs the lease, and app02.example.com hasn't heard whether the lease that app03.example.com got to work on "+
+			"it by hand is over", "pre-check")
+		if _, err := two.Forget(three.name, "root"); err != nil {
+			t.Fatal(err)
+		}
+		id = one.start("k3s")
+		one.Wait()
+		if r := one.read(id); r.Result != Succeeded {
+			t.Errorf("%s: %s", r.Result, r.reason())
+		}
 	})
 }

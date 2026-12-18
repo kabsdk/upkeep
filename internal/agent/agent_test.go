@@ -31,6 +31,7 @@ type fakeEngine struct {
 	abort   func(run runner.RunID, by string) error
 	unblock func(by string) (runner.RunID, error)
 	hand    func(by string, there func() bool, what string) (runner.RunID, error)
+	forget  func(member, by string) (string, error)
 	status  error
 	changed string
 	there   func() bool // whether whoever asked last is still there
@@ -55,6 +56,7 @@ func (f *fakeEngine) Take(by string, there func() bool) (runner.RunID, error) {
 func (f *fakeEngine) Release(by string, there func() bool) (runner.RunID, error) {
 	return f.hand(by, there, "release")
 }
+func (f *fakeEngine) Forget(member, by string) (string, error) { return f.forget(member, by) }
 func (f *fakeEngine) Abort(_ context.Context, run runner.RunID, by string) error {
 	return f.abort(run, by)
 }
@@ -178,6 +180,20 @@ func TestAsk(t *testing.T) {
 		t.Errorf("it did %s", did)
 	}
 	is(t, asked(t, socket, Request{Do: DoTake, Job: "patch"}), "refused : run needs a job, and nothing else takes one")
+
+	// forget answers at once with what it did, and then with what the machine knows now.
+	f.forget = func(member, by string) (string, error) {
+		if member != "app02.example.com" || by == "" {
+			t.Errorf("forget %q for %q", member, by)
+		}
+		return "this machine has forgotten that app02.example.com has the lease", nil
+	}
+	is(t, asked(t, socket, Request{Do: DoForget, Member: "app02.example.com"}), "notice : this machine has forgotten that app02.example.com has the lease",
+		"status :")
+	f.forget = func(string, string) (string, error) {
+		return "", jobs.Refused{Why: "this machine has noted no lease of app02.example.com"}
+	}
+	is(t, asked(t, socket, Request{Do: DoForget, Member: "app02.example.com"}), "refused : refused: this machine has noted no lease of app02.example.com")
 }
 
 // Whoever starts something hears first that the agent has an older config than the disk, also if it refuses. And where the
@@ -418,11 +434,13 @@ func TestBadRequests(t *testing.T) {
 	_, socket, _ := serving(t, &fakeEngine{})
 	for req, why := range map[string]string{
 		"{\"do\": \"run\", \"job\": \"patch\", \"args\": [\"-x\"]}\n": `unknown field "args"`,
-		"{\"do\": \"run\"}\n":                                    "run needs a job",
-		"{\"do\": \"abort\", \"job\": \"patch\"}\n":              "nothing else takes one",
-		"{\"do\": \"reboot\"}\n":                                 `can't "reboot"`,
-		"{\"do\": \"unblock\", \"ignore_reboot_limit\": true}\n": "only run can ignore the reboot limit",
-		"{\"do\": \"abort\"} {\"do\": \"unblock\"}\n":            "more after its end",
+		"{\"do\": \"run\"}\n":                                     "run needs a job",
+		"{\"do\": \"abort\", \"job\": \"patch\"}\n":               "nothing else takes one",
+		"{\"do\": \"forget\"}\n":                                  "forget needs a member",
+		"{\"do\": \"take\", \"member\": \"app02.example.com\"}\n": "nothing else takes one",
+		"{\"do\": \"reboot\"}\n":                                  `can't "reboot"`,
+		"{\"do\": \"unblock\", \"ignore_reboot_limit\": true}\n":  "only run can ignore the reboot limit",
+		"{\"do\": \"abort\"} {\"do\": \"unblock\"}\n":             "more after its end",
 		"patch\n": "can't be read",
 		"\n":      "can't be read",
 		"{\"do\": \"" + strings.Repeat("x", maxRequest) + "\"}\n": "no line of at most 4096 bytes",

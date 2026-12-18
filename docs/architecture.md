@@ -669,6 +669,7 @@ program file under another name, so the two are never of different versions:
 | `upkeep status` | What is running, why it doesn't get on if it doesn't, whether the agent is blocked and why, whether it is connected to the Upkeep server, whether the machine still needs a reboot, and how each job ended last |
 | `upkeep lease` | Whether this machine has its group's lease, since when and for what, and which other member may have it |
 | `upkeep lease take`, `upkeep lease release` | Take it and give it back, to [work on the machine by hand](#working-on-a-member-by-hand) |
+| `upkeep lease forget <name>` | Forgets the lease of a member that is gone for good, which this machine said yes to: see [Changing a group](#changing-a-group). Without such a note it changes nothing, and says what it has noted |
 
 - Ctrl+C, or a dropped connection, only stops the watching. But if that comes
   before the job has started, because the agent hangs or its disk does, the job
@@ -1036,10 +1037,10 @@ What follows from that:
   its agent. Then the run is Deferred, and says who didn't answer. If this machine
   noted that one of them has the lease, it says that too, since when and for what:
   that one may be down in the middle of its run, and not gone for good. Then it
-  says to bring that one back and look at it, and to take it out of the group only
-  if it will never come back. If this machine has no connection to the Upkeep
-  server itself, it says that instead. A job that needs the lease isn't even
-  started then.
+  says to bring that one back and look at it. Only if it will never come back:
+  forget its lease on every member that is left, then take it out of the group. If
+  this machine has no connection to the Upkeep server itself, it says that
+  instead. A job that needs the lease isn't even started then.
 - **Asking and checking don't count as being held up** ([decision 28](decisions.md)):
   what the steps before found is at most that much older. An abort is taken at any
   moment of it, and stops the check that runs.
@@ -1095,8 +1096,9 @@ was for. It says no to everybody, as before, and asks every member for the lease
 
 It asks with a new ID, so a yes from before the boot doesn't count, and names the old one
 too. A member that has noted the old lease puts the new one in its place. The old one
-isn't over before everybody has done that, or somebody has looked at the machine: until
-then, such a note may be all that is left if the machine loses its files.
+isn't over before the new one is: until then, such a note may be all that is left if
+the machine loses its files, and a machine that was taken out of the group has nobody
+else to wait for ([decision 43](decisions.md)).
 
 After a boot that the agent didn't ask for, the agent is Blocked anyway if a run had the
 lease. So it is if the machine only wanted the lease when it went down: it may be a
@@ -1112,7 +1114,10 @@ lease at the same time:
 3. A machine that gets older files back boots when it does, and has another boot ID
    then. Putting a virtual machine back to a snapshot with its memory goes unnoticed,
    and so does restoring a container that has the boot ID of its host.
-4. `members` only changes as [Changing a group](#changing-a-group) says.
+4. `members` only changes as [Changing a group](#changing-a-group) says. `check-config`
+   refuses a config that takes out a member whose lease this machine said yes to, and
+   an agent that has one all the same doesn't use the lease until it hears that that
+   lease is over, or root forgets it ([decision 43](decisions.md)).
 5. Nobody restores a machine, within `boot_timeout`, from a backup of the moment when
    the agent rebooted it. Nothing tells that boot from the one that the agent asked for.
    It only matters while another member has the lease and nobody who knows that answers.
@@ -1174,7 +1179,9 @@ whether it still has it.
 - **If a job blocked the agent as well,** run `upkeep unblock` first. The release is refused
   until then, because only the closing check says whether the machine is well.
 - **If the machine is taken out of its group meanwhile,** root still has the lease, and
-  no job that needs it runs there until `upkeep lease release`.
+  no job that needs it runs there until `upkeep lease release`. Its own config names no
+  members then, so the release tells nobody: those that said yes to it wait until root
+  forgets that lease on them, or it is put back in the group, and answers them.
 - **If somebody forgets it,** an alert says that a member has had the lease for long.
 - **`sudo upkeep lease`** shows what this machine knows: whether it has the lease, since
   when and for what, and which leases of others it has noted. Who has it is in the UI,
@@ -1186,12 +1193,31 @@ whether it still has it.
   their blocks are the same they say no to each other, and no member goes down.
 - **A new member:** its agent first, then its name in `members`. From then on it has to
   answer, or nobody gets the lease.
-- **A member that is gone for good:** take it out of `members` on the others. Nobody
-  gets the lease until then. In a group of two, take the whole group block out of the
-  one that is left. It is a single then, without peer and shared checks. Put the block
-  back when the other is there again. `lease.json` stays as it is.
+- **A member that is gone for good:** if it had the lease, first run
+  `sudo upkeep lease forget <name>` on every member that is left. Then take it out
+  of `members` there. Nobody gets the lease until then. In a group of two, take
+  the whole group block out of the one that is left. It is a single then, without peer
+  and shared checks. Put the block back when the other is there again. `lease.json`
+  stays as it is.
+- **A config that takes out a member whose lease this machine said yes to** is refused
+  by `check-config` ([decision 43](decisions.md)): that member may be down in the
+  middle of its run, and the agent can't tell. The refusal names it, since when it has
+  had the lease, for what, and the command to run. An agent that gets such a config
+  all the same, as by hand, starts with it. Until it hears that the lease is over, or
+  root forgets it, it runs no job that needs the lease, also as a single, and says no
+  to every member that asks. `upkeep status`, `upkeep lease` and the journal say why.
+  It asks that machine every five minutes, as it asks a member, and that one says when
+  its lease is over if it still has this machine among its members. If that one isn't
+  in the Upkeep server's list of agents any more, the server drops those questions, and
+  logs a warning that names this machine, until root forgets the lease. Put back in the
+  group, it counts like any other member.
+- **Forgetting the lease of a member that is still in the group** ends this machine's
+  note only. That member is asked all the same, so nobody gets the lease while it
+  doesn't answer.
 - **A member that still runs** is only taken out, or put in another group, while it has
   no lease: the others don't ask it any more.
+- **A member that is renamed** is taken out under its old name, which never answers
+  again, and comes in under the new one. Rename it while it has no lease.
 - **A single that joins while a run has the machine down** says no to the others until
   that run has ended, and asks them for the lease that it has. The run goes on
   meanwhile. If another member has the lease, both are down already: the one that asks
@@ -1211,7 +1237,7 @@ services' own ports.
 |---|---|
 | The Upkeep server asks ldap01 and ldap02 to reboot at once | Each needs the other's yes, and neither says yes while it wants the lease itself |
 | The same request arrives twice | The agent knows its sequence number, also after a restart, answers the same as the first time, and starts nothing |
-| ldap02 has the lease and never comes back | It doesn't answer, so nobody gets the lease until it is out of `members` |
+| ldap02 has the lease and never comes back | It doesn't answer, so nobody gets the lease until root on the others forgets that lease and takes ldap02 out of `members` |
 | ldap02 is restored from last night's backup while it has the lease | ldap01 has noted that lease. It says yes to nobody, and ldap02 is blocked until somebody has looked |
 | In the same change, ldap03 joins and asks for the lease | ldap01 says no to it as well, for the same reason |
 | ldap02 is restored from a backup of when it had the lease, while ldap01 has it | ldap02 asks for it again after the boot, hears that ldap01 has it, and is blocked |
@@ -1279,7 +1305,8 @@ read, and never prints them.
 - **A machine doesn't come back.** It answers nobody, so no other member goes
   down too. node_exporter's alert says that it is down, and if it had the lease, the
   others alert after 4 hours that they wait for that to end. If it is gone for good,
-  take it out of the group: see [Changing a group](#changing-a-group).
+  forget its lease on the others, then take it out of the group: see
+  [Changing a group](#changing-a-group).
 - **A machine is rebuilt.** Ansible gives it new keys and certificates under the
   same name and revokes the old ones. Its peers need no change. If it had the lease
   when it was lost, it is blocked within minutes after it is back, until somebody has
@@ -1424,7 +1451,8 @@ or can't be read.
      nothing for its old keys. Root on it could still make new keys, so its name
      comes off the list only once it has been rebuilt.
   4. From then on, no member takes its lease messages. So nobody in its group goes
-     down until it has new certificates or is out of `members`.
+     down until it has new certificates, or is out of `members` and the others have
+     forgotten its lease, if they had noted one.
 
 ## Sign-in, monitoring and UI
 

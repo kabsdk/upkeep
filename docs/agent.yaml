@@ -234,7 +234,9 @@ runs:
 # Put machines in one group that mustn't be down together, whatever runs on
 # them. A member goes down only when every other one has said yes to it. So one
 # that is gone for good has to be taken out here, on the others. In a group of
-# two, leave the whole block out of the one that is left.
+# two, leave the whole block out of the one that is left. If it had the lease,
+# first run sudo upkeep lease forget NAME on every member that is left: until
+# then, check-config refuses a config without it, as it may be down mid-run.
 group:
   name: ldap
   members:                            # of two that ask at once, the first gets it

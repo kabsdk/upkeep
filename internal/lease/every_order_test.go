@@ -17,7 +17,8 @@ import (
 // they are signed. The one thing that may never happen is that a machine gets the lease while another is down.
 //
 // And the group never gets stuck. From every moment that the search meets, once whoever has the lease is healthy again,
-// the messages arrive and every member has the same config, the next one that asks gets it.
+// the messages arrive and every member has the same config, the next one that asks gets it. A member that is gone for good
+// is taken out of that config, and root on each of the others forgets its lease first (decision 43).
 //
 // What a machine does depends on nothing but itself and the message, so each node that is ever met, and what each event
 // makes of it, is worked out once and has a number. A world is a few numbers then, and there is room for millions.
@@ -76,11 +77,13 @@ func (b *bits) take() int {
 // node is one machine, and what its State doesn't say.
 type node struct {
 	Machine
-	down   bool // in maintenance, whatever its State says
-	asked  int
-	ids    int // how many leases it has given an ID: the next one is new, also if it has lost its State
-	boots  int
-	backup *State
+	down     bool // in maintenance, whatever its State says
+	asked    int
+	ids      int // how many leases it has given an ID: the next one is new, also if it has lost its State
+	boots    int
+	backup   *State
+	dead     bool // gone for good: it does nothing any more, and nobody counts on it
+	wasAlone bool
 }
 
 // trial is one search.
@@ -90,6 +93,12 @@ type trial struct {
 	boots    int   // how many times one with the lease boots, and loses nothing
 	restores bool  // it gets an older State back then, and not none
 	joins    bool  // the last member is new, and each of the others hears of it in a config of its own
+	// The last member is taken out of the group, in a config of each of the others' own. It keeps its own: it may be down in
+	// the middle of its run, and can't be reached. It may be gone for good, and then root on the others may forget its lease.
+	leaves bool
+	// With leaves: the last member gets a config without the others too, while it is in its run, and later one with them
+	// again, as when a change is rolled back. Meanwhile it asks for no lease of its own: that would be no group's business.
+	flaps bool
 	// What breaks the protocol, to see that the search finds it.
 	sabotage func(before State, after *Machine, msg Message, out *Out)
 }
@@ -107,6 +116,11 @@ const (
 	loses
 	boots
 	configured
+	takenOut
+	alone
+	rejoins
+	dies
+	forgets
 	wonders
 	heard
 )
@@ -150,7 +164,7 @@ func (s *State) String() string {
 }
 
 func (s *search) number(n node) uint32 {
-	key := fmt.Sprint(n.Me, &n.State, slices.Sorted(maps.Keys(n.yes)), n.down, n.asked, n.ids, n.boots, n.BootID, n.backup, n.Group.Block)
+	key := fmt.Sprint(n.Me, &n.State, slices.Sorted(maps.Keys(n.yes)), n.down, n.asked, n.ids, n.boots, n.BootID, n.backup, n.Group.Block, n.dead, n.wasAlone)
 	id, ok := s.numbers[key]
 	if !ok {
 		id = uint32(len(s.nodes))
@@ -195,8 +209,9 @@ func (s *search) after(id uint32, event int) *after {
 		if event < heard && s.sabotage != nil {
 			s.sabotage(before, &n.Machine, Message{}, &out)
 		}
-		n.down = n.down || out.Got
-		a.got, a.what = out.Got, n.Me+" "+a.what
+		a.got = out.Got && n.Group.Block != "alone" // one that it gets alone is no group's business
+		n.down = n.down || a.got
+		a.what = n.Me + " " + a.what
 		for _, m := range out.Send {
 			if m.Kind != No { // all that one does is make a machine give up, and here it may do that at any time
 				a.sent.set(s.message(m))
@@ -210,10 +225,13 @@ func (s *search) after(id uint32, event int) *after {
 
 // happens is the event itself. It says false if it can't happen to this node.
 func (s *search) happens(n *node, event int) (Out, string, bool) {
-	mine := n.State.Mine
+	mine, last := n.State.Mine, group[len(s.asks)-1]
+	if n.dead {
+		return Out{}, "", false
+	}
 	switch event {
 	case asks:
-		if mine != nil || n.asked == s.asks[slices.Index(group, n.Me)] {
+		if mine != nil || n.asked == s.asks[slices.Index(group, n.Me)] || n.Group.Block == "alone" {
 			return Out{}, "", false
 		}
 		n.asked++
@@ -265,6 +283,36 @@ func (s *search) happens(n *node, event int) (Out, string, bool) {
 		n.Group = Group{Members: group[:len(s.asks)], Block: "new"}
 		n.yes = nil
 		return n.Start(), "gets the config with the new member, and its agent restarts", true
+	case takenOut:
+		if !s.leaves || n.Me == last || n.Group.Block == "less" {
+			return Out{}, "", false
+		}
+		n.Group = Group{Members: group[:len(s.asks)-1], Block: "less"}
+		n.yes = nil
+		return n.Start(), "gets a config without " + last + ", and its agent restarts", true
+	case alone:
+		if !s.flaps || n.Me != last || mine == nil || n.wasAlone {
+			return Out{}, "", false
+		}
+		n.Group, n.yes, n.wasAlone = Group{Members: []string{last}, Block: "alone"}, nil, true
+		return n.Start(), "gets a config without the others in its run, and its agent restarts", true
+	case rejoins:
+		if n.Group.Block != "alone" {
+			return Out{}, "", false
+		}
+		n.Group, n.yes = Group{Members: group[:len(s.asks)], Block: "new"}, nil
+		return n.Start(), "gets the config with the others again, and its agent restarts", true
+	case dies:
+		if !s.leaves || n.Me != last {
+			return Out{}, "", false
+		}
+		n.dead, n.down = true, false
+		return Out{}, "is gone for good", true
+	case forgets: // only once that one is gone for good: see run
+		if !slices.Contains(n.dropped(), last) {
+			return Out{}, "", false
+		}
+		return n.Forget(last), "forgets the lease of " + last + " on root's word", true
 	case wonders:
 		opens := n.Opens()
 		return Out{Send: opens}, "asks about the leases it has noted", len(opens) > 0
@@ -290,17 +338,28 @@ const stuck = "and then nobody gets the lease any more, or only after somebody h
 // goesOn says whether a member gets the lease, from this moment on, once nothing goes wrong any more. It may hear once from
 // each other member that it has forgotten a lease.
 func (s *search) goesOn(nodes [3]uint32, members []string) bool {
+	last := len(members) - 1
+	gone := s.nodes[nodes[last]].dead
+	if gone {
+		members = members[:last]
+	}
 	group := map[string]*Machine{}
 	for i, me := range members {
 		n, ids := s.nodes[nodes[i]].clone(), 0
 		n.Group, n.yes = Group{Members: members, Block: "new"}, nil
 		n.NewID = func() string { ids++; return fmt.Sprint("last", me, ids) }
 		n.Done() // and its message was lost
+		if gone {
+			n.Forget(s.nodes[nodes[last]].Me)
+		}
 		group[me] = &n.Machine
 	}
 	who := group[members[len(members)-1]]
 	want := func() []Message { return who.Want(runner.RunID{Job: "patch", Number: 9}, "root", time.Time{}).Send }
 	queue, looked := want(), 0
+	if who.State.Held { // it is the only one left
+		return true
+	}
 	for range 10 {
 		for len(queue) > 0 {
 			to := group[queue[0].To]
@@ -373,7 +432,8 @@ func (t trial) run(tt *testing.T) (worlds int, story []string) {
 		w := all[at]
 		for i := range members {
 			for event := range heard + len(s.messages) {
-				if (event == loses || event == backedUp) && w.losses == 0 || event == boots && w.boots == 0 || event >= heard && !w.sent.has(event-heard) {
+				if (event == loses || event == backedUp) && w.losses == 0 || event == boots && w.boots == 0 || event >= heard && !w.sent.has(event-heard) ||
+					event == forgets && !s.nodes[w.nodes[len(members)-1]].dead {
 					continue
 				}
 				a := s.after(w.nodes[i], event)
@@ -444,6 +504,14 @@ func TestEveryOrder(t *testing.T) {
 		// Not if it loses its files: nobody else knows of the lease that it had alone.
 		{"a single and another one become a group", trial{asks: []int{2, 2}, boots: 2, joins: true}},
 		{"a third member joins, and one is restored", trial{asks: []int{1, 0, 1}, losses: 1, restores: true, joins: true}},
+		{"a third member is taken out", trial{asks: []int{1, 1, 1}, leaves: true}},
+		{"a third member is taken out, and one loses its files", trial{asks: []int{1, 0, 1}, losses: 1, leaves: true}},
+		{"a third member is taken out, and one boots", trial{asks: []int{1, 1, 1}, boots: 1, leaves: true}},
+		// Not if it loses its files: as a single, it asks nobody, and nobody else knows that it said yes.
+		{"one of two is taken out", trial{asks: []int{2, 2}, leaves: true}},
+		{"one of two is taken out, and one boots", trial{asks: []int{2, 2}, boots: 2, leaves: true}},
+		{"one of two is taken out, and is alone for a while in its run", trial{asks: []int{1, 1}, boots: 1, leaves: true, flaps: true}},
+		{"a third member is taken out, and is alone for a while in its run", trial{asks: []int{1, 0, 1}, boots: 1, leaves: true, flaps: true}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -519,6 +587,24 @@ func TestEveryOrderFinds(t *testing.T) {
 				out.Send = after.Asks()
 			}
 		}},
+		{"a member doesn't count one that was taken out", trial{asks: []int{1, 1, 1}, leaves: true}, func(_ State, after *Machine, _ Message, _ *Out) {
+			for _, o := range after.dropped() {
+				delete(after.State.Notes, o)
+			}
+		}},
+		{"the end of another lease of one that was taken out counts", trial{asks: []int{1, 2}, leaves: true}, func(before State, after *Machine, msg Message, out *Out) {
+			if l, ok := before.Notes[msg.From]; ok && msg.Kind == Over && l.ID != msg.Lease.ID && !slices.Contains(after.Group.Members, msg.From) {
+				msg.Lease.ID = l.ID
+				*out = after.Take(msg)
+			}
+		}},
+		{"the leases that a machine had before a boot are over once it has the lease again", trial{asks: []int{1, 1}, boots: 1, leaves: true, flaps: true},
+			func(before State, after *Machine, _ Message, _ *Out) {
+				if after.State.Held && !before.Held && len(after.State.Instead) > 0 {
+					after.over(after.State.Instead)
+					after.State.Instead = nil
+				}
+			}},
 		{"two machines lose their files", trial{asks: []int{2, 1}, losses: 2}, nil}, // which it doesn't promise to survive
 	} {
 		t.Run(c.name, func(t *testing.T) {

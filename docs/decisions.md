@@ -1156,3 +1156,60 @@ the program stays static, and it and what it links are under BSD and MIT license
   read it wrong. A run's messages are stored in one transaction for each batch, and only
   after the ones before them, with `synchronous=FULL`, so the agent's acknowledgement
   means that they are on the disk.
+
+### 43. A member taken out while this machine noted its lease: refused until it is over or forgotten
+
+When a config takes a machine out of the group, or the group out of the config, while
+this machine has said yes to that one's lease and hasn't heard that it is over,
+`check-config` refuses the config. It names the machine, since when it has had the lease,
+for what, and the command to run: `sudo upkeep lease forget NAME`, on every member that is
+left, for a member that is gone for good.
+
+An agent that starts with such a config all the same, after a hand edit, runs: it can't
+refuse to start, or `upkeep lease forget` would have nobody to ask. Until it hears that
+the lease is over, or root forgets it, it runs no job that needs the lease, also as a
+single, and says no to every member that asks. `upkeep status`, `upkeep lease`, the run's
+reason and the journal say why and what to run.
+
+- **Why:** in the trial on the first pair, lbext01 went on as a single as soon as the
+  group was taken out of both configs, and rebooted at once while lbext02 had the lease.
+  Had lbext02 been down in the middle of its patch, both would have been. An agent can't
+  tell a member that is gone for good from one that is down in the middle of a run, so a
+  person who knows says so.
+- **Not a warning:** a warning goes by in a deployment's output, and then the machine acts
+  on the new config at once. This happens rarely, and costs one command on each member
+  when it does.
+- **Forget first, then take it out.** The lease of a member that is still in the group can
+  be forgotten too. That one is asked all the same while it is a member, so nobody gets
+  the lease while it doesn't answer.
+- **Heard from that machine itself.** One that was taken out while it was down in the
+  middle of its run couldn't get the new config, so it still has this machine among its
+  members. When its run is over, it says so, as to any member, and this machine goes on
+  without root. This machine asks it every five minutes, as it asks a member, in case that
+  was lost. Only the end of the very lease that was noted counts, and the message is
+  signed, so only that machine can send it. One that has a new config without this
+  machine doesn't answer: then root forgets it.
+- **Over means that the run is over.** A machine that asks for its lease again after a
+  boot gives it a new ID. The old ones used to count as over once it had the new one,
+  because every member had noted that in their place. A machine that was taken out of
+  the group hasn't, and has nobody else to wait for: if the holder was alone for a while
+  in its run, and then back in the group, it would have said "over" of the old ID in the
+  middle of its run. So they stay until the run is over. A member with an old note then
+  waits for that too, which is no longer than the lease lasts.
+- **Put back in the group,** the member counts like any other, and its lease is over when
+  it says so.
+- **A machine that comes into the group meanwhile** hears no from those that still have
+  such a note, with the name of the machine whose lease they wait for, though that isn't
+  a member of its group. A name in a no is shown, so it has to be one that a member can
+  have.
+- **What it changes in decision 31:** a holder that is taken out of `members` while it
+  still works no longer lets the others go on: they wait until it says that its lease is
+  over, or for root. And the IDs that a lease had before a boot are over when the run
+  is, not when the machine has the lease again.
+- **Rejected:**
+  - A warning, as above.
+  - The agent refusing to start with such a config: then nobody could tell it to forget.
+  - Forgetting by itself after a time: only a person knows whether that machine will come
+    back.
+  - Not hearing the end of the lease from a machine that is no longer a member: that is
+    the word that settles it, and only that machine can say it.

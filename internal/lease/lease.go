@@ -20,7 +20,8 @@
 //   - A message is from the machine that it says it is from.
 //   - From when a machine asks for the lease until it is over, at most one machine of the group loses its State or gets an
 //     older one back, and that one boots when it does.
-//   - While a machine has the lease, it stays in the group, and no other that has one comes in.
+//   - While a machine has the lease, no other that has one comes in. One that is taken out of the group meanwhile still
+//     counts for those that said yes to it, until they hear that it is over or root says so (decision 43).
 //
 // It relies on nothing else. Messages may be lost, late, doubled or in any order, because the Upkeep server passes them
 // on, and that may be in somebody else's hands.
@@ -36,6 +37,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/runner"
 )
 
@@ -45,6 +47,12 @@ type Lease struct {
 	Run   runner.RunID `json:"run"` // what it is for
 	By    string       `json:"by"`  // who asked for that run
 	Since time.Time    `json:"since"`
+}
+
+// Gone says, for a person, that this machine said yes to the lease of o, which isn't a member any more (decision 43).
+func Gone(o string, l Lease) string {
+	return fmt.Sprintf("this machine said yes to the lease of %s since %s, %s, asked for by %s, and hasn't heard that it is over, and %s isn't "+
+		"in the group's members any more", o, l.Since.Local().Format(time.DateTime), l.Purpose(), l.By, o)
 }
 
 // JobByHand is the job of a lease that root took to work on the machine (decision 33). No job in a config has that name.
@@ -75,8 +83,8 @@ type State struct {
 	// The machine had the lease, or may have had it, before it booted or lost its files, and asks for it again. It may be
 	// half changed, so it doesn't give up.
 	Again bool `json:"again,omitempty"`
-	// The IDs that Mine had before that. They aren't over: if this machine loses its files now, a member that has noted one
-	// of them is the only one to know.
+	// The IDs that Mine had before that. They aren't over until Mine is, also once the machine has Mine: if it loses its
+	// files now, a member that has noted one of them is the only one to know.
 	Instead []string `json:"instead,omitempty"`
 	// The machine had forgotten Mine, or one of those, and another member told it. So Mine isn't of the run that it names,
 	// even if that is going on: a machine that was restored uses the same numbers again.
@@ -94,8 +102,8 @@ const (
 	// away while this one asks more often than that, it may still have noted an older one. Then this machine takes that
 	// for one that it has forgotten, which is safe, and a nuisance.
 	maxPast = 1000
-	// maxInstead is how many IDs State.Instead has at most. A machine gets one more with each boot, until everybody has said
-	// yes. If another member has noted an older one, it asks about that, and then that is in Instead again.
+	// maxInstead is how many IDs State.Instead has at most. A machine gets one more with each boot, until its lease is over.
+	// If another member has noted an older one, it asks about that, and then that is in Instead again.
 	maxInstead = 100
 	// maxBy is how long the name of whoever asked may be, in bytes.
 	maxBy = 200
@@ -144,9 +152,11 @@ func (l Lease) sound() bool {
 		len(l.By) <= maxBy && utf8.ValidString(l.By) && !strings.ContainsFunc(l.By, func(c rune) bool { return !unicode.IsPrint(c) })
 }
 
-// sound says the same of a message that came in, beside whom it is from and to.
+// sound says the same of a message that came in, beside whom it is from and to. A lease that stands in the way may be of
+// a machine that this one doesn't know as a member: one that the sender still has noted, though it was taken out of the
+// group. Its name is shown, so it has to be one that a member can have.
 func (msg Message) sound(members []string) bool {
-	return msg.Lease.sound() && (msg.Has == nil || msg.Has.sound() && slices.Contains(members, msg.Whose)) &&
+	return msg.Lease.sound() && (msg.Has == nil || msg.Has.sound() && (slices.Contains(members, msg.Whose) || agentconfig.NameProblem(msg.Whose) == "")) &&
 		len(msg.Instead) <= maxInstead && !slices.ContainsFunc(msg.Instead, func(id string) bool { return !leaseID.MatchString(id) })
 }
 
@@ -203,6 +213,9 @@ type Out struct {
 	// A lease that the machine had when it lost its State, or may have had. So it asks for it Again, and nothing may run on
 	// it until somebody has looked. It needn't be Mine: see again.
 	Forgot *Lease
+	// The machine whose lease this one has stopped waiting for on root's word: see Forget. Whoever asked says so, and it
+	// isn't said to be over.
+	Unnoted string
 }
 
 func (m *Machine) others() []string {
@@ -214,17 +227,48 @@ func (m *Machine) message(k Kind, to string, l Lease) Message {
 	return Message{Kind: k, Block: m.Group.Block, From: m.Me, To: to, Lease: l}
 }
 
-// open are the members with a lease that this machine has noted, and hasn't heard is over. One that was taken out of the
-// group doesn't count: whoever did that says that it is gone, or has no lease.
+// open are the members with a lease that this machine has noted, and hasn't heard is over. Those that were taken out of
+// the group are dropped.
 func (m *Machine) open() []string {
 	return slices.DeleteFunc(m.others(), func(o string) bool { _, ok := m.State.Notes[o]; return !ok })
 }
 
+// Dropped are the machines whose leases this machine has noted, and hasn't heard are over, that aren't among members:
+// they were taken out of the group meanwhile, or the group out of the config. Each may be down in the middle of its run,
+// so until it says that its lease is over, or root forgets it, this machine says no to everybody and doesn't get the lease
+// itself (decision 43).
+func (s State) Dropped(members []string) []string {
+	var all []string
+	for o := range s.Notes {
+		if !slices.Contains(members, o) {
+			all = append(all, o)
+		}
+	}
+	slices.Sort(all)
+	return all
+}
+
+func (m *Machine) dropped() []string { return m.State.Dropped(m.Group.Members) }
+
+// Forget is root's word that a machine whose lease this one noted is gone for good, or that its lease is over (decision
+// 43). This machine then says yes to the others again, and may get the lease itself, as far as it is up to it. A member
+// that is forgotten is asked all the same, as long as it is in the group.
+func (m *Machine) Forget(o string) Out {
+	if _, ok := m.State.Notes[o]; !ok {
+		return Out{}
+	}
+	delete(m.State.Notes, o)
+	out := m.all()
+	out.Changed, out.Unnoted = true, o
+	return out
+}
+
 // Opens asks the other members about their leases that this machine has noted. Send them now and then, and when the agent
-// has connected: a message may have been lost, and a machine that was rebuilt while it had the lease hears of it so.
+// has connected: a message may have been lost, and a machine that was rebuilt while it had the lease hears of it so. Those
+// that were dropped are asked too: one that still has this machine among its members says when its lease is over.
 func (m *Machine) Opens() []Message {
 	var all []Message
-	for _, o := range m.open() {
+	for _, o := range append(m.open(), m.dropped()...) {
 		all = append(all, m.message(Open, o, m.State.Notes[o]))
 	}
 	return all
@@ -371,6 +415,9 @@ func (m *Machine) Waits() string {
 			all = append(all, fmt.Sprintf("%s didn't say whether its lease %s is over", o, m.State.Notes[o].Purpose()))
 		}
 	}
+	for _, o := range m.dropped() {
+		all = append(all, Gone(o, m.State.Notes[o]))
+	}
 	return strings.Join(all, "; ")
 }
 
@@ -404,24 +451,21 @@ func (m *Machine) Take(msg Message) Out {
 		return Out{}
 	}
 	member := slices.Contains(m.Group.Members, msg.From)
-	if msg.Kind == Ask {
+	switch {
+	case msg.Kind == Ask:
 		return m.asked(msg, member)
-	}
-	if !member {
-		return Out{}
-	}
-	switch msg.Kind {
-	case Yes, No:
-		return m.answered(msg)
-	case Open:
-		return m.askedAbout(msg)
-	case Over:
+	case msg.Kind == Over: // also from one that was dropped: it is over all the same
 		if l, ok := m.State.Notes[msg.From]; ok && l.ID == msg.Lease.ID {
 			delete(m.State.Notes, msg.From)
 			out := m.all()
 			out.Changed = true
 			return out
 		}
+	case !member:
+	case msg.Kind == Yes || msg.Kind == No:
+		return m.answered(msg)
+	case msg.Kind == Open:
+		return m.askedAbout(msg)
 	}
 	return Out{}
 }
@@ -442,6 +486,11 @@ func (m *Machine) asked(msg Message, member bool) Out {
 	if open := slices.DeleteFunc(m.open(), same); len(open) > 0 {
 		l := m.State.Notes[open[0]]
 		no.Has, no.Whose = &l, open[0]
+		return Out{Send: append([]Message{no}, m.Opens()...)}
+	}
+	if gone := m.dropped(); len(gone) > 0 {
+		l := m.State.Notes[gone[0]]
+		no.Has, no.Whose = &l, gone[0]
 		return Out{Send: append([]Message{no}, m.Opens()...)}
 	}
 	if m.State.Notes == nil {
@@ -482,11 +531,12 @@ func (m *Machine) answered(msg Message) Out {
 
 // all gives the machine the lease if everybody has said yes, and it knows of no other lease that isn't over.
 func (m *Machine) all() Out {
-	if m.State.Mine == nil || m.State.Held || len(m.silent()) > 0 || len(m.open()) > 0 {
+	if m.State.Mine == nil || m.State.Held || len(m.silent()) > 0 || len(m.open()) > 0 || len(m.dropped()) > 0 {
 		return Out{}
 	}
-	m.over(m.State.Instead) // everybody who had noted one of them has noted Mine now
-	m.State.Held, m.State.Alone, m.State.Again, m.State.Instead = true, len(m.others()) == 0, false, nil
+	// Instead stays until Done. Whoever asks about one of them hears that it is over only once the run is: a machine that was
+	// taken out of the group, and noted one, has nobody else to wait for (decision 43).
+	m.State.Held, m.State.Alone, m.State.Again = true, len(m.others()) == 0, false
 	return Out{Changed: true, Got: true}
 }
 

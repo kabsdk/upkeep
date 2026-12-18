@@ -37,7 +37,9 @@ func (p Problem) String() string {
 // Report is what Check found.
 type Report struct {
 	Config *Config // nil when the file couldn't be read or parsed
-	// Problems make the config unusable: the agent refuses to start with it, and Ansible doesn't install it.
+	// Problems make the config unusable: the agent refuses to start with it, and it mustn't be installed. check-config adds
+	// those of a config that takes out a member whose lease this machine noted, which the agent starts with all the same
+	// (decision 43).
 	Problems []Problem
 	// Warnings don't stop the agent, but something needs attention, such as a certificate that isn't there yet.
 	Warnings []Problem

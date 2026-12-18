@@ -253,3 +253,43 @@ func TestClone(t *testing.T) {
 		t.Errorf("a change to the copy changes %+v", s)
 	}
 }
+
+// What a member writes in the journal of the leases that it noted: when root forgets one, not that it is over, and when one
+// that isn't a member any more says that its lease is over, that, also on a single.
+func TestMemberSays(t *testing.T) {
+	dir := t.TempDir()
+	one, two := new(post), new(post)
+	var said strings.Builder
+	log := slog.New(slog.NewTextHandler(&said, nil))
+	a, err := join(t, filepath.Join(dir, "a.json"), pair.Members[0], "1", pair, one)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "b.json")
+	b, err := Join(path, pair.Members[1], "1", pair, two, log, func(Lease) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Want(runner.RunID{Job: "patch", Number: 1}, "root"); err != nil {
+		t.Fatal(err)
+	}
+	ask := one.sent[len(one.sent)-1]
+	b.Receive(ask)
+	if _, ok, err := b.Forget(pair.Members[0]); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	if s := said.String(); !strings.Contains(s, "said yes: app01.example.com may have the lease") || strings.Contains(s, "is over") {
+		t.Errorf("the journal says\n%s", s)
+	}
+
+	b.Receive(ask) // it asks again
+	said.Reset()
+	b, err = Join(path, pair.Members[1], "1", Group{Members: pair.Members[1:]}, two, log, func(Lease) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Receive(Message{Kind: Over, Block: pair.Block, From: pair.Members[0], To: pair.Members[1], Lease: ask.Lease})
+	if s := said.String(); !strings.Contains(s, "the lease of app01.example.com for patch #1 is over") || len(b.View().Notes) > 0 {
+		t.Errorf("the journal says\n%s", s)
+	}
+}

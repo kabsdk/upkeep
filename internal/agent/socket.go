@@ -22,11 +22,12 @@ import (
 	"github.com/kabsdk/upkeep/internal/runner"
 )
 
-// Request is what root on the machine asks of the agent, as one line of JSON. Job is the only thing in it that anybody
-// typed, and only names a job of the config.
+// Request is what root on the machine asks of the agent, as one line of JSON. Job and Member are the only things in it
+// that anybody typed: one names a job of the config, the other a machine whose lease this one noted.
 type Request struct {
-	Do  string `json:"do"`
-	Job string `json:"job,omitempty"`
+	Do     string `json:"do"`
+	Job    string `json:"job,omitempty"`
+	Member string `json:"member,omitempty"`
 	// The job may reboot the machine whatever the reboot limit says, this once.
 	IgnoreLimit bool `json:"ignore_reboot_limit,omitempty"`
 }
@@ -40,9 +41,10 @@ const (
 	DoStatus  = "status"
 	DoTake    = "take" // the lease, to work on the machine by hand
 	DoRelease = "release"
+	DoForget  = "forget" // a lease that this machine said yes to, of a member that is gone (decision 43)
 )
 
-var verbs = []string{DoRun, DoAbort, DoUnblock, DoWatch, DoStatus, DoTake, DoRelease}
+var verbs = []string{DoRun, DoAbort, DoUnblock, DoWatch, DoStatus, DoTake, DoRelease, DoForget}
 
 const (
 	maxRequest  = 4 << 10
@@ -60,6 +62,7 @@ type engine interface {
 	Unblock(by string, there func() bool) (runner.RunID, error)
 	Take(by string, there func() bool) (runner.RunID, error)
 	Release(by string, there func() bool) (runner.RunID, error)
+	Forget(member, by string) (string, error)
 	Status() (jobs.Status, error)
 }
 
@@ -115,6 +118,15 @@ func (s *server) answer(ctx context.Context, conn *net.UnixConn) {
 		s.log.Warn("refused on the local socket", "by", by, "error", err)
 		_ = to.Encode(Message{Kind: Refused, Text: err.Error()})
 		return
+	}
+	if req.Do == DoForget {
+		said, err := s.engine.Forget(req.Member, by)
+		if err != nil {
+			_ = to.Encode(Message{Kind: Refused, Text: err.Error()})
+			return
+		}
+		_ = to.Encode(Message{Kind: Notice, Text: said})
+		req.Do = DoStatus // and then what the machine knows of the lease now
 	}
 	if req.Do == DoStatus {
 		st, err := s.engine.Status()
@@ -235,6 +247,8 @@ func readRequest(conn net.Conn) (Request, error) {
 		return req, fmt.Errorf("the agent can't %q; it can %s", req.Do, strings.Join(verbs, ", "))
 	case (req.Do == DoRun) != (req.Job != ""):
 		return req, errors.New("run needs a job, and nothing else takes one")
+	case (req.Do == DoForget) != (req.Member != ""):
+		return req, errors.New("forget needs a member, and nothing else takes one")
 	case req.IgnoreLimit && req.Do != DoRun:
 		return req, errors.New("only run can ignore the reboot limit")
 	}

@@ -149,7 +149,7 @@ func TestAlone(t *testing.T) {
 		t.Errorf("%+v, %+v", o, one.State)
 	}
 	one.BootID = "another"
-	if o := one.Start(); !o.Got || o.Forgot != nil || !one.State.Held || len(one.State.Instead) > 0 {
+	if o := one.Start(); !o.Got || o.Forgot != nil || !one.State.Held || len(one.State.Instead) != 1 || len(one.State.Past) > 0 { // until it is over
 		t.Errorf("after a boot: %+v, %+v", o, one.State)
 	}
 	one.Done()
@@ -326,13 +326,97 @@ func TestRebuiltInPeace(t *testing.T) {
 }
 
 // A member that is gone for good is taken out of the group. What others noted about it doesn't count any more.
+// A member that is taken out of the group while it has the lease still counts for those that said yes to it: it may be
+// down in the middle of its run. It is over when it says so, or when root on each of them says that it is gone for good
+// (decision 43).
 func TestGone(t *testing.T) {
-	n := newNet(t, "ldap01", "ldap02", "ldap03")
-	n.got("ldap03")
-	n.drop = func(m Message) bool { return m.To == "ldap03" }
-	n.refused("ldap01", "ldap02 hasn't heard whether the lease that ldap03 got for patch #1 is over")
-	n.config("new", "ldap01", "ldap02")
-	n.got("ldap01")
+	const a, b, c, d = "ldap01.infra.example.com", "ldap02.infra.example.com", "ldap03.infra.example.com", "ldap04.infra.example.com"
+	noted := "this machine said yes to the lease of " + c + " since 2026-12-17 02:00:00, for patch #1, asked for by kabs, and hasn't heard that " +
+		"it is over, and " + c + " isn't in the group's members any more"
+	held := func(o string) string {
+		return o + " hasn't heard whether the lease that " + c + " got for patch #1 is over"
+	}
+	start := func() *net {
+		n := newNet(t, a, b, c)
+		n.got(c)
+		n.drop = func(m Message) bool { return m.To == c || m.From == c } // it is down
+		n.config("new", a, b)
+		return n
+	}
+
+	n := start()
+	if o := n.wants(a); o.Got || !strings.Contains(o.Refused, held(b)) || !strings.Contains(o.Refused, noted) {
+		t.Fatalf("got %+v", o)
+	}
+	n.done(a)
+	// A machine that comes in for it hears why from the others, though it never knew the one that has the lease.
+	n.config("new", a, b, d)
+	n.refused(d, held(a))
+
+	// Put back in the group, it is a member like any other: its lease is over when it says so.
+	n = start()
+	n.config("block", a, b, c)
+	n.drop = nil
+	n.done(c)
+	n.got(a)
+
+	// It was down when it was taken out, so it still has the others among its members. When it is healthy again, it says
+	// that its lease is over, and they go on.
+	n = start()
+	n.drop = nil
+	n.done(c)
+	if len(n.machines[a].State.Notes)+len(n.machines[b].State.Notes) > 0 {
+		t.Fatalf("still noted: %v, %v", n.machines[a].State.Notes, n.machines[b].State.Notes)
+	}
+	n.got(a)
+
+	// If that is lost, they ask it again, as they ask a member.
+	n = start()
+	n.drop = nil
+	n.lost(func() { n.done(c) })
+	if len(n.machines[a].State.Notes)+len(n.machines[b].State.Notes) != 2 {
+		t.Fatalf("heard it all the same: %v, %v", n.machines[a].State.Notes, n.machines[b].State.Notes)
+	}
+	n.got(a)
+
+	// Only the end of the lease that was noted counts.
+	n = start()
+	n.drop = nil
+	l := n.machines[a].State.Notes[c]
+	l.ID = "id99"
+	if o := n.machines[a].Take(n.machines[c].message(Over, a, l)); o.Changed || len(n.machines[a].State.Notes) != 1 {
+		t.Fatalf("took the end of another lease: %+v, %v", o, n.machines[a].State.Notes)
+	}
+
+	// It was in no group for a while in its run, and booted then: it had the lease again, alone. Put back in the group, it
+	// asks for it again. The lease that was noted isn't over until its run is, though it isn't the one that it has now.
+	n = start()
+	n.drop = nil
+	n.machines[c].Group = Group{Members: []string{c}}
+	if o := n.boots(c); !n.machines[c].State.Held {
+		t.Fatalf("alone after the boot: %+v", o)
+	}
+	n.machines[c].Group = Group{Members: []string{a, b, c}, Block: "block"}
+	n.pass(n.machines[c].Start().Send)
+	n.pass(append(n.machines[a].Opens(), n.machines[b].Opens()...))
+	n.refused(a, noted)
+	n.done(c)
+	n.got(a)
+
+	// Or root on each of the others says that it is gone for good: each one's own note holds it back.
+	n = start()
+	if o := n.machines[a].Forget(d); o.Changed {
+		t.Errorf("forgot a lease that it hadn't noted: %+v", o)
+	}
+	if o := n.machines[b].Forget(c); !o.Changed || len(n.machines[b].State.Notes) != 0 {
+		t.Fatalf("didn't forget: %+v, %v", o, n.machines[b].State.Notes)
+	}
+	if o := n.wants(a); o.Got || o.Refused != noted {
+		t.Fatalf("got %+v", o)
+	}
+	n.done(a)
+	n.machines[a].Forget(c)
+	n.got(a)
 }
 
 func TestStart(t *testing.T) {
@@ -387,8 +471,8 @@ func TestAgain(t *testing.T) {
 		t.Errorf("ldap02 has %+v, ldap01 noted %+v", two.State, n.machines["ldap01"].State.Notes)
 	}
 	n.done("ldap01")
-	if o := n.asks("ldap02"); !o.Got || two.State.Again || len(two.State.Instead) > 0 {
-		t.Errorf("ldap02 asked again, and got %+v", o)
+	if o := n.asks("ldap02"); !o.Got || two.State.Again || len(two.State.Instead) == 0 || len(two.State.Past) > 0 { // until it is over
+		t.Errorf("ldap02 asked again, and got %+v, %+v", o, two.State)
 	}
 	n.done("ldap02")
 	if l := n.machines["ldap01"].State.Notes; len(l) > 0 {

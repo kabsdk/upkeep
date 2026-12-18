@@ -160,6 +160,9 @@ func (e *Engine) carryOn() (err error) {
 	if err != nil {
 		return err
 	}
+	if why := e.dropped(); why != "" { // check-config refuses such a config, so somebody went past it (decision 43)
+		e.log.Warn("no job that needs the lease runs: " + why)
+	}
 	if err := e.resume(); err != nil {
 		return err
 	}
@@ -321,6 +324,9 @@ func (e *Engine) start(job, by string, may func(*agentconfig.Job) error, ignoreL
 		if l := e.lease.View().Mine; l != nil && l.ByHand() {
 			return none, refused("%s needs the lease, and root has it since %s, %s, asked for by %s. When the machine is well again: sudo upkeep lease release", job,
 				l.Since.Local().Format(time.DateTime), l.Purpose(), l.By)
+		}
+		if why := e.dropped(); why != "" {
+			return none, refused("%s needs the lease, and %s", job, why)
 		}
 		if why := e.lease.Down(); why != "" {
 			return none, refused("%s needs the lease, and %s", job, why)

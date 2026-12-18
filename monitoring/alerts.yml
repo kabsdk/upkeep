@@ -124,19 +124,20 @@ groups:
       - alert: UpkeepLeaseNotedLong
         expr: >-
           max by (group, member) (time() - upkeep_lease_noted_since_timestamp_seconds) > 4 * 3600
-          unless on (group, member)
+          unless on (member)
           label_replace(upkeep_lease_since_timestamp_seconds * on (instance, job) group_left (agent) upkeep_agent_info,
           "member", "$1", "agent", "(.*)")
         for: 1m
         labels:
           severity: warning
         annotations:
-          summary: "Members of {{ $labels.group }} haven't heard for {{ $value | humanizeDuration }} whether the lease of {{ $labels.member }} is over"
+          summary: "{{ if $labels.group }}Members of {{ $labels.group }}{{ else }}Machines in no group{{ end }} haven't heard for {{ $value | humanizeDuration }} whether the lease of {{ $labels.member }} is over"
           description: >-
-            They said yes to that lease, and say no to every other member until they hear that it is over. They ask
-            {{ $labels.member }} every five minutes, and it doesn't say that it has the lease: it may be off, or cut
-            off. On {{ $labels.member }}: sudo upkeep lease. If it is gone for good, take it out of members on the
-            others.
+            They said yes to that lease. Until they hear that it is over, they say no to every other member, and run
+            no job that needs the lease. They ask {{ $labels.member }} every five minutes, and it doesn't say that it
+            has the lease: it may be off or cut off, or not have them among its members any more. On
+            {{ $labels.member }}: sudo upkeep lease. If it is gone for good: sudo upkeep lease forget
+            {{ $labels.member }} on each machine that said yes, and take it out of the group's members.
 
       - alert: UpkeepCertificateExpires
         expr: upkeep_certificate_expiry_timestamp_seconds - time() < 30 * 86400

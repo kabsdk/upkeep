@@ -195,6 +195,9 @@ tests:
         values: 1x30
       - series: upkeep_lease_noted_since_timestamp_seconds{instance="web02", group="web", member="web01"}
         values: 0x30
+      # web03 was left in no group meanwhile.
+      - series: upkeep_lease_noted_since_timestamp_seconds{instance="web03", member="web01"}
+        values: 0x30
     alert_rule_test:
       - {eval_time: 4h10m, alertname: UpkeepLeaseHeldLong, exp_alerts: []}
       - eval_time: 4h11m
@@ -226,9 +229,30 @@ tests:
             exp_annotations:
               summary: Members of db haven't heard for 4h 11m 0s whether the lease of db01 is over
               description: >-
-                They said yes to that lease, and say no to every other member until they hear that it is over. They
-                ask db01 every five minutes, and it doesn't say that it has the lease: it may be off, or cut off. On
-                db01: sudo upkeep lease. If it is gone for good, take it out of members on the others.
+                They said yes to that lease. Until they hear that it is over, they say no to every other member, and
+                run no job that needs the lease. They ask db01 every five minutes, and it doesn't say that it has the
+                lease: it may be off or cut off, or not have them among its members any more. On db01: sudo upkeep
+                lease. If it is gone for good: sudo upkeep lease forget db01 on each machine that said yes, and take it
+                out of the group's members.
+
+  # db02 was left in no group while it had noted the lease of db01, which is off.
+  - interval: 10m
+    input_series:
+      - series: upkeep_lease_noted_since_timestamp_seconds{instance="db02", member="db01"}
+        values: 0x30
+    alert_rule_test:
+      - eval_time: 4h11m
+        alertname: UpkeepLeaseNotedLong
+        exp_alerts:
+          - exp_labels: {severity: warning, member: db01}
+            exp_annotations:
+              summary: Machines in no group haven't heard for 4h 11m 0s whether the lease of db01 is over
+              description: >-
+                They said yes to that lease. Until they hear that it is over, they say no to every other member, and
+                run no job that needs the lease. They ask db01 every five minutes, and it doesn't say that it has the
+                lease: it may be off or cut off, or not have them among its members any more. On db01: sudo upkeep
+                lease. If it is gone for good: sudo upkeep lease forget db01 on each machine that said yes, and take it
+                out of the group's members.
 
   # web01's connection certificate expires 31 days after the start, and its CA's 32 days after.
   - interval: 1d

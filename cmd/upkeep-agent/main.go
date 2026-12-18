@@ -6,7 +6,8 @@
 //	upkeep-agent version               print the version
 //
 // check-config exits 0 when the config can be used, 1 when it can't, and 2 when it was called wrongly or couldn't
-// read the file, as when it isn't run as root. Ansible runs it on every new config before putting it in place.
+// read the file, as when it isn't run as root. Run it on every new config before putting it in place: it also refuses one
+// that takes a machine out of the group whose lease this machine said yes to (decision 43).
 //
 // upkeep-agent unit is for systemd alone: the units of a job's commands run it. See internal/runner.
 //
@@ -16,6 +17,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -25,10 +27,12 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/kabsdk/upkeep/internal/agent"
 	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/journal"
+	"github.com/kabsdk/upkeep/internal/lease"
 	"github.com/kabsdk/upkeep/internal/runner"
 	"github.com/kabsdk/upkeep/internal/version"
 )
@@ -70,9 +74,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			path = args[1]
 		}
 		if path == "-" {
-			return checkConfigData(stdin, agentconfig.Machine, stdout, stderr)
+			return checkConfigData(stdin, agentconfig.Machine, leaseFile, stdout, stderr)
 		}
-		return checkConfig(path, agentconfig.Machine, stdout, stderr)
+		return checkConfig(path, agentconfig.Machine, leaseFile, stdout, stderr)
 	case "certificates":
 		ask, dryRun := len(args) > 1 && args[1] == "--requests", len(args) > 2 && args[2] == "--dry-run"
 		if len(args) > 3 || len(args) > 1 && !ask || len(args) > 2 && !dryRun {
@@ -109,20 +113,67 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 }
 
+// leaseFile is where the agent keeps what it knows of its group's lease.
+var leaseFile = filepath.Join(agentconfig.StateDir, "lease.json")
+
 // checkConfig prints what the config says when it can be used, and every problem when it can't. Warnings go to
-// stderr either way.
-func checkConfig(path string, files agentconfig.Files, stdout, stderr io.Writer) int {
-	return report(path, agentconfig.CheckFile(path, files), stdout, stderr)
+// stderr either way. leases is the agent's lease.json.
+func checkConfig(path string, files agentconfig.Files, leases string, stdout, stderr io.Writer) int {
+	r := agentconfig.CheckFile(path, files)
+	checkLeases(r, files, leases)
+	return report(path, r, stdout, stderr)
 }
 
-// checkConfigData checks a config read from stdin, such as the one an Ansible run in check mode would write.
-func checkConfigData(stdin io.Reader, files agentconfig.Files, stdout, stderr io.Writer) int {
+// checkConfigData checks a config read from stdin, such as one that a deployment tool would write.
+func checkConfigData(stdin io.Reader, files agentconfig.Files, leases string, stdout, stderr io.Writer) int {
 	data, err := io.ReadAll(io.LimitReader(stdin, agentconfig.MaxSize+1))
 	if err != nil {
 		fmt.Fprintf(stderr, "stdin: %v\n", err)
 		return 2
 	}
-	return report("stdin", agentconfig.CheckData(data, files), stdout, stderr)
+	r := agentconfig.CheckData(data, files)
+	checkLeases(r, files, leases)
+	return report("stdin", r, stdout, stderr)
+}
+
+// checkLeases refuses a config that takes a machine out of the group, or the group out of the config, while this machine
+// has said yes to that one's lease and hasn't heard that it is over: it may be down in the middle of its run (decision
+// 43). The agent itself starts with such a config all the same, so that root can tell it to forget, and runs no job that
+// needs the lease until then.
+func checkLeases(r *agentconfig.Report, files agentconfig.Files, path string) {
+	c := r.Config
+	if c == nil || r.NotRead != nil {
+		return
+	}
+	// The agent writes it root's, and only root may write it. Nothing in it is secret.
+	data, err := files.ReadFile(path)
+	if errors.Is(err, agentconfig.ErrNotExist) { // the agent hasn't run yet
+		return
+	}
+	var s lease.State
+	if err == nil {
+		s, err = lease.ReadState(path, data)
+	}
+	if err != nil {
+		r.Problems = append(r.Problems, agentconfig.Problem{Msg: "check-config reads the agent's lease state, to see whether the config takes a " +
+			"machine out of the group whose lease this machine said yes to, and can't: " + err.Error()})
+		return
+	}
+	members, field := []string{c.AgentName}, "group"
+	if c.Group != nil {
+		members, field = c.Group.Members, "group.members"
+	}
+	for _, o := range s.Dropped(members) {
+		l := s.Notes[o]
+		what := o + " isn't in it"
+		if c.Group == nil {
+			what = "missing, and " + o + " was a member"
+		}
+		r.Problems = append(r.Problems, agentconfig.Problem{Field: field, Msg: fmt.Sprintf("%s. This machine said yes to its lease since %s, %s, "+
+			"asked for by %s, and hasn't heard that it is over, so it may be down in the middle of its run. Keep it in the group until that "+
+			"is over, or if it will never come back, first, on this machine: sudo upkeep lease forget %s", what, l.Since.Local().Format(time.DateTime),
+			l.Purpose(), l.By, o)})
+	}
 }
 
 func report(path string, r *agentconfig.Report, stdout, stderr io.Writer) int {

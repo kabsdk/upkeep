@@ -466,7 +466,11 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <li><b>Not several at once.</b> If more than one member is restored from a backup, pause their schedules, and look at
       each before the next job runs.</li>
     <li><b>A machine that is gone for good</b> is taken out of <code>members</code> on the others. In a group of two, take
-      the whole group block out of the one that is left, and put it back when the other is there again.</li>
+      the whole group block out of the one that is left, and put it back when the other is there again. If it had the
+      lease, first run <code>sudo upkeep lease forget NAME</code> on every member that is left: it may be down in the
+      middle of its run, so <code>upkeep-agent check-config</code> refuses a config without it until then, and an agent
+      that has one anyway runs no job that needs the lease. Rename a member only while it has no lease: the old name is
+      taken out.</li>
     <li><b>Before you work on a member by hand,</b> take the lease: <code>sudo upkeep lease take</code>. It tells you if
       another member has it or isn't healthy. Until <code>sudo upkeep lease release</code>, no job takes another member
       down. If you reboot the machine, wait until <code>sudo upkeep lease</code> says that it has the lease again. The
@@ -535,6 +539,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <tr><td><code>upkeep status</code></td><td>What is running, why it doesn't get on if it doesn't, whether the agent is blocked and why, whether it is connected to the Upkeep server, whether the machine still needs a reboot, and how each job ended last</td></tr>
       <tr><td><code>upkeep lease</code></td><td>Whether this machine has its <a href="#groups">group's lease</a>, since when and for what, and which other member may have it</td></tr>
       <tr><td><code>upkeep lease take</code>, <code>release</code></td><td>Takes the lease before you work on the machine by hand, and gives it back afterwards</td></tr>
+      <tr><td><code>upkeep lease forget NAME</code></td><td>Forgets the lease of a member that is gone for good, which this machine said yes to</td></tr>
     </table></div>
 <pre><code>$ sudo upkeep run patch
 02:00:00 patch #15 started, asked for by kabs as root
@@ -620,7 +625,7 @@ patch         #15       2026-12-16 03:02:11  blocked: step post-check, try 120 i
       <tr><td><code>UpkeepNoSuccess</code></td><td>A job hasn't succeeded or had nothing to do for 14 days. A run that waits for a reboot doesn't count, nor does an unblock</td><td>Its last run, in <code>sudo upkeep status</code>. The next success ends the alert</td></tr>
       <tr><td><code>UpkeepMembersDisagree</code></td><td>A group's members have had different group blocks for 15 minutes</td><td>No member goes down. The alert names each member and its hash. <code>sudo upkeep status</code> says when an agent doesn't use its new config yet</td></tr>
       <tr><td><code>UpkeepLeaseHeldLong</code></td><td>A member has had the lease for 4 hours</td><td>If root took it: <code>sudo upkeep lease release</code> once the machine is well</td></tr>
-      <tr><td><code>UpkeepLeaseNotedLong</code></td><td>Members have waited 4 hours to hear that a lease is over, and the member that had it doesn't say that it has it. One alert for each lease</td><td>Nobody else gets the lease meanwhile. <code>sudo upkeep lease</code> on that member. If it is gone for good, take it out of <code>members</code></td></tr>
+      <tr><td><code>UpkeepLeaseNotedLong</code></td><td>Members have waited 4 hours to hear that a lease is over, and the member that had it doesn't say that it has it. One alert for each lease</td><td>Nobody else gets the lease meanwhile. <code>sudo upkeep lease</code> on that member. If it is gone for good: <code>sudo upkeep lease forget</code> with its name on each machine that said yes, then take it out of <code>members</code></td></tr>
       <tr><td><code>UpkeepCertificateExpires</code></td><td>A certificate of the agent, or the CA's, expires within 30 days</td><td>Renew it, and restart the agent. Nothing renews the CA's: start a new one before then</td></tr>
     </table></div>
     <p class="muted">A machine that is off has no metrics: node_exporter's own alert says so. The Upkeep server writes no
@@ -901,8 +906,14 @@ $ sudo upkeep-agent check-config
     <li><b>A run is Deferred, because a member didn't answer.</b> Nobody goes down while a member is silent, because it may
       be down. See whether it is up and its agent runs, with <code>sudo upkeep status</code> on it. If its disk is full, that
       says so. If this machine noted that the silent one has the lease, the reason says that too, since when and for what:
-      it may be down in the middle of its run, so bring it back and look at it. Only if it is gone for good, take it
-      <a href="#groups">out of the group</a>.</li>
+      it may be down in the middle of its run, so bring it back and look at it. Only if it is gone for good, run
+      <code>sudo upkeep lease forget</code> with its name on this machine and every other member that is left, and then
+      take it <a href="#groups">out of the group</a>.</li>
+    <li><b>A job that needs the lease is refused, because a member was taken out of the group.</b> This machine said yes
+      to that one's lease, and hasn't heard that it is over: it may be down in the middle of its run. If that one still
+      has this machine among its members, it says so when its run is over, and this machine goes on. Otherwise put it
+      back in the group, or if it will never come back: <code>sudo upkeep lease forget NAME</code>, as the reason
+      says.</li>
     <li><b>An agent is blocked, because another member has the lease.</b> The machine was away for long, or restored from a
       backup, and the other one has gone down meanwhile. Don't take this one down before that is over:
       <code>sudo upkeep lease</code> on the other one says what it is for. Then look at this one, and run
@@ -935,8 +946,8 @@ $ sudo upkeep-agent check-config
       room, and <code>journalctl -t upkeep-agent _UID=0</code> says so. It can be aborted meanwhile. A command that was running
       has failed if its end couldn't be written down.</li>
     <li><b>A machine doesn't come back from its reboot.</b> It answers nobody, so no other member goes down too. Once
-      it is back, however late, the run goes on by itself. If it is gone for good, take it <a href="#groups">out of the
-      group</a>.</li>
+      it is back, however late, the run goes on by itself. If it is gone for good, forget its lease on the others, then
+      take it <a href="#groups">out of the group</a>.</li>
     <li><b>A machine is rebuilt.</b> Ansible gives it new keys and certificates under the same name. If it had the group's
       lease when it was lost, it is blocked within minutes after it is back, until you have looked at it and run
       <code>upkeep unblock</code>.</li>

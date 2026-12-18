@@ -127,6 +127,9 @@ func (e *Engine) Gauges() Gauges {
 			}
 		}
 	}
+	for _, m := range v.Gone { // they hold this machine up all the same (decision 43)
+		g.Noted = append(g.Noted, Other{m, v.Notes[m]})
+	}
 	if v.Mine != nil && v.Held && e.cfg.Group != nil { // a single has its own lease at once, and holds nobody up
 		g.Lease = v.Mine
 	}

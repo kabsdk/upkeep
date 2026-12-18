@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -52,7 +54,10 @@ type View struct {
 	// Those that have noted the lease of a third one, which may have got it since this machine had it. See Machine.Third.
 	Third string
 	// Why the file can't be written, or nothing if it can. Until it can, the machine answers nobody.
-	Lost    string
+	Lost string
+	// Those whose leases this machine has noted, and that aren't members any more: see State.Dropped. Nobody gets the
+	// lease from this machine while there are any (decision 43).
+	Gone    []string
 	Changed <-chan struct{}
 
 	changed chan struct{}
@@ -62,6 +67,30 @@ const (
 	askEvery  = 5 * time.Second // messages may get lost
 	openEvery = 5 * time.Minute // as in "Groups and leases" in docs/architecture.md
 )
+
+// ReadState reads a State from data, which was read from path, as Join does.
+func ReadState(path string, data []byte) (State, error) {
+	var s State
+	err := durable.DecodeJSON(path, data, &s)
+	return s, usable(path, s, err)
+}
+
+// usable says what is wrong with a State that was read from path, and what to do about that, or nothing if it can be used.
+func usable(path string, s State, err error) error {
+	switch {
+	case err == nil && s.Format != Format:
+		err = fmt.Errorf("%s has format %d, and this version of the agent knows %d", path, s.Format, Format)
+	case err == nil && !s.sound():
+		err = fmt.Errorf("%s makes no sense", path)
+	}
+	if err != nil {
+		return fmt.Errorf("%w. This file says whether this machine has its group's lease, and whose it said yes to. If a newer version of "+
+			"the agent wrote it, install that one. If it is damaged, look at the machine first, and see with sudo upkeep lease on the others "+
+			"that none of them has the lease, also one that was taken out of the group. Then delete the file: if this machine had the lease, "+
+			"the other members tell it", err)
+	}
+	return nil
+}
 
 // Join reads a member's State, and takes in that the agent has started. A machine in no group is the only member of its own.
 //
@@ -73,17 +102,11 @@ func Join(path, me, bootID string, g Group, w Wire, log *slog.Logger, forgot fun
 		machine: Machine{Me: me, BootID: bootID, Group: g, NewID: func() string { return strings.ToLower(rand.Text()) }}}
 	s := &m.machine.State
 	err := durable.ReadJSON(path, s)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
+	if errors.Is(err, fs.ErrNotExist) {
 		*s, err = State{Format: Format}, nil
-	case err == nil && s.Format != Format:
-		err = fmt.Errorf("%s has format %d, and this version of the agent knows %d", path, s.Format, Format)
-	case err == nil && !s.sound():
-		err = fmt.Errorf("%s makes no sense", path)
 	}
-	if err != nil {
-		return nil, fmt.Errorf("%w. This file says whether this machine has its group's lease. If a newer version of the agent wrote it, "+
-			"install that one. If it is damaged, look at the machine first, and then delete the file: if it had the lease, the other members tell it", err)
+	if err := usable(path, *s, err); err != nil {
+		return nil, err
 	}
 	m.publish()
 	return m, m.do((*Machine).Start)
@@ -183,6 +206,18 @@ func (m *Member) Over(that func(Lease) bool) error {
 	})
 }
 
+// Forget ends this machine's note of the lease of o, on root's word: see Machine.Forget. It says which lease that was, and
+// false if there was none.
+func (m *Member) Forget(o string) (Lease, bool, error) {
+	var l Lease
+	var ok bool
+	err := m.do(func(x *Machine) Out {
+		l, ok = x.State.Notes[o]
+		return x.Forget(o)
+	})
+	return l, ok, err
+}
+
 // plain is a name as sound takes it.
 func plain(by string) string {
 	by = strings.Map(func(c rune) rune {
@@ -212,7 +247,7 @@ func (m *Member) Alone() bool { return len(m.machine.others()) == 0 }
 func (m *Member) View() View { return *m.view.Load() }
 
 func (m *Member) publish() {
-	v := &View{State: m.machine.State.clone(), Refused: m.refused, Lost: m.lost, changed: make(chan struct{})}
+	v := &View{State: m.machine.State.clone(), Refused: m.refused, Lost: m.lost, Gone: m.machine.dropped(), changed: make(chan struct{})}
 	v.Changed = v.changed
 	if v.Mine != nil && !v.Held {
 		v.Waits, v.Mute, v.Third = m.machine.Waits(), m.machine.mute(), m.machine.Third()
@@ -266,16 +301,18 @@ func (m *Member) do(what func(*Machine) Out) error {
 
 // say logs what has changed, for whoever wants to know later who had the lease when.
 func (m *Member) say(was, now State, out Out) {
-	if m.Alone() {
-		return
-	}
-	for _, o := range m.machine.others() {
-		switch l, ok := now.Notes[o]; {
-		case ok && was.Notes[o].ID != l.ID:
+	for _, o := range slices.Sorted(maps.Keys(now.Notes)) {
+		if l := now.Notes[o]; was.Notes[o].ID != l.ID {
 			m.log.Info("said yes: "+o+" may have the lease "+l.Purpose(), "member", o, "lease", l.ID, "by", l.By)
-		case !ok && was.Notes[o].ID != "":
+		}
+	}
+	for _, o := range slices.Sorted(maps.Keys(was.Notes)) {
+		if _, ok := now.Notes[o]; !ok && o != out.Unnoted { // whoever asked root's word says so
 			m.log.Info("the lease of "+o+" "+was.Notes[o].Purpose()+" is over", "member", o, "lease", was.Notes[o].ID)
 		}
+	}
+	if m.Alone() {
+		return
 	}
 	mine := now.Mine
 	switch {

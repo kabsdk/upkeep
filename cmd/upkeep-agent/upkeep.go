@@ -30,6 +30,7 @@ const upkeepUsage = `Usage, as root:
   upkeep lease      show whether this machine has its group's lease, and which other member may have it
   upkeep lease take      take it to work on the machine by hand, so that no other member goes down for a job meanwhile
   upkeep lease release   give it back, once the group's shared checks pass
+  upkeep lease forget NAME   forget the lease that this machine said yes to, of a member that is gone for good
   upkeep status     show what is running, whether the agent is blocked or the machine needs a reboot, and how each job ended last
   upkeep version    print the version
 
@@ -59,6 +60,8 @@ func upkeep(args []string, stdout, stderr io.Writer) int {
 		req.Do, show = agent.DoStatus, showLease
 	case len(args) == 2 && args[0] == leaseCommand && (args[1] == agent.DoTake || args[1] == agent.DoRelease):
 		req.Do = args[1]
+	case len(args) == 3 && args[0] == leaseCommand && args[1] == agent.DoForget && !strings.HasPrefix(args[2], "-"):
+		req.Do, req.Member, show = agent.DoForget, args[2], showLease
 	case len(args) == 1 && (args[0] == "version" || args[0] == "--version"):
 		fmt.Fprintln(stdout, "upkeep", version.Version)
 		return 0
@@ -91,6 +94,10 @@ func ask(ctx context.Context, socket string, req agent.Request, show func(io.Wri
 		case agent.Refused:
 			fmt.Fprintln(stderr, "upkeep: "+plain(m.Text))
 		case agent.Notice:
+			if req.Do == agent.DoForget { // what was done
+				fmt.Fprintln(stdout, capital(plain(m.Text)))
+				break
+			}
 			fmt.Fprintln(stderr, "upkeep: note: "+plain(m.Text))
 		case agent.Ended:
 			fmt.Fprintln(stdout, m.Run, plain(m.Text))
@@ -175,6 +182,8 @@ func at(t time.Time) string { return t.Local().Format(time.DateTime) }
 // leaseLines say what the agent knows of its group's lease, beginning with this machine. blocked is what blocks it.
 func leaseLines(l jobs.Lease, blocked []jobs.Block) (lines []string) {
 	switch m := l.Mine; {
+	case l.Group == "" && m == nil:
+		lines = append(lines, "this machine is in no group any more")
 	case l.Group == "" && m != nil:
 		lines = append(lines, fmt.Sprintf("this machine is in no group any more, and root has the lease since %s, %s, asked for by %s. Until it is over, "+
 			"no job runs that needs it", at(m.Since), m.Purpose(), plain(m.By)))
@@ -210,6 +219,12 @@ func leaseLines(l jobs.Lease, blocked []jobs.Block) (lines []string) {
 		lines = append(lines, fmt.Sprintf("another member may have it: %s, since %s, %s, asked for by %s. This machine said yes to that, and hasn't heard "+
 			"that it is over", o.Member, at(o.Since), o.Purpose(), plain(o.By)))
 	}
+	for _, o := range l.Dropped {
+		lines = append(lines, fmt.Sprintf("a machine that was taken out of the group may have it: %s, since %s, %s, asked for by %s. This machine "+
+			"said yes to that, and hasn't heard that it is over. It may be down in the middle of its run, so no job that needs the lease runs here, "+
+			"and no other member gets it from this machine, until it says that it is over. If it can't, put it back in the group, or if it will "+
+			"never come back: sudo upkeep lease forget %s", o.Member, at(o.Since), o.Purpose(), plain(o.By), o.Member))
+	}
 	if l.Mute != "" {
 		lines = append(lines, "this machine answers no other member, so none of them gets the lease: "+plain(l.Mute))
 	}
@@ -226,8 +241,16 @@ func showLease(to io.Writer, s agent.Status) {
 		return
 	}
 	for _, l := range leaseLines(*s.Lease, s.Blocked) {
-		fmt.Fprintln(to, strings.ToUpper(l[:1])+l[1:])
+		fmt.Fprintln(to, capital(l))
 	}
+}
+
+// capital begins a line with a capital letter.
+func capital(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
 }
 
 // showStatus prints the agent's status.
@@ -296,6 +319,8 @@ func showStatus(to io.Writer, s agent.Status) {
 			fmt.Fprintln(to, "          Don't do it before the machine has the lease: another member may be down")
 		case len(s.Blocked) > 0 || l != nil && l.Held:
 			fmt.Fprintln(to, "          To do it now: sudo systemctl reboot")
+		case l != nil && len(l.Dropped) > 0:
+			fmt.Fprintln(to, "          Don't do it before the lease of the machine that was taken out of the group is over: it may be down")
 		case l != nil && l.Down != "":
 			fmt.Fprintln(to, "          The machine can't ask for the lease. To do it now, see that every other member is well, and then: sudo systemctl reboot")
 		default:

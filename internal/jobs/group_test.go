@@ -455,7 +455,8 @@ func TestGroupHolderSwitchedOff(t *testing.T) {
 		if r.Result != Deferred || !strings.HasPrefix(why, "step drain needs the lease, and app02.example.com didn't answer; this machine noted that "+
 			"app02.example.com has the lease since ") || !strings.Contains(why, ", for reboot #1, asked for by root, and hasn't heard that it is over. "+
 			"Nobody gets the lease until every member answers. One that has the lease may be down in the middle of its run: bring it back, and see "+
-			"with upkeep status on it whether its run goes on or it is blocked. Take it out of the group's members only if it will never come back") {
+			"with upkeep status on it whether its run goes on or it is blocked. Only if it will never come back, run on this machine and on every "+
+			"other member that is left: sudo upkeep lease forget app02.example.com, and then take it out of the group's members") {
 			t.Errorf("%s: %s", r.Result, why)
 		}
 	})

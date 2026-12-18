@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,8 @@ import (
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/identity/identitytest"
+	"github.com/kabsdk/upkeep/internal/lease"
+	"github.com/kabsdk/upkeep/internal/runner"
 )
 
 // machine makes a directory with the scripts a config names, and the agent's certificates, owned by the test's user.
@@ -104,7 +107,7 @@ func TestCheckConfigOK(t *testing.T) {
 	dir, files := machine(t)
 	path := writeConfig(t, dir, config)
 	var out, errs bytes.Buffer
-	if code := checkConfig(path, files, &out, &errs); code != 0 {
+	if code := checkConfig(path, files, noLeases, &out, &errs); code != 0 {
 		t.Fatalf("exit %d\n%s%s", code, out.String(), errs.String())
 	}
 	for _, want := range []string{
@@ -136,7 +139,7 @@ func TestCheckConfigProblems(t *testing.T) {
 	}
 	path := writeConfig(t, dir, strings.Replace(config, "reboot: if_requested", "reboot: sometimes", 1))
 	var out, errs bytes.Buffer
-	if code := checkConfig(path, files, &out, &errs); code != 1 {
+	if code := checkConfig(path, files, noLeases, &out, &errs); code != 1 {
 		t.Fatalf("exit %d, want 1", code)
 	}
 	for _, want := range []string{
@@ -156,7 +159,7 @@ func TestCheckConfigProblems(t *testing.T) {
 
 func TestCheckConfigMissing(t *testing.T) {
 	var out, errs bytes.Buffer
-	if code := checkConfig("/nonexistent/agent.yaml", agentconfig.Machine, &out, &errs); code != 2 {
+	if code := checkConfig("/nonexistent/agent.yaml", agentconfig.Machine, noLeases, &out, &errs); code != 2 {
 		t.Fatalf("exit %d", code)
 	}
 	want := "/nonexistent/agent.yaml doesn't exist; the agent can't start without its config\n"
@@ -175,7 +178,7 @@ func TestCheckConfigNotRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out, errs bytes.Buffer
-	if code := checkConfig(path, files, &out, &errs); code != 2 {
+	if code := checkConfig(path, files, noLeases, &out, &errs); code != 2 {
 		t.Fatalf("exit %d, want 2: %s", code, errs.String())
 	}
 	if !strings.Contains(errs.String(), "can't be read as user") || !strings.Contains(errs.String(), "run this as root") {
@@ -188,7 +191,7 @@ func TestCheckConfigParseProblems(t *testing.T) {
 	path := writeConfig(t, dir, strings.Replace(strings.Replace(config, "lease: true", "leas: true", 1),
 		"version: 1", `version: "1"`, 1))
 	var out, errs bytes.Buffer
-	if code := checkConfig(path, files, &out, &errs); code != 1 {
+	if code := checkConfig(path, files, noLeases, &out, &errs); code != 1 {
 		t.Fatalf("exit %d", code)
 	}
 	want := path + ": 2 problems; the agent can't use it\n" +
@@ -202,7 +205,7 @@ func TestCheckConfigParseProblems(t *testing.T) {
 func TestCheckConfigStdin(t *testing.T) {
 	dir, files := machine(t)
 	var out, errs bytes.Buffer
-	if code := checkConfigData(strings.NewReader(strings.ReplaceAll(config, "@", dir)), files, &out, &errs); code != 0 {
+	if code := checkConfigData(strings.NewReader(strings.ReplaceAll(config, "@", dir)), files, noLeases, &out, &errs); code != 0 {
 		t.Fatalf("exit %d\n%s%s", code, out.String(), errs.String())
 	}
 	if !strings.HasPrefix(out.String(), "stdin: ok\n") {
@@ -252,5 +255,86 @@ func TestUnit(t *testing.T) {
 	}
 	if left, err := os.ReadDir(dir); len(left) != 0 || err != nil {
 		t.Errorf("it wrote there: %v, %v", left, err)
+	}
+}
+
+// noLeases is a lease.json that isn't there: the agent hasn't run yet.
+const noLeases = "/nonexistent/lease.json"
+
+// A config that takes a machine out of the group whose lease this one said yes to is refused, and says what to do
+// (decision 43).
+func TestCheckConfigDropsNotedMember(t *testing.T) {
+	dir, files := machine(t)
+	since := time.Date(2026, 12, 18, 16, 13, 11, 0, time.UTC)
+	noted := lease.State{Format: lease.Format, Notes: map[string]lease.Lease{
+		"web02.infra.example.com": {ID: "abc", Run: runner.RunID{Job: "patch", Number: 3}, By: "root", Since: since}}}
+	data, err := json.Marshal(noted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leases := filepath.Join(dir, "state", "lease.json")
+	if err := os.MkdirAll(filepath.Dir(leases), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(leases, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	said := "This machine said yes to its lease since " + since.Local().Format(time.DateTime) + ", for patch #3, asked for by root, and " +
+		"hasn't heard that it is over, so it may be down in the middle of its run. Keep it in the group until that is over, or if it will never " +
+		"come back, first, on this machine: sudo upkeep lease forget web02.infra.example.com"
+	third := strings.Replace(config, "web02.infra.example.com]", "web03.infra.example.com]", 1)
+	single := config[:strings.Index(config, "group:")]
+	for _, c := range []struct {
+		name, config string
+		stdin        bool
+		code         int
+		want         string
+	}{
+		{"still a member", config, false, 0, ""},
+		{"taken out", third, false, 1, "group.members: web02.infra.example.com isn't in it. " + said},
+		{"taken out, from stdin", third, true, 1, "group.members: web02.infra.example.com isn't in it. " + said},
+		{"no group any more", single, false, 1, "group: missing, and web02.infra.example.com was a member. " + said},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var out, errs bytes.Buffer
+			var code int
+			if c.stdin {
+				code = checkConfigData(strings.NewReader(strings.ReplaceAll(c.config, "@", dir)), files, leases, &out, &errs)
+			} else {
+				code = checkConfig(writeConfig(t, dir, c.config), files, leases, &out, &errs)
+			}
+			if code != c.code || !strings.Contains(errs.String(), c.want) {
+				t.Errorf("exit %d, want %d, and %q in\n%s%s", code, c.code, c.want, out.String(), errs.String())
+			}
+		})
+	}
+
+	// Nothing in it is secret. One that others may write isn't trusted, nor one that is damaged, and a config isn't passed
+	// without it.
+	cant := "check-config reads the agent's lease state, to see whether the config takes a machine out of the group whose lease this " +
+		"machine said yes to, and can't: "
+	for _, c := range []struct {
+		name string
+		mode os.FileMode
+		data string
+		code int
+		want string
+	}{
+		{"others may read it", 0o644, string(data), 0, ""},
+		{"others may write it", 0o666, string(data), 1, cant + leases + " is writable by its group and others (mode 0666)"},
+		{"damaged", 0o600, "{", 1, cant + leases + ": it is empty or cut off. This file says whether this machine has its group's lease, and whose it said yes to."},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if err := os.WriteFile(leases, []byte(c.data), c.mode); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(leases, c.mode); err != nil {
+				t.Fatal(err)
+			}
+			var out, errs bytes.Buffer
+			if code := checkConfig(writeConfig(t, dir, config), files, leases, &out, &errs); code != c.code || !strings.Contains(errs.String(), c.want) {
+				t.Errorf("exit %d, want %d, and %q in\n%s%s", code, c.code, c.want, out.String(), errs.String())
+			}
+		})
 	}
 }

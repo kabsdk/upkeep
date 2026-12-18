@@ -171,7 +171,8 @@ hand.
   the lease that it had said yes to.
 - **Then lbext01, a single now, ran its reboot job, and rebooted at once,** while its
   `lease.json` still noted lbext02's lease. Had lbext02 been down mid-patch, both would
-  have been. This is U6: open question 6 of the pull request.
+  have been. This is U6: open question 6 of the pull request, decided since as
+  decision 43.
 - **lbext03 in `members` again, nobody with the lease:** root's take on lbext01 was
   refused after a minute: "lbext03.infra.aslot-int.dk didn't answer. Nobody gets the lease
   until every member answers: see whether each is up and its agent runs, and take one that
@@ -304,7 +305,7 @@ block, and in case 4, is unverified, as is all of this paragraph.
 | U3 | After a restore, the run that unblocked the machine took the number of the run that was lost in the restore, so two runs were "reboot #2" | Fixed (2e3babd), and a run number from another member is bounded since (2b7eca0) |
 | U4 | `upkeep status` on that machine said "reboot #1 … unblocked since by reboot #2"; #1 never blocked anything | Fixed (2e3babd) |
 | U5 | A reboot 9m47s after the last boot was refused by `min_uptime: 10m`, as configured | Right, not a fault |
-| U6 | A member taken out of its group while it had noted another's lease went on as a single at once | Open question 6, the owner's |
+| U6 | A member taken out of its group while it had noted another's lease went on as a single at once | Fixed: refused until that lease is over or root forgets it (decision 43) |
 | U7 | `UpkeepNoSuccess` fires 14 days after a job's last success, also for jobs only run by hand | As its own comment says; the lab's copy holds only the patch of the machines with a timer, until the server has schedules |
 | U8 | A refusal named the member that didn't answer, but not that it had the lease, which the machine knew; and it advised taking that member out of the group | Fixed (aa0f826, 7c7a175) |
 
@@ -351,7 +352,7 @@ What is left between Upkeep and the second playbook:
   machine says anything.
 - **A check that passes once and then fails (4)**: the two did alike, and neither sees a
   fault that comes after its last check.
-- **Changing members (3)** is safe with Upkeep but for U6, which is in the owner's hands.
+- **Changing members (3)** is safe with Upkeep since U6 was fixed (decision 43).
   The playbook reads its members once, and its lease moves with the group's first host.
 - **What it costs:** a VM; a CA, which nothing renews yet; an agent, as root, on each
   machine; and some 180 lines of the lab's configuration for the pair, against 55 lines.

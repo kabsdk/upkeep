@@ -52,10 +52,12 @@ const (
 
 // group is what a run has to know of the group that the machine is in now.
 type group struct {
-	others bool          // there is somebody to ask
-	gone   func() string // why the run may not go on with the lease that it had, or nothing if it may
-	third  func() bool   // another member may have got the lease since, and nobody knows: see confirm
-	shared func() ([]agentconfig.Command, time.Duration)
+	others bool // there is somebody to ask
+	// why no run may have the lease now, or nothing: this machine said yes to the lease of one that isn't a member any more
+	dropped func() string
+	gone    func() string // why the run may not go on with the lease that it had, or nothing if it may
+	third   func() bool   // another member may have got the lease since, and nobody knows: see confirm
+	shared  func() ([]agentconfig.Command, time.Duration)
 }
 
 // withLease says whether the run is at a step that needs the lease.
@@ -92,6 +94,13 @@ func (r *Run) guards(now time.Time) bool {
 	}
 	if !r.withLease() || r.leased() {
 		return false
+	}
+	if r.group.dropped != nil {
+		if why := r.group.dropped(); why != "" {
+			r.Held = false // it has changed nothing with it yet
+			r.notNow(needsLease, why, now)
+			return true
+		}
 	}
 	if r.group.others && r.old(now) {
 		if r.Running {
@@ -222,8 +231,24 @@ func (e *Engine) inGroup(r *Run) group {
 	if r.Unblocks == nil { // that only looks at the machine, and then the lease is over, whoever else has it
 		g.gone = func() string { return e.gone(r.ID) }
 		g.third = func() bool { v := e.lease.View(); return v.Again && v.Third != "" }
+		if r.Hand != Release {
+			g.dropped = e.dropped
+		}
 	}
 	return g
+}
+
+// dropped says why no run may have the lease now, or nothing if one may: this machine said yes to the lease of a machine
+// that was taken out of the group since, and hasn't heard that it is over. That one may be down in the middle of its run
+// (decision 43).
+func (e *Engine) dropped() string {
+	v := e.lease.View()
+	var all []string
+	for _, o := range v.Gone {
+		all = append(all, lease.Gone(o, v.Notes[o])+". It may be down in the middle of its run, and this machine waits until it says that it "+
+			"is over. If it can't, put it back in the group, or if it will never come back: sudo upkeep lease forget "+o)
+	}
+	return strings.Join(all, "; ")
 }
 
 // gone says why a run that had the lease may not go on. Since a boot the machine asks for it again, and another member has
@@ -346,10 +371,16 @@ func (e *Engine) silent() (why, then string) {
 	v := e.lease.View()
 	switch {
 	case slices.ContainsFunc(v.Mute, func(o string) bool { _, ok := v.Notes[o]; return ok }):
-		// Taking that one out of the group is what would let this machine go down while it is down.
+		// Letting that one go is what would let this machine go down while it is down (decision 43).
+		var forget []string
+		for _, o := range v.Mute {
+			if _, ok := v.Notes[o]; ok {
+				forget = append(forget, "sudo upkeep lease forget "+o)
+			}
+		}
 		then = ". Nobody gets the lease until every member answers. One that has the lease may be down in the middle of its run: bring it " +
-			"back, and see with upkeep status on it whether its run goes on or it is blocked. Take it out of the group's members only if it " +
-			"will never come back"
+			"back, and see with upkeep status on it whether its run goes on or it is blocked. Only if it will never come back, run on this " +
+			"machine and on every other member that is left: " + strings.Join(forget, ", and ") + ", and then take it out of the group's members"
 	case len(v.Mute) > 0:
 		then = ". Nobody gets the lease until every member answers: see whether each is up and its agent runs, and take one that is gone for good " +
 			"out of the group's members"

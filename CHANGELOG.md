@@ -18,7 +18,23 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
   agents and their runs and follow a run's output as it comes. Every action needs a reason.
 - `upkeepctl`: `agents`, `runs`, `run` (which follows the run, and exits by its result), `watch`, `abort`, and `token`,
   which writes a new token to a file only its owner can read and prints what `server.yaml` needs.
-
+- A member taken out of the group while this machine has said yes to its lease, and hasn't heard that it is over, may be
+  down in the middle of its run, so the machine no longer acts as if it were gone (decision 43). `check-config` refuses
+  such a config, naming the member, since when and for what. An agent that has one all the same runs no job that needs
+  the lease, also as a single, and says no to every member, until that machine says that its lease is over, or root runs
+  the new `upkeep lease forget NAME`. It asks that machine every five minutes, as it asks a member, and takes its word
+  that the lease is over though it isn't a member any more. The IDs that a lease had before a boot now count as over
+  only when its run is, not once the machine has the lease again. A machine that says no for that reason names the
+  machine whose lease it waits for. The advice to a run deferred by a silent member with the lease, the alert
+  `UpkeepLeaseNotedLong` and the reboot advice of `upkeep status` say what to do. Before, the others went on at once, as
+  a single too: found on the lab's first pair. **Upgrading:** a machine that noted the lease of a member taken out under
+  an older version, and never heard that it ended, refuses jobs that need the lease after the upgrade, until that
+  machine says so or root forgets it. Before upgrading, run `sudo upkeep lease` on each member: one that names a machine
+  no longer in its group needs `sudo upkeep lease forget NAME` if that machine is gone for good. Upgrade the members of
+  a group together: until then, an older one shows a newer one that says no for that reason as a member that didn't
+  answer.
+- `check-config` reads the agent's lease state as the agent does, and says which file is damaged and what to do. One
+  that others may read is no longer refused; one that others may write still is.
 - `make build` stamps the programs with the commit they were built from, and `-dirty` when the tree had changes, so that
   `upkeep-agent version` says which build a machine runs. A release sets `VERSION`.
 - `docs/first-pair.md`: the trial of decision 34 on the lab's load balancers, for Upkeep and for a playbook with

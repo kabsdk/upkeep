@@ -277,6 +277,10 @@ JOB  LAST RUN  ENDED  RESULT
 }
 
 func TestShowLease(t *testing.T) {
+	const dropped = "A machine that was taken out of the group may have it: app03.example.com, since 2026-12-16 02:00:04, for patch #7, asked for " +
+		"by root. This machine said yes to that, and hasn't heard that it is over. It may be down in the middle of its run, so no job that needs " +
+		"the lease runs here, and no other member gets it from this machine, until it says that it is over. If it can't, put it back in the " +
+		"group, or if it will never come back: sudo upkeep lease forget app03.example.com\n"
 	at := time.Date(2026, 12, 16, 2, 0, 4, 0, time.Local)
 	patch := &lease.Lease{ID: "a", Run: runner.RunID{Job: "patch", Number: 7}, By: "root", Since: at}
 	byHand := &lease.Lease{ID: "b", Run: runner.RunID{Job: lease.JobByHand, Number: 3}, By: "kabs as \x1b[1mroot", Since: at}
@@ -298,6 +302,8 @@ func TestShowLease(t *testing.T) {
 			"no job runs that needs it\nWhen the machine is well again: sudo upkeep lease release\n": {Mine: byHand, Held: true},
 		"This machine doesn't have the lease of group app\nThis machine answers no other member, so none of them gets the lease: no space left\n": {Group: "app", Mute: "no space left"},
 		"This machine asks for the lease of group app, for patch #7: app02 didn't answer\n":                                                       {Group: "app", Mine: patch, Waits: "app02 didn't answer"},
+		"This machine doesn't have the lease of group app\n" + dropped:                                                                            {Group: "app", Dropped: []jobs.Other{{Member: "app03.example.com", Lease: *patch}}},
+		"This machine is in no group any more\n" + dropped:                                                                                        {Dropped: []jobs.Other{{Member: "app03.example.com", Lease: *patch}}},
 	} {
 		var out bytes.Buffer
 		showLease(&out, agent.Status{Status: jobs.Status{Lease: l}})
@@ -335,6 +341,8 @@ func TestShowPendingReboot(t *testing.T) {
 		{"not sure of the lease", jobs.Status{Lease: &jobs.Lease{Group: "app", Mine: mine, Again: true}}, not},
 		{"it can't ask", jobs.Status{Lease: &jobs.Lease{Group: "app", Down: "no server"}},
 			"The machine can't ask for the lease. To do it now, see that every other member is well, and then: sudo systemctl reboot\n"},
+		{"one that was taken out may have it", jobs.Status{Lease: &jobs.Lease{Dropped: []jobs.Other{{Member: "app03", Lease: *mine}}}},
+			"Don't do it before the lease of the machine that was taken out of the group is over: it may be down\n"},
 	} {
 		var out bytes.Buffer
 		c.s.Reboot = pending
@@ -354,7 +362,7 @@ func TestUpkeepArguments(t *testing.T) {
 		args string
 		code int
 	}{
-		{"", 2}, {"run", 2}, {"run patch now", 2}, {"run --help", 2}, {"abort patch", 2}, {"unblock now", 2}, {"watch patch", 2}, {"status -v", 2}, {"start patch", 2}, {"lease take now", 2}, {"lease steal", 2},
+		{"", 2}, {"run", 2}, {"run patch now", 2}, {"run --help", 2}, {"abort patch", 2}, {"unblock now", 2}, {"watch patch", 2}, {"status -v", 2}, {"start patch", 2}, {"lease take now", 2}, {"lease steal", 2}, {"lease forget", 2}, {"lease forget a b", 2}, {"lease forget --all", 2},
 		{"run --ignore-reboot-limit", 2}, {"run patch now --ignore-reboot-limit", 2}, {"status --ignore-reboot-limit", 2}, {"run patch --ignore-reboot-limits", 2},
 		{"help", 0}, {"--help", 0}, {"version", 0},
 	} {
@@ -369,10 +377,28 @@ func TestUpkeepArguments(t *testing.T) {
 	if os.Geteuid() == 0 {
 		return
 	}
-	for _, args := range []string{"lease", "lease take", "lease release", "run patch --ignore-reboot-limit", "run --ignore-reboot-limit patch"} {
+	for _, args := range []string{"lease", "lease take", "lease release", "lease forget app02.example.com", "run patch --ignore-reboot-limit",
+		"run --ignore-reboot-limit patch"} {
 		var stdout, stderr bytes.Buffer
 		if code := upkeep(strings.Fields(args), &stdout, &stderr); code != 2 || stderr.String() != "upkeep: only root may do this: sudo upkeep "+args+"\n" {
 			t.Errorf("upkeep %s: %d, %q", args, code, stderr.String())
 		}
+	}
+}
+
+// upkeep lease forget says what the machine forgot, and then what it knows of the lease now.
+func TestForget(t *testing.T) {
+	socket := answering(t, false, agent.Message{Kind: agent.Notice, Text: "this machine has forgotten that app02.example.com has the lease"},
+		agent.Message{Kind: agent.State, Status: &agent.Status{Status: jobs.Status{Lease: &jobs.Lease{Group: "app"}}}})
+	var stdout, stderr bytes.Buffer
+	req := agent.Request{Do: agent.DoForget, Member: "app02.example.com"}
+	if code := ask(t.Context(), socket, req, showLease, &stdout, &stderr); code != 0 || stderr.Len() > 0 || stdout.String() !=
+		"This machine has forgotten that app02.example.com has the lease\nThis machine doesn't have the lease of group app\n" {
+		t.Errorf("%d, %q, %q", code, stdout.String(), stderr.String())
+	}
+	socket = answering(t, false, agent.Message{Kind: agent.Refused, Text: "this machine has noted no lease of app02.example.com"})
+	stdout.Reset()
+	if code := ask(t.Context(), socket, req, showLease, &stdout, &stderr); code != 1 || stderr.String() != "upkeep: this machine has noted no lease of app02.example.com\n" {
+		t.Errorf("%d, %q, %q", code, stdout.String(), stderr.String())
 	}
 }

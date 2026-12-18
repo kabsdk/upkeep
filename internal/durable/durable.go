@@ -19,9 +19,14 @@ func ReadJSON(path string, v any) error {
 	if err != nil {
 		return err
 	}
+	return DecodeJSON(path, b, v)
+}
+
+// DecodeJSON reads b, which was read from path, as ReadJSON does.
+func DecodeJSON(path string, b []byte, v any) error {
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
-	err = d.Decode(v)
+	err := d.Decode(v)
 	if err == nil {
 		if _, more := d.Token(); more != io.EOF {
 			err = errors.New("there is more after its end")
