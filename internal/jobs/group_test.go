@@ -137,9 +137,12 @@ func (m *member) down() {
 }
 
 // fills makes one of the agent's files impossible to write, as on a full disk, and room makes room again. An agent that is
-// stopped meanwhile has stopped between two writes.
+// stopped meanwhile has stopped between two writes. An agent that is writing the file just then makes the disk not full
+// at all, so the test's own goroutine calls synctest.Wait first.
 func (m *member) fills(file string) {
-	_ = os.MkdirAll(filepath.Join(m.dir, file+".tmp", "full"), 0o700)
+	if err := os.MkdirAll(filepath.Join(m.dir, file+".tmp", "full"), 0o700); err != nil {
+		m.t.Errorf("the disk isn't full: %v", err)
+	}
 }
 
 func (m *member) room() {
@@ -916,6 +919,7 @@ func randomGroup(t *testing.T, seed uint64, results map[Result]int) {
 				file = "runs/" + id.String() + "/run.json"
 			}
 			tell("%s: %s can't be written", m.name[:5], file)
+			synctest.Wait() // until nobody writes
 			m.fills(file)
 		case what == 17:
 			m.room()

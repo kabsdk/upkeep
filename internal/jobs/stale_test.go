@@ -267,6 +267,7 @@ func TestGroupHearsItInTime(t *testing.T) {
 
 func fullDisk(job string) func(one *member, hears func()) {
 	return func(one *member, hears func()) {
+		synctest.Wait() // until nobody writes: the agents have just been started again
 		one.fills("runs/" + job + "-1/run.json")
 		time.Sleep(3 * time.Minute)
 		hears()
