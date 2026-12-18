@@ -89,7 +89,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		defer stop()
 		// Else a write to stderr would kill the agent while the journal at its other end is stopped.
 		signal.Ignore(syscall.SIGPIPE)
-		log := journal.Logger(stderr, os.Getenv)
+		log := journal.Logger(stderr, os.Getenv, "upkeep-agent")
 		if err := agent.Daemon(ctx, log); err != nil {
 			log.Error("the agent can't run", "error", err)
 			return 1

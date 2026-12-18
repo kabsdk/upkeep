@@ -1,10 +1,12 @@
 // Package server is the Upkeep server as far as it is built: it knows its list of agents, and passes lease messages from
-// one to another. It can neither make nor read one: each is sealed by its sender, and checked by its receiver (decision
-// 38). So a hijacked server can delay, drop or repeat them, which the protocol allows for (decision 31), and no more.
+// one to another (decision 39). It can neither make nor read one: each is sealed by its sender, and checked by its
+// receiver (decision 38). So a hijacked server can delay, drop or repeat them, which the protocol allows for (decision
+// 31), and no more.
 package server
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -18,6 +20,7 @@ import (
 	"time"
 	"unicode"
 
+	"golang.org/x/net/netutil"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -25,6 +28,7 @@ import (
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 
+	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
 	"github.com/kabsdk/upkeep/internal/identity"
 	"github.com/kabsdk/upkeep/internal/sealed"
@@ -34,21 +38,27 @@ import (
 // Limits on what an agent sends.
 const (
 	maxMessage  = 256 << 10        // the longest message that the server reads
-	helloWithin = 30 * time.Second // after the connection
+	maxHeaders  = 16 << 10         // of a stream's headers
+	helloWithin = 30 * time.Second // after the stream begins
 	queue       = 64               // messages that wait for one agent; more are dropped
 	perSecond   = 20               // lease messages that an agent may send each second, after a burst of
 	burst       = 100
+	perName     = 4               // connections under one name
+	idle        = 5 * time.Minute // a connection without a stream is closed after this
+	refusals    = 10              // refused connections that are logged each minute; the rest are counted
 )
 
 // Server passes lease messages on between the agents in its list.
 type Server struct {
 	upkeepv1.UnimplementedUpkeepServer
 	cfg    *Config
+	files  agentconfig.Files
 	log    *slog.Logger
 	now    func() time.Time
 	agents map[string]bool
 	cert   tls.Certificate
-	// Every so often the server reads the CA and the CRL again if they changed, and looks at each stream's certificate.
+	// Every so often the server reads the CA and the CRL again if they changed, looks at each stream's certificate, and
+	// says what it dropped.
 	every time.Duration
 	hello time.Duration // how long it waits for an agent's Hello
 
@@ -56,6 +66,11 @@ type Server struct {
 	ca       *identity.CA
 	stamps   [2]stamp // of the CA and the CRL, when they were read
 	sessions map[string]*session
+	names    map[string]*name // what the server knows of each name that has connected
+	refused  struct {
+		since     time.Time
+		n, unsaid int
+	}
 }
 
 // stamp tells whether a file has changed.
@@ -64,97 +79,121 @@ type stamp struct {
 	size int64
 }
 
+// name is what the server keeps of an agent across its connections and streams.
+type name struct {
+	conns   int
+	tokens  float64
+	filled  time.Time
+	dropped int
+	last    string // why the last one was dropped
+}
+
 // session is one agent's stream.
 type session struct {
 	name string
 	cert *x509.Certificate
+	from string // the address it connected from
 	out  chan *upkeepv1.ServerMsg
 	ctx  context.Context
 	end  context.CancelCauseFunc
-
-	// Only the stream's own loop uses these.
-	tokens  float64
-	filled  time.Time
-	dropped int
-	told    time.Time
 }
 
-// New reads the server's certificate and key, the CA and the CRL. Without any of them it can't serve.
-func New(cfg *Config, log *slog.Logger, now func() time.Time) (*Server, error) {
-	s := &Server{cfg: cfg, log: log, now: now, agents: map[string]bool{}, every: 30 * time.Second, hello: helloWithin, sessions: map[string]*session{}}
+// files are those that the server reads, as it has them after load.
+type files struct {
+	ca     *identity.CA
+	stamps [2]stamp
+	cert   *x509.Certificate
+	key    *ecdsa.PrivateKey
+}
+
+// load reads the server's files, as f checks them: the CA, the CRL, the server's certificate and its key. Each problem is
+// said at its key in the config. missing are those of them that aren't there.
+func load(cfg *Config, f agentconfig.Files, now time.Time) (l files, problems, missing []string) {
+	problem := func(key, path string, err error) {
+		msg := fmt.Sprintf("tls.%s: %v", key, err)
+		if !strings.Contains(msg, path) {
+			msg = fmt.Sprintf("tls.%s: %s: %v", key, path, err)
+		}
+		if errors.Is(err, agentconfig.ErrNotExist) {
+			missing = append(missing, msg)
+		} else {
+			problems = append(problems, msg)
+		}
+	}
+	var err error
+	if l.ca, l.stamps, err = readCA(cfg, f); err != nil {
+		key, path := "ca", cfg.TLS.CA
+		if errors.As(err, new(*crlError)) {
+			key, path = "crl", cfg.TLS.CRL
+		}
+		problem(key, path, err)
+	}
+	if data, err := f.ReadFile(cfg.TLS.Cert); err != nil {
+		problem("cert", cfg.TLS.Cert, err)
+	} else if l.cert, err = identity.ReadCertificate(data); err != nil {
+		problem("cert", cfg.TLS.Cert, err)
+	} else if l.ca != nil {
+		if err := l.ca.Check(l.cert, cfg.Name, identity.Server, now); err != nil {
+			problem("cert", cfg.TLS.Cert, fmt.Errorf("it isn't the Upkeep server's certificate for %s: %w", cfg.Name, err))
+		}
+	}
+	if data, err := f.ReadKey(cfg.TLS.Key); err != nil {
+		problem("key", cfg.TLS.Key, err)
+	} else if l.key, err = identity.Key(data); err != nil {
+		problem("key", cfg.TLS.Key, err)
+	} else if l.cert != nil && !l.key.PublicKey.Equal(l.cert.PublicKey) {
+		problem("cert", cfg.TLS.Cert, fmt.Errorf("it is for another key than the one in %s", cfg.TLS.Key))
+	}
+	return l, problems, missing
+}
+
+// crlError is a CRL that can't be used.
+type crlError struct{ error }
+
+func (e *crlError) Unwrap() error { return e.error }
+
+// readCA reads the CA's certificates and the CRL. A CRL that the CA didn't sign, or none, and the server takes nobody.
+func readCA(cfg *Config, f agentconfig.Files) (*identity.CA, [2]stamp, error) {
+	var stamps [2]stamp
+	for i, path := range []string{cfg.TLS.CA, cfg.TLS.CRL} {
+		if fi, err := os.Stat(path); err == nil {
+			stamps[i] = stamp{fi.ModTime(), fi.Size()}
+		}
+	}
+	data, err := f.ReadFile(cfg.TLS.CA)
+	if err != nil {
+		return nil, stamps, err
+	}
+	ca, err := identity.ReadCA(data)
+	if err != nil {
+		return nil, stamps, err
+	}
+	if data, err = f.ReadFile(cfg.TLS.CRL); err == nil {
+		err = ca.ReadCRL(data)
+	}
+	if err != nil {
+		return nil, stamps, &crlError{err}
+	}
+	return ca, stamps, nil
+}
+
+// New reads the server's certificate and key, the CA and the CRL, as f checks them. Without any of them it can't serve.
+func New(cfg *Config, f agentconfig.Files, log *slog.Logger) (*Server, error) {
+	now := f.Now
+	if now == nil {
+		now = time.Now
+	}
+	l, problems, missing := load(cfg, f, now())
+	if all := append(missing, problems...); len(all) > 0 {
+		return nil, errors.New(strings.Join(all, "\n"))
+	}
+	s := &Server{cfg: cfg, files: f, log: log, now: now, agents: map[string]bool{}, every: 30 * time.Second, hello: helloWithin,
+		ca: l.ca, stamps: l.stamps, sessions: map[string]*session{}, names: map[string]*name{},
+		cert: tls.Certificate{Certificate: [][]byte{l.cert.Raw}, PrivateKey: l.key, Leaf: l.cert}}
 	for _, a := range cfg.Agents {
 		s.agents[a] = true
 	}
-	var err error
-	if s.ca, s.stamps, err = s.readCA(); err != nil {
-		return nil, err
-	}
-	certPEM, err := readFile(cfg.TLS.Cert)
-	if err != nil {
-		return nil, err
-	}
-	cert, err := identity.ReadCertificate(certPEM)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", cfg.TLS.Cert, err)
-	}
-	if fi, err := os.Stat(cfg.TLS.Key); err != nil {
-		return nil, err
-	} else if fi.Mode().Perm()&0o077 != 0 {
-		return nil, fmt.Errorf("%s can be read by others than its owner (mode %04o); only the server may read it", cfg.TLS.Key, fi.Mode().Perm())
-	}
-	keyPEM, err := readFile(cfg.TLS.Key)
-	if err != nil {
-		return nil, err
-	}
-	key, err := identity.Key(keyPEM)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", cfg.TLS.Key, err)
-	}
-	if !key.PublicKey.Equal(cert.PublicKey) {
-		return nil, fmt.Errorf("%s is for another key than the one in %s", cfg.TLS.Cert, cfg.TLS.Key)
-	}
-	if err := s.ca.Check(cert, cfg.Name, identity.Server, now()); err != nil {
-		return nil, fmt.Errorf("%s isn't the server's certificate for %s: %w", cfg.TLS.Cert, cfg.Name, err)
-	}
-	s.cert = tls.Certificate{Certificate: [][]byte{cert.Raw}, PrivateKey: key, Leaf: cert}
 	return s, nil
-}
-
-func readFile(path string) ([]byte, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, identity.MaxFile+1))
-	if err == nil && len(b) > identity.MaxFile {
-		err = fmt.Errorf("%s is longer than %d KiB", path, identity.MaxFile>>10)
-	}
-	return b, err
-}
-
-// readCA reads the CA's certificates and the CRL. A CRL that the CA didn't sign, or none, and the server takes nobody.
-func (s *Server) readCA() (*identity.CA, [2]stamp, error) {
-	var stamps [2]stamp
-	var data [2][]byte
-	for i, path := range []string{s.cfg.TLS.CA, s.cfg.TLS.CRL} {
-		fi, err := os.Stat(path)
-		if err != nil {
-			return nil, stamps, err
-		}
-		stamps[i] = stamp{fi.ModTime(), fi.Size()}
-		if data[i], err = readFile(path); err != nil {
-			return nil, stamps, err
-		}
-	}
-	ca, err := identity.ReadCA(data[0])
-	if err != nil {
-		return nil, stamps, fmt.Errorf("%s: %w", s.cfg.TLS.CA, err)
-	}
-	if err := ca.ReadCRL(data[1]); err != nil {
-		return nil, stamps, fmt.Errorf("%s: %w", s.cfg.TLS.CRL, err)
-	}
-	return ca, stamps, nil
 }
 
 func (s *Server) currentCA() *identity.CA {
@@ -163,41 +202,142 @@ func (s *Server) currentCA() *identity.CA {
 	return s.ca
 }
 
+// good says why an agent's certificate isn't good for the connection now, or nil if it is.
+func (s *Server) good(c *x509.Certificate, name string) error {
+	ca := s.currentCA()
+	if err := ca.Check(c, name, identity.Connection, s.now()); err != nil {
+		return err
+	}
+	return ca.SaysWhatItRevoked(c)
+}
+
 // admit says why the certificate of a connection isn't an agent's, or nil if it is. Whether the agent is in the list is
 // looked at on the stream, where the agent can be told.
 func (s *Server) admit(chain []*x509.Certificate) error {
+	if len(chain) == 0 {
+		return errors.New("no certificate")
+	}
 	c := chain[0]
 	if len(c.DNSNames) != 1 {
-		return fmt.Errorf("a certificate for %q, and not for one name", c.DNSNames)
+		return fmt.Errorf("a certificate for %d names, and not for one", len(c.DNSNames))
 	}
-	ca := s.currentCA()
-	if err := ca.Check(c, c.DNSNames[0], identity.Connection, s.now()); err != nil {
-		return fmt.Errorf("the certificate for %q: %w", c.DNSNames[0], err)
-	}
-	if err := ca.SaysWhatItRevoked(c); err != nil {
-		return fmt.Errorf("the certificate for %q: %w", c.DNSNames[0], err)
+	if err := s.good(c, c.DNSNames[0]); err != nil {
+		return fmt.Errorf("the certificate of %s: %w", short(c.DNSNames[0]), err)
 	}
 	return nil
 }
 
+// refuse says that a connection was refused, for the first few each minute. The rest are counted, and said by report.
+func (s *Server) refuse(from string, err error) {
+	s.mu.Lock()
+	r := &s.refused
+	now := s.now()
+	if now.Sub(r.since) >= time.Minute {
+		r.since, r.n = now, 0
+	}
+	r.n++
+	if r.n > refusals {
+		r.unsaid++
+		s.mu.Unlock()
+		return
+	}
+	s.mu.Unlock()
+	s.log.Warn("refused a connection from "+from, "from", from, "error", err)
+}
+
+// enter counts a connection under a name, unless that name has as many as it may.
+func (s *Server) enter(who string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := s.nameOf(who)
+	if n.conns >= perName {
+		return false
+	}
+	n.conns++
+	return true
+}
+
+func (s *Server) leave(who string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := s.nameOf(who)
+	n.conns--
+	if n.conns == 0 && !s.agents[who] {
+		delete(s.names, who)
+	}
+}
+
+// nameOf is what the server knows of a name. s.mu is held.
+func (s *Server) nameOf(who string) *name {
+	n := s.names[who]
+	if n == nil {
+		n = &name{tokens: burst}
+		s.names[who] = n
+	}
+	return n
+}
+
+// counting counts each connection under the name in its certificate, and refuses more than perName.
+type counting struct {
+	credentials.TransportCredentials
+	s *Server
+}
+
+func (c counting) ServerHandshake(raw net.Conn) (net.Conn, credentials.AuthInfo, error) {
+	conn, info, err := c.TransportCredentials.ServerHandshake(raw)
+	if err != nil {
+		return nil, nil, err
+	}
+	who := info.(credentials.TLSInfo).State.PeerCertificates[0].DNSNames[0] // as admit took it
+	if !c.s.enter(who) {
+		conn.Close()
+		err := fmt.Errorf("%s has %d connections already", who, perName)
+		c.s.refuse(raw.RemoteAddr().String(), err)
+		return nil, nil, err
+	}
+	return &counted{Conn: conn, leave: sync.OnceFunc(func() { c.s.leave(who) })}, info, nil
+}
+
+func (c counting) Clone() credentials.TransportCredentials {
+	return counting{c.TransportCredentials.Clone(), c.s}
+}
+
+type counted struct {
+	net.Conn
+	leave func()
+}
+
+func (c *counted) Close() error {
+	c.leave()
+	return c.Conn.Close()
+}
+
 // Serve takes agents on l until ctx ends.
 func (s *Server) Serve(ctx context.Context, l net.Listener) error {
-	cfg := &tls.Config{
+	base := &tls.Config{
 		MinVersion:   tls.VersionTLS13,
 		Certificates: []tls.Certificate{s.cert},
-		ClientAuth:   tls.RequireAnyClientCert, // checked by admit, against Upkeep's CA alone
-		VerifyConnection: func(cs tls.ConnectionState) error {
-			if err := s.admit(cs.PeerCertificates); err != nil {
-				s.log.Warn("refused a connection", "error", err)
+		ClientAuth:   tls.RequestClientCert, // checked by admit, against Upkeep's CA alone; no certificate there too
+	}
+	cfg := &tls.Config{
+		MinVersion: tls.VersionTLS13,
+		GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+			from := hello.Conn.RemoteAddr().String()
+			c := base.Clone()
+			c.VerifyConnection = func(cs tls.ConnectionState) error {
+				err := s.admit(cs.PeerCertificates)
+				if err != nil {
+					s.refuse(from, err)
+				}
 				return err
 			}
-			return nil
+			return c, nil
 		},
 	}
-	g := grpc.NewServer(grpc.Creds(credentials.NewTLS(cfg)), grpc.MaxRecvMsgSize(maxMessage), grpc.MaxConcurrentStreams(2),
-		grpc.ConnectionTimeout(10*time.Second),
+	g := grpc.NewServer(grpc.Creds(counting{credentials.NewTLS(cfg), s}), grpc.MaxRecvMsgSize(maxMessage),
+		grpc.MaxHeaderListSize(maxHeaders), grpc.MaxConcurrentStreams(2), grpc.ConnectionTimeout(10*time.Second),
 		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 5 * time.Second, PermitWithoutStream: true}),
-		grpc.KeepaliveParams(keepalive.ServerParameters{Time: time.Minute, Timeout: 20 * time.Second}))
+		grpc.KeepaliveParams(keepalive.ServerParameters{Time: time.Minute, Timeout: 20 * time.Second, MaxConnectionIdle: idle}))
 	upkeepv1.RegisterUpkeepServer(g, s)
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
@@ -206,24 +346,30 @@ func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 		<-ctx.Done()
 		g.Stop()
 	}()
-	err := g.Serve(l)
+	err := g.Serve(netutil.LimitListener(l, max(64, perName*len(s.agents))))
 	if ctx.Err() != nil {
+		s.log.Info("the Upkeep server stops")
 		return nil
 	}
 	return err
 }
 
 // Session is one agent's stream: a Hello, then lease messages both ways until either side ends it.
-func (s *Server) Session(stream upkeepv1.Upkeep_SessionServer) error {
+func (s *Server) Session(stream upkeepv1.Upkeep_SessionServer) (err error) {
 	ctx := stream.Context()
-	cert, err := peerCert(ctx)
+	cert, from, err := peerOf(ctx)
 	if err != nil {
 		return status.Error(codes.Unauthenticated, err.Error())
 	}
 	name := cert.DNSNames[0]
 	if !s.agents[name] {
-		s.log.Warn("refused an agent that isn't in the list of agents", "agent", name)
+		s.log.Warn(fmt.Sprintf("%s isn't in the list of agents; refused", name), "agent", name, "from", from)
 		return status.Errorf(codes.PermissionDenied, "%s isn't in the Upkeep server's list of agents", name)
+	}
+	// Again: the connection may be older than the CRL, or the certificate's end.
+	if err := s.good(cert, name); err != nil {
+		s.log.Warn(fmt.Sprintf("%s's certificate isn't good any more; refused", name), "agent", name, "from", from, "error", err)
+		return status.Errorf(codes.Unauthenticated, "the certificate of %s isn't good any more: %v", name, err)
 	}
 	in, failed := make(chan *upkeepv1.AgentMsg), make(chan error, 1)
 	go func() {
@@ -255,12 +401,13 @@ func (s *Server) Session(stream upkeepv1.Upkeep_SessionServer) error {
 	if hello.GetName() != name {
 		return status.Errorf(codes.PermissionDenied, "the Hello is from %q, and the certificate for %s", short(hello.GetName()), name)
 	}
-	sess := s.open(ctx, name, cert)
-	defer s.close(sess)
 	if err := stream.Send(&upkeepv1.ServerMsg{Msg: &upkeepv1.ServerMsg_Welcome{Welcome: &upkeepv1.Welcome{Version: version.Version}}}); err != nil {
 		return err
 	}
-	s.log.Info("an agent connected", "agent", name, "boot", short(hello.GetBootId()), "version", short(hello.GetVersion()))
+	sess := s.open(ctx, name, cert, from)
+	defer func() { s.close(sess, err) }()
+	s.log.Info(fmt.Sprintf("%s connected", name), "agent", name, "from", from, "boot", short(hello.GetBootId()), "version", short(hello.GetVersion()))
+	go s.send(sess, stream)
 	for {
 		select {
 		case m := <-in:
@@ -269,10 +416,6 @@ func (s *Server) Session(stream upkeepv1.Upkeep_SessionServer) error {
 				return status.Error(codes.InvalidArgument, "a message that isn't a lease message")
 			}
 			s.relay(sess, l)
-		case m := <-sess.out:
-			if err := stream.Send(m); err != nil {
-				return err
-			}
 		case err := <-failed:
 			if errors.Is(err, io.EOF) {
 				return nil
@@ -284,19 +427,34 @@ func (s *Server) Session(stream upkeepv1.Upkeep_SessionServer) error {
 	}
 }
 
-func peerCert(ctx context.Context) (*x509.Certificate, error) {
+// send sends what comes for an agent, until its stream ends. An agent that doesn't read holds up only this.
+func (s *Server) send(sess *session, stream upkeepv1.Upkeep_SessionServer) {
+	for {
+		select {
+		case m := <-sess.out:
+			if err := stream.Send(m); err != nil {
+				sess.end(err)
+				return
+			}
+		case <-sess.ctx.Done():
+			return
+		}
+	}
+}
+
+func peerOf(ctx context.Context) (*x509.Certificate, string, error) {
 	p, ok := peer.FromContext(ctx)
 	if !ok {
-		return nil, errors.New("no peer")
+		return nil, "", errors.New("no peer")
 	}
 	info, ok := p.AuthInfo.(credentials.TLSInfo)
 	if !ok || len(info.State.PeerCertificates) == 0 || len(info.State.PeerCertificates[0].DNSNames) != 1 {
-		return nil, errors.New("no certificate")
+		return nil, "", errors.New("no certificate")
 	}
-	return info.State.PeerCertificates[0], nil
+	return info.State.PeerCertificates[0], p.Addr.String(), nil
 }
 
-// short is what the server logs of text that an agent says about itself.
+// short is what the server logs of text that an agent or a stranger says.
 func short(s string) string {
 	s = strings.Map(func(r rune) rune {
 		if unicode.IsPrint(r) {
@@ -311,40 +469,50 @@ func short(s string) string {
 }
 
 // open takes an agent's stream. An older one under the same name ends: it may be what a cut network left behind.
-func (s *Server) open(ctx context.Context, name string, cert *x509.Certificate) *session {
+func (s *Server) open(ctx context.Context, name string, cert *x509.Certificate, from string) *session {
 	ctx, end := context.WithCancelCause(ctx)
-	sess := &session{name: name, cert: cert, out: make(chan *upkeepv1.ServerMsg, queue), ctx: ctx, end: end}
+	sess := &session{name: name, cert: cert, from: from, out: make(chan *upkeepv1.ServerMsg, queue), ctx: ctx, end: end}
 	s.mu.Lock()
 	old := s.sessions[name]
 	s.sessions[name] = sess
 	s.mu.Unlock()
 	if old != nil {
-		old.end(errors.New("a newer stream of the same agent took its place"))
-		s.log.Warn("a newer stream of an agent took the place of the older one", "agent", name)
+		old.end(fmt.Errorf("a newer stream of %s, from %s, took its place", name, from))
+		s.log.Warn(fmt.Sprintf("a newer stream of %s, from %s, took the place of the one from %s", name, from, old.from), "agent", name)
 	}
 	return sess
 }
 
-func (s *Server) close(sess *session) {
+func (s *Server) close(sess *session, err error) {
 	s.mu.Lock()
 	if s.sessions[sess.name] == sess {
 		delete(s.sessions, sess.name)
 	}
 	s.mu.Unlock()
 	sess.end(nil)
-	if sess.dropped > 0 {
-		s.log.Warn("dropped lease messages", "from", sess.name, "count", sess.dropped)
+	why := "it ended it"
+	switch cause := context.Cause(sess.ctx); {
+	case err != nil && status.Code(err) != codes.Canceled:
+		why = status.Convert(err).Message()
+	case cause != nil && !errors.Is(cause, context.Canceled):
+		why = cause.Error()
+	case err != nil:
+		why = "the connection ended"
 	}
-	s.log.Info("an agent's stream ended", "agent", sess.name, "why", context.Cause(sess.ctx))
+	s.log.Info(fmt.Sprintf("%s's stream ended: %s", sess.name, why), "agent", sess.name, "why", why)
 }
 
 // relay passes a lease message on to the agent it is for, if that one is connected. Otherwise it is dropped: the protocol
-// asks again (decision 31), and a message that was kept would only be older.
+// asks again (decision 31), and a message that was kept would only be older. One for an agent that isn't connected is
+// dropped without a word, as that is how it is while a member reboots.
 func (s *Server) relay(from *session, m *upkeepv1.LeaseMsg) {
 	now := s.now()
 	why := ""
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := s.nameOf(from.name)
 	switch {
-	case !from.take(now):
+	case !n.take(now):
 		why = fmt.Sprintf("it sends more than %d a second", perSecond)
 	case sealed.Message{Body: m.Body, Cert: m.Cert, Sig: m.Sig}.TooLong():
 		why = "it is too long"
@@ -353,9 +521,7 @@ func (s *Server) relay(from *session, m *upkeepv1.LeaseMsg) {
 	case !s.agents[m.To]:
 		why = fmt.Sprintf("it is for %q, which isn't in the list of agents", short(m.To))
 	default:
-		s.mu.Lock()
 		to := s.sessions[m.To]
-		s.mu.Unlock()
 		if to == nil {
 			return
 		}
@@ -366,30 +532,25 @@ func (s *Server) relay(from *session, m *upkeepv1.LeaseMsg) {
 			why = fmt.Sprintf("%s doesn't take its messages fast enough", m.To)
 		}
 	}
-	from.dropped++
-	if now.Sub(from.told) >= time.Minute {
-		s.log.Warn("dropped lease messages", "from", from.name, "count", from.dropped, "last", why)
-		from.dropped, from.told = 0, now
-	}
+	n.dropped++
+	n.last = why
 }
 
-// take takes one of the agent's tokens, if it has one.
-func (sess *session) take(now time.Time) bool {
-	if sess.filled.IsZero() {
-		sess.tokens = burst
-	} else {
-		sess.tokens = min(burst, sess.tokens+now.Sub(sess.filled).Seconds()*perSecond)
+// take takes one of the agent's tokens, if it has one. They are the agent's, whichever of its streams it sends on.
+func (n *name) take(now time.Time) bool {
+	if !n.filled.IsZero() {
+		n.tokens = min(burst, n.tokens+now.Sub(n.filled).Seconds()*perSecond)
 	}
-	sess.filled = now
-	if sess.tokens < 1 {
+	n.filled = now
+	if n.tokens < 1 {
 		return false
 	}
-	sess.tokens--
+	n.tokens--
 	return true
 }
 
-// watch reads the CA and the CRL again when they change, and ends the stream of an agent whose certificate isn't good
-// any more: revoked, or expired.
+// watch reads the CA and the CRL again when they change, ends the stream of an agent whose certificate isn't good any
+// more, and says what was dropped.
 func (s *Server) watch(ctx context.Context) {
 	t := time.NewTicker(s.every)
 	defer t.Stop()
@@ -399,6 +560,7 @@ func (s *Server) watch(ctx context.Context) {
 			return
 		case <-t.C:
 			s.look()
+			s.report()
 		}
 	}
 }
@@ -414,7 +576,7 @@ func (s *Server) look() {
 		}
 	}
 	if now != old {
-		ca, stamps, err := s.readCA()
+		ca, stamps, err := readCA(s.cfg, s.files)
 		s.mu.Lock()
 		if err != nil {
 			s.stamps = now // said once, until it changes again
@@ -423,23 +585,53 @@ func (s *Server) look() {
 		} else {
 			s.ca, s.stamps = ca, stamps
 			s.mu.Unlock()
-			s.log.Info("read the CA and the CRL again", "revoked", ca.Revoked())
+			s.log.Info(fmt.Sprintf("read the CA and the CRL again; they revoke %s", count(ca.Revoked(), "certificate")), "revoked", ca.Revoked())
 		}
 	}
 	s.mu.Lock()
-	ca, all := s.ca, make([]*session, 0, len(s.sessions))
+	all := make([]*session, 0, len(s.sessions))
 	for _, sess := range s.sessions {
 		all = append(all, sess)
 	}
 	s.mu.Unlock()
 	for _, sess := range all {
-		err := ca.Check(sess.cert, sess.name, identity.Connection, s.now())
-		if err == nil {
-			err = ca.SaysWhatItRevoked(sess.cert)
-		}
-		if err != nil {
-			sess.end(fmt.Errorf("its certificate isn't good any more: %w", err))
-			s.log.Warn("ended the stream of an agent whose certificate isn't good any more", "agent", sess.name, "error", err)
+		if err := s.good(sess.cert, sess.name); err != nil {
+			sess.end(fmt.Errorf("the certificate of %s isn't good any more: %w", sess.name, err))
+			s.log.Warn(fmt.Sprintf("ended the stream of %s, as its certificate isn't good any more", sess.name), "agent", sess.name, "error", err)
 		}
 	}
+}
+
+// report says what was dropped since the last time, and how many connections were refused without a word.
+func (s *Server) report() {
+	type drop struct {
+		who, last string
+		count     int
+	}
+	var drops []drop
+	s.mu.Lock()
+	for who, n := range s.names {
+		if n.dropped > 0 {
+			drops = append(drops, drop{who, n.last, n.dropped})
+			n.dropped = 0
+		}
+	}
+	unsaid := s.refused.unsaid
+	s.refused.unsaid = 0
+	s.mu.Unlock()
+	for _, d := range drops {
+		s.log.Warn(fmt.Sprintf("dropped %s from %s; the last because %s", count(d.count, "lease message"), d.who, d.last),
+			"agent", d.who, "count", d.count, "last", d.last)
+	}
+	if unsaid > 0 {
+		s.log.Warn(fmt.Sprintf("refused %s, which aren't in the log one by one", count(unsaid, "more connection")), "count", unsaid)
+	}
+}
+
+// count is "1 thing" or "2 things".
+func count(n int, thing string) string {
+	if n == 1 {
+		return "1 " + thing
+	}
+	return fmt.Sprintf("%d %ss", n, thing)
 }

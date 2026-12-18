@@ -964,26 +964,38 @@ Proposed with increment 7a. It answers open question 5.
   again (decision 31), and a kept message would only be older when it arrived. The server
   also drops a message for an agent that isn't in its list or for its sender, one that is
   longer than an agent takes, and what an agent sends beyond 20 a second after a burst of
-  100. At most 64 wait for an agent that doesn't take them, and the rest are dropped. The
-  journal says so, at most once a minute for each sender, with how many.
+  100, counted under its name, whichever of its streams it sends on. At most 64 wait for
+  an agent that doesn't take them, and the rest are dropped. Every 30 seconds the journal
+  says how many of each agent's were dropped, and why the last one was. One for an agent
+  that isn't connected is dropped without a word: that is how it is while a member
+  reboots, and the lease asks again.
+- **Limits on connections.** At most 4 under one name, and in all 4 for each agent in the
+  list, or 64 if that is more. Headers of at most 16 KiB, and a connection without a
+  stream is closed after 5 minutes. The journal says where each refused connection came
+  from and why, for the first 10 each minute, and counts the rest.
+- **The server's files are checked as the agent's are.** `server.yaml`, the certificate,
+  the CA and the CRL are root's and writable by root only. The key belongs to the user the
+  server runs as, which isn't root, and only that user reads it.
 - **The newer stream counts.** A second stream under the same name ends the first, which
   may be what a cut network left behind. The journal says so.
-- **Who connects is checked twice:** at the connection, and while it lasts. The server
-  takes a connection certificate from the CA, for one name, not revoked, with a CRL of the
-  CA that signed it. On the stream, the name must be in its list, and the first message a
-  `Hello` with that name, within 30 seconds. The server reads the CA and the CRL again
+- **Who connects is checked at the connection, on each stream, and while it lasts.** The
+  server takes a connection certificate from the CA, for one name, not revoked, with a CRL
+  of the CA that signed it. On each stream it checks that again, as one connection can
+  carry many: the name must be in its list, and the first message a `Hello` with that
+  name, within 30 seconds. The server reads the CA and the CRL again
   when they change, looking every 30 seconds, and ends the stream of an agent whose
   certificate is revoked or has expired. `upkeep-connect` takes only a server
   certificate from the CA, for `upkeep_server.name`, that isn't revoked. Both use TLS 1.3
   alone.
 - **`upkeep-connect` tells the agent whether it is connected,** and if not, why, in words:
-  "the Upkeep server at patch01:8443: its certificate: it is for ..., and not for ...".
+  "the certificate of the Upkeep server at patch01:8443: it is for ..., and not for ...".
 - **gRPC with protobuf, and the generated Go code is checked in.** A build needs no
   `protoc`. `make proto` makes the code again with a pinned `protoc` and its plugins, and
   CI checks that it is what `proto/` makes.
 - **Why:** none of this is about safety. A server can delay, drop or repeat a lease
   message, as a network can, and the lease allows for that. The limits keep one agent,
-  broken or hijacked, from keeping the server busy for all the others.
+  broken or hijacked, from keeping the server busy for all the others. They count by name,
+  not by stream or connection, as a new one costs an agent nothing.
 - **Rejected:**
   - Keeping messages for an agent until it connects. They would be stale.
   - The older stream counts, or the second one is refused. Then an agent whose network

@@ -42,7 +42,7 @@ func TestLink(t *testing.T) {
 
 // Whatever comes on the socket, the reader gives one message of a kind that it takes, or an error.
 func TestLinkRefuses(t *testing.T) {
-	long := `{"lease":{"to":"b","Body":"` + strings.Repeat("A", 100<<10) + `"}}` + "\n"
+	long := `{"lease":{"to":"b","body":"` + strings.Repeat("A", 100<<10) + `"}}` + "\n"
 	for _, c := range []struct {
 		name, in string
 		want     string
@@ -56,8 +56,14 @@ func TestLinkRefuses(t *testing.T) {
 		{"not JSON", "hello\n", "can't be read"},
 		{"cut off", `{"state":{"up":true}}`, "unexpected EOF"},
 		{"too long", long, "too long"},
-		{"a lease message for nobody", `{"lease":{"Body":"e30="}}` + "\n", "for nobody"},
-		{"a lease message that is too long", `{"lease":{"to":"b","Sig":"` + strings.Repeat("A", 400) + `"}}` + "\n", "too long"},
+		{"a lease message for nobody", `{"lease":{"body":"e30="}}` + "\n", "for nobody"},
+		{"a lease message that is too long", `{"lease":{"to":"b","sig":"` + strings.Repeat("A", 400) + `"}}` + "\n", "too long"},
+		{"a } too many", `{"state":{"up":true}}}` + "\n", "isn't written as this protocol writes it"},
+		{"keys in capitals", `{"STATE":{"UP":true}}` + "\n", "isn't written as this protocol writes it"},
+		{"a key twice", `{"state":{"up":false,"why":"a"},"state":{"up":true}}` + "\n", "isn't written as this protocol writes it"},
+		{"an empty reason", `{"state":{"up":false,"why":""}}` + "\n", "isn't written as this protocol writes it"},
+		{"spaces", `{"state": {"up":true}}` + "\n", "isn't written as this protocol writes it"},
+		{"a long reason", `{"state":{"up":false,"why":"` + strings.Repeat("x", MaxWhy+1) + `"}}` + "\n", "longer than 2048 bytes"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := NewReader(strings.NewReader(c.in), ToAgent/4, KindLease|KindState)
@@ -71,7 +77,7 @@ func TestLinkRefuses(t *testing.T) {
 // Random bytes never make the reader give a message that isn't whole, or panic.
 func FuzzReader(f *testing.F) {
 	f.Add([]byte(`{"state":{"up":true}}` + "\n"))
-	f.Add([]byte(`{"lease":{"to":"b","Body":"e30=","Cert":"AQI=","Sig":"Aw=="}}` + "\n"))
+	f.Add([]byte(`{"lease":{"to":"b","body":"e30=","cert":"AQI=","sig":"Aw=="}}` + "\n"))
 	f.Fuzz(func(t *testing.T, in []byte) {
 		r := NewReader(bytes.NewReader(in), 1<<10, KindLease|KindState)
 		for {

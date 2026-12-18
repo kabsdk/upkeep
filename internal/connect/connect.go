@@ -17,8 +17,10 @@ import (
 	"math/rand/v2"
 	"net"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -43,24 +45,32 @@ const (
 	lasted = time.Minute
 )
 
-// Problem says what is wrong with settings, or "" if nothing is.
+// Problem says what is wrong with settings, or "" if nothing is. It names the key of the agent's config that each comes
+// from: the agent's check-config refuses all of these, so one here is a bug, or an agent of another version.
 func Problem(s *link.Settings) string {
+	d := func(x time.Duration) string { return agentconfig.Duration{Duration: x}.String() }
+	outside := func(key string, x, least time.Duration) string {
+		return fmt.Sprintf("%s, %s, isn't from %s to %s", key, d(x), d(least), d(agentconfig.MaxWait))
+	}
 	switch {
 	case agentconfig.NameProblem(s.Name) != "":
-		return "this agent's name: " + agentconfig.NameProblem(s.Name)
+		return "agent_name: " + agentconfig.NameProblem(s.Name)
 	case agentconfig.NameProblem(s.Server) != "":
-		return "the Upkeep server's name: " + agentconfig.NameProblem(s.Server)
+		return "upkeep_server.name: " + agentconfig.NameProblem(s.Server)
 	case s.BootID == "":
 		return "no boot ID"
-	case s.Keepalive < 10*time.Second || s.Keepalive > time.Hour:
-		return fmt.Sprintf("a keepalive of %s; it is from 10s to 1h", s.Keepalive)
-	case s.ReconnectMin < time.Second || s.ReconnectMax < s.ReconnectMin || s.ReconnectMax > time.Hour:
-		return fmt.Sprintf("a wait before connecting again of %s to %s; it is from 1s to 1h, the first no longer than the second",
-			s.ReconnectMin, s.ReconnectMax)
+	case s.Keepalive < agentconfig.MinKeepalive || s.Keepalive > agentconfig.MaxWait:
+		return outside("connection.keepalive", s.Keepalive, agentconfig.MinKeepalive)
+	case s.ReconnectMin < agentconfig.MinReconnect || s.ReconnectMin > agentconfig.MaxWait:
+		return outside("connection.reconnect_min", s.ReconnectMin, agentconfig.MinReconnect)
+	case s.ReconnectMax < agentconfig.MinReconnect || s.ReconnectMax > agentconfig.MaxWait:
+		return outside("connection.reconnect_max", s.ReconnectMax, agentconfig.MinReconnect)
+	case s.ReconnectMax < s.ReconnectMin:
+		return fmt.Sprintf("connection.reconnect_min, %s, is longer than connection.reconnect_max, %s", d(s.ReconnectMin), d(s.ReconnectMax))
 	}
 	host, port, err := net.SplitHostPort(s.Address)
 	if n, perr := strconv.Atoi(port); err != nil || host == "" || perr != nil || n < 1 || n > 65535 {
-		return fmt.Sprintf("the Upkeep server's address %q isn't host:port", s.Address)
+		return fmt.Sprintf("upkeep_server.address, %q, isn't host:port", s.Address)
 	}
 	return ""
 }
@@ -90,6 +100,9 @@ func (c *client) run(ctx context.Context) error {
 	}()
 	r := link.NewReader(c.agent, link.ToConnect, link.KindSettings|link.KindLease)
 	m, err := r.Read()
+	if errors.Is(err, io.EOF) {
+		return errors.New("the agent ended the connection before it sent the settings")
+	}
 	if err != nil {
 		return fmt.Errorf("the agent: %w", err)
 	}
@@ -114,7 +127,11 @@ func (c *client) run(ctx context.Context) error {
 			attempt = 0
 		}
 		c.tell(link.State{Why: err.Error()})
-		t := time.NewTimer(wait(cur, attempt, rand.N[time.Duration]))
+		// With settings that can't be used, only new ones help.
+		t := time.NewTimer(time.Duration(1<<63 - 1))
+		if Problem(cur) == "" {
+			t.Reset(wait(cur, attempt, rand.N[time.Duration]))
+		}
 		attempt++
 	waiting:
 		for {
@@ -180,6 +197,7 @@ func (c *client) write(m link.Msg) {
 
 // tell tells the agent whether it is connected, when that changed.
 func (c *client) tell(s link.State) {
+	s.Why = short(s.Why, link.MaxWhy)
 	c.wmu.Lock()
 	same := c.told != nil && *c.told == s
 	c.told = &s
@@ -190,17 +208,17 @@ func (c *client) tell(s link.State) {
 	if s.Up {
 		c.log.Info("connected to the Upkeep server")
 	} else {
-		c.log.Warn("not connected to the Upkeep server", "why", s.Why)
+		c.log.Warn("not connected to the Upkeep server: "+s.Why, "why", s.Why)
 	}
 	c.write(link.Msg{State: &s})
 }
 
 // wait is how long to wait before the attempt-th try to connect again: at random between ReconnectMin and a limit that
-// doubles with each attempt, up to ReconnectMax. So agents that lost the server at the same moment don't all come back
-// at the same moment.
+// is twice that at first, and doubles with each attempt, up to ReconnectMax. So agents that lost the server at the same
+// moment, as when it restarts, don't all come back at the same moment.
 func wait(s *link.Settings, attempt int, random func(time.Duration) time.Duration) time.Duration {
 	top := s.ReconnectMin
-	for range attempt {
+	for range attempt + 1 {
 		if top >= s.ReconnectMax/2 {
 			top = s.ReconnectMax
 			break
@@ -237,13 +255,15 @@ func (c *client) session(ctx context.Context, s *link.Settings, settings chan *l
 		defer noted.Unlock()
 		switch {
 		case up:
+		case errors.As(noted.err, new(serverCert)):
+			return fmt.Errorf("the certificate of the Upkeep server at %s: %w", s.Address, noted.err)
 		case noted.err != nil:
 			return fmt.Errorf("the Upkeep server at %s: %w", s.Address, noted.err)
 		case noted.verified && status.Code(err) == codes.Unavailable:
 			// In TLS 1.3 the server checks the agent's certificate after the agent thinks they are done, and it says
 			// no as it closes the connection, which the agent may see in one of several ways.
 			return fmt.Errorf("the Upkeep server at %s closed the connection before it took the stream; it may refuse this agent's certificate, which its log says (%s)",
-				s.Address, status.Convert(err).Message())
+				s.Address, short(status.Convert(err).Message(), maxSaid))
 		}
 		return said(s, err)
 	}
@@ -258,7 +278,8 @@ func (c *client) session(ctx context.Context, s *link.Settings, settings chan *l
 		}
 		return conn, nil
 	}
-	conn, err := grpc.NewClient("dns:///"+s.Address, grpc.WithTransportCredentials(creds), grpc.WithContextDialer(dial),
+	// passthrough: the dialer looks the name up, so a name that can't be found is said as plainly as a refused connection.
+	conn, err := grpc.NewClient("passthrough:///"+s.Address, grpc.WithTransportCredentials(creds), grpc.WithContextDialer(dial),
 		grpc.WithUserAgent("upkeep-connect/"+version.Version),
 		grpc.WithKeepaliveParams(keepalive.ClientParameters{Time: s.Keepalive, Timeout: 20 * time.Second, PermitWithoutStream: true}),
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(maxMessage)))
@@ -309,7 +330,7 @@ func (c *client) session(ctx context.Context, s *link.Settings, settings chan *l
 				if m := fromServer(s.Name, l); m != nil {
 					c.write(link.Msg{Lease: m})
 				} else {
-					c.log.Warn("the Upkeep server sent a lease message for another agent, or too long; dropped", "to", fmt.Sprintf("%q", l.To))
+					c.log.Warn("the Upkeep server sent a lease message for another agent, or too long; dropped", "to", short(l.To, 100))
 				}
 			}
 		case l := <-leases:
@@ -352,12 +373,38 @@ func fromServer(name string, l *upkeepv1.LeaseMsg) *link.Lease {
 	return m
 }
 
-// said says in words why a stream ended, as gRPC tells it.
+// said says in words why a stream ended, as gRPC tells it. What the server says goes to the agent's root process and
+// the journal, so only so much of it, and only what can be printed.
 func said(s *link.Settings, err error) error {
-	if errors.Is(err, io.EOF) {
+	st := status.Convert(err)
+	switch {
+	case errors.Is(err, io.EOF):
 		return fmt.Errorf("the Upkeep server at %s ended the stream", s.Address)
+	case st.Code() == codes.Unavailable && strings.HasSuffix(st.Message(), "EOF"):
+		return fmt.Errorf("the Upkeep server at %s closed the connection", s.Address)
+	case st.Code() == codes.Unavailable && strings.Contains(st.Message(), "keepalive"):
+		return fmt.Errorf("the Upkeep server at %s stopped answering, and the connection is lost", s.Address)
+	case st.Code() == codes.DeadlineExceeded:
+		return fmt.Errorf("the Upkeep server at %s didn't answer in time", s.Address)
 	}
-	return fmt.Errorf("the Upkeep server at %s: %s", s.Address, status.Convert(err).Message())
+	return fmt.Errorf("the Upkeep server at %s: %s", s.Address, short(st.Message(), maxSaid))
+}
+
+// maxSaid is how much of what the server says about the end of a stream is passed on.
+const maxSaid = 300
+
+// short is s with what can't be printed as '?', in at most max bytes.
+func short(s string, max int) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) {
+			return r
+		}
+		return '?'
+	}, strings.ToValidUTF8(s, "?"))
+	if len(s) <= max {
+		return s
+	}
+	return strings.ToValidUTF8(s[:max-3], "") + "..."
 }
 
 // credentials are this agent's certificate, and the check of the server's.
@@ -400,9 +447,14 @@ func (c *client) credentials(s *link.Settings, note func(error) error) (credenti
 				err = ca.SaysWhatItRevoked(server)
 			}
 			if err != nil {
-				err = fmt.Errorf("its certificate: %w", err)
+				err = serverCert{err}
 			}
 			return note(err)
 		},
 	}), nil
 }
+
+// serverCert is what is wrong with the Upkeep server's certificate.
+type serverCert struct{ error }
+
+func (e serverCert) Unwrap() error { return e.error }

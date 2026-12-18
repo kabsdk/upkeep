@@ -2,6 +2,7 @@ package connect
 
 import (
 	"context"
+	"crypto/tls"
 	"log/slog"
 	"net"
 	"os"
@@ -10,6 +11,12 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/status"
+
+	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
 	"github.com/kabsdk/upkeep/internal/identity/identitytest"
 	"github.com/kabsdk/upkeep/internal/link"
@@ -51,7 +58,8 @@ func newWorld(t *testing.T, agents ...string) *world {
 // start starts the server, at the same address as before if it ran before.
 func (w *world) start() {
 	w.t.Helper()
-	s, err := server.New(w.cfg, slog.New(slog.DiscardHandler), func() time.Time { return identitytest.Now })
+	files := agentconfig.Files{FS: agentconfig.OS, Owner: uint32(os.Getuid()), Top: w.dir, Now: func() time.Time { return identitytest.Now }}
+	s, err := server.New(w.cfg, files, slog.New(slog.DiscardHandler))
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -172,15 +180,16 @@ func TestNotConnected(t *testing.T) {
 		why    string
 	}{
 		{"another server", func(s *link.Settings) { s.Server = "other.example.com" },
-			`: its certificate: it is for ["upkeep.example.com"], and not for "other.example.com" alone`},
+			`the certificate of the Upkeep server at ` + w.addr + `: it is for ["upkeep.example.com"], and not for "other.example.com" alone`},
 		{"another CA", func(s *link.Settings) { // the agent's own certificate is good, and the server's isn't
 			key := identitytest.Key()
 			s.Cert = string(identitytest.PEM(other.Issue("a.example.com", &key.PublicKey, identitytest.ForClient)))
 			s.Key, s.CA, s.CRL = string(identitytest.KeyPEM(key)), string(identitytest.PEM(other.Cert)), string(other.Revoke())
-		}, ": its certificate: the CA didn't sign it"},
+		}, "the certificate of the Upkeep server at " + w.addr + ": the CA didn't sign it"},
 		{"not in the list", func(s *link.Settings) {}, "b.example.com isn't in the Upkeep server's list of agents"},
-		{"a keepalive too short", func(s *link.Settings) { s.Keepalive = time.Second }, "the agent's settings: a keepalive of 1s"},
-		{"no port", func(s *link.Settings) { s.Address = "127.0.0.1" }, `the Upkeep server's address "127.0.0.1" isn't host:port`},
+		{"a keepalive too short", func(s *link.Settings) { s.Keepalive = time.Second }, "the agent's settings: connection.keepalive, 1s, isn't from 10s to 1h"},
+		{"no port", func(s *link.Settings) { s.Address = "127.0.0.1" }, `the agent's settings: upkeep_server.address, "127.0.0.1", isn't host:port`},
+		{"a name that can't be found", func(s *link.Settings) { s.Address = "nonexistent.invalid:8443" }, "the Upkeep server at nonexistent.invalid:8443: dial tcp: lookup nonexistent.invalid"},
 		{"nobody there", func(s *link.Settings) { s.Address = "127.0.0.1:1" }, "the Upkeep server at 127.0.0.1:1: dial tcp 127.0.0.1:1: connect: connection refused"},
 		{"a key of its own", func(s *link.Settings) { s.Key = string(identitytest.KeyPEM(identitytest.Key())) },
 			"this agent's certificate for the connection is for another key than its key"},
@@ -233,7 +242,7 @@ func TestServerAway(t *testing.T) {
 	a := w.agent(t, w.settings("a.example.com", false))
 	a.expectState(true, "")
 	w.stop()
-	a.expectState(false, "the Upkeep server at "+w.addr)
+	a.expectState(false, "the Upkeep server at "+w.addr+" closed the connection")
 	w.start()
 	a.expectState(true, "")
 }
@@ -256,6 +265,59 @@ func TestAgentEnds(t *testing.T) {
 	a.done <- nil
 }
 
+// hostile is a server with the real certificate that says whatever it likes when it ends a stream.
+type hostile struct {
+	upkeepv1.UnimplementedUpkeepServer
+	says string
+}
+
+func (h hostile) Session(upkeepv1.Upkeep_SessionServer) error {
+	return status.Error(codes.PermissionDenied, h.says)
+}
+
+// What a server says goes to the agent only as printable text, and only so much of it.
+func TestServerWords(t *testing.T) {
+	w := newWorld(t, "a.example.com")
+	w.stop()
+	key := identitytest.Key()
+	cert := w.ca.Issue(serverName, &key.PublicKey, identitytest.ForServer)
+	g := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS13, ClientAuth: tls.RequireAnyClientCert,
+		Certificates: []tls.Certificate{{Certificate: [][]byte{cert.Raw}, PrivateKey: key}}})))
+	upkeepv1.RegisterUpkeepServer(g, hostile{says: "\x1b[31mevil\n" + strings.Repeat("x", 200<<10)})
+	l, err := net.Listen("tcp", w.addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go g.Serve(l)
+	t.Cleanup(g.Stop)
+	m := w.agent(t, w.settings("a.example.com", false)).next()
+	if m.State == nil || m.State.Up || !strings.HasPrefix(m.State.Why, "the Upkeep server at "+w.addr+": ?[31mevil?xxx") ||
+		!strings.HasSuffix(m.State.Why, "xxx...") || len(m.State.Why) > 400 {
+		t.Fatalf("%.200q", m.State.Why)
+	}
+}
+
+// Settings that can't be used are said, and nothing is tried until new ones come.
+func TestBadSettingsWait(t *testing.T) {
+	w := newWorld(t, "a.example.com")
+	good := w.settings("a.example.com", false)
+	bad := *good
+	bad.ReconnectMin, bad.ReconnectMax = 10*time.Second, 5*time.Second
+	a := w.agent(t, &bad)
+	a.expectState(false, "the agent's settings: connection.reconnect_min, 10s, is longer than connection.reconnect_max, 5s")
+	zero := *good
+	zero.ReconnectMin, zero.ReconnectMax = 0, 0
+	a.send(link.Msg{Settings: &zero})
+	a.expectState(false, "the agent's settings: connection.reconnect_min, 0s, isn't from 1s to 1h")
+	select {
+	case m := <-a.got:
+		t.Fatalf("it tried again: %+v", m)
+	case <-time.After(300 * time.Millisecond):
+	}
+	a.send(link.Msg{Settings: good})
+	a.expectState(true, "")
+}
+
 func TestFromServer(t *testing.T) {
 	l := &upkeepv1.LeaseMsg{To: "a.example.com", Body: []byte("b"), Cert: []byte("c"), Sig: []byte("s")}
 	if m := fromServer("a.example.com", l); m == nil || m.To != l.To || string(m.Body) != "b" || string(m.Cert) != "c" || string(m.Sig) != "s" {
@@ -274,7 +336,7 @@ func TestWait(t *testing.T) {
 	s := &link.Settings{ReconnectMin: time.Second, ReconnectMax: 10 * time.Second}
 	most := func(d time.Duration) time.Duration { return d - 1 }
 	least := func(time.Duration) time.Duration { return 0 }
-	for attempt, want := range []time.Duration{1, 2, 4, 8, 10, 10, 10} {
+	for attempt, want := range []time.Duration{2, 4, 8, 10, 10, 10} {
 		if got := wait(s, attempt, most); got != want*time.Second {
 			t.Errorf("attempt %d: at most %s, and not %s", attempt, got, want*time.Second)
 		}

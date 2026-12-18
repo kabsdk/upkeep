@@ -1,11 +1,14 @@
 package server
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/kabsdk/upkeep/internal/agentconfig"
 )
 
 func TestConfig(t *testing.T) {
@@ -86,14 +89,23 @@ func TestConfigTellsAll(t *testing.T) {
 }
 
 func TestReadConfig(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "server.yaml")
+	dir := t.TempDir()
+	f := agentconfig.Files{FS: agentconfig.OS, Owner: uint32(os.Getuid()), Top: dir}
+	p := filepath.Join(dir, "server.yaml")
 	if err := os.WriteFile(p, []byte("version: 1\nname: upkeep.example.com\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ReadConfig(p); err != nil {
+	if _, err := ReadConfig(p, f); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ReadConfig(p + ".missing"); err == nil {
-		t.Fatal("read a file that isn't there")
+	var re *ReadError
+	if _, err := ReadConfig(p+".missing", f); !errors.As(err, &re) || !errors.Is(err, agentconfig.ErrNotExist) {
+		t.Fatalf("a file that isn't there: %v", err)
+	}
+	if err := os.Chmod(p, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadConfig(p, f); err == nil || errors.As(err, &re) || !strings.Contains(err.Error(), "is writable by its group and others (mode 0666)") {
+		t.Fatalf("a file that others may write is a problem, and not a file that can't be read: %v", err)
 	}
 }

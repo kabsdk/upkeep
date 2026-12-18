@@ -5,22 +5,28 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
-	"os"
 	"path"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
+	"github.com/kabsdk/upkeep/internal/identity"
 )
 
-// DefaultPath is where the server's config is, as Ansible writes it.
+// DefaultPath is where the server's config is.
 const DefaultPath = "/etc/upkeep/server.yaml"
 
-// MaxSize is the longest config that is read: a list of thousands of agents.
-const MaxSize = 1 << 20
+// User is the user the server runs as, and who its key belongs to. It isn't root.
+const User = "upkeep-server"
+
+// MaxSize is the longest config that is read: a list of thousands of agents. ReadConfig reads no more than this and one
+// byte, as it reads a certificate.
+const MaxSize = identity.MaxFile
 
 // Config is server.yaml.
 type Config struct {
@@ -40,18 +46,48 @@ type TLS struct {
 	CRL  string `yaml:"crl"`
 }
 
-// ReadConfig reads and checks a config. Every problem is in the error, one on each line, at its key.
-func ReadConfig(path string) (*Config, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
+// ReadConfig reads and checks a config, as f checks a file before it is trusted: it is root's, and only root may write
+// it. Every problem is in the error, one on each line, at its key. If the file isn't there or can't be read, the error
+// is a ReadError.
+func ReadConfig(path string, f agentconfig.Files) (*Config, error) {
+	data, err := f.ReadFile(path)
+	if errors.Is(err, agentconfig.ErrNotExist) || errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) {
+		return nil, &ReadError{err}
 	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, MaxSize+1))
 	if err != nil {
 		return nil, err
 	}
 	return ParseConfig(data)
+}
+
+// ReadError is a config that isn't there, or can't be read.
+type ReadError struct{ error }
+
+func (e *ReadError) Unwrap() error { return e.error }
+
+// Check reads the files that a config names, as New does, and says what is wrong with them. A problem keeps the server
+// from starting. A file that isn't there yet is a warning, as Ansible may write it after the config; the server doesn't
+// start without it either. until is when the server's certificate expires, or zero if it can't be read.
+func Check(cfg *Config, f agentconfig.Files) (problems, warnings []string, until time.Time) {
+	now := time.Now
+	if f.Now != nil {
+		now = f.Now
+	}
+	l, problems, missing := load(cfg, f, now())
+	for _, m := range missing {
+		warnings = append(warnings, m+"; the server doesn't start until it is there")
+	}
+	if len(cfg.Agents) == 0 {
+		warnings = append(warnings, "agents: none; the server takes no agent")
+	}
+	if l.cert != nil {
+		until = l.cert.NotAfter
+		if len(problems) == 0 && until.Before(now().Add(agentconfig.WarnBefore)) {
+			warnings = append(warnings, fmt.Sprintf("tls.cert: %s expires on %s, and nobody has renewed it", cfg.TLS.Cert,
+				until.Local().Format(time.DateOnly)))
+		}
+	}
+	return problems, warnings, until
 }
 
 // ParseConfig reads a config as strictly as the agent reads its own: an unknown or duplicate key, a second document, an

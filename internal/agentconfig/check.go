@@ -225,10 +225,9 @@ func check(c *Config, f Files, r *Report) {
 	}
 	checkServer(c, r)
 	c.identity(f, r)
-	// As upkeep-connect takes them. gRPC pings no more often than every 10 seconds, and the Upkeep server takes that.
-	checkBetween(r, "connection.keepalive", c.Connection.Keepalive, 10*time.Second, time.Hour)
-	checkBetween(r, "connection.reconnect_min", c.Connection.ReconnectMin, time.Second, time.Hour)
-	checkBetween(r, "connection.reconnect_max", c.Connection.ReconnectMax, time.Second, time.Hour)
+	checkBetween(r, "connection.keepalive", c.Connection.Keepalive, MinKeepalive, MaxWait)
+	checkBetween(r, "connection.reconnect_min", c.Connection.ReconnectMin, MinReconnect, MaxWait)
+	checkBetween(r, "connection.reconnect_max", c.Connection.ReconnectMax, MinReconnect, MaxWait)
 	if c.Connection.ReconnectMax.Duration < c.Connection.ReconnectMin.Duration {
 		r.problem("connection.reconnect_max", "%s is less than reconnect_min, %s", c.Connection.ReconnectMax,
 			c.Connection.ReconnectMin)
@@ -306,6 +305,14 @@ func checkPositive(r *Report, field string, d Duration) {
 		r.problem(field, "must be longer than 0")
 	}
 }
+
+// The connection's timings, as upkeep-connect takes them. gRPC pings no more often than every 10 seconds, and the Upkeep
+// server takes that.
+const (
+	MinKeepalive = 10 * time.Second
+	MinReconnect = time.Second
+	MaxWait      = time.Hour // for each of the three
+)
 
 func checkBetween(r *Report, field string, d Duration, least, most time.Duration) {
 	if d.Duration < least || d.Duration > most {

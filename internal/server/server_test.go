@@ -5,11 +5,13 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -18,9 +20,12 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
 	"github.com/kabsdk/upkeep/internal/identity"
 	"github.com/kabsdk/upkeep/internal/identity/identitytest"
@@ -37,6 +42,8 @@ type world struct {
 	srv  *Server
 	addr string
 	logs *logs
+
+	keyOwner *uint32 // for TestNew
 
 	mu  sync.Mutex
 	now time.Time
@@ -73,6 +80,11 @@ func newWorld(t *testing.T, agents ...string) *world {
 
 func (w *world) path(name string) string { return filepath.Join(w.dir, name) }
 
+// files checks the world's files as the server checks its own: they are the test's user's, and so is the key.
+func (w *world) files() agentconfig.Files {
+	return agentconfig.Files{FS: agentconfig.OS, Owner: uint32(os.Getuid()), Top: w.dir, Now: w.clock}
+}
+
 // write writes a file, and gives it a time of its own, as a file that Ansible copied has.
 func (w *world) write(name string, data []byte) {
 	w.t.Helper()
@@ -102,10 +114,11 @@ func (w *world) wait(d time.Duration) {
 
 func (w *world) start() {
 	w.t.Helper()
-	srv, err := New(w.cfg, slog.New(slog.NewTextHandler(w.logs, nil)), w.clock)
+	srv, err := New(w.cfg, w.files(), slog.New(slog.NewTextHandler(w.logs, nil)))
 	if err != nil {
 		w.t.Fatal(err)
 	}
+	srv.every = time.Hour // the tests call look and report themselves
 	srv.hello = 300 * time.Millisecond
 	w.srv = srv
 	l, err := net.Listen("tcp", w.cfg.Listen)
@@ -131,8 +144,22 @@ func (w *world) cert(name string, change ...func(*x509.Certificate)) *tls.Certif
 	return &tls.Certificate{Certificate: [][]byte{c.Raw}, PrivateKey: key, Leaf: c}
 }
 
-// dial opens a stream with cert, or none if it is nil. It checks the server's certificate as upkeep-connect does.
+// dial opens a stream with cert, or none if it is nil, on a connection of its own.
 func (w *world) dial(cert *tls.Certificate) (upkeepv1.Upkeep_SessionClient, error) {
+	w.t.Helper()
+	return w.stream(w.conn(cert))
+}
+
+// stream opens a stream on a connection.
+func (w *world) stream(conn *grpc.ClientConn) (upkeepv1.Upkeep_SessionClient, error) {
+	w.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	w.t.Cleanup(cancel)
+	return upkeepv1.NewUpkeepClient(conn).Session(ctx)
+}
+
+// conn is a connection with cert, or none if it is nil. It checks the server's certificate as upkeep-connect does.
+func (w *world) conn(cert *tls.Certificate) *grpc.ClientConn {
 	w.t.Helper()
 	ca, err := identity.ReadCA(identitytest.PEM(w.ca.Cert))
 	if err != nil {
@@ -149,12 +176,8 @@ func (w *world) dial(cert *tls.Certificate) (upkeepv1.Upkeep_SessionClient, erro
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	w.t.Cleanup(func() {
-		cancel()
-		conn.Close()
-	})
-	return upkeepv1.NewUpkeepClient(conn).Session(ctx)
+	w.t.Cleanup(func() { conn.Close() })
+	return conn
 }
 
 func hello(name string) *upkeepv1.AgentMsg {
@@ -171,7 +194,13 @@ func (w *world) connect(name string, cert ...*tls.Certificate) upkeepv1.Upkeep_S
 	if len(cert) == 0 {
 		cert = append(cert, w.cert(name))
 	}
-	s, err := w.dial(cert[0])
+	return w.welcome(name, w.conn(cert[0]))
+}
+
+// welcome opens a stream on conn, and waits for the Welcome.
+func (w *world) welcome(name string, conn *grpc.ClientConn) upkeepv1.Upkeep_SessionClient {
+	w.t.Helper()
+	s, err := w.stream(conn)
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -226,10 +255,33 @@ func send(t *testing.T, s upkeepv1.Upkeep_SessionClient, m *upkeepv1.AgentMsg) {
 
 func (w *world) expectLog(says string) {
 	w.t.Helper()
+	expectLog(w.t, w.logs, says)
+}
+
+func expectLog(t *testing.T, l *logs, says string) {
+	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
-	for !strings.Contains(w.logs.String(), says) {
+	for !strings.Contains(l.String(), says) {
 		if time.Now().After(deadline) {
-			w.t.Fatalf("the log doesn't say %q:\n%s", says, w.logs)
+			t.Fatalf("the log doesn't say %q:\n%s", says, l)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// dropped waits until the server has dropped n of an agent's messages since it last said so.
+func (w *world) dropped(who string, n int) {
+	w.t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		w.srv.mu.Lock()
+		got := w.srv.nameOf(who).dropped
+		w.srv.mu.Unlock()
+		if got == n {
+			return
+		}
+		if time.Now().After(deadline) {
+			w.t.Fatalf("%d of %s's messages dropped, and not %d", got, who, n)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -245,7 +297,8 @@ func TestRelay(t *testing.T) {
 	back := leaseTo("a.example.com", `{"kind":"yes"}`)
 	send(t, b, back)
 	expectLease(t, a, back)
-	w.expectLog(`msg="an agent connected" agent=a.example.com boot=b1 version=test`)
+	w.expectLog(`msg="a.example.com connected" agent=a.example.com from=127.0.0.1:`)
+	w.expectLog(` boot=b1 version=test`)
 }
 
 func TestDrops(t *testing.T) {
@@ -265,9 +318,34 @@ func TestDrops(t *testing.T) {
 	later := leaseTo("c.example.com", "now c is there")
 	send(t, a, later)
 	expectLease(t, c, later) // and not the one from before it was
-	w.expectLog(`msg="dropped lease messages" from=a.example.com count=1 last="it is for \"d.example.com\", which isn't in the list of agents"`)
-	a.CloseSend()
-	w.expectLog(`msg="dropped lease messages" from=a.example.com count=2`) // for itself, and too long
+	w.srv.report()
+	w.expectLog(`msg="dropped 3 lease messages from a.example.com; the last because it is too long" agent=a.example.com count=3`)
+}
+
+// Why each lease message was dropped, as report says of the last.
+func TestDropWhy(t *testing.T) {
+	s := &Server{now: func() time.Time { return identitytest.Now }, names: map[string]*name{},
+		agents: map[string]bool{"a.example.com": true, "b.example.com": true}, sessions: map[string]*session{}}
+	a := &session{name: "a.example.com"}
+	long := leaseTo("b.example.com", "").GetLease()
+	long.Body = make([]byte, 65<<10)
+	for _, c := range []struct {
+		m   *upkeepv1.LeaseMsg
+		why string
+	}{
+		{leaseTo("b.example.com", "not connected").GetLease(), ""},
+		{leaseTo("d.example.com", "").GetLease(), `it is for "d.example.com", which isn't in the list of agents`},
+		{leaseTo("d\x1b[31m.example.com", "").GetLease(), `it is for "d?[31m.example.com", which isn't in the list of agents`},
+		{leaseTo("a.example.com", "").GetLease(), "it is for its sender"},
+		{long, "it is too long"},
+	} {
+		n := s.nameOf(a.name)
+		n.dropped, n.last = 0, ""
+		s.relay(a, c.m)
+		if c.why == "" && n.dropped != 0 || c.why != "" && (n.dropped != 1 || n.last != c.why) {
+			t.Errorf("%q: %d dropped, the last because %q", c.m.To, n.dropped, n.last)
+		}
+	}
 }
 
 func TestTooBig(t *testing.T) {
@@ -294,17 +372,39 @@ func TestRate(t *testing.T) {
 		}
 	}
 	a.CloseSend() // and when the server has seen that, it has seen all of a's messages
-	w.expectLog(`msg="dropped lease messages" from=a.example.com count=1 last="it sends more than 20 a second"`)
-	w.expectLog(`msg="dropped lease messages" from=a.example.com count=49`)
+	w.expectLog(`msg="a.example.com's stream ended: it ended it"`)
+	w.srv.report()
+	w.expectLog(`msg="dropped 50 lease messages from a.example.com; the last because it sends more than 20 a second"`)
 	c := w.connect("c.example.com")
 	after := leaseTo("b.example.com", "from c")
 	send(t, c, after)
 	expectLease(t, b, after) // and none of the 50 that were dropped
 }
 
+// An agent's messages are counted under its name, and not under its stream: a new stream doesn't bring new tokens.
+func TestRateAcrossStreams(t *testing.T) {
+	w := newWorld(t, "a.example.com", "b.example.com")
+	w.start()
+	a, b := w.connect("a.example.com"), w.connect("b.example.com")
+	for i := range burst {
+		m := leaseTo("b.example.com", fmt.Sprint(i))
+		send(t, a, m)
+		expectLease(t, b, m)
+	}
+	again := w.connect("a.example.com")
+	send(t, again, leaseTo("b.example.com", "one too many"))
+	w.dropped("a.example.com", 1)
+	w.wait(time.Second)
+	later := leaseTo("b.example.com", "a second later")
+	send(t, again, later)
+	expectLease(t, b, later)
+	w.srv.report()
+	w.expectLog(`msg="dropped 1 lease message from a.example.com; the last because it sends more than 20 a second"`)
+}
+
 // The bucket fills again at 20 a second, up to 100.
 func TestTake(t *testing.T) {
-	var s session
+	s := &name{tokens: burst}
 	now := identitytest.Now
 	for range burst {
 		if !s.take(now) {
@@ -339,7 +439,8 @@ func TestNewerStream(t *testing.T) {
 	old := w.connect("a.example.com")
 	b := w.connect("b.example.com")
 	newer := w.connect("a.example.com")
-	expectEnd(t, old, nil, codes.Unavailable, "a newer stream of the same agent took its place")
+	expectEnd(t, old, nil, codes.Unavailable, "a newer stream of a.example.com, from 127.0.0.1:")
+	w.expectLog("took the place of the one from 127.0.0.1:")
 	m := leaseTo("a.example.com", "to the newer")
 	send(t, b, m)
 	expectLease(t, newer, m)
@@ -360,7 +461,9 @@ func TestHello(t *testing.T) {
 		{"empty", &upkeepv1.AgentMsg{}, codes.InvalidArgument, "the first message isn't a Hello"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			s, err := w.dial(w.cert("a.example.com"))
+			conn := w.conn(w.cert("a.example.com"))
+			defer conn.Close() // an agent has at most 4 connections
+			s, err := w.stream(conn)
 			if err == nil && c.first != nil {
 				err = s.Send(c.first)
 			}
@@ -381,7 +484,7 @@ func TestNotInTheList(t *testing.T) {
 		err = s.Send(hello("c.example.com"))
 	}
 	expectEnd(t, s, err, codes.PermissionDenied, "c.example.com isn't in the Upkeep server's list of agents")
-	w.expectLog(`msg="refused an agent that isn't in the list of agents" agent=c.example.com`)
+	w.expectLog(`msg="c.example.com isn't in the list of agents; refused" agent=c.example.com from=127.0.0.1:`)
 }
 
 func TestRefusedCertificates(t *testing.T) {
@@ -402,23 +505,23 @@ func TestRefusedCertificates(t *testing.T) {
 			identitytest.ForLeases(c)
 		}), "it isn't for the connection to the Upkeep server alone"},
 		{"for a server", w.cert("a.example.com", identitytest.ForServer), "it isn't for the connection to the Upkeep server alone"},
-		{"for two names", w.cert("a.example.com", func(c *x509.Certificate) { c.DNSNames = append(c.DNSNames, "b.example.com") }), "and not for one name"},
+		{"for two names", w.cert("a.example.com", func(c *x509.Certificate) { c.DNSNames = append(c.DNSNames, "b.example.com") }), "a certificate for 2 names, and not for one"},
 		{"of another CA", &tls.Certificate{Certificate: [][]byte{other.Issue("a.example.com", &otherKey.PublicKey, identitytest.ForClient).Raw},
 			PrivateKey: otherKey}, "the CA didn't sign it"},
 		{"not yet valid", w.cert("a.example.com", func(c *x509.Certificate) { c.NotBefore = identitytest.Now.Add(time.Hour) }), "it isn't valid before"},
-		{"none", nil, ""},
+		{"none", nil, "no certificate"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			s, err := w.dial(c.cert)
+			conn := w.conn(c.cert)
+			defer conn.Close() // or it tries again, and the log says it too
+			s, err := w.stream(conn)
 			if err == nil {
 				err = s.Send(hello("a.example.com"))
 			}
 			if st := ended(t, s, err); st.Code() != codes.Unavailable {
 				t.Fatalf("the stream ended with %v %q, and not as a refused connection", st.Code(), st.Message())
 			}
-			if c.says != "" {
-				w.expectLog(c.says)
-			}
+			expectLog(t, w.logs, c.says)
 		})
 	}
 }
@@ -458,8 +561,8 @@ func TestRevokedWhileConnected(t *testing.T) {
 
 	w.write("crl.pem", w.ca.Revoke(cert.Leaf))
 	w.srv.look()
-	w.expectLog(`msg="read the CA and the CRL again" revoked=1`)
-	expectEnd(t, a, nil, codes.Unavailable, "its certificate isn't good any more: it is revoked")
+	w.expectLog(`msg="read the CA and the CRL again; they revoke 1 certificate" revoked=1`)
+	expectEnd(t, a, nil, codes.Unavailable, "the certificate of a.example.com isn't good any more: it is revoked")
 	s, err := w.dial(cert)
 	if err == nil {
 		err = s.Send(hello("a.example.com"))
@@ -477,59 +580,141 @@ func TestExpiredWhileConnected(t *testing.T) {
 	w.srv.look()
 	w.wait(366 * 24 * time.Hour)
 	w.srv.look()
-	expectEnd(t, a, nil, codes.Unavailable, "its certificate isn't good any more: it expired on")
+	expectEnd(t, a, nil, codes.Unavailable, "the certificate of a.example.com isn't good any more: it expired on")
+}
+
+// A connection that was made before its certificate was revoked can't open a new stream after.
+func TestRevokedConnection(t *testing.T) {
+	w := newWorld(t, "a.example.com")
+	w.start()
+	cert := w.cert("a.example.com")
+	conn := w.conn(cert)
+	first := w.welcome("a.example.com", conn)
+	w.write("crl.pem", w.ca.Revoke(cert.Leaf))
+	w.srv.look()
+	expectEnd(t, first, nil, codes.Unavailable, "isn't good any more: it is revoked")
+	s, err := w.stream(conn)
+	if err == nil {
+		err = s.Send(hello("a.example.com"))
+	}
+	expectEnd(t, s, err, codes.Unauthenticated, "the certificate of a.example.com isn't good any more: it is revoked")
+	w.expectLog(`msg="a.example.com's certificate isn't good any more; refused"`)
 }
 
 // A queue that is full, as when an agent doesn't read: what comes for it is dropped, and its sender goes on.
 func TestFullQueue(t *testing.T) {
 	l := &logs{}
 	s := &Server{log: slog.New(slog.NewTextHandler(l, nil)), now: func() time.Time { return identitytest.Now },
-		agents: map[string]bool{"a.example.com": true, "b.example.com": true}, sessions: map[string]*session{}}
+		agents: map[string]bool{"a.example.com": true, "b.example.com": true}, sessions: map[string]*session{}, names: map[string]*name{}}
 	b := &session{name: "b.example.com", out: make(chan *upkeepv1.ServerMsg, queue)}
 	s.sessions[b.name] = b
 	a := &session{name: "a.example.com"}
 	for range queue + 1 {
 		s.relay(a, leaseTo("b.example.com", "x").GetLease())
 	}
-	if len(b.out) != queue || a.dropped != 0 {
-		t.Fatalf("%d in the queue, %d dropped", len(b.out), a.dropped)
+	if n := s.names[a.name]; len(b.out) != queue || n.dropped != 1 {
+		t.Fatalf("%d in the queue, %d dropped", len(b.out), n.dropped)
 	}
-	if !strings.Contains(l.String(), `last="b.example.com doesn't take its messages fast enough"`) {
+	s.report()
+	if !strings.Contains(l.String(), `msg="dropped 1 lease message from a.example.com; the last because b.example.com doesn't take its messages fast enough"`) {
 		t.Fatal(l)
 	}
 }
 
 func TestNew(t *testing.T) {
+	chmod := func(file string, mode os.FileMode) func(w *world) {
+		return func(w *world) {
+			if err := os.Chmod(w.path(file), mode); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	for _, c := range []struct {
 		name   string
 		change func(w *world)
 		says   string
 	}{
-		{"for another name", func(w *world) { w.cfg.Name = "other.example.com" }, `isn't the server's certificate for other.example.com: it is for ["upkeep.example.com"]`},
+		{"for another name", func(w *world) { w.cfg.Name = "other.example.com" }, `tls.cert: ` + "DIR" + `/server.pem: it isn't the Upkeep server's certificate for other.example.com: it is for ["upkeep.example.com"]`},
 		{"a client's", func(w *world) {
 			key := identitytest.Key()
 			w.write("server.pem", identitytest.PEM(w.ca.Issue(serverName, &key.PublicKey, identitytest.ForClient)))
 			w.write("server.key", identitytest.KeyPEM(key))
 		}, "it isn't for the Upkeep server alone"},
-		{"another key", func(w *world) { w.write("server.key", identitytest.KeyPEM(identitytest.Key())) }, "server.pem is for another key than the one in"},
-		{"a key that others read", func(w *world) {
-			if err := os.Chmod(w.path("server.key"), 0o640); err != nil {
-				t.Fatal(err)
-			}
-		}, "can be read by others than its owner (mode 0640)"},
-		{"a CRL of another CA", func(w *world) { w.write("crl.pem", identitytest.New("Another").Revoke()) }, "crl.pem: a CRL that the CA didn't sign"},
-		{"no CRL", func(w *world) { os.Remove(w.path("crl.pem")) }, "crl.pem: no such file"},
-		{"no CA", func(w *world) { os.Remove(w.path("ca.pem")) }, "ca.pem: no such file"},
+		{"another key", func(w *world) { w.write("server.key", identitytest.KeyPEM(identitytest.Key())) }, "tls.cert: DIR/server.pem: it is for another key than the one in DIR/server.key"},
+		{"a key that others read", chmod("server.key", 0o640), "tls.key: DIR/server.key can be read or written by its group (mode 0640); a key must be readable by its owner only (0600)"},
+		{"a key of another user", func(w *world) {
+			other := uint32(3999999999) // a user that isn't there, whose name nobody can look up
+			w.keyOwner = &other
+		}, fmt.Sprintf("tls.key: DIR/server.key belongs to user %d; it must belong to user 3999999999", os.Getuid())},
+		{"a CA that others may write", chmod("ca.pem", 0o646), "tls.ca: DIR/ca.pem is writable by others (mode 0646); it must be writable by its owner only"},
+		{"a certificate in a directory that others may write", func(w *world) {
+			os.Mkdir(w.path("open"), 0o777)
+			os.Chmod(w.path("open"), 0o777)
+			os.Rename(w.path("server.pem"), w.path("open/server.pem"))
+			w.cfg.TLS.Cert = w.path("open/server.pem")
+		}, "tls.cert: DIR/open/server.pem: directory DIR/open is writable by its group and others (mode 0777)"},
+		{"a CRL of another CA", func(w *world) { w.write("crl.pem", identitytest.New("Another").Revoke()) }, "tls.crl: DIR/crl.pem: a CRL that the CA didn't sign"},
+		{"no CRL", func(w *world) { os.Remove(w.path("crl.pem")) }, "tls.crl: DIR/crl.pem doesn't exist"},
+		{"no CA", func(w *world) { os.Remove(w.path("ca.pem")) }, "tls.ca: DIR/ca.pem doesn't exist"},
 		{"expired", func(w *world) { w.wait(400 * 24 * time.Hour) }, "it expired on"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w := newWorld(t)
 			c.change(w)
-			_, err := New(w.cfg, slog.New(slog.NewTextHandler(w.logs, nil)), w.clock)
-			if err == nil || !strings.Contains(err.Error(), c.says) {
-				t.Fatalf("got %v, and not %q", err, c.says)
+			f := w.files()
+			f.KeyOwner = w.keyOwner
+			_, err := New(w.cfg, f, slog.New(slog.NewTextHandler(w.logs, nil)))
+			says := strings.ReplaceAll(c.says, "DIR", w.dir)
+			if err == nil || !strings.Contains(err.Error(), says) {
+				t.Fatalf("got %v, and not %q", err, says)
 			}
 		})
+	}
+}
+
+// check-config says what New would refuse, and warns of what isn't there yet.
+func TestCheck(t *testing.T) {
+	w := newWorld(t)
+	problems, warnings, until := Check(w.cfg, w.files())
+	if len(problems) != 0 || !slices.Equal(warnings, []string{"agents: none; the server takes no agent"}) || until.IsZero() {
+		t.Fatalf("%q %q %v", problems, warnings, until)
+	}
+	w.cfg.Agents = []string{"a.example.com"}
+	os.Remove(w.path("crl.pem"))
+	chmod := os.Chmod(w.path("server.key"), 0o644)
+	problems, warnings, _ = Check(w.cfg, w.files())
+	if chmod != nil || !slices.Equal(problems, []string{"tls.key: " + w.path("server.key") + " can be read or written by its group and others (mode 0644); a key must be readable by its owner only (0600)"}) ||
+		!slices.Equal(warnings, []string{"tls.crl: " + w.path("crl.pem") + " doesn't exist; the server doesn't start until it is there"}) {
+		t.Fatalf("%q %q", problems, warnings)
+	}
+	w.write("crl.pem", w.ca.Revoke())
+	os.Chmod(w.path("server.key"), 0o600)
+	w.wait(365*24*time.Hour - 10*24*time.Hour)
+	problems, warnings, _ = Check(w.cfg, w.files())
+	if len(problems) != 0 || len(warnings) != 1 || !strings.HasPrefix(warnings[0], "tls.cert: "+w.path("server.pem")+" expires on ") {
+		t.Fatalf("%q %q", problems, warnings)
+	}
+}
+
+// The first refusals of each minute are in the log, one by one, with where they came from. The rest are counted.
+func TestRefuse(t *testing.T) {
+	w := newWorld(t)
+	s, err := New(w.cfg, w.files(), slog.New(slog.NewTextHandler(w.logs, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range refusals + 2 {
+		s.refuse(fmt.Sprintf("192.0.2.%d:4000", i), errors.New("no certificate"))
+	}
+	s.report()
+	w.wait(time.Minute)
+	s.refuse("192.0.2.99:4000", errors.New("no certificate"))
+	got := w.logs.String()
+	if n := strings.Count(got, "refused a connection from"); n != refusals+1 ||
+		!strings.Contains(got, `msg="refused a connection from 192.0.2.0:4000" from=192.0.2.0:4000 error="no certificate"`) ||
+		strings.Contains(got, "192.0.2.10:") || !strings.Contains(got, "192.0.2.99:") ||
+		!strings.Contains(got, `msg="refused 2 more connections, which aren't in the log one by one" count=2`) {
+		t.Fatalf("%d refusals in the log:\n%s", n, got)
 	}
 }
 
@@ -540,4 +725,166 @@ func TestShort(t *testing.T) {
 	if got := short(strings.Repeat("é", 70)); got != strings.Repeat("é", 64)+"..." {
 		t.Fatalf("%q", got)
 	}
+}
+
+// fake is a stream that the test drives: what the agent sends comes from in, and what the server sends goes to sent.
+// After the Welcome, a stuck one takes nothing more, as an agent that doesn't read.
+type fake struct {
+	grpc.ServerStream
+	ctx   context.Context
+	in    chan *upkeepv1.AgentMsg
+	sent  chan *upkeepv1.ServerMsg
+	stuck bool
+	n     int
+}
+
+func (w *world) fake(name string, stuck bool) (*fake, context.CancelFunc) {
+	cert := w.cert(name).Leaf
+	ctx, cancel := context.WithCancel(peer.NewContext(context.Background(), &peer.Peer{
+		Addr:     &net.TCPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 4000},
+		AuthInfo: credentials.TLSInfo{State: tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}},
+	}))
+	w.t.Cleanup(cancel)
+	return &fake{ctx: ctx, in: make(chan *upkeepv1.AgentMsg), sent: make(chan *upkeepv1.ServerMsg, 1000), stuck: stuck}, cancel
+}
+
+func (f *fake) Context() context.Context { return f.ctx }
+
+func (f *fake) Recv() (*upkeepv1.AgentMsg, error) {
+	select {
+	case m := <-f.in:
+		return m, nil
+	case <-f.ctx.Done():
+		return nil, f.ctx.Err()
+	}
+}
+
+func (f *fake) Send(m *upkeepv1.ServerMsg) error {
+	if f.n > 0 && f.stuck {
+		<-f.ctx.Done()
+		return f.ctx.Err()
+	}
+	f.n++
+	f.sent <- m
+	return nil
+}
+
+// give is what the agent sends next.
+func (f *fake) give(t *testing.T, m *upkeepv1.AgentMsg) {
+	t.Helper()
+	select {
+	case f.in <- m:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the server doesn't read")
+	}
+}
+
+func (f *fake) next(t *testing.T) *upkeepv1.ServerMsg {
+	t.Helper()
+	select {
+	case m := <-f.sent:
+		return m
+	case <-time.After(5 * time.Second):
+		t.Fatal("nothing came")
+		return nil
+	}
+}
+
+// An agent that doesn't read holds up only what is sent to it: what it sends is passed on, and its stream ends when it
+// is cut.
+func TestStuckAgent(t *testing.T) {
+	w := newWorld(t, "a.example.com", "b.example.com")
+	s, err := New(w.cfg, w.files(), slog.New(slog.NewTextHandler(w.logs, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.srv = s
+	a, _ := w.fake("a.example.com", false)
+	b, cut := w.fake("b.example.com", true)
+	ended := make(chan error)
+	go func() { ended <- s.Session(a) }()
+	go func() { ended <- s.Session(b) }()
+	for _, f := range []struct {
+		f    *fake
+		name string
+	}{{a, "a.example.com"}, {b, "b.example.com"}} {
+		f.f.give(t, hello(f.name))
+		if f.f.next(t).GetWelcome() == nil {
+			t.Fatalf("%s isn't welcome", f.name)
+		}
+	}
+	for i := range queue + 5 { // one in Send, the queue, and four too many
+		a.give(t, leaseTo("b.example.com", fmt.Sprint(i)))
+	}
+	w.dropped("a.example.com", 4)
+	back := leaseTo("a.example.com", "b still sends")
+	b.give(t, back)
+	if m := a.next(t); !proto.Equal(m.GetLease(), back.GetLease()) {
+		t.Fatalf("got %v", m)
+	}
+	cut()
+	select {
+	case err := <-ended:
+		if err == nil {
+			t.Fatal("the stream of b ended well")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stream of b didn't end")
+	}
+	w.expectLog(`msg="b.example.com's stream ended: `)
+}
+
+// An agent has at most four connections. One more is refused, until one of them ends.
+func TestConnectionsOfOne(t *testing.T) {
+	w := newWorld(t, "a.example.com")
+	w.start()
+	var conns []*grpc.ClientConn
+	for range perName {
+		conn := w.conn(w.cert("a.example.com"))
+		w.welcome("a.example.com", conn)
+		conns = append(conns, conn)
+	}
+	conn := w.conn(w.cert("a.example.com"))
+	s, err := w.stream(conn)
+	if err == nil {
+		err = s.Send(hello("a.example.com"))
+	}
+	if st := ended(t, s, err); st.Code() != codes.Unavailable {
+		t.Fatalf("the fifth: %v %q", st.Code(), st.Message())
+	}
+	conn.Close()
+	w.expectLog(`msg="refused a connection from 127.0.0.1:`)
+	w.expectLog(`error="a.example.com has 4 connections already"`)
+	conns[0].Close()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		w.srv.mu.Lock()
+		n := w.srv.nameOf("a.example.com").conns
+		w.srv.mu.Unlock()
+		if n == perName-1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d connections", n)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	w.connect("a.example.com")
+}
+
+// Headers longer than an agent needs are refused.
+func TestBigHeaders(t *testing.T) {
+	w := newWorld(t, "a.example.com")
+	w.start()
+	conn := w.conn(w.cert("a.example.com"))
+	ctx, cancel := context.WithTimeout(metadata.AppendToOutgoingContext(context.Background(), "x", strings.Repeat("x", maxHeaders)), 20*time.Second)
+	defer cancel()
+	s, err := upkeepv1.NewUpkeepClient(conn).Session(ctx)
+	if err == nil {
+		err = s.Send(hello("a.example.com"))
+	}
+	if st := ended(t, s, err); st.Code() == codes.OK || st.Code() == codes.DeadlineExceeded {
+		t.Fatalf("taken: %v %q", st.Code(), st.Message())
+	}
+	w.connect("a.example.com") // and the next is taken
 }

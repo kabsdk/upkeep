@@ -710,10 +710,15 @@ what led to the reboot is gone. How every run ended is still in `/var/lib/upkeep
 - **Who connects** ([decision 39](decisions.md)). Both ends use TLS 1.3 alone.
   The Upkeep server takes a connection only with a certificate from the CA for
   the connection, for one name, not revoked, and with a CRL of the CA that
-  signed it. On the stream, the name must be in its list of agents, and the
-  first message a `Hello` with that name, within 30 seconds. `upkeep-connect`
-  takes only a certificate from the CA for the Upkeep server, for
-  `upkeep_server.name`, that isn't revoked.
+  signed it. On each stream it checks that again, the name must be in its list
+  of agents, and the first message must be a `Hello` with that name, within 30
+  seconds. `upkeep-connect` takes only a certificate from the CA for the Upkeep
+  server, for `upkeep_server.name`, that isn't revoked.
+- **Limits.** At most 4 connections under one name, and 4 for each agent in the
+  list in all, or 64 if that is more. Headers of at most 16 KiB. A connection
+  without a stream is closed after 5 minutes. The journal says where each
+  refused connection came from and why, for the first 10 each minute, and counts
+  the rest.
 - **While it is connected.** The server reads its CA and CRL again when they
   change, looking every 30 seconds, and ends the stream of an agent whose
   certificate is revoked or has expired. A newer stream under the same name ends
@@ -721,18 +726,24 @@ what led to the reboot is gone. How every run ended is still in `/var/lib/upkeep
 - **Lease messages.** The server passes each one on to the agent named in `to`,
   if that agent is connected, and reads nothing else of it. It drops one for an
   agent that isn't connected or isn't in its list, one for its sender, one that
-  is too long, and what an agent sends beyond 20 a second after a burst of 100.
-  At most 64 wait for an agent that doesn't take them. The journal says what was
-  dropped, at most once a minute for each sender.
+  is too long, and what an agent sends beyond 20 a second after a burst of 100,
+  counted under its name, whichever of its streams it sends on. At most 64 wait
+  for an agent that doesn't take them. Every 30 seconds the journal says how
+  many of each agent's were dropped, and why the last one was. One for an agent
+  that isn't connected is dropped without a word: that is how it is while a
+  member reboots, and the lease asks again.
 - **`upkeep-connect` tells the agent whether it is connected,** and if not, why,
   in words, such as "the Upkeep server at patch01:8443: dial tcp ...: connection
   refused".
 - Keepalive pings, every `connection.keepalive`, hold the stream open. After a
   dropped stream, `upkeep-connect` waits at random between `reconnect_min` and a
-  limit that doubles each time, up to `reconnect_max`, so that agents that lost
-  the server together don't all come back together. After a stream that lasted
-  a minute, it starts again from `reconnect_min`. New settings from the agent
-  connect again at once.
+  limit that is twice that at first and doubles each time, up to
+  `reconnect_max`, so that agents that lost the server together, as when it
+  restarts, don't all come back together. After a stream that lasted a minute,
+  it starts again from the first limit. New settings from the agent connect
+  again at once. When the agent's socket isn't there, or the agent ends the
+  connection, as when it restarts, `upkeep-connect` tries it again every 2
+  seconds.
 
 ```proto
 service Upkeep {
@@ -1240,6 +1251,16 @@ agents:                             # who may connect, by agent_name
 ```
 
 The list of agents is read when the server starts.
+
+**Its files are checked as the agent checks its own.** `server.yaml`, the
+certificate, the CA and the CRL must be root's and writable by root only, in
+directories that are root's and writable by root only. The key must belong to
+the user the server runs as, which isn't root, and be readable by it alone
+(0600). `check-config` reads them as the server would. A file that isn't there
+yet is a warning, as the server doesn't start without it, and so are an empty
+list of agents and a certificate that expires within 30 days. It says until
+when the server's certificate is good, and exits 2 if `server.yaml` isn't there
+or can't be read.
 
 ## Certificates and revocation
 

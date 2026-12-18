@@ -58,6 +58,9 @@ type Lease struct {
 	sealed.Message
 }
 
+// MaxWhy is the longest reason a State may give.
+const MaxWhy = 2 << 10
+
 // State says whether upkeep-connect has a stream to the Upkeep server, and if not, why.
 type State struct {
 	Up  bool   `json:"up"`
@@ -141,6 +144,14 @@ func (r *Reader) Read() (Msg, error) {
 	}
 	if m.Lease != nil && (m.Lease.TooLong() || m.Lease.To == "") {
 		return Msg{}, errors.New("a lease message that is too long, or for nobody")
+	}
+	if m.State != nil && len(m.State.Why) > MaxWhy {
+		return Msg{}, fmt.Errorf("a state whose reason is longer than %d bytes", MaxWhy)
+	}
+	// Only as Write writes it. Go's reader takes keys in any case, the last of two, and a } too many at the end, where
+	// another reader may not: then the two would read two things in one line.
+	if again, err := json.Marshal(m); err != nil || !bytes.Equal(again, bytes.TrimSuffix(line, []byte("\n"))) {
+		return Msg{}, errors.New("a line that isn't written as this protocol writes it")
 	}
 	return m, nil
 }

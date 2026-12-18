@@ -1,6 +1,9 @@
-// Package journal writes the agent's log to the systemd journal (decision 20), with fields that can be searched for:
+// Package journal writes the log of Upkeep's programs to the systemd journal (decision 20), with fields that can be
+// searched for:
 //
 //	journalctl -t upkeep-agent _UID=0 UPKEEP_JOB=patch UPKEEP_RESULT=failed
+//
+// upkeep-server and upkeep-connect write under their own names.
 //
 // Any user may write to the journal, with any field. Only the ones that start with _ are the journal's own: _UID=0 leaves
 // out what others wrote.
@@ -20,16 +23,16 @@ import (
 )
 
 const (
-	socket     = "/run/systemd/journal/socket"
-	identifier = "upkeep-agent"
-	maxField   = 16 << 10 // an entry has to fit in a datagram
+	socket   = "/run/systemd/journal/socket"
+	maxField = 16 << 10 // an entry has to fit in a datagram
 )
 
-// Logger writes to the journal if systemd started the agent, and else to stderr. While the journal is stopped, systemd
-// can't connect stderr to it, and doesn't set JOURNAL_STREAM. But the journal will be back.
-func Logger(stderr io.Writer, getenv func(string) string) *slog.Logger {
+// Logger writes to the journal if systemd started the program, and else to stderr. While the journal is stopped, systemd
+// can't connect stderr to it, and doesn't set JOURNAL_STREAM. But the journal will be back. program is the entries'
+// SYSLOG_IDENTIFIER: upkeep-agent, upkeep-connect or upkeep-server.
+func Logger(stderr io.Writer, getenv func(string) string, program string) *slog.Logger {
 	if getenv("JOURNAL_STREAM") != "" || getenv("NOTIFY_SOCKET") != "" {
-		return slog.New(&handler{to: to(socket)})
+		return slog.New(&handler{to: to(socket), program: program})
 	}
 	return slog.New(slog.NewTextHandler(stderr, nil))
 }
@@ -53,14 +56,15 @@ func (path to) Write(entry []byte) (int, error) {
 // handler gives every attribute of a record a field of its own: run is UPKEEP_RUN. journalctl shows only the message
 // unless it is asked for more, so the run and the error are in that too.
 type handler struct {
-	to    io.Writer // one Write is one entry
-	attrs []slog.Attr
+	to      io.Writer // one Write is one entry
+	program string
+	attrs   []slog.Attr
 }
 
 func (h *handler) Enabled(_ context.Context, l slog.Level) bool { return l >= slog.LevelInfo }
 
 func (h *handler) WithAttrs(attrs []slog.Attr) slog.Handler {
-	return &handler{h.to, append(h.attrs[:len(h.attrs):len(h.attrs)], attrs...)}
+	return &handler{h.to, h.program, append(h.attrs[:len(h.attrs):len(h.attrs)], attrs...)}
 }
 
 // WithGroup changes nothing: a field's name is the attribute's.
@@ -85,7 +89,7 @@ func (h *handler) Handle(_ context.Context, r slog.Record) error {
 	r.Attrs(each)
 	field(fields, "MESSAGE", message)
 	field(fields, "PRIORITY", priority(r.Level))
-	field(fields, "SYSLOG_IDENTIFIER", identifier)
+	field(fields, "SYSLOG_IDENTIFIER", h.program)
 	_, err := h.to.Write(fields.Bytes())
 	if err != nil { // systemd sends this to the journal too, only without the fields
 		fmt.Fprintln(os.Stderr, message)
