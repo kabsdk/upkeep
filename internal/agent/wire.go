@@ -1,0 +1,618 @@
+package agent
+
+import (
+	"context"
+	"crypto/x509"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"maps"
+	"net"
+	"os"
+	"os/user"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+	"unicode"
+
+	"github.com/kabsdk/upkeep/internal/agentconfig"
+	"github.com/kabsdk/upkeep/internal/identity"
+	"github.com/kabsdk/upkeep/internal/lease"
+	"github.com/kabsdk/upkeep/internal/link"
+	"github.com/kabsdk/upkeep/internal/sealed"
+)
+
+// The agent's end of the socket for upkeep-connect (decisions 32 and 40). The root process speaks only internal/link
+// there: it gives upkeep-connect its settings, and they pass sealed lease messages to each other. The agent seals each
+// one that it sends, and opens each one that it gets. Only then is it the group's.
+
+const (
+	wireQueue = 64               // lease messages that wait for upkeep-connect; more are dropped, as any may be lost
+	wireWrite = 10 * time.Second // for upkeep-connect to read what the agent tells it
+	maxWhy    = 512              // of upkeep-connect's reason, as the agent shows it
+	// Lease messages that upkeep-connect may pass on each second, after a burst, as the Upkeep server takes them from
+	// each agent (decision 39). The rest are dropped before they are opened.
+	wirePerSecond = 20
+	wireBurst     = 100
+	wireRefusals  = 10 // callers that are refused and logged each minute; the rest are counted
+	// What the agent says while upkeep-connect is connected and hasn't said yet whether it has a stream.
+	notYet = "upkeep-connect hasn't said yet whether it is connected"
+)
+
+// NotConnected is why lease messages can't be sent, when that is the stream to the Upkeep server.
+func NotConnected(why string) string {
+	return "this machine isn't connected to the Upkeep server: " + why
+}
+
+// Connection is what the agent knows of its stream to the Upkeep server, as upkeep-connect tells it.
+type Connection struct {
+	Up    bool      `json:"up"`
+	Why   string    `json:"why,omitempty"` // why not
+	Since time.Time `json:"since"`
+}
+
+// account is upkeep-connect's user and group, as the agent found them.
+type account struct {
+	uid, gid uint32
+	why      string // why there are none that the agent can use, or ""
+}
+
+// wire is the group's way to the other members, through upkeep-connect. It is a lease.Wire.
+type wire struct {
+	log      *slog.Logger
+	me       string
+	now      func() time.Time // for the certificates
+	lookup   func() account   // upkeep-connect's user and group, as they are now
+	settings link.Settings    // what upkeep-connect gets
+	signer   *lease.Signer
+	ca       *identity.CA
+	mine     *x509.Certificate // this machine's for lease messages, which is checked again each time it is used
+	file     string            // where that is
+	// Why there is no wire at all, whatever upkeep-connect does and whatever the time: the agent can't seal or open
+	// lease messages. Else empty.
+	cant string
+	// Why upkeep-connect gets no certificate and key for the connection, or "".
+	noKey string
+
+	mu        sync.Mutex
+	account   account // as it was when the agent made the socket
+	conn      *peer   // the upkeep-connect that is connected, or nil
+	state     Connection
+	receive   func(lease.Message) // the group's member
+	connected func()
+	drops     map[string]*dropped // since report said them, by what was dropped
+	tokens    float64             // for lease messages that come in
+	filled    time.Time           // when tokens was
+	refused   struct {
+		since     time.Time
+		n, unsaid int
+	}
+}
+
+// dropped is what was dropped of one kind.
+type dropped struct {
+	n    int
+	last string // why the last one was
+}
+
+// peer is one connection of upkeep-connect.
+type peer struct {
+	conn net.Conn
+	pid  int32
+	out  chan link.Msg
+}
+
+// newWire makes the agent's end of the wire from what the config check read.
+func newWire(cfg *agentconfig.Config, id agentconfig.Identity, bootID string, log *slog.Logger, now func() time.Time) *wire {
+	w := &wire{log: log, me: cfg.AgentName, now: now, ca: id.CA, lookup: lookupAccount, tokens: wireBurst,
+		state: Connection{Why: "upkeep-connect hasn't connected to the agent", Since: now()},
+		settings: link.Settings{Name: cfg.AgentName, BootID: bootID, Server: cfg.UpkeepServer.Name, Address: cfg.UpkeepServer.Address,
+			CA: string(id.CAFile), CRL: string(id.CRLFile), Keepalive: cfg.Connection.Keepalive.Duration,
+			ReconnectMin: cfg.Connection.ReconnectMin.Duration, ReconnectMax: cfg.Connection.ReconnectMax.Duration}}
+	if w.noKey = keyProblem(id); w.noKey == "" {
+		w.settings.Cert, w.settings.Key = string(id.Connection.CertData), string(id.Connection.KeyData)
+	}
+	l := id.Lease
+	var err error
+	switch {
+	case id.CA == nil:
+		w.cant = fmt.Sprintf("this machine has no CA that it can use in %s: %v", cfg.TLS.CA, id.CAWhy)
+	case id.CRLWhy != nil:
+		w.cant = fmt.Sprintf("this machine has no CRL that it can use in %s: %v", cfg.TLS.CRL, id.CRLWhy)
+	case l.Cert == nil || l.Key == nil || l.Why != nil && !onlyNow(l.Why):
+		w.cant = fmt.Sprintf("this machine's certificate for lease messages, %s, can't be used: %v", l.File, l.Why)
+	default: // what the time and the CRL say of it is looked at each time: the clock may have been wrong at the start
+		if w.signer, err = lease.NewSigner(cfg.AgentName, l.Cert, l.Key); err != nil {
+			w.cant = fmt.Sprintf("this machine's certificate for lease messages, %s: %v", l.File, err)
+		}
+		w.mine, w.file = l.Cert, l.File
+	}
+	return w
+}
+
+// onlyNow says whether a certificate's problem is one of the moment: the time, or the CRL.
+func onlyNow(err error) bool {
+	return errors.As(err, new(*identity.TimeError)) || errors.As(err, new(*identity.RevokedError))
+}
+
+// keyProblem says why upkeep-connect mustn't get this machine's key for the connection, or "" if it may. It never gets
+// the key for lease messages, whatever is in the files (decision 32).
+func keyProblem(id agentconfig.Identity) string {
+	c, l := id.Connection, id.Lease
+	switch {
+	case c.Cert == nil || c.Key == nil:
+		return fmt.Sprintf("this machine's certificate or key for the connection, %s or %s, can't be used: %v", c.File, c.KeyFile, c.Why)
+	case !c.Key.PublicKey.Equal(c.Cert.PublicKey):
+		return fmt.Sprintf("this machine's certificate for the connection, %s, is for another key than the one in %s", c.File, c.KeyFile)
+	case !identity.Connection.Is(c.Cert):
+		return fmt.Sprintf("%s isn't a certificate for the connection alone, so upkeep-connect doesn't get its key", c.File)
+	case l.Key != nil && c.Key.Equal(l.Key), l.Cert != nil && c.Key.PublicKey.Equal(l.Cert.PublicKey):
+		return fmt.Sprintf("the key in %s is the one for lease messages, which upkeep-connect never gets. Each use needs a key "+
+			"of its own", c.KeyFile)
+	}
+	return ""
+}
+
+// lookupAccount finds upkeep-connect's user and group.
+func lookupAccount() account { return accountOf(user.Lookup, user.LookupGroup) }
+
+// accountOf finds upkeep-connect's user and group with those lookups.
+func accountOf(lookupUser func(string) (*user.User, error), lookupGroup func(string) (*user.Group, error)) account {
+	const restart = ", restart the agent: sudo systemctl restart upkeep-agent"
+	u, err := lookupUser(link.User)
+	if err != nil {
+		return account{why: "upkeep-connect isn't installed: there was no user " + link.User + " when the agent started. Once it is" + restart}
+	}
+	g, err := lookupGroup(link.User)
+	if err != nil {
+		return account{why: "there was no group " + link.User + " when the agent started. Once there is" + restart}
+	}
+	uid, err1 := strconv.ParseUint(u.Uid, 10, 32)
+	gid, err2 := strconv.ParseUint(g.Gid, 10, 32)
+	switch {
+	case errors.Join(err1, err2) != nil:
+		return account{why: fmt.Sprintf("user or group %s has an ID that isn't a number: %v", link.User, errors.Join(err1, err2))}
+	case uid == 0:
+		return account{why: "user " + link.User + " has user ID 0, which is root's. Once it has one of its own" + restart}
+	case gid == 0:
+		return account{why: "group " + link.User + " has group ID 0, which is root's. Once it has one of its own" + restart}
+	}
+	return account{uid: uint32(uid), gid: uint32(gid)}
+}
+
+// to gives the wire's messages to the group's member, and tells it when they can be sent again.
+func (w *wire) to(m *lease.Member) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.receive, w.connected = m.Receive, m.Connected
+}
+
+// mineNow says why this machine's certificate for lease messages can't be used now, or "" if it can.
+func (w *wire) mineNow() string {
+	if w.cant != "" {
+		return w.cant
+	}
+	err := w.ca.Check(w.mine, w.me, identity.LeaseMessages, w.now())
+	if err == nil {
+		err = w.ca.SaysWhatItRevoked(w.mine)
+	}
+	if err != nil {
+		return fmt.Sprintf("this machine's certificate for lease messages, %s, can't be used: %v", w.file, err)
+	}
+	return ""
+}
+
+// Send seals a message and passes it to upkeep-connect, if it is connected to the Upkeep server. It never waits.
+func (w *wire) Send(m lease.Message) {
+	w.mu.Lock()
+	p, up := w.conn, w.state.Up
+	w.mu.Unlock()
+	if p == nil || !up || w.mineNow() != "" {
+		return
+	}
+	s, err := w.signer.Seal(m)
+	if err != nil {
+		w.drop(toSend, fmt.Errorf("it can't be sealed: %w", err))
+		return
+	}
+	select {
+	case p.out <- link.Msg{Lease: &link.Lease{To: m.To, Message: sealed.Message(s)}}:
+	default:
+		w.drop(toSend, errors.New("upkeep-connect doesn't take them as fast as the agent sends them"))
+	}
+}
+
+// Down says why lease messages can't be sent now, or nothing if they can.
+func (w *wire) Down() string {
+	if why := w.mineNow(); why != "" {
+		return why
+	}
+	if c := w.Connection(); !c.Up {
+		return NotConnected(c.Why)
+	}
+	return ""
+}
+
+// Connection says how it is with the stream.
+func (w *wire) Connection() Connection {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	switch {
+	case w.account.why != "":
+		return Connection{Why: w.account.why, Since: w.state.Since}
+	case w.noKey != "":
+		return Connection{Why: w.noKey, Since: w.state.Since}
+	}
+	return w.state
+}
+
+// changed says whether upkeep-connect's user or group isn't what it was when the agent made the socket: then the agent
+// takes the wrong one, or none.
+func (w *wire) changed() string {
+	w.mu.Lock()
+	was := w.account
+	w.mu.Unlock()
+	if w.lookup() != was {
+		return "the user or group " + link.User
+	}
+	return ""
+}
+
+// set changes the state, if p is still the one that is connected. It says whether it did.
+func (w *wire) set(p *peer, up bool, why string) bool {
+	w.mu.Lock()
+	if w.conn != p {
+		w.mu.Unlock()
+		return false
+	}
+	was := w.state
+	if up != was.Up || why != was.Why {
+		w.state = Connection{Up: up, Why: why, Since: w.now()}
+		if up == was.Up {
+			w.state.Since = was.Since
+		}
+	}
+	connected := w.connected
+	w.mu.Unlock()
+	switch {
+	case up && !was.Up:
+		w.log.Info("connected to the Upkeep server")
+		if connected != nil {
+			connected() // the others may have waited for this machine
+		}
+	case !up && why != notYet && (was.Up || why != was.Why): // it says soon, and that is logged
+		w.log.Warn(NotConnected(why), "why", why)
+	}
+	return true
+}
+
+// What was dropped, as report says it.
+const (
+	toSend = "to send"
+	cameIn = "that came in"
+)
+
+// drop counts a lease message that was dropped, and why. report says so.
+func (w *wire) drop(what string, why error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.drops == nil {
+		w.drops = map[string]*dropped{}
+	}
+	d := w.drops[what]
+	if d == nil {
+		d = &dropped{}
+		w.drops[what] = d
+	}
+	d.n++
+	d.last = why.Error()
+}
+
+// report says what was dropped since it last did: how many, and why the last one was. And how many callers on the socket
+// were refused, and not logged one by one.
+func (w *wire) report() {
+	w.mu.Lock()
+	drops, unsaid := w.drops, w.refused.unsaid
+	w.drops, w.refused.unsaid = nil, 0
+	w.mu.Unlock()
+	for _, what := range slices.Sorted(maps.Keys(drops)) {
+		d := drops[what]
+		w.log.Warn(fmt.Sprintf("dropped %s %s; the last because %s", count(d.n, "lease message"), what, d.last), "count", d.n,
+			"last", d.last)
+	}
+	if unsaid > 0 {
+		w.log.Warn(fmt.Sprintf("refused %s on the socket for upkeep-connect, which aren't in the log one by one",
+			count(unsaid, "more caller")), "count", unsaid)
+	}
+}
+
+// count says how many things there are.
+func count(n int, thing string) string {
+	if n == 1 {
+		return "1 " + thing
+	}
+	return fmt.Sprintf("%d %ss", n, thing)
+}
+
+// watch reports what was dropped every so often, until ctx ends.
+func (w *wire) watch(ctx context.Context, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			w.report()
+		}
+	}
+}
+
+// listen makes the socket for upkeep-connect, for root and the group upkeep-connect. Without that user and group it
+// makes none, and the wire says why.
+func (w *wire) listen(path string) (*net.UnixListener, error) {
+	a := w.lookup()
+	w.mu.Lock()
+	w.account = a
+	w.mu.Unlock()
+	if a.why != "" {
+		return nil, nil
+	}
+	return listenFor(path, 0o660, int(a.gid))
+}
+
+// listenFor makes a socket that the group gid may use too, or root alone if gid is -1. Its directory may be gone
+// through, and not listed.
+func listenFor(path string, mode fs.FileMode, gid int) (*net.UnixListener, error) {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o711); err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(dir, 0o711); err != nil { // as an older agent made it
+		return nil, err
+	}
+	switch fi, err := os.Lstat(path); {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return nil, err
+	case fi.Mode().Type() != fs.ModeSocket:
+		return nil, fmt.Errorf("%s is there already, and isn't a socket", path)
+	default:
+		if err := os.Remove(path); err != nil {
+			return nil, err
+		}
+	}
+	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		return nil, err
+	}
+	// The umask is 077, so nobody else could connect in between.
+	if err := os.Chown(path, -1, gid); err != nil {
+		l.Close()
+		return nil, err
+	}
+	if err := os.Chmod(path, mode); err != nil {
+		l.Close()
+		return nil, err
+	}
+	return l, nil
+}
+
+// serve takes upkeep-connect's connections until the listener is closed. A newer one takes the place of the older.
+func (w *wire) serve(l *net.UnixListener) {
+	for {
+		conn, err := l.AcceptUnix()
+		if errors.Is(err, net.ErrClosed) {
+			return
+		}
+		if err != nil {
+			w.log.Error("can't take a connection on the socket for upkeep-connect: "+err.Error(), "error", err)
+			time.Sleep(time.Second)
+			continue
+		}
+		cred, err := peerCred(conn)
+		if err == nil {
+			err = w.admit(cred)
+		}
+		if err != nil {
+			w.refuse(err)
+			conn.Close()
+			continue
+		}
+		go w.handle(conn, cred.Pid)
+	}
+}
+
+// admit says why a caller isn't upkeep-connect, or nil if it is. The user is looked up again: one that was made anew
+// since the agent started may have other IDs, and its old ones another user.
+func (w *wire) admit(cred *syscall.Ucred) error {
+	w.mu.Lock()
+	was := w.account
+	w.mu.Unlock()
+	switch {
+	case w.lookup() != was:
+		return fmt.Errorf("PID %d is refused, as the user or group %s isn't what it was when the agent started. To use the "+
+			"new one, restart the agent: sudo systemctl restart upkeep-agent", cred.Pid, link.User)
+	case cred.Uid != was.uid:
+		return fmt.Errorf("PID %d is user ID %d, and only user %s may connect here", cred.Pid, cred.Uid, link.User)
+	}
+	return nil
+}
+
+// refuse logs why a caller was refused, for the first few each minute. The rest are counted, and report says so.
+func (w *wire) refuse(err error) {
+	w.mu.Lock()
+	r := &w.refused
+	if now := w.now(); now.Sub(r.since) >= time.Minute || now.Before(r.since) {
+		r.since, r.n = now, 0
+	}
+	r.n++
+	logged := r.n <= wireRefusals
+	if !logged {
+		r.unsaid++
+	}
+	w.mu.Unlock()
+	if logged {
+		w.log.Warn("refused on the socket for upkeep-connect: "+err.Error(), "error", err)
+	}
+}
+
+func peerCred(conn *net.UnixConn) (*syscall.Ucred, error) {
+	raw, err := conn.SyscallConn()
+	if err != nil {
+		return nil, err
+	}
+	var cred *syscall.Ucred
+	var asked error
+	if err := raw.Control(func(fd uintptr) {
+		cred, asked = syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED)
+	}); err != nil || asked != nil {
+		return nil, errors.Join(err, asked)
+	}
+	return cred, nil
+}
+
+// handle is one connection of upkeep-connect, until it ends.
+func (w *wire) handle(conn net.Conn, pid int32) {
+	p := &peer{conn: conn, pid: pid, out: make(chan link.Msg, wireQueue)}
+	p.out <- link.Msg{Settings: &w.settings}
+	w.mu.Lock()
+	old := w.conn
+	w.conn = p
+	w.mu.Unlock()
+	w.set(p, false, notYet)
+	if old != nil { // after the state is the newer one's, so that nothing of the older one's changes it
+		old.conn.Close()
+		w.log.Warn(fmt.Sprintf("upkeep-connect connected again, as PID %d, and the agent ended the connection of PID %d. "+
+			"If this repeats, two of them are running", pid, old.pid), "pid", pid, "old", old.pid)
+	} else {
+		w.log.Info(fmt.Sprintf("upkeep-connect connected to the agent, as PID %d", pid), "pid", pid)
+	}
+	done, wrote := make(chan struct{}), make(chan error, 1) // why the agent stopped writing to it
+	defer close(done)
+	go func() {
+		for {
+			select {
+			case <-done:
+				return
+			case m := <-p.out:
+				err := conn.SetWriteDeadline(time.Now().Add(wireWrite))
+				if err == nil {
+					err = link.Write(conn, m)
+				}
+				if err != nil {
+					wrote <- err
+					conn.Close() // which ends the read
+					return
+				}
+			}
+		}
+	}()
+	r := link.NewReader(conn, link.ToAgent, link.KindLease|link.KindState)
+	var err error
+	for {
+		var m link.Msg
+		if m, err = r.Read(); err != nil {
+			break
+		}
+		switch {
+		case m.State != nil && m.State.Up:
+			w.set(p, true, "")
+		case m.State != nil:
+			w.set(p, false, plain(m.State.Why))
+		case m.Lease != nil:
+			w.take(m.Lease)
+		}
+	}
+	conn.Close()
+	var why error
+	select {
+	case why = <-wrote:
+	default:
+	}
+	if w.set(p, false, ended(err, why)) {
+		w.mu.Lock()
+		if w.conn == p {
+			w.conn = nil
+		}
+		w.mu.Unlock()
+	}
+}
+
+// ended says who ended a connection of upkeep-connect, and why. read is why the agent's read ended, and wrote why its
+// writes did, if they did.
+func ended(read, wrote error) string {
+	switch {
+	case errors.Is(wrote, os.ErrDeadlineExceeded):
+		return fmt.Sprintf("upkeep-connect read nothing for %s, so the agent ended the connection", wireWrite)
+	case wrote != nil:
+		return "the agent ended the connection, as it can't write to upkeep-connect: " + wrote.Error()
+	case errors.Is(read, io.EOF), errors.Is(read, net.ErrClosed):
+		return "upkeep-connect ended its connection to the agent"
+	}
+	return "the agent ended the connection, as upkeep-connect sent " + plain(read.Error()) +
+		". Are upkeep-agent and upkeep-connect of the same version?"
+}
+
+// take opens a lease message from another member, and gives it to the group's member if it is good. Only so many are
+// opened each second.
+func (w *wire) take(l *link.Lease) {
+	if w.cant != "" {
+		return
+	}
+	if !w.token() {
+		w.drop(cameIn, fmt.Errorf("upkeep-connect passes on more than %d a second", wirePerSecond))
+		return
+	}
+	m, err := lease.Sealed(l.Message).Open(w.ca, w.me, w.now())
+	if err != nil {
+		w.drop(cameIn, err)
+		return
+	}
+	w.mu.Lock()
+	receive := w.receive
+	w.mu.Unlock()
+	if receive != nil {
+		receive(m)
+	}
+}
+
+// token takes one of the tokens for lease messages that come in, if there is one. They are the wire's, whichever
+// connection of upkeep-connect passes the messages on.
+func (w *wire) token() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	now := w.now()
+	if !w.filled.IsZero() && now.After(w.filled) {
+		w.tokens = min(wireBurst, w.tokens+now.Sub(w.filled).Seconds()*wirePerSecond)
+	}
+	w.filled = now
+	if w.tokens < 1 {
+		return false
+	}
+	w.tokens--
+	return true
+}
+
+// plain is what upkeep-connect says, as the agent shows it: printable, and not too long.
+func plain(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) {
+			return r
+		}
+		return '?'
+	}, s)
+	if r := []rune(s); len(r) > maxWhy {
+		s = string(r[:maxWhy]) + "..."
+	}
+	if s == "" {
+		s = "upkeep-connect doesn't say why"
+	}
+	return s
+}

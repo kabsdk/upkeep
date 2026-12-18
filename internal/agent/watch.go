@@ -46,6 +46,8 @@ type Status struct {
 	// What has changed on the disk since the agent started, such as its config, and what to do to use it; empty if nothing
 	// has. The agent goes on with what it had then.
 	Changed string `json:"changed,omitempty"`
+	// Server is how it is with the stream to the Upkeep server.
+	Server *Connection `json:"server,omitempty"`
 }
 
 // hub passes what happens in the runs on to whoever watches. A run never waits for them.

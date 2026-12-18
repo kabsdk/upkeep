@@ -15,8 +15,11 @@ import (
 	"github.com/kabsdk/upkeep/internal/sealed"
 )
 
-// Socket is where the agent listens for upkeep-connect.
-const Socket = "/run/upkeep/connect.sock"
+// Socket is where the agent listens for upkeep-connect. The agent takes a caller there only with User's user ID.
+const (
+	Socket = "/run/upkeep/connect.sock"
+	User   = "upkeep-connect"
+)
 
 // The longest line that each end reads. The agent's settings carry the CA's certificates and the CRL, so upkeep-connect
 // takes more than the agent does.

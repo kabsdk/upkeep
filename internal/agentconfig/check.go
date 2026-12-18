@@ -45,6 +45,8 @@ type Report struct {
 	NotRead error
 	// Sum is that of the file's contents: another one means that the file has changed.
 	Sum [sha256.Size]byte
+	// Identity is the machine's certificates and keys, the CA and the CRL, as they were read for the check.
+	Identity Identity
 
 	programs map[string]*programProblem // a program used in several commands is reported once
 	order    []string
@@ -224,7 +226,7 @@ func check(c *Config, f Files, r *Report) {
 		r.problem("agent_name", "%s", msg)
 	}
 	checkServer(c, r)
-	c.identity(f, r)
+	r.Identity = c.identity(f, r)
 	checkBetween(r, "connection.keepalive", c.Connection.Keepalive, MinKeepalive, MaxWait)
 	checkBetween(r, "connection.reconnect_min", c.Connection.ReconnectMin, MinReconnect, MaxWait)
 	checkBetween(r, "connection.reconnect_max", c.Connection.ReconnectMax, MinReconnect, MaxWait)

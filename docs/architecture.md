@@ -645,7 +645,7 @@ program file under another name, so the two are never of different versions:
 | `upkeep watch` | Shows the run that is going on until it ends, with what it did before: the last 4 MB of it, and after a restart of the agent only from then on |
 | `upkeep abort` | Aborts that run, and shows how it puts things back |
 | `upkeep unblock` | Runs the closing check of the job that blocked the agent, and unblocks it if that passes |
-| `upkeep status` | What is running, why it doesn't get on if it doesn't, whether the agent is blocked and why, whether the machine still needs a reboot, and how each job ended last |
+| `upkeep status` | What is running, why it doesn't get on if it doesn't, whether the agent is blocked and why, whether it is connected to the Upkeep server, whether the machine still needs a reboot, and how each job ended last |
 | `upkeep lease` | Whether this machine has its group's lease, since when and for what, and which other member may have it |
 | `upkeep lease take`, `upkeep lease release` | Take it and give it back, to [work on the machine by hand](#working-on-a-member-by-hand) |
 
@@ -700,11 +700,29 @@ what led to the reboot is gone. How every run ended is still in `/var/lib/upkeep
   ([decision 32](decisions.md)). It is a process of its own, `upkeep-connect`, with
   a user of its own. The agent's root process has only local sockets, and systemd
   doesn't let it open another kind (`RestrictAddressFamilies=AF_UNIX`).
-  `upkeep-connect` hands requests, output, lease messages and a new CRL over a local
+  `upkeep-connect` hands requests, output and lease messages over a local
   socket that takes nothing else. It reads no file of Upkeep's: the agent gives it the
   server's address and the connection's certificate and key when it starts. So whoever breaks into it through the network can do what
   a hijacked Upkeep server can, and no more. It has the key for the connection,
-  and not the one that signs lease messages.
+  and not the one that signs lease messages: the agent gives it a key only with
+  a certificate for that key, for the connection alone, and never the lease key.
+- **The socket for `upkeep-connect`** ([decision 40](decisions.md)) is
+  `/run/upkeep/connect.sock`, `root:upkeep-connect` and mode 0660, in
+  `/run/upkeep`, mode 0711. The agent takes a caller there only with the user ID
+  of `upkeep-connect`, and without that user and group it makes no socket. It
+  looks them up again for each caller, and after a change refuses it, and
+  `upkeep status` asks for a restart. It gives `upkeep-connect` its settings as
+  it read them when it started. After a new certificate, CA or CRL, `upkeep
+  status` asks for a restart too. Who is refused is logged with the PID, the
+  first 10 a minute; the rest are counted.
+- **The agent seals each lease message it sends,** with its lease key, and opens
+  each one that comes in, with the CA and the CRL, 20 a second at most after a
+  burst of 100. One that doesn't open is dropped, and every 30 seconds the
+  journal says how many were dropped and why the last one was. What the clock
+  and the CRL say of its own lease certificate is looked at each time.
+- **`upkeep status` says whether the agent is connected,** since when, and if
+  not, why: "Server:   not connected since 2026-12-18 09:00:00: the Upkeep server
+  at patch01:8443: dial tcp ...: connection refused".
 - A request names a job. It has no field for a command or an argument, so the
   protocol can't express "run this".
 - **Who connects** ([decision 39](decisions.md)). Both ends use TLS 1.3 alone.
@@ -1306,9 +1324,9 @@ or can't be read.
   2. Its name goes into `upkeep_revoked_agents`, and the play adds all its
      certificates to the CRL, signs it, and writes it to the Upkeep server and every
      other agent. The play leaves the machine out. A name for which the CA has
-     signed nothing fails the play. The Upkeep server also passes the CRL on at
-     once. The CA signs the CRL, and the agent's root process checks that, so the
-     server can't forge one.
+     signed nothing fails the play. The play restarts each agent that gets the
+     new CRL, as an agent reads it only when it starts. The CA signs the CRL, and
+     the agent checks that.
   3. The machine gets no new certificates until its name is off that list. Its
      agent asks for none while its certificates are revoked, and the CA signs
      nothing for its old keys. Root on it could still make new keys, so its name

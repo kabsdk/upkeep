@@ -46,8 +46,8 @@ func (u Use) String() string {
 // meaning (RFC 9336). No program takes such a certificate for a client or a server.
 var documentSigning = asn1.ObjectIdentifier{1, 3, 6, 1, 5, 5, 7, 3, 36}
 
-// is says whether a certificate is good for u, and for nothing else.
-func (u Use) is(c *x509.Certificate) bool {
+// Is says whether a certificate is good for u, and for nothing else. It doesn't say whether the CA signed it.
+func (u Use) Is(c *x509.Certificate) bool {
 	switch u {
 	case Connection:
 		return len(c.UnknownExtKeyUsage) == 0 && slices.Equal(c.ExtKeyUsage, []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth})
@@ -147,7 +147,7 @@ func (ca *CA) Check(c *x509.Certificate, machine string, use Use, now time.Time)
 		return errors.New("it is a CA's")
 	case !slices.Equal(c.DNSNames, []string{machine}) || len(c.IPAddresses)+len(c.URIs)+len(c.EmailAddresses) > 0:
 		return fmt.Errorf("it is for %q, and not for %q alone", c.DNSNames, machine) // who sent it says machine: show it as text
-	case !use.is(c):
+	case !use.Is(c):
 		return fmt.Errorf("it isn't for %s alone", use)
 	}
 	// The same once more, as everybody else who uses certificates does it. It also looks at the times, which is done below.

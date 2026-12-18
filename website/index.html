@@ -532,7 +532,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <tr><td><code>upkeep watch</code></td><td>Shows the job that is running, from any terminal, with what it did before</td></tr>
       <tr><td><code>upkeep abort</code></td><td>Stops that job, and shows how it puts things back</td></tr>
       <tr><td><code>upkeep unblock</code></td><td>Runs the closing check of the job that blocked the agent, and unblocks it if that passes</td></tr>
-      <tr><td><code>upkeep status</code></td><td>What is running, why it doesn't get on if it doesn't, whether the agent is blocked and why, whether the machine still needs a reboot, and how each job ended last</td></tr>
+      <tr><td><code>upkeep status</code></td><td>What is running, why it doesn't get on if it doesn't, whether the agent is blocked and why, whether it is connected to the Upkeep server, whether the machine still needs a reboot, and how each job ended last</td></tr>
       <tr><td><code>upkeep lease</code></td><td>Whether this machine has its <a href="#groups">group's lease</a>, since when and for what, and which other member may have it</td></tr>
       <tr><td><code>upkeep lease take</code>, <code>release</code></td><td>Takes the lease before you work on the machine by hand, and gives it back afterwards</td></tr>
     </table></div>
@@ -552,6 +552,7 @@ $ sudo upkeep status
 Running:  nothing
 Blocked:  since 2026-12-16 03:02:11, by patch #15: step post-check, try 120 in 59m30s: command 122, /usr/libexec/upkeep/checks/unit-active slapd.service: exit code 1
           Look at the machine, do what is left, and then: sudo upkeep unblock
+Server:   connected since 2026-12-15 08:12:40
 
 JOB           LAST RUN  ENDED                RESULT
 find-updates  #42       2026-12-15 22:00:03  succeeded
@@ -565,9 +566,10 @@ patch         #15       2026-12-16 03:02:11  blocked: step post-check, try 120 i
       <li><b>An unblock is a run of its own,</b> such as patch #16, with only the closing check, or without any if the job
         had none when it blocked the agent. Patch #15 stays Blocked in the history. <code>upkeep abort</code> stops the check, and the agent stays
         blocked. If you repaired the check in the config, restart the agent first.</li>
-      <li><b>After a change of the config,</b> run
-        <code>sudo upkeep-agent check-config &amp;&amp; sudo systemctl restart upkeep-agent</code>: the agent reads it only when it
-        starts, and doesn't start with one it can't use. A job that is running carries on.</li>
+      <li><b>After a change of the config, a certificate, the CA or the CRL,</b> run
+        <code>sudo upkeep-agent check-config &amp;&amp; sudo systemctl restart upkeep-agent</code>: the agent reads them only when it
+        starts, and doesn't start with a config it can't use. <code>upkeep status</code> says on its <code>Changed:</code> line
+        what changed since. A job that is running carries on.</li>
       <li><b>The job log</b> is the systemd journal: every run, step and command, how it ended, who asked, and what was
         refused. Search it by field, such as <code>journalctl _UID=0 UPKEEP_JOB=patch UPKEEP_RESULT=failed</code>.
         <code>_UID=0</code> leaves out what other users wrote to the journal under the agent's name. What the
@@ -608,8 +610,8 @@ patch         #15       2026-12-16 03:02:11  blocked: step post-check, try 120 i
       config it can't use is never put in place, and the run fails with the agent's own message. Every run checks the
       installed config again, and shows the agent's warnings. A run that changes the config shows each job's steps and
       which of them hold the lease: look there for a <code>lease: true</code> that is missing.</p>
-    <p>The agent runs as the service <code>upkeep-agent</code>. The role restarts it when its program, config or service
-      changed; a job that is running carries on meanwhile. A new program is checked with the new config before either is
+    <p>The agent runs as the service <code>upkeep-agent</code>. The role restarts it when its program, config, service,
+      certificates, CA or CRL changed; a job that is running carries on meanwhile. A new program is checked with the new config before either is
       put in place, and the run fails, with the agent's own words, if the agent doesn't run afterwards.</p>
 <pre><code><span class="c"># group_vars/all.yml</span>
 upkeep_server_name: patch01.infra.example.com
@@ -788,6 +790,7 @@ $ sudo upkeep-agent check-config
       <tr><td>People port, 443</td><td>people in a browser</td><td>OIDC as viewer, operator or admin; a second factor for changes</td></tr>
       <tr><td>People port, 443</td><td>Ansible and scripts</td><td>An API token with a role and an expiry, declared by Ansible</td></tr>
       <tr><td>Local socket</td><td>root</td><td>The caller's user ID</td></tr>
+      <tr><td>Local socket for <code>upkeep-connect</code></td><td><code>upkeep-connect</code></td><td>The caller's user ID, <code>upkeep-connect</code>'s</td></tr>
     </table></div>
     <p>The output of every job and every agent's config are on the Upkeep server for a year. Upkeep can't know whether a
       script prints a password, so let scripts read secrets from a file and never print them.</p>
@@ -848,8 +851,8 @@ $ sudo upkeep-agent check-config
       <ol>
         <li>Quarantine it in the UI, and take its name out of its group's <code>members</code>.</li>
         <li>Put its name in <code>upkeep_revoked_agents</code>, and run the play on all machines. It revokes both its
-          certificates, leaves it out, and gives every other machine the new CRL. From then on no member takes its lease
-          messages. Commit <code>upkeep_ca_dir</code>.</li>
+          certificates, leaves it out, and gives every other machine the new CRL, and restarts its agent, which reads the
+          CRL when it starts. From then on no member takes its lease messages. Commit <code>upkeep_ca_dir</code>.</li>
         <li>Rebuild it. Only then take its name off the list, and run the play again. Until then the list is what keeps
           it from getting new certificates, as root on it can make new keys. The CA signs nothing for its old keys.</li>
       </ol></li>
@@ -880,7 +883,7 @@ $ sudo upkeep-agent check-config
     <tr><td>Groups in the agent <span class="tag built">done</span></td><td>The lease around a run, the peer and shared checks, and taking the lease by hand</td></tr>
     <tr><td>Certificates <span class="tag built">done</span></td><td>The CA on the controller, each agent's two keys, made on the machine, and revoking</td></tr>
     <tr><td>The stream <span class="tag">built</span></td><td>An Upkeep server that passes lease messages on, and <code>upkeep-connect</code>, which keeps the stream to it and isn't root. Nothing installs them until <i>Installed and tried</i></td></tr>
-    <tr><td>The agent on the wire</td><td>The agent's lease messages through <code>upkeep-connect</code>, signed and checked</td></tr>
+    <tr><td>The agent on the wire <span class="tag">built</span></td><td>The agent's lease messages through <code>upkeep-connect</code>, signed and checked. Nothing installs <code>upkeep-connect</code> until <i>Installed and tried</i></td></tr>
     <tr><td>Installed and tried</td><td>The Ansible role for the server, <code>upkeep-connect</code> on every agent, and trials with machines that are cut off</td></tr>
     <tr><td>Metrics, the first pair</td><td>Alerts, and the trial on two load balancers</td></tr>
     <tr><td>Runs, schedules, UI</td><td>Jobs requested by name with live output; schedules; the UI</td></tr>

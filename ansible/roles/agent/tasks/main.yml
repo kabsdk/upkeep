@@ -248,14 +248,19 @@
       changed_when: false
       check_mode: false
       failed_when: false
-    - name: Start the agent, and restart it if its program, config or service changed
+    # The agent reads its certificates, CA and CRL when it starts. In check mode they aren't installed, so its status can't
+    # say that they changed. Only a line that begins with Changed: counts: the others may hold what the Upkeep server said.
+    - name: Start the agent, and restart it if its program, config, service, certificates, CA or CRL changed
       ansible.builtin.systemd_service:
         name: upkeep-agent.service
         daemon_reload: true
         enabled: true
         state: >-
           {{ 'restarted' if _upkeep_agent_program is changed or _upkeep_agent_written is changed or _upkeep_agent_unit is changed
-             or _upkeep_agent_status.rc != 0 or 'Changed:' in _upkeep_agent_status.stdout else 'started' }}
+             or _upkeep_agent_trust | default({}) is changed or _upkeep_agent_would_ask | default({}) is changed
+             or _upkeep_agent_status.rc != 0
+             or _upkeep_agent_status.stdout_lines | default([]) | select('match', 'Changed:') | list | length > 0
+             else 'started' }}
     - name: Check that the agent answers
       ansible.builtin.command: /usr/bin/upkeep status
       changed_when: false

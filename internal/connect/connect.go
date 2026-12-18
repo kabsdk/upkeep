@@ -86,9 +86,10 @@ type client struct {
 	told *link.State // what the agent was told last
 }
 
-// Run serves the agent on its socket until the agent ends the connection, or ctx ends. It says why it ended.
-func Run(ctx context.Context, agent net.Conn, log *slog.Logger) error {
-	return (&client{agent: agent, log: log, now: time.Now}).run(ctx)
+// Run serves the agent on its socket until the agent ends the connection, or ctx ends. It says why it ended. now is the
+// clock by which certificates are checked: time.Now, but for a test.
+func Run(ctx context.Context, agent net.Conn, log *slog.Logger, now func() time.Time) error {
+	return (&client{agent: agent, log: log, now: now}).run(ctx)
 }
 
 func (c *client) run(ctx context.Context) error {
@@ -101,7 +102,8 @@ func (c *client) run(ctx context.Context) error {
 	r := link.NewReader(c.agent, link.ToConnect, link.KindSettings|link.KindLease)
 	m, err := r.Read()
 	if errors.Is(err, io.EOF) {
-		return errors.New("the agent ended the connection before it sent the settings")
+		return errors.New("the agent ended the connection before it sent the settings. It takes only user " + link.User +
+			", and its journal says why")
 	}
 	if err != nil {
 		return fmt.Errorf("the agent: %w", err)
@@ -159,7 +161,7 @@ func (c *client) read(r *link.Reader, settings chan *link.Settings, leases chan 
 		m, err := r.Read()
 		if err != nil {
 			if errors.Is(err, io.EOF) {
-				err = errors.New("the agent ended the connection")
+				err = errors.New("the agent ended the connection, and its journal says why")
 			} else {
 				err = fmt.Errorf("the agent: %w", err)
 			}

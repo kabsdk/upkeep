@@ -8,12 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"log/slog"
 	"net"
 	"os"
 	"os/user"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -52,31 +50,7 @@ const (
 )
 
 // listen makes the local socket, for root alone. The engine's lock says that no other agent uses the old one.
-func listen(path string) (*net.UnixListener, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, err
-	}
-	switch fi, err := os.Lstat(path); {
-	case errors.Is(err, fs.ErrNotExist):
-	case err != nil:
-		return nil, err
-	case fi.Mode().Type() != fs.ModeSocket:
-		return nil, fmt.Errorf("%s is there already, and isn't a socket", path)
-	default:
-		if err := os.Remove(path); err != nil {
-			return nil, err
-		}
-	}
-	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
-	if err != nil {
-		return nil, err
-	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		l.Close()
-		return nil, err
-	}
-	return l, nil
-}
+func listen(path string) (*net.UnixListener, error) { return listenFor(path, 0o600, -1) }
 
 // engine is what the server asks of a jobs.Engine.
 type engine interface {
@@ -97,6 +71,8 @@ type server struct {
 	root   uint32 // the only user ID that may ask: 0, but for a test
 	// changed says what has changed on the disk since the agent started.
 	changed func() string
+	// connection says how it is with the stream to the Upkeep server.
+	connection func() Connection
 }
 
 // serve takes connections until ctx ends. Then it closes the socket.
@@ -146,7 +122,12 @@ func (s *server) answer(ctx context.Context, conn *net.UnixConn) {
 			_ = to.Encode(Message{Kind: Refused, Text: err.Error()})
 			return
 		}
-		_ = to.Encode(Message{Kind: State, At: time.Now(), Status: &Status{st, s.changed()}})
+		var c *Connection
+		if s.connection != nil {
+			now := s.connection()
+			c = &now
+		}
+		_ = to.Encode(Message{Kind: State, At: time.Now(), Status: &Status{st, s.changed(), c}})
 		return
 	}
 	if slices.Contains([]string{DoRun, DoUnblock, DoTake, DoRelease}, req.Do) {

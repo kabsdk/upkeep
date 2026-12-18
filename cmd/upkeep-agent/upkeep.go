@@ -274,9 +274,18 @@ func showStatus(to io.Writer, s agent.Status) {
 	if len(s.Blocked) > 0 && (s.Running == nil || s.Running.Unblocks == nil) {
 		fmt.Fprintln(to, "          "+jobs.ThenUnblock)
 	}
+	if c := s.Server; c != nil && c.Up {
+		fmt.Fprintf(to, "Server:   connected since %s\n", at(c.Since))
+	} else if c != nil {
+		fmt.Fprintf(to, "Server:   not connected since %s: %s\n", at(c.Since), plain(c.Why))
+	}
 	if s.Lease != nil {
-		for i, l := range leaseLines(*s.Lease, s.Blocked) {
-			fmt.Fprintln(to, []string{"Lease:    ", "          "}[min(i, 1)]+l)
+		l := *s.Lease
+		if c := s.Server; c != nil && l.Down == agent.NotConnected(c.Why) { // the line above says it
+			l.Down = ""
+		}
+		for i, line := range leaseLines(l, s.Blocked) {
+			fmt.Fprintln(to, []string{"Lease:    ", "          "}[min(i, 1)]+line)
 		}
 	}
 	if p := s.Reboot; p != nil {

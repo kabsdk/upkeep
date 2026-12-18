@@ -750,8 +750,9 @@ nobody, and keeps asking the machine whose lease it is. How it works in full is 
 `upkeep-connect` is a process of its own, with a user of its own. It keeps the stream to
 the Upkeep server, and hands messages to the agent over a local socket,
 `/run/upkeep/connect.sock`. The agent takes from it what the Upkeep server may say and
-nothing else: start this job, abort this run, this output is stored, a lease message from
-another member, and a new CRL, which the agent checks against the CA itself.
+nothing else: start this job, abort this run, this output is stored, and a lease message
+from another member. A new CRL was on this list until
+[decision 40](#40-the-agents-socket-for-upkeep-connect): it comes with the play.
 
 - **Why:** the agent runs as root. If it also spoke TLS, HTTP/2 and protobuf to a server
   that may be hijacked, one hole in any of those would be root on every machine, and "the
@@ -882,8 +883,10 @@ step. It warned before. On a single it still warns.
 
 1. **At once:** an admin quarantines the agent in the UI. The Upkeep server
    drops its stream and refuses it.
-2. **Then:** a playbook adds the certificates to the CRL, signs it and writes
-   it everywhere. The Upkeep server passes it on at once; it can't forge one.
+2. **Then:** a playbook adds the certificates to the CRL, signs it, writes it
+   everywhere and restarts the agents, which read it when they start. Changed by
+   [decision 40](#40-the-agents-socket-for-upkeep-connect): the Upkeep server
+   doesn't pass it on.
 3. **After:** no member takes its lease messages. So nobody in its group goes down
    until it has new certificates or is out of `members`.
 4. **Rebuild:** new keys and certificates under the same name.
@@ -943,7 +946,8 @@ Proposed with increment 6. It answers open question 6, and says how decision 15 
 - **The CRL comes only from the CA.** A member without one takes no lease messages. Its
   `next_update` doesn't count: a machine that Ansible hasn't reached for a while still
   knows what was revoked up to then, and goes on working. A newer one comes with the next
-  play, and from increment 7 through the Upkeep server too.
+  play, which restarts the agent. Not through the Upkeep server, as this said at first:
+  the agent reads it only when it starts ([decision 40](#40-the-agents-socket-for-upkeep-connect)).
 - **A lease message is taken only as an agent writes it.** Its body must be exactly what
   the sender's agent would write for what it says. A reader in another language could
   otherwise read another sender out of the same signed bytes.
@@ -1003,6 +1007,59 @@ Proposed with increment 7a. It answers open question 5.
     80 seconds.
   - JSON messages over gRPC, without generated code. Simpler to build, but not the usual
     way to write a gRPC service, and the next reader expects that.
+
+### 40. The agent's socket for upkeep-connect
+
+Proposed with increment 7b. The owner agreed to its three choices on 2026-12-18: the
+socket and how its caller is checked, certificates read when the agent starts, and a lease
+message that doesn't open dropped and logged. The rest came from the reviews of 7b, and is
+proposed until 7b is merged.
+
+- **`/run/upkeep/connect.sock`, `root:upkeep-connect`, mode 0660,** in `/run/upkeep`, mode
+  0711. Others can go through the directory, but not list it, and only root and the group
+  can open the socket. Root's own socket stays 0600 beside it.
+- **The caller's user ID is the credential** (decision 19). The agent takes a caller only
+  if the kernel says that it is user `upkeep-connect` (`SO_PEERCRED`). One that is only in
+  the group is refused, and the journal says so. The file modes are a second fence.
+- **Without that user and its group there is no socket,** nor when either has ID 0, which
+  is root's. The agent runs root's jobs all the same, and `upkeep status` and the journal
+  say why it can't connect. It looks for them when it starts, and again for each caller:
+  one that was made anew may have other IDs, and its old ones another user. Then the caller
+  is refused, and `upkeep status` asks for a restart in its `Changed:` line.
+- **The agent gives `upkeep-connect` its settings** when it connects: the names, the
+  address, the timings, the connection's certificate and key, the CA and the CRL, as the
+  agent read them when it started. After a new certificate, CA or CRL, `upkeep status`
+  asks for a restart in its `Changed:` line, as after a new config.
+- **`upkeep-connect` never gets the key for lease messages,** whatever is in the files. The
+  agent gives it a key only with a certificate for that key, for the connection alone, and
+  never one that is the lease key or the lease certificate's. Else it gives neither, and
+  `upkeep status` says why.
+- **The agent seals each lease message it sends,** with its lease key, and opens each one
+  it gets, with the CA and the CRL. One that doesn't open is dropped. Every 30 seconds the
+  journal says how many were dropped, and why the last one was. So a hijacked server or
+  `upkeep-connect` can drop, delay or repeat lease messages, as decision 31 allows for,
+  and can't make one. The agent opens 20 a second at most, after a burst of 100, as the
+  server takes from each agent; the rest are dropped unopened.
+- **What the clock and the CRL say of the agent's own lease certificate** is looked at
+  each time it is used, not only when the agent starts. A clock that was wrong at boot
+  doesn't keep the machine out of its group once it is right.
+- **A caller that is refused is logged,** with its PID, for the first 10 a minute. The rest
+  are counted, and the journal says how many every 30 seconds.
+- **A newer connection of `upkeep-connect` takes the place of the older one,** as after it
+  restarts. The journal says so with both PIDs: if it repeats, two of them run.
+- **It replaces** the new CRL that `upkeep-connect` was to hand over in decision 32, and
+  that the Upkeep server was to pass on in decisions 16 and 38. The CRL comes with the play,
+  and the play restarts the agent.
+- **Why:** the socket is the one way from `upkeep-connect` into the root process. A user
+  ID is checked by the kernel, and can't be passed on as a file's group can.
+- **Rejected:**
+  - systemd's `DynamicUser` for `upkeep-connect`. There is no user to make, but its user
+    ID changes, so the agent would have to look at the caller's unit instead.
+  - Trusting the group alone. Any process that is given the group could then pose as
+    `upkeep-connect`.
+  - Reading a new certificate, CA or CRL while the agent runs. That is more code in the
+    root process for something that happens about once a year, and a restart is safe at
+    any time.
 
 ## Still open
 
