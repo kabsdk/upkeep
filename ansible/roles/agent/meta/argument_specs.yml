@@ -46,6 +46,8 @@ argument_specs:
         description:
           - The agent's full DNS name, in lower case, such as ldap01.infra.example.com. It is the agent's name everywhere
             in Upkeep and must match its certificate. It is never read from the machine.
+          - On the server's machine it is upkeep_server_name, and the role refuses another, so that revoking the name
+            revokes the agent's certificates too.
       upkeep_server_name:
         type: str
         required: true

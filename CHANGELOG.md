@@ -4,6 +4,13 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+- The container trial, `make trial`: the Upkeep server and a group of three, installed by the play in containers with
+  systemd. Its members are killed, shut down, restored from older copies of their disks, and cut off from the server and
+  from each other, and their agents and the server are killed: each case once, and then at random. A witness outside the
+  machines checks after each of those that no two members were down at once, and that no machine shut down by itself
+  while it wasn't down.
+- The server's machine can be an agent too, with the server's name: the collection's two roles on one machine. Both
+  refuse its agent under another name, so that revoking the name revokes all of its certificates.
 - The collection installs the Upkeep server (the role `kabsdk.upkeep.server`), and `upkeep-connect` on every agent. A
   test installs a server and two agents of one group in containers, and checks that they take the lease in turn.
 - `upkeep-server certificates`: how it is with the server's certificate, until when it is good, and whether the CA has

@@ -1,0 +1,12 @@
+# What the other members' peer checks ask: it answers while the machine is on and on their network, whatever the job
+# does. So a member that the lease lets go by mistake isn't held back by its peer check, and the witness sees it.
+[Unit]
+Description=The trial's answer to the peer checks
+After=network.target
+
+[Service]
+DynamicUser=yes
+ExecStart=/usr/bin/python3 -m http.server 8081 --directory /usr/share/trial-web
+
+[Install]
+WantedBy=multi-user.target

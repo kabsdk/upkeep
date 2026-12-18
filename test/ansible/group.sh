@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # The group's test: the Upkeep server and two agents of one group, each a container with systemd on one network, all
-# installed by the play with Upkeep's CA, as people install them.
+# installed by the play with Upkeep's CA, as people install them. The server's machine is an agent too, a single.
 #   1. The first run installs all three. The server runs as its own user with a certificate for its name, and takes the
-#      two agents in the inventory group upkeep_agents. Each agent's upkeep-connect connects it.
+#      three agents in the inventory group upkeep_agents, itself too. Each agent's upkeep-connect connects it.
 #   2. A job of the group on web01 takes the lease with web02's yes, through the server. While it runs, web02's run of
 #      the same job can't have the lease, and is deferred. Once web01's is over, web02's next run takes it.
 #   3. A second run changes nothing, on any of the three.
 #   4. A new list of agents or a setting restarts the server, --check says so first, and so does a run after one that
-#      was cut off before the restart. The settings can't set what the role writes.
+#      was cut off before the restart. The settings can't set what the role writes, and the server's agent can't have
+#      another name.
 #   5. A revoked agent: the play leaves it out, and the server ends its stream without a restart.
-#   6. A revoked server: the play leaves it out, and asks it for nothing, also once its files are gone. The agents
+#   6. A revoked server: both plays leave it out, and ask it for nothing, also once its files are gone. The agents
 #      take it as the server no more.
 # Usage: test/ansible/group.sh (make ansible-test). KEEP=1 leaves the containers running.
 set -euo pipefail
@@ -73,20 +74,30 @@ all:
         upkeep_server_binary: $repo/bin/upkeep-server
     upkeep_agents:
       hosts:
-        web01.test.example: {ansible_host: $net-web01}
-        web02.test.example: {ansible_host: $net-web02}
+        upkeep.test.example:
+          ansible_host: $net-upkeep
+          upkeep_agent_jobs:
+            patch:
+              steps:
+                - {name: check, run: [/usr/libexec/upkeep/checks/ok]}
       vars:
         upkeep_agent_binary: $repo/bin/upkeep-agent
         upkeep_connect_binary: $repo/bin/upkeep-connect
-        upkeep_agent_group:
-          name: web
-          members: [web01.test.example, web02.test.example]
-          peer_check: []
-        upkeep_agent_jobs:
-          patch:
-            steps:
-              - {name: patch, lease: true, run: [/usr/libexec/upkeep/jobs/slow]}
-              - {name: post-check, lease: true, run: [/usr/libexec/upkeep/checks/ok], retry: {every: 1s, for: 1m, stable: 0s}}
+      children:
+        web:
+          hosts:
+            web01.test.example: {ansible_host: $net-web01}
+            web02.test.example: {ansible_host: $net-web02}
+          vars:
+            upkeep_agent_group:
+              name: web
+              members: [web01.test.example, web02.test.example]
+              peer_check: []
+            upkeep_agent_jobs:
+              patch:
+                steps:
+                  - {name: patch, lease: true, run: [/usr/libexec/upkeep/jobs/slow]}
+                  - {name: post-check, lease: true, run: [/usr/libexec/upkeep/checks/ok], retry: {every: 1s, for: 1m, stable: 0s}}
 EOI
 play() { # play LOG [ansible-playbook args]
 	local log=$1
@@ -125,15 +136,16 @@ modes=$(on upkeep stat -c '%U:%G %a' /etc/upkeep/tls/server.key /etc/upkeep/tls/
 root:root 644
 root:root 644" ] || fail "1: the server's key, certificate or config: $modes"
 out=$(on upkeep upkeep-server check-config) || fail "1: the server's check-config said: $out"
-grep -q '^  agents  2$' <<<"$out" || fail "1: the server's check-config said: $out"
+grep -q '^  agents  3$' <<<"$out" || fail "1: the server's check-config said: $out"
 out=$(on upkeep upkeep-server certificates) || fail "1: upkeep-server certificates said: $out"
 grep -q 'server.pem, for the Upkeep server: good until ' <<<"$out" || fail "1: upkeep-server certificates said: $out"
 if grep -rq 'PRIVATE KEY' "$work/ca" "$work/1.log"; then fail "1: a key is on the controller, or in what Ansible says"; fi
-for m in web01 web02; do
+for m in web01 web02 upkeep; do
 	# The agents' play comes first, so upkeep-connect may wait up to reconnect_max, 60s, before it tries again.
 	until_ok "1: $m isn't connected" 90 says "$m" '^Server:   connected since '
 done
-ok "1: the play installs the server and two agents, and each agent is connected to the server"
+out=$(on upkeep upkeep run patch 2>&1) || fail "1: the server's own job didn't end well: $out"
+ok "1: the play installs the server, which is an agent too, and two agents, and each agent is connected to the server"
 
 # 2. The lease, through the server.
 on web01 sh -c 'upkeep run patch >/tmp/run.out 2>&1; echo $? >/tmp/run.code' &
@@ -183,7 +195,7 @@ restarts "$work/4c.log" || { cat "$work/4c.log"; fail "4: check mode doesn't say
 [ "$(spid)" = "$was" ] || fail "4: check mode restarted the server"
 play "$work/4.log" -i "$work/more.yml" --limit upkeep.test.example || { cat "$work/4.log"; fail "4: the run with a new list failed"; }
 restarts "$work/4.log" && [ "$(spid)" != "$was" ] || { cat "$work/4.log"; fail "4: the server wasn't restarted for its new list"; }
-on upkeep upkeep-server check-config | grep -q '^  agents  3$' || fail "4: the new list isn't in server.yaml"
+on upkeep upkeep-server check-config | grep -q '^  agents  4$' || fail "4: the new list isn't in server.yaml"
 # The settings set the rest of server.yaml, and the port check follows listen. Not what the role writes itself.
 was=$(spid)
 play "$work/4l.log" -i "$work/more.yml" --limit upkeep.test.example -e '{"upkeep_server_settings": {"listen": "0.0.0.0:8443"}}' ||
@@ -194,6 +206,18 @@ for bad in '{"name": "other.test.example"}::upkeep_server_settings sets name' '{
 	if play "$work/4b.log" --limit upkeep.test.example --check -e "{\"upkeep_server_settings\": ${bad%%::*}}"; then fail "4: settings passed: ${bad%%::*}"; fi
 	grep -q "${bad##*::}" "$work/4b.log" || { cat "$work/4b.log"; fail "4: no message for settings ${bad%%::*}"; }
 done
+# The server's agent has the server's name, so that revoking it revokes all. The agents' play refuses another first, and
+# the server's role too, in a playbook that runs it alone.
+other='{"upkeep_agent_name": "other.test.example"}'
+if play "$work/4n.log" --limit upkeep.test.example --check -e "$other"; then fail "4: the server's agent took another name"; fi
+grep -q "upkeep.test.example is the Upkeep server, and its agent's name would be other.test.example" "$work/4n.log" ||
+	{ cat "$work/4n.log"; fail "4: no message from the agent role for the server's agent under another name"; }
+printf -- '- hosts: upkeep_servers\n  become: true\n  gather_facts: false\n  roles: [kabsdk.upkeep.server]\n' >"$work/server.yml"
+if ansible-playbook -i "$work/inventory.yml" "$work/server.yml" -e "@$work/ca.yml" --check -e "$other" >"$work/4n.log" 2>&1; then
+	fail "4: the server's role took its agent under another name"
+fi
+grep -q "upkeep.test.example is the Upkeep server and an agent too, and its agent's name is other.test.example" "$work/4n.log" ||
+	{ cat "$work/4n.log"; fail "4: no message from the server role for its agent under another name"; }
 # A run that was cut off after it wrote the list and settings back, and before the restart: the next one restarts the
 # server all the same.
 was=$(spid)
@@ -219,6 +243,7 @@ grep -q 'web02.test.example is in upkeep_revoked_agents: its certificates are re
 [ "$(spid)" = "$was" ] || fail "5: the server was restarted for a new CRL"
 until_ok "5: web02 is still connected" 90 lacks web02 '^Server:   connected since '
 until_ok "5: web01 isn't connected" 90 says web01 '^Server:   connected since '
+until_ok "5: the server's agent isn't connected" 90 says upkeep '^Server:   connected since '
 ok "5: a revoked agent is left out, and the server ends its stream without a restart"
 
 # 6. A revoked server.
@@ -226,12 +251,17 @@ revoked='{"upkeep_revoked_agents": ["web02.test.example", "upkeep.test.example"]
 play "$work/6.log" -e "$revoked" || { cat "$work/6.log"; fail "6: the run that revokes the server failed"; }
 grep -q 'upkeep.test.example is in upkeep_revoked_agents: its certificate is revoked, and the play leaves it out' "$work/6.log" ||
 	{ cat "$work/6.log"; fail "6: no message for the revoked server"; }
+grep -q 'upkeep.test.example is in upkeep_revoked_agents: its certificates are revoked, and the play leaves it out' "$work/6.log" ||
+	{ cat "$work/6.log"; fail "6: no message for the revoked server's agent"; }
 until_ok "6: web01 still takes upkeep.test.example as the server" 90 lacks web01 '^Server:   connected since '
 # Whoever has the machine deletes its files, so that it would ask for new ones.
-on upkeep rm /etc/upkeep/tls/server.pem /etc/upkeep/tls/server.key
+on upkeep rm /etc/upkeep/tls/server.pem /etc/upkeep/tls/server.key /etc/upkeep/tls/agent.pem /etc/upkeep/tls/agent.key \
+	/etc/upkeep/tls/lease.pem /etc/upkeep/tls/lease.key
 play "$work/6b.log" -e "$revoked" || { cat "$work/6b.log"; fail "6: the run without the server's files failed"; }
 signed=$(find "$work/ca/issued/upkeep.test.example" -name '*.pem' 2>/dev/null | wc -l)
 [ "$signed" = 0 ] || fail "6: the CA signed $signed certificates for the revoked server"
-on upkeep test ! -e /etc/upkeep/tls/server.key || fail "6: the play asked the revoked server for a key"
-ok "6: a revoked server is left out, gets nothing, and the agents take it as the server no more"
+for key in server agent lease; do
+	on upkeep test ! -e "/etc/upkeep/tls/$key.key" || fail "6: the play asked the revoked server for a key: $key.key"
+done
+ok "6: a revoked server and its agent are left out, get nothing, and the agents take it as the server no more"
 echo "all $pass passed"

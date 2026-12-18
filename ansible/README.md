@@ -267,6 +267,11 @@ jobs all the same, and connects once the server is there.
   agent ends that agent's connection without a restart.
 - Like the agent's, a new server program is run once before it is installed, to see whether it can use the new config,
   and the server checks every new config before it replaces the old one.
+- **The server's machine can be an agent too,** with jobs of its own, such as its patch: put it in `upkeep_agents` as well,
+  as a single. Both roles give it the same CA and CRL, and its agent connects to the server on the same machine. Its agent
+  has the server's name, and both roles refuse another, so that revoking the name revokes both.
+- **A machine restored from a backup**, server or agent, has the backup's programs, config, certificates and CRL until the
+  play runs on it again. Run the play on it once it is back.
 - **A server that somebody broke into** is revoked like an agent: put `upkeep_server_name` in `upkeep_revoked_agents`, and
   run the play. The play leaves the server out and asks it for nothing, and the agents get the new CRL and take that
   machine as the server no more. Then rebuild it, or set up the server on another machine, and take the name off the list.

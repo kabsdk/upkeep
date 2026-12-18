@@ -784,8 +784,13 @@ $ sudo upkeep-agent check-config
       the CRL again by itself, and ends the stream of an agent that the CRL revokes. <code>sudo upkeep-server
       check-config</code> checks its config and files, and <code>sudo upkeep-server certificates</code> says until when
       its certificate is good.</p>
-    <p>A server that somebody broke into is revoked like an agent: its name in <code>upkeep_revoked_agents</code>. The
-      play then leaves it out and asks it for nothing, and the agents get the new CRL and take that machine as the server
+    <p>The server's machine can be an agent too, with jobs of its own, such as its patch: put it in
+      <code>upkeep_agents</code> as well, as a single. Both roles give it the same CA and CRL, and its agent connects to
+      the server on the same machine. Its agent has the server's name, and both roles refuse another, so that revoking the
+      name revokes both. A machine restored from a backup has the backup's programs, config and CRL until the play runs on
+      it again: run it once the machine is back.</p>
+    <p>A server that somebody broke into is revoked like an agent: its name in <code>upkeep_revoked_agents</code>, which
+      revokes its agent too, if it is one. The play then leaves it out and asks it for nothing, and the agents get the new CRL and take that machine as the server
       no more.</p>
     <div class="tw"><table>
       <tr><th>Variable</th><th>Meaning</th></tr>
@@ -928,7 +933,7 @@ $ sudo upkeep-agent check-config
     <tr><td>The stream <span class="tag">built</span></td><td>An Upkeep server that passes lease messages on, and <code>upkeep-connect</code>, which keeps the stream to it and isn't root</td></tr>
     <tr><td>The agent on the wire <span class="tag">built</span></td><td>The agent's lease messages through <code>upkeep-connect</code>, signed and checked</td></tr>
     <tr><td>Installed <span class="tag">built</span></td><td>The Ansible role for the server, and <code>upkeep-connect</code> on every agent, tested with a server and two agents of one group</td></tr>
-    <tr><td>Tried</td><td>Trials with machines that are killed, restored from an older copy, and cut off</td></tr>
+    <tr><td>Tried <span class="tag">built</span></td><td>Trials with machines that are killed, restored from an older copy, and cut off</td></tr>
     <tr><td>Metrics, the first pair</td><td>Alerts, and the trial on two load balancers</td></tr>
     <tr><td>Runs, schedules, UI</td><td>Jobs requested by name with live output; schedules; the UI</td></tr>
     <tr><td>Packages and install</td><td><code>.rpm</code> and <code>.deb</code> packages, and a playbook that installs everything</td></tr>

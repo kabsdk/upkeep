@@ -1,0 +1,56 @@
+---
+# The trial's playbook: three agents of one group, each with a service that the group's job takes down, and the Upkeep
+# server, whose machine is an agent too, a single. The agents come first, as in the group test: when the server is down,
+# ansible-playbook ends at its play.
+- name: The agents
+  hosts: upkeep_agents
+  become: true
+  gather_facts: false
+  pre_tasks:
+    - name: Create the trial's directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop: [/usr/libexec/trial, /usr/share/trial-web]
+    - name: Install the trial's scripts
+      ansible.builtin.copy:
+        src: "{{ item }}"
+        dest: /usr/libexec/trial/{{ item }}
+        owner: root
+        group: root
+        mode: "0755"
+      loop: [boot, halt, stop, check]
+    - name: Install the trial's units
+      ansible.builtin.copy:
+        src: "{{ item }}"
+        dest: /etc/systemd/system/{{ item }}
+        owner: root
+        group: root
+        mode: "0644"
+      loop: [trial-machine.service, trial-web.service, trial-peer.service]
+    - name: Install the service's page
+      ansible.builtin.copy:
+        content: "up\n"
+        dest: /usr/share/trial-web/index.html
+        owner: root
+        group: root
+        mode: "0644"
+    - name: Give the machine a boot ID of its own, and serve the page and the peer checks' answer
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+        daemon_reload: true
+      loop: [trial-machine.service, trial-web.service, trial-peer.service]
+  roles:
+    - kabsdk.upkeep.agent
+
+- name: The Upkeep server
+  hosts: upkeep_servers
+  become: true
+  gather_facts: false
+  roles:
+    - kabsdk.upkeep.server

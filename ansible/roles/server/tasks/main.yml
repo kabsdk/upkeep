@@ -37,6 +37,19 @@
       upkeep_agent_name. Put the agents in it, or set upkeep_server_agents_group to the group they are in.
     quiet: true
 
+# The CA knows a machine by one name, and revoking that name revokes all of its certificates. The agent role checks this
+# too, as its play comes first.
+- name: Check that the server's machine, if it is an agent too, has the server's name as an agent
+  ansible.builtin.assert:
+    that: >-
+      inventory_hostname not in groups[upkeep_server_agents_group]
+      or upkeep_agent_name | default(inventory_hostname) == upkeep_server_name
+    fail_msg: >-
+      {{ inventory_hostname }} is the Upkeep server and an agent too, and its agent's name is
+      {{ upkeep_agent_name | default(inventory_hostname) }}. Give its agent the server's name, {{ upkeep_server_name }}: a
+      machine has one name, so that revoking it revokes all of its certificates.
+    quiet: true
+
 - name: Make the server's group
   ansible.builtin.group:
     name: upkeep-server

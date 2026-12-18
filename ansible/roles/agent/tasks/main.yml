@@ -1,4 +1,15 @@
 ---
+# The CA knows a machine by one name, and revoking that name revokes all of its certificates. The server's machine as an
+# agent under another name would keep the agent's certificates when the server is revoked.
+- name: Check that the server's machine, as an agent, has the server's name
+  ansible.builtin.assert:
+    that: inventory_hostname != upkeep_server_name | default('') or upkeep_agent_name == upkeep_server_name
+    fail_msg: >-
+      {{ inventory_hostname }} is the Upkeep server, and its agent's name would be {{ upkeep_agent_name }}. Give it the
+      server's name: leave upkeep_agent_name out for this host, or set it to {{ upkeep_server_name }}. A machine has one
+      name, so that revoking it revokes all of its certificates.
+    quiet: true
+
 - name: Check that the settings don't set what the role writes itself
   ansible.builtin.assert:
     that: upkeep_agent_settings | default({}, true) | list | intersect(_upkeep_agent_reserved) | length == 0

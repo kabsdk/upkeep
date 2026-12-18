@@ -1,0 +1,3 @@
+#!/bin/sh
+# At a shutdown or reboot in order, the witness hears of it. A power cut writes nothing.
+echo "$(hostname -s) halt $(date +%T.%3N)" >>/witness/log

@@ -1,0 +1,11 @@
+# The trial's service, which the group's job takes down and starts again.
+[Unit]
+Description=The trial's service
+After=network.target
+
+[Service]
+DynamicUser=yes
+ExecStart=/usr/bin/python3 -m http.server 8080 --directory /usr/share/trial-web
+
+[Install]
+WantedBy=multi-user.target

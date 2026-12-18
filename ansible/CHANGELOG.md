@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The server's machine can be an agent too: the `agent` and `server` roles on one machine, tested by the group test and
+  the container trial, whose second runs change nothing there either. Its agent has the server's name: both roles fail
+  on another, so that revoking the name revokes all of its certificates.
 - **The `agent` role needs `upkeep_connect_binary` now:** the program `upkeep-connect`, from `make build`. The role installs
   it with its own service and user, `upkeep-connect`, and restarts the agent and it when the program of either changes.
 - The `server` role: installs `upkeep-server` on one machine, writes `/etc/upkeep/server.yaml` with the agents of the

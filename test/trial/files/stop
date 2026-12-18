@@ -1,0 +1,14 @@
+#!/bin/sh
+# The group's job takes the member down, and the witness hears of it first. The step works for as many seconds as
+# /run/trial/pause says before it stops the service, as a patch downloads before it restarts anything. While
+# /run/trial/hold is there, it then waits, so that the trial can do something to the machine meanwhile. With
+# /run/trial/reboot it asks for a reboot.
+set -eu
+echo "$(hostname -s) down $(date +%T.%3N)" >>/witness/log
+sleep "$(cat /run/trial/pause 2>/dev/null || echo 0)"
+systemctl stop trial-web.service
+while [ -e /run/trial/hold ]; do sleep 0.2; done
+if [ -e /run/trial/reboot ]; then
+	rm -f /run/trial/reboot
+	exit 10
+fi

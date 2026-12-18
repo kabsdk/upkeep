@@ -8,7 +8,7 @@ STATICCHECK ?= $(shell command -v staticcheck 2>/dev/null || ls $(HOME)/go/bin/s
 DOCS_PORT   ?= 8088
 GO_FILES     = $(shell find . -name '*.go' -not -path './.cache/*' -not -path './ansible/.ansible/*')
 
-.PHONY: build test vet fmt-check lint ansible-lint check ansible-test systemd-test docs proto
+.PHONY: build test vet fmt-check lint ansible-lint check ansible-test systemd-test trial docs proto
 
 build:
 	$(GO) build -trimpath -o bin/ ./cmd/...
@@ -49,6 +49,12 @@ systemd-test: build
 	bash test/systemd/run.sh
 	bash test/systemd/run.sh ubuntu:24.04
 	bash test/systemd/run.sh debian:13
+
+# The container trial: the server and a group of three, in containers with systemd, installed by the play. Its members
+# are killed, restored from older copies of their disks and cut off, each case once and then at random for TRIAL_MINUTES
+# (15), and no two may go down at once. About 35 minutes. TRIAL_SEED draws the same numbers again.
+trial: build
+	bash test/trial/run.sh
 
 # The documentation site, on loopback only.
 docs:

@@ -1096,6 +1096,16 @@ agents that stop between two writes, machines that go down, one that is restored
 root who takes the lease by hand. No two are ever down at once, and in the end each of
 them gets the lease.
 
+The container trial (`make trial`) does the same with the real programs, installed by the play
+in containers with systemd: the Upkeep server and a group of three, whose job stops a
+service and starts it again. It kills members and shuts them down, restores them from
+older copies of their disks, cuts them off from the server and from each other, and
+kills their agents and the server: each case of this chapter once, and then at random.
+The job's scripts write to a file outside the machines when a member goes down and when
+its closing check has passed, and each machine when it boots and shuts down. After each
+of those acts the trial reads that file: no two members were down at once, and no
+machine rebooted unless it was down. It keeps to what the lease relies on, above.
+
 The lease can't know everything. It is only as good as:
 
 - **The marks.** A step that takes the machine down without `lease: true` asks
