@@ -73,13 +73,23 @@ func Daemon(ctx context.Context, log *slog.Logger) error {
 	w := newWire(r.Config, r.Identity, strings.TrimSpace(string(boot)), log, time.Now)
 	ctx, stop := context.WithCancel(ctx)
 	h := new(hub)
-	e, err := jobs.Open(ctx, r.Config, runner.New(agentconfig.RunsDir, helper), log, h, w)
+	var e *jobs.Engine
+	var m *metrics
+	if r.Config.Metrics.Textfile != "" {
+		m = newMetrics(r.Config, r.Identity, agentconfig.Machine, log, func() jobs.Gauges { return e.Gauges() }, w)
+		h.changed = m.changed
+	}
+	e, err = jobs.Open(ctx, r.Config, runner.New(agentconfig.RunsDir, helper), log, h, w)
 	if err != nil {
 		stop()
 		return err
 	}
 	defer e.Close()
 	defer stop()
+	tidyTextfile(agentconfig.Machine, agentconfig.StateDir, r.Config.Metrics.Textfile, log)
+	if m != nil {
+		go m.run(ctx)
+	}
 	w.to(e.Member())
 	l, err := listen(agentconfig.Socket)
 	if err != nil {

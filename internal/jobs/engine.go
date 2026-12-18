@@ -56,6 +56,7 @@ type Engine struct {
 	mu    sync.Mutex
 	agent agentState // Current is a run that this process is busy with, until life ends
 	stuck string     // what keeps that run from going on, if anything does
+	dates map[string]Dates
 
 	aborts chan abortRequest // to the run that is going on
 	runs   sync.WaitGroup
@@ -147,6 +148,7 @@ func (e *Engine) carryOn() (err error) {
 	if err := e.read(); err != nil {
 		return err
 	}
+	e.date()
 	g := lease.Group{Members: []string{e.cfg.AgentName}} // a single is one too, so that all of this works the same there
 	if e.cfg.Group != nil {
 		g = lease.Group{Members: e.cfg.Group.Members, Block: e.cfg.Group.Hash()}
@@ -885,6 +887,7 @@ func (e *Engine) over(ctx context.Context, r *Run) {
 			a.block(current{r.ID, r.closing()}, r.Why, r.Ended)
 		}
 	}) {
+		e.succeeded(r)
 		v := r.verdict(time.Now(), left)
 		if l := e.lease.View().Mine; r.unblocked() && left == nil && l != nil && l.ByHand() {
 			v.Text += ". Root has the lease too, until sudo upkeep lease release"

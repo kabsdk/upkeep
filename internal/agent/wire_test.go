@@ -234,8 +234,8 @@ func TestWire(t *testing.T) {
 		strings.Contains(logged, "hasn't said yet") { // which it does at once, and that is logged
 		t.Fatal(logged)
 	}
-	if c := w.Connection(); !c.Up || c.Why != "" {
-		t.Fatalf("%+v", c)
+	if c, n := w.Connection(), w.Lost(); !c.Up || c.Why != "" || n != 0 {
+		t.Fatalf("%+v, lost %d times", c, n)
 	}
 	out := ask(a.name, b.name)
 	w.Send(out)
@@ -283,6 +283,9 @@ func TestWire(t *testing.T) {
 	if !strings.Contains(w.logs.String(), `msg="this machine isn't connected to the Upkeep server: upkeep-connect ended its connection to the agent"`) {
 		t.Fatal(w.logs)
 	}
+	if n := w.Lost(); n != 1 { // once, though it said why three times
+		t.Errorf("lost %d times", n)
+	}
 }
 
 // A newer connection of upkeep-connect takes the place of the older one.
@@ -308,6 +311,9 @@ func TestWireAgain(t *testing.T) {
 	if !strings.Contains(w.logs.String(), fmt.Sprintf("upkeep-connect connected again, as PID %d, and the agent ended the connection of PID %[1]d. "+
 		"If this repeats, two of them are running", os.Getpid())) {
 		t.Fatal(w.logs)
+	}
+	if n := w.Lost(); n != 1 {
+		t.Errorf("lost %d times", n)
 	}
 }
 

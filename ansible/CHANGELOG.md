@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The role test sets `metrics.textfile` in `upkeep_agent_settings`, in node_exporter's directory as Debian's packages
+  leave it, root's in a directory of another user's, and checks the file that the agent writes there. Then it takes the
+  setting out, and checks that the agent removed the file, and that a second run changes nothing. The role needs no new
+  setting for metrics.
 - The server's machine can be an agent too: the `agent` and `server` roles on one machine, tested by the group test and
   the container trial, whose second runs change nothing there either. Its agent has the server's name: both roles fail
   on another, so that revoking the name revokes all of its certificates.

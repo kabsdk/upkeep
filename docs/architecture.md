@@ -846,7 +846,8 @@ of every run, so a machine that changed under an unchanged config is found.
   a CA or CRL that can't be used, and the same key in both key files. Each says
   what it means until it is repaired: no connection, or no lease for the group. A
   machine that has none at all gets one warning. Also a metrics
-  directory that is missing or not root's, a directory above the
+  directory that is missing, or that the agent won't write to by the rules in
+  Monitoring, below, a directory in the metrics file's place, one above the
   installed config that others can write, and an argument that is a program,
   which may have been meant as a second command. Also a step with
   one try right after a reboot, and what looks like a forgotten `lease: true`:
@@ -965,7 +966,8 @@ group:
   refuses to connect with a certificate for any other name.
 - Every lease message has a hash of the sender's `group` block. If someone
   changes the block on one member, it and the others say no to each other, so
-  no member goes down until they agree again. The Upkeep server alerts.
+  no member goes down until they agree again. The alert
+  `UpkeepMembersDisagree` says so, from the agents' metrics.
 
 **What belongs in one group:** machines that mustn't be down together, whatever
 runs on them. If Kubernetes nodes keep their disks in Ceph, and a node of each
@@ -1243,8 +1245,9 @@ read, and never prints them.
 - **The agent itself restarts mid-job.** The command keeps running in its
   own unit. The agent finds it again when it starts, and carries on.
 - **A machine doesn't come back.** It answers nobody, so no other member goes
-  down too. An alert says so. If it is gone for good, take it out of the group: see
-  [Changing a group](#changing-a-group).
+  down too. node_exporter's alert says that it is down, and if it had the lease, the
+  others alert after 4 hours that they wait for that to end. If it is gone for good,
+  take it out of the group: see [Changing a group](#changing-a-group).
 - **A machine is rebuilt.** Ansible gives it new keys and certificates under the
   same name and revokes the old ones. Its peers need no change. If it had the lease
   when it was lost, it is blocked within minutes after it is back, until somebody has
@@ -1369,18 +1372,55 @@ or can't be read.
 
   The agent port serves only the agents' stream, and the people port never
   asks for a client certificate.
-- **Monitoring.** Each agent writes its own metrics for node_exporter's
-  textfile collector: blocked since, last success per job, the step it is in and
-  since when, and since when it has the lease.
-  - **Alerts:**
-    - the Upkeep server is down;
-    - an agent is lost;
-    - a run is stuck in a step;
+- **Monitoring** ([decisions 12 and 41](decisions.md)). Each agent writes its
+  own metrics for node_exporter's textfile collector, to `metrics.textfile`:
+  when it starts, after each event of a run, and every 30 seconds. It makes a
+  new file and puts it in place of the old one, so node_exporter never reads
+  half of it, and never writes through a link. The file's directory, and every
+  one above it, must be writable by its owner only. That owner may be another
+  user, as with node_exporter's directory, and may write metrics of their own
+  there anyway. A link on the way must be in a directory of root's alone.
+  Otherwise the agent writes nothing, and logs why once. The file is 0644, and
+  has no reasons, commands, output or people in it. When the setting is taken
+  out or names another file, the agent removes the one that it wrote before,
+  if that is still a file: `metrics.json` in its state directory notes which.
+  - **Metrics:**
+    - blocked since, for each job that blocked the agent;
+    - when each job last succeeded or had nothing to do, and when the agent
+      first had it, kept in `jobs.json` in its state directory. A run that
+      ends as reboot pending, and the run of an unblock, aren't successes;
+    - since when a reboot is pending, and for which step of which job;
+    - the step that runs now, since when, and its limit by its `timeout` and
+      `retry`, or for a reboot by `boot_timeout` and the peer checks;
+    - in a group, since when the machine has the lease, and the leases of
+      others that it has said yes to and hasn't heard are over;
+    - whether the agent is connected to the Upkeep server, since when, and how
+      many times it was cut off since it started;
+    - when its certificates expire;
+    - its name, version, server, group, and its group block's hash.
+
+    A job's label is `upkeep_job`, as Prometheus keeps `job` for its own.
+  - **Alerts:** `monitoring/alerts.yml`, Prometheus rules that read only these
+    metrics, so they work while the Upkeep server is down:
+    - the Upkeep server is down: none of its agents is connected to it;
+    - an agent is lost: it isn't connected while others are, or it hasn't
+      written its metrics for 5 minutes;
+    - an agent was cut off more than 10 times in an hour: a copy of the
+      machine may have its name and certificate, as the server lets the newer
+      stream of a name count;
+    - a run is stuck in a step: 30 minutes past the step's limit;
     - an agent is blocked;
-    - a job hasn't succeeded for N days;
-    - a group's members disagree;
-    - a member has had the lease for long, such as after work by hand;
-    - a certificate expires within 30 days.
+    - a job hasn't succeeded for 14 days, or since the agent first had it;
+    - a group's members disagree: their group blocks differ. It names each
+      member and its hash;
+    - a member has had the lease for 4 hours, such as after work by hand;
+    - members have waited 4 hours to hear that a lease is over, while the
+      member that had it doesn't say that it has it: one alert for each lease;
+    - a certificate expires within 30 days. Nothing renews the CA's.
+
+    The numbers are in the file, to change there. A machine that is off has no
+    metrics at all: that is node_exporter's own alert. The Upkeep server writes
+    no metrics yet, so its own certificate has no alert.
 - **UI.** Names, colours and times instead of sentences, and each kind of
   page looks like what it shows. Four lists in the side rail: Agents, Groups,
   Schedules, Activity.

@@ -63,6 +63,9 @@ type Files struct {
 	Now func() time.Time
 
 	unchecked bool // resolve only looks where a path leads, and checks no directory
+	// resolve checks directories as for node_exporter's: any user's, but writable by their owner only, and a link is
+	// followed only in a directory that is root's and writable by root only, as only root can have made it there.
+	anyOwner bool
 }
 
 func (f Files) now() time.Time {
@@ -233,6 +236,13 @@ func (f Files) resolve(path string, missingOK bool) (string, fs.FileInfo, error)
 			return "", nil, fmt.Errorf("%s: %v", show(next), err)
 		}
 		if fi.Mode()&fs.ModeSymlink != 0 {
+			if f.anyOwner {
+				rootOnly := f
+				rootOnly.anyOwner = false
+				if err := rootOnly.checkDir(cur); err != nil {
+					return "", nil, fmt.Errorf("%s is a symbolic link in a directory that isn't root's alone: %w", show(next), err)
+				}
+			}
 			if links++; links > maxLinks {
 				return "", nil, fmt.Errorf("%s: more than %d symbolic links on the way", show(path), maxLinks)
 			}
@@ -305,6 +315,24 @@ func (f Files) writableFile(path string, want fs.FileMode) error {
 	return nil
 }
 
+// MetricsDir checks the directory of the agent's metrics, and the ones on the way to it, before each time that the agent
+// writes there, and says where it really is. They may be another user's, as node_exporter's often are: Debian's package
+// gives /var/lib/prometheus to its own user. But each must be writable by its owner only, so that nobody else can put
+// another directory in its place, and a symbolic link on the way is followed only where only root can have made it. Then
+// the owners of these directories, and root, are the only ones who can change what the metrics say. The agent opens the
+// path that this returns without following any link, so that none can be put on the way after this.
+func (f Files) MetricsDir(dir string) (string, error) {
+	f.anyOwner = true
+	real, fi, err := f.resolve(dir, false)
+	switch {
+	case err != nil:
+		return "", err
+	case !fi.IsDir():
+		return "", fmt.Errorf("%s isn't a directory", show(real))
+	}
+	return real, f.checkDirInfo(real, fi)
+}
+
 // typeName says what type of file a mode is.
 func typeName(t fs.FileMode) string {
 	switch {
@@ -349,8 +377,10 @@ func (f Files) checkDirInfo(dir string, fi fs.FileInfo) error {
 	if !f.checked(dir) {
 		return nil
 	}
-	if err := f.owned("directory "+show(dir), fi); err != nil {
-		return err
+	if !f.anyOwner {
+		if err := f.owned("directory "+show(dir), fi); err != nil {
+			return err
+		}
 	}
 	if fi.Mode().Perm()&0o022 != 0 {
 		return fmt.Errorf("directory %s is writable by %s (mode %s); it must be writable by its owner only",

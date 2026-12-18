@@ -8,7 +8,7 @@ STATICCHECK ?= $(shell command -v staticcheck 2>/dev/null || ls $(HOME)/go/bin/s
 DOCS_PORT   ?= 8088
 GO_FILES     = $(shell find . -name '*.go' -not -path './.cache/*' -not -path './ansible/.ansible/*')
 
-.PHONY: build test vet fmt-check lint ansible-lint check ansible-test systemd-test trial docs proto
+.PHONY: build test vet fmt-check lint ansible-lint check ansible-test systemd-test trial alerts-test docs proto
 
 build:
 	$(GO) build -trimpath -o bin/ ./cmd/...
@@ -55,6 +55,11 @@ systemd-test: build
 # (15), and no two may go down at once. About 35 minutes. TRIAL_SEED draws the same numbers again.
 trial: build
 	bash test/trial/run.sh
+
+# The alerts in monitoring/alerts.yml, with promtool in a container: the agent's metrics as node_exporter reads them,
+# and each alert fires when it should and not before.
+alerts-test:
+	bash test/monitoring/run.sh
 
 # The documentation site, on loopback only.
 docs:

@@ -15,6 +15,7 @@ make check          # everything a pull request must pass: formatting, vet, stat
 make ansible-test   # the Ansible role on a container with systemd, run twice: the second run changes nothing
 make systemd-test   # commands, jobs and the agent's service against a real systemd, in a container
 make trial          # the container trial: a group of three killed, restored and cut off at random; no two down at once
+make alerts-test    # the alerts in monitoring/ with promtool, in a container, against the metrics that the agent writes
 make docs           # the documentation site on http://127.0.0.1:8088/
 ```
 
@@ -38,10 +39,11 @@ Nothing is pushed to `main` or `dev` directly.
 2. **Build.** Code with its tests, the Ansible change that deploys it, and the documents: `docs/architecture.md`,
    `docs/agent.yaml` when the config changes, `website/index.html` and a line under *Unreleased* in `CHANGELOG.md`.
 3. **Check.** `make check` passes, `make ansible-test` when the role changed, and `make systemd-test` when anything that
-   starts units did. `make trial` when the lease, the agent's runs or the connection changed, and before `dev` goes to
-   `main`. A failed trial prints `TRIAL_SEED`, and keeps the witness, each machine's journal and the play's logs in the
-   folder that it names. The same seed draws the same numbers at each tick, but what they lead to also depends on the
-   machines, so it repeats a run only as far as they are in the same state.
+   starts units did. `make alerts-test` when the metrics or the alerts changed. `make trial` when the lease, the agent's
+   runs or the connection changed, and before `dev` goes to `main`. A failed trial prints `TRIAL_SEED`, and keeps the
+   witness, each machine's journal and the play's logs in the folder that it names. The same seed draws the same numbers
+   at each tick, but what they lead to also depends on the machines, so it repeats a run only as far as they are in the
+   same state.
 4. **Review.** Three reviews, one per lens, as [CHANGE_REVIEW.md](CHANGE_REVIEW.md) describes. The author answers each
    finding in the pull request, and fixes the must-fixes.
 5. **Merge.** Once the must-fixes are in and `make check` passes, the increment is squashed onto `dev`, and

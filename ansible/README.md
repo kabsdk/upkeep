@@ -168,6 +168,21 @@ upkeep_agent_settings:
   reboot_limit: {window: "02:00-05:00"}
 ```
 
+**Metrics.** The agent writes its metrics for node_exporter's textfile collector, and `monitoring/alerts.yml` in the
+repository has the alerts that read them: take it from the same release as the collection. Set where, in the directory
+that node_exporter's `--collector.textfile.directory` names, as here for Debian's and Ubuntu's packages:
+
+```yaml
+upkeep_agent_settings:
+  metrics: {textfile: /var/lib/prometheus/node-exporter/upkeep.prom}
+```
+
+That directory, and each one above it, must be writable by its owner only, who may be another user, such as
+node_exporter's or Prometheus's; a link on the way must be in a directory of root's alone. Otherwise the agent writes
+nothing, and `check-config` warns, so the run shows it. Whoever owns a directory on the way can change what the file says,
+so keep them to root and node_exporter. Take the setting out, or name another file, and the agent removes the file that it
+wrote before.
+
 On a distribution that keeps the journal in memory, such as AlmaLinux, each reboot empties it, and with it the agent's log of
 who started which job. The role leaves that as it is, because it is a setting of the whole machine. To keep the journal:
 

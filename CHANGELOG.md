@@ -4,6 +4,21 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+- The agent writes its metrics to `metrics.textfile`, for node_exporter's textfile collector: when it starts, after each
+  event of a run, and every 30 seconds (decisions 12 and 41). Whether it is blocked and since when, when each job last
+  succeeded and when the agent first had it, a pending reboot, the step that runs now with its limit, the lease that the
+  machine has and those of others that it waits to hear are over, the connection to the Upkeep server, the
+  certificates' expiry, and the group block's hash. It puts a new file, mode 0644, in place of the old one, never through
+  a link, and writes nothing while a directory on the way may be written by others than its owner, or has a link in a
+  directory that isn't root's alone. Taking the setting out, or naming another file, removes the file that it wrote
+  before. `check-config` warns about a directory that it won't write to.
+- `monitoring/alerts.yml`: Prometheus rules for the alerts in the spec, from the agents' metrics alone: the server down, an
+  agent not connected or cut off again and again, an agent that stopped, a step stuck, an agent blocked, a job without a
+  success for 14 days, members whose group blocks differ, a lease held or waited for 4 hours, and a certificate that
+  expires within 30 days. `make alerts-test` checks them with `promtool`.
+- Two new files in the agent's state directory: `jobs.json`, when each job of the config was first known and last
+  succeeded, and `metrics.json`, which metrics file the agent wrote. An older agent leaves both alone, and `agent.json`
+  is as it was.
 - The container trial, `make trial`: the Upkeep server and a group of three, installed by the play in containers with
   systemd. Its members are killed, shut down, restored from older copies of their disks, and cut off from the server and
   from each other, and their agents and the server are killed: each case once, and then at random. A witness outside the

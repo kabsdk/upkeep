@@ -57,6 +57,7 @@ type hub struct {
 	last     []Message // of the last run, for somebody who comes later; without the oldest if there are too many
 	size     int       // of last
 	lost     int       // how many of its lines of output aren't in last any more
+	changed  func()    // after each event, if the agent writes metrics; set before the engine runs
 }
 
 // maxWaiting is how much may wait for somebody whose terminal is slow, and how much is kept of the last run, in bytes.
@@ -165,6 +166,9 @@ func (h *hub) Event(v jobs.Event) {
 		m.Folder = filepath.Join(agentconfig.RunsDir, from.String())
 	}
 	h.send(m)
+	if h.changed != nil {
+		h.changed()
+	}
 }
 
 func (h *hub) Output(run runner.RunID, _ int, l runner.Line) {

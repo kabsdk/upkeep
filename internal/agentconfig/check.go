@@ -773,12 +773,15 @@ func checkPaths(c *Config, f Files, r *Report) {
 		r.problem("metrics.textfile", "%s isn't a .prom file, which node_exporter reads", show(t))
 		return
 	}
-	if _, err := f.FS.Lstat(filepath.Dir(t)); errors.Is(err, fs.ErrNotExist) {
-		r.warn("metrics.textfile", "%s doesn't exist; the agent's metrics won't reach node_exporter until it does",
-			show(filepath.Dir(t)))
-	} else if err := f.writableFile(t, 0); err != nil {
-		// node_exporter's directory may belong to another user; the agent replaces the file, never writes into it.
-		r.warn("metrics.textfile", "%v; the agent replaces this file as root", about(t, err))
+	// node_exporter's directory may belong to another user: the agent only puts a new file in place of the old one there.
+	// The directories above it may not, as MetricsDir says when the agent writes.
+	dir := filepath.Dir(t)
+	if _, err := f.FS.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+		r.warn("metrics.textfile", "%s doesn't exist; the agent's metrics won't reach node_exporter until it does", show(dir))
+	} else if real, err := f.MetricsDir(dir); err != nil {
+		r.warn("metrics.textfile", "%v; the agent writes no metrics until that is repaired", about(t, err))
+	} else if fi, err := f.FS.Lstat(filepath.Join(real, filepath.Base(t))); err == nil && fi.IsDir() {
+		r.warn("metrics.textfile", "%s is a directory; the agent writes no metrics until it is gone", show(t))
 	}
 }
 

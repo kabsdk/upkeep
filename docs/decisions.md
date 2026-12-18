@@ -138,7 +138,7 @@ Root can ignore it for one run (decision 30).
 ### 12. The agent writes its metrics for node_exporter
 
 Blocked since, last success per job, the step it is in and since when, and since when it
-has the lease.
+has the lease. Decision 41 says what else, and the alerts.
 
 - **Why:** alerts work without the Upkeep server, and Upkeep opens no port.
 
@@ -1065,6 +1065,58 @@ proposed until 7b is merged.
     root process for something that happens about once a year, and a restart is safe at
     any time.
 
+### 41. The agent's metrics, and the alerts as Prometheus rules
+
+Proposed with increment 8.
+
+- **What the metrics say,** beyond decision 12: whether the agent is connected to the
+  Upkeep server, since when, and how many times it was cut off since it started; when its
+  certificates expire; its group block's hash; when it first had each job; the step's limit
+  by its `timeout` and `retry`, or for a reboot by `boot_timeout` and the peer checks; and
+  the leases of others that it has said yes to and hasn't heard are over. Each is there for
+  an alert that the spec names, or that decision 39 asked for. A pending reboot is there
+  because the spec says that the metrics show it. Nothing else: no reasons, commands,
+  output or people, as the file is 0644 for node_exporter.
+- **A success** is a run that succeeded or had nothing to do. Reboot pending isn't one, as
+  the job isn't done until the machine has booted. Nor is a run that only unblocked the
+  agent. `jobs.json` in the state directory keeps when each job last succeeded, as the runs
+  that say so may have been deleted, and when the agent first had the job, so that one that
+  never succeeds alerts too. If it is lost or damaged, the agent takes the dates from the
+  runs that it still has, and logs why.
+  - **Why not in `agent.json`:** a new field there is one that an older agent refuses, so
+    going back to it would need a hand at the file. And `agent.json` is what blocks the
+    agent: no date for an alert belongs in it.
+- **Written when the agent starts, after each event of a run, and every 30 seconds,** as a
+  new file put in place of the old one. A file whose time stops says that the agent has
+  stopped.
+- **Where it may write:** a directory that only its owner can write, and all above it the
+  same, as node_exporter's often belongs to its own user. That user can write metrics there
+  anyway. A link on the way must be in a directory of root's alone. The agent opens each
+  directory from `/` without following a link, and makes the file new beside the old one,
+  so it never writes through a link or outside the directory.
+- **The file it wrote before is removed** when the setting is taken out or names another
+  file, if it is still a file. `metrics.json` in the state directory notes which file it
+  wrote. Otherwise node_exporter would serve the old numbers for ever, and the alerts would
+  read them.
+- **A job's label is `upkeep_job`.** Prometheus gives every series the `job` of its scrape,
+  and would rename the agent's.
+- **The alerts are `monitoring/alerts.yml`,** Prometheus rules with their numbers in them,
+  tested with `promtool`. They read only the agents' metrics: "the server is down" is that
+  none of its agents is connected. The collection doesn't install them, as Prometheus runs
+  elsewhere.
+- **Why:** decision 12 keeps alerts working while the Upkeep server is down. The agent
+  knows its own state best, and a file is all that it needs to write.
+- **Rejected:**
+  - A `/metrics` port on the agent. The agent never listens on a network port.
+  - Metrics from the Upkeep server only. They stop when it does, and it doesn't know
+    whether a member is blocked or has the lease.
+  - The reason for a block as a label. Reasons are long, and each new one would be a new
+    series.
+  - A number of days without success for each job in the agent's config. It is about
+    monitoring, not about what is safe, so it belongs with the alerts.
+  - A file's own directory of any owner, under directories of root's only. Debian's
+    packages put node_exporter's directory, root's, under one of Prometheus's user.
+
 ## Still open
 
 1. **How the agent updates itself:** only from Ansible, or also as a job.
@@ -1078,7 +1130,7 @@ proposed until 7b is merged.
    together with `agent.json` and sends it with Hello, so the server can tell the
    new `patch #1` from the old one.
 5. **Two connections under one name.** Proposed in decision 39: the newer one counts. An
-   alert when it happens again and again comes with the metrics.
+   alert when it happens again and again is `UpkeepConnectionUnsteady` (decision 41).
 6. **The two certificates in `agent.yaml`.** Proposed in decision 38: `tls.lease_cert` and
    `tls.lease_key` beside the connection's.
 7. **A `remote_limit` unless the config says otherwise?** There is none now, so without the

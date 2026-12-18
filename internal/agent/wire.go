@@ -84,6 +84,7 @@ type wire struct {
 	account   account // as it was when the agent made the socket
 	conn      *peer   // the upkeep-connect that is connected, or nil
 	state     Connection
+	lost      int                 // how many times the connection was lost since the agent started
 	receive   func(lease.Message) // the group's member
 	connected func()
 	drops     map[string]*dropped // since report said them, by what was dropped
@@ -252,6 +253,13 @@ func (w *wire) Connection() Connection {
 	return w.state
 }
 
+// Lost is how many times the connection to the Upkeep server was lost since the agent started.
+func (w *wire) Lost() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.lost
+}
+
 // changed says whether upkeep-connect's user or group isn't what it was when the agent made the socket: then the agent
 // takes the wrong one, or none.
 func (w *wire) changed() string {
@@ -277,6 +285,9 @@ func (w *wire) set(p *peer, up bool, why string) bool {
 		if up == was.Up {
 			w.state.Since = was.Since
 		}
+	}
+	if was.Up && !up {
+		w.lost++
 	}
 	connected := w.connected
 	w.mu.Unlock()

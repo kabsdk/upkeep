@@ -67,6 +67,8 @@ for _ in $(seq 60); do
 	case "$(docker exec "$name" systemctl is-system-running 2>/dev/null || true)" in running | degraded) break ;; esac
 	sleep 1
 done
+# node_exporter's directory for textfiles, as Debian's packages leave it: root's, in a directory of another user's.
+docker exec "$name" sh -c 'mkdir -p /var/lib/prometheus/node-exporter && chown nobody /var/lib/prometheus'
 
 # The collection as people install it, from this checkout.
 mkdir -p "$work/collections/ansible_collections/kabsdk"
@@ -128,6 +130,7 @@ upkeep_agent_jobs:
 upkeep_agent_settings:
   reboot_limit: {min_uptime: 2h, window: "02:00-05:00"}
   runs: {keep: 14d, max_output: 1MB}
+  metrics: {textfile: /var/lib/prometheus/node-exporter/upkeep.prom}
 EOF
 
 play() { # play LOG [ansible-playbook args]: run the test playbook, output in LOG
@@ -187,6 +190,14 @@ grep -q "^Server:   not connected since .*: this machine's certificate or key fo
 if docker exec "$name" test -e /etc/upkeep/agent.yaml.new; then fail "1: the copy of the config is left"; fi
 out=$(upkeep run find-updates) || fail "1: the job failed: $out"
 grep -q '^find-updates #1 succeeded' <<<"$out" || fail "1: upkeep run said: $out"
+# The agent's metrics, in node_exporter's directory, under one of another user's.
+prom=/var/lib/prometheus/node-exporter/upkeep.prom
+until_ok "1: the agent's metrics don't say that find-updates succeeded" \
+	docker exec "$name" grep -q '^upkeep_job_last_success_timestamp_seconds{upkeep_job="find-updates"} [0-9.]*$' "$prom"
+[ "$(docker exec "$name" stat -c '%U:%G %a' "$prom")" = "root:root 644" ] || fail "1: the metrics' owner or mode"
+out=$(docker exec "$name" cat "$prom")
+grep -q '^upkeep_agent_info{agent="web01.test.example",version="[^"]*",server="patch01.test.example",group="web",block="[0-9a-f]\{12\}"} 1$' <<<"$out" &&
+	grep -q '^upkeep_connected{server="patch01.test.example"} 0$' <<<"$out" || fail "1: the agent's metrics: $out"
 docker exec "$name" busctl --system list >/dev/null || fail "1: there is no D-Bus system bus"
 case "$base" in
 ubuntu* | debian*)
@@ -229,7 +240,7 @@ if play "$work/3.log" -e "$jobs3"; then
 	fail "3: a job whose script isn't there was installed"
 fi
 grep -q 'jobs.patch.steps\[patch\].run: /usr/libexec/upkeep/jobs/apt-patch' "$work/3.log" || { cat "$work/3.log"; fail "3: the agent's message isn't shown"; }
-if grep -q 'belongs to user' "$work/3.log"; then cat "$work/3.log"; fail "3: a warning about Ansible's own temporary directory"; fi
+if grep -q '\.ansible/tmp[^ ]* belongs to user' "$work/3.log"; then cat "$work/3.log"; fail "3: a warning about Ansible's own temporary directory"; fi
 [ "$(config_sum)" = "$before" ] || fail "3: the installed config changed"
 [ "$(pid)" = "$was" ] || fail "3: the agent was restarted"
 ok "3: a config the agent refuses isn't installed, and the agent's message says why"
@@ -556,5 +567,17 @@ grep -q "web01.test.example trusts another CA than the one in $work/ca-lost/ca.p
 if play "$work/11k.log" -e "@$work/ca2.yml"; then fail "11: the run passed with another CA's key"; fi
 grep -q "upkeep_ca_key isn't the key of $ca/ca.pem" "$work/11k.log" || { cat "$work/11k.log"; fail "11: no message for another CA's key"; }
 ok "11: the machine makes its own keys, and the CA signs what is the machine's, and nothing else"
+
+# 12. Metrics turned off: the agent removes the file that it wrote, and the next run changes nothing.
+docker exec "$name" test -f "$prom" || fail "12: there were no metrics before"
+nometrics='{"upkeep_agent_settings": {"reboot_limit": {"min_uptime": "2h", "window": "02:00-05:00"}, "runs": {"keep": "14d", "max_output": "1MB"}}}'
+play "$work/12.log" -e "@$work/ca.yml" -e "$nometrics" || { cat "$work/12.log"; fail "12: the run without metrics failed"; }
+if docker exec "$name" grep -q 'metrics' /etc/upkeep/agent.yaml; then fail "12: the setting is still in the config"; fi
+until_ok "12: the agent left its metrics file" sh -c "! docker exec $name test -e $prom"
+docker exec "$name" journalctl -u upkeep-agent -o cat | grep -q "the agent removed the metrics file that its config doesn't name any more" ||
+	fail "12: the journal doesn't say that the agent removed its metrics file"
+play "$work/12a.log" -e "@$work/ca.yml" -e "$nometrics" || { cat "$work/12a.log"; fail "12: the second run failed"; }
+[ "$(changed "$work/12a.log")" = 0 ] || { cat "$work/12a.log"; fail "12: the second run changed something"; }
+ok "12: with metrics turned off, the agent removes the file that it wrote, and a second run changes nothing"
 
 echo "all $pass passed on $base"

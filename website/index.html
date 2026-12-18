@@ -106,7 +106,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <ol><li><a href="#parts">The parts</a></li><li><a href="#steps">Jobs and steps</a></li><li><a href="#contract">The script contract</a></li><li><a href="#units">How a command runs</a></li><li><a href="#meanwhile">Changes during a run</a></li><li><a href="#facts">Facts</a></li><li><a href="#reboots">Reboots</a></li><li><a href="#results">Results</a></li></ol></li>
     <li><a href="#groups">Groups and leases</a></li>
     <li><a href="#setup">Set up, configure, run</a>
-      <ol><li><a href="#who">Who does what where</a></li><li><a href="#schedules">Schedules</a></li><li><a href="#machine">On the machine</a></li><li><a href="#kept">What the agent keeps</a></li></ol></li>
+      <ol><li><a href="#who">Who does what where</a></li><li><a href="#schedules">Schedules</a></li><li><a href="#machine">On the machine</a></li><li><a href="#kept">What the agent keeps</a></li><li><a href="#metrics">Metrics and alerts</a></li></ol></li>
     <li><a href="#agent">Installing Upkeep</a>
       <ol><li><a href="#role">The Ansible role</a></li><li><a href="#config">The agent's config</a></li><li><a href="#check-config">check-config</a></li><li><a href="#server">The server</a></li></ol></li>
     <li><a href="#security">Security</a>
@@ -594,6 +594,39 @@ patch         #15       2026-12-16 03:02:11  blocked: step post-check, try 120 i
         old NFS, it works once the run has ended.</li>
     </ul>
   </div>
+
+  <div class="sub" id="metrics">
+    <h3>Metrics and alerts</h3>
+    <p>Each agent writes its metrics to <code>metrics.textfile</code>, for node_exporter's textfile collector: when it
+      starts, after each event of a run, and every 30 seconds. So the alerts work while the Upkeep server is down, and the
+      agent opens no port. It puts a new file in place of the old one, in the directory that node_exporter's
+      <code>--collector.textfile.directory</code> names, such as <code>/var/lib/prometheus/node-exporter</code>. That
+      directory, and each one above it, must be writable by its owner only, who may be another user; a link on the way must
+      be in a directory of root's alone. Otherwise the agent writes nothing, and says why in its journal. Take the setting
+      out, or name another file, and the agent removes the file that it wrote before.</p>
+    <p>The alerts are Prometheus rules, in <code>monitoring/alerts.yml</code> in the repository: take it from the same
+      release as the agents. Load them with <code>rule_files</code>, and change their numbers there. A job's label is
+      <code>upkeep_job</code>, as Prometheus keeps <code>job</code> for its own.</p>
+    <div class="tw"><table>
+      <tr><th>Alert</th><th>When</th><th>Then</th></tr>
+      <tr><td><code>UpkeepServerDown</code></td><td>No agent has been connected to the server for 10 minutes</td><td>Runs that need the lease are deferred. On the server: <code>systemctl status upkeep-server</code></td></tr>
+      <tr><td><code>UpkeepAgentNotConnected</code></td><td>An agent has been cut off for 10 minutes, while others are connected</td><td>On the machine: <code>sudo upkeep status</code></td></tr>
+      <tr><td><code>UpkeepConnectionUnsteady</code></td><td>An agent was cut off more than 10 times in an hour</td><td>A copy of the machine may have its name and certificate. On the server, <code>journalctl -u upkeep-server</code> says where each stream comes from. If every agent alerts, the server keeps restarting</td></tr>
+      <tr><td><code>UpkeepAgentStopped</code></td><td>The agent hasn't written its metrics for 5 minutes</td><td><code>systemctl status upkeep-agent</code></td></tr>
+      <tr><td><code>UpkeepStepStuck</code></td><td>A step has run 30 minutes longer than its <code>timeout</code> and <code>retry</code> allow</td><td><code>sudo upkeep status</code></td></tr>
+      <tr><td><code>UpkeepBlocked</code></td><td>The agent is blocked</td><td><code>sudo upkeep status</code> says by which run, and why. Look at the machine, do what is left, then <code>sudo upkeep unblock</code></td></tr>
+      <tr><td><code>UpkeepNoSuccess</code></td><td>A job hasn't succeeded or had nothing to do for 14 days. A run that waits for a reboot doesn't count, nor does an unblock</td><td>Its last run, in <code>sudo upkeep status</code>. The next success ends the alert</td></tr>
+      <tr><td><code>UpkeepMembersDisagree</code></td><td>A group's members have had different group blocks for 15 minutes</td><td>No member goes down. The alert names each member and its hash. <code>sudo upkeep status</code> says when an agent doesn't use its new config yet</td></tr>
+      <tr><td><code>UpkeepLeaseHeldLong</code></td><td>A member has had the lease for 4 hours</td><td>If root took it: <code>sudo upkeep lease release</code> once the machine is well</td></tr>
+      <tr><td><code>UpkeepLeaseNotedLong</code></td><td>Members have waited 4 hours to hear that a lease is over, and the member that had it doesn't say that it has it. One alert for each lease</td><td>Nobody else gets the lease meanwhile. <code>sudo upkeep lease</code> on that member. If it is gone for good, take it out of <code>members</code></td></tr>
+      <tr><td><code>UpkeepCertificateExpires</code></td><td>A certificate of the agent, or the CA's, expires within 30 days</td><td>Renew it, and restart the agent. Nothing renews the CA's: start a new one before then</td></tr>
+    </table></div>
+    <p class="muted">A machine that is off has no metrics: node_exporter's own alert says so. The Upkeep server writes no
+      metrics yet, so its own certificate has no alert; <code>upkeep-server certificates</code> says when it expires. For a
+      job that runs less often than every 14 days, copy <code>UpkeepNoSuccess</code> with a number of its own, as the
+      file says. Until the Upkeep server has schedules, a job runs only when somebody starts it, so that alert fires 14
+      days after each job's last run.</p>
+  </div>
 </section>
 
 <section class="chapter" id="agent">
@@ -708,7 +741,8 @@ upkeep_agent_jobs:
       <li><b>Warnings,</b> which don't stop the agent: a certificate that isn't there yet, has expired or expires within
         30 days, or is for another name or use, a CA or CRL that isn't there or can't be used, and the same key in both
         key files. Each says what it means until it is repaired: no connection, or no lease for the group. Also a metrics directory that is
-        missing or not root's, a directory above the installed config that others can write, and an argument that is a
+        missing or that the agent won't write to, as <a href="#metrics">Metrics and alerts</a> says, a directory in the
+        metrics file's place, a directory above the installed config that others can write, and an argument that is a
         program, which may have been meant as a second command. Also what looks like a forgotten
         <code>lease: true</code> or <code>retry</code>: add it, or write <code>lease: false</code> on the step. And a step
         with <code>retry</code> whose <code>timeout</code> is so long that one try that hangs is its only one. And a group
@@ -722,6 +756,7 @@ upkeep_agent_jobs:
       <tr><td><code>check_timeout</code></td><td>2m</td><td>The timeout of each of the group's peer and shared checks</td></tr>
       <tr><td><code>reboot_limit</code></td><td>2h, none, 15m</td><td><code>min_uptime</code>: no reboot sooner after the last boot; 0 for none. <code>window</code>, such as <code>"02:00-05:00"</code>: no reboot outside it, in the machine's local time. <code>boot_timeout</code>: how long a reboot may take. See <a href="#reboots">Reboots</a></td></tr>
       <tr><td><code>runs</code></td><td>30d, 5MB</td><td><code>keep</code> and <code>max_output</code>: how long the agent keeps a run, and how much of its output. See <a href="#kept">What the agent keeps</a></td></tr>
+      <tr><td><code>metrics.textfile</code></td><td>none</td><td>Where the agent writes its metrics for node_exporter, a <code>.prom</code> file. See <a href="#metrics">Metrics and alerts</a></td></tr>
     </table></div>
     <p>The agent keeps its own files in <code>/var/lib/upkeep</code> on every machine: each run's output, and whether it is
       blocked. To have them on another disk, mount it there. On a machine that has run jobs, stop the agent and copy the
@@ -934,7 +969,8 @@ $ sudo upkeep-agent check-config
     <tr><td>The agent on the wire <span class="tag">built</span></td><td>The agent's lease messages through <code>upkeep-connect</code>, signed and checked</td></tr>
     <tr><td>Installed <span class="tag">built</span></td><td>The Ansible role for the server, and <code>upkeep-connect</code> on every agent, tested with a server and two agents of one group</td></tr>
     <tr><td>Tried <span class="tag">built</span></td><td>Trials with machines that are killed, restored from an older copy, and cut off</td></tr>
-    <tr><td>Metrics, the first pair</td><td>Alerts, and the trial on two load balancers</td></tr>
+    <tr><td>Metrics <span class="tag">built</span></td><td>The agent's metrics for node_exporter, and the alerts as Prometheus rules</td></tr>
+    <tr><td>The first pair</td><td>The trial on two load balancers</td></tr>
     <tr><td>Runs, schedules, UI</td><td>Jobs requested by name with live output; schedules; the UI</td></tr>
     <tr><td>Packages and install</td><td><code>.rpm</code> and <code>.deb</code> packages, and a playbook that installs everything</td></tr>
   </table></div>
