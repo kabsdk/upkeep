@@ -3,8 +3,8 @@
 How an increment of Upkeep is reviewed, by a person or an agent, and how the reviewer and the author settle what they
 disagree on. A review exists to get the change right and merged, not to report everything that could be different.
 
-Every increment gets **three reviews, one per lens**: security, deployment with Ansible, and simple operation. Each
-reviewer also reports any bug they find on the way. The three run separately, so none is anchored on another.
+Every increment gets **two reviews, one per lens**: security, and simple operation. Each reviewer also reports any
+bug they find on the way. The two run separately, so neither is anchored on the other.
 
 ## Before you start
 
@@ -15,7 +15,7 @@ reviewer also reports any bug they find on the way. The three run separately, so
 - Look, don't touch. Don't edit, commit, push or comment on GitHub unless asked to. `make check` is fine to run. Never
   connect to machines outside your own.
 
-## The three lenses
+## The two lenses
 
 Answer every question of your lens, if only with "nothing here". A question that doesn't apply to the change is
 answered "n/a".
@@ -34,18 +34,6 @@ answered "n/a".
    19 allows for that way in? Can a message be replayed or forged?
 5. **Secrets.** Can a key, token or password reach a log, argv, metrics, an error message or output?
 
-### Deployment with Ansible
-
-1. **Ansible sets it.** Is every setting, file, certificate and directory this change needs written by the
-   collection in `ansible/`, in this change? Is there any step a person must do by hand?
-2. **Checked before it is used.** Does Ansible check a config with the program itself (`validate:`) before putting it
-   in place, so a bad value never reaches a running agent?
-3. **Run twice.** Does a second run of the role change nothing? Does a changed variable change exactly what it should,
-   and restart only what it must?
-4. **Removing and rebuilding.** Can a machine be taken out, or rebuilt under the same name, with the playbook alone?
-5. **Defaults.** Does the role work with the least settings, with safe defaults, and are its variables documented
-   and checked (`meta/argument_specs.yml`)?
-
 ### Simple operation
 
 1. **One obvious way.** Is there one way to do the thing, with the same names in the config, the API, `upkeepctl`,
@@ -56,7 +44,9 @@ answered "n/a".
    metrics or `upkeep-agent check-config`?
 4. **Fails safe and recovers.** After a crash, a restart, a reboot or a lost connection, does it carry on or stop in
    a state that is clear and safe? Does it need a person only when a person must decide?
-5. **Documented.** Do `docs/architecture.md`, `docs/agent.yaml`, `website/index.html` and `CHANGELOG.md` say what
+5. **Deployed with files.** Is everything the change needs a file or a setting that any tool, or an editor, can write?
+   Does the program itself (`check-config`) refuse a bad one before it is used, so that no tool has to?
+6. **Documented.** Do `docs/architecture.md`, `docs/agent.yaml`, `website/index.html` and `CHANGELOG.md` say what
    changed, in words an operator uses?
 
 ## What else to look for
@@ -80,7 +70,7 @@ change".
 
   ```
   [must-fix] internal/agentconfig/check.go:75 · the problem, in one line
-  Lens: security | ansible | operation | bug
+  Lens: security | operation | bug
   When: the input or state, and what goes wrong.
   Fix: the change to make, in a sentence or a short snippet.
   ```
@@ -113,7 +103,7 @@ The aim is a solution both sides accept, not a winner.
 
 ## Where the review is kept
 
-The plan, the three reviews and the author's answers go in the pull request, as comments. The repository keeps the
+The plan, the two reviews and the author's answers go in the pull request, as comments. The repository keeps the
 outcome: the code, the tests, the documents and a line in `CHANGELOG.md`.
 
 ## Re-review

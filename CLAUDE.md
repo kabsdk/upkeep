@@ -1,8 +1,8 @@
 # CLAUDE.md: standing rules for Upkeep
 
 Upkeep runs the maintenance jobs you define on each Linux machine, one group member at a time, and doesn't let the
-next one start until the last has passed its checks. One Upkeep server decides **when**; each agent's config, written by
-Ansible, decides **what** a job does and **whether** it is safe.
+next one start until the last has passed its checks. One Upkeep server decides **when**; each agent's config, a file
+written by whatever the owner uses, decides **what** a job does and **whether** it is safe.
 
 **Scope: a generic job runner** (decision 1). Upkeep knows steps, exit codes, output, groups, leases and reboots.
 It never knows a package manager, a kernel, a cluster or a service: that lives in scripts. Do not add an adapter, a
@@ -27,9 +27,12 @@ Read the spec, and the decisions it points to, before changing anything.
 
 - **Files for deployment and registering agents.** Certificates, each agent's config and the server's list of agents
   are files. There is no button, API call or join token that adds an agent.
-- **Upkeep isn't tied to Ansible.** It is how the owner writes those files; others may use Puppet or an editor. No text
-  in the UI, the API, the CLI or the agent's messages names such a tool. The collection in `ansible/` still sets every
-  setting a feature adds, in the same change.
+- **Upkeep doesn't know Ansible.** Ansible is how the owner writes those files today; Puppet or an editor would do as
+  well. No text in the UI, the API, the CLI or the agent's messages names such a tool, and nothing in Upkeep relies on
+  one to be safe: the checks are in the programs (`check-config`, the agent's start). A change to Upkeep has no
+  Ansible part. The role that rolls Upkeep out to the lab belongs in the owner's infrastructure repository and follows
+  its rules; what using it shows is a reason to improve Upkeep. The old collection in `ansible/` stays only until that
+  role has taken its place.
 - **Schedules in the UI, `upkeepctl` or the API,** whichever suits. They are one document with a revision. Jobs stay
   in the agent's config.
 - **The UI first for day-to-day work.** Status, run now, abort, pause, quarantine, output and schedules. The UI and
@@ -38,14 +41,13 @@ Read the spec, and the decisions it points to, before changing anything.
 ## How to work
 
 1. **In increments** ([CONTRIBUTING.md](CONTRIBUTING.md)). One increment per branch and pull request, against `dev`.
-   It starts with a short plan in the pull request: what changes, what it means for security, for Ansible and for
-   the operator, and what is unclear, as questions.
+   It starts with a short plan in the pull request: what changes, what it means for security and for the operator, and what is unclear, as questions.
 2. **Never decide an open question yourself.** Ask the owner, kabsdk. If something in the spec or a decision seems
    wrong, say so and argue it. Do not silently work around it.
-3. **Every increment is reviewed for security, Ansible deployment and simple operation** before it merges, as
+3. **Every increment is reviewed for security and simple operation** before it merges, as
    [CHANGE_REVIEW.md](CHANGE_REVIEW.md) describes.
 4. **Tests with the code.** Unit tests for logic; tests against a real systemd, in a container, for anything that
-   starts units, reboots or touches the machine; the Ansible role run twice, with nothing changed the second time.
+   starts units, reboots or touches the machine.
 5. **Documentation in the same change.** When behaviour changes, update `docs/architecture.md`, `docs/agent.yaml`
    if the config changed, `website/index.html` and `CHANGELOG.md`. A new decision is added to `docs/decisions.md` with
    its reason.
@@ -76,8 +78,9 @@ Read the spec, and the decisions it points to, before changing anything.
 
 ## Repository
 
-- The product is at the repository root: `cmd/`, `internal/`, the Ansible collection in `ansible/`, the documentation
-  site in `website/` (the UI demo is `website/demo/index.html`), the design in `docs/`.
+- The product is at the repository root: `cmd/`, `internal/`, the documentation
+  site in `website/` (the UI demo is `website/demo/index.html`), the design in `docs/`. `ansible/` is
+  the old collection, until the lab's own role replaces it.
 - Go 1.26, static binaries (`CGO_ENABLED=0`). Anything linked into a program must be under MIT, BSD, ISC, Apache-2.0
   or MPL-2.0. The GPL family, the SSPL and the BUSL are not allowed.
 - Branches: `main` gets `dev` at milestones, by the owner. `dev` is where reviewed increments land. Each increment is
