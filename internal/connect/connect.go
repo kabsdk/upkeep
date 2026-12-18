@@ -386,6 +386,9 @@ func said(s *link.Settings, err error) error {
 		return fmt.Errorf("the Upkeep server at %s stopped answering, and the connection is lost", s.Address)
 	case st.Code() == codes.DeadlineExceeded:
 		return fmt.Errorf("the Upkeep server at %s didn't answer in time", s.Address)
+	case st.Code() == codes.Unavailable && strings.Contains(st.Message(), "deadline exceeded"):
+		// The connection was made, as the dial says nothing, and nothing came back over it.
+		return fmt.Errorf("the Upkeep server at %s took the connection, and didn't answer in time", s.Address)
 	}
 	return fmt.Errorf("the Upkeep server at %s: %s", s.Address, short(st.Message(), maxSaid))
 }

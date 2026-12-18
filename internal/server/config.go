@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"net"
 	"path"
+	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -114,7 +116,7 @@ func ParseConfig(data []byte) (*Config, error) {
 	strict.KnownFields(true)
 	var c Config
 	if err := strict.Decode(&c); err != nil {
-		return nil, fmt.Errorf("the config can't be read: %s", strings.TrimPrefix(err.Error(), "yaml: "))
+		return nil, errors.New(strings.Join(inWords(err), "\n"))
 	}
 	c.defaults()
 	if problems := c.check(); len(problems) > 0 {
@@ -183,4 +185,76 @@ func (c *Config) check() []string {
 		seen[a] = true
 	}
 	return all
+}
+
+var (
+	notFound = regexp.MustCompile(`^line (\d+): field (\S+) not found in type server\.(\w+)$`)
+	cannot   = regexp.MustCompile("^line (\\d+): cannot unmarshal !!(\\w+)(?: `(.*)`)? into (\\S+)$")
+)
+
+// inWords says what the YAML library found as the agent's check-config says it: an unknown key with the keys that are
+// known there, and a value of the wrong kind with the kind that is wanted.
+func inWords(err error) []string {
+	var te *yaml.TypeError
+	if !errors.As(err, &te) {
+		return []string{"the config can't be read: " + strings.TrimPrefix(err.Error(), "yaml: ")}
+	}
+	var all []string
+	for _, e := range te.Errors {
+		if m := notFound.FindStringSubmatch(e); m != nil {
+			where, t := "here", reflect.TypeFor[Config]()
+			if m[3] == "TLS" {
+				where, t = "in tls", reflect.TypeFor[TLS]()
+			}
+			all = append(all, fmt.Sprintf("line %s: unknown key %s; the keys %s are %s", m[1], m[2], where, strings.Join(keysOf(t), ", ")))
+		} else if m := cannot.FindStringSubmatch(e); m != nil {
+			verb := "is"
+			if m[4] == "server.TLS" {
+				verb = "are"
+			}
+			all = append(all, fmt.Sprintf("line %s: %s, where %s %s wanted", m[1], kindOf(m[2], m[3]), wanted(m[4]), verb))
+		} else {
+			all = append(all, e)
+		}
+	}
+	return all
+}
+
+func keysOf(t reflect.Type) []string {
+	var keys []string
+	for f := range t.Fields() {
+		keys = append(keys, strings.Split(f.Tag.Get("yaml"), ",")[0])
+	}
+	return keys
+}
+
+// kindOf says what a YAML value is, as the library names its tag. The library shortens a long value to its first few
+// characters and "...", and then it is only "a single value".
+func kindOf(tag, value string) string {
+	switch {
+	case tag == "seq":
+		return "a list"
+	case tag == "map":
+		return "keys and their values"
+	case tag == "null":
+		return "nothing"
+	case value == "" || strings.HasSuffix(value, "..."):
+		return "a single value"
+	}
+	return strconv.Quote(value)
+}
+
+// wanted says what a Go type is in the config.
+func wanted(goType string) string {
+	switch goType {
+	case "int":
+		return "a number"
+	case "string":
+		return "a single value"
+	case "[]string":
+		return "a list"
+	case "server.TLS":
+		return "the keys " + strings.Join(keysOf(reflect.TypeFor[TLS]()), ", ")
+	}
+	return goType
 }

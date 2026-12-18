@@ -3,6 +3,7 @@ package connect
 import (
 	"context"
 	"crypto/tls"
+	"io"
 	"log/slog"
 	"net"
 	"os"
@@ -346,5 +347,28 @@ func TestWait(t *testing.T) {
 	}
 	if got := wait(s, 1000, most); got != 10*time.Second {
 		t.Errorf("attempt 1000: %s", got)
+	}
+}
+
+// What gRPC says is put into words, where it is one of the usual ends.
+func TestSaid(t *testing.T) {
+	s := &link.Settings{Address: "patch01.example.com:8443"}
+	for _, c := range []struct {
+		err  error
+		says string
+	}{
+		{io.EOF, " ended the stream"},
+		{status.Error(codes.Unavailable, "error reading from server: EOF"), " closed the connection"},
+		{status.Error(codes.Unavailable, `connection error: desc = "transport: authentication handshake failed: context deadline exceeded"`),
+			" took the connection, and didn't answer in time"},
+		{status.Error(codes.Unavailable, `connection error: desc = "keepalive ping failed to receive ACK within timeout"`),
+			" stopped answering, and the connection is lost"},
+		{status.Error(codes.DeadlineExceeded, "context deadline exceeded"), " didn't answer in time"},
+		{status.Error(codes.PermissionDenied, "a.example.com isn't in the Upkeep server's list of agents"),
+			": a.example.com isn't in the Upkeep server's list of agents"},
+	} {
+		if got := said(s, c.err).Error(); got != "the Upkeep server at patch01.example.com:8443"+c.says {
+			t.Errorf("%v: %q", c.err, got)
+		}
 	}
 }
