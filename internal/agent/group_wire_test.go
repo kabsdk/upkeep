@@ -20,6 +20,14 @@ import (
 // upkeepServer starts a real Upkeep server for these agents, on the loopback. It says where it is.
 func upkeepServer(t *testing.T, ca *identitytest.CA, agents ...string) string {
 	t.Helper()
+	addr, _, _ := upkeepServerToo(t, ca, nil, nil, agents...)
+	return addr
+}
+
+// upkeepServerToo is upkeepServer, which keeps the runs' messages in st if that isn't nil, has a people port if people
+// isn't nil, and gives the server and the people port's address too.
+func upkeepServerToo(t *testing.T, ca *identitytest.CA, st upkeepserver.Store, people *upkeepserver.People, agents ...string) (string, *upkeepserver.Server, string) {
+	t.Helper()
 	dir := t.TempDir()
 	p := func(name string) string { return filepath.Join(dir, name) }
 	key := identitytest.Key()
@@ -34,11 +42,14 @@ func upkeepServer(t *testing.T, ca *identitytest.CA, agents ...string) string {
 		}
 	}
 	cfg := &upkeepserver.Config{Version: 1, Name: "upkeep.example.com", Agents: agents,
-		TLS: upkeepserver.TLS{Cert: p("s.pem"), Key: p("s.key"), CA: p("ca.pem"), CRL: p("crl.pem")}}
+		TLS: upkeepserver.TLS{Cert: p("s.pem"), Key: p("s.key"), CA: p("ca.pem"), CRL: p("crl.pem")}, People: people}
 	files := agentconfig.Files{FS: agentconfig.OS, Owner: uint32(os.Getuid()), Top: dir, Now: func() time.Time { return identitytest.Now }}
 	s, err := upkeepserver.New(cfg, files, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if st != nil {
+		s.UseStore(st)
 	}
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -54,7 +65,15 @@ func upkeepServer(t *testing.T, ca *identitytest.CA, agents ...string) string {
 		cancel()
 		<-done
 	})
-	return l.Addr().String()
+	if people == nil {
+		return l.Addr().String(), s, ""
+	}
+	pl, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go s.ServePeople(ctx, pl)
+	return l.Addr().String(), s, pl.Addr().String()
 }
 
 // onTheWire is a member of a group as the agent has it: its lease, its wire, and its upkeep-connect.

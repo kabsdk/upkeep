@@ -59,14 +59,18 @@ type Server struct {
 	cert   tls.Certificate
 	// Every so often the server reads the CA and the CRL again if they changed, looks at each stream's certificate, and
 	// says what it dropped.
-	every time.Duration
-	hello time.Duration // how long it waits for an agent's Hello
+	every     time.Duration
+	hello     time.Duration // how long it waits for an agent's Hello
+	store     Store
+	news      news
+	following following
 
 	mu       sync.Mutex
 	ca       *identity.CA
 	stamps   [2]stamp // of the CA and the CRL, when they were read
 	sessions map[string]*session
-	names    map[string]*name // what the server knows of each name that has connected
+	lost     map[string]unanswered // by agent
+	names    map[string]*name      // what the server knows of each name that has connected
 	refused  struct {
 		since     time.Time
 		n, unsaid int
@@ -90,12 +94,14 @@ type name struct {
 
 // session is one agent's stream.
 type session struct {
-	name string
-	cert *x509.Certificate
-	from string // the address it connected from
-	out  chan *upkeepv1.ServerMsg
-	ctx  context.Context
-	end  context.CancelCauseFunc
+	name   string
+	bootID string // as its Hello says
+	asking asking
+	cert   *x509.Certificate
+	from   string // the address it connected from
+	out    chan *upkeepv1.ServerMsg
+	ctx    context.Context
+	end    context.CancelCauseFunc
 }
 
 // files are those that the server reads, as it has them after load.
@@ -188,7 +194,8 @@ func New(cfg *Config, f agentconfig.Files, log *slog.Logger) (*Server, error) {
 		return nil, errors.New(strings.Join(all, "\n"))
 	}
 	s := &Server{cfg: cfg, files: f, log: log, now: now, agents: map[string]bool{}, every: 30 * time.Second, hello: helloWithin,
-		ca: l.ca, stamps: l.stamps, sessions: map[string]*session{}, names: map[string]*name{},
+		store: NewMemoryStore(),
+		ca:    l.ca, stamps: l.stamps, sessions: map[string]*session{}, names: map[string]*name{}, lost: map[string]unanswered{},
 		cert: tls.Certificate{Certificate: [][]byte{l.cert.Raw}, PrivateKey: l.key, Leaf: l.cert}}
 	for _, a := range cfg.Agents {
 		s.agents[a] = true
@@ -404,18 +411,25 @@ func (s *Server) Session(stream upkeepv1.Upkeep_SessionServer) (err error) {
 	if err := stream.Send(&upkeepv1.ServerMsg{Msg: &upkeepv1.ServerMsg_Welcome{Welcome: &upkeepv1.Welcome{Version: version.Version}}}); err != nil {
 		return err
 	}
-	sess := s.open(ctx, name, cert, from)
+	sess := s.open(ctx, name, cert, from, hello)
 	defer func() { s.close(sess, err) }()
 	s.log.Info(fmt.Sprintf("%s connected", name), "agent", name, "from", from, "boot", short(hello.GetBootId()), "version", short(hello.GetVersion()))
 	go s.send(sess, stream)
 	for {
 		select {
 		case m := <-in:
-			l := m.GetLease()
-			if l == nil {
-				return status.Error(codes.InvalidArgument, "a message that isn't a lease message")
+			switch {
+			case m.GetLease() != nil:
+				s.relay(sess, m.GetLease())
+			case m.GetAnswer() != nil:
+				sess.answered(m.GetAnswer())
+			case m.GetRuns() != nil:
+				if err := s.stored(sess, m.GetRuns()); err != nil {
+					return status.Error(codes.InvalidArgument, err.Error())
+				}
+			default:
+				return status.Error(codes.InvalidArgument, "a message of a kind that the server doesn't take")
 			}
-			s.relay(sess, l)
 		case err := <-failed:
 			if errors.Is(err, io.EOF) {
 				return nil
@@ -469,9 +483,11 @@ func short(s string) string {
 }
 
 // open takes an agent's stream. An older one under the same name ends: it may be what a cut network left behind.
-func (s *Server) open(ctx context.Context, name string, cert *x509.Certificate, from string) *session {
+func (s *Server) open(ctx context.Context, name string, cert *x509.Certificate, from string, hello *upkeepv1.Hello) *session {
 	ctx, end := context.WithCancelCause(ctx)
-	sess := &session{name: name, cert: cert, from: from, out: make(chan *upkeepv1.ServerMsg, queue), ctx: ctx, end: end}
+	sess := &session{name: name, bootID: hello.GetBootId(), cert: cert, from: from, out: make(chan *upkeepv1.ServerMsg, queue),
+		ctx: ctx, end: end}
+	sess.asking.last, sess.asking.answers = hello.GetLastSeq(), make(chan *upkeepv1.Answer, 1)
 	s.mu.Lock()
 	old := s.sessions[name]
 	s.sessions[name] = sess

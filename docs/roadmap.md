@@ -37,7 +37,7 @@ wrong. Only if that is clearly better than a playbook does the rest follow.
 
 | # | Increment | Delivers |
 |---|---|---|
-| 10 | Runs over the stream | Job requests by name, live output, the spool and its acknowledgements; the people API with API tokens; `upkeepctl`. Where the server keeps its data is decided here |
+| 10 | Runs over the stream | Job requests by name, live output, the spool and its acknowledgements; the people API with API tokens; `upkeepctl`. The server keeps its data in SQLite (decision 42). Built; not yet in the lab |
 | 11 | Schedules | The schedules document with revisions, exact times and time windows, a wait between two agents, schedule runs, stopping when an agent fails (decision 23); made with `upkeepctl` and the API |
 | 12 | A page to look at | The list of agents and groups, a run with its output. It changes nothing yet |
 | 13 | Packages and install | `.rpm` and `.deb` packages, the collection's site playbook, an install test on AlmaLinux and Ubuntu; the lab's scripts in `kabsdk.upkeep.scripts` |

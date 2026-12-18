@@ -116,19 +116,77 @@ func daemon(ctx context.Context, path string, files agentconfig.Files, log *slog
 	if err != nil {
 		return err
 	}
+	if err := checkDataDir(dataDir); err != nil {
+		return err
+	}
+	st, err := server.OpenStore(filepath.Join(dataDir, server.DBFile))
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	s.UseStore(st)
 	l, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
 		return err
 	}
-	log.Info("the Upkeep server is up", "name", cfg.Name, "listen", l.Addr().String(), "agents", len(cfg.Agents), "version", version.Version)
-	return s.Serve(ctx, l)
+	if cfg.People == nil {
+		log.Info("the Upkeep server is up", "name", cfg.Name, "listen", l.Addr().String(), "agents", len(cfg.Agents), "version", version.Version)
+		return s.Serve(ctx, l)
+	}
+	pl, err := net.Listen("tcp", cfg.People.Listen)
+	if err != nil { // the server doesn't start without a port that its config has
+		l.Close()
+		if errors.Is(err, syscall.EACCES) {
+			return fmt.Errorf("people.listen: %w. A port below 1024 needs CAP_NET_BIND_SERVICE, which the server's unit gives it", err)
+		}
+		return fmt.Errorf("people.listen: %w", err)
+	}
+	log.Info("the Upkeep server is up", "name", cfg.Name, "listen", l.Addr().String(), "people", pl.Addr().String(),
+		"agents", len(cfg.Agents), "tokens", len(cfg.People.Tokens), "version", version.Version)
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	people := make(chan error, 1)
+	go func() {
+		people <- s.ServePeople(ctx, pl)
+		stop() // the server doesn't go on without its people port
+	}()
+	err = s.Serve(ctx, l)
+	stop()
+	if perr := <-people; err == nil && perr != nil {
+		err = fmt.Errorf("the people port: %w", perr)
+	}
+	return err
 }
 
-// owner is who the server's files belong to, top the highest directory that is checked, and installed the config that
-// the server uses. Tests change them.
+// checkDataDir says what is wrong with the directory of the server's database: it is there, and only the user that the
+// server runs as can use it.
+func checkDataDir(dir string) error {
+	fi, err := os.Stat(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%s doesn't exist: the server keeps its database there. Its unit makes it, with "+
+			"StateDirectory=upkeep-server", dir)
+	}
+	if err != nil {
+		return err
+	}
+	st, _ := fi.Sys().(*syscall.Stat_t)
+	switch {
+	case !fi.IsDir():
+		return fmt.Errorf("%s isn't a directory: the server keeps its database there", dir)
+	case st == nil || st.Uid != uint32(os.Getuid()):
+		return fmt.Errorf("%s doesn't belong to the user that the server runs as, who alone may use its database", dir)
+	case fi.Mode().Perm()&0o077 != 0:
+		return fmt.Errorf("%s has mode %04o: only the server's own user may use its database, 0700", dir, fi.Mode().Perm())
+	}
+	return nil
+}
+
+// owner is who the server's files belong to, top the highest directory that is checked, installed the config that the
+// server uses, and dataDir where it keeps its database. Tests change them.
 var (
 	owner     uint32 = 0
 	top              = "/"
+	dataDir          = server.DataDir
 	installed        = server.DefaultPath
 )
 

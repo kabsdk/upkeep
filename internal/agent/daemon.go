@@ -79,7 +79,9 @@ func Daemon(ctx context.Context, log *slog.Logger) error {
 		m = newMetrics(r.Config, r.Identity, agentconfig.Machine, log, func() jobs.Gauges { return e.Gauges() }, w)
 		h.changed = m.changed
 	}
-	e, err = jobs.Open(ctx, r.Config, runner.New(agentconfig.RunsDir, helper), log, h, w)
+	o := newOutbox(agentconfig.RunsDir, r.Config.Runs.MaxOutput.Bytes, log, w.post)
+	o.load()
+	e, err = jobs.Open(ctx, r.Config, runner.New(agentconfig.RunsDir, helper), log, watchers{h, o}, w)
 	if err != nil {
 		stop()
 		return err
@@ -91,6 +93,28 @@ func Daemon(ctx context.Context, log *slog.Logger) error {
 		go m.run(ctx)
 	}
 	w.to(e.Member())
+	go o.run(ctx)
+	requests, aborts := make(chan *link.Request, 16), make(chan *link.Abort, 4)
+	go answer(ctx, e, requests, w.post, log)
+	go func() { // one at a time, as each waits for its run's end
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case a := <-aborts:
+				abort(ctx, e, a, log)
+			}
+		}
+	}()
+	queue := func(a *link.Abort) {
+		select {
+		case aborts <- a:
+		default:
+			log.Warn("the Upkeep server asks to abort more runs than the agent takes; one was dropped", "run", plain(a.Run),
+				"by", a.By)
+		}
+	}
+	w.serveServer(requests, queue, func(a *link.Ack) { o.ack(a.Run, a.Upto) }, o.again, e.LastRequest)
 	l, err := listen(agentconfig.Socket)
 	if err != nil {
 		return fmt.Errorf("the local socket: %w", err)
@@ -183,4 +207,58 @@ func ready(getenv func(string) string) error {
 	defer conn.Close()
 	_, err = conn.Write([]byte("READY=1"))
 	return err
+}
+
+// watchers pass what happens in the runs to each of theirs.
+type watchers []jobs.Watcher
+
+func (ws watchers) Event(v jobs.Event) {
+	for _, w := range ws {
+		w.Event(v)
+	}
+}
+
+func (ws watchers) Output(run runner.RunID, command int, l runner.Line) {
+	for _, w := range ws {
+		w.Output(run, command, l)
+	}
+}
+
+// requester is the engine, as answer uses it.
+type requester interface {
+	Requested(seq uint64, bootID, job, by string) jobs.Answer
+}
+
+// answer answers the Upkeep server's job requests, one at a time, in the order they came, until ctx ends.
+func answer(ctx context.Context, e requester, requests chan *link.Request, post func(link.Msg) bool, log *slog.Logger) {
+	for {
+		var q *link.Request
+		select {
+		case <-ctx.Done():
+			return
+		case q = <-requests:
+		}
+		log.Info(fmt.Sprintf("the Upkeep server asks for %s, for %s", q.Job, q.By), "request", q.Seq, "job", q.Job,
+			"by", q.By, "reason", q.Reason)
+		a := e.Requested(q.Seq, q.BootID, q.Job, q.By)
+		m := link.Answer{Seq: q.Seq, Job: a.Job, Refused: a.Refused, Last: a.Last}
+		if a.Refused == "" {
+			m.Run = a.Run.String()
+		}
+		// It goes to upkeep-connect even while the stream is down, so that its next Hello says this number, and the
+		// server doesn't ask with it again.
+		post(link.Msg{Answer: &m})
+	}
+}
+
+// abort aborts a run for the Upkeep server. What became of it, the server hears from the run.
+func abort(ctx context.Context, e *jobs.Engine, a *link.Abort, log *slog.Logger) {
+	id, ok := runner.ParseRunID(a.Run)
+	if !ok {
+		log.Warn("the Upkeep server asks to abort a run that can't be: "+plain(a.Run), "run", plain(a.Run), "by", a.By)
+		return
+	}
+	log.Info(fmt.Sprintf("the Upkeep server asks to abort %s, for %s", id.Title(), a.By), "run", id.String(), "by", a.By,
+		"reason", a.Reason)
+	_ = e.Abort(ctx, id, "the Upkeep server, for "+a.By) // which logs why not
 }

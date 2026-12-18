@@ -87,10 +87,16 @@ type wire struct {
 	lost      int                 // how many times the connection was lost since the agent started
 	receive   func(lease.Message) // the group's member
 	connected func()
-	drops     map[string]*dropped // since report said them, by what was dropped
-	tokens    float64             // for lease messages that come in
-	filled    time.Time           // when tokens was
-	refused   struct {
+	// What the Upkeep server asks of the agent, and the outbox of the runs' messages for it. nil until the agent is ready.
+	requests chan *link.Request
+	aborts   func(*link.Abort)
+	acks     func(*link.Ack)
+	again    func()              // the outbox sends again what the server hasn't acknowledged
+	lastSeq  func() uint64       // the last job request the agent answered
+	drops    map[string]*dropped // since report said them, by what was dropped
+	tokens   float64             // for lease messages that come in
+	filled   time.Time           // when tokens was
+	refused  struct {
 		since     time.Time
 		n, unsaid int
 	}
@@ -106,7 +112,8 @@ type dropped struct {
 type peer struct {
 	conn net.Conn
 	pid  int32
-	out  chan link.Msg
+	out  chan link.Msg // lease messages and answers, which go first
+	bulk chan link.Msg // the runs' messages, which the outbox sends again if they are lost
 }
 
 // newWire makes the agent's end of the wire from what the config check read.
@@ -289,13 +296,16 @@ func (w *wire) set(p *peer, up bool, why string) bool {
 	if was.Up && !up {
 		w.lost++
 	}
-	connected := w.connected
+	connected, again := w.connected, w.again
 	w.mu.Unlock()
 	switch {
 	case up && !was.Up:
 		w.log.Info("connected to the Upkeep server")
 		if connected != nil {
 			connected() // the others may have waited for this machine
+		}
+		if again != nil {
+			again() // what the server didn't acknowledge on the last connection
 		}
 	case !up && why != notYet && (was.Up || why != was.Why): // it says soon, and that is logged
 		w.log.Warn(NotConnected(why), "why", why)
@@ -491,8 +501,14 @@ func peerCred(conn *net.UnixConn) (*syscall.Ucred, error) {
 
 // handle is one connection of upkeep-connect, until it ends.
 func (w *wire) handle(conn net.Conn, pid int32) {
-	p := &peer{conn: conn, pid: pid, out: make(chan link.Msg, wireQueue)}
-	p.out <- link.Msg{Settings: &w.settings}
+	p := &peer{conn: conn, pid: pid, out: make(chan link.Msg, wireQueue), bulk: make(chan link.Msg, 2)}
+	settings := w.settings
+	w.mu.Lock()
+	if w.lastSeq != nil {
+		settings.LastSeq = w.lastSeq()
+	}
+	w.mu.Unlock()
+	p.out <- link.Msg{Settings: &settings}
 	w.mu.Lock()
 	old := w.conn
 	w.conn = p
@@ -509,23 +525,31 @@ func (w *wire) handle(conn net.Conn, pid int32) {
 	defer close(done)
 	go func() {
 		for {
-			select {
+			var m link.Msg
+			select { // lease messages and answers first
 			case <-done:
 				return
-			case m := <-p.out:
-				err := conn.SetWriteDeadline(time.Now().Add(wireWrite))
-				if err == nil {
-					err = link.Write(conn, m)
-				}
-				if err != nil {
-					wrote <- err
-					conn.Close() // which ends the read
+			case m = <-p.out:
+			default:
+				select {
+				case <-done:
 					return
+				case m = <-p.out:
+				case m = <-p.bulk:
 				}
+			}
+			err := conn.SetWriteDeadline(time.Now().Add(wireWrite))
+			if err == nil {
+				err = link.Write(conn, m)
+			}
+			if err != nil {
+				wrote <- err
+				conn.Close() // which ends the read
+				return
 			}
 		}
 	}()
-	r := link.NewReader(conn, link.ToAgent, link.KindLease|link.KindState)
+	r := link.NewReader(conn, link.ToAgent, link.KindLease|link.KindState|link.KindRequest|link.KindAbort|link.KindAck)
 	var err error
 	for {
 		var m link.Msg
@@ -539,6 +563,22 @@ func (w *wire) handle(conn net.Conn, pid int32) {
 			w.set(p, false, plain(m.State.Why))
 		case m.Lease != nil:
 			w.take(m.Lease)
+		case m.Request != nil:
+			w.request(m.Request)
+		case m.Abort != nil:
+			w.mu.Lock()
+			abort := w.aborts
+			w.mu.Unlock()
+			if abort != nil {
+				abort(m.Abort) // which only queues it
+			}
+		case m.Ack != nil:
+			w.mu.Lock()
+			ack := w.acks
+			w.mu.Unlock()
+			if ack != nil {
+				ack(m.Ack)
+			}
 		}
 	}
 	conn.Close()
@@ -626,4 +666,52 @@ func plain(s string) string {
 		s = "upkeep-connect doesn't say why"
 	}
 	return s
+}
+
+// serveServer takes what the Upkeep server asks of the agent from now on: job requests, which go to requests, aborts,
+// which aborts must take without waiting, and acknowledgements. again sends what the server hasn't acknowledged, after a
+// new connection.
+func (w *wire) serveServer(requests chan *link.Request, aborts func(*link.Abort), acks func(*link.Ack), again func(), lastSeq func() uint64) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.requests, w.aborts, w.acks, w.again, w.lastSeq = requests, aborts, acks, again, lastSeq
+}
+
+// request passes a job request on to the agent, which answers them one at a time, in order. One that doesn't fit in the
+// queue is dropped: the server asks again, and the same number gets the same answer.
+func (w *wire) request(q *link.Request) {
+	w.mu.Lock()
+	requests := w.requests
+	w.mu.Unlock()
+	if requests == nil {
+		return
+	}
+	select {
+	case requests <- q:
+	default:
+		w.log.Warn("the Upkeep server asks for more jobs than the agent answers; one was dropped, and is asked for again",
+			"request", q.Seq, "job", plain(q.Job))
+	}
+}
+
+// post passes a message for the Upkeep server to upkeep-connect, if it is connected to the server, and an answer as long
+// as upkeep-connect is connected to the agent, which then knows the number for its next Hello. A run's messages go after
+// lease messages and answers. It never waits, and says whether it was taken.
+func (w *wire) post(m link.Msg) bool {
+	w.mu.Lock()
+	p, up := w.conn, w.state.Up
+	w.mu.Unlock()
+	if p == nil || !up && m.Answer == nil {
+		return false
+	}
+	q := p.out
+	if m.Runs != nil {
+		q = p.bulk
+	}
+	select {
+	case q <- m:
+		return true
+	default:
+		return false
+	}
 }

@@ -56,7 +56,9 @@ type Engine struct {
 	mu    sync.Mutex
 	agent agentState // Current is a run that this process is busy with, until life ends
 	stuck string     // what keeps that run from going on, if anything does
-	dates map[string]Dates
+	// The number of the Upkeep server's request that begin starts a run for, to write down with it; 0 for none.
+	request uint64
+	dates   map[string]Dates
 
 	aborts chan abortRequest // to the run that is going on
 	runs   sync.WaitGroup
@@ -76,6 +78,7 @@ type agentState struct {
 	Current *current          `json:"current,omitempty"` // the run that is going on, or was when the agent stopped
 	Blocked []Block           `json:"blocked,omitempty"` // one for each job that blocked it; upkeep unblock takes the first
 	Reboot  *PendingReboot    `json:"reboot,omitempty"`
+	Request *Answered         `json:"request,omitempty"` // the Upkeep server's last job request, and its answer
 }
 
 // blocked is the block that has to go first, or nil if the agent isn't blocked.
@@ -421,6 +424,9 @@ func (e *Engine) begin(job string, there func() bool, plan func(runner.RunID) *R
 	err = e.change(func(a *agentState) {
 		a.Numbers[job] = number
 		a.Current = &current{r.ID, r.closing()}
+		if e.request != 0 {
+			a.Request = &Answered{Seq: e.request, Job: r.ID.Job, Run: &r.ID}
+		}
 	})
 	if err != nil {
 		return none, err

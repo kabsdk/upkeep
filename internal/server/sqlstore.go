@@ -1,0 +1,201 @@
+package server
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"net/url"
+
+	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
+	_ "modernc.org/sqlite" // pure Go: the program stays static (decision 42)
+)
+
+// Where the Upkeep server keeps its data: one SQLite database, which its own user owns (decision 42).
+const (
+	DataDir = "/var/lib/upkeep-server"
+	DBFile  = "upkeep.db"
+)
+
+// dbFormat is the database's layout. A server refuses one with another.
+const dbFormat = "1"
+
+const schema = `
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS runs (
+	agent   TEXT NOT NULL,
+	run     TEXT NOT NULL,
+	n       INTEGER NOT NULL,          -- its messages that are stored, from 1
+	started INTEGER NOT NULL,          -- Unix milliseconds of its first message
+	ended   INTEGER NOT NULL DEFAULT 0,
+	result  TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (agent, run)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS msgs (
+	agent   TEXT NOT NULL,
+	run     TEXT NOT NULL,
+	n       INTEGER NOT NULL,
+	at      INTEGER NOT NULL,
+	command INTEGER NOT NULL DEFAULT 0, -- a line of output from this command, or 0 for an event
+	step    TEXT NOT NULL DEFAULT '',
+	text    TEXT NOT NULL,
+	bad     INTEGER NOT NULL DEFAULT 0,
+	result  TEXT NOT NULL DEFAULT '',
+	by      TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (agent, run, n)
+) WITHOUT ROWID;
+`
+
+// SQLStore keeps the runs and their messages in a SQLite database.
+type SQLStore struct{ db *sql.DB }
+
+// OpenStore opens the database at path, and makes it if it isn't there.
+func OpenStore(path string) (*SQLStore, error) {
+	// FULL: what the server acknowledges is on the disk, and the agent may forget it (decision 42).
+	q := url.Values{"_pragma": {"journal_mode(WAL)", "synchronous(FULL)", "busy_timeout(5000)"}}
+	db, err := sql.Open("sqlite", "file:"+path+"?"+q.Encode())
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1) // one writer; the server's reads are short
+	st := &SQLStore{db}
+	if err := st.init(); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("the database %s: %w", path, err)
+	}
+	return st, nil
+}
+
+func (st *SQLStore) init() error {
+	if _, err := st.db.Exec(schema); err != nil {
+		return err
+	}
+	var format string
+	err := st.db.QueryRow(`SELECT value FROM meta WHERE key = 'format'`).Scan(&format)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		_, err = st.db.Exec(`INSERT INTO meta (key, value) VALUES ('format', ?)`, dbFormat)
+		return err
+	case err != nil:
+		return err
+	case format != dbFormat:
+		return fmt.Errorf("its format is %s, and this server knows only %s: it is from another version of the Upkeep server",
+			format, dbFormat)
+	}
+	return nil
+}
+
+// Close closes the database.
+func (st *SQLStore) Close() error { return st.db.Close() }
+
+// Add stores a run's messages from first on, in one transaction, and says up to which number it has all of them. Those
+// that it has already are kept as they were; after a gap, nothing is stored. Past maxRunMsgs, it keeps only the run's
+// end, and a note in place of the first message that it doesn't keep.
+func (st *SQLStore) Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg) (uint64, error) {
+	tx, err := st.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	var have uint64
+	err = tx.QueryRow(`SELECT n FROM runs WHERE agent = ? AND run = ?`, agent, run).Scan(&have)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	if first > have+1 || first-1+uint64(len(msgs)) <= have {
+		return have, nil
+	}
+	if have == 0 {
+		if _, err := tx.Exec(`INSERT INTO runs (agent, run, n, started) VALUES (?, ?, 0, ?)`, agent, run, msgs[0].GetAtUnixMs()); err != nil {
+			return 0, err
+		}
+	}
+	ins, err := tx.Prepare(`INSERT INTO msgs (agent, run, n, at, command, step, text, bad, result, by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return 0, err
+	}
+	defer ins.Close()
+	n := have
+	for _, m := range msgs[have+1-first:] {
+		n++
+		e, l := m.GetEvent(), m.GetLine()
+		if n > maxRunMsgs && e.GetResult() == "" {
+			if n > maxRunMsgs+1 {
+				continue
+			}
+			e, l = &upkeepv1.RunEvent{Text: fmt.Sprintf("the Upkeep server keeps %d messages of a run; of the rest, only its end",
+				maxRunMsgs)}, nil
+		}
+		if _, err := ins.Exec(agent, run, n, m.GetAtUnixMs(), l.GetCommand(), e.GetStep(), e.GetText()+l.GetText(), e.GetBad(),
+			e.GetResult(), e.GetBy()); err != nil {
+			return 0, err
+		}
+		if e.GetResult() != "" {
+			if _, err := tx.Exec(`UPDATE runs SET ended = ?, result = ? WHERE agent = ? AND run = ?`, m.GetAtUnixMs(), e.GetResult(),
+				agent, run); err != nil {
+				return 0, err
+			}
+		}
+	}
+	if _, err := tx.Exec(`UPDATE runs SET n = ? WHERE agent = ? AND run = ?`, n, agent, run); err != nil {
+		return 0, err
+	}
+	return n, tx.Commit()
+}
+
+// Runs are an agent's runs, the latest first, at most limit.
+func (st *SQLStore) Runs(agent string, limit int) ([]RunInfo, error) {
+	rows, err := st.db.Query(`SELECT run, started, ended, result FROM runs WHERE agent = ? ORDER BY started DESC LIMIT ?`, agent, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var all []RunInfo
+	for rows.Next() {
+		var r RunInfo
+		if err := rows.Scan(&r.Run, &r.Started, &r.Ended, &r.Result); err != nil {
+			return nil, err
+		}
+		all = append(all, r)
+	}
+	return all, rows.Err()
+}
+
+// Run is what the store knows of a run, and whether it has it.
+func (st *SQLStore) Run(agent, run string) (RunInfo, bool, error) {
+	r := RunInfo{Run: run}
+	err := st.db.QueryRow(`SELECT started, ended, result FROM runs WHERE agent = ? AND run = ?`, agent, run).Scan(&r.Started, &r.Ended,
+		&r.Result)
+	if errors.Is(err, sql.ErrNoRows) {
+		return RunInfo{}, false, nil
+	}
+	return r, err == nil, err
+}
+
+// Messages are at most limit of a run's messages that the store has, from number from on.
+func (st *SQLStore) Messages(agent, run string, from uint64, limit int) ([]Numbered, error) {
+	rows, err := st.db.Query(`SELECT n, at, command, step, text, bad, result, by FROM msgs WHERE agent = ? AND run = ? AND n >= ?
+		ORDER BY n LIMIT ?`, agent, run, from, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var all []Numbered
+	for rows.Next() {
+		var n uint64
+		var at int64
+		var command int32
+		var step, text, result, by string
+		var bad bool
+		if err := rows.Scan(&n, &at, &command, &step, &text, &bad, &result, &by); err != nil {
+			return nil, err
+		}
+		m := &upkeepv1.RunMsg{AtUnixMs: at}
+		if command > 0 {
+			m.Msg = &upkeepv1.RunMsg_Line{Line: &upkeepv1.OutputLine{Command: command, Text: text}}
+		} else {
+			m.Msg = &upkeepv1.RunMsg_Event{Event: &upkeepv1.RunEvent{Step: step, Text: text, Bad: bad, Result: result, By: by}}
+		}
+		all = append(all, Numbered{n, m})
+	}
+	return all, rows.Err()
+}

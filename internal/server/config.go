@@ -38,7 +38,26 @@ type Config struct {
 	TLS     TLS    `yaml:"tls"`
 	// The agents that may connect, by full name. Nobody adds one in any other way (decision 18).
 	Agents []string `yaml:"agents"`
+	// The port for people and their programs, such as upkeepctl. Without it, there is none.
+	People *People `yaml:"people"`
 }
+
+// People is the port for people: HTTPS with the server's certificate, and an API token for each program that uses it.
+type People struct {
+	Listen string  `yaml:"listen"` // host:port; ":443" unless it says otherwise
+	Tokens []Token `yaml:"tokens"`
+}
+
+// Token is an API token, as the server knows it: by the SHA-256 of what its holder sends, never the token itself.
+type Token struct {
+	Name    string `yaml:"name"`    // who has it, as the audit log says it
+	Role    string `yaml:"role"`    // viewer, operator or admin
+	SHA256  string `yaml:"sha256"`  // in hex
+	Expires string `yaml:"expires"` // a date, such as 2027-06-30: it works until the end of the day before, in UTC
+}
+
+// The roles, each with what the one before it may do.
+var roles = map[string]int{"viewer": 1, "operator": 2, "admin": 3}
 
 // TLS are the server's files for the connection.
 type TLS struct {
@@ -170,6 +189,9 @@ func (c *Config) defaults() {
 			*x.to = x.value
 		}
 	}
+	if c.People != nil && c.People.Listen == "" {
+		c.People.Listen = ":443"
+	}
 }
 
 func (c *Config) check() []string {
@@ -183,10 +205,43 @@ func (c *Config) check() []string {
 	} else if p := agentconfig.NameProblem(c.Name); p != "" {
 		problem("name", "%s", p)
 	}
-	if host, port, err := net.SplitHostPort(c.Listen); err != nil {
-		problem("listen", "%q isn't host:port, such as :8443", c.Listen)
-	} else if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 || host != "" && net.ParseIP(host) == nil {
-		problem("listen", "%q isn't an IP address and a port, such as :8443 or 192.0.2.10:8443", c.Listen)
+	listen := func(key, at, example string) {
+		if host, port, err := net.SplitHostPort(at); err != nil {
+			problem(key, "%q isn't host:port, such as %s", at, example)
+		} else if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 || host != "" && net.ParseIP(host) == nil {
+			problem(key, "%q isn't an IP address and a port, such as %s or 192.0.2.10%s", at, example, example)
+		}
+	}
+	listen("listen", c.Listen, ":8443")
+	if p := c.People; p != nil {
+		listen("people.listen", p.Listen, ":443")
+		if p.Listen == c.Listen {
+			problem("people.listen", "%s is where the agents connect; people have a port of their own (decision 19)", p.Listen)
+		}
+		names, sums := map[string]bool{}, map[string]bool{}
+		for i, t := range p.Tokens {
+			key := fmt.Sprintf("people.tokens[%d]", i)
+			switch {
+			case !tokenName.MatchString(t.Name):
+				problem(key+".name", "%q isn't a name of 1 to 64 letters, digits, and . _ @ -", t.Name)
+			case names[t.Name]:
+				problem(key+".name", "%s is there twice", t.Name)
+			}
+			names[t.Name] = true
+			if roles[t.Role] == 0 {
+				problem(key+".role", "%q isn't viewer, operator or admin", t.Role)
+			}
+			switch {
+			case !sha256Hex.MatchString(t.SHA256):
+				problem(key+".sha256", "isn't 64 lowercase hex digits: the SHA-256 of the token, which upkeepctl token prints")
+			case sums[t.SHA256]:
+				problem(key+".sha256", "is another token's too")
+			}
+			sums[t.SHA256] = true
+			if _, err := time.Parse(time.DateOnly, t.Expires); err != nil {
+				problem(key+".expires", "%q isn't a date, such as 2027-06-30; every token has an end", t.Expires)
+			}
+		}
 	}
 	for _, x := range []struct{ key, path string }{{"tls.cert", c.TLS.Cert}, {"tls.key", c.TLS.Key}, {"tls.ca", c.TLS.CA}, {"tls.crl", c.TLS.CRL}} {
 		if !strings.HasPrefix(x.path, "/") || path.Clean(x.path) != x.path {
@@ -205,9 +260,22 @@ func (c *Config) check() []string {
 	return all
 }
 
+// TokenProblem says what is wrong with an API token's name or role, as check-config would, or nothing.
+func TokenProblem(name, role string) string {
+	switch {
+	case !tokenName.MatchString(name):
+		return fmt.Sprintf("%q isn't a name of 1 to 64 letters, digits, and . _ @ -", name)
+	case roles[role] == 0:
+		return fmt.Sprintf("%q isn't viewer, operator or admin", role)
+	}
+	return ""
+}
+
 var (
-	notFound = regexp.MustCompile(`^line (\d+): field (\S+) not found in type server\.(\w+)$`)
-	cannot   = regexp.MustCompile("^line (\\d+): cannot unmarshal !!(\\w+)(?: `(.*)`)? into (\\S+)$")
+	tokenName = regexp.MustCompile(`^[A-Za-z0-9._@-]{1,64}$`)
+	sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	notFound  = regexp.MustCompile(`^line (\d+): field (\S+) not found in type server\.(\w+)$`)
+	cannot    = regexp.MustCompile("^line (\\d+): cannot unmarshal !!(\\w+)(?: `(.*)`)? into (\\S+)$")
 )
 
 // inWords says what the YAML library found as the agent's check-config says it: an unknown key with the keys that are
@@ -221,8 +289,13 @@ func inWords(err error) []string {
 	for _, e := range te.Errors {
 		if m := notFound.FindStringSubmatch(e); m != nil {
 			where, t := "here", reflect.TypeFor[Config]()
-			if m[3] == "TLS" {
+			switch m[3] {
+			case "TLS":
 				where, t = "in tls", reflect.TypeFor[TLS]()
+			case "People":
+				where, t = "in people", reflect.TypeFor[People]()
+			case "Token":
+				where, t = "in a token", reflect.TypeFor[Token]()
 			}
 			all = append(all, fmt.Sprintf("line %s: unknown key %s; the keys %s are %s", m[1], m[2], where, strings.Join(keysOf(t), ", ")))
 		} else if m := cannot.FindStringSubmatch(e); m != nil {

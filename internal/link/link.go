@@ -33,7 +33,70 @@ type Msg struct {
 	Settings *Settings `json:"settings,omitempty"` // to upkeep-connect: whom to connect to, and as whom
 	Lease    *Lease    `json:"lease,omitempty"`    // both ways: a lease message
 	State    *State    `json:"state,omitempty"`    // to the agent: whether upkeep-connect is connected
+	Request  *Request  `json:"request,omitempty"`  // to the agent: run a job
+	Abort    *Abort    `json:"abort,omitempty"`    // to the agent: abort a run
+	Ack      *Ack      `json:"ack,omitempty"`      // to the agent: the server has a run's messages up to here
+	Answer   *Answer   `json:"answer,omitempty"`   // to upkeep-connect: what became of a request
+	Runs     *Runs     `json:"runs,omitempty"`     // to upkeep-connect: what happened in a run
 }
+
+// Request asks the agent to run a job, by name, as the Upkeep server's JobRequest does. It has no field for anything
+// else.
+type Request struct {
+	Seq    uint64 `json:"seq"`
+	Job    string `json:"job"`
+	BootID string `json:"boot_id"`
+	By     string `json:"by"`
+	Reason string `json:"reason"`
+}
+
+// Abort asks the agent to abort a run, such as "patch-15".
+type Abort struct {
+	Run    string `json:"run"`
+	By     string `json:"by"`
+	Reason string `json:"reason"`
+}
+
+// Ack says that the server has stored a run's messages up to Upto.
+type Ack struct {
+	Run  string `json:"run"`
+	Upto uint64 `json:"upto"`
+}
+
+// Answer is what became of request Seq, which was for Job: the run it is, or why it was refused. Last is the agent's
+// last request number.
+type Answer struct {
+	Seq     uint64 `json:"seq"`
+	Job     string `json:"job"`
+	Run     string `json:"run,omitempty"`
+	Refused string `json:"refused,omitempty"`
+	Last    uint64 `json:"last"`
+}
+
+// Runs are a run's messages, numbered from First.
+type Runs struct {
+	Run   string   `json:"run"`
+	First uint64   `json:"first"`
+	Msgs  []RunMsg `json:"msgs"`
+}
+
+// RunMsg is an event of a run, or, with Command, a line that its command number Command wrote.
+type RunMsg struct {
+	At      int64  `json:"at"` // Unix milliseconds
+	Command int    `json:"command,omitempty"`
+	Step    string `json:"step,omitempty"`
+	Text    string `json:"text"`
+	Bad     bool   `json:"bad,omitempty"`
+	Result  string `json:"result,omitempty"`
+	By      string `json:"by,omitempty"`
+}
+
+// The longest each part of a request or an abort may be, in bytes.
+const (
+	MaxName   = 128 // a job's or a run's
+	MaxBy     = 256
+	MaxReason = 1 << 10
+)
 
 // Settings are all that upkeep-connect knows. It reads no file of Upkeep's: the agent gives it these when it connects, and
 // again when they change.
@@ -52,6 +115,8 @@ type Settings struct {
 	Keepalive    time.Duration `json:"keepalive"`
 	ReconnectMin time.Duration `json:"reconnect_min"`
 	ReconnectMax time.Duration `json:"reconnect_max"`
+	// The number of the last job request that the agent answered, for the Hello. Each answer says it again.
+	LastSeq uint64 `json:"last_seq"`
 }
 
 // Lease is a sealed lease message. From the agent, To says where it goes. To the agent, To is the agent itself, as the
@@ -78,6 +143,11 @@ const (
 	KindSettings Kind = 1 << iota
 	KindLease
 	KindState
+	KindRequest
+	KindAbort
+	KindAck
+	KindAnswer
+	KindRuns
 )
 
 func (m Msg) kind() Kind {
@@ -90,6 +160,15 @@ func (m Msg) kind() Kind {
 	}
 	if m.State != nil {
 		k |= KindState
+	}
+	for _, f := range []struct {
+		set  bool
+		kind Kind
+	}{{m.Request != nil, KindRequest}, {m.Abort != nil, KindAbort}, {m.Ack != nil, KindAck}, {m.Answer != nil, KindAnswer},
+		{m.Runs != nil, KindRuns}} {
+		if f.set {
+			k |= f.kind
+		}
 	}
 	return k
 }
@@ -145,11 +224,8 @@ func (r *Reader) Read() (Msg, error) {
 	case k&r.takes == 0:
 		return Msg{}, errors.New("a message of a kind that this end doesn't take")
 	}
-	if m.Lease != nil && (m.Lease.TooLong() || m.Lease.To == "") {
-		return Msg{}, errors.New("a lease message that is too long, or for nobody")
-	}
-	if m.State != nil && len(m.State.Why) > MaxWhy {
-		return Msg{}, fmt.Errorf("a state whose reason is longer than %d bytes", MaxWhy)
+	if err := m.Check(); err != nil {
+		return Msg{}, err
 	}
 	// Only as Write writes it. Go's reader takes keys in any case, the last of two, and a } too many at the end, where
 	// another reader may not: then the two would read two things in one line.
@@ -157,6 +233,27 @@ func (r *Reader) Read() (Msg, error) {
 		return Msg{}, errors.New("a line that isn't written as this protocol writes it")
 	}
 	return m, nil
+}
+
+// Check says what is wrong with a message that has its one kind, as Read reads it: a part that is missing or too long.
+func (m Msg) Check() error {
+	if m.Lease != nil && (m.Lease.TooLong() || m.Lease.To == "") {
+		return errors.New("a lease message that is too long, or for nobody")
+	}
+	if m.State != nil && len(m.State.Why) > MaxWhy {
+		return fmt.Errorf("a state whose reason is longer than %d bytes", MaxWhy)
+	}
+	if q := m.Request; q != nil && (q.Seq == 0 || q.Job == "" || len(q.Job) > MaxName || len(q.BootID) > MaxName ||
+		len(q.By) > MaxBy || len(q.Reason) > MaxReason) {
+		return errors.New("a job request without a number or a job, or with a part that is too long")
+	}
+	if a := m.Abort; a != nil && (a.Run == "" || len(a.Run) > MaxName || len(a.By) > MaxBy || len(a.Reason) > MaxReason) {
+		return errors.New("an abort without a run, or with a part that is too long")
+	}
+	if a := m.Ack; a != nil && (a.Run == "" || len(a.Run) > MaxName) {
+		return errors.New("an acknowledgement without a run, or with one that is too long")
+	}
+	return nil
 }
 
 // Write writes one message as a line.

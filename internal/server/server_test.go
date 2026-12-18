@@ -472,7 +472,7 @@ func TestHello(t *testing.T) {
 	}
 	t.Run("twice", func(t *testing.T) {
 		s := w.connect("a.example.com")
-		expectEnd(t, s, s.Send(hello("a.example.com")), codes.InvalidArgument, "a message that isn't a lease message")
+		expectEnd(t, s, s.Send(hello("a.example.com")), codes.InvalidArgument, "a message of a kind that the server doesn't take")
 	})
 }
 

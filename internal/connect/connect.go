@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -84,6 +85,10 @@ type client struct {
 
 	wmu  sync.Mutex
 	told *link.State // what the agent was told last
+
+	toServer chan *upkeepv1.AgentMsg // the runs' messages
+	answers  chan *upkeepv1.AgentMsg // the agent's answers, apart, so that a run's messages never crowd them out
+	lastSeq  atomic.Uint64           // the last job request the agent answered, for the Hello
 }
 
 // Run serves the agent on its socket until the agent ends the connection, or ctx ends. It says why it ended. now is the
@@ -99,7 +104,7 @@ func (c *client) run(ctx context.Context) error {
 		<-ctx.Done()
 		c.agent.Close() // which ends a read
 	}()
-	r := link.NewReader(c.agent, link.ToConnect, link.KindSettings|link.KindLease)
+	r := link.NewReader(c.agent, link.ToConnect, link.KindSettings|link.KindLease|link.KindAnswer|link.KindRuns)
 	m, err := r.Read()
 	if errors.Is(err, io.EOF) {
 		return errors.New("the agent ended the connection before it sent the settings. It takes only user " + link.User +
@@ -112,6 +117,8 @@ func (c *client) run(ctx context.Context) error {
 		return errors.New("the agent's first message isn't the settings")
 	}
 	settings, leases := make(chan *link.Settings, 1), make(chan *link.Lease, queue)
+	c.toServer, c.answers = make(chan *upkeepv1.AgentMsg, queue), make(chan *upkeepv1.AgentMsg, queue)
+	c.lastSeq.Store(m.Settings.LastSeq)
 	go c.read(r, settings, leases)
 
 	cur, attempt := m.Settings, 0
@@ -147,6 +154,8 @@ func (c *client) run(ctx context.Context) error {
 					break waiting
 				}
 			case <-leases: // nobody would get it, and the protocol asks again (decision 31)
+			case <-c.toServer: // the agent sends it again
+			case <-c.answers: // the next Hello says the number
 			case <-ctx.Done():
 				t.Stop()
 				return context.Cause(ctx)
@@ -179,6 +188,17 @@ func (c *client) read(r *link.Reader, settings chan *link.Settings, leases chan 
 			select {
 			case leases <- m.Lease:
 			default: // the stream doesn't take them as fast as the agent sends them
+			}
+		case m.Answer != nil:
+			c.lastSeq.Store(m.Answer.Last)
+			select {
+			case c.answers <- toServer(m):
+			default: // the next Hello says the number
+			}
+		default: // a run's messages
+			select {
+			case c.toServer <- toServer(m):
+			default: // the agent sends them again
 			}
 		}
 	}
@@ -295,7 +315,7 @@ func (c *client) session(ctx context.Context, s *link.Settings, settings chan *l
 	if err != nil {
 		return false, nil, why(false, err)
 	}
-	hello := &upkeepv1.Hello{Name: s.Name, BootId: s.BootID, Version: version.Version}
+	hello := &upkeepv1.Hello{Name: s.Name, BootId: s.BootID, Version: version.Version, LastSeq: c.lastSeq.Load()}
 	if err := stream.Send(&upkeepv1.AgentMsg{Msg: &upkeepv1.AgentMsg_Hello{Hello: hello}}); err != nil {
 		_, err = stream.Recv() // which says why
 		return false, nil, why(false, err)
@@ -315,6 +335,18 @@ func (c *client) session(ctx context.Context, s *link.Settings, settings chan *l
 			}
 		}
 	}()
+	send := func(m *upkeepv1.AgentMsg) error { // nil, or why the stream ended
+		if stream.Send(m) == nil {
+			return nil
+		}
+		for { // Recv says why
+			select {
+			case <-in:
+			case err := <-failed:
+				return err
+			}
+		}
+	}
 	welcome := time.NewTimer(welcomeWithin)
 	defer welcome.Stop()
 	for up := false; ; {
@@ -327,13 +359,35 @@ func (c *client) session(ctx context.Context, s *link.Settings, settings chan *l
 				up = true
 				c.tell(link.State{Up: true})
 			case l == nil:
-				return up, nil, fmt.Errorf("the Upkeep server at %s sent what isn't a lease message", s.Address)
+				a, ok := toAgent(m)
+				if !ok {
+					return up, nil, fmt.Errorf("the Upkeep server at %s sent a message that upkeep-connect doesn't know", s.Address)
+				}
+				if err := a.Check(); err != nil {
+					c.log.Warn("the Upkeep server sent what the agent doesn't take; dropped", "error", err)
+					continue
+				}
+				c.write(a)
 			default:
 				if m := fromServer(s.Name, l); m != nil {
 					c.write(link.Msg{Lease: m})
 				} else {
 					c.log.Warn("the Upkeep server sent a lease message for another agent, or too long; dropped", "to", short(l.To, 100))
 				}
+			}
+		case m := <-c.answers:
+			if !up {
+				continue // the next Hello says the number
+			}
+			if err := send(m); err != nil {
+				return up, nil, why(up, err)
+			}
+		case m := <-c.toServer:
+			if !up {
+				continue // the agent sends it again
+			}
+			if err := send(m); err != nil {
+				return up, nil, why(up, err)
 			}
 		case l := <-leases:
 			if !up {
@@ -464,3 +518,39 @@ func (c *client) credentials(s *link.Settings, note func(error) error) (credenti
 type serverCert struct{ error }
 
 func (e serverCert) Unwrap() error { return e.error }
+
+// toAgent is what the agent gets of a message from the server that isn't a lease message, or false if it is none that the
+// agent takes.
+func toAgent(m *upkeepv1.ServerMsg) (link.Msg, bool) {
+	switch {
+	case m.GetRequest() != nil:
+		q := m.GetRequest()
+		return link.Msg{Request: &link.Request{Seq: q.GetSeq(), Job: q.GetJob(), BootID: q.GetBootId(), By: q.GetRequestedBy(),
+			Reason: q.GetReason()}}, true
+	case m.GetAbort() != nil:
+		a := m.GetAbort()
+		return link.Msg{Abort: &link.Abort{Run: a.GetRun(), By: a.GetRequestedBy(), Reason: a.GetReason()}}, true
+	case m.GetAck() != nil:
+		return link.Msg{Ack: &link.Ack{Run: m.GetAck().GetRun(), Upto: m.GetAck().GetUpto()}}, true
+	}
+	return link.Msg{}, false
+}
+
+// toServer is an answer or a run's messages from the agent, as the server gets them.
+func toServer(m link.Msg) *upkeepv1.AgentMsg {
+	if a := m.Answer; a != nil {
+		return &upkeepv1.AgentMsg{Msg: &upkeepv1.AgentMsg_Answer{Answer: &upkeepv1.Answer{Seq: a.Seq, Job: a.Job, Run: a.Run,
+			Refused: a.Refused, LastSeq: a.Last}}}
+	}
+	r := &upkeepv1.RunMsgs{Run: m.Runs.Run, First: m.Runs.First}
+	for _, x := range m.Runs.Msgs {
+		msg := &upkeepv1.RunMsg{AtUnixMs: x.At}
+		if x.Command > 0 {
+			msg.Msg = &upkeepv1.RunMsg_Line{Line: &upkeepv1.OutputLine{Command: int32(x.Command), Text: x.Text}}
+		} else {
+			msg.Msg = &upkeepv1.RunMsg_Event{Event: &upkeepv1.RunEvent{Step: x.Step, Text: x.Text, Bad: x.Bad, Result: x.Result, By: x.By}}
+		}
+		r.Msgs = append(r.Msgs, msg)
+	}
+	return &upkeepv1.AgentMsg{Msg: &upkeepv1.AgentMsg_Runs{Runs: r}}
+}

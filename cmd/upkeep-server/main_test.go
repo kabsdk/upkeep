@@ -129,3 +129,24 @@ func TestDaemonRefuses(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The database's directory is there, a directory, and only the server's own user can use it.
+func TestCheckDataDir(t *testing.T) {
+	dir := t.TempDir()
+	data := filepath.Join(dir, "upkeep-server")
+	if err := checkDataDir(data); err == nil || !strings.Contains(err.Error(), "doesn't exist") {
+		t.Errorf("missing: %v", err)
+	}
+	if err := os.Mkdir(data, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkDataDir(data); err == nil || !strings.Contains(err.Error(), "has mode 0750") {
+		t.Errorf("0750: %v", err)
+	}
+	if err := os.Chmod(data, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkDataDir(data); err != nil {
+		t.Errorf("0700: %v", err)
+	}
+}

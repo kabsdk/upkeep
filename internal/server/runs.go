@@ -1,0 +1,340 @@
+package server
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
+	"github.com/kabsdk/upkeep/internal/link"
+)
+
+// Store keeps the runs' messages that the agents send.
+type Store interface {
+	// Add stores an agent's run's messages, numbered from first, and says up to which number it has all of them.
+	Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg) (upto uint64, err error)
+	// Run is what the store knows of a run, and whether it has it.
+	Run(agent, run string) (RunInfo, bool, error)
+	// Messages are at most limit of a run's messages, from number from on.
+	Messages(agent, run string, from uint64, limit int) ([]Numbered, error)
+	// Runs are an agent's runs, the latest first, at most limit.
+	Runs(agent string, limit int) ([]RunInfo, error)
+}
+
+// Numbered is one of a run's messages, and its number in the run.
+type Numbered struct {
+	N   uint64
+	Msg *upkeepv1.RunMsg
+}
+
+// maxRunMsgs is the most messages of one run that the server keeps. Of those after it, it keeps only the run's end. A
+// variable for tests.
+var maxRunMsgs uint64 = 1 << 20
+
+// runName is a run's name, such as patch-15: a job's name, as an agent's config has them, and a number.
+var runName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}-[1-9][0-9]{0,18}$`)
+
+// RunInfo is what the store knows of a run.
+type RunInfo struct {
+	Run     string `json:"run"`
+	Started int64  `json:"started"`         // Unix milliseconds of its first message
+	Ended   int64  `json:"ended,omitempty"` // of its last, once it has ended
+	Result  string `json:"result,omitempty"`
+}
+
+// UseStore makes the server keep the runs' messages in st, which it does in memory if this isn't called before Serve.
+func (s *Server) UseStore(st Store) { s.store = st }
+
+// answerWithin is how long Ask waits for an agent's answer, and askAgainWithin how long the server asks with the same
+// number again, for the same job, when it didn't get the answer: the agent then gives the same answer.
+const (
+	answerWithin   = 30 * time.Second
+	askAgainWithin = 10 * time.Minute
+)
+
+// unanswered is a request whose answer the server didn't get.
+type unanswered struct {
+	seq uint64
+	job string
+	at  time.Time
+}
+
+// ErrNotConnected is an agent that has no stream to the server now.
+var ErrNotConnected = errors.New("the agent isn't connected to the Upkeep server")
+
+// Refused is a request or an abort that the agent refused, and why.
+type Refused struct{ Why string }
+
+func (r Refused) Error() string { return "the agent refused: " + r.Why }
+
+// asking is what a session keeps of the job requests: one at a time.
+type asking struct {
+	sync.Mutex
+	last    uint64 // the agent's last request number, as the server knows it
+	answers chan *upkeepv1.Answer
+}
+
+// Ask asks an agent to run a job, for whoever by names and why, and says which run it became, such as patch-15. The
+// agent decides whether it may run, and the request has nothing but the job's name.
+func (s *Server) Ask(ctx context.Context, agent, job, by, reason string) (string, error) {
+	q := link.Msg{Request: &link.Request{Seq: 1, Job: job, By: by, Reason: reason}}
+	if err := q.Check(); err != nil {
+		return "", err
+	}
+	sess := s.session(agent)
+	if sess == nil {
+		return "", ErrNotConnected
+	}
+	sess.asking.Lock()
+	defer sess.asking.Unlock()
+	if err := ctx.Err(); err != nil { // the caller gave up while another request was asked
+		return "", err
+	}
+	again := s.unanswered(agent, job, sess.asking.last)
+	for try := 0; ; try++ {
+		seq := sess.asking.last + 1
+		if again {
+			seq, again = sess.asking.last, false
+		}
+		m := &upkeepv1.ServerMsg{Msg: &upkeepv1.ServerMsg_Request{Request: &upkeepv1.JobRequest{Seq: seq, Job: job, BootId: sess.bootID,
+			RequestedBy: by, Reason: reason}}}
+		select {
+		case sess.out <- m:
+		default:
+			return "", fmt.Errorf("%s doesn't take its messages fast enough", agent)
+		}
+		// Whatever comes now, this number may be taken: if it was, the next one is the one after it, and if it wasn't,
+		// the agent says so and the server catches up.
+		sess.asking.last = max(sess.asking.last, seq)
+		a, err := sess.answer(ctx, seq)
+		s.mu.Lock()
+		if err != nil {
+			s.lost[agent] = unanswered{seq, job, s.now()}
+		} else {
+			delete(s.lost, agent)
+		}
+		s.mu.Unlock()
+		if err != nil {
+			return "", err
+		}
+		sess.asking.last = a.GetLastSeq()
+		switch {
+		case a.GetJob() != job && try == 0: // the number was taken by a request whose answer the server didn't get
+			sess.asking.last = max(sess.asking.last, seq)
+			continue
+		case a.GetJob() != job:
+			return "", fmt.Errorf("%s answered request %d for %s, not %s", agent, seq, short(a.GetJob()), job)
+		case a.GetRun() != "":
+			s.log.Info(fmt.Sprintf("%s started %s, for %s", agent, a.GetRun(), by), "agent", agent, "run", a.GetRun(), "by", by,
+				"reason", reason)
+			return a.GetRun(), nil
+		case a.GetLastSeq() != seq && try == 0: // the server was behind, as after a restore: once more, with the next number
+			continue
+		}
+		s.log.Info(fmt.Sprintf("%s refused %s, for %s: %s", agent, job, by, a.GetRefused()), "agent", agent, "job", job, "by", by,
+			"reason", reason)
+		return "", Refused{a.GetRefused()}
+	}
+}
+
+// unanswered says whether the agent's last request, by the number that the server knows, is one for job whose answer
+// the server didn't get, lately: then it is asked again.
+func (s *Server) unanswered(agent, job string, last uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u, ok := s.lost[agent]
+	return ok && u.job == job && u.seq == last && s.now().Sub(u.at) < askAgainWithin
+}
+
+// answer waits for the answer to request seq.
+func (sess *session) answer(ctx context.Context, seq uint64) (*upkeepv1.Answer, error) {
+	t := time.NewTimer(answerWithin)
+	defer t.Stop()
+	for {
+		select {
+		case a := <-sess.asking.answers:
+			if a.GetSeq() == seq {
+				return a, nil
+			}
+		case <-t.C:
+			return nil, fmt.Errorf("%s didn't answer within %s; it may have started the job, which its runs show", sess.name,
+				answerWithin)
+		case <-sess.ctx.Done():
+			return nil, fmt.Errorf("%s's stream ended before it answered; it may have started the job, which its runs show",
+				sess.name)
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
+// AbortRun asks an agent to abort a run, such as patch-15, for whoever by names and why. The run's messages say what
+// became of it.
+func (s *Server) AbortRun(agent, run, by, reason string) error {
+	if err := (link.Msg{Abort: &link.Abort{Run: run, By: by, Reason: reason}}).Check(); err != nil {
+		return err
+	}
+	sess := s.session(agent)
+	if sess == nil {
+		return ErrNotConnected
+	}
+	select {
+	case sess.out <- &upkeepv1.ServerMsg{Msg: &upkeepv1.ServerMsg_Abort{Abort: &upkeepv1.Abort{Run: run, RequestedBy: by, Reason: reason}}}:
+		s.log.Info(fmt.Sprintf("asked %s to abort %s, for %s", agent, run, by), "agent", agent, "run", run, "by", by, "reason", reason)
+		return nil
+	default:
+		return fmt.Errorf("%s doesn't take its messages fast enough", agent)
+	}
+}
+
+func (s *Server) session(agent string) *session {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.sessions[agent]
+}
+
+// answered passes an agent's answer to whoever waits for it. One that nobody waits for is dropped.
+func (sess *session) answered(a *upkeepv1.Answer) {
+	select {
+	case sess.asking.answers <- a:
+	default:
+	}
+}
+
+// stored stores a run's messages, and acknowledges them once the server has all of them up to the batch's last.
+func (s *Server) stored(sess *session, r *upkeepv1.RunMsgs) error {
+	if r.GetFirst() == 0 || len(r.GetMsgs()) == 0 || !runName.MatchString(r.GetRun()) {
+		return errors.New("a run's messages without a number, or with a name that isn't a run's, such as patch-15")
+	}
+	upto, err := s.store.Add(sess.name, r.GetRun(), r.GetFirst(), r.GetMsgs())
+	if err != nil {
+		s.log.Warn(fmt.Sprintf("can't store %s's messages of %s; it sends them again", sess.name, r.GetRun()), "agent", sess.name,
+			"run", r.GetRun(), "error", err)
+		return nil
+	}
+	// The acknowledgement says all that the server has, which only grows. Fewer than the agent sent before these means a
+	// gap, as when messages it acknowledged were lost, and the agent sends again from upto+1.
+	if upto < r.GetFirst()-1 {
+		s.log.Warn(fmt.Sprintf("has %d of %s's messages of %s, and got them from %d on; asked for the rest again", upto, sess.name,
+			r.GetRun(), r.GetFirst()), "agent", sess.name, "run", r.GetRun())
+	} else {
+		s.news.tell(sess.name, r.GetRun())
+	}
+	select {
+	case sess.out <- &upkeepv1.ServerMsg{Msg: &upkeepv1.ServerMsg_Ack{Ack: &upkeepv1.Ack{Run: r.GetRun(), Upto: upto}}}:
+	default: // the agent sends them again
+	}
+	return nil
+}
+
+// news wakes whoever follows a run when its messages come.
+type news struct {
+	mu   sync.Mutex
+	runs map[[2]string]*waiters
+}
+
+type waiters struct {
+	c chan struct{}
+	n int
+}
+
+// wait is closed when the run's next messages are stored. done is called when the caller no longer waits.
+func (n *news) wait(agent, run string) (c <-chan struct{}, done func()) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.runs == nil {
+		n.runs = map[[2]string]*waiters{}
+	}
+	k := [2]string{agent, run}
+	w := n.runs[k]
+	if w == nil {
+		w = &waiters{c: make(chan struct{})}
+		n.runs[k] = w
+	}
+	w.n++
+	return w.c, func() {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		if w.n--; w.n == 0 && n.runs[k] == w {
+			delete(n.runs, k)
+		}
+	}
+}
+
+func (n *news) tell(agent, run string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	k := [2]string{agent, run}
+	if w := n.runs[k]; w != nil {
+		close(w.c)
+		delete(n.runs, k)
+	}
+}
+
+// memoryStore keeps the runs' messages in memory, for tests: they are lost when the server stops, and it keeps them all.
+type memoryStore struct {
+	mu   sync.Mutex
+	runs map[[2]string][]*upkeepv1.RunMsg
+}
+
+// NewMemoryStore keeps the runs' messages until the server stops.
+func NewMemoryStore() Store { return &memoryStore{runs: map[[2]string][]*upkeepv1.RunMsg{}} }
+
+func (m *memoryStore) Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg) (uint64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k := [2]string{agent, run}
+	have := uint64(len(m.runs[k]))
+	if first <= have+1 && first-1+uint64(len(msgs)) > have {
+		m.runs[k] = append(m.runs[k], msgs[have+1-first:]...)
+	}
+	return uint64(len(m.runs[k])), nil
+}
+
+func (m *memoryStore) Messages(agent, run string, from uint64, limit int) ([]Numbered, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	all := m.runs[[2]string{agent, run}]
+	var page []Numbered
+	for n := max(from, 1); n <= uint64(len(all)) && len(page) < limit; n++ {
+		page = append(page, Numbered{n, all[n-1]})
+	}
+	return page, nil
+}
+
+func (m *memoryStore) Run(agent, run string) (RunInfo, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	msgs := m.runs[[2]string{agent, run}]
+	if len(msgs) == 0 {
+		return RunInfo{}, false, nil
+	}
+	return info(run, msgs), true, nil
+}
+
+func info(run string, msgs []*upkeepv1.RunMsg) RunInfo {
+	r := RunInfo{Run: run, Started: msgs[0].GetAtUnixMs()}
+	if last := msgs[len(msgs)-1]; last.GetEvent().GetResult() != "" {
+		r.Ended, r.Result = last.GetAtUnixMs(), last.GetEvent().GetResult()
+	}
+	return r
+}
+
+func (m *memoryStore) Runs(agent string, limit int) ([]RunInfo, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var all []RunInfo
+	for k, msgs := range m.runs {
+		if k[0] != agent || len(msgs) == 0 {
+			continue
+		}
+		all = append(all, info(k[1], msgs))
+	}
+	slices.SortFunc(all, func(a, b RunInfo) int { return cmp.Compare(b.Started, a.Started) })
+	return all[:min(limit, len(all))], nil
+}

@@ -4,6 +4,21 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+- The Upkeep server can ask an agent for a job by name, through `upkeep-connect`, and the agent answers with the run it
+  started or why not. The agent's config decides, as for `upkeep run`, with its `remote_limit`. Each request has a
+  number: the same one again gets the same answer, with the job it was for, also after a restart, so a job never starts
+  twice. The server can abort a run too. The journal says who asked, and why.
+- Each run's events and output go to the Upkeep server as they happen. While the server can't be reached, the agent
+  keeps them in `server.jsonl` in the run's folder, and sends them when it is back; the server acknowledges what is on
+  its disk, and asks for the rest again if it has fewer. Of the output, the server gets at most `runs.max_output` a
+  run, and keeps the runs in `/var/lib/upkeep-server/upkeep.db`, a SQLite database (decision 42), at most 1,048,576
+  messages of a run. The server's unit makes that directory, and the server refuses one that others can use.
+- The people port: `people` in `server.yaml` opens it, with API tokens listed by their SHA-256, each with a role
+  (viewer, operator or admin) and an end. An operator can run a job on an agent and abort a run; a viewer can list the
+  agents and their runs and follow a run's output as it comes. Every action needs a reason.
+- `upkeepctl`: `agents`, `runs`, `run` (which follows the run, and exits by its result), `watch`, `abort`, and `token`,
+  which writes a new token to a file only its owner can read and prints what `server.yaml` needs.
+
 - `make build` stamps the programs with the commit they were built from, and `-dirty` when the tree had changes, so that
   `upkeep-agent version` says which build a machine runs. A release sets `VERSION`.
 - `docs/first-pair.md`: the trial of decision 34 on the lab's load balancers, for Upkeep and for a playbook with

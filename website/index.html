@@ -873,10 +873,16 @@ $ sudo upkeep-agent check-config
       <tr><th>Way in</th><th>Who</th><th>Credential</th></tr>
       <tr><td>Agent port, 8443</td><td>agents</td><td>A client certificate from the Upkeep CA, for a name in the server's list of agents</td></tr>
       <tr><td>People port, 443</td><td>people in a browser</td><td>OIDC as viewer, operator or admin; a second factor for changes</td></tr>
-      <tr><td>People port, 443</td><td>Ansible and scripts</td><td>An API token with a role and an expiry, declared by Ansible</td></tr>
+      <tr><td>People port, 443</td><td><code>upkeepctl</code> and scripts</td><td>An API token with a role and an expiry, listed by its SHA-256 in <code>server.yaml</code></td></tr>
       <tr><td>Local socket</td><td>root</td><td>The caller's user ID</td></tr>
       <tr><td>Local socket for <code>upkeep-connect</code></td><td><code>upkeep-connect</code></td><td>The caller's user ID, <code>upkeep-connect</code>'s</td></tr>
     </table></div>
+    <p>Make a token with <code>upkeepctl token NAME --role operator --expires 2027-06-30 --out ~/.config/upkeep/token</code>.
+      It writes the token to a file only you can read, and prints the lines for <code>people.tokens</code> in
+      <code>server.yaml</code>: its SHA-256, never the token. Then <code>upkeepctl run ldap01.example.com patch --reason
+      "..."</code> asks the agent for the job and shows its output as it comes, and <code>upkeepctl watch</code>,
+      <code>runs</code>, <code>agents</code> and <code>abort</code> do the rest. Every action needs a reason, and the
+      server's log says which token asked.</p>
     <p>The output of every job and every agent's config are on the Upkeep server for a year. Upkeep can't know whether a
       script prints a password, so let scripts read secrets from a file and never print them.</p>
     <p>The agent port serves only the agents' stream, and the people port never asks for a client certificate.

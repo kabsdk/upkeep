@@ -14,28 +14,101 @@ service Upkeep {
   rpc Session(stream AgentMsg) returns (stream ServerMsg);
 }
 
-// What an agent sends. More kinds come with the increments that need them: Accepted, Refused, StepStarted, Output,
-// StepEnded, Facts and RunEnded.
+// What an agent sends.
 message AgentMsg {
   oneof msg {
     Hello hello = 1;
     LeaseMsg lease = 2;
+    Answer answer = 3;
+    RunMsgs runs = 4;
   }
 }
 
-// What the Upkeep server sends. Later also JobRequest, Abort, Ack and Crl.
+// What the Upkeep server sends. Later also Crl.
 message ServerMsg {
   oneof msg {
     Welcome welcome = 1;
     LeaseMsg lease = 2;
+    JobRequest request = 3;
+    Abort abort = 4;
+    Ack ack = 5;
   }
 }
 
-// Who the agent is: the name in its certificate, which has to be the same, and the boot it is in.
+// Who the agent is: the name in its certificate, which has to be the same, and the boot it is in. last_seq is the number
+// of the last job request that the agent has answered, so the next one has the number after it.
 message Hello {
   string name = 1;
   string boot_id = 2;
   string version = 3;
+  uint64 last_seq = 4;
+}
+
+// Run a job, by name: there is no field for anything else. seq is the agent's last_seq and one; the same seq again gets
+// the same answer. boot_id is the boot the server knows the agent to be in: a request from before a reboot is refused.
+// requested_by and reason are what the server says, and the agent can't check them.
+message JobRequest {
+  uint64 seq = 1;
+  string job = 2;
+  string boot_id = 3;
+  string requested_by = 4;
+  string reason = 5;
+}
+
+// The answer to a JobRequest: the run it became, such as "patch-15", or why it was refused. last_seq is the agent's last
+// request number after it, so that a server that is behind can catch up. job is the job that the request with this
+// number was for: a request that is asked again gets the answer it had, which may be another job's.
+message Answer {
+  uint64 seq = 1;
+  string run = 2;
+  string refused = 3;
+  uint64 last_seq = 4;
+  string job = 5;
+}
+
+// Abort a run, such as "patch-15".
+message Abort {
+  string run = 1;
+  string requested_by = 2;
+  string reason = 3;
+}
+
+// What happened in a run, in order. The first of msgs is the run's message number `first`; the agent numbers them from 1.
+// The agent sends them again after a lost stream from the last one acknowledged, so the server may get one twice.
+message RunMsgs {
+  string run = 1;
+  uint64 first = 2;
+  repeated RunMsg msgs = 3;
+}
+
+// One thing in a run: an event, or a line of output.
+message RunMsg {
+  int64 at_unix_ms = 1;
+  oneof msg {
+    RunEvent event = 2;
+    OutputLine line = 3;
+  }
+}
+
+// An event of a run, as the agent's job log says it. result is set only on the run's last one.
+message RunEvent {
+  string step = 1;
+  string text = 2;
+  bool bad = 3;
+  string result = 4;
+  string by = 5;
+}
+
+// A line that a command wrote, stdout and stderr together. command is the command's number in the run.
+message OutputLine {
+  int32 command = 1;
+  string text = 2;
+}
+
+// The server has stored a run's messages up to this number, so the agent needn't send them again.
+message Ack {
+  string run = 1;
+  uint64 upto = 2;
 }
 
 // The server takes the agent.

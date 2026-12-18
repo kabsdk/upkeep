@@ -587,12 +587,24 @@ shared checks, and the lease is over if they pass:
   an unblock of its own, and the agent takes every job again after the last one.
   `upkeep status` shows them all, and `upkeep unblock` takes the first.
 
-**Output.** The agent streams each step's start and end, each command's
-exit code, and every line the command writes, stdout and stderr together in
-the order they were written, as they happen. While the stream is down, as
-during a reboot, it spools them to `/var/lib/upkeep/runs` and sends them when
-it reconnects. The Upkeep server keeps runs and their output for a year, and
-the agent for 30 days.
+**Output.** The agent sends each event of a run, as its job log says it, and
+every line the commands write, stdout and stderr together in the order they were
+written, as they happen. It keeps them first in `server.jsonl` in the run's
+folder, numbered from 1, and sends them from the first one that the Upkeep server
+hasn't acknowledged: after a lost stream, a reboot or a restart of the agent, and
+when an acknowledgement doesn't come within 30 seconds. So the server may get one
+twice, and keeps it once. `server.acked` in the folder says up to which one the
+server has them, and the agent syncs `server.jsonl` to the disk before it sends.
+The server stores a batch only after the ones before it, and each acknowledgement
+says how many it has on its disk. If that is fewer than it acknowledged before,
+as after a crash, the agent sends the rest again. Of the output, the server
+gets at most `runs.max_output` of each run, from the start, counted as
+`server.jsonl` has it, so the folder holds at most that twice; the run's end says
+how many lines it didn't get, and the machine keeps what it can of them. A
+message that the agent can't write, as on a full disk, is lost, and the next one
+that it can says how many were. The Upkeep server keeps runs and their output
+for a year, at most 1,048,576 messages of a run, and of the rest only its end;
+the agent keeps them for 30 days.
 
 **How much the agent keeps** is `runs.max_output`, 5MB unless the config says
 otherwise, for all that the commands of one run write. The run keeps the first
@@ -776,13 +788,12 @@ what led to the reboot is gone. How every run ended is still in `/var/lib/upkeep
 service Upkeep {
   rpc Session(stream AgentMsg) returns (stream ServerMsg);
 }
-// AgentMsg:  Hello{name, boot_id, version, config, last_seq, resuming[]},
-//            Accepted{seq, run}, Refused{seq, reason},
-//            StepStarted{run, step, at}, Output{run, step, stream, at, line},
-//            StepEnded{run, step, exit_code, note, at}, Facts{run, at, map},
-//            RunEnded{run, result, summary}, LeaseMsg
-// ServerMsg: JobRequest{job, seq, boot_id, requested_by, reason},
-//            Abort{run}, Ack{run, upto}, LeaseMsg, Crl, Ping
+// AgentMsg:  Hello{name, boot_id, version, last_seq}, LeaseMsg,
+//            Answer{seq, job, run, refused, last_seq},
+//            RunMsgs{run, first, msgs: RunMsg{at, RunEvent{step, text, bad, result, by}
+//                                              or OutputLine{command, text}}}
+// ServerMsg: Welcome, LeaseMsg, JobRequest{seq, job, boot_id, requested_by, reason},
+//            Abort{run, requested_by, reason}, Ack{run, upto}
 ```
 
 The agent numbers its runs, because root can start one while the server is
@@ -791,9 +802,17 @@ is in `agent.json`, with the answer, and is written there before a run starts.
 One that the agent refused counts too. `Hello` says that number, and the next
 request has the one after it, also from a server that was restored from an older
 backup. The same number again, because the answer was lost or the agent
-restarted, gets the same answer, also after a reboot. So nothing starts twice.
+restarted, gets the same answer, also after a reboot, with the job that it was
+for. So nothing starts twice. An answer for another job than the one asked for
+means that the number was taken by a request whose answer the server didn't get:
+it asks once more, with the next number. The agent gives `upkeep-connect` each
+answer even while the stream is down, so that its next `Hello` has the number.
+When the server doesn't get an answer, the next request for the same job within
+10 minutes has the same number again, so that it gets the run the first one
+started, if it did, rather than a second.
 Any other number is refused and not written down, or a hijacked server could use
-them all up. A new request with an older boot ID is refused too. `Ack` tells the
+them all up. Each answer says the agent's last number, so a server that is behind,
+as after a restore, catches up and asks once more with the next one. A new request with an older boot ID is refused too. `Ack` tells the
 agent which output the Upkeep server has stored, so the agent can drop it from
 its spool.
 
@@ -1292,9 +1311,46 @@ tls:                                # these files unless it says otherwise
 agents:                             # who may connect, by agent_name
   - ldap01.infra.aslot-int.dk
   - ldap02.infra.aslot-int.dk
+people:                             # the port for people; without it, none
+  listen: ":443"
+  tokens:                           # API tokens, by the SHA-256 of each
+    - name: kabs-workstation        # who has it, as the log says it
+      role: operator                # viewer, operator or admin
+      sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+      expires: "2027-06-30"         # it works until the day before, in UTC
 ```
 
-The list of agents is read when the server starts.
+The list of agents and the tokens are read when the server starts. The server keeps
+its data in `/var/lib/upkeep-server/upkeep.db`, a SQLite database that its own user
+owns ([decision 42](decisions.md)).
+
+**The people port** serves HTTPS with the server's own certificate, TLS 1.3 alone,
+and never asks for a client certificate. Each request has `Authorization: Bearer`
+and an API token. A viewer can look, an operator can also run and abort, and an
+admin can do all of it. Every action needs a reason, and the server's log says
+which token asked, for what and why. The API is JSON:
+
+| Request | What it does | Role |
+|---|---|---|
+| `GET /api/v1/agents` | the agents, and whether each is connected | viewer |
+| `GET /api/v1/agents/{agent}/runs` | an agent's runs, the latest first | viewer |
+| `POST /api/v1/agents/{agent}/jobs/{job}/run` | ask the agent to run a job, `{"reason": "..."}`; answers with the run, or why the agent refused | operator |
+| `POST /api/v1/agents/{agent}/runs/{run}/abort` | ask the agent to abort a run, `{"reason": "..."}` | operator |
+| `GET /api/v1/agents/{agent}/runs/{run}/messages` | a run's events and output, one JSON object a line, from `?from=N`; with `?follow=1` also those that come, until it ends | viewer |
+
+A run that the server doesn't have is a 404, and one that is followed is waited
+for 30 seconds first, as a run that was just asked for may not have sent
+anything yet. One token follows at most 16 runs at once. A follow ends after six
+hours, and `upkeepctl` asks again from where it was, waiting longer each time
+that nothing came, up to 30 seconds.
+
+`upkeepctl` is its client: `agents`, `runs AGENT`, `run AGENT JOB --reason TEXT`,
+which follows the run and exits 0 if it succeeded, had nothing to do or waits for a
+reboot, `watch AGENT RUN`, `abort AGENT RUN --reason TEXT`, and `token NAME`, which
+writes a new token to a file that only its owner can read and prints what
+`server.yaml` needs. It finds the server in `UPKEEP_SERVER`, the CA in `UPKEEP_CA`
+and the token in `UPKEEP_TOKEN_FILE`, never on its command line, or else in
+`~/.config/upkeep/`: `server`, `ca.pem` and `token`.
 
 **Its files are checked as the agent checks its own.** `server.yaml`, the
 certificate, the CA and the CRL must be root's and writable by root only, in

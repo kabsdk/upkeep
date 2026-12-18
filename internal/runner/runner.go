@@ -44,6 +44,19 @@ const MaxNumber = 1 << 53
 
 func (id RunID) String() string { return fmt.Sprintf("%s-%d", id.Job, id.Number) }
 
+// ParseRunID reads a run's name, such as patch-15, as String writes it.
+func ParseRunID(s string) (RunID, bool) {
+	i := strings.LastIndexByte(s, '-')
+	if i <= 0 {
+		return RunID{}, false
+	}
+	n, err := strconv.ParseUint(s[i+1:], 10, 64)
+	if err != nil || n == 0 || n > MaxNumber || strconv.FormatUint(n, 10) != s[i+1:] {
+		return RunID{}, false
+	}
+	return RunID{Job: s[:i], Number: n}, true
+}
+
 // Title is the run as people say it, and as the UI shows it: patch #15.
 func (id RunID) Title() string { return fmt.Sprintf("%s #%d", id.Job, id.Number) }
 

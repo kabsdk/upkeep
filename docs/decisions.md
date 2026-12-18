@@ -1137,3 +1137,22 @@ Proposed with increment 8.
    setting the Upkeep server can start a job at any time. One way: 1 hour as `min_interval`
    for a job that needs the lease, so that a hijacked server can't patch a machine over and
    over. It would also keep somebody from running a patch from the UI twice in an hour.
+
+### 42. The Upkeep server keeps its data in SQLite
+
+One database, `/var/lib/upkeep-server/upkeep.db`, owned by the server's own user: the
+runs and their messages now, and later the schedules with their revisions, the audit
+log and the index for search. The library is `modernc.org/sqlite`, which is Go alone, so
+the program stays static, and it and what it links are under BSD and MIT licenses.
+
+- **Why:** a year of runs and their output has to be listed, filtered and searched, and a
+  schedule changed only from the revision it was read at. A database does that in a
+  transaction; files, as the agent keeps them, would mean reading every one. One file is
+  also one thing to back up, while the server runs, with SQLite's own backup.
+- **Not:** files, as the agent has them, which are simple to read by hand but slow to search,
+  and a server of its own, such as PostgreSQL, which is one more service to run, while
+  nothing about safety depends on the Upkeep server (decision 13).
+- The database has a format number, and a server refuses one with another, rather than
+  read it wrong. A run's messages are stored in one transaction for each batch, and only
+  after the ones before them, with `synchronous=FULL`, so the agent's acknowledgement
+  means that they are on the disk.
