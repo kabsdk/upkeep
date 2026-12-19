@@ -55,29 +55,51 @@ var (
 	weekdays     = []string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"} // as time.Weekday counts them
 )
 
-// known is what checking a document needs to know: which agents the server has, and what each last said of its config.
+// known is what checking a document needs to know: which agents the server has, what each last said of its config, and
+// why the server has nothing of an agent's config, when it knows.
 type known struct {
 	listed  func(agent string) bool
 	configs map[string]*AgentConfig
+	said    map[string]string
 }
 
-// members are the agents that say that they are in group g, in the order of its members, or why there are none.
+// members are group g's members, in their order, or why the server can't tell. Each member has to say itself that it is
+// in the group, with the same members as every other agent that says so: no agent's word counts for another.
 func (w known) members(g string) ([]string, string) {
 	var members []string
-	said := false
-	for _, c := range w.configs {
-		if c.Group != g {
-			continue
+	var first string // the agent whose list the others are held to
+	for _, a := range slices.Sorted(maps.Keys(w.configs)) {
+		c := w.configs[a]
+		switch {
+		case c.Group != g:
+		case members == nil:
+			members, first = c.Members, a
+		case !slices.Equal(c.Members, members):
+			return nil, fmt.Sprintf("the members of group %s don't agree on who is in it: %s says %s, and %s says %s", g, first,
+				strings.Join(members, ", "), a, strings.Join(c.Members, ", "))
 		}
-		if said && !slices.Equal(c.Members, members) {
-			return nil, fmt.Sprintf("the members of group %s don't agree on who is in it", g)
-		}
-		members, said = c.Members, true
 	}
-	if !said {
+	if members == nil {
 		return nil, fmt.Sprintf("no agent has said that it is in group %s", g)
 	}
+	for _, m := range members {
+		switch c := w.configs[m]; {
+		case c == nil:
+			return nil, fmt.Sprintf("group %s has %s, and the server has nothing of its config%s", g, m, w.why(m))
+		case c.Group != g:
+			return nil, fmt.Sprintf("%s says that %s is in group %s, and %s says that it is in %s", first, m, g, m,
+				pick(c.Group == "", "no group", "group "+c.Group))
+		}
+	}
 	return members, ""
+}
+
+// why is why the server has nothing of an agent's config, after a colon, or nothing if it doesn't know.
+func (w known) why(agent string) string {
+	if why := w.said[agent]; why != "" {
+		return ": " + why
+	}
+	return ""
 }
 
 // agents are the schedule's agents now, in their order, each once, and what can't be said of its targets.
@@ -232,6 +254,27 @@ func (sc Schedule) next(t time.Time, loc *time.Location) (start, until time.Time
 	return time.Time{}, time.Time{} // no day: check refuses that
 }
 
+// last is the schedule's latest start at or before t, in loc, and for a window when it closes, or nothing if it has
+// none within the two days before.
+func (sc Schedule) last(t time.Time, loc *time.Location) (start, until time.Time) {
+	from := sc.At
+	if sc.Window != "" {
+		from = sc.Window[:5]
+	}
+	t = t.In(loc)
+	y, m, d := t.Date()
+	for i := 0; i >= -2; i-- {
+		day := time.Date(y, m, d+i, 12, 0, 0, 0, loc)
+		if !sc.on(day.Weekday()) {
+			continue
+		}
+		if start, until = sc.next(at(day, from).Add(-time.Second), loc); !start.After(t) {
+			return start, until
+		}
+	}
+	return time.Time{}, time.Time{}
+}
+
 // at is the time of day hh:mm on day's date.
 func at(day time.Time, hhmm string) time.Time {
 	h, _ := strconv.Atoi(hhmm[:2])
@@ -344,8 +387,11 @@ func (w known) warnings(scs []Schedule, loc *time.Location, zone string, now tim
 		return l
 	}
 	for _, sc := range scs {
-		agents, _ := w.agents(sc)
+		agents, notes := w.agents(sc)
 		say := func(format string, a ...any) { out = append(out, "schedule "+sc.Name+": "+fmt.Sprintf(format, a...)) }
+		for _, n := range notes {
+			say("%s, so its run skips the group", n)
+		}
 		var silent, without, local []string
 		start, until := sc.next(now, loc)
 		for _, a := range agents {
@@ -358,6 +404,9 @@ func (w known) warnings(scs []Schedule, loc *time.Location, zone string, now tim
 			switch {
 			case !w.listed(a):
 				continue // the run says so; check refuses it as a target
+			case c == nil && w.said[a] != "":
+				say("the server has nothing of %s's config: %s", a, w.said[a])
+				continue
 			case c == nil:
 				silent = append(silent, a)
 				continue

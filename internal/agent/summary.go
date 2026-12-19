@@ -10,10 +10,10 @@ import (
 )
 
 // summary is what the server may know of the agent's config, which the Hello tells it (decision 44): enough to show it,
-// and to time a schedule's runs. Nothing in it decides what runs or whether it is safe. Nothing, past the limits.
+// and to time a schedule's runs. Nothing in it decides what runs or whether it is safe. Past the limits, only that.
 func summary(cfg *agentconfig.Config) *link.AgentConfig {
 	if len(cfg.Jobs) > link.MaxConfigJobs || cfg.Group != nil && len(cfg.Group.Members) > link.MaxConfigMembers {
-		return nil
+		return &link.AgentConfig{Jobs: []link.JobInfo{}, TooMany: true}
 	}
 	s := &link.AgentConfig{Jobs: []link.JobInfo{}, BootTimeout: cfg.RebootLimit.BootTimeout.Duration, TimeZone: zone.Name()}
 	if g := cfg.Group; g != nil {

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
@@ -69,10 +70,9 @@ func (c *AgentConfig) job(name string) *JobInfo {
 
 // What the server takes of an agent's word on its config: at most so many members and jobs, and names of a name's length.
 const (
-	maxMembers  = link.MaxConfigMembers
-	maxJobs     = link.MaxConfigJobs
-	maxNameLen  = 253
-	maxDuration = 30 * 24 * time.Hour
+	maxMembers = link.MaxConfigMembers
+	maxJobs    = link.MaxConfigJobs
+	maxNameLen = 253
 )
 
 var (
@@ -82,10 +82,11 @@ var (
 	zoneName   = regexp.MustCompile(`^[A-Za-z0-9_+/-]{0,64}$`) // Europe/Copenhagen, Etc/GMT+1, CET or +04, never a path
 )
 
-// agentConfig reads what a Hello says of the agent's config, or says why it can't. An older agent says nothing: nil, and
-// no error.
+// agentConfig reads what a Hello says of the agent's config, or says why it can't. An older agent says nothing, and one
+// with too many jobs or members only that: nil, and no error. A time zone that the server can't use is left out, as
+// unknown, and the rest kept.
 func agentConfig(c *upkeepv1.AgentConfig, version string, now time.Time) (*AgentConfig, error) {
-	if c == nil {
+	if c == nil || c.GetTooMany() {
 		return nil, nil
 	}
 	out := &AgentConfig{Group: c.GetGroup(), Members: c.GetMembers(), Jobs: []JobInfo{}, TimeZone: c.GetTimeZone(), Version: short(version),
@@ -99,8 +100,9 @@ func agentConfig(c *upkeepv1.AgentConfig, version string, now time.Time) (*Agent
 		return nil, fmt.Errorf("a group of more than %d members", maxMembers)
 	case len(c.GetJobs()) > maxJobs:
 		return nil, fmt.Errorf("more than %d jobs", maxJobs)
-	case !zoneName.MatchString(out.TimeZone) || strings.HasPrefix(out.TimeZone, "/"):
-		return nil, fmt.Errorf("a time zone that isn't one: %q", short(out.TimeZone))
+	}
+	if !zoneName.MatchString(out.TimeZone) || strings.HasPrefix(out.TimeZone, "/") {
+		out.TimeZone = "" // unknown: the warnings then can't compare its clock
 	}
 	for _, m := range out.Members {
 		if !printable(m, maxNameLen) || m == "" {
@@ -133,8 +135,9 @@ func agentConfig(c *upkeepv1.AgentConfig, version string, now time.Time) (*Agent
 	return out, nil
 }
 
+// duration is a number of milliseconds, of any length that a time.Duration holds.
 func duration(ms int64) (time.Duration, error) {
-	if ms < 0 || ms > maxDuration.Milliseconds() {
+	if ms < 0 || ms > math.MaxInt64/int64(time.Millisecond) {
 		return 0, errors.New("out of range")
 	}
 	return time.Duration(ms) * time.Millisecond, nil
@@ -155,12 +158,24 @@ func printable(s string, n int) bool {
 
 // heard keeps what an agent's Hello said of its config. One that it can't read is dropped with a warning, and the stream
 // goes on: the lease runs through it, and the schedules can do without.
+//
+// It also keeps why the server has nothing of an agent's config, when it hasn't, and whether the agent marks the runs of
+// upkeep unblock, which only an agent that says something of its config does.
 func (s *Server) heard(name string, hello *upkeepv1.Hello) {
-	c, err := agentConfig(hello.GetConfig(), hello.GetVersion(), s.now())
-	if err == nil && c != nil && c.Group != "" && !slices.Contains(c.Members, name) {
+	pc := hello.GetConfig()
+	c, err := agentConfig(pc, hello.GetVersion(), s.now())
+	var why string
+	switch {
+	case err != nil:
+	case pc == nil:
+		why = fmt.Sprintf("its version, %s, doesn't say what its config is", short(hello.GetVersion()))
+	case pc.GetTooMany():
+		why = fmt.Sprintf("it has more than %d jobs or members, and doesn't tell the server of them", maxJobs)
+	case c.Group != "" && !slices.Contains(c.Members, name):
 		err = fmt.Errorf("it says that it is in group %s, and isn't among its members", c.Group)
 	}
 	if err != nil {
+		why = "what it said of its config can't be used: " + err.Error()
 		s.log.Warn(fmt.Sprintf("%s's Hello says something of its config that the server can't use, so its schedules go without it: %v",
 			name, err), "agent", name)
 		c = nil
@@ -171,6 +186,12 @@ func (s *Server) heard(name string, hello *upkeepv1.Hello) {
 	} else {
 		s.configs[name] = c
 	}
+	if why == "" {
+		delete(s.said, name)
+	} else {
+		s.said[name] = why
+	}
+	s.marks[name] = pc != nil
 	s.mu.Unlock()
 	if err := s.store.SaveConfig(name, c); err != nil {
 		s.log.Warn(fmt.Sprintf("can't keep %s's config on the disk; the server knows it until it stops", name), "agent", name,
@@ -178,9 +199,9 @@ func (s *Server) heard(name string, hello *upkeepv1.Hello) {
 	}
 }
 
-// configOf is what the server last heard of an agent's config, or nil.
-func (s *Server) configOf(name string) *AgentConfig {
+// configOf is what the server last heard of an agent's config, or nil, and why it has nothing, when it knows.
+func (s *Server) configOf(name string) (*AgentConfig, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.configs[name]
+	return s.configs[name], s.said[name]
 }

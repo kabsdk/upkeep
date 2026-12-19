@@ -569,15 +569,20 @@ revision 8:
       <tr><td><code>upkeepctl schedule runs NAME</code></td><td>Its runs, the latest first, with each agent's turn</td></tr>
       <tr><td><code>upkeepctl schedule run NAME</code></td><td>Starts a run now, outside its days and window, also while
         it is paused or blocked</td></tr>
-      <tr><td><code>upkeepctl schedule stop NAME RUN</code></td><td>The agents that run finish, and no other starts</td></tr>
+      <tr><td><code>upkeepctl schedule stop NAME RUN</code></td><td>The agents that run finish, and no other starts. Again,
+        and the server stops waiting for them: each counts as failed</td></tr>
       <tr><td><code>upkeepctl schedule pause NAME</code>, <code>resume</code></td><td>Pauses it, or ends the pause</td></tr>
       <tr><td><code>upkeepctl schedule resume NAME --anyway</code></td><td>Ends its block without the job's success</td></tr>
     </table></div>
     <p>Each needs <code>--reason</code>, but those that only show. One run of a schedule goes on at a time. A start that
       was missed, because the server was down, the schedule paused or blocked, or its last run still going on, isn't made
-      up. An agent that isn't connected at its turn is skipped, and so is one whose turn comes after the window closes.
-      One that is away for longer than its <code>boot_timeout</code> while its job runs is lost, and that counts as a
-      failure: the server can't tell a reboot that didn't come back from a cut network.</p>
+      up, and <code>upkeepctl schedules</code> shows the last one with why. An agent that isn't connected at its turn is
+      skipped, and so is one whose turn comes after the window closes. One that is away for longer than its
+      <code>boot_timeout</code> while its job runs is lost, and that counts as a failure: the server can't tell a reboot
+      that didn't come back from a cut network. A run whose agent never says that its job has ended can be stopped twice:
+      the second time, the server stops waiting, and the agent counts as lost.</p>
+    <p>A group runs only when each member says itself that it is in it, with the same members. If they don't agree, a
+      change that names the group is refused, and a run skips it and says who says what.</p>
   </div>
 
   <div class="sub" id="machine">

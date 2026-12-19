@@ -19,7 +19,8 @@ import (
 //	GET  /api/v1/schedules/changes                   who changed the schedules, when, why and what, the latest first
 //	GET  /api/v1/schedules/{name}/runs               a schedule's runs, the latest first, with each agent's turn
 //	POST /api/v1/schedules/{name}/run                start a run now: {"reason": "..."}
-//	POST /api/v1/schedules/{name}/runs/{n}/stop      stop a run: the agents that run finish, and no other starts
+//	POST /api/v1/schedules/{name}/runs/{n}/stop      stop a run: the agents that run finish, and no other starts; again,
+//	                                                 stop waiting for them, each lost
 //	POST /api/v1/schedules/{name}/pause              pause it: {"reason": "..."}
 //	POST /api/v1/schedules/{name}/resume             end its pause
 //	POST /api/v1/schedules/{name}/resume-anyway      end its block, without the job's success
@@ -61,7 +62,11 @@ func (s *Server) apiPutSchedules(w http.ResponseWriter, r *http.Request, who cal
 	}
 	d := json.NewDecoder(io.LimitReader(r.Body, apiDocument))
 	d.DisallowUnknownFields()
-	if err := d.Decode(&body); err != nil {
+	err := d.Decode(&body)
+	if err == nil && d.Decode(&struct{}{}) != io.EOF {
+		err = errors.New("there is more after it")
+	}
+	if err != nil {
 		fail(w, http.StatusBadRequest, fmt.Sprintf("the body isn't {\"revision\": N, \"schedules\": [...], \"reason\": \"...\"} of at most %d bytes: %v",
 			apiDocument, err))
 		return
@@ -104,7 +109,7 @@ func (s *Server) apiChanges(w http.ResponseWriter, _ *http.Request, _ caller) {
 		fail(w, http.StatusInternalServerError, "the changes can't be read: "+err.Error())
 		return
 	}
-	reply(w, http.StatusOK, map[string]any{"changes": all})
+	reply(w, http.StatusOK, map[string]any{"time_zone": s.zone, "changes": all})
 }
 
 func (s *Server) apiSchedRuns(w http.ResponseWriter, r *http.Request, _ caller) {
@@ -122,8 +127,13 @@ func (s *Server) apiSchedRuns(w http.ResponseWriter, r *http.Request, _ caller) 
 	if g := s.sched.going[name]; g != nil && len(runs) > 0 && runs[0].N == g.run.N {
 		runs[0] = clone(g.run)
 	}
+	_, err = s.sched.schedule(name)
 	s.sched.mu.Unlock()
-	reply(w, http.StatusOK, map[string]any{"runs": runs})
+	if len(runs) == 0 && err != nil {
+		fail(w, http.StatusNotFound, fmt.Sprintf("there is no schedule %s, and it has no runs", name))
+		return
+	}
+	reply(w, http.StatusOK, map[string]any{"time_zone": s.zone, "runs": runs})
 }
 
 func clone(r *SchedRun) *SchedRun {
@@ -169,11 +179,12 @@ func (s *Server) apiStop(w http.ResponseWriter, r *http.Request, who caller) {
 	if !ok {
 		return
 	}
-	if err := s.sched.stop(r.PathValue("name"), n, who.name, why); err != nil {
+	what, err := s.sched.stop(r.PathValue("name"), n, who.name, why)
+	if err != nil {
 		schedFail(w, r.PathValue("name"), err)
 		return
 	}
-	reply(w, http.StatusAccepted, map[string]string{"stopped": "the agents that run finish, and no other starts"})
+	reply(w, http.StatusAccepted, map[string]string{"stopped": what})
 }
 
 func (s *Server) apiPause(pause bool) handler {
@@ -207,11 +218,14 @@ func (s *Server) apiConfig(w http.ResponseWriter, r *http.Request, _ caller) {
 	if !ok {
 		return
 	}
-	c := s.configOf(a)
-	if c == nil {
-		fail(w, http.StatusNotFound, fmt.Sprintf("%s hasn't said what its config is: it hasn't connected since the server started "+
-			"keeping that, its version is older, it has more than %d jobs or members, or what it said was wrong, as the server's "+
-			"journal says", a, maxJobs))
+	c, why := s.configOf(a)
+	switch {
+	case c == nil && why != "":
+		fail(w, http.StatusNotFound, fmt.Sprintf("the server has nothing of %s's config: %s", a, why))
+		return
+	case c == nil:
+		fail(w, http.StatusNotFound, fmt.Sprintf("the server has nothing of %s's config: it hasn't connected since the server started "+
+			"keeping that", a))
 		return
 	}
 	reply(w, http.StatusOK, c)

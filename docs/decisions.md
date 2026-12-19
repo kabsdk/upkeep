@@ -1263,10 +1263,12 @@ what the spec left open.
   its database, shows it, and uses it to expand `group:NAME`, to fill in
   `stop_on_failure` (decision 23), to wait for a reboot, and to warn. It never changes what
   an agent does, and one that doesn't parse is dropped, with a warning in the journal, as
-  if the agent had sent none. So is one of a group that the agent isn't a member of. An
-  agent with more than 256 jobs or members sends none, so that its `Hello` stays well
-  within the 256 KiB that the server reads: a longer one would cost it its stream, and
-  with it the lease.
+  if the agent had sent none. So is one of a group that the agent isn't a member of. A
+  time zone that the server can't load by name is left out as unknown, and the rest kept.
+  An agent with more than 256 jobs or members says only that, so that its `Hello` stays
+  well within the 256 KiB that the server reads: a longer one would cost it its stream,
+  and with it the lease. The server says why it has nothing of an agent's config, in the
+  warnings and in `upkeepctl config`.
   - **Why:** the server can't expand a group, or know whether a job needs the lease,
     without it, and the other way is a second copy of every agent's config on the server,
     written by the same deployment, which can disagree with the first.
@@ -1284,6 +1286,14 @@ what the spec left open.
   stop a change. The API says them; the UI and `upkeepctl` only show them.
 - **A group is expanded in the order of its members,** at each start, from what the
   agents said. Each agent is in a run once, also if two targets name it.
+  - **Each member says it itself.** Every agent that says it is in the group must list
+    the same members, and every member must say that it is in the group: one agent's
+    word counts for no other. Otherwise a change that names the group is refused, and a
+    run skips the group and ends incomplete, saying who says what. So a machine that
+    claims a group it isn't in, by a wrong config or because it was broken into, holds
+    that group's schedule until it is fixed. The message names it, and the lease never
+    involves it, so nothing is less safe. The server can't tell whose list is right, and
+    a group whose members disagree is refused everywhere else too.
 - **At most `at_once` agents at once, and never two members of one group,** whatever
   `at_once` is. The lease would defer the second member anyway, and a deferred agent isn't
   asked again in that run, so without this it would be skipped each time. The lease is
@@ -1296,10 +1306,24 @@ what the spec left open.
     reboot that didn't come back from a cut network, so it waits as long as the agent
     would itself. Lost counts as a failure, as not back within `boot_timeout` does in
     decision 23. The run goes on on the machine, and its success clears the block.
+  - **Stop, and Stop again.** Stop is decision 23's: agents that run finish. A run whose
+    end the server never hears of, from a hung job, a machine restored from an older disk
+    or one that was broken into, would hold the schedule for good: a second Stop makes the
+    server stop waiting for the agents that still run, and each is lost. That is a
+    failure, not a pass, because the server doesn't know how those runs end. Removing a
+    schedule stops its run as a first Stop does, and the run stays in the status until it
+    ends.
+  - **The wait follows a run,** or a lost agent, which may have started one. After an
+    agent that said no, or wasn't asked, the next one starts at once.
+  - **A run that asked nobody,** as when a group can't be expanded, is incomplete, never
+    succeeded.
 - **One run of a schedule at a time.** A start while one goes on is missed, and says so.
   Missed starts aren't made up: an exact time counts for a minute after it, and a
-  window's start until the window closes. A schedule added or changed while its window is
-  open first starts at its next window.
+  window's start until the window closes, also when the server starts again in that time
+  and hasn't made it yet. A schedule added or changed while its window is open first
+  starts at its next window. The last start that a schedule missed is kept, with why, and
+  shown. On the night the clocks go forward, a time that the night doesn't have is taken
+  after the gap, and a window that lies in it is missed, and says so.
 - **Run now** starts a run at once, outside the days and the window, and also while the
   schedule is paused, as decision 23 has it for blocked: a person asks for it.
 - **After the server restarts,** a run that went on is followed for the agents whose
@@ -1312,11 +1336,13 @@ what the spec left open.
   run now by WHO`, for `run #N of schedule NAME`, with the person's reason after it.
 - **An unblock run is marked as one on the wire,** so that its success doesn't clear a
   block: decision 23 says that `upkeep unblock` doesn't, and only the agent knows which
-  run was one.
+  run was one. An older agent doesn't mark them, so no success of one clears a block,
+  and the journal says so: a person resumes the schedule anyway, or updates the agent.
 - **What else clears a block,** besides decision 23: changing the schedule's job, since
-  the block was for the old one. Removing a schedule drops its pause and its block, and
-  one added under another name starts without them: a rename is a removal and an
-  addition, and the change log says both.
+  the block was for the old one. A failure blocks only a schedule of the run's job.
+  Removing a schedule drops its pause and its block, and one added under another name
+  starts without them: a rename is a removal and an addition, and the change log says
+  both.
 - **Kept:** the last 1000 runs of each schedule, and every revision. A removed schedule's
   runs stay, and a schedule added again under its name goes on with its numbers.
 - **Rejected:**

@@ -53,6 +53,7 @@ message AgentConfig {
   repeated JobInfo jobs = 3;   // in the order of their names
   int64 boot_timeout_ms = 4;   // reboot_limit.boot_timeout
   string time_zone = 5;        // the machine's, such as Europe/Copenhagen, for its windows
+  bool too_many = 6;           // it has more jobs or members than it tells, and nothing else is set
 }
 
 // One of the agent's jobs, as far as the server's schedules need it.

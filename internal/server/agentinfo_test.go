@@ -47,8 +47,6 @@ func TestAgentConfig(t *testing.T) {
 		"a member whose name isn't one":       func(c *upkeepv1.AgentConfig) { c.Members = []string{"a", "b\n"} },
 		"more than 256 members":               func(c *upkeepv1.AgentConfig) { c.Members = make([]string, 257) },
 		"a boot_timeout that isn't one":       func(c *upkeepv1.AgentConfig) { c.BootTimeoutMs = 0 },
-		"a time zone that isn't one: \"../x":  func(c *upkeepv1.AgentConfig) { c.TimeZone = "../x" },
-		"a time zone that isn't one: \"/etc":  func(c *upkeepv1.AgentConfig) { c.TimeZone = "/etc/passwd" },
 		"a job whose name isn't one":          func(c *upkeepv1.AgentConfig) { c.Jobs[1].Name = "Find" },
 		"job patch twice":                     func(c *upkeepv1.AgentConfig) { c.Jobs[1].Name = "patch" },
 		"job patch: a remote_limit.window":    func(c *upkeepv1.AgentConfig) { c.Jobs[0].RemoteWindow = "1:00-5:00" },
@@ -65,8 +63,21 @@ func TestAgentConfig(t *testing.T) {
 			t.Errorf("%s: %v, %v", want, got, err)
 		}
 	}
-	// A number of milliseconds that a time.Duration can't hold isn't taken for a short one.
-	for _, ms := range []int64{1 << 62, 1<<63 - 1, 30*24*3600000 + 1} {
+	// A time zone that can't be one is left out, as unknown, and the rest is kept.
+	for _, tz := range []string{"../x", "/etc/passwd", "CET-1CEST,M3.5.0", strings.Repeat("A", 65)} {
+		c := goodConfig()
+		c.TimeZone = tz
+		if got, err := agentConfig(c, "", now); err != nil || got.TimeZone != "" || got.Group != "lb" {
+			t.Errorf("time zone %q: %+v, %v", tz, got, err)
+		}
+	}
+	// A number of milliseconds that a time.Duration can't hold isn't taken for a short one; a long one is taken.
+	long := goodConfig()
+	long.BootTimeoutMs, long.Jobs[0].RemoteMinIntervalMs = 400*24*3600000, 400*24*3600000
+	if got, err := agentConfig(long, "", now); err != nil || time.Duration(got.BootTimeout) != 400*24*time.Hour {
+		t.Errorf("400 days: %+v, %v", got, err)
+	}
+	for _, ms := range []int64{1 << 62, 1<<63 - 1, -1} {
 		c := goodConfig()
 		c.BootTimeoutMs = ms
 		if _, err := agentConfig(c, "", now); err == nil {
@@ -79,20 +90,28 @@ func TestAgentConfig(t *testing.T) {
 // group that it isn't in itself.
 func TestHeard(t *testing.T) {
 	var logs bytes.Buffer
-	s := &Server{log: slog.New(slog.NewTextHandler(&logs, nil)), now: time.Now, configs: map[string]*AgentConfig{}, store: NewMemoryStore()}
+	s := &Server{log: slog.New(slog.NewTextHandler(&logs, nil)), now: time.Now, configs: map[string]*AgentConfig{}, said: map[string]string{},
+		marks: map[string]bool{}, store: NewMemoryStore()}
 	s.heard("a.example.com", &upkeepv1.Hello{Config: goodConfig()})
-	if c := s.configOf("a.example.com"); c == nil || c.Group != "lb" {
+	if c, _ := s.configOf("a.example.com"); c == nil || c.Group != "lb" || !s.marks["a.example.com"] {
 		t.Fatalf("kept %+v", c)
 	}
 	if got, _ := s.store.Configs(); got["a.example.com"] == nil {
 		t.Error("not kept in the store")
 	}
 	s.heard("c.example.com", &upkeepv1.Hello{Config: goodConfig()})
-	if s.configOf("c.example.com") != nil || !strings.Contains(logs.String(), "in group lb, and isn't among its members") {
+	if c, why := s.configOf("c.example.com"); c != nil || !strings.Contains(why, "in group lb, and isn't among its members") ||
+		!strings.Contains(logs.String(), "in group lb, and isn't among its members") {
 		t.Errorf("a config of a group without the agent was kept:\n%s", logs.String())
 	}
-	s.heard("a.example.com", &upkeepv1.Hello{})
-	if got, _ := s.store.Configs(); s.configOf("a.example.com") != nil || got["a.example.com"] != nil {
-		t.Error("what an agent that now says nothing said before was kept")
+	s.heard("a.example.com", &upkeepv1.Hello{Version: "v0.9"})
+	c, why := s.configOf("a.example.com")
+	if got, _ := s.store.Configs(); c != nil || got["a.example.com"] != nil || why != "its version, v0.9, doesn't say what its config is" ||
+		s.marks["a.example.com"] {
+		t.Errorf("what an agent that now says nothing said before was kept, or why not: %q", why)
+	}
+	s.heard("a.example.com", &upkeepv1.Hello{Config: &upkeepv1.AgentConfig{TooMany: true}})
+	if c, why := s.configOf("a.example.com"); c != nil || !strings.Contains(why, "more than 256 jobs or members") || !s.marks["a.example.com"] {
+		t.Errorf("too many: %v, %q", c, why)
 	}
 }

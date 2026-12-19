@@ -76,6 +76,8 @@ type Server struct {
 	lost     map[string]unanswered   // by agent
 	names    map[string]*name        // what the server knows of each name that has connected
 	configs  map[string]*AgentConfig // what each agent last said of its config
+	said     map[string]string       // why the server has nothing of an agent's config, when it knows
+	marks    map[string]bool         // whether the agent marks the runs of upkeep unblock (decision 44)
 	refused  struct {
 		since     time.Time
 		n, unsaid int
@@ -199,8 +201,9 @@ func New(cfg *Config, f agentconfig.Files, log *slog.Logger) (*Server, error) {
 		return nil, errors.New(strings.Join(all, "\n"))
 	}
 	s := &Server{cfg: cfg, files: f, log: log, now: now, agents: map[string]bool{}, every: 30 * time.Second, hello: helloWithin,
-		store: NewMemoryStore(), loc: time.Local, zone: zone.Name(), configs: map[string]*AgentConfig{},
-		ca: l.ca, stamps: l.stamps, sessions: map[string]*session{}, names: map[string]*name{}, lost: map[string]unanswered{},
+		store: NewMemoryStore(), loc: time.Local, zone: zone.Name(), configs: map[string]*AgentConfig{}, said: map[string]string{},
+		marks: map[string]bool{},
+		ca:    l.ca, stamps: l.stamps, sessions: map[string]*session{}, names: map[string]*name{}, lost: map[string]unanswered{},
 		cert: tls.Certificate{Certificate: [][]byte{l.cert.Raw}, PrivateKey: l.key, Leaf: l.cert}}
 	for _, a := range cfg.Agents {
 		s.agents[a] = true

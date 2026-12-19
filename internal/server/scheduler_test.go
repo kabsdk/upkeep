@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -21,6 +22,7 @@ type fakeFleet struct {
 	conn    map[string]bool
 	refuse  map[string]string
 	noReply map[string]bool
+	busy    map[string]bool
 	n       map[string]int
 	results map[string]string // agent/run → result, "" while it runs
 	asked   []string          // agent job: by: reason
@@ -29,8 +31,8 @@ type fakeFleet struct {
 
 func newFleet() *fakeFleet {
 	k := lab()
-	f := &fakeFleet{k: k, conn: map[string]bool{}, refuse: map[string]string{}, noReply: map[string]bool{}, n: map[string]int{},
-		results: map[string]string{}}
+	f := &fakeFleet{k: k, conn: map[string]bool{}, refuse: map[string]string{}, noReply: map[string]bool{}, busy: map[string]bool{},
+		n: map[string]int{}, results: map[string]string{}}
 	for a := range k.configs {
 		f.conn[a] = true
 	}
@@ -47,6 +49,8 @@ func (f *fakeFleet) ask(ctx context.Context, agent, job, by, reason string) (str
 		return "", Refused{f.refuse[agent]}
 	case f.noReply[agent]:
 		return "", fmt.Errorf("%s didn't answer", agent)
+	case f.busy[agent]:
+		return "", fmt.Errorf("%s %w", agent, errBusy)
 	}
 	f.n[agent]++
 	run := fmt.Sprintf("%s-%d", job, f.n[agent])
@@ -244,12 +248,13 @@ func TestFailureBlocks(t *testing.T) {
 			t.Fatal("a blocked schedule started")
 		}
 		w.logs.expect(t, "schedule lb didn't start at 2000-01-02 02:00: it is blocked")
-		w.s.succeeded("c.example.com", "patch", "patch-7") // another agent
-		w.s.succeeded("a.example.com", "reboot", "reboot-3")
+		w.s.succeeded("c.example.com", "patch", "patch-7", true) // another agent
+		w.s.succeeded("a.example.com", "reboot", "reboot-3", true)
+		w.s.succeeded("a.example.com", "patch", "patch-2", false) // an older agent, which doesn't mark unblock runs
 		if w.status("lb").Blocked == nil {
 			t.Fatal("unblocked by another agent's or another job's success")
 		}
-		w.s.succeeded("a.example.com", "patch", "patch-2")
+		w.s.succeeded("a.example.com", "patch", "patch-2", true)
 		if w.status("lb").Blocked != nil {
 			t.Fatal("still blocked")
 		}
@@ -442,10 +447,10 @@ func TestPauseRunNowStop(t *testing.T) {
 			t.Errorf("asked %s", got)
 		}
 		f.mu.Unlock()
-		if err := w.s.stop("p", 2, "kabs", "wrong run"); err == nil {
+		if _, err := w.s.stop("p", 2, "kabs", "wrong run"); err == nil {
 			t.Error("stopped a run that doesn't go on")
 		}
-		if err := w.s.stop("p", 1, "kabs", "enough"); err != nil {
+		if _, err := w.s.stop("p", 1, "kabs", "enough"); err != nil {
 			t.Fatal(err)
 		}
 		w.expect("p", 1, "c running, d skipped")
@@ -575,6 +580,164 @@ func TestLate(t *testing.T) {
 		// The next start is timed by the clock as it is now, so it is on time.
 		if r := w.expect("exact", 1, "c running"); r.Started != time.Date(2000, 1, 2, 2, 0, 0, 0, time.UTC).UnixMilli() {
 			t.Errorf("exact's next start at %s", time.UnixMilli(r.Started).UTC())
+		}
+	})
+}
+
+// Stopped, a run's agents that run finish, and no other starts. Stopped again, the server stops waiting for them: each is
+// lost, which blocks the schedule, and the agent's later success clears it.
+func TestStopAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFleet()
+		w := newSched(t, f, NewMemoryStore())
+		w.put("kabs", Schedule{Name: "p", Job: "patch", Targets: []string{"c.example.com", "group:lb"}, Window: "02:00-04:00"})
+		time.Sleep(2 * time.Hour)
+		w.expect("p", 1, "c running, a waiting, b waiting")
+		if what, err := w.s.stop("p", 1, "kabs", "enough"); err != nil || !strings.Contains(what, "stop it again to stop waiting") {
+			t.Fatalf("stop: %q, %v", what, err)
+		}
+		w.expect("p", 1, "c running, a skipped, b skipped")
+		time.Sleep(3 * 24 * time.Hour) // c never says that its run has ended, and stays connected
+		w.expect("p", 1, "c running, a skipped, b skipped")
+		what, err := w.s.stop("p", 1, "kabs", "c hangs")
+		if err != nil || !strings.Contains(what, "no longer waits for c.example.com: each is lost") {
+			t.Fatalf("stop again: %q, %v", what, err)
+		}
+		r := w.expect("p", 1, "c lost, a skipped, b skipped")
+		if r.Result != "failed" || !strings.Contains(r.Agents[0].Note, "kabs stopped waiting for it") {
+			t.Errorf("result %s, note %q", r.Result, r.Agents[0].Note)
+		}
+		if b := w.status("p").Blocked; b == nil || b.Failed[0].Agent != "c.example.com" {
+			t.Fatalf("blocked: %+v", b)
+		}
+		if _, err := w.s.stop("p", 1, "kabs", "once more"); !errors.Is(err, errConflict) {
+			t.Errorf("a run that ended was stopped: %v", err)
+		}
+		if _, err := w.s.runNow("p", "kabs", "now"); err != nil {
+			t.Errorf("the schedule is still held: %v", err)
+		}
+		w.s.succeeded("c.example.com", "patch", "patch-1", true)
+		if w.status("p").Blocked != nil {
+			t.Error("c's success didn't clear the block")
+		}
+	})
+}
+
+// A start that is still open when the server starts again is made: a window's until it closes, an exact time's for a
+// minute. One that it made already isn't made again, nor one before the schedule was added; one that closed while the
+// server was down is kept as missed, and said once.
+func TestRestartInWindow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFleet()
+		st := NewMemoryStore()
+		w := newSched(t, f, st)
+		w.put("kabs", Schedule{Name: "w", Job: "backup", Targets: []string{"c.example.com"}, Window: "02:00-05:00"},
+			Schedule{Name: "e", Job: "patch", Targets: []string{"a.example.com"}, At: "02:00"})
+		time.Sleep(time.Hour)
+		w.stop()
+		time.Sleep(time.Hour + 20*time.Second) // down over 02:00, as when its own machine rebooted
+
+		w2 := newSched(t, f, st)
+		w2.expect("w", 1, "c running")
+		w2.expect("e", 1, "a running")
+		f.end(t, "c.example.com", "backup-1", "succeeded")
+		f.end(t, "a.example.com", "patch-1", "succeeded")
+		time.Sleep(10 * time.Minute)
+		w2.put("kabs", Schedule{Name: "w", Job: "backup", Targets: []string{"c.example.com"}, Window: "02:00-05:00"},
+			Schedule{Name: "e", Job: "patch", Targets: []string{"a.example.com"}, At: "02:00"},
+			Schedule{Name: "late", Job: "backup", Targets: []string{"c.example.com"}, Window: "02:00-05:00"})
+		w2.stop()
+		time.Sleep(10 * time.Minute)
+
+		w3 := newSched(t, f, st)
+		synctest.Wait()
+		if a, b, c := w3.status("w").Runs, w3.status("e").Runs, w3.status("late").Runs; a != 1 || b != 1 || c != 0 {
+			t.Fatalf("after a restart in the window: runs %d, %d, %d; want 1, 1, 0", a, b, c)
+		}
+		w3.stop()
+		time.Sleep(27 * time.Hour) // down over the next night's window, until 05:20
+
+		w4 := newSched(t, f, st)
+		synctest.Wait()
+		m := w4.status("w").Missed
+		if m == nil || m.Why != "the server was down or busy then" || m.Start != time.Date(2000, 1, 2, 2, 0, 0, 0, time.UTC).UnixMilli() {
+			t.Errorf("missed: %+v", m)
+		}
+		if w4.status("w").Runs != 1 {
+			t.Errorf("a window that closed while the server was down was made up")
+		}
+		w4.stop()
+		w5 := newSched(t, f, st)
+		synctest.Wait()
+		if strings.Contains(w5.logs.String(), "didn't start") {
+			t.Errorf("a missed start was said again:\n%s", w5.logs.String())
+		}
+	})
+}
+
+// A run whose group can't be expanded, as its members no longer agree, asks nobody of it, and ends incomplete, saying why;
+// the warnings say it too.
+func TestNobodyToAsk(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFleet()
+		w := newSched(t, f, NewMemoryStore())
+		w.put("kabs", Schedule{Name: "lb", Job: "patch", Targets: []string{"group:lb"}, At: "02:00"})
+		f.mu.Lock()
+		b := *f.k.configs["b.example.com"]
+		b.Members = []string{"a.example.com", "b.example.com", "e.example.com"}
+		f.k.configs["b.example.com"] = &b
+		f.mu.Unlock()
+		time.Sleep(2 * time.Hour)
+		r := w.expect("lb", 1, "")
+		if r.Result != "incomplete" || !strings.Contains(r.Summary, "0 of 0 agents passed; the members of group lb don't agree") {
+			t.Errorf("%s: %s", r.Result, r.Summary)
+		}
+		if warn := strings.Join(w.s.warnings(), "\n"); !strings.Contains(warn, "a.example.com says a.example.com, b.example.com, and "+
+			"b.example.com says a.example.com, b.example.com, e.example.com, so its run skips the group") {
+			t.Errorf("warnings: %s", warn)
+		}
+	})
+}
+
+// A removed schedule's run is stopped, as a person stops it, and still shown; a failure in it doesn't block a schedule
+// added again under its name for another job.
+func TestRemovedRun(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFleet()
+		w := newSched(t, f, NewMemoryStore())
+		w.put("kabs", Schedule{Name: "p", Job: "patch", Targets: []string{"c.example.com", "a.example.com"}, At: "02:00"})
+		time.Sleep(2 * time.Hour)
+		w.expect("p", 1, "c running, a waiting")
+		w.put("kabs")
+		w.expect("p", 1, "c running, a skipped")
+		_, all := w.s.status()
+		if len(all) != 1 || !all[0].Removed || all[0].Going != 1 {
+			t.Errorf("status: %+v", all)
+		}
+		w.put("kabs", Schedule{Name: "p", Job: "backup", Targets: []string{"c.example.com"}, At: "03:00"})
+		f.end(t, "c.example.com", "patch-1", "failed")
+		if r := w.expect("p", 1, "c failed, a skipped"); r.Stopped == nil || !strings.Contains(r.Stopped.Reason, "the schedule was removed") {
+			t.Errorf("stopped: %+v", r.Stopped)
+		}
+		if w.status("p").Blocked != nil {
+			t.Error("the old job's failure blocked the new schedule")
+		}
+	})
+}
+
+// The wait follows only a run: after an agent that said no, or that was too busy to be asked, the next starts at once.
+func TestWaitOnlyAfterARun(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFleet()
+		f.refuse["c.example.com"] = "it is 02:00 by this machine's clock, and remote_limit.window is 22:00-01:00"
+		f.busy["a.example.com"] = true
+		w := newSched(t, f, NewMemoryStore())
+		w.put("kabs", Schedule{Name: "w", Job: "backup", Targets: []string{"c.example.com", "a.example.com", "b.example.com"},
+			Window: "02:00-02:20", Wait: "30m"})
+		time.Sleep(2 * time.Hour)
+		r := w.expect("w", 1, "c refused, a skipped, b running")
+		if !strings.Contains(r.Agents[1].Note, "doesn't take the server's messages fast enough, so it wasn't asked") {
+			t.Errorf("note %q", r.Agents[1].Note)
 		}
 	})
 }

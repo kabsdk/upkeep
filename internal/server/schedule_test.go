@@ -253,3 +253,27 @@ func TestGapAndCovers(t *testing.T) {
 		}
 	}
 }
+
+// A group is its members only when each says itself that it is in it, with the same members: one agent's word counts for
+// no other.
+func TestMembersAgree(t *testing.T) {
+	k := lab()
+	k.configs["d.example.com"] = &AgentConfig{Group: "web", Members: []string{"d.example.com", "a.example.com"}}
+	if _, why := k.members("web"); why != "d.example.com says that a.example.com is in group web, and a.example.com says that "+
+		"it is in group lb" {
+		t.Errorf("web: %q", why)
+	}
+	k.configs["d.example.com"] = &AgentConfig{Group: "web", Members: []string{"d.example.com", "e.example.com"}}
+	k.said = map[string]string{"e.example.com": "its version, v0.9, doesn't say what its config is"}
+	if _, why := k.members("web"); why != "group web has e.example.com, and the server has nothing of its config: its version, "+
+		"v0.9, doesn't say what its config is" {
+		t.Errorf("web: %q", why)
+	}
+	if _, problems := k.check([]Schedule{{Name: "web", Job: "patch", Targets: []string{"group:web"}, At: "02:00"}}); len(problems) != 1 ||
+		!strings.Contains(problems[0], "targets has group web, and group web has e.example.com") {
+		t.Errorf("problems: %q", problems)
+	}
+	if m, why := k.members("lb"); why != "" || len(m) != 2 {
+		t.Errorf("lb: %v %q", m, why)
+	}
+}

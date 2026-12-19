@@ -10,8 +10,10 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
   days, at an exact time or in a window, at most `at_once` agents at once and never two members of one group, with a
   `wait` between two. A failure stops the run and blocks the schedule, by default for a job that needs the lease
   (decision 23), until the job has succeeded on each agent that failed, or a person resumes it anyway. Run now, stop a
-  run, pause and resume, with `upkeepctl schedule` or the API, each with a reason. A change with a mistake is refused
-  with each problem named; what an agent will likely refuse is a warning.
+  run, pause and resume, with `upkeepctl schedule` or the API, each with a reason; a second stop stops waiting for the
+  agents that still run, which then count as failed. A change with a mistake is refused with each problem named; what an
+  agent will likely refuse is a warning. A group runs only when each member says itself that it is in it, with the same
+  members. A start that is still open when the server starts again is made; the last missed start is shown with why.
 - The agent says what the server needs of its config when it connects: its group and members, and for each job whether
   the server may start it, whether it needs the lease or reboots, and its `remote_limit`; and its `boot_timeout` and
   time zone. Names and timing only. `upkeepctl config AGENT` shows it.

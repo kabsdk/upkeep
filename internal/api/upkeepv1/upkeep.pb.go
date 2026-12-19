@@ -359,6 +359,7 @@ type AgentConfig struct {
 	Jobs          []*JobInfo             `protobuf:"bytes,3,rep,name=jobs,proto3" json:"jobs,omitempty"`                                           // in the order of their names
 	BootTimeoutMs int64                  `protobuf:"varint,4,opt,name=boot_timeout_ms,json=bootTimeoutMs,proto3" json:"boot_timeout_ms,omitempty"` // reboot_limit.boot_timeout
 	TimeZone      string                 `protobuf:"bytes,5,opt,name=time_zone,json=timeZone,proto3" json:"time_zone,omitempty"`                   // the machine's, such as Europe/Copenhagen, for its windows
+	TooMany       bool                   `protobuf:"varint,6,opt,name=too_many,json=tooMany,proto3" json:"too_many,omitempty"`                     // it has more jobs or members than it tells, and nothing else is set
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -426,6 +427,13 @@ func (x *AgentConfig) GetTimeZone() string {
 		return x.TimeZone
 	}
 	return ""
+}
+
+func (x *AgentConfig) GetTooMany() bool {
+	if x != nil {
+		return x.TooMany
+	}
+	return false
 }
 
 // One of the agent's jobs, as far as the server's schedules need it.
@@ -1216,13 +1224,14 @@ const file_upkeep_v1_upkeep_proto_rawDesc = "" +
 	"\aboot_id\x18\x02 \x01(\tR\x06bootId\x12\x18\n" +
 	"\aversion\x18\x03 \x01(\tR\aversion\x12\x19\n" +
 	"\blast_seq\x18\x04 \x01(\x04R\alastSeq\x12.\n" +
-	"\x06config\x18\x05 \x01(\v2\x16.upkeep.v1.AgentConfigR\x06config\"\xaa\x01\n" +
+	"\x06config\x18\x05 \x01(\v2\x16.upkeep.v1.AgentConfigR\x06config\"\xc5\x01\n" +
 	"\vAgentConfig\x12\x14\n" +
 	"\x05group\x18\x01 \x01(\tR\x05group\x12\x18\n" +
 	"\amembers\x18\x02 \x03(\tR\amembers\x12&\n" +
 	"\x04jobs\x18\x03 \x03(\v2\x12.upkeep.v1.JobInfoR\x04jobs\x12&\n" +
 	"\x0fboot_timeout_ms\x18\x04 \x01(\x03R\rbootTimeoutMs\x12\x1b\n" +
-	"\ttime_zone\x18\x05 \x01(\tR\btimeZone\"\xbd\x01\n" +
+	"\ttime_zone\x18\x05 \x01(\tR\btimeZone\x12\x19\n" +
+	"\btoo_many\x18\x06 \x01(\bR\atooMany\"\xbd\x01\n" +
 	"\aJobInfo\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06remote\x18\x02 \x01(\bR\x06remote\x12\x14\n" +

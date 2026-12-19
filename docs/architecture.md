@@ -829,9 +829,11 @@ start it (`remote`), whether a step needs the lease or reboots, and its
 `remote_limit`; and `boot_timeout` and the machine's time zone. Names and timing
 only, never a command, a check or a script. The server keeps the last one, shows
 it, and goes by it for when, never for what an agent does: the agent decides each
-request. One that doesn't parse is dropped, and the journal says why. An agent
-with more than 256 jobs or members sends none, so that its `Hello` stays within
-what the server reads.
+request. One that doesn't parse is dropped, and the journal says why; a time
+zone that can't be loaded by name is left out. An agent with more than 256 jobs
+or members says only that, so that its `Hello` stays within what the server
+reads. The warnings and `upkeepctl config` say why the server has nothing of an
+agent's config.
 
 `unblocks` marks the events of a run of `upkeep unblock` with the run that it
 unblocks, so that the server doesn't count its success for a schedule
@@ -972,7 +974,9 @@ revision and is logged with who, why and what changed.
 
 - `targets`: agents, and groups as `group:NAME`, in the order they go in. A
   group is its members, in the order of `members`, as its agents last said. Each
-  agent goes once.
+  member has to say itself that it is in the group, with the same members as the
+  others: otherwise a change that names it is refused, and a run skips it and
+  says who says what. Each agent goes once.
 - `days`: `mon` to `sun`; left out, every day.
 - `at` (such as `"02:00"`) or `window` (such as `"22:00-02:00"`), one of them.
 - `at_once`: how many agents may run at once, 1 if left out, at most 100. Two
@@ -998,14 +1002,17 @@ time zone, and either
   and no agent starts after it closes. Those that are left are skipped. A
   window may cross midnight.
 
-An agent whose `remote_limit` doesn't let the job start at its turn is skipped, and the
+An agent whose `remote_limit` doesn't let the job start at its turn refuses it, and the
 schedule run says why. It isn't tried again in that run.
 
 A start that was missed, because the server was down or the schedule paused,
 isn't made up. An exact time counts for a minute after it, and a window's start
-until it closes. One run of a schedule goes on at a time: a start while it does
-is missed too. A run keeps the settings it started with, and its agents are the
-targets as they were then.
+until it closes, also when the server starts again in that time. One run of a
+schedule goes on at a time: a start while it does is missed too. The last
+missed start is kept with why, and `upkeepctl schedules` shows it. On the night
+the clocks go forward, a time that the night doesn't have is taken after the gap,
+and a window that lies in it is missed. A run keeps the settings it started
+with, and its agents are the targets as they were then.
 
 Each agent's turn ends with its run's result, or as **skipped**, when it isn't
 connected, or the run stopped or its window closed before its turn; **refused**,
@@ -1015,7 +1022,8 @@ The server can't tell a reboot that doesn't come back from a cut network, so it
 waits as long as the agent would, and lost counts as a failure. A run that
 ended is **succeeded** if every agent passed, **failed** if one failed,
 **stopped** if a person stopped it, and **incomplete** if some were skipped or
-refused.
+refused, or a group couldn't be expanded. The wait follows a run: after an agent
+that refused or wasn't asked, the next starts at once.
 
 **When the Upkeep server restarts** during a run, it follows the agents whose
 runs it had started to their end, and they count. One that it was asking then
@@ -1046,7 +1054,14 @@ So paused means that a person stopped it, and blocked that a failure did. A
 schedule can be both.
 
 A person can also stop one run of a schedule: agents that run finish, and no
-other starts.
+other starts. A second stop makes the server stop waiting for the agents that
+still run, as when one never says that its run has ended: each is lost, which
+counts as a failure, and its run goes on on the machine. Removing a schedule
+stops its run as the first stop does, and `upkeepctl schedules` shows the run
+until it ends.
+
+An agent of an older version doesn't mark its runs of `upkeep unblock`, so none
+of its successes clears a block, and the server's journal says so.
 
 **Schedules and groups are kept apart.** A schedule decides when. A group
 decides who may be down together. If ldap01 and ldap02 end up in schedules

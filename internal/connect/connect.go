@@ -561,7 +561,8 @@ func config(c *link.AgentConfig) *upkeepv1.AgentConfig {
 	if c == nil {
 		return nil
 	}
-	out := &upkeepv1.AgentConfig{Group: c.Group, Members: c.Members, BootTimeoutMs: c.BootTimeout.Milliseconds(), TimeZone: c.TimeZone}
+	out := &upkeepv1.AgentConfig{Group: c.Group, Members: c.Members, BootTimeoutMs: c.BootTimeout.Milliseconds(), TimeZone: c.TimeZone,
+		TooMany: c.TooMany}
 	for _, j := range c.Jobs {
 		out.Jobs = append(out.Jobs, &upkeepv1.JobInfo{Name: j.Name, Remote: j.Remote, Lease: j.Lease, Reboot: j.Reboot,
 			RemoteWindow: j.RemoteWindow, RemoteMinIntervalMs: j.RemoteMinInterval.Milliseconds()})

@@ -41,7 +41,8 @@ const usage = `Usage:
   upkeepctl schedules changes                        who changed the schedules, when, why and what
   upkeepctl schedule runs NAME                       a schedule's runs, the latest first, with each agent's turn
   upkeepctl schedule run NAME --reason TEXT          start a run of the schedule now
-  upkeepctl schedule stop NAME RUN --reason TEXT     stop the run: the agents that run finish, and no other starts
+  upkeepctl schedule stop NAME RUN --reason TEXT     stop the run: the agents that run finish, and no other starts;
+                                                     again, to stop waiting for them, which counts as their failure
   upkeepctl schedule pause NAME --reason TEXT        start no run until it is resumed
   upkeepctl schedule resume NAME --reason TEXT [--anyway]
                                                      end the pause; --anyway ends a block without the job's success

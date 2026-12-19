@@ -29,6 +29,7 @@ func (c *client) schedules(stdout io.Writer) error {
 	if err := c.get("/api/v1/schedules", &r); err != nil {
 		return err
 	}
+	loc := zoneOf(r.TimeZone)
 	fmt.Fprintf(stdout, "revision %d, times in %s\n", r.Revision, r.TimeZone)
 	for i, sc := range r.Schedules {
 		when := "at " + sc.At
@@ -49,21 +50,39 @@ func (c *client) schedules(stdout io.Writer) error {
 				now = append(now, fmt.Sprintf("paused by %s: %s", st.Paused.By, st.Paused.Reason))
 			}
 			if b := st.Blocked; b != nil {
-				var agents []string
+				var why, agents []string
 				for _, f := range b.Failed {
 					agents = append(agents, f.Agent)
+					why = append(why, f.Agent+": "+f.Why)
 				}
-				now = append(now, fmt.Sprintf("blocked until %s succeeds on %s", sc.Job, strings.Join(agents, ", ")))
+				now = append(now, fmt.Sprintf("blocked since run #%d (%s), until %s succeeds on %s, or resume --anyway", b.Run,
+					strings.Join(why, "; "), sc.Job, strings.Join(agents, ", ")))
+			}
+			if m := st.Missed; m != nil && m.Start > st.LastStart {
+				now = append(now, fmt.Sprintf("didn't start at %s: %s", time.UnixMilli(m.Start).In(loc).Format("Mon 2006-01-02 15:04"), m.Why))
 			}
 			if st.Next != 0 && st.Paused == nil && st.Blocked == nil {
-				now = append(now, "next "+time.UnixMilli(st.Next).Local().Format("Mon 2006-01-02 15:04"))
+				now = append(now, "next "+time.UnixMilli(st.Next).In(loc).Format("Mon 2006-01-02 15:04"))
 			}
 		}
 		fmt.Fprintf(stdout, "%-20s %-14s %-10s %-16s %s\n", sc.Name, sc.Job, days, when, strings.Join(now, "; "))
 		fmt.Fprintf(stdout, "%-20s on %s\n", "", strings.Join(sc.Targets, ", "))
 	}
+	for _, st := range r.Status[min(len(r.Schedules), len(r.Status)):] {
+		if st.Removed {
+			fmt.Fprintf(stdout, "%-20s removed; its run #%d goes on, as upkeepctl schedule runs %s shows\n", st.Name, st.Going, st.Name)
+		}
+	}
 	warn(stdout, r.Warnings)
 	return nil
+}
+
+// zoneOf is the server's time zone, by its name, or this machine's if this one doesn't know it.
+func zoneOf(name string) *time.Location {
+	if loc, err := time.LoadLocation(name); err == nil && name != "" {
+		return loc
+	}
+	return time.Local
 }
 
 // warn writes the server's warnings of the schedules, if it has any.
@@ -145,12 +164,16 @@ func (c *client) putSchedules(file, why string, stdout io.Writer) error {
 
 // changes writes who changed the schedules, when, why and what.
 func (c *client) changes(stdout io.Writer) error {
-	var r struct{ Changes []server.Change }
+	var r struct {
+		TimeZone string `json:"time_zone"`
+		Changes  []server.Change
+	}
 	if err := c.get("/api/v1/schedules/changes", &r); err != nil {
 		return err
 	}
+	loc := zoneOf(r.TimeZone)
 	for _, ch := range r.Changes {
-		fmt.Fprintf(stdout, "revision %d, %s, by %s: %s\n", ch.Revision, time.UnixMilli(ch.At).Local().Format("2006-01-02 15:04"), ch.By,
+		fmt.Fprintf(stdout, "revision %d, %s, by %s: %s\n", ch.Revision, time.UnixMilli(ch.At).In(loc).Format("2006-01-02 15:04"), ch.By,
 			ch.Reason)
 		for _, w := range ch.What {
 			fmt.Fprintln(stdout, "  "+w)
@@ -161,10 +184,14 @@ func (c *client) changes(stdout io.Writer) error {
 
 // schedRuns writes a schedule's runs, the latest first, each agent's turn below its run.
 func (c *client) schedRuns(name string, stdout io.Writer) error {
-	var r struct{ Runs []server.SchedRun }
+	var r struct {
+		TimeZone string `json:"time_zone"`
+		Runs     []server.SchedRun
+	}
 	if err := c.get("/api/v1/schedules/"+url.PathEscape(name)+"/runs", &r); err != nil {
 		return err
 	}
+	loc := zoneOf(r.TimeZone)
 	for _, run := range r.Runs {
 		result := run.Result
 		if result == "" {
@@ -174,7 +201,10 @@ func (c *client) schedRuns(name string, stdout io.Writer) error {
 		if run.By != "" {
 			who = fmt.Sprintf("by %s: %s", run.By, run.Reason)
 		}
-		fmt.Fprintf(stdout, "#%-5d %s  %-10s %s\n", run.N, time.UnixMilli(run.Started).Local().Format(time.DateTime), result, who)
+		fmt.Fprintf(stdout, "#%-5d %s  %-10s %s\n", run.N, time.UnixMilli(run.Started).In(loc).Format(time.DateTime), result, who)
+		if run.Summary != "" {
+			fmt.Fprintln(stdout, "       "+run.Summary)
+		}
 		for _, n := range run.Notes {
 			fmt.Fprintln(stdout, "       "+n)
 		}
@@ -204,10 +234,11 @@ func (c *client) schedule(what string, args []string, why string, anyway bool, s
 		if err != nil {
 			return fmt.Errorf("%q isn't a run's number", args[1])
 		}
-		if err := c.post(fmt.Sprintf("%s/runs/%d/stop", base, n), why, nil); err != nil {
+		var r struct{ Stopped string }
+		if err := c.post(fmt.Sprintf("%s/runs/%d/stop", base, n), why, &r); err != nil {
 			return err
 		}
-		fmt.Fprintf(stdout, "stopped run #%d of schedule %s: the agents that run finish, and no other starts\n", n, args[0])
+		fmt.Fprintf(stdout, "run #%d of schedule %s: %s\n", n, args[0], r.Stopped)
 	case what == "pause":
 		if err := c.post(base+"/pause", why, nil); err != nil {
 			return err

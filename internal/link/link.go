@@ -124,7 +124,7 @@ type Settings struct {
 }
 
 // The most members and jobs that the agent tells the server of (decision 44). They keep its Hello well within what the
-// server reads; an agent with more tells it nothing of its config, rather than lose its stream.
+// server reads; an agent with more tells it only that, rather than lose its stream.
 const (
 	MaxConfigMembers = 256
 	MaxConfigJobs    = 256
@@ -138,6 +138,7 @@ type AgentConfig struct {
 	Jobs        []JobInfo     `json:"jobs"`
 	BootTimeout time.Duration `json:"boot_timeout"`
 	TimeZone    string        `json:"time_zone,omitempty"`
+	TooMany     bool          `json:"too_many,omitempty"` // more jobs or members than it tells; nothing else is set
 }
 
 // JobInfo is one of the agent's jobs, as far as the server's schedules need it.

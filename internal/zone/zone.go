@@ -8,15 +8,16 @@ import (
 )
 
 // Name is the machine's time zone, such as Europe/Copenhagen, as far as it can tell: as Go takes it, by TZ, which may be
-// a file under zoneinfo, and which is UTC if it is set but empty, by where /etc/localtime links to, or else by its
-// abbreviation now, such as CET.
+// a file under zoneinfo, and which is UTC if it is set but empty, or by where /etc/localtime links to. Only a name that
+// Go can load counts, so that another machine can too; else it is the zone's abbreviation now, such as CET.
 func Name() string {
 	if tz, ok := os.LookupEnv("TZ"); ok {
-		return name(strings.TrimPrefix(tz, ":"))
-	}
-	if target, err := os.Readlink("/etc/localtime"); err == nil {
-		if zone := name(target); zone != target {
-			return zone
+		if n := name(strings.TrimPrefix(tz, ":")); loadable(n) {
+			return n
+		}
+	} else if target, err := os.Readlink("/etc/localtime"); err == nil {
+		if n := name(target); n != target && loadable(n) {
+			return n
 		}
 	}
 	abbr, _ := time.Now().Zone()
@@ -32,4 +33,9 @@ func name(s string) string {
 		return zone
 	}
 	return s
+}
+
+func loadable(name string) bool {
+	_, err := time.LoadLocation(name)
+	return err == nil && !strings.HasPrefix(name, "/")
 }

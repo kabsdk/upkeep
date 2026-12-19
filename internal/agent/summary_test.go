@@ -41,7 +41,7 @@ func TestSummary(t *testing.T) {
 	for i := range link.MaxConfigJobs {
 		cfg.Jobs[fmt.Sprintf("job-%d", i)] = &agentconfig.Job{}
 	}
-	if s := summary(cfg); s != nil {
-		t.Errorf("%d jobs: a summary of %d", len(cfg.Jobs), len(s.Jobs))
+	if s := summary(cfg); !s.TooMany || len(s.Jobs) != 0 || s.Group != "" || s.BootTimeout != 0 {
+		t.Errorf("%d jobs: a summary of %+v", len(cfg.Jobs), s)
 	}
 }

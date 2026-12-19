@@ -89,6 +89,9 @@ type unanswered struct {
 // ErrNotConnected is an agent that has no stream to the server now.
 var ErrNotConnected = errors.New("the agent isn't connected to the Upkeep server")
 
+// errBusy is an agent whose stream is full, so that the request wasn't sent.
+var errBusy = errors.New("doesn't take its messages fast enough")
+
 // Refused is a request or an abort that the agent refused, and why.
 type Refused struct{ Why string }
 
@@ -128,7 +131,7 @@ func (s *Server) Ask(ctx context.Context, agent, job, by, reason string) (string
 		select {
 		case sess.out <- m:
 		default:
-			return "", fmt.Errorf("%s doesn't take its messages fast enough", agent)
+			return "", fmt.Errorf("%s %w", agent, errBusy)
 		}
 		// Whatever comes now, this number may be taken: if it was, the next one is the one after it, and if it wasn't,
 		// the agent says so and the server catches up.
@@ -246,10 +249,13 @@ func (s *Server) stored(sess *session, r *upkeepv1.RunMsgs) error {
 			r.GetRun(), r.GetFirst()), "agent", sess.name, "run", r.GetRun())
 	} else {
 		s.news.tell(sess.name, r.GetRun())
+		s.mu.Lock()
+		marks := s.marks[sess.name]
+		s.mu.Unlock()
 		for _, m := range r.GetMsgs() {
 			// A success clears the agent's part of a schedule's block, unless upkeep unblock ran it (decision 23).
 			if e := m.GetEvent(); e.GetResult() == "succeeded" && e.GetUnblocks() == "" && s.sched != nil {
-				s.sched.succeeded(sess.name, jobOf(r.GetRun()), r.GetRun())
+				s.sched.succeeded(sess.name, jobOf(r.GetRun()), r.GetRun(), marks)
 			}
 		}
 	}
@@ -386,7 +392,7 @@ func (s *Server) connected(agent string) bool { return s.session(agent) != nil }
 func (s *Server) view() known {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return known{listed: func(a string) bool { return s.agents[a] }, configs: maps.Clone(s.configs)}
+	return known{listed: func(a string) bool { return s.agents[a] }, configs: maps.Clone(s.configs), said: maps.Clone(s.said)}
 }
 
 func (s *Server) result(agent, run string) (string, error) {

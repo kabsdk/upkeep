@@ -104,7 +104,8 @@ func TestSchedules(t *testing.T) {
 			io.WriteString(w, `{"revision":3,"time_zone":"Europe/Copenhagen","schedules":[{"name":"lb","job":"patch",`+
 				`"targets":["group:lb"],"days":["tue"],"at":"03:00","at_once":1,"stop_on_failure":true}],`+
 				`"status":[{"name":"lb","blocked":{"at":1,"run":2,"failed":[{"agent":"lb1.example.com","run":"patch-4",`+
-				`"why":"failed"}]},"runs":2}],"warnings":["schedule lb: lb2.example.com has no job patch, and will refuse it"]}`)
+				`"why":"patch-4 failed"}]},"missed":{"start":946778400000,"why":"it is blocked"},"runs":2,"last_start":946692000000},`+
+				`{"name":"old","removed":true,"going":7,"runs":7}],"warnings":["schedule lb: lb2.example.com has no job patch, and will refuse it"]}`)
 		case "PUT /api/v1/schedules":
 			if strings.Contains(string(b), `"wednesday"`) {
 				w.WriteHeader(400)
@@ -123,7 +124,10 @@ func TestSchedules(t *testing.T) {
 		case "POST /api/v1/schedules/lb/run":
 			w.WriteHeader(201)
 			io.WriteString(w, `{"run":3}`)
-		case "POST /api/v1/schedules/lb/runs/3/stop", "POST /api/v1/schedules/lb/resume-anyway":
+		case "POST /api/v1/schedules/lb/runs/3/stop":
+			w.WriteHeader(202)
+			io.WriteString(w, `{"stopped":"the agents that run finish, and no other starts; stop it again to stop waiting for them"}`)
+		case "POST /api/v1/schedules/lb/resume-anyway":
 			io.WriteString(w, `{}`)
 		default:
 			w.WriteHeader(404)
@@ -149,7 +153,10 @@ func TestSchedules(t *testing.T) {
 	}
 
 	if out := do(0, "schedules"); !strings.Contains(out, "times in Europe/Copenhagen") ||
-		!strings.Contains(out, "blocked until patch succeeds on lb1.example.com") || !strings.Contains(out, "on group:lb") ||
+		!strings.Contains(out, "blocked since run #2 (lb1.example.com: patch-4 failed), until patch succeeds on lb1.example.com, "+
+			"or resume --anyway") || !strings.Contains(out, "on group:lb") ||
+		!strings.Contains(out, "didn't start at Sun 2000-01-02 03:00: it is blocked") ||
+		!strings.Contains(out, "old                  removed; its run #7 goes on") ||
 		!strings.Contains(out, "warnings:\n  schedule lb: lb2.example.com has no job patch") {
 		t.Errorf("schedules printed:\n%s", out)
 	}
@@ -194,7 +201,10 @@ func TestSchedules(t *testing.T) {
 
 	asked = nil
 	do(0, "schedule", "run", "lb", "--reason", "now")
-	do(0, "schedule", "stop", "lb", "#3", "--reason", "enough")
+	if out := do(0, "schedule", "stop", "lb", "#3", "--reason", "enough"); out != "run #3 of schedule lb: the agents that run finish, "+
+		"and no other starts; stop it again to stop waiting for them\n" {
+		t.Errorf("stop printed %q", out)
+	}
 	do(0, "schedule", "resume", "lb", "--anyway", "--reason", "fixed by hand")
 	want := []string{`POST /api/v1/schedules/lb/run {"reason":"now"}`, `POST /api/v1/schedules/lb/runs/3/stop {"reason":"enough"}`,
 		`POST /api/v1/schedules/lb/resume-anyway {"reason":"fixed by hand"}`}
