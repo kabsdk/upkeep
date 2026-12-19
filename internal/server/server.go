@@ -68,6 +68,9 @@ type Server struct {
 	sched     *scheduler
 	loc       *time.Location // the server's time zone, in which schedules run
 	zone      string         // its name
+	// Where the server writes its metrics, or nowhere if it is empty (UseMetricsFile), and a poke to write them soon.
+	metricsFile string
+	metricsPoke chan struct{}
 
 	mu       sync.Mutex
 	ca       *identity.CA
@@ -202,14 +205,15 @@ func New(cfg *Config, f agentconfig.Files, log *slog.Logger) (*Server, error) {
 	}
 	s := &Server{cfg: cfg, files: f, log: log, now: now, agents: map[string]bool{}, every: 30 * time.Second, hello: helloWithin,
 		store: NewMemoryStore(), loc: time.Local, zone: zone.Name(), configs: map[string]*AgentConfig{}, said: map[string]string{},
-		marks: map[string]bool{},
-		ca:    l.ca, stamps: l.stamps, sessions: map[string]*session{}, names: map[string]*name{}, lost: map[string]unanswered{},
+		marks: map[string]bool{}, metricsPoke: make(chan struct{}, 1),
+		ca: l.ca, stamps: l.stamps, sessions: map[string]*session{}, names: map[string]*name{}, lost: map[string]unanswered{},
 		cert: tls.Certificate{Certificate: [][]byte{l.cert.Raw}, PrivateKey: l.key, Leaf: l.cert}}
 	for _, a := range cfg.Agents {
 		s.agents[a] = true
 	}
 	s.sched = newScheduler(s, s.store, log, now, s.loc)
 	s.sched.zone = s.zone
+	s.sched.changed = s.metricsChanged
 	return s, nil
 }
 
@@ -362,6 +366,9 @@ func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 		return err
 	}
 	go s.watch(ctx)
+	if s.metricsFile != "" {
+		go s.writeMetrics(ctx)
+	}
 	go func() {
 		<-ctx.Done()
 		g.Stop()

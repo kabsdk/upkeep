@@ -420,6 +420,10 @@ func (w known) warnings(scs []Schedule, loc *time.Location, zone string, now tim
 			if j.RemoteWindow != "" && !start.IsZero() {
 				if why := outsideWindow(j.RemoteWindow, c.TimeZone, in(c.TimeZone), start, until, loc); why != "" {
 					say("%s refuses %s at %s: %s", a, sc.Job, sc.when(), why)
+				} else if opensAt(j.RemoteWindow, c.TimeZone, in(c.TimeZone), start) {
+					say("%s may refuse %s at %s: its remote_limit opens at %s by the machine's clock, as the schedule starts, and "+
+						"a clock a moment behind the server's isn't there yet; start it a minute or more later", a, sc.Job, sc.when(),
+						j.RemoteWindow[:5])
 				}
 			}
 			// The next start of an exact time may come a moment sooner after the last one than the time between them.
@@ -521,6 +525,17 @@ func outsideWindow(rw, tz string, at *time.Location, start, until time.Time, loc
 		there = fmt.Sprintf(", %s in %s", start.In(at).Format("15:04"), tz)
 	}
 	return fmt.Sprintf("its remote_limit lets the server start it only in %s, by the machine's clock%s", rw, there)
+}
+
+// opensAt says whether an agent's remote window, in its time zone tz, which is at, opens in the very minute that a turn
+// starts. The server starts on the second, and the agent goes by the minute on its own clock: if that is a moment behind,
+// it is still the minute before, and the agent refuses. False if the server can't tell, as it doesn't know that zone.
+func opensAt(rw, tz string, at *time.Location, start time.Time) bool {
+	if tz == "" || at == nil {
+		return false
+	}
+	t := start.In(at).Add(-time.Minute)
+	return !covers(rw, t.Hour()*60+t.Minute(), 1)
 }
 
 // covers says whether a window such as 22:00-06:00 has each minute from m, minutes into the day, for length minutes.

@@ -560,7 +560,8 @@ revision 8:
     <p>A change with a mistake is refused, and each problem is named at its schedule. What an agent will likely refuse at
       its turn is a warning, and the change is saved all the same: an agent without the job, a time outside its
       <code>remote_limit</code> by its own clock, or a <code>min_interval</code> longer than the time between two starts.
-      Each agent says what jobs it has, its group and its limits when it connects, and <code>upkeepctl config
+      So is a start in the very minute that an agent's <code>remote_limit</code> opens: the server starts on the second,
+      and an agent whose clock is a moment behind refuses. Start a minute or more later. Each agent says what jobs it has, its group and its limits when it connects, and <code>upkeepctl config
       AGENT</code> shows it.</p>
     <div class="tw"><table>
       <tr><td><code>upkeepctl schedules</code></td><td>Each schedule, when it starts next, and whether it is paused, blocked
@@ -668,28 +669,32 @@ patch         #15       2026-12-16 03:02:11  blocked: step post-check, try 120 i
       directory, and each one above it, must be writable by its owner only, who may be another user; a link on the way must
       be in a directory of root's alone. Otherwise the agent writes nothing, and says why in its journal. Take the setting
       out, or name another file, and the agent removes the file that it wrote before.</p>
+    <p>The Upkeep server writes its own, for what only it knows, to <code>/run/upkeep-server/upkeep-server.prom</code>:
+      which schedules are blocked and since when, when it wrote the file, and when its certificate expires. Its unit makes
+      the directory. Give node_exporter on the server's machine that directory as well as its own, with
+      <code>--collector.textfile.directory</code> twice.</p>
     <p>The alerts are Prometheus rules, in <code>monitoring/alerts.yml</code> in the repository: take it from the same
-      release as the agents. Load them with <code>rule_files</code>, and change their numbers there. A job's label is
-      <code>upkeep_job</code>, as Prometheus keeps <code>job</code> for its own.</p>
+      release as the agents and the server. Load them with <code>rule_files</code>, and change their numbers there. A job's
+      label is <code>upkeep_job</code>, as Prometheus keeps <code>job</code> for its own.</p>
     <div class="tw"><table>
       <tr><th>Alert</th><th>When</th><th>Then</th></tr>
       <tr><td><code>UpkeepServerDown</code></td><td>No agent has been connected to the server for 10 minutes</td><td>Runs that need the lease are deferred. On the server: <code>systemctl status upkeep-server</code></td></tr>
+      <tr><td><code>UpkeepServerStopped</code></td><td>The server hasn't written its metrics for 5 minutes</td><td><code>systemctl status upkeep-server</code></td></tr>
       <tr><td><code>UpkeepAgentNotConnected</code></td><td>An agent has been cut off for 10 minutes, while others are connected</td><td>On the machine: <code>sudo upkeep status</code></td></tr>
       <tr><td><code>UpkeepConnectionUnsteady</code></td><td>An agent was cut off more than 10 times in an hour</td><td>A copy of the machine may have its name and certificate. On the server, <code>journalctl -u upkeep-server</code> says where each stream comes from. If every agent alerts, the server keeps restarting</td></tr>
       <tr><td><code>UpkeepAgentStopped</code></td><td>The agent hasn't written its metrics for 5 minutes</td><td><code>systemctl status upkeep-agent</code></td></tr>
       <tr><td><code>UpkeepStepStuck</code></td><td>A step has run 30 minutes longer than its <code>timeout</code> and <code>retry</code> allow</td><td><code>sudo upkeep status</code></td></tr>
       <tr><td><code>UpkeepBlocked</code></td><td>The agent is blocked</td><td><code>sudo upkeep status</code> says by which run, and why. Look at the machine, do what is left, then <code>sudo upkeep unblock</code></td></tr>
+      <tr><td><code>UpkeepScheduleBlocked</code></td><td>A schedule's job failed on an agent, so the schedule starts no run</td><td><code>upkeepctl schedules</code> says which agents, and why. Repair, then run the job there, or <code>upkeepctl schedule resume NAME --anyway</code></td></tr>
       <tr><td><code>UpkeepNoSuccess</code></td><td>A job hasn't succeeded or had nothing to do for 14 days. A run that waits for a reboot doesn't count, nor does an unblock</td><td>Its last run, in <code>sudo upkeep status</code>. The next success ends the alert</td></tr>
       <tr><td><code>UpkeepMembersDisagree</code></td><td>A group's members have had different group blocks for 15 minutes</td><td>No member goes down. The alert names each member and its hash. <code>sudo upkeep status</code> says when an agent doesn't use its new config yet</td></tr>
       <tr><td><code>UpkeepLeaseHeldLong</code></td><td>A member has had the lease for 4 hours</td><td>If root took it: <code>sudo upkeep lease release</code> once the machine is well</td></tr>
       <tr><td><code>UpkeepLeaseNotedLong</code></td><td>Members have waited 4 hours to hear that a lease is over, and the member that had it doesn't say that it has it. One alert for each lease</td><td>Nobody else gets the lease meanwhile. <code>sudo upkeep lease</code> on that member. If it is gone for good: <code>sudo upkeep lease forget</code> with its name on each machine that said yes, then take it out of <code>members</code></td></tr>
-      <tr><td><code>UpkeepCertificateExpires</code></td><td>A certificate of the agent, or the CA's, expires within 30 days</td><td>Renew it, and restart the agent. Nothing renews the CA's: start a new one before then</td></tr>
+      <tr><td><code>UpkeepCertificateExpires</code></td><td>A certificate of the agent or the server, or the CA's, expires within 30 days</td><td>Renew it, and restart the agent or the server. Nothing renews the CA's: start a new one before then</td></tr>
     </table></div>
-    <p class="muted">A machine that is off has no metrics: node_exporter's own alert says so. The Upkeep server writes no
-      metrics yet, so its own certificate has no alert; <code>upkeep-server certificates</code> says when it expires. For a
-      job that runs less often than every 14 days, copy <code>UpkeepNoSuccess</code> with a number of its own, as the
-      file says. Until the Upkeep server has schedules, a job runs only when somebody starts it, so that alert fires 14
-      days after each job's last run.</p>
+    <p class="muted">A machine that is off has no metrics: node_exporter's own alert says so. For a job that runs less
+      often than every 14 days, copy <code>UpkeepNoSuccess</code> with a number of its own, as the file says. A job that no
+      schedule runs, or whose schedule is paused, fires it 14 days after its last run.</p>
   </div>
 </section>
 
@@ -876,6 +881,8 @@ patch01$ sudo systemctl enable --now upkeep-server</code></pre>
     <p><code>sudo upkeep-server check-config</code> checks its config and files, also whether its user can read them,
       and <code>sudo upkeep-server certificates</code> says until when its certificate is good. Restart it when
       <code>--install</code> says that it installed its certificate.</p>
+    <p>Its metrics are in <code>/run/upkeep-server</code>, which its unit makes: give node_exporter on the machine that
+      directory as well as its own (<a href="#metrics">Metrics and alerts</a>).</p>
     <p>The server's machine can be an agent too, with jobs of its own, such as its patch, as a single. Its agent has the
       server's name, so that revoking the name revokes both. A machine restored from a backup has the backup's programs,
       config and CRL: write them again once it is back. A server that somebody broke into is revoked like an agent; the

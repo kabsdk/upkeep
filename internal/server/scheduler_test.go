@@ -230,9 +230,14 @@ func TestFailureBlocks(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFleet()
 		w := newSched(t, f, NewMemoryStore())
+		var told atomic.Int32 // how often the metrics were told of a change
+		w.s.mu.Lock()
+		w.s.changed = func() { told.Add(1) }
+		w.s.mu.Unlock()
 		w.put("kabs", Schedule{Name: "lb", Job: "patch", Targets: []string{"group:lb", "c.example.com"}, At: "02:00"})
 		time.Sleep(2 * time.Hour)
 		w.expect("lb", 1, "a running, b waiting, c waiting")
+		before := told.Load()
 		f.end(t, "a.example.com", "patch-1", "failed")
 		r := w.expect("lb", 1, "a failed, b skipped, c skipped")
 		if r.Result != "failed" || r.Agents[1].Note != "a.example.com failed" {
@@ -241,6 +246,12 @@ func TestFailureBlocks(t *testing.T) {
 		b := w.status("lb").Blocked
 		if b == nil || b.Run != 1 || len(b.Failed) != 1 || b.Failed[0] != (Failure{"a.example.com", "patch-1", "patch-1 failed"}) {
 			t.Fatalf("block %+v", b)
+		}
+		if got := w.s.blocked(); len(got) != 1 || got[0] != (blockedSchedule{"lb", "patch", time.UnixMilli(b.At)}) {
+			t.Errorf("the metrics have %+v", got)
+		}
+		if told.Load() == before {
+			t.Error("the metrics weren't told of the block")
 		}
 		time.Sleep(24 * time.Hour)
 		synctest.Wait()
@@ -259,6 +270,9 @@ func TestFailureBlocks(t *testing.T) {
 			t.Fatal("still blocked")
 		}
 		w.logs.expect(t, "schedule lb is no longer blocked: patch-2 succeeded on a.example.com")
+		if got := w.s.blocked(); len(got) != 0 {
+			t.Errorf("the metrics have %+v", got)
+		}
 
 		// A schedule that goes on after a failure doesn't stop, nor block.
 		no := false

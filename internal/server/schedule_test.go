@@ -226,6 +226,24 @@ func TestWarnings(t *testing.T) {
 			t.Errorf("no %q in:\n%s", want, w)
 		}
 	}
+
+	// A start in the minute that a remote_limit opens, by the agent's clock: 02:00 in Copenhagen is 01:00 UTC for a, and
+	// 22:00 for c. A minute later, or a window that opens before it, is no warning.
+	w = warn(Schedule{Name: "lb", Job: "patch", Targets: []string{"a.example.com"}, Window: "02:00-04:00"},
+		Schedule{Name: "b", Job: "backup", Targets: []string{"c.example.com"}, At: "22:00"})
+	for _, want := range []string{
+		"schedule lb: a.example.com may refuse patch at 02:00-04:00: its remote_limit opens at 01:00 by the machine's clock, " +
+			"as the schedule starts, and a clock a moment behind the server's isn't there yet; start it a minute or more later",
+		"schedule b: c.example.com may refuse backup at 22:00: its remote_limit opens at 22:00",
+	} {
+		if !strings.Contains(w, want) {
+			t.Errorf("no %q in:\n%s", want, w)
+		}
+	}
+	if w := warn(Schedule{Name: "lb", Job: "patch", Targets: []string{"a.example.com"}, Window: "02:01-04:00"},
+		Schedule{Name: "b", Job: "backup", Targets: []string{"c.example.com"}, At: "22:30"}); w != "" {
+		t.Errorf("warned:\n%s", w)
+	}
 }
 
 func TestGapAndCovers(t *testing.T) {

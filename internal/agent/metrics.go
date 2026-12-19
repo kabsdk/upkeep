@@ -19,6 +19,7 @@ import (
 	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/durable"
 	"github.com/kabsdk/upkeep/internal/jobs"
+	"github.com/kabsdk/upkeep/internal/promtext"
 	"github.com/kabsdk/upkeep/internal/version"
 )
 
@@ -108,18 +109,9 @@ func (m *metrics) write() {
 
 // render is the file's content, in the text format that node_exporter reads.
 func (m *metrics) render() []byte {
-	var b strings.Builder
+	var b promtext.Builder
 	now, g, c, f := m.now(), m.gauges(), m.connection(), m.fixed
-	metric := func(kind, name, help string, series ...string) {
-		if len(series) == 0 {
-			return
-		}
-		fmt.Fprintf(&b, "# HELP %s %s\n# TYPE %s %s\n", name, help, name, kind)
-		for _, s := range series {
-			b.WriteString(name + s + "\n")
-		}
-	}
-	gauge := func(name, help string, series ...string) { metric("gauge", name, help, series...) }
+	metric, gauge, labels, seconds := b.Metric, b.Gauge, promtext.Labels, promtext.Seconds
 	gauge("upkeep_agent_info",
 		"The agent, its version, its server, and its group with the first 12 characters of the group block's hash.",
 		labels("agent", f.agent, "version", f.version, "server", f.server, "group", f.group, "block", f.block)+" 1")
@@ -178,28 +170,7 @@ func (m *metrics) render() []byte {
 	}
 	gauge("upkeep_certificate_expiry_timestamp_seconds", "When the certificate that the agent read at its start expires.",
 		expiry...)
-	return []byte(b.String())
-}
-
-// labels writes pairs of names and values as Prometheus does: {name="value",...}.
-func labels(pairs ...string) string {
-	var b strings.Builder
-	b.WriteByte('{')
-	for i := 0; i+1 < len(pairs); i += 2 {
-		if i > 0 {
-			b.WriteByte(',')
-		}
-		b.WriteString(pairs[i] + `="` + labelEscaper.Replace(pairs[i+1]) + `"`)
-	}
-	b.WriteByte('}')
-	return b.String()
-}
-
-var labelEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`)
-
-// seconds is a time as Prometheus has it: Unix seconds, to the millisecond.
-func seconds(t time.Time) string {
-	return strconv.FormatFloat(float64(t.UnixMilli())/1000, 'f', -1, 64)
+	return b.Bytes()
 }
 
 // writeTextfile puts data in place of the file at path, so that node_exporter never reads half of it. Its directory, and

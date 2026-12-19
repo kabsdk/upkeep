@@ -1352,3 +1352,45 @@ what the spec left open.
   - Making up a missed start: a patch at 14:00 because the server was down at 02:00 is
     the wrong time, which is why the schedule had one.
   - Refusing a schedule for what an agent will likely refuse: its config can change first.
+
+### 45. The Upkeep server writes metrics of its schedules, and warns of a start at the edge
+
+Decided by Claude, 19 December 2026, as the owner asked.
+
+The first schedule in the lab showed two things that the server should say itself.
+
+- **The server writes its metrics for node_exporter, as the agent does** (decisions 12
+  and 41), to `/run/upkeep-server/upkeep-server.prom`: when it starts, soon after a
+  schedule's state changes, and every 30 seconds. What they say: since when a failure has
+  blocked each schedule that it blocks, with its name and job; when the server wrote the
+  file; and until when its own certificate is good. Alerts: a blocked schedule at once, a
+  file that is over 5 minutes old, and the certificate as the agents' are, 30 days ahead.
+  Nothing else: no reasons, agents, runs or people, as the file is 0644.
+  - **Why:** a blocked schedule is a failure that nobody sees otherwise. The run that
+    blocked it may have failed before the lease, such as in its first check, so no agent
+    is blocked and no agent's metric says anything; only `UpkeepNoSuccess` came, 14 days
+    later. Only the server knows that a schedule is blocked.
+  - **Why a fixed file in `/run`:** the server isn't root, and its unit lets it write
+    only its own directories. systemd makes `/run/upkeep-server` for it
+    (`RuntimeDirectory=`, 0755), so nothing else has to give the server a directory, and
+    node_exporter, whose `--collector.textfile.directory` may be given more than once, is
+    given it too. The directory is kept when the server stops
+    (`RuntimeDirectoryPreserve=yes`), so the file's time says that it has, as the agent's
+    does.
+  - **Why it doesn't replace the agents' metrics:** decision 41 holds. "The server is
+    down" is still that no agent is connected, and every alert of a machine still comes
+    from its agent, also while the server is down.
+- **A schedule that starts in the very minute that an agent's `remote_limit` opens is a
+  warning.** The server starts on the second, and the agent goes by the minute on its own
+  clock: if that is a moment behind, it is still the minute before, and the agent
+  refuses. The warning says to start a minute or more later. The agent stays as it is: it
+  is the authority, and it is the server that can move.
+- **Rejected:**
+  - A `/metrics` page on the people port: Prometheus would need an API token, and a way
+    to that port, and the server's metrics would differ from the agents' in kind.
+  - A setting for where the file goes: it would need a second writable directory in the
+    unit, which a drop-in for each machine would have to give.
+  - Paused schedules as a metric: a person paused it, and `UpkeepNoSuccess` comes if
+    nobody resumes it.
+  - Starting a moment after the minute, by the server's own choice: it would hide what
+    the agent would do with a clock that is further off.

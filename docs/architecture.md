@@ -991,7 +991,10 @@ is in it". What an agent will likely refuse at its turn is a warning, and saved
 all the same: an agent without the job, one whose job only root may start, a
 time outside its `remote_limit` by its own clock, a `min_interval` longer than
 the time between two starts, an agent that hasn't said what it has, and an agent
-in two schedules of the same job.
+in two schedules of the same job. So is a start in the very minute that an
+agent's `remote_limit` opens ([decision 45](decisions.md)): the server starts on
+the second, and an agent whose clock is a moment behind is still in the minute
+before, and refuses.
 
 **When a schedule runs.** On chosen days of the week, in the Upkeep server's
 time zone, and either
@@ -1599,7 +1602,7 @@ or can't be read.
 
   The agent port serves only the agents' stream, and the people port never
   asks for a client certificate.
-- **Monitoring** ([decisions 12 and 41](decisions.md)). Each agent writes its
+- **Monitoring** ([decisions 12, 41 and 45](decisions.md)). Each agent writes its
   own metrics for node_exporter's textfile collector, to `metrics.textfile`:
   when it starts, after each event of a run, and every 30 seconds. It makes a
   new file and puts it in place of the old one, so node_exporter never reads
@@ -1627,8 +1630,9 @@ or can't be read.
     - its name, version, server, group, and its group block's hash.
 
     A job's label is `upkeep_job`, as Prometheus keeps `job` for its own.
-  - **Alerts:** `monitoring/alerts.yml`, Prometheus rules that read only these
-    metrics, so they work while the Upkeep server is down:
+  - **Alerts:** `monitoring/alerts.yml`, Prometheus rules that read these
+    metrics, so they work while the Upkeep server is down, and the last two
+    the server's, below:
     - the Upkeep server is down: none of its agents is connected to it;
     - an agent is lost: it isn't connected while others are, or it hasn't
       written its metrics for 5 minutes;
@@ -1643,11 +1647,23 @@ or can't be read.
     - a member has had the lease for 4 hours, such as after work by hand;
     - members have waited 4 hours to hear that a lease is over, while the
       member that had it doesn't say that it has it: one alert for each lease;
-    - a certificate expires within 30 days. Nothing renews the CA's.
+    - a certificate expires within 30 days. Nothing renews the CA's;
+    - the Upkeep server hasn't written its metrics for 5 minutes;
+    - a schedule is blocked.
 
     The numbers are in the file, to change there. A machine that is off has no
-    metrics at all: that is node_exporter's own alert. The Upkeep server writes
-    no metrics yet, so its own certificate has no alert.
+    metrics at all: that is node_exporter's own alert.
+  - **The Upkeep server's metrics,** for what only it knows: since when a
+    failure has blocked each schedule that it blocks, with its name and job;
+    when it wrote the file; and until when its own certificate is good. It
+    writes them to `/run/upkeep-server/upkeep-server.prom`, when it starts, soon
+    after a schedule's state changes, and every 30 seconds, in a new file put in
+    place of the old one. Its unit makes the directory, 0755, and keeps it when
+    the server stops, so that the time in the file says that it has.
+    node_exporter on the server's machine is given that directory as well as its
+    own (`--collector.textfile.directory` twice). The file is 0644, and has no
+    reasons, agents, runs or people in it: `upkeepctl schedules` says which
+    agents a block is for, and why.
 - **UI.** Names, colours and times instead of sentences, and each kind of
   page looks like what it shows. Four lists in the side rail: Agents, Groups,
   Schedules, Activity.

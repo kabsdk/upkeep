@@ -132,6 +132,7 @@ func daemon(ctx context.Context, path string, files agentconfig.Files, log *slog
 	}
 	defer st.Close()
 	s.UseStore(st)
+	s.UseMetricsFile(server.MetricsFile)
 	l, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
 		return err

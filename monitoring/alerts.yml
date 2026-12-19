@@ -1,6 +1,7 @@
 # Upkeep's alerts, as Prometheus alerting rules. They read the metrics that each agent writes for node_exporter's
-# textfile collector (metrics.textfile in the agent's config), so they work while the Upkeep server is down. Take this
-# file from the same release as the agents: it reads their metrics by name.
+# textfile collector (metrics.textfile in the agent's config), so they work while the Upkeep server is down. The Upkeep
+# server writes its own, of the schedules, to /run/upkeep-server/upkeep-server.prom: give node_exporter on its machine
+# that directory too. Take this file from the same release as the agents and the server: it reads their metrics by name.
 #
 # Load this file in Prometheus with rule_files. The numbers in it are yours to change: how long a job may go without a
 # success, how long a lease may be held, and how long anything may last before it alerts.
@@ -20,6 +21,18 @@ groups:
             Every agent of {{ $labels.server }} has been cut off from it for 10 minutes. Runs that need the lease are
             deferred meanwhile, as members ask each other through the server. On the server: systemctl status
             upkeep-server.
+
+      - alert: UpkeepServerStopped
+        expr: time() - upkeep_server_written_timestamp_seconds > 300
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The Upkeep server {{ $labels.server }} hasn't written its metrics for {{ $value | humanizeDuration }}"
+          description: >-
+            It writes them every 30 seconds. It has stopped, or can't write the file. Until it writes them again, its
+            other metrics are old, such as which schedules are blocked. On {{ $labels.instance }}: systemctl status
+            upkeep-server, and journalctl -u upkeep-server.
 
       - alert: UpkeepAgentNotConnected
         expr: upkeep_connected == 0 unless on (server) (max by (server) (upkeep_connected) == 0)
@@ -79,9 +92,22 @@ groups:
             lease, and no other member goes down until it is unblocked. On the machine, sudo upkeep status says which
             run blocked it, and why. Look at the machine, do by hand what is left, and then: sudo upkeep unblock.
 
+      - alert: UpkeepScheduleBlocked
+        expr: upkeep_schedule_blocked_since_timestamp_seconds > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Schedule {{ $labels.schedule }} is blocked: {{ $labels.upkeep_job }} failed on an agent"
+          description: >-
+            The schedule starts no run until {{ $labels.upkeep_job }} succeeds on each agent that it failed on, or
+            someone resumes it anyway. upkeepctl schedules says which agents, in which run, and why. Repair what
+            failed, then run the job on those agents, or the schedule now: upkeepctl schedule run
+            {{ $labels.schedule }}. Or, if the next agent may go on anyway: upkeepctl schedule resume
+            {{ $labels.schedule }} --anyway.
+
       # For a job that runs less often, copy this rule, give it upkeep_job="name" and its own number, and add
       # upkeep_job!="name" to both metrics here. A job that no schedule runs, and that nobody starts, fires this 14 days
-      # after its last run, as does one whose schedule is paused or blocked.
+      # after its last run, as does one whose schedule is paused. A blocked schedule fires UpkeepScheduleBlocked at once.
       - alert: UpkeepNoSuccess
         expr: time() - (upkeep_job_last_success_timestamp_seconds or upkeep_job_known_since_timestamp_seconds) > 14 * 86400
         labels:
@@ -148,6 +174,9 @@ groups:
           description: >-
             {{ if eq $labels.use "ca" }}This is the CA's certificate, and nothing renews it. Start a new CA before it
             expires, and give every machine new certificates from it: once it has expired, no agent connects, and no
-            member takes the others' lease messages.{{ else }}It should have been renewed at 60 days left. Renew it as
-            the machine's files were set up, and restart the agent, which reads its certificates when it starts. sudo
-            upkeep-agent check-config says which file it is.{{ end }}
+            member takes the others' lease messages.{{ else if eq $labels.use "server" }}This is the Upkeep server's
+            certificate. Renew it as the server's files were set up, and restart upkeep-server, which reads it when it
+            starts. sudo upkeep-server certificates says which file it is, and until when it is good.{{ else }}It
+            should have been renewed at 60 days left. Renew it as the machine's files were set up, and restart the
+            agent, which reads its certificates when it starts. sudo upkeep-agent check-config says which file it
+            is.{{ end }}

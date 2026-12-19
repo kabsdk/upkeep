@@ -137,6 +137,8 @@ type scheduler struct {
 	zone string // loc's name, as the agents say theirs
 	ctx  context.Context
 	wake chan struct{}
+	// changed is told when a schedule's state changes, such as a block, so the metrics say it soon. It never waits.
+	changed func()
 
 	mu     sync.Mutex
 	doc    Document
@@ -316,6 +318,9 @@ func (s *scheduler) state(name string) *schedState {
 }
 
 func (s *scheduler) saveState(name string) {
+	if s.changed != nil {
+		s.changed()
+	}
 	if err := s.st.SaveState(name, s.state(name)); err != nil {
 		s.log.Warn(fmt.Sprintf("can't keep the state of schedule %s on the disk; the server knows it until it stops", name),
 			"schedule", name, "error", err)
@@ -856,6 +861,25 @@ func (s *scheduler) resumeAnyway(name, by, reason string) error {
 	s.log.Info(fmt.Sprintf("%s resumed schedule %s anyway, which the failure on %s had blocked", by, name, agents),
 		"schedule", name, "by", by, "reason", reason)
 	return nil
+}
+
+// blockedSchedule is a blocked schedule, as the metrics say it.
+type blockedSchedule struct {
+	schedule, job string
+	since         time.Time
+}
+
+// blocked is each schedule that a failure blocks now, in the document's order.
+func (s *scheduler) blocked() []blockedSchedule {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []blockedSchedule
+	for _, sc := range s.doc.Schedules {
+		if st := s.states[sc.Name]; st != nil && st.Blocked != nil {
+			out = append(out, blockedSchedule{sc.Name, sc.Job, time.UnixMilli(st.Blocked.At)})
+		}
+	}
+	return out
 }
 
 // failedOn names the agents that a block is for.
