@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 // token writes the token to a file that only its owner can read, never prints it, and prints its SHA-256.
@@ -118,7 +119,7 @@ func TestSchedules(t *testing.T) {
 				`"time_zone":"Etc/UTC","version":"v1","jobs":[{"name":"patch","remote":true,"lease":true,"reboot":true,`+
 				`"remote_window":"01:00-05:00","remote_min_interval":"24h0m0s"}]}`)
 		case "GET /api/v1/schedules/lb/runs":
-			io.WriteString(w, `{"runs":[{"schedule":"lb","n":2,"started":1,"ended":2,"result":"failed","notes":["stopped: lb1 failed"],`+
+			io.WriteString(w, `{"time_zone":"Europe/Copenhagen","runs":[{"schedule":"lb","n":2,"started":1,"ended":2,"result":"failed","notes":["stopped: lb1 failed"],`+
 				`"agents":[{"agent":"lb1.example.com","state":"failed","run":"patch-4"},{"agent":"lb2.example.com","state":"skipped",`+
 				`"note":"the run stopped"}]}]}`)
 		case "POST /api/v1/schedules/lb/run":
@@ -193,7 +194,7 @@ func TestSchedules(t *testing.T) {
 		!strings.Contains(out, "needs the lease; reboots; the server may start it in 01:00-05:00; at most once in 24h0m0s") {
 		t.Errorf("config printed:\n%s", out)
 	}
-	if out := do(0, "schedule", "runs", "lb"); !strings.Contains(out, "failed     at its time") ||
+	if out := do(0, "schedule", "runs", "lb"); strings.Contains(out, "can't load") || !strings.Contains(out, "failed     at its time") ||
 		!regexp.MustCompile(`lb1.example.com +failed +patch-4\n`).MatchString(out) ||
 		!regexp.MustCompile(`lb2.example.com +skipped +the run stopped\n`).MatchString(out) {
 		t.Errorf("runs printed:\n%s", out)
@@ -222,5 +223,17 @@ func TestSchedules(t *testing.T) {
 	do(2, "config")
 	if len(asked) != 0 {
 		t.Errorf("a wrong command was sent: %q", asked)
+	}
+}
+
+// Times are shown in the server's zone; one that this machine can't load, such as an abbreviation, is said.
+func TestZoneOf(t *testing.T) {
+	var out bytes.Buffer
+	if loc := zoneOf("Europe/Copenhagen", &out); loc.String() != "Europe/Copenhagen" || out.Len() != 0 {
+		t.Errorf("%s, %q", loc, out.String())
+	}
+	if loc := zoneOf("CEST", &out); loc != time.Local || !strings.Contains(out.String(), `the server's time zone is "CEST", which this `+
+		"machine can't load: times are shown in its own") {
+		t.Errorf("%s, %q", loc, out.String())
 	}
 }

@@ -29,7 +29,7 @@ func (c *client) schedules(stdout io.Writer) error {
 	if err := c.get("/api/v1/schedules", &r); err != nil {
 		return err
 	}
-	loc := zoneOf(r.TimeZone)
+	loc := zoneOf(r.TimeZone, stdout)
 	fmt.Fprintf(stdout, "revision %d, times in %s\n", r.Revision, r.TimeZone)
 	for i, sc := range r.Schedules {
 		when := "at " + sc.At
@@ -77,11 +77,13 @@ func (c *client) schedules(stdout io.Writer) error {
 	return nil
 }
 
-// zoneOf is the server's time zone, by its name, or this machine's if this one doesn't know it.
-func zoneOf(name string) *time.Location {
+// zoneOf is the server's time zone, by its name, or this machine's if this one can't load it, which it then says.
+func zoneOf(name string, stdout io.Writer) *time.Location {
 	if loc, err := time.LoadLocation(name); err == nil && name != "" {
 		return loc
 	}
+	here, _ := time.Now().Zone()
+	fmt.Fprintf(stdout, "the server's time zone is %q, which this machine can't load: times are shown in its own, %s\n", name, here)
 	return time.Local
 }
 
@@ -171,7 +173,7 @@ func (c *client) changes(stdout io.Writer) error {
 	if err := c.get("/api/v1/schedules/changes", &r); err != nil {
 		return err
 	}
-	loc := zoneOf(r.TimeZone)
+	loc := zoneOf(r.TimeZone, stdout)
 	for _, ch := range r.Changes {
 		fmt.Fprintf(stdout, "revision %d, %s, by %s: %s\n", ch.Revision, time.UnixMilli(ch.At).In(loc).Format("2006-01-02 15:04"), ch.By,
 			ch.Reason)
@@ -191,7 +193,7 @@ func (c *client) schedRuns(name string, stdout io.Writer) error {
 	if err := c.get("/api/v1/schedules/"+url.PathEscape(name)+"/runs", &r); err != nil {
 		return err
 	}
-	loc := zoneOf(r.TimeZone)
+	loc := zoneOf(r.TimeZone, stdout)
 	for _, run := range r.Runs {
 		result := run.Result
 		if result == "" {
