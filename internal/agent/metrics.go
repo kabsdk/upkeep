@@ -168,7 +168,7 @@ func (m *metrics) render() []byte {
 	for _, use := range slices.Sorted(maps.Keys(f.expiry)) {
 		expiry = append(expiry, labels("use", use)+" "+seconds(f.expiry[use]))
 	}
-	gauge("upkeep_certificate_expiry_timestamp_seconds", "When the certificate that the agent read at its start expires.",
+	gauge(promtext.CertificateExpiry, promtext.CertificateExpiryHelp,
 		expiry...)
 	return b.Bytes()
 }

@@ -1362,10 +1362,12 @@ The first schedule in the lab showed two things that the server should say itsel
 - **The server writes its metrics for node_exporter, as the agent does** (decisions 12
   and 41), to `/run/upkeep-server/upkeep-server.prom`: when it starts, soon after a
   schedule's state changes, and every 30 seconds. What they say: since when a failure has
-  blocked each schedule that it blocks, with its name and job; when the server wrote the
-  file; and until when its own certificate is good. Alerts: a blocked schedule at once, a
-  file that is over 5 minutes old, and the certificate as the agents' are, 30 days ahead.
-  Nothing else: no reasons, agents, runs or people, as the file is 0644.
+  blocked each schedule that it blocks, with its name, its job, and once for each agent
+  that the job has to succeed on first; when the server wrote the file; and until when its
+  own certificate is good. Alerts: a blocked schedule at once, naming the agent; a file
+  that is over 5 minutes old; no file at all while the server's agents say its name; and
+  the certificate as the agents' are, 30 days ahead. Nothing else: no reasons, runs or
+  people, as the file is 0644. Agents' names are in every agent's own file already.
   - **Why:** a blocked schedule is a failure that nobody sees otherwise. The run that
     blocked it may have failed before the lease, such as in its first check, so no agent
     is blocked and no agent's metric says anything; only `UpkeepNoSuccess` came, 14 days
@@ -1374,9 +1376,17 @@ The first schedule in the lab showed two things that the server should say itsel
     only its own directories. systemd makes `/run/upkeep-server` for it
     (`RuntimeDirectory=`, 0755), so nothing else has to give the server a directory, and
     node_exporter, whose `--collector.textfile.directory` may be given more than once, is
-    given it too. The directory is kept when the server stops
-    (`RuntimeDirectoryPreserve=yes`), so the file's time says that it has, as the agent's
-    does.
+    given it after the agent's: where both name a metric, node_exporter goes by the first,
+    so the server's user can't hide what the agent on that machine says. A metric that
+    both write has one help text, or a node_exporter before 1.8 would keep one file's
+    series only. A second directory needs node_exporter 1.9.0 or later. The directory is
+    kept when the server stops (`RuntimeDirectoryPreserve=yes`), so the file's time says
+    that it has, as the agent's does; `systemctl clean --what=runtime upkeep-server`
+    removes it when the server is stopped for good.
+  - **Why an alert for no file at all:** node_exporter without the directory, a unit from
+    before this, or a reboot before the server writes, and every other alert would be
+    quiet while a schedule is blocked. The agents' metrics name the server, so the rule
+    can tell that one is missing.
   - **Why it doesn't replace the agents' metrics:** decision 41 holds. "The server is
     down" is still that no agent is connected, and every alert of a machine still comes
     from its agent, also while the server is down.
@@ -1392,5 +1402,7 @@ The first schedule in the lab showed two things that the server should say itsel
     unit, which a drop-in for each machine would have to give.
   - Paused schedules as a metric: a person paused it, and `UpkeepNoSuccess` comes if
     nobody resumes it.
+  - The agents of a block in one label, as a list: a series for each agent is what
+    Prometheus expects, and one ends when that agent's success clears its part.
   - Starting a moment after the minute, by the server's own choice: it would hide what
     the agent would do with a clock that is further off.

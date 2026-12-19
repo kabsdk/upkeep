@@ -98,7 +98,33 @@ tests:
               description: >-
                 It writes them every 30 seconds. It has stopped, or can't write the file. Until it writes them again,
                 its other metrics are old, such as which schedules are blocked. On patch01: systemctl status
-                upkeep-server, and journalctl -u upkeep-server.
+                upkeep-server, and journalctl -u upkeep-server. If it was stopped for good, such as moved to another
+                machine, its old metrics go with: sudo systemctl clean --what=runtime upkeep-server.
+
+  # Agents of servers a and b are connected, but only b's metrics come, and a's stop at 5 minutes, as after a reboot.
+  - interval: 1m
+    input_series:
+      - series: upkeep_connected{instance="web01", server="a"}
+        values: 1x30
+      - series: upkeep_connected{instance="web02", server="b"}
+        values: 1x30
+      - series: upkeep_server_written_timestamp_seconds{instance="patch02", server="b"}
+        values: 0+60x30
+      - series: upkeep_server_written_timestamp_seconds{instance="patch01", server="a"}
+        values: 0+60x5 stale
+    alert_rule_test:
+      - {eval_time: 20m, alertname: UpkeepServerMetricsMissing, exp_alerts: []}
+      - eval_time: 21m
+        alertname: UpkeepServerMetricsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, server: a}
+            exp_annotations:
+              summary: There are no metrics from the Upkeep server a
+              description: >-
+                Its agents say its name, but none of its own metrics come, so a blocked schedule doesn't alert. Give
+                node_exporter on its machine /run/upkeep-server, after the agent's directory, and see that the server's
+                unit is the one of its release, which makes that directory: ls -l /run/upkeep-server. After a reboot
+                the server writes them once it has started.
 
   # A step with a limit of 10 minutes began at the start.
   - interval: 1m
@@ -141,21 +167,21 @@ tests:
   # Schedule lb-nightly is blocked from the second minute to the third, when a success ends it.
   - interval: 1m
     input_series:
-      - series: upkeep_schedule_blocked_since_timestamp_seconds{instance="patch01", server="a", schedule="lb-nightly", upkeep_job="patch"}
+      - series: upkeep_schedule_blocked_since_timestamp_seconds{instance="patch01", server="a", schedule="lb-nightly", upkeep_job="patch", agent="lb02"}
         values: _ 60 60 stale
     alert_rule_test:
       - {eval_time: 0m, alertname: UpkeepScheduleBlocked, exp_alerts: []}
       - eval_time: 1m
         alertname: UpkeepScheduleBlocked
         exp_alerts:
-          - exp_labels: {severity: warning, instance: patch01, server: a, schedule: lb-nightly, upkeep_job: patch}
+          - exp_labels: {severity: warning, instance: patch01, server: a, schedule: lb-nightly, upkeep_job: patch, agent: lb02}
             exp_annotations:
-              summary: "Schedule lb-nightly is blocked: patch failed on an agent"
+              summary: "Schedule lb-nightly is blocked: patch failed on lb02"
               description: >-
                 The schedule starts no run until patch succeeds on each agent that it failed on, or someone resumes it
-                anyway. upkeepctl schedules says which agents, in which run, and why. Repair what failed, then run the
-                job on those agents, or the schedule now: upkeepctl schedule run lb-nightly. Or, if the next agent may
-                go on anyway: upkeepctl schedule resume lb-nightly --anyway.
+                anyway. upkeepctl schedules says in which run, and why. Repair what failed, then run the job there:
+                upkeepctl run lb02 patch --reason TEXT. Or, if the next agent may go on anyway: upkeepctl schedule
+                resume lb-nightly --anyway --reason TEXT.
       - {eval_time: 4m, alertname: UpkeepScheduleBlocked, exp_alerts: []}
 
   # patch last succeeded at the start, k3s never has, and daily succeeds every day.

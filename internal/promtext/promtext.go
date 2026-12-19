@@ -32,6 +32,13 @@ func (b *Builder) Gauge(name, help string, series ...string) {
 // Bytes is the file's content.
 func (b *Builder) Bytes() []byte { return []byte(b.b.String()) }
 
+// The metrics that the agent and the Upkeep server both write. On a machine that runs both, node_exporter reads the two
+// files as one, and a name must have one help text there, or it keeps only one file's series.
+const (
+	CertificateExpiry     = "upkeep_certificate_expiry_timestamp_seconds"
+	CertificateExpiryHelp = "When the certificate of this use, which the program read when it started, expires."
+)
+
 // Labels writes pairs of names and values as Prometheus does: {name="value",...}.
 func Labels(pairs ...string) string {
 	var b strings.Builder

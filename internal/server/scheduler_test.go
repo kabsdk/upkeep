@@ -247,7 +247,7 @@ func TestFailureBlocks(t *testing.T) {
 		if b == nil || b.Run != 1 || len(b.Failed) != 1 || b.Failed[0] != (Failure{"a.example.com", "patch-1", "patch-1 failed"}) {
 			t.Fatalf("block %+v", b)
 		}
-		if got := w.s.blocked(); len(got) != 1 || got[0] != (blockedSchedule{"lb", "patch", time.UnixMilli(b.At)}) {
+		if got := w.s.blocked(); len(got) != 1 || got[0] != (blockedSchedule{"lb", "patch", "a.example.com", time.UnixMilli(b.At)}) {
 			t.Errorf("the metrics have %+v", got)
 		}
 		if told.Load() == before {

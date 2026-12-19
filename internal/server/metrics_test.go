@@ -18,7 +18,9 @@ func metricsServer(now func() time.Time, log *slog.Logger) *Server {
 	sch := newScheduler(nil, NewMemoryStore(), log, now, time.UTC)
 	sch.doc = Document{Revision: 3, Schedules: []Schedule{{Name: "lb-nightly", Job: "patch"}, {Name: "backup", Job: "backup"},
 		{Name: "ldap", Job: "patch"}}}
-	sch.states = map[string]*schedState{"lb-nightly": {Blocked: &Block{At: 1797584400500, Run: 4}}, "ldap": {Paused: &Action{}}}
+	sch.states = map[string]*schedState{"lb-nightly": {Blocked: &Block{At: 1797584400500, Run: 4,
+		Failed: []Failure{{Agent: "lb01.example.com", Why: "patch-3 failed"}, {Agent: "lb02.example.com", Why: "lost"}}}},
+		"ldap": {Paused: &Action{}}}
 	return &Server{cfg: &Config{Name: "upkeep.example.com"}, log: log, now: now, sched: sch, metricsPoke: make(chan struct{}, 1),
 		cert: tls.Certificate{Leaf: &x509.Certificate{NotAfter: time.UnixMilli(1829124000000)}}}
 }
@@ -30,10 +32,11 @@ func TestServerMetricsText(t *testing.T) {
 	want := `# HELP upkeep_server_written_timestamp_seconds When the Upkeep server wrote this file. It writes it every 30 seconds.
 # TYPE upkeep_server_written_timestamp_seconds gauge
 upkeep_server_written_timestamp_seconds{server="upkeep.example.com"} 1797588000.5
-# HELP upkeep_schedule_blocked_since_timestamp_seconds Since when a failure has blocked the schedule, while it does.
+# HELP upkeep_schedule_blocked_since_timestamp_seconds Since when a failure has blocked the schedule, for each agent that its job has to succeed on first.
 # TYPE upkeep_schedule_blocked_since_timestamp_seconds gauge
-upkeep_schedule_blocked_since_timestamp_seconds{server="upkeep.example.com",schedule="lb-nightly",upkeep_job="patch"} 1797584400.5
-# HELP upkeep_certificate_expiry_timestamp_seconds When the certificate that the Upkeep server read at its start expires.
+upkeep_schedule_blocked_since_timestamp_seconds{server="upkeep.example.com",schedule="lb-nightly",upkeep_job="patch",agent="lb01.example.com"} 1797584400.5
+upkeep_schedule_blocked_since_timestamp_seconds{server="upkeep.example.com",schedule="lb-nightly",upkeep_job="patch",agent="lb02.example.com"} 1797584400.5
+# HELP upkeep_certificate_expiry_timestamp_seconds When the certificate of this use, which the program read when it started, expires.
 # TYPE upkeep_certificate_expiry_timestamp_seconds gauge
 upkeep_certificate_expiry_timestamp_seconds{use="server"} 1829124000
 `
@@ -103,6 +106,9 @@ func TestWriteMetrics(t *testing.T) {
 		synctest.Wait()
 		if n := strings.Count(l.String(), "the server can't write its metrics"); n != 1 {
 			t.Errorf("%d warnings:\n%s", n, l)
+		}
+		if !strings.Contains(l.String(), "isn't there. The server's unit makes it (RuntimeDirectory=upkeep-server)") {
+			t.Errorf("not said what to do:\n%s", l)
 		}
 		if err := os.Mkdir(dir, 0o755); err != nil {
 			t.Fatal(err)

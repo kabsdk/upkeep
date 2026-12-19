@@ -19,9 +19,12 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
   time zone. Names and timing only. `upkeepctl config AGENT` shows it.
 - The events of a run of `upkeep unblock` say so on the wire, so that its success doesn't clear a schedule's block.
 - The Upkeep server writes its metrics for node_exporter to `/run/upkeep-server/upkeep-server.prom` (decision 45): which
-  schedules are blocked and since when, when it wrote the file, and when its certificate expires. Its unit makes the
-  directory; give node_exporter on the server's machine that directory too. New alerts: `UpkeepScheduleBlocked` at once,
-  `UpkeepServerStopped` when the file is 5 minutes old, and `UpkeepCertificateExpires` for the server's certificate.
+  schedules are blocked, since when and on which agents, when it wrote the file, and when its certificate expires. New
+  alerts: `UpkeepScheduleBlocked` at once, for each agent; `UpkeepServerStopped` when the file is 5 minutes old;
+  `UpkeepServerMetricsMissing` when none of the server's metrics come; and `UpkeepCertificateExpires` for the server's
+  certificate. **On upgrade:** install the new `dist/systemd/upkeep-server.service`, which makes the directory, then
+  `systemctl daemon-reload` and restart the server; give node_exporter 1.9.0 or later on its machine that directory too,
+  after the agent's.
 - A schedule that starts in the very minute that an agent's `remote_limit` opens is a warning: an agent whose clock is a
   moment behind the server's refuses it.
 

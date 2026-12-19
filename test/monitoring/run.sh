@@ -19,7 +19,12 @@ UPKEEP_SERVER_METRICS_SAMPLE=$work/upkeep-server.prom go test ./internal/server 
 	>/dev/null || fail "the server's metrics: go test ./internal/server -run TestServerMetricsText"
 promtool check metrics <"$work/upkeep.prom" || fail "promtool finds fault with the agent's metrics"
 promtool check metrics <"$work/upkeep-server.prom" || fail "promtool finds fault with the server's metrics"
-echo "PASS 1: the agent's and the server's metrics are as node_exporter reads them"
+# On the server's machine node_exporter reads both files as one: a name in both must have one help text and one type,
+# or it keeps only one file's series.
+differ=$(cat "$work/upkeep.prom" "$work/upkeep-server.prom" | grep -E '^# (HELP|TYPE) ' | sort -u |
+	awk '{print $2, $3}' | uniq -d)
+[ -z "$differ" ] || fail "a metric that both write has two help texts or types: $differ"
+echo "PASS 1: the agent's and the server's metrics are as node_exporter reads them, also together"
 
 missing=$(grep -o 'upkeep_[a-z_]*' monitoring/alerts.yml | grep -v -x 'upkeep_job' | sort -u |
 	while read -r m; do grep -q "^$m[{ ]" "$work/upkeep.prom" "$work/upkeep-server.prom" || echo "$m"; done)

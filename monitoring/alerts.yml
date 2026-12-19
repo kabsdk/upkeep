@@ -1,7 +1,7 @@
 # Upkeep's alerts, as Prometheus alerting rules. They read the metrics that each agent writes for node_exporter's
 # textfile collector (metrics.textfile in the agent's config), so they work while the Upkeep server is down. The Upkeep
 # server writes its own, of the schedules, to /run/upkeep-server/upkeep-server.prom: give node_exporter on its machine
-# that directory too. Take this file from the same release as the agents and the server: it reads their metrics by name.
+# that directory too, after the agent's (node_exporter 1.9.0 or later takes --collector.textfile.directory twice). Take this file from the same release as the agents and the server: it reads their metrics by name.
 #
 # Load this file in Prometheus with rule_files. The numbers in it are yours to change: how long a job may go without a
 # success, how long a lease may be held, and how long anything may last before it alerts.
@@ -32,7 +32,21 @@ groups:
           description: >-
             It writes them every 30 seconds. It has stopped, or can't write the file. Until it writes them again, its
             other metrics are old, such as which schedules are blocked. On {{ $labels.instance }}: systemctl status
-            upkeep-server, and journalctl -u upkeep-server.
+            upkeep-server, and journalctl -u upkeep-server. If it was stopped for good, such as moved to another
+            machine, its old metrics go with: sudo systemctl clean --what=runtime upkeep-server.
+
+      - alert: UpkeepServerMetricsMissing
+        expr: max by (server) (upkeep_connected) unless on (server) upkeep_server_written_timestamp_seconds
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "There are no metrics from the Upkeep server {{ $labels.server }}"
+          description: >-
+            Its agents say its name, but none of its own metrics come, so a blocked schedule doesn't alert. Give
+            node_exporter on its machine /run/upkeep-server, after the agent's directory, and see that the server's
+            unit is the one of its release, which makes that directory: ls -l /run/upkeep-server. After a reboot the
+            server writes them once it has started.
 
       - alert: UpkeepAgentNotConnected
         expr: upkeep_connected == 0 unless on (server) (max by (server) (upkeep_connected) == 0)
@@ -97,13 +111,12 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Schedule {{ $labels.schedule }} is blocked: {{ $labels.upkeep_job }} failed on an agent"
+          summary: "Schedule {{ $labels.schedule }} is blocked: {{ $labels.upkeep_job }} failed on {{ $labels.agent }}"
           description: >-
             The schedule starts no run until {{ $labels.upkeep_job }} succeeds on each agent that it failed on, or
-            someone resumes it anyway. upkeepctl schedules says which agents, in which run, and why. Repair what
-            failed, then run the job on those agents, or the schedule now: upkeepctl schedule run
-            {{ $labels.schedule }}. Or, if the next agent may go on anyway: upkeepctl schedule resume
-            {{ $labels.schedule }} --anyway.
+            someone resumes it anyway. upkeepctl schedules says in which run, and why. Repair what failed, then run
+            the job there: upkeepctl run {{ $labels.agent }} {{ $labels.upkeep_job }} --reason TEXT. Or, if the next
+            agent may go on anyway: upkeepctl schedule resume {{ $labels.schedule }} --anyway --reason TEXT.
 
       # For a job that runs less often, copy this rule, give it upkeep_job="name" and its own number, and add
       # upkeep_job!="name" to both metrics here. A job that no schedule runs, and that nobody starts, fires this 14 days

@@ -863,20 +863,28 @@ func (s *scheduler) resumeAnyway(name, by, reason string) error {
 	return nil
 }
 
-// blockedSchedule is a blocked schedule, as the metrics say it.
+// blockedSchedule is a blocked schedule and an agent that its job failed on, as the metrics say it.
 type blockedSchedule struct {
-	schedule, job string
-	since         time.Time
+	schedule, job, agent string
+	since                time.Time
 }
 
-// blocked is each schedule that a failure blocks now, in the document's order.
+// blocked is each schedule that a failure blocks now, in the document's order, once for each agent that it waits for.
 func (s *scheduler) blocked() []blockedSchedule {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []blockedSchedule
 	for _, sc := range s.doc.Schedules {
-		if st := s.states[sc.Name]; st != nil && st.Blocked != nil {
-			out = append(out, blockedSchedule{sc.Name, sc.Job, time.UnixMilli(st.Blocked.At)})
+		st := s.states[sc.Name]
+		if st == nil || st.Blocked == nil {
+			continue
+		}
+		since := time.UnixMilli(st.Blocked.At)
+		for _, f := range st.Blocked.Failed {
+			out = append(out, blockedSchedule{sc.Name, sc.Job, f.Agent, since})
+		}
+		if len(st.Blocked.Failed) == 0 { // never so: a block ends with its last agent
+			out = append(out, blockedSchedule{sc.Name, sc.Job, "", since})
 		}
 	}
 	return out

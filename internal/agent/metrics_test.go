@@ -82,7 +82,7 @@ upkeep_connected_changed_timestamp_seconds{server="upkeep.example.com"} 17975877
 # HELP upkeep_connection_lost_total How many times the agent was cut off from the Upkeep server since it started.
 # TYPE upkeep_connection_lost_total counter
 upkeep_connection_lost_total{server="upkeep.example.com"} 3
-# HELP upkeep_certificate_expiry_timestamp_seconds When the certificate that the agent read at its start expires.
+# HELP upkeep_certificate_expiry_timestamp_seconds When the certificate of this use, which the program read when it started, expires.
 # TYPE upkeep_certificate_expiry_timestamp_seconds gauge
 upkeep_certificate_expiry_timestamp_seconds{use="ca"} 2113207200.5
 upkeep_certificate_expiry_timestamp_seconds{use="connection"} 1829124000.5

@@ -1648,22 +1648,28 @@ or can't be read.
     - members have waited 4 hours to hear that a lease is over, while the
       member that had it doesn't say that it has it: one alert for each lease;
     - a certificate expires within 30 days. Nothing renews the CA's;
-    - the Upkeep server hasn't written its metrics for 5 minutes;
-    - a schedule is blocked.
+    - the Upkeep server hasn't written its metrics for 5 minutes, or none of
+      them come while its agents say its name;
+    - a schedule is blocked, once for each agent that its job failed on.
 
     The numbers are in the file, to change there. A machine that is off has no
     metrics at all: that is node_exporter's own alert.
   - **The Upkeep server's metrics,** for what only it knows: since when a
-    failure has blocked each schedule that it blocks, with its name and job;
-    when it wrote the file; and until when its own certificate is good. It
+    failure has blocked each schedule that it blocks, with its name and job,
+    once for each agent that the job has to succeed on first; when it wrote the
+    file; and until when its own certificate is good. It
     writes them to `/run/upkeep-server/upkeep-server.prom`, when it starts, soon
     after a schedule's state changes, and every 30 seconds, in a new file put in
     place of the old one. Its unit makes the directory, 0755, and keeps it when
-    the server stops, so that the time in the file says that it has.
-    node_exporter on the server's machine is given that directory as well as its
-    own (`--collector.textfile.directory` twice). The file is 0644, and has no
-    reasons, agents, runs or people in it: `upkeepctl schedules` says which
-    agents a block is for, and why.
+    the server stops, so that the time in the file says that it has;
+    `systemctl clean --what=runtime upkeep-server` removes it when the server
+    is stopped for good. node_exporter 1.9.0 or later on the server's machine
+    is given that directory after its own, where the agent writes
+    (`--collector.textfile.directory` twice, the agent's first): when the two
+    files name the same metric, node_exporter goes by the first, so the
+    server's user can't hide what the agent on its machine says. The file is
+    0644, and has no reasons, runs or people in it: `upkeepctl schedules` says
+    which run blocked a schedule, and why.
 - **UI.** Names, colours and times instead of sentences, and each kind of
   page looks like what it shows. Four lists in the side rail: Agents, Groups,
   Schedules, Activity.

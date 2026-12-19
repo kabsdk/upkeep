@@ -421,9 +421,13 @@ func (w known) warnings(scs []Schedule, loc *time.Location, zone string, now tim
 				if why := outsideWindow(j.RemoteWindow, c.TimeZone, in(c.TimeZone), start, until, loc); why != "" {
 					say("%s refuses %s at %s: %s", a, sc.Job, sc.when(), why)
 				} else if opensAt(j.RemoteWindow, c.TimeZone, in(c.TimeZone), start) {
-					say("%s may refuse %s at %s: its remote_limit opens at %s by the machine's clock, as the schedule starts, and "+
-						"a clock a moment behind the server's isn't there yet; start it a minute or more later", a, sc.Job, sc.when(),
-						j.RemoteWindow[:5])
+					there := ""
+					if in(c.TimeZone) != loc {
+						there = " in " + c.TimeZone
+					}
+					say("%s may refuse %s at %s: its remote_limit opens at %s by the machine's clock%s, as the schedule starts, "+
+						"and a clock a moment behind the server's isn't there yet; start it a minute or more later", a, sc.Job,
+						sc.when(), j.RemoteWindow[:5], there)
 				}
 			}
 			// The next start of an exact time may come a moment sooner after the last one than the time between them.

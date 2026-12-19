@@ -2,6 +2,9 @@ package server
 
 import (
 	"context"
+	"errors"
+	"io/fs"
+	"path/filepath"
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/durable"
@@ -29,7 +32,11 @@ func (s *Server) writeMetrics(ctx context.Context) {
 	failed := ""
 	for {
 		why := ""
-		if err := durable.WriteReadable(s.metricsFile, s.metrics()); err != nil {
+		if err := durable.WriteReadable(s.metricsFile, s.metrics()); errors.Is(err, fs.ErrNotExist) {
+			why = err.Error() + "; " + filepath.Dir(s.metricsFile) + " isn't there. The server's unit makes it " +
+				"(RuntimeDirectory=upkeep-server): install the unit of this release, then systemctl daemon-reload, and restart " +
+				"upkeep-server"
+		} else if err != nil {
 			why = err.Error()
 		}
 		switch {
@@ -57,20 +64,21 @@ func (s *Server) metricsChanged() {
 	}
 }
 
-// metrics is the file's content. Like the agent's, it has no reasons, agents' runs or people in it, as it is 0644 for
-// node_exporter: what blocked a schedule, and why, is for upkeepctl schedules.
+// metrics is the file's content. Like the agent's, it has no reasons, runs or people in it, as it is 0644 for
+// node_exporter: which run blocked a schedule, and why, is for upkeepctl schedules. Agents' names are in every agent's
+// file already.
 func (s *Server) metrics() []byte {
 	var b promtext.Builder
 	b.Gauge("upkeep_server_written_timestamp_seconds", "When the Upkeep server wrote this file. It writes it every 30 seconds.",
 		promtext.Labels("server", s.cfg.Name)+" "+promtext.Seconds(s.now()))
 	var blocked []string
 	for _, x := range s.sched.blocked() {
-		blocked = append(blocked, promtext.Labels("server", s.cfg.Name, "schedule", x.schedule, "upkeep_job", x.job)+" "+
-			promtext.Seconds(x.since))
+		blocked = append(blocked, promtext.Labels("server", s.cfg.Name, "schedule", x.schedule, "upkeep_job", x.job, "agent",
+			x.agent)+" "+promtext.Seconds(x.since))
 	}
-	b.Gauge("upkeep_schedule_blocked_since_timestamp_seconds", "Since when a failure has blocked the schedule, while it does.",
-		blocked...)
-	b.Gauge("upkeep_certificate_expiry_timestamp_seconds", "When the certificate that the Upkeep server read at its start expires.",
+	b.Gauge("upkeep_schedule_blocked_since_timestamp_seconds",
+		"Since when a failure has blocked the schedule, for each agent that its job has to succeed on first.", blocked...)
+	b.Gauge(promtext.CertificateExpiry, promtext.CertificateExpiryHelp,
 		promtext.Labels("use", "server")+" "+promtext.Seconds(s.cert.Leaf.NotAfter))
 	return b.Bytes()
 }
