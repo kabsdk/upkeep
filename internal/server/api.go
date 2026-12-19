@@ -32,7 +32,8 @@ import (
 //	GET  /api/v1/agents/{agent}/runs/{run}/messages       a run's messages, one JSON object a line, from ?from=N;
 //	                                                      with ?follow=1, also those that come, until the run ends
 //
-// Every action has a reason, for the audit log, which says who asked: the token's name.
+// The schedules have their own part of the API, in api_schedules.go. Every action has a reason, for the audit log, which
+// says who asked: the token's name.
 
 // The most of a request's parts that the API reads; the longest a run is followed in one request, and how long one that
 // the server doesn't have yet is waited for; the most runs one token follows at once; how many runs and messages it
@@ -99,6 +100,7 @@ func (s *Server) ServePeople(ctx context.Context, l net.Listener) error {
 	mux.HandleFunc("POST /api/v1/agents/{agent}/jobs/{job}/run", s.allow("operator", s.apiRun))
 	mux.HandleFunc("POST /api/v1/agents/{agent}/runs/{run}/abort", s.allow("operator", s.apiAbort))
 	mux.HandleFunc("GET /api/v1/agents/{agent}/runs/{run}/messages", s.allow("viewer", s.apiMessages))
+	s.handleSchedules(mux)
 	hs := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: apiHeaders,
 		BaseContext: func(net.Listener) context.Context { return ctx },
 		TLSConfig:   &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{s.cert}},

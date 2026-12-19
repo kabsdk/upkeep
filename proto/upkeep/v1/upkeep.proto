@@ -42,6 +42,27 @@ message Hello {
   string boot_id = 2;
   string version = 3;
   uint64 last_seq = 4;
+  AgentConfig config = 5;
+}
+
+// What the server may know of the agent's config, to show it and to time its schedules: never anything that decides what
+// runs or whether it is safe, which only the agent's config does (decision 44). An older agent sends none.
+message AgentConfig {
+  string group = 1;            // empty for one in no group
+  repeated string members = 2; // the group's, in its order
+  repeated JobInfo jobs = 3;   // in the order of their names
+  int64 boot_timeout_ms = 4;   // reboot_limit.boot_timeout
+  string time_zone = 5;        // the machine's, such as Europe/Copenhagen, for its windows
+}
+
+// One of the agent's jobs, as far as the server's schedules need it.
+message JobInfo {
+  string name = 1;
+  bool remote = 2;                  // the server may ask for it
+  bool lease = 3;                   // it has a step with lease: true
+  bool reboot = 4;                  // it has a step that reboots
+  string remote_window = 5;         // remote_limit.window, such as 22:00-06:00, or empty for any time
+  int64 remote_min_interval_ms = 6; // remote_limit.min_interval, or 0
 }
 
 // Run a job, by name: there is no field for anything else. seq is the agent's last_seq and one; the same seq again gets
@@ -90,13 +111,16 @@ message RunMsg {
   }
 }
 
-// An event of a run, as the agent's job log says it. result is set only on the run's last one.
+// An event of a run, as the agent's job log says it. result is set only on the run's last one. unblocks is set on each
+// event of a run of upkeep unblock: the run that blocked the agent, such as patch-14. Its success doesn't say that the job
+// did its work, so it doesn't clear a blocked schedule (decision 23).
 message RunEvent {
   string step = 1;
   string text = 2;
   bool bad = 3;
   string result = 4;
   string by = 5;
+  string unblocks = 6;
 }
 
 // A line that a command wrote, stdout and stderr together. command is the command's number in the run.

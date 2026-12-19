@@ -524,8 +524,60 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       is a run with nothing to do or a reboot pending: they don't say that the update is good for the next agent. An agent that isn't back from its
       reboot in time counts as failed. Each schedule has a switch for this. It is off by default for a job without a
       <code>lease: true</code> step, such as a backup, because one that fails shouldn't stop the others.</p>
-    <p class="note">Not built yet. The commands and the document's format are described here as each increment
-      delivers them.</p>
+    <p class="note">The schedule editor in the UI comes later. Today schedules are made with <code>upkeepctl</code>
+      and the API.</p>
+    <p>Get the document, change it, and send it back with a reason:</p>
+<pre><code>$ upkeepctl schedules get &gt; schedules.json
+$ vi schedules.json
+$ upkeepctl schedules put schedules.json --reason "patch ldap every night"
+revision 8:
+  added ldap-nightly: patch on group:ldap, every day in 01:00-05:00, waiting 10m between two
+</code></pre>
+<pre><code>{
+  "revision": 7,
+  "schedules": [
+    {
+      "name": "ldap-nightly",
+      "job": "patch",
+      "targets": ["group:ldap"],
+      "window": "01:00-05:00",
+      "wait": "10m"
+    }
+  ]
+}</code></pre>
+    <div class="tw"><table>
+      <tr><td><code>targets</code></td><td>Agents, and groups as <code>group:NAME</code>, in the order they go in. A group
+        goes in the order of its <code>members</code></td></tr>
+      <tr><td><code>days</code></td><td><code>mon</code> to <code>sun</code>; left out, every day</td></tr>
+      <tr><td><code>at</code> or <code>window</code></td><td>An exact time, such as <code>"02:00"</code>, or a window, such as
+        <code>"22:00-02:00"</code>, in the Upkeep server's time zone</td></tr>
+      <tr><td><code>at_once</code></td><td>How many agents run at once; 1 if left out. Two members of one group never
+        do</td></tr>
+      <tr><td><code>wait</code></td><td>From one agent's end to the next one's start, such as <code>10m</code></td></tr>
+      <tr><td><code>stop_on_failure</code></td><td>Whether a failure stops it; left out, the server fills it in by the
+        job</td></tr>
+    </table></div>
+    <p>A change with a mistake is refused, and each problem is named at its schedule. What an agent will likely refuse at
+      its turn is a warning, and the change is saved all the same: an agent without the job, a time outside its
+      <code>remote_limit</code> by its own clock, or a <code>min_interval</code> longer than the time between two starts.
+      Each agent says what jobs it has, its group and its limits when it connects, and <code>upkeepctl config
+      AGENT</code> shows it.</p>
+    <div class="tw"><table>
+      <tr><td><code>upkeepctl schedules</code></td><td>Each schedule, when it starts next, and whether it is paused, blocked
+        or running</td></tr>
+      <tr><td><code>upkeepctl schedules changes</code></td><td>Who changed the schedules, when, why and what</td></tr>
+      <tr><td><code>upkeepctl schedule runs NAME</code></td><td>Its runs, the latest first, with each agent's turn</td></tr>
+      <tr><td><code>upkeepctl schedule run NAME</code></td><td>Starts a run now, outside its days and window, also while
+        it is paused or blocked</td></tr>
+      <tr><td><code>upkeepctl schedule stop NAME RUN</code></td><td>The agents that run finish, and no other starts</td></tr>
+      <tr><td><code>upkeepctl schedule pause NAME</code>, <code>resume</code></td><td>Pauses it, or ends the pause</td></tr>
+      <tr><td><code>upkeepctl schedule resume NAME --anyway</code></td><td>Ends its block without the job's success</td></tr>
+    </table></div>
+    <p>Each needs <code>--reason</code>, but those that only show. One run of a schedule goes on at a time. A start that
+      was missed, because the server was down, the schedule paused or blocked, or its last run still going on, isn't made
+      up. An agent that isn't connected at its turn is skipped, and so is one whose turn comes after the window closes.
+      One that is away for longer than its <code>boot_timeout</code> while its job runs is lost, and that counts as a
+      failure: the server can't tell a reboot that didn't come back from a cut network.</p>
   </div>
 
   <div class="sub" id="machine">
@@ -867,8 +919,9 @@ patch01$ sudo systemctl enable --now upkeep-server</code></pre>
       It writes the token to a file only you can read, and prints the lines for <code>people.tokens</code> in
       <code>server.yaml</code>: its SHA-256, never the token. Then <code>upkeepctl run ldap01.example.com patch --reason
       "..."</code> asks the agent for the job and shows its output as it comes, and <code>upkeepctl watch</code>,
-      <code>runs</code>, <code>agents</code> and <code>abort</code> do the rest. Every action needs a reason, and the
-      server's log says which token asked.</p>
+      <code>runs</code>, <code>agents</code>, <code>abort</code> and the <a href="#schedules">schedule commands</a> do the
+      rest. Every action needs a reason, and the server's log says which token asked. A viewer can look, and an operator
+      can also run, abort and change schedules.</p>
     <p>The output of every job and every agent's config are on the Upkeep server for a year. Upkeep can't know whether a
       script prints a password, so let scripts read secrets from a file and never print them.</p>
     <p>The agent port serves only the agents' stream, and the people port never asks for a client certificate.

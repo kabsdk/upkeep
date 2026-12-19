@@ -218,7 +218,12 @@ func TestWire(t *testing.T) {
 	want := link.Settings{Name: a.name, BootID: "boot-a.example.com", Server: "upkeep.example.com", Address: "upkeep.example.com:8443",
 		Cert: string(a.connPEM), Key: string(a.connKeyPEM), CA: string(a.caPEM), CRL: string(a.crlPEM),
 		Keepalive: 30 * time.Second, ReconnectMin: time.Second, ReconnectMax: 2 * time.Second}
-	if s == nil || *s != want {
+	if s == nil || s.Config == nil || s.Config.Group != "" || len(s.Config.Jobs) != 0 {
+		t.Fatalf("settings %+v", s)
+	}
+	rest := *s
+	rest.Config = nil
+	if rest != want {
 		t.Fatalf("settings %+v", s)
 	}
 	if strings.Contains(s.Cert+s.Key, string(a.leaseKeyPM)) || strings.Contains(s.Cert, string(a.leasePEM)) {

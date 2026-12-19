@@ -1,0 +1,904 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/kabsdk/upkeep/internal/link"
+)
+
+// The scheduler runs the schedules (decision 44). Each start asks the schedule's agents for its job, by name, as a person
+// can: at most at_once at a time, never two members of one group at once, and with the wait between two. A failure stops
+// the run and blocks the schedule, if it is set to (decision 23). It is all timing: what may run, and whether it is safe,
+// each agent decides, and the lease keeps a group's members from going down together.
+
+// schedState is what the server keeps of a schedule besides its settings.
+type schedState struct {
+	Paused  *Action `json:"paused,omitempty"`
+	Blocked *Block  `json:"blocked,omitempty"`
+	Runs    int64   `json:"runs"` // the number of its last run; the next has the one after it, also after a rename back
+}
+
+// Action is something a person did, with who, when and why.
+type Action struct {
+	At     int64  `json:"at"` // Unix milliseconds
+	By     string `json:"by"`
+	Reason string `json:"reason"`
+}
+
+// Block is why a schedule starts no run: the agents on which its job failed. It goes when the job has succeeded on each,
+// in any run, or when a person resumes it anyway.
+type Block struct {
+	At     int64     `json:"at"`
+	Run    int64     `json:"run"` // the schedule's run in which the first one failed
+	Failed []Failure `json:"failed"`
+}
+
+// Failure is an agent on which a schedule's job failed.
+type Failure struct {
+	Agent string `json:"agent"`
+	Run   string `json:"run,omitempty"` // the agent's run, such as patch-15
+	Why   string `json:"why"`
+}
+
+// SchedRun is one run of a schedule: the settings it started with, and each agent's turn.
+type SchedRun struct {
+	Schedule string   `json:"schedule"`
+	N        int64    `json:"n"`
+	Started  int64    `json:"started"`
+	Ended    int64    `json:"ended,omitempty"`
+	Result   string   `json:"result,omitempty"` // succeeded, failed, stopped or incomplete, once it has ended
+	Summary  string   `json:"summary,omitempty"`
+	By       string   `json:"by,omitempty"` // who started it by hand; nobody for a start of the schedule
+	Reason   string   `json:"reason,omitempty"`
+	Until    int64    `json:"until,omitempty"` // no agent starts after this, when its window closes
+	Settings Schedule `json:"settings"`
+	Notes    []string `json:"notes,omitempty"` // what it couldn't say of its targets, such as a group that nobody is in
+	Stopped  *Action  `json:"stopped,omitempty"`
+	Agents   []Turn   `json:"agents"`
+}
+
+// Turn is an agent's turn in a schedule's run.
+type Turn struct {
+	Agent   string `json:"agent"`
+	Group   string `json:"group,omitempty"`
+	State   string `json:"state"` // waiting, asking, running, then the run's result, or skipped, refused or lost
+	Run     string `json:"run,omitempty"`
+	Note    string `json:"note,omitempty"`
+	Started int64  `json:"started,omitempty"`
+	Ended   int64  `json:"ended,omitempty"`
+}
+
+// A turn's states besides the results of a run.
+const (
+	turnWaiting = "waiting"
+	turnAsking  = "asking"
+	turnRunning = "running"
+	turnSkipped = "skipped"
+	turnRefused = "refused" // the agent said no, such as outside its remote_limit, or blocked
+	turnLost    = "lost"    // the server doesn't know what became of it, which counts as a failure
+)
+
+// failed says whether a turn that ended counts as a failure (decision 23): failed, blocked, or lost, as an agent that
+// isn't back within its boot_timeout. Deferred, refused and aborted don't.
+func failed(state string) bool { return state == "failed" || state == "blocked" || state == turnLost }
+
+// passed says whether a turn did what it was for.
+func passed(state string) bool {
+	return state == "succeeded" || state == "nothing to do" || state == "reboot pending"
+}
+
+// How late the server may see an exact time and still start the schedule, and how often a turn whose agent is away looks
+// again. A start that it saw later was missed, and isn't made up.
+const (
+	lateStart = time.Minute
+	lookAgain = 10 * time.Second
+)
+
+// Errors that the API turns into a status.
+var (
+	errNoSchedule = errors.New("no schedule of that name")
+	errConflict   = errors.New("conflict")
+	errNotStarted = errors.New("the schedules haven't started yet, as the server is starting; try again in a moment")
+)
+
+// fleet is what the scheduler needs of the server: to ask an agent for a job, and to see what became of the run.
+type fleet interface {
+	ask(ctx context.Context, agent, job, by, reason string) (string, error)
+	connected(agent string) bool
+	view() known
+	result(agent, run string) (string, error) // "" until it has ended
+	wait(agent, run string) (<-chan struct{}, func())
+}
+
+type scheduler struct {
+	f    fleet
+	st   Store
+	log  *slog.Logger
+	now  func() time.Time
+	loc  *time.Location
+	zone string // loc's name, as the agents say theirs
+	ctx  context.Context
+	wake chan struct{}
+
+	mu     sync.Mutex
+	doc    Document
+	states map[string]*schedState
+	next   map[string]time.Time // each schedule's next start
+	going  map[string]*going    // each schedule's run that goes on
+}
+
+// going is a schedule's run that goes on.
+type going struct {
+	run    *SchedRun
+	halt   string        // why no other agent starts
+	poke   chan struct{} // the run has something to look at
+	ended  chan turnEnd
+	active map[int]int // turn → slot
+	slots  []time.Time // when each slot may start an agent again
+}
+
+type turnEnd struct {
+	i     int
+	state string
+	note  string
+}
+
+func newScheduler(f fleet, st Store, log *slog.Logger, now func() time.Time, loc *time.Location) *scheduler {
+	return &scheduler{f: f, st: st, log: log, now: now, loc: loc, wake: make(chan struct{}, 1), states: map[string]*schedState{},
+		next: map[string]time.Time{}, going: map[string]*going{}}
+}
+
+// start reads what the store has, carries on with the runs that went on when the server stopped, and runs the schedules
+// until ctx ends.
+func (s *scheduler) start(ctx context.Context) error {
+	doc, states, runs, err := s.st.LoadSchedules()
+	if err != nil {
+		return fmt.Errorf("can't read the schedules: %w", err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ctx, s.doc, s.states = ctx, doc, states
+	if s.doc.Schedules == nil {
+		s.doc.Schedules = []Schedule{}
+	}
+	now := s.now()
+	for _, sc := range s.doc.Schedules {
+		s.next[sc.Name], _ = sc.next(now, s.loc)
+	}
+	for _, r := range runs {
+		s.resume(r)
+	}
+	go s.loop(ctx)
+	return nil
+}
+
+// resume carries on with a run that went on when the server stopped: the agents that it had asked are followed to their
+// run's end, and count; those it was asking may have started the job, and count as lost; the rest are skipped.
+func (s *scheduler) resume(r *SchedRun) {
+	g := s.newGoing(r)
+	g.halt = "the Upkeep server restarted during the run"
+	for i := range r.Agents {
+		t := &r.Agents[i]
+		switch t.State {
+		case turnRunning:
+			g.active[i] = len(g.active) % len(g.slots)
+			go s.watch(g, i, t.Agent, t.Run)
+		case turnAsking:
+			g.active[i] = len(g.active) % len(g.slots)
+			g.ended <- turnEnd{i, turnLost, "the Upkeep server restarted while it asked the agent for the job, which it may have started"}
+		}
+	}
+	s.going[r.Schedule] = g
+	s.log.Warn(fmt.Sprintf("schedule %s's run #%d went on when the server stopped; it follows the agents that it had asked, and starts no other",
+		r.Schedule, r.N), "schedule", r.Schedule, "run", r.N)
+	go s.drive(g)
+}
+
+func (s *scheduler) newGoing(r *SchedRun) *going {
+	return &going{run: r, poke: make(chan struct{}, 1), ended: make(chan turnEnd, len(r.Agents)+1), active: map[int]int{},
+		slots: make([]time.Time, max(r.Settings.AtOnce, 1))}
+}
+
+// loop starts each schedule at its time.
+func (s *scheduler) loop(ctx context.Context) {
+	for {
+		s.mu.Lock()
+		var first time.Time
+		for _, t := range s.next {
+			if !t.IsZero() && (first.IsZero() || t.Before(first)) {
+				first = t
+			}
+		}
+		s.mu.Unlock()
+		d := time.Hour
+		if !first.IsZero() {
+			d = min(d, max(first.Sub(s.now()), 0))
+		}
+		timer := time.NewTimer(d)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-s.wake:
+		case <-timer.C:
+		}
+		timer.Stop()
+		s.due()
+	}
+}
+
+// due starts the schedules whose time has come.
+func (s *scheduler) due() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now()
+	for _, sc := range s.doc.Schedules {
+		start := s.next[sc.Name]
+		if start.IsZero() || start.After(now) {
+			continue
+		}
+		var until time.Time
+		for {
+			_, until = sc.next(start.Add(-time.Second), s.loc)
+			n, _ := sc.next(start, s.loc)
+			if n.IsZero() || n.After(now) {
+				s.next[sc.Name] = n
+				break
+			}
+			s.missed(sc, start, "the server was down or busy then")
+			start = n
+		}
+		late := now.Sub(start) > lateStart
+		if !until.IsZero() {
+			late = !now.Before(until)
+		}
+		if late {
+			s.missed(sc, start, "the server was down or busy then")
+			continue
+		}
+		st := s.state(sc.Name)
+		switch g := s.going[sc.Name]; {
+		case st.Paused != nil:
+			s.missed(sc, start, "it is paused")
+		case st.Blocked != nil:
+			s.missed(sc, start, "it is blocked")
+		case g != nil:
+			s.missed(sc, start, fmt.Sprintf("its run #%d still goes on", g.run.N))
+		default:
+			s.begin(sc, "", "", until)
+		}
+	}
+}
+
+func (s *scheduler) missed(sc Schedule, start time.Time, why string) {
+	s.log.Info(fmt.Sprintf("schedule %s didn't start at %s: %s", sc.Name, start.In(s.loc).Format("2006-01-02 15:04"), why),
+		"schedule", sc.Name)
+}
+
+func (s *scheduler) state(name string) *schedState {
+	st := s.states[name]
+	if st == nil {
+		st = &schedState{}
+		s.states[name] = st
+	}
+	return st
+}
+
+func (s *scheduler) saveState(name string) {
+	if err := s.st.SaveState(name, s.state(name)); err != nil {
+		s.log.Warn(fmt.Sprintf("can't keep the state of schedule %s on the disk; the server knows it until it stops", name),
+			"schedule", name, "error", err)
+	}
+}
+
+func (s *scheduler) saveRun(r *SchedRun) {
+	if err := s.st.SaveRun(r); err != nil {
+		s.log.Warn(fmt.Sprintf("can't keep schedule %s's run #%d on the disk", r.Schedule, r.N), "schedule", r.Schedule, "error", err)
+	}
+}
+
+// begin starts a run of a schedule, which a person started if by is set. Called with s.mu held.
+func (s *scheduler) begin(sc Schedule, by, reason string, until time.Time) *SchedRun {
+	st := s.state(sc.Name)
+	st.Runs++
+	s.saveState(sc.Name)
+	now := s.now()
+	r := &SchedRun{Schedule: sc.Name, N: st.Runs, Started: now.UnixMilli(), By: by, Reason: reason, Settings: sc, Agents: []Turn{}}
+	if !until.IsZero() {
+		r.Until = until.UnixMilli()
+	}
+	k := s.f.view()
+	agents, notes := k.agents(sc)
+	r.Notes = notes
+	for _, a := range agents {
+		t := Turn{Agent: a, State: turnWaiting}
+		if c := k.configs[a]; c != nil {
+			t.Group = c.Group
+		}
+		if !k.listed(a) {
+			t.State, t.Note = turnSkipped, "it isn't in the Upkeep server's list of agents"
+		}
+		r.Agents = append(r.Agents, t)
+	}
+	g := s.newGoing(r)
+	s.going[sc.Name] = g
+	s.saveRun(r)
+	who := "at its time"
+	if by != "" {
+		who = "by " + by
+	}
+	s.log.Info(fmt.Sprintf("schedule %s's run #%d started %s: %s on %d agents", sc.Name, r.N, who, sc.Job, len(r.Agents)),
+		"schedule", sc.Name, "run", r.N, "by", by, "reason", reason)
+	for _, n := range notes {
+		s.log.Warn(fmt.Sprintf("schedule %s's run #%d: %s", sc.Name, r.N, n), "schedule", sc.Name, "run", r.N)
+	}
+	go s.drive(g)
+	return r
+}
+
+// drive starts the run's agents as it may, and ends the run once each has had its turn.
+func (s *scheduler) drive(g *going) {
+	r, sc := g.run, g.run.Settings
+	for {
+		s.mu.Lock()
+		now := s.now()
+		if g.halt == "" && r.Until != 0 && now.UnixMilli() >= r.Until {
+			g.halt = "the schedule's window closed at " + sc.Window[6:]
+		}
+		if g.halt != "" {
+			for i := range r.Agents {
+				if t := &r.Agents[i]; t.State == turnWaiting {
+					t.State, t.Note = turnSkipped, g.halt
+				}
+			}
+		}
+		var wake time.Time // when a slot may start an agent again
+		for len(g.active) < len(g.slots) {
+			i := s.nextTurn(g)
+			if i < 0 {
+				break
+			}
+			slot := -1
+			for n, free := range g.slots {
+				switch {
+				case inUse(g, n):
+				case !free.After(now):
+					slot = n
+				case wake.IsZero() || free.Before(wake):
+					wake = free
+				}
+				if slot >= 0 {
+					break
+				}
+			}
+			if slot < 0 {
+				break
+			}
+			t := &r.Agents[i]
+			if !s.f.connected(t.Agent) {
+				t.State, t.Note, t.Ended = turnSkipped, "it isn't connected to the Upkeep server", now.UnixMilli()
+				s.log.Info(fmt.Sprintf("schedule %s's run #%d skipped %s: it isn't connected", sc.Name, r.N, t.Agent),
+					"schedule", sc.Name, "run", r.N, "agent", t.Agent)
+				continue
+			}
+			t.State, t.Started = turnAsking, now.UnixMilli()
+			g.active[i] = slot
+			go s.ask(g, i, t.Agent)
+		}
+		if len(g.active) == 0 && !s.waiting(g) {
+			s.finish(g)
+			s.mu.Unlock()
+			return
+		}
+		s.saveRun(r)
+		s.mu.Unlock()
+		if until := time.UnixMilli(r.Until); r.Until != 0 && g.halt == "" && (wake.IsZero() || until.Before(wake)) {
+			wake = until
+		}
+		if !s.sleep(g, wake, now) {
+			return // the store keeps the run as it was, and the next start of the server carries on with it
+		}
+	}
+}
+
+// sleep waits for a turn's end, a poke, or the time wake if it is set, and says false once the server stops.
+func (s *scheduler) sleep(g *going, wake, now time.Time) bool {
+	var timer <-chan time.Time
+	if !wake.IsZero() {
+		t := time.NewTimer(max(wake.Sub(now), 0))
+		defer t.Stop()
+		timer = t.C
+	}
+	select {
+	case e := <-g.ended:
+		s.mu.Lock()
+		s.ended(g, e)
+		s.mu.Unlock()
+	case <-g.poke:
+	case <-timer:
+	case <-s.ctx.Done():
+		return false
+	}
+	return true
+}
+
+func inUse(g *going, slot int) bool {
+	for _, n := range g.active {
+		if n == slot {
+			return true
+		}
+	}
+	return false
+}
+
+// nextTurn is the first agent that waits and may start now, as no member of its group runs, or -1.
+func (s *scheduler) nextTurn(g *going) int {
+	busy := map[string]bool{}
+	for i := range g.active {
+		if grp := g.run.Agents[i].Group; grp != "" {
+			busy[grp] = true
+		}
+	}
+	for i, t := range g.run.Agents {
+		if t.State == turnWaiting && (t.Group == "" || !busy[t.Group]) {
+			return i
+		}
+	}
+	return -1
+}
+
+// waiting says whether an agent still waits for its turn.
+func (s *scheduler) waiting(g *going) bool {
+	for _, t := range g.run.Agents {
+		if t.State == turnWaiting {
+			return true
+		}
+	}
+	return false
+}
+
+// ask asks an agent for the run's job, and follows the run that it starts.
+func (s *scheduler) ask(g *going, i int, agent string) {
+	r := g.run
+	by := "schedule " + r.Schedule
+	reason := fmt.Sprintf("run #%d of schedule %s", r.N, r.Schedule)
+	if r.By != "" {
+		by += ", run now by " + r.By
+		reason += ": " + r.Reason
+	}
+	run, err := s.f.ask(s.ctx, agent, r.Settings.Job, clip(by, link.MaxBy), clip(reason, link.MaxReason))
+	var refused Refused
+	switch {
+	case errors.As(err, &refused):
+		g.ended <- turnEnd{i, turnRefused, refused.Why}
+		return
+	case errors.Is(err, ErrNotConnected):
+		g.ended <- turnEnd{i, turnSkipped, "it isn't connected to the Upkeep server"}
+		return
+	case s.ctx.Err() != nil:
+		return
+	case err != nil:
+		g.ended <- turnEnd{i, turnLost, "the server doesn't know whether it started the job: " + err.Error()}
+		return
+	}
+	s.mu.Lock()
+	t := &r.Agents[i]
+	t.State, t.Run = turnRunning, run
+	s.saveRun(r)
+	s.mu.Unlock()
+	s.log.Info(fmt.Sprintf("schedule %s's run #%d started %s on %s", r.Schedule, r.N, run, agent), "schedule", r.Schedule,
+		"run", r.N, "agent", agent, "agent_run", run)
+	s.watch(g, i, agent, run)
+}
+
+// watch follows an agent's run until it ends. An agent that is away for longer than its boot_timeout while it runs is
+// lost: it may not be back from its reboot, or it may be cut off, and the server can't tell which (decision 44).
+func (s *scheduler) watch(g *going, i int, agent, run string) {
+	var away time.Time
+	for {
+		woken, done := s.f.wait(agent, run)
+		res, err := s.f.result(agent, run)
+		if err != nil {
+			s.log.Warn(fmt.Sprintf("can't read %s's run %s for a schedule", agent, run), "agent", agent, "run", run, "error", err)
+		}
+		if res != "" {
+			done()
+			g.ended <- turnEnd{i, res, ""}
+			return
+		}
+		now := s.now()
+		bt := 15 * time.Minute
+		if c := s.f.view().configs[agent]; c != nil {
+			bt = time.Duration(c.BootTimeout)
+		}
+		switch {
+		case s.f.connected(agent):
+			away = time.Time{}
+		case away.IsZero():
+			away = now
+		case now.Sub(away) >= bt:
+			done()
+			g.ended <- turnEnd{i, turnLost, fmt.Sprintf("it hasn't been connected to the Upkeep server since %s, longer than its "+
+				"boot_timeout of %s, while it ran %s: it may not be back from its reboot, or it may be cut off. Its run goes on on "+
+				"the machine, and when it succeeds there, the schedule goes on", away.In(s.loc).Format(time.TimeOnly), bt, run)}
+			return
+		}
+		t := time.NewTimer(lookAgain)
+		select {
+		case <-woken:
+		case <-t.C:
+		case <-s.ctx.Done():
+			t.Stop()
+			done()
+			return
+		}
+		t.Stop()
+		done()
+	}
+}
+
+// ended takes an agent's turn's end. Called with s.mu held.
+func (s *scheduler) ended(g *going, e turnEnd) {
+	r, sc := g.run, g.run.Settings
+	t := &r.Agents[e.i]
+	now := s.now()
+	t.State, t.Note, t.Ended = e.state, e.note, now.UnixMilli()
+	if slot, ok := g.active[e.i]; ok {
+		g.slots[slot] = now.Add(sc.wait())
+		delete(g.active, e.i)
+	}
+	what := fmt.Sprintf("schedule %s's run #%d: %s", r.Schedule, r.N, t.Agent)
+	if t.Run != "" {
+		what += " " + t.Run
+	}
+	what += ": " + t.State
+	if t.Note != "" {
+		what += ": " + t.Note
+	}
+	if failed(t.State) {
+		s.log.Warn(what, "schedule", r.Schedule, "run", r.N, "agent", t.Agent)
+	} else {
+		s.log.Info(what, "schedule", r.Schedule, "run", r.N, "agent", t.Agent)
+	}
+	if failed(t.State) && sc.stops() {
+		if g.halt == "" {
+			g.halt = t.Agent + " failed"
+		}
+		why := t.Note
+		switch t.State {
+		case "failed":
+			why = t.Run + " failed"
+		case "blocked":
+			why = t.Run + " failed, and blocked the agent"
+		}
+		s.block(r, Failure{Agent: t.Agent, Run: t.Run, Why: why})
+	}
+	s.saveRun(r)
+}
+
+// block blocks a schedule after a failure in its run, if the schedule is still there. Called with s.mu held.
+func (s *scheduler) block(r *SchedRun, f Failure) {
+	if !slices.ContainsFunc(s.doc.Schedules, func(sc Schedule) bool { return sc.Name == r.Schedule }) {
+		return
+	}
+	st := s.state(r.Schedule)
+	if st.Blocked == nil {
+		st.Blocked = &Block{At: s.now().UnixMilli(), Run: r.N}
+		s.log.Warn(fmt.Sprintf("schedule %s is blocked, and starts no run until %s succeeds on %s, or a person resumes it anyway: %s",
+			r.Schedule, r.Settings.Job, f.Agent, f.Why), "schedule", r.Schedule, "run", r.N, "agent", f.Agent)
+	}
+	if !slices.ContainsFunc(st.Blocked.Failed, func(x Failure) bool { return x.Agent == f.Agent }) {
+		st.Blocked.Failed = append(st.Blocked.Failed, f)
+	}
+	s.saveState(r.Schedule)
+}
+
+// finish ends a run once no agent runs or waits. Called with s.mu held.
+func (s *scheduler) finish(g *going) {
+	r := g.run
+	r.Ended = s.now().UnixMilli()
+	var ok, bad int
+	var others []string
+	for _, t := range r.Agents {
+		switch {
+		case passed(t.State):
+			ok++
+		case failed(t.State):
+			bad++
+			others = append(others, t.Agent+" "+t.State)
+		default:
+			others = append(others, t.Agent+" "+t.State)
+		}
+	}
+	switch {
+	case bad > 0:
+		r.Result = "failed"
+	case r.Stopped != nil:
+		r.Result = "stopped"
+	case ok == len(r.Agents):
+		r.Result = "succeeded"
+	default:
+		r.Result = "incomplete"
+	}
+	r.Summary = fmt.Sprintf("%d of %d agents passed", ok, len(r.Agents))
+	if len(others) > 0 {
+		r.Summary += "; " + strings.Join(others, ", ")
+	}
+	delete(s.going, r.Schedule)
+	s.saveRun(r)
+	s.log.Info(fmt.Sprintf("schedule %s's run #%d ended: %s: %s", r.Schedule, r.N, r.Result, r.Summary), "schedule", r.Schedule,
+		"run", r.N, "result", r.Result)
+}
+
+// succeeded clears what a job's success on an agent clears: that agent's part of each block of a schedule of the job. A
+// run of upkeep unblock doesn't, nor one that had nothing to do or left a reboot pending (decision 23).
+func (s *scheduler) succeeded(agent, job, run string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, sc := range s.doc.Schedules {
+		st := s.states[sc.Name]
+		if sc.Job != job || st == nil || st.Blocked == nil {
+			continue
+		}
+		n := len(st.Blocked.Failed)
+		st.Blocked.Failed = slices.DeleteFunc(st.Blocked.Failed, func(f Failure) bool { return f.Agent == agent })
+		if len(st.Blocked.Failed) == n {
+			continue
+		}
+		if len(st.Blocked.Failed) == 0 {
+			st.Blocked = nil
+			s.log.Info(fmt.Sprintf("schedule %s is no longer blocked: %s succeeded on %s", sc.Name, run, agent), "schedule", sc.Name,
+				"agent", agent, "agent_run", run)
+		}
+		s.saveState(sc.Name)
+	}
+}
+
+// put replaces the schedules, if they are still at revision base, and says what changed. With nothing changed, it makes no
+// revision. problems says why it can't.
+func (s *scheduler) put(base int64, in []Schedule, by, reason string) (doc Document, what, problems []string, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ctx == nil {
+		return s.doc, nil, nil, errNotStarted
+	}
+	if base != s.doc.Revision {
+		return s.doc, nil, nil, fmt.Errorf("%w: the schedules are at revision %d, and the change was made from %d; read them again",
+			errConflict, s.doc.Revision, base)
+	}
+	k := s.f.view()
+	out, problems := k.check(in)
+	if len(problems) > 0 {
+		return s.doc, nil, problems, nil
+	}
+	what = changes(s.doc.Schedules, out)
+	if len(what) == 0 {
+		return s.doc, nil, nil, nil
+	}
+	now := s.now()
+	next := Document{Revision: s.doc.Revision + 1, Schedules: out}
+	if err := s.st.SaveDocument(next, Change{Revision: next.Revision, At: now.UnixMilli(), By: by, Reason: reason, What: what}); err != nil {
+		return s.doc, nil, nil, fmt.Errorf("can't keep the schedules on the disk, so nothing changed: %w", err)
+	}
+	old := map[string]Schedule{}
+	for _, sc := range s.doc.Schedules {
+		old[sc.Name] = sc
+	}
+	s.doc = next
+	for _, sc := range out {
+		o, had := old[sc.Name]
+		delete(old, sc.Name)
+		if !had || o.At != sc.At || o.Window != sc.Window || !slices.Equal(o.Days, sc.Days) {
+			s.next[sc.Name], _ = sc.next(now, s.loc)
+		}
+		st := s.states[sc.Name]
+		if st == nil || st.Blocked == nil {
+			continue
+		}
+		agents, _ := k.agents(sc)
+		switch {
+		case !sc.stops():
+			st.Blocked = nil
+			s.log.Info(fmt.Sprintf("schedule %s is no longer blocked: it is set to go on after a failure", sc.Name), "schedule", sc.Name)
+		case sc.Job != o.Job:
+			st.Blocked = nil
+			s.log.Info(fmt.Sprintf("schedule %s is no longer blocked: its job is %s now", sc.Name, sc.Job), "schedule", sc.Name)
+		default:
+			st.Blocked.Failed = slices.DeleteFunc(st.Blocked.Failed, func(f Failure) bool { return !slices.Contains(agents, f.Agent) })
+			if len(st.Blocked.Failed) == 0 {
+				st.Blocked = nil
+				s.log.Info(fmt.Sprintf("schedule %s is no longer blocked: the agents that failed aren't in it any more", sc.Name),
+					"schedule", sc.Name)
+			}
+		}
+		s.saveState(sc.Name)
+	}
+	for name := range old { // removed: its runs stay, and its numbers go on if it comes back
+		delete(s.next, name)
+		if st := s.states[name]; st != nil && (st.Paused != nil || st.Blocked != nil) {
+			st.Paused, st.Blocked = nil, nil
+			s.saveState(name)
+		}
+	}
+	s.log.Info(fmt.Sprintf("%s changed the schedules to revision %d: %s", by, next.Revision, strings.Join(what, "; ")), "by", by,
+		"reason", reason, "revision", next.Revision)
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+	return s.doc, what, nil, nil
+}
+
+// schedule is the schedule of that name now. Called with s.mu held.
+func (s *scheduler) schedule(name string) (Schedule, error) {
+	for _, sc := range s.doc.Schedules {
+		if sc.Name == name {
+			return sc, nil
+		}
+	}
+	return Schedule{}, errNoSchedule
+}
+
+// pause pauses a schedule, or resumes it: a person's, which only a person ends. A run that goes on goes on.
+func (s *scheduler) pause(name string, pause bool, by, reason string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ctx == nil {
+		return errNotStarted
+	}
+	if _, err := s.schedule(name); err != nil {
+		return err
+	}
+	st := s.state(name)
+	switch {
+	case pause && st.Paused != nil:
+		return fmt.Errorf("%w: %s paused it already, on %s: %s", errConflict, st.Paused.By, s.when(st.Paused.At), st.Paused.Reason)
+	case !pause && st.Paused == nil:
+		return fmt.Errorf("%w: it isn't paused", errConflict)
+	case pause:
+		st.Paused = &Action{At: s.now().UnixMilli(), By: by, Reason: reason}
+		s.log.Info(fmt.Sprintf("%s paused schedule %s", by, name), "schedule", name, "by", by, "reason", reason)
+	default:
+		st.Paused = nil
+		s.log.Info(fmt.Sprintf("%s resumed schedule %s", by, name), "schedule", name, "by", by, "reason", reason)
+	}
+	s.saveState(name)
+	return nil
+}
+
+// resumeAnyway ends a schedule's block without the job's success, because a person says so.
+func (s *scheduler) resumeAnyway(name, by, reason string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ctx == nil {
+		return errNotStarted
+	}
+	if _, err := s.schedule(name); err != nil {
+		return err
+	}
+	st := s.state(name)
+	if st.Blocked == nil {
+		return fmt.Errorf("%w: it isn't blocked", errConflict)
+	}
+	var agents []string
+	for _, f := range st.Blocked.Failed {
+		agents = append(agents, f.Agent)
+	}
+	st.Blocked = nil
+	s.saveState(name)
+	s.log.Info(fmt.Sprintf("%s resumed schedule %s anyway, which the failure on %s had blocked", by, name, strings.Join(agents, ", ")),
+		"schedule", name, "by", by, "reason", reason)
+	return nil
+}
+
+// runNow starts a run of a schedule at once, outside its days and window, also while it is paused or blocked: a person
+// asks for it. Not while one goes on.
+func (s *scheduler) runNow(name, by, reason string) (*SchedRun, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ctx == nil {
+		return nil, errNotStarted
+	}
+	sc, err := s.schedule(name)
+	if err != nil {
+		return nil, err
+	}
+	if g := s.going[name]; g != nil {
+		return nil, fmt.Errorf("%w: its run #%d still goes on", errConflict, g.run.N)
+	}
+	return s.begin(sc, by, reason, time.Time{}), nil
+}
+
+// stop stops a schedule's run: the agents that run finish, and no other starts.
+func (s *scheduler) stop(name string, n int64, by, reason string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ctx == nil {
+		return errNotStarted
+	}
+	g := s.going[name]
+	switch {
+	case g == nil || g.run.N != n:
+		if _, err := s.schedule(name); err != nil && g == nil {
+			return err
+		}
+		return fmt.Errorf("%w: run #%d of schedule %s doesn't go on", errConflict, n, name)
+	case g.run.Stopped != nil:
+		return fmt.Errorf("%w: %s stopped it already", errConflict, g.run.Stopped.By)
+	}
+	g.run.Stopped = &Action{At: s.now().UnixMilli(), By: by, Reason: reason}
+	if g.halt == "" {
+		g.halt = "stopped by " + by
+	}
+	s.log.Info(fmt.Sprintf("%s stopped schedule %s's run #%d", by, name, n), "schedule", name, "run", n, "by", by, "reason", reason)
+	select {
+	case g.poke <- struct{}{}:
+	default:
+	}
+	return nil
+}
+
+func (s *scheduler) when(ms int64) string {
+	return time.UnixMilli(ms).In(s.loc).Format("2006-01-02 15:04")
+}
+
+// warnings says what in the schedules will likely not go as meant, by what the agents last said of their configs.
+func (s *scheduler) warnings() []string {
+	s.mu.Lock()
+	scs := s.doc.Schedules // a change replaces it, and never writes into it
+	s.mu.Unlock()
+	if w := s.f.view().warnings(scs, s.loc, s.zone, s.now()); w != nil {
+		return w
+	}
+	return []string{}
+}
+
+// ScheduleStatus is what goes on with a schedule now.
+type ScheduleStatus struct {
+	Name    string  `json:"name"`
+	Paused  *Action `json:"paused,omitempty"`
+	Blocked *Block  `json:"blocked,omitempty"`
+	Next    int64   `json:"next,omitempty"`  // Unix milliseconds of its next start
+	Going   int64   `json:"going,omitempty"` // the number of its run that goes on
+	Runs    int64   `json:"runs"`            // the number of its last run
+}
+
+// status is the document, and what goes on with each schedule.
+func (s *scheduler) status() (Document, []ScheduleStatus) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	all := []ScheduleStatus{}
+	for _, sc := range s.doc.Schedules {
+		st := s.state(sc.Name)
+		v := ScheduleStatus{Name: sc.Name, Paused: st.Paused, Runs: st.Runs} // a pause is replaced, never written into
+		if b := st.Blocked; b != nil {                                       // a block is: the caller has a copy
+			v.Blocked = &Block{At: b.At, Run: b.Run, Failed: slices.Clone(b.Failed)}
+		}
+		if t := s.next[sc.Name]; !t.IsZero() {
+			v.Next = t.UnixMilli()
+		}
+		if g := s.going[sc.Name]; g != nil {
+			v.Going = g.run.N
+		}
+		all = append(all, v)
+	}
+	return s.doc, all
+}
+
+// clip cuts s to at most n bytes, at a character's start.
+func clip(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && s[n]&0xc0 == 0x80 {
+		n--
+	}
+	return s[:n]
+}

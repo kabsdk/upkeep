@@ -91,3 +91,126 @@ func TestRunFollows(t *testing.T) {
 		t.Errorf("printed:\n%s", stdout.String())
 	}
 }
+
+// The schedule commands: what get writes, put sends back with the reason; a refused change says each problem on its own
+// line; each action goes to its own path; a wrong command or count of arguments is refused before anything is sent.
+func TestSchedules(t *testing.T) {
+	var asked []string
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		asked = append(asked, r.Method+" "+r.URL.Path+" "+string(b))
+		switch r.Method + " " + r.URL.Path {
+		case "GET /api/v1/schedules":
+			io.WriteString(w, `{"revision":3,"time_zone":"Europe/Copenhagen","schedules":[{"name":"lb","job":"patch",`+
+				`"targets":["group:lb"],"days":["tue"],"at":"03:00","at_once":1,"stop_on_failure":true}],`+
+				`"status":[{"name":"lb","blocked":{"at":1,"run":2,"failed":[{"agent":"lb1.example.com","run":"patch-4",`+
+				`"why":"failed"}]},"runs":2}],"warnings":["schedule lb: lb2.example.com has no job patch, and will refuse it"]}`)
+		case "PUT /api/v1/schedules":
+			if strings.Contains(string(b), `"wednesday"`) {
+				w.WriteHeader(400)
+				io.WriteString(w, `{"error":"the schedules weren't changed: a; b","problems":["schedule 1 (lb): a","schedule 1 (lb): b"]}`)
+				return
+			}
+			io.WriteString(w, `{"revision":4,"what":["changed lb: days tue → tue,thu"],"warnings":["schedule lb: w"]}`)
+		case "GET /api/v1/agents/lb1.example.com/config":
+			io.WriteString(w, `{"group":"lb","members":["lb1.example.com","lb2.example.com"],"boot_timeout":"10m0s",`+
+				`"time_zone":"Etc/UTC","version":"v1","jobs":[{"name":"patch","remote":true,"lease":true,"reboot":true,`+
+				`"remote_window":"01:00-05:00","remote_min_interval":"24h0m0s"}]}`)
+		case "GET /api/v1/schedules/lb/runs":
+			io.WriteString(w, `{"runs":[{"schedule":"lb","n":2,"started":1,"ended":2,"result":"failed","notes":["stopped: lb1 failed"],`+
+				`"agents":[{"agent":"lb1.example.com","state":"failed","run":"patch-4"},{"agent":"lb2.example.com","state":"skipped",`+
+				`"note":"the run stopped"}]}]}`)
+		case "POST /api/v1/schedules/lb/run":
+			w.WriteHeader(201)
+			io.WriteString(w, `{"run":3}`)
+		case "POST /api/v1/schedules/lb/runs/3/stop", "POST /api/v1/schedules/lb/resume-anyway":
+			io.WriteString(w, `{}`)
+		default:
+			w.WriteHeader(404)
+			io.WriteString(w, `{"error":"no such thing"}`)
+		}
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	ca := filepath.Join(dir, "ca.pem")
+	os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o644)
+	tok := filepath.Join(dir, "token")
+	os.WriteFile(tok, []byte("s3cret\n"), 0o600)
+	t.Setenv("UPKEEP_SERVER", srv.URL)
+	t.Setenv("UPKEEP_CA", ca)
+	t.Setenv("UPKEEP_TOKEN_FILE", tok)
+	do := func(want int, args ...string) string {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr); code != want {
+			t.Fatalf("%v: exit %d, not %d: %s%s", args, code, want, stdout.String(), stderr.String())
+		}
+		return stdout.String() + stderr.String()
+	}
+
+	if out := do(0, "schedules"); !strings.Contains(out, "times in Europe/Copenhagen") ||
+		!strings.Contains(out, "blocked until patch succeeds on lb1.example.com") || !strings.Contains(out, "on group:lb") ||
+		!strings.Contains(out, "warnings:\n  schedule lb: lb2.example.com has no job patch") {
+		t.Errorf("schedules printed:\n%s", out)
+	}
+	doc := do(0, "schedules", "get")
+	if strings.Contains(doc, "status") || strings.Contains(doc, "time_zone") || strings.Contains(doc, "warnings") ||
+		!strings.Contains(doc, `"revision": 3`) {
+		t.Errorf("get wrote more or less than the document:\n%s", doc)
+	}
+	file := filepath.Join(dir, "schedules.json")
+	os.WriteFile(file, []byte(strings.Replace(doc, `"tue"`, `"tue", "thu"`, 1)), 0o644)
+	asked = nil
+	if out := do(0, "schedules", "put", file, "--reason", "Thursdays too"); !strings.Contains(out, "revision 4:\n  changed lb: days tue → tue,thu\nwarnings:\n  schedule lb: w\n") {
+		t.Errorf("put printed:\n%s", out)
+	}
+	if len(asked) != 1 || !strings.Contains(asked[0], `"revision":3`) || !strings.Contains(asked[0], `"reason":"Thursdays too"`) ||
+		!strings.Contains(asked[0], `"thu"`) {
+		t.Errorf("put sent %q", asked)
+	}
+	os.WriteFile(file, []byte(strings.Replace(doc, `"tue"`, `"wednesday"`, 1)), 0o644)
+	if out := do(1, "schedules", "put", file, "--reason", "x"); !strings.Contains(out, "weren't changed:\n  schedule 1 (lb): a\n  schedule 1 (lb): b") {
+		t.Errorf("a refused put printed:\n%s", out)
+	}
+	os.WriteFile(file, []byte(`{"schedules":[]}`), 0o644)
+	asked = nil
+	if out := do(1, "schedules", "put", file, "--reason", "x"); len(asked) != 0 || !strings.Contains(out, "no revision") {
+		t.Errorf("a file without a revision was sent: %q %s", asked, out)
+	}
+	if out := do(1, "schedules", "put", file); !strings.Contains(out, "--reason is needed") {
+		t.Errorf("a put without a reason: %s", out)
+	}
+
+	if out := do(0, "config", "lb1.example.com"); !strings.Contains(out, "boot_timeout 10m0s") ||
+		!strings.Contains(out, "group lb: lb1.example.com, lb2.example.com") ||
+		!strings.Contains(out, "needs the lease; reboots; the server may start it in 01:00-05:00; at most once in 24h0m0s") {
+		t.Errorf("config printed:\n%s", out)
+	}
+	if out := do(0, "schedule", "runs", "lb"); !strings.Contains(out, "failed     at its time") ||
+		!regexp.MustCompile(`lb1.example.com +failed +patch-4\n`).MatchString(out) ||
+		!regexp.MustCompile(`lb2.example.com +skipped +the run stopped\n`).MatchString(out) {
+		t.Errorf("runs printed:\n%s", out)
+	}
+
+	asked = nil
+	do(0, "schedule", "run", "lb", "--reason", "now")
+	do(0, "schedule", "stop", "lb", "#3", "--reason", "enough")
+	do(0, "schedule", "resume", "lb", "--anyway", "--reason", "fixed by hand")
+	want := []string{`POST /api/v1/schedules/lb/run {"reason":"now"}`, `POST /api/v1/schedules/lb/runs/3/stop {"reason":"enough"}`,
+		`POST /api/v1/schedules/lb/resume-anyway {"reason":"fixed by hand"}`}
+	if strings.Join(asked, "\n") != strings.Join(want, "\n") {
+		t.Errorf("asked\n%s\nnot\n%s", strings.Join(asked, "\n"), strings.Join(want, "\n"))
+	}
+	if out := do(1, "schedule", "pause", "nope", "--reason", "x"); !strings.Contains(out, "no such thing") {
+		t.Errorf("a 404 printed %s", out)
+	}
+
+	asked = nil
+	do(2, "schedule", "start", "lb")
+	do(2, "schedule", "stop", "lb", "--reason", "x")
+	do(2, "schedules", "put")
+	do(2, "config")
+	if len(asked) != 0 {
+		t.Errorf("a wrong command was sent: %q", asked)
+	}
+}

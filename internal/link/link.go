@@ -89,6 +89,8 @@ type RunMsg struct {
 	Bad     bool   `json:"bad,omitempty"`
 	Result  string `json:"result,omitempty"`
 	By      string `json:"by,omitempty"`
+	// On each event of a run of upkeep unblock: the run that blocked the agent.
+	Unblocks string `json:"unblocks,omitempty"`
 }
 
 // The longest each part of a request or an abort may be, in bytes.
@@ -117,6 +119,35 @@ type Settings struct {
 	ReconnectMax time.Duration `json:"reconnect_max"`
 	// The number of the last job request that the agent answered, for the Hello. Each answer says it again.
 	LastSeq uint64 `json:"last_seq"`
+	// What the Hello tells the server of the agent's config (decision 44).
+	Config *AgentConfig `json:"config,omitempty"`
+}
+
+// The most members and jobs that the agent tells the server of (decision 44). They keep its Hello well within what the
+// server reads; an agent with more tells it nothing of its config, rather than lose its stream.
+const (
+	MaxConfigMembers = 256
+	MaxConfigJobs    = 256
+)
+
+// AgentConfig is what the server may know of the agent's config, to show it and to time its schedules: its group, the
+// group's members in their order, its jobs, and its boot_timeout. Nothing in it decides what runs.
+type AgentConfig struct {
+	Group       string        `json:"group,omitempty"`
+	Members     []string      `json:"members,omitempty"`
+	Jobs        []JobInfo     `json:"jobs"`
+	BootTimeout time.Duration `json:"boot_timeout"`
+	TimeZone    string        `json:"time_zone,omitempty"`
+}
+
+// JobInfo is one of the agent's jobs, as far as the server's schedules need it.
+type JobInfo struct {
+	Name              string        `json:"name"`
+	Remote            bool          `json:"remote,omitempty"` // the server may ask for it
+	Lease             bool          `json:"lease,omitempty"`  // a step has lease: true
+	Reboot            bool          `json:"reboot,omitempty"` // a step reboots
+	RemoteWindow      string        `json:"remote_window,omitempty"`
+	RemoteMinInterval time.Duration `json:"remote_min_interval,omitempty"`
 }
 
 // Lease is a sealed lease message. From the agent, To says where it goes. To the agent, To is the agent itself, as the

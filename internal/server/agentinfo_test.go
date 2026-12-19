@@ -1,0 +1,98 @@
+package server
+
+import (
+	"bytes"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
+)
+
+func goodConfig() *upkeepv1.AgentConfig {
+	return &upkeepv1.AgentConfig{Group: "lb", Members: []string{"a.example.com", "b.example.com"}, BootTimeoutMs: 600000,
+		TimeZone: "Europe/Copenhagen", Jobs: []*upkeepv1.JobInfo{
+			{Name: "patch", Remote: true, Lease: true, Reboot: true, RemoteWindow: "01:00-05:00", RemoteMinIntervalMs: 16 * 3600000},
+			{Name: "find-updates", Remote: true},
+		}}
+}
+
+// What an agent says of its config is read as strictly as the rest of what it sends: one thing wrong, and none of it is
+// taken. An older agent says nothing.
+func TestAgentConfig(t *testing.T) {
+	now := time.UnixMilli(1766000000000)
+	c, err := agentConfig(goodConfig(), "v1.2", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Group != "lb" || len(c.Members) != 2 || time.Duration(c.BootTimeout) != 10*time.Minute || c.Version != "v1.2" ||
+		c.Heard != now.UnixMilli() || c.job("patch") == nil || time.Duration(c.job("patch").RemoteMinInterval) != 16*time.Hour ||
+		c.job("find-updates").Lease || c.job("nope") != nil {
+		t.Errorf("read %+v", c)
+	}
+	if c, err := agentConfig(nil, "v1.1", now); c != nil || err != nil {
+		t.Errorf("an older agent: %v, %v", c, err)
+	}
+	single := goodConfig()
+	single.Group, single.Members = "", nil
+	if _, err := agentConfig(single, "", now); err != nil {
+		t.Errorf("an agent without a group: %v", err)
+	}
+	for want, change := range map[string]func(c *upkeepv1.AgentConfig){
+		"a group whose name isn't one":        func(c *upkeepv1.AgentConfig) { c.Group = "LB" },
+		"fewer than two members":              func(c *upkeepv1.AgentConfig) { c.Members = c.Members[:1] },
+		"members without a group":             func(c *upkeepv1.AgentConfig) { c.Group = "" },
+		"a member listed twice":               func(c *upkeepv1.AgentConfig) { c.Members = []string{"a", "b", "a"} },
+		"a member whose name isn't one":       func(c *upkeepv1.AgentConfig) { c.Members = []string{"a", "b\n"} },
+		"more than 256 members":               func(c *upkeepv1.AgentConfig) { c.Members = make([]string, 257) },
+		"a boot_timeout that isn't one":       func(c *upkeepv1.AgentConfig) { c.BootTimeoutMs = 0 },
+		"a time zone that isn't one: \"../x":  func(c *upkeepv1.AgentConfig) { c.TimeZone = "../x" },
+		"a time zone that isn't one: \"/etc":  func(c *upkeepv1.AgentConfig) { c.TimeZone = "/etc/passwd" },
+		"a job whose name isn't one":          func(c *upkeepv1.AgentConfig) { c.Jobs[1].Name = "Find" },
+		"job patch twice":                     func(c *upkeepv1.AgentConfig) { c.Jobs[1].Name = "patch" },
+		"job patch: a remote_limit.window":    func(c *upkeepv1.AgentConfig) { c.Jobs[0].RemoteWindow = "1:00-5:00" },
+		"job patch: a remote_limit.min_inter": func(c *upkeepv1.AgentConfig) { c.Jobs[0].RemoteMinIntervalMs = -1 },
+		"more than 256 jobs": func(c *upkeepv1.AgentConfig) {
+			for range 256 {
+				c.Jobs = append(c.Jobs, &upkeepv1.JobInfo{Name: "x"})
+			}
+		},
+	} {
+		c := goodConfig()
+		change(c)
+		if got, err := agentConfig(c, "", now); got != nil || err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, %v", want, got, err)
+		}
+	}
+	// A number of milliseconds that a time.Duration can't hold isn't taken for a short one.
+	for _, ms := range []int64{1 << 62, 1<<63 - 1, 30*24*3600000 + 1} {
+		c := goodConfig()
+		c.BootTimeoutMs = ms
+		if _, err := agentConfig(c, "", now); err == nil {
+			t.Errorf("boot_timeout of %d ms was taken", ms)
+		}
+	}
+}
+
+// The server keeps what an agent said, and forgets it when the agent says nothing or something it can't take, such as a
+// group that it isn't in itself.
+func TestHeard(t *testing.T) {
+	var logs bytes.Buffer
+	s := &Server{log: slog.New(slog.NewTextHandler(&logs, nil)), now: time.Now, configs: map[string]*AgentConfig{}, store: NewMemoryStore()}
+	s.heard("a.example.com", &upkeepv1.Hello{Config: goodConfig()})
+	if c := s.configOf("a.example.com"); c == nil || c.Group != "lb" {
+		t.Fatalf("kept %+v", c)
+	}
+	if got, _ := s.store.Configs(); got["a.example.com"] == nil {
+		t.Error("not kept in the store")
+	}
+	s.heard("c.example.com", &upkeepv1.Hello{Config: goodConfig()})
+	if s.configOf("c.example.com") != nil || !strings.Contains(logs.String(), "in group lb, and isn't among its members") {
+		t.Errorf("a config of a group without the agent was kept:\n%s", logs.String())
+	}
+	s.heard("a.example.com", &upkeepv1.Hello{})
+	if got, _ := s.store.Configs(); s.configOf("a.example.com") != nil || got["a.example.com"] != nil {
+		t.Error("what an agent that now says nothing said before was kept")
+	}
+}

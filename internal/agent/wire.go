@@ -122,7 +122,7 @@ func newWire(cfg *agentconfig.Config, id agentconfig.Identity, bootID string, lo
 		state: Connection{Why: "upkeep-connect hasn't connected to the agent", Since: now()},
 		settings: link.Settings{Name: cfg.AgentName, BootID: bootID, Server: cfg.UpkeepServer.Name, Address: cfg.UpkeepServer.Address,
 			CA: string(id.CAFile), CRL: string(id.CRLFile), Keepalive: cfg.Connection.Keepalive.Duration,
-			ReconnectMin: cfg.Connection.ReconnectMin.Duration, ReconnectMax: cfg.Connection.ReconnectMax.Duration}}
+			ReconnectMin: cfg.Connection.ReconnectMin.Duration, ReconnectMax: cfg.Connection.ReconnectMax.Duration, Config: summary(cfg)}}
 	if w.noKey = keyProblem(id); w.noKey == "" {
 		w.settings.Cert, w.settings.Key = string(id.Connection.CertData), string(id.Connection.KeyData)
 	}

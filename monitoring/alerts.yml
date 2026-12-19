@@ -80,8 +80,8 @@ groups:
             run blocked it, and why. Look at the machine, do by hand what is left, and then: sudo upkeep unblock.
 
       # For a job that runs less often, copy this rule, give it upkeep_job="name" and its own number, and add
-      # upkeep_job!="name" to both metrics here. Until the Upkeep server has schedules, a job runs only when somebody
-      # starts it, so this fires 14 days after each job's last run.
+      # upkeep_job!="name" to both metrics here. A job that no schedule runs, and that nobody starts, fires this 14 days
+      # after its last run, as does one whose schedule is paused or blocked.
       - alert: UpkeepNoSuccess
         expr: time() - (upkeep_job_last_success_timestamp_seconds or upkeep_job_known_since_timestamp_seconds) > 14 * 86400
         labels:

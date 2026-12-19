@@ -315,7 +315,7 @@ func (c *client) session(ctx context.Context, s *link.Settings, settings chan *l
 	if err != nil {
 		return false, nil, why(false, err)
 	}
-	hello := &upkeepv1.Hello{Name: s.Name, BootId: s.BootID, Version: version.Version, LastSeq: c.lastSeq.Load()}
+	hello := &upkeepv1.Hello{Name: s.Name, BootId: s.BootID, Version: version.Version, LastSeq: c.lastSeq.Load(), Config: config(s.Config)}
 	if err := stream.Send(&upkeepv1.AgentMsg{Msg: &upkeepv1.AgentMsg_Hello{Hello: hello}}); err != nil {
 		_, err = stream.Recv() // which says why
 		return false, nil, why(false, err)
@@ -548,9 +548,23 @@ func toServer(m link.Msg) *upkeepv1.AgentMsg {
 		if x.Command > 0 {
 			msg.Msg = &upkeepv1.RunMsg_Line{Line: &upkeepv1.OutputLine{Command: int32(x.Command), Text: x.Text}}
 		} else {
-			msg.Msg = &upkeepv1.RunMsg_Event{Event: &upkeepv1.RunEvent{Step: x.Step, Text: x.Text, Bad: x.Bad, Result: x.Result, By: x.By}}
+			msg.Msg = &upkeepv1.RunMsg_Event{Event: &upkeepv1.RunEvent{Step: x.Step, Text: x.Text, Bad: x.Bad, Result: x.Result, By: x.By,
+				Unblocks: x.Unblocks}}
 		}
 		r.Msgs = append(r.Msgs, msg)
 	}
 	return &upkeepv1.AgentMsg{Msg: &upkeepv1.AgentMsg_Runs{Runs: r}}
+}
+
+// config is what the Hello tells the server of the agent's config, as the agent gave it (decision 44).
+func config(c *link.AgentConfig) *upkeepv1.AgentConfig {
+	if c == nil {
+		return nil
+	}
+	out := &upkeepv1.AgentConfig{Group: c.Group, Members: c.Members, BootTimeoutMs: c.BootTimeout.Milliseconds(), TimeZone: c.TimeZone}
+	for _, j := range c.Jobs {
+		out.Jobs = append(out.Jobs, &upkeepv1.JobInfo{Name: j.Name, Remote: j.Remote, Lease: j.Lease, Reboot: j.Reboot,
+			RemoteWindow: j.RemoteWindow, RemoteMinIntervalMs: j.RemoteMinInterval.Milliseconds()})
+	}
+	return out
 }

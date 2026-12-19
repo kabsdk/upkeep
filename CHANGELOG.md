@@ -4,6 +4,19 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+- Schedules (decision 44). The Upkeep server keeps them as one JSON document with a revision, changed with `upkeepctl
+  schedules get` and `put` or the API, from the revision it was read at, with a reason; each change is kept with who,
+  when, why and what. A schedule runs a job on agents and groups (`group:NAME`, in the order of its members), on chosen
+  days, at an exact time or in a window, at most `at_once` agents at once and never two members of one group, with a
+  `wait` between two. A failure stops the run and blocks the schedule, by default for a job that needs the lease
+  (decision 23), until the job has succeeded on each agent that failed, or a person resumes it anyway. Run now, stop a
+  run, pause and resume, with `upkeepctl schedule` or the API, each with a reason. A change with a mistake is refused
+  with each problem named; what an agent will likely refuse is a warning.
+- The agent says what the server needs of its config when it connects: its group and members, and for each job whether
+  the server may start it, whether it needs the lease or reboots, and its `remote_limit`; and its `boot_timeout` and
+  time zone. Names and timing only. `upkeepctl config AGENT` shows it.
+- The events of a run of `upkeep unblock` say so on the wire, so that its success doesn't clear a schedule's block.
+
 - Upkeep is installed from files, and doesn't know what writes them. The Ansible collection is gone; the systemd units
   and the needrestart setting are in `dist/`. The website's guide says which files go where, with which owner and mode.
 - `upkeep-ca`, Upkeep's CA: `init` makes it, `sign` checks and signs what a machine asks for, for its own name and one

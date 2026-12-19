@@ -1247,3 +1247,82 @@ reason and the journal say why and what to run.
     back.
   - Not hearing the end of the lease from a machine that is no longer a member: that is
     the word that settles it, and only that machine can say it.
+
+### 44. How the Upkeep server runs schedules
+
+Decided by Claude, 19 December 2026, as the owner asked.
+
+The server runs each schedule as a person would press Run on each of its agents in turn:
+it asks for the job by name, and the agent decides, as for any request. What follows is
+what the spec left open.
+
+- **The agent says what the server needs of its config, in its `Hello`:** its group and
+  members, and for each job whether the server may start it, whether it needs the lease or
+  reboots, and its `remote_limit`; and its `boot_timeout` and time zone. Names and timing
+  only: no command, check or script leaves the machine. The server keeps the last one in
+  its database, shows it, and uses it to expand `group:NAME`, to fill in
+  `stop_on_failure` (decision 23), to wait for a reboot, and to warn. It never changes what
+  an agent does, and one that doesn't parse is dropped, with a warning in the journal, as
+  if the agent had sent none. So is one of a group that the agent isn't a member of. An
+  agent with more than 256 jobs or members sends none, so that its `Hello` stays well
+  within the 256 KiB that the server reads: a longer one would cost it its stream, and
+  with it the lease.
+  - **Why:** the server can't expand a group, or know whether a job needs the lease,
+    without it, and the other way is a second copy of every agent's config on the server,
+    written by the same deployment, which can disagree with the first.
+- **The document** is JSON: a list of schedules, each with a name, a job, its targets
+  (agents, and groups as `group:NAME`, in order), days, `at` or `window`, `at_once`,
+  `wait` and `stop_on_failure`. A change is checked as a whole and refused with every
+  problem at its schedule: a name twice, an agent that isn't in the server's list, a group
+  that no agent says it is in or whose members disagree, a time that doesn't parse. Each
+  revision is kept with the whole document, who, when, why and what changed, a line each.
+- **Warnings, not refusals,** for what an agent will likely refuse at its turn: an agent
+  without the job, one where only root may start it, a time outside its `remote_limit` by
+  its own clock, a `min_interval` longer than the time between two starts, an agent that
+  hasn't said what it has, and an agent in two schedules of the same job. A config can
+  change after the schedule is saved, and the agent decides at its turn, so these don't
+  stop a change. The API says them; the UI and `upkeepctl` only show them.
+- **A group is expanded in the order of its members,** at each start, from what the
+  agents said. Each agent is in a run once, also if two targets name it.
+- **At most `at_once` agents at once, and never two members of one group,** whatever
+  `at_once` is. The lease would defer the second member anyway, and a deferred agent isn't
+  asked again in that run, so without this it would be skipped each time. The lease is
+  still what keeps the members apart: this is timing.
+- **Each turn ends as one of:** the run's result; skipped, when the agent isn't connected,
+  or the run stopped or its window closed before its turn; refused, when the agent said
+  no; or lost.
+  - **Lost** is an agent that is away for longer than its `boot_timeout` while its run
+    goes on, or one that was asked and whose answer didn't come. The server can't tell a
+    reboot that didn't come back from a cut network, so it waits as long as the agent
+    would itself. Lost counts as a failure, as not back within `boot_timeout` does in
+    decision 23. The run goes on on the machine, and its success clears the block.
+- **One run of a schedule at a time.** A start while one goes on is missed, and says so.
+  Missed starts aren't made up: an exact time counts for a minute after it, and a
+  window's start until the window closes. A schedule added or changed while its window is
+  open first starts at its next window.
+- **Run now** starts a run at once, outside the days and the window, and also while the
+  schedule is paused, as decision 23 has it for blocked: a person asks for it.
+- **After the server restarts,** a run that went on is followed for the agents whose
+  runs it had started, to their end, and they count. One that it was asking may have
+  started the job, and is lost. The rest are skipped: the server doesn't know what
+  happened while it was down.
+- **The time zone is the server machine's.** Each agent's `remote_limit` is by its own
+  clock, which it says, and the warnings compare the two.
+- **What the agent's job log says:** asked for by `schedule NAME`, or `schedule NAME,
+  run now by WHO`, for `run #N of schedule NAME`, with the person's reason after it.
+- **An unblock run is marked as one on the wire,** so that its success doesn't clear a
+  block: decision 23 says that `upkeep unblock` doesn't, and only the agent knows which
+  run was one.
+- **What else clears a block,** besides decision 23: changing the schedule's job, since
+  the block was for the old one. Removing a schedule drops its pause and its block, and
+  one added under another name starts without them: a rename is a removal and an
+  addition, and the change log says both.
+- **Kept:** the last 1000 runs of each schedule, and every revision. A removed schedule's
+  runs stay, and a schedule added again under its name goes on with its numbers.
+- **Rejected:**
+  - Schedules in a file on the server: decision 18 has them in the API.
+  - Trying a deferred agent again later in the run: a deferral says that something else
+    goes on, and the next start comes soon enough.
+  - Making up a missed start: a patch at 14:00 because the server was down at 02:00 is
+    the wrong time, which is why the schedule had one.
+  - Refusing a schedule for what an agent will likely refuse: its config can change first.

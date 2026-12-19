@@ -791,9 +791,10 @@ what led to the reboot is gone. How every run ended is still in `/var/lib/upkeep
 service Upkeep {
   rpc Session(stream AgentMsg) returns (stream ServerMsg);
 }
-// AgentMsg:  Hello{name, boot_id, version, last_seq}, LeaseMsg,
+// AgentMsg:  Hello{name, boot_id, version, last_seq, config}, LeaseMsg,
 //            Answer{seq, job, run, refused, last_seq},
-//            RunMsgs{run, first, msgs: RunMsg{at, RunEvent{step, text, bad, result, by}
+//            RunMsgs{run, first, msgs: RunMsg{at, RunEvent{step, text, bad, result, by,
+//                                                             unblocks}
 //                                              or OutputLine{command, text}}}
 // ServerMsg: Welcome, LeaseMsg, JobRequest{seq, job, boot_id, requested_by, reason},
 //            Abort{run, requested_by, reason}, Ack{run, upto}
@@ -821,6 +822,20 @@ its spool.
 
 `requested_by` is what the Upkeep server says, and the agent can't check it. So its
 job log says "asked for by the Upkeep server, for kabs", also if the name is `root`.
+
+**What the agent says of its config** ([decision 44](decisions.md)). `Hello` has
+`config`: the group and its members, and for each job whether the server may
+start it (`remote`), whether a step needs the lease or reboots, and its
+`remote_limit`; and `boot_timeout` and the machine's time zone. Names and timing
+only, never a command, a check or a script. The server keeps the last one, shows
+it, and goes by it for when, never for what an agent does: the agent decides each
+request. One that doesn't parse is dropped, and the journal says why. An agent
+with more than 256 jobs or members sends none, so that its `Hello` stays within
+what the server reads.
+
+`unblocks` marks the events of a run of `upkeep unblock` with the run that it
+unblocks, so that the server doesn't count its success for a schedule
+([decision 23](decisions.md)).
 
 The Upkeep server doesn't dial because then every machine, Ceph and storage01
 included, would listen on a port and need a server certificate, and the Upkeep
@@ -924,8 +939,8 @@ and the needrestart setting. The UI, the API and every message name the file
 and the problem, never a tool.
 
 **Schedules** live on the Upkeep server, as one document with a revision
-number. Every change, from anywhere, makes a new revision and is logged with
-who, why and what changed.
+number ([decision 44](decisions.md)). Every change, from anywhere, makes a new
+revision and is logged with who, why and what changed.
 
 - A change names the revision it started from, and is refused if the document
   has changed since. So the UI, `upkeepctl` and other programs never silently
@@ -933,7 +948,46 @@ who, why and what changed.
   was to another schedule.
 - The API is the only way in, and the UI and `upkeepctl` are its clients. The
   server reads no file with schedules, and a new server has none.
-- A paused schedule stays paused when it is changed.
+- A paused schedule stays paused when it is changed. A removed one's pause and
+  block go with it, and so a rename, which removes one and adds another, starts
+  the new one without them.
+
+```json
+{
+  "revision": 7,
+  "schedules": [
+    {
+      "name": "lb-nightly",
+      "job": "patch",
+      "targets": ["group:lbint", "jen01.infra.aslot-int.dk"],
+      "days": ["mon", "tue", "wed", "thu", "fri"],
+      "window": "02:00-05:00",
+      "at_once": 1,
+      "wait": "10m",
+      "stop_on_failure": true
+    }
+  ]
+}
+```
+
+- `targets`: agents, and groups as `group:NAME`, in the order they go in. A
+  group is its members, in the order of `members`, as its agents last said. Each
+  agent goes once.
+- `days`: `mon` to `sun`; left out, every day.
+- `at` (such as `"02:00"`) or `window` (such as `"22:00-02:00"`), one of them.
+- `at_once`: how many agents may run at once, 1 if left out, at most 100. Two
+  members of one group never run at once, whatever it says: the lease would
+  defer the second, and a deferred agent isn't asked again in that run.
+- `wait`: from one agent's end to the next one's start, at most 24 hours.
+- `stop_on_failure`: filled in when it is left out ([decision 23](decisions.md)).
+
+A change is refused with each problem at its schedule, such as "schedule 2
+(ldap): targets has group ldap, and the members of group ldap don't agree on who
+is in it". What an agent will likely refuse at its turn is a warning, and saved
+all the same: an agent without the job, one whose job only root may start, a
+time outside its `remote_limit` by its own clock, a `min_interval` longer than
+the time between two starts, an agent that hasn't said what it has, and an agent
+in two schedules of the same job.
 
 **When a schedule runs.** On chosen days of the week, in the Upkeep server's
 time zone, and either
@@ -948,7 +1002,29 @@ An agent whose `remote_limit` doesn't let the job start at its turn is skipped, 
 schedule run says why. It isn't tried again in that run.
 
 A start that was missed, because the server was down or the schedule paused,
-isn't made up. A run keeps the settings it started with.
+isn't made up. An exact time counts for a minute after it, and a window's start
+until it closes. One run of a schedule goes on at a time: a start while it does
+is missed too. A run keeps the settings it started with, and its agents are the
+targets as they were then.
+
+Each agent's turn ends with its run's result, or as **skipped**, when it isn't
+connected, or the run stopped or its window closed before its turn; **refused**,
+when the agent said no; or **lost**. A lost agent was away for longer than its
+`boot_timeout` while its run went on, or its answer to the request didn't come.
+The server can't tell a reboot that doesn't come back from a cut network, so it
+waits as long as the agent would, and lost counts as a failure. A run that
+ended is **succeeded** if every agent passed, **failed** if one failed,
+**stopped** if a person stopped it, and **incomplete** if some were skipped or
+refused.
+
+**When the Upkeep server restarts** during a run, it follows the agents whose
+runs it had started to their end, and they count. One that it was asking then
+may have started the job, and is lost. It starts no other agent in that run.
+
+**Run now** starts a run at once, outside the days and the window, also while
+the schedule is paused or blocked, as a person asks for it. The agent's job log
+says "asked for by the Upkeep server, for schedule lb-nightly", or "schedule
+lb-nightly, run now by kabs", for "run #12 of schedule lb-nightly".
 
 A schedule can **wait between two agents**, such as 10 minutes from when one has ended
 until the next starts. That is for what a check can't see, such as memory that fills
@@ -960,12 +1036,12 @@ unless it is set to go on. Stopping is the default for a job with a step that
 needs the lease; for others, such as a backup, going on is. Agents that
 already run finish, the rest of that run is skipped, and the schedule is
 **blocked**: it keeps its settings but starts no run. It goes on by itself once
-the job has succeeded on every agent that failed, or when a person resumes it
-anyway. Nothing to do and reboot pending aren't enough, and neither is
-`upkeep unblock`: they don't say that the update is good for the next agent. A
-run that ended
-Failed or Blocked counts as a failure, and so does an agent that isn't back
-from its reboot within its `boot_timeout`. Deferred, Refused and Aborted don't.
+the job has succeeded on every agent that failed, when a person resumes it
+anyway, or when its job is changed. Nothing to do and reboot pending aren't
+enough, and neither is `upkeep unblock`: they don't say that the update is good
+for the next agent. A run that ended Failed or Blocked counts as a failure, and
+so does a lost agent, such as one that isn't back from its reboot within its
+`boot_timeout`. Deferred, Refused and Aborted don't.
 So paused means that a person stopped it, and blocked that a failure did. A
 schedule can be both.
 
@@ -1367,6 +1443,15 @@ which token asked, for what and why. The API is JSON:
 | `POST /api/v1/agents/{agent}/jobs/{job}/run` | ask the agent to run a job, `{"reason": "..."}`; answers with the run, or why the agent refused | operator |
 | `POST /api/v1/agents/{agent}/runs/{run}/abort` | ask the agent to abort a run, `{"reason": "..."}` | operator |
 | `GET /api/v1/agents/{agent}/runs/{run}/messages` | a run's events and output, one JSON object a line, from `?from=N`; with `?follow=1` also those that come, until it ends | viewer |
+| `GET /api/v1/agents/{agent}/config` | what the agent last said of its config | viewer |
+| `GET /api/v1/schedules` | the schedules document, the server's time zone, what goes on with each schedule, and warnings | viewer |
+| `PUT /api/v1/schedules` | a new document, `{"revision": N, "schedules": [...], "reason": "..."}`; a 409 if it is no longer at revision N, a 400 with each problem; answers with what changed, and warnings | operator |
+| `GET /api/v1/schedules/changes` | who changed the schedules, when, why and what, the latest first | viewer |
+| `GET /api/v1/schedules/{name}/runs` | a schedule's runs, the latest first, with each agent's turn | viewer |
+| `POST /api/v1/schedules/{name}/run` | start a run now, `{"reason": "..."}` | operator |
+| `POST /api/v1/schedules/{name}/runs/{n}/stop` | stop a run: agents that run finish, and no other starts | operator |
+| `POST /api/v1/schedules/{name}/pause`, `resume` | pause the schedule, or end its pause | operator |
+| `POST /api/v1/schedules/{name}/resume-anyway` | end its block without the job's success | operator |
 
 A run that the server doesn't have is a 404, and one that is followed is waited
 for 30 seconds first, as a run that was just asked for may not have sent
@@ -1376,9 +1461,15 @@ that nothing came, up to 30 seconds.
 
 `upkeepctl` is its client: `agents`, `runs AGENT`, `run AGENT JOB --reason TEXT`,
 which follows the run and exits 0 if it succeeded, had nothing to do or waits for a
-reboot, `watch AGENT RUN`, `abort AGENT RUN --reason TEXT`, and `token NAME`, which
-writes a new token to a file that only its owner can read and prints what
-`server.yaml` needs. It finds the server in `UPKEEP_SERVER`, the CA in `UPKEEP_CA`
+reboot, `watch AGENT RUN`, `abort AGENT RUN --reason TEXT`, `config AGENT`, and
+`token NAME`, which writes a new token to a file that only its owner can read and
+prints what `server.yaml` needs. For schedules: `schedules`, with each one's next
+start and whether it is paused, blocked or running; `schedules get`, which writes
+the document to change; `schedules put FILE --reason TEXT`, which sends it back
+and says what changed; `schedules changes`; and `schedule runs NAME`,
+`schedule run NAME`, `schedule stop NAME RUN`, `schedule pause NAME` and
+`schedule resume NAME [--anyway]`, each with `--reason TEXT` but `runs`. It
+finds the server in `UPKEEP_SERVER`, the CA in `UPKEEP_CA`
 and the token in `UPKEEP_TOKEN_FILE`, never on its command line, or else in
 `~/.config/upkeep/`: `server`, `ca.pem` and `token`.
 

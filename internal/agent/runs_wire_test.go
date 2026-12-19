@@ -410,3 +410,123 @@ func TestPeopleOnTheWire(t *testing.T) {
 	call("view-secret", "GET", "/api/v1/agents/a.example.com/runs/..%2Fx-1/messages", "", 404)
 	call("op-secret", "POST", "/api/v1/agents/a.example.com/runs/patch/abort", `{"reason":"x"}`, 404)
 }
+
+// Schedules over the people port, run against an agent on the wire: what the agent's Hello said of its config, a change
+// with its revision, a run now, a failure that blocks the schedule, an unblock that doesn't end the block, and a success
+// that does.
+func TestSchedulesOnTheWire(t *testing.T) {
+	ca := identitytest.New("Upkeep CA")
+	m := newMember(t, ca, "a.example.com")
+	sum := func(secret string) string { h := sha256.Sum256([]byte(secret)); return hex.EncodeToString(h[:]) }
+	people := &upkeepserver.People{Tokens: []upkeepserver.Token{
+		{Name: "kabs", Role: "operator", SHA256: sum("op-secret"), Expires: "2999-01-01"},
+		{Name: "grafana", Role: "viewer", SHA256: sum("view-secret"), Expires: "2999-01-01"},
+	}}
+	store, err := upkeepserver.OpenStore(filepath.Join(t.TempDir(), upkeepserver.DBFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	addr, _, api := upkeepServerToo(t, ca, store, people, m.name)
+	w := newWired(t, m, addr)
+	w.settings.Config = &link.AgentConfig{Jobs: []link.JobInfo{{Name: "patch", Remote: true, Lease: true, Reboot: true}},
+		BootTimeout: 15 * time.Minute, TimeZone: "Europe/Copenhagen"}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	f := &fakeJobs{answers: map[uint64]jobs.Answer{}}
+	runs := t.TempDir()
+	o := newOutbox(runs, 1<<20, slog.New(slog.DiscardHandler), w.post)
+	go o.run(ctx)
+	requests := make(chan *link.Request, 16)
+	go answer(ctx, f, requests, w.post, slog.New(slog.DiscardHandler))
+	w.serveServer(requests, func(*link.Abort) {}, func(a *link.Ack) { o.ack(a.Run, a.Upto) }, o.again, f.lastSeq)
+	(&onTheWire{wired: w}).start(t)
+	eventually(t, "connected", func() bool { return w.Down() == "" })
+
+	pool := x509.NewCertPool()
+	pool.AddCert(ca.Cert)
+	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: "upkeep.example.com"}}}
+	call := func(secret, method, path, body string, want int) string {
+		t.Helper()
+		req, _ := http.NewRequest(method, "https://"+api+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+secret)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		got, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != want {
+			t.Fatalf("%s %s: %d %s, want %d", method, path, resp.StatusCode, got, want)
+		}
+		return string(got)
+	}
+	if got := call("view-secret", "GET", "/api/v1/agents/a.example.com/config", "", 200); !strings.Contains(got,
+		`"jobs":[{"name":"patch","remote":true,"lease":true,"reboot":true}],"boot_timeout":"15m0s","time_zone":"Europe/Copenhagen"`) {
+		t.Errorf("config: %s", got)
+	}
+
+	doc := `{"revision":0,"schedules":[{"name":"nightly","job":"patch","targets":["a.example.com"],"at":"02:00"}],"reason":"the first"}`
+	call("view-secret", "PUT", "/api/v1/schedules", doc, 403)
+	call("op-secret", "PUT", "/api/v1/schedules", `{"revision":0,"schedules":[]}`, 400) // no reason
+	if got := call("op-secret", "PUT", "/api/v1/schedules", strings.Replace(doc, "a.example.com", "b.example.com", 1), 400); !strings.Contains(got,
+		"b.example.com, which isn't in the Upkeep server's list of agents") {
+		t.Errorf("an unknown agent: %s", got)
+	}
+	if got := call("op-secret", "PUT", "/api/v1/schedules", doc, 200); got != `{"revision":1,"warnings":[],"what":["added nightly: patch on a.example.com, every day at 02:00"]}`+"\n" {
+		t.Errorf("put: %s", got)
+	}
+	if got := call("op-secret", "PUT", "/api/v1/schedules", doc, 409); !strings.Contains(got, `"revision":1`) {
+		t.Errorf("a change from an old revision: %s", got)
+	}
+	got := call("view-secret", "GET", "/api/v1/schedules", "", 200)
+	if !strings.Contains(got, `"at_once":1,"stop_on_failure":true`) || !strings.Contains(got, `"runs":0`) {
+		t.Errorf("schedules: %s", got)
+	}
+	if got := call("view-secret", "GET", "/api/v1/schedules/changes", "", 200); !strings.Contains(got, `"by":"kabs","reason":"the first"`) {
+		t.Errorf("changes: %s", got)
+	}
+
+	// Run now, and the run fails: the schedule is blocked.
+	if got := call("op-secret", "POST", "/api/v1/schedules/nightly/run", `{"reason":"try it"}`, 201); got != `{"run":1}`+"\n" {
+		t.Fatalf("run now: %s", got)
+	}
+	eventually(t, "the agent was asked for patch", func() bool { return f.lastSeq() == 1 })
+	at := time.Unix(1_800_000_000, 0)
+	tell := func(id runner.RunID, result jobs.Result, unblocks *runner.RunID) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(runs, id.String()), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		o.Event(jobs.Event{Run: id, At: at, Text: "started", Unblocks: unblocks})
+		o.Event(jobs.Event{Run: id, At: at, Text: "ended", Result: result, Unblocks: unblocks})
+	}
+	status := func() string { return call("view-secret", "GET", "/api/v1/schedules", "", 200) }
+	tell(runner.RunID{Job: "patch", Number: 1}, jobs.Failed, nil)
+	eventually(t, "the schedule is blocked", func() bool { return strings.Contains(status(), `"blocked":{`) })
+	if got := call("view-secret", "GET", "/api/v1/schedules/nightly/runs", "", 200); !strings.Contains(got, `"result":"failed"`) ||
+		!strings.Contains(got, `"agent":"a.example.com","state":"failed","run":"patch-1"`) {
+		t.Errorf("runs: %s", got)
+	}
+	// upkeep unblock's run succeeds: the schedule stays blocked. The job's own success ends it.
+	tell(runner.RunID{Job: "patch", Number: 2}, jobs.Succeeded, &runner.RunID{Job: "patch", Number: 1})
+	eventually(t, "the server has patch-2", func() bool {
+		info, ok, _ := store.Run(m.name, "patch-2")
+		return ok && info.Result != ""
+	})
+	if !strings.Contains(status(), `"blocked":{`) {
+		t.Fatal("an unblock ended the schedule's block")
+	}
+	tell(runner.RunID{Job: "patch", Number: 3}, jobs.Succeeded, nil)
+	eventually(t, "the block is over", func() bool { return !strings.Contains(status(), `"blocked":{`) })
+
+	call("op-secret", "POST", "/api/v1/schedules/nightly/pause", `{"reason":"the network is down"}`, 200)
+	call("op-secret", "POST", "/api/v1/schedules/nightly/pause", `{"reason":"again"}`, 409)
+	if !strings.Contains(status(), `"paused":{"at":`) {
+		t.Error("not paused")
+	}
+	call("op-secret", "POST", "/api/v1/schedules/nightly/resume", `{"reason":"it is back"}`, 200)
+	call("op-secret", "POST", "/api/v1/schedules/nightly/resume-anyway", `{"reason":"x"}`, 409)
+	call("op-secret", "POST", "/api/v1/schedules/nightly/runs/9/stop", `{"reason":"x"}`, 409)
+	call("op-secret", "POST", "/api/v1/schedules/nope/run", `{"reason":"x"}`, 404)
+}

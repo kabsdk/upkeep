@@ -1,0 +1,262 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/kabsdk/upkeep/internal/server"
+)
+
+// schedules lists the schedules: each one's job and time, when it starts next, and whether it is paused, blocked or
+// running now.
+func (c *client) schedules(stdout io.Writer) error {
+	var r struct {
+		Revision  int64
+		TimeZone  string `json:"time_zone"`
+		Schedules []server.Schedule
+		Status    []server.ScheduleStatus
+		Warnings  []string
+	}
+	if err := c.get("/api/v1/schedules", &r); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "revision %d, times in %s\n", r.Revision, r.TimeZone)
+	for i, sc := range r.Schedules {
+		when := "at " + sc.At
+		if sc.Window != "" {
+			when = "in " + sc.Window
+		}
+		days := "every day"
+		if len(sc.Days) > 0 {
+			days = strings.Join(sc.Days, ",")
+		}
+		var now []string
+		if i < len(r.Status) {
+			st := r.Status[i]
+			if st.Going != 0 {
+				now = append(now, fmt.Sprintf("run #%d goes on", st.Going))
+			}
+			if st.Paused != nil {
+				now = append(now, fmt.Sprintf("paused by %s: %s", st.Paused.By, st.Paused.Reason))
+			}
+			if b := st.Blocked; b != nil {
+				var agents []string
+				for _, f := range b.Failed {
+					agents = append(agents, f.Agent)
+				}
+				now = append(now, fmt.Sprintf("blocked until %s succeeds on %s", sc.Job, strings.Join(agents, ", ")))
+			}
+			if st.Next != 0 && st.Paused == nil && st.Blocked == nil {
+				now = append(now, "next "+time.UnixMilli(st.Next).Local().Format("Mon 2006-01-02 15:04"))
+			}
+		}
+		fmt.Fprintf(stdout, "%-20s %-14s %-10s %-16s %s\n", sc.Name, sc.Job, days, when, strings.Join(now, "; "))
+		fmt.Fprintf(stdout, "%-20s on %s\n", "", strings.Join(sc.Targets, ", "))
+	}
+	warn(stdout, r.Warnings)
+	return nil
+}
+
+// warn writes the server's warnings of the schedules, if it has any.
+func warn(stdout io.Writer, warnings []string) {
+	if len(warnings) > 0 {
+		fmt.Fprintln(stdout, "warnings:")
+	}
+	for _, w := range warnings {
+		fmt.Fprintln(stdout, "  "+w)
+	}
+}
+
+// getSchedules writes the document, as JSON to change and put back.
+func (c *client) getSchedules(stdout io.Writer) error {
+	var doc server.Document
+	if err := c.get("/api/v1/schedules", &doc); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(stdout, "%s\n", b)
+	return err
+}
+
+// putSchedules puts back a document from a file, which names the revision it was made from, and says what changed.
+func (c *client) putSchedules(file, why string, stdout io.Writer) error {
+	if strings.TrimSpace(why) == "" {
+		return errors.New("--reason is needed: every action says why, for the audit log")
+	}
+	var data []byte
+	var err error
+	if file == "-" {
+		data, err = io.ReadAll(io.LimitReader(os.Stdin, 1<<20))
+	} else {
+		data, err = os.ReadFile(file)
+	}
+	if err != nil {
+		return err
+	}
+	var doc struct {
+		Revision  *int64            `json:"revision"`
+		Schedules []json.RawMessage `json:"schedules"`
+	}
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&doc); err != nil {
+		return fmt.Errorf("%s isn't a schedules document, as upkeepctl schedules get writes it: %w", file, err)
+	}
+	if doc.Revision == nil || doc.Schedules == nil {
+		return fmt.Errorf("%s has no revision or no schedules: start from upkeepctl schedules get", file)
+	}
+	body, _ := json.Marshal(map[string]any{"revision": *doc.Revision, "schedules": doc.Schedules, "reason": why})
+	resp, err := c.do(http.MethodPut, "/api/v1/schedules", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	var r struct {
+		Revision int64
+		What     []string
+		Warnings []string
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
+		return err
+	}
+	if len(r.What) == 0 {
+		fmt.Fprintf(stdout, "nothing changed: the schedules are still at revision %d\n", r.Revision)
+	} else {
+		fmt.Fprintf(stdout, "revision %d:\n", r.Revision)
+	}
+	for _, w := range r.What {
+		fmt.Fprintln(stdout, "  "+w)
+	}
+	warn(stdout, r.Warnings)
+	return nil
+}
+
+// changes writes who changed the schedules, when, why and what.
+func (c *client) changes(stdout io.Writer) error {
+	var r struct{ Changes []server.Change }
+	if err := c.get("/api/v1/schedules/changes", &r); err != nil {
+		return err
+	}
+	for _, ch := range r.Changes {
+		fmt.Fprintf(stdout, "revision %d, %s, by %s: %s\n", ch.Revision, time.UnixMilli(ch.At).Local().Format("2006-01-02 15:04"), ch.By,
+			ch.Reason)
+		for _, w := range ch.What {
+			fmt.Fprintln(stdout, "  "+w)
+		}
+	}
+	return nil
+}
+
+// schedRuns writes a schedule's runs, the latest first, each agent's turn below its run.
+func (c *client) schedRuns(name string, stdout io.Writer) error {
+	var r struct{ Runs []server.SchedRun }
+	if err := c.get("/api/v1/schedules/"+url.PathEscape(name)+"/runs", &r); err != nil {
+		return err
+	}
+	for _, run := range r.Runs {
+		result := run.Result
+		if result == "" {
+			result = "goes on"
+		}
+		who := "at its time"
+		if run.By != "" {
+			who = fmt.Sprintf("by %s: %s", run.By, run.Reason)
+		}
+		fmt.Fprintf(stdout, "#%-5d %s  %-10s %s\n", run.N, time.UnixMilli(run.Started).Local().Format(time.DateTime), result, who)
+		for _, n := range run.Notes {
+			fmt.Fprintln(stdout, "       "+n)
+		}
+		for _, t := range run.Agents {
+			line := fmt.Sprintf("       %-40s %-14s %s", t.Agent, t.State, t.Run)
+			if t.Note != "" {
+				line += "  " + t.Note
+			}
+			fmt.Fprintln(stdout, strings.TrimRight(line, " "))
+		}
+	}
+	return nil
+}
+
+// schedule does what a person does to one schedule: run, stop, pause, resume.
+func (c *client) schedule(what string, args []string, why string, anyway bool, stdout io.Writer) error {
+	base := "/api/v1/schedules/" + url.PathEscape(args[0])
+	switch {
+	case what == "run":
+		var r struct{ Run int64 }
+		if err := c.post(base+"/run", why, &r); err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "schedule %s's run #%d started; upkeepctl schedule runs %s shows it\n", args[0], r.Run, args[0])
+	case what == "stop":
+		n, err := strconv.ParseInt(strings.TrimPrefix(args[1], "#"), 10, 64)
+		if err != nil {
+			return fmt.Errorf("%q isn't a run's number", args[1])
+		}
+		if err := c.post(fmt.Sprintf("%s/runs/%d/stop", base, n), why, nil); err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "stopped run #%d of schedule %s: the agents that run finish, and no other starts\n", n, args[0])
+	case what == "pause":
+		if err := c.post(base+"/pause", why, nil); err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "paused schedule %s; a run that goes on finishes\n", args[0])
+	case what == "resume" && anyway:
+		if err := c.post(base+"/resume-anyway", why, nil); err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "schedule %s isn't blocked any more\n", args[0])
+	case what == "resume":
+		if err := c.post(base+"/resume", why, nil); err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "resumed schedule %s\n", args[0])
+	}
+	return nil
+}
+
+// config writes what an agent said of its config.
+func (c *client) config(agent string, stdout io.Writer) error {
+	var cfg server.AgentConfig
+	if err := c.get("/api/v1/agents/"+url.PathEscape(agent)+"/config", &cfg); err != nil {
+		return err
+	}
+	group := "no group"
+	if cfg.Group != "" {
+		group = "group " + cfg.Group + ": " + strings.Join(cfg.Members, ", ")
+	}
+	fmt.Fprintf(stdout, "%s, version %s, boot_timeout %s, time zone %s\n%s\n", agent, cfg.Version, time.Duration(cfg.BootTimeout),
+		cfg.TimeZone, group)
+	for _, j := range cfg.Jobs {
+		var parts []string
+		if !j.Remote {
+			parts = append(parts, "only root on the machine starts it")
+		}
+		if j.Lease {
+			parts = append(parts, "needs the lease")
+		}
+		if j.Reboot {
+			parts = append(parts, "reboots")
+		}
+		if j.RemoteWindow != "" {
+			parts = append(parts, "the server may start it in "+j.RemoteWindow)
+		}
+		if j.RemoteMinInterval > 0 {
+			parts = append(parts, "at most once in "+time.Duration(j.RemoteMinInterval).String())
+		}
+		fmt.Fprintf(stdout, "  %-20s %s\n", j.Name, strings.Join(parts, "; "))
+	}
+	return nil
+}

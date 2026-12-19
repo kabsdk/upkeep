@@ -33,6 +33,7 @@ import (
 	"github.com/kabsdk/upkeep/internal/identity"
 	"github.com/kabsdk/upkeep/internal/sealed"
 	"github.com/kabsdk/upkeep/internal/version"
+	"github.com/kabsdk/upkeep/internal/zone"
 )
 
 // Limits on what an agent sends.
@@ -64,13 +65,17 @@ type Server struct {
 	store     Store
 	news      news
 	following following
+	sched     *scheduler
+	loc       *time.Location // the server's time zone, in which schedules run
+	zone      string         // its name
 
 	mu       sync.Mutex
 	ca       *identity.CA
 	stamps   [2]stamp // of the CA and the CRL, when they were read
 	sessions map[string]*session
-	lost     map[string]unanswered // by agent
-	names    map[string]*name      // what the server knows of each name that has connected
+	lost     map[string]unanswered   // by agent
+	names    map[string]*name        // what the server knows of each name that has connected
+	configs  map[string]*AgentConfig // what each agent last said of its config
 	refused  struct {
 		since     time.Time
 		n, unsaid int
@@ -194,12 +199,14 @@ func New(cfg *Config, f agentconfig.Files, log *slog.Logger) (*Server, error) {
 		return nil, errors.New(strings.Join(all, "\n"))
 	}
 	s := &Server{cfg: cfg, files: f, log: log, now: now, agents: map[string]bool{}, every: 30 * time.Second, hello: helloWithin,
-		store: NewMemoryStore(),
-		ca:    l.ca, stamps: l.stamps, sessions: map[string]*session{}, names: map[string]*name{}, lost: map[string]unanswered{},
+		store: NewMemoryStore(), loc: time.Local, zone: zone.Name(), configs: map[string]*AgentConfig{},
+		ca: l.ca, stamps: l.stamps, sessions: map[string]*session{}, names: map[string]*name{}, lost: map[string]unanswered{},
 		cert: tls.Certificate{Certificate: [][]byte{l.cert.Raw}, PrivateKey: l.key, Leaf: l.cert}}
 	for _, a := range cfg.Agents {
 		s.agents[a] = true
 	}
+	s.sched = newScheduler(s, s.store, log, now, s.loc)
+	s.sched.zone = s.zone
 	return s, nil
 }
 
@@ -348,6 +355,9 @@ func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 	upkeepv1.RegisterUpkeepServer(g, s)
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
+	if err := s.startSchedules(ctx); err != nil {
+		return err
+	}
 	go s.watch(ctx)
 	go func() {
 		<-ctx.Done()
@@ -413,6 +423,7 @@ func (s *Server) Session(stream upkeepv1.Upkeep_SessionServer) (err error) {
 	}
 	sess := s.open(ctx, name, cert, from, hello)
 	defer func() { s.close(sess, err) }()
+	s.heard(name, hello)
 	s.log.Info(fmt.Sprintf("%s connected", name), "agent", name, "from", from, "boot", short(hello.GetBootId()), "version", short(hello.GetVersion()))
 	go s.send(sess, stream)
 	for {
@@ -439,6 +450,22 @@ func (s *Server) Session(stream upkeepv1.Upkeep_SessionServer) (err error) {
 			return status.Error(codes.Unavailable, context.Cause(sess.ctx).Error())
 		}
 	}
+}
+
+// startSchedules reads what the agents last said of their configs, and starts the schedules (decision 44).
+func (s *Server) startSchedules(ctx context.Context) error {
+	configs, err := s.store.Configs()
+	if err != nil {
+		return fmt.Errorf("can't read what the agents said of their configs: %w", err)
+	}
+	s.mu.Lock()
+	for a, c := range configs {
+		if _, heard := s.configs[a]; s.agents[a] && !heard {
+			s.configs[a] = c
+		}
+	}
+	s.mu.Unlock()
+	return s.sched.start(ctx)
 }
 
 // send sends what comes for an agent, until its stream ends. An agent that doesn't read holds up only this.

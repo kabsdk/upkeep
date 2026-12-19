@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -24,6 +26,23 @@ type Store interface {
 	Messages(agent, run string, from uint64, limit int) ([]Numbered, error)
 	// Runs are an agent's runs, the latest first, at most limit.
 	Runs(agent string, limit int) ([]RunInfo, error)
+
+	// LoadSchedules reads the latest document of schedules, each schedule's state, and the runs that hadn't ended.
+	LoadSchedules() (Document, map[string]*schedState, []*SchedRun, error)
+	// SaveDocument keeps a new revision of the schedules, and the change that made it.
+	SaveDocument(d Document, c Change) error
+	// Changes are the latest changes of the schedules, the latest first, at most limit.
+	Changes(limit int) ([]Change, error)
+	// SaveState keeps a schedule's pause, block and run count.
+	SaveState(name string, s *schedState) error
+	// SaveRun keeps a schedule's run as it is now.
+	SaveRun(r *SchedRun) error
+	// SchedRuns are a schedule's runs, the latest first, at most limit.
+	SchedRuns(name string, limit int) ([]*SchedRun, error)
+	// SaveConfig keeps what an agent last said of its config; nil forgets it.
+	SaveConfig(agent string, c *AgentConfig) error
+	// Configs are what each agent last said of its config.
+	Configs() (map[string]*AgentConfig, error)
 }
 
 // Numbered is one of a run's messages, and its number in the run.
@@ -48,7 +67,10 @@ type RunInfo struct {
 }
 
 // UseStore makes the server keep the runs' messages in st, which it does in memory if this isn't called before Serve.
-func (s *Server) UseStore(st Store) { s.store = st }
+func (s *Server) UseStore(st Store) {
+	s.store = st
+	s.sched.st = st
+}
 
 // answerWithin is how long Ask waits for an agent's answer, and askAgainWithin how long the server asks with the same
 // number again, for the same job, when it didn't get the answer: the agent then gives the same answer.
@@ -224,6 +246,12 @@ func (s *Server) stored(sess *session, r *upkeepv1.RunMsgs) error {
 			r.GetRun(), r.GetFirst()), "agent", sess.name, "run", r.GetRun())
 	} else {
 		s.news.tell(sess.name, r.GetRun())
+		for _, m := range r.GetMsgs() {
+			// A success clears the agent's part of a schedule's block, unless upkeep unblock ran it (decision 23).
+			if e := m.GetEvent(); e.GetResult() == "succeeded" && e.GetUnblocks() == "" && s.sched != nil {
+				s.sched.succeeded(sess.name, jobOf(r.GetRun()), r.GetRun())
+			}
+		}
 	}
 	select {
 	case sess.out <- &upkeepv1.ServerMsg{Msg: &upkeepv1.ServerMsg_Ack{Ack: &upkeepv1.Ack{Run: r.GetRun(), Upto: upto}}}:
@@ -280,6 +308,7 @@ func (n *news) tell(agent, run string) {
 type memoryStore struct {
 	mu   sync.Mutex
 	runs map[[2]string][]*upkeepv1.RunMsg
+	memorySchedules
 }
 
 // NewMemoryStore keeps the runs' messages until the server stops.
@@ -338,3 +367,31 @@ func (m *memoryStore) Runs(agent string, limit int) ([]RunInfo, error) {
 	slices.SortFunc(all, func(a, b RunInfo) int { return cmp.Compare(b.Started, a.Started) })
 	return all[:min(limit, len(all))], nil
 }
+
+// jobOf is a run's job: patch for patch-15.
+func jobOf(run string) string {
+	if i := strings.LastIndexByte(run, '-'); i > 0 {
+		return run[:i]
+	}
+	return run
+}
+
+// What the scheduler needs of the server.
+func (s *Server) ask(ctx context.Context, agent, job, by, reason string) (string, error) {
+	return s.Ask(ctx, agent, job, by, reason)
+}
+
+func (s *Server) connected(agent string) bool { return s.session(agent) != nil }
+
+func (s *Server) view() known {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return known{listed: func(a string) bool { return s.agents[a] }, configs: maps.Clone(s.configs)}
+}
+
+func (s *Server) result(agent, run string) (string, error) {
+	info, _, err := s.store.Run(agent, run)
+	return info.Result, err
+}
+
+func (s *Server) wait(agent, run string) (<-chan struct{}, func()) { return s.news.wait(agent, run) }

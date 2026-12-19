@@ -258,8 +258,12 @@ func (o *outbox) Event(v jobs.Event) {
 			"the Upkeep server, as they were over runs.max_output; the run's folder on the machine keeps what it can of them", b.cut)}})
 		b.cut = 0
 	}
+	unblocks := ""
+	if v.Unblocks != nil {
+		unblocks = v.Unblocks.String()
+	}
 	line, err := json.Marshal(entry{RunMsg: link.RunMsg{At: v.At.UnixMilli(), Step: v.Step, Text: v.Text, Bad: v.Bad,
-		Result: string(v.Result), By: v.By}})
+		Result: string(v.Result), By: v.By, Unblocks: unblocks}})
 	if err != nil {
 		return
 	}

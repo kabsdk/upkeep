@@ -33,6 +33,18 @@ const usage = `Usage:
   upkeepctl run AGENT JOB --reason TEXT [--detach]   ask the agent to run a job, and follow it
   upkeepctl watch AGENT RUN                          follow a run, such as patch-15, from its start
   upkeepctl abort AGENT RUN --reason TEXT            ask the agent to abort a run
+  upkeepctl config AGENT                             what the agent said of its config: its group and jobs
+
+  upkeepctl schedules                                the schedules, when each starts next, and what goes on with it
+  upkeepctl schedules get                            the schedules as JSON, to change and put back
+  upkeepctl schedules put FILE --reason TEXT         put back what get wrote, changed; - reads it from stdin
+  upkeepctl schedules changes                        who changed the schedules, when, why and what
+  upkeepctl schedule runs NAME                       a schedule's runs, the latest first, with each agent's turn
+  upkeepctl schedule run NAME --reason TEXT          start a run of the schedule now
+  upkeepctl schedule stop NAME RUN --reason TEXT     stop the run: the agents that run finish, and no other starts
+  upkeepctl schedule pause NAME --reason TEXT        start no run until it is resumed
+  upkeepctl schedule resume NAME --reason TEXT [--anyway]
+                                                     end the pause; --anyway ends a block without the job's success
   upkeepctl token NAME --role ROLE --expires DATE --out FILE
                                                      make an API token in FILE, and say what server.yaml needs
   upkeepctl version
@@ -59,21 +71,28 @@ func run(args []string, stdout, stderr io.Writer) int {
 	role := fs.String("role", "operator", "viewer, operator or admin")
 	expires := fs.String("expires", "", "the date the token stops working, such as 2027-06-30")
 	out := fs.String("out", "", "the file to write the token to")
+	anyway := fs.Bool("anyway", false, "resume a blocked schedule without the job's success")
 	pos, err := parse(fs, args[1:])
 	if err != nil {
 		return 2
 	}
-	want := map[string]int{"agents": 0, "runs": 1, "run": 2, "watch": 2, "abort": 2, "token": 1, "version": 0}
-	n, ok := want[args[0]]
+	cmd := args[0]
+	if (cmd == "schedules" || cmd == "schedule") && len(pos) > 0 {
+		cmd, pos = cmd+" "+pos[0], pos[1:]
+	}
+	want := map[string]int{"agents": 0, "runs": 1, "run": 2, "watch": 2, "abort": 2, "token": 1, "version": 0, "config": 1,
+		"schedules": 0, "schedules get": 0, "schedules put": 1, "schedules changes": 0, "schedule runs": 1, "schedule run": 1,
+		"schedule stop": 2, "schedule pause": 1, "schedule resume": 1}
+	n, ok := want[cmd]
 	switch {
 	case args[0] == "help" || args[0] == "-h" || args[0] == "--help":
 		fmt.Fprint(stdout, usage)
 		return 0
 	case !ok:
-		fmt.Fprintf(stderr, "upkeepctl: unknown command %q\n%s", args[0], usage)
+		fmt.Fprintf(stderr, "upkeepctl: unknown command %q\n%s", cmd, usage)
 		return 2
 	case len(pos) != n:
-		fmt.Fprintf(stderr, "upkeepctl %s: takes %d arguments\n%s", args[0], n, usage)
+		fmt.Fprintf(stderr, "upkeepctl %s: takes %d arguments\n%s", cmd, n, usage)
 		return 2
 	}
 	switch args[0] {
@@ -88,9 +107,23 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "upkeepctl:", err)
 		return 2
 	}
-	switch args[0] {
+	switch cmd {
 	case "agents":
 		err = c.agents(stdout)
+	case "config":
+		err = c.config(pos[0], stdout)
+	case "schedules":
+		err = c.schedules(stdout)
+	case "schedules get":
+		err = c.getSchedules(stdout)
+	case "schedules put":
+		err = c.putSchedules(pos[0], *why, stdout)
+	case "schedules changes":
+		err = c.changes(stdout)
+	case "schedule runs":
+		err = c.schedRuns(pos[0], stdout)
+	case "schedule run", "schedule stop", "schedule pause", "schedule resume":
+		err = c.schedule(strings.TrimPrefix(cmd, "schedule "), pos, *why, *anyway, stdout)
 	case "runs":
 		err = c.runs(pos[0], stdout)
 	case "run":
@@ -213,10 +246,14 @@ func (c *client) do(method, path string, body io.Reader) (*http.Response, error)
 	if resp.StatusCode >= 300 {
 		defer resp.Body.Close()
 		var e struct {
-			Error string `json:"error"`
+			Error    string   `json:"error"`
+			Problems []string `json:"problems"`
 		}
-		json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&e)
-		if e.Error == "" {
+		json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&e)
+		switch {
+		case len(e.Problems) > 0:
+			e.Error = "the schedules weren't changed:\n  " + strings.Join(e.Problems, "\n  ")
+		case e.Error == "":
 			e.Error = resp.Status
 		}
 		return nil, errors.New(e.Error)
