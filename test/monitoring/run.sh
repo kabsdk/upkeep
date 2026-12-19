@@ -22,7 +22,7 @@ promtool check metrics <"$work/upkeep-server.prom" || fail "promtool finds fault
 # On the server's machine node_exporter reads both files as one: a name in both must have one help text and one type,
 # or it keeps only one file's series.
 differ=$(cat "$work/upkeep.prom" "$work/upkeep-server.prom" | grep -E '^# (HELP|TYPE) ' | sort -u |
-	awk '{print $2, $3}' | uniq -d)
+	awk '{print $2, $3}' | sort | uniq -d)
 [ -z "$differ" ] || fail "a metric that both write has two help texts or types: $differ"
 echo "PASS 1: the agent's and the server's metrics are as node_exporter reads them, also together"
 

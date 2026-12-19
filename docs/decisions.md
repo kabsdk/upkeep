@@ -1378,8 +1378,9 @@ The first schedule in the lab showed two things that the server should say itsel
     node_exporter, whose `--collector.textfile.directory` may be given more than once, is
     given it after the agent's: where both name a metric, node_exporter goes by the first,
     so the server's user can't hide what the agent on that machine says. A metric that
-    both write has one help text, or a node_exporter before 1.8 would keep one file's
-    series only. A second directory needs node_exporter 1.9.0 or later. The directory is
+    both write has one help text, or node_exporter keeps only the first file's series of
+    it (1.9.1 skips the other's, and logs it). A second directory needs node_exporter
+    1.9.0 or later. The directory is
     kept when the server stops (`RuntimeDirectoryPreserve=yes`), so the file's time says
     that it has, as the agent's does; `systemctl clean --what=runtime upkeep-server`
     removes it when the server is stopped for good.
