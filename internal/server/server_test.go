@@ -197,13 +197,14 @@ func (w *world) connect(name string, cert ...*tls.Certificate) upkeepv1.Upkeep_S
 	return w.welcome(name, w.conn(cert[0]))
 }
 
-// welcome opens a stream on conn, and waits for the Welcome.
+// welcome opens a stream on conn, and waits for the Welcome, and until the server has taken the stream.
 func (w *world) welcome(name string, conn *grpc.ClientConn) upkeepv1.Upkeep_SessionClient {
 	w.t.Helper()
 	s, err := w.stream(conn)
 	if err != nil {
 		w.t.Fatal(err)
 	}
+	was := w.session(name)
 	if err := s.Send(hello(name)); err != nil {
 		w.t.Fatal(err)
 	}
@@ -214,7 +215,30 @@ func (w *world) welcome(name string, conn *grpc.ClientConn) upkeepv1.Upkeep_Sess
 	if m.GetWelcome() == nil {
 		w.t.Fatalf("%s got %v and not a Welcome", name, m)
 	}
+	w.opened(name, was)
 	return s
+}
+
+func (w *world) session(name string) *session {
+	w.srv.mu.Lock()
+	defer w.srv.mu.Unlock()
+	return w.srv.sessions[name]
+}
+
+// opened waits until the server has taken a stream of name other than was. It sends the Welcome before that, and a lease
+// message for an agent without a stream is dropped without a word.
+func (w *world) opened(name string, was *session) {
+	w.t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if now := w.session(name); now != nil && now != was {
+			return
+		}
+		if time.Now().After(deadline) {
+			w.t.Fatalf("the server hasn't taken the stream of %s", name)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 // ended says how a stream ended, or fails if it hasn't.
@@ -735,6 +759,7 @@ type fake struct {
 	in    chan *upkeepv1.AgentMsg
 	sent  chan *upkeepv1.ServerMsg
 	stuck bool
+	held  chan struct{} // when a stuck one holds a message in Send
 	n     int
 }
 
@@ -745,7 +770,8 @@ func (w *world) fake(name string, stuck bool) (*fake, context.CancelFunc) {
 		AuthInfo: credentials.TLSInfo{State: tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}},
 	}))
 	w.t.Cleanup(cancel)
-	return &fake{ctx: ctx, in: make(chan *upkeepv1.AgentMsg), sent: make(chan *upkeepv1.ServerMsg, 1000), stuck: stuck}, cancel
+	return &fake{ctx: ctx, in: make(chan *upkeepv1.AgentMsg), sent: make(chan *upkeepv1.ServerMsg, 1000), stuck: stuck,
+		held: make(chan struct{}, 1)}, cancel
 }
 
 func (f *fake) Context() context.Context { return f.ctx }
@@ -761,6 +787,7 @@ func (f *fake) Recv() (*upkeepv1.AgentMsg, error) {
 
 func (f *fake) Send(m *upkeepv1.ServerMsg) error {
 	if f.n > 0 && f.stuck {
+		f.held <- struct{}{}
 		<-f.ctx.Done()
 		return f.ctx.Err()
 	}
@@ -812,9 +839,16 @@ func TestStuckAgent(t *testing.T) {
 		if f.f.next(t).GetWelcome() == nil {
 			t.Fatalf("%s isn't welcome", f.name)
 		}
+		w.opened(f.name, nil)
 	}
-	for i := range queue + 5 { // one in Send, the queue, and four too many
-		a.give(t, leaseTo("b.example.com", fmt.Sprint(i)))
+	a.give(t, leaseTo("b.example.com", "0"))
+	select { // one in Send
+	case <-b.held:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the server doesn't send to b")
+	}
+	for i := range queue + 4 { // the queue, and four too many
+		a.give(t, leaseTo("b.example.com", fmt.Sprint(i+1)))
 	}
 	w.dropped("a.example.com", 4)
 	back := leaseTo("a.example.com", "b still sends")
