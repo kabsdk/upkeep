@@ -82,6 +82,21 @@ func (e *Engine) Status() (Status, error) {
 	return s, nil
 }
 
+// State is what the agent tells the Upkeep server of itself (decision 47): the runs that blocked it, the reboot that the
+// machine still needs, and the lease. Unlike Status, it reads no run's file, so the agent can look at it often.
+type State struct {
+	Blocked []Block
+	Reboot  *PendingReboot
+	Lease   *Lease // nil on a machine that is in no group
+}
+
+// State reads it.
+func (e *Engine) State() State {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return State{Blocked: slices.Clone(e.agent.Blocked), Reboot: e.agent.Reboot, Lease: e.leaseStatus()}
+}
+
 // lastRun looks for the last of a job's runs that has ended.
 func (e *Engine) lastRun(job string, numbers []uint64) LastRun {
 	l := LastRun{Job: job}

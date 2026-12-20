@@ -1498,3 +1498,89 @@ with its output, live while it runs. It changes nothing yet.
   - `upkeepctl` trusting the system's CAs beside `ca.pem`: any CA that the system knows
     could then stand in for the server. It refuses, and says to remove `ca.pem` when the
     server has `people.tls`.
+
+### 47. The agent tells the server its state, and the page shows the spec's statuses
+
+Decided by Claude, 20 December 2026, as the owner asked.
+
+The agent sends the server what only it knows: the runs that block it, a reboot that
+waits, its part in the group's lease, that it asked for a reboot, and when its
+certificates expire. The server keeps it and shows it, on the page, in
+`GET /api/v1/agents` and in `upkeepctl agents`. It decides nothing by it.
+
+- **What it says:** at most 16 runs that block it, each with why and since when, and how
+  many more; the reboot that waits, with its run and step; the lease, when the agent is in a
+  group and has it or asks for it, with the run and, for one that asks, what it waits for;
+  since when it is rebooting; and when its connection certificate, its certificate for
+  lease messages and the CA's certificate expire. Names, times and the agent's own words,
+  never a command or a config. Text is at most 1 KiB, with what can't be printed replaced.
+- **When:** after each event of a run and every 30 seconds, and only when it changed. The
+  agent gives it to `upkeep-connect` also while the stream is down, as it does answers, and
+  again whenever `upkeep-connect` connects. `upkeep-connect` keeps the latest, and sends it
+  after each `Welcome`. So the server has it within a moment of a change, and right after
+  the agent connects.
+- **Why `Welcome` says `takes_status`:** an older server ends a stream with a message it
+  doesn't know. `upkeep-connect` sends the state only to a server that says it takes it, so
+  a new agent works with an older server, without the statuses.
+- **The agent and `upkeep-connect` are one version,** as they come from one build. An older
+  `upkeep-connect` ends the connection of a newer agent when it sends its state, and the
+  agent shows as not connected until both are upgraded. A version check between the two
+  would add a step to their protocol for a mistake that installing both together avoids;
+  and an older `upkeep-connect` couldn't make it anyway. But `upkeep-connect` doesn't end
+  when the agent restarts: it dials the socket again. So its unit is now `PartOf=` the
+  agent's, which `Wants=` it: restarting the agent after an upgrade restarts both.
+- **Upgrade the server first.** A newer agent with an older server only says nothing of its
+  state; an older agent with a newer server shows as *own state unknown*.
+- **The server keeps it in memory only,** for the stream it came on. A new stream clears
+  it, and the state of an old stream that ends late is ignored. After a restart of the
+  server it has the state again as soon as each agent connects.
+- **What an agent that isn't connected said last stays,** marked as said then, until it
+  connects again or the server restarts. A member that has the lease and reboots, or doesn't
+  come back, still shows that it has it: the group page must not say that nobody has the
+  lease while a member that isn't connected may, as that is when somebody might forget a
+  lease that is still held. When the server doesn't know a member's state, the group page
+  says that whether it has the lease isn't known.
+- **Own state unknown:** a connected agent that hasn't said its state on this stream, as an
+  older one, or whose state the server couldn't use, has its status only as the server
+  knows it. The list, the group page and `upkeepctl` say so, and why, so that a green
+  "online" is never more than the server knows.
+- **A state that doesn't check out is dropped, and the stream goes on** (a run's name that
+  isn't one, text too long or not printable, a time before 1970, a certificate named twice).
+  The server's log warns once on each stream, so that an agent can't fill it with reports
+  that fail one way and then another, and the page and `upkeepctl agents` say that
+  the agent's own state is unknown, and which part couldn't be used, beside the status that
+  the server knows of its own. That never repeats the agent's text, which may be anything.
+  The whole state is dropped, not just the part: a state with a part left out could say
+  "online" of an agent that is blocked, and fail closed means saying what isn't known. So it is for a config that can't be used (decision 44), for the same reason: the
+  lease runs through the stream, and the server decides nothing by the state. A newer agent
+  that says more than this server takes, such as another certificate, must not lose its
+  group's lease for it.
+  - **Why not end the stream,** as for a run's output that doesn't check out: output is
+    kept, and a run that can't be kept must not be acknowledged; a state is only shown.
+- **Each agent's status,** the first of these that is true: lost or down, blocked, config
+  differs, running, certificate expires, reboot pending, online. Config differs is each
+  member of a group whose members' configs don't all say the same members, as the group
+  page has it (decision 46): they refuse each other the lease. Certificate expires is a
+  certificate that ends within 30 days, as the agent's own warning has it; the page and
+  `upkeepctl` say so also when another status comes first, so that a blocked agent doesn't
+  hide it.
+- **Down, not lost, while it reboots:** an agent that isn't connected, whose last state
+  said it was rebooting, is down until its `boot_timeout` has passed since then, and lost
+  after that. Since then is when the agent asked, by its clock, but never later than when
+  the server heard it, so that a clock ahead can't keep a machine that is gone from being
+  lost. The agent sends that state before it asks systemd for the reboot, but
+  whether it gets out before the network goes is best effort: when it doesn't, the agent
+  shows as lost while it boots, which is what the page said until now.
+- **Left out for now: quarantined, paused and refused.** They are what people do on the
+  page, which can only look so far (decision 46). They come with the actions.
+- **Rejected:**
+  - Keeping the state in the database: it is the agent's, and it says it again whenever it
+    connects. Kept, it could only go stale.
+  - The server working out the state from the runs it has: a blocked run that was unblocked
+    from the machine, or a lease from before the server had the runs, would be wrong, and
+    the agent knows.
+  - The whole list of runs that block it: 16 tell the operator what to look at, and the
+    number says how many more there are; `sudo upkeep status` on the machine has them all.
+  - Statuses by facts, such as a kernel that differs from the running one: facts never
+    change what the agent does, and a status that the agent's own checks don't back would
+    say more than Upkeep knows.

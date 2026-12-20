@@ -28,7 +28,7 @@ import (
 )
 
 const usage = `Usage:
-  upkeepctl agents                                   the agents: lost, running or online
+  upkeepctl agents                                   the agents: each one's status, such as lost, blocked or online, and why
   upkeepctl runs AGENT                               an agent's runs, the latest first
   upkeepctl run AGENT JOB --reason TEXT [--detach]   ask the agent to run a job, and follow it
   upkeepctl watch AGENT RUN                          follow a run, such as patch-15, from its start
@@ -303,18 +303,72 @@ func (c *client) agents(stdout io.Writer) error {
 		return err
 	}
 	for _, a := range r.Agents {
-		state := a.Status
+		state, parts := a.Status, []string(nil)
+		// also says what the agent said of itself beside its status: right after it when that is what the status is.
+		also := func(is, what, rest string) {
+			if a.Status == is {
+				state += " " + rest
+			} else {
+				parts = append(parts, what+" "+rest)
+			}
+		}
 		switch {
 		case state == "": // a server from before the page says only whether it is connected
 			state = map[bool]string{true: "online", false: "lost"}[a.Connected]
 		case a.Status == "running" && a.Running != nil:
 			state += " " + a.Running.Run
 		case a.Status == "lost" && a.LostSince > 0:
-			state += " since " + time.UnixMilli(a.LostSince).Local().Format(time.DateTime)
+			state += " since " + stamp(a.LostSince)
+		case a.Status == "down" && a.DownSince > 0:
+			state += ", rebooting since " + stamp(a.DownSince)
+		case a.Status == "config differs" && a.DiffersIn != "":
+			state += ": group " + a.DiffersIn + "'s members don't all name the same members; see upkeepctl config on each"
 		}
-		fmt.Fprintf(stdout, "%-40s %s\n", a.Name, state)
+		if b := a.Blocked; len(b) > 0 {
+			rest := "by " + b[0].Run + since(b[0].Since) + ": " + b[0].Why
+			if more := len(b) - 1 + a.MoreBlocked; more > 0 {
+				rest += fmt.Sprintf(" (and by %d more)", more)
+			}
+			also("blocked", "blocked", rest)
+		}
+		if r := a.Reboot; r != nil {
+			also("reboot pending", "reboot pending", "for step "+r.Step+" of "+r.Run+since(r.Since))
+		}
+		if e := a.Expires; e != nil && a.Status == "certificate expires" {
+			state += ": " + certWord[e.Use] + " on " + stamp(e.Until)
+		} else if e != nil {
+			parts = append(parts, certWord[e.Use]+" expires on "+stamp(e.Until))
+		}
+		if l := a.Lease; l != nil && l.Held {
+			parts = append(parts, "has the group's lease for "+l.Run+since(l.Since))
+		} else if l != nil && l.Waits != "" {
+			parts = append(parts, "asks for the group's lease for "+l.Run+": "+l.Waits)
+		} else if l != nil {
+			parts = append(parts, "asks for the group's lease for "+l.Run)
+		}
+		if len(parts) > 0 && a.SaidAt > 0 {
+			parts[0] = "as it said at " + stamp(a.SaidAt) + ": " + parts[0]
+		}
+		if a.StateUnknown != "" {
+			parts = append(parts, "its own state unknown: "+a.StateUnknown)
+		}
+		fmt.Fprintf(stdout, "%-40s %s\n", a.Name, strings.Join(append([]string{state}, parts...), "; "))
 	}
 	return nil
+}
+
+// certWord names the certificate an agent says will expire soon.
+var certWord = map[string]string{"connection": "its connection certificate", "lease": "its certificate for lease messages",
+	"ca": "the CA's certificate"}
+
+func stamp(ms int64) string { return time.UnixMilli(ms).Local().Format(time.DateTime) }
+
+// since is " since" a time, or nothing for one that the agent didn't know, which it says as 0.
+func since(ms int64) string {
+	if ms <= 0 {
+		return ""
+	}
+	return " since " + stamp(ms)
 }
 
 func (c *client) runs(agent string, stdout io.Writer) error {

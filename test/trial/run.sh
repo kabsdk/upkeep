@@ -453,6 +453,23 @@ runs_well web01 120 "9"
 witness_ok "9"
 ok "9: while a member is off, the others' runs are deferred, and say who didn't answer"
 
+# upkeep-connect must be the agent's version: the units stop, start and restart it with the agent.
+connect_pid() { on "$1" systemctl show -P MainPID upkeep-connect.service; }
+pid=$(connect_pid web02)
+act web02 restart-agent
+on web02 systemctl restart upkeep-agent.service
+until_says web02 60 '^Server:   connected since ' "10: web02 doesn't connect again after its agent restarted"
+[ "$(connect_pid web02)" != "$pid" ] || fail "10: upkeep-connect didn't restart with the agent"
+act web02 stop-agent
+on web02 systemctl stop upkeep-agent.service
+[ "$(on web02 systemctl is-active upkeep-connect.service || true)" != active ] || fail "10: upkeep-connect didn't stop with the agent"
+act web02 start-agent
+on web02 systemctl start upkeep-agent.service
+until_says web02 60 '^Server:   connected since ' "10: web02 doesn't connect again after its agent started"
+runs_well web02 120 "10"
+witness_ok "10"
+ok "10: upkeep-connect stops, starts and restarts with the agent, so an upgraded agent never talks to an older one"
+
 # 2. At random. Each tick draws its numbers, heals what is due, unblocks a blocked member, may start runs, and may do one
 # thing to a machine. Every few minutes the trial lets the group get quiet, so that another member may be restored.
 declare -A back=() rejoin=() count=()

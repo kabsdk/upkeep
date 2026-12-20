@@ -42,7 +42,7 @@ wrong. Only if that is clearly better than a playbook does the rest follow.
 | 11 | Schedules | The schedules document with revisions, exact times and time windows, a wait between two agents, schedule runs, stopping when an agent fails (decision 23); made with `upkeepctl` and the API. How the server runs them, and what the agent says of its config for that, is decision 44. In the lab: lbint's nightly patch, since 19 December 2026 |
 | 11b | Schedule alerts | The Upkeep server's metrics, for node_exporter: blocked schedules, the file's time and the server's certificate, and their alerts; a warning for a start in the minute that an agent's `remote_limit` opens (decision 45). In the lab since 19 December 2026 |
 | 12 | A page to look at | The list of agents and groups, a run with its output, live. It changes nothing yet. People sign in with OIDC, and a session can only look (decision 46) |
-| 12b | The agent's state on the server | The agent tells the server whether it is blocked, has a reboot pending, or holds the lease, so the page shows the spec's statuses |
+| 12b | The agent's state on the server | The agent tells the server the runs that block it, a reboot that waits, its part in the lease, that it reboots, and when its certificates expire, so the page and `upkeepctl agents` show the spec's statuses: lost, down, blocked, config differs, running, certificate expires, reboot pending, online (decision 47) |
 | 13 | Packages and install | `.rpm` and `.deb` packages with the programs, their units and users, and an install test on AlmaLinux and Ubuntu |
 | 14 | The lab | The ldap group and the single machines, then k3s and Ceph as one group, and storage01 |
 

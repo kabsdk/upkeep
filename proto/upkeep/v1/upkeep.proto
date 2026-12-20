@@ -21,6 +21,7 @@ message AgentMsg {
     LeaseMsg lease = 2;
     Answer answer = 3;
     RunMsgs runs = 4;
+    AgentStatus status = 5;
   }
 }
 
@@ -136,9 +137,50 @@ message Ack {
   uint64 upto = 2;
 }
 
-// The server takes the agent.
+// The server takes the agent. takes_status says that it takes an AgentStatus: an older server ends the stream at a
+// message of a kind that it doesn't know, so an agent sends none to it.
 message Welcome {
   string version = 1;
+  bool takes_status = 2;
+}
+
+// What the agent says of its own state, as upkeep status does: after each Welcome, and when it changes (decision 47). The
+// server shows it, and decides nothing by it: only the agent's config and its runs do.
+message AgentStatus {
+  repeated Blocked blocked = 1;        // the runs that blocked the agent, the one that upkeep unblock takes first
+  uint32 more_blocked = 2;             // how many more blocked it than it tells
+  PendingReboot reboot = 3;            // the reboot that the machine still needs, if it does
+  LeaseState lease = 4;                // the lease that this machine has in its group, or asks for
+  int64 rebooting_since_ms = 5;        // the agent asked systemd to reboot the machine then, in the run going on
+  repeated CertExpiry certificates = 6; // the certificates that the agent started with
+}
+
+// A run that blocked the agent: its closing check didn't pass, and a person has to look.
+message Blocked {
+  string run = 1;
+  string why = 2;
+  int64 since_ms = 3;
+}
+
+// The reboot that a step of a run asked for, and that hasn't happened.
+message PendingReboot {
+  string run = 1;
+  string step = 2;
+  int64 since_ms = 3;
+}
+
+// This machine's lease in its group, for a run: held, or asked for, and then why it doesn't have it yet.
+message LeaseState {
+  string run = 1;
+  bool held = 2;
+  int64 since_ms = 3;
+  string waits = 4;
+}
+
+// When one of the agent's certificates expires: use is connection, lease or ca.
+message CertExpiry {
+  string use = 1;
+  int64 until_ms = 2;
 }
 
 // A lease message, sealed by its sender (decision 38). The server passes it on to the agent named in `to`, and reads

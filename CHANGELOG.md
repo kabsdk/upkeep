@@ -40,6 +40,18 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
   prints the same status. `check-config` says how people sign in, and whether the server's user can read the client's
   secret. The help text of `upkeep_certificate_expiry_timestamp_seconds` now says "as the program has it now", in the
   agent and the server alike: upgrade both on the server's machine together.
+- The agent tells the server its state (decision 47): the runs that block it and why, a reboot that waits, its part in
+  its group's lease, that it is rebooting, and when its certificates expire. It sends it when it changes, through
+  `upkeep-connect`, and only to a server that says it takes it. `GET /api/v1/agents`, the page and `upkeepctl agents`
+  now say each agent's status as the spec has it: lost, down while it reboots (until its `boot_timeout`), blocked,
+  config differs, running, certificate expires (within 30 days), reboot pending or online, with the details beside
+  it; for an agent that isn't connected, as it said last. A group's page says who has the lease, and whether that
+  isn't known. A state that the server can't use is dropped with a warning, and the stream goes on; an agent whose own
+  state the server doesn't know, as one older than the server, is marked *own state unknown*.
+  `upkeep-connect.service` now stops and restarts with the agent (`PartOf=`), which starts it (`Wants=`). **On
+  upgrade:** the server first. Then on each machine the agent and `upkeep-connect` together, with the new units,
+  `systemctl daemon-reload`, and a restart of `upkeep-agent`, which restarts `upkeep-connect` too: an older
+  `upkeep-connect` that goes on running ends a newer agent's connection.
 - Fixed: a data race in the agent. Whether its group has other members was read without a lock, while a lease message
   that couldn't be written down was being undone. It read the same members it was given, so nothing went wrong; it is
   now known once, when the agent starts. The tests run clean under Go's race detector.

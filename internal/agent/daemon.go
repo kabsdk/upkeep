@@ -81,7 +81,8 @@ func Daemon(ctx context.Context, log *slog.Logger) error {
 	}
 	o := newOutbox(agentconfig.RunsDir, r.Config.Runs.MaxOutput.Bytes, log, w.post)
 	o.load()
-	e, err = jobs.Open(ctx, r.Config, runner.New(agentconfig.RunsDir, helper), log, watchers{h, o}, w)
+	rep := newReporter(r.Identity, func() jobs.State { return e.State() }, w.post)
+	e, err = jobs.Open(ctx, r.Config, runner.New(agentconfig.RunsDir, helper), log, watchers{h, o, rep}, w)
 	if err != nil {
 		stop()
 		return err
@@ -93,6 +94,8 @@ func Daemon(ctx context.Context, log *slog.Logger) error {
 		go m.run(ctx)
 	}
 	w.to(e.Member())
+	w.reports(rep.again)
+	go rep.run(ctx)
 	go o.run(ctx)
 	requests, aborts := make(chan *link.Request, 16), make(chan *link.Abort, 4)
 	go answer(ctx, e, requests, w.post, log)

@@ -85,6 +85,7 @@ type Server struct {
 	lost       map[string]unanswered   // by agent
 	names      map[string]*name        // what the server knows of each name that has connected
 	configs    map[string]*AgentConfig // what each agent last said of its config
+	statuses   map[string]*agentStatus // what each agent last said of its state, since the server started
 	said       map[string]string       // why the server has nothing of an agent's config, when it knows
 	marks      map[string]bool         // whether the agent marks the runs of upkeep unblock (decision 44)
 	refused    struct {
@@ -118,6 +119,7 @@ type session struct {
 	out    chan *upkeepv1.ServerMsg
 	ctx    context.Context
 	end    context.CancelCauseFunc
+	warned bool // whether the server warned of a state of the agent's that it couldn't use; under Server.mu
 }
 
 // files are those that the server reads, as it has them after load.
@@ -274,7 +276,7 @@ func New(cfg *Config, f agentconfig.Files, log *slog.Logger) (*Server, error) {
 	s := &Server{cfg: cfg, files: f, log: log, now: now, agents: map[string]bool{}, every: 30 * time.Second, hello: helloWithin,
 		store: NewMemoryStore(), loc: time.Local, zone: zone.Name(), configs: map[string]*AgentConfig{}, said: map[string]string{},
 		marks: map[string]bool{}, metricsPoke: make(chan struct{}, 1), started: now(), gone: map[string]time.Time{},
-		ca: l.ca, stamps: l.stamps, sessions: map[string]*session{}, names: map[string]*name{}, lost: map[string]unanswered{},
+		ca: l.ca, stamps: l.stamps, sessions: map[string]*session{}, statuses: map[string]*agentStatus{}, names: map[string]*name{}, lost: map[string]unanswered{},
 		cert: tls.Certificate{Certificate: [][]byte{l.cert.Raw}, PrivateKey: l.key, Leaf: l.cert}, people: l.people}
 	for _, a := range cfg.Agents {
 		s.agents[a] = true
@@ -505,7 +507,7 @@ func (s *Server) Session(stream upkeepv1.Upkeep_SessionServer) (err error) {
 	if hello.GetName() != name {
 		return status.Errorf(codes.PermissionDenied, "the Hello is from %q, and the certificate for %s", short(hello.GetName()), name)
 	}
-	if err := stream.Send(&upkeepv1.ServerMsg{Msg: &upkeepv1.ServerMsg_Welcome{Welcome: &upkeepv1.Welcome{Version: version.Version}}}); err != nil {
+	if err := stream.Send(&upkeepv1.ServerMsg{Msg: &upkeepv1.ServerMsg_Welcome{Welcome: &upkeepv1.Welcome{Version: version.Version, TakesStatus: true}}}); err != nil {
 		return err
 	}
 	sess := s.open(ctx, name, cert, from, hello)
@@ -525,6 +527,8 @@ func (s *Server) Session(stream upkeepv1.Upkeep_SessionServer) (err error) {
 				if err := s.stored(sess, m.GetRuns()); err != nil {
 					return status.Error(codes.InvalidArgument, err.Error())
 				}
+			case m.GetStatus() != nil:
+				s.reported(sess, m.GetStatus())
 			default:
 				return status.Error(codes.InvalidArgument, "a message of a kind that the server doesn't take")
 			}
@@ -605,6 +609,7 @@ func (s *Server) open(ctx context.Context, name string, cert *x509.Certificate, 
 	s.mu.Lock()
 	old := s.sessions[name]
 	s.sessions[name] = sess
+	delete(s.statuses, name) // it says its state again on this stream
 	s.mu.Unlock()
 	if old != nil {
 		old.end(fmt.Errorf("a newer stream of %s, from %s, took its place", name, from))

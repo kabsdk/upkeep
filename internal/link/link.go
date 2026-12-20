@@ -38,6 +38,7 @@ type Msg struct {
 	Ack      *Ack      `json:"ack,omitempty"`      // to the agent: the server has a run's messages up to here
 	Answer   *Answer   `json:"answer,omitempty"`   // to upkeep-connect: what became of a request
 	Runs     *Runs     `json:"runs,omitempty"`     // to upkeep-connect: what happened in a run
+	Status   *Status   `json:"status,omitempty"`   // to upkeep-connect: the agent's own state, for the server
 }
 
 // Request asks the agent to run a job, by name, as the Upkeep server's JobRequest does. It has no field for anything
@@ -158,6 +159,54 @@ type Lease struct {
 	sealed.Message
 }
 
+// Status is what the agent says of its own state, as upkeep status does: whether it is blocked, needs a reboot, has the
+// lease or asks for it, whether it has just asked for the machine's reboot, and when its certificates expire (decision 47).
+// Times are Unix milliseconds. upkeep-connect keeps the last one, and sends it after each Welcome of a server that takes
+// it.
+type Status struct {
+	Blocked      []Blocked   `json:"blocked,omitempty"`      // at most MaxBlocked
+	MoreBlocked  int         `json:"more_blocked,omitempty"` // how many more there are
+	Reboot       *Reboot     `json:"reboot,omitempty"`
+	Lease        *LeaseState `json:"lease,omitempty"`
+	Rebooting    int64       `json:"rebooting,omitempty"` // when the agent asked systemd for the reboot, in the run going on
+	Certificates []CertUntil `json:"certificates,omitempty"`
+}
+
+// Blocked is a run that blocked the agent.
+type Blocked struct {
+	Run   string `json:"run"`
+	Why   string `json:"why"`
+	Since int64  `json:"since"`
+}
+
+// Reboot is the reboot that a step of a run asked for, and that hasn't happened.
+type Reboot struct {
+	Run   string `json:"run"`
+	Step  string `json:"step"`
+	Since int64  `json:"since"`
+}
+
+// LeaseState is the lease that this machine has in its group, or asks for, and then what it waits for.
+type LeaseState struct {
+	Run   string `json:"run"`
+	Held  bool   `json:"held,omitempty"`
+	Since int64  `json:"since"`
+	Waits string `json:"waits,omitempty"`
+}
+
+// CertUntil is when one of the agent's certificates expires: Use is connection, lease or ca.
+type CertUntil struct {
+	Use   string `json:"use"`
+	Until int64  `json:"until"`
+}
+
+// The most a Status tells: blocked runs, of the many a machine with many jobs may have, and the bytes of a reason, which
+// the agent cuts.
+const (
+	MaxBlocked    = 16
+	MaxStatusText = 1 << 10
+)
+
 // MaxWhy is the longest reason a State may give.
 const MaxWhy = 2 << 10
 
@@ -180,6 +229,7 @@ const (
 	KindAck
 	KindAnswer
 	KindRuns
+	KindStatus
 )
 
 func (m Msg) kind() Kind {
@@ -197,7 +247,7 @@ func (m Msg) kind() Kind {
 		set  bool
 		kind Kind
 	}{{m.Request != nil, KindRequest}, {m.Abort != nil, KindAbort}, {m.Ack != nil, KindAck}, {m.Answer != nil, KindAnswer},
-		{m.Runs != nil, KindRuns}} {
+		{m.Runs != nil, KindRuns}, {m.Status != nil, KindStatus}} {
 		if f.set {
 			k |= f.kind
 		}
@@ -284,6 +334,37 @@ func (m Msg) Check() error {
 	}
 	if a := m.Ack; a != nil && (a.Run == "" || len(a.Run) > MaxName) {
 		return errors.New("an acknowledgement without a run, or with one that is too long")
+	}
+	if s := m.Status; s != nil {
+		return s.Check()
+	}
+	return nil
+}
+
+// Check says what is wrong with a Status: a part that is missing, too long or one too many. The server checks it again,
+// and more.
+func (s *Status) Check() error {
+	bad := func(what string) error { return errors.New("a status with " + what) }
+	if len(s.Blocked) > MaxBlocked || s.MoreBlocked < 0 || s.MoreBlocked > 0 && len(s.Blocked) < MaxBlocked {
+		return bad(fmt.Sprintf("more than %d blocked runs, or a count of more that doesn't fit", MaxBlocked))
+	}
+	for _, b := range s.Blocked {
+		if b.Run == "" || len(b.Run) > MaxName || len(b.Why) > MaxStatusText {
+			return bad("a blocked run without a name, or with a part that is too long")
+		}
+	}
+	if r := s.Reboot; r != nil && (r.Run == "" || len(r.Run) > MaxName || len(r.Step) > MaxName) {
+		return bad("a reboot without a run, or with a part that is too long")
+	}
+	if l := s.Lease; l != nil && (l.Run == "" || len(l.Run) > MaxName || len(l.Waits) > MaxStatusText) {
+		return bad("a lease without a run, or with a part that is too long")
+	}
+	seen := map[string]bool{}
+	for _, c := range s.Certificates {
+		if c.Use != "connection" && c.Use != "lease" && c.Use != "ca" || seen[c.Use] {
+			return bad("a certificate that isn't for the connection, lease messages or the CA, or one twice")
+		}
+		seen[c.Use] = true
 	}
 	return nil
 }

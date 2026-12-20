@@ -3,6 +3,9 @@ Description=Upkeep agent's stream to the Upkeep server
 # The agent gives it its settings on its socket. Until the agent is there, it tries again every 2 seconds.
 Wants=network-online.target
 After=network-online.target upkeep-agent.service
+# Stopped and restarted with the agent, which starts it too: an agent that was upgraded never talks to an older
+# upkeep-connect that went on running, as the two must be one version (decision 47).
+PartOf=upkeep-agent.service
 # It never gives up, however often it was started: see Restart.
 StartLimitIntervalSec=0
 

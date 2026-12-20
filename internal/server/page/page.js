@@ -66,7 +66,16 @@ async function stream(path, each, signal) {
 
 // Words and colours.
 const resultClass = { succeeded: "ok", "nothing to do": "ok", "reboot pending": "warn", deferred: "warn", aborted: "idle", failed: "bad", blocked: "bad" };
-const statusClass = { online: "ok", running: "run", lost: "bad" };
+const statusClass = {
+  online: "ok",
+  running: "run",
+  down: "run",
+  lost: "bad",
+  blocked: "bad",
+  "config differs": "bad",
+  "certificate expires": "warn",
+  "reboot pending": "warn",
+};
 
 function ago(ms) {
   const s = Math.round((Date.now() - ms) / 1000);
@@ -105,12 +114,73 @@ function result(r) {
   return h("span", { class: "s " + (resultClass[r.result] || "idle") }, r.result);
 }
 
-function status(a) {
-  return h("span", { class: "s " + (statusClass[a.status] || "idle"), title: a.lost_since ? "lost since " + full(a.lost_since) : null }, a.status);
+// statusSince is since when an agent has its status, when the server knows.
+function statusSince(a) {
+  if (a.status === "lost") return a.lost_since;
+  if (a.status === "down") return a.down_since;
+  if (a.status === "blocked" && a.blocked) return a.blocked[0].since;
+  if (a.status === "reboot pending" && a.reboot) return a.reboot.since;
+  return 0;
 }
 
-// since says since when an agent is lost.
-const since = (a) => (a.status === "lost" && a.lost_since ? h("small", { title: full(a.lost_since) }, " " + ago(a.lost_since)) : null);
+function status(a) {
+  const t = statusSince(a);
+  return h("span", { class: "s " + (statusClass[a.status] || "idle"), title: t ? a.status + " since " + full(t) : null }, a.status);
+}
+
+// unknown marks an agent whose own state the server doesn't know, so that its status is only what the server knows.
+const unknown = (a) => (a.state_unknown ? h("small", { class: "unk", title: a.state_unknown }, " own state unknown") : null);
+
+// since says since when an agent has its status, or for a certificate near its end, when that is.
+function since(a) {
+  if (a.status === "certificate expires" && a.expires) return h("small", { title: full(a.expires.until) }, " " + until(a.expires.until));
+  const t = statusSince(a);
+  return t ? h("small", { title: full(t) }, " " + ago(t)) : null;
+}
+
+// until says when a time to come is: in 20 d, or expired.
+function until(ms) {
+  const d = Math.ceil((ms - Date.now()) / 86400000);
+  return d <= 0 ? "expired" : d === 1 ? "in 1 d" : "in " + d + " d";
+}
+
+// certWord names an agent's certificate by its use.
+const certWord = { connection: "Its connection certificate", lease: "Its certificate for lease messages", ca: "The CA's certificate" };
+
+// when is ", 3 h ago", with the time in full on hover, or nothing for a time that the agent didn't know.
+const when = (ms) => (ms ? [", ", h("span", { title: full(ms) }, ago(ms))] : null);
+
+// said is what an agent says of itself: what blocked it, the reboot it needs, its lease, and a certificate near its end;
+// for one that isn't connected, as it said last.
+function said(a, info) {
+  const run = (r) => h("a", { href: runHref(a, r) }, runTitle(r));
+  const out = (info.blocked || []).map((b) =>
+    h("p", { class: "note bad" }, h("b", {}, "Blocked"), " by ", run(b.run), when(b.since), ": ", b.why, h("br"), h("small", {}, "Look at the machine, do what is left, and then: sudo upkeep unblock")),
+  );
+  if (info.more_blocked) out.push(h("p", { class: "note bad" }, info.more_blocked + " more runs blocked it"));
+  if (info.reboot) out.push(h("p", { class: "note warn" }, h("b", {}, "Reboot pending"), " for step " + info.reboot.step + " of ", run(info.reboot.run), when(info.reboot.since)));
+  if (info.lease)
+    out.push(
+      h(
+        "p",
+        { class: "note" },
+        info.lease.held
+          ? ["Has the group's lease for ", run(info.lease.run), when(info.lease.since)]
+          : ["Asks for the group's lease for ", run(info.lease.run), info.lease.waits ? ": " + info.lease.waits : ""],
+      ),
+    );
+  if (info.expires)
+    out.push(
+      h(
+        "p",
+        { class: "note warn" },
+        (certWord[info.expires.use] || info.expires.use) + (info.expires.until > Date.now() ? " expires " + until(info.expires.until) : " has expired") + ", " + full(info.expires.until),
+      ),
+    );
+  if (info.said_at && out.length) out.unshift(h("p", { class: "mu" }, "As it said ", h("span", { title: full(info.said_at) }, ago(info.said_at)), ", before its connection ended:"));
+  if (info.state_unknown) out.push(h("p", { class: "note warn" }, "Its own state is unknown, so its status is only what the server knows: " + info.state_unknown));
+  return out;
+}
 
 const agentHref = (a) => "#/agents/" + enc(a);
 const runHref = (a, run) => "#/agents/" + enc(a) + "/runs/" + enc(run);
@@ -225,7 +295,7 @@ async function agents(view, q) {
             "tr",
             {},
             h("td", {}, h("a", { href: agentHref(a.name) }, name(a.name))),
-            h("td", {}, status(a), a.running ? h("small", {}, " " + runTitle(a.running.run)) : null, since(a)),
+            h("td", {}, status(a), a.running ? h("small", {}, " " + runTitle(a.running.run)) : null, since(a), unknown(a)),
             h("td", {}, a.group ? h("a", { href: "#/groups/" + enc(a.group) }, a.group) : h("span", { class: "mu" }, "none")),
             h(
               "td",
@@ -242,14 +312,23 @@ async function agents(view, q) {
     );
     if (!rows.length) body.append(h("tr", {}, h("td", { colspan: 5, class: "none" }, list.length ? "No agent matches." : "The server's list of agents is empty.")));
     const lost = list.filter((a) => a.status === "lost").length;
+    const down = list.filter((a) => a.status === "down").length;
+    const blocked = list.filter((a) => a.status === "blocked").length;
+    const differs = list.filter((a) => a.status === "config differs").length;
     counts.replaceChildren(
-      h("span", {}, list.length + " agents"),
-      h("span", { class: "s ok" }, list.length - lost + " connected"),
-      lost ? h("span", { class: "s bad" }, lost + " lost") : null,
+      ...[
+        h("span", {}, list.length + " agents"),
+        h("span", { class: "s ok" }, list.length - lost - down + " connected"),
+        down && h("span", { class: "s run" }, down + " down"),
+        lost && h("span", { class: "s bad" }, lost + " lost"),
+        blocked && h("span", { class: "s bad" }, blocked + " blocked"),
+        differs && h("span", { class: "s bad" }, differs + " config differs"),
+      ].filter(Boolean), // replaceChildren would write a null as "null"
     );
     const n = document.getElementById("n-agents");
-    n.textContent = lost ? lost : list.length;
-    n.className = lost ? "bad" : "";
+    const bad = lost + blocked + differs;
+    n.textContent = bad || list.length;
+    n.className = bad ? "bad" : "";
     chips.replaceChildren(
       ...agentColumns.flatMap((c) =>
         [...ticked[c.key]].map((v) =>
@@ -369,13 +448,14 @@ async function agent(view, a) {
         h(
           "div",
           { class: "sub" },
-          h("span", {}, status(info), since(info)),
+          h("span", {}, status(info), since(info), unknown(info)),
           info.group ? h("span", {}, "group ", h("a", { href: "#/groups/" + enc(info.group) }, info.group)) : h("span", { class: "mu" }, "in no group"),
           info.version ? h("span", { class: "mu" }, "version " + info.version) : null,
           config.time_zone ? h("span", { class: "mu" }, "time zone " + config.time_zone) : null,
         ),
       ),
     ),
+    said(a, info),
     config.error ? h("p", { class: "note" }, config.error) : null,
     h("h2", {}, "Jobs"),
     jobs.length
@@ -582,6 +662,11 @@ async function group(view, g) {
     .sort((x, y) => y.started - x.started)
     .slice(0, 60);
   const running = members.filter((m) => m.running);
+  // One that has it now, before one that had it when its connection ended, which may be old.
+  const holder = members.find((m) => m.lease && m.lease.held && !m.said_at) || members.find((m) => m.lease && m.lease.held);
+  const asking = members.filter((m) => m.lease && !m.lease.held && !m.said_at);
+  // Those that may have the lease without the server knowing: not connected, or with a state that it doesn't know.
+  const unsure = members.filter((m) => !m.connected || m.state_unknown);
   show(
     view,
     h("p", { class: "bc" }, h("a", { href: "#/groups" }, "Groups")),
@@ -614,19 +699,34 @@ async function group(view, g) {
       "section",
       { class: "now" + (running.length ? " run" : "") },
       h("h2", {}, running.length ? running.map((m, i) => [i ? ", " : "", name(m.name), " runs " + runTitle(m.running.run)]) : "Nothing runs now"),
+      holder || asking.length
+        ? h(
+            "p",
+            { class: "mu" },
+            holder
+              ? holder.said_at
+                ? [name(holder.name), " had the lease for " + runTitle(holder.lease.run), when(holder.lease.since), ", as it said ", h("span", { title: full(holder.said_at) }, ago(holder.said_at))]
+                : [name(holder.name), " has the lease for " + runTitle(holder.lease.run), when(holder.lease.since)]
+              : unsure.length
+                ? ["Whether ", unsure.map((m, i) => [i ? " or " : "", name(m.name)]), " has the lease isn't known"]
+                : "Nobody has the lease",
+            asking.length ? ["; ", asking.map((m, i) => [i ? ", " : "", name(m.name)]), " asks for it"] : null,
+          )
+        : null,
       h(
         "div",
         { class: "brd" },
         members.map((m) =>
           h(
             "a",
-            { class: "tl " + (m.status === "running" ? "run" : m.status === "lost" ? "bad" : m.status === "online" ? "" : "idle"), href: agentHref(m.name) },
+            { class: "tl " + (m.status === "online" ? "" : statusClass[m.status] || "idle"), href: agentHref(m.name) },
             h("span", { class: "nm" }, name(m.name)),
-            h("span", { class: "w" }, m.status === "lost" ? "lost" : m.running ? runTitle(m.running.run) : m.status, since(m)),
+            h("span", { class: "w" }, m.status === "running" ? runTitle(m.running.run) : m.status, since(m)),
             h(
               "p",
               {},
-              m.status === "lost" && m.running ? ["was running ", runTitle(m.running.run), "; "] : null,
+              (m.status === "lost" || m.status === "down") && m.running ? ["was running ", runTitle(m.running.run), "; "] : null,
+              m.state_unknown ? [h("span", { class: "unk", title: m.state_unknown }, "own state unknown"), "; "] : null,
               m.last ? ["last ", runTitle(m.last.run), " ", m.last.result, ", ", ago(m.last.ended)] : "no run yet",
             ),
           ),

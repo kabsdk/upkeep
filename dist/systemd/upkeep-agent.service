@@ -3,6 +3,8 @@ Description=Upkeep agent
 # The directory may be a disk of its own. It says whether the agent is blocked and which job was running, so without the
 # disk the agent must not start.
 RequiresMountsFor=/var/lib/upkeep/runs
+# upkeep-connect keeps its stream to the Upkeep server, and stops and restarts with it.
+Wants=upkeep-connect.service
 # It never gives up, however often it was started: see Restart.
 StartLimitIntervalSec=0
 

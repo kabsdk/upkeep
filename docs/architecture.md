@@ -795,8 +795,11 @@ service Upkeep {
 //            Answer{seq, job, run, refused, last_seq},
 //            RunMsgs{run, first, msgs: RunMsg{at, RunEvent{step, text, bad, result, by,
 //                                                             unblocks}
-//                                              or OutputLine{command, text}}}
-// ServerMsg: Welcome, LeaseMsg, JobRequest{seq, job, boot_id, requested_by, reason},
+//                                              or OutputLine{command, text}}},
+//            AgentStatus{blocked: Blocked{run, why, since}, more_blocked,
+//                        reboot{run, step, since}, lease{run, held, since, waits},
+//                        rebooting_since, certificates: CertExpiry{use, until}}
+// ServerMsg: Welcome{takes_status}, LeaseMsg, JobRequest{seq, job, boot_id, requested_by, reason},
 //            Abort{run, requested_by, reason}, Ack{run, upto}
 ```
 
@@ -834,6 +837,26 @@ zone that can't be loaded by name is left out. An agent with more than 256 jobs
 or members says only that, so that its `Hello` stays within what the server
 reads. The warnings and `upkeepctl config` say why the server has nothing of an
 agent's config.
+
+**What the agent says of its state** ([decision 47](decisions.md)).
+`AgentStatus` has what only the agent knows: at most 16 runs that block it, with
+why and since when, and how many more; the reboot that waits; its lease in its
+group, held or asked for, with what it waits for; since when it is rebooting,
+sent before it asks systemd for the reboot; and when its connection certificate,
+its certificate for lease messages and the CA's expire. The agent sends it after
+each event of a run and every 30 seconds, only when it changed, to
+`upkeep-connect` also while the stream is down, and again each time
+`upkeep-connect` connects. `upkeep-connect` keeps the latest and sends it after
+each `Welcome` whose `takes_status` is true, so that an older server, which
+would end the stream, never gets one. The server checks it strictly, keeps it in
+memory for the stream it came on, and shows it; it decides nothing by it. One
+that doesn't check out is dropped with a warning, and the stream goes on, as for
+a config that can't be used. What an agent that isn't connected said last stays,
+marked as said then; a connected agent whose state the server doesn't know is
+marked *own state unknown*, with why. An
+agent and `upkeep-connect` must be the same version: an older `upkeep-connect`
+ends the connection when a newer agent sends its state, so `upkeep-connect`'s
+unit stops and restarts with the agent's, which starts it.
 
 `unblocks` marks the events of a run of `upkeep unblock` with the run that it
 unblocks, so that the server doesn't count its success for a schedule
@@ -1395,8 +1418,9 @@ read, and never prints them.
   A run that has the lease ends as usual, and then the lease is over. Nobody gets
   the next one until the server is back.
 - **An agent loses its connection.** The UI shows it as lost at once. A
-  planned reboot shows as "rebooting" until `boot_timeout` runs out. The job
-  carries on, and its output arrives when it reconnects.
+  reboot that the agent asked for shows as down until `boot_timeout` has passed
+  since it said so, if that got out before the network went, and as lost
+  after that. The job carries on, and its output arrives when it reconnects.
 - **The agent itself restarts mid-job.** The command keeps running in its
   own unit. The agent finds it again when it starts, and carries on.
 - **A machine doesn't come back.** It answers nobody, so no other member goes
@@ -1480,7 +1504,7 @@ log says which token asked, for what and why. The page is at `/`, its sign-in at
 | Request | What it does | Role |
 |---|---|---|
 | `GET /api/v1/me` | who asks, with which role, by token or sign-in, and whether they may change anything | viewer |
-| `GET /api/v1/agents` | the agents: connected or not, a status (lost and since when, running or online), group and version as each last said, what runs now, and the last run: of each job's last run that passed, failed, was blocked or was deferred, the newest that didn't pass, or else the newest run | viewer |
+| `GET /api/v1/agents` | the agents: connected or not, a status (lost and since when, down and since when, blocked, config differs, running, certificate expires, reboot pending or online), group and version as each last said, what runs now, and the last run: of each job's last run that passed, failed, was blocked or was deferred, the newest that didn't pass, or else the newest run; and what it says of itself: the runs that block it, the reboot that waits, its lease, a certificate that expires within 30 days; for one that isn't connected as it said last, at `said_at`; `state_unknown`, with why, when the server doesn't know what a connected agent says of itself; `differs_in`, the group whose members' configs disagree | viewer |
 | `GET /api/v1/groups` | the groups, with their members as most of them say; when they don't all agree, what each member's config says | viewer |
 | `GET /api/v1/agents/{agent}/runs` | an agent's runs, the latest first | viewer |
 | `POST /api/v1/agents/{agent}/jobs/{job}/run` | ask the agent to run a job, `{"reason": "..."}`; answers with the run, or why the agent refused | operator |
@@ -1715,10 +1739,12 @@ or can't be read.
     program and reads the same API as `upkeepctl`. Agents, with search and a
     filter by each column's values; an agent with its jobs and runs; a run with
     its steps, its output live, search in it, opening at the step that failed;
-    Groups, and a group with what runs now and its members' runs. It changes
-    nothing. An agent's status is, for now, only lost, running or online, as
-    the server knows them; the statuses below that only the agent knows come
-    when it tells the server its state.
+    Groups, and a group with what runs now, who has the lease, and its members'
+    runs. It changes nothing. An agent's status is the first of those below
+    that is true, without refused, quarantined and paused, which come with the
+    actions ([decision 47](decisions.md)); beside it, what the agent says: the
+    runs that block it and why, the step that waits for a reboot, its part in
+    the lease, a certificate that expires within 30 days.
   - **Search**, from every page with `/` or Ctrl+K: agents, groups, schedules,
     runs, the text in their output, and "Run patch on ldap01". The Upkeep
     server keeps the index for it. When no agent matches by name, group or

@@ -736,7 +736,9 @@ $ sudo systemctl enable --now upkeep-agent upkeep-connect</code></pre>
       <code>upkeep-agent check-config agent.yaml.new</code>, or <code>-</code> for stdin. A config the agent can't use is
       then never put in place. The output shows each job's steps and which of them hold the lease: look there for a
       <code>lease: true</code> that is missing. Restart the agent when its program, config, service, certificates, CA or
-      CRL changed, or the program or user of <code>upkeep-connect</code>. A job that is running carries on meanwhile.
+      CRL changed, or the program or user of <code>upkeep-connect</code>: <code>upkeep-connect</code> restarts with it,
+      as the two must be one version. After new units, <code>sudo systemctl daemon-reload</code> first. A job that is
+      running carries on meanwhile.
       <code>sudo upkeep status</code> says what has changed since the agent started.</p>
     <p class="warn">YAML 1.1, which many tools write, reads <code>22:00</code> as the number 1320, <code>0755</code> as
       493 and <code>on</code> as true. Quote such arguments and names. The agent refuses a name, or a part of a command,
@@ -916,6 +918,15 @@ patch01$ sudo systemctl enable --now upkeep-server</code></pre>
       can sign in. The page shows the agents, the groups and each run's output, live, and changes nothing yet: a session
       can only look, also an operator's, until the page asks for a second factor, so run and abort jobs with
       <code>upkeepctl</code> and an API token. A session lasts 12 hours, and a restarted server signs everybody out.</p>
+    <p>Each agent has one status, the first that is true: <b>lost</b>, or <b>down</b> while it reboots, until its
+      <code>boot_timeout</code> has passed; <b>blocked</b>, with the run and why; <b>config differs</b>, when a group's
+      members don't agree who is in it; <b>running</b>; <b>certificate expires</b>, within 30 days;
+      <b>reboot pending</b>; <b>online</b>. The agent tells the server what only it knows, and the page and
+      <code>upkeepctl agents</code> show it beside the status, also who has a group's lease and what the others wait for;
+      for one that isn't connected, as it said last. When the server doesn't know what an agent says of itself, as from
+      an agent older than the server, its status is marked <i>own state unknown</i>. Upgrade the server first, then on
+      each machine the agent and <code>upkeep-connect</code> together: an older <code>upkeep-connect</code> ends a newer
+      agent's connection.</p>
     <p>Its metrics are in <code>/run/upkeep-server</code>, which its unit makes: give node_exporter on the machine that
       directory after the agent's (<a href="#metrics">Metrics and alerts</a>). After an upgrade whose unit changed, install
       the new unit, then <code>sudo systemctl daemon-reload</code> and restart the server.</p>

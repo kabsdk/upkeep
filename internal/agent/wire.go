@@ -93,6 +93,7 @@ type wire struct {
 	acks     func(*link.Ack)
 	again    func()              // the outbox sends again what the server hasn't acknowledged
 	lastSeq  func() uint64       // the last job request the agent answered
+	fresh    func()              // has the agent's report sent again, to an upkeep-connect that has just connected
 	drops    map[string]*dropped // since report said them, by what was dropped
 	tokens   float64             // for lease messages that come in
 	filled   time.Time           // when tokens was
@@ -514,6 +515,12 @@ func (w *wire) handle(conn net.Conn, pid int32) {
 	w.conn = p
 	w.mu.Unlock()
 	w.set(p, false, notYet)
+	w.mu.Lock()
+	fresh := w.fresh
+	w.mu.Unlock()
+	if fresh != nil {
+		fresh() // after the settings, which come first
+	}
 	if old != nil { // after the state is the newer one's, so that nothing of the older one's changes it
 		old.conn.Close()
 		w.log.Warn(fmt.Sprintf("upkeep-connect connected again, as PID %d, and the agent ended the connection of PID %d. "+
@@ -677,6 +684,13 @@ func (w *wire) serveServer(requests chan *link.Request, aborts func(*link.Abort)
 	w.requests, w.aborts, w.acks, w.again, w.lastSeq = requests, aborts, acks, again, lastSeq
 }
 
+// reports takes what has the agent's report sent again, to each upkeep-connect that connects from now on.
+func (w *wire) reports(fresh func()) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.fresh = fresh
+}
+
 // request passes a job request on to the agent, which answers them one at a time, in order. One that doesn't fit in the
 // queue is dropped: the server asks again, and the same number gets the same answer.
 func (w *wire) request(q *link.Request) {
@@ -694,14 +708,15 @@ func (w *wire) request(q *link.Request) {
 	}
 }
 
-// post passes a message for the Upkeep server to upkeep-connect, if it is connected to the server, and an answer as long
-// as upkeep-connect is connected to the agent, which then knows the number for its next Hello. A run's messages go after
-// lease messages and answers. It never waits, and says whether it was taken.
+// post passes a message for the Upkeep server to upkeep-connect, if it is connected to the server, and an answer or the
+// agent's report as long as upkeep-connect is connected to the agent, which then has the number for its next Hello, and the
+// report for after it. A run's messages go after lease messages, answers and reports. It never waits, and says whether it
+// was taken.
 func (w *wire) post(m link.Msg) bool {
 	w.mu.Lock()
 	p, up := w.conn, w.state.Up
 	w.mu.Unlock()
-	if p == nil || !up && m.Answer == nil {
+	if p == nil || !up && m.Answer == nil && m.Status == nil {
 		return false
 	}
 	q := p.out

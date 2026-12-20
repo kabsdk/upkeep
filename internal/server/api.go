@@ -94,7 +94,8 @@ type Msg struct {
 type AgentInfo struct {
 	Name      string `json:"name"`
 	Connected bool   `json:"connected"`
-	// What the server knows for sure: lost (not connected), running (its latest run hasn't ended), or online.
+	// The first of these that is true: lost, down, blocked, config differs, running, certificate expires, reboot pending,
+	// online (decision 47).
 	Status  string   `json:"status"`
 	Group   string   `json:"group,omitempty"`   // as the agent last said
 	Version string   `json:"version,omitempty"` // the agent's, as its last Hello said
@@ -106,6 +107,23 @@ type AgentInfo struct {
 	// While it is lost, since when, in Unix milliseconds: when its stream ended, or when the server started if it hasn't
 	// connected since.
 	LostSince int64 `json:"lost_since,omitempty"`
+	// While it is down for the reboot that it said it asked for, since when, until its boot_timeout has passed.
+	DownSince int64 `json:"down_since,omitempty"`
+	// What it said of itself last (decision 47): the runs that blocked it, and how many more there are than it tells; the
+	// reboot that its machine needs; its lease in its group; of its certificates that expire within 30 days, the first.
+	// While it isn't connected, as it said on its last stream, at SaidAt, if the server has heard it since it started.
+	Blocked     []BlockInfo `json:"blocked,omitempty"`
+	MoreBlocked int         `json:"more_blocked,omitempty"`
+	Reboot      *RebootInfo `json:"reboot,omitempty"`
+	Lease       *LeaseInfo  `json:"lease,omitempty"`
+	Expires     *CertInfo   `json:"expires,omitempty"`
+	SaidAt      int64       `json:"said_at,omitempty"`
+	// While its status is config differs, the group whose members' configs don't all name the same members. It may not
+	// be the agent's own group: another member's config may name it.
+	DiffersIn string `json:"differs_in,omitempty"`
+	// While it is connected, why the server doesn't know what it says of itself, so that its status is only what the
+	// server knows.
+	StateUnknown string `json:"state_unknown,omitempty"`
 }
 
 // GroupInfo is a group, as its members say in their configs.
@@ -313,6 +331,12 @@ var (
 
 func (s *Server) apiAgents(w http.ResponseWriter, _ *http.Request, _ caller) {
 	all := []AgentInfo{}
+	differs := map[string]string{} // each agent in a group whose members disagree, and that group
+	for _, g := range s.groups() {
+		for _, m := range g.Differ {
+			differs[m.Agent] = g.Name
+		}
+	}
 	for _, a := range s.cfg.Agents {
 		info := AgentInfo{Name: a, Connected: s.session(a) != nil, Status: "online"}
 		if c, _ := s.configOf(a); c != nil {
@@ -348,12 +372,7 @@ func (s *Server) apiAgents(w http.ResponseWriter, _ *http.Request, _ caller) {
 		if err != nil {
 			s.log.Warn(fmt.Sprintf("can't read %s's runs", a), "agent", a, "error", err)
 		}
-		if !info.Connected {
-			info.Status = "lost"
-			info.LostSince = s.lostSince(a)
-		} else if info.Running != nil {
-			info.Status = "running"
-		}
+		s.status(&info, differs[a])
 		all = append(all, info)
 	}
 	slices.SortFunc(all, func(a, b AgentInfo) int { return strings.Compare(a.Name, b.Name) })
@@ -361,6 +380,11 @@ func (s *Server) apiAgents(w http.ResponseWriter, _ *http.Request, _ caller) {
 }
 
 func (s *Server) apiGroups(w http.ResponseWriter, _ *http.Request, _ caller) {
+	reply(w, http.StatusOK, map[string]any{"groups": s.groups()})
+}
+
+// groups are the groups that the agents' configs say.
+func (s *Server) groups() []GroupInfo {
 	s.mu.Lock()
 	said := map[string]*AgentConfig{}
 	for _, a := range s.cfg.Agents {
@@ -369,7 +393,7 @@ func (s *Server) apiGroups(w http.ResponseWriter, _ *http.Request, _ caller) {
 		}
 	}
 	s.mu.Unlock()
-	reply(w, http.StatusOK, map[string]any{"groups": groupsOf(s.cfg.Agents, said)})
+	return groupsOf(s.cfg.Agents, said)
 }
 
 // groupsOf are the groups that the agents' configs say, sorted by name. agents is the server's list, in its order.

@@ -75,6 +75,7 @@ border-left:4px solid transparent;padding:8px 10px 8px 8px;border-radius:0 8px 8
 .brd{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr));gap:12px;margin:14px 0 0}
 .tl{display:block;border-radius:12px;background:var(--pl);padding:14px 16px 13px;border:2px solid transparent}.tl:hover{border-color:var(--bd);text-decoration:none}
 .tl .nm{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tl .w{display:block;margin-top:14px;font-weight:800;font-size:18px}
-.tl p{margin:2px 0 0;font-size:13.5px;color:var(--mu)}.tl.run .w{color:var(--run)}.tl.bad .w{color:var(--bad)}.tl.idle .w{color:var(--mu)}
+.tl p{margin:2px 0 0;font-size:13.5px;color:var(--mu)}.tl.run .w{color:var(--run)}.tl.bad .w{color:var(--bad)}.tl.warn .w{color:var(--warn)}.tl.idle .w{color:var(--mu)}
 /* the said page and signing in */
 body.said{display:block}body.said main,.card{max-width:560px;margin:12vh auto 0;padding:0 20px}.card h1{margin-bottom:10px}
+.unk{color:var(--warn)}

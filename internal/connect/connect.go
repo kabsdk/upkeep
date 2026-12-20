@@ -89,6 +89,10 @@ type client struct {
 	toServer chan *upkeepv1.AgentMsg // the runs' messages
 	answers  chan *upkeepv1.AgentMsg // the agent's answers, apart, so that a run's messages never crowd them out
 	lastSeq  atomic.Uint64           // the last job request the agent answered, for the Hello
+
+	smu      sync.Mutex
+	status   *upkeepv1.AgentStatus // the agent's last report, for after each Welcome (decision 47)
+	statuses chan struct{}         // a new one came
 }
 
 // Run serves the agent on its socket until the agent ends the connection, or ctx ends. It says why it ended. now is the
@@ -104,7 +108,7 @@ func (c *client) run(ctx context.Context) error {
 		<-ctx.Done()
 		c.agent.Close() // which ends a read
 	}()
-	r := link.NewReader(c.agent, link.ToConnect, link.KindSettings|link.KindLease|link.KindAnswer|link.KindRuns)
+	r := link.NewReader(c.agent, link.ToConnect, link.KindSettings|link.KindLease|link.KindAnswer|link.KindRuns|link.KindStatus)
 	m, err := r.Read()
 	if errors.Is(err, io.EOF) {
 		return errors.New("the agent ended the connection before it sent the settings. It takes only user " + link.User +
@@ -118,6 +122,7 @@ func (c *client) run(ctx context.Context) error {
 	}
 	settings, leases := make(chan *link.Settings, 1), make(chan *link.Lease, queue)
 	c.toServer, c.answers = make(chan *upkeepv1.AgentMsg, queue), make(chan *upkeepv1.AgentMsg, queue)
+	c.statuses = make(chan struct{}, 1)
 	c.lastSeq.Store(m.Settings.LastSeq)
 	go c.read(r, settings, leases)
 
@@ -156,6 +161,7 @@ func (c *client) run(ctx context.Context) error {
 			case <-leases: // nobody would get it, and the protocol asks again (decision 31)
 			case <-c.toServer: // the agent sends it again
 			case <-c.answers: // the next Hello says the number
+			case <-c.statuses: // sent after the next Welcome
 			case <-ctx.Done():
 				t.Stop()
 				return context.Cause(ctx)
@@ -188,6 +194,14 @@ func (c *client) read(r *link.Reader, settings chan *link.Settings, leases chan 
 			select {
 			case leases <- m.Lease:
 			default: // the stream doesn't take them as fast as the agent sends them
+			}
+		case m.Status != nil:
+			c.smu.Lock()
+			c.status = statusOf(m.Status)
+			c.smu.Unlock()
+			select {
+			case c.statuses <- struct{}{}:
+			default:
 			}
 		case m.Answer != nil:
 			c.lastSeq.Store(m.Answer.Last)
@@ -347,17 +361,33 @@ func (c *client) session(ctx context.Context, s *link.Settings, settings chan *l
 			}
 		}
 	}
+	// The agent's last report, to a server that takes it.
+	sendStatus := func() error {
+		c.smu.Lock()
+		st := c.status
+		c.smu.Unlock()
+		if st == nil {
+			return nil
+		}
+		return send(&upkeepv1.AgentMsg{Msg: &upkeepv1.AgentMsg_Status{Status: st}})
+	}
 	welcome := time.NewTimer(welcomeWithin)
 	defer welcome.Stop()
-	for up := false; ; {
+	for up, takes := false, false; ; {
 		select {
 		case m := <-in:
 			switch l := m.GetLease(); {
 			case !up && m.GetWelcome() == nil:
 				return false, nil, fmt.Errorf("the Upkeep server at %s doesn't say welcome", s.Address)
 			case !up:
-				up = true
+				up, takes = true, m.GetWelcome().GetTakesStatus()
 				c.tell(link.State{Up: true})
+				if !takes {
+					continue
+				}
+				if err := sendStatus(); err != nil {
+					return up, nil, why(up, err)
+				}
 			case l == nil:
 				a, ok := toAgent(m)
 				if !ok {
@@ -380,6 +410,13 @@ func (c *client) session(ctx context.Context, s *link.Settings, settings chan *l
 				continue // the next Hello says the number
 			}
 			if err := send(m); err != nil {
+				return up, nil, why(up, err)
+			}
+		case <-c.statuses:
+			if !up || !takes {
+				continue // sent after the next Welcome, if that takes it
+			}
+			if err := sendStatus(); err != nil {
 				return up, nil, why(up, err)
 			}
 		case m := <-c.toServer:
@@ -554,6 +591,24 @@ func toServer(m link.Msg) *upkeepv1.AgentMsg {
 		r.Msgs = append(r.Msgs, msg)
 	}
 	return &upkeepv1.AgentMsg{Msg: &upkeepv1.AgentMsg_Runs{Runs: r}}
+}
+
+// statusOf is the agent's report, as the server gets it.
+func statusOf(s *link.Status) *upkeepv1.AgentStatus {
+	out := &upkeepv1.AgentStatus{MoreBlocked: uint32(s.MoreBlocked), RebootingSinceMs: s.Rebooting}
+	for _, b := range s.Blocked {
+		out.Blocked = append(out.Blocked, &upkeepv1.Blocked{Run: b.Run, Why: b.Why, SinceMs: b.Since})
+	}
+	if r := s.Reboot; r != nil {
+		out.Reboot = &upkeepv1.PendingReboot{Run: r.Run, Step: r.Step, SinceMs: r.Since}
+	}
+	if l := s.Lease; l != nil {
+		out.Lease = &upkeepv1.LeaseState{Run: l.Run, Held: l.Held, SinceMs: l.Since, Waits: l.Waits}
+	}
+	for _, c := range s.Certificates {
+		out.Certificates = append(out.Certificates, &upkeepv1.CertExpiry{Use: c.Use, UntilMs: c.Until})
+	}
+	return out
 }
 
 // config is what the Hello tells the server of the agent's config, as the agent gave it (decision 44).

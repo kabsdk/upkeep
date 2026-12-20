@@ -143,7 +143,18 @@ func TestSchedules(t *testing.T) {
 		case "GET /api/v1/agents":
 			io.WriteString(w, `{"agents":[{"name":"a.example.com","connected":true,"status":"running","running":{"run":"patch-4"}},`+
 				`{"name":"b.example.com","connected":false,"status":"lost","lost_since":946692000000},`+
-				`{"name":"c.example.com","connected":true,"status":"online"},{"name":"old.example.com","connected":false}]}`)
+				`{"name":"c.example.com","connected":true,"status":"online","state_unknown":"what it said can't be used"},`+
+				`{"name":"old.example.com","connected":false},`+
+				`{"name":"d.example.com","connected":false,"status":"down","down_since":946692000000,"said_at":946692000000,`+
+				`"lease":{"run":"patch-7","held":true,"since":946692000000}},`+
+				`{"name":"h.example.com","connected":true,"status":"config differs","differs_in":"lb","reboot":{"run":"patch-5","step":"reboot",`+
+				`"since":0}},`+
+				`{"name":"e.example.com","connected":true,"status":"blocked","blocked":[{"run":"patch-2","why":"step drain failed",`+
+				`"since":946692000000},{"run":"patch-3","why":"x","since":946692000000}],"more_blocked":2},`+
+				`{"name":"f.example.com","connected":true,"status":"reboot pending","reboot":{"run":"patch-5","step":"reboot",`+
+				`"since":946692000000},"lease":{"run":"patch-5","held":true,"since":946692000000},"expires":{"use":"lease","until":946692000000}},`+
+				`{"name":"g.example.com","connected":true,"status":"certificate expires","expires":{"use":"ca","until":946692000000},`+
+				`"lease":{"run":"patch-1","held":false,"since":946692000000,"waits":"f.example.com has it"}}]}`)
 		case "PUT /api/v1/schedules":
 			if strings.Contains(string(b), `"wednesday"`) {
 				w.WriteHeader(400)
@@ -190,10 +201,20 @@ func TestSchedules(t *testing.T) {
 		return stdout.String() + stderr.String()
 	}
 
-	// The agents, as the page has them; from a server from before the page, by whether they are connected.
+	// The agents, as the page has them, and why; from a server from before the page, by whether they are connected.
+	at := time.UnixMilli(946692000000).Local().Format(time.DateTime)
 	if out := do(0, "agents"); out != "a.example.com                            running patch-4\n"+
 		"b.example.com                            lost since "+time.UnixMilli(946692000000).Local().Format(time.DateTime)+"\n"+
-		"c.example.com                            online\nold.example.com                          lost\n" {
+		"c.example.com                            online; its own state unknown: what it said can't be used\n"+
+		"old.example.com                          lost\n"+
+		"d.example.com                            down, rebooting since "+at+"; as it said at "+at+": has the group's lease for patch-7 since "+at+"\n"+
+		"h.example.com                            config differs: group lb's members don't all name the same members; see upkeepctl config "+
+		"on each; reboot pending for step reboot of patch-5\n"+
+		"e.example.com                            blocked by patch-2 since "+at+": step drain failed (and by 3 more)\n"+
+		"f.example.com                            reboot pending for step reboot of patch-5 since "+at+
+		"; its certificate for lease messages expires on "+at+"; has the group's lease for patch-5 since "+at+"\n"+
+		"g.example.com                            certificate expires: the CA's certificate on "+at+
+		"; asks for the group's lease for patch-1: f.example.com has it\n" {
 		t.Errorf("agents:\n%s", out)
 	}
 	if out := do(0, "schedules"); !strings.Contains(out, "times in Europe/Copenhagen") ||

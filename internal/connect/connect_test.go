@@ -164,6 +164,8 @@ func TestThroughTheServer(t *testing.T) {
 	a, b := w.agent(t, w.settings("a.example.com", false)), w.agent(t, w.settings("b.example.com", false))
 	a.expectState(true, "")
 	b.expectState(true, "")
+	// The server takes the agent's report, and the stream goes on.
+	a.send(link.Msg{Status: &link.Status{Lease: &link.LeaseState{Run: "patch-1", Held: true, Since: 1}, Certificates: []link.CertUntil{{Use: "ca", Until: 2}}}})
 	l := &link.Lease{To: "b.example.com", Message: sealed.Message{Body: []byte(`{"kind":"ask"}`), Cert: []byte("c"), Sig: []byte("s")}}
 	a.send(link.Msg{Lease: l})
 	m := b.next()
@@ -372,5 +374,103 @@ func TestSaid(t *testing.T) {
 		if got := said(s, c.err).Error(); got != "the Upkeep server at patch01.example.com:8443"+c.says {
 			t.Errorf("%v: %q", c.err, got)
 		}
+	}
+}
+
+// recorder is a server with the real certificate that welcomes each agent, says whether it takes a status, and passes on
+// what comes.
+type recorder struct {
+	upkeepv1.UnimplementedUpkeepServer
+	takes bool
+	got   chan *upkeepv1.AgentMsg
+}
+
+func (r recorder) Session(s upkeepv1.Upkeep_SessionServer) error {
+	if _, err := s.Recv(); err != nil {
+		return err
+	}
+	if err := s.Send(&upkeepv1.ServerMsg{Msg: &upkeepv1.ServerMsg_Welcome{Welcome: &upkeepv1.Welcome{Version: "test", TakesStatus: r.takes}}}); err != nil {
+		return err
+	}
+	for {
+		m, err := s.Recv()
+		if err != nil {
+			return err
+		}
+		r.got <- m
+	}
+}
+
+// serve runs a recorder in the place of the world's server, until the test ends or stop is called.
+func (w *world) serve(r recorder) (stop func()) {
+	w.t.Helper()
+	key := identitytest.Key()
+	cert := w.ca.Issue(serverName, &key.PublicKey, identitytest.ForServer)
+	g := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS13, ClientAuth: tls.RequireAnyClientCert,
+		Certificates: []tls.Certificate{{Certificate: [][]byte{cert.Raw}, PrivateKey: key}}})))
+	upkeepv1.RegisterUpkeepServer(g, r)
+	l, err := net.Listen("tcp", w.addr)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	go g.Serve(l)
+	w.t.Cleanup(g.Stop)
+	return g.Stop
+}
+
+func (r recorder) next(t *testing.T) *upkeepv1.AgentMsg {
+	t.Helper()
+	select {
+	case m := <-r.got:
+		return m
+	case <-time.After(10 * time.Second):
+		t.Fatal("nothing came to the server")
+		return nil
+	}
+}
+
+// The agent's last report goes to a server that takes it after each Welcome, and each new one while the stream is up.
+func TestStatusToServer(t *testing.T) {
+	w := newWorld(t, "a.example.com")
+	w.stop()
+	r := recorder{takes: true, got: make(chan *upkeepv1.AgentMsg, 16)}
+	stop := w.serve(r)
+	blocked := &link.Status{Blocked: []link.Blocked{{Run: "patch-14", Why: "the closing check failed", Since: 1}},
+		Lease: &link.LeaseState{Run: "patch-14", Held: true, Since: 2}, Certificates: []link.CertUntil{{Use: "ca", Until: 3}}}
+	a := w.agent(t, w.settings("a.example.com", false))
+	a.send(link.Msg{Status: blocked}) // before the stream is up: kept for after the Welcome
+	a.expectState(true, "")
+	st := r.next(t).GetStatus()
+	if st == nil || len(st.GetBlocked()) != 1 || st.GetBlocked()[0].GetRun() != "patch-14" || st.GetBlocked()[0].GetWhy() != "the closing check failed" ||
+		!st.GetLease().GetHeld() || st.GetLease().GetSinceMs() != 2 || st.GetCertificates()[0].GetUntilMs() != 3 {
+		t.Fatalf("got %v", st)
+	}
+	a.send(link.Msg{Status: &link.Status{Reboot: &link.Reboot{Run: "patch-15", Step: "reboot", Since: 4}, Rebooting: 5}})
+	if st := r.next(t).GetStatus(); st.GetReboot().GetRun() != "patch-15" || st.GetReboot().GetStep() != "reboot" || st.GetRebootingSinceMs() != 5 ||
+		st.GetBlocked() != nil {
+		t.Fatalf("got %v", st)
+	}
+	stop()
+	a.expectState(false, "")
+	w.serve(r)
+	a.expectState(true, "")
+	if st := r.next(t).GetStatus(); st.GetRebootingSinceMs() != 5 {
+		t.Fatalf("after the new Welcome: %v", st)
+	}
+}
+
+// A server that doesn't say that it takes a status gets none, which would end its stream.
+func TestStatusNotTaken(t *testing.T) {
+	w := newWorld(t, "a.example.com")
+	w.stop()
+	r := recorder{got: make(chan *upkeepv1.AgentMsg, 16)}
+	w.serve(r)
+	a := w.agent(t, w.settings("a.example.com", false))
+	a.send(link.Msg{Status: &link.Status{Rebooting: 1}})
+	a.expectState(true, "")
+	a.send(link.Msg{Status: &link.Status{Rebooting: 2}})
+	a.send(link.Msg{Lease: &link.Lease{To: "b.example.com", Message: sealed.Message{Body: []byte("x")}}})
+	if m := r.next(t); m.GetLease() == nil {
+		t.Fatalf("got %v before the lease message", m)
 	}
 }

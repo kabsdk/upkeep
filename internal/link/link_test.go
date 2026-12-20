@@ -2,9 +2,11 @@ package link
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -74,22 +76,80 @@ func TestLinkRefuses(t *testing.T) {
 	}
 }
 
+// The agent's status reaches upkeep-connect whole, and one that is too long, or has one part too many, doesn't.
+func TestLinkStatus(t *testing.T) {
+	full := &Status{Reboot: &Reboot{Run: "patch-15", Step: "reboot", Since: 1}, Lease: &LeaseState{Run: "patch-15", Held: true, Since: 2},
+		Rebooting: 3, Certificates: []CertUntil{{"connection", 4}, {"lease", 5}, {"ca", 6}}}
+	for range MaxBlocked {
+		full.Blocked = append(full.Blocked, Blocked{Run: "patch-14", Why: strings.Repeat("x", MaxStatusText), Since: 7})
+	}
+	full.MoreBlocked = 3
+	var b bytes.Buffer
+	if err := Write(&b, Msg{Status: full}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := NewReader(&b, ToConnect, KindStatus).Read(); err != nil || !reflect.DeepEqual(got.Status, full) {
+		t.Errorf("got %+v, %v", got, err)
+	}
+	for _, c := range []struct {
+		name   string
+		change func(*Status)
+	}{
+		{"one blocked run too many", func(s *Status) { s.Blocked = append(s.Blocked, s.Blocked[0]) }},
+		{"more, when not all are told", func(s *Status) { s.Blocked = s.Blocked[1:] }},
+		{"fewer than none more", func(s *Status) { s.MoreBlocked = -1 }},
+		{"a blocked run without a name", func(s *Status) { s.Blocked[3].Run = "" }},
+		{"a long reason", func(s *Status) { s.Blocked[0].Why += "x" }},
+		{"a long run name", func(s *Status) { s.Blocked[0].Run = strings.Repeat("a", MaxName+1) }},
+		{"a reboot without a run", func(s *Status) { s.Reboot.Run = "" }},
+		{"a long step", func(s *Status) { s.Reboot.Step = strings.Repeat("a", MaxName+1) }},
+		{"a lease without a run", func(s *Status) { s.Lease.Run = "" }},
+		{"a long wait", func(s *Status) { s.Lease.Waits = strings.Repeat("x", MaxStatusText+1) }},
+		{"a certificate of another use", func(s *Status) { s.Certificates[0].Use = "server" }},
+		{"a certificate twice", func(s *Status) { s.Certificates[1].Use = "connection" }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := *full
+			s.Blocked, s.Certificates = slices.Clone(full.Blocked), slices.Clone(full.Certificates)
+			r, l := *full.Reboot, *full.Lease
+			s.Reboot, s.Lease = &r, &l
+			c.change(&s)
+			line, err := json.Marshal(Msg{Status: &s})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m, err := NewReader(bytes.NewReader(append(line, '\n')), ToConnect, KindStatus).Read(); err == nil ||
+				!strings.Contains(err.Error(), "a status with") {
+				t.Errorf("got %+v, %v", m, err)
+			}
+		})
+	}
+	if _, err := NewReader(strings.NewReader(`{"status":{}}`+"\n"), ToAgent, KindLease|KindState).Read(); err == nil {
+		t.Error("the agent took a status")
+	}
+}
+
 // Random bytes never make the reader give a message that isn't whole, or panic.
 func FuzzReader(f *testing.F) {
 	f.Add([]byte(`{"state":{"up":true}}` + "\n"))
 	f.Add([]byte(`{"lease":{"to":"b","body":"e30=","cert":"AQI=","sig":"Aw=="}}` + "\n"))
+	f.Add([]byte(`{"status":{"blocked":[{"run":"patch-2","why":"x","since":1}],"lease":{"run":"patch-2","held":true,"since":1},` +
+		`"certificates":[{"use":"ca","until":2}]}}` + "\n"))
 	f.Fuzz(func(t *testing.T, in []byte) {
-		r := NewReader(bytes.NewReader(in), 1<<10, KindLease|KindState)
+		r := NewReader(bytes.NewReader(in), 1<<12, KindLease|KindState|KindStatus)
 		for {
 			m, err := r.Read()
 			if err != nil {
 				return
 			}
-			if k := m.kind(); k != KindLease && k != KindState {
+			if k := m.kind(); k != KindLease && k != KindState && k != KindStatus {
 				t.Fatalf("a message of kind %d", k)
 			}
 			if m.Lease != nil && (m.Lease.To == "" || m.Lease.TooLong()) {
 				t.Fatalf("%+v", m.Lease)
+			}
+			if m.Status != nil && (len(m.Status.Blocked) > MaxBlocked || m.Status.Check() != nil) {
+				t.Fatalf("%+v", m.Status)
 			}
 		}
 	})
