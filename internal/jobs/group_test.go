@@ -269,15 +269,21 @@ func TestGroupNotNow(t *testing.T) {
 			n.all[2].cfg.Group.SharedCheck = nil
 			n.all[2].up()
 		}, 0, Deferred, "step drain needs the lease, and the group block in the config of app03.example.com isn't the same as this machine's", "pre-check"},
-		{"a peer isn't healthy", func(_ *testing.T, _ *network, m *member) { m.cmds.exits["peer app03"] = []int{1} }, 0, Deferred,
+		{"a peer isn't healthy", func(_ *testing.T, _ *network, m *member) {
+			m.cmds.set(func(f *fakeCommands) { f.exits["peer app03"] = []int{1} })
+		}, 0, Deferred,
 			"step drain isn't started, because the peer check of app03.example.com didn't pass: command 03, /peer app03.example.com: exit code 1",
 			"pre-check peer app02 peer app03=1"},
-		{"nor the service", func(_ *testing.T, _ *network, m *member) { m.cmds.exits["shared"] = []int{timedOut} }, 0, Deferred,
+		{"nor the service", func(_ *testing.T, _ *network, m *member) {
+			m.cmds.set(func(f *fakeCommands) { f.exits["shared"] = []int{timedOut} })
+		}, 0, Deferred,
 			"step drain isn't started, because the shared check didn't pass: command 04, /shared: timed out; check_timeout is 2m",
 			"pre-check peer app02 peer app03 shared timed out"},
-		{"only 0 is healthy", func(_ *testing.T, _ *network, m *member) { m.cmds.exits["shared"] = []int{10} }, 0, Deferred,
+		{"only 0 is healthy", func(_ *testing.T, _ *network, m *member) {
+			m.cmds.set(func(f *fakeCommands) { f.exits["shared"] = []int{10} })
+		}, 0, Deferred,
 			"step drain isn't started, because the shared check didn't pass: command 04, /shared: exit code 10", "pre-check peer app02 peer app03 shared=10"},
-		{"a check's program is missing", func(_ *testing.T, _ *network, m *member) { m.cmds.gone = "peer app02" }, 0, Deferred,
+		{"a check's program is missing", func(_ *testing.T, _ *network, m *member) { m.cmds.set(func(f *fakeCommands) { f.gone = "peer app02" }) }, 0, Deferred,
 			"step drain isn't started, because the peer check of app02.example.com didn't pass: command 02, /peer app02.example.com: couldn't be started: /peer doesn't exist",
 			"pre-check"},
 		{"it is aborted while it asks", func(t *testing.T, n *network, m *member) {

@@ -195,7 +195,7 @@ func TestGroupDownBeforeTheReboot(t *testing.T) {
 			id := one.start("patch")
 			time.Sleep(5500 * time.Millisecond)
 			if goingDown {
-				one.cmds.takes, one.cmds.goingDown = time.Hour, true
+				one.cmds.set(func(f *fakeCommands) { f.takes, f.goingDown = time.Hour, true })
 				one.down()
 				one.up()
 				time.Sleep(time.Second)

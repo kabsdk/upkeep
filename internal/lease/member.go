@@ -34,6 +34,7 @@ type Member struct {
 	wire   Wire
 	log    *slog.Logger
 	forgot func(Lease) error
+	alone  bool // there is nobody to ask: the group is fixed when the member joins
 
 	mu      sync.Mutex // guards what follows
 	machine Machine
@@ -100,6 +101,7 @@ func usable(path string, s State, err error) error {
 func Join(path, me, bootID string, g Group, w Wire, log *slog.Logger, forgot func(Lease) error) (*Member, error) {
 	m := &Member{path: path, wire: w, log: log, forgot: forgot,
 		machine: Machine{Me: me, BootID: bootID, Group: g, NewID: func() string { return strings.ToLower(rand.Text()) }}}
+	m.alone = len(m.machine.others()) == 0
 	s := &m.machine.State
 	err := durable.ReadJSON(path, s)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -240,8 +242,9 @@ func (m *Member) Down() string {
 	return m.wire.Down()
 }
 
-// Alone says whether there is nobody to ask.
-func (m *Member) Alone() bool { return len(m.machine.others()) == 0 }
+// Alone says whether there is nobody to ask. It takes no lock, so it reads nothing in machine: Machine.Do writes all of
+// it back when a change can't be written down.
+func (m *Member) Alone() bool { return m.alone }
 
 // View is what the member knows now. It never waits.
 func (m *Member) View() View { return *m.view.Load() }

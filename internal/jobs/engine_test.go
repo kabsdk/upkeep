@@ -200,7 +200,11 @@ func (f *fakeCommands) Reboot(context.Context) (bool, error) {
 	return true, f.unsure
 }
 
-func (f *fakeCommands) GoingDown(context.Context) bool { return f.goingDown }
+func (f *fakeCommands) GoingDown(context.Context) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.goingDown
+}
 
 // steps are the steps of the commands that ran, in order, with the exit codes that aren't 0.
 func (f *fakeCommands) steps() string {

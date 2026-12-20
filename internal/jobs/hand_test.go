@@ -143,7 +143,9 @@ func TestByHandCutShort(t *testing.T) {
 	}{
 		{"nobody answers", Take, func(_ *testing.T, n *network, _ *member) { n.all[1].down() }, Deferred,
 			"the machine doesn't have the lease: app02.example.com didn't answer", ""},
-		{"a peer isn't healthy", Take, func(_ *testing.T, _ *network, m *member) { m.cmds.exits["peer app02"] = []int{1} }, Deferred,
+		{"a peer isn't healthy", Take, func(_ *testing.T, _ *network, m *member) {
+			m.cmds.set(func(f *fakeCommands) { f.exits["peer app02"] = []int{1} })
+		}, Deferred,
 			"the machine doesn't have the lease: the peer check of app02.example.com didn't pass: command 01, /peer app02.example.com: exit code 1", ""},
 		{"taking it is aborted", Take, func(t *testing.T, _ *network, m *member) {
 			time.Sleep(500 * time.Millisecond)

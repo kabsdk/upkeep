@@ -27,6 +27,9 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
   after the agent's.
 - A schedule that starts in the very minute that an agent's `remote_limit` opens is a warning: an agent whose clock is a
   moment behind the server's refuses it.
+- Fixed: a data race in the agent. Whether its group has other members was read without a lock, while a lease message
+  that couldn't be written down was being undone. It read the same members it was given, so nothing went wrong; it is
+  now known once, when the agent starts. The tests run clean under Go's race detector.
 
 - Upkeep is installed from files, and doesn't know what writes them. The Ansible collection is gone; the systemd units
   and the needrestart setting are in `dist/`. The website's guide says which files go where, with which owner and mode.

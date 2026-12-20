@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -15,17 +16,29 @@ import (
 	"github.com/kabsdk/upkeep/internal/runner"
 )
 
-// post keeps what a member sends.
+// post keeps what a member sends. Member.Run sends from its own goroutine, as the agent's wire is used.
 type post struct {
+	mu   sync.Mutex
 	sent []Message
 	down string
 }
 
-func (p *post) Send(m Message) { p.sent = append(p.sent, m) }
-func (p *post) Down() string   { return p.down }
+func (p *post) Send(m Message) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.sent = append(p.sent, m)
+}
+
+func (p *post) Down() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.down
+}
 
 // kinds are the messages since the last time, such as "ask app02".
 func (p *post) kinds() (all []string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	for _, m := range p.sent {
 		to, _, _ := strings.Cut(m.To, ".")
 		all = append(all, string(m.Kind)+" "+to)
@@ -38,7 +51,7 @@ var pair = Group{Members: []string{"app01.example.com", "app02.example.com"}, Bl
 
 func join(t *testing.T, path, me, boot string, g Group, p *post) (*Member, error) {
 	t.Helper()
-	return Join(path, me, boot, g, p, slog.New(slog.DiscardHandler), func(l Lease) error { p.sent = append(p.sent, Message{Kind: "forgot", Lease: l}); return nil })
+	return Join(path, me, boot, g, p, slog.New(slog.DiscardHandler), func(l Lease) error { p.Send(Message{Kind: "forgot", Lease: l}); return nil })
 }
 
 func TestMember(t *testing.T) {
