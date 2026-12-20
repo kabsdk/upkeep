@@ -93,3 +93,56 @@ func TestSQLStore(t *testing.T) {
 		t.Error("a database of another format was opened")
 	}
 }
+
+// The last run of each job is its latest that has ended, in the database as in memory: a run's job is its name without
+// the number, also when the name has digits of its own.
+func TestLastRuns(t *testing.T) {
+	st, err := OpenStore(filepath.Join(t.TempDir(), DBFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for _, s := range []Store{st, NewMemoryStore()} {
+		for _, r := range []struct {
+			agent, run string
+			at         int64
+			result     string
+		}{
+			{"a.example.com", "patch-1", 1, "failed"},
+			{"a.example.com", "patch-2", 3, "succeeded"},
+			{"a.example.com", "patch-3", 5, ""}, // running
+			{"a.example.com", "find-updates-9", 2, "nothing to do"},
+			{"a.example.com", "ipv6-check-10", 4, "deferred"},
+			{"a.example.com", "ipv6-check-9", 1, "succeeded"},
+			{"b.example.com", "patch-7", 9, "succeeded"},
+		} {
+			msgs := []*upkeepv1.RunMsg{event(r.at, "started", "")}
+			if r.result != "" {
+				msgs = append(msgs, event(r.at, "ended", r.result))
+			}
+			if _, err := s.Add(r.agent, r.run, 1, msgs); err != nil {
+				t.Fatal(err)
+			}
+		}
+		last, err := s.LastRuns("a.example.com")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]string{}
+		for _, r := range last {
+			got[r.Run] = r.Result
+		}
+		if len(got) != 3 || got["patch-2"] != "succeeded" || got["find-updates-9"] != "nothing to do" || got["ipv6-check-10"] != "deferred" {
+			t.Errorf("%T: %v", s, got)
+		}
+		// Only those that ended so.
+		if last, err = s.LastRuns("a.example.com", "failed", "succeeded"); err != nil || len(last) != 2 {
+			t.Errorf("%T, failed or succeeded: %v %v", s, last, err)
+		}
+		for _, r := range last {
+			if r.Run != "patch-2" && r.Run != "ipv6-check-9" {
+				t.Errorf("%T, failed or succeeded: %v", s, r)
+			}
+		}
+	}
+}

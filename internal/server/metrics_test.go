@@ -36,7 +36,7 @@ upkeep_server_written_timestamp_seconds{server="upkeep.example.com"} 1797588000.
 # TYPE upkeep_schedule_blocked_since_timestamp_seconds gauge
 upkeep_schedule_blocked_since_timestamp_seconds{server="upkeep.example.com",schedule="lb-nightly",upkeep_job="patch",agent="lb01.example.com"} 1797584400.5
 upkeep_schedule_blocked_since_timestamp_seconds{server="upkeep.example.com",schedule="lb-nightly",upkeep_job="patch",agent="lb02.example.com"} 1797584400.5
-# HELP upkeep_certificate_expiry_timestamp_seconds When the certificate of this use, which the program read when it started, expires.
+# HELP upkeep_certificate_expiry_timestamp_seconds When the certificate of this use, as the program has it now, expires.
 # TYPE upkeep_certificate_expiry_timestamp_seconds gauge
 upkeep_certificate_expiry_timestamp_seconds{use="server"} 1829124000
 `

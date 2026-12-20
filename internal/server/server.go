@@ -71,17 +71,23 @@ type Server struct {
 	// Where the server writes its metrics, or nowhere if it is empty (UseMetricsFile), and a poke to write them soon.
 	metricsFile string
 	metricsPoke chan struct{}
+	in          *signIn // how people sign in to the page, if they can
 
-	mu       sync.Mutex
-	ca       *identity.CA
-	stamps   [2]stamp // of the CA and the CRL, when they were read
-	sessions map[string]*session
-	lost     map[string]unanswered   // by agent
-	names    map[string]*name        // what the server knows of each name that has connected
-	configs  map[string]*AgentConfig // what each agent last said of its config
-	said     map[string]string       // why the server has nothing of an agent's config, when it knows
-	marks    map[string]bool         // whether the agent marks the runs of upkeep unblock (decision 44)
-	refused  struct {
+	mu      sync.Mutex
+	ca      *identity.CA
+	started time.Time            // when New made it
+	gone    map[string]time.Time // when each agent's stream ended, since the server started
+	stamps  [2]stamp             // of the CA and the CRL, when they were read
+	people  *peopleCert          // the people port's own certificate, if people.tls names one
+	// The stamps of people.tls's files when they had a certificate that wasn't good yet, which is said once.
+	peopleSoon [2]stamp
+	sessions   map[string]*session
+	lost       map[string]unanswered   // by agent
+	names      map[string]*name        // what the server knows of each name that has connected
+	configs    map[string]*AgentConfig // what each agent last said of its config
+	said       map[string]string       // why the server has nothing of an agent's config, when it knows
+	marks      map[string]bool         // whether the agent marks the runs of upkeep unblock (decision 44)
+	refused    struct {
 		since     time.Time
 		n, unsaid int
 	}
@@ -120,15 +126,62 @@ type files struct {
 	stamps [2]stamp
 	cert   *x509.Certificate
 	key    *ecdsa.PrivateKey
+	secret string // the sign-in's client secret, if it has one
+	people *peopleCert
 }
 
-// load reads the server's files, as f checks them: the CA, the CRL, the server's certificate and its key. Each problem is
-// said at its key in the config. missing are those of them that aren't there.
+// peopleCert is the people port's own certificate, as people.tls names it, and when its files were read.
+type peopleCert struct {
+	cert   tls.Certificate
+	stamps [2]stamp
+}
+
+// readPeopleCert reads the people port's certificate and its key, as f checks them, and checks that one is for the
+// other. Whether the certificate is good now is peopleDates': only browsers use it, so one that has expired doesn't
+// keep the server from serving agents.
+func readPeopleCert(t *PeopleTLS, f agentconfig.Files, now time.Time) (*peopleCert, string, error) {
+	var stamps [2]stamp
+	for i, path := range []string{t.Cert, t.Key} {
+		if fi, err := os.Stat(path); err == nil {
+			stamps[i] = stamp{fi.ModTime(), fi.Size()}
+		}
+	}
+	cert, err := f.ReadFile(t.Cert)
+	if err != nil {
+		return nil, "cert", err
+	}
+	key, err := f.ReadKey(t.Key)
+	if err != nil {
+		return nil, "key", err
+	}
+	pair, err := tls.X509KeyPair(cert, key)
+	if err != nil {
+		return nil, "cert", fmt.Errorf("it and %s aren't a certificate and its key, in PEM: %w", t.Key, err)
+	}
+	return &peopleCert{cert: pair, stamps: stamps}, "", nil
+}
+
+// peopleDates says why the people port's certificate isn't good now, if it isn't.
+func peopleDates(leaf *x509.Certificate, now time.Time) error {
+	switch {
+	case now.Before(leaf.NotBefore):
+		return fmt.Errorf("it is good only from %s", leaf.NotBefore.UTC().Format(time.DateTime+" MST"))
+	case !now.Before(leaf.NotAfter):
+		return fmt.Errorf("it expired on %s", leaf.NotAfter.UTC().Format(time.DateTime+" MST"))
+	}
+	return nil
+}
+
+// load reads the server's files, as f checks them: the CA, the CRL, the server's certificate and its key, and the
+// sign-in's client secret. Each problem is said at its key in the config. missing are those of them that aren't there.
 func load(cfg *Config, f agentconfig.Files, now time.Time) (l files, problems, missing []string) {
 	problem := func(key, path string, err error) {
-		msg := fmt.Sprintf("tls.%s: %v", key, err)
+		if !strings.Contains(key, ".") {
+			key = "tls." + key
+		}
+		msg := fmt.Sprintf("%s: %v", key, err)
 		if !strings.Contains(msg, path) {
-			msg = fmt.Sprintf("tls.%s: %s: %v", key, path, err)
+			msg = fmt.Sprintf("%s: %s: %v", key, path, err)
 		}
 		if errors.Is(err, agentconfig.ErrNotExist) {
 			missing = append(missing, msg)
@@ -159,6 +212,21 @@ func load(cfg *Config, f agentconfig.Files, now time.Time) (l files, problems, m
 		problem("key", cfg.TLS.Key, err)
 	} else if l.cert != nil && !l.key.PublicKey.Equal(l.cert.PublicKey) {
 		problem("cert", cfg.TLS.Cert, fmt.Errorf("it is for another key than the one in %s", cfg.TLS.Key))
+	}
+	if cfg.People != nil && cfg.People.TLS != nil {
+		p, which, err := readPeopleCert(cfg.People.TLS, f, now)
+		if err != nil {
+			problem("people.tls."+which, map[string]string{"cert": cfg.People.TLS.Cert, "key": cfg.People.TLS.Key}[which], err)
+		}
+		l.people = p
+	}
+	if cfg.People != nil && cfg.People.SignIn != nil {
+		path := cfg.People.SignIn.ClientSecretFile
+		if data, err := f.ReadKey(path); err != nil {
+			problem("people.sign_in.client_secret_file", path, err)
+		} else if l.secret = strings.TrimSpace(string(data)); l.secret == "" || strings.ContainsAny(l.secret, "\r\n") {
+			problem("people.sign_in.client_secret_file", path, errors.New("it isn't the client's secret on one line"))
+		}
 	}
 	return l, problems, missing
 }
@@ -205,11 +273,20 @@ func New(cfg *Config, f agentconfig.Files, log *slog.Logger) (*Server, error) {
 	}
 	s := &Server{cfg: cfg, files: f, log: log, now: now, agents: map[string]bool{}, every: 30 * time.Second, hello: helloWithin,
 		store: NewMemoryStore(), loc: time.Local, zone: zone.Name(), configs: map[string]*AgentConfig{}, said: map[string]string{},
-		marks: map[string]bool{}, metricsPoke: make(chan struct{}, 1),
+		marks: map[string]bool{}, metricsPoke: make(chan struct{}, 1), started: now(), gone: map[string]time.Time{},
 		ca: l.ca, stamps: l.stamps, sessions: map[string]*session{}, names: map[string]*name{}, lost: map[string]unanswered{},
-		cert: tls.Certificate{Certificate: [][]byte{l.cert.Raw}, PrivateKey: l.key, Leaf: l.cert}}
+		cert: tls.Certificate{Certificate: [][]byte{l.cert.Raw}, PrivateKey: l.key, Leaf: l.cert}, people: l.people}
 	for _, a := range cfg.Agents {
 		s.agents[a] = true
+	}
+	if cfg.People != nil && cfg.People.SignIn != nil {
+		s.in = newSignIn(cfg.People.SignIn, l.secret, log, now)
+	}
+	if l.people != nil {
+		if err := peopleDates(l.people.cert.Leaf, now()); err != nil {
+			log.Error("people.tls.cert: "+err.Error()+"; browsers refuse it, and the people port shows it until it is renewed",
+				"key", "people.tls.cert")
+		}
 	}
 	s.sched = newScheduler(s, s.store, log, now, s.loc)
 	s.sched.zone = s.zone
@@ -540,6 +617,7 @@ func (s *Server) close(sess *session, err error) {
 	s.mu.Lock()
 	if s.sessions[sess.name] == sess {
 		delete(s.sessions, sess.name)
+		s.gone[sess.name] = s.now()
 	}
 	s.mu.Unlock()
 	sess.end(nil)
@@ -553,6 +631,17 @@ func (s *Server) close(sess *session, err error) {
 		why = "the connection ended"
 	}
 	s.log.Info(fmt.Sprintf("%s's stream ended: %s", sess.name, why), "agent", sess.name, "why", why)
+}
+
+// lostSince is since when an agent has had no stream, in Unix milliseconds: when its last one ended, or when the server
+// started.
+func (s *Server) lostSince(agent string) int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if t, ok := s.gone[agent]; ok {
+		return t.UnixMilli()
+	}
+	return s.started.UnixMilli()
 }
 
 // relay passes a lease message on to the agent it is for, if that one is connected. Otherwise it is dropped: the protocol
@@ -641,6 +730,7 @@ func (s *Server) look() {
 			s.log.Info(fmt.Sprintf("read the CA and the CRL again; they revoke %s", count(ca.Revoked(), "certificate")), "revoked", ca.Revoked())
 		}
 	}
+	s.lookPeople()
 	s.mu.Lock()
 	all := make([]*session, 0, len(s.sessions))
 	for _, sess := range s.sessions {
@@ -653,6 +743,69 @@ func (s *Server) look() {
 			s.log.Warn(fmt.Sprintf("ended the stream of %s, as its certificate isn't good any more", sess.name), "agent", sess.name, "error", err)
 		}
 	}
+}
+
+// lookPeople reads the people port's certificate again if its files changed, such as when it was renewed. One that
+// can't be used is said once, and the port goes on with the one it had.
+func (s *Server) lookPeople() {
+	if s.cfg.People == nil || s.cfg.People.TLS == nil {
+		return
+	}
+	t := s.cfg.People.TLS
+	var now [2]stamp
+	for i, path := range []string{t.Cert, t.Key} {
+		if fi, err := os.Stat(path); err == nil {
+			now[i] = stamp{fi.ModTime(), fi.Size()}
+		}
+	}
+	s.mu.Lock()
+	old := s.people
+	s.mu.Unlock()
+	if old != nil && now == old.stamps {
+		return
+	}
+	p, which, err := readPeopleCert(t, s.files, s.now())
+	if err == nil && s.now().Before(p.cert.Leaf.NotBefore) {
+		// Good only from a little later, as when the CA's clock is ahead: it is read again at each look until then, and
+		// said once.
+		s.mu.Lock()
+		said := s.peopleSoon == now
+		s.peopleSoon = now
+		s.mu.Unlock()
+		if !said {
+			s.log.Warn("people.tls changed to a certificate that is good only from "+p.cert.Leaf.NotBefore.UTC().Format(time.DateTime+" MST")+
+				"; the people port goes on with the one it had until then", "key", "people.tls.cert")
+		}
+		return
+	}
+	if err == nil {
+		which, err = "cert", peopleDates(p.cert.Leaf, s.now())
+	}
+	if err != nil {
+		s.mu.Lock()
+		if s.people != nil {
+			s.people = &peopleCert{cert: s.people.cert, stamps: now} // said once, until they change again
+		}
+		s.mu.Unlock()
+		s.log.Error("people.tls changed, and can't be used; the people port goes on with the certificate it had",
+			"key", "people.tls."+which, "error", err)
+		return
+	}
+	s.mu.Lock()
+	s.people = p
+	s.mu.Unlock()
+	s.log.Info(fmt.Sprintf("read the people port's certificate again; it is good until %s", p.cert.Leaf.NotAfter.UTC().Format(time.DateTime+" MST")))
+	s.metricsChanged()
+}
+
+// peopleCertificate is the certificate that the people port shows: its own, or the server's.
+func (s *Server) peopleCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.people != nil {
+		return &s.people.cert, nil
+	}
+	return &s.cert, nil
 }
 
 // report says what was dropped since the last time, and how many connections were refused without a word.

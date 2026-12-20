@@ -319,9 +319,12 @@ tests:
                 lease. If it is gone for good: sudo upkeep lease forget db01 on each machine that said yes, and take it
                 out of the group's members.
 
-  # web01's connection certificate expires 31 days after the start, and its CA's and the server's on patch01 32 days after.
+  # web01's connection certificate expires 31 days after the start, and its CA's and the server's on patch01 32 days after;
+  # the people port's on patch01 15 days after, which is in time until 14 days are left.
   - interval: 1d
     input_series:
+      - series: upkeep_certificate_expiry_timestamp_seconds{instance="patch01", use="people"}
+        values: 1296000x5
       - series: upkeep_certificate_expiry_timestamp_seconds{instance="web01", use="connection"}
         values: 2678400x5
       - series: upkeep_certificate_expiry_timestamp_seconds{instance="web01", use="ca"}
@@ -333,6 +336,13 @@ tests:
       - eval_time: 2d
         alertname: UpkeepCertificateExpires
         exp_alerts:
+          - exp_labels: {severity: warning, instance: patch01, use: people}
+            exp_annotations:
+              summary: The people certificate of patch01 expires in 13d 0h 0m 0s
+              description: >-
+                This is the certificate that browsers see on the Upkeep server's people port, people.tls in its
+                server.yaml. Renew it as it was set up: the server reads it again within a minute of a change, without
+                a restart. If this stays, the server's log says why it didn't take the new one.
           - exp_labels: {severity: warning, instance: web01, use: connection}
             exp_annotations:
               summary: The connection certificate of web01 expires in 29d 0h 0m 0s
@@ -343,6 +353,13 @@ tests:
       - eval_time: 3d
         alertname: UpkeepCertificateExpires
         exp_alerts:
+          - exp_labels: {severity: warning, instance: patch01, use: people}
+            exp_annotations:
+              summary: The people certificate of patch01 expires in 12d 0h 0m 0s
+              description: >-
+                This is the certificate that browsers see on the Upkeep server's people port, people.tls in its
+                server.yaml. Renew it as it was set up: the server reads it again within a minute of a change, without
+                a restart. If this stays, the server's log says why it didn't take the new one.
           - exp_labels: {severity: warning, instance: web01, use: connection}
             exp_annotations:
               summary: The connection certificate of web01 expires in 28d 0h 0m 0s

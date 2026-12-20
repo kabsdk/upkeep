@@ -27,6 +27,19 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
   after the agent's.
 - A schedule that starts in the very minute that an agent's `remote_limit` opens is a warning: an agent whose clock is a
   moment behind the server's refuses it.
+- A page on the people port (decision 46): the agents, with search and a filter by each column's values; an agent with
+  its jobs and runs; a run with its steps and its output, live while it runs, opening at the step that failed; the
+  groups, with what runs now. It changes nothing yet. People sign in with OIDC (`people.sign_in` in `server.yaml`: the
+  provider, the client, a file with its secret, the page's address, and the groups that give each role); a session can
+  only look, whatever the role, and lasts 12 hours; signing out also ends the runs it follows. `people.tls` gives the
+  people port a certificate that browsers can check, read again when it changes; its expiry is a metric
+  (`use="people"`), and `UpkeepCertificateExpires` warns at 14 days left. `GET /api/v1/me` and `GET /api/v1/groups` are
+  new, and `GET /api/v1/agents` says each agent's status (lost and since when, running or online), group, version, what
+  runs now and its last run: a failed, blocked or deferred run stays the last until its job passes; an aborted run
+  doesn't end that. `upkeepctl agents`
+  prints the same status. `check-config` says how people sign in, and whether the server's user can read the client's
+  secret. The help text of `upkeep_certificate_expiry_timestamp_seconds` now says "as the program has it now", in the
+  agent and the server alike: upgrade both on the server's machine together.
 - Fixed: a data race in the agent. Whether its group has other members was read without a lock, while a lease message
   that couldn't be written down was being undone. It read the same members it was given, so nothing went wrong; it is
   now known once, when the agent starts. The tests run clean under Go's race detector.

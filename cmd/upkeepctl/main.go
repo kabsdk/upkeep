@@ -28,7 +28,7 @@ import (
 )
 
 const usage = `Usage:
-  upkeepctl agents                                   the agents, and whether each is connected
+  upkeepctl agents                                   the agents: lost, running or online
   upkeepctl runs AGENT                               an agent's runs, the latest first
   upkeepctl run AGENT JOB --reason TEXT [--detach]   ask the agent to run a job, and follow it
   upkeepctl watch AGENT RUN                          follow a run, such as patch-15, from its start
@@ -52,7 +52,8 @@ const usage = `Usage:
 
 Where the server is, and how upkeepctl knows it:
   UPKEEP_SERVER       https://patch01.example.com, or https://host:port (default: what ~/.config/upkeep/server says)
-  UPKEEP_CA           the CA's certificate, to check the server's (default ~/.config/upkeep/ca.pem)
+  UPKEEP_CA           the CA's certificate, to check the server's (default ~/.config/upkeep/ca.pem; without
+                      it, the system's CAs check it, as for a server with people.tls)
   UPKEEP_TOKEN_FILE   the API token, in a file only you can read (default ~/.config/upkeep/token)
 
 run exits 0 when the run succeeded, had nothing to do, or waits for a reboot, and 1 otherwise.
@@ -165,6 +166,7 @@ func parse(fs *flag.FlagSet, args []string) ([]string, error) {
 type client struct {
 	base  string
 	token string
+	ca    string // the file with the CA that checks the server's certificate, if there is one
 	http  *http.Client
 }
 
@@ -206,8 +208,10 @@ func newClient() (*client, error) {
 		}
 	} else if os.Getenv("UPKEEP_CA") != "" {
 		return nil, err
+	} else {
+		ca = "" // the system's CAs check it
 	}
-	return &client{base: base, token: secret, http: &http.Client{Transport: &http.Transport{TLSClientConfig: cfg,
+	return &client{base: base, token: secret, ca: ca, http: &http.Client{Transport: &http.Transport{TLSClientConfig: cfg,
 		ResponseHeaderTimeout: 60 * time.Second}}}, nil
 }
 
@@ -241,6 +245,12 @@ func (c *client) do(method, path string, body io.Reader) (*http.Response, error)
 		req.Header.Set("Content-Type", "application/json")
 	}
 	resp, err := c.http.Do(req)
+	if unknown := (x509.UnknownAuthorityError{}); err != nil && c.ca != "" && errors.As(err, &unknown) {
+		// The CA alone checks the server, so that no other can stand in for it; a server with people.tls has a certificate
+		// from another.
+		return nil, fmt.Errorf("%w: the server's certificate isn't from the CA in %s. If the server has people.tls, its "+
+			"certificate is from a CA that the system knows: remove %s, or set UPKEEP_CA to that CA's certificate", err, c.ca, c.ca)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -293,9 +303,14 @@ func (c *client) agents(stdout io.Writer) error {
 		return err
 	}
 	for _, a := range r.Agents {
-		state := "not connected"
-		if a.Connected {
-			state = "connected"
+		state := a.Status
+		switch {
+		case state == "": // a server from before the page says only whether it is connected
+			state = map[bool]string{true: "online", false: "lost"}[a.Connected]
+		case a.Status == "running" && a.Running != nil:
+			state += " " + a.Running.Run
+		case a.Status == "lost" && a.LostSince > 0:
+			state += " since " + time.UnixMilli(a.LostSince).Local().Format(time.DateTime)
 		}
 		fmt.Fprintf(stdout, "%-40s %s\n", a.Name, state)
 	}

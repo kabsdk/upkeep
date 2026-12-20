@@ -41,13 +41,14 @@ wrong. Only if that is clearly better than a playbook does the rest follow.
 | 10b | Installed from files | Upkeep doesn't know what writes its files (decision 18): the collection is gone, and the units are in `dist/`. `upkeep-ca` is the CA, and `certificates --install` on each machine checks what it signed, with the CA and the CRL, before it puts any in place (decision 38). The container trial installs from files. In the lab |
 | 11 | Schedules | The schedules document with revisions, exact times and time windows, a wait between two agents, schedule runs, stopping when an agent fails (decision 23); made with `upkeepctl` and the API. How the server runs them, and what the agent says of its config for that, is decision 44. In the lab: lbint's nightly patch, since 19 December 2026 |
 | 11b | Schedule alerts | The Upkeep server's metrics, for node_exporter: blocked schedules, the file's time and the server's certificate, and their alerts; a warning for a start in the minute that an agent's `remote_limit` opens (decision 45). In the lab since 19 December 2026 |
-| 12 | A page to look at | The list of agents and groups, a run with its output. It changes nothing yet |
+| 12 | A page to look at | The list of agents and groups, a run with its output, live. It changes nothing yet. People sign in with OIDC, and a session can only look (decision 46) |
+| 12b | The agent's state on the server | The agent tells the server whether it is blocked, has a reboot pending, or holds the lease, so the page shows the spec's statuses |
 | 13 | Packages and install | `.rpm` and `.deb` packages with the programs, their units and users, and an install test on AlmaLinux and Ubuntu |
 | 14 | The lab | The ldap group and the single machines, then k3s and Ceph as one group, and storage01 |
 
 ## Later
 
-The rest of the UI: OIDC sign-in and the second factor, run now and abort, the schedule
+The rest of the UI: the second factor, run now and abort, the schedule
 editor, facts before and after, the activity feed, search in a year of output. Revocation in
 full (decision 16), the agent updating itself (open question 1), publishing the
 documentation on GitHub Pages.

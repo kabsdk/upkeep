@@ -1407,3 +1407,94 @@ The first schedule in the lab showed two things that the server should say itsel
     Prometheus expects, and one ends when that agent's success clears its part.
   - Starting a moment after the minute, by the server's own choice: it would hide what
     the agent would do with a clock that is further off.
+
+### 46. The page, and how people sign in to it before the second factor
+
+Decided by Claude, 20 December 2026, as the owner asked.
+
+The Upkeep server serves a page on the people port: the agents, the groups, and each run
+with its output, live while it runs. It changes nothing yet.
+
+- **People sign in with OIDC, now, as decision 19 says.** The roadmap had OIDC later, but
+  a page needs a way in, and an API token kept in a browser is the credential decision 19
+  gives programs, not people. `people.sign_in` in `server.yaml` names the provider, the
+  client, a file with its secret, the page's address and the groups that give each role.
+  The flow is the authorization code flow with PKCE, a state and a nonce; the ID token is
+  checked by issuer, audience, expiry, nonce and signature, with the keys that the
+  provider's discovery document names. Somebody in none of the groups can't sign in.
+  - **Why the groups from the user info too:** Authelia, which the lab has, gives the ID
+    token only the standard claims unless it is told otherwise; the user info has the
+    groups. The user info counts only if it is for the same subject as the ID token.
+  - **Why the provider is read in the background at start, and again at a sign-in if it
+    failed:** the server serves agents, and their lease, while the provider is down, and
+    its log says at once whether people can sign in. A failure stands for ten seconds, so
+    that visitors can't make the server ask the provider again and again. The log says
+    whether the issuer differs from what the provider calls itself, or what it answered,
+    in short; a visitor only reads that the server can't use the provider now.
+  - **Why nothing is kept for a sign-in on its way:** whoever reaches the port could
+    otherwise fill that memory, and shut out everybody's sign-in. The browser's cookie
+    (`__Host-upkeep-sign-in`) has the state, when it ends and where on the page it goes
+    back to, under an HMAC with a key the server makes when it starts; the nonce and the
+    PKCE verifier are HMACs of the state. The provider takes a code once, and without the
+    verifier a stolen code is no use.
+  - **Who a person is:** the provider's subject, which the audit log says beside their
+    user name or address, as those may change. A person has at most 20 sessions; a 21st
+    ends their oldest, and at 10,000 in all a new one ends the oldest of all, so a sign-in
+    is never refused for being one too many.
+  - **The page's address,** `people.sign_in.url`, is where the provider sends browsers
+    back. A browser that came by another name is sent there first, once, as its cookie has
+    to be there. Its port may differ from `people.listen`'s, as a proxy in front may have
+    the page on another; `check-config` warns when it does.
+- **A session can only look.** Every change on the API refuses a session, whatever its
+  role, and says to use `upkeepctl` with an API token. The page can't change anything
+  until it asks for a second factor, so there is nothing for a forged request to do, and
+  no CSRF token yet.
+- **Sessions are in the server's memory,** for 12 hours at most, by the SHA-256 of a
+  random cookie (`__Host-upkeep`: Secure, HttpOnly, SameSite=Lax). A restarted server
+  signs everybody out. Signing out ends the session at once, and a run followed with it
+  stops within 30 seconds; so does one followed with an API token when the token expires.
+- **A certificate that browsers can check.** The people port shows the server's own
+  certificate unless `people.tls` names another and its key, such as one from the
+  organisation's web CA; the server reads them again when they change, so a renewal needs
+  no restart, and its metrics say when it expires. One that has expired is a warning, and
+  the port shows it until it is renewed: only browsers use it, and the server goes on
+  serving agents, as it does while the provider is down. People must not add the Upkeep CA to
+  their browsers: it isn't limited to some names, so its key could then sign for any site
+  they use, the provider's sign-in page among them. A proxy in front, with the
+  organisation's certificate, that checks the server's with the Upkeep CA, does as well.
+- **The page is in the program:** one HTML file, its script and its style, read from the
+  same API as `upkeepctl`, so the logic stays behind the API. It loads nothing from
+  elsewhere (a strict Content-Security-Policy says so), uses the system's fonts, and writes
+  what agents and scripts say as text, never as HTML.
+- **What an agent's status is, for now:** only what the server knows for sure: lost (not
+  connected, since when), running (its latest run hasn't ended), or online, with its last
+  run beside it, green or red. The last run is, of each job's last run that passed,
+  failed, was blocked or was deferred, the newest that didn't pass, or else the newest run,
+  as the spec says, so that a check that passed later doesn't hide a failed patch, and an
+  aborted run of the job doesn't either. Blocked, reboot pending and the rest of the
+  spec's statuses need the agent to tell the server its state; that is the next piece of
+  work, so the page claims nothing that it can't back up.
+- **A group** is as its members say in their configs: its members are as most of them
+  say. When they don't all agree, every member is named with what its own config says,
+  also one that a config names and that says it is in no group, or in another, as they
+  refuse each other the lease.
+- **The page says when it is old.** It looks again every 15 seconds; when that fails, it
+  says since when it shows what it shows, and when the session is gone, it stops and asks
+  to sign in again.
+- **Rejected:**
+  - An API token typed into the page and kept in the browser: decision 19, and a script
+    in the page could read it.
+  - Sessions in the database: a restart that signs people out costs a sign-in, and a
+    table of sessions is one more thing to keep safe.
+  - Pages made by the server from templates: the page would then not be a client of the
+    API like `upkeepctl`, and logic would creep into the server's HTML.
+  - A web font: it would come from elsewhere, or under a licence that isn't on the list.
+  - Sign-ins on their way in the server's memory, with a limit: anybody could use up the
+    limit, and nobody could sign in.
+  - Telling people to trust the Upkeep CA in their browsers: see above.
+  - Strict-Transport-Security: it would hold for every port of the page's name, for a
+    year, in every browser that opened the page, and nothing on the server could undo it;
+    the cookies are Secure and the port speaks only HTTPS, so it would add little.
+  - `upkeepctl` trusting the system's CAs beside `ca.pem`: any CA that the system knows
+    could then stand in for the server. It refuses, and says to remove `ca.pem` when the
+    server has `people.tls`.

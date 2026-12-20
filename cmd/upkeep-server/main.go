@@ -149,8 +149,12 @@ func daemon(ctx context.Context, path string, files agentconfig.Files, log *slog
 		}
 		return fmt.Errorf("people.listen: %w", err)
 	}
+	signIn := "none"
+	if cfg.People.SignIn != nil {
+		signIn = cfg.People.SignIn.Issuer
+	}
 	log.Info("the Upkeep server is up", "name", cfg.Name, "listen", l.Addr().String(), "people", pl.Addr().String(),
-		"agents", len(cfg.Agents), "tokens", len(cfg.People.Tokens), "version", version.Version)
+		"agents", len(cfg.Agents), "tokens", len(cfg.People.Tokens), "sign_in", signIn, "version", version.Version)
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	people := make(chan error, 1)
@@ -258,7 +262,14 @@ func checkConfig(path string, files agentconfig.Files, stdin io.Reader, stdout, 
 				warnings = append(warnings, fmt.Sprintf("there is no user %s, which the service runs as: make it, a system user "+
 					"and group with no shell and no home", server.User))
 			} else {
-				problems = append(problems, a.cannotRead(path, c.TLS.CA, c.TLS.CRL, c.TLS.Cert, c.TLS.Key)...)
+				read := []string{path, c.TLS.CA, c.TLS.CRL, c.TLS.Cert, c.TLS.Key}
+				if p := c.People; p != nil && p.TLS != nil {
+					read = append(read, p.TLS.Cert, p.TLS.Key)
+				}
+				if p := c.People; p != nil && p.SignIn != nil {
+					read = append(read, p.SignIn.ClientSecretFile)
+				}
+				problems = append(problems, a.cannotRead(read...)...)
 			}
 		}
 	}
@@ -279,6 +290,14 @@ func checkConfig(path string, files agentconfig.Files, stdin io.Reader, stdout, 
 	fmt.Fprintf(stdout, "  agents  %d\n", len(c.Agents))
 	if !until.IsZero() {
 		fmt.Fprintf(stdout, "  cert    good until %s\n", until.Local().Format(time.DateTime))
+	}
+	if p := c.People; p != nil {
+		fmt.Fprintf(stdout, "  people  on %s, %d tokens\n", p.Listen, len(p.Tokens))
+		if p.SignIn != nil {
+			fmt.Fprintf(stdout, "  page    sign-in with %s, at %s\n", p.SignIn.Issuer, p.SignIn.URL)
+		} else {
+			fmt.Fprintf(stdout, "  page    nobody can sign in: no people.sign_in\n")
+		}
 	}
 	printWarnings(stderr, warnings)
 	return 0

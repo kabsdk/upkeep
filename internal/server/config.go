@@ -2,17 +2,20 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"net"
+	"net/url"
 	"path"
 	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
 
@@ -42,10 +45,45 @@ type Config struct {
 	People *People `yaml:"people"`
 }
 
-// People is the port for people: HTTPS with the server's certificate, and an API token for each program that uses it.
+// People is the port for people: HTTPS with the server's certificate, an API token for each program that uses it, and
+// the page, which people sign in to with OIDC.
 type People struct {
-	Listen string  `yaml:"listen"` // host:port; ":443" unless it says otherwise
-	Tokens []Token `yaml:"tokens"`
+	Listen string `yaml:"listen"` // host:port; ":443" unless it says otherwise
+	// A certificate that browsers can check, such as one from the organisation's own web CA, and its key. Without it, the
+	// port has the server's certificate, which only programs given the Upkeep CA, such as upkeepctl, can check.
+	TLS    *PeopleTLS `yaml:"tls"`
+	Tokens []Token    `yaml:"tokens"`
+	// How people sign in to the page with a browser. Without it, the page says that nobody can.
+	SignIn *SignIn `yaml:"sign_in"`
+}
+
+// SignIn is how people sign in to the page: OIDC, with the role that the groups they are in give them (decision 19).
+type SignIn struct {
+	Issuer   string `yaml:"issuer"`    // the OIDC provider, https://, as its discovery document names itself
+	ClientID string `yaml:"client_id"` // the Upkeep server's, at the provider
+	// A file with the client's secret, which only the server's user may read, as its key; /etc/upkeep/sign-in.secret
+	// unless it says otherwise.
+	ClientSecretFile string `yaml:"client_secret_file"`
+	// The page's address as browsers reach it, https://name or https://name:port. The provider sends them back to
+	// URL/sign-in/done, which it has to know as the client's redirect URI.
+	URL string `yaml:"url"`
+	// The ID token's claim with the groups that someone is in; groups unless it says otherwise.
+	GroupsClaim string `yaml:"groups_claim"`
+	Roles       Roles  `yaml:"roles"`
+}
+
+// Roles are the groups whose members have each role. Somebody in none of them can't sign in.
+type Roles struct {
+	Viewer   []string `yaml:"viewer"`
+	Operator []string `yaml:"operator"`
+	Admin    []string `yaml:"admin"`
+}
+
+// PeopleTLS is the people port's own certificate. The server reads the files again when they change, so a renewed
+// certificate needs no restart.
+type PeopleTLS struct {
+	Cert string `yaml:"cert"` // the certificate, then any intermediate ones, in PEM
+	Key  string `yaml:"key"`  // its key, which only the server's user may read
 }
 
 // Token is an API token, as the server knows it: by the SHA-256 of what its holder sends, never the token itself.
@@ -126,6 +164,28 @@ func Check(cfg *Config, f agentconfig.Files) (problems, warnings []string, until
 				until.Local().Format(time.DateOnly)))
 		}
 	}
+	if p := l.people; p != nil {
+		leaf := p.cert.Leaf
+		if err := peopleDates(leaf, now()); err != nil {
+			warnings = append(warnings, fmt.Sprintf("people.tls.cert: %s: %v; browsers refuse it, and the people port shows it until it is renewed",
+				cfg.People.TLS.Cert, err))
+		} else if leaf.NotAfter.Before(now().Add(14 * 24 * time.Hour)) {
+			warnings = append(warnings, fmt.Sprintf("people.tls.cert: %s expires on %s", cfg.People.TLS.Cert, leaf.NotAfter.Local().Format(time.DateOnly)))
+		}
+		if in := cfg.People.SignIn; in != nil {
+			if u, err := url.Parse(in.URL); err == nil && leaf.VerifyHostname(u.Hostname()) != nil {
+				warnings = append(warnings, fmt.Sprintf("people.tls.cert: %s isn't for %s, the page's address in people.sign_in.url; "+
+					"browsers refuse it there, unless a proxy in front has the page", cfg.People.TLS.Cert, u.Hostname()))
+			}
+		}
+	}
+	if p := cfg.People; p != nil && p.SignIn != nil {
+		_, mine, _ := net.SplitHostPort(p.Listen)
+		if u, err := url.Parse(p.SignIn.URL); err == nil && cmp.Or(u.Port(), "443") != mine {
+			warnings = append(warnings, fmt.Sprintf("people.sign_in.url's port is %s, and people.listen's %s: browsers sent there find "+
+				"nothing, unless a proxy in front has the page there", cmp.Or(u.Port(), "443"), mine))
+		}
+	}
 	return problems, warnings, until
 }
 
@@ -192,6 +252,11 @@ func (c *Config) defaults() {
 	if c.People != nil && c.People.Listen == "" {
 		c.People.Listen = ":443"
 	}
+	if c.People != nil && c.People.SignIn != nil {
+		in := c.People.SignIn
+		in.ClientSecretFile = cmp.Or(in.ClientSecretFile, "/etc/upkeep/sign-in.secret")
+		in.GroupsClaim = cmp.Or(in.GroupsClaim, "groups")
+	}
 }
 
 func (c *Config) check() []string {
@@ -242,9 +307,16 @@ func (c *Config) check() []string {
 				problem(key+".expires", "%q isn't a date, such as 2027-06-30; every token has an end", t.Expires)
 			}
 		}
+		if in := p.SignIn; in != nil {
+			all = append(all, in.check()...)
+		}
 	}
 	files := map[string]string{}
-	for _, x := range []struct{ key, path string }{{"tls.cert", c.TLS.Cert}, {"tls.key", c.TLS.Key}, {"tls.ca", c.TLS.CA}, {"tls.crl", c.TLS.CRL}} {
+	paths := []struct{ key, path string }{{"tls.cert", c.TLS.Cert}, {"tls.key", c.TLS.Key}, {"tls.ca", c.TLS.CA}, {"tls.crl", c.TLS.CRL}}
+	if c.People != nil && c.People.TLS != nil {
+		paths = append(paths, struct{ key, path string }{"people.tls.cert", c.People.TLS.Cert}, struct{ key, path string }{"people.tls.key", c.People.TLS.Key})
+	}
+	for _, x := range paths {
 		if !strings.HasPrefix(x.path, "/") || path.Clean(x.path) != x.path {
 			problem(x.key, "%q isn't a clean absolute path", x.path)
 		} else if other, ok := files[x.path]; ok {
@@ -265,6 +337,58 @@ func (c *Config) check() []string {
 	return all
 }
 
+func (in *SignIn) check() []string {
+	var all []string
+	problem := func(key, msg string, a ...any) { all = append(all, "people.sign_in."+key+": "+fmt.Sprintf(msg, a...)) }
+	if u, err := url.Parse(in.Issuer); err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		problem("issuer", "%q isn't the OIDC provider's https:// address, such as https://auth.example.com", in.Issuer)
+	}
+	if !named(in.ClientID, 255) {
+		problem("client_id", "%q isn't the client's ID at the provider: 1 to 255 printable characters", in.ClientID)
+	}
+	if !strings.HasPrefix(in.ClientSecretFile, "/") || path.Clean(in.ClientSecretFile) != in.ClientSecretFile {
+		problem("client_secret_file", "%q isn't a clean absolute path", in.ClientSecretFile)
+	}
+	u, err := url.Parse(in.URL)
+	switch {
+	case err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" ||
+		u.Opaque != "" || strings.HasSuffix(in.URL, "?") || strings.HasSuffix(in.URL, "#"):
+		problem("url", "%q isn't the page's address as browsers reach it, https://name or https://name:port, without a path", in.URL)
+	case net.ParseIP(u.Hostname()) == nil && agentconfig.NameProblem(u.Hostname()) != "":
+		problem("url", "%s isn't a full name, such as upkeep.example.com", u.Hostname())
+	}
+	// Its port may differ from people.listen's: a proxy in front may have the page at another.
+	if !claimName.MatchString(in.GroupsClaim) {
+		problem("groups_claim", "%q isn't a claim's name of 1 to 64 letters, digits, and _ . : / -", in.GroupsClaim)
+	}
+	seen, given := map[string]string{}, false
+	for _, r := range []struct {
+		role   string
+		groups []string
+	}{{"viewer", in.Roles.Viewer}, {"operator", in.Roles.Operator}, {"admin", in.Roles.Admin}} {
+		for i, g := range r.groups {
+			key := fmt.Sprintf("roles.%s[%d]", r.role, i)
+			switch {
+			case !named(g, 255):
+				problem(key, "%q isn't a group's name: 1 to 255 printable characters", g)
+			case seen[g] == r.role:
+				problem(key, "%s is there twice", g)
+			case seen[g] != "":
+				problem(key, "%s is in roles.%s too; give each group one role", g, seen[g])
+			default:
+				seen[g], given = r.role, true
+			}
+		}
+	}
+	if !given {
+		problem("roles", "no group has a role, so nobody can sign in; give a group the role viewer, operator or admin")
+	}
+	return all
+}
+
+// named says whether s is 1 to most bytes of printable UTF-8.
+func named(s string, most int) bool { return s != "" && utf8.ValidString(s) && printable(s, most) }
+
 // TokenProblem says what is wrong with an API token's name or role, as check-config would, or nothing.
 func TokenProblem(name, role string) string {
 	switch {
@@ -278,6 +402,7 @@ func TokenProblem(name, role string) string {
 
 var (
 	tokenName = regexp.MustCompile(`^[A-Za-z0-9._@-]{1,64}$`)
+	claimName = regexp.MustCompile(`^[A-Za-z0-9_.:/-]{1,64}$`)
 	sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	notFound  = regexp.MustCompile(`^line (\d+): field (\S+) not found in type server\.(\w+)$`)
 	cannot    = regexp.MustCompile("^line (\\d+): cannot unmarshal !!(\\w+)(?: `(.*)`)? into (\\S+)$")
@@ -301,6 +426,12 @@ func inWords(err error) []string {
 				where, t = "in people", reflect.TypeFor[People]()
 			case "Token":
 				where, t = "in a token", reflect.TypeFor[Token]()
+			case "SignIn":
+				where, t = "in people.sign_in", reflect.TypeFor[SignIn]()
+			case "Roles":
+				where, t = "in people.sign_in.roles", reflect.TypeFor[Roles]()
+			case "PeopleTLS":
+				where, t = "in people.tls", reflect.TypeFor[PeopleTLS]()
 			}
 			all = append(all, fmt.Sprintf("line %s: unknown key %s; the keys %s are %s", m[1], m[2], where, strings.Join(keysOf(t), ", ")))
 		} else if m := cannot.FindStringSubmatch(e); m != nil {

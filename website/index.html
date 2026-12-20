@@ -883,6 +883,39 @@ patch01$ sudo systemctl enable --now upkeep-server</code></pre>
     <p><code>sudo upkeep-server check-config</code> checks its config and files, also whether its user can read them,
       and <code>sudo upkeep-server certificates</code> says until when its certificate is good. Restart it when
       <code>--install</code> says that it installed its certificate.</p>
+    <p><b>The page.</b> People sign in to the server's page, such as <code>https://upkeep.example.com/</code>, at an
+      OIDC provider, such as Authelia or Keycloak. Register a client there with the redirect URI
+      <code>https://upkeep.example.com/sign-in/done</code>, the scopes <code>openid profile email groups</code>
+      and a secret. Put the secret in <code>/etc/upkeep/sign-in.secret</code>, the <code>upkeep-server</code> user's,
+      mode 0600, or in the file that <code>client_secret_file</code> names, and say in <code>server.yaml</code> which
+      groups give which role:</p>
+<pre><code>people:
+  tls:
+    cert: /etc/upkeep/people.pem
+    key: /etc/upkeep/people.key
+  sign_in:
+    issuer: https://auth.example.com
+    client_id: upkeep
+    url: https://upkeep.example.com
+    roles:
+      viewer: [staff]
+      operator: [ops]</code></pre>
+    <p><b>Give browsers a certificate that they can check.</b> Without <code>people.tls</code>, the people port shows
+      the server's own certificate, which browsers don't know. Don't add the Upkeep CA to a browser: it isn't limited to
+      some names, so its key could then sign for any site, your provider's sign-in page too. Put a certificate from
+      your organisation's web CA, for the page's own name, and its key in <code>people.tls</code>: the certificate
+      root's, mode 0644, the key the <code>upkeep-server</code> user's, mode 0600, both copied in place rather than
+      linked. The server reads them again within a minute of a change, and an expired one is shown until it is renewed,
+      with a warning and an alert, while the server serves agents all the same. Or put a proxy with that certificate in front, which checks the server's with
+      the Upkeep CA. With <code>people.tls</code>, <code>upkeepctl</code> checks the port with the system's CAs: leave
+      <code>~/.config/upkeep/ca.pem</code> out, or it refuses the server and says so.</p>
+    <p>The server checks the provider's certificate with the system's CAs. <code>issuer</code> is the provider's
+      address exactly as it names itself, to the last slash. The groups are in the claim <code>groups</code>, unless
+      <code>groups_claim</code> names another. Somebody in none of the groups can't sign in, and the page says which
+      groups the provider said they are in. <code>check-config</code> and the server's log at start say whether people
+      can sign in. The page shows the agents, the groups and each run's output, live, and changes nothing yet: a session
+      can only look, also an operator's, until the page asks for a second factor, so run and abort jobs with
+      <code>upkeepctl</code> and an API token. A session lasts 12 hours, and a restarted server signs everybody out.</p>
     <p>Its metrics are in <code>/run/upkeep-server</code>, which its unit makes: give node_exporter on the machine that
       directory after the agent's (<a href="#metrics">Metrics and alerts</a>). After an upgrade whose unit changed, install
       the new unit, then <code>sudo systemctl daemon-reload</code> and restart the server.</p>
@@ -925,7 +958,7 @@ patch01$ sudo systemctl enable --now upkeep-server</code></pre>
     <div class="tw"><table>
       <tr><th>Way in</th><th>Who</th><th>Credential</th></tr>
       <tr><td>Agent port, 8443</td><td>agents</td><td>A client certificate from the Upkeep CA, for a name in the server's list of agents</td></tr>
-      <tr><td>People port, 443</td><td>people in a browser</td><td>OIDC as viewer, operator or admin; a second factor for changes</td></tr>
+      <tr><td>People port, 443</td><td>people in a browser</td><td>OIDC, with the role that their groups give; it can only look until the page asks for a second factor</td></tr>
       <tr><td>People port, 443</td><td><code>upkeepctl</code> and scripts</td><td>An API token with a role and an expiry, listed by its SHA-256 in <code>server.yaml</code></td></tr>
       <tr><td>Local socket</td><td>root</td><td>The caller's user ID</td></tr>
       <tr><td>Local socket for <code>upkeep-connect</code></td><td><code>upkeep-connect</code></td><td>The caller's user ID, <code>upkeep-connect</code>'s</td></tr>

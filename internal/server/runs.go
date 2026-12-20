@@ -26,6 +26,9 @@ type Store interface {
 	Messages(agent, run string, from uint64, limit int) ([]Numbered, error)
 	// Runs are an agent's runs, the latest first, at most limit.
 	Runs(agent string, limit int) ([]RunInfo, error)
+	// LastRuns are the latest run of each of an agent's jobs that ended with one of results, or that ended at all if none
+	// are given, in no order.
+	LastRuns(agent string, results ...string) ([]RunInfo, error)
 
 	// LoadSchedules reads the latest document of schedules, each schedule's state, and the runs that hadn't ended.
 	LoadSchedules() (Document, map[string]*schedState, []*SchedRun, error)
@@ -61,6 +64,7 @@ var runName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}-[1-9][0-9]{0,18}$`)
 // RunInfo is what the store knows of a run.
 type RunInfo struct {
 	Run     string `json:"run"`
+	Job     string `json:"job,omitempty"`   // as the API gives it
 	Started int64  `json:"started"`         // Unix milliseconds of its first message
 	Ended   int64  `json:"ended,omitempty"` // of its last, once it has ended
 	Result  string `json:"result,omitempty"`
@@ -372,6 +376,25 @@ func (m *memoryStore) Runs(agent string, limit int) ([]RunInfo, error) {
 	}
 	slices.SortFunc(all, func(a, b RunInfo) int { return cmp.Compare(b.Started, a.Started) })
 	return all[:min(limit, len(all))], nil
+}
+
+func (m *memoryStore) LastRuns(agent string, results ...string) ([]RunInfo, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	last := map[string]RunInfo{}
+	for k, msgs := range m.runs {
+		if k[0] != agent || len(msgs) == 0 {
+			continue
+		}
+		r := info(k[1], msgs)
+		if len(results) > 0 && !slices.Contains(results, r.Result) {
+			continue
+		}
+		if was, ok := last[jobOf(r.Run)]; r.Result != "" && (!ok || r.Started > was.Started) {
+			last[jobOf(r.Run)] = r
+		}
+	}
+	return slices.Collect(maps.Values(last)), nil
 }
 
 // jobOf is a run's job: patch for patch-15.

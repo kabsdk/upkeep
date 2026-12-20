@@ -1437,26 +1437,51 @@ agents:                             # who may connect, by agent_name
   - ldap02.infra.aslot-int.dk
 people:                             # the port for people; without it, none
   listen: ":443"
+  tls:                              # a certificate that browsers can check, and
+                                    # its key; without it, the server's own,
+                                    # which only upkeepctl, given the CA, checks
+    cert: /etc/upkeep/people.pem    # root's, 0644; read again when it changes
+    key: /etc/upkeep/people.key     # the server's user's, readable by it only
   tokens:                           # API tokens, by the SHA-256 of each
     - name: kabs-workstation        # who has it, as the log says it
       role: operator                # viewer, operator or admin
       sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
       expires: "2027-06-30"         # it works until the day before, in UTC
+  sign_in:                          # the page's sign-in; without it, nobody can
+    issuer: https://auth.example.com          # the OIDC provider, as it names
+                                              # itself, to the last slash
+    client_id: upkeep
+    client_secret_file: /etc/upkeep/sign-in.secret  # this unless it says
+                                              # otherwise; the server's user's,
+                                              # only it may read it
+    url: https://upkeep.example.com           # the page, as browsers reach it;
+                                              # its port may be a proxy's
+    groups_claim: groups                      # this unless it says otherwise
+    roles:                                    # the groups that give each role
+      viewer: [staff]
+      operator: [ops]
+      admin: [sysadmins]
 ```
 
-The list of agents and the tokens are read when the server starts. The server keeps
+The list of agents, the tokens and the sign-in are read when the server starts; the
+people port's certificate again when its files change. The server checks the OIDC
+provider's certificate with the system's CAs. The server keeps
 its data in `/var/lib/upkeep-server/upkeep.db`, a SQLite database that its own user
 owns ([decision 42](decisions.md)).
 
-**The people port** serves HTTPS with the server's own certificate, TLS 1.3 alone,
-and never asks for a client certificate. Each request has `Authorization: Bearer`
-and an API token. A viewer can look, an operator can also run and abort, and an
-admin can do all of it. Every action needs a reason, and the server's log says
-which token asked, for what and why. The API is JSON:
+**The people port** serves HTTPS with the server's own certificate, or the one that
+`people.tls` names, TLS 1.3 alone, and never asks for a client certificate. Each request has `Authorization: Bearer`
+and an API token, or the session of somebody signed in to the page, which can only
+look ([decision 46](decisions.md)). A viewer can look, an operator can also run and
+abort, and an admin can do all of it. Every action needs a reason, and the server's
+log says which token asked, for what and why. The page is at `/`, its sign-in at
+`/sign-in`, `/sign-in/done` and `/sign-out`. The API is JSON:
 
 | Request | What it does | Role |
 |---|---|---|
-| `GET /api/v1/agents` | the agents, and whether each is connected | viewer |
+| `GET /api/v1/me` | who asks, with which role, by token or sign-in, and whether they may change anything | viewer |
+| `GET /api/v1/agents` | the agents: connected or not, a status (lost and since when, running or online), group and version as each last said, what runs now, and the last run: of each job's last run that passed, failed, was blocked or was deferred, the newest that didn't pass, or else the newest run | viewer |
+| `GET /api/v1/groups` | the groups, with their members as most of them say; when they don't all agree, what each member's config says | viewer |
 | `GET /api/v1/agents/{agent}/runs` | an agent's runs, the latest first | viewer |
 | `POST /api/v1/agents/{agent}/jobs/{job}/run` | ask the agent to run a job, `{"reason": "..."}`; answers with the run, or why the agent refused | operator |
 | `POST /api/v1/agents/{agent}/runs/{run}/abort` | ask the agent to abort a run, `{"reason": "..."}` | operator |
@@ -1473,7 +1498,7 @@ which token asked, for what and why. The API is JSON:
 
 A run that the server doesn't have is a 404, and one that is followed is waited
 for 30 seconds first, as a run that was just asked for may not have sent
-anything yet. One token follows at most 16 runs at once. A follow ends after six
+anything yet. One token, or one person signed in, follows at most 16 runs at once. A follow ends after six
 hours, and `upkeepctl` asks again from where it was, waiting longer each time
 that nothing came, up to 30 seconds.
 
@@ -1602,6 +1627,19 @@ or can't be read.
 
   The agent port serves only the agents' stream, and the people port never
   asks for a client certificate.
+  - **The page's sign-in** ([decision 46](decisions.md)): OIDC's authorization
+    code flow with PKCE, a state and a nonce, at the provider that
+    `people.sign_in` in `server.yaml` names, with a file for the client's secret
+    that only the server's user can read. The role is the highest that the
+    person's groups give, by `people.sign_in.roles`, from the ID token or else the
+    user info; somebody in none of them can't sign in. The server keeps nothing
+    for a sign-in on its way: the browser's cookie has it, under an HMAC. A
+    session lives in the server's memory for 12 hours at most, 20 for one
+    person, and **can only look** until the page asks for a second factor:
+    every change on the API refuses it. Signing out ends it, and the runs it
+    follows. A restarted server signs everybody out. Browsers should see a
+    certificate that they can check, from `people.tls` or a proxy in front;
+    nobody adds the Upkeep CA to a browser, as it isn't limited to some names.
 - **Monitoring** ([decisions 12, 41 and 45](decisions.md)). Each agent writes its
   own metrics for node_exporter's textfile collector, to `metrics.textfile`:
   when it starts, after each event of a run, and every 30 seconds. It makes a
@@ -1673,6 +1711,14 @@ or can't be read.
 - **UI.** Names, colours and times instead of sentences, and each kind of
   page looks like what it shows. Four lists in the side rail: Agents, Groups,
   Schedules, Activity.
+  - **Built so far** ([decision 46](decisions.md)): the page is in the server's
+    program and reads the same API as `upkeepctl`. Agents, with search and a
+    filter by each column's values; an agent with its jobs and runs; a run with
+    its steps, its output live, search in it, opening at the step that failed;
+    Groups, and a group with what runs now and its members' runs. It changes
+    nothing. An agent's status is, for now, only lost, running or online, as
+    the server knows them; the statuses below that only the agent knows come
+    when it tells the server its state.
   - **Search**, from every page with `/` or Ctrl+K: agents, groups, schedules,
     runs, the text in their output, and "Run patch on ldap01". The Upkeep
     server keeps the index for it. When no agent matches by name, group or

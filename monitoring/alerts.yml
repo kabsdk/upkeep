@@ -179,7 +179,10 @@ groups:
             {{ $labels.member }} on each machine that said yes, and take it out of the group's members.
 
       - alert: UpkeepCertificateExpires
-        expr: upkeep_certificate_expiry_timestamp_seconds - time() < 30 * 86400
+        # The people port's certificate may come from a web CA that renews it near its end, as ACME does.
+        expr: >-
+          upkeep_certificate_expiry_timestamp_seconds{use!="people"} - time() < 30 * 86400
+          or upkeep_certificate_expiry_timestamp_seconds{use="people"} - time() < 14 * 86400
         labels:
           severity: warning
         annotations:
@@ -189,7 +192,10 @@ groups:
             expires, and give every machine new certificates from it: once it has expired, no agent connects, and no
             member takes the others' lease messages.{{ else if eq $labels.use "server" }}This is the Upkeep server's
             certificate. Renew it as the server's files were set up, and restart upkeep-server, which reads it when it
-            starts. sudo upkeep-server certificates says which file it is, and until when it is good.{{ else }}It
+            starts. sudo upkeep-server certificates says which file it is, and until when it is good.{{ else if eq
+            $labels.use "people" }}This is the certificate that browsers see on the Upkeep server's people port,
+            people.tls in its server.yaml. Renew it as it was set up: the server reads it again within a minute of a
+            change, without a restart. If this stays, the server's log says why it didn't take the new one.{{ else }}It
             should have been renewed at 60 days left. Renew it as the machine's files were set up, and restart the
             agent, which reads its certificates when it starts. sudo upkeep-agent check-config says which file it
             is.{{ end }}

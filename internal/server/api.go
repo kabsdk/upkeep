@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"slices"
@@ -22,10 +23,13 @@ import (
 	"github.com/kabsdk/upkeep/internal/link"
 )
 
-// The people port (decision 19): HTTPS with the server's certificate, never a client certificate, and an API token for
-// each program that uses it. Its API is JSON:
+// The people port (decision 19): HTTPS with the server's certificate, never a client certificate, an API token for
+// each program that uses it, and the page, which people sign in to with OIDC (signin.go). A session of the page can
+// only look: every change refuses it (decision 46). The API is JSON:
 //
-//	GET  /api/v1/agents                                   the agents, and whether each is connected
+//	GET  /api/v1/me                                       who asks, with which role, and whether they may change anything
+//	GET  /api/v1/agents                                   the agents: connected or not, group, what runs now, the last run
+//	GET  /api/v1/groups                                   the groups, with their members, as the agents say
 //	GET  /api/v1/agents/{agent}/runs                      an agent's runs, the latest first
 //	POST /api/v1/agents/{agent}/jobs/{job}/run            ask the agent to run a job: {"reason": "..."}
 //	POST /api/v1/agents/{agent}/runs/{run}/abort          ask the agent to abort a run: {"reason": "..."}
@@ -90,11 +94,44 @@ type Msg struct {
 type AgentInfo struct {
 	Name      string `json:"name"`
 	Connected bool   `json:"connected"`
+	// What the server knows for sure: lost (not connected), running (its latest run hasn't ended), or online.
+	Status  string   `json:"status"`
+	Group   string   `json:"group,omitempty"`   // as the agent last said
+	Version string   `json:"version,omitempty"` // the agent's, as its last Hello said
+	Running *RunInfo `json:"running,omitempty"` // its latest run, while that hasn't ended
+	// Its last run: of its jobs' last runs that passed (succeeded, nothing to do, reboot pending), failed, were blocked or
+	// were deferred, the newest that didn't pass; or else its newest run that ended. An aborted run doesn't end a
+	// failure's place.
+	Last *RunInfo `json:"last,omitempty"`
+	// While it is lost, since when, in Unix milliseconds: when its stream ended, or when the server started if it hasn't
+	// connected since.
+	LostSince int64 `json:"lost_since,omitempty"`
+}
+
+// GroupInfo is a group, as its members say in their configs.
+type GroupInfo struct {
+	Name string `json:"name"`
+	// Its members, as most of the agents that say they are in it say, in their order; on a tie, as the first of them in
+	// the server's list says.
+	Members []string `json:"members"`
+	// When its members' configs don't all agree, each of them, with what its config says. They refuse each other the
+	// lease until their configs agree.
+	Differ []MemberSays `json:"differ,omitempty"`
+}
+
+// MemberSays is what a member's config says of its group: which one it is in, if any, and its members.
+type MemberSays struct {
+	Agent   string   `json:"agent"`
+	Group   string   `json:"group,omitempty"`
+	Members []string `json:"members,omitempty"`
 }
 
 // ServePeople serves the people port on l until ctx ends.
 func (s *Server) ServePeople(ctx context.Context, l net.Listener) error {
 	mux := http.NewServeMux()
+	s.handlePage(mux)
+	mux.HandleFunc("GET /api/v1/me", s.allow("viewer", s.apiMe))
+	mux.HandleFunc("GET /api/v1/groups", s.allow("viewer", s.apiGroups))
 	mux.HandleFunc("GET /api/v1/agents", s.allow("viewer", s.apiAgents))
 	mux.HandleFunc("GET /api/v1/agents/{agent}/runs", s.allow("viewer", s.apiRuns))
 	mux.HandleFunc("POST /api/v1/agents/{agent}/jobs/{job}/run", s.allow("operator", s.apiRun))
@@ -103,12 +140,15 @@ func (s *Server) ServePeople(ctx context.Context, l net.Listener) error {
 	s.handleSchedules(mux)
 	hs := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: apiHeaders,
 		BaseContext: func(net.Listener) context.Context { return ctx },
-		TLSConfig:   &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{s.cert}},
+		TLSConfig:   &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: s.peopleCertificate},
 		ErrorLog:    nil}
 	go func() {
 		<-ctx.Done()
 		hs.Close()
 	}()
+	if s.in != nil {
+		go s.in.look(ctx)
+	}
 	err := hs.ServeTLS(l, "", "")
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
@@ -117,20 +157,61 @@ func (s *Server) ServePeople(ctx context.Context, l net.Listener) error {
 }
 
 type caller struct {
-	name string
-	role string
+	name    string
+	role    string
+	page    bool      // signed in to the page, and not with an API token
+	sub     string    // who at the provider, if signed in to the page
+	session [32]byte  // the session's key, if signed in to the page
+	until   time.Time // when the token or the session ends
+}
+
+// key is whose follows the caller's are counted with.
+func (c caller) key() string {
+	if c.page {
+		return "page:" + c.sub
+	}
+	return "token:" + c.name
+}
+
+// stillGood says whether the caller's token or session still is: a session ends when its person signs out.
+func (s *Server) stillGood(c caller) bool {
+	if !s.now().Before(c.until) {
+		return false
+	}
+	if c.page {
+		_, ok := s.in.still(c.session)
+		return ok
+	}
+	return true
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, who caller)
 
-// allow takes a request only with a token that the config has, hasn't expired, and has the role or a higher one.
+// allow takes a request only with a token that the config has, hasn't expired, and has the role or a higher one; or,
+// only to look, with a session of the page of somebody with the role.
 func (s *Server) allow(role string, h handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		who, why := s.token(r)
+		if s.in != nil && r.Header.Get("Authorization") == "" {
+			if p, key, ok := s.in.session(r); ok {
+				who, why = caller{name: p.name, role: p.role, page: true, sub: p.sub, session: key, until: p.until}, ""
+			} else {
+				why = "not signed in: sign in to the page, or send Authorization: Bearer and an API token"
+			}
+		}
 		if why != "" {
-			s.log.Warn("the people port refused a request: "+why, "from", r.RemoteAddr, "method", r.Method, "path", r.URL.Path)
+			// A browser that hasn't signed in to the page isn't news.
+			if _, err := r.Cookie(sessionCookie); err == nil || r.Header.Get("Authorization") != "" || s.in == nil {
+				s.log.Warn("the people port refused a request: "+why, "from", r.RemoteAddr, "method", r.Method, "path", r.URL.Path)
+			}
 			w.Header().Set("WWW-Authenticate", `Bearer realm="upkeep"`)
-			fail(w, http.StatusUnauthorized, why)
+			reply(w, http.StatusUnauthorized, map[string]any{"error": why, "sign_in": s.in != nil}) // the page says whether anybody can
+			return
+		}
+		if who.page && roles[role] > roles["viewer"] {
+			s.log.Warn(fmt.Sprintf("%s may not %s %s from the page, which can only look", who.name, r.Method, r.URL.Path), "person", who.name,
+				"from", r.RemoteAddr)
+			fail(w, http.StatusForbidden, "the page can only look, until it asks for a second factor; to change anything, use upkeepctl with an API token")
 			return
 		}
 		if roles[who.role] < roles[role] {
@@ -169,7 +250,7 @@ func (s *Server) token(r *http.Request) (caller, string) {
 	if !s.now().Before(end) {
 		return caller{}, fmt.Sprintf("the API token %s expired on %s", found.Name, found.Expires)
 	}
-	return caller{found.Name, found.Role}, ""
+	return caller{name: found.Name, role: found.Role, until: end}, ""
 }
 
 func fail(w http.ResponseWriter, code int, why string) {
@@ -213,13 +294,139 @@ func reason(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return body.Reason, true
 }
 
+func (s *Server) apiMe(w http.ResponseWriter, _ *http.Request, who caller) {
+	via := "token"
+	if who.page {
+		via = "sign-in"
+	}
+	reply(w, http.StatusOK, map[string]any{"name": who.name, "role": who.role, "via": via, "until": who.until.UnixMilli(),
+		"changes": !who.page && roles[who.role] >= roles["operator"]})
+}
+
+// stays are the results that stay an agent's last run until its job passes, so that a later run of another job doesn't
+// hide them (the spec's UI, Agents); passes are those that end that, as the scheduler counts them. Another, such as
+// aborted, does neither.
+var (
+	stays  = map[string]bool{"failed": true, "blocked": true, "deferred": true}
+	passes = []string{"succeeded", "nothing to do", "reboot pending"}
+)
+
 func (s *Server) apiAgents(w http.ResponseWriter, _ *http.Request, _ caller) {
 	all := []AgentInfo{}
 	for _, a := range s.cfg.Agents {
-		all = append(all, AgentInfo{Name: a, Connected: s.session(a) != nil})
+		info := AgentInfo{Name: a, Connected: s.session(a) != nil, Status: "online"}
+		if c, _ := s.configOf(a); c != nil {
+			info.Group, info.Version = c.Group, c.Version
+		}
+		latest, err := s.store.Runs(a, 1)
+		if err == nil && len(latest) == 1 && latest[0].Result == "" {
+			r := latest[0]
+			r.Job = jobOf(r.Run)
+			info.Running = &r
+		}
+		// Of each job's last run that passed or stays, the newest that stays; or else the newest run that ended.
+		var decided, lasts []RunInfo
+		if err == nil {
+			decided, err = s.store.LastRuns(a, append(slices.Collect(maps.Keys(stays)), passes...)...)
+		}
+		for _, r := range decided {
+			if l := info.Last; stays[r.Result] && (l == nil || r.Started > l.Started) {
+				info.Last = &r
+			}
+		}
+		if err == nil && info.Last == nil {
+			lasts, err = s.store.LastRuns(a)
+		}
+		for _, r := range lasts {
+			if l := info.Last; l == nil || r.Started > l.Started {
+				info.Last = &r
+			}
+		}
+		if info.Last != nil {
+			info.Last.Job = jobOf(info.Last.Run)
+		}
+		if err != nil {
+			s.log.Warn(fmt.Sprintf("can't read %s's runs", a), "agent", a, "error", err)
+		}
+		if !info.Connected {
+			info.Status = "lost"
+			info.LostSince = s.lostSince(a)
+		} else if info.Running != nil {
+			info.Status = "running"
+		}
+		all = append(all, info)
 	}
 	slices.SortFunc(all, func(a, b AgentInfo) int { return strings.Compare(a.Name, b.Name) })
 	reply(w, http.StatusOK, map[string]any{"agents": all})
+}
+
+func (s *Server) apiGroups(w http.ResponseWriter, _ *http.Request, _ caller) {
+	s.mu.Lock()
+	said := map[string]*AgentConfig{}
+	for _, a := range s.cfg.Agents {
+		if c := s.configs[a]; c != nil {
+			said[a] = c
+		}
+	}
+	s.mu.Unlock()
+	reply(w, http.StatusOK, map[string]any{"groups": groupsOf(s.cfg.Agents, said)})
+}
+
+// groupsOf are the groups that the agents' configs say, sorted by name. agents is the server's list, in its order.
+func groupsOf(agents []string, said map[string]*AgentConfig) []GroupInfo {
+	in := map[string][]string{} // each group's agents that say they are in it, in the list's order
+	var names []string
+	for _, a := range agents {
+		if c := said[a]; c != nil && c.Group != "" {
+			if in[c.Group] == nil {
+				names = append(names, c.Group)
+			}
+			in[c.Group] = append(in[c.Group], a)
+		}
+	}
+	slices.Sort(names)
+	all := []GroupInfo{}
+	for _, name := range names {
+		g := GroupInfo{Name: name}
+		best := 0
+		for _, a := range in[name] {
+			n := 0
+			for _, b := range in[name] {
+				if slices.Equal(said[a].Members, said[b].Members) {
+					n++
+				}
+			}
+			if n > best {
+				g.Members, best = slices.Clone(said[a].Members), n
+			}
+		}
+		// Every member that a config names counts: one whose own config says no group, or another, has no lease with them.
+		named := slices.Clone(in[name])
+		for _, a := range in[name] {
+			for _, m := range said[a].Members {
+				if !slices.Contains(named, m) {
+					named = append(named, m)
+				}
+			}
+		}
+		differ := false
+		var says []MemberSays
+		for _, a := range named {
+			c := said[a]
+			if c == nil {
+				continue // it hasn't said what its config is: the page shows it as lost
+			}
+			says = append(says, MemberSays{Agent: a, Group: c.Group, Members: c.Members})
+			if c.Group != name || !slices.Equal(c.Members, g.Members) {
+				differ = true
+			}
+		}
+		if differ {
+			g.Differ = says
+		}
+		all = append(all, g)
+	}
+	return all
 }
 
 func (s *Server) apiRuns(w http.ResponseWriter, r *http.Request, _ caller) {
@@ -234,6 +441,9 @@ func (s *Server) apiRuns(w http.ResponseWriter, r *http.Request, _ caller) {
 	}
 	if runs == nil {
 		runs = []RunInfo{}
+	}
+	for i := range runs {
+		runs[i].Job = jobOf(runs[i].Run)
 	}
 	reply(w, http.StatusOK, map[string]any{"runs": runs})
 }
@@ -304,9 +514,9 @@ func (s *Server) apiMessages(w http.ResponseWriter, r *http.Request, who caller)
 	}
 	follow := r.URL.Query().Get("follow") == "1"
 	if follow {
-		done, ok := s.following.start(who.name)
+		done, ok := s.following.start(who.key())
 		if !ok {
-			fail(w, http.StatusTooManyRequests, fmt.Sprintf("the token %s follows %d runs already", who.name, maxFollows))
+			fail(w, http.StatusTooManyRequests, fmt.Sprintf("%s follows %d runs already", who.name, maxFollows))
 			return
 		}
 		defer done()
@@ -367,12 +577,12 @@ func (s *Server) apiMessages(w http.ResponseWriter, r *http.Request, who caller)
 		wait := time.NewTimer(unknownRun)
 		select {
 		case <-woken:
-		case <-wait.C: // to see again whether a run that the server doesn't have has come
+		case <-wait.C: // to see again whether a run that the server doesn't have has come, and whether the caller may still
 		case <-ctx.Done():
 		}
 		wait.Stop()
 		done()
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || !s.stillGood(who) { // signed out, or the token or the session ended: within unknownRun
 			return
 		}
 	}

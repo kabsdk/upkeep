@@ -36,7 +36,7 @@ func (b *Builder) Bytes() []byte { return []byte(b.b.String()) }
 // files as one, and a name must have one help text there, or it keeps only one file's series.
 const (
 	CertificateExpiry     = "upkeep_certificate_expiry_timestamp_seconds"
-	CertificateExpiryHelp = "When the certificate of this use, which the program read when it started, expires."
+	CertificateExpiryHelp = "When the certificate of this use, as the program has it now, expires."
 )
 
 // Labels writes pairs of names and values as Prometheus does: {name="value",...}.

@@ -359,7 +359,7 @@ func TestPeopleOnTheWire(t *testing.T) {
 		}
 		return got
 	}
-	if got := call("view-secret", "GET", "/api/v1/agents", "", 200); !strings.Contains(string(got), `{"name":"a.example.com","connected":true}`) {
+	if got := call("view-secret", "GET", "/api/v1/agents", "", 200); !strings.Contains(string(got), `{"name":"a.example.com","connected":true,"status":"online"}`) {
 		t.Errorf("agents: %s", got)
 	}
 	call("view-secret", "POST", "/api/v1/agents/a.example.com/jobs/patch/run", `{"reason":"look"}`, 403)

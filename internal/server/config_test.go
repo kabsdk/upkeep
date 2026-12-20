@@ -42,7 +42,20 @@ agents: []
 	if c.Listen != "192.0.2.10:9443" || c.TLS.Key != "/srv/tls/s.key" || len(c.Agents) != 0 {
 		t.Fatalf("%+v", c)
 	}
+	c, err = ParseConfig([]byte(withSignIn))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want2 := &SignIn{Issuer: "https://auth.example.com", ClientID: "upkeep", ClientSecretFile: "/etc/upkeep/sign-in.secret", URL: "https://upkeep.example.com",
+		GroupsClaim: "groups", Roles: Roles{Viewer: []string{"staff"}}}
+	if !reflect.DeepEqual(c.People.SignIn, want2) {
+		t.Fatalf("%+v", c.People.SignIn)
+	}
 }
+
+// withSignIn is a good config with a sign-in.
+const withSignIn = "version: 1\nname: upkeep.example.com\npeople:\n  sign_in:\n    issuer: https://auth.example.com\n    client_id: upkeep\n" +
+	"    url: https://upkeep.example.com\n    roles: {viewer: [staff]}\n"
 
 func TestConfigRefuses(t *testing.T) {
 	const good = "version: 1\nname: upkeep.example.com\n"
@@ -68,6 +81,23 @@ func TestConfigRefuses(t *testing.T) {
 		{"an agent twice", good + "agents: [a.example.com, b.example.com, a.example.com]\n", "agents[2]: a.example.com is there twice"},
 		{"an agent that isn't a name", good + "agents: [a.example.com, 'b c']\n", "agents[1]: "},
 		{"too long", good + "#" + strings.Repeat("x", MaxSize) + "\n", "longer than"},
+		{"an issuer without https", strings.Replace(withSignIn, "https://auth", "http://auth", 1), `people.sign_in.issuer: "http://auth.example.com" isn't`},
+		{"no client", strings.Replace(withSignIn, "    client_id: upkeep\n", "", 1), `people.sign_in.client_id: "" isn't`},
+		{"a page with a path", strings.Replace(withSignIn, "url: https://upkeep.example.com", "url: https://upkeep.example.com/upkeep", 1), "people.sign_in.url: "},
+		{"a people certificate in the server's file", good + "people:\n  tls: {cert: /etc/upkeep/tls/server.pem, key: /etc/upkeep/people.key}\n",
+			"people.tls.cert: it is tls.cert's file too"},
+		{"a people key by a relative path", good + "people:\n  tls: {cert: /etc/upkeep/people.pem, key: people.key}\n",
+			`people.tls.key: "people.key" isn't a clean absolute path`},
+		{"a people certificate without its key", good + "people:\n  tls: {cert: /etc/upkeep/people.pem}\n", `people.tls.key: "" isn't`},
+		{"an unknown key in people.tls", good + "people:\n  tls: {cert: /etc/upkeep/people.pem, ca: /etc/ssl/ca.pem}\n",
+			"line 4: unknown key ca; the keys in people.tls are cert, key"},
+		{"a page by a short name", strings.Replace(withSignIn, "url: https://upkeep.example.com", "url: https://upkeep", 1), "people.sign_in.url: upkeep isn't a full name"},
+		{"no role", strings.Replace(withSignIn, "roles: {viewer: [staff]}", "roles: {}", 1), "people.sign_in.roles: no group has a role"},
+		{"a group in two roles", strings.Replace(withSignIn, "roles: {viewer: [staff]}", "roles: {viewer: [staff], admin: [ops, staff]}", 1),
+			"people.sign_in.roles.admin[1]: staff is in roles.viewer too"},
+		{"a group twice", strings.Replace(withSignIn, "roles: {viewer: [staff]}", "roles: {viewer: [staff, staff]}", 1), "people.sign_in.roles.viewer[1]: staff is there twice"},
+		{"a claim that isn't a name", withSignIn + "    groups_claim: 'a b'\n", `people.sign_in.groups_claim: "a b" isn't`},
+		{"a secret by a relative path", withSignIn + "    client_secret_file: secret\n", `people.sign_in.client_secret_file: "secret" isn't a clean absolute path`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			_, err := ParseConfig([]byte(c.yaml))
@@ -121,6 +151,9 @@ func TestConfigWords(t *testing.T) {
 		{"version: one\nname: upkeep.example.com\n", `line 1: "one", where a number is wanted`},
 		{"version: 1\nname: [upkeep.example.com]\n", "line 2: a list, where a single value is wanted"},
 		{"version: 1\nname: upkeep.example.com\ntls: /etc/upkeep/tls\n", "line 3: a single value, where the keys cert, key, ca, crl are wanted"},
+		{withSignIn + "    secret: x\n", "line 9: unknown key secret; the keys in people.sign_in are issuer, client_id, client_secret_file, url, groups_claim, roles"},
+		{strings.Replace(withSignIn, "roles: {viewer: [staff]}", "roles: {viewers: [staff]}", 1),
+			"line 8: unknown key viewers; the keys in people.sign_in.roles are viewer, operator, admin"},
 	} {
 		if _, err := ParseConfig([]byte(c.yaml)); err == nil || err.Error() != c.says {
 			t.Errorf("%q: %v", c.yaml, err)

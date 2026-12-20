@@ -115,6 +115,45 @@ func TestCheckConfigFiles(t *testing.T) {
 	}
 }
 
+// With people.sign_in, check-config says how people sign in, and that the server's user can't read the client's secret
+// when it can't.
+func TestCheckConfigSignIn(t *testing.T) {
+	dir := t.TempDir()
+	files := mine(t, dir)
+	ca := identitytest.New("Upkeep CA")
+	key := identitytest.Key()
+	cert := ca.Issue("upkeep.example.com", &key.PublicKey, identitytest.ForServer)
+	private := filepath.Join(dir, "private")
+	os.Mkdir(private, 0o700)
+	for name, data := range map[string][]byte{
+		"server.pem": identitytest.PEM(cert), "server.key": identitytest.KeyPEM(key), "ca.pem": identitytest.PEM(ca.Cert),
+		"crl.pem": ca.Revoke(), "private/sign-in.secret": []byte("s3cret\n"),
+	} {
+		os.WriteFile(filepath.Join(dir, name), data, 0o600)
+	}
+	cfg := filepath.Join(dir, "server.yaml")
+	os.WriteFile(cfg, []byte(fmt.Sprintf("version: 1\nname: upkeep.example.com\nagents: [a.example.com]\ntls:\n"+
+		"  cert: %[1]s/server.pem\n  key: %[1]s/server.key\n  ca: %[1]s/ca.pem\n  crl: %[1]s/crl.pem\n"+
+		"people:\n  sign_in:\n    issuer: https://auth.example.com\n    client_id: upkeep\n    client_secret_file: %[1]s/private/sign-in.secret\n"+
+		"    url: https://upkeep.example.com\n    roles: {viewer: [staff]}\n", dir)), 0o600)
+	files.Now = func() time.Time { return identitytest.Now }
+	defer func(was string, a func() (account, bool)) { installed, serverAccount = was, a }(installed, serverAccount)
+	installed = cfg
+	serverAccount = func() (account, bool) { return account{uid: uint32(os.Getuid())}, true }
+	var stdout, stderr bytes.Buffer
+	if code := checkConfig(cfg, files, nil, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "  people  on :443, 0 tokens\n"+
+		"  page    sign-in with https://auth.example.com, at https://upkeep.example.com\n") {
+		t.Fatalf("%d\n%s%s", code, stdout.String(), stderr.String())
+	}
+	os.Chmod(private, 0o055) // as if root owned it, and others could search it but not the server's user
+	t.Cleanup(func() { os.Chmod(private, 0o700) })
+	stdout.Reset()
+	if code := checkConfig(cfg, files, nil, &stdout, &stderr); code != 1 ||
+		!strings.Contains(stderr.String(), private+"/sign-in.secret: user upkeep-server can't search "+private+", which has mode 0055") {
+		t.Fatalf("%d\n%s%s", code, stdout.String(), stderr.String())
+	}
+}
+
 // The daemon doesn't start without a config, or without the files that it names.
 func TestDaemonRefuses(t *testing.T) {
 	dir := t.TempDir()

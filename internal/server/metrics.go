@@ -78,7 +78,12 @@ func (s *Server) metrics() []byte {
 	}
 	b.Gauge("upkeep_schedule_blocked_since_timestamp_seconds",
 		"Since when a failure has blocked the schedule, for each agent that its job has to succeed on first.", blocked...)
-	b.Gauge(promtext.CertificateExpiry, promtext.CertificateExpiryHelp,
-		promtext.Labels("use", "server")+" "+promtext.Seconds(s.cert.Leaf.NotAfter))
+	certs := []string{promtext.Labels("use", "server") + " " + promtext.Seconds(s.cert.Leaf.NotAfter)}
+	s.mu.Lock()
+	if s.people != nil {
+		certs = append(certs, promtext.Labels("use", "people")+" "+promtext.Seconds(s.people.cert.Leaf.NotAfter))
+	}
+	s.mu.Unlock()
+	b.Gauge(promtext.CertificateExpiry, promtext.CertificateExpiryHelp, certs...)
 	return b.Bytes()
 }

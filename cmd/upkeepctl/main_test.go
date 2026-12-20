@@ -2,10 +2,16 @@ package main
 
 import (
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/hex"
 	"encoding/pem"
 	"io"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -40,6 +46,33 @@ func TestToken(t *testing.T) {
 	}
 	if code := run([]string{"token", "kabs", "--out", out + "2"}, &stdout, &stderr); code != 2 {
 		t.Error("a token without an end was made")
+	}
+}
+
+// A server whose certificate isn't from the CA in ca.pem, as one with people.tls, is refused, with what to do.
+func TestOtherCA(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, `{"agents":[]}`) }))
+	defer srv.Close()
+	// Every httptest server has the same certificate, so the other CA is one of the test's own.
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Other CA"}, IsCA: true, BasicConstraintsValid: true,
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), KeyUsage: x509.KeyUsageCertSign}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	ca := filepath.Join(dir, "ca.pem")
+	os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o644)
+	tok := filepath.Join(dir, "token")
+	os.WriteFile(tok, []byte("s3cret\n"), 0o600)
+	t.Setenv("UPKEEP_SERVER", srv.URL)
+	t.Setenv("UPKEEP_CA", ca)
+	t.Setenv("UPKEEP_TOKEN_FILE", tok)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"agents"}, &stdout, &stderr); code == 0 ||
+		!strings.Contains(stderr.String(), "the server's certificate isn't from the CA in "+ca+". If the server has people.tls") {
+		t.Errorf("exit %d: %s", code, stderr.String())
 	}
 }
 
@@ -107,6 +140,10 @@ func TestSchedules(t *testing.T) {
 				`"status":[{"name":"lb","blocked":{"at":1,"run":2,"failed":[{"agent":"lb1.example.com","run":"patch-4",`+
 				`"why":"patch-4 failed"}]},"missed":{"start":946778400000,"why":"it is blocked"},"runs":2,"last_start":946692000000},`+
 				`{"name":"old","removed":true,"going":7,"runs":7}],"warnings":["schedule lb: lb2.example.com has no job patch, and will refuse it"]}`)
+		case "GET /api/v1/agents":
+			io.WriteString(w, `{"agents":[{"name":"a.example.com","connected":true,"status":"running","running":{"run":"patch-4"}},`+
+				`{"name":"b.example.com","connected":false,"status":"lost","lost_since":946692000000},`+
+				`{"name":"c.example.com","connected":true,"status":"online"},{"name":"old.example.com","connected":false}]}`)
 		case "PUT /api/v1/schedules":
 			if strings.Contains(string(b), `"wednesday"`) {
 				w.WriteHeader(400)
@@ -153,6 +190,12 @@ func TestSchedules(t *testing.T) {
 		return stdout.String() + stderr.String()
 	}
 
+	// The agents, as the page has them; from a server from before the page, by whether they are connected.
+	if out := do(0, "agents"); out != "a.example.com                            running patch-4\n"+
+		"b.example.com                            lost since "+time.UnixMilli(946692000000).Local().Format(time.DateTime)+"\n"+
+		"c.example.com                            online\nold.example.com                          lost\n" {
+		t.Errorf("agents:\n%s", out)
+	}
 	if out := do(0, "schedules"); !strings.Contains(out, "times in Europe/Copenhagen") ||
 		!strings.Contains(out, "blocked since run #2 (lb1.example.com: patch-4 failed), until patch succeeds on lb1.example.com, "+
 			"or resume --anyway") || !strings.Contains(out, "on group:lb") ||

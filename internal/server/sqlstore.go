@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strings"
 
 	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
 	_ "modernc.org/sqlite" // pure Go: the program stays static (decision 42)
@@ -146,6 +147,33 @@ func (st *SQLStore) Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg
 // Runs are an agent's runs, the latest first, at most limit.
 func (st *SQLStore) Runs(agent string, limit int) ([]RunInfo, error) {
 	rows, err := st.db.Query(`SELECT run, started, ended, result FROM runs WHERE agent = ? ORDER BY started DESC LIMIT ?`, agent, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var all []RunInfo
+	for rows.Next() {
+		var r RunInfo
+		if err := rows.Scan(&r.Run, &r.Started, &r.Ended, &r.Result); err != nil {
+			return nil, err
+		}
+		all = append(all, r)
+	}
+	return all, rows.Err()
+}
+
+// LastRuns are the latest run of each of an agent's jobs that ended with one of results, or at all. A run's job is its
+// name without the number, and SQLite takes the other columns of a row with max() from the row that has the max.
+func (st *SQLStore) LastRuns(agent string, results ...string) ([]RunInfo, error) {
+	where, args := "result != ''", []any{agent}
+	if len(results) > 0 {
+		where = "result IN (?" + strings.Repeat(", ?", len(results)-1) + ")"
+		for _, r := range results {
+			args = append(args, r)
+		}
+	}
+	rows, err := st.db.Query(`SELECT run, max(started), ended, result FROM runs WHERE agent = ? AND `+where+`
+		GROUP BY rtrim(run, '0123456789')`, args...)
 	if err != nil {
 		return nil, err
 	}
