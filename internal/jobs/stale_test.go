@@ -51,7 +51,7 @@ func TestGroupRebootHeldUp(t *testing.T) {
 				one.nth("peer app02", 2, func() { one.fills("runs/patch-1/run.json") })
 				id := one.start("patch")
 				time.Sleep(10 * time.Hour)
-				if one.cmds.reboots > 0 {
+				if one.cmds.rebooted() > 0 {
 					t.Error("it rebooted with a full disk")
 				}
 				one.room()

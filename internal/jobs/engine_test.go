@@ -28,12 +28,13 @@ import (
 // fakeCommands plays the command runner and systemd. A command takes its time, also when nobody follows it.
 type fakeCommands struct {
 	spool string
-	takes time.Duration
-	exits map[string][]int  // what a step's commands give, one after the other, and 0 after that
-	notes map[string]string // what there is to say about a step's commands besides
-	facts map[string]string // what a step's commands write to their file with facts
 
+	// A test changes what follows before the agent starts, or with set while it runs.
 	mu        sync.Mutex
+	takes     time.Duration
+	exits     map[string][]int  // what a step's commands give, one after the other, and 0 after that
+	notes     map[string]string // what there is to say about a step's commands besides
+	facts     map[string]string // what a step's commands write to their file with facts
 	all       []*fakeCommand
 	twice     bool
 	unread    int    // how many times Last can't tell
@@ -198,6 +199,13 @@ func (f *fakeCommands) Reboot(context.Context) (bool, error) {
 		f.starts(nil)
 	}
 	return true, f.unsure
+}
+
+// rebooted is how many times it was asked to reboot the machine, also while a run goes on.
+func (f *fakeCommands) rebooted() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.reboots
 }
 
 func (f *fakeCommands) GoingDown(context.Context) bool {
