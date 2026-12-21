@@ -72,7 +72,7 @@ vulnerabilities, in the order to do them.
    code from the page.
 8. **A review by somebody else.** Every security review so far was made by Claude. Before
    others run Upkeep, somebody independent should look. The task for them is written:
-   [outside-review.md](outside-review.md). Name the commit in it that they get. It asks for
+   [outside-review.md](outside-review.md). Give them a checkout of one commit. It asks for
    reading, ordinary tests and fixes, and not for attacks on a running copy: an AI model may
    refuse those, or need an account that its maker has verified.
 9. **A release.** No version has a tag, and `dev` hasn't gone to `main` since the design.
