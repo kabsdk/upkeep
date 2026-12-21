@@ -10,7 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
-	"slices"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -55,17 +55,11 @@ func Daemon(ctx context.Context, log *slog.Logger) error {
 		{tls.LeaseCert, id.Lease.CertData}, {tls.LeaseKey, id.Lease.KeyData}} {
 		files = append(files, asRead(x.path, x.data))
 	}
-	if b, err := os.ReadFile(serviceFile); err == nil {
-		f := file{path: serviceFile, sum: sha256.Sum256(b)}
-		old, err := runner.OldService(ctx)
-		if err != nil {
-			log.Warn("can't tell whether systemd has read the agent's service file since it changed", "error", err)
-		}
-		if old || err != nil {
-			f.sum = [sha256.Size]byte{} // the agent may run with one that isn't there any more
-		}
-		files = append(files, f)
+	service, old, err := runner.Service(ctx)
+	if err != nil {
+		log.Warn("can't tell whether systemd has read the agent's service file since it changed", "error", err)
 	}
+	files = append(files, serviceFiles(serviceDirs, service, old, err != nil)...)
 	boot, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
 	if err != nil {
 		return err
@@ -146,14 +140,45 @@ func Daemon(ctx context.Context, log *slog.Logger) error {
 	return err
 }
 
-// serviceFile is the agent's unit, where the one who installs it writes it.
-const serviceFile = "/etc/systemd/system/upkeep-agent.service"
+// serviceDirs are where the agent's service may be, in the order in which systemd looks: what somebody wrote comes before
+// the package's, which is in the last.
+var serviceDirs = []string{"/etc/systemd/system", "/run/systemd/system", "/usr/local/lib/systemd/system", "/usr/lib/systemd/system"}
+
+// serviceFiles are the agent's service as systemd read it, from the file used, and the places in dirs before it: one that
+// is there was written since systemd looked, and is used from the next time. old says that used has changed since then.
+// unsure says that systemd couldn't be asked: then it is the first that is there, and the agent may run with an older one.
+func serviceFiles(dirs []string, used string, old, unsure bool) []file {
+	at, err := os.Stat(used)
+	var files []file
+	for _, dir := range dirs {
+		path := filepath.Join(dir, "upkeep-agent.service")
+		fi, ferr := os.Stat(path)
+		if path == used || err == nil && ferr == nil && os.SameFile(fi, at) { // also /lib/systemd/system, a link to /usr/lib's
+			break
+		}
+		if unsure && ferr == nil {
+			used, old = path, true
+			break
+		}
+		files = append(files, file{path: path, absent: true, service: true})
+	}
+	if used == "" { // systemd didn't start the agent
+		return nil
+	}
+	f := asRead(used, nil)
+	f.service = true
+	if old {
+		f.sum, f.absent = [sha256.Size]byte{}, false // the agent may run with one that isn't there any more
+	}
+	return append(files, f)
+}
 
 // file is one that the agent started with, as it was then.
 type file struct {
-	path   string
-	sum    [sha256.Size]byte
-	absent bool // or couldn't be read
+	path    string
+	sum     [sha256.Size]byte
+	absent  bool // or couldn't be read
+	service bool // the agent's unit, which systemd has to read again
 }
 
 // asRead is a file as the agent read it when it started, or as it is now if it couldn't be read then.
@@ -173,10 +198,14 @@ func asRead(path string, data []byte) file {
 func changes(files []file, program os.FileInfo, path string, more func() string) func() string {
 	return func() string {
 		var all []string
+		reload := ""
 		for _, f := range files {
 			b, err := os.ReadFile(f.path)
 			if f.absent && err == nil || !f.absent && (err != nil || sha256.Sum256(b) != f.sum) {
 				all = append(all, f.path)
+				if f.service {
+					reload = "sudo systemctl daemon-reload && "
+				}
 			}
 		}
 		if fi, err := os.Stat(path); err != nil || !os.SameFile(fi, program) {
@@ -187,10 +216,6 @@ func changes(files []file, program os.FileInfo, path string, more func() string)
 		}
 		if len(all) == 0 {
 			return ""
-		}
-		reload := ""
-		if slices.Contains(all, serviceFile) {
-			reload = "sudo systemctl daemon-reload && "
 		}
 		return strings.Join(all, " and ") + " changed, and the agent doesn't use that yet. To use it: " + reload +
 			"sudo upkeep-agent check-config && sudo systemctl restart upkeep-agent"

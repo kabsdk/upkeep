@@ -359,7 +359,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
         <code>#!</code> line; or systemd couldn't be reached for a minute</td></tr>
     </table></div>
     <p class="muted">The agent needs systemd 237 or newer and the D-Bus system bus. It is tested on AlmaLinux 9,
-      Ubuntu 24.04 and Debian 13. On Debian and Ubuntu, <code>dist/needrestart/upkeep.conf</code> tells <code>needrestart</code> to leave running commands
+      Ubuntu 24.04 and Debian 13. On Debian and Ubuntu, the package tells <code>needrestart</code> to leave running commands
       alone: after any apt install it restarts services, and would kill a command that is running at the time.</p>
   </div>
 
@@ -400,8 +400,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
         <code>sudo upkeep run reboot --ignore-reboot-limit</code>;</li>
       <li>another of root's programs keeps the machine from shutting down, as apt does while it installs something.
         <code>systemd-inhibit --list</code> shows it. rpm, and so dnf, does that only with the package
-        <code>rpm-plugin-systemd-inhibit</code>: install it with the agent. Without it the agent may reboot the machine
-        in the middle of a <code>dnf upgrade</code> that somebody else started.</li>
+        <code>rpm-plugin-systemd-inhibit</code>, which Upkeep's <code>.rpm</code> brings.</li>
     </ul>
     <p><b>The machine needs that reboot until it has booted again,</b> whoever reboots it. <code>upkeep status</code> shows
       it. The next run that gets to a reboot step does it, also if its own steps didn't ask for one. Until then, a
@@ -441,9 +440,6 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
   <p>A group says who may never be down together. Put all machines in one group that mustn't be down at the same time,
     whatever runs on them, such as Kubernetes nodes and the Ceph nodes that hold their disks. The same group block is in
     every member's config:</p>
-  <p class="note">An agent that you install now can't take the lease of a group yet, so it refuses every job that needs it,
-    and <code>upkeep lease take</code>. For that it has to reach the other members through the Upkeep server, which comes with
-    a later increment: see <a href="#status">Status</a>. A single runs every job.</p>
 <pre><code>group:
   name: ldap
   members:
@@ -681,7 +677,7 @@ patch         #15       2026-12-16 03:02:11  blocked: step post-check, try 120 i
       <tr><th>Alert</th><th>When</th><th>Then</th></tr>
       <tr><td><code>UpkeepServerDown</code></td><td>No agent has been connected to the server for 10 minutes</td><td>Runs that need the lease are deferred. On the server: <code>systemctl status upkeep-server</code></td></tr>
       <tr><td><code>UpkeepServerStopped</code></td><td>The server hasn't written its metrics for 5 minutes</td><td><code>systemctl status upkeep-server</code>. Stopped for good: <code>sudo systemctl clean --what=runtime upkeep-server</code></td></tr>
-      <tr><td><code>UpkeepServerMetricsMissing</code></td><td>The server's agents say its name, but none of its metrics have come for 15 minutes</td><td>Give node_exporter <code>/run/upkeep-server</code>, and install the server's unit of this release</td></tr>
+      <tr><td><code>UpkeepServerMetricsMissing</code></td><td>The server's agents say its name, but none of its metrics have come for 15 minutes</td><td>Give node_exporter <code>/run/upkeep-server</code>. If that isn't there, an older unit in <code>/etc/systemd/system</code> is used: remove it</td></tr>
       <tr><td><code>UpkeepAgentNotConnected</code></td><td>An agent has been cut off for 10 minutes, while others are connected</td><td>On the machine: <code>sudo upkeep status</code></td></tr>
       <tr><td><code>UpkeepConnectionUnsteady</code></td><td>An agent was cut off more than 10 times in an hour</td><td>A copy of the machine may have its name and certificate. On the server, <code>journalctl -u upkeep-server</code> says where each stream comes from. If every agent alerts, the server keeps restarting</td></tr>
       <tr><td><code>UpkeepAgentStopped</code></td><td>The agent hasn't written its metrics for 5 minutes</td><td><code>systemctl status upkeep-agent</code></td></tr>
@@ -703,31 +699,56 @@ patch         #15       2026-12-16 03:02:11  blocked: step post-check, try 120 i
 <section class="chapter" id="agent">
   <div class="eyebrow">5</div>
   <h2>Installing Upkeep</h2>
-  <p>Upkeep is installed from files: its programs, their systemd units, a config for each machine, and certificates.
-    Whatever writes the rest of a machine can write them, or a person with an editor. Nobody adds an agent from the UI.
-    The repository's <code>dist/</code> folder has the units. Until there are packages, <code>make build</code> puts
-    the programs in <code>bin/</code>: static files for any of the distributions. <code>upkeep-ca</code> goes where the
-    CA's key is kept, never on the Upkeep server.</p>
+  <p>Upkeep comes as four packages, <code>.rpm</code> for AlmaLinux and RHEL and <code>.deb</code> for Debian and Ubuntu.
+    <code>make packages</code> in the repository, with Go 1.26, puts them in <code>bin/packages/</code>: copy each to
+    its machines. What you write yourself are files: a config for
+    each machine, its certificates and the jobs' scripts. Whatever writes the rest of a machine can write them, or a
+    person with an editor. Nobody adds an agent from the UI.</p>
+  <div class="tw"><table>
+    <tr><th>Package</th><th>Where</th><th>What</th></tr>
+    <tr><td><code>upkeep-agent</code></td><td>Every machine, also the server's if it runs jobs</td><td>The agent, the command <code>upkeep</code> and <code>upkeep-connect</code>, with their services</td></tr>
+    <tr><td><code>upkeep-server</code></td><td>The one Upkeep server</td><td>The server, with its service</td></tr>
+    <tr><td><code>upkeepctl</code></td><td>Where you work</td><td>The command for people, which asks the server</td></tr>
+    <tr><td><code>upkeep-ca</code></td><td>Where the CA's key is kept, never on the Upkeep server</td><td>The CA</td></tr>
+  </table></div>
+  <ul>
+    <li><b>Installing starts nothing,</b> on any distribution: first come the config and the certificates.</li>
+    <li><b>Upgrading restarts what runs.</b> A job that is running carries on, so the job that patches a machine can
+      upgrade its agent too, if the packages are in a repository that the machine uses. Upgrade the server first: a newer
+      agent with an older server works, but its state isn't shown. Whoever watches with <code>sudo upkeep run</code> is cut
+      off then, with exit 2: <code>sudo upkeep watch</code> shows the rest.</li>
+    <li><b>A config that the new version can't use</b> doesn't fail the package, nor does anything else that keeps
+      it from running. The package says what is wrong, though <code>dnf -q</code> hides that, and the agent shows as lost. It starts by itself once the file is repaired.</li>
+    <li><b>Removing keeps</b> <code>/etc/upkeep</code>, <code>/var/lib/upkeep</code>, <code>/var/lib/upkeep-server</code>
+      and the users, also with <code>apt purge</code>: they hold the machine's keys, and whether it is blocked and who has
+      its group's lease. Take a member <a href="#groups">out of its group</a> before you remove its agent for good. While a job's command
+      runs, the agent can't be removed.</li>
+    <li><b>Units that you installed by hand,</b> <code>/etc/systemd/system/upkeep-*.service</code>, are used in place of
+      the packages', and stay as they are when Upkeep is upgraded. Remove them, then
+      <code>sudo systemctl daemon-reload</code>, and restart the services.</li>
+  </ul>
 
   <div class="sub" id="install">
     <h3>On each machine</h3>
-<div class="tw"><table>
-      <tr><th>File</th><th>Owner, mode</th><th>What</th></tr>
-      <tr><td><code>/usr/bin/upkeep-agent</code></td><td>root, 0755</td><td>The agent</td></tr>
-      <tr><td><code>/usr/bin/upkeep</code></td><td>a link to <code>upkeep-agent</code></td><td>The command with which root asks the agent for something</td></tr>
-      <tr><td><code>/usr/bin/upkeep-connect</code></td><td>root, 0755</td><td>Keeps the connection to the Upkeep server</td></tr>
-      <tr><td><code>/etc/systemd/system/upkeep-agent.service</code>, <code>upkeep-connect.service</code></td><td>root, 0644</td><td>From <code>dist/systemd/</code></td></tr>
-      <tr><td><code>/etc/upkeep/agent.yaml</code></td><td>root, 0640</td><td><a href="#config">The agent's config</a></td></tr>
-      <tr><td><code>/etc/upkeep/tls/</code></td><td>root, 0755</td><td>The keys, the certificates, the CA and what it has revoked: see <a href="#certificates">Certificates</a></td></tr>
-      <tr><td><code>/etc/needrestart/conf.d/upkeep.conf</code></td><td>root, 0644</td><td>On Debian and Ubuntu, from <code>dist/needrestart/</code>: after an apt install, needrestart would kill a command that is running</td></tr>
-    </table></div>
-    <p>Also the system user and group <code>upkeep-connect</code>, with no shell and no home. On AlmaLinux and RHEL, the
-      package <code>rpm-plugin-systemd-inhibit</code>, without which the agent may reboot the machine in the middle of a
-      <code>dnf upgrade</code>; on Debian, <code>dbus</code>. Install the jobs' scripts too.</p>
-<pre><code>$ sudo upkeep-agent check-config
+<pre><code>$ sudo dnf install ./upkeep-agent-*.rpm
+<span class="c"># or, on Debian and Ubuntu: sudo apt install ./upkeep-agent_*.deb</span>
+<span class="c"># write /etc/upkeep/agent.yaml, root's, mode 0640, and the jobs' scripts</span>
+$ sudo upkeep-agent check-config
 <span class="c"># its certificates: see Certificates</span>
-$ sudo systemctl daemon-reload
-$ sudo systemctl enable --now upkeep-agent upkeep-connect</code></pre>
+$ sudo systemctl enable --now upkeep-agent</code></pre>
+    <p>That starts <code>upkeep-connect</code> too. The package has:</p>
+<div class="tw"><table>
+      <tr><th>File</th><th>What</th></tr>
+      <tr><td><code>/usr/bin/upkeep-agent</code></td><td>The agent. <code>/usr/bin/upkeep</code>, a link to it, is the command with which root asks it for something</td></tr>
+      <tr><td><code>/usr/bin/upkeep-connect</code></td><td>Keeps the connection to the Upkeep server</td></tr>
+      <tr><td><code>/usr/lib/systemd/system/</code></td><td><code>upkeep-agent.service</code> and <code>upkeep-connect.service</code></td></tr>
+      <tr><td><code>/usr/lib/sysusers.d/upkeep-agent.conf</code></td><td>The system user and group <code>upkeep-connect</code>, with no shell and no home</td></tr>
+      <tr><td><code>/etc/upkeep/</code>, <code>/etc/upkeep/tls/</code></td><td>Empty, mode 0755, which an <code>.rpm</code> sets again on each upgrade: for <a href="#config">the agent's config</a>, and for the keys, the certificates, the CA and what it has revoked</td></tr>
+      <tr><td><code>/etc/needrestart/conf.d/upkeep.conf</code></td><td>Only in the <code>.deb</code>: after an apt install, needrestart would kill a command that is running</td></tr>
+      <tr><td><code>/usr/share/doc/upkeep-agent/</code></td><td><code>agent.yaml</code>, a complete config with every key explained, and the licences</td></tr>
+    </table></div>
+    <p>The <code>.rpm</code> needs the package <code>rpm-plugin-systemd-inhibit</code>, without which the agent may reboot
+      the machine in the middle of a <code>dnf upgrade</code>.</p>
     <p>The agent runs as root and never listens on a network port. <code>upkeep-connect</code> runs as its own user,
       keeps the connection to the Upkeep server and passes messages between it and the agent's socket. The agent checks
       every one of them, and gives <code>upkeep-connect</code> the connection's key, never the one that signs lease
@@ -735,10 +756,9 @@ $ sudo systemctl enable --now upkeep-agent upkeep-connect</code></pre>
     <p>Check a new config before it replaces the old one, with the program that will read it:
       <code>upkeep-agent check-config agent.yaml.new</code>, or <code>-</code> for stdin. A config the agent can't use is
       then never put in place. The output shows each job's steps and which of them hold the lease: look there for a
-      <code>lease: true</code> that is missing. Restart the agent when its program, config, service, certificates, CA or
-      CRL changed, or the program or user of <code>upkeep-connect</code>: <code>upkeep-connect</code> restarts with it,
-      as the two must be one version. After new units, <code>sudo systemctl daemon-reload</code> first. A job that is
-      running carries on meanwhile.
+      <code>lease: true</code> that is missing. Restart the agent when its config, certificates, CA or CRL changed:
+      <code>upkeep-connect</code> restarts with it. A job that is running carries on meanwhile. An upgrade of the package
+      does that itself.
       <code>sudo upkeep status</code> says what has changed since the agent started.</p>
     <p class="warn">YAML 1.1, which many tools write, reads <code>22:00</code> as the number 1320, <code>0755</code> as
       493 and <code>on</code> as true. Quote such arguments and names. The agent refuses a name, or a part of a command,
@@ -754,6 +774,7 @@ $ sudo systemctl enable --now upkeep-agent upkeep-connect</code></pre>
       older than its own, is refused: the CA's folder that they came from is another, or old, and would take back what
       was revoked.</p>
 <pre><code><span class="c"># once, where the CA's key is kept</span>
+$ sudo dnf install ./upkeep-ca-*.rpm
 $ upkeep-ca init upkeep-ca --key ~/upkeep-ca.key
 
 <span class="c"># for each machine</span>
@@ -780,8 +801,8 @@ ldap01$ sudo systemctl restart upkeep-agent</code></pre>
   <div class="sub" id="config">
     <h3>The agent's config</h3>
     <p><code>/etc/upkeep/agent.yaml</code> holds the agent's name, the server it dials, its jobs, its group and its
-      reboot limit. The complete file, with every key and its default, is <code>docs/agent.yaml</code> in the
-      repository. It is read strictly:</p>
+      reboot limit. The complete file, with every key and its default, is
+      <code>/usr/share/doc/upkeep-agent/agent.yaml</code>, and <code>docs/agent.yaml</code> in the repository. It is read strictly:</p>
     <ul>
       <li><b>Refused:</b> an unknown or duplicate key, a key with no value, a second YAML document, a value that
         doesn't parse, a command written as a string, a step that does nothing or has another
@@ -859,28 +880,24 @@ $ sudo upkeep-agent check-config
   <div class="sub" id="server">
     <h3>The server</h3>
     <p>There is one Upkeep server. It runs as the service <code>upkeep-server</code>, as the system user
-      <code>upkeep-server</code>, and listens on port 8443 for the agents; open that port to them alone. It needs:</p>
-    <ul>
-      <li><code>/usr/bin/upkeep-server</code>, root's, mode 0755, and its unit from <code>dist/systemd/</code>, mode 0644;</li>
-      <li>the system user and group <code>upkeep-server</code>, with no shell and no home;</li>
-      <li><code>/etc/upkeep</code> and <code>/etc/upkeep/tls</code>, root's, mode 0755, so that its user can read in them;</li>
-      <li><code>/etc/upkeep/server.yaml</code>, root's, mode 0644:</li>
-    </ul>
+      <code>upkeep-server</code>, and listens on port 8443 for the agents; open that port to them alone. The package
+      <code>upkeep-server</code> has the program, its service and its user. You write
+      <code>/etc/upkeep/server.yaml</code>, root's, mode 0644:</p>
 <pre><code>version: 1
 name: patch01.infra.example.com
 agents:
   - ldap01.infra.example.com
   - ldap02.infra.example.com</code></pre>
     <p>The server takes no agent that isn't in that list, also not one with a good certificate. Restart it when an agent
-      is added or taken out, and when its program, config, service, certificate or key changed. It reads the CA and the
+      is added or taken out, and when its config, certificate or key changed. It reads the CA and the
       CRL again by itself, and ends the stream of an agent that the CRL revokes.</p>
     <p>It makes its key itself, readable by its own user alone, and gets its certificate, the CA and the CRL as an agent
       does:</p>
-<pre><code>patch01$ sudo upkeep-server check-config
+<pre><code>patch01$ sudo dnf install ./upkeep-server-*.rpm
+patch01$ sudo upkeep-server check-config
 patch01$ sudo upkeep-server certificates --requests &gt;patch01.json
 $ upkeep-ca sign upkeep-ca patch01.infra.example.com --server --key ~/upkeep-ca.key &lt;patch01.json &gt;patch01.signed
 patch01$ sudo upkeep-server certificates --install &lt;patch01.signed
-patch01$ sudo systemctl daemon-reload
 patch01$ sudo systemctl enable --now upkeep-server</code></pre>
     <p><code>sudo upkeep-server check-config</code> checks its config and files, also whether its user can read them,
       and <code>sudo upkeep-server certificates</code> says until when its certificate is good. Restart it when
@@ -924,12 +941,9 @@ patch01$ sudo systemctl enable --now upkeep-server</code></pre>
       <b>reboot pending</b>; <b>online</b>. The agent tells the server what only it knows, and the page and
       <code>upkeepctl agents</code> show it beside the status, also who has a group's lease and what the others wait for;
       for one that isn't connected, as it said last. When the server doesn't know what an agent says of itself, as from
-      an agent older than the server, its status is marked <i>own state unknown</i>. Upgrade the server first, then on
-      each machine the agent and <code>upkeep-connect</code> together: an older <code>upkeep-connect</code> ends a newer
-      agent's connection.</p>
+      an agent older than the server, its status is marked <i>own state unknown</i>.</p>
     <p>Its metrics are in <code>/run/upkeep-server</code>, which its unit makes: give node_exporter on the machine that
-      directory after the agent's (<a href="#metrics">Metrics and alerts</a>). After an upgrade whose unit changed, install
-      the new unit, then <code>sudo systemctl daemon-reload</code> and restart the server.</p>
+      directory after the agent's (<a href="#metrics">Metrics and alerts</a>).</p>
     <p>The server's machine can be an agent too, with jobs of its own, such as its patch, as a single. Its agent has the
       server's name, so that revoking the name revokes both. A machine restored from a backup has the backup's programs,
       config and CRL: write them again once it is back. A server that somebody broke into is revoked like an agent; the
@@ -974,7 +988,7 @@ patch01$ sudo systemctl enable --now upkeep-server</code></pre>
       <tr><td>Local socket</td><td>root</td><td>The caller's user ID</td></tr>
       <tr><td>Local socket for <code>upkeep-connect</code></td><td><code>upkeep-connect</code></td><td>The caller's user ID, <code>upkeep-connect</code>'s</td></tr>
     </table></div>
-    <p>Make a token with <code>upkeepctl token NAME --role operator --expires 2027-06-30 --out ~/.config/upkeep/token</code>.
+    <p>Install the package <code>upkeepctl</code> where you work, and make a token with <code>upkeepctl token NAME --role operator --expires 2027-06-30 --out ~/.config/upkeep/token</code>.
       It writes the token to a file only you can read, and prints the lines for <code>people.tokens</code> in
       <code>server.yaml</code>: its SHA-256, never the token. Then <code>upkeepctl run ldap01.example.com patch --reason
       "..."</code> asks the agent for the job and shows its output as it comes, and <code>upkeepctl watch</code>,
@@ -1085,9 +1099,10 @@ patch01$ sudo systemctl enable --now upkeep-server</code></pre>
     <tr><td>Tried <span class="tag">built</span></td><td>Trials with machines that are killed, restored from an older copy, and cut off</td></tr>
     <tr><td>Metrics <span class="tag">built</span></td><td>The agent's metrics for node_exporter, and the alerts as Prometheus rules</td></tr>
     <tr><td>The first pair <span class="tag">built</span></td><td>The trial on two load balancers, beside a playbook: <code>docs/first-pair.md</code></td></tr>
-    <tr><td>Runs, schedules, UI</td><td>Jobs requested by name with live output; schedules; the UI</td></tr>
+    <tr><td>Runs, schedules, a page <span class="tag">built</span></td><td>Jobs requested by name with live output; schedules; a page to look at, with each agent's status</td></tr>
     <tr><td>Installed from files <span class="tag">built</span></td><td>The programs, their units and configs as files; <code>upkeep-ca</code>, and <code>certificates --install</code>, which checks all that the CA gives before it puts any in place</td></tr>
-    <tr><td>Packages and install</td><td><code>.rpm</code> and <code>.deb</code> packages with the programs, their units and users</td></tr>
+    <tr><td>Packages <span class="tag">built</span></td><td><code>.rpm</code> and <code>.deb</code> packages with the programs, their units and users, tested on AlmaLinux, Ubuntu and Debian</td></tr>
+    <tr><td>The rest of the UI</td><td>Run now, abort and the schedule editor, with a second factor</td></tr>
   </table></div>
   <p class="muted">The full list, with what each increment delivers: <code>docs/roadmap.md</code> in the repository.</p>
 </section>

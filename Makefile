@@ -7,14 +7,18 @@ GO          ?= go
 STATICCHECK ?= $(shell command -v staticcheck 2>/dev/null || ls $(HOME)/go/bin/staticcheck 2>/dev/null)
 DOCS_PORT   ?= 8088
 # The version that the programs report: the commit, and -dirty when the tree has changes, so that whoever installs a
-# build can check which it is. A release sets it: make build VERSION=0.1.0.
-VERSION     ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+# build can check which it is. A release sets it: make build VERSION=0.1.0, or make packages PACKAGE_VERSION=0.1.0.
+VERSION     ?= $(or $(PACKAGE_VERSION),$(shell bash tools/version.sh))
 GO_FILES     = $(shell find . -name '*.go' -not -path './.cache/*')
 
-.PHONY: build test vet fmt-check lint check systemd-test trial alerts-test docs proto
+.PHONY: build packages test vet fmt-check lint check systemd-test packages-test trial alerts-test docs proto
 
 build:
 	$(GO) build -trimpath -ldflags "-X github.com/kabsdk/upkeep/internal/version.Version=$(VERSION)" -o bin/ ./cmd/...
+
+# The .rpm and .deb packages, in bin/packages. A release: make packages PACKAGE_VERSION=0.1.0
+packages: build
+	bash tools/packages.sh
 
 vet:
 	$(GO) vet ./...
@@ -43,10 +47,16 @@ systemd-test: build
 	bash test/systemd/run.sh ubuntu:24.04
 	bash test/systemd/run.sh debian:13
 
-# The container trial: the server and a group of three, in containers with systemd, installed from files. Its members
+# The packages, installed, upgraded and removed in a container with systemd: AlmaLinux 9, Ubuntu 24.04 and Debian 13.
+packages-test:
+	bash test/packages/run.sh
+	bash test/packages/run.sh ubuntu:24.04
+	bash test/packages/run.sh debian:13
+
+# The container trial: the server and a group of three, in containers with systemd, installed from the packages. Its members
 # are killed, restored from older copies of their disks and cut off, each case once and then at random for TRIAL_MINUTES
 # (15), and no two may go down at once. About 35 minutes. TRIAL_SEED draws the same numbers again.
-trial: build
+trial: packages
 	bash test/trial/run.sh
 
 # The alerts in monitoring/alerts.yml, with promtool in a container: the agent's metrics as node_exporter reads them,

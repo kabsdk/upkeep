@@ -1,0 +1,17 @@
+#!/bin/sh
+# Before upkeep-agent is removed, and not before an upgrade: rpm says 0 then, and dpkg remove. Not while the command of a
+# job runs: the agent's program writes down how it ended, and without that the agent, installed again, would be blocked.
+case "$1" in
+0 | remove) ;;
+*) exit 0 ;;
+esac
+if [ -d /run/systemd/system ]; then
+	running=$(systemctl list-units --plain --no-legend 'upkeep-*.service' | grep -oE '^upkeep-[a-z][a-z0-9-]*-[0-9]+-[0-9]+\.service')
+	if [ -n "$running" ]; then
+		echo "upkeep-agent: not removed, as a job is running:" $running >&2
+		echo "Remove it once the job has ended: sudo upkeep watch. To end it now: sudo upkeep abort" >&2
+		exit 1
+	fi
+fi
+systemctl disable --now upkeep-agent.service upkeep-connect.service || :
+exit 0

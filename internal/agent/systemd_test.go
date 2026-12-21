@@ -489,11 +489,12 @@ func TestSystemdBlocked(t *testing.T) {
 func TestSystemdOlderService(t *testing.T) {
 	needs(t, "agent")
 	setUp(t)
+	serviceFile := "/etc/systemd/system/upkeep-agent.service" // where test/systemd/run.sh put it
 	b, err := os.ReadFile(serviceFile)
 	if err != nil {
 		t.Fatal(err)
 	}
-	const changed = "Changed:  " + serviceFile + " changed, and the agent doesn't use that yet. To use it: sudo systemctl daemon-reload && sudo upkeep-agent check-config && "
+	changed := "Changed:  " + serviceFile + " changed, and the agent doesn't use that yet. To use it: sudo systemctl daemon-reload && sudo upkeep-agent check-config && "
 	older := func() bool { out, _ := sh(t, "/usr/bin/upkeep", "status"); return strings.Contains(out, changed) }
 	pid := func() string {
 		return strings.TrimSpace(must(t, "systemctl", "show", "-p", "MainPID", "--value", service))

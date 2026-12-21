@@ -408,8 +408,9 @@ func TestChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	says(c(), config+" and "+program+": ")
-	says(changes([]file{{path: config, sum: one}, {path: serviceFile, sum: one}}, fi, program, nothing)(), // it isn't there
-		config+" and "+serviceFile+" and "+program+": sudo systemctl daemon-reload && ")
+	service := filepath.Join(dir, "upkeep-agent.service")
+	says(changes([]file{{path: config, sum: one}, {path: service, sum: one, service: true}}, fi, program, nothing)(), // it isn't there
+		config+" and "+service+" and "+program+": sudo systemctl daemon-reload && ")
 
 	// A certificate that wasn't there when the agent started, and is now.
 	write(config, "one")
@@ -627,4 +628,65 @@ func TestSlowWatcher(t *testing.T) {
 	if got == 0 || left == 0 || got+left != lines {
 		t.Errorf("%d lines, and %d left out, of %d", got, left, lines)
 	}
+}
+
+// The agent watches the service that systemd uses, and the places that systemd looks in before it.
+func TestServiceFiles(t *testing.T) {
+	root := t.TempDir()
+	dirs := []string{filepath.Join(root, "etc"), filepath.Join(root, "local"), filepath.Join(root, "lib")}
+	for _, d := range dirs {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	in := func(i int) string { return filepath.Join(dirs[i], "upkeep-agent.service") }
+	put := func(path, data string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	program := filepath.Join(root, "program")
+	put(program, "")
+	fi, err := os.Stat(program)
+	if err != nil {
+		t.Fatal(err)
+	}
+	says := func(files []file, want ...string) {
+		t.Helper()
+		got := changes(files, fi, program, func() string { return "" })()
+		if len(want) == 0 && got == "" {
+			return
+		}
+		if len(want) == 0 || !strings.HasPrefix(got, strings.Join(want, " and ")+" changed, ") || !strings.Contains(got, "daemon-reload") {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+	put(in(2), "package")
+	files := serviceFiles(dirs, in(2), false, false)
+	says(files)
+	put(in(2), "package, changed")
+	says(files, in(2))
+	says(serviceFiles(dirs, in(2), true, false), in(2)) // before the agent started, and systemd hasn't read it
+	files = serviceFiles(dirs, in(2), false, false)
+	put(in(1), "somebody's")
+	says(files, in(1))
+	says(serviceFiles(dirs, in(2), false, false), in(1)) // systemd still uses the package's
+	files = serviceFiles(dirs, in(1), false, false)
+	says(files)
+	put(in(2), "package, once more") // which isn't the one that is used
+	says(files)
+	if err := os.Remove(in(1)); err != nil {
+		t.Fatal(err)
+	}
+	says(files, in(1))
+	says(serviceFiles(dirs, "", false, true), in(2)) // systemd couldn't be asked
+	if got := serviceFiles(dirs, "", false, false); got != nil {
+		t.Errorf("started by hand: %+v", got)
+	}
+	// /lib is a link to /usr/lib, and systemd may name either.
+	if err := os.Symlink(dirs[2], filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+	says(serviceFiles(dirs, filepath.Join(root, "link", "upkeep-agent.service"), false, false))
 }

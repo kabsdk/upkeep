@@ -212,25 +212,29 @@ func (b *bus) ended(ctx context.Context, name string) (bool, error) {
 	return job.ID == 0 && (state == "inactive" || state == "failed"), nil
 }
 
-// OldService says whether systemd has read an older file of the agent's service than the one on the disk. An agent that it
-// starts runs with the older one then.
-func OldService(ctx context.Context) (old bool, err error) {
+// Service says which file systemd read the agent's service from, and whether that file or one that adds to it has changed
+// since. The agent that runs then has the older one. path is empty when systemd has no such service, as when somebody
+// started the agent by hand.
+func Service(ctx context.Context) (path string, old bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 	conn, err := new(bus).connect(ctx)
 	if err != nil {
-		return false, err
+		return "", false, err
 	}
 	defer conn.Close()
-	path, err := unitPath(ctx, conn, agentUnit)
-	if isError(err, noSuchUnit) { // somebody started the agent by hand
-		return false, nil
+	unit, err := unitPath(ctx, conn, agentUnit)
+	if isError(err, noSuchUnit) {
+		return "", false, nil
 	}
 	if err != nil {
-		return false, err
+		return "", false, err
 	}
-	err = get(ctx, conn, path, "NeedDaemonReload", &old)
-	return old, err
+	if err := get(ctx, conn, unit, "FragmentPath", &path); err != nil {
+		return "", false, err
+	}
+	err = get(ctx, conn, unit, "NeedDaemonReload", &old)
+	return path, old, err
 }
 
 func unitPath(ctx context.Context, conn *dbus.Conn, name string) (path dbus.ObjectPath, err error) {

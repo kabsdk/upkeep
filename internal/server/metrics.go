@@ -34,8 +34,8 @@ func (s *Server) writeMetrics(ctx context.Context) {
 		why := ""
 		if err := durable.WriteReadable(s.metricsFile, s.metrics()); errors.Is(err, fs.ErrNotExist) {
 			why = err.Error() + "; " + filepath.Dir(s.metricsFile) + " isn't there. The server's unit makes it " +
-				"(RuntimeDirectory=upkeep-server): install the unit of this release, then systemctl daemon-reload, and restart " +
-				"upkeep-server"
+				"(RuntimeDirectory=upkeep-server). An older unit in /etc/systemd/system is used instead of the package's: remove " +
+				"it, then systemctl daemon-reload, and restart upkeep-server"
 		} else if err != nil {
 			why = err.Error()
 		}

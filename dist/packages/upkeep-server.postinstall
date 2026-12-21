@@ -1,0 +1,30 @@
+#!/bin/sh
+# After upkeep-server is installed or upgraded, by rpm and by dpkg. A new server isn't started: it has no config yet. One
+# that runs is restarted. The agents connect again, and their jobs carry on meanwhile.
+systemd-sysusers upkeep-server.conf || echo "upkeep-server: the user upkeep-server couldn't be made: the server can't run without it" >&2
+[ -d /run/systemd/system ] || exit 0 # systemd doesn't run here, as in an image that is being built
+systemctl daemon-reload || :
+unit=upkeep-server.service
+path=$(systemctl show -p FragmentPath --value $unit)
+case "$path" in
+"" | /usr/lib/systemd/system/$unit | /lib/systemd/system/$unit) ;;
+*)
+	[ "$(systemctl show -p LoadState --value $unit)" = masked ] ||
+		echo "upkeep-server: used instead of this package's: $path. Unless you want that:" \
+			"sudo rm $path && sudo systemctl daemon-reload && sudo systemctl restart upkeep-server" >&2
+	;;
+esac
+case "$(systemctl is-active $unit)" in
+active | activating) ;; # also one that can't run now, and is started again and again
+*) exit 0 ;;
+esac
+systemctl restart $unit || :
+sleep 2 # its service counts as started before the server has read its files
+if ! systemctl is-active -q $unit; then
+	echo "upkeep-server: the server doesn't run. Once what is wrong is repaired, it starts by itself:" >&2
+	if why=$(upkeep-server check-config 2>&1); then # it isn't the config
+		why=$(journalctl -u $unit -n 5 -o cat --no-pager)
+	fi
+	echo "$why" >&2
+fi
+exit 0

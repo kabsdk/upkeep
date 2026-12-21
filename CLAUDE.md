@@ -31,8 +31,8 @@ Read the spec, and the decisions it points to, before changing anything.
   well. No text in the UI, the API, the CLI or the agent's messages names such a tool, and nothing in Upkeep relies on
   one to be safe: the checks are in the programs (`check-config`, `certificates --install`, the agent's start). A
   change to Upkeep has no Ansible part. The role that rolls Upkeep out to the lab belongs in the owner's infrastructure repository and follows
-  its rules; what using it shows is a reason to improve Upkeep. Upkeep comes with its programs and `dist/`: the
-  systemd units and the needrestart setting.
+  its rules; what using it shows is a reason to improve Upkeep. Upkeep comes as `.rpm` and `.deb`
+  packages, made from `dist/` (decision 48).
 - **Schedules in the UI, `upkeepctl` or the API,** whichever suits. They are one document with a revision. Jobs stay
   in the agent's config.
 - **The UI first for day-to-day work.** Status, run now, abort, pause, quarantine, output and schedules. The UI and
@@ -80,7 +80,7 @@ Read the spec, and the decisions it points to, before changing anything.
 
 - The product is at the repository root: `cmd/`, `internal/`, the documentation
   site in `website/` (the UI demo is `website/demo/index.html`), the design in `docs/`, the files that go with the
-  programs in `dist/`.
+  programs, and the packages, in `dist/`.
 - Go 1.26, static binaries (`CGO_ENABLED=0`). Anything linked into a program must be under MIT, BSD, ISC, Apache-2.0
   or MPL-2.0. The GPL family, the SSPL and the BUSL are not allowed.
 - Branches: `main` gets `dev` at milestones, by the owner. `dev` is where reviewed increments land. Each increment is

@@ -4,6 +4,14 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+- Packages, `.rpm` and `.deb` (decision 48): `upkeep-agent`, `upkeep-server`, `upkeepctl` and `upkeep-ca`, made with
+  `make packages`. The first two have their systemd services and make their users. Installing starts nothing. An upgrade
+  restarts what runs, and a job that is running carries on, also when it is the job that upgrades the agent. Removing
+  keeps the config, the keys and what the agent knows. **From an install by hand:** install the packages, then remove
+  `/etc/systemd/system/upkeep-agent.service`, `upkeep-connect.service` and `upkeep-server.service`, which would be used
+  in their place, `systemctl daemon-reload` and restart `upkeep-agent` and `upkeep-server`. The package prints that too.
+- `upkeep status` says when the agent's service changed wherever systemd reads it from, also from the package, and when
+  one that systemd would use in its place has been written since.
 - Schedules (decision 44). The Upkeep server keeps them as one JSON document with a revision, changed with `upkeepctl
   schedules get` and `put` or the API, from the revision it was read at, with a reason; each change is kept with who,
   when, why and what. A schedule runs a job on agents and groups (`group:NAME`, in the order of its members), on chosen

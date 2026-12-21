@@ -258,8 +258,7 @@ the owner: Upkeep doesn't know Ansible at all, and its collection is gone.
   join token adds an agent.
 - **Upkeep doesn't know what writes those files.** Configuration management
   writes them, or an editor; the lab's own roles live with the lab. Upkeep
-  comes with its programs and `dist/`: the systemd units and the needrestart
-  setting. Every file is documented. No text in the UI, the API, `upkeepctl`
+  comes as packages (decision 48). Every file is documented. No text in the UI, the API, `upkeepctl`
   or the agent names such a tool.
 - **Jobs: the agent's config.** A job's commands stay in that file
   (decision 6). The API lists them and never changes them.
@@ -1153,7 +1152,8 @@ Proposed with increment 8.
 
 ## Still open
 
-1. **How the agent updates itself:** only from the deployment, or also as a job.
+1. **How the agent updates itself.** Answered by decision 48: it doesn't. Its package is
+   upgraded like any other, by whatever deploys the machine or by a job that patches it.
 2. **Ceph jobs only from the local socket?** `remote: false` on a job makes
    that possible. Should Ceph's `patch` use it?
 3. **How people sign in with `upkeepctl`:** OIDC's device flow, or a
@@ -1584,3 +1584,63 @@ certificates expire. The server keeps it and shows it, on the page, in
   - Statuses by facts, such as a kernel that differs from the running one: facts never
     change what the agent does, and a status that the agent's own checks don't back would
     say more than Upkeep knows.
+
+### 48. Upkeep comes as four packages, and installing one starts nothing
+
+Decided by Claude, 21 December 2026, as the owner asked. It answers open question 1.
+
+`make packages` makes an `.rpm` and a `.deb` of each: `upkeep-agent`, with `upkeep` and
+`upkeep-connect`; `upkeep-server`; `upkeepctl`; and `upkeep-ca`. Each is named after its
+program, and goes where that program runs. `upkeep-agent` and `upkeep-connect` are in one
+package, as they must be one version (decision 47).
+
+- **Installing starts and enables nothing,** on Debian too, where packages usually start
+  their services. An agent without a config only starts again every 30 seconds, and where
+  the config was written first, it would begin before its certificates are there.
+- **An upgrade restarts what runs.** That is safe at any time: a command has a unit of its
+  own (decision 17), and the agent picks its run up again. So a job that runs `dnf upgrade`
+  may upgrade the agent that runs it, and the install test does just that. Upkeep has no
+  updater of its own: its packages are upgraded like any other, by the deployment or by a
+  job, once they are in a repository that the machines use.
+- **A config that the new version can't use doesn't fail the package.** The agent is
+  restarted all the same, doesn't run, and shows as lost; the package says what is wrong,
+  and the agent starts once that is repaired. In a group nobody else goes down meanwhile.
+  - **Why not fail:** dpkg would leave the package half configured, and every later run of
+    apt on that machine would fail for it.
+  - **Why not leave the old one running:** the new one would start at the next boot
+    anyway, which may be in the middle of a run that has the lease, and until then nothing
+    would show it.
+- **Removing keeps what the package didn't bring,** also when dpkg purges it, against
+  Debian's custom: `/etc/upkeep`, `/var/lib/upkeep`, `/var/lib/upkeep-server` and the users.
+  An agent that is installed again must still know that it is blocked, and which member's
+  lease it said yes to. The machine's keys are the only ones that its certificates fit.
+- **The agent isn't removed while a command of a job runs.** The agent's program writes down
+  how a command ended, so without it that would be lost, and the agent, installed again,
+  would be blocked by a command that may have ended well.
+- **The needrestart setting isn't a conffile,** though it is in `/etc`: dpkg would ask
+  which to keep where one with other text is there already, and without a terminal it fails,
+  with every later run of apt. The package's replaces it.
+- **The services are in `/usr/lib/systemd/system`.** One in `/etc/systemd/system`, from an
+  install by hand, is used in its place and would stay old for good, so the package says
+  so. It doesn't remove it: somebody may have written it on purpose. `upkeep status` watches
+  the one that systemd uses for the agent, and the places that systemd looks in before it.
+- **The `.rpm` requires `rpm-plugin-systemd-inhibit`,** which was a line in the guide.
+  Without it the agent may reboot the machine in the middle of a `dnf upgrade`.
+- **Versions.** A release's is its own, such as 0.1.0. Any other build's is the commit's
+  time and hash, `0~20261220163711.870c47a`: a later commit is an upgrade, and each release
+  is newer than all of them. The same commit gives the same files, byte for byte.
+  A package is made only of programs that say that same version. One that was built with
+  something that isn't in the commit is marked `dirty`, and a release isn't made then.
+- **The licences go with them:** what is linked into the programs asks for its notices to
+  come with the program. A module without a licence file stops the build.
+- **nfpm makes them** (MIT), from one definition for both formats. It is pinned, checked by
+  Go's checksum database, and linked into nothing.
+- **Not signed, and in no repository, yet.** Whoever serves them from a repository signs
+  them there.
+- **Rejected:**
+  - rpmbuild and debhelper: two descriptions of the same files, and the tools of two
+    distributions for whoever builds.
+  - One package for all: `upkeep-ca` must not be on the Upkeep server, and the server's
+    program has no place on the other machines.
+  - A config in the package: rpm and dpkg would then have a say in a file that the
+    deployment writes, and ask about it on upgrades.

@@ -370,7 +370,7 @@ systemd 237 or newer and the D-Bus system bus. It is tested with systemd 252
 `needrestart`, which Ubuntu runs after each apt install, also those of
 `unattended-upgrades`, restarts services that use a library that was replaced.
 That would kill a command that is running at the time.
-`dist/needrestart/upkeep.conf`, in `/etc/needrestart/conf.d/`, tells it to leave
+`/etc/needrestart/conf.d/upkeep.conf`, in the agent's `.deb`, tells it to leave
 the units of commands alone.
 
 A command with neither a unit nor an `.exit` has failed, and the name of its
@@ -496,7 +496,7 @@ run. Besides the limit, that is so when:
 - another of root's programs keeps the machine from shutting down: a `block` lock of
   `systemd-inhibit` for `shutdown`. apt holds one while it installs something. rpm, and
   so dnf, does only with the package `rpm-plugin-systemd-inhibit`, which a small install
-  leaves out, so the deployment installs it. The run says which program it is, and
+  leaves out, so Upkeep's `.rpm` requires it. The run says which program it is, and
   `--ignore-reboot-limit` doesn't change it. Another user's lock doesn't count. Only
   somebody at the machine's own console can still hold up the reboot, with so many locks
   that the agent can't read the list of them, and the run says that it can't;
@@ -959,9 +959,28 @@ shows as an alert.
 | Unblock, take the lease for work by hand and end it, ignore the reboot limit | root on the machine | The Upkeep server never can |
 
 **Upkeep doesn't know what writes those files.** Configuration management does,
-or an editor. `dist/` has the files that go with the programs: the systemd units
-and the needrestart setting. The UI, the API and every message name the file
-and the problem, never a tool.
+or an editor. The UI, the API and every message name the file and the problem,
+never a tool.
+
+**Upkeep comes as four packages,** `.rpm` and `.deb`, each named after its program
+([decision 48](decisions.md)): `upkeep-agent`, with `upkeep` and
+`upkeep-connect`; `upkeep-server`; `upkeepctl`; and `upkeep-ca`. The first two have
+their services, and make their users.
+
+- Installing starts and enables nothing. The config and the certificates come
+  first.
+- An upgrade restarts what runs, the agent together with `upkeep-connect`. The
+  command of a job that is running carries on, also when that job is what
+  upgrades the agent.
+- A config that the new version can't use doesn't fail the package, which says
+  what is wrong. The agent doesn't run then, so in a group nobody goes down.
+- `upkeep-agent` can't be removed while the command of a job runs: nothing would
+  write down how it ended.
+- Removing one leaves `/etc/upkeep`, `/var/lib/upkeep`, `/var/lib/upkeep-server`
+  and the users, also when it is purged.
+- A unit in `/etc/systemd/system` is used in place of a package's, and the
+  package says so. `upkeep status` watches the one that systemd uses for the
+  agent, and the places that come before it.
 
 **Schedules** live on the Upkeep server, as one document with a revision
 number ([decision 44](decisions.md)). Every change, from anywhere, makes a new
@@ -1255,7 +1274,7 @@ agents that stop between two writes, machines that go down, one that is restored
 root who takes the lease by hand. No two are ever down at once, and in the end each of
 them gets the lease.
 
-The container trial (`make trial`) does the same with the real programs, installed from files
+The container trial (`make trial`) does the same with the real programs, installed from the packages
 in containers with systemd: the Upkeep server and a group of three, whose job stops a
 service and starts it again. It kills members and shuts them down, restores them from
 older copies of their disks, cuts them off from the server and from each other, and

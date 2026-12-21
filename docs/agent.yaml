@@ -48,13 +48,13 @@ version: 1
 # Who this agent is: always the full name. It must match the name in the
 # agent's certificate, or the agent refuses to connect. The deployment takes it
 # from its list of machines, never from `hostname -f`.
-agent_name: ldap01.infra.aslot-int.dk
+agent_name: ldap01.infra.example.com
 
 # The Upkeep server to dial. The agent keeps one gRPC stream open to it, and
 # accepts it only if its certificate carries the name given here.
 upkeep_server:
-  name: patch01.infra.aslot-int.dk
-  address: patch01.infra.aslot-int.dk:8443
+  name: patch01.infra.example.com
+  address: patch01.infra.example.com:8443
 
 # The certificate files must be root's and writable by root only; the keys
 # readable by root only (0600). Each certificate is for agent_name and good for
@@ -242,8 +242,8 @@ runs:
 group:
   name: ldap
   members:                            # of two that ask at once, the first gets it
-    - ldap01.infra.aslot-int.dk
-    - ldap02.infra.aslot-int.dk
+    - ldap01.infra.example.com
+    - ldap02.infra.example.com
   # Run against every other member, directly and never through the Upkeep
   # server: with the lease and before anything changes, and again before a
   # reboot. {peer} is replaced by the other member's name.
@@ -253,7 +253,7 @@ group:
   # The group's service as clients see it: with the lease and before anything
   # changes, and again before the lease is over.
   shared_check:
-    - [/usr/libexec/upkeep/checks/tcp, "ldap.infra.aslot-int.dk:636"]
+    - [/usr/libexec/upkeep/checks/tcp, "ldap.infra.example.com:636"]
 
 # Other machines differ only in their checks and jobs. For example:
 #

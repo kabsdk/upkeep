@@ -139,10 +139,10 @@ func TestReference(t *testing.T) {
 	if !r.OK() || len(r.Warnings) > 0 {
 		t.Fatalf("problems %v, warnings %v", r.Problems, r.Warnings)
 	}
-	if c.AgentName != "ldap01.infra.aslot-int.dk" || !slices.Contains(c.Group.Members, c.AgentName) {
+	if c.AgentName != "ldap01.infra.example.com" || !slices.Contains(c.Group.Members, c.AgentName) {
 		t.Errorf("agent %q, group %v", c.AgentName, c.Group.Members)
 	}
-	if c.UpkeepServer.Address != "patch01.infra.aslot-int.dk:8443" {
+	if c.UpkeepServer.Address != "patch01.infra.example.com:8443" {
 		t.Errorf("address %q", c.UpkeepServer.Address)
 	}
 	steps := c.Jobs["patch"].Steps

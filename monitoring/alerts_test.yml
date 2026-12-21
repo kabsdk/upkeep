@@ -122,8 +122,7 @@ tests:
               summary: There are no metrics from the Upkeep server a
               description: >-
                 Its agents say its name, but none of its own metrics come, so a blocked schedule doesn't alert. Give
-                node_exporter on its machine /run/upkeep-server, after the agent's directory, and see that the server's
-                unit is the one of its release, which makes that directory: ls -l /run/upkeep-server. After a reboot
+                node_exporter on its machine /run/upkeep-server, after the agent's directory. The unit of the server's package makes that directory: if it isn't there, see systemctl cat upkeep-server for an older unit in /etc/systemd/system, and remove that. After a reboot
                 the server writes them once it has started.
 
   # A step with a limit of 10 minutes began at the start.

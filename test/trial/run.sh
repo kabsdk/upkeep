@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The container trial: the Upkeep server and three agents of one group, each a container with systemd, installed from
-# files as the guide installs them. The server's machine is an agent too, a single. Each member serves a page, which the
+# The container trial: the Upkeep server and three agents of one group, each a container with systemd, installed from the
+# packages as the guide installs them. The server's machine is an agent too, a single. Each member serves a page, which the
 # group's job takes down: its step stop stops the service, and its closing check asks it again. The trial kills members,
 # shuts them down, restores them from older copies of their disks, cuts them off from the server and from each other,
 # and kills their agents and the server. After each of those it reads the witness: a file outside every machine, where
@@ -9,7 +9,7 @@
 #   - no member goes down while another is down, from its step stop until its closing check passed;
 #   - no machine shuts down by itself unless it is down: the agent reboots only with the lease.
 # The parts:
-#   0. All four are installed from files, with the certificates that upkeep-ca signs. Each agent is connected.
+#   0. All four are installed from the packages, with the certificates that upkeep-ca signs. Each agent is connected.
 #   1. Each case that the spec names, once, and what must follow.
 #   2. All of them at random, for TRIAL_MINUTES (15), from TRIAL_SEED (random, and printed). Each tick draws its numbers
 #      from the seed and the tick's number. What they lead to depends on the machines too, such as whether one has booted
@@ -28,9 +28,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 repo=$PWD
-for program in upkeep-agent upkeep-connect upkeep-server; do
-	[ -x "bin/$program" ] || { echo "bin/$program is missing: make build first" >&2; exit 1; }
+packages=(bin/packages/upkeep-agent-*.x86_64.rpm bin/packages/upkeep-server-*.x86_64.rpm)
+for p in "${packages[@]}" bin/upkeep-ca; do
+	[ -f "$p" ] || { echo "$p is missing: make packages first" >&2; exit 1; }
 done
+[ ${#packages[@]} = 2 ] || { echo "bin/packages has more than one version: make packages again" >&2; exit 1; }
 [ $# = 0 ] || { echo "usage: $0" >&2; exit 2; }
 
 minutes=${TRIAL_MINUTES:-15}
@@ -115,7 +117,7 @@ checks fails $'web01 down' end
 checks fails $'web01 what'
 
 # The group test's machine, with a journal that a boot keeps.
-printf 'FROM almalinux:9\nRUN dnf install -y -q systemd procps-ng python3 tar && dnf clean all\nRUN mkdir -p /var/log/journal\nSTOPSIGNAL SIGRTMIN+3\nCMD ["/sbin/init"]\n' |
+printf 'FROM almalinux:9\nRUN dnf install -y -q systemd procps-ng python3 tar rpm-plugin-systemd-inhibit && dnf clean all\nRUN mkdir -p /var/log/journal\nSTOPSIGNAL SIGRTMIN+3\nCMD ["/sbin/init"]\n' |
 	docker build -q -t "$tag" - >/dev/null
 for n in "${nets[@]}"; do dk network create "$net-$n"; done
 
@@ -235,8 +237,7 @@ all_quiet() { for m in "${members[@]}"; do running "$m" && quiet "$m" || return 
 for m in "${machines[@]}"; do act "$m" create; create "$m"; done
 for m in "${machines[@]}"; do booted "$m"; done
 
-# What each machine is given, as files: its programs, their units and its config, as the guide installs them, and the
-# trial's units and scripts.
+# What each machine is given beside its packages, as files: its config, and the trial's units and scripts.
 agent_yaml() { # agent_yaml MACHINE
 	echo "version: 1"
 	echo "agent_name: $1.test.example"
@@ -262,15 +263,10 @@ agent_yaml() { # agent_yaml MACHINE
 }
 stage() { # stage MACHINE: its files, in $work/root-MACHINE, root's
 	local d=$work/root-$1
-	mkdir -p "$d/usr/bin" "$d/usr/libexec/trial" "$d/usr/share/trial-web" "$d/etc/systemd/system" "$d/etc/upkeep/tls"
-	cp bin/upkeep-agent bin/upkeep-connect "$d/usr/bin/"
-	ln -s upkeep-agent "$d/usr/bin/upkeep"
-	cp dist/systemd/upkeep-agent.service dist/systemd/upkeep-connect.service "$d/etc/systemd/system/"
+	mkdir -p "$d/usr/libexec/trial" "$d/usr/share/trial-web" "$d/etc/systemd/system" "$d/etc/upkeep"
 	agent_yaml "$1" >"$d/etc/upkeep/agent.yaml"
 	chmod 0640 "$d/etc/upkeep/agent.yaml"
 	if [ "$1" = upkeep ]; then
-		cp bin/upkeep-server "$d/usr/bin/"
-		cp dist/systemd/upkeep-server.service "$d/etc/systemd/system/"
 		printf 'version: 1\nname: upkeep.test.example\nagents:\n%s\n' "$(printf -- '  - %s.test.example\n' "${machines[@]}" | sort)" \
 			>"$d/etc/upkeep/server.yaml"
 	fi
@@ -278,7 +274,7 @@ stage() { # stage MACHINE: its files, in $work/root-MACHINE, root's
 	cp test/trial/files/*.service "$d/etc/systemd/system/"
 	echo up >"$d/usr/share/trial-web/index.html"
 	find "$d" -type d -exec chmod 0755 {} +
-	chmod 0755 "$d"/usr/bin/* "$d"/usr/libexec/trial/*
+	chmod 0755 "$d"/usr/libexec/trial/*
 }
 certify() { # certify MACHINE PROGRAM [--server]: the keys it makes, and the certificates that upkeep-ca signs for them,
 	# with the CA and its CRL
@@ -290,23 +286,22 @@ certify() { # certify MACHINE PROGRAM [--server]: the keys it makes, and the cer
 	out=$(on "$m" "$program" certificates 2>&1) || fail "0: $m: $program can't use its certificates: $out"
 }
 install() { # install MACHINE: as the guide does it
-	local m=$1 out
+	local m=$1 out p=("${packages[0]}")
+	[ "$m" != upkeep ] || p=("${packages[@]}")
+	for out in "${p[@]}"; do dk cp -q "$out" "$net-$m:/root/"; done
+	out=$(on "$m" rpm -i "${p[@]/#*\//\/root/}" 2>&1) || fail "0: $m: its packages can't be installed: $out"
 	stage "$m"
 	tar -C "$work/root-$m" --owner=0 --group=0 --numeric-owner -cf - etc usr | docker exec -i "$net-$m" tar -C / -xf - --no-overwrite-dir ||
 		fail "0: $m: its files can't be copied"
-	on "$m" groupadd -r upkeep-connect
-	on "$m" useradd -r -g upkeep-connect -s /usr/sbin/nologin -d /nonexistent -M upkeep-connect
 	out=$(on "$m" upkeep-agent check-config 2>&1) || fail "0: $m: its config can't be used: $out"
 	certify "$m" upkeep-agent
 	if [ "$m" = upkeep ]; then
-		on "$m" groupadd -r upkeep-server
-		on "$m" useradd -r -g upkeep-server -s /usr/sbin/nologin -d /nonexistent -M upkeep-server
 		out=$(on "$m" upkeep-server check-config 2>&1) || fail "0: $m: the server's config can't be used: $out"
 		certify "$m" upkeep-server --server
 	fi
 	on "$m" systemctl daemon-reload
 	on "$m" systemctl enable -q --now trial-machine.service trial-web.service trial-peer.service
-	on "$m" systemctl enable -q --now upkeep-agent.service upkeep-connect.service
+	on "$m" systemctl enable -q --now upkeep-agent.service
 	[ "$m" != upkeep ] || on "$m" systemctl enable -q --now upkeep-server.service
 }
 
@@ -322,7 +317,7 @@ out=$(on upkeep stat -c '%U %a' /run/upkeep-server /run/upkeep-server/upkeep-ser
 [ "$out" = "upkeep-server 755 upkeep-server 644 " ] || fail "0: the server's metrics file and its directory: $out"
 on upkeep grep -q '^upkeep_server_written_timestamp_seconds{server=' /run/upkeep-server/upkeep-server.prom ||
 	fail "0: the server's metrics don't say when it wrote them"
-ok "0: the server, which is an agent too, and the three members are installed from files, with what upkeep-ca signed"
+ok "0: the server, which is an agent too, and the three members are installed from the packages, with what upkeep-ca signed"
 
 # 1. Each case once.
 m=$(mark)
