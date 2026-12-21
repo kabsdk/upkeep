@@ -71,8 +71,10 @@ vulnerabilities, in the order to do them.
 7. **`upkeepctl` took an API token only.** Built ([decision 54](decisions.md)): signing in with a
    code from the page.
 8. **A review by somebody else.** Every security review so far was made by Claude. Before
-   others run Upkeep, somebody independent should look.
+   others run Upkeep, somebody independent should look. The task for them is written:
+   [outside-review.md](outside-review.md). Name the commit in it that they get.
 9. **A release.** No version has a tag, and `dev` hasn't gone to `main` since the design.
+   [CONTRIBUTING.md](../CONTRIBUTING.md) says how one is made.
 
 ## Later
 
