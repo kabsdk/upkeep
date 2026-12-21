@@ -49,6 +49,46 @@ wrong. Only if that is clearly better than a playbook does the rest follow.
 | 13 | Packages and install | `.rpm` and `.deb` packages with the programs, their units and users: `upkeep-agent`, `upkeep-server`, `upkeepctl` and `upkeep-ca`. Installing starts nothing, an upgrade restarts what runs, also when the agent's own job is what upgrades it, and removing keeps the config, the keys and what the agent knows (decision 48). Tested on AlmaLinux 9, Ubuntu 24.04 and Debian 13, and the container trial installs them. In the lab since 21 December 2026 |
 | 14 | The lab | The ldap group and the single machines: since 21 December 2026, each with its own nightly schedule, and the server's own machine too. Then k3s and Ceph as one group, and storage01 |
 
+## Found on 21 December 2026, and not done yet
+
+From a look through the spec, the decisions, the code and a scan for known
+vulnerabilities, in the order to do them.
+
+1. **Go and one library are out of date.** `govulncheck` finds 19 known holes in Go
+   1.26.8's standard library that Upkeep's code reaches, mostly ways to crash the
+   server or to use up its memory or CPU. Go 1.26.12 and `golang.org/x/net` v0.64.0 have the
+   fixes. The scan becomes part of `make check`, so that the next ones are seen.
+2. **A machine that was rebuilt mixes its runs with its old ones** (open question 4 in
+   [decisions.md](decisions.md)). Its agent starts at `patch #1` again, and the server
+   takes that for the `patch #1` it has: `SQLStore.Add` drops the new messages up to the
+   old run's length. The scheduler's `watch` then reads the old run's result as the new
+   one's, and goes on while the machine still patches. The lease still keeps two members
+   of a group from being down at once; `at_once` isn't kept. Read in the code, not tried yet.
+3. **No limit by default on what the server may start** (open question 7). A job without
+   `remote_limit` can be started at any time, as often as whoever has the server likes.
+   Proposed: `min_interval: 1h` for a job that needs the lease, if its config says nothing.
+4. **A check that passes without a word looks like nothing happened.** The page shows the
+   command and an empty space below it, and a run that reported no facts says only "No facts."
+   - The page: say of a command without output that it printed nothing and passed. The
+     agent has to tell the server how each command ended; today only a step has an end.
+   - The script contract: a check prints one line of what it saw, also when it passes.
+   - The lab: the checks from the old patch jobs print only what is wrong: HAProxy,
+     keepalived, LDAPS, DNS, containers, media, Plex, Valheim, Holdfast and Peerglass.
+     Upkeep's own ones, such as `haproxy-peer`, do say what they saw.
+     The LDAPS check says nothing when it fails either.
+5. **Backing up the Upkeep server.** Nothing says how to back up `/var/lib/upkeep-server`, restore
+   it or move the server to another machine, and what is lost without it: the schedules,
+   the runs, and who is paused or quarantined. The lab has no backup job on the server's
+   machine either, only a copy of the schedules.
+6. **The documentation site.** Its Status section stops at the first goal; the API is
+   described only in [architecture.md](architecture.md); and nothing says how to replace
+   the CA's certificate, which is good for ten years.
+7. **`upkeepctl` takes an API token only** (open question 3). Signing in as a person would
+   be OIDC's device flow. Optional.
+8. **A review by somebody else.** Every security review so far was made by Claude. Before
+   others run Upkeep, somebody independent should look.
+9. **A release.** No version has a tag, and `dev` hasn't gone to `main` since the design.
+
 ## Later
 
 A repository with signed packages, publishing the

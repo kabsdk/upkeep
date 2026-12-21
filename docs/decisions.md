@@ -1162,7 +1162,8 @@ Proposed with increment 8.
    again, and the server has a `patch #1` of that agent already. For the
    increment that sends runs to the server. One way: the agent makes a random ID
    together with `agent.json` and sends it with Hello, so the server can tell the
-   new `patch #1` from the old one.
+   new `patch #1` from the old one. Still open, and it does harm: see
+   [the roadmap](roadmap.md#found-on-21-december-2026-and-not-done-yet).
 5. **Two connections under one name.** Proposed in decision 39: the newer one counts. An
    alert when it happens again and again is `UpkeepConnectionUnsteady` (decision 41).
 6. **The two certificates in `agent.yaml`.** Proposed in decision 38: `tls.lease_cert` and
