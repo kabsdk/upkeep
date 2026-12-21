@@ -52,7 +52,7 @@ type Lease struct {
 // Gone says, for a person, that this machine said yes to the lease of o, which isn't a member any more (decision 43).
 func Gone(o string, l Lease) string {
 	return fmt.Sprintf("this machine said yes to the lease of %s since %s, %s, asked for by %s, and hasn't heard that it is over, and %s isn't "+
-		"in the group's members any more", o, l.Since.Local().Format(time.DateTime), l.Purpose(), l.By, o)
+		"in the group's members any more", o, l.Since.Local().Format(time.DateTime+" MST"), l.Purpose(), l.By, o)
 }
 
 // JobByHand is the job of a lease that root took to work on the machine (decision 33). No job in a config has that name.
@@ -405,7 +405,7 @@ func (m *Machine) Waits() string {
 		for _, o := range mute {
 			if l, ok := m.State.Notes[o]; ok {
 				said = append(said, fmt.Sprintf("this machine noted that %s has the lease since %s, %s, asked for by %s, and hasn't "+
-					"heard that it is over", o, l.Since.Local().Format(time.DateTime), l.Purpose(), l.By))
+					"heard that it is over", o, l.Since.Local().Format(time.DateTime+" MST"), l.Purpose(), l.By))
 			}
 		}
 		all = slices.Insert(all, 0, said...)
@@ -522,7 +522,7 @@ func (m *Machine) answered(msg Message) Out {
 		m.third[msg.From] = true
 		m.waits[msg.From] = fmt.Sprintf("%s hasn't heard whether the lease that %s got %s is over", msg.From, msg.Whose, has.Purpose())
 	case msg.Held:
-		return Out{Refused: fmt.Sprintf("%s has it since %s, %s, asked for by %s", msg.From, has.Since.Local().Format(time.DateTime), has.Purpose(), has.By)}
+		return Out{Refused: fmt.Sprintf("%s has it since %s, %s, asked for by %s", msg.From, has.Since.Local().Format(time.DateTime+" MST"), has.Purpose(), has.By)}
 	case !m.State.Again && slices.Index(m.Group.Members, m.Me) > slices.Index(m.Group.Members, msg.From):
 		return Out{Refused: fmt.Sprintf("%s asks for it too, %s, and comes first in the group's members", msg.From, has.Purpose())}
 	}

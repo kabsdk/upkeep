@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
 	"github.com/kabsdk/upkeep/internal/link"
 )
@@ -36,6 +37,15 @@ type JobInfo struct {
 	Reboot            bool     `json:"reboot"` // a step reboots
 	RemoteWindow      string   `json:"remote_window,omitempty"`
 	RemoteMinInterval Duration `json:"remote_min_interval,omitempty"`
+	// Its steps in their order, for the page to show, or none from an agent that is older than that (decision 49).
+	Steps []JobStep `json:"steps,omitempty"`
+}
+
+// JobStep is one of a job's steps: its name, and never what it runs.
+type JobStep struct {
+	Name   string `json:"name"`
+	Lease  bool   `json:"lease,omitempty"`
+	Reboot string `json:"reboot,omitempty"` // if_requested or always, for one that reboots
 }
 
 // Duration is a time.Duration that JSON writes as Go writes it, such as 15m0s.
@@ -72,12 +82,14 @@ func (c *AgentConfig) job(name string) *JobInfo {
 const (
 	maxMembers = link.MaxConfigMembers
 	maxJobs    = link.MaxConfigJobs
+	maxSteps   = link.MaxConfigSteps
 	maxNameLen = 253
 )
 
 var (
 	jobName    = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
 	groupName  = jobName
+	stepName   = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 	timeWindow = regexp.MustCompile(`^([01][0-9]|2[0-3]):([0-5][0-9])-([01][0-9]|2[0-3]):([0-5][0-9])$`)
 	zoneName   = regexp.MustCompile(`^[A-Za-z0-9_+/-]{0,64}$`) // Europe/Copenhagen, Etc/GMT+1, CET or +04, never a path
 )
@@ -117,6 +129,7 @@ func agentConfig(c *upkeepv1.AgentConfig, version string, now time.Time) (*Agent
 		return nil, errors.New("a boot_timeout that isn't one")
 	}
 	out.BootTimeout = Duration(bt)
+	steps := 0
 	for _, j := range c.GetJobs() {
 		mi, err := duration(j.GetRemoteMinIntervalMs())
 		switch {
@@ -129,8 +142,23 @@ func agentConfig(c *upkeepv1.AgentConfig, version string, now time.Time) (*Agent
 		case out.job(j.GetName()) != nil:
 			return nil, fmt.Errorf("job %s twice", j.GetName())
 		}
-		out.Jobs = append(out.Jobs, JobInfo{Name: j.GetName(), Remote: j.GetRemote(), Lease: j.GetLease(), Reboot: j.GetReboot(),
-			RemoteWindow: j.GetRemoteWindow(), RemoteMinInterval: Duration(mi)})
+		job := JobInfo{Name: j.GetName(), Remote: j.GetRemote(), Lease: j.GetLease(), Reboot: j.GetReboot(),
+			RemoteWindow: j.GetRemoteWindow(), RemoteMinInterval: Duration(mi)}
+		if steps += len(j.GetSteps()); steps > maxSteps {
+			return nil, fmt.Errorf("more than %d steps", maxSteps)
+		}
+		for _, st := range j.GetSteps() {
+			switch r := st.GetReboot(); {
+			case !stepName.MatchString(st.GetName()):
+				return nil, fmt.Errorf("job %s: a step whose name isn't one: %q", job.Name, short(st.GetName()))
+			case slices.ContainsFunc(job.Steps, func(o JobStep) bool { return o.Name == st.GetName() }):
+				return nil, fmt.Errorf("job %s: step %s twice", job.Name, st.GetName())
+			case r != "" && r != string(agentconfig.RebootIfRequested) && r != string(agentconfig.RebootAlways):
+				return nil, fmt.Errorf("job %s: step %s reboots in a way that this server doesn't know", job.Name, st.GetName())
+			}
+			job.Steps = append(job.Steps, JobStep{Name: st.GetName(), Lease: st.GetLease(), Reboot: st.GetReboot()})
+		}
+		out.Jobs = append(out.Jobs, job)
 	}
 	return out, nil
 }
@@ -170,7 +198,7 @@ func (s *Server) heard(name string, hello *upkeepv1.Hello) {
 	case pc == nil:
 		why = fmt.Sprintf("its version, %s, doesn't say what its config is", short(hello.GetVersion()))
 	case pc.GetTooMany():
-		why = fmt.Sprintf("it has more than %d jobs or members, and doesn't tell the server of them", maxJobs)
+		why = fmt.Sprintf("it has more than %d jobs or members, or %d steps, and doesn't tell the server of them", maxJobs, maxSteps)
 	case c.Group != "" && !slices.Contains(c.Members, name):
 		err = fmt.Errorf("it says that it is in group %s, and isn't among its members", c.Group)
 	}

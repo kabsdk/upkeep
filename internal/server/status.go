@@ -191,6 +191,7 @@ func (s *Server) status(info *AgentInfo, differs string) {
 	st := s.statusFor(info.Name)
 	if st != nil && st.refused == "" {
 		info.Blocked, info.MoreBlocked, info.Reboot, info.Lease = st.blocked, st.moreBlocked, st.reboot, st.lease
+		info.Certificate = st.expires
 		if st.expires != nil && time.UnixMilli(st.expires.Until).Before(s.now().Add(agentconfig.WarnBefore)) {
 			info.Expires = st.expires
 		}
@@ -208,7 +209,7 @@ func (s *Server) status(info *AgentInfo, differs string) {
 	}
 	switch {
 	case st == nil:
-		info.StateUnknown = "it hasn't said what its state is on this connection; an agent of a version before the server's doesn't"
+		info.StateUnknown = "it hasn't said it since it connected, as one that is older than the server doesn't"
 	case st.refused != "":
 		info.StateUnknown = "what it said of its state can't be used: " + st.refused
 	}

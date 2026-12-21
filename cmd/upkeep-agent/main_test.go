@@ -279,7 +279,7 @@ func TestCheckConfigDropsNotedMember(t *testing.T) {
 	if err := os.WriteFile(leases, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	said := "This machine said yes to its lease since " + since.Local().Format(time.DateTime) + ", for patch #3, asked for by root, and " +
+	said := "This machine said yes to its lease since " + since.Local().Format(time.DateTime+" MST") + ", for patch #3, asked for by root, and " +
 		"hasn't heard that it is over, so it may be down in the middle of its run. Keep it in the group until that is over, or if it will never " +
 		"come back, first, on this machine: sudo upkeep lease forget web02.infra.example.com"
 	third := strings.Replace(config, "web02.infra.example.com]", "web03.infra.example.com]", 1)

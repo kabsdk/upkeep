@@ -26,9 +26,10 @@ func TestSummary(t *testing.T) {
 	t.Setenv("TZ", "Europe/Copenhagen")
 	s := summary(cfg)
 	want := []link.JobInfo{
-		{Name: "backup", Remote: true},
-		{Name: "patch", Remote: true, Lease: true, Reboot: true, RemoteWindow: "01:00-05:00", RemoteMinInterval: 16 * time.Hour},
-		{Name: "restore"},
+		{Name: "backup", Remote: true, Steps: []link.StepInfo{{Name: "run"}}},
+		{Name: "patch", Remote: true, Lease: true, Reboot: true, RemoteWindow: "01:00-05:00", RemoteMinInterval: 16 * time.Hour,
+			Steps: []link.StepInfo{{Name: "pre"}, {Name: "patch", Lease: true}, {Name: "reboot", Lease: true, Reboot: "if_requested"}}},
+		{Name: "restore", Steps: []link.StepInfo{{Name: "run"}}},
 	}
 	if s.Group != "lb" || len(s.Members) != 2 || s.BootTimeout != 10*time.Minute || s.TimeZone != "Europe/Copenhagen" ||
 		fmt.Sprint(s.Jobs) != fmt.Sprint(want) {
@@ -38,6 +39,13 @@ func TestSummary(t *testing.T) {
 	if s.Members[0] != "a.example.com" {
 		t.Error("the summary shares the config's members")
 	}
+	for range link.MaxConfigSteps {
+		cfg.Jobs["restore"].Steps = append(cfg.Jobs["restore"].Steps, &agentconfig.Step{Name: "run"})
+	}
+	if s := summary(cfg); !s.TooMany || len(s.Jobs) != 0 {
+		t.Errorf("more than %d steps: a summary of %d jobs", link.MaxConfigSteps, len(s.Jobs))
+	}
+	cfg.Jobs["restore"].Steps = nil
 	for i := range link.MaxConfigJobs {
 		cfg.Jobs[fmt.Sprintf("job-%d", i)] = &agentconfig.Job{}
 	}

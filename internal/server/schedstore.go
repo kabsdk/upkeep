@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"math"
 	"slices"
 	"sync"
 )
@@ -148,6 +149,23 @@ func (st *SQLStore) SchedRuns(name string, limit int) ([]*SchedRun, error) {
 	return st.schedRuns(`SELECT run FROM schedule_runs WHERE schedule = ? ORDER BY n DESC LIMIT ?`, name, limit)
 }
 
+// SchedRun is one of a schedule's runs, or nil.
+func (st *SQLStore) SchedRun(name string, n int64) (*SchedRun, error) {
+	return first(st.schedRuns(`SELECT run FROM schedule_runs WHERE schedule = ? AND n = ?`, name, n))
+}
+
+// LastSchedRun is the latest of a schedule's runs that has ended, or nil.
+func (st *SQLStore) LastSchedRun(name string) (*SchedRun, error) {
+	return first(st.schedRuns(`SELECT run FROM schedule_runs WHERE schedule = ? AND ended != 0 ORDER BY n DESC LIMIT 1`, name))
+}
+
+func first(runs []*SchedRun, err error) (*SchedRun, error) {
+	if err != nil || len(runs) == 0 {
+		return nil, err
+	}
+	return runs[0], nil
+}
+
 func (st *SQLStore) schedRuns(query string, args ...any) ([]*SchedRun, error) {
 	rows, err := st.db.Query(query, args...)
 	if err != nil {
@@ -214,6 +232,7 @@ type memorySchedules struct {
 	states  map[string][]byte
 	sruns   map[string][]byte // by schedule and number
 	configs map[string][]byte
+	entries []Entry
 }
 
 func copyOf[T any](v T) []byte {
@@ -298,6 +317,22 @@ func (m *memorySchedules) SchedRuns(name string, limit int) ([]*SchedRun, error)
 	}
 	slices.SortFunc(all, func(a, b *SchedRun) int { return int(b.N - a.N) })
 	return all[:min(limit, len(all))], nil
+}
+
+func (m *memorySchedules) SchedRun(name string, n int64) (*SchedRun, error) {
+	return m.find(name, func(r *SchedRun) bool { return r.N == n })
+}
+
+func (m *memorySchedules) LastSchedRun(name string) (*SchedRun, error) {
+	return m.find(name, func(r *SchedRun) bool { return r.Ended != 0 })
+}
+
+func (m *memorySchedules) find(name string, ok func(*SchedRun) bool) (*SchedRun, error) {
+	all, err := m.SchedRuns(name, math.MaxInt)
+	if i := slices.IndexFunc(all, ok); i >= 0 {
+		return all[i], nil
+	}
+	return nil, err
 }
 
 func (m *memorySchedules) SaveConfig(agent string, c *AgentConfig) error {

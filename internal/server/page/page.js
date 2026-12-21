@@ -1,10 +1,13 @@
 "use strict";
-// The Upkeep server's page (decision 46). It reads what it shows from the API, as upkeepctl does, changes nothing, and
-// writes what agents and their scripts say as text, never as HTML.
+// The Upkeep server's page (decisions 46 and 49). It reads what it shows from the API, as upkeepctl does, changes nothing,
+// and writes what agents, their scripts and people say as text, never as HTML. It looks as the UI demo does
+// (website/demo/index.html).
 
-const main = document.getElementById("main");
-let current = 0; // the view on show; a view that is no longer shown writes nothing
-let stops = []; // what the view on show runs: timers and streams, stopped when it goes
+const $ = (id) => document.getElementById(id);
+const main = $("main");
+const enc = encodeURIComponent;
+
+// ---------- the API ----------
 
 // SignedOut is the server's answer without a session that is good; canSignIn is false when nobody can sign in to it.
 class SignedOut extends Error {
@@ -14,790 +17,1220 @@ class SignedOut extends Error {
   }
 }
 
-// h makes an element: h("a", {href: "#/agents", class: "s ok"}, "text", child, [more]).
+async function ask(path, signal) {
+  const r = await fetch("/api/v1" + path, { credentials: "same-origin", headers: { Accept: "application/json" }, signal });
+  if (r.ok) return r;
+  const body = await r.json().catch(() => ({}));
+  if (r.status === 401) throw new SignedOut(body.sign_in);
+  throw Object.assign(new Error(body.error || r.status + " " + r.statusText), { status: r.status });
+}
+
+const api = async (path) => (await ask(path)).json();
+
+// stream calls each with the messages that a path gives, one JSON object a line, some at a time, until it ends.
+async function stream(path, each, signal) {
+  const reader = (await ask(path, signal)).body.pipeThrough(new TextDecoderStream()).getReader();
+  let rest = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    const lines = (rest + value).split("\n");
+    rest = lines.pop();
+    const batch = lines.filter(Boolean).map((l) => JSON.parse(l));
+    if (batch.length) each(batch);
+  }
+}
+
+// ---------- elements ----------
+
+// h makes an element: h("a", {href: "#/agents", class: "s ok"}, "text", child, [more]). A style is an object: the page's
+// Content-Security-Policy takes no style attribute.
 function h(tag, attrs, ...kids) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
     if (v === undefined || v === null || v === false) continue;
     if (k === "class") e.className = v;
-    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k === "style") Object.assign(e.style, v);
     else e.setAttribute(k, v === true ? "" : String(v));
   }
-  for (const k of kids.flat(Infinity)) {
-    if (k !== null && k !== undefined && k !== false) e.append(k instanceof Node ? k : String(k));
-  }
+  e.append(...flat(kids));
   return e;
 }
+const flat = (kids) => [kids].flat(Infinity).filter((k) => k !== null && k !== undefined && k !== false && k !== "");
 
-const enc = encodeURIComponent;
-
-async function api(path, signal) {
-  const r = await fetch("/api/v1" + path, { credentials: "same-origin", headers: { Accept: "application/json" }, signal });
-  const body = await r.json().catch(() => ({}));
-  if (r.status === 401) throw new SignedOut(body.sign_in);
-  if (!r.ok) throw new Error(body.error || r.status + " " + r.statusText);
-  return body;
+const SHAPES = {
+  key: ["M7.6 8H14.4M11.4 8v2.6M14.2 8v2", [4.6, 8, 3]],
+  ok: ["M3 8.5l3.2 3.2L13 4.8"],
+  bad: ["M4 4l8 8M12 4l-8 8"],
+  warn: ["M8 3v6M8 12.4v.2"],
+  idle: ["M4.5 8h7"],
+  run: ["M8 2.5A5.5 5.5 0 1 1 2.5 8"],
+  wait: ["", [8, 8, 4.5]],
+  cv: ["M4 6l4 4 4-4"],
+};
+function ic(name, more = "") {
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("class", `ic ${name} ${more}`.trim());
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("aria-hidden", "true");
+  const [d, c] = SHAPES[name];
+  if (d) svg.append(document.createElementNS(NS, "path"));
+  if (d) svg.lastChild.setAttribute("d", d);
+  if (c) {
+    const o = document.createElementNS(NS, "circle");
+    ["cx", "cy", "r"].forEach((k, i) => o.setAttribute(k, c[i]));
+    svg.append(o);
+  }
+  return svg;
 }
 
-// stream calls each with each of the messages that a path gives, one JSON object a line, until it ends.
-async function stream(path, each, signal) {
-  const r = await fetch("/api/v1" + path, { credentials: "same-origin", signal });
-  if (r.status === 401) throw new SignedOut((await r.json().catch(() => ({}))).sign_in);
-  if (!r.ok) {
-    const body = await r.json().catch(() => ({}));
-    throw new Error(body.error || r.status + " " + r.statusText);
-  }
-  const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
-  let buf = "";
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buf += value;
-    let i;
-    const batch = [];
-    while ((i = buf.indexOf("\n")) >= 0) {
-      const line = buf.slice(0, i);
-      buf = buf.slice(i + 1);
-      if (line) batch.push(JSON.parse(line));
-    }
-    if (batch.length) each(batch);
+// put makes el's children what kids are, and leaves each one alone that is the same already, so that what a person points
+// at, has selected or has the focus on stays there while the page looks again.
+function put(el, ...kids) {
+  if (!el) return;
+  const want = flat(kids).map((k) => (k instanceof Node ? k : document.createTextNode(String(k))));
+  const focus = el.contains(document.activeElement) ? document.activeElement : null;
+  const where = focus && (focus.getAttribute("href") || focus.dataset.act);
+  want.forEach((n, i) => {
+    const old = el.childNodes[i];
+    if (!old) el.append(n);
+    else if (!old.isEqualNode(n)) old.replaceWith(n);
+  });
+  while (el.childNodes.length > want.length) el.lastChild.remove();
+  if (where && !focus.isConnected) {
+    [...el.querySelectorAll("a[href],[data-act]")].find((x) => (x.getAttribute("href") || x.dataset.act) === where)?.focus({ preventScroll: true });
   }
 }
 
-// Words and colours.
-const resultClass = { succeeded: "ok", "nothing to do": "ok", "reboot pending": "warn", deferred: "warn", aborted: "idle", failed: "bad", blocked: "bad" };
-const statusClass = {
-  online: "ok",
-  running: "run",
-  down: "run",
-  lost: "bad",
-  blocked: "bad",
-  "config differs": "bad",
-  "certificate expires": "warn",
-  "reboot pending": "warn",
+// ---------- words and times ----------
+
+const MIN = 60e3, HOUR = 60 * MIN, DAY = 24 * HOUR;
+const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const pad = (n) => String(n).padStart(2, "0");
+const cap = (x) => (/^\S*\.\S/.test(x) ? x : x.charAt(0).toUpperCase() + x.slice(1)); // a name such as lb01.example.com stays as it is
+const plural = (n, w) => `${n} ${n === 1 ? w : w + "s"}`;
+const dayStart = (t) => new Date(t).setHours(0, 0, 0, 0);
+const hm = (t) => `${pad(new Date(t).getHours())}:${pad(new Date(t).getMinutes())}`;
+const hms = (t) => `${hm(t)}:${pad(new Date(t).getSeconds())}`;
+const full = (t) => `${DOW[new Date(t).getDay()]} ${date(t)} ${new Date(t).getFullYear()} ${hms(t)}`;
+const on = (t) => `${DOW[new Date(t).getDay()]} ${date(t)} ${new Date(t).getFullYear()}`;
+const date = (t) => `${new Date(t).getDate()} ${MON[new Date(t).getMonth()]}`;
+function day(t) {
+  const n = Math.round((dayStart(t) - dayStart(Date.now())) / DAY);
+  const year = new Date(t).getFullYear() === new Date().getFullYear() || Math.abs(n) < 180 ? "" : " " + new Date(t).getFullYear();
+  return { 0: "today", 1: "tomorrow", [-1]: "yesterday" }[n] || `${DOW[new Date(t).getDay()]} ${date(t)}${year}`;
+}
+const at = (t) => `${day(t)} ${hm(t)}`;
+function took(ms) {
+  const s = Math.round(Math.max(0, ms) / 1000), m = Math.floor(s / 60), hr = Math.floor(m / 60);
+  if (s < 60) return s + "s";
+  if (m < 60) return `${m}m ${pad(s % 60)}s`;
+  return hr < 48 ? `${hr}h ${pad(m % 60)}m` : `${Math.floor(hr / 24)}d ${hr % 24}h`;
+}
+function ago(t) {
+  const d = Date.now() - t;
+  if (d < MIN) return "just now";
+  if (d < HOUR) return Math.floor(d / MIN) + " min ago";
+  if (d < 36 * HOUR) return Math.floor(d / HOUR) + "h ago";
+  return plural(Math.round(d / DAY), "day") + " ago";
+}
+// Times that go on by themselves: how long ago t was, and for how long now.
+const agoH = (t) => h("span", { class: "tk", "data-ago": t, title: full(t) }, ago(t));
+const forH = (t) => h("span", { class: "tk", "data-for": t, title: "since " + full(t) }, took(Date.now() - t));
+setInterval(() => {
+  for (const x of document.querySelectorAll(".tk")) {
+    const v = x.dataset.ago ? ago(+x.dataset.ago) : took(Date.now() - x.dataset.for);
+    if (x.textContent !== v) x.textContent = v;
+  }
+}, 1000);
+
+// A name with its first label first: lbint01 .infra.example.com
+const host = (n) => n.split(".")[0];
+const nameH = (n) => h("span", { class: "nm" }, h("b", {}, host(n)), h("span", { class: "dom" }, n.slice(host(n).length)));
+const agentHref = (a) => "#/agents/" + enc(a);
+const jobHref = (a, j) => `${agentHref(a)}/jobs/${enc(j)}`;
+const runHref = (a, r) => `${agentHref(a)}/runs/${enc(r)}`;
+const groupHref = (g) => "#/groups/" + enc(g);
+const schedHref = (s) => "#/schedules/" + enc(s);
+const srunHref = (s, n) => `${schedHref(s)}/runs/${n}`;
+const agentA = (a) => h("a", { href: agentHref(a) }, nameH(a));
+const groupA = (g) => h("a", { href: groupHref(g) }, g);
+const schedA = (s) => h("a", { href: schedHref(s) }, s);
+const numberOf = (run) => run.slice(run.lastIndexOf("-") + 1);
+const jobOf = (run) => run.slice(0, run.lastIndexOf("-"));
+const runT = (run) => `${jobOf(run)} #${numberOf(run)}`; // patch #15 for patch-15
+const runA = (a, run) => h("a", { href: runHref(a, run) }, runT(run));
+
+// S is a state: its icon, its word in its colour, and what goes with it in small.
+const S = (c, word, ...more) => [h("span", { class: "s " + c }, SHAPES[c] ? ic(c) : null, word), flat(more).length ? [" ", h("small", {}, more)] : null];
+
+// How a run ended: the colour, the word, and what goes with it.
+const RESULT = {
+  succeeded: ["ok", "Passed"],
+  "nothing to do": ["ok", "Passed", "nothing to do"],
+  "reboot pending": ["ok", "Passed", "reboot pending"],
+  deferred: ["warn", "Deferred"],
+  aborted: ["idle", "Aborted"],
+  failed: ["bad", "Failed"],
+  blocked: ["bad", "Failed", "blocked the agent"],
+  // An agent's turn in a schedule's run, and the run itself.
+  refused: ["warn", "Refused"],
+  skipped: ["idle", "Skipped"],
+  lost: ["bad", "Lost"],
+  waiting: ["wait", "Waiting"],
+  asking: ["run", "Starting"],
+  running: ["run", "Running"],
+  stopped: ["idle", "Stopped"],
+  incomplete: ["warn", "Not all passed"],
+};
+const res = (r) => (Object.hasOwn(RESULT, r || "running") ? RESULT[r || "running"] : ["idle", cap(r)]);
+// The step at which a run went wrong: the last one of which the agent last said that something failed.
+const failedAt = (r) => (res(r.result)[0] === "bad" ? (r.steps || []).findLast((s) => s.bad)?.name : "");
+const endH = (r) => {
+  const [c, word, more] = res(r.result), step = failedAt(r);
+  return S(c, word, step ? "at " + step : more);
 };
 
-function ago(ms) {
-  const s = Math.round((Date.now() - ms) / 1000);
-  if (s < 60) return "just now";
-  if (s < 3600) return Math.floor(s / 60) + " min ago";
-  if (s < 86400) return Math.floor(s / 3600) + " h ago";
-  return Math.floor(s / 86400) + " d ago";
+// ---------- what the server knows, for every page ----------
+
+let D = null; // {agents, groups, doc, status, warnings, zone}
+const agentOf = (a) => D.agents.find((x) => x.name === a);
+async function base() {
+  const [a, g, s] = await Promise.all([api("/agents"), api("/groups"), api("/schedules")]);
+  D = { agents: a.agents, groups: g.groups, doc: s.schedules, status: s.status, warnings: s.warnings, zone: s.time_zone };
 }
-
-function took(ms) {
-  const s = Math.max(0, Math.round(ms / 1000));
-  if (s < 60) return s + "s";
-  const m = Math.floor(s / 60);
-  if (m < 60) return m + "m" + (s % 60 ? " " + (s % 60) + "s" : "");
-  return Math.floor(m / 60) + "h " + (m % 60) + "m";
+// An agent's config, as it last told the server: null when the server has none, and then why.
+const CONFIGS = new Map();
+async function config(a) {
+  const c = CONFIGS.get(a);
+  if (agentOf(a)?.never_connected) return { config: null, why: "It hasn't connected yet, so its jobs aren't known." };
+  if (c && Date.now() - c.at < MIN) return c;
+  const n = await api(`/agents/${enc(a)}/config`).then((config) => ({ config }), (e) => {
+    if (e.status !== 404) throw e;
+    return { config: null, why: "Not known yet: " + e.message + "." };
+  });
+  n.at = Date.now();
+  CONFIGS.set(a, n);
+  return n;
 }
+const runsOf = async (a, which = "") => (await api(`/agents/${enc(a)}/runs${which}`)).runs; // which: ?job= or ?each=
+const srunsOf = async (s) => (await api(`/schedules/${enc(s)}/runs`)).runs;
 
-const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
-const full = (ms) => new Date(ms).toLocaleString();
-
-// name shows a full name with its first label first: lbint01 .infra.example.com
-function name(n) {
-  const i = n.indexOf(".");
-  return i < 0 ? h("b", {}, n) : h("span", { class: "nw" }, h("b", {}, n.slice(0, i)), h("span", { class: "dom" }, n.slice(i)));
-}
-
-// runTitle is patch #15 for patch-15.
-function runTitle(run) {
-  const i = run.lastIndexOf("-");
-  return i < 0 ? run : run.slice(0, i) + " #" + run.slice(i + 1);
-}
-
-function result(r) {
-  if (!r) return h("span", { class: "mu" }, "none yet");
-  if (!r.result) return h("span", { class: "s run" }, "running");
-  return h("span", { class: "s " + (resultClass[r.result] || "idle") }, r.result);
-}
-
-// statusSince is since when an agent has its status, when the server knows.
-function statusSince(a) {
-  if (a.status === "lost") return a.lost_since;
-  if (a.status === "down") return a.down_since;
-  if (a.status === "blocked" && a.blocked) return a.blocked[0].since;
-  if (a.status === "reboot pending" && a.reboot) return a.reboot.since;
-  return 0;
-}
-
-function status(a) {
-  const t = statusSince(a);
-  return h("span", { class: "s " + (statusClass[a.status] || "idle"), title: t ? a.status + " since " + full(t) : null }, a.status);
-}
-
-// unknown marks an agent whose own state the server doesn't know, so that its status is only what the server knows.
-const unknown = (a) => (a.state_unknown ? h("small", { class: "unk", title: a.state_unknown }, " own state unknown") : null);
-
-// since says since when an agent has its status, or for a certificate near its end, when that is.
-function since(a) {
-  if (a.status === "certificate expires" && a.expires) return h("small", { title: full(a.expires.until) }, " " + until(a.expires.until));
-  const t = statusSince(a);
-  return t ? h("small", { title: full(t) }, " " + ago(t)) : null;
-}
-
-// until says when a time to come is: in 20 d, or expired.
-function until(ms) {
-  const d = Math.ceil((ms - Date.now()) / 86400000);
-  return d <= 0 ? "expired" : d === 1 ? "in 1 d" : "in " + d + " d";
-}
-
-// certWord names an agent's certificate by its use.
+// An agent's status: [colour, word, more], as the server says which one it has.
 const certWord = { connection: "Its connection certificate", lease: "Its certificate for lease messages", ca: "The CA's certificate" };
+const inDays = (t) => { const d = Math.ceil((t - Date.now()) / DAY); return d <= 0 ? "expired" : "expires in " + plural(d, "day"); };
+function status(a) {
+  switch (a.status) {
+    case "lost": return a.never_connected ? ["bad", "Never connected", null] : ["bad", "Lost", a.lost_since ? agoH(a.lost_since) : null];
+    case "down": return ["bad", "Down", ["rebooting for ", forH(a.down_since)]];
+    case "blocked": return ["bad", "Blocked", ["by ", runT(a.blocked[0].run)]];
+    case "config differs": return ["bad", "Config differs", "from its group"];
+    case "running": { const s = stepNow(a.running); return ["run", "Running", [runT(a.running.run), s ? [": ", s.name, " ", forH(s.from)] : null]]; }
+    case "certificate expires": return ["warn", "Certificate", inDays(a.expires.until)];
+    case "reboot pending": return ["warn", "Reboot pending", ["since ", agoH(a.reboot.since)]];
+    default: return ["on", cap(a.status), null];
+  }
+}
+const stepNow = (r) => (r.steps || []).at(-1);
+const holds = (a) => !!(a.lease && a.lease.held);
+const statusH = (a) => {
+  const [c, word, more] = status(a);
+  return [S(c, word, more), holds(a) ? [" ", h("span", { title: "Has the lease of group " + a.group }, ic("key"))] : null,
+    a.state_unknown ? [" ", h("small", { class: "unk", title: a.state_unknown }, "own state unknown")] : null];
+};
+const offline = (a) => a.status === "lost" || a.status === "down";
+const unmet = (a) => !!a.last && (res(a.last.result)[0] === "bad" || a.last.result === "deferred");
+const needs = (a) => ["bad", "warn"].includes(status(a)[0]) || unmet(a);
+const lastH = (a) => (a.last ? S(res(a.last.result)[0], res(a.last.result)[1], a.last.job, ", ", agoH(a.last.ended)) : h("small", {}, "never"));
 
-// when is ", 3 h ago", with the time in full on hover, or nothing for a time that the agent didn't know.
-const when = (ms) => (ms ? [", ", h("span", { title: full(ms) }, ago(ms))] : null);
+// The next time that the schedules start a job of the agent that needs the lease, or one job.
+const nextOf = (a, job) => (a.next || []).find((n) => (job ? n.job === job : n.lease));
+const offH = (n) => h("small", {}, h("a", { class: n.off === "blocked" ? "s bad" : "", href: schedHref(n.schedule) }, `schedule ${n.schedule} is ${n.off}`));
+function nextH(a, job) {
+  const n = nextOf(a, job);
+  if (a.status === "blocked" && (!job || (n && n.lease))) return h("small", {}, "not while blocked");
+  if (!n) return h("small", {}, job ? "not scheduled" : "none");
+  if (n.waits) return ["now ", h("small", {}, "waiting in ", h("a", { href: srunHref(n.schedule, n.waits) }, `${n.schedule} #${n.waits}`))];
+  if (n.off) return offH(n);
+  return n.at ? [at(n.at), job ? null : [" ", h("small", {}, n.job)]] : h("small", {}, "none");
+}
 
-// said is what an agent says of itself: what blocked it, the reboot it needs, its lease, and a certificate near its end;
-// for one that isn't connected, as it said last.
-function said(a, info) {
-  const run = (r) => h("a", { href: runHref(a, r) }, runTitle(r));
-  const out = (info.blocked || []).map((b) =>
-    h("p", { class: "note bad" }, h("b", {}, "Blocked"), " by ", run(b.run), when(b.since), ": ", b.why, h("br"), h("small", {}, "Look at the machine, do what is left, and then: sudo upkeep unblock")),
-  );
-  if (info.more_blocked) out.push(h("p", { class: "note bad" }, info.more_blocked + " more runs blocked it"));
-  if (info.reboot) out.push(h("p", { class: "note warn" }, h("b", {}, "Reboot pending"), " for step " + info.reboot.step + " of ", run(info.reboot.run), when(info.reboot.since)));
-  if (info.lease)
-    out.push(
-      h(
-        "p",
-        { class: "note" },
-        info.lease.held
-          ? ["Has the group's lease for ", run(info.lease.run), when(info.lease.since)]
-          : ["Asks for the group's lease for ", run(info.lease.run), info.lease.waits ? ": " + info.lease.waits : ""],
-      ),
-    );
-  if (info.expires)
-    out.push(
-      h(
-        "p",
-        { class: "note warn" },
-        (certWord[info.expires.use] || info.expires.use) + (info.expires.until > Date.now() ? " expires " + until(info.expires.until) : " has expired") + ", " + full(info.expires.until),
-      ),
-    );
-  if (info.said_at && out.length) out.unshift(h("p", { class: "mu" }, "As it said ", h("span", { title: full(info.said_at) }, ago(info.said_at)), ", before its connection ended:"));
-  if (info.state_unknown) out.push(h("p", { class: "note warn" }, "Its own state is unknown, so its status is only what the server knows: " + info.state_unknown));
+// ---------- a run as a bar: a piece for each step, as wide as it took, on a yellow line while it had the lease ----------
+
+// How a job's steps are, by its agent's config: which need the lease, and which reboot.
+const jobIn = (c, job) => c?.config?.jobs.find((j) => j.name === job);
+const stepIn = (c, job, step) => jobIn(c, job)?.steps?.find((s) => s.name === step);
+const leased = (c, job, step) => !!(c?.config?.group && stepIn(c, job, step)?.lease);
+function pieces(r, c) {
+  return (r.steps || []).map((s, i, all) => {
+    const now = !r.result && !r.ended && i === all.length - 1;
+    const wrong = res(r.result)[0] === "bad" && s.bad;
+    return { name: s.name, from: s.from, to: s.to || r.ended || Date.now(), key: r.result !== "deferred" && leased(c, r.job, s.name),
+      c: wrong ? "bad" : now ? "run" : stepIn(c, r.job, s.name)?.reboot ? "re" : "" };
+  });
+}
+// The label that fits in a piece of so many pixels: its name and time, its name, or nothing.
+const fit = (px, name, time) => {
+  const n = name.length * 7.6 + 18;
+  return px > n + time.length * 7.2 + 5 ? `${name} ${time}` : px > n ? name : "";
+};
+const width = () => { const c = getComputedStyle(main); return main.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight); };
+function barH(r, c, W) {
+  const P = pieces(r, c), D = (p) => Math.max(1000, p.to - p.from), sum = P.reduce((n, p) => n + D(p), 0);
+  if (!P.length) return h("small", {}, r.text || "");
+  // A run that came to no step with the lease did little: its bar isn't as wide as a whole run's.
+  const rest = r.result && P.length < (jobIn(c, r.job)?.steps?.length || 0) && r.result === "deferred" ? sum * 2 : 0;
+  return h("span", { class: "bar" },
+    P.map((p) => {
+      const d = took(p.to - p.from), label = fit((D(p) / (sum + rest)) * W - 4, p.name, d);
+      return h("span", { class: `sg ${p.c} ${p.key ? "k" : ""}`.trim(), style: { flex: `${Math.max(1, Math.round(D(p) / 1000))} 1 0px` }, title: `${p.name}: ${d}` }, label ? h("span", {}, label) : null);
+    }),
+    rest ? h("span", { class: "gh", style: { flex: `${Math.round(rest / 1000)} 1 0px` } }) : null);
+}
+
+// Agents on one time line, so that one sees who was out when. Each item is {agent, run, config, state, note}. A schedule
+// that gave up on a run says lost, and stays with that however the run ended afterwards.
+function lanesH(items) {
+  const R = items.filter((x) => x.run);
+  const line = (x, bar, why) => h("div", { class: "ln" }, h("span", {}, agentA(x.agent)), bar, why);
+  const noted = (x) => h("div", { class: "tk0" }, h("span", { class: "tx" }, x.note));
+  if (!R.length) return h("div", { class: "lanes" }, items.map((x) => line(x, noted(x))));
+  const W = width() - 244, t0 = Math.min(...R.map((x) => x.run.started)), t1 = Math.max(t0 + 3e4, ...R.map((x) => x.run.ended || Date.now()));
+  const span = t1 - t0, pc = (t) => Math.max(0, Math.min(100, ((t - t0) / span) * 100));
+  const step = [1e4, 3e4, MIN, 2 * MIN, 5 * MIN, 10 * MIN, 20 * MIN, HOUR, 2 * HOUR, 6 * HOUR, DAY].find((d) => span / d <= Math.max(1, Math.min(6, Math.floor(W / 96)))) || 7 * DAY;
+  const marks = [];
+  for (let t = 0; t <= span * 0.96 && marks.length < 12; t += step) marks.push(h("span", { style: { left: (t / span) * 100 + "%" } }, step < MIN ? hms(t0 + t) : hm(t0 + t)));
+  return h("div", { class: "lanes" },
+    items.map((x) => {
+      if (!x.run) return line(x, noted(x));
+      const how = x.state === "lost" ? "lost" : x.run.result, P = pieces(x.run, x.config), K = P.filter((p) => p.key), c = res(how);
+      const bar = h("div", { class: "tk0" },
+        P.length ? null : h("span", { class: "tx" }, x.run.text || c[1]),
+        P.map((p) => {
+          const w = pc(p.to) - pc(p.from), d = took(p.to - p.from), label = fit((w / 100) * W, p.name, d);
+          return h("a", { class: ("sg " + p.c).trim(), href: runHref(x.agent, x.run.run) + "?step=" + enc(p.name), title: `${p.name}: ${d}`, style: { left: pc(p.from) + "%", width: w + "%" } },
+            h("span", { class: label ? "" : "sr" }, label || p.name));
+        }),
+        K.length ? h("i", { class: "kb", title: "It had the lease", style: { left: pc(K[0].from) + "%", width: pc(K.at(-1).to) - pc(K[0].from) + "%" } }) : null);
+      const why = how && !["succeeded", "nothing to do"].includes(how)
+        ? h("a", { class: "why", href: runHref(x.agent, x.run.run) }, S(c[0], c[1]), " ", h("small", {}, how === "lost" ? x.note : whyOf(x.run.text || x.note)), " ", h("u", {}, "See the output"))
+        : null;
+      return line(x, bar, why);
+    }),
+    h("div", { class: "ax", "aria-hidden": "true" }, marks));
+}
+
+// ---------- pages ----------
+// Each has its frame, made once, and draw, which puts what the server says now in it. load gets what draw needs besides D.
+
+const crumbs = (...parts) => h("p", { class: "bc" }, parts.flatMap((p, i) => [i ? " / " : null, p]));
+const note = (c, ...kids) => h("div", { class: ("note " + c).trim() }, h("div", {}, kids));
+const tabsH = (list, on) => h("nav", { class: "tabs", "aria-label": "Show" }, list.map(([k, title, href]) => h("a", { href, "aria-current": k === on ? "true" : null }, title)));
+const row = (href, ...cells) => h("tr", { "data-h": href }, cells);
+const th = (...titles) => h("thead", {}, h("tr", {}, titles.map((t) => h("th", {}, t))));
+
+// ---------- agents ----------
+const LIST = { sort: "name", down: false, menu: null, kept: null }; // kept: the values of the open menu, which keep their places
+const RANK = { bad: 0, warn: 1, run: 2, idle: 3, on: 4 };
+const slug = (x) => x.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const dayKey = (t) => { const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+// value is what an agent has in the column: [key, text, order, colour]. The column's menu lists those, to tick. In the
+// address they are ?status=blocked,lost&next=2026-12-17.
+const COLS = [
+  { k: "name", title: "Agent", by: (a) => a.name, sort: ["A to Z", "Z to A"] },
+  { k: "group", title: "Group", by: (a) => a.group || "~", sort: ["A to Z", "Z to A"], value: (a) => (a.group ? [a.group, a.group, a.group] : ["single", "single", "~"]) },
+  { k: "status", title: "Status", by: (a) => Math.min(RANK[status(a)[0]], unmet(a) ? 1.5 : 9), sort: ["Worst first", "Best first"],
+    value: (a) => { const [c, w] = status(a), l = a.status === "running" ? "Running " + a.running.job : a.status === "certificate expires" ? "Certificate expires" : w; return [slug(l), l, RANK[c], c]; } },
+  { k: "last", title: "Last run", by: (a) => (a.last ? -a.last.ended : Infinity), sort: ["Newest first", "Oldest first"],
+    value: (a) => { if (!a.last) return ["never", "never", 9]; const [c, w] = res(a.last.result), l = `${w} ${a.last.job}`; return [slug(l), l, { bad: 0, warn: 1, ok: 3 }[c] ?? 2, c]; } },
+  { k: "next", title: "Next change", sort: ["Soonest first", "Latest first"],
+    by: (a) => { const n = nextOf(a); return a.status === "blocked" || !n ? Infinity : n.waits ? 0 : n.at || Infinity; },
+    value: (a) => {
+      const n = nextOf(a);
+      if (a.status === "blocked") return ["blocked", "not while blocked", 1e15];
+      if (n?.waits) return ["now", "now", 0];
+      if (n?.at) return [dayKey(n.at), day(n.at), dayStart(n.at)];
+      return n?.off === "blocked" ? ["schedule-blocked", "schedule is blocked", 2e15, "bad"] : n?.off ? ["schedule-paused", "schedule is paused", 3e15] : ["none", "none", 4e15];
+    } },
+];
+const FCOLS = COLS.filter((c) => c.value);
+const compare = (x, y) => (x < y ? -1 : x > y ? 1 : 0);
+const ticked = (q, k) => (q.get(k) || "").split(",").filter((x) => /^[a-z0-9-]+$/.test(x));
+// The address of a list with its filters; q is what was typed.
+const listHref = (q, page = "agents") => { const s = [...q].filter(([, v]) => v).map(([k, v]) => `${k}=${k === "q" ? enc(v) : v}`).join("&"); return `#/${page}` + (s ? "?" + s : ""); };
+const words = (s) => s.toLowerCase().split(/\s+/).filter(Boolean);
+const hay = (a) => `${a.name} ${a.group ? "group " + a.group : "single"} ${status(a)[1]} ${offline(a) ? "offline" : ""}`.toLowerCase();
+const passes = (a, q, but) => (q.get("f") !== "needs" || needs(a)) && FCOLS.every((c) => { const T = ticked(q, c.k); return c.k === but || !T.length || T.includes(c.value(a)[0]); });
+
+const PAGES = {};
+PAGES.agents = {
+  nav: "agents",
+  title: () => "Agents",
+  frame: (p) => {
+    LIST.menu = null;
+    return [
+      h("header", { class: "hd" }, h("div", {}, h("h1", {}, "Agents"), h("div", { class: "sub", id: "x-sum" }))),
+      h("div", { class: "fb" }, h("input", { class: "f", type: "search", id: "x-q", placeholder: "Filter by name", "aria-label": "Filter agents by name, group or status", value: p.q.get("q") }), h("div", { class: "chips", id: "x-chips" })),
+      h("div", { class: "lw", id: "x-lw" },
+        h("table", { class: "stack fl" }, h("thead", {}, h("tr", {}, COLS.map((c) => h("th", { id: "th-" + c.k }, h("button", { type: "button", "data-act": "col", "data-k": c.k, "aria-haspopup": "dialog", "aria-expanded": "false" }))))), h("tbody", { id: "x-b" })),
+        h("div", { class: "menu", id: "x-menu", role: "dialog", "aria-label": "Sort and filter", tabindex: "-1", hidden: true })),
+      h("p", { class: "none", id: "x-none", hidden: true }),
+    ];
+  },
+  draw: (p) => {
+    const q = p.q, L = D.agents, T = words(q.get("q") || ""), found = L.filter((a) => T.every((t) => hay(a).includes(t)));
+    const col = COLS.find((c) => c.k === LIST.sort);
+    const V = found.filter((a) => passes(a, q)).sort((a, b) => compare(col.by(a), col.by(b)) * (LIST.down ? -1 : 1) || compare(a.name, b.name));
+    const off = L.filter(offline), run = L.filter((a) => a.status === "running"), bad = L.filter(needs);
+    const only = (list) => listHref(new Map([["status", [...new Set(list.map((a) => COLS[2].value(a)[0]))].join(",")]]));
+    put($("x-sum"), h("span", {}, plural(L.length, "agent")),
+      off.length ? h("a", { href: only(off) }, S("bad", off.length + " offline")) : h("span", {}, "none offline"),
+      run.length ? h("a", { href: only(run) }, S("run", run.length + " running")) : h("span", {}, "none running"),
+      bad.length ? h("a", { href: "#/agents?f=needs" }, h("span", { class: "s bad" }, `${bad.length} ${bad.length === 1 ? "needs" : "need"} attention`)) : null);
+    for (const c of COLS) {
+      const e = $("th-" + c.k), n = c.value ? ticked(q, c.k).length : 0, on = c.k === LIST.sort;
+      if (on) e.setAttribute("aria-sort", LIST.down ? "descending" : "ascending");
+      else e.removeAttribute("aria-sort");
+      e.classList.toggle("on", n > 0);
+      put(e.firstChild, c.title + (on ? (LIST.down ? " ↓" : " ↑") : ""), n ? [" ", h("i", {}, n)] : null, ic("cv"));
+    }
+    const label = (c, k) => { const a = L.find((x) => c.value(x)[0] === k); return a ? c.value(a)[1] : k.replace(/-/g, /^\d{4}-/.test(k) ? "-" : " "); };
+    const chip = (k, title, list) => h("span", { class: "chip" }, title, list.map(([v, t]) => h("button", { type: "button", "data-act": "unchip", "data-k": k, "data-v": v, "aria-label": "Remove the filter " + title + " " + t }, t, h("i", { "aria-hidden": "true" }, "×"))));
+    const chips = [q.get("f") === "needs" ? chip("f", "", [["needs", "Needs attention"]]) : null, ...FCOLS.map((c) => { const t = ticked(q, c.k); return t.length ? chip(c.k, c.title + ":", t.map((k) => [k, label(c, k)])) : null; })].filter(Boolean);
+    const less = chips.length || T.length;
+    put($("x-chips"), less ? [h("span", { class: "mu" }, `${V.length} of ${L.length}`), h("button", { class: "btn sm", type: "button", "data-act": "unfilter" }, "Show all"), chips] : null);
+    put($("x-b"), V.map((a) => row(agentHref(a.name), h("td", {}, agentA(a.name)), h("td", { "data-l": "Group" }, a.group ? groupA(a.group) : h("small", {}, "single")), h("td", { "data-l": "Status" }, statusH(a)), h("td", { "data-l": "Last run" }, lastH(a)), h("td", { "data-l": "Next" }, nextH(a)))));
+    $("x-none").hidden = V.length > 0;
+    put($("x-none"), L.length ? "No agent matches." : "The server's list of agents is empty.");
+    menuDraw(found, q);
+  },
+};
+
+function menuDraw(found, q) {
+  const m = $("x-menu"), c = COLS.find((x) => x.k === LIST.menu);
+  for (const x of COLS) $("th-" + x.k).firstChild.setAttribute("aria-expanded", x === c);
+  if (!c) {
+    m.hidden = true;
+    LIST.kept = null;
+    m.parentElement.style.minHeight = "";
+    return;
+  }
+  const T = c.value ? ticked(q, c.k) : [], V = new Map(), opens = !LIST.kept;
+  for (const k of T) V.set(k, { text: k.replace(/-/g, " "), order: 9e15, n: 0 });
+  for (const a of c.value ? D.agents : []) {
+    const [k, text, order, colour] = c.value(a), n = V.get(k)?.n || 0;
+    V.set(k, { text, order, colour, n: n + (found.includes(a) && passes(a, q, c.k) ? 1 : 0) });
+  }
+  const kept = LIST.kept || [], place = (k) => (kept.includes(k) ? kept.indexOf(k) : 1e9);
+  const list = [...V].filter(([k, v]) => v.n || T.includes(k) || kept.includes(k)).sort(([k, v], [l, w]) => place(k) - place(l) || compare(v.order, w.order) || compare(v.text, w.text));
+  LIST.kept = list.map(([k]) => k);
+  // The boxes stay as they are while the menu is open: only their numbers and ticks change.
+  if (opens || m.querySelectorAll("input").length !== list.length) {
+    m.replaceChildren(...flat([
+      c.value ? h("div", { class: "mv", role: "group", "aria-label": "Show only" }, list.map(([k, v]) => h("label", {}, h("input", { type: "checkbox", value: k }), v.colour && SHAPES[v.colour] ? S(v.colour, v.text) : h("span", {}, v.text), h("i", {})))) : null,
+      c.k === "last" ? h("p", { class: "mu" }, "A job that failed or was deferred stays here until it passes.") : null,
+      c.value ? h("button", { type: "button", "data-act": "untick" }, "Untick all") : null,
+      h("div", { class: "ms", role: "group", "aria-label": "Sort by " + c.title }, c.sort.map((t, i) => h("button", { type: "button", "data-act": "sort", "data-down": i }, `${i ? "↓" : "↑"} ${t}`))),
+    ]));
+  }
+  [...m.querySelectorAll("input")].forEach((x, i) => {
+    x.checked = T.includes(x.value);
+    x.parentElement.lastChild.textContent = list[i][1].n;
+  });
+  const untick = m.querySelector('[data-act="untick"]');
+  if (untick) untick.disabled = !T.length;
+  for (const b of m.querySelectorAll('[data-act="sort"]')) b.setAttribute("aria-pressed", LIST.sort === c.k && LIST.down === (b.dataset.down === "1"));
+  m.hidden = false;
+  if (!opens) return;
+  m.parentElement.style.minHeight = m.parentElement.offsetHeight + "px";
+  const b = $("th-" + c.k).firstChild.getBoundingClientRect(), w = m.parentElement.getBoundingClientRect();
+  m.style.left = Math.max(0, Math.min(b.left - w.left - 8, w.width - m.offsetWidth)) + "px";
+  m.style.top = b.bottom - w.top + 6 + "px";
+}
+function menuClose(focus) {
+  if (!LIST.menu) return;
+  const k = LIST.menu;
+  LIST.menu = null;
+  redraw();
+  if (focus) $("th-" + k)?.firstChild.focus();
+}
+// refilter puts a list's filters in the address, without a new page: so they are there when one comes back to it.
+function refilter(change) {
+  const q = new Map(cur.q);
+  change(q);
+  history.replaceState(history.state, "", listHref(q, cur.page));
+  cur.q = parse().q;
+  redraw();
+}
+
+// ---------- one agent ----------
+
+// notesOf is what an agent says of itself that a person should see: what blocked it, the reboot it needs, a certificate
+// near its end; for one that isn't connected, as it said last. job leaves out what doesn't matter to that job.
+function notesOf(a) {
+  const out = [], run = (r) => h("a", { href: runHref(a.name, r) }, h("u", {}, runT(r)));
+  if (a.status === "lost") out.push(note("bad", h("b", {}, a.never_connected ? "It has never connected" : "No connection", a.lost_since ? [" for ", forH(a.lost_since)] : null, "."), " Check its network, and the agent there: ", h("code", {}, "systemctl status upkeep-connect"),
+    a.never_connected ? null : [h("br"), "What it was running carries on, and its output arrives when it is back."]));
+  if (a.status === "down") out.push(note("bad", h("b", {}, "It went down for its reboot ", forH(a.down_since), " ago."), a.group && holds(a) ? " It keeps the lease, so no other member goes down." : null, h("br"), "Once it is back, its run goes on by itself."));
+  if (a.said_at && (a.blocked || a.reboot || a.lease || a.expires)) out.push(h("p", { class: "mu mt" }, "As it said ", agoH(a.said_at), ", before its connection ended:"));
+  for (const b of a.blocked || []) out.push(note("bad", h("b", {}, "Blocked", b.since ? " since " + at(b.since) : "", " by "), run(b.run), ": ", b.why, h("br"), "Look at the machine, do what is left, and then run there: ", h("code", {}, "sudo upkeep unblock")));
+  if (a.more_blocked) out.push(note("bad", plural(a.more_blocked, "more run") + " blocked it"));
+  if (a.differs_in) out.push(note("bad", h("b", {}, "The members of group ", groupA(a.differs_in), " have different configs."), " None of them can take the lease until they are the same."));
+  if (a.reboot) out.push(note("warn", h("b", {}, "Reboot pending", a.reboot.since ? " since " + at(a.reboot.since) : "", "."), " Step " + a.reboot.step + " of ", run(a.reboot.run), " asked for it."));
+  if (a.expires) out.push(note("warn", h("b", {}, `${certWord[a.expires.use] || a.expires.use} ${inDays(a.expires.until)}`), ", on " + on(a.expires.until)));
+  if (a.lease && !a.lease.held && !a.said_at) out.push(note("", "It asks for the group's lease for ", run(a.lease.run), a.lease.waits ? ": " + a.lease.waits : ""));
+  if (a.state_unknown) out.push(note("warn", h("b", {}, "Its own state is unknown:"), " " + a.state_unknown));
   return out;
 }
 
-const agentHref = (a) => "#/agents/" + enc(a);
-const runHref = (a, run) => "#/agents/" + enc(a) + "/runs/" + enc(run);
+// The runs in which root takes the lease to work on the machine, and gives it back, are of a job that no config has.
+const byHand = (job) => job === "lease" && "work by hand: root took the lease, or gave it back";
 
-// show puts a view's elements on the page, if it is still the one on show.
-function show(view, ...nodes) {
-  if (view !== current) return false;
-  main.className = "";
-  main.replaceChildren(...nodes.flat(Infinity).filter((n) => n !== null && n !== undefined && n !== false));
-  return true;
+// A job's steps on one line. The step at which its last run failed is red.
+const stepName = (s) => s.name + (s.reboot === "if_requested" ? " if needed" : "");
+const stepsLine = (job, last) => {
+  const bad = last && failedAt(last);
+  return job?.steps?.length ? h("span", { class: "sl" }, job.steps.flatMap((s, i) => [i ? [" ", h("i", {}, "→"), " "] : null, h("span", { class: s.name === bad ? "bad" : null }, stepName(s))])) : null;
+};
+// Who asked for a run, as the agent has it: root on the machine, or through the server a schedule or a person.
+const forSchedule = (by) => /^the Upkeep server, for schedule /.test(by || "");
+const askedFor = (by) => /^the Upkeep server, for (?:schedule (\S+?)(?:, run now by (\S+))?|(\S+))$/.exec(by || "") || [];
+function byH(by) {
+  const [, schedule, who, name] = askedFor(by);
+  return !by ? null : schedule ? ["by ", schedA(schedule), who ? ", run now by " + who : null] : ["by ", name || by];
+}
+const byWhom = (by) => { const [, schedule, who, name] = askedFor(by); return who || (schedule ? "schedule " + schedule : name || by); };
+// Why a run ended as it did, without the word and the time that the page has beside it.
+const whyOf = (text) => cap((text || "").replace(/^[a-z ]+ after [^:]*: /, ""));
+const squareH = (r) => {
+  const [c, word] = res(r.result), step = failedAt(r);
+  return h("a", { class: c, href: runHref(r.agent, r.run), title: `${runT(r.run)}: ${word}${step ? " at " + step : ""}, ${at(r.started)}` }, ic(c), h("span", { class: "sr" }, runT(r.run) + " " + word));
+};
+
+const agentTabs = (a, on) => tabsH([["jobs", "Jobs", agentHref(a)], ["connection", "Connection", agentHref(a) + "?tab=connection"], ["config", "Config", agentHref(a) + "?tab=config"]], on);
+const known = (a) => { if (!agentOf(a)) throw new Error(`There is no agent ${a} in the Upkeep server's list.`); };
+PAGES.agent = {
+  nav: "agents",
+  title: (p) => host(p.agent),
+  tab: (p) => (["connection", "config"].includes(p.q.get("tab")) ? p.q.get("tab") : "jobs"),
+  load: async (p) => {
+    known(p.agent);
+    const t = PAGES.agent.tab(p);
+    const [c, runs, feed] = await Promise.all([config(p.agent), t === "jobs" ? runsOf(p.agent, "?each=11") : null, t === "connection" ? api(`/activity?kind=connection&agent=${enc(p.agent)}`) : null]);
+    return { c, runs, feed: feed?.entries };
+  },
+  frame: (p) => [
+    crumbs(h("a", { href: "#/agents" }, "Agents")),
+    h("header", { class: "hd" }, h("div", {}, h("h1", {}, host(p.agent), h("span", { class: "dom" }, p.agent.slice(host(p.agent).length))), h("div", { class: "sub", id: "x-st" }))),
+    h("div", { id: "x-ban" }),
+    agentTabs(p.agent, PAGES.agent.tab(p)),
+    h("div", { id: "x-in" }),
+  ],
+  draw: (p, { c, runs, feed }) => {
+    const a = agentOf(p.agent), t = PAGES.agent.tab(p);
+    put($("x-st"), h("span", {}, statusH(a)), h("span", {}, a.group ? [h("small", {}, "in group "), groupA(a.group)] : h("small", {}, "single")));
+    put($("x-ban"), notesOf(a));
+    if (t === "connection") return put($("x-in"), connectionH(a, feed));
+    if (t === "config") return put($("x-in"), configH(a, c));
+    const names = c.config ? c.config.jobs.map((j) => j.name) : [];
+    for (const j of [...new Set(runs.map((r) => r.job))].sort()) if (!names.includes(j)) names.push(j);
+    if (!names.length) return put($("x-in"), h("p", { class: "none" }, c.why || "It has no jobs."));
+    if (!$("x-jb")) put($("x-in"), h("table", { class: "stack jbs" }, th("Job, and its steps", "Last run", "Earlier runs", "Next"), h("tbody", { id: "x-jb" })));
+    put($("x-jb"), names.map((j) => {
+      const L = runs.filter((r) => r.job === j).slice(0, 11), r = L[0], s = r && !r.result && stepNow(r), job = jobIn(c, j);
+      return row(jobHref(a.name, j),
+        h("td", {}, h("a", { class: "jn", href: jobHref(a.name, j) }, j), job ? stepsLine(job, r) : h("span", { class: "sl" }, byHand(j) || (c.config ? "not in its config any more" : ""))),
+        h("td", { "data-l": "Last run" }, r ? [h("a", { href: runHref(a.name, r.run) }, endH(r)), h("br"), h("small", {}, s ? [s.name, " ", forH(s.from)] : r.ended ? agoH(r.ended) : "")] : h("small", {}, "never")),
+        h("td", { class: "ps", "data-l": "Earlier" }, L.length > 1 ? L.slice(1).map(squareH) : h("small", {}, "none")),
+        h("td", { class: "nw", "data-l": "Next" }, nextH(a, j)));
+    }));
+  },
+};
+
+function connectionH(a, feed) {
+  const v = [["Connection", a.connected ? S("ok", "Connected") : S("bad", cap(a.status), a.lost_since || a.down_since ? ["for ", forH(a.lost_since || a.down_since)] : null)],
+    ["Agent", a.version ? "version " + a.version : "unknown"],
+    a.certificate ? ["Certificate", [`${inDays(a.certificate.until)} `, h("small", {}, `${on(a.certificate.until)}, ${(certWord[a.certificate.use] || a.certificate.use).replace(/^Its /, "its ")}`)]] : null];
+  return [h("dl", {}, v.filter(Boolean).flatMap(([k, x]) => [h("dt", {}, k), h("dd", {}, x)])), h("h2", {}, "Events"),
+    feed.length ? h("ul", { class: "feed" }, feed.map((e) => h("li", {}, h("small", {}, at(e.at)), h("span", {}, cap(e.text))))) : h("p", { class: "none" }, "None yet.")];
 }
 
-function nav(which) {
-  for (const a of document.querySelectorAll("[data-nav]")) {
-    if (a.dataset.nav === which) a.setAttribute("aria-current", "page");
-    else a.removeAttribute("aria-current");
+function configH(a, { config: c, why }) {
+  if (!c) return h("p", { class: "none" }, why);
+  const who = (j) => (j.remote ? ["the server", j.remote_window ? ", in " + j.remote_window.replace("-", "–") : "", j.remote_min_interval ? ", not sooner than " + short(j.remote_min_interval) + " after its last run" : ""] : "only root on the machine");
+  return [h("p", { class: "mu mt" }, "What the agent says of ", h("code", {}, "/etc/upkeep/agent.yaml"), " on the machine, which has the rest. The Upkeep server can't change it."),
+    h("table", {}, th("Job", "Steps", "Who may start it"), h("tbody", {}, c.jobs.map((j) => h("tr", {}, h("td", {}, h("b", {}, j.name)),
+      h("td", {}, j.steps?.length ? j.steps.map((s, i) => [i ? ", " : "", stepName(s), s.lease && c.group ? [" ", h("span", { title: "with the lease" }, ic("key"))] : null]) : h("small", {}, "unknown: the agent is older than the server")), h("td", {}, who(j)))))),
+    h("dl", {}, h("dt", {}, "Group"), h("dd", {}, c.group ? [groupA(c.group), ": ", c.members.map((m, i) => [i ? ", " : "", agentA(m)])] : "none, it is a single"),
+      h("dt", {}, "Back from a reboot within"), h("dd", {}, short(c.boot_timeout)), h("dt", {}, "Time zone"), h("dd", {}, c.time_zone || "unknown"))];
+}
+const short = (d) => d.replace(/(\D)0s$/, "$1").replace(/(\D)0m$/, "$1"); // 16h0m0s is 16h
+
+// ---------- one job on an agent: its runs ----------
+let older = 12; // how many runs a page lists
+const moreH = (n) => (n > older ? h("button", { class: "btn sm more", type: "button", "data-act": "more" }, "Older runs") : null);
+PAGES.job = {
+  nav: "agents",
+  title: (p) => `${p.job} · ${host(p.agent)}`,
+  load: async (p) => {
+    known(p.agent);
+    const [c, runs] = await Promise.all([config(p.agent), runsOf(p.agent, "?job=" + enc(p.job))]);
+    if (!runs.length && !jobIn(c, p.job)) throw new Error(`${p.agent} has no job ${p.job}, and no runs of it.`);
+    return { c, runs };
+  },
+  frame: (p) => [crumbs(h("a", { href: "#/agents" }, "Agents"), h("a", { href: agentHref(p.agent) }, p.agent)),
+    h("header", { class: "hd" }, h("div", {}, h("h1", {}, p.job), h("div", { class: "sub", id: "x-st" }))), h("div", { id: "x-ban" }), h("div", { id: "x-fl" }), h("h2", {}, "Runs"), h("div", { id: "x-rl" }), h("div", { id: "x-more" })],
+  draw: (p, { c, runs }) => {
+    const a = agentOf(p.agent), job = jobIn(c, p.job), W = width() - 46 - 128 - 72 - 176 - 76;
+    put($("x-st"), h("span", {}, "on ", agentA(a.name)), h("span", {}, statusH(a)), h("span", {}, h("small", {}, "next "), nextH(a, p.job)));
+    put($("x-ban"), notesOf(a));
+    const steps = job?.steps || [], key = c.config?.group && steps.some((s) => s.lease);
+    put($("x-fl"), steps.length ? h("ol", { class: "flow", "aria-label": "Its steps" }, h("li", { class: "h" }, "Steps"), steps.map((s) => h("li", { class: key && s.lease ? "k" : null }, h("span", {}, s.name, s.reboot === "if_requested" ? h("em", {}, " if needed") : null)))) : null,
+      key ? h("p", { class: "lg" }, h("i", {}), "while it has the lease of group ", groupA(c.config.group)) : !job && byHand(p.job) ? h("p", { class: "mu mt" }, cap(byHand(p.job)) + ".") : null);
+    put($("x-rl"), runs.length ? runs.slice(0, older).map((r) => h("a", { class: "rr", href: runHref(a.name, r.run) }, h("b", {}, "#" + numberOf(r.run)), h("span", {}, endH(r)), barH(r, c, W), h("span", { class: "nw" }, r.ended ? took(r.ended - r.started) : forH(r.started)),
+      h("small", { title: `${full(r.started)}${r.by ? ", asked for by " + r.by : ""}` }, at(r.started), r.by && !forSchedule(r.by) ? [", ", byH(r.by)] : ""))) : h("p", { class: "none" }, "Never run."));
+    put($("x-more"), moreH(runs.length));
+  },
+};
+
+// ---------- one run: its steps beside its output ----------
+let RV = null; // the run on show
+PAGES.run = {
+  nav: "agents",
+  title: (p) => `${runT(p.run)} · ${host(p.agent)}`,
+  fit: true,
+  load: async (p) => {
+    known(p.agent);
+    if (RV?.key === p.agent + "/" + p.run) return RV;
+    const [c, runs] = await Promise.all([config(p.agent), runsOf(p.agent, "?job=" + enc(jobOf(p.run)))]);
+    return { key: p.agent + "/" + p.run, c, runs: runs.filter((r) => r.run !== p.run), parts: [], end: null, first: null, sel: "", auto: true, hits: [], hit: -1, want: p.q.get("step") };
+  },
+  frame: (p) => [
+    crumbs(h("a", { href: "#/agents" }, "Agents"), h("a", { href: agentHref(p.agent) }, p.agent), h("a", { href: jobHref(p.agent, jobOf(p.run)) }, jobOf(p.run))),
+    h("header", { class: "hd" }, h("div", {}, h("h1", {}, runT(p.run)), h("div", { class: "sub", id: "x-m" }))),
+    h("div", { id: "x-res" }),
+    h("div", { class: "runv" }, h("nav", { class: "steps", id: "x-steps", "aria-label": "Steps" }),
+      h("section", { class: "out", "aria-label": "Output" },
+        h("div", { class: "obar" }, h("input", { type: "search", id: "o-q", placeholder: "Find in output", "aria-label": "Find in output" }), h("span", { id: "o-n", role: "status" }),
+          h("span", { class: "r" }, h("label", {}, h("input", { type: "checkbox", id: "o-wrap", checked: pref("wrap") !== "0" }), "Wrap"), h("button", { type: "button", "data-act": "download" }, "Download"))),
+        h("div", { class: "log" + (pref("wrap") === "0" ? "" : " wrap"), id: "o-log", tabindex: "0", "aria-label": "Output" }), h("button", { class: "jump", id: "o-jump", type: "button", "data-act": "newest", hidden: true }, "Newest output"))),
+  ],
+  start: (p, d) => {
+    RV = d;
+    const log = $("o-log");
+    $("o-wrap").addEventListener("change", (e) => { log.classList.toggle("wrap", e.target.checked); pref("wrap", e.target.checked ? "1" : "0"); });
+    $("o-q").addEventListener("input", runFind);
+    $("o-q").addEventListener("keydown", (e) => { if (e.key === "Enter") runHit(e.shiftKey ? -1 : 1); });
+    log.addEventListener("scroll", () => { RV.bottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 40; if (RV.bottom) $("o-jump").hidden = true; });
+    RV.bottom = true;
+    follow(p);
+  },
+  draw: () => runDraw(),
+};
+function pref(k, v) {
+  try {
+    if (v === undefined) return localStorage.getItem("upkeep." + k);
+    localStorage.setItem("upkeep." + k, v);
+  } catch { /* the browser keeps nothing for the page */ }
+  return null;
+}
+async function follow(p) {
+  const v = RV, stop = new AbortController();
+  cur.stops.push(() => { stop.abort(); if (RV === v) RV = null; });
+  try {
+    await stream(`/agents/${enc(p.agent)}/runs/${enc(p.run)}/messages?follow=1`, (batch) => { if (RV === v) runAdd(batch); }, stop.signal);
+  } catch (e) {
+    if (e.name === "AbortError" || RV !== v) return;
+    if (e instanceof SignedOut) return signIn(e.canSignIn);
+    if (!v.first && e.status) return cannot(e);
+    v.cut = e.message;
   }
+  if (RV !== v) return;
+  if (!v.end) v.cut ??= "the server stopped following it";
+  runDraw();
 }
-
-// every calls fn every so often while the view is on show, once for each view however often the view draws itself
-// again. When fn fails, the page says since when it shows what it shows; when the session is gone, it asks to sign in.
-let ticking = 0; // the view that has its timer
-function every(view, ms, fn) {
-  if (ticking === view) return;
-  ticking = view;
-  const t = setInterval(async () => {
-    if (view !== current || document.hidden) return;
-    try {
-      if ((await fn()) !== false && view === current) fresh(); // false: it didn't look
-    } catch (e) {
-      if (view !== current) return;
-      if (e instanceof SignedOut) return signIn(e.canSignIn);
-      stale(e);
+// runAdd puts messages in the output, each in its part: a step, what was before the first, or asking for the lease.
+function runAdd(batch) {
+  const v = RV, log = $("o-log");
+  for (const m of batch) {
+    v.first ??= m;
+    let part = v.parts.at(-1);
+    const lease = !m.command && !m.step && !m.result && /\blease\b/.test(m.text) && part?.kind !== "lease" && !leased(v.c, cur.job, part?.name);
+    const name = m.step || (lease ? "lease" : part ? "" : "request");
+    if (name && !(part && part.name === name && part.kind === (m.step ? "step" : name))) {
+      if (part) part.to ??= m.at;
+      part = { name, kind: m.step ? "step" : name, from: m.at, key: m.step ? leased(v.c, cur.job, name) : lease, main: !!(m.step && stepIn(v.c, cur.job, name)?.lease) };
+      part.el = h("section", {}, h("h3", {}, name));
+      log.append(part.el);
+      v.parts.push(part);
     }
-  }, ms);
-  stops.push(() => clearInterval(t));
+    if (m.step && !m.result) part.bad = !!m.bad;
+    if (m.command && m.text.trim()) part.said = m.text.trim();
+    if (m.result) {
+      v.end = m;
+      part.to = m.at;
+    }
+    const c = m.result ? (m.bad ? "end bad" : "end") : m.bad ? "bad" : m.command ? "" : /: command \d+, /.test(m.text) ? "cmd" : "ag";
+    const div = h("div", { class: c || null }, h("time", { title: full(m.at) }, hms(m.at)), h("span", {}, m.text));
+    part.el.append(div);
+    if (isHit(div)) v.hits.push(div);
+  }
+  runDraw();
+  if (v.end || v.bottom) return;
+  $("o-jump").hidden = false;
+}
+const runBad = (v, p) => p.bad && (!v.end || res(v.end.result)[0] === "bad");
+function runDraw() {
+  const v = RV, log = $("o-log");
+  if (!v || !log) return;
+  const a = agentOf(cur.agent), last = v.parts.at(-1), end = v.end, failed = end && v.parts.findLast((p) => runBad(v, p));
+  if (v.want && v.parts.some((p) => p.name === v.want)) [v.sel, v.auto, v.want] = [v.want, false, null];
+  if (v.auto && last) v.sel = end ? (failed || v.parts.find((p) => p.main) || v.parts.find((p) => p.kind === "step") || last).name : last.name;
+  // What went wrong, or stopped it.
+  const [c, word, more] = end ? res(end.result) : v.first ? ["run", "Running"] : ["idle", "Nothing of it yet"];
+  put($("x-m"), h("span", {}, S(v.cut && !end ? "warn" : c, v.cut && !end ? "Cut off" : word, failed ? "at " + failed.name : more)), v.first ? h("span", {}, end ? took(end.at - v.first.at) : forH(v.first.at)) : null,
+    v.first ? h("small", {}, at(v.first.at), v.first.by ? [", ", byH(v.first.by)] : "") : null);
+  const here = end && (a.blocked || []).some((b) => b.run === cur.run) && !/sudo upkeep unblock/.test(end.text), said = failed?.said;
+  put($("x-res"),
+    v.cut && !end ? note("warn", h("b", {}, "Its output stopped here:"), " " + v.cut + ". Open the page again to go on.") : null,
+    end && !["succeeded", "nothing to do"].includes(end.result) ? note(c === "bad" ? "bad" : "warn", h("b", {}, failed ? cap(failed.name) + " failed:" : word + ":"), " " + cap(failed ? whyOf(end.text).replace(`Step ${failed.name}: `, "") : whyOf(end.text)), said ? [h("br"), h("code", {}, said.length > 300 ? said.slice(0, 300) + "…" : said)] : null,
+      here ? [h("br"), "It still blocks the agent. Look at the machine, and then run there: ", h("code", {}, "sudo upkeep unblock")] : null) : null,
+    !end && offline(a) ? note("bad", h("b", {}, "It isn't connected."), " The run carries on there, and its output arrives when it is back.") : null);
+  // The steps: those it came to, and those of the config that it didn't. What the config was in an old run isn't known: with
+  // a step that the config hasn't any more, only the run's own are listed; and a run that passed came to all it had to.
+  const cfg = jobIn(v.c, cur.job)?.steps || [], rows = [], had = new Set(v.parts.filter((p) => p.kind === "step").map((p) => p.name));
+  const same = v.first && [...had].every((n) => cfg.some((s) => s.name === n)) && !/^started, to unblock/.test(v.first?.text), upto = cfg.findLastIndex((s) => had.has(s.name));
+  let next = 0;
+  const missing = (to) => {
+    for (; same && next < to; next++) {
+      const s = cfg[next], maybe = s.reboot === "if_requested", before = next > 0 && v.parts.find((p) => p.name === cfg[next - 1].name);
+      const over = maybe && before && (next < upto || c === "ok") && end?.result !== "reboot pending"; // the run went past it
+      if (!had.has(s.name) && (over || (next > upto && c !== "ok"))) rows.push({ name: s.name, off: true, past: over && !runBad(v, before), maybe });
+    }
+  };
+  for (const p of v.parts) {
+    if (p.kind === "step") missing(cfg.findIndex((s) => s.name === p.name));
+    rows.push(p);
+  }
+  missing(cfg.length);
+  const icon = (p) => (p.off ? (end || p.past ? "idle" : "wait") : runBad(v, p) ? "bad" : !end && p === last ? "run" : end && p === last && c !== "ok" && c !== "bad" ? c : p.kind === "lease" ? "key" : "ok");
+  const usual = (p) => {
+    const t = v.runs.filter((r) => r.result === "succeeded").flatMap((r) => (r.steps || []).filter((s) => s.name === p.name && s.to).map((s) => s.to - s.from)).slice(0, 15).sort((x, y) => x - y);
+    return t.length < 3 ? null : t[t.length >> 1];
+  };
+  const running = !end && last?.kind === "step" ? usual(last) : null;
+  put($("x-steps"),
+    h("button", { type: "button", "data-act": "part", "data-v": "", "aria-current": v.sel === "" ? "true" : null }, ic("idle"), h("span", { class: "off" }, "all output"), h("small")),
+    rows.map((p) => h("button", { type: "button", "data-act": "part", "data-v": p.name, class: p.key && end?.result !== "deferred" ? "k" : null, disabled: !!p.off, "aria-current": v.sel === p.name && !p.off ? "true" : null },
+      ic(icon(p)), h("span", { class: p.off ? "off" : null }, p.name, p.maybe && !end && !p.past ? " if needed" : ""), h("small", {}, p.off ? "" : p.to ? took(p.to - p.from) : forH(p.from)), running && p === last ? h("em", {}, "usually " + took(running)) : p.off && (end || p.past) ? h("em", {}, p.past ? "not needed" : "not reached") : null)));
+  log.classList.toggle("one", v.sel !== "");
+  for (const p of v.parts) p.el.hidden = v.sel !== "" && p.name !== v.sel;
+  if (v.sel !== v.was) {
+    v.was = v.sel;
+    log.scrollTop = end && !(failed && failed.name === v.sel) ? 0 : log.scrollHeight;
+    v.bottom = true;
+  } else if (!end && v.bottom && !v.hits.length) log.scrollTop = log.scrollHeight;
+}
+const isHit = (div) => { const q = $("o-q").value.trim().toLowerCase(), on = q !== "" && div.lastChild.textContent.toLowerCase().includes(q); div.classList.toggle("hit", on); return on; };
+// What is found may be in any step, so all output shows while something is; then the step that was chosen comes back.
+function runFind() {
+  const v = RV, q = $("o-q").value.trim();
+  v.hits = [...document.querySelectorAll("#o-log div")].filter(isHit);
+  v.hit = -1;
+  if (v.hits.length && !v.before) [v.before, v.sel, v.auto] = [[v.sel, v.auto], "", false];
+  if (!q && v.before) [[v.sel, v.auto], v.before] = [v.before, null];
+  runDraw();
+  runHit(1);
+}
+function runHit(d) {
+  const v = RV;
+  for (const x of document.querySelectorAll("#o-log .now")) x.classList.remove("now");
+  if (!v.hits.length) return put($("o-n"), $("o-q").value.trim() ? "no match" : "");
+  v.hit = v.hit < 0 ? 0 : (v.hit + d + v.hits.length) % v.hits.length;
+  v.hits[v.hit].classList.add("now");
+  v.hits[v.hit].scrollIntoView({ block: "center" });
+  put($("o-n"), `${v.hit + 1} of ${v.hits.length}`);
 }
 
-// fresh says that the view on show is as the server has it now; stale that it isn't, since when, and why.
+// ---------- groups: who has the lease ----------
+
+// The runs of schedules that go on now, with the turns of a group's members.
+const goingIn = (g, going) => going.map((r) => ({ r, turns: r.agents.filter((t) => g.members.includes(t.agent)) })).filter((x) => x.turns.some((t) => ["waiting", "asking", "running"].includes(t.state)));
+const loadGoing = async () => (await Promise.all(D.status.filter((s) => s.going).map((s) => srunsOf(s.name)))).map((L) => L.find((r) => !r.ended)).filter(Boolean);
+function nowCard(g, going, mini) {
+  const M = g.members.map((m) => agentOf(m) || { name: m, status: "unknown" }), N = goingIn(g, going);
+  const holder = M.find((m) => holds(m) && !m.said_at) || M.find(holds), stuck = holder && (holder.status === "blocked" || offline(holder)) ? holder : null;
+  const alone = M.filter((m) => m.running && !N.some((x) => x.turns.some((t) => t.agent === m.name && t.run === m.running.run)));
+  // Those that may have the lease without the server knowing it: not connected and silent since, or of a state it doesn't know.
+  const unsure = M.filter((m) => (!m.connected && !m.said_at) || m.state_unknown);
+  const next = M.flatMap((m) => (m.next || []).filter((n) => n.lease)).sort((a, b) => (a.at || Infinity) - (b.at || Infinity))[0];
+  const line = [
+    stuck ? h("span", {}, h("b", { class: "s bad" }, ic("bad"), `${host(stuck.name)} is ${stuck.status}`), h("small", {}, "and keeps the lease, so no other member goes down")) : null,
+    N.map(({ r, turns }) => h("span", {}, h("b", { class: "s run" }, ic("run"), "Running"), h("a", { href: srunHref(r.schedule, r.n) + "?group=" + enc(g.name) }, h("b", {}, `${r.schedule} #${r.n}`)),
+      h("small", {}, `${r.settings.job}, ${turns.filter((t) => t.ended).length} of ${turns.length} done, for `, forH(r.started)))),
+    alone.map((m) => h("span", {}, h("b", { class: "s run" }, ic("run"), "Running"), h("a", { href: runHref(m.name, m.running.run) }, h("b", {}, runT(m.running.run))), h("small", {}, `on ${host(m.name)}`, m.running.by ? [", ", byH(m.running.by)] : "", ", for ", forH(m.running.started)))),
+  ];
+  const quiet = !stuck && !N.length && !alone.length;
+  if (quiet) line.push(h("span", {}, h("b", {}, "Nothing is running"), next?.off ? offH(next) : h("small", {}, next?.at ? `next: ${next.job}, ${at(next.at)}` : "not scheduled")));
+  const key = holder ? null
+    : unsure.length ? h("span", { class: "s warn", title: unsure.map((m) => m.name).join(", ") }, `Whether ${unsure.map((m) => host(m.name)).join(" or ")} has the lease isn't known`)
+    : h("span", { class: "s idle" }, ic("key"), "Lease is free");
+  return h("section", { class: "now" + (stuck ? " bad" : quiet ? "" : " run") }, h("header", {}, mini ? h("h2", {}, groupA(g.name)) : null, h("div", { class: "nl" }, line), key), boardH(M, N, mini));
+}
+function boardH(M, N, mini) {
+  return h("div", { class: `brd ${mini ? "mini" : ""} ${M.length > 4 ? "many" : ""}`.trim() }, M.map((m) => {
+    const key = holds(m), turn = N.flatMap((x) => x.turns.map((t) => ({ ...t, r: x.r }))).find((t) => t.agent === m.name);
+    let [c, word, more] = status(m);
+    if (m.status === "running") {
+      const s = stepNow(m.running);
+      word = [ic("run"), s ? s.name : "starting"];
+      more = key ? ["Has the lease, ", forH(m.lease.since || m.running.started)] : m.lease ? ["Asks for the lease for ", runT(m.running.run)] : [runT(m.running.run), ", ", forH(m.running.started)];
+    } else if (c !== "bad" && turn?.ended) {
+      const [tc, tw] = res(turn.state);
+      word = S(tc, tc === "ok" ? "Done" : tw);
+      more = turn.note || (turn.started ? "took " + took(turn.ended - turn.started) : "");
+    } else if (c !== "bad" && turn) {
+      word = "Waiting its turn";
+      more = `${turn.r.schedule} #${turn.r.n}`;
+    } else if (c === "on") more = m.last ? [`${m.last.job} ${res(m.last.result)[1].toLowerCase()} `, agoH(m.last.ended)] : "no run yet";
+    if (key && m.status !== "running") more = [more, more ? ", " : "", m.said_at ? "had the lease when it last said" : "has the lease"];
+    if (m.state_unknown) more = [more, h("span", { class: "unk", title: m.state_unknown }, " own state unknown")];
+    return h("a", { class: `tl ${c} ${key ? "key" : ""}`.trim(), href: m.running ? runHref(m.name, m.running.run) : agentHref(m.name) }, nameH(m.name), h("span", { class: "w" }, word), h("p", {}, more), key ? ic("key", "ky") : null);
+  }));
+}
+PAGES.groups = {
+  nav: "groups",
+  title: () => "Groups",
+  load: loadGoing,
+  frame: () => [h("header", { class: "hd" }, h("h1", {}, "Groups"), h("small", {}, "Only the member that has the lease may go down.")), h("div", { id: "x-gs" })],
+  draw: (p, going) => {
+    const order = (g) => (g.differ || g.members.some((m) => agentOf(m) && status(agentOf(m))[0] === "bad") ? 0 : g.members.some((m) => agentOf(m)?.running) || goingIn(g, going).length ? 1 : 2);
+    put($("x-gs"), D.groups.length ? [...D.groups].sort((a, b) => order(a) - order(b) || compare(a.name, b.name)).map((g) => [nowCard(g, going, true)]) : h("p", { class: "none" }, "No agent has said that it is in a group."));
+  },
+};
+
+// A past run over a group: a schedule's run with its members' runs, or a run of one member that somebody asked for.
+function pastRuns(g, runs, sruns, configs) {
+  const all = [], used = new Set();
+  for (const r of sruns) {
+    const turns = r.agents.filter((t) => g.members.includes(t.agent));
+    for (const t of turns) if (t.run) used.add(t.agent + "/" + t.run);
+    if (r.ended && turns.length && turns.some((t) => jobIn(configs.get(t.agent), r.settings.job)?.lease ?? true)) all.push({ r, turns, at: r.started });
+  }
+  for (const r of runs) if (r.result && !used.has(r.agent + "/" + r.run) && jobIn(configs.get(r.agent), r.job)?.lease) all.push({ run: r, at: r.started });
+  return all.sort((a, b) => b.at - a.at);
+}
+function pastH(g, x) {
+  const T = x.r ? x.turns : [{ agent: x.run.agent, state: x.run.result, started: x.run.started, ended: x.run.ended, run: x.run.run }];
+  const ran = T.filter((t) => t.run && t.started).sort((a, b) => a.started - b.started), no = T.filter((t) => !t.run || !t.started);
+  const worst = ["lost", "blocked", "failed", "refused", "deferred", "aborted", "skipped"].find((w) => T.some((t) => t.state === w)), odd = T.filter((t) => t.state === worst);
+  const [c, word] = worst ? res(worst) : ["ok", "Passed"], D1 = (t) => Math.max(1000, (t.ended || t.started) - t.started), sum = ran.reduce((n, t) => n + D1(t), 0);
+  const W = width() - 190 - 190 - 66 - 130 - 76 - no.length * 118, from = Math.min(...T.map((t) => t.started || Infinity)), to = Math.max(...T.map((t) => t.ended || 0));
+  return h("a", { class: "rr gq", href: x.r ? srunHref(x.r.schedule, x.r.n) + "?group=" + enc(g.name) : runHref(x.run.agent, x.run.run) },
+    h("span", {}, h("b", {}, x.r ? `${x.r.schedule} #${x.r.n}` : `${runT(x.run.run)} on ${host(x.run.agent)}`), x.r || !x.run.by ? null : h("small", {}, "by " + byWhom(x.run.by))),
+    h("span", {}, S(c, word), odd.length ? h("small", {}, odd.map((t) => host(t.agent)).join(", ")) : null),
+    h("span", { class: "bar" }, ran.map((t) => {
+      const [tc, tw] = res(t.state), label = fit((D1(t) / sum) * W - 4, host(t.agent), "");
+      return h("span", { class: ("sg " + (tc === "bad" || tc === "warn" ? tc : "")).trim(), style: { flex: `${Math.round(D1(t) / 1000)} 1 0px`, minWidth: host(t.agent).length * 7.6 + 16 + "px" }, title: `${host(t.agent)}: ${tw}, ${took(D1(t))}` }, h("span", { class: label || ran.length < 7 ? null : "sr" }, host(t.agent)));
+    }), no.map((t) => h("span", { class: "sg no", title: t.note || "" }, `${host(t.agent)} ${res(t.state)[1].toLowerCase()}`))),
+    h("span", { class: "nw" }, to && from < Infinity ? took(to - from) : ""), h("small", { title: full(x.at) }, at(x.at)));
+}
+PAGES.group = {
+  nav: "groups",
+  title: (p) => p.group,
+  load: async (p) => {
+    const g = D.groups.find((x) => x.name === p.group);
+    if (!g) throw new Error(`No agent says that it is in a group ${p.group}.`);
+    const M = g.members.filter(agentOf), names = [...new Set(M.flatMap((m) => (agentOf(m).next || []).map((n) => n.schedule)))];
+    const [going, runs, sruns, configs] = await Promise.all([loadGoing(), Promise.all(M.map((m) => runsOf(m))), Promise.all(names.map(srunsOf)), Promise.all(M.map(async (m) => [m, await config(m)]))]);
+    return { going, runs: runs.flat(), sruns: sruns.flat(), configs: new Map(configs) };
+  },
+  frame: (p) => [crumbs(h("a", { href: "#/groups" }, "Groups")), h("h1", {}, p.group), h("div", { id: "x-ban" }), h("div", { id: "x-now" }), h("h2", {}, "Past runs"), h("div", { id: "x-rd" }), h("div", { id: "x-more" })],
+  draw: (p, d) => {
+    const g = D.groups.find((x) => x.name === p.group);
+    if (!g) return;
+    put($("x-ban"), g.differ ? note("bad", h("b", {}, "Its members have different group configs."), " None of them can take the lease until they are the same. Each says:",
+      h("ul", {}, g.differ.map((m) => h("li", {}, agentA(m.agent), ": ", m.group !== g.name ? h("b", {}, m.group ? "it is in the group " + m.group : "it is in no group") : (m.members || []).join(", "))))) : null);
+    put($("x-now"), nowCard(g, d.going));
+    const L = pastRuns(g, d.runs, d.sruns, d.configs);
+    put($("x-rd"), L.length ? L.slice(0, older).map((x) => pastH(g, x)) : h("p", { class: "none" }, "No member has had one yet."));
+    put($("x-more"), moreH(L.length));
+  },
+};
+
+// ---------- schedules ----------
+const stateOf = (name) => D.status.find((s) => s.name === name) || {};
+const mine = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+const abroad = () => !!D.zone && D.zone !== mine(); // the server's clock isn't the browser's
+const zoned = (text) => (abroad() ? text.replace(/\b\d\d:\d\d(-\d\d:\d\d)?\b/g, "$& " + D.zone) : text);
+const zoneH = () => (abroad() ? h("small", { title: "Schedules go by the server's time zone. Other times on the page are in yours, " + mine() }, " " + D.zone) : null);
+const WEEK = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+const weekH = (sc) => h("span", { class: "wk", title: sc.days?.length ? sc.days.map(cap).join(", ") : "Every day" }, WEEK.map((d) => h("i", { class: !sc.days?.length || sc.days.includes(d) ? "on" : null }, d[0].toUpperCase())));
+const whenH = (sc) => [weekH(sc), " ", h("span", { class: "nw" }, sc.at || sc.window.replace("-", "–"), zoneH())];
+const targetH = (t) => (t.startsWith("group:") ? [h("small", {}, "group "), groupA(t.slice(6))] : agentA(t));
+const onH = (sc) => [sc.targets.slice(0, 4).map((t, i) => [i ? h("br") : null, targetH(t)]), sc.targets.length > 4 ? [h("br"), h("small", {}, `and ${sc.targets.length - 4} more`)] : null];
+const blockedBy = (st) => st.blocked.failed.map((f) => host(f.agent)).join(", ");
+function whenNext(st) {
+  if (st.going) return [S("run", "Running"), st.blocked ? [" ", S("bad", "Blocked", "by " + blockedBy(st))] : null];
+  if (st.blocked) return S("bad", "Blocked", "by " + blockedBy(st), st.paused ? ", and paused" : "");
+  return st.paused ? S("idle", "Paused") : st.next ? at(st.next) : h("small", {}, "none");
+}
+// One line of a change, such as "added lb-nightly: patch on group:lb, every day at 02:00".
+function whatH(line) {
+  const [, verb, name, rest] = /^(added|changed|removed) ([^\s:]+)([^]*)$/.exec(line) || [];
+  return verb ? [verb, " ", h("b", {}, schedA(name)), zoned(rest)] : zoned(line);
+}
+const changeH = (c) => h("li", {}, h("small", {}, at(c.at)), h("span", {}, h("b", {}, c.by), " ", c.what.map((w, i) => [i ? h("br") : null, whatH(w)]), c.reason ? [h("br"), h("small", {}, c.reason)] : null));
+// The changes of one schedule: their lines name it.
+const changesOf = (all, name) => all.map((c) => ({ ...c, what: c.what.filter((w) => w.split(" ", 2)[1]?.replace(/:$/, "") === name) })).filter((c) => c.what.length);
+PAGES.schedules = {
+  nav: "schedules",
+  title: () => "Schedules",
+  load: async () => (await api("/schedules/changes")).changes,
+  frame: () => [h("header", { class: "hd" }, h("h1", {}, "Schedules")), h("div", { id: "x-ban" }), h("div", { class: "mt" }, h("table", { class: "stack" }, th("Schedule", "Runs", "On", "When", "Last run", abroad() ? "Next, your time" : "Next"), h("tbody", { id: "x-b" }))), h("h2", {}, "Changes"), h("ul", { class: "feed", id: "x-hi" })],
+  draw: (p, changes) => {
+    put($("x-ban"), D.warnings.length ? note("warn", h("b", {}, "This may not go as meant:"), h("ul", {}, D.warnings.map((w) => h("li", {}, w)))) : null);
+    put($("x-b"), D.doc.length ? D.doc.map((sc) => {
+      const st = stateOf(sc.name), l = st.last;
+      return row(schedHref(sc.name), h("td", { class: "nw" }, h("a", { href: schedHref(sc.name) }, h("b", {}, sc.name))), h("td", { class: "nw", "data-l": "Runs" }, sc.job), h("td", { "data-l": "On" }, onH(sc)), h("td", { class: "wn", "data-l": "When" }, whenH(sc)),
+        h("td", { class: "nw", "data-l": "Last run" }, l ? h("a", { href: srunHref(sc.name, l.n), title: l.summary }, S(...res(l.result).slice(0, 2), agoH(l.ended))) : h("small", {}, "never")), h("td", { class: "nw", "data-l": "Next" }, whenNext(st)));
+    }) : h("tr", {}, h("td", { colspan: 6, class: "none" }, "There are none. upkeepctl makes them.")));
+    put($("x-hi"), changes.slice(0, 8).map(changeH));
+  },
+};
+PAGES.schedule = {
+  nav: "schedules",
+  title: (p) => p.schedule,
+  load: async (p) => {
+    const sc = D.doc.find((x) => x.name === p.schedule);
+    const [runs, c] = await Promise.all([srunsOf(p.schedule).catch((e) => { if (e.status === 404) return []; throw e; }), api("/schedules/changes")]);
+    const changes = changesOf(c.changes, p.schedule);
+    if (!sc && !runs.length && !changes.length) throw new Error(`There is no schedule ${p.schedule}.`);
+    return { sc, runs, changes };
+  },
+  frame: (p) => [crumbs(h("a", { href: "#/schedules" }, "Schedules")), h("header", { class: "hd" }, h("div", {}, h("h1", {}, p.schedule), h("div", { class: "sub", id: "x-d" }))), h("div", { id: "x-ban" }),
+    h("h2", {}, "Its agents, in order, and their last runs"), h("div", { class: "tw" }, h("table", { class: "mx", id: "x-mx" })), h("h2", {}, "Changes"), h("ul", { class: "feed", id: "x-hi" })],
+  draw: (p, { sc, runs, changes }) => {
+    const st = stateOf(p.schedule), L = runs.slice(0, 12);
+    put($("x-d"), sc ? [h("span", {}, sc.job), h("span", {}, whenH(sc)), h("span", {}, `${sc.at_once || 1} at a time${sc.wait ? `, ${sc.wait} between two` : ""}`), h("span", {}, st.going || st.blocked || st.paused ? null : h("small", {}, "next "), whenNext(st), abroad() && st.next && !st.going && !st.blocked && !st.paused ? h("small", {}, " your time") : null), sc.stop_on_failure === false ? h("small", {}, "goes on when an agent fails") : null] : null);
+    put($("x-ban"),
+      sc ? null : note("", h("b", {}, "Removed."), changes[0] ? ` ${at(changes[0].at)}, by ${changes[0].by}: ${changes[0].reason}` : ""),
+      st.blocked ? note("bad", h("b", {}, "Blocked"), " since " + at(st.blocked.at), h("ul", {}, st.blocked.failed.map((f) => h("li", {}, agentA(f.agent), ": ", f.why, f.run ? [". ", h("a", { href: runHref(f.agent, f.run) }, h("u", {}, "See the output"))] : null))),
+        `It starts no run until ${sc ? sc.job : "its job"} succeeds on ${st.blocked.failed.length === 1 ? "it" : "each"}. An unblock, or a run with nothing to do or a reboot pending, isn't enough.`) : null,
+      st.paused ? note("", h("b", {}, "Paused"), ` since ${at(st.paused.at)}, by ${st.paused.by}: ${st.paused.reason}`) : null,
+      st.missed && !st.paused && !st.blocked && st.missed.start > (st.last_start || 0) ? note("warn", h("b", {}, "It didn't start"), ` ${at(st.missed.start)}: ${st.missed.why}`) : null,
+      D.warnings.filter((w) => w.startsWith(`schedule ${p.schedule}:`)).map((w) => note("warn", cap(w.slice(`schedule ${p.schedule}: `.length)))));
+    const now = sc ? D.agents.filter((a) => (a.next || []).some((n) => n.schedule === sc.name)).map((a) => a.name) : [];
+    const order = [...new Set([...(sc ? sc.targets.flatMap((t) => (t.startsWith("group:") ? D.groups.find((g) => g.name === t.slice(6))?.members || [] : [t])) : []), ...now, ...L.flatMap((r) => r.agents.map((t) => t.agent))])];
+    put($("x-mx"), h("thead", {}, h("tr", {}, h("th", {}), L.length ? L.map((r) => h("th", {}, h("a", { href: srunHref(r.schedule, r.n) }, "#" + r.n, h("br"), date(r.started)))) : h("th", {}, "never run"))),
+      h("tbody", {}, order.map((a) => h("tr", {}, h("td", {}, agentA(a), agentOf(a)?.group ? [" ", h("small", {}, agentOf(a).group)] : null), L.map((r) => {
+        const t = r.agents.find((x) => x.agent === a), [c, word] = t ? res(t.state) : ["", ""], tip = t ? `${host(a)}: ${word}${t.note ? ", " + t.note : ""}` : "Not in it then";
+        return h("td", {}, t?.run ? h("a", { class: c, href: runHref(a, t.run), title: tip }, ic(c), h("span", { class: "sr" }, word)) : h("span", { class: c === "bad" || c === "warn" ? c : null, title: tip }, t ? ic(c) : null));
+      })))));
+    put($("x-hi"), changes.slice(0, 8).map(changeH));
+  },
+};
+PAGES.srun = {
+  nav: "schedules",
+  title: (p) => `${p.schedule} #${p.n}`,
+  load: async (p) => {
+    const d = await api(`/schedules/${enc(p.schedule)}/runs/${p.n}`);
+    const configs = new Map(await Promise.all([...new Set(d.runs.map((r) => r.agent))].map(async (a) => [a, await config(a)])));
+    return { r: d.run, runs: d.runs, configs };
+  },
+  frame: (p) => {
+    const g = p.q.get("group");
+    return [g ? crumbs(h("a", { href: "#/groups" }, "Groups"), groupA(g)) : crumbs(h("a", { href: "#/schedules" }, "Schedules"), schedA(p.schedule)),
+      h("header", { class: "hd" }, h("div", {}, h("h1", {}, `${p.schedule} #${p.n}`), h("div", { class: "sub", id: "x-m" }))), h("div", { id: "x-ban" }), h("div", { id: "x-lg" }), h("div", { id: "x-ls" })];
+  },
+  // As seen from a group: only its members, and a link to the rest.
+  draw: (p, { r, runs, configs }) => {
+    const g = p.q.get("group"), T = r.agents.filter((t) => !g || t.group === g), part = T.length < r.agents.length, done = T.filter((t) => t.ended || t.state === "skipped").length;
+    const [c, word] = res(r.ended ? r.result : "running"), okN = T.filter((t) => res(t.state)[0] === "ok").length;
+    put($("x-m"), h("span", {}, S(c, word, r.ended ? `${okN} of ${T.length} passed` : `${done} of ${T.length} done`)), h("span", {}, r.ended ? took(r.ended - r.started) : forH(r.started)),
+      h("small", {}, at(r.started), r.by ? `, by ${r.by}: ${r.reason}` : ", at its time"), part ? h("a", { href: srunHref(p.schedule, p.n) }, h("u", {}, `All ${r.agents.length} agents`)) : null);
+    put($("x-ban"), r.stopped ? note("", h("b", {}, "Stopped"), ` ${at(r.stopped.at)}, by ${r.stopped.by}: ${r.stopped.reason}`) : null, (r.notes || []).map((n) => note("warn", cap(n))));
+    const items = T.map((t) => {
+      const run = runs.find((x) => x.agent === t.agent && x.run === t.run), lost = t.state === "lost";
+      return { agent: t.agent, run: run && lost && !run.ended ? { ...run, ended: t.ended } : run, config: configs.get(t.agent), state: t.state,
+        note: t.state === "waiting" ? "Waiting for its turn" : run && lost ? cap(t.note || "") : `${res(t.state)[1]}${t.note ? ": " + t.note : ""}` };
+    });
+    put($("x-lg"), items.some((x) => x.run && pieces(x.run, x.config).some((q) => q.key)) ? h("p", { class: "lg top" }, h("i", {}), "while it has the lease") : null);
+    put($("x-ls"), lanesH(items));
+  },
+};
+
+// ---------- activity, and the server ----------
+const FEEDS = [["", "All"], ["person", "People"], ["run", "Runs"], ["connection", "Connections"], ["alert", "Alerts"]];
+// One change of the schedules may be of many: the first, and how many more.
+function shortened(text) {
+  const parts = text.split("; ");
+  return parts.length < 3 ? parts.map((x, i) => [i ? "; " : null, whatH(x)]) : [whatH(parts[0]), " ", h("a", { href: "#/schedules" }, h("u", {}, `and ${parts.length - 1} more`))];
+}
+function entryH(e) {
+  const what = e.agent && e.run ? [runA(e.agent, e.run), " on ", agentA(e.agent)] : e.agent ? agentA(e.agent) : null;
+  const sched = e.schedule ? (e.n ? h("a", { href: srunHref(e.schedule, e.n) }, `${e.schedule} #${e.n}`) : schedA(e.schedule)) : null;
+  const small = (...x) => h("small", {}, x);
+  let kids;
+  if (e.kind === "run" && e.schedule) kids = [S(...res(e.result).slice(0, 2)), " ", sched, " ", small(e.text)];
+  else if (e.kind === "run") kids = [S(...res(e.result).slice(0, 2)), " ", what, " ", small(byH(e.by)), e.result && !["succeeded", "nothing to do"].includes(e.result) ? [h("br"), small(whyOf(e.text))] : null];
+  else if (e.kind === "person") kids = [h("b", {}, e.by), " ", shortened(e.text), what || sched ? [": ", what, sched] : null, e.reason ? [h("br"), small(e.reason)] : null];
+  else if (e.kind === "alert") kids = ["Schedule ", sched, " ", e.text, what ? [", ", what] : null];
+  else kids = [what, " ", what ? e.text : cap(e.text)];
+  return h("li", { class: e.kind }, h("small", { title: full(e.at) }, at(e.at)), h("span", {}, kids));
+}
+PAGES.activity = {
+  nav: "activity",
+  title: () => "Activity",
+  load: async (p) => (await api("/activity" + (p.q.get("kind") ? "?kind=" + enc(p.q.get("kind")) : ""))).entries,
+  frame: (p) => [h("header", { class: "hd" }, h("h1", {}, "Activity"), h("input", { class: "f", type: "search", id: "x-q", placeholder: "Filter by name, person or text", "aria-label": "Filter activity", value: p.q.get("q") })),
+    h("div", { id: "x-tabs" }), h("ul", { class: "feed", id: "x-feed" })],
+  draw: (p, entries) => {
+    put($("x-tabs"), tabsH(FEEDS.map(([k, t]) => [k, t, listHref(new Map([["kind", k], ["q", p.q.get("q")]]), "activity")]), p.q.get("kind") || ""));
+    const T = words(p.q.get("q") || ""), L = entries.filter((e) => { const s = [e.by, e.agent, e.run && runT(e.run), e.schedule, e.n && "#" + e.n, e.text, e.reason, e.kind === "run" ? res(e.result)[1] : ""].join(" ").toLowerCase(); return T.every((t) => s.includes(t)); });
+    put($("x-feed"), L.length ? L.map(entryH) : h("li", {}, h("span"), h("span", { class: "mu" }, entries.length ? "Nothing matches." : "Nothing yet.")));
+  },
+};
+PAGES.server = {
+  nav: "",
+  title: () => "Upkeep server",
+  load: () => api("/server"),
+  frame: () => [h("header", { class: "hd" }, h("h1", {}, "Upkeep server")), h("dl", { id: "x-sv" })],
+  draw: (p, s) => {
+    const use = { server: "for agents, and for people unless they have their own", people: "for people" };
+    put($("x-sv"), [["Status", S("ok", "Up", "for ", forH(s.started))], ["Name", s.name], ["Version", s.version], ["Agents", `${s.connected} of ${s.agents} connected`],
+      ["Schedules", [h("a", { href: "#/schedules" }, plural(s.schedules, "schedule")), " ", h("small", {}, "revision " + s.revision)]], ["Time zone", s.time_zone],
+      ...s.certificates.map((c) => ["Certificate", [inDays(c.until), " ", h("small", {}, `${on(c.until)}, ${use[c.use] || c.use}`)]])].flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
+  },
+};
+
+// ---------- the address, and looking again ----------
+let cur = { page: null, stops: [] };
+let data = null; // what the page on show loaded
+function parse() {
+  const [path, query] = location.hash.replace(/^#/, "").split("?");
+  let seg;
+  try { seg = path.split("/").filter(Boolean).map(decodeURIComponent); } catch { seg = ["?"]; }
+  const q = new Map(new URLSearchParams(query || "")), [a, b, c, d] = seg, n = seg.length;
+  const p = (page, more) => ({ page, q, ...more });
+  if (!n || (a === "agents" && n === 1)) return p("agents");
+  if (a === "agents" && n === 2) return p("agent", { agent: b });
+  if (a === "agents" && n === 4 && c === "jobs") return p("job", { agent: b, job: d });
+  if (a === "agents" && n === 4 && c === "runs") return p("run", { agent: b, run: d, job: jobOf(d) });
+  if (a === "groups" && n === 2) return p("group", { group: b });
+  if (a === "schedules" && n === 2) return p("schedule", { schedule: b });
+  if (a === "schedules" && n === 4 && c === "runs" && /^[1-9]\d*$/.test(d)) return p("srun", { schedule: b, n: d });
+  return ["groups", "schedules", "activity", "server"].includes(a) && n === 1 ? p(a) : p("");
+}
+
+// Where a person was on each page of the browser's history, for when they come back to it: how far down, and how many runs.
+const WAS = new Map();
+let visits = 0;
+history.scrollRestoration = "manual";
+
+async function route() {
+  for (const s of cur.stops) s();
+  if (cur.ready) WAS.set(cur.id, { y: scrollY, older });
+  const id = history.state?.id || `${Date.now()}-${++visits}`, was = WAS.get(id);
+  history.replaceState({ id }, "");
+  const p = (cur = { ...parse(), id, stops: [] }), P = PAGES[p.page];
+  older = was?.older || 12;
+  $("stale").hidden = true;
+  for (const a of document.querySelectorAll("[data-nav]")) a.toggleAttribute("aria-current", a.dataset.nav === P?.nav);
+  document.title = (P ? P.title(p) + " · " : "") + "Upkeep";
+  try {
+    if (!P) throw new Error("There is no such page.");
+    await base();
+    if (cur !== p) return;
+    const d = P.load ? await P.load(p) : null;
+    if (cur !== p) return;
+    data = d;
+    main.className = P.fit ? "fit" : "";
+    main.replaceChildren(...flat(P.frame(p)));
+    p.ready = true;
+    P.start?.(p, d);
+    P.draw(p, d);
+    scrollTo(0, was?.y || 0);
+    fresh();
+  } catch (e) {
+    if (cur !== p) return;
+    if (e instanceof SignedOut) return signIn(e.canSignIn);
+    cannot(e);
+  }
+  if (cur === p) again(p);
+}
+function cannot(e) {
+  main.className = "";
+  main.replaceChildren(h("h1", {}, "Can't show this"), note("bad", e.message), h("p", { class: "mt" }, h("a", { href: "#/agents" }, h("u", {}, "All agents"))));
+  cur.failed = true;
+}
+const redraw = () => { if (cur.ready && !cur.failed) PAGES[cur.page].draw(cur, data); };
+
+// again looks again every 15 seconds, and every 5 while something runs. When that fails, the page says since when it
+// shows what it shows; when the session is gone, it asks to sign in.
+function again(p) {
+  const t = setTimeout(async () => {
+    if (!document.hidden) {
+      try {
+        await base();
+        const P = PAGES[p.page], d = P && !p.failed && P.load ? await P.load(p) : null;
+        if (cur !== p) return;
+        if (P && !p.failed) {
+          data = d;
+          P.draw(p, d);
+        }
+        fresh();
+      } catch (e) {
+        if (cur !== p) return;
+        if (e instanceof SignedOut) return signIn(e.canSignIn);
+        stale(e);
+      }
+    }
+    if (cur === p) again(p);
+  }, D?.agents.some((a) => a.running) || D?.status.some((s) => s.going) ? 5000 : 15000);
+  p.stops.push(() => clearTimeout(t));
+}
+
 let shownAt = 0;
 function fresh() {
   shownAt = Date.now();
-  document.getElementById("stale").hidden = true;
+  $("stale").hidden = true;
+  const badge = (id, n, what) => { $(id).textContent = n || ""; $(id).title = `${n} ${what}`; };
+  badge("n-agents", D.agents.filter(needs).length, "need attention");
+  badge("n-groups", D.groups.filter((g) => g.differ || g.members.some((m) => agentOf(m) && status(agentOf(m))[0] === "bad")).length, "need attention");
+  badge("n-schedules", D.status.filter((s) => s.blocked).length, "blocked");
 }
 function stale(e) {
-  const el = document.getElementById("stale");
-  el.textContent = "Not updated since " + clock(shownAt || Date.now());
-  el.title = e.message;
-  el.hidden = false;
+  $("stale").textContent = "Not updated since " + hms(shownAt || Date.now());
+  $("stale").title = e.message;
+  $("stale").hidden = false;
 }
 
-// stopAll stops what the view on show runs, and keeps any view that is on its way from drawing.
-function stopAll() {
-  for (const s of stops) s();
-  stops = [];
-  current++;
-}
-
-// rowLink makes a table row open href, while its links and buttons do their own.
-function rowLink(tr, href) {
-  tr.dataset.href = href;
-  tr.addEventListener("click", (e) => {
-    if (!e.target.closest("a,button") && !getSelection().toString()) location.hash = href;
-  });
-  return tr;
-}
-
-// The agents, the landing page: one table, sorted by name, filtered by ticking values in a column's menu.
-const agentColumns = [
-  { key: "status", title: "Status", value: (a) => a.status },
-  { key: "group", title: "Group", value: (a) => a.group || "none" },
-  { key: "last", title: "Last run", value: (a) => (a.last ? a.last.result : "none yet") },
-  { key: "version", title: "Version", value: (a) => a.version || "unknown" },
-];
-
-async function agents(view, q) {
-  let list = (await api("/agents")).agents;
-  const ticked = {};
-  for (const c of agentColumns) ticked[c.key] = new Set(q.getAll(c.key));
-  let search = q.get("q") || "";
-  const body = h("tbody");
-  const counts = h("div", { class: "sub" });
-  const chips = h("span", { class: "fb" });
-  let menu = null;
-
-  const keep = () => {
-    const p = new URLSearchParams();
-    if (search) p.set("q", search);
-    for (const c of agentColumns) for (const v of ticked[c.key]) p.append(c.key, v);
-    const s = p.toString();
-    history.replaceState(null, "", "#/agents" + (s ? "?" + s : ""));
-  };
-  const shown = () =>
-    list.filter(
-      (a) =>
-        (!search || a.name.toLowerCase().includes(search.toLowerCase())) &&
-        agentColumns.every((c) => !ticked[c.key].size || ticked[c.key].has(c.value(a))),
-    );
-  const closeMenu = () => {
-    if (menu) {
-      menu.button.setAttribute("aria-expanded", "false");
-      menu.el.remove();
-      menu = null;
-    }
-  };
-  const draw = () => {
-    const rows = shown();
-    body.replaceChildren(
-      ...rows.map((a) =>
-        rowLink(
-          h(
-            "tr",
-            {},
-            h("td", {}, h("a", { href: agentHref(a.name) }, name(a.name))),
-            h("td", {}, status(a), a.running ? h("small", {}, " " + runTitle(a.running.run)) : null, since(a), unknown(a)),
-            h("td", {}, a.group ? h("a", { href: "#/groups/" + enc(a.group) }, a.group) : h("span", { class: "mu" }, "none")),
-            h(
-              "td",
-              {},
-              a.last
-                ? [h("a", { href: runHref(a.name, a.last.run) }, runTitle(a.last.run)), " ", result(a.last), h("small", { title: full(a.last.ended) }, " " + ago(a.last.ended))]
-                : h("span", { class: "mu" }, "none yet"),
-            ),
-            h("td", { class: "mu" }, a.version || "unknown"),
-          ),
-          agentHref(a.name),
-        ),
-      ),
-    );
-    if (!rows.length) body.append(h("tr", {}, h("td", { colspan: 5, class: "none" }, list.length ? "No agent matches." : "The server's list of agents is empty.")));
-    const lost = list.filter((a) => a.status === "lost").length;
-    const down = list.filter((a) => a.status === "down").length;
-    const blocked = list.filter((a) => a.status === "blocked").length;
-    const differs = list.filter((a) => a.status === "config differs").length;
-    counts.replaceChildren(
-      ...[
-        h("span", {}, list.length + " agents"),
-        h("span", { class: "s ok" }, list.length - lost - down + " connected"),
-        down && h("span", { class: "s run" }, down + " down"),
-        lost && h("span", { class: "s bad" }, lost + " lost"),
-        blocked && h("span", { class: "s bad" }, blocked + " blocked"),
-        differs && h("span", { class: "s bad" }, differs + " config differs"),
-      ].filter(Boolean), // replaceChildren would write a null as "null"
-    );
-    const n = document.getElementById("n-agents");
-    const bad = lost + blocked + differs;
-    n.textContent = bad || list.length;
-    n.className = bad ? "bad" : "";
-    chips.replaceChildren(
-      ...agentColumns.flatMap((c) =>
-        [...ticked[c.key]].map((v) =>
-          h("span", { class: "chip" }, c.title + ": ", h("button", { type: "button", "aria-label": "Untick " + v, onclick: () => { ticked[c.key].delete(v); keep(); draw(); } }, v + " ✕")),
-        ),
-      ),
-    );
-    for (const th of head.querySelectorAll("th[data-key]")) th.classList.toggle("on", ticked[th.dataset.key].size > 0);
-  };
-  const open = (c, button, th) => {
-    const was = menu && menu.button === button;
-    closeMenu();
-    if (was) return;
-    const values = new Map();
-    for (const a of list) values.set(c.value(a), (values.get(c.value(a)) || 0) + 1);
-    const el = h(
-      "div",
-      { class: "menu", role: "dialog", "aria-label": c.title },
-      h(
-        "div",
-        { class: "mv" },
-        [...values.keys()].sort().map((v) =>
-          h(
-            "label",
-            {},
-            h("input", { type: "checkbox", checked: ticked[c.key].has(v), onchange: (e) => { e.target.checked ? ticked[c.key].add(v) : ticked[c.key].delete(v); keep(); draw(); } }),
-            v,
-            h("small", {}, values.get(v)),
-          ),
-        ),
-      ),
-    );
-    th.append(el);
-    button.setAttribute("aria-expanded", "true");
-    menu = { el, button };
-  };
-  const head = h(
-    "tr",
-    {},
-    h("th", {}, "Agent"),
-    agentColumns.map((c) => {
-      const th = h("th", { "data-key": c.key, style: null });
-      const b = h("button", { type: "button", "aria-expanded": "false", onclick: () => open(c, b, th) }, c.title, h("i", {}, "▾"));
-      th.style.position = "relative";
-      th.append(b);
-      return th;
-    }),
-  );
-  const outside = (e) => { if (menu && !e.target.closest(".menu, th button")) closeMenu(); };
-  const escape = (e) => { if (e.key === "Escape") closeMenu(); };
-  document.addEventListener("click", outside);
-  document.addEventListener("keydown", escape);
-  stops.push(() => {
-    document.removeEventListener("click", outside);
-    document.removeEventListener("keydown", escape);
-  });
-  const input = h("input", { class: "f", type: "search", placeholder: "Search by name", value: search, "aria-label": "Search agents by name", oninput: (e) => { search = e.target.value.trim(); keep(); draw(); } });
-  draw();
-  if (!show(view, h("div", { class: "hd" }, h("div", {}, h("h1", {}, "Agents"), counts)), h("div", { class: "fb" }, input, chips), h("div", { class: "tw" }, h("table", {}, h("thead", {}, head), body)))) return;
-  fresh();
-  every(view, 15000, async () => {
-    if (menu) return false; // nothing moves while a menu is open
-    list = (await api("/agents")).agents;
-    draw();
-  });
-}
-
-// An agent: its jobs, each with its last run and the runs before it, then all its runs.
-async function agent(view, a) {
-  const [all, { runs }, config] = await Promise.all([
-    api("/agents"),
-    api("/agents/" + enc(a) + "/runs"),
-    api("/agents/" + enc(a) + "/config").catch((e) => {
-      if (e instanceof SignedOut) throw e;
-      return { error: e.message };
-    }),
-  ]);
-  const info = all.agents.find((x) => x.name === a);
-  if (!info) throw new Error(a + " isn't in the Upkeep server's list of agents");
-  const jobs = config.jobs ? config.jobs.map((j) => j.name) : [...new Set(runs.map((r) => r.job))].sort();
-  const byJob = (j) => runs.filter((r) => r.job === j);
-  const flags = (j) => {
-    const f = [];
-    if (j.lease) f.push("needs the lease");
-    if (j.reboot) f.push("reboots");
-    f.push(j.remote ? "the server may start it" + (j.remote_window ? ", in " + j.remote_window : "") : "only root starts it");
-    return f.join(" · ");
-  };
-  const jobRows = jobs.map((name) => {
-    const j = (config.jobs || []).find((x) => x.name === name);
-    const its = byJob(name);
-    return h(
-      "tr",
-      {},
-      h("td", {}, h("span", { class: "jn" }, name), j ? h("span", { class: "fl" }, flags(j)) : null),
-      h("td", {}, its.length ? [h("a", { href: runHref(a, its[0].run) }, runTitle(its[0].run)), " ", result(its[0]), h("small", { title: full(its[0].started) }, " " + ago(its[0].ended || its[0].started))] : h("span", { class: "mu" }, "none yet")),
-      h(
-        "td",
-        { class: "ps" },
-        its
-          .slice(1, 13)
-          .reverse()
-          .map((r) => h("a", { href: runHref(a, r.run), class: r.result ? resultClass[r.result] || "" : "run", title: runTitle(r.run) + ": " + (r.result || "running") + ", " + full(r.started) })),
-      ),
-    );
-  });
-  show(
-    view,
-    h("p", { class: "bc" }, h("a", { href: "#/agents" }, "Agents")),
-    h(
-      "div",
-      { class: "hd" },
-      h(
-        "div",
-        {},
-        h("h1", {}, name(a)),
-        h(
-          "div",
-          { class: "sub" },
-          h("span", {}, status(info), since(info), unknown(info)),
-          info.group ? h("span", {}, "group ", h("a", { href: "#/groups/" + enc(info.group) }, info.group)) : h("span", { class: "mu" }, "in no group"),
-          info.version ? h("span", { class: "mu" }, "version " + info.version) : null,
-          config.time_zone ? h("span", { class: "mu" }, "time zone " + config.time_zone) : null,
-        ),
-      ),
-    ),
-    said(a, info),
-    config.error ? h("p", { class: "note" }, config.error) : null,
-    h("h2", {}, "Jobs"),
-    jobs.length
-      ? h("div", { class: "tw" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Job"), h("th", {}, "Last run"), h("th", {}, "Runs before"))), h("tbody", {}, jobRows)))
-      : h("p", { class: "none" }, "The server knows of no job of this agent yet."),
-    h("h2", {}, "Runs"),
-    runs.length ? h("div", {}, runs.map((r) => runRow(a, r))) : h("p", { class: "none" }, "No runs yet."),
-  );
-  fresh();
-  every(view, 15000, () => route(true));
-}
-
-function runRow(a, r, who) {
-  return h(
-    "a",
-    { class: who ? "rr gr" : "rr", href: runHref(a, r.run) },
-    who ? name(who) : h("b", {}, runTitle(r.run)),
-    who ? h("b", {}, runTitle(r.run)) : result(r),
-    who ? result(r) : h("small", { title: full(r.started) }, ago(r.started)),
-    h("small", { title: full(r.started) }, who ? ago(r.started) : r.ended ? took(r.ended - r.started) : "running"),
-  );
-}
-
-// A run: its parts on the left, with their time, and its output on the right, live while it runs. It opens at the first
-// part that went wrong.
-async function run(view, a, runName) {
-  const parts = []; // {title, meta, from, to, bad, button, heading}
-  const partsEl = h("nav", { class: "parts", "aria-label": "Steps" });
-  const log = h("div", { class: "log", tabindex: "0" });
-  const summary = h("div", { class: "sub" }, h("span", { class: "s run" }, "reading"));
-  let end = null; // the last message, once it has the run's result
-  let first = null;
-  let atBottom = true;
-  log.addEventListener("scroll", () => { atBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 30; });
-  const find = h("input", { type: "search", placeholder: "Find in the output", "aria-label": "Find in the output" });
-  const found = h("span", { class: "mu" });
-  const wrap = h("input", { type: "checkbox" });
-  wrap.addEventListener("change", () => log.classList.toggle("wrap", wrap.checked));
-  let hits = [];
-  let hit = -1;
-  const mark = () => {
-    const s = find.value.toLowerCase();
-    hits = [];
-    for (const d of log.querySelectorAll("div")) {
-      const on = s !== "" && d.textContent.toLowerCase().includes(s);
-      d.classList.toggle("hit", on);
-      if (on) hits.push(d);
-    }
-    hit = -1;
-    found.textContent = s ? hits.length + " found" : "";
-  };
-  find.addEventListener("input", mark);
-  find.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && hits.length) {
-      hit = (hit + (e.shiftKey ? hits.length - 1 : 1)) % hits.length;
-      hits[hit].scrollIntoView({ block: "center" });
-    }
-  });
-  const pick = (p) => {
-    for (const q of parts) q.button.removeAttribute("aria-current");
-    p.button.setAttribute("aria-current", "true");
-    p.heading.scrollIntoView({ block: "start" });
-  };
-  const draw = () => {
-    const now = Date.now();
-    parts.forEach((p, i) => {
-      const to = i + 1 < parts.length ? parts[i + 1].from : end ? end.at : now;
-      p.time.textContent = took(to - p.from);
-      p.button.className = (p.meta ? "meta " : "") + (p.bad ? "bad" : !end && i === parts.length - 1 ? "run" : "");
-    });
-    const items = [];
-    if (end) items.push(h("span", { class: "s " + (resultClass[end.result] || "idle") }, end.result));
-    else items.push(h("span", { class: "s run" }, "running"));
-    if (first) {
-      items.push(h("span", { title: full(first.at) }, "started " + ago(first.at)));
-      items.push(h("span", {}, end ? "took " + took(end.at - first.at) : "for " + took(now - first.at)));
-      if (first.by) items.push(h("span", { class: "mu" }, "asked for by " + first.by));
-    }
-    summary.replaceChildren(...items);
-  };
-  const add = (batch) => {
-    for (const m of batch) {
-      if (!first) first = m;
-      const isEvent = !m.command;
-      const key = isEvent ? (m.step ? "step " + m.step : m.result ? null : "agent") : null;
-      const last = parts[parts.length - 1];
-      if (!last || (key && key !== last.key && !(key === "agent" && last.key === "agent"))) {
-        const step = key && key.startsWith("step ");
-        const title = step ? m.step : parts.length ? "between steps" : "start";
-        const p = { key: key || "agent", title, meta: !step, from: m.at, bad: false };
-        p.time = h("small");
-        p.button = h("button", { type: "button", title: step ? null : m.text, onclick: () => pick(p) }, h("span", {}, p.title), p.time);
-        p.heading = h("h3", {}, p.title);
-        partsEl.append(p.button);
-        log.append(p.heading);
-        parts.push(p);
-      }
-      const p = parts[parts.length - 1];
-      if (m.bad && !m.result) p.bad = true; // the run's last message says how it ended, which isn't this part's doing
-      const cls = m.result ? (m.bad ? "end bad" : "end") : m.bad ? "bad" : isEvent ? (/: command \d+, /.test(m.text) ? "cmd" : "ev") : "";
-      const line = h("div", { class: cls }, h("time", { datetime: new Date(m.at).toISOString(), title: full(m.at) }, clock(m.at)), h("span", {}, m.text));
-      if (find.value && m.text.toLowerCase().includes(find.value.toLowerCase())) {
-        line.classList.add("hit");
-        hits.push(line);
-      }
-      log.append(line);
-      if (m.result) end = m;
-    }
-    draw();
-    if (!end && atBottom) log.scrollTop = log.scrollHeight;
-  };
-  if (
-    !show(
-      view,
-      h("p", { class: "bc" }, h("a", { href: "#/agents" }, "Agents"), " / ", h("a", { href: agentHref(a) }, name(a))),
-      h("div", { class: "hd" }, h("div", {}, h("h1", {}, runTitle(runName)), summary)),
-      h(
-        "div",
-        { class: "runv" },
-        partsEl,
-        h("section", { class: "out", "aria-label": "Output" }, h("div", { class: "obar" }, find, found, h("label", { class: "r" }, wrap, "Wrap lines")), log),
-      ),
-    )
-  )
-    return;
-  main.className = "fit";
-  const stop = new AbortController();
-  stops.push(() => stop.abort());
-  const tick = setInterval(() => { if (!end) draw(); }, 1000);
-  stops.push(() => clearInterval(tick));
-  try {
-    await stream("/agents/" + enc(a) + "/runs/" + enc(runName) + "/messages?follow=1", add, stop.signal);
-  } catch (e) {
-    if (e.name === "AbortError" || view !== current) return;
-    if (e instanceof SignedOut || !first) throw e;
-    summary.append(h("span", { class: "s bad", title: e.message }, "lost the connection at " + clock(Date.now()) + "; open the page again to go on"));
-    return;
-  }
-  if (view !== current) return;
-  if (!end) {
-    summary.append(h("span", { class: "mu" }, "the server stopped following it; open the page again to go on"));
-    return;
-  }
-  const bad = parts.find((p) => p.bad);
-  if (bad) pick(bad);
-}
-
-// The groups, as their members say in their configs.
-async function groups(view) {
-  const [{ groups }, { agents }] = await Promise.all([api("/groups"), api("/agents")]);
-  const byName = new Map(agents.map((a) => [a.name, a]));
-  document.getElementById("n-groups").textContent = groups.length || "";
-  const rows = groups.map((g) => {
-    const running = g.members.map((m) => byName.get(m)).filter((a) => a && a.running);
-    return rowLink(
-      h(
-        "tr",
-        {},
-        h("td", {}, h("a", { href: "#/groups/" + enc(g.name) }, h("b", {}, g.name))),
-        h(
-          "td",
-          {},
-          running.length
-            ? running.map((a) => h("div", {}, h("span", { class: "s run" }, name(a.name), " runs " + runTitle(a.running.run))))
-            : h("span", { class: "s idle" }, "nothing runs"),
-        ),
-        h(
-          "td",
-          {},
-          g.members.map((m) => {
-            const a = byName.get(m);
-            return h("div", {}, h("span", { class: "s " + (a ? statusClass[a.status] || "idle" : "idle"), title: a ? a.status : "not in the server's list" }, name(m)));
-          }),
-        ),
-        h("td", {}, g.differ ? h("span", { class: "s bad" }, "configs differ") : h("span", { class: "mu" }, "members agree")),
-      ),
-      "#/groups/" + enc(g.name),
-    );
-  });
-  show(
-    view,
-    h("div", { class: "hd" }, h("h1", {}, "Groups")),
-    groups.length
-      ? h("div", { class: "tw" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Group"), h("th", {}, "Now"), h("th", {}, "Members"), h("th", {}, "Their configs"))), h("tbody", {}, rows)))
-      : h("p", { class: "none" }, "No agent has said that it is in a group."),
-  );
-  fresh();
-  every(view, 15000, () => route(true));
-}
-
-// A group: whether something runs now, each member, and their runs in time order.
-async function group(view, g) {
-  const [{ groups }, { agents }] = await Promise.all([api("/groups"), api("/agents")]);
-  const info = groups.find((x) => x.name === g);
-  if (!info) throw new Error("No agent says that it is in the group " + g);
-  const byName = new Map(agents.map((a) => [a.name, a]));
-  const members = info.members.map((m) => byName.get(m) || { name: m, status: "unknown" });
-  const runs = (
-    await Promise.all(
-      members.filter((m) => byName.has(m.name)).map((m) => api("/agents/" + enc(m.name) + "/runs").then((r) => r.runs.slice(0, 30).map((x) => ({ ...x, agent: m.name })))),
-    )
-  )
-    .flat()
-    .sort((x, y) => y.started - x.started)
-    .slice(0, 60);
-  const running = members.filter((m) => m.running);
-  // One that has it now, before one that had it when its connection ended, which may be old.
-  const holder = members.find((m) => m.lease && m.lease.held && !m.said_at) || members.find((m) => m.lease && m.lease.held);
-  const asking = members.filter((m) => m.lease && !m.lease.held && !m.said_at);
-  // Those that may have the lease without the server knowing: not connected, or with a state that it doesn't know.
-  const unsure = members.filter((m) => !m.connected || m.state_unknown);
-  show(
-    view,
-    h("p", { class: "bc" }, h("a", { href: "#/groups" }, "Groups")),
-    h("div", { class: "hd" }, h("div", {}, h("h1", {}, g), h("div", { class: "sub" }, h("span", {}, members.length + " members")))),
-    info.differ
-      ? h(
-          "div",
-          { class: "note bad" },
-          h("p", {}, "Its members' configs don't agree, so they refuse each other the lease until they do. Each says:"),
-          h(
-            "ul",
-            {},
-            info.differ.map((d) =>
-              h(
-                "li",
-                {},
-                name(d.agent),
-                ": ",
-                d.group !== g
-                  ? h("b", {}, d.group ? "it is in the group " + d.group : "it is in no group")
-                  : d.members.join(",") === info.members.join(",")
-                    ? h("span", { class: "mu" }, "as most say: " + d.members.join(", "))
-                    : [h("b", {}, "otherwise: "), d.members.join(", ")],
-              ),
-            ),
-          ),
-        )
-      : null,
-    h(
-      "section",
-      { class: "now" + (running.length ? " run" : "") },
-      h("h2", {}, running.length ? running.map((m, i) => [i ? ", " : "", name(m.name), " runs " + runTitle(m.running.run)]) : "Nothing runs now"),
-      holder || asking.length
-        ? h(
-            "p",
-            { class: "mu" },
-            holder
-              ? holder.said_at
-                ? [name(holder.name), " had the lease for " + runTitle(holder.lease.run), when(holder.lease.since), ", as it said ", h("span", { title: full(holder.said_at) }, ago(holder.said_at))]
-                : [name(holder.name), " has the lease for " + runTitle(holder.lease.run), when(holder.lease.since)]
-              : unsure.length
-                ? ["Whether ", unsure.map((m, i) => [i ? " or " : "", name(m.name)]), " has the lease isn't known"]
-                : "Nobody has the lease",
-            asking.length ? ["; ", asking.map((m, i) => [i ? ", " : "", name(m.name)]), " asks for it"] : null,
-          )
-        : null,
-      h(
-        "div",
-        { class: "brd" },
-        members.map((m) =>
-          h(
-            "a",
-            { class: "tl " + (m.status === "online" ? "" : statusClass[m.status] || "idle"), href: agentHref(m.name) },
-            h("span", { class: "nm" }, name(m.name)),
-            h("span", { class: "w" }, m.status === "running" ? runTitle(m.running.run) : m.status, since(m)),
-            h(
-              "p",
-              {},
-              (m.status === "lost" || m.status === "down") && m.running ? ["was running ", runTitle(m.running.run), "; "] : null,
-              m.state_unknown ? [h("span", { class: "unk", title: m.state_unknown }, "own state unknown"), "; "] : null,
-              m.last ? ["last ", runTitle(m.last.run), " ", m.last.result, ", ", ago(m.last.ended)] : "no run yet",
-            ),
-          ),
-        ),
-      ),
-    ),
-    h("h2", {}, "Runs of its members"),
-    runs.length ? h("div", {}, runs.map((r) => runRow(r.agent, r, r.agent))) : h("p", { class: "none" }, "No runs yet."),
-  );
-  fresh();
-  every(view, 15000, () => route(true));
-}
-
-// signIn stops the view, and shows how to sign in, or that nobody can.
+// signIn stops the page, and shows how to sign in, or that nobody can.
 function signIn(can) {
-  stopAll();
-  document.getElementById("who").hidden = true;
-  document.getElementById("stale").hidden = true;
+  for (const s of cur.stops) s();
+  cur = { page: null, stops: [], failed: true };
+  $("pal").close();
+  for (const id of ["who", "stale", "rail"]) $(id).hidden = true;
   const to = location.hash.replace(/^#/, "").split("?")[0] || "/agents";
   main.className = "";
-  main.replaceChildren(
-    h(
-      "div",
-      { class: "card" },
-      h("h1", {}, "Upkeep"),
-      can === false
-        ? h("p", {}, "Nobody can sign in to this Upkeep server's page: its server.yaml has no people.sign_in.")
-        : [h("p", {}, "Sign in to see the agents, their groups and their runs."), h("a", { class: "btn key", href: "/sign-in?to=" + enc(to) }, "Sign in")],
-    ),
-  );
+  main.replaceChildren(h("div", { class: "card" }, h("h1", {}, "Upkeep"), can === false
+    ? h("p", {}, "Nobody can sign in to this Upkeep server's page: its server.yaml has no people.sign_in.")
+    : [h("p", {}, "Sign in to see the agents, their groups and their runs."), h("a", { class: "btn key", href: "/sign-in?to=" + enc(to) }, "Sign in")]));
 }
 
-// route shows the view that the address names. again is true when the same view looks again, as every so often.
-async function route(again) {
-  if (again !== true) {
-    for (const s of stops) s();
-    stops = [];
-    document.getElementById("stale").hidden = true;
+// ---------- search: one box for everything ----------
+const PAL = { list: [], i: 0, runs: [] };
+function palFind(q) {
+  const T = words(q), hit = (s) => T.every((t) => s.toLowerCase().includes(t)), out = [];
+  const add = (title, items, max) => { if (items.length) out.push([title + (items.length > max && /^(Agents|Jobs)$/.test(title) ? ` (${max} of ${items.length})` : ""), items.slice(0, max)]); };
+  const agent = (a) => ({ href: agentHref(a.name), left: nameH(a.name), right: statusH(a) });
+  if (!T.length) {
+    add("Needs attention", D.agents.filter(needs).map(agent), 6);
+    add("Running now", D.agents.filter((a) => a.running).map((a) => ({ href: runHref(a.name, a.running.run), left: [h("b", {}, runT(a.running.run)), " on " + a.name], right: statusH(a) })), 6);
+    return out;
   }
-  const view = again === true ? current : ++current;
-  const [path, query] = location.hash.replace(/^#/, "").split("?");
-  const parts = (path || "/agents").split("/").filter(Boolean).map(decodeURIComponent);
-  const q = new URLSearchParams(query || "");
-  nav(parts[0]);
-  try {
-    if (parts[0] === "agents" && parts.length === 1) return await agents(view, q);
-    if (parts[0] === "agents" && parts.length === 2) return await agent(view, parts[1]);
-    if (parts[0] === "agents" && parts.length === 4 && parts[2] === "runs") return await run(view, parts[1], parts[3]);
-    if (parts[0] === "groups" && parts.length === 1) return await groups(view);
-    if (parts[0] === "groups" && parts.length === 2) return await group(view, parts[1]);
-    show(view, h("h1", {}, "Nothing here"), h("p", {}, h("a", { href: "#/agents" }, "The agents")));
-  } catch (e) {
-    if (view !== current) return;
-    if (again === true) throw e; // every says that the view stays as it was, and the next look may work
-    if (e instanceof SignedOut) return signIn(e.canSignIn);
-    show(view, h("h1", {}, "Can't show this"), h("p", { class: "note bad" }, e.message));
-  }
+  const first = (a) => (a.name.startsWith(T[0]) ? 0 : 1);
+  add("Agents", D.agents.filter((a) => hit(hay(a))).sort((a, b) => first(a) - first(b)).map(agent), 7);
+  add("Jobs", D.agents.flatMap((a) => (a.jobs || []).filter((j) => T.some((t) => j.toLowerCase().includes(t)) && hit(`job ${j} ${a.name} ${a.group || ""}`)).map((j) => {
+    const n = nextOf(a, j);
+    return { href: jobHref(a.name, j), left: [h("b", {}, j), " on " + a.name], right: !n ? "not scheduled" : n.waits ? "next now" : n.off ? `schedule ${n.schedule} is ${n.off}` : n.at ? "next " + at(n.at) : "" };
+  })), 6);
+  add("Groups", D.groups.filter((g) => hit(`group ${g.name} ${g.members.join(" ")}`)).map((g) => { const k = g.members.map(agentOf).find((a) => a && holds(a)); return { href: groupHref(g.name), left: h("b", {}, g.name), right: k ? host(k.name) + " has the lease" : plural(g.members.length, "member") }; }), 4);
+  add("Schedules", D.doc.filter((s) => hit(`schedule ${s.name} ${s.job} ${s.targets.join(" ")}`)).map((s) => ({ href: schedHref(s.name), left: h("b", {}, s.name), right: whenNext(stateOf(s.name)) })), 4);
+  add("Runs, newest first", PAL.runs.filter((r) => { const s = `run ${r.job} ${r.agent} ${agentOf(r.agent)?.group || ""} ${res(r.result)[1]}`.toLowerCase(); return T.every((t) => (/^#\d+$/.test(t) ? t === "#" + numberOf(r.run) : s.includes(t))); })
+    .map((r) => ({ href: runHref(r.agent, r.run), left: [h("b", {}, runT(r.run)), ` ${r.agent}, ${at(r.started)}`], right: S(...res(r.result).slice(0, 2)) })), 6);
+  return out;
 }
+function palDraw() {
+  const found = palFind($("pal-q").value);
+  PAL.list = found.flatMap(([, items]) => items);
+  PAL.i = Math.max(0, Math.min(PAL.i, PAL.list.length - 1));
+  let i = 0;
+  put($("pal-r"), found.length ? found.map(([title, items]) => [h("h3", {}, title), items.map((x) => { const on = i === PAL.i; return h("a", { role: "option", id: "po-" + i++, href: x.href, class: on ? "on" : null, "aria-selected": on }, h("span", {}, x.left), h("small", {}, x.right)); })]) : h("p", { class: "none" }, $("pal-q").value.trim() ? "Nothing matches." : "Nothing runs, and nothing needs attention."));
+  $("pal-q").setAttribute("aria-activedescendant", "po-" + PAL.i);
+}
+function palOpen() {
+  if ($("rail").hidden || !D) return;
+  if (!$("pal").open) {
+    $("pal-q").value = "";
+    PAL.i = 0;
+    palDraw();
+    $("pal").showModal();
+    api("/runs").then(({ runs }) => { PAL.runs = runs; if ($("pal").open) palDraw(); }, () => {}); // the rest is there without them
+  }
+  $("pal-q").focus();
+}
+$("pal-q").addEventListener("input", () => { PAL.i = 0; palDraw(); });
+$("pal-q").addEventListener("keydown", (e) => {
+  const d = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  if (d) {
+    e.preventDefault();
+    PAL.i = (PAL.i + d + PAL.list.length) % Math.max(1, PAL.list.length);
+    palDraw();
+    $("po-" + PAL.i)?.scrollIntoView({ block: "nearest" });
+  } else if (e.key === "Enter" && PAL.list[PAL.i]) {
+    e.preventDefault();
+    location.hash = PAL.list[PAL.i].href;
+    $("pal").close();
+  }
+});
+$("pal").addEventListener("click", (e) => { if (e.target === $("pal") || e.target.closest("a")) $("pal").close(); });
+
+// ---------- what a person does on the page ----------
+const ACTS = {
+  find: palOpen,
+  col: (b) => { const k = b.dataset.k; if (LIST.menu === k) return menuClose(true); LIST.menu = k; LIST.kept = null; redraw(); $("x-menu").focus(); },
+  sort: (b) => { LIST.sort = LIST.menu; LIST.down = b.dataset.down === "1"; menuClose(true); },
+  untick: () => refilter((q) => q.delete(LIST.menu)),
+  unchip: (b) => refilter((q) => { const L = ticked(q, b.dataset.k).filter((x) => x !== b.dataset.v); q.set(b.dataset.k, L.join(",")); }),
+  unfilter: () => { $("x-q").value = ""; refilter((q) => q.clear()); },
+  more: () => { older += 24; redraw(); },
+  part: (b) => { if ($("o-q").value && b.dataset.v) { $("o-q").value = ""; runFind(); } RV.sel = b.dataset.v; RV.auto = false; RV.before = null; runDraw(); },
+  newest: () => { RV.auto = true; RV.bottom = true; $("o-jump").hidden = true; runDraw(); $("o-log").scrollTop = $("o-log").scrollHeight; },
+  download: () => {
+    const text = [...document.querySelectorAll("#o-log div")].map((d) => `${d.firstChild.title}  ${d.lastChild.textContent}\n`), u = URL.createObjectURL(new Blob(text, { type: "text/plain" }));
+    h("a", { href: u, download: `${host(cur.agent)}-${cur.run}.txt` }).click();
+    setTimeout(() => URL.revokeObjectURL(u), MIN);
+  },
+};
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-act]");
+  if (b) return b.dataset.act === "find" || cur.ready ? ACTS[b.dataset.act](b) : null;
+  if (LIST.menu && !e.target.closest("#x-menu")) menuClose();
+  const tr = e.target.closest("tr[data-h]");
+  if (tr && !e.target.closest("a,button") && !getSelection().toString()) location.hash = tr.dataset.h;
+});
+document.addEventListener("input", (e) => {
+  if (e.target.id === "x-q" && cur.ready) refilter((q) => q.set("q", e.target.value));
+});
+document.addEventListener("change", (e) => {
+  if (e.target.closest("#x-menu") && cur.ready) refilter((q) => { const T = ticked(q, LIST.menu), v = e.target.value; q.set(LIST.menu, (e.target.checked ? [...T, v] : T.filter((x) => x !== v)).join(",")); });
+});
+document.addEventListener("keydown", (e) => {
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName);
+  if (e.key === "Escape" && LIST.menu) menuClose(true);
+  else if ((e.key === "/" && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) || (e.key.toLowerCase() === "k" && (e.ctrlKey || e.metaKey))) {
+    e.preventDefault();
+    palOpen();
+  }
+});
+let resized = 0;
+addEventListener("resize", () => { clearTimeout(resized); resized = setTimeout(() => { if (D && cur.page) redraw(); }, 150); });
 
 async function start() {
   try {
     const me = await api("/me");
-    document.getElementById("who-name").textContent = me.name + " · " + me.role;
-    document.getElementById("who").hidden = false;
+    $("who-name").textContent = `${me.name} (${me.role})`;
+    $("who").hidden = $("rail").hidden = false;
   } catch (e) {
     if (e instanceof SignedOut) return signIn(e.canSignIn);
-    main.replaceChildren(h("h1", {}, "Can't reach the Upkeep server"), h("p", { class: "note bad" }, e.message));
+    main.replaceChildren(h("h1", {}, "Can't reach the Upkeep server"), note("bad", e.message));
     return;
   }
-  window.addEventListener("hashchange", () => route());
+  addEventListener("hashchange", route);
   route();
 }
-
 start();

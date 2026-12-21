@@ -17,6 +17,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -72,11 +73,13 @@ type Server struct {
 	metricsFile string
 	metricsPoke chan struct{}
 	in          *signIn // how people sign in to the page, if they can
+	stopping    atomic.Bool
 
 	mu      sync.Mutex
 	ca      *identity.CA
 	started time.Time            // when New made it
 	gone    map[string]time.Time // when each agent's stream ended, since the server started
+	noted   map[string]noted     // how many entries each agent's connection has in the feed, lately
 	stamps  [2]stamp             // of the CA and the CRL, when they were read
 	people  *peopleCert          // the people port's own certificate, if people.tls names one
 	// The stamps of people.tls's files when they had a certificate that wasn't good yet, which is said once.
@@ -275,7 +278,7 @@ func New(cfg *Config, f agentconfig.Files, log *slog.Logger) (*Server, error) {
 	}
 	s := &Server{cfg: cfg, files: f, log: log, now: now, agents: map[string]bool{}, every: 30 * time.Second, hello: helloWithin,
 		store: NewMemoryStore(), loc: time.Local, zone: zone.Name(), configs: map[string]*AgentConfig{}, said: map[string]string{},
-		marks: map[string]bool{}, metricsPoke: make(chan struct{}, 1), started: now(), gone: map[string]time.Time{},
+		marks: map[string]bool{}, metricsPoke: make(chan struct{}, 1), started: now(), gone: map[string]time.Time{}, noted: map[string]noted{},
 		ca: l.ca, stamps: l.stamps, sessions: map[string]*session{}, statuses: map[string]*agentStatus{}, names: map[string]*name{}, lost: map[string]unanswered{},
 		cert: tls.Certificate{Certificate: [][]byte{l.cert.Raw}, PrivateKey: l.key, Leaf: l.cert}, people: l.people}
 	for _, a := range cfg.Agents {
@@ -448,8 +451,10 @@ func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 	if s.metricsFile != "" {
 		go s.writeMetrics(ctx)
 	}
+	s.note(Entry{Kind: actConnection, Text: "the Upkeep server started, version " + version.Version})
 	go func() {
 		<-ctx.Done()
+		s.stopping.Store(true) // the streams that end now aren't news
 		g.Stop()
 	}()
 	err := g.Serve(netutil.LimitListener(l, max(64, perName*len(s.agents))))
@@ -514,6 +519,7 @@ func (s *Server) Session(stream upkeepv1.Upkeep_SessionServer) (err error) {
 	defer func() { s.close(sess, err) }()
 	s.heard(name, hello)
 	s.log.Info(fmt.Sprintf("%s connected", name), "agent", name, "from", from, "boot", short(hello.GetBootId()), "version", short(hello.GetVersion()))
+	s.noteConnection(name, "connected, version "+short(hello.GetVersion()))
 	go s.send(sess, stream)
 	for {
 		select {
@@ -620,22 +626,34 @@ func (s *Server) open(ctx context.Context, name string, cert *x509.Certificate, 
 
 func (s *Server) close(sess *session, err error) {
 	s.mu.Lock()
-	if s.sessions[sess.name] == sess {
+	latest := s.sessions[sess.name] == sess
+	if latest {
 		delete(s.sessions, sess.name)
 		s.gone[sess.name] = s.now()
 	}
+	st := s.statuses[sess.name]
 	s.mu.Unlock()
 	sess.end(nil)
 	why := "it ended it"
+	said := "disconnected"
 	switch cause := context.Cause(sess.ctx); {
 	case err != nil && status.Code(err) != codes.Canceled:
 		why = status.Convert(err).Message()
+		said += ": " + why
 	case cause != nil && !errors.Is(cause, context.Canceled):
 		why = cause.Error()
+		said += ": " + why
 	case err != nil:
 		why = "the connection ended"
 	}
 	s.log.Info(fmt.Sprintf("%s's stream ended: %s", sess.name, why), "agent", sess.name, "why", why)
+	switch {
+	case s.stopping.Load(), !latest: // the server stops; or a newer stream took its place, and connected
+	case st != nil && st.rebooting != 0:
+		s.noteConnection(sess.name, "went down for its reboot")
+	default:
+		s.noteConnection(sess.name, said)
+	}
 }
 
 // lostSince is since when an agent has had no stream, in Unix milliseconds: when its last one ended, or when the server
@@ -647,6 +665,13 @@ func (s *Server) lostSince(agent string) int64 {
 		return t.UnixMilli()
 	}
 	return s.started.UnixMilli()
+}
+
+// wasHere says whether an agent had a stream since the server started.
+func (s *Server) wasHere(agent string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.gone[agent].IsZero()
 }
 
 // relay passes a lease message on to the agent it is for, if that one is connected. Otherwise it is dropped: the protocol

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/link"
+	"github.com/kabsdk/upkeep/internal/version"
 )
 
 // The people port (decision 19): HTTPS with the server's certificate, never a client certificate, an API token for
@@ -30,7 +31,11 @@ import (
 //	GET  /api/v1/me                                       who asks, with which role, and whether they may change anything
 //	GET  /api/v1/agents                                   the agents: connected or not, group, what runs now, the last run
 //	GET  /api/v1/groups                                   the groups, with their members, as the agents say
-//	GET  /api/v1/agents/{agent}/runs                      an agent's runs, the latest first
+//	GET  /api/v1/runs                                     the runs of every agent, the latest first
+//	GET  /api/v1/activity                                 what happened, the latest first: all, or of one ?kind= or ?agent=
+//	GET  /api/v1/server                                   the server itself: its version, since when it runs, its certificates
+//	GET  /api/v1/agents/{agent}/runs                      an agent's runs, the latest first: of all its jobs together, of
+//	                                                      one ?job=, or the latest ?each= of each job
 //	POST /api/v1/agents/{agent}/jobs/{job}/run            ask the agent to run a job: {"reason": "..."}
 //	POST /api/v1/agents/{agent}/runs/{run}/abort          ask the agent to abort a run: {"reason": "..."}
 //	GET  /api/v1/agents/{agent}/runs/{run}/messages       a run's messages, one JSON object a line, from ?from=N;
@@ -49,7 +54,9 @@ const (
 	unknownRun  = 30 * time.Second
 	maxFollows  = 16
 	runsLimit   = 200
-	msgsPage    = 1000
+	// Of every agent together. It is enough to find a run of the last weeks, and small enough to look at often.
+	allRunsLimit = 300
+	msgsPage     = 1000
 )
 
 // following counts the runs that each token follows now.
@@ -107,6 +114,8 @@ type AgentInfo struct {
 	// While it is lost, since when, in Unix milliseconds: when its stream ended, or when the server started if it hasn't
 	// connected since.
 	LostSince int64 `json:"lost_since,omitempty"`
+	// While it is lost, that it never was connected, as far as the server knows; then there is no LostSince.
+	NeverConnected bool `json:"never_connected,omitempty"`
 	// While it is down for the reboot that it said it asked for, since when, until its boot_timeout has passed.
 	DownSince int64 `json:"down_since,omitempty"`
 	// What it said of itself last (decision 47): the runs that blocked it, and how many more there are than it tells; the
@@ -117,6 +126,7 @@ type AgentInfo struct {
 	Reboot      *RebootInfo `json:"reboot,omitempty"`
 	Lease       *LeaseInfo  `json:"lease,omitempty"`
 	Expires     *CertInfo   `json:"expires,omitempty"`
+	Certificate *CertInfo   `json:"certificate,omitempty"` // the first of them to expire, whenever that is
 	SaidAt      int64       `json:"said_at,omitempty"`
 	// While its status is config differs, the group whose members' configs don't all name the same members. It may not
 	// be the agent's own group: another member's config may name it.
@@ -124,6 +134,9 @@ type AgentInfo struct {
 	// While it is connected, why the server doesn't know what it says of itself, so that its status is only what the
 	// server knows.
 	StateUnknown string `json:"state_unknown,omitempty"`
+	// When the schedules next start its jobs, the soonest first (decision 49).
+	Next []NextRun `json:"next,omitempty"`
+	Jobs []string  `json:"jobs,omitempty"` // the names of its jobs, as its config last said
 }
 
 // GroupInfo is a group, as its members say in their configs.
@@ -151,6 +164,9 @@ func (s *Server) ServePeople(ctx context.Context, l net.Listener) error {
 	mux.HandleFunc("GET /api/v1/me", s.allow("viewer", s.apiMe))
 	mux.HandleFunc("GET /api/v1/groups", s.allow("viewer", s.apiGroups))
 	mux.HandleFunc("GET /api/v1/agents", s.allow("viewer", s.apiAgents))
+	mux.HandleFunc("GET /api/v1/runs", s.allow("viewer", s.apiAllRuns))
+	mux.HandleFunc("GET /api/v1/activity", s.allow("viewer", s.apiActivity))
+	mux.HandleFunc("GET /api/v1/server", s.allow("viewer", s.apiServer))
 	mux.HandleFunc("GET /api/v1/agents/{agent}/runs", s.allow("viewer", s.apiRuns))
 	mux.HandleFunc("POST /api/v1/agents/{agent}/jobs/{job}/run", s.allow("operator", s.apiRun))
 	mux.HandleFunc("POST /api/v1/agents/{agent}/runs/{run}/abort", s.allow("operator", s.apiAbort))
@@ -337,15 +353,21 @@ func (s *Server) apiAgents(w http.ResponseWriter, _ *http.Request, _ caller) {
 			differs[m.Agent] = g.Name
 		}
 	}
+	next := s.sched.nextRuns()
 	for _, a := range s.cfg.Agents {
-		info := AgentInfo{Name: a, Connected: s.session(a) != nil, Status: "online"}
+		info := AgentInfo{Name: a, Connected: s.session(a) != nil, Status: "online", Next: next[a]}
 		if c, _ := s.configOf(a); c != nil {
 			info.Group, info.Version = c.Group, c.Version
+			for _, j := range c.Jobs {
+				info.Jobs = append(info.Jobs, j.Name)
+			}
 		}
 		latest, err := s.store.Runs(a, 1)
 		if err == nil && len(latest) == 1 && latest[0].Result == "" {
+			latest[0].Agent = a
+			err = s.store.Detail(latest)
 			r := latest[0]
-			r.Job = jobOf(r.Run)
+			r.Agent, r.Job = "", jobOf(r.Run)
 			info.Running = &r
 		}
 		// Of each job's last run that passed or stays, the newest that stays; or else the newest run that ended.
@@ -373,6 +395,9 @@ func (s *Server) apiAgents(w http.ResponseWriter, _ *http.Request, _ caller) {
 			s.log.Warn(fmt.Sprintf("can't read %s's runs", a), "agent", a, "error", err)
 		}
 		s.status(&info, differs[a])
+		if c, _ := s.configOf(a); info.Status == "lost" && c == nil && len(latest) == 0 && err == nil && !s.wasHere(a) {
+			info.NeverConnected, info.LostSince = true, 0
+		}
 		all = append(all, info)
 	}
 	slices.SortFunc(all, func(a, b AgentInfo) int { return strings.Compare(a.Name, b.Name) })
@@ -458,18 +483,58 @@ func (s *Server) apiRuns(w http.ResponseWriter, r *http.Request, _ caller) {
 	if !ok {
 		return
 	}
-	runs, err := s.store.Runs(a, runsLimit)
+	job, each := r.URL.Query().Get("job"), r.URL.Query().Get("each")
+	n, bad := strconv.Atoi(cmp.Or(each, strconv.Itoa(runsLimit)))
+	if job != "" && !jobName.MatchString(job) || bad != nil || n < 1 || n > runsLimit {
+		fail(w, http.StatusBadRequest, fmt.Sprintf("job is a job's name, and each how many runs of each job to give, from 1 to %d", runsLimit))
+		return
+	}
+	var runs []RunInfo
+	var err error
+	if job == "" && each == "" {
+		runs, err = s.runsOf(a, runsLimit)
+	} else {
+		runs, err = s.store.JobRuns(a, job, n)
+		for i := range runs {
+			runs[i].Agent = a
+		}
+	}
+	if err == nil {
+		err = s.store.Detail(runs)
+	}
+	s.replyRuns(w, runs, err)
+}
+
+// apiAllRuns gives the runs of every agent, to find one: without their steps, which one agent's runs have.
+func (s *Server) apiAllRuns(w http.ResponseWriter, _ *http.Request, _ caller) {
+	runs, err := s.store.AllRuns(allRunsLimit)
+	s.replyRuns(w, runs, err)
+}
+
+func (s *Server) replyRuns(w http.ResponseWriter, runs []RunInfo, err error) {
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "the runs can't be read: "+err.Error())
 		return
 	}
-	if runs == nil {
-		runs = []RunInfo{}
-	}
 	for i := range runs {
 		runs[i].Job = jobOf(runs[i].Run)
 	}
-	reply(w, http.StatusOK, map[string]any{"runs": runs})
+	reply(w, http.StatusOK, map[string]any{"runs": append([]RunInfo{}, runs...)})
+}
+
+// apiServer says what the server is, for the page.
+func (s *Server) apiServer(w http.ResponseWriter, _ *http.Request, _ caller) {
+	doc, _ := s.sched.status()
+	certs := []CertInfo{{Use: "server", Until: s.cert.Leaf.NotAfter.UnixMilli()}}
+	s.mu.Lock()
+	if s.people != nil {
+		certs = append(certs, CertInfo{Use: "people", Until: s.people.cert.Leaf.NotAfter.UnixMilli()})
+	}
+	connected := len(s.sessions)
+	s.mu.Unlock()
+	reply(w, http.StatusOK, map[string]any{"name": s.cfg.Name, "version": version.Version, "started": s.started.UnixMilli(),
+		"time_zone": s.zone, "agents": len(s.cfg.Agents), "connected": connected, "certificates": certs, "schedules": len(doc.Schedules),
+		"revision": doc.Revision})
 }
 
 func (s *Server) apiRun(w http.ResponseWriter, r *http.Request, who caller) {
@@ -481,16 +546,27 @@ func (s *Server) apiRun(w http.ResponseWriter, r *http.Request, who caller) {
 	if !ok {
 		return
 	}
-	run, err := s.Ask(r.Context(), a, r.PathValue("job"), who.name, why)
+	job := r.PathValue("job")
+	if !jobName.MatchString(job) {
+		fail(w, http.StatusNotFound, fmt.Sprintf("%s isn't a job's name, such as patch", short(job)))
+		return
+	}
+	run, err := s.Ask(r.Context(), a, job, who.name, why)
+	asked := func(what string) {
+		s.note(Entry{Kind: actPerson, Text: what, By: who.name, Reason: why, Agent: a, Run: run})
+	}
 	var refused Refused
 	switch {
 	case errors.As(err, &refused):
+		asked("asked for " + job + ", which the agent refused: " + refused.Why)
 		fail(w, http.StatusConflict, refused.Why)
 	case errors.Is(err, ErrNotConnected):
 		fail(w, http.StatusServiceUnavailable, a+" isn't connected to the Upkeep server")
 	case err != nil:
+		asked("asked for " + job + ", and it may not have started: " + err.Error())
 		fail(w, http.StatusBadGateway, err.Error())
 	default:
+		asked("asked for a run")
 		reply(w, http.StatusCreated, map[string]string{"run": run})
 	}
 }
@@ -514,6 +590,7 @@ func (s *Server) apiAbort(w http.ResponseWriter, r *http.Request, who caller) {
 	case err != nil:
 		fail(w, http.StatusBadRequest, err.Error())
 	default:
+		s.note(Entry{Kind: actPerson, Text: "asked to abort a run", By: who.name, Reason: why, Agent: a, Run: r.PathValue("run")})
 		reply(w, http.StatusAccepted, map[string]string{"asked": "the run's messages say whether it was aborted"})
 	}
 }

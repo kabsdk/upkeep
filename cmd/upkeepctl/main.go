@@ -317,6 +317,8 @@ func (c *client) agents(stdout io.Writer) error {
 			state = map[bool]string{true: "online", false: "lost"}[a.Connected]
 		case a.Status == "running" && a.Running != nil:
 			state += " " + a.Running.Run
+		case a.NeverConnected:
+			state += ", never connected"
 		case a.Status == "lost" && a.LostSince > 0:
 			state += " since " + stamp(a.LostSince)
 		case a.Status == "down" && a.DownSince > 0:

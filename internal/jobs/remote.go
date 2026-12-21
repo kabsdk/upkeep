@@ -42,7 +42,7 @@ func (e *Engine) remote(job string, j *agentconfig.Job) error {
 	case now.Sub(last.Started) < l.MinInterval.Duration:
 		began := last.Started.In(now.Location())
 		return no(fmt.Sprintf("%s began at %s, and remote_limit.min_interval is %s, so not before %s by this machine's clock", last.ID.Title(),
-			began.Format(time.DateTime), l.MinInterval, began.Add(l.MinInterval.Duration).Format(time.DateTime)))
+			began.Format(time.DateTime+" MST"), l.MinInterval, began.Add(l.MinInterval.Duration).Format(time.DateTime+" MST")))
 	}
 	return nil
 }

@@ -828,13 +828,14 @@ job log says "asked for by the Upkeep server, for kabs", also if the name is `ro
 
 **What the agent says of its config** ([decision 44](decisions.md)). `Hello` has
 `config`: the group and its members, and for each job whether the server may
-start it (`remote`), whether a step needs the lease or reboots, and its
-`remote_limit`; and `boot_timeout` and the machine's time zone. Names and timing
-only, never a command, a check or a script. The server keeps the last one, shows
+start it (`remote`), whether a step needs the lease or reboots, its
+`remote_limit`, and its steps, each with its name, whether it needs the lease and
+whether it reboots ([decision 49](decisions.md)); and `boot_timeout` and the
+machine's time zone. Names and timing only, never a command, a check or a script. The server keeps the last one, shows
 it, and goes by it for when, never for what an agent does: the agent decides each
 request. One that doesn't parse is dropped, and the journal says why; a time
 zone that can't be loaded by name is left out. An agent with more than 256 jobs
-or members says only that, so that its `Hello` stays within what the server
+or members, or 1024 steps, says only that, so that its `Hello` stays within what the server
 reads. The warnings and `upkeepctl config` say why the server has nothing of an
 agent's config.
 
@@ -1523,17 +1524,21 @@ log says which token asked, for what and why. The page is at `/`, its sign-in at
 | Request | What it does | Role |
 |---|---|---|
 | `GET /api/v1/me` | who asks, with which role, by token or sign-in, and whether they may change anything | viewer |
-| `GET /api/v1/agents` | the agents: connected or not, a status (lost and since when, down and since when, blocked, config differs, running, certificate expires, reboot pending or online), group and version as each last said, what runs now, and the last run: of each job's last run that passed, failed, was blocked or was deferred, the newest that didn't pass, or else the newest run; and what it says of itself: the runs that block it, the reboot that waits, its lease, a certificate that expires within 30 days; for one that isn't connected as it said last, at `said_at`; `state_unknown`, with why, when the server doesn't know what a connected agent says of itself; `differs_in`, the group whose members' configs disagree | viewer |
+| `GET /api/v1/agents` | the agents: connected or not, a status (lost and since when, or `never_connected`, down and since when, blocked, config differs, running, certificate expires, reboot pending or online), group, version and the names of its `jobs` as each last said, the `certificate` it connects with that expires first, what runs now, when the schedules next start its jobs, or that they are paused or blocked, and the last run: of each job's last run that passed, failed, was blocked or was deferred, the newest that didn't pass, or else the newest run; and what it says of itself: the runs that block it, the reboot that waits, its lease, a certificate that expires within 30 days; for one that isn't connected as it said last, at `said_at`; `state_unknown`, with why, when the server doesn't know what a connected agent says of itself; `differs_in`, the group whose members' configs disagree | viewer |
+| `GET /api/v1/runs` | the last 300 runs of all the agents together, the latest first, without their steps | viewer |
+| `GET /api/v1/activity` | the last 200 things that happened, the latest first: runs, connections, alerts and what people did, also what an agent refused or didn't answer; at most 50 runs and 50 connections of one agent; of one `?kind=` (`person`, `run`, `connection` or `alert`) or one `?agent=` | viewer |
+| `GET /api/v1/server` | the server itself: its version, since when it runs, its time zone, how many agents are connected, and when its certificates expire | viewer |
 | `GET /api/v1/groups` | the groups, with their members as most of them say; when they don't all agree, what each member's config says | viewer |
-| `GET /api/v1/agents/{agent}/runs` | an agent's runs, the latest first | viewer |
+| `GET /api/v1/agents/{agent}/runs` | an agent's last 200 runs, the latest first, each with who asked for it, how it ended, and its steps with their times; with `?job=NAME` the last of that job, and with `?each=N` the last N of each job | viewer |
 | `POST /api/v1/agents/{agent}/jobs/{job}/run` | ask the agent to run a job, `{"reason": "..."}`; answers with the run, or why the agent refused | operator |
 | `POST /api/v1/agents/{agent}/runs/{run}/abort` | ask the agent to abort a run, `{"reason": "..."}` | operator |
 | `GET /api/v1/agents/{agent}/runs/{run}/messages` | a run's events and output, one JSON object a line, from `?from=N`; with `?follow=1` also those that come, until it ends | viewer |
 | `GET /api/v1/agents/{agent}/config` | what the agent last said of its config | viewer |
-| `GET /api/v1/schedules` | the schedules document, the server's time zone, what goes on with each schedule, and warnings | viewer |
+| `GET /api/v1/schedules` | the schedules document, the server's time zone, what goes on with each schedule and how its last run ended, and warnings | viewer |
 | `PUT /api/v1/schedules` | a new document, `{"revision": N, "schedules": [...], "reason": "..."}`; a 409 if it is no longer at revision N, a 400 with each problem; answers with what changed, and warnings | operator |
 | `GET /api/v1/schedules/changes` | who changed the schedules, when, why and what, the latest first | viewer |
 | `GET /api/v1/schedules/{name}/runs` | a schedule's runs, the latest first, with each agent's turn | viewer |
+| `GET /api/v1/schedules/{name}/runs/{n}` | one of them, and with it the agents' runs that it started, with their steps | viewer |
 | `POST /api/v1/schedules/{name}/run` | start a run now, `{"reason": "..."}` | operator |
 | `POST /api/v1/schedules/{name}/runs/{n}/stop` | stop a run: agents that run finish, and no other starts | operator |
 | `POST /api/v1/schedules/{name}/pause`, `resume` | pause the schedule, or end its pause | operator |
@@ -1754,16 +1759,16 @@ or can't be read.
 - **UI.** Names, colours and times instead of sentences, and each kind of
   page looks like what it shows. Four lists in the side rail: Agents, Groups,
   Schedules, Activity.
-  - **Built so far** ([decision 46](decisions.md)): the page is in the server's
-    program and reads the same API as `upkeepctl`. Agents, with search and a
-    filter by each column's values; an agent with its jobs and runs; a run with
-    its steps, its output live, search in it, opening at the step that failed;
-    Groups, and a group with what runs now, who has the lease, and its members'
-    runs. It changes nothing. An agent's status is the first of those below
-    that is true, without refused, quarantined and paused, which come with the
-    actions ([decision 47](decisions.md)); beside it, what the agent says: the
-    runs that block it and why, the step that waits for a reboot, its part in
-    the lease, a certificate that expires within 30 days.
+  - **Built so far** ([decisions 46 and 49](decisions.md)): the page is in the
+    server's program and reads the same API as `upkeepctl`. All that is below
+    and only looks is there, but for facts, and the text in the output of old
+    runs in the search. What changes something isn't: run, abort, pause,
+    resume, stop and the schedule editor come once the page asks for a second
+    factor. An agent's status is the first of those below that is true, without
+    refused, quarantined and paused, which come with the actions
+    ([decision 47](decisions.md)); beside it, what the agent says: the runs that
+    block it and why, the step that waits for a reboot, its part in the lease, a
+    certificate that expires within 30 days.
   - **Search**, from every page with `/` or Ctrl+K: agents, groups, schedules,
     runs, the text in their output, and "Run patch on ldap01". The Upkeep
     server keeps the index for it. When no agent matches by name, group or

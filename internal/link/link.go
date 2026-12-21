@@ -124,11 +124,12 @@ type Settings struct {
 	Config *AgentConfig `json:"config,omitempty"`
 }
 
-// The most members and jobs that the agent tells the server of (decision 44). They keep its Hello well within what the
-// server reads; an agent with more tells it only that, rather than lose its stream.
+// The most members, jobs and steps, of all its jobs together, that the agent tells the server of (decision 44). They keep
+// its Hello well within what the server reads; an agent with more tells it only that, rather than lose its stream.
 const (
 	MaxConfigMembers = 256
 	MaxConfigJobs    = 256
+	MaxConfigSteps   = 1024
 )
 
 // AgentConfig is what the server may know of the agent's config, to show it and to time its schedules: its group, the
@@ -139,7 +140,7 @@ type AgentConfig struct {
 	Jobs        []JobInfo     `json:"jobs"`
 	BootTimeout time.Duration `json:"boot_timeout"`
 	TimeZone    string        `json:"time_zone,omitempty"`
-	TooMany     bool          `json:"too_many,omitempty"` // more jobs or members than it tells; nothing else is set
+	TooMany     bool          `json:"too_many,omitempty"` // more jobs, steps or members than it tells; nothing else is set
 }
 
 // JobInfo is one of the agent's jobs, as far as the server's schedules need it.
@@ -150,6 +151,14 @@ type JobInfo struct {
 	Reboot            bool          `json:"reboot,omitempty"` // a step reboots
 	RemoteWindow      string        `json:"remote_window,omitempty"`
 	RemoteMinInterval time.Duration `json:"remote_min_interval,omitempty"`
+	Steps             []StepInfo    `json:"steps,omitempty"`
+}
+
+// StepInfo is one of a job's steps, for the server's page to show: its name, and never what it runs (decision 49).
+type StepInfo struct {
+	Name   string `json:"name"`
+	Lease  bool   `json:"lease,omitempty"`
+	Reboot string `json:"reboot,omitempty"` // if_requested or always, for one that reboots
 }
 
 // Lease is a sealed lease message. From the agent, To says where it goes. To the agent, To is the agent itself, as the

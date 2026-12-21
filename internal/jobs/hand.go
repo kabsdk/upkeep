@@ -91,7 +91,7 @@ func (e *Engine) Take(by string, there func() bool) (runner.RunID, error) {
 		case b != nil:
 			return refused("the machine has the lease already, because %s blocked the agent. It keeps it until upkeep unblock", b.Run.Title())
 		case mine != nil:
-			return refused("the machine has the lease already, %s, since %s, asked for by %s", mine.Purpose(), mine.Since.Local().Format(time.DateTime), mine.By)
+			return refused("the machine has the lease already, %s, since %s, asked for by %s", mine.Purpose(), mine.Since.Local().Format(time.DateTime+" MST"), mine.By)
 		}
 		if why := e.lease.Down(); why != "" {
 			return refused("%s", why)
@@ -153,7 +153,7 @@ func (e *Engine) Forget(o, by string) (string, error) {
 		return said, nil
 	}
 	e.log.Warn("forgot that "+o+" has the lease "+l.Purpose()+", which this machine had said yes to", "member", o, "lease", l.ID, "by", by)
-	said := fmt.Sprintf("this machine has forgotten that %s has the lease since %s, %s, asked for by %s", o, l.Since.Local().Format(time.DateTime),
+	said := fmt.Sprintf("this machine has forgotten that %s has the lease since %s, %s, asked for by %s", o, l.Since.Local().Format(time.DateTime+" MST"),
 		l.Purpose(), l.By)
 	if g := e.cfg.Group; g != nil && slices.Contains(g.Members, o) {
 		said += ". " + o + " is still a member, so nobody gets the lease while it doesn't answer"

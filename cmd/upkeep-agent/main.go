@@ -184,7 +184,7 @@ func checkLeases(r *agentconfig.Report, files agentconfig.Files, path string) {
 		}
 		r.Problems = append(r.Problems, agentconfig.Problem{Field: field, Msg: fmt.Sprintf("%s. This machine said yes to its lease since %s, %s, "+
 			"asked for by %s, and hasn't heard that it is over, so it may be down in the middle of its run. Keep it in the group until that "+
-			"is over, or if it will never come back, first, on this machine: sudo upkeep lease forget %s", what, l.Since.Local().Format(time.DateTime),
+			"is over, or if it will never come back, first, on this machine: sudo upkeep lease forget %s", what, l.Since.Local().Format(time.DateTime+" MST"),
 			l.Purpose(), l.By, o)})
 	}
 }

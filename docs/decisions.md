@@ -1489,6 +1489,7 @@ with its output, live while it runs. It changes nothing yet.
   - Pages made by the server from templates: the page would then not be a client of the
     API like `upkeepctl`, and logic would creep into the server's HTML.
   - A web font: it would come from elsewhere, or under a licence that isn't on the list.
+    Changed by decision 49: the page brings its own.
   - Sign-ins on their way in the server's memory, with a limit: anybody could use up the
     limit, and nobody could sign in.
   - Telling people to trust the Upkeep CA in their browsers: see above.
@@ -1644,3 +1645,67 @@ package, as they must be one version (decision 47).
     program has no place on the other machines.
   - A config in the package: rpm and dpkg would then have a say in a file that the
     deployment writes, and ask about it on upgrades.
+
+### 49. The page looks as the mockup does, and what the server tells it for that
+
+Decided by Claude, 21 December 2026. The owner saw the first page in the lab and said that it
+doesn't look like the mockup. It was a cut-down one: no schedules, no activity, no search, dots for icons
+and the system's font. Now the page is made from the mockup, `website/demo/index.html`,
+with everything in it that only looks. What changes something stays out until the page asks for a
+second factor (decision 46), and so do its buttons: a button that can only refuse helps nobody.
+
+- **The font is Manrope, in the program.** The mockup's look is its font as much as its
+  colours, and the system's differs on each computer. It is one file of 25 KB with the
+  Latin letters, served by the Upkeep server like the page's script, so nothing comes from
+  elsewhere, and the page's policy allows fonts only from the server itself.
+  - **Its licence is the SIL Open Font License 1.1,** which isn't on the list for what is
+    linked into a program. The list keeps out licences that say something about Upkeep's own
+    code. This one says nothing about it: a font may go with any program, as long as its
+    licence goes too and it isn't sold by itself. The licence is beside it on
+    the server and in the package's notices, and the package `upkeep-server` says
+    `Apache-2.0 AND OFL-1.1`. No code under that licence is linked in.
+- **The agent tells the server the names of each job's steps,** which of them need the
+  lease, and which reboot, always or if asked for. The page shows them under the job, and
+  beside a run the steps that it hasn't come to. It is what the server already hears once a
+  run gets there; what a step runs stays in the agent's config, as decision 44 has it. An
+  agent with more than 1024 steps says only that it has too many.
+- **A run comes with its steps:** when each began and ended, whether it failed, who asked for the run
+  and its last words. The server reads that from the run's events, which it has, so it is there
+  for the runs from before this too. An index has the events, as they are few among much output.
+- **The page's next run is what the server will do:** the schedule's own next start, or
+  that the schedule is paused or blocked, or that the agent waits for its turn now.
+- **Activity is a feed to look at, and no audit log.** It puts together the runs, the
+  changes of the schedules, and what the server now keeps for it: what people asked for,
+  schedules' runs and blocks, starts that a schedule missed, and agents that connect and go.
+  The journal has each of these too, as before, and the server decides nothing by the feed.
+  What an agent refused, or didn't answer, is there too, as somebody asked for it.
+  It keeps the last 10,000 of each kind, so that an agent whose connection comes and goes
+  all night doesn't push out what people did.
+  - **One agent can't fill it.** A person has to see what the others did, also when one
+    agent is broken or in the wrong hands: the feed notes at most 20 connections an
+    hour of one agent, and shows at most 50 of its runs and 50 of its connections among all.
+    What an agent says is cut to a length and its times are kept to the server's clock, and
+    a run shows at most 256 steps.
+  - **Why not read the journal for it:** the server's user would have to be allowed to read
+    the machine's journal, and it is thrown away by size and age, by rules that
+    aren't Upkeep's.
+- **What a signed-in person sees:** any role sees who asked for what and why, as the
+  schedules' changes already say. New to them is when agents connected and went.
+- **An agent that never connected says so,** and not that it is lost since the server
+  started, which is only when the server began to look.
+- **Old runs show the steps they had.** The server knows an agent's config as it is now, not
+  as it was. So with a step in the run that the config hasn't any more, the page lists only the
+  run's own, and a run that passed never lists a step as not reached.
+- **Times are the reader's, and schedules' are the server's,** which is what a schedule goes
+  by. Where the two differ, the page names the zone. The times inside an agent's own messages name
+  the machine's zone.
+- **Left out of the page, as the server can't tell it yet:** facts, a search in the output
+  of old runs, what each member checks on the others, the lease's own log, and the log of a
+  schedule's run. The mockup has them, and they come with the work that makes them.
+- **Rejected:**
+  - Buttons that are there and refuse: see above.
+  - Fetching the font from its publisher: it would tell somebody else who opens the
+    page, and the page would look different when that fails.
+  - The page working out the steps and the next run itself, from the output and the
+    schedules: `upkeepctl` and others would have to do it again (decision 46).
+

@@ -15,6 +15,9 @@ import (
 
 var night = time.Date(2026, 12, 17, 2, 0, 0, 0, time.Local)
 
+// since is that moment as the messages tell it, with this machine's zone, whichever it is.
+var since = "since " + night.Format(time.DateTime+" MST")
+
 // net is a group whose messages arrive in order, but for those that a test drops.
 type net struct {
 	t        *testing.T
@@ -127,7 +130,7 @@ func (n *net) lost(what func()) {
 func TestOneAfterTheOther(t *testing.T) {
 	n := newNet(t, "ldap01", "ldap02", "ldap03")
 	n.got("ldap01")
-	n.refused("ldap02", "ldap01 has it since 2026-12-17 02:00:00, for patch #1, asked for by kabs")
+	n.refused("ldap02", "ldap01 has it "+since+", for patch #1, asked for by kabs")
 	n.done("ldap01")
 	n.got("ldap02")
 	n.done("ldap02")
@@ -138,7 +141,7 @@ func TestOneAfterTheOther(t *testing.T) {
 	}
 	n.machines["ldap03"].Want(runner.RunID{Job: JobByHand, Number: 3}, "kabs as root", night)
 	n.asks("ldap03")
-	n.refused("ldap01", "ldap03 has it since 2026-12-17 02:00:00, to work on it by hand, asked for by kabs as root")
+	n.refused("ldap01", "ldap03 has it "+since+", to work on it by hand, asked for by kabs as root")
 }
 
 // A machine in no group is the only member of its own, and asks nobody.
@@ -190,8 +193,8 @@ func TestHolderSilent(t *testing.T) {
 	n := newNet(t, "ldap01", "ldap02")
 	n.got("ldap01")
 	n.drop = func(m Message) bool { return m.From == "ldap01" }
-	if o := n.wants("ldap02"); o.Got || o.Refused != "ldap01 didn't answer; this machine noted that ldap01 has the lease since "+
-		"2026-12-17 02:00:00, for patch #1, asked for by kabs, and hasn't heard that it is over" {
+	if o := n.wants("ldap02"); o.Got || o.Refused != "ldap01 didn't answer; this machine noted that ldap01 has the lease "+since+
+		", for patch #1, asked for by kabs, and hasn't heard that it is over" {
 		t.Errorf("got %+v", o)
 	}
 	n.done("ldap02")
@@ -331,7 +334,7 @@ func TestRebuiltInPeace(t *testing.T) {
 // (decision 43).
 func TestGone(t *testing.T) {
 	const a, b, c, d = "ldap01.infra.example.com", "ldap02.infra.example.com", "ldap03.infra.example.com", "ldap04.infra.example.com"
-	noted := "this machine said yes to the lease of " + c + " since 2026-12-17 02:00:00, for patch #1, asked for by kabs, and hasn't heard that " +
+	noted := "this machine said yes to the lease of " + c + " " + since + ", for patch #1, asked for by kabs, and hasn't heard that " +
 		"it is over, and " + c + " isn't in the group's members any more"
 	held := func(o string) string {
 		return o + " hasn't heard whether the lease that " + c + " got for patch #1 is over"
@@ -461,7 +464,7 @@ func TestAgain(t *testing.T) {
 		t.Errorf("a yes from before the boots: %+v", o)
 	}
 	// The others say no to each other all the while, and whoever wants the lease itself doesn't keep it from this machine.
-	if o := n.wants("ldap01"); o.Got || !strings.Contains(o.Refused, "ldap02 has it since 2026-12-17 02:00:00, for patch #1") {
+	if o := n.wants("ldap01"); o.Got || !strings.Contains(o.Refused, "ldap02 has it "+since+", for patch #1") {
 		t.Errorf("ldap01 got %+v", o)
 	}
 	if o := n.asks("ldap02"); o.Got || o.Refused != "ldap01 didn't answer" && o.Refused != "" {

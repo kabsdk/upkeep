@@ -56,4 +56,5 @@ If it grows past that, split it.
 ## Dependencies
 
 A dependency linked into a program must be under MIT, BSD, ISC, Apache-2.0 or MPL-2.0. Prefer the standard library;
-each new dependency is named, with its licence and why it is needed, in the pull request.
+each new dependency is named, with its licence and why it is needed, in the pull request. The page's font isn't linked
+code: it is a file under the SIL Open Font License, which goes with it (decision 49).

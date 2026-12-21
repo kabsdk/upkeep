@@ -12,7 +12,11 @@ import (
 // summary is what the server may know of the agent's config, which the Hello tells it (decision 44): enough to show it,
 // and to time a schedule's runs. Nothing in it decides what runs or whether it is safe. Past the limits, only that.
 func summary(cfg *agentconfig.Config) *link.AgentConfig {
-	if len(cfg.Jobs) > link.MaxConfigJobs || cfg.Group != nil && len(cfg.Group.Members) > link.MaxConfigMembers {
+	steps := 0
+	for _, j := range cfg.Jobs {
+		steps += len(j.Steps)
+	}
+	if len(cfg.Jobs) > link.MaxConfigJobs || steps > link.MaxConfigSteps || cfg.Group != nil && len(cfg.Group.Members) > link.MaxConfigMembers {
 		return &link.AgentConfig{Jobs: []link.JobInfo{}, TooMany: true}
 	}
 	s := &link.AgentConfig{Jobs: []link.JobInfo{}, BootTimeout: cfg.RebootLimit.BootTimeout.Duration, TimeZone: zone.Name()}
@@ -23,8 +27,9 @@ func summary(cfg *agentconfig.Config) *link.AgentConfig {
 		j := cfg.Jobs[name]
 		info := link.JobInfo{Name: name, Remote: j.Remote == nil || *j.Remote}
 		for _, st := range j.Steps {
-			info.Lease = info.Lease || st.Lease != nil && *st.Lease
+			info.Lease = info.Lease || st.NeedsLease()
 			info.Reboot = info.Reboot || st.Reboot != ""
+			info.Steps = append(info.Steps, link.StepInfo{Name: st.Name, Lease: st.NeedsLease(), Reboot: string(st.Reboot)})
 		}
 		if l := j.RemoteLimit; l != nil {
 			info.RemoteWindow, info.RemoteMinInterval = l.Window, l.MinInterval.Duration

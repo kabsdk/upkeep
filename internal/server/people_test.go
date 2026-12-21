@@ -387,13 +387,14 @@ func TestSignInRefused(t *testing.T) {
 // The page, its files and their headers; and without people.sign_in, nobody can sign in.
 func TestPage(t *testing.T) {
 	pp := newPeople(t, "a.example.com")
-	for path, kind := range map[string]string{"/": "text/html", "/page.js": "text/javascript", "/page.css": "text/css"} {
+	for path, kind := range map[string]string{"/": "text/html", "/page.js": "text/javascript", "/page.css": "text/css",
+		"/manrope.woff2": "font/woff2", "/manrope-LICENSE.txt": "text/plain"} {
 		resp, body := pp.get("GET", path, "")
 		if resp.StatusCode != 200 || !strings.HasPrefix(resp.Header.Get("Content-Type"), kind) || len(body) < 100 {
 			t.Errorf("%s: %d %s", path, resp.StatusCode, resp.Header.Get("Content-Type"))
 		}
 		csp := resp.Header.Get("Content-Security-Policy")
-		if !strings.Contains(csp, "script-src 'self'") || strings.Contains(csp, "unsafe") || !strings.Contains(csp, "frame-ancestors 'none'") ||
+		if !strings.Contains(csp, "script-src 'self'") || !strings.Contains(csp, "font-src 'self'") || strings.Contains(csp, "unsafe") || !strings.Contains(csp, "frame-ancestors 'none'") ||
 			resp.Header.Get("X-Content-Type-Options") != "nosniff" {
 			t.Errorf("%s: %v", path, resp.Header)
 		}

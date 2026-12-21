@@ -375,7 +375,7 @@ type AgentConfig struct {
 	Jobs          []*JobInfo             `protobuf:"bytes,3,rep,name=jobs,proto3" json:"jobs,omitempty"`                                           // in the order of their names
 	BootTimeoutMs int64                  `protobuf:"varint,4,opt,name=boot_timeout_ms,json=bootTimeoutMs,proto3" json:"boot_timeout_ms,omitempty"` // reboot_limit.boot_timeout
 	TimeZone      string                 `protobuf:"bytes,5,opt,name=time_zone,json=timeZone,proto3" json:"time_zone,omitempty"`                   // the machine's, such as Europe/Copenhagen, for its windows
-	TooMany       bool                   `protobuf:"varint,6,opt,name=too_many,json=tooMany,proto3" json:"too_many,omitempty"`                     // it has more jobs or members than it tells, and nothing else is set
+	TooMany       bool                   `protobuf:"varint,6,opt,name=too_many,json=tooMany,proto3" json:"too_many,omitempty"`                     // it has more jobs, steps or members than it tells, and nothing else is set
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -461,6 +461,7 @@ type JobInfo struct {
 	Reboot              bool                   `protobuf:"varint,4,opt,name=reboot,proto3" json:"reboot,omitempty"`                                                          // it has a step that reboots
 	RemoteWindow        string                 `protobuf:"bytes,5,opt,name=remote_window,json=remoteWindow,proto3" json:"remote_window,omitempty"`                           // remote_limit.window, such as 22:00-06:00, or empty for any time
 	RemoteMinIntervalMs int64                  `protobuf:"varint,6,opt,name=remote_min_interval_ms,json=remoteMinIntervalMs,proto3" json:"remote_min_interval_ms,omitempty"` // remote_limit.min_interval, or 0
+	Steps               []*JobStep             `protobuf:"bytes,7,rep,name=steps,proto3" json:"steps,omitempty"`                                                             // in their order, to show them (decision 49); an older agent tells of none
 	unknownFields       protoimpl.UnknownFields
 	sizeCache           protoimpl.SizeCache
 }
@@ -537,6 +538,74 @@ func (x *JobInfo) GetRemoteMinIntervalMs() int64 {
 	return 0
 }
 
+func (x *JobInfo) GetSteps() []*JobStep {
+	if x != nil {
+		return x.Steps
+	}
+	return nil
+}
+
+// One of a job's steps, for the page to show: its name, and never what it runs.
+type JobStep struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Lease         bool                   `protobuf:"varint,2,opt,name=lease,proto3" json:"lease,omitempty"`  // lease: true
+	Reboot        string                 `protobuf:"bytes,3,opt,name=reboot,proto3" json:"reboot,omitempty"` // if_requested or always, for one that reboots the machine; else empty
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *JobStep) Reset() {
+	*x = JobStep{}
+	mi := &file_upkeep_v1_upkeep_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *JobStep) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*JobStep) ProtoMessage() {}
+
+func (x *JobStep) ProtoReflect() protoreflect.Message {
+	mi := &file_upkeep_v1_upkeep_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use JobStep.ProtoReflect.Descriptor instead.
+func (*JobStep) Descriptor() ([]byte, []int) {
+	return file_upkeep_v1_upkeep_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *JobStep) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *JobStep) GetLease() bool {
+	if x != nil {
+		return x.Lease
+	}
+	return false
+}
+
+func (x *JobStep) GetReboot() string {
+	if x != nil {
+		return x.Reboot
+	}
+	return ""
+}
+
 // Run a job, by name: there is no field for anything else. seq is the agent's last_seq and one; the same seq again gets
 // the same answer. boot_id is the boot the server knows the agent to be in: a request from before a reboot is refused.
 // requested_by and reason are what the server says, and the agent can't check them.
@@ -553,7 +622,7 @@ type JobRequest struct {
 
 func (x *JobRequest) Reset() {
 	*x = JobRequest{}
-	mi := &file_upkeep_v1_upkeep_proto_msgTypes[5]
+	mi := &file_upkeep_v1_upkeep_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -565,7 +634,7 @@ func (x *JobRequest) String() string {
 func (*JobRequest) ProtoMessage() {}
 
 func (x *JobRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_upkeep_v1_upkeep_proto_msgTypes[5]
+	mi := &file_upkeep_v1_upkeep_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -578,7 +647,7 @@ func (x *JobRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JobRequest.ProtoReflect.Descriptor instead.
 func (*JobRequest) Descriptor() ([]byte, []int) {
-	return file_upkeep_v1_upkeep_proto_rawDescGZIP(), []int{5}
+	return file_upkeep_v1_upkeep_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *JobRequest) GetSeq() uint64 {
@@ -632,7 +701,7 @@ type Answer struct {
 
 func (x *Answer) Reset() {
 	*x = Answer{}
-	mi := &file_upkeep_v1_upkeep_proto_msgTypes[6]
+	mi := &file_upkeep_v1_upkeep_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -644,7 +713,7 @@ func (x *Answer) String() string {
 func (*Answer) ProtoMessage() {}
 
 func (x *Answer) ProtoReflect() protoreflect.Message {
-	mi := &file_upkeep_v1_upkeep_proto_msgTypes[6]
+	mi := &file_upkeep_v1_upkeep_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -657,7 +726,7 @@ func (x *Answer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Answer.ProtoReflect.Descriptor instead.
 func (*Answer) Descriptor() ([]byte, []int) {
-	return file_upkeep_v1_upkeep_proto_rawDescGZIP(), []int{6}
+	return file_upkeep_v1_upkeep_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *Answer) GetSeq() uint64 {
@@ -707,7 +776,7 @@ type Abort struct {
 
 func (x *Abort) Reset() {
 	*x = Abort{}
-	mi := &file_upkeep_v1_upkeep_proto_msgTypes[7]
+	mi := &file_upkeep_v1_upkeep_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -719,7 +788,7 @@ func (x *Abort) String() string {
 func (*Abort) ProtoMessage() {}
 
 func (x *Abort) ProtoReflect() protoreflect.Message {
-	mi := &file_upkeep_v1_upkeep_proto_msgTypes[7]
+	mi := &file_upkeep_v1_upkeep_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -732,7 +801,7 @@ func (x *Abort) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Abort.ProtoReflect.Descriptor instead.
 func (*Abort) Descriptor() ([]byte, []int) {
-	return file_upkeep_v1_upkeep_proto_rawDescGZIP(), []int{7}
+	return file_upkeep_v1_upkeep_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *Abort) GetRun() string {
@@ -769,7 +838,7 @@ type RunMsgs struct {
 
 func (x *RunMsgs) Reset() {
 	*x = RunMsgs{}
-	mi := &file_upkeep_v1_upkeep_proto_msgTypes[8]
+	mi := &file_upkeep_v1_upkeep_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -781,7 +850,7 @@ func (x *RunMsgs) String() string {
 func (*RunMsgs) ProtoMessage() {}
 
 func (x *RunMsgs) ProtoReflect() protoreflect.Message {
-	mi := &file_upkeep_v1_upkeep_proto_msgTypes[8]
+	mi := &file_upkeep_v1_upkeep_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -794,7 +863,7 @@ func (x *RunMsgs) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunMsgs.ProtoReflect.Descriptor instead.
 func (*RunMsgs) Descriptor() ([]byte, []int) {
-	return file_upkeep_v1_upkeep_proto_rawDescGZIP(), []int{8}
+	return file_upkeep_v1_upkeep_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *RunMsgs) GetRun() string {
@@ -833,7 +902,7 @@ type RunMsg struct {
 
 func (x *RunMsg) Reset() {
 	*x = RunMsg{}
-	mi := &file_upkeep_v1_upkeep_proto_msgTypes[9]
+	mi := &file_upkeep_v1_upkeep_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -845,7 +914,7 @@ func (x *RunMsg) String() string {
 func (*RunMsg) ProtoMessage() {}
 
 func (x *RunMsg) ProtoReflect() protoreflect.Message {
-	mi := &file_upkeep_v1_upkeep_proto_msgTypes[9]
+	mi := &file_upkeep_v1_upkeep_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -858,7 +927,7 @@ func (x *RunMsg) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunMsg.ProtoReflect.Descriptor instead.
 func (*RunMsg) Descriptor() ([]byte, []int) {
-	return file_upkeep_v1_upkeep_proto_rawDescGZIP(), []int{9}
+	return file_upkeep_v1_upkeep_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *RunMsg) GetAtUnixMs() int64 {
@@ -926,7 +995,7 @@ type RunEvent struct {
 
 func (x *RunEvent) Reset() {
 	*x = RunEvent{}
-	mi := &file_upkeep_v1_upkeep_proto_msgTypes[10]
+	mi := &file_upkeep_v1_upkeep_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -938,7 +1007,7 @@ func (x *RunEvent) String() string {
 func (*RunEvent) ProtoMessage() {}
 
 func (x *RunEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_upkeep_v1_upkeep_proto_msgTypes[10]
+	mi := &file_upkeep_v1_upkeep_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -951,7 +1020,7 @@ func (x *RunEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunEvent.ProtoReflect.Descriptor instead.
 func (*RunEvent) Descriptor() ([]byte, []int) {
-	return file_upkeep_v1_upkeep_proto_rawDescGZIP(), []int{10}
+	return file_upkeep_v1_upkeep_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *RunEvent) GetStep() string {
@@ -1007,7 +1076,7 @@ type OutputLine struct {
 
 func (x *OutputLine) Reset() {
 	*x = OutputLine{}
-	mi := &file_upkeep_v1_upkeep_proto_msgTypes[11]
+	mi := &file_upkeep_v1_upkeep_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1019,7 +1088,7 @@ func (x *OutputLine) String() string {
 func (*OutputLine) ProtoMessage() {}
 
 func (x *OutputLine) ProtoReflect() protoreflect.Message {
-	mi := &file_upkeep_v1_upkeep_proto_msgTypes[11]
+	mi := &file_upkeep_v1_upkeep_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1032,7 +1101,7 @@ func (x *OutputLine) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OutputLine.ProtoReflect.Descriptor instead.
 func (*OutputLine) Descriptor() ([]byte, []int) {
-	return file_upkeep_v1_upkeep_proto_rawDescGZIP(), []int{11}
+	return file_upkeep_v1_upkeep_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *OutputLine) GetCommand() int32 {
@@ -1060,7 +1129,7 @@ type Ack struct {
 
 func (x *Ack) Reset() {
 	*x = Ack{}
-	mi := &file_upkeep_v1_upkeep_proto_msgTypes[12]
+	mi := &file_upkeep_v1_upkeep_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1072,7 +1141,7 @@ func (x *Ack) String() string {
 func (*Ack) ProtoMessage() {}
 
 func (x *Ack) ProtoReflect() protoreflect.Message {
-	mi := &file_upkeep_v1_upkeep_proto_msgTypes[12]
+	mi := &file_upkeep_v1_upkeep_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1085,7 +1154,7 @@ func (x *Ack) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Ack.ProtoReflect.Descriptor instead.
 func (*Ack) Descriptor() ([]byte, []int) {
-	return file_upkeep_v1_upkeep_proto_rawDescGZIP(), []int{12}
+	return file_upkeep_v1_upkeep_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *Ack) GetRun() string {
@@ -1114,7 +1183,7 @@ type Welcome struct {
 
 func (x *Welcome) Reset() {
 	*x = Welcome{}
-	mi := &file_upkeep_v1_upkeep_proto_msgTypes[13]
+	mi := &file_upkeep_v1_upkeep_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1126,7 +1195,7 @@ func (x *Welcome) String() string {
 func (*Welcome) ProtoMessage() {}
 
 func (x *Welcome) ProtoReflect() protoreflect.Message {
-	mi := &file_upkeep_v1_upkeep_proto_msgTypes[13]
+	mi := &file_upkeep_v1_upkeep_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1139,7 +1208,7 @@ func (x *Welcome) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Welcome.ProtoReflect.Descriptor instead.
 func (*Welcome) Descriptor() ([]byte, []int) {
-	return file_upkeep_v1_upkeep_proto_rawDescGZIP(), []int{13}
+	return file_upkeep_v1_upkeep_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *Welcome) GetVersion() string {
@@ -1172,7 +1241,7 @@ type AgentStatus struct {
 
 func (x *AgentStatus) Reset() {
 	*x = AgentStatus{}
-	mi := &file_upkeep_v1_upkeep_proto_msgTypes[14]
+	mi := &file_upkeep_v1_upkeep_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1184,7 +1253,7 @@ func (x *AgentStatus) String() string {
 func (*AgentStatus) ProtoMessage() {}
 
 func (x *AgentStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_upkeep_v1_upkeep_proto_msgTypes[14]
+	mi := &file_upkeep_v1_upkeep_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1197,7 +1266,7 @@ func (x *AgentStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentStatus.ProtoReflect.Descriptor instead.
 func (*AgentStatus) Descriptor() ([]byte, []int) {
-	return file_upkeep_v1_upkeep_proto_rawDescGZIP(), []int{14}
+	return file_upkeep_v1_upkeep_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *AgentStatus) GetBlocked() []*Blocked {
@@ -1254,7 +1323,7 @@ type Blocked struct {
 
 func (x *Blocked) Reset() {
 	*x = Blocked{}
-	mi := &file_upkeep_v1_upkeep_proto_msgTypes[15]
+	mi := &file_upkeep_v1_upkeep_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1266,7 +1335,7 @@ func (x *Blocked) String() string {
 func (*Blocked) ProtoMessage() {}
 
 func (x *Blocked) ProtoReflect() protoreflect.Message {
-	mi := &file_upkeep_v1_upkeep_proto_msgTypes[15]
+	mi := &file_upkeep_v1_upkeep_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1279,7 +1348,7 @@ func (x *Blocked) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Blocked.ProtoReflect.Descriptor instead.
 func (*Blocked) Descriptor() ([]byte, []int) {
-	return file_upkeep_v1_upkeep_proto_rawDescGZIP(), []int{15}
+	return file_upkeep_v1_upkeep_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *Blocked) GetRun() string {
@@ -1315,7 +1384,7 @@ type PendingReboot struct {
 
 func (x *PendingReboot) Reset() {
 	*x = PendingReboot{}
-	mi := &file_upkeep_v1_upkeep_proto_msgTypes[16]
+	mi := &file_upkeep_v1_upkeep_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1327,7 +1396,7 @@ func (x *PendingReboot) String() string {
 func (*PendingReboot) ProtoMessage() {}
 
 func (x *PendingReboot) ProtoReflect() protoreflect.Message {
-	mi := &file_upkeep_v1_upkeep_proto_msgTypes[16]
+	mi := &file_upkeep_v1_upkeep_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1340,7 +1409,7 @@ func (x *PendingReboot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PendingReboot.ProtoReflect.Descriptor instead.
 func (*PendingReboot) Descriptor() ([]byte, []int) {
-	return file_upkeep_v1_upkeep_proto_rawDescGZIP(), []int{16}
+	return file_upkeep_v1_upkeep_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *PendingReboot) GetRun() string {
@@ -1377,7 +1446,7 @@ type LeaseState struct {
 
 func (x *LeaseState) Reset() {
 	*x = LeaseState{}
-	mi := &file_upkeep_v1_upkeep_proto_msgTypes[17]
+	mi := &file_upkeep_v1_upkeep_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1389,7 +1458,7 @@ func (x *LeaseState) String() string {
 func (*LeaseState) ProtoMessage() {}
 
 func (x *LeaseState) ProtoReflect() protoreflect.Message {
-	mi := &file_upkeep_v1_upkeep_proto_msgTypes[17]
+	mi := &file_upkeep_v1_upkeep_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1402,7 +1471,7 @@ func (x *LeaseState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LeaseState.ProtoReflect.Descriptor instead.
 func (*LeaseState) Descriptor() ([]byte, []int) {
-	return file_upkeep_v1_upkeep_proto_rawDescGZIP(), []int{17}
+	return file_upkeep_v1_upkeep_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *LeaseState) GetRun() string {
@@ -1444,7 +1513,7 @@ type CertExpiry struct {
 
 func (x *CertExpiry) Reset() {
 	*x = CertExpiry{}
-	mi := &file_upkeep_v1_upkeep_proto_msgTypes[18]
+	mi := &file_upkeep_v1_upkeep_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1456,7 +1525,7 @@ func (x *CertExpiry) String() string {
 func (*CertExpiry) ProtoMessage() {}
 
 func (x *CertExpiry) ProtoReflect() protoreflect.Message {
-	mi := &file_upkeep_v1_upkeep_proto_msgTypes[18]
+	mi := &file_upkeep_v1_upkeep_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1469,7 +1538,7 @@ func (x *CertExpiry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CertExpiry.ProtoReflect.Descriptor instead.
 func (*CertExpiry) Descriptor() ([]byte, []int) {
-	return file_upkeep_v1_upkeep_proto_rawDescGZIP(), []int{18}
+	return file_upkeep_v1_upkeep_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *CertExpiry) GetUse() string {
@@ -1500,7 +1569,7 @@ type LeaseMsg struct {
 
 func (x *LeaseMsg) Reset() {
 	*x = LeaseMsg{}
-	mi := &file_upkeep_v1_upkeep_proto_msgTypes[19]
+	mi := &file_upkeep_v1_upkeep_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1512,7 +1581,7 @@ func (x *LeaseMsg) String() string {
 func (*LeaseMsg) ProtoMessage() {}
 
 func (x *LeaseMsg) ProtoReflect() protoreflect.Message {
-	mi := &file_upkeep_v1_upkeep_proto_msgTypes[19]
+	mi := &file_upkeep_v1_upkeep_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1525,7 +1594,7 @@ func (x *LeaseMsg) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LeaseMsg.ProtoReflect.Descriptor instead.
 func (*LeaseMsg) Descriptor() ([]byte, []int) {
-	return file_upkeep_v1_upkeep_proto_rawDescGZIP(), []int{19}
+	return file_upkeep_v1_upkeep_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *LeaseMsg) GetTo() string {
@@ -1587,14 +1656,19 @@ const file_upkeep_v1_upkeep_proto_rawDesc = "" +
 	"\x04jobs\x18\x03 \x03(\v2\x12.upkeep.v1.JobInfoR\x04jobs\x12&\n" +
 	"\x0fboot_timeout_ms\x18\x04 \x01(\x03R\rbootTimeoutMs\x12\x1b\n" +
 	"\ttime_zone\x18\x05 \x01(\tR\btimeZone\x12\x19\n" +
-	"\btoo_many\x18\x06 \x01(\bR\atooMany\"\xbd\x01\n" +
+	"\btoo_many\x18\x06 \x01(\bR\atooMany\"\xe7\x01\n" +
 	"\aJobInfo\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06remote\x18\x02 \x01(\bR\x06remote\x12\x14\n" +
 	"\x05lease\x18\x03 \x01(\bR\x05lease\x12\x16\n" +
 	"\x06reboot\x18\x04 \x01(\bR\x06reboot\x12#\n" +
 	"\rremote_window\x18\x05 \x01(\tR\fremoteWindow\x123\n" +
-	"\x16remote_min_interval_ms\x18\x06 \x01(\x03R\x13remoteMinIntervalMs\"\x84\x01\n" +
+	"\x16remote_min_interval_ms\x18\x06 \x01(\x03R\x13remoteMinIntervalMs\x12(\n" +
+	"\x05steps\x18\a \x03(\v2\x12.upkeep.v1.JobStepR\x05steps\"K\n" +
+	"\aJobStep\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
+	"\x05lease\x18\x02 \x01(\bR\x05lease\x12\x16\n" +
+	"\x06reboot\x18\x03 \x01(\tR\x06reboot\"\x84\x01\n" +
 	"\n" +
 	"JobRequest\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12\x10\n" +
@@ -1684,56 +1758,58 @@ func file_upkeep_v1_upkeep_proto_rawDescGZIP() []byte {
 	return file_upkeep_v1_upkeep_proto_rawDescData
 }
 
-var file_upkeep_v1_upkeep_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
+var file_upkeep_v1_upkeep_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
 var file_upkeep_v1_upkeep_proto_goTypes = []any{
 	(*AgentMsg)(nil),      // 0: upkeep.v1.AgentMsg
 	(*ServerMsg)(nil),     // 1: upkeep.v1.ServerMsg
 	(*Hello)(nil),         // 2: upkeep.v1.Hello
 	(*AgentConfig)(nil),   // 3: upkeep.v1.AgentConfig
 	(*JobInfo)(nil),       // 4: upkeep.v1.JobInfo
-	(*JobRequest)(nil),    // 5: upkeep.v1.JobRequest
-	(*Answer)(nil),        // 6: upkeep.v1.Answer
-	(*Abort)(nil),         // 7: upkeep.v1.Abort
-	(*RunMsgs)(nil),       // 8: upkeep.v1.RunMsgs
-	(*RunMsg)(nil),        // 9: upkeep.v1.RunMsg
-	(*RunEvent)(nil),      // 10: upkeep.v1.RunEvent
-	(*OutputLine)(nil),    // 11: upkeep.v1.OutputLine
-	(*Ack)(nil),           // 12: upkeep.v1.Ack
-	(*Welcome)(nil),       // 13: upkeep.v1.Welcome
-	(*AgentStatus)(nil),   // 14: upkeep.v1.AgentStatus
-	(*Blocked)(nil),       // 15: upkeep.v1.Blocked
-	(*PendingReboot)(nil), // 16: upkeep.v1.PendingReboot
-	(*LeaseState)(nil),    // 17: upkeep.v1.LeaseState
-	(*CertExpiry)(nil),    // 18: upkeep.v1.CertExpiry
-	(*LeaseMsg)(nil),      // 19: upkeep.v1.LeaseMsg
+	(*JobStep)(nil),       // 5: upkeep.v1.JobStep
+	(*JobRequest)(nil),    // 6: upkeep.v1.JobRequest
+	(*Answer)(nil),        // 7: upkeep.v1.Answer
+	(*Abort)(nil),         // 8: upkeep.v1.Abort
+	(*RunMsgs)(nil),       // 9: upkeep.v1.RunMsgs
+	(*RunMsg)(nil),        // 10: upkeep.v1.RunMsg
+	(*RunEvent)(nil),      // 11: upkeep.v1.RunEvent
+	(*OutputLine)(nil),    // 12: upkeep.v1.OutputLine
+	(*Ack)(nil),           // 13: upkeep.v1.Ack
+	(*Welcome)(nil),       // 14: upkeep.v1.Welcome
+	(*AgentStatus)(nil),   // 15: upkeep.v1.AgentStatus
+	(*Blocked)(nil),       // 16: upkeep.v1.Blocked
+	(*PendingReboot)(nil), // 17: upkeep.v1.PendingReboot
+	(*LeaseState)(nil),    // 18: upkeep.v1.LeaseState
+	(*CertExpiry)(nil),    // 19: upkeep.v1.CertExpiry
+	(*LeaseMsg)(nil),      // 20: upkeep.v1.LeaseMsg
 }
 var file_upkeep_v1_upkeep_proto_depIdxs = []int32{
 	2,  // 0: upkeep.v1.AgentMsg.hello:type_name -> upkeep.v1.Hello
-	19, // 1: upkeep.v1.AgentMsg.lease:type_name -> upkeep.v1.LeaseMsg
-	6,  // 2: upkeep.v1.AgentMsg.answer:type_name -> upkeep.v1.Answer
-	8,  // 3: upkeep.v1.AgentMsg.runs:type_name -> upkeep.v1.RunMsgs
-	14, // 4: upkeep.v1.AgentMsg.status:type_name -> upkeep.v1.AgentStatus
-	13, // 5: upkeep.v1.ServerMsg.welcome:type_name -> upkeep.v1.Welcome
-	19, // 6: upkeep.v1.ServerMsg.lease:type_name -> upkeep.v1.LeaseMsg
-	5,  // 7: upkeep.v1.ServerMsg.request:type_name -> upkeep.v1.JobRequest
-	7,  // 8: upkeep.v1.ServerMsg.abort:type_name -> upkeep.v1.Abort
-	12, // 9: upkeep.v1.ServerMsg.ack:type_name -> upkeep.v1.Ack
+	20, // 1: upkeep.v1.AgentMsg.lease:type_name -> upkeep.v1.LeaseMsg
+	7,  // 2: upkeep.v1.AgentMsg.answer:type_name -> upkeep.v1.Answer
+	9,  // 3: upkeep.v1.AgentMsg.runs:type_name -> upkeep.v1.RunMsgs
+	15, // 4: upkeep.v1.AgentMsg.status:type_name -> upkeep.v1.AgentStatus
+	14, // 5: upkeep.v1.ServerMsg.welcome:type_name -> upkeep.v1.Welcome
+	20, // 6: upkeep.v1.ServerMsg.lease:type_name -> upkeep.v1.LeaseMsg
+	6,  // 7: upkeep.v1.ServerMsg.request:type_name -> upkeep.v1.JobRequest
+	8,  // 8: upkeep.v1.ServerMsg.abort:type_name -> upkeep.v1.Abort
+	13, // 9: upkeep.v1.ServerMsg.ack:type_name -> upkeep.v1.Ack
 	3,  // 10: upkeep.v1.Hello.config:type_name -> upkeep.v1.AgentConfig
 	4,  // 11: upkeep.v1.AgentConfig.jobs:type_name -> upkeep.v1.JobInfo
-	9,  // 12: upkeep.v1.RunMsgs.msgs:type_name -> upkeep.v1.RunMsg
-	10, // 13: upkeep.v1.RunMsg.event:type_name -> upkeep.v1.RunEvent
-	11, // 14: upkeep.v1.RunMsg.line:type_name -> upkeep.v1.OutputLine
-	15, // 15: upkeep.v1.AgentStatus.blocked:type_name -> upkeep.v1.Blocked
-	16, // 16: upkeep.v1.AgentStatus.reboot:type_name -> upkeep.v1.PendingReboot
-	17, // 17: upkeep.v1.AgentStatus.lease:type_name -> upkeep.v1.LeaseState
-	18, // 18: upkeep.v1.AgentStatus.certificates:type_name -> upkeep.v1.CertExpiry
-	0,  // 19: upkeep.v1.Upkeep.Session:input_type -> upkeep.v1.AgentMsg
-	1,  // 20: upkeep.v1.Upkeep.Session:output_type -> upkeep.v1.ServerMsg
-	20, // [20:21] is the sub-list for method output_type
-	19, // [19:20] is the sub-list for method input_type
-	19, // [19:19] is the sub-list for extension type_name
-	19, // [19:19] is the sub-list for extension extendee
-	0,  // [0:19] is the sub-list for field type_name
+	5,  // 12: upkeep.v1.JobInfo.steps:type_name -> upkeep.v1.JobStep
+	10, // 13: upkeep.v1.RunMsgs.msgs:type_name -> upkeep.v1.RunMsg
+	11, // 14: upkeep.v1.RunMsg.event:type_name -> upkeep.v1.RunEvent
+	12, // 15: upkeep.v1.RunMsg.line:type_name -> upkeep.v1.OutputLine
+	16, // 16: upkeep.v1.AgentStatus.blocked:type_name -> upkeep.v1.Blocked
+	17, // 17: upkeep.v1.AgentStatus.reboot:type_name -> upkeep.v1.PendingReboot
+	18, // 18: upkeep.v1.AgentStatus.lease:type_name -> upkeep.v1.LeaseState
+	19, // 19: upkeep.v1.AgentStatus.certificates:type_name -> upkeep.v1.CertExpiry
+	0,  // 20: upkeep.v1.Upkeep.Session:input_type -> upkeep.v1.AgentMsg
+	1,  // 21: upkeep.v1.Upkeep.Session:output_type -> upkeep.v1.ServerMsg
+	21, // [21:22] is the sub-list for method output_type
+	20, // [20:21] is the sub-list for method input_type
+	20, // [20:20] is the sub-list for extension type_name
+	20, // [20:20] is the sub-list for extension extendee
+	0,  // [0:20] is the sub-list for field type_name
 }
 
 func init() { file_upkeep_v1_upkeep_proto_init() }
@@ -1755,7 +1831,7 @@ func file_upkeep_v1_upkeep_proto_init() {
 		(*ServerMsg_Abort)(nil),
 		(*ServerMsg_Ack)(nil),
 	}
-	file_upkeep_v1_upkeep_proto_msgTypes[9].OneofWrappers = []any{
+	file_upkeep_v1_upkeep_proto_msgTypes[10].OneofWrappers = []any{
 		(*RunMsg_Event)(nil),
 		(*RunMsg_Line)(nil),
 	}
@@ -1765,7 +1841,7 @@ func file_upkeep_v1_upkeep_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_upkeep_v1_upkeep_proto_rawDesc), len(file_upkeep_v1_upkeep_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   20,
+			NumMessages:   21,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

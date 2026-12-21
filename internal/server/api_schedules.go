@@ -18,6 +18,7 @@ import (
 //	PUT  /api/v1/schedules                           a new document: {"revision": N, "schedules": [...], "reason": "..."}
 //	GET  /api/v1/schedules/changes                   who changed the schedules, when, why and what, the latest first
 //	GET  /api/v1/schedules/{name}/runs               a schedule's runs, the latest first, with each agent's turn
+//	GET  /api/v1/schedules/{name}/runs/{n}           one of them, and beside it the agents' runs, with their steps
 //	POST /api/v1/schedules/{name}/run                start a run now: {"reason": "..."}
 //	POST /api/v1/schedules/{name}/runs/{n}/stop      stop a run: the agents that run finish, and no other starts; again,
 //	                                                 stop waiting for them, each lost
@@ -40,6 +41,7 @@ func (s *Server) handleSchedules(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/v1/schedules", s.allow("operator", s.apiPutSchedules))
 	mux.HandleFunc("GET /api/v1/schedules/changes", s.allow("viewer", s.apiChanges))
 	mux.HandleFunc("GET /api/v1/schedules/{name}/runs", s.allow("viewer", s.apiSchedRuns))
+	mux.HandleFunc("GET /api/v1/schedules/{name}/runs/{n}", s.allow("viewer", s.apiSchedRun))
 	mux.HandleFunc("POST /api/v1/schedules/{name}/run", s.allow("operator", s.apiRunNow))
 	mux.HandleFunc("POST /api/v1/schedules/{name}/runs/{n}/stop", s.allow("operator", s.apiStop))
 	mux.HandleFunc("POST /api/v1/schedules/{name}/pause", s.allow("operator", s.apiPause(true)))
@@ -50,6 +52,16 @@ func (s *Server) handleSchedules(mux *http.ServeMux) {
 
 func (s *Server) apiSchedules(w http.ResponseWriter, _ *http.Request, _ caller) {
 	doc, status := s.sched.status()
+	for i := range status {
+		r, err := s.store.LastSchedRun(status[i].Name)
+		if err != nil {
+			fail(w, http.StatusInternalServerError, "the schedules' runs can't be read: "+err.Error())
+			return
+		}
+		if r != nil {
+			status[i].Last = &LastSchedRun{N: r.N, Ended: r.Ended, Result: r.Result, Summary: r.Summary}
+		}
+	}
 	reply(w, http.StatusOK, map[string]any{"revision": doc.Revision, "time_zone": s.zone, "schedules": doc.Schedules,
 		"status": status, "warnings": s.sched.warnings()})
 }
@@ -134,6 +146,49 @@ func (s *Server) apiSchedRuns(w http.ResponseWriter, r *http.Request, _ caller) 
 		return
 	}
 	reply(w, http.StatusOK, map[string]any{"time_zone": s.zone, "runs": runs})
+}
+
+// apiSchedRun gives one of a schedule's runs, and beside it the agents' runs that it started, each with its steps.
+func (s *Server) apiSchedRun(w http.ResponseWriter, r *http.Request, _ caller) {
+	name := r.PathValue("name")
+	n, err := strconv.ParseInt(r.PathValue("n"), 10, 64)
+	if !scheduleName.MatchString(name) || err != nil || n < 1 {
+		fail(w, http.StatusNotFound, "a schedule's run is a schedule's name and a number, from 1")
+		return
+	}
+	run, err := s.store.SchedRun(name, n)
+	s.sched.mu.Lock() // a run that goes on, as it is now
+	if g := s.sched.going[name]; g != nil && g.run.N == n {
+		run, err = clone(g.run), nil
+	}
+	s.sched.mu.Unlock()
+	runs := []RunInfo{}
+	if err == nil && run != nil {
+		for _, t := range run.Agents {
+			if t.Run == "" {
+				continue
+			}
+			info, found, ferr := s.store.Run(t.Agent, t.Run)
+			if err = ferr; err != nil {
+				break
+			}
+			if found { // else its first messages are on their way
+				info.Agent, info.Job = t.Agent, jobOf(t.Run)
+				runs = append(runs, info)
+			}
+		}
+	}
+	if err == nil {
+		err = s.store.Detail(runs)
+	}
+	switch {
+	case err != nil:
+		fail(w, http.StatusInternalServerError, "the run can't be read: "+err.Error())
+	case run == nil:
+		fail(w, http.StatusNotFound, fmt.Sprintf("schedule %s has no run #%d", name, n))
+	default:
+		reply(w, http.StatusOK, map[string]any{"time_zone": s.zone, "run": run, "runs": runs})
+	}
 }
 
 func clone(r *SchedRun) *SchedRun {

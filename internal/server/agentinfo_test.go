@@ -2,7 +2,9 @@ package server
 
 import (
 	"bytes"
+	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,7 +15,8 @@ import (
 func goodConfig() *upkeepv1.AgentConfig {
 	return &upkeepv1.AgentConfig{Group: "lb", Members: []string{"a.example.com", "b.example.com"}, BootTimeoutMs: 600000,
 		TimeZone: "Europe/Copenhagen", Jobs: []*upkeepv1.JobInfo{
-			{Name: "patch", Remote: true, Lease: true, Reboot: true, RemoteWindow: "01:00-05:00", RemoteMinIntervalMs: 16 * 3600000},
+			{Name: "patch", Remote: true, Lease: true, Reboot: true, RemoteWindow: "01:00-05:00", RemoteMinIntervalMs: 16 * 3600000,
+				Steps: []*upkeepv1.JobStep{{Name: "pre-check"}, {Name: "patch", Lease: true}, {Name: "reboot", Lease: true, Reboot: "if_requested"}}},
 			{Name: "find-updates", Remote: true},
 		}}
 }
@@ -31,6 +34,10 @@ func TestAgentConfig(t *testing.T) {
 		c.job("find-updates").Lease || c.job("nope") != nil {
 		t.Errorf("read %+v", c)
 	}
+	if want := []JobStep{{Name: "pre-check"}, {Name: "patch", Lease: true}, {Name: "reboot", Lease: true, Reboot: "if_requested"}}; !slices.Equal(c.job("patch").Steps, want) ||
+		c.job("find-updates").Steps != nil {
+		t.Errorf("steps %+v", c.Jobs)
+	}
 	if c, err := agentConfig(nil, "v1.1", now); c != nil || err != nil {
 		t.Errorf("an older agent: %v, %v", c, err)
 	}
@@ -40,17 +47,25 @@ func TestAgentConfig(t *testing.T) {
 		t.Errorf("an agent without a group: %v", err)
 	}
 	for want, change := range map[string]func(c *upkeepv1.AgentConfig){
-		"a group whose name isn't one":        func(c *upkeepv1.AgentConfig) { c.Group = "LB" },
-		"fewer than two members":              func(c *upkeepv1.AgentConfig) { c.Members = c.Members[:1] },
-		"members without a group":             func(c *upkeepv1.AgentConfig) { c.Group = "" },
-		"a member listed twice":               func(c *upkeepv1.AgentConfig) { c.Members = []string{"a", "b", "a"} },
-		"a member whose name isn't one":       func(c *upkeepv1.AgentConfig) { c.Members = []string{"a", "b\n"} },
-		"more than 256 members":               func(c *upkeepv1.AgentConfig) { c.Members = make([]string, 257) },
-		"a boot_timeout that isn't one":       func(c *upkeepv1.AgentConfig) { c.BootTimeoutMs = 0 },
-		"a job whose name isn't one":          func(c *upkeepv1.AgentConfig) { c.Jobs[1].Name = "Find" },
-		"job patch twice":                     func(c *upkeepv1.AgentConfig) { c.Jobs[1].Name = "patch" },
-		"job patch: a remote_limit.window":    func(c *upkeepv1.AgentConfig) { c.Jobs[0].RemoteWindow = "1:00-5:00" },
-		"job patch: a remote_limit.min_inter": func(c *upkeepv1.AgentConfig) { c.Jobs[0].RemoteMinIntervalMs = -1 },
+		"a group whose name isn't one":         func(c *upkeepv1.AgentConfig) { c.Group = "LB" },
+		"fewer than two members":               func(c *upkeepv1.AgentConfig) { c.Members = c.Members[:1] },
+		"members without a group":              func(c *upkeepv1.AgentConfig) { c.Group = "" },
+		"a member listed twice":                func(c *upkeepv1.AgentConfig) { c.Members = []string{"a", "b", "a"} },
+		"a member whose name isn't one":        func(c *upkeepv1.AgentConfig) { c.Members = []string{"a", "b\n"} },
+		"more than 256 members":                func(c *upkeepv1.AgentConfig) { c.Members = make([]string, 257) },
+		"a boot_timeout that isn't one":        func(c *upkeepv1.AgentConfig) { c.BootTimeoutMs = 0 },
+		"a job whose name isn't one":           func(c *upkeepv1.AgentConfig) { c.Jobs[1].Name = "Find" },
+		"job patch twice":                      func(c *upkeepv1.AgentConfig) { c.Jobs[1].Name = "patch" },
+		"job patch: a remote_limit.window":     func(c *upkeepv1.AgentConfig) { c.Jobs[0].RemoteWindow = "1:00-5:00" },
+		"job patch: a remote_limit.min_inter":  func(c *upkeepv1.AgentConfig) { c.Jobs[0].RemoteMinIntervalMs = -1 },
+		"job patch: a step whose name isn't":   func(c *upkeepv1.AgentConfig) { c.Jobs[0].Steps[0].Name = "<b>" },
+		"job patch: step patch twice":          func(c *upkeepv1.AgentConfig) { c.Jobs[0].Steps[0].Name = "patch" },
+		"job patch: step reboot reboots in a ": func(c *upkeepv1.AgentConfig) { c.Jobs[0].Steps[2].Reboot = "now" },
+		"more than 1024 steps": func(c *upkeepv1.AgentConfig) {
+			for i := range 1022 {
+				c.Jobs[1].Steps = append(c.Jobs[1].Steps, &upkeepv1.JobStep{Name: fmt.Sprint("s", i)})
+			}
+		},
 		"more than 256 jobs": func(c *upkeepv1.AgentConfig) {
 			for range 256 {
 				c.Jobs = append(c.Jobs, &upkeepv1.JobInfo{Name: "x"})

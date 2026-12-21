@@ -95,7 +95,7 @@ func TestRunsOnTheWire(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(runs, id.String()), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	at := time.Unix(1_800_000_000, 0)
+	at := time.Unix(1_797_000_000, 0) // before the server's clock, which it would keep a later one to
 	o.Event(jobs.Event{Run: id, At: at, Text: "started, asked for by the Upkeep server, for kabs", By: "the Upkeep server, for kabs"})
 	o.Output(id, 1, runner.Line{Text: "Installing 3 packages", Next: 22, At: at})
 	o.Output(id, 1, runner.Line{Text: "Installing 3 packages", Next: 22, At: at}) // again, after a restart
@@ -376,7 +376,7 @@ func TestPeopleOnTheWire(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(runs, id.String()), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	at := time.Unix(1_800_000_000, 0)
+	at := time.Unix(1_797_000_000, 0) // before the server's clock, which it would keep a later one to
 	o.Event(jobs.Event{Run: id, At: at, Text: "started, asked for by the Upkeep server, for kabs"})
 	followed := make(chan []byte)
 	go func() {
@@ -391,9 +391,9 @@ func TestPeopleOnTheWire(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the follow never ended")
 	}
-	want := `{"n":1,"at":1800000000000,"text":"started, asked for by the Upkeep server, for kabs"}` + "\n" +
-		`{"n":2,"at":1800000000000,"command":1,"text":"Complete!"}` + "\n" +
-		`{"n":3,"at":1800000000000,"text":"patch #1 succeeded","result":"succeeded"}` + "\n"
+	want := `{"n":1,"at":1797000000000,"text":"started, asked for by the Upkeep server, for kabs"}` + "\n" +
+		`{"n":2,"at":1797000000000,"command":1,"text":"Complete!"}` + "\n" +
+		`{"n":3,"at":1797000000000,"text":"patch #1 succeeded","result":"succeeded"}` + "\n"
 	if string(got) != want {
 		t.Errorf("followed:\n%s\nwant:\n%s", got, want)
 	}
@@ -403,7 +403,7 @@ func TestPeopleOnTheWire(t *testing.T) {
 	}
 	// From the middle; a run that the server doesn't have; a name that isn't a run's.
 	if got := call("view-secret", "GET", "/api/v1/agents/a.example.com/runs/patch-1/messages?from=3&follow=1", "", 200); string(got) !=
-		`{"n":3,"at":1800000000000,"text":"patch #1 succeeded","result":"succeeded"}`+"\n" {
+		`{"n":3,"at":1797000000000,"text":"patch #1 succeeded","result":"succeeded"}`+"\n" {
 		t.Errorf("from 3: %s", got)
 	}
 	call("view-secret", "GET", "/api/v1/agents/a.example.com/runs/patch-9/messages", "", 404)
@@ -492,7 +492,7 @@ func TestSchedulesOnTheWire(t *testing.T) {
 		t.Fatalf("run now: %s", got)
 	}
 	eventually(t, "the agent was asked for patch", func() bool { return f.lastSeq() == 1 })
-	at := time.Unix(1_800_000_000, 0)
+	at := time.Unix(1_797_000_000, 0) // before the server's clock, which it would keep a later one to
 	tell := func(id runner.RunID, result jobs.Result, unblocks *runner.RunID) {
 		t.Helper()
 		if err := os.MkdirAll(filepath.Join(runs, id.String()), 0o700); err != nil {

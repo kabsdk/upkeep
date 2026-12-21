@@ -5,22 +5,33 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Upkeep</title>
 <link rel="icon" href="data:,">
+<link rel="preload" href="/manrope.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/page.css">
 <script src="/page.js" defer></script>
 </head>
 <body>
-<aside class="rail">
+<header class="rail">
   <a class="brand" href="#/agents">Upkeep</a>
-  <nav aria-label="Lists">
-    <a href="#/agents" data-nav="agents">Agents <i id="n-agents"></i></a>
-    <a href="#/groups" data-nav="groups">Groups <i id="n-groups"></i></a>
-  </nav>
+  <div id="rail" hidden>
+    <button class="sbtn" type="button" data-act="find"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>Search<kbd>/</kbd></button>
+    <nav aria-label="Main">
+      <a href="#/agents" data-nav="agents">Agents<i id="n-agents"></i></a>
+      <a href="#/groups" data-nav="groups">Groups<i id="n-groups"></i></a>
+      <a href="#/schedules" data-nav="schedules">Schedules<i id="n-schedules"></i></a>
+      <a href="#/activity" data-nav="activity">Activity</a>
+    </nav>
+  </div>
   <p class="stale" id="stale" role="status" hidden></p>
   <div class="foot" id="who" hidden>
+    <a href="#/server" id="up"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.8"/></svg>Server up</a>
     <span id="who-name"></span>
     <form method="post" action="/sign-out"><button type="submit">Sign out</button></form>
   </div>
-</aside>
-<main id="main" aria-live="polite"></main>
+</header>
+<main id="main"></main>
+<dialog id="pal" aria-label="Search">
+  <input id="pal-q" type="text" placeholder="Search agents, groups, schedules and runs" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="pal-r" aria-label="Search">
+  <div id="pal-r" role="listbox" aria-label="Found"></div>
+</dialog>
 </body>
 </html>

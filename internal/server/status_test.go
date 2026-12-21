@@ -147,7 +147,7 @@ func TestAgentStatus(t *testing.T) {
 		t.Errorf("b: %+v", x)
 	}
 	if x, y := got["c"], got["e"]; x.Status != "config differs" || y.Status != "config differs" || x.DiffersIn != "db" ||
-		!strings.Contains(x.StateUnknown, "hasn't said what its state is") || got["a"].StateUnknown != "" {
+		!strings.Contains(x.StateUnknown, "hasn't said it since it connected") || got["a"].StateUnknown != "" {
 		t.Errorf("c: %+v, e: %+v", x, y)
 	}
 	if x := got["d"]; x.Status != "online" || x.DownSince != 0 {

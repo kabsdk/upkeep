@@ -1,11 +1,13 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -304,7 +306,11 @@ func (s *scheduler) due() {
 func (s *scheduler) missed(sc Schedule, start time.Time, why string) {
 	s.log.Info(fmt.Sprintf("schedule %s didn't start at %s: %s", sc.Name, start.In(s.loc).Format("2006-01-02 15:04"), why),
 		"schedule", sc.Name)
-	s.state(sc.Name).Missed = &Missed{Start: start.UnixMilli(), Why: why}
+	st := s.state(sc.Name)
+	st.Missed = &Missed{Start: start.UnixMilli(), Why: why}
+	if st.Paused == nil && st.Blocked == nil { // else it is as meant, each night
+		s.note(Entry{At: start.UnixMilli(), Kind: actAlert, Text: "didn't start: " + why, Schedule: sc.Name})
+	}
 	s.saveState(sc.Name)
 }
 
@@ -324,6 +330,14 @@ func (s *scheduler) saveState(name string) {
 	if err := s.st.SaveState(name, s.state(name)); err != nil {
 		s.log.Warn(fmt.Sprintf("can't keep the state of schedule %s on the disk; the server knows it until it stops", name),
 			"schedule", name, "error", err)
+	}
+}
+
+// note keeps what a person did with a schedule, or what happened to it, for the page's activity feed, beside the journal.
+func (s *scheduler) note(e Entry) {
+	e.At = cmp.Or(e.At, s.now().UnixMilli())
+	if err := s.st.SaveEntry(e); err != nil {
+		s.log.Warn("can't keep what happened for the page's activity: "+err.Error(), "schedule", e.Schedule, "what", e.Text)
 	}
 }
 
@@ -366,6 +380,9 @@ func (s *scheduler) begin(sc Schedule, by, reason string, until time.Time) *Sche
 	}
 	s.log.Info(fmt.Sprintf("schedule %s's run #%d started %s: %s on %d agents", sc.Name, r.N, who, sc.Job, len(r.Agents)),
 		"schedule", sc.Name, "run", r.N, "by", by, "reason", reason)
+	if by != "" {
+		s.note(Entry{Kind: actPerson, Text: "ran the schedule now", By: by, Reason: reason, Schedule: sc.Name, N: r.N})
+	}
 	for _, n := range notes {
 		s.log.Warn(fmt.Sprintf("schedule %s's run #%d: %s", sc.Name, r.N, n), "schedule", sc.Name, "run", r.N)
 	}
@@ -635,6 +652,7 @@ func (s *scheduler) block(r *SchedRun, f Failure) {
 		st.Blocked = &Block{At: s.now().UnixMilli(), Run: r.N}
 		s.log.Warn(fmt.Sprintf("schedule %s is blocked, and starts no run until %s succeeds on %s, or a person resumes it anyway: %s",
 			r.Schedule, r.Settings.Job, f.Agent, f.Why), "schedule", r.Schedule, "run", r.N, "agent", f.Agent)
+		s.note(Entry{Kind: actAlert, Text: "blocked: " + f.Why, Agent: f.Agent, Run: f.Run, Schedule: r.Schedule, N: r.N})
 	}
 	if !slices.ContainsFunc(st.Blocked.Failed, func(x Failure) bool { return x.Agent == f.Agent }) {
 		st.Blocked.Failed = append(st.Blocked.Failed, f)
@@ -680,6 +698,7 @@ func (s *scheduler) finish(g *going) {
 	s.saveRun(r)
 	s.log.Info(fmt.Sprintf("schedule %s's run #%d ended: %s: %s", r.Schedule, r.N, r.Result, r.Summary), "schedule", r.Schedule,
 		"run", r.N, "result", r.Result)
+	s.note(Entry{Kind: actRun, Text: r.Summary, By: r.By, Schedule: r.Schedule, N: r.N, Result: r.Result})
 }
 
 // succeeded clears what a job's success on an agent clears: that agent's part of each block of a schedule of the job. A
@@ -710,6 +729,7 @@ func (s *scheduler) succeeded(agent, job, run string, marks bool) {
 			st.Blocked = nil
 			s.log.Info(fmt.Sprintf("schedule %s is no longer blocked: %s succeeded on %s", sc.Name, run, agent), "schedule", sc.Name,
 				"agent", agent, "agent_run", run)
+			s.note(Entry{Kind: actAlert, Text: "no longer blocked: the job succeeded", Agent: agent, Run: run, Schedule: sc.Name})
 		}
 		s.saveState(sc.Name)
 	}
@@ -830,9 +850,11 @@ func (s *scheduler) pause(name string, pause bool, by, reason string) error {
 	case pause:
 		st.Paused = &Action{At: s.now().UnixMilli(), By: by, Reason: reason}
 		s.log.Info(fmt.Sprintf("%s paused schedule %s", by, name), "schedule", name, "by", by, "reason", reason)
+		s.note(Entry{Kind: actPerson, Text: "paused the schedule", By: by, Reason: reason, Schedule: name})
 	default:
 		st.Paused = nil
 		s.log.Info(fmt.Sprintf("%s resumed schedule %s", by, name), "schedule", name, "by", by, "reason", reason)
+		s.note(Entry{Kind: actPerson, Text: "resumed the schedule", By: by, Reason: reason, Schedule: name})
 	}
 	s.saveState(name)
 	return nil
@@ -860,6 +882,7 @@ func (s *scheduler) resumeAnyway(name, by, reason string) error {
 	s.saveState(name)
 	s.log.Info(fmt.Sprintf("%s resumed schedule %s anyway, which the failure on %s had blocked", by, name, agents),
 		"schedule", name, "by", by, "reason", reason)
+	s.note(Entry{Kind: actPerson, Text: "resumed the schedule anyway, blocked by " + agents, By: by, Reason: reason, Schedule: name})
 	return nil
 }
 
@@ -940,6 +963,7 @@ func (s *scheduler) stop(name string, n int64, by, reason string) (string, error
 		}
 		s.saveRun(g.run)
 		s.log.Info(fmt.Sprintf("%s stopped schedule %s's run #%d", by, name, n), "schedule", name, "run", n, "by", by, "reason", reason)
+		s.note(Entry{Kind: actPerson, Text: "stopped the schedule's run", By: by, Reason: reason, Schedule: name, N: n})
 		poke(g)
 		return "the agents that run finish, and no other starts; stop it again to stop waiting for them", nil
 	case g.forgot != "":
@@ -955,6 +979,8 @@ func (s *scheduler) stop(name string, n int64, by, reason string) (string, error
 	close(g.forget)
 	s.log.Warn(fmt.Sprintf("%s stopped waiting for %s in schedule %s's run #%d; each is lost", by, strings.Join(running, ", "), name, n),
 		"schedule", name, "run", n, "by", by, "reason", reason)
+	s.note(Entry{Kind: actPerson, Text: "stopped waiting for " + pick(len(running) == 0, "its agents", strings.Join(running, ", ")), By: by,
+		Reason: reason, Schedule: name, N: n})
 	return fmt.Sprintf("the server no longer waits for %s: each is lost, which counts as a failure, and its run goes on on the "+
 		"machine", pick(len(running) == 0, "the agents that it asks", strings.Join(running, ", "))), nil
 }
@@ -992,6 +1018,16 @@ type ScheduleStatus struct {
 	Going     int64   `json:"going,omitempty"`  // the number of its run that goes on
 	Runs      int64   `json:"runs"`             // the number of its last run
 	LastStart int64   `json:"last_start,omitempty"`
+	// Its latest run that has ended, as the API gives it.
+	Last *LastSchedRun `json:"last,omitempty"`
+}
+
+// LastSchedRun is how a schedule's latest run ended.
+type LastSchedRun struct {
+	N       int64  `json:"n"`
+	Ended   int64  `json:"ended"`
+	Result  string `json:"result"`
+	Summary string `json:"summary"`
 }
 
 // status is the document, and what goes on with each schedule.
@@ -1020,6 +1056,59 @@ func (s *scheduler) status() (Document, []ScheduleStatus) {
 		}
 	}
 	return s.doc, all
+}
+
+// NextRun is when a schedule next starts one of an agent's jobs, or why it doesn't (decision 49).
+type NextRun struct {
+	Schedule string `json:"schedule"`
+	Job      string `json:"job"`
+	Lease    bool   `json:"lease,omitempty"` // the job needs the lease on this agent: it can take the machine down
+	At       int64  `json:"at,omitempty"`    // Unix milliseconds of the schedule's next start
+	Off      string `json:"off,omitempty"`   // paused or blocked, while the schedule starts nothing
+	Waits    int64  `json:"waits,omitempty"` // the schedule's run that goes on, in which the agent waits for its turn
+}
+
+// nextRuns are each agent's next runs by the schedules, the soonest first, and those of schedules that are off last.
+func (s *scheduler) nextRuns() map[string][]NextRun {
+	k := s.f.view()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	all := map[string][]NextRun{}
+	for _, sc := range s.doc.Schedules {
+		st := s.states[sc.Name]
+		agents, _ := k.agents(sc)
+		for _, a := range agents {
+			n := NextRun{Schedule: sc.Name, Job: sc.Job}
+			if j := k.configs[a].job(sc.Job); j != nil {
+				n.Lease = j.Lease
+			}
+			if g := s.going[sc.Name]; g != nil && slices.ContainsFunc(g.run.Agents, func(t Turn) bool { return t.Agent == a && t.State == turnWaiting }) {
+				n.Waits = g.run.N
+			}
+			switch t := s.next[sc.Name]; {
+			case st != nil && st.Blocked != nil:
+				n.Off = "blocked"
+			case st != nil && st.Paused != nil:
+				n.Off = "paused"
+			case !t.IsZero():
+				n.At = t.UnixMilli()
+			}
+			all[a] = append(all[a], n)
+		}
+	}
+	rank := func(n NextRun) int64 {
+		switch {
+		case n.Waits > 0:
+			return 0
+		case n.At == 0:
+			return math.MaxInt64
+		}
+		return n.At
+	}
+	for _, l := range all {
+		slices.SortStableFunc(l, func(a, b NextRun) int { return cmp.Compare(rank(a), rank(b)) })
+	}
+	return all
 }
 
 // clip cuts s to at most n bytes, at a character's start.

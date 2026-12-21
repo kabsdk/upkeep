@@ -4,6 +4,17 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+- The page looks as the mockup does, and shows all of it that only looks (decision 49): a search from every page with
+  `/`; under each job its steps, its past runs and its next one; a run's steps, also those it hasn't come to; a group's
+  members as a board, with who has the lease, and its past runs; the schedules, each with its agents against its last
+  runs and a run's time line; Activity, with runs, connections, alerts and what people did; and the Upkeep server
+  itself. Still nothing that changes something. The font, Manrope, is in the program, under the SIL Open Font License
+  1.1, which goes with it. The agent now tells the server the names of its jobs' steps, which need the lease and which
+  reboot. New in the API: `GET /api/v1/runs`, `/activity`, `/server` and `/schedules/{name}/runs/{n}`; runs come with
+  who asked, how they ended and their steps, agents with their `next` runs, their `jobs` and `never_connected`, and schedules with how their `last`
+  run ended; `GET /api/v1/agents/{agent}/runs` takes `?job=` and `?each=`. `upkeepctl agents` says "never connected" of an
+  agent that hasn't, and the times in an agent's messages name their zone. **On upgrade:** the server first. At its first start it makes two indexes in its database, which takes longer
+  the more output it has. An agent that isn't upgraded shows no steps under its jobs until it is.
 - Packages, `.rpm` and `.deb` (decision 48): `upkeep-agent`, `upkeep-server`, `upkeepctl` and `upkeep-ca`, made with
   `make packages`. The first two have their systemd services and make their users. Installing starts nothing. An upgrade
   restarts what runs, and a job that is running carries on, also when it is the job that upgrades the agent. Removing

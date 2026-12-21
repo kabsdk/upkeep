@@ -71,8 +71,8 @@ func TestStartRemote(t *testing.T) {
 		m.Wait()
 		began := time.Now()
 		id := remote("limited")
-		no("limited", id.Title()+" began at "+began.UTC().Format(time.DateTime)+", and remote_limit.min_interval is 16h, so not before "+
-			began.UTC().Add(16*time.Hour).Format(time.DateTime)+" by this machine's clock")
+		no("limited", id.Title()+" began at "+began.UTC().Format(time.DateTime)+" UTC, and remote_limit.min_interval is 16h, so not before "+
+			began.UTC().Add(16*time.Hour).Format(time.DateTime)+" UTC by this machine's clock")
 		time.Sleep(15 * time.Hour)
 		no("limited", "remote_limit.min_interval is 16h")
 

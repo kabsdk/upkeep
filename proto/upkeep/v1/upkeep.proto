@@ -54,7 +54,7 @@ message AgentConfig {
   repeated JobInfo jobs = 3;   // in the order of their names
   int64 boot_timeout_ms = 4;   // reboot_limit.boot_timeout
   string time_zone = 5;        // the machine's, such as Europe/Copenhagen, for its windows
-  bool too_many = 6;           // it has more jobs or members than it tells, and nothing else is set
+  bool too_many = 6;           // it has more jobs, steps or members than it tells, and nothing else is set
 }
 
 // One of the agent's jobs, as far as the server's schedules need it.
@@ -65,6 +65,14 @@ message JobInfo {
   bool reboot = 4;                  // it has a step that reboots
   string remote_window = 5;         // remote_limit.window, such as 22:00-06:00, or empty for any time
   int64 remote_min_interval_ms = 6; // remote_limit.min_interval, or 0
+  repeated JobStep steps = 7;       // in their order, to show them (decision 49); an older agent tells of none
+}
+
+// One of a job's steps, for the page to show: its name, and never what it runs.
+message JobStep {
+  string name = 1;
+  bool lease = 2;    // lease: true
+  string reboot = 3; // if_requested or always, for one that reboots the machine; else empty
 }
 
 // Run a job, by name: there is no field for anything else. seq is the agent's last_seq and one; the same seq again gets
