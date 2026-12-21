@@ -396,11 +396,11 @@ func (e *Engine) unblock(by string, there func() bool) (runner.RunID, error) {
 	}
 	repair, after := "Let its last step with the lease be a check, with undo: none and retry, ", ""
 	if _, to := j.LeaseSteps(); to == 0 {
-		repair, after = "Give it a last step that checks the machine, with lease: true, undo: none and retry, ", ". Take the step out again afterwards"
+		repair, after = "Give the job a last step that checks the machine, with lease: true, undo: none and retry, ", ". Take the step out again afterwards"
 	}
 	switch {
 	case c != nil && *c == "" && j.ClosingCheck() < 0 && !e.lease.Alone() && e.neededLease(b.Run):
-		return none, refused("it was blocked by %s, which had the lease, and job %s has no closing check in the config that the agent runs with. "+
+		return none, refused("it was blocked by %s, which had the lease or may have had it, and job %s has no closing check in the config that the agent runs with. "+
 			"The machine is in a group, and the next member would go down while nothing has checked this one. "+repair+again+after,
 			b.Run.Title(), b.Run.Job, agentconfig.DefaultPath)
 	case c == nil && j.ClosingCheck() < 0:

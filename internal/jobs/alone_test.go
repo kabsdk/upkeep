@@ -404,8 +404,8 @@ func TestUnblockNeedsACheckInAGroup(t *testing.T) {
 		one.Wait()
 		one.ended(id, Blocked, "nothing checked the machine: "+noCheck, "pre-check pre-check patch")
 		_, err := one.Unblock("root", here)
-		refuses(t, err, "it was blocked by patch #1, which had the lease, and job patch has no closing check in the config that the agent runs with")
-		refuses(t, err, "Give it a last step that checks the machine, with lease: true")
+		refuses(t, err, "it was blocked by patch #1, which had the lease or may have had it, and job patch has no closing check in the config that the agent runs with")
+		refuses(t, err, "Give the job a last step that checks the machine, with lease: true")
 		one.has("for patch #1")
 		one.down()
 		grouped.Jobs["patch"] = job

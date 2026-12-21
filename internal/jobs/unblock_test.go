@@ -274,7 +274,7 @@ func TestUnblockUnreadable(t *testing.T) {
 					refuses(t, err, "Let its last step with the lease be a check, with undo: none and retry, in /etc/upkeep/agent.yaml")
 					j.Steps[3].Undo, j.Steps[3].Retry = agentconfig.UndoNone, check.Retry
 				case c.forget:
-					refuses(t, err, "Give it a last step that checks the machine, with lease: true, undo: none and retry, in /etc/upkeep/agent.yaml")
+					refuses(t, err, "Give the job a last step that checks the machine, with lease: true, undo: none and retry, in /etc/upkeep/agent.yaml")
 					refuses(t, err, "sudo upkeep unblock. Take the step out again afterwards")
 					check.Name, check.Undo, check.Run = "healthy", agentconfig.UndoNone, agentconfig.Run{{"/healthy"}}
 					j.Steps = append(j.Steps, &check)

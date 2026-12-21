@@ -576,8 +576,9 @@ shared checks, and the lease is over if they pass:
   become the last step with the lease mustn't run as the check.
 - Only if the job had no closing check when it blocked the agent is it unblocked
   unchecked, at once, and its run says so. If the config has one by now, that
-  runs. In a group, a run that had steps with the lease isn't unblocked unchecked:
-  the unblock is refused until the job has a closing check.
+  runs. In a group, a run that had steps with the lease, or that can't be read any
+  more, isn't unblocked unchecked: the unblock is refused until the job has a
+  closing check.
 - If `agent.json` was lost, and the run can't be read, nobody knows. Then any
   closing check in the config will do, and without one the unblock is refused.
 - It is a run of its own, such as `patch #16`, with that check as its only step
