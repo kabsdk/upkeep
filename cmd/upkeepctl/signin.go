@@ -78,7 +78,6 @@ func signIn(stdin io.Reader, stdout, stderr io.Writer) int {
 func (c *client) page() (string, error) {
 	once := *c.http
 	once.Timeout = 5 * time.Second // the server may be waiting for the sign-in provider
-	once.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := once.Get(c.base + "/sign-in")
 	if late := net.Error(nil); errors.As(err, &late) && late.Timeout() {
 		return c.base, nil

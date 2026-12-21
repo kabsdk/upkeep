@@ -423,6 +423,7 @@ func (in *signIn) make(key [32]byte, p person) (ended string) {
 		if found {
 			ended = in.sessions[at].name
 			delete(in.sessions, at)
+			in.endOf(at, nil) // they are no good without it, and would count as the person's
 		}
 	}
 	mine := 0

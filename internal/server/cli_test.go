@@ -225,3 +225,33 @@ func TestCodesEnd(t *testing.T) {
 	}
 	pp.expectLog("ended a session of kabs, the oldest")
 }
+
+// A session of the page that is ended for being the oldest takes those of upkeepctl along. Left behind, they were no good but counted
+// among the person's, so that the next sign-in ended a good one.
+func TestOldestEndsUpkeepctl(t *testing.T) {
+	pp := newPeople(t, "a.example.com")
+	page := func() *http.Cookie {
+		pp.wait(time.Second)
+		resp, _ := pp.signIn(map[string]any{"preferred_username": "kabs", "groups": []string{"staff"}}, nil, nil)
+		return cookie(resp, sessionCookie)
+	}
+	first, second := page(), page()
+	var token string
+	for range perPerson - 2 {
+		pp.wait(time.Second)
+		token = pp.cliSignIn(first)
+	}
+	third := page() // one too many: ends the first
+	if n := len(pp.srv.in.sessions); n != 2 {
+		t.Errorf("%d sessions are kept, and 2 are good", n)
+	}
+	if status, _ := pp.ask("GET", "/api/v1/me", "", bearer(token)); status != http.StatusUnauthorized {
+		t.Errorf("upkeepctl, after its page's session: %d", status)
+	}
+	fourth := page()
+	for i, s := range []*http.Cookie{second, third, fourth} {
+		if status, _ := pp.ask("GET", "/api/v1/me", "", nil, s); status != 200 {
+			t.Errorf("session %d: %d", i+2, status)
+		}
+	}
+}

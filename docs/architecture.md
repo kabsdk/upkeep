@@ -1613,7 +1613,7 @@ log says which person or token asked, for what and why. The page is at `/`, its 
 `POST /api/v1/sign-in` and `{"code": "..."}`, without a token: it answers with a `token` for `Authorization: Bearer`, the
 `name`, the `role` and `until` when. The page gets the code with `POST /api/v1/sign-in/code`, for whoever is signed in to
 it, and `POST /api/v1/sign-out` ends what `upkeepctl` got
-([decision 54](decisions.md)).
+([decision 54](decisions.md)). `upkeepctl` follows no redirect, as its token would go along: it stops, and says where to.
 
 A change by somebody signed in to the page is a 403 with `"second_factor": true` until they have used a second
 factor in that session, and a 403 if it doesn't come from the page itself.

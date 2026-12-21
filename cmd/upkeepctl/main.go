@@ -255,8 +255,9 @@ func connect(base string) (*client, error) {
 	} else {
 		ca = "" // the system's CAs check it
 	}
-	return &client{base: base, ca: ca, http: &http.Client{Transport: &http.Transport{TLSClientConfig: cfg,
-		ResponseHeaderTimeout: 60 * time.Second}}}, nil
+	// No redirect is followed: the token, or a code, would go along to where it points.
+	return &client{base: base, ca: ca, http: &http.Client{Transport: &http.Transport{TLSClientConfig: cfg, ResponseHeaderTimeout: 60 * time.Second},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }
 
 // readSecret reads the API token from a file that only its owner can read, as ssh reads a key.
@@ -306,6 +307,14 @@ func (c *client) do(method, path string, body io.Reader) (*http.Response, error)
 	}
 	if resp.StatusCode >= 300 {
 		defer resp.Body.Close()
+		if to, err := resp.Location(); err == nil && resp.StatusCode < 400 {
+			why := "Set UPKEEP_SERVER, or ~/.config/upkeep/server, to the server's own address"
+			if to.Host == req.URL.Host {
+				why = "Is a name in the command empty, or does a proxy in front of the server ask for a sign-in?"
+			}
+			return nil, fmt.Errorf("%s sends upkeepctl on to %q, and it doesn't go there: what it sends is for the Upkeep server only. %s",
+				c.base, to.Scheme+"://"+to.Host+to.EscapedPath(), why)
+		}
 		if c.mine && resp.StatusCode == http.StatusUnauthorized {
 			return nil, errEnded
 		}

@@ -997,7 +997,8 @@ patch01$ sudo systemctl enable --now upkeep-server</code></pre>
       root's, mode 0644, the key the <code>upkeep-server</code> user's, mode 0600, both copied in place rather than
       linked. The server reads them again within a minute of a change, and an expired one is shown until it is renewed,
       with a warning and an alert, while the server serves agents all the same. Or put a proxy with that certificate in front, which checks the server's with
-      the Upkeep CA. With <code>people.tls</code>, <code>upkeepctl</code> checks the port with the system's CAs: leave
+      the Upkeep CA. If <code>upkeepctl</code> goes through it, it mustn't answer with a redirect, to a sign-in of its own for
+      example: <code>upkeepctl</code> doesn't follow one, as its token would go along. With <code>people.tls</code>, <code>upkeepctl</code> checks the port with the system's CAs: leave
       <code>~/.config/upkeep/ca.pem</code> out, or it refuses the server and says so.</p>
     <p>The server checks the provider's certificate with the system's CAs. <code>issuer</code> is the provider's
       address exactly as it names itself, to the last slash. The groups are in the claim <code>groups</code>, unless

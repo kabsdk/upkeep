@@ -1933,7 +1933,7 @@ Decided by Claude, 21 December 2026, as the owner asked. It answers open questio
   who isn't signed in. `upkeepctl` reads it from stdin: an argument would be in the shell's history, and visible to others on
   the machine.
 - **What `upkeepctl` keeps** is a token in `~/.config/upkeep/session`, which only its owner can read, with the address of the server
-  that gave it. No other server is ever sent it. It is no cookie, and a cookie isn't one: each is taken only where it belongs.
+  that gave it. No other server is ever sent it, so `upkeepctl` follows no redirect. It is no cookie, and a cookie isn't one: each is taken only where it belongs.
 - **API tokens stay,** for scripts. `UPKEEP_TOKEN_FILE` comes before a sign-in, and a sign-in before `~/.config/upkeep/token`. A
   sign-in that has ended is an error, and `upkeepctl` doesn't go on with the API token: the log would have another name than the
   person thinks.

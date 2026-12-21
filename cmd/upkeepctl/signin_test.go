@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"encoding/pem"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -141,4 +142,40 @@ func TestSignIn(t *testing.T) {
 	}
 	os.Remove(file)
 	do(0, "", "sign-out")
+}
+
+// A token and a code are for the one server: upkeepctl follows no redirect, and says where it would have gone.
+func TestNoRedirect(t *testing.T) {
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		t.Errorf("another server got %s %s, %q, %q", r.Method, r.URL.Path, r.Header.Get("Authorization"), b)
+	}))
+	defer other.Close()
+	status, to := 0, other.URL
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/sign-in" {
+			http.Redirect(w, r, to+"/x?secret=1", status)
+		}
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("UPKEEP_SERVER", srv.URL)
+	t.Setenv("UPKEEP_TOKEN_FILE", filepath.Join(dir, "token"))
+	t.Setenv("UPKEEP_CA", filepath.Join(dir, "ca.pem"))
+	os.WriteFile(filepath.Join(dir, "token"), []byte("a-token\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "ca.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o644)
+	for _, status = range []int{301, 302, 303, 307, 308} {
+		for _, args := range [][]string{{"agents"}, {"sign-in"}} {
+			var out bytes.Buffer
+			if code := runWith(args, strings.NewReader("7k2m-0qxr-v9td\n"), &out, &out); code == 0 || !strings.Contains(out.String(), srv.URL+` sends upkeepctl on to "`+other.URL+`/x", and it doesn't go there`) || !strings.Contains(out.String(), "Set UPKEEP_SERVER") {
+				t.Errorf("%d, %v: exit %d: %s", status, args, code, &out)
+			}
+		}
+	}
+	to = "" // on the same server
+	var out bytes.Buffer
+	if code := runWith([]string{"agents"}, nil, &out, &out); code == 0 || !strings.Contains(out.String(), `"`+srv.URL+`/x"`) || !strings.Contains(out.String(), "Is a name in the command empty") {
+		t.Errorf("to another path: exit %d: %s", code, &out)
+	}
 }
