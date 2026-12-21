@@ -6,7 +6,7 @@ be handed over as it is, together with a copy of the repository.
 It has two parts: A, whether Upkeep works right when things go wrong, and B, whether its security holds. They can go to
 different reviewers. Give an AI model one part at a time, each in a new session, as both are too much for one.
 
-**What to review:** the whole program at commit `2ef2c8664dd36f28c57cd56417b74b06ec3f40ba` of the branch `dev`, not a change to it.
+**What to review:** the whole program at commit `1ed587c2ac803d9c04ab91da2448b8e8ebec4b8f` of the branch `dev`, not a change to it.
 
 ---
 
