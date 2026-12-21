@@ -1609,9 +1609,10 @@ log says which person or token asked, for what and why. The page is at `/`, its 
 | `POST /api/v1/schedules/{name}/pause`, `resume` | pause the schedule, or end its pause | operator |
 | `POST /api/v1/schedules/{name}/resume-anyway` | end its block without the job's success | operator |
 
-`upkeepctl` signs somebody in with `POST /api/v1/sign-in` and `{"code": "..."}`, without a token: it answers with a `token`
-for `Authorization: Bearer`, the `name`, the `role` and `until` when. The page gets the code with
-`POST /api/v1/sign-in/code`, for whoever is signed in to it, and `POST /api/v1/sign-out` ends what `upkeepctl` got
+`upkeepctl` learns the page's address from the redirect of `GET /sign-in`, and signs somebody in with
+`POST /api/v1/sign-in` and `{"code": "..."}`, without a token: it answers with a `token` for `Authorization: Bearer`, the
+`name`, the `role` and `until` when. The page gets the code with `POST /api/v1/sign-in/code`, for whoever is signed in to
+it, and `POST /api/v1/sign-out` ends what `upkeepctl` got
 ([decision 54](decisions.md)).
 
 A change by somebody signed in to the page is a 403 with `"second_factor": true` until they have used a second

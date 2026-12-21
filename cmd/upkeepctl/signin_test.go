@@ -14,7 +14,7 @@ import (
 
 // A sign-in is kept where only its owner can read it, is used before the API token, and says so when it has ended.
 func TestSignIn(t *testing.T) {
-	good := true
+	good, page := true, "https://sso.example.com/auth?client_id=upkeep" // to the provider: the page has the server's own name
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		who := r.Header.Get("Authorization")
 		switch r.Method + " " + r.URL.Path {
@@ -27,6 +27,13 @@ func TestSignIn(t *testing.T) {
 				return
 			}
 			w.Write([]byte(`{"token":"mine","name":"kabs","role":"operator","until":1798000000000}`))
+		case "GET /sign-in":
+			if page == "none" {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			w.Header().Set("Location", page)
+			w.WriteHeader(http.StatusFound)
 		case "POST /api/v1/sign-out":
 			if who == "Bearer mine" && good {
 				good = false
@@ -63,7 +70,24 @@ func TestSignIn(t *testing.T) {
 	if out := do(1, "wrong\n", "sign-in"); !strings.Contains(out, "the code isn't good") {
 		t.Errorf("a wrong code: %s", out)
 	}
-	do(1, "\n", "sign-in")
+	if out := do(1, "\n", "sign-in"); !strings.Contains(out, "On "+srv.URL+" choose Command line") {
+		t.Errorf("where to get a code: %s", out)
+	}
+	page = "https://upkeep.example.com/sign-in?moved=1&to=%2F"
+	if out := do(1, "\n", "sign-in"); !strings.Contains(out, "On https://upkeep.example.com choose Command line") {
+		t.Errorf("where to get a code, with the page at another address: %s", out)
+	}
+	for _, other := range []string{"https://sso.example.com/sign-in?client_id=upkeep", "http://upkeep.example.com/sign-in?moved=1", "https://x%C2%9B31m/sign-in?moved=1"} {
+		page = other
+		if out := do(1, "\n", "sign-in"); !strings.Contains(out, "On "+srv.URL+" choose Command line") {
+			t.Errorf("%s isn't the page: %s", other, out)
+		}
+	}
+	page = "none"
+	if out := do(1, "", "sign-in"); !strings.Contains(out, "nobody can sign in to this server") || strings.Contains(out, "choose") {
+		t.Errorf("a server without a sign-in: %s", out)
+	}
+	page = ""
 	do(1, "", "sign-in")
 	file := filepath.Join(dir, ".config", "upkeep", "session")
 	if _, err := os.Stat(file); err == nil {

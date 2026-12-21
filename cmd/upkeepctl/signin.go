@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -31,8 +33,12 @@ func signIn(stdin io.Reader, stdout, stderr io.Writer) int {
 	if file == "" {
 		return failed(errors.New("you have no home directory to keep the sign-in in"))
 	}
+	page, err := c.page()
+	if err != nil {
+		return failed(err)
+	}
 	// From stdin, and not as an argument, which others on this machine could read and the shell would keep.
-	fmt.Fprintf(stderr, "On %s choose Command line, and type the code that it shows: ", c.base)
+	fmt.Fprintf(stderr, "On %s choose Command line, and type the code that it shows: ", page)
 	code, err := bufio.NewReader(io.LimitReader(stdin, 1<<10)).ReadString('\n')
 	if code = strings.TrimSpace(code); code == "" {
 		fmt.Fprintln(stderr)
@@ -66,6 +72,30 @@ func signIn(stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	return 0
 }
+
+// page is where people open the page, which can be behind a proxy with a name of its own (people.sign_in.url): the server sends
+// a browser there that signs in at another one. An error is one that the code would meet too.
+func (c *client) page() (string, error) {
+	once := *c.http
+	once.Timeout = 5 * time.Second // the server may be waiting for the sign-in provider
+	once.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := once.Get(c.base + "/sign-in")
+	if late := net.Error(nil); errors.As(err, &late) && late.Timeout() {
+		return c.base, nil
+	} else if err != nil {
+		return "", c.unknownCA(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return "", errors.New("nobody can sign in to this server: its server.yaml has no people.sign_in. Use an API token")
+	}
+	if to, err := resp.Location(); err == nil && to.Scheme == "https" && to.Path == "/sign-in" && to.Query().Has("moved") && hostName.MatchString(to.Host) {
+		return "https://" + to.Host, nil
+	}
+	return c.base, nil
+}
+
+var hostName = regexp.MustCompile(`^[A-Za-z0-9.:\[\]-]+$`)
 
 func notEOF(err error) error {
 	if errors.Is(err, io.EOF) {

@@ -301,15 +301,8 @@ func (c *client) do(method, path string, body io.Reader) (*http.Response, error)
 		req.Header.Set("Content-Type", "application/json")
 	}
 	resp, err := c.http.Do(req)
-	if unknown := (x509.UnknownAuthorityError{}); err != nil && c.ca != "" && errors.As(err, &unknown) {
-		// The CA alone checks the server, so that no other can stand in for it; a server with people.tls has a certificate
-		// from another.
-		return nil, fmt.Errorf("%w: the server's certificate isn't from the CA in %s. If the server has people.tls, its "+
-			"certificate is from a CA that the system knows: remove %s, or set UPKEEP_CA to that CA's certificate. If the Upkeep "+
-			"CA was replaced, put the new one's certificate there", err, c.ca, c.ca)
-	}
 	if err != nil {
-		return nil, err
+		return nil, c.unknownCA(err)
 	}
 	if resp.StatusCode >= 300 {
 		defer resp.Body.Close()
@@ -330,6 +323,17 @@ func (c *client) do(method, path string, body io.Reader) (*http.Response, error)
 		return nil, errors.New(e.Error)
 	}
 	return resp, nil
+}
+
+// unknownCA says what to do about a certificate that isn't from the CA that this uses. The CA alone checks the server, so that no
+// other can stand in for it; a server with people.tls has a certificate from another.
+func (c *client) unknownCA(err error) error {
+	if unknown := (x509.UnknownAuthorityError{}); c.ca == "" || !errors.As(err, &unknown) {
+		return err
+	}
+	return fmt.Errorf("%w: the server's certificate isn't from the CA in %s. If the server has people.tls, its "+
+		"certificate is from a CA that the system knows: remove %s, or set UPKEEP_CA to that CA's certificate. If the Upkeep "+
+		"CA was replaced, put the new one's certificate there", err, c.ca, c.ca)
 }
 
 func (c *client) get(path string, v any) error {

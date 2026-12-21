@@ -6,8 +6,9 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 - **Sign in to `upkeepctl` as yourself** (decision 54): choose *Command line* on the page, and type the code that it shows into
   `upkeepctl sign-in`. It can do what you can on the page, the log has your name instead of a token's, and it ends when the
-  page's sign-in does. `upkeepctl sign-out` ends it sooner. API tokens work as before, but a sign-in is used
-  before the token in `~/.config/upkeep/token`: a script on the same account should set `UPKEEP_TOKEN_FILE`.
+  page's sign-in does. `upkeepctl sign-out` ends it sooner. It names the page's address, also when that isn't
+  the server's. API tokens work as before, but a sign-in is used before the token in `~/.config/upkeep/token`: a script on the
+  same account should set `UPKEEP_TOKEN_FILE`.
 - **Back up the Upkeep server** with `upkeep-server backup FILE`, also while it runs, and put a copy back with
   `upkeep-server restore FILE` (decision 53). Without a backup, the schedules, the runs and who is quarantined are lost with the
   machine. The documentation says how to do it each night, and how to move the server. **Upgrade the agents
