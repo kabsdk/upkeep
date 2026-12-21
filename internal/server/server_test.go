@@ -470,6 +470,28 @@ func TestNewerStream(t *testing.T) {
 	expectLease(t, newer, m)
 }
 
+// The feed says that an agent went in words of its own, and not in the program's, such as "context canceled".
+func TestWent(t *testing.T) {
+	w := newWorld(t, "a.example.com")
+	w.start()
+	conn := w.conn(w.cert("a.example.com"))
+	w.welcome("a.example.com", conn)
+	conn.Close()
+	w.expectLog("a.example.com's stream ended: ")
+	for range 200 { // the feed gets it after the log
+		if all, err := w.srv.store.Entries(actConnection, "a.example.com", 10); err != nil {
+			t.Fatal(err)
+		} else if len(all) == 2 {
+			if all[0].Text != "disconnected" {
+				t.Errorf("the feed says %q", all[0].Text)
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Error("the feed doesn't say that it went")
+}
+
 func TestHello(t *testing.T) {
 	w := newWorld(t, "a.example.com", "b.example.com")
 	w.start()

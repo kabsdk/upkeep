@@ -633,18 +633,19 @@ func (s *Server) close(sess *session, err error) {
 	}
 	st := s.statuses[sess.name]
 	s.mu.Unlock()
+	cause := context.Cause(sess.ctx) // before it is ended here
 	sess.end(nil)
 	why := "it ended it"
 	said := "disconnected"
-	switch cause := context.Cause(sess.ctx); {
-	case err != nil && status.Code(err) != codes.Canceled:
+	switch {
+	case errors.Is(cause, context.Canceled), status.Code(err) == codes.Canceled: // as at each restart of the agent
+		why = "the connection ended"
+	case err != nil:
 		why = status.Convert(err).Message()
 		said += ": " + why
-	case cause != nil && !errors.Is(cause, context.Canceled):
+	case cause != nil:
 		why = cause.Error()
 		said += ": " + why
-	case err != nil:
-		why = "the connection ended"
 	}
 	s.log.Info(fmt.Sprintf("%s's stream ended: %s", sess.name, why), "agent", sess.name, "why", why)
 	switch {
