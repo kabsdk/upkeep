@@ -358,8 +358,8 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <tr><td>couldn't be started</td><td>The program can't be run, with the reason, such as a script without a
         <code>#!</code> line; or systemd couldn't be reached for a minute</td></tr>
     </table></div>
-    <p class="muted">The agent needs systemd 237 or newer and the D-Bus system bus. It is tested on AlmaLinux 9,
-      Ubuntu 24.04 and Debian 13. On Debian and Ubuntu, the package tells <code>needrestart</code> to leave running commands
+    <p class="muted">The agent needs systemd 237 or newer and the D-Bus system bus. It is tested on AlmaLinux 9
+      and 10, Ubuntu 24.04 and Debian 13. On Debian and Ubuntu, the package tells <code>needrestart</code> to leave running commands
       alone: after any apt install it restarts services, and would kill a command that is running at the time.</p>
   </div>
 

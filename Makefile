@@ -40,16 +40,19 @@ proto:
 # Everything a pull request must pass.
 check: fmt-check test lint
 
-# The command runner against a real systemd, in a container: AlmaLinux 9 (systemd 252) and Ubuntu 24.04 (255). One
-# distribution: bash test/systemd/run.sh debian:13
+# The command runner against a real systemd, in a container: AlmaLinux 9 (systemd 252) and 10 (257), Ubuntu 24.04 (255)
+# and Debian 13 (257). One distribution: bash test/systemd/run.sh debian:13
 systemd-test: build
 	bash test/systemd/run.sh
+	bash test/systemd/run.sh almalinux:10
 	bash test/systemd/run.sh ubuntu:24.04
 	bash test/systemd/run.sh debian:13
 
-# The packages, installed, upgraded and removed in a container with systemd: AlmaLinux 9, Ubuntu 24.04 and Debian 13.
+# The packages, installed, upgraded and removed in a container with systemd: AlmaLinux 9 and 10, Ubuntu 24.04 and
+# Debian 13.
 packages-test:
 	bash test/packages/run.sh
+	bash test/packages/run.sh almalinux:10
 	bash test/packages/run.sh ubuntu:24.04
 	bash test/packages/run.sh debian:13
 

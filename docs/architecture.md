@@ -365,7 +365,7 @@ as caught up.
 systemd itself may be updated in the middle of a command, and the D-Bus bus
 restarted: the command carries on, and the agent asks again. The agent needs
 systemd 237 or newer and the D-Bus system bus. It is tested with systemd 252
-(AlmaLinux 9), 255 (Ubuntu 24.04) and 257 (Debian 13).
+(AlmaLinux 9), 255 (Ubuntu 24.04) and 257 (AlmaLinux 10 and Debian 13).
 
 `needrestart`, which Ubuntu runs after each apt install, also those of
 `unattended-upgrades`, restarts services that use a library that was replaced.

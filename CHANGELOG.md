@@ -10,6 +10,7 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
   keeps the config, the keys and what the agent knows. **From an install by hand:** install the packages, then remove
   `/etc/systemd/system/upkeep-agent.service`, `upkeep-connect.service` and `upkeep-server.service`, which would be used
   in their place, `systemctl daemon-reload` and restart `upkeep-agent` and `upkeep-server`. The package prints that too.
+- Tested on AlmaLinux 10 too.
 - `upkeep status` says when the agent's service changed wherever systemd reads it from, also from the package, and when
   one that systemd would use in its place has been written since.
 - Schedules (decision 44). The Upkeep server keeps them as one JSON document with a revision, changed with `upkeepctl
