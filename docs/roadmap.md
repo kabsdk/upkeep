@@ -70,11 +70,12 @@ vulnerabilities, in the order to do them.
 6. **The documentation site.** Built: its Status, the API, and how to replace the CA.
 7. **`upkeepctl` took an API token only.** Built ([decision 54](decisions.md)): signing in with a
    code from the page.
-8. **A review by somebody else.** Every security review so far was made by Claude. Before
-   others run Upkeep, somebody independent should look. The task for them is written:
-   [outside-review.md](outside-review.md). Give them a checkout of one commit. It asks for
-   reading, ordinary tests and fixes, and not for attacks on a running copy: an AI model may
-   refuse those, or need an account that its maker has verified.
+8. **A review by somebody else.** Nearly every review so far was made by Claude. Before others run
+   Upkeep, somebody independent should look. There are two tasks for that. How Upkeep behaves on a
+   bad day: [outside-review.md](outside-review.md), in seven parts, for a person or an AI model.
+   Its security: [outside-security-review.md](outside-security-review.md), for a person, a
+   company, or an account that is approved for such work. An ordinary OpenAI account was
+   stopped three times on 2026-12-21, by one document that had both.
 9. **A release.** No version has a tag, and `dev` hasn't gone to `main` since the design.
    [CONTRIBUTING.md](../CONTRIBUTING.md) says how one is made.
 
