@@ -671,6 +671,10 @@ func (r *Run) stepPassed(now time.Time) {
 		r.finish(r.Early, now)
 	default:
 		if r.Step+1 == r.Plan.LeaseTo {
+			if r.Held && r.unchecked() {
+				r.failed("nothing checked the machine: "+noCheck, true, now)
+				return
+			}
 			r.Held = false
 		}
 		switch {
@@ -761,6 +765,10 @@ func (r *Run) putBack(from int, now time.Time) {
 	}
 	if r.Held && r.Plan.Closing >= 0 {
 		r.Phase, r.Step = Closing, r.Plan.Closing
+		return
+	}
+	if r.Held && r.unchecked() {
+		r.failed("nothing checked the machine: "+noCheck, true, now)
 		return
 	}
 	r.Held = false // nothing checks it: check-config warned about that

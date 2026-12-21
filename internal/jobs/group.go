@@ -96,6 +96,11 @@ func (r *Run) guards(now time.Time) bool {
 	if !r.withLease() || r.leased() {
 		return false
 	}
+	if r.unchecked() {
+		r.Held = false // it has changed nothing with it yet
+		r.notNow(needsLease, noCheck+". Its next run has the job as it is now", now)
+		return true
+	}
 	if r.group.dropped != nil {
 		if why := r.group.dropped(); why != "" {
 			r.Held = false // it has changed nothing with it yet
@@ -117,6 +122,12 @@ func (r *Run) guards(now time.Time) bool {
 	r.Held = true
 	return false
 }
+
+// unchecked says whether the run could only give the lease back without a closing check, and there is somebody who would go
+// next. A job of a group has that check, but the run may have begun when the machine was a single.
+func (r *Run) unchecked() bool { return r.group.others && r.Hand == "" && r.Plan.Closing < 0 }
+
+const noCheck = "the run began with a config in which its job has no closing check, and the machine is in a group now"
 
 // unsure says whether the run had the lease, and has heard since that another member has it, or may have it.
 func (r *Run) unsure() bool {

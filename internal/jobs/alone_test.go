@@ -7,6 +7,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/kabsdk/upkeep/internal/agentconfig"
 )
 
 // alone takes a machine out of its group, as its owner does when the others are gone for good. Its agent is stopped.
@@ -269,4 +271,75 @@ func TestGroupMemberTakenOut(t *testing.T) {
 			t.Errorf("%s: %s", r.Result, r.reason())
 		}
 	})
+}
+
+// A single joins a group in the middle of a run whose job had no closing check. Before its first command with the lease the run
+// is Deferred. After it the machine keeps the lease, until the check that the job has by now has passed: the next member would go down
+// while nobody knows whether this one is well.
+func TestJoinsWithoutAClosingCheck(t *testing.T) {
+	for _, c := range []struct {
+		name, job string
+		steps     int           // how many of the job's steps the single's config has
+		after     time.Duration // how long after its start the agent gets the config with the group
+		abort     bool
+		as        Result
+		why, ran  string
+	}{
+		{"before the lease", "patch", 2, 500 * time.Millisecond, false, Deferred, "step patch needs the lease, and " + noCheck, "pre-check pre-check"},
+		{"with the machine down", "patch", 2, 2500 * time.Millisecond, false, Blocked, "nothing checked the machine: " + noCheck, "pre-check pre-check patch"},
+		{"aborted with the machine down", "move", 3, 1500 * time.Millisecond, true, Blocked, "aborted by root; then nothing checked the machine: " + noCheck, "away look stopped back"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n := newGroup(t, 2)
+				defer n.down()
+				one, two := n.all[0], n.all[1]
+				grouped, single := one.cfg, testConfig(t)
+				job := single.Jobs[c.job]
+				job.Steps = job.Steps[:c.steps]
+				single.Jobs = map[string]*agentconfig.Job{c.job: job}
+				if job.ClosingCheck() >= 0 || grouped.Jobs[c.job].ClosingCheck() < 0 {
+					t.Fatal("the test's configs are wrong")
+				}
+				one.down()
+				one.cfg = single
+				one.up()
+				id := one.start(c.job)
+				time.Sleep(c.after)
+				one.down()
+				one.cfg = grouped
+				one.up()
+				if c.abort {
+					if err := one.Abort(t.Context(), id, "root"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				one.Wait()
+				one.ended(id, c.as, c.why, c.ran)
+				if c.as == Deferred {
+					one.has("")
+				} else {
+					one.has("for " + id.Title())
+					two.start("patch")
+					two.Wait()
+					if steps := two.cmds.steps(); steps != "pre-check pre-check" {
+						t.Errorf("the other one ran %s meanwhile", steps)
+					}
+					if _, err := one.Unblock("root", here); err != nil {
+						t.Fatal(err)
+					}
+					one.Wait()
+					if s, err := one.Status(); err != nil || len(s.Blocked) > 0 {
+						t.Errorf("after its check has passed: %+v, %v", s.Blocked, err)
+					}
+					one.has("")
+				}
+				two.start("patch")
+				two.Wait()
+				if steps := two.cmds.steps(); !strings.HasSuffix(steps, " patch post-check shared") {
+					t.Errorf("the other one ran %s in the end", steps)
+				}
+			})
+		})
+	}
 }

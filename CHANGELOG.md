@@ -4,6 +4,9 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+- **A machine that is put in a group while a job runs on it no longer gives the lease back unchecked** (decision 55), if the job had
+  no closing check when the run began. The run is Deferred, or, if the machine is down for it already, Blocked until
+  `upkeep unblock` has run the check that the job has now.
 - **Sign in to `upkeepctl` as yourself** (decision 54): choose *Command line* on the page, and type the code that it shows into
   `upkeepctl sign-in`. It can do what you can on the page, the log has your name instead of a token's, and it ends when the
   page's sign-in does. `upkeepctl sign-out` ends it sooner. It names the page's address, also when that isn't

@@ -1283,7 +1283,10 @@ lease at the same time:
    lease is over, or root forgets it ([decision 43](decisions.md)).
 5. Nobody restores a machine, within `boot_timeout`, from a backup of the moment when
    the agent rebooted it. Nothing tells that boot from the one that the agent asked for.
-   It only matters while another member has the lease and nobody who knows that answers.
+   An older backup of such a moment counts as that too if the machine's clock is behind when
+   it boots, so that the reboot seems to have been a short one: the clock is all that
+   says how old the files are. It only matters while another member has the lease and
+   nobody who knows that answers.
 
 Messages may be lost, late, doubled or in any order, because the Upkeep server
 passes them on, and that may be in somebody else's hands. The tests try every order
@@ -1386,6 +1389,12 @@ whether it still has it.
   meanwhile. If another member has the lease, both are down already: the one that asks
   is Blocked before its next command. If the single is rebuilt or restored at that
   moment, nobody knows of its lease.
+- **A single's job may have no closing check, a member's has one.** A run that began
+  without, on a machine that is in a group by now, is Deferred before its first
+  command with the lease. If it has the lease already, it goes on to its last step
+  with the lease, and is Blocked there, as nothing checked the machine. `upkeep
+  unblock` then runs the closing check that the job has now
+  ([decision 55](decisions.md)).
 - The peer and shared checks, and the members they look at, are those of the config
   that the agent has when they run, also in a run that began before.
 

@@ -1943,3 +1943,18 @@ Decided by Claude, 21 December 2026, as the owner asked. It answers open questio
   - A listener on the person's own machine that the browser is sent back to. It doesn't work over SSH, where `upkeepctl` often is.
   - A personal API token made in the UI. It would outlive the person's groups at the provider, and the server's tokens are in a
     file, as everything that lets somebody in.
+
+### 55. A run without a closing check doesn't give back a group's lease
+
+Decided by Claude, 21 December 2026. An independent reviewer, an OpenAI model, found it with a test.
+
+- **What was wrong.** A job of a group needs a closing check, and `check-config` refuses one without. A single's job doesn't. If a
+  machine was put in a group while such a job ran, the run went on with its steps as they were when it began, got the lease of the group,
+  and gave it back after its last step with it. The next member could go down while nobody knew whether this one was well.
+- **Before its first command with the lease, the run is Deferred.** It has changed nothing, and the next one has the job as it is now.
+- **With the lease it goes on, and is Blocked at its last step with it.** Stopping it sooner would leave the machine half changed.
+  `upkeep unblock` runs the closing check that the job has by now.
+- **Rejected:** taking the closing check from the new config into the run. Its other steps may have changed too, and a run does what
+  was there when it began.
+- The same reviewer found that what the lease relies on lacked something: the clock of a machine that is restored. Nothing else says how
+  old its files are, so it is on the list now.
