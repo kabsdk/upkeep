@@ -571,6 +571,7 @@ func (s *Server) Session(stream upkeepv1.Upkeep_SessionServer) (err error) {
 	s.heard(name, hello)
 	s.log.Info(fmt.Sprintf("%s connected", name), "agent", name, "from", from, "boot", short(hello.GetBootId()), "version", short(hello.GetVersion()))
 	s.noteCame(name, hello.GetBootId(), hello.GetVersion())
+	s.remind(sess)
 	go s.send(sess, stream)
 	for {
 		select {

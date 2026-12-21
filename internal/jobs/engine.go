@@ -52,11 +52,13 @@ type Engine struct {
 	locked   *os.File // held open for its lock
 	lease    *lease.Member
 
-	// mu guards agent and stuck. The lease calls forgot while it is locked itself, so nobody may have mu and then call it,
+	// mu guards agent, stuck and telling. The lease calls forgot while it is locked itself, so nobody may have mu and then call it,
 	// but for View, Down and Alone, which lock nothing.
 	mu    sync.Mutex
 	agent agentState // Current is a run that this process is busy with, until life ends
 	stuck string     // what keeps that run from going on, if anything does
+	// The run that has just ended, until the watcher has heard so: whoever asks how it ended hears it from there.
+	telling runner.RunID
 	// The number of the Upkeep server's request that begin starts a run for, to write down with it; 0 for none.
 	request uint64
 	dates   map[string]Dates
@@ -488,6 +490,16 @@ func (e *Engine) tell(v Event) {
 	e.watcher.Event(v)
 }
 
+// tellEnd tells a run's end, which over or outlast has noted.
+func (e *Engine) tellEnd(v Event) {
+	e.tell(v)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.telling == v.Run {
+		e.telling = runner.RunID{}
+	}
+}
+
 func (e *Engine) tellNews(r *Run) {
 	for _, v := range r.news(time.Now()) {
 		e.tell(v)
@@ -580,6 +592,21 @@ func (e *Engine) Current() (runner.RunID, bool) {
 		return runner.RunID{}, false
 	}
 	return e.agent.Current.RunID, true
+}
+
+// EndOf is how a run ended, from what the machine keeps of it, for whoever missed that. over is false while it goes on, or
+// its end is just being told. An Event without a result says that nobody can know it any more. It is so too for what root did
+// to a block or to the lease: how that ended depends on what else there was then.
+func (e *Engine) EndOf(id runner.RunID) (v Event, over bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if c := e.agent.Current; c != nil && c.RunID == id || e.telling == id {
+		return v, false
+	}
+	if r, err := e.load(id); err == nil && r.Result != "" && r.Unblocks == nil && r.Hand == "" {
+		v = r.verdict(r.Ended, nil)
+	}
+	return v, true
 }
 
 // Abort ends a run that is going on, for whoever by names. It comes back when the run has taken it in, not when it has
@@ -739,13 +766,13 @@ func (e *Engine) outlast(ctx context.Context, id runner.RunID, why string) {
 			if ok && e.insist(ctx, id, func() error {
 				e.mu.Lock()
 				defer e.mu.Unlock()
-				return e.change(func(a *agentState) { a.Current = nil })
+				return e.change(func(a *agentState) { a.Current, e.telling = nil, id })
 			}, no) {
 				as, then := Blocked, ThenUnblock
 				if id.Job == lease.JobByHand {
 					as, then = Failed, seeLease
 				}
-				e.tell(Event{Run: id, At: time.Now(), Bad: true, Result: as, Text: string(as) + ": " + why + ". " + then})
+				e.tellEnd(Event{Run: id, At: time.Now(), Bad: true, Result: as, Text: string(as) + ": " + why + ". " + then})
 			}
 			return
 		case a := <-e.aborts:
@@ -929,7 +956,7 @@ func (e *Engine) over(ctx context.Context, r *Run) {
 		return
 	}
 	if change(func(a *agentState) {
-		a.Current = nil
+		a.Current, e.telling = nil, r.ID
 		a.needsReboot(r, e.bootID)
 		if r.Result == Blocked {
 			a.block(current{r.ID, r.closing()}, r.Why, r.Ended)
@@ -940,7 +967,7 @@ func (e *Engine) over(ctx context.Context, r *Run) {
 		if l := e.lease.View().Mine; r.unblocked() && left == nil && l != nil && l.ByHand() {
 			v.Text += ". Root has the lease too, until sudo upkeep lease release"
 		}
-		e.tell(v)
+		e.tellEnd(v)
 	}
 }
 

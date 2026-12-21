@@ -1,0 +1,120 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"encoding/pem"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// A sign-in is kept where only its owner can read it, is used before the API token, and says so when it has ended.
+func TestSignIn(t *testing.T) {
+	good := true
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		who := r.Header.Get("Authorization")
+		switch r.Method + " " + r.URL.Path {
+		case "POST /api/v1/sign-in":
+			var b map[string]string
+			json.NewDecoder(r.Body).Decode(&b)
+			if who != "" || b["code"] != "7k2m-0qxr-v9td" {
+				w.WriteHeader(http.StatusForbidden)
+				w.Write([]byte(`{"error":"the code isn't good"}`))
+				return
+			}
+			w.Write([]byte(`{"token":"mine","name":"kabs","role":"operator","until":1798000000000}`))
+		case "POST /api/v1/sign-out":
+			if who == "Bearer mine" && good {
+				good = false
+				w.Write([]byte(`{}`))
+				return
+			}
+			w.WriteHeader(http.StatusUnauthorized)
+		case "GET /api/v1/agents":
+			if who == "Bearer mine" && !good {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			w.Write([]byte(`{"agents":[{"name":"` + strings.TrimPrefix(who, "Bearer ") + `","status":"online"}]}`))
+		}
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("UPKEEP_SERVER", srv.URL+"/")
+	t.Setenv("UPKEEP_TOKEN_FILE", "")
+	t.Setenv("UPKEEP_CA", filepath.Join(dir, "ca.pem"))
+	os.WriteFile(filepath.Join(dir, "ca.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o644)
+	do := func(want int, stdin string, args ...string) string {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		if code := runWith(args, strings.NewReader(stdin), &stdout, &stderr); code != want {
+			t.Errorf("%v: exit %d, want %d: %s%s", args, code, want, &stdout, &stderr)
+		}
+		return stdout.String() + stderr.String()
+	}
+	if out := do(2, "", "agents"); !strings.Contains(out, "sign in with upkeepctl sign-in") {
+		t.Errorf("without a token or a sign-in: %s", out)
+	}
+	if out := do(1, "wrong\n", "sign-in"); !strings.Contains(out, "the code isn't good") {
+		t.Errorf("a wrong code: %s", out)
+	}
+	do(1, "\n", "sign-in")
+	do(1, "", "sign-in")
+	file := filepath.Join(dir, ".config", "upkeep", "session")
+	if _, err := os.Stat(file); err == nil {
+		t.Error("a sign-in that failed is kept")
+	}
+	if out := do(0, "7k2m-0qxr-v9td\n", "sign-in"); !strings.Contains(out, "On "+srv.URL+" choose Command line") || !strings.Contains(out, "Signed in as kabs, operator, until ") || strings.Contains(out, "mine") {
+		t.Errorf("sign-in says %q", out)
+	}
+	if fi, err := os.Stat(file); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("the sign-in's file: %v, %v", fi, err)
+	}
+	os.WriteFile(filepath.Join(dir, ".config", "upkeep", "token"), []byte("a-token\n"), 0o600)
+	if out := do(0, "", "agents"); !strings.Contains(out, "mine") {
+		t.Errorf("signed in: %s", out)
+	}
+	if out := do(0, "7k2m-0qxr-v9td\n", "sign-in"); !strings.Contains(out, "and not the API token in "+filepath.Join(dir, ".config", "upkeep", "token")) {
+		t.Errorf("sign-in with an API token there: %s", out)
+	}
+	t.Setenv("UPKEEP_TOKEN_FILE", "/x")
+	if out := do(0, "7k2m-0qxr-v9td\n", "sign-in"); !strings.Contains(out, "But UPKEEP_TOKEN_FILE is set here") {
+		t.Errorf("sign-in with UPKEEP_TOKEN_FILE: %s", out)
+	}
+	t.Setenv("UPKEEP_TOKEN_FILE", "")
+	t.Setenv("UPKEEP_TOKEN_FILE", filepath.Join(dir, ".config", "upkeep", "token"))
+	if out := do(0, "", "agents"); !strings.Contains(out, "a-token") {
+		t.Errorf("with UPKEEP_TOKEN_FILE: %s", out)
+	}
+	t.Setenv("UPKEEP_TOKEN_FILE", "")
+	// It is never sent to another server.
+	t.Setenv("UPKEEP_SERVER", "https://127.0.0.1:1")
+	if out := do(2, "", "agents"); !strings.Contains(out, "you are signed in to "+srv.URL+", and this is for https://127.0.0.1:1: sign in there") {
+		t.Errorf("for another server: %s", out)
+	}
+	t.Setenv("UPKEEP_SERVER", srv.URL)
+	good = false
+	if out := do(1, "", "agents"); !strings.Contains(out, "you aren't signed in any more: run upkeepctl sign-in again") {
+		t.Errorf("after it ended: %s", out)
+	}
+	good = true
+	t.Setenv("UPKEEP_SERVER", "https://127.0.0.1:1") // it is told to the server that it is from
+	if out := do(0, "", "sign-out"); out != "Signed out.\n" || good {
+		t.Errorf("sign-out says %q", out)
+	}
+	t.Setenv("UPKEEP_SERVER", srv.URL)
+	if out := do(0, "", "agents"); !strings.Contains(out, "a-token") {
+		t.Errorf("signed out: %s", out)
+	}
+	os.WriteFile(file, []byte("half"), 0o600)
+	if out := do(2, "", "agents"); !strings.Contains(out, file+" isn't what upkeepctl sign-in wrote") {
+		t.Errorf("a broken file: %s", out)
+	}
+	os.Remove(file)
+	do(0, "", "sign-out")
+}

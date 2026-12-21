@@ -77,7 +77,9 @@ func (st *SQLStore) Detail(runs []RunInfo) error {
 				rows.Close()
 				return err
 			}
-			events = append(events, e)
+			if events = append(events, e); e.result {
+				break // see ends
+			}
 		}
 		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 			return err
@@ -100,8 +102,8 @@ func (st *SQLStore) Detail(runs []RunInfo) error {
 		if r.Result == "" {
 			continue
 		}
-		if err := st.db.QueryRow(`SELECT substr(text, 1, 4096) FROM msgs INDEXED BY msgs_events WHERE agent = ? AND run = ? AND command = 0 AND result != '' ORDER BY n DESC LIMIT 1`,
-			r.Agent, r.Run).Scan(&r.Text); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		if err := st.db.QueryRow(`SELECT substr(text, 1, 4096) FROM msgs INDEXED BY msgs_events WHERE agent = ? AND run = ? AND command = 0 AND result = ? ORDER BY n LIMIT 1`,
+			r.Agent, r.Run, r.Result).Scan(&r.Text); err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
 	}
@@ -187,6 +189,7 @@ func (m *memoryStore) Detail(runs []RunInfo) error {
 		r := &runs[i]
 		var events []runEvent
 		var lease newLease
+		ended := ""
 		for n, msg := range m.runs[[2]string{r.Agent, r.Run}] {
 			e, ok := msg.GetMsg().(*upkeepv1.RunMsg_Event)
 			if !ok {
@@ -195,8 +198,15 @@ func (m *memoryStore) Detail(runs []RunInfo) error {
 			if n == 0 {
 				r.By = e.Event.GetBy()
 			}
-			if e.Event.GetResult() != "" {
-				r.Text = e.Event.GetText()
+			if had := ended; ends(ended, e.Event.GetResult()) {
+				if ended = e.Event.GetResult(); ended != had {
+					r.Text = e.Event.GetText()
+				}
+				if had != "" {
+					continue
+				}
+			} else if ended != "" {
+				continue
 			}
 			lease.add(msg.GetAtUnixMs(), e.Event.GetLease())
 			if len(events) == maxRunEvents {

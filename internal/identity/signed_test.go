@@ -62,6 +62,16 @@ func TestTrust(t *testing.T) {
 	both := &Signed{CA: string(identitytest.PEM(other.Cert, ca.Cert)), CRL: string(append(other.Revoke(), ca.Revoke(c)...)), Certificates: []Certificate{}}
 	_, err = both.Trust(trust(t, revoking, ca))
 	problem(t, err, "2 CAs came with them, and upkeep-ca gives one")
+	// While the CA is being replaced, the machine has both, and goes on having both whichever signs: only that one's CRL changes.
+	old := ca.Issue(ldap01, &identitytest.Key().PublicKey, identitytest.ForLeases)
+	two := trust(t, append(ca.Revoke(old), other.Revoke()...), ca, other)
+	got, err := signed(other, other.Revoke(c)).Trust(two)
+	problem(t, err, "")
+	certs, crls := got.Files()
+	if !bytes.Equal(certs, identitytest.PEM(ca.Cert, other.Cert)) || bytes.Count(crls, []byte("BEGIN X509 CRL")) != 2 || got.Revoked() != 2 {
+		t.Errorf("after the new CA signed: %s%s", certs, crls)
+	}
+	problem(t, got.Check(old, ldap01, LeaseMessages, now), "revoked")
 	// A CRL that the CA didn't sign, or a CA that isn't one.
 	_, err = signed(ca, other.Revoke()).Trust(nil)
 	problem(t, err, "the CRL that came with them: a CRL that the CA didn't sign")

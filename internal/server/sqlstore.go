@@ -64,7 +64,7 @@ func OpenStore(path string) (*SQLStore, error) {
 	st := &SQLStore{db: db}
 	if err := st.init(); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("the database %s: %w", path, err)
+		return nil, fmt.Errorf("the database %s: %w. If it is broken, put a copy back: sudo upkeep-server restore FILE", path, err)
 	}
 	q = url.Values{"mode": {"ro"}, "_pragma": {"query_only(1)", "busy_timeout(5000)"}}
 	if st.look, err = sql.Open("sqlite", "file:"+path+"?"+q.Encode()); err != nil {
@@ -108,7 +108,8 @@ func (st *SQLStore) Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg
 	}
 	defer tx.Rollback()
 	var have uint64
-	err = tx.QueryRow(`SELECT n FROM runs WHERE agent = ? AND run = ?`, agent, run).Scan(&have)
+	var result string
+	err = tx.QueryRow(`SELECT n, result FROM runs WHERE agent = ? AND run = ?`, agent, run).Scan(&have, &result)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return 0, err
 	}
@@ -131,8 +132,10 @@ func (st *SQLStore) Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg
 	for _, m := range msgs[have+1-first:] {
 		n++
 		e, l := m.GetEvent(), m.GetLine()
-		facts.add(m.GetAtUnixMs(), e)
-		lease.add(m.GetAtUnixMs(), e.GetLease())
+		if result == "" { // what comes after a run's end is kept, and changes nothing of what the run says
+			facts.add(m.GetAtUnixMs(), e)
+			lease.add(m.GetAtUnixMs(), e.GetLease())
+		}
 		if n > maxRunMsgs && e.GetResult() == "" {
 			if n > maxRunMsgs+1 {
 				continue
@@ -144,9 +147,9 @@ func (st *SQLStore) Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg
 			e.GetResult(), e.GetBy()); err != nil {
 			return 0, err
 		}
-		if e.GetResult() != "" {
-			if _, err := tx.Exec(`UPDATE runs SET ended = ?, result = ? WHERE agent = ? AND run = ?`, m.GetAtUnixMs(), e.GetResult(),
-				agent, run); err != nil {
+		if ends(result, e.GetResult()) {
+			result = e.GetResult()
+			if _, err := tx.Exec(`UPDATE runs SET ended = ?, result = ? WHERE agent = ? AND run = ?`, m.GetAtUnixMs(), result, agent, run); err != nil {
 				return 0, err
 			}
 		}
@@ -158,6 +161,29 @@ func (st *SQLStore) Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg
 		return 0, err
 	}
 	return n, tx.Commit()
+}
+
+// ends says whether a message with this result ends a run that has this one so far. A run ends once. Only a machine that doesn't
+// know how its lease ended is blocked for a run that had ended.
+func ends(was, result string) bool { return result != "" && (was == "" || result == "blocked") }
+
+// Unended are the latest runs of an agent that have no end, with how many messages there are of each.
+func (st *SQLStore) Unended(agent string, limit int) (map[string]uint64, error) {
+	rows, err := st.db.Query(`SELECT run, n FROM runs WHERE agent = ? AND result = '' ORDER BY started DESC LIMIT ?`, agent, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	open := map[string]uint64{}
+	for rows.Next() {
+		var run string
+		var n uint64
+		if err := rows.Scan(&run, &n); err != nil {
+			return nil, err
+		}
+		open[run] = n
+	}
+	return open, rows.Err()
 }
 
 // Runs are an agent's runs, the latest first, at most limit.

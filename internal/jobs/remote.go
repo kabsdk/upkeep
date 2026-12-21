@@ -35,7 +35,7 @@ func (e *Engine) remote(job string, j *agentconfig.Job) error {
 		return no(why)
 	}
 	if j.CountsStarts() {
-		began, err := e.lastStarts(now.Add(-time.Hour))
+		began, err := e.lastStarts(now.Add(-time.Hour), now)
 		switch {
 		case err != nil:
 			return no("the agent can't tell how many runs began in the last hour: " + err.Error())
@@ -67,8 +67,8 @@ func (e *Engine) remote(job string, j *agentconfig.Job) error {
 const lookBack = 100
 
 // lastStarts are when the runs with the lease began that began after since and count, of every job and whoever started
-// them, the latest first.
-func (e *Engine) lastStarts(since time.Time) ([]time.Time, error) {
+// them, the latest first. Not one that began after now: the clock was wrong then, and it could be years.
+func (e *Engine) lastStarts(since, now time.Time) ([]time.Time, error) {
 	runs, err := e.numbers()
 	if err != nil {
 		return nil, err
@@ -85,7 +85,7 @@ func (e *Engine) lastStarts(since time.Time) ([]time.Time, error) {
 				}
 				return nil, fmt.Errorf("%s in %s can't be read: %w. Look at it, and move it away if nothing needs it", id, e.runsDir(), err)
 			}
-			if r.Started.After(since) && r.Plan.LeaseTo > 0 && r.counts() {
+			if r.Started.After(since) && !r.Started.After(now) && r.Plan.LeaseTo > 0 && r.counts() {
 				began = append(began, r.Started)
 			}
 		}

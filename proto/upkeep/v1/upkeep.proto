@@ -119,6 +119,10 @@ message RunMsgs {
   string run = 1;
   uint64 first = 2;
   repeated RunMsg msgs = 3;
+  // When the run began: at_unix_ms of its first message, which these may be long after. The server may have another run of that
+  // name, from before the machine was rebuilt, and by this never adds one's messages to the other's (decision 52). An older agent
+  // doesn't say it, and then only a first message does.
+  int64 began_ms = 4;
 }
 
 // One thing in a run: an event, or a line of output.
@@ -165,6 +169,8 @@ message OutputLine {
 message Ack {
   string run = 1;
   uint64 upto = 2;
+  // At a connection: the server has no end of this run. An agent that has more of it, or nothing, says so (decision 53).
+  bool unended = 3;
 }
 
 // The server takes the agent. takes_status says that it takes an AgentStatus: an older server ends the stream at a

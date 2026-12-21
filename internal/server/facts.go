@@ -233,7 +233,10 @@ func (m *memoryStore) Facts(agent, run string) ([]RunFact, error) {
 // factsOf are the facts that a run's messages report.
 func factsOf(msgs []*upkeepv1.RunMsg) []RunFact {
 	last := map[string]*RunFact{}
-	for _, msg := range msgs {
+	for i, msg := range msgs {
+		if i > 0 && msgs[i-1].GetEvent().GetResult() != "" { // see ends
+			break
+		}
 		for _, f := range msg.GetEvent().GetFacts() {
 			x := last[f.GetKey()]
 			if x == nil {

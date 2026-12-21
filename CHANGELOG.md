@@ -4,6 +4,22 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+- **Sign in to `upkeepctl` as yourself** (decision 54): choose *Command line* on the page, and type the code that it shows into
+  `upkeepctl sign-in`. It can do what you can on the page, the log has your name instead of a token's, and it ends when the
+  page's sign-in does. `upkeepctl sign-out` ends it sooner. API tokens work as before, but a sign-in is used
+  before the token in `~/.config/upkeep/token`: a script on the same account should set `UPKEEP_TOKEN_FILE`.
+- **Back up the Upkeep server** with `upkeep-server backup FILE`, also while it runs, and put a copy back with
+  `upkeep-server restore FILE` (decision 53). Without a backup, the schedules, the runs and who is quarantined are lost with the
+  machine. The documentation says how to do it each night, and how to move the server. **Upgrade the agents
+  too:** after a restore, an older one doesn't send the run again that was going on when the copy was made. On a machine that was
+  rebuilt, an older one also makes Activity name the old run for a request that started the new one, and if the server was put
+  back as well, the old run can get the new one's success.
+- **A schedule no longer waits for ever for a run whose end the agent can't hand in,** as it stopped in the moment after the run, or
+  its files of the run are damaged. The first gets its true end when the agent starts. The second is *lost*, and the blocked
+  schedule says so.
+- **The CA can be replaced** without a stop, as the documentation now describes. Before, `certificates --install` kept only the CA that
+  had signed, so the first machine with a new certificate no longer trusted the others.
+- The documentation has the API, and its Status says what works today.
 - Built with Go 1.26.12 and `golang.org/x/net` v0.64.0, for 19 known vulnerabilities that the programs could be reached by,
   many of them ways to crash the Upkeep server or use up its memory or CPU. **Upgrade soon: the server first, then the
   agents and `upkeepctl`.** `make check` now fails
@@ -20,8 +36,8 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 - A command that passed and printed nothing is said to have, in the run's output, with how long it took. The script contract
   now asks of a check that it prints one line of what it saw, also when it passes.
 - The Upkeep server deletes runs that began more than a year ago, as the documentation has always said. It keeps each job's last run on
-  an agent, however old. The first time is an hour after the upgraded server's start. If you want to keep the older ones, copy
-  the database before that.
+  an agent, however old. The first time is an hour after the upgraded server's start. If you want to keep the older ones, make a
+  copy before that, with `upkeep-server backup FILE`.
 - **Going back to a version from before these:** an older server can't show the output of a run called `patch #1.1`. An
   older agent doesn't know what a newer one has written in its files, and says to install the newer version.
 - The page has its buttons (decision 51): run a job, abort a run, run it again; pause an agent, so that the schedules skip

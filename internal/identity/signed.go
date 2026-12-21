@@ -62,7 +62,8 @@ func ReadSigned(r io.Reader) (*Signed, error) {
 // Trust reads the CA and the CRL that came with s, to check its certificates with, once it has checked them against
 // had: the CA that the machine has, with its CRL, or nil if it has none. upkeep-ca gives one CA, which must be one that
 // the machine has, and its CRL must revoke all that the machine's does, and be no older: else the CA's folder that they
-// came from is another, or old, and would take back what was revoked.
+// came from is another, or old, and would take back what was revoked. Another CA that the machine has too stays: while the
+// CA is being replaced, certificates of both are in use.
 func (s *Signed) Trust(had *CA) (*CA, error) {
 	ca, err := ReadCA([]byte(s.CA))
 	if err != nil {
@@ -84,11 +85,12 @@ func (s *Signed) Trust(had *CA) (*CA, error) {
 	i := slices.IndexFunc(had.all, func(b *authority) bool { return b.cert.Equal(a.cert) })
 	if i < 0 {
 		return nil, errors.New("the CA that came with them isn't the one this machine has: the CA's folder that it came " +
-			"from is another. If the CA was made again on purpose, delete this machine's CA and CRL first")
+			"from is another. If the CA is being replaced, put the new one's certificate and CRL in this machine's files too, below the old ones")
 	}
-	b := had.all[i]
+	b, all := had.all[i], &CA{slices.Clone(had.all)}
+	all.all[i] = a
 	if b.crl == nil {
-		return ca, nil
+		return all, nil
 	}
 	if number(a.crl).Cmp(number(b.crl)) < 0 {
 		return nil, fmt.Errorf("the CRL that came with them is older than the one this machine has, number %v: the CA's "+
@@ -108,7 +110,7 @@ func (s *Signed) Trust(had *CA) (*CA, error) {
 			"folder that it came from is another copy, and would take back what was revoked. Take the one that is up to date",
 			missing)
 	}
-	return ca, nil
+	return all, nil
 }
 
 // Files are the CA's certificates and CRLs, as their files have them, with nothing around them.

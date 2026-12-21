@@ -32,6 +32,8 @@ type Store interface {
 	Old(before int64, limit int) ([][2]string, error)
 	// Forget deletes those of these runs that are still that old.
 	Forget(before int64, runs [][2]string) error
+	// Unended are the latest runs of an agent that the store has no end of, at most limit, with how many messages it has of each.
+	Unended(agent string, limit int) (map[string]uint64, error)
 	// Run is what the store knows of a run, and whether it has it.
 	Run(agent, run string) (RunInfo, bool, error)
 	// Messages are at most limit of a run's messages, from number from on.
@@ -350,13 +352,20 @@ func (s *Server) stored(sess *session, r *upkeepv1.RunMsgs) error {
 	if r.GetFirst() == 0 || len(r.GetMsgs()) == 0 || !runName.MatchString(r.GetRun()) {
 		return errors.New("a run's messages without a number, or with a name that isn't a run's, such as patch-15")
 	}
-	began := r.GetMsgs()[0].GetAtUnixMs() // as the agent has it, which tidy may change
+	began := r.GetBeganMs()
+	if r.GetFirst() == 1 {
+		began = r.GetMsgs()[0].GetAtUnixMs() // as the agent has it, which tidy may change
+	}
 	for _, m := range r.GetMsgs() {
 		tidy(m, s.now())
 	}
 	var upto uint64
 	var err error
-	if r.GetFirst() == 1 && began > 0 {
+	known := r.GetFirst() == 1
+	if !known { // a batch from the middle of a run that the server has nothing of is asked for again from the first message
+		_, known, err = s.store.Run(sess.name, r.GetRun())
+	}
+	if err == nil && known && began > 0 {
 		err = s.born(sess.name, r.GetRun(), began, true)
 	}
 	if err == nil {
@@ -485,10 +494,25 @@ func (m *memoryStore) Run(agent, run string) (RunInfo, bool, error) {
 
 func info(run string, msgs []*upkeepv1.RunMsg) RunInfo {
 	r := RunInfo{Run: run, Started: msgs[0].GetAtUnixMs()}
-	if last := msgs[len(msgs)-1]; last.GetEvent().GetResult() != "" {
-		r.Ended, r.Result = last.GetAtUnixMs(), last.GetEvent().GetResult()
+	for _, m := range msgs {
+		if as := m.GetEvent().GetResult(); ends(r.Result, as) {
+			r.Ended, r.Result = m.GetAtUnixMs(), as
+		}
 	}
 	return r
+}
+
+func (m *memoryStore) Unended(agent string, limit int) (map[string]uint64, error) {
+	runs, err := m.Runs(agent, 1<<30)
+	open := map[string]uint64{}
+	for _, r := range runs {
+		if r.Result == "" && len(open) < limit {
+			m.mu.Lock()
+			open[r.Run] = uint64(len(m.runs[[2]string{agent, r.Run}]))
+			m.mu.Unlock()
+		}
+	}
+	return open, err
 }
 
 func (m *memoryStore) Runs(agent string, limit int) ([]RunInfo, error) {
@@ -558,6 +582,33 @@ func (s *Server) view() known {
 func (s *Server) result(agent, run string) (string, error) {
 	info, _, err := s.store.Run(agent, run)
 	return info.Result, err
+}
+
+// remindOf is how many runs without an end the server reminds an agent of. An agent runs one job at a time.
+const remindOf = 10
+
+// remind tells an agent that connects what the server has of each of its runs that it knows no end of. Mostly that is the one
+// that goes on. After the server was put back from a copy it can be one whose end the agent handed in after the copy was made:
+// the agent then sends it again, or says that it has nothing of it. Otherwise a schedule would wait for it for ever.
+func (s *Server) remind(sess *session) {
+	runs, err := s.store.Unended(sess.name, remindOf)
+	if err != nil {
+		s.log.Warn(fmt.Sprintf("can't read which runs of %s haven't ended: %v", sess.name, err), "agent", sess.name, "error", err)
+		return
+	}
+	if s.sched != nil {
+		for _, run := range s.sched.follows(sess.name) { // the copy may be from before its first message
+			if _, found, err := s.store.Run(sess.name, run); err == nil && !found {
+				runs[run] = 0
+			}
+		}
+	}
+	for run, n := range runs {
+		select {
+		case sess.out <- &upkeepv1.ServerMsg{Msg: &upkeepv1.ServerMsg_Ack{Ack: &upkeepv1.Ack{Run: run, Upto: n, Unended: true}}}:
+		default:
+		}
+	}
 }
 
 func (s *Server) wait(agent, run string) (<-chan struct{}, func()) { return s.news.wait(agent, run) }

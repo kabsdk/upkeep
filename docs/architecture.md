@@ -558,7 +558,7 @@ boot ID, whoever rebooted it.
 | Aborted | Stopped by a person, and what was done was put back |
 | Failed | A step without the lease failed, or one up to the point of no return could never be started. What was done was put back, and the agent takes other jobs |
 | Blocked | A step with the lease failed, so the machine may be down or half changed. The agent keeps the lease, alerts and takes no more jobs that need it until root runs `upkeep unblock` |
-| Lost | Only on the Upkeep server: the machine was rebuilt, or restored from a backup, before the run's end came, and has begun another run of that number |
+| Lost | Only on the Upkeep server: the run's end never came, and nobody can know it any more, as the machine was rebuilt or restored from a backup, or what the agent kept of the run is gone or damaged |
 
 There is no rollback. A blocked agent needs a person, and that person decides
 what to undo, and does by hand what the steps that didn't run would have done,
@@ -622,7 +622,7 @@ agent, nor one that an agent's latest value of a fact is from.
 **Two runs of one name.** A machine that was rebuilt counts from `patch #1` again, and
 one that was restored from a backup from what it had then. The server tells a run from
 an older one of its name by when it began, by the agent's clock, which the agent sends
-with its answer to a request and with the run's first message. The older one is then
+with its answer to a request and with all of the run's messages. The older one is then
 `patch #1.1`, `patch-1.1` in the API, the next one `patch #1.2`, with all that the
 server has of it; if its end hadn't come, it is *lost*. A machine that was restored in
 the middle of a run sends other messages under numbers that the server has: that is
@@ -813,14 +813,14 @@ service Upkeep {
 }
 // AgentMsg:  Hello{name, boot_id, version, last_seq, config}, LeaseMsg,
 //            Answer{seq, job, run, started_ms, refused, last_seq},
-//            RunMsgs{run, first, msgs: RunMsg{at, RunEvent{step, text, bad, result, by,
+//            RunMsgs{run, first, began_ms, msgs: RunMsg{at, RunEvent{step, text, bad, result, by,
 //                                                             unblocks}
 //                                              or OutputLine{command, text}}},
 //            AgentStatus{blocked: Blocked{run, why, since}, more_blocked,
 //                        reboot{run, step, since}, lease{run, held, since, waits},
 //                        rebooting_since, certificates: CertExpiry{use, until}}
 // ServerMsg: Welcome{takes_status}, LeaseMsg, JobRequest{seq, job, boot_id, requested_by, reason},
-//            Abort{run, requested_by, reason}, Ack{run, upto}
+//            Abort{run, requested_by, reason}, Ack{run, upto, unended}
 ```
 
 The agent numbers its runs, because root can start one while the server is
@@ -1129,7 +1129,8 @@ stops its run as a person's stop does, and `upkeepctl schedules` shows the run
 until it ends.
 
 An agent of an older version doesn't mark its runs of `upkeep unblock`, so none
-of its successes clears a block, and the server's journal says so.
+of its successes clears a block, and the server's journal says so. Nor does the success
+of a run that began before the one that failed: an agent can hand in an end late.
 
 **Schedules and groups are kept apart.** A schedule decides when. A group
 decides who may be down together. If ldap01 and ldap02 end up in schedules
@@ -1536,6 +1537,39 @@ provider's certificate with the system's CAs. The server keeps
 its data in `/var/lib/upkeep-server/upkeep.db`, a SQLite database that its own user
 owns ([decision 42](decisions.md)).
 
+**Backing it up** ([decision 53](decisions.md)). Without the database the
+schedules are gone, who is paused or quarantined, and all runs and their output.
+Everything else is files that the deployment writes. The agents, the leases and what is
+safe don't depend on it.
+
+- `upkeep-server backup FILE` writes a copy, also while the server runs. It is of one
+  moment and checked, and replaces an older `FILE` only once it is whole. Only its owner
+  can read it, and nobody else should: it has a year of output. The server's machine
+  needs as much free space in `/var/lib/upkeep-server` as the database has, and as much
+  again where `FILE` is.
+- `upkeep-server restore FILE` puts a copy in place, while the server is stopped, and keeps
+  what was there as `upkeep.db.old`.
+- `-` as `FILE` is stdout or stdin. As root, both work on the database as the user
+  `upkeep-server`, never as root. Root takes only a `FILE` in a directory that nobody
+  else can write, such as `/root` or `/var/backups`; for any other, use `-`.
+- **To undo a restore,** put the old one back: `upkeep-server restore
+  /var/lib/upkeep-server/upkeep.db.old`. What is in that directory, the server's user
+  opens, and not root.
+- **After a restore,** what happened since the copy isn't there: runs that agents had handed
+  in, who was paused or quarantined, changes of the schedules, and which were blocked. So
+  an agent that was quarantined is let in again, and a schedule that a failure had blocked
+  starts again. The server's journal still has all of it.
+- **A run that went on when the copy was made** has no end there, though its agent has handed
+  it in since. At each connection the server says how many messages it has of each run
+  without an end, and of each that a schedule waits for, as an `Ack`. An agent that has
+  more sends the run again from its first message. One that doesn't run it and has no end
+  of it says so, and the run is *lost*. An agent that stopped after a run and before it
+  wrote its end for the server writes it when it starts, from the run's own record.
+- **On another machine:** install the server, with the same `name`, a certificate for it
+  and the same list of agents; disable and stop the old one; back up there and restore
+  here, which makes the data directory if the server has never run; and point the name at
+  the new machine.
+
 **The people port** serves HTTPS with the server's own certificate, or the one that
 `people.tls` names, TLS 1.3 alone, and never asks for a client certificate. Each request has `Authorization: Bearer`
 and an API token, or the session of somebody signed in to the page, which can change
@@ -1546,7 +1580,7 @@ log says which person or token asked, for what and why. The page is at `/`, its 
 
 | Request | What it does | Role |
 |---|---|---|
-| `GET /api/v1/me` | who asks, with which role, by token or sign-in, whether they can change anything now (`changes`), and whether they could after a second factor (`second_factor`) | viewer |
+| `GET /api/v1/me` | who asks, with which role, by what (`via`: `token`, `sign-in` or `upkeepctl`), whether they can change anything now (`changes`), and whether they could after a second factor (`second_factor`) | viewer |
 | `GET /api/v1/agents` | the agents: connected or not, a status (quarantined, lost and since when, or `never_connected`, down and since when, blocked, config differs, running, certificate expires, reboot pending, paused or online), who `paused` or `quarantined` it, when and why, group, version and the names of its `jobs` as each last said, the `certificate` it connects with that expires first, what runs now, when the schedules next start its jobs, or that they are paused or blocked, for one in a group when it was `last_out`, which is when it last ended the group's lease, and the last run: of each job's last run that passed, failed, was blocked or was deferred, the newest that didn't pass, or else the newest run; and what it says of itself: the runs that block it, the reboot that waits, its lease, a certificate that expires within 30 days; for one that isn't connected as it said last, at `said_at`; `state_unknown`, with why, when the server doesn't know what a connected agent says of itself; `differs_in`, the group whose members' configs disagree | viewer |
 | `GET /api/v1/runs` | the last 300 runs of all the agents together, the latest first, without their steps | viewer |
 | `GET /api/v1/activity` | the last 200 things that happened, the latest first: runs, connections, alerts and what people did, also what an agent refused or didn't answer; at most 50 runs and 50 connections of one agent; of one `?kind=` (`person`, `run`, `connection` or `alert`) or one `?agent=` | viewer |
@@ -1575,6 +1609,11 @@ log says which person or token asked, for what and why. The page is at `/`, its 
 | `POST /api/v1/schedules/{name}/pause`, `resume` | pause the schedule, or end its pause | operator |
 | `POST /api/v1/schedules/{name}/resume-anyway` | end its block without the job's success | operator |
 
+`upkeepctl` signs somebody in with `POST /api/v1/sign-in` and `{"code": "..."}`, without a token: it answers with a `token`
+for `Authorization: Bearer`, the `name`, the `role` and `until` when. The page gets the code with
+`POST /api/v1/sign-in/code`, for whoever is signed in to it, and `POST /api/v1/sign-out` ends what `upkeepctl` got
+([decision 54](decisions.md)).
+
 A change by somebody signed in to the page is a 403 with `"second_factor": true` until they have used a second
 factor in that session, and a 403 if it doesn't come from the page itself.
 
@@ -1597,7 +1636,8 @@ the document to change; `schedules check FILE`, which says what sending it back 
 `schedule resume NAME [--anyway]`, each with `--reason TEXT` but `runs`. It
 finds the server in `UPKEEP_SERVER`, the CA in `UPKEEP_CA`
 and the token in `UPKEEP_TOKEN_FILE`, never on its command line, or else in
-`~/.config/upkeep/`: `server`, `ca.pem` and `token`.
+`~/.config/upkeep/`: `server`, `ca.pem` and `token`. `sign-in` asks for a code from the page and keeps
+what it gets in `session` there, which is used before `token`; `sign-out` ends it.
 
 **Its files are checked as the agent checks its own.** `server.yaml`, the
 certificate, the CA and the CRL must be root's and writable by root only, in
@@ -1698,6 +1738,26 @@ or can't be read.
   5. Once it has new certificates, the admin ends the quarantine, in the UI or with
      `upkeepctl agent quarantine AGENT --end`. Until then the server refuses it, and with it in
      `members` nobody in its group gets the lease.
+- **Replacing the CA,** before its ten years are over, or because somebody else has its
+  key ([decision 53](decisions.md)). Every machine can trust two:
+  1. `upkeep-ca init` makes the new one, in another folder.
+  2. Its `ca.pem` and `crl.pem` go below what is in `tls.ca` and `tls.crl` on every
+     machine, the server's first. The server reads them by itself; the agents are restarted.
+     Whoever else checks the server by this CA needs both too: `~/.config/upkeep/ca.pem` of
+     `upkeepctl`, scripts, and a proxy in front of the page.
+  3. Each machine, the server's too, gets certificates from the new one: delete its old
+     ones, so that `--requests` asks for new ones, and do the three steps with the new
+     folder and key. The order doesn't matter. `--install` keeps both CAs.
+  4. Once every machine is in the new folder's `issued/`, only the new CA's stay in `tls.ca`
+     and `tls.crl`, and the agents are restarted.
+
+  The new CA doesn't know whom the old one revoked. A machine that was revoked and not
+  rebuilt gets no certificate from it because nobody signs one.
+
+  Somebody who has the old key can make certificates that are taken until step 4. So
+  if that is why it is replaced, pause the schedules, and do it in one go. A
+  certificate never outlives its CA, so with 60 days left every machine asks for a new
+  one at every deployment: that is when to have begun.
 
 ## Sign-in, monitoring and UI
 
@@ -1709,6 +1769,7 @@ or can't be read.
   | Agent port, 8443 | agents | a client certificate from the Upkeep CA, for a name in the list of agents |
   | People port, 443 | people in a browser | OIDC as viewer, operator or admin; a second factor once per session for changes |
   | People port, 443 | `upkeepctl` and scripts | an API token with a role and an expiry; its SHA-256 is in `server.yaml` |
+  | People port, 443 | `upkeepctl`, for a person | a session of its own, for a code that the page showed that person; it has their name and role, and ends with the page's: when they sign out there, or sign in again |
   | Local socket | root | the caller's user ID; on the server, the break-glass way in |
   | The agent's socket for `upkeep-connect` | that service | the caller's user ID |
 

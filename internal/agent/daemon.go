@@ -87,6 +87,8 @@ func Daemon(ctx context.Context, log *slog.Logger) error {
 	if m != nil {
 		go m.run(ctx)
 	}
+	o.end = e.EndOf
+	o.finish()
 	w.to(e.Member())
 	w.reports(rep.again)
 	go rep.run(ctx)
@@ -111,7 +113,7 @@ func Daemon(ctx context.Context, log *slog.Logger) error {
 				"by", a.By)
 		}
 	}
-	w.serveServer(requests, queue, func(a *link.Ack) { o.ack(a.Run, a.Upto) }, o.again, e.LastRequest)
+	w.serveServer(requests, queue, o.acknowledged, o.again, e.LastRequest)
 	l, err := listen(agentconfig.Socket)
 	if err != nil {
 		return fmt.Errorf("the local socket: %w", err)

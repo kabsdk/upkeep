@@ -13,6 +13,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
 )
 
 // fakeFleet is agents that start a run when asked, and end it when the test says so.
@@ -272,6 +274,16 @@ func TestFailureBlocks(t *testing.T) {
 		if w.status("lb").Blocked == nil {
 			t.Fatal("unblocked by another agent's or another job's success")
 		}
+		// The success of an older run, which the agent hands in only now. Its number is higher, as the machine was rebuilt after it.
+		for run, at := range map[string]int64{"patch-8": 1000, "patch-1": 2000, "patch-2": 3000} {
+			if _, err := w.st.Add("a.example.com", run, 1, []*upkeepv1.RunMsg{event(at, "started", "")}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		w.s.succeeded("a.example.com", "patch", "patch-8", true)
+		if w.status("lb").Blocked == nil {
+			t.Fatal("unblocked by the success of a run before the one that failed")
+		}
 		w.s.succeeded("a.example.com", "patch", "patch-2", true)
 		if w.status("lb").Blocked != nil {
 			t.Fatal("still blocked")
@@ -381,6 +393,22 @@ func TestLost(t *testing.T) {
 		}
 		if w.status("c").Blocked == nil {
 			t.Error("not blocked")
+		}
+	})
+}
+
+// The agent says that nobody knows any more how its run ended. Whoever finds the schedule blocked reads why.
+func TestLostByTheAgent(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f, stop := newFleet(), true
+		w := newSched(t, f, NewMemoryStore())
+		w.put("kabs", Schedule{Name: "c", Job: "patch", Targets: []string{"c.example.com"}, At: "02:00", StopOnFailure: &stop})
+		time.Sleep(2 * time.Hour)
+		w.expect("c", 1, "c running")
+		f.end(t, "c.example.com", "patch-1", "lost")
+		w.expect("c", 1, "c lost")
+		if b := w.status("c").Blocked; b == nil || b.Failed[0].Why != "nobody knows how patch-1 ended: the agent has lost what it kept of it" {
+			t.Errorf("blocked: %+v", b)
 		}
 	})
 }
@@ -546,6 +574,9 @@ func TestRestart(t *testing.T) {
 			t.Error("the pause is gone")
 		}
 		w2.expect("r", 1, "c running, d lost")
+		if c, d := w2.s.follows("c.example.com"), w2.s.follows("d.example.com"); len(c) != 1 || c[0] != "patch-1" || len(d) != 0 {
+			t.Errorf("it follows %v of c and %v of d", c, d)
+		}
 		if w2.status("r").Blocked == nil {
 			t.Error("not blocked by the job that d may have started")
 		}

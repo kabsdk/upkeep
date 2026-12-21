@@ -16,6 +16,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -52,6 +53,8 @@ const usage = `Usage:
   upkeepctl schedule pause NAME --reason TEXT        start no run until it is resumed
   upkeepctl schedule resume NAME --reason TEXT [--anyway]
                                                      end the pause; --anyway ends a block without the job's success
+  upkeepctl sign-in                                  use upkeepctl as yourself: with a code that the page gives you
+  upkeepctl sign-out                                 end that
   upkeepctl token NAME --role ROLE --expires DATE --out FILE
                                                      make an API token in FILE, and say what server.yaml needs
   upkeepctl version
@@ -60,14 +63,18 @@ Where the server is, and how upkeepctl knows it:
   UPKEEP_SERVER       https://patch01.example.com, or https://host:port (default: what ~/.config/upkeep/server says)
   UPKEEP_CA           the CA's certificate, to check the server's (default ~/.config/upkeep/ca.pem; without
                       it, the system's CAs check it, as for a server with people.tls)
-  UPKEEP_TOKEN_FILE   the API token, in a file only you can read (default ~/.config/upkeep/token)
+  UPKEEP_TOKEN_FILE   an API token, in a file only you can read (default: your sign-in, or else ~/.config/upkeep/token)
 
 run exits 0 when the run succeeded, had nothing to do, or waits for a reboot, and 1 otherwise.
 `
 
-func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
+func main() { os.Exit(runWith(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
 
 func run(args []string, stdout, stderr io.Writer) int {
+	return runWith(args, strings.NewReader(""), stdout, stderr)
+}
+
+func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
 		return 2
@@ -89,7 +96,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if (cmd == "schedules" || cmd == "schedule" || cmd == "agent") && len(pos) > 0 {
 		cmd, pos = cmd+" "+pos[0], pos[1:]
 	}
-	want := map[string]int{"agents": 0, "runs": 1, "run": 2, "watch": 2, "abort": 2, "token": 1, "version": 0, "config": 1,
+	want := map[string]int{"sign-in": 0, "sign-out": 0, "agents": 0, "runs": 1, "run": 2, "watch": 2, "abort": 2, "token": 1, "version": 0, "config": 1,
 		"schedules": 0, "schedules get": 0, "schedules put": 1, "schedules check": 1, "schedules changes": 0, "schedule runs": 1, "schedule run": 1,
 		"schedule stop": 2, "schedule stop-waiting": 2, "schedule pause": 1, "schedule resume": 1, "agent pause": 1, "agent resume": 1, "agent quarantine": 1}
 	n, ok := want[cmd]
@@ -111,6 +118,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "version":
 		fmt.Fprintln(stdout, "upkeepctl", version.Version)
 		return 0
+	case "sign-in":
+		return signIn(stdin, stdout, stderr)
+	case "sign-out":
+		return signOut(stdout, stderr)
 	case "token":
 		return token(pos[0], *role, *expires, *out, stdout, stderr)
 	}
@@ -180,6 +191,7 @@ func parse(fs *flag.FlagSet, args []string) ([]string, error) {
 type client struct {
 	base  string
 	token string
+	mine  bool   // the token is of a sign-in, and not an API token
 	ca    string // the file with the CA that checks the server's certificate, if there is one
 	http  *http.Client
 }
@@ -192,8 +204,34 @@ func home(name string) string {
 	return filepath.Join(h, ".config", "upkeep", name)
 }
 
+// newClient is a client with what says who asks: the API token of UPKEEP_TOKEN_FILE, or the sign-in, or the usual API token.
 func newClient() (*client, error) {
-	base := os.Getenv("UPKEEP_SERVER")
+	c, err := connect("")
+	if err != nil {
+		return nil, err
+	}
+	path := os.Getenv("UPKEEP_TOKEN_FILE")
+	if path == "" {
+		path = home("session")
+		if _, err := os.Lstat(path); err == nil {
+			s, err := readSession(path)
+			if err == nil && s.Server != c.base {
+				err = fmt.Errorf("you are signed in to %s, and this is for %s: sign in there with upkeepctl sign-in, or upkeepctl sign-out to use an API token", s.Server, c.base)
+			}
+			c.mine, c.token = true, s.Token
+			return c, err
+		}
+		path = home("token")
+	}
+	c.token, err = readSecret(path)
+	return c, err
+}
+
+// connect is a client that nobody is known by yet, for this server, or the one that the environment or the config names.
+func connect(base string) (*client, error) {
+	if base == "" {
+		base = os.Getenv("UPKEEP_SERVER")
+	}
 	if base == "" {
 		data, _ := os.ReadFile(home("server"))
 		base = strings.TrimSpace(string(data))
@@ -201,14 +239,6 @@ func newClient() (*client, error) {
 	base = strings.TrimRight(base, "/")
 	if u, err := url.Parse(base); base == "" || err != nil || u.Scheme != "https" || u.Host == "" {
 		return nil, errors.New("UPKEEP_SERVER, or ~/.config/upkeep/server, isn't the server's address, such as https://patch01.example.com")
-	}
-	path := os.Getenv("UPKEEP_TOKEN_FILE")
-	if path == "" {
-		path = home("token")
-	}
-	secret, err := readSecret(path)
-	if err != nil {
-		return nil, err
 	}
 	cfg := &tls.Config{MinVersion: tls.VersionTLS13}
 	ca := os.Getenv("UPKEEP_CA")
@@ -225,21 +255,16 @@ func newClient() (*client, error) {
 	} else {
 		ca = "" // the system's CAs check it
 	}
-	return &client{base: base, token: secret, ca: ca, http: &http.Client{Transport: &http.Transport{TLSClientConfig: cfg,
+	return &client{base: base, ca: ca, http: &http.Client{Transport: &http.Transport{TLSClientConfig: cfg,
 		ResponseHeaderTimeout: 60 * time.Second}}}, nil
 }
 
 // readSecret reads the API token from a file that only its owner can read, as ssh reads a key.
 func readSecret(path string) (string, error) {
-	fi, err := os.Stat(path)
-	if err != nil {
-		return "", fmt.Errorf("the API token: %w; set UPKEEP_TOKEN_FILE, or put it there", err)
-	}
-	if fi.Mode().Perm()&0o077 != 0 {
-		return "", fmt.Errorf("%s can be read by others than you (mode %04o); chmod 600 it", path, fi.Mode().Perm())
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
+	data, err := readOwn(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", fmt.Errorf("the API token: %w; sign in with upkeepctl sign-in, or set UPKEEP_TOKEN_FILE, or put it there", err)
+	} else if err != nil {
 		return "", err
 	}
 	secret := strings.TrimSpace(string(data))
@@ -249,12 +274,29 @@ func readSecret(path string) (string, error) {
 	return secret, nil
 }
 
+// readOwn reads a file that only its owner can read.
+func readOwn(path string) ([]byte, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if fi.Mode().Perm()&0o077 != 0 {
+		return nil, fmt.Errorf("%s can be read by others than you (mode %04o); chmod 600 it", path, fi.Mode().Perm())
+	}
+	return os.ReadFile(path)
+}
+
+// errEnded is a sign-in that the server doesn't take any more.
+var errEnded = errors.New("you aren't signed in any more: run upkeepctl sign-in again, or upkeepctl sign-out to use the API token in ~/.config/upkeep/token")
+
 func (c *client) do(method, path string, body io.Reader) (*http.Response, error) {
 	req, err := http.NewRequest(method, c.base+path, body)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -263,13 +305,17 @@ func (c *client) do(method, path string, body io.Reader) (*http.Response, error)
 		// The CA alone checks the server, so that no other can stand in for it; a server with people.tls has a certificate
 		// from another.
 		return nil, fmt.Errorf("%w: the server's certificate isn't from the CA in %s. If the server has people.tls, its "+
-			"certificate is from a CA that the system knows: remove %s, or set UPKEEP_CA to that CA's certificate", err, c.ca, c.ca)
+			"certificate is from a CA that the system knows: remove %s, or set UPKEEP_CA to that CA's certificate. If the Upkeep "+
+			"CA was replaced, put the new one's certificate there", err, c.ca, c.ca)
 	}
 	if err != nil {
 		return nil, err
 	}
 	if resp.StatusCode >= 300 {
 		defer resp.Body.Close()
+		if c.mine && resp.StatusCode == http.StatusUnauthorized {
+			return nil, errEnded
+		}
 		var e struct {
 			Error    string   `json:"error"`
 			Problems []string `json:"problems"`

@@ -266,6 +266,10 @@ func TestTenAnHourUnreadable(t *testing.T) {
 		if err := start(); err != nil {
 			t.Fatal(err)
 		}
+		// The clock was a day behind when it began: by this clock, it hasn't yet.
+		if began, err := m.lastStarts(time.Now().Add(-25*time.Hour), time.Now().Add(-24*time.Hour)); err != nil || len(began) != 0 {
+			t.Errorf("runs of the future: %v, %v", began, err)
+		}
 		file := m.runFile(runner.RunID{Job: "by-day", Number: 1})
 		if err := os.WriteFile(file, []byte(`{"half`), 0o600); err != nil {
 			t.Fatal(err)

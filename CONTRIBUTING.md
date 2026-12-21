@@ -56,6 +56,19 @@ Nothing is pushed to `main` or `dev` directly.
 An increment is small enough to review in one sitting: one concern, usually under 1,500 changed lines with its tests.
 If it grows past that, split it.
 
+## A release
+
+Versions are `0.1.0`: the last number goes up for fixes, the middle one when an operator has something to change or an
+agent and a server of the two versions can't work together. The owner makes a release:
+
+1. On `dev`: `make check`, `make systemd-test`, `make packages-test` and `make trial`. In `CHANGELOG.md`, *Unreleased* becomes `## 0.1.0, 2026-12-31`, with a new, empty *Unreleased*
+   above it. What an operator must do comes first in it.
+2. `dev` goes to `main` through a pull request, merged with a merge commit, so that `main` has the commits of `dev`.
+3. On `main`: `git tag -a v0.1.0 -m "Upkeep 0.1.0"` and `git push origin v0.1.0`.
+4. `make packages PACKAGE_VERSION=0.1.0` in a clean checkout of the tag. It refuses one with changes. The packages are in
+   `bin/packages`, and the same tag gives the same packages again. They aren't signed: give their checksums
+   (`sha256sum bin/packages/*`) in a place of their own.
+
 ## Dependencies
 
 A dependency linked into a program must be under MIT, BSD, ISC, Apache-2.0 or MPL-2.0. Prefer the standard library;

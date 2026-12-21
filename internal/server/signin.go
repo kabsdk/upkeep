@@ -63,21 +63,23 @@ type signIn struct {
 	provider *oidc.Provider // once its discovery document has been read
 	failed   error          // why it couldn't be read, the last time
 	failedAt time.Time
-	sessions map[[32]byte]person // by the SHA-256 of the cookie's value
+	sessions map[[32]byte]person  // by the SHA-256 of the cookie's value, or of what upkeepctl sends
+	codes    map[[32]byte]cliCode // for upkeepctl, by their SHA-256
 }
 
 // person is somebody signed in: by the provider's subject, which never changes, and the name that the audit log says.
 type person struct {
 	sub, name, role string
 	made, until     time.Time
-	strong          bool // they have used a second factor in this session, so it can change things
+	strong          bool     // they have used a second factor in this session, so it can change things
+	page            [32]byte // for a session of upkeepctl: the page's session that it is from, and ends with
 }
 
 func newSignIn(cfg *SignIn, secret, second string, log *slog.Logger, now func() time.Time) *signIn {
 	key := make([]byte, 32)
 	rand.Read(key)
 	return &signIn{cfg: cfg, secret: secret, second: second, log: log, now: now, client: &http.Client{Timeout: providerWait}, key: key,
-		sessions: map[[32]byte]person{}}
+		sessions: map[[32]byte]person{}, codes: map[[32]byte]cliCode{}}
 }
 
 // capped reads at most providerSays of each answer, so that a provider can't fill the server's memory or its log.
@@ -361,18 +363,21 @@ func (in *signIn) done(w http.ResponseWriter, r *http.Request) {
 		refuse("your session ended meanwhile; sign in again")
 		return
 	}
+	fresh := sha256.Sum256([]byte(token))
 	if signedIn { // this browser has one session, with a new cookie now
 		delete(in.sessions, key)
+		if o.second && was.role == who.role { // the same session goes on
+			in.endOf(key, &fresh)
+		} else { // or upkeepctl could do what this one can't any more
+			in.endOf(key, nil)
+		}
 	}
 	if o.second {
 		p.until = was.until
 	}
-	ended := in.make(sha256.Sum256([]byte(token)), p)
+	ended := in.make(fresh, p)
 	in.mu.Unlock()
-	if ended != "" {
-		in.log.Info(fmt.Sprintf("ended a session of %s, the oldest: %s", ended, "they have "+strconv.Itoa(perPerson)+" or the server has "+
-			strconv.Itoa(maxSessions)), "person", ended)
-	}
+	in.saysEnded(ended)
 	with := ""
 	if who.strong {
 		with = ", with a second factor"
@@ -382,6 +387,13 @@ func (in *signIn) done(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: token, Path: "/", MaxAge: int(p.until.Sub(now).Seconds()), Secure: true,
 		HttpOnly: true, SameSite: http.SameSiteLaxMode})
 	http.Redirect(w, r, "/#"+o.to, http.StatusFound)
+}
+
+// saysEnded logs that a new session ended an older one, if it did.
+func (in *signIn) saysEnded(whose string) {
+	if whose != "" {
+		in.log.Info(fmt.Sprintf("ended a session of %s, the oldest: they have %d or the server has %d", whose, perPerson, maxSessions), "person", whose)
+	}
 }
 
 // inGroups is the groups that somebody is in, as words.
@@ -404,7 +416,7 @@ func (in *signIn) make(key [32]byte, p person) (ended string) {
 		var at [32]byte
 		found := false
 		for k, s := range in.sessions {
-			if of(s) && (!found || s.made.Before(in.sessions[at].made)) {
+			if of(s) && (p.page == [32]byte{} || k != p.page) && (!found || s.made.Before(in.sessions[at].made)) {
 				at, found = k, true
 			}
 		}
@@ -577,8 +589,11 @@ func (in *signIn) out(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(sessionCookie); err == nil {
 		key := sha256.Sum256([]byte(c.Value))
 		in.mu.Lock()
-		p, ok := in.sessions[key]
-		delete(in.sessions, key)
+		p, ok := in.good(key)
+		if ok = ok && p.page == [32]byte{}; ok {
+			delete(in.sessions, key)
+			in.endOf(key, nil)
+		}
 		in.mu.Unlock()
 		if ok {
 			in.log.Info(p.name+" signed out of the page", "person", p.name, "sub", p.sub, "from", r.RemoteAddr)
@@ -596,19 +611,29 @@ func (in *signIn) session(r *http.Request) (person, [32]byte, bool) {
 	}
 	key := sha256.Sum256([]byte(c.Value))
 	p, ok := in.still(key)
-	return p, key, ok
+	return p, key, ok && p.page == [32]byte{} // what upkeepctl has isn't a cookie
 }
 
 // still is who the session with this key is for, while it is good.
 func (in *signIn) still(key [32]byte) (person, bool) {
 	in.mu.Lock()
 	defer in.mu.Unlock()
+	return in.good(key)
+}
+
+// good is still, with in.mu held. A session of upkeepctl is only as good as the page's session that it is from.
+func (in *signIn) good(key [32]byte) (person, bool) {
 	p, ok := in.sessions[key]
-	if ok && !in.now().Before(p.until) {
-		delete(in.sessions, key)
-		ok = false
+	if ok && in.now().Before(p.until) {
+		if p.page == [32]byte{} {
+			return p, true
+		}
+		if from, still := in.sessions[p.page]; still && in.now().Before(from.until) {
+			return p, true
+		}
 	}
-	return p, ok
+	delete(in.sessions, key)
+	return person{}, false
 }
 
 // random is 32 random bytes, as text for a URL or a cookie.

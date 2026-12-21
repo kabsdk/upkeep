@@ -285,9 +285,9 @@ func TestWire(t *testing.T) {
 
 	f.conn.Close()
 	w.downSays(t, NotConnected("upkeep-connect ended its connection to the agent"))
-	if !strings.Contains(w.logs.String(), `msg="this machine isn't connected to the Upkeep server: upkeep-connect ended its connection to the agent"`) {
-		t.Fatal(w.logs)
-	}
+	eventually(t, "the log says why", func() bool { // it does so just after the state has changed
+		return strings.Contains(w.logs.String(), `msg="this machine isn't connected to the Upkeep server: upkeep-connect ended its connection to the agent"`)
+	})
 	if n := w.Lost(); n != 1 { // once, though it said why three times
 		t.Errorf("lost %d times", n)
 	}

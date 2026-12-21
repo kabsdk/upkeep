@@ -58,10 +58,11 @@ type Abort struct {
 	Reason string `json:"reason"`
 }
 
-// Ack says that the server has stored a run's messages up to Upto.
+// Ack says that the server has stored a run's messages up to Upto. Unended, at a connection, says that it has no end of it.
 type Ack struct {
-	Run  string `json:"run"`
-	Upto uint64 `json:"upto"`
+	Run     string `json:"run"`
+	Upto    uint64 `json:"upto"`
+	Unended bool   `json:"unended,omitempty"`
 }
 
 // Answer is what became of request Seq, which was for Job: the run it is, or why it was refused. Last is the agent's
@@ -75,9 +76,10 @@ type Answer struct {
 	Started int64  `json:"started,omitempty"`
 }
 
-// Runs are a run's messages, numbered from First.
+// Runs are a run's messages, numbered from First. Began is when the run began, in Unix milliseconds, as its first message says.
 type Runs struct {
 	Run   string   `json:"run"`
+	Began int64    `json:"began,omitempty"`
 	First uint64   `json:"first"`
 	Msgs  []RunMsg `json:"msgs"`
 }

@@ -175,6 +175,9 @@ func (s *Server) ServePeople(ctx context.Context, l net.Listener) error {
 	mux := http.NewServeMux()
 	s.handlePage(mux)
 	mux.HandleFunc("GET /api/v1/me", s.allow("viewer", s.apiMe))
+	mux.HandleFunc("POST /api/v1/sign-in", s.apiSignIn)
+	mux.HandleFunc("POST /api/v1/sign-in/code", s.allow("viewer", s.apiCode))
+	mux.HandleFunc("POST /api/v1/sign-out", s.allow("viewer", s.apiSignOut))
 	mux.HandleFunc("GET /api/v1/groups", s.allow("viewer", s.apiGroups))
 	mux.HandleFunc("GET /api/v1/agents", s.allow("viewer", s.apiAgents))
 	mux.HandleFunc("GET /api/v1/runs", s.allow("viewer", s.apiAllRuns))
@@ -210,16 +213,17 @@ func (s *Server) ServePeople(ctx context.Context, l net.Listener) error {
 type caller struct {
 	name    string
 	role    string
-	page    bool      // signed in to the page, and not with an API token
-	sub     string    // who at the provider, if signed in to the page
-	session [32]byte  // the session's key, if signed in to the page
+	person  bool      // signed in, to the page or to upkeepctl, and not with an API token
+	cli     bool      // signed in to upkeepctl
+	sub     string    // who at the provider, if signed in
+	session [32]byte  // the session's key, if signed in
 	strong  bool      // that session has had a second factor
 	until   time.Time // when the token or the session ends
 }
 
 // kind is what the log calls the caller.
 func (c caller) kind() string {
-	if c.page {
+	if c.person {
 		return "person"
 	}
 	return "token"
@@ -228,15 +232,18 @@ func (c caller) kind() string {
 // log says who asks for a change, before it is done or refused.
 func (c caller) log(l *slog.Logger, r *http.Request) {
 	with := []any{c.kind(), c.name}
-	if c.page {
+	if c.person {
 		with = append(with, "sub", c.sub)
+	}
+	if c.cli {
+		with = append(with, "with", "upkeepctl")
 	}
 	l.Info(fmt.Sprintf("%s asks for %s %s", c.name, r.Method, r.URL.Path), append(with, "from", r.RemoteAddr)...)
 }
 
 // key is whose follows the caller's are counted with.
 func (c caller) key() string {
-	if c.page {
+	if c.person {
 		return "page:" + c.sub
 	}
 	return "token:" + c.name
@@ -247,11 +254,16 @@ func (s *Server) stillGood(c caller) bool {
 	if !s.now().Before(c.until) {
 		return false
 	}
-	if c.page {
+	if c.person {
 		_, ok := s.in.still(c.session)
 		return ok
 	}
 	return true
+}
+
+// caller is who a session is for, by its key.
+func (p person) caller(key [32]byte) caller {
+	return caller{name: p.name, role: p.role, person: true, cli: p.page != [32]byte{}, sub: p.sub, session: key, strong: p.strong, until: p.until}
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, who caller)
@@ -264,7 +276,7 @@ func (s *Server) allow(role string, h handler) http.HandlerFunc {
 		who, why := s.token(r)
 		if s.in != nil && r.Header.Get("Authorization") == "" {
 			if p, key, ok := s.in.session(r); ok {
-				who, why = caller{name: p.name, role: p.role, page: true, sub: p.sub, session: key, strong: p.strong, until: p.until}, ""
+				who, why = p.caller(key), ""
 			} else {
 				why = "not signed in: sign in to the page, or send Authorization: Bearer and an API token"
 			}
@@ -282,7 +294,7 @@ func (s *Server) allow(role string, h handler) http.HandlerFunc {
 			s.log.Warn(fmt.Sprintf("%s, %s, may not %s %s", who.name, article(who.role), r.Method, r.URL.Path), who.kind(), who.name,
 				"from", r.RemoteAddr)
 			whose := "the token " + who.name + " is " + article(who.role) + "'s"
-			if who.page {
+			if who.person {
 				whose = who.name + " is " + article(who.role)
 			}
 			needs := article(role)
@@ -292,18 +304,18 @@ func (s *Server) allow(role string, h handler) http.HandlerFunc {
 			fail(w, http.StatusForbidden, whose+", and this needs "+needs)
 			return
 		}
-		if who.page && roles[role] > roles["viewer"] {
+		if who.person && roles[role] > roles["viewer"] {
 			refuse := func(why string, more map[string]any) {
-				s.log.Warn(fmt.Sprintf("%s may not %s %s from the page: %s", who.name, r.Method, r.URL.Path, why), "person", who.name, "from", r.RemoteAddr)
+				s.log.Warn(fmt.Sprintf("%s may not %s %s: %s", who.name, r.Method, r.URL.Path, why), "person", who.name, "from", r.RemoteAddr)
 				reply(w, http.StatusForbidden, more)
 			}
 			switch {
-			case !s.in.fromPage(r):
+			case !who.cli && !s.in.fromPage(r):
 				refuse("the request isn't from the page", map[string]any{"error": "this doesn't come from the page at " + s.in.cfg.URL + ", so it isn't done"})
 				return
 			case s.in.cfg.SecondFactor == nil:
-				refuse("it can only look", map[string]any{"error": "the page can only look on this server, as its server.yaml has no people.sign_in.second_factor; " +
-					"to change anything, use upkeepctl with an API token"})
+				refuse("it can only look", map[string]any{"error": "whoever is signed in can only look on this server, as its server.yaml has no " +
+					"people.sign_in.second_factor. To change anything, use upkeepctl with an API token, after upkeepctl sign-out"})
 				return
 			case !who.strong:
 				refuse("it needs a second factor first", map[string]any{"error": "confirm with a second factor first", "second_factor": true})
@@ -344,8 +356,13 @@ func (s *Server) token(r *http.Request) (caller, string) {
 			found = t
 		}
 	}
+	if found == nil && s.in != nil {
+		if p, ok := s.in.still(sum); ok && p.page != [32]byte{} {
+			return p.caller(sum), ""
+		}
+	}
 	if found == nil {
-		return caller{}, "an API token that the server doesn't have"
+		return caller{}, "an API token that the server doesn't have, or a sign-in to upkeepctl that has ended"
 	}
 	end, _ := time.Parse(time.DateOnly, found.Expires)
 	if !s.now().Before(end) {
@@ -397,12 +414,14 @@ func reason(w http.ResponseWriter, r *http.Request) (string, bool) {
 
 func (s *Server) apiMe(w http.ResponseWriter, _ *http.Request, who caller) {
 	via := "token"
-	if who.page {
+	if who.cli {
+		via = "upkeepctl"
+	} else if who.person {
 		via = "sign-in"
 	}
 	may := roles[who.role] >= roles["operator"]
 	reply(w, http.StatusOK, map[string]any{"name": who.name, "role": who.role, "via": via, "until": who.until.UnixMilli(),
-		"changes": may && (!who.page || who.strong), "second_factor": may && who.page && !who.strong && s.in.cfg.SecondFactor != nil})
+		"changes": may && (!who.person || who.strong), "second_factor": may && who.person && !who.strong && s.in.cfg.SecondFactor != nil})
 }
 
 // stays are the results that stay an agent's last run until its job passes, so that a later run of another job doesn't

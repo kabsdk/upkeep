@@ -142,3 +142,4 @@ dialog{border:1px solid var(--bd);border-radius:14px;background:var(--bg);color:
 #pal-r a>*{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#pal-r a>:first-child{flex:none;max-width:75%}#pal-r .none{margin:0}#pal-r mark{background:var(--key);color:var(--kink)}#pal-n{margin:0;padding:8px 20px 10px;font-size:13px;color:var(--mu);border-top:1px solid var(--ln)}#pal-n:empty{display:none}
 body.said{display:block}body.said main,.card{max-width:560px;margin:12vh auto 0;padding:0 20px}.card h1{margin-bottom:10px}
 .unk{color:var(--warn)}
+.code{font:600 26px/1.3 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.04em;margin:6px 0 10px}

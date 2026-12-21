@@ -5,6 +5,8 @@
 //	upkeep-server check-config [FILE]  check the config, /etc/upkeep/server.yaml if no FILE is given, or stdin for -
 //	upkeep-server certificates         how it is with the server's certificate; with --requests, what has to be signed;
 //	                                   with --install, put in place what the CA signed
+//	upkeep-server backup FILE          write a copy of its database to FILE, also while it runs
+//	upkeep-server restore FILE         put such a copy in place, while it is stopped
 //	upkeep-server version              print the version
 //
 // check-config exits 0 when the config can be used, 1 when it can't, and 2 when it was called wrongly or couldn't
@@ -45,6 +47,10 @@ const usage = `Usage:
                                       sign; with --dry-run, make nothing and say only what it would ask for
   upkeep-server certificates --install < SIGNED
                                       check what upkeep-ca sign --server printed, and put it where the config says
+  upkeep-server backup FILE           write a copy of the server's database to FILE, or to stdout for -; the server may
+                                      run meanwhile
+  upkeep-server restore FILE          put such a copy in place of the database, which it keeps as upkeep.db.old; the
+                                      server has to be stopped
   upkeep-server version               print the version
 `
 
@@ -98,6 +104,19 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 2
 		}
 		return certificates(server.DefaultPath, checking(), ask, dryRun, stdout, stderr)
+	case "backup", "restore":
+		if len(args) == 2 && (args[1] == "-h" || args[1] == "--help") {
+			fmt.Fprint(stdout, usage)
+			return 0
+		}
+		if len(args) != 2 || args[1] == "" || strings.HasPrefix(args[1], "-") && args[1] != "-" {
+			fmt.Fprint(stderr, usage)
+			return 2
+		}
+		if args[0] == "restore" {
+			return restore(args[1], stdin, stdout, stderr)
+		}
+		return backup(args[1], stdout, stderr)
 	case "version", "--version":
 		fmt.Fprintln(stdout, "upkeep-server", version.Version)
 		return 0

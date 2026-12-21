@@ -568,7 +568,7 @@ func toAgent(m *upkeepv1.ServerMsg) (link.Msg, bool) {
 		a := m.GetAbort()
 		return link.Msg{Abort: &link.Abort{Run: a.GetRun(), By: a.GetRequestedBy(), Reason: a.GetReason()}}, true
 	case m.GetAck() != nil:
-		return link.Msg{Ack: &link.Ack{Run: m.GetAck().GetRun(), Upto: m.GetAck().GetUpto()}}, true
+		return link.Msg{Ack: &link.Ack{Run: m.GetAck().GetRun(), Upto: m.GetAck().GetUpto(), Unended: m.GetAck().GetUnended()}}, true
 	}
 	return link.Msg{}, false
 }
@@ -579,7 +579,7 @@ func toServer(m link.Msg) *upkeepv1.AgentMsg {
 		return &upkeepv1.AgentMsg{Msg: &upkeepv1.AgentMsg_Answer{Answer: &upkeepv1.Answer{Seq: a.Seq, Job: a.Job, Run: a.Run,
 			Refused: a.Refused, LastSeq: a.Last, StartedMs: a.Started}}}
 	}
-	r := &upkeepv1.RunMsgs{Run: m.Runs.Run, First: m.Runs.First}
+	r := &upkeepv1.RunMsgs{Run: m.Runs.Run, First: m.Runs.First, BeganMs: m.Runs.Began}
 	for _, x := range m.Runs.Msgs {
 		msg := &upkeepv1.RunMsg{AtUnixMs: x.At}
 		if x.Command > 0 {

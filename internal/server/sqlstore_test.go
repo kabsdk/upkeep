@@ -1,6 +1,8 @@
 package server
 
 import (
+	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -142,6 +144,40 @@ func TestLastRuns(t *testing.T) {
 		for _, r := range last {
 			if r.Run != "patch-2" && r.Run != "ipv6-check-9" {
 				t.Errorf("%T, failed or succeeded: %v", s, r)
+			}
+		}
+	}
+}
+
+// What a run says that it ended as, and with, stays, whatever its agent sends later. Only blocked may follow, as the agent says that
+// also of a run that had ended, when the machine doesn't know how its lease did.
+func TestRunEndsOnce(t *testing.T) {
+	for _, s := range bothStores(t) {
+		for i, c := range [][3]string{{"failed", "succeeded", "failed"}, {"succeeded", "blocked", "blocked"}, {"blocked", "succeeded", "blocked"}} {
+			run := fmt.Sprintf("patch-%d", i+1)
+			first, again := event(2, "it was "+c[0], c[0]), event(4, "it was "+c[1], c[1])
+			first.GetEvent().Facts = []*upkeepv1.Fact{{Key: "summary", Value: "true"}}
+			first.GetEvent().Lease = "over"
+			again.GetEvent().Facts = []*upkeepv1.Fact{{Key: "summary", Value: "changed"}, {Key: "more", Value: "x"}}
+			again.GetEvent().Lease = "over"
+			later := event(3, "", "")
+			later.GetEvent().Step, later.GetEvent().Facts = "later", again.GetEvent().Facts
+			for n, m := range []*upkeepv1.RunMsg{event(1, "started", ""), first, later, again} {
+				if _, err := s.Add("a.example.com", run, uint64(n+1), []*upkeepv1.RunMsg{m}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r, _, err := s.Run("a.example.com", run)
+			r.Agent = "a.example.com"
+			all := []RunInfo{r}
+			if err := errors.Join(err, s.Detail(all)); err != nil {
+				t.Fatal(err)
+			}
+			if r = all[0]; r.Result != c[2] || r.Text != "it was "+c[2] || r.Summary != "true" || r.LeaseOver != 2 || len(r.Steps) != 0 {
+				t.Errorf("%T: %s and then %s: %+v", s, c[0], c[1], r)
+			}
+			if f, err := s.Facts("a.example.com", run); err != nil || len(f) != 1 {
+				t.Errorf("%T: its facts: %+v, %v", s, f, err)
 			}
 		}
 	}

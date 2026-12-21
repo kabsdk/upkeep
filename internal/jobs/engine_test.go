@@ -354,6 +354,51 @@ func refuses(t *testing.T, err error, why string) {
 	}
 }
 
+// atEnd is a watcher that asks something as it hears a run's end.
+type atEnd struct {
+	*seen
+	ask func(Event)
+}
+
+func (a atEnd) Event(v Event) {
+	a.seen.Event(v)
+	if v.Result != "" {
+		a.ask(v)
+	}
+}
+
+// How a run ended can be asked afterwards, but nobody hears it from there while the run goes on, or before the watcher has.
+func TestEndOf(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMachine(t)
+		m.up()
+		defer m.down()
+		m.cmds.exits["patch"] = []int{1}
+		var told []Event
+		m.watcher = atEnd{&m.seen, func(v Event) {
+			told = append(told, v)
+			if again, over := m.EndOf(v.Run); over || again.Result != "" {
+				t.Errorf("%s's end is asked while it is told: %+v, %v", v.Run, again, over)
+			}
+		}}
+		id := m.start("patch")
+		if _, over := m.EndOf(id); over {
+			t.Error("it goes on, and is over")
+		}
+		m.Wait()
+		v, over := m.EndOf(id)
+		if !over || len(told) != 1 || v.Result != Blocked || v.Text != told[0].Text || v.Bad != told[0].Bad || !v.At.Equal(m.read(id).Ended) {
+			t.Errorf("%+v, %v, was told as %+v", v, over, told)
+		}
+		for _, id := range []runner.RunID{m.unblock(), {Job: "patch", Number: 9}} {
+			m.Wait()
+			if v, over := m.EndOf(id); !over || v.Result != "" {
+				t.Errorf("%s: %+v, %v; nobody can know its end", id, v, over)
+			}
+		}
+	})
+}
+
 func TestEngine(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)

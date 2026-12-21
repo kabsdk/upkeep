@@ -130,6 +130,9 @@ jobs:
   slow:
     steps:
       - {name: sleep, run: [/usr/bin/sleep, "15"]}
+  backup:
+    steps:
+      - {name: backup, run: [/usr/bin/upkeep-server, backup, /root/nightly.db]}
 connection: {reconnect_max: 5s}
 EOF
 docker exec -i "$name" sh -c 'cat >/etc/upkeep/server.yaml && chmod 0644 /etc/upkeep/server.yaml' <<EOF
@@ -138,8 +141,9 @@ name: $host
 agents: [$host]
 EOF
 on upkeep-ca init /root/ca --key /root/ca.key >/dev/null || fail "upkeep-ca init"
+ca=/root/ca
 certify() { # certify PROGRAM [--server]
-	on sh -ec "$1 certificates --requests >/root/r; upkeep-ca sign /root/ca $host --key /root/ca.key ${2:-} </root/r >/root/s; $1 certificates --install </root/s" \
+	on sh -ec "$1 certificates --requests >/root/r; upkeep-ca sign $ca $host --key $ca.key ${2:-} </root/r >/root/s; $1 certificates --install </root/s" \
 		>"$work/certify" 2>&1 || fail "$1's certificates: $(cat "$work/certify")"
 }
 out=$(on upkeep-agent check-config 2>&1) || fail "check-config: $out"
@@ -171,6 +175,99 @@ install "$(file upkeep-server 0.0.2)" "$(file upkeepctl 0.0.2)" "$(file upkeep-c
 runs_installed upkeep-server || fail "the server still runs the old program"
 until_ok "the agent didn't connect to the new server" 30 status_says '^Server:   connected since '
 [ "$(on systemctl is-enabled upkeep-agent upkeep-server | sort -u)" = enabled ] || fail "an upgrade disabled a service"
+
+# The server's database, as root: a copy while it runs, and back in its place. SQLite never runs as root.
+out=$(on upkeep-server backup /root/upkeep.db 2>&1) || fail "no backup while the server runs: $out"
+says "The copy is /root/upkeep.db" "$out" "a backup"
+[ "$(on stat -c '%U %a' /root/upkeep.db)" = "root 600" ] || fail "the copy is $(on stat -c '%U %a' /root/upkeep.db)"
+if out=$(on upkeep-server restore /root/upkeep.db 2>&1); then fail "a restore while the server runs: $out"; fi
+says "the Upkeep server runs.*sudo systemctl stop upkeep-server" "$out" "a restore while the server runs"
+on systemctl is-active -q upkeep-server || fail "a restore that was refused stopped the server"
+on kill -9 "$(pid upkeep-server)" # its log is still beside the database
+on systemctl stop upkeep-server
+out=$(on upkeep-server restore /root/upkeep.db 2>&1) || fail "no restore: $out"
+says "What was there before is /var/lib/upkeep-server/upkeep.db.old" "$out" "a restore"
+[ -z "$(on find /var/lib/upkeep-server ! -user upkeep-server)" ] || fail "root owns files in the server's directory: $(on ls -la /var/lib/upkeep-server)"
+# Root takes only a file that nobody else can swap, and whoever has the server's user gets nothing of root's.
+docker exec -u upkeep-server "$name" sh -c 'mv /var/lib/upkeep-server/upkeep.db.old /var/lib/upkeep-server/real; ln -s /root/upkeep.db /var/lib/upkeep-server/upkeep.db.old'
+if out=$(on upkeep-server restore /var/lib/upkeep-server/upkeep.db.old 2>&1); then fail "root read what the server's user linked to"; fi
+says "upkeep.db.old: permission denied" "$out" "a restore from a link of the server's user"
+if out=$(on upkeep-server restore /tmp/upkeep.db 2>&1); then fail "root read a file in /tmp"; fi
+says "a directory that only root can write, such as /root. Otherwise: sudo upkeep-server restore - < /tmp/upkeep.db" "$out" "a restore from /tmp"
+for file in /var/lib/upkeep-server/upkeep.db.old /tmp/upkeep.db; do
+	if out=$(on upkeep-server backup $file 2>&1); then fail "root wrote $file"; fi
+	says "a directory that only root can write, such as /root. Otherwise: .umask 077; sudo upkeep-server backup - > $file" "$out" "a backup to $file"
+done
+on ln -s /root/upkeep.db /root/link
+if out=$(on upkeep-server restore /root/link 2>&1); then fail "root followed a link"; fi
+says "/root/link is a link: name the file itself" "$out" "a restore from a link"
+docker exec -u upkeep-server "$name" sh -c 'mkdir /var/lib/upkeep-server/d; ln -s /root/upkeep.db /var/lib/upkeep-server/d/copy.db'
+if out=$(on upkeep-server restore /var/lib/upkeep-server/d/copy.db 2>&1); then fail "root read what the server's user linked to in a folder of its own"; fi
+says "copy.db: permission denied" "$out" "a restore from a link in a folder of the server's user"
+on rm -r /var/lib/upkeep-server/d
+docker exec -u upkeep-server "$name" sh -c 'rm /var/lib/upkeep-server/upkeep.db.old; mv /var/lib/upkeep-server/real /var/lib/upkeep-server/upkeep.db.old'
+out=$(on upkeep-server restore /var/lib/upkeep-server/upkeep.db.old 2>&1) || fail "no undoing of a restore: $out"
+docker exec -t "$name" sh -c 'sleep 8 | upkeep-server restore -' >/dev/null 2>&1 &
+child() { on pgrep -u upkeep-server; }
+until_ok "no process of the server's user" 5 child
+[ "$(on sh -c "cut -d' ' -f7 /proc/$(child)/stat")" = 0 ] || fail "the process of the server's user has root's terminal"
+out=$(on sh -c "ls -l /proc/$(child)/fd")
+if grep -E '/root|/dev/pts' <<<"$out"; then fail "the process of the server's user has something of root's: $out"; fi
+wait $! || true
+[ -z "$(on find /var/lib/upkeep-server ! -user upkeep-server)" ] || fail "root owns files in the server's directory: $(on ls -la /var/lib/upkeep-server)"
+on systemctl start upkeep-server
+until_ok "the agent doesn't come back to the restored server" 60 status_says '^Server:   connected since '
+ok "a backup while the server runs, and a restore"
+
+# A copy that the agent's own job made has that job's run without its end. The restored server hears the end from the agent, which
+# had handed it in, and asks for it no more.
+sent_again() { on journalctl -t upkeep-agent --no-pager | grep -c 'of backup-1.s messages, fewer than it had' || true; }
+on upkeep run backup >/dev/null || fail "the backup by a job"
+sleep 2 # the agent hands in the rest
+on systemctl stop upkeep-server
+on rm -rf /var/lib/upkeep-server # as on a new machine
+out=$(on upkeep-server restore /root/nightly.db 2>&1) || fail "no restore on a machine whose server never ran: $out"
+[ "$(on stat -c '%U %a' /var/lib/upkeep-server)" = "upkeep-server 700" ] || fail "the data directory is $(on stat -c '%U %a' /var/lib/upkeep-server)"
+says "the last run began" "$out" "a restore on a new machine"
+on systemctl start upkeep-server
+until_ok "the agent doesn't come back to the new server" 60 status_says '^Server:   connected since '
+until_ok "the agent didn't send the run again that was going on when the copy was made" 20 on sh -c "journalctl -t upkeep-agent --no-pager | grep -q 'of backup-1.s messages, fewer than it had'"
+sleep 2
+on systemctl restart upkeep-server
+until_ok "the agent doesn't come back after that" 60 status_says '^Server:   connected since '
+sleep 2
+[ "$(sent_again)" = 1 ] || fail "the agent sent the run again $(sent_again) times, not once"
+# A full disk is said to be that, and leaves the older copy.
+on sh -c 'mkdir /root/small && mount -t tmpfs -o size=64k,mode=0700 none /root/small && echo older >/root/small/upkeep.db'
+if out=$(on upkeep-server backup /root/small/upkeep.db 2>&1); then fail "a copy on a full disk: $out"; fi
+says "can't write /root/small/upkeep.db: no space left on device" "$out" "a full disk"
+[ "$(on sh -c 'cat /root/small/upkeep.db; ls -A /root/small | wc -l')" = "older
+1" ] || fail "a full disk cost the older copy, or left something: $(on ls -lA /root/small)"
+ok "a copy made by a job, a new machine, and a full disk"
+
+# The CA replaced, as the guide does it: every machine trusts both, then each gets certificates of the new one, in any order,
+# and then the old one goes. The agent and the server can talk to each other after each step.
+connected() { until_ok "the agent isn't connected $1" 60 status_says '^Server:   connected since '; }
+tls=/etc/upkeep/tls
+ca=/root/ca2
+on upkeep-ca init $ca --key $ca.key >/dev/null || fail "a second CA"
+on sh -c "cat $ca/ca.pem >>$tls/ca.pem; cat $ca/crl.pem >>$tls/crl.pem"
+on systemctl restart upkeep-server upkeep-agent
+connected "with both CAs"
+on rm $tls/agent.pem $tls/lease.pem
+certify upkeep-agent
+[ "$(on grep -c BEGIN $tls/ca.pem $tls/crl.pem | tr '\n' ' ')" = "$tls/ca.pem:2 $tls/crl.pem:2 " ] || fail "--install didn't keep both CAs: $(on grep -c BEGIN $tls/ca.pem $tls/crl.pem)"
+on systemctl restart upkeep-agent
+connected "with the new CA's certificate, to a server with the old one's"
+on rm $tls/server.pem
+certify upkeep-server --server
+on systemctl restart upkeep-server
+connected "to a server with the new CA's certificate"
+on sh -c "cat $ca/ca.pem >$tls/ca.pem; cat $ca/crl.pem >$tls/crl.pem"
+on systemctl restart upkeep-server upkeep-agent
+connected "with the new CA alone"
+on upkeep-agent certificates | grep -v ' good\| revoked: 0' && fail "the agent's certificates after the CA was replaced: $(on upkeep-agent certificates)"
+ok "the CA replaced, and connected after each step"
 ok "the server's upgrade restarted it"
 
 # 5. A unit of the package that changed, and units that systemd uses in its place: one in /etc, and a link to one.

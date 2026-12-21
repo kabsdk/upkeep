@@ -1144,7 +1144,7 @@ let ME = { role: "viewer", changes: false }; // who looks, as /me says
 
 // barred is why this person can't change anything here, or nothing.
 const barred = (role) => (ME.role === "viewer" ? "Viewers can't change anything" : role === "admin" && ME.role !== "admin" ? "Only an admin can"
-  : ME.changes || ME.second_factor ? "" : "This page can only look, as the server has no second factor set up. upkeepctl can change it");
+  : ME.changes || ME.second_factor ? "" : "This page can only look, as the server has no second factor set up. upkeepctl with an API token can change it");
 const btn = (label, act, data, why, c = "") => h("button", { class: `btn ${c}`.trim(), type: "button", "data-act": act, ...Object.fromEntries(Object.entries(data).map(([k, v]) => ["data-" + k, v])), disabled: !!why, title: why || null }, label);
 const linkBtn = (label, href) => (barred() ? h("button", { class: "btn", type: "button", disabled: true, title: barred() }, label) : h("a", { class: "btn", href }, label));
 // runWhy is why an agent can't be asked for a job now, as far as the page can tell; the agent decides.
@@ -1225,6 +1225,10 @@ const DO = {
     body: [h("ul", {}, (EV.got?.what || []).map((w) => h("li", {}, zoned(w.replace(/^added [^\s:]+: |^changed [^\s:]+: /, ""))))), EV.got?.unblocks ? h("p", {}, "This unblocks the schedule: " + EV.got.unblocks + ".") : null] }),
   sremove: (s) => ({ title: `Delete schedule ${s}?`, ok: "Delete", said: "Deleted", send: (reason) => edSend(reason, null), then: () => { ED = null; location.hash = "#/schedules"; },
     body: [h("p", {}, "It starts no more runs. Its past runs stay."), endsNow(s)] }),
+  cli: () => ({ title: "Use upkeepctl as yourself?", ok: "Show a code", noReason: true, send: () => send("POST", "/sign-in/code"), then: (c) => asks("code", c),
+    body: h("p", {}, "You get a code for ", h("code", {}, "upkeepctl sign-in"), ". Then it can do what you can, and the log has your name.") }),
+  code: (c) => ({ title: "Your code for upkeepctl", ok: "Done", plain: true, one: true, then: () => {},
+    body: [h("p", {}, "Run ", h("code", {}, "upkeepctl sign-in"), " and type this:"), h("p", { class: "code" }, c.code), h("p", { class: "mu" }, `It works once, until ${hms(c.until)}. upkeepctl is signed in until ${at(c.session_until)}, or until you sign out here. Give it to nobody: with it, they are you.`)] }),
   discard: (to) => ({ title: "Discard your changes?", ok: "Discard", plain: true, then: () => { ED = null; location.hash = to; },
     body: h("p", {}, ED?.old ? `Your changes to schedule ${ED.name} aren't saved.` : "The new schedule isn't saved.") }),
 };
@@ -1236,17 +1240,18 @@ function asks(act, ...args) {
   ASK = { ...d, act, args };
   $("m-title").textContent = d.title;
   put($("m-body"), d.body);
-  $("m-in").hidden = !!d.plain;
-  $("m-two").hidden = ME.changes;
+  $("m-why").hidden = !!d.plain || !!d.noReason;
+  $("m-two").hidden = !!d.plain || !ME.second_factor;
+  $("m-cancel").hidden = !!d.one;
   $("m-reason").value = $("m-err").textContent = "";
   $("m-ok").textContent = d.ok;
   $("m-ok").disabled = false;
   $("m-cancel").textContent = d.plain ? "Keep editing" : "Cancel";
   if (!$("dlg").open) $("dlg").showModal();
-  $(d.plain ? "m-cancel" : "m-reason").focus();
+  $(d.one || d.noReason ? "m-ok" : d.plain ? "m-cancel" : "m-reason").focus();
 }
 $("m-cancel").addEventListener("click", () => $("dlg").close());
-$("dlg").addEventListener("close", () => { ASK = null; });
+$("dlg").addEventListener("close", () => { if (!$("dlg").open) ASK = null; }); // it comes later, and another one may be open by then
 $("mform").addEventListener("submit", async (e) => {
   e.preventDefault();
   const q = ASK, reason = $("m-reason").value.trim();
@@ -1255,11 +1260,11 @@ $("mform").addEventListener("submit", async (e) => {
     $("dlg").close();
     return q.then();
   }
-  if (!reason) {
+  if (!reason && !q.noReason) {
     $("m-err").textContent = "Give a reason. It goes into the log.";
     return $("m-reason").focus();
   }
-  if (!ME.changes) return confirmed(reason);
+  if (ME.second_factor) return confirmed(reason);
   $("m-ok").disabled = true;
   $("m-err").textContent = "";
   const shown = () => ASK === q; // a person may close the dialog meanwhile, and the server does it all the same
@@ -1864,6 +1869,7 @@ const ACTS = {
   everyday: () => { ED.days = [...WEEK]; for (const x of $("e-days").querySelectorAll("input")) x.checked = true; edChanged(); },
   reload: () => { ED = null; route(); },
   find: palOpen,
+  cli: () => asks("cli"),
   col: (b) => { const k = b.dataset.k; if (LIST.menu === k) return menuClose(true); LIST.menu = k; LIST.kept = null; redraw(); $("x-menu").focus(); },
   sort: (b) => { LIST.sort = LIST.menu; LIST.down = b.dataset.down === "1"; menuClose(true); },
   untick: () => refilter((q) => q.delete(LIST.menu)),

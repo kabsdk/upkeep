@@ -65,15 +65,11 @@ vulnerabilities, in the order to do them.
    a check saw. Not done yet: the lab's own checks from the old patch jobs, which print only
    what is wrong, and the LDAPS one not even that.
    Also built, as nothing did it: the server deletes runs after a year.
-5. **Backing up the Upkeep server.** Nothing says how to back up `/var/lib/upkeep-server`, restore
-   it or move the server to another machine, and what is lost without it: the schedules,
-   the runs, and who is paused or quarantined. The lab has no backup job on the server's
-   machine either, only a copy of the schedules.
-6. **The documentation site.** Its Status section stops at the first goal; the API is
-   described only in [architecture.md](architecture.md); and nothing says how to replace
-   the CA's certificate, which is good for ten years.
-7. **`upkeepctl` takes an API token only** (open question 3). Signing in as a person would
-   be OIDC's device flow. Optional.
+5. **Backing up the Upkeep server.** Built ([decision 53](decisions.md)): `upkeep-server backup` and
+   `restore`, and how to move the server. Not done yet: a job for it in the lab.
+6. **The documentation site.** Built: its Status, the API, and how to replace the CA.
+7. **`upkeepctl` took an API token only.** Built ([decision 54](decisions.md)): signing in with a
+   code from the page.
 8. **A review by somebody else.** Every security review so far was made by Claude. Before
    others run Upkeep, somebody independent should look.
 9. **A release.** No version has a tag, and `dev` hasn't gone to `main` since the design.

@@ -1156,8 +1156,8 @@ Proposed with increment 8.
    upgraded like any other, by whatever deploys the machine or by a job that patches it.
 2. **Ceph jobs only from the local socket?** `remote: false` on a job makes
    that possible. Should Ceph's `patch` use it?
-3. **How people sign in with `upkeepctl`:** OIDC's device flow, or a
-   personal API token made in the UI.
+3. **How people sign in with `upkeepctl`:** Answered by decision 54: with a code that the page
+   gives to somebody who is signed in to it.
 4. **The runs of a machine that was rebuilt.** Answered by decision 52: the time at which a run
    began tells it from an older one of its name.
 5. **Two connections under one name.** Proposed in decision 39: the newer one counts. An
@@ -1839,7 +1839,9 @@ questions 4 and 7.
 - **A run is told from an older one of its name by when it began, by the agent's own clock.** A rebuilt machine counts from
   `patch #1` again, and so does one that was restored from an older backup. The server took the new messages for ones that it
   had, dropped them, and a schedule read the old run's result as the new one's: it went on while the machine still patched.
-  - The agent says when a run began in its answer to a request, before anybody looks at the run, and in its first message.
+  - The agent says when a run began in its answer to a request, before anybody looks at the run, and with all of its messages.
+    The first message alone wasn't enough: once the server is put back from a copy too (decision 53), it can have as much of the
+    older run as the agent believes it has of the newer one, and the newer one's success would have ended the older one.
   - **The older run gets another name, `patch #1.1`,** and keeps its output, facts and lease. What named it before that, in
     Activity and in schedules' runs that have ended, names it still. If it had no end, it gets one: *lost*.
   - **A machine that was restored in the middle of a run** sends other messages with numbers that the server has. The server
@@ -1848,6 +1850,8 @@ questions 4 and 7.
     somebody has broken into could otherwise replace what a run said. It can still say that it was rebuilt, 20 times
     an hour; then the server takes no run of it until the hour is over.
   - An answer to a request puts nothing aside that began after the time in it: the new run's first message may have come first.
+  - **What a run ended as stays,** with its facts, whatever its agent says later, but for *blocked*: a machine that doesn't know how its lease ended is
+    blocked for a run that had ended.
   - The time that is compared is the one that the agent sent. The server shows its own time instead of one that is ahead of
     its clock, and that one is different each time that the same message comes.
 - **At most ten runs an hour of the jobs that need the lease,** when the Upkeep server asks, for a job without a `min_interval` of its
@@ -1877,3 +1881,65 @@ questions 4 and 7.
   - Refusing the new run's messages until somebody has looked: the machine does nothing wrong.
   - `min_interval: 1h` for every job with the lease, as proposed at first: it would keep a person from a second try after
     a mistake, and that is where people meet a limit first.
+
+### 53. The server's database is copied and put back by the server's own program, and the CA can be replaced
+
+Decided by Claude, 21 December 2026, as the owner asked.
+
+- **`upkeep-server backup FILE` writes a copy of the database, also while the server runs.** It is of one moment, checked, and
+  takes the place of the last copy only once it is whole. Copying the file itself gives one that may be broken: SQLite
+  keeps the newest changes in a second file.
+- **`upkeep-server restore FILE` puts one back,** only while the server is stopped, and keeps what was there as `upkeep.db.old`. By
+  hand it takes four commands, and forgetting one, the removal of the old log, can break the database that was restored.
+- **As root, both run SQLite as the user `upkeep-server`.** That user can write anything into its own directory, also a link
+  to another file. The process that runs as that user gets pipes, and neither root's terminal nor a file that root has open: on a
+  machine where a user may trace their own processes, whoever has that user could take them.
+- **Root opens only the FILE that the person named, in a directory that only root can write.** In any other one, somebody could
+  put a link in its place, and get what root read, or have root write over another file. For the rest there are stdin and stdout, which
+  the person's own shell opens. What is in the server's directory, such as `upkeep.db.old`, that user opens, and not root.
+- **When and where to is not Upkeep's:** it makes a copy, and what backs up the machine takes it. A job on the server's
+  machine can make one each night, and then a failure shows like any other job's.
+- **Whoever reads a copy reads all output of a year,** so only its owner can. It has no keys, no tokens and no sign-ins.
+- **A copy has no newer pauses, quarantines or schedules than the day it was made.** After a restore somebody has to look at those:
+  above all at an agent that was quarantined since.
+- **A run that went on when the copy was made is sent again.** A backup made by a nightly job always has one: its own. The agent
+  had handed in the run's end and forgotten that there was anything to send, so the restored server would have waited for it for
+  ever, and the schedule with it. So at each connection the server says what it has of the runs that it knows no end of. The agent
+  sends such a run again, at most 20 an hour, as each is read from its disk; or says that nobody can know its end any more, unless
+  the run goes on. That can be a wrong *lost*, after which somebody looks at the machine. A wrong *succeeded* would let the next
+  machine go down, so an end is only ever sent from the messages or the record of the run itself.
+- **The CA is replaced with both in place.** Every machine's `ca.pem` and `crl.pem` get the new CA's below the old one's; then each
+  machine gets certificates from the new one, in any order; then the old one goes. Agents and server could take two CAs from the
+  start, but `certificates --install` wrote only the CA that had signed, and the first machine with a new certificate would no longer
+  have believed the others. It keeps both now.
+- **Rejected:**
+  - A copy made by the server itself every night: one more setting, a second place that says what failed, and still nothing off
+    the machine.
+  - A dump as text, such as JSON: a second format to keep readable, for the same content.
+  - A command that adds the new CA to a machine: it is once in ten years, two files, and written by whatever writes the others.
+
+### 54. Somebody signs in to `upkeepctl` with a code from the page
+
+Decided by Claude, 21 December 2026, as the owner asked. It answers open question 3.
+
+- **The page gives a code, and the person types it into `upkeepctl sign-in`.** The server gives `upkeepctl` a session of its own for
+  it. Until now a person who used `upkeepctl` did so with an API token, and the log had the token's name.
+- **It can do what the person can on the page, and no more:** the same name, role and end. A code takes the second factor that a
+  change takes, and on a server without one `upkeepctl` can only look, as the page can.
+- **It ends with the page's session that it came from,** at the latest after its 12 hours, or when the person signs out there or signs
+  in again. One sign-out ends all of it, and nothing that somebody planted through the page lives on after that. Only a second
+  factor for the same role carries on the session that there is: otherwise `upkeepctl` could do what the page can't any more.
+- **The code** has 60 random bits, works once and for two minutes, and a new one replaces it. The server keeps none for somebody
+  who isn't signed in. `upkeepctl` reads it from stdin: an argument would be in the shell's history, and visible to others on
+  the machine.
+- **What `upkeepctl` keeps** is a token in `~/.config/upkeep/session`, which only its owner can read, with the address of the server
+  that gave it. No other server is ever sent it. It is no cookie, and a cookie isn't one: each is taken only where it belongs.
+- **API tokens stay,** for scripts. `UPKEEP_TOKEN_FILE` comes before a sign-in, and a sign-in before `~/.config/upkeep/token`. A
+  sign-in that has ended is an error, and `upkeepctl` doesn't go on with the API token: the log would have another name than the
+  person thinks.
+- **Rejected:**
+  - OIDC's device flow. Not every provider has it, the server would need one more client there, and it starts at the
+    command line: somebody who sends a colleague a link and a code gets the colleague's sign-in.
+  - A listener on the person's own machine that the browser is sent back to. It doesn't work over SSH, where `upkeepctl` often is.
+  - A personal API token made in the UI. It would outlive the person's groups at the provider, and the server's tokens are in a
+    file, as everything that lets somebody in.

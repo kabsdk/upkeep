@@ -1,23 +1,27 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
 	"github.com/kabsdk/upkeep/internal/identity/identitytest"
 	"github.com/kabsdk/upkeep/internal/jobs"
 	"github.com/kabsdk/upkeep/internal/link"
@@ -74,7 +78,7 @@ func TestRunsOnTheWire(t *testing.T) {
 	go o.run(ctx)
 	requests := make(chan *link.Request, 16)
 	go answer(ctx, f, requests, w.post, slog.New(slog.DiscardHandler))
-	w.serveServer(requests, func(*link.Abort) {}, func(a *link.Ack) { o.ack(a.Run, a.Upto) }, o.again, f.lastSeq)
+	w.serveServer(requests, func(*link.Abort) {}, o.acknowledged, o.again, f.lastSeq)
 
 	o2 := &onTheWire{wired: w}
 	o2.start(t)
@@ -196,14 +200,14 @@ func TestOutboxLoad(t *testing.T) {
 	if len(sent) != 1 || sent[0].Runs.First != 2 || len(sent[0].Runs.Msgs) != 2 || sent[0].Runs.Msgs[1].Text != "b" {
 		t.Fatalf("sent %+v", sent)
 	}
-	o.ack("patch-7", 3)
+	o.acknowledged(&link.Ack{Run: "patch-7", Upto: 3})
 	if b := o.boxes["patch-7"]; b == nil || b.acked != 3 {
 		t.Fatalf("box %+v", b)
 	}
 
 	// The server lost what it acknowledged, and says it has only the first: the rest goes again.
 	sent = nil
-	o.ack("patch-7", 1)
+	o.acknowledged(&link.Ack{Run: "patch-7", Upto: 1})
 	o.flush()
 	if len(sent) != 1 || sent[0].Runs.First != 2 || len(sent[0].Runs.Msgs) != 2 {
 		t.Fatalf("sent %+v", sent)
@@ -230,7 +234,7 @@ func TestOutboxDuplicateAck(t *testing.T) {
 	o.again()
 	o.flush()
 	for _, upto := range []uint64{256, 512, 600, 600, 600} { // the first copies', then the second copies'
-		o.ack("patch-1", upto)
+		o.acknowledged(&link.Ack{Run: "patch-1", Upto: upto})
 	}
 	if b := o.boxes["patch-1"]; b.acked != 600 || b.sent != 600 {
 		t.Fatalf("acked %d, sent %d", b.acked, b.sent)
@@ -342,7 +346,7 @@ func TestPeopleOnTheWire(t *testing.T) {
 	go o.run(ctx)
 	requests := make(chan *link.Request, 16)
 	go answer(ctx, f, requests, w.post, slog.New(slog.DiscardHandler))
-	w.serveServer(requests, func(*link.Abort) {}, func(a *link.Ack) { o.ack(a.Run, a.Upto) }, o.again, f.lastSeq)
+	w.serveServer(requests, func(*link.Abort) {}, o.acknowledged, o.again, f.lastSeq)
 	(&onTheWire{wired: w}).start(t)
 	eventually(t, "connected", func() bool { return w.Down() == "" })
 
@@ -444,7 +448,7 @@ func TestSchedulesOnTheWire(t *testing.T) {
 	go o.run(ctx)
 	requests := make(chan *link.Request, 16)
 	go answer(ctx, f, requests, w.post, slog.New(slog.DiscardHandler))
-	w.serveServer(requests, func(*link.Abort) {}, func(a *link.Ack) { o.ack(a.Run, a.Upto) }, o.again, f.lastSeq)
+	w.serveServer(requests, func(*link.Abort) {}, o.acknowledged, o.again, f.lastSeq)
 	(&onTheWire{wired: w}).start(t)
 	eventually(t, "connected", func() bool { return w.Down() == "" })
 
@@ -534,4 +538,212 @@ func TestSchedulesOnTheWire(t *testing.T) {
 	call("op-secret", "POST", "/api/v1/schedules/nightly/resume-anyway", `{"reason":"x"}`, 409)
 	call("op-secret", "POST", "/api/v1/schedules/nightly/runs/9/stop", `{"reason":"x"}`, 409)
 	call("op-secret", "POST", "/api/v1/schedules/nope/run", `{"reason":"x"}`, 404)
+}
+
+// The server was put back from a copy that was made while runs went on. When the agent connects, it sends the one again that it
+// had handed in since, and says of one that it has nothing of it any more. Neither is waited for for ever. The machine was rebuilt
+// too, and has a patch-5 and a patch-6 of its own, with as many messages as the server has of the older ones: those get none of
+// the new ones, and above all not their success.
+func TestRestoredServer(t *testing.T) {
+	ca := identitytest.New("Upkeep CA")
+	m := newMember(t, ca, "a.example.com")
+	store, err := upkeepserver.OpenStore(filepath.Join(t.TempDir(), "upkeep.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	msg := func(text, result string) *upkeepv1.RunMsg {
+		return &upkeepv1.RunMsg{AtUnixMs: 1000, Msg: &upkeepv1.RunMsg_Event{Event: &upkeepv1.RunEvent{Text: text, Result: result}}}
+	}
+	for run, msgs := range map[string][]*upkeepv1.RunMsg{"backup-1": {msg("started", "")}, "patch-9": {msg("started", ""), msg("step patch", "")},
+		"health-1": {msg("started", ""), msg("over", "succeeded")}, "patch-5": {msg("started", ""), msg("step patch", "")},
+		"patch-6": {msg("started", ""), msg("step patch", "")}} {
+		if _, err := store.Born(m.name, run, 1000, 1000, true); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.Add(m.name, run, 1, msgs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runs := t.TempDir()
+	another := `{"at":5000,"text":"another started"}` + "\n" + `{"at":5001,"text":"step patch"}` + "\n"
+	for run, data := range map[string][2]string{"backup-1": {`{"at":1000,"text":"started"}` + "\n" + `{"at":1001,"command":1,"text":"The copy is there","next":2}` + "\n" +
+		`{"at":1002,"text":"succeeded","result":"succeeded"}` + "\n", "3\n"}, "patch-5": {another, "2\n"}, "patch-6": {another, "2\n"}} {
+		if err := errors.Join(os.Mkdir(filepath.Join(runs, run), 0o700), os.WriteFile(filepath.Join(runs, run, outboxFile), []byte(data[0]), 0o600),
+			os.WriteFile(filepath.Join(runs, run, ackedFile), []byte(data[1]), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	addr, _, _ := upkeepServerToo(t, ca, store, nil, m.name)
+	w := newWired(t, m, addr)
+	o := newOutbox(runs, 1<<20, slog.New(slog.DiscardHandler), w.post)
+	o.end = func(id runner.RunID) (jobs.Event, bool) {
+		if id.String() == "patch-6" { // the agent stopped before it told this
+			return jobs.Event{Run: id, At: time.UnixMilli(5002), Text: "succeeded after 2s", Result: jobs.Succeeded}, true
+		}
+		return jobs.Event{}, id.String() != "patch-5" // which goes on
+	}
+	o.load()
+	if len(o.boxes) != 2 {
+		t.Fatalf("to send: %v", o.boxes)
+	}
+	o.finish()
+	go o.run(t.Context())
+	w.serveServer(make(chan *link.Request, 1), func(*link.Abort) {}, o.acknowledged, o.again, func() uint64 { return 0 })
+	o2 := &onTheWire{wired: w}
+	o2.start(t)
+	eventually(t, "patch-6.1 ended", func() bool { r, _, _ := store.Run(m.name, "patch-6.1"); return r.Result == "lost" })
+	o.Event(jobs.Event{Run: runner.RunID{Job: "patch", Number: 5}, At: time.UnixMilli(5003), Text: "step post-check"})
+	for run, want := range map[string]string{"backup-1": "succeeded", "patch-9": "lost", "patch-5.1": "lost", "patch-6.1": "lost", "patch-6": "succeeded"} {
+		eventually(t, run+" ended", func() bool { r, _, _ := store.Run(m.name, run); return r.Result == want })
+	}
+	eventually(t, "patch-5 is whole", func() bool { got, _ := store.Messages(m.name, "patch-5", 1, 100); return len(got) == 3 })
+	for run, n := range map[string]int{"backup-1": 3, "patch-9": 3, "health-1": 2, "patch-5": 3, "patch-5.1": 3, "patch-6": 3, "patch-6.1": 3} {
+		if got, _ := store.Messages(m.name, run, 1, 100); len(got) != n {
+			t.Errorf("the server has %d messages of %s, want %d: %v", len(got), run, n, got)
+		}
+	}
+}
+
+// What the server may ask for again: only runs, no more than reopensAnHour an hour, and nothing of one that goes on and that it has.
+func TestOutboxReopen(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "runs", "patch-1"), 0o700)
+	os.MkdirAll(filepath.Join(dir, "other-1"), 0o700)
+	line := []byte(`{"at":1,"text":"started"}` + "\n")
+	for _, d := range []string{"runs/patch-1", "other-1"} {
+		if err := os.WriteFile(filepath.Join(dir, d, outboxFile), line, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.WriteFile(filepath.Join(dir, "runs", "patch-1", ackedFile), []byte("1\n"), 0o600)
+	var sent []link.Msg
+	o := newOutbox(filepath.Join(dir, "runs"), 1<<20, slog.New(slog.DiscardHandler), func(m link.Msg) bool { sent = append(sent, m); return true })
+	now := time.Unix(1_797_000_000, 0)
+	o.now = func() time.Time { return now }
+	for _, run := range []string{"../other-1", "patch", "/patch-1", "patch-1/../patch-1"} {
+		o.acknowledged(&link.Ack{Run: run, Unended: true})
+	}
+	goesOn := "patch-1"
+	o.end = func(id runner.RunID) (jobs.Event, bool) { return jobs.Event{}, id.String() != goesOn }
+	o.acknowledged(&link.Ack{Run: "patch-1", Upto: 1, Unended: true})
+	o.acknowledged(&link.Ack{Run: "patch-1", Upto: 0}) // late, and of a run that is done
+	if o.flush(); len(sent) != 0 || len(o.boxes) != 0 {
+		t.Fatalf("sent %+v, boxes %v", sent, o.boxes)
+	}
+	for i := range reopensAnHour + 5 {
+		o.acknowledged(&link.Ack{Run: fmt.Sprintf("gone-%d", i+1), Upto: 7, Unended: true})
+	}
+	if o.flush(); len(sent) != reopensAnHour-1 || len(o.gone) != 0 || sent[0].Runs.First != 8 || sent[0].Runs.Msgs[0].Result != resultLost {
+		t.Fatalf("%d answers: %+v", len(sent), sent)
+	}
+	// One that can't be sent now goes later, and none is sent with the lock held: to send takes the connection's lock.
+	sent, now = nil, now.Add(time.Hour)
+	busy := true
+	o.send = func(m link.Msg) bool {
+		if !o.mu.TryLock() {
+			t.Error("sent with the lock held")
+		} else {
+			o.mu.Unlock()
+		}
+		if !busy {
+			sent = append(sent, m)
+		}
+		return !busy
+	}
+	o.acknowledged(&link.Ack{Run: "gone-1", Unended: true})
+	o.flush()
+	busy = false
+	if o.flush(); len(sent) != 1 || sent[0].Runs.Run != "gone-1" {
+		t.Errorf("sent later: %+v", sent)
+	}
+	sent = nil
+	o.acknowledged(&link.Ack{Run: "patch-1", Unended: true})
+	if o.flush(); len(sent) != 1 || sent[0].Runs.First != 1 || len(sent[0].Runs.Msgs) != 1 {
+		t.Fatalf("sent %+v", sent)
+	}
+	// The run's folder doesn't become new by it, also when the server takes back what it said: runs.keep goes by that.
+	long, old := filepath.Join(dir, "runs", "patch-2"), time.Unix(1_700_000_000, 0)
+	os.Mkdir(long, 0o700)
+	os.WriteFile(filepath.Join(long, outboxFile), append(bytes.Repeat(line, batchMsgs), `{"at":2,"text":"over","result":"succeeded"}`+"\n"...), 0o600)
+	os.WriteFile(filepath.Join(long, ackedFile), []byte(fmt.Sprintln(batchMsgs+1)), 0o600)
+	os.Chtimes(long, old, old)
+	sent = nil
+	o.acknowledged(&link.Ack{Run: "patch-2", Unended: true})
+	for _, upto := range []uint64{batchMsgs, 0, batchMsgs + 1} {
+		o.flush()
+		o.acknowledged(&link.Ack{Run: "patch-2", Upto: upto})
+	}
+	if len(sent) != 4 || o.boxes["patch-2"] != nil {
+		t.Errorf("sent %d batches, want all of it twice, and then no more", len(sent))
+	}
+	if fi, err := os.Stat(long); err != nil || !fi.ModTime().Equal(old) {
+		t.Errorf("the folder is from %v now, %v", fi.ModTime(), err)
+	}
+}
+
+// The agent stopped, or lost what it kept, before it could hand in a run's end. The server hears one all the same, or a schedule
+// would wait for it for ever: the true one if the run's own record has it, and never one while the run goes on.
+func TestOutboxWithoutEnd(t *testing.T) {
+	dir := t.TempDir()
+	line, end := `{"at":1,"text":"started"}`+"\n", `{"at":2,"text":"over","result":"succeeded"}`+"\n"
+	for run, data := range map[string]string{"patch-1": line, "patch-2": line, "unblock-1": line, "patch-3": line + end + line, "patch-4": "{\n", "patch-5": "{\n", "find-1": ""} {
+		os.Mkdir(filepath.Join(dir, run), 0o700)
+		if data != "" { // of find-1 only the folder is left
+			os.WriteFile(filepath.Join(dir, run, outboxFile), []byte(data), 0o600)
+		}
+		os.WriteFile(filepath.Join(dir, run, ackedFile), []byte("1\n"), 0o600)
+	}
+	sent := map[string]*link.Runs{}
+	o := newOutbox(dir, 1<<20, slog.New(slog.DiscardHandler), func(m link.Msg) bool {
+		if sent[m.Runs.Run] != nil {
+			t.Errorf("%s was sent twice: %+v", m.Runs.Run, m.Runs)
+		}
+		sent[m.Runs.Run] = m.Runs
+		return true
+	})
+	goesOn := []string{"patch-2", "patch-5"}
+	o.end = func(id runner.RunID) (jobs.Event, bool) {
+		switch {
+		case slices.Contains(goesOn, id.String()):
+			return jobs.Event{}, false
+		case id.String() == "patch-1":
+			return jobs.Event{Run: id, At: time.UnixMilli(5), Text: "succeeded after 5s", Result: jobs.Succeeded}, true
+		}
+		return jobs.Event{}, true
+	}
+	o.load()
+	o.finish()
+	for _, run := range []string{"patch-2", "patch-4", "patch-5", "find-1"} {
+		o.acknowledged(&link.Ack{Run: run, Upto: 1, Unended: true})
+	}
+	o.flush()
+	check := func(run string, first uint64, result, text string) {
+		t.Helper()
+		r := sent[run]
+		if r == nil || r.First != first || r.Msgs[len(r.Msgs)-1].Result != result || !strings.HasPrefix(r.Msgs[len(r.Msgs)-1].Text, text) {
+			t.Errorf("%s: %+v", run, r)
+		}
+	}
+	check("patch-1", 2, "succeeded", "succeeded after 5s")
+	check("unblock-1", 2, resultLost, "its end isn't known")
+	check("patch-4", 2, resultLost, "its end isn't known")
+	check("find-1", 2, resultLost, "its end isn't known")
+	if r := sent["patch-3"]; r == nil || len(r.Msgs) != 2 || r.Msgs[1].Result != "" {
+		t.Errorf("one with an end got another: %+v", r)
+	}
+	if sent["patch-2"] != nil || sent["patch-5"] != nil {
+		t.Errorf("something of one that goes on: %+v, %+v", sent["patch-2"], sent["patch-5"])
+	}
+	goesOn = nil
+	os.RemoveAll(filepath.Join(dir, "patch-2")) // as too old, before its end was written
+	o.finish()
+	o.acknowledged(&link.Ack{Run: "patch-2", Upto: 1, Unended: true})
+	o.flush()
+	check("patch-2", 2, resultLost, "its end isn't known")
+	check("patch-5", 2, resultLost, "its end isn't known")
+	if o.flush(); len(o.gone) != 0 { // and nothing twice
+		t.Errorf("left: %v", o.gone)
+	}
 }

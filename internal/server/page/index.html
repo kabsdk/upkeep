@@ -25,6 +25,7 @@
   <div class="foot" id="who" hidden>
     <a href="#/server" id="up"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.8"/></svg>Server up</a>
     <span id="who-name"></span>
+    <button type="button" data-act="cli">Command line…</button>
     <form method="post" action="/sign-out"><button type="submit">Sign out</button></form>
   </div>
 </header>
@@ -38,11 +39,11 @@
   <form id="mform">
     <h2 id="m-title"></h2>
     <div id="m-body"></div>
-    <div id="m-in">
+    <div id="m-why">
       <label for="m-reason">Reason</label>
       <input type="text" id="m-reason" class="f" maxlength="1000" autocomplete="off">
-      <p class="mu" id="m-two">Next you confirm it with your second factor, once for as long as you are signed in.</p>
     </div>
+    <p class="mu" id="m-two">Next you confirm it with your second factor, once for as long as you are signed in.</p>
     <p class="err" id="m-err" role="alert"></p>
     <div class="acts"><button class="btn q" type="button" id="m-cancel">Cancel</button><button class="btn" type="submit" id="m-ok"></button></div>
   </form>

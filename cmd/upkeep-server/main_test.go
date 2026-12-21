@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/identity/identitytest"
+	"github.com/kabsdk/upkeep/internal/server"
 	"github.com/kabsdk/upkeep/internal/version"
 )
 
@@ -211,4 +214,78 @@ func TestCannotRead(t *testing.T) {
 	if got := me.cannotRead(ca); len(got) != 1 || !strings.Contains(got[0], "can't read "+ca+", which has mode 0044") {
 		t.Errorf("got %v", got)
 	}
+}
+
+// A backup is written as a whole or not at all, and only its owner can read it. The commands do as root what they do here as
+// the user who owns the data directory: test/packages/run.sh has them as root.
+func TestBackupCommand(t *testing.T) {
+	old := dataDir
+	dataDir = filepath.Join(t.TempDir(), "data")
+	t.Cleanup(func() { dataDir = old })
+	os.Mkdir(dataDir, 0o700)
+	st, err := server.OpenStore(filepath.Join(dataDir, server.DBFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	do := func(want int, stdin string, args ...string) (string, string) {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		if code := run(args, strings.NewReader(stdin), &stdout, &stderr); code != want {
+			t.Errorf("%v: exit code %d, want %d: %s%s", args, code, want, &stdout, &stderr)
+		}
+		return stdout.String(), stderr.String()
+	}
+	dir := t.TempDir()
+	file := filepath.Join(dir, "upkeep.db")
+	os.WriteFile(file, []byte("yesterday's"), 0o644)
+	if out, _ := do(0, "", "backup", file); !strings.Contains(out, "0 runs of 0 agents, and revision 0 of the schedules.\nThe copy is "+file+".\n") {
+		t.Errorf("backup says %q", out)
+	}
+	if fi, err := os.Stat(file); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("the copy: %v, %v", fi, err)
+	}
+	good, _ := os.ReadFile(file)
+	if out, _ := do(0, "", "backup", "-"); len(out) != len(good) || !strings.HasPrefix(out, "SQLite format 3\x00") {
+		t.Errorf("backup to stdout: %d bytes, want %d", len(out), len(good))
+	}
+	if _, says := do(1, "", "restore", file); !strings.Contains(says, "nothing was restored: the Upkeep server runs") {
+		t.Errorf("while it runs: %q", says)
+	}
+	st.Close()
+	if out, _ := do(0, "", "restore", file); !strings.Contains(out, "What was there before is "+filepath.Join(dataDir, "upkeep.db.old")) || !strings.Contains(out, "systemctl start upkeep-server") {
+		t.Errorf("restore says %q", out)
+	}
+	do(0, string(good), "restore", "-")
+	os.Remove(filepath.Join(dataDir, server.DBFile))
+	if _, says := do(1, "", "backup", file); !strings.Contains(says, "there is no backup: ") {
+		t.Errorf("without a database: %q", says)
+	}
+	if b, _ := os.ReadFile(file); !bytes.Equal(b, good) {
+		t.Error("a backup that failed changed the last one")
+	}
+	if left, _ := os.ReadDir(dir); len(left) != 1 {
+		t.Errorf("left behind: %v", left)
+	}
+	// What a killed backup left goes, and nothing else.
+	for name, gone := range map[string]bool{".upkeep.db.123456": true, ".upkeep.db.2026-12-01.keep": false, ".upkeep.db.1x": false, "upkeep.db.12": false, ".other.123": false} {
+		f := filepath.Join(dir, name)
+		os.WriteFile(f, nil, 0o600)
+		os.Chtimes(f, time.Unix(1, 0), time.Unix(1, 0))
+		replace(file, func(*os.File) (string, error) { return "", errors.New("no") })
+		if _, err := os.Stat(f); errors.Is(err, fs.ErrNotExist) != gone {
+			t.Errorf("%s: %v, want it gone: %v", name, err, gone)
+		}
+	}
+	link := filepath.Join(dir, "link")
+	os.Symlink(file, link)
+	for _, f := range []string{"/dev/null", dir, link} {
+		if _, says := do(1, "", "backup", f); !strings.Contains(says, f+" is there and isn't a file") {
+			t.Errorf("a copy in the place of %s: %q", f, says)
+		}
+	}
+	for _, args := range [][]string{{"backup"}, {"restore"}, {"backup", "a", "b"}, {"restore", "--force"}, {"backup", ""}} {
+		do(2, "", args...)
+	}
+	dataDir = filepath.Join(dir, "none")
+	do(1, "", "backup", file)
 }

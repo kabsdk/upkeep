@@ -872,10 +872,14 @@ func (x *Abort) GetReason() string {
 // What happened in a run, in order. The first of msgs is the run's message number `first`; the agent numbers them from 1.
 // The agent sends them again after a lost stream from the last one acknowledged, so the server may get one twice.
 type RunMsgs struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Run           string                 `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
-	First         uint64                 `protobuf:"varint,2,opt,name=first,proto3" json:"first,omitempty"`
-	Msgs          []*RunMsg              `protobuf:"bytes,3,rep,name=msgs,proto3" json:"msgs,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Run   string                 `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
+	First uint64                 `protobuf:"varint,2,opt,name=first,proto3" json:"first,omitempty"`
+	Msgs  []*RunMsg              `protobuf:"bytes,3,rep,name=msgs,proto3" json:"msgs,omitempty"`
+	// When the run began: at_unix_ms of its first message, which these may be long after. The server may have another run of that
+	// name, from before the machine was rebuilt, and by this never adds one's messages to the other's (decision 52). An older agent
+	// doesn't say it, and then only a first message does.
+	BeganMs       int64 `protobuf:"varint,4,opt,name=began_ms,json=beganMs,proto3" json:"began_ms,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -929,6 +933,13 @@ func (x *RunMsgs) GetMsgs() []*RunMsg {
 		return x.Msgs
 	}
 	return nil
+}
+
+func (x *RunMsgs) GetBeganMs() int64 {
+	if x != nil {
+		return x.BeganMs
+	}
+	return 0
 }
 
 // One thing in a run: an event, or a line of output.
@@ -1245,9 +1256,11 @@ func (x *OutputLine) GetText() string {
 
 // The server has stored a run's messages up to this number, so the agent needn't send them again.
 type Ack struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Run           string                 `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
-	Upto          uint64                 `protobuf:"varint,2,opt,name=upto,proto3" json:"upto,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Run   string                 `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
+	Upto  uint64                 `protobuf:"varint,2,opt,name=upto,proto3" json:"upto,omitempty"`
+	// At a connection: the server has no end of this run. An agent that has more of it, or nothing, says so (decision 53).
+	Unended       bool `protobuf:"varint,3,opt,name=unended,proto3" json:"unended,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1294,6 +1307,13 @@ func (x *Ack) GetUpto() uint64 {
 		return x.Upto
 	}
 	return 0
+}
+
+func (x *Ack) GetUnended() bool {
+	if x != nil {
+		return x.Unended
+	}
+	return false
 }
 
 // The server takes the agent. takes_status says that it takes an AgentStatus: an older server ends the stream at a
@@ -1817,11 +1837,12 @@ const file_upkeep_v1_upkeep_proto_rawDesc = "" +
 	"\x05Abort\x12\x10\n" +
 	"\x03run\x18\x01 \x01(\tR\x03run\x12!\n" +
 	"\frequested_by\x18\x02 \x01(\tR\vrequestedBy\x12\x16\n" +
-	"\x06reason\x18\x03 \x01(\tR\x06reason\"X\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason\"s\n" +
 	"\aRunMsgs\x12\x10\n" +
 	"\x03run\x18\x01 \x01(\tR\x03run\x12\x14\n" +
 	"\x05first\x18\x02 \x01(\x04R\x05first\x12%\n" +
-	"\x04msgs\x18\x03 \x03(\v2\x11.upkeep.v1.RunMsgR\x04msgs\"\x87\x01\n" +
+	"\x04msgs\x18\x03 \x03(\v2\x11.upkeep.v1.RunMsgR\x04msgs\x12\x19\n" +
+	"\bbegan_ms\x18\x04 \x01(\x03R\abeganMs\"\x87\x01\n" +
 	"\x06RunMsg\x12\x1c\n" +
 	"\n" +
 	"at_unix_ms\x18\x01 \x01(\x03R\batUnixMs\x12+\n" +
@@ -1844,10 +1865,11 @@ const file_upkeep_v1_upkeep_proto_rawDesc = "" +
 	"\n" +
 	"OutputLine\x12\x18\n" +
 	"\acommand\x18\x01 \x01(\x05R\acommand\x12\x12\n" +
-	"\x04text\x18\x02 \x01(\tR\x04text\"+\n" +
+	"\x04text\x18\x02 \x01(\tR\x04text\"E\n" +
 	"\x03Ack\x12\x10\n" +
 	"\x03run\x18\x01 \x01(\tR\x03run\x12\x12\n" +
-	"\x04upto\x18\x02 \x01(\x04R\x04upto\"F\n" +
+	"\x04upto\x18\x02 \x01(\x04R\x04upto\x12\x18\n" +
+	"\aunended\x18\x03 \x01(\bR\aunended\"F\n" +
 	"\aWelcome\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12!\n" +
 	"\ftakes_status\x18\x02 \x01(\bR\vtakesStatus\"\xa6\x02\n" +

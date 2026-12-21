@@ -237,6 +237,17 @@ func TestRunOfTheSameName(t *testing.T) {
 	if resp, body := pp.get("POST", "/api/v1/agents/"+asideAgent+"/runs/patch-1.1/abort", "op-token"); resp.StatusCode != http.StatusNotFound {
 		t.Errorf("an abort of a run whose name the agent doesn't know: %s %s", resp.Status, body)
 	}
+	// A batch from the middle says by its time which run it is of. One of a run that the server has nothing of leaves nothing behind.
+	for run, began := range map[string]int64{"patch-1": ahead + 60_000, "patch-77": 5} {
+		if err := pp.srv.stored(sess, &upkeepv1.RunMsgs{Run: run, First: 5000, BeganMs: began, Msgs: []*upkeepv1.RunMsg{event(ahead, "x", "")}}); err != nil {
+			t.Fatal(err)
+		}
+		<-sess.out
+	}
+	var rows int
+	if err := st.db.QueryRow(`SELECT count(*) FROM born WHERE run = 'patch-77'`).Scan(&rows); err != nil || rows != 0 {
+		t.Errorf("%d rows of a run that the server has nothing of, %v", rows, err)
+	}
 	// An answer that comes after the first message of its run puts nothing aside.
 	if err := pp.srv.born(asideAgent, "patch-1", ahead+59_000, false); err != nil {
 		t.Error(err)
@@ -354,5 +365,46 @@ func TestForget(t *testing.T) {
 	}
 	if !strings.Contains(pp.logs.String(), "deleted 41 runs that began more than a year ago") {
 		t.Errorf("the log: %s", pp.logs)
+	}
+}
+
+// What names an older run is told from what names the new one by the server's clock, however wrong the agent's is.
+func TestAsideWithAWrongClock(t *testing.T) {
+	st, err := OpenStore(filepath.Join(t.TempDir(), DBFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.Born(asideAgent, "patch-1", 10, 1000, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Add(asideAgent, "patch-1", 1, []*upkeepv1.RunMsg{event(10, "started", "")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveEntry(Entry{At: 1500, Kind: actPerson, Agent: asideAgent, Run: "patch-1", Text: "asked for an abort"}); err != nil {
+		t.Fatal(err)
+	}
+	if old, err := st.Born(asideAgent, "patch-1", 20, 2000, true); err != nil || old != "patch-1.1" { // an hour behind, say
+		t.Fatalf("Born = %q, %v", old, err)
+	}
+	if e, err := st.Entries("", "", 10); err != nil || len(e) != 1 || e[0].Run != "patch-1.1" {
+		t.Errorf("the feed: %+v, %v", e, err)
+	}
+}
+
+// Of the runs without an end, the server tells an agent how much it has.
+func TestUnended(t *testing.T) {
+	for _, s := range bothStores(t) {
+		for run, msgs := range map[string][]*upkeepv1.RunMsg{"patch-1": {event(1, "started", ""), event(2, "ended", "failed")}, "patch-2": {event(3, "started", ""), line(4, 1, "one")}} {
+			if _, err := s.Add(asideAgent, run, 1, msgs); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got, err := s.Unended(asideAgent, 10); err != nil || len(got) != 1 || got["patch-2"] != 2 {
+			t.Errorf("%T: %v, %v", s, got, err)
+		}
+		if got, err := s.Unended("b.example.com", 10); err != nil || len(got) != 0 {
+			t.Errorf("%T: another agent's: %v, %v", s, got, err)
+		}
 	}
 }

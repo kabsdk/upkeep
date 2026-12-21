@@ -51,7 +51,7 @@ func (st *SQLStore) Born(agent, run string, at, now int64, sure bool) (old strin
 		return "", nil
 	}
 	if has {
-		if old, err = setAside(tx, agent, run, at); err != nil {
+		if old, err = setAside(tx, agent, run, now); err != nil {
 			return "", err
 		}
 	}
@@ -84,8 +84,8 @@ func (st *SQLStore) Restored(agent, run string, first uint64, msgs []*upkeepv1.R
 	return old, tx.Commit()
 }
 
-// setAside gives what the server has of a run a name of its own, as another run has taken its name since. What names it
-// from before then goes with it: the feed, and the schedules' runs that have ended.
+// setAside gives what the server has of a run a name of its own, as another run has taken its name. What names it from before the
+// server heard of that, by the server's clock, goes with it: the feed, and the schedules' runs that have ended.
 func setAside(tx *sql.Tx, agent, run string, since int64) (string, error) {
 	var n int
 	if err := tx.QueryRow(`SELECT coalesce(max(CAST(substr(run, length(?2) + 2) AS INTEGER)), 0) FROM runs

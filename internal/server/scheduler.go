@@ -227,6 +227,20 @@ func (s *scheduler) resume(r *SchedRun) {
 	go s.drive(g)
 }
 
+// follows are the runs of an agent whose end a schedule waits for.
+func (s *scheduler) follows(agent string) (runs []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, g := range s.going {
+		for _, t := range g.run.Agents {
+			if t.Agent == agent && t.State == turnRunning && t.Run != "" {
+				runs = append(runs, t.Run)
+			}
+		}
+	}
+	return runs
+}
+
 func (s *scheduler) newGoing(r *SchedRun) *going {
 	return &going{run: r, poke: make(chan struct{}, 1), ended: make(chan turnEnd, len(r.Agents)+1), active: map[int]int{},
 		slots: make([]time.Time, max(r.Settings.AtOnce, 1)), forget: make(chan struct{})}
@@ -643,6 +657,10 @@ func (s *scheduler) ended(g *going, e turnEnd) {
 			why = t.Run + " failed"
 		case "blocked":
 			why = t.Run + " failed, and blocked the agent"
+		case turnLost:
+			if why == "" { // the agent said so, or began another run of that name
+				why = "nobody knows how " + t.Run + " ended: the agent has lost what it kept of it"
+			}
 		}
 		s.block(r, Failure{Agent: t.Agent, Run: t.Run, Why: why})
 	}
@@ -711,6 +729,8 @@ func (s *scheduler) finish(g *going) {
 // succeeded clears what a job's success on an agent clears: that agent's part of each block of a schedule of the job. A
 // run of upkeep unblock doesn't, nor one that had nothing to do or left a reboot pending (decision 23).
 //
+// The success of a run that began before the one that failed clears nothing: an agent can hand in an end late.
+//
 // marks says whether the agent marks runs of upkeep unblock. One that doesn't, as an older version, may have sent the
 // success of one: it clears nothing, and the journal says so.
 func (s *scheduler) succeeded(agent, job, run string, marks bool) {
@@ -728,7 +748,7 @@ func (s *scheduler) succeeded(agent, job, run string, marks bool) {
 			continue
 		}
 		n := len(st.Blocked.Failed)
-		st.Blocked.Failed = slices.DeleteFunc(st.Blocked.Failed, func(f Failure) bool { return f.Agent == agent })
+		st.Blocked.Failed = slices.DeleteFunc(st.Blocked.Failed, func(f Failure) bool { return f.Agent == agent && !s.before(agent, run, f.Run) })
 		if len(st.Blocked.Failed) == n {
 			continue
 		}
@@ -740,6 +760,13 @@ func (s *scheduler) succeeded(agent, job, run string, marks bool) {
 		}
 		s.saveState(sc.Name)
 	}
+}
+
+// before says whether an agent's run began before another one of it. Their numbers don't say: a rebuilt machine counts from 1 again.
+func (s *scheduler) before(agent, run, other string) bool {
+	a, hasA, errA := s.st.Run(agent, run)
+	b, hasB, errB := s.st.Run(agent, other)
+	return hasA && hasB && errA == nil && errB == nil && a.Started < b.Started
 }
 
 // put replaces the schedules, if they are still at revision base, and says what changed. With nothing changed, it makes no

@@ -424,7 +424,7 @@ func TestSignIn(t *testing.T) {
 		t.Errorf("agents: %d %s", resp.StatusCode, body)
 	}
 	// A session can only look, whatever the role.
-	if code, body := pp.change("https://upkeep.example.com", "same-origin", s); code != http.StatusForbidden || !strings.Contains(body, "the page can only look") {
+	if code, body := pp.change("https://upkeep.example.com", "same-origin", s); code != http.StatusForbidden || !strings.Contains(body, "whoever is signed in can only look") {
 		t.Errorf("a change from the page: %d %s", code, body)
 	}
 	if resp, _ := pp.get("POST", "/api/v1/schedules/x/pause", "", s); resp.StatusCode != http.StatusForbidden {
