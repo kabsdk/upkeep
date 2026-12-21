@@ -273,6 +273,22 @@ func TestGroupMemberTakenOut(t *testing.T) {
 	})
 }
 
+// joinsLater gives the agent a single's config, in which the job has only its first steps and no closing check, and says what it had.
+func (m *member) joinsLater(job string, steps int) (grouped *agentconfig.Config) {
+	m.t.Helper()
+	grouped = m.cfg
+	m.down()
+	m.cfg = testConfig(m.t)
+	j := m.cfg.Jobs[job]
+	j.Steps = j.Steps[:steps]
+	m.cfg.Jobs = map[string]*agentconfig.Job{job: j}
+	if j.ClosingCheck() >= 0 {
+		m.t.Fatalf("job %s has a closing check", job)
+	}
+	m.up()
+	return grouped
+}
+
 // A single joins a group in the middle of a run whose job had no closing check. Before its first command with the lease the run
 // is Deferred. After it the machine keeps the lease, until the check that the job has by now has passed: the next member would go down
 // while nobody knows whether this one is well.
@@ -287,6 +303,7 @@ func TestJoinsWithoutAClosingCheck(t *testing.T) {
 	}{
 		{"before the lease", "patch", 2, 500 * time.Millisecond, false, Deferred, "step patch needs the lease, and " + noCheck, "pre-check pre-check"},
 		{"with the machine down", "patch", 2, 2500 * time.Millisecond, false, Blocked, "nothing checked the machine: " + noCheck, "pre-check pre-check patch"},
+		{"aborted in its last step with the lease", "move", 3, 2500 * time.Millisecond, true, Blocked, "aborted by root; then nothing checked the machine: " + noCheck, "away look back"},
 		{"aborted with the machine down", "move", 3, 1500 * time.Millisecond, true, Blocked, "aborted by root; then nothing checked the machine: " + noCheck, "away look stopped back"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -294,16 +311,7 @@ func TestJoinsWithoutAClosingCheck(t *testing.T) {
 				n := newGroup(t, 2)
 				defer n.down()
 				one, two := n.all[0], n.all[1]
-				grouped, single := one.cfg, testConfig(t)
-				job := single.Jobs[c.job]
-				job.Steps = job.Steps[:c.steps]
-				single.Jobs = map[string]*agentconfig.Job{c.job: job}
-				if job.ClosingCheck() >= 0 || grouped.Jobs[c.job].ClosingCheck() < 0 {
-					t.Fatal("the test's configs are wrong")
-				}
-				one.down()
-				one.cfg = single
-				one.up()
+				grouped := one.joinsLater(c.job, c.steps)
 				id := one.start(c.job)
 				time.Sleep(c.after)
 				one.down()
@@ -342,4 +350,72 @@ func TestJoinsWithoutAClosingCheck(t *testing.T) {
 			})
 		})
 	}
+}
+
+// The same before the first command with the lease could start, as the disk was full: the step has done nothing, so nothing is put back.
+func TestJoinsBeforeItsCommandStarts(t *testing.T) {
+	for _, c := range []struct {
+		job, first, ran string
+		steps           int
+	}{{"move", "away", "", 3}, {"pg", "failover", "pre-check", 5}} {
+		t.Run(c.job, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n := newGroup(t, 2)
+				defer n.down()
+				one := n.all[0]
+				grouped := one.joinsLater(c.job, c.steps)
+				one.cmds.set(func(f *fakeCommands) { f.full = c.first })
+				id := one.start(c.job)
+				time.Sleep(8 * time.Second)
+				one.down()
+				one.cfg = grouped
+				one.cmds.set(func(f *fakeCommands) { f.full = "" })
+				one.up()
+				one.Wait()
+				one.ended(id, Deferred, "step "+c.first+" needs the lease, and "+noCheck, c.ran)
+				one.has("")
+			})
+		})
+	}
+}
+
+// In a group, unblock doesn't end the lease unchecked: the job in the new config may have no closing check either, as no step of it has
+// the lease. Once it has one, that runs.
+func TestUnblockNeedsACheckInAGroup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := newGroup(t, 2)
+		defer n.down()
+		one, two := n.all[0], n.all[1]
+		grouped := one.joinsLater("patch", 2)
+		job := grouped.Jobs["patch"]
+		without := *job
+		without.Steps = nil
+		for _, s := range job.Steps[:2] {
+			s := *s
+			s.Lease = new(bool)
+			without.Steps = append(without.Steps, &s)
+		}
+		grouped.Jobs["patch"] = &without
+		id := one.start("patch")
+		time.Sleep(2500 * time.Millisecond)
+		one.down()
+		one.cfg = grouped
+		one.up()
+		one.Wait()
+		one.ended(id, Blocked, "nothing checked the machine: "+noCheck, "pre-check pre-check patch")
+		_, err := one.Unblock("root", here)
+		refuses(t, err, "it was blocked by patch #1, which had the lease, and job patch has no closing check in the config that the agent runs with")
+		refuses(t, err, "Give it a last step that checks the machine, with lease: true")
+		one.has("for patch #1")
+		one.down()
+		grouped.Jobs["patch"] = job
+		one.up()
+		if _, err := one.Unblock("root", here); err != nil {
+			t.Fatal(err)
+		}
+		one.Wait()
+		one.has("")
+		two.start("patch")
+		two.Wait()
+	})
 }

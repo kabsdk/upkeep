@@ -394,12 +394,16 @@ func (e *Engine) unblock(by string, there func() bool) (runner.RunID, error) {
 			c = r.closing()
 		}
 	}
+	repair, after := "Let its last step with the lease be a check, with undo: none and retry, ", ""
+	if _, to := j.LeaseSteps(); to == 0 {
+		repair, after = "Give it a last step that checks the machine, with lease: true, undo: none and retry, ", ". Take the step out again afterwards"
+	}
 	switch {
+	case c != nil && *c == "" && j.ClosingCheck() < 0 && !e.lease.Alone() && e.neededLease(b.Run):
+		return none, refused("it was blocked by %s, which had the lease, and job %s has no closing check in the config that the agent runs with. "+
+			"The machine is in a group, and the next member would go down while nothing has checked this one. "+repair+again+after,
+			b.Run.Title(), b.Run.Job, agentconfig.DefaultPath)
 	case c == nil && j.ClosingCheck() < 0:
-		repair, after := "Let its last step with the lease be a check, with undo: none and retry, ", ""
-		if _, to := j.LeaseSteps(); to == 0 {
-			repair, after = "Give it a last step that checks the machine, with lease: true, undo: none and retry, ", ". Take the step out again afterwards"
-		}
 		return none, refused("it was blocked by %s, and nobody knows any more whether that had a closing check, which would "+
 			"have to pass. Job %s has none in the config that the agent runs with. "+repair+again+after, b.Run.Title(), b.Run.Job, agentconfig.DefaultPath)
 	case c != nil && *c != "":
@@ -410,6 +414,12 @@ func (e *Engine) unblock(by string, there func() bool) (runner.RunID, error) {
 		}
 	}
 	return e.begin(b.Run.Job, there, func(id runner.RunID) *Run { return newUnblock(id, b.Run, j, by, e.bootID, time.Now()) })
+}
+
+// neededLease says whether a run had steps with the lease, or can't be read, so that it may have had some.
+func (e *Engine) neededLease(id runner.RunID) bool {
+	r, err := e.load(id)
+	return err != nil || r.Plan.LeaseTo > 0
 }
 
 // begin makes a job's next run and starts it.

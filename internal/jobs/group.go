@@ -97,8 +97,11 @@ func (r *Run) guards(now time.Time) bool {
 		return false
 	}
 	if r.unchecked() {
+		if r.Running {
+			r.takeBack()
+		}
 		r.Held = false // it has changed nothing with it yet
-		r.notNow(needsLease, noCheck+". Its next run has the job as it is now", now)
+		r.notNow(needsLease, noCheck+". Start it again, or wait for its next run: that has the job as it is now", now)
 		return true
 	}
 	if r.group.dropped != nil {
@@ -126,6 +129,14 @@ func (r *Run) guards(now time.Time) bool {
 // unchecked says whether the run could only give the lease back without a closing check, and there is somebody who would go
 // next. A job of a group has that check, but the run may have begun when the machine was a single.
 func (r *Run) unchecked() bool { return r.group.others && r.Hand == "" && r.Plan.Closing < 0 }
+
+// blockUnchecked ends such a run at its last step with the lease, whether it got there or put back what it did.
+func (r *Run) blockUnchecked(now time.Time) {
+	if r.AbortedBy != "" && r.Phase == Forward { // on the way back the run says so already
+		r.because("aborted by " + r.AbortedBy)
+	}
+	r.failed("nothing checked the machine: "+noCheck, true, now)
+}
 
 const noCheck = "the run began with a config in which its job has no closing check, and the machine is in a group now"
 

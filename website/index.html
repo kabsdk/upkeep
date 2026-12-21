@@ -429,7 +429,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <tr><td>Refused</td><td>Not started: no such job, offline or quarantined, another job is running, blocked, <code>remote: false</code> or <a href="#remote-limit"><code>remote_limit</code></a> doesn't let the server start it now, ten runs with the lease began within the hour, or the Upkeep server sees that the group's members have different group blocks</td></tr>
       <tr><td>Aborted</td><td>Stopped by a person, and what was done was put back</td></tr>
       <tr><td>Failed</td><td>A step without the lease failed, or one up to the point of no return could never be started. What was done was put back, and the agent takes other jobs</td></tr>
-      <tr><td>Blocked</td><td>A step with the lease failed, so the machine may be down or half changed. The agent keeps the lease and takes no more jobs that need it until root runs <code>upkeep unblock</code></td></tr>
+      <tr><td>Blocked</td><td>A step with the lease failed, so the machine may be down or half changed. Or the machine was put in a group during the run, and nothing checked it. The agent keeps the lease and takes no more jobs that need it until root runs <code>upkeep unblock</code></td></tr>
       <tr><td>Lost</td><td>Only on the Upkeep server: the run's end never came, and nobody can know it any more: the machine was rebuilt or restored from a backup, or the agent's files of the run are gone or damaged</td></tr>
     </table></div>
     <p><code>upkeep unblock</code>, <a href="#machine">on the machine</a>, runs the closing check and the shared checks,
@@ -466,8 +466,12 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       looked at it and run <code>upkeep unblock</code>.</li>
     <li><b>After a boot,</b> a machine that had the lease asks the others for it again, because it may have been restored
       from a backup, and the lease may be another's by now. Then it is blocked.</li>
-    <li><b>Its clock should be right when it boots.</b> A backup from the moment when the agent rebooted the machine looks like
-      that reboot if the clock is behind, and then the run goes on after a minute if no other member answers.</li>
+    <li><b>The clock of a restored machine has to be right when it boots.</b> If an old backup is restored and the clock is
+      behind, the boot can look like the agent's own reboot. If a member doesn't answer then, the run goes on after a minute,
+      and two members may be down.</li>
+    <li><b>Put a machine in a group while no job runs on it.</b> If a run began with a job that had no closing check, it is
+      deferred before its first command with the lease. If the machine is down for it already, the agent is blocked at the
+      end, and <code>upkeep unblock</code> runs the closing check that the job has now.</li>
     <li><b>Not several at once.</b> If more than one member is restored from a backup, pause their schedules, and look at
       each before the next job runs.</li>
     <li><b>A machine that is gone for good</b> is taken out of <code>members</code> on the others. In a group of two, take

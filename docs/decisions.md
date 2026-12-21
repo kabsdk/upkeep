@@ -1951,9 +1951,11 @@ Decided by Claude, 21 December 2026. An independent reviewer, an OpenAI model, f
 - **What was wrong.** A job of a group needs a closing check, and `check-config` refuses one without. A single's job doesn't. If a
   machine was put in a group while such a job ran, the run went on with its steps as they were when it began, got the lease of the group,
   and gave it back after its last step with it. The next member could go down while nobody knew whether this one was well.
-- **Before its first command with the lease, the run is Deferred.** It has changed nothing, and the next one has the job as it is now.
+- **Before its first command with the lease, the run is Deferred.** It has changed nothing with the lease, and what its earlier steps did
+  is put back. The next run has the job as it is now.
 - **With the lease it goes on, and is Blocked at its last step with it.** Stopping it sooner would leave the machine half changed.
-  `upkeep unblock` runs the closing check that the job has by now.
+  `upkeep unblock` runs the closing check that the job has by now. If it has none, as no step of it needs the lease any more, the
+  unblock is refused in a group: until now that ended the lease unchecked too.
 - **Rejected:** taking the closing check from the new config into the run. Its other steps may have changed too, and a run does what
   was there when it began.
 - The same reviewer found that what the lease relies on lacked something: the clock of a machine that is restored. Nothing else says how

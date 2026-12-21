@@ -557,7 +557,7 @@ boot ID, whoever rebooted it.
 | Refused | Not started: no such job, offline or quarantined, another job is running, blocked (for a job that needs the lease), `remote: false` or `remote_limit` doesn't let the Upkeep server start it now, ten runs with the lease began within the hour, or the Upkeep server sees that the group's members have different group blocks |
 | Aborted | Stopped by a person, and what was done was put back |
 | Failed | A step without the lease failed, or one up to the point of no return could never be started. What was done was put back, and the agent takes other jobs |
-| Blocked | A step with the lease failed, so the machine may be down or half changed. The agent keeps the lease, alerts and takes no more jobs that need it until root runs `upkeep unblock` |
+| Blocked | A step with the lease failed, so the machine may be down or half changed. Or the machine was put in a group during the run, and [nothing checked it](#changing-a-group). The agent keeps the lease, alerts and takes no more jobs that need it until root runs `upkeep unblock` |
 | Lost | Only on the Upkeep server: the run's end never came, and nobody can know it any more, as the machine was rebuilt or restored from a backup, or what the agent kept of the run is gone or damaged |
 
 There is no rollback. A blocked agent needs a person, and that person decides
@@ -576,7 +576,8 @@ shared checks, and the lease is over if they pass:
   become the last step with the lease mustn't run as the check.
 - Only if the job had no closing check when it blocked the agent is it unblocked
   unchecked, at once, and its run says so. If the config has one by now, that
-  runs.
+  runs. In a group, a run that had steps with the lease isn't unblocked unchecked:
+  the unblock is refused until the job has a closing check.
 - If `agent.json` was lost, and the run can't be read, nobody knows. Then any
   closing check in the config will do, and without one the unblock is refused.
 - It is a run of its own, such as `patch #16`, with that check as its only step
@@ -1392,8 +1393,9 @@ whether it still has it.
 - **A single's job may have no closing check, a member's has one.** A run that began
   without, on a machine that is in a group by now, is Deferred before its first
   command with the lease. If it has the lease already, it goes on to its last step
-  with the lease, and is Blocked there, as nothing checked the machine. `upkeep
-  unblock` then runs the closing check that the job has now
+  with the lease, or puts back what it did if it is aborted or ends early, and is
+  Blocked there, as nothing checked the machine. `upkeep unblock` then runs the
+  closing check that the job has now, and is refused if it has none
   ([decision 55](decisions.md)).
 - The peer and shared checks, and the members they look at, are those of the config
   that the agent has when they run, also in a run that began before.
