@@ -8,6 +8,22 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
   many of them ways to crash the Upkeep server or use up its memory or CPU. **Upgrade soon: the server first, then the
   agents and `upkeepctl`.** `make check` now fails
   when a known one is reached.
+- **A machine that was rebuilt no longer mixes its runs with its old ones** (decision 52). It counts from `patch #1` again, and
+  the server took the new run's messages for the old one's: the page showed the old output, and a schedule took the old
+  result and went on while the machine still patched. Now the older run is `patch #1.1`, with all of its output, and the
+  new one is `patch #1`. The same for a machine that was restored from a backup, also in the middle of a run. **For
+  the whole of it, upgrade the agents too:** an older one tells the server when a run began only with its first message.
+  The server's log and Activity say when it happens.
+- **A job that needs the lease and has no `min_interval` can be started by the Upkeep server at most ten times an hour** on a
+  machine, counted over all runs with the lease. Root on the machine isn't bound by it. If you start such a job more often than that,
+  give it a `remote_limit` with a `min_interval`. `upkeep-agent check-config` says for which jobs it holds.
+- A command that passed and printed nothing is said to have, in the run's output, with how long it took. The script contract
+  now asks of a check that it prints one line of what it saw, also when it passes.
+- The Upkeep server deletes runs that began more than a year ago, as the documentation has always said. It keeps each job's last run on
+  an agent, however old. The first time is an hour after the upgraded server's start. If you want to keep the older ones, copy
+  the database before that.
+- **Going back to a version from before these:** an older server can't show the output of a run called `patch #1.1`. An
+  older agent doesn't know what a newer one has written in its files, and says to install the newer version.
 - The page has its buttons (decision 51): run a job, abort a run, run it again; pause an agent, so that the schedules skip
   it, or quarantine it, so that the server refuses it (admins); pause, resume, run and stop a schedule, resume one that
   is blocked; and add, edit and delete schedules, with their next starts, how long they usually take and what may go

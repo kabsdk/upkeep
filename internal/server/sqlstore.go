@@ -77,7 +77,7 @@ func OpenStore(path string) (*SQLStore, error) {
 
 func (st *SQLStore) init() error {
 	// Tables that a later version adds are made here too: an older server's database takes them, and keeps its format.
-	if _, err := st.db.Exec(schema + scheduleSchema + activitySchema + factsSchema + leasesSchema + heldSchema); err != nil {
+	if _, err := st.db.Exec(schema + scheduleSchema + activitySchema + factsSchema + leasesSchema + heldSchema + bornSchema); err != nil {
 		return err
 	}
 	var format string
@@ -162,7 +162,7 @@ func (st *SQLStore) Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg
 
 // Runs are an agent's runs, the latest first, at most limit.
 func (st *SQLStore) Runs(agent string, limit int) ([]RunInfo, error) {
-	rows, err := st.db.Query(`SELECT run, started, ended, result FROM runs WHERE agent = ? ORDER BY started DESC LIMIT ?`, agent, limit)
+	rows, err := st.db.Query(`SELECT run, started, ended, result FROM runs WHERE agent = ? ORDER BY started DESC, run LIMIT ?`, agent, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -182,9 +182,9 @@ func (st *SQLStore) Runs(agent string, limit int) ([]RunInfo, error) {
 // first.
 func (st *SQLStore) JobRuns(agent, job string, each int) ([]RunInfo, error) {
 	rows, err := st.db.Query(`SELECT run, started, ended, result FROM (
-			SELECT run, started, ended, result, row_number() OVER (PARTITION BY rtrim(run, '0123456789') ORDER BY started DESC) AS i
-			FROM runs WHERE agent = ?1 AND (?2 = '' OR rtrim(run, '0123456789') = ?2 || '-'))
-		WHERE i <= ?3 ORDER BY started DESC`, agent, job, each)
+			SELECT run, started, ended, result, row_number() OVER (PARTITION BY rtrim(run, '0123456789.') ORDER BY started DESC, run) AS i
+			FROM runs WHERE agent = ?1 AND (?2 = '' OR rtrim(run, '0123456789.') = ?2 || '-'))
+		WHERE i <= ?3 ORDER BY started DESC, run`, agent, job, each)
 	if err != nil {
 		return nil, err
 	}
@@ -211,7 +211,7 @@ func (st *SQLStore) LastRuns(agent string, results ...string) ([]RunInfo, error)
 		}
 	}
 	rows, err := st.db.Query(`SELECT run, max(started), ended, result FROM runs WHERE agent = ? AND `+where+`
-		GROUP BY rtrim(run, '0123456789')`, args...)
+		GROUP BY rtrim(run, '0123456789.')`, args...)
 	if err != nil {
 		return nil, err
 	}

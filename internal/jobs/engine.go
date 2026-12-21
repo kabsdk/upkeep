@@ -432,7 +432,7 @@ func (e *Engine) begin(job string, there func() bool, plan func(runner.RunID) *R
 		a.Numbers[job] = number
 		a.Current = &current{r.ID, r.closing()}
 		if e.request != 0 {
-			a.Request = &Answered{Seq: e.request, Job: r.ID.Job, Run: &r.ID}
+			a.Request = &Answered{Seq: e.request, Job: r.ID.Job, Run: &r.ID, Started: r.Started}
 		}
 	})
 	if err != nil {
@@ -867,6 +867,7 @@ func (e *Engine) drive(ctx context.Context, r *Run) {
 			switch now := time.Now(); {
 			case err == nil:
 				r.report(filepath.Join(e.commands.Dir(r.ID), fmt.Sprintf("%02d.facts", r.Command)), now)
+				r.silent = e.printedNothing(r)
 				r.ended(exit, now)
 			case !errors.Is(err, runner.ErrNotMade): // ctx ended
 				return
@@ -1064,6 +1065,13 @@ func (e *Engine) command(ctx context.Context, r *Run, c runner.Command) (runner.
 			}
 		}
 	}
+}
+
+// printedNothing says whether the run's last command did. Then the run says that it passed: whoever reads the output
+// would otherwise see only its name, and nothing below it.
+func (e *Engine) printedNothing(r *Run) bool {
+	info, err := os.Stat(filepath.Join(e.commands.Dir(r.ID), fmt.Sprintf("%02d.out", r.Command)))
+	return errors.Is(err, fs.ErrNotExist) || err == nil && info.Size() == 0
 }
 
 func (e *Engine) follow(ctx context.Context, c runner.Command) (runner.Exit, error) {

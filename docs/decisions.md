@@ -1158,20 +1158,14 @@ Proposed with increment 8.
    that possible. Should Ceph's `patch` use it?
 3. **How people sign in with `upkeepctl`:** OIDC's device flow, or a
    personal API token made in the UI.
-4. **The runs of a machine that was rebuilt.** Its agent starts at `patch #1`
-   again, and the server has a `patch #1` of that agent already. For the
-   increment that sends runs to the server. One way: the agent makes a random ID
-   together with `agent.json` and sends it with Hello, so the server can tell the
-   new `patch #1` from the old one. Still open, and it does harm: see
-   [the roadmap](roadmap.md#found-on-21-december-2026-and-not-done-yet).
+4. **The runs of a machine that was rebuilt.** Answered by decision 52: the time at which a run
+   began tells it from an older one of its name.
 5. **Two connections under one name.** Proposed in decision 39: the newer one counts. An
    alert when it happens again and again is `UpkeepConnectionUnsteady` (decision 41).
 6. **The two certificates in `agent.yaml`.** Proposed in decision 38: `tls.lease_cert` and
    `tls.lease_key` beside the connection's.
-7. **A `remote_limit` unless the config says otherwise?** There is none now, so without the
-   setting the Upkeep server can start a job at any time. One way: 1 hour as `min_interval`
-   for a job that needs the lease, so that a hijacked server can't patch a machine over and
-   over. It would also keep somebody from running a patch from the UI twice in an hour.
+7. **A `remote_limit` unless the config says otherwise?** Answered by decision 52: ten runs an
+   hour of the jobs that need the lease.
 
 ### 42. The Upkeep server keeps its data in SQLite
 
@@ -1836,3 +1830,50 @@ deletes schedules. The API decides on each, as it does for `upkeepctl`.
   - Doing what was asked as soon as the person is back: what they looked at may have changed, and a page that acts when it
     is opened is one that another site can try to open.
   - Quarantine for an operator: pausing is enough for day-to-day work.
+
+### 52. Runs told apart by when they began, ten an hour at most, and a word for a silent check
+
+The limit of ten was set by kabsdk, 21 December 2026; the rest was decided by Claude, as the owner asked. It answers open
+questions 4 and 7.
+
+- **A run is told from an older one of its name by when it began, by the agent's own clock.** A rebuilt machine counts from
+  `patch #1` again, and so does one that was restored from an older backup. The server took the new messages for ones that it
+  had, dropped them, and a schedule read the old run's result as the new one's: it went on while the machine still patched.
+  - The agent says when a run began in its answer to a request, before anybody looks at the run, and in its first message.
+  - **The older run gets another name, `patch #1.1`,** and keeps its output, facts and lease. What named it before that, in
+    Activity and in schedules' runs that have ended, names it still. If it had no end, it gets one: *lost*.
+  - **A machine that was restored in the middle of a run** sends other messages with numbers that the server has. The server
+    compares what they say, puts what it has aside in the same way, and gets the whole run again.
+  - **Never without a word.** The server's log and Activity say each time that an older run got another name. An agent that
+    somebody has broken into could otherwise replace what a run said. It can still say that it was rebuilt, 20 times
+    an hour; then the server takes no run of it until the hour is over.
+  - An answer to a request puts nothing aside that began after the time in it: the new run's first message may have come first.
+  - The time that is compared is the one that the agent sent. The server shows its own time instead of one that is ahead of
+    its clock, and that one is different each time that the same message comes.
+- **At most ten runs an hour of the jobs that need the lease,** when the Upkeep server asks, for a job without a `min_interval` of its
+  own. All of the machine's runs with the lease count together, of any job and whoever started them, by the rules of
+  decision 35. Root is never bound by it.
+  - **Why:** without it, whoever has the server could patch or restart a machine without end, by a config that says nothing. The
+    lease keeps two members from being down at once, and doesn't keep one from being restarted all day.
+  - **Why so many:** a person who tries a job, sees it fail and tries again should never meet it. It is there for what no person
+    does. A job that runs nightly should have a `min_interval` of its own.
+  - It doesn't count jobs without the lease: they restart nothing, by the group's own config. A machine without a
+    group has the limit too, for its jobs with `lease: true`.
+  - A run that the agent can't read any more counts for nothing once its file is an hour old. A newer one could be one of
+    the ten, so the agent refuses, and names it.
+- **A command that passed and printed nothing is said to have,** in the run's output, with how long it took. A page with a
+  command and an empty space below it looks as if nothing had happened. The agent says it and not the page, as only the
+  agent knows how a command ended.
+- **A check says in one line what it saw, also when it passes.** That is now part of the script contract, as advice: the agent
+  can't check it, and refuses nothing for it.
+- **The server deletes runs that began more than a year ago,** as the spec has said from the start and nothing did. Each day, and
+  never a job's last run on an agent, nor one that a latest fact is from. By when the server first heard of the run, as an
+  agent can give any time, and nothing of the year before the newest run, as the server's own clock can be wrong too. The
+  first time is an hour after the server's start, so that there is time to stop it.
+- **Rejected:**
+  - A random ID of the agent's, made with its first file, as open question 4 had it: a machine that is restored from a
+    backup has the ID that it had, and counts again all the same.
+  - Counting on from the server's last number: the agent would take its numbers from the server, and has to work without it.
+  - Refusing the new run's messages until somebody has looked: the machine does nothing wrong.
+  - `min_interval: 1h` for every job with the lease, as proposed at first: it would keep a person from a second try after
+    a mistake, and that is where people meet a limit first.

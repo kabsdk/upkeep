@@ -65,13 +65,14 @@ type Ack struct {
 }
 
 // Answer is what became of request Seq, which was for Job: the run it is, or why it was refused. Last is the agent's
-// last request number.
+// last request number. Started is when the run began, in Unix milliseconds, as its first message says.
 type Answer struct {
 	Seq     uint64 `json:"seq"`
 	Job     string `json:"job"`
 	Run     string `json:"run,omitempty"`
 	Refused string `json:"refused,omitempty"`
 	Last    uint64 `json:"last"`
+	Started int64  `json:"started,omitempty"`
 }
 
 // Runs are a run's messages, numbered from First.

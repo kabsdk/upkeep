@@ -577,7 +577,7 @@ func toAgent(m *upkeepv1.ServerMsg) (link.Msg, bool) {
 func toServer(m link.Msg) *upkeepv1.AgentMsg {
 	if a := m.Answer; a != nil {
 		return &upkeepv1.AgentMsg{Msg: &upkeepv1.AgentMsg_Answer{Answer: &upkeepv1.Answer{Seq: a.Seq, Job: a.Job, Run: a.Run,
-			Refused: a.Refused, LastSeq: a.Last}}}
+			Refused: a.Refused, LastSeq: a.Last, StartedMs: a.Started}}}
 	}
 	r := &upkeepv1.RunMsgs{Run: m.Runs.Run, First: m.Runs.First}
 	for _, x := range m.Runs.Msgs {

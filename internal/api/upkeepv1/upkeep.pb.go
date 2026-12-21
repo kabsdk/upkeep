@@ -721,7 +721,9 @@ func (x *JobRequest) GetReason() string {
 
 // The answer to a JobRequest: the run it became, such as "patch-15", or why it was refused. last_seq is the agent's last
 // request number after it, so that a server that is behind can catch up. job is the job that the request with this
-// number was for: a request that is asked again gets the answer it had, which may be another job's.
+// number was for: a request that is asked again gets the answer it had, which may be another job's. started_ms is when the run
+// began by the machine's clock, the time of its first message: with it the server tells the run from an older one of the same
+// name, as a machine that was rebuilt counts from 1 again. An older agent sends none.
 type Answer struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Seq           uint64                 `protobuf:"varint,1,opt,name=seq,proto3" json:"seq,omitempty"`
@@ -729,6 +731,7 @@ type Answer struct {
 	Refused       string                 `protobuf:"bytes,3,opt,name=refused,proto3" json:"refused,omitempty"`
 	LastSeq       uint64                 `protobuf:"varint,4,opt,name=last_seq,json=lastSeq,proto3" json:"last_seq,omitempty"`
 	Job           string                 `protobuf:"bytes,5,opt,name=job,proto3" json:"job,omitempty"`
+	StartedMs     int64                  `protobuf:"varint,6,opt,name=started_ms,json=startedMs,proto3" json:"started_ms,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -796,6 +799,13 @@ func (x *Answer) GetJob() string {
 		return x.Job
 	}
 	return ""
+}
+
+func (x *Answer) GetStartedMs() int64 {
+	if x != nil {
+		return x.StartedMs
+	}
+	return 0
 }
 
 // Abort a run, such as "patch-15".
@@ -1795,13 +1805,15 @@ const file_upkeep_v1_upkeep_proto_rawDesc = "" +
 	"\x03job\x18\x02 \x01(\tR\x03job\x12\x17\n" +
 	"\aboot_id\x18\x03 \x01(\tR\x06bootId\x12!\n" +
 	"\frequested_by\x18\x04 \x01(\tR\vrequestedBy\x12\x16\n" +
-	"\x06reason\x18\x05 \x01(\tR\x06reason\"s\n" +
+	"\x06reason\x18\x05 \x01(\tR\x06reason\"\x92\x01\n" +
 	"\x06Answer\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12\x10\n" +
 	"\x03run\x18\x02 \x01(\tR\x03run\x12\x18\n" +
 	"\arefused\x18\x03 \x01(\tR\arefused\x12\x19\n" +
 	"\blast_seq\x18\x04 \x01(\x04R\alastSeq\x12\x10\n" +
-	"\x03job\x18\x05 \x01(\tR\x03job\"T\n" +
+	"\x03job\x18\x05 \x01(\tR\x03job\x12\x1d\n" +
+	"\n" +
+	"started_ms\x18\x06 \x01(\x03R\tstartedMs\"T\n" +
 	"\x05Abort\x12\x10\n" +
 	"\x03run\x18\x01 \x01(\tR\x03run\x12!\n" +
 	"\frequested_by\x18\x02 \x01(\tR\vrequestedBy\x12\x16\n" +

@@ -94,13 +94,16 @@ message JobRequest {
 
 // The answer to a JobRequest: the run it became, such as "patch-15", or why it was refused. last_seq is the agent's last
 // request number after it, so that a server that is behind can catch up. job is the job that the request with this
-// number was for: a request that is asked again gets the answer it had, which may be another job's.
+// number was for: a request that is asked again gets the answer it had, which may be another job's. started_ms is when the run
+// began by the machine's clock, the time of its first message: with it the server tells the run from an older one of the same
+// name, as a machine that was rebuilt counts from 1 again. An older agent sends none.
 message Answer {
   uint64 seq = 1;
   string run = 2;
   string refused = 3;
   uint64 last_seq = 4;
   string job = 5;
+  int64 started_ms = 6;
 }
 
 // Abort a run, such as "patch-15".

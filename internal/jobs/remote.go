@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"slices"
 	"time"
 
@@ -18,6 +19,9 @@ func (e *Engine) remote(job string, j *agentconfig.Job) error {
 	}
 	l := j.RemoteLimit
 	if l == nil {
+		l = &agentconfig.RemoteLimit{}
+	}
+	if *l == (agentconfig.RemoteLimit{}) && !j.CountsStarts() {
 		return nil
 	}
 	no := func(why string) error {
@@ -29,6 +33,18 @@ func (e *Engine) remote(job string, j *agentconfig.Job) error {
 	}
 	if why := l.WhyNot(now); why != "" {
 		return no(why)
+	}
+	if j.CountsStarts() {
+		began, err := e.lastStarts(now.Add(-time.Hour))
+		switch {
+		case err != nil:
+			return no("the agent can't tell how many runs began in the last hour: " + err.Error())
+		case len(began) >= agentconfig.StartsAnHour:
+			free := began[agentconfig.StartsAnHour-1].Add(time.Hour).In(now.Location())
+			return no(fmt.Sprintf("%d runs with the lease began in the last hour, and it may start no more than %d an hour of a job without "+
+				"remote_limit.min_interval, so not before %s by this machine's clock", len(began), agentconfig.StartsAnHour,
+				free.Format(time.DateTime+" MST")))
+		}
 	}
 	if l.MinInterval.Duration <= 0 {
 		return nil
@@ -45,6 +61,37 @@ func (e *Engine) remote(job string, j *agentconfig.Job) error {
 			began.Format(time.DateTime+" MST"), l.MinInterval, began.Add(l.MinInterval.Duration).Format(time.DateTime+" MST")))
 	}
 	return nil
+}
+
+// lookBack is how many of each job's latest runs lastStarts reads.
+const lookBack = 100
+
+// lastStarts are when the runs with the lease began that began after since and count, of every job and whoever started
+// them, the latest first.
+func (e *Engine) lastStarts(since time.Time) ([]time.Time, error) {
+	runs, err := e.numbers()
+	if err != nil {
+		return nil, err
+	}
+	var began []time.Time
+	for job, all := range runs {
+		for _, n := range all[:min(len(all), lookBack)] { // not only until one that began earlier: the clock may have been set back
+			id := runner.RunID{Job: job, Number: n}
+			r, err := e.load(id)
+			if err != nil {
+				fi, gone := os.Stat(e.runFile(id))
+				if errors.Is(gone, fs.ErrNotExist) || gone == nil && !fi.ModTime().After(since) { // not a run's folder, or an old one that can't be read
+					continue
+				}
+				return nil, fmt.Errorf("%s in %s can't be read: %w. Look at it, and move it away if nothing needs it", id, e.runsDir(), err)
+			}
+			if r.Started.After(since) && r.Plan.LeaseTo > 0 && r.counts() {
+				began = append(began, r.Started)
+			}
+		}
+	}
+	slices.SortFunc(began, func(a, b time.Time) int { return b.Compare(a) })
+	return began, nil
 }
 
 // lastChange is the job's last run that counts for min_interval, or nil.

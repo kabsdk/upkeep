@@ -261,15 +261,17 @@ func describe(j *agentconfig.Job) string {
 		return strings.Join(append(parts, "only root can start it"), "; ")
 	}
 	limit := "the Upkeep server may start it"
-	if l := j.RemoteLimit; l == nil {
+	l := j.RemoteLimit
+	if l == nil || l.Window == "" && l.MinInterval.Duration <= 0 {
 		limit += " at any time"
-	} else {
-		if l.Window != "" {
-			limit += " " + l.Window
-		}
-		if l.MinInterval.Duration > 0 {
-			limit += fmt.Sprintf(" at most every %s", l.MinInterval)
-		}
+	} else if l.Window != "" {
+		limit += " " + l.Window
+	}
+	if l != nil && l.MinInterval.Duration > 0 {
+		limit += fmt.Sprintf(" at most every %s", l.MinInterval)
+	}
+	if j.CountsStarts() {
+		limit += fmt.Sprintf(", with at most %d runs an hour on this machine", agentconfig.StartsAnHour)
 	}
 	return strings.Join(append(parts, limit), "; ")
 }

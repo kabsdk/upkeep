@@ -87,6 +87,9 @@ func (r *Run) news(now time.Time) []Event {
 			all[i].Text = "step " + e.Step + " reported " + showFacts(e.Facts)
 		}
 	}
+	if r.Quiet != was.Quiet {
+		add(r.Plan.Steps[was.Step].Name, false, "%s", r.Quiet)
+	}
 	if d := r.Facts.Dropped; d != "" && was.Facts.Dropped == "" {
 		add("", false, "not every fact was kept: %s", d)
 	}

@@ -114,6 +114,7 @@ type Run struct {
 	Command   int           `json:"command"`             // the number of the run's last command, as in 04.out
 	Running   bool          `json:"running"`             // that command was started, or was about to be, and nobody has seen its end; or the machine's reboot was
 	Began     time.Time     `json:"began,omitzero"`      // when that was; while none runs, when this try or the last command's end was
+	Quiet     string        `json:"quiet,omitempty"`     // what to say of the last command that passed and printed nothing
 	StepSince time.Time     `json:"step_since"`          // when the step began, for its retry: see late
 	WaitUntil time.Time     `json:"wait_until,omitzero"` // when the next try starts, while a step waits for it
 	Used      time.Duration `json:"used,omitempty"`      // how long this try's commands have run
@@ -145,6 +146,7 @@ type Run struct {
 	begun    bool                       // the running command, or the reboot, may have been started; if not, it can still be taken back
 	refusals int                        // the aborts that were refused since the agent started
 	gaveBack bool                       // the machine doesn't have the lease any more, and that isn't told yet
+	silent   bool                       // the command that has just ended printed nothing
 	back     time.Time                  // when the agent took the run up again after it was away; zero if it wasn't
 	told     *Run                       // the run as the last event told it: see news
 }
@@ -440,7 +442,8 @@ func (r *Run) ended(e runner.Exit, now time.Time) {
 		}
 		r.late(r.Began, until)
 	}
-	r.Used += max(0, now.Sub(r.Began))
+	took := max(0, now.Sub(r.Began))
+	r.Used += took
 	r.Began = now
 	code, isShared := exitCode(e), r.Plan.Steps[r.Step].isShared(r.Next)
 	if code == runner.ExitReboot && r.RebootBy == "" && !isShared {
@@ -465,6 +468,9 @@ func (r *Run) ended(e runner.Exit, now time.Time) {
 	// Past the point of no return, 11 says that there was nothing to do here. A check that decides whether the lease may
 	// be given back, and what puts things back, has to say that all is well.
 	fine := code == 0 || code == runner.ExitReboot && !isShared || code == runner.ExitNothing && r.Phase == Forward && r.Step != r.Plan.Closing
+	if fine && r.silent && e.Note == "" { // a note may say that output was lost
+		r.Quiet = quiet(r.Command, code, took)
+	}
 	if rec := &r.Steps[r.Step]; fine && e.Note != "" {
 		rec.Warning = strings.TrimPrefix(rec.Warning+"; "+r.at(code, e.Note), "; ")
 	}
@@ -476,6 +482,15 @@ func (r *Run) ended(e runner.Exit, now time.Time) {
 	default:
 		r.tryPassed(now)
 	}
+}
+
+// quiet is what the run says of a command that passed and printed nothing.
+func quiet(command, code int, took time.Duration) string {
+	s := fmt.Sprintf("command %02d printed nothing, and passed in %s", command, show(took))
+	if code != 0 {
+		s += fmt.Sprintf(" with exit code %d", code)
+	}
+	return s
 }
 
 // tryPassed goes on after a try of a step that passed. A step that has to stay well is tried again all the same. That is

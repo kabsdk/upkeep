@@ -256,8 +256,10 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       Upkeep server may start the job: in this window, and no sooner than this after the job's last run began. A run that said
       11 or 12 before its first step with the lease doesn't count, so a schedule can try that again the same night. For a job
       that runs every night, take no more than 24 hours less the window. The agent refuses anything else, also when a person
-      asks for it in the UI. Without it the server can start the job at any time, and so can whoever breaks into it. Root on
-      the machine is never bound by it: <code>sudo upkeep run patch</code>.</p>
+      asks for it in the UI. Without it the server can start the job at any time, and so can whoever breaks into it. Then
+      one limit is left: without a <code>min_interval</code>, a job with a step that needs the lease is refused once ten runs with
+      the lease, of any job, began on the machine within an hour. Root on the machine is never bound by any of it:
+      <code>sudo upkeep run patch</code>.</p>
     <div class="tw"><table>
       <tr><th>Window</th><th>Whose clock</th><th>What it decides</th></tr>
       <tr><td>A <a href="#schedules">schedule's</a></td><td>The Upkeep server's time zone</td><td>When the next agent may start</td></tr>
@@ -283,6 +285,8 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
         </table></div></li>
       <li>With 11 and 12 a command says that it changed nothing itself, and <a href="#early">the run ends early</a>.
         Put a script around a tool whose own exit codes mean something else, such as rsync's 10, 11 and 12.</li>
+      <li>A check prints one line of what it saw, also when it passes, such as <code>ldap02 answers, 3 of 3 replicas in
+        sync</code>. That is what you see on the run's page. Of a command that prints nothing, the page says just that.</li>
       <li>Scripts never reboot the machine. They exit 10, and the agent reboots it.</li>
       <li>Scripts get <code>UPKEEP_RUN</code>, <code>UPKEEP_JOB</code>, <code>UPKEEP_STEP</code>,
         <code>UPKEEP_PEER</code> and <code>UPKEEP_FACTS</code>. Nothing the Upkeep server or a person typed ever reaches
@@ -422,10 +426,11 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <tr><td>Succeeded, reboot pending</td><td>A step asked for a reboot, but the machine couldn't reboot now, or the job has no reboot step left. Or, in a job with a reboot step, an earlier run asked for one, and the machine hasn't rebooted since. The next run that gets to its reboot step tries again</td></tr>
       <tr><td>Nothing to do</td><td>A script exited 11 and ended the run. What was done was put back. In a job with a reboot step, also no reboot is pending</td></tr>
       <tr><td>Deferred</td><td>Not now: a peer is unhealthy, the run can't have the lease (another member has it, doesn't answer, or has another group block), a script exited 12, or the run was held up for too long. What was done was put back</td></tr>
-      <tr><td>Refused</td><td>Not started: no such job, offline or quarantined, another job is running, blocked, <code>remote: false</code> or <a href="#remote-limit"><code>remote_limit</code></a> doesn't let the server start it now, or the Upkeep server sees that the group's members have different group blocks</td></tr>
+      <tr><td>Refused</td><td>Not started: no such job, offline or quarantined, another job is running, blocked, <code>remote: false</code> or <a href="#remote-limit"><code>remote_limit</code></a> doesn't let the server start it now, ten runs with the lease began within the hour, or the Upkeep server sees that the group's members have different group blocks</td></tr>
       <tr><td>Aborted</td><td>Stopped by a person, and what was done was put back</td></tr>
       <tr><td>Failed</td><td>A step without the lease failed, or one up to the point of no return could never be started. What was done was put back, and the agent takes other jobs</td></tr>
       <tr><td>Blocked</td><td>A step with the lease failed, so the machine may be down or half changed. The agent keeps the lease and takes no more jobs that need it until root runs <code>upkeep unblock</code></td></tr>
+      <tr><td>Lost</td><td>Only on the Upkeep server: the machine was rebuilt, or restored from a backup, before the run's end came, and has begun another run of that number</td></tr>
     </table></div>
     <p><code>upkeep unblock</code>, <a href="#machine">on the machine</a>, runs the closing check and the shared checks,
       and the lease is over if they pass. In a group they have to <a href="#stable">stay well</a>, so this takes at least a
@@ -840,7 +845,7 @@ ldap01$ sudo systemctl restart upkeep-agent</code></pre>
     <div class="tw"><table>
       <tr><th>Key</th><th>Default</th><th>Meaning</th></tr>
       <tr><td><code>jobs.&lt;name&gt;.remote</code></td><td>true</td><td>false: only root can start the job, on the machine. The Upkeep server can't</td></tr>
-      <tr><td><code>jobs.&lt;name&gt;.remote_limit</code></td><td>none</td><td><code>window</code> and <code>min_interval</code>: <a href="#remote-limit">when the Upkeep server may start the job</a></td></tr>
+      <tr><td><code>jobs.&lt;name&gt;.remote_limit</code></td><td>ten an hour</td><td><code>window</code> and <code>min_interval</code>: <a href="#remote-limit">when the Upkeep server may start the job</a>. The default is for the jobs that need the lease; the others have none</td></tr>
       <tr><td><code>jobs.&lt;name&gt;.steps</code></td><td></td><td>The job's <a href="#steps">steps</a>, in order</td></tr>
       <tr><td><code>check_timeout</code></td><td>2m</td><td>The timeout of each of the group's peer and shared checks</td></tr>
       <tr><td><code>reboot_limit</code></td><td>2h, none, 15m</td><td><code>min_uptime</code>: no reboot sooner after the last boot; 0 for none. <code>window</code>, such as <code>"02:00-05:00"</code>: no reboot outside it, in the machine's local time. <code>boot_timeout</code>: how long a reboot may take. See <a href="#reboots">Reboots</a></td></tr>
@@ -869,7 +874,7 @@ ldap01$ sudo systemctl restart upkeep-agent</code></pre>
   group   ldap: ldap01.infra.example.com, ldap02.infra.example.com; hash 3f2a9c0b1d4e
   jobs    find-updates  list-updates; never with the lease; the Upkeep server may start it at any time
           patch         pre-check; with the lease: patch, reboot (if requested), post-check (until well for 1m); point of no return: patch; the Upkeep server may start it 22:00-06:00 at most every 16h
-          reboot        pre-check; with the lease: reboot, post-check (until well for 1m); point of no return: reboot; the Upkeep server may start it at any time
+          reboot        pre-check; with the lease: reboot, post-check (until well for 1m); point of no return: reboot; the Upkeep server may start it at any time, with at most 10 runs an hour on this machine
 
 $ sudo upkeep-agent check-config
 /etc/upkeep/agent.yaml: 1 problem; the agent can't use it
@@ -992,7 +997,7 @@ patch01$ sudo systemctl enable --now upkeep-server</code></pre>
     <ol>
       <li><b>Jobs by name only.</b> The Upkeep server can pick a job the agent's config has, and nothing else. A
         hijacked server can start those at a bad moment, or let none run. A job's <a href="#remote-limit">limit</a> says
-        when and how often. Without one, that is at any time.</li>
+        when and how often. Without one, that is at any time, and at most ten times an hour for a job that needs the lease.</li>
       <li><b>The agent's config decides.</b> Its jobs, its group and its peers come from the machine's files, so the
         server can't split a group into singles. Whoever writes those files has every machine: Upkeep doesn't protect against that.</li>
       <li><b>Checks run on the agent,</b> against its peers' services directly, never through the server.</li>
@@ -1027,7 +1032,7 @@ patch01$ sudo systemctl enable --now upkeep-server</code></pre>
       <code>runs</code>, <code>agents</code>, <code>abort</code> and the <a href="#schedules">schedule commands</a> do the
       rest. Every action needs a reason, and the server's log says which token asked. A viewer can look, and an operator
       can also run, abort and change schedules.</p>
-    <p>The output of every job and every agent's config are on the Upkeep server for a year. Upkeep can't know whether a
+    <p>The output of every job and every agent's config are on the Upkeep server for a year, and each job's last run for longer. Upkeep can't know whether a
       script prints a password, so let scripts read secrets from a file and never print them.</p>
     <p>The agent port serves only the agents' stream, and the people port never asks for a client certificate.
       Agents' certificates are for client use only, and the server's for server use only, so a stolen agent key can
@@ -1089,7 +1094,7 @@ patch01$ sudo systemctl enable --now upkeep-server</code></pre>
       take it <a href="#groups">out of the group</a>.</li>
     <li><b>A machine is rebuilt.</b> It makes new keys, and gets new certificates under the same name. If it had the group's
       lease when it was lost, it is blocked within minutes after it is back, until you have looked at it and run
-      <code>upkeep unblock</code>.</li>
+      <code>upkeep unblock</code>. Its runs count from 1 again. The older ones stay, as <code>patch #1.1</code>.</li>
     <li><b>Somebody has broken into a machine.</b> Whoever has its keys can say yes for it to the others in its group.
       <ol>
         <li>Quarantine it in the UI, or with <code>upkeepctl agent quarantine</code>, and take its name out of its group's <code>members</code>.</li>

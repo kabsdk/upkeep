@@ -71,6 +71,16 @@ type Job struct {
 	Steps       []*Step      `yaml:"steps"`
 }
 
+// StartsAnHour is how many runs with the lease may begin on a machine within an hour before the agent refuses the Upkeep
+// server another, unless the job has a min_interval of its own (decision 52).
+const StartsAnHour = 10
+
+// CountsStarts says whether StartsAnHour holds for the job: it needs the lease, and its config has no min_interval.
+func (j *Job) CountsStarts() bool {
+	_, to := j.LeaseSteps()
+	return to > 0 && (j.RemoteLimit == nil || j.RemoteLimit.MinInterval.Duration <= 0)
+}
+
 // RemoteLimit is when the Upkeep server may start a job (decision 35). It never keeps root on the machine from it.
 type RemoteLimit struct {
 	Window      string   `yaml:"window"`       // "22:00-06:00" local time, or empty for any time

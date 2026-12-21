@@ -589,8 +589,9 @@ PAGES.agent = {
   },
 };
 
+const noFacts = (none) => [none + ". A script reports them, as key=value lines in the file that ", h("code", {}, "$UPKEEP_FACTS"), " names."];
 function latestH(a, facts) {
-  if (!facts.length) return h("p", { class: "none" }, "None yet. A script reports them, as key=value lines in the file that ", h("code", {}, "$UPKEEP_FACTS"), " names.");
+  if (!facts.length) return h("p", { class: "none" }, noFacts("None yet"));
   return h("table", { class: "stack fct" }, th("Fact", "Value", "From", "When"), h("tbody", {}, facts.map((f) => h("tr", {}, h("td", {}, h("code", {}, f.key)), h("td", { "data-l": "Value" }, f.value), h("td", { "data-l": "From" }, runA(a.name, f.run)), h("td", { class: "nw", "data-l": "When" }, agoH(f.at))))));
 }
 
@@ -600,7 +601,7 @@ const factsOf = async (a, run) => (await api(`/agents/${enc(a)}/runs/${enc(run)}
 function factsH(facts, over, two) {
   const R = facts.filter((f) => f.key !== "summary").sort((x, y) => changed(y) - changed(x)), by = (side) => [...new Set(R.map((f) => f[side]?.step).filter(Boolean))].join(", ");
   const td = (v, l) => h("td", { "data-l": l }, v ? v.value : h("small", {}, "not reported")), key = (f) => h("td", {}, h("code", {}, f.key));
-  if (!R.length) return h("p", { class: "none" }, over ? "No facts." : "Nothing reported yet.");
+  if (!R.length) return h("p", { class: "none" }, over ? noFacts("None") : "Nothing reported yet.");
   if (!two && !R.some((f) => f.before)) return h("table", { class: "stack" }, th("Fact", "Value", "Reported by"), h("tbody", {}, R.map((f) => h("tr", {}, key(f), td(f.after, "Value"), h("td", { "data-l": "By" }, f.after.step)))));
   return [h("table", { class: "stack" }, h("thead", {}, h("tr", {}, h("th", {}, "Fact"), h("th", {}, "Before ", h("small", {}, by("before"))), h("th", {}, "After ", h("small", {}, by("after"))))),
     h("tbody", {}, R.map((f) => h("tr", { class: changed(f) ? "ch" : null }, key(f), td(f.before, "Before"), td(f.after, "After"))))), h("p", { class: "mu" }, "Before: reported ahead of the first step that needs the lease. After: from that step on.")];
@@ -656,7 +657,7 @@ PAGES.job = {
     if (PAGES.job.facts(p)) {
       const i = with_.indexOf(r), go = (x, arrow, title) => (x ? h("a", { class: "btn sm", href: `${jobHref(a.name, p.job)}?view=facts&run=${numberOf(x.run)}`, "aria-label": title }, arrow) : h("button", { class: "btn sm", type: "button", disabled: true, "aria-label": title }, arrow));
       put($("x-fs"), r ? [go(with_[i + 1], "←", "Older run"), go(with_[i - 1], "→", "Newer run"), h("a", { href: runHref(a.name, r.run) }, h("b", {}, runT(r.run))), h("span", {}, endH(r)), h("small", {}, at(r.started))] : null);
-      return put($("x-ft"), r ? factsH(facts, !!r.result, steps.some((s) => s.lease)) : h("p", { class: "none" }, runs.length ? "No facts." : "Never run."));
+      return put($("x-ft"), r ? factsH(facts, !!r.result, steps.some((s) => s.lease)) : h("p", { class: "none" }, runs.length ? noFacts("None") : "Never run."));
     }
     put($("x-rl"), runs.length ? runs.slice(0, older).map((r) => h("a", { class: "rr", href: runHref(a.name, r.run) }, h("b", {}, "#" + numberOf(r.run)), h("span", {}, endH(r)), barH(r, c, W), h("span", { class: "nw" }, r.ended ? took(r.ended - r.started) : forH(r.started)),
       h("small", { title: `${full(r.started)}${r.by ? ", asked for by " + r.by : ""}` }, at(r.started), r.by && !forSchedule(r.by) ? [", ", byH(r.by)] : ""))) : h("p", { class: "none" }, "Never run."));
@@ -750,6 +751,8 @@ function commandH(m) {
   const note = [m.step ? "" : what, more].filter(Boolean).join(", ");
   return argv ? h("span", { title: m.text }, argv, note ? h("em", {}, "  # " + note) : null) : null;
 }
+// A command that passed and printed nothing: which one it was, the line above says.
+const silentH = (m) => { const [, how] = (!m.command && !m.bad && /^command \d+ (printed nothing, and passed in [^]*)$/.exec(m.text)) || []; return how ? h("span", { title: m.text }, how) : null; };
 // runAdd puts messages in the output, each in its part: a step, what was before the first, or taking and releasing the lease.
 function runAdd(batch) {
   const v = RV, log = $("o-log");
@@ -778,7 +781,7 @@ function runAdd(batch) {
       part.to = m.at;
     }
     const cmd = commandH(m), c = m.result ? (m.bad ? "end bad" : "end") : m.bad ? "bad" : m.command ? "" : cmd ? "cmd" : "ag";
-    const div = h("div", { class: c || null }, h("time", { title: full(m.at) }, hms(m.at)), cmd || h("span", {}, m.text));
+    const div = h("div", { class: c || null }, h("time", { title: full(m.at) }, hms(m.at)), cmd || silentH(m) || h("span", {}, m.text));
     part.el.append(div);
     if (isHit(div)) v.hits.push(div);
   }
@@ -809,19 +812,21 @@ function runDraw() {
   put($("x-acts"), byHand(cur.job) ? null : end ? runBtn(a, v.c, cur.job, "Run again…") : v.first ? btn(asked && !late ? "Aborting…" : "Abort", "abort", { a: a.name, r: cur.run },
     barred() || (late && "The change has started, so stopping now could leave the machine half done") || (!a.connected && "It isn't connected") || (asked && "It was asked to"), "red") : null);
   const here = end && (a.blocked || []).some((b) => b.run === cur.run) && !/sudo upkeep unblock/.test(end.text), said = failed?.said;
+  const same = cur.run.replace(/\.\d+$/, ""), taken = same !== cur.run, lost = taken && end?.result === "lost"; // whose name another took: patch-1.1
   put($("x-res"),
+    taken ? note(lost ? "bad" : "", h("b", {}, lost ? "Its end never came:" : "An older run:"), ` the machine was rebuilt or restored ${lost ? "in the middle of it" : "since"}, and there is another `, runA(cur.agent, same), ".") : null,
     v.cut && !end ? note("warn", h("b", {}, "Its output stopped here:"), ` ${v.cut}. It goes on by itself once the server answers.`) : null,
     v.refused && !end ? note("warn", h("b", {}, "Not aborted:"), ` ${v.refused}.`) : null,
-    end && !["succeeded", "nothing to do"].includes(end.result) ? note(c === "bad" ? "bad" : "warn", h("b", {}, failed ? cap(failed.name) + " failed:" : word + ":"), " " + cap(failed ? whyOf(end.text).replace(`Step ${failed.name}: `, "") : whyOf(end.text)), said ? [h("br"), h("code", {}, said.length > 300 ? said.slice(0, 300) + "…" : said)] : null,
+    end && !lost && !["succeeded", "nothing to do"].includes(end.result) ? note(c === "bad" ? "bad" : "warn", h("b", {}, failed ? cap(failed.name) + " failed:" : word + ":"), " " + cap(failed ? whyOf(end.text).replace(`Step ${failed.name}: `, "") : whyOf(end.text)), said ? [h("br"), h("code", {}, said.length > 300 ? said.slice(0, 300) + "…" : said)] : null,
       here ? [h("br"), "It still blocks the agent. Look at the machine, and then run there: ", h("code", {}, "sudo upkeep unblock")] : null) : null,
     !end && offline(a) ? note("bad", h("b", {}, "It isn't connected."), " The run carries on there, and its output arrives when it is back.") : null);
   // The steps: those it came to, and those of the config that it didn't. What the config was in an old run isn't known: with
   // a step that the config hasn't any more, only the run's own are listed; and a run that passed came to all it had to.
   const cfg = jobIn(v.c, cur.job)?.steps || [], rows = [], had = new Set(v.parts.filter((p) => p.kind === "step").map((p) => p.name));
-  const same = v.first && [...had].every((n) => cfg.some((s) => s.name === n)) && !/^started, to unblock/.test(v.first?.text), upto = cfg.findLastIndex((s) => had.has(s.name));
+  const fits = v.first && [...had].every((n) => cfg.some((s) => s.name === n)) && !/^started, to unblock/.test(v.first?.text), upto = cfg.findLastIndex((s) => had.has(s.name));
   let next = 0;
   const missing = (to) => {
-    for (; same && next < to; next++) {
+    for (; fits && next < to; next++) {
       const s = cfg[next], maybe = s.reboot === "if_requested", before = next > 0 && v.parts.find((p) => p.name === cfg[next - 1].name);
       const over = maybe && before && (next < upto || c === "ok") && end?.result !== "reboot pending"; // the run went past it
       if (!had.has(s.name) && (over || (next > upto && c !== "ok"))) rows.push({ name: s.name, off: true, past: over && !runBad(v, before), maybe });
@@ -1794,7 +1799,7 @@ function palFind(q) {
   })), 6);
   add("Groups", D.groups.filter((g) => hit(`group ${g.name} ${g.members.join(" ")}`)).map((g) => { const k = g.members.map(agentOf).find((a) => a && holds(a)); return { href: groupHref(g.name), left: h("b", {}, g.name), right: k ? host(k.name) + " holds the lease" : plural(g.members.length, "member") }; }), 4);
   add("Schedules", D.doc.filter((s) => hit(`schedule ${s.name} ${s.job} ${s.targets.join(" ")}`)).map((s) => ({ href: schedHref(s.name), left: h("b", {}, s.name), right: whenNext(stateOf(s.name)) })), 4);
-  add("Runs, newest first", PAL.runs.filter((r) => { const s = `run ${r.job} ${r.agent} ${agentOf(r.agent)?.group || ""} ${res(r.result)[1]}`.toLowerCase(); return T.every((t) => (/^#\d+$/.test(t) ? t === "#" + numberOf(r.run) : s.includes(t))); })
+  add("Runs, newest first", PAL.runs.filter((r) => { const s = `run ${r.job} ${r.agent} ${agentOf(r.agent)?.group || ""} ${res(r.result)[1]}`.toLowerCase(); return T.every((t) => (/^#\d+(\.\d+)?$/.test(t) ? t === "#" + numberOf(r.run) : s.includes(t))); })
     .map((r) => ({ href: runHref(r.agent, r.run), left: [h("b", {}, runT(r.run)), ` ${r.agent}, ${at(r.started)}`], right: S(...res(r.result).slice(0, 2)) })), 6);
   if (T[0] !== "run") doIt();
   add("Agents, by their facts", M.filter(([, facts]) => facts).map(([a]) => a), 7); // after what has the words in its name

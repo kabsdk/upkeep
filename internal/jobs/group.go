@@ -464,6 +464,7 @@ func (e *Engine) checks(ctx context.Context, r *Run, all []check) (why string, o
 		e.tell(Event{Run: r.ID, At: time.Now(), Text: fmt.Sprintf("%s: command %02d, %s", c.what, r.Command, ShowArgv(c.argv))})
 		for r.AbortedBy == before {
 			e.waits("it runs " + c.what)
+			began := time.Now()
 			exit, err := e.command(ctx, r, runner.Command{Run: r.ID, N: r.Command, Step: r.Plan.Steps[r.Step].Name, Peer: c.peer, Argv: c.argv,
 				Timeout: timeout, Limit: r.MaxOutput})
 			if errors.Is(err, runner.ErrNotMade) {
@@ -478,6 +479,8 @@ func (e *Engine) checks(ctx context.Context, r *Run, all []check) (why string, o
 			}
 			if code := exitCode(exit); code != 0 {
 				why = c.what + " didn't pass: " + ending(r.Command, c.argv, "check_timeout is "+show(timeout), code, exit.Note)
+			} else if e.printedNothing(r) {
+				e.tell(Event{Run: r.ID, At: time.Now(), Text: quiet(r.Command, code, time.Since(began))})
 			}
 			break
 		}

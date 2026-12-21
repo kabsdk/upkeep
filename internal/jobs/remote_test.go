@@ -1,6 +1,7 @@
 package jobs
 
 import (
+	"errors"
 	"os"
 	"testing"
 	"testing/synctest"
@@ -193,5 +194,93 @@ func TestRemoteWindowZone(t *testing.T) {
 		time.Sleep(time.Hour)
 		_, err := m.StartRemote("at-night", "kabs", here)
 		refuses(t, err, "it is 06:30 by this machine's clock")
+	})
+}
+
+// Without a min_interval, the server can start no more than ten runs with the lease an hour, of all jobs together. Root
+// can, and what doesn't need the lease isn't counted.
+func TestTenAnHour(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMachine(t)
+		m.cfg = testConfig(t, limited+`  harmless:
+    steps:
+      - {name: look, run: [/look]}
+  by-day:
+    remote_limit: {window: "00:00-23:59"}
+    steps:
+      - {name: patch, lease: true, run: [/patch]}
+      - {name: post-check, lease: true, run: [/post-check], retry: {every: 30s, for: 1m}}
+`)
+		m.up()
+		defer func() { m.down() }()
+		remote := func(job string) error {
+			_, err := m.StartRemote(job, "the schedule nightly", here)
+			m.Wait()
+			return err
+		}
+		first := time.Now()
+		for i := range 10 {
+			job := []string{"patch", "by-day"}[i%2]
+			if err := remote(job); err != nil {
+				t.Fatalf("run %d: %v", i+1, err)
+			}
+			time.Sleep(time.Minute)
+		}
+		for _, job := range []string{"patch", "by-day"} {
+			refuses(t, remote(job), "10 runs with the lease began in the last hour, and it may start no more than 10 an hour of a job without "+
+				"remote_limit.min_interval, so not before "+first.Add(time.Hour).UTC().Format(time.DateTime)+" UTC by this machine's clock")
+		}
+		if err := errors.Join(remote("harmless"), remote("limited")); err != nil {
+			t.Error(err)
+		}
+		m.down() // the runs are on the disk
+		m.up()
+		m.start("patch")
+		m.Wait()
+		refuses(t, remote("patch"), "12 runs with the lease began in the last hour")
+		time.Sleep(time.Hour)
+		if err := remote("patch"); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+// A run that can't be read: if it is an hour old, it can't be one of the ten. If it isn't, the agent refuses and names it,
+// for an hour.
+func TestTenAnHourUnreadable(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMachine(t)
+		m.cfg = testConfig(t, limited+`  by-day:
+    remote_limit: {window: "00:00-23:59"}
+    steps:
+      - {name: patch, lease: true, run: [/patch]}
+      - {name: post-check, lease: true, run: [/post-check], retry: {every: 30s, for: 1m}}
+`)
+		m.up()
+		defer func() { m.down() }()
+		start := func() error {
+			_, err := m.StartRemote("by-day", "the schedule nightly", here)
+			m.Wait()
+			return err
+		}
+		if err := start(); err != nil {
+			t.Fatal(err)
+		}
+		file := m.runFile(runner.RunID{Job: "by-day", Number: 1})
+		if err := os.WriteFile(file, []byte(`{"half`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		written := func(at time.Time) {
+			t.Helper()
+			if err := os.Chtimes(file, at, at); err != nil {
+				t.Fatal(err)
+			}
+		}
+		written(time.Now())
+		refuses(t, start(), "by-day-1 in "+m.runsDir()+" can't be read")
+		written(time.Now().Add(-time.Hour))
+		if err := start(); err != nil {
+			t.Error(err)
+		}
 	})
 }

@@ -22,6 +22,16 @@ import (
 type Store interface {
 	// Add stores an agent's run's messages, numbered from first, and says up to which number it has all of them.
 	Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg) (upto uint64, err error)
+	// Born notes when an agent's run began, by the agent's clock, and that the server hears it now. A run of its name that
+	// began at another time is another one: Born gives that one a name of its own, and returns it. If it isn't sure that the
+	// run began then, as by an answer, one that began later is this one.
+	Born(agent, run string, at, now int64, sure bool) (old string, err error)
+	// Restored gives a run another name, which it returns, if these messages aren't the ones that the store has of it.
+	Restored(agent, run string, first uint64, msgs []*upkeepv1.RunMsg) (old string, err error)
+	// Old are at most limit runs, each an agent and its run, that the server first heard of before a time and that may go.
+	Old(before int64, limit int) ([][2]string, error)
+	// Forget deletes those of these runs that are still that old.
+	Forget(before int64, runs [][2]string) error
 	// Run is what the store knows of a run, and whether it has it.
 	Run(agent, run string) (RunInfo, bool, error)
 	// Messages are at most limit of a run's messages, from number from on.
@@ -91,6 +101,9 @@ var maxRunMsgs uint64 = 1 << 20
 
 // runName is a run's name, such as patch-15: a job's name, as an agent's config has them, and a number.
 var runName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}-[1-9][0-9]{0,18}$`)
+
+// keptName is a run's name as the server may have it: also patch-15.1, an older run whose name another took (see aside).
+var keptName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}-[1-9][0-9]{0,18}(\.[1-9][0-9]{0,8})?$`)
 
 // RunInfo is what the store knows of a run.
 type RunInfo struct {
@@ -206,6 +219,11 @@ func (s *Server) Ask(ctx context.Context, agent, job, by, reason string) (string
 		case a.GetRun() != "" && (!runName.MatchString(a.GetRun()) || jobOf(a.GetRun()) != job):
 			return "", fmt.Errorf("%s says that it started %s, which isn't a run of %s", agent, short(a.GetRun()), job)
 		case a.GetRun() != "":
+			if a.GetStartedMs() > 0 { // before anybody looks at the run: the server may have an older one of its name
+				if err := s.born(agent, a.GetRun(), a.GetStartedMs(), false); err != nil {
+					return "", fmt.Errorf("%s started %s, and the Upkeep server can't store it: %w", agent, a.GetRun(), err)
+				}
+			}
 			s.log.Info(fmt.Sprintf("%s started %s, for %s", agent, a.GetRun(), by), "agent", agent, "run", a.GetRun(), "by", by,
 				"reason", reason)
 			return a.GetRun(), nil
@@ -332,10 +350,21 @@ func (s *Server) stored(sess *session, r *upkeepv1.RunMsgs) error {
 	if r.GetFirst() == 0 || len(r.GetMsgs()) == 0 || !runName.MatchString(r.GetRun()) {
 		return errors.New("a run's messages without a number, or with a name that isn't a run's, such as patch-15")
 	}
+	began := r.GetMsgs()[0].GetAtUnixMs() // as the agent has it, which tidy may change
 	for _, m := range r.GetMsgs() {
 		tidy(m, s.now())
 	}
-	upto, err := s.store.Add(sess.name, r.GetRun(), r.GetFirst(), r.GetMsgs())
+	var upto uint64
+	var err error
+	if r.GetFirst() == 1 && began > 0 {
+		err = s.born(sess.name, r.GetRun(), began, true)
+	}
+	if err == nil {
+		err = s.putAside(sess.name, r.GetRun(), func() (string, error) { return s.store.Restored(sess.name, r.GetRun(), r.GetFirst(), r.GetMsgs()) })
+	}
+	if err == nil {
+		upto, err = s.store.Add(sess.name, r.GetRun(), r.GetFirst(), r.GetMsgs())
+	}
 	if err != nil {
 		s.log.Warn(fmt.Sprintf("can't store %s's messages of %s; it sends them again", sess.name, r.GetRun()), "agent", sess.name,
 			"run", r.GetRun(), "error", err)
@@ -413,11 +442,14 @@ func (n *news) tell(agent, run string) {
 type memoryStore struct {
 	mu   sync.Mutex
 	runs map[[2]string][]*upkeepv1.RunMsg
+	when map[[2]string]int64 // when they were born
 	memorySchedules
 }
 
 // NewMemoryStore keeps the runs' messages until the server stops.
-func NewMemoryStore() Store { return &memoryStore{runs: map[[2]string][]*upkeepv1.RunMsg{}} }
+func NewMemoryStore() Store {
+	return &memoryStore{runs: map[[2]string][]*upkeepv1.RunMsg{}, when: map[[2]string]int64{}}
+}
 
 func (m *memoryStore) Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg) (uint64, error) {
 	m.mu.Lock()

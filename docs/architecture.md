@@ -182,7 +182,8 @@ can only be started by root on the machine. Use it for a job that does harm
 at the wrong moment, such as restoring a backup.
 
 **When the server may start the others** ([decision 35](decisions.md)) is
-`remote_limit`, also beside the job's steps. Without it, that is at any time.
+`remote_limit`, also beside the job's steps. Without it, that is at any time, and
+for the jobs that need the lease at most ten times an hour.
 
 ```yaml
 jobs:
@@ -202,6 +203,10 @@ jobs:
 - For a job that runs every night, take no more than 24 hours less the window, such as
   16h with 22:00-06:00. The agent may have its turn at 05:00 one night and at 22:00 the
   next. The longest is `runs.keep`, because the agent goes by the runs that it still has.
+- **Ten an hour.** A job with a step that needs the lease and without `min_interval` is
+  refused when ten runs with the lease began on the machine within the last hour, of any
+  job and whoever started them, by the same rules of what counts. It is for whoever gets
+  into the server, and no person should ever meet it ([decision 52](decisions.md)).
 - The agent refuses anything else, whoever asked the server for it, and says why and
   that root can: "the config doesn't let the Upkeep server start patch now: it is 14:02
   by this machine's clock, and remote_limit.window is 22:00-06:00". If it can't read its
@@ -240,6 +245,9 @@ step whose last two windows don't overlap.
   the run early, as described below.
 - So a command is a script that keeps to this. A tool whose own exit codes mean
   something else, such as rsync's 10, 11 and 12, needs a script around it.
+- **A check prints one line of what it saw, also when it passes:** `ldap02 answers, 3 of 3
+  replicas in sync`. It is what a person sees who wants to know what was checked. Of a
+  command that passed and printed nothing, the run says just that, and how long it took.
 - A peer check or a shared check passes only with `0`. It belongs to the run, so its
   output is there too, and `UPKEEP_STEP` is the step that it is run for.
 - Scripts never reboot the machine themselves. They exit 10, and the agent
@@ -546,10 +554,11 @@ boot ID, whoever rebooted it.
 | Succeeded, reboot pending | A step asked for a reboot, but the machine couldn't reboot now, or the job has no reboot step left. Or, in a job with a reboot step, an earlier run asked for one, and the machine hasn't rebooted since. The next run that gets to its reboot step tries again |
 | Nothing to do | A script exited 11 and ended the run. What was done was put back. In a job with a reboot step, also no reboot is pending |
 | Deferred | Not now: a peer is unhealthy, the run can't have the lease (another member has it, doesn't answer, or has another group block), a script exited 12, or the run was held up for too long. What was done was put back |
-| Refused | Not started: no such job, offline or quarantined, another job is running, blocked (for a job that needs the lease), `remote: false` or `remote_limit` doesn't let the Upkeep server start it now, or the Upkeep server sees that the group's members have different group blocks |
+| Refused | Not started: no such job, offline or quarantined, another job is running, blocked (for a job that needs the lease), `remote: false` or `remote_limit` doesn't let the Upkeep server start it now, ten runs with the lease began within the hour, or the Upkeep server sees that the group's members have different group blocks |
 | Aborted | Stopped by a person, and what was done was put back |
 | Failed | A step without the lease failed, or one up to the point of no return could never be started. What was done was put back, and the agent takes other jobs |
 | Blocked | A step with the lease failed, so the machine may be down or half changed. The agent keeps the lease, alerts and takes no more jobs that need it until root runs `upkeep unblock` |
+| Lost | Only on the Upkeep server: the machine was rebuilt, or restored from a backup, before the run's end came, and has begun another run of that number |
 
 There is no rollback. A blocked agent needs a person, and that person decides
 what to undo, and does by hand what the steps that didn't run would have done,
@@ -607,7 +616,17 @@ how many lines it didn't get, and the machine keeps what it can of them. A
 message that the agent can't write, as on a full disk, is lost, and the next one
 that it can says how many were. The Upkeep server keeps runs and their output
 for a year, at most 1,048,576 messages of a run, and of the rest only its end;
-the agent keeps them for 30 days.
+the agent keeps them for 30 days. The server never deletes a job's last run on an
+agent, nor one that an agent's latest value of a fact is from.
+
+**Two runs of one name.** A machine that was rebuilt counts from `patch #1` again, and
+one that was restored from a backup from what it had then. The server tells a run from
+an older one of its name by when it began, by the agent's clock, which the agent sends
+with its answer to a request and with the run's first message. The older one is then
+`patch #1.1`, `patch-1.1` in the API, the next one `patch #1.2`, with all that the
+server has of it; if its end hadn't come, it is *lost*. A machine that was restored in
+the middle of a run sends other messages under numbers that the server has: that is
+another run too, and the server gets all of it again.
 
 **How much the agent keeps** is `runs.max_output`, 5MB unless the config says
 otherwise, for all that the commands of one run write. The run keeps the first
@@ -793,7 +812,7 @@ service Upkeep {
   rpc Session(stream AgentMsg) returns (stream ServerMsg);
 }
 // AgentMsg:  Hello{name, boot_id, version, last_seq, config}, LeaseMsg,
-//            Answer{seq, job, run, refused, last_seq},
+//            Answer{seq, job, run, started_ms, refused, last_seq},
 //            RunMsgs{run, first, msgs: RunMsg{at, RunEvent{step, text, bad, result, by,
 //                                                             unblocks}
 //                                              or OutputLine{command, text}}},
@@ -947,8 +966,8 @@ timing alone can do harm too: they can start a job at a bad moment, reboot all t
 single agents on one night when their limits allow it, abort runs before their point
 of no return, or let nothing run at all. What each agent allows is its `remote_limit`
 and `reboot_limit`, and those are on the agent. A job without a `remote_limit` can be
-started at any time, over and over. A job that hasn't succeeded for days
-shows as an alert.
+started at any time: one that needs the lease ten times an hour, any other over and over.
+A job that hasn't succeeded for days shows as an alert.
 
 **Set up with files, scheduled and run from the UI or the API**
 ([decision 18](decisions.md)):
@@ -1395,7 +1414,7 @@ services' own ports.
    has, and nothing else. Scripts, checks and the agent itself come from
    the deployment. A hijacked Upkeep server can at worst start those jobs, when and as often
    as each job's `remote_limit` lets it. Without one that is at any time, also at a bad
-   moment.
+   moment, and for a job that needs the lease ten times an hour.
 2. **The agent's config decides.** Its jobs, its group and its peers come
    from the deployment, so the Upkeep server can't split a group into singles. Whoever
    has the deployment, or anything else that writes these files as root, has every machine.
@@ -1454,7 +1473,8 @@ read, and never prints them.
 - **A machine is rebuilt.** The deployment gives it new keys and certificates under the
   same name and revokes the old ones. Its peers need no change. If it had the lease
   when it was lost, it is blocked within minutes after it is back, until somebody has
-  looked: see [Groups and leases](#groups-and-leases).
+  looked: see [Groups and leases](#groups-and-leases). Its runs count from 1 again, and
+  the older ones are kept as `patch #1.1`: see [Two runs of one name](#jobs-and-steps).
 
 ## One Upkeep server
 

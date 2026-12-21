@@ -162,8 +162,10 @@ checks: &checks
 #                 or 12 before its first step with the lease doesn't count. For
 #                 a job that runs every night, take no more than 24 hours less
 #                 the window. Left out, the server can start it at any time,
-#                 and so can whoever breaks into it. Root on the machine can
-#                 start the job at any time all the same.
+#                 and so can whoever breaks into it. Without min_interval, a job
+#                 with the lease is refused once ten of them began within an
+#                 hour. Root on the machine can start the job at any time all
+#                 the same.
 jobs:
   find-updates:                       # never takes the lease; reports facts
     steps:

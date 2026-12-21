@@ -171,6 +171,11 @@ func (st *SQLStore) schedRuns(query string, args ...any) ([]*SchedRun, error) {
 	if err != nil {
 		return nil, err
 	}
+	return schedRunsOf(rows)
+}
+
+// schedRunsOf reads the runs of a query for them, and closes it.
+func schedRunsOf(rows *sql.Rows) ([]*SchedRun, error) {
 	defer rows.Close()
 	all := []*SchedRun{}
 	for rows.Next() {

@@ -3,6 +3,7 @@ package jobs
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/runner"
@@ -16,15 +17,17 @@ type Answered struct {
 	Job     string        `json:"job"`
 	Run     *runner.RunID `json:"run,omitempty"`
 	Refused string        `json:"refused,omitempty"`
+	Started time.Time     `json:"started,omitzero"` // when the run began; zero if an older version of the agent wrote this
 }
 
 // Answer is what became of a request: its run, or why it was refused. Job is the job that the request with its number
-// was for, and Last the number of the agent's last request after it.
+// was for, and Last the number of the agent's last request after it. Started is when the run began, as its first event says.
 type Answer struct {
 	Job     string
 	Run     runner.RunID
 	Refused string
 	Last    uint64
+	Started time.Time
 }
 
 // LastRequest is the number of the last request the agent answered.
@@ -51,7 +54,7 @@ func (e *Engine) Requested(seq uint64, bootID, job, by string) Answer {
 	if a := e.agent.Request; a != nil && seq == a.Seq {
 		answer := Answer{Job: a.Job, Refused: a.Refused, Last: last}
 		if a.Run != nil {
-			answer.Run = *a.Run
+			answer.Run, answer.Started = *a.Run, a.Started
 		}
 		return answer
 	}
@@ -71,7 +74,7 @@ func (e *Engine) Requested(seq uint64, bootID, job, by string) Answer {
 		e.request = 0
 	}
 	if err == nil {
-		return Answer{Job: job, Run: id, Last: seq}
+		return Answer{Job: job, Run: id, Last: seq, Started: e.agent.Request.Started}
 	}
 	e.log.Warn("not started", "job", job, "by", by, "request", seq, "error", err)
 	var r Refused

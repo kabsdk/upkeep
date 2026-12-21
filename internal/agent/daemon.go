@@ -272,6 +272,9 @@ func answer(ctx context.Context, e requester, requests chan *link.Request, post 
 		m := link.Answer{Seq: q.Seq, Job: a.Job, Refused: a.Refused, Last: a.Last}
 		if a.Refused == "" {
 			m.Run = a.Run.String()
+			if !a.Started.IsZero() {
+				m.Started = a.Started.UnixMilli()
+			}
 		}
 		// It goes to upkeep-connect even while the stream is down, so that its next Hello says this number, and the
 		// server doesn't ask with it again.

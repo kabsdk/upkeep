@@ -81,6 +81,7 @@ patch-3: started, to unblock the agent, which patch #1 blocked, asked for by kab
 patch-3: step post-check, closing check: command 01, /post-check
 patch-3: step post-check: command 01, /post-check: exit code 1; the next try is in 30s
 patch-3: step post-check, try 2, closing check: command 02, /post-check
+patch-3: command 02 printed nothing, and passed in 1s with exit code 10
 patch-3: step post-check passed in 32s
 patch-3: the closing check passed, so the agent takes every job again: a reboot is still needed: step post-check asked for it
 `; got != want {
@@ -590,25 +591,33 @@ func TestEvents(t *testing.T) {
 		m.down()
 		want := `k3s-1: started, asked for by root
 k3s-1: step pre-check: command 01, /pre-check
+k3s-1: command 01 printed nothing, and passed in 1s
 k3s-1: step pre-check passed in 1s
 k3s-1: step drain: command 02, /drain
 k3s-1: step drain: command 02, /drain: exit code 1; the next try is in 1m
 k3s-1: step drain, try 2: command 03, /drain
+k3s-1: command 03 printed nothing, and passed in 1s
 k3s-1: step drain passed in 1m2s
 k3s-1: step patch: command 04, /patch 1
+k3s-1: command 04 printed nothing, and passed in 1s
 k3s-1: step patch: command 05, /patch 2
+k3s-1: command 05 printed nothing, and passed in 1s with exit code 10
 k3s-1: step patch passed in 2s
 k3s-1: step reboot: not rebooted: the machine has been up for 1h, and reboot_limit.min_uptime is 2h
 k3s-1: step uncordon: command 06, /uncordon
+k3s-1: command 06 printed nothing, and passed in 1s
 k3s-1: step uncordon passed in 1s
 k3s-1: step post-check: command 07, /post-check
+k3s-1: command 07 printed nothing, and passed in 1s
 k3s-1: step post-check passed in 1s
 k3s-1: reboot pending after 1m7s: a reboot is still needed: step patch asked for it; not rebooted: the machine has been up for 1h, and reboot_limit.min_uptime is 2h
 pg-1: started, asked for by root
 pg-1: step pre-check: command 01, /pre-check
+pg-1: command 01 printed nothing, and passed in 1s
 pg-1: step pre-check passed in 1s
 pg-1: step failover: command 02, /failover 1
 pg-1: aborted by kabs as root; step failover finishes its try first, which can take up to 1h
+pg-1: command 02 printed nothing, and passed in 1s
 pg-1: step failover: command 03, /failover 2
 pg-1: step failover failed after 2s: command 03, /failover 2: exit code 1
 pg-1: blocked after 3s: step failover: command 03, /failover 2: exit code 1. Look at the machine, do what is left, and then: sudo upkeep unblock

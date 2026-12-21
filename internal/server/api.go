@@ -685,7 +685,7 @@ func (s *Server) apiMessages(w http.ResponseWriter, r *http.Request, who caller)
 		return
 	}
 	run := r.PathValue("run")
-	if !runName.MatchString(run) {
+	if !keptName.MatchString(run) {
 		fail(w, http.StatusNotFound, fmt.Sprintf("%s isn't a run's name, such as patch-15", short(run)))
 		return
 	}

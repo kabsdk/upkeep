@@ -56,24 +56,15 @@ vulnerabilities, in the order to do them.
 
 1. **Go and one library were out of date.** Built: Go 1.26.12, `golang.org/x/net` v0.64.0, and
    `make vulns` as part of `make check`.
-2. **A machine that was rebuilt mixes its runs with its old ones** (open question 4 in
-   [decisions.md](decisions.md)). Its agent starts at `patch #1` again, and the server
-   takes that for the `patch #1` it has: `SQLStore.Add` drops the new messages up to the
-   old run's length. The scheduler's `watch` then reads the old run's result as the new
-   one's, and goes on while the machine still patches. The lease still keeps two members
-   of a group from being down at once; `at_once` isn't kept. Read in the code, not tried yet.
-3. **No limit by default on what the server may start** (open question 7). A job without
-   `remote_limit` can be started at any time, as often as whoever has the server likes.
-   Proposed: `min_interval: 1h` for a job that needs the lease, if its config says nothing.
-4. **A check that passes without a word looks like nothing happened.** The page shows the
-   command and an empty space below it, and a run that reported no facts says only "No facts."
-   - The page: say of a command without output that it printed nothing and passed. The
-     agent has to tell the server how each command ended; today only a step has an end.
-   - The script contract: a check prints one line of what it saw, also when it passes.
-   - The lab: the checks from the old patch jobs print only what is wrong: HAProxy,
-     keepalived, LDAPS, DNS, containers, media, Plex, Valheim, Holdfast and Peerglass.
-     Upkeep's own ones, such as `haproxy-peer`, do say what they saw.
-     The LDAPS check says nothing when it fails either.
+2. **A machine that was rebuilt mixed its runs with its old ones.** Built
+   ([decision 52](decisions.md)): the older run is `patch #1.1`.
+3. **No limit by default on what the server may start.** Built: ten an hour, for the jobs that
+   need the lease and have no `min_interval` of their own.
+4. **A check that passes without a word looked like nothing happened.** Built: the run says that
+   the command printed nothing and passed, and the script contract asks for one line of what
+   a check saw. Not done yet: the lab's own checks from the old patch jobs, which print only
+   what is wrong, and the LDAPS one not even that.
+   Also built, as nothing did it: the server deletes runs after a year.
 5. **Backing up the Upkeep server.** Nothing says how to back up `/var/lib/upkeep-server`, restore
    it or move the server to another machine, and what is lost without it: the schedules,
    the runs, and who is paused or quarantined. The lab has no backup job on the server's
