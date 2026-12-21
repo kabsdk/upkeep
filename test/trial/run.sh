@@ -548,6 +548,7 @@ settle() { # settle WHAT: no new runs, and nothing done to the machines, until t
 	local end=$((SECONDS + 300)) m k out
 	for k in "${!back[@]}"; do back[$k]=0; done
 	for k in "${!rejoin[@]}"; do [ "${rejoin[$k]}" = 0 ] || rejoin[$k]=1; done
+	heal # also when the group is quiet already: a member that is cut off can be
 	until all_quiet; do
 		[ "$SECONDS" -lt "$end" ] || fail "$1: the group doesn't get quiet within 5 minutes of the last thing done to it"
 		heal
