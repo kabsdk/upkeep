@@ -95,6 +95,9 @@ metric, the API, the page or a file that others can read.
 
 **10. Everything that somebody did is recorded,** with who and why, on the server and on the machine, and under the right name.
 
+**11. The server can't give the lease to two members, or end one,** also when it is compromised, and no member can answer for another.
+Start at `internal/lease/seal.go`, `internal/lease/lease.go`, `internal/identity/signed.go` and `internal/jobs/hand.go`.
+
 ## What is known, and was accepted
 
 You needn't report these. If you think that one of them is a mistake, say so once and argue it.

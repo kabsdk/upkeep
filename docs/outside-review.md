@@ -9,7 +9,8 @@ Each task stands on its own. Give an AI model one task per session, together wit
 > Do task 1 of docs/outside-review.md in this repository. Read that task and the parts "For every task" and "The report", and leave
 > the other tasks alone.
 
-Upkeep's security isn't part of any of them. It has a review of its own, for other people.
+Upkeep's security isn't part of any of them. It has [a review of its own](outside-security-review.md), for other people. The repository
+is private: don't upload it, or parts of it, to a service that its owner hasn't agreed to.
 
 ---
 
@@ -54,7 +55,9 @@ what somebody who reads it would expect.
 and durations that make no sense together, a group whose members don't agree, and steps in an order that can't work. A mistake
 that is accepted and then goes wrong at night is the most useful thing that you can find here.
 
-**Read:** `docs/agent.yaml`, `internal/agentconfig/config.go`, `internal/agentconfig/parse.go`, `internal/agentconfig/check.go`.
+**Read:** `docs/agent.yaml`, `internal/agentconfig/config.go`, `internal/agentconfig/parse.go`, `internal/agentconfig/check.go`. One
+config can't show that the members of a group don't agree: they compare theirs when one asks for the lease, in
+`internal/lease/lease.go`.
 
 ### Task 3: a run that is interrupted
 
@@ -64,7 +67,8 @@ can't. No step runs twice unless the config says so, a finished run isn't taken 
 **Try:** a stop between any two writes to disk, a full disk, a file that is half written or gone, a reboot in the middle of a step and one
 that takes very long, an abort at each point of a run, and a config that changed while the agent was off.
 
-**Read:** `internal/jobs/engine.go`, `internal/jobs/run.go`, `internal/jobs/reboot.go`, `internal/durable/`.
+**Read:** `internal/jobs/engine.go`, `internal/jobs/run.go`, `internal/jobs/reboot.go`, `internal/durable/`, and `internal/runner/`, which
+starts a command and finds it again after a restart.
 
 ### Task 4: what the server knows of a run
 
@@ -87,15 +91,16 @@ it back; one that got older files back from a backup; a member that joins or lea
 that changes in the middle of a run. `docs/architecture.md` says under "What it relies on" what has to be so for this to hold: is
 anything missing there?
 
-**Read:** `internal/lease/lease.go`, `internal/lease/member.go`, `internal/jobs/group.go`, `internal/jobs/reboot.go`. How messages are
-signed and carried isn't part of this task: take it that each arrives as it was sent, or not at all.
+**Read:** `internal/lease/lease.go`, `internal/lease/member.go`, `internal/jobs/group.go`, `internal/jobs/run.go`, `internal/jobs/engine.go`,
+`internal/jobs/reboot.go`. How messages are signed and carried isn't part of this task: take it that what arrives is what was sent,
+also if it is late or comes twice.
 
 ### Task 6: the packages
 
 **Should be true:** installing starts nothing. An upgrade doesn't break a job that runs, also when that job does the upgrade. Removing
 keeps the config and the data.
 
-**Try:** installing, upgrading from the version before, removing and installing again, each while a job runs and while none does, and an
+**Try:** installing, upgrading from a build of an earlier commit (there is no release yet), removing and installing again, each while a job runs and while none does, and an
 upgrade that stops half-way.
 
 **Read:** `dist/packages/`, `dist/systemd/`, `test/packages/run.sh`. `make packages-test` runs the tests that there are, in containers.
