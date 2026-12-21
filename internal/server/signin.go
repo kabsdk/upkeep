@@ -30,7 +30,7 @@ import (
 // How people sign in to the page (decision 19): OIDC's authorization code flow, with PKCE, a state and a nonce. The
 // provider says who somebody is and which groups they are in, and server.yaml which role those groups give. A session
 // is kept in the server's memory, so a restarted server signs everybody out, and it can only look: the API refuses any
-// change asked for with one (decision 46).
+// change asked for with one (decision 46) until its person has signed in once more with a second factor (decision 51).
 //
 // The server keeps nothing for a sign-in on its way, so that nobody can fill its memory by starting them: the browser's
 // cookie has the state, when it ends and where on the page it goes back to, under an HMAC with a key that the server
@@ -51,6 +51,8 @@ const (
 type signIn struct {
 	cfg    *SignIn
 	secret string
+	second string          // the secret of second_factor's own client, if it has one
+	tokens map[string]bool // the names of the API tokens
 	log    *slog.Logger
 	now    func() time.Time
 	client *http.Client // to the provider
@@ -68,12 +70,13 @@ type signIn struct {
 type person struct {
 	sub, name, role string
 	made, until     time.Time
+	strong          bool // they have used a second factor in this session, so it can change things
 }
 
-func newSignIn(cfg *SignIn, secret string, log *slog.Logger, now func() time.Time) *signIn {
+func newSignIn(cfg *SignIn, secret, second string, log *slog.Logger, now func() time.Time) *signIn {
 	key := make([]byte, 32)
 	rand.Read(key)
-	return &signIn{cfg: cfg, secret: secret, log: log, now: now, client: &http.Client{Timeout: providerWait}, key: key,
+	return &signIn{cfg: cfg, secret: secret, second: second, log: log, now: now, client: &http.Client{Timeout: providerWait}, key: key,
 		sessions: map[[32]byte]person{}}
 }
 
@@ -164,9 +167,29 @@ func brief(s string) string {
 	return s
 }
 
-func (in *signIn) oauth(p *oidc.Provider) *oauth2.Config {
-	return &oauth2.Config{ClientID: in.cfg.ClientID, ClientSecret: in.secret, Endpoint: p.Endpoint(),
+// oauth is the client at the provider: the sign-in's, or the one that asks for a second factor.
+func (in *signIn) oauth(p *oidc.Provider, second bool) *oauth2.Config {
+	c := &oauth2.Config{ClientID: in.cfg.ClientID, ClientSecret: in.secret, Endpoint: p.Endpoint(),
 		RedirectURL: in.cfg.URL + "/sign-in/done", Scopes: []string{oidc.ScopeOpenID, "profile", "email", "groups"}}
+	if two := in.cfg.SecondFactor; second && two.ClientID != "" {
+		c.ClientID, c.ClientSecret = two.ClientID, in.second
+	}
+	return c
+}
+
+// twoFactors says whether an ID token's claims say that somebody used a second factor, or else what they do say. The
+// config alone doesn't count: a provider that forgot to ask for one would then let everybody in.
+func (in *signIn) twoFactors(claims map[string]any) (bool, string) {
+	two := in.cfg.SecondFactor
+	if two == nil {
+		return false, ""
+	}
+	if two.ACR != "" {
+		acr, _ := claims["acr"].(string)
+		return acr == two.ACR, fmt.Sprintf("the ID token's acr is %q, and not %s", short(acr), two.ACR)
+	}
+	amr, _ := listOf(claims["amr"])
+	return slices.Contains(amr, "mfa"), fmt.Sprintf("the ID token's amr is %q, without mfa", short(strings.Join(amr, " ")))
 }
 
 // pageRoute is where on the page a sign-in goes back to: a route of the page, such as /agents/web01.example.com. No part
@@ -185,14 +208,19 @@ func (in *signIn) mac(use, what string) string {
 
 // onTheWay is a sign-in on its way, as its cookie has it.
 type onTheWay struct {
-	state string
-	until time.Time
-	to    string
+	state  string
+	until  time.Time
+	to     string
+	second bool // it is to confirm a session with a second factor
 }
 
-// cookie is the value of the cookie of a sign-in on its way: state.until.to, and their HMAC.
+// cookie is the value of the cookie of a sign-in on its way: state.until.to.which, and their HMAC.
 func (in *signIn) cookie(o onTheWay) string {
-	v := o.state + "." + strconv.FormatInt(o.until.Unix(), 10) + "." + base64.RawURLEncoding.EncodeToString([]byte(o.to))
+	which := "1"
+	if o.second {
+		which = "2"
+	}
+	v := o.state + "." + strconv.FormatInt(o.until.Unix(), 10) + "." + base64.RawURLEncoding.EncodeToString([]byte(o.to)) + "." + which
 	return v + "." + in.mac("pending", v)
 }
 
@@ -203,7 +231,7 @@ func (in *signIn) fromCookie(v string) (onTheWay, bool) {
 		return onTheWay{}, false
 	}
 	parts := strings.Split(v[:i], ".")
-	if len(parts) != 3 {
+	if len(parts) != 4 {
 		return onTheWay{}, false
 	}
 	until, err := strconv.ParseInt(parts[1], 10, 64)
@@ -211,19 +239,26 @@ func (in *signIn) fromCookie(v string) (onTheWay, bool) {
 	if err != nil || err2 != nil {
 		return onTheWay{}, false
 	}
-	return onTheWay{state: parts[0], until: time.Unix(until, 0), to: string(to)}, true
+	return onTheWay{state: parts[0], until: time.Unix(until, 0), to: string(to), second: parts[3] == "2"}, true
 }
 
 // start sends the browser to the provider. A browser that came by another name than people.sign_in.url's is sent there
-// first, as its cookie has to be there when the provider sends it back.
+// first, as its cookie has to be there when the provider sends it back. With ?second=1 it is to confirm a session with a
+// second factor.
 func (in *signIn) start(w http.ResponseWriter, r *http.Request) {
 	to := r.URL.Query().Get("to")
+	_, _, signedIn := in.session(r)
+	second := r.URL.Query().Get("second") == "1" && in.cfg.SecondFactor != nil && signedIn
 	if !goodRoute(to) {
 		to = "/"
 	}
 	if u, err := url.Parse(in.cfg.URL); err == nil && !sameHost(r.Host, u) && r.URL.Query().Get("moved") == "" {
 		// Once only: a proxy in front may give another name than the browser's, and the cookie is the browser's.
-		http.Redirect(w, r, in.cfg.URL+"/sign-in?"+url.Values{"to": {to}, "moved": {"1"}}.Encode(), http.StatusFound)
+		q := url.Values{"to": {to}, "moved": {"1"}}
+		if r.URL.Query().Get("second") == "1" {
+			q.Set("second", "1")
+		}
+		http.Redirect(w, r, in.cfg.URL+"/sign-in?"+q.Encode(), http.StatusFound)
 		return
 	}
 	p, err := in.discover(r.Context())
@@ -233,11 +268,14 @@ func (in *signIn) start(w http.ResponseWriter, r *http.Request) {
 			" now. Its log says why.")
 		return
 	}
-	o := onTheWay{state: random(), until: in.now().Add(pendingFor), to: to}
+	o := onTheWay{state: random(), until: in.now().Add(pendingFor), to: to, second: second}
 	http.SetCookie(w, &http.Cookie{Name: pendingCookie, Value: in.cookie(o), Path: "/", MaxAge: int(pendingFor.Seconds()), Secure: true,
 		HttpOnly: true, SameSite: http.SameSiteLaxMode})
-	http.Redirect(w, r, in.oauth(p).AuthCodeURL(o.state, oidc.Nonce(in.mac("nonce", o.state)),
-		oauth2.S256ChallengeOption(in.mac("verifier", o.state))), http.StatusFound)
+	ask := []oauth2.AuthCodeOption{oidc.Nonce(in.mac("nonce", o.state)), oauth2.S256ChallengeOption(in.mac("verifier", o.state))}
+	if second && in.cfg.SecondFactor.ACR != "" {
+		ask = append(ask, oauth2.SetAuthURLParam("acr_values", in.cfg.SecondFactor.ACR))
+	}
+	http.Redirect(w, r, in.oauth(p, second).AuthCodeURL(o.state, ask...), http.StatusFound)
 }
 
 // sameHost says whether a request's Host is the URL's host, with its port or without the default one.
@@ -256,9 +294,10 @@ func sameHost(host string, u *url.URL) bool {
 func (in *signIn) done(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	http.SetCookie(w, &http.Cookie{Name: pendingCookie, Path: "/", MaxAge: -1, Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+	title, what := "Not signed in", "The sign-in didn't work: "
 	refuse := func(why string, args ...any) {
 		in.log.Warn("refused a sign-in: "+brief(fmt.Sprintf(why, args...)), "from", r.RemoteAddr)
-		say(w, http.StatusForbidden, "Not signed in", "The sign-in didn't work: "+fmt.Sprintf(why, args...)+".")
+		say(w, http.StatusForbidden, title, what+fmt.Sprintf(why, args...)+".")
 	}
 	c, err := r.Cookie(pendingCookie)
 	if err != nil {
@@ -271,6 +310,9 @@ func (in *signIn) done(w http.ResponseWriter, r *http.Request) {
 		refuse("it isn't the one that this browser started; open the page at %s and sign in again", in.cfg.URL)
 		return
 	}
+	if o.second {
+		title, what = "No second factor", "Nothing was changed, and your session can still only look: "
+	}
 	if !in.now().Before(o.until) {
 		refuse("it took longer than %d minutes; sign in again", int(pendingFor.Minutes()))
 		return
@@ -279,10 +321,13 @@ func (in *signIn) done(w http.ResponseWriter, r *http.Request) {
 		refuse("the provider said %s", short(strings.TrimSpace(e+" "+q.Get("error_description"))))
 		return
 	}
-	who, err := in.exchange(r.Context(), q.Get("code"), o.state)
+	who, err := in.exchange(r.Context(), q.Get("code"), o)
 	if err != nil {
 		refuse("%v", err)
 		return
+	}
+	if in.tokens[who.name] { // the audit log says by whom, and has to mean one of the two
+		who.name += " (signed in)"
 	}
 	if who.role == "" {
 		in.log.Warn(fmt.Sprintf("refused a sign-in: %s is in none of the groups that people.sign_in.roles gives a role", who.name),
@@ -292,18 +337,49 @@ func (in *signIn) done(w http.ResponseWriter, r *http.Request) {
 			"people.sign_in.roles in its server.yaml.")
 		return
 	}
+	was, key, signedIn := in.session(r)
+	if o.second {
+		switch {
+		case !signedIn:
+			refuse("your session ended meanwhile; sign in again")
+			return
+		case was.sub != who.sub:
+			refuse("you signed in to the page as %s, and with a second factor as %s: sign out of the page, and sign in as one of them", was.name, who.name)
+			return
+		case !who.strong:
+			refuse("the provider didn't say that you used a second factor: %s. Whoever runs the provider "+
+				"has it ask for one for the client %s", who.not, in.oauth(&oidc.Provider{}, true).ClientID)
+			return
+		}
+	}
 	token := random()
 	now := in.now()
+	p := person{sub: who.sub, name: who.name, role: who.role, made: now, until: now.Add(sessionFor), strong: who.strong}
 	in.mu.Lock()
-	ended := in.make(sha256.Sum256([]byte(token)), person{sub: who.sub, name: who.name, role: who.role, made: now, until: now.Add(sessionFor)})
+	if _, still := in.sessions[key]; o.second && !still {
+		in.mu.Unlock()
+		refuse("your session ended meanwhile; sign in again")
+		return
+	}
+	if signedIn { // this browser has one session, with a new cookie now
+		delete(in.sessions, key)
+	}
+	if o.second {
+		p.until = was.until
+	}
+	ended := in.make(sha256.Sum256([]byte(token)), p)
 	in.mu.Unlock()
 	if ended != "" {
 		in.log.Info(fmt.Sprintf("ended a session of %s, the oldest: %s", ended, "they have "+strconv.Itoa(perPerson)+" or the server has "+
 			strconv.Itoa(maxSessions)), "person", ended)
 	}
-	in.log.Info(fmt.Sprintf("%s signed in to the page, as %s", who.name, who.role), "person", who.name, "sub", who.sub, "role", who.role,
-		"from", r.RemoteAddr)
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: token, Path: "/", MaxAge: int(sessionFor.Seconds()), Secure: true,
+	with := ""
+	if who.strong {
+		with = ", with a second factor"
+	}
+	in.log.Info(fmt.Sprintf("%s signed in to the page, as %s%s", who.name, who.role, with), "person", who.name, "sub", who.sub, "role", who.role,
+		"second_factor", who.strong, "from", r.RemoteAddr)
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: token, Path: "/", MaxAge: int(p.until.Sub(now).Seconds()), Secure: true,
 		HttpOnly: true, SameSite: http.SameSiteLaxMode})
 	http.Redirect(w, r, "/#"+o.to, http.StatusFound)
 }
@@ -356,11 +432,14 @@ func (in *signIn) make(key [32]byte, p person) (ended string) {
 type signedIn struct {
 	sub, name, role string
 	groups          []string
+	strong          bool   // with a second factor
+	not             string // why it isn't
 }
 
 // exchange takes the code for the tokens, checks the ID token, and says who it is for and the role that their groups
 // give them, if any.
-func (in *signIn) exchange(ctx context.Context, code, state string) (signedIn, error) {
+func (in *signIn) exchange(ctx context.Context, code string, o onTheWay) (signedIn, error) {
+	state := o.state
 	if code == "" {
 		return signedIn{}, errors.New("the provider sent no code")
 	}
@@ -369,7 +448,8 @@ func (in *signIn) exchange(ctx context.Context, code, state string) (signedIn, e
 		return signedIn{}, err
 	}
 	ctx = oidc.ClientContext(ctx, in.http())
-	tok, err := in.oauth(prov).Exchange(ctx, code, oauth2.VerifierOption(in.mac("verifier", state)))
+	client := in.oauth(prov, o.second)
+	tok, err := client.Exchange(ctx, code, oauth2.VerifierOption(in.mac("verifier", state)))
 	if err != nil {
 		if re := (*oauth2.RetrieveError)(nil); errors.As(err, &re) && re.ErrorCode != "" {
 			return signedIn{}, fmt.Errorf("the provider didn't take the code: %s", short(re.ErrorCode))
@@ -380,7 +460,7 @@ func (in *signIn) exchange(ctx context.Context, code, state string) (signedIn, e
 	if raw == "" {
 		return signedIn{}, errors.New("the provider sent no ID token")
 	}
-	id, err := prov.Verifier(&oidc.Config{ClientID: in.cfg.ClientID, Now: in.now, SupportedSigningAlgs: signedWith}).Verify(ctx, raw)
+	id, err := prov.Verifier(&oidc.Config{ClientID: client.ClientID, Now: in.now, SupportedSigningAlgs: signedWith}).Verify(ctx, raw)
 	if err != nil {
 		return signedIn{}, fmt.Errorf("the ID token isn't good: %s", brief(err.Error()))
 	}
@@ -391,6 +471,7 @@ func (in *signIn) exchange(ctx context.Context, code, state string) (signedIn, e
 	if err := id.Claims(&claims); err != nil {
 		return signedIn{}, fmt.Errorf("the ID token's claims can't be read: %w", err)
 	}
+	strong, not := in.twoFactors(claims) // by the ID token alone, which the provider signed for this sign-in
 	// Some providers, such as Authelia, give only the user info endpoint the groups and the names.
 	if _, ok := claims[in.cfg.GroupsClaim]; !ok || nameOf(claims) == "" {
 		info, err := prov.UserInfo(ctx, oauth2.StaticTokenSource(tok))
@@ -413,7 +494,7 @@ func (in *signIn) exchange(ctx context.Context, code, state string) (signedIn, e
 	if !named(id.Subject, 255) {
 		return signedIn{}, errors.New("the ID token's subject isn't printable text of at most 255 bytes")
 	}
-	who := signedIn{sub: id.Subject, name: nameOf(claims)}
+	who := signedIn{sub: id.Subject, name: nameOf(claims), strong: strong, not: not}
 	if who.name == "" {
 		who.name = who.sub
 	}
@@ -424,7 +505,7 @@ func (in *signIn) exchange(ctx context.Context, code, state string) (signedIn, e
 			names[i] = short(n)
 		}
 		return signedIn{}, fmt.Errorf("the provider says nothing of %s's groups in the claim %s, only %s; give the client %s the scope "+
-			"groups at the provider, or set people.sign_in.groups_claim", who.name, in.cfg.GroupsClaim, strings.Join(names, ", "), in.cfg.ClientID)
+			"groups at the provider, or set people.sign_in.groups_claim", who.name, in.cfg.GroupsClaim, strings.Join(names, ", "), client.ClientID)
 	}
 	for _, g := range groups {
 		who.groups = append(who.groups, short(g))
@@ -475,8 +556,24 @@ func listOf(v any) ([]string, bool) {
 	return nil, false
 }
 
-// out ends the session.
+// fromPage says whether a browser sent the request from the page itself, and no other site did with the person's cookie.
+// The cookie is SameSite=Lax, which other sites' requests don't send with a POST or a PUT; this is the second lock. Every
+// browser since 2023 says where a request comes from in Sec-Fetch-Site, and all of them say Origin with a POST or a PUT.
+func (in *signIn) fromPage(r *http.Request) bool {
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
+		return false
+	}
+	from, err := url.Parse(r.Header.Get("Origin"))
+	page, err2 := url.Parse(in.cfg.URL)
+	return err == nil && err2 == nil && from.Scheme == "https" && from.Host != "" && sameHost(from.Host, page)
+}
+
+// out ends the session, unless another site asks for it.
 func (in *signIn) out(w http.ResponseWriter, r *http.Request) {
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
+		say(w, http.StatusForbidden, "Not signed out", "Another site asked for it. To sign out, use the page.")
+		return
+	}
 	if c, err := r.Cookie(sessionCookie); err == nil {
 		key := sha256.Sum256([]byte(c.Value))
 		in.mu.Lock()

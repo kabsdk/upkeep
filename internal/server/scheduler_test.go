@@ -25,7 +25,8 @@ type fakeFleet struct {
 	busy    map[string]bool
 	n       map[string]int
 	results map[string]string // agent/run → result, "" while it runs
-	asked   []string          // agent job: by: reason
+	held    map[string]Held
+	asked   []string // agent job: by: reason
 	news    news
 }
 
@@ -63,6 +64,12 @@ func (f *fakeFleet) connected(agent string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.conn[agent]
+}
+
+func (f *fakeFleet) heldOf(agent string) Held {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.held[agent]
 }
 
 func (f *fakeFleet) view() known {
@@ -461,10 +468,10 @@ func TestPauseRunNowStop(t *testing.T) {
 			t.Errorf("asked %s", got)
 		}
 		f.mu.Unlock()
-		if _, err := w.s.stop("p", 2, "kabs", "wrong run"); err == nil {
+		if _, err := w.s.stop("p", 2, false, "kabs", "wrong run"); err == nil {
 			t.Error("stopped a run that doesn't go on")
 		}
-		if _, err := w.s.stop("p", 1, "kabs", "enough"); err != nil {
+		if _, err := w.s.stop("p", 1, false, "kabs", "enough"); err != nil {
 			t.Fatal(err)
 		}
 		w.expect("p", 1, "c running, d skipped")
@@ -598,8 +605,8 @@ func TestLate(t *testing.T) {
 	})
 }
 
-// Stopped, a run's agents that run finish, and no other starts. Stopped again, the server stops waiting for them: each is
-// lost, which blocks the schedule, and the agent's later success clears it.
+// Stopped, a run's agents that run finish, and no other starts. When a person asks for that, the server stops waiting for
+// them: each is lost, which blocks the schedule, and the agent's later success clears it.
 func TestStopAgain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFleet()
@@ -607,15 +614,22 @@ func TestStopAgain(t *testing.T) {
 		w.put("kabs", Schedule{Name: "p", Job: "patch", Targets: []string{"c.example.com", "group:lb"}, Window: "02:00-04:00"})
 		time.Sleep(2 * time.Hour)
 		w.expect("p", 1, "c running, a waiting, b waiting")
-		if what, err := w.s.stop("p", 1, "kabs", "enough"); err != nil || !strings.Contains(what, "stop it again to stop waiting") {
+		if _, err := w.s.stop("p", 1, true, "kabs", "enough"); !errors.Is(err, errConflict) || !strings.Contains(err.Error(), "stop it first") {
+			t.Fatalf("stop waiting before it is stopped: %v", err)
+		}
+		if what, err := w.s.stop("p", 1, false, "kabs", "enough"); err != nil || what != "the agents that run finish, and no other starts" {
 			t.Fatalf("stop: %q, %v", what, err)
+		}
+		// Somebody else stops it too, or the first got no answer: that is no more than the first stop.
+		if _, err := w.s.stop("p", 1, false, "alice", "enough"); !errors.Is(err, errConflict) || !strings.Contains(err.Error(), "kabs stopped it already") {
+			t.Fatalf("stop again: %v", err)
 		}
 		w.expect("p", 1, "c running, a skipped, b skipped")
 		time.Sleep(3 * 24 * time.Hour) // c never says that its run has ended, and stays connected
 		w.expect("p", 1, "c running, a skipped, b skipped")
-		what, err := w.s.stop("p", 1, "kabs", "c hangs")
+		what, err := w.s.stop("p", 1, true, "kabs", "c hangs")
 		if err != nil || !strings.Contains(what, "no longer waits for c.example.com: each is lost") {
-			t.Fatalf("stop again: %q, %v", what, err)
+			t.Fatalf("stop waiting: %q, %v", what, err)
 		}
 		r := w.expect("p", 1, "c lost, a skipped, b skipped")
 		if r.Result != "failed" || !strings.Contains(r.Agents[0].Note, "kabs stopped waiting for it") {
@@ -624,7 +638,7 @@ func TestStopAgain(t *testing.T) {
 		if b := w.status("p").Blocked; b == nil || b.Failed[0].Agent != "c.example.com" {
 			t.Fatalf("blocked: %+v", b)
 		}
-		if _, err := w.s.stop("p", 1, "kabs", "once more"); !errors.Is(err, errConflict) {
+		if _, err := w.s.stop("p", 1, true, "kabs", "once more"); !errors.Is(err, errConflict) {
 			t.Errorf("a run that ended was stopped: %v", err)
 		}
 		if _, err := w.s.runNow("p", "kabs", "now"); err != nil {

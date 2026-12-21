@@ -125,6 +125,7 @@ var (
 type fleet interface {
 	ask(ctx context.Context, agent, job, by, reason string) (string, error)
 	connected(agent string) bool
+	heldOf(agent string) Held // what a person decided about it, for which the schedules skip it
 	view() known
 	result(agent, run string) (string, error) // "" until it has ended
 	wait(agent, run string) (<-chan struct{}, func())
@@ -429,6 +430,12 @@ func (s *scheduler) drive(g *going) {
 				break
 			}
 			t := &r.Agents[i]
+			if is, who := s.f.heldOf(t.Agent).word(); is != "" {
+				t.State, t.Note, t.Ended = turnSkipped, "it is "+is+", by "+who.By, now.UnixMilli()
+				s.log.Info(fmt.Sprintf("schedule %s's run #%d skipped %s: it is %s, by %s", sc.Name, r.N, t.Agent, is, who.By),
+					"schedule", sc.Name, "run", r.N, "agent", t.Agent)
+				continue
+			}
 			if !s.f.connected(t.Agent) {
 				t.State, t.Note, t.Ended = turnSkipped, "it isn't connected to the Upkeep server", now.UnixMilli()
 				s.log.Info(fmt.Sprintf("schedule %s's run #%d skipped %s: it isn't connected", sc.Name, r.N, t.Agent),
@@ -778,21 +785,11 @@ func (s *scheduler) put(base int64, in []Schedule, by, reason string) (doc Docum
 		if st == nil || st.Blocked == nil {
 			continue
 		}
-		agents, _ := k.agents(sc)
-		switch {
-		case !sc.stops():
+		if left, why := k.left(st.Blocked, o, sc); why != "" {
 			st.Blocked = nil
-			s.log.Info(fmt.Sprintf("schedule %s is no longer blocked: it is set to go on after a failure", sc.Name), "schedule", sc.Name)
-		case sc.Job != o.Job:
-			st.Blocked = nil
-			s.log.Info(fmt.Sprintf("schedule %s is no longer blocked: its job is %s now", sc.Name, sc.Job), "schedule", sc.Name)
-		default:
-			st.Blocked.Failed = slices.DeleteFunc(st.Blocked.Failed, func(f Failure) bool { return !slices.Contains(agents, f.Agent) })
-			if len(st.Blocked.Failed) == 0 {
-				st.Blocked = nil
-				s.log.Info(fmt.Sprintf("schedule %s is no longer blocked: the agents that failed aren't in it any more", sc.Name),
-					"schedule", sc.Name)
-			}
+			s.log.Info(fmt.Sprintf("schedule %s is no longer blocked: %s", sc.Name, why), "schedule", sc.Name)
+		} else {
+			st.Blocked.Failed = left
 		}
 		s.saveState(sc.Name)
 	}
@@ -816,6 +813,91 @@ func (s *scheduler) put(base int64, in []Schedule, by, reason string) (doc Docum
 	default:
 	}
 	return s.doc, what, nil, nil
+}
+
+// left are the failures that still block a schedule once a change has made sc of it, which was o, or why none does.
+func (w known) left(b *Block, o, sc Schedule) (left []Failure, why string) {
+	switch {
+	case !sc.stops():
+		return nil, "it is set to go on after a failure"
+	case sc.Job != o.Job:
+		return nil, "its job is " + sc.Job + " now"
+	}
+	agents, _ := w.agents(sc)
+	for _, f := range b.Failed {
+		if slices.Contains(agents, f.Agent) {
+			left = append(left, f)
+		}
+	}
+	if len(left) == 0 {
+		return nil, "the agents that failed aren't in it any more"
+	}
+	return left, ""
+}
+
+// Trial is what a change of the schedules would do, for whoever is making it: nothing of it is kept.
+type Trial struct {
+	What     []string `json:"what"`               // as the change would be written down
+	Problems []string `json:"problems,omitempty"` // why it would be refused
+	Warnings []string `json:"warnings"`           // of the schedule that was asked for
+	// The schedule that was asked for, with what was left out filled in; when it would next start, in Unix milliseconds;
+	// and why it wouldn't be blocked any more, if it is now.
+	Schedule *Schedule `json:"schedule,omitempty"`
+	Next     []int64   `json:"next,omitempty"`
+	Unblocks string    `json:"unblocks,omitempty"`
+	// How long its run usually takes and has taken at most, in milliseconds, by its agents' last runs of the job; 0 if
+	// one of them has none.
+	Usually int64 `json:"usually,omitempty"`
+	AtMost  int64 `json:"at_most,omitempty"`
+}
+
+// try says what put would do with the schedules in, and more of the one called name.
+func (s *scheduler) try(in []Schedule, name string) Trial {
+	s.mu.Lock()
+	was := s.doc.Schedules // a change replaces it, and never writes into it
+	var block *Block
+	if st := s.states[name]; st != nil && st.Blocked != nil {
+		block = &Block{Failed: slices.Clone(st.Blocked.Failed)}
+	}
+	s.mu.Unlock()
+	k, now := s.f.view(), s.now()
+	out, problems := k.check(in)
+	t := Trial{What: []string{}, Problems: problems, Warnings: []string{}}
+	if len(problems) > 0 {
+		return t
+	}
+	t.What = append(t.What, changes(was, out)...)
+	warnings := k.warnings(out, s.loc, s.zone, now)
+	if name == "" {
+		t.Warnings = append(t.Warnings, warnings...)
+		return t
+	}
+	i := slices.IndexFunc(out, func(sc Schedule) bool { return sc.Name == name })
+	if i < 0 {
+		return t
+	}
+	sc := out[i]
+	t.Schedule = &sc
+	for _, w := range warnings {
+		if rest, ok := strings.CutPrefix(w, "schedule "+name+": "); ok {
+			t.Warnings = append(t.Warnings, rest)
+		}
+	}
+	agents, _ := k.agents(sc)
+	for _, a := range agents {
+		if is, who := s.f.heldOf(a).word(); is != "" {
+			t.Warnings = append(t.Warnings, fmt.Sprintf("%s is %s, by %s, and is skipped until somebody ends that", a, is, who.By))
+		}
+	}
+	for at, until := sc.next(now, s.loc); !at.IsZero() && len(t.Next) < 4; at, until = sc.next(at, s.loc) {
+		if until.IsZero() || until.After(at) { // else the clocks go forward over the window, and it is missed
+			t.Next = append(t.Next, at.UnixMilli())
+		}
+	}
+	if o := slices.IndexFunc(was, func(o Schedule) bool { return o.Name == name }); o >= 0 && block != nil {
+		_, t.Unblocks = k.left(block, was[o], sc)
+	}
+	return t
 }
 
 // schedule is the schedule of that name now. Called with s.mu held.
@@ -940,10 +1022,10 @@ func (s *scheduler) runNow(name, by, reason string) (*SchedRun, error) {
 	return s.begin(sc, by, reason, time.Time{}), nil
 }
 
-// stop stops a schedule's run: the agents that run finish, and no other starts. Stopped again, the server stops waiting
-// for the agents that run, as when one never says that its run has ended: each is lost, which counts as a failure, and its
-// run goes on on the machine. It says what it did.
-func (s *scheduler) stop(name string, n int64, by, reason string) (string, error) {
+// stop stops a schedule's run: the agents that run finish, and no other starts. With forget, of a run that is stopped, the
+// server waits no more for the agents that run, as when one never says that its run has ended: each is lost, which counts
+// as a failure, and its run goes on on the machine. It says what it did.
+func (s *scheduler) stop(name string, n int64, forget bool, by, reason string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.ctx == nil {
@@ -956,7 +1038,12 @@ func (s *scheduler) stop(name string, n int64, by, reason string) (string, error
 			return "", err
 		}
 		return "", fmt.Errorf("%w: run #%d of schedule %s doesn't go on", errConflict, n, name)
-	case g.run.Stopped == nil:
+	case forget && g.run.Stopped == nil:
+		return "", fmt.Errorf("%w: run #%d of schedule %s isn't stopped, so more of its agents may still start; stop it first", errConflict, n, name)
+	case !forget && g.run.Stopped != nil:
+		return "", fmt.Errorf("%w: %s stopped it already, on %s, and the agents that run finish. To count those as lost now, stop waiting for them",
+			errConflict, g.run.Stopped.By, s.when(g.run.Stopped.At))
+	case !forget:
 		g.run.Stopped = &Action{At: s.now().UnixMilli(), By: by, Reason: reason}
 		if g.halt == "" {
 			g.halt = "stopped by " + by
@@ -965,7 +1052,7 @@ func (s *scheduler) stop(name string, n int64, by, reason string) (string, error
 		s.log.Info(fmt.Sprintf("%s stopped schedule %s's run #%d", by, name, n), "schedule", name, "run", n, "by", by, "reason", reason)
 		s.note(Entry{Kind: actPerson, Text: "stopped the schedule's run", By: by, Reason: reason, Schedule: name, N: n})
 		poke(g)
-		return "the agents that run finish, and no other starts; stop it again to stop waiting for them", nil
+		return "the agents that run finish, and no other starts", nil
 	case g.forgot != "":
 		return "", fmt.Errorf("%w: %s stopped waiting for its agents already", errConflict, g.run.Stopped.By)
 	}
@@ -1064,7 +1151,7 @@ type NextRun struct {
 	Job      string `json:"job"`
 	Lease    bool   `json:"lease,omitempty"` // the job needs the lease on this agent: it can take the machine down
 	At       int64  `json:"at,omitempty"`    // Unix milliseconds of the schedule's next start
-	Off      string `json:"off,omitempty"`   // paused or blocked, while the schedule starts nothing
+	Off      string `json:"off,omitempty"`   // paused or blocked, while the schedule starts nothing; or agent paused or agent quarantined
 	Waits    int64  `json:"waits,omitempty"` // the schedule's run that goes on, in which the agent waits for its turn
 }
 
@@ -1085,7 +1172,10 @@ func (s *scheduler) nextRuns() map[string][]NextRun {
 			if g := s.going[sc.Name]; g != nil && slices.ContainsFunc(g.run.Agents, func(t Turn) bool { return t.Agent == a && t.State == turnWaiting }) {
 				n.Waits = g.run.N
 			}
+			is, _ := s.f.heldOf(a).word()
 			switch t := s.next[sc.Name]; {
+			case is != "":
+				n.Off, n.Waits = "agent "+is, 0
 			case st != nil && st.Blocked != nil:
 				n.Off = "blocked"
 			case st != nil && st.Paused != nil:

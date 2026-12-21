@@ -115,7 +115,7 @@ func TestSignInLimits(t *testing.T) {
 	}
 	pp.expectLog(`msg="ended a session of kabs, the oldest`)
 
-	in := newSignIn(&SignIn{}, "", testLog(pp.world), pp.clock)
+	in := newSignIn(&SignIn{}, "", "", testLog(pp.world), pp.clock)
 	now := pp.clock()
 	for i := range maxSessions {
 		in.sessions[[32]byte{byte(i), byte(i >> 8)}] = person{sub: fmt.Sprint("s", i), name: fmt.Sprint("p", i), made: now.Add(time.Duration(i) * time.Second),
@@ -177,7 +177,7 @@ func TestSignInDiscovery(t *testing.T) {
 	defer srv.Close()
 	issuer = srv.URL + "/wrong"
 	w := newWorld(t)
-	in := newSignIn(&SignIn{Issuer: srv.URL + "/wrong/"}, "", testLog(w), w.clock)
+	in := newSignIn(&SignIn{Issuer: srv.URL + "/wrong/"}, "", "", testLog(w), w.clock)
 	in.client = srv.Client()
 	_, err := in.discover(context.Background())
 	if err == nil || err.Error() != "people.sign_in.issuer is "+srv.URL+"/wrong/, and the provider names itself "+srv.URL+"/wrong: "+
@@ -185,7 +185,7 @@ func TestSignInDiscovery(t *testing.T) {
 		t.Errorf("another name: %v", err)
 	}
 
-	in = newSignIn(&SignIn{Issuer: srv.URL + "/missing"}, "", testLog(w), w.clock)
+	in = newSignIn(&SignIn{Issuer: srv.URL + "/missing"}, "", "", testLog(w), w.clock)
 	in.client = srv.Client()
 	asked.Store(0)
 	_, err = in.discover(context.Background())
@@ -214,7 +214,7 @@ func TestSignInDiscoveryOnce(t *testing.T) {
 	defer srv.Close()
 	defer close(hold)
 	w := newWorld(t)
-	in := newSignIn(&SignIn{Issuer: srv.URL}, "", testLog(w), w.clock)
+	in := newSignIn(&SignIn{Issuer: srv.URL}, "", "", testLog(w), w.clock)
 	in.client = srv.Client()
 	gone, leave := context.WithCancel(context.Background())
 	errs := make(chan error, 50)

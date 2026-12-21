@@ -12,6 +12,7 @@ import (
 	"html"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -66,7 +67,7 @@ func newProvider(t *testing.T) *provider {
 	})
 	mux.HandleFunc("POST /token", func(w http.ResponseWriter, r *http.Request) {
 		id, secret, _ := r.BasicAuth()
-		if id != "upkeep" || secret != "s3cret" {
+		if want := map[string]string{"upkeep": "s3cret", "upkeep-changes": "s3cret-too"}[id]; want == "" || secret != want {
 			http.Error(w, `{"error":"invalid_client"}`, http.StatusUnauthorized)
 			return
 		}
@@ -220,8 +221,15 @@ func cookie(resp *http.Response, name string) *http.Cookie {
 // its end. change may change the request that comes back from the provider.
 func (pp *people) signIn(id, info map[string]any, change func(q url.Values, c *http.Cookie)) (*http.Response, string) {
 	pp.t.Helper()
+	return pp.signInAs("upkeep", "", id, info, change)
+}
+
+// signInAs is signIn with the client that the provider is asked for, and with the session that the browser has already;
+// with one, it is to confirm with a second factor.
+func (pp *people) signInAs(client, second string, id, info map[string]any, change func(q url.Values, c *http.Cookie), had ...*http.Cookie) (*http.Response, string) {
+	pp.t.Helper()
 	pp.p.says(pp.world, id, info)
-	resp, body := pp.get("GET", "/sign-in?to="+url.QueryEscape(pp.to), "")
+	resp, body := pp.get("GET", "/sign-in?to="+url.QueryEscape(pp.to)+second, "", had...)
 	if resp.StatusCode != http.StatusFound {
 		pp.t.Fatalf("sign-in: %d %s", resp.StatusCode, body)
 	}
@@ -230,7 +238,7 @@ func (pp *people) signIn(id, info map[string]any, change func(q url.Values, c *h
 		pp.t.Fatalf("sent to %s", resp.Header.Get("Location"))
 	}
 	q := to.Query()
-	if q.Get("redirect_uri") != "https://upkeep.example.com/sign-in/done" || q.Get("code_challenge_method") != "S256" || q.Get("client_id") != "upkeep" ||
+	if q.Get("redirect_uri") != "https://upkeep.example.com/sign-in/done" || q.Get("code_challenge_method") != "S256" || q.Get("client_id") != client ||
 		!strings.Contains(q.Get("scope"), "openid") || q.Get("nonce") == "" || q.Get("state") == "" {
 		pp.t.Fatalf("the provider is asked %v", q)
 	}
@@ -246,7 +254,155 @@ func (pp *people) signIn(id, info map[string]any, change func(q url.Values, c *h
 	if change != nil {
 		change(back, pending)
 	}
-	return pp.get("GET", "/sign-in/done?"+back.Encode(), "", pending)
+	return pp.get("GET", "/sign-in/done?"+back.Encode(), "", append([]*http.Cookie{pending}, had...)...)
+}
+
+// Behind a proxy that gives the server another name than the browser's, a second factor is still asked for as one, after
+// the one redirect to the page's own address.
+func TestSecondFactorBehindProxy(t *testing.T) {
+	pp := newPeople(t, "a.example.com")
+	pp.srv.in.cfg.SecondFactor, pp.srv.in.second = &SecondFactor{ClientID: "upkeep-changes"}, "s3cret-too"
+	resp, _ := pp.signIn(map[string]any{"preferred_username": "kabs", "groups": []string{"ops"}}, nil, nil)
+	at := "/sign-in?second=1&to=/agents"
+	for range 2 {
+		req, _ := http.NewRequest("GET", pp.base+at, nil)
+		req.Host = "patch01.internal"
+		req.AddCookie(cookie(resp, sessionCookie))
+		r, err := pp.c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		u, _ := url.Parse(r.Header.Get("Location"))
+		if at = u.RequestURI(); u.Path == "/auth" {
+			if id := u.Query().Get("client_id"); id != "upkeep-changes" {
+				t.Errorf("the provider is asked by %s", id)
+			}
+			return
+		}
+	}
+	t.Errorf("sent to %s", at)
+}
+
+// Somebody with an API token's name is told apart from it, everywhere that says by whom.
+func TestSignInWithTokensName(t *testing.T) {
+	pp := newPeople(t, "a.example.com")
+	resp, _ := pp.signIn(map[string]any{"preferred_username": "ci", "groups": []string{"ops"}}, nil, nil)
+	if _, body := pp.get("GET", "/api/v1/me", "", cookie(resp, sessionCookie)); !strings.Contains(body, `"name":"ci (signed in)"`) {
+		t.Errorf("me: %s", body)
+	}
+}
+
+// change asks for a change as the page does, from origin.
+func (pp *people) change(origin, site string, s *http.Cookie) (int, string) {
+	pp.t.Helper()
+	req, _ := http.NewRequest("POST", pp.base+"/api/v1/agents/a.example.com/jobs/patch/run", strings.NewReader(`{"reason":"a test"}`))
+	req.Host = "upkeep.example.com"
+	req.AddCookie(s)
+	for k, v := range map[string]string{"Origin": origin, "Sec-Fetch-Site": site} {
+		if v != "" {
+			req.Header.Set(k, v)
+		}
+	}
+	resp, err := pp.c.Do(req)
+	if err != nil {
+		pp.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(b)
+}
+
+// A session changes something only after a second factor, which the provider says there was, and only from the page.
+func TestSecondFactor(t *testing.T) {
+	const page = "https://upkeep.example.com"
+	pp := newPeople(t, "a.example.com")
+	pp.srv.in.cfg.SecondFactor, pp.srv.in.second = &SecondFactor{ClientID: "upkeep-changes"}, "s3cret-too"
+	kabs := func(more map[string]any) map[string]any {
+		c := map[string]any{"preferred_username": "kabs", "groups": []string{"ops"}}
+		maps.Copy(c, more)
+		return c
+	}
+	two := map[string]any{"aud": "upkeep-changes", "amr": []string{"pwd", "otp", "mfa"}}
+	resp, _ := pp.signIn(kabs(map[string]any{"amr": []string{"pwd"}}), nil, nil)
+	s := cookie(resp, sessionCookie)
+	if code, body := pp.change(page, "same-origin", s); code != http.StatusForbidden || !strings.Contains(body, `"second_factor":true`) {
+		t.Fatalf("a change before the second factor: %d %s", code, body)
+	}
+	if _, body := pp.get("GET", "/api/v1/me", "", s); !strings.Contains(body, `"changes":false`) || !strings.Contains(body, `"second_factor":true`) {
+		t.Errorf("me: %s", body)
+	}
+	pp.wait(time.Hour)
+	// The provider didn't ask for one, another person confirms, or nobody is signed in any more: nothing changes.
+	refused := func(what, want string, id map[string]any, had ...*http.Cookie) {
+		t.Helper()
+		if resp, body := pp.signInAs("upkeep-changes", "&second=1", id, nil, nil, had...); resp.StatusCode != http.StatusForbidden || !strings.Contains(body, want) || cookie(resp, sessionCookie) != nil {
+			t.Errorf("%s: %d %s", what, resp.StatusCode, body)
+		}
+		if code, _ := pp.change(page, "same-origin", s); code != http.StatusForbidden {
+			t.Errorf("%s: a change after it: %d", what, code)
+		}
+	}
+	refused("only a password", `amr is "pwd", without mfa`, kabs(map[string]any{"aud": "upkeep-changes", "amr": []string{"pwd"}}), s)
+	refused("no amr", "without mfa", kabs(map[string]any{"aud": "upkeep-changes"}), s)
+	refused("somebody else", "you signed in to the page as kabs, and with a second factor as eve", map[string]any{"sub": "u-2", "preferred_username": "eve",
+		"groups": []string{"ops"}, "aud": "upkeep-changes", "amr": []string{"mfa"}}, s)
+	refused("the first client's token", "ID token isn't good", kabs(map[string]any{"amr": []string{"mfa"}}), s)
+	// With a second factor it is the same session with a new cookie, and it ends when it would have.
+	resp, body := pp.signInAs("upkeep-changes", "&second=1", kabs(two), nil, nil, s)
+	strong := cookie(resp, sessionCookie)
+	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/#/agents/a.example.com" || strong == nil || strong.MaxAge != int((sessionFor-time.Hour).Seconds()) {
+		t.Fatalf("with a second factor: %d %+v %s", resp.StatusCode, strong, body)
+	}
+	pp.expectLog(`msg="kabs signed in to the page, as operator, with a second factor"`)
+	if resp, _ := pp.get("GET", "/api/v1/me", "", s); resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("the old cookie still works: %d", resp.StatusCode)
+	}
+	if _, body := pp.get("GET", "/api/v1/me", "", strong); !strings.Contains(body, `"changes":true`) || !strings.Contains(body, `"second_factor":false`) {
+		t.Errorf("me: %s", body)
+	}
+	if code, body := pp.change(page, "same-origin", strong); code != http.StatusServiceUnavailable { // a isn't connected: it was asked
+		t.Errorf("a change: %d %s", code, body)
+	}
+	if code, body := pp.change(page, "", strong); code != http.StatusServiceUnavailable { // a browser without Sec-Fetch-Site
+		t.Errorf("a change from an older browser: %d %s", code, body)
+	}
+	for _, x := range [][2]string{{"https://evil.example.com", "cross-site"}, {"https://evil.example.com", ""}, {page, "same-site"}, {"", "same-origin"},
+		{"null", ""}, {"http://upkeep.example.com", ""}, {"https://upkeep.example.com:8443", ""}} {
+		if code, body := pp.change(x[0], x[1], strong); code != http.StatusForbidden || !strings.Contains(body, "doesn't come from the page") {
+			t.Errorf("a change from %q, %q: %d %s", x[0], x[1], code, body)
+		}
+	}
+	pp.expectLog(`msg="kabs asks for POST /api/v1/agents/a.example.com/jobs/patch/run" person=kabs sub=`)
+	pp.wait(sessionFor - time.Hour)
+	if code, _ := pp.change(page, "same-origin", strong); code != http.StatusUnauthorized {
+		t.Errorf("after its end: %d", code)
+	}
+	// A viewer stays one, and ?second=1 without a session is a plain sign-in.
+	resp, _ = pp.signInAs("upkeep", "&second=1", map[string]any{"preferred_username": "bo", "groups": []string{"staff"}, "amr": []string{"mfa"}}, nil, nil)
+	if code, body := pp.change(page, "same-origin", cookie(resp, sessionCookie)); code != http.StatusForbidden || !strings.Contains(body, "bo is a viewer") {
+		t.Errorf("a viewer's change: %d %s", code, body)
+	}
+}
+
+// A provider that goes by acr: the server asks for it, and takes nothing else.
+func TestSecondFactorByACR(t *testing.T) {
+	pp := newPeople(t, "a.example.com")
+	pp.srv.in.cfg.SecondFactor = &SecondFactor{ACR: "gold"}
+	id := map[string]any{"preferred_username": "kabs", "groups": []string{"ops"}, "acr": "silver", "amr": []string{"mfa"}}
+	resp, _ := pp.signIn(id, nil, nil)
+	s := cookie(resp, sessionCookie)
+	if resp, _ := pp.get("GET", "/sign-in?second=1", "", s); !strings.Contains(resp.Header.Get("Location"), "acr_values=gold") {
+		t.Errorf("sent to %s", resp.Header.Get("Location"))
+	}
+	if resp, body := pp.signInAs("upkeep", "&second=1", id, nil, nil, s); resp.StatusCode != http.StatusForbidden || !strings.Contains(body, `acr is "silver", and not gold`) {
+		t.Errorf("silver: %d %s", resp.StatusCode, body)
+	}
+	id["acr"] = "gold"
+	resp, _ = pp.signInAs("upkeep", "&second=1", id, nil, nil, s)
+	if _, body := pp.get("GET", "/api/v1/me", "", cookie(resp, sessionCookie)); !strings.Contains(body, `"changes":true`) {
+		t.Errorf("gold: %s", body)
+	}
 }
 
 func TestSignIn(t *testing.T) {
@@ -268,9 +424,8 @@ func TestSignIn(t *testing.T) {
 		t.Errorf("agents: %d %s", resp.StatusCode, body)
 	}
 	// A session can only look, whatever the role.
-	if resp, body := pp.get("POST", "/api/v1/agents/a.example.com/jobs/patch/run", "", s); resp.StatusCode != http.StatusForbidden ||
-		!strings.Contains(body, "the page can only look") {
-		t.Errorf("a change from the page: %d %s", resp.StatusCode, body)
+	if code, body := pp.change("https://upkeep.example.com", "same-origin", s); code != http.StatusForbidden || !strings.Contains(body, "the page can only look") {
+		t.Errorf("a change from the page: %d %s", code, body)
 	}
 	if resp, _ := pp.get("POST", "/api/v1/schedules/x/pause", "", s); resp.StatusCode != http.StatusForbidden {
 		t.Errorf("a pause from the page: %d", resp.StatusCode)
@@ -295,6 +450,11 @@ func TestSignIn(t *testing.T) {
 	s = cookie(resp, sessionCookie)
 	if _, body := pp.get("GET", "/api/v1/me", "", s); !strings.Contains(body, `"role":"viewer"`) {
 		t.Errorf("one group as a string: %s", body)
+	}
+	other, _ := http.NewRequest("POST", pp.base+"/sign-out", nil)
+	other.Header.Set("Sec-Fetch-Site", "cross-site")
+	if resp, err := pp.c.Do(other); err != nil || resp.StatusCode != http.StatusForbidden || cookie(resp, sessionCookie) != nil {
+		t.Errorf("another site signs somebody out: %v %v", resp, err)
 	}
 	if resp, _ := pp.get("POST", "/sign-out", "", s); resp.StatusCode != http.StatusSeeOther || cookie(resp, sessionCookie) == nil || cookie(resp, sessionCookie).MaxAge >= 0 {
 		t.Errorf("sign out: %d", resp.StatusCode)

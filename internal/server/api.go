@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net"
 	"net/http"
@@ -140,6 +141,9 @@ type AgentInfo struct {
 	// While it is connected, why the server doesn't know what it says of itself, so that its status is only what the
 	// server knows.
 	StateUnknown string `json:"state_unknown,omitempty"`
+	// Who paused it, so that the schedules skip it, and who quarantined it, so that the server refuses it (decision 51).
+	Paused      *Action `json:"paused,omitempty"`
+	Quarantined *Action `json:"quarantined,omitempty"`
 	// When the schedules next start its jobs, the soonest first (decision 49).
 	Next []NextRun `json:"next,omitempty"`
 	Jobs []string  `json:"jobs,omitempty"` // the names of its jobs, as its config last said
@@ -209,7 +213,25 @@ type caller struct {
 	page    bool      // signed in to the page, and not with an API token
 	sub     string    // who at the provider, if signed in to the page
 	session [32]byte  // the session's key, if signed in to the page
+	strong  bool      // that session has had a second factor
 	until   time.Time // when the token or the session ends
+}
+
+// kind is what the log calls the caller.
+func (c caller) kind() string {
+	if c.page {
+		return "person"
+	}
+	return "token"
+}
+
+// log says who asks for a change, before it is done or refused.
+func (c caller) log(l *slog.Logger, r *http.Request) {
+	with := []any{c.kind(), c.name}
+	if c.page {
+		with = append(with, "sub", c.sub)
+	}
+	l.Info(fmt.Sprintf("%s asks for %s %s", c.name, r.Method, r.URL.Path), append(with, "from", r.RemoteAddr)...)
 }
 
 // key is whose follows the caller's are counted with.
@@ -234,14 +256,15 @@ func (s *Server) stillGood(c caller) bool {
 
 type handler func(w http.ResponseWriter, r *http.Request, who caller)
 
-// allow takes a request only with a token that the config has, hasn't expired, and has the role or a higher one; or,
-// only to look, with a session of the page of somebody with the role.
+// allow takes a request only with a token that the config has, hasn't expired, and has the role or a higher one; or with a
+// session of the page of somebody with the role. To change something with a session, its person has to have used a second
+// factor in it, and the request has to come from the page itself (decision 51).
 func (s *Server) allow(role string, h handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		who, why := s.token(r)
 		if s.in != nil && r.Header.Get("Authorization") == "" {
 			if p, key, ok := s.in.session(r); ok {
-				who, why = caller{name: p.name, role: p.role, page: true, sub: p.sub, session: key, until: p.until}, ""
+				who, why = caller{name: p.name, role: p.role, page: true, sub: p.sub, session: key, strong: p.strong, until: p.until}, ""
 			} else {
 				why = "not signed in: sign in to the page, or send Authorization: Bearer and an API token"
 			}
@@ -255,20 +278,51 @@ func (s *Server) allow(role string, h handler) http.HandlerFunc {
 			reply(w, http.StatusUnauthorized, map[string]any{"error": why, "sign_in": s.in != nil}) // the page says whether anybody can
 			return
 		}
-		if who.page && roles[role] > roles["viewer"] {
-			s.log.Warn(fmt.Sprintf("%s may not %s %s from the page, which can only look", who.name, r.Method, r.URL.Path), "person", who.name,
+		if roles[who.role] < roles[role] {
+			s.log.Warn(fmt.Sprintf("%s, %s, may not %s %s", who.name, article(who.role), r.Method, r.URL.Path), who.kind(), who.name,
 				"from", r.RemoteAddr)
-			fail(w, http.StatusForbidden, "the page can only look, until it asks for a second factor; to change anything, use upkeepctl with an API token")
+			whose := "the token " + who.name + " is " + article(who.role) + "'s"
+			if who.page {
+				whose = who.name + " is " + article(who.role)
+			}
+			needs := article(role)
+			if role != "admin" {
+				needs += " or more"
+			}
+			fail(w, http.StatusForbidden, whose+", and this needs "+needs)
 			return
 		}
-		if roles[who.role] < roles[role] {
-			s.log.Warn(fmt.Sprintf("%s, a %s, may not %s %s", who.name, who.role, r.Method, r.URL.Path), "token", who.name,
-				"from", r.RemoteAddr)
-			fail(w, http.StatusForbidden, fmt.Sprintf("the token %s is a %s's, and this needs an %s or more", who.name, who.role, role))
-			return
+		if who.page && roles[role] > roles["viewer"] {
+			refuse := func(why string, more map[string]any) {
+				s.log.Warn(fmt.Sprintf("%s may not %s %s from the page: %s", who.name, r.Method, r.URL.Path, why), "person", who.name, "from", r.RemoteAddr)
+				reply(w, http.StatusForbidden, more)
+			}
+			switch {
+			case !s.in.fromPage(r):
+				refuse("the request isn't from the page", map[string]any{"error": "this doesn't come from the page at " + s.in.cfg.URL + ", so it isn't done"})
+				return
+			case s.in.cfg.SecondFactor == nil:
+				refuse("it can only look", map[string]any{"error": "the page can only look on this server, as its server.yaml has no people.sign_in.second_factor; " +
+					"to change anything, use upkeepctl with an API token"})
+				return
+			case !who.strong:
+				refuse("it needs a second factor first", map[string]any{"error": "confirm with a second factor first", "second_factor": true})
+				return
+			}
+		}
+		if roles[role] > roles["viewer"] { // who it is, whole: what is done says only the name
+			who.log(s.log, r)
 		}
 		h(w, r, who)
 	}
+}
+
+// article is a role with its article.
+func article(role string) string {
+	if role == "viewer" {
+		return "a viewer"
+	}
+	return "an " + role
 }
 
 // token is who sent the request, by its API token, or why nobody is.
@@ -346,8 +400,9 @@ func (s *Server) apiMe(w http.ResponseWriter, _ *http.Request, who caller) {
 	if who.page {
 		via = "sign-in"
 	}
+	may := roles[who.role] >= roles["operator"]
 	reply(w, http.StatusOK, map[string]any{"name": who.name, "role": who.role, "via": via, "until": who.until.UnixMilli(),
-		"changes": !who.page && roles[who.role] >= roles["operator"]})
+		"changes": may && (!who.page || who.strong), "second_factor": may && who.page && !who.strong && s.in.cfg.SecondFactor != nil})
 }
 
 // stays are the results that stay an agent's last run until its job passes, so that a later run of another job doesn't
@@ -587,7 +642,7 @@ func (s *Server) apiRun(w http.ResponseWriter, r *http.Request, who caller) {
 		asked("asked for " + job + ", which the agent refused: " + refused.Why)
 		fail(w, http.StatusConflict, refused.Why)
 	case errors.Is(err, ErrNotConnected):
-		fail(w, http.StatusServiceUnavailable, a+" isn't connected to the Upkeep server")
+		fail(w, http.StatusServiceUnavailable, s.away(a))
 	case err != nil:
 		asked("asked for " + job + ", and it may not have started: " + err.Error())
 		fail(w, http.StatusBadGateway, err.Error())
@@ -612,7 +667,7 @@ func (s *Server) apiAbort(w http.ResponseWriter, r *http.Request, who caller) {
 	}
 	switch err := s.AbortRun(a, r.PathValue("run"), who.name, why); {
 	case errors.Is(err, ErrNotConnected):
-		fail(w, http.StatusServiceUnavailable, a+" isn't connected to the Upkeep server")
+		fail(w, http.StatusServiceUnavailable, s.away(a))
 	case err != nil:
 		fail(w, http.StatusBadRequest, err.Error())
 	default:

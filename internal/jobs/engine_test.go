@@ -592,6 +592,9 @@ func TestAbort(t *testing.T) {
 				if r.Result != want || m.cmds.steps() != tc.steps {
 					t.Errorf("%s: %s: %s", r.Result, r.reason(), m.cmds.steps())
 				}
+				if tc.refused == "" && strings.Contains(m.told(), "an abort is refused") { // the second time, as it is on its way
+					t.Errorf("it told\n%s", m.told())
+				}
 				if d := r.Ended.Sub(r.Started); tc.late && !tc.restart && d < 15*time.Second {
 					t.Errorf("it asked systemd four times in %s", d)
 				}

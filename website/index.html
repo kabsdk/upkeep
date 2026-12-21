@@ -522,9 +522,9 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       is a run with nothing to do or a reboot pending: they don't say that the update is good for the next agent. An agent that isn't back from its
       reboot in time counts as failed. Each schedule has a switch for this. It is off by default for a job without a
       <code>lease: true</code> step, such as a backup, because one that fails shouldn't stop the others.</p>
-    <p class="note">The schedule editor in the UI comes later. Today schedules are made with <code>upkeepctl</code>
-      and the API.</p>
-    <p>Get the document, change it, and send it back with a reason:</p>
+    <p>Make them in the UI, under Schedules, once a <a href="#second-factor">second factor</a> is set up there, or with
+      <code>upkeepctl</code>: get the document, change it, and send it back with a reason.
+      <code>upkeepctl schedules check schedules.json</code> says first what that would change.</p>
 <pre><code>$ upkeepctl schedules get &gt; schedules.json
 $ vi schedules.json
 $ upkeepctl schedules put schedules.json --reason "patch ldap every night"
@@ -568,18 +568,23 @@ revision 8:
       <tr><td><code>upkeepctl schedule runs NAME</code></td><td>Its runs, the latest first, with each agent's turn</td></tr>
       <tr><td><code>upkeepctl schedule run NAME</code></td><td>Starts a run now, outside its days and window, also while
         it is paused or blocked</td></tr>
-      <tr><td><code>upkeepctl schedule stop NAME RUN</code></td><td>The agents that run finish, and no other starts. Again,
-        and the server stops waiting for them: each counts as failed</td></tr>
+      <tr><td><code>upkeepctl schedule stop NAME RUN</code></td><td>The agents that run finish, and no other starts</td></tr>
+      <tr><td><code>upkeepctl schedule stop-waiting NAME RUN</code></td><td>Of a run that is stopped: the server waits no more for
+        the agents that still run, and each counts as lost</td></tr>
       <tr><td><code>upkeepctl schedule pause NAME</code>, <code>resume</code></td><td>Pauses it, or ends the pause</td></tr>
       <tr><td><code>upkeepctl schedule resume NAME --anyway</code></td><td>Ends its block without the job's success</td></tr>
+      <tr><td><code>upkeepctl agent pause AGENT</code>, <code>resume</code></td><td>Has every schedule skip that agent, until
+        somebody resumes it</td></tr>
     </table></div>
+    <p>All of it is on the page too, once you have used a <a href="#second-factor">second factor</a>. Its editor shows
+      when the schedule would start, how long its runs usually take and what may go wrong before you save.</p>
     <p>Each needs <code>--reason</code>, but those that only show. One run of a schedule goes on at a time. A start that
       was missed, because the server was down, the schedule paused or blocked, or its last run still going on, isn't made
       up, and <code>upkeepctl schedules</code> shows the last one with why. An agent that isn't connected at its turn is
-      skipped, and so is one whose turn comes after the window closes. One that is away for longer than its
+      skipped, and so is one that somebody paused, and one whose turn comes after the window closes. One that is away for longer than its
       <code>boot_timeout</code> while its job runs is lost, and that counts as a failure: the server can't tell a reboot
-      that didn't come back from a cut network. A run whose agent never says that its job has ended can be stopped twice:
-      the second time, the server stops waiting, and the agent counts as lost.</p>
+      that didn't come back from a cut network. A run whose agent never says that its job has ended can be stopped,
+      and then <code>stop-waiting</code> has the server wait for it no more, and the agent counts as lost.</p>
     <p>A group runs only when each member says itself that it is in it, with the same members. If they don't agree, a
       change that names the group is refused, and a run skips it and says who says what.</p>
   </div>
@@ -936,13 +941,36 @@ patch01$ sudo systemctl enable --now upkeep-server</code></pre>
       groups the provider said they are in. <code>check-config</code> and the server's log at start say whether people
       can sign in. The page shows the agents, their jobs, facts and config, each run's output, live, the groups, the schedules
       and what happened, with a search from everywhere (<code>/</code>), also in the output of old runs. Each agent's
-      config file is there as it is on the machine, for everybody who can sign in, so put no secret in it. It changes nothing yet: a session can only look, also an
-      operator's, until the page asks for a second factor, so run and abort jobs, and change schedules, with
-      <code>upkeepctl</code> and an API token. A session lasts 12 hours, and a restarted server signs everybody out.</p>
-    <p>Each agent has one status, the first that is true: <b>lost</b>, or <i>never connected</i> until it has been once, or
+      config file is there as it is on the machine, for everybody who can sign in, so put no secret in it. A session lasts 12 hours, and a restarted server signs everybody out.</p>
+    <p id="second-factor"><b>A second factor for changes.</b> The page has buttons to run and abort jobs, pause agents and change the
+      schedules, and for admins to quarantine an agent. They work once <code>server.yaml</code> says how your provider asks
+      for a second factor. Until then a session can only look, and changes are made with <code>upkeepctl</code> and an API
+      token.</p>
+<pre><code>people:
+  sign_in:
+    # as above, and:
+    second_factor:
+      client_id: upkeep-changes
+      # client_secret_file: /etc/upkeep/second-factor.secret
+      # acr: gold</code></pre>
+    <p>The first change in a session sends you to the provider once more, and back to where you were, where you say yes to
+      what you asked for. After that you aren't asked again until you sign out or the session ends. The provider has to say in the
+      ID token that there was a second factor: <code>mfa</code> in <code>amr</code>, or in <code>acr</code> the value that you
+      give in <code>acr</code>, which the server also asks for.</p>
+    <ul>
+      <li><b>Your provider decides by client,</b> as Authelia does: register a second client with the same redirect URI, the same scopes,
+        <code>openid profile email groups</code>, and a policy of two factors, name it in <code>client_id</code>, and put its secret in
+        <code>/etc/upkeep/second-factor.secret</code>, the <code>upkeep-server</code> user's, mode 0600, or in the file that
+        <code>client_secret_file</code> names.</li>
+      <li><b>Your provider goes by <code>acr_values</code>,</b> as Keycloak does with step-up: leave <code>client_id</code> out
+        and set <code>acr</code>.</li>
+      <li><b>Everybody already signs in with two factors:</b> write <code>second_factor: {}</code>.</li>
+    </ul>
+    <p>If the provider doesn't say it, the page tells you what it said instead, and nothing is changed.</p>
+    <p>Each agent has one status, the first that is true: <b>quarantined</b>, <b>lost</b>, or <i>never connected</i> until it has been once, or
       <b>down</b> while it reboots, until its <code>boot_timeout</code> has passed; <b>blocked</b>, with the run and why; <b>config differs</b>, when a group's
       members don't agree who is in it or what they check on each other, so that none of them gets the lease; <b>running</b>; <b>certificate expires</b>, within 30 days;
-      <b>reboot pending</b>; <b>online</b>. The agent tells the server what only it knows, and the page and
+      <b>reboot pending</b>; <b>paused</b>; <b>online</b>. The agent tells the server what only it knows, and the page and
       <code>upkeepctl agents</code> show it beside the status, also who has a group's lease and what the others wait for;
       for one that isn't connected, as it said last. When the server doesn't know what an agent says of itself, as from
       an agent older than the server, its status is marked <i>own state unknown</i>.</p>
@@ -987,7 +1015,7 @@ patch01$ sudo systemctl enable --now upkeep-server</code></pre>
     <div class="tw"><table>
       <tr><th>Way in</th><th>Who</th><th>Credential</th></tr>
       <tr><td>Agent port, 8443</td><td>agents</td><td>A client certificate from the Upkeep CA, for a name in the server's list of agents</td></tr>
-      <tr><td>People port, 443</td><td>people in a browser</td><td>OIDC, with the role that their groups give; it can only look until the page asks for a second factor</td></tr>
+      <tr><td>People port, 443</td><td>people in a browser</td><td>OIDC, with the role that their groups give; to change anything, a <a href="#second-factor">second factor</a> once a session</td></tr>
       <tr><td>People port, 443</td><td><code>upkeepctl</code> and scripts</td><td>An API token with a role and an expiry, listed by its SHA-256 in <code>server.yaml</code></td></tr>
       <tr><td>Local socket</td><td>root</td><td>The caller's user ID</td></tr>
       <tr><td>Local socket for <code>upkeep-connect</code></td><td><code>upkeep-connect</code></td><td>The caller's user ID, <code>upkeep-connect</code>'s</td></tr>
@@ -1064,13 +1092,16 @@ patch01$ sudo systemctl enable --now upkeep-server</code></pre>
       <code>upkeep unblock</code>.</li>
     <li><b>Somebody has broken into a machine.</b> Whoever has its keys can say yes for it to the others in its group.
       <ol>
-        <li>Quarantine it in the UI, and take its name out of its group's <code>members</code>.</li>
+        <li>Quarantine it in the UI, or with <code>upkeepctl agent quarantine</code>, and take its name out of its group's <code>members</code>.</li>
         <li><code>upkeep-ca revoke upkeep-ca MACHINE --key FILE</code> revokes every certificate of it, and commit the
           folder. Then run the three steps of <a href="#certificates">Certificates</a> on every other machine, which
           gives it the new CRL, and restart its agent, which reads the CRL when it starts; the server reads it by itself.
           From then on no member takes its lease messages.</li>
         <li>Rebuild it, and sign its new requests with <code>--rebuilt</code>. Until then <code>upkeep-ca</code> signs
           nothing for it, as root on it can make new keys, and it never signs a key that a revoked certificate has.</li>
+        <li>End the quarantine, in the UI or with <code>upkeepctl agent quarantine AGENT --end --reason TEXT</code>. Until
+          then the server refuses the machine, and nobody in its group gets the lease while it is in
+          <code>members</code>.</li>
       </ol></li>
     <li><b>An agent can't use its certificates.</b> <code>check-config</code> warns, and <code>sudo upkeep-agent
       certificates</code> says which and why, such as a clock that is wrong. The agent runs root's jobs all the same.
@@ -1106,7 +1137,7 @@ patch01$ sudo systemctl enable --now upkeep-server</code></pre>
     <tr><td>Runs, schedules, a page <span class="tag">built</span></td><td>Jobs requested by name with live output; schedules; a page to look at, with each agent's status</td></tr>
     <tr><td>Installed from files <span class="tag">built</span></td><td>The programs, their units and configs as files; <code>upkeep-ca</code>, and <code>certificates --install</code>, which checks all that the CA gives before it puts any in place</td></tr>
     <tr><td>Packages <span class="tag">built</span></td><td><code>.rpm</code> and <code>.deb</code> packages with the programs, their units and users, tested on AlmaLinux, Ubuntu and Debian</td></tr>
-    <tr><td>The rest of the UI</td><td>Run now, abort and the schedule editor, with a second factor</td></tr>
+    <tr><td>The rest of the UI <span class="tag">built</span></td><td>Run, abort, pause, quarantine and the schedule editor, with a second factor</td></tr>
   </table></div>
   <p class="muted">The full list, with what each increment delivers: <code>docs/roadmap.md</code> in the repository.</p>
 </section>

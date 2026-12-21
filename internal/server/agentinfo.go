@@ -51,6 +51,9 @@ type JobStep struct {
 	Name   string `json:"name"`
 	Lease  bool   `json:"lease,omitempty"`
 	Reboot string `json:"reboot,omitempty"` // if_requested or always, for one that reboots
+	// The job's point of no return, once which has started a command the agent refuses an abort; no step of an agent that
+	// is older than that.
+	NoReturn bool `json:"no_return,omitempty"`
 }
 
 // Duration is a time.Duration that JSON writes as Go writes it, such as 15m0s.
@@ -172,7 +175,7 @@ func agentConfig(c *upkeepv1.AgentConfig, version string, now time.Time) (*Agent
 			case r != "" && r != string(agentconfig.RebootIfRequested) && r != string(agentconfig.RebootAlways):
 				return nil, fmt.Errorf("job %s: step %s reboots in a way that this server doesn't know", job.Name, st.GetName())
 			}
-			job.Steps = append(job.Steps, JobStep{Name: st.GetName(), Lease: st.GetLease(), Reboot: st.GetReboot()})
+			job.Steps = append(job.Steps, JobStep{Name: st.GetName(), Lease: st.GetLease(), Reboot: st.GetReboot(), NoReturn: st.GetNoReturn()})
 		}
 		out.Jobs = append(out.Jobs, job)
 	}

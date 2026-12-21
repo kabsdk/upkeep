@@ -142,7 +142,7 @@ func TestCheckConfigSignIn(t *testing.T) {
 	serverAccount = func() (account, bool) { return account{uid: uint32(os.Getuid())}, true }
 	var stdout, stderr bytes.Buffer
 	if code := checkConfig(cfg, files, nil, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "  people  on :443, 0 tokens\n"+
-		"  page    sign-in with https://auth.example.com, at https://upkeep.example.com\n") {
+		"  page    sign-in with https://auth.example.com, at https://upkeep.example.com; it can only look, as there is no people.sign_in.second_factor\n") {
 		t.Fatalf("%d\n%s%s", code, stdout.String(), stderr.String())
 	}
 	os.Chmod(private, 0o055) // as if root owned it, and others could search it but not the server's user

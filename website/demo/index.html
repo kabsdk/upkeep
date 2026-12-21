@@ -667,6 +667,12 @@ function goingOn(sc){
  const q=sr.items.filter(x=>x.st==='queued'&&!A[x.a].paused&&!(A[x.a].state==='blocked'&&A[x.a].jobs[sc.job]?.disruptive)).map(x=>aT(A[x.a]));
  return `<p><b>${sr.sched} #${sr.n} is running now and carries on.</b>${q.length?` It will still run on ${andL(q)}. To keep one out, pause that agent.`:''}</p>`;
 }
+// When the schedule is deleted, its run stops: what runs on an agent finishes, and no other starts.
+function endsNow(sc){
+ const sr=SR.find(x=>x.sched===sc.name&&x.status==='running');if(!sr)return '';
+ const q=sr.items.filter(x=>x.st==='queued').map(x=>aT(A[x.a]));
+ return `<p><b>${sr.sched} #${sr.n} is running now.</b> What runs on an agent now finishes${q.length?`, and ${andL(q)} ${q.length>1?"don't":"doesn't"} start`:''}.</p>`;
+}
 
 // ---------- connections and activity ----------
 function setConn(a,c,text){
@@ -1351,7 +1357,7 @@ const ACTS={
  newer:()=>{actHeld=0;scrollTo(0,0);PAGES.activity.upd(cur)},
  more:()=>{const t=$('#x-rl')||$('#x-rd');t._lim=(t._lim||(t.id==='x-rl'?12:6))*2;PAGES[cur.page].upd(cur);fill(document)},
  sreload:()=>{ED=null;cur.key=null;route()},
- sdel:()=>{const sc=SCH.find(x=>x.name===ED.name);if(!sc)return;ask(`Delete schedule ${sc.name}?`,`<p>It starts no more runs. Its past runs stay.</p>${goingOn(sc)}`,({reason})=>{SCH.splice(SCH.indexOf(sc),1);applyDoc(me(),'deleted',sc.name,[],reason);toast('Deleted');ED=null;go('#/schedules')},'Delete')},
+ sdel:()=>{const sc=SCH.find(x=>x.name===ED.name);if(!sc)return;ask(`Delete schedule ${sc.name}?`,`<p>It starts no more runs. Its past runs stay.</p>${endsNow(sc)}`,({reason})=>{SR.find(x=>x.sched===sc.name&&x.status==='running')?.halt?.(me());SCH.splice(SCH.indexOf(sc),1);applyDoc(me(),'deleted',sc.name,[],reason);toast('Deleted');ED=null;go('#/schedules')},'Delete')},
  abort:b=>{const r=RI.get(+b.dataset.r);ask(`Abort ${r.job} #${r.n}?`,`<p>${endsT(r)}</p>`,()=>{if(r.started||r.ending||r.end){toast(r.end?'It has already ended':r.ending?'It is ending already':'Too late: the change has started');return}r.abort=true;r.abortBy=me();toast('Abort sent')},'Abort')},
  pause:b=>{const a=A[b.dataset.a];ask(`${a.paused?'Resume':'Pause'} ${a.id}?`,a.paused?'<p>Schedules include it again.</p>':`<p>Schedules skip it until someone resumes it.</p>${pausedNow(a)}`,({reason})=>{a.paused=a.paused?null:{t:now(),who:me(),reason};act('person',`${me()} ${a.paused?'paused':'resumed'} schedules for ${aL(a)}${reason?`: “${esc(reason)}”`:''}`);toast(a.paused?'Paused':'Resumed');dirty()},a.paused?'Resume':'Pause')},
  quar:b=>{const a=A[b.dataset.a];ask(`${a.quar?'Lift the quarantine on':'Quarantine'} ${a.id}?`,a.quar?'<p>It may connect again.</p>':'<p>The server drops its connection and refuses it. If its key may be stolen, revoke its certificate too.</p>',({reason})=>{a.quar=!a.quar;if(a.quar)setConn(a,'refused','quarantined by an admin');else setConn(a,'online','connected again after the quarantine was lifted');act('person',`${me()} ${a.quar?'quarantined':'lifted the quarantine on'} ${aL(a)}${reason?`: “${esc(reason)}”`:''}`)},a.quar?'Lift':'Quarantine')},

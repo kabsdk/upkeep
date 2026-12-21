@@ -575,8 +575,9 @@ func (x *JobInfo) GetSteps() []*JobStep {
 type JobStep struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Lease         bool                   `protobuf:"varint,2,opt,name=lease,proto3" json:"lease,omitempty"`  // lease: true
-	Reboot        string                 `protobuf:"bytes,3,opt,name=reboot,proto3" json:"reboot,omitempty"` // if_requested or always, for one that reboots the machine; else empty
+	Lease         bool                   `protobuf:"varint,2,opt,name=lease,proto3" json:"lease,omitempty"`                       // lease: true
+	Reboot        string                 `protobuf:"bytes,3,opt,name=reboot,proto3" json:"reboot,omitempty"`                      // if_requested or always, for one that reboots the machine; else empty
+	NoReturn      bool                   `protobuf:"varint,4,opt,name=no_return,json=noReturn,proto3" json:"no_return,omitempty"` // the job's point of no return: once it has started a command, the agent aborts the run no more
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -630,6 +631,13 @@ func (x *JobStep) GetReboot() string {
 		return x.Reboot
 	}
 	return ""
+}
+
+func (x *JobStep) GetNoReturn() bool {
+	if x != nil {
+		return x.NoReturn
+	}
+	return false
 }
 
 // Run a job, by name: there is no field for anything else. seq is the agent's last_seq and one; the same seq again gets
@@ -1775,11 +1783,12 @@ const file_upkeep_v1_upkeep_proto_rawDesc = "" +
 	"\x06reboot\x18\x04 \x01(\bR\x06reboot\x12#\n" +
 	"\rremote_window\x18\x05 \x01(\tR\fremoteWindow\x123\n" +
 	"\x16remote_min_interval_ms\x18\x06 \x01(\x03R\x13remoteMinIntervalMs\x12(\n" +
-	"\x05steps\x18\a \x03(\v2\x12.upkeep.v1.JobStepR\x05steps\"K\n" +
+	"\x05steps\x18\a \x03(\v2\x12.upkeep.v1.JobStepR\x05steps\"h\n" +
 	"\aJobStep\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05lease\x18\x02 \x01(\bR\x05lease\x12\x16\n" +
-	"\x06reboot\x18\x03 \x01(\tR\x06reboot\"\x84\x01\n" +
+	"\x06reboot\x18\x03 \x01(\tR\x06reboot\x12\x1b\n" +
+	"\tno_return\x18\x04 \x01(\bR\bnoReturn\"\x84\x01\n" +
 	"\n" +
 	"JobRequest\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12\x10\n" +

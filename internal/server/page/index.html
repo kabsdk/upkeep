@@ -34,5 +34,19 @@
   <div id="pal-r" role="listbox" aria-label="Found"></div>
   <p id="pal-n" role="status"></p>
 </dialog>
+<dialog id="dlg" aria-labelledby="m-title">
+  <form id="mform">
+    <h2 id="m-title"></h2>
+    <div id="m-body"></div>
+    <div id="m-in">
+      <label for="m-reason">Reason</label>
+      <input type="text" id="m-reason" class="f" maxlength="1000" autocomplete="off">
+      <p class="mu" id="m-two">Next you confirm it with your second factor, once for as long as you are signed in.</p>
+    </div>
+    <p class="err" id="m-err" role="alert"></p>
+    <div class="acts"><button class="btn q" type="button" id="m-cancel">Cancel</button><button class="btn" type="submit" id="m-ok"></button></div>
+  </form>
+</dialog>
+<div id="toast" role="status"></div>
 </body>
 </html>

@@ -5,9 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"math"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/kabsdk/upkeep/internal/link"
 )
@@ -16,12 +20,15 @@ import (
 //
 //	GET  /api/v1/schedules                           the schedules document, what goes on with each, and warnings
 //	PUT  /api/v1/schedules                           a new document: {"revision": N, "schedules": [...], "reason": "..."}
+//	POST /api/v1/schedules/check                     what a new document would do, without making it: {"schedules": [...],
+//	                                                 "name": "..."}, the schedule to say more of
 //	GET  /api/v1/schedules/changes                   who changed the schedules, when, why and what, the latest first
 //	GET  /api/v1/schedules/{name}/runs               a schedule's runs, the latest first, with each agent's turn
 //	GET  /api/v1/schedules/{name}/runs/{n}           one of them, and beside it the agents' runs, with their steps
 //	POST /api/v1/schedules/{name}/run                start a run now: {"reason": "..."}
-//	POST /api/v1/schedules/{name}/runs/{n}/stop      stop a run: the agents that run finish, and no other starts; again,
-//	                                                 stop waiting for them, each lost
+//	POST /api/v1/schedules/{name}/runs/{n}/stop      stop a run: the agents that run finish, and no other starts
+//	POST /api/v1/schedules/{name}/runs/{n}/stop-waiting
+//	                                                 of a run that is stopped: wait for those agents no more, each lost
 //	POST /api/v1/schedules/{name}/pause              pause it: {"reason": "..."}
 //	POST /api/v1/schedules/{name}/resume             end its pause
 //	POST /api/v1/schedules/{name}/resume-anyway      end its block, without the job's success
@@ -39,15 +46,21 @@ const (
 func (s *Server) handleSchedules(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/schedules", s.allow("viewer", s.apiSchedules))
 	mux.HandleFunc("PUT /api/v1/schedules", s.allow("operator", s.apiPutSchedules))
+	mux.HandleFunc("POST /api/v1/schedules/check", s.allow("viewer", s.apiCheckSchedules))
 	mux.HandleFunc("GET /api/v1/schedules/changes", s.allow("viewer", s.apiChanges))
 	mux.HandleFunc("GET /api/v1/schedules/{name}/runs", s.allow("viewer", s.apiSchedRuns))
 	mux.HandleFunc("GET /api/v1/schedules/{name}/runs/{n}", s.allow("viewer", s.apiSchedRun))
 	mux.HandleFunc("POST /api/v1/schedules/{name}/run", s.allow("operator", s.apiRunNow))
-	mux.HandleFunc("POST /api/v1/schedules/{name}/runs/{n}/stop", s.allow("operator", s.apiStop))
+	mux.HandleFunc("POST /api/v1/schedules/{name}/runs/{n}/stop", s.allow("operator", s.apiStop(false)))
+	mux.HandleFunc("POST /api/v1/schedules/{name}/runs/{n}/stop-waiting", s.allow("operator", s.apiStop(true)))
 	mux.HandleFunc("POST /api/v1/schedules/{name}/pause", s.allow("operator", s.apiPause(true)))
 	mux.HandleFunc("POST /api/v1/schedules/{name}/resume", s.allow("operator", s.apiPause(false)))
 	mux.HandleFunc("POST /api/v1/schedules/{name}/resume-anyway", s.allow("operator", s.apiResumeAnyway))
 	mux.HandleFunc("GET /api/v1/agents/{agent}/config", s.allow("viewer", s.apiConfig))
+	mux.HandleFunc("POST /api/v1/agents/{agent}/pause", s.allow("operator", s.apiHold(false, true)))
+	mux.HandleFunc("POST /api/v1/agents/{agent}/resume", s.allow("operator", s.apiHold(false, false)))
+	mux.HandleFunc("POST /api/v1/agents/{agent}/quarantine", s.allow("admin", s.apiHold(true, true)))
+	mux.HandleFunc("POST /api/v1/agents/{agent}/quarantine/end", s.allow("admin", s.apiHold(true, false)))
 }
 
 func (s *Server) apiSchedules(w http.ResponseWriter, _ *http.Request, _ caller) {
@@ -66,19 +79,26 @@ func (s *Server) apiSchedules(w http.ResponseWriter, _ *http.Request, _ caller) 
 		"status": status, "warnings": s.sched.warnings()})
 }
 
+// document reads a request's body, of at most apiDocument bytes, which is one JSON object of what into has.
+func document(r *http.Request, into any) error {
+	d := json.NewDecoder(io.LimitReader(r.Body, apiDocument))
+	d.DisallowUnknownFields()
+	if err := d.Decode(into); err != nil {
+		return err
+	}
+	if d.Decode(&struct{}{}) != io.EOF {
+		return errors.New("there is more after it")
+	}
+	return nil
+}
+
 func (s *Server) apiPutSchedules(w http.ResponseWriter, r *http.Request, who caller) {
 	var body struct {
 		Revision  *int64     `json:"revision"`
 		Schedules []Schedule `json:"schedules"`
 		Reason    string     `json:"reason"`
 	}
-	d := json.NewDecoder(io.LimitReader(r.Body, apiDocument))
-	d.DisallowUnknownFields()
-	err := d.Decode(&body)
-	if err == nil && d.Decode(&struct{}{}) != io.EOF {
-		err = errors.New("there is more after it")
-	}
-	if err != nil {
+	if err := document(r, &body); err != nil {
 		fail(w, http.StatusBadRequest, fmt.Sprintf("the body isn't {\"revision\": N, \"schedules\": [...], \"reason\": \"...\"} of at most %d bytes: %v",
 			apiDocument, err))
 		return
@@ -113,6 +133,108 @@ func (s *Server) apiPutSchedules(w http.ResponseWriter, r *http.Request, who cal
 		}
 		reply(w, http.StatusOK, map[string]any{"revision": doc.Revision, "what": what, "warnings": s.sched.warnings()})
 	}
+}
+
+// apiCheckSchedules says what a change would do. A viewer may ask, as nothing changes.
+func (s *Server) apiCheckSchedules(w http.ResponseWriter, r *http.Request, _ caller) {
+	var body struct {
+		Schedules []Schedule `json:"schedules"`
+		Name      string     `json:"name"`
+	}
+	err := document(r, &body)
+	if err == nil && body.Schedules == nil {
+		err = errors.New("it has no schedules, all of them: [] for none")
+	}
+	if err != nil {
+		fail(w, http.StatusBadRequest, fmt.Sprintf("the body isn't {\"schedules\": [...], \"name\": \"...\"} of at most %d bytes: %v", apiDocument, err))
+		return
+	}
+	select { // it can take a while with many schedules, and anybody who can look may ask
+	case s.trying <- struct{}{}:
+		defer func() { <-s.trying }()
+	case <-time.After(findFor):
+		fail(w, http.StatusTooManyRequests, "others check a change of the schedules now; try again soon")
+		return
+	case <-r.Context().Done():
+		return
+	}
+	t := s.sched.try(body.Schedules, body.Name)
+	if t.Schedule != nil {
+		var last time.Duration
+		if t.Usually, t.AtMost, last, err = s.takes(*t.Schedule); err != nil {
+			fail(w, http.StatusInternalServerError, "the runs can't be read: "+err.Error())
+			return
+		}
+		if open := t.Schedule.open(); open > 0 && last >= open {
+			t.Warnings = append(t.Warnings, "going by past runs, it can last longer than the window, and the last agents may not get their turn")
+		}
+	}
+	reply(w, http.StatusOK, t)
+}
+
+// takes is how long a schedule's run usually takes, and at most, in milliseconds, by the last runs of its job on each of its
+// agents that passed: 0 if one has none. last is when its last agent may start, from its start.
+func (s *Server) takes(sc Schedule) (usually, most int64, last time.Duration, err error) {
+	const runsOfEach = 10
+	k := s.view()
+	agents, _ := k.agents(sc)
+	var mid, longest []turnOf
+	for _, a := range agents {
+		runs, err := s.store.JobRuns(a, sc.Job, runsOfEach)
+		if err != nil {
+			return 0, 0, 0, err
+		}
+		var took []int64
+		for _, r := range runs {
+			if slices.Contains(passes, r.Result) && r.Result != "nothing to do" {
+				took = append(took, r.Ended-r.Started)
+			}
+		}
+		if len(took) == 0 {
+			return 0, 0, 0, nil
+		}
+		slices.Sort(took)
+		group := ""
+		if c := k.configs[a]; c != nil {
+			group = c.Group
+		}
+		mid, longest = append(mid, turnOf{group, took[(len(took)-1)/2]}), append(longest, turnOf{group, took[len(took)-1]})
+	}
+	usually, _ = lasts(mid, sc)
+	most, start := lasts(longest, sc)
+	return usually, most, time.Duration(start) * time.Millisecond, nil
+}
+
+// turnOf is how long an agent's turn takes, and its group, of which one member runs at a time.
+type turnOf struct {
+	group string
+	took  int64
+}
+
+// lasts is how long a schedule's run takes with these turns, as drive starts them: as many at once as it has, one of a
+// group, and the wait before the place of one that ended is taken again. last is when the last of them starts.
+func lasts(turns []turnOf, sc Schedule) (total, last int64) {
+	free := make([]int64, min(max(sc.AtOnce, 1), max(len(turns), 1))) // when each place is free
+	busy := map[string]int64{}                                        // until when a group's member runs
+	for now := int64(0); len(turns) > 0; {
+		i := slices.IndexFunc(turns, func(t turnOf) bool { return t.group == "" || busy[t.group] <= now })
+		n := slices.IndexFunc(free, func(t int64) bool { return t <= now })
+		if i >= 0 && n >= 0 {
+			ends := now + turns[i].took
+			total, last = max(total, ends), now
+			free[n], busy[turns[i].group] = ends+sc.wait().Milliseconds(), ends
+			turns = slices.Delete(turns, i, i+1)
+			continue
+		}
+		next := int64(math.MaxInt64)
+		for _, t := range slices.Concat(free, slices.Collect(maps.Values(busy))) {
+			if t > now {
+				next = min(next, t)
+			}
+		}
+		now = next
+	}
+	return total, last
 }
 
 func (s *Server) apiChanges(w http.ResponseWriter, _ *http.Request, _ caller) {
@@ -224,22 +346,26 @@ func (s *Server) apiRunNow(w http.ResponseWriter, r *http.Request, who caller) {
 	reply(w, http.StatusCreated, map[string]int64{"run": run.N})
 }
 
-func (s *Server) apiStop(w http.ResponseWriter, r *http.Request, who caller) {
-	n, err := strconv.ParseInt(r.PathValue("n"), 10, 64)
-	if err != nil || n < 1 {
-		fail(w, http.StatusNotFound, "a schedule's run is a number, from 1")
-		return
+// apiStop stops a schedule's run, or waits no more for the agents of one that is stopped. They are two requests, so that
+// neither a second person nor one who got no answer does the second by asking for the first again.
+func (s *Server) apiStop(forget bool) handler {
+	return func(w http.ResponseWriter, r *http.Request, who caller) {
+		n, err := strconv.ParseInt(r.PathValue("n"), 10, 64)
+		if err != nil || n < 1 {
+			fail(w, http.StatusNotFound, "a schedule's run is a number, from 1")
+			return
+		}
+		why, ok := reason(w, r)
+		if !ok {
+			return
+		}
+		what, err := s.sched.stop(r.PathValue("name"), n, forget, who.name, why)
+		if err != nil {
+			schedFail(w, r.PathValue("name"), err)
+			return
+		}
+		reply(w, http.StatusAccepted, map[string]string{"stopped": what})
 	}
-	why, ok := reason(w, r)
-	if !ok {
-		return
-	}
-	what, err := s.sched.stop(r.PathValue("name"), n, who.name, why)
-	if err != nil {
-		schedFail(w, r.PathValue("name"), err)
-		return
-	}
-	reply(w, http.StatusAccepted, map[string]string{"stopped": what})
 }
 
 func (s *Server) apiPause(pause bool) handler {

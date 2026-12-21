@@ -34,15 +34,21 @@ const usage = `Usage:
   upkeepctl watch AGENT RUN                          follow a run, such as patch-15, from its start
   upkeepctl abort AGENT RUN --reason TEXT            ask the agent to abort a run
   upkeepctl config AGENT                             what the agent said of its config: its group and jobs
+  upkeepctl agent pause AGENT --reason TEXT          have the schedules skip the agent, until somebody resumes it
+  upkeepctl agent resume AGENT --reason TEXT         have the schedules include it again
+  upkeepctl agent quarantine AGENT --reason TEXT [--end]
+                                                     drop the agent's connection and refuse it; --end lets it in again
 
   upkeepctl schedules                                the schedules, when each starts next, and what goes on with it
   upkeepctl schedules get                            the schedules as JSON, to change and put back
+  upkeepctl schedules check FILE                     what putting that file back would change, and what is wrong with it
   upkeepctl schedules put FILE --reason TEXT         put back what get wrote, changed; - reads it from stdin
   upkeepctl schedules changes                        who changed the schedules, when, why and what
   upkeepctl schedule runs NAME                       a schedule's runs, the latest first, with each agent's turn
   upkeepctl schedule run NAME --reason TEXT          start a run of the schedule now
-  upkeepctl schedule stop NAME RUN --reason TEXT     stop the run: the agents that run finish, and no other starts;
-                                                     again, to stop waiting for them, which counts as their failure
+  upkeepctl schedule stop NAME RUN --reason TEXT     stop the run: the agents that run finish, and no other starts
+  upkeepctl schedule stop-waiting NAME RUN --reason TEXT
+                                                     wait no more for the agents of a stopped run: each counts as lost
   upkeepctl schedule pause NAME --reason TEXT        start no run until it is resumed
   upkeepctl schedule resume NAME --reason TEXT [--anyway]
                                                      end the pause; --anyway ends a block without the job's success
@@ -74,17 +80,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 	expires := fs.String("expires", "", "the date the token stops working, such as 2027-06-30")
 	out := fs.String("out", "", "the file to write the token to")
 	anyway := fs.Bool("anyway", false, "resume a blocked schedule without the job's success")
+	end := fs.Bool("end", false, "end an agent's quarantine")
 	pos, err := parse(fs, args[1:])
 	if err != nil {
 		return 2
 	}
 	cmd := args[0]
-	if (cmd == "schedules" || cmd == "schedule") && len(pos) > 0 {
+	if (cmd == "schedules" || cmd == "schedule" || cmd == "agent") && len(pos) > 0 {
 		cmd, pos = cmd+" "+pos[0], pos[1:]
 	}
 	want := map[string]int{"agents": 0, "runs": 1, "run": 2, "watch": 2, "abort": 2, "token": 1, "version": 0, "config": 1,
-		"schedules": 0, "schedules get": 0, "schedules put": 1, "schedules changes": 0, "schedule runs": 1, "schedule run": 1,
-		"schedule stop": 2, "schedule pause": 1, "schedule resume": 1}
+		"schedules": 0, "schedules get": 0, "schedules put": 1, "schedules check": 1, "schedules changes": 0, "schedule runs": 1, "schedule run": 1,
+		"schedule stop": 2, "schedule stop-waiting": 2, "schedule pause": 1, "schedule resume": 1, "agent pause": 1, "agent resume": 1, "agent quarantine": 1}
 	n, ok := want[cmd]
 	switch {
 	case args[0] == "help" || args[0] == "-h" || args[0] == "--help":
@@ -95,6 +102,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	case len(pos) != n:
 		fmt.Fprintf(stderr, "upkeepctl %s: takes %d arguments\n%s", cmd, n, usage)
+		return 2
+	case *end && cmd != "agent quarantine", *anyway && cmd != "schedule resume":
+		fmt.Fprintf(stderr, "upkeepctl %s: --end is for agent quarantine, and --anyway for schedule resume\n", cmd)
 		return 2
 	}
 	switch args[0] {
@@ -120,12 +130,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = c.getSchedules(stdout)
 	case "schedules put":
 		err = c.putSchedules(pos[0], *why, stdout)
+	case "schedules check":
+		err = c.checkSchedules(pos[0], stdout)
 	case "schedules changes":
 		err = c.changes(stdout)
 	case "schedule runs":
 		err = c.schedRuns(pos[0], stdout)
-	case "schedule run", "schedule stop", "schedule pause", "schedule resume":
+	case "schedule run", "schedule stop", "schedule stop-waiting", "schedule pause", "schedule resume":
 		err = c.schedule(strings.TrimPrefix(cmd, "schedule "), pos, *why, *anyway, stdout)
+	case "agent pause", "agent resume", "agent quarantine":
+		err = c.hold(strings.TrimPrefix(cmd, "agent "), pos[0], *why, *end, stdout)
 	case "runs":
 		err = c.runs(pos[0], stdout)
 	case "run":
@@ -297,6 +311,21 @@ func (c *client) post(path, why string, v any) error {
 	return json.NewDecoder(resp.Body).Decode(v)
 }
 
+// hold has the schedules skip an agent, or the server refuse it, or ends that.
+func (c *client) hold(what, agent, why string, end bool, stdout io.Writer) error {
+	path, said := "/"+what, map[string]string{"pause": "the schedules skip %s until somebody resumes it; a run that goes on finishes",
+		"resume": "the schedules include %s again", "quarantine": "the server refuses %s until an admin ends that with --end; if its key " +
+			"may be stolen, revoke its certificate too"}[what]
+	if what == "quarantine" && end {
+		path, said = "/quarantine/end", "%s may connect again"
+	}
+	if err := c.post("/api/v1/agents/"+url.PathEscape(agent)+path, why, nil); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, said+"\n", agent)
+	return nil
+}
+
 func (c *client) agents(stdout io.Writer) error {
 	var r struct{ Agents []server.AgentInfo }
 	if err := c.get("/api/v1/agents", &r); err != nil {
@@ -326,6 +355,13 @@ func (c *client) agents(stdout io.Writer) error {
 		case a.Status == "config differs" && a.DiffersIn != "":
 			state += ": group " + a.DiffersIn + "'s members have different group configs; see upkeepctl config on each"
 		}
+		if q := a.Quarantined; q != nil {
+			also("quarantined", "quarantined", "by "+q.By+since(q.At)+": "+q.Reason)
+		}
+		if p := a.Paused; p != nil {
+			also("paused", "paused", "by "+p.By+since(p.At)+": "+p.Reason)
+		}
+		held := len(parts) // what follows is what the agent said
 		if b := a.Blocked; len(b) > 0 {
 			rest := "by " + b[0].Run + since(b[0].Since) + ": " + b[0].Why
 			if more := len(b) - 1 + a.MoreBlocked; more > 0 {
@@ -348,8 +384,8 @@ func (c *client) agents(stdout io.Writer) error {
 		} else if l != nil {
 			parts = append(parts, "asks for the group's lease for "+l.Run)
 		}
-		if len(parts) > 0 && a.SaidAt > 0 {
-			parts[0] = "as it said at " + stamp(a.SaidAt) + ": " + parts[0]
+		if len(parts) > held && a.SaidAt > 0 {
+			parts[held] = "as it said at " + stamp(a.SaidAt) + ": " + parts[held]
 		}
 		if a.StateUnknown != "" {
 			parts = append(parts, "its own state unknown: "+a.StateUnknown)

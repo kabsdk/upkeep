@@ -154,7 +154,10 @@ func TestSchedules(t *testing.T) {
 				`{"name":"f.example.com","connected":true,"status":"reboot pending","reboot":{"run":"patch-5","step":"reboot",`+
 				`"since":946692000000},"lease":{"run":"patch-5","held":true,"since":946692000000},"expires":{"use":"lease","until":946692000000}},`+
 				`{"name":"g.example.com","connected":true,"status":"certificate expires","expires":{"use":"ca","until":946692000000},`+
-				`"lease":{"run":"patch-1","held":false,"since":946692000000,"waits":"f.example.com has it"}}]}`)
+				`"lease":{"run":"patch-1","held":false,"since":946692000000,"waits":"f.example.com has it"}},`+
+				`{"name":"i.example.com","connected":false,"status":"quarantined","quarantined":{"at":946692000000,"by":"eve","reason":"its key"},`+
+				`"paused":{"at":946692000000,"by":"bob","reason":"a new disk"},"said_at":946692000000,"reboot":{"run":"patch-5","step":"reboot","since":0}},`+
+				`{"name":"j.example.com","connected":true,"status":"paused","paused":{"at":946692000000,"by":"bob","reason":"a new disk"}}]}`)
 		case "PUT /api/v1/schedules":
 			if strings.Contains(string(b), `"wednesday"`) {
 				w.WriteHeader(400)
@@ -175,8 +178,18 @@ func TestSchedules(t *testing.T) {
 			io.WriteString(w, `{"run":3}`)
 		case "POST /api/v1/schedules/lb/runs/3/stop":
 			w.WriteHeader(202)
-			io.WriteString(w, `{"stopped":"the agents that run finish, and no other starts; stop it again to stop waiting for them"}`)
-		case "POST /api/v1/schedules/lb/resume-anyway":
+			io.WriteString(w, `{"stopped":"the agents that run finish, and no other starts"}`)
+		case "POST /api/v1/schedules/lb/runs/3/stop-waiting":
+			w.WriteHeader(202)
+			io.WriteString(w, `{"stopped":"the server no longer waits for lb1.example.com"}`)
+		case "POST /api/v1/schedules/check":
+			if strings.Contains(asked[len(asked)-1], "nope") {
+				io.WriteString(w, `{"what":[],"problems":["schedule 1 (nope): days has \"x\""],"warnings":[]}`)
+				return
+			}
+			io.WriteString(w, `{"what":["changed lb: days tue → tue,thu"],"warnings":[]}`)
+		case "POST /api/v1/schedules/lb/resume-anyway", "POST /api/v1/agents/a.example.com/pause", "POST /api/v1/agents/a.example.com/resume",
+			"POST /api/v1/agents/a.example.com/quarantine", "POST /api/v1/agents/a.example.com/quarantine/end":
 			io.WriteString(w, `{}`)
 		default:
 			w.WriteHeader(404)
@@ -214,7 +227,10 @@ func TestSchedules(t *testing.T) {
 		"f.example.com                            reboot pending for step reboot of patch-5 since "+at+
 		"; its certificate for lease messages expires on "+at+"; has the group's lease for patch-5 since "+at+"\n"+
 		"g.example.com                            certificate expires: the CA's certificate on "+at+
-		"; asks for the group's lease for patch-1: f.example.com has it\n" {
+		"; asks for the group's lease for patch-1: f.example.com has it\n"+
+		"i.example.com                            quarantined by eve since "+at+": its key; paused by bob since "+at+": a new disk; as it said at "+
+		at+": reboot pending for step reboot of patch-5\n"+
+		"j.example.com                            paused by bob since "+at+": a new disk\n" {
 		t.Errorf("agents:\n%s", out)
 	}
 	if out := do(0, "schedules"); !strings.Contains(out, "times in Europe/Copenhagen") ||
@@ -267,11 +283,15 @@ func TestSchedules(t *testing.T) {
 	asked = nil
 	do(0, "schedule", "run", "lb", "--reason", "now")
 	if out := do(0, "schedule", "stop", "lb", "#3", "--reason", "enough"); out != "run #3 of schedule lb: the agents that run finish, "+
-		"and no other starts; stop it again to stop waiting for them\n" {
+		"and no other starts\n" {
 		t.Errorf("stop printed %q", out)
+	}
+	if out := do(0, "schedule", "stop-waiting", "lb", "3", "--reason", "lb1 hangs"); out != "run #3 of schedule lb: the server no longer waits for lb1.example.com\n" {
+		t.Errorf("stop-waiting printed %q", out)
 	}
 	do(0, "schedule", "resume", "lb", "--anyway", "--reason", "fixed by hand")
 	want := []string{`POST /api/v1/schedules/lb/run {"reason":"now"}`, `POST /api/v1/schedules/lb/runs/3/stop {"reason":"enough"}`,
+		`POST /api/v1/schedules/lb/runs/3/stop-waiting {"reason":"lb1 hangs"}`,
 		`POST /api/v1/schedules/lb/resume-anyway {"reason":"fixed by hand"}`}
 	if strings.Join(asked, "\n") != strings.Join(want, "\n") {
 		t.Errorf("asked\n%s\nnot\n%s", strings.Join(asked, "\n"), strings.Join(want, "\n"))
@@ -281,6 +301,40 @@ func TestSchedules(t *testing.T) {
 	}
 
 	asked = nil
+	do(0, "agent", "pause", "a.example.com", "--reason", "a new disk")
+	do(0, "agent", "resume", "a.example.com", "--reason", "it is in")
+	if out := do(0, "agent", "quarantine", "a.example.com", "--reason", "its key"); !strings.Contains(out, "the server refuses a.example.com until an admin") {
+		t.Errorf("quarantine printed %q", out)
+	}
+	do(0, "agent", "quarantine", "a.example.com", "--end", "--reason", "it was not")
+	want = []string{`POST /api/v1/agents/a.example.com/pause {"reason":"a new disk"}`, `POST /api/v1/agents/a.example.com/resume {"reason":"it is in"}`,
+		`POST /api/v1/agents/a.example.com/quarantine {"reason":"its key"}`, `POST /api/v1/agents/a.example.com/quarantine/end {"reason":"it was not"}`}
+	if strings.Join(asked, "\n") != strings.Join(want, "\n") {
+		t.Errorf("asked\n%s\nnot\n%s", strings.Join(asked, "\n"), strings.Join(want, "\n"))
+	}
+
+	asked = nil
+	doc = filepath.Join(dir, "doc.json")
+	os.WriteFile(doc, []byte(`{"revision":3,"schedules":[{"name":"lb"}]}`), 0o600)
+	if out := do(0, "schedules", "check", doc); out != "  changed lb: days tue → tue,thu\n" {
+		t.Errorf("check printed %q", out)
+	}
+	os.WriteFile(doc, []byte(`{"revision":3,"schedules":[{"name":"nope"}]}`), 0o600)
+	if out := do(1, "schedules", "check", doc); !strings.Contains(out, "it would be refused:\n  schedule 1 (nope): days has") {
+		t.Errorf("check printed %q", out)
+	}
+	if want := `POST /api/v1/schedules/check {"schedules":[{"name":"lb"}]}`; asked[1] != want {
+		t.Errorf("asked %s, not %s", asked[1], want)
+	}
+	os.WriteFile(doc, []byte(`{"revision":2,"schedules":[{"name":"lb"}]}`), 0o600)
+	if out := do(1, "schedules", "check", doc); !strings.Contains(out, "is from revision 2, and the schedules are at 3 now") {
+		t.Errorf("check of an old file printed %q", out)
+	}
+
+	asked = nil
+	do(2, "agent", "pause", "a.example.com", "--end", "--reason", "x")
+	do(2, "schedule", "pause", "lb", "--anyway", "--reason", "x")
+	do(2, "agent", "stop", "a.example.com")
 	do(2, "schedule", "start", "lb")
 	do(2, "schedule", "stop", "lb", "--reason", "x")
 	do(2, "schedules", "put")

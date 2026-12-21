@@ -186,6 +186,8 @@ type StepInfo struct {
 	Name   string `json:"name"`
 	Lease  bool   `json:"lease,omitempty"`
 	Reboot string `json:"reboot,omitempty"` // if_requested or always, for one that reboots
+	// It is the job's point of no return: once it has started a command, the run can't be aborted.
+	NoReturn bool `json:"no_return,omitempty"`
 }
 
 // Lease is a sealed lease message. From the agent, To says where it goes. To the agent, To is the agent itself, as the

@@ -4,6 +4,22 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+- The page has its buttons (decision 51): run a job, abort a run, run it again; pause an agent, so that the schedules skip
+  it, or quarantine it, so that the server refuses it (admins); pause, resume, run and stop a schedule, resume one that
+  is blocked; and add, edit and delete schedules, with their next starts, how long they usually take and what may go
+  wrong beside the form. Each asks for a reason. **To use them, set `people.sign_in.second_factor` in `server.yaml`:** the first
+  change in a session then asks for a second factor at your provider. Without it the page can only look, as before. If your
+  provider decides by client, register a second client there that asks everybody for two factors, and name it in
+  `second_factor.client_id`. New in the API: `POST /api/v1/agents/{agent}/pause`, `resume`, `quarantine` and
+  `quarantine/end`, and `POST /api/v1/schedules/check`, which says what a change would do without making it; agents have
+  the statuses `quarantined` and `paused`, and who did it. New in `upkeepctl`: `agent pause`, `agent resume` and `agent
+  quarantine`. The agent tells the server which step of a job is its point of no return. **On upgrade:** the server first.
+  An agent that isn't upgraded still gets an Abort button after that point, and refuses; one that is upgraded says in the
+  run's output that it refused. An older server doesn't know of a quarantine: going back to one lets the agent in again.
+- `upkeepctl schedule stop` a second time no longer stops waiting for the agents that still run, as two people could
+  do that by accident. `upkeepctl schedule stop-waiting NAME RUN` does, and in the API `.../runs/{n}/stop-waiting`.
+- `upkeepctl schedules check FILE` says what putting that file back would change, or what is wrong with it.
+- An empty `second_factor:` in `server.yaml` is refused, with what can stand there.
 - Facts on the page (decision 50): an agent's latest, and for each run what they were before the first step that needs the
   lease and after, with what changed on top; a run's `summary` beside its result; and the agents' filter and the search
   find by them. The agent sends them with the run's events. Also: the Config tab is the agent's config file as it is
@@ -42,8 +58,8 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
   days, at an exact time or in a window, at most `at_once` agents at once and never two members of one group, with a
   `wait` between two. A failure stops the run and blocks the schedule, by default for a job that needs the lease
   (decision 23), until the job has succeeded on each agent that failed, or a person resumes it anyway. Run now, stop a
-  run, pause and resume, with `upkeepctl schedule` or the API, each with a reason; a second stop stops waiting for the
-  agents that still run, which then count as failed. A change with a mistake is refused with each problem named; what an
+  run, pause and resume, with `upkeepctl schedule` or the API, each with a reason; `stop-waiting` waits no more for the
+  agents of a stopped run, which then count as failed. A change with a mistake is refused with each problem named; what an
   agent will likely refuse is a warning. A group runs only when each member says itself that it is in it, with the same
   members. A start that is still open when the server starts again is made; the last missed start is shown with why.
 - The agent says what the server needs of its config when it connects: its group and members, and for each job whether

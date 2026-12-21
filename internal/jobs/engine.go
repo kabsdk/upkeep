@@ -615,6 +615,9 @@ func (e *Engine) askAbort(ctx context.Context, run runner.RunID, by string) erro
 	}
 }
 
+// maxRefusals is how many refused aborts a run tells of, as each stays in it.
+const maxRefusals = 10
+
 // abort takes in an abort, and says whether to stop the command that runs. It is written down before whoever asked hears
 // that it worked, so that a restart doesn't forget it.
 func (e *Engine) abort(r *Run, a abortRequest) (stop bool) {
@@ -624,6 +627,9 @@ func (e *Engine) abort(r *Run, a abortRequest) (stop bool) {
 	}
 	stop, err := r.abort(a.by, time.Now())
 	if err != nil {
+		if r.refusals++; r.AbortedBy == "" && r.refusals <= maxRefusals { // the journal has them all
+			e.tell(Event{Run: r.ID, At: time.Now(), By: a.by, Text: "an abort is refused: " + err.Error(), Unblocks: r.Unblocks})
+		}
 		a.reply <- Refused{err.Error()}
 		return false
 	}

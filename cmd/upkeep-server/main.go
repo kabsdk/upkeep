@@ -268,6 +268,9 @@ func checkConfig(path string, files agentconfig.Files, stdin io.Reader, stdout, 
 				}
 				if p := c.People; p != nil && p.SignIn != nil {
 					read = append(read, p.SignIn.ClientSecretFile)
+					if two := p.SignIn.SecondFactor; two != nil && two.ClientID != "" {
+						read = append(read, two.ClientSecretFile)
+					}
 				}
 				problems = append(problems, a.cannotRead(read...)...)
 			}
@@ -294,7 +297,11 @@ func checkConfig(path string, files agentconfig.Files, stdin io.Reader, stdout, 
 	if p := c.People; p != nil {
 		fmt.Fprintf(stdout, "  people  on %s, %d tokens\n", p.Listen, len(p.Tokens))
 		if p.SignIn != nil {
-			fmt.Fprintf(stdout, "  page    sign-in with %s, at %s\n", p.SignIn.Issuer, p.SignIn.URL)
+			can := "it can only look, as there is no people.sign_in.second_factor"
+			if p.SignIn.SecondFactor != nil {
+				can = "changes after a second factor"
+			}
+			fmt.Fprintf(stdout, "  page    sign-in with %s, at %s; %s\n", p.SignIn.Issuer, p.SignIn.URL, can)
 		} else {
 			fmt.Fprintf(stdout, "  page    nobody can sign in: no people.sign_in\n")
 		}

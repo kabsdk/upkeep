@@ -70,6 +70,20 @@ type SignIn struct {
 	// The ID token's claim with the groups that someone is in; groups unless it says otherwise.
 	GroupsClaim string `yaml:"groups_claim"`
 	Roles       Roles  `yaml:"roles"`
+	// How somebody confirms with a second factor that they may change something, once a session. Without it, a session can
+	// only look.
+	SecondFactor *SecondFactor `yaml:"second_factor"`
+}
+
+// SecondFactor is how the server asks the provider for a sign-in with a second factor. The ID token has to say that there
+// was one: with mfa among its amr, or with the acr that was asked for.
+type SecondFactor struct {
+	// Another client of the provider, which lets people in to it only with a second factor, and the file with its secret;
+	// or the sign-in's own client, if the provider goes by acr_values, or asks everybody for one anyway.
+	ClientID         string `yaml:"client_id"`
+	ClientSecretFile string `yaml:"client_secret_file"`
+	// What the provider calls such a sign-in: the server asks for it in acr_values, and the ID token's acr has to be it.
+	ACR string `yaml:"acr"`
 }
 
 // Roles are the groups whose members have each role. Somebody in none of them can't sign in.
@@ -215,11 +229,35 @@ func ParseConfig(data []byte) (*Config, error) {
 	if err := strict.Decode(&c); err != nil {
 		return nil, errors.New(strings.Join(inWords(err), "\n"))
 	}
+	if line := nothing(&root, "people", "sign_in", "second_factor"); line > 0 {
+		return nil, fmt.Errorf("line %d: people.sign_in.second_factor has nothing under it. Give it the client_id of the client "+
+			"that asks for a second factor, or the acr that stands for one; write second_factor: {} if everybody signs in with two "+
+			"factors anyway; or leave it out, and the page can only look", line)
+	}
 	c.defaults()
 	if problems := c.check(); len(problems) > 0 {
 		return nil, errors.New(strings.Join(problems, "\n"))
 	}
 	return &c, nil
+}
+
+// nothing is the line of the key at this path if it is there without a value, which the decoder takes for a key that isn't
+// there; or 0.
+func nothing(n *yaml.Node, path ...string) int {
+	if n.Kind == yaml.DocumentNode && len(n.Content) == 1 {
+		n = n.Content[0]
+	}
+	for i := 0; n.Kind == yaml.MappingNode && i+1 < len(n.Content); i += 2 {
+		if k, v := n.Content[i], n.Content[i+1]; k.Value == path[0] {
+			if len(path) > 1 {
+				return nothing(v, path[1:]...)
+			}
+			if v.Tag == "!!null" {
+				return k.Line
+			}
+		}
+	}
+	return 0
 }
 
 func aliased(n *yaml.Node) int {
@@ -256,6 +294,9 @@ func (c *Config) defaults() {
 		in := c.People.SignIn
 		in.ClientSecretFile = cmp.Or(in.ClientSecretFile, "/etc/upkeep/sign-in.secret")
 		in.GroupsClaim = cmp.Or(in.GroupsClaim, "groups")
+		if two := in.SecondFactor; two != nil && two.ClientID != "" {
+			two.ClientSecretFile = cmp.Or(two.ClientSecretFile, "/etc/upkeep/second-factor.secret")
+		}
 	}
 }
 
@@ -380,6 +421,21 @@ func (in *SignIn) check() []string {
 			}
 		}
 	}
+	if two := in.SecondFactor; two != nil {
+		switch {
+		case two.ClientID == "" && two.ClientSecretFile != "":
+			problem("second_factor.client_secret_file", "there is no client_id that it is the secret of")
+		case two.ClientID == in.ClientID:
+			problem("second_factor.client_id", "%s is the sign-in's own; leave it out if the provider asks for a second factor there too", two.ClientID)
+		case two.ClientID != "" && !named(two.ClientID, 255):
+			problem("second_factor.client_id", "%q isn't the client's ID at the provider: 1 to 255 printable characters", two.ClientID)
+		case two.ClientID != "" && (!strings.HasPrefix(two.ClientSecretFile, "/") || path.Clean(two.ClientSecretFile) != two.ClientSecretFile):
+			problem("second_factor.client_secret_file", "%q isn't a clean absolute path", two.ClientSecretFile)
+		}
+		if two.ACR != "" && (!named(two.ACR, 255) || strings.ContainsAny(two.ACR, " \t")) {
+			problem("second_factor.acr", "%q isn't one value of 1 to 255 printable characters without a space", two.ACR)
+		}
+	}
 	if !given {
 		problem("roles", "no group has a role, so nobody can sign in; give a group the role viewer, operator or admin")
 	}
@@ -428,6 +484,8 @@ func inWords(err error) []string {
 				where, t = "in a token", reflect.TypeFor[Token]()
 			case "SignIn":
 				where, t = "in people.sign_in", reflect.TypeFor[SignIn]()
+			case "SecondFactor":
+				where, t = "in people.sign_in.second_factor", reflect.TypeFor[SecondFactor]()
 			case "Roles":
 				where, t = "in people.sign_in.roles", reflect.TypeFor[Roles]()
 			case "PeopleTLS":

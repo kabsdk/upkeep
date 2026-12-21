@@ -77,7 +77,7 @@ func OpenStore(path string) (*SQLStore, error) {
 
 func (st *SQLStore) init() error {
 	// Tables that a later version adds are made here too: an older server's database takes them, and keeps its format.
-	if _, err := st.db.Exec(schema + scheduleSchema + activitySchema + factsSchema + leasesSchema); err != nil {
+	if _, err := st.db.Exec(schema + scheduleSchema + activitySchema + factsSchema + leasesSchema + heldSchema); err != nil {
 		return err
 	}
 	var format string

@@ -68,6 +68,10 @@ type Store interface {
 	SaveConfig(agent string, c *AgentConfig) error
 	// Configs are what each agent last said of its config.
 	Configs() (map[string]*AgentConfig, error)
+	// SaveHeld keeps what a person decided about an agent: that it is paused, or quarantined.
+	SaveHeld(agent string, h Held) error
+	// Held is what holds each agent back that something does.
+	Held() (map[string]Held, error)
 
 	// SaveEntry keeps an entry of the page's activity feed.
 	SaveEntry(e Entry) error
@@ -162,6 +166,9 @@ func (s *Server) Ask(ctx context.Context, agent, job, by, reason string) (string
 	if err := ctx.Err(); err != nil { // the caller gave up while another request was asked
 		return "", err
 	}
+	if sess.ctx.Err() != nil { // it is ending, as at a quarantine: nothing sent now reaches the agent
+		return "", ErrNotConnected
+	}
 	again := s.unanswered(agent, job, sess.asking.last)
 	for try := 0; ; try++ {
 		seq := sess.asking.last + 1
@@ -250,7 +257,7 @@ func (s *Server) AbortRun(agent, run, by, reason string) error {
 		return err
 	}
 	sess := s.session(agent)
-	if sess == nil {
+	if sess == nil || sess.ctx.Err() != nil {
 		return ErrNotConnected
 	}
 	select {

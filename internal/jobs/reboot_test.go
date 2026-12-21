@@ -74,6 +74,7 @@ func TestReboot(t *testing.T) {
 		}
 		_, told, _ := strings.Cut(m.told(), "step patch passed in 2s\n")
 		want := `k3s-1: step reboot: the agent asks systemd to reboot the machine, because step patch asked for it. The run goes on after the boot
+k3s-1: an abort is refused: k3s #1 is past its point of no return, step patch: the machine may be half changed, so the run goes on to its end
 k3s-1: the agent is back after a reboot
 k3s-1: step reboot: the machine was back after 1m30s
 k3s-1: step uncordon: command 05, /uncordon
@@ -655,4 +656,23 @@ func TestLocalTime(t *testing.T) {
 			t.Errorf("%s: %q", rule, why)
 		}
 	}
+}
+
+// Whoever asks again and again to abort a run that can't be doesn't fill what is kept of it.
+func TestRefusedAbortsAreCapped(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMachine(t)
+		m.cmds.exits["patch"] = []int{0, 10}
+		m.up()
+		id := m.rebooting("k3s")
+		for range 5 * maxRefusals {
+			refuses(t, m.Abort(t.Context(), id, "root"), "past its point of no return")
+		}
+		if n := strings.Count(m.told(), "an abort is refused"); n != maxRefusals {
+			t.Errorf("it told of %d", n)
+		}
+		m.boots(90 * time.Second)
+		m.Wait()
+		m.down()
+	})
 }

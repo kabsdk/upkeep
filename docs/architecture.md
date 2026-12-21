@@ -829,7 +829,7 @@ job log says "asked for by the Upkeep server, for kabs", also if the name is `ro
 
 **What the agent says of its config** ([decision 44](decisions.md)). `Hello` has
 `config`: the group and its members, and for each job whether the server may
-start it (`remote`), whether a step needs the lease or reboots, its
+start it (`remote`), whether a step needs the lease, reboots or is the point of no return, its
 `remote_limit`, and its steps, each with its name, whether it needs the lease and
 whether it reboots ([decision 49](decisions.md)); and `boot_timeout` and the
 machine's time zone. The server goes by nothing else. The file itself comes too, up to 64 KiB, and what the group's
@@ -1063,7 +1063,7 @@ and a window that lies in it is missed. A run keeps the settings it started
 with, and its agents are the targets as they were then.
 
 Each agent's turn ends with its run's result, or as **skipped**, when it isn't
-connected, or the run stopped or its window closed before its turn; **refused**,
+connected, somebody paused or quarantined it, or the run stopped or its window closed before its turn; **refused**,
 when the agent said no; or **lost**. A lost agent was away for longer than its
 `boot_timeout` while its run went on, or its answer to the request didn't come.
 The server can't tell a reboot that doesn't come back from a cut network, so it
@@ -1102,10 +1102,11 @@ So paused means that a person stopped it, and blocked that a failure did. A
 schedule can be both.
 
 A person can also stop one run of a schedule: agents that run finish, and no
-other starts. A second stop makes the server stop waiting for the agents that
+other starts. After that, a person can have the server wait no more for the agents that
 still run, as when one never says that its run has ended: each is lost, which
-counts as a failure, and its run goes on on the machine. Removing a schedule
-stops its run as the first stop does, and `upkeepctl schedules` shows the run
+counts as a failure, and its run goes on on the machine. That is another request, so
+that nobody does it by stopping the same run twice. Removing a schedule
+stops its run as a person's stop does, and `upkeepctl schedules` shows the run
 until it ends.
 
 An agent of an older version doesn't mark its runs of `upkeep unblock`, so none
@@ -1517,16 +1518,16 @@ owns ([decision 42](decisions.md)).
 
 **The people port** serves HTTPS with the server's own certificate, or the one that
 `people.tls` names, TLS 1.3 alone, and never asks for a client certificate. Each request has `Authorization: Bearer`
-and an API token, or the session of somebody signed in to the page, which can only
-look ([decision 46](decisions.md)). A viewer can look, an operator can also run and
-abort, and an admin can do all of it. Every action needs a reason, and the server's
-log says which token asked, for what and why. The page is at `/`, its sign-in at
+and an API token, or the session of somebody signed in to the page, which can change
+things after a second factor ([decision 51](decisions.md)). A viewer can look, an operator can also run and
+abort, pause agents and change schedules, and an admin can also quarantine an agent. Every action needs a reason, and the server's
+log says which person or token asked, for what and why. The page is at `/`, its sign-in at
 `/sign-in`, `/sign-in/done` and `/sign-out`. The API is JSON:
 
 | Request | What it does | Role |
 |---|---|---|
-| `GET /api/v1/me` | who asks, with which role, by token or sign-in, and whether they may change anything | viewer |
-| `GET /api/v1/agents` | the agents: connected or not, a status (lost and since when, or `never_connected`, down and since when, blocked, config differs, running, certificate expires, reboot pending or online), group, version and the names of its `jobs` as each last said, the `certificate` it connects with that expires first, what runs now, when the schedules next start its jobs, or that they are paused or blocked, for one in a group when it was `last_out`, which is when it last ended the group's lease, and the last run: of each job's last run that passed, failed, was blocked or was deferred, the newest that didn't pass, or else the newest run; and what it says of itself: the runs that block it, the reboot that waits, its lease, a certificate that expires within 30 days; for one that isn't connected as it said last, at `said_at`; `state_unknown`, with why, when the server doesn't know what a connected agent says of itself; `differs_in`, the group whose members' configs disagree | viewer |
+| `GET /api/v1/me` | who asks, with which role, by token or sign-in, whether they can change anything now (`changes`), and whether they could after a second factor (`second_factor`) | viewer |
+| `GET /api/v1/agents` | the agents: connected or not, a status (quarantined, lost and since when, or `never_connected`, down and since when, blocked, config differs, running, certificate expires, reboot pending, paused or online), who `paused` or `quarantined` it, when and why, group, version and the names of its `jobs` as each last said, the `certificate` it connects with that expires first, what runs now, when the schedules next start its jobs, or that they are paused or blocked, for one in a group when it was `last_out`, which is when it last ended the group's lease, and the last run: of each job's last run that passed, failed, was blocked or was deferred, the newest that didn't pass, or else the newest run; and what it says of itself: the runs that block it, the reboot that waits, its lease, a certificate that expires within 30 days; for one that isn't connected as it said last, at `said_at`; `state_unknown`, with why, when the server doesn't know what a connected agent says of itself; `differs_in`, the group whose members' configs disagree | viewer |
 | `GET /api/v1/runs` | the last 300 runs of all the agents together, the latest first, without their steps | viewer |
 | `GET /api/v1/activity` | the last 200 things that happened, the latest first: runs, connections, alerts and what people did, also what an agent refused or didn't answer; at most 50 runs and 50 connections of one agent; of one `?kind=` (`person`, `run`, `connection` or `alert`) or one `?agent=` | viewer |
 | `GET /api/v1/server` | the server itself: its version, since when it runs, its time zone, how many agents are connected, and when its certificates expire | viewer |
@@ -1539,16 +1540,23 @@ log says which token asked, for what and why. The page is at `/`, its sign-in at
 | `GET /api/v1/agents/{agent}/facts` | the agent's latest facts, each with the run and the step that reported it, and when | viewer |
 | `GET /api/v1/facts` | the latest facts of every agent, their values only | viewer |
 | `GET /api/v1/find` | the latest 8 runs with `?q=` in their output, at most 3 of one agent, each with the first line that has it. `q` is 3 to 200 bytes, and a to z are found whatever their case. `cut` when two seconds, or half a second in one run, weren't enough, and `back_to` how far back it came; a 429 while two others look | viewer |
+| `POST /api/v1/agents/{agent}/pause`, `resume` | have the schedules skip the agent, or include it again, `{"reason": "..."}` | operator |
+| `POST /api/v1/agents/{agent}/quarantine`, `quarantine/end` | drop the agent's stream and refuse it, or end that | admin |
 | `GET /api/v1/agents/{agent}/config` | what the agent last said of its config, with the file as it is on the machine | viewer |
 | `GET /api/v1/schedules` | the schedules document, the server's time zone, what goes on with each schedule and how its last run ended, and warnings | viewer |
 | `PUT /api/v1/schedules` | a new document, `{"revision": N, "schedules": [...], "reason": "..."}`; a 409 if it is no longer at revision N, a 400 with each problem; answers with what changed, and warnings | operator |
+| `POST /api/v1/schedules/check` | what a new document would do, without making it, `{"schedules": [...], "name": "..."}`: `what` would change, or the `problems`, and without a `name` all `warnings`; of the schedule called `name` its `warnings`, its `next` starts, why it would no longer be blocked (`unblocks`), and how long its run `usually` takes and `at_most` has taken, in milliseconds, by its agents' last 10 runs of the job | viewer |
 | `GET /api/v1/schedules/changes` | who changed the schedules, when, why and what, the latest first | viewer |
 | `GET /api/v1/schedules/{name}/runs` | a schedule's runs, the latest first, with each agent's turn | viewer |
 | `GET /api/v1/schedules/{name}/runs/{n}` | one of them, and with it the agents' runs that it started, with their steps | viewer |
 | `POST /api/v1/schedules/{name}/run` | start a run now, `{"reason": "..."}` | operator |
 | `POST /api/v1/schedules/{name}/runs/{n}/stop` | stop a run: agents that run finish, and no other starts | operator |
+| `POST /api/v1/schedules/{name}/runs/{n}/stop-waiting` | of a run that is stopped: wait no more for the agents that run, each lost | operator |
 | `POST /api/v1/schedules/{name}/pause`, `resume` | pause the schedule, or end its pause | operator |
 | `POST /api/v1/schedules/{name}/resume-anyway` | end its block without the job's success | operator |
+
+A change by somebody signed in to the page is a 403 with `"second_factor": true` until they have used a second
+factor in that session, and a 403 if it doesn't come from the page itself.
 
 A run that the server doesn't have is a 404, and one that is followed is waited
 for 30 seconds first, as a run that was just asked for may not have sent
@@ -1558,13 +1566,14 @@ that nothing came, up to 30 seconds.
 
 `upkeepctl` is its client: `agents`, `runs AGENT`, `run AGENT JOB --reason TEXT`,
 which follows the run and exits 0 if it succeeded, had nothing to do or waits for a
-reboot, `watch AGENT RUN`, `abort AGENT RUN --reason TEXT`, `config AGENT`, and
+reboot, `watch AGENT RUN`, `abort AGENT RUN --reason TEXT`, `config AGENT`,
+`agent pause AGENT`, `agent resume AGENT` and `agent quarantine AGENT [--end]`, each with `--reason TEXT`, and
 `token NAME`, which writes a new token to a file that only its owner can read and
 prints what `server.yaml` needs. For schedules: `schedules`, with each one's next
 start and whether it is paused, blocked or running; `schedules get`, which writes
-the document to change; `schedules put FILE --reason TEXT`, which sends it back
-and says what changed; `schedules changes`; and `schedule runs NAME`,
-`schedule run NAME`, `schedule stop NAME RUN`, `schedule pause NAME` and
+the document to change; `schedules check FILE`, which says what sending it back would change;
+`schedules put FILE --reason TEXT`, which does that and says what changed; `schedules changes`; and `schedule runs NAME`,
+`schedule run NAME`, `schedule stop NAME RUN`, `schedule stop-waiting NAME RUN`, `schedule pause NAME` and
 `schedule resume NAME [--anyway]`, each with `--reason TEXT` but `runs`. It
 finds the server in `UPKEEP_SERVER`, the CA in `UPKEEP_CA`
 and the token in `UPKEEP_TOKEN_FILE`, never on its command line, or else in
@@ -1649,8 +1658,9 @@ or can't be read.
   `server.yaml` from its list of machines. An agent with a valid certificate whose
   name isn't in the list is refused, and that alerts.
 - **Revoking a compromised agent.**
-  1. An admin quarantines it in the UI. The Upkeep server drops its stream
-     and refuses it.
+  1. An admin quarantines it in the UI, or with `upkeepctl agent quarantine`.
+     The Upkeep server drops its stream and refuses it, also after a restart, until an
+     admin ends that. Its certificates stay valid until step 2, so don't end it before.
   2. `upkeep-ca revoke DIR MACHINE --key FILE` moves every certificate signed for
      it to `DIR/revoked/`, adds them to the CRL and signs that again. The CRL keeps
      all that the one before it revoked, also if a file in `revoked/` was lost, and
@@ -1665,6 +1675,9 @@ or can't be read.
   4. From then on, no member takes its lease messages. So nobody in its group goes
      down until it has new certificates, or is out of `members` and the others have
      forgotten its lease, if they had noted one.
+  5. Once it has new certificates, the admin ends the quarantine, in the UI or with
+     `upkeepctl agent quarantine AGENT --end`. Until then the server refuses it, and with it in
+     `members` nobody in its group gets the lease.
 
 ## Sign-in, monitoring and UI
 
@@ -1689,11 +1702,18 @@ or can't be read.
     user info; somebody in none of them can't sign in. The server keeps nothing
     for a sign-in on its way: the browser's cookie has it, under an HMAC. A
     session lives in the server's memory for 12 hours at most, 20 for one
-    person, and **can only look** until the page asks for a second factor:
-    every change on the API refuses it. Signing out ends it, and the runs it
+    person. Signing out ends it, and the runs it
     follows. A restarted server signs everybody out. Browsers should see a
     certificate that they can check, from `people.tls` or a proxy in front;
     nobody adds the Upkeep CA to a browser, as it isn't limited to some names.
+  - **The second factor** ([decision 51](decisions.md)). A session **can only look**
+    until its person has used a second factor in it. With `people.sign_in.second_factor`,
+    the first change sends them to the provider again, as the client that is named
+    there or the same one, and the ID token has to say it: `mfa` in `amr`, or the
+    `acr` that the setting names. It has to be the same person, the session gets a new
+    cookie, and it ends when it would have. Then they say yes to what they asked for, which
+    the browser's tab kept. A change by a session also has to come from the page
+    itself, by its `Origin`. Without the setting, the page can only look.
 - **Monitoring** ([decisions 12, 41 and 45](decisions.md)). Each agent writes its
   own metrics for node_exporter's textfile collector, to `metrics.textfile`:
   when it starts, after each event of a run, and every 30 seconds. It makes a
@@ -1765,12 +1785,9 @@ or can't be read.
 - **UI.** Names, colours and times instead of sentences, and each kind of
   page looks like what it shows. Four lists in the side rail: Agents, Groups,
   Schedules, Activity.
-  - **Built so far** ([decisions 46, 49 and 50](decisions.md)): the page is in the
-    server's program and reads the same API as `upkeepctl`. All that is below
-    and only looks is there. What changes something isn't: run, abort, pause,
-    resume, stop and the schedule editor come once the page asks for a second
-    factor. An agent's status is the first of those below that is true, without
-    refused, quarantined and paused, which come with the actions
+  - **Built so far** ([decisions 46, 49, 50 and 51](decisions.md)): the page is in the
+    server's program and uses the same API as `upkeepctl`. All that is below is there. An agent's status is the first of those below that is true, without
+    refused, which the server doesn't keep
     ([decision 47](decisions.md)); beside it, what the agent says: the runs that
     block it and why, the step that waits for a reboot, its part in the lease, a
     certificate that expires within 30 days.
@@ -1794,12 +1811,14 @@ or can't be read.
     later check doesn't hide it.
   - **An agent:** a table of its jobs, like a Jenkins server's: each job with
     its steps under its name, its last run, the runs before that, and its
-    next. Then its facts, its connection and its config.
+    next, and Run. Then its facts, its connection and its config. Pause, which has the
+    schedules skip it, and for an admin Quarantine.
   - **A job on an agent** has a page of its own: its steps in order, with the
     part that needs the group's lease underlined, and its runs. A run is a bar
     of those steps, each as wide as it took. Any number of steps fits.
   - **A run:** its steps on the left, with their time, and the output on the
-    right, live, with search in it. It opens at the step that failed. One
+    right, live, with search in it. It opens at the step that failed. Abort is there until
+    the job's point of no return has started. One
     line says what went wrong, whether anything was changed or put back, and
     what to do. Its facts, before and after, are beside the output. Abort and
     Run again.
@@ -1815,16 +1834,18 @@ or can't be read.
     says which agents failed, where, and what has to happen before it goes
     on. A run of a schedule can be stopped.
   - **The schedule editor:** the job, the groups and agents in order, the
-    days, an exact time or a window, how many at a time, and whether a
+    days, an exact time or a window, how many at a time, the wait between two, and whether a
     failure stops it. Beside it are the
     next runs, how long past runs say it takes, and warnings: an agent
     without the job, an agent that another schedule has too, a window that may
     be too short, a time outside an agent's `remote_limit`. Saving shows what changes and asks why. Leaving with changes
     that aren't saved asks first. A deleted schedule keeps its page, with its
-    runs, its changes, and who deleted it.
+    runs, its changes, and who deleted it. What stands beside the form comes from the
+    server, by `/schedules/check`, so the page has none of the rules.
   - **Activity:** one feed of runs, connections, alerts and what people did,
     with a filter.
-  - Every action asks for a reason, for the audit log.
+  - Every action asks for a reason, for the audit log. A button that can't do anything now is
+    grey and says why.
   - A status that needs attention says which run caused it and which rule
     applied, such as "patch #11 asked for a reboot, but it may only reboot at
     02:00–05:00".

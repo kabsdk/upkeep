@@ -35,10 +35,11 @@ func summary(cfg *agentconfig.Config) *link.AgentConfig {
 	for _, name := range slices.Sorted(maps.Keys(cfg.Jobs)) {
 		j := cfg.Jobs[name]
 		info := link.JobInfo{Name: name, Remote: j.Remote == nil || *j.Remote}
-		for _, st := range j.Steps {
+		noReturn := j.NoReturn()
+		for i, st := range j.Steps {
 			info.Lease = info.Lease || st.NeedsLease()
 			info.Reboot = info.Reboot || st.Reboot != ""
-			info.Steps = append(info.Steps, link.StepInfo{Name: st.Name, Lease: st.NeedsLease(), Reboot: string(st.Reboot)})
+			info.Steps = append(info.Steps, link.StepInfo{Name: st.Name, Lease: st.NeedsLease(), Reboot: string(st.Reboot), NoReturn: i == noReturn})
 		}
 		if l := j.RemoteLimit; l != nil {
 			info.RemoteWindow, info.RemoteMinInterval = l.Window, l.MinInterval.Duration

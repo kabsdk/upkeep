@@ -111,32 +111,78 @@ func (c *client) getSchedules(stdout io.Writer) error {
 	return err
 }
 
-// putSchedules puts back a document from a file, which names the revision it was made from, and says what changed.
-func (c *client) putSchedules(file, why string, stdout io.Writer) error {
-	if strings.TrimSpace(why) == "" {
-		return errors.New("--reason is needed: every action says why, for the audit log")
-	}
+// schedulesFile is the schedules as upkeepctl schedules get writes them.
+type schedulesFile struct {
+	Revision  *int64            `json:"revision"`
+	Schedules []json.RawMessage `json:"schedules"`
+}
+
+func readSchedules(file string) (doc schedulesFile, err error) {
 	var data []byte
-	var err error
 	if file == "-" {
 		data, err = io.ReadAll(io.LimitReader(os.Stdin, 1<<20))
 	} else {
 		data, err = os.ReadFile(file)
 	}
 	if err != nil {
-		return err
-	}
-	var doc struct {
-		Revision  *int64            `json:"revision"`
-		Schedules []json.RawMessage `json:"schedules"`
+		return doc, err
 	}
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
 	if err := d.Decode(&doc); err != nil {
-		return fmt.Errorf("%s isn't a schedules document, as upkeepctl schedules get writes it: %w", file, err)
+		return doc, fmt.Errorf("%s isn't a schedules document, as upkeepctl schedules get writes it: %w", file, err)
 	}
 	if doc.Revision == nil || doc.Schedules == nil {
-		return fmt.Errorf("%s has no revision or no schedules: start from upkeepctl schedules get", file)
+		return doc, fmt.Errorf("%s has no revision or no schedules: start from upkeepctl schedules get", file)
+	}
+	return doc, nil
+}
+
+// checkSchedules says what putting a file back would change, or what is wrong with it.
+func (c *client) checkSchedules(file string, stdout io.Writer) error {
+	doc, err := readSchedules(file)
+	if err != nil {
+		return err
+	}
+	var is struct{ Revision int64 }
+	if err := c.get("/api/v1/schedules", &is); err != nil {
+		return err
+	}
+	if is.Revision != *doc.Revision {
+		return fmt.Errorf("%s is from revision %d, and the schedules are at %d now: somebody changed them, and it would be refused. Start again from "+
+			"upkeepctl schedules get", file, *doc.Revision, is.Revision)
+	}
+	body, _ := json.Marshal(map[string]any{"schedules": doc.Schedules})
+	resp, err := c.do(http.MethodPost, "/api/v1/schedules/check", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	var r server.Trial
+	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
+		return err
+	}
+	if len(r.Problems) > 0 {
+		return fmt.Errorf("it would be refused:\n  %s", strings.Join(r.Problems, "\n  "))
+	}
+	if len(r.What) == 0 {
+		fmt.Fprintln(stdout, "it would change nothing")
+	}
+	for _, x := range r.What {
+		fmt.Fprintln(stdout, " ", x)
+	}
+	warn(stdout, r.Warnings)
+	return nil
+}
+
+// putSchedules puts back a document from a file, which names the revision it was made from, and says what changed.
+func (c *client) putSchedules(file, why string, stdout io.Writer) error {
+	if strings.TrimSpace(why) == "" {
+		return errors.New("--reason is needed: every action says why, for the audit log")
+	}
+	doc, err := readSchedules(file)
+	if err != nil {
+		return err
 	}
 	body, _ := json.Marshal(map[string]any{"revision": *doc.Revision, "schedules": doc.Schedules, "reason": why})
 	resp, err := c.do(http.MethodPut, "/api/v1/schedules", bytes.NewReader(body))
@@ -231,13 +277,13 @@ func (c *client) schedule(what string, args []string, why string, anyway bool, s
 			return err
 		}
 		fmt.Fprintf(stdout, "schedule %s's run #%d started; upkeepctl schedule runs %s shows it\n", args[0], r.Run, args[0])
-	case what == "stop":
+	case what == "stop", what == "stop-waiting":
 		n, err := strconv.ParseInt(strings.TrimPrefix(args[1], "#"), 10, 64)
 		if err != nil {
 			return fmt.Errorf("%q isn't a run's number", args[1])
 		}
 		var r struct{ Stopped string }
-		if err := c.post(fmt.Sprintf("%s/runs/%d/stop", base, n), why, &r); err != nil {
+		if err := c.post(fmt.Sprintf("%s/runs/%d/%s", base, n, what), why, &r); err != nil {
 			return err
 		}
 		fmt.Fprintf(stdout, "run #%d of schedule %s: %s\n", n, args[0], r.Stopped)

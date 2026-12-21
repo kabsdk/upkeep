@@ -143,6 +143,7 @@ type Run struct {
 	checked  time.Time                  // when the checks of its guard passed in this process, or those before a reboot; zero if they haven't
 	limit    func(now time.Time) string // why the machine may not reboot now, or nothing if it may
 	begun    bool                       // the running command, or the reboot, may have been started; if not, it can still be taken back
+	refusals int                        // the aborts that were refused since the agent started
 	gaveBack bool                       // the machine doesn't have the lease any more, and that isn't told yet
 	back     time.Time                  // when the agent took the run up again after it was away; zero if it wasn't
 	told     *Run                       // the run as the last event told it: see news

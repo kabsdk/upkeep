@@ -233,6 +233,7 @@ type memorySchedules struct {
 	sruns   map[string][]byte // by schedule and number
 	configs map[string][]byte
 	entries []Entry
+	held    map[string]Held
 }
 
 func copyOf[T any](v T) []byte {

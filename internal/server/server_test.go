@@ -35,13 +35,14 @@ const serverName = "upkeep.example.com"
 
 // world is a server with its own CA, on a port of the loopback, and agents that connect to it as upkeep-connect would.
 type world struct {
-	t    *testing.T
-	ca   *identitytest.CA
-	dir  string
-	cfg  *Config
-	srv  *Server
-	addr string
-	logs *logs
+	store Store // what the server is to keep things in, if not in memory
+	t     *testing.T
+	ca    *identitytest.CA
+	dir   string
+	cfg   *Config
+	srv   *Server
+	addr  string
+	logs  *logs
 
 	keyOwner *uint32 // for TestNew
 
@@ -121,6 +122,9 @@ func (w *world) start() {
 	srv.every = time.Hour // the tests call look and report themselves
 	srv.hello = 300 * time.Millisecond
 	w.srv = srv
+	if w.store != nil {
+		srv.UseStore(w.store)
+	}
 	l, err := net.Listen("tcp", w.cfg.Listen)
 	if err != nil {
 		w.t.Fatal(err)

@@ -17,7 +17,7 @@ func goodConfig() *upkeepv1.AgentConfig {
 	return &upkeepv1.AgentConfig{Group: "lb", Members: []string{"a.example.com", "b.example.com"}, BootTimeoutMs: 600000,
 		TimeZone: "Europe/Copenhagen", Jobs: []*upkeepv1.JobInfo{
 			{Name: "patch", Remote: true, Lease: true, Reboot: true, RemoteWindow: "01:00-05:00", RemoteMinIntervalMs: 16 * 3600000,
-				Steps: []*upkeepv1.JobStep{{Name: "pre-check"}, {Name: "patch", Lease: true}, {Name: "reboot", Lease: true, Reboot: "if_requested"}}},
+				Steps: []*upkeepv1.JobStep{{Name: "pre-check"}, {Name: "patch", Lease: true, NoReturn: true}, {Name: "reboot", Lease: true, Reboot: "if_requested"}}},
 			{Name: "find-updates", Remote: true},
 		}}
 }
@@ -35,7 +35,7 @@ func TestAgentConfig(t *testing.T) {
 		c.job("find-updates").Lease || c.job("nope") != nil {
 		t.Errorf("read %+v", c)
 	}
-	if want := []JobStep{{Name: "pre-check"}, {Name: "patch", Lease: true}, {Name: "reboot", Lease: true, Reboot: "if_requested"}}; !slices.Equal(c.job("patch").Steps, want) ||
+	if want := []JobStep{{Name: "pre-check"}, {Name: "patch", Lease: true, NoReturn: true}, {Name: "reboot", Lease: true, Reboot: "if_requested"}}; !slices.Equal(c.job("patch").Steps, want) ||
 		c.job("find-updates").Steps != nil {
 		t.Errorf("steps %+v", c.Jobs)
 	}

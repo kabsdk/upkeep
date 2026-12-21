@@ -97,6 +97,13 @@ func TestConfigRefuses(t *testing.T) {
 			"people.sign_in.roles.admin[1]: staff is in roles.viewer too"},
 		{"a group twice", strings.Replace(withSignIn, "roles: {viewer: [staff]}", "roles: {viewer: [staff, staff]}", 1), "people.sign_in.roles.viewer[1]: staff is there twice"},
 		{"a claim that isn't a name", withSignIn + "    groups_claim: 'a b'\n", `people.sign_in.groups_claim: "a b" isn't`},
+		{"a second factor with the sign-in's client", withSignIn + "    second_factor: {client_id: upkeep}\n", "people.sign_in.second_factor.client_id: upkeep is the sign-in's own"},
+		{"a second factor's secret without its client", withSignIn + "    second_factor: {client_secret_file: /etc/upkeep/x}\n", "people.sign_in.second_factor.client_secret_file: there is no client_id"},
+		{"a second factor's secret by a relative path", withSignIn + "    second_factor: {client_id: b, client_secret_file: x}\n", `people.sign_in.second_factor.client_secret_file: "x" isn't`},
+		{"nothing under second_factor", withSignIn + "    second_factor:\n", "line 9: people.sign_in.second_factor has nothing under it"},
+		{"only a comment under it", withSignIn + "    second_factor:\n      # client_id: b\n", "write second_factor: {} if everybody signs in with two factors anyway"},
+		{"two acr values", withSignIn + "    second_factor: {acr: gold silver}\n", `people.sign_in.second_factor.acr: "gold silver" isn't one value`},
+		{"an unknown key of the second factor", withSignIn + "    second_factor: {amr: mfa}\n", "unknown key amr; the keys in people.sign_in.second_factor are client_id, client_secret_file, acr"},
 		{"a secret by a relative path", withSignIn + "    client_secret_file: secret\n", `people.sign_in.client_secret_file: "secret" isn't a clean absolute path`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -151,7 +158,7 @@ func TestConfigWords(t *testing.T) {
 		{"version: one\nname: upkeep.example.com\n", `line 1: "one", where a number is wanted`},
 		{"version: 1\nname: [upkeep.example.com]\n", "line 2: a list, where a single value is wanted"},
 		{"version: 1\nname: upkeep.example.com\ntls: /etc/upkeep/tls\n", "line 3: a single value, where the keys cert, key, ca, crl are wanted"},
-		{withSignIn + "    secret: x\n", "line 9: unknown key secret; the keys in people.sign_in are issuer, client_id, client_secret_file, url, groups_claim, roles"},
+		{withSignIn + "    secret: x\n", "line 9: unknown key secret; the keys in people.sign_in are issuer, client_id, client_secret_file, url, groups_claim, roles, second_factor"},
 		{strings.Replace(withSignIn, "roles: {viewer: [staff]}", "roles: {viewers: [staff]}", 1),
 			"line 8: unknown key viewers; the keys in people.sign_in.roles are viewer, operator, admin"},
 	} {

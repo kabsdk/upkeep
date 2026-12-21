@@ -44,6 +44,7 @@ type Change struct {
 const (
 	maxSchedules = 500
 	maxTargets   = 500
+	maxProblems  = 20 // that a change is told of at once
 	maxAtOnce    = 100
 	maxWait      = 24 * time.Hour
 	groupPrefix  = "group:"
@@ -141,6 +142,13 @@ func (w known) check(in []Schedule) ([]Schedule, []string) {
 	out := make([]Schedule, 0, len(in))
 	names := map[string]bool{}
 	for i, sc := range in {
+		if len(problems) >= maxProblems {
+			return nil, append(problems[:maxProblems:maxProblems], "there may be more: put these right first")
+		}
+		if len(sc.Targets) > maxTargets || len(sc.Days) > len(weekdays) {
+			say(i, sc, "it has %d targets and %d days, and may have at most %d and %d", len(sc.Targets), len(sc.Days), maxTargets, len(weekdays))
+			continue
+		}
 		sc.Targets, sc.Days = slices.Clone(sc.Targets), slices.Clone(sc.Days)
 		switch {
 		case !scheduleName.MatchString(sc.Name):
@@ -152,11 +160,14 @@ func (w known) check(in []Schedule) ([]Schedule, []string) {
 		if !jobName.MatchString(sc.Job) {
 			say(i, sc, "job %q isn't a job's name, such as patch", short(sc.Job))
 		}
-		if len(sc.Targets) == 0 || len(sc.Targets) > maxTargets {
+		if len(sc.Targets) == 0 {
 			say(i, sc, "targets has to list from 1 to %d agents and groups", maxTargets)
 		}
 		seen := map[string]bool{}
 		for _, t := range sc.Targets {
+			if len(problems) >= maxProblems {
+				break
+			}
 			if seen[t] {
 				say(i, sc, "targets has %s twice", short(t))
 			}
@@ -218,6 +229,16 @@ func (w known) check(in []Schedule) ([]Schedule, []string) {
 func (sc Schedule) wait() time.Duration {
 	d, _ := time.ParseDuration(sc.Wait)
 	return d
+}
+
+// open is how long the schedule's window is, or 0 without one.
+func (sc Schedule) open() time.Duration {
+	if sc.Window == "" {
+		return 0
+	}
+	from, _ := time.Parse("15:04", sc.Window[:5])
+	to, _ := time.Parse("15:04", sc.Window[6:])
+	return (to.Sub(from) + 24*time.Hour) % (24 * time.Hour)
 }
 
 // on says whether the schedule runs on a day.

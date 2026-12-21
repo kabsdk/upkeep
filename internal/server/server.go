@@ -67,6 +67,7 @@ type Server struct {
 	news      news
 	following following
 	finding   chan struct{} // a place for each that looks for something in the output
+	trying    chan struct{} // a place for each that asks what a change of the schedules would do
 	sched     *scheduler
 	loc       *time.Location // the server's time zone, in which schedules run
 	zone      string         // its name
@@ -82,6 +83,8 @@ type Server struct {
 	gone    map[string]time.Time // when each agent's stream ended, since the server started
 	came    map[string]time.Time // when each agent first connected, since the server started
 	boots   map[string]string    // the boot that each agent was in, as its last Hello said
+	held    map[string]Held      // the agents that are paused or quarantined; nil until the store has been read
+	holding sync.Mutex           // held while one of them changes
 	noted   map[string]noted     // how many entries each agent's connection has in the feed, lately
 	stamps  [2]stamp             // of the CA and the CRL, when they were read
 	people  *peopleCert          // the people port's own certificate, if people.tls names one
@@ -113,6 +116,9 @@ type name struct {
 	filled  time.Time
 	dropped int
 	last    string // why the last one was dropped
+	// How often the agent was refused since that was logged, and when it was.
+	refused   int
+	refusedAt time.Time
 }
 
 // session is one agent's stream.
@@ -130,12 +136,13 @@ type session struct {
 
 // files are those that the server reads, as it has them after load.
 type files struct {
-	ca     *identity.CA
-	stamps [2]stamp
-	cert   *x509.Certificate
-	key    *ecdsa.PrivateKey
-	secret string // the sign-in's client secret, if it has one
-	people *peopleCert
+	ca      *identity.CA
+	stamps  [2]stamp
+	cert    *x509.Certificate
+	key     *ecdsa.PrivateKey
+	secret  string // the sign-in's client secret, if it has one
+	secret2 string // the secret of the client that asks for a second factor, if it has one
+	people  *peopleCert
 }
 
 // peopleCert is the people port's own certificate, as people.tls names it, and when its files were read.
@@ -229,11 +236,18 @@ func load(cfg *Config, f agentconfig.Files, now time.Time) (l files, problems, m
 		l.people = p
 	}
 	if cfg.People != nil && cfg.People.SignIn != nil {
-		path := cfg.People.SignIn.ClientSecretFile
-		if data, err := f.ReadKey(path); err != nil {
-			problem("people.sign_in.client_secret_file", path, err)
-		} else if l.secret = strings.TrimSpace(string(data)); l.secret == "" || strings.ContainsAny(l.secret, "\r\n") {
-			problem("people.sign_in.client_secret_file", path, errors.New("it isn't the client's secret on one line"))
+		in := cfg.People.SignIn
+		read := func(key, path string) (secret string) {
+			if data, err := f.ReadKey(path); err != nil {
+				problem(key, path, err)
+			} else if secret = strings.TrimSpace(string(data)); secret == "" || strings.ContainsAny(secret, "\r\n") {
+				problem(key, path, errors.New("it isn't the client's secret on one line"))
+			}
+			return secret
+		}
+		l.secret = read("people.sign_in.client_secret_file", in.ClientSecretFile)
+		if two := in.SecondFactor; two != nil && two.ClientID != "" {
+			l.secret2 = read("people.sign_in.second_factor.client_secret_file", two.ClientSecretFile)
 		}
 	}
 	return l, problems, missing
@@ -282,14 +296,18 @@ func New(cfg *Config, f agentconfig.Files, log *slog.Logger) (*Server, error) {
 	s := &Server{cfg: cfg, files: f, log: log, now: now, agents: map[string]bool{}, every: 30 * time.Second, hello: helloWithin,
 		store: NewMemoryStore(), loc: time.Local, zone: zone.Name(), configs: map[string]*AgentConfig{}, said: map[string]string{},
 		marks: map[string]bool{}, metricsPoke: make(chan struct{}, 1), started: now(), gone: map[string]time.Time{}, noted: map[string]noted{},
-		came: map[string]time.Time{}, boots: map[string]string{}, finding: make(chan struct{}, finders),
+		came: map[string]time.Time{}, boots: map[string]string{}, finding: make(chan struct{}, finders), trying: make(chan struct{}, finders),
 		ca: l.ca, stamps: l.stamps, sessions: map[string]*session{}, statuses: map[string]*agentStatus{}, names: map[string]*name{}, lost: map[string]unanswered{},
 		cert: tls.Certificate{Certificate: [][]byte{l.cert.Raw}, PrivateKey: l.key, Leaf: l.cert}, people: l.people}
 	for _, a := range cfg.Agents {
 		s.agents[a] = true
 	}
 	if cfg.People != nil && cfg.People.SignIn != nil {
-		s.in = newSignIn(cfg.People.SignIn, l.secret, log, now)
+		s.in = newSignIn(cfg.People.SignIn, l.secret, l.secret2, log, now)
+		s.in.tokens = map[string]bool{}
+		for _, t := range cfg.People.Tokens {
+			s.in.tokens[t.Name] = true
+		}
 	}
 	if l.people != nil {
 		if err := peopleDates(l.people.cert.Leaf, now()); err != nil {
@@ -350,6 +368,22 @@ func (s *Server) refuse(from string, err error) {
 	}
 	s.mu.Unlock()
 	s.log.Warn("refused a connection from "+from, "from", from, "error", err)
+}
+
+// refuseAgent logs that an agent with a good certificate was refused: once a minute for each, so that neither it nor a
+// stranger's connections hide another's.
+func (s *Server) refuseAgent(agent, from, why string) {
+	s.mu.Lock()
+	n, now := s.nameOf(agent), s.now()
+	n.refused++
+	times := n.refused
+	if !n.refusedAt.IsZero() && now.Sub(n.refusedAt) < time.Minute {
+		s.mu.Unlock()
+		return
+	}
+	n.refusedAt, n.refused = now, 0
+	s.mu.Unlock()
+	s.log.Warn(fmt.Sprintf("%s %s; refused", agent, why), "agent", agent, "from", from, "times", times)
 }
 
 // enter counts a connection under a name, unless that name has as many as it may.
@@ -479,8 +513,12 @@ func (s *Server) Session(stream upkeepv1.Upkeep_SessionServer) (err error) {
 	}
 	name := cert.DNSNames[0]
 	if !s.agents[name] {
-		s.log.Warn(fmt.Sprintf("%s isn't in the list of agents; refused", short(name)), "agent", short(name), "from", from)
+		s.refuseAgent(short(name), from, "isn't in the list of agents")
 		return status.Errorf(codes.PermissionDenied, "%s isn't in the Upkeep server's list of agents", short(name))
+	}
+	if err := s.admits(name); err != nil {
+		s.refuseAgent(name, from, "is quarantined")
+		return err
 	}
 	// Again: the connection may be older than the CRL, or the certificate's end.
 	if err := s.good(cert, name); err != nil {
@@ -517,10 +555,16 @@ func (s *Server) Session(stream upkeepv1.Upkeep_SessionServer) (err error) {
 	if hello.GetName() != name {
 		return status.Errorf(codes.PermissionDenied, "the Hello is from %q, and the certificate for %s", short(hello.GetName()), name)
 	}
+	if err := s.admits(name); err != nil { // it may have been quarantined since its stream began
+		return err
+	}
 	if err := stream.Send(&upkeepv1.ServerMsg{Msg: &upkeepv1.ServerMsg_Welcome{Welcome: &upkeepv1.Welcome{Version: version.Version, TakesStatus: true}}}); err != nil {
 		return err
 	}
 	sess := s.open(ctx, name, cert, from, hello)
+	if sess == nil {
+		return s.admits(name)
+	}
 	defer func() { s.close(sess, err) }()
 	s.heard(name, hello)
 	s.log.Info(fmt.Sprintf("%s connected", name), "agent", name, "from", from, "boot", short(hello.GetBootId()), "version", short(hello.GetVersion()))
@@ -530,6 +574,7 @@ func (s *Server) Session(stream upkeepv1.Upkeep_SessionServer) (err error) {
 		select {
 		case m := <-in:
 			switch {
+			case sess.ctx.Err() != nil: // as when it was quarantined: nothing that it says counts any more
 			case m.GetLease() != nil:
 				s.relay(sess, m.GetLease())
 			case m.GetAnswer() != nil:
@@ -560,7 +605,12 @@ func (s *Server) startSchedules(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("can't read what the agents said of their configs: %w", err)
 	}
+	held, err := s.store.Held()
+	if err != nil {
+		return fmt.Errorf("can't read which agents are paused or quarantined: %w", err)
+	}
 	s.mu.Lock()
+	s.held = held
 	for a, c := range configs {
 		if _, heard := s.configs[a]; s.agents[a] && !heard {
 			s.configs[a] = c
@@ -611,13 +661,19 @@ func short(s string) string {
 	return s
 }
 
-// open takes an agent's stream. An older one under the same name ends: it may be what a cut network left behind.
+// open takes an agent's stream, or gives nil if the agent has been quarantined since it was let in. An older one under the
+// same name ends: it may be what a cut network left behind.
 func (s *Server) open(ctx context.Context, name string, cert *x509.Certificate, from string, hello *upkeepv1.Hello) *session {
 	ctx, end := context.WithCancelCause(ctx)
 	sess := &session{name: name, bootID: hello.GetBootId(), cert: cert, from: from, out: make(chan *upkeepv1.ServerMsg, queue),
 		ctx: ctx, end: end}
 	sess.asking.last, sess.asking.answers = hello.GetLastSeq(), make(chan *upkeepv1.Answer, 1)
 	s.mu.Lock()
+	if s.held[name].Quarantined != nil {
+		s.mu.Unlock()
+		end(nil)
+		return nil
+	}
 	old := s.sessions[name]
 	s.sessions[name] = sess
 	delete(s.statuses, name) // it says its state again on this stream
@@ -689,6 +745,9 @@ func (s *Server) relay(from *session, m *upkeepv1.LeaseMsg) {
 	why := ""
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.held[from.name].Quarantined != nil {
+		return
+	}
 	n := s.nameOf(from.name)
 	switch {
 	case !n.take(now):

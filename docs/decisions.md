@@ -1313,7 +1313,7 @@ what the spec left open.
     server stop waiting for the agents that still run, and each is lost. That is a
     failure, not a pass, because the server doesn't know how those runs end. Removing a
     schedule stops its run as a first Stop does, and the run stays in the status until it
-    ends.
+    ends. Changed by decision 51: the second is a request of its own.
   - **The wait follows a run,** or a lost agent, which may have started one. After an
     agent that said no, or wasn't asked, the next one starts at once.
   - **A run that asked nobody,** as when a group can't be expanded, is incomplete, never
@@ -1449,7 +1449,7 @@ with its output, live while it runs. It changes nothing yet.
 - **A session can only look.** Every change on the API refuses a session, whatever its
   role, and says to use `upkeepctl` with an API token. The page can't change anything
   until it asks for a second factor, so there is nothing for a forged request to do, and
-  no CSRF token yet.
+  no CSRF token yet. Changed by decision 51: after a second factor it can.
 - **Sessions are in the server's memory,** for 12 hours at most, by the SHA-256 of a
   random cookie (`__Host-upkeep`: Secure, HttpOnly, SameSite=Lax). A restarted server
   signs everybody out. Signing out ends the session at once, and a run followed with it
@@ -1574,7 +1574,8 @@ certificates expire. The server keeps it and shows it, on the page, in
   whether it gets out before the network goes is best effort: when it doesn't, the agent
   shows as lost while it boots, which is what the page said until now.
 - **Left out for now: quarantined, paused and refused.** They are what people do on the
-  page, which can only look so far (decision 46). They come with the actions.
+  page, which can only look so far (decision 46). They come with the actions. Quarantined and
+  paused came with decision 51. The server doesn't keep a refusal beyond Activity, so it is no status.
 - **Rejected:**
   - Keeping the state in the database: it is the agent's, and it says it again whenever it
     connects. Kept, it could only go stale.
@@ -1653,7 +1654,8 @@ Decided by Claude, 21 December 2026. The owner saw the first page in the lab and
 doesn't look like the mockup. It was a cut-down one: no schedules, no activity, no search, dots for icons
 and the system's font. Now the page is made from the mockup, `website/demo/index.html`,
 with everything in it that only looks. What changes something stays out until the page asks for a
-second factor (decision 46), and so do its buttons: a button that can only refuse helps nobody.
+second factor (decision 46), and so do its buttons: a button that can only refuse helps nobody. Decision
+51 adds them.
 
 - **The font is Manrope, in the program.** The mockup's look is its font as much as its
   colours, and the system's differs on each computer. It is one file of 25 KB with the
@@ -1714,7 +1716,7 @@ second factor (decision 46), and so do its buttons: a button that can only refus
 
 Decided by Claude, 21 December 2026, after the owner asked where the facts were: "It still
 seems to deviate from the initial mockup". The page now has all of the mockup that only
-looks. Left are the buttons, which wait for the second factor (decision 46).
+looks. Left are the buttons, which wait for the second factor (decision 46), and came with decision 51.
 
 - **Facts go to the server in the run's events.** When a command ends, the event that tells
   which facts it reported carries them: the key, the value, and whether it was
@@ -1767,3 +1769,69 @@ looks. Left are the buttons, which wait for the second factor (decision 46).
   - Taking the secrets out of a config before it is sent: no program can tell what is one, and the promise would
     be worse than none.
   - The facts on the agents' list as columns: each agent has others, and the filter finds by them.
+
+### 51. The page changes things, after a second factor
+
+Decided by Claude, 21 December 2026: the page has the mockup's buttons now. It asks for a run,
+aborts one, pauses and quarantines an agent, and pauses, runs, stops, edits, adds and
+deletes schedules. The API decides on each, as it does for `upkeepctl`.
+
+- **A session can change things once its person has used a second factor in it.** With
+  `people.sign_in.second_factor` in `server.yaml`, the first change sends the person to the
+  provider once more, and back. After that the session can do what the person's role
+  allows, until it ends. Without that setting the page can only look, as before, and its buttons say so.
+  - **The proof is the ID token,** and nothing else: its `amr` has `mfa` (RFC 8176), or its `acr` is
+    the value that `second_factor.acr` names, which the server also asks for. A provider that says neither
+    gets a page that names what it did say, and the session stays as it was.
+  - **It may be another client of the provider** (`second_factor.client_id`, with its own secret in a file). Some
+    providers, Authelia among them, decide by client whether a second factor is needed. So looking
+    takes one factor, and a client that the provider lets nobody into without two is for changes.
+  - **The same person:** the `sub` has to be the session's. The session gets a new cookie then, so that one that
+    somebody else has seen earlier is worth nothing more, and ends when it would have ended.
+  - Somebody whose first sign-in already had both factors isn't asked again.
+- **What was being done isn't lost, and isn't done by itself.** The browser's tab keeps what was asked for, the reason
+  and an unsaved schedule while the person is at the provider, and opens the same question again when they
+  are back. They still have to say yes.
+- **A change has to come from the page itself.** The cookie is SameSite=Lax, so other sites'
+  requests come without it. The second lock: a change by a session is refused unless its `Origin` is the page's address
+  and the browser says that it is from the same origin. No token in a form is needed for that. A change with an API token
+  is never a browser's, and isn't asked.
+- **An agent can be paused:** the schedules skip it, with that as the reason, until a person resumes it. A run that
+  goes on isn't touched, and a person can still ask for one. An operator can do it, like pausing a schedule.
+- **An agent can be quarantined:** the server ends its stream and refuses it until an admin ends that. It is the first
+  step after a break-in (decision 16), and only an admin can do it, as it takes a machine out of service: in a group, no
+  other member gets the lease meanwhile, as each needs a yes from all the others, and those pass through the
+  server. It isn't a revocation: the machine's certificates stay valid, and are taken again once the quarantine ends,
+  unless the CRL has them.
+  - The agent is told that it is quarantined, and not by whom or why, as somebody else may have its key. Nothing that it
+    says counts from that moment, also on a stream that it opened before.
+  - Both are kept in the database with who, when and why, and only a person ends them, also after a restart. An
+    agent that is taken out of the list and put back is still what it was.
+- **A change of the schedules can be tried first:** `POST /api/v1/schedules/check` takes the document that would be put and
+  answers with what would change, what is wrong, the warnings, when the schedule would start next, whether the change ends a
+  block, and how long its run has taken so far. The editor shows that beside the form as one types. A viewer may ask, as
+  nothing is changed. So the page repeats none of the rules, and another client can do the same.
+  - **Two people at once:** the editor puts its one schedule into the document as it is now, and only if nobody
+    changed that schedule since it was opened. The revision still guards the rest.
+  - The mockup has no field for the wait between two agents. The page's editor has one: the document has it, and an
+    editor that hides a value that counts would mislead.
+  - `upkeepctl schedules check FILE` asks the same before `schedules put`.
+- **Stopping a schedule's run, and waiting no more for it, are two requests** (`stop` and `stop-waiting`). They were one, sent
+  twice (decision 44). Then two people who both press Stop, or one who got no answer and presses it again, would make a
+  machine that is patching count as lost, which blocks the schedule. Now a second `stop` is refused, and says who stopped it.
+- **The agent tells which step is a job's point of no return,** so that the page doesn't offer an abort that the
+  agent refuses. An older agent doesn't say, and then the button is there, and the agent still decides. When it refuses,
+  the run's output says so, as whoever asked hears nothing else of it.
+- **The log says who asked for each change, whole:** `person` with the provider's `sub`, or `token`, and from which address, and
+  then what was done, by name. Somebody whose name at the provider is also an API token's is "NAME (signed in)", so that one name
+  never means two.
+- **Rejected:**
+  - A second factor of Upkeep's own, such as a code from an app: it would be one more secret for each person, kept on the
+    server, beside a provider that has it already.
+  - Asking for it at every change: a person who puts three schedules right in a row would type three codes, and learn
+    to do it without looking. Asking at every sign-in: most people only look, several times a day.
+  - `max_age` or `prompt=login`, to have the provider ask again: that says that somebody typed the password again, not that
+    there was a second factor.
+  - Doing what was asked as soon as the person is back: what they looked at may have changed, and a page that acts when it
+    is opened is one that another site can try to open.
+  - Quarantine for an operator: pausing is enough for day-to-day work.

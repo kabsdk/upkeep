@@ -196,6 +196,15 @@ func (s *Server) status(info *AgentInfo, differs string) {
 			info.Expires = st.expires
 		}
 	}
+	held := s.heldOf(info.Name)
+	info.Paused, info.Quarantined = held.Paused, held.Quarantined
+	if held.Quarantined != nil {
+		info.Status = "quarantined"
+		if st != nil && st.refused == "" {
+			info.SaidAt = st.at
+		}
+		return
+	}
 	if !info.Connected {
 		if st != nil && st.refused == "" {
 			info.SaidAt = st.at
@@ -224,6 +233,8 @@ func (s *Server) status(info *AgentInfo, differs string) {
 		info.Status = "certificate expires"
 	case info.Reboot != nil:
 		info.Status = "reboot pending"
+	case info.Paused != nil:
+		info.Status = "paused"
 	default:
 		info.Status = "online"
 	}
