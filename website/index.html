@@ -147,13 +147,13 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <h3>Words</h3>
     <div class="tw"><table>
       <tr><td>Upkeep server</td><td>The one central service: schedules, the UI, run history.</td></tr>
-      <tr><td>Agent</td><td>A machine Upkeep runs jobs on, and the program on it. Always shown by its full name, such as <code>ldap01.infra.aslot-int.dk</code>.</td></tr>
+      <tr><td>Agent</td><td>A machine Upkeep runs jobs on, and the program on it. Always shown by its full name, such as <code>ldap01.infra.example.com</code>.</td></tr>
       <tr><td>Group</td><td>Agents that must never be down at the same time, such as two LDAP servers. It is about what fails together, not about which service runs where.</td></tr>
       <tr><td>Single</td><td>An agent in no group.</td></tr>
       <tr><td>Lease</td><td>Permission to take a member of a group down: a yes from every other member. One member has it at a time.</td></tr>
       <tr><td>Job</td><td>A named list of steps in the agent's config, such as <code>find-updates</code>, <code>patch</code> or <code>reboot</code>.</td></tr>
       <tr><td>Step</td><td>One part of a job, with a name you choose, such as <code>pre-check</code> or <code>failover</code>, and commands to run or a reboot.</td></tr>
-      <tr><td>Run</td><td>One job on one agent, numbered like a Jenkins build: <code>ldap02.infra.aslot-int.dk › patch #15</code>.</td></tr>
+      <tr><td>Run</td><td>One job on one agent, numbered like a Jenkins build: <code>ldap02.infra.example.com › patch #15</code>.</td></tr>
       <tr><td>Fact</td><td>A <code>key=value</code> a script reports, such as <code>updates.pending=12</code>. Shown, never acted on.</td></tr>
       <tr><td>Schedule</td><td>A job, a list of groups and agents, the days, an exact time or a time window, and how many run at once.</td></tr>
       <tr><td>Blocked</td><td>A run failed in a step that needs the lease, so the machine may be down or half changed. The agent takes no more jobs that need the lease until root on the machine clears it.</td></tr>
@@ -443,8 +443,8 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
 <pre><code>group:
   name: ldap
   members:
-    - ldap01.infra.aslot-int.dk
-    - ldap02.infra.aslot-int.dk
+    - ldap01.infra.example.com
+    - ldap02.infra.example.com
   peer_check: [...]              <span class="c"># run directly against every other member</span>
   shared_check: [...]            <span class="c"># the service as clients see it</span></code></pre>
   <ul>

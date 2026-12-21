@@ -151,7 +151,7 @@ has the lease. Decision 41 says what else, and the alerts.
 
 ### 14. Runs are shown per agent, like Jenkins builds
 
-Runs are numbered per agent and job (`ldap02.infra.aslot-int.dk › patch
+Runs are numbered per agent and job (`ldap02.infra.example.com › patch
 #15`), by the agent. On the machine the same run is `patch-15`, in the names of
 its folder and its units and in the journal. An agent's page is its jobs, each with its runs. A run shows its
 steps, the time in each, and every line of output, live. The agent spools

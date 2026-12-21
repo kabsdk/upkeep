@@ -7,7 +7,7 @@ the lab, and what came of it. **The owner decides** whether Upkeep goes on; the 
 section is my reading of it.
 
 Times are Copenhagen time (CET). The machines log UTC, an hour earlier, and the quotes
-from them are as they were.
+from them are as they were, except that the domain and the addresses are made up.
 
 ## In short
 
@@ -102,7 +102,7 @@ that run. lbext02 heard of its lease from lbext01 1m44s after it was back, and w
 Blocked: "since 2026-12-18 15:00:26, by reboot #2: the machine had the lease for it, or
 may have had it, and doesn't know how that ended: it was rebuilt, restored from a backup,
 or went down while it asked for the lease". Root's take of the lease on lbext01 was
-refused: "lbext02.infra.aslot-int.dk has it since 2026-12-18 14:57:50, for reboot #2,
+refused: "lbext02.infra.example.com has it since 2026-12-18 14:57:50, for reboot #2,
 asked for by root". A person ran `upkeep unblock`, which ran the closing check and ended
 the lease.
 
@@ -121,8 +121,8 @@ night's, and nobody would know.
 
 **Upkeep.** lbext01, which held both VIPs, was switched off and restored (16:10) while
 lbext02 was in its closing check with the lease. Root's take of the lease on lbext01, 11 s
-after it was back, was refused: "lbext02.infra.aslot-int.dk has it since 2026-12-18
-15:10:17, for reboot #3, asked for by root". lbext02's shared check saw "10.10.40.201 is
+after it was back, was refused: "lbext02.infra.example.com has it since 2026-12-18
+15:10:17, for reboot #3, asked for by root". lbext02's shared check saw "192.0.2.201 is
 held twice" while lbext01 booted, so its closing check began its count again. Once it had
 passed three times in a row, the lease was over, and lbext01 could take it. Nobody had to
 step in. lbext01 was off for 21 s.
@@ -143,7 +143,7 @@ restore's doing, not either tool's.
 2m24s later. lbext02 got no answer for a minute after its boot, and went on, as it had been
 back within `boot_timeout`: "step reboot: warning: nobody knows whether the machine still
 has the lease: this machine isn't connected to the Upkeep server: the Upkeep server at
-patch01.infra.aslot-int.dk:8443: dial tcp 10.10.20.50:8443: i/o timeout". The run ended
+patch01.infra.example.com:8443: dial tcp 192.0.2.50:8443: i/o timeout". The run ended
 "reboot #4 succeeded after 2m28s, with a warning at step reboot". Root's take on lbext01
 was refused twice meanwhile: "this machine isn't connected to the Upkeep server: …". With
 the server back, the agents reconnected within 30 s, and lbext01 could take the lease.
@@ -154,7 +154,7 @@ and 18:58:31 with the second version). lbext02 booted, and nothing checked it af
 lease directory stayed on lbext01. The next run, as the next night's would be, stopped at
 lbext01's "Take the lease, which fails if another run has it", with "mkdir: cannot create
 directory '/var/lib/rival-lease': File exists". In the second version the lease says
-"lbext02.infra.aslot-int.dk has it for reboot, since 2026-12-18 17:58:27 UTC". A person
+"lbext02.infra.example.com has it for reboot, since 2026-12-18 17:58:27 UTC". A person
 has to look at lbext02, which nothing checked after its boot, and then remove the lease by
 hand.
 
@@ -174,7 +174,7 @@ hand.
   have been. This is U6: open question 6 of the pull request, decided since as
   decision 43.
 - **lbext03 in `members` again, nobody with the lease:** root's take on lbext01 was
-  refused after a minute: "lbext03.infra.aslot-int.dk didn't answer. Nobody gets the lease
+  refused after a minute: "lbext03.infra.example.com didn't answer. Nobody gets the lease
   until every member answers: see whether each is up and its agent runs, and take one that
   is gone for good out of the group's members".
 
@@ -195,7 +195,7 @@ made it fail. It tried again every 30 s for 30 minutes (52 tries), and then the 
 Blocked (16:57:23), with the lease kept: "since 2026-12-18 15:57:23, by reboot #5: step
 post-check, try 52 in 29m52s: command 58, /usr/libexec/upkeep/checks/haproxy: exit code
 1". Root's take on lbext01 was refused at 16:29 and again at 16:57:
-"lbext02.infra.aslot-int.dk has it since 2026-12-18 15:27:15, for reboot #5, asked for by
+"lbext02.infra.example.com has it since 2026-12-18 15:27:15, for reboot #5, asked for by
 root". With the rule gone, `upkeep unblock` passed the closing check three times over a
 minute, and the lease was over.
 
@@ -208,7 +208,7 @@ its own check, wasn't well. HAProxy served on, so nobody saw a failed request.
 
 **The playbook, second version.** The same (the first pass at 18:51:27), but "The machine
 is still well" failed a minute later, and the play stopped (18:52:36) with the lease kept,
-saying "lbext01.infra.aslot-int.dk has it for reboot, since 2026-12-18 17:50:33 UTC".
+saying "lbext01.infra.example.com has it for reboot, since 2026-12-18 17:50:33 UTC".
 lbext02 was never touched. Where Upkeep tries again for 30 minutes, the play stops at the
 first failure of the second check. Either way a person removes the cause and ends the
 lease.
@@ -221,11 +221,11 @@ member, wouldn't see this one either.
 
 **Upkeep.** lbext02 was switched off (17:13:32) in its closing check with the lease, and
 left off for 4.5 minutes. Root's take on lbext01 was refused, and lbext01's own reboot job
-was deferred after a minute: "step reboot needs the lease, and lbext02.infra.aslot-int.dk
+was deferred after a minute: "step reboot needs the lease, and lbext02.infra.example.com
 didn't answer. Nobody gets the lease until every member answers: see whether each is up
 and its agent runs, and take one that is gone for good out of the group's members".
 `upkeep lease` on lbext01 said meanwhile: "another member may have it:
-lbext02.infra.aslot-int.dk, since 2026-12-18 16:13:11, for reboot #7, asked for by root.
+lbext02.infra.example.com, since 2026-12-18 16:13:11, for reboot #7, asked for by root.
 This machine said yes to that, and hasn't heard that it is over". Switched on at 17:18:10,
 lbext02 was Blocked 8 s later, before ssh answered: "since 2026-12-18 16:18:18, by reboot
 #7: step post-check: the machine rebooted, and not because the agent rebooted it". A
@@ -242,12 +242,12 @@ connection to the dead machine: Ansible's ssh has no keepalive, and TCP's would 
 it about 2 hours 11 minutes later. After 15.5 minutes I switched lbext02 on again, so that
 the public pair was whole. The playbook still hung, and ended at 17:56:47 only because my
 own play for the next step reached lbext02 through the same ssh connection, and got a
-reset. lbext02 was then UNREACHABLE ("Shared connection to 10.10.40.11 closed"), and the
+reset. lbext02 was then UNREACHABLE ("Shared connection to 192.0.2.11 closed"), and the
 lease was left behind.
 
 **The playbook, second version,** with autopatch's keepalives. lbext02 was switched off
 (18:54:41) as before. The play ended 45 s later, lbext02 UNREACHABLE, with the lease kept:
-"lbext02.infra.aslot-int.dk has it for reboot, since 2026-12-18 17:54:21 UTC". Switched on
+"lbext02.infra.example.com has it for reboot, since 2026-12-18 17:54:21 UTC". Switched on
 again, lbext02 came back, and nothing marked it. The lease stays until a person has looked
 at lbext02 and removed it, and the next night's run stops at `mkdir` until then.
 
@@ -272,7 +272,7 @@ in 4; a failure in 1b, 2, 5 and, in the second version, 4. A night's failed play
 somebody only as far as whatever runs it does: the lab's Jenkins alerts on a failed build.
 
 **One request that nothing explains:** at 16:12:41.487, between Upkeep's cases 1b and 2,
-one HTTPS request to 10.10.40.201 got no answer within 2 s. Nothing was switched off or
+one HTTPS request to 192.0.2.201 got no answer within 2 s. Nothing was switched off or
 rebooted then. Mimir's keepalived series show the VIPs back on lbext01 by about 16:11:30,
 and the same VIP answered HTTP in the same half second and HTTPS half a second later. It
 is in the numbers above all the same.

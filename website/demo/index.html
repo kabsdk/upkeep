@@ -131,7 +131,7 @@ const R=()=>{seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+M
 const rnd=(a,b)=>a+R()*(b-a),rint=(a,b)=>Math.floor(rnd(a,b+1)),pick=a=>a[Math.floor(R()*a.length)];
 const hex=n=>Array.from({length:n},()=>'0123456789abcdef'[Math.floor(R()*16)]).join('');
 const fnv=s=>{let h=0x811c9dc5;for(const c of s){h^=c.charCodeAt(0);h=Math.imul(h,16777619)>>>0}return h.toString(16).padStart(8,'0')};
-const DOM='infra.aslot-int.dk',F=h=>h+'.'+DOM,LIB='/usr/libexec/upkeep/';
+const DOM='infra.example.com',F=h=>h+'.'+DOM,LIB='/usr/libexec/upkeep/';
 const MIN=6e4,HOUR=36e5,DAY=864e5;
 const pad=n=>String(n).padStart(2,'0');
 const DOW=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'],DOWL=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'],MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -350,7 +350,7 @@ function checkRun(a,argv,P){
   case 'pg-cluster-ok':return ok(pgShow(G.postgres.primary));
   case 'pg-ready':return ok(['127.0.0.1:5432 - accepting connections']);
   case 'pg-streaming':return !healthy(P)?bad(1,[`${P.id}: no answer on 5432`]):ok([`${G.postgres.primary===P.id?a.host+' streams from '+P.host:P.host+' streams from '+a.host}, 0 bytes behind`]);
-  case 'ldap-search':return ok(['dn: dc=aslot-int,dc=dk','# numEntries: 1']);
+  case 'ldap-search':return ok(['dn: dc=example,dc=com','# numEntries: 1']);
   case 'ldap-replication':return !healthy(P)?bad(1,[`${P.id}: can't reach slapd`]):P.x.replLag?bad(1,[`${a.id}: contextCSN 20261214013502.418812Z#000000#001#000000`,`${P.id}: contextCSN is 3h12m behind`]):ok([`${a.id}: contextCSN 20261214013502.418812Z#000000#001#000000`,`${P.id}: contextCSN 20261214013502.418812Z#000000#001#000000`,'in sync']);
   case 'haproxy-backends':return !healthy(P)?bad(1,[`${P.id}: HAProxy stats not answering on :8404`]):ok([`${P.id}: 6 of 6 backends UP`]);
   case 'k8s-node-ready':{const n=P||a;return !healthy(n)&&n!==a?bad(1,[`${n.host}   NotReady   <none>   41d   v1.31.4+k3s1`]):ok([`${n.host}   Ready    <none>   41d   v1.31.4+k3s1`])}

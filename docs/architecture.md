@@ -27,9 +27,9 @@ reboot. Nobody logs in to a machine to patch it, and no machine opens a port.
 ## Words
 
 - **Upkeep server.** The one central service: schedules, UI, run history.
-  In the lab it is patch01.infra.aslot-int.dk.
+  In the lab it is patch01.infra.example.com.
 - **Agent.** A machine Upkeep runs jobs on, and the program on it. Always
-  shown by its full name, ldap01.infra.aslot-int.dk, as in its config.
+  shown by its full name, ldap01.infra.example.com, as in its config.
 - **Group.** Agents that must never be down at the same time, such as the two
   LDAP servers. Any number of members. It comes from the agents' own configs. It
   is about what fails together, not about which service runs where.
@@ -41,7 +41,7 @@ reboot. Nobody logs in to a machine to patch it, and no machine opens a port.
 - **Step.** One part of a job, such as `pre-check`, `failover` or `patch`. It
   has a name, and commands to run or a reboot. The names are the owner's.
 - **Run.** One job on one agent, numbered per agent and job, like a Jenkins
-  build: `ldap02.infra.aslot-int.dk › patch #15`. On the machine the same run
+  build: `ldap02.infra.example.com › patch #15`. On the machine the same run
   is `patch-15`: its folder, its systemd units and its lines in the journal
   have that name.
 - **Fact.** A `key=value` a script reports, such as `updates.pending=12`.
@@ -1003,7 +1003,7 @@ revision and is logged with who, why and what changed.
     {
       "name": "lb-nightly",
       "job": "patch",
-      "targets": ["group:lbint", "jen01.infra.aslot-int.dk"],
+      "targets": ["group:lbint", "jen01.infra.example.com"],
       "days": ["mon", "tue", "wed", "thu", "fri"],
       "window": "02:00-05:00",
       "at_once": 1,
@@ -1123,8 +1123,8 @@ of them:
 group:
   name: ldap
   members:
-    - ldap01.infra.aslot-int.dk
-    - ldap02.infra.aslot-int.dk
+    - ldap01.infra.example.com
+    - ldap02.infra.example.com
   peer_check: [...]              # run directly against every other member
   shared_check: [...]            # the service as clients see it
 ```
@@ -1467,7 +1467,7 @@ Its config is `/etc/upkeep/server.yaml`, read as strictly as the agent's.
 
 ```yaml
 version: 1
-name: patch01.infra.aslot-int.dk   # the server's name, as in its certificate
+name: patch01.infra.example.com     # the server's name, as in its certificate
 listen: ":8443"                     # where agents connect: an IP address, or
                                     # none for all, and a port
 tls:                                # these files unless it says otherwise
@@ -1476,8 +1476,8 @@ tls:                                # these files unless it says otherwise
   ca: /etc/upkeep/tls/ca.pem
   crl: /etc/upkeep/tls/crl.pem
 agents:                             # who may connect, by agent_name
-  - ldap01.infra.aslot-int.dk
-  - ldap02.infra.aslot-int.dk
+  - ldap01.infra.example.com
+  - ldap02.infra.example.com
 people:                             # the port for people; without it, none
   listen: ":443"
   tls:                              # a certificate that browsers can check, and
@@ -1888,7 +1888,7 @@ all of them together on plain Linux, without a server that has root everywhere.
   su_autopatch account. The Compose update job isn't part of Upkeep: it goes
   once the lab's own patch script for app01 and matrix01 updates their stacks.
   After that, Jenkins can go.
-- **Where the Upkeep server runs.** patch01.infra.aslot-int.dk, its own VM in
+- **Where the Upkeep server runs.** patch01.infra.example.com, its own VM in
   the services network: not in k3s, which would drain it, and not in VLAN
   113. Agents reach it directly on port 8443.
 - **The order of the move** ([decision 34](decisions.md)):
