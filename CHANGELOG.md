@@ -4,6 +4,10 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+- Built with Go 1.26.12 and `golang.org/x/net` v0.64.0, for 19 known vulnerabilities that the programs could be reached by,
+  many of them ways to crash the Upkeep server or use up its memory or CPU. **Upgrade soon: the server first, then the
+  agents and `upkeepctl`.** `make check` now fails
+  when a known one is reached.
 - The page has its buttons (decision 51): run a job, abort a run, run it again; pause an agent, so that the schedules skip
   it, or quarantine it, so that the server refuses it (admins); pause, resume, run and stop a schedule, resume one that
   is blocked; and add, edit and delete schedules, with their next starts, how long they usually take and what may go

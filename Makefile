@@ -3,6 +3,9 @@
 
 # Static binaries, so one build runs on every distribution.
 export CGO_ENABLED ?= 0
+# The Go version that go.mod names, also where a newer one is installed: the one that make vulns has looked at. auto is for
+# the tools that need a newer one for themselves, such as nfpm.
+export GOTOOLCHAIN := go$(shell sed -n 's/^go //p' go.mod)+auto
 GO          ?= go
 STATICCHECK ?= $(shell command -v staticcheck 2>/dev/null || ls $(HOME)/go/bin/staticcheck 2>/dev/null)
 DOCS_PORT   ?= 8088
@@ -11,7 +14,7 @@ DOCS_PORT   ?= 8088
 VERSION     ?= $(or $(PACKAGE_VERSION),$(shell bash tools/version.sh))
 GO_FILES     = $(shell find . -name '*.go' -not -path './.cache/*')
 
-.PHONY: build packages test vet fmt-check lint check systemd-test packages-test trial alerts-test docs proto
+.PHONY: build packages test vet fmt-check lint vulns check systemd-test packages-test trial alerts-test docs proto
 
 build:
 	$(GO) build -trimpath -ldflags "-X github.com/kabsdk/upkeep/internal/version.Version=$(VERSION)" -o bin/ ./cmd/...
@@ -37,8 +40,14 @@ lint:
 proto:
 	bash tools/proto.sh
 
+# Known vulnerabilities that the code reaches, in Go's standard library and in what is linked in. It needs the network: it
+# reads the list from vuln.go.dev, and asks there for the entries of the modules in go.mod, but sends no code. A hole in Go
+# itself is fixed by naming a newer version in go.mod.
+vulns:
+	$(GO) run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
 # Everything a pull request must pass.
-check: fmt-check test lint
+check: fmt-check test lint vulns
 
 # The command runner against a real systemd, in a container: AlmaLinux 9 (systemd 252) and 10 (257), Ubuntu 24.04 (255)
 # and Debian 13 (257). One distribution: bash test/systemd/run.sh debian:13

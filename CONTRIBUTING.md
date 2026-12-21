@@ -6,13 +6,14 @@ lands. [CLAUDE.md](CLAUDE.md) has the rules every change keeps, and
 
 ## Building and testing
 
-You need Linux (WSL2 works), Go 1.26, Docker and Python 3.
+You need Linux (WSL2 works), Go 1.26, Docker and Python 3. `go.mod` names the exact Go version, which `make` builds with and
+`go` fetches by itself.
 
 ```sh
 make build          # bin/upkeep-agent, which is the command upkeep too, under that name; they report the commit
 make packages       # bin/packages: the .rpm and .deb packages, of the version in PACKAGE_VERSION or of the commit
 make test           # go vet and the unit tests
-make check          # everything a pull request must pass: formatting, vet, staticcheck, tests
+make check          # everything a pull request must pass: formatting, vet, staticcheck, tests, known vulnerabilities
 make systemd-test   # commands, jobs and the agent's service against a real systemd, in a container
 make packages-test  # the packages, installed, upgraded and removed in a container with systemd
 make trial          # the container trial: a group of three killed, restored and cut off at random; no two down at once
@@ -20,7 +21,9 @@ make alerts-test    # the alerts in monitoring/ with promtool, in a container, a
 make docs           # the documentation site on http://127.0.0.1:8088/
 ```
 
-`make check` runs staticcheck if it is installed (`go install honnef.co/go/tools/cmd/staticcheck@2026.2.2`).
+`make check` runs staticcheck if it is installed (`go install honnef.co/go/tools/cmd/staticcheck@2026.2.2`). Its last part,
+`make vulns`, needs the network. It fails when Go's list of known vulnerabilities has one that the code reaches: name a
+fixed Go version or library in `go.mod`. Run it before a release too, as the list grows while the code stands still.
 
 ## Branches
 

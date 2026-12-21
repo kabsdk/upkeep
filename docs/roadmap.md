@@ -54,10 +54,8 @@ wrong. Only if that is clearly better than a playbook does the rest follow.
 From a look through the spec, the decisions, the code and a scan for known
 vulnerabilities, in the order to do them.
 
-1. **Go and one library are out of date.** `govulncheck` finds 19 known holes in Go
-   1.26.8's standard library that Upkeep's code reaches, mostly ways to crash the
-   server or to use up its memory or CPU. Go 1.26.12 and `golang.org/x/net` v0.64.0 have the
-   fixes. The scan becomes part of `make check`, so that the next ones are seen.
+1. **Go and one library were out of date.** Built: Go 1.26.12, `golang.org/x/net` v0.64.0, and
+   `make vulns` as part of `make check`.
 2. **A machine that was rebuilt mixes its runs with its old ones** (open question 4 in
    [decisions.md](decisions.md)). Its agent starts at `patch #1` again, and the server
    takes that for the `patch #1` it has: `SQLStore.Add` drops the new messages up to the
