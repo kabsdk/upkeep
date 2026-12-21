@@ -2,8 +2,9 @@
 #
 # The machine's deployment writes this file, configuration management or an
 # editor, and its next run overwrites any change made by hand. The agent sends its contents to the
-# Upkeep server when it connects. The Upkeep server shows it but can never
-# change it.
+# Upkeep server when it connects. The Upkeep server shows it, to everybody who
+# may see the agent, but can never change it. So put no secret in it: a script
+# reads its own from a file that only root can read.
 #
 # Upkeep itself knows no package manager, kernel or cluster. A job is a list
 # of steps, and each step runs a script that the deployment installed. The

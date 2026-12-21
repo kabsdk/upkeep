@@ -7,10 +7,11 @@ import (
 	"slices"
 
 	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
+	"github.com/kabsdk/upkeep/internal/link"
 )
 
-// What the page shows of a run besides its result (decision 49): who asked for it, how it ended in the agent's words, and
-// each step that it came to, from when to when. All of it is in the run's events; nothing is read out of their text.
+// What the page shows of a run besides its result (decision 49): who asked for it, how it ended in the agent's words, each
+// step that it came to, from when to when, and its scripts' summary of it. Nothing is read out of the events' text.
 
 // StepRun is a step that a run came to.
 type StepRun struct {
@@ -89,6 +90,13 @@ func (st *SQLStore) Detail(runs []RunInfo) error {
 			!errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
+		if r.Summary, err = st.summary(r.Agent, r.Run); err != nil {
+			return err
+		}
+		if err := st.db.QueryRow(`SELECT taken, over FROM leases WHERE agent = ? AND run = ?`, r.Agent, r.Run).Scan(&r.LeaseTaken, &r.LeaseOver); err != nil &&
+			!errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
 		if r.Result == "" {
 			continue
 		}
@@ -98,6 +106,60 @@ func (st *SQLStore) Detail(runs []RunInfo) error {
 		}
 	}
 	return nil
+}
+
+// The lease of a group in its members' runs, as the agents tell it: for the group's page, and for when a member was last
+// out. Who has it now is the agents' own word (decision 48).
+const leasesSchema = `
+CREATE TABLE IF NOT EXISTS leases (
+	agent TEXT NOT NULL,
+	run   TEXT NOT NULL,
+	taken INTEGER NOT NULL DEFAULT 0, -- when the run got it; 0 if it was an earlier run's, or root's
+	over  INTEGER NOT NULL DEFAULT 0, -- when the run ended it; 0 if the machine kept it
+	PRIMARY KEY (agent, run)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS leases_over ON leases (agent, over);
+`
+
+// newLease is what a batch of a run's messages says of the lease. A run that asks for it again, as after a restart, has had
+// it since the first time.
+type newLease struct{ taken, over int64 }
+
+func (n *newLease) add(at int64, says string) {
+	switch {
+	case says == link.LeaseTaken && n.taken == 0:
+		n.taken = at
+	case says == link.LeaseOver:
+		n.over = at
+	}
+}
+
+func addLease(tx *sql.Tx, agent, run string, n newLease) error {
+	if n == (newLease{}) {
+		return nil
+	}
+	_, err := tx.Exec(`INSERT INTO leases (agent, run, taken, over) VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET
+		taken = CASE taken WHEN 0 THEN excluded.taken ELSE taken END, over = max(over, excluded.over)`, agent, run, n.taken, n.over)
+	return err
+}
+
+// LastOut is when a lease of an agent's was last over, or 0.
+func (st *SQLStore) LastOut(agent string) (at int64, err error) {
+	err = st.db.QueryRow(`SELECT coalesce(max(over), 0) FROM leases WHERE agent = ?`, agent).Scan(&at)
+	return at, err
+}
+
+func (m *memoryStore) LastOut(agent string) (at int64, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for k, msgs := range m.runs {
+		for _, msg := range msgs {
+			if k[0] == agent && msg.GetEvent().GetLease() == link.LeaseOver {
+				at = max(at, msg.GetAtUnixMs())
+			}
+		}
+	}
+	return at, nil
 }
 
 // AllRuns are the runs of every agent, the latest first, at most limit.
@@ -124,6 +186,7 @@ func (m *memoryStore) Detail(runs []RunInfo) error {
 	for i := range runs {
 		r := &runs[i]
 		var events []runEvent
+		var lease newLease
 		for n, msg := range m.runs[[2]string{r.Agent, r.Run}] {
 			e, ok := msg.GetMsg().(*upkeepv1.RunMsg_Event)
 			if !ok {
@@ -135,14 +198,21 @@ func (m *memoryStore) Detail(runs []RunInfo) error {
 			if e.Event.GetResult() != "" {
 				r.Text = e.Event.GetText()
 			}
+			lease.add(msg.GetAtUnixMs(), e.Event.GetLease())
 			if len(events) == maxRunEvents {
 				continue
 			}
 			events = append(events, runEvent{msg.GetAtUnixMs(), e.Event.GetStep(), e.Event.GetBad(), e.Event.GetResult() != ""})
 		}
+		r.LeaseTaken, r.LeaseOver = lease.taken, lease.over
 		r.Steps = stepsOf(events)
 		if last := len(r.Steps) - 1; last >= 0 && r.Steps[last].To == 0 {
 			r.Steps[last].To = r.Ended
+		}
+		for _, f := range factsOf(m.runs[[2]string{r.Agent, r.Run}]) {
+			if v := cmp.Or(f.After, f.Before); f.Key == summaryKey {
+				r.Summary = v.Value
+			}
 		}
 	}
 	return nil

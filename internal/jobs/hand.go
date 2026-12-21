@@ -55,6 +55,9 @@ func (r *Run) byHand(now time.Time) {
 
 const seeLease = "To see whether the machine has the lease: sudo upkeep lease"
 
+// leaseOver is what a run says once the machine doesn't have the lease any more.
+const leaseOver = "the lease is over, and another member can have it"
+
 // handVerdict is what the last event of such a run says.
 func (r *Run) handVerdict() string {
 	const keeps = ". The machine keeps the lease"
@@ -64,7 +67,7 @@ func (r *Run) handVerdict() string {
 	case r.Hand == Take && r.Result == Succeeded:
 		return "the machine has the lease, and no other member goes down for a job until it is over. When the machine is well again: sudo upkeep lease release"
 	case r.Result == Succeeded:
-		return "the lease is over, and another member can have it"
+		return leaseOver
 	case r.Hand == Take && r.Held: // it went down meanwhile, or had it before
 		return string(r.Result) + ": " + r.Why + ". " + seeLease
 	case r.Hand == Take:

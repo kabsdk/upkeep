@@ -109,10 +109,10 @@ func TestAgentStatus(t *testing.T) {
 	// says gives a report, and waits until the server has it.
 	says := func(f *fake, name string, st *upkeepv1.AgentStatus) {
 		t.Helper()
+		was := pp.srv.statusFor(name)
 		f.give(t, statusMsg(st))
 		deadline := time.Now().Add(5 * time.Second)
-		for pp.srv.statusFor(name) == nil || pp.srv.statusFor(name).rebooting != st.GetRebootingSinceMs() ||
-			len(pp.srv.statusFor(name).blocked) != len(st.GetBlocked()) {
+		for pp.srv.statusFor(name) == was {
 			if time.Now().After(deadline) {
 				t.Fatalf("the server doesn't have %s's report", name)
 			}

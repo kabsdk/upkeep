@@ -2,10 +2,12 @@ package jobs
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/kabsdk/upkeep/internal/link"
 	"github.com/kabsdk/upkeep/internal/runner"
 )
 
@@ -24,6 +26,16 @@ type Event struct {
 	Unblocks *runner.RunID
 	// The run that blocks the agent now that this one has unblocked it from another.
 	StillBlocks *runner.RunID
+	// The facts that the step has just reported.
+	Facts []FactNews
+	// link.LeaseTaken when the run has got the group's lease, and link.LeaseOver when the machine doesn't have it any more.
+	Lease string
+}
+
+// FactNews is a fact that a step has just reported, and whether it is one from before the first step that needs the lease.
+type FactNews struct {
+	Key, Value string
+	Before     bool
 }
 
 // ThenUnblock is what to do once a run has blocked the agent.
@@ -41,6 +53,7 @@ type Watcher interface {
 func (r *Run) snapshot() *Run {
 	was := *r
 	was.Steps, was.told = slices.Clone(r.Steps), nil
+	was.Facts.Before, was.Facts.After = maps.Clone(r.Facts.Before), maps.Clone(r.Facts.After)
 	return &was
 }
 
@@ -60,6 +73,22 @@ func (r *Run) news(now time.Time) []Event {
 		}
 		add("", false, "aborted by %s%s", r.AbortedBy, finishes)
 		all[0].By = r.AbortedBy
+	}
+	// Before what became of the step: they are of its time.
+	for _, f := range r.Facts.since(was.Facts) {
+		if last := len(all) - 1; last < 0 || all[last].Facts == nil || all[last].Step != f.step {
+			add(f.step, false, "")
+		}
+		e := &all[len(all)-1]
+		e.Facts = append(e.Facts, f.FactNews)
+	}
+	for i, e := range all {
+		if e.Facts != nil {
+			all[i].Text = "step " + e.Step + " reported " + showFacts(e.Facts)
+		}
+	}
+	if d := r.Facts.Dropped; d != "" && was.Facts.Dropped == "" {
+		add("", false, "not every fact was kept: %s", d)
 	}
 	for i, rec := range r.Steps {
 		name := r.Plan.Steps[i].Name
@@ -97,7 +126,7 @@ func (r *Run) news(now time.Time) []Event {
 		if r.Phase != Forward {
 			what += ", " + string(r.Phase)
 		}
-		add(s.Name, false, "%s: command %02d, %s", what, r.Command, showArgv(s.Run[r.Next]))
+		add(s.Name, false, "%s: command %02d, %s", what, r.Command, ShowArgv(s.Run[r.Next]))
 	}
 	return all
 }
@@ -128,6 +157,9 @@ func (r *Run) verdict(now time.Time, left *Block) Event {
 	e := Event{Run: r.ID, At: now, Result: r.Result, Bad: r.Result == Failed || r.Result == Blocked, Unblocks: r.Unblocks}
 	if r.Hand != "" {
 		e.Text = r.handVerdict()
+		if r.Hand == Release && r.Result == Succeeded {
+			e.Lease = link.LeaseOver
+		}
 		return e
 	}
 	e.Text = fmt.Sprintf("%s after %s%s", r.Result, show(r.Ended.Sub(r.Started)), WithWarning(r.warned()))

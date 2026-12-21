@@ -92,6 +92,23 @@ type RunMsg struct {
 	By      string `json:"by,omitempty"`
 	// On each event of a run of upkeep unblock: the run that blocked the agent.
 	Unblocks string `json:"unblocks,omitempty"`
+	// The facts that the step has just reported.
+	Facts []Fact `json:"facts,omitempty"`
+	// LeaseTaken when the run has got the group's lease, and LeaseOver when the machine doesn't have it any more.
+	Lease string `json:"lease,omitempty"`
+}
+
+// What a RunMsg says of the group's lease.
+const (
+	LeaseTaken = "taken"
+	LeaseOver  = "over"
+)
+
+// Fact is a value that a step reported: before the first step that needs the lease, or from then on (decision 22).
+type Fact struct {
+	Key    string `json:"key"`
+	Value  string `json:"value"`
+	Before bool   `json:"before,omitempty"`
 }
 
 // The longest each part of a request or an abort may be, in bytes.
@@ -130,6 +147,11 @@ const (
 	MaxConfigMembers = 256
 	MaxConfigJobs    = 256
 	MaxConfigSteps   = 1024
+	// Of the config file, and of the group's checks together, in bytes.
+	MaxConfigFile   = 64 << 10
+	MaxConfigChecks = 8 << 10
+	// And the most of those commands.
+	MaxConfigCheckLines = 64
 )
 
 // AgentConfig is what the server may know of the agent's config, to show it and to time its schedules: its group, the
@@ -141,6 +163,11 @@ type AgentConfig struct {
 	BootTimeout time.Duration `json:"boot_timeout"`
 	TimeZone    string        `json:"time_zone,omitempty"`
 	TooMany     bool          `json:"too_many,omitempty"` // more jobs, steps or members than it tells; nothing else is set
+	// For the server's page to show, and nothing else (decision 50): the config file's text, unless it is too long, and what
+	// the group's members check, each command as the job log shows it.
+	File        string   `json:"file,omitempty"`
+	PeerCheck   []string `json:"peer_check,omitempty"`
+	SharedCheck []string `json:"shared_check,omitempty"`
 }
 
 // JobInfo is one of the agent's jobs, as far as the server's schedules need it.

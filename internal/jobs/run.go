@@ -139,12 +139,13 @@ type Run struct {
 	Steps []StepRecord `json:"steps"` // what became of each step
 	Facts Facts        `json:"facts"`
 
-	group   group
-	checked time.Time                  // when the checks of its guard passed in this process, or those before a reboot; zero if they haven't
-	limit   func(now time.Time) string // why the machine may not reboot now, or nothing if it may
-	begun   bool                       // the running command, or the reboot, may have been started; if not, it can still be taken back
-	back    time.Time                  // when the agent took the run up again after it was away; zero if it wasn't
-	told    *Run                       // the run as the last event told it: see news
+	group    group
+	checked  time.Time                  // when the checks of its guard passed in this process, or those before a reboot; zero if they haven't
+	limit    func(now time.Time) string // why the machine may not reboot now, or nothing if it may
+	begun    bool                       // the running command, or the reboot, may have been started; if not, it can still be taken back
+	gaveBack bool                       // the machine doesn't have the lease any more, and that isn't told yet
+	back     time.Time                  // when the agent took the run up again after it was away; zero if it wasn't
+	told     *Run                       // the run as the last event told it: see news
 }
 
 // StepRecord is what became of a step. One that ran again to put things back tells about that time.
@@ -519,7 +520,7 @@ func (r *Run) at(code int, note string) string {
 // ending says which command ended how: "command 04, /usr/libexec/upkeep/checks/tcp 127.0.0.1:636: exit code 1". Its number
 // is in the name of the file with its output.
 func ending(number int, argv []string, timeout string, code int, note string) string {
-	s := fmt.Sprintf("command %02d, %s: ", number, showArgv(argv))
+	s := fmt.Sprintf("command %02d, %s: ", number, ShowArgv(argv))
 	switch {
 	case code < 0 && note == runner.NoteTimedOut:
 		return s + "timed out; " + timeout
@@ -565,9 +566,9 @@ func show(d time.Duration) string {
 	return agentconfig.Duration{Duration: d.Round(time.Second)}.String()
 }
 
-// showArgv is a command as a person reads it. The config shows it to everybody who may see the agent, so it holds no
+// ShowArgv is a command as a person reads it. The config shows it to everybody who may see the agent, so it holds no
 // secrets.
-func showArgv(argv []string) string {
+func ShowArgv(argv []string) string {
 	var parts []string
 	for _, a := range argv {
 		if a == "" || strings.ContainsFunc(a, func(c rune) bool { return unicode.IsSpace(c) || !unicode.IsPrint(c) }) {

@@ -225,6 +225,9 @@ func TestGroup(t *testing.T) {
 		one.Wait()
 		one.ended(id, Succeeded, "", k3sInGroup)
 		one.has("")
+		if told := one.seen.told(); strings.Count(told, leaseOver) != 1 || !strings.Contains(told, "k3s-1: "+leaseOver+"\nk3s-1: succeeded after ") {
+			t.Errorf("it told, of the lease's end:\n%s", told)
+		}
 		time.Sleep(time.Second)
 		if v := two.Member().View(); len(v.Notes) > 0 {
 			t.Errorf("app02 still knows of %+v", v.Notes)
@@ -233,6 +236,56 @@ func TestGroup(t *testing.T) {
 		two.Wait()
 		two.ended(other, Succeeded, "", "pre-check pre-check pre-check pre-check peer app01 shared patch post-check shared")
 	})
+}
+
+// A run says when it has got the lease, and when the machine doesn't have it any more, which may be in another run.
+func TestGroupTellsOfTheLease(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		does func(t *testing.T, n *network, one *member)
+		want string
+	}{
+		{"a check of another member fails", func(t *testing.T, _ *network, one *member) {
+			one.cmds.set(func(f *fakeCommands) { f.exits["peer app03"] = []int{1} })
+			one.start("k3s")
+			one.Wait()
+		}, "k3s-1 taken, k3s-1 over"},
+		{"another member has it", func(t *testing.T, n *network, one *member) {
+			n.all[1].hand(n.all[1].Take, Succeeded, handTaken)
+			one.start("k3s")
+			one.Wait()
+		}, ""},
+		{"it is blocked, and unblocked at the second try", func(t *testing.T, _ *network, one *member) {
+			one.cmds.set(func(f *fakeCommands) { f.exits["post-check"] = []int{1, 1, 1, 1, 1, 1} })
+			one.start("k3s")
+			one.Wait()
+			if _, err := one.Unblock("root", here); err != nil {
+				t.Fatal(err)
+			}
+			one.Wait()
+			one.has("for k3s #1")
+			one.cmds.set(func(f *fakeCommands) { clear(f.exits) })
+			one.unblocks(t)
+		}, "k3s-1 taken, k3s-3 over"},
+		{"by hand", func(t *testing.T, _ *network, one *member) {
+			one.hand(one.Take, Succeeded, handTaken)
+			one.hand(one.Release, Succeeded, handReleased)
+			if told := one.seen.told(); strings.Count(told, leaseOver) != 1 {
+				t.Errorf("it told:\n%s", told)
+			}
+		}, "lease-1 taken, lease-2 over"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n := newGroup(t, 3)
+				defer n.down()
+				c.does(t, n, n.all[0])
+				if got := n.all[0].seen.leases(); got != c.want {
+					t.Errorf("it told of the lease: %q, want %q\n%s", got, c.want, n.all[0].seen.told())
+				}
+			})
+		})
+	}
 }
 
 // Both ask at once. The one that comes first in the group's members gets the lease.

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
+	"github.com/kabsdk/upkeep/internal/link"
 )
 
 func goodConfig() *upkeepv1.AgentConfig {
@@ -37,6 +38,16 @@ func TestAgentConfig(t *testing.T) {
 	if want := []JobStep{{Name: "pre-check"}, {Name: "patch", Lease: true}, {Name: "reboot", Lease: true, Reboot: "if_requested"}}; !slices.Equal(c.job("patch").Steps, want) ||
 		c.job("find-updates").Steps != nil {
 		t.Errorf("steps %+v", c.Jobs)
+	}
+	// The file and the checks are only shown: what a page can't show is a ?, and what is too long is left out.
+	c2 := goodConfig()
+	c2.File, c2.PeerCheck, c2.SharedCheck = "version: 1\n# \u202eæ\x1b[0m\n", []string{"/x/tcp {member}"}, []string{"/x/https\n"}
+	if c, err := agentConfig(c2, "", now); err != nil || c.File != "version: 1\n# ?æ?[0m\n" || !slices.Equal(c.PeerCheck, c2.PeerCheck) || len(c.SharedCheck) != 1 {
+		t.Errorf("the file and the checks: %+v, %v", c, err)
+	}
+	c2.File, c2.PeerCheck = strings.Repeat("a", link.MaxConfigFile+1), []string{strings.Repeat("b", link.MaxConfigChecks+1)}
+	if c, err := agentConfig(c2, "", now); err != nil || c.File != "" || c.PeerCheck != nil || c.SharedCheck != nil || c.Group != "lb" {
+		t.Errorf("a file and checks that are too long: %+v, %v", c, err)
 	}
 	if c, err := agentConfig(nil, "v1.1", now); c != nil || err != nil {
 		t.Errorf("an older agent: %v, %v", c, err)

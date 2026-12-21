@@ -27,6 +27,11 @@ type AgentConfig struct {
 	TimeZone    string    `json:"time_zone,omitempty"`
 	Version     string    `json:"version,omitempty"` // the agent's, as its Hello says
 	Heard       int64     `json:"heard"`             // Unix milliseconds of that Hello
+	// To show, and nothing else (decision 50): the config file as it is on the machine, unless it is too long, and what the
+	// group's members check, each command on a line.
+	File        string   `json:"file,omitempty"`
+	PeerCheck   []string `json:"peer_check,omitempty"`
+	SharedCheck []string `json:"shared_check,omitempty"`
 }
 
 // JobInfo is one of an agent's jobs, as far as schedules need it.
@@ -129,6 +134,17 @@ func agentConfig(c *upkeepv1.AgentConfig, version string, now time.Time) (*Agent
 		return nil, errors.New("a boot_timeout that isn't one")
 	}
 	out.BootTimeout = Duration(bt)
+	if f := c.GetFile(); len(f) <= link.MaxConfigFile {
+		out.File = shown(f, link.MaxConfigFile)
+	}
+	size := 0
+	for _, line := range slices.Concat(c.GetPeerCheck(), c.GetSharedCheck()) {
+		size += len(line)
+	}
+	if size <= link.MaxConfigChecks && len(c.GetPeerCheck())+len(c.GetSharedCheck()) <= link.MaxConfigCheckLines {
+		line := func(s string) string { return shown(s, link.MaxConfigChecks) }
+		out.PeerCheck, out.SharedCheck = mapped(c.GetPeerCheck(), line), mapped(c.GetSharedCheck(), line)
+	}
 	steps := 0
 	for _, j := range c.GetJobs() {
 		mi, err := duration(j.GetRemoteMinIntervalMs())
@@ -161,6 +177,13 @@ func agentConfig(c *upkeepv1.AgentConfig, version string, now time.Time) (*Agent
 		out.Jobs = append(out.Jobs, job)
 	}
 	return out, nil
+}
+
+func mapped(all []string, f func(string) string) (out []string) {
+	for _, s := range all {
+		out = append(out, f(s))
+	}
+	return out
 }
 
 // duration is a number of milliseconds, of any length that a time.Duration holds.

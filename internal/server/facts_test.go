@@ -1,0 +1,301 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
+)
+
+// reported is an event of a step that reports facts: key=value, with a < before the key for one from before.
+func reported(at int64, step string, facts ...string) *upkeepv1.RunMsg {
+	m := stepEvent(at, step, "step "+step+" reported something", false)
+	for _, f := range facts {
+		k, v, _ := strings.Cut(f, "=")
+		k, before := strings.CutPrefix(k, "<")
+		m.GetEvent().Facts = append(m.GetEvent().Facts, &upkeepv1.Fact{Key: k, Value: v, Before: before})
+	}
+	return m
+}
+
+func TestFacts(t *testing.T) {
+	for _, s := range bothStores(t) {
+		add := func(agent, run string, first uint64, msgs ...*upkeepv1.RunMsg) {
+			t.Helper()
+			if _, err := s.Add(agent, run, first, msgs); err != nil {
+				t.Fatal(err)
+			}
+		}
+		add("a.example.com", "patch-1", 1, event(10, "started", ""), reported(11, "pre-check", "<pending=9", "<kernel=5.14.1", "<summary=9 pending"),
+			reported(20, "patch", "installed=9", "pending=3", "summary=9 installed"), reported(30, "post-check", "pending=0", "kernel=5.14.1"), event(31, "done", "succeeded"))
+		add("a.example.com", "patch-1", 2, reported(11, "pre-check", "<pending=1000")) // again: it is kept as it was
+		add("a.example.com", "check-7", 1, reported(40, "check", "pending=2"))
+		add("a.example.com", "late-1", 1, reported(15, "check", "pending=5", "disk=80")) // sent late: an older value
+		add("b.example.com", "patch-1", 1, event(5, "started", ""), reported(6, "pre-check", "<summary=only before"))
+
+		facts, err := s.Facts("a.example.com", "patch-1")
+		want := []RunFact{{"installed", nil, &FactValue{"9", "patch"}}, {"kernel", &FactValue{"5.14.1", "pre-check"}, &FactValue{"5.14.1", "post-check"}},
+			{"pending", &FactValue{"9", "pre-check"}, &FactValue{"0", "post-check"}}, {"summary", &FactValue{"9 pending", "pre-check"}, &FactValue{"9 installed", "patch"}}}
+		if err != nil || !reflect.DeepEqual(facts, want) {
+			got, _ := json.Marshal(facts)
+			t.Errorf("%T: the run's facts are %s, %v", s, got, err)
+		}
+		latest, err := s.LatestFacts("a.example.com")
+		if want := []AgentFact{{"disk", "80", "late-1", "check", 15}, {"installed", "9", "patch-1", "patch", 20}, {"kernel", "5.14.1", "patch-1", "post-check", 30},
+			{"pending", "2", "check-7", "check", 40}, {"summary", "9 installed", "patch-1", "patch", 20}}; err != nil || len(latest) != 1 || !reflect.DeepEqual(latest["a.example.com"], want) {
+			t.Errorf("%T: the latest facts are %+v, %v", s, latest, err)
+		}
+		if all, err := s.LatestFacts(""); err != nil || len(all) != 2 || len(all["b.example.com"]) != 1 {
+			t.Errorf("%T: every agent's facts are %+v, %v", s, all, err)
+		}
+		runs := []RunInfo{{Agent: "a.example.com", Run: "patch-1"}, {Agent: "b.example.com", Run: "patch-1"}, {Agent: "a.example.com", Run: "check-7"}}
+		if err := s.Detail(runs); err != nil || runs[0].Summary != "9 installed" || runs[1].Summary != "only before" || runs[2].Summary != "" {
+			t.Errorf("%T: the summaries are %+v, %v", s, runs, err)
+		}
+
+		// An agent in the wrong hands: as many as an agent keeps of a run, and not without end over its runs.
+		for run := range 6 {
+			var many []string
+			for i := range 70 {
+				many = append(many, fmt.Sprintf("r%d.k%d=x", run, i))
+			}
+			add("c.example.com", fmt.Sprintf("patch-%d", run+1), 1, reported(int64(run), "patch", many...))
+		}
+		if facts, err := s.Facts("c.example.com", "patch-1"); err != nil || len(facts) != maxRunFacts {
+			t.Errorf("%T: %d facts of a run with 70, %v", s, len(facts), err)
+		}
+		if latest, err := s.LatestFacts("c.example.com"); err != nil || len(latest["c.example.com"]) > 6*70 {
+			t.Errorf("%T: %d facts, %v", s, len(latest["c.example.com"]), err)
+		} else if _, disk := s.(*SQLStore); disk && len(latest["c.example.com"]) != maxAgentFacts {
+			t.Errorf("%d facts of an agent are kept, not %d", len(latest["c.example.com"]), maxAgentFacts)
+		}
+	}
+}
+
+// What an agent wouldn't send as a fact isn't kept, and the rest is.
+func TestTidyFacts(t *testing.T) {
+	m := reported(1, "patch", "a=1", "B=2", "=3", "c=\x1b[31m", "d="+strings.Repeat("x", maxFactValue+1), "e=x\xff", "f=two\nlines", "g=")
+	m.GetEvent().Facts = append(m.GetEvent().Facts, nil)
+	tidy(m, time.UnixMilli(2))
+	var got []string
+	for _, f := range m.GetEvent().GetFacts() {
+		got = append(got, f.Key+"="+f.Value)
+	}
+	if strings.Join(got, " ") != "a=1 g=" {
+		t.Errorf("%q are left", got)
+	}
+}
+
+func TestFactsAPI(t *testing.T) {
+	pp := newPeople(t, "a.example.com", "b.example.com")
+	pp.srv.store.Add("a.example.com", "patch-1", 1, []*upkeepv1.RunMsg{reported(11, "pre-check", "<pending=9"), reported(20, "patch", "pending=0")})
+	for _, c := range []struct {
+		path string
+		code int
+		body string
+	}{
+		{"/api/v1/agents/a.example.com/facts", 200, `{"facts":[{"key":"pending","value":"0","run":"patch-1","step":"patch","at":20}]}`},
+		{"/api/v1/agents/b.example.com/facts", 200, `{"facts":[]}`},
+		{"/api/v1/agents/c.example.com/facts", 404, `isn't in the Upkeep server's list`},
+		{"/api/v1/agents/a.example.com/runs/patch-1/facts", 200, `{"facts":[{"key":"pending","before":{"value":"9","step":"pre-check"},"after":{"value":"0","step":"patch"}}]}`},
+		{"/api/v1/agents/a.example.com/runs/patch-2/facts", 404, `has no run patch-2 of a.example.com`},
+		{"/api/v1/facts", 200, `{"agents":{"a.example.com":{"pending":"0"}}}`},
+	} {
+		resp, body := pp.get("GET", c.path, "op-token")
+		if resp.StatusCode != c.code || !strings.Contains(body, c.body) {
+			t.Errorf("%s: %d %s", c.path, resp.StatusCode, body)
+		}
+		if resp, _ := pp.get("GET", c.path, ""); resp.StatusCode != http.StatusUnauthorized {
+			t.Errorf("%s without a token: %d", c.path, resp.StatusCode)
+		}
+	}
+}
+
+func TestFindOutput(t *testing.T) {
+	for _, s := range bothStores(t) {
+		for i := range 250 {
+			text := "nothing here"
+			if i%50 == 0 {
+				text = fmt.Sprintf("  Upgrading   : OpenSSL-libs-3.2.%d 50%% done", i)
+			}
+			s.Add("a.example.com", fmt.Sprintf("patch-%d", i+1), 1, []*upkeepv1.RunMsg{event(int64(i), "started, openssl", ""), line(int64(i), 1, text), line(int64(i), 1, "Complete!")})
+		}
+		for _, c := range []struct {
+			text  string
+			limit int
+			want  string
+		}{
+			{"openssl", 10, "patch-201 patch-151 patch-101"}, {"openssl", 2, "patch-201 patch-151"}, {"50% D", 1, "patch-201"}, {"_pen", 10, ""}, {"Complete", 1, "patch-250"},
+		} {
+			found, err := s.FindOutput(t.Context(), c.text, c.limit)
+			var got []string
+			for _, f := range found.Runs {
+				got = append(got, f.Run)
+			}
+			if err != nil || found.Cut || found.Back != 0 || strings.Join(got, " ") != c.want {
+				t.Errorf("%T: %q is in %v, %+v, %v; want %s", s, c.text, got, found, err, c.want)
+			}
+		}
+		if found, _ := s.FindOutput(t.Context(), "openssl", 1); len(found.Runs) != 1 || found.Runs[0].Text != "Upgrading : OpenSSL-libs-3.2.200 50% done" || found.Runs[0].Job != "patch" {
+			t.Errorf("%T: %+v", s, found)
+		}
+		// The runs of one agent don't hide another's.
+		s.Add("b.example.com", "patch-1", 1, []*upkeepv1.RunMsg{event(1, "started", ""), line(1, 1, "openssl, long ago")})
+		if found, _ := s.FindOutput(t.Context(), "openssl", 8); len(found.Runs) != foundOfOne+1 || found.Runs[foundOfOne].Agent != "b.example.com" {
+			t.Errorf("%T: %+v", s, found)
+		}
+	}
+	// When the time is up, it says so, and that isn't an error. Here it hasn't looked in any run yet.
+	st := bothStores(t)[0].(*SQLStore)
+	st.Add("a.example.com", "patch-1", 1, []*upkeepv1.RunMsg{event(7, "started", "")})
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if found, err := st.FindOutput(ctx, "x", 1); err != nil || found.Runs != nil || !found.Cut || found.Back != 0 {
+		t.Errorf("%+v, %v", found, err)
+	}
+	if got := around(strings.Repeat("ø", 500)+"needle"+strings.Repeat("ø", 500), "needle"); !strings.Contains(got, "needle") || len(got) > foundText || strings.Contains(got, "?") {
+		t.Errorf("%d bytes: %s", len(got), got)
+	}
+}
+
+// The search reads through a connection that can't write.
+func TestLookOnly(t *testing.T) {
+	st, err := OpenStore(filepath.Join(t.TempDir(), DBFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.look.Exec(`DELETE FROM runs`); err == nil {
+		t.Error("it writes")
+	}
+}
+
+func TestFindAPI(t *testing.T) {
+	pp := newPeople(t, "a.example.com")
+	pp.srv.store.Add("a.example.com", "patch-1", 1, []*upkeepv1.RunMsg{event(7, "started", ""), line(8, 1, "Upgrading: openssl")})
+	for _, c := range []struct {
+		q    string
+		code int
+		body string
+	}{
+		{"open", 200, `{"runs":[{"agent":"a.example.com","run":"patch-1","job":"patch","started":7,"text":"Upgrading: openssl"}]}`},
+		{"nope", 200, `{"runs":[]}`}, {"ab", 400, "of 3 to 200 bytes"}, {strings.Repeat("x", 201), 400, "of 3 to 200 bytes"},
+	} {
+		if resp, body := pp.get("GET", "/api/v1/find?q="+c.q, "op-token"); resp.StatusCode != c.code || !strings.Contains(body, c.body) {
+			t.Errorf("%s: %d %s", c.q, resp.StatusCode, body)
+		}
+	}
+}
+
+// All agents connect after the server's start, which is one line in the feed, and so is an agent that restarts.
+func TestCameAndWent(t *testing.T) {
+	pp := newPeople(t, "a.example.com", "b.example.com")
+	s := pp.srv
+	feed := func(query string) (texts []string) {
+		t.Helper()
+		var got struct{ Entries []Entry }
+		_, body := pp.get("GET", "/api/v1/activity"+query, "op-token")
+		if err := json.Unmarshal([]byte(body), &got); err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range got.Entries {
+			texts = append(texts, strings.TrimSpace(e.Agent+" "+e.Text))
+		}
+		return texts
+	}
+	if e, ok := s.allCame(); ok {
+		t.Errorf("nobody has connected, and it says %q", e.Text)
+	}
+	went := func(a, text string) {
+		s.mu.Lock()
+		s.gone[a] = s.now()
+		s.mu.Unlock()
+		s.noteConnection(Entry{Agent: a, Text: text})
+	}
+	s.noteCame("a.example.com", "boot-1", "1.0")
+	pp.wait(3 * time.Second)
+	s.noteCame("b.example.com", "boot-1", "1.0")
+	if e, ok := s.allCame(); !ok || e.Text != "all 2 agents connected within 3s of the server's start" {
+		t.Errorf("all have connected: %q, %v", e.Text, ok)
+	}
+	if got := feed(""); got != nil {
+		t.Errorf("after the start, the feed has %q", got)
+	}
+	if got := feed("?agent=a.example.com&kind=connection"); !reflect.DeepEqual(got, []string{"a.example.com connected, version 1.0"}) {
+		t.Errorf("the agent's feed has %q", got)
+	}
+	pp.wait(10 * time.Second)
+	went("a.example.com", "disconnected") // its agent restarts, with a new version
+	pp.wait(2 * time.Second)
+	s.noteCame("a.example.com", "boot-1", "1.1")
+	pp.wait(time.Hour)
+	went("a.example.com", "went down for its reboot")
+	pp.wait(3 * time.Minute)
+	s.noteCame("a.example.com", "boot-2", "1.1")
+	went("b.example.com", "disconnected")
+	want := []string{"b.example.com disconnected", "a.example.com back after a reboot, away for 3m0s", "a.example.com went down for its reboot", "a.example.com reconnected after 2s, version 1.1"}
+	got := feed("?kind=connection")
+	if len(got) > 1 && strings.HasPrefix(got[0], "a.") { // at the same time
+		got[0], got[1] = got[1], got[0]
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("the feed has %q, want %q", got, want)
+	}
+	// The agent's own feed has each, and so does the feed of all once there is a reason.
+	if got := feed("?agent=a.example.com&kind=connection"); len(got) != 5 || got[3] != "a.example.com disconnected" {
+		t.Errorf("the agent's feed has %q", got)
+	}
+	went("a.example.com", "disconnected: its certificate is revoked")
+	pp.wait(5 * time.Second)
+	s.noteCame("a.example.com", "boot-2", "1.1")
+	if got := feed("?kind=connection")[:2]; !reflect.DeepEqual(got, []string{"a.example.com reconnected after 5s, version 1.1", "a.example.com disconnected: its certificate is revoked"}) {
+		t.Errorf("the feed has %q", got)
+	}
+	// A new stream takes the place of one that the server thought was well, long after the agent was last away.
+	pp.wait(90 * time.Hour)
+	s.noteCame("a.example.com", "boot-2", "1.1")
+	pp.wait(time.Hour)
+	s.noteCame("a.example.com", "boot-3", "1.1")
+	if got := feed("?kind=connection")[:2]; !reflect.DeepEqual(got, []string{"a.example.com back after a reboot, before the server knew that it was away",
+		"a.example.com connected again, before the server knew that it was away, version 1.1"}) {
+		t.Errorf("the feed has %q", got)
+	}
+}
+
+func TestNotAllCame(t *testing.T) {
+	pp := newPeople(t, "a.example.com", "b.example.com", "c.example.com", "d.example.com", "e.example.com")
+	pp.srv.noteCame("b.example.com", "boot-1", "1.0")
+	pp.wait(startFor - time.Second)
+	if e, ok := pp.srv.allCame(); ok {
+		t.Errorf("too soon, and it says %q", e.Text)
+	}
+	pp.wait(time.Second)
+	if e, ok := pp.srv.allCame(); !ok || e.Text != "1 of 5 agents connected within 2m0s of the server's start, and not a.example.com, c.example.com, d.example.com and 1 more" {
+		t.Errorf("%q, %v", e.Text, ok)
+	}
+}
+
+// What an agent sends is written once a batch, however often it says it.
+func TestFactsOfABatch(t *testing.T) {
+	for _, s := range bothStores(t) {
+		var msgs []*upkeepv1.RunMsg
+		for i := range 1000 {
+			msgs = append(msgs, reported(int64(i), "pre-check", fmt.Sprintf("<n=%d", i), fmt.Sprintf("m=%d", i), fmt.Sprintf("k%d=x", i)))
+		}
+		if _, err := s.Add("a.example.com", "patch-1", 1, msgs); err != nil {
+			t.Fatal(err)
+		}
+		facts, err := s.Facts("a.example.com", "patch-1")
+		if err != nil || len(facts) != maxRunFacts || !slices.ContainsFunc(facts, func(f RunFact) bool { return f.Key == "n" && f.After == nil && f.Before.Value == "999" }) {
+			t.Errorf("%T: %d facts, %v", s, len(facts), err)
+		}
+	}
+}

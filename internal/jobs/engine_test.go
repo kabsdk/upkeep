@@ -279,6 +279,19 @@ func (s *seen) told() string {
 	return b.String()
 }
 
+// leases is what it heard of the group's lease, such as "k3s-1 taken, k3s-1 over".
+func (s *seen) leases() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var all []string
+	for _, v := range s.events {
+		if v.Lease != "" {
+			all = append(all, v.Run.String()+" "+v.Lease)
+		}
+	}
+	return strings.Join(all, ", ")
+}
+
 func newMachine(t *testing.T) *machine {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "upkeep")
@@ -1626,6 +1639,48 @@ func TestFacts(t *testing.T) {
 		if r.Facts.keys() != 0 || r.Facts.Dropped == "" {
 			t.Errorf("%d facts; %s", r.Facts.keys(), r.Facts.Dropped)
 		}
+	}
+}
+
+// What a step reports is told once, before what became of the step, and each step's facts by themselves.
+func TestFactsNews(t *testing.T) {
+	r := testRun(testConfig(t), "patch")
+	r.told = r.snapshot()
+	r.next(start)
+	say := func(text string, now time.Time) (all []string) {
+		path := filepath.Join(t.TempDir(), "01.facts")
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		r.report(path, now)
+		for _, e := range r.news(now) {
+			if e.Facts != nil {
+				all = append(all, fmt.Sprintf("%s: %s, %d of them, before: %v", e.Step, e.Text, len(e.Facts), e.Facts[0].Before))
+			} else if strings.Contains(e.Text, "fact") {
+				all = append(all, fmt.Sprintf("%v: %s", e.Bad, e.Text))
+			}
+		}
+		return all
+	}
+	first := r.Plan.Steps[r.Step].Name
+	if got, want := say("b=2\na=1\n", start), []string{first + ": step " + first + " reported a=1, b=2, 2 of them, before: true"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("%q, want %q", got, want)
+	}
+	if got := say("a=1\nb=2\n", start); got != nil {
+		t.Errorf("the same again: %q", got)
+	}
+	if got, want := say("a=1\nb=3\nB=1\nC=1\n", start), []string{first + ": step " + first + " reported b=3, 1 of them, before: true",
+		"false: not every fact was kept: command 01, line 3: a key is a lower-case letter, then up to 63 lower-case letters, digits, _ and ."}; !reflect.DeepEqual(got, want) {
+		t.Errorf("%q, want %q", got, want)
+	}
+	r.Step = r.Plan.LeaseFrom
+	if got, name := say("a=1\n", start), r.Plan.Steps[r.Step].Name; len(got) != 1 || got[0] != name+": step "+name+" reported a=1, 1 of them, before: false" {
+		t.Errorf("after: %q", got)
+	}
+	long := strings.Repeat("x", 250)
+	if got := showFacts([]FactNews{{Key: "a", Value: long}, {Key: "b", Value: long}, {Key: "c", Value: long}, {Key: "d", Value: long}, {Key: "e", Value: long}, {Key: "f", Value: long}}); len(got) > maxFactsText+20 ||
+		!strings.HasSuffix(got, ", and 2 more") {
+		t.Errorf("%d bytes: ...%s", len(got), got[len(got)-30:])
 	}
 }
 

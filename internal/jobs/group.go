@@ -12,6 +12,7 @@ import (
 	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/durable"
 	"github.com/kabsdk/upkeep/internal/lease"
+	"github.com/kabsdk/upkeep/internal/link"
 	"github.com/kabsdk/upkeep/internal/runner"
 )
 
@@ -343,7 +344,7 @@ func (e *Engine) getLease(ctx context.Context, r *Run) bool {
 			r.notNow(needsLease, "the machine has it for something else: see upkeep status", now)
 			return true
 		case v.Held:
-			e.tell(Event{Run: r.ID, At: now, Text: "every other member says yes to the lease"})
+			e.tell(Event{Run: r.ID, At: now, Text: "every other member says yes to the lease", Lease: link.LeaseTaken})
 			return true
 		case v.Refused != "":
 			r.notNow(needsLease, v.Refused, now)
@@ -460,7 +461,7 @@ func (e *Engine) checks(ctx context.Context, r *Run, all []check) (why string, o
 		if !e.insist(ctx, r.ID, func() error { return e.write(r) }, abort) {
 			return "", false
 		}
-		e.tell(Event{Run: r.ID, At: time.Now(), Text: fmt.Sprintf("%s: command %02d, %s", c.what, r.Command, showArgv(c.argv))})
+		e.tell(Event{Run: r.ID, At: time.Now(), Text: fmt.Sprintf("%s: command %02d, %s", c.what, r.Command, ShowArgv(c.argv))})
 		for r.AbortedBy == before {
 			e.waits("it runs " + c.what)
 			exit, err := e.command(ctx, r, runner.Command{Run: r.ID, N: r.Command, Step: r.Plan.Steps[r.Step].Name, Peer: c.peer, Argv: c.argv,
@@ -516,7 +517,11 @@ func (e *Engine) write(r *Run) error {
 	if r.Held || r.Guard == GuardLease || r.Unblocks != nil || r.Hand == Release { // for the last two, see over
 		return nil
 	}
-	return e.lease.Over(func(l lease.Lease) bool { return l.Run == r.ID && e.block() == nil })
+	v := e.lease.View()
+	err := e.lease.Over(func(l lease.Lease) bool { return l.Run == r.ID && e.block() == nil })
+	// One that never got the lease had nothing to give back.
+	r.gaveBack = r.gaveBack || err == nil && r.group.others && v.Mine != nil && v.Held && e.lease.View().Mine == nil
+	return err
 }
 
 // tidyLease is for an agent that has just started. If the machine has the lease and no run is going on, some run must have

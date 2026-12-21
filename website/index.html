@@ -375,7 +375,9 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
   <div class="sub" id="facts">
     <h3>Facts</h3>
     <p>A script may write <code>key=value</code> lines to the file in <code>$UPKEEP_FACTS</code>, such as
-      <code>updates.pending=12</code>. The UI shows each agent's latest facts with the run that reported them. Upkeep
+      <code>updates.pending=12</code>. The page shows each agent's latest facts with the run that reported them, and for
+      each run what a fact was before the first step that needs the lease and after, with what changed on top. When no
+      agent matches by name, the filter finds agents by their facts: <code>reboot.required=1</code>. Upkeep
       never interprets a fact, and a fact never changes what the agent does. The key <code>summary</code> is shown as
       the run's summary, quoted as the script's words.</p>
     <p class="muted">Keys match <code>[a-z][a-z0-9_.]{0,63}</code>, values are plain text of at most 256 bytes, and a
@@ -932,13 +934,14 @@ patch01$ sudo systemctl enable --now upkeep-server</code></pre>
       address exactly as it names itself, to the last slash. The groups are in the claim <code>groups</code>, unless
       <code>groups_claim</code> names another. Somebody in none of the groups can't sign in, and the page says which
       groups the provider said they are in. <code>check-config</code> and the server's log at start say whether people
-      can sign in. The page shows the agents, their jobs and each run's output, live, the groups, the schedules and what
-      happened, with a search from everywhere (<code>/</code>). It changes nothing yet: a session can only look, also an
+      can sign in. The page shows the agents, their jobs, facts and config, each run's output, live, the groups, the schedules
+      and what happened, with a search from everywhere (<code>/</code>), also in the output of old runs. Each agent's
+      config file is there as it is on the machine, for everybody who can sign in, so put no secret in it. It changes nothing yet: a session can only look, also an
       operator's, until the page asks for a second factor, so run and abort jobs, and change schedules, with
       <code>upkeepctl</code> and an API token. A session lasts 12 hours, and a restarted server signs everybody out.</p>
     <p>Each agent has one status, the first that is true: <b>lost</b>, or <i>never connected</i> until it has been once, or
       <b>down</b> while it reboots, until its <code>boot_timeout</code> has passed; <b>blocked</b>, with the run and why; <b>config differs</b>, when a group's
-      members don't agree who is in it; <b>running</b>; <b>certificate expires</b>, within 30 days;
+      members don't agree who is in it or what they check on each other, so that none of them gets the lease; <b>running</b>; <b>certificate expires</b>, within 30 days;
       <b>reboot pending</b>; <b>online</b>. The agent tells the server what only it knows, and the page and
       <code>upkeepctl agents</code> show it beside the status, also who has a group's lease and what the others wait for;
       for one that isn't connected, as it said last. When the server doesn't know what an agent says of itself, as from

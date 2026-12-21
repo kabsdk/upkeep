@@ -34,6 +34,8 @@ type Config struct {
 	Runs         Runs            `yaml:"runs"`
 	Group        *Group          `yaml:"group"`
 	Metrics      Metrics         `yaml:"metrics"`
+
+	Text string `yaml:"-"` // the file as it is, to show it: nothing is read from this again
 }
 
 // Server is the Upkeep server the agent dials.

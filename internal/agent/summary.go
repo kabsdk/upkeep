@@ -3,8 +3,10 @@ package agent
 import (
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
+	"github.com/kabsdk/upkeep/internal/jobs"
 	"github.com/kabsdk/upkeep/internal/link"
 	"github.com/kabsdk/upkeep/internal/zone"
 )
@@ -20,8 +22,15 @@ func summary(cfg *agentconfig.Config) *link.AgentConfig {
 		return &link.AgentConfig{Jobs: []link.JobInfo{}, TooMany: true}
 	}
 	s := &link.AgentConfig{Jobs: []link.JobInfo{}, BootTimeout: cfg.RebootLimit.BootTimeout.Duration, TimeZone: zone.Name()}
+	if len(cfg.Text) <= link.MaxConfigFile {
+		s.File = strings.ToValidUTF8(cfg.Text, "?")
+	}
 	if g := cfg.Group; g != nil {
 		s.Group, s.Members = g.Name, slices.Clone(g.Members)
+		if s.PeerCheck, s.SharedCheck = shown(g.PeerCheck), shown(g.SharedCheck); size(s.PeerCheck)+size(s.SharedCheck) > link.MaxConfigChecks ||
+			len(s.PeerCheck)+len(s.SharedCheck) > link.MaxConfigCheckLines {
+			s.PeerCheck, s.SharedCheck = nil, nil // the file has them, and so has the machine
+		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(cfg.Jobs)) {
 		j := cfg.Jobs[name]
@@ -37,4 +46,19 @@ func summary(cfg *agentconfig.Config) *link.AgentConfig {
 		s.Jobs = append(s.Jobs, info)
 	}
 	return s
+}
+
+// shown is each command as the job log shows it.
+func shown(commands agentconfig.Commands) (all []string) {
+	for _, c := range commands {
+		all = append(all, strings.ToValidUTF8(jobs.ShowArgv(c), "?"))
+	}
+	return all
+}
+
+func size(all []string) (n int) {
+	for _, s := range all {
+		n += len(s)
+	}
+	return n
 }

@@ -108,7 +108,7 @@ func TestRunsOnTheWire(t *testing.T) {
 	// upkeep-connect is cut off: the agent keeps what happens, and sends it when it is back.
 	o2.stop()
 	eventually(t, "cut off", func() bool { return w.Down() != "" })
-	o.Event(jobs.Event{Run: id, At: at, Step: "patch", Text: "step patch passed"})
+	o.Event(jobs.Event{Run: id, At: at, Step: "patch", Text: "step patch reported pending=0", Facts: []jobs.FactNews{{Key: "pending", Value: "0"}, {Key: "was", Value: "3", Before: true}}})
 	o.Event(jobs.Event{Run: id, At: at, Text: "patch #1 succeeded after 2m", Result: jobs.Succeeded})
 	time.Sleep(100 * time.Millisecond)
 	if has(5)() {
@@ -127,6 +127,11 @@ func TestRunsOnTheWire(t *testing.T) {
 	}
 	if e := got[4].Msg.GetEvent(); e.GetResult() != "succeeded" {
 		t.Errorf("message 5 = %v", got[4])
+	}
+	facts, err := store.Facts(m.name, id.String())
+	if err != nil || len(facts) != 2 || facts[0].Key != "pending" || facts[0].Before != nil || facts[0].After.Value != "0" || facts[0].After.Step != "patch" ||
+		facts[1].After != nil || facts[1].Before.Value != "3" {
+		t.Errorf("the facts are %+v, %v", facts, err)
 	}
 	if data, err := os.ReadFile(filepath.Join(runs, id.String(), ackedFile)); err != nil || string(data) != "5\n" {
 		t.Errorf("%s: %q, %v", ackedFile, data, err)

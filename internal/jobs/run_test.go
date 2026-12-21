@@ -1446,7 +1446,7 @@ func TestShowArgv(t *testing.T) {
 		`/say "two words" "" "a\nb" "\u202e" ø`: {"/say", "two words", "", "a\nb", "\u202e", "ø"},
 		"/" + strings.Repeat("ø", 199) + "…":    {"/" + strings.Repeat("ø", 300)},
 	} {
-		if got := showArgv(argv); got != want {
+		if got := ShowArgv(argv); got != want {
 			t.Errorf("%s, want %s", got, want)
 		}
 	}

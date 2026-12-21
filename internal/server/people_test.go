@@ -515,6 +515,14 @@ func TestGroupsDiffer(t *testing.T) {
 				`{"agent":"c.example.com"}]},{"name":"h","members":["d.example.com"]}]`},
 		{"a member that hasn't said", map[string]*AgentConfig{"a.example.com": {Group: "g", Members: abc}, "b.example.com": {Group: "g", Members: abc}},
 			`[{"name":"g","members":["a.example.com","b.example.com","c.example.com"]}]`},
+		{"their checks differ", map[string]*AgentConfig{"a.example.com": {Group: "g", Members: abc}, "b.example.com": {Group: "g", Members: abc, PeerCheck: []string{"/up {peer}"}},
+			"c.example.com": {Group: "g", Members: abc, File: "jobs: {}"}}, // an older agent, which says nothing of them, isn't the odd one
+			`[{"name":"g","members":["a.example.com","b.example.com","c.example.com"],"differ":[` +
+				`{"agent":"a.example.com","group":"g","members":["a.example.com","b.example.com","c.example.com"]},` +
+				`{"agent":"b.example.com","group":"g","members":["a.example.com","b.example.com","c.example.com"],"peer_check":["/up {peer}"]},` +
+				`{"agent":"c.example.com","group":"g","members":["a.example.com","b.example.com","c.example.com"]}]}]`},
+		{"an older agent says nothing of its checks", map[string]*AgentConfig{"a.example.com": {Group: "g", Members: abc}, "b.example.com": {Group: "g", Members: abc, PeerCheck: []string{"/up {peer}"}}},
+			`[{"name":"g","members":["a.example.com","b.example.com","c.example.com"]}]`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got, _ := json.Marshal(groupsOf(agents, c.said))

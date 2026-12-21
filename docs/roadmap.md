@@ -44,12 +44,13 @@ wrong. Only if that is clearly better than a playbook does the rest follow.
 | 12 | A page to look at | The list of agents and groups, a run with its output, live. It changes nothing yet. People sign in with OIDC, and a session can only look (decision 46). In the lab since 20 December 2026 |
 | 12b | The agent's state on the server | The agent tells the server the runs that block it, a reboot that waits, its part in the lease, that it reboots, and when its certificates expire, so the page and `upkeepctl agents` show the spec's statuses: lost, down, blocked, config differs, running, certificate expires, reboot pending, online (decision 47). In the lab since 20 December 2026, where a member that reboots with the lease shows as down |
 | 12c | The page as the mockup has it | The mockup's look and all of its pages that only look: search from every page, a job's steps and past runs, a group's board and past runs, Schedules with each one's runs as a grid and a time line, Activity, and the Upkeep server itself (decision 49). In the lab since 21 December 2026 |
+| 12d | Facts, and the rest that only looks | Facts reach the server with the run, and the page has them on the agent, the job and the run, before and after, and in the filter; the agent's config file as it is; what a group's members check on each other, the lease's log and a schedule run's; search in the output of old runs; one line in Activity for a reconnect or the server's restart (decision 50) |
 | 13 | Packages and install | `.rpm` and `.deb` packages with the programs, their units and users: `upkeep-agent`, `upkeep-server`, `upkeepctl` and `upkeep-ca`. Installing starts nothing, an upgrade restarts what runs, also when the agent's own job is what upgrades it, and removing keeps the config, the keys and what the agent knows (decision 48). Tested on AlmaLinux 9, Ubuntu 24.04 and Debian 13, and the container trial installs them. In the lab since 21 December 2026 |
 | 14 | The lab | The ldap group and the single machines: since 21 December 2026, each with its own nightly schedule, and the server's own machine too. Then k3s and Ceph as one group, and storage01 |
 
 ## Later
 
 The rest of the UI: the second factor, run now and abort, the schedule
-editor, facts before and after, search in a year of output. Revocation in
+editor. Revocation in
 full (decision 16), a repository with signed packages, publishing the
 documentation on GitHub Pages.

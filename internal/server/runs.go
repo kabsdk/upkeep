@@ -36,8 +36,17 @@ type Store interface {
 	LastRuns(agent string, results ...string) ([]RunInfo, error)
 	// AllRuns are the runs of every agent, the latest first, at most limit, each with its agent.
 	AllRuns(limit int) ([]RunInfo, error)
-	// Detail fills in who asked for each of the runs, how it ended, and its steps. Each has its agent.
+	// Detail fills in who asked for each of the runs, how it ended, its steps and its lease. Each has its agent.
 	Detail(runs []RunInfo) error
+	// LastOut is when a run of an agent's last ended a lease of its group, or 0.
+	LastOut(agent string) (int64, error)
+	// Facts are a run's facts, by their keys.
+	Facts(agent, run string) ([]RunFact, error)
+	// LatestFacts are the latest values of an agent's facts, or of every agent's if agent is "", by their keys.
+	LatestFacts(agent string) (map[string][]AgentFact, error)
+	// FindOutput finds the latest runs whose output has text in it, at most foundOfOne of an agent and limit in all, until
+	// ctx ends.
+	FindOutput(ctx context.Context, text string, limit int) (Search, error)
 
 	// LoadSchedules reads the latest document of schedules, each schedule's state, and the runs that hadn't ended.
 	LoadSchedules() (Document, map[string]*schedState, []*SchedRun, error)
@@ -91,6 +100,12 @@ type RunInfo struct {
 	By    string    `json:"by,omitempty"`
 	Text  string    `json:"text,omitempty"`
 	Steps []StepRun `json:"steps,omitempty"`
+	// What its scripts say of it, in the fact of that name.
+	Summary string `json:"summary,omitempty"`
+	// When it got its group's lease, and when it ended the lease, in Unix milliseconds, as the agent said it. A run that
+	// blocked its agent has no end, and the one that unblocked it has only that.
+	LeaseTaken int64 `json:"lease_taken,omitempty"`
+	LeaseOver  int64 `json:"lease_over,omitempty"`
 }
 
 // UseStore makes the server keep the runs' messages in st, which it does in memory if this isn't called before Serve.
@@ -283,6 +298,10 @@ func tidy(m *upkeepv1.RunMsg, now time.Time) {
 		return
 	}
 	e.Text, e.By = shown(e.Text, maxEventText), shown(e.By, maxEventBy)
+	if e.Lease != link.LeaseTaken && e.Lease != link.LeaseOver {
+		e.Lease = ""
+	}
+	tidyFacts(e)
 	if e.Step != "" && !stepName.MatchString(e.Step) {
 		e.Step = short(e.Step)
 	}

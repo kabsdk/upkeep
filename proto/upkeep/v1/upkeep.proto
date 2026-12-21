@@ -55,6 +55,11 @@ message AgentConfig {
   int64 boot_timeout_ms = 4;   // reboot_limit.boot_timeout
   string time_zone = 5;        // the machine's, such as Europe/Copenhagen, for its windows
   bool too_many = 6;           // it has more jobs, steps or members than it tells, and nothing else is set
+  // To show, and nothing else (decision 50). file is the config file as it is on the machine, empty if it is too long; the
+  // group's checks are each a command as the job log shows it.
+  string file = 7;
+  repeated string peer_check = 8;
+  repeated string shared_check = 9;
 }
 
 // One of the agent's jobs, as far as the server's schedules need it.
@@ -131,6 +136,19 @@ message RunEvent {
   string result = 4;
   string by = 5;
   string unblocks = 6;
+  repeated Fact facts = 7; // that the step has just reported; an older server ignores them
+  // "taken" when the run has got the group's lease, and "over" when the machine doesn't have it any more, which may be in
+  // another run: the one that unblocked the agent, or that gave the lease back. For the page only: the lease itself is
+  // between the members.
+  string lease = 8;
+}
+
+// A value that a step reported, such as updates.pending and 12. before is one from before the first step that needs the
+// lease, and the rest are from then on (decision 22). The server shows them, and decides nothing by them.
+message Fact {
+  string key = 1;
+  string value = 2;
+  bool before = 3;
 }
 
 // A line that a command wrote, stdout and stderr together. command is the command's number in the run.

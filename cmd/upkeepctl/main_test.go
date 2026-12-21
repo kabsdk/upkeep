@@ -208,7 +208,7 @@ func TestSchedules(t *testing.T) {
 		"c.example.com                            online; its own state unknown: what it said can't be used\n"+
 		"old.example.com                          lost\n"+
 		"d.example.com                            down, rebooting since "+at+"; as it said at "+at+": has the group's lease for patch-7 since "+at+"\n"+
-		"h.example.com                            config differs: group lb's members don't all name the same members; see upkeepctl config "+
+		"h.example.com                            config differs: group lb's members have different group configs; see upkeepctl config "+
 		"on each; reboot pending for step reboot of patch-5\n"+
 		"e.example.com                            blocked by patch-2 since "+at+": step drain failed (and by 3 more)\n"+
 		"f.example.com                            reboot pending for step reboot of patch-5 since "+at+

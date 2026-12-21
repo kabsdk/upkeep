@@ -4,6 +4,18 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+- Facts on the page (decision 50): an agent's latest, and for each run what they were before the first step that needs the
+  lease and after, with what changed on top; a run's `summary` beside its result; and the agents' filter and the search
+  find by them. The agent sends them with the run's events. Also: the Config tab is the agent's config file as it is
+  on the machine; a group's page has what its members check on each other and the lease's log, and says of
+  each member that it is in service and when it was last out; a schedule's run has its log; the search finds text in
+  the output of old runs; a run's output shows each command as a shell does, and the steps that take and release the lease; and
+  Activity has one line for an agent that reconnects, and one for all that connect when the server starts. New in the
+  API: `GET /api/v1/find`, `/facts`, `/agents/{agent}/facts` and `/agents/{agent}/runs/{run}/facts`; runs come with their
+  `summary`, `lease_taken` and `lease_over`, agents with `last_out`, and an agent's config with its `file`, `peer_check` and `shared_check`. **The config
+  file is now shown to everybody who may see the agent:** see that no `agent.yaml` holds a secret before you upgrade the
+  agents. A group also counts as differing when its members check different things on each other. **On upgrade:** the server first. Runs from
+  before an agent's upgrade show no facts, and aren't in the lease's log.
 - The page looks as the mockup does, and shows all of it that only looks (decision 49): a search from every page with
   `/`; under each job its steps, its past runs and its next one; a run's steps, also those it hasn't come to; a group's
   members as a board, with who has the lease, and its past runs; the schedules, each with its agents against its last

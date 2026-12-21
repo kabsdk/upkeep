@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -122,4 +124,48 @@ func (r *Run) dropped(why string) {
 	if r.Facts.Dropped == "" {
 		r.Facts.Dropped = why
 	}
+}
+
+// told is a fact that a step has reported since an earlier look at the run.
+type told struct {
+	step string
+	FactNews
+}
+
+// since are the facts that were reported after was: those that are new, or that a step reported again with another value.
+// The same value again isn't news: a check that is tried for an hour would give the same each time.
+func (f Facts) since(was Facts) []told {
+	var all []told
+	for _, side := range []struct {
+		now, was map[string]Fact
+		before   bool
+	}{{f.Before, was.Before, true}, {f.After, was.After, false}} {
+		for _, k := range slices.Sorted(maps.Keys(side.now)) {
+			n := side.now[k]
+			if w, ok := side.was[k]; !ok || w.Value != n.Value || w.Step != n.Step {
+				all = append(all, told{n.Step, FactNews{Key: k, Value: n.Value, Before: side.before}})
+			}
+		}
+	}
+	return all
+}
+
+// maxFactsText is how long a line of facts in the job log may get, in bytes; the run has them all.
+const maxFactsText = 1 << 10
+
+// showFacts are facts for a person to read, as many as fit on a line.
+func showFacts(facts []FactNews) string {
+	var b strings.Builder
+	for i, f := range facts {
+		one := f.Key + "=" + f.Value
+		if i > 0 {
+			one = ", " + one
+			if b.Len()+len(one) > maxFactsText {
+				fmt.Fprintf(&b, ", and %d more", len(facts)-i)
+				break
+			}
+		}
+		b.WriteString(one)
+	}
+	return b.String()
 }

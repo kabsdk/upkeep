@@ -20,6 +20,7 @@ import (
 	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/durable"
 	"github.com/kabsdk/upkeep/internal/lease"
+	"github.com/kabsdk/upkeep/internal/link"
 	"github.com/kabsdk/upkeep/internal/runner"
 )
 
@@ -491,6 +492,15 @@ func (e *Engine) tellNews(r *Run) {
 	for _, v := range r.news(time.Now()) {
 		e.tell(v)
 	}
+	if r.gaveBack {
+		r.gaveBack = false
+		e.tellOver(r)
+	}
+}
+
+// tellOver tells that the machine doesn't have the lease any more.
+func (e *Engine) tellOver(r *Run) {
+	e.tell(Event{Run: r.ID, At: time.Now(), Text: leaseOver, Unblocks: r.Unblocks, Lease: link.LeaseOver})
 }
 
 // trouble tells what keeps a run from going on.
@@ -901,6 +911,9 @@ func (e *Engine) over(ctx context.Context, r *Run) {
 			return e.lease.Over(func(l lease.Lease) bool { return !l.ByHand() && e.block() == nil })
 		}) {
 			return
+		}
+		if r.group.others && e.lease.View().Mine == nil {
+			e.tellOver(r)
 		}
 	}
 	if r.Hand == Release && r.Result == Succeeded && !insist(func() error {

@@ -32,6 +32,10 @@ import (
 //	GET  /api/v1/agents                                   the agents: connected or not, group, what runs now, the last run
 //	GET  /api/v1/groups                                   the groups, with their members, as the agents say
 //	GET  /api/v1/runs                                     the runs of every agent, the latest first
+//	GET  /api/v1/find                                     the latest runs with the text ?q= in their output
+//	GET  /api/v1/facts                                    every agent's latest facts, to find agents by them
+//	GET  /api/v1/agents/{agent}/facts                     an agent's latest facts, each with the run that reported it
+//	GET  /api/v1/agents/{agent}/runs/{run}/facts          a run's facts, before the first step that needs the lease and after
 //	GET  /api/v1/activity                                 what happened, the latest first: all, or of one ?kind= or ?agent=
 //	GET  /api/v1/server                                   the server itself: its version, since when it runs, its certificates
 //	GET  /api/v1/agents/{agent}/runs                      an agent's runs, the latest first: of all its jobs together, of
@@ -111,6 +115,8 @@ type AgentInfo struct {
 	// were deferred, the newest that didn't pass; or else its newest run that ended. An aborted run doesn't end a
 	// failure's place.
 	Last *RunInfo `json:"last,omitempty"`
+	// For one in a group, when it last ended the group's lease: until then it may have been down.
+	LastOut int64 `json:"last_out,omitempty"`
 	// While it is lost, since when, in Unix milliseconds: when its stream ended, or when the server started if it hasn't
 	// connected since.
 	LostSince int64 `json:"lost_since,omitempty"`
@@ -128,7 +134,7 @@ type AgentInfo struct {
 	Expires     *CertInfo   `json:"expires,omitempty"`
 	Certificate *CertInfo   `json:"certificate,omitempty"` // the first of them to expire, whenever that is
 	SaidAt      int64       `json:"said_at,omitempty"`
-	// While its status is config differs, the group whose members' configs don't all name the same members. It may not
+	// While its status is config differs, the group whose members' configs don't all say the same of the group. It may not
 	// be the agent's own group: another member's config may name it.
 	DiffersIn string `json:"differs_in,omitempty"`
 	// While it is connected, why the server doesn't know what it says of itself, so that its status is only what the
@@ -150,11 +156,14 @@ type GroupInfo struct {
 	Differ []MemberSays `json:"differ,omitempty"`
 }
 
-// MemberSays is what a member's config says of its group: which one it is in, if any, and its members.
+// MemberSays is what a member's config says of its group: which one it is in, if any, its members, and what they check on
+// each other.
 type MemberSays struct {
-	Agent   string   `json:"agent"`
-	Group   string   `json:"group,omitempty"`
-	Members []string `json:"members,omitempty"`
+	Agent       string   `json:"agent"`
+	Group       string   `json:"group,omitempty"`
+	Members     []string `json:"members,omitempty"`
+	PeerCheck   []string `json:"peer_check,omitempty"`
+	SharedCheck []string `json:"shared_check,omitempty"`
 }
 
 // ServePeople serves the people port on l until ctx ends.
@@ -165,6 +174,10 @@ func (s *Server) ServePeople(ctx context.Context, l net.Listener) error {
 	mux.HandleFunc("GET /api/v1/groups", s.allow("viewer", s.apiGroups))
 	mux.HandleFunc("GET /api/v1/agents", s.allow("viewer", s.apiAgents))
 	mux.HandleFunc("GET /api/v1/runs", s.allow("viewer", s.apiAllRuns))
+	mux.HandleFunc("GET /api/v1/find", s.allow("viewer", s.apiFind))
+	mux.HandleFunc("GET /api/v1/facts", s.allow("viewer", s.apiFacts))
+	mux.HandleFunc("GET /api/v1/agents/{agent}/facts", s.allow("viewer", s.apiAgentFacts))
+	mux.HandleFunc("GET /api/v1/agents/{agent}/runs/{run}/facts", s.allow("viewer", s.apiRunFacts))
 	mux.HandleFunc("GET /api/v1/activity", s.allow("viewer", s.apiActivity))
 	mux.HandleFunc("GET /api/v1/server", s.allow("viewer", s.apiServer))
 	mux.HandleFunc("GET /api/v1/agents/{agent}/runs", s.allow("viewer", s.apiRuns))
@@ -391,6 +404,9 @@ func (s *Server) apiAgents(w http.ResponseWriter, _ *http.Request, _ caller) {
 		if info.Last != nil {
 			info.Last.Job = jobOf(info.Last.Run)
 		}
+		if err == nil && info.Group != "" {
+			info.LastOut, err = s.store.LastOut(a)
+		}
 		if err != nil {
 			s.log.Warn(fmt.Sprintf("can't read %s's runs", a), "agent", a, "error", err)
 		}
@@ -459,14 +475,24 @@ func groupsOf(agents []string, said map[string]*AgentConfig) []GroupInfo {
 			}
 		}
 		differ := false
+		var checks *AgentConfig // the first that says what they check on each other: an older agent doesn't
 		var says []MemberSays
 		for _, a := range named {
 			c := said[a]
 			if c == nil {
 				continue // it hasn't said what its config is: the page shows it as lost
 			}
-			says = append(says, MemberSays{Agent: a, Group: c.Group, Members: c.Members})
+			says = append(says, MemberSays{a, c.Group, c.Members, c.PeerCheck, c.SharedCheck})
 			if c.Group != name || !slices.Equal(c.Members, g.Members) {
+				differ = true
+			}
+			if c.File == "" && c.PeerCheck == nil && c.SharedCheck == nil {
+				continue
+			}
+			if checks == nil {
+				checks = c
+			}
+			if !slices.Equal(c.PeerCheck, checks.PeerCheck) || !slices.Equal(c.SharedCheck, checks.SharedCheck) {
 				differ = true
 			}
 		}

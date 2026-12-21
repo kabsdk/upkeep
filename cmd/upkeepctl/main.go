@@ -324,7 +324,7 @@ func (c *client) agents(stdout io.Writer) error {
 		case a.Status == "down" && a.DownSince > 0:
 			state += ", rebooting since " + stamp(a.DownSince)
 		case a.Status == "config differs" && a.DiffersIn != "":
-			state += ": group " + a.DiffersIn + "'s members don't all name the same members; see upkeepctl config on each"
+			state += ": group " + a.DiffersIn + "'s members have different group configs; see upkeepctl config on each"
 		}
 		if b := a.Blocked; len(b) > 0 {
 			rest := "by " + b[0].Run + since(b[0].Since) + ": " + b[0].Why

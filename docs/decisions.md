@@ -1258,8 +1258,9 @@ what the spec left open.
 
 - **The agent says what the server needs of its config, in its `Hello`:** its group and
   members, and for each job whether the server may start it, whether it needs the lease or
-  reboots, and its `remote_limit`; and its `boot_timeout` and time zone. Names and timing
-  only: no command, check or script leaves the machine. The server keeps the last one in
+  reboots, and its `remote_limit`; and its `boot_timeout` and time zone. The server decides
+  by nothing else of it; the file itself comes too, to be shown (decision 50, which
+  changed this: it was names and timing only). The server keeps the last one in
   its database, shows it, and uses it to expand `group:NAME`, to fill in
   `stop_on_failure` (decision 23), to wait for a reboot, and to warn. It never changes what
   an agent does, and one that doesn't parse is dropped, with a warning in the journal, as
@@ -1667,7 +1668,7 @@ second factor (decision 46), and so do its buttons: a button that can only refus
 - **The agent tells the server the names of each job's steps,** which of them need the
   lease, and which reboot, always or if asked for. The page shows them under the job, and
   beside a run the steps that it hasn't come to. It is what the server already hears once a
-  run gets there; what a step runs stays in the agent's config, as decision 44 has it. An
+  run gets there. An
   agent with more than 1024 steps says only that it has too many.
 - **A run comes with its steps:** when each began and ended, whether it failed, who asked for the run
   and its last words. The server reads that from the run's events, which it has, so it is there
@@ -1699,9 +1700,9 @@ second factor (decision 46), and so do its buttons: a button that can only refus
 - **Times are the reader's, and schedules' are the server's,** which is what a schedule goes
   by. Where the two differ, the page names the zone. The times inside an agent's own messages name
   the machine's zone.
-- **Left out of the page, as the server can't tell it yet:** facts, a search in the output
+- **Left out of the page, as the server couldn't tell it yet:** facts, a search in the output
   of old runs, what each member checks on the others, the lease's own log, and the log of a
-  schedule's run. The mockup has them, and they come with the work that makes them.
+  schedule's run. They came with decision 50.
 - **Rejected:**
   - Buttons that are there and refuse: see above.
   - Fetching the font from its publisher: it would tell somebody else who opens the
@@ -1709,3 +1710,60 @@ second factor (decision 46), and so do its buttons: a button that can only refus
   - The page working out the steps and the next run itself, from the output and the
     schedules: `upkeepctl` and others would have to do it again (decision 46).
 
+### 50. Facts, the config file and the rest of the mockup on the page
+
+Decided by Claude, 21 December 2026, after the owner asked where the facts were: "It still
+seems to deviate from the initial mockup". The page now has all of the mockup that only
+looks. Left are the buttons, which wait for the second factor (decision 46).
+
+- **Facts go to the server in the run's events.** When a command ends, the event that tells
+  which facts it reported carries them: the key, the value, and whether it was
+  before the first step that needs the lease (decision 22). So they arrive in the run's order, are sent again
+  after a lost connection like the rest of the run, and stay when the machine is gone. The server keeps
+  each run's, and of each agent the latest value of every key, and shows them: the agent's
+  latest, a run's before and after with what changed on top, a run's `summary` beside its result,
+  and it finds agents by them. It decides nothing by them, as before.
+  - **An older server ignores them,** and an older agent sends none. A run from before the
+    upgrade shows no facts, as nothing sends them again.
+  - **What the server takes:** 64 facts of a run and the latest 256 keys of an agent, each value as an
+    agent would send it, 256 bytes on one line. The time of a fact is never later than the server's
+    clock, or one from a machine whose clock was ahead would stay the latest.
+- **The agent sends its config file as it is, to be shown.** The mockup's Config tab is that file,
+  and `docs/agent.yaml` has said from the start that the server shows it. Decision 44 kept commands and
+  checks on the machine. That helped nobody: a run's output has said each command with its arguments since
+  the server has runs, and somebody who looks at a failed run wants to see what the job is. The server
+  shows it to whoever may see the agent, any viewer, and reads nothing out of it.
+  - **So the file holds no secrets.** It never had a place for one: a script reads its own from a file that
+    only root can read, as `argv` is in the journal and in every process list. `agent.yaml` says so now.
+    The server and its backups have the text too.
+  - **A file over 64 KiB isn't sent,** so that the `Hello` stays well within the 256 KiB that the server
+    reads. The page then shows what the agent says of its jobs, as it does for an older agent.
+  - What the group's members check on each other comes as a list beside it, for the group's page.
+- **The agent says when a run gets the group's lease and when the lease is over,** each as an event of the run that
+  is marked as such. A run had shown taking the lease and never releasing it. An unblock says it too, as it is
+  what ends the lease of the run that blocked. The lease's log on the group's page, the part of a run's bar with the lease,
+  and when a member was last out are all made from these two times. It is what happened on each machine as that machine said
+  it, and nobody decides by it.
+  - **Not worked out from the steps,** as the first try did: a run that waits for the lease when the agent restarts
+    already names its first step with it, and a job may go on for long after its last one.
+- **A group's members also have to agree on what they check on each other** for the page not to say "config differs".
+  They refuse each other the lease over it, and the server can see it now that it has the checks.
+- **Search in the output of old runs** reads the runs one after another, the latest first, until it has
+  eight, at most three of one agent, for at most two seconds, two people at once, and says how far back it came. One run gets at most
+  half a second, so that a very long one doesn't hide the others. Only a to z are found whatever their case, as that is what SQLite knows. It reads through a
+  connection of its own that can't write, so that a search holds up no agent.
+  - **Why no index:** one that finds any part of a word is several times the size of the output, for
+    something that is mostly asked of the last days. The page says when it didn't get to the end, and a
+    longer word or the run itself does the rest.
+- **Activity has one line for one thing.** A restart of the server was two lines for each agent, and an
+  agent's upgrade two more. Now an agent that is back within a minute has one, "reconnected after 2s", and the
+  agents that connect in the server's first two minutes have one together, which names those that didn't. A
+  disconnect with a reason, such as a revoked certificate, keeps its line, and an agent's own page, under Connection, still has each.
+- **On a group's page a member is "in service"** when nothing keeps it out, with when it was last out:
+  when it last ended the lease.
+- **Rejected:**
+  - Facts in the `Hello`, or a message of their own: they would arrive without the run, and an older server
+    ends the stream of an agent that sends a kind of message it doesn't know.
+  - Taking the secrets out of a config before it is sent: no program can tell what is one, and the promise would
+    be worse than none.
+  - The facts on the agents' list as columns: each agent has others, and the filter finds by them.

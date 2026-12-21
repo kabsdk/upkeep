@@ -66,6 +66,7 @@ type Server struct {
 	store     Store
 	news      news
 	following following
+	finding   chan struct{} // a place for each that looks for something in the output
 	sched     *scheduler
 	loc       *time.Location // the server's time zone, in which schedules run
 	zone      string         // its name
@@ -79,6 +80,8 @@ type Server struct {
 	ca      *identity.CA
 	started time.Time            // when New made it
 	gone    map[string]time.Time // when each agent's stream ended, since the server started
+	came    map[string]time.Time // when each agent first connected, since the server started
+	boots   map[string]string    // the boot that each agent was in, as its last Hello said
 	noted   map[string]noted     // how many entries each agent's connection has in the feed, lately
 	stamps  [2]stamp             // of the CA and the CRL, when they were read
 	people  *peopleCert          // the people port's own certificate, if people.tls names one
@@ -279,6 +282,7 @@ func New(cfg *Config, f agentconfig.Files, log *slog.Logger) (*Server, error) {
 	s := &Server{cfg: cfg, files: f, log: log, now: now, agents: map[string]bool{}, every: 30 * time.Second, hello: helloWithin,
 		store: NewMemoryStore(), loc: time.Local, zone: zone.Name(), configs: map[string]*AgentConfig{}, said: map[string]string{},
 		marks: map[string]bool{}, metricsPoke: make(chan struct{}, 1), started: now(), gone: map[string]time.Time{}, noted: map[string]noted{},
+		came: map[string]time.Time{}, boots: map[string]string{}, finding: make(chan struct{}, finders),
 		ca: l.ca, stamps: l.stamps, sessions: map[string]*session{}, statuses: map[string]*agentStatus{}, names: map[string]*name{}, lost: map[string]unanswered{},
 		cert: tls.Certificate{Certificate: [][]byte{l.cert.Raw}, PrivateKey: l.key, Leaf: l.cert}, people: l.people}
 	for _, a := range cfg.Agents {
@@ -452,6 +456,7 @@ func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 		go s.writeMetrics(ctx)
 	}
 	s.note(Entry{Kind: actConnection, Text: "the Upkeep server started, version " + version.Version})
+	go s.noteStart(ctx)
 	go func() {
 		<-ctx.Done()
 		s.stopping.Store(true) // the streams that end now aren't news
@@ -519,7 +524,7 @@ func (s *Server) Session(stream upkeepv1.Upkeep_SessionServer) (err error) {
 	defer func() { s.close(sess, err) }()
 	s.heard(name, hello)
 	s.log.Info(fmt.Sprintf("%s connected", name), "agent", name, "from", from, "boot", short(hello.GetBootId()), "version", short(hello.GetVersion()))
-	s.noteConnection(name, "connected, version "+short(hello.GetVersion()))
+	s.noteCame(name, hello.GetBootId(), hello.GetVersion())
 	go s.send(sess, stream)
 	for {
 		select {
@@ -636,7 +641,7 @@ func (s *Server) close(sess *session, err error) {
 	cause := context.Cause(sess.ctx) // before it is ended here
 	sess.end(nil)
 	why := "it ended it"
-	said := "disconnected"
+	said := plainEnd
 	switch {
 	case errors.Is(cause, context.Canceled), status.Code(err) == codes.Canceled: // as at each restart of the agent
 		why = "the connection ended"
@@ -651,9 +656,9 @@ func (s *Server) close(sess *session, err error) {
 	switch {
 	case s.stopping.Load(), !latest: // the server stops; or a newer stream took its place, and connected
 	case st != nil && st.rebooting != 0:
-		s.noteConnection(sess.name, "went down for its reboot")
+		s.noteConnection(Entry{Agent: sess.name, Text: "went down for its reboot"})
 	default:
-		s.noteConnection(sess.name, said)
+		s.noteConnection(Entry{Agent: sess.name, Text: said})
 	}
 }
 
@@ -672,7 +677,8 @@ func (s *Server) lostSince(agent string) int64 {
 func (s *Server) wasHere(agent string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return !s.gone[agent].IsZero()
+	_, came := s.came[agent]
+	return came
 }
 
 // relay passes a lease message on to the agent it is for, if that one is connected. Otherwise it is dropped: the protocol

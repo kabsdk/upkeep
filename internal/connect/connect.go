@@ -586,11 +586,18 @@ func toServer(m link.Msg) *upkeepv1.AgentMsg {
 			msg.Msg = &upkeepv1.RunMsg_Line{Line: &upkeepv1.OutputLine{Command: int32(x.Command), Text: x.Text}}
 		} else {
 			msg.Msg = &upkeepv1.RunMsg_Event{Event: &upkeepv1.RunEvent{Step: x.Step, Text: x.Text, Bad: x.Bad, Result: x.Result, By: x.By,
-				Unblocks: x.Unblocks}}
+				Unblocks: x.Unblocks, Facts: facts(x.Facts), Lease: x.Lease}}
 		}
 		r.Msgs = append(r.Msgs, msg)
 	}
 	return &upkeepv1.AgentMsg{Msg: &upkeepv1.AgentMsg_Runs{Runs: r}}
+}
+
+func facts(all []link.Fact) (out []*upkeepv1.Fact) {
+	for _, f := range all {
+		out = append(out, &upkeepv1.Fact{Key: f.Key, Value: f.Value, Before: f.Before})
+	}
+	return out
 }
 
 // statusOf is the agent's report, as the server gets it.
@@ -617,7 +624,7 @@ func config(c *link.AgentConfig) *upkeepv1.AgentConfig {
 		return nil
 	}
 	out := &upkeepv1.AgentConfig{Group: c.Group, Members: c.Members, BootTimeoutMs: c.BootTimeout.Milliseconds(), TimeZone: c.TimeZone,
-		TooMany: c.TooMany}
+		TooMany: c.TooMany, File: c.File, PeerCheck: c.PeerCheck, SharedCheck: c.SharedCheck}
 	for _, j := range c.Jobs {
 		job := &upkeepv1.JobInfo{Name: j.Name, Remote: j.Remote, Lease: j.Lease, Reboot: j.Reboot, RemoteWindow: j.RemoteWindow,
 			RemoteMinIntervalMs: j.RemoteMinInterval.Milliseconds()}

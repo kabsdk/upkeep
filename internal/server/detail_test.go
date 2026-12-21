@@ -263,10 +263,10 @@ func TestDetailIsBounded(t *testing.T) {
 func TestOneAgentInTheFeed(t *testing.T) {
 	pp := newPeople(t, "a.example.com", "b.example.com")
 	at := pp.clock().UnixMilli()
-	pp.srv.noteConnection("b.example.com", "connected")
+	pp.srv.noteConnection(Entry{Agent: "b.example.com", Text: "connected"})
 	pp.srv.note(Entry{Kind: actAlert, Text: "blocked", Schedule: "lb"})
 	for range 5000 {
-		pp.srv.noteConnection("a.example.com", "connected")
+		pp.srv.noteConnection(Entry{Agent: "a.example.com", Text: "connected"})
 	}
 	for i := range 300 {
 		if _, err := pp.srv.store.Add("a.example.com", fmt.Sprintf("patch-%d", i+1), 1, []*upkeepv1.RunMsg{event(at+int64(i), "started", ""), event(at+int64(i), "done", "succeeded")}); err != nil {
@@ -290,7 +290,7 @@ func TestOneAgentInTheFeed(t *testing.T) {
 		t.Errorf("%d entries, the last %+v", len(all), all[0])
 	}
 	pp.wait(time.Hour)
-	pp.srv.noteConnection("a.example.com", "connected")
+	pp.srv.noteConnection(Entry{Agent: "a.example.com", Text: "connected"})
 	if all, _ = pp.srv.store.Entries(actConnection, "a.example.com", 1000); len(all) != connectionsNoted+1 {
 		t.Errorf("an hour later: %d entries", len(all))
 	}
@@ -499,5 +499,72 @@ func TestPageAPI(t *testing.T) {
 	get("/api/v1/server", &srv)
 	if srv.Name != pp.srv.cfg.Name || srv.Agents != 3 || srv.Connected != 0 || len(srv.Certificates) == 0 || srv.Certificates[0].Use != "server" || srv.Certificates[0].Until < at {
 		t.Errorf("the server: %+v", srv)
+	}
+	// When it was last out: when it last ended the lease of its group.
+	last := func() int64 { agents.Agents = nil; get("/api/v1/agents", &agents); return agents.Agents[0].LastOut }
+	if got := last(); got != 0 {
+		t.Errorf("in no group, and last out at %d", got)
+	}
+	pp.srv.heard("a.example.com", &upkeepv1.Hello{Config: &upkeepv1.AgentConfig{Group: "lb", Members: []string{"a.example.com", "b.example.com"}, BootTimeoutMs: 1000,
+		Jobs: []*upkeepv1.JobInfo{{Name: "patch", Lease: true, Steps: []*upkeepv1.JobStep{{Name: "pre"}, {Name: "patch", Lease: true}}}}}})
+	if got := last(); got != 0 {
+		t.Errorf("it hasn't had the lease, and was last out at %d", got)
+	}
+	for _, r := range []struct {
+		run  string
+		msgs []*upkeepv1.RunMsg
+	}{
+		{"patch-2", []*upkeepv1.RunMsg{event(at+100, "started", ""), leaseEvent(at+101, "taken"), stepEvent(at+102, "patch", "step patch", false), leaseEvent(at+105, "over"), event(at+109, "succeeded", "succeeded")}},
+		{"patch-3", []*upkeepv1.RunMsg{event(at+200, "started", ""), stepEvent(at+205, "pre", "step pre", true), event(at+209, "failed", "failed")}},
+	} {
+		if _, err := pp.srv.store.Add("a.example.com", r.run, 1, r.msgs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := last(); got != at+105 {
+		t.Errorf("last out at %d, not when patch-2 ended the lease, %d", got, at+105)
+	}
+}
+
+func leaseEvent(at int64, says string) *upkeepv1.RunMsg {
+	return &upkeepv1.RunMsg{AtUnixMs: at, Msg: &upkeepv1.RunMsg_Event{Event: &upkeepv1.RunEvent{Text: "of the lease", Lease: says}}}
+}
+
+// When a run got the lease and when it ended it, also in more than one batch, and what an agent wouldn't say.
+func TestLeaseOfARun(t *testing.T) {
+	for _, s := range bothStores(t) {
+		for _, r := range []struct {
+			run  string
+			msgs []*upkeepv1.RunMsg
+		}{
+			{"patch-1", []*upkeepv1.RunMsg{event(1, "started", ""), leaseEvent(2, "taken"), leaseEvent(5, "taken"), event(9, "blocked", "blocked")}}, // asked again after a restart
+			{"patch-2", []*upkeepv1.RunMsg{event(11, "started, to unblock", ""), leaseEvent(14, "over"), event(15, "unblocked", "succeeded")}},
+			{"patch-3", []*upkeepv1.RunMsg{event(21, "started", ""), leaseEvent(22, "taken"), leaseEvent(28, "over"), leaseEvent(29, "mine"), event(30, "done", "succeeded")}},
+			{"check-1", []*upkeepv1.RunMsg{event(41, "started", ""), event(45, "done", "succeeded")}},
+		} {
+			for i, m := range r.msgs {
+				tidy(m, time.UnixMilli(1000))
+				if _, err := s.Add("a.example.com", r.run, uint64(i+1), []*upkeepv1.RunMsg{m}); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		runs := []RunInfo{{Agent: "a.example.com", Run: "patch-1"}, {Agent: "a.example.com", Run: "patch-2"}, {Agent: "a.example.com", Run: "patch-3"}, {Agent: "a.example.com", Run: "check-1"}}
+		if err := s.Detail(runs); err != nil {
+			t.Fatal(err)
+		}
+		var got [][2]int64
+		for _, r := range runs {
+			got = append(got, [2]int64{r.LeaseTaken, r.LeaseOver})
+		}
+		if want := [][2]int64{{2, 0}, {0, 14}, {22, 28}, {0, 0}}; !reflect.DeepEqual(got, want) {
+			t.Errorf("%T: %v, want %v", s, got, want)
+		}
+		if at, err := s.LastOut("a.example.com"); at != 28 || err != nil {
+			t.Errorf("%T: last out at %d, %v", s, at, err)
+		}
+		if at, err := s.LastOut("b.example.com"); at != 0 || err != nil {
+			t.Errorf("%T: one that never had it was out at %d, %v", s, at, err)
+		}
 	}
 }

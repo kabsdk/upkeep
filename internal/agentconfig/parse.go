@@ -70,6 +70,7 @@ func Parse(data []byte) (*Config, error) {
 		return nil, parseError("%s%s", notWalked, strings.TrimPrefix(err.Error(), "yaml: "))
 	}
 	c.applyDefaults()
+	c.Text = string(data)
 	return &c, nil
 }
 

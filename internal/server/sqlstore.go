@@ -47,7 +47,10 @@ CREATE TABLE IF NOT EXISTS msgs (
 `
 
 // SQLStore keeps the runs and their messages in a SQLite database.
-type SQLStore struct{ db *sql.DB }
+type SQLStore struct {
+	db   *sql.DB
+	look *sql.DB // only to read, for what may take a while: it holds up nobody who writes
+}
 
 // OpenStore opens the database at path, and makes it if it isn't there.
 func OpenStore(path string) (*SQLStore, error) {
@@ -58,17 +61,23 @@ func OpenStore(path string) (*SQLStore, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1) // one writer; the server's reads are short
-	st := &SQLStore{db}
+	st := &SQLStore{db: db}
 	if err := st.init(); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("the database %s: %w", path, err)
 	}
+	q = url.Values{"mode": {"ro"}, "_pragma": {"query_only(1)", "busy_timeout(5000)"}}
+	if st.look, err = sql.Open("sqlite", "file:"+path+"?"+q.Encode()); err != nil {
+		db.Close()
+		return nil, err
+	}
+	st.look.SetMaxOpenConns(finders)
 	return st, nil
 }
 
 func (st *SQLStore) init() error {
 	// Tables that a later version adds are made here too: an older server's database takes them, and keeps its format.
-	if _, err := st.db.Exec(schema + scheduleSchema + activitySchema); err != nil {
+	if _, err := st.db.Exec(schema + scheduleSchema + activitySchema + factsSchema + leasesSchema); err != nil {
 		return err
 	}
 	var format string
@@ -87,7 +96,7 @@ func (st *SQLStore) init() error {
 }
 
 // Close closes the database.
-func (st *SQLStore) Close() error { return st.db.Close() }
+func (st *SQLStore) Close() error { return errors.Join(st.look.Close(), st.db.Close()) }
 
 // Add stores a run's messages from first on, in one transaction, and says up to which number it has all of them. Those
 // that it has already are kept as they were; after a gap, nothing is stored. Past maxRunMsgs, it keeps only the run's
@@ -117,9 +126,13 @@ func (st *SQLStore) Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg
 	}
 	defer ins.Close()
 	n := have
+	var facts newFacts
+	var lease newLease
 	for _, m := range msgs[have+1-first:] {
 		n++
 		e, l := m.GetEvent(), m.GetLine()
+		facts.add(m.GetAtUnixMs(), e)
+		lease.add(m.GetAtUnixMs(), e.GetLease())
 		if n > maxRunMsgs && e.GetResult() == "" {
 			if n > maxRunMsgs+1 {
 				continue
@@ -137,6 +150,9 @@ func (st *SQLStore) Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg
 				return 0, err
 			}
 		}
+	}
+	if err := errors.Join(addFacts(tx, agent, run, facts), addLease(tx, agent, run, lease)); err != nil {
+		return 0, err
 	}
 	if _, err := tx.Exec(`UPDATE runs SET n = ? WHERE agent = ? AND run = ?`, n, agent, run); err != nil {
 		return 0, err
