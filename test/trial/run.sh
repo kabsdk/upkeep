@@ -119,7 +119,16 @@ checks fails $'web01 what'
 # The group test's machine, with a journal that a boot keeps.
 printf 'FROM almalinux:9\nRUN dnf install -y -q systemd procps-ng python3 tar rpm-plugin-systemd-inhibit && dnf clean all\nRUN mkdir -p /var/log/journal\nSTOPSIGNAL SIGRTMIN+3\nCMD ["/sbin/init"]\n' |
 	docker build -q -t "$tag" - >/dev/null
-for n in "${nets[@]}"; do dk network create "$net-$n"; done
+# 14 addresses for each network, from a range that is only for tests (RFC 2544). Docker's own choice can be the range that this
+# computer reaches others in, once several trials run. Another trial can have the same: then the next one.
+range=$(($$ % 4096))
+for n in "${nets[@]}"; do
+	for _ in $(seq 50); do
+		range=$(((range + 1) % 4096))
+		docker network create --subnet "198.19.$((range / 16)).$((range % 16 * 16))/28" "$net-$n" >/dev/null 2>"$work/docker.err" && continue 2
+	done
+	fail "docker network create failed: $(cat "$work/docker.err")"
+done
 
 # What the trial does to a machine. Each is in the witness first, with the time last.
 act() { echo "$1 by-trial ${*:2} $(when)" >>"$witness"; }
