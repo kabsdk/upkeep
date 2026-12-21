@@ -49,7 +49,7 @@ wrong. Only if that is clearly better than a playbook does the rest follow.
 | 13 | Packages and install | `.rpm` and `.deb` packages with the programs, their units and users: `upkeep-agent`, `upkeep-server`, `upkeepctl` and `upkeep-ca`. Installing starts nothing, an upgrade restarts what runs, also when the agent's own job is what upgrades it, and removing keeps the config, the keys and what the agent knows (decision 48). Tested on AlmaLinux 9, Ubuntu 24.04 and Debian 13, and the container trial installs them. In the lab since 21 December 2026 |
 | 14 | The lab | The ldap group and the single machines: since 21 December 2026, each with its own nightly schedule, and the server's own machine too. Then k3s and Ceph as one group, and storage01 |
 
-## Found on 21 December 2026, and not done yet
+## Found on 21 December 2026
 
 From a look through the spec, the decisions, the code and a scan for known
 vulnerabilities, in the order to do them.
@@ -62,11 +62,11 @@ vulnerabilities, in the order to do them.
    need the lease and have no `min_interval` of their own.
 4. **A check that passes without a word looked like nothing happened.** Built: the run says that
    the command printed nothing and passed, and the script contract asks for one line of what
-   a check saw. Not done yet: the lab's own checks from the old patch jobs, which print only
-   what is wrong, and the LDAPS one not even that.
+   a check saw. The lab's own checks do since the same day.
    Also built, as nothing did it: the server deletes runs after a year.
 5. **Backing up the Upkeep server.** Built ([decision 53](decisions.md)): `upkeep-server backup` and
-   `restore`, and how to move the server. Not done yet: a job for it in the lab.
+   `restore`, and how to move the server. The lab's server is backed up every night since
+   the same day.
 6. **The documentation site.** Built: its Status, the API, and how to replace the CA.
 7. **`upkeepctl` took an API token only.** Built ([decision 54](decisions.md)): signing in with a
    code from the page.
