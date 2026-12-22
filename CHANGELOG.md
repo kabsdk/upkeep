@@ -66,6 +66,15 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 - **The server and a restore can't work on the database at the same time,** also not in the moment when the server starts.
 - **A schedule stays blocked when the runs that would end the block can't be read,** and the log says so.
 - **What `backup` and `restore` show to root is text only,** also what comes from the database.
+- **Connections that say nothing no longer keep agents out.** Until now a few of them, made again every ten seconds, took every place on
+  port 8443. Now the oldest that has shown no certificate goes. Still open that port to the agents alone.
+- **One agent can't fill the server's disk in hours.** The server keeps 512 MiB of one agent's output a day, and after that only how its
+  runs end, and it takes 10,000 new runs a day. An agent with `runs.max_output` as it comes doesn't get there. The run, Activity and the
+  server's log say when one does.
+- **A quarantine works on a full disk.** The agent is cut off at once, and the answer says that a restart of the server would forget it until it
+  is written down, which the server does as soon as it can.
+- **One agent with very many runs no longer hides the others'** in Activity and in the list of all runs, and one that makes up jobs' names is
+  no longer kept for good: the yearly clean-up keeps the last run of the 256 jobs that ran last.
 - **API tokens shorter than 32 characters are no longer taken.** `upkeepctl token` makes longer ones. If you made one up by hand, make a new
   one before you upgrade the server; its log says when a short one comes.
 - **The people port has limits,** so that somebody who only reaches it can't keep people or agents out: 256 connections, of which the

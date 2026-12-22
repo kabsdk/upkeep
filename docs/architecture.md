@@ -636,8 +636,19 @@ how many lines it didn't get, and the machine keeps what it can of them. A
 message that the agent can't write, as on a full disk, is lost, and the next one
 that it can says how many were. The Upkeep server keeps runs and their output
 for a year, at most 1,048,576 messages of a run, and of the rest only its end;
-the agent keeps them for 30 days. The server never deletes a job's last run on an
-agent, nor one that a job's latest value of a fact is from.
+the agent keeps them for 30 days. The server never deletes the last run of a job, for
+the 256 jobs of an agent that ran last, nor one that a job's latest value of a fact is
+from.
+
+**Of one agent in a day,** the server keeps 512 MiB of messages, each counted with 100
+bytes for its place in the database, and takes 10,000 new runs, so that one agent can't
+fill the server's disk in hours. A day begins with the first message that is counted,
+and anew when the server restarts. After 512 MiB, all is acknowledged as before, and of
+each run the server keeps the end, when the lease was taken and over, and one note in
+place of the rest: the output is in the run's folder on the machine. The server's log
+and Activity say so once. A new run after 10,000 isn't acknowledged, and the agent sends
+it again until the server takes it. With `runs.max_output` as it comes, an agent doesn't
+get there, not even with a run every hour that writes all that it may.
 
 **Two runs of one name.** A machine that was rebuilt counts from `patch #1` again, and
 one that was restored from a backup from what it had then. The server tells a run from
@@ -806,10 +817,14 @@ what led to the reboot is gone. How every run ended is still in `/var/lib/upkeep
   server, for `upkeep_server.name`, that isn't revoked, and with a CRL of the CA
   that signed it.
 - **Limits.** At most 4 connections under one name, and 4 for each agent in the
-  list in all, or 64 if that is more. Headers of at most 16 KiB. A connection
+  list in all, or 64 if that is more. At most half of those haven't shown a good
+  certificate yet, and half of that half are from one address. One too many
+  isn't refused: the oldest that hasn't shown one goes, so connections that say
+  nothing keep no agent out. Headers of at most 16 KiB. A connection
   without a stream is closed after 5 minutes. The journal says where each
   refused connection came from and why, for the first 10 each minute, and counts
-  the rest.
+  the rest. The server passes on only the parts of a lease message that it
+  knows.
 - **While it is connected.** The server reads its CA and CRL again when they
   change, looking every 30 seconds, and ends the stream of an agent whose
   certificate is revoked or has expired. A CRL that is older than the one it has,
@@ -1679,7 +1694,7 @@ The API is JSON:
 |---|---|---|
 | `GET /api/v1/me` | who asks, with which role, by what (`via`: `token`, `sign-in` or `upkeepctl`), whether they can change anything now (`changes`), and whether they could after a second factor (`second_factor`) | viewer |
 | `GET /api/v1/agents` | the agents: connected or not, a status (quarantined, lost and since when, or `never_connected`, down and since when, blocked, config differs, running, certificate expires, reboot pending, paused, runs unknown or online), who `paused` or `quarantined` it, when and why, group, version and the names of its `jobs` as each last said, the `certificate` it connects with that expires first, what runs now, when the schedules next start its jobs, or that they are paused or blocked, for one in a group when it was `last_out`, which is when it last ended the group's lease, and the last run: of each job's last run that passed, failed, was blocked or was deferred, the newest that didn't pass, or else the newest run; and what it says of itself: the runs that block it, the reboot that waits, its lease, a certificate that expires within 30 days; for one that isn't connected as it said last, at `said_at`; `state_unknown`, with why, when the server doesn't know what a connected agent says of itself; `runs_unknown`, with why, when the server can't read its runs; `differs_in`, the group whose members' configs disagree, with `outside` if only this agent differs, as it says that it is in that group and none of its members names it | viewer |
-| `GET /api/v1/runs` | the last 300 runs of all the agents together, the latest first, without their steps | viewer |
+| `GET /api/v1/runs` | the last 300 runs of all the agents together, the latest first, without their steps; more than 150 of one agent only where the others have fewer | viewer |
 | `GET /api/v1/activity` | the last 200 things that happened, the latest first: runs, connections, alerts and what people did, also what an agent refused or didn't answer; at most 50 runs and 50 connections of one agent; of one `?kind=` (`person`, `run`, `connection` or `alert`) or one `?agent=` | viewer |
 | `GET /api/v1/server` | the server itself: its version, since when it runs, its time zone, how many agents are connected, and when its certificates expire | viewer |
 | `GET /api/v1/groups` | the groups, with their members as most of them say; when they don't all agree on the members or on what they check on each other, what each member's config says; and `outside`, the agents that say they are in the group and that no other one that says so names. What a quarantined agent last said counts for no group | viewer |
@@ -1849,6 +1864,8 @@ or can't be read.
   1. An admin quarantines it in the UI, or with `upkeepctl agent quarantine`.
      The Upkeep server drops its stream and refuses it, also after a restart, until an
      admin ends that. Its certificates stay valid until step 2, so don't end it before.
+     It works on a full disk too. The answer then says that a restart of the server would
+     forget it; the server writes it down as soon as it can, and its log says when.
   2. `upkeep-ca revoke DIR MACHINE --key FILE` moves every certificate signed for
      it to `DIR/revoked/`, adds them to the CRL and signs that again. It goes by the
      numbers in the files' names, so a file that is damaged, or has another CA's certificate,

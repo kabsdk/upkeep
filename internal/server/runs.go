@@ -20,7 +20,8 @@ import (
 
 // Store keeps the runs' messages that the agents send.
 type Store interface {
-	// Add stores an agent's run's messages, numbered from first, and says up to which number it has all of them.
+	// Add stores an agent's run's messages, numbered from first, and says up to which number it has all of them. One that
+	// says nothing only counts.
 	Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg) (upto uint64, err error)
 	// Born notes when an agent's run began, by the agent's clock, and that the server hears it now. A run of its name that
 	// began at another time is another one: Born gives that one a name of its own, and returns it. If it isn't sure that the
@@ -46,7 +47,8 @@ type Store interface {
 	// LastRuns are the latest run of each of an agent's jobs that ended with one of results, or that ended at all if none
 	// are given, in no order.
 	LastRuns(agent string, results ...string) ([]RunInfo, error)
-	// AllRuns are the runs of every agent, the latest first, at most limit, each with its agent.
+	// AllRuns are the runs of every agent, the latest first, at most limit, each with its agent. One agent has more than half
+	// of them only where the others don't have as many.
 	AllRuns(limit int) ([]RunInfo, error)
 	// Detail fills in who asked for each of the runs, how it ended, its steps and its lease. Each has its agent.
 	Detail(runs []RunInfo) error
@@ -133,6 +135,8 @@ type RunInfo struct {
 	// blocked its agent has no end, and the one that unblocked it has only that.
 	LeaseTaken int64 `json:"lease_taken,omitempty"`
 	LeaseOver  int64 `json:"lease_over,omitempty"`
+
+	n uint64 // how many messages of it the store has, as Run gives it
 }
 
 // UseStore makes the server keep the runs' messages in st, which it does in memory if this isn't called before Serve.
@@ -409,14 +413,17 @@ func (s *Server) stored(sess *session, r *upkeepv1.RunMsgs) error {
 		began = r.GetMsgs()[0].GetAtUnixMs() // as the agent has it, which tidy may change
 	}
 	for _, m := range r.GetMsgs() {
+		if l := m.GetLine(); l != nil && l.GetCommand() < 1 { // the store would have it as an event, which tidy hasn't seen
+			return errors.New("a line of output without its command's number")
+		}
 		tidy(m, s.now())
 	}
 	var upto uint64
-	var err error
-	known := r.GetFirst() == 1
-	if !known { // a batch from the middle of a run that the server has nothing of is asked for again from the first message
-		_, known, err = s.store.Run(sess.name, r.GetRun())
+	_, known, err := s.store.Run(sess.name, r.GetRun())
+	if err == nil && !known && r.GetFirst() == 1 {
+		known, err = true, s.mayBegin(sess.name)
 	}
+	// A batch from the middle of a run that the server has nothing of is asked for again from the first message.
 	if err == nil && known && began > 0 {
 		err = s.born(sess.name, r.GetRun(), began, true)
 	}
@@ -427,7 +434,7 @@ func (s *Server) stored(sess *session, r *upkeepv1.RunMsgs) error {
 		s.noteAsked(sess.name, r.GetRun(), by)
 	}
 	if err == nil {
-		upto, err = s.store.Add(sess.name, r.GetRun(), r.GetFirst(), r.GetMsgs())
+		upto, err = s.keep(sess.name, r)
 	}
 	if err != nil {
 		s.log.Warn(fmt.Sprintf("can't store %s's messages of %s; it sends them again", sess.name, r.GetRun()), "agent", sess.name,
@@ -535,7 +542,9 @@ func (m *memoryStore) Messages(agent, run string, from uint64, limit int) ([]Num
 	all := m.runs[[2]string{agent, run}]
 	var page []Numbered
 	for n := max(from, 1); n <= uint64(len(all)) && len(page) < limit; n++ {
-		page = append(page, Numbered{n, all[n-1]})
+		if !saysNothing(all[n-1]) {
+			page = append(page, Numbered{n, all[n-1]})
+		}
 	}
 	return page, nil
 }
@@ -547,7 +556,9 @@ func (m *memoryStore) Run(agent, run string) (RunInfo, bool, error) {
 	if len(msgs) == 0 {
 		return RunInfo{}, false, nil
 	}
-	return info(run, msgs), true, nil
+	r := info(run, msgs)
+	r.n = uint64(len(msgs))
+	return r, true, nil
 }
 
 func info(run string, msgs []*upkeepv1.RunMsg) RunInfo {

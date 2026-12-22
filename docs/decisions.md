@@ -1083,6 +1083,14 @@ Proposed with increment 7a. It answers open question 5.
   list, or 64 if that is more. Headers of at most 16 KiB, and a connection without a
   stream is closed after 5 minutes. The journal says where each refused connection came
   from and why, for the first 10 each minute, and counts the rest.
+  - **At most half of them haven't shown a good certificate yet, and at most half of those are
+    from one address.** One too many isn't refused, and doesn't wait: the oldest that hasn't
+    shown one goes. Until December 2026 it waited, so a few connections that said nothing, made
+    again every 10 seconds, kept every agent out. The quarter for one address is at least the
+    number of agents, so all of them can connect again at once from behind one address.
+  - Whoever opens hundreds of connections a second can still push agents out before their
+    handshake is over. No program on the port can stop that, so the port is open to the agents
+    alone.
 - **The server's files are checked as the agent's are.** `server.yaml`, the certificate,
   the CA and the CRL are root's and writable by root only. The key belongs to the user the
   server runs as, which isn't root, and only that user reads it.
@@ -1925,6 +1933,11 @@ deletes schedules. The API decides on each, as it does for `upkeepctl`.
     says counts from that moment, also on a stream that it opened before.
   - Both are kept in the database with who, when and why, and only a person ends them, also after a restart. An
     agent that is taken out of the list and put back is still what it was.
+  - **The start of a quarantine counts also when it can't be written down,** as on a full disk. Everything else that
+    can't be written down doesn't count. An agent that somebody broke into can fill the disk, and quarantine is what one
+    reaches for then. The answer is an error, 507, that says both halves: it counts, and a restart of the server would
+    forget it. The server tries again every 30 seconds, says in its log when it is written down, and gives Activity its
+    entry then. Not a success with a word beside it, which no client would show.
 - **A change of the schedules can be tried first:** `POST /api/v1/schedules/check` takes the document that would be put and
   answers with what would change, what is wrong, the warnings, when the schedule would start next, whether the change ends a
   block, and how long its run has taken so far. The editor shows that beside the form as one types. A viewer may ask, as
@@ -2007,9 +2020,28 @@ questions 4 and 7.
 - **A check says in one line what it saw, also when it passes.** That is now part of the script contract, as advice: the agent
   can't check it, and refuses nothing for it.
 - **The server deletes runs that began more than a year ago,** as the spec has said from the start and nothing did. Each day, and
-  never a job's last run on an agent, nor one that a latest fact is from. By when the server first heard of the run, as an
+  never the last run of a job, for the 256 jobs of an agent that ran last, as many as a config can have, nor one that a latest fact
+  is from. Without that number, an agent that makes up jobs' names is kept for good. By when the server first heard of the run, as an
   agent can give any time, and nothing of the year before the newest run, as the server's own clock can be wrong too. The
   first time is an hour after the server's start, so that there is time to stop it.
+- **Of one agent, the server keeps 512 MiB of messages a day, and takes 10,000 new runs.** Without that, one agent that somebody
+  broke into fills the server's disk in hours, and with it goes what the server says of all the others.
+  - **After 512 MiB it keeps how each run ends,** and one note in the run in place of the rest. So schedules go on, and the
+    output is still on the machine. It acknowledges all of it, or the agent would send the same again for ever.
+  - **Why 512 MiB:** each message is counted with 100 bytes for its row, as short lines take more of the disk than their text
+    has. Counted like that, a job that runs every hour and always writes the 5 MB that `runs.max_output` lets it, in lines
+    of 60 characters, comes to 340 MiB a day. 256 MiB would have been too few for it. An agent that raises
+    `runs.max_output`, or that sends the runs of many loud days at once after it was away, can get there.
+  - **Why 10,000 runs:** a job that runs every minute has 1,440. A run costs rows whether or not its messages are kept. One more
+    isn't stored and isn't acknowledged, so nothing is lost: the agent sends it again.
+  - **What it doesn't do:** it slows one agent down, and says so in the log and in Activity on the first day. A disk with 20 GB
+    free still fills in five weeks if nobody looks.
+  - Counted in memory: a restart of the server begins a new day. A table for it would be a write for each batch.
+  - **Not a setting,** like the most messages of a run. The note and the log say the number.
+  - Rejected: a limit on how many messages one batch has, or how long a line is. An agent of another version that packs
+    them in another way would be refused for ever, and the next batch is free, so it bounds nothing.
+- **More than half of the list of all runs, and of the runs in Activity, are one agent's only where the others have fewer.** Or one
+  that has a run every few seconds hides that another's failed.
 - **Rejected:**
   - A random ID of the agent's, made with its first file, as open question 4 had it: a machine that is restored from a
     backup has the ID that it had, and counts again all the same.

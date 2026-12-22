@@ -143,7 +143,7 @@ func setAside(tx *sql.Tx, agent, run string, since int64) (string, error) {
 // resultForgotten is the result of a run that hadn't ended when another took its name.
 const resultForgotten = "lost"
 
-// differ says whether the server has other messages with these numbers.
+// differ says whether the server has other messages with these numbers. Its own note in place of what it doesn't keep isn't one.
 func differ(tx *sql.Tx, agent, run string, first uint64, msgs []*upkeepv1.RunMsg) (bool, error) {
 	rows, err := tx.Query(`SELECT n, command, step, text FROM msgs WHERE agent = ? AND run = ? AND n >= ? AND n < ? AND n <= ?`, agent, run, first,
 		first+uint64(len(msgs)), maxRunMsgs)
@@ -157,6 +157,9 @@ func differ(tx *sql.Tx, agent, run string, first uint64, msgs []*upkeepv1.RunMsg
 		var step, text string
 		if err := rows.Scan(&n, &command, &step, &text); err != nil {
 			return false, err
+		}
+		if noteOfNotKept(command, step, text) {
+			continue
 		}
 		e, l := msgs[n-first].GetEvent(), msgs[n-first].GetLine()
 		if command != l.GetCommand() || step != e.GetStep() || text != e.GetText()+l.GetText() {
@@ -174,16 +177,17 @@ const (
 	goneAtOnce = 20
 )
 
-// Old are the runs that Forget may delete, at most limit: those that the server first heard of before before. Never a job's
-// last run on an agent, nor one that reported the latest value of a fact of its job, nor any of the year before the newest run: a server
-// whose clock is years ahead would delete all of them.
+// Old are the runs that Forget may delete, at most limit: those that the server first heard of before before. Never the last run
+// of one of the maxJobs jobs of an agent that ran last, as many as a config has, nor one that reported the latest value of a fact of
+// its job, nor any of the year before the newest run: a server whose clock is years ahead would delete all of them.
 func (st *SQLStore) Old(before int64, limit int) (old [][2]string, err error) {
-	rows, err := st.look.Query(`SELECT agent, run FROM (SELECT r.agent, r.run, coalesce(b.seen, r.started) AS seen,
+	rows, err := st.look.Query(`SELECT agent, run FROM (SELECT *, dense_rank() OVER (PARTITION BY agent ORDER BY last DESC, job) AS nth FROM (
+			SELECT r.agent, r.run, rtrim(r.run, '0123456789.') AS job, coalesce(b.seen, r.started) AS seen,
 			max(coalesce(b.seen, r.started)) OVER (PARTITION BY r.agent, rtrim(r.run, '0123456789.')) AS last, max(r.started) OVER () AS newest
-			FROM runs AS r LEFT JOIN born AS b ON b.agent = r.agent AND b.run = r.run) AS r
-		WHERE seen < ?1 AND seen < last AND seen < newest - ?2
+			FROM runs AS r LEFT JOIN born AS b ON b.agent = r.agent AND b.run = r.run)) AS r
+		WHERE seen < ?1 AND (seen < last OR nth > ?4) AND seen < newest - ?2
 			AND NOT EXISTS (SELECT 1 FROM job_facts AS f WHERE f.agent = r.agent AND f.run = r.run)
-		ORDER BY seen LIMIT ?3`, before, keepRuns.Milliseconds(), limit)
+		ORDER BY seen LIMIT ?3`, before, keepRuns.Milliseconds(), limit, maxJobs)
 	if err != nil {
 		return nil, err
 	}

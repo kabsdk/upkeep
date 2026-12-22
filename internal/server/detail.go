@@ -169,9 +169,12 @@ func (m *memoryStore) LastOut(agent string) (at int64, err error) {
 	return at, nil
 }
 
-// AllRuns are the runs of every agent, the latest first, at most limit.
+// AllRuns are the runs of every agent, the latest first, at most limit. Those of one agent beyond half of that come only where
+// there is room, or an agent that has many would hide that another's failed.
 func (st *SQLStore) AllRuns(limit int) ([]RunInfo, error) {
-	rows, err := st.db.Query(`SELECT agent, run, started, ended, result FROM runs ORDER BY started DESC, agent, run LIMIT ?`, limit)
+	rows, err := st.db.Query(`SELECT agent, run, started, ended, result FROM (
+			SELECT agent, run, started, ended, result, row_number() OVER (PARTITION BY agent ORDER BY started DESC, run) > (?1 + 1) / 2 AS more FROM runs)
+		ORDER BY more, started DESC, agent, run LIMIT ?1`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -184,7 +187,12 @@ func (st *SQLStore) AllRuns(limit int) ([]RunInfo, error) {
 		}
 		all = append(all, r)
 	}
+	slices.SortFunc(all, latestFirst)
 	return all, rows.Err()
+}
+
+func latestFirst(a, b RunInfo) int {
+	return cmp.Or(cmp.Compare(b.Started, a.Started), cmp.Compare(a.Agent, b.Agent), cmp.Compare(a.Run, b.Run))
 }
 
 func (m *memoryStore) Detail(runs []RunInfo) error {
@@ -244,8 +252,18 @@ func (m *memoryStore) AllRuns(limit int) ([]RunInfo, error) {
 			all = append(all, r)
 		}
 	}
-	slices.SortFunc(all, func(a, b RunInfo) int {
-		return cmp.Or(cmp.Compare(b.Started, a.Started), cmp.Compare(a.Agent, b.Agent), cmp.Compare(a.Run, b.Run))
-	})
-	return all[:min(limit, len(all))], nil
+	slices.SortFunc(all, latestFirst)
+	of := map[string]int{}
+	var some, more []RunInfo
+	for _, r := range all {
+		if of[r.Agent]++; of[r.Agent] <= (limit+1)/2 {
+			some = append(some, r)
+		} else {
+			more = append(more, r)
+		}
+	}
+	some = append(some, more...)
+	some = some[:min(limit, len(some))]
+	slices.SortFunc(some, latestFirst)
+	return some, nil
 }

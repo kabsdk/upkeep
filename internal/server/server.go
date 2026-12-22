@@ -21,7 +21,6 @@ import (
 	"time"
 	"unicode"
 
-	"golang.org/x/net/netutil"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -89,6 +88,8 @@ type Server struct {
 	holding sync.Mutex           // held while one of them changes
 	noted   map[string]noted     // how many entries each agent's connection has in the feed, lately
 	asides  map[string]noted     // how many runs of each agent it put aside, lately (see putAside)
+	days    map[string]*day      // what it kept of each agent's runs, lately (see keep)
+	unsaved map[string]bool      // the agents whose quarantine isn't written down yet
 	stamps  [2]stamp             // of the CA and the CRL, when they were read
 	people  *peopleCert          // the people port's own certificate, if people.tls names one
 	// The stamps of people.tls's files when they had a certificate that wasn't good yet, which is said once.
@@ -107,6 +108,7 @@ type Server struct {
 	}
 	strangers  journal.Few // what the people port says of somebody who has shown nothing
 	waited     [2]int      // connections that waited for a place, on each port
+	agentsMost int         // the places on the agents' port
 	peopleMost int         // the places on the people port
 }
 
@@ -315,6 +317,7 @@ func New(cfg *Config, f agentconfig.Files, log *slog.Logger) (*Server, error) {
 	for _, a := range cfg.Agents {
 		s.agents[a] = true
 	}
+	s.agentsMost = max(64, perName*len(s.agents))
 	if cfg.People != nil && cfg.People.SignIn != nil {
 		s.in = newSignIn(cfg.People.SignIn, l.secret, l.secret2, log, now)
 		s.in.tokens, s.in.names = map[string]bool{}, s.store
@@ -463,6 +466,9 @@ func (c counting) ServerHandshake(raw net.Conn) (net.Conn, credentials.AuthInfo,
 		c.s.refuse(raw.RemoteAddr().String(), err)
 		return nil, nil, err
 	}
+	if p, ok := raw.(*placed); ok { // it has shown who it is, and keeps its place
+		p.shown()
+	}
 	return &counted{Conn: conn, leave: sync.OnceFunc(func() { c.s.leave(who) })}, info, nil
 }
 
@@ -530,7 +536,7 @@ func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 		s.stopping.Store(true) // the streams that end now aren't news
 		g.Stop()
 	}()
-	err := g.Serve(netutil.LimitListener(l, max(64, perName*len(s.agents))))
+	err := g.Serve(newPlaces(l, s.agentsMost, func(from string) { s.refuse(from, errPlace) }, func() { s.waits(agentsPort) }))
 	if ctx.Err() != nil {
 		s.log.Info("the Upkeep server stops")
 		return nil
@@ -804,7 +810,8 @@ func (s *Server) relay(from *session, m *upkeepv1.LeaseMsg) {
 			return
 		}
 		select {
-		case to.out <- &upkeepv1.ServerMsg{Msg: &upkeepv1.ServerMsg_Lease{Lease: m}}:
+		// Only what the server knows, which TooLong has measured: a field that a newer agent adds comes with a newer server.
+		case to.out <- &upkeepv1.ServerMsg{Msg: &upkeepv1.ServerMsg_Lease{Lease: &upkeepv1.LeaseMsg{To: m.To, Body: m.Body, Cert: m.Cert, Sig: m.Sig}}}:
 			return
 		default:
 			why = fmt.Sprintf("%s doesn't take its messages fast enough", m.To)
@@ -838,6 +845,7 @@ func (s *Server) watch(ctx context.Context) {
 			return
 		case <-t.C:
 			s.look()
+			s.saveHeld()
 			s.report()
 		}
 	}

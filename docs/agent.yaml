@@ -224,7 +224,8 @@ reboot_limit:
 # server as they happen. While the stream is down it keeps them here and sends
 # them when it reconnects, so nothing within max_output is lost across a
 # reboot or an agent restart. How each command ended is beside it, in 04.exit. The Upkeep server
-# keeps its own copy for a year.
+# keeps its own copy for a year, and of one agent at most 512 MiB a day; after that, only how its
+# runs end. A run every hour with 5MB of output each fits.
 runs:
   keep: 30d                           # older runs are deleted, but never a job's last one; at least 1d
   max_output: 5MB                     # per run; beyond it, the middle is cut. KB, MB, GB; at least 64KB

@@ -4,7 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
+	"strings"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -119,7 +122,40 @@ func (s *Server) admits(agent string) error {
 	return nil
 }
 
-// hold changes what holds an agent back. It is written down before it counts, so a restarted server knows it.
+// errUnsaved is a quarantine that counts, and isn't written down yet.
+var errUnsaved = errors.New("not written down")
+
+// saveHeld writes down the quarantines that couldn't be, when it can. watch calls it.
+func (s *Server) saveHeld() {
+	s.holding.Lock()
+	defer s.holding.Unlock()
+	s.mu.Lock()
+	agents := slices.Sorted(maps.Keys(s.unsaved))
+	s.mu.Unlock()
+	for _, a := range agents {
+		h := s.heldOf(a)
+		if err := s.store.SaveHeld(a, h); err != nil {
+			continue
+		}
+		s.mu.Lock()
+		delete(s.unsaved, a)
+		s.mu.Unlock()
+		s.log.Info(fmt.Sprintf("%s's quarantine is written down now: a restart of the server keeps it", a), "agent", a)
+		s.noteQuarantine(a, h.Quarantined)
+	}
+}
+
+// noteQuarantine gives the feed a quarantine that it couldn't have when somebody asked for it.
+func (s *Server) noteQuarantine(agent string, q *Action) {
+	s.note(Entry{At: q.At, Kind: actPerson, Text: quarantinedIt, By: q.By, Reason: q.Reason, Agent: agent})
+}
+
+// quarantinedIt is what the feed says of whoever quarantined an agent.
+const quarantinedIt = "quarantined the agent"
+
+// hold changes what holds an agent back. It is written down before it counts, so a restarted server knows it. Only the start of a
+// quarantine counts also when it can't be, as on a full disk: whoever asks for that has a reason to hurry, and it may be the agent
+// that filled the disk.
 func (s *Server) hold(agent string, change func(h *Held) error) error {
 	s.holding.Lock() // one change at a time
 	defer s.holding.Unlock()
@@ -129,18 +165,36 @@ func (s *Server) hold(agent string, change func(h *Held) error) error {
 	if !started {
 		return errNotStarted
 	}
+	was := h.Quarantined
 	if err := change(&h); err != nil {
 		return err
 	}
-	if err := s.store.SaveHeld(agent, h); err != nil {
+	err := s.store.SaveHeld(agent, h)
+	if err != nil && (was != nil || h.Quarantined == nil) {
 		return fmt.Errorf("it can't be written down, so nothing changed: %w", err)
 	}
 	s.mu.Lock()
 	s.held[agent] = h
+	late := s.unsaved[agent]
+	if err == nil {
+		delete(s.unsaved, agent)
+	} else {
+		if s.unsaved == nil {
+			s.unsaved = map[string]bool{}
+		}
+		s.unsaved[agent] = true
+	}
 	sess := s.sessions[agent]
 	s.mu.Unlock()
 	if h.Quarantined != nil && sess != nil {
 		sess.end(errors.New("quarantined"))
+	}
+	if late && err == nil { // written down with this change, before watch came to it
+		s.noteQuarantine(agent, was)
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %s is quarantined now, and the server refuses it, but that can't be written down: %w. A restart of the "+
+			"server would forget it. The server writes it down as soon as it can, and its log says when", errUnsaved, agent, err)
 	}
 	return nil
 }
@@ -149,7 +203,7 @@ func (s *Server) hold(agent string, change func(h *Held) error) error {
 func (s *Server) apiHold(quarantine, begin bool) handler {
 	word, done, undone := "paused", "paused the agent", "resumed the agent"
 	if quarantine {
-		word, done, undone = "quarantined", "quarantined the agent", "ended the agent's quarantine"
+		word, done, undone = "quarantined", quarantinedIt, "ended the agent's quarantine"
 	}
 	return func(w http.ResponseWriter, r *http.Request, who caller) {
 		a, ok := s.agent(w, r)
@@ -177,6 +231,12 @@ func (s *Server) apiHold(quarantine, begin bool) handler {
 			}
 			return nil
 		})
+		if errors.Is(err, errUnsaved) { // done, and in the log. The feed has it once it can be written down
+			s.log.Warn(fmt.Sprintf("%s: %s %s, which isn't written down yet", a, who.name, done), "agent", a, "by", who.name, "reason", why,
+				"error", err)
+			fail(w, http.StatusInsufficientStorage, strings.TrimPrefix(err.Error(), errUnsaved.Error()+": "))
+			return
+		}
 		if err != nil {
 			schedFail(w, a, err)
 			return

@@ -1009,7 +1009,8 @@ $ sudo upkeep-agent check-config
   <div class="sub" id="server">
     <h3>The server</h3>
     <p>There is one Upkeep server. It runs as the service <code>upkeep-server</code>, as the system user
-      <code>upkeep-server</code>, and listens on port 8443 for the agents; open that port to them alone. The package
+      <code>upkeep-server</code>, and listens on port 8443 for the agents. Open that port to them alone: the server takes
+      nobody else, but whoever reaches the port and opens hundreds of connections a second can still keep agents out. The package
       <code>upkeep-server</code> has the program, its service and its user. You write
       <code>/etc/upkeep/server.yaml</code>, root's, mode 0644:</p>
 <pre><code>version: 1
@@ -1238,7 +1239,10 @@ $ upkeepctl run ldap01.example.com patch --reason "new kernel"</code></pre>
       <code>UPKEEP_TOKEN_FILE</code> before both, so <b>a script should set that</b>: it then never runs as whoever signed in on the same
       account. A viewer can look, an operator can also run, abort and change schedules, and an admin
       can also quarantine an agent.</p>
-    <p>The output of every job and every agent's config are on the Upkeep server for a year, and each job's last run for longer. Upkeep can't know whether a
+    <p>The output of every job and every agent's config are on the Upkeep server for a year, and each job's last run for longer. Of
+      one agent, the server keeps 512 MiB a day, which one with <code>runs.max_output</code> as it comes doesn't reach; after that, only how its
+      runs end, until the day is over. The run says so in place of its output, and Activity names the agent. Look at that agent then:
+      a script may be stuck in a loop, or somebody else may be in control of it. Upkeep can't know whether a
       script prints a password, so let scripts read secrets from a file and never print them.</p>
     <p>The agent port serves only the agents' stream, and the people port never asks for a client certificate.
       Agents' certificates are for client use only, and the server's for server use only, so a stolen agent key can
@@ -1309,7 +1313,9 @@ $ upkeepctl run ldap01.example.com patch --reason "new kernel"</code></pre>
     <li><b>Somebody has broken into a machine.</b> Whoever has its keys can say yes for it to the others in its group.
       <ol>
         <li>Quarantine it in the UI, or with <code>upkeepctl agent quarantine</code>, and take its name out of its group's <code>members</code>.
-          What it last said of a group counts for nobody from then on.</li>
+          What it last said of a group counts for nobody from then on.
+          That works on a full disk too. If the answer says that it can't be written down yet, don't restart the server before its log
+          says that it is.</li>
         <li><code>upkeep-ca revoke upkeep-ca MACHINE --key FILE</code> revokes every certificate of it, and commit the
           folder. Then run the three steps of <a href="#certificates">Certificates</a> on every other machine, which
           gives it the new CRL, and restart its agent, which reads the CRL when it starts; the server reads it by itself.

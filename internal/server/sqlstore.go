@@ -150,7 +150,7 @@ func (st *SQLStore) Close() error { return errors.Join(st.look.Close(), st.db.Cl
 
 // Add stores a run's messages from first on, in one transaction, and says up to which number it has all of them. Those
 // that it has already are kept as they were; after a gap, nothing is stored. Past maxRunMsgs, it keeps only the run's
-// end, and a note in place of the first message that it doesn't keep.
+// end, and a note in place of the first message that it doesn't keep. A message that says nothing is counted, and has no row.
 func (st *SQLStore) Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg) (uint64, error) {
 	tx, err := st.db.Begin()
 	if err != nil {
@@ -186,7 +186,10 @@ func (st *SQLStore) Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg
 			facts.add(m.GetAtUnixMs(), e)
 			lease.add(m.GetAtUnixMs(), e.GetLease())
 		}
-		if n > maxRunMsgs && e.GetResult() == "" {
+		if saysNothing(m) {
+			continue
+		}
+		if n > maxRunMsgs && !ends(result, e.GetResult()) {
 			if n > maxRunMsgs+1 {
 				continue
 			}
@@ -214,8 +217,10 @@ func (st *SQLStore) Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg
 }
 
 // ends says whether a message with this result ends a run that has this one so far. A run ends once. Only a machine that doesn't
-// know how its lease ended is blocked for a run that had ended.
-func ends(was, result string) bool { return result != "" && (was == "" || result == "blocked") }
+// know how its lease ended is blocked for a run that had ended, and that once too.
+func ends(was, result string) bool {
+	return result != "" && (was == "" || result == "blocked" && was != "blocked")
+}
 
 // Unended are the latest runs of an agent that have no end, with how many messages there are of each.
 func (st *SQLStore) Unended(agent string, limit int) (map[string]uint64, error) {
@@ -306,8 +311,8 @@ func (st *SQLStore) LastRuns(agent string, results ...string) ([]RunInfo, error)
 // Run is what the store knows of a run, and whether it has it.
 func (st *SQLStore) Run(agent, run string) (RunInfo, bool, error) {
 	r := RunInfo{Run: run}
-	err := st.db.QueryRow(`SELECT started, ended, result FROM runs WHERE agent = ? AND run = ?`, agent, run).Scan(&r.Started, &r.Ended,
-		&r.Result)
+	err := st.db.QueryRow(`SELECT started, ended, result, n FROM runs WHERE agent = ? AND run = ?`, agent, run).Scan(&r.Started, &r.Ended,
+		&r.Result, &r.n)
 	if errors.Is(err, sql.ErrNoRows) {
 		return RunInfo{}, false, nil
 	}
