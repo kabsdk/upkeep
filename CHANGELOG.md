@@ -7,6 +7,12 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 - **The agent no longer stops for good when `upkeep-connect` connects at a bad moment.** On a machine in a group, two parts of the
   agent could wait for each other for ever: no job went on, `upkeep status` and `upkeep abort` didn't answer, and the group waited if the machine had the lease. Only
   a restart of the agent ended it.
+- **If you copied the example of `server.yaml` from `docs/architecture.md`, look at its token.** Its `sha256` was that of the word `test`, so
+  anybody who reached the people port could run jobs with it. If yours starts with `9f86d081`, take it out, restart the server, and make a new one with
+  `upkeepctl token`.
+- **The guide's `curl` commands no longer show the API token** to every user of the machine. Change a script that you made after them.
+- **The guide says more:** how to retire a machine, to change a group only while no member has the lease, what to mind before a restore,
+  how to end somebody's role at once, and that your provider decides how long a second factor counts.
 - **Facts belong to the job that reported them** (decision 57). Until now a job took the place of what another had reported on the same
   agent. The page shows with each job what it last reported, and the agent's tab *Latest facts* is gone. The API's `/agents/{agent}/facts` names the
   job of each, and `/facts` has them by agent and job. The server puts the facts that it has by job when it starts. Only the

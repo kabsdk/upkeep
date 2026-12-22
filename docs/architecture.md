@@ -1545,7 +1545,7 @@ people:                             # the port for people; without it, none
   tokens:                           # API tokens, by the SHA-256 of each
     - name: kabs-workstation        # who has it, as the log says it
       role: operator                # viewer, operator or admin
-      sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+      sha256: "<what upkeepctl token prints>"
       expires: "2027-06-30"         # it works until the day before, in UTC
   sign_in:                          # the page's sign-in; without it, nobody can
     issuer: https://auth.example.com          # the OIDC provider, as it names
@@ -1590,7 +1590,7 @@ safe don't depend on it.
 - **After a restore,** what happened since the copy isn't there: runs that agents had handed
   in, who was paused or quarantined, changes of the schedules, and which were blocked. So
   an agent that was quarantined is let in again, and a schedule that a failure had blocked
-  starts again. The server's journal still has all of it.
+  starts again. The server's journal still has all of it, if it is kept on disk.
 - **A run that went on when the copy was made** has no end there, though its agent has handed
   it in since. At each connection the server says how many messages it has of each run
   without an end, and of each that a schedule waits for, as an `Ack`. An agent that has
@@ -1647,8 +1647,8 @@ log says which person or token asked, for what and why. The page is at `/`, its 
 it, and `POST /api/v1/sign-out` ends what `upkeepctl` got
 ([decision 54](decisions.md)). `upkeepctl` follows no redirect, as its token would go along: it stops, and says where to.
 
-A change by somebody signed in to the page is a 403 with `"second_factor": true` until they have used a second
-factor in that session, and a 403 if it doesn't come from the page itself.
+A change by somebody signed in to the page is a 403 with `"second_factor": true` until the provider has said, at a sign-in
+to that session, that they used a second factor, and a 403 if it doesn't come from the page itself.
 
 A run that the server doesn't have is a 404, and one that is followed is waited
 for 30 seconds first, as a run that was just asked for may not have sent
@@ -1800,7 +1800,7 @@ or can't be read.
   | Way in | Who | Credential |
   |---|---|---|
   | Agent port, 8443 | agents | a client certificate from the Upkeep CA, for a name in the list of agents |
-  | People port, 443 | people in a browser | OIDC as viewer, operator or admin; a second factor once per session for changes |
+  | People port, 443 | people in a browser | OIDC as viewer, operator or admin; for changes, the provider's word in the ID token that there was a second factor |
   | People port, 443 | `upkeepctl` and scripts | an API token with a role and an expiry; its SHA-256 is in `server.yaml` |
   | People port, 443 | `upkeepctl`, for a person | a session of its own, for a code that the page showed that person; it has their name and role, and ends with the page's: when they sign out there, or sign in again |
   | Local socket | root | the caller's user ID; on the server, the break-glass way in |
@@ -1821,10 +1821,12 @@ or can't be read.
     certificate that they can check, from `people.tls` or a proxy in front;
     nobody adds the Upkeep CA to a browser, as it isn't limited to some names.
   - **The second factor** ([decision 51](decisions.md)). A session **can only look**
-    until its person has used a second factor in it. With `people.sign_in.second_factor`,
+    until the ID token of a sign-in to it says that its person used a second factor:
+    `mfa` in `amr`, or the `acr` that the setting names. With `people.sign_in.second_factor`,
     the first change sends them to the provider again, as the client that is named
-    there or the same one, and the ID token has to say it: `mfa` in `amr`, or the
-    `acr` that the setting names. It has to be the same person, the session gets a new
+    there or the same one, unless their sign-in already said it. The server doesn't ask
+    when the second factor was used: how long one counts is the provider's to decide, by
+    the length of its own session, and one that it remembers counts. It has to be the same person, the session gets a new
     cookie, and it ends when it would have. Then they say yes to what they asked for, which
     the browser's tab kept. A change by a session also has to come from the page
     itself, by its `Origin`. Without the setting, the page can only look.

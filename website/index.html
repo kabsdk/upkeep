@@ -108,7 +108,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <li><a href="#setup">Set up, configure, run</a>
       <ol><li><a href="#who">Who does what where</a></li><li><a href="#schedules">Schedules</a></li><li><a href="#machine">On the machine</a></li><li><a href="#kept">What the agent keeps</a></li><li><a href="#metrics">Metrics and alerts</a></li><li><a href="#api">The API</a></li></ol></li>
     <li><a href="#agent">Installing Upkeep</a>
-      <ol><li><a href="#install">On each machine</a></li><li><a href="#certificates">Certificates</a></li><li><a href="#config">The agent's config</a></li><li><a href="#check-config">check-config</a></li><li><a href="#server">The server</a></li><li><a href="#backup">Backing up the server</a></li></ol></li>
+      <ol><li><a href="#install">On each machine</a></li><li><a href="#certificates">Certificates</a></li><li><a href="#retire">Retiring a machine</a></li><li><a href="#config">The agent's config</a></li><li><a href="#check-config">check-config</a></li><li><a href="#server">The server</a></li><li><a href="#backup">Backing up the server</a></li></ol></li>
     <li><a href="#security">Security</a>
       <ol><li><a href="#safe">What keeps it safe</a></li><li><a href="#waysin">Ways in</a></li></ol></li>
     <li><a href="#failures">When something fails</a></li>
@@ -472,6 +472,9 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <li><b>Put a machine in a group while no job runs on it.</b> If a run began with a job that had no closing check, it is
       deferred before its first command with the lease. If the machine is down for it already, the agent is blocked at the
       end, and <code>upkeep unblock</code> runs the closing check that the job has now.</li>
+    <li><b>Change who is in a group only while no member has the lease,</b> and on all members in one go. <code>sudo upkeep lease</code>
+      says on each whether it has it, and so does the group's page. Pause the group's schedules meanwhile. This matters most when two
+      groups become one: if a machine of each has its group's lease then, both keep it, and both may be down.</li>
     <li><b>Not several at once.</b> If more than one member is restored from a backup, pause their schedules, and look at
       each before the next job runs.</li>
     <li><b>A machine that is gone for good</b> is taken out of <code>members</code> on the others. In a group of two, take
@@ -649,7 +652,7 @@ patch         #15       2026-12-16 03:02:11  blocked: step post-check, try 120 i
         <code>sudo upkeep-agent check-config &amp;&amp; sudo systemctl restart upkeep-agent</code>: the agent reads them only when it
         starts, and doesn't start with a config it can't use. <code>upkeep status</code> says on its <code>Changed:</code> line
         what changed since. A job that is running carries on.</li>
-      <li><b>The job log</b> is the systemd journal: every run, step and command, how it ended, who asked, and what was
+      <li id="journal"><b>The job log</b> is the systemd journal: every run, step and command, how it ended, who asked, and what was
         refused. Search it by field, such as <code>journalctl _UID=0 UPKEEP_JOB=patch UPKEEP_RESULT=failed</code>.
         <code>_UID=0</code> leaves out what other users wrote to the journal under the agent's name. What the
         commands wrote is in the run's folder, <code>/var/lib/upkeep/runs/patch-15</code>. On a distribution that keeps
@@ -716,11 +719,13 @@ patch         #15       2026-12-16 03:02:11  blocked: step post-check, try 120 i
     <h3>The API</h3>
     <p>The page and <code>upkeepctl</code> use the same API, and so can a script of yours. It is JSON over HTTPS on the people port, under
       <code>/api/v1</code>. Give it an <a href="#upkeepctl">API token</a>, and a reason with everything that changes something:</p>
-<pre><code>$ curl -H "Authorization: Bearer $(cat ~/.config/upkeep/token)" https://upkeep.example.com/api/v1/agents
-$ curl -H "Authorization: Bearer $(cat ~/.config/upkeep/token)" -H "Content-Type: application/json" \
+<pre><code>$ auth() { printf 'Authorization: Bearer %s\n' "$(cat ~/.config/upkeep/token)"; }
+$ auth | curl -H @- https://upkeep.example.com/api/v1/agents
+$ auth | curl -H @- -H "Content-Type: application/json" \
     -d '{"reason": "new kernel"}' https://upkeep.example.com/api/v1/agents/ldap01.example.com/jobs/patch/run
 {"run":"patch-15"}</code></pre>
-    <p>With a certificate from the Upkeep CA, add <code>--cacert ca.pem</code>. Times are Unix milliseconds. An error has a status and
+    <p><code>curl</code> reads the token from its input here (from version 7.55 on). Don't write it among its arguments: every user of
+      the machine can read those while it runs. With a certificate from the Upkeep CA, add <code>--cacert ca.pem</code>. Times are Unix milliseconds. An error has a status and
       <code>{"error": "..."}</code>, in words that say what to do. Below, <code>A</code> is an agent, <code>S</code> a schedule.</p>
     <div class="tw"><table>
       <tr><th>To look, as a viewer</th><th></th></tr>
@@ -779,8 +784,8 @@ $ curl -H "Authorization: Bearer $(cat ~/.config/upkeep/token)" -H "Content-Type
       it from running. The package says what is wrong, though <code>dnf -q</code> hides that, and the agent shows as lost. It starts by itself once the file is repaired.</li>
     <li><b>Removing keeps</b> <code>/etc/upkeep</code>, <code>/var/lib/upkeep</code>, <code>/var/lib/upkeep-server</code>
       and the users, also with <code>apt purge</code>: they hold the machine's keys, and whether it is blocked and who has
-      its group's lease. Take a member <a href="#groups">out of its group</a> before you remove its agent for good. While a job's command
-      runs, the agent can't be removed.</li>
+      its group's lease. While a job's command
+      runs, the agent can't be removed. For a machine that goes for good, see <a href="#retire">Retiring a machine</a>.</li>
     <li><b>Units that you installed by hand,</b> <code>/etc/systemd/system/upkeep-*.service</code>, are used in place of
       the packages', and stay as they are when Upkeep is upgraded. Remove them, then
       <code>sudo systemctl daemon-reload</code>, and restart the services.</li>
@@ -842,7 +847,9 @@ ldap01$ sudo upkeep-agent certificates --install &lt;ldap01.signed
 ldap01$ sudo systemctl restart upkeep-agent</code></pre>
     <p>The folder <code>upkeep-ca</code> has <code>ca.pem</code>, <code>crl.pem</code> and every certificate signed. It
       isn't secret: keep it with the rest of the machines' files, such as in git, and commit it after every sign and
-      revoke. Without it nobody can revoke what was signed. The key is secret, and never goes in the folder.</p>
+      revoke. Without it nobody can revoke what was signed. The key is secret, and never goes in the folder. It has no
+      password: whoever can read the file can sign for any machine. Keep a copy of it somewhere safe, as nobody can revoke without it
+      either. Bring a machine's request to the CA over a connection that you trust, such as <code>ssh</code>.</p>
     <p>A machine asks for a new certificate when 60 days are left, so run the three steps at least once a month. When
       nothing is due, <code>--requests</code> prints <code>[]</code>, and the other two bring only a newer CRL. Restart
       the agent when <code>--install</code> says that it installed something, or that the agent doesn't use all of
@@ -871,8 +878,24 @@ ldap01$ sudo systemctl restart upkeep-agent</code></pre>
       <li>Once every machine is in the new folder's <code>issued/</code>, leave only the new CA's in both files, and restart the
         agents. Do the same in step 2's other places.</li>
     </ol>
-    <p>Until the last step, a certificate that somebody makes with the old key is still taken. If that is why you replace it, pause
+    <p>Until the last step every machine still takes the old CA's certificates too. So revoke a machine in each folder that has signed
+      for it, and run the three steps with each of those. A folder that has signed nothing for it says so. And
+      a certificate that somebody makes with the old key is still taken. If that is why you replace it, pause
       the schedules first and do all of it in one go.</p>
+  </div>
+
+  <div class="sub" id="retire">
+    <h3>Retiring a machine</h3>
+    <p>For a machine that is sold, given away or used for something else. Its certificates are good for up to a year, and removing the
+      package keeps its keys.</p>
+    <ol>
+      <li>Take it out of the schedules, and <a href="#groups">out of its group</a> while no member has the lease.</li>
+      <li>Take it out of <code>agents</code> in <code>server.yaml</code>, and restart the server.</li>
+      <li><code>upkeep-ca revoke upkeep-ca MACHINE --key FILE</code>, commit the folder, and run the three steps of
+        <a href="#certificates">Certificates</a> on every other machine, which gives it the new CRL. Restart its agent.</li>
+      <li>On the machine itself, remove the package. Delete the file that <code>metrics.textfile</code> names, or the alert for an agent that
+        stopped stays, and then <code>/etc/upkeep</code> and <code>/var/lib/upkeep</code>.</li>
+    </ol>
   </div>
 
   <div class="sub" id="config">
@@ -983,8 +1006,11 @@ patch01$ sudo systemctl enable --now upkeep-server</code></pre>
       OIDC provider, such as Authelia or Keycloak. Register a client there with the redirect URI
       <code>https://upkeep.example.com/sign-in/done</code>, the scopes <code>openid profile email groups</code>
       and a secret. Put the secret in <code>/etc/upkeep/sign-in.secret</code>, the <code>upkeep-server</code> user's,
-      mode 0600, or in the file that <code>client_secret_file</code> names, and say in <code>server.yaml</code> which
-      groups give which role:</p>
+      mode 0600, or in the file that <code>client_secret_file</code> names. An editor or <code>cp</code> would make a file that
+      everybody can read at first. This makes it right from the start, and then asks for the secret: end with Enter and Ctrl-D.</p>
+<pre><code>$ sudo install -m 0600 -o upkeep-server -g upkeep-server /dev/null /etc/upkeep/sign-in.secret
+$ sudo tee /etc/upkeep/sign-in.secret &gt;/dev/null</code></pre>
+    <p>Then say in <code>server.yaml</code> which groups give which role:</p>
 <pre><code>people:
   tls:
     cert: /etc/upkeep/people.pem
@@ -1001,7 +1027,7 @@ patch01$ sudo systemctl enable --now upkeep-server</code></pre>
       some names, so its key could then sign for any site, your provider's sign-in page too. Put a certificate from
       your organisation's web CA, for the page's own name, and its key in <code>people.tls</code>: the certificate
       root's, mode 0644, the key the <code>upkeep-server</code> user's, mode 0600, both copied in place rather than
-      linked. The server reads them again within a minute of a change, and an expired one is shown until it is renewed,
+      linked: <code>sudo install -m 0600 -o upkeep-server -g upkeep-server people.key /etc/upkeep/people.key</code>. The server reads them again within a minute of a change, and an expired one is shown until it is renewed,
       with a warning and an alert, while the server serves agents all the same. Or put a proxy with that certificate in front, which checks the server's with
       the Upkeep CA. If <code>upkeepctl</code> goes through it, it mustn't answer with a redirect, to a sign-in of its own for
       example: <code>upkeepctl</code> doesn't follow one, as its token would go along. With <code>people.tls</code>, <code>upkeepctl</code> checks the port with the system's CAs: leave
@@ -1013,6 +1039,9 @@ patch01$ sudo systemctl enable --now upkeep-server</code></pre>
       can sign in. The page shows the agents, their jobs, facts and config, each run's output, live, the groups, the schedules
       and what happened, with a search from everywhere (<code>/</code>), also in the output of old runs. Each agent's
       config file is there as it is on the machine, for everybody who can sign in, so put no secret in it. A session lasts 12 hours, and a restarted server signs everybody out.</p>
+    <p>The role is read when somebody signs in, and a session keeps it until it ends. When you take somebody out of a group at the
+      provider who mustn't change anything from now on, take their API tokens out of <code>server.yaml</code>, and restart the server, outside your schedules' windows:
+      <code>sudo systemctl restart upkeep-server</code>.</p>
     <p id="second-factor"><b>A second factor for changes.</b> The page has buttons to run and abort jobs, pause agents and change the
       schedules, and for admins to quarantine an agent. They work once <code>server.yaml</code> says how your provider asks
       for a second factor. Until then a session can only look, and changes are made with <code>upkeepctl</code> and an API
@@ -1025,13 +1054,16 @@ patch01$ sudo systemctl enable --now upkeep-server</code></pre>
       # client_secret_file: /etc/upkeep/second-factor.secret
       # acr: gold</code></pre>
     <p>The first change in a session sends you to the provider once more, and back to where you were, where you say yes to
-      what you asked for. After that you aren't asked again until you sign out or the session ends. The provider has to say in the
+      what you asked for. Whether the provider asks you anything then is its own decision. One that remembers that you signed in with
+      two factors sends you straight back, also after you signed out of the page, and when your sign-in to the page already had both
+      factors you aren't sent at all. So how long a second factor counts is set at your provider, and Upkeep takes its word for that,
+      as it does for who you are. Signing out of the page doesn't sign you out of the provider. The provider has to say in the
       ID token that there was a second factor: <code>mfa</code> in <code>amr</code>, or in <code>acr</code> the value that you
       give in <code>acr</code>, which the server also asks for.</p>
     <ul>
       <li><b>Your provider decides by client,</b> as Authelia does: register a second client with the same redirect URI, the same scopes,
         <code>openid profile email groups</code>, and a policy of two factors, name it in <code>client_id</code>, and put its secret in
-        <code>/etc/upkeep/second-factor.secret</code>, the <code>upkeep-server</code> user's, mode 0600, or in the file that
+        <code>/etc/upkeep/second-factor.secret</code>, made the same way as <code>sign-in.secret</code> above, or in the file that
         <code>client_secret_file</code> names.</li>
       <li><b>Your provider goes by <code>acr_values</code>,</b> as Keycloak does with step-up: leave <code>client_id</code> out
         and set <code>acr</code>.</li>
@@ -1050,7 +1082,11 @@ patch01$ sudo systemctl enable --now upkeep-server</code></pre>
     <p>The server's machine can be an agent too, with jobs of its own, such as its patch, as a single. Its agent has the
       server's name, so that revoking the name revokes both. A machine restored from a backup has the backup's programs,
       config and CRL: write them again once it is back. A server that somebody broke into is revoked like an agent; the
-      agents get the new CRL and take that machine as the server no more.</p>
+      agents get the new CRL and take that machine as the server no more. <code>upkeepctl</code>, browsers, <code>curl</code> and a proxy
+      don't look at the CRL. If they check the server by the Upkeep CA, <a href="#replace-ca">replace the CA</a> as well.</p>
+    <p><b>The server's journal is the audit log:</b> who asked for what, and why. Keep it on disk:
+      <a href="#journal">make <code>/var/log/journal</code></a> if it isn't there. And send it to another machine too, so that it isn't gone with this
+      one.</p>
   </div>
 
   <div class="sub" id="backup">
@@ -1073,21 +1109,24 @@ patch01$ sudo systemctl enable --now upkeep-server</code></pre>
         timeout: 15m</code></pre>
     <p>A backup that fails doesn't stop its schedule, so the next night tries again. To hear of one, copy the rule <code>UpkeepNoSuccess</code>
       in the <a href="#metrics">alerts</a>, with <code>upkeep_job="backup-upkeep"</code> and 2 days instead of 14.</p>
-    <p><b>Putting it back:</b></p>
+    <p><b>Putting it back.</b> Do it outside the schedules' windows: the server starts what is due, and lets every agent in, as soon as it
+      runs.</p>
 <pre><code>$ sudo systemctl stop upkeep-server
-$ sudo upkeep-server restore /var/backups/upkeep.db
-$ sudo systemctl start upkeep-server</code></pre>
-    <p>What was there before is kept as <code>upkeep.db.old</code> beside it. To put that back, stop the server and run
-      <code>sudo upkeep-server restore /var/lib/upkeep-server/upkeep.db.old</code>. Another restore replaces <code>upkeep.db.old</code>.</p>
+$ sudo upkeep-server restore /var/backups/upkeep.db</code></pre>
     <p>What happened after the copy was made is gone from the server, though the agents keep their runs for 30 days. A run that was
-      going on when it was made is sent again by its agent. <b>Look at what people did since,</b> and do it again:</p>
-    <ul>
-      <li>An agent that was quarantined or paused after the copy is let in again.</li>
-      <li>A schedule that was blocked by a failure starts again, and so does one that was paused.</li>
-      <li>Changes of the schedules are lost.</li>
-    </ul>
-    <p>The server's journal still has all of it: <code>journalctl -u upkeep-server --since</code> the time of the copy, which
+      going on when it was made is sent again by its agent. <b>Before you start the server, look at what people did since:</b> its journal
+      says it, if the machine still has it: <code>journalctl -u upkeep-server --since</code> the time of the copy, which
       <code>restore</code> says by the last run in it.</p>
+    <ul>
+      <li>An agent that was quarantined after the copy is let in again. If somebody else may have its keys, revoke its certificates and
+        give the server the new CRL now: that is a file, and a restore doesn't change it.</li>
+      <li>One that was paused isn't any more, a schedule that was paused or blocked by a failure starts again, and changes of the schedules
+        are lost. Do them again as soon as the server runs.</li>
+    </ul>
+    <p>Then <code>sudo systemctl start upkeep-server</code>.</p>
+    <p>What was there before is kept as <code>upkeep.db.old</code> beside it. To put that back, stop the server and run
+      <code>sudo upkeep-server restore /var/lib/upkeep-server/upkeep.db.old</code>. Another restore replaces <code>upkeep.db.old</code>.
+      Delete it once you don't need it any more: it has a year of output too, and nothing else deletes it.</p>
     <p><b>Moving the server.</b> Install the package on the new machine, with the same <code>name</code> and the same list of agents, and
       sign a certificate for it. On the old one, <code>sudo systemctl disable --now upkeep-server</code>, so that it doesn't start again
       at the next boot, and back up. Restore on the new one, start the server there, and point the name at it. The agents find it
@@ -1127,7 +1166,7 @@ $ sudo systemctl start upkeep-server</code></pre>
     <div class="tw"><table>
       <tr><th>Way in</th><th>Who</th><th>Credential</th></tr>
       <tr><td>Agent port, 8443</td><td>agents</td><td>A client certificate from the Upkeep CA, for a name in the server's list of agents</td></tr>
-      <tr><td>People port, 443</td><td>people in a browser</td><td>OIDC, with the role that their groups give; to change anything, a <a href="#second-factor">second factor</a> once a session</td></tr>
+      <tr><td>People port, 443</td><td>people in a browser</td><td>OIDC, with the role that their groups give; to change anything, the provider's word that there was a <a href="#second-factor">second factor</a></td></tr>
       <tr><td>People port, 443</td><td>people with <code>upkeepctl</code></td><td>A sign-in made with a code from the page, which ends with the page's</td></tr>
       <tr><td>People port, 443</td><td>scripts</td><td>An API token with a role and an expiry, listed by its SHA-256 in <code>server.yaml</code></td></tr>
       <tr><td>Local socket</td><td>root</td><td>The caller's user ID</td></tr>

@@ -17,8 +17,12 @@ Anything that lets someone:
 
 - run a command, or pass an argument, environment variable or path to a script, from the server, the API, the UI or
   the local socket;
+- change anything from the page without the OIDC provider having said that there was a second factor, or with another role than
+  the provider's groups give;
 - get the lease for two members of a group at once, or end another machine's lease;
 - get from `upkeep-connect` to root, or make it hand the agent anything but what the server may say;
 - connect as an agent or as the server without the matching certificate, or as a person without signing in;
 - read a key, token or password from logs, output, metrics or the UI;
 - make the agent trust a command file that isn't root-owned and writable only by root.
+
+How long ago a second factor was used is the provider's to decide, by the length of its own session. Upkeep takes its word.

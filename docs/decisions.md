@@ -1771,19 +1771,22 @@ Decided by Claude, 21 December 2026: the page has the mockup's buttons now. It a
 aborts one, pauses and quarantines an agent, and pauses, runs, stops, edits, adds and
 deletes schedules. The API decides on each, as it does for `upkeepctl`.
 
-- **A session can change things once its person has used a second factor in it.** With
+- **A session can change things once the provider has said that its person used a second factor.** With
   `people.sign_in.second_factor` in `server.yaml`, the first change sends the person to the
-  provider once more, and back. After that the session can do what the person's role
+  provider once more, and back. Whether the provider asks them anything then is its own decision: one that
+  remembers a sign-in with two factors sends them straight back. After that the session can do what the person's role
   allows, until it ends. Without that setting the page can only look, as before, and its buttons say so.
   - **The proof is the ID token,** and nothing else: its `amr` has `mfa` (RFC 8176), or its `acr` is
     the value that `second_factor.acr` names, which the server also asks for. A provider that says neither
-    gets a page that names what it did say, and the session stays as it was.
+    gets a page that names what it did say, and the session stays as it was. It says that there was a second factor,
+    and the server doesn't ask when. The provider decides how long one counts, by the length of its own session, and
+    Upkeep trusts it for that, as it does for who somebody is. Decided by kabsdk, 22 December 2026, after the security review.
   - **It may be another client of the provider** (`second_factor.client_id`, with its own secret in a file). Some
     providers, Authelia among them, decide by client whether a second factor is needed. So looking
     takes one factor, and a client that the provider lets nobody into without two is for changes.
   - **The same person:** the `sub` has to be the session's. The session gets a new cookie then, so that one that
     somebody else has seen earlier is worth nothing more, and ends when it would have ended.
-  - Somebody whose first sign-in already had both factors isn't asked again.
+  - Somebody whose first sign-in already said both factors isn't sent to the provider again.
 - **What was being done isn't lost, and isn't done by itself.** The browser's tab keeps what was asked for, the reason
   and an unsaved schedule while the person is at the provider, and opens the same question again when they
   are back. They still have to say yes.
@@ -1827,6 +1830,8 @@ deletes schedules. The API decides on each, as it does for `upkeepctl`.
     to do it without looking. Asking at every sign-in: most people only look, several times a day.
   - `max_age` or `prompt=login`, to have the provider ask again: that says that somebody typed the password again, not that
     there was a second factor.
+  - Taking a second factor only with a fresh `auth_time`, asked for with `max_age`, as the security review proposed: with a
+    provider that keeps the second factor in its session, that too shows no more than that a password was typed again.
   - Doing what was asked as soon as the person is back: what they looked at may have changed, and a page that acts when it
     is opened is one that another site can try to open.
   - Quarantine for an operator: pausing is enough for day-to-day work.
