@@ -116,6 +116,13 @@ func TestAgentDoesNotNameWhoAsked(t *testing.T) {
 				got[e.Run] = e.By
 			}
 		}
+		for run, by := range got { // the run's own page has it from its first message
+			_, body := pp.get("GET", "/api/v1/agents/a.example.com/runs/"+run+"/messages", "op-token")
+			var first Msg
+			if err := json.NewDecoder(strings.NewReader(body)).Decode(&first); err != nil || first.N != 1 || first.By != by {
+				t.Errorf("%s: the first message of %s is by %q, and Activity says %q; %v", name, run, first.By, by, err)
+			}
+		}
 		for run, want := range map[string]string{"patch-1": "the agent, which says: the Upkeep server, for kabs", "patch-2": "the Upkeep server, for kabs",
 			"patch-3": "root", "patch-4": "kabs as root", "patch-5": "the agent, which says: kabs", "patch-6": "the agent, which says: the Upkeep server, for kabs as root",
 			"patch-7": "the Upkeep server, for kabs", "patch-8": "the Upkeep server, for ann", "patch-9": ""} {

@@ -837,7 +837,17 @@ func (s *Server) apiMessages(w http.ResponseWriter, r *http.Request, who caller)
 			for some := range slices.Chunk(page, msgsWrite) {
 				limit.SetWriteDeadline(time.Now().Add(writeWait))
 				for _, m := range some {
-					if enc.Encode(asMsg(m)) != nil { // the reader has gone, or doesn't read
+					msg := asMsg(m)
+					if m.N == 1 && msg.By != "" { // the agent's word, and Detail has what the server knows
+						runs := []RunInfo{{Agent: a, Run: run}}
+						if err := s.store.Detail(runs); err != nil {
+							s.log.Warn(fmt.Sprintf("can't read who asked for %s's %s", a, run), "agent", a, "run", run, "error", err)
+							msg.By = agentSays + msg.By
+						} else {
+							msg.By = runs[0].By
+						}
+					}
+					if enc.Encode(msg) != nil { // the reader has gone, or doesn't read
 						done()
 						return
 					}

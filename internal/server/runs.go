@@ -423,11 +423,11 @@ func (s *Server) stored(sess *session, r *upkeepv1.RunMsgs) error {
 	if err == nil {
 		err = s.putAside(sess.name, r.GetRun(), func() (string, error) { return s.store.Restored(sess.name, r.GetRun(), r.GetFirst(), r.GetMsgs()) })
 	}
+	if by := r.GetMsgs()[0].GetEvent().GetBy(); err == nil && r.GetFirst() == 1 && by != "" { // before anybody can read who asked
+		s.noteAsked(sess.name, r.GetRun(), by)
+	}
 	if err == nil {
 		upto, err = s.store.Add(sess.name, r.GetRun(), r.GetFirst(), r.GetMsgs())
-	}
-	if by := r.GetMsgs()[0].GetEvent().GetBy(); err == nil && r.GetFirst() == 1 && by != "" {
-		s.noteAsked(sess.name, r.GetRun(), by)
 	}
 	if err != nil {
 		s.log.Warn(fmt.Sprintf("can't store %s's messages of %s; it sends them again", sess.name, r.GetRun()), "agent", sess.name,

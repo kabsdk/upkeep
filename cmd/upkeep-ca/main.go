@@ -8,12 +8,11 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
 	"time"
-	"unicode"
 
 	"github.com/kabsdk/upkeep/internal/ca"
 	"github.com/kabsdk/upkeep/internal/identity"
+	"github.com/kabsdk/upkeep/internal/text"
 	"github.com/kabsdk/upkeep/internal/version"
 )
 
@@ -70,7 +69,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, now time.Time
 		return 2
 	}
 	fail := func(err error) int {
-		fmt.Fprintf(stderr, "upkeep-ca %s: %s\n", args[0], oneLine(err.Error()))
+		fmt.Fprintf(stderr, "upkeep-ca %s: %s\n", args[0], text.Line(err.Error()))
 		return 1
 	}
 	switch args[0] {
@@ -104,7 +103,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, now time.Time
 			return fail(err)
 		}
 		for _, why := range odd {
-			fmt.Fprintf(stderr, "upkeep-ca revoke: %s. The number in its name is revoked all the same.\n", oneLine(why.Error()))
+			fmt.Fprintf(stderr, "upkeep-ca revoke: %s. The number in its name is revoked all the same.\n", text.Line(why.Error()))
 		}
 		if n == 0 {
 			fmt.Fprintf(stdout, "Nothing new was revoked: %[1]s/crl.pem had every certificate of %[2]s that is in %[1]s already, and is signed "+
@@ -160,17 +159,6 @@ func resigned(r *ca.Resigned) string {
 	}
 	return fmt.Sprintf("The one before left out %s, and this one revokes %s too.", certs(r.LeftOut),
 		map[bool]string{true: "it", false: "them"}[r.LeftOut == 1])
-}
-
-// oneLine is an error for the terminal, which may have a name or a text from a file in it: one line, and a ? for each
-// character that isn't shown as itself.
-func oneLine(s string) string {
-	return strings.Map(func(c rune) rune {
-		if unicode.IsGraphic(c) {
-			return c
-		}
-		return '?'
-	}, s)
 }
 
 // told says on stderr what was signed for the machine, and in the CA's last year that it ends. Else it says nothing: most

@@ -178,10 +178,10 @@ until_ok "the agent didn't connect to the new server" 30 status_says '^Server:  
 
 # The people port, with a token that may quarantine.
 out=$(on upkeepctl token test --role admin --expires 2999-01-01 --out /root/token) || fail "no token: $out"
-{ printf 'people:\n  listen: ":8443"\n  tokens:\n'; sed -n '/^    - name:/,$p' <<<"$out"; } |
+{ printf 'people:\n  listen: ":8444"\n  tokens:\n'; sed -n '/^    - name:/,$p' <<<"$out"; } |
 	docker exec -i "$name" sh -c 'cat >>/etc/upkeep/server.yaml'
 on systemctl restart upkeep-server || fail "the server doesn't start with a people port: $(on journalctl -u upkeep-server --no-pager -n 5)"
-ctl() { docker exec -e UPKEEP_SERVER="https://$host:8443" -e UPKEEP_CA=/etc/upkeep/tls/ca.pem -e UPKEEP_TOKEN_FILE=/root/token "$name" upkeepctl "$@"; }
+ctl() { docker exec -e UPKEEP_SERVER="https://$host:8444" -e UPKEEP_CA=/etc/upkeep/tls/ca.pem -e UPKEEP_TOKEN_FILE=/root/token "$name" upkeepctl "$@"; }
 until_ok "the people port doesn't answer" 30 ctl agents
 until_ok "the agent didn't connect to the server with a people port" 30 status_says '^Server:   connected since '
 
