@@ -120,8 +120,10 @@ func TestNext(t *testing.T) {
 		{Schedule{At: "02:00", Days: []string{"sat"}}, "2026-12-19 03:00", "2026-12-26 02:00", ""},
 		{Schedule{Window: "22:00-02:00"}, "2026-12-19 21:00", "2026-12-19 22:00", "2026-12-20 02:00"},
 		{Schedule{Window: "01:00-05:00", Days: []string{"sun"}}, "2026-12-19 21:00", "2026-12-20 01:00", "2026-12-20 05:00"},
-		// 28 March 2027: 02:00-03:00 doesn't happen in Copenhagen, and Go moves 02:30 after the gap.
-		{Schedule{At: "02:30"}, "2027-03-27 12:00", "2027-03-28 03:30", ""},
+		// 28 March 2027: 02:00-03:00 doesn't happen in Copenhagen, and 02:30 is right after the gap.
+		{Schedule{At: "02:30"}, "2027-03-27 12:00", "2027-03-28 03:00", ""},
+		{Schedule{Window: "01:30-02:30"}, "2027-03-27 12:00", "2027-03-28 01:30", "2027-03-28 03:00"},
+		{Schedule{Window: "02:10-02:40"}, "2027-03-27 12:00", "2027-03-28 03:00", "2027-03-28 03:00"}, // it is missed
 		// 31 October 2027: 02:30 happens twice, and the schedule starts once.
 		{Schedule{At: "02:30"}, "2027-10-30 12:00", "2027-10-31 02:30", ""},
 	} {

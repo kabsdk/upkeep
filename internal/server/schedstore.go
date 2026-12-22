@@ -111,18 +111,31 @@ func (st *SQLStore) Changes(limit int) ([]Change, error) {
 }
 
 // SaveState keeps a schedule's state.
-func (st *SQLStore) SaveState(name string, s *schedState) error {
+func (st *SQLStore) SaveState(name string, s *schedState) error { return saveState(st.db, name, s) }
+
+// execer is the database, or a transaction.
+type execer interface {
+	Exec(query string, args ...any) (sql.Result, error)
+}
+
+func saveState(db execer, name string, s *schedState) error {
 	data, err := json.Marshal(s)
 	if err != nil {
 		return err
 	}
-	_, err = st.db.Exec(`INSERT INTO schedule_states (name, state) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET state = excluded.state`,
+	_, err = db.Exec(`INSERT INTO schedule_states (name, state) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET state = excluded.state`,
 		name, string(data))
 	return err
 }
 
 // SaveRun keeps a schedule's run as it is now. Once it has ended, the schedule's oldest runs past keptRuns go.
-func (st *SQLStore) SaveRun(r *SchedRun) error {
+func (st *SQLStore) SaveRun(r *SchedRun) error { return st.saveRun(nil, r) }
+
+// BeginRun keeps a schedule's new run and the state that counts it, in one transaction: with only one of them, a server that
+// stops right then would forget a start, or make it twice.
+func (st *SQLStore) BeginRun(s *schedState, r *SchedRun) error { return st.saveRun(s, r) }
+
+func (st *SQLStore) saveRun(s *schedState, r *SchedRun) error {
 	data, err := json.Marshal(r)
 	if err != nil {
 		return err
@@ -132,6 +145,11 @@ func (st *SQLStore) SaveRun(r *SchedRun) error {
 		return err
 	}
 	defer tx.Rollback()
+	if s != nil {
+		if err := saveState(tx, r.Schedule, s); err != nil {
+			return err
+		}
+	}
 	if _, err := tx.Exec(`INSERT INTO schedule_runs (schedule, n, ended, run) VALUES (?, ?, ?, ?)
 		ON CONFLICT (schedule, n) DO UPDATE SET ended = excluded.ended, run = excluded.run`, r.Schedule, r.N, r.Ended, string(data)); err != nil {
 		return err
@@ -298,6 +316,10 @@ func (m *memorySchedules) SaveState(name string, s *schedState) error {
 	}
 	m.states[name] = copyOf(s)
 	return nil
+}
+
+func (m *memorySchedules) BeginRun(s *schedState, r *SchedRun) error {
+	return errors.Join(m.SaveState(r.Schedule, s), m.SaveRun(r)) // neither can fail
 }
 
 func (m *memorySchedules) SaveRun(r *SchedRun) error {

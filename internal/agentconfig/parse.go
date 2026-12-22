@@ -296,6 +296,10 @@ func (w *walker) pairs(n *yaml.Node, path string, at use, given map[string]int) 
 		case isNull(k):
 			w.add(path, at, k, "a key with no name; if you mean the text, quote it")
 			continue
+		case k.ShortTag() != "!!str":
+			// The decoder doesn't take such a key for the same one as its text, so what overrides what would be another than here.
+			w.add(join(path, k.Value), at, k, fmt.Sprintf("YAML doesn't read the key %s as text, but as %s; quote it: %q", k.Value, got(k.ShortTag(), k.Value), k.Value))
+			continue
 		}
 		if first, ok := given[k.Value]; ok {
 			w.add(join(path, k.Value), at, k, fmt.Sprintf("the key %s is given twice, here and on line %d", k.Value, first))

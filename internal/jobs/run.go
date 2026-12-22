@@ -144,6 +144,7 @@ type Run struct {
 	checked  time.Time                  // when the checks of its guard passed in this process, or those before a reboot; zero if they haven't
 	limit    func(now time.Time) string // why the machine may not reboot now, or nothing if it may
 	begun    bool                       // the running command, or the reboot, may have been started; if not, it can still be taken back
+	blind    bool                       // nobody could tell whether the machine goes down for the reboot that it was asked for
 	refusals int                        // the aborts that were refused since the agent started
 	gaveBack bool                       // the machine doesn't have the lease any more, and that isn't told yet
 	silent   bool                       // the command that has just ended printed nothing
@@ -228,6 +229,14 @@ func (r *Run) next(now time.Time) action {
 	}
 	for r.Result == "" && r.Guard == "" {
 		s := &r.Plan.Steps[r.Step]
+		if r.newShared() && r.WaitUntil.IsZero() && !(r.Running && r.begun) {
+			if r.Running {
+				r.takeBack()
+			}
+			if r.Try > 0 { // else the step begins below
+				r.startTry(now)
+			}
+		}
 		if r.Try == 0 {
 			r.late(r.Began, now)
 			if r.tooLate(now) {
@@ -477,6 +486,8 @@ func (r *Run) ended(e runner.Exit, now time.Time) {
 	switch {
 	case !fine:
 		r.tryFailed(r.at(code, e.Note)+r.whyNot(code), now)
+	case r.newShared(): // next starts another try
+		r.Next = 0
 	case r.Next+1 < len(r.Plan.Steps[r.Step].Run):
 		r.Next++
 	default:

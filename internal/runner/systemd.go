@@ -21,8 +21,8 @@ type systemd interface {
 	ended(ctx context.Context, name string) (bool, error)
 	// reboot reboots the machine, in order. Asked again while it goes down, it says the same.
 	reboot(ctx context.Context) error
-	// goingDown says whether it is on its way down, as far as that can be told.
-	goingDown(ctx context.Context) bool
+	// goingDown says whether it is on its way down. An error says that nobody knows.
+	goingDown(ctx context.Context) (bool, error)
 }
 
 // unit is a command as systemd gets it.

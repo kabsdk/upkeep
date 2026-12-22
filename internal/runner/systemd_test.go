@@ -221,6 +221,13 @@ func TestSystemdExit(t *testing.T) {
 }
 
 // What a script leaves running is stopped when the script ends, and leaves no failed unit behind.
+// A machine that stays up says so, with a logind and without: an error would keep the lease after every restart of the agent.
+func TestSystemdGoingDown(t *testing.T) {
+	if down, err := onSystemd(t, "1").GoingDown(t.Context()); down || err != nil {
+		t.Errorf("%v, %v", down, err)
+	}
+}
+
 func TestSystemdNothingIsLeft(t *testing.T) {
 	r := onSystemd(t, "1")
 	pid := filepath.Join(t.TempDir(), "pid")

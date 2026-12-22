@@ -203,6 +203,7 @@ jobs:
 - For a job that runs every night, take no more than 24 hours less the window, such as
   16h with 22:00-06:00. The agent may have its turn at 05:00 one night and at 22:00 the
   next. The longest is `runs.keep`, because the agent goes by the runs that it still has.
+  It never deletes a job's last run that counts, however old that is by its clock.
 - **Ten an hour.** A job with a step that needs the lease and without `min_interval` is
   refused when ten runs with the lease began on the machine within the last hour, of any
   job and whoever started them, by the same rules of what counts. It is for whoever gets
@@ -412,10 +413,16 @@ every machine ([decision 27](decisions.md)):
 **A full disk.** If one of them can't be written, or a command's own files can't
 be made, the run waits and the agent says so in the journal. Nothing more starts
 until it can, and then the run goes on, if it hasn't been held up for too long.
-It can be aborted meanwhile. If the agent restarts before the run's first
-command, the run ends as Aborted and has run nothing. A command that is running
+It can be aborted meanwhile. If the agent restarts before it could write down
+even that the run goes on, the run ends as Aborted and has run nothing. A command that is running
 when the disk is full has failed if its end can't be written down: see *cut off*
 above.
+
+**Whether a command was started** shows in the run's folder. While that can't be
+read, the run waits. A command that was never started isn't started right after
+such a wait either: first an abort, the 15 minutes of
+[decision 28](decisions.md), the lease and the peer checks count again, as for any
+other ([decision 56](decisions.md)).
 
 **Time that the agent lost.** When the agent was away, or the run waited for
 room on the disk, that time doesn't count for a step's `timeout`; only the
@@ -528,6 +535,12 @@ otherwise ([decision 30](decisions.md)):
   and the 15 minutes of [decision 28](decisions.md) count again, and then it asks again,
   three times in all. Then it is blocked. Some containers have the boot ID of their host,
   and would reboot for ever.
+- If it can't tell which of the two it is, because systemd or its logind doesn't answer, the
+  reboot may still come. The run keeps the lease, asks every five seconds, and `upkeep status`
+  says so ([decision 56](decisions.md)).
+- A restart of the agent doesn't start `boot_timeout` anew. A minute of it is always left.
+- If one request for the reboot got no answer, and the next is refused, the machine may go
+  down all the same, so the agent waits for that too.
 
 **A pending reboot is the agent's,** not the run's
 ([decision 29](decisions.md)). When a run ends and a reboot that was asked for
@@ -1075,12 +1088,15 @@ An agent whose `remote_limit` doesn't let the job start at its turn refuses it, 
 schedule run says why. It isn't tried again in that run.
 
 A start that was missed, because the server was down or the schedule paused,
-isn't made up. An exact time counts for a minute after it, and a window's start
+isn't made up. After a restart the server looks back a week for the last one. It
+writes a run down before it asks any agent. While it can't, it starts nothing, says
+so in its log, and tries again every ten seconds as long as the start isn't too late.
+An exact time counts for a minute after it, and a window's start
 until it closes, also when the server starts again in that time. One run of a
 schedule goes on at a time: a start while it does is missed too. The last
 missed start is kept with why, and `upkeepctl schedules` shows it. On the night
-the clocks go forward, a time that the night doesn't have is taken after the gap,
-and a window that lies in it is missed. A run keeps the settings it started
+the clocks go forward, a time that the night doesn't have is the end of the gap,
+such as 03:00 for 02:30, and a window that lies in it is missed. A run keeps the settings it started
 with, and its agents are the targets as they were then.
 
 Each agent's turn ends with its run's result, or as **skipped**, when it isn't
@@ -1399,7 +1415,9 @@ whether it still has it.
   closing check that the job has now, and is refused if it has none
   ([decision 55](decisions.md)).
 - The peer and shared checks, and the members they look at, are those of the config
-  that the agent has when they run, also in a run that began before.
+  that the agent has when they run, also in a run that began before. If the agent
+  restarts with other shared checks during the closing check, that starts again, and the
+  times that it had passed don't count.
 
 ### What stops what
 

@@ -197,11 +197,25 @@ func (r *Run) unconfirmed(why string) {
 	rec.Warning = strings.TrimPrefix(rec.Warning+"; nobody knows whether the machine still has the lease: "+why, "; ")
 }
 
+// newShared says whether the closing check's try began with other shared checks than the group has now: the agent has restarted
+// with another config. What that try says doesn't count.
+func (r *Run) newShared() bool {
+	if r.group.shared == nil || r.Step != r.Plan.Closing || r.Try == 0 {
+		return false
+	}
+	checks, timeout := r.group.shared()
+	s := r.Plan.Steps[r.Step]
+	return s.CheckTimeout != timeout || !slices.EqualFunc(s.Run[len(s.Run)-s.Shared:], checks, func(a []string, b agentconfig.Command) bool { return slices.Equal(a, b) })
+}
+
 // share gives the closing check the group's shared checks, as they are now. They are tried again with it, and the lease is
-// only over once they have passed too.
+// only over once they have passed too, as often as the check has to.
 func (r *Run) share() {
 	if r.group.shared == nil || r.Step != r.Plan.Closing {
 		return
+	}
+	if r.newShared() {
+		r.Passed = 0
 	}
 	checks, timeout := r.group.shared()
 	s := &r.Plan.Steps[r.Step]
@@ -476,7 +490,9 @@ func (e *Engine) checks(ctx context.Context, r *Run, all []check) (why string, o
 	defer e.waits("")
 	abort := func(a abortRequest) { e.abort(r, a) }
 	timeout, before := e.cfg.CheckTimeout.Duration, r.AbortedBy
-	for _, c := range all {
+	var held time.Time // since when one couldn't be started
+	for i := 0; i < len(all); i++ {
+		c := all[i]
 		r.Command++
 		r.Checking = true
 		// Before it starts, as for a step's command: an agent that comes back has to find it.
@@ -488,8 +504,11 @@ func (e *Engine) checks(ctx context.Context, r *Run, all []check) (why string, o
 			e.waits("it runs " + c.what)
 			began := time.Now()
 			exit, err := e.command(ctx, r, runner.Command{Run: r.ID, N: r.Command, Step: r.Plan.Steps[r.Step].Name, Peer: c.peer, Argv: c.argv,
-				Timeout: timeout, Limit: r.MaxOutput})
+				Timeout: timeout, Limit: r.MaxOutput}, true)
 			if errors.Is(err, runner.ErrNotMade) {
+				if held.IsZero() {
+					held = began
+				}
 				e.waits("it waits, because a command can't be started: " + err.Error())
 				if !e.pause(ctx, r, retryDisk) {
 					return "", false
@@ -510,6 +529,10 @@ func (e *Engine) checks(ctx context.Context, r *Run, all []check) (why string, o
 		if why != "" || r.AbortedBy != before {
 			return why, true
 		}
+		if !held.IsZero() && i > 0 && time.Since(held) > fresh {
+			i = -1 // those before it are old by now
+		}
+		held = time.Time{}
 	}
 	return "", true
 }
@@ -520,7 +543,7 @@ func (e *Engine) checked(ctx context.Context, r *Run) bool {
 	n, ok := e.last(ctx, r.ID)
 	if ok && n >= r.Command {
 		_, err := e.command(ctx, r, runner.Command{Run: r.ID, N: r.Command, Step: r.Plan.Steps[r.Step].Name, Timeout: e.cfg.CheckTimeout.Duration,
-			Limit: r.MaxOutput})
+			Limit: r.MaxOutput}, false)
 		ok = err == nil
 	}
 	r.Checking = !ok

@@ -4,6 +4,19 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+- **Upgrade the agents of a group soon.** An independent review found ways in which two members could be down at once (decision 56).
+  Each needs a failure at a bad moment, such as a restart of the agent while systemd doesn't answer or its disk can't be read:
+  - An agent that couldn't find out whether its reboot was still to come could give back the lease before it.
+  - After a wait for a run's folder, a command could start without new peer checks, after an abort, or, on a machine that had just
+    joined a group, without the lease.
+  - An agent that restarted during its closing check with new shared checks in its config didn't run those.
+- **A clock that is far ahead for a while no longer makes the agent forget when a job ran last,** which let it run again before its
+  `min_interval` was over.
+- **`check-config` refuses a job name that YAML doesn't read as text,** such as `false` or `true`. Put it in quotes. With a merge
+  (`<<`), such a job could be another than the one that the config seemed to have.
+- **Schedules:** a window that lies in the hour that the clocks jump over is missed, as documented, and no longer runs at another time;
+  a time in it is taken at the end of the gap, 03:00 for 02:30. After an outage of days, a weekly schedule says which start it
+  missed. A start is written down before any agent is asked, so a server that stops then neither forgets nor repeats it.
 - **If a machine is put in a group during a run whose job had no closing check, the lease is no longer given back unchecked**
   (decision 55). The run is Deferred, or, if the machine is down for it already, Blocked until `upkeep unblock` has run the check that
   the job has now. In a group, `upkeep unblock` is refused as long as the job has none.

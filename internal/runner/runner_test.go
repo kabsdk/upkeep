@@ -52,7 +52,7 @@ func (f *fakeSystemd) reboot(context.Context) error {
 	return err
 }
 
-func (f *fakeSystemd) goingDown(context.Context) bool { return false }
+func (f *fakeSystemd) goingDown(context.Context) (bool, error) { return false, nil }
 
 // runs is systemd starting the command, which writes text and ends with exit code 0 at once.
 func runs(t *testing.T, text string) func(unit) error {
@@ -617,7 +617,7 @@ func TestReboot(t *testing.T) {
 		"systemd stays away":                     {[]error{away}, false, errNotSent},
 		"systemd never answers":                  {[]error{errNoAnswer}, true, errNoAnswer},
 		"it was asked, and then is away":         {[]error{errNoAnswer, away}, true, errNotSent},
-		"it didn't answer, and then says no":     {[]error{errNoAnswer, refused}, false, refused},
+		"it didn't answer, and then says no":     {[]error{errNoAnswer, refused}, true, refused},
 		"it is asked in vain, and then can't be": {[]error{away, refused}, false, refused},
 	} {
 		r, _ := newRunner(t, &fakeSystemd{reboots: c.answers})
@@ -636,6 +636,8 @@ type fakePower struct {
 	unread          error // why the list of them can't be read
 	says, noTarget  error
 	asked           string
+	prepares, stops bool  // logind, and systemd, has begun a shutdown
+	silent          error // why logind doesn't say so
 }
 
 func (p *fakePower) inhibited() (string, error) {
@@ -663,7 +665,37 @@ func (p *fakePower) reboot() error {
 	return p.says
 }
 
+func (p *fakePower) preparing() (bool, error) {
+	if p.noLogin || p.broken {
+		return false, dbus.Error{Name: busError + "ServiceUnknown"}
+	}
+	return p.prepares, p.silent
+}
+
+func (p *fakePower) stopping() (bool, error) { return p.stops, nil }
+
 func (p *fakePower) target() error { p.asked += "systemd "; return p.noTarget }
+
+// Only when logind and systemd both say so does the machine stay up.
+func TestGoingDown(t *testing.T) {
+	for name, c := range map[string]struct {
+		p     fakePower
+		down  bool
+		known bool
+	}{
+		"it stays up":                   {fakePower{}, false, true},
+		"logind waits for a lock":       {fakePower{prepares: true}, true, true},
+		"systemd shuts it down":         {fakePower{stops: true}, true, true},
+		"logind doesn't answer":         {fakePower{silent: errNoAnswer}, false, false},
+		"logind has failed":             {fakePower{broken: true}, false, false},
+		"no logind, and it stays up":    {fakePower{noLogin: true}, false, true},
+		"no logind, and it's shut down": {fakePower{noLogin: true, stops: true}, true, true},
+	} {
+		if down, err := goingDown(&c.p); down != c.down || (err == nil) != c.known {
+			t.Errorf("%s: %v, %v", name, down, err)
+		}
+	}
+}
 
 func TestInhibitors(t *testing.T) {
 	rpm := inhibitor{What: "sleep:shutdown:idle", Who: "RPM", Why: "Transaction running", Mode: "block", PID: 4711}

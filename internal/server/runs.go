@@ -70,6 +70,8 @@ type Store interface {
 	SaveState(name string, s *schedState) error
 	// SaveRun keeps a schedule's run as it is now.
 	SaveRun(r *SchedRun) error
+	// BeginRun keeps a schedule's new run and the state that counts it: both, or neither.
+	BeginRun(s *schedState, r *SchedRun) error
 	// SchedRuns are a schedule's runs, the latest first, at most limit.
 	SchedRuns(name string, limit int) ([]*SchedRun, error)
 	// SchedRun is one of a schedule's runs, or nil.

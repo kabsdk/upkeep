@@ -135,7 +135,8 @@ func TestOldRuns(t *testing.T) {
 			m.start("pg")
 			m.Wait()
 		}
-		// patch #2 blocks the agent, and #3 and #4 don't unblock it. k3s #2 can't be read.
+		// patch #2 blocks the agent, and #3 and #4 don't unblock it. k3s #2 can't be read,
+		// so nobody knows whether #1 is the last that counts.
 		m.start("patch")
 		m.Wait()
 		m.cmds.set(func(f *fakeCommands) {
@@ -195,11 +196,11 @@ func TestOldRuns(t *testing.T) {
 		changed(2*keep, "backup-4")
 		time.Sleep(4 * time.Hour) // nobody has to do anything for it
 		synctest.Wait()
-		const want = "backup-0 backup-4 k3s-2 lost+found patch-1-copy patch-2 patch-3 patch-4 pg-0 pg-2 removed-2"
+		const want = "backup-0 backup-4 k3s-1 k3s-2 lost+found patch-1-copy patch-2 patch-3 patch-4 pg-0 pg-2 removed-2"
 		if got := there(); got != want {
 			t.Errorf("got  %s\nwant %s", got, want)
 		}
-		if got := log.String(); strings.Count(got, `msg="deleted, as it is older than runs.keep, 10d" run=`) != 7 || !strings.Contains(got, " run=patch-1 job=patch\n") {
+		if got := log.String(); strings.Count(got, `msg="deleted, as it is older than runs.keep, 10d" run=`) != 6 || !strings.Contains(got, " run=patch-1 job=patch\n") {
 			t.Errorf("the log says %s", got)
 		}
 		if s, err := m.Status(); err != nil || *s.Jobs[slices.IndexFunc(s.Jobs, func(l LastRun) bool { return l.Job == "patch" })].Run != s.Blocked[0].Run {
@@ -216,7 +217,7 @@ func TestOldRuns(t *testing.T) {
 		m.up()
 		synctest.Wait()
 		defer m.down()
-		if got := there(); got != "backup-0 backup-4 k3s-2 lost+found patch-1-copy patch-6 pg-0 pg-2 removed-2" {
+		if got := there(); got != "backup-0 backup-4 k3s-1 k3s-2 lost+found patch-1-copy patch-6 pg-0 pg-2 removed-2" {
 			t.Errorf("after that: %s", got)
 		}
 		if id := m.start("patch"); id.Number != 7 {
@@ -256,5 +257,42 @@ func TestNeededRuns(t *testing.T) {
 			t.Errorf("it would delete %v while %s blocks the agent and %s is going on, %v", old, m.agent.blocked().Run, going, err)
 		}
 		m.Wait()
+	})
+}
+
+// The last run that counts for min_interval stays, also if later ones that don't count have come after it: the clock was a year ahead
+// when the agent looked for old runs, and is right again.
+func TestOldRunsAfterAWrongClock(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMachine(t)
+		m.cfg = testConfig(t, limited)
+		m.up()
+		defer m.down()
+		first := m.start("limited")
+		m.Wait()
+		original := m.read(first)
+		if !original.counts() {
+			t.Fatal("first run must count")
+		}
+		m.cmds.set(func(f *fakeCommands) { f.exits["pre-check"] = []int{12} })
+		second := m.start("limited")
+		m.Wait()
+		if m.read(second).Result != Deferred {
+			t.Fatal("want a deferral")
+		}
+		// File modification times come from Linux, outside the synctest clock.
+		if err := os.Chtimes(m.cmds.Dir(first), time.Now(), time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.StartRemote("limited", "schedule night", here); err == nil || !strings.Contains(err.Error(), "min_interval") {
+			t.Fatalf("before cleanup: %v", err)
+		}
+		m.deleteOld(t.Context(), time.Now().Add(365*24*time.Hour))
+		if id, err := m.StartRemote("limited", "schedule night", here); err == nil {
+			m.Wait()
+			t.Errorf("after clock correction: %s accepted %s after %s with min_interval=16h", id, m.read(id).Started.Sub(original.Started), first)
+		} else if !strings.Contains(err.Error(), "min_interval") {
+			t.Fatal(err)
+		}
 	})
 }

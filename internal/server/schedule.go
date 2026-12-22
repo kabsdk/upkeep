@@ -247,7 +247,7 @@ func (sc Schedule) on(d time.Weekday) bool {
 }
 
 // next is the schedule's first start after t, in loc, and for a window when it closes. A time that a day doesn't have, as
-// when the clocks go forward, is where Go puts it, after the gap; a time that a day has twice is taken once.
+// when the clocks go forward, is the end of the gap, so a window inside it is empty; a time that a day has twice is taken once.
 func (sc Schedule) next(t time.Time, loc *time.Location) (start, until time.Time) {
 	from, to := sc.At, ""
 	if sc.Window != "" {
@@ -276,7 +276,7 @@ func (sc Schedule) next(t time.Time, loc *time.Location) (start, until time.Time
 }
 
 // last is the schedule's latest start at or before t, in loc, and for a window when it closes, or nothing if it has
-// none within the two days before.
+// none within the week before, which only a schedule without a day doesn't.
 func (sc Schedule) last(t time.Time, loc *time.Location) (start, until time.Time) {
 	from := sc.At
 	if sc.Window != "" {
@@ -284,7 +284,7 @@ func (sc Schedule) last(t time.Time, loc *time.Location) (start, until time.Time
 	}
 	t = t.In(loc)
 	y, m, d := t.Date()
-	for i := 0; i >= -2; i-- {
+	for i := 0; i >= -7; i-- {
 		day := time.Date(y, m, d+i, 12, 0, 0, 0, loc)
 		if !sc.on(day.Weekday()) {
 			continue
@@ -296,12 +296,22 @@ func (sc Schedule) last(t time.Time, loc *time.Location) (start, until time.Time
 	return time.Time{}, time.Time{}
 }
 
-// at is the time of day hh:mm on day's date.
+// at is the time of day hh:mm on day's date, or the end of the gap that the clocks jump over, if it lies in that.
 func at(day time.Time, hhmm string) time.Time {
 	h, _ := strconv.Atoi(hhmm[:2])
 	m, _ := strconv.Atoi(hhmm[3:])
 	y, mo, d := day.Date()
-	return time.Date(y, mo, d, h, m, 0, 0, day.Location())
+	t := time.Date(y, mo, d, h, m, 0, 0, day.Location())
+	was := time.Duration(h)*time.Hour + time.Duration(m)*time.Minute
+	is := time.Duration(t.Hour())*time.Hour + time.Duration(t.Minute())*time.Minute
+	switch from, to := t.ZoneBounds(); { // Go goes by the zone before the gap or the one after it, and doesn't say which
+	case is == was:
+		return t
+	case t.Day() == d && is > was || t.Day() != d && t.After(day): // it is after the gap
+		return from
+	default:
+		return to
+	}
 }
 
 // stops says whether a failure stops the schedule's run and blocks it. check fills the switch in; one that isn't there, in

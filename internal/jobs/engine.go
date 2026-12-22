@@ -34,7 +34,7 @@ type commands interface {
 	Trim(run runner.RunID, limit int64) (int64, error)
 	Trimmed(run runner.RunID) error
 	Reboot(ctx context.Context) (asked bool, err error)
-	GoingDown(ctx context.Context) bool
+	GoingDown(ctx context.Context) (bool, error)
 }
 
 // Engine runs the agent's jobs, one at a time.
@@ -713,7 +713,7 @@ func (e *Engine) resume() error {
 	}
 	if r.Running && !r.atReboot() {
 		n, err := e.commands.Last(id)
-		r.begun = err != nil || n >= r.Command // if that can't be told, it may have
+		r.begun = err != nil || n >= r.Command // if that can't be told, it may have, and follow finds out
 	}
 	r.group = e.inGroup(r)
 	if l := e.lease.View().Mine; r.Guard == GuardLease && (l == nil || l.Run != id) {
@@ -729,15 +729,21 @@ func (e *Engine) resume() error {
 	}
 	was := r.snapshot()
 	switch rebooting := r.Running && r.atReboot(); {
-	case rebooting && r.BootID == e.bootID && !r.Checking && e.commands.GoingDown(e.life):
-		r.begun = true
+	case rebooting && r.BootID == e.bootID && !r.Checking: // while it checked the others, it hadn't asked yet
+		// If nobody can tell, the reboot may still come. The lease mustn't be given back before that is known: see reboot.
+		down, err := e.commands.GoingDown(e.life)
+		if r.begun, r.blind = down || err != nil, err != nil; !r.begun {
+			r.rebootAgain(time.Now())
+		}
 	case rebooting && r.BootID == e.bootID:
-		r.rebootAgain(time.Now())
-	case rebooting && !r.Checking: // while it checked the others, it hadn't asked yet
+	case rebooting && !r.Checking:
 		r.booted(e.bootID, e.cfg.RebootLimit.BootTimeout.Duration, time.Now())
 	case r.BootID != e.bootID:
 		r.rebooted(e.bootID, time.Now())
 		was = r.snapshot() // its end says that
+	}
+	if r.AbortedBy != "" && r.Running && !r.begun && !r.Checking { // what it was about to do hasn't begun, and mustn't now
+		r.giveUp(time.Now())
 	}
 	e.spawn(r, was)
 	return nil
@@ -762,7 +768,7 @@ func (e *Engine) outlast(ctx context.Context, id runner.RunID, why string) {
 	go func() {
 		n, ok := e.last(ctx, id)
 		if ok && n > 0 {
-			_, err := e.follow(ctx, runner.Command{Run: id, N: n, Limit: e.cfg.Runs.MaxOutput.Bytes})
+			_, err := e.follow(ctx, runner.Command{Run: id, N: n, Limit: e.cfg.Runs.MaxOutput.Bytes}, false)
 			ok = ctx.Err() == nil || err == nil
 		}
 		done <- ok
@@ -897,15 +903,22 @@ func (e *Engine) drive(ctx context.Context, r *Run) {
 				return
 			}
 		case r.Running:
+			first := !r.begun
 			r.begun = true
-			e.waits("")
+			if first { // else the wait for its folder says so itself
+				e.waits("")
+			}
 			exit, err := e.command(ctx, r, runner.Command{Run: r.ID, N: r.Command, Step: r.Plan.Steps[r.Step].Name, Argv: next.argv,
-				Timeout: next.timeout, Limit: r.MaxOutput})
+				Timeout: next.timeout, Limit: r.MaxOutput}, first)
 			switch now := time.Now(); {
 			case err == nil:
 				r.report(filepath.Join(e.commands.Dir(r.ID), fmt.Sprintf("%02d.facts", r.Command)), now)
 				r.silent = e.printedNothing(r)
 				r.ended(exit, now)
+			case errors.Is(err, errNotBegun): // so whatever says whether it may start counts again
+				if r.begun = false; r.AbortedBy != "" {
+					r.giveUp(now)
+				}
 			case !errors.Is(err, runner.ErrNotMade): // ctx ended
 				return
 			default:
@@ -1064,16 +1077,19 @@ func (e *Engine) pause(ctx context.Context, r *Run, d time.Duration) bool {
 	return true
 }
 
-// command runs a run's last command, or follows it if it was started before the agent restarted. An error is
-// runner.ErrNotMade, and it wasn't started; or ctx ended, and it carries on.
-func (e *Engine) command(ctx context.Context, r *Run, c runner.Command) (runner.Exit, error) {
+// errNotBegun says that a command that an agent before this one may have started never was.
+var errNotBegun = errors.New("it was never started")
+
+// command runs a run's last command if it is new, or follows it if it may have been started before the agent restarted. An
+// error is runner.ErrNotMade or errNotBegun, and it wasn't started; or ctx ended, and it carries on.
+func (e *Engine) command(ctx context.Context, r *Run, c runner.Command, first bool) (runner.Exit, error) {
 	type end struct {
 		exit runner.Exit
 		err  error
 	}
 	done := make(chan end, 1)
 	go func() {
-		exit, err := e.follow(ctx, c)
+		exit, err := e.follow(ctx, c, first)
 		done <- end{exit, err}
 	}()
 	stopping, stopped := context.WithCancel(ctx)
@@ -1087,7 +1103,7 @@ func (e *Engine) command(ctx context.Context, r *Run, c runner.Command) (runner.
 			switch {
 			case d.err == nil:
 				return d.exit, nil
-			case errors.Is(d.err, runner.ErrNotMade) || ctx.Err() != nil && errors.Is(d.err, ctx.Err()):
+			case errors.Is(d.err, runner.ErrNotMade) || errors.Is(d.err, errNotBegun) || ctx.Err() != nil && errors.Is(d.err, ctx.Err()):
 				return runner.Exit{}, d.err
 			}
 			// It wasn't started, or nobody can tell how it ended: it has failed either way.
@@ -1111,14 +1127,26 @@ func (e *Engine) printedNothing(r *Run) bool {
 	return errors.Is(err, fs.ErrNotExist) || err == nil && info.Size() == 0
 }
 
-func (e *Engine) follow(ctx context.Context, c runner.Command) (runner.Exit, error) {
+// follow starts a command only if it is new, and never after a wait: by then the lease, the checks before it or an abort may
+// say no. Only the caller looks at those.
+func (e *Engine) follow(ctx context.Context, c runner.Command, first bool) (runner.Exit, error) {
 	out := func(l runner.Line) { e.watcher.Output(c.Run, c.N, l) }
-	last, ok := e.last(ctx, c.Run)
-	switch {
-	case !ok:
-		return runner.Exit{}, ctx.Err()
-	case last < c.N:
-		return e.commands.Run(ctx, c, out)
+	if first {
+		last, err := e.commands.Last(c.Run)
+		switch {
+		case err != nil:
+			return runner.Exit{}, fmt.Errorf("%w: its folder can't be read: %w", runner.ErrNotMade, err)
+		case last < c.N:
+			return e.commands.Run(ctx, c, out)
+		}
+	} else {
+		last, ok := e.last(ctx, c.Run)
+		switch {
+		case !ok:
+			return runner.Exit{}, ctx.Err()
+		case last < c.N:
+			return runner.Exit{}, errNotBegun
+		}
 	}
 	return e.commands.Attach(ctx, c, 0, out)
 }

@@ -1960,3 +1960,28 @@ Decided by Claude, 21 December 2026. An independent reviewer, an OpenAI model, f
   was there when it began.
 - The same reviewer found that what the lease relies on lacked something: the clock of a machine that is restored. Nothing else says how
   old its files are, so it is on the list now.
+
+### 56. What the agent can't tell is no answer
+
+Decided by Claude, 22 December 2026. The same reviewer's seven tasks found these, each with a test.
+
+- **What was wrong.** Where the agent couldn't find something out, it went on as if it had:
+  - It asked whether the machine was on its way down for the reboot, got no answer, and took that for a no. The run could then skip the
+    reboot, pass its checks on a machine that was about to go down, and give the lease back. The next member could go down with it.
+  - It couldn't read a run's folder, and took it that the command might have been started. That is right, but once the folder could be
+    read and the command had never been started, it started it there and then: without the lease on a machine that had just joined a
+    group, with peer checks from before the wait, and after an abort.
+  - It deleted old runs by a clock that was a year ahead, and with them the one that `min_interval` counts from.
+- **Now an unknown stays one.** The run waits, keeps the lease if it has it, and says what it waits for. Only the loop that takes a run
+  from step to step starts a command, never the code that follows one, so whatever may say no is always asked right before.
+- **"The machine stays up" takes two answers:** logind's, which knows of a shutdown that waits for somebody's lock, and systemd's, which
+  knows of one that has begun. Without a logind, systemd's is enough.
+- **A reboot that nobody knows about ends in Blocked** after `boot_timeout`, as one that doesn't come does. A person looks at the
+  machine, and the group waits: that is cheaper than two members down.
+- **A job's name in the config has to be text to YAML.** `false:` is a boolean, and the decoder didn't take it for the same key as the
+  `false` that a merge brought in, so a job could be another than the one that `check-config` had looked at. Quoted it is fine.
+- **The server writes a schedule's run and its count down together, before it asks an agent.** Apart, a server that stopped in between
+  forgot the start without a word, or made it twice.
+- **Rejected:**
+  - Starting a run's agents after a restart, if none had been asked yet. The run says that the server restarted, and is incomplete, as
+    any other that a restart cut short.

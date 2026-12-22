@@ -167,7 +167,30 @@ func (e *Engine) reboot(ctx context.Context, r *Run) bool {
 			answered <- answer{asked, err}
 		}()
 	}
-	late := time.After(timeout)
+	looked := make(chan bool, 1)
+	if r.blind {
+		e.waits(waits + "; the agent can't tell yet whether it is on its way down")
+		go func() {
+			for {
+				down, err := e.commands.GoingDown(asking)
+				if err == nil {
+					looked <- down
+					return
+				}
+				select {
+				case <-asking.Done():
+					return
+				case <-time.After(retryDisk):
+				}
+			}
+		}()
+	}
+	// An agent that comes back doesn't start the time anew. A minute is left at least, to find out how it stands.
+	left := timeout
+	if !ask {
+		left = max(timeout-since(&r.Began, time.Now()), min(timeout, time.Minute))
+	}
+	late := time.After(left)
 	for {
 		select {
 		case <-ctx.Done():
@@ -184,6 +207,16 @@ func (e *Engine) reboot(ctx context.Context, r *Run) bool {
 				e.waits(waits + "; " + unsure + a.err.Error())
 				e.tell(Event{Run: r.ID, At: time.Now(), Bad: true, Reboots: true, Text: "it waits for the reboot, though " + unsure + a.err.Error()})
 			}
+		case down := <-looked:
+			if r.blind = false; down {
+				e.waits(waits)
+				continue
+			}
+			r.begun = false // it stays up: as resume does when it can tell at once
+			if r.rebootAgain(time.Now()); r.Running && r.AbortedBy != "" {
+				r.giveUp(time.Now())
+			}
+			return true
 		case a := <-e.aborts:
 			e.abort(r, a)
 		case <-late:

@@ -48,6 +48,7 @@ type fakeCommands struct {
 	reboots   int     // how many times it was asked to reboot the machine
 	staysUp   error   // why the machine doesn't reboot
 	goingDown bool    // it is on its way down
+	blind     int     // how many times nobody can tell whether it is
 	unsure    error   // why nobody knows whether it does
 	starts    func(*fakeCommand)
 }
@@ -208,10 +209,14 @@ func (f *fakeCommands) rebooted() int {
 	return f.reboots
 }
 
-func (f *fakeCommands) GoingDown(context.Context) bool {
+func (f *fakeCommands) GoingDown(context.Context) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.goingDown
+	if f.blind > 0 {
+		f.blind--
+		return false, errors.New("systemd-logind didn't answer")
+	}
+	return f.goingDown, nil
 }
 
 // steps are the steps of the commands that ran, in order, with the exit codes that aren't 0.

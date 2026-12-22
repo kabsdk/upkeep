@@ -40,8 +40,9 @@ func (e *Engine) deleteOld(ctx context.Context, now time.Time) {
 
 // old are the runs in whose folders nothing has changed for as long as the config says, which is since they ended. Of
 // each job the last run that did more than unblock the agent stays, with all that came after it: Status shows those, and
-// the highest number must not be given out again if agent.json is lost. So do the runs that blocked the agent, and the one
-// that is going on.
+// the highest number must not be given out again if agent.json is lost. So do the runs that blocked the agent, the one that
+// is going on, and each job's last run that counts for remote_limit.min_interval: the clock may be wrong now, and right
+// again when the server asks for the job.
 func (e *Engine) old(now time.Time) (old []runner.RunID, err error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -58,9 +59,14 @@ func (e *Engine) old(now time.Time) (old []runner.RunID, err error) {
 		if l := e.lastRun(job, numbers); l.Run != nil {
 			last = l.Run.Number
 		}
+		counts, err2 := e.lastChange(job)
+		if err2 != nil { // it may be one of those that can't be read
+			e.log.Warn("no old run of the job is deleted, because the agent can't tell when it ran last", "job", job, "error", err2)
+			continue
+		}
 		for _, n := range numbers {
 			id := runner.RunID{Job: job, Number: n}
-			if n >= last || needed[id] {
+			if n >= last || needed[id] || counts != nil && counts.ID == id {
 				continue
 			}
 			// Not what run.json says: a run of another version of the agent may not be readable.

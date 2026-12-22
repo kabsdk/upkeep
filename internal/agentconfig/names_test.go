@@ -1,0 +1,26 @@
+package agentconfig
+
+import (
+	"strings"
+	"testing"
+)
+
+// YAML reads some names as something else than text. The decoder doesn't take such a key for the same one as its text, so a job
+// that overrides one from a merge wouldn't.
+func TestJobNamesAreText(t *testing.T) {
+	const job = "\n    steps: [{name: list, run: [/usr/bin/true]}]\n"
+	const head = "version: 1\nagent_name: app01.example.com\nupkeep_server: {name: patch01.example.com}\njobs:\n"
+	for text, good := range map[string]bool{
+		"  nightly:" + job:   true,
+		"  \"false\":" + job: true,
+		"  false:" + job:     false,
+		"  true:" + job:      false,
+		"  <<: {false: {steps: [{name: other, run: [/usr/bin/false]}]}}\n  \"false\":" + job: false,
+		"  <<: {false: {steps: [{name: other, run: [/usr/bin/false]}]}}\n  false:" + job:     false,
+	} {
+		_, err := Parse([]byte(head + text))
+		if good != (err == nil) || !good && !strings.Contains(err.Error(), "quote it: \"") {
+			t.Errorf("%s\n%v", text, err)
+		}
+	}
+}

@@ -20,13 +20,29 @@ func (b *bus) reboot(ctx context.Context) error {
 	return reboot(busPower{ctx, conn})
 }
 
-// goingDown asks logind, which waits for "delay" locks first, such as a kubelet's. That can take minutes, and until then
-// systemd knows nothing of it. After that it stops the agent, and doesn't start it again.
-func (b *bus) goingDown(ctx context.Context) (down bool) {
+func (b *bus) goingDown(ctx context.Context) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 	conn, err := b.connect(ctx)
-	return err == nil && propertyOf(ctx, busPower{ctx, conn}.login(), loginAPI, "PreparingForShutdown", &down) == nil && down
+	if err != nil {
+		return false, err
+	}
+	return goingDown(busPower{ctx, conn})
+}
+
+// goingDown asks logind, which waits for "delay" locks first, such as a kubelet's. That can take minutes, and until then
+// systemd knows nothing of it. After that, or without a logind, systemd knows. Only when both say no does the machine stay up.
+func goingDown(p power) (bool, error) {
+	down, err := p.preparing()
+	if err != nil {
+		if has, err2 := p.hasLogin(); has || err2 != nil {
+			return false, fmt.Errorf("systemd-logind: %w", errors.Join(err, err2))
+		}
+	}
+	if down {
+		return true, nil
+	}
+	return p.stopping()
 }
 
 // power is what can reboot the machine: logind and systemd itself (busPower), or a test's.
@@ -36,6 +52,9 @@ type power interface {
 	inhibitors() ([]inhibitor, error)
 	// hasLogin says whether the machine has a logind, also if that doesn't run now.
 	hasLogin() (bool, error)
+	// preparing says whether logind is about to have the machine shut down, and stopping whether systemd does so.
+	preparing() (bool, error)
+	stopping() (bool, error)
 	// reboot asks logind, and target systemd itself.
 	reboot() error
 	target() error
@@ -145,6 +164,17 @@ func (b busPower) hasLogin() (bool, error) {
 	var state string
 	err := get(b.ctx, b.conn, path, "LoadState", &state)
 	return state != "masked" && state != "not-found", err
+}
+
+func (b busPower) preparing() (down bool, err error) {
+	err = propertyOf(b.ctx, b.login(), loginAPI, "PreparingForShutdown", &down)
+	return down, err
+}
+
+func (b busPower) stopping() (bool, error) {
+	var state string
+	err := propertyOf(b.ctx, manager(b.conn), strings.TrimSuffix(managerAPI, "."), "SystemState", &state)
+	return state == "stopping", err
 }
 
 func (b busPower) reboot() error {
