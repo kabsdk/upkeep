@@ -363,6 +363,10 @@ func (w *walker) leaf(n *yaml.Node, t reflect.Type, path string, at use) {
 		// It is refused whatever is in it, and the library would first compare each of its keys with every other one.
 		n = &yaml.Node{Kind: n.Kind, Tag: n.Tag, Line: n.Line, Column: n.Column}
 	}
+	if k := t.Kind(); (k == reflect.Int || k == reflect.Int64) && n.ShortTag() == "!!float" { // the library would leave out what is after the point
+		w.add(path, at, n, "a whole number")
+		return
+	}
 	err := n.Decode(reflect.New(t).Interface())
 	var te *yaml.TypeError
 	if err == nil || !errors.As(err, &te) {
@@ -505,6 +509,7 @@ func join(path, key string) string {
 var (
 	lineMsg       = regexp.MustCompile(`^line (\d+): (.*)$`)
 	cannot        = regexp.MustCompile("^cannot unmarshal (!!\\w+)(?: `(.*)`)? into (\\S+)$")
+	comment       = regexp.MustCompile(`(^|\s)#`)
 	unknownAnchor = regexp.MustCompile(`^unknown anchor '(.*)' referenced$`)
 )
 
@@ -524,7 +529,8 @@ func syntaxProblem(err error, data []byte) Problem {
 	if a := unknownAnchor.FindStringSubmatch(msg); a != nil {
 		alias := regexp.MustCompile(`\*` + regexp.QuoteMeta(a[1]) + `($|[\s,\]}])`)
 		for i, l := range bytes.Split(data, []byte("\n")) {
-			if alias.Match(l) {
+			at := alias.FindIndex(l)
+			if at != nil && !comment.Match(l[:at[0]]) {
 				return Problem{Msg: fmt.Sprintf("line %d: the alias *%s names no anchor; write &%s on the value first, "+
 					"then *%s where it is used again", i+1, a[1], a[1], a[1]), Line: i + 1}
 			}

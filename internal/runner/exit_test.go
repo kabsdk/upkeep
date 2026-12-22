@@ -135,7 +135,7 @@ func TestNeverIsCertain(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if e, ok := never(base, "because"); !ok || !e.NeverStarted || e.Note != "because" {
+		if e, ok, _ := never(base, "because"); !ok || !e.NeverStarted || e.Note != "because" {
 			t.Errorf("%+v, %v", e, ok)
 		}
 		if _, err := os.Lstat(base + ".exit"); full != errors.Is(err, os.ErrNotExist) {
@@ -145,7 +145,7 @@ func TestNeverIsCertain(t *testing.T) {
 			t.Errorf("it can still start, with a full disk %v: %v", full, err)
 		}
 	}
-	if e, ok := never(started(t), "because"); ok || e.NeverStarted {
+	if e, ok, _ := never(started(t), "because"); ok || e.NeverStarted {
 		t.Errorf("one that has started: %+v, %v", e, ok)
 	}
 }

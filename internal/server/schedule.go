@@ -659,12 +659,19 @@ func outsideWindow(rw, tz string, at *time.Location, start, until time.Time, loc
 	if tz == "" || at == nil {
 		return ""
 	}
-	minutes := func(t time.Time) int { t = t.In(at); return t.Hour()*60 + t.Minute() }
-	length := 1
-	if !until.IsZero() {
-		length = int(until.Sub(start) / time.Minute)
+	if until.IsZero() {
+		until = start.Add(time.Minute)
 	}
-	if covers(rw, minutes(start), length) {
+	inside := true
+	for t := start.In(at); inside && t.Before(until); { // piece by piece, as the agent's clock may go forward or back in between
+		end := until
+		if _, change := t.ZoneBounds(); !change.IsZero() && change.Before(until) {
+			end = change.In(at)
+		}
+		inside = covers(rw, t.Hour()*60+t.Minute(), int(end.Sub(t)/time.Minute))
+		t = end.In(at)
+	}
+	if inside {
 		return ""
 	}
 	there := ""

@@ -535,6 +535,7 @@ func TestUnblockTwo(t *testing.T) {
 		}
 		m.up()
 		defer func() { m.down() }()
+		m.Wait() // for the last command of the one that can't be read, which has ended
 		if s, err := m.Status(); err != nil || len(s.Blocked) != 2 || s.Blocked[0].Run != k3s || s.Blocked[1].Run != patch {
 			t.Fatalf("%+v, %v", s, err)
 		}

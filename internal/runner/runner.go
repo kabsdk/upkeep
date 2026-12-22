@@ -97,6 +97,10 @@ func New(spool, helper string) *Runner {
 // left, so it can be started again with the same number.
 var ErrNotMade = errors.New("its files can't be made")
 
+// ErrMayStart says that a command hasn't started, that its unit is gone, and that the disk doesn't let anybody note that it
+// never will. So it still could, and whoever follows it asks again.
+var ErrMayStart = errors.New("it was never started, and that can't be written down")
+
 // Run starts a command and follows it until it has ended, giving every line it writes to out. When ctx ends, Run stops
 // following and returns ctx's error; the command carries on, and Attach finds it again. Any other error means that the
 // command wasn't started, and then Exit.NeverStarted says so, or that it has ended and nobody can tell how: it never still
@@ -138,7 +142,11 @@ func (r *Runner) Stop(ctx context.Context, run RunID, n int) error {
 	base := r.base(run, n)
 	r.making.Lock()
 	err := r.known(run, n)
-	withdrawn := err == nil && withdraw(base)
+	var withdrawn bool
+	var kept error
+	if err == nil {
+		withdrawn, kept = withdraw(base)
+	}
 	r.making.Unlock()
 	if err != nil || withdrawn {
 		return err
@@ -148,6 +156,9 @@ func (r *Runner) Stop(ctx context.Context, run RunID, n int) error {
 	err = r.insist(ctx, func() error { return r.systemd.stop(ctx, unitName(run, n)) })
 	if err != nil {
 		return fmt.Errorf("%s may still run, because it couldn't be stopped: %w", unitName(run, n), err)
+	}
+	if kept != nil {
+		return fmt.Errorf("%s may still start: %w", unitName(run, n), kept)
 	}
 	return nil
 }
@@ -328,7 +339,10 @@ func (r *Runner) startUnit(ctx context.Context, u unit) error {
 		lost = lost || errors.Is(err, errNoAnswer)
 		return err
 	})
-	if err == nil || !withdraw(u.base) {
+	if err == nil {
+		return nil
+	}
+	if withdrawn, _ := withdraw(u.base); !withdrawn {
 		return nil
 	}
 	// For whoever asks later.
@@ -368,7 +382,7 @@ func (c Command) check() error {
 }
 
 // follow gives a command's output to out, from byte from on, until the command has ended, and says how it ended. As long
-// as the command may be running, only ctx ends it: a file that can't be read now is tried again.
+// as the command may be running, only ctx ends it: a file that can't be read now is tried again. ErrMayStart is the one error besides.
 func (r *Runner) follow(ctx context.Context, c Command, from int64, late bool, out func(Line)) (Exit, error) {
 	unknown := Exit{Code: -1}
 	base, name := r.base(c.Run, c.N), unitName(c.Run, c.N)
@@ -396,7 +410,10 @@ func (r *Runner) follow(ctx context.Context, c Command, from int64, late bool, o
 			if !done || e.Exited { // then the exit code is upkeep-agent's own
 				why = noteNeverStarted
 			}
-			if e, done = never(base, why); !done { // it has started just now
+			var kept error
+			if e, done, kept = never(base, why); kept != nil {
+				return unknown, fmt.Errorf("%w: %w", ErrMayStart, kept)
+			} else if !done { // it has started just now
 				gone, asked = false, time.Time{}
 			}
 		} else if gone && !done && err == nil {

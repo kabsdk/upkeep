@@ -218,6 +218,8 @@ func (e *Engine) recall() error {
 	if err != nil {
 		return err
 	}
+	var lost *current // the latest run that can't be read: its last command may still run
+	var lostAt time.Time
 	for _, job := range slices.Sorted(maps.Keys(runs)) {
 		id := runner.RunID{Job: job}
 		var r *Run
@@ -244,6 +246,9 @@ func (e *Engine) recall() error {
 		case job == lease.JobByHand && (err != nil || r.Result == "" && e.agent.Current != nil): // it ran nothing but checks
 		case err != nil:
 			e.agent.block(current{RunID: id}, "agent.json is gone, and this run can't be read: "+err.Error(), time.Now())
+			if info, err := os.Stat(e.commands.Dir(id)); err == nil && (lost == nil || info.ModTime().After(lostAt)) {
+				lost, lostAt = &current{RunID: id}, info.ModTime()
+			}
 		case r.Unblocks != nil && r.Result != "" && !r.unblocked():
 			e.agent.block(current{*r.Unblocks, r.closing()}, "agent.json is gone, and "+id.Title()+" didn't unblock it: "+r.Why, r.Ended)
 		case r.Result == Blocked:
@@ -257,6 +262,9 @@ func (e *Engine) recall() error {
 		default:
 			e.agent.block(current{id, r.closing()}, "agent.json is gone, and two runs haven't ended", time.Now())
 		}
+	}
+	if e.agent.Current == nil && lost != nil { // no other job runs beside it: see outlast
+		e.agent.Current = lost
 	}
 	return nil
 }
@@ -1194,7 +1202,7 @@ func (e *Engine) follow(ctx context.Context, c runner.Command, first bool) (runn
 		case err != nil:
 			return runner.Exit{}, fmt.Errorf("%w: its folder can't be read: %w", runner.ErrNotMade, err)
 		case last < c.N:
-			return e.commands.Run(ctx, c, out)
+			return e.settled(ctx, c, out, func() (runner.Exit, error) { return e.commands.Run(ctx, c, out) })
 		}
 	} else {
 		last, ok := e.last(ctx, c.Run)
@@ -1205,7 +1213,32 @@ func (e *Engine) follow(ctx context.Context, c runner.Command, first bool) (runn
 			return runner.Exit{}, errNotBegun
 		}
 	}
-	return e.commands.Attach(ctx, c, 0, out)
+	return e.settled(ctx, c, out, func() (runner.Exit, error) { return e.commands.Attach(ctx, c, 0, out) })
+}
+
+// settled is how a command ended, once that can be told: one that never started, and still could as the disk can't take back its
+// files, is asked about again. Meanwhile the run says what it waits for.
+func (e *Engine) settled(ctx context.Context, c runner.Command, out func(runner.Line), end func() (runner.Exit, error)) (runner.Exit, error) {
+	for tries := 0; ; tries++ {
+		exit, err := end()
+		if !errors.Is(err, runner.ErrMayStart) {
+			if tries > 0 {
+				e.waits("")
+			}
+			return exit, err
+		}
+		why := fmt.Sprintf("it waits for command %02d: %v", c.N, err)
+		e.waits(why)
+		if tries%12 == 0 { // once a minute
+			e.trouble(c.Run, why)
+		}
+		select {
+		case <-ctx.Done():
+			return runner.Exit{Code: -1}, ctx.Err()
+		case <-time.After(retryDisk):
+		}
+		end = func() (runner.Exit, error) { return e.commands.Attach(ctx, c, 0, out) }
+	}
 }
 
 // last is the number of the last command that a run started. While that can't be told, nothing is started a second time:

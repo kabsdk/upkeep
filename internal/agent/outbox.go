@@ -54,10 +54,10 @@ type outbox struct {
 	kick  chan struct{}
 
 	mu      sync.Mutex
-	boxes   map[string]*box   // by the run's name, such as patch-15
-	gone    map[string]uint64 // runs whose end the server waits for, and the agent has none to send; and how much the server has of each
-	reopens int               // how many runs the server asked for again since then, after it had had all of them
-	rewinds int               // and how often it took back an acknowledgement of one that it didn't have all of yet
+	boxes   map[string]*box    // by the run's name, such as patch-15
+	gone    map[string]goneRun // runs whose end the server waits for, and the agent has none to send
+	reopens int                // how many runs the server asked for again since then, after it had had all of them
+	rewinds int                // and how often it took back an acknowledgement of one that it didn't have all of yet
 	since   time.Time
 }
 
@@ -71,6 +71,12 @@ const (
 	noEnd      = "its end isn't known: the agent has lost what it kept of this run"
 )
 
+// goneRun is a run that the agent has nothing of: how much the server has of it, and when it was last told that the run is lost.
+type goneRun struct {
+	upto uint64
+	told time.Time
+}
+
 // box is one run's messages for the server.
 type box struct {
 	run      string
@@ -83,7 +89,7 @@ type box struct {
 	waiting  time.Time // since when the server has had messages that it hasn't acknowledged
 	size     int64     // of the file
 	output   int64     // bytes of output in the file, as JSON
-	cut      int       // lines of output that aren't in it, as they were over the limit
+	cut      cut       // the lines of output that aren't in it, as they were over the limit
 	lost     int       // messages that couldn't be written to it since the last that could
 	next     map[int]int64
 	ended    bool
@@ -105,12 +111,20 @@ type mark struct {
 type entry struct {
 	link.RunMsg
 	Next int64 `json:"next,omitempty"`
+	Cut  *cut  `json:"cut,omitempty"` // what was cut before this message
+}
+
+// cut is how many lines of a run's output weren't kept for the server, and where the command that had the last of them goes on.
+type cut struct {
+	Lines   int   `json:"lines"`
+	Command int   `json:"command,omitempty"`
+	Next    int64 `json:"next,omitempty"`
 }
 
 func newOutbox(dir string, limit int64, log *slog.Logger, send func(link.Msg) bool) *outbox {
 	return &outbox{dir: dir, limit: limit, log: log, send: send, now: time.Now, kick: make(chan struct{}, 1),
 		end:   func(runner.RunID) (jobs.Event, bool) { return jobs.Event{}, true },
-		boxes: map[string]*box{}, gone: map[string]uint64{}}
+		boxes: map[string]*box{}, gone: map[string]goneRun{}}
 }
 
 func (o *outbox) file(run string) string { return filepath.Join(o.dir, run, outboxFile) }
@@ -227,6 +241,10 @@ func (o *outbox) read(b *box) error {
 			b.next[e.Command] = e.Next
 			b.output += int64(len(line))
 		}
+		if e.Cut != nil {
+			b.cut = *e.Cut
+			b.next[b.cut.Command] = max(b.next[b.cut.Command], b.cut.Next)
+		}
 		b.ended = b.ended || e.Result != ""
 	}
 	if b.acked > b.n {
@@ -315,10 +333,10 @@ func (o *outbox) Event(v jobs.Event) {
 	if b.broken {
 		return
 	}
-	if v.Result != "" && b.cut > 0 {
+	if v.Result != "" && b.cut.Lines > 0 {
 		o.add(b, entry{RunMsg: link.RunMsg{At: v.At.UnixMilli(), Text: fmt.Sprintf("%d lines of output weren't sent to "+
-			"the Upkeep server, as they were over runs.max_output; the run's folder on the machine keeps what it can of them", b.cut)}})
-		b.cut = 0
+			"the Upkeep server, as they were over runs.max_output; the run's folder on the machine keeps what it can of them", b.cut.Lines)}, Cut: &cut{}})
+		b.cut = cut{}
 	}
 	unblocks := ""
 	if v.Unblocks != nil {
@@ -329,7 +347,11 @@ func (o *outbox) Event(v jobs.Event) {
 	for _, f := range v.Facts {
 		msg.Facts = append(msg.Facts, link.Fact{Key: f.Key, Value: f.Value, Before: f.Before})
 	}
-	line, err := json.Marshal(entry{RunMsg: msg})
+	e := entry{RunMsg: msg}
+	if b.cut.Lines > 0 { // for the agent alone: it may restart before the run ends
+		e.Cut = &b.cut
+	}
+	line, err := json.Marshal(e)
 	if err != nil {
 		return
 	}
@@ -368,7 +390,7 @@ func (o *outbox) Output(run runner.RunID, command int, l runner.Line) {
 		return
 	}
 	if b.output+int64(len(line))+1 > o.limit { // as the file has it, so that the limit is what the disk keeps
-		b.cut++
+		b.cut = cut{b.cut.Lines + 1, command, l.Next}
 		return
 	}
 	b.output += int64(len(line)) + 1
@@ -393,6 +415,12 @@ func (o *outbox) acknowledged(a *link.Ack) {
 		o.rewind(b, a.Upto)
 	case a.Unended:
 	default:
+		if g, ok := o.gone[a.Run]; ok && a.Upto > g.upto { // it has the end that lost sent
+			delete(o.gone, a.Run)
+		} else if ok && a.Upto < g.upto { // it has lost some since it asked
+			o.gone[a.Run] = goneRun{upto: a.Upto}
+			o.poke()
+		}
 		o.ack(a.Run, a.Upto)
 	}
 }
@@ -455,7 +483,7 @@ func (o *outbox) reopen(run string, upto uint64) {
 		if !b.broken {
 			delete(o.boxes, run)
 		}
-		o.gone[run] = upto // for flush, with no lock held: to send takes the connection's, which others hold as they wait for this one
+		o.gone[run] = goneRun{upto: upto} // for flush, with no lock held: to send takes the connection's, which others hold as they wait for this one
 		o.poke()
 		return
 	}
@@ -560,8 +588,11 @@ func (o *outbox) flush() {
 	o.mu.Lock()
 	gone, runs := maps.Clone(o.gone), slices.Sorted(maps.Keys(o.boxes))
 	o.mu.Unlock()
-	for run, upto := range gone {
-		if !o.lost(run, upto) {
+	for run, g := range gone {
+		if !g.told.IsZero() && o.now().Sub(g.told) < ackWithin {
+			continue
+		}
+		if !o.lost(run, g) {
 			return
 		}
 	}
@@ -603,8 +634,8 @@ func (o *outbox) flush() {
 }
 
 // lost tells the server that nobody can know how a run ended that it waits for, unless the run goes on. Without that the server
-// would wait for ever, and so would a schedule. It says whether the connection took it.
-func (o *outbox) lost(run string, upto uint64) bool {
+// would wait for ever, and so would a schedule. It is told again until it says that it has it. lost says whether the connection took it.
+func (o *outbox) lost(run string, g goneRun) bool {
 	id, _ := runner.ParseRunID(run)
 	_, over := o.end(id)
 	o.mu.Lock()
@@ -618,13 +649,17 @@ func (o *outbox) lost(run string, upto uint64) bool {
 		return true
 	}
 	o.mu.Unlock()
-	if !o.send(link.Msg{Runs: &link.Runs{Run: run, First: upto + 1, Msgs: []link.RunMsg{{At: o.now().UnixMilli(), Bad: true, Result: resultLost,
+	if !o.send(link.Msg{Runs: &link.Runs{Run: run, First: g.upto + 1, Msgs: []link.RunMsg{{At: o.now().UnixMilli(), Bad: true, Result: resultLost,
 		Text: noEnd}}}}) {
 		return false
 	}
-	o.log.Warn(fmt.Sprintf("the Upkeep server asked how %s ended, and the agent has lost what it kept of it", run), "run", run)
+	if g.told.IsZero() {
+		o.log.Warn(fmt.Sprintf("the Upkeep server asked how %s ended, and the agent has lost what it kept of it", run), "run", run)
+	}
 	o.mu.Lock()
-	delete(o.gone, run)
+	if is, ok := o.gone[run]; ok && is.upto == g.upto { // it may have answered already
+		o.gone[run] = goneRun{g.upto, o.now()}
+	}
 	o.mu.Unlock()
 	return true
 }

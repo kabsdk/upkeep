@@ -17,6 +17,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 )
 
 // Problem is one thing wrong with a config, at a field such as jobs.patch.run.
@@ -292,7 +293,7 @@ func checkServer(c *Config, r *Report) {
 		r.problem("upkeep_server.name", "%s", msg)
 	}
 	host, port, err := net.SplitHostPort(s.Address)
-	if err != nil || host == "" {
+	if err != nil || host == "" || strings.ContainsFunc(host, unicode.IsSpace) {
 		r.problem("upkeep_server.address", "%q isn't a host and a port, such as %s:8443", s.Address, s.Name)
 		return
 	}
@@ -302,8 +303,11 @@ func checkServer(c *Config, r *Report) {
 }
 
 func checkPositive(r *Report, field string, d Duration) {
-	if d.Duration <= 0 {
+	switch {
+	case d.Duration <= 0:
 		r.problem(field, "must be longer than 0")
+	case d.Duration < time.Millisecond: // the agent counts in those, so it would have no time at all
+		r.problem(field, "must be at least 1ms")
 	}
 }
 
@@ -534,10 +538,11 @@ func checkLease(c *Config, r *Report, fields []string, j *Job) {
 }
 
 func checkReboot(r *Report, fields []string, j *Job) {
-	runs, asks, first := false, false, -1 // whether a step with run came before, and one that has the mark or says why not
+	// Whether a step with run came before, one of those that needs the lease, and one that doesn't say; and the job's reboot.
+	runs, needs, unsaid, first := false, false, false, -1
 	for i, s := range j.Steps {
 		if s.Reboot == "" {
-			runs, asks = true, asks || s.Lease != nil
+			runs, needs, unsaid = true, needs || s.NeedsLease(), unsaid || s.Lease == nil
 			continue
 		}
 		if !s.NeedsLease() {
@@ -548,7 +553,7 @@ func checkReboot(r *Report, fields []string, j *Job) {
 		case !runs:
 			r.problem(fields[i]+".reboot", "if_requested needs an earlier step with run; only a command can ask for a "+
 				"reboot, by exiting 10")
-		case !asks:
+		case !needs && unsaid:
 			r.warn(fields[i], "only steps without the lease can ask for this reboot. A step that changes the machine, "+
 				"such as one that patches it, needs lease: true; one that only looks, lease: false")
 		}

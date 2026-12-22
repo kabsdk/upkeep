@@ -165,6 +165,16 @@ For whoever ran a build of `dev`. Nobody else needs to read on.
   `min_interval` was over.
 - **`check-config` refuses a job name that YAML doesn't read as text,** such as `false` or `true`. Put it in quotes. With a merge
   (`<<`), such a job could be another than the one that the config seemed to have.
+- **The rest of the outside review's findings** (decision 61):
+  - After the server's clock was set, a schedule doesn't make a start twice, doesn't sleep through its window, and starts nobody outside it.
+  - The `wait` of a schedule also goes for two members of one group when `at_once` is more than 1.
+  - A schedule doesn't take another run's result for its own after a restore and a rebuild. An agent's next runs show the job that a run which
+    goes on has, also when the schedule was changed since.
+  - The agent says until the server has it that a run is lost, and how much output was cut also after a restart. With its own files lost, no
+    job starts beside a command that still runs.
+  - `check-config` refuses a `version` such as `1.9`, a timeout below a millisecond and a server address with spaces, and warns about a
+    step that can ask for a reboot and doesn't say whether it needs the lease, also when another one does say it.
+  - An older server doesn't start with a database that this one has written schedules to: take a copy before you upgrade.
 - **`check-config`** says when a server has no `people`, and so no page, API or `upkeepctl`; and on a machine without a group, that
   a missing lease certificate or CRL matters only once it is in one.
 - **Schedules:** a window that lies in the hour that the clocks jump over is missed, as documented, and no longer runs at another time;

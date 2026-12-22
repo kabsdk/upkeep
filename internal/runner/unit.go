@@ -53,11 +53,9 @@ func move(base, from, to string) (bool, error) {
 	return err == nil, err
 }
 
-// withdraw keeps a command that hasn't started from ever starting. It says false if there was none.
-func withdraw(base string) bool {
-	ok, _ := move(base, todoExt, stoppedExt)
-	return ok
-}
+// withdraw keeps a command that hasn't started from ever starting. It says false if there was none. After an error it may
+// still start.
+func withdraw(base string) (bool, error) { return move(base, todoExt, stoppedExt) }
 
 var (
 	// errWritten is an error that the exit file tells already.

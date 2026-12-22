@@ -42,24 +42,27 @@ func newFleet() *fakeFleet {
 	return f
 }
 
-func (f *fakeFleet) ask(ctx context.Context, agent, job, by, reason string) (string, error) {
+func (f *fakeFleet) ask(ctx context.Context, agent, job, by, reason string, may func() error) (string, int64, error) {
+	if err := may(); err != nil {
+		return "", 0, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	switch {
 	case !f.conn[agent]:
-		return "", ErrNotConnected
+		return "", 0, ErrNotConnected
 	case f.refuse[agent] != "":
-		return "", Refused{f.refuse[agent]}
+		return "", 0, Refused{f.refuse[agent]}
 	case f.noReply[agent]:
-		return "", fmt.Errorf("%s didn't answer", agent)
+		return "", 0, fmt.Errorf("%s didn't answer", agent)
 	case f.busy[agent]:
-		return "", fmt.Errorf("%s %w", agent, errBusy)
+		return "", 0, fmt.Errorf("%s %w", agent, errBusy)
 	}
 	f.n[agent]++
 	run := fmt.Sprintf("%s-%d", job, f.n[agent])
 	f.results[agent+"/"+run] = ""
 	f.asked = append(f.asked, fmt.Sprintf("%s %s: %s: %s", agent, job, by, reason))
-	return run, nil
+	return run, 0, nil
 }
 
 func (f *fakeFleet) connected(agent string) bool {
@@ -84,10 +87,10 @@ func (f *fakeFleet) view() known {
 	return k
 }
 
-func (f *fakeFleet) result(agent, run string) (string, error) {
+func (f *fakeFleet) follow(t Turn) (Turn, string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.results[agent+"/"+run], nil
+	return t, f.results[t.Agent+"/"+t.Run], nil
 }
 
 func (f *fakeFleet) wait(agent, run string) (<-chan struct{}, func()) { return f.news.wait(agent, run) }
@@ -624,9 +627,9 @@ func TestLate(t *testing.T) {
 		}
 		w.put("kabs", Schedule{Name: "exact", Job: "patch", Targets: []string{"c.example.com"}, At: "02:00"},
 			Schedule{Name: "window", Job: "backup", Targets: []string{"a.example.com"}, Window: "02:00-04:00"})
-		synctest.Wait() // the loop has set its timer for 02:00
+		time.Sleep(time.Hour + 50*time.Minute)
 		skew.Store(int64(90 * time.Minute))
-		time.Sleep(2 * time.Hour)
+		time.Sleep(time.Minute)
 		synctest.Wait()
 		if st := w.status("exact"); st.Runs != 0 || !strings.Contains(w.logs.String(),
 			"schedule exact didn't start at 2000-01-01 02:00: the server was down or busy then") {
@@ -730,7 +733,7 @@ func TestRestartInWindow(t *testing.T) {
 		w4 := newSched(t, f, st)
 		synctest.Wait()
 		m := w4.status("w").Missed
-		if m == nil || m.Why != "the server was down or busy then" || m.Start != time.Date(2000, 1, 2, 2, 0, 0, 0, time.UTC).UnixMilli() {
+		if m == nil || m.Why != "the server was down or busy then, or its clock was set forward" || m.Start != time.Date(2000, 1, 2, 2, 0, 0, 0, time.UTC).UnixMilli() {
 			t.Errorf("missed: %+v", m)
 		}
 		if w4.status("w").Runs != 1 {

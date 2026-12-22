@@ -226,7 +226,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       retry: {every: 30s, for: 1h}</code></pre>
     <div class="tw"><table>
       <tr><th>Key of a step</th><th>Meaning</th></tr>
-      <tr><td><code>name</code></td><td>Lower-case letters, digits and hyphens, at most 32; its own within the job</td></tr>
+      <tr><td><code>name</code></td><td>Lower-case letters, digits and hyphens, a letter first, at most 32; its own within the job, and not <code>none</code></td></tr>
       <tr><td><code>run</code></td><td>One command, or a list of commands that run in order</td></tr>
       <tr><td><code>reboot</code></td><td>Instead of <code>run</code>: <code>always</code>, or <code>if_requested</code>, when an earlier step exited 10</td></tr>
       <tr><td><code>lease: true</code></td><td>The machine may be down or half changed in this step, or the step checks that it is healthy again. On a single agent there is no lease to take, but the mark still decides what a failure means. <code>lease: false</code> says that a step doesn't need it, where check-config asks</td></tr>
@@ -451,8 +451,8 @@ exit "$rc"</code></pre>
       <tr><td>Lost</td><td>Only on the Upkeep server: the run's end never came, and nobody can know it any more: the machine was rebuilt or restored from a backup, or the agent's files of the run are gone or damaged</td></tr>
     </table></div>
     <p><code>upkeep unblock</code>, <a href="#machine">on the machine</a>, runs the closing check and the shared checks,
-      and the lease is over if they pass. In a group they have to <a href="#stable">stay well</a>, so this takes at least a
-      minute. Only the step that was the closing check when the job blocked the agent can
+      and the lease is over if they pass. In a group they have to <a href="#stable">stay well</a>, which takes at least a
+      minute unless <code>stable</code> says otherwise. Only the step that was the closing check when the job blocked the agent can
       unblock it. If that step isn't the closing check in the config any more, such as without its <code>retry</code>, the
       unblock is refused, and says what to repair. If two jobs have blocked the agent, each needs an unblock of its
       own.</p>
@@ -826,7 +826,7 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
     <li><b>Installing starts nothing,</b> on any distribution: first come the config and the certificates.</li>
     <li><b>Upgrading restarts what runs.</b> A job that is running carries on, so the job that patches a machine can
       upgrade its agent too, if the packages are in a repository that the machine uses. Upgrade the server first: a newer
-      agent with an older server works, but its state isn't shown. Whoever watches with <code>sudo upkeep run</code> is cut
+      agent with an older server works, but the server may not show all of its state. Whoever watches with <code>sudo upkeep run</code> is cut
       off then, with exit 2: <code>sudo upkeep watch</code> shows the rest.</li>
     <li id="older"><b>Going back to an older agent</b> works only while no job runs, the agent isn't blocked and the machine doesn't have the lease:
       <code>sudo upkeep status</code> and <code>sudo upkeep lease</code> say so. Stop the agent, delete <code>/var/lib/upkeep/agent.json</code>,

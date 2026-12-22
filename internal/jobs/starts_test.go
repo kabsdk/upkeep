@@ -439,6 +439,7 @@ func TestBothFilesGone(t *testing.T) {
 		}
 		m.up()
 		defer m.down()
+		m.Wait() // for its last command
 		_, err := m.Start("patch", "root", false, here)
 		refuses(t, err, "agent.json is gone, and this run can't be read: its run.json is gone, and it has started commands")
 		m.Wait()

@@ -122,7 +122,7 @@ func TestRestoredMidRun(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		old, err := st.Restored(asideAgent, "patch-1", first, msgs, true)
+		old, err := st.Restored(asideAgent, "patch-1", first, msgs, 0, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -213,7 +213,7 @@ func TestRunOfTheSameName(t *testing.T) {
 	if run, err := pp.srv.Ask(t.Context(), asideAgent, "patch", "kabs", "a test"); err != nil || run != "patch-1" {
 		t.Fatalf("Ask = %q, %v", run, err)
 	}
-	if r, err := pp.srv.result(asideAgent, "patch-1"); err != nil || r != "" {
+	if _, r, err := pp.srv.follow(Turn{Agent: asideAgent, Run: "patch-1", Born: ahead + 60_000, Started: pp.clock().UnixMilli()}); err != nil || r != "" {
 		t.Errorf("a schedule takes the older run's result for the new one's: %q, %v", r, err)
 	}
 	if n := acked(1, event(ahead+60_000, "started again", "")); n != 1 {

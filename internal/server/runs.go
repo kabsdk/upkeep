@@ -29,8 +29,13 @@ type Store interface {
 	// false, nothing changes, and the error is errAsides.
 	Born(agent, run string, at, now int64, sure, may bool) (old string, err error)
 	// Restored gives a run another name, which it returns, if these messages aren't the ones that the store has of it. If it
-	// may not, nothing changes, and the error is errAsides.
-	Restored(agent, run string, first uint64, msgs []*upkeepv1.RunMsg, may bool) (old string, err error)
+	// may not, nothing changes, and the error is errAsides. What names the run before now goes with the one that gets another name.
+	Restored(agent, run string, first uint64, msgs []*upkeepv1.RunMsg, now int64, may bool) (old string, err error)
+	// Follow is a schedule's turn with the name that its run has now, and the run's result, "" until it has ended, also while the
+	// store has only an older run of that name.
+	Follow(t Turn) (now Turn, result string, err error)
+	// BornAt is when a run began, by the agent's clock, or 0 if the store doesn't know.
+	BornAt(agent, run string) (int64, error)
 	// Old are at most limit runs, each an agent and its run, that the server first heard of before a time and that may go.
 	Old(before int64, limit int) ([][2]string, error)
 	// Forget deletes those of these runs that are still that old.
@@ -219,21 +224,29 @@ type asking struct {
 // Ask asks an agent to run a job, for whoever by names and why, and says which run it became, such as patch-15. The
 // agent decides whether it may run, and the request has nothing but the job's name.
 func (s *Server) Ask(ctx context.Context, agent, job, by, reason string) (string, error) {
+	run, _, err := s.ask(ctx, agent, job, by, reason, func() error { return nil })
+	return run, err
+}
+
+func (s *Server) ask(ctx context.Context, agent, job, by, reason string, may func() error) (run string, born int64, err error) {
 	q := link.Msg{Request: &link.Request{Seq: 1, Job: job, By: by, Reason: reason}}
 	if err := q.Check(); err != nil {
-		return "", err
+		return "", 0, err
 	}
 	sess := s.session(agent)
 	if sess == nil {
-		return "", ErrNotConnected
+		return "", 0, ErrNotConnected
 	}
 	sess.asking.Lock()
 	defer sess.asking.Unlock()
 	if err := ctx.Err(); err != nil { // the caller gave up while another request was asked
-		return "", err
+		return "", 0, err
 	}
 	if sess.ctx.Err() != nil { // it is ending, as at a quarantine: nothing sent now reaches the agent
-		return "", ErrNotConnected
+		return "", 0, ErrNotConnected
+	}
+	if err := may(); err != nil {
+		return "", 0, err
 	}
 	again := s.unanswered(agent, job, sess.asking.last)
 	s.mu.Lock()
@@ -257,7 +270,7 @@ func (s *Server) Ask(ctx context.Context, agent, job, by, reason string) (string
 		select {
 		case sess.out <- m:
 		default:
-			return "", fmt.Errorf("%s %w", agent, errBusy)
+			return "", 0, fmt.Errorf("%s %w", agent, errBusy)
 		}
 		// Whatever comes now, this number may be taken: if it was, the next one is the one after it, and if it wasn't,
 		// the agent says so and the server catches up.
@@ -271,7 +284,7 @@ func (s *Server) Ask(ctx context.Context, agent, job, by, reason string) (string
 		}
 		s.mu.Unlock()
 		if err != nil {
-			return "", err
+			return "", 0, err
 		}
 		sess.asking.last = a.GetLastSeq()
 		switch {
@@ -279,19 +292,19 @@ func (s *Server) Ask(ctx context.Context, agent, job, by, reason string) (string
 			sess.asking.last = max(sess.asking.last, seq)
 			continue
 		case a.GetJob() != job:
-			return "", fmt.Errorf("%s answered request %d for %s, not %s", agent, seq, short(a.GetJob()), job)
+			return "", 0, fmt.Errorf("%s answered request %d for %s, not %s", agent, seq, short(a.GetJob()), job)
 		case a.GetRun() != "" && (!runName.MatchString(a.GetRun()) || jobOf(a.GetRun()) != job):
-			return "", fmt.Errorf("%s says that it started %s, which isn't a run of %s", agent, short(a.GetRun()), job)
+			return "", 0, fmt.Errorf("%s says that it started %s, which isn't a run of %s", agent, short(a.GetRun()), job)
 		case a.GetRun() != "":
 			if a.GetStartedMs() > 0 { // before anybody looks at the run: the server may have an older one of its name
 				if err := s.born(agent, a.GetRun(), a.GetStartedMs(), false); err != nil {
-					return "", fmt.Errorf("%s started %s, and the Upkeep server can't store it: %w", agent, a.GetRun(), err)
+					return "", 0, fmt.Errorf("%s started %s, and the Upkeep server can't store it: %w", agent, a.GetRun(), err)
 				}
 				s.noteAsked(agent, a.GetRun(), "", a.GetStartedMs()) // of an older agent, by the run's first message
 			}
 			s.log.Info(fmt.Sprintf("%s started %s, for %s", agent, a.GetRun(), by), "agent", agent, "run", a.GetRun(), "by", by,
 				"reason", reason)
-			return a.GetRun(), nil
+			return a.GetRun(), a.GetStartedMs(), nil
 		case a.GetLastSeq() != seq && try == 0: // the server was behind, as after a restore: once more, with the next number
 			continue
 		}
@@ -301,7 +314,7 @@ func (s *Server) Ask(ctx context.Context, agent, job, by, reason string) (string
 		s.mu.Unlock()
 		s.log.Info(fmt.Sprintf("%s refused %s, for %s: %s", agent, job, by, why), "agent", agent, "job", job, "by", by,
 			"reason", reason)
-		return "", Refused{why}
+		return "", 0, Refused{why}
 	}
 }
 
@@ -447,7 +460,7 @@ func (s *Server) stored(sess *session, r *upkeepv1.RunMsgs) error {
 	}
 	if err == nil {
 		err = s.putAside(sess.name, r.GetRun(), func(may bool) (string, error) {
-			return s.store.Restored(sess.name, r.GetRun(), r.GetFirst(), r.GetMsgs(), may)
+			return s.store.Restored(sess.name, r.GetRun(), r.GetFirst(), r.GetMsgs(), s.now().UnixMilli(), may)
 		})
 	}
 	if by := r.GetMsgs()[0].GetEvent().GetBy(); err == nil && r.GetFirst() == 1 && by != "" { // before anybody can read who asked
@@ -660,11 +673,7 @@ func jobOf(run string) string {
 	return run
 }
 
-// What the scheduler needs of the server.
-func (s *Server) ask(ctx context.Context, agent, job, by, reason string) (string, error) {
-	return s.Ask(ctx, agent, job, by, reason)
-}
-
+// What the scheduler needs of the server, besides ask.
 func (s *Server) connected(agent string) bool { return s.session(agent) != nil }
 
 func (s *Server) view() known {
@@ -678,10 +687,7 @@ func (s *Server) view() known {
 	return k
 }
 
-func (s *Server) result(agent, run string) (string, error) {
-	info, _, err := s.store.Run(agent, run)
-	return info.Result, err
-}
+func (s *Server) follow(t Turn) (Turn, string, error) { return s.store.Follow(t) }
 
 // remindOf is how many runs without an end the server reminds an agent of. An agent runs one job at a time.
 const remindOf = 10
@@ -698,9 +704,9 @@ func (s *Server) remind(sess *session) {
 		return
 	}
 	if s.sched != nil {
-		for _, run := range s.sched.follows(sess.name) { // the copy may be from before its first message
-			if _, found, err := s.store.Run(sess.name, run); err == nil && !found {
-				runs[run] = 0
+		for _, run := range s.sched.follows(sess.name) { // it may not be among the latest, and the copy may be from before its first message
+			if r, _, err := s.store.Run(sess.name, run); err == nil && r.Result == "" {
+				runs[run] = r.n
 			}
 		}
 	}

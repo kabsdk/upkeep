@@ -18,6 +18,7 @@ func TestBothFilesGoneWithTheLease(t *testing.T) {
 		}
 		m.up()
 		defer m.down()
+		m.Wait() // for its last command, which has ended
 		_, err := m.Start("patch", "root", false, here)
 		refuses(t, err, "it is blocked since")
 	})

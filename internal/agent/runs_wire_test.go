@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -637,8 +638,33 @@ func TestOutboxReopen(t *testing.T) {
 	for i := range reopensAnHour + 5 {
 		o.acknowledged(&link.Ack{Run: fmt.Sprintf("gone-%d", i+1), Upto: 7, Unended: true})
 	}
-	if o.flush(); len(sent) != reopensAnHour-1 || len(o.gone) != 0 || sent[0].Runs.First != 8 || sent[0].Runs.Msgs[0].Result != resultLost {
+	if o.flush(); len(sent) != reopensAnHour-1 || len(o.gone) != len(sent) || sent[0].Runs.First != 8 || sent[0].Runs.Msgs[0].Result != resultLost {
 		t.Fatalf("%d answers: %+v", len(sent), sent)
+	}
+	// Each again until the server says that it has it, or that it has less of the run than it said.
+	answers := len(sent)
+	if o.flush(); len(sent) != answers {
+		t.Errorf("%d more at once", len(sent)-answers)
+	}
+	for _, m := range sent[2:] {
+		o.acknowledged(&link.Ack{Run: m.Runs.Run, Upto: 8})
+	}
+	again, less := sent[0].Runs.Run, sent[1].Runs.Run
+	sent = nil
+	o.acknowledged(&link.Ack{Run: again, Upto: 7})
+	o.acknowledged(&link.Ack{Run: less, Upto: 3})
+	if o.flush(); len(sent) != 1 || sent[0].Runs.Run != less || sent[0].Runs.First != 4 {
+		t.Errorf("of the one that the server has less of: %+v", sent)
+	}
+	sent, now = nil, now.Add(ackWithin)
+	if o.flush(); len(sent) != 2 {
+		t.Errorf("%d answers again, want 2", len(sent))
+	}
+	for _, run := range []string{again, less} {
+		o.acknowledged(&link.Ack{Run: run, Upto: 8})
+	}
+	if len(o.gone) != 0 {
+		t.Errorf("left: %v", o.gone)
 	}
 	// One that can't be sent now goes later, and none is sent with the lock held: to send takes the connection's lock.
 	sent, now = nil, now.Add(time.Hour)
@@ -745,7 +771,10 @@ func TestOutboxWithoutEnd(t *testing.T) {
 	o.flush()
 	check("patch-2", 2, resultLost, "its end isn't known")
 	check("patch-5", 2, resultLost, "its end isn't known")
-	if o.flush(); len(o.gone) != 0 { // and nothing twice
+	for run := range maps.Clone(o.gone) {
+		o.acknowledged(&link.Ack{Run: run, Upto: 2})
+	}
+	if len(o.gone) != 0 {
 		t.Errorf("left: %v", o.gone)
 	}
 }

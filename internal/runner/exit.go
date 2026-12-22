@@ -50,15 +50,15 @@ const (
 
 // never is the end of a command whose unit is gone, and whose argv still waits. It takes the argv away, so that the
 // command can't start any more, not even if systemd was asked twice, and notes the end for whoever asks later. It says
-// false if the command has started after all.
-func never(base, why string) (Exit, bool) {
-	if !withdraw(base) {
-		return Exit{Code: -1}, false
+// false if the command has started after all, or, with an error, if it could still.
+func never(base, why string) (Exit, bool, error) {
+	if ok, err := withdraw(base); !ok {
+		return Exit{Code: -1}, false, err
 	}
 	rec := record{Result: resultNever, Error: why, At: time.Now().UTC()}
 	e, _ := rec.exit()
 	_ = writeRecord(base, rec) // without it, who asks later hears that it was stopped
-	return e, true
+	return e, true, nil
 }
 
 // withoutExit is the end of a command that has started, and has neither a unit nor an exit file.

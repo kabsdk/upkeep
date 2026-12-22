@@ -50,6 +50,7 @@ type fakeCommands struct {
 	goingDown bool    // it is on its way down
 	blind     int     // how many times nobody can tell whether it is
 	unsure    error   // why nobody knows whether it does
+	mayStart  int     // how many times following a command says that it may still start
 	starts    func(*fakeCommand)
 }
 
@@ -139,6 +140,13 @@ func (f *fakeCommands) Run(ctx context.Context, c runner.Command, out func(runne
 }
 
 func (f *fakeCommands) Attach(ctx context.Context, which runner.Command, _ int64, out func(runner.Line)) (runner.Exit, error) {
+	f.mu.Lock()
+	if f.mayStart > 0 {
+		f.mayStart--
+		f.mu.Unlock()
+		return runner.Exit{Code: -1}, fmt.Errorf("%w: read-only file system", runner.ErrMayStart)
+	}
+	f.mu.Unlock()
 	out(runner.Line{Text: fmt.Sprint("output of ", which.Run, " ", which.N)})
 	for {
 		f.mu.Lock()
@@ -956,6 +964,7 @@ func TestAgentFileGone(t *testing.T) {
 			}
 			m.up()
 			defer m.down()
+			m.Wait() // for its last command, which has ended
 			_, err := m.Start("patch", "root", false, here)
 			refuses(t, err, "agent.json is gone, and this run can't be read")
 		})

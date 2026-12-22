@@ -2307,3 +2307,24 @@ Decided by Claude, 22 December 2026, as the owner asked for the documentation on
 - **What it costs:** GitHub publishes each push to that branch with a workflow run of its own, whatever the repository's own workflows do. With the
   free plan the repository with the site has to be public.
 - **Rejected:** a workflow of ours that publishes `website/`. The owner runs no workflows for now, and it would publish at each push.
+
+### 61. A schedule goes by its start, and a turn by when its run began
+
+Decided by Claude, 22 December 2026. The outside review of decision 56 had 32 smaller findings, and most were still there. None could take two
+members down. These changed what the server or the agent does:
+
+- **A schedule notes which start a run was for,** and not only when it ran. A clock that is set back doesn't bring the same start again. The server
+  looks at the clock every half minute, as a timer doesn't notice that it was set.
+- **A run looks at both ends of its window, right before each request.** After a clock was set back, it waits until the window opens again. If that
+  is more than a day away, the clock was wrong when the run began, and the run ends.
+- **The wait between two agents also goes for two members of one group** when more than one agent may run at once. The second took the free place at
+  once, and nobody had the time to see how the first was doing.
+- **A turn follows the run that began when the agent said,** whatever that is called by now. By the name alone a schedule could take the success
+  of another run for its own: after the server was put back from a copy and the machine was rebuilt, or rebuilt with a clock that is behind.
+  If the first messages of a run were lost, the server takes it by when it first heard of it.
+- **What named a run before its machine was restored in the middle of it names the older one,** as after a rebuild (decision 52).
+- **The agent says that a run is lost until the server has it.** It said so once.
+- **When `agent.json` and the file of a run are both lost, the last command of that run is waited for,** before any other job starts.
+- **A command that never started, and whose files the disk can't take back, could still start.** The run waits, and now says why.
+- **Left as it is:** a machine that is restored in the middle of a run, and then reports another value of a fact that isn't among the four in
+  the step's line. The server keeps the first value until the job runs again. To notice it, the server would have to keep each message's facts.

@@ -1119,7 +1119,9 @@ revision and is logged with who, why and what changed.
   that the schedule names, or for an agent that it names by itself the one that it is in. An agent that says it is in
   a group whose members don't have it, waits for none of them, and none of them for it. Nor does an agent wait for one that only names
   it: what others say of an agent counts only if it is quarantined, or the server has nothing of its config.
-- `wait`: from one agent's end to the next one's start, at most 24 hours.
+- `wait`: from one agent's end to the next one's start, at most 24 hours. With
+  `at_once` above 1 each of the places waits by itself, and two members of one
+  group always have the wait between them.
 - `stop_on_failure`: filled in when it is left out ([decision 23](decisions.md)).
 
 A change is refused with each problem at its schedule, such as "schedule 2
@@ -1157,6 +1159,12 @@ missed start is kept with why, and `upkeepctl schedules` shows it. On the night
 the clocks go forward, a time that the night doesn't have is the end of the gap,
 such as 03:00 for 02:30, and a window that lies in it is missed. A run keeps the settings it started
 with, and its agents are the targets as they were then.
+
+**If the server's clock is set** while it runs, it notices within half a minute.
+Set back, a start that the schedule has made isn't made again, and the next one
+is worked out anew. A run whose window isn't open any more starts nobody until
+it opens again, and ends if that is more than a day away. The window is looked
+at right before each request, so one that had to wait doesn't go out after it.
 
 Each agent's turn ends with its run's result, or as **skipped**, when it isn't
 connected, somebody paused or quarantined it, or the run stopped or its window closed before its turn; **refused**,

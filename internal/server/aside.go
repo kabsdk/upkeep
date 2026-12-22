@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
@@ -70,7 +71,7 @@ func (st *SQLStore) Born(agent, run string, at, now int64, sure, may bool) (old 
 // a backup in the middle of a run goes on from there in another way. Then what the server has gets another name, which Restored
 // returns, and the server has nothing of this run, so that the agent sends all of it. Only what the messages say is compared:
 // the server may have changed their times (see tidy).
-func (st *SQLStore) Restored(agent, run string, first uint64, msgs []*upkeepv1.RunMsg, may bool) (old string, err error) {
+func (st *SQLStore) Restored(agent, run string, first uint64, msgs []*upkeepv1.RunMsg, now int64, may bool) (old string, err error) {
 	tx, err := st.db.Begin()
 	if err != nil {
 		return "", err
@@ -82,7 +83,7 @@ func (st *SQLStore) Restored(agent, run string, first uint64, msgs []*upkeepv1.R
 	if !may {
 		return "", errAsides
 	}
-	if old, err = setAside(tx, agent, run, 0); err != nil {
+	if old, err = setAside(tx, agent, run, now+1); err != nil {
 		return "", err
 	}
 	if _, err := tx.Exec(`INSERT INTO born (agent, run, at, seen) SELECT agent, ?, at, seen FROM born WHERE agent = ? AND run = ?`, run, agent, old); err != nil {
@@ -92,6 +93,61 @@ func (st *SQLStore) Restored(agent, run string, first uint64, msgs []*upkeepv1.R
 		return "", err
 	}
 	return old, tx.Commit()
+}
+
+// asideOf is a run that the store has under a turn's run's name, or under one that it got when another took that.
+type asideOf struct {
+	run, result string
+	at, seen    int64 // when it began by the agent's clock, and when the server first heard of it by its own; 0 if it isn't known
+}
+
+// followed picks a turn's run out of those. Which one it is, says when it began. If the name's run began later than the agent
+// said, it is the turn's all the same if the server first heard of it after it had asked: its first messages were lost. Else it is
+// an older one, of before the machine was rebuilt with a clock that is behind, and the turn's own hasn't sent anything yet.
+func followed(t Turn, all []asideOf) (Turn, string) {
+	var is *asideOf
+	for i := range all {
+		r := &all[i]
+		switch named := r.run == t.Run; {
+		case named && (t.Born == 0 || r.at == 0 || r.at == t.Born):
+			return t, r.result
+		case !named && t.Born != 0 && r.at == t.Born, named && r.at > t.Born && r.seen >= t.Started && is == nil:
+			is = r
+		}
+	}
+	if is == nil {
+		return t, ""
+	}
+	t.Run = is.run
+	return t, is.result
+}
+
+// Follow finds a turn's run, whatever it is called by now.
+func (st *SQLStore) Follow(t Turn) (Turn, string, error) {
+	// One that the server knows of and has no message of yet, or none any more, goes on too.
+	rows, err := st.db.Query(`SELECT r.run, r.result, coalesce(b.at, 0), coalesce(b.seen, 0) FROM runs AS r LEFT JOIN born AS b ON b.agent = r.agent AND b.run = r.run
+		WHERE r.agent = ?1 AND (r.run = ?2 OR r.run > ?2 || '.' AND r.run < ?2 || '/')
+		UNION ALL SELECT run, '', at, seen FROM born WHERE agent = ?1 AND run = ?2 AND NOT EXISTS (SELECT 1 FROM runs WHERE agent = ?1 AND run = ?2)`, t.Agent, t.Run)
+	if err != nil {
+		return t, "", err
+	}
+	defer rows.Close()
+	var all []asideOf
+	for rows.Next() {
+		var r asideOf
+		if err := rows.Scan(&r.run, &r.result, &r.at, &r.seen); err != nil {
+			return t, "", err
+		}
+		all = append(all, r)
+	}
+	now, result := followed(t, all)
+	return now, result, rows.Err()
+}
+
+// BornAt is when a run began, by the agent's clock.
+func (st *SQLStore) BornAt(agent, run string) (at int64, err error) {
+	err = st.db.QueryRow(`SELECT coalesce((SELECT at FROM born WHERE agent = ? AND run = ?), 0)`, agent, run).Scan(&at)
+	return at, err
 }
 
 // setAside gives what the server has of a run a name of its own, as another run has taken its name. What names it from before the
@@ -316,8 +372,30 @@ func (m *memoryStore) Born(agent, run string, at, now int64, sure, may bool) (ol
 	return old, nil
 }
 
-func (m *memoryStore) Restored(string, string, uint64, []*upkeepv1.RunMsg, bool) (string, error) {
+func (m *memoryStore) Restored(string, string, uint64, []*upkeepv1.RunMsg, int64, bool) (string, error) {
 	return "", nil
+}
+
+func (m *memoryStore) Follow(t Turn) (Turn, string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var all []asideOf
+	for k, msgs := range m.runs {
+		if k[0] == t.Agent && (k[1] == t.Run || strings.HasPrefix(k[1], t.Run+".")) && len(msgs) > 0 {
+			all = append(all, asideOf{k[1], info(k[1], msgs).Result, m.when[k], m.seen[k]})
+		}
+	}
+	if k := [2]string{t.Agent, t.Run}; len(m.runs[k]) == 0 && m.when[k] != 0 {
+		all = append(all, asideOf{run: t.Run, at: m.when[k], seen: m.seen[k]})
+	}
+	now, result := followed(t, all)
+	return now, result, nil
+}
+
+func (m *memoryStore) BornAt(agent, run string) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.when[[2]string{agent, run}], nil
 }
 
 func (m *memoryStore) Old(int64, int) ([][2]string, error) { return nil, nil }
