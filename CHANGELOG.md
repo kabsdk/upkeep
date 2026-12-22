@@ -4,6 +4,9 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+- **The agent no longer stops for good when `upkeep-connect` connects at a bad moment.** On a machine in a group, two parts of the
+  agent could wait for each other for ever: no job went on, `upkeep status` and `upkeep abort` didn't answer, and the group waited if the machine had the lease. Only
+  a restart of the agent ended it.
 - **Facts belong to the job that reported them** (decision 57). Until now a job took the place of what another had reported on the same
   agent. The page shows with each job what it last reported, and the agent's tab *Latest facts* is gone. The API's `/agents/{agent}/facts` names the
   job of each, and `/facts` has them by agent and job. The server puts the facts that it has by job when it starts. Only the

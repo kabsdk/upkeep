@@ -80,6 +80,8 @@ type wire struct {
 	// Why upkeep-connect gets no certificate and key for the connection, or "".
 	noKey string
 
+	// mu guards what follows. The engine asks Down with its own lock held, so nobody calls the engine, or what may wait for it,
+	// with mu held: each would wait for the other for ever.
 	mu        sync.Mutex
 	account   account // as it was when the agent made the socket
 	conn      *peer   // the upkeep-connect that is connected, or nil
@@ -505,10 +507,11 @@ func (w *wire) handle(conn net.Conn, pid int32) {
 	p := &peer{conn: conn, pid: pid, out: make(chan link.Msg, wireQueue), bulk: make(chan link.Msg, 2)}
 	settings := w.settings
 	w.mu.Lock()
-	if w.lastSeq != nil {
-		settings.LastSeq = w.lastSeq()
-	}
+	lastSeq := w.lastSeq
 	w.mu.Unlock()
+	if lastSeq != nil {
+		settings.LastSeq = lastSeq() // without the lock: the engine asks the wire with its own held
+	}
 	p.out <- link.Msg{Settings: &settings}
 	w.mu.Lock()
 	old := w.conn

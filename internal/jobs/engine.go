@@ -53,7 +53,7 @@ type Engine struct {
 	lease    *lease.Member
 
 	// mu guards agent, stuck and telling. The lease calls forgot while it is locked itself, so nobody may have mu and then call it,
-	// but for View, Down and Alone, which lock nothing.
+	// but for View, Down and Alone, which wait for nobody who may want mu.
 	mu    sync.Mutex
 	agent agentState // Current is a run that this process is busy with, until life ends
 	stuck string     // what keeps that run from going on, if anything does
