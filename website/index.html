@@ -91,6 +91,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <a href="#setup">Set up and run</a>
     <a href="#security">Security</a>
     <a href="demo/">UI demo</a>
+    <a href="https://github.com/kabsdk/upkeep">Source</a>
   </nav>
 </div></header>
 
@@ -106,7 +107,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <li><a href="#setup">Set up, configure, run</a>
       <ol><li><a href="#who">Who does what where</a></li><li><a href="#schedules">Schedules</a></li><li><a href="#machine">On the machine</a></li><li><a href="#kept">What the agent keeps</a></li><li><a href="#metrics">Metrics and alerts</a></li><li><a href="#api">The API</a></li></ol></li>
     <li><a href="#agent">Installing Upkeep</a>
-      <ol><li><a href="#install">On each machine</a></li><li><a href="#certificates">Certificates</a></li><li><a href="#retire">Retiring a machine</a></li><li><a href="#config">The agent's config</a></li><li><a href="#check-config">check-config</a></li><li><a href="#server">The server</a></li><li><a href="#backup">Backing up the server</a></li></ol></li>
+      <ol><li><a href="#need">What you need</a></li><li><a href="#install">On each machine</a></li><li><a href="#certificates">Certificates</a></li><li><a href="#retire">Retiring a machine</a></li><li><a href="#config">The agent's config</a></li><li><a href="#check-config">check-config</a></li><li><a href="#server">The server</a></li><li><a href="#backup">Backing up the server</a></li></ol></li>
     <li><a href="#security">Security</a>
       <ol><li><a href="#safe">What keeps it safe</a></li><li><a href="#waysin">Ways in</a></li></ol></li>
     <li><a href="#failures">When something fails</a></li>
@@ -122,8 +123,8 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     doesn't let the next one start until the last has passed its checks. Patching is its first job. Nobody logs in to a
     machine to patch it, and no machine opens a port.</p>
   <div class="cards">
-    <div><b>Status</b><span>In development: see <a href="#status">Status</a></span></div>
-    <div><b>Runs on</b><span>Linux with systemd</span></div>
+    <div><b>Status</b><span>0.1.0, the first release: see <a href="#status">Status</a></span></div>
+    <div><b>Runs on</b><span>Linux with systemd: see <a href="#need">What you need</a></span></div>
     <div><b>The UI</b><span><a href="demo/">The demo</a>, with made-up history</span></div>
   </div>
 </header>
@@ -205,7 +206,8 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
 <pre><code>patch:
   steps:
     - name: pre-check
-      run: *checks
+      run: &amp;checks                      <span class="c"># the checks, with a name to use them again</span>
+        - [/usr/bin/systemctl, is-active, slapd.service]
       timeout: 2m
     - name: patch
       lease: true                       <span class="c"># only with the group's lease</span>
@@ -270,6 +272,20 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
 
   <div class="sub" id="contract">
     <h3>The script contract</h3>
+    <p>The scripts are your own: Upkeep brings none. The names on this page, such as
+      <code>/usr/libexec/upkeep/jobs/dnf-patch</code>, are examples. This one patches AlmaLinux or RHEL, and needs the
+      package <code>dnf-plugins-core</code>:</p>
+<pre><code>#!/bin/bash
+<span class="c"># /usr/libexec/upkeep/jobs/dnf-patch, root's, mode 0755</span>
+set -euo pipefail
+dnf --assumeyes --refresh upgrade
+rc=0
+dnf needs-restarting --reboothint || rc=$?   <span class="c"># 0: no reboot is needed; 1: one is</span>
+[ "$rc" = 1 ] &amp;&amp; exit 10                      <span class="c"># Upkeep reboots, if the job has a step for it</span>
+exit "$rc"</code></pre>
+    <p>On Debian and Ubuntu it is <code>apt-get update</code>, <code>apt-get --yes upgrade</code> with
+      <code>DEBIAN_FRONTEND=noninteractive</code>, and exit 10 if there is a file <code>/run/reboot-required</code>. A check can be as short
+      as <code>[/usr/bin/systemctl, is-active, nginx.service]</code>, a program and its arguments, without a script.</p>
     <ul>
       <li>Every command is an argv list, never a shell string, and its file must be owned by root and writable by
         root only.</li>
@@ -360,7 +376,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <tr><td>couldn't be started</td><td>The program can't be run, with the reason, such as a script without a
         <code>#!</code> line; or systemd couldn't be reached for a minute</td></tr>
     </table></div>
-    <p class="muted">The agent needs systemd 237 or newer and the D-Bus system bus. It is tested on AlmaLinux 9
+    <p class="muted">The agent needs systemd 240 or later and the D-Bus system bus. It is tested on AlmaLinux 9
       and 10, Ubuntu 24.04 and Debian 13. On Debian and Ubuntu, the package tells <code>needrestart</code> to leave running commands
       alone: after any apt install it restarts services, and would kill a command that is running at the time.</p>
   </div>
@@ -618,7 +634,7 @@ revision 8:
       <tr><td><code>upkeep lease forget NAME</code></td><td>Forgets the lease of a member that is gone for good, which this machine said yes to</td></tr>
     </table></div>
 <pre><code>$ sudo upkeep run patch
-02:00:00 patch #15 started, asked for by kabs as root
+02:00:00 patch #15 started, asked for by ann as root
 02:00:00 step pre-check: command 01, /usr/libexec/upkeep/checks/unit-active slapd.service
   slapd.service is active
 02:00:01 step pre-check passed in 1s
@@ -634,6 +650,7 @@ Running:  nothing
 Blocked:  since 2026-12-16 03:02:11, by patch #15: step post-check, try 120 in 59m30s: command 122, /usr/libexec/upkeep/checks/unit-active slapd.service: exit code 1
           Look at the machine, do what is left, and then: sudo upkeep unblock
 Server:   connected since 2026-12-15 08:12:40
+Lease:    this machine has the lease of group ldap since 2026-12-16 02:00:01, for patch #15
 
 JOB           LAST RUN  ENDED                RESULT
 find-updates  #42       2026-12-15 22:00:03  succeeded
@@ -693,8 +710,8 @@ patch         #15       2026-12-16 03:02:11  blocked: step post-check, try 120 i
       Its unit makes the directory. Give node_exporter 1.9.0 or later on the server's machine that directory after the one
       where the agent writes, with <code>--collector.textfile.directory</code> twice, the agent's first: where both files
       name a metric, node_exporter goes by the first.</p>
-    <p>The alerts are Prometheus rules, in <code>monitoring/alerts.yml</code> in the repository: take it from the same
-      release as the agents and the server. Load them with <code>rule_files</code>, and change their numbers there. A job's
+    <p>The alerts are Prometheus rules, in <code>/usr/share/doc/upkeep-server/alerts.yml</code> on the server's machine, and
+      <a href="https://github.com/kabsdk/upkeep/blob/main/monitoring/alerts.yml">in the source</a>. Take the one of the release that the agents and the server have. Load them with <code>rule_files</code>, and change their numbers there. A job's
       label is <code>upkeep_job</code>, as Prometheus keeps <code>job</code> for its own.</p>
     <div class="tw"><table>
       <tr><th>Alert</th><th>When</th><th>Then</th></tr>
@@ -760,16 +777,38 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
       <tr><td><code>POST /agents/A/quarantine</code>, <code>/quarantine/end</code></td><td>As an admin: refuse the agent, or let it in again</td></tr>
     </table></div>
     <p>No request has a place for a command or a parameter: a job's name is all there is. What each request answers is in
-      <code>docs/architecture.md</code> in the repository.</p>
+      <a href="https://github.com/kabsdk/upkeep/blob/main/docs/architecture.md">the spec</a>.</p>
   </div>
 </section>
 
 <section class="chapter" id="agent">
   <div class="eyebrow">5</div>
   <h2>Installing Upkeep</h2>
-  <p>Upkeep comes as four packages, <code>.rpm</code> for AlmaLinux and RHEL and <code>.deb</code> for Debian and Ubuntu.
-    <code>make packages</code> in the repository, with Go 1.26, puts them in <code>bin/packages/</code>: copy each to
-    its machines. What you write yourself are files: a config for
+  <div class="sub" id="need">
+    <h3>What you need</h3>
+    <ul>
+      <li><b>Linux with systemd 240 or later</b> and the D-Bus system bus, on every machine. Tested on AlmaLinux 9 and 10, Ubuntu 24.04 and
+        Debian 13. RHEL should do too, but hasn't been tried.</li>
+      <li><b>One machine for the Upkeep server.</b> It can be small, and needs room for the output of a year. Don't take a member of a group: while
+        it reboots, no other member gets the lease.</li>
+      <li><b>One place for the CA's key,</b> such as your own computer. Never the Upkeep server.</li>
+      <li><b>The network:</b> from every agent to the server, TCP port 8443; from people to the server, port 443; and from the server to your
+        sign-in provider. Upkeep opens no port on an agent. What a group's checks ask of the other members is yours to open.</li>
+      <li><b>Names:</b> each machine has a full name in small letters, such as <code>ldap01.infra.example.com</code>, which is its
+        <code>agent_name</code>. The agents have to find the server's in DNS or in <code>/etc/hosts</code>.</li>
+      <li><b>Clocks that are right,</b> as certificates and schedules go by them.</li>
+      <li><b>An OIDC provider,</b> such as Authelia or Keycloak, if people are to use the page. Without one there are
+        <code>upkeepctl</code> and the API, with tokens.</li>
+    </ul>
+    <p>In this order, and each works before the next one begins: the <a href="#certificates">CA</a>; <a href="#server">the server</a>;
+      <a href="#install">one agent</a> with a job that changes nothing; <a href="#upkeepctl">upkeepctl</a> with an API token, to run that job; the
+      other agents; <a href="#groups">groups</a>; the page; <a href="#schedules">schedules</a>; and then
+      <a href="#metrics">alerts</a> and <a href="#backup">the server's backup</a>.</p>
+  </div>
+
+  <p>Upkeep comes as four packages, <code>.rpm</code> for AlmaLinux and RHEL and <code>.deb</code> for Debian and Ubuntu. To make them, run
+    <code>make packages</code> in a checkout of <a href="https://github.com/kabsdk/upkeep">the source</a>, with git and Go 1.26: they are in <code>bin/packages/</code>, for the kind of
+    processor that you made them on. Copy each to its machines. What you write yourself are files: a config for
     each machine, its certificates and the jobs' scripts. Whatever writes the rest of a machine can write them, or a
     person with an editor. Nobody adds an agent from the UI.</p>
   <div class="tw"><table>
@@ -891,8 +930,7 @@ ldap01$ sudo systemctl restart upkeep-agent</code></pre>
       three steps on every other machine to give it the new CRL, and restart its agent. The server reads it again by
       itself. It never takes an older CRL in place of a newer one while it runs: its journal says so, and what to do.</p>
     <p id="replace-ca"><b>Replacing the CA.</b> Its certificate is good for ten years. Replace it before the last 60 days, or
-      at once if somebody else may have its key. Every machine can trust two CAs, so nothing stops meanwhile. Upgrade every
-      machine first: <code>certificates --install</code> of a version before this one keeps only one CA.</p>
+      at once if somebody else may have its key. Every machine can trust two CAs, so nothing stops meanwhile.</p>
     <ol>
       <li>Make the new one: <code>upkeep-ca init upkeep-ca-2 --key ~/upkeep-ca-2.key</code>.</li>
       <li>On every machine, the server's first, put its <code>ca.pem</code> below the old one in
@@ -933,7 +971,33 @@ ldap01$ sudo systemctl restart upkeep-agent</code></pre>
     <h3>The agent's config</h3>
     <p><code>/etc/upkeep/agent.yaml</code> holds the agent's name, the server it dials, its jobs, its group and its
       reboot limit. The complete file, with every key and its default, is
-      <code>/usr/share/doc/upkeep-agent/agent.yaml</code>, and <code>docs/agent.yaml</code> in the repository. It is read strictly:</p>
+      <code>/usr/share/doc/upkeep-agent/agent.yaml</code>, and <a href="https://github.com/kabsdk/upkeep/blob/main/docs/agent.yaml">in the source</a>. A small one, for a
+      machine alone:</p>
+<pre><code>version: 1
+agent_name: web01.infra.example.com
+upkeep_server:
+  name: upkeep01.infra.example.com     <span class="c"># as in its certificate</span>
+jobs:
+  find-updates:                        <span class="c"># changes nothing: try this one first</span>
+    steps:
+      - name: list-updates
+        run: [/usr/bin/dnf, --quiet, updateinfo, list]
+        timeout: 5m
+  patch:
+    steps:
+      - name: patch
+        lease: true
+        run: [/usr/libexec/upkeep/jobs/dnf-patch]
+        timeout: 1h
+      - name: reboot
+        lease: true
+        reboot: if_requested
+      - name: post-check
+        lease: true
+        run: [/usr/bin/systemctl, is-active, nginx.service]
+        timeout: 2m
+        retry: {every: 30s, for: 1h}</code></pre>
+    <p>It is read strictly:</p>
     <ul>
       <li><b>Refused:</b> an unknown or duplicate key, a key with no value, a second YAML document, a YAML tag such as
         <code>!secret</code> or <code>!!binary</code>, a value that doesn't parse, a command written as a string, a step that does nothing or has another
@@ -964,6 +1028,10 @@ ldap01$ sudo systemctl restart upkeep-agent</code></pre>
     </ul>
     <div class="tw"><table>
       <tr><th>Key</th><th>Default</th><th>Meaning</th></tr>
+      <tr><td><code>version</code></td><td></td><td>1</td></tr>
+      <tr><td><code>agent_name</code></td><td></td><td>The machine's full name, as in its certificates and in the server's list</td></tr>
+      <tr><td><code>upkeep_server</code></td><td>port 8443 of its name</td><td><code>name</code>, as in the server's certificate, and <code>address</code>, host and port, if the agent has to dial another one</td></tr>
+      <tr><td><code>group</code></td><td>none</td><td><code>name</code>, <code>members</code>, <code>peer_check</code> and <code>shared_check</code>: see <a href="#groups">Groups and leases</a></td></tr>
       <tr><td><code>jobs.&lt;name&gt;.remote</code></td><td>true</td><td>false: only root can start the job, on the machine. The Upkeep server can't</td></tr>
       <tr><td><code>jobs.&lt;name&gt;.remote_limit</code></td><td>ten an hour</td><td><code>window</code> and <code>min_interval</code>: <a href="#remote-limit">when the Upkeep server may start the job</a>. Ten an hour always holds: for the jobs that need the lease together, and for each other job</td></tr>
       <tr><td><code>jobs.&lt;name&gt;.steps</code></td><td></td><td>The job's <a href="#steps">steps</a>, in order</td></tr>
@@ -990,7 +1058,7 @@ ldap01$ sudo systemctl restart upkeep-agent</code></pre>
 <pre><code>$ sudo upkeep-agent check-config
 /etc/upkeep/agent.yaml: ok
   agent   ldap01.infra.example.com
-  server  patch01.infra.example.com at patch01.infra.example.com:8443
+  server  upkeep01.infra.example.com at upkeep01.infra.example.com:8443
   group   ldap: ldap01.infra.example.com, ldap02.infra.example.com; hash 3f2a9c0b1d4e
   jobs    find-updates  list-updates; never with the lease; the Upkeep server may start it at any time, at most 10 times an hour
           patch         pre-check; with the lease: patch, reboot (if requested), post-check (until well for 1m); point of no return: patch; the Upkeep server may start it 22:00-06:00 at most every 16h
@@ -1017,21 +1085,34 @@ $ sudo upkeep-agent check-config
       <code>upkeep-server</code> has the program, its service and its user. You write
       <code>/etc/upkeep/server.yaml</code>, root's, mode 0644:</p>
 <pre><code>version: 1
-name: patch01.infra.example.com
+name: upkeep01.infra.example.com
 agents:
   - ldap01.infra.example.com
   - ldap02.infra.example.com</code></pre>
+    <div class="tw"><table>
+      <tr><th>Key</th><th>Default</th><th>Meaning</th></tr>
+      <tr><td><code>version</code></td><td></td><td>1</td></tr>
+      <tr><td><code>name</code></td><td></td><td>The server's full name, as in its certificate</td></tr>
+      <tr><td><code>agents</code></td><td></td><td>Who may connect, each by its <code>agent_name</code></td></tr>
+      <tr><td><code>listen</code></td><td>:8443</td><td>Where agents connect: an IP address, or none for all, and a port</td></tr>
+      <tr><td><code>tls</code></td><td>in <code>/etc/upkeep/tls</code></td><td><code>cert</code>, <code>key</code>, <code>ca</code> and <code>crl</code>: <code>server.pem</code>, <code>server.key</code>, <code>ca.pem</code> and <code>crl.pem</code></td></tr>
+      <tr><td><code>people</code></td><td>none</td><td>Without it there is no page, no API and no <code>upkeepctl</code>. Then one of the next two has to be there</td></tr>
+      <tr><td><code>people.tokens</code></td><td>none</td><td>API tokens: <code>name</code>, <code>role</code>, <code>sha256</code> and <code>expires</code>. <code>upkeepctl token</code> <a href="#token">prints the lines</a></td></tr>
+      <tr><td><code>people.sign_in</code></td><td>none</td><td>The page's sign-in, as below</td></tr>
+      <tr><td><code>people.listen</code></td><td>:443</td><td>Where people connect</td></tr>
+      <tr><td><code>people.tls</code></td><td>the server's own</td><td><code>cert</code> and <code>key</code> that browsers can check</td></tr>
+    </table></div>
     <p>The server takes no agent that isn't in that list, also not one with a good certificate. Restart it when an agent
       is added or taken out, and when its config, certificate or key changed. It reads the CA and the
       CRL again by itself, and ends the stream of an agent that the CRL revokes.</p>
     <p>It makes its key itself, readable by its own user alone, and gets its certificate, the CA and the CRL as an agent
       does:</p>
-<pre><code>patch01$ sudo dnf install ./upkeep-server-*.rpm
-patch01$ sudo upkeep-server check-config
-patch01$ sudo upkeep-server certificates --requests &gt;patch01.json
-$ upkeep-ca sign upkeep-ca patch01.infra.example.com --server --key ~/upkeep-ca.key &lt;patch01.json &gt;patch01.signed
-patch01$ sudo upkeep-server certificates --install &lt;patch01.signed
-patch01$ sudo systemctl enable --now upkeep-server</code></pre>
+<pre><code>upkeep01$ sudo dnf install ./upkeep-server-*.rpm
+upkeep01$ sudo upkeep-server check-config
+upkeep01$ sudo upkeep-server certificates --requests &gt;upkeep01.json
+$ upkeep-ca sign upkeep-ca upkeep01.infra.example.com --server --key ~/upkeep-ca.key &lt;upkeep01.json &gt;upkeep01.signed
+upkeep01$ sudo upkeep-server certificates --install &lt;upkeep01.signed
+upkeep01$ sudo systemctl enable --now upkeep-server</code></pre>
     <p><code>sudo upkeep-server check-config</code> checks its config and files, also whether its user can read them,
       and <code>sudo upkeep-server certificates</code> says until when its certificate is good. Restart it when
       <code>--install</code> says that it installed its certificate.</p>
@@ -1054,7 +1135,9 @@ $ sudo tee /etc/upkeep/sign-in.secret &gt;/dev/null</code></pre>
     url: https://upkeep.example.com
     roles:
       viewer: [staff]
-      operator: [ops]</code></pre>
+      operator: [ops]
+      admin: [sysadmins]</code></pre>
+    <p>A viewer can look, an operator can also run, abort and change schedules, and an admin can also quarantine an agent.</p>
     <p><b>Give browsers a certificate that they can check.</b> Without <code>people.tls</code>, the people port shows
       the server's own certificate, which browsers don't know. Don't add the Upkeep CA to a browser: it isn't limited to
       some names, so its key could then sign for any site, your provider's sign-in page too. Put a certificate from
@@ -1239,14 +1322,14 @@ $ sudo upkeep-server restore /var/backups/upkeep.db</code></pre>
       whose certificate was revoked. Then sign in: choose <b>Command line</b> on the page, and type the code that it shows.</p>
 <pre><code>$ upkeepctl sign-in
 On https://upkeep.example.com choose Command line, and type the code that it shows: 7K2M-0QXR-V9TD
-Signed in as kabs, operator, until 2027-01-14 22:10 or until you sign out of the page.
-$ upkeepctl run ldap01.example.com patch --reason "new kernel"</code></pre>
+Signed in as ann, operator, until 2027-01-14 22:10 or until you sign out of the page.
+$ upkeepctl run ldap01.infra.example.com patch --reason "new kernel"</code></pre>
     <p>It can do what you can on the page, and the log has your name. Never give the code to anybody: with it, they are you. When you sign
       in to the page again, or the server restarts, sign in here again too. <code>upkeepctl run</code> asks the agent for the job and shows its
       output as it comes, and <code>upkeepctl watch</code>, <code>runs</code>, <code>agents</code>, <code>abort</code> and the
       <a href="#schedules">schedule commands</a> do the rest. Every action needs a reason, on one line. A script's output is shown without
       its colours.</p>
-    <p>For a script, or without a sign-in provider, make an API token with <code>upkeepctl token NAME --role operator --expires
+    <p><span id="token"></span>For a script, or without a sign-in provider, make an API token with <code>upkeepctl token NAME --role operator --expires
       2027-06-30 --out ~/.config/upkeep/token</code>. It writes the token to a file only you can read, and prints the lines for
       <code>people.tokens</code> in <code>server.yaml</code>: its SHA-256, never the token. The server takes no token shorter than 32 characters, whoever made it. A sign-in is used before that file, and
       <code>UPKEEP_TOKEN_FILE</code> before both, so <b>a script should set that</b>: it then never runs as whoever signed in on the same
@@ -1286,8 +1369,8 @@ $ upkeepctl run ldap01.example.com patch --reason "new kernel"</code></pre>
       backup, and the other one has gone down meanwhile. Don't take this one down before that is over:
       <code>sudo upkeep lease</code> on the other one says what it is for. Then look at this one, and run
       <code>upkeep unblock</code>.</li>
-    <li><b>An agent loses its connection.</b> The UI shows it at once. A planned reboot shows as "rebooting" until
-      <code>boot_timeout</code> runs out.</li>
+    <li><b>An agent loses its connection.</b> The UI shows it at once. A planned reboot shows as <b>down</b>, rebooting, until
+      <code>boot_timeout</code> runs out, and then as <b>lost</b>.</li>
     <li><b>The agent itself restarts mid-job.</b> The command keeps running in its own unit, and the agent finds it
       again. The closing check and the steps that put something back lose no time of their <code>retry</code> when the
       agent was away. Any other step isn't tried again later than its <code>retry</code> says: after the patch has
@@ -1354,19 +1437,22 @@ $ upkeepctl run ldap01.example.com patch --reason "new kernel"</code></pre>
 <section class="chapter" id="status">
   <div class="eyebrow">8</div>
   <h2>Status</h2>
-  <p>Everything on this page is built. Upkeep hasn't had a first release yet, and nobody outside the project has reviewed its security.
-    Expect settings to change until there is a version 1.</p>
+  <p>This is 0.1.0, the first release. Everything on this page is built. Nobody outside the project has reviewed its security.
+    Settings may change until version 1: the <a href="https://github.com/kabsdk/upkeep/blob/main/CHANGELOG.md">changelog</a> says what to do first at each release. SELinux in enforcing
+    mode hasn't been tried.</p>
   <div class="tw"><table>
     <tr><th>Part</th><th>What works</th><th>How it was tried</th></tr>
     <tr><td>Jobs</td><td>Steps, checks, undo, abort, retries, reboots, facts, limits on output and on what the server may start</td><td>Unit tests, and a real systemd in a container: AlmaLinux 9 and 10, Ubuntu 24.04 and Debian 13</td></tr>
     <tr><td>Groups</td><td>The lease, peer and shared checks, blocked and unblock</td><td>A model that tries every order of events, and a trial with machines that are killed, cut off and restored from older copies</td></tr>
-    <tr><td>Server</td><td>Agents, runs, schedules, metrics, alerts, backup</td><td>Unit tests, the same trial, and nightly patches of a small network since December 2026</td></tr>
+    <tr><td>Server</td><td>Agents, runs, schedules, metrics, alerts, backup</td><td>Unit tests, the same trial, and nightly patches of 14 machines since 22 December 2026</td></tr>
     <tr><td>Page, API and <code>upkeepctl</code></td><td>Everything a person does from day to day</td><td>A browser, against a real server. For a desktop: a phone's screen is too small for it</td></tr>
     <tr><td>Packages</td><td><code>.rpm</code> and <code>.deb</code>, not in a repository yet, and not signed</td><td>Installed, upgraded and removed on the four systems above</td></tr>
   </table></div>
-  <p>What it won't do, on purpose: <a href="#wont">What it won't do</a>. What comes next: <code>docs/roadmap.md</code> in the repository.</p>
+  <p>What it won't do, on purpose: <a href="#wont">What it won't do</a>. What comes next: signed
+    packages in a repository, and a review by somebody outside.</p>
 </section>
 
-<footer>Upkeep. The design and its decisions are in <code>docs/</code> in the repository.</footer>
+<footer>Upkeep, under the Apache License 2.0. <a href="https://github.com/kabsdk/upkeep">The source</a>, with the design and its decisions in
+  <a href="https://github.com/kabsdk/upkeep/tree/main/docs">docs</a>. <a href="https://github.com/kabsdk/upkeep/blob/main/SECURITY.md">Reporting a vulnerability</a>.</footer>
 </main>
 </div>
