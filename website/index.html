@@ -157,6 +157,9 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <tr><td>Fact</td><td>A <code>key=value</code> a script reports, such as <code>updates.pending=12</code>. Shown, never acted on.</td></tr>
       <tr><td>Schedule</td><td>A job, a list of groups and agents, the days, an exact time or a time window, and how many run at once.</td></tr>
       <tr><td>Blocked</td><td>A run failed in a step that needs the lease, so the machine may be down or half changed. The agent takes no more jobs that need the lease until root on the machine clears it.</td></tr>
+      <tr><td>Quarantine</td><td>The server refuses the agent, until an admin ends that. For a machine that somebody may have broken into.</td></tr>
+      <tr><td>CRL</td><td>The CA's list of the certificates that it has revoked. Every machine has a copy.</td></tr>
+      <tr><td>Ports</td><td>The server has two: the agent port, 8443, for agents alone, and the people port, 443, for the page, the API and <code>upkeepctl</code>.</td></tr>
     </table></div>
   </div>
 
@@ -204,7 +207,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <h3>Jobs and steps</h3>
     <p>A job is a list of steps in the agent's config, run in order. You name them. The Upkeep server only knows the
       job's name.</p>
-<pre><code>patch:
+<pre><code>patch:                                  <span class="c"># under jobs: in the config</span>
   steps:
     - name: pre-check
       run: &amp;checks                      <span class="c"># the checks, with a name to use them again</span>
@@ -304,7 +307,7 @@ exit "$rc"</code></pre>
         sync</code>. That is what you see on the run's page. Of a command that prints nothing, the page says just that.</li>
       <li>Scripts never reboot the machine. They exit 10, and the agent reboots it.</li>
       <li>Scripts get <code>UPKEEP_RUN</code>, <code>UPKEEP_JOB</code>, <code>UPKEEP_STEP</code>,
-        <code>UPKEEP_PEER</code> and <code>UPKEEP_FACTS</code>. Nothing the Upkeep server or a person typed ever reaches
+        <code>UPKEEP_PEER</code> (the other member, in a peer check) and <code>UPKEEP_FACTS</code> (where to write <a href="#facts">facts</a>). Nothing the Upkeep server or a person typed ever reaches
         a script.</li>
       <li>Each step has a timeout. Then every process the script started gets SIGTERM, and SIGKILL 30 seconds
         later.</li>
@@ -329,7 +332,7 @@ exit "$rc"</code></pre>
   undo: none                            <span class="c"># it only looks</span>
   run: [/usr/local/libexec/pg-cluster-ok]</code></pre>
     <p><b>The point of no return</b> is the first step with the lease and without an <code>undo</code>, such as
-      <code>patch</code>. Once its first command has started, an abort is refused, because the machine may be half updated. After that
+      <code>patch</code>. Once its first command has started, an abort is refused, and the run's output says so, because the machine may be half updated. After that
       command, 11 means go on and 12 is a failure. Give a check that comes before it <code>undo: none</code>, or
       the check is taken for that point.</p>
     <p><b>When a step with the lease fails,</b> no later step and no undo runs. The agent is blocked, and a person does
@@ -347,7 +350,7 @@ exit "$rc"</code></pre>
     <div class="tw"><table>
       <tr><td>Unit</td><td><code>upkeep-&lt;run&gt;-&lt;n&gt;.service</code> in <code>upkeep.slice</code>, such as <code>upkeep-patch-15-04.service</code> for the fourth command of patch #15</td></tr>
       <tr><td>Command</td><td>The argv from the config, as it is. No shell. The unit starts <code>upkeep-agent unit run</code>, which becomes the command. The program's file is checked again right before each start. Input is <code>/dev/null</code>, the directory <code>/</code></td></tr>
-      <tr><td>Output</td><td>stdout and stderr, in order, to <code>/var/lib/upkeep/runs/patch-15/04.out</code>. That file is also the spool</td></tr>
+      <tr><td>Output</td><td>stdout and stderr, in order, to <code>/var/lib/upkeep/runs/patch-15/04.out</code>. What the server hasn't got yet, it gets later from here</td></tr>
       <tr><td>Exit</td><td>When the last process is gone, the result and exit status are written to <code>04.exit</code></td></tr>
       <tr><td>Timeout</td><td>What is left of the step's timeout, then SIGTERM, and SIGKILL after 30 seconds</td></tr>
     </table></div>
@@ -628,10 +631,10 @@ revision 8:
       <tr><td><code>upkeep run &lt;job&gt;</code></td><td>Starts a job, and shows its output until it ends. With <code>--ignore-reboot-limit</code>, this run may reboot the machine whatever the reboot limit says</td></tr>
       <tr><td><code>upkeep watch</code></td><td>Shows the job that is running, from any terminal, with what it did before</td></tr>
       <tr><td><code>upkeep abort</code></td><td>Stops that job, and shows how it puts things back</td></tr>
-      <tr><td><code>upkeep unblock</code></td><td>Runs the closing check of the job that blocked the agent, and unblocks it if that passes</td></tr>
+      <tr><td><code>upkeep unblock</code></td><td>Runs the closing check of the job that blocked the agent, and unblocks it if that passes. It tries for as long as the check's <code>retry</code> says: <code>upkeep abort</code> stops it</td></tr>
       <tr><td><code>upkeep status</code></td><td>What is running, why it doesn't get on if it doesn't, whether the agent is blocked and why, whether it is connected to the Upkeep server, whether the machine still needs a reboot, and how each job ended last</td></tr>
       <tr><td><code>upkeep lease</code></td><td>Whether this machine has its <a href="#groups">group's lease</a>, since when and for what, and which other member may have it</td></tr>
-      <tr><td><code>upkeep lease take</code>, <code>release</code></td><td>Takes the lease before you work on the machine by hand, and gives it back afterwards</td></tr>
+      <tr><td><code>upkeep lease take</code>, <code>release</code></td><td>Takes the lease before you work on the machine by hand, and gives it back afterwards. Giving it back runs the shared checks, which another member may answer, and no closing check: see for yourself that this machine is well</td></tr>
       <tr><td><code>upkeep lease forget NAME</code></td><td>Forgets the lease of a member that is gone for good, which this machine said yes to</td></tr>
     </table></div>
 <pre><code>$ sudo upkeep run patch
@@ -717,7 +720,7 @@ patch         #15       2026-12-16 03:02:11  blocked: step post-check, try 120 i
     <div class="tw"><table>
       <tr><th>Alert</th><th>When</th><th>Then</th></tr>
       <tr><td><code>UpkeepServerDown</code></td><td>No agent has been connected to the server for 10 minutes</td><td>Runs that need the lease are deferred. On the server: <code>systemctl status upkeep-server</code></td></tr>
-      <tr><td><code>UpkeepServerStopped</code></td><td>The server hasn't written its metrics for 5 minutes</td><td><code>systemctl status upkeep-server</code>. Stopped for good: <code>sudo systemctl clean --what=runtime upkeep-server</code></td></tr>
+      <tr><td><code>UpkeepServerStopped</code></td><td>The server hasn't written its metrics for 5 minutes</td><td><code>systemctl status upkeep-server</code>. Stopped for good: <code>sudo systemctl clean --what=runtime upkeep-server</code>, before you remove the package</td></tr>
       <tr><td><code>UpkeepServerMetricsMissing</code></td><td>The server's agents say its name, but none of its metrics have come for 15 minutes</td><td>Give node_exporter <code>/run/upkeep-server</code>. If that isn't there, an older unit in <code>/etc/systemd/system</code> is used: remove it</td></tr>
       <tr><td><code>UpkeepAgentNotConnected</code></td><td>An agent has been cut off for 10 minutes, while others are connected</td><td>On the machine: <code>sudo upkeep status</code></td></tr>
       <tr><td><code>UpkeepConnectionUnsteady</code></td><td>An agent was cut off more than 10 times in an hour</td><td>A copy of the machine may have its name and certificate. On the server, <code>journalctl -u upkeep-server</code> says where each stream comes from. If every agent alerts, the server keeps restarting</td></tr>
@@ -743,10 +746,10 @@ patch         #15       2026-12-16 03:02:11  blocked: step post-check, try 120 i
 <pre><code>$ auth() { printf 'Authorization: Bearer %s\n' "$(cat ~/.config/upkeep/token)"; }
 $ auth | curl -H @- https://upkeep.example.com/api/v1/agents
 $ auth | curl -H @- -H "Content-Type: application/json" \
-    -d '{"reason": "new kernel"}' https://upkeep.example.com/api/v1/agents/ldap01.example.com/jobs/patch/run
+    -d '{"reason": "new kernel"}' https://upkeep.example.com/api/v1/agents/ldap01.infra.example.com/jobs/patch/run
 {"run":"patch-15"}</code></pre>
     <p><code>curl</code> reads the token from its input here (from version 7.55 on). Don't write it among its arguments: every user of
-      the machine can read those while it runs. With a certificate from the Upkeep CA, add <code>--cacert ca.pem</code>. Times are Unix milliseconds. An error has a status and
+      the machine can read those while it runs. Without <code>people.tls</code>, use the server's own <code>name</code> in the address, and add <code>--cacert ca.pem</code> with the Upkeep CA's certificate. Times are Unix milliseconds. An error has a status and
       <code>{"error": "..."}</code>, in words that say what to do. A 429 says that
       nothing was done, as one token may ask for 300 changes at once and then 120 a minute, and on one agent for 20 runs and aborts at once and then 10 a
       minute. Below, <code>A</code> is an agent, <code>S</code> a schedule.</p>
@@ -827,7 +830,8 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
       off then, with exit 2: <code>sudo upkeep watch</code> shows the rest.</li>
     <li id="older"><b>Going back to an older agent</b> works only while no job runs, the agent isn't blocked and the machine doesn't have the lease:
       <code>sudo upkeep status</code> and <code>sudo upkeep lease</code> say so. Stop the agent, delete <code>/var/lib/upkeep/agent.json</code>,
-      install the older version and start it: it finds out the rest from its runs. Never delete <code>lease.json</code> for this.</li>
+      install the older version and start it: it finds out the rest from its runs. Never delete <code>lease.json</code> for this. <code>apt install -y</code> also needs
+      <code>--allow-downgrades</code>.</li>
     <li><b>A config that the new version can't use</b> doesn't fail the package, nor does anything else that keeps
       it from running. The package says what is wrong, though <code>dnf -q</code> hides that, and the agent shows as lost. It starts by itself once the file is repaired.</li>
     <li><b>Removing keeps</b> <code>/etc/upkeep</code>, <code>/var/lib/upkeep</code>, <code>/var/lib/upkeep-server</code>
@@ -892,7 +896,9 @@ $ upkeep-ca init upkeep-ca --key ~/upkeep-ca.key
 
 <span class="c"># for each machine</span>
 ldap01$ sudo upkeep-agent certificates --requests &gt;ldap01.json
+$ scp ldap01:ldap01.json .
 $ upkeep-ca sign upkeep-ca ldap01.infra.example.com --key ~/upkeep-ca.key &lt;ldap01.json &gt;ldap01.signed
+$ scp ldap01.signed ldap01:
 ldap01$ sudo upkeep-agent certificates --install &lt;ldap01.signed
 ldap01$ sudo systemctl restart upkeep-agent</code></pre>
     <p>The folder <code>upkeep-ca</code> has <code>ca.pem</code>, <code>crl.pem</code> and every certificate signed. It
@@ -928,8 +934,10 @@ ldap01$ sudo systemctl restart upkeep-agent</code></pre>
     <p><b>Revoking.</b> <code>upkeep-ca revoke upkeep-ca MACHINE --key FILE</code> revokes every certificate of that
       machine, and signs nothing more for it until it has been rebuilt: then sign with <code>--rebuilt</code>. If it says that nothing new was
       revoked, and the machine has had a certificate since, your folder isn't up to date. Run the
-      three steps on every other machine to give it the new CRL, and restart its agent. The server reads it again by
-      itself. It never takes an older CRL in place of a newer one while it runs: its journal says so, and what to do.</p>
+      three steps on every other machine to give it the new CRL, and restart its agent.</p>
+    <p id="server-crl"><b>The server needs the new CRL too,</b> and until it has it, it still takes the revoked machine. If its machine has an agent, that
+      agent's three steps do it, as both use the same file. If not, run the <a href="#server">server's own three</a>, also when
+      <code>--requests</code> prints <code>[]</code>. It reads the file within half a minute, without a restart, and ends the machine's connection. It never takes an older CRL in place of a newer one while it runs: its journal says so, and what to do.</p>
     <p id="replace-ca"><b>Replacing the CA.</b> Its certificate is good for ten years. Replace it before the last 60 days, or
       at once if somebody else may have its key. Every machine can trust two CAs, so nothing stops meanwhile.</p>
     <ol>
@@ -964,7 +972,7 @@ ldap01$ sudo systemctl restart upkeep-agent</code></pre>
       <li>Take it out of <code>agents</code> in <code>server.yaml</code>, and restart the server, or its alert for an agent that isn't connected
         rings after ten minutes.</li>
       <li><code>upkeep-ca revoke upkeep-ca MACHINE --key FILE</code>, commit the folder, and run the three steps of
-        <a href="#certificates">Certificates</a> on every other machine, which gives it the new CRL. Restart its agent.</li>
+        <a href="#certificates">Certificates</a> on every other machine, which gives it the new CRL, and restart its agent. <a href="#server-crl">The server needs it too</a>.</li>
     </ol>
   </div>
 
@@ -1105,7 +1113,7 @@ agents:
     </table></div>
     <p>The server takes no agent that isn't in that list, also not one with a good certificate. Restart it when an agent
       is added or taken out, and when its config, certificate or key changed. It reads the CA and the
-      CRL again by itself, and ends the stream of an agent that the CRL revokes.</p>
+      CRL again by itself when its files change, and ends the stream of an agent that the CRL revokes.</p>
     <p>It makes its key itself, readable by its own user alone, and gets its certificate, the CA and the CRL as an agent
       does:</p>
 <pre><code>upkeep01$ sudo dnf install ./upkeep-server-*.rpm
@@ -1202,7 +1210,7 @@ $ sudo tee /etc/upkeep/sign-in.secret &gt;/dev/null</code></pre>
       <a href="#restore">put the last copy back</a>; if the disk is full or can't be read, repair that and restart the server.</p>
     <p>Its metrics are in <code>/run/upkeep-server</code>, which its unit makes: give node_exporter on the machine that
       directory after the agent's (<a href="#metrics">Metrics and alerts</a>).</p>
-    <p>The server's machine can be an agent too, with jobs of its own, such as its patch, as a single. Its agent has the
+    <p>The server's machine can be an agent too, with jobs of its own, such as its patch, as a single: add its name to <code>agents</code>. Its agent has the
       server's name, so that revoking the name revokes both. A machine restored from a backup has the backup's programs,
       config and CRL: write them again once it is back. A server that somebody broke into is revoked like an agent; the
       agents get the new CRL and take that machine as the server no more. Whoever else checks the server by the Upkeep CA has to be told:</p>
@@ -1231,13 +1239,14 @@ $ sudo tee /etc/upkeep/sign-in.secret &gt;/dev/null</code></pre>
     <p>The schedules, who is paused or quarantined, and a year of runs with their output are in one database,
       <code>/var/lib/upkeep-server/upkeep.db</code>. Everything else is files that you write. Don't copy the database itself
       while the server runs: the copy may be broken. This makes one that isn't, at any time:</p>
-<pre><code>$ sudo upkeep-server backup /var/backups/upkeep.db</code></pre>
-    <p>The directory has to be there, and only root may write it: make it with <code>sudo install -d -m 0755 /var/backups</code>. To write
+<pre><code>$ sudo install -d -m 0755 /var/backups       <span class="c"># if it isn't there; only root may write it</span>
+$ sudo upkeep-server backup /var/backups/upkeep.db</code></pre>
+    <p>To write
       anywhere else, use <code>-</code> and your own shell: <code>(umask 077; sudo upkeep-server backup - &gt; upkeep.db)</code>.
       It replaces an older copy only once the new one is whole. Have your backup take that file off the machine. Only root can read
       it: keep it so, as it has everything that jobs have printed. While the copy is made, it needs the size of the database once in
       <code>/var/lib/upkeep-server</code> and once more where the copy goes, beside the older one.</p>
-    <p>If the server's machine has an agent, let Upkeep do it each night. It is a job like any other:</p>
+    <p>If the server's machine has an agent, whose name has to be in <code>agents</code> too, let Upkeep do it each night. It is a job like any other:</p>
 <pre><code>jobs:
   backup-upkeep:
     steps:
@@ -1317,9 +1326,10 @@ $ sudo upkeep-server restore /var/backups/upkeep.db</code></pre>
       <tr><td>Local socket</td><td>root</td><td>The caller's user ID</td></tr>
       <tr><td>Local socket for <code>upkeep-connect</code></td><td><code>upkeep-connect</code></td><td>The caller's user ID, <code>upkeep-connect</code>'s</td></tr>
     </table></div>
-    <p id="upkeepctl">Install the package <code>upkeepctl</code> where you work. Put the server's address in <code>~/.config/upkeep/server</code>, such as
-      <code>https://upkeep.example.com</code>, and the Upkeep CA's certificate in <code>~/.config/upkeep/ca.pem</code>, unless the
-      server has <code>people.tls</code>. Put the CA's <code>crl.pem</code> there too: then <code>upkeepctl</code> sends nothing to a server
+    <p id="upkeepctl">Install the package <code>upkeepctl</code> where you work. Make the directory <code>~/.config/upkeep</code>, and put the
+      server's address in the file <code>server</code> there. With <code>people.tls</code> that is the page's, such as <code>https://upkeep.example.com</code>.
+      Without it, it is the <code>name</code> in <code>server.yaml</code>, such as <code>https://upkeep01.infra.example.com</code>, which is all that the Upkeep
+      CA has signed, and the CA's <code>ca.pem</code> goes in the directory too. Put the CA's <code>crl.pem</code> there too: then <code>upkeepctl</code> sends nothing to a server
       whose certificate was revoked. Then sign in: choose <b>Command line</b> on the page, and type the code that it shows.</p>
 <pre><code>$ upkeepctl sign-in
 On https://upkeep.example.com choose Command line, and type the code that it shows: 7K2M-0QXR-V9TD
@@ -1332,7 +1342,10 @@ $ upkeepctl run ldap01.infra.example.com patch --reason "new kernel"</code></pre
       its colours.</p>
     <p><span id="token"></span>For a script, or without a sign-in provider, make an API token with <code>upkeepctl token NAME --role operator --expires
       2027-06-30 --out ~/.config/upkeep/token</code>. It writes the token to a file only you can read, and prints the lines for
-      <code>people.tokens</code> in <code>server.yaml</code>: its SHA-256, never the token. The server takes no token shorter than 32 characters, whoever made it. A sign-in is used before that file, and
+      <code>people.tokens</code> in <code>server.yaml</code>: its SHA-256, never the token. Put them
+      there, and run <code>sudo upkeep-server check-config &amp;&amp; sudo systemctl restart upkeep-server</code>. With <code>people:</code> and only
+      <code>tokens:</code> under it, there is an API for <code>upkeepctl</code> without any provider; without <code>people:</code>, nothing listens on
+      port 443. The server takes no token shorter than 32 characters, whoever made it. A sign-in is used before that file, and
       <code>UPKEEP_TOKEN_FILE</code> before both, so <b>a script should set that</b>: it then never runs as whoever signed in on the same
       account. A viewer can look, an operator can also run, abort and change schedules, and an admin
       can also quarantine an agent.</p>
@@ -1409,16 +1422,16 @@ $ upkeepctl run ldap01.infra.example.com patch --reason "new kernel"</code></pre
       <code>upkeep unblock</code>. Its runs count from 1 again. The older ones stay, as <code>patch #1.1</code>.</li>
     <li><b>Somebody has broken into a machine.</b> Whoever has its keys can say yes for it to the others in its group.
       <ol>
-        <li>As an admin, quarantine it in the UI, or with <code>upkeepctl agent quarantine</code>. Nobody in its group gets the
+        <li>As an admin, quarantine it in the UI, or with <code>upkeepctl agent quarantine</code>. Have an admin before you need one: a group
+          under <code>roles</code>, or a token made with <code>--role admin</code>. A quarantine works on a full disk too. If the answer says
+          that it can't be written down yet, don't restart the server before its log says that it is. Nobody in its group gets the
           lease from then on, and what it last said of a group counts for nobody. In a group of three or more, take its name out of
           <code>members</code> on the others, so that they can go on. In a group of two, leave the group as it is: the one that is left
-          shouldn't go down while this one is being rebuilt.
-          That works on a full disk too. If the answer says that it can't be written down yet, don't restart the server before its log
-          says that it is.</li>
+          shouldn't go down while this one is being rebuilt.</li>
         <li><code>upkeep-ca revoke upkeep-ca MACHINE --key FILE</code> revokes every certificate of it, and commit the
           folder. Then run the three steps of <a href="#certificates">Certificates</a> on every other machine, which
-          gives it the new CRL, and restart its agent, which reads the CRL when it starts; the server reads it by itself.
-          From then on no member takes its lease messages.</li>
+          gives it the new CRL, and restart its agent, which reads the CRL when it starts. <a href="#server-crl">The server needs it too</a>.
+          From then on no member takes its lease messages, and the server doesn't take the machine, quarantined or not.</li>
         <li>Rebuild it, and sign its new requests with <code>--rebuilt</code>. Until then <code>upkeep-ca</code> signs
           nothing for it, as root on it can make new keys, and it never signs a key that a revoked certificate has.</li>
         <li>End the quarantine, in the UI or with <code>upkeepctl agent quarantine AGENT --end --reason TEXT</code>. Until

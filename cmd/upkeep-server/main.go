@@ -333,6 +333,8 @@ func checkConfig(path string, files agentconfig.Files, stdin io.Reader, stdout, 
 		} else {
 			fmt.Fprintf(stdout, "  page    nobody can sign in: no people.sign_in\n")
 		}
+	} else {
+		fmt.Fprintf(stdout, "  people  none: no page, no API and no upkeepctl\n")
 	}
 	printWarnings(stderr, warnings)
 	return 0

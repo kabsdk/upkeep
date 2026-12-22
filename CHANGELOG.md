@@ -165,6 +165,8 @@ For whoever ran a build of `dev`. Nobody else needs to read on.
   `min_interval` was over.
 - **`check-config` refuses a job name that YAML doesn't read as text,** such as `false` or `true`. Put it in quotes. With a merge
   (`<<`), such a job could be another than the one that the config seemed to have.
+- **`check-config`** says when a server has no `people`, and so no page, API or `upkeepctl`; and on a machine without a group, that
+  a missing lease certificate or CRL matters only once it is in one.
 - **Schedules:** a window that lies in the hour that the clocks jump over is missed, as documented, and no longer runs at another time;
   a time in it is taken at the end of the gap, 03:00 for 02:30. After an outage of days, a weekly schedule says which start it
   missed. A start is written down before any agent is asked, so a server that stops then neither forgets nor repeats it.

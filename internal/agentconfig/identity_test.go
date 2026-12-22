@@ -73,14 +73,14 @@ func TestIdentity(t *testing.T) {
 			delete(none, p)
 		}
 	}
-	if r := checkOn(c, none); !r.OK() || len(r.Warnings) != 1 || !strings.HasPrefix(r.Warnings[0].String(), "tls: there are no certificates yet, such as /etc/upkeep/tls/agent.pem") {
+	if r := checkOn(c, none); !r.OK() || len(r.Warnings) != 1 || r.Warnings[0].String() != "tls: there are no certificates yet, such as /etc/upkeep/tls/agent.pem; until there are, the agent won't connect to the Upkeep server" {
 		t.Errorf("problems %v, warnings %v", r.Problems, r.Warnings)
 	}
 	// What a missing CA or CRL means. In a group, also for the lease.
 	m := machineFS()
 	delete(m, dir+"crl.pem")
 	if r, id := checkOn(c, m), c.Identity(m.files()); len(r.Warnings) != 1 ||
-		r.Warnings[0].String() != "tls.crl: /etc/upkeep/tls/crl.pem doesn't exist; until it does, the agent takes no lease messages" ||
+		r.Warnings[0].String() != "tls.crl: /etc/upkeep/tls/crl.pem doesn't exist; until it does, the agent takes no lease messages once it is in a group" ||
 		id.CAWhy != nil || id.CRLWhy == nil || id.Lease.Why != nil {
 		t.Errorf("warnings %v; %+v", r.Warnings, id)
 	}

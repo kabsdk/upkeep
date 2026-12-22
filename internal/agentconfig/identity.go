@@ -50,17 +50,18 @@ func (c *Config) Identity(f Files) Identity { return c.identity(f, new(Report)) 
 func (c *Config) identity(f Files, to *Report) Identity {
 	now, r, missing := f.now(), new(Report), 0
 	// What it means while the file of that field is missing or can't be used.
-	group := ""
+	group, lease := "", " once it is in a group" // alone, it has no other member to talk to
 	if c.Group != nil {
 		group = ", and its group gets no lease"
+		lease = group
 	}
 	meaning := map[string]string{
-		"tls.ca":         "the agent won't connect to the Upkeep server, nor take lease messages" + group,
-		"tls.crl":        "the agent takes no lease messages" + group,
+		"tls.ca":         "the agent won't connect to the Upkeep server, nor take lease messages" + lease,
+		"tls.crl":        "the agent takes no lease messages" + lease,
 		"tls.cert":       "the agent won't connect to the Upkeep server",
 		"tls.key":        "the agent won't connect to the Upkeep server",
-		"tls.lease_cert": "the other members take no lease messages from this one" + group,
-		"tls.lease_key":  "the other members take no lease messages from this one" + group,
+		"tls.lease_cert": "the other members take no lease messages from this one" + lease,
+		"tls.lease_key":  "the other members take no lease messages from this one" + lease,
 	}
 	defer func() {
 		if missing == 6 { // a machine that nobody has given any yet

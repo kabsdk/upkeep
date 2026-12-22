@@ -64,7 +64,7 @@ func TestRun(t *testing.T) {
 	}{
 		{nil, "", 2, "", "Usage:"},
 		{[]string{"version"}, "", 0, "upkeep-server " + version.Version + "\n", ""},
-		{[]string{"check-config", good}, "", 0, "good.yaml: ok\n  server  upkeep.example.com, on :8443\n  agents  2\n", missing},
+		{[]string{"check-config", good}, "", 0, "good.yaml: ok\n  server  upkeep.example.com, on :8443\n  agents  2\n  people  none: no page, no API and no upkeepctl\n", missing},
 		{[]string{"check-config", bad}, "", 1, "", "bad.yaml: 2 problems; the server can't use it\n  version: 2 isn't known; this server reads version 1\n  name: "},
 		{[]string{"check-config", open}, "", 1, "", "open.yaml: 1 problem; the server can't use it\n  " + open + " is writable by its group and others (mode 0666)"},
 		{[]string{"check-config", filepath.Join(dir, "none.yaml")}, "", 2, "", "none.yaml doesn't exist; the server can't start without its config\n"},
