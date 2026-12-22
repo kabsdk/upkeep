@@ -199,19 +199,21 @@ out=$(ctl agent quarantine gone.test.example --reason "after the copy" 2>&1) || 
 on kill -9 "$(pid upkeep-server)" # its log is still beside the database
 on systemctl stop upkeep-server
 out=$(on upkeep-server restore /root/upkeep.db 2>&1) || fail "no restore: $out"
-says "What was there before is /var/lib/upkeep-server/upkeep.db.old" "$out" "a restore"
+says "What was there before is /var/lib/upkeep-server/upkeep.db.old-[0-9]{8}-[0-9]{6}, [0-9]+ MB" "$out" "a restore"
+kept=$(sed -n 's/^What was there before is \([^ ,]*\),.*/\1/p' <<<"$out")
+says "sudo rm $kept$" "$out" "a restore"
 says "^As in the database that was here, gone.test.example is still quarantined.$" "$out" "a restore"
 says "^Agents that are quarantined now: gone.test.example. Paused: none.$" "$out" "a restore"
 says "^Then start the server: sudo systemctl start upkeep-server$" "$out" "a restore"
-[ -z "$(on find /var/lib/upkeep-server -name 'upkeep.db.*' ! -name upkeep.db.old)" ] || fail "a restore left something: $(on ls -la /var/lib/upkeep-server)"
+[ -z "$(on find /var/lib/upkeep-server -name 'upkeep.db.*' ! -path "$kept")" ] || fail "a restore left something: $(on ls -la /var/lib/upkeep-server)"
 [ -z "$(on find /var/lib/upkeep-server ! -user upkeep-server)" ] || fail "root owns files in the server's directory: $(on ls -la /var/lib/upkeep-server)"
 # Root takes only a file that nobody else can swap, and whoever has the server's user gets nothing of root's.
-docker exec -u upkeep-server "$name" sh -c 'mv /var/lib/upkeep-server/upkeep.db.old /var/lib/upkeep-server/real; ln -s /root/upkeep.db /var/lib/upkeep-server/upkeep.db.old'
-if out=$(on upkeep-server restore /var/lib/upkeep-server/upkeep.db.old 2>&1); then fail "root read what the server's user linked to"; fi
-says "upkeep.db.old: permission denied" "$out" "a restore from a link of the server's user"
+docker exec -u upkeep-server "$name" sh -c "mv $kept /var/lib/upkeep-server/real; ln -s /root/upkeep.db $kept"
+if out=$(on upkeep-server restore "$kept" 2>&1); then fail "root read what the server's user linked to"; fi
+says "$kept: permission denied" "$out" "a restore from a link of the server's user"
 if out=$(on upkeep-server restore /tmp/upkeep.db 2>&1); then fail "root read a file in /tmp"; fi
 says "a directory that only root can write, such as /root. Otherwise: sudo upkeep-server restore - < /tmp/upkeep.db" "$out" "a restore from /tmp"
-for file in /var/lib/upkeep-server/upkeep.db.old /tmp/upkeep.db; do
+for file in "$kept" /tmp/upkeep.db; do
 	if out=$(on upkeep-server backup $file 2>&1); then fail "root wrote $file"; fi
 	says "a directory that only root can write, such as /root. Otherwise: .umask 077; sudo upkeep-server backup - > $file" "$out" "a backup to $file"
 done
@@ -222,8 +224,10 @@ docker exec -u upkeep-server "$name" sh -c 'mkdir /var/lib/upkeep-server/d; ln -
 if out=$(on upkeep-server restore /var/lib/upkeep-server/d/copy.db 2>&1); then fail "root read what the server's user linked to in a folder of its own"; fi
 says "copy.db: permission denied" "$out" "a restore from a link in a folder of the server's user"
 on rm -r /var/lib/upkeep-server/d
-docker exec -u upkeep-server "$name" sh -c 'rm /var/lib/upkeep-server/upkeep.db.old; mv /var/lib/upkeep-server/real /var/lib/upkeep-server/upkeep.db.old'
-out=$(on upkeep-server restore /var/lib/upkeep-server/upkeep.db.old 2>&1) || fail "no undoing of a restore: $out"
+docker exec -u upkeep-server "$name" sh -c "rm $kept; mv /var/lib/upkeep-server/real $kept"
+out=$(on upkeep-server restore "$kept" 2>&1) || fail "no undoing of a restore: $out"
+says "^Earlier restores kept these, [0-9]+ MB in all: $kept$" "$out" "the undoing of a restore"
+on test -s "$kept" || fail "the undoing of a restore took what the first one had kept"
 docker exec -t "$name" sh -c 'sleep 8 | upkeep-server restore -' >/dev/null 2>&1 &
 child() { on pgrep -u upkeep-server; }
 until_ok "no process of the server's user" 5 child

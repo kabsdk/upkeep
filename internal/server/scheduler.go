@@ -400,13 +400,10 @@ func (s *scheduler) begin(sc Schedule, by, reason string, until time.Time) (*Sch
 		r.Until = until.UnixMilli()
 	}
 	k := s.f.view()
-	agents, notes := k.agents(sc)
+	agents, group, notes := k.turns(sc)
 	r.Notes = notes
 	for _, a := range agents {
-		t := Turn{Agent: a, State: turnWaiting}
-		if c := k.configs[a]; c != nil {
-			t.Group = c.Group
-		}
+		t := Turn{Agent: a, Group: group[a], State: turnWaiting}
 		if !k.listed(a) {
 			t.State, t.Note = turnSkipped, "it isn't in the Upkeep server's list of agents"
 		}

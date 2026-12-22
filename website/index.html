@@ -1164,7 +1164,8 @@ $ sudo tee /etc/upkeep/sign-in.secret &gt;/dev/null</code></pre>
 <pre><code>$ sudo systemctl stop upkeep-server
 $ sudo upkeep-server restore /var/backups/upkeep.db</code></pre>
     <ol>
-      <li><b>Read what <code>restore</code> says.</b> Who was quarantined or paused in the database that was there still is. If that one was gone or
+      <li><b>Read what <code>restore</code> says.</b> Who was quarantined or paused in the database that was there still is, and an agent of which
+        it can't understand what that database says is quarantined, and named. If that database was gone or
         broken, it says that this isn't known. Then the server lets in an agent that was quarantined after the copy was made: if
         somebody else may have its keys, revoke its certificates and give the server the new CRL before you start it. That is a file, and a restore
         doesn't change it.</li>
@@ -1176,9 +1177,11 @@ $ sudo upkeep-server restore /var/backups/upkeep.db</code></pre>
     </ol>
     <p>What else happened after the copy was made is gone from the server, though the agents keep their runs for 30 days. A run that was
       going on when it was made is sent again by its agent.</p>
-    <p>What was there before is kept as <code>upkeep.db.old</code> beside it. To put that back, stop the server and run
-      <code>sudo upkeep-server restore /var/lib/upkeep-server/upkeep.db.old</code>. Another restore replaces <code>upkeep.db.old</code>.
-      Delete it once you don't need it any more: it has a year of output too, and nothing else deletes it.</p>
+    <p>What was there before is kept beside it as <code>upkeep.db.old-DATE-TIME</code>, and <code>restore</code> says its whole name. To put that
+      back, stop the server and run <code>sudo upkeep-server restore</code> with that name. Each restore keeps one more, and none replaces
+      another: if you put back the wrong copy first, the oldest one is what the server had. Each is as large as the database was and has a year of
+      output too, and nothing else deletes it: do that once you don't need it any more. <code>sudo ls -lh /var/lib/upkeep-server</code>
+      shows them.</p>
     <p><b>Moving the server.</b> Install the package on the new machine, with the same <code>name</code> and the same list of agents, and
       sign a certificate for it. On the old one, <code>sudo systemctl disable --now upkeep-server</code>, so that it doesn't start again
       at the next boot, and back up. Restore on the new one, start the server there, point the name at it, and resume the schedules. The

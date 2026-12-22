@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -190,5 +191,57 @@ func TestOutsiderIsShown(t *testing.T) {
 	}
 	if w := warned(); strings.Contains(w, "leaves it out") || !strings.Contains(w, "don't agree on who is in it") {
 		t.Errorf("the warnings: %s", w)
+	}
+}
+
+// Two members of a group never have their turn at once, whatever each says of itself, and an agent outside the group waits for none of them.
+func TestTurnsInAGroup(t *testing.T) {
+	const agentD = "d.example.com"
+	jobs := []JobInfo{{Name: "patch", Remote: true}}
+	says := func(members ...string) *AgentConfig { return &AgentConfig{Group: "lb", Members: members, Jobs: jobs} }
+	for _, c := range []struct {
+		what    string
+		configs map[string]*AgentConfig // besides c's, which is in no group
+		targets []string
+		out     string // quarantined as the run starts, and not any more when c ends
+		first   string // the turns then
+		then    string // and once c has ended
+	}{
+		{"a quarantined member of whose config the server has nothing", map[string]*AgentConfig{agentA: says(agentA, agentB)},
+			[]string{agentC, "group:lb"}, agentB, "c running, a running, b waiting", "c succeeded, a running, b waiting"},
+		{"a quarantined member that last said no group", map[string]*AgentConfig{agentA: says(agentA, agentB), agentB: {Jobs: jobs}},
+			[]string{agentC, "group:lb"}, agentB, "c running, a running, b waiting", "c succeeded, a running, b waiting"},
+		{"the same, each named by itself", map[string]*AgentConfig{agentA: says(agentA, agentB)},
+			[]string{agentC, agentA, agentB}, agentB, "c running, a running, b waiting", "c succeeded, a running, b waiting"},
+		{"two members that don't agree, each named by itself", map[string]*AgentConfig{agentA: says(agentA, agentB), agentB: says(agentB, agentA)},
+			[]string{agentC, agentA, agentB}, "", "c running, a running, b waiting", "c succeeded, a running, b waiting"},
+		{"an outsider", map[string]*AgentConfig{agentA: says(agentA, agentB), agentB: says(agentA, agentB), agentD: says(agentA, agentB, agentD)},
+			[]string{agentD, "group:lb"}, "", "d running, a running, b waiting", "d running, a running, b waiting"},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newFleet()
+				for _, a := range []string{agentA, agentB, agentD} {
+					f.conn[a] = true
+					if f.k.configs[a] = c.configs[a]; c.configs[a] == nil {
+						delete(f.k.configs, a)
+					}
+				}
+				if c.out != "" {
+					f.held = map[string]Held{c.out: {Quarantined: &Action{By: "kabs"}}}
+				}
+				w := newSched(t, f, NewMemoryStore())
+				w.put("kabs", Schedule{Name: "lb", Job: "patch", Targets: c.targets, At: "02:00", AtOnce: 2})
+				time.Sleep(2 * time.Hour)
+				w.expect("lb", 1, c.first)
+				if c.targets[0] == agentC {
+					f.mu.Lock()
+					f.held = nil
+					f.mu.Unlock()
+					f.end(t, agentC, "patch-1", "succeeded")
+				}
+				w.expect("lb", 1, c.then)
+			})
+		})
 	}
 }

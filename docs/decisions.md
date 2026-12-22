@@ -1403,7 +1403,10 @@ what the spec left open.
 - **At most `at_once` agents at once, and never two members of one group,** whatever
   `at_once` is. The lease would defer the second member anyway, and a deferred agent isn't
   asked again in that run, so without this it would be skipped each time. The lease is
-  still what keeps the members apart: this is timing.
+  still what keeps the members apart: this is timing. An agent has the group of the target that it
+  came from, and not what it says itself: a member that is quarantined as the run starts may have said nothing, and
+  its quarantine may end before its turn. One that is named by itself has the group in which it counts, and an
+  outsider none, so that nobody waits for it. Members that don't agree still wait for each other.
 - **Each turn ends as one of:** the run's result; skipped, when the agent isn't connected,
   or the run stopped or its window closed before its turn; refused, when the agent said
   no; or lost.
@@ -2084,14 +2087,14 @@ Decided by Claude, 21 December 2026, as the owner asked.
 - **`upkeep-server backup FILE` writes a copy of the database, also while the server runs.** It is of one moment, checked, and
   takes the place of the last copy only once it is whole. Copying the file itself gives one that may be broken: SQLite
   keeps the newest changes in a second file.
-- **`upkeep-server restore FILE` puts one back,** only while the server is stopped, and keeps what was there as `upkeep.db.old`. By
+- **`upkeep-server restore FILE` puts one back,** only while the server is stopped, and keeps what was there as `upkeep.db.old-DATE-TIME`. By
   hand it takes four commands, and forgetting one, the removal of the old log, can break the database that was restored.
 - **As root, both run SQLite as the user `upkeep-server`.** That user can write anything into its own directory, also a link
   to another file. The process that runs as that user gets pipes, and neither root's terminal nor a file that root has open: on a
   machine where a user may trace their own processes, whoever has that user could take them.
 - **Root opens only the FILE that the person named, in a directory that only root can write.** In any other one, somebody could
   put a link in its place, and get what root read, or have root write over another file. For the rest there are stdin and stdout, which
-  the person's own shell opens. What is in the server's directory, such as `upkeep.db.old`, that user opens, and not root.
+  the person's own shell opens. What is in the server's directory, such as what a restore kept, that user opens, and not root.
 - **When and where to is not Upkeep's:** it makes a copy, and what backs up the machine takes it. A job on the server's
   machine can make one each night, and then a failure shows like any other job's.
 - **Whoever reads a copy reads all output of a year,** so only its owner can. It has no keys, no tokens and no sign-ins.
@@ -2101,13 +2104,20 @@ Decided by Claude, 21 December 2026, as the owner asked.
     somebody resumes each schedule, also after a planned move, and that is the look at them that a restore needs.
   - It carries over who is quarantined or paused in the database that it replaces, if that can be read, and never ends either: one that
     had been ended since the copy is back. A block isn't carried over, as it names a run that the copy doesn't have. The pause's reason names it.
+  - It reads each table of that database by itself, and each row: one that can't be read must not cost a quarantine that can. A row that says
+    something of an agent that this version doesn't understand held that agent back somehow, so it is quarantined, and the restore names it.
+    The server's own start still refuses such a row: there nobody is looking.
+  - It carries over whose each name is (decision 59), and the database that is replaced wins where the two differ, as it is newer. Else a
+    name that somebody first had after the copy could become another person's.
   - If that database is gone or can't be read, no design could know of a quarantine since the copy. The restore says so, and to revoke
     the certificates, which are files.
   - The feed has an entry of it, and the server's first start puts that in its journal, the audit log, which a restore's own process
     doesn't write to.
 - **The server makes a database only where none has been,** and tells that by the files in its data directory alone. An empty database is a
   server that knows of no quarantine, so one that was lost has to be loud. `upkeep.db` is there at every moment of a restore: the old
-  one gets a second name, and the copy takes the first one in one step. A data directory that was wiped clean can't be told from a
+  one gets a second name, and the copy takes the first one in one step. That second name has the time in it, and no restore
+  replaces one: with one name for all, the wrong copy and then the right one lost what the server had, without a word. The cost is a file as
+  large as the database for each restore, which only a person deletes; the restore says which, and how large. A data directory that was wiped clean can't be told from a
   first start, and the log line that says that a new one was made has to do: a mark elsewhere would be one more thing to keep and to move.
 - **The server and a restore lock the data directory,** the directory itself, so that no file is left. That the database isn't open is still
   checked, for whatever else has it open.

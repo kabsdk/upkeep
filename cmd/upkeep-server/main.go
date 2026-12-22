@@ -49,7 +49,7 @@ const usage = `Usage:
                                       check what upkeep-ca sign --server printed, and put it where the config says
   upkeep-server backup FILE           write a copy of the server's database to FILE, or to stdout for -; the server may
                                       run meanwhile
-  upkeep-server restore FILE          put such a copy in place of the database, which it keeps as upkeep.db.old; the
+  upkeep-server restore FILE          put such a copy in place of the database, which it keeps beside it; the
                                       server has to be stopped. Every schedule is paused then, until somebody resumes it
   upkeep-server version               print the version
 `

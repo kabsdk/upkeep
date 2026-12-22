@@ -77,7 +77,11 @@ func (f *fakeFleet) heldOf(agent string) Held {
 func (f *fakeFleet) view() known {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return known{listed: f.k.listed, configs: maps.Clone(f.k.configs)}
+	k := known{listed: f.k.listed, configs: maps.Clone(f.k.configs), quarantined: map[string]bool{}}
+	for a, h := range f.held {
+		k.quarantined[a] = h.Quarantined != nil
+	}
+	return k
 }
 
 func (f *fakeFleet) result(agent, run string) (string, error) {

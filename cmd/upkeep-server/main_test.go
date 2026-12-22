@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -252,8 +253,14 @@ func TestBackupCommand(t *testing.T) {
 		t.Errorf("while it runs: %q", says)
 	}
 	st.Close()
-	if out, _ := do(0, "", "restore", file); !strings.Contains(out, "What was there before is "+filepath.Join(dataDir, "upkeep.db.old")) || !strings.Contains(out, "systemctl start upkeep-server") {
-		t.Errorf("restore says %q", out)
+	out, _ := do(0, "", "restore", file)
+	said := regexp.MustCompile(`What was there before is (` + regexp.QuoteMeta(filepath.Join(dataDir, "upkeep.db.old-")) + `\d{8}-\d{6}), 1 MB\. To put that back: sudo upkeep-server restore (\S+)\n` +
+		`Nothing else deletes it\. Once you don't need it any more: sudo rm (\S+)\n`).FindStringSubmatch(out)
+	if said == nil || said[2] != said[1] || said[3] != said[1] || strings.Contains(out, "Earlier restores") || !strings.Contains(out, "systemctl start upkeep-server") {
+		t.Fatalf("restore says %q", out)
+	}
+	if out, _ := do(0, "", "restore", said[1]); !strings.Contains(out, "\nEarlier restores kept these, 1 MB in all: "+said[1]+"\n") {
+		t.Errorf("the next restore says %q", out)
 	}
 	if out, _ := do(0, string(good), "restore", "-"); !strings.HasSuffix(out, "\nThen start the server: sudo systemctl start upkeep-server\n") ||
 		!strings.Contains(out, "\nThe copy has no schedules.\nAgents that are quarantined now: none. Paused: none.\n") {

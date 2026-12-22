@@ -115,8 +115,8 @@ func none(path string) (bool, error) {
 		return true, nil
 	}
 	return false, fmt.Errorf("the database %s isn't there, and what one leaves is: %s. So it was lost, and the server doesn't start as a new "+
-		"one. %s. What an earlier restore replaced is %s.old, if that is there. For a new, empty database, move those files somewhere else",
-		path, strings.Join(left, ", "), back, path)
+		"one. %s. One named %s.old-DATE-TIME is what a restore replaced then. For a new, empty database, move those files somewhere else",
+		path, strings.Join(left, ", "), back, DBFile)
 }
 
 func (st *SQLStore) init() error {

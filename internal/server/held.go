@@ -50,20 +50,27 @@ func (st *SQLStore) Held() (map[string]Held, error) {
 	all := map[string]Held{}
 	for rows.Next() {
 		var agent, data string
-		var h Held
 		if err := rows.Scan(&agent, &data); err != nil {
 			return nil, err
 		}
-		err := strictly(data, &h)
-		if err == nil && h == (Held{}) { // the store has no row for an agent that nothing holds back
-			err = errors.New("it says nothing that holds an agent back")
-		}
+		h, err := heldFrom(data)
 		if err != nil {
 			return nil, fmt.Errorf("what holds %s back can't be read: %w", short(agent), err)
 		}
 		all[agent] = h
 	}
 	return all, rows.Err()
+}
+
+// heldFrom reads what a row says that holds an agent back. The store has no row for an agent that nothing does.
+func heldFrom(data string) (h Held, err error) {
+	if err := strictly(data, &h); err != nil {
+		return h, err
+	}
+	if h == (Held{}) {
+		return h, errors.New("it says nothing that holds an agent back")
+	}
+	return h, nil
 }
 
 func (m *memorySchedules) SaveHeld(agent string, h Held) error {

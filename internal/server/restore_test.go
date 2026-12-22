@@ -6,8 +6,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"testing/synctest"
 	"time"
 	"unicode"
@@ -328,17 +330,18 @@ func TestNewDatabaseOnlyWhereNoneWas(t *testing.T) {
 // what it had, and the restore can be run again.
 func TestRestoreStoppedAfterTheLink(t *testing.T) {
 	dir, path, copied := restoreDir(t)
-	if err := os.Link(path, path+".old"); err != nil {
+	old := path + ".old-20261222-153000"
+	if err := os.Link(path, old); err != nil {
 		t.Fatal(err)
 	}
 	if !quarantined(t, path) {
 		t.Fatal("the server doesn't start with what it had")
 	}
-	if did, err := Restore(dir, bytes.NewReader(copied)); err != nil || !did.Kept {
+	if did, err := Restore(dir, bytes.NewReader(copied)); err != nil || did.Kept != old {
 		t.Fatalf("Restore: %v, %v", did.Kept, err)
 	}
-	if !quarantined(t, path+".old") {
-		t.Error("upkeep.db.old isn't what was there")
+	if !quarantined(t, old) {
+		t.Error("what was kept isn't what was there")
 	}
 	if all, _ := filepath.Glob(path + "*"); len(all) != 2 {
 		t.Errorf("left behind: %v", all)
@@ -360,8 +363,8 @@ func TestRestoreKeepsWhatWasKept(t *testing.T) {
 		if err := os.WriteFile(path+"-wal", []byte("what a killed server left"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if did, err := Restore(dir, bytes.NewReader(copied)); err != nil || !did.Kept {
-			t.Fatalf("%s: Restore: %v, %v", state, did.Kept, err)
+		if did, err := Restore(dir, bytes.NewReader(copied)); err != nil || did.Kept != "" || len(did.Earlier) != 1 || did.Earlier[0] != path+".old" {
+			t.Fatalf("%s: Restore: %+v, %v", state, did, err)
 		}
 		if !quarantined(t, path+".old") {
 			t.Errorf("%s: upkeep.db.old isn't what was there before", state)
@@ -510,10 +513,10 @@ func TestRestoreSettlesTheCopy(t *testing.T) {
 	}
 
 	// Putting the old one back is a restore like any other.
-	if _, err := Restore(dir, bytes.NewReader(copied)); err != nil {
+	if did, err = Restore(dir, bytes.NewReader(copied)); err != nil {
 		t.Fatal(err)
 	}
-	old, err := os.ReadFile(path + ".old")
+	old, err := os.ReadFile(did.Kept)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -703,6 +706,166 @@ func TestSchedulesStayGood(t *testing.T) {
 		}
 		if _, _, _, err := st.LoadSchedules(); err == nil || !strings.Contains(err.Error(), "the state of schedule night") {
 			t.Errorf("the state %s: %v", state, err)
+		}
+	}
+}
+
+// Each database that a restore replaces keeps a name of its own: with the wrong copy first and then the right one, what the server
+// had is still there. So it is when the one that is put back is cut off before its end.
+func TestRestoreReplacesNothingKept(t *testing.T) {
+	dir, path, copied := restoreDir(t)
+	var kept []string
+	for range 3 {
+		did, err := Restore(dir, bytes.NewReader(copied))
+		if err != nil || did.Kept == "" || slices.Contains(kept, did.Kept) || !slices.Equal(did.Earlier, kept) {
+			t.Fatalf("%+v, %v; kept before: %v", did, err, kept)
+		}
+		kept = append(kept, did.Kept)
+		os.Remove(path)
+		quarantinedStoreAt(t, path, "c.example.com") // another one in its place
+	}
+	if !quarantined(t, kept[0]) {
+		t.Error("what the server had is gone")
+	}
+	f, err := os.Open(kept[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := Restore(dir, io.MultiReader(io.LimitReader(f, 5000), iotest.ErrReader(errors.New("killed")))); err == nil || !quarantined(t, kept[0]) {
+		t.Errorf("a restore of it that ended early: %v", err)
+	}
+}
+
+func quarantinedStoreAt(t *testing.T, path, agent string) {
+	t.Helper()
+	moved := map[string]string{}
+	left, _ := filepath.Glob(path + ".*")
+	for _, f := range left { // else it is a database that was lost
+		moved[f] = filepath.Join(t.TempDir(), filepath.Base(f))
+		if err := os.Rename(f, moved[f]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st, err := OpenStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(st.SaveHeld(agent, Held{Quarantined: &Action{At: 1, By: "kabs", Reason: "a test"}}), st.Close()); err != nil {
+		t.Fatal(err)
+	}
+	for f, to := range moved {
+		if err := os.Rename(to, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// One row that can't be understood costs no other one: whoever was quarantined still is, and so is the agent whose row says nothing that
+// this version knows. Whose each name was is carried over too, and the database that is replaced knows it better than the copy.
+func TestRestoreReadsEachRow(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, DBFile)
+	st, err := OpenStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := Document{Revision: 1, Schedules: []Schedule{{Name: "night", Job: "backup", Targets: []string{"a.example.com"}, At: "02:00"},
+		{Name: "week", Job: "backup", Targets: []string{"a.example.com"}, At: "03:00"}}}
+	if err := st.SaveDocument(doc, Change{Revision: 1, At: 1, By: "kabs"}); err != nil {
+		t.Fatal(err)
+	}
+	st.Person("anna", "1", true)
+	st.Person("bo", "2", true)
+	copied := copyMade(t, dir)
+	for _, q := range []string{
+		`INSERT INTO agent_held (agent, held) VALUES ('a.example.com', '{"quarantine":{"at":1}}'),
+			('b.example.com', '{"quarantined":{"at":9,"by":"kabs","reason":"its key is out"}}'), ('c.example.com', '{"paused":{"at":9,"by":"kabs","reason":"its disk"}}')`,
+		`INSERT INTO schedule_states (name, state) VALUES ('night', '{"runs":1,"stopped":true}'), ('week', '{"runs":1,"paused":{"at":9,"by":"kabs","reason":"not now"}}')`,
+		`UPDATE people SET sub = '3' WHERE name = 'bo'`, `INSERT INTO people (name, sub) VALUES ('cy', '4')`,
+	} {
+		if _, err := st.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st.Close()
+	did, err := Restore(dir, bytes.NewReader(copied))
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := strings.Join(did.Said, "\n")
+	for _, says := range []string{"has of a.example.com can't be understood (json: unknown field", "has of schedule night can't be understood",
+		"b.example.com is still quarantined, c.example.com is still paused.", "quarantined now: a.example.com, b.example.com. Paused: c.example.com."} {
+		if !strings.Contains(said, says) {
+			t.Errorf("the restore doesn't say %q: %s", says, said)
+		}
+	}
+	if strings.Contains(said, "isn't known") {
+		t.Errorf("the restore says %s", said)
+	}
+	if st, err = OpenStore(path); err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	held, err := st.Held()
+	if a := held["a.example.com"].Quarantined; err != nil || a == nil || a.By != RestoredBy || !strings.Contains(a.Reason, "can't be understood") {
+		t.Errorf("the agent whose row can't be understood: %+v, %v", a, err)
+	}
+	if b, c := held["b.example.com"].Quarantined, held["c.example.com"].Paused; b == nil || b.By != "kabs" || c == nil || c.By != "kabs" {
+		t.Errorf("held: %+v", held)
+	}
+	if _, states, _, err := st.LoadSchedules(); err != nil || states["night"].Paused.By != RestoredBy || states["week"].Paused.By != "kabs" {
+		t.Errorf("the schedules: %+v, %v", states, err)
+	}
+	for name, sub := range map[string]string{"anna": "1", "bo": "3", "cy": "4"} {
+		if theirs, err := st.Person(name, sub, false); err != nil || !theirs {
+			t.Errorf("%s isn't %s's: %v", name, sub, err)
+		}
+		if theirs, _ := st.Person(name, "somebody else", false); theirs {
+			t.Errorf("%s is anybody's", name)
+		}
+	}
+}
+
+// A row that isn't two texts costs no row after it, and is an error all the same.
+func TestPairsReadsPastARow(t *testing.T) {
+	st, err := OpenStore(filepath.Join(t.TempDir(), DBFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	var got []string
+	err = pairs(st.db, `VALUES ('a', '1'), (NULL, '2'), ('c', '3')`, func(a, b string) { got = append(got, a+b) })
+	if err == nil || strings.Join(got, " ") != "a1 c3" {
+		t.Errorf("got %q, %v", got, err)
+	}
+}
+
+// A table that can't be read costs no other table.
+func TestRestoreReadsEachTable(t *testing.T) {
+	for _, table := range []string{"agent_held", "schedule_states", "people"} {
+		dir, path, copied := restoreDir(t)
+		st, err := OpenStore(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.Person("anna", "1", true)
+		if _, err := st.db.Exec(`ALTER TABLE ` + table + ` RENAME TO gone; CREATE TABLE ` + table + ` (x)`); err != nil {
+			t.Fatal(err)
+		}
+		st.Close()
+		did, err := Restore(dir, bytes.NewReader(copied))
+		if err != nil {
+			t.Fatal(table, err)
+		}
+		if st, err = OpenStore(path); err != nil {
+			t.Fatal(err)
+		}
+		held, _ := st.Held()
+		theirs, _ := st.Person("anna", "2", false)
+		st.Close()
+		if q := held["b.example.com"].Quarantined != nil; q != (table != "agent_held") || theirs != (table == "people") || !strings.Contains(strings.Join(did.Said, " "), "can't be read") {
+			t.Errorf("without %s: quarantined %v, anna is anybody's %v, and it says %q", table, q, theirs, did.Said)
 		}
 	}
 }

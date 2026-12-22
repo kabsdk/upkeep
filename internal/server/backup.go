@@ -85,12 +85,13 @@ var errLocked = errors.New("something else uses it")
 // Restored is what a restore did.
 type Restored struct {
 	Has       string   // what is in the copy
-	Kept      bool     // what was there before is upkeep.db.old now, or still is
+	Kept      string   // the file that has what was there before, or "" if there was nothing
+	Earlier   []string // what earlier restores kept, the oldest first
 	Schedules int      // how many the copy has, all of them paused
 	Said      []string // what it did to the copy, and what nobody can know any more: a sentence each
 }
 
-// Restore puts the copy that it reads from r in the database's place, and keeps what was there as upkeep.db.old. The server
+// Restore puts the copy that it reads from r in the database's place, and keeps what was there under a name of its own. The server
 // mustn't run. In the copy it pauses every schedule and carries over what people had decided in the database that it replaces, so
 // that the server does nothing by itself before somebody has looked.
 //
@@ -130,64 +131,89 @@ func Restore(dir string, r io.Reader) (did Restored, err error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return did, err
 	}
-	there := err == nil && fi.Size() > 0 // else there is nothing to keep, and upkeep.db.old stays what it was
-	var was decided
-	unknown := "there was no database here"
+	there := err == nil && fi.Size() > 0 // else there is nothing to keep
+	now := time.Now()
+	was := decided{unknown: "there was no database here"}
 	if there {
 		if err := unused(path); err != nil {
 			return did, err
 		}
-		unknown = ""
-		if was, err = readDecided(path); err != nil {
-			unknown = "the database that was here can't be read (" + asText(err.Error()) + ")"
-		}
+		was = readDecided(path, now)
 	}
-	if err := settle(fresh, &did, was, unknown, time.Now()); err != nil {
+	if err := settle(fresh, &did, was, now); err != nil {
 		return did, fmt.Errorf("the copy can't be used: %w", err)
 	}
 
-	// Its write-ahead log first: a log that is left beside another database would be written into it.
+	if did.Earlier, err = keptBeside(path); err != nil {
+		return did, err
+	}
 	if !there {
 		err = remove(path+"-wal", path+"-shm")
-	} else if err = second(path, path+".old"); err != nil {
+	} else if did.Kept, err = keep(path, did.Earlier, now); err != nil {
 		err = fmt.Errorf("what is there can't be kept: %w", err)
 	}
 	if err != nil {
 		return did, err
 	}
-	if _, err := os.Stat(path + ".old"); err == nil {
-		did.Kept = true
+	did.Earlier = slices.DeleteFunc(did.Earlier, func(f string) bool { return f == did.Kept })
+	if err := syncDir(dir); err != nil { // its second name is on the disk before another takes the first
+		return did, err
 	}
 	if err := os.Rename(fresh, path); err != nil {
 		return did, err
 	}
-	d, err := os.Open(dir)
-	if err != nil {
-		return did, err
-	}
-	return did, errors.Join(d.Sync(), d.Close())
+	return did, syncDir(dir)
 }
 
-// second gives the database at path the name old as well, in place of what has that name, and its log goes along.
-func second(path, old string) error {
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	return errors.Join(d.Sync(), d.Close())
+}
+
+// keptBeside are the databases that restores kept beside the one at path, the oldest first.
+func keptBeside(path string) (all []string, err error) {
+	files, err := os.ReadDir(filepath.Dir(path)) // by name, and so by time
+	for _, f := range files {
+		if n := f.Name(); strings.HasPrefix(n, filepath.Base(path)+".old") && !strings.HasSuffix(n, "-wal") && !strings.HasSuffix(n, "-shm") {
+			all = append(all, filepath.Join(filepath.Dir(path), n))
+		}
+	}
+	return all, err
+}
+
+// keep gives the database at path a second name, upkeep.db.old-DATE-TIME, which no other one has had, and its log goes along: beside
+// another database it would be written into that. Nothing that an earlier restore kept is replaced: after two restores, the first
+// one's is the only one that has what the server had.
+func keep(path string, earlier []string, now time.Time) (old string, err error) {
+	is, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
+	for _, f := range earlier { // a restore that stopped after this had given it the name
+		if fi, err := os.Stat(f); err == nil && os.SameFile(fi, is) {
+			old = f
+		}
+	}
+	name := path + ".old-" + now.Format("20060102-150405")
+	for n := 2; old == ""; n++ {
+		switch err := os.Link(path, name); {
+		case err == nil:
+			old = name
+		case errors.Is(err, fs.ErrExist):
+			name = fmt.Sprintf("%s.old-%s-%d", path, now.Format("20060102-150405"), n)
+		default:
+			return "", err
+		}
+	}
 	for _, part := range []string{"-wal", "-shm"} {
-		err := os.Rename(path+part, old+part)
-		if errors.Is(err, fs.ErrNotExist) {
-			err = remove(old + part) // an earlier one's
-		}
-		if err != nil {
-			return err
+		if err := os.Rename(path+part, old+part); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", err
 		}
 	}
-	// By a third name, so that the earlier one is there until this one is.
-	if err := remove(old + ".new"); err != nil {
-		return err
-	}
-	if err := os.Link(path, old+".new"); err != nil {
-		return err
-	}
-	// If both names are one file already, as after a restore that stopped here, a rename does nothing, and leaves the third name.
-	return errors.Join(os.Rename(old+".new", old), remove(old+".new"))
+	return old, nil
 }
 
 // remove removes files that may not be there.
@@ -206,36 +232,107 @@ const (
 	putBack    = "put back a copy of the database"
 )
 
-// decided is what people decided, as the database has it that a restore replaces.
+// decided is what people decided, and whose their names are, as the database has it that a restore replaces.
 type decided struct {
-	held   map[string]Held
-	states map[string]*schedState
+	held    map[string]Held
+	states  map[string]*schedState
+	people  map[string]string // name → the provider's ID of the person
+	guessed map[string]bool   // agents whose row says nothing that this version understands: held has them as quarantined
+	unknown string            // why it doesn't say who is quarantined or paused, or not of everybody; or ""
+	odd     []string          // what else it doesn't say: a sentence each
 }
 
-// readDecided reads it after unused, and before the file is moved. An older server's database may have none of it.
-func readDecided(path string) (d decided, err error) {
+// readDecided reads it after unused, and before the file is moved: each table by itself, and each row, so that one that can't be read
+// costs no other. An older server's database may have none of it.
+func readDecided(path string, now time.Time) decided {
+	d := decided{held: map[string]Held{}, states: map[string]*schedState{}, people: map[string]string{}, guessed: map[string]bool{}}
+	why := func(err error) string { return " (" + asText(err.Error()) + ")" }
 	db, err := open(path, url.Values{"_pragma": {"busy_timeout(2000)"}, "mode": {"rw"}})
+	if err == nil {
+		defer db.Close()
+	}
+	tables := map[string]bool{}
+	if err == nil {
+		err = pairs(db, `SELECT name, type FROM sqlite_master`, func(name, _ string) { tables[name] = true })
+	}
 	if err != nil {
-		return d, err
+		d.unknown = "the database that was here can't be read" + why(err)
+		return d
 	}
-	defer db.Close()
-	st := &SQLStore{db: db}
-	var held, states int
-	if err := db.QueryRow(`SELECT (SELECT count(*) FROM sqlite_master WHERE name = 'agent_held'),
-		(SELECT count(*) FROM sqlite_master WHERE name = 'schedule_states')`).Scan(&held, &states); err != nil {
-		return d, err
-	}
-	if held > 0 {
-		if d.held, err = st.Held(); err != nil {
-			return decided{}, err
+	if tables["agent_held"] {
+		err := pairs(db, `SELECT agent, held FROM agent_held`, func(agent, data string) {
+			h, err := heldFrom(data)
+			if err != nil { // it held the agent back somehow
+				h.Quarantined = &Action{At: now.UnixMilli(), By: RestoredBy, Reason: cut("what the database that was replaced has of it can't be "+
+					"understood"+why(err)+", and it may have been quarantined there", link.MaxReason)}
+				d.guessed[agent] = true
+				d.odd = append(d.odd, fmt.Sprintf("What the database that was here has of %s can't be understood%s. It may have been quarantined, so it is now: "+
+					"see why, and end that if it can be.", asText(agent), why(err)))
+			}
+			d.held[agent] = h
+		})
+		if err != nil {
+			d.unknown = "the database that was here can't be read to its end" + why(err)
 		}
 	}
-	if states > 0 {
-		if d.states, err = st.states(); err != nil {
-			return decided{}, err
+	if tables["schedule_states"] {
+		err := pairs(db, `SELECT name, state FROM schedule_states`, func(name, data string) {
+			s := &schedState{}
+			if err := strictly(data, s); err != nil {
+				d.odd = append(d.odd, fmt.Sprintf("What the database that was here has of schedule %s can't be understood%s: somebody may have paused it, "+
+					"or a failure blocked it.", asText(name), why(err)))
+				return
+			}
+			d.states[name] = s
+		})
+		if err != nil {
+			d.odd = append(d.odd, "Which schedules were paused, or blocked by a failure, in the database that was here can't be read to its end"+why(err)+".")
 		}
 	}
-	return d, nil
+	if tables["people"] {
+		if err := pairs(db, `SELECT name, sub FROM people`, func(name, sub string) { d.people[name] = sub }); err != nil {
+			d.people = nil
+			d.odd = append(d.odd, "Whose each name was in the database that was here can't be read"+why(err)+
+				": a name that somebody first had after the copy was made may become another person's.")
+		}
+	}
+	return d
+}
+
+// pairs gives each row of a query for two texts. One that can't be read is the error, after the rest.
+func pairs(db *sql.DB, query string, row func(a, b string)) error {
+	rows, err := db.Query(query)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var a, b string
+		if e := rows.Scan(&a, &b); e != nil {
+			if err == nil {
+				err = e
+			}
+			continue
+		}
+		row(a, b)
+	}
+	return errors.Join(err, rows.Err())
+}
+
+// keepPeople has each name be whose it was in the database that is replaced, which is newer than the copy: else it could become somebody
+// else's (decision 59).
+func (st *SQLStore) keepPeople(people map[string]string) error {
+	tx, err := st.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for name, sub := range people {
+		if _, err := tx.Exec(`INSERT INTO people (name, sub) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET sub = excluded.sub`, name, sub); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // wasBlocked is how the reason of a restore's pause ends if the database that it replaced had the schedule blocked. The block itself
@@ -262,8 +359,7 @@ func (st *schedState) blockedOn() string {
 // settle makes the copy at fresh one that the server can start with before anybody has looked (decision 53). Every schedule is
 // paused: by the person who had paused it in the database that is replaced or in the copy, or else by the restore. Whoever was
 // quarantined or paused in the database that is replaced is so in the copy too, and nothing that holds somebody back is taken out.
-// unknown is why that database says nothing, or "".
-func settle(fresh string, did *Restored, was decided, unknown string, now time.Time) (err error) {
+func settle(fresh string, did *Restored, was decided, now time.Time) (err error) {
 	st, err := OpenStore(fresh) // makes the tables that an older copy lacks, as the server's start would
 	if err != nil {
 		return err
@@ -275,6 +371,10 @@ func settle(fresh string, did *Restored, was decided, unknown string, now time.T
 	}
 	has, err := st.Held()
 	if err != nil {
+		return err
+	}
+
+	if err := st.keepPeople(was.people); err != nil {
 		return err
 	}
 
@@ -312,7 +412,9 @@ func settle(fresh string, did *Restored, was decided, unknown string, now time.T
 		h, o := has[a], was.held[a]
 		if o.Quarantined != nil && h.Quarantined == nil {
 			h.Quarantined = o.Quarantined
-			still = append(still, a+" is still quarantined")
+			if !was.guessed[a] {
+				still = append(still, a+" is still quarantined")
+			}
 		}
 		if o.Paused != nil && h.Paused == nil {
 			h.Paused = o.Paused
@@ -340,13 +442,14 @@ func settle(fresh string, did *Restored, was decided, unknown string, now time.T
 	} else {
 		did.Said = append(did.Said, fmt.Sprintf("Every schedule is paused, %d in all: none starts a run by itself until somebody resumes it.", did.Schedules))
 	}
-	switch {
-	case unknown != "":
-		did.Said = append(did.Said, "Who was quarantined or paused after the copy was made isn't known, as "+unknown+". If a machine was quarantined "+
+	if was.unknown != "" {
+		did.Said = append(did.Said, "Who was quarantined or paused after the copy was made isn't known, as "+was.unknown+". If a machine was quarantined "+
 			"because somebody else may have its keys, revoke its certificates and give the server the new CRL before you start it.")
-	case len(still) > 0:
+	}
+	if len(still) > 0 {
 		did.Said = append(did.Said, "As in the database that was here, "+strings.Join(still, ", ")+".")
 	}
+	did.Said = append(did.Said, was.odd...)
 	did.Said = append(did.Said, "Agents that are quarantined now: "+cmpOr(strings.Join(out, ", "), "none")+". Paused: "+
 		cmpOr(strings.Join(paused, ", "), "none")+".")
 	did.Said = append(did.Said, blocks...)

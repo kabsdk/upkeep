@@ -206,9 +206,14 @@ func (as dataUser) do(what, file string, in io.Reader, out, stderr io.Writer) (s
 	for _, s := range did.Said {
 		fmt.Fprintln(out, s)
 	}
-	if did.Kept {
-		fmt.Fprintf(out, "What was there before is %s.old. To put that back: sudo upkeep-server restore %[1]s.old\n",
-			filepath.Join(dataDir, server.DBFile))
+	if did.Kept != "" {
+		files, n := sizeOf(did.Kept)
+		fmt.Fprintf(out, "What was there before is %s, %s. To put that back: sudo upkeep-server restore %[1]s\n", did.Kept, megabytes(n))
+		fmt.Fprintln(out, "Nothing else deletes it. Once you don't need it any more: sudo rm "+strings.Join(files, " "))
+	}
+	if len(did.Earlier) > 0 {
+		_, n := sizeOf(did.Earlier...)
+		fmt.Fprintf(out, "Earlier restores kept these, %s in all: %s\n", megabytes(n), strings.Join(did.Earlier, ", "))
 	}
 	fmt.Fprintln(out, "Then start the server: sudo systemctl start upkeep-server")
 	if did.Schedules > 0 {
@@ -216,6 +221,20 @@ func (as dataUser) do(what, file string, in io.Reader, out, stderr io.Writer) (s
 	}
 	return "", nil
 }
+
+// sizeOf are databases with their logs, as far as they are there, and how many bytes they have.
+func sizeOf(databases ...string) (files []string, n int64) {
+	for _, d := range databases {
+		for _, f := range []string{d, d + "-wal", d + "-shm"} {
+			if fi, err := os.Lstat(f); err == nil {
+				files, n = append(files, f), n+fi.Size()
+			}
+		}
+	}
+	return files, n
+}
+
+func megabytes(n int64) string { return fmt.Sprintf("%d MB", (n+999_999)/1_000_000) }
 
 // lines passes on what another process says, a line at a time, with a ? for each character that root's terminal would take for more
 // than text.

@@ -4,6 +4,14 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+- **Each restore keeps the database that it replaces under a name of its own,** such as `upkeep.db.old-20261222-153000`. Before, the next one
+  replaced `upkeep.db.old`, so the wrong copy and then the right one lost what the server had. They are large, and only you delete them:
+  `restore` says which there are, how large they are and how. An `upkeep.db.old` that you have stays.
+- **One row that can't be understood no longer costs a restore every quarantine** in the database that it replaces. The rest is carried over, and the
+  agent of which that row was is quarantined, and named.
+- **After a restore, a name stays the person's whose it was** in the database that was replaced.
+- **Two members of a group never have their turn at once in a schedule's run,** also when one of them was quarantined as the run started, and
+  the server knew nothing of its group. And the members no longer wait for an agent that only says it is in their group.
 - **A name in the log and in Activity means one person** (decision 59). Somebody whose name at the provider is another person's too is shown with the
   beginning of their ID there, and one called `root`, or like a schedule, as "root (signed in)". An API token can't be called `root` any more: the
   server doesn't start with one, so rename it first.

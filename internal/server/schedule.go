@@ -136,6 +136,15 @@ func (w known) why(agent string) string {
 
 // agents are the schedule's agents now, in their order, each once, and what can't be said of its targets.
 func (w known) agents(sc Schedule) (agents []string, notes []string) {
+	agents, _, notes = w.turns(sc)
+	return agents, notes
+}
+
+// turns are the schedule's agents, as agents has them, with the group of each that is in one: no two of a group have their turn at once.
+// An agent has the group of the target that it came from, whatever it says itself, as one that is quarantined may have said
+// nothing. One that is named by itself has the group in which it counts.
+func (w known) turns(sc Schedule) (agents []string, group map[string]string, notes []string) {
+	group = map[string]string{}
 	seen := map[string]bool{}
 	for _, t := range sc.Targets {
 		list := []string{t}
@@ -143,6 +152,9 @@ func (w known) agents(sc Schedule) (agents []string, notes []string) {
 			var why string
 			if list, why = w.members(g); why != "" {
 				notes = append(notes, why)
+			}
+			for _, a := range list {
+				group[a] = cmpOr(group[a], g)
 			}
 		}
 		for _, a := range list {
@@ -152,7 +164,36 @@ func (w known) agents(sc Schedule) (agents []string, notes []string) {
 			}
 		}
 	}
-	return agents, notes
+	counts := w.counts()
+	for _, a := range agents {
+		if g := cmpOr(group[a], counts[a]); g != "" {
+			group[a] = g
+		}
+	}
+	return agents, group, notes
+}
+
+// counts is the group of each agent that is in one: the one that it says it is in, if its word on that counts, or else one that an
+// agent whose word counts names it in. Members that don't agree are in the group all the same: they may be the same machines.
+func (w known) counts() map[string]string {
+	groups := map[string]bool{}
+	for a, c := range w.configs {
+		if c != nil && c.Group != "" && !w.quarantined[a] {
+			groups[c.Group] = true
+		}
+	}
+	says, named := map[string]string{}, map[string]string{}
+	for _, g := range slices.Sorted(maps.Keys(groups)) {
+		in, _ := w.claims(g)
+		for _, a := range in {
+			says[a] = g
+			for _, m := range w.configs[a].Members {
+				named[m] = cmpOr(named[m], g)
+			}
+		}
+	}
+	maps.Copy(named, says)
+	return named
 }
 
 // check says what is wrong with the schedules that a change would make, each problem at its schedule, and fills in what
