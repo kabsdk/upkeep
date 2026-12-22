@@ -36,7 +36,7 @@ function page(fetch) {
     fetch, getComputedStyle: () => ({ paddingLeft: "0", paddingRight: "0" }), console, AbortController, Intl, URLSearchParams, TextEncoder, Error, localStorage: none, sessionStorage: none, scrollTo() {},
     AbortSignal: { timeout: (ms) => { limits.push(ms); const c = new AbortController(); setImmediate(() => c.abort(new DOMException("late", "TimeoutError"))); return c.signal; } } });
   const src = fs.readFileSync(__dirname + "/../../internal/server/page/page.js", "utf8").replace(/\nstart\(\);\s*$/, "\n");
-  vm.runInContext(src + "\nglobalThis.P = { nowCard, pastH, runDraw, look, status, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
+  vm.runInContext(src + "\nglobalThis.P = { nowCard, pastH, runDraw, look, status, notesOf, runWhy, PAGES, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
   return { ...ctx.P, ids, limits };
 }
 const a = { name: "a.example.com", status: "online", connected: true }, t = 1.7e12;
@@ -88,6 +88,23 @@ test("the step in which a run was lost isn't marked as passed", () => {
   assert.equal(marks("failed", [part("check"), part("update", { bad: true }), part("undo")]), "ic ok,ic bad,ic ok");
   assert.equal(marks("lost", [part("check"), part("update", { bad: true }), part("undo")]), "ic ok,ic bad,ic warn");
   assert.equal(marks("succeeded", [part("check"), part("update")]), "ic ok,ic ok");
+});
+
+test("an agent outside the group that it names is shown, and the group goes on", () => {
+  const P = page(), out = { ...a, name: "x.example.com", status: "config differs", differs_in: "lb", outside: true }, odd = { ...out, outside: undefined };
+  const lb = { name: "lb", members: [a.name], outside: [{ agent: out.name, group: "lb", members: [a.name, out.name] }] };
+  P.setD({ ...known, agents: [a, out], groups: [lb] });
+  const said = (x) => x.map((n) => n.text).join("\n");
+  assert.match(said(P.notesOf(out)), /It says that it is in group lb, and none of that group's members names it\. It gets no lease there/);
+  assert.doesNotMatch(said(P.notesOf(out)), /have different configs/);
+  assert.match(said(P.notesOf(odd)), /The members of group lb have different configs/);
+  assert.equal(P.status(out)[2], "its group doesn't name it");
+  assert.equal(P.status(odd)[2], "from its group");
+  P.PAGES.group.draw({ group: "lb" }, { going: [], runs: [], sruns: [], configs: new Map() });
+  assert.match(P.ids["x-ban"].text, /^x\.example\.com says that it is in this group, and none of its members names it\..*It says: a\.example\.com, x\.example\.com$/);
+  P.setD({ ...known, groups: [{ ...lb, outside: undefined }] });
+  P.PAGES.group.draw({ group: "lb" }, { going: [], runs: [], sruns: [], configs: new Map() });
+  assert.equal(P.ids["x-ban"].text, "");
 });
 
 test("a server that doesn't answer shows", async () => {

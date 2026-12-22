@@ -42,6 +42,9 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 - **An agent looks every 30 seconds whether the server's certificate has expired,** and not only when it connects.
 - **The alert for the CA's end comes 180 days before,** and not 30, as a new CA has to go to every machine. Take the new `monitoring/alerts.yml`.
 - **A file that was left behind can't give a new key other permissions than its own.**
+- **One machine with a wrong `group` no longer stops another group's schedules.** An agent that says it is in a group whose members don't name
+  it is left out of it. It is shown as *config differs*, the group's own members aren't, and the schedules' warnings, the page and
+  `upkeepctl agents` say why. What a quarantined agent last said of its group counts for nobody. The API has `outside` for it.
 - **After `upkeep-server restore`, every schedule is paused until somebody resumes it.** The server used to start what was due as soon as it
   ran. Whoever was quarantined or paused in the database that is replaced still is, and the restore says who, and when it
   can't know. The page's Activity and the server's journal have it too. If a script of yours restores, it has to resume the schedules.

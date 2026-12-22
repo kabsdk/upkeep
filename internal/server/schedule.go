@@ -62,17 +62,20 @@ type known struct {
 	listed  func(agent string) bool
 	configs map[string]*AgentConfig
 	said    map[string]string
+	// Who is quarantined: what such an agent last said of its group counts for nobody (decision 51).
+	quarantined map[string]bool
 }
 
 // members are group g's members, in their order, or why the server can't tell. Each member has to say itself that it is
-// in the group, with the same members as every other agent that says so: no agent's word counts for another.
+// in the group, with the same members as every other agent whose word on it counts: no agent's word counts for another. One that is
+// quarantined says nothing: it is in the group if the others name it, and its turn is skipped.
 func (w known) members(g string) ([]string, string) {
 	var members []string
 	var first string // the agent whose list the others are held to
-	for _, a := range slices.Sorted(maps.Keys(w.configs)) {
+	in, _ := w.claims(g)
+	for _, a := range in {
 		c := w.configs[a]
 		switch {
-		case c.Group != g:
 		case members == nil:
 			members, first = c.Members, a
 		case !slices.Equal(c.Members, members):
@@ -85,6 +88,7 @@ func (w known) members(g string) ([]string, string) {
 	}
 	for _, m := range members {
 		switch c := w.configs[m]; {
+		case w.quarantined[m]:
 		case c == nil:
 			return nil, fmt.Sprintf("group %s has %s, and the server has nothing of its config%s", g, m, w.why(m))
 		case c.Group != g:
@@ -93,6 +97,33 @@ func (w known) members(g string) ([]string, string) {
 		}
 	}
 	return members, ""
+}
+
+// claims are the agents that say they are in group g, by name: those whose word on it counts, and those outside it, as none of the
+// others that say so names them. So one agent holds up no group that it isn't in (decision 44). If nobody names another one, the server
+// can't tell who is outside, and all count.
+func (w known) claims(g string) (in, outside []string) {
+	var all []string
+	named := map[string]bool{} // by another agent than itself
+	for _, a := range slices.Sorted(maps.Keys(w.configs)) {
+		if c := w.configs[a]; c != nil && c.Group == g && !w.quarantined[a] {
+			all = append(all, a)
+			for _, m := range c.Members {
+				named[m] = named[m] || m != a
+			}
+		}
+	}
+	for _, a := range all {
+		if named[a] {
+			in = append(in, a)
+		} else {
+			outside = append(outside, a)
+		}
+	}
+	if len(in) == 0 {
+		return all, nil
+	}
+	return in, outside
 }
 
 // why is why the server has nothing of an agent's config, after a colon, or nothing if it doesn't know.
@@ -448,6 +479,14 @@ func (w known) warnings(scs []Schedule, loc *time.Location, zone string, now tim
 		say := func(format string, a ...any) { out = append(out, "schedule "+sc.Name+": "+fmt.Sprintf(format, a...)) }
 		for _, n := range notes {
 			say("%s, so its run skips the group", n)
+		}
+		for _, t := range sc.Targets {
+			if g, ok := strings.CutPrefix(t, groupPrefix); ok {
+				if _, outside := w.claims(g); len(outside) > 0 {
+					say("%s %s in group %s, and none of its members names %s, so the schedule leaves %[4]s out", strings.Join(outside, ", "),
+						pick(len(outside) == 1, "says that it is", "say that they are"), g, pick(len(outside) == 1, "it", "them"))
+				}
+			}
 		}
 		var silent, without, local []string
 		start, until := sc.next(now, loc)

@@ -139,6 +139,8 @@ type AgentInfo struct {
 	// While its status is config differs, the group whose members' configs don't all say the same of the group. It may not
 	// be the agent's own group: another member's config may name it.
 	DiffersIn string `json:"differs_in,omitempty"`
+	// Then also whether it is only this agent that differs: it says that it is in that group, and none of the group's members names it.
+	Outside bool `json:"outside,omitempty"`
 	// While it is connected, why the server doesn't know what it says of itself, so that its status is only what the
 	// server knows.
 	StateUnknown string `json:"state_unknown,omitempty"`
@@ -161,6 +163,9 @@ type GroupInfo struct {
 	// When its members' configs don't all agree, each of them, with what its config says. They refuse each other the
 	// lease until their configs agree.
 	Differ []MemberSays `json:"differ,omitempty"`
+	// The agents that say they are in the group, and that none of the others that say so names. They get no lease in it, its schedules
+	// leave them out, and what they say counts for nobody else.
+	Outside []MemberSays `json:"outside,omitempty"`
 }
 
 // MemberSays is what a member's config says of its group: which one it is in, if any, its members, and what they check on
@@ -457,9 +462,13 @@ var (
 func (s *Server) apiAgents(w http.ResponseWriter, _ *http.Request, _ caller) {
 	all := []AgentInfo{}
 	differs := map[string]string{} // each agent in a group whose members disagree, and that group
+	outside := map[string]string{} // each that is outside the group that it says it is in
 	for _, g := range s.groups() {
 		for _, m := range g.Differ {
 			differs[m.Agent] = g.Name
+		}
+		for _, m := range g.Outside {
+			outside[m.Agent] = g.Name
 		}
 	}
 	next := s.sched.nextRuns()
@@ -507,7 +516,8 @@ func (s *Server) apiAgents(w http.ResponseWriter, _ *http.Request, _ caller) {
 			s.log.Warn(fmt.Sprintf("can't read %s's runs", a), "agent", a, "error", err)
 			info.RunsUnknown = "the server can't read them from its database; its journal says why"
 		}
-		s.status(&info, differs[a])
+		s.status(&info, cmpOr(differs[a], outside[a]))
+		info.Outside = info.DiffersIn != "" && differs[a] == ""
 		if c, _ := s.configOf(a); info.Status == "lost" && c == nil && len(latest) == 0 && err == nil && !s.wasHere(a) {
 			info.NeverConnected, info.LostSince = true, 0
 		}
@@ -523,33 +533,46 @@ func (s *Server) apiGroups(w http.ResponseWriter, _ *http.Request, _ caller) {
 
 // groups are the groups that the agents' configs say.
 func (s *Server) groups() []GroupInfo {
-	s.mu.Lock()
+	k := s.view()
 	said := map[string]*AgentConfig{}
 	for _, a := range s.cfg.Agents {
-		if c := s.configs[a]; c != nil {
+		if c := k.configs[a]; c != nil && !k.quarantined[a] { // what a quarantined agent last said counts for no group
 			said[a] = c
 		}
 	}
-	s.mu.Unlock()
 	return groupsOf(s.cfg.Agents, said)
+}
+
+// says is what an agent's config says of its group.
+func (c *AgentConfig) says(agent string) MemberSays {
+	return MemberSays{agent, c.Group, c.Members, c.PeerCheck, c.SharedCheck}
 }
 
 // groupsOf are the groups that the agents' configs say, sorted by name. agents is the server's list, in its order.
 func groupsOf(agents []string, said map[string]*AgentConfig) []GroupInfo {
-	in := map[string][]string{} // each group's agents that say they are in it, in the list's order
+	in := map[string][]string{} // each group's agents whose word on it counts, in the list's order
+	out := map[string][]MemberSays{}
 	var names []string
 	for _, a := range agents {
-		if c := said[a]; c != nil && c.Group != "" {
-			if in[c.Group] == nil {
-				names = append(names, c.Group)
+		c := said[a]
+		if c == nil || c.Group == "" || slices.Contains(names, c.Group) {
+			continue
+		}
+		names = append(names, c.Group)
+		counts, outside := known{configs: said}.claims(c.Group)
+		for _, b := range agents {
+			if slices.Contains(counts, b) {
+				in[c.Group] = append(in[c.Group], b)
 			}
-			in[c.Group] = append(in[c.Group], a)
+		}
+		for _, b := range outside {
+			out[c.Group] = append(out[c.Group], said[b].says(b))
 		}
 	}
 	slices.Sort(names)
 	all := []GroupInfo{}
 	for _, name := range names {
-		g := GroupInfo{Name: name}
+		g := GroupInfo{Name: name, Outside: out[name]}
 		best := 0
 		for _, a := range in[name] {
 			n := 0
@@ -579,7 +602,7 @@ func groupsOf(agents []string, said map[string]*AgentConfig) []GroupInfo {
 			if c == nil {
 				continue // it hasn't said what its config is: the page shows it as lost
 			}
-			says = append(says, MemberSays{a, c.Group, c.Members, c.PeerCheck, c.SharedCheck})
+			says = append(says, c.says(a))
 			if c.Group != name || !slices.Equal(c.Members, g.Members) {
 				differ = true
 			}

@@ -256,7 +256,7 @@ function status(a) {
     case "lost": return a.never_connected ? ["bad", "Never connected", null] : ["bad", "Lost", a.lost_since ? agoH(a.lost_since) : null];
     case "down": return ["bad", "Down", ["rebooting for ", forH(a.down_since)]];
     case "blocked": return ["bad", "Blocked", ["by ", runT(a.blocked[0].run)]];
-    case "config differs": return ["bad", "Config differs", "from its group"];
+    case "config differs": return ["bad", "Config differs", a.outside ? "its group doesn't name it" : "from its group"];
     case "running": { const s = stepNow(a.running); return ["run", "Running", [runT(a.running.run), s ? [": ", s.name, " ", forH(s.from)] : null]]; }
     case "certificate expires": return ["warn", "Certificate", inDays(a.expires.until)];
     case "reboot pending": return ["warn", "Reboot pending", ["since ", agoH(a.reboot.since)]];
@@ -567,7 +567,8 @@ function notesOf(a) {
   if (a.said_at && (a.blocked || a.reboot || a.lease || a.expires)) out.push(h("p", { class: "mu mt" }, "As it said ", agoH(a.said_at), ", before its connection ended:"));
   for (const b of a.blocked || []) out.push(note("bad", h("b", {}, "Blocked", b.since ? " since " + at(b.since) : "", " by "), run(b.run), ": ", b.why, h("br"), "Look at the machine, do what is left, and then run there: ", h("code", {}, "sudo upkeep unblock")));
   if (a.more_blocked) out.push(note("bad", plural(a.more_blocked, "more run") + " blocked it"));
-  if (a.differs_in) out.push(note("bad", h("b", {}, "The members of group ", groupA(a.differs_in), " have different configs."), " None of them can take the lease until they are the same."));
+  if (a.outside) out.push(note("bad", h("b", {}, "It says that it is in group ", groupA(a.differs_in), ", and none of that group's members names it."), " It gets no lease there, and the group's schedules leave it out."));
+  else if (a.differs_in) out.push(note("bad", h("b", {}, "The members of group ", groupA(a.differs_in), " have different configs."), " None of them can take the lease until they are the same."));
   if (a.reboot) out.push(note("warn", h("b", {}, "Reboot pending", a.reboot.since ? " since " + at(a.reboot.since) : "", "."), " Step " + a.reboot.step + " of ", run(a.reboot.run), " asked for it."));
   if (a.expires) out.push(note("warn", h("b", {}, `${certWord[a.expires.use] || a.expires.use} ${inDays(a.expires.until)}`), ", on " + on(a.expires.until)));
   if (a.lease && !a.lease.held && !a.said_at) out.push(note("", "It asks for the group's lease for ", run(a.lease.run), a.lease.waits ? ": " + a.lease.waits : ""));
@@ -1076,9 +1077,9 @@ PAGES.group = {
   draw: (p, d) => {
     const g = D.groups.find((x) => x.name === p.group);
     if (!g) return;
-    put($("x-ban"), g.differ ? note("bad", h("b", {}, "Its members have different group configs."), " None of them can take the lease until they are the same. Each says:",
+    put($("x-ban"), [(g.outside || []).map((m) => note("warn", h("b", {}, agentA(m.agent), " says that it is in this group, and none of its members names it."), " It gets no lease here, and the group's schedules leave it out. It says: " + (m.members || []).join(", "))), g.differ ? note("bad", h("b", {}, "Its members have different group configs."), " None of them can take the lease until they are the same. Each says:",
       h("ul", {}, g.differ.map((m) => h("li", {}, agentA(m.agent), ": ", m.group !== g.name ? h("b", {}, m.group ? "it is in the group " + m.group : "it is in no group") : (m.members || []).join(", ")))),
-      g.differ.some((m) => m.group === g.name && String([m.peer_check, m.shared_check]) !== String([g.differ[0].peer_check, g.differ[0].shared_check])) ? "What they check on each other differs too, and is below." : null) : null);
+      g.differ.some((m) => m.group === g.name && String([m.peer_check, m.shared_check]) !== String([g.differ[0].peer_check, g.differ[0].shared_check])) ? "What they check on each other differs too, and is below." : null) : null]);
     put($("x-now"), nowCard(g, d.going));
     const L = pastRuns(g, d.runs, d.sruns, d.configs);
     const some = L.slice(0, older), byRun = new Map(d.runs.map((r) => [r.agent + "/" + r.run, r])), most = Math.max(...some.map((x) => workOf(x, byRun)));
@@ -1254,6 +1255,7 @@ function runWhy(a, c, j) {
   if (!job) return c?.config ? `Its config has no job ${j}` : "Its config isn't known yet";
   if (!job.remote) return "Only root on the machine may start it, says the agent's config";
   if (job.lease && a.status === "blocked") return "It is blocked";
+  if (job.lease && a.outside) return `None of the members of group ${a.differs_in} names it`;
   return job.lease && a.differs_in ? `The members of group ${a.differs_in} have different configs` : "";
 }
 const runBtn = (a, c, j, label, size) => btn(label, "run", { a: a.name, j }, runWhy(a, c, j), size);

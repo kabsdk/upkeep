@@ -426,7 +426,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <tr><td>Succeeded, reboot pending</td><td>A step asked for a reboot, but the machine couldn't reboot now, or the job has no reboot step left. Or, in a job with a reboot step, an earlier run asked for one, and the machine hasn't rebooted since. The next run that gets to its reboot step tries again</td></tr>
       <tr><td>Nothing to do</td><td>A script exited 11 and ended the run. What was done was put back. In a job with a reboot step, also no reboot is pending</td></tr>
       <tr><td>Deferred</td><td>Not now: a peer is unhealthy, the run can't have the lease (another member has it, doesn't answer, or has another group block), a script exited 12, or the run was held up for too long. What was done was put back</td></tr>
-      <tr><td>Refused</td><td>Not started: no such job, offline or quarantined, another job is running, blocked, <code>remote: false</code> or <a href="#remote-limit"><code>remote_limit</code></a> doesn't let the server start it now, ten runs with the lease began within the hour, or the Upkeep server sees that the group's members have different group blocks</td></tr>
+      <tr><td>Refused</td><td>Not started: no such job, offline or quarantined, another job is running, blocked, <code>remote: false</code> or <a href="#remote-limit"><code>remote_limit</code></a> doesn't let the server start it now, or ten runs with the lease began within the hour</td></tr>
       <tr><td>Aborted</td><td>Stopped by a person, and what was done was put back</td></tr>
       <tr><td>Failed</td><td>A step without the lease failed, or one up to the point of no return could never be started. What was done was put back, and the agent takes other jobs</td></tr>
       <tr><td>Blocked</td><td>A step with the lease failed, so the machine may be down or half changed. Or the machine was put in a group during the run, and nothing checked it. The agent keeps the lease and takes no more jobs that need it until root runs <code>upkeep unblock</code></td></tr>
@@ -601,7 +601,9 @@ revision 8:
       that didn't come back from a cut network. A run whose agent never says that its job has ended can be stopped,
       and then <code>stop-waiting</code> has the server wait for it no more, and the agent counts as lost.</p>
     <p>A group runs only when each member says itself that it is in it, with the same members. If they don't agree, a
-      change that names the group is refused, and a run skips it and says who says what.</p>
+      change that names the group is refused, and a run skips it and says who says what. An agent that says it is in the group, and that
+      none of the group's members names, is left out, and shown as <i>config differs</i>. So one machine with a wrong
+      <code>group</code> stops nobody else's schedules. If two such agents name each other, quarantine one of them.</p>
   </div>
 
   <div class="sub" id="machine">
@@ -1087,7 +1089,8 @@ $ sudo tee /etc/upkeep/sign-in.secret &gt;/dev/null</code></pre>
     <p>If the provider doesn't say it, the page tells you what it said instead, and nothing is changed.</p>
     <p>Each agent has one status, the first that is true: <b>quarantined</b>, <b>lost</b>, or <i>never connected</i> until it has been once, or
       <b>down</b> while it reboots, until its <code>boot_timeout</code> has passed; <b>blocked</b>, with the run and why; <b>config differs</b>, when a group's
-      members don't agree who is in it or what they check on each other, so that none of them gets the lease; <b>running</b>; <b>certificate expires</b>, within 30 days;
+      members don't agree who is in it or what they check on each other, so that none of them gets the lease, or when the agent says it is in
+      a group that doesn't name it; <b>running</b>; <b>certificate expires</b>, within 30 days;
       <b>reboot pending</b>; <b>paused</b>; <b>online</b>. The agent tells the server what only it knows, and the page and
       <code>upkeepctl agents</code> show it beside the status, also who has a group's lease and what the others wait for;
       for one that isn't connected, as it said last. When the server doesn't know what an agent says of itself, as from
@@ -1287,7 +1290,8 @@ $ upkeepctl run ldap01.example.com patch --reason "new kernel"</code></pre>
       <code>upkeep unblock</code>. Its runs count from 1 again. The older ones stay, as <code>patch #1.1</code>.</li>
     <li><b>Somebody has broken into a machine.</b> Whoever has its keys can say yes for it to the others in its group.
       <ol>
-        <li>Quarantine it in the UI, or with <code>upkeepctl agent quarantine</code>, and take its name out of its group's <code>members</code>.</li>
+        <li>Quarantine it in the UI, or with <code>upkeepctl agent quarantine</code>, and take its name out of its group's <code>members</code>.
+          What it last said of a group counts for nobody from then on.</li>
         <li><code>upkeep-ca revoke upkeep-ca MACHINE --key FILE</code> revokes every certificate of it, and commit the
           folder. Then run the three steps of <a href="#certificates">Certificates</a> on every other machine, which
           gives it the new CRL, and restart its agent, which reads the CRL when it starts; the server reads it by itself.

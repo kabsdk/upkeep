@@ -154,6 +154,7 @@ func TestSchedules(t *testing.T) {
 				`{"name":"old.example.com","connected":false},`+
 				`{"name":"d.example.com","connected":false,"status":"down","down_since":946692000000,"said_at":946692000000,`+
 				`"lease":{"run":"patch-7","held":true,"since":946692000000}},`+
+				`{"name":"g2.example.com","connected":true,"status":"config differs","differs_in":"lb","outside":true},`+
 				`{"name":"h.example.com","connected":true,"status":"config differs","differs_in":"lb","reboot":{"run":"patch-5","step":"reboot",`+
 				`"since":0}},`+
 				`{"name":"e.example.com","connected":true,"status":"blocked","blocked":[{"run":"patch-2","why":"step drain failed",`+
@@ -229,6 +230,7 @@ func TestSchedules(t *testing.T) {
 		"e.example.com                            runs unknown (the disk)\n"+
 		"old.example.com                          lost\n"+
 		"d.example.com                            down, rebooting since "+at+"; as it said at "+at+": has the group's lease for patch-7 since "+at+"\n"+
+		"g2.example.com                           config differs: it says that it is in group lb, and none of that group's members names it\n"+
 		"h.example.com                            config differs: group lb's members have different group configs; see upkeepctl config "+
 		"on each; reboot pending for step reboot of patch-5\n"+
 		"e.example.com                            blocked by patch-2 since "+at+": step drain failed (and by 3 more)\n"+

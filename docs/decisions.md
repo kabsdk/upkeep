@@ -1342,11 +1342,18 @@ what the spec left open.
   - **Each member says it itself.** Every agent that says it is in the group must list
     the same members, and every member must say that it is in the group: one agent's
     word counts for no other. Otherwise a change that names the group is refused, and a
-    run skips the group and ends incomplete, saying who says what. So a machine that
-    claims a group it isn't in, by a wrong config or because it was broken into, holds
-    that group's schedule until it is fixed. The message names it, and the lease never
-    involves it, so nothing is less safe. The server can't tell whose list is right, and
-    a group whose members disagree is refused everywhere else too.
+    run skips the group and ends incomplete, saying who says what. The server can't tell
+    whose list is right.
+  - **One agent alone can't hold up a group that it isn't in.** One that says it is in the
+    group, and that none of the others that say so names, is left out: by a wrong config,
+    or because it was broken into. The members need no yes from it, and give it none, so
+    the server does as the lease does. The page, `upkeepctl` and the schedules' warnings show it. Changed on
+    22 December 2026: such a machine held the group's schedules until it was fixed.
+  - **Two that name each other still can,** as two groups with one name do: nothing tells the server which of them
+    is the group. Quarantine one of them, and the other is left out. If only one member of a group is
+    heard, and the others are quarantined, two such agents even have the name: the schedule then
+    asks them for their own job, and the member is shown as outside. That takes two machines, does no harm on any, and
+    a list of groups on the server, which would close it, is a second copy of every config.
 - **At most `at_once` agents at once, and never two members of one group,** whatever
   `at_once` is. The lease would defer the second member anyway, and a deferred agent isn't
   asked again in that run, so without this it would be skipped each time. The lease is
@@ -1615,7 +1622,8 @@ certificates expire. The server keeps it and shows it, on the page, in
 - **Each agent's status,** the first of these that is true: lost or down, blocked, config
   differs, running, certificate expires, reboot pending, online. Config differs is each
   member of a group whose members' configs don't all say the same members, as the group
-  page has it (decision 46): they refuse each other the lease. Certificate expires is a
+  page has it (decision 46): they refuse each other the lease. An agent that says it is in a group
+  whose members don't name it has that status alone. Certificate expires is a
   certificate that ends within 30 days, as the agent's own warning has it; the page and
   `upkeepctl` say so also when another status comes first, so that a blocked agent doesn't
   hide it.
@@ -1871,6 +1879,8 @@ deletes schedules. The API decides on each, as it does for `upkeepctl`.
   other member gets the lease meanwhile, as each needs a yes from all the others, and those pass through the
   server. It isn't a revocation: the machine's certificates stay valid, and are taken again once the quarantine ends,
   unless the CRL has them.
+  - What it last said of its group counts for nobody either. If the others name it, it is a member, whatever it said, and its turn is
+    skipped; if they don't, it isn't one. So a quarantine ends whatever a machine held up by what it said.
   - The agent is told that it is quarantined, and not by whom or why, as somebody else may have its key. Nothing that it
     says counts from that moment, also on a stream that it opened before.
   - Both are kept in the database with who, when and why, and only a person ends them, also after a restart. An

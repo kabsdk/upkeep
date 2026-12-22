@@ -489,6 +489,8 @@ func (c *client) agents(stdout io.Writer) error {
 			state += " since " + stamp(a.LostSince)
 		case a.Status == "down" && a.DownSince > 0:
 			state += ", rebooting since " + stamp(a.DownSince)
+		case a.Status == "config differs" && a.Outside:
+			state += ": it says that it is in group " + a.DiffersIn + ", and none of that group's members names it"
 		case a.Status == "config differs" && a.DiffersIn != "":
 			state += ": group " + a.DiffersIn + "'s members have different group configs; see upkeepctl config on each"
 		}
