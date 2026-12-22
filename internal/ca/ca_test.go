@@ -97,7 +97,7 @@ func TestSignAndRevoke(t *testing.T) {
 		t.Errorf("issued: %v", issued)
 	}
 
-	n, err := ca.Revoke(m, now)
+	n, _, err := ca.Revoke(m, now)
 	if err != nil || n != 2 {
 		t.Fatalf("Revoke = %d, %v", n, err)
 	}
@@ -121,7 +121,7 @@ func TestSignAndRevoke(t *testing.T) {
 		t.Errorf("after the rebuild: %v", err)
 	}
 	other := "ldap02.example.com"
-	if _, err := ca.Revoke(other, now); err == nil {
+	if _, _, err := ca.Revoke(other, now); err == nil {
 		t.Error("revoked a machine that the CA never signed for")
 	}
 
@@ -229,7 +229,7 @@ func TestDirectoryFromGit(t *testing.T) {
 	if err := os.Remove(filepath.Join(dir, "revoked")); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := ca.Revoke(m, now); err != nil || n != 1 {
+	if n, _, err := ca.Revoke(m, now); err != nil || n != 1 {
 		t.Fatalf("Revoke = %d, %v", n, err)
 	}
 	first, err := ca.crl()
@@ -255,7 +255,7 @@ func TestDirectoryFromGit(t *testing.T) {
 	if _, err := ca.Sign(other, []Request{conn2}, false, false, now); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ca.Revoke(other, now); err != nil {
+	if _, _, err := ca.Revoke(other, now); err != nil {
 		t.Fatal(err)
 	}
 	second, err := ca.crl()
@@ -263,8 +263,8 @@ func TestDirectoryFromGit(t *testing.T) {
 		t.Fatalf("%v, %v", second, err)
 	}
 	// Even with crl.pem lost, the next one's number is past it, as it counts seconds.
-	os.Remove(filepath.Join(dir, "crl.pem"))
-	if err := ca.signCRL(now.Add(time.Minute)); err != nil {
+	os.WriteFile(filepath.Join(dir, "crl.pem"), []byte("lost\n"), 0o644)
+	if _, err := ca.SignCRL(now.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	if third, _ := ca.crl(); third.Number.Cmp(second.Number) <= 0 {
@@ -282,13 +282,13 @@ func TestDirectoryFromGit(t *testing.T) {
 		t.Errorf("signed with a link: %v, %v", signed, err)
 	}
 	os.Remove(filepath.Join(dir, "crl.pem"))
-	ca.signCRL(now)
+	ca.signCRL(now, nil)
 	elsewhere := t.TempDir()
 	os.WriteFile(filepath.Join(elsewhere, "connection-1.pem"), []byte("x"), 0o644)
 	if err := os.Symlink(elsewhere, filepath.Join(dir, "issued", "ldap04.example.com")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ca.Revoke("ldap04.example.com", now); err == nil || !strings.Contains(err.Error(), "isn't a directory") {
+	if _, _, err := ca.Revoke("ldap04.example.com", now); err == nil || !strings.Contains(err.Error(), "isn't a directory") {
 		t.Errorf("revoked through a link: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(elsewhere, "connection-1.pem")); err != nil {
@@ -353,7 +353,7 @@ func TestBlockedStrayFiles(t *testing.T) {
 	if _, err := ca.Sign(m, []Request{conn}, false, false, now); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ca.Revoke(m, now); err != nil {
+	if _, _, err := ca.Revoke(m, now); err != nil {
 		t.Fatal(err)
 	}
 	for _, f := range []string{".gitkeep", "connection-1.pem~", "lease-2.pem"} {
@@ -374,14 +374,14 @@ func TestBlockedStrayFiles(t *testing.T) {
 	}
 	os.WriteFile(filepath.Join(dir, "issued", m2, ".gitkeep"), nil, 0o644)
 	os.WriteFile(filepath.Join(dir, "issued", m2, "zz.pem~"), []byte("x"), 0o644)
-	if _, err := ca.Revoke(m2, now); err == nil || !strings.Contains(err.Error(), "Nothing is revoked yet") {
+	if _, _, err := ca.Revoke(m2, now); err == nil || !strings.Contains(err.Error(), "Nothing is revoked yet") {
 		t.Errorf("revoke with a stray file: %v", err)
 	}
 	if left, _ := os.ReadDir(filepath.Join(dir, "issued", m2)); len(left) != 4 {
 		t.Errorf("revoke that stopped moved files: %d left", len(left))
 	}
 	os.Remove(filepath.Join(dir, "issued", m2, "zz.pem~"))
-	if n, err := ca.Revoke(m2, now.Add(time.Minute)); err != nil || n != 2 {
+	if n, _, err := ca.Revoke(m2, now.Add(time.Minute)); err != nil || n != 2 {
 		t.Errorf("revoke with .gitkeep: %d, %v", n, err)
 	}
 	// A link in issued/'s place.

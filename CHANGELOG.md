@@ -38,6 +38,13 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 - **`upkeep-ca revoke` revokes all of a machine's certificates also when a file is damaged,** and stops before it has moved anything if it
   can't go on.
 - **`upkeep-ca sign` says on stderr what it signed,** and signs nothing once the CA has ended. In the CA's last year it says so each time.
+- **`upkeep-ca` no longer loses a revocation when the CA's folder is wrong,** as after a conflict in git, a commit that left a file out, or a
+  `crl.pem` that is missing. It used to go on and say nothing. Now it stops and says what to run. The new `upkeep-ca crl` signs the CRL
+  again, also from both sides of a conflict: leave the file as git left it. `revoke` goes on when a certificate's file is damaged, and says so
+  when it revoked nothing new. Only one `upkeep-ca` works in the folder at a time. Your folder may have such a fault already: the next `sign` says so.
+- **`upkeep-ca sign` signs a key for one machine and one use only,** and nothing once the CA has ended. The agent of a machine that was copied or
+  renamed says which files to delete, so that it makes new keys. `sign` says on stderr what it signed, and in the CA's last year when the CA
+  ends. If nothing was due it says nothing there.
 - **`upkeepctl` can tell that the server's certificate was revoked.** Copy the CA's `crl.pem` to `~/.config/upkeep`, beside `ca.pem`, and again
   after somebody broke into the server: `upkeepctl` then sends nothing to that machine. Without the file it works as before.
 - **An older CRL no longer takes a newer one's place.** The running server keeps the one it has and says so in its journal, and

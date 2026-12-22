@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/kabsdk/upkeep/internal/ca"
 	"github.com/kabsdk/upkeep/internal/identity"
@@ -22,13 +24,13 @@ const usage = `Usage:
       check and sign what MACHINE asks for, as "upkeep-agent certificates --requests" printed it on MACHINE, or
       "upkeep-server certificates --requests" with --server; prints that with the CA and its CRL, for
       "certificates --install" on MACHINE. --rebuilt: MACHINE was revoked and has been rebuilt since. On stderr it says
-      what it signed, and how much the CRL revokes
+      what it signed, if anything, and in the CA's last year when the CA ends
   upkeep-ca revoke DIR MACHINE --key FILE
       revoke every certificate signed for MACHINE, sign DIR/crl.pem again, and sign nothing more for MACHINE until
       it has been rebuilt. Every other machine gets the new CRL with the next sign and certificates --install
   upkeep-ca crl DIR --key FILE
-      sign DIR/crl.pem again, with every certificate in DIR/revoked: when sign says that it leaves some out, as after
-      a conflict in git
+      sign DIR/crl.pem again, with all that it revokes and all that is in DIR/revoked: when sign says so, as after a
+      conflict in git. Leave the conflict in crl.pem: this takes both sides
   upkeep-ca version
 
 It exits 0 when it did it, 1 when it refused, and 2 when it was called wrongly or couldn't read stdin.
@@ -68,7 +70,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, now time.Time
 		return 2
 	}
 	fail := func(err error) int {
-		fmt.Fprintf(stderr, "upkeep-ca %s: %v\n", args[0], err)
+		fmt.Fprintf(stderr, "upkeep-ca %s: %s\n", args[0], oneLine(err.Error()))
 		return 1
 	}
 	switch args[0] {
@@ -97,18 +99,26 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, now time.Time
 		"renewal, and restart its agent."
 	switch args[0] {
 	case "revoke":
-		n, err := c.Revoke(pos[1], now)
+		n, odd, err := c.Revoke(pos[1], now)
 		if err != nil {
 			return fail(err)
 		}
-		fmt.Fprintf(stdout, "Revoked %s of %s. Commit all of %s. %s\n", certs(n), pos[1], pos[0], give)
+		for _, why := range odd {
+			fmt.Fprintf(stderr, "upkeep-ca revoke: %s. The number in its name is revoked all the same.\n", oneLine(why.Error()))
+		}
+		if n == 0 {
+			fmt.Fprintf(stdout, "Nothing new was revoked: %[1]s/crl.pem had every certificate of %[2]s that is in %[1]s already, and is signed "+
+				"again. If %[2]s has had a certificate since, %[1]s isn't up to date: take the one that is, and revoke again.\n", pos[0], pos[1])
+			return 0
+		}
+		fmt.Fprintf(stdout, "Revoked %s of %s. Commit all of %s, new files too. %s\n", certs(n), pos[1], pos[0], give)
 		return 0
 	case "crl":
-		n, err := c.SignCRL(now)
+		r, err := c.SignCRL(now)
 		if err != nil {
 			return fail(err)
 		}
-		fmt.Fprintf(stdout, "Signed %s/crl.pem again. It revokes %s that it left out. Commit it. %s\n", pos[0], certs(n), give)
+		fmt.Fprintf(stdout, "Signed %s/crl.pem again. %s Commit it. %s\n", pos[0], resigned(r), give)
 		return 0
 	}
 	var reqs []ca.Request
@@ -138,13 +148,39 @@ func certs(n int) string {
 	return fmt.Sprintf("%d certificates", n)
 }
 
-// told says on stderr what was signed for the machine, and in the CA's last year that it ends.
+// resigned says what the new CRL has that the one before it hadn't.
+func resigned(r *ca.Resigned) string {
+	switch {
+	case r.Before == 0:
+		return fmt.Sprintf("There was none before it: it revokes %s, all that is in revoked, and nothing else.", certs(r.Revokes))
+	case r.Before > 1:
+		return fmt.Sprintf("It revokes %s: all that each side of the conflict did, and all that is in revoked.", certs(r.Revokes))
+	case r.LeftOut == 0:
+		return "The one before left nothing out."
+	}
+	return fmt.Sprintf("The one before left out %s, and this one revokes %s too.", certs(r.LeftOut),
+		map[bool]string{true: "it", false: "them"}[r.LeftOut == 1])
+}
+
+// oneLine is an error for the terminal, which may have a name or a text from a file in it: one line, and a ? for each
+// character that isn't shown as itself.
+func oneLine(s string) string {
+	return strings.Map(func(c rune) rune {
+		if unicode.IsGraphic(c) {
+			return c
+		}
+		return '?'
+	}, s)
+}
+
+// told says on stderr what was signed for the machine, and in the CA's last year that it ends. Else it says nothing: most
+// days nothing is due, and a timer may send what it says to somebody.
 func told(stderr io.Writer, dir, machine string, signed *ca.Signed, now time.Time) error {
 	from, err := signed.Trust(nil)
 	if err != nil {
 		return err
 	}
-	what := "Nothing to sign for " + machine
+	what := ""
 	for i, s := range signed.Certificates {
 		c, err := identity.ReadCertificate([]byte(s.Certificate))
 		if err != nil {
@@ -156,10 +192,9 @@ func told(stderr io.Writer, dir, machine string, signed *ca.Signed, now time.Tim
 		what += fmt.Sprintf("%s for %s, number %v, good until %s", map[bool]string{true: ":", false: ","}[i == 0], s.Use, c.SerialNumber,
 			c.NotAfter.Local().Format(time.DateOnly))
 	}
-	if len(signed.Certificates) > 0 {
-		what += ". Commit all of " + dir
+	if what != "" {
+		fmt.Fprintf(stderr, "%s. Commit all of %s, new files too. The CRL that comes with it revokes %s.\n", what, dir, certs(from.Revoked()))
 	}
-	fmt.Fprintf(stderr, "%s. The CRL that comes with it revokes %s.\n", what, certs(from.Revoked()))
 	if from.Until().Before(now.AddDate(1, 0, 0)) {
 		fmt.Fprintf(stderr, "The CA itself ends on %s, and no certificate is good for longer. Replace it before its last 60 days, on "+
 			"every machine: see \"Replacing the CA\" in Upkeep's documentation.\n", from.Until().Local().Format(time.DateOnly))

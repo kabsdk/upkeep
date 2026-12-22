@@ -966,9 +966,22 @@ is gone, and the checks that the role made are in Upkeep now.
     from then on, and an empty file could come from a full disk.
   - **A machine that asks for nothing gets the CRL all the same,** if that is complete: a
     folder that needs a repair doesn't hold up a revocation on its way to the others.
+  - **Both sides of a conflict in `crl.pem` count.** `upkeep-ca crl` first asked for the file as
+    one side had it. If that was the side without the revocation, and `git commit -a` had left
+    its file out, then it was in neither place, and nothing said so.
+  - **A `crl.pem` that is missing is never taken for an empty one,** unless the CA has signed
+    nothing yet, or somebody has written `lost` in it, as for a certificate.
+- **One `upkeep-ca` at a time.** `sign` could read the folder, `revoke` move the machine's
+  certificates, and `sign` then write one more, which stayed good. The directory itself is
+  locked, not a file in it, which git would see. A folder on a network disk that can't lock is
+  refused: the way out is a copy on a local disk, and going on without a lock would be silent.
+- **What the folder's files are called is shown quoted,** and a name that isn't a machine's is
+  refused, as whoever can push to the folder chooses it, and some go into a command to paste.
 - **A revocation goes by the number in a file's name.** That is all that a CRL needs, so a
-  damaged file doesn't stop it. A file with another machine's certificate in it revokes the
-  one in its name, and not that machine.
+  damaged file doesn't stop it. A file with another machine's certificate in it, or another
+  CA's, revokes the one in its name, and not that machine. `revoke` says so, and `sign` waits
+  until it is repaired. Another CA's stopped `revoke` at first, as a sign of the wrong folder,
+  but the key is checked against `ca.pem` before, and a revocation shouldn't wait.
 - **A key is signed for one machine and one use** (added with the above). A virtual machine
   that was copied after Upkeep was set up went on with the first one's keys, and each could
   speak for the other. The agent doesn't delete them itself: the copy has the first one's

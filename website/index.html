@@ -865,15 +865,27 @@ ldap01$ sudo systemctl restart upkeep-agent</code></pre>
       couldn't read its input or config.
       <code>sudo upkeep-agent certificates</code> shows the CA, what it has revoked, and until when each certificate is
       good.</p>
-    <p><b>If <code>sign</code> says that something in the folder is missing or damaged,</b> as after a conflict in git or a commit that left a file out,
-      do what it says. For a CRL that leaves out a revocation that is <code>upkeep-ca crl upkeep-ca --key ~/upkeep-ca.key</code>, which signs it again
-      with everything in <code>revoked/</code>. For a certificate's file, take it back from git. Until then no certificate is signed.</p>
+    <p><b>If <code>upkeep-ca</code> says that something in the folder is missing or damaged,</b> as after a conflict in git or a commit that left a
+      file out, do what it says. Until then no certificate is signed:</p>
+    <ul>
+      <li><b>A conflict in <code>crl.pem</code>,</b> as when two people revoked on two branches: leave the file as git left it, and run
+        <code>upkeep-ca crl upkeep-ca --key ~/upkeep-ca.key</code>. It signs the CRL again with what both sides revoke. Don't take one side by
+        hand: that can lose a revocation. The same command helps when the CRL leaves out something that is in <code>revoked/</code>.</li>
+      <li><b><code>crl.pem</code> is missing:</b> take the newest one from git, or <code>/etc/upkeep/tls/crl.pem</code> from the Upkeep
+        server.</li>
+      <li><b>A certificate's file is missing or damaged:</b> take it back from git.</li>
+      <li><b>Gone for good:</b> write the word <code>lost</code> in that file, as the message shows. For <code>crl.pem</code>, then run
+        <code>upkeep-ca crl</code>: what isn't in <code>revoked/</code> is revoked no more.</li>
+    </ul>
+    <p>Only one <code>upkeep-ca</code> at a time works in the folder, and another one waits for it. A network disk that can't lock is refused:
+      use a copy of the folder on a local one.</p>
     <p><b>Copying a machine.</b> Each machine needs keys of its own, so make a copy or a template before you set Upkeep up. In a copy
       that has it already, stop the agent, give <code>agent_name</code> the new name, and delete everything in <code>/etc/upkeep/tls</code>
       and <code>/var/lib/upkeep</code>: then it is a new machine. The agent and <code>upkeep-ca</code> refuse to go on with
       another machine's keys. A machine that was renamed only needs new keys: they say which files to delete.</p>
     <p><b>Revoking.</b> <code>upkeep-ca revoke upkeep-ca MACHINE --key FILE</code> revokes every certificate of that
-      machine, and signs nothing more for it until it has been rebuilt: then sign with <code>--rebuilt</code>. Run the
+      machine, and signs nothing more for it until it has been rebuilt: then sign with <code>--rebuilt</code>. If it says that nothing new was
+      revoked, and the machine has had a certificate since, your folder isn't up to date. Run the
       three steps on every other machine to give it the new CRL, and restart its agent. The server reads it again by
       itself. It never takes an older CRL in place of a newer one while it runs: its journal says so, and what to do.</p>
     <p id="replace-ca"><b>Replacing the CA.</b> Its certificate is good for ten years. Replace it before the last 60 days, or
