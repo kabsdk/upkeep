@@ -1050,14 +1050,17 @@ $ sudo tee /etc/upkeep/sign-in.secret &gt;/dev/null</code></pre>
       example: <code>upkeepctl</code> doesn't follow one, as its token would go along. With <code>people.tls</code>, <code>upkeepctl</code> checks the port with the system's CAs: leave
       <code>~/.config/upkeep/ca.pem</code> out, or it refuses the server and says so.</p>
     <p>The server checks the provider's certificate with the system's CAs. <code>issuer</code> is the provider's
-      address exactly as it names itself, to the last slash. The groups are in the claim <code>groups</code>, unless
+      address exactly as it names itself, to the last slash. Every address that the provider names for itself has to be
+      <code>https</code> too: behind a proxy it may have to be told so. The groups are in the claim <code>groups</code>, unless
       <code>groups_claim</code> names another. Somebody in none of the groups can't sign in, and the page says which
       groups the provider said they are in. <code>check-config</code> and the server's log at start say whether people
       can sign in. The page shows the agents, their jobs, facts and config, each run's output, live, the groups, the schedules
       and what happened, with a search from everywhere (<code>/</code>), also in the output of old runs. Each agent's
       config file is there as it is on the machine, for everybody who can sign in, so put no secret in it. A session lasts 12 hours, and a restarted server signs everybody out.</p>
-    <p>The role is read when somebody signs in, and a session keeps it until it ends. When you take somebody out of a group at the
-      provider who mustn't change anything from now on, take their API tokens out of <code>server.yaml</code>, and restart the server, outside your schedules' windows:
+    <p>The role is read when somebody signs in, and a session keeps it. When the provider then gives the same person another role, or
+      none, at any sign-in or second factor, their other sessions end, <code>upkeepctl</code>'s too. So a change of somebody's groups
+      counts from their next sign-in. When you take somebody out of a group at the provider who mustn't change anything from now on, take
+      their API tokens out of <code>server.yaml</code>, and restart the server, outside your schedules' windows:
       <code>sudo systemctl restart upkeep-server</code>.</p>
     <p id="second-factor"><b>A second factor for changes.</b> The page has buttons to run and abort jobs, pause agents and change the
       schedules, and for admins to quarantine an agent. They work once <code>server.yaml</code> says how your provider asks
@@ -1078,7 +1081,7 @@ $ sudo tee /etc/upkeep/sign-in.secret &gt;/dev/null</code></pre>
       ID token that there was a second factor: <code>mfa</code> in <code>amr</code>, or in <code>acr</code> the value that you
       give in <code>acr</code>, which the server also asks for.</p>
     <ul>
-      <li><b>Your provider decides by client,</b> as Authelia does: register a second client with the same redirect URI, the same scopes,
+      <li><b>Your provider decides by client,</b> as Authelia does: register a second client with the same redirect URI, the same groups and scopes,
         <code>openid profile email groups</code>, and a policy of two factors, name it in <code>client_id</code>, and put its secret in
         <code>/etc/upkeep/second-factor.secret</code>, made the same way as <code>sign-in.secret</code> above, or in the file that
         <code>client_secret_file</code> names.</li>

@@ -1491,6 +1491,12 @@ with its output, live while it runs. It changes nothing yet.
     that visitors can't make the server ask the provider again and again. The log says
     whether the issuer differs from what the provider calls itself, or what it answered,
     in short; a visitor only reads that the server can't use the provider now.
+  - **Every address of the provider has to be `https`,** as the issuer has: the ones in its discovery document, and where they
+    redirect to. A provider behind a proxy may name `http://` addresses by mistake, and sign-ins would work, with the client's secret
+    and the keys that prove who somebody is in the clear. Nobody can sign in then, and the log says which address it is.
+  - **Only eight sign-ins ask the provider at once,** the others wait their turn for up to ten seconds, and a sign-in on its way comes back
+    once. Somebody who isn't signed in could otherwise have the server ask the provider without end, until that one shuts Upkeep out. The states that
+    came back are remembered for their ten minutes, at most 10,000: past that the oldest is forgotten, and nobody is shut out.
   - **Why nothing is kept for a sign-in on its way:** whoever reaches the port could
     otherwise fill that memory, and shut out everybody's sign-in. The browser's cookie
     (`__Host-upkeep-sign-in`) has the state, when it ends and where on the page it goes
@@ -1513,6 +1519,14 @@ with its output, live while it runs. It changes nothing yet.
   random cookie (`__Host-upkeep`: Secure, HttpOnly, SameSite=Lax). A restarted server
   signs everybody out. Signing out ends the session at once, and a run followed with it
   stops within 30 seconds; so does one followed with an API token when the token expires.
+  - **A session's role is what the provider last said.** Added on 22 December 2026, after the security review. When the provider confirms the
+    same person with another role, or none, at a sign-in or a second factor in any browser, their sessions with the older role end,
+    `upkeepctl`'s too. Before, the server went on for up to 12 hours with a role that it had just been told was gone. Somebody who doesn't
+    sign in again keeps their role until the session ends; a restart of the server ends it at once.
+  - **A request is looked at again once its body is there.** The body has ten seconds. Before, a change could be held open and done
+    under the name of somebody who had signed out since.
+  - **Another site can't end a session** by sending the browser to `/sign-in`, where a provider that remembers the person would have
+    sent them straight back to a new one, without the second factor.
 - **A certificate that browsers can check.** The people port shows the server's own
   certificate unless `people.tls` names another and its key, such as one from the
   organisation's web CA; the server reads them again when they change, so a renewal needs
@@ -2047,7 +2061,7 @@ Decided by Claude, 21 December 2026, as the owner asked. It answers open questio
 - **It can do what the person can on the page, and no more:** the same name, role and end. A code takes the second factor that a
   change takes, and on a server without one `upkeepctl` can only look, as the page can.
 - **It ends with the page's session that it came from,** at the latest after its 12 hours, or when the person signs out there or signs
-  in again. One sign-out ends all of it, and nothing that somebody planted through the page lives on after that. Only a second
+  in again, or when a sign-in anywhere says that their role is another. One sign-out ends all of it, and nothing that somebody planted through the page lives on after that. Only a second
   factor for the same role carries on the session that there is: otherwise `upkeepctl` could do what the page can't any more.
 - **The code** has 60 random bits, works once and for two minutes, and a new one replaces it. The server keeps none for somebody
   who isn't signed in. `upkeepctl` reads it from stdin: an argument would be in the shell's history, and visible to others on

@@ -45,6 +45,8 @@ const (
 	providerWait  = 10 * time.Second // for each request to the provider
 	providerSays  = 1 << 20          // the most of an answer from the provider that the server reads
 	providerAgain = 10 * time.Second // how long a discovery that failed stands before the server tries again
+	atOnce        = 8                // sign-ins that ask the provider at the same time; the others wait for their turn
+	maxCameBack   = 10000            // sign-ins that came back from the provider and are remembered, so that none does twice
 )
 
 // signIn keeps the sessions.
@@ -65,6 +67,10 @@ type signIn struct {
 	failedAt time.Time
 	sessions map[[32]byte]person  // by the SHA-256 of the cookie's value, or of what upkeepctl sends
 	codes    map[[32]byte]cliCode // for upkeepctl, by their SHA-256
+	back     map[string]bool      // the states of the sign-ins that came back from the provider within pendingFor, and
+	order    []onTheWay           // the same, the first first
+
+	asking chan struct{} // has one for each sign-in that asks the provider now
 }
 
 // person is somebody signed in: by the provider's subject, which never changes, and the name that the audit log says.
@@ -79,13 +85,37 @@ func newSignIn(cfg *SignIn, secret, second string, log *slog.Logger, now func() 
 	key := make([]byte, 32)
 	rand.Read(key)
 	return &signIn{cfg: cfg, secret: secret, second: second, log: log, now: now, client: &http.Client{Timeout: providerWait}, key: key,
-		sessions: map[[32]byte]person{}, codes: map[[32]byte]cliCode{}}
+		sessions: map[[32]byte]person{}, codes: map[[32]byte]cliCode{}, back: map[string]bool{}, asking: make(chan struct{}, atOnce)}
 }
 
-// capped reads at most providerSays of each answer, so that a provider can't fill the server's memory or its log.
+// first says whether a sign-in on its way comes back from the provider for the first time. Without that, somebody who isn't signed
+// in could have one sign-in make the server ask the provider without end. The provider takes a code once anyway.
+func (in *signIn) first(o onTheWay) bool {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	if in.back[o.state] {
+		return false
+	}
+	for len(in.order) > 0 && (len(in.order) >= maxCameBack || !in.now().Before(in.order[0].until)) {
+		delete(in.back, in.order[0].state)
+		in.order = in.order[1:]
+	}
+	in.back[o.state] = true
+	in.order = append(in.order, o)
+	return true
+}
+
+// capped asks only over HTTPS, also where a redirect leads, and reads at most providerSays of each answer, so that a provider
+// can't fill the server's memory or its log.
 type capped struct{ http.RoundTripper }
 
 func (c capped) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Scheme != "https" {
+		if r.Body != nil {
+			r.Body.Close()
+		}
+		return nil, fmt.Errorf("%s isn't https", short(r.URL.Redacted()))
+	}
 	resp, err := c.RoundTripper.RoundTrip(r)
 	if err == nil {
 		resp.Body = struct {
@@ -118,6 +148,10 @@ func (in *signIn) discover(ctx context.Context) (*oidc.Provider, error) {
 	}
 	// The key set that the provider keeps uses the client of this context, and not its end.
 	p, err := oidc.NewProvider(oidc.ClientContext(context.WithoutCancel(ctx), in.http()), in.cfg.Issuer)
+	plain := ""
+	if err == nil {
+		plain = withoutTLS(p)
+	}
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	if err != nil {
@@ -128,11 +162,35 @@ func (in *signIn) discover(ctx context.Context) (*oidc.Provider, error) {
 			err = fmt.Errorf("its discovery document, %s/.well-known/openid-configuration, can't be read: %s",
 				strings.TrimSuffix(in.cfg.Issuer, "/"), brief(err.Error()))
 		}
+	} else if plain != "" {
+		err = fmt.Errorf("its discovery document names %s, which isn't https: the client's secret, or who somebody is, would pass in the clear. "+
+			"Behind a proxy, a provider often has to be told that it is reached by https", plain)
+	}
+	if err != nil {
 		in.failed, in.failedAt = err, in.now()
 		return nil, err
 	}
 	in.provider, in.failed = p, nil
 	return p, nil
+}
+
+// withoutTLS is the first address that the provider's discovery document names and that isn't https, if there is one: where the
+// browser is sent, and where the server asks for the token, the keys and the user info.
+func withoutTLS(p *oidc.Provider) string {
+	var doc struct {
+		Auth  string `json:"authorization_endpoint"`
+		Token string `json:"token_endpoint"`
+		Keys  string `json:"jwks_uri"`
+		Info  string `json:"userinfo_endpoint"`
+	}
+	p.Claims(&doc) // it has been read as this once already
+	for _, at := range []struct{ key, url string }{{"authorization_endpoint", doc.Auth}, {"token_endpoint", doc.Token}, {"jwks_uri", doc.Keys},
+		{"userinfo_endpoint", doc.Info}} {
+		if u, err := url.Parse(at.url); at.url != "" && (err != nil || u.Scheme != "https") {
+			return at.key + " " + short(at.url)
+		}
+	}
+	return ""
 }
 
 // known is the provider, once its discovery document has been read, or why it couldn't be, while that stands.
@@ -254,6 +312,12 @@ func (in *signIn) start(w http.ResponseWriter, r *http.Request) {
 	if !goodRoute(to) {
 		to = "/"
 	}
+	// Another site can send the browser here. A provider that remembers its person would send it straight back, and the new session
+	// would take the place of the one that there is, with its second factor and with upkeepctl's. So that one goes on.
+	if site := r.Header.Get("Sec-Fetch-Site"); signedIn && (site == "cross-site" || site == "same-site") {
+		http.Redirect(w, r, "/#"+to, http.StatusFound)
+		return
+	}
 	if u, err := url.Parse(in.cfg.URL); err == nil && !sameHost(r.Host, u) && r.URL.Query().Get("moved") == "" {
 		// Once only: a proxy in front may give another name than the browser's, and the cookie is the browser's.
 		q := url.Values{"to": {to}, "moved": {"1"}}
@@ -323,13 +387,45 @@ func (in *signIn) done(w http.ResponseWriter, r *http.Request) {
 		refuse("the provider said %s", short(strings.TrimSpace(e+" "+q.Get("error_description"))))
 		return
 	}
-	who, err := in.exchange(r.Context(), q.Get("code"), o)
+	if !in.first(o) {
+		refuse("it has come back from the provider once already; sign in again")
+		return
+	}
+	select {
+	case in.asking <- struct{}{}:
+	case <-time.After(providerWait):
+		refuse("the provider is slow to answer, or many sign in at once; try again in a moment")
+		return
+	case <-r.Context().Done():
+		return
+	}
+	who, err := func() (signedIn, error) {
+		defer func() { <-in.asking }()
+		return in.exchange(r.Context(), q.Get("code"), o)
+	}()
 	if err != nil {
 		refuse("%v", err)
 		return
 	}
 	if in.tokens[who.name] { // the audit log says by whom, and has to mean one of the two
 		who.name += " (signed in)"
+	}
+	was, key, signedIn := in.session(r)
+	// What the provider says now goes for every session of this person: one with another role was for groups that they
+	// are no longer in. It goes whatever becomes of this sign-in.
+	in.mu.Lock()
+	others, own := in.otherRoles(who.sub, who.role, key)
+	in.mu.Unlock()
+	if others > 0 {
+		now, sessions := "has no role", "sessions"
+		if who.role != "" {
+			now = "is " + article(who.role)
+		}
+		if others == 1 {
+			sessions = "session"
+		}
+		in.log.Info(fmt.Sprintf("ended %d %s of %s with another role: by the provider's groups, %s now %s", others, sessions, who.name, who.name, now),
+			"person", who.name, "sub", who.sub, "role", who.role, "from", r.RemoteAddr)
 	}
 	if who.role == "" {
 		in.log.Warn(fmt.Sprintf("refused a sign-in: %s is in none of the groups that people.sign_in.roles gives a role", who.name),
@@ -339,8 +435,10 @@ func (in *signIn) done(w http.ResponseWriter, r *http.Request) {
 			"people.sign_in.roles in its server.yaml.")
 		return
 	}
-	was, key, signedIn := in.session(r)
 	if o.second {
+		if own && !who.strong {
+			what = "Nothing was changed, and your session has ended, as you are " + article(who.role) + " now. Sign in again: "
+		}
 		switch {
 		case !signedIn:
 			refuse("your session ended meanwhile; sign in again")
@@ -358,7 +456,7 @@ func (in *signIn) done(w http.ResponseWriter, r *http.Request) {
 	now := in.now()
 	p := person{sub: who.sub, name: who.name, role: who.role, made: now, until: now.Add(sessionFor), strong: who.strong}
 	in.mu.Lock()
-	if _, still := in.sessions[key]; o.second && !still {
+	if _, still := in.sessions[key]; o.second && !still && !own { // its own role's end is no end: the new session has the new role
 		in.mu.Unlock()
 		refuse("your session ended meanwhile; sign in again")
 		return
@@ -439,6 +537,19 @@ func (in *signIn) make(key [32]byte, p person) (ended string) {
 	}
 	in.sessions[key] = p
 	return ended
+}
+
+// otherRoles ends the sessions that give this person another role than they have now, upkeepctl's too, and all of them
+// when they have none. It says how many, and whether the session with this key was one. in.mu is held.
+func (in *signIn) otherRoles(sub, role string, key [32]byte) (ended int, own bool) {
+	for k, s := range in.sessions {
+		if s.sub == sub && s.role != role {
+			delete(in.sessions, k)
+			ended++
+			own = own || k == key
+		}
+	}
+	return ended, own
 }
 
 // signedIn is who the provider says somebody is, and the role that server.yaml gives their groups, if any.

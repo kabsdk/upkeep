@@ -1882,7 +1882,7 @@ or can't be read.
   | Agent port, 8443 | agents | a client certificate from the Upkeep CA, for a name in the list of agents |
   | People port, 443 | people in a browser | OIDC as viewer, operator or admin; for changes, the provider's word in the ID token that there was a second factor |
   | People port, 443 | `upkeepctl` and scripts | an API token with a role and an expiry; its SHA-256 is in `server.yaml` |
-  | People port, 443 | `upkeepctl`, for a person | a session of its own, for a code that the page showed that person; it has their name and role, and ends with the page's: when they sign out there, or sign in again |
+  | People port, 443 | `upkeepctl`, for a person | a session of its own, for a code that the page showed that person; it has their name and role, and ends with the page's: when they sign out there, sign in again, or get another role |
   | Local socket | root | the caller's user ID; on the server, the break-glass way in |
   | The agent's socket for `upkeep-connect` | that service | the caller's user ID |
 
@@ -1897,7 +1897,12 @@ or can't be read.
     for a sign-in on its way: the browser's cookie has it, under an HMAC. A
     session lives in the server's memory for 12 hours at most, 20 for one
     person. Signing out ends it, and the runs it
-    follows. A restarted server signs everybody out. Browsers should see a
+    follows. When the provider confirms the same person with another role or none, at a
+    sign-in or a second factor, their sessions with the older role end. A request whose
+    body comes after its caller's session has ended changes nothing. A restarted server
+    signs everybody out. The server asks the provider only over HTTPS, for eight sign-ins at a
+    time, and each sign-in comes back once. Another site that sends the browser to
+    `/sign-in` leaves the session that there is as it is. Browsers should see a
     certificate that they can check, from `people.tls` or a proxy in front;
     nobody adds the Upkeep CA to a browser, as it isn't limited to some names.
   - **The second factor** ([decision 51](decisions.md)). A session **can only look**

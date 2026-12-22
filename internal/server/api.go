@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
@@ -63,6 +64,13 @@ const (
 	// Of every agent together. It is enough to find a run of the last weeks, and small enough to look at often.
 	allRunsLimit = 300
 	msgsPage     = 1000
+	msgsWrite    = 50 // so many of a page are written at a time, each time within writeWait
+)
+
+// How long the server waits for the body of a request, and for a reader who doesn't take what they asked for. Variables for tests.
+var (
+	bodyWait  = 10 * time.Second
+	writeWait = time.Minute
 )
 
 // following counts the runs that each token follows now.
@@ -333,8 +341,40 @@ func (s *Server) allow(role string, h handler) http.HandlerFunc {
 		if roles[role] > roles["viewer"] { // who it is, whole: what is done says only the name
 			who.log(s.log, r)
 		}
+		if r.ContentLength != 0 && !s.body(w, r, who) {
+			return
+		}
 		h(w, r, who)
 	}
+}
+
+// body reads the request's body for the handler, within bodyWait, and looks once more whether the caller may still ask: the body
+// may come long after the head, which is when they were looked at. Otherwise a change that was held open would be done under the
+// name of somebody who has signed out. It answers if the request goes no further.
+func (s *Server) body(w http.ResponseWriter, r *http.Request, who caller) bool {
+	// Not http.Server's ReadTimeout, which would end a run that is followed too; and it is taken off again for the same reason.
+	limit := http.NewResponseController(w)
+	limit.SetReadDeadline(time.Now().Add(bodyWait))
+	all, err := io.ReadAll(io.LimitReader(r.Body, apiDocument+1))
+	if err != nil {
+		fail(w, http.StatusRequestTimeout, fmt.Sprintf("the request's body didn't come whole within %s", bodyWait))
+		return false
+	}
+	if len(all) > apiDocument {
+		fail(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("the request's body is longer than %d bytes", apiDocument))
+		return false
+	}
+	limit.SetReadDeadline(time.Time{})
+	r.Body = io.NopCloser(bytes.NewReader(all))
+	if !s.stillGood(who) {
+		s.log.Warn(fmt.Sprintf("%s %s of %s wasn't done: their token or sign-in ended before the whole request was here", r.Method, r.URL.Path, who.name),
+			who.kind(), who.name, "from", r.RemoteAddr)
+		w.Header().Set("WWW-Authenticate", `Bearer realm="upkeep"`)
+		reply(w, http.StatusUnauthorized, map[string]any{"error": "your token or sign-in ended before the whole request was here, so nothing was done",
+			"sign_in": s.in != nil})
+		return false
+	}
+	return true
 }
 
 // article is a role with its article.
@@ -775,12 +815,17 @@ func (s *Server) apiMessages(w http.ResponseWriter, r *http.Request, who caller)
 	}
 	enc := json.NewEncoder(w)
 	flusher, _ := w.(http.Flusher)
+	limit := http.NewResponseController(w)
 	wrote := false
 	for since := s.now(); ; {
 		woken, done := s.news.wait(a, run) // before the reads, so that nothing stored in between is missed
 		info, found, err := s.store.Run(a, run)
 		ended := info.Result != "" // before the messages, so that they have its end
 		for err == nil && found {
+			if ctx.Err() != nil || !s.stillGood(who) {
+				done()
+				return
+			}
 			var page []Numbered
 			if page, err = s.store.Messages(a, run, from, msgsPage); err != nil || len(page) == 0 {
 				break
@@ -789,8 +834,14 @@ func (s *Server) apiMessages(w http.ResponseWriter, r *http.Request, who caller)
 				w.Header().Set("Content-Type", "application/x-ndjson")
 				wrote = true
 			}
-			for _, m := range page {
-				enc.Encode(asMsg(m))
+			for some := range slices.Chunk(page, msgsWrite) {
+				limit.SetWriteDeadline(time.Now().Add(writeWait))
+				for _, m := range some {
+					if enc.Encode(asMsg(m)) != nil { // the reader has gone, or doesn't read
+						done()
+						return
+					}
+				}
 			}
 			from = page[len(page)-1].N + 1
 		}
@@ -815,7 +866,9 @@ func (s *Server) apiMessages(w http.ResponseWriter, r *http.Request, who caller)
 			wrote = true
 		}
 		if wrote && flusher != nil {
+			limit.SetWriteDeadline(time.Now().Add(writeWait))
 			flusher.Flush()
+			limit.SetWriteDeadline(time.Time{}) // with HTTP/2 it would end the answer while there is nothing to write
 		}
 		if found && (!follow || ended) {
 			done()

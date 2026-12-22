@@ -55,6 +55,14 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 - **The server and a restore can't work on the database at the same time,** also not in the moment when the server starts.
 - **A schedule stays blocked when the runs that would end the block can't be read,** and the log says so.
 - **What `backup` and `restore` show to root is text only,** also what comes from the database.
+- **A role that was taken away ends sooner.** When somebody signs in again, or confirms with a second factor, and the provider gives them
+  another role or none, their other sessions end, also those of `upkeepctl`. Until now those went on for up to 12 hours.
+- **A change isn't done any more if its person signed out while the request was still coming,** and nobody waits longer than ten seconds
+  for a request's body.
+- **The sign-in provider is asked only over HTTPS.** If its discovery document names an address with `http://`, nobody can sign in, and the
+  server's log says which address. Look at the log after the upgrade if your provider is behind a proxy.
+- **A link on another site no longer ends your session on the page,** one sign-in asks the provider once, and a run's messages stop as soon
+  as their reader has signed out.
 - **The agent no longer stops for good when `upkeep-connect` connects at a bad moment.** On a machine in a group, two parts of the
   agent could wait for each other for ever: no job went on, `upkeep status` and `upkeep abort` didn't answer, and the group waited if the
   machine had the lease. Only a restart of the agent ended it.
