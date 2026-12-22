@@ -135,14 +135,17 @@ func FuzzReader(f *testing.F) {
 	f.Add([]byte(`{"lease":{"to":"b","body":"e30=","cert":"AQI=","sig":"Aw=="}}` + "\n"))
 	f.Add([]byte(`{"status":{"blocked":[{"run":"patch-2","why":"x","since":1}],"lease":{"run":"patch-2","held":true,"since":1},` +
 		`"certificates":[{"use":"ca","until":2}]}}` + "\n"))
+	f.Add([]byte(`{"request":{"seq":1,"job":"patch","boot_id":"b","by":"kabs","reason":"x"}}` + "\n"))
+	f.Add([]byte(`{"abort":{"run":"patch-1","by":"kabs","reason":"x"}}` + "\n"))
+	f.Add([]byte(`{"ack":{"run":"patch-1","upto":3,"unended":true}}` + "\n"))
 	f.Fuzz(func(t *testing.T, in []byte) {
-		r := NewReader(bytes.NewReader(in), 1<<12, KindLease|KindState|KindStatus)
+		r := NewReader(bytes.NewReader(in), 1<<12, KindLease|KindState|KindStatus|KindRequest|KindAbort|KindAck)
 		for {
 			m, err := r.Read()
 			if err != nil {
 				return
 			}
-			if k := m.kind(); k != KindLease && k != KindState && k != KindStatus {
+			if k := m.kind(); k&(k-1) != 0 || k&(KindLease|KindState|KindStatus|KindRequest|KindAbort|KindAck) == 0 || m.Check() != nil {
 				t.Fatalf("a message of kind %d", k)
 			}
 			if m.Lease != nil && (m.Lease.To == "" || m.Lease.TooLong()) {
