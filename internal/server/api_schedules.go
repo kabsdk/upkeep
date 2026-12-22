@@ -12,8 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/kabsdk/upkeep/internal/link"
 )
 
 // The schedules on the people port (decision 44):
@@ -104,6 +102,7 @@ func (s *Server) apiPutSchedules(w http.ResponseWriter, r *http.Request, who cal
 		return
 	}
 	body.Reason = strings.TrimSpace(body.Reason)
+	why := noReason(body.Reason)
 	switch {
 	case body.Revision == nil:
 		fail(w, http.StatusBadRequest, "a change names the revision that it was made from, as GET /api/v1/schedules gives it")
@@ -111,8 +110,8 @@ func (s *Server) apiPutSchedules(w http.ResponseWriter, r *http.Request, who cal
 	case body.Schedules == nil:
 		fail(w, http.StatusBadRequest, "a change has the schedules, all of them: [] for none")
 		return
-	case body.Reason == "" || len(body.Reason) > link.MaxReason:
-		fail(w, http.StatusBadRequest, fmt.Sprintf("every action needs a reason, for the audit log, of at most %d bytes", link.MaxReason))
+	case why != "":
+		fail(w, http.StatusBadRequest, why)
 		return
 	}
 	doc, what, problems, err := s.sched.put(*body.Revision, body.Schedules, who.name, body.Reason)

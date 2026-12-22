@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/server"
+	"github.com/kabsdk/upkeep/internal/text"
 	"github.com/kabsdk/upkeep/internal/version"
 )
 
@@ -322,12 +323,12 @@ func (c *client) do(method, path string, body io.Reader) (*http.Response, error)
 			Error    string   `json:"error"`
 			Problems []string `json:"problems"`
 		}
-		json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&e)
+		_ = decode(io.LimitReader(resp.Body, 1<<20), &e)
 		switch {
 		case len(e.Problems) > 0:
 			e.Error = "the schedules weren't changed:\n  " + strings.Join(e.Problems, "\n  ")
 		case e.Error == "":
-			e.Error = resp.Status
+			e.Error = text.Line(resp.Status)
 		}
 		return nil, errors.New(e.Error)
 	}
@@ -337,6 +338,7 @@ func (c *client) do(method, path string, body io.Reader) (*http.Response, error)
 // unknownCA says what to do about a certificate that isn't from the CA that this uses. The CA alone checks the server, so that no
 // other can stand in for it; a server with people.tls has a certificate from another.
 func (c *client) unknownCA(err error) error {
+	err = said{err}
 	if unknown := (x509.UnknownAuthorityError{}); c.ca == "" || !errors.As(err, &unknown) {
 		return err
 	}
@@ -345,13 +347,52 @@ func (c *client) unknownCA(err error) error {
 		"CA was replaced, put the new one's certificate there", err, c.ca, c.ca)
 }
 
+// said is an error with words from the other end in it, such as the names in its certificate, as one line of text.
+type said struct{ error }
+
+func (e said) Error() string { return text.Line(e.error.Error()) }
+func (e said) Unwrap() error { return e.error }
+
+// decode reads an answer of the server's. Every text in it is one line without what a terminal would take for more than text:
+// scripts, agents and people said it, and the server isn't always the one that it should be. So whatever is printed of it is safe.
+func decode(r io.Reader, v any) error {
+	var all any
+	d := json.NewDecoder(r)
+	d.UseNumber()
+	if err := d.Decode(&all); err != nil {
+		return err
+	}
+	data, err := json.Marshal(lines(all))
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(data, v)
+}
+
+// lines is what JSON stands for, with each of its texts as a line.
+func lines(v any) any {
+	switch v := v.(type) {
+	case string:
+		return text.Line(v)
+	case []any:
+		for i := range v {
+			v[i] = lines(v[i])
+		}
+	case map[string]any:
+		for k := range v {
+			v[k] = lines(v[k])
+		}
+	}
+	return v
+}
+
 func (c *client) get(path string, v any) error {
 	resp, err := c.do(http.MethodGet, path, nil)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
-	return json.NewDecoder(resp.Body).Decode(v)
+	return decode(resp.Body, v)
 }
 
 func (c *client) post(path, why string, v any) error {
@@ -367,7 +408,7 @@ func (c *client) post(path, why string, v any) error {
 	if v == nil {
 		return nil
 	}
-	return json.NewDecoder(resp.Body).Decode(v)
+	return decode(resp.Body, v)
 }
 
 // hold has the schedules skip an agent, or the server refuse it, or ends that.
@@ -521,7 +562,7 @@ func (c *client) follow(agent, run string, stdout io.Writer) (string, error) {
 		s.Buffer(make([]byte, 64<<10), 1<<20)
 		for s.Scan() {
 			var m server.Msg
-			if err := json.Unmarshal(s.Bytes(), &m); err != nil {
+			if err := decode(bytes.NewReader(s.Bytes()), &m); err != nil {
 				resp.Body.Close()
 				return "", err
 			}

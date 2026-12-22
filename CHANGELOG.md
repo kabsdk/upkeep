@@ -12,6 +12,13 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 - **Removing `upkeep-agent` can no longer lose a job that has just begun,** and is refused if systemd doesn't say whether one runs.
 - **An image with Upkeep's packages in it starts nothing at its first boot,** on Debian and Ubuntu too.
 - **`make` builds only what is in the commit:** a `go.work` or a `vendor` folder no longer puts other code into the programs.
+- **A reason is one line of text.** The API refuses one with a line break or a character that can't be shown, and says which. If a script
+  of yours sends reasons of several lines, such as a commit's message, have it send the first line only.
+- **Every message in the journal is one line,** the agent's and the Upkeep server's, so that no text in it looks like an entry of its own. An
+  error of several lines has `; ` between them now; its field, such as `UPKEEP_ERROR`, still has the lines. Look at your log alerts if one
+  counts on the line break.
+- **`upkeepctl` shows what scripts, agents and people said as plain text,** as `upkeep` did already: no colours, and nothing that moves
+  the cursor or changes the terminal. Both also leave out characters that turn the direction of the text.
 - **`check-config` warns about an argument that is a file which others than root can write or replace.** If the command's program runs that
   file, they decide what runs as root. If it only reads data from it, leave it: a warning stops nothing. More interpreters and launchers
   are refused as a command's program: names with a version such as `node-20`, `bash-static`, `pkexec`, `run0`, `fakeroot` and `numactl`.

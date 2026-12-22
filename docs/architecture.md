@@ -741,7 +741,9 @@ who logged in, also after `sudo`, such as "kabs as root".
 commands, how it ended and why, who asked for it or aborted it, and every request
 to change something that was refused. Any user on the machine may write to the
 journal, also under the agent's name. `_UID` is who wrote a line, and the journal
-has that from the kernel, so `_UID=0` leaves out what others wrote. Each line has
+has that from the kernel, so `_UID=0` leaves out what others wrote. An entry's message
+is always one line: `; ` stands for a line break in what a script, a person or another machine
+said, and `?` for a character that can't be shown. The fields have it as it came. Each line has
 fields to search by, such as
 `journalctl _UID=0 UPKEEP_JOB=patch UPKEEP_RESULT=failed`:
 
@@ -1638,7 +1640,8 @@ safe don't depend on it.
 and an API token, or the session of somebody signed in to the page, which can change
 things after a second factor ([decision 51](decisions.md)). A viewer can look, an operator can also run and
 abort, pause agents and change schedules, and an admin can also quarantine an agent. Every action needs a reason, and the server's
-log says which person or token asked, for what and why. The page is at `/`, its sign-in at
+log says which person or token asked, for what and why. A reason is one line of text, of at most 1024 bytes: one with a line break
+or a character that can't be shown is refused with a 400 that says where. The page is at `/`, its sign-in at
 `/sign-in`, `/sign-in/done` and `/sign-out`. The API is JSON:
 
 | Request | What it does | Role |
@@ -1700,7 +1703,8 @@ the document to change; `schedules check FILE`, which says what sending it back 
 `schedule resume NAME [--anyway]`, each with `--reason TEXT` but `runs`. It
 finds the server in `UPKEEP_SERVER`, the CA in `UPKEEP_CA`
 and the token in `UPKEEP_TOKEN_FILE`, never on its command line, or else in
-`~/.config/upkeep/`: `server`, `ca.pem` and `token`. `sign-in` asks for a code from the page and keeps
+`~/.config/upkeep/`: `server`, `ca.pem` and `token`. Whatever the server answers is shown as text, as `upkeep` does with what
+scripts write: without colours, control characters and those that turn the direction of the text, and each on its line. `sign-in` asks for a code from the page and keeps
 what it gets in `session` there, which is used before `token`; `sign-out` ends it.
 
 **Its files are checked as the agent checks its own.** `server.yaml`, the

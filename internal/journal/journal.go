@@ -20,6 +20,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/kabsdk/upkeep/internal/text"
 )
 
 const (
@@ -54,7 +56,8 @@ func (path to) Write(entry []byte) (int, error) {
 }
 
 // handler gives every attribute of a record a field of its own: run is UPKEEP_RUN. journalctl shows only the message
-// unless it is asked for more, so the run and the error are in that too.
+// unless it is asked for more, so the run and the error are in that too. The message is always one line, so that none looks like
+// two.
 type handler struct {
 	to      io.Writer // one Write is one entry
 	program string
@@ -87,6 +90,8 @@ func (h *handler) Handle(_ context.Context, r slog.Record) error {
 		each(a)
 	}
 	r.Attrs(each)
+	// Names, paths and reasons in it are what somebody typed, or another machine said. The fields have them as they came.
+	message = text.Entry(message)
 	field(fields, "MESSAGE", message)
 	field(fields, "PRIORITY", priority(r.Level))
 	field(fields, "SYSLOG_IDENTIFIER", h.program)

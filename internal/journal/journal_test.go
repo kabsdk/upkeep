@@ -19,10 +19,15 @@ func TestFields(t *testing.T) {
 	log.Warn("step patch failed", "run", "patch-15", "job", "patch", "error", errors.New("line 1\nline 2"))
 	want := "UPKEEP_AGENT=app01.example.com\nUPKEEP_RUN=patch-15\nUPKEEP_JOB=patch\n" +
 		"UPKEEP_ERROR\n\x0d\x00\x00\x00\x00\x00\x00\x00line 1\nline 2\n" +
-		"MESSAGE\n\x2a\x00\x00\x00\x00\x00\x00\x00patch-15: step patch failed: line 1\nline 2\n" +
+		"MESSAGE=patch-15: step patch failed: line 1; line 2\n" +
 		"PRIORITY=4\nSYSLOG_IDENTIFIER=upkeep-agent\n"
 	if b.String() != want {
 		t.Errorf("got  %q\nwant %q", b.String(), want)
+	}
+	b.Reset()
+	log.Info("ann\nPRIORITY=1\u202e asks for \x1b[2J", "by", "ann\nx") // the message is one line, and the field has what came
+	if s := b.String(); !strings.Contains(s, "\nMESSAGE=ann; PRIORITY=1? asks for ?[2J\n") || !strings.Contains(s, "UPKEEP_BY\n\x05\x00\x00\x00\x00\x00\x00\x00ann\nx\n") {
+		t.Errorf("%q", s)
 	}
 	b.Reset()
 	slog.New(&handler{to: &b, program: "upkeep-server"}).Info("x")

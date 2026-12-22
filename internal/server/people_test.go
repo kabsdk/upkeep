@@ -154,7 +154,8 @@ func newPeople(t *testing.T, agents ...string) *people {
 	w := newWorld(t, agents...)
 	p := newProvider(t)
 	w.write("sign-in.secret", []byte("s3cret\n"))
-	w.cfg.People = &People{Listen: "127.0.0.1:0", Tokens: []Token{{Name: "ci", Role: "operator", SHA256: hexSum("op-token"), Expires: "2999-01-01"}},
+	w.cfg.People = &People{Listen: "127.0.0.1:0", Tokens: []Token{{Name: "ci", Role: "operator", SHA256: hexSum("op-token"), Expires: "2999-01-01"},
+		{Name: "graphs", Role: "viewer", SHA256: hexSum("viewer-token"), Expires: "2999-01-01"}},
 		SignIn: &SignIn{Issuer: p.srv.URL, ClientID: "upkeep", ClientSecretFile: w.path("sign-in.secret"), URL: "https://upkeep.example.com",
 			GroupsClaim: "groups", Roles: Roles{Viewer: []string{"staff"}, Operator: []string{"ops"}}}}
 	srv, err := New(w.cfg, w.files(), testLog(w))

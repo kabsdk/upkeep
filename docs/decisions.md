@@ -334,6 +334,10 @@ a schedule, or root on the machine), and how it ended, in the journal, as
   agent writes no log file of its own: no path to check, no rotation to set
   up. It is where an admin looks first, and the agent already runs every
   command through systemd (decision 17).
+- **The message of an entry is one line,** the agent's and the Upkeep server's. Names, reasons and what a script
+  or another machine said are in it, and a line break in one of them would look like another entry to whoever
+  reads the log. So the part that writes to the journal puts `; ` for a line break and `?` for what
+  can't be shown, in every message, and no other code has to think of it. The fields keep what came.
 - **The cost:** how long records are kept follows journald's settings on
   each machine, not the agent's.
 - **Rejected:** a file, `/var/lib/upkeep/jobs.log`. It needed its own
@@ -1483,7 +1487,8 @@ with its output, live while it runs. It changes nothing yet.
 - **The page is in the program:** one HTML file, its script and its style, read from the
   same API as `upkeepctl`, so the logic stays behind the API. It loads nothing from
   elsewhere (a strict Content-Security-Policy says so), uses the system's fonts, and writes
-  what agents and scripts say as text, never as HTML.
+  what agents and scripts say as text, never as HTML. `upkeepctl` does the same in a terminal: it takes out
+  what a terminal would take for more than text as it reads an answer, not where it prints one, so that no command can forget it.
 - **What an agent's status is, for now:** only what the server knows for sure: lost (not
   connected, since when), running (its latest run hasn't ended), or online, with its last
   run beside it, green or red. The last run is, of each job's last run that passed,
@@ -1854,6 +1859,10 @@ deletes schedules. The API decides on each, as it does for `upkeepctl`.
 - **The agent tells which step is a job's point of no return,** so that the page doesn't offer an abort that the
   agent refuses. An older agent doesn't say, and then the button is there, and the agent still decides. When it refuses,
   the run's output says so, as whoever asked hears nothing else of it.
+- **A reason is one line of text.** The API refuses one with a line break, a control character or one that turns the
+  direction of the text, and says which. Others read reasons beside each other, in the log, on the page and in a terminal, and none
+  may look like more than one. Refused and not cleaned, so that what is kept is what the person wrote. An agent refuses no such
+  request yet: an older server may still send one, and it would be dropped without an answer. The agent's log shows it on one line.
 - **The log says who asked for each change, whole:** `person` with the provider's `sub`, or `token`, and from which address, and
   then what was done, by name. Somebody whose name at the provider is also an API token's is "NAME (signed in)", so that one name
   never means two.

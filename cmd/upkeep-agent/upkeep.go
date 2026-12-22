@@ -7,17 +7,16 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"regexp"
 	"slices"
 	"strings"
 	"syscall"
 	"text/tabwriter"
 	"time"
-	"unicode"
 
 	"github.com/kabsdk/upkeep/internal/agent"
 	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/jobs"
+	"github.com/kabsdk/upkeep/internal/text"
 	"github.com/kabsdk/upkeep/internal/version"
 )
 
@@ -90,17 +89,17 @@ func ask(ctx context.Context, socket string, req agent.Request, show func(io.Wri
 	err := agent.Ask(ctx, socket, req, func(m agent.Message) {
 		switch m.Kind {
 		case agent.Output:
-			fmt.Fprintln(stdout, "  "+plain(m.Text))
+			fmt.Fprintln(stdout, "  "+text.Line(m.Text))
 		case agent.Refused:
-			fmt.Fprintln(stderr, "upkeep: "+plain(m.Text))
+			fmt.Fprintln(stderr, "upkeep: "+text.Line(m.Text))
 		case agent.Notice:
 			if req.Do == agent.DoForget { // what was done
-				fmt.Fprintln(stdout, capital(plain(m.Text)))
+				fmt.Fprintln(stdout, capital(text.Line(m.Text)))
 				break
 			}
-			fmt.Fprintln(stderr, "upkeep: note: "+plain(m.Text))
+			fmt.Fprintln(stderr, "upkeep: note: "+text.Line(m.Text))
 		case agent.Ended:
-			fmt.Fprintln(stdout, m.Run, plain(m.Text))
+			fmt.Fprintln(stdout, m.Run, text.Line(m.Text))
 			if m.Folder != "" {
 				fmt.Fprintln(stdout, "The output of each command is in "+m.Folder)
 			}
@@ -115,7 +114,7 @@ func ask(ctx context.Context, socket string, req agent.Request, show func(io.Wri
 				m.Text = m.Run + " " + m.Text
 			}
 			run, reboots = m.Run, m.Reboots
-			fmt.Fprintln(stdout, m.At.Local().Format(time.TimeOnly), plain(m.Text))
+			fmt.Fprintln(stdout, m.At.Local().Format(time.TimeOnly), text.Line(m.Text))
 		}
 	})
 	goesOn, starts := run+" goes on", ""
@@ -186,19 +185,19 @@ func leaseLines(l jobs.Lease, blocked []jobs.Block) (lines []string) {
 		lines = append(lines, "this machine is in no group any more")
 	case l.Group == "" && m != nil:
 		lines = append(lines, fmt.Sprintf("this machine is in no group any more, and root has the lease since %s, %s, asked for by %s. Until it is over, "+
-			"no job runs that needs it", at(m.Since), m.Purpose(), plain(m.By)))
+			"no job runs that needs it", at(m.Since), m.Purpose(), text.Line(m.By)))
 	case m == nil:
 		lines = append(lines, "this machine doesn't have the lease of group "+l.Group)
 	case l.Held && l.Checks == jobs.ChecksRun:
 		lines = append(lines, fmt.Sprintf("this machine has every other member's yes to the lease of group %s, %s, asked for by %s, and checks now whether "+
-			"they are well. Don't start yet", l.Group, m.Purpose(), plain(m.By)))
+			"they are well. Don't start yet", l.Group, m.Purpose(), text.Line(m.By)))
 	case l.Held:
-		lines = append(lines, fmt.Sprintf("this machine has the lease of group %s since %s, %s, asked for by %s", l.Group, at(m.Since), m.Purpose(), plain(m.By)))
+		lines = append(lines, fmt.Sprintf("this machine has the lease of group %s since %s, %s, asked for by %s", l.Group, at(m.Since), m.Purpose(), text.Line(m.By)))
 	case l.Again:
 		lines = append(lines, fmt.Sprintf("this machine had the lease of group %s, %s, asked for by %s, before it booted, its group changed or it lost its files. "+
-			"It isn't sure of it, and asks the others again: %s", l.Group, m.Purpose(), plain(m.By), plain(l.Waits)))
+			"It isn't sure of it, and asks the others again: %s", l.Group, m.Purpose(), text.Line(m.By), text.Line(l.Waits)))
 	default:
-		lines = append(lines, fmt.Sprintf("this machine asks for the lease of group %s, %s: %s", l.Group, m.Purpose(), plain(l.Waits)))
+		lines = append(lines, fmt.Sprintf("this machine asks for the lease of group %s, %s: %s", l.Group, m.Purpose(), text.Line(l.Waits)))
 	}
 	if m := l.Mine; m != nil && m.ByHand() {
 		switch {
@@ -217,19 +216,19 @@ func leaseLines(l jobs.Lease, blocked []jobs.Block) (lines []string) {
 	}
 	for _, o := range l.Others {
 		lines = append(lines, fmt.Sprintf("another member may have it: %s, since %s, %s, asked for by %s. This machine said yes to that, and hasn't heard "+
-			"that it is over", o.Member, at(o.Since), o.Purpose(), plain(o.By)))
+			"that it is over", o.Member, at(o.Since), o.Purpose(), text.Line(o.By)))
 	}
 	for _, o := range l.Dropped {
 		lines = append(lines, fmt.Sprintf("a machine that was taken out of the group may have it: %s, since %s, %s, asked for by %s. This machine "+
 			"said yes to that, and hasn't heard that it is over. It may be down in the middle of its run, so no job that needs the lease runs here, "+
 			"and no other member gets it from this machine, until it says that it is over. If it can't, put it back in the group, or if it will "+
-			"never come back: sudo upkeep lease forget %s", o.Member, at(o.Since), o.Purpose(), plain(o.By), o.Member))
+			"never come back: sudo upkeep lease forget %s", o.Member, at(o.Since), o.Purpose(), text.Line(o.By), o.Member))
 	}
 	if l.Mute != "" {
-		lines = append(lines, "this machine answers no other member, so none of them gets the lease: "+plain(l.Mute))
+		lines = append(lines, "this machine answers no other member, so none of them gets the lease: "+text.Line(l.Mute))
 	}
 	if l.Down != "" {
-		lines = append(lines, plain(l.Down))
+		lines = append(lines, text.Line(l.Down))
 	}
 	return lines
 }
@@ -263,14 +262,14 @@ func showStatus(to io.Writer, s agent.Status) {
 			fmt.Fprintf(to, ", to unblock the agent, which %s blocked,", r.Unblocks.Title())
 		}
 		if r.By != "" { // else the run can't be read
-			fmt.Fprintf(to, " since %s, asked for by %s", at(r.Since), plain(r.By))
+			fmt.Fprintf(to, " since %s, asked for by %s", at(r.Since), text.Line(r.By))
 		}
 		fmt.Fprintln(to)
 		if !r.StepSince.IsZero() {
 			fmt.Fprintf(to, "          step %s since %s\n", r.Step, at(r.StepSince))
 		}
 		if r.Failed != "" {
-			fmt.Fprintf(to, "          its last try failed: %s\n", plain(r.Failed))
+			fmt.Fprintf(to, "          its last try failed: %s\n", text.Line(r.Failed))
 		}
 		if r.Passed > 0 {
 			fmt.Fprintf(to, "          it has passed %d of %d times in a row\n", r.Passed, r.Passes)
@@ -281,7 +280,7 @@ func showStatus(to io.Writer, s agent.Status) {
 			fmt.Fprintf(to, "          this is try %d\n", r.Try)
 		}
 		if r.Stuck != "" {
-			fmt.Fprintf(to, "          %s\n", plain(r.Stuck))
+			fmt.Fprintf(to, "          %s\n", text.Line(r.Stuck))
 		}
 	}
 	if len(s.Blocked) == 0 {
@@ -292,7 +291,7 @@ func showStatus(to io.Writer, s agent.Status) {
 		if i > 0 {
 			label = "          and "
 		}
-		fmt.Fprintf(to, "%ssince %s, by %s: %s\n", label, at(b.Since), b.Run.Title(), plain(b.Why))
+		fmt.Fprintf(to, "%ssince %s, by %s: %s\n", label, at(b.Since), b.Run.Title(), text.Line(b.Why))
 	}
 	if len(s.Blocked) > 0 && (s.Running == nil || s.Running.Unblocks == nil) {
 		fmt.Fprintln(to, "          "+jobs.ThenUnblock)
@@ -300,7 +299,7 @@ func showStatus(to io.Writer, s agent.Status) {
 	if c := s.Server; c != nil && c.Up {
 		fmt.Fprintf(to, "Server:   connected since %s\n", at(c.Since))
 	} else if c != nil {
-		fmt.Fprintf(to, "Server:   not connected since %s: %s\n", at(c.Since), plain(c.Why))
+		fmt.Fprintf(to, "Server:   not connected since %s: %s\n", at(c.Since), text.Line(c.Why))
 	}
 	if s.Lease != nil {
 		l := *s.Lease
@@ -346,7 +345,7 @@ func showStatus(to io.Writer, s agent.Status) {
 		if !l.Ended.IsZero() {
 			ended = at(l.Ended)
 		}
-		for _, s := range []string{string(l.Result) + jobs.WithWarning(l.Warned), plain(l.Why)} {
+		for _, s := range []string{string(l.Result) + jobs.WithWarning(l.Warned), text.Line(l.Why)} {
 			if s != "" {
 				result = append(result, s)
 			}
@@ -360,17 +359,4 @@ func showStatus(to io.Writer, s agent.Status) {
 		fmt.Fprintf(t, "%s\t#%d\t%s\t%s\n", l.Job, l.Run.Number, ended, strings.Join(result, ": "))
 	}
 	t.Flush()
-}
-
-// escape is a terminal's control sequence, such as a colour.
-var escape = regexp.MustCompile(`\x1b\[[0-9:;<=>?]*[ -/]*[@-~]`)
-
-// plain is text without what a terminal would take for more than text. A script's output may have anything in it.
-func plain(s string) string {
-	return strings.Map(func(c rune) rune {
-		if unicode.IsControl(c) && c != '\t' {
-			return -1
-		}
-		return c
-	}, escape.ReplaceAllString(s, ""))
 }

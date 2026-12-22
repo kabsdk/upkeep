@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/link"
+	"github.com/kabsdk/upkeep/internal/text"
 	"github.com/kabsdk/upkeep/internal/version"
 )
 
@@ -240,7 +241,7 @@ func (c caller) log(l *slog.Logger, r *http.Request) {
 	if c.cli {
 		with = append(with, "with", "upkeepctl")
 	}
-	l.Info(fmt.Sprintf("%s asks for %s %s", c.name, r.Method, r.URL.Path), append(with, "from", r.RemoteAddr)...)
+	l.Info(fmt.Sprintf("%s asks for %s %s", c.name, r.Method, r.URL.EscapedPath()), append(with, "from", r.RemoteAddr)...)
 }
 
 // key is whose follows the caller's are counted with.
@@ -293,7 +294,7 @@ func (s *Server) allow(role string, h handler) http.HandlerFunc {
 			return
 		}
 		if roles[who.role] < roles[role] {
-			s.log.Warn(fmt.Sprintf("%s, %s, may not %s %s", who.name, article(who.role), r.Method, r.URL.Path), who.kind(), who.name,
+			s.log.Warn(fmt.Sprintf("%s, %s, may not %s %s", who.name, article(who.role), r.Method, r.URL.EscapedPath()), who.kind(), who.name,
 				"from", r.RemoteAddr)
 			whose := "the token " + who.name + " is " + article(who.role) + "'s"
 			if who.person {
@@ -308,7 +309,7 @@ func (s *Server) allow(role string, h handler) http.HandlerFunc {
 		}
 		if who.person && roles[role] > roles["viewer"] {
 			refuse := func(why string, more map[string]any) {
-				s.log.Warn(fmt.Sprintf("%s may not %s %s: %s", who.name, r.Method, r.URL.Path, why), "person", who.name, "from", r.RemoteAddr)
+				s.log.Warn(fmt.Sprintf("%s may not %s %s: %s", who.name, r.Method, r.URL.EscapedPath(), why), "person", who.name, "from", r.RemoteAddr)
 				reply(w, http.StatusForbidden, more)
 			}
 			switch {
@@ -407,11 +408,29 @@ func reason(w http.ResponseWriter, r *http.Request) (string, bool) {
 		return "", false
 	}
 	body.Reason = strings.TrimSpace(body.Reason)
-	if body.Reason == "" || len(body.Reason) > link.MaxReason {
-		fail(w, http.StatusBadRequest, fmt.Sprintf("every action needs a reason, for the audit log, of at most %d bytes", link.MaxReason))
+	if why := noReason(body.Reason); why != "" {
+		fail(w, http.StatusBadRequest, why)
 		return "", false
 	}
 	return body.Reason, true
+}
+
+// noReason says why this can't be the reason of an action, or "". It is one line of text: everybody reads it beside other entries,
+// and none of it may look like another one.
+func noReason(why string) string {
+	if why == "" || len(why) > link.MaxReason {
+		return fmt.Sprintf("every action needs a reason, for the audit log, of at most %d bytes", link.MaxReason)
+	}
+	for i, c := range []rune(why) {
+		switch {
+		case text.Shown(c):
+		case c == '\n' || c == '\r':
+			return fmt.Sprintf("a reason is one line of text, and this one has a line break after %q", string([]rune(why)[max(0, i-20):i]))
+		default:
+			return fmt.Sprintf("a reason is one line of text, and character %d of this one can't be shown (%U); leave it out", i+1, c)
+		}
+	}
+	return ""
 }
 
 func (s *Server) apiMe(w http.ResponseWriter, _ *http.Request, who caller) {

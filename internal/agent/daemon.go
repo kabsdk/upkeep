@@ -20,6 +20,7 @@ import (
 	"github.com/kabsdk/upkeep/internal/jobs"
 	"github.com/kabsdk/upkeep/internal/link"
 	"github.com/kabsdk/upkeep/internal/runner"
+	"github.com/kabsdk/upkeep/internal/text"
 	"github.com/kabsdk/upkeep/internal/version"
 )
 
@@ -296,7 +297,7 @@ func answer(ctx context.Context, e requester, requests chan *link.Request, post 
 			return
 		case q = <-requests:
 		}
-		log.Info(fmt.Sprintf("the Upkeep server asks for %s, for %s", q.Job, q.By), "request", q.Seq, "job", q.Job,
+		log.Info(fmt.Sprintf("the Upkeep server asks for %s, for %s", text.Line(q.Job), text.Line(q.By)), "request", q.Seq, "job", q.Job,
 			"by", q.By, "reason", q.Reason)
 		a := e.Requested(q.Seq, q.BootID, q.Job, q.By)
 		m := link.Answer{Seq: q.Seq, Job: a.Job, Refused: a.Refused, Last: a.Last}
@@ -319,7 +320,7 @@ func abort(ctx context.Context, e *jobs.Engine, a *link.Abort, log *slog.Logger)
 		log.Warn("the Upkeep server asks to abort a run that can't be: "+plain(a.Run), "run", plain(a.Run), "by", a.By)
 		return
 	}
-	log.Info(fmt.Sprintf("the Upkeep server asks to abort %s, for %s", id.Title(), a.By), "run", id.String(), "by", a.By,
+	log.Info(fmt.Sprintf("the Upkeep server asks to abort %s, for %s", id.Title(), text.Line(a.By)), "run", id.String(), "by", a.By,
 		"reason", a.Reason)
 	_ = e.Abort(ctx, id, "the Upkeep server, for "+a.By) // which logs why not
 }

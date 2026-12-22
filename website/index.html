@@ -655,7 +655,8 @@ patch         #15       2026-12-16 03:02:11  blocked: step post-check, try 120 i
         what changed since. A job that is running carries on.</li>
       <li id="journal"><b>The job log</b> is the systemd journal: every run, step and command, how it ended, who asked, and what was
         refused. Search it by field, such as <code>journalctl _UID=0 UPKEEP_JOB=patch UPKEEP_RESULT=failed</code>.
-        <code>_UID=0</code> leaves out what other users wrote to the journal under the agent's name. What the
+        <code>_UID=0</code> leaves out what other users wrote to the journal under the agent's name. A message is always one
+        line: <code>;</code> stands where a script's or a person's text had a line break. What the
         commands wrote is in the run's folder, <code>/var/lib/upkeep/runs/patch-15</code>. On a distribution that keeps
         the journal in memory, such as AlmaLinux, a reboot empties it. To keep it, make the directory
         <code>/var/log/journal</code> and run <code>journalctl --flush</code>.</li>
@@ -719,7 +720,8 @@ patch         #15       2026-12-16 03:02:11  blocked: step post-check, try 120 i
   <div class="sub" id="api">
     <h3>The API</h3>
     <p>The page and <code>upkeepctl</code> use the same API, and so can a script of yours. It is JSON over HTTPS on the people port, under
-      <code>/api/v1</code>. Give it an <a href="#upkeepctl">API token</a>, and a reason with everything that changes something:</p>
+      <code>/api/v1</code>. Give it an <a href="#upkeepctl">API token</a>, and a reason with everything that changes something, as one
+      line of text of at most 1024 bytes:</p>
 <pre><code>$ auth() { printf 'Authorization: Bearer %s\n' "$(cat ~/.config/upkeep/token)"; }
 $ auth | curl -H @- https://upkeep.example.com/api/v1/agents
 $ auth | curl -H @- -H "Content-Type: application/json" \
@@ -1185,7 +1187,8 @@ $ upkeepctl run ldap01.example.com patch --reason "new kernel"</code></pre>
     <p>It can do what you can on the page, and the log has your name. Never give the code to anybody: with it, they are you. When you sign
       in to the page again, or the server restarts, sign in here again too. <code>upkeepctl run</code> asks the agent for the job and shows its
       output as it comes, and <code>upkeepctl watch</code>, <code>runs</code>, <code>agents</code>, <code>abort</code> and the
-      <a href="#schedules">schedule commands</a> do the rest. Every action needs a reason.</p>
+      <a href="#schedules">schedule commands</a> do the rest. Every action needs a reason, on one line. A script's output is shown without
+      its colours.</p>
     <p>For a script, or without a sign-in provider, make an API token with <code>upkeepctl token NAME --role operator --expires
       2027-06-30 --out ~/.config/upkeep/token</code>. It writes the token to a file only you can read, and prints the lines for
       <code>people.tokens</code> in <code>server.yaml</code>: its SHA-256, never the token. A sign-in is used before that file, and

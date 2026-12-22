@@ -159,7 +159,7 @@ func (c *client) checkSchedules(file string, stdout io.Writer) error {
 	}
 	defer resp.Body.Close()
 	var r server.Trial
-	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
+	if err := decode(resp.Body, &r); err != nil {
 		return err
 	}
 	if len(r.Problems) > 0 {
@@ -195,7 +195,7 @@ func (c *client) putSchedules(file, why string, stdout io.Writer) error {
 		What     []string
 		Warnings []string
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
+	if err := decode(resp.Body, &r); err != nil {
 		return err
 	}
 	if len(r.What) == 0 {

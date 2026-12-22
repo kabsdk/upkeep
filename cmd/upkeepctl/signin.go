@@ -54,7 +54,7 @@ func signIn(stdin io.Reader, stdout, stderr io.Writer) int {
 		Token, Name, Role string
 		Until             int64
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&who); err != nil {
+	if err := decode(resp.Body, &who); err != nil {
 		return failed(err)
 	}
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
