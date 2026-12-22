@@ -15,13 +15,16 @@ patch them.
 servers and databases. For single machines, `dnf-automatic` or a systemd timer does almost as well. For Kubernetes nodes
 there is [kured](https://kured.dev), and for whoever patches by hand an Ansible playbook with `serial: 1`.
 
-**Status:** in development. What is built, and what comes next: [docs/roadmap.md](docs/roadmap.md).
+**Status:** 0.1.0, the first release: [CHANGELOG.md](CHANGELOG.md). Nobody outside the project has reviewed its security yet, and settings
+may change until version 1. What comes next: [docs/roadmap.md](docs/roadmap.md).
 
 | | |
 | --- | --- |
-| Documentation | `make docs`, then http://127.0.0.1:8088/ ([website/index.html](website/index.html)) |
-| The UI, as a demo | [website/demo/index.html](website/demo/index.html) |
+| Documentation | [website/index.html](website/index.html): `make docs`, then http://127.0.0.1:8088/ |
+| The UI, as a demo | The same, with http://127.0.0.1:8088/demo/ |
+| The packages | `make packages`, with Go 1.26, puts them in `bin/packages/` |
 | Design and decisions | [docs/architecture.md](docs/architecture.md), [docs/decisions.md](docs/decisions.md) |
+| Reporting a vulnerability | [SECURITY.md](SECURITY.md) |
 | The agent's config | [docs/agent.yaml](docs/agent.yaml) |
 | Building and the review process | [CONTRIBUTING.md](CONTRIBUTING.md), [CHANGE_REVIEW.md](CHANGE_REVIEW.md) |
 | Licence | Apache-2.0: [LICENSE](LICENSE) |

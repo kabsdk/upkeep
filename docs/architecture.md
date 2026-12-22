@@ -27,7 +27,6 @@ reboot. Nobody logs in to a machine to patch it, and no machine opens a port.
 ## Words
 
 - **Upkeep server.** The one central service: schedules, UI, run history.
-  In the lab it is patch01.infra.example.com.
 - **Agent.** A machine Upkeep runs jobs on, and the program on it. Always
   shown by its full name, ldap01.infra.example.com, as in its config.
 - **Group.** Agents that must never be down at the same time, such as the two
@@ -75,7 +74,7 @@ reboot. Nobody logs in to a machine to patch it, and no machine opens a port.
 - **Scripts.** The actual work, installed by the deployment and versioned
   with it: `dnf-check`, `dnf-patch`,
   `k8s-drain`, `ceph-maintenance`, the checks. This is the only place that knows dnf,
-  Kubernetes, Ceph or ZFS. In the lab they come from today's autopatch role.
+  Kubernetes, Ceph or ZFS. Those of the first deployment are in [lab.md](lab.md).
 
 ## Jobs and steps
 
@@ -376,7 +375,7 @@ as caught up.
 
 systemd itself may be updated in the middle of a command, and the D-Bus bus
 restarted: the command carries on, and the agent asks again. The agent needs
-systemd 237 or newer and the D-Bus system bus. It is tested with systemd 252
+systemd 240 or newer and the D-Bus system bus. It is tested with systemd 252
 (AlmaLinux 9), 255 (Ubuntu 24.04) and 257 (AlmaLinux 10 and Debian 13).
 
 `needrestart`, which Ubuntu runs after each apt install, also those of
@@ -743,10 +742,10 @@ program file under another name, so the two are never of different versions:
 **The local socket** is `/run/upkeep/agent.sock` on every machine
 ([decision 27](decisions.md)). It is root's alone, and the agent asks the kernel
 for the caller's user ID on every connection ([decision 19](decisions.md)). A
-request says what to do, one of seven words, and for `run` the job's name and
-whether it may ignore the reboot limit. It has no field for anything else, and one
+request says what to do, one of eight words, and for `run` the job's name and
+whether it may ignore the reboot limit, and for `forget` a member's name. It has no field for anything else, and one
 with an unknown field is refused. Who asked is what the kernel says too: the person
-who logged in, also after `sudo`, such as "kabs as root".
+who logged in, also after `sudo`, such as "ann as root".
 
 **The job log** is the systemd journal ([decision 20](decisions.md)):
 `journalctl -t upkeep-agent _UID=0` shows every run, each of its steps and
@@ -902,10 +901,10 @@ agent which output the Upkeep server has stored, so the agent can drop it from
 its spool.
 
 `requested_by` is what the Upkeep server says, and the agent can't check it. So its
-job log says "asked for by the Upkeep server, for kabs", also if the name is `root`. The other
+job log says "asked for by the Upkeep server, for ann", also if the name is `root`. The other
 way round, the page and the API don't take the agent's word for whom the server asked: the server notes
 which run came of each of its requests, and for whom ([decision 59](decisions.md)). An agent that says it of
-another run is shown as "the agent, which says: the Upkeep server, for kabs".
+another run is shown as "the agent, which says: the Upkeep server, for ann".
 
 **What the agent says of its config** ([decision 44](decisions.md)). `Hello` has
 `config`: the group and its members, and for each job whether the server may
@@ -946,8 +945,8 @@ unit stops and restarts with the agent's, which starts it.
 unblocks, so that the server doesn't count its success for a schedule
 ([decision 23](decisions.md)).
 
-The Upkeep server doesn't dial because then every machine, Ceph and storage01
-included, would listen on a port and need a server certificate, and the Upkeep
+The Upkeep server doesn't dial because then every machine, those that only
+store data included, would listen on a port and need a server certificate, and the Upkeep
 server would need a way into every VLAN.
 
 ## Who decides what
@@ -1096,7 +1095,7 @@ revision and is logged with who, why and what changed.
     {
       "name": "lb-nightly",
       "job": "patch",
-      "targets": ["group:lbint", "jen01.infra.example.com"],
+      "targets": ["group:lb", "ci01.infra.example.com"],
       "days": ["mon", "tue", "wed", "thu", "fri"],
       "window": "02:00-05:00",
       "at_once": 1,
@@ -1177,7 +1176,7 @@ may have started the job, and is lost. It starts no other agent in that run.
 **Run now** starts a run at once, outside the days and the window, also while
 the schedule is paused or blocked, as a person asks for it. The agent's job log
 says "asked for by the Upkeep server, for schedule lb-nightly", or "schedule
-lb-nightly, run now by kabs", for "run #12 of schedule lb-nightly".
+lb-nightly, run now by ann", for "run #12 of schedule lb-nightly".
 
 A schedule can **wait between two agents**, such as 10 minutes from when one has ended
 until the next starts. That is for what a check can't see, such as memory that fills
@@ -1415,7 +1414,7 @@ whether it still has it.
 
 - **The machine has it** until `sudo upkeep lease release`. Every job that needs the
   lease is refused on it meanwhile, and Deferred on the other members: "ldap01 has it
-  since 14:02, to work on it by hand, asked for by kabs as root".
+  since 14:02, to work on it by hand, asked for by ann as root".
 - **After a reboot** it asks for the lease again, as [every machine does](#after-a-boot).
   Don't go on before `sudo upkeep lease` says that it has it: the machine may have been
   restored, and another one may have the lease by now. Until it has heard from all,
@@ -1619,7 +1618,7 @@ people:                             # the port for people; without it, none
     cert: /etc/upkeep/people.pem    # root's, 0644; read again when it changes
     key: /etc/upkeep/people.key     # the server's user's, readable by it only
   tokens:                           # API tokens, by the SHA-256 of each
-    - name: kabs-workstation        # who has it, as the log says it
+    - name: ann-laptop              # who has it, as the log says it
       role: operator                # viewer, operator or admin
       sha256: "<what upkeepctl token prints>"
       expires: "2027-06-30"         # it works until the day before, in UTC
@@ -2072,9 +2071,9 @@ or can't be read.
     and nothing in it moves while it is open. What is ticked stands beside the
     search box and in the page's address, so a filtered list can be
     bookmarked.
-    Each agent has **one** status, the first of these that is true: refused,
-    quarantined, lost, down, blocked, config differs, running, certificate
-    expires, reboot pending, paused, online. Beside it are its last run, green
+    Each agent has **one** status, the first of these that is true:
+    quarantined, down, lost, blocked, config differs, running, certificate
+    expires, reboot pending, paused, runs unknown, online. Beside it are its last run, green
     or red, and the next job that needs the lease. A job that failed or was
     deferred stays the last run, and under Needs attention, until that job passes, so a
     later check doesn't hide it.
@@ -2128,7 +2127,8 @@ or can't be read.
   - A status that needs attention says which run caused it and which rule
     applied, such as "patch #11 asked for a reboot, but it may only reboot at
     02:00–05:00".
-  - Schedules skip a blocked agent for jobs that need the lease, and say so.
+  - A schedule skips an agent that is paused, quarantined or not connected. One that is blocked is
+    asked, and refuses a job that needs the lease. The schedule's run says which.
 
 ## What Upkeep won't do
 
@@ -2136,8 +2136,8 @@ The reasons are in [decision 25](decisions.md).
 
 - Know packages, kernels, package managers or clusters, or read a tool's
   output. Scripts do.
-- Update containers, not even in the scripts that come with it. Your own patch
-  script can, in the same run.
+- Update containers. Your own patch script can, in the same run. No script comes with
+  Upkeep.
 - Roll anything back. A blocked agent waits for a person.
 - Run a command it was sent. There is no remote shell.
 - Take a parameter, a file or a secret when a job is started. A job is always
@@ -2148,36 +2148,14 @@ The reasons are in [decision 25](decisions.md).
 - Start a job because something happened. Schedules start jobs, and people do,
   in the UI, with `upkeepctl` or through the API.
 - Hold checks, jobs or groups on the server.
-- Keep an inventory or report vulnerabilities; that's Telltale.
-
-## The lab's scripts
-
-The lab's deployment installs these under `/usr/libexec/upkeep`, with the
-machines' other files. They are kept and tested there, so the "adapters" are
-scripts with tests, not code in the agent.
-
-| Script | Used by | Does |
-|---|---|---|
-| `jobs/dnf-check` | every agent, job `find-updates` | `dnf check-update` and `needs-restarting -r`; writes facts |
-| `jobs/dnf-patch` | every agent, job `patch` | `dnf upgrade`, restarts what it updated, exits 10 if a reboot is needed, also when there was nothing to install |
-| `jobs/k8s-drain`, `jobs/k8s-uncordon` | k3s01-03 | cordon and drain within 15 minutes (exit 12 if a PodDisruptionBudget blocks), uncordon |
-| `jobs/ceph-maintenance` | ceph01-03 | enter and exit maintenance mode |
-| `checks/ceph-ok-to-stop`, `checks/ceph-health-ok` | ceph01-03 | `ok-to-stop` for its daemons; HEALTH_OK |
-| `checks/node-ok` | k3s01-03, ceph01-03, as `peer_check` | the other node's ports answer: the API server and the kubelet, or the monitor and an OSD. So every node can check each of the six without access to the other cluster |
-| `checks/zfs-pool-ok` | storage01 | pool clean, no resilver, module built for the installed kernel |
-| `checks/tcp`, `checks/unit-active`, and per-service checks | everywhere | |
-
-Containers aren't in it ([decision 1](decisions.md)). A machine that should
-update its Compose stacks does it in a patch script of its own, which calls
-`dnf-patch` and then updates them. It exits 11 only if neither changed
-anything and no reboot is needed, because 11 skips the rest of the job, the
-reboot included.
+- Keep an inventory or report vulnerabilities.
 
 ## What it's built from
 
-- Holdfast's agent foundation: a pinned server, OIDC, metrics and packaging.
-  Not its long-poll transport, and not its enrolment.
-- The lab's autopatch steps and checks, which become the scripts above.
+- The agent of Holdfast, another program of the owner's: a pinned server, OIDC, metrics and
+  packaging. Not its long-poll transport, and not its enrolment.
+- The steps and checks of the Jenkins job that patched the first machines, which became
+  [scripts](lab.md).
 - kured's "reboot when the script says so" for the reboot.
 
 **What others do,** as of December 2026. None of the parts is new. What Upkeep adds is
@@ -2192,26 +2170,3 @@ all of them together on plain Linux, without a server that has root everywhere.
 | NRPE, Chef Push Jobs | Jobs by name, with the command in the machine's own config | No groups and no reboots |
 | Foreman, Uyuni/Salt, Rudder, AWX, Rundeck, Jenkins | Inventory, approvals, any command on many machines | Run what the central server sends |
 | SSM, Azure Arc | The same, in a cloud | Need the cloud |
-
-## First deployment: the lab
-
-- **What it replaces.** The Jenkins autopatch job, its SSH rules and the
-  su_autopatch account. The Compose update job isn't part of Upkeep: it goes
-  once the lab's own patch script for app01 and matrix01 updates their stacks.
-  After that, Jenkins can go.
-- **Where the Upkeep server runs.** patch01.infra.example.com, its own VM in
-  the services network: not in k3s, which would drain it, and not in VLAN
-  113. Agents reach it directly on port 8443.
-- **The order of the move** ([decision 34](decisions.md)):
-  1. The lb group, for some months of patches, and with the trials in the decision.
-     If Upkeep isn't clearly better there than a playbook, it stops here.
-  2. The ldap group.
-  3. The single machines: jen01, ha02, app01, game01, plex01, matrix01 and backup01.
-  4. The k3s and Ceph nodes, as one group.
-  5. storage01.
-
-  pve04 stays out.
-- **What it gains.** Ceph and storage01 get patched without a way in for the
-  scheduler. The lab's configuration management still reaches them over SSH, when a person runs it. jen01's
-  shared passwords and SSH reach disappear. Every run has its steps and full
-  output, per machine, as in Jenkins, kept for a year.

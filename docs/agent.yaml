@@ -10,9 +10,12 @@
 # of steps, and each step runs a script that the deployment installed. The
 # Upkeep server can only ask for a job by name.
 #
+# The scripts named here are examples: they are your own, and Upkeep brings none.
+# So check-config refuses this file as it stands, on a machine without them.
+#
 # There are no schedules in this file, because the Upkeep server owns those.
 # The windows here are limits, in the machine's local time: when the server may
-# start a job at all, and when the machine may reboot. Until Upkeep 0.1, names
+# start a job at all, and when the machine may reboot. Until version 1, names
 # may still change.
 #
 # `upkeep-agent check-config` checks the file; run it as root. The deployment
@@ -323,7 +326,7 @@ group:
 #         timeout: 2m
 #         retry: {every: 30s, for: 1h}
 #
-# matrix01 (single): its patch also updates containers. Upkeep has nothing for
+# A single machine whose patch also updates containers. Upkeep has nothing for
 # that, so the step runs a script of your own: it calls dnf-patch, then does
 # the rest, and ends with the exit code that is true for both. That is 10 if a
 # reboot is needed, also if neither changed anything, and 11 only if there is

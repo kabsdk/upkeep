@@ -31,8 +31,8 @@ scripts:
   postremove: dist/packages/postremove
 overrides:
   rpm:
-    depends: [systemd >= 237, ca-certificates, tzdata]
+    depends: [systemd >= 240, ca-certificates, tzdata]
   deb:
-    depends: [systemd (>= 237), ca-certificates, tzdata]
+    depends: [systemd (>= 240), ca-certificates, tzdata]
 rpm:
   buildhost: upkeep

@@ -8,7 +8,8 @@ at most ten times an hour ([docs/architecture.md](docs/architecture.md), "What k
 
 ## Reporting
 
-The repository is private. Report a vulnerability to the owner, kabsdk, directly, not in an issue or a pull request.
+Report a vulnerability privately: in the repository on GitHub, under *Security*, with *Report a vulnerability*. If that isn't there,
+as while the repository is private, tell the owner, kabsdk, directly. Never in an issue or a pull request.
 Say what you found, how to reproduce it, and what it lets someone do.
 
 ## What counts

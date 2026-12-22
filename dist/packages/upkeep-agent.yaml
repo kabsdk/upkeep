@@ -38,8 +38,8 @@ scripts:
 overrides:
   rpm:
     # Without the plugin the agent could reboot the machine in the middle of a dnf upgrade.
-    depends: [systemd >= 237, rpm-plugin-systemd-inhibit]
+    depends: [systemd >= 240, rpm-plugin-systemd-inhibit]
   deb:
-    depends: [systemd (>= 237), dbus | dbus-system-bus]
+    depends: [systemd (>= 240), dbus | dbus-system-bus]
 rpm:
   buildhost: upkeep

@@ -4,6 +4,33 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+Nothing yet.
+
+## 0.1.0, 2026-12-23
+
+The first release. Upkeep runs the maintenance jobs that you define on each Linux machine, one group member at a time, and doesn't let
+the next one start until the last has passed its checks.
+
+- **An agent on each machine** runs jobs of steps and checks, each command in a systemd unit of its own. It reboots the machine when a step
+  asks for it, and carries on afterwards. A job whose last checks fail blocks the machine until somebody has looked.
+- **Groups:** the members give each other a lease, so that no two of them are down for a job at once, also while the Upkeep server is down.
+- **One server** with schedules, a page, an API and the command `upkeepctl`. It can only ask for a job by its name: what a job does is in a
+  file on the machine. People sign in with OIDC, and need a second factor to change something.
+- **Certificates** from a CA of its own, `upkeep-ca`; metrics and alerts for Prometheus; backup and restore of the server.
+- **Tested** on AlmaLinux 9 and 10, Ubuntu 24.04 and Debian 13. It needs systemd 240 or later.
+
+**What to know first:**
+
+- Nobody outside the project has reviewed its security.
+- Settings may change until version 1. Each release says here what to do first.
+- The packages aren't signed, and are in no repository.
+- The page is made for a desktop.
+- SELinux in enforcing mode hasn't been tried.
+
+## Builds before 0.1.0
+
+For whoever ran a build of `dev`. Nobody else needs to read on.
+
 **Before you upgrade.** The server first, then the agents. For the changes since the last build they also understand each other the other way round.
 
 - **The agent refuses a few more configs, and doesn't start with one.** Check each machine first: `make build`, copy `bin/upkeep-agent` to it, and run
@@ -36,6 +63,15 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 **What changed:**
 
+- **An agent that keeps very much output starts again.** Before it was ready it read all of it, and systemd ended it after 90 seconds, each time.
+  Now it has 10 minutes. If you use a unit of your own, give it `TimeoutStartSec=10min`.
+- **A machine that was rebuilt, and has a job every few minutes, gets its other jobs again.** After 20 runs in an hour that took an older one's name
+  the server took nothing more of that agent for the rest of the hour. Now it refuses only another run of that kind.
+- **Activity and the list of all runs are fast with many runs.** They read all of them each time, and now only the latest of each agent.
+- **The package `upkeep-server` has the alerts,** in `/usr/share/doc/upkeep-server/alerts.yml`.
+- **The packages ask for systemd 240 or later,** which their units need. They said 237.
+- **The documentation site loads nothing from elsewhere,** and `make site` puts it on a branch for GitHub Pages (decision 60). The demo shows only
+  what the page has.
 - **The agent no longer stands still for good when `upkeep-connect` connects at a bad moment.** On a machine in a group, two parts of the
   agent could wait for each other for ever: no job went on, `upkeep status` and `upkeep abort` didn't answer, and the group waited if the
   machine had the lease. And whatever else may make an agent stand still: after 10 minutes systemd ends it and starts it again. A command that is

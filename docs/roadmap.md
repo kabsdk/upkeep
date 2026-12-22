@@ -74,12 +74,10 @@ vulnerabilities, in the order to do them.
    Upkeep, somebody independent should look. There are two tasks for that. How Upkeep behaves on a
    bad day: [outside-review.md](outside-review.md), in seven parts, for a person or an AI model.
    Its security: [outside-security-review.md](outside-security-review.md), for a person, a
-   company, or an account that is approved for such work. An ordinary OpenAI account was
-   stopped three times on 2026-12-21, by one document that had both.
-9. **A release.** No version has a tag, and `dev` hasn't gone to `main` since the design.
+   company, or an account that is approved for such work.
+9. **A release.** 0.1.0 has what both parts above list, but for the last machines of the lab.
    [CONTRIBUTING.md](../CONTRIBUTING.md) says how one is made.
 
 ## Later
 
-A repository with signed packages, publishing the
-documentation on GitHub Pages.
+A repository with signed packages.

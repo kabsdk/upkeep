@@ -10,7 +10,7 @@ homepage: https://github.com/kabsdk/upkeep
 license: Apache-2.0
 description: |
   Upkeep's command for people: agents, runs and schedules, through the server
-  For the machine that you work on. It asks the Upkeep server, with an API token.
+  For the machine that you work on. It asks the Upkeep server, with an API token or signed in.
   Root on a machine with an agent has the command upkeep instead, in the package
   upkeep-agent.
 contents:
