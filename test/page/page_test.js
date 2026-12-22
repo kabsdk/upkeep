@@ -1,0 +1,92 @@
+// What the page shows when it doesn't know something, with its own script and a stand-in for the browser: make page-test. It opens nothing.
+"use strict";
+const fs = require("fs"), vm = require("vm"), assert = require("assert"), { test } = require("node:test");
+
+class Node_ {
+  constructor(tag) { Object.assign(this, { tag, kids: [], attrs: {}, style: {}, dataset: {}, className: "", classList: { toggle() {}, add() {}, remove() {} } }); }
+  append(...k) { for (const x of k) { if (x instanceof Node_) x.up = this; this.kids.push(x); } }
+  setAttribute(k, v) { this.attrs[k] = v; }
+  removeAttribute(k) { delete this.attrs[k]; }
+  getAttribute(k) { return this.attrs[k]; }
+  addEventListener() {}
+  get lastChild() { return this.kids.at(-1); }
+  get childNodes() { return this.kids; }
+  replaceChildren(...k) { this.kids = []; this.append(...k); }
+  contains() { return false; }
+  isEqualNode() { return false; }
+  replaceWith(n) { n.up = this.up; this.up.kids[this.up.kids.indexOf(this)] = n; }
+  remove() { this.up.kids.splice(this.up.kids.indexOf(this), 1); }
+  querySelectorAll() { return []; }
+  querySelector() { return null; }
+  close() {}
+  get text() { return this.kids.map((k) => (k instanceof Node_ ? k.text : String(k))).join(""); }
+  find(f) { return (f(this) ? [this] : []).concat(...this.kids.map((k) => (k instanceof Node_ ? k.find(f) : []))); }
+  get clientWidth() { return 1200; }
+}
+const icons = (n) => n.find((x) => x.tag === "svg").map((x) => x.attrs.class);
+const has = (n, word) => n.find((x) => x.className === word || (x.className || "").split(" ").includes(word));
+
+// page is the page's script in a browser of its own, with the names that the tests need.
+function page(fetch) {
+  const ids = {}, none = { getItem: () => null, setItem() {}, removeItem() {} };
+  const document = { getElementById: (id) => (ids[id] ??= new Node_("#" + id)), createElement: (t) => new Node_(t), createElementNS: (_, t) => new Node_(t),
+    createTextNode: (t) => Object.assign(new Node_("text"), { kids: [t] }), querySelectorAll: () => [], addEventListener() {}, activeElement: null, hidden: false };
+  const limits = [];
+  const ctx = vm.createContext({ document, Node: Node_, location: { hash: "" }, history: { replaceState() {} }, addEventListener() {}, setInterval() {}, clearTimeout() {}, setTimeout() {},
+    fetch, getComputedStyle: () => ({ paddingLeft: "0", paddingRight: "0" }), console, AbortController, Intl, URLSearchParams, TextEncoder, Error, localStorage: none, sessionStorage: none, scrollTo() {},
+    AbortSignal: { timeout: (ms) => { limits.push(ms); const c = new AbortController(); setImmediate(() => c.abort(new DOMException("late", "TimeoutError"))); return c.signal; } } });
+  const src = fs.readFileSync(__dirname + "/../../internal/server/page/page.js", "utf8").replace(/\nstart\(\);\s*$/, "\n");
+  vm.runInContext(src + "\nglobalThis.P = { nowCard, pastH, runDraw, look, status, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
+  return { ...ctx.P, ids, limits };
+}
+const a = { name: "a.example.com", status: "online", connected: true }, t = 1.7e12;
+const known = { agents: [a], groups: [], doc: [], status: [], warnings: [] };
+
+test("a member that the server doesn't know isn't in service", () => {
+  const P = page();
+  P.setD(known);
+  const tiles = has(P.nowCard({ name: "lb", members: [a.name, "b.example.com"] }, []), "tl");
+  assert.match(tiles[0].text, /In service/);
+  assert.match(tiles[1].text, /Unknown.*not in the server's list/);
+  assert.match(tiles[1].className, /warn/);
+});
+
+test("only a word that means it is a mark for passed", () => {
+  const P = page();
+  P.setD(known);
+  for (const [result, icon, word] of [["succeeded", "ok", "Passed"], ["reboot pending", "ok", "Passed"], ["failed", "bad", "Failed"], ["unknown", "idle", "Unknown"], ["melted", "idle", "Melted"]]) {
+    const run = { agent: a.name, run: "patch-1", job: "patch", result, started: t, ended: t + 1000, steps: [] };
+    const row = P.pastH({ name: "lb", members: [a.name] }, { run, at: t }, { configs: new Map() }, new Map([["a.example.com/patch-1", run]]), 0);
+    assert.equal(icons(row)[0], "ic " + icon, result);
+    assert.equal(has(row, "sr")[0].text, word);
+  }
+  assert.equal(P.status({ status: "online" })[0], "on");
+  for (const s of ["runs unknown", "unlisted", "a word of a newer server"]) assert.notEqual(P.status({ status: s })[0], "on", s);
+});
+
+test("the step in which a run was lost isn't marked as passed", () => {
+  const P = page();
+  P.setD(known);
+  P.setCur({ agent: a.name, run: "patch-1.1", job: "patch", stops: [] });
+  const part = (name, more) => ({ name, kind: "step", from: t, to: t + 5, el: {}, ...more });
+  const marks = (result, parts) => {
+    P.setRV({ c: { config: null }, runs: [], parts, first: { at: t }, end: { at: t + 5, result, text: "" }, sel: "", was: "", hits: [], facts: [] });
+    P.runDraw();
+    return P.ids["x-steps"].kids.slice(1).map((s) => icons(s)[0]).join();
+  };
+  assert.equal(marks("lost", [part("check"), part("update")]), "ic ok,ic warn");
+  assert.equal(marks("failed", [part("check"), part("update", { bad: true }), part("undo")]), "ic ok,ic bad,ic ok");
+  assert.equal(marks("succeeded", [part("check"), part("update")]), "ic ok,ic ok");
+});
+
+test("a server that doesn't answer shows", async () => {
+  const P = page((_, { signal }) => new Promise((_, no) => signal.addEventListener("abort", () => no(signal.reason))));
+  P.setD(known);
+  P.ids.stale = Object.assign(new Node_("p"), { hidden: true });
+  const cur = { page: "agents", stops: [] };
+  P.setCur(cur);
+  await P.look(cur);
+  assert.equal(P.ids.stale.hidden, false);
+  assert.match(P.ids.up.text, /No answer/);
+  assert.ok(P.limits.every((ms) => ms > 10000 && ms <= 30000));
+});

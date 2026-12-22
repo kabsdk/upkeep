@@ -144,6 +144,7 @@ func TestSchedules(t *testing.T) {
 			io.WriteString(w, `{"agents":[{"name":"a.example.com","connected":true,"status":"running","running":{"run":"patch-4"}},`+
 				`{"name":"b.example.com","connected":false,"status":"lost","lost_since":946692000000},`+
 				`{"name":"c.example.com","connected":true,"status":"online","state_unknown":"what it said can't be used"},`+
+				`{"name":"e.example.com","connected":true,"status":"runs unknown","runs_unknown":"the disk"},`+
 				`{"name":"old.example.com","connected":false},`+
 				`{"name":"d.example.com","connected":false,"status":"down","down_since":946692000000,"said_at":946692000000,`+
 				`"lease":{"run":"patch-7","held":true,"since":946692000000}},`+
@@ -219,6 +220,7 @@ func TestSchedules(t *testing.T) {
 	if out := do(0, "agents"); out != "a.example.com                            running patch-4\n"+
 		"b.example.com                            lost since "+time.UnixMilli(946692000000).Local().Format(time.DateTime)+"\n"+
 		"c.example.com                            online; its own state unknown: what it said can't be used\n"+
+		"e.example.com                            runs unknown (the disk)\n"+
 		"old.example.com                          lost\n"+
 		"d.example.com                            down, rebooting since "+at+"; as it said at "+at+": has the group's lease for patch-7 since "+at+"\n"+
 		"h.example.com                            config differs: group lb's members have different group configs; see upkeepctl config "+

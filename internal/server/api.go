@@ -141,6 +141,8 @@ type AgentInfo struct {
 	// While it is connected, why the server doesn't know what it says of itself, so that its status is only what the
 	// server knows.
 	StateUnknown string `json:"state_unknown,omitempty"`
+	// Why the server can't read its runs, so that Running, Last and LastOut may lack one.
+	RunsUnknown string `json:"runs_unknown,omitempty"`
 	// Who paused it, so that the schedules skip it, and who quarantined it, so that the server refuses it (decision 51).
 	Paused      *Action `json:"paused,omitempty"`
 	Quarantined *Action `json:"quarantined,omitempty"`
@@ -483,6 +485,7 @@ func (s *Server) apiAgents(w http.ResponseWriter, _ *http.Request, _ caller) {
 		}
 		if err != nil {
 			s.log.Warn(fmt.Sprintf("can't read %s's runs", a), "agent", a, "error", err)
+			info.RunsUnknown = "the server can't read them from its database; its journal says why"
 		}
 		s.status(&info, differs[a])
 		if c, _ := s.configOf(a); info.Status == "lost" && c == nil && len(latest) == 0 && err == nil && !s.wasHere(a) {

@@ -449,6 +449,9 @@ func (c *client) agents(stdout io.Writer) error {
 		if a.StateUnknown != "" {
 			parts = append(parts, "its own state unknown: "+a.StateUnknown)
 		}
+		if a.RunsUnknown != "" {
+			also("runs unknown", "its runs unknown:", "("+a.RunsUnknown+")")
+		}
 		fmt.Fprintf(stdout, "%-40s %s\n", a.Name, strings.Join(append([]string{state}, parts...), "; "))
 	}
 	return nil

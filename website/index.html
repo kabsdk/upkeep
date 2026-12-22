@@ -1077,7 +1077,8 @@ $ sudo tee /etc/upkeep/sign-in.secret &gt;/dev/null</code></pre>
       <b>reboot pending</b>; <b>paused</b>; <b>online</b>. The agent tells the server what only it knows, and the page and
       <code>upkeepctl agents</code> show it beside the status, also who has a group's lease and what the others wait for;
       for one that isn't connected, as it said last. When the server doesn't know what an agent says of itself, as from
-      an agent older than the server, its status is marked <i>own state unknown</i>.</p>
+      an agent older than the server, its status is marked <i>own state unknown</i>. When it can't read an agent's runs, the status is
+      <b>runs unknown</b> instead of <i>online</i>, and the server's journal says why.</p>
     <p>Its metrics are in <code>/run/upkeep-server</code>, which its unit makes: give node_exporter on the machine that
       directory after the agent's (<a href="#metrics">Metrics and alerts</a>).</p>
     <p>The server's machine can be an agent too, with jobs of its own, such as its patch, as a single. Its agent has the

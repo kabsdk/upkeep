@@ -16,6 +16,9 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 - **A lease that root took by hand only ends with `upkeep lease release`.** On a machine that was restored and had forgotten it, a later
   `upkeep lease take` that was aborted or too late could end it, and the next member could go down while root still worked on this one. A
   job's forgotten lease could end in a similar way when `agent.json` was deleted. That machine is blocked now, until `upkeep unblock`.
+- **The page says what it doesn't know,** where it had a green mark: an agent whose runs the server can't read (*runs unknown*, also in
+  `upkeepctl agents`), a group's member that isn't in the server's list of agents, a run whose result the page doesn't know, the step in
+  which a run was lost, and a server that hasn't answered for 20 seconds.
 - **The server can start at most ten runs an hour of any job** (decision 52): of the jobs with the lease together, and of each other job. Every
   run that it started counts now, also one that was Deferred before the lease, one of a job with a `min_interval`, and one of a job
   without the lease. Until now, whoever got into the server could start those over and over. Runs that root starts no longer use up the

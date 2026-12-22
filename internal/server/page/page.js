@@ -28,7 +28,9 @@ async function ask(path, signal, more) {
   throw Object.assign(new Error(body.error || r.status + " " + r.statusText), { status: r.status, second: !!body.second_factor });
 }
 
-const api = async (path) => (await ask(path)).json();
+// What takes longer than this has no answer: a network that drops a request without a word would keep the page as it is for minutes.
+const PATIENCE = 20 * 1000;
+const api = async (path) => (await ask(path, AbortSignal.timeout(PATIENCE))).json();
 const send = async (method, path, body, signal) => (await ask(path, signal, { method, headers: { Accept: "application/json", "Content-Type": "application/json" }, body: JSON.stringify(body) })).json();
 
 // stream calls each with the messages that a path gives, one JSON object a line, some at a time, until it ends.
@@ -258,7 +260,10 @@ function status(a) {
     case "running": { const s = stepNow(a.running); return ["run", "Running", [runT(a.running.run), s ? [": ", s.name, " ", forH(s.from)] : null]]; }
     case "certificate expires": return ["warn", "Certificate", inDays(a.expires.until)];
     case "reboot pending": return ["warn", "Reboot pending", ["since ", agoH(a.reboot.since)]];
-    default: return ["on", cap(a.status), null];
+    case "runs unknown": return ["warn", "Runs unknown", "the server can't read them"];
+    case "unlisted": return ["warn", "Unknown", "not in the server's list of agents"];
+    case "online": return ["on", "Online", null];
+    default: return ["idle", cap(a.status), null];
   }
 }
 const stepNow = (r) => (r.steps || []).at(-1);
@@ -567,6 +572,7 @@ function notesOf(a) {
   if (a.expires) out.push(note("warn", h("b", {}, `${certWord[a.expires.use] || a.expires.use} ${inDays(a.expires.until)}`), ", on " + on(a.expires.until)));
   if (a.lease && !a.lease.held && !a.said_at) out.push(note("", "It asks for the group's lease for ", run(a.lease.run), a.lease.waits ? ": " + a.lease.waits : ""));
   if (a.state_unknown) out.push(note("warn", h("b", {}, "Its own state is unknown:"), " " + a.state_unknown));
+  if (a.runs_unknown) out.push(note("warn", h("b", {}, "Its runs are unknown:"), " " + a.runs_unknown + "."));
   return out;
 }
 
@@ -897,7 +903,7 @@ function runDraw() {
     rows.push(p);
   }
   missing(cfg.length);
-  const icon = (p) => (p.off ? (end || p.past ? "idle" : "wait") : runBad(v, p) ? "bad" : !end && p === last ? "run" : end && p === last && c !== "ok" && c !== "bad" ? c : p.kind === "lease" ? "key" : "ok");
+  const icon = (p) => (p.off ? (end || p.past ? "idle" : "wait") : runBad(v, p) ? "bad" : !end && p === last ? "run" : end && p === last && c !== "ok" && !failed ? (c === "bad" ? "warn" : c) : p.kind === "lease" ? "key" : "ok");
   const usual = (p) => {
     const t = v.runs.filter((r) => r.result === "succeeded").flatMap((r) => (r.steps || []).filter((s) => s.name === p.name && s.to).map((s) => s.to - s.from)).slice(0, 15).sort((x, y) => x - y);
     return t.length < 3 ? null : t[t.length >> 1];
@@ -946,7 +952,7 @@ const runCount = () => put($("o-n"), RV.hits.length ? `${Math.max(RV.hit, 0) + 1
 const goingIn = (g, going) => going.map((r) => ({ r, turns: r.agents.filter((t) => g.members.includes(t.agent)) })).filter((x) => x.turns.some((t) => ["waiting", "asking", "running"].includes(t.state)));
 const loadGoing = async () => (await Promise.all(D.status.filter((s) => s.going).map((s) => srunsOf(s.name)))).map((L) => L.find((r) => !r.ended)).filter(Boolean);
 function nowCard(g, going, mini) {
-  const M = g.members.map((m) => agentOf(m) || { name: m, status: "unknown" }), N = goingIn(g, going);
+  const M = g.members.map((m) => agentOf(m) || { name: m, status: "unlisted" }), N = goingIn(g, going);
   const holder = M.find((m) => holds(m) && !m.said_at) || M.find(holds), stuck = holder && (holder.status === "blocked" || offline(holder)) ? holder : null;
   const alone = M.filter((m) => m.running && !N.some((x) => x.turns.some((t) => t.agent === m.name && t.run === m.running.run)));
   // Those that may have the lease without the server knowing it: not connected and silent since, or of a state it doesn't know.
@@ -1013,9 +1019,10 @@ function pastRuns(g, runs, sruns, configs) {
 }
 // What a past run was: its job, when and by whom, and on one time line what each member did, with the wait between two. The
 // job leads to all of it, and a member to its own run. Of many members, only those whose run failed have their steps named.
+const GOOD = ["succeeded", "nothing to do", "reboot pending"];
 const turnsOf = (x) => (x.r ? x.turns : [{ agent: x.run.agent, state: x.run.result, started: x.run.started, ended: x.run.ended, run: x.run.run }]);
 function pastH(g, x, d, byRun, most) {
-  const T = turnsOf(x), wait = waitOf(x.r?.settings), worst = ["lost", "blocked", "failed", "refused", "deferred", "aborted", "skipped"].find((w) => T.some((t) => t.state === w));
+  const T = turnsOf(x), wait = waitOf(x.r?.settings), worst = ["lost", "blocked", "failed", "refused", "deferred", "aborted", "skipped"].find((w) => T.some((t) => t.state === w)) || T.find((t) => !GOOD.includes(t.state))?.state;
   // The server has a member's steps as long as it lists the run. Else its turn is one piece.
   const runs = new Map(T.filter((t) => t.run && t.started).map((t) => { const r = byRun.get(t.agent + "/" + t.run); return [t, r ? { ...r, ended: r.ended || t.ended } : { job: x.r?.settings.job, started: t.started, ended: t.ended || t.started, result: t.state }]; }));
   const [c, word] = worst ? res(worst) : T.every((t) => t.state === "nothing to do") ? res("nothing to do") : ["ok", "Passed"], odd = T.filter((t) => t.state === worst);
@@ -1806,6 +1813,7 @@ let shownAt = 0;
 function fresh() {
   shownAt = Date.now();
   $("stale").hidden = true;
+  put($("up"), ic("ok"), "Server up");
   const badge = (id, n, what) => { $(id).textContent = n || ""; $(id).title = `${n} ${what}`; };
   badge("n-agents", D.agents.filter(needs).length, "need attention");
   badge("n-groups", D.groups.filter((g) => g.differ || g.members.some((m) => agentOf(m) && status(agentOf(m))[0] === "bad")).length, "need attention");
@@ -1815,6 +1823,7 @@ function stale(e) {
   $("stale").textContent = "Not updated since " + hms(shownAt || Date.now());
   $("stale").title = e.message;
   $("stale").hidden = false;
+  if (!e.status) put($("up"), ic("warn"), "No answer");
 }
 
 // signIn stops the page, and shows how to sign in, or that nobody can.

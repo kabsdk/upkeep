@@ -235,6 +235,8 @@ func (s *Server) status(info *AgentInfo, differs string) {
 		info.Status = "reboot pending"
 	case info.Paused != nil:
 		info.Status = "paused"
+	case info.RunsUnknown != "": // one may have failed, or be going on
+		info.Status = "runs unknown"
 	default:
 		info.Status = "online"
 	}
