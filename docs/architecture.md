@@ -643,7 +643,10 @@ with its answer to a request and with all of the run's messages. The older one i
 `patch #1.1`, `patch-1.1` in the API, the next one `patch #1.2`, with all that the
 server has of it; if its end hadn't come, it is *lost*. A machine that was restored in
 the middle of a run sends other messages under numbers that the server has: that is
-another run too, and the server gets all of it again.
+another run too, and the server gets all of it again. On the machine, a run's number is
+counted from what the machine did itself. What another member says of a run, as when it
+tells the machine of a lease that it had forgotten, names that run: the next one doesn't
+take the name, and nothing is counted from it.
 
 **How much the agent keeps** is `runs.max_output`, 5MB unless the config says
 otherwise, for all that the commands of one run write. The run keeps the first
@@ -1361,7 +1364,8 @@ whether it still has it.
   releases it later. Nothing is blocked. If the checks of the other members were cut off,
   `upkeep lease` says so: release it and take it again before you go on.
 - **If the machine is rebuilt or restored meanwhile,** it hears of that lease from the
-  others, and only `upkeep lease release` ends it then too.
+  others, and only `upkeep lease release` ends it then too. No run's end does, also not
+  that of a later `upkeep lease take` with the same number.
 - **If a job blocked the agent as well,** run `upkeep unblock` first. The release is refused
   until then, because only the closing check says whether the machine is well.
 - **If the machine is taken out of its group meanwhile,** root still has the lease, and

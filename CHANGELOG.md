@@ -13,6 +13,11 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 - **The guide's `curl` commands no longer show the API token** to every user of the machine. Change a script that you made after them.
 - **The guide says more:** how to retire a machine, to change a group only while no member has the lease, what to mind before a restore,
   how to end somebody's role at once, and that your provider decides how long a second factor counts.
+- **A lease that root took by hand only ends with `upkeep lease release`.** On a machine that was restored and had forgotten it, a later
+  `upkeep lease take` that was aborted or too late could end it, and the next member could go down while root still worked on this one. A
+  job's forgotten lease could end in a similar way when `agent.json` was deleted. That machine is blocked now, until `upkeep unblock`.
+- **`upkeep unblock` always has a next run number.** A member that was broken into could name a run with the highest number there is, and
+  leave another machine blocked for good. Numbers are counted from the machine's own runs only.
 - **Facts belong to the job that reported them** (decision 57). Until now a job took the place of what another had reported on the same
   agent. The page shows with each job what it last reported, and the agent's tab *Latest facts* is gone. The API's `/agents/{agent}/facts` names the
   job of each, and `/facts` has them by agent and job. The server puts the facts that it has by job when it starts. Only the

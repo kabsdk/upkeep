@@ -1265,7 +1265,10 @@ $ upkeepctl run ldap01.example.com patch --reason "new kernel"</code></pre>
         <li>End the quarantine, in the UI or with <code>upkeepctl agent quarantine AGENT --end --reason TEXT</code>. Until
           then the server refuses the machine, and nobody in its group gets the lease while it is in
           <code>members</code>.</li>
-      </ol></li>
+      </ol>
+      It may have had others blocked, by asking about leases that never were. <code>sudo upkeep unblock</code> on each ends that. If it
+      says that the config has no such job, the name was made up too: give the blocked machine a job of that name with a closing check,
+      restart its agent, unblock it, and take the job out again.</li>
     <li><b>An agent can't use its certificates.</b> <code>check-config</code> warns, and <code>sudo upkeep-agent
       certificates</code> says which and why, such as a clock that is wrong. The agent runs root's jobs all the same.
       <code>certificates --install</code> refuses one that can't be used, so that none is signed again on every run.</li>

@@ -565,10 +565,17 @@ func (e *Engine) write(r *Run) error {
 	if r.Held || r.Guard == GuardLease || r.Unblocks != nil || r.Hand == Release { // for the last two, see over
 		return nil
 	}
+	// The lease is this run's if it names the run, and the machine hadn't forgotten it: one that another member told it of
+	// isn't, also if its run had the same number, as on a machine that was restored. Only upkeep unblock or upkeep lease
+	// release ends that one. By its ID, which is another one once the machine hears of a lease that it had forgotten: so
+	// what the view says of it is still true when it ends.
 	v := e.lease.View()
-	err := e.lease.Over(func(l lease.Lease) bool { return l.Run == r.ID && e.block() == nil })
+	if v.Mine == nil || v.Mine.Run != r.ID || v.Forgot {
+		return nil
+	}
+	err := e.lease.Over(func(l lease.Lease) bool { return l.ID == v.Mine.ID && e.block() == nil })
 	// One that never got the lease had nothing to give back.
-	r.gaveBack = r.gaveBack || err == nil && r.group.others && v.Mine != nil && v.Held && e.lease.View().Mine == nil
+	r.gaveBack = r.gaveBack || err == nil && r.group.others && v.Held && e.lease.View().Mine == nil
 	return err
 }
 
@@ -591,6 +598,9 @@ func (e *Engine) tidyLease() error {
 		return nil
 	}
 	const has = "the machine has the lease for it, and "
+	if v.Forgot { // the run of that name that is here isn't the one that had it: its end says nothing
+		return e.blockFor(*v.Mine, has+"had forgotten that until another member said so. Nothing here says how it ended")
+	}
 	r, err := e.load(v.Mine.Run)
 	switch {
 	case err == nil && (r.Result != "" && r.Result != Blocked || e.unblocked(r.ID)):

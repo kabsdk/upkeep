@@ -538,25 +538,30 @@ func (e *Engine) waits(what string) {
 }
 
 // number is the next run's number: higher than the last one's, and than any folder's, in case agent.json was deleted.
+//
+// It counts from what this machine did itself, and from nothing else. A machine that was restored or rebuilt hears from the
+// others of its lease, and of the run that it was for, which its own files don't have. That name is another member's word:
+// the next run doesn't take it, such as the one that unblocks the agent, and nothing is counted from it. Else a member
+// that says "the highest number there is" would leave this machine without a next run, and so without upkeep unblock.
 func (e *Engine) number(job string) (uint64, error) {
 	runs, err := e.numbers()
 	n := max(e.agent.Numbers[job], slices.Max(append(runs[job], 0)))
-	// A machine that was restored or rebuilt hears from the others of its lease, and of the run that it was for, which its
-	// own files don't have. A run after that, such as the one that unblocks it, doesn't take that run's name.
-	for _, b := range e.agent.Blocked {
-		if b.Run.Job == job {
-			n = max(n, b.Run.Number)
-		}
-	}
-	if l := e.lease.View().Mine; l != nil && l.Run.Job == job {
-		n = max(n, l.Run.Number)
-	}
 	if err == nil && n >= runner.MaxNumber {
 		err = fmt.Errorf("job %s can't have another run: its last was #%d, and #%d is the highest that a run can have. The "+
-			"number is in %s, in the names of the folders in %s, and in a lease that the machine has or had", job, n,
-			uint64(runner.MaxNumber), e.agentFile(), e.runsDir())
+			"number is in %s, and in the names of the folders in %s", job, n, uint64(runner.MaxNumber), e.agentFile(), e.runsDir())
 	}
-	return n + 1, err
+	for n++; err == nil && e.named(runner.RunID{Job: job, Number: n}); n++ { // at most once for a block and once for the lease
+	}
+	if err == nil && n > runner.MaxNumber {
+		err = fmt.Errorf("job %s can't have another run: #%d is the highest that a run can have", job, uint64(runner.MaxNumber))
+	}
+	return n, err
+}
+
+// named says whether a block or the machine's lease names a run: one that this machine may have no record of.
+func (e *Engine) named(id runner.RunID) bool {
+	l := e.lease.View().Mine
+	return l != nil && l.Run == id || slices.ContainsFunc(e.agent.Blocked, func(b Block) bool { return b.Run == id })
 }
 
 // numbers are those of each job's runs that have a folder, the highest first.
@@ -987,8 +992,12 @@ func (e *Engine) over(ctx context.Context, r *Run) {
 	}) {
 		e.succeeded(r)
 		v := r.verdict(time.Now(), left)
-		if l := e.lease.View().Mine; r.unblocked() && left == nil && l != nil && l.ByHand() {
+		now := e.lease.View()
+		if l := now.Mine; r.unblocked() && left == nil && l != nil && l.ByHand() {
 			v.Text += ". Root has the lease too, until sudo upkeep lease release"
+		}
+		if l := now.Mine; r.Hand == Take && !r.Held && l != nil && l.ByHand() && now.Forgot { // not this run's: write left it
+			v.Text = string(r.Result) + ": " + r.Why + ". But root had the lease before, and this machine had forgotten that: another member says so. " + seeLease
 		}
 		e.tellEnd(v)
 	}
