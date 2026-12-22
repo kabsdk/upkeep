@@ -328,7 +328,8 @@ func (m *Member) say(was, now State, out Out) {
 	case now.Again && (was.Mine == nil || was.Mine.ID != mine.ID):
 		m.log.Info("this machine had the lease "+mine.Purpose()+", and asks for it again", "lease", mine.ID, "by", mine.By)
 	case now.Again && was.Held:
-		m.log.Warn("this machine has the lease "+mine.Purpose()+", and its group has a member now that hasn't said yes to it. It asks for it again",
+		m.log.Warn("this machine has the lease "+mine.Purpose()+", and hasn't noted a yes to it from every member, as when a member came in, or after an upgrade of an older agent. "+
+			"It asks for it again",
 			"lease", mine.ID, "by", mine.By)
 	case mine == nil && (was.Held || was.Again):
 		m.log.Info("this machine's lease "+was.Mine.Purpose()+" is over", "lease", was.Mine.ID)

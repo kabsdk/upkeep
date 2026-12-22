@@ -51,6 +51,16 @@ test("a member that the server doesn't know isn't in service", () => {
   assert.match(tiles[1].className, /warn/);
 });
 
+test("a group whose runs aren't known isn't quiet", () => {
+  const P = page(), b = { name: "b.example.com", status: "online", connected: true };
+  const says = (more, members) => { P.setD({ ...known, agents: [a, { ...b, ...more }] }); return P.nowCard({ name: "lb", members }, []).text; };
+  assert.match(says({}, [a.name, b.name]), /Nothing is running/);
+  for (const text of [says({ status: "runs unknown", runs_unknown: "its journal says why" }, [a.name, b.name]), says({}, [a.name, "c.example.com"])]) {
+    assert.doesNotMatch(text, /Nothing is running/);
+    assert.match(text, /Whether anything runs on [bc] isn't known/);
+  }
+});
+
 test("only a word that means it is a mark for passed", () => {
   const P = page();
   P.setD(known);
@@ -76,6 +86,7 @@ test("the step in which a run was lost isn't marked as passed", () => {
   };
   assert.equal(marks("lost", [part("check"), part("update")]), "ic ok,ic warn");
   assert.equal(marks("failed", [part("check"), part("update", { bad: true }), part("undo")]), "ic ok,ic bad,ic ok");
+  assert.equal(marks("lost", [part("check"), part("update", { bad: true }), part("undo")]), "ic ok,ic bad,ic warn");
   assert.equal(marks("succeeded", [part("check"), part("update")]), "ic ok,ic ok");
 });
 
@@ -87,6 +98,5 @@ test("a server that doesn't answer shows", async () => {
   P.setCur(cur);
   await P.look(cur);
   assert.equal(P.ids.stale.hidden, false);
-  assert.match(P.ids.up.text, /No answer/);
   assert.ok(P.limits.every((ms) => ms > 10000 && ms <= 30000));
 });

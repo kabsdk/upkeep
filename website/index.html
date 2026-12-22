@@ -783,6 +783,9 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
       upgrade its agent too, if the packages are in a repository that the machine uses. Upgrade the server first: a newer
       agent with an older server works, but its state isn't shown. Whoever watches with <code>sudo upkeep run</code> is cut
       off then, with exit 2: <code>sudo upkeep watch</code> shows the rest.</li>
+    <li id="older"><b>Going back to an older agent</b> works only while no job runs, the agent isn't blocked and the machine doesn't have the lease:
+      <code>sudo upkeep status</code> and <code>sudo upkeep lease</code> say so. Stop the agent, delete <code>/var/lib/upkeep/agent.json</code>,
+      install the older version and start it: it finds out the rest from its runs. Never delete <code>lease.json</code> for this.</li>
     <li><b>A config that the new version can't use</b> doesn't fail the package, nor does anything else that keeps
       it from running. The package says what is wrong, though <code>dnf -q</code> hides that, and the agent shows as lost. It starts by itself once the file is repaired.</li>
     <li><b>Removing keeps</b> <code>/etc/upkeep</code>, <code>/var/lib/upkeep</code>, <code>/var/lib/upkeep-server</code>
@@ -944,7 +947,7 @@ ldap01$ sudo systemctl restart upkeep-agent</code></pre>
     <div class="tw"><table>
       <tr><th>Key</th><th>Default</th><th>Meaning</th></tr>
       <tr><td><code>jobs.&lt;name&gt;.remote</code></td><td>true</td><td>false: only root can start the job, on the machine. The Upkeep server can't</td></tr>
-      <tr><td><code>jobs.&lt;name&gt;.remote_limit</code></td><td>ten an hour</td><td><code>window</code> and <code>min_interval</code>: <a href="#remote-limit">when the Upkeep server may start the job</a>. The default is for the jobs that need the lease; the others have none</td></tr>
+      <tr><td><code>jobs.&lt;name&gt;.remote_limit</code></td><td>ten an hour</td><td><code>window</code> and <code>min_interval</code>: <a href="#remote-limit">when the Upkeep server may start the job</a>. Ten an hour always holds: for the jobs that need the lease together, and for each other job</td></tr>
       <tr><td><code>jobs.&lt;name&gt;.steps</code></td><td></td><td>The job's <a href="#steps">steps</a>, in order</td></tr>
       <tr><td><code>check_timeout</code></td><td>2m</td><td>The timeout of each of the group's peer and shared checks</td></tr>
       <tr><td><code>reboot_limit</code></td><td>2h, none, 15m</td><td><code>min_uptime</code>: no reboot sooner after the last boot; 0 for none. <code>window</code>, such as <code>"02:00-05:00"</code>: no reboot outside it, in the machine's local time. <code>boot_timeout</code>: how long a reboot may take. See <a href="#reboots">Reboots</a></td></tr>
@@ -1088,7 +1091,8 @@ $ sudo tee /etc/upkeep/sign-in.secret &gt;/dev/null</code></pre>
       <code>upkeepctl agents</code> show it beside the status, also who has a group's lease and what the others wait for;
       for one that isn't connected, as it said last. When the server doesn't know what an agent says of itself, as from
       an agent older than the server, its status is marked <i>own state unknown</i>. When it can't read an agent's runs, the status is
-      <b>runs unknown</b> instead of <i>online</i>, and the server's journal says why.</p>
+      <b>runs unknown</b> instead of <i>online</i>, and the server's journal says why. If it says that the database is damaged,
+      <a href="#restore">put the last copy back</a>; if the disk is full or can't be read, repair that and restart the server.</p>
     <p>Its metrics are in <code>/run/upkeep-server</code>, which its unit makes: give node_exporter on the machine that
       directory after the agent's (<a href="#metrics">Metrics and alerts</a>).</p>
     <p>The server's machine can be an agent too, with jobs of its own, such as its patch, as a single. Its agent has the
@@ -1121,7 +1125,7 @@ $ sudo tee /etc/upkeep/sign-in.secret &gt;/dev/null</code></pre>
         timeout: 15m</code></pre>
     <p>A backup that fails doesn't stop its schedule, so the next night tries again. To hear of one, copy the rule <code>UpkeepNoSuccess</code>
       in the <a href="#metrics">alerts</a>, with <code>upkeep_job="backup-upkeep"</code> and 2 days instead of 14.</p>
-    <p><b>Putting it back.</b> Do it outside the schedules' windows: the server starts what is due, and lets every agent in, as soon as it
+    <p id="restore"><b>Putting it back.</b> Do it outside the schedules' windows: the server starts what is due, and lets every agent in, as soon as it
       runs.</p>
 <pre><code>$ sudo systemctl stop upkeep-server
 $ sudo upkeep-server restore /var/backups/upkeep.db</code></pre>
@@ -1239,6 +1243,9 @@ $ upkeepctl run ldap01.example.com patch --reason "new kernel"</code></pre>
       again. The closing check and the steps that put something back lose no time of their <code>retry</code> when the
       agent was away. Any other step isn't tried again later than its <code>retry</code> says: after the patch has
       started, it has failed.</li>
+    <li><b>The agent stands still.</b> After 10 minutes systemd ends it and starts it again, and a command that runs carries on.
+      <code>journalctl -u upkeep-agent</code> has <i>Watchdog timeout</i> and where each part of the agent stood. Nothing is left to do, but
+      report it.</li>
     <li><b>The machine hangs while it shuts down for a reboot.</b> systemd has stopped the agent by then, so
       <code>upkeep status</code> says that it doesn't answer. The line with <code>running</code> in <code>systemctl list-jobs</code> is
       what systemd waits for. Once the machine has booted, the run goes on by itself.</li>
@@ -1253,7 +1260,8 @@ $ upkeepctl run ldap01.example.com patch --reason "new kernel"</code></pre>
     <li><b>The agent can't use its config.</b> It doesn't start, <code>journalctl -t upkeep-agent _UID=0</code> says why, and it
       tries again every 30 seconds. Once the file is repaired, it comes up by itself.</li>
     <li><b>The agent doesn't start because of <code>/var/lib/upkeep/agent.json</code>.</b> That file says whether the
-      agent is blocked, and which run was going on. If a newer version of the agent wrote it, install that one. If it is
+      agent is blocked, and which run was going on. If a newer version of the agent wrote it, install that one, or
+      <a href="#older">go back to the older one</a> as described. If it is
       damaged, look at the machine, and then delete the file: the agent finds out the same from its runs.</li>
     <li><b>The machine reboots by itself mid-job.</b> Nothing is tried again. If the agent has the lease, it is blocked.
       Otherwise the run has failed, and what was done is put back.</li>

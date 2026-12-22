@@ -229,8 +229,9 @@ func TestTenAnHour(t *testing.T) {
 			time.Sleep(time.Minute)
 		}
 		for _, job := range []string{"patch", "by-day", "limited"} {
-			refuses(t, remote(job), "the Upkeep server started 10 runs of the jobs that need the lease in the last hour, and it may start no more than "+
-				"10 an hour of them, so not before "+first.Add(time.Hour).UTC().Format(time.DateTime)+" UTC by this machine's clock. Root on this machine can: sudo upkeep run "+job)
+			refuses(t, remote(job), job+" isn't started: the Upkeep server started 10 runs of the jobs that need the lease in the last hour, and the agent takes no more than "+
+				"10 an hour from it, so not before "+first.Add(time.Hour).UTC().Format(time.DateTime)+" UTC by this machine's clock. No setting changes that. "+
+				"If nobody meant to start that many, the server's journal says who asked. Root on this machine can: sudo upkeep run "+job)
 		}
 		if err := remote("harmless"); err != nil {
 			t.Error(err)

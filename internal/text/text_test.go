@@ -10,7 +10,8 @@ func TestText(t *testing.T) {
 		{"one\ntwo\r\n three\n", "one two   three", "one; two ;  three"},
 		{"10%\r20%", "10% 20%", "10% 20%"},
 		{"a\x07b\x1b]0;title", "ab]0;title", "a?b?]0;title"},
-		{"a\u202eb\u2066c\u200dd", "abcd", "a?b?c?d"}, // turned, set apart and joined
+		{"a\u202eb\u2066c\u200bd", "abcd", "a?b?c?d"}, // turned, set apart and a space that nobody sees
+		{"می\u200cروم 👩\u200d🔧", "می\u200cروم 👩\u200d🔧", "می\u200cروم 👩\u200d🔧"},
 		{"a\u0085b\u2028c\u009bd", "a b cd", "a b c?d"},
 		{"a\xffb", "a\ufffdb", "a\ufffdb"},
 		{"", "", ""},

@@ -15,13 +15,15 @@ func TestInterpretersArgument(t *testing.T) {
 	m.add("/usr/lib/job/lib.sh", fakeEntry{mode: 0o644})
 	m.script("/usr/lib/job/theirs", "#!/srv/shared/lib.sh\n")
 	for line, want := range map[string]string{
-		"#!/usr/bin/bash /srv/shared/lib.sh":  "the file its #! line gives to /usr/bin/bash, /srv/shared/lib.sh belongs to user 1000; it must belong to root",
-		"#!/usr/bin/nice /srv/shared/lib.sh":  "/srv/shared/lib.sh belongs to user 1000",
-		"#!/usr/bin/nice /usr/lib/job/theirs": "/usr/lib/job/theirs: its interpreter /srv/shared/lib.sh belongs to user 1000",
-		"#!/usr/bin/bash /usr/lib/job/none":   "/usr/lib/job/none doesn't exist",
-		"#!/usr/bin/bash /usr/lib/job/lib.sh": "", // it is read and not run, so it needn't be executable
-		"#!/usr/bin/bash -eu":                 "",
-		"#!/usr/bin/bash":                     "",
+		"#!/usr/bin/bash /srv/shared/lib.sh":           "the file its #! line gives to /usr/bin/bash, /srv/shared/lib.sh belongs to user 1000; it must belong to root",
+		"#!/usr/bin/nice /srv/shared/lib.sh":           "/srv/shared/lib.sh belongs to user 1000",
+		"#!/usr/bin/nice /usr/lib/job/theirs":          "/usr/lib/job/theirs: its interpreter /srv/shared/lib.sh belongs to user 1000",
+		"#!/usr/bin/bash /usr/lib/job/none":            "/usr/lib/job/none doesn't exist",
+		"#!/usr/bin/bash /usr/lib/job/lib.sh":          "", // it is read and not run, so it needn't be executable
+		"#!/usr/bin/bash -eu":                          "",
+		"#!/usr/bin/bash --rcfile=/srv/shared/lib.sh":  "the file its #! line gives to /usr/bin/bash, /srv/shared/lib.sh belongs to user 1000",
+		"#!/usr/bin/bash --rcfile=/usr/lib/job/lib.sh": "",
+		"#!/usr/bin/bash":                              "",
 	} {
 		m.script(checkedJob, line+"\n")
 		r := checkOn(withRun(t, "["+checkedJob+"]"), m)
@@ -47,6 +49,12 @@ func TestArgumentThatOthersWrite(t *testing.T) {
 		"/usr/bin/play, -i, /srv/group.yml":        "/srv/group.yml is writable by its group (mode 0664)",
 		"/usr/bin/play, --file=/srv/group.yml":     "/srv/group.yml is writable by its group (mode 0664)",
 		"/usr/bin/play, /srv/group.yml --now":      "/srv/group.yml is writable by its group (mode 0664)",
+		"/usr/bin/play, -i/srv/group.yml":          "/srv/group.yml is writable by its group (mode 0664)",
+		"/usr/bin/play, --set=a=/srv/group.yml":    "/srv/group.yml is writable by its group (mode 0664)",
+		"/usr/bin/play, --vars=@/srv/group.yml":    "/srv/group.yml is writable by its group (mode 0664)",
+		"/usr/bin/play, '@/srv/group.yml'":         "/srv/group.yml is writable by its group (mode 0664)",
+		"/usr/bin/play, 'file:///srv/group.yml'":   "/srv/group.yml is writable by its group (mode 0664)",
+		"/usr/bin/play, -i/srv/roots.yml":          "",
 		"/usr/bin/play, /srv/a b":                  `replace "/srv/a b", which`,
 		"/usr/bin/play, /srv/theirs/roots.yml":     "directory /srv/theirs belongs to user 1000",
 		"/usr/bin/play, /srv/roots.yml":            "",

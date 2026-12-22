@@ -213,7 +213,8 @@ jobs:
 - The agent refuses anything else, whoever asked the server for it, and says why and
   that root can: "the config doesn't let the Upkeep server start patch now: it is 14:02
   by this machine's clock, and remote_limit.window is 22:00-06:00". If it can't read the
-  machine's time zone, or the last runs of a job with a `min_interval`, it refuses as well.
+  machine's time zone, it refuses a job that has a `remote_limit` or needs the lease. If it can't read the last
+  runs of a job with a `min_interval`, it refuses that too.
 - **Root on the machine is never bound by it.** `sudo upkeep run patch` starts the job
   at any time. So after a repair, start the patch that failed there.
 

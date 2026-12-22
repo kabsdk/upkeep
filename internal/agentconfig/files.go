@@ -181,15 +181,25 @@ func (f Files) program(path string) bool {
 
 // writableByOthers says why others than Owner decide what is in a file that a command's argument names, or nil if they
 // don't or it names none. The argument may be the file's path, start with it, as in "/usr/bin/ssh -p 2222", or give it to
-// an option, as in --file=/srv/list.
+// an option, as in --file=/srv/list, -f/srv/list, --vars=@/srv/list and --set=a=file:/srv/list.
 func (f Files) writableByOthers(arg string) (path string, err error) {
-	_, value, _ := strings.Cut(arg, "=")
-	for _, s := range []string{arg, value} {
+	may := []string{arg}
+	for s, more := arg, true; more; {
+		if _, s, more = strings.Cut(s, "="); more {
+			may = append(may, s)
+		}
+	}
+	if len(arg) > 2 && arg[0] == '-' && arg[1] != '-' {
+		may = append(may, arg[2:])
+	}
+	for _, s := range may {
+		s = strings.TrimPrefix(strings.TrimPrefix(s, "@"), "file:")
 		first, _, _ := strings.Cut(s, " ")
 		for _, p := range []string{s, first} {
 			if !filepath.IsAbs(p) || !f.isFile(p) {
 				continue
 			}
+			p = filepath.Clean(p)
 			if err := f.trusted(p, argument); err != nil {
 				return p, err
 			}
@@ -498,6 +508,9 @@ func (f Files) checkInterpreter(asGiven, real string, depth int) error {
 	}
 	if filepath.Base(interp) != "env" && filepath.Base(interpReal) != "env" {
 		if !filepath.IsAbs(arg) { // most often an option, such as -eu
+			if path, err := f.writableByOthers(arg); err != nil {
+				return fmt.Errorf("%s: the file its #! line gives to %s, %w", show(asGiven), show(interp), about(path, err))
+			}
 			return nil
 		}
 		k := readable

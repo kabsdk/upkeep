@@ -903,7 +903,7 @@ function runDraw() {
     rows.push(p);
   }
   missing(cfg.length);
-  const icon = (p) => (p.off ? (end || p.past ? "idle" : "wait") : runBad(v, p) ? "bad" : !end && p === last ? "run" : end && p === last && c !== "ok" && !failed ? (c === "bad" ? "warn" : c) : p.kind === "lease" ? "key" : "ok");
+  const icon = (p) => (p.off ? (end || p.past ? "idle" : "wait") : runBad(v, p) ? "bad" : !end && p === last ? "run" : end && p === last && c !== "ok" && (!failed || end.result === "lost") ? (c === "bad" ? "warn" : c) : p.kind === "lease" ? "key" : "ok");
   const usual = (p) => {
     const t = v.runs.filter((r) => r.result === "succeeded").flatMap((r) => (r.steps || []).filter((s) => s.name === p.name && s.to).map((s) => s.to - s.from)).slice(0, 15).sort((x, y) => x - y);
     return t.length < 3 ? null : t[t.length >> 1];
@@ -964,8 +964,9 @@ function nowCard(g, going, mini) {
       h("small", {}, `${r.settings.job}, ${turns.filter((t) => t.ended).length} of ${turns.length} done, for `, forH(r.started)))),
     alone.map((m) => h("span", {}, h("b", { class: "s run" }, ic("run"), "Running"), h("a", { href: runHref(m.name, m.running.run) }, h("b", {}, runT(m.running.run))), h("small", {}, `on ${host(m.name)}`, m.running.by ? [", ", byH(m.running.by)] : "", ", for ", forH(m.running.started)))),
   ];
-  const quiet = !stuck && !N.length && !alone.length;
-  if (quiet) line.push(h("span", {}, h("b", {}, "Nothing is running"), next?.off ? offH(next) : h("small", {}, next?.at ? `next: ${next.job}, ${at(next.at)}` : "not scheduled")));
+  const quiet = !stuck && !N.length && !alone.length, blind = M.filter((m) => m.runs_unknown || m.status === "unlisted");
+  if (quiet && blind.length) line.push(h("span", { class: "s warn", title: blind.map((m) => m.name).join(", ") }, `Whether anything runs on ${blind.map((m) => host(m.name)).join(" or ")} isn't known`));
+  else if (quiet) line.push(h("span", {}, h("b", {}, "Nothing is running"), next?.off ? offH(next) : h("small", {}, next?.at ? `next: ${next.job}, ${at(next.at)}` : "not scheduled")));
   const key = holder ? null
     : unsure.length ? h("span", { class: "s warn", title: unsure.map((m) => m.name).join(", ") }, `Whether ${unsure.map((m) => host(m.name)).join(" or ")} holds the lease isn't known`)
     : h("span", { class: "s idle" }, ic("key"), "Lease is free");
@@ -1823,7 +1824,6 @@ function stale(e) {
   $("stale").textContent = "Not updated since " + hms(shownAt || Date.now());
   $("stale").title = e.message;
   $("stale").hidden = false;
-  if (!e.status) put($("up"), ic("warn"), "No answer");
 }
 
 // signIn stops the page, and shows how to sign in, or that nobody can.

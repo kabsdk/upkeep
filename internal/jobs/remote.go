@@ -30,14 +30,18 @@ func (e *Engine) remote(job string, j *agentconfig.Job) error {
 	if why := l.WhyNot(now); why != "" {
 		return no(why)
 	}
+	// No setting is in the way here, and nobody should ever meet it: it is a program that went wrong, or somebody who got into the server.
+	many := func(what, free string) error {
+		return refused("%s isn't started: the Upkeep server started %s in the last hour, and the agent takes no more than %d an hour from it, so not "+
+			"before %s by this machine's clock. No setting changes that. If nobody meant to start that many, the server's journal says who asked. "+
+			"Root on this machine can: sudo upkeep run %s", job, what, agentconfig.StartsAnHour, free, job)
+	}
 	if began := e.started(job, j, time.Now()); len(began) >= agentconfig.StartsAnHour {
 		free := began[len(began)-agentconfig.StartsAnHour].Add(time.Hour).In(now.Location()).Format(time.DateTime + " MST")
 		if j.NeedsLease() {
-			return no(fmt.Sprintf("the Upkeep server started %d runs of the jobs that need the lease in the last hour, and it may start no more than "+
-				"%d an hour of them, so not before %s by this machine's clock", len(began), agentconfig.StartsAnHour, free))
+			return many(fmt.Sprintf("%d runs of the jobs that need the lease", len(began)), free)
 		}
-		return no(fmt.Sprintf("the Upkeep server started %s %d times in the last hour, and it may start a job no more than %d times an hour, "+
-			"so not before %s by this machine's clock", job, len(began), agentconfig.StartsAnHour, free))
+		return many(fmt.Sprintf("it %d times", len(began)), free)
 	}
 	if l.MinInterval.Duration <= 0 {
 		return nil

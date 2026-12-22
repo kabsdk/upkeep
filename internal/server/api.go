@@ -427,7 +427,8 @@ func noReason(why string) string {
 		case c == '\n' || c == '\r':
 			return fmt.Sprintf("a reason is one line of text, and this one has a line break after %q", string([]rune(why)[max(0, i-20):i]))
 		default:
-			return fmt.Sprintf("a reason is one line of text, and character %d of this one can't be shown (%U); leave it out", i+1, c)
+			return fmt.Sprintf("a reason is one line of text, and this one has a character that can't be shown, %U, after %q; leave it out", c,
+				string([]rune(why)[max(0, i-20):i]))
 		}
 	}
 	return ""

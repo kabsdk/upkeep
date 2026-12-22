@@ -111,7 +111,7 @@ func TestStartsWithoutTheLease(t *testing.T) {
 		}
 		seq++
 		a := m.Requested(seq, m.boot, "harmless", "kabs")
-		if want := "the Upkeep server started harmless 10 times in the last hour"; !strings.Contains(a.Refused, want) || !strings.Contains(a.Refused, "Root on this machine can: sudo upkeep run harmless") {
+		if want := "harmless isn't started: the Upkeep server started it 10 times in the last hour"; !strings.Contains(a.Refused, want) || !strings.Contains(a.Refused, "Root on this machine can: sudo upkeep run harmless") {
 			t.Errorf("refused with %q, want %q", a.Refused, want)
 		}
 		m.Wait()
