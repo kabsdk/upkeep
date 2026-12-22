@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"maps"
 	"net"
@@ -106,7 +105,7 @@ func CheckFile(path string, f Files) *Report {
 	if abs, err := filepath.Abs(path); err == nil {
 		path = abs
 	}
-	data, err := readLimited(path)
+	data, owner, err := f.ReadDraft(path)
 	if err != nil {
 		r.NotRead = err
 		switch {
@@ -121,12 +120,12 @@ func CheckFile(path string, f Files) *Report {
 	}
 	r.Sum = sha256.Sum256(data)
 	installed := path == installedPath
-	if err := f.ownFile(path); err != nil {
+	if owner != nil {
 		note := r.warn
 		if installed {
 			note = r.problem
 		}
-		note("", "%v; the agent refuses to start with a config that root doesn't own or that others can write", err)
+		note("", "%v; the agent refuses to start with a config that root doesn't own or that others can write", owner)
 	} else if installed {
 		if err := f.writableDir(filepath.Dir(path)); err != nil {
 			r.problem("", "%v; whoever can write there can replace the config", about(filepath.Dir(path), err))
@@ -166,38 +165,26 @@ func checkData(data []byte, f Files, r *Report) *Report {
 	return r
 }
 
-func readLimited(path string) ([]byte, error) {
-	// Non-blocking, and checked once open: a FIFO or a device must not block or read forever.
-	fh, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return nil, err
-	}
-	defer fh.Close()
-	st, err := fh.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !st.Mode().IsRegular() {
-		return nil, fmt.Errorf("isn't a regular file")
-	}
-	data, err := io.ReadAll(io.LimitReader(fh, MaxSize+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(data) > MaxSize {
-		return nil, fmt.Errorf("is more than %d bytes; a config is at most %d", MaxSize, MaxSize)
-	}
-	return data, nil
-}
-
 // ReadDraft reads a config that isn't in place yet, as check-config does: at most MaxSize bytes of a regular file, such
 // as the one that a deployment tool checks in a temporary directory of its own before it puts it in place. owner is what is wrong
-// with the file itself, not with the directories above it: the program refuses that once the config is in place.
+// with the file itself, not with the directories above it: the program refuses that once the config is in place. It is of the
+// same open file as the data, so another one that takes its name meanwhile changes nothing.
 func (f Files) ReadDraft(path string) (data []byte, owner, err error) {
-	if data, err = readLimited(path); err != nil {
-		return nil, nil, err
+	data, fi, err := readHead(path, MaxSize+1, syscall.O_NOFOLLOW)
+	if errors.Is(err, syscall.ELOOP) {
+		if data, fi, err = readHead(path, MaxSize+1, 0); err == nil {
+			owner = fmt.Errorf("%s is a symbolic link", show(path))
+		}
 	}
-	return data, f.ownFile(path), nil
+	switch {
+	case err != nil:
+		return nil, nil, err
+	case len(data) > MaxSize:
+		return nil, nil, fmt.Errorf("is more than %d bytes; a config is at most %d", MaxSize, MaxSize)
+	case owner == nil:
+		owner = f.checkFile(path, path, fi, readable)
+	}
+	return data, owner, nil
 }
 
 // Check checks a parsed config, with files checked as f says.
@@ -659,9 +646,13 @@ func checkCommand(f Files, r *Report, field string, cmd Command, peer bool) {
 	}
 	for i, a := range cmd[1:] {
 		first, rest, _ := strings.Cut(a, " ")
+		option := i > 0 && strings.HasPrefix(cmd[i], "-") // a is its value, such as --rsh "/usr/bin/ssh -p 2222"
 		switch {
-		case i > 0 && strings.HasPrefix(cmd[i], "-"): // the value of an option, such as --rsh "/usr/bin/ssh -p 2222"
-		case !filepath.IsAbs(first) || filepath.Clean(first) != first || !f.program(first):
+		case option || !filepath.IsAbs(first) || filepath.Clean(first) != first || !f.program(first):
+			if path, err := f.writableByOthers(a); err != nil {
+				r.warn(field, "others than root can write or replace %s, which is an argument of %s: %v. If that program runs the file, or does "+
+					"what it says, they decide what runs here as root. If it only reads data from it, leave it as it is", show(path), show(prog), err)
+			}
 		case strings.TrimSpace(rest) != "":
 			r.problem(field, "%s is a command written as a string, and here it is only an argument of %s; to run both, "+
 				"write a list of commands, each a list of its own: - [%s]", show(a), show(prog), listed(strings.Fields(a), nil))
@@ -677,11 +668,11 @@ func checkCommand(f Files, r *Report, field string, cmd Command, peer bool) {
 }
 
 var (
-	interpreter = regexp.MustCompile(`^(ba|da|a|z|k|mk|c|tc|fi|rba|pw)?sh$|^ksh[0-9]+$|` +
-		`^(platform-)?(python|pypy|perl|ruby|php|lua|luajit|tclsh|node|nodejs)[0-9.]*(-dbg)?$|^[gmn]?awk$|` +
+	interpreter = regexp.MustCompile(`^(ba|da|a|z|k|mk|c|tc|fi|rba|pw)?sh(-?[0-9][0-9.]*)?(-static)?$|` +
+		`^(platform-)?(python|pypy|perl|ruby|php|lua|luajit|tclsh|node|nodejs)(-?[0-9][0-9.]*t?)?(-dbg)?$|^[gmn]?awk$|` +
 		`^(expect|Rscript|java)$`)
-	launcher = regexp.MustCompile(`^(env|nice|ionice|chrt|taskset|timeout|time|nohup|setsid|stdbuf|sudo|doas|su|gosu|runuser|` +
-		`setpriv|setarch|prlimit|chroot|nsenter|unshare|systemd-run|systemd-cat|systemd-inhibit|xargs|parallel|watch|` +
+	launcher = regexp.MustCompile(`^(env|nice|ionice|chrt|taskset|numactl|timeout|time|nohup|setsid|stdbuf|sudo|run0|pkexec|doas|su|gosu|` +
+		`runuser|setpriv|setarch|prlimit|chroot|fakeroot|nsenter|unshare|systemd-run|systemd-cat|systemd-inhibit|xargs|parallel|watch|` +
 		`run-parts|strace|flock|busybox|toybox|ld-linux.*)$`)
 )
 
@@ -690,7 +681,8 @@ var (
 // anybody may be able to write, and [sh, -c, ...] is a shell string.
 //
 // The list is of the usual ones. It is there to catch a mistake, not root, who can write any script. A script of the
-// owner's that happens to have one of these names, such as a check called time, is not one of them.
+// owner's that happens to have one of these names, such as a check called time, is not one of them. Whatever the program is,
+// checkCommand warns if an argument is a file that others can write.
 func runsAnother(f Files, prog string) string {
 	names, real := []string{filepath.Base(prog)}, prog
 	if p, _, err := f.resolve(prog, false); err == nil {
@@ -699,7 +691,7 @@ func runsAnother(f Files, prog string) string {
 			names = append(names, n)
 		}
 	}
-	if head, err := f.FS.ReadHead(real, 2); err == nil && string(head) == "#!" && !systemDirs[filepath.Dir(real)] {
+	if head, _, err := f.FS.ReadHead(real, 2); err == nil && string(head) == "#!" && !systemDirs[filepath.Dir(real)] {
 		return ""
 	}
 	for _, n := range names {

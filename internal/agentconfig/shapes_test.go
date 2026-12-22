@@ -127,3 +127,91 @@ func TestLargeShapes(t *testing.T) {
 		})
 	}
 }
+
+// withRun is base with another command in the job check.
+func withRun(t *testing.T, run string) *Config {
+	t.Helper()
+	if !strings.Contains(base, checkedRun) {
+		t.Fatal("base has changed")
+	}
+	c, err := Parse([]byte(strings.Replace(base, checkedRun, "run: "+run, 1)))
+	if err != nil {
+		t.Fatalf("%s: %v", run, err)
+	}
+	return c
+}
+
+// A small config takes little work to refuse, whatever is in it: here, many keys where one value belongs. The same key many
+// times over once took memory by the square of their number, and different ones the time.
+func TestRefusingTakesLittle(t *testing.T) {
+	const n = 2000
+	text := "version: 1\nagent_name: {" + strings.Repeat("a, ", n) + "a: 1}\n"
+	allocs := testing.Benchmark(func(b *testing.B) {
+		b.ReportAllocs()
+		for range b.N {
+			if _, err := Parse([]byte(text)); err == nil {
+				b.Fatal("accepted")
+			}
+		}
+	})
+	if got := allocs.AllocedBytesPerOp(); got > 50<<20 {
+		t.Errorf("a config of %d KB takes %d MB to refuse", len(text)>>10, got>>20)
+	}
+	var b strings.Builder
+	b.WriteString("version: 1\nagent_name: {")
+	for i := range 40_000 {
+		fmt.Fprintf(&b, "k%d, ", i)
+	}
+	b.WriteString("a: 1}\n")
+	began := time.Now()
+	_, err := Parse([]byte(b.String()))
+	if err == nil || !strings.Contains(err.Error(), "agent_name: expected a single value, got keys and their values (line 2)") {
+		t.Errorf("got %.200v", err)
+	}
+	if took := time.Since(began); took > time.Second {
+		t.Errorf("a config of %d KB takes %v to refuse", b.Len()>>10, took)
+	}
+}
+
+// A tag says that the value stands for something else than its text, and the agent goes by the text. So a config with one is
+// refused, wherever it is. !!str says what the agent does anyway, and some programs write !!merge in front of <<.
+func TestTags(t *testing.T) {
+	for run, tag := range map[string]string{
+		"[/usr/libexec/upkeep/jobs/dnf-check, !secret name]":                "!secret",
+		"[/usr/libexec/upkeep/jobs/dnf-check, !!binary aGVsbG8=]":           "!!binary",
+		"!reference [/usr/libexec/upkeep/jobs/dnf-check]":                   "!reference",
+		"[/usr/libexec/upkeep/jobs/dnf-check, !<x:%0ay> name]":              `"x:\ny"`,
+		"[/usr/libexec/upkeep/jobs/dnf-check]\n        !secret timeout: 5m": "!secret",
+	} {
+		_, err := Parse([]byte(strings.Replace(base, checkedRun, "run: "+run, 1)))
+		if err == nil || !strings.Contains(err.Error(), "has the tag "+tag+", and the agent acts on no tags") {
+			t.Errorf("%s: got %v", run, err)
+		}
+	}
+	if _, err := Parse([]byte("checks:\n  - [/x, !secret name]\n" + base)); err == nil || !strings.Contains(err.Error(), "line 2 has the tag !secret") {
+		t.Errorf("in a part that no job uses: got %v", err)
+	}
+	c := withRun(t, "[/usr/libexec/upkeep/jobs/dnf-check, !!str 8443]")
+	if got := c.Jobs["check"].Steps[0].Run[0][1]; got != "8443" {
+		t.Errorf("!!str: got %q", got)
+	}
+	if _, err := Parse([]byte(strings.Replace(mergeConfig, "<<: *check", "!!merge <<: *check", 1))); err != nil {
+		t.Errorf("!!merge: %v", err)
+	}
+}
+
+// A key or a part of a list with no value is refused, also when it has that through an alias of an empty value.
+func TestNoValueThroughAlias(t *testing.T) {
+	for _, key := range []string{"remote", "remote_limit"} {
+		given := map[string]string{"remote": "false", "remote_limit": "{min_interval: 16h}"}[key]
+		text := base + "  one:\n    <<: {" + key + ": &nothing ~}\n    " + key + ": " + given + "\n    steps: [{name: a, " + checkedRun + "}]\n" +
+			"  two:\n    " + key + ": *nothing\n    steps: [{name: a, " + checkedRun + "}]\n"
+		if _, err := Parse([]byte(text)); err == nil || !strings.Contains(err.Error(), "jobs.two."+key+": has no value") {
+			t.Errorf("%s: got %v", key, err)
+		}
+	}
+	text := base + "  one:\n    <<: {remote: &nothing ~}\n    remote: false\n    steps: [{name: a, " + checkedRun + "}, *nothing]\n"
+	if _, err := Parse([]byte(text)); err == nil || !strings.Contains(err.Error(), "jobs.one.steps[1]: has no value") {
+		t.Errorf("a step: got %v", err)
+	}
+}

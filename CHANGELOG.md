@@ -12,6 +12,13 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 - **Removing `upkeep-agent` can no longer lose a job that has just begun,** and is refused if systemd doesn't say whether one runs.
 - **An image with Upkeep's packages in it starts nothing at its first boot,** on Debian and Ubuntu too.
 - **`make` builds only what is in the commit:** a `go.work` or a `vendor` folder no longer puts other code into the programs.
+- **`check-config` warns about an argument that is a file which others than root can write or replace.** If the command's program runs that
+  file, they decide what runs as root. If it only reads data from it, leave it: a warning stops nothing. More interpreters and launchers
+  are refused as a command's program: names with a version such as `node-20`, `bash-static`, `pkexec`, `run0`, `fakeroot` and `numactl`.
+- **The agent refuses a few more configs, all of them mistakes.** Run `upkeep-agent check-config` with the new version before you upgrade a
+  machine whose config was written by hand. New are: a YAML tag, such as `!secret` or `!!binary`, which the agent used to ignore; a key that
+  gets an empty value through an alias; and a script whose `#!` line gives its interpreter a file that isn't root's.
+- **A small faulty config no longer takes gigabytes of memory to refuse,** and the agent uses the very file whose owner and mode it checked.
 - **The agent no longer stops for good when `upkeep-connect` connects at a bad moment.** On a machine in a group, two parts of the
   agent could wait for each other for ever: no job went on, `upkeep status` and `upkeep abort` didn't answer, and the group waited if the
   machine had the lease. Only a restart of the agent ended it.

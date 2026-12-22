@@ -38,11 +38,13 @@
 # path, then its arguments. The program's file must be owned by root and
 # writable by root only, and so must every directory above it. Symbolic links
 # are followed, and checked the same way. A script's #! interpreter is checked
-# too, and for #!/usr/bin/env, the program env finds and every directory it
-# looks in on the way. Every directory on the commands' PATH must be root's
-# alone. A command's program can't be a shell, an interpreter such as python3,
-# or a program that starts another one, such as env or sudo: the agent couldn't
-# check what they run. Name the script itself.
+# too, a file that the #! line gives it, and for #!/usr/bin/env, the program env
+# finds and every directory it looks in on the way. Every directory on the
+# commands' PATH must be root's alone. A command's program can't be a shell, an
+# interpreter such as python3, or a program that starts another one, such as env
+# or sudo: the agent couldn't check what they run. Name the script itself.
+# check-config warns about an argument that is a file which others than root can
+# write.
 
 version: 1
 

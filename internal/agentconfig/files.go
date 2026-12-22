@@ -22,8 +22,9 @@ import (
 type FS interface {
 	Lstat(name string) (fs.FileInfo, error)
 	Readlink(name string) (string, error)
-	// ReadHead returns up to n bytes from the start of the regular file name, without following a link.
-	ReadHead(name string, n int) ([]byte, error)
+	// ReadHead opens the regular file name, without following a link, and returns up to n bytes from its start, and what
+	// that open file is.
+	ReadHead(name string, n int) ([]byte, fs.FileInfo, error)
 }
 
 // OS is the machine's file system.
@@ -34,18 +35,26 @@ type osFS struct{}
 func (osFS) Lstat(name string) (fs.FileInfo, error) { return os.Lstat(name) }
 func (osFS) Readlink(name string) (string, error)   { return os.Readlink(name) }
 
-func (osFS) ReadHead(name string, n int) ([]byte, error) {
-	fh, err := os.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+func (osFS) ReadHead(name string, n int) ([]byte, fs.FileInfo, error) {
+	return readHead(name, n, syscall.O_NOFOLLOW)
+}
+
+// readHead is ReadHead, with flags to open the file with. It never waits: a named pipe or a device isn't read.
+func readHead(name string, n, flags int) ([]byte, fs.FileInfo, error) {
+	fh, err := os.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK|flags, 0)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer fh.Close()
-	b := make([]byte, n)
-	m, err := io.ReadFull(fh, b)
-	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
-		return nil, err
+	fi, err := fh.Stat()
+	if err != nil {
+		return nil, nil, err
 	}
-	return b[:m], nil
+	if !fi.Mode().IsRegular() {
+		return nil, nil, errors.New("isn't a regular file")
+	}
+	b, err := io.ReadAll(io.LimitReader(fh, int64(n)))
+	return b, fi, err
 }
 
 // Files says what a file named in the config must look like before the agent trusts it.
@@ -97,6 +106,7 @@ const (
 	executable kind = iota // a command: a regular file, executable, writable only by its owner
 	readable               // a certificate or a CRL: a regular file, writable only by its owner
 	private                // a key: a regular file only its owner can read or write
+	argument               // a file that is only an argument of a command: a regular file, writable only by its owner
 )
 
 // errNotExist is wrapped when the file, or a directory on the way to it, doesn't exist.
@@ -152,8 +162,14 @@ func (f Files) read(path string, k kind) ([]byte, error) {
 	if err != nil {
 		return nil, about(path, err)
 	}
-	b, err := f.FS.ReadHead(real, identity.MaxFile+1) // what reads it refuses one that long
-	return b, about(path, err)
+	b, fi, err := f.FS.ReadHead(real, identity.MaxFile+1) // what reads it refuses one that long
+	if err == nil {
+		err = f.checkFile(path, real, fi, k) // the file that was read may be another than the one that had the name before
+	}
+	if err != nil {
+		return nil, about(path, err)
+	}
+	return b, nil
 }
 
 // program says whether path is a file that somebody could run, whoever may write it or the directories on the way.
@@ -161,6 +177,32 @@ func (f Files) program(path string) bool {
 	f.unchecked = true
 	_, fi, err := f.resolve(path, false)
 	return err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0
+}
+
+// writableByOthers says why others than Owner decide what is in a file that a command's argument names, or nil if they
+// don't or it names none. The argument may be the file's path, start with it, as in "/usr/bin/ssh -p 2222", or give it to
+// an option, as in --file=/srv/list.
+func (f Files) writableByOthers(arg string) (path string, err error) {
+	_, value, _ := strings.Cut(arg, "=")
+	for _, s := range []string{arg, value} {
+		first, _, _ := strings.Cut(s, " ")
+		for _, p := range []string{s, first} {
+			if !filepath.IsAbs(p) || !f.isFile(p) {
+				continue
+			}
+			if err := f.trusted(p, argument); err != nil {
+				return p, err
+			}
+		}
+	}
+	return "", nil
+}
+
+// isFile says whether path is a regular file, whoever may write it or the directories on the way.
+func (f Files) isFile(path string) bool {
+	f.unchecked = true
+	_, fi, err := f.resolve(path, false)
+	return err == nil && fi.Mode().IsRegular()
 }
 
 // about says which file a problem is on the way to, unless the problem already starts with its name.
@@ -352,19 +394,6 @@ func typeName(t fs.FileMode) string {
 	return "a special file"
 }
 
-// ownFile checks only the config file itself, not the directories above it: a deployment tool checks a new config in a
-// temporary directory of its own before it puts it in place.
-func (f Files) ownFile(path string) error {
-	fi, err := f.FS.Lstat(path)
-	if err != nil {
-		return err
-	}
-	if fi.Mode()&fs.ModeSymlink != 0 {
-		return fmt.Errorf("%s is a symbolic link", show(path))
-	}
-	return f.checkFile(path, path, fi, readable)
-}
-
 func (f Files) checkDir(dir string) error {
 	fi, err := f.FS.Lstat(dir)
 	if err != nil {
@@ -429,7 +458,7 @@ func (f Files) checkFile(asGiven, real string, fi fs.FileInfo, k kind) error {
 				name, others(perm&0o022), octal(fi.Mode()))
 		}
 	}
-	if fi.Mode()&(fs.ModeSetuid|fs.ModeSetgid) != 0 {
+	if k != argument && fi.Mode()&(fs.ModeSetuid|fs.ModeSetgid) != 0 {
 		return fmt.Errorf("%s has the setuid or setgid bit (mode %s); the agent runs commands as root already",
 			name, octal(fi.Mode()))
 	}
@@ -439,11 +468,11 @@ func (f Files) checkFile(asGiven, real string, fi fs.FileInfo, k kind) error {
 	return nil
 }
 
-// checkInterpreter checks the program a script's "#!" line names, as the kernel would run it. For
-// "#!/usr/bin/env name", it also checks the program env would find on the units' PATH, and every directory env looks
-// in before it.
+// checkInterpreter checks the program a script's "#!" line names, as the kernel would run it, and a file that the line
+// gives it, which it runs before the script. For "#!/usr/bin/env name", it also checks the program env would find on the
+// units' PATH, and every directory env looks in before it.
 func (f Files) checkInterpreter(asGiven, real string, depth int) error {
-	head, err := f.FS.ReadHead(real, headSize)
+	head, _, err := f.FS.ReadHead(real, headSize)
 	if err != nil {
 		return fmt.Errorf("%s: can't read it: %v", show(asGiven), err)
 	}
@@ -468,6 +497,16 @@ func (f Files) checkInterpreter(asGiven, real string, depth int) error {
 		return err
 	}
 	if filepath.Base(interp) != "env" && filepath.Base(interpReal) != "env" {
+		if !filepath.IsAbs(arg) { // most often an option, such as -eu
+			return nil
+		}
+		k := readable
+		if f.program(arg) { // it may have a "#!" line of its own
+			k = executable
+		}
+		if err := f.trustedDepth(arg, k, depth+1); err != nil {
+			return fmt.Errorf("%s: the file its #! line gives to %s, %w", show(asGiven), show(interp), about(arg, err))
+		}
 		return nil
 	}
 	prog, err := f.envProgram(arg)

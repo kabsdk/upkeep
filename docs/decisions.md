@@ -535,6 +535,14 @@ program, and its `#!` line says what runs it.
   which says so if others can write that file.
 - **A script of your own** may have such a name, such as a check called `time`:
   the agent checks the interpreter in its `#!` line.
+- **An argument that others can write gets a warning,** since 22 December 2026. The list misses programs, and a
+  script outside the system's directories may have any name: pyenv's `python3` is one. So whatever the program is,
+  `check-config` warns about each argument that is a file which others than root can write or replace, also as the
+  value of an option. It is a warning, because a job may rightly read a list that somebody else writes.
+- **The list has more names since then:** those with a version, such as `node-20` and `zsh-5.9`, `bash-static`,
+  `pkexec`, `run0`, `fakeroot` and `numactl`. A program that runs files of its own kind, such as a tool with
+  playbooks, isn't in it. Jobs use them with files that are root's, and the warning is enough for the others.
+- **A file that a `#!` line gives to its interpreter is checked too.** The interpreter runs it before the script.
 
 ### 25. Upkeep is for maintenance, and what it will never do
 

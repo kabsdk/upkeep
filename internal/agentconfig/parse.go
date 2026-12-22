@@ -52,6 +52,7 @@ func Parse(data []byte) (*Config, error) {
 		return nil, parseError("the file has more than one YAML document; a config is one")
 	}
 	w := walker{seen: map[Problem]bool{}}
+	w.tags(&root)
 	w.check(&root, reflect.TypeFor[Config](), "", use{})
 	if len(w.problems) > 0 {
 		ps := w.problems
@@ -150,6 +151,19 @@ func (w *walker) visit() bool {
 	return w.visits <= maxVisits && len(w.problems) < maxProblems
 }
 
+// tags notes each tag that is written out, such as !secret or !!binary, also where nothing uses the value. It says that the
+// value stands for something else than its text, and the agent would go by the text. !!str says no more than quotes do, and
+// !!merge is what some programs write in front of <<.
+func (w *walker) tags(n *yaml.Node) {
+	if known := n.Kind == yaml.ScalarNode && (n.ShortTag() == "!!str" || n.ShortTag() == "!!merge"); n.Style&yaml.TaggedStyle != 0 && !known {
+		w.note(Problem{Msg: fmt.Sprintf("line %d has the tag %s, and the agent acts on no tags. Whatever writes the config has to put the value "+
+			"itself there", n.Line, show(n.Tag)), Line: n.Line})
+	}
+	for _, e := range n.Content {
+		w.tags(e)
+	}
+}
+
 func (w *walker) check(n *yaml.Node, t reflect.Type, path string, at use) {
 	if !w.visit() {
 		return
@@ -189,7 +203,7 @@ func (w *walker) check(n *yaml.Node, t reflect.Type, path string, at use) {
 		names := map[string]bool{}
 		for i, e := range n.Content {
 			p := fmt.Sprintf("%s[%d]", path, i)
-			if isNull(e) {
+			if isNull(resolveAlias(e)) {
 				w.add(p, at, e, "has no value; if you mean the text, quote it")
 				continue
 			}
@@ -249,7 +263,7 @@ func (w *walker) mapping(n *yaml.Node, t reflect.Type, path string, at use) {
 			w.add(path, at, k, "unknown key "+k.Value+msg)
 			continue
 		}
-		if isNull(v) {
+		if isNull(resolveAlias(v)) {
 			msg := "has no value; give one, or leave the key out"
 			if p == "group" {
 				msg = "has no value; leave the key out for a single agent, or give the group's name and members"
@@ -345,6 +359,10 @@ func (w *walker) merge(v *yaml.Node, path string, at use, top bool) [][2]*yaml.N
 
 // leaf checks a single value by decoding it, so that what is accepted is exactly what the decode accepts.
 func (w *walker) leaf(n *yaml.Node, t reflect.Type, path string, at use) {
+	if n.Kind != yaml.ScalarNode {
+		// It is refused whatever is in it, and the library would first compare each of its keys with every other one.
+		n = &yaml.Node{Kind: n.Kind, Tag: n.Tag, Line: n.Line, Column: n.Column}
+	}
 	err := n.Decode(reflect.New(t).Interface())
 	var te *yaml.TypeError
 	if err == nil || !errors.As(err, &te) {

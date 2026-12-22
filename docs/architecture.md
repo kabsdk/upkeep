@@ -933,9 +933,9 @@ it in place, so a config the agent can't use never reaches it, and again each
 time it runs, so a machine that changed under an unchanged config is found.
 
 - **Refused:** an unknown or duplicate key, a key with no value, a second YAML
-  document, a value that doesn't parse, a command written as a string, a step
-  that does nothing or has another step's name, a reboot without the lease or
-  with nothing that could ask for it, a step without the lease between two
+  document, a YAML tag such as `!secret` or `!!binary`, a value that doesn't parse, a
+  command written as a string, a step that does nothing or has another step's name, a
+  reboot without the lease or with nothing that could ask for it, a step without the lease between two
   that have it, a job of a group that needs the lease and has no closing check, a
   job named `lease`, which `upkeep lease` has for itself, an `undo` that isn't a
   later step, has the lease when its step doesn't or comes after the point of no
@@ -944,9 +944,10 @@ time it runs, so a machine that changed under an unchanged config is found.
 - **Files:** a command's program, and every directory above it, must be root's
   and writable by root only. Symbolic links are followed as the kernel follows
   them, and checked the same way. A script's `#!` line is read as the kernel
-  reads it, and its interpreter is checked too. For `#!/usr/bin/env name`, so
-  is the program env would find on the units' `PATH`, and every directory env
-  looks in before it; env with options is refused.
+  reads it, and its interpreter is checked too, and so is a file that the line gives
+  to the interpreter, as in `#!/usr/bin/bash /usr/lib/job/lib.sh`. For
+  `#!/usr/bin/env name`, so is the program env would find on the units' `PATH`, and
+  every directory env looks in before it; env with options is refused.
   The certificate files must be root's, and both keys readable by root only.
   Where the agent writes as root (`/var/lib/upkeep` and its socket), every
   directory that exists must be root's and writable by root only. A file
@@ -959,7 +960,9 @@ time it runs, so a machine that changed under an unchanged config is found.
   `nice` or `sudo`. The agent checks the program, and couldn't check what it
   is told to run. The script's own path goes there, and its `#!` line says
   what runs it. This catches mistakes. Root can still write any script. A
-  second command written as one string is refused too.
+  second command written as one string is refused too. No list has all programs that run
+  what they are given, so an argument of any program that is a file which others than root
+  can write or replace gets a warning ([decision 24](decisions.md)).
 - **Warnings:** a certificate that isn't there yet, can't be read, has expired or
   expires within 30 days, is for another name or use, or that the CA didn't sign,
   a CA or CRL that can't be used, and the same key in both key files. Each says
@@ -968,8 +971,8 @@ time it runs, so a machine that changed under an unchanged config is found.
   directory that is missing, or that the agent won't write to by the rules in
   Monitoring, below, a directory in the metrics file's place, one above the
   installed config that others can write, and an argument that is a program,
-  which may have been meant as a second command. Also a step with
-  one try right after a reboot, and what looks like a forgotten `lease: true`:
+  which may have been meant as a second command, or a file that others can write. Also a
+  step with one try right after a reboot, and what looks like a forgotten `lease: true`:
   a step after the lease is over, a step in a group with something to put
   back, a reboot that only steps without the lease could ask for, and on a single a
   job without a closing check. `lease: false` on the step answers the question. And a

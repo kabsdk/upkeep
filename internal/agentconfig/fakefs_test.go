@@ -60,12 +60,12 @@ func (m fakeFS) Readlink(name string) (string, error) {
 	return e.link, nil
 }
 
-func (m fakeFS) ReadHead(name string, n int) ([]byte, error) {
+func (m fakeFS) ReadHead(name string, n int) ([]byte, fs.FileInfo, error) {
 	e, ok := m[name]
 	if !ok || !e.mode.IsRegular() {
-		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrInvalid}
+		return nil, nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrInvalid}
 	}
-	return []byte(e.head[:min(n, len(e.head))]), nil
+	return []byte(e.head[:min(n, len(e.head))]), fakeInfo{name: filepath.Base(name), e: e}, nil
 }
 
 // script puts a root-owned 0755 file at p that starts with head.
