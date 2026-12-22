@@ -1327,8 +1327,10 @@ $ upkeepctl run ldap01.example.com patch --reason "new kernel"</code></pre>
       <code>upkeep unblock</code>. Its runs count from 1 again. The older ones stay, as <code>patch #1.1</code>.</li>
     <li><b>Somebody has broken into a machine.</b> Whoever has its keys can say yes for it to the others in its group.
       <ol>
-        <li>Quarantine it in the UI, or with <code>upkeepctl agent quarantine</code>, and take its name out of its group's <code>members</code>.
-          What it last said of a group counts for nobody from then on.
+        <li>As an admin, quarantine it in the UI, or with <code>upkeepctl agent quarantine</code>. Nobody in its group gets the
+          lease from then on, and what it last said of a group counts for nobody. In a group of three or more, take its name out of
+          <code>members</code> on the others, so that they can go on. In a group of two, leave the group as it is: the one that is left
+          shouldn't go down while this one is being rebuilt.
           That works on a full disk too. If the answer says that it can't be written down yet, don't restart the server before its log
           says that it is.</li>
         <li><code>upkeep-ca revoke upkeep-ca MACHINE --key FILE</code> revokes every certificate of it, and commit the
@@ -1339,7 +1341,8 @@ $ upkeepctl run ldap01.example.com patch --reason "new kernel"</code></pre>
           nothing for it, as root on it can make new keys, and it never signs a key that a revoked certificate has.</li>
         <li>End the quarantine, in the UI or with <code>upkeepctl agent quarantine AGENT --end --reason TEXT</code>. Until
           then the server refuses the machine, and nobody in its group gets the lease while it is in
-          <code>members</code>.</li>
+          <code>members</code>. Once it is online, put its name back there if you took it out, and take the lease and
+          release it once by hand on each member, to see that they answer each other.</li>
       </ol>
       It may have had others blocked, by asking about leases that never were. <code>sudo upkeep unblock</code> on each ends that. If it
       says that the config has no such job, the name was made up too: give the blocked machine a job of that name with a closing check,
