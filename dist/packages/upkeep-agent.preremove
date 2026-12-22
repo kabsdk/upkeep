@@ -21,7 +21,7 @@ if [ -d /run/systemd/system ]; then
 	busy="Remove it once the job has ended: sudo upkeep watch. To end it now: sudo upkeep abort"
 	unsure="Look at what is wrong, and remove it then: systemctl list-units 'upkeep-*'"
 	commands || refuse "systemd doesn't say whether a job is running" "$unsure"
-	[ -z "$running" ] || refuse "a job is running: $(echo $running)" "$busy"
+	[ -z "$running" ] || refuse "a job is running: $(echo $running)" "$busy. If the agent is stopped, start it first"
 	# The agent takes jobs until it has stopped, so one may have begun since.
 	was=$(systemctl is-active upkeep-agent.service)
 	systemctl stop upkeep-agent.service upkeep-connect.service || :

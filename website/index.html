@@ -426,7 +426,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <tr><td>Succeeded, reboot pending</td><td>A step asked for a reboot, but the machine couldn't reboot now, or the job has no reboot step left. Or, in a job with a reboot step, an earlier run asked for one, and the machine hasn't rebooted since. The next run that gets to its reboot step tries again</td></tr>
       <tr><td>Nothing to do</td><td>A script exited 11 and ended the run. What was done was put back. In a job with a reboot step, also no reboot is pending</td></tr>
       <tr><td>Deferred</td><td>Not now: a peer is unhealthy, the run can't have the lease (another member has it, doesn't answer, or has another group block), a script exited 12, or the run was held up for too long. What was done was put back</td></tr>
-      <tr><td>Refused</td><td>Not started: no such job, offline or quarantined, another job is running, blocked, <code>remote: false</code> or <a href="#remote-limit"><code>remote_limit</code></a> doesn't let the server start it now, or ten runs with the lease began within the hour</td></tr>
+      <tr><td>Refused</td><td>Not started: no such job, offline or quarantined, another job is running, blocked, <code>remote: false</code> or <a href="#remote-limit"><code>remote_limit</code></a> doesn't let the server start it now, or it has started ten within the hour</td></tr>
       <tr><td>Aborted</td><td>Stopped by a person, and what was done was put back</td></tr>
       <tr><td>Failed</td><td>A step without the lease failed, or one up to the point of no return could never be started. What was done was put back, and the agent takes other jobs</td></tr>
       <tr><td>Blocked</td><td>A step with the lease failed, so the machine may be down or half changed. Or the machine was put in a group during the run, and nothing checked it. The agent keeps the lease and takes no more jobs that need it until root runs <code>upkeep unblock</code></td></tr>
@@ -794,7 +794,8 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
       and the users, also with <code>apt purge</code>: they hold the machine's keys, and whether it is blocked and who has
       its group's lease. In the middle of
       a run, while the machine has its group's lease, or if systemd doesn't say whether a job's command runs, the agent can't be removed, and
-      the package says what to do. Stop the agent first if it has to go all the same. For a machine that goes for good, see <a href="#retire">Retiring a machine</a>.</li>
+      the package says what to do. If it has to go all the same, stop the agent first. While a job's command runs, that isn't enough:
+      wait for it, or run <code>sudo upkeep abort</code> before you stop the agent. For a machine that goes for good, see <a href="#retire">Retiring a machine</a>.</li>
     <li><b>Units that you installed by hand,</b> <code>/etc/systemd/system/upkeep-*.service</code>, are used in place of
       the packages', and stay as they are when Upkeep is upgraded. Remove them, then
       <code>sudo systemctl daemon-reload</code>, and restart the services.</li>
@@ -919,11 +920,12 @@ ldap01$ sudo systemctl restart upkeep-agent</code></pre>
       package keeps its keys.</p>
     <ol>
       <li>Take it out of the schedules, and <a href="#groups">out of its group</a> while no member has the lease.</li>
-      <li>Take it out of <code>agents</code> in <code>server.yaml</code>, and restart the server.</li>
-      <li><code>upkeep-ca revoke upkeep-ca MACHINE --key FILE</code>, commit the folder, and run the three steps of
-        <a href="#certificates">Certificates</a> on every other machine, which gives it the new CRL. Restart its agent.</li>
       <li>On the machine itself, remove the package. Delete the file that <code>metrics.textfile</code> names, or the alert for an agent that
         stopped stays, and then <code>/etc/upkeep</code> and <code>/var/lib/upkeep</code>.</li>
+      <li>Take it out of <code>agents</code> in <code>server.yaml</code>, and restart the server, or its alert for an agent that isn't connected
+        rings after ten minutes.</li>
+      <li><code>upkeep-ca revoke upkeep-ca MACHINE --key FILE</code>, commit the folder, and run the three steps of
+        <a href="#certificates">Certificates</a> on every other machine, which gives it the new CRL. Restart its agent.</li>
     </ol>
   </div>
 
@@ -1188,7 +1190,8 @@ $ sudo upkeep-server restore /var/backups/upkeep.db</code></pre>
       agents find it by themselves.</p>
     <p><b>The server says that its database is empty or isn't there,</b> and doesn't start: it was lost, and a new one would know of nobody
       who is quarantined. Put a copy back as above. To start over without one, move what is left in
-      <code>/var/lib/upkeep-server</code> somewhere else.</p>
+      <code>/var/lib/upkeep-server</code> somewhere else. If nothing at all is left there, it starts as a new server, and only its log says
+      so: stop it, and put a copy back.</p>
   </div>
 </section>
 
@@ -1306,8 +1309,8 @@ $ upkeepctl run ldap01.example.com patch --reason "new kernel"</code></pre>
     <li><b>The agent can't use its config.</b> It doesn't start, <code>journalctl -t upkeep-agent _UID=0</code> says why, and it
       tries again every 30 seconds. Once the file is repaired, it comes up by itself.</li>
     <li><b>The agent doesn't start because of <code>/var/lib/upkeep/agent.json</code>.</b> That file says whether the
-      agent is blocked, and which run was going on. If a newer version of the agent wrote it, install that one, or
-      <a href="#older">go back to the older one</a> as described. If it is
+      agent is blocked, and which run was going on. If a newer version of the agent wrote it, install that one again. To <a href="#older">go
+      back to the older one</a>, follow those steps while the newer one runs. If it is
       damaged, look at the machine, and then delete the file: the agent finds out the same from its runs.</li>
     <li><b>The machine reboots by itself mid-job.</b> Nothing is tried again. If the agent has the lease, it is blocked.
       Otherwise the run has failed, and what was done is put back.</li>

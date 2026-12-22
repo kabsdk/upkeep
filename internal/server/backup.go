@@ -235,6 +235,7 @@ const (
 // decided is what people decided, and whose their names are, as the database has it that a restore replaces.
 type decided struct {
 	held    map[string]Held
+	changed int64 // how often the schedules were changed, their revision
 	states  map[string]*schedState
 	people  map[string]string // name → the provider's ID of the person
 	guessed map[string]bool   // agents whose row says nothing that this version understands: held has them as quarantined
@@ -274,6 +275,10 @@ func readDecided(path string, now time.Time) decided {
 		if err != nil {
 			d.unknown = "the database that was here can't be read to its end" + why(err)
 		}
+	}
+	if tables["schedule_changes"] {
+		// Without an answer it is 0, as in a new database.
+		_ = db.QueryRow(`SELECT coalesce(max(revision), 0) FROM schedule_changes`).Scan(&d.changed)
 	}
 	if tables["schedule_states"] {
 		err := pairs(db, `SELECT name, state FROM schedule_states`, func(name, data string) {
@@ -379,6 +384,9 @@ func settle(fresh string, did *Restored, was decided, now time.Time) (err error)
 	}
 
 	did.Schedules = len(doc.Schedules)
+	if was.unknown == "" && was.changed < doc.Revision { // such as one that the server made when its own was lost
+		was.unknown = "the database that was here is older than the copy, or was a new one"
+	}
 	var blocks []string
 	for _, sc := range doc.Schedules {
 		s, before := states[sc.Name], was.states[sc.Name]

@@ -574,7 +574,8 @@ func TestPage(t *testing.T) {
 		t.Errorf("logged: %s", pp.logs)
 	}
 	pp.get("GET", "/api/v1/me", "", &http.Cookie{Name: sessionCookie, Value: "forged"})
-	pp.expectLog(`msg="the people port refused a request: not signed in`)
+	pp.expectLog(`msg="the people port refused a request from 127.0.0.1:`)
+	pp.expectLog(`: not signed in`)
 
 	w := newWorld(t, "a.example.com")
 	w.cfg.People = &People{Listen: "127.0.0.1:0"}
@@ -595,7 +596,7 @@ func TestPage(t *testing.T) {
 	if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), `"sign_in":false`) {
 		t.Errorf("without sign-in: %d %s", rec.Code, rec.Body)
 	}
-	w.expectLog(`msg="the people port refused a request: no API token`)
+	w.expectLog(`msg="the people port refused a request from 192.0.2.1:1234: no API token`)
 }
 
 // The list of agents says what each runs and ran last; the groups are as their members say.

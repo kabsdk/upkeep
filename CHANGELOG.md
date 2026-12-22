@@ -16,6 +16,8 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 - **If you copied the example of `server.yaml` from `docs/architecture.md`, look at its token.** Its `sha256` was that of the word `test`, so
   anybody who reached the people port could run jobs with it. If yours starts with `9f86d081`, take it out, restart the server, and make a new one with
   `upkeepctl token`.
+- **A script that starts a job more than ten times an hour on a machine** through the server is refused from the eleventh on, now also for a job
+  without the lease or with a `min_interval`. No setting changes that.
 - **The sign-in provider is asked only over HTTPS.** If its discovery document names an address with `http://`, nobody can sign in, and the
   server's log says which address. Look at the log after the upgrade if your provider is behind a proxy.
 - **Units of your own** in `/etc/systemd/system`: remove them, as the guide says. If you need them, take the packages' new lines over after the
@@ -105,7 +107,7 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
   no longer blocks an agent whose `agent.json` is gone. If a job's last run is gone from the machine's disk, the server waits until `min_interval` after it. The agent's clean-up deletes only
   folders that are a run's own. The server can't have the same output sent again without end. `upkeep unblock` always has a next run number. A schedule
   stays blocked when the runs that would end the block can't be read. A small faulty config no longer takes gigabytes of memory to refuse. `make`
-  builds only what is in the commit.
+  takes no other code from a `go.work` or a `vendor` folder.
 - **The guide says more:** how to retire a machine, to change a group only while no member has the lease, how to end somebody's role at once, what to
   do when an agent stands still, and that your provider decides how long a second factor counts.
 - **Facts belong to the job that reported them** (decision 57). Until now a job took the place of what another had reported on the same

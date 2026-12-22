@@ -351,7 +351,7 @@ func (s *Server) allow(role string, h handler) http.HandlerFunc {
 		if why != "" {
 			// A browser that hasn't signed in to the page isn't news.
 			if _, err := r.Cookie(sessionCookie); (err == nil || r.Header.Get("Authorization") != "" || s.in == nil) && s.strangerSays() {
-				s.log.Warn("the people port refused a request: "+why, "from", r.RemoteAddr, "method", r.Method, "path", r.URL.Path)
+				s.log.Warn("the people port refused a request from "+r.RemoteAddr+": "+why, "from", r.RemoteAddr, "method", r.Method, "path", r.URL.Path)
 			}
 			w.Header().Set("WWW-Authenticate", `Bearer realm="upkeep"`)
 			reply(w, http.StatusUnauthorized, map[string]any{"error": why, "sign_in": s.in != nil}) // the page says whether anybody can

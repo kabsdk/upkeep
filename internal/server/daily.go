@@ -111,7 +111,8 @@ func (s *Server) keep(agent string, r *upkeepv1.RunMsgs) (uint64, error) {
 	say := d.full && !was
 	s.mu.Unlock()
 	if say {
-		what := fmt.Sprintf("it has sent more than %d MiB of output since %s: until %s the server keeps only how its runs end", dayBytes>>20, since, until)
+		what := fmt.Sprintf("it has sent more than %d MiB of output since %s: until %s the server keeps only how its runs end. See which job writes that much: "+
+			"a script of it may be in a loop", dayBytes>>20, since, until)
 		s.log.Warn(agent+": "+what, "agent", agent, "run", r.GetRun())
 		s.noteConnection(Entry{Agent: agent, Text: what})
 	}

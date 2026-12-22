@@ -91,6 +91,43 @@ func TestRestoreKeepsAQuarantine(t *testing.T) {
 	}
 }
 
+// The server's database was lost with everything beside it, so the server made a new one when it started. That one knows of no quarantine, and
+// the restore says that nobody does.
+func TestRestoreOverANewDatabase(t *testing.T) {
+	dir := t.TempDir()
+	st, err := OpenStore(filepath.Join(dir, DBFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newFleet()
+	synctest.Test(t, func(t *testing.T) {
+		w := newSched(t, f, st)
+		w.put("admin", nightly())
+		w.stop()
+		synctest.Wait()
+	})
+	copied := copyMade(t, dir)
+	st.Close()
+	says := func(dir string) bool {
+		did, err := Restore(dir, bytes.NewReader(copied))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Contains(strings.Join(did.Said, " "), "isn't known, as the database that was here is older than the copy, or was a new one. If a machine was quarantined")
+	}
+	if says(dir) {
+		t.Error("the database that the copy was made of is said to be a new one")
+	}
+	fresh := t.TempDir()
+	if st, err = OpenStore(filepath.Join(fresh, DBFile)); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	if !says(fresh) {
+		t.Error("the restore doesn't say that nobody knows who was quarantined")
+	}
+}
+
 // After a restore, nothing starts before somebody could look at what was paused since the copy.
 func TestRestoredScheduleWaits(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
