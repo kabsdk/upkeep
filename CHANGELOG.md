@@ -70,8 +70,8 @@ For whoever ran a build of `dev`. Nobody else needs to read on.
 - **Activity and the list of all runs are fast with many runs.** They read all of them each time, and now only the latest of each agent.
 - **The package `upkeep-server` has the alerts,** in `/usr/share/doc/upkeep-server/alerts.yml`.
 - **The packages ask for systemd 240 or later,** which their units need. They said 237.
-- **The documentation site loads nothing from elsewhere,** and `make site` puts it on a branch for GitHub Pages (decision 60). The demo shows only
-  what the page has.
+- **The documentation site loads nothing from elsewhere,** and is at [kabsdk.github.io/upkeep](https://kabsdk.github.io/upkeep/) (decision 60). The
+  demo shows only what the page has.
 - **The agent no longer stands still for good when `upkeep-connect` connects at a bad moment.** On a machine in a group, two parts of the
   agent could wait for each other for ever: no job went on, `upkeep status` and `upkeep abort` didn't answer, and the group waited if the
   machine had the lease. And whatever else may make an agent stand still: after 10 minutes systemd ends it and starts it again. A command that is

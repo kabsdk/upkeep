@@ -69,9 +69,9 @@ agent and a server of the two versions can't work together. The owner makes a re
 4. `make packages PACKAGE_VERSION=0.1.0` in a clean checkout of the tag. It refuses one with changes. The packages are in
    `bin/packages`, and the same tag gives the same packages again. They aren't signed: give their checksums
    (`sha256sum bin/packages/*`) in a place of their own.
-5. The documentation, for GitHub Pages ([decision 60](docs/decisions.md)): `make site REF=v0.1.0` puts `website/` of the tag, and nothing else, on
-   the local branch `gh-pages`. Then `git push origin gh-pages`, or `git push <another repository> gh-pages`. The first time, tell
-   GitHub under *Settings*, *Pages*, to deploy from that branch, folder `/`. The site is public, and with the free plan its repository has to be too.
+5. The documentation publishes itself: when `main` gets a change of `website/`, `.github/workflows/pages.yml` puts that folder at
+   <https://kabsdk.github.io/upkeep/> ([decision 60](docs/decisions.md)). Before the first time, choose *GitHub Actions* as the source
+   under *Settings*, *Pages*. With the free plan the repository has to be public for that.
 
 ## Dependencies
 

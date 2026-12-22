@@ -2295,18 +2295,18 @@ one, and where somebody may be called `root`. And who asked for a run was only w
   - The `sub` with each entry in place of a name that is one person's: every place that shows a name would have to show both.
   - Refusing a sign-in whose name another person has. Whoever runs the provider would have to rename somebody before they can work.
 
-### 60. The documentation is published as files on a branch, by the owner
+### 60. The documentation is published from `main`, by a workflow
 
-Decided by Claude, 22 December 2026, as the owner asked for the documentation on GitHub Pages.
+Decided by the owner, 22 December 2026: on GitHub Pages, as Holdfast's is.
 
 - **The site is the folder `website/` as it is,** without a generator. It loads nothing from elsewhere, not even its font, as whoever publishes
   a font would learn who reads the page. A test looks at that, and at every link in the guide.
-- **`make site` puts it on the local branch `gh-pages`,** with nothing else of the repository and none of its history. So the site can be
-  public where the repository isn't. It pushes nothing: what is public is the owner's to decide, each time.
-- **It is made from a release's tag,** so what is there is about the version that people have.
-- **What it costs:** GitHub publishes each push to that branch with a workflow run of its own, whatever the repository's own workflows do. With the
-  free plan the repository with the site has to be public.
-- **Rejected:** a workflow of ours that publishes `website/`. The owner runs no workflows for now, and it would publish at each push.
+- **`.github/workflows/pages.yml` publishes it when `main` gets a change of it.** `main` gets `dev` at a release only, so the site is about
+  the version that people have.
+- **It is the only workflow that runs.** The tests are run by hand, before each release, until the owner wants them on GitHub.
+- **With the free plan the repository has to be public.**
+- **Rejected:** the site alone on a branch or in a repository of its own, put there by hand at each release. It is one more step to
+  forget, and the site's links to the source would lead nowhere for others.
 
 ### 61. A schedule goes by its start, and a turn by when its run began
 

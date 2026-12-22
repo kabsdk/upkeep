@@ -17,7 +17,7 @@ DOCS_PORT   ?= 8088
 VERSION     ?= $(or $(PACKAGE_VERSION),$(shell bash tools/version.sh))
 GO_FILES     = $(shell find . -name '*.go' -not -path './.cache/*')
 
-.PHONY: build packages test vet fmt-check lint vulns check systemd-test packages-test trial alerts-test page-test docs site proto
+.PHONY: build packages test vet fmt-check lint vulns check systemd-test packages-test trial alerts-test page-test docs proto
 
 build:
 	$(GO) build -trimpath -ldflags "-X github.com/kabsdk/upkeep/internal/version.Version=$(VERSION)" -o bin/ ./cmd/...
@@ -87,8 +87,3 @@ page-test:
 docs:
 	@echo "Upkeep documentation: http://127.0.0.1:$(DOCS_PORT)/   the UI demo: http://127.0.0.1:$(DOCS_PORT)/demo/"
 	python3 -m http.server --bind 127.0.0.1 --directory website $(DOCS_PORT)
-
-# The same site on the local branch gh-pages, for GitHub Pages: only website/, without the rest of the repository or its
-# history. Pushes nothing. Of a release: make site REF=v0.1.0
-site:
-	bash tools/site.sh $(or $(REF),HEAD)

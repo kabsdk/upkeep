@@ -20,8 +20,8 @@ may change until version 1. What comes next: [docs/roadmap.md](docs/roadmap.md).
 
 | | |
 | --- | --- |
-| Documentation | [website/index.html](website/index.html): `make docs`, then http://127.0.0.1:8088/ |
-| The UI, as a demo | The same, with http://127.0.0.1:8088/demo/ |
+| Documentation | [kabsdk.github.io/upkeep](https://kabsdk.github.io/upkeep/). That of a checkout: `make docs`, then http://127.0.0.1:8088/ |
+| The UI, as a demo | [kabsdk.github.io/upkeep/demo](https://kabsdk.github.io/upkeep/demo/) |
 | The packages | `make packages`, with Go 1.26, puts them in `bin/packages/` |
 | Design and decisions | [docs/architecture.md](docs/architecture.md), [docs/decisions.md](docs/decisions.md) |
 | Reporting a vulnerability | [SECURITY.md](SECURITY.md) |
