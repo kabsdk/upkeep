@@ -818,6 +818,12 @@ func (s *Server) look() {
 	}
 	if now != old {
 		ca, stamps, err := readCA(s.cfg, s.files)
+		if err == nil {
+			if err = ca.TakesBack(s.currentCA()); err != nil {
+				err = fmt.Errorf("%w, so agents that were revoked would be let in again. Take the one that is up to date from the CA's "+
+					"folder; if this is meant, restart the server", err)
+			}
+		}
 		s.mu.Lock()
 		if err != nil {
 			s.stamps = now // said once, until it changes again

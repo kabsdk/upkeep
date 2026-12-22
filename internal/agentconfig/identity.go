@@ -112,6 +112,11 @@ func (c *Config) identity(f Files, to *Report) Identity {
 	default:
 		if err = id.CA.ReadCRL(crl); err != nil {
 			repair("tls.crl", c.TLS.CRL, err)
+			break
+		}
+		for _, name := range id.CA.WithoutCRL() { // as while the CA is replaced
+			r.warn("tls.crl", "%s has no CRL of %s, which is in %s; until it has, the agent takes no server and no lease message with a "+
+				"certificate of that CA%s", c.TLS.CRL, name, c.TLS.CA, group)
 		}
 	}
 	id.CRLWhy = err

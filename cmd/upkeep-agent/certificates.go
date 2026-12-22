@@ -72,6 +72,12 @@ func certificates(path string, files agentconfig.Files, ask, dryRun bool, stdout
 	default:
 		say(true, "%s, what the CA has revoked: %d certificates", c.TLS.CRL, id.CA.Revoked())
 	}
+	if !ask && id.CRLWhy == nil {
+		for _, name := range id.CA.WithoutCRL() {
+			say(false, "%s: it has no CRL of %s, which is in %s; until it has, the agent takes no server and no lease message with a "+
+				"certificate of that CA. Put that CA's crl.pem in it too, below what is there", c.TLS.CRL, name, c.TLS.CA)
+		}
+	}
 	for _, x := range []struct {
 		name string
 		agentconfig.Credential
@@ -193,7 +199,14 @@ func install(path string, files agentconfig.Files, stdin io.Reader, stdout, stde
 		fmt.Fprintf(stderr, "%s can't be used: %v. %s. Nothing is installed\n", damaged, why, fix)
 		return 1
 	}
-	ca, err := signed.Trust(id.CA) // with the machine's CRL
+	had := id.CA                         // with the machine's CRL
+	if had == nil && id.CRLFile != nil { // ca.pem is lost, and the CRL still says what was revoked
+		if had, err = signed.Had(id.CRLFile); err != nil {
+			fmt.Fprintf(stderr, lostCA, c.TLS.CA, c.TLS.CRL, err)
+			return 1
+		}
+	}
+	ca, err := signed.Trust(had)
 	if err != nil {
 		fmt.Fprintf(stderr, "%v. Nothing is installed\n", err)
 		return 1
@@ -254,6 +267,10 @@ func install(path string, files agentconfig.Files, stdin io.Reader, stdout, stde
 	fmt.Fprintln(stdout, "Nothing has changed: this machine has all of it already")
 	return 0
 }
+
+// lostCA says that a machine has a CRL that can't be compared with the one that came.
+const lostCA = "%[1]s isn't there, and %[2]s can't be checked with the CA that came: %[3]v. Put this machine's own CA back in %[1]s; or, if " +
+	"the CA was made again on purpose, delete %[2]s. Nothing is installed\n"
 
 // agentChanged is what the running agent says has changed since it started, or "" if nothing has or it doesn't answer.
 // Tests replace it.

@@ -2,6 +2,8 @@ package identity_test
 
 import (
 	"bytes"
+	"crypto/x509"
+	"errors"
 	"strings"
 	"testing"
 
@@ -114,5 +116,50 @@ func TestInstallable(t *testing.T) {
 	revoked := trust(t, ca.Revoke(good), ca)
 	if _, err := revoked.Installable(signed(string(identitytest.PEM(good))), ldap01, LeaseMessages, key, now); err == nil || err.Error() != "it is revoked" {
 		t.Errorf("got %v", err)
+	}
+}
+
+// The CRL that takes another's place must have all that the other one has. A CA that goes, or that is new, is no matter here.
+func TestTakesBack(t *testing.T) {
+	ca, other := identitytest.New("Upkeep CA"), identitytest.New("Upkeep CA 2")
+	c := ca.Issue(ldap01, &identitytest.Key().PublicKey, identitytest.ForLeases)
+	first, second, third, fourth := ca.Revoke(), ca.Revoke(c), ca.Revoke(), ca.Revoke(c)
+	had := trust(t, second, ca)
+	for _, x := range []struct {
+		name string
+		now  *CA
+		want string
+	}{
+		{"the same", trust(t, second, ca), ""},
+		{"a newer one", trust(t, fourth, ca), ""},
+		{"an older one", trust(t, first, ca), "has number 1, and is older than the one before it, number 2"},
+		{"one that leaves something out", trust(t, third, ca), "leaves out 1 certificates that the one before it revokes"},
+		{"none", trust(t, nil, ca), "is gone"},
+		{"a second CA", trust(t, second, ca, other), ""},
+		{"another CA in its place", trust(t, other.Revoke(), other), ""},
+	} {
+		t.Run(x.name, func(t *testing.T) { problem(t, x.now.TakesBack(had), x.want) })
+	}
+	problem(t, trust(t, first, ca).TakesBack(trust(t, nil, ca)), "")
+}
+
+func TestCheckRevoked(t *testing.T) {
+	ca, other := identitytest.New("Upkeep CA"), identitytest.New("Upkeep CA 2")
+	issue := func(ca *identitytest.CA) *x509.Certificate {
+		return ca.Issue(ldap01, &identitytest.Key().PublicKey, identitytest.ForServer)
+	}
+	good, revoked := issue(ca), issue(ca)
+	trusted := trust(t, ca.Revoke(revoked), ca, other)
+	problem(t, trusted.CheckRevoked(good), "")
+	if err := trusted.CheckRevoked(revoked); !errors.As(err, new(*RevokedError)) {
+		t.Errorf("a revoked one: %v", err)
+	}
+	for name, c := range map[string]*x509.Certificate{"a CA without a CRL": issue(other), "an unknown CA": issue(identitytest.New("Upkeep CA"))} {
+		if err := trusted.CheckRevoked(c); err == nil || errors.As(err, new(*RevokedError)) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if got := trusted.WithoutCRL(); len(got) != 1 || !strings.Contains(got[0], "Upkeep CA 2") {
+		t.Errorf("without a CRL: %q", got)
 	}
 }

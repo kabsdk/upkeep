@@ -67,7 +67,7 @@ func request(reason string) *upkeepv1.ServerMsg {
 func (w *world) raw(t *testing.T, s *link.Settings, now func() time.Time) *link.Reader {
 	t.Helper()
 	ours, theirs := net.Pipe()
-	c := &client{agent: theirs, log: slog.New(slog.DiscardHandler), now: now}
+	c := &client{agent: theirs, log: slog.New(slog.DiscardHandler), now: now, look: 50 * time.Millisecond}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { c.run(ctx); close(done) }()

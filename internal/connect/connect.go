@@ -8,8 +8,10 @@
 package connect
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -40,6 +42,7 @@ import (
 const (
 	maxMessage    = 256 << 10        // the longest message that is read from the server, as the server reads the agents'
 	welcomeWithin = 30 * time.Second // after the Hello
+	lookEvery     = 30 * time.Second // at the server's certificate, while connected, as the server does at the agents'
 	queue         = 64               // lease messages from the agent that wait for the stream; more are dropped
 	writeWithin   = 10 * time.Second // for the agent to read what upkeep-connect tells it
 	// A stream that lasted this long was a good one: after it, upkeep-connect tries again at once.
@@ -81,6 +84,7 @@ type client struct {
 	agent net.Conn
 	log   *slog.Logger
 	now   func() time.Time // for the certificates
+	look  time.Duration    // how often the server's is looked at again, or 0 for lookEvery
 	end   context.CancelCauseFunc
 
 	wmu  sync.Mutex
@@ -303,7 +307,7 @@ func (c *client) session(ctx context.Context, s *link.Settings, settings chan *l
 		}
 		return said(s, err)
 	}
-	creds, err := c.credentials(s, note)
+	creds, stillGood, err := c.credentials(s, note)
 	if err != nil {
 		return false, nil, err
 	}
@@ -373,6 +377,8 @@ func (c *client) session(ctx context.Context, s *link.Settings, settings chan *l
 	}
 	welcome := time.NewTimer(welcomeWithin)
 	defer welcome.Stop()
+	look := time.NewTicker(cmp.Or(c.look, lookEvery))
+	defer look.Stop()
 	for up, takes := false, false; ; {
 		select {
 		case m := <-in:
@@ -446,6 +452,10 @@ func (c *client) session(ctx context.Context, s *link.Settings, settings chan *l
 			if !up {
 				return false, nil, fmt.Errorf("the Upkeep server at %s didn't say welcome within %s", s.Address, welcomeWithin)
 			}
+		case <-look.C:
+			if err := stillGood(); err != nil {
+				return up, nil, fmt.Errorf("the certificate of the Upkeep server at %s: %w", s.Address, err)
+			}
 		case n := <-settings:
 			if *n != *s {
 				return up, n, nil
@@ -504,28 +514,46 @@ func short(s string, max int) string {
 	return strings.ToValidUTF8(s[:max-3], "") + "..."
 }
 
-// credentials are this agent's certificate, and the check of the server's.
-func (c *client) credentials(s *link.Settings, note func(error) error) (credentials.TransportCredentials, error) {
+// credentials are this agent's certificate, and the check of the server's. stillGood checks that one again, as it may
+// expire while the agent is connected.
+func (c *client) credentials(s *link.Settings, note func(error) error) (creds credentials.TransportCredentials, stillGood func() error, err error) {
 	ca, err := identity.ReadCA([]byte(s.CA))
 	if err != nil {
-		return nil, fmt.Errorf("the CA's certificates: %w", err)
+		return nil, nil, fmt.Errorf("the CA's certificates: %w", err)
 	}
 	if err := ca.ReadCRL([]byte(s.CRL)); err != nil {
-		return nil, fmt.Errorf("the CRL: %w", err)
+		return nil, nil, fmt.Errorf("the CRL: %w", err)
 	}
 	cert, err := identity.ReadCertificate([]byte(s.Cert))
 	if err != nil {
-		return nil, fmt.Errorf("this agent's certificate for the connection: %w", err)
+		return nil, nil, fmt.Errorf("this agent's certificate for the connection: %w", err)
 	}
 	key, err := identity.Key([]byte(s.Key))
 	if err != nil {
-		return nil, fmt.Errorf("this agent's key for the connection: %w", err)
+		return nil, nil, fmt.Errorf("this agent's key for the connection: %w", err)
 	}
 	if !key.PublicKey.Equal(cert.PublicKey) {
-		return nil, errors.New("this agent's certificate for the connection is for another key than its key")
+		return nil, nil, errors.New("this agent's certificate for the connection is for another key than its key")
 	}
 	if err := ca.Check(cert, s.Name, identity.Connection, c.now()); err != nil {
-		return nil, fmt.Errorf("this agent's certificate for the connection: %w", err)
+		return nil, nil, fmt.Errorf("this agent's certificate for the connection: %w", err)
+	}
+	good := func(server *x509.Certificate) error {
+		err := ca.Check(server, s.Server, identity.Server, c.now())
+		if err == nil {
+			err = ca.SaysWhatItRevoked(server)
+		}
+		if err != nil {
+			err = serverCert{err}
+		}
+		return err
+	}
+	var server atomic.Pointer[x509.Certificate] // of this connection
+	stillGood = func() error {
+		if cert := server.Load(); cert != nil {
+			return good(cert)
+		}
+		return nil
 	}
 	return credentials.NewTLS(&tls.Config{
 		MinVersion:   tls.VersionTLS13,
@@ -538,17 +566,10 @@ func (c *client) credentials(s *link.Settings, note func(error) error) (credenti
 			if len(cs.PeerCertificates) == 0 {
 				return note(errors.New("the server has no certificate"))
 			}
-			server := cs.PeerCertificates[0]
-			err := ca.Check(server, s.Server, identity.Server, c.now())
-			if err == nil {
-				err = ca.SaysWhatItRevoked(server)
-			}
-			if err != nil {
-				err = serverCert{err}
-			}
-			return note(err)
+			server.Store(cs.PeerCertificates[0])
+			return note(good(cs.PeerCertificates[0]))
 		},
-	}), nil
+	}), stillGood, nil
 }
 
 // serverCert is what is wrong with the Upkeep server's certificate.

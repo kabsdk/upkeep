@@ -72,10 +72,16 @@ func certificates(path string, files agentconfig.Files, ask, dryRun bool, stdout
 	case ask || ca == nil:
 	case crl != nil:
 		say(false, "%s, what the CA has revoked: %v; until it can be used, the server takes no agent", tls.CRL, crl)
-	case ca.Revoked() == 1:
-		say(true, "%s, what the CA has revoked: 1 certificate", tls.CRL)
 	default:
-		say(true, "%s, what the CA has revoked: %d certificates", tls.CRL, ca.Revoked())
+		if n := ca.Revoked(); n == 1 {
+			say(true, "%s, what the CA has revoked: 1 certificate", tls.CRL)
+		} else {
+			say(true, "%s, what the CA has revoked: %d certificates", tls.CRL, n)
+		}
+		for _, name := range ca.WithoutCRL() {
+			say(false, "%s: it has no CRL of %s, which is in %s; until it has, the server takes no agent with a certificate of that CA. "+
+				"Put that CA's crl.pem in it too, below what is there", tls.CRL, name, tls.CA)
+		}
 	}
 	key, keyWhy := readKey(tls, files)
 	if errors.Is(keyWhy, fs.ErrPermission) {
@@ -241,6 +247,17 @@ func install(path string, files agentconfig.Files, stdin io.Reader, stdout, stde
 		}
 		fmt.Fprintf(stderr, "%s can't be used: %v. %s. Nothing is installed\n", damaged, why, fix)
 		return 1
+	}
+	if crl, err := files.ReadFile(tls.CRL); had == nil && !errors.Is(err, agentconfig.ErrNotExist) {
+		// ca.pem is lost, and the CRL still says what was revoked.
+		if err == nil {
+			had, err = signed.Had(crl)
+		}
+		if err != nil {
+			fmt.Fprintf(stderr, "%[1]s isn't there, and %[2]s can't be checked with the CA that came: %[3]v. Put this machine's own CA back in "+
+				"%[1]s; or, if the CA was made again on purpose, delete %[2]s. Nothing is installed\n", tls.CA, tls.CRL, err)
+			return 1
+		}
 	}
 	ca, err := signed.Trust(had)
 	if err != nil {

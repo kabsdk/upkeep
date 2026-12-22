@@ -168,6 +168,12 @@ func Check(cfg *Config, f agentconfig.Files) (problems, warnings []string, until
 	for _, m := range missing {
 		warnings = append(warnings, m+"; the server doesn't start until it is there")
 	}
+	if l.ca != nil {
+		for _, name := range l.ca.WithoutCRL() {
+			warnings = append(warnings, fmt.Sprintf("tls.crl: %s has no CRL of %s, which is in %s; until it has, the server takes no agent with "+
+				"a certificate of that CA", cfg.TLS.CRL, name, cfg.TLS.CA))
+		}
+	}
 	if len(cfg.Agents) == 0 {
 		warnings = append(warnings, "agents: none; the server takes no agent")
 	}

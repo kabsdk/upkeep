@@ -61,7 +61,12 @@ func WriteReadable(path string, data []byte) error { return write(path, data, -1
 
 func write(path string, data []byte, uid int, perm os.FileMode) error {
 	tmp := path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, 0o600)
+	// One that is left there goes, or a link, but no directory: a new file has the owner and the mode that a key needs from
+	// its first moment.
+	if err := syscall.Unlink(tmp); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return &os.PathError{Op: "unlink", Path: tmp, Err: err}
+	}
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return err
 	}

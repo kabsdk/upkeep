@@ -6,20 +6,26 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/hex"
 	"encoding/pem"
 	"io"
+	"log"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/kabsdk/upkeep/internal/identity/identitytest"
 )
 
 // token writes the token to a file that only its owner can read, never prints it, and prints its SHA-256.
@@ -355,5 +361,55 @@ func TestZoneOf(t *testing.T) {
 	if loc := zoneOf("CEST", &out); loc != time.Local || !strings.Contains(out.String(), `the server's time zone is "CEST", which this `+
 		"machine can't load: times are shown in its own") {
 		t.Errorf("%s, %q", loc, out.String())
+	}
+}
+
+// With the CA's CRL beside its certificate, upkeepctl sends nothing to a server whose certificate is revoked, or when it can't tell.
+func TestRevokedServer(t *testing.T) {
+	ca, other, key := identitytest.New("Upkeep CA"), identitytest.New("Upkeep CA 2"), identitytest.Key()
+	cert := ca.Issue("localhost", &key.PublicKey, identitytest.ForServer, func(c *x509.Certificate) {
+		c.NotBefore, c.NotAfter = time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
+	})
+	var asked atomic.Bool
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked.Store(true)
+		io.WriteString(w, `{"agents":[]}`)
+	}))
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{cert.Raw}, PrivateKey: key}}}
+	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+	srv.StartTLS()
+	defer srv.Close()
+	_, port, _ := net.SplitHostPort(srv.Listener.Addr().String())
+	dir := t.TempDir()
+	crl := filepath.Join(dir, "crl.pem")
+	os.WriteFile(filepath.Join(dir, "token"), []byte("made-for-this-test\n"), 0o600)
+	t.Setenv("UPKEEP_SERVER", "https://localhost:"+port)
+	t.Setenv("UPKEEP_CA", filepath.Join(dir, "ca.pem"))
+	t.Setenv("UPKEEP_TOKEN_FILE", filepath.Join(dir, "token"))
+	for _, x := range []struct {
+		name string
+		cas  []*x509.Certificate
+		crl  []byte
+		want string // or "" if it is taken
+	}{
+		{"no CRL", []*x509.Certificate{ca.Cert}, nil, ""},
+		{"it isn't revoked", []*x509.Certificate{ca.Cert}, ca.Revoke(), ""},
+		{"it is revoked", []*x509.Certificate{ca.Cert}, ca.Revoke(cert), "the server's certificate is revoked, by " + crl},
+		{"a CRL that can't be used", []*x509.Certificate{ca.Cert}, []byte("damaged\n"), crl + ", which says what the CA beside it has revoked, can't be used: "},
+		{"only another CA's CRL", []*x509.Certificate{ca.Cert, other.Cert}, other.Revoke(), "nobody can say whether the server's certificate was revoked"},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			asked.Store(false)
+			os.WriteFile(filepath.Join(dir, "ca.pem"), identitytest.PEM(x.cas...), 0o644)
+			os.Remove(crl)
+			if x.crl != nil {
+				os.WriteFile(crl, x.crl, 0o644)
+			}
+			var stdout, stderr bytes.Buffer
+			code := run([]string{"agents"}, &stdout, &stderr)
+			if (code == 0) != (x.want == "") || asked.Load() != (x.want == "") || !strings.Contains(stderr.String(), x.want) {
+				t.Errorf("exit %d, asked %v: %s", code, asked.Load(), stderr.String())
+			}
+		})
 	}
 }

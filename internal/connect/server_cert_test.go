@@ -5,7 +5,10 @@ import (
 	"crypto/x509"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/kabsdk/upkeep/internal/identity"
 	"github.com/kabsdk/upkeep/internal/identity/identitytest"
@@ -66,5 +69,21 @@ func TestWhoTheServerIs(t *testing.T) {
 			s.Address = l.Addr().String()
 			w.agent(t, s).expectState(false, "the certificate of the Upkeep server at "+s.Address+": it isn't for the Upkeep server alone")
 		})
+	}
+}
+
+// The server's certificate expires while the agent is connected: the stream ends, as the server ends it for an agent's.
+func TestServerExpiresWhileConnected(t *testing.T) {
+	w := newWorld(t, "a.example.com")
+	s := w.settings("a.example.com", false)
+	cert := w.serveSays(welcome())
+	var later atomic.Int64
+	r := w.raw(t, s, func() time.Time { return identitytest.Now.Add(time.Duration(later.Load())) })
+	if m, err := r.Read(); err != nil || m.State == nil || !m.State.Up {
+		t.Fatalf("got %+v, %v", m, err)
+	}
+	later.Store(int64(cert.NotAfter.Sub(identitytest.Now) + time.Hour))
+	if m, err := r.Read(); err != nil || m.State == nil || m.State.Up || !strings.Contains(m.State.Why, "the certificate of the Upkeep server at ") {
+		t.Errorf("got %+v, %v", m, err)
 	}
 }

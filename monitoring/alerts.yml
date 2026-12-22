@@ -180,18 +180,21 @@ groups:
             {{ $labels.member }} on each machine that said yes, and take it out of the group's members.
 
       - alert: UpkeepCertificateExpires
-        # The people port's certificate may come from a web CA that renews it near its end, as ACME does.
+        # The people port's certificate may come from a web CA that renews it near its end, as ACME does. The Upkeep CA's
+        # takes work on every machine to replace, and no certificate outlives it.
         expr: >-
-          upkeep_certificate_expiry_timestamp_seconds{use!="people"} - time() < 30 * 86400
+          upkeep_certificate_expiry_timestamp_seconds{use!~"people|ca"} - time() < 30 * 86400
           or upkeep_certificate_expiry_timestamp_seconds{use="people"} - time() < 14 * 86400
+          or upkeep_certificate_expiry_timestamp_seconds{use="ca"} - time() < 180 * 86400
         labels:
           severity: warning
         annotations:
           summary: "The {{ $labels.use }} certificate of {{ $labels.instance }} expires in {{ $value | humanizeDuration }}"
           description: >-
-            {{ if eq $labels.use "ca" }}This is the CA's certificate, and nothing renews it. Start a new CA before it
-            expires, and give every machine new certificates from it: once it has expired, no agent connects, and no
-            member takes the others' lease messages.{{ else if eq $labels.use "server" }}This is the Upkeep server's
+            {{ if eq $labels.use "ca" }}This is the CA's certificate, and nothing renews it. Make a new CA, and put it
+            beside this one on every machine, before 60 days are left: from then on no new certificate is good for long.
+            Once it has expired, no agent connects, and no member takes the others' lease messages. This ends on a
+            machine when it has the new CA too.{{ else if eq $labels.use "server" }}This is the Upkeep server's
             certificate. Renew it as the server's files were set up, and restart upkeep-server, which reads it when it
             starts. sudo upkeep-server certificates says which file it is, and until when it is good.{{ else if eq
             $labels.use "people" }}This is the certificate that browsers see on the Upkeep server's people port,

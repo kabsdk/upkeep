@@ -16,14 +16,35 @@ func TestWriteFileLink(t *testing.T) {
 	if err := os.Symlink(target, path+".tmp"); err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteFile(path, []byte("secret")); err == nil {
-		t.Fatal("wrote through a link")
+	if err := WriteFile(path, []byte("secret")); err != nil {
+		t.Fatal(err)
 	}
 	if data, _ := os.ReadFile(target); string(data) != "theirs" {
 		t.Fatalf("the link's target has %q", data)
 	}
-	if _, err := os.Lstat(path); err == nil {
-		t.Fatal("the link was renamed into place")
+	if fi, err := os.Lstat(path); err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("in its place there is %v, %v", fi, err)
+	}
+}
+
+// A key is private from its first moment, also when a temporary file with another mode was left where it is made.
+func TestWriteFileLeftover(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent.key")
+	os.WriteFile(path+".tmp", []byte("left"), 0o644)
+	was, err := os.Open(path + ".tmp") // whoever has it open
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer was.Close()
+	if err := WriteFile(path, []byte("a key")); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("the key has mode %v, %v", fi.Mode(), err)
+	}
+	b := make([]byte, 10)
+	if n, _ := was.Read(b); string(b[:n]) != "left" {
+		t.Errorf("whoever had the leftover open reads %q", b[:n])
 	}
 }
 

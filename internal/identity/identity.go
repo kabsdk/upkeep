@@ -16,6 +16,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"math/big"
 	"slices"
 	"time"
 )
@@ -161,7 +162,7 @@ func (ca *CA) Check(c *x509.Certificate, machine string, use Use, now time.Time)
 		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}}); err != nil {
 		return err
 	}
-	if slices.ContainsFunc(a.revoked(), func(r x509.RevocationListEntry) bool { return r.SerialNumber.Cmp(c.SerialNumber) == 0 }) {
+	if a.revokes(c.SerialNumber) {
 		return &RevokedError{"it is revoked"}
 	}
 	for _, x := range []struct {
@@ -176,6 +177,34 @@ func (ca *CA) Check(c *x509.Certificate, machine string, use Use, now time.Time)
 		}
 	}
 	return nil
+}
+
+// CheckRevoked says that the CA has revoked c, or why nobody can say whether it has, or nil if it hasn't. It looks at
+// nothing else, for a program that checks the rest as any TLS client does.
+func (ca *CA) CheckRevoked(c *x509.Certificate) error {
+	i := slices.IndexFunc(ca.all, func(a *authority) bool { return c.CheckSignatureFrom(a.cert) == nil })
+	if i < 0 {
+		return errors.New("the CA didn't sign it")
+	}
+	if err := ca.SaysWhatItRevoked(c); err != nil {
+		return err
+	}
+	if ca.all[i].revokes(c.SerialNumber) {
+		return &RevokedError{"it is revoked"}
+	}
+	return nil
+}
+
+// WithoutCRL names each CA whose CRL isn't there, as when a second CA was added to the one file and forgotten in the
+// other. No certificate of it is taken where it matters whether it was revoked.
+func (ca *CA) WithoutCRL() []string {
+	var names []string
+	for _, a := range ca.all {
+		if a.crl == nil {
+			names = append(names, name(a.cert))
+		}
+	}
+	return names
 }
 
 // SaysWhatItRevoked says why the CA that signed c can't be asked whether it has revoked it, or nil if it can.
@@ -206,6 +235,10 @@ func (ca *CA) Revoked() int {
 		n += len(a.revoked())
 	}
 	return n
+}
+
+func (a *authority) revokes(serial *big.Int) bool {
+	return slices.ContainsFunc(a.revoked(), func(r x509.RevocationListEntry) bool { return r.SerialNumber.Cmp(serial) == 0 })
 }
 
 func (a *authority) revoked() []x509.RevocationListEntry {

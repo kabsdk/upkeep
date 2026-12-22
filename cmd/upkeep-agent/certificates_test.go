@@ -7,6 +7,7 @@ import (
 	"encoding/asn1"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -396,5 +397,69 @@ func TestInstall(t *testing.T) {
 	if out, _ := run(signedBy(other, other.Revoke()), 0); !strings.HasPrefix(out, "@/tls/ca.pem, the CA: installed\n@/tls/crl.pem, what the CA has revoked: installed\n") ||
 		!has("ca.pem", identitytest.PEM(other.Cert)) {
 		t.Errorf("got %s", out)
+	}
+}
+
+// ca.pem is lost, and crl.pem is there: an older CRL still doesn't take its place, and neither does another CA.
+func TestInstallWithoutCA(t *testing.T) {
+	dir, files := machine(t)
+	path := writeConfig(t, dir, config)
+	was := agentChanged
+	t.Cleanup(func() { agentChanged = was })
+	agentChanged = func() string { return "" }
+	older := testCA.Revoke()
+	newer := testCA.Revoke(testCA.Issue("web02.infra.example.com", &identitytest.Key().PublicKey, identitytest.ForLeases))
+	caFile, crlFile := filepath.Join(dir, "tls/ca.pem"), filepath.Join(dir, "tls/crl.pem")
+	if err := errors.Join(os.WriteFile(crlFile, newer, 0o644), os.Remove(caFile)); err != nil {
+		t.Fatal(err)
+	}
+	other := identitytest.New("Upkeep CA")
+	for _, c := range []struct {
+		ca   *identitytest.CA
+		crl  []byte
+		code int
+		want string
+	}{
+		{testCA, older, 1, "is older than the one this machine has"},
+		{other, other.Revoke(), 1, caFile + " isn't there, and " + crlFile + " can't be checked with the CA that came: "},
+		{testCA, newer, 0, caFile + ", the CA: installed"},
+	} {
+		in, _ := json.Marshal(identity.Signed{CA: string(identitytest.PEM(c.ca.Cert)), CRL: string(c.crl), Certificates: []identity.Certificate{}})
+		var out, errs bytes.Buffer
+		code := install(path, files, bytes.NewReader(in), &out, &errs)
+		if code != c.code || !strings.Contains(out.String()+errs.String(), c.want) {
+			t.Errorf("exit %d, want %d and %q:\n%s%s", code, c.code, c.want, out.String(), errs.String())
+		}
+		if got, _ := os.ReadFile(crlFile); !bytes.Equal(got, newer) {
+			t.Fatalf("another CRL is in the place of the machine's:\n%s%s", out.String(), errs.String())
+		}
+	}
+}
+
+// Two CAs, as while one is replaced, and the CRL of only the old one: nothing of the new one is taken, and certificates says so.
+func TestSecondCAWithoutCRL(t *testing.T) {
+	dir, files := machine(t)
+	path := writeConfig(t, dir, config)
+	fresh := identitytest.New("Upkeep CA 2")
+	write := func(name string, data []byte) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "tls", name), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("ca.pem", identitytest.PEM(testCA.Cert, fresh.Cert))
+	write("agent.pem", identitytest.PEM(fresh.Issue(testMember, &agentKey.PublicKey, identitytest.ForClient)))
+	write("lease.pem", identitytest.PEM(fresh.Issue(testMember, &leaseKey.PublicKey, identitytest.ForLeases)))
+	write("crl.pem", testCA.Revoke())
+	var out, errs bytes.Buffer
+	if code := certificates(path, files, false, false, &out, &errs); code != 1 || !strings.Contains(errs.String(), "it has no CRL of ") ||
+		!strings.Contains(errs.String(), "Upkeep CA 2") {
+		t.Errorf("exit %d:\n%s%s", code, out.String(), errs.String())
+	}
+	write("crl.pem", append(testCA.Revoke(), fresh.Revoke()...))
+	out.Reset()
+	errs.Reset()
+	if code := certificates(path, files, false, false, &out, &errs); code != 0 {
+		t.Errorf("with both, exit %d:\n%s%s", code, out.String(), errs.String())
 	}
 }

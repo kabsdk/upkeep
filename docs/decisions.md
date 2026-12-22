@@ -973,6 +973,17 @@ is gone, and the checks that the role made are in Upkeep now.
   that was copied after Upkeep was set up went on with the first one's keys, and each could
   speak for the other. The agent doesn't delete them itself: the copy has the first one's
   runs and lease too, or it was renamed, and a person should know which.
+- **Everybody who takes a certificate checks it by the newest CRL** (added with the above).
+  - `--install` compares the CRLs also when `ca.pem` is lost, and the running server keeps
+    the CRL that it has when an older one, or one that leaves something out, is put in its
+    place. **Why:** an old copy of the folder would let a revoked machine in again. When the server
+    starts it has nothing to compare with, so a restart takes what is there. Remembering the
+    number would need one more file, which a restore from a backup would take back too.
+  - A second CA whose CRL was forgotten is said by `check-config` and `certificates`. Until
+    now it was only noticed once nobody took the new certificates.
+  - `upkeepctl` looks at a `crl.pem` beside its `ca.pem`. It asks for none if there is
+    none, as nobody had one until now, and most machines with `upkeepctl` get no file by themselves. One that
+    is there and can't be used stops it: else a damaged file would switch the check off.
 - **Rejected:** an `--install` that only copies the certificates, and the CA and the
   CRL copied by the deployment. The checks would be left to each deployment.
 
@@ -1989,6 +2000,8 @@ Decided by Claude, 21 December 2026, as the owner asked.
   machine gets certificates from the new one, in any order; then the old one goes. Agents and server could take two CAs from the
   start, but `certificates --install` wrote only the CA that had signed, and the first machine with a new certificate would no longer
   have believed the others. It keeps both now.
+- **The alert for the CA's end fires at 180 days,** and not at 30 like the others (added 22 December, after the security review).
+  At 30 every certificate is already near its end too, as none outlives the CA, and the work is on every machine.
 - **Rejected:**
   - A copy made by the server itself every night: one more setting, a second place that says what failed, and still nothing off
     the machine.

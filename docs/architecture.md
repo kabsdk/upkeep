@@ -803,7 +803,8 @@ what led to the reboot is gone. How every run ended is still in `/var/lib/upkeep
   signed it. On each stream it checks that again, the name must be in its list
   of agents, and the first message must be a `Hello` with that name, within 30
   seconds. `upkeep-connect` takes only a certificate from the CA for the Upkeep
-  server, for `upkeep_server.name`, that isn't revoked.
+  server, for `upkeep_server.name`, that isn't revoked, and with a CRL of the CA
+  that signed it.
 - **Limits.** At most 4 connections under one name, and 4 for each agent in the
   list in all, or 64 if that is more. Headers of at most 16 KiB. A connection
   without a stream is closed after 5 minutes. The journal says where each
@@ -811,7 +812,11 @@ what led to the reboot is gone. How every run ended is still in `/var/lib/upkeep
   the rest.
 - **While it is connected.** The server reads its CA and CRL again when they
   change, looking every 30 seconds, and ends the stream of an agent whose
-  certificate is revoked or has expired. A newer stream under the same name ends
+  certificate is revoked or has expired. A CRL that is older than the one it has,
+  or that leaves out what that one revokes, doesn't take its place: the server
+  goes on with the newer one and logs an error. Only a restart takes the older one.
+  `upkeep-connect` looks every 30 seconds whether the server's certificate has
+  expired, and ends the stream then. A newer stream under the same name ends
   the older one, which may be what a cut network left behind.
 - **Lease messages.** The server passes each one on to the agent named in `to`,
   if that agent is connected, and reads nothing else of it. It drops one for an
@@ -968,7 +973,8 @@ time it runs, so a machine that changed under an unchanged config is found.
   can write or replace gets a warning ([decision 24](decisions.md)).
 - **Warnings:** a certificate that isn't there yet, can't be read, has expired or
   expires within 30 days, is for another name or use, or that the CA didn't sign,
-  a CA or CRL that can't be used, and the same key in both key files. Each says
+  a CA or CRL that can't be used, a second CA in `tls.ca` whose CRL isn't in
+  `tls.crl`, and the same key in both key files. Each says
   what it means until it is repaired: no connection, or no lease for the group. A
   machine that has none at all gets one warning. Also a metrics
   directory that is missing, or that the agent won't write to by the rules in
@@ -1704,7 +1710,8 @@ the document to change; `schedules check FILE`, which says what sending it back 
 `schedule resume NAME [--anyway]`, each with `--reason TEXT` but `runs`. It
 finds the server in `UPKEEP_SERVER`, the CA in `UPKEEP_CA`
 and the token in `UPKEEP_TOKEN_FILE`, never on its command line, or else in
-`~/.config/upkeep/`: `server`, `ca.pem` and `token`. Whatever the server answers is shown as text, as `upkeep` does with what
+`~/.config/upkeep/`: `server`, `ca.pem` and `token`. If there is a `crl.pem` beside that CA's certificate, it sends
+nothing to a server whose certificate the CRL revokes, or when the CRL can't be used. Whatever the server answers is shown as text, as `upkeep` does with what
 scripts write: without colours, control characters and those that turn the direction of the text, and each on its line. `sign-in` asks for a code from the page and keeps
 what it gets in `session` there, which is used before `token`; `sign-out` ends it.
 
@@ -1743,7 +1750,8 @@ or can't be read.
   If one is wrong, it installs none: another CA, or a CRL that revokes less,
   means that the CA's folder is another or old, and would take back what was
   revoked. A CA or CRL on the machine that is there and can't be used isn't
-  replaced either: only one that isn't there is a new machine's. The agent uses them once
+  replaced either: only a machine that has neither is new. If just the CA is gone,
+  the CRL is still compared, and must be of the CA that came. The agent uses them once
   it is restarted. When nothing is due, the first prints `[]` and the others bring
   only a newer CRL, so all three can run on every deployment.
 - **What `upkeep-ca` signs.** The machine may be in somebody else's hands, so the
@@ -1771,10 +1779,11 @@ or can't be read.
   `/etc/upkeep/tls`. Two fields with one file are refused, as `--install` would
   write one over the other, and the same key in both makes the lease's
   certificate one that can't be used. `upkeep-agent certificates` shows the CA,
-  what it has revoked, and until when each certificate is good.
+  what it has revoked, and until when each certificate is good. It exits 1 if
+  something is wrong, such as a second CA without its CRL.
 - **Lifetime.** A year, and never past the CA's own end. A machine asks for a new
   one when 60 days are left, `check-config` warns at 30, and an alert fires then
-  too.
+  too. For the CA's own certificate the alert fires at 180 days.
 - **Usage.** Each certificate is good for one thing only: an agent's connection
   (`clientAuth`), an agent's lease messages ("document signing", RFC 9336), or the
   Upkeep server (`serverAuth`). Each has one DNS name, its machine's, and none is a
@@ -1813,7 +1822,9 @@ or can't be read.
      its number counts seconds, so that it grows also after a CRL was lost. The
      three steps give the new CRL to the Upkeep server, which reads it again by
      itself, and to every other agent, which reads it only when it starts, so it
-     is restarted.
+     is restarted. If the server's own name is revoked, `upkeepctl` needs the new CRL
+     too, in `~/.config/upkeep/crl.pem`: without one it goes on trusting that machine,
+     as does a browser.
   3. A machine with revoked certificates and none issued gets nothing from
      `upkeep-ca` until `sign` is given `--rebuilt`. The machine's agent asks for
      nothing while its certificates are revoked, but root on it could make new
@@ -1829,8 +1840,9 @@ or can't be read.
   1. `upkeep-ca init` makes the new one, in another folder.
   2. Its `ca.pem` and `crl.pem` go below what is in `tls.ca` and `tls.crl` on every
      machine, the server's first. The server reads them by itself; the agents are restarted.
-     Whoever else checks the server by this CA needs both too: `~/.config/upkeep/ca.pem` of
-     `upkeepctl`, scripts, and a proxy in front of the page.
+     Whoever else checks the server by this CA needs both CAs too: `~/.config/upkeep/ca.pem` of
+     `upkeepctl`, with both CRLs in the `crl.pem` beside it if there is one, scripts, and a
+     proxy in front of the page.
   3. Each machine, the server's too, gets certificates from the new one: delete its old
      ones, so that `--requests` asks for new ones, and do the three steps with the new
      folder and key. The order doesn't matter. `--install` keeps both CAs.
@@ -1844,7 +1856,8 @@ or can't be read.
   Somebody who has the old key can make certificates that are taken until step 4. So
   if that is why it is replaced, pause the schedules, and do it in one go. A
   certificate never outlives its CA, so with 60 days left every machine asks for a new
-  one at every deployment: that is when to have begun.
+  one at every deployment: that is when to have begun. The alert at 180 days ends on a
+  machine once it has the new CA too.
 
 ## Sign-in, monitoring and UI
 
@@ -1929,7 +1942,8 @@ or can't be read.
     - a member has had the lease for 4 hours, such as after work by hand;
     - members have waited 4 hours to hear that a lease is over, while the
       member that had it doesn't say that it has it: one alert for each lease;
-    - a certificate expires within 30 days. Nothing renews the CA's;
+    - a certificate expires within 30 days; the people port's within 14, and the
+      CA's, which nothing renews, within 180;
     - the Upkeep server hasn't written its metrics for 5 minutes, or none of
       them come while its agents say its name;
     - a schedule is blocked, once for each agent that its job failed on.

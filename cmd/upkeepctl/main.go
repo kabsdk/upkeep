@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kabsdk/upkeep/internal/identity"
 	"github.com/kabsdk/upkeep/internal/server"
 	"github.com/kabsdk/upkeep/internal/text"
 	"github.com/kabsdk/upkeep/internal/version"
@@ -63,7 +64,8 @@ const usage = `Usage:
 Where the server is, and how upkeepctl knows it:
   UPKEEP_SERVER       https://patch01.example.com, or https://host:port (default: what ~/.config/upkeep/server says)
   UPKEEP_CA           the CA's certificate, to check the server's (default ~/.config/upkeep/ca.pem; without
-                      it, the system's CAs check it, as for a server with people.tls)
+                      it, the system's CAs check it, as for a server with people.tls). A crl.pem beside it, the
+                      CA's too, says which certificates were revoked
   UPKEEP_TOKEN_FILE   an API token, in a file only you can read (default: your sign-in, or else ~/.config/upkeep/token)
 
 run exits 0 when the run succeeded, had nothing to do, or waits for a reboot, and 1 otherwise.
@@ -251,6 +253,9 @@ func connect(base string) (*client, error) {
 		if !cfg.RootCAs.AppendCertsFromPEM(pem) {
 			return nil, fmt.Errorf("%s has no certificate", ca)
 		}
+		if cfg.VerifyConnection, err = notRevoked(pem, filepath.Join(filepath.Dir(ca), "crl.pem")); err != nil {
+			return nil, err
+		}
 	} else if os.Getenv("UPKEEP_CA") != "" {
 		return nil, err
 	} else {
@@ -259,6 +264,38 @@ func connect(base string) (*client, error) {
 	// No redirect is followed: the token, or a code, would go along to where it points.
 	return &client{base: base, ca: ca, http: &http.Client{Transport: &http.Transport{TLSClientConfig: cfg, ResponseHeaderTimeout: 60 * time.Second},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+}
+
+// notRevoked looks whether the server's certificate was revoked, by the CRL beside the CA's certificate; without one, nothing
+// does. It comes after the check that every TLS client makes, and before anything is sent.
+func notRevoked(caPEM []byte, path string) (func(tls.ConnectionState) error, error) {
+	crl, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	ca, err := identity.ReadCA(caPEM)
+	if err == nil {
+		err = ca.ReadCRL(crl)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s, which says what the CA beside it has revoked, can't be used: %w. Take crl.pem again from the CA's folder", path, err)
+	}
+	return func(cs tls.ConnectionState) error {
+		if len(cs.PeerCertificates) == 0 {
+			return errors.New("the server has no certificate")
+		}
+		err := ca.CheckRevoked(cs.PeerCertificates[0])
+		if errors.As(err, new(*identity.RevokedError)) {
+			return fmt.Errorf("the server's certificate is revoked, by %s: whoever answers there may not be the Upkeep server any more, so "+
+				"nothing was sent to it", path)
+		} else if err != nil {
+			return fmt.Errorf("nobody can say whether the server's certificate was revoked, by %s: %w. Take crl.pem again from the CA's folder", path, err)
+		}
+		return nil
+	}, nil
 }
 
 // readSecret reads the API token from a file that only its owner can read, as ssh reads a key.

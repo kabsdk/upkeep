@@ -711,7 +711,7 @@ patch         #15       2026-12-16 03:02:11  blocked: step post-check, try 120 i
       <tr><td><code>UpkeepMembersDisagree</code></td><td>A group's members have had different group blocks for 15 minutes</td><td>No member goes down. The alert names each member and its hash. <code>sudo upkeep status</code> says when an agent doesn't use its new config yet</td></tr>
       <tr><td><code>UpkeepLeaseHeldLong</code></td><td>A member has had the lease for 4 hours</td><td>If root took it: <code>sudo upkeep lease release</code> once the machine is well</td></tr>
       <tr><td><code>UpkeepLeaseNotedLong</code></td><td>Members have waited 4 hours to hear that a lease is over, and the member that had it doesn't say that it has it. One alert for each lease</td><td>Nobody else gets the lease meanwhile. <code>sudo upkeep lease</code> on that member. If it is gone for good: <code>sudo upkeep lease forget</code> with its name on each machine that said yes, then take it out of <code>members</code></td></tr>
-      <tr><td><code>UpkeepCertificateExpires</code></td><td>A certificate of the agent or the server, or the CA's, expires within 30 days</td><td>Renew it, and restart the agent or the server. Nothing renews the CA's: <a href="#replace-ca">replace it</a> before then</td></tr>
+      <tr><td><code>UpkeepCertificateExpires</code></td><td>A certificate of the agent or the server expires within 30 days, the people port's within 14, or the CA's within 180</td><td>Renew it, and restart the agent or the server. Nothing renews the CA's: <a href="#replace-ca">replace it</a>. That alert ends on a machine once it has the new CA too</td></tr>
     </table></div>
     <p class="muted">A machine that is off has no metrics: node_exporter's own alert says so. For a job that runs less
       often than every 14 days, copy <code>UpkeepNoSuccess</code> with a number of its own, as the file says. A job that no
@@ -873,7 +873,7 @@ ldap01$ sudo systemctl restart upkeep-agent</code></pre>
     <p><b>Revoking.</b> <code>upkeep-ca revoke upkeep-ca MACHINE --key FILE</code> revokes every certificate of that
       machine, and signs nothing more for it until it has been rebuilt: then sign with <code>--rebuilt</code>. Run the
       three steps on every other machine to give it the new CRL, and restart its agent. The server reads it again by
-      itself.</p>
+      itself. It never takes an older CRL in place of a newer one while it runs: its journal says so, and what to do.</p>
     <p id="replace-ca"><b>Replacing the CA.</b> Its certificate is good for ten years. Replace it before the last 60 days, or
       at once if somebody else may have its key. Every machine can trust two CAs, so nothing stops meanwhile. Upgrade every
       machine first: <code>certificates --install</code> of a version before this one keeps only one CA.</p>
@@ -882,8 +882,9 @@ ldap01$ sudo systemctl restart upkeep-agent</code></pre>
       <li>On every machine, the server's first, put its <code>ca.pem</code> below the old one in
         <code>/etc/upkeep/tls/ca.pem</code>, and its <code>crl.pem</code> below the old one in
         <code>/etc/upkeep/tls/crl.pem</code>. Restart the agents. The server reads them by itself. Do the same with whatever else
-        checks the server by the Upkeep CA: <code>~/.config/upkeep/ca.pem</code> of everybody who uses <code>upkeepctl</code>, scripts
-        with <code>curl --cacert</code>, and a proxy in front of the page. They would refuse the server's new certificate.</li>
+        checks the server by the Upkeep CA: <code>~/.config/upkeep/ca.pem</code>, and <code>crl.pem</code> beside it if there is one, of
+        everybody who uses <code>upkeepctl</code>, scripts with <code>curl --cacert</code>, and a proxy in front of the page. They would
+        refuse the server's new certificate. <code>check-config</code> says so if a machine has the new CA and not its CRL.</li>
       <li>On each machine delete <code>agent.pem</code> and <code>lease.pem</code>, and on the server's
         <code>server.pem</code> too. Then do the three steps with the new folder and key, and restart. The order of the machines
         doesn't matter, and the keys stay. The new CA doesn't know whom the old one revoked, so give no certificate to a machine that
@@ -934,8 +935,8 @@ ldap01$ sudo systemctl restart upkeep-agent</code></pre>
         <code>python3</code>, or <code>env</code>, <code>nice</code> or <code>sudo</code>. The agent couldn't check
         what they run. Give the script's own path: its <code>#!</code> line says what runs it.</li>
       <li><b>Warnings,</b> which don't stop the agent: a certificate that isn't there yet, has expired or expires within
-        30 days, or is for another name or use, a CA or CRL that isn't there or can't be used, and the same key in both
-        key files. Each says what it means until it is repaired: no connection, or no lease for the group. Also a metrics directory that is
+        30 days, or is for another name or use, a CA or CRL that isn't there or can't be used, a second CA without its CRL, and
+        the same key in both key files. Each says what it means until it is repaired: no connection, or no lease for the group. Also a metrics directory that is
         missing or that the agent won't write to, as <a href="#metrics">Metrics and alerts</a> says, a directory in the
         metrics file's place, a directory above the installed config that others can write, and an argument that is a
         program, which may have been meant as a second command. Also an argument that is a file which others than root can write or
@@ -1098,8 +1099,13 @@ $ sudo tee /etc/upkeep/sign-in.secret &gt;/dev/null</code></pre>
     <p>The server's machine can be an agent too, with jobs of its own, such as its patch, as a single. Its agent has the
       server's name, so that revoking the name revokes both. A machine restored from a backup has the backup's programs,
       config and CRL: write them again once it is back. A server that somebody broke into is revoked like an agent; the
-      agents get the new CRL and take that machine as the server no more. <code>upkeepctl</code>, browsers, <code>curl</code> and a proxy
-      don't look at the CRL. If they check the server by the Upkeep CA, <a href="#replace-ca">replace the CA</a> as well.</p>
+      agents get the new CRL and take that machine as the server no more. Whoever else checks the server by the Upkeep CA has to be told:</p>
+    <ul>
+      <li><code>upkeepctl</code> needs the new <code>crl.pem</code> beside its <code>ca.pem</code>, in <code>~/.config/upkeep</code>, on every
+        machine where it is used. Without that file it still trusts the old certificate.</li>
+      <li><code>curl</code> needs <code>--crlfile crl.pem</code> with its <code>--cacert</code>.</li>
+      <li>Browsers don't look at the CRL, and a proxy may not. If yours trust the Upkeep CA, <a href="#replace-ca">replace the CA</a> as well.</li>
+    </ul>
     <p><b>The server's journal is the audit log:</b> who asked for what, and why. Keep it on disk:
       <a href="#journal">make <code>/var/log/journal</code></a> if it isn't there. And send it to another machine too, so that it isn't gone with this
       one.</p>
@@ -1190,7 +1196,8 @@ $ sudo upkeep-server restore /var/backups/upkeep.db</code></pre>
     </table></div>
     <p id="upkeepctl">Install the package <code>upkeepctl</code> where you work. Put the server's address in <code>~/.config/upkeep/server</code>, such as
       <code>https://upkeep.example.com</code>, and the Upkeep CA's certificate in <code>~/.config/upkeep/ca.pem</code>, unless the
-      server has <code>people.tls</code>. Then sign in: choose <b>Command line</b> on the page, and type the code that it shows.</p>
+      server has <code>people.tls</code>. Put the CA's <code>crl.pem</code> there too: then <code>upkeepctl</code> sends nothing to a server
+      whose certificate was revoked. Then sign in: choose <b>Command line</b> on the page, and type the code that it shows.</p>
 <pre><code>$ upkeepctl sign-in
 On https://upkeep.example.com choose Command line, and type the code that it shows: 7K2M-0QXR-V9TD
 Signed in as kabs, operator, until 2027-01-14 22:10 or until you sign out of the page.

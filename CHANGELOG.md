@@ -34,6 +34,14 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 - **`upkeep-ca revoke` revokes all of a machine's certificates also when a file is damaged,** and stops before it has moved anything if it
   can't go on.
 - **`upkeep-ca sign` says on stderr what it signed,** and signs nothing once the CA has ended. In the CA's last year it says so each time.
+- **`upkeepctl` can tell that the server's certificate was revoked.** Copy the CA's `crl.pem` to `~/.config/upkeep`, beside `ca.pem`, and again
+  after somebody broke into the server: `upkeepctl` then sends nothing to that machine. Without the file it works as before.
+- **An older CRL no longer takes a newer one's place.** The running server keeps the one it has and says so in its journal, and
+  `certificates --install` compares the two also on a machine that has lost its `ca.pem`. Before, a machine that was revoked could get in again.
+- **`check-config` and `certificates` say when a second CA has no CRL,** as when it was forgotten while the CA is replaced. `certificates` exits 1 then.
+- **An agent looks every 30 seconds whether the server's certificate has expired,** and not only when it connects.
+- **The alert for the CA's end comes 180 days before,** and not 30, as a new CA has to go to every machine. Take the new `monitoring/alerts.yml`.
+- **A file that was left behind can't give a new key other permissions than its own.**
 - **The agent no longer stops for good when `upkeep-connect` connects at a bad moment.** On a machine in a group, two parts of the
   agent could wait for each other for ever: no job went on, `upkeep status` and `upkeep abort` didn't answer, and the group waited if the
   machine had the lease. Only a restart of the agent ended it.

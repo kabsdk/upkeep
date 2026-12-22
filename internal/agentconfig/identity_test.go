@@ -84,6 +84,15 @@ func TestIdentity(t *testing.T) {
 		id.CAWhy != nil || id.CRLWhy == nil || id.Lease.Why != nil {
 		t.Errorf("warnings %v; %+v", r.Warnings, id)
 	}
+	// A second CA, whose CRL was forgotten.
+	m = machineFS()
+	two := m[dir+"ca.pem"]
+	two.head = string(identitytest.PEM(testCA.Cert, identitytest.New("Upkeep CA 2").Cert))
+	m[dir+"ca.pem"] = two
+	if r := checkOn(c, m); !r.OK() || len(r.Warnings) != 1 || !strings.HasPrefix(r.Warnings[0].String(), "tls.crl: /etc/upkeep/tls/crl.pem has no CRL of ") {
+		t.Errorf("problems %v, warnings %v", r.Problems, r.Warnings)
+	}
+	delete(m, dir+"crl.pem")
 	grouped, err := Parse([]byte(base + group))
 	if err != nil {
 		t.Fatal(err)

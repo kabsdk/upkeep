@@ -97,20 +97,57 @@ func (s *Signed) Trust(had *CA) (*CA, error) {
 			"folder that it came from is old, and would take back what was revoked since. Take the one that is up to date",
 			number(b.crl))
 	}
-	missing := 0
-	for _, e := range b.crl.RevokedCertificateEntries {
-		if !slices.ContainsFunc(a.crl.RevokedCertificateEntries, func(n x509.RevocationListEntry) bool {
-			return n.SerialNumber.Cmp(e.SerialNumber) == 0
-		}) {
-			missing++
-		}
-	}
-	if missing > 0 {
+	if missing := a.leavesOut(b); missing > 0 {
 		return nil, fmt.Errorf("the CRL that came with them leaves out %d certificates that this machine's revokes: the CA's "+
 			"folder that it came from is another copy, and would take back what was revoked. Take the one that is up to date",
 			missing)
 	}
 	return all, nil
+}
+
+// Had is what a machine had that has lost its CA's certificate, and still has the CRL: the CA that came with s, with that
+// CRL. So Trust compares the two also then.
+func (s *Signed) Had(crl []byte) (*CA, error) {
+	ca, err := ReadCA([]byte(s.CA))
+	if err != nil {
+		return nil, fmt.Errorf("the CA that came with them: %v", err)
+	}
+	if err := ca.ReadCRL(crl); err != nil {
+		return nil, err
+	}
+	return ca, nil
+}
+
+// TakesBack says why ca mustn't take the place of had, or nil if it may: the CRL of a CA that both have is older, or
+// gone, or leaves out what the one before it revokes.
+func (ca *CA) TakesBack(had *CA) error {
+	for _, a := range ca.all {
+		i := slices.IndexFunc(had.all, func(b *authority) bool { return b.cert.Equal(a.cert) })
+		if i < 0 || had.all[i].crl == nil {
+			continue
+		}
+		b := had.all[i]
+		switch {
+		case a.crl == nil:
+			return fmt.Errorf("the CRL of %s is gone", name(a.cert))
+		case number(a.crl).Cmp(number(b.crl)) < 0:
+			return fmt.Errorf("the CRL of %s has number %v, and is older than the one before it, number %v", name(a.cert), number(a.crl), number(b.crl))
+		case a.leavesOut(b) > 0:
+			return fmt.Errorf("the CRL of %s leaves out %d certificates that the one before it revokes", name(a.cert), a.leavesOut(b))
+		}
+	}
+	return nil
+}
+
+// leavesOut is how many certificates b revokes and a doesn't.
+func (a *authority) leavesOut(b *authority) int {
+	n := 0
+	for _, e := range b.revoked() {
+		if !a.revokes(e.SerialNumber) {
+			n++
+		}
+	}
+	return n
 }
 
 // Files are the CA's certificates and CRLs, as their files have them, with nothing around them.

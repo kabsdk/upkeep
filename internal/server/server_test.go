@@ -948,3 +948,46 @@ func TestBigHeaders(t *testing.T) {
 	}
 	w.connect("a.example.com") // and the next is taken
 }
+
+// A CRL that would take back what was revoked, as from an old copy of the CA's folder, doesn't take the newer one's place.
+func TestCRLThatTakesBack(t *testing.T) {
+	w := newWorld(t, "a.example.com")
+	cert := w.cert("a.example.com")
+	older := w.ca.Revoke()
+	w.write("crl.pem", w.ca.Revoke(cert.Leaf))
+	w.start()
+	revoked := func(when string) {
+		t.Helper()
+		w.srv.look()
+		if err := w.srv.good(cert.Leaf, "a.example.com"); !errors.As(err, new(*identity.RevokedError)) {
+			t.Errorf("%s, the revoked certificate gives: %v", when, err)
+		}
+	}
+	revoked("at the start")
+	w.write("crl.pem", older)
+	revoked("with an older CRL")
+	w.write("crl.pem", w.ca.Revoke())
+	revoked("with one that leaves it out")
+	// One that is newer, and has all of it, is taken.
+	b := w.ca.Issue("b.example.com", &identitytest.Key().PublicKey, identitytest.ForClient)
+	w.write("crl.pem", w.ca.Revoke(cert.Leaf, b))
+	revoked("with a newer one")
+	if n := w.srv.currentCA().Revoked(); n != 2 {
+		t.Errorf("the server's CRL revokes %d", n)
+	}
+}
+
+// A second CA in ca.pem whose CRL was forgotten: its agents aren't taken, so check-config says so.
+func TestCheckSecondCAWithoutCRL(t *testing.T) {
+	w := newWorld(t, "a.example.com")
+	fresh := identitytest.New("Upkeep CA 2")
+	w.write("ca.pem", identitytest.PEM(w.ca.Cert, fresh.Cert))
+	problems, warnings, _ := Check(w.cfg, w.files())
+	if len(problems) != 0 || len(warnings) != 1 || !strings.HasPrefix(warnings[0], "tls.crl: "+w.path("crl.pem")+" has no CRL of ") {
+		t.Errorf("%q %q", problems, warnings)
+	}
+	w.write("crl.pem", append(w.ca.Revoke(), fresh.Revoke()...))
+	if problems, warnings, _ := Check(w.cfg, w.files()); len(problems)+len(warnings) != 0 {
+		t.Errorf("with both: %q %q", problems, warnings)
+	}
+}

@@ -272,10 +272,31 @@ func TestInstall(t *testing.T) {
 	other := identitytest.New("Upkeep CA")
 	b, _ := json.Marshal(identity.Signed{CA: string(identitytest.PEM(other.Cert)), CRL: string(other.Revoke()), Certificates: []identity.Certificate{}})
 	run(string(b), 1, "the CA that came with them isn't the one this machine has")
+	// Nor when ca.pem is lost, as the CRL is still there to compare.
+	os.Remove(file("ca.pem"))
+	run(signed("", nil), 1, "the CRL that came with them is older than the one this machine has, number 2")
+	run(string(b), 1, file("ca.pem")+" isn't there, and "+file("crl.pem")+" can't be checked with the CA that came: ")
 	// A CA that can't be used isn't replaced.
 	os.WriteFile(file("ca.pem"), []byte("damaged\n"), 0o600)
 	run(string(b), 1, file("ca.pem")+" can't be used: ")
 	os.WriteFile(file("ca.pem"), identitytest.PEM(ca.Cert), 0o600)
+	// A second CA whose CRL was forgotten, as while the CA is replaced: certificates says so, whatever the first one's revokes.
+	for _, revoked := range [][]*x509.Certificate{nil, {ca.Issue("a.example.com", &identitytest.Key().PublicKey, identitytest.ForClient)}} {
+		first, second := ca.Revoke(revoked...), other.Revoke()
+		os.WriteFile(file("ca.pem"), identitytest.PEM(ca.Cert, other.Cert), 0o600)
+		for _, c := range []struct {
+			crl  []byte
+			code int
+		}{{first, 1}, {append(first, second...), 0}} {
+			os.WriteFile(file("crl.pem"), c.crl, 0o600)
+			var stdout, stderr bytes.Buffer
+			if code := certificates(path, files, false, false, &stdout, &stderr); code != c.code || strings.Contains(stderr.String(), "it has no CRL of ") != (code == 1) {
+				t.Errorf("exit %d, want %d:\n%s%s", code, c.code, stdout.String(), stderr.String())
+			}
+		}
+	}
+	os.WriteFile(file("ca.pem"), identitytest.PEM(ca.Cert), 0o600)
+	os.WriteFile(file("crl.pem"), ca.Revoke(), 0o600)
 	// One that the CA has revoked.
 	crl = ca.Revoke(good)
 	run(signed("server", good), 1, "it is revoked")
