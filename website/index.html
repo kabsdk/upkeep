@@ -1096,7 +1096,7 @@ agents:
       <tr><td><code>agents</code></td><td></td><td>Who may connect, each by its <code>agent_name</code></td></tr>
       <tr><td><code>listen</code></td><td>:8443</td><td>Where agents connect: an IP address, or none for all, and a port</td></tr>
       <tr><td><code>tls</code></td><td>in <code>/etc/upkeep/tls</code></td><td><code>cert</code>, <code>key</code>, <code>ca</code> and <code>crl</code>: <code>server.pem</code>, <code>server.key</code>, <code>ca.pem</code> and <code>crl.pem</code></td></tr>
-      <tr><td><code>people</code></td><td>none</td><td>Without it there is no page, no API and no <code>upkeepctl</code>. Then one of the next two has to be there</td></tr>
+      <tr><td><code>people</code></td><td>none</td><td>Without it there is no page, no API and no <code>upkeepctl</code>. With it, give at least one of the next two, or nobody gets in</td></tr>
       <tr><td><code>people.tokens</code></td><td>none</td><td>API tokens: <code>name</code>, <code>role</code>, <code>sha256</code> and <code>expires</code>. <code>upkeepctl token</code> <a href="#token">prints the lines</a></td></tr>
       <tr><td><code>people.sign_in</code></td><td>none</td><td>The page's sign-in, as below</td></tr>
       <tr><td><code>people.listen</code></td><td>:443</td><td>Where people connect</td></tr>
