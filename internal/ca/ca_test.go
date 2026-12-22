@@ -241,6 +241,17 @@ func TestDirectoryFromGit(t *testing.T) {
 	os.Remove(lost[0])
 	other := "ldap02.example.com"
 	conn2, _ := request(t, other, identity.Connection)
+	if _, err := ca.Sign(other, []Request{conn2}, false, false, now); err == nil || !strings.Contains(err.Error(), "nobody knows which machine") {
+		t.Fatalf("signed though the revoked certificate may be anybody's: %v", err)
+	}
+	// Whoever asks for nothing gets the CRL all the same. Once somebody has written down that the file is gone, it goes on.
+	if _, err := ca.Sign(other, nil, false, false, now); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(lost[0], []byte("lost\n"), 0o644)
+	if _, err := ca.Sign(m, []Request{conn}, false, false, now); err == nil || !strings.Contains(err.Error(), "--rebuilt") {
+		t.Fatalf("signed for the machine whose revoked certificate is lost: %v", err)
+	}
 	if _, err := ca.Sign(other, []Request{conn2}, false, false, now); err != nil {
 		t.Fatal(err)
 	}
@@ -352,6 +363,7 @@ func TestBlockedStrayFiles(t *testing.T) {
 	if _, err := ca.Sign(m, []Request{fresh}, false, false, now); err == nil || !strings.Contains(err.Error(), "--rebuilt") {
 		t.Errorf("unblocked by a stray file: %v", err)
 	}
+	os.Remove(filepath.Join(dir, "issued", m, "lease-2.pem")) // signing for another machine stops at it: see TestSignDamaged
 	// A revocation in an incident doesn't stop half done: a dotfile is skipped, and a stray file stops it before
 	// anything is moved.
 	m2 := "ldap02.example.com"

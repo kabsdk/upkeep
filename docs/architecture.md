@@ -1748,10 +1748,16 @@ or can't be read.
 - **What `upkeep-ca` signs.** The machine may be in somebody else's hands, so the
   CA signs only a request for the machine's own name, as its subject and its only
   DNS name, for one use that it may have, once, with a P-256 key and with no other
-  extension; else nothing. It never signs a key that a revoked certificate has.
+  extension; else nothing. It never signs a key that a revoked certificate has, nor one
+  that it signed for another machine or another use: whoever has a key speaks for each
+  name that it was signed for. A machine that was copied from another, or renamed, has
+  such keys. Its agent sees that its certificates are for another name, asks for nothing
+  with those keys, and says which files to delete, so that it makes new ones.
   Each certificate is kept in `DIR/issued/MACHINE/` before it is printed, so that
   it can be revoked. What a person mixes up, such as an agent's requests signed
-  with `--server` or another machine's file, is said as such.
+  with `--server` or another machine's file, is said as such. On stderr it says what it
+  signed, with the numbers, and how many certificates the CRL revokes. A CA that has ended
+  signs nothing, and in its last year `sign` says when it ends.
 - **The Upkeep server's certificate** comes from the same CA, for the server's
   use alone and for its name alone. `upkeep-server certificates --requests`
   makes its key if there is none, owned by the user `upkeep-server` and
@@ -1774,9 +1780,18 @@ or can't be read.
   CA.
 - **What the CA keeps,** in `DIR`: its certificate, the CRL, and every certificate
   that it has signed, by machine. None of it is secret. Keep it with the
-  deployment's other files, such as in git, and commit it after every sign and
+  deployment's other files, such as in git, and commit all of it after every sign and
   revoke: without it nobody can revoke a certificate that was signed before. The
   key is secret, and never goes in `DIR`.
+- **When `DIR` is wrong,** as after a conflict in git or a commit that left something out,
+  `sign` refuses and says what to run ([decision 38](decisions.md)):
+  - `crl.pem` doesn't revoke all that is in `revoked/`: no machine is given it, until
+    `upkeep-ca crl DIR --key FILE` has signed it again with all of them.
+  - It revokes a certificate whose file isn't in `revoked/`, or a certificate's file is
+    damaged: then nobody knows whose key that was, and it signs nothing. The file is in
+    git's history. If it is gone for good, somebody writes the word `lost` in its place,
+    under its name, which has the machine and the number. A machine that asks for nothing
+    still gets the CRL.
 - **A certificate that is missing, expired or wrong** is a warning, and the agent
   runs root's jobs all the same. It can't connect, and the others don't take its
   lease messages. A member without a CRL takes no lease messages at all. A lease
@@ -1790,7 +1805,9 @@ or can't be read.
      The Upkeep server drops its stream and refuses it, also after a restart, until an
      admin ends that. Its certificates stay valid until step 2, so don't end it before.
   2. `upkeep-ca revoke DIR MACHINE --key FILE` moves every certificate signed for
-     it to `DIR/revoked/`, adds them to the CRL and signs that again. The CRL keeps
+     it to `DIR/revoked/`, adds them to the CRL and signs that again. It goes by the
+     numbers in the files' names, so a damaged file doesn't hold it up, and it has read all
+     that it needs before it moves one. The CRL keeps
      all that the one before it revoked, also if a file in `revoked/` was lost, and
      its number counts seconds, so that it grows also after a CRL was lost. The
      three steps give the new CRL to the Upkeep server, which reads it again by

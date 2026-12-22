@@ -10,6 +10,8 @@ import (
 	"io"
 	"io/fs"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/agent"
@@ -83,6 +85,12 @@ func certificates(path string, files agentconfig.Files, ask, dryRun bool, stdout
 		case errors.Is(x.Why, agentconfig.ErrSharedKey):
 			say(false, "%s, for %s: %v. Delete %s, and run upkeep-agent certificates --requests: it makes another", x.File, x.Use,
 				x.Why, x.KeyFile)
+			continue
+		case x.Key != nil && x.Cert != nil && x.Key.PublicKey.Equal(x.Cert.PublicKey) && !slices.Contains(x.Cert.DNSNames, c.AgentName):
+			// A copy of another machine, or one that was renamed: whoever has the key speaks for the other name too.
+			say(false, "%s, for %s: it is for %q, and this machine is %q in agent_name. So its key is that machine's, as in a copy of it. "+
+				"If agent_name is right, delete %s, and run upkeep-agent certificates --requests: it makes another", x.File, x.Use,
+				strings.Join(x.Cert.DNSNames, ", "), c.AgentName, x.KeyFile)
 			continue
 		case x.Why != nil:
 			why = x.Why.Error()

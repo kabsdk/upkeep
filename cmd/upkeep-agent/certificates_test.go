@@ -227,6 +227,45 @@ func TestCertificates(t *testing.T) {
 	}
 }
 
+// A machine that was made as a copy of another has that one's keys and certificates, and a name of its own. It never asks
+// with those keys, or whoever has the first machine's could speak for this one. Without them it makes its own.
+func TestCopiedMachine(t *testing.T) {
+	dir, files := machine(t)
+	const name = "web02.infra.example.com"
+	path := writeConfig(t, dir, strings.Replace(config, "agent_name: "+testMember, "agent_name: "+name, 1))
+	for _, ask := range []bool{false, true} {
+		var out, errs bytes.Buffer
+		code := certificates(path, files, ask, false, &out, &errs)
+		if code != 1 || ask && out.Len() > 0 {
+			t.Errorf("exit %d: %s", code, out.String())
+		}
+		for _, key := range []string{"agent.key", "lease.key"} {
+			if want := `it is for "` + testMember + `", and this machine is "` + name + `" in agent_name`; !strings.Contains(errs.String(), want) ||
+				!strings.Contains(errs.String(), "delete "+dir+"/tls/"+key+", and run") {
+				t.Errorf("%s: it says %s", key, errs.String())
+			}
+			if ask {
+				os.Remove(filepath.Join(dir, "tls", key))
+			}
+		}
+	}
+	var out, errs bytes.Buffer
+	if code := certificates(path, files, true, false, &out, &errs); code != 0 {
+		t.Fatalf("exit %d: %s", code, errs.String())
+	}
+	var all []request
+	if err := json.Unmarshal(out.Bytes(), &all); err != nil || len(all) != 2 {
+		t.Fatalf("%v: %s", err, out.String())
+	}
+	for _, r := range all {
+		b, _ := pem.Decode([]byte(r.CSR))
+		csr, err := x509.ParseCertificateRequest(b.Bytes)
+		if err != nil || agentKey.PublicKey.Equal(csr.PublicKey) || leaseKey.PublicKey.Equal(csr.PublicKey) {
+			t.Errorf("%s: %v, or the first machine's key", r.Use, err)
+		}
+	}
+}
+
 func TestInstall(t *testing.T) {
 	dir, files := machine(t)
 	path := writeConfig(t, dir, config)

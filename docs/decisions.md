@@ -953,6 +953,26 @@ is gone, and the checks that the role made are in Upkeep now.
   So `upkeep-ca` follows no link in it, refuses a key file in it, and gives only a
   CRL that it has checked is its own. Its CRL keeps all that the one before it
   revoked, and its number counts seconds, so that a lost file takes back nothing.
+- **The folder may also be wrong by mistake,** and `sign` says so (added 22 December, after
+  the security review). It gives out no CRL that leaves out something in `revoked/`, and
+  signs nothing while it can't tell whose key each revoked certificate had.
+  - **Why:** two people who revoke on two branches get a conflict in `crl.pem` alone, and
+    `git commit -a` after a revocation leaves the new file in `revoked/` out. `sign` went on
+    either way, without a revocation or with the revoked key, and said nothing.
+  - **`upkeep-ca crl` signs the CRL again,** and does nothing else. Revoking the machine again
+    would do it too, and would also revoke the certificates that it got once it was rebuilt.
+  - **For a file that is gone for good, somebody writes `lost` in its place.** That is in git,
+    where everybody sees it, and once is enough. A flag for `sign` would be needed each time
+    from then on, and an empty file could come from a full disk.
+  - **A machine that asks for nothing gets the CRL all the same,** if that is complete: a
+    folder that needs a repair doesn't hold up a revocation on its way to the others.
+- **A revocation goes by the number in a file's name.** That is all that a CRL needs, so a
+  damaged file doesn't stop it. A file with another machine's certificate in it revokes the
+  one in its name, and not that machine.
+- **A key is signed for one machine and one use** (added with the above). A virtual machine
+  that was copied after Upkeep was set up went on with the first one's keys, and each could
+  speak for the other. The agent doesn't delete them itself: the copy has the first one's
+  runs and lease too, or it was renamed, and a person should know which.
 - **Rejected:** an `--install` that only copies the certificates, and the CA and the
   CRL copied by the deployment. The checks would be left to each deployment.
 

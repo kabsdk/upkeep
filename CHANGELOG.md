@@ -26,6 +26,14 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
   machine whose config was written by hand. New are: a YAML tag, such as `!secret` or `!!binary`, which the agent used to ignore; a key that
   gets an empty value through an alias; and a script whose `#!` line gives its interpreter a file that isn't root's.
 - **A small faulty config no longer takes gigabytes of memory to refuse,** and the agent uses the very file whose owner and mode it checked.
+- **`upkeep-ca sign` notices when the CA's folder is wrong,** as after a conflict in git or a commit that left a file out. It could give
+  out a CRL without a revocation, or sign a revoked key again, and said nothing. Now it refuses and says what to run. The new
+  `upkeep-ca crl` signs the CRL again with everything in `revoked/`. Your folder may have such a fault already: the next `sign` says so.
+- **Two machines can't have the same key any more.** `upkeep-ca` doesn't sign a key that another machine has, and the agent of a machine that
+  was copied or renamed says which files to delete, so that it makes new keys.
+- **`upkeep-ca revoke` revokes all of a machine's certificates also when a file is damaged,** and stops before it has moved anything if it
+  can't go on.
+- **`upkeep-ca sign` says on stderr what it signed,** and signs nothing once the CA has ended. In the CA's last year it says so each time.
 - **The agent no longer stops for good when `upkeep-connect` connects at a bad moment.** On a machine in a group, two parts of the
   agent could wait for each other for ever: no job went on, `upkeep status` and `upkeep abort` didn't answer, and the group waited if the
   machine had the lease. Only a restart of the agent ended it.

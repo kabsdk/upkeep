@@ -5,6 +5,10 @@
 // certificate that it signed in issued/MACHINE/, and the revoked ones in revoked/. A machine with revoked certificates
 // and none issued gets nothing more until it has been rebuilt. The key is secret, and is in a file of its own, never in
 // the directory. Whoever can change the directory may plant links in it, so nothing in it is followed.
+//
+// The directory may be wrong, as after a conflict in git or a commit that left something out. So the CRL is given out
+// only if it revokes all that is in revoked/, and something is signed only if each revoked certificate is there to be
+// compared with. The number of a certificate is in its file's name, and is all that revoking it takes.
 package ca
 
 import (
@@ -149,11 +153,32 @@ type Signed = identity.Signed
 // request must be for its own name and one of the uses that it may have, and for nothing else; else nothing is signed.
 // The server's use is only for the Upkeep server, server says. A machine that was revoked gets nothing until rebuilt
 // says that it has been rebuilt. Each certificate is kept in issued/ before it is given out, so that it can be revoked.
+// Without requests the machine only gets the CRL, which must revoke all that was revoked.
 func (ca *CA) Sign(machine string, reqs []Request, server, rebuilt bool, now time.Time) (*Signed, error) {
 	if !machineName.MatchString(machine) || len(machine) > 253 {
 		return nil, fmt.Errorf("%q isn't a machine's full name in lower case, such as ldap01.example.com", machine)
 	}
-	blocked, err := ca.blocked(machine)
+	if now.After(ca.cert.NotAfter) {
+		return nil, fmt.Errorf("the CA in %s ended on %s, and nobody takes what it signs any more. Make a new one, in another "+
+			"directory, with upkeep-ca init, and replace this one on every machine", ca.dir, ca.cert.NotAfter.Local().Format(time.DateOnly))
+	}
+	crl, err := ca.crl()
+	if err != nil {
+		return nil, err
+	}
+	if crl == nil {
+		return nil, fmt.Errorf("%s/crl.pem isn't there. Take the directory that is up to date", ca.dir)
+	}
+	revoked, err := ca.revoked()
+	if err != nil {
+		return nil, err
+	}
+	if left := unlisted(revoked, crl); len(left) > 0 {
+		return nil, fmt.Errorf("%[1]s/crl.pem doesn't revoke %[2]d of the certificates in %[1]s/revoked, such as %[3]s: as after a "+
+			"conflict in git, or a revoke that was cut off. Sign it again with all of them, with upkeep-ca crl %[1]s --key FILE, and "+
+			"commit it. Nothing is signed", ca.dir, len(left), filepath.Base(left[0].file))
+	}
+	blocked, err := ca.blocked(machine, crl)
 	if err != nil {
 		return nil, err
 	}
@@ -161,9 +186,14 @@ func (ca *CA) Sign(machine string, reqs []Request, server, rebuilt bool, now tim
 		return nil, fmt.Errorf("%s was revoked, and gets no certificate until it has been rebuilt: then sign with --rebuilt",
 			machine)
 	}
-	revoked, err := ca.revokedKeys()
-	if err != nil {
-		return nil, err
+	var issued []*x509.Certificate
+	if len(reqs) > 0 {
+		if err := ca.known(revoked, crl); err != nil {
+			return nil, err
+		}
+		if issued, err = ca.issued(); err != nil {
+			return nil, err
+		}
 	}
 	may := []string{"connection", "lease"}
 	if server {
@@ -201,9 +231,26 @@ func (ca *CA) Sign(machine string, reqs []Request, server, rebuilt bool, now tim
 			return nil, fmt.Errorf("%s asks for a certificate that isn't just its own for %s: %w. Upkeep never does that, "+
 				"so find out who has changed something on it, and revoke it if it may have been broken into", machine, r.Use, err)
 		}
-		if slices.ContainsFunc(revoked, func(k *ecdsa.PublicKey) bool { return k.Equal(csr.PublicKey) }) {
+		key := csr.PublicKey.(*ecdsa.PublicKey)
+		if slices.ContainsFunc(revoked, func(x revokedFile) bool { return x.cert != nil && key.Equal(x.cert.PublicKey) }) {
 			return nil, fmt.Errorf("%s asks for a certificate for %s with a key that a revoked certificate has. Whoever "+
 				"has that key may be in the machine: rebuild it, and it makes new keys", machine, r.Use)
+		}
+		// Whoever has a key speaks for each name and use that it was signed for. What the certificate says counts, and not
+		// where its file is: somebody else may have put it there.
+		i := slices.IndexFunc(issued, func(c *x509.Certificate) bool {
+			return key.Equal(c.PublicKey) && c.CheckSignatureFrom(ca.cert) == nil &&
+				!(slices.Equal(c.DNSNames, []string{machine}) && Uses[r.Use].Is(c))
+		})
+		if i >= 0 {
+			return nil, fmt.Errorf("%[1]s asks for a certificate for %[2]s with the key that %[3]s has for %[4]s. Each machine has "+
+				"its own, and one for each use. A machine that was copied from another or renamed still has the old ones: on %[1]s "+
+				"delete the key for %[2]s, and run certificates --requests again, which makes another", machine, r.Use,
+				strings.Join(issued[i].DNSNames, ", "), useOf(issued[i]))
+		}
+		if slices.ContainsFunc(csrs, func(c *x509.CertificateRequest) bool { return key.Equal(c.PublicKey) }) {
+			return nil, fmt.Errorf("%[1]s asks with one key for two certificates, and each use has a key of its own. On %[1]s "+
+				"delete the key for %[2]s, and run certificates --requests again, which makes another", machine, r.Use)
 		}
 		csrs = append(csrs, csr)
 	}
@@ -223,29 +270,18 @@ func (ca *CA) Sign(machine string, reqs []Request, server, rebuilt bool, now tim
 		}
 		out = append(out, identity.Certificate{Use: r.Use, Certificate: string(data)})
 	}
-	crl, err := ca.crl()
-	if err != nil {
-		return nil, err
-	}
-	if crl == nil {
-		return nil, fmt.Errorf("%s/crl.pem isn't there. Take the directory that is up to date", ca.dir)
-	}
 	return &Signed{CA: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.cert.Raw})),
 		CRL: string(pem.EncodeToMemory(&pem.Block{Type: "X509 CRL", Bytes: crl.Raw})), Certificates: out}, nil
 }
 
 // blocked says whether machine was revoked and hasn't been signed for since: it has revoked certificates, and none
 // issued.
-func (ca *CA) blocked(machine string) (bool, error) {
+func (ca *CA) blocked(machine string, crl *x509.RevocationList) (bool, error) {
 	revoked, err := ca.revokedOf(machine)
 	if err != nil || len(revoked) == 0 {
 		return false, err
 	}
 	issued, err := ca.issuedOf(machine)
-	if err != nil {
-		return false, err
-	}
-	crl, err := ca.crl()
 	if err != nil {
 		return false, err
 	}
@@ -263,17 +299,86 @@ func (ca *CA) blocked(machine string) (bool, error) {
 		if err != nil || c.CheckSignatureFrom(ca.cert) != nil || !slices.Equal(c.DNSNames, []string{machine}) {
 			continue
 		}
-		if crl == nil || !slices.ContainsFunc(crl.RevokedCertificateEntries, func(r x509.RevocationListEntry) bool {
-			return r.SerialNumber.Cmp(c.SerialNumber) == 0
-		}) {
+		if !revokes(crl, c.SerialNumber) {
 			return false, nil
 		}
 	}
 	return true, nil
 }
 
+// revokes says whether a CRL revokes the certificate with that number. Without a CRL nothing is revoked.
+func revokes(crl *x509.RevocationList, serial *big.Int) bool {
+	return crl != nil && slices.ContainsFunc(crl.RevokedCertificateEntries, func(e x509.RevocationListEntry) bool {
+		return e.SerialNumber.Cmp(serial) == 0
+	})
+}
+
 // issuedName is a file in issued/MACHINE: the certificate's use and serial number.
 var issuedName = regexp.MustCompile(`^(connection|lease|server)-[0-9]+\.pem$`)
+
+// issued reads every certificate in issued/, but for those that somebody wrote down as lost.
+func (ca *CA) issued() ([]*x509.Certificate, error) {
+	if err := ca.plainDir("issued"); err != nil {
+		return nil, err
+	}
+	dirs, err := os.ReadDir(filepath.Join(ca.dir, "issued"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	var all []*x509.Certificate
+	for _, d := range dirs {
+		if d.Type().IsRegular() || strings.HasPrefix(d.Name(), ".") {
+			continue
+		}
+		files, err := ca.issuedOf(d.Name())
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range files {
+			if !issuedName.MatchString(f.Name()) {
+				continue
+			}
+			path := filepath.Join(ca.dir, "issued", d.Name(), f.Name())
+			c, err := readCertificate(path)
+			if err != nil {
+				return nil, damaged(path, err)
+			}
+			if c != nil {
+				all = append(all, c)
+			}
+		}
+	}
+	return all, nil
+}
+
+// useOf is the name of what a certificate is good for.
+func useOf(c *x509.Certificate) string {
+	for name, use := range Uses {
+		if use.Is(c) {
+			return name
+		}
+	}
+	return "nothing"
+}
+
+// lost is all that is in the file of a certificate that is gone for good. A person writes that. Its number is in the
+// file's name, so it can still be revoked.
+const lost = "lost"
+
+// readCertificate reads a certificate's file in the directory, or gives nil if the certificate is lost.
+func readCertificate(path string) (*x509.Certificate, error) {
+	data, err := readFile(path)
+	if err != nil || string(bytes.TrimSpace(data)) == lost {
+		return nil, err
+	}
+	return identity.ReadCertificate(data)
+}
+
+// damaged says what to do about a certificate's file that can't be used.
+func damaged(path string, err error) error {
+	return fmt.Errorf("%[1]s can't be used: %[2]w. Take it as it was before, from git. If it is gone for good: echo %[3]s >%[1]s. "+
+		"Nothing is signed", path, err, lost)
+}
 
 // issuedOf is what is in issued/MACHINE, every file and link but dotfiles: whatever isn't a plain certificate there is
 // an error later, not a reason to sign again.
@@ -293,7 +398,7 @@ func (ca *CA) issuedOf(machine string) ([]fs.DirEntry, error) {
 }
 
 // revokedName is a revoked certificate's file: its machine, its use and its serial number.
-var revokedName = regexp.MustCompile(`^(.+)-(connection|lease|server)-[0-9]+\.pem$`)
+var revokedName = regexp.MustCompile(`^(.+)-(connection|lease|server)-([0-9]+)\.pem$`)
 
 // revokedOf is the files of machine's revoked certificates.
 func (ca *CA) revokedOf(machine string) ([]string, error) {
@@ -329,37 +434,78 @@ func (ca *CA) revokedFiles() ([]string, error) {
 	return files, nil
 }
 
-// revokedCerts reads every certificate in revoked/.
-func (ca *CA) revokedCerts() ([]*x509.Certificate, error) {
+// revokedFile is a file in revoked/.
+type revokedFile struct {
+	file    string
+	serials []*big.Int        // what the CRL revokes for it
+	cert    *x509.Certificate // nil if it is lost, or bad
+	bad     error             // why it isn't the certificate that its name says
+}
+
+// revoked reads every file in revoked/. One that is damaged, or has another certificate in it, stands for the number in
+// its name: a revocation doesn't wait for a repair.
+func (ca *CA) revoked() ([]revokedFile, error) {
 	files, err := ca.revokedFiles()
 	if err != nil {
 		return nil, err
 	}
-	var all []*x509.Certificate
+	var all []revokedFile
 	for _, f := range files {
-		data, err := readFile(f)
-		if err != nil {
-			return nil, err
+		c, err := readCertificate(f)
+		m := revokedName.FindStringSubmatch(filepath.Base(f))
+		if m == nil {
+			if c == nil {
+				return nil, fmt.Errorf("%s isn't a certificate. The directory holds only the revoked ones: move it out", f)
+			}
+			all = append(all, revokedFile{f, []*big.Int{c.SerialNumber}, c, nil})
+			continue
 		}
-		c, err := identity.ReadCertificate(data)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w. The directory holds only the revoked certificates: move it out", f, err)
+		serial, _ := new(big.Int).SetString(m[3], 10)
+		r := revokedFile{f, []*big.Int{serial}, c, err}
+		if c != nil && (c.SerialNumber.Cmp(serial) != 0 || !slices.Equal(c.DNSNames, []string{m[1]})) {
+			r.cert, r.bad = nil, errors.New("it is another certificate than its name says")
+			if slices.Equal(c.DNSNames, []string{m[1]}) {
+				r.serials = append(r.serials, c.SerialNumber) // also this machine's, so it is revoked too
+			}
 		}
-		all = append(all, c)
+		all = append(all, r)
 	}
 	return all, nil
 }
 
-// revokedKeys are the keys of every revoked certificate.
-func (ca *CA) revokedKeys() ([]*ecdsa.PublicKey, error) {
-	all, err := ca.revokedCerts()
-	var keys []*ecdsa.PublicKey
-	for _, c := range all {
-		if k, ok := c.PublicKey.(*ecdsa.PublicKey); ok {
-			keys = append(keys, k)
+// unlisted are those that the CRL doesn't revoke.
+func unlisted(all []revokedFile, crl *x509.RevocationList) []revokedFile {
+	return slices.DeleteFunc(slices.Clone(all), func(r revokedFile) bool {
+		return !slices.ContainsFunc(r.serials, func(n *big.Int) bool { return !revokes(crl, n) })
+	})
+}
+
+// known says why it isn't known whose certificates and keys were revoked, or nil if it is.
+func (ca *CA) known(all []revokedFile, crl *x509.RevocationList) error {
+	for _, r := range all {
+		if r.bad != nil {
+			return damaged(r.file, r.bad)
 		}
 	}
-	return keys, err
+	var gone []string
+	for _, e := range crl.RevokedCertificateEntries {
+		if !slices.ContainsFunc(all, func(r revokedFile) bool {
+			return slices.ContainsFunc(r.serials, func(n *big.Int) bool { return n.Cmp(e.SerialNumber) == 0 })
+		}) {
+			gone = append(gone, e.SerialNumber.String())
+		}
+	}
+	if len(gone) == 0 {
+		return nil
+	}
+	more := ""
+	if n := len(gone) - 10; n > 0 {
+		more = fmt.Sprintf(" and %d more", n)
+	}
+	return fmt.Errorf("%[1]s/crl.pem revokes certificates that aren't in %[1]s/revoked, so nobody knows which machine and which key "+
+		"they were for: %[2]s%[3]s. In %[1]s, git log --all --name-only -- '*-%[4]s.pem' says where one was: put it in revoked as "+
+		"MACHINE-USE-NUMBER.pem, and commit it. If it is gone for good: echo %[5]s >%[1]s/revoked/MACHINE-connection-%[4]s.pem, with "+
+		"unknown for MACHINE if nobody knows it. Nothing is signed", ca.dir, strings.Join(gone[:min(10, len(gone))], ", "), more, gone[0], lost)
 }
 
 // check reads a request, and says what is wrong with it: anything but a P-256 key's own signature, for machine and use
@@ -473,7 +619,8 @@ func (ca *CA) issue(machine string, use identity.Use, pub any, now time.Time) (*
 }
 
 // Revoke revokes every certificate signed for machine, signs the CRL again, and signs nothing more for it until it has
-// been rebuilt. It says how many it revoked.
+// been rebuilt. It says how many it revoked. It goes by the numbers in the files' names, so a damaged file doesn't stop
+// it. Run again after it was cut off, it does the rest.
 func (ca *CA) Revoke(machine string, now time.Time) (int, error) {
 	if !machineName.MatchString(machine) {
 		return 0, fmt.Errorf("%q isn't a machine's full name in lower case", machine)
@@ -487,6 +634,15 @@ func (ca *CA) Revoke(machine string, now time.Time) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	// All that signing the CRL again reads is read before anything is moved, and so is every certificate: a revocation
+	// doesn't stop half done.
+	old, err := ca.crl()
+	if err != nil {
+		return 0, err
+	}
+	if _, err := ca.revoked(); err != nil {
+		return 0, err
+	}
 	if len(files) == 0 && len(revokedBefore) == 0 {
 		return 0, fmt.Errorf("the CA has signed nothing for %s. Check the name, and that %s is the directory that is up to "+
 			"date", machine, ca.dir)
@@ -494,21 +650,51 @@ func (ca *CA) Revoke(machine string, now time.Time) (int, error) {
 	if err := ca.makeDir("revoked"); err != nil {
 		return 0, err
 	}
-	// Every file is checked before any is moved: a revocation doesn't stop half done, with the CRL not signed again.
 	for _, f := range files {
 		if !f.Type().IsRegular() || !issuedName.MatchString(f.Name()) {
 			return 0, fmt.Errorf("%s/%s isn't a certificate that the CA signed: the directory holds only those, so move it "+
 				"out and revoke again. Nothing is revoked yet", issued, f.Name())
 		}
+		// A file that has another machine's certificate in it is revoked by its name alone.
+		path := filepath.Join(issued, f.Name())
+		if c, err := readCertificate(path); err == nil && c != nil && c.CheckSignatureFrom(ca.cert) != nil {
+			return 0, fmt.Errorf("%s has a certificate that this CA didn't sign, so this may be another CA's directory. Take the "+
+				"file as it was before, from git, and revoke again. Nothing is revoked yet", path)
+		}
 	}
-	n := 0
 	for _, f := range files {
 		if err := os.Rename(filepath.Join(issued, f.Name()), filepath.Join(ca.dir, "revoked", machine+"-"+f.Name())); err != nil {
-			return n, err
+			return 0, fmt.Errorf("%w. Nothing is revoked yet: revoke again", err)
 		}
-		n++
 	}
-	return n, ca.signCRL(now)
+	all, err := ca.revoked()
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, r := range unlisted(all, old) {
+		if m := revokedName.FindStringSubmatch(filepath.Base(r.file)); m != nil && m[1] == machine {
+			n++
+		}
+	}
+	if err := ca.signCRL(now); err != nil {
+		return 0, fmt.Errorf("%w. Nothing is revoked yet: revoke again", err)
+	}
+	return n, nil
+}
+
+// SignCRL signs the CRL again, with every certificate in revoked/, as after a conflict in git. It says how many the CRL
+// before it didn't revoke.
+func (ca *CA) SignCRL(now time.Time) (int, error) {
+	old, err := ca.crl()
+	if err != nil {
+		return 0, err
+	}
+	all, err := ca.revoked()
+	if err != nil {
+		return 0, err
+	}
+	return len(unlisted(all, old)), ca.signCRL(now)
 }
 
 // signCRL signs the CRL again: what the CRL before it revoked, and every certificate in revoked/. It keeps when each was
@@ -526,13 +712,15 @@ func (ca *CA) signCRL(now time.Time) error {
 		}
 		entries = old.RevokedCertificateEntries
 	}
-	certs, err := ca.revokedCerts()
+	all, err := ca.revoked()
 	if err != nil {
 		return err
 	}
-	for _, c := range certs {
-		if !slices.ContainsFunc(entries, func(e x509.RevocationListEntry) bool { return e.SerialNumber.Cmp(c.SerialNumber) == 0 }) {
-			entries = append(entries, x509.RevocationListEntry{SerialNumber: c.SerialNumber, RevocationTime: now.UTC()})
+	for _, r := range all {
+		for _, n := range r.serials {
+			if !slices.ContainsFunc(entries, func(e x509.RevocationListEntry) bool { return e.SerialNumber.Cmp(n) == 0 }) {
+				entries = append(entries, x509.RevocationListEntry{SerialNumber: n, RevocationTime: now.UTC()})
+			}
 		}
 	}
 	der, err := x509.CreateRevocationList(rand.Reader, &x509.RevocationList{Number: number, ThisUpdate: now,
@@ -555,8 +743,8 @@ func (ca *CA) crl() (*x509.RevocationList, error) {
 	}
 	b, rest := pem.Decode(data)
 	if b == nil || b.Type != "X509 CRL" || len(bytes.TrimSpace(rest)) > 0 {
-		return nil, fmt.Errorf("%s isn't one CRL, as after a conflict in git. Take it as it was before, from git: a CRL "+
-			"that revokes less would take back what was revoked", path)
+		return nil, fmt.Errorf("%[1]s isn't one CRL, as after a conflict in git. Take it as one side had it, from git, and then run "+
+			"upkeep-ca crl %[2]s --key FILE, which adds what is in %[2]s/revoked", path, ca.dir)
 	}
 	l, err := x509.ParseRevocationList(b.Bytes)
 	if err != nil || l.CheckSignatureFrom(ca.cert) != nil {
