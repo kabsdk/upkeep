@@ -4,133 +4,110 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
-- **Each restore keeps the database that it replaces under a name of its own,** such as `upkeep.db.old-20261222-153000`. Before, the next one
-  replaced `upkeep.db.old`, so the wrong copy and then the right one lost what the server had. They are large, and only you delete them:
-  `restore` says which there are, how large they are and how. An `upkeep.db.old` that you have stays.
-- **One row that can't be understood no longer costs a restore every quarantine** in the database that it replaces. The rest is carried over, and the
-  agent of which that row was is quarantined, and named.
-- **After a restore, a name stays the person's whose it was** in the database that was replaced.
-- **Two members of a group never have their turn at once in a schedule's run,** also when one of them was quarantined as the run started, and
-  the server knew nothing of its group. And the members no longer wait for an agent that only says it is in their group.
-- **A name in the log and in Activity means one person** (decision 59). Somebody whose name at the provider is another person's too is shown with the
-  beginning of their ID there, and one called `root`, or like a schedule, as "root (signed in)". An API token can't be called `root` any more: the
-  server doesn't start with one, so rename it first.
-- **The page no longer takes an agent's word for whom the server asked.** A run that no request of the server became is by "the agent, which says: …".
-- **An agent that stands still is started again.** It tells systemd that it goes on, and after 10 minutes without that systemd ends it
-  and starts it again. A command that is running carries on.
-- **The services may do less.** The agent gives up what it has no need of, `upkeep-connect` can't see `/etc/upkeep` or `/var/lib/upkeep`
-  and gets at most 256 MB of memory, and the server at most half of the machine's. None leaves a core dump. The commands of jobs
-  have none of these limits. If you have units of your own in `/etc/systemd/system`, take the new lines over.
-- **Removing `upkeep-agent` can no longer lose a job that has just begun,** and is refused if systemd doesn't say whether one runs.
-- **An image with Upkeep's packages in it starts nothing at its first boot,** on Debian and Ubuntu too.
-- **`make` builds only what is in the commit:** a `go.work` or a `vendor` folder no longer puts other code into the programs.
-- **A reason is one line of text.** The API refuses one with a line break or a character that can't be shown, and says which. If a script
-  of yours sends reasons of several lines, such as a commit's message, have it send the first line only.
-- **Every message in the journal is one line,** the agent's and the Upkeep server's, so that no text in it looks like an entry of its own. An
-  error of several lines has `; ` between them now; its field, such as `UPKEEP_ERROR`, still has the lines. Look at your log alerts if one
-  counts on the line break.
-- **`upkeepctl` shows what scripts, agents and people said as plain text,** as `upkeep` did already: no colours, and nothing that moves
-  the cursor or changes the terminal. Both also leave out characters that turn the direction of the text.
-- **`check-config` warns about an argument that is a file which others than root can write or replace.** If the command's program runs that
-  file, they decide what runs as root. If it only reads data from it, leave it: a warning stops nothing. More interpreters and launchers
-  are refused as a command's program: names with a version such as `node-20`, `bash-static`, `pkexec`, `run0`, `fakeroot` and `numactl`.
-- **The agent refuses a few more configs, all of them mistakes.** Run `upkeep-agent check-config` with the new version before you upgrade a
-  machine whose config was written by hand. New are: a YAML tag, such as `!secret` or `!!binary`, which the agent used to ignore; a key that
-  gets an empty value through an alias; and a script whose `#!` line gives its interpreter a file that isn't root's.
-- **A small faulty config no longer takes gigabytes of memory to refuse,** and the agent uses the very file whose owner and mode it checked.
-- **`upkeep-ca sign` notices when the CA's folder is wrong,** as after a conflict in git or a commit that left a file out. It could give
-  out a CRL without a revocation, or sign a revoked key again, and said nothing. Now it refuses and says what to run. The new
-  `upkeep-ca crl` signs the CRL again with everything in `revoked/`. Your folder may have such a fault already: the next `sign` says so.
-- **Two machines can't have the same key any more.** `upkeep-ca` doesn't sign a key that another machine has, and the agent of a machine that
-  was copied or renamed says which files to delete, so that it makes new keys.
-- **`upkeep-ca revoke` revokes all of a machine's certificates also when a file is damaged,** and stops before it has moved anything if it
-  can't go on.
-- **`upkeep-ca sign` says on stderr what it signed,** and signs nothing once the CA has ended. In the CA's last year it says so each time.
-- **`upkeep-ca` no longer loses a revocation when the CA's folder is wrong,** as after a conflict in git, a commit that left a file out, or a
-  `crl.pem` that is missing. It used to go on and say nothing. Now it stops and says what to run. The new `upkeep-ca crl` signs the CRL
-  again, also from both sides of a conflict: leave the file as git left it. `revoke` goes on when a certificate's file is damaged, and says so
-  when it revoked nothing new. Only one `upkeep-ca` works in the folder at a time. Your folder may have such a fault already: the next `sign` says so.
-- **`upkeep-ca sign` signs a key for one machine and one use only,** and nothing once the CA has ended. The agent of a machine that was copied or
-  renamed says which files to delete, so that it makes new keys. `sign` says on stderr what it signed, and in the CA's last year when the CA
-  ends. If nothing was due it says nothing there.
-- **`upkeepctl` can tell that the server's certificate was revoked.** Copy the CA's `crl.pem` to `~/.config/upkeep`, beside `ca.pem`, and again
-  after somebody broke into the server: `upkeepctl` then sends nothing to that machine. Without the file it works as before.
-- **An older CRL no longer takes a newer one's place.** The running server keeps the one it has and says so in its journal, and
-  `certificates --install` compares the two also on a machine that has lost its `ca.pem`. Before, a machine that was revoked could get in again.
-- **`check-config` and `certificates` say when a second CA has no CRL,** as when it was forgotten while the CA is replaced. `certificates` exits 1 then.
-- **An agent looks every 30 seconds whether the server's certificate has expired,** and not only when it connects.
-- **The alert for the CA's end comes 180 days before,** and not 30, as a new CA has to go to every machine. Take the new `monitoring/alerts.yml`.
-- **A file that was left behind can't give a new key other permissions than its own.**
-- **One machine with a wrong `group` no longer stops another group's schedules.** An agent that says it is in a group whose members don't name
-  it is left out of it. It is shown as *config differs*, the group's own members aren't, and the schedules' warnings, the page and
-  `upkeepctl agents` say why. What a quarantined agent last said of its group counts for nobody. The API has `outside` for it.
-- **After `upkeep-server restore`, every schedule is paused until somebody resumes it.** The server used to start what was due as soon as it
-  ran. Whoever was quarantined or paused in the database that is replaced still is, and the restore says who, and when it
-  can't know. The page's Activity and the server's journal have it too. If a script of yours restores, it has to resume the schedules.
-- **The server doesn't start with an empty or lost database as if it were new.** It says what is there and how to put a copy back. A restore that
-  is cut off leaves a database that it starts with. On a new server nothing changes: its journal says once that it made one.
-- **A copy that is cut short is refused,** and so are a schedule, a pause or a quarantine in the database that this version doesn't
-  understand: before, a schedule could start at another time than it said, and a quarantine could count as none.
-- **The server and a restore can't work on the database at the same time,** also not in the moment when the server starts.
-- **A schedule stays blocked when the runs that would end the block can't be read,** and the log says so.
-- **What `backup` and `restore` show to root is text only,** also what comes from the database.
-- **Nobody can push the record of who did what out of the log.** What was asked for and done is written each time. What an agent, a token,
-  a person or a stranger can cause without end is written ten times a minute, and then counted: every 30 seconds a line says how many more
-  there were, and of whom. If you search the server's log for each refused request or each time that an agent connected, look for those
-  lines too. The agent takes 60 job requests from the server at once and then 20 a minute, and as many aborts.
-- **Connections that say nothing no longer keep agents out.** Until now a few of them, made again every ten seconds, took every place on
-  port 8443. Now the oldest that has shown no certificate goes. Still open that port to the agents alone.
-- **One agent can't fill the server's disk in hours.** The server keeps 512 MiB of one agent's output a day, and after that only how its
-  runs end, and it takes 10,000 new runs a day. An agent with `runs.max_output` as it comes doesn't get there. The run, Activity and the
-  server's log say when one does.
-- **A quarantine works on a full disk.** The agent is cut off at once, and the answer says that a restart of the server would forget it until it
-  is written down, which the server does as soon as it can.
-- **One agent with very many runs no longer hides the others'** in Activity and in the list of all runs, and one that makes up jobs' names is
-  no longer kept for good: the yearly clean-up keeps the last run of the 256 jobs that ran last.
+**Before you upgrade.** The server first, then the agents. For the changes since the last build they also understand each other the other way round.
+
+- **The agent refuses a few more configs, and doesn't start with one.** Check each machine first: `make build`, copy `bin/upkeep-agent` to it, and run
+  `sudo ./upkeep-agent check-config`. New are: `numactl`, `fakeroot`, `pkexec`, `run0`, `bash-static` and interpreters with a version, such as
+  `node-20`, as a command's program (name the script itself, or put the command in a script); a YAML tag, such as `!secret`; a key that gets an
+  empty value through an alias; and a script whose `#!` line gives its interpreter a file that isn't root's.
+- **An API token can't be called `root`:** the server doesn't start with one. Rename it first.
 - **API tokens shorter than 32 characters are no longer taken.** `upkeepctl token` makes longer ones. If you made one up by hand, make a new
-  one before you upgrade the server; its log says when a short one comes.
-- **The people port has limits,** so that somebody who only reaches it can't keep people or agents out: 256 connections, of which the
-  oldest that has shown no token and no session goes first, ten seconds for a request's body, and 64 open requests for one token or person.
-- **A schedule that was paused, resumed or unblocked on a full disk is no longer said to be so when that couldn't be written down.** The
-  request fails, and nothing changes.
-- **The server's log says why somebody asked for a job, also when the agent didn't answer,** and an error no longer repeats what is written in
-  `client_secret_file`, which may be the secret itself. If yours ever refused such a value, its log still has it.
-- **Every answer of the page and the API tells browsers and proxies not to keep it.**
-- **A role that was taken away ends sooner.** When somebody signs in again, or confirms with a second factor, and the provider gives them
-  another role or none, their other sessions end, also those of `upkeepctl`. Until now those went on for up to 12 hours.
-- **A change isn't done any more if its person signed out while the request was still coming,** and nobody waits longer than ten seconds
-  for a request's body.
-- **The sign-in provider is asked only over HTTPS.** If its discovery document names an address with `http://`, nobody can sign in, and the
-  server's log says which address. Look at the log after the upgrade if your provider is behind a proxy.
-- **A link on another site no longer ends your session on the page,** one sign-in asks the provider once, and a run's messages stop as soon
-  as their reader has signed out.
-- **The agent no longer stops for good when `upkeep-connect` connects at a bad moment.** On a machine in a group, two parts of the
-  agent could wait for each other for ever: no job went on, `upkeep status` and `upkeep abort` didn't answer, and the group waited if the
-  machine had the lease. Only a restart of the agent ended it.
+  one before you upgrade the server. Its log says when a short one comes.
 - **If you copied the example of `server.yaml` from `docs/architecture.md`, look at its token.** Its `sha256` was that of the word `test`, so
   anybody who reached the people port could run jobs with it. If yours starts with `9f86d081`, take it out, restart the server, and make a new one with
   `upkeepctl token`.
-- **The guide's `curl` commands no longer show the API token** to every user of the machine. Change a script that you made after them.
-- **The guide says more:** how to retire a machine, to change a group only while no member has the lease, what to mind before a restore,
-  how to end somebody's role at once, and that your provider decides how long a second factor counts.
+- **The sign-in provider is asked only over HTTPS.** If its discovery document names an address with `http://`, nobody can sign in, and the
+  server's log says which address. Look at the log after the upgrade if your provider is behind a proxy.
+- **Units of your own** in `/etc/systemd/system`: remove them, as the guide says. If you need them, take the packages' new lines over after the
+  upgrade, not before: an older agent with `WatchdogSec=` is ended every 10 minutes.
+- **Your scripts and alerts:** a reason is one line of text now, so send a commit's first line and not all of it. Every message in the journal is one
+  line too, with `; ` between what were lines: look at an alert that counts on the break. The server's log counts what it refuses often, so a
+  search for each refusal, or each time that an agent connected, has to look for those lines too. A script that restores the database has to
+  resume the schedules, and to delete the databases that the restores keep.
+  The guide's old `curl` commands showed the API token to every user of the machine: change a script that you made after them.
+- **Take the new `monitoring/alerts.yml`.** The alert for the CA's end comes 180 days before, and not 30, as a new CA has to go to every machine.
+- **Copy the CA's `crl.pem` to `~/.config/upkeep`,** beside `ca.pem`, so that `upkeepctl` can tell that the server's certificate was revoked.
+- **The next `upkeep-ca sign` may refuse the CA's folder,** if it was wrong already, as after a conflict in git. It says what to run.
+- **Going back to an older agent** works only while no job runs, the agent isn't blocked and the machine doesn't have the lease. Stop the agent,
+  delete `/var/lib/upkeep/agent.json`, install the older version and start it: it finds out the rest from its runs. Never delete `lease.json` for this.
+  An older server can't show the output of a run called `patch #1.1`.
+
+**What changed:**
+
+- **The agent no longer stands still for good when `upkeep-connect` connects at a bad moment.** On a machine in a group, two parts of the
+  agent could wait for each other for ever: no job went on, `upkeep status` and `upkeep abort` didn't answer, and the group waited if the
+  machine had the lease. And whatever else may make an agent stand still: after 10 minutes systemd ends it and starts it again. A command that is
+  running carries on.
+- **Two groups that become one no longer have two leases** (decision 58). A member of each could keep the lease of its old group, and both
+  could go down. Now a machine is sure of its lease only among the members that said yes to it. It asks one that comes in, and starts no
+  command and no reboot before the answer, for up to a minute. It holds once every member has the new agent. Still change a group while no member has the lease. An agent that is upgraded while it has the lease asks for it once more.
 - **A lease that root took by hand only ends with `upkeep lease release`.** On a machine that was restored and had forgotten it, a later
   `upkeep lease take` that was aborted or too late could end it, and the next member could go down while root still worked on this one. A
   job's forgotten lease could end in a similar way when `agent.json` was deleted. That machine is blocked now, until `upkeep unblock`.
+- **The server can start at most ten runs an hour of any job** (decision 52): of the jobs with the lease together, and of each other job. Every
+  run that it started counts, also one that was Deferred and one of a job with a `min_interval`. No setting raises it. Root on the machine isn't
+  bound by it, and no longer uses it up. `upkeep-agent check-config` says it for each job without a `min_interval`.
+- **After `upkeep-server restore`, every schedule is paused until somebody resumes it.** The server used to start what was due as soon as it
+  ran. Whoever was quarantined or paused in the database that is replaced still is, and the restore says who, and when it can't know. One row
+  that can't be read no longer costs all of them.
+- **Each restore keeps the database that it replaces under a name of its own,** such as `upkeep.db.old-20261222-153000`. Before, the next one
+  replaced `upkeep.db.old`, so the wrong copy and then the right one lost what the server had. They are large, and only you delete them:
+  `restore` says which there are, how large they are and how.
+- **The server doesn't take an empty or lost database for a new server's.** It doesn't start, and says what is there and how to put a copy back. A
+  restore that is cut off leaves a database that works. A copy that is cut short is refused, and so is a schedule, a pause or a quarantine
+  in it that this version doesn't understand. The server and a restore never work on the database at the same time.
+- **One machine with a wrong `group` no longer stops another group's schedules.** An agent that says it is in a group whose members don't name
+  it is left out of it. It is shown as *config differs*, the group's own members aren't, and the schedules' warnings, the page and
+  `upkeepctl agents` say why. What a quarantined agent last said of its group counts for nobody. The API has `outside` for it. And two members
+  of a group never have their turn at once in a schedule's run, also when one of them was quarantined as the run started.
+- **A role that was taken away ends sooner.** When somebody signs in again, or confirms with a second factor, and the provider gives them
+  another role or none, their other sessions end, also those of `upkeepctl`. Until now those went on for up to 12 hours. A link on another site no
+  longer ends your session.
+- **One agent can't keep the others out, or fill the server's disk in hours.** Connections that say nothing took every place on port 8443; now
+  the oldest that has shown no certificate goes. Still open that port to the agents alone. The server keeps 512 MiB of one agent's output a day,
+  and after that only how its runs end, and it takes 10,000 new runs a day. An agent with `runs.max_output` as it comes doesn't get there. The
+  run, Activity and the server's log say when one does. One with very many runs no longer hides the others' in Activity and in the list of all runs.
+- **Nobody can push the record of who did what out of the log.** What was asked for and done is written each time. What an agent, a token,
+  a person or a stranger can cause without end is written ten times a minute, and then counted: every 30 seconds a line says how many more
+  there were, and of whom. The agent takes 60 job requests from the server at once and then 20 a minute, and as many aborts.
+- **The people port has limits,** so that somebody who only reaches it can't keep people out: 256 connections, of which the oldest that has
+  shown no token and no session goes first, ten seconds for a request's body, and 64 open requests for one token or person.
+- **A quarantine works on a full disk.** The agent is cut off at once, and the answer says that a restart of the server would forget it until it
+  is written down, which the server does as soon as it can. A pause that can't be written down fails, and is no longer said to be there.
+- **A name in the log and in Activity means one person** (decision 59). Somebody whose name at the provider is another person's too is shown with the
+  beginning of their ID there, and one called `root`, or like a schedule, as "root (signed in)". And who asked for a run is what the server knows: a run that
+  no request of it became is by "the agent, which says: …".
 - **The page says what it doesn't know,** where it had a green mark: an agent whose runs the server can't read (*runs unknown*, also in
   `upkeepctl agents`), a group's member that isn't in the server's list of agents, a run whose result the page doesn't know, the step in
   which a run was lost, and a server that hasn't answered for 20 seconds.
-- **The server can start at most ten runs an hour of any job** (decision 52): of the jobs with the lease together, and of each other job. Every
-  run that it started counts now, also one that was Deferred before the lease, one of a job with a `min_interval`, and one of a job
-  without the lease. Until now, whoever got into the server could start those over and over. Runs that root starts no longer use up the
-  ten. `upkeep-agent check-config` says it for each job. The agent keeps the count in `agent.json`, so an older agent doesn't start with that file.
-- **If a job's last run is gone from the machine's disk, the server waits until `min_interval` after it.** Before, it could start the job at once.
-- **The agent's clean-up deletes only folders that are a run's own,** and not notes or copies that you put beside them.
-- **The server can't have the same output sent again without end.** The agent goes back at most 20 times an hour.
-- **Two groups that become one no longer have two leases** (decision 58). A member of each could keep the lease of its old group, and both
-  could go down. Now a machine is sure of its lease only among the members that said yes to it, and asks one that comes in. It holds once
-  every member has the new agent. Still change a group while no member has the lease.
-- **`upkeep unblock` always has a next run number.** A member that was broken into could name a run with the highest number there is, and
-  leave another machine blocked for good. Numbers are counted from the machine's own runs only.
+- **`upkeep-ca` loses no revocation when the CA's folder is wrong,** as after a conflict in git, a commit that left a file out, or a
+  `crl.pem` that is missing. It used to go on and say nothing. The new `upkeep-ca crl` signs the CRL again, also from both sides of a conflict:
+  leave the file as git left it. Only one `upkeep-ca` works in the folder at a time.
+- **`upkeep-ca sign` signs a key for one machine and one use only,** and nothing once the CA has ended. The agent of a machine that was copied or
+  renamed says which files to delete, so that it makes new keys. `sign` says on stderr what it signed, and in the CA's last year when the CA ends.
+- **An older CRL no longer takes a newer one's place.** The running server keeps the one it has and says so in its journal, and
+  `certificates --install` compares the two also on a machine that has lost its `ca.pem`. Before, a machine that was revoked could get in again.
+  `check-config` and `certificates` say when a second CA has no CRL, and `certificates` exits 1 then. An agent looks every 30 seconds whether the
+  server's certificate has expired.
+- **The services may do less.** The agent gives up what it has no need of, `upkeep-connect` can't see `/etc/upkeep` or `/var/lib/upkeep`
+  and gets at most 256 MB of memory, and the server at most half of the machine's. None leaves a core dump. The commands of jobs
+  have none of these limits.
+- **`check-config` warns about an argument that is a file which others than root can write or replace.** If the command's program runs that
+  file, they decide what runs as root. If it only reads data from it, leave it: a warning stops nothing.
+- **Text stays text.** `upkeepctl`, `upkeep` and `upkeep-server` show what scripts, agents and people said without colours, and without anything that
+  moves the cursor or changes the terminal.
+- **`upkeep-agent` can't be removed in the middle of a run,** also one that has just begun or waits between two tries, or while the machine has its
+  group's lease, which no other member would get then. The package says what to do. An image with
+  Upkeep's packages in it starts nothing at its first boot, on Debian and Ubuntu too.
+- **Smaller ones:** a change isn't done any more if its person signed out while the request was still coming. The server's log says why somebody asked
+  for a job, also when the agent didn't answer. An error no longer repeats what is written in `client_secret_file`; if yours ever refused such a
+  value, its log still has it. Browsers and proxies are told to keep no answer of the page or the API. A copy of a run's folder beside the runs
+  no longer blocks an agent whose `agent.json` is gone. If a job's last run is gone from the machine's disk, the server waits until `min_interval` after it. The agent's clean-up deletes only
+  folders that are a run's own. The server can't have the same output sent again without end. `upkeep unblock` always has a next run number. A schedule
+  stays blocked when the runs that would end the block can't be read. A small faulty config no longer takes gigabytes of memory to refuse. `make`
+  builds only what is in the commit.
+- **The guide says more:** how to retire a machine, to change a group only while no member has the lease, how to end somebody's role at once, what to
+  do when an agent stands still, and that your provider decides how long a second factor counts.
 - **Facts belong to the job that reported them** (decision 57). Until now a job took the place of what another had reported on the same
   agent. The page shows with each job what it last reported, and the agent's tab *Latest facts* is gone. The API's `/agents/{agent}/facts` names the
   job of each, and `/facts` has them by agent and job. The server puts the facts that it has by job when it starts. Only the
@@ -184,16 +161,11 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
   new one is `patch #1`. The same for a machine that was restored from a backup, also in the middle of a run. **For
   the whole of it, upgrade the agents too:** an older one tells the server when a run began only with its first message.
   The server's log and Activity say when it happens.
-- **A job that needs the lease and has no `min_interval` can be started by the Upkeep server at most ten times an hour** on a
-  machine, counted over all runs with the lease. Root on the machine isn't bound by it. If you start such a job more often than that,
-  give it a `remote_limit` with a `min_interval`. `upkeep-agent check-config` says for which jobs it holds.
 - A command that passed and printed nothing is said to have, in the run's output, with how long it took. The script contract
   now asks of a check that it prints one line of what it saw, also when it passes.
 - The Upkeep server deletes runs that began more than a year ago, as the documentation has always said. It keeps each job's last run on
   an agent, however old. The first time is an hour after the upgraded server's start. If you want to keep the older ones, make a
   copy before that, with `upkeep-server backup FILE`.
-- **Going back to a version from before these:** an older server can't show the output of a run called `patch #1.1`. An
-  older agent doesn't know what a newer one has written in its files, and says to install the newer version.
 - The page has its buttons (decision 51): run a job, abort a run, run it again; pause an agent, so that the schedules skip
   it, or quarantine it, so that the server refuses it (admins); pause, resume, run and stop a schedule, resume one that
   is blocked; and add, edit and delete schedules, with their next starts, how long they usually take and what may go
