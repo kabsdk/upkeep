@@ -9,8 +9,8 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
   job of each, and `/facts` has them by agent and job. The server puts the facts that it has by job when it starts. Only the
   server needs the upgrade.
 - **A group's past runs show what happened:** which job it was, and a line for each member with its steps, the lease and
-  the schedule's wait between two. A run's page has every step's time, a log of all of it, and a button that shows the
-  wait to scale.
+  the schedule's wait between two. Click a step to see its output on that member, a member for its run, or the job for all
+  of it. A run's page has every step's time, a log of all of it, and a button that shows the wait to scale.
 - **Upgrade the agents of a group soon.** An independent review found ways in which two members could be down at once (decision 56).
   Each needs a failure at a bad moment, such as a restart of the agent while systemd doesn't answer or its disk can't be read:
   - An agent that couldn't find out whether its reboot was still to come could give back the lease before it.

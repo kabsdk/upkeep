@@ -1945,9 +1945,13 @@ or can't be read.
     every member: its steps as bars, yellow while it held the lease, so one
     sees who was out when. Time in which none of them ran, such as the
     schedule's wait between two, is drawn short and says how long it was.
-    A past run opens the large time line, with each step's time and a log of
-    what happened in order. There a button shows the wait to scale, and
-    each step leads to its output.
+    Below its bars each member has its steps by name, with their times; in
+    a run over more than five members, only those that failed. A step or
+    its bar opens that member's run at that step, and a member's name its
+    run. The job opens the whole run: the large time line, where the same
+    leads to the same, and a log of what happened in order. There a button
+    shows the wait to scale. A member's run names the schedule's run that it
+    was in, which leads back.
     In the list of groups, those that run or need attention come first.
   - **A schedule:** its agents against its last runs, as a grid, and who
     changed it, when and why. Pause, resume, run now and edit are here.
