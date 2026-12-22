@@ -50,6 +50,11 @@ type Store interface {
 	AllRuns(limit int) ([]RunInfo, error)
 	// Detail fills in who asked for each of the runs, how it ended, its steps and its lease. Each has its agent.
 	Detail(runs []RunInfo) error
+	// Asked notes that the server asked for an agent's run, for whoever by names. Detail goes by it.
+	Asked(agent, run, by string) error
+	// Person says whether a name in the record is this person's, by the provider's ID of them, or nobody's yet. With take it is theirs
+	// from then on.
+	Person(name, sub string, take bool) (mine bool, err error)
 	// LastOut is when a run of an agent's last ended a lease of its group, or 0.
 	LastOut(agent string) (int64, error)
 	// Facts are a run's facts, by their keys.
@@ -134,6 +139,9 @@ type RunInfo struct {
 func (s *Server) UseStore(st Store) {
 	s.store = st
 	s.sched.st = st
+	if s.in != nil {
+		s.in.names = st
+	}
 }
 
 // answerWithin is how long Ask waits for an agent's answer, and askAgainWithin how long the server asks with the same
@@ -148,6 +156,36 @@ type unanswered struct {
 	seq uint64
 	job string
 	at  time.Time
+}
+
+// asked is the last request that an agent got, and for whom: more than one if its answer was lost and somebody else asked again.
+type asked struct {
+	job string
+	by  []string
+	run string // which it became, once the server knows
+}
+
+// noteAsked keeps for whom the server asked for a run of an agent, if it is the one that its last request became: by the answer, or by the run's
+// first message, which may come before the answer or without it.
+func (s *Server) noteAsked(agent, run, says string) {
+	s.mu.Lock()
+	q := s.asked[agent]
+	by, through := strings.CutPrefix(says, throughServer)
+	mine := q.job != "" && q.job == jobOf(run) && (says == "" || (q.run == run || q.run == "") && through && slices.Contains(q.by, by))
+	if mine {
+		q.run = run
+		s.asked[agent] = q
+	}
+	s.mu.Unlock()
+	if !mine {
+		return
+	}
+	for _, by := range q.by {
+		if err := s.store.Asked(agent, run, by); err != nil {
+			s.log.Warn(fmt.Sprintf("can't note that %s's %s was for %s, so the page says that the agent says so", agent, run, by), "agent", agent,
+				"run", run, "by", by, "error", err)
+		}
+	}
 }
 
 // ErrNotConnected is an agent that has no stream to the server now.
@@ -188,6 +226,13 @@ func (s *Server) Ask(ctx context.Context, agent, job, by, reason string) (string
 		return "", ErrNotConnected
 	}
 	again := s.unanswered(agent, job, sess.asking.last)
+	s.mu.Lock()
+	whom := asked{job: job, by: []string{by}}
+	if was := s.asked[agent]; again && was.job == job {
+		whom.by, whom.run = append(whom.by, was.by...), was.run
+	}
+	s.asked[agent] = whom
+	s.mu.Unlock()
 	for try := 0; ; try++ {
 		seq := sess.asking.last + 1
 		if again {
@@ -229,6 +274,7 @@ func (s *Server) Ask(ctx context.Context, agent, job, by, reason string) (string
 					return "", fmt.Errorf("%s started %s, and the Upkeep server can't store it: %w", agent, a.GetRun(), err)
 				}
 			}
+			s.noteAsked(agent, a.GetRun(), "")
 			s.log.Info(fmt.Sprintf("%s started %s, for %s", agent, a.GetRun(), by), "agent", agent, "run", a.GetRun(), "by", by,
 				"reason", reason)
 			return a.GetRun(), nil
@@ -236,6 +282,9 @@ func (s *Server) Ask(ctx context.Context, agent, job, by, reason string) (string
 			continue
 		}
 		why := shown(a.GetRefused(), maxEventText)
+		s.mu.Lock()
+		delete(s.asked, agent)
+		s.mu.Unlock()
 		s.log.Info(fmt.Sprintf("%s refused %s, for %s: %s", agent, job, by, why), "agent", agent, "job", job, "by", by,
 			"reason", reason)
 		return "", Refused{why}
@@ -377,6 +426,9 @@ func (s *Server) stored(sess *session, r *upkeepv1.RunMsgs) error {
 	if err == nil {
 		upto, err = s.store.Add(sess.name, r.GetRun(), r.GetFirst(), r.GetMsgs())
 	}
+	if by := r.GetMsgs()[0].GetEvent().GetBy(); err == nil && r.GetFirst() == 1 && by != "" {
+		s.noteAsked(sess.name, r.GetRun(), by)
+	}
 	if err != nil {
 		s.log.Warn(fmt.Sprintf("can't store %s's messages of %s; it sends them again", sess.name, r.GetRun()), "agent", sess.name,
 			"run", r.GetRun(), "error", err)
@@ -452,15 +504,18 @@ func (n *news) tell(agent, run string) {
 
 // memoryStore keeps the runs' messages in memory, for tests: they are lost when the server stops, and it keeps them all.
 type memoryStore struct {
-	mu   sync.Mutex
-	runs map[[2]string][]*upkeepv1.RunMsg
-	when map[[2]string]int64 // when they were born
+	mu     sync.Mutex
+	runs   map[[2]string][]*upkeepv1.RunMsg
+	when   map[[2]string]int64    // when they were born
+	asked  map[[2]string][]string // for whom the server asked for them
+	people map[string]string      // whose each name is
 	memorySchedules
 }
 
 // NewMemoryStore keeps the runs' messages until the server stops.
 func NewMemoryStore() Store {
-	return &memoryStore{runs: map[[2]string][]*upkeepv1.RunMsg{}, when: map[[2]string]int64{}}
+	return &memoryStore{runs: map[[2]string][]*upkeepv1.RunMsg{}, when: map[[2]string]int64{},
+		asked: map[[2]string][]string{}, people: map[string]string{}}
 }
 
 func (m *memoryStore) Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg) (uint64, error) {

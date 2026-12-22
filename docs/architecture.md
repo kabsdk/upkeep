@@ -877,7 +877,10 @@ agent which output the Upkeep server has stored, so the agent can drop it from
 its spool.
 
 `requested_by` is what the Upkeep server says, and the agent can't check it. So its
-job log says "asked for by the Upkeep server, for kabs", also if the name is `root`.
+job log says "asked for by the Upkeep server, for kabs", also if the name is `root`. The other
+way round, the page and the API don't take the agent's word for whom the server asked: the server notes
+which run came of each of its requests, and for whom ([decision 59](decisions.md)). An agent that says it of
+another run is shown as "the agent, which says: the Upkeep server, for kabs".
 
 **What the agent says of its config** ([decision 44](decisions.md)). `Hello` has
 `config`: the group and its members, and for each job whether the server may

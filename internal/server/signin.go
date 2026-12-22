@@ -54,7 +54,8 @@ type signIn struct {
 	cfg    *SignIn
 	secret string
 	second string          // the secret of second_factor's own client, if it has one
-	tokens map[string]bool // the names of the API tokens
+	tokens map[string]bool // the names of the API tokens, in lower case
+	names  Store           // whose each name is
 	log    *slog.Logger
 	now    func() time.Time
 	client *http.Client // to the provider
@@ -407,9 +408,7 @@ func (in *signIn) done(w http.ResponseWriter, r *http.Request) {
 		refuse("%v", err)
 		return
 	}
-	if in.tokens[who.name] { // the audit log says by whom, and has to mean one of the two
-		who.name += " (signed in)"
-	}
+	who.name = in.nameFor(who.name, who.sub, who.role != "") // the log says by whom, and has to mean one
 	was, key, signedIn := in.session(r)
 	// What the provider says now goes for every session of this person: one with another role was for groups that they
 	// are no longer in. It goes whatever becomes of this sign-in.

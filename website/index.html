@@ -1112,7 +1112,10 @@ $ sudo tee /etc/upkeep/sign-in.secret &gt;/dev/null</code></pre>
       <li><code>curl</code> needs <code>--crlfile crl.pem</code> with its <code>--cacert</code>.</li>
       <li>Browsers don't look at the CRL, and a proxy may not. If yours trust the Upkeep CA, <a href="#replace-ca">replace the CA</a> as well.</li>
     </ul>
-    <p><b>The server's journal is the audit log:</b> who asked for what, and why. Keep it on disk:
+    <p><b>The server's journal is the audit log:</b> who asked for what, and why. A name there, and in Activity, is always the same person's:
+      somebody whose name at your provider is another person's too is "ann (2222aaaa)", with the beginning of their ID there, and one called
+      <code>root</code> is "root (signed in)". When Activity says "the agent, which says: …", the server didn't ask for that run as far as it
+      knows, such as one from after the copy that you put back: look in its journal. Keep it on disk:
       <a href="#journal">make <code>/var/log/journal</code></a> if it isn't there. And send it to another machine too, so that it isn't gone with this
       one.</p>
   </div>

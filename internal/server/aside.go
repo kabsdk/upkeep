@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS born (
 `
 
 // runTables are those that have an agent's run in their key, or name it.
-var runTables = []string{"runs", "msgs", "facts", "job_facts", "leases", "born"}
+var runTables = []string{"runs", "msgs", "facts", "job_facts", "leases", "born", "asked"}
 
 // aside is the name of the n-th run that another took the name of.
 func aside(run string, n int) string { return fmt.Sprintf("%s.%d", run, n) }
@@ -79,6 +79,9 @@ func (st *SQLStore) Restored(agent, run string, first uint64, msgs []*upkeepv1.R
 		return "", err
 	}
 	if _, err := tx.Exec(`INSERT INTO born (agent, run, at, seen) SELECT agent, ?, at, seen FROM born WHERE agent = ? AND run = ?`, run, agent, old); err != nil {
+		return "", err
+	}
+	if _, err := tx.Exec(`INSERT INTO asked (agent, run, by) SELECT agent, ?, by FROM asked WHERE agent = ? AND run = ?`, run, agent, old); err != nil {
 		return "", err
 	}
 	return old, tx.Commit()
@@ -288,6 +291,8 @@ func (m *memoryStore) Born(agent, run string, at, _ int64, sure bool) (old strin
 		}
 		m.runs[[2]string{agent, old}] = msgs
 		delete(m.runs, k)
+		m.asked[[2]string{agent, old}] = m.asked[k]
+		delete(m.asked, k)
 	}
 	m.when[k] = at
 	return old, nil

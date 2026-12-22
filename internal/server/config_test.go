@@ -95,6 +95,7 @@ func TestConfigRefuses(t *testing.T) {
 		{"no role", strings.Replace(withSignIn, "roles: {viewer: [staff]}", "roles: {}", 1), "people.sign_in.roles: no group has a role"},
 		{"a group in two roles", strings.Replace(withSignIn, "roles: {viewer: [staff]}", "roles: {viewer: [staff], admin: [ops, staff]}", 1),
 			"people.sign_in.roles.admin[1]: staff is in roles.viewer too"},
+		{"a token called root", strings.Replace(withSignIn, "people:\n", "people:\n  tokens: [{name: Root, role: viewer, sha256: "+strings.Repeat("a", 64)+", expires: 2999-01-01}]\n", 1), "people.tokens[0].name: Root is what the log calls root on a machine; give the token another name"},
 		{"a group twice", strings.Replace(withSignIn, "roles: {viewer: [staff]}", "roles: {viewer: [staff, staff]}", 1), "people.sign_in.roles.viewer[1]: staff is there twice"},
 		{"a claim that isn't a name", withSignIn + "    groups_claim: 'a b'\n", `people.sign_in.groups_claim: "a b" isn't`},
 		{"a second factor with the sign-in's client", withSignIn + "    second_factor: {client_id: upkeep}\n", "people.sign_in.second_factor.client_id: upkeep is the sign-in's own"},

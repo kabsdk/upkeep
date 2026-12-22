@@ -92,6 +92,11 @@ func (st *SQLStore) Detail(runs []RunInfo) error {
 			!errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
+		asked, err := st.askedFor(r.Agent, r.Run)
+		if err != nil {
+			return err
+		}
+		r.By = whoAsked(r.By, asked)
 		if r.Summary, err = st.summary(r.Agent, r.Run); err != nil {
 			return err
 		}
@@ -196,7 +201,7 @@ func (m *memoryStore) Detail(runs []RunInfo) error {
 				continue
 			}
 			if n == 0 {
-				r.By = e.Event.GetBy()
+				r.By = whoAsked(e.Event.GetBy(), m.asked[[2]string{r.Agent, r.Run}])
 			}
 			if had := ended; ends(ended, e.Event.GetResult()) {
 				if ended = e.Event.GetResult(); ended != had {

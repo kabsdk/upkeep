@@ -1919,8 +1919,7 @@ deletes schedules. The API decides on each, as it does for `upkeepctl`.
   may look like more than one. Refused and not cleaned, so that what is kept is what the person wrote. An agent refuses no such
   request yet: an older server may still send one, and it would be dropped without an answer. The agent's log shows it on one line.
 - **The log says who asked for each change, whole:** `person` with the provider's `sub`, or `token`, and from which address, and
-  then what was done, by name. Somebody whose name at the provider is also an API token's is "NAME (signed in)", so that one name
-  never means two.
+  then what was done, by name. One name never means two ([decision 59](#59-a-name-in-the-record-means-one-person-and-the-server-knows-whom-it-asked-for)).
 - **Rejected:**
   - A second factor of Upkeep's own, such as a code from an app: it would be one more secret for each person, kept on the
     server, beside a provider that has it already.
@@ -2166,3 +2165,24 @@ where a person had to see to it.
   - An agent that refuses a config with a new member while it has the lease. The config is right, and an agent that doesn't start can't
     carry its run to the end.
   - Asking everybody again at every start of the agent. A member that is down for a moment would hold up a run for nothing.
+
+### 59. A name in the record means one person, and the server knows whom it asked for
+
+Decided by Claude, 22 December 2026, after the security review (findings 38 and 39).
+
+The log, Activity and a schedule's changes say who did something, by name. The names come from the sign-in provider, where two people may have
+one, and where somebody may be called `root`. And who asked for a run was only what its agent said.
+
+- **A name is one person's for good.** The first who signs in with it and has a role gets it, and the database keeps the provider's ID, `sub`,
+  with it, which a copy of the database has too. It opens nothing. Another person with that name is "ann (2222aaaa)", with the beginning of their ID. Capital letters make no difference.
+- **A name that means something else gets " (signed in)":** an API token's, `root`, "… as root", "schedule …" and what the server says of itself.
+  So does one that ends in a bracket, or somebody could take the name that another was given. A token can't be called `root`.
+- **The server notes whom it asked for,** with the run that came of it: by the agent's answer, or by the run's first message if the answer was lost.
+  Where an agent says that a run came through the server and it didn't, the page says "the agent, which says: …".
+- **What root started on the machine is the agent's to say,** as before: `root`, or "kabs as root".
+- **What isn't noted is shown as the agent's word,** never as the server's: a run that the server asked for after the copy that was put back, or
+  while its answer was lost and the server restarted. The runs from before this version keep what they had.
+- **When the names can't be read,** somebody signs in all the same, as "ann" with their whole ID.
+- **Rejected:**
+  - The `sub` with each entry in place of a name that is one person's: every place that shows a name would have to show both.
+  - Refusing a sign-in whose name another person has. Whoever runs the provider would have to rename somebody before they can work.

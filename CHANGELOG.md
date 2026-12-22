@@ -4,6 +4,10 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+- **A name in the log and in Activity means one person** (decision 59). Somebody whose name at the provider is another person's too is shown with the
+  beginning of their ID there, and one called `root`, or like a schedule, as "root (signed in)". An API token can't be called `root` any more: the
+  server doesn't start with one, so rename it first.
+- **The page no longer takes an agent's word for whom the server asked.** A run that no request of the server became is by "the agent, which says: …".
 - **An agent that stands still is started again.** It tells systemd that it goes on, and after 10 minutes without that systemd ends it
   and starts it again. A command that is running carries on.
 - **The services may do less.** The agent gives up what it has no need of, `upkeep-connect` can't see `/etc/upkeep` or `/var/lib/upkeep`

@@ -121,8 +121,11 @@ func none(path string) (bool, error) {
 
 func (st *SQLStore) init() error {
 	// Tables that a later version adds are made here too: an older server's database takes them, and keeps its format.
-	if _, err := st.db.Exec(schema + scheduleSchema + activitySchema + factsSchema + leasesSchema + heldSchema + bornSchema); err != nil {
+	if _, err := st.db.Exec(schema + scheduleSchema + activitySchema + factsSchema + leasesSchema + heldSchema + bornSchema + namesSchema); err != nil {
 		return err
+	}
+	if err := askedOnce(st.db); err != nil {
+		return fmt.Errorf("who asked for each run can't be noted: %w", err)
 	}
 	if err := factsPerJob(st.db); err != nil {
 		return fmt.Errorf("the facts can't be put by job: %w", err)

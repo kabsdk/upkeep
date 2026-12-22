@@ -336,6 +336,8 @@ func (c *Config) check() []string {
 			switch {
 			case !tokenName.MatchString(t.Name):
 				problem(key+".name", "%q isn't a name of 1 to 64 letters, digits, and . _ @ -", t.Name)
+			case strings.EqualFold(t.Name, "root"):
+				problem(key+".name", "%s is what the log calls root on a machine; give the token another name", t.Name)
 			case names[t.Name]:
 				problem(key+".name", "%s is there twice", t.Name)
 			}
@@ -456,6 +458,8 @@ func TokenProblem(name, role string) string {
 	switch {
 	case !tokenName.MatchString(name):
 		return fmt.Sprintf("%q isn't a name of 1 to 64 letters, digits, and . _ @ -", name)
+	case strings.EqualFold(name, "root"):
+		return fmt.Sprintf("%q is what the log calls root on a machine; give the token another name", name)
 	case roles[role] == 0:
 		return fmt.Sprintf("%q isn't viewer, operator or admin", role)
 	}

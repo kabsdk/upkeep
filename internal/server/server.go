@@ -93,6 +93,7 @@ type Server struct {
 	peopleSoon [2]stamp
 	sessions   map[string]*session
 	lost       map[string]unanswered   // by agent
+	asked      map[string]asked        // by agent
 	names      map[string]*name        // what the server knows of each name that has connected
 	configs    map[string]*AgentConfig // what each agent last said of its config
 	statuses   map[string]*agentStatus // what each agent last said of its state, since the server started
@@ -298,16 +299,16 @@ func New(cfg *Config, f agentconfig.Files, log *slog.Logger) (*Server, error) {
 		store: NewMemoryStore(), loc: time.Local, zone: zone.Name(), configs: map[string]*AgentConfig{}, said: map[string]string{},
 		marks: map[string]bool{}, metricsPoke: make(chan struct{}, 1), started: now(), gone: map[string]time.Time{}, noted: map[string]noted{}, asides: map[string]noted{},
 		came: map[string]time.Time{}, boots: map[string]string{}, finding: make(chan struct{}, finders), trying: make(chan struct{}, finders),
-		ca: l.ca, stamps: l.stamps, sessions: map[string]*session{}, statuses: map[string]*agentStatus{}, names: map[string]*name{}, lost: map[string]unanswered{},
+		ca: l.ca, stamps: l.stamps, sessions: map[string]*session{}, statuses: map[string]*agentStatus{}, names: map[string]*name{}, lost: map[string]unanswered{}, asked: map[string]asked{},
 		cert: tls.Certificate{Certificate: [][]byte{l.cert.Raw}, PrivateKey: l.key, Leaf: l.cert}, people: l.people}
 	for _, a := range cfg.Agents {
 		s.agents[a] = true
 	}
 	if cfg.People != nil && cfg.People.SignIn != nil {
 		s.in = newSignIn(cfg.People.SignIn, l.secret, l.secret2, log, now)
-		s.in.tokens = map[string]bool{}
+		s.in.tokens, s.in.names = map[string]bool{}, s.store
 		for _, t := range cfg.People.Tokens {
-			s.in.tokens[t.Name] = true
+			s.in.tokens[strings.ToLower(t.Name)] = true
 		}
 	}
 	if l.people != nil {
