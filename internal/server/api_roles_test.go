@@ -53,9 +53,9 @@ func rolesPeople(t *testing.T) *people {
 	pp.srv.in.cfg.SecondFactor, pp.srv.in.second = &SecondFactor{ClientID: "upkeep-changes"}, "s3cret-too"
 	pp.srv.in.cfg.Roles.Admin = []string{"admins"}
 	pp.srv.cfg.People.Tokens = append(pp.srv.cfg.People.Tokens,
-		Token{Name: "chief", Role: "admin", SHA256: hexSum("admin-token"), Expires: "2999-01-01"},
-		Token{Name: "eye", Role: "viewer", SHA256: hexSum("viewer-token"), Expires: "2999-01-01"},
-		Token{Name: "old", Role: "admin", SHA256: hexSum("old-token"), Expires: "2001-01-01"})
+		Token{Name: "chief", Role: "admin", SHA256: hexSum("admin-token-of-at-least-32-characters"), Expires: "2999-01-01"},
+		Token{Name: "eye", Role: "viewer", SHA256: hexSum("viewer-token-of-at-least-32-characters"), Expires: "2999-01-01"},
+		Token{Name: "old", Role: "admin", SHA256: hexSum("old-token-of-at-least-32-characters"), Expires: "2001-01-01"})
 	pp.srv.held = map[string]Held{}
 	return pp
 }
@@ -102,7 +102,7 @@ func TestEveryEndpointsRole(t *testing.T) {
 	resp, _ := pp.signIn(map[string]any{"preferred_username": "weak", "sub": "u-9", "groups": []string{"admins"}}, nil, nil)
 	weak, strong := cookie(resp, sessionCookie), pp.strong("admins")
 	fill := strings.NewReplacer("{agent}", "a.example.com", "{job}", "patch", "{run}", "patch-1", "{name}", "nightly", "{n}", "1")
-	tokens := map[string]string{"viewer": "viewer-token", "operator": "op-token", "admin": "admin-token"}
+	tokens := map[string]string{"viewer": "viewer-token-of-at-least-32-characters", "operator": "op-token-of-at-least-32-characters", "admin": "admin-token-of-at-least-32-characters"}
 	for e, needs := range endpoints {
 		method, path, _ := strings.Cut(fill.Replace(e), " ")
 		if needs == "code" {
@@ -116,7 +116,7 @@ func TestEveryEndpointsRole(t *testing.T) {
 		}
 		expect("nobody", 401, "", nil)
 		expect("a wrong token", 401, "", bearer("wrong"))
-		expect("a token that has ended", 401, "", bearer("old-token"))
+		expect("a token that has ended", 401, "", bearer("old-token-of-at-least-32-characters"))
 		expect("a wrong cookie", 401, "", nil, &http.Cookie{Name: sessionCookie, Value: "wrong"})
 		for role, token := range tokens {
 			if roles[role] < roles[needs] {

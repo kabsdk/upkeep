@@ -106,7 +106,7 @@ func TestAgentDoesNotNameWhoAsked(t *testing.T) {
 			}
 		}
 		var feed struct{ Entries []Entry }
-		_, body := pp.get("GET", "/api/v1/activity", "op-token")
+		_, body := pp.get("GET", "/api/v1/activity", "op-token-of-at-least-32-characters")
 		if err := json.Unmarshal([]byte(body), &feed); err != nil {
 			t.Fatal(err)
 		}
@@ -117,7 +117,7 @@ func TestAgentDoesNotNameWhoAsked(t *testing.T) {
 			}
 		}
 		for run, by := range got { // the run's own page has it from its first message
-			_, body := pp.get("GET", "/api/v1/agents/a.example.com/runs/"+run+"/messages", "op-token")
+			_, body := pp.get("GET", "/api/v1/agents/a.example.com/runs/"+run+"/messages", "op-token-of-at-least-32-characters")
 			var first Msg
 			if err := json.NewDecoder(strings.NewReader(body)).Decode(&first); err != nil || first.N != 1 || first.By != by {
 				t.Errorf("%s: the first message of %s is by %q, and Activity says %q; %v", name, run, first.By, by, err)

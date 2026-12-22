@@ -126,7 +126,7 @@ func TestLasts(t *testing.T) {
 
 func TestCheckAPI(t *testing.T) {
 	pp := newPeople(t, "a.example.com", "b.example.com")
-	pp.srv.cfg.People.Tokens = append(pp.srv.cfg.People.Tokens, Token{Name: "eye", Role: "viewer", SHA256: hexSum("viewer-token"), Expires: "2999-01-01"})
+	pp.srv.cfg.People.Tokens = append(pp.srv.cfg.People.Tokens, Token{Name: "eye", Role: "viewer", SHA256: hexSum("viewer-token-of-at-least-32-characters"), Expires: "2999-01-01"})
 	add := func(agent, run string, took int64, result string) {
 		if _, err := pp.srv.store.Add(agent, run, 1, []*upkeepv1.RunMsg{event(1000, "started", ""), event(1000+took, result, result)}); err != nil {
 			t.Fatal(err)
@@ -154,25 +154,25 @@ func TestCheckAPI(t *testing.T) {
 		return resp.StatusCode, got
 	}
 	const one = `{"name":"n","job":"patch","targets":["a.example.com"],"at":"02:00"}`
-	if code, got := ask("viewer-token", `{"name":"n","schedules":[`+one+`]}`); code != 200 || len(got.What) != 1 || len(got.Next) != 4 || got.Usually != 200 || got.AtMost != 300 {
+	if code, got := ask("viewer-token-of-at-least-32-characters", `{"name":"n","schedules":[`+one+`]}`); code != 200 || len(got.What) != 1 || len(got.Next) != 4 || got.Usually != 200 || got.AtMost != 300 {
 		t.Errorf("%d %+v", code, got)
 	}
-	if code, got := ask("viewer-token", `{"name":"n","schedules":[`+strings.Replace(one, `"a.`, `"b.example.com","a.`, 1)+`]}`); code != 200 || got.Usually != 0 || got.AtMost != 0 {
+	if code, got := ask("viewer-token-of-at-least-32-characters", `{"name":"n","schedules":[`+strings.Replace(one, `"a.`, `"b.example.com","a.`, 1)+`]}`); code != 200 || got.Usually != 0 || got.AtMost != 0 {
 		t.Errorf("one has no runs: %d %+v", code, got)
 	}
-	if code, _ := ask("viewer-token", `{"schedules":[],"reason":"x"}`); code != 400 {
+	if code, _ := ask("viewer-token-of-at-least-32-characters", `{"schedules":[],"reason":"x"}`); code != 400 {
 		t.Errorf("a field it doesn't know: %d", code)
 	}
 	for _, body := range []string{`{}`, `{"schedules":null}`, `{"schedules":[]} {}`} {
-		if code, _ := ask("viewer-token", body); code != 400 {
+		if code, _ := ask("viewer-token-of-at-least-32-characters", body); code != 400 {
 			t.Errorf("%s: %d", body, code)
 		}
 	}
 	// As many mistakes as fit into a request don't make an answer that is longer than it.
-	if code, got := ask("viewer-token", `{"schedules":[{"name":"a","job":"p","at":"02:00","targets":[`+strings.Repeat(`"a",`, 200000)+`"a"]}]}`); code != 200 || len(got.Problems) != 1 || !strings.Contains(got.Problems[0], "it has 200001 targets") {
+	if code, got := ask("viewer-token-of-at-least-32-characters", `{"schedules":[{"name":"a","job":"p","at":"02:00","targets":[`+strings.Repeat(`"a",`, 200000)+`"a"]}]}`); code != 200 || len(got.Problems) != 1 || !strings.Contains(got.Problems[0], "it has 200001 targets") {
 		t.Errorf("too many targets: %d %d", code, len(got.Problems))
 	}
-	if code, got := ask("viewer-token", `{"schedules":[{"name":"a","job":"p","at":"02:00","targets":[`+strings.Repeat(`"z",`, 400)+`"z"]},{"name":"B"}]}`); code != 200 || len(got.Problems) != maxProblems+1 {
+	if code, got := ask("viewer-token-of-at-least-32-characters", `{"schedules":[{"name":"a","job":"p","at":"02:00","targets":[`+strings.Repeat(`"z",`, 400)+`"z"]},{"name":"B"}]}`); code != 200 || len(got.Problems) != maxProblems+1 {
 		t.Errorf("many wrong targets: %d %d", code, len(got.Problems))
 	}
 	// Requests whose body never comes keep nobody else from asking.
@@ -180,11 +180,11 @@ func TestCheckAPI(t *testing.T) {
 		body, end := io.Pipe()
 		defer end.Close()
 		req, _ := http.NewRequest("POST", pp.base+"/api/v1/schedules/check", body)
-		req.Header.Set("Authorization", "Bearer viewer-token")
+		req.Header.Set("Authorization", "Bearer viewer-token-of-at-least-32-characters")
 		go pp.c.Do(req)
 	}
 	time.Sleep(100 * time.Millisecond)
-	if code, _ := ask("viewer-token", `{"schedules":[]}`); code != 200 {
+	if code, _ := ask("viewer-token-of-at-least-32-characters", `{"schedules":[]}`); code != 200 {
 		t.Errorf("while others hang: %d", code)
 	}
 	if code, _ := ask("", `{"schedules":[]}`); code != 401 {

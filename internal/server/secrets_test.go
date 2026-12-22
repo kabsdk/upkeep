@@ -11,7 +11,7 @@ import (
 func TestNoSecretInTheLog(t *testing.T) {
 	pp := newPeople(t, "a.example.com")
 	pp.srv.in.cfg.SecondFactor = &SecondFactor{}
-	secrets := map[string]string{"the client's secret": "s3cret", "the API token": "op-token", "a token that isn't one": "wrong-token"}
+	secrets := map[string]string{"the client's secret": "s3cret", "the API token": "op-token-of-at-least-32-characters", "a token that isn't one": "wrong-token"}
 	note := func(q url.Values, c *http.Cookie) {
 		secrets["the provider's code"], secrets["the state"], secrets["the cookie of a sign-in on its way"] = q.Get("code"), q.Get("state"), c.Value
 	}
@@ -22,7 +22,7 @@ func TestNoSecretInTheLog(t *testing.T) {
 	}
 	secrets["the session's cookie"] = s.Value
 	secrets["upkeepctl's token"] = pp.cliSignIn(s)
-	pp.get("GET", "/api/v1/me", "op-token")
+	pp.get("GET", "/api/v1/me", "op-token-of-at-least-32-characters")
 	pp.get("GET", "/api/v1/me", "wrong-token")
 	pp.ask("POST", "/api/v1/sign-in", `{"code":"0000-1111-2222"}`, nil)
 	secrets["a code that isn't one"] = "0000-1111-2222"

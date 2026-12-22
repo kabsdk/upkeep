@@ -422,7 +422,7 @@ func TestBodyThatNeverComes(t *testing.T) {
 	body, write := io.Pipe()
 	defer write.Close()
 	req, _ := http.NewRequest("POST", pp.base+"/api/v1/agents/a.example.com/pause", body)
-	req.Header.Set("Authorization", "Bearer op-token")
+	req.Header.Set("Authorization", "Bearer op-token-of-at-least-32-characters")
 	resp, err := pp.c.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -432,7 +432,7 @@ func TestBodyThatNeverComes(t *testing.T) {
 	if resp.StatusCode != http.StatusRequestTimeout || !strings.Contains(string(said), "didn't come whole within 200ms") {
 		t.Errorf("%d %s", resp.StatusCode, said)
 	}
-	if status, said := pp.ask("PUT", "/api/v1/schedules", strings.Repeat(" ", apiDocument+1), bearer("op-token")); status != http.StatusRequestEntityTooLarge {
+	if status, said := pp.ask("PUT", "/api/v1/schedules", strings.Repeat(" ", apiDocument+1), bearer("op-token-of-at-least-32-characters")); status != http.StatusRequestEntityTooLarge {
 		t.Errorf("a body that is too long: %d %s", status, said)
 	}
 }

@@ -20,7 +20,7 @@ func TestUnreadableRunsShown(t *testing.T) {
 	pp.srv.sessions["a.example.com"] = &session{name: "a.example.com"}
 	pp.srv.statuses["a.example.com"] = &agentStatus{at: pp.clock().UnixMilli()}
 	pp.srv.mu.Unlock()
-	resp, body := pp.get("GET", "/api/v1/agents", "op-token")
+	resp, body := pp.get("GET", "/api/v1/agents", "op-token-of-at-least-32-characters")
 	var got struct{ Agents []AgentInfo }
 	if err := json.Unmarshal([]byte(body), &got); err != nil || resp.StatusCode != 200 || len(got.Agents) != 1 {
 		t.Fatalf("%d %v %s", resp.StatusCode, err, body)

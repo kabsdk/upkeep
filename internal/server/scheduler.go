@@ -351,6 +351,19 @@ func (s *scheduler) state(name string) *schedState {
 	return st
 }
 
+// decide writes down what a person changed in a schedule's state, and only then does it count: one that a restarted server
+// wouldn't know isn't said to be done. Called with s.mu held.
+func (s *scheduler) decide(name string, next schedState) error {
+	if err := s.st.SaveState(name, &next); err != nil {
+		return fmt.Errorf("it can't be written down, so nothing changed: %w", err)
+	}
+	*s.state(name) = next
+	if s.changed != nil {
+		s.changed()
+	}
+	return nil
+}
+
 func (s *scheduler) saveState(name string) {
 	if s.changed != nil {
 		s.changed()
@@ -980,7 +993,8 @@ func (s *scheduler) pause(name string, pause bool, by, reason string) error {
 	if _, err := s.schedule(name); err != nil {
 		return err
 	}
-	st := s.state(name)
+	st := *s.state(name)
+	text, said := "resumed the schedule", "resumed"
 	switch {
 	case pause && st.Paused != nil:
 		return fmt.Errorf("%w: %s paused it already, on %s: %s", errConflict, st.Paused.By, s.when(st.Paused.At), st.Paused.Reason)
@@ -990,15 +1004,16 @@ func (s *scheduler) pause(name string, pause bool, by, reason string) error {
 	case !pause && st.Paused == nil:
 		return fmt.Errorf("%w: it isn't paused", errConflict)
 	case pause:
+		text, said = "paused the schedule", "paused"
 		st.Paused = &Action{At: s.now().UnixMilli(), By: by, Reason: reason}
-		s.log.Info(fmt.Sprintf("%s paused schedule %s", by, name), "schedule", name, "by", by, "reason", reason)
-		s.note(Entry{Kind: actPerson, Text: "paused the schedule", By: by, Reason: reason, Schedule: name})
 	default:
 		st.Paused = nil
-		s.log.Info(fmt.Sprintf("%s resumed schedule %s", by, name), "schedule", name, "by", by, "reason", reason)
-		s.note(Entry{Kind: actPerson, Text: "resumed the schedule", By: by, Reason: reason, Schedule: name})
 	}
-	s.saveState(name)
+	if err := s.decide(name, st); err != nil {
+		return err
+	}
+	s.log.Info(fmt.Sprintf("%s %s schedule %s", by, said, name), "schedule", name, "by", by, "reason", reason)
+	s.note(Entry{Kind: actPerson, Text: text, By: by, Reason: reason, Schedule: name})
 	return nil
 }
 
@@ -1012,7 +1027,7 @@ func (s *scheduler) resumeAnyway(name, by, reason string) error {
 	if _, err := s.schedule(name); err != nil {
 		return err
 	}
-	st := s.state(name)
+	st := *s.state(name)
 	switch {
 	case st.Blocked == nil && st.Paused != nil:
 		return fmt.Errorf("%w: it isn't blocked; it is paused, which resume without --anyway ends", errConflict)
@@ -1021,7 +1036,9 @@ func (s *scheduler) resumeAnyway(name, by, reason string) error {
 	}
 	agents := failedOn(st.Blocked)
 	st.Blocked = nil
-	s.saveState(name)
+	if err := s.decide(name, st); err != nil {
+		return err
+	}
 	s.log.Info(fmt.Sprintf("%s resumed schedule %s anyway, which the failure on %s had blocked", by, name, agents),
 		"schedule", name, "by", by, "reason", reason)
 	s.note(Entry{Kind: actPerson, Text: "resumed the schedule anyway, blocked by " + agents, By: by, Reason: reason, Schedule: name})

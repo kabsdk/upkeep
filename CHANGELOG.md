@@ -66,6 +66,15 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 - **The server and a restore can't work on the database at the same time,** also not in the moment when the server starts.
 - **A schedule stays blocked when the runs that would end the block can't be read,** and the log says so.
 - **What `backup` and `restore` show to root is text only,** also what comes from the database.
+- **API tokens shorter than 32 characters are no longer taken.** `upkeepctl token` makes longer ones. If you made one up by hand, make a new
+  one before you upgrade the server; its log says when a short one comes.
+- **The people port has limits,** so that somebody who only reaches it can't keep people or agents out: 256 connections, of which the
+  oldest that has shown no token and no session goes first, ten seconds for a request's body, and 64 open requests for one token or person.
+- **A schedule that was paused, resumed or unblocked on a full disk is no longer said to be so when that couldn't be written down.** The
+  request fails, and nothing changes.
+- **The server's log says why somebody asked for a job, also when the agent didn't answer,** and an error no longer repeats what is written in
+  `client_secret_file`, which may be the secret itself. If yours ever refused such a value, its log still has it.
+- **Every answer of the page and the API tells browsers and proxies not to keep it.**
 - **A role that was taken away ends sooner.** When somebody signs in again, or confirms with a second factor, and the provider gives them
   another role or none, their other sessions end, also those of `upkeepctl`. Until now those went on for up to 12 hours.
 - **A change isn't done any more if its person signed out while the request was still coming,** and nobody waits longer than ten seconds

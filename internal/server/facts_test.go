@@ -110,7 +110,7 @@ func TestFactsAPI(t *testing.T) {
 		{"/api/v1/agents/a.example.com/runs/patch-2/facts", 404, `has no run patch-2 of a.example.com`},
 		{"/api/v1/facts", 200, `{"agents":{"a.example.com":{"patch":{"pending":"0"}}}}`},
 	} {
-		resp, body := pp.get("GET", c.path, "op-token")
+		resp, body := pp.get("GET", c.path, "op-token-of-at-least-32-characters")
 		if resp.StatusCode != c.code || !strings.Contains(body, c.body) {
 			t.Errorf("%s: %d %s", c.path, resp.StatusCode, body)
 		}
@@ -190,7 +190,7 @@ func TestFindAPI(t *testing.T) {
 		{"open", 200, `{"runs":[{"agent":"a.example.com","run":"patch-1","job":"patch","started":7,"text":"Upgrading: openssl"}]}`},
 		{"nope", 200, `{"runs":[]}`}, {"ab", 400, "of 3 to 200 bytes"}, {strings.Repeat("x", 201), 400, "of 3 to 200 bytes"},
 	} {
-		if resp, body := pp.get("GET", "/api/v1/find?q="+c.q, "op-token"); resp.StatusCode != c.code || !strings.Contains(body, c.body) {
+		if resp, body := pp.get("GET", "/api/v1/find?q="+c.q, "op-token-of-at-least-32-characters"); resp.StatusCode != c.code || !strings.Contains(body, c.body) {
 			t.Errorf("%s: %d %s", c.q, resp.StatusCode, body)
 		}
 	}
@@ -203,7 +203,7 @@ func TestCameAndWent(t *testing.T) {
 	feed := func(query string) (texts []string) {
 		t.Helper()
 		var got struct{ Entries []Entry }
-		_, body := pp.get("GET", "/api/v1/activity"+query, "op-token")
+		_, body := pp.get("GET", "/api/v1/activity"+query, "op-token-of-at-least-32-characters")
 		if err := json.Unmarshal([]byte(body), &got); err != nil {
 			t.Fatal(err)
 		}

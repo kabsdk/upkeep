@@ -32,6 +32,7 @@ import (
 	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
 	"github.com/kabsdk/upkeep/internal/identity"
+	"github.com/kabsdk/upkeep/internal/journal"
 	"github.com/kabsdk/upkeep/internal/sealed"
 	"github.com/kabsdk/upkeep/internal/version"
 	"github.com/kabsdk/upkeep/internal/zone"
@@ -65,7 +66,8 @@ type Server struct {
 	hello     time.Duration // how long it waits for an agent's Hello
 	store     Store
 	news      news
-	following following
+	following following     // the runs that each token and person follows now
+	requests  following     // the requests that they have open now
 	finding   chan struct{} // a place for each that looks for something in the output
 	trying    chan struct{} // a place for each that asks what a change of the schedules would do
 	sched     *scheduler
@@ -103,7 +105,16 @@ type Server struct {
 		since     time.Time
 		n, unsaid int
 	}
+	strangers  journal.Few // what the people port says of somebody who has shown nothing
+	waited     [2]int      // connections that waited for a place, on each port
+	peopleMost int         // the places on the people port
 }
+
+// The ports, as waited has them.
+const (
+	agentsPort = iota
+	peoplePort
+)
 
 // stamp tells whether a file has changed.
 type stamp struct {
@@ -298,7 +309,7 @@ func New(cfg *Config, f agentconfig.Files, log *slog.Logger) (*Server, error) {
 	s := &Server{cfg: cfg, files: f, log: log, now: now, agents: map[string]bool{}, every: 30 * time.Second, hello: helloWithin,
 		store: NewMemoryStore(), loc: time.Local, zone: zone.Name(), configs: map[string]*AgentConfig{}, said: map[string]string{},
 		marks: map[string]bool{}, metricsPoke: make(chan struct{}, 1), started: now(), gone: map[string]time.Time{}, noted: map[string]noted{}, asides: map[string]noted{},
-		came: map[string]time.Time{}, boots: map[string]string{}, finding: make(chan struct{}, finders), trying: make(chan struct{}, finders),
+		came: map[string]time.Time{}, boots: map[string]string{}, finding: make(chan struct{}, finders), trying: make(chan struct{}, finders), peopleMost: peoplePlaces,
 		ca: l.ca, stamps: l.stamps, sessions: map[string]*session{}, statuses: map[string]*agentStatus{}, names: map[string]*name{}, lost: map[string]unanswered{}, asked: map[string]asked{},
 		cert: tls.Certificate{Certificate: [][]byte{l.cert.Raw}, PrivateKey: l.key, Leaf: l.cert}, people: l.people}
 	for _, a := range cfg.Agents {
@@ -370,6 +381,20 @@ func (s *Server) refuse(from string, err error) {
 	}
 	s.mu.Unlock()
 	s.log.Warn("refused a connection from "+from, "from", from, "error", err)
+}
+
+// strangerSays says whether one more line about somebody who has shown nothing on the people port may go into the log.
+func (s *Server) strangerSays() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.strangers.Take(s.now(), refusals)
+}
+
+// waits counts a connection that waits for a place on a port, as each is taken by one that has shown who it is.
+func (s *Server) waits(port int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.waited[port]++
 }
 
 // refuseAgent logs that an agent with a good certificate was refused: once a minute for each, so that neither it nor a
@@ -941,6 +966,8 @@ func (s *Server) report() {
 	}
 	unsaid := s.refused.unsaid
 	s.refused.unsaid = 0
+	strangers, waited := s.strangers.Unsaid(), s.waited
+	s.waited = [2]int{}
 	s.mu.Unlock()
 	for _, d := range drops {
 		s.log.Warn(fmt.Sprintf("dropped %s from %s; the last because %s", count(d.count, "lease message"), d.who, d.last),
@@ -948,6 +975,16 @@ func (s *Server) report() {
 	}
 	if unsaid > 0 {
 		s.log.Warn(fmt.Sprintf("refused %s, which aren't in the log one by one", count(unsaid, "more connection")), "count", unsaid)
+	}
+	if strangers > 0 {
+		s.log.Warn(fmt.Sprintf("the people port refused somebody who has shown no token and no session %s, which aren't in the log one by one",
+			count(strangers, "more time")), "count", strangers)
+	}
+	for i, port := range []string{"agents'", "people"} {
+		if waited[i] > 0 {
+			s.log.Warn(fmt.Sprintf("%s to the %s port had to wait: every place there was taken by one that has shown who it is",
+				count(waited[i], "connection"), port), "count", waited[i])
+		}
 	}
 }
 

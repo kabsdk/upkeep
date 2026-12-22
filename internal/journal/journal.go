@@ -125,3 +125,36 @@ func priority(l slog.Level) string {
 	}
 	return "6"
 }
+
+// Few lets the first lines of one kind from one source into the log each minute, and counts the rest. It is for lines
+// that somebody outside can cause without end, such as a refused request: without it they would push out the lines that
+// say who did what, as the journal takes only so many lines of a service in a time and keeps only so much. A line that
+// says what was done never goes through one. Whoever uses it holds a lock of their own.
+type Few struct {
+	since  time.Time
+	n      int
+	unsaid int
+}
+
+// Take says whether one more line may go into the log now. The first most in a minute may, and the rest are counted.
+func (f *Few) Take(now time.Time, most int) bool {
+	if now.Sub(f.since) >= time.Minute || now.Before(f.since) {
+		f.since, f.n = now, 0
+	}
+	f.n++
+	if f.n > most {
+		f.unsaid++
+		return false
+	}
+	return true
+}
+
+// Unsaid is how many lines were counted and not logged since it was last asked.
+func (f *Few) Unsaid() int {
+	n := f.unsaid
+	f.unsaid = 0
+	return n
+}
+
+// Since is when the minute began in which it last counted a line.
+func (f *Few) Since() time.Time { return f.since }

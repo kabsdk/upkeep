@@ -386,6 +386,10 @@ func (c *Config) check() []string {
 	return all
 }
 
+// notAFile is said of a client_secret_file, without what is there: somebody may have written the secret itself.
+const notAFile = "isn't a clean absolute path. It names the file with the secret, and is never the secret. If you wrote the secret here, get a new one at " +
+	"the provider: this file isn't kept secret"
+
 func (in *SignIn) check() []string {
 	var all []string
 	problem := func(key, msg string, a ...any) { all = append(all, "people.sign_in."+key+": "+fmt.Sprintf(msg, a...)) }
@@ -396,7 +400,7 @@ func (in *SignIn) check() []string {
 		problem("client_id", "%q isn't the client's ID at the provider: 1 to 255 printable characters", in.ClientID)
 	}
 	if !strings.HasPrefix(in.ClientSecretFile, "/") || path.Clean(in.ClientSecretFile) != in.ClientSecretFile {
-		problem("client_secret_file", "%q isn't a clean absolute path", in.ClientSecretFile)
+		problem("client_secret_file", notAFile)
 	}
 	u, err := url.Parse(in.URL)
 	switch {
@@ -438,7 +442,7 @@ func (in *SignIn) check() []string {
 		case two.ClientID != "" && !named(two.ClientID, 255):
 			problem("second_factor.client_id", "%q isn't the client's ID at the provider: 1 to 255 printable characters", two.ClientID)
 		case two.ClientID != "" && (!strings.HasPrefix(two.ClientSecretFile, "/") || path.Clean(two.ClientSecretFile) != two.ClientSecretFile):
-			problem("second_factor.client_secret_file", "%q isn't a clean absolute path", two.ClientSecretFile)
+			problem("second_factor.client_secret_file", notAFile)
 		}
 		if two.ACR != "" && (!named(two.ACR, 255) || strings.ContainsAny(two.ACR, " \t")) {
 			problem("second_factor.acr", "%q isn't one value of 1 to 255 printable characters without a space", two.ACR)

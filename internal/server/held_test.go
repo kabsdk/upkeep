@@ -49,8 +49,8 @@ func TestPausedAgentSkipped(t *testing.T) {
 // also over a restart of the server.
 func TestHold(t *testing.T) {
 	pp := newPeople(t, "a.example.com", "b.example.com")
-	pp.srv.cfg.People.Tokens = append(pp.srv.cfg.People.Tokens, Token{Name: "root", Role: "admin", SHA256: hexSum("admin-token"), Expires: "2999-01-01"},
-		Token{Name: "eye", Role: "viewer", SHA256: hexSum("viewer-token"), Expires: "2999-01-01"})
+	pp.srv.cfg.People.Tokens = append(pp.srv.cfg.People.Tokens, Token{Name: "root", Role: "admin", SHA256: hexSum("admin-token-of-at-least-32-characters"), Expires: "2999-01-01"},
+		Token{Name: "eye", Role: "viewer", SHA256: hexSum("viewer-token-of-at-least-32-characters"), Expires: "2999-01-01"})
 	post := func(path, token, body string) (int, string) {
 		t.Helper()
 		req, _ := http.NewRequest("POST", pp.base+"/api/v1/agents/"+path, strings.NewReader(body))
@@ -70,20 +70,20 @@ func TestHold(t *testing.T) {
 		}
 	}
 	const why = `{"reason":"a new disk"}`
-	expect("a.example.com/pause", "op-token", why, http.StatusServiceUnavailable, "") // before the server has read what it had
+	expect("a.example.com/pause", "op-token-of-at-least-32-characters", why, http.StatusServiceUnavailable, "") // before the server has read what it had
 	pp.srv.held = map[string]Held{}
-	expect("a.example.com/pause", "viewer-token", why, http.StatusForbidden, "is a viewer's")
-	expect("a.example.com/pause", "op-token", `{}`, http.StatusBadRequest, "reason")
-	expect("z.example.com/pause", "op-token", why, http.StatusNotFound, "")
-	expect("a.example.com/resume", "op-token", why, http.StatusConflict, "it isn't paused")
-	expect("a.example.com/pause", "op-token", why, http.StatusOK, `"paused":true`)
-	expect("a.example.com/pause", "op-token", why, http.StatusConflict, "ci paused it already, on ")
-	expect("a.example.com/quarantine", "op-token", why, http.StatusForbidden, "needs an admin")
-	expect("b.example.com/quarantine", "admin-token", why, http.StatusOK, `"quarantined":true`)
-	expect("b.example.com/jobs/patch/run", "op-token", why, http.StatusServiceUnavailable, "b.example.com is quarantined, by root on ")
-	expect("a.example.com/jobs/patch/run", "op-token", why, http.StatusServiceUnavailable, "a.example.com isn't connected")
+	expect("a.example.com/pause", "viewer-token-of-at-least-32-characters", why, http.StatusForbidden, "is a viewer's")
+	expect("a.example.com/pause", "op-token-of-at-least-32-characters", `{}`, http.StatusBadRequest, "reason")
+	expect("z.example.com/pause", "op-token-of-at-least-32-characters", why, http.StatusNotFound, "")
+	expect("a.example.com/resume", "op-token-of-at-least-32-characters", why, http.StatusConflict, "it isn't paused")
+	expect("a.example.com/pause", "op-token-of-at-least-32-characters", why, http.StatusOK, `"paused":true`)
+	expect("a.example.com/pause", "op-token-of-at-least-32-characters", why, http.StatusConflict, "ci paused it already, on ")
+	expect("a.example.com/quarantine", "op-token-of-at-least-32-characters", why, http.StatusForbidden, "needs an admin")
+	expect("b.example.com/quarantine", "admin-token-of-at-least-32-characters", why, http.StatusOK, `"quarantined":true`)
+	expect("b.example.com/jobs/patch/run", "op-token-of-at-least-32-characters", why, http.StatusServiceUnavailable, "b.example.com is quarantined, by root on ")
+	expect("a.example.com/jobs/patch/run", "op-token-of-at-least-32-characters", why, http.StatusServiceUnavailable, "a.example.com isn't connected")
 	var got struct{ Agents []AgentInfo }
-	_, body := pp.get("GET", "/api/v1/agents", "op-token")
+	_, body := pp.get("GET", "/api/v1/agents", "op-token-of-at-least-32-characters")
 	json.Unmarshal([]byte(body), &got)
 	if a, b := got.Agents[0], got.Agents[1]; a.Paused == nil || a.Paused.By != "ci" || a.Paused.Reason != "a new disk" || a.Status != "lost" || b.Status != "quarantined" || b.Quarantined.By != "root" {
 		t.Errorf("agents: %s", body)
@@ -91,8 +91,8 @@ func TestHold(t *testing.T) {
 	if held, _ := pp.srv.store.Held(); held["a.example.com"].Paused == nil || held["b.example.com"].Quarantined == nil {
 		t.Errorf("kept: %+v", held)
 	}
-	expect("a.example.com/resume", "op-token", why, http.StatusOK, `"paused":false`)
-	expect("b.example.com/quarantine/end", "admin-token", why, http.StatusOK, `"quarantined":false`)
+	expect("a.example.com/resume", "op-token-of-at-least-32-characters", why, http.StatusOK, `"paused":false`)
+	expect("b.example.com/quarantine/end", "admin-token-of-at-least-32-characters", why, http.StatusOK, `"quarantined":false`)
 	if held, _ := pp.srv.store.Held(); len(held) != 0 {
 		t.Errorf("kept: %+v", held)
 	}

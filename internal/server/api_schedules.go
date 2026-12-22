@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -90,11 +91,37 @@ func document(r *http.Request, into any) error {
 	return nil
 }
 
+// scheduleList is the schedules in a request. It is read one by one, and no further than the server keeps them: a megabyte of
+// empty ones would take fifty times as much memory before it is refused.
+type scheduleList []Schedule
+
+func (l *scheduleList) UnmarshalJSON(data []byte) error {
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.DisallowUnknownFields()
+	if t, err := d.Token(); err != nil || t == nil { // null is as none given
+		return err
+	} else if t != json.Delim('[') {
+		return errors.New("the schedules aren't a list")
+	}
+	*l = scheduleList{}
+	for d.More() {
+		if len(*l) == maxSchedules {
+			return fmt.Errorf("more than %d schedules, which is the most that the server keeps", maxSchedules)
+		}
+		var sc Schedule
+		if err := d.Decode(&sc); err != nil {
+			return err
+		}
+		*l = append(*l, sc)
+	}
+	return nil
+}
+
 func (s *Server) apiPutSchedules(w http.ResponseWriter, r *http.Request, who caller) {
 	var body struct {
-		Revision  *int64     `json:"revision"`
-		Schedules []Schedule `json:"schedules"`
-		Reason    string     `json:"reason"`
+		Revision  *int64       `json:"revision"`
+		Schedules scheduleList `json:"schedules"`
+		Reason    string       `json:"reason"`
 	}
 	if err := document(r, &body); err != nil {
 		fail(w, http.StatusBadRequest, fmt.Sprintf("the body isn't {\"revision\": N, \"schedules\": [...], \"reason\": \"...\"} of at most %d bytes: %v",
@@ -137,8 +164,8 @@ func (s *Server) apiPutSchedules(w http.ResponseWriter, r *http.Request, who cal
 // apiCheckSchedules says what a change would do. A viewer may ask, as nothing changes.
 func (s *Server) apiCheckSchedules(w http.ResponseWriter, r *http.Request, _ caller) {
 	var body struct {
-		Schedules []Schedule `json:"schedules"`
-		Name      string     `json:"name"`
+		Schedules scheduleList `json:"schedules"`
+		Name      string       `json:"name"`
 	}
 	err := document(r, &body)
 	if err == nil && body.Schedules == nil {

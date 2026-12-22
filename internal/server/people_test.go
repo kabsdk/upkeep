@@ -154,8 +154,8 @@ func newPeople(t *testing.T, agents ...string) *people {
 	w := newWorld(t, agents...)
 	p := newProvider(t)
 	w.write("sign-in.secret", []byte("s3cret\n"))
-	w.cfg.People = &People{Listen: "127.0.0.1:0", Tokens: []Token{{Name: "ci", Role: "operator", SHA256: hexSum("op-token"), Expires: "2999-01-01"},
-		{Name: "graphs", Role: "viewer", SHA256: hexSum("viewer-token"), Expires: "2999-01-01"}},
+	w.cfg.People = &People{Listen: "127.0.0.1:0", Tokens: []Token{{Name: "ci", Role: "operator", SHA256: hexSum("op-token-of-at-least-32-characters"), Expires: "2999-01-01"},
+		{Name: "graphs", Role: "viewer", SHA256: hexSum("viewer-token-of-at-least-32-characters"), Expires: "2999-01-01"}},
 		SignIn: &SignIn{Issuer: p.srv.URL, ClientID: "upkeep", ClientSecretFile: w.path("sign-in.secret"), URL: "https://upkeep.example.com",
 			GroupsClaim: "groups", Roles: Roles{Viewer: []string{"staff"}, Operator: []string{"ops"}}}}
 	srv, err := New(w.cfg, w.files(), testLog(w))
@@ -435,7 +435,7 @@ func TestSignIn(t *testing.T) {
 	if resp, _ := pp.get("GET", "/api/v1/agents", "wrong", s); resp.StatusCode != http.StatusUnauthorized {
 		t.Errorf("a wrong token with a session: %d", resp.StatusCode)
 	}
-	if _, body := pp.get("GET", "/api/v1/me", "op-token"); !strings.Contains(body, `"via":"token"`) || !strings.Contains(body, `"changes":true`) {
+	if _, body := pp.get("GET", "/api/v1/me", "op-token-of-at-least-32-characters"); !strings.Contains(body, `"via":"token"`) || !strings.Contains(body, `"changes":true`) {
 		t.Errorf("me with a token: %s", body)
 	}
 	// It ends after sessionFor, and when its holder signs out.
@@ -631,7 +631,7 @@ func TestAgentsAndGroups(t *testing.T) {
 	pp.srv.gone["b.example.com"] = pp.clock().Add(-time.Hour)
 	pp.srv.mu.Unlock()
 	var got struct{ Agents []AgentInfo }
-	_, body := pp.get("GET", "/api/v1/agents", "op-token")
+	_, body := pp.get("GET", "/api/v1/agents", "op-token-of-at-least-32-characters")
 	if err := json.Unmarshal([]byte(body), &got); err != nil || len(got.Agents) != 3 {
 		t.Fatalf("%v %s", err, body)
 	}
@@ -646,7 +646,7 @@ func TestAgentsAndGroups(t *testing.T) {
 	if c.Status != "lost" || c.Last == nil || c.Last.Run != "reboot-1" || c.Last.Job != "reboot" || c.Group != "" || c.LostSince != pp.srv.started.UnixMilli() {
 		t.Errorf("c: %+v", c)
 	}
-	if _, body := pp.get("GET", "/api/v1/groups", "op-token"); body != `{"groups":[{"name":"lb","members":["a.example.com","b.example.com"]}]}`+"\n" {
+	if _, body := pp.get("GET", "/api/v1/groups", "op-token-of-at-least-32-characters"); body != `{"groups":[{"name":"lb","members":["a.example.com","b.example.com"]}]}`+"\n" {
 		t.Errorf("groups that agree: %s", body)
 	}
 }

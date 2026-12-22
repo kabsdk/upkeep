@@ -109,7 +109,6 @@ func (s *Server) apiSignIn(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusNotFound, "nobody can sign in to this server: its server.yaml has no people.sign_in. Use an API token")
 		return
 	}
-	http.NewResponseController(w).SetReadDeadline(time.Now().Add(providerWait)) // whoever asks has shown nothing yet
 	var body struct {
 		Code string `json:"code"`
 	}

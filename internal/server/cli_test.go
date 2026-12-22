@@ -77,7 +77,7 @@ func TestSignInWithUpkeepctl(t *testing.T) {
 		}
 	}
 	pp.expectLog(`refused kabs a code for upkeepctl: the request isn't from the page" person=kabs sub=u-1 origin=https://evil.example.net`)
-	if status, _ := pp.ask("POST", "/api/v1/sign-in/code", "", bearer("op-token")); status != http.StatusForbidden {
+	if status, _ := pp.ask("POST", "/api/v1/sign-in/code", "", bearer("op-token-of-at-least-32-characters")); status != http.StatusForbidden {
 		t.Errorf("a code for an API token: %d", status)
 	}
 
@@ -116,7 +116,7 @@ func TestSignInWithUpkeepctl(t *testing.T) {
 	if status, _ := pp.ask("GET", "/api/v1/me", "", bearer(token)); status != 200 {
 		t.Errorf("the other upkeepctl, after that: %d", status)
 	}
-	if status, _ := pp.ask("POST", "/api/v1/sign-out", "", bearer("op-token")); status != http.StatusBadRequest {
+	if status, _ := pp.ask("POST", "/api/v1/sign-out", "", bearer("op-token-of-at-least-32-characters")); status != http.StatusBadRequest {
 		t.Errorf("signing out with an API token: %d", status)
 	}
 	pp.ask("POST", "/sign-out", "", fromThePage, s)

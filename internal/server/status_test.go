@@ -80,7 +80,7 @@ func TestAgentStatus(t *testing.T) {
 	agents := func() map[string]AgentInfo {
 		t.Helper()
 		var got struct{ Agents []AgentInfo }
-		_, body := pp.get("GET", "/api/v1/agents", "op-token")
+		_, body := pp.get("GET", "/api/v1/agents", "op-token-of-at-least-32-characters")
 		if err := json.Unmarshal([]byte(body), &got); err != nil {
 			t.Fatalf("%v %s", err, body)
 		}

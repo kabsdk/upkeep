@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"log/slog"
 	"maps"
 	"net"
@@ -65,25 +66,62 @@ const (
 	allRunsLimit = 300
 	msgsPage     = 1000
 	msgsWrite    = 50 // so many of a page are written at a time, each time within writeWait
+	// The connections that the people port has at once: a browser takes one or a few, a proxy in front one for each request
+	// that goes on, and upkeepctl one. See places.
+	peoplePlaces = 256
+	maxOpen      = 64 // requests that one token or person has open at once, with the runs that they follow
+	shortToken   = 32 // an API token shorter than this many characters is never taken
 )
 
-// How long the server waits for the body of a request, and for a reader who doesn't take what they asked for. Variables for tests.
+// How long the server waits for the body of a request, and for a reader: of somebody who has shown no token and no session, for them
+// to take the whole answer, of which the longest is the page's script and the slowest the end of a sign-in; of a caller that it
+// knows, for them to take the next messages of a run. Variables for tests.
 var (
 	bodyWait  = 10 * time.Second
 	writeWait = time.Minute
 )
 
-// following counts the runs that each token follows now.
+// guard is around everything that the people port answers. It says how a browser may treat an answer, which the page's own files
+// say in their own way over it, and it gives a request the time limits of somebody whom the server doesn't know. allow takes
+// those off once the caller has shown who they are: a run is followed for hours.
+func guard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Cache-Control", "no-store") // nobody's output or config stays in a browser or a proxy
+		limit := http.NewResponseController(w)
+		if r.ContentLength != 0 { // only then: with HTTP/1.1, one that passes while a handler runs ends the request
+			limit.SetReadDeadline(time.Now().Add(bodyWait))
+		}
+		limit.SetWriteDeadline(time.Now().Add(writeWait))
+		next.ServeHTTP(w, r)
+	})
+}
+
+// httpSays passes on to the log what Go's HTTP server says, which is mostly of connections that failed. Anybody who reaches the
+// port can cause those.
+type httpSays struct{ s *Server }
+
+func (h httpSays) Write(p []byte) (int, error) {
+	if h.s.strangerSays() {
+		h.s.log.Warn("the people port: " + brief(strings.TrimSpace(string(p))))
+	}
+	return len(p), nil
+}
+
+// following counts what each token and person has going now: the runs that they follow, or their requests.
 type following struct {
 	mu sync.Mutex
 	n  map[string]int
 }
 
-// start says whether the token may follow one more, and if it may, done is called when it is over.
-func (f *following) start(token string) (done func(), ok bool) {
+// start says whether the token may have one more, with most of them at once, and if it may, done is called when it is over.
+func (f *following) start(token string, most int) (done func(), ok bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.n[token] >= maxFollows {
+	if f.n[token] >= most {
 		return nil, false
 	}
 	if f.n == nil {
@@ -208,10 +246,23 @@ func (s *Server) ServePeople(ctx context.Context, l net.Listener) error {
 	mux.HandleFunc("POST /api/v1/agents/{agent}/runs/{run}/abort", s.allow("operator", s.apiAbort))
 	mux.HandleFunc("GET /api/v1/agents/{agent}/runs/{run}/messages", s.allow("viewer", s.apiMessages))
 	s.handleSchedules(mux)
-	hs := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: apiHeaders,
+	hs := &http.Server{Handler: guard(mux), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: apiHeaders,
 		BaseContext: func(net.Listener) context.Context { return ctx },
-		TLSConfig:   &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: s.peopleCertificate},
-		ErrorLog:    nil}
+		ConnContext: func(ctx context.Context, c net.Conn) context.Context { // so that allow finds the connection's place
+			if t, ok := c.(*tls.Conn); ok {
+				if p, ok := t.NetConn().(*placed); ok {
+					return context.WithValue(ctx, placeKey{}, p)
+				}
+			}
+			return ctx
+		},
+		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: s.peopleCertificate},
+		ErrorLog:  log.New(httpSays{s}, "", 0)}
+	l = newPlaces(l, s.peopleMost, func(from string) {
+		if s.strangerSays() {
+			s.log.Warn("the people port closed a connection from "+from+": "+errPlace.Error(), "from", from)
+		}
+	}, func() { s.waits(peoplePort) })
 	go func() {
 		<-ctx.Done()
 		hs.Close()
@@ -306,6 +357,10 @@ func (s *Server) allow(role string, h handler) http.HandlerFunc {
 			reply(w, http.StatusUnauthorized, map[string]any{"error": why, "sign_in": s.in != nil}) // the page says whether anybody can
 			return
 		}
+		if p := placeOf(r.Context()); p != nil {
+			p.shown() // its connection keeps its place from now on
+		}
+		http.NewResponseController(w).SetWriteDeadline(time.Time{}) // guard's, for somebody whom the server doesn't know
 		if roles[who.role] < roles[role] {
 			s.log.Warn(fmt.Sprintf("%s, %s, may not %s %s", who.name, article(who.role), r.Method, r.URL.EscapedPath()), who.kind(), who.name,
 				"from", r.RemoteAddr)
@@ -338,6 +393,12 @@ func (s *Server) allow(role string, h handler) http.HandlerFunc {
 				return
 			}
 		}
+		done, ok := s.requests.start(who.key(), maxOpen)
+		if !ok {
+			fail(w, http.StatusTooManyRequests, fmt.Sprintf("%s has %d requests open already; try again when one has its answer", who.name, maxOpen))
+			return
+		}
+		defer done()
 		if roles[role] > roles["viewer"] { // who it is, whole: what is done says only the name
 			who.log(s.log, r)
 		}
@@ -394,6 +455,10 @@ func (s *Server) token(r *http.Request) (caller, string) {
 	secret, ok := strings.CutPrefix(auth, "Bearer ")
 	if !ok || secret == "" {
 		return caller{}, "no API token: send Authorization: Bearer and the token"
+	}
+	if len(secret) < shortToken { // the config has only its hash, so this is where it shows
+		return caller{}, fmt.Sprintf("an API token of fewer than %d characters, which could be guessed and is never taken: make one with upkeepctl token",
+			shortToken)
 	}
 	sum := sha256.Sum256([]byte(secret))
 	var found *Token
@@ -749,6 +814,8 @@ func (s *Server) apiRun(w http.ResponseWriter, r *http.Request, who caller) {
 	case errors.Is(err, ErrNotConnected):
 		fail(w, http.StatusServiceUnavailable, s.away(a))
 	case err != nil:
+		s.log.Warn(fmt.Sprintf("asked %s for %s, for %s, and it may not have started: %v", a, job, who.name, err), "agent", a, "job", job,
+			"by", who.name, "reason", why)
 		asked("asked for " + job + ", and it may not have started: " + err.Error())
 		fail(w, http.StatusBadGateway, err.Error())
 	default:
@@ -801,7 +868,7 @@ func (s *Server) apiMessages(w http.ResponseWriter, r *http.Request, who caller)
 	}
 	follow := r.URL.Query().Get("follow") == "1"
 	if follow {
-		done, ok := s.following.start(who.key())
+		done, ok := s.following.start(who.key(), maxFollows)
 		if !ok {
 			fail(w, http.StatusTooManyRequests, fmt.Sprintf("%s follows %d runs already", who.name, maxFollows))
 			return

@@ -14,7 +14,7 @@ func TestReasonIsText(t *testing.T) {
 	ask := func(method, path string, body map[string]any) (int, string) {
 		data, _ := json.Marshal(body)
 		req, _ := http.NewRequest(method, pp.base+path, strings.NewReader(string(data)))
-		req.Header.Set("Authorization", "Bearer op-token")
+		req.Header.Set("Authorization", "Bearer op-token-of-at-least-32-characters")
 		resp, err := pp.c.Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -48,7 +48,7 @@ func TestReasonIsText(t *testing.T) {
 // What a request says is no line of its own in the log's message, whether it is done or refused.
 func TestRequestStaysOnItsLine(t *testing.T) {
 	pp := newPeople(t, "a.example.com")
-	for token, says := range map[string]string{"op-token": "ci asks for POST", "viewer-token": "may not POST"} {
+	for token, says := range map[string]string{"op-token-of-at-least-32-characters": "ci asks for POST", "viewer-token-of-at-least-32-characters": "may not POST"} {
 		pp.get("POST", "/api/v1/agents/a.example.com%0Aline/pause", token)
 		pp.expectLog(says)
 		m := regexp.MustCompile(`msg="[^"]*` + says + `[^"]*"`).FindString(pp.logs.String())

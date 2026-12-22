@@ -220,21 +220,21 @@ func TestRunOfTheSameName(t *testing.T) {
 		t.Errorf("the new one: acknowledged %d", n)
 	}
 	for run, want := range map[string]string{"patch-1": `"text":"started again"`, "patch-1.1": `"result":"succeeded"`} {
-		if resp, body := pp.get("GET", "/api/v1/agents/"+asideAgent+"/runs/"+run+"/messages", "op-token"); resp.StatusCode != http.StatusOK || !strings.Contains(body, want) {
+		if resp, body := pp.get("GET", "/api/v1/agents/"+asideAgent+"/runs/"+run+"/messages", "op-token-of-at-least-32-characters"); resp.StatusCode != http.StatusOK || !strings.Contains(body, want) {
 			t.Errorf("%s: %s %s", run, resp.Status, body)
 		}
-		if resp, body := pp.get("GET", "/api/v1/agents/"+asideAgent+"/runs/"+run+"/facts", "op-token"); resp.StatusCode != http.StatusOK {
+		if resp, body := pp.get("GET", "/api/v1/agents/"+asideAgent+"/runs/"+run+"/facts", "op-token-of-at-least-32-characters"); resp.StatusCode != http.StatusOK {
 			t.Errorf("%s's facts: %s %s", run, resp.Status, body)
 		}
 	}
 	var got struct{ Runs []RunInfo }
-	if _, body := pp.get("GET", "/api/v1/agents/"+asideAgent+"/runs?job=patch", "op-token"); json.Unmarshal([]byte(body), &got) != nil || len(got.Runs) != 2 || got.Runs[1].Run != "patch-1.1" || got.Runs[1].Job != "patch" {
+	if _, body := pp.get("GET", "/api/v1/agents/"+asideAgent+"/runs?job=patch", "op-token-of-at-least-32-characters"); json.Unmarshal([]byte(body), &got) != nil || len(got.Runs) != 2 || got.Runs[1].Run != "patch-1.1" || got.Runs[1].Job != "patch" {
 		t.Errorf("the runs: %s", body)
 	}
-	if resp, body := pp.get("GET", "/api/v1/agents/"+asideAgent+"/runs/patch-1.0/messages", "op-token"); resp.StatusCode != http.StatusNotFound {
+	if resp, body := pp.get("GET", "/api/v1/agents/"+asideAgent+"/runs/patch-1.0/messages", "op-token-of-at-least-32-characters"); resp.StatusCode != http.StatusNotFound {
 		t.Errorf("a name that isn't one: %s %s", resp.Status, body)
 	}
-	if resp, body := pp.get("POST", "/api/v1/agents/"+asideAgent+"/runs/patch-1.1/abort", "op-token"); resp.StatusCode != http.StatusNotFound {
+	if resp, body := pp.get("POST", "/api/v1/agents/"+asideAgent+"/runs/patch-1.1/abort", "op-token-of-at-least-32-characters"); resp.StatusCode != http.StatusNotFound {
 		t.Errorf("an abort of a run whose name the agent doesn't know: %s %s", resp.Status, body)
 	}
 	// A batch from the middle says by its time which run it is of. One of a run that the server has nothing of leaves nothing behind.

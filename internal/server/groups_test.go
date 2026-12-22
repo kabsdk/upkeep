@@ -147,7 +147,7 @@ func TestOutsiderIsShown(t *testing.T) {
 	}
 	agents := func() map[string]AgentInfo {
 		t.Helper()
-		resp, body := pp.get("GET", "/api/v1/agents", "op-token")
+		resp, body := pp.get("GET", "/api/v1/agents", "op-token-of-at-least-32-characters")
 		var r struct{ Agents []AgentInfo }
 		if err := json.Unmarshal([]byte(body), &r); resp.StatusCode != http.StatusOK || err != nil {
 			t.Fatal(resp.Status, body, err)
@@ -169,7 +169,7 @@ func TestOutsiderIsShown(t *testing.T) {
 	}
 	const want = `{"groups":[{"name":"lb","members":["a.example.com","b.example.com"],"outside":[{"agent":"c.example.com","group":"lb",` +
 		`"members":["a.example.com","b.example.com","c.example.com"]}]}]}`
-	if _, body := pp.get("GET", "/api/v1/groups", "op-token"); body != want+"\n" {
+	if _, body := pp.get("GET", "/api/v1/groups", "op-token-of-at-least-32-characters"); body != want+"\n" {
 		t.Errorf("the groups: %s", body)
 	}
 	warned := func() string {

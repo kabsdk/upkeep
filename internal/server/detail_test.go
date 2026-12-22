@@ -274,7 +274,7 @@ func TestOneAgentInTheFeed(t *testing.T) {
 		}
 	}
 	var feed struct{ Entries []Entry }
-	_, body := pp.get("GET", "/api/v1/activity", "op-token")
+	_, body := pp.get("GET", "/api/v1/activity", "op-token-of-at-least-32-characters")
 	if err := json.Unmarshal([]byte(body), &feed); err != nil {
 		t.Fatal(err)
 	}
@@ -422,7 +422,7 @@ func TestPageAPI(t *testing.T) {
 	pp.srv.note(Entry{At: at + 40, Kind: actConnection, Agent: "a.example.com", Text: "connected, version 1.2"})
 	get := func(path string, v any) {
 		t.Helper()
-		resp, body := pp.get("GET", path, "op-token")
+		resp, body := pp.get("GET", path, "op-token-of-at-least-32-characters")
 		if err := json.Unmarshal([]byte(body), v); resp.StatusCode != http.StatusOK || err != nil {
 			t.Fatalf("%s: %d %v %s", path, resp.StatusCode, err, body)
 		}
@@ -463,7 +463,7 @@ func TestPageAPI(t *testing.T) {
 	for path, want := range map[string]int{"/api/v1/schedules/lb/runs/2": 404, "/api/v1/schedules/lb/runs/x": 404, "/api/v1/schedules/LB/runs/1": 404,
 		"/api/v1/activity?kind=other": 400, "/api/v1/agents/a.example.com/runs?each=0": 400, "/api/v1/agents/a.example.com/runs?job=A%20B": 400,
 		"/api/v1/agents/a.example.com/runs?each=201": 400, "/api/v1/activity?agent=z.example.com": 404} {
-		if resp, body := pp.get("GET", path, "op-token"); resp.StatusCode != want {
+		if resp, body := pp.get("GET", path, "op-token-of-at-least-32-characters"); resp.StatusCode != want {
 			t.Errorf("%s: %d %s", path, resp.StatusCode, body)
 		}
 	}

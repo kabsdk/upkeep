@@ -1234,7 +1234,7 @@ $ upkeepctl run ldap01.example.com patch --reason "new kernel"</code></pre>
       its colours.</p>
     <p>For a script, or without a sign-in provider, make an API token with <code>upkeepctl token NAME --role operator --expires
       2027-06-30 --out ~/.config/upkeep/token</code>. It writes the token to a file only you can read, and prints the lines for
-      <code>people.tokens</code> in <code>server.yaml</code>: its SHA-256, never the token. A sign-in is used before that file, and
+      <code>people.tokens</code> in <code>server.yaml</code>: its SHA-256, never the token. The server takes no token shorter than 32 characters, whoever made it. A sign-in is used before that file, and
       <code>UPKEEP_TOKEN_FILE</code> before both, so <b>a script should set that</b>: it then never runs as whoever signed in on the same
       account. A viewer can look, an operator can also run, abort and change schedules, and an admin
       can also quarantine an agent.</p>

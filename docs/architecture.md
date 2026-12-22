@@ -1665,7 +1665,15 @@ things after a second factor ([decision 51](decisions.md)). A viewer can look, a
 abort, pause agents and change schedules, and an admin can also quarantine an agent. Every action needs a reason, and the server's
 log says which person or token asked, for what and why. A reason is one line of text, of at most 1024 bytes: one with a line break
 or a character that can't be shown is refused with a 400 that says where. The page is at `/`, its sign-in at
-`/sign-in`, `/sign-in/done` and `/sign-out`. The API is JSON:
+`/sign-in`, `/sign-in/done` and `/sign-out`.
+
+**Its limits** ([decision 46](decisions.md)). It has 256 connections at once. At most half of them haven't shown a good
+token or session yet, and half of those are from one address. One too many doesn't wait: the
+oldest that has shown nothing is closed, so strangers never keep a person out. Whoever has
+shown nothing gets 10 seconds for a request's body and a minute for the answer. One token or
+person has 64 requests open at most. An API token shorter than 32 characters is never taken.
+
+The API is JSON:
 
 | Request | What it does | Role |
 |---|---|---|

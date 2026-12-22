@@ -1549,6 +1549,19 @@ with its output, live while it runs. It changes nothing yet.
   their browsers: it isn't limited to some names, so its key could then sign for any site
   they use, the provider's sign-in page among them. A proxy in front, with the
   organisation's certificate, that checks the server's with the Upkeep CA, does as well.
+- **The people port has limits.** Added on 22 December 2026, after the security review: it had none, and both ports are one process, so
+  whoever only reached it could take what the agents' port needs.
+  - **256 connections. At most half haven't shown a good token or session yet, and half of those are from one address.** One too many
+    isn't refused and doesn't wait: the oldest that has shown nothing goes. An honest one shows who it is at once, so the old ones are those
+    that only sit there. A plain limit would have let strangers keep people off the page, which they never could.
+  - **A stranger has ten seconds for a request's body and a minute for the answer.** Both end once the server knows the caller, as a run
+    is followed for hours. `http.Server`'s own time limits would end that too.
+  - **One token or person has 64 requests open,** of which 16 follow a run, and a change of the schedules is read no further than 500 of them.
+  - **Behind a proxy** all of its connections are one address, and one that has carried a good request keeps its place. Telling
+    strangers apart is the proxy's work then: only it sees where they come from, and `X-Forwarded-For` is what somebody typed.
+  - **An API token of fewer than 32 characters is never taken,** wherever its hash came from. `server.yaml` has only the hash, so
+    the server can't see before that a token could be guessed. `upkeepctl token` makes 43.
+  - **Every answer says that a browser keeps nothing of it and runs nothing in it;** the page's own files say so in their own way.
 - **The page is in the program:** one HTML file, its script and its style, read from the
   same API as `upkeepctl`, so the logic stays behind the API. It loads nothing from
   elsewhere (a strict Content-Security-Policy says so), uses the system's fonts, and writes

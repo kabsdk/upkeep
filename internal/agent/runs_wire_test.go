@@ -327,9 +327,9 @@ func TestPeopleOnTheWire(t *testing.T) {
 	m := newMember(t, ca, "a.example.com")
 	sum := func(secret string) string { h := sha256.Sum256([]byte(secret)); return hex.EncodeToString(h[:]) }
 	people := &upkeepserver.People{Tokens: []upkeepserver.Token{
-		{Name: "kabs", Role: "operator", SHA256: sum("op-secret"), Expires: "2999-01-01"},
-		{Name: "grafana", Role: "viewer", SHA256: sum("view-secret"), Expires: "2999-01-01"},
-		{Name: "old", Role: "admin", SHA256: sum("old-secret"), Expires: "2000-01-01"},
+		{Name: "kabs", Role: "operator", SHA256: sum("op-secret-of-at-least-32-characters"), Expires: "2999-01-01"},
+		{Name: "grafana", Role: "viewer", SHA256: sum("view-secret-of-at-least-32-characters"), Expires: "2999-01-01"},
+		{Name: "old", Role: "admin", SHA256: sum("old-secret-of-at-least-32-characters"), Expires: "2000-01-01"},
 	}}
 	store, err := upkeepserver.OpenStore(filepath.Join(t.TempDir(), upkeepserver.DBFile))
 	if err != nil {
@@ -368,15 +368,15 @@ func TestPeopleOnTheWire(t *testing.T) {
 		}
 		return got
 	}
-	if got := call("view-secret", "GET", "/api/v1/agents", "", 200); !strings.Contains(string(got), `{"name":"a.example.com","connected":true,"status":"online"`) {
+	if got := call("view-secret-of-at-least-32-characters", "GET", "/api/v1/agents", "", 200); !strings.Contains(string(got), `{"name":"a.example.com","connected":true,"status":"online"`) {
 		t.Errorf("agents: %s", got)
 	}
-	call("view-secret", "POST", "/api/v1/agents/a.example.com/jobs/patch/run", `{"reason":"look"}`, 403)
-	call("wrong", "GET", "/api/v1/agents", "", 401)
-	call("old-secret", "GET", "/api/v1/agents", "", 401)
-	call("op-secret", "POST", "/api/v1/agents/a.example.com/jobs/patch/run", `{}`, 400) // no reason
-	call("op-secret", "POST", "/api/v1/agents/b.example.com/jobs/patch/run", `{"reason":"x"}`, 404)
-	if got := call("op-secret", "POST", "/api/v1/agents/a.example.com/jobs/patch/run", `{"reason":"Tuesday's patch"}`, 201); string(got) != `{"run":"patch-1"}`+"\n" {
+	call("view-secret-of-at-least-32-characters", "POST", "/api/v1/agents/a.example.com/jobs/patch/run", `{"reason":"look"}`, 403)
+	call("wrong-secret-of-at-least-32-characters", "GET", "/api/v1/agents", "", 401)
+	call("old-secret-of-at-least-32-characters", "GET", "/api/v1/agents", "", 401)
+	call("op-secret-of-at-least-32-characters", "POST", "/api/v1/agents/a.example.com/jobs/patch/run", `{}`, 400) // no reason
+	call("op-secret-of-at-least-32-characters", "POST", "/api/v1/agents/b.example.com/jobs/patch/run", `{"reason":"x"}`, 404)
+	if got := call("op-secret-of-at-least-32-characters", "POST", "/api/v1/agents/a.example.com/jobs/patch/run", `{"reason":"Tuesday's patch"}`, 201); string(got) != `{"run":"patch-1"}`+"\n" {
 		t.Fatalf("run: %s", got)
 	}
 
@@ -389,7 +389,7 @@ func TestPeopleOnTheWire(t *testing.T) {
 	o.Event(jobs.Event{Run: id, At: at, Text: "started, asked for by the Upkeep server, for kabs"})
 	followed := make(chan []byte)
 	go func() {
-		followed <- call("view-secret", "GET", "/api/v1/agents/a.example.com/runs/patch-1/messages?follow=1", "", 200)
+		followed <- call("view-secret-of-at-least-32-characters", "GET", "/api/v1/agents/a.example.com/runs/patch-1/messages?follow=1", "", 200)
 	}()
 	time.Sleep(200 * time.Millisecond)
 	o.Output(id, 1, runner.Line{Text: "Complete!", Next: 10, At: at})
@@ -406,18 +406,18 @@ func TestPeopleOnTheWire(t *testing.T) {
 	if string(got) != want {
 		t.Errorf("followed:\n%s\nwant:\n%s", got, want)
 	}
-	if got := call("view-secret", "GET", "/api/v1/agents/a.example.com/runs", "", 200); !strings.Contains(string(got), `"run":"patch-1"`) ||
+	if got := call("view-secret-of-at-least-32-characters", "GET", "/api/v1/agents/a.example.com/runs", "", 200); !strings.Contains(string(got), `"run":"patch-1"`) ||
 		!strings.Contains(string(got), `"result":"succeeded"`) {
 		t.Errorf("runs: %s", got)
 	}
 	// From the middle; a run that the server doesn't have; a name that isn't a run's.
-	if got := call("view-secret", "GET", "/api/v1/agents/a.example.com/runs/patch-1/messages?from=3&follow=1", "", 200); string(got) !=
+	if got := call("view-secret-of-at-least-32-characters", "GET", "/api/v1/agents/a.example.com/runs/patch-1/messages?from=3&follow=1", "", 200); string(got) !=
 		`{"n":3,"at":1797000000000,"text":"patch #1 succeeded","result":"succeeded"}`+"\n" {
 		t.Errorf("from 3: %s", got)
 	}
-	call("view-secret", "GET", "/api/v1/agents/a.example.com/runs/patch-9/messages", "", 404)
-	call("view-secret", "GET", "/api/v1/agents/a.example.com/runs/..%2Fx-1/messages", "", 404)
-	call("op-secret", "POST", "/api/v1/agents/a.example.com/runs/patch/abort", `{"reason":"x"}`, 404)
+	call("view-secret-of-at-least-32-characters", "GET", "/api/v1/agents/a.example.com/runs/patch-9/messages", "", 404)
+	call("view-secret-of-at-least-32-characters", "GET", "/api/v1/agents/a.example.com/runs/..%2Fx-1/messages", "", 404)
+	call("op-secret-of-at-least-32-characters", "POST", "/api/v1/agents/a.example.com/runs/patch/abort", `{"reason":"x"}`, 404)
 }
 
 // Schedules over the people port, run against an agent on the wire: what the agent's Hello said of its config, a change
@@ -428,8 +428,8 @@ func TestSchedulesOnTheWire(t *testing.T) {
 	m := newMember(t, ca, "a.example.com")
 	sum := func(secret string) string { h := sha256.Sum256([]byte(secret)); return hex.EncodeToString(h[:]) }
 	people := &upkeepserver.People{Tokens: []upkeepserver.Token{
-		{Name: "kabs", Role: "operator", SHA256: sum("op-secret"), Expires: "2999-01-01"},
-		{Name: "grafana", Role: "viewer", SHA256: sum("view-secret"), Expires: "2999-01-01"},
+		{Name: "kabs", Role: "operator", SHA256: sum("op-secret-of-at-least-32-characters"), Expires: "2999-01-01"},
+		{Name: "grafana", Role: "viewer", SHA256: sum("view-secret-of-at-least-32-characters"), Expires: "2999-01-01"},
 	}}
 	store, err := upkeepserver.OpenStore(filepath.Join(t.TempDir(), upkeepserver.DBFile))
 	if err != nil {
@@ -470,34 +470,34 @@ func TestSchedulesOnTheWire(t *testing.T) {
 		}
 		return string(got)
 	}
-	if got := call("view-secret", "GET", "/api/v1/agents/a.example.com/config", "", 200); !strings.Contains(got,
+	if got := call("view-secret-of-at-least-32-characters", "GET", "/api/v1/agents/a.example.com/config", "", 200); !strings.Contains(got,
 		`"jobs":[{"name":"patch","remote":true,"lease":true,"reboot":true}],"boot_timeout":"15m0s","time_zone":"Europe/Copenhagen"`) {
 		t.Errorf("config: %s", got)
 	}
 
 	doc := `{"revision":0,"schedules":[{"name":"nightly","job":"patch","targets":["a.example.com"],"at":"02:00"}],"reason":"the first"}`
-	call("view-secret", "PUT", "/api/v1/schedules", doc, 403)
-	call("op-secret", "PUT", "/api/v1/schedules", `{"revision":0,"schedules":[]}`, 400) // no reason
-	if got := call("op-secret", "PUT", "/api/v1/schedules", strings.Replace(doc, "a.example.com", "b.example.com", 1), 400); !strings.Contains(got,
+	call("view-secret-of-at-least-32-characters", "PUT", "/api/v1/schedules", doc, 403)
+	call("op-secret-of-at-least-32-characters", "PUT", "/api/v1/schedules", `{"revision":0,"schedules":[]}`, 400) // no reason
+	if got := call("op-secret-of-at-least-32-characters", "PUT", "/api/v1/schedules", strings.Replace(doc, "a.example.com", "b.example.com", 1), 400); !strings.Contains(got,
 		"b.example.com, which isn't in the Upkeep server's list of agents") {
 		t.Errorf("an unknown agent: %s", got)
 	}
-	if got := call("op-secret", "PUT", "/api/v1/schedules", doc, 200); got != `{"revision":1,"warnings":[],"what":["added nightly: patch on a.example.com, every day at 02:00"]}`+"\n" {
+	if got := call("op-secret-of-at-least-32-characters", "PUT", "/api/v1/schedules", doc, 200); got != `{"revision":1,"warnings":[],"what":["added nightly: patch on a.example.com, every day at 02:00"]}`+"\n" {
 		t.Errorf("put: %s", got)
 	}
-	if got := call("op-secret", "PUT", "/api/v1/schedules", doc, 409); !strings.Contains(got, `"revision":1`) {
+	if got := call("op-secret-of-at-least-32-characters", "PUT", "/api/v1/schedules", doc, 409); !strings.Contains(got, `"revision":1`) {
 		t.Errorf("a change from an old revision: %s", got)
 	}
-	got := call("view-secret", "GET", "/api/v1/schedules", "", 200)
+	got := call("view-secret-of-at-least-32-characters", "GET", "/api/v1/schedules", "", 200)
 	if !strings.Contains(got, `"at_once":1,"stop_on_failure":true`) || !strings.Contains(got, `"runs":0`) {
 		t.Errorf("schedules: %s", got)
 	}
-	if got := call("view-secret", "GET", "/api/v1/schedules/changes", "", 200); !strings.Contains(got, `"by":"kabs","reason":"the first"`) {
+	if got := call("view-secret-of-at-least-32-characters", "GET", "/api/v1/schedules/changes", "", 200); !strings.Contains(got, `"by":"kabs","reason":"the first"`) {
 		t.Errorf("changes: %s", got)
 	}
 
 	// Run now, and the run fails: the schedule is blocked.
-	if got := call("op-secret", "POST", "/api/v1/schedules/nightly/run", `{"reason":"try it"}`, 201); got != `{"run":1}`+"\n" {
+	if got := call("op-secret-of-at-least-32-characters", "POST", "/api/v1/schedules/nightly/run", `{"reason":"try it"}`, 201); got != `{"run":1}`+"\n" {
 		t.Fatalf("run now: %s", got)
 	}
 	eventually(t, "the agent was asked for patch", func() bool { return f.lastSeq() == 1 })
@@ -510,10 +510,12 @@ func TestSchedulesOnTheWire(t *testing.T) {
 		o.Event(jobs.Event{Run: id, At: at, Text: "started", Unblocks: unblocks})
 		o.Event(jobs.Event{Run: id, At: at, Text: "ended", Result: result, Unblocks: unblocks})
 	}
-	status := func() string { return call("view-secret", "GET", "/api/v1/schedules", "", 200) }
+	status := func() string {
+		return call("view-secret-of-at-least-32-characters", "GET", "/api/v1/schedules", "", 200)
+	}
 	tell(runner.RunID{Job: "patch", Number: 1}, jobs.Failed, nil)
 	eventually(t, "the schedule is blocked", func() bool { return strings.Contains(status(), `"blocked":{`) })
-	if got := call("view-secret", "GET", "/api/v1/schedules/nightly/runs", "", 200); !strings.Contains(got, `"result":"failed"`) ||
+	if got := call("view-secret-of-at-least-32-characters", "GET", "/api/v1/schedules/nightly/runs", "", 200); !strings.Contains(got, `"result":"failed"`) ||
 		!strings.Contains(got, `"agent":"a.example.com","state":"failed","run":"patch-1"`) {
 		t.Errorf("runs: %s", got)
 	}
@@ -529,15 +531,15 @@ func TestSchedulesOnTheWire(t *testing.T) {
 	tell(runner.RunID{Job: "patch", Number: 3}, jobs.Succeeded, nil)
 	eventually(t, "the block is over", func() bool { return !strings.Contains(status(), `"blocked":{`) })
 
-	call("op-secret", "POST", "/api/v1/schedules/nightly/pause", `{"reason":"the network is down"}`, 200)
-	call("op-secret", "POST", "/api/v1/schedules/nightly/pause", `{"reason":"again"}`, 409)
+	call("op-secret-of-at-least-32-characters", "POST", "/api/v1/schedules/nightly/pause", `{"reason":"the network is down"}`, 200)
+	call("op-secret-of-at-least-32-characters", "POST", "/api/v1/schedules/nightly/pause", `{"reason":"again"}`, 409)
 	if !strings.Contains(status(), `"paused":{"at":`) {
 		t.Error("not paused")
 	}
-	call("op-secret", "POST", "/api/v1/schedules/nightly/resume", `{"reason":"it is back"}`, 200)
-	call("op-secret", "POST", "/api/v1/schedules/nightly/resume-anyway", `{"reason":"x"}`, 409)
-	call("op-secret", "POST", "/api/v1/schedules/nightly/runs/9/stop", `{"reason":"x"}`, 409)
-	call("op-secret", "POST", "/api/v1/schedules/nope/run", `{"reason":"x"}`, 404)
+	call("op-secret-of-at-least-32-characters", "POST", "/api/v1/schedules/nightly/resume", `{"reason":"it is back"}`, 200)
+	call("op-secret-of-at-least-32-characters", "POST", "/api/v1/schedules/nightly/resume-anyway", `{"reason":"x"}`, 409)
+	call("op-secret-of-at-least-32-characters", "POST", "/api/v1/schedules/nightly/runs/9/stop", `{"reason":"x"}`, 409)
+	call("op-secret-of-at-least-32-characters", "POST", "/api/v1/schedules/nope/run", `{"reason":"x"}`, 404)
 }
 
 // The server was put back from a copy that was made while runs went on. When the agent connects, it sends the one again that it

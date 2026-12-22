@@ -1,0 +1,386 @@
+package server
+
+import (
+	"bufio"
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptrace"
+	"path/filepath"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+	"unsafe"
+
+	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
+)
+
+// The places' own rule, with a listener of 8: at most 4 that haven't shown who they are, 2 of one address, and one that has
+// shown who it is never goes.
+func TestPlaces(t *testing.T) {
+	inner, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var closed []string
+	p := newPlaces(inner, 8, func(from string) { closed = append(closed, from) }, func() {})
+	defer p.Close()
+	take := func() *placed {
+		t.Helper()
+		c, err := net.Dial("tcp", inner.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		got, err := p.Accept()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.(*placed)
+	}
+	gone := func(c *placed) bool {
+		c.Conn.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+		_, err := c.Conn.Read(make([]byte, 1))
+		return errors.Is(err, net.ErrClosed)
+	}
+	a, b := take(), take()
+	a.shown()
+	c := take()
+	d := take() // the third of this address that hasn't shown who it is: b, the oldest of them, goes
+	if !gone(b) || gone(a) || gone(c) || gone(d) || len(closed) != 1 {
+		t.Fatalf("after four: b gone %v, a gone %v, c gone %v, d gone %v, closed %v", gone(b), gone(a), gone(c), gone(d), closed)
+	}
+	c.shown()
+	d.shown()
+	for range 5 {
+		take().shown()
+	}
+	if p.all != 8 || len(p.asking) != 0 {
+		t.Fatalf("%d places taken, %d of them asking", p.all, len(p.asking))
+	}
+	a.Close()
+	if p.all != 7 {
+		t.Fatalf("%d places taken after one closed", p.all)
+	}
+}
+
+// Whoever has shown nothing doesn't keep a connection by leaving out the body that they announced.
+func TestNobodysBodyThatNeverComes(t *testing.T) {
+	defer func(d time.Duration) { bodyWait = d }(bodyWait)
+	bodyWait = 300 * time.Millisecond
+	pp := rolesPeople(t)
+	for _, path := range []string{"/api/v1/sign-in", "/api/v1/agents/a.example.com/pause"} {
+		t.Run(path, func(t *testing.T) {
+			conn, err := tls.Dial("tcp", strings.TrimPrefix(pp.base, "https://"), &tls.Config{ServerName: serverName, RootCAs: pp.c.Transport.(*http.Transport).TLSClientConfig.RootCAs})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: upkeep.example.com\r\nContent-Length: 20\r\n\r\n", path)
+			conn.SetReadDeadline(time.Now().Add(bodyWait + 5*time.Second))
+			if _, err := io.Copy(io.Discard, conn); err != nil {
+				t.Errorf("after %s the server still waits for the body of somebody it doesn't know: %v", bodyWait+5*time.Second, err)
+			}
+		})
+	}
+}
+
+// Whoever has shown nothing doesn't keep a connection of the page's own paths either, by a body that never comes.
+func TestNobodysBodyOnThePage(t *testing.T) {
+	defer func(d time.Duration) { bodyWait = d }(bodyWait)
+	bodyWait = 300 * time.Millisecond
+	pp := rolesPeople(t)
+	for _, path := range []string{"/", "/nothing-here"} {
+		t.Run(path, func(t *testing.T) {
+			conn, err := tls.Dial("tcp", strings.TrimPrefix(pp.base, "https://"), &tls.Config{ServerName: serverName, RootCAs: pp.c.Transport.(*http.Transport).TLSClientConfig.RootCAs})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: upkeep.example.com\r\nContent-Length: 20\r\n\r\n", path)
+			conn.SetReadDeadline(time.Now().Add(bodyWait + 5*time.Second))
+			if _, err := io.Copy(io.Discard, conn); err != nil {
+				t.Errorf("after %s the server still waits for the body of somebody it doesn't know: %v", bodyWait+5*time.Second, err)
+			}
+		})
+	}
+}
+
+// A follow by somebody who is signed in goes on past both time limits, which are for whoever has shown nothing.
+func TestFollowOutlastsTheTimeLimits(t *testing.T) {
+	defer func(b, w time.Duration) { bodyWait, writeWait = b, w }(bodyWait, writeWait)
+	bodyWait, writeWait = 200*time.Millisecond, 200*time.Millisecond
+	for name, http2 := range map[string]bool{"HTTP/1.1": false, "HTTP/2.0": true} {
+		t.Run(name, func(t *testing.T) { followOutlasts(t, name, http2) })
+	}
+}
+
+func followOutlasts(t *testing.T, name string, http2 bool) {
+	pp := newPeople(t, "a.example.com")
+	pp.c.Transport.(*http.Transport).ForceAttemptHTTP2 = http2
+	at := pp.clock().UnixMilli()
+	add := func(n uint64, text string) {
+		t.Helper()
+		ev := &upkeepv1.RunMsg{AtUnixMs: at, Msg: &upkeepv1.RunMsg_Event{Event: &upkeepv1.RunEvent{Text: text}}}
+		if _, err := pp.srv.store.Add("a.example.com", "patch-1", n, []*upkeepv1.RunMsg{ev}); err != nil {
+			t.Fatal(err)
+		}
+		pp.srv.news.tell("a.example.com", "patch-1")
+	}
+	time.AfterFunc(time.Second, func() { add(1, "started") }) // five times both limits: until then the server has nothing of the run
+	resp, _ := pp.signIn(map[string]any{"preferred_username": "kabs", "groups": []string{"staff"}}, nil, nil)
+	req, _ := http.NewRequest("GET", pp.base+"/api/v1/agents/a.example.com/runs/patch-1/messages?follow=1", nil)
+	req.Host = "upkeep.example.com"
+	req.AddCookie(cookie(resp, sessionCookie))
+	follow, err := pp.c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer follow.Body.Close()
+	if follow.Proto != name {
+		t.Fatalf("it went over %s", follow.Proto)
+	}
+	lines := bufio.NewScanner(follow.Body)
+	if !lines.Scan() || !strings.Contains(lines.Text(), "started") {
+		t.Fatalf("%d %s", follow.StatusCode, lines.Text())
+	}
+	time.Sleep(time.Second) // five times both limits
+	add(2, "more")
+	if !lines.Scan() || !strings.Contains(lines.Text(), "more") {
+		t.Fatalf("the follow ended with the time limits: %q %v", lines.Text(), lines.Err())
+	}
+}
+
+// Every answer of the people port says how a browser may treat it: the page's, the API's, and the errors of both.
+func TestHeadersOnEveryAnswer(t *testing.T) {
+	pp := newPeople(t, "a.example.com")
+	for _, c := range []struct {
+		what, method, path, token string
+		code                      int
+	}{
+		{"the page", "GET", "/", "", 200},
+		{"the API", "GET", "/api/v1/agents", "op-token-of-at-least-32-characters", 200},
+		{"the API without a sign-in", "GET", "/api/v1/agents", "", 401},
+		{"the API's own not found", "GET", "/api/v1/agents/x.example.com/runs", "op-token-of-at-least-32-characters", 404},
+		{"a sign-out, which sends the browser on", "POST", "/sign-out", "", 303},
+		{"a path that isn't there", "GET", "/other", "", 404},
+		{"a method that isn't there", "DELETE", "/api/v1/agents", "op-token-of-at-least-32-characters", 405},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			resp, _ := pp.get(c.method, c.path, c.token)
+			if resp.StatusCode != c.code {
+				t.Fatalf("%d, not %d", resp.StatusCode, c.code)
+			}
+			if resp.Header.Get("X-Content-Type-Options") != "nosniff" {
+				t.Error("no X-Content-Type-Options")
+			}
+			if !strings.Contains(resp.Header.Get("Content-Security-Policy"), "default-src 'none'") {
+				t.Error("no Content-Security-Policy")
+			}
+			if strings.HasPrefix(c.path, "/api/") && resp.Header.Get("Cache-Control") != "no-store" {
+				t.Errorf("the browser may keep it: Cache-Control %q", resp.Header.Get("Cache-Control"))
+			}
+		})
+	}
+}
+
+// Somebody who writes the client's secret itself where its file's path belongs is told so, without the secret: the
+// server's log and check-config's output have the error. A token in sha256 is treated like that already.
+func TestSecretInPlaceOfItsFile(t *testing.T) {
+	const secret = "not-a-path-but-the-secret"
+	for name, more := range map[string]string{
+		"sign-in":       "    client_secret_file: " + secret + "\n",
+		"second factor": "    second_factor: {client_id: b, client_secret_file: " + secret + "}\n",
+		"token":         "  tokens: [{name: ci, role: viewer, expires: \"2999-01-01\", sha256: " + secret + "}]\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := ParseConfig([]byte(withSignIn + more))
+			if err == nil {
+				t.Fatal("taken")
+			}
+			if strings.Contains(err.Error(), secret) {
+				t.Error("the error has the secret in it")
+			}
+		})
+	}
+}
+
+// The log says why somebody asked for a job, also when the agent didn't answer and may have started it.
+func TestReasonOfAnUnansweredRequest(t *testing.T) {
+	pp := newPeople(t, "a.example.com")
+	f, cut := pp.fake("a.example.com", false)
+	over := make(chan error, 1)
+	go func() { over <- pp.srv.Session(f) }()
+	f.give(t, hello("a.example.com"))
+	f.next(t) // the Welcome
+	ctx, leave := context.WithCancel(context.Background())
+	defer leave()
+	req, _ := http.NewRequestWithContext(ctx, "POST", pp.base+"/api/v1/agents/a.example.com/jobs/patch/run", strings.NewReader(`{"reason":"the-reason-given"}`))
+	req.Header.Set("Authorization", "Bearer op-token-of-at-least-32-characters")
+	asked := make(chan struct{})
+	go func() {
+		defer close(asked)
+		if resp, err := pp.c.Do(req); err == nil {
+			resp.Body.Close()
+		}
+	}()
+	for f.next(t).GetRequest() == nil { // the agent has it
+	}
+	leave()
+	<-asked
+	kept := false
+	for range 100 { // until the server has given up too
+		if all, _ := pp.srv.store.Entries(actPerson, "", 10); len(all) == 1 && all[0].Reason == "the-reason-given" {
+			kept = true
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !kept {
+		t.Error("the feed doesn't have it either")
+	}
+	cut()
+	<-over
+	if l := pp.logs.String(); !strings.Contains(l, "ci asks for POST") {
+		t.Errorf("the log doesn't say who asked:\n%s", l)
+	} else if !strings.Contains(l, "the-reason-given") {
+		t.Errorf("the log doesn't say why:\n%s", l)
+	}
+}
+
+// noState is a store that can't keep a schedule's state, as on a full disk.
+type noState struct{ Store }
+
+func (noState) SaveState(string, *schedState) error { return errors.New("the disk is full") }
+
+// A pause that can't be written down isn't said to be done, as it is for an agent's: the next start of the server wouldn't
+// know it.
+func TestPauseThatCannotBeKept(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		db, err := OpenStore(filepath.Join(t.TempDir(), DBFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		w := newSched(t, newFleet(), db)
+		sc := nightly()
+		w.put("admin", sc)
+		w.s.mu.Lock()
+		w.s.st = noState{db}
+		w.s.mu.Unlock()
+		said := w.s.pause(sc.Name, true, "kabs", "a freeze")
+		if st := w.status(sc.Name); said == nil || !strings.Contains(said.Error(), "so nothing changed: the disk is full") || st.Paused != nil {
+			t.Errorf("a pause on a full disk: %v, and the schedule has %+v", said, st.Paused)
+		}
+		w.s.mu.Lock()
+		w.s.state(sc.Name).Blocked = &Block{Run: 1}
+		w.s.mu.Unlock()
+		if err := w.s.resumeAnyway(sc.Name, "kabs", "it is well"); err == nil || w.status(sc.Name).Blocked == nil {
+			t.Errorf("the end of a block on a full disk: %v", err)
+		}
+		w.stop()
+		synctest.Wait()
+		w = newSched(t, newFleet(), db)
+		if st := w.status(sc.Name); said == nil && st.Paused == nil {
+			t.Error("the pause was said to be done, and the restarted server doesn't have it")
+		}
+		w.stop()
+		synctest.Wait()
+	})
+}
+
+// Strangers who hold as many connections to the page as they can don't keep out somebody with a token. Theirs go, the oldest
+// first, and the one that has shown who it is stays.
+func TestStrangersKeepNobodyOut(t *testing.T) {
+	pp := newPeople(t, "a.example.com")
+	if status, body := pp.ask("GET", "/api/v1/me", "", bearer("op-token-of-at-least-32-characters")); status != http.StatusOK {
+		t.Fatalf("%d %s", status, body)
+	}
+	at := strings.TrimPrefix(pp.base, "https://")
+	for range peoplePlaces + 10 {
+		c, err := net.Dial("tcp", at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+	}
+	other := &http.Client{Transport: pp.c.Transport.(*http.Transport).Clone(), Timeout: 5 * time.Second}
+	for name, c := range map[string]*http.Client{"the one that was there": pp.c, "a new one": other} {
+		req, _ := http.NewRequest("GET", pp.base+"/api/v1/me", nil)
+		req.Header.Set("Authorization", "Bearer op-token-of-at-least-32-characters")
+		req = req.WithContext(httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{GotConn: func(i httptrace.GotConnInfo) {
+			if c == pp.c && !i.Reused {
+				t.Error("the connection that had shown who it is has gone")
+			}
+		}}))
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		resp.Body.Close()
+	}
+	pp.expectLog("the people port closed a connection from 127.0.0.1: it hadn't shown who it is yet")
+	pp.srv.report()
+	pp.expectLog("the people port refused somebody who has shown no token and no session")
+}
+
+// A token that could be guessed is never taken, also when the config has its hash: the config can't tell.
+func TestShortToken(t *testing.T) {
+	pp := newPeople(t, "a.example.com")
+	short, long := strings.Repeat("x", shortToken-1), strings.Repeat("x", shortToken)
+	for _, s := range []string{short, long} {
+		pp.srv.cfg.People.Tokens = append(pp.srv.cfg.People.Tokens, Token{Name: fmt.Sprintf("t%d", len(s)), Role: "admin", SHA256: hexSum(s), Expires: "2999-01-01"})
+	}
+	if status, body := pp.ask("GET", "/api/v1/me", "", bearer(short)); status != http.StatusUnauthorized || !strings.Contains(body, "make one with upkeepctl token") {
+		t.Errorf("a short one: %d %s", status, body)
+	}
+	pp.expectLog("an API token of fewer than 32 characters")
+	if status, body := pp.ask("GET", "/api/v1/me", "", bearer(long)); status != http.StatusOK {
+		t.Errorf("a long one: %d %s", status, body)
+	}
+}
+
+// One token or person has only so many requests open at once, and another isn't held up by that.
+func TestOpenRequests(t *testing.T) {
+	pp := rolesPeople(t)
+	for range maxOpen {
+		if _, ok := pp.srv.requests.start("token:ci", maxOpen); !ok {
+			t.Fatal("refused")
+		}
+	}
+	if status, body := pp.ask("GET", "/api/v1/me", "", bearer("op-token-of-at-least-32-characters")); status != http.StatusTooManyRequests || !strings.Contains(body, "ci has 64 requests open") {
+		t.Errorf("one more: %d %s", status, body)
+	}
+	for range maxOpen + 1 { // each one's place is given back
+		if status, body := pp.ask("GET", "/api/v1/me", "", bearer("admin-token-of-at-least-32-characters")); status != http.StatusOK {
+			t.Fatalf("another token: %d %s", status, body)
+		}
+	}
+}
+
+// A megabyte of empty schedules is refused after as many as the server keeps, and doesn't become fifty megabytes first.
+func TestDocumentsMemory(t *testing.T) {
+	text := `{"schedules":[` + strings.Repeat(`{},`, apiDocument/3-10) + `{}]}`
+	var body struct {
+		Schedules scheduleList `json:"schedules"`
+	}
+	req, _ := http.NewRequest("POST", "/", strings.NewReader(text))
+	if err := document(req, &body); err == nil || !strings.Contains(err.Error(), "more than 500 schedules") {
+		t.Errorf("%d schedules, %v", len(body.Schedules), err)
+	}
+	if mb := cap(body.Schedules) * int(unsafe.Sizeof(Schedule{})) >> 20; mb > 1 {
+		t.Errorf("a request of 1 MB is %d MB of schedules", mb)
+	}
+	for text, want := range map[string]string{`{"schedules":[{"nme":"x"}]}`: `unknown field "nme"`, `{"schedules":{}}`: "aren't a list", `{"schedules":null}`: ""} {
+		body.Schedules = nil
+		req, _ := http.NewRequest("POST", "/", strings.NewReader(text))
+		if err := document(req, &body); (err == nil) != (want == "") || err != nil && !strings.Contains(err.Error(), want) || body.Schedules != nil && want == "" {
+			t.Errorf("%s: %v, %v", text, body.Schedules, err)
+		}
+	}
+}
