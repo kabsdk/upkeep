@@ -138,7 +138,7 @@ EOF
 docker exec -i "$name" sh -c 'cat >/etc/upkeep/server.yaml && chmod 0644 /etc/upkeep/server.yaml' <<EOF
 version: 1
 name: $host
-agents: [$host]
+agents: [$host, gone.test.example]
 EOF
 on upkeep-ca init /root/ca --key /root/ca.key >/dev/null || fail "upkeep-ca init"
 ca=/root/ca
@@ -176,6 +176,15 @@ runs_installed upkeep-server || fail "the server still runs the old program"
 until_ok "the agent didn't connect to the new server" 30 status_says '^Server:   connected since '
 [ "$(on systemctl is-enabled upkeep-agent upkeep-server | sort -u)" = enabled ] || fail "an upgrade disabled a service"
 
+# The people port, with a token that may quarantine.
+out=$(on upkeepctl token test --role admin --expires 2999-01-01 --out /root/token) || fail "no token: $out"
+{ printf 'people:\n  listen: ":8443"\n  tokens:\n'; sed -n '/^    - name:/,$p' <<<"$out"; } |
+	docker exec -i "$name" sh -c 'cat >>/etc/upkeep/server.yaml'
+on systemctl restart upkeep-server || fail "the server doesn't start with a people port: $(on journalctl -u upkeep-server --no-pager -n 5)"
+ctl() { docker exec -e UPKEEP_SERVER="https://$host:8443" -e UPKEEP_CA=/etc/upkeep/tls/ca.pem -e UPKEEP_TOKEN_FILE=/root/token "$name" upkeepctl "$@"; }
+until_ok "the people port doesn't answer" 30 ctl agents
+until_ok "the agent didn't connect to the server with a people port" 30 status_says '^Server:   connected since '
+
 # The server's database, as root: a copy while it runs, and back in its place. SQLite never runs as root.
 out=$(on upkeep-server backup /root/upkeep.db 2>&1) || fail "no backup while the server runs: $out"
 says "The copy is /root/upkeep.db" "$out" "a backup"
@@ -183,10 +192,15 @@ says "The copy is /root/upkeep.db" "$out" "a backup"
 if out=$(on upkeep-server restore /root/upkeep.db 2>&1); then fail "a restore while the server runs: $out"; fi
 says "the Upkeep server runs.*sudo systemctl stop upkeep-server" "$out" "a restore while the server runs"
 on systemctl is-active -q upkeep-server || fail "a restore that was refused stopped the server"
+out=$(ctl agent quarantine gone.test.example --reason "after the copy" 2>&1) || fail "no quarantine: $out"
 on kill -9 "$(pid upkeep-server)" # its log is still beside the database
 on systemctl stop upkeep-server
 out=$(on upkeep-server restore /root/upkeep.db 2>&1) || fail "no restore: $out"
 says "What was there before is /var/lib/upkeep-server/upkeep.db.old" "$out" "a restore"
+says "^As in the database that was here, gone.test.example is still quarantined.$" "$out" "a restore"
+says "^Agents that are quarantined now: gone.test.example. Paused: none.$" "$out" "a restore"
+says "^Then start the server: sudo systemctl start upkeep-server$" "$out" "a restore"
+[ -z "$(on find /var/lib/upkeep-server -name 'upkeep.db.*' ! -name upkeep.db.old)" ] || fail "a restore left something: $(on ls -la /var/lib/upkeep-server)"
 [ -z "$(on find /var/lib/upkeep-server ! -user upkeep-server)" ] || fail "root owns files in the server's directory: $(on ls -la /var/lib/upkeep-server)"
 # Root takes only a file that nobody else can swap, and whoever has the server's user gets nothing of root's.
 docker exec -u upkeep-server "$name" sh -c 'mv /var/lib/upkeep-server/upkeep.db.old /var/lib/upkeep-server/real; ln -s /root/upkeep.db /var/lib/upkeep-server/upkeep.db.old'
@@ -217,6 +231,10 @@ wait $! || true
 [ -z "$(on find /var/lib/upkeep-server ! -user upkeep-server)" ] || fail "root owns files in the server's directory: $(on ls -la /var/lib/upkeep-server)"
 on systemctl start upkeep-server
 until_ok "the agent doesn't come back to the restored server" 60 status_says '^Server:   connected since '
+out=$(ctl agents 2>&1) || fail "upkeepctl after a restore: $out"
+says "^gone.test.example +quarantined" "$out" "the agents after a restore"
+on sh -c "journalctl -u upkeep-server --no-pager | grep -q 'the first start since upkeep-server restore put back a copy'" ||
+	fail "the server's journal doesn't say that a copy was put back"
 ok "a backup while the server runs, and a restore"
 
 # A copy that the agent's own job made has that job's run without its end. The restored server hears the end from the agent, which
@@ -229,6 +247,7 @@ on rm -rf /var/lib/upkeep-server # as on a new machine
 out=$(on upkeep-server restore /root/nightly.db 2>&1) || fail "no restore on a machine whose server never ran: $out"
 [ "$(on stat -c '%U %a' /var/lib/upkeep-server)" = "upkeep-server 700" ] || fail "the data directory is $(on stat -c '%U %a' /var/lib/upkeep-server)"
 says "the last run began" "$out" "a restore on a new machine"
+says "isn't known, as there was no database here" "$out" "a restore on a new machine"
 on systemctl start upkeep-server
 until_ok "the agent doesn't come back to the new server" 60 status_says '^Server:   connected since '
 until_ok "the agent didn't send the run again that was going on when the copy was made" 20 on sh -c "journalctl -t upkeep-agent --no-pager | grep -q 'of backup-1.s messages, fewer than it had'"

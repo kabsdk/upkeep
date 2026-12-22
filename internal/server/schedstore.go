@@ -4,8 +4,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"slices"
+	"strings"
 	"sync"
 )
 
@@ -45,32 +47,57 @@ func (st *SQLStore) LoadSchedules() (Document, map[string]*schedState, []*SchedR
 	case err != nil:
 		return doc, nil, nil, err
 	default:
-		if err := json.Unmarshal([]byte(data), &doc.Schedules); err != nil {
-			return doc, nil, nil, err
+		if err := strictly(data, &doc.Schedules); err != nil {
+			return doc, nil, nil, fmt.Errorf("the schedules of revision %d: %w", doc.Revision, err)
 		}
 	}
-	states := map[string]*schedState{}
-	rows, err := st.db.Query(`SELECT name, state FROM schedule_states`)
+	for _, sc := range doc.Schedules { // a change was checked when it was made, and the file may be damaged or changed since
+		if wrong := sc.form(1, nil); len(wrong) > 0 {
+			return doc, nil, nil, fmt.Errorf("schedule %s of revision %d: %s", short(sc.Name), doc.Revision, wrong[0])
+		}
+	}
+	states, err := st.states()
 	if err != nil {
-		return doc, nil, nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var name, data string
-		s := &schedState{}
-		if err := rows.Scan(&name, &data); err != nil {
-			return doc, nil, nil, err
-		}
-		if err := json.Unmarshal([]byte(data), s); err != nil {
-			return doc, nil, nil, err
-		}
-		states[name] = s
-	}
-	if err := rows.Err(); err != nil {
 		return doc, nil, nil, err
 	}
 	going, err := st.schedRuns(`SELECT run FROM schedule_runs WHERE ended = 0 ORDER BY schedule, n`)
 	return doc, states, going, err
+}
+
+// states is what the store has of each schedule: its pause, its block and its run count.
+func (st *SQLStore) states() (map[string]*schedState, error) {
+	rows, err := st.db.Query(`SELECT name, state FROM schedule_states`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	states := map[string]*schedState{}
+	for rows.Next() {
+		var name, data string
+		s := &schedState{}
+		if err := rows.Scan(&name, &data); err != nil {
+			return nil, err
+		}
+		if err := strictly(data, s); err != nil {
+			return nil, fmt.Errorf("the state of schedule %s: %w", short(name), err)
+		}
+		states[name] = s
+	}
+	return states, rows.Err()
+}
+
+// strictly reads JSON that says who or what is held back, or what runs when. A key that this version doesn't know may be a newer one's
+// that matters, so it is an error, and so is a row that says nothing.
+func strictly(data string, v any) error {
+	d := json.NewDecoder(strings.NewReader(data))
+	d.DisallowUnknownFields()
+	if err := d.Decode(v); err != nil {
+		return err
+	}
+	if d.More() || strings.TrimSpace(data) == "null" {
+		return errors.New("it isn't what this version of the Upkeep server writes")
+	}
+	return nil
 }
 
 // SaveDocument keeps a new revision of the document, and the change that made it.

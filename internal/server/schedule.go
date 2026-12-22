@@ -145,71 +145,29 @@ func (w known) check(in []Schedule) ([]Schedule, []string) {
 		if len(problems) >= maxProblems {
 			return nil, append(problems[:maxProblems:maxProblems], "there may be more: put these right first")
 		}
-		if len(sc.Targets) > maxTargets || len(sc.Days) > len(weekdays) {
-			say(i, sc, "it has %d targets and %d days, and may have at most %d and %d", len(sc.Targets), len(sc.Days), maxTargets, len(weekdays))
-			continue
-		}
-		sc.Targets, sc.Days = slices.Clone(sc.Targets), slices.Clone(sc.Days)
-		switch {
-		case !scheduleName.MatchString(sc.Name):
-			say(i, sc, "name %q isn't one: a lower-case letter, then up to 62 lower-case letters, digits and hyphens", short(sc.Name))
-		case names[sc.Name]:
+		if names[sc.Name] && scheduleName.MatchString(sc.Name) {
 			say(i, sc, "another schedule has the name %s", sc.Name)
 		}
 		names[sc.Name] = true
-		if !jobName.MatchString(sc.Job) {
-			say(i, sc, "job %q isn't a job's name, such as patch", short(sc.Job))
-		}
-		if len(sc.Targets) == 0 {
-			say(i, sc, "targets has to list from 1 to %d agents and groups", maxTargets)
-		}
-		seen := map[string]bool{}
-		for _, t := range sc.Targets {
-			if len(problems) >= maxProblems {
-				break
-			}
-			if seen[t] {
-				say(i, sc, "targets has %s twice", short(t))
-			}
-			seen[t] = true
+		wrong := sc.form(maxProblems-len(problems), func(t string) string {
 			if g, ok := strings.CutPrefix(t, groupPrefix); ok {
-				if _, why := w.members(g); why != "" && groupName.MatchString(g) {
-					say(i, sc, "targets has group %s, and %s", g, why)
-				} else if !groupName.MatchString(g) {
-					say(i, sc, "targets has %q, which isn't a group's name", short(t))
+				if _, why := w.members(g); why != "" {
+					return fmt.Sprintf("targets has group %s, and %s", g, why)
 				}
 			} else if !w.listed(t) {
-				say(i, sc, "targets has %s, which isn't in the Upkeep server's list of agents; a group is group:NAME", short(t))
+				return fmt.Sprintf("targets has %s, which isn't in the Upkeep server's list of agents; a group is group:NAME", short(t))
 			}
+			return ""
+		})
+		for _, p := range wrong {
+			say(i, sc, "%s", p)
 		}
-		days := map[string]bool{}
-		for _, d := range sc.Days {
-			if !slices.Contains(weekdays, d) || days[d] {
-				say(i, sc, "days has %q: each day once, as mon, tue, wed, thu, fri, sat or sun", short(d))
-			}
-			days[d] = true
+		if sc.tooMany() {
+			continue
 		}
-		switch {
-		case (sc.At == "") == (sc.Window == ""):
-			say(i, sc, "it needs either at, an exact time such as 02:00, or window, such as 01:00-05:00")
-		case sc.At != "" && !clock.MatchString(sc.At):
-			say(i, sc, "at is %q, and has to be a time of day such as 02:00", short(sc.At))
-		case sc.Window != "" && !timeWindow.MatchString(sc.Window):
-			say(i, sc, "window is %q, and has to be two times of day such as 01:00-05:00", short(sc.Window))
-		case sc.Window != "" && sc.Window[:5] == sc.Window[6:]:
-			say(i, sc, "window %s starts when it ends", sc.Window)
-		}
-		switch {
-		case sc.AtOnce == 0:
+		sc.Targets, sc.Days = slices.Clone(sc.Targets), slices.Clone(sc.Days)
+		if sc.AtOnce == 0 {
 			sc.AtOnce = 1
-		case sc.AtOnce < 0 || sc.AtOnce > maxAtOnce:
-			say(i, sc, "at_once is %d, and has to be from 1 to %d", sc.AtOnce, maxAtOnce)
-		}
-		if sc.Wait != "" {
-			d, err := time.ParseDuration(sc.Wait)
-			if err != nil || d < 0 || d > maxWait {
-				say(i, sc, "wait is %q, and has to be a duration of at most %s, such as 10m", short(sc.Wait), maxWait)
-			}
 		}
 		if sc.StopOnFailure == nil {
 			stop := false
@@ -223,6 +181,74 @@ func (w known) check(in []Schedule) ([]Schedule, []string) {
 		out = append(out, sc)
 	}
 	return out, problems
+}
+
+// tooMany says whether the schedule has more targets or days than one may have.
+func (sc Schedule) tooMany() bool {
+	return len(sc.Targets) > maxTargets || len(sc.Days) > len(weekdays)
+}
+
+// form says what is wrong with a schedule by itself, whatever the agents are, and stops looking at targets after most problems.
+// target, if there is one, says what is wrong with a target of a good form, or "".
+func (sc Schedule) form(most int, target func(string) string) (wrong []string) {
+	say := func(format string, a ...any) { wrong = append(wrong, fmt.Sprintf(format, a...)) }
+	if sc.tooMany() {
+		say("it has %d targets and %d days, and may have at most %d and %d", len(sc.Targets), len(sc.Days), maxTargets, len(weekdays))
+		return wrong
+	}
+	if !scheduleName.MatchString(sc.Name) {
+		say("name %q isn't one: a lower-case letter, then up to 62 lower-case letters, digits and hyphens", short(sc.Name))
+	}
+	if !jobName.MatchString(sc.Job) {
+		say("job %q isn't a job's name, such as patch", short(sc.Job))
+	}
+	if len(sc.Targets) == 0 {
+		say("targets has to list from 1 to %d agents and groups", maxTargets)
+	}
+	seen := map[string]bool{}
+	for _, t := range sc.Targets {
+		if len(wrong) >= most {
+			break
+		}
+		if seen[t] {
+			say("targets has %s twice", short(t))
+		}
+		seen[t] = true
+		if g, ok := strings.CutPrefix(t, groupPrefix); ok && !groupName.MatchString(g) {
+			say("targets has %q, which isn't a group's name", short(t))
+		} else if target != nil {
+			if why := target(t); why != "" {
+				say("%s", why)
+			}
+		}
+	}
+	days := map[string]bool{}
+	for _, d := range sc.Days {
+		if !slices.Contains(weekdays, d) || days[d] {
+			say("days has %q: each day once, as mon, tue, wed, thu, fri, sat or sun", short(d))
+		}
+		days[d] = true
+	}
+	switch {
+	case (sc.At == "") == (sc.Window == ""):
+		say("it needs either at, an exact time such as 02:00, or window, such as 01:00-05:00")
+	case sc.At != "" && !clock.MatchString(sc.At):
+		say("at is %q, and has to be a time of day such as 02:00", short(sc.At))
+	case sc.Window != "" && !timeWindow.MatchString(sc.Window):
+		say("window is %q, and has to be two times of day such as 01:00-05:00", short(sc.Window))
+	case sc.Window != "" && sc.Window[:5] == sc.Window[6:]:
+		say("window %s starts when it ends", sc.Window)
+	}
+	if sc.AtOnce < 0 || sc.AtOnce > maxAtOnce {
+		say("at_once is %d, and has to be from 1 to %d", sc.AtOnce, maxAtOnce)
+	}
+	if sc.Wait != "" {
+		d, err := time.ParseDuration(sc.Wait)
+		if err != nil || d < 0 || d > maxWait {
+			say("wait is %q, and has to be a duration of at most %s, such as 10m", short(sc.Wait), maxWait)
+		}
+	}
+	return wrong
 }
 
 // wait is the schedule's wait between two agents.

@@ -1620,17 +1620,29 @@ safe don't depend on it.
   needs as much free space in `/var/lib/upkeep-server` as the database has, and as much
   again where `FILE` is.
 - `upkeep-server restore FILE` puts a copy in place, while the server is stopped, and keeps
-  what was there as `upkeep.db.old`.
+  what was there as `upkeep.db.old`. The server and a restore each lock the data directory,
+  so neither works beside the other. A restore that is cut off anywhere leaves a database that
+  the server starts with. A copy that is broken, cut short, from another format, or has
+  schedules or quarantines that this version doesn't understand, is refused, and nothing changes.
 - `-` as `FILE` is stdout or stdin. As root, both work on the database as the user
   `upkeep-server`, never as root. Root takes only a `FILE` in a directory that nobody
   else can write, such as `/root` or `/var/backups`; for any other, use `-`.
 - **To undo a restore,** put the old one back: `upkeep-server restore
   /var/lib/upkeep-server/upkeep.db.old`. What is in that directory, the server's user
   opens, and not root.
-- **After a restore,** what happened since the copy isn't there: runs that agents had handed
-  in, who was paused or quarantined, changes of the schedules, and which were blocked. So
-  an agent that was quarantined is let in again, and a schedule that a failure had blocked
-  starts again. The server's journal still has all of it, if it is kept on disk.
+- **After a restore, nothing starts by itself until somebody has looked.** Every schedule is
+  paused, by `upkeep-server restore` where no person had paused it, and each is resumed by a
+  person. Whoever was quarantined or paused in the database that was replaced still is, and so is
+  whoever was in the copy. A schedule that was blocked there says so in its pause's reason. The restore
+  says all that, the page's Activity has it, and so has the server's journal at its first start. If the
+  database that was there is gone or can't be read, nobody can know who was quarantined after the copy
+  was made, and the restore says that too: a revoked certificate stays revoked, as the CRL is a file.
+- What else happened since the copy isn't there: runs that agents had handed in, and changes of the
+  schedules. The server's journal still has all of it, if it is kept on disk.
+- **The server makes a new database only where none has been.** If `upkeep.db` is empty, or is gone and its
+  log, `upkeep.db.old` or half a backup is still there, it was lost: the server doesn't start, and says
+  so, as a new one would let in everybody who was quarantined. When it does make one, its journal says so. A data directory
+  that is empty altogether can't be told from a first start.
 - **A run that went on when the copy was made** has no end there, though its agent has handed
   it in since. At each connection the server says how many messages it has of each run
   without an end, and of each that a schedule waits for, as an `Ack`. An agent that has
@@ -1639,8 +1651,8 @@ safe don't depend on it.
   wrote its end for the server writes it when it starts, from the run's own record.
 - **On another machine:** install the server, with the same `name`, a certificate for it
   and the same list of agents; disable and stop the old one; back up there and restore
-  here, which makes the data directory if the server has never run; and point the name at
-  the new machine.
+  here, which makes the data directory if the server has never run; point the name at
+  the new machine; and resume the schedules.
 
 **The people port** serves HTTPS with the server's own certificate, or the one that
 `people.tls` names, TLS 1.3 alone, and never asks for a client certificate. Each request has `Authorization: Bearer`

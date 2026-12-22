@@ -1988,8 +1988,26 @@ Decided by Claude, 21 December 2026, as the owner asked.
 - **When and where to is not Upkeep's:** it makes a copy, and what backs up the machine takes it. A job on the server's
   machine can make one each night, and then a failure shows like any other job's.
 - **Whoever reads a copy reads all output of a year,** so only its owner can. It has no keys, no tokens and no sign-ins.
-- **A copy has no newer pauses, quarantines or schedules than the day it was made.** After a restore somebody has to look at those:
-  above all at an agent that was quarantined since.
+- **A copy has no newer pauses, quarantines or schedules than the day it was made,** and the server would start what is due and let everybody
+  in within a second of its start. So the restore settles the copy before it takes its place:
+  - It pauses every schedule, as `upkeep-server restore`, with what the copy has as the reason. A person's pause stays theirs. The cost is that
+    somebody resumes each schedule, also after a planned move, and that is the look at them that a restore needs.
+  - It carries over who is quarantined or paused in the database that it replaces, if that can be read, and never ends either: one that
+    had been ended since the copy is back. A block isn't carried over, as it names a run that the copy doesn't have. The pause's reason names it.
+  - If that database is gone or can't be read, no design could know of a quarantine since the copy. The restore says so, and to revoke
+    the certificates, which are files.
+  - The feed has an entry of it, and the server's first start puts that in its journal, the audit log, which a restore's own process
+    doesn't write to.
+- **The server makes a database only where none has been,** and tells that by the files in its data directory alone. An empty database is a
+  server that knows of no quarantine, so one that was lost has to be loud. `upkeep.db` is there at every moment of a restore: the old
+  one gets a second name, and the copy takes the first one in one step. A data directory that was wiped clean can't be told from a
+  first start, and the log line that says that a new one was made has to do: a mark elsewhere would be one more thing to keep and to move.
+- **The server and a restore lock the data directory,** the directory itself, so that no file is left. That the database isn't open is still
+  checked, for whatever else has it open.
+- **What the rows say is checked when they are read:** a schedule by the rules for a change, apart from its agents, which may have left
+  the list since; and a pause, a quarantine or a schedule's state with a key that this version doesn't know is an error. The server doesn't
+  start with one, and a restore refuses it. An older server takes a newer one's database as long as the format is the same, so a later version
+  that keeps something which matters for safety, and which an older one would pass over, raises the format.
 - **A run that went on when the copy was made is sent again.** A backup made by a nightly job always has one: its own. The agent
   had handed in the run's end and forgotten that there was anything to send, so the restored server would have waited for it for
   ever, and the schedule with it. So at each connection the server says what it has of the runs that it knows no end of. The agent
@@ -2003,6 +2021,8 @@ Decided by Claude, 21 December 2026, as the owner asked.
 - **The alert for the CA's end fires at 180 days,** and not at 30 like the others (added 22 December, after the security review).
   At 30 every certificate is already near its end too, as none outlives the CA, and the work is on every machine.
 - **Rejected:**
+  - A mark in the restored database, with which the server starts nothing until an operator ends it: one more state, with a request, a role
+    and a button, for what a pause does already. It would do nothing about who is quarantined.
   - A copy made by the server itself every night: one more setting, a second place that says what failed, and still nothing off
     the machine.
   - A dump as text, such as JSON: a second format to keep readable, for the same content.

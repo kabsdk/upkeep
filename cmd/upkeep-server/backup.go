@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/server"
@@ -181,7 +183,14 @@ func (as dataUser) do(what, file string, in io.Reader, out, stderr io.Writer) (s
 		if in != nil {
 			c.Stdin = struct{ io.Reader }{in} // exec gives it an *os.File as it is
 		}
-		c.Stdout, c.Stderr = out, struct{ io.Writer }{stderr}
+		says := &lines{w: stderr} // what that user says may have come from a database that somebody changed
+		defer says.end()
+		c.Stdout, c.Stderr = out, says
+		if what == "restore" { // else it is the copy itself
+			does := &lines{w: out}
+			defer does.end()
+			c.Stdout = does
+		}
 		c.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: as.uid, Gid: as.gid}, Setsid: true}
 		c.WaitDelay = time.Minute // for what is still in the pipes, and not for whoever holds one open
 		return "", c.Run()
@@ -189,17 +198,64 @@ func (as dataUser) do(what, file string, in io.Reader, out, stderr io.Writer) (s
 	if what == "backup" {
 		return server.Backup(dataDir, out)
 	}
-	has, kept, err := server.Restore(dataDir, in)
+	did, err := server.Restore(dataDir, in)
 	if err != nil {
 		return "", err
 	}
-	fmt.Fprintf(out, "Restored: %s.\n", has)
-	if kept {
+	fmt.Fprintf(out, "Restored: %s.\n", did.Has)
+	for _, s := range did.Said {
+		fmt.Fprintln(out, s)
+	}
+	if did.Kept {
 		fmt.Fprintf(out, "What was there before is %s.old. To put that back: sudo upkeep-server restore %[1]s.old\n",
 			filepath.Join(dataDir, server.DBFile))
 	}
-	fmt.Fprintln(out, "Start the server: sudo systemctl start upkeep-server")
+	fmt.Fprintln(out, "Then start the server: sudo systemctl start upkeep-server")
+	if did.Schedules > 0 {
+		fmt.Fprintln(out, "Look at each schedule, and resume it on the page or with: upkeepctl schedule resume NAME --reason TEXT")
+	}
 	return "", nil
+}
+
+// lines passes on what another process says, a line at a time, with a ? for each character that root's terminal would take for more
+// than text.
+type lines struct {
+	w    io.Writer
+	part []byte
+}
+
+func (l *lines) Write(p []byte) (int, error) {
+	l.part = append(l.part, p...)
+	for {
+		i := bytes.IndexByte(l.part, '\n')
+		if i < 0 && len(l.part) < 64<<10 {
+			return len(p), nil
+		} else if i < 0 {
+			i = len(l.part) - 1
+		}
+		if err := l.say(l.part[:i+1]); err != nil {
+			return 0, err
+		}
+		l.part = l.part[i+1:]
+	}
+}
+
+func (l *lines) say(b []byte) error {
+	_, err := l.w.Write(bytes.Map(func(r rune) rune {
+		if unicode.IsPrint(r) || r == '\n' {
+			return r
+		}
+		return '?'
+	}, b))
+	return err
+}
+
+// end passes on a last line without its end.
+func (l *lines) end() {
+	if len(l.part) > 0 {
+		l.say(append(l.part, '\n'))
+		l.part = nil
+	}
 }
 
 // writer keeps the error of the first write that failed.

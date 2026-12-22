@@ -255,7 +255,18 @@ func TestBackupCommand(t *testing.T) {
 	if out, _ := do(0, "", "restore", file); !strings.Contains(out, "What was there before is "+filepath.Join(dataDir, "upkeep.db.old")) || !strings.Contains(out, "systemctl start upkeep-server") {
 		t.Errorf("restore says %q", out)
 	}
-	do(0, string(good), "restore", "-")
+	if out, _ := do(0, string(good), "restore", "-"); !strings.HasSuffix(out, "\nThen start the server: sudo systemctl start upkeep-server\n") ||
+		!strings.Contains(out, "\nThe copy has no schedules.\nAgents that are quarantined now: none. Paused: none.\n") {
+		t.Errorf("restore says %q", out)
+	}
+	mine, err := server.Lock(dataDir) // as the server does while it runs
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, says := do(1, string(good), "restore", "-"); !strings.Contains(says, "nothing was restored: the Upkeep server runs") {
+		t.Errorf("while the server starts: %q", says)
+	}
+	mine.Close()
 	os.Remove(filepath.Join(dataDir, server.DBFile))
 	if _, says := do(1, "", "backup", file); !strings.Contains(says, "there is no backup: ") {
 		t.Errorf("without a database: %q", says)
@@ -288,4 +299,28 @@ func TestBackupCommand(t *testing.T) {
 	}
 	dataDir = filepath.Join(dir, "none")
 	do(1, "", "backup", file)
+}
+
+// What the server's user says to root's terminal is text, each line as it comes.
+func TestLines(t *testing.T) {
+	var b bytes.Buffer
+	l := &lines{w: &b}
+	for _, p := range []string{"Restored: 3 ru", "ns\nits format is \x1b[1mbold\u009b2J\u202e, caf\u00e9\r\n", "the ", "end\a"} {
+		if n, err := l.Write([]byte(p)); n != len(p) || err != nil {
+			t.Fatal(n, err)
+		}
+	}
+	if b.String() != "Restored: 3 runs\nits format is ?[1mbold?2J?, caf\u00e9?\n" {
+		t.Errorf("%q", b.String())
+	}
+	l.end()
+	l.end()
+	if !strings.HasSuffix(b.String(), "caf\u00e9?\nthe end?\n") {
+		t.Errorf("%q", b.String())
+	}
+	b.Reset()
+	l.Write(bytes.Repeat([]byte("x"), 70<<10)) // nobody waits for the end of such a line
+	if b.Len() < 64<<10 {
+		t.Errorf("%d bytes", b.Len())
+	}
 }

@@ -50,7 +50,7 @@ const usage = `Usage:
   upkeep-server backup FILE           write a copy of the server's database to FILE, or to stdout for -; the server may
                                       run meanwhile
   upkeep-server restore FILE          put such a copy in place of the database, which it keeps as upkeep.db.old; the
-                                      server has to be stopped
+                                      server has to be stopped. Every schedule is paused then, until somebody resumes it
   upkeep-server version               print the version
 `
 
@@ -145,11 +145,20 @@ func daemon(ctx context.Context, path string, files agentconfig.Files, log *slog
 	if err := checkDataDir(dataDir); err != nil {
 		return err
 	}
+	mine, err := server.Lock(dataDir)
+	if err != nil {
+		return err
+	}
+	defer mine.Close()
 	st, err := server.OpenStore(filepath.Join(dataDir, server.DBFile))
 	if err != nil {
 		return err
 	}
 	defer st.Close()
+	if st.Made {
+		log.Warn("the Upkeep server made a new, empty database: it knows of no schedule and no run, and of nobody who is paused or quarantined. "+
+			"If this server had one before, stop it, and put a copy back: sudo upkeep-server restore FILE", "file", filepath.Join(dataDir, server.DBFile))
+	}
 	s.UseStore(st)
 	s.UseMetricsFile(server.MetricsFile)
 	l, err := net.Listen("tcp", cfg.Listen)

@@ -52,7 +52,7 @@ func TestBackupAndRestore(t *testing.T) {
 		t.Errorf("left behind: %v", left)
 	}
 
-	if _, _, err := Restore(dir, bytes.NewReader(copied.Bytes())); !errors.Is(err, ErrServerRuns) {
+	if _, err := Restore(dir, bytes.NewReader(copied.Bytes())); !errors.Is(err, ErrServerRuns) {
 		t.Fatalf("a restore while the server runs: %v", err)
 	}
 	if _, found, err := st.Run("a.example.com", "patch-2"); err != nil || !found {
@@ -60,7 +60,7 @@ func TestBackupAndRestore(t *testing.T) {
 	}
 	st.Close()
 	for i, bad := range []string{"", "not a database at all, but long enough to be one", string(copied.Bytes()[:copied.Len()/2])} {
-		if _, _, err := Restore(dir, strings.NewReader(bad)); err == nil {
+		if _, err := Restore(dir, strings.NewReader(bad)); err == nil {
 			t.Errorf("copy %d, which isn't one, was restored", i)
 		}
 	}
@@ -70,8 +70,8 @@ func TestBackupAndRestore(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, kept, err := Restore(dir, bytes.NewReader(copied.Bytes())); err != nil || !kept {
-		t.Fatalf("Restore: %v, %v", kept, err)
+	if did, err := Restore(dir, bytes.NewReader(copied.Bytes())); err != nil || !did.Kept {
+		t.Fatalf("Restore: %v, %v", did.Kept, err)
 	}
 	fi, err := os.Stat(filepath.Join(dir, DBFile))
 	if err != nil || fi.Mode().Perm() != 0o600 {
@@ -95,15 +95,15 @@ func TestBackupAndRestore(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, DBFile), []byte("broken"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, kept, err := Restore(dir, bytes.NewReader(copied.Bytes())); err != nil || !kept {
-		t.Errorf("in place of a broken one: %v, %v", kept, err)
+	if did, err := Restore(dir, bytes.NewReader(copied.Bytes())); err != nil || !did.Kept {
+		t.Errorf("in place of a broken one: %v, %v", did.Kept, err)
 	}
 	if b, err := os.ReadFile(filepath.Join(dir, DBFile+".old")); err != nil || string(b) != "broken" {
 		t.Errorf("the broken one: %q, %v", b, err)
 	}
 	empty := t.TempDir()
-	if _, kept, err := Restore(empty, bytes.NewReader(copied.Bytes())); err != nil || kept {
-		t.Errorf("on a new server: %v, %v", kept, err)
+	if did, err := Restore(empty, bytes.NewReader(copied.Bytes())); err != nil || did.Kept {
+		t.Errorf("on a new server: %v, %v", did.Kept, err)
 	}
 	if _, err := Backup(t.TempDir(), &copied); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a backup of nothing: %v", err)

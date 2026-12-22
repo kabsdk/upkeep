@@ -42,6 +42,16 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 - **An agent looks every 30 seconds whether the server's certificate has expired,** and not only when it connects.
 - **The alert for the CA's end comes 180 days before,** and not 30, as a new CA has to go to every machine. Take the new `monitoring/alerts.yml`.
 - **A file that was left behind can't give a new key other permissions than its own.**
+- **After `upkeep-server restore`, every schedule is paused until somebody resumes it.** The server used to start what was due as soon as it
+  ran. Whoever was quarantined or paused in the database that is replaced still is, and the restore says who, and when it
+  can't know. The page's Activity and the server's journal have it too. If a script of yours restores, it has to resume the schedules.
+- **The server doesn't start with an empty or lost database as if it were new.** It says what is there and how to put a copy back. A restore that
+  is cut off leaves a database that it starts with. On a new server nothing changes: its journal says once that it made one.
+- **A copy that is cut short is refused,** and so are a schedule, a pause or a quarantine in the database that this version doesn't
+  understand: before, a schedule could start at another time than it said, and a quarantine could count as none.
+- **The server and a restore can't work on the database at the same time,** also not in the moment when the server starts.
+- **A schedule stays blocked when the runs that would end the block can't be read,** and the log says so.
+- **What `backup` and `restore` show to root is text only,** also what comes from the database.
 - **The agent no longer stops for good when `upkeep-connect` connects at a bad moment.** On a machine in a group, two parts of the
   agent could wait for each other for ever: no job went on, `upkeep status` and `upkeep abort` didn't answer, and the group waited if the
   machine had the lease. Only a restart of the agent ended it.

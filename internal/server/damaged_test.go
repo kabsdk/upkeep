@@ -50,7 +50,7 @@ func TestDamagedDatabaseInUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.Close()
-	_, _, err = Restore(dir, bytes.NewReader(copied))
+	_, err = Restore(dir, bytes.NewReader(copied))
 	if errors.Is(err, ErrServerRuns) {
 		return
 	}
@@ -103,16 +103,16 @@ func TestBadCopies(t *testing.T) {
 	before, _ := os.ReadFile(filepath.Join(dir, DBFile))
 	const size = 4096
 	for n := 0; n < len(good); n += size {
-		if _, _, err := Restore(dir, bytes.NewReader(good[:n])); err == nil {
+		if _, err := Restore(dir, bytes.NewReader(good[:n])); err == nil {
 			t.Errorf("a copy cut at %d was restored", n)
 		}
 		bad := slices.Clone(good)
 		clear(bad[n:min(n+size, len(bad))])
-		if _, _, err := Restore(dir, bytes.NewReader(bad)); err == nil {
+		if _, err := Restore(dir, bytes.NewReader(bad)); err == nil {
 			t.Errorf("a copy with page %d empty was restored", n/size+1)
 		}
 	}
-	if _, _, err := Restore(dir, io.MultiReader(bytes.NewReader(good), iotest.ErrReader(errors.New("the disk is full")))); err == nil {
+	if _, err := Restore(dir, io.MultiReader(bytes.NewReader(good), iotest.ErrReader(errors.New("the disk is full")))); err == nil {
 		t.Error("a copy that couldn't be read to its end was restored")
 	}
 	after, _ := os.ReadFile(filepath.Join(dir, DBFile))

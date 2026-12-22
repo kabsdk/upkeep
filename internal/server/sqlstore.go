@@ -4,7 +4,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
@@ -50,18 +53,27 @@ CREATE TABLE IF NOT EXISTS msgs (
 type SQLStore struct {
 	db   *sql.DB
 	look *sql.DB // only to read, for what may take a while: it holds up nobody who writes
+	Made bool    // OpenStore made it: there was no database, and nothing that one leaves
 }
 
-// OpenStore opens the database at path, and makes it if it isn't there.
+// OpenStore opens the database at path. It makes one only where none has been: an empty file, or none beside what a database leaves,
+// is one that was lost, and the server doesn't go on as a new one, which knows of nobody who is quarantined (decision 53).
 func OpenStore(path string) (*SQLStore, error) {
+	made, err := none(path)
+	if err != nil {
+		return nil, err
+	}
 	// FULL: what the server acknowledges is on the disk, and the agent may forget it (decision 42).
-	q := url.Values{"_pragma": {"journal_mode(WAL)", "synchronous(FULL)", "busy_timeout(5000)"}}
+	q := url.Values{"_pragma": {"journal_mode(WAL)", "synchronous(FULL)", "busy_timeout(5000)"}, "mode": {"rw"}}
+	if made {
+		q.Set("mode", "rwc")
+	}
 	db, err := sql.Open("sqlite", "file:"+path+"?"+q.Encode())
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1) // one writer; the server's reads are short
-	st := &SQLStore{db: db}
+	st := &SQLStore{db: db, Made: made}
 	if err := st.init(); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("the database %s: %w. If it is broken, put a copy back: sudo upkeep-server restore FILE", path, err)
@@ -73,6 +85,38 @@ func OpenStore(path string) (*SQLStore, error) {
 	}
 	st.look.SetMaxOpenConns(finders)
 	return st, nil
+}
+
+// none says whether there has never been a database at path, as far as its directory tells, and refuses one that was lost.
+func none(path string) (bool, error) {
+	const back = "Put a copy back: sudo upkeep-server restore FILE"
+	fi, err := os.Stat(path)
+	switch {
+	case err == nil && fi.Size() > 0:
+		return false, nil
+	case err == nil:
+		return false, fmt.Errorf("the database %s is empty, 0 bytes: what it had is lost, and the server doesn't start as a new one. %s. "+
+			"If this server has never run before, delete the file", path, back)
+	case !errors.Is(err, fs.ErrNotExist):
+		return false, err
+	}
+	all, err := os.ReadDir(filepath.Dir(path))
+	if err != nil {
+		return false, err
+	}
+	var left []string
+	for _, f := range all { // its log, what a restore kept or left, and what a backup that was killed left
+		copying, _ := filepath.Match("backup-*.tmp", f.Name())
+		if copying || strings.HasPrefix(f.Name(), filepath.Base(path)) {
+			left = append(left, f.Name())
+		}
+	}
+	if len(left) == 0 {
+		return true, nil
+	}
+	return false, fmt.Errorf("the database %s isn't there, and what one leaves is: %s. So it was lost, and the server doesn't start as a new "+
+		"one. %s. What an earlier restore replaced is %s.old, if that is there. For a new, empty database, move those files somewhere else",
+		path, strings.Join(left, ", "), back, path)
 }
 
 func (st *SQLStore) init() error {
@@ -93,7 +137,7 @@ func (st *SQLStore) init() error {
 		return err
 	case format != dbFormat:
 		return fmt.Errorf("its format is %s, and this server knows only %s: it is from another version of the Upkeep server",
-			format, dbFormat)
+			short(format), dbFormat)
 	}
 	return nil
 }

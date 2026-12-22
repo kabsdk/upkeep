@@ -179,7 +179,7 @@ func newScheduler(f fleet, st Store, log *slog.Logger, now func() time.Time, loc
 func (s *scheduler) start(ctx context.Context) error {
 	doc, states, runs, err := s.st.LoadSchedules()
 	if err != nil {
-		return fmt.Errorf("can't read the schedules: %w", err)
+		return fmt.Errorf("can't read the schedules: %w. If the database is broken, put a copy back: sudo upkeep-server restore FILE", err)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -771,7 +771,17 @@ func (s *scheduler) succeeded(agent, job, run string, marks bool) {
 			continue
 		}
 		n := len(st.Blocked.Failed)
-		st.Blocked.Failed = slices.DeleteFunc(st.Blocked.Failed, func(f Failure) bool { return f.Agent == agent && !s.before(agent, run, f.Run) })
+		st.Blocked.Failed = slices.DeleteFunc(st.Blocked.Failed, func(f Failure) bool {
+			if f.Agent != agent {
+				return false
+			}
+			older, err := s.before(agent, run, f.Run)
+			if err != nil {
+				s.log.Error(fmt.Sprintf("schedule %s stays blocked: %s succeeded on %s, but whether that was after %s failed can't be read",
+					sc.Name, run, agent, f.Run), "schedule", sc.Name, "agent", agent, "agent_run", run, "error", err)
+			}
+			return err == nil && !older
+		})
 		if len(st.Blocked.Failed) == n {
 			continue
 		}
@@ -786,10 +796,10 @@ func (s *scheduler) succeeded(agent, job, run string, marks bool) {
 }
 
 // before says whether an agent's run began before another one of it. Their numbers don't say: a rebuilt machine counts from 1 again.
-func (s *scheduler) before(agent, run, other string) bool {
+func (s *scheduler) before(agent, run, other string) (bool, error) {
 	a, hasA, errA := s.st.Run(agent, run)
 	b, hasB, errB := s.st.Run(agent, other)
-	return hasA && hasB && errA == nil && errB == nil && a.Started < b.Started
+	return hasA && hasB && a.Started < b.Started, errors.Join(errA, errB)
 }
 
 // put replaces the schedules, if they are still at revision base, and says what changed. With nothing changed, it makes no

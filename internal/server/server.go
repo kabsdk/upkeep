@@ -483,6 +483,12 @@ func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 	upkeepv1.RegisterUpkeepServer(g, s)
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
+	// A restore isn't in the unit's journal, which is the audit log. It left the feed's newest entry, and the first start after it says
+	// that in the log.
+	if last, err := s.store.Entries("", "", 1); err == nil && len(last) == 1 && last[0].By == RestoredBy && last[0].Text == putBack {
+		s.log.Warn(fmt.Sprintf("the first start since %s %s, on %s: %s", RestoredBy, putBack,
+			time.UnixMilli(last[0].At).In(s.loc).Format("2006-01-02 15:04"), last[0].Reason), "by", RestoredBy)
+	}
 	if err := s.startSchedules(ctx); err != nil {
 		return err
 	}
@@ -610,7 +616,7 @@ func (s *Server) startSchedules(ctx context.Context) error {
 	}
 	held, err := s.store.Held()
 	if err != nil {
-		return fmt.Errorf("can't read which agents are paused or quarantined: %w", err)
+		return fmt.Errorf("can't read which agents are paused or quarantined: %w. If the database is broken, put a copy back: sudo upkeep-server restore FILE", err)
 	}
 	s.mu.Lock()
 	s.held = held
@@ -650,14 +656,19 @@ func peerOf(ctx context.Context) (*x509.Certificate, string, error) {
 	return info.State.PeerCertificates[0], p.Addr.String(), nil
 }
 
-// short is what the server logs of text that an agent or a stranger says.
-func short(s string) string {
-	s = strings.Map(func(r rune) rune {
+// asText is what somebody else said, with a ? for what isn't shown as itself, such as a control character.
+func asText(s string) string {
+	return strings.Map(func(r rune) rune {
 		if unicode.IsPrint(r) {
 			return r
 		}
 		return '?'
 	}, s)
+}
+
+// short is what the server logs of text that an agent or a stranger says.
+func short(s string) string {
+	s = asText(s)
 	if r := []rune(s); len(r) > 64 {
 		return string(r[:64]) + "..."
 	}

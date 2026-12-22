@@ -1131,28 +1131,32 @@ $ sudo tee /etc/upkeep/sign-in.secret &gt;/dev/null</code></pre>
         timeout: 15m</code></pre>
     <p>A backup that fails doesn't stop its schedule, so the next night tries again. To hear of one, copy the rule <code>UpkeepNoSuccess</code>
       in the <a href="#metrics">alerts</a>, with <code>upkeep_job="backup-upkeep"</code> and 2 days instead of 14.</p>
-    <p id="restore"><b>Putting it back.</b> Do it outside the schedules' windows: the server starts what is due, and lets every agent in, as soon as it
-      runs.</p>
+    <p id="restore"><b>Putting it back.</b> No schedule starts by itself after it until you resume it:</p>
 <pre><code>$ sudo systemctl stop upkeep-server
 $ sudo upkeep-server restore /var/backups/upkeep.db</code></pre>
-    <p>What happened after the copy was made is gone from the server, though the agents keep their runs for 30 days. A run that was
-      going on when it was made is sent again by its agent. <b>Before you start the server, look at what people did since:</b> its journal
-      says it, if the machine still has it: <code>journalctl -u upkeep-server --since</code> the time of the copy, which
-      <code>restore</code> says by the last run in it.</p>
-    <ul>
-      <li>An agent that was quarantined after the copy is let in again. If somebody else may have its keys, revoke its certificates and
-        give the server the new CRL now: that is a file, and a restore doesn't change it.</li>
-      <li>One that was paused isn't any more, a schedule that was paused or blocked by a failure starts again, and changes of the schedules
-        are lost. Do them again as soon as the server runs.</li>
-    </ul>
-    <p>Then <code>sudo systemctl start upkeep-server</code>.</p>
+    <ol>
+      <li><b>Read what <code>restore</code> says.</b> Who was quarantined or paused in the database that was there still is. If that one was gone or
+        broken, it says that this isn't known. Then the server lets in an agent that was quarantined after the copy was made: if
+        somebody else may have its keys, revoke its certificates and give the server the new CRL before you start it. That is a file, and a restore
+        doesn't change it.</li>
+      <li><b>Start the server:</b> <code>sudo systemctl start upkeep-server</code>.</li>
+      <li><b>Look at each schedule, and resume it,</b> on the page or with <code>upkeepctl schedule resume NAME --reason TEXT</code>. Every one is
+        paused. Its reason says if a failure had blocked it. Changes of the schedules after the copy are lost: do them again first. The
+        server's journal has them, if the machine still has it: <code>journalctl -u upkeep-server --since</code> the time of the copy,
+        which <code>restore</code> says by the last run in it.</li>
+    </ol>
+    <p>What else happened after the copy was made is gone from the server, though the agents keep their runs for 30 days. A run that was
+      going on when it was made is sent again by its agent.</p>
     <p>What was there before is kept as <code>upkeep.db.old</code> beside it. To put that back, stop the server and run
       <code>sudo upkeep-server restore /var/lib/upkeep-server/upkeep.db.old</code>. Another restore replaces <code>upkeep.db.old</code>.
       Delete it once you don't need it any more: it has a year of output too, and nothing else deletes it.</p>
     <p><b>Moving the server.</b> Install the package on the new machine, with the same <code>name</code> and the same list of agents, and
       sign a certificate for it. On the old one, <code>sudo systemctl disable --now upkeep-server</code>, so that it doesn't start again
-      at the next boot, and back up. Restore on the new one, start the server there, and point the name at it. The agents find it
-      by themselves.</p>
+      at the next boot, and back up. Restore on the new one, start the server there, point the name at it, and resume the schedules. The
+      agents find it by themselves.</p>
+    <p><b>The server says that its database is empty or isn't there,</b> and doesn't start: it was lost, and a new one would know of nobody
+      who is quarantined. Put a copy back as above. To start over without one, move what is left in
+      <code>/var/lib/upkeep-server</code> somewhere else.</p>
   </div>
 </section>
 

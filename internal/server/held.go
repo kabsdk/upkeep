@@ -51,8 +51,12 @@ func (st *SQLStore) Held() (map[string]Held, error) {
 		if err := rows.Scan(&agent, &data); err != nil {
 			return nil, err
 		}
-		if err := json.Unmarshal([]byte(data), &h); err != nil {
-			return nil, fmt.Errorf("what holds %s back can't be read: %w", agent, err)
+		err := strictly(data, &h)
+		if err == nil && h == (Held{}) { // the store has no row for an agent that nothing holds back
+			err = errors.New("it says nothing that holds an agent back")
+		}
+		if err != nil {
+			return nil, fmt.Errorf("what holds %s back can't be read: %w", short(agent), err)
 		}
 		all[agent] = h
 	}
