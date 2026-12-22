@@ -989,7 +989,8 @@ is gone, and the checks that the role made are in Upkeep now.
 - **Everybody who takes a certificate checks it by the newest CRL** (added with the above).
   - `--install` compares the CRLs also when `ca.pem` is lost, and the running server keeps
     the CRL that it has when an older one, or one that leaves something out, is put in its
-    place. **Why:** an old copy of the folder would let a revoked machine in again. When the server
+    place, also when the CA was gone from `tls.ca` in between. **Why:** an old copy of the folder
+    would let a revoked machine in again. When the server
     starts it has nothing to compare with, so a restart takes what is there. Remembering the
     number would need one more file, which a restore from a backup would take back too.
   - A second CA whose CRL was forgotten is said by `check-config` and `certificates`. Until

@@ -139,6 +139,18 @@ func (ca *CA) TakesBack(had *CA) error {
 	return nil
 }
 
+// Newest is ca once it has taken the place of what was seen before it, and with it each CA that ca no longer has: what
+// TakesBack compares the next one with, so that a CA that comes back does so with no older CRL. It is no CA to trust.
+func (ca *CA) Newest(seen *CA) *CA {
+	all := slices.Clone(ca.all)
+	for _, b := range seen.all {
+		if !slices.ContainsFunc(ca.all, func(a *authority) bool { return a.cert.Equal(b.cert) }) {
+			all = append(all, b)
+		}
+	}
+	return &CA{all: all}
+}
+
 // leavesOut is how many certificates b revokes and a doesn't.
 func (a *authority) leavesOut(b *authority) int {
 	n := 0

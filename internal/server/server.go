@@ -80,6 +80,7 @@ type Server struct {
 
 	mu      sync.Mutex
 	ca      *identity.CA
+	seen    *identity.CA         // with the newest CRL of each CA since the start, also of one that went: only to compare with
 	started time.Time            // when New made it
 	gone    map[string]time.Time // when each agent's stream ended, since the server started
 	came    map[string]time.Time // when each agent first connected, since the server started
@@ -312,7 +313,7 @@ func New(cfg *Config, f agentconfig.Files, log *slog.Logger) (*Server, error) {
 		store: NewMemoryStore(), loc: time.Local, zone: zone.Name(), configs: map[string]*AgentConfig{}, said: map[string]string{},
 		marks: map[string]bool{}, metricsPoke: make(chan struct{}, 1), started: now(), gone: map[string]time.Time{}, noted: map[string]noted{}, asides: map[string]noted{},
 		came: map[string]time.Time{}, boots: map[string]string{}, finding: make(chan struct{}, finders), trying: make(chan struct{}, finders), peopleMost: peoplePlaces,
-		ca: l.ca, stamps: l.stamps, sessions: map[string]*session{}, statuses: map[string]*agentStatus{}, names: map[string]*name{}, lost: map[string]unanswered{}, asked: map[string]asked{},
+		ca: l.ca, seen: l.ca, stamps: l.stamps, sessions: map[string]*session{}, statuses: map[string]*agentStatus{}, names: map[string]*name{}, lost: map[string]unanswered{}, asked: map[string]asked{},
 		cert: tls.Certificate{Certificate: [][]byte{l.cert.Raw}, PrivateKey: l.key, Leaf: l.cert}, people: l.people}
 	for _, a := range cfg.Agents {
 		s.agents[a] = true
@@ -853,7 +854,7 @@ func (s *Server) watch(ctx context.Context) {
 
 func (s *Server) look() {
 	s.mu.Lock()
-	old := s.stamps
+	old, seen := s.stamps, s.seen
 	s.mu.Unlock()
 	var now [2]stamp
 	for i, path := range []string{s.cfg.TLS.CA, s.cfg.TLS.CRL} {
@@ -864,7 +865,7 @@ func (s *Server) look() {
 	if now != old {
 		ca, stamps, err := readCA(s.cfg, s.files)
 		if err == nil {
-			if err = ca.TakesBack(s.currentCA()); err != nil {
+			if err = ca.TakesBack(seen); err != nil {
 				err = fmt.Errorf("%w, so agents that were revoked would be let in again. Take the one that is up to date from the CA's "+
 					"folder; if this is meant, restart the server", err)
 			}
@@ -875,7 +876,7 @@ func (s *Server) look() {
 			s.mu.Unlock()
 			s.log.Error("the CA or the CRL changed, and can't be used; the server goes on with the ones it had", "error", err)
 		} else {
-			s.ca, s.stamps = ca, stamps
+			s.ca, s.seen, s.stamps = ca, ca.Newest(seen), stamps
 			s.mu.Unlock()
 			s.log.Info(fmt.Sprintf("read the CA and the CRL again; they revoke %s", count(ca.Revoked(), "certificate")), "revoked", ca.Revoked())
 		}

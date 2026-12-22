@@ -975,6 +975,26 @@ func TestCRLThatTakesBack(t *testing.T) {
 	if n := w.srv.currentCA().Revoked(); n != 2 {
 		t.Errorf("the server's CRL revokes %d", n)
 	}
+	// ca.pem loses the CA, whose certificates are then good for nothing, and gets it back with an older CRL.
+	other := identitytest.New("Upkeep CA 2")
+	w.write("ca.pem", identitytest.PEM(other.Cert))
+	w.write("crl.pem", other.Revoke())
+	w.srv.look()
+	c := w.cert("a.example.com")
+	if err := w.srv.good(c.Leaf, "a.example.com"); err == nil {
+		t.Error("a certificate of a CA that is gone is good")
+	}
+	w.write("ca.pem", identitytest.PEM(w.ca.Cert, other.Cert))
+	w.write("crl.pem", append(slices.Clone(older), other.Revoke()...))
+	w.srv.look()
+	if err := w.srv.good(cert.Leaf, "a.example.com"); err == nil {
+		t.Error("the CA came back with an older CRL, and the revoked certificate is good again")
+	}
+	w.write("crl.pem", append(w.ca.Revoke(cert.Leaf, b), other.Revoke()...))
+	revoked("once it came back with the newest")
+	if err := w.srv.good(c.Leaf, "a.example.com"); err != nil {
+		t.Errorf("one that isn't revoked: %v", err)
+	}
 }
 
 // A second CA in ca.pem whose CRL was forgotten: its agents aren't taken, so check-config says so.

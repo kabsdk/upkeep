@@ -829,7 +829,8 @@ what led to the reboot is gone. How every run ended is still in `/var/lib/upkeep
   change, looking every 30 seconds, and ends the stream of an agent whose
   certificate is revoked or has expired. A CRL that is older than the one it has,
   or that leaves out what that one revokes, doesn't take its place: the server
-  goes on with the newer one and logs an error. Only a restart takes the older one.
+  goes on with the newer one and logs an error. That holds also for a CA that was
+  taken out of `tls.ca` and comes back. Only a restart takes the older one.
   `upkeep-connect` looks every 30 seconds whether the server's certificate has
   expired, and ends the stream then. A newer stream under the same name ends
   the older one, which may be what a cut network left behind.

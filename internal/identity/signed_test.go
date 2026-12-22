@@ -141,6 +141,11 @@ func TestTakesBack(t *testing.T) {
 		t.Run(x.name, func(t *testing.T) { problem(t, x.now.TakesBack(had), x.want) })
 	}
 	problem(t, trust(t, first, ca).TakesBack(trust(t, nil, ca)), "")
+	// A CA that went and comes back is compared with the last CRL that it had.
+	seen := trust(t, other.Revoke(), other).Newest(had)
+	problem(t, trust(t, first, ca).TakesBack(seen), "has number 1, and is older than the one before it, number 2")
+	problem(t, trust(t, fourth, ca).TakesBack(seen), "")
+	problem(t, trust(t, second, ca).TakesBack(trust(t, fourth, ca).Newest(seen)), "has number 2, and is older than the one before it, number 4")
 }
 
 func TestCheckRevoked(t *testing.T) {
