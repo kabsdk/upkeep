@@ -209,7 +209,7 @@ func (m *memoryStore) Detail(runs []RunInfo) error {
 				continue
 			}
 			if n == 0 {
-				r.By = whoAsked(e.Event.GetBy(), m.asked[[2]string{r.Agent, r.Run}])
+				r.By = whoAsked(e.Event.GetBy(), m.askedFor([2]string{r.Agent, r.Run}))
 			}
 			if had := ended; ends(ended, e.Event.GetResult()) {
 				if ended = e.Event.GetResult(); ended != had {

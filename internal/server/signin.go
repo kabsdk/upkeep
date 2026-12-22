@@ -71,6 +71,9 @@ type signIn struct {
 	back     map[string]bool      // the states of the sign-ins that came back from the provider within pendingFor, and
 	order    []onTheWay           // the same, the first first
 
+	asked uint64              // how often the provider was asked who somebody is
+	roles map[string]lastRole // what it said, by its ID of them
+
 	asking chan struct{} // has one for each sign-in that asks the provider now
 }
 
@@ -86,7 +89,7 @@ func newSignIn(cfg *SignIn, secret, second string, log *slog.Logger, now func() 
 	key := make([]byte, 32)
 	rand.Read(key)
 	return &signIn{cfg: cfg, secret: secret, second: second, log: log, now: now, client: &http.Client{Timeout: providerWait}, key: key,
-		sessions: map[[32]byte]person{}, codes: map[[32]byte]cliCode{}, back: map[string]bool{}, asking: make(chan struct{}, atOnce)}
+		sessions: map[[32]byte]person{}, codes: map[[32]byte]cliCode{}, back: map[string]bool{}, roles: map[string]lastRole{}, asking: make(chan struct{}, atOnce)}
 }
 
 // first says whether a sign-in on its way comes back from the provider for the first time. Without that, somebody who isn't signed
@@ -400,6 +403,10 @@ func (in *signIn) done(w http.ResponseWriter, r *http.Request) {
 	case <-r.Context().Done():
 		return
 	}
+	in.mu.Lock()
+	in.asked++
+	turn := in.asked // an answer that was asked for earlier, and comes later, mustn't undo what the provider said since
+	in.mu.Unlock()
 	who, err := func() (signedIn, error) {
 		defer func() { <-in.asking }()
 		return in.exchange(r.Context(), q.Get("code"), o)
@@ -412,7 +419,13 @@ func (in *signIn) done(w http.ResponseWriter, r *http.Request) {
 	was, key, signedIn := in.session(r)
 	// What the provider says now goes for every session of this person: one with another role was for groups that they
 	// are no longer in. It goes whatever becomes of this sign-in.
+	const older = "the provider has said since that you have another role; sign in again"
 	in.mu.Lock()
+	if in.outdated(who.sub, who.role, turn) {
+		in.mu.Unlock()
+		refuse(older)
+		return
+	}
 	others, own := in.otherRoles(who.sub, who.role, key)
 	in.mu.Unlock()
 	if others > 0 {
@@ -455,6 +468,11 @@ func (in *signIn) done(w http.ResponseWriter, r *http.Request) {
 	now := in.now()
 	p := person{sub: who.sub, name: who.name, role: who.role, made: now, until: now.Add(sessionFor), strong: who.strong}
 	in.mu.Lock()
+	if in.outdated(who.sub, who.role, turn) {
+		in.mu.Unlock()
+		refuse(older)
+		return
+	}
 	if _, still := in.sessions[key]; o.second && !still && !own { // its own role's end is no end: the new session has the new role
 		in.mu.Unlock()
 		refuse("your session ended meanwhile; sign in again")
@@ -484,6 +502,25 @@ func (in *signIn) done(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: token, Path: "/", MaxAge: int(p.until.Sub(now).Seconds()), Secure: true,
 		HttpOnly: true, SameSite: http.SameSiteLaxMode})
 	http.Redirect(w, r, "/#"+o.to, http.StatusFound)
+}
+
+// outdated says whether the provider has given somebody another role since it was asked for this one, with in.mu held. If not, this one is the
+// last that it said. What it said is kept for as long as an earlier answer may still come.
+func (in *signIn) outdated(sub, role string, turn uint64) bool {
+	now := in.now()
+	maps.DeleteFunc(in.roles, func(_ string, r lastRole) bool { return now.Sub(r.at) > pendingFor })
+	if last, ok := in.roles[sub]; ok && last.turn > turn {
+		return last.role != role
+	}
+	in.roles[sub] = lastRole{role, turn, now}
+	return false
+}
+
+// lastRole is the role that the provider's groups gave somebody the last time, and when it was asked, by a count.
+type lastRole struct {
+	role string
+	turn uint64
+	at   time.Time
 }
 
 // saysEnded logs that a new session ended an older one, if it did.
@@ -654,7 +691,9 @@ var signedWith = []string{oidc.RS256, oidc.RS384, oidc.RS512, oidc.ES256, oidc.E
 func nameOf(claims map[string]any) string {
 	for _, k := range []string{"preferred_username", "email"} {
 		if s, ok := claims[k].(string); ok && named(s, 255) {
-			return short(s)
+			if s = strings.Join(strings.Fields(s), " "); s != "" { // nobody sees a space at the end, or two of them
+				return short(s)
+			}
 		}
 	}
 	return ""

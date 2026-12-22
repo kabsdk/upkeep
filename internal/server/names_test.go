@@ -4,9 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
 )
@@ -44,6 +47,16 @@ func TestNamesMeanOne(t *testing.T) {
 	} {
 		if got := pp.calledAs(x[0], x[1]); got != x[2] {
 			t.Errorf("%s, with the name %q at the provider, is %q and not %q", x[0], x[1], got, x[2])
+		}
+	}
+	for i, want := range []string{"bo", "bo (2)", "bo (3)", "bo (2)", "bo (3)"} { // at a provider whose IDs are numbers
+		if got := pp.calledAs([]string{"1", "2", "3", "2", "3"}[i], "bo"); got != want {
+			t.Errorf("the ID is short: %q and not %q", got, want)
+		}
+	}
+	for i, x := range [][2]string{{"eva berg", "eva berg"}, {"eva  berg ", "eva berg (55555551)"}, {"\uff45va berg", "\uff45va berg (55555552)"}, {"ＣＩ", "ＣＩ (signed in) (55555553)"}, {"ｒoot", "ｒoot (signed in) (55555554)"}} {
+		if got := pp.calledAs(fmt.Sprintf("5555555%d", i), x[0]); got != x[1] { // each looks like the first one, a token or root
+			t.Errorf("%q at the provider is %q and not %q", x[0], got, x[1])
 		}
 	}
 	long := strings.Repeat("9", 255)
@@ -101,7 +114,7 @@ func TestAgentDoesNotNameWhoAsked(t *testing.T) {
 			}
 		}
 		for _, x := range [][2]string{{"patch-2", "kabs"}, {"patch-7", "kabs"}, {"patch-8", "kabs"}, {"patch-8", "ann"}} {
-			if err := st.Asked("a.example.com", x[0], x[1]); err != nil {
+			if err := st.Asked("a.example.com", x[0], x[1], at, 0); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -209,7 +222,7 @@ func TestWhoAskedIsNoted(t *testing.T) {
 	}
 	starts := func(run string) func(uint64) {
 		return func(seq uint64) {
-			sess.asking.answers <- &upkeepv1.Answer{Seq: seq, LastSeq: seq, Job: "patch", Run: run}
+			sess.asking.answers <- &upkeepv1.Answer{Seq: seq, LastSeq: seq, Job: "patch", Run: run, StartedMs: at}
 		}
 	}
 	is := func(run, want string) {
@@ -277,4 +290,73 @@ func TestWhoAskedIsNoted(t *testing.T) {
 	first("patch-1", "the Upkeep server, for kabs")
 	is("patch-1.1", "the Upkeep server, for kabs")
 	is("patch-1", "the agent, which says: the Upkeep server, for kabs")
+
+	// An agent answers with a run that the server had before it asked. That one didn't come of it.
+	pp.wait(time.Minute)
+	first("patch-9", "the Upkeep server, for kabs")
+	pp.wait(time.Minute)
+	if err := ask(t.Context(), "kabs", starts("patch-9")); err != nil {
+		t.Fatal(err)
+	}
+	is("patch-9", "the agent, which says: the Upkeep server, for kabs")
+
+	// An older agent doesn't say when the run began, so only its first message tells whether it is the one that the server knows already.
+	pp.wait(time.Minute)
+	first("patch-10", "root")
+	pp.wait(time.Minute)
+	if err := ask(t.Context(), "kabs", func(seq uint64) {
+		sess.asking.answers <- &upkeepv1.Answer{Seq: seq, LastSeq: seq, Job: "patch", Run: "patch-10"}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	at += 1000
+	first("patch-10", "the Upkeep server, for kabs") // of a machine that was rebuilt
+	is("patch-10", "the Upkeep server, for kabs")
+	is("patch-10.1", "root")
+
+	// The machine is restored from a backup before the run's first message came, and root's next run has the same name.
+	pp.wait(time.Minute)
+	if err := ask(t.Context(), "kabs", starts("patch-11")); err != nil {
+		t.Fatal(err)
+	}
+	at += 1000
+	first("patch-11", "the Upkeep server, for kabs") // which the agent only says
+	is("patch-11", "the agent, which says: the Upkeep server, for kabs")
+}
+
+// An answer of the provider that was asked for before another one, and comes after it, doesn't bring back the role that it took away.
+func TestOlderAnswerOfTheProvider(t *testing.T) {
+	pp := newPeople(t, "a.example.com")
+	as := func(group string) map[string]any {
+		return map[string]any{"preferred_username": "kabs", "groups": []string{group}}
+	}
+	meanwhile := func(group string) (then *http.Cookie) {
+		pp.p.mu.Lock()
+		pp.p.token = func(claims map[string]any) string { // the provider has made up its mind, and is slow to say so
+			pp.p.mu.Lock()
+			pp.p.token = nil
+			pp.p.mu.Unlock()
+			resp, _ := pp.signIn(as(group), nil, nil)
+			then = cookie(resp, sessionCookie)
+			return pp.p.sign(claims)
+		}
+		pp.p.mu.Unlock()
+		resp, body := pp.signIn(as("ops"), nil, nil)
+		if same := group == "ops"; same != (cookie(resp, sessionCookie) != nil) || same == strings.Contains(body, "sign in again") {
+			t.Errorf("an operator's older answer, after one of %s: %d %s", group, resp.StatusCode, body)
+		}
+		return then
+	}
+	for _, group := range []string{"staff", "ops"} {
+		s := meanwhile(group)
+		if s == nil {
+			t.Fatalf("%s: no session of the newer answer", group)
+		}
+		if resp, body := pp.get("GET", "/api/v1/me", "", s); resp.StatusCode != http.StatusOK {
+			t.Errorf("%s: the older answer ended the newer one's session: %s", group, body)
+		}
+	}
+	if s := meanwhile("former"); s != nil {
+		t.Error("a session without a role")
+	}
 }

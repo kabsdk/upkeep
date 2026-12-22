@@ -81,7 +81,7 @@ func (st *SQLStore) Restored(agent, run string, first uint64, msgs []*upkeepv1.R
 	if _, err := tx.Exec(`INSERT INTO born (agent, run, at, seen) SELECT agent, ?, at, seen FROM born WHERE agent = ? AND run = ?`, run, agent, old); err != nil {
 		return "", err
 	}
-	if _, err := tx.Exec(`INSERT INTO asked (agent, run, by) SELECT agent, ?, by FROM asked WHERE agent = ? AND run = ?`, run, agent, old); err != nil {
+	if _, err := tx.Exec(`INSERT INTO asked (agent, run, by, at) SELECT agent, ?, by, at FROM asked WHERE agent = ? AND run = ?`, run, agent, old); err != nil {
 		return "", err
 	}
 	return old, tx.Commit()
@@ -275,7 +275,7 @@ func (s *Server) forget(ctx context.Context) {
 	}
 }
 
-func (m *memoryStore) Born(agent, run string, at, _ int64, sure bool) (old string, err error) {
+func (m *memoryStore) Born(agent, run string, at, now int64, sure bool) (old string, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k := [2]string{agent, run}
@@ -297,6 +297,10 @@ func (m *memoryStore) Born(agent, run string, at, _ int64, sure bool) (old strin
 		delete(m.runs, k)
 		m.asked[[2]string{agent, old}] = m.asked[k]
 		delete(m.asked, k)
+		m.when[[2]string{agent, old}] = was
+	}
+	if was != at || len(msgs) == 0 {
+		m.seen[k] = now
 	}
 	m.when[k] = at
 	return old, nil

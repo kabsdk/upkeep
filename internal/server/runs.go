@@ -52,8 +52,9 @@ type Store interface {
 	AllRuns(limit int) ([]RunInfo, error)
 	// Detail fills in who asked for each of the runs, how it ended, its steps and its lease. Each has its agent.
 	Detail(runs []RunInfo) error
-	// Asked notes that the server asked for an agent's run, for whoever by names. Detail goes by it.
-	Asked(agent, run, by string) error
+	// Asked notes that the server asked for an agent's run, for whoever by names, and when the run began by the agent's clock. Not for one that
+	// the server had heard of before since, when it asked. Detail goes by it.
+	Asked(agent, run, by string, at, since int64) error
 	// Person says whether a name in the record is this person's, by the provider's ID of them, or nobody's yet. With take it is theirs
 	// from then on.
 	Person(name, sub string, take bool) (mine bool, err error)
@@ -164,20 +165,22 @@ type unanswered struct {
 
 // asked is the last request that an agent got, and for whom: more than one if its answer was lost and somebody else asked again.
 type asked struct {
-	job string
-	by  []string
-	run string // which it became, once the server knows
+	job   string
+	by    []string
+	since int64  // when, in Unix milliseconds; the first time, if it was asked again
+	run   string // which it became, once the server knows
+	at    int64  // when that began, by the agent's clock
 }
 
-// noteAsked keeps for whom the server asked for a run of an agent, if it is the one that its last request became: by the answer, or by the run's
-// first message, which may come before the answer or without it.
-func (s *Server) noteAsked(agent, run, says string) {
+// noteAsked keeps for whom the server asked for a run of an agent, which began at at by the agent's clock, if it is the one that its last
+// request became: by the answer, or by the run's first message, which may come before the answer or without it.
+func (s *Server) noteAsked(agent, run, says string, at int64) {
 	s.mu.Lock()
 	q := s.asked[agent]
 	by, through := strings.CutPrefix(says, throughServer)
-	mine := q.job != "" && q.job == jobOf(run) && (says == "" || (q.run == run || q.run == "") && through && slices.Contains(q.by, by))
+	mine := q.job != "" && q.job == jobOf(run) && (says == "" || (q.run == "" || q.run == run && q.at == at) && through && slices.Contains(q.by, by))
 	if mine {
-		q.run = run
+		q.run, q.at = run, at
 		s.asked[agent] = q
 	}
 	s.mu.Unlock()
@@ -185,7 +188,7 @@ func (s *Server) noteAsked(agent, run, says string) {
 		return
 	}
 	for _, by := range q.by {
-		if err := s.store.Asked(agent, run, by); err != nil {
+		if err := s.store.Asked(agent, run, by, at, q.since); err != nil {
 			s.log.Warn(fmt.Sprintf("can't note that %s's %s was for %s, so the page says that the agent says so", agent, run, by), "agent", agent,
 				"run", run, "by", by, "error", err)
 		}
@@ -231,9 +234,9 @@ func (s *Server) Ask(ctx context.Context, agent, job, by, reason string) (string
 	}
 	again := s.unanswered(agent, job, sess.asking.last)
 	s.mu.Lock()
-	whom := asked{job: job, by: []string{by}}
+	whom := asked{job: job, by: []string{by}, since: s.now().UnixMilli()}
 	if was := s.asked[agent]; again && was.job == job {
-		whom.by, whom.run = append(whom.by, was.by...), was.run
+		whom.by, whom.since, whom.run, whom.at = append(whom.by, was.by...), was.since, was.run, was.at
 	}
 	s.asked[agent] = whom
 	s.mu.Unlock()
@@ -277,8 +280,8 @@ func (s *Server) Ask(ctx context.Context, agent, job, by, reason string) (string
 				if err := s.born(agent, a.GetRun(), a.GetStartedMs(), false); err != nil {
 					return "", fmt.Errorf("%s started %s, and the Upkeep server can't store it: %w", agent, a.GetRun(), err)
 				}
+				s.noteAsked(agent, a.GetRun(), "", a.GetStartedMs()) // of an older agent, by the run's first message
 			}
-			s.noteAsked(agent, a.GetRun(), "")
 			s.log.Info(fmt.Sprintf("%s started %s, for %s", agent, a.GetRun(), by), "agent", agent, "run", a.GetRun(), "by", by,
 				"reason", reason)
 			return a.GetRun(), nil
@@ -431,7 +434,7 @@ func (s *Server) stored(sess *session, r *upkeepv1.RunMsgs) error {
 		err = s.putAside(sess.name, r.GetRun(), func() (string, error) { return s.store.Restored(sess.name, r.GetRun(), r.GetFirst(), r.GetMsgs()) })
 	}
 	if by := r.GetMsgs()[0].GetEvent().GetBy(); err == nil && r.GetFirst() == 1 && by != "" { // before anybody can read who asked
-		s.noteAsked(sess.name, r.GetRun(), by)
+		s.noteAsked(sess.name, r.GetRun(), by, began)
 	}
 	if err == nil {
 		upto, err = s.keep(sess.name, r)
@@ -513,16 +516,17 @@ func (n *news) tell(agent, run string) {
 type memoryStore struct {
 	mu     sync.Mutex
 	runs   map[[2]string][]*upkeepv1.RunMsg
-	when   map[[2]string]int64    // when they were born
-	asked  map[[2]string][]string // for whom the server asked for them
-	people map[string]string      // whose each name is
+	when   map[[2]string]int64     // when they were born
+	seen   map[[2]string]int64     // when the server first heard of them
+	asked  map[[2]string][]askedAt // for whom the server asked for them
+	people map[string]string       // whose each name is
 	memorySchedules
 }
 
 // NewMemoryStore keeps the runs' messages until the server stops.
 func NewMemoryStore() Store {
 	return &memoryStore{runs: map[[2]string][]*upkeepv1.RunMsg{}, when: map[[2]string]int64{},
-		asked: map[[2]string][]string{}, people: map[string]string{}}
+		seen: map[[2]string]int64{}, asked: map[[2]string][]askedAt{}, people: map[string]string{}}
 }
 
 func (m *memoryStore) Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg) (uint64, error) {

@@ -322,7 +322,7 @@ func New(cfg *Config, f agentconfig.Files, log *slog.Logger) (*Server, error) {
 		s.in = newSignIn(cfg.People.SignIn, l.secret, l.secret2, log, now)
 		s.in.tokens, s.in.names = map[string]bool{}, s.store
 		for _, t := range cfg.People.Tokens {
-			s.in.tokens[strings.ToLower(t.Name)] = true
+			s.in.tokens[alike(t.Name)] = true
 		}
 	}
 	if l.people != nil {
