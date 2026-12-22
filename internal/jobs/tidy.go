@@ -46,11 +46,7 @@ func (e *Engine) deleteOld(ctx context.Context, now time.Time) {
 func (e *Engine) ours(id runner.RunID) bool {
 	data, err := os.ReadFile(e.runFile(id))
 	if err == nil {
-		var r struct {
-			ID runner.RunID `json:"run"`
-		}
-		// One that can't be read is this run's: another version of the agent wrote it, or a crash cut it off.
-		return json.Unmarshal(data, &r) != nil || r.ID == id || r.ID == (runner.RunID{})
+		return !copied(id, data)
 	}
 	if !errors.Is(err, fs.ErrNotExist) {
 		return false
@@ -60,6 +56,21 @@ func (e *Engine) ours(id runner.RunID) bool {
 	}
 	files, err := os.ReadDir(e.commands.Dir(id))
 	return err == nil && len(files) == 0
+}
+
+// copied says whether a run.json in the folder of a run is another one's. One that can't be read is this run's: another version of the agent
+// wrote it, or a crash cut it off.
+func copied(id runner.RunID, data []byte) bool {
+	var r struct {
+		ID runner.RunID `json:"run"`
+	}
+	return json.Unmarshal(data, &r) == nil && r.ID != id && r.ID != (runner.RunID{})
+}
+
+// aside says whether somebody put a copy of a run into a folder with this run's name, such as keep-backup-1. Nothing goes by that.
+func (e *Engine) aside(id runner.RunID) bool {
+	data, err := os.ReadFile(e.runFile(id))
+	return err == nil && copied(id, data)
 }
 
 // old are the runs in whose folders nothing has changed for as long as the config says, which is since they ended. Of

@@ -1568,7 +1568,8 @@ with its output, live while it runs. It changes nothing yet.
   - **A session's role is what the provider last said.** Added on 22 December 2026, after the security review. When the provider confirms the
     same person with another role, or none, at a sign-in or a second factor in any browser, their sessions with the older role end,
     `upkeepctl`'s too. Before, the server went on for up to 12 hours with a role that it had just been told was gone. Somebody who doesn't
-    sign in again keeps their role until the session ends; a restart of the server ends it at once.
+    sign in again keeps their role until the session ends; a restart of the server ends it at once. An answer of the provider that was asked for
+    before another one, and comes after it with another role, is refused.
   - **A request is looked at again once its body is there.** The body has ten seconds. Before, a change could be held open and done
     under the name of somebody who had signed out since.
   - **Another site can't end a session** by sending the browser to `/sign-in`, where a provider that remembers the person would have
@@ -2235,8 +2236,11 @@ groups became one, a member of each could have a lease, and both could go down. 
 where a person had to see to it.
 
 - **`lease.json` says who said yes.** When the agent starts and a member of its group isn't among them, the machine isn't sure of its
-  lease, as after a boot: it says no to everybody, and asks for it again. A run that has started nothing with it waits for the answer. One
-  in the middle of its steps goes on until it hears a no, and is Blocked then.
+  lease, as after a boot: it says no to everybody, and asks for it again. A run that has started nothing with it waits for the answer. In
+  the middle of its steps, what is running goes on, and nothing more begins, a reboot above all, before the others have answered. A no blocks
+  it. Without an answer it goes on after a minute, as after a boot in time: an Upkeep server that is down, or a new member whose agent isn't
+  there yet, mustn't keep a machine out of service. Two groups that become one in the middle of a run in each, while the server is down, is
+  the case that is left, and the guide says to change a group while nobody has the lease.
 - **The lease keeps its ID, and the yes of the others counts.** The machine hasn't booted, so nobody can have had the lease since, and those
   that said yes have noted this one. A new ID would have a run with the lease wait for members that have nothing new to say.
 - **One that was taken out and is put back is asked too.** It may have let go of its note meanwhile.
@@ -2257,11 +2261,14 @@ The log, Activity and a schedule's changes say who did something, by name. The n
 one, and where somebody may be called `root`. And who asked for a run was only what its agent said.
 
 - **A name is one person's for good.** The first who signs in with it and has a role gets it, and the database keeps the provider's ID, `sub`,
-  with it, which a copy of the database has too. It opens nothing. Another person with that name is "ann (2222aaaa)", with the beginning of their ID. Capital letters make no difference.
+  with it, which a copy of the database has too. It opens nothing. Another person with that name is "ann (2222aaaa)", with the beginning of their
+  ID. Names that look the same count as the same: capital letters, spaces, and the other characters that Unicode has for a letter make no
+  difference. Letters of two alphabets that look alike do.
 - **A name that means something else gets " (signed in)":** an API token's, `root`, "… as root", "schedule …" and what the server says of itself.
   So does one that ends in a bracket, or somebody could take the name that another was given. A token can't be called `root`.
 - **The server notes whom it asked for,** with the run that came of it: by the agent's answer, or by the run's first message if the answer was lost.
-  Where an agent says that a run came through the server and it didn't, the page says "the agent, which says: …".
+  Where an agent says that a run came through the server and it didn't, the page says "the agent, which says: …". The note goes for the run
+  that began at that moment: a machine that is rebuilt or restored may give the name to another one.
 - **What root started on the machine is the agent's to say,** as before: `root`, or "kabs as root".
 - **What isn't noted is shown as the agent's word,** never as the server's: a run that the server asked for after the copy that was put back, or
   while its answer was lost and the server restarted. The runs from before this version keep what they had.

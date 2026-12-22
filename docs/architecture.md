@@ -1063,8 +1063,11 @@ their services, and make their users.
 - A config that the new version can't use doesn't fail the package, which says
   what is wrong. The agent doesn't run then, so in a group nobody goes down.
 - `upkeep-agent` can't be removed while the command of a job runs: nothing would
-  write down how it ended. It is refused too when systemd doesn't say whether one runs. The agent is
-  stopped first, so that no job begins meanwhile, and started again if the removal is refused then.
+  write down how it ended. Nor in the middle of a run, as between two tries of a check, or while the
+  machine has its group's lease: no other member gets that before this agent says that it is over. It is
+  refused too when systemd doesn't say whether a command runs. The agent is stopped first, so that no job
+  begins meanwhile, and started again if the removal is refused then. An agent that is stopped already can be removed: whoever
+  stopped it knows.
 - Removing one leaves `/etc/upkeep`, `/var/lib/upkeep`, `/var/lib/upkeep-server`
   and the users, also when it is purged.
 - A unit in `/etc/systemd/system` is used in place of a package's, and the
@@ -1440,7 +1443,8 @@ whether it still has it.
 - **If a member has the lease all the same** when another comes in, its agent asks that
   one too ([decision 58](decisions.md)). If the new member has no lease, the run goes on,
   and nobody notices. If it has the lease of the group that it was in, as when two groups
-  become one, neither is sure of its own any more. A run that has started nothing with it
+  become one, neither is sure of its own any more. A run waits up to a minute for the others' word
+  before its next command or reboot, and goes on if nobody says no. One that has started nothing with it
   is Deferred. One in the middle of its steps is Blocked before its next command, because
   two members of one group are down: look at both, and run `sudo upkeep unblock` on each.
 - **A new member:** its agent first, then its name in `members`. From then on it has to

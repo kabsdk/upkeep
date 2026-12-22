@@ -298,6 +298,45 @@ func TestOldRunsAfterAWrongClock(t *testing.T) {
 	})
 }
 
+// Somebody kept copies of a run beside the runs. They aren't runs: they don't block the agent when agent.json is gone, and don't
+// keep the server from starting the job.
+func TestCopiesAreNoRuns(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMachine(t)
+		m.up()
+		m.cmds.exits["patch"] = []int{1}
+		m.start("patch")
+		m.Wait()
+		id, err := m.Unblock("root", here)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.Wait()
+		if r := m.read(id); r.Result != Succeeded {
+			t.Fatalf("not unblocked: %s: %s", r.Result, r.reason())
+		}
+		m.start("backup")
+		m.Wait()
+		m.down()
+		for _, x := range [][2]string{{"patch-1", "keep-patch-1"}, {"backup-1", "backup-9"}} {
+			if err := os.CopyFS(filepath.Join(m.cmds.spool, x[1]), os.DirFS(filepath.Join(m.cmds.spool, x[0]))); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Remove(filepath.Join(m.dir, "agent.json")); err != nil {
+			t.Fatal(err)
+		}
+		m.up()
+		defer m.down()
+		if b := m.agent.blocked(); b != nil {
+			t.Errorf("a copy blocks the agent: %+v", b)
+		}
+		if r, err := m.lastChange("backup"); err != nil || r == nil || r.ID.Number != 1 {
+			t.Errorf("the last run of backup that counts: %+v, %v", r, err)
+		}
+	})
+}
+
 // Only a run's own folder is deleted. Somebody may have put notes there, or a copy of a run after a bad night.
 func TestCleanUpLeavesOtherFolders(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

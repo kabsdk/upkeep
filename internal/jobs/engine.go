@@ -222,6 +222,9 @@ func (e *Engine) recall() error {
 		id := runner.RunID{Job: job}
 		var r *Run
 		for _, id.Number = range runs[job] {
+			if e.aside(id) {
+				continue
+			}
 			// Without run.json it is no run's folder, or the disk was full when the run was to begin: unless a command of it
 			// has files there, and then it was a run, and nobody knows how far it came.
 			if r, err = e.load(id); !errors.Is(err, fs.ErrNotExist) {
@@ -237,6 +240,7 @@ func (e *Engine) recall() error {
 		}
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
+		case err == nil && r == nil: // nothing but copies
 		case job == lease.JobByHand && (err != nil || r.Result == "" && e.agent.Current != nil): // it ran nothing but checks
 		case err != nil:
 			e.agent.block(current{RunID: id}, "agent.json is gone, and this run can't be read: "+err.Error(), time.Now())
@@ -761,6 +765,12 @@ func (e *Engine) resume() error {
 	r.group = e.inGroup(r)
 	if l := e.lease.View().Mine; r.Guard == GuardLease && (l == nil || l.Run != id) {
 		r.Guard = "" // it hadn't asked for the lease yet
+	}
+	// Its group has changed while it had the lease (decision 58). What was running goes on, and nothing more begins before the others have had
+	// their say: the answers take a moment, and the next command, or the reboot, wouldn't wait for them.
+	if e.lease.View().Again && r.BootID == e.bootID && r.Hand == "" && r.group.gone != nil && r.Confirm == "" &&
+		r.Held && r.Step >= r.Plan.LeaseFrom && r.leased() {
+		r.Confirm = ConfirmMay
 	}
 	r.back = time.Now()
 	if step := r.Plan.Steps[r.Step].Name; r.Result == "" {

@@ -106,8 +106,10 @@ func (e *Engine) lastChange(job string) (*Run, error) {
 		return nil, err
 	}
 	for _, n := range runs[job] {
-		r, err := e.load(runner.RunID{Job: job, Number: n})
+		id := runner.RunID{Job: job, Number: n}
+		r, err := e.load(id)
 		switch {
+		case err != nil && e.aside(id):
 		case errors.Is(err, fs.ErrNotExist): // a folder that isn't a run's
 		case err != nil:
 			return nil, err

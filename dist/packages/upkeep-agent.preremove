@@ -1,6 +1,7 @@
 #!/bin/sh
 # Before upkeep-agent is removed, and not before an upgrade: rpm says 0 then, and dpkg remove. Not while the command of a
-# job runs: the agent's program writes down how it ended, and without that the agent, installed again, would be blocked.
+# job runs: the agent's program writes down how it ended, and without that the agent, installed again, would be blocked. Nor in the
+# middle of a run, or while this machine has its group's lease: no other member gets that before this agent says that it is over.
 case "$1" in
 0 | remove) ;;
 *) exit 0 ;;
@@ -31,6 +32,13 @@ if [ -d /run/systemd/system ]; then
 	esac
 	commands || { again; refuse "systemd doesn't say whether a job is running" "$unsure"; }
 	[ -z "$running" ] || { again; refuse "a job is running: $(echo $running)" "$busy"; }
+	# One that didn't run can't carry on, and whoever removes it knows that: see the documentation, Retiring a machine.
+	case "$was" in active | activating)
+		! grep -qs '^  "current":' /var/lib/upkeep/agent.json || { again; refuse "a job's run hasn't ended" "$busy"; }
+		! grep -qs '^  "mine":' /var/lib/upkeep/lease.json || { again; refuse "this machine has its group's lease, and no other member gets it before it is over" \
+			"See for what: sudo upkeep lease. To end it: sudo upkeep unblock if a run blocked the machine, or sudo upkeep lease release"; }
+		;;
+	esac
 fi
 systemctl disable --now upkeep-agent.service upkeep-connect.service || :
 exit 0

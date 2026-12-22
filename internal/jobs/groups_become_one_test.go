@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
+	"github.com/kabsdk/upkeep/internal/lease"
+	"github.com/kabsdk/upkeep/internal/runner"
 )
 
 // regroup stops a member's agent, and starts it with other members in its group block; with none, the group's own.
@@ -157,7 +159,8 @@ func TestThirdComesWhileAJobHasTheLease(t *testing.T) {
 }
 
 // A machine has the lease when its agent is replaced by one that writes down who said yes: its lease.json doesn't say. It
-// asks again, as after a boot, and has the lease again once every member has answered. The run goes on meanwhile.
+// asks again, as after a boot, and has the lease again once every member has answered. The run waits for them
+// before its next command.
 func TestLeaseFromBeforeYesWasWrittenDown(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n := newGroup(t, 2)
@@ -240,6 +243,75 @@ func TestTwoPairsBecomeOneGroupByHand(t *testing.T) {
 		two.Wait()
 		if r := two.read(id); r.Result != Succeeded {
 			t.Errorf("afterwards: %s: %s", r.Result, r.reason())
+		}
+	})
+}
+
+// Two pairs become one group while both agents are stopped, and the command that each was running ends meanwhile. Neither goes on to the next one, or
+// to its reboot, before it has asked the others, however long an answer takes.
+func TestTwoPairsBecomeOneGroupWithSlowAnswers(t *testing.T) {
+	for _, slow := range []time.Duration{10 * time.Millisecond, 5 * time.Second, 25 * time.Second} {
+		synctest.Test(t, func(t *testing.T) {
+			n := newGroup(t, 4)
+			defer n.down()
+			whole := n.all[0].cfg.Group
+			for i, m := range n.all {
+				pair := i / 2 * 2
+				regroup(m, whole, n.all[pair].name, n.all[pair+1].name)
+			}
+			one, three := n.all[0], n.all[2]
+			var ran [2]string
+			var ids [2]runner.RunID
+			for i, m := range []*member{one, three} {
+				m.cmds.takes = time.Minute
+				m.cmds.exits["patch"] = []int{10}
+				ids[i] = m.start("k3s")
+			}
+			time.Sleep(210 * time.Second) // each drains
+			for i, m := range []*member{one, three} {
+				m.has("for k3s #1")
+				m.down()
+				m.cfg.Group = whole
+				ran[i] = m.cmds.steps()
+			}
+			time.Sleep(2 * time.Minute)
+			n.set(func(n *network) { n.how = func(lease.Message) []time.Duration { return []time.Duration{slow} } })
+			for _, m := range []*member{one, three} {
+				m.cmds.set(func(c *fakeCommands) { c.takes = time.Second })
+				m.up()
+			}
+			regroup(n.all[1], whole)
+			regroup(n.all[3], whole)
+			one.Wait()
+			three.Wait()
+			for i, m := range []*member{one, three} {
+				if r := m.read(ids[i]); r.Result != Blocked || m.cmds.steps() != ran[i] || m.cmds.reboots > 0 {
+					t.Errorf("answers after %s: %s: %s: %s\nit ran %s, and before %s, and was asked to reboot %d times", slow, m.name, r.Result, r.reason(), m.cmds.steps(), ran[i], m.cmds.reboots)
+				}
+			}
+		})
+	}
+}
+
+// A new member never answers, as its agent isn't there yet. The run waits a minute for it, and ends well: only the next one needs its yes.
+func TestNewMemberIsSilent(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := newGroup(t, 3)
+		defer n.down()
+		whole := n.all[0].cfg.Group
+		one, two, three := n.all[0], n.all[1], n.all[2]
+		three.down()
+		regroup(one, whole, one.name, two.name)
+		regroup(two, whole, one.name, two.name)
+		one.cmds.takes = time.Minute
+		id := one.start("k3s")
+		time.Sleep(210 * time.Second) // it drains
+		one.has("for k3s #1")
+		regroup(one, whole)
+		regroup(two, whole)
+		one.Wait()
+		if r := one.read(id); r.Result != Succeeded {
+			t.Errorf("%s: %s\nit ran %s", r.Result, r.reason(), one.cmds.steps())
 		}
 	})
 }

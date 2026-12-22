@@ -792,8 +792,9 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
       it from running. The package says what is wrong, though <code>dnf -q</code> hides that, and the agent shows as lost. It starts by itself once the file is repaired.</li>
     <li><b>Removing keeps</b> <code>/etc/upkeep</code>, <code>/var/lib/upkeep</code>, <code>/var/lib/upkeep-server</code>
       and the users, also with <code>apt purge</code>: they hold the machine's keys, and whether it is blocked and who has
-      its group's lease. While a job's command
-      runs, or if systemd doesn't say whether one does, the agent can't be removed. For a machine that goes for good, see <a href="#retire">Retiring a machine</a>.</li>
+      its group's lease. In the middle of
+      a run, while the machine has its group's lease, or if systemd doesn't say whether a job's command runs, the agent can't be removed, and
+      the package says what to do. Stop the agent first if it has to go all the same. For a machine that goes for good, see <a href="#retire">Retiring a machine</a>.</li>
     <li><b>Units that you installed by hand,</b> <code>/etc/systemd/system/upkeep-*.service</code>, are used in place of
       the packages', and stay as they are when Upkeep is upgraded. Remove them, then
       <code>sudo systemctl daemon-reload</code>, and restart the services.</li>

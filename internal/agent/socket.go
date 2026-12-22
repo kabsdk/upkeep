@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"os"
@@ -271,7 +272,10 @@ func (s *server) caller(conn *net.UnixConn) (string, error) {
 	if cred.Uid != s.root {
 		return fmt.Sprintf("uid %d", cred.Uid), fmt.Errorf("only root may ask, and this is user ID %d", cred.Uid)
 	}
-	login, _ := os.ReadFile(fmt.Sprintf("/proc/%d/loginuid", cred.Pid))
+	login, err := os.ReadFile(fmt.Sprintf("/proc/%d/loginuid", cred.Pid))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) { // not a kernel without it, or a program that has ended
+		s.log.Warn("can't tell who logged in and asks as root, so the record only says root: "+err.Error(), "error", err)
+	}
 	return asRoot(strings.TrimSpace(string(login))), nil
 }
 

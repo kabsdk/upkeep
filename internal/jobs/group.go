@@ -35,8 +35,8 @@ type Confirm string
 
 // The values of Confirm.
 const (
-	// The machine was back in time: the run goes on. An Upkeep server that is down mustn't keep a patched machine out of
-	// service.
+	// The machine was back in time, or only its group has changed: the run goes on. An Upkeep server that is down mustn't keep a patched
+	// machine out of service.
 	ConfirmMay Confirm = "may"
 	// It was away for long, or its clock is behind, so it may be a restored one: the agent is blocked.
 	ConfirmMust Confirm = "must"
@@ -80,6 +80,9 @@ func (r *Run) guards(now time.Time) bool {
 	case r.Running && r.begun:
 		return false
 	case r.Held && r.Confirm != "":
+		if r.Running {
+			r.takeBack()
+		}
 		r.Guard = GuardBoot
 		return true
 	case r.unsure():

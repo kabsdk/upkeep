@@ -130,6 +130,9 @@ jobs:
   slow:
     steps:
       - {name: sleep, run: [/usr/bin/sleep, "15"]}
+  waits:
+    steps:
+      - {name: check, lease: true, run: [/usr/bin/test, -e, /root/well], timeout: 5s, retry: {every: 20s, for: 5m}}
   backup:
     steps:
       - {name: backup, run: [/usr/bin/upkeep-server, backup, /root/nightly.db]}
@@ -331,6 +334,12 @@ until_ok "the slow job doesn't start" 15 status_says '^Running:  slow #1'
 if out=$(on "${remove[@]}" upkeep-agent 2>&1); then fail "the agent was removed while a job runs: $out"; fi
 says 'not removed, as a job is running: upkeep-slow-1-01.service' "$out" "removing it while a job runs"
 until_ok "the job didn't go on after its agent wasn't removed" 40 status_says '^slow  *#1  .*  succeeded'
+docker exec -d "$name" upkeep run waits
+until_ok "the check of the job that waits doesn't fail" 15 on sh -c 'ls /var/lib/upkeep/runs/waits-1/*.exit'
+if out=$(on "${remove[@]}" upkeep-agent 2>&1); then fail "the agent was removed between two tries of a check: $out"; fi
+says "not removed, as a job's run hasn't ended" "$out" "removing it between two tries of a check"
+on touch /root/well
+until_ok "the job that waits didn't go on" 60 status_says '^waits  *#1  .*  succeeded'
 on "${remove[@]}" upkeep-agent upkeep-server >/dev/null 2>&1 || fail "removing them failed"
 for u in upkeep-agent upkeep-connect upkeep-server; do
 	[ "$(on systemctl is-active $u 2>&1 || true)" = inactive ] || fail "$u still runs"
