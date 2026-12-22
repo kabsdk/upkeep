@@ -27,6 +27,6 @@ if ! systemctl is-active -q upkeep-agent.service; then
 	if why=$(upkeep-agent check-config 2>&1); then # it isn't the config
 		why=$(journalctl -t upkeep-agent _UID=0 -n 5 -o cat --no-pager)
 	fi
-	echo "$why" >&2
+	printf '%s\n' "$why" >&2 # as it is: the echo of Debian's sh would read codes such as \n in it
 fi
 exit 0

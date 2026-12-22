@@ -4,6 +4,14 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+- **An agent that stands still is started again.** It tells systemd that it goes on, and after 10 minutes without that systemd ends it
+  and starts it again. A command that is running carries on.
+- **The services may do less.** The agent gives up what it has no need of, `upkeep-connect` can't see `/etc/upkeep` or `/var/lib/upkeep`
+  and gets at most 256 MB of memory, and the server at most half of the machine's. None leaves a core dump. The commands of jobs
+  have none of these limits. If you have units of your own in `/etc/systemd/system`, take the new lines over.
+- **Removing `upkeep-agent` can no longer lose a job that has just begun,** and is refused if systemd doesn't say whether one runs.
+- **An image with Upkeep's packages in it starts nothing at its first boot,** on Debian and Ubuntu too.
+- **`make` builds only what is in the commit:** a `go.work` or a `vendor` folder no longer puts other code into the programs.
 - **The agent no longer stops for good when `upkeep-connect` connects at a bad moment.** On a machine in a group, two parts of the
   agent could wait for each other for ever: no job went on, `upkeep status` and `upkeep abort` didn't answer, and the group waited if the
   machine had the lease. Only a restart of the agent ended it.

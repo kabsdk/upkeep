@@ -45,6 +45,10 @@ SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallErrorNumber=EPERM
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# It uses 20 MB with 13 agents. One that grows without end is started again, and the machine goes on.
+MemoryMax=50%
+# Its memory has its key and the sessions of whoever is signed in.
+LimitCORE=0
 
 [Install]
 WantedBy=multi-user.target

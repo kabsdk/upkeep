@@ -6,6 +6,9 @@ export CGO_ENABLED ?= 0
 # The Go version that go.mod names, also where a newer one is installed: the one that make vulns has looked at. auto is for
 # the tools that need a newer one for themselves, such as nfpm.
 export GOTOOLCHAIN := go$(shell sed -n 's/^go //p' go.mod)+auto
+# Only what is in the commit and in go.sum: no go.work, here or in a folder above, and no vendor folder takes a dependency's place.
+export GOWORK := off
+export GOFLAGS := -mod=readonly
 GO          ?= go
 STATICCHECK ?= $(shell command -v staticcheck 2>/dev/null || ls $(HOME)/go/bin/staticcheck 2>/dev/null)
 DOCS_PORT   ?= 8088

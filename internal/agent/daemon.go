@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -133,9 +134,14 @@ func Daemon(ctx context.Context, log *slog.Logger) error {
 		log.Warn(why, "why", why)
 	}
 	log.Info("the agent is ready", "agent", r.Config.AgentName, "version", version.Version)
-	if err := ready(os.Getenv); err != nil {
+	if err := notify(os.Getenv, "READY=1"); err != nil {
 		return err
 	}
+	go alive(ctx, os.Getenv, func() { // each part's lock, as whoever waits for one does
+		e.State()
+		w.Connection()
+		o.waiting()
+	}, log)
 	s := &server{engine: e, hub: h, log: log, changed: changes(files, program, helper, w.changed), connection: w.Connection}
 	err = s.serve(ctx, l)
 	log.Info("the agent stops")
@@ -224,8 +230,30 @@ func changes(files []file, program os.FileInfo, path string, more func() string)
 	}
 }
 
-// ready tells systemd that the service has started.
-func ready(getenv func(string) string) error {
+// alive tells systemd every so often that the agent goes on, if the service has a WatchdogSec=: look has to come back each time,
+// or systemd ends the agent, whose journal then has where each part of it stood, and starts it again.
+func alive(ctx context.Context, getenv func(string) string, look func(), log *slog.Logger) {
+	us, err := strconv.ParseInt(getenv("WATCHDOG_USEC"), 10, 64)
+	if err != nil || us <= 0 {
+		return
+	}
+	t := time.NewTicker(time.Duration(us) * time.Microsecond / 4)
+	defer t.Stop()
+	for {
+		look()
+		if err := notify(getenv, "WATCHDOG=1"); err != nil {
+			log.Warn("can't tell systemd that the agent goes on; it ends the agent if that lasts", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// notify tells systemd something about the service, if systemd started it.
+func notify(getenv func(string) string, what string) error {
 	path := getenv("NOTIFY_SOCKET")
 	if path == "" { // systemd didn't start it
 		return nil
@@ -235,7 +263,7 @@ func ready(getenv func(string) string) error {
 		return err
 	}
 	defer conn.Close()
-	_, err = conn.Write([]byte("READY=1"))
+	_, err = conn.Write([]byte(what))
 	return err
 }
 

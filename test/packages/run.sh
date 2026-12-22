@@ -44,7 +44,7 @@ other_needrestart() { # one with other text, about which dpkg would ask, and fai
 
 # Two versions of the packages, whose programs say which they are.
 for v in 0.0.1 0.0.2; do
-	CGO_ENABLED=0 go build -trimpath -ldflags "-X github.com/kabsdk/upkeep/internal/version.Version=$v" -o "$work/bin-$v/" ./cmd/...
+	CGO_ENABLED=0 GOWORK=off GOFLAGS=-mod=readonly go build -trimpath -ldflags "-X github.com/kabsdk/upkeep/internal/version.Version=$v" -o "$work/bin-$v/" ./cmd/...
 	BIN=$work/bin-$v OUT=$work/$v PACKAGE_VERSION=$v UNCOMMITTED=yes bash tools/packages.sh >/dev/null
 done
 

@@ -766,7 +766,9 @@ what led to the reboot is gone. How every run ended is still in `/var/lib/upkeep
 - **The part that talks to the network isn't root**
   ([decision 32](decisions.md)). It is a process of its own, `upkeep-connect`, with
   a user of its own. The agent's root process has only local sockets, and systemd
-  doesn't let it open another kind (`RestrictAddressFamilies=AF_UNIX`).
+  doesn't let it open another kind (`RestrictAddressFamilies=AF_UNIX`), nor load code, make a
+  namespace or use a capability that it has no need of. `upkeep-connect` can't see
+  `/etc/upkeep` or `/var/lib/upkeep`, and gets at most 256 MB of memory.
   `upkeep-connect` hands requests, output and lease messages over a local
   socket that takes nothing else. It reads no file of Upkeep's: the agent gives it the
   server's address and the connection's certificate and key when it starts. So whoever breaks into it through the network can do what
@@ -1014,15 +1016,16 @@ never a tool.
 `upkeep-connect`; `upkeep-server`; `upkeepctl`; and `upkeep-ca`. The first two have
 their services, and make their users.
 
-- Installing starts and enables nothing. The config and the certificates come
-  first.
+- Installing starts and enables nothing, also in an image whose first boot sets every
+  service as systemd's presets say. The config and the certificates come first.
 - An upgrade restarts what runs, the agent together with `upkeep-connect`. The
   command of a job that is running carries on, also when that job is what
   upgrades the agent.
 - A config that the new version can't use doesn't fail the package, which says
   what is wrong. The agent doesn't run then, so in a group nobody goes down.
 - `upkeep-agent` can't be removed while the command of a job runs: nothing would
-  write down how it ended.
+  write down how it ended. It is refused too when systemd doesn't say whether one runs. The agent is
+  stopped first, so that no job begins meanwhile, and started again if the removal is refused then.
 - Removing one leaves `/etc/upkeep`, `/var/lib/upkeep`, `/var/lib/upkeep-server`
   and the users, also when it is purged.
 - A unit in `/etc/systemd/system` is used in place of a package's, and the
@@ -1461,6 +1464,7 @@ services' own ports.
 | ldap03 comes into the group with the lease of the group that it was in, while ldap01 has the lease | Neither has the other's yes, so neither is sure of its lease. Each asks, hears that the other has one, and doesn't go on |
 | ldap02 is restored from a backup of when it had the lease, while ldap01 has it | ldap02 asks for it again after the boot, hears that ldap01 has it, and is blocked |
 | The agent program crashes in the middle of a run | `lease.json` still says that it has the lease, and the command carries on in its unit |
+| The agent program stands still | It tells systemd every 2.5 minutes that it goes on, as long as it gets its own locks. After 10 minutes without that, systemd ends it and starts it again. The command carries on in its unit |
 | The Upkeep server goes down in the middle of a run | The run goes on to its end, and its lease is over. Nobody gets the next one until the server is back |
 | A hijacked Upkeep server forges a yes | Signatures checked against the Upkeep CA, which the server doesn't hold |
 | It keeps an old yes and sends it again | A yes names the one lease that it is for, by a random ID that is never used again |

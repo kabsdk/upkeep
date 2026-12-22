@@ -293,6 +293,13 @@ func (o *outbox) write(b *box, line []byte) error {
 	return nil
 }
 
+// waiting is how many runs have something for the server to get.
+func (o *outbox) waiting() int {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return len(o.boxes)
+}
+
 func (o *outbox) poke() {
 	select {
 	case o.kick <- struct{}{}:

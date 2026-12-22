@@ -762,6 +762,13 @@ from another member. A new CRL was on this list until
   server can only name a job" would rest on that code. Now it rests on one small parser,
   and systemd refuses the root process any socket but a local one
   (`RestrictAddressFamilies=AF_UNIX`), as it has since increment 3b.
+- **systemd takes from the root process what it has no need of,** 22 December 2026: new
+  privileges, all capabilities but the four for reading and writing other users' files, namespaces and
+  memory that is written and then run. The commands of jobs have none of these limits, as
+  systemd starts them in units of their own. It isn't a wall: whoever has the agent can ask systemd
+  for a unit. It takes away what most holes need for their first step.
+- **`upkeep-connect` can't see `/etc/upkeep` or `/var/lib/upkeep`,** and has at most 256 MB of
+  memory, of which it uses 10. So the server can't use up a machine's memory through it.
 - **Two keys.** The connection's, and one that signs lease messages, which never leaves the
   root process. With one key for both, whoever broke into `upkeep-connect` could say yes
   to a lease.
@@ -1601,7 +1608,9 @@ package, as they must be one version (decision 47).
 
 - **Installing starts and enables nothing,** on Debian too, where packages usually start
   their services. An agent without a config only starts again every 30 seconds, and where
-  the config was written first, it would begin before its certificates are there.
+  the config was written first, it would begin before its certificates are there. A preset says the
+  same to systemd: Debian and Ubuntu enable every service that no preset names when an image boots
+  for the first time.
 - **An upgrade restarts what runs.** That is safe at any time: a command has a unit of its
   own (decision 17), and the agent picks its run up again. So a job that runs `dnf upgrade`
   may upgrade the agent that runs it, and the install test does just that. Upkeep has no
@@ -1621,7 +1630,9 @@ package, as they must be one version (decision 47).
   lease it said yes to. The machine's keys are the only ones that its certificates fit.
 - **The agent isn't removed while a command of a job runs.** The agent's program writes down
   how a command ended, so without it that would be lost, and the agent, installed again,
-  would be blocked by a command that may have ended well.
+  would be blocked by a command that may have ended well. If systemd doesn't say what
+  runs, that isn't a no, and the removal is refused. The agent is stopped before the last look, since a job could
+  begin between a look and the stop, and is started again if there is one.
 - **The needrestart setting isn't a conffile,** though it is in `/etc`: dpkg would ask
   which to keep where one with other text is there already, and without a terminal it fails,
   with every later run of apt. The package's replaces it.
@@ -1634,8 +1645,16 @@ package, as they must be one version (decision 47).
 - **Versions.** A release's is its own, such as 0.1.0. Any other build's is the commit's
   time and hash, `0~20261220163711.870c47a`: a later commit is an upgrade, and each release
   is newer than all of them. The same commit gives the same files, byte for byte.
+  The build uses nothing but the commit and `go.sum`: a `go.work`, here or in a folder above, and a
+  `vendor` folder are left out, as they could put other code in and the version wouldn't say it.
   A package is made only of programs that say that same version. One that was built with
   something that isn't in the commit is marked `dirty`, and a release isn't made then.
+- **The services have a limit where one is needed,** 22 December 2026. The server gets at most half of the
+  machine's memory, and is started again if it wants more: with 13 agents it uses 20 MB. The agent
+  has none, as a machine whose agent is ended for its memory is a lost machine. The agent has a
+  watchdog of 10 minutes in place of it: a standstill was found that only a restart ended, and nobody can say
+  that it was the last. A disk that hangs for a minute mustn't end it. No service leaves a core
+  dump, which would have its keys.
 - **The licences go with them:** what is linked into the programs asks for its notices to
   come with the program. A module without a licence file stops the build.
 - **nfpm makes them** (MIT), from one definition for both formats. It is pinned, checked by

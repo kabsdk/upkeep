@@ -22,6 +22,7 @@ contents:
   - {src: "${BIN}/upkeep-connect", expand: true, dst: /usr/bin/upkeep-connect, file_info: {mode: 0755}}
   - {src: dist/systemd/upkeep-agent.service, dst: /usr/lib/systemd/system/upkeep-agent.service, file_info: {mode: 0644}}
   - {src: dist/systemd/upkeep-connect.service, dst: /usr/lib/systemd/system/upkeep-connect.service, file_info: {mode: 0644}}
+  - {src: dist/systemd/80-upkeep-agent.preset, dst: /usr/lib/systemd/system-preset/80-upkeep-agent.preset, file_info: {mode: 0644}}
   - {src: dist/sysusers/upkeep-agent.conf, dst: /usr/lib/sysusers.d/upkeep-agent.conf, file_info: {mode: 0644}}
   - {dst: /etc/upkeep, type: dir, file_info: {mode: 0755}}
   - {dst: /etc/upkeep/tls, type: dir, file_info: {mode: 0755}}

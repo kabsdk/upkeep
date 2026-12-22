@@ -6,12 +6,31 @@ case "$1" in
 *) exit 0 ;;
 esac
 if [ -d /run/systemd/system ]; then
-	running=$(systemctl list-units --plain --no-legend 'upkeep-*.service' | grep -oE '^upkeep-[a-z][a-z0-9-]*-[0-9]+-[0-9]+\.service')
-	if [ -n "$running" ]; then
-		echo "upkeep-agent: not removed, as a job is running:" $running >&2
-		echo "Remove it once the job has ended: sudo upkeep watch. To end it now: sudo upkeep abort" >&2
+	# Which commands run. It fails if systemd doesn't say: that isn't none.
+	commands() {
+		units=$(systemctl list-units --plain --no-legend 'upkeep-*.service') || return 1
+		running=$(printf '%s\n' "$units" | grep -oE '^upkeep-[a-z][a-z0-9-]*-[0-9]+-[0-9]+\.service')
+		return 0
+	}
+	refuse() {
+		echo "upkeep-agent: not removed, as $1" >&2
+		echo "$2" >&2
 		exit 1
-	fi
+	}
+	busy="Remove it once the job has ended: sudo upkeep watch. To end it now: sudo upkeep abort"
+	unsure="Look at what is wrong, and remove it then: systemctl list-units 'upkeep-*'"
+	commands || refuse "systemd doesn't say whether a job is running" "$unsure"
+	[ -z "$running" ] || refuse "a job is running: $(echo $running)" "$busy"
+	# The agent takes jobs until it has stopped, so one may have begun since.
+	was=$(systemctl is-active upkeep-agent.service)
+	systemctl stop upkeep-agent.service upkeep-connect.service || :
+	again() { case "$was" in active | activating) systemctl start upkeep-agent.service || : ;; esac; }
+	case "$(systemctl is-active upkeep-agent.service)" in
+	inactive | failed | unknown) ;;
+	*) again; refuse "the agent doesn't stop" "$unsure" ;;
+	esac
+	commands || { again; refuse "systemd doesn't say whether a job is running" "$unsure"; }
+	[ -z "$running" ] || { again; refuse "a job is running: $(echo $running)" "$busy"; }
 fi
 systemctl disable --now upkeep-agent.service upkeep-connect.service || :
 exit 0

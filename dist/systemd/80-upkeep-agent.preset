@@ -1,0 +1,4 @@
+# Installing a package starts nothing (decision 48), also at the first boot of an image, when systemd sets every service as its
+# presets say. Debian and Ubuntu enable what no preset names.
+disable upkeep-agent.service
+disable upkeep-connect.service

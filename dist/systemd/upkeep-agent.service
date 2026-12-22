@@ -15,9 +15,26 @@ ExecStart=/usr/bin/upkeep-agent daemon
 # running have units of their own, and carry on meanwhile.
 Restart=always
 RestartSec=30s
+# An agent that stands still, whatever the cause, is ended and started again. It says that it goes on only as long as it gets its own
+# locks. A disk that hangs for a minute mustn't end it.
+WatchdogSec=10min
 UMask=0077
 # No network: the agent's only socket is a local one.
 RestrictAddressFamilies=AF_UNIX
+# What the agent itself never needs. The commands of the jobs have none of these limits: it asks systemd for a unit of their own.
+# It writes files that others own, such as a script's in a run's folder, and starts no program.
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER
+NoNewPrivileges=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+# Its memory has the key for lease messages.
+LimitCORE=0
 
 [Install]
 WantedBy=multi-user.target
