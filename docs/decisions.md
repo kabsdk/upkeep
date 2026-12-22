@@ -343,6 +343,18 @@ a schedule, or root on the machine), and how it ended, in the journal, as
 - **Rejected:** a file, `/var/lib/upkeep/jobs.log`. It needed its own
   rotation, and `/var/log`, where logrotate looks, can be written by
   syslog's group on Ubuntu, so the agent can't safely write there as root.
+- **What was asked for and what was done is always written, line by line,** by the agent and
+  by the server. What somebody outside can cause without end, such as a refused
+  request or a connection that comes and goes, is written ten times a minute for each who causes
+  it, and then counted: every 30 seconds a line says how many more there were, and of whom.
+  - **Why:** journald takes so many lines of a service in 30 seconds, 10,000 unless it is set
+    otherwise, and drops the rest, whatever they say. And it keeps only so much. So lines without end
+    would push out the record of who did what, which is what somebody who broke in would want.
+  - Where a line is itself the record, its cause has the limit: see decision 40 for what the
+    server asks of an agent.
+  - **Rejected:** a limit where the lines are written to the journal, which can't tell the
+    record from the noise. And a setting in the services' units: with these limits no service
+    comes near journald's own, and that one still helps against a mistake of Upkeep's.
 
 ### 15. The deployment issues the agents' certificates, so there's no join token
 
@@ -1092,6 +1104,11 @@ Proposed with increment 7a. It answers open question 5.
   - Whoever opens hundreds of connections a second can still push agents out before their
     handshake is over. No program on the port can stop that, so the port is open to the agents
     alone.
+- **The same for what an agent or a person can cause in the log** (decision 20). Of each agent, ten lines a
+  minute about its runs' messages that can't be stored, and ten about its connection and what it
+  says of itself; of each token and each person, ten about what they were refused; and ten about everybody who has
+  shown nothing on the people port. Two kinds for an agent, so that one that comes and goes doesn't hide
+  that its messages can't be stored.
 - **The server's files are checked as the agent's are.** `server.yaml`, the certificate,
   the CA and the CRL are root's and writable by root only. The key belongs to the user the
   server runs as, which isn't root, and only that user reads it.
@@ -1159,7 +1176,14 @@ proposed until 7b is merged.
   each time it is used, not only when the agent starts. A clock that was wrong at boot
   doesn't keep the machine out of its group once it is right.
 - **A caller that is refused is logged,** with its PID, for the first 10 a minute. The rest
-  are counted, and the journal says how many every 30 seconds.
+  are counted, and the journal says how many every 30 seconds. The same goes for lines about a
+  connection that comes and goes, and the count then says how it is now.
+- **The agent takes 60 job requests at once, and then 20 a minute, and as many aborts.** Each is a
+  line in the job log that says who asked, so what is over that is dropped before it is one, and
+  counted. An honest server asks with the same number again after 10 seconds, six times a
+  minute, and for 60 different jobs in one moment only if as many schedules start then. Nothing
+  is lost: the request is asked for again, and dropped isn't refused, as the same number has to
+  get the same answer. Aborts have an allowance of their own, or requests could use it up.
 - **A newer connection of `upkeep-connect` takes the place of the older one,** as after it
   restarts. The journal says so with both PIDs: if it repeats, two of them run.
 - **It replaces** the new CRL that `upkeep-connect` was to hand over in decision 32, and

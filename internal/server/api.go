@@ -350,7 +350,7 @@ func (s *Server) allow(role string, h handler) http.HandlerFunc {
 		}
 		if why != "" {
 			// A browser that hasn't signed in to the page isn't news.
-			if _, err := r.Cookie(sessionCookie); err == nil || r.Header.Get("Authorization") != "" || s.in == nil {
+			if _, err := r.Cookie(sessionCookie); (err == nil || r.Header.Get("Authorization") != "" || s.in == nil) && s.strangerSays() {
 				s.log.Warn("the people port refused a request: "+why, "from", r.RemoteAddr, "method", r.Method, "path", r.URL.Path)
 			}
 			w.Header().Set("WWW-Authenticate", `Bearer realm="upkeep"`)
@@ -362,8 +362,10 @@ func (s *Server) allow(role string, h handler) http.HandlerFunc {
 		}
 		http.NewResponseController(w).SetWriteDeadline(time.Time{}) // guard's, for somebody whom the server doesn't know
 		if roles[who.role] < roles[role] {
-			s.log.Warn(fmt.Sprintf("%s, %s, may not %s %s", who.name, article(who.role), r.Method, r.URL.EscapedPath()), who.kind(), who.name,
-				"from", r.RemoteAddr)
+			if s.callerSays(who) {
+				s.log.Warn(fmt.Sprintf("%s, %s, may not %s %s", who.name, article(who.role), r.Method, r.URL.EscapedPath()), who.kind(), who.name,
+					"from", r.RemoteAddr)
+			}
 			whose := "the token " + who.name + " is " + article(who.role) + "'s"
 			if who.person {
 				whose = who.name + " is " + article(who.role)
@@ -377,7 +379,9 @@ func (s *Server) allow(role string, h handler) http.HandlerFunc {
 		}
 		if who.person && roles[role] > roles["viewer"] {
 			refuse := func(why string, more map[string]any) {
-				s.log.Warn(fmt.Sprintf("%s may not %s %s: %s", who.name, r.Method, r.URL.EscapedPath(), why), "person", who.name, "from", r.RemoteAddr)
+				if s.callerSays(who) {
+					s.log.Warn(fmt.Sprintf("%s may not %s %s: %s", who.name, r.Method, r.URL.EscapedPath(), why), "person", who.name, "from", r.RemoteAddr)
+				}
 				reply(w, http.StatusForbidden, more)
 			}
 			switch {

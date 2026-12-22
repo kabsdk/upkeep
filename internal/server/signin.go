@@ -56,6 +56,8 @@ type signIn struct {
 	second string          // the secret of second_factor's own client, if it has one
 	tokens map[string]bool // the names of the API tokens, in lower case
 	names  Store           // whose each name is
+	// Whether one more line about a sign-in that didn't work may go into the log, as anybody can cause those: Server.strangerSays.
+	few    func() bool
 	log    *slog.Logger
 	now    func() time.Time
 	client *http.Client // to the provider
@@ -88,7 +90,7 @@ type person struct {
 func newSignIn(cfg *SignIn, secret, second string, log *slog.Logger, now func() time.Time) *signIn {
 	key := make([]byte, 32)
 	rand.Read(key)
-	return &signIn{cfg: cfg, secret: secret, second: second, log: log, now: now, client: &http.Client{Timeout: providerWait}, key: key,
+	return &signIn{cfg: cfg, secret: secret, second: second, few: func() bool { return true }, log: log, now: now, client: &http.Client{Timeout: providerWait}, key: key,
 		sessions: map[[32]byte]person{}, codes: map[[32]byte]cliCode{}, back: map[string]bool{}, roles: map[string]lastRole{}, asking: make(chan struct{}, atOnce)}
 }
 
@@ -333,7 +335,9 @@ func (in *signIn) start(w http.ResponseWriter, r *http.Request) {
 	}
 	p, err := in.discover(r.Context())
 	if err != nil {
-		in.log.Warn("can't sign anybody in: "+err.Error(), "issuer", in.cfg.Issuer)
+		if in.few() {
+			in.log.Warn("can't sign anybody in: "+err.Error(), "issuer", in.cfg.Issuer)
+		}
 		say(w, http.StatusBadGateway, "Can't sign in now", "The Upkeep server can't use the sign-in provider "+in.cfg.Issuer+
 			" now. Its log says why.")
 		return
@@ -366,7 +370,9 @@ func (in *signIn) done(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{Name: pendingCookie, Path: "/", MaxAge: -1, Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 	title, what := "Not signed in", "The sign-in didn't work: "
 	refuse := func(why string, args ...any) {
-		in.log.Warn("refused a sign-in: "+brief(fmt.Sprintf(why, args...)), "from", r.RemoteAddr)
+		if in.few() {
+			in.log.Warn("refused a sign-in: "+brief(fmt.Sprintf(why, args...)), "from", r.RemoteAddr)
+		}
 		say(w, http.StatusForbidden, title, what+fmt.Sprintf(why, args...)+".")
 	}
 	c, err := r.Cookie(pendingCookie)
@@ -440,8 +446,10 @@ func (in *signIn) done(w http.ResponseWriter, r *http.Request) {
 			"person", who.name, "sub", who.sub, "role", who.role, "from", r.RemoteAddr)
 	}
 	if who.role == "" {
-		in.log.Warn(fmt.Sprintf("refused a sign-in: %s is in none of the groups that people.sign_in.roles gives a role", who.name),
-			"person", who.name, "sub", who.sub, "groups", inGroups(who.groups), "from", r.RemoteAddr)
+		if in.few() {
+			in.log.Warn(fmt.Sprintf("refused a sign-in: %s is in none of the groups that people.sign_in.roles gives a role", who.name),
+				"person", who.name, "sub", who.sub, "groups", inGroups(who.groups), "from", r.RemoteAddr)
+		}
 		say(w, http.StatusForbidden, "No role here", "You are "+who.name+" at the sign-in provider, which says that you are in "+
 			inGroups(who.groups)+". None of them gives you a role on this Upkeep server: whoever runs it can add one of them to "+
 			"people.sign_in.roles in its server.yaml.")

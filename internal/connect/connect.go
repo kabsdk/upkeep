@@ -34,6 +34,7 @@ import (
 	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
 	"github.com/kabsdk/upkeep/internal/identity"
+	"github.com/kabsdk/upkeep/internal/journal"
 	"github.com/kabsdk/upkeep/internal/link"
 	"github.com/kabsdk/upkeep/internal/sealed"
 	"github.com/kabsdk/upkeep/internal/version"
@@ -46,7 +47,8 @@ const (
 	queue         = 64               // lease messages from the agent that wait for the stream; more are dropped
 	writeWithin   = 10 * time.Second // for the agent to read what upkeep-connect tells it
 	// A stream that lasted this long was a good one: after it, upkeep-connect tries again at once.
-	lasted = time.Minute
+	lasted   = time.Minute
+	oddLines = 10 // lines a minute about messages of the server's that the agent doesn't take; the rest are counted
 )
 
 // Problem says what is wrong with settings, or "" if nothing is. It names the key of the agent's config that each comes
@@ -97,6 +99,19 @@ type client struct {
 	smu      sync.Mutex
 	status   *upkeepv1.AgentStatus // the agent's last report, for after each Welcome (decision 47)
 	statuses chan struct{}         // a new one came
+
+	odd journal.Few // what the server sent and the agent doesn't take. The stream's, of which there is one at a time
+}
+
+// dropped says that a message of the server's was dropped: of the first few each minute, and of the others how many there were.
+func (c *client) dropped(why string, args ...any) {
+	if !c.odd.Take(time.Now(), oddLines) {
+		return
+	}
+	if n := c.odd.Unsaid(); n > 0 {
+		why += fmt.Sprintf(", as %d more were before it", n)
+	}
+	c.log.Warn(why, args...)
 }
 
 // Run serves the agent on its socket until the agent ends the connection, or ctx ends. It says why it ended. now is the
@@ -329,6 +344,11 @@ func (c *client) session(ctx context.Context, s *link.Settings, settings chan *l
 	defer conn.Close()
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
+	defer func() {
+		if n := c.odd.Unsaid(); n > 0 { // no later one said it
+			c.log.Warn(fmt.Sprintf("the Upkeep server sent %d more messages that the agent doesn't take, before the stream ended; dropped", n), "count", n)
+		}
+	}()
 	stream, err := upkeepv1.NewUpkeepClient(conn).Session(ctx)
 	if err != nil {
 		return false, nil, why(false, err)
@@ -400,7 +420,7 @@ func (c *client) session(ctx context.Context, s *link.Settings, settings chan *l
 					return up, nil, fmt.Errorf("the Upkeep server at %s sent a message that upkeep-connect doesn't know", s.Address)
 				}
 				if err := a.Check(); err != nil {
-					c.log.Warn("the Upkeep server sent what the agent doesn't take; dropped", "error", err)
+					c.dropped("the Upkeep server sent what the agent doesn't take; dropped", "error", err)
 					continue
 				}
 				c.write(a)
@@ -408,7 +428,7 @@ func (c *client) session(ctx context.Context, s *link.Settings, settings chan *l
 				if m := fromServer(s.Name, l); m != nil {
 					c.write(link.Msg{Lease: m})
 				} else {
-					c.log.Warn("the Upkeep server sent a lease message for another agent, or too long; dropped", "to", short(l.To, 100))
+					c.dropped("the Upkeep server sent a lease message for another agent, or too long; dropped", "to", short(l.To, 100))
 				}
 			}
 		case m := <-c.answers:

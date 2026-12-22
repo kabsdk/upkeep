@@ -1,6 +1,7 @@
 package connect
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -29,6 +31,7 @@ const serverName = "upkeep.example.com"
 
 // world is a real Upkeep server on the loopback, with its CA, and agents' ends of the local socket.
 type world struct {
+	log  *slog.Logger // upkeep-connect's, or nil for none
 	t    *testing.T
 	ca   *identitytest.CA
 	dir  string
@@ -105,7 +108,7 @@ type agent struct {
 func (w *world) agent(t *testing.T, s *link.Settings) *agent {
 	ours, theirs := net.Pipe()
 	a := &agent{t: t, conn: ours, got: make(chan link.Msg, 16), done: make(chan error, 1)}
-	c := &client{agent: theirs, log: slog.New(slog.DiscardHandler), now: func() time.Time { return identitytest.Now }}
+	c := &client{agent: theirs, log: cmp.Or(w.log, slog.New(slog.DiscardHandler)), now: func() time.Time { return identitytest.Now }}
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { a.done <- c.run(ctx) }()
 	go func() {
@@ -380,6 +383,7 @@ func TestSaid(t *testing.T) {
 // recorder is a server with the real certificate that welcomes each agent, says whether it takes a status, and passes on
 // what comes.
 type recorder struct {
+	odd int // lease messages for another agent that it sends after the Welcome
 	upkeepv1.UnimplementedUpkeepServer
 	takes bool
 	got   chan *upkeepv1.AgentMsg
@@ -391,6 +395,11 @@ func (r recorder) Session(s upkeepv1.Upkeep_SessionServer) error {
 	}
 	if err := s.Send(&upkeepv1.ServerMsg{Msg: &upkeepv1.ServerMsg_Welcome{Welcome: &upkeepv1.Welcome{Version: "test", TakesStatus: r.takes}}}); err != nil {
 		return err
+	}
+	for range r.odd {
+		if err := s.Send(&upkeepv1.ServerMsg{Msg: &upkeepv1.ServerMsg_Lease{Lease: &upkeepv1.LeaseMsg{To: "somebody.else"}}}); err != nil {
+			return err
+		}
 	}
 	for {
 		m, err := s.Recv()
@@ -473,4 +482,45 @@ func TestStatusNotTaken(t *testing.T) {
 	if m := r.next(t); m.GetLease() == nil {
 		t.Fatalf("got %v before the lease message", m)
 	}
+}
+
+// What the server sends and the agent doesn't take is a few lines a minute in the log, and then a number.
+func TestLogOfOddMessages(t *testing.T) {
+	w := newWorld(t, "a.example.com")
+	w.stop()
+	out := &lockedLog{}
+	w.log = slog.New(slog.NewTextHandler(out, nil))
+	r := recorder{odd: 100, takes: true, got: make(chan *upkeepv1.AgentMsg, 16)}
+	stop := w.serve(r)
+	a := w.agent(t, w.settings("a.example.com", false))
+	a.expectState(true, "")
+	for deadline := time.Now().Add(10 * time.Second); strings.Count(out.String(), "for another agent") < oddLines && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	stop()
+	a.expectState(false, "")
+	l := out.String()
+	if n := strings.Count(l, "sent a lease message for another agent, or too long; dropped"); n != oddLines {
+		t.Errorf("100 messages for another agent gave %d lines:\n%s", n, l)
+	}
+	if !strings.Contains(l, "more messages that the agent doesn't take, before the stream ended; dropped") {
+		t.Errorf("nothing says how many more there were:\n%s", l)
+	}
+}
+
+type lockedLog struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *lockedLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }

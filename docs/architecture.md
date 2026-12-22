@@ -766,6 +766,14 @@ fields to search by, such as
 | `UPKEEP_RESULT` | on a run's last line, how it ended; for an unblock `unblocked` or `blocked`, so that a search for patches that succeeded finds only patches |
 | `UPKEEP_UNBLOCKS` | on an unblock's lines, the run that blocked the agent |
 
+**What is counted, and not written line by line.** What was asked for and what was done has
+its line each time, on the agent and on the server. What somebody outside can cause without
+end has ten lines a minute, and then every 30 seconds one that says how many more there were:
+a refused connection or request, an agent whose stream comes and goes, messages that can't be
+stored. Each agent, token and person is counted for itself, so nobody hides another's. The
+agent takes 60 job requests of the server at once, and then 20 a minute, and as many aborts. It
+drops and counts the rest, and an honest server asks again ([decision 40](decisions.md)).
+
 What the commands write isn't in the journal, only in the run's folder. While the
 journal itself is stopped, the agent goes on, and its lines of that time are lost.
 

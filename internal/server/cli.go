@@ -89,8 +89,10 @@ func (s *Server) apiCode(w http.ResponseWriter, r *http.Request, who caller) {
 		fail(w, http.StatusForbidden, "a code is for somebody who is signed in to the page")
 		return
 	case !s.in.fromPage(r):
-		s.log.Warn("refused "+who.name+" a code for upkeepctl: the request isn't from the page", "person", who.name, "sub", who.sub, "origin", short(r.Header.Get("Origin")),
-			"from", r.RemoteAddr)
+		if s.callerSays(who) {
+			s.log.Warn("refused "+who.name+" a code for upkeepctl: the request isn't from the page", "person", who.name, "sub", who.sub, "origin", short(r.Header.Get("Origin")),
+				"from", r.RemoteAddr)
+		}
 		fail(w, http.StatusForbidden, "this doesn't come from the page at "+s.in.cfg.URL+", so it isn't done")
 		return
 	case roles[who.role] > roles["viewer"] && s.in.cfg.SecondFactor != nil && !who.strong:
@@ -120,7 +122,9 @@ func (s *Server) apiSignIn(w http.ResponseWriter, r *http.Request) {
 	}
 	token, p, ended, ok := s.in.takeCode(body.Code)
 	if !ok {
-		s.log.Warn("refused a sign-in to upkeepctl: its code isn't one, or was used, or is too old", "from", r.RemoteAddr)
+		if s.strangerSays() {
+			s.log.Warn("refused a sign-in to upkeepctl: its code isn't one, or was used, or is too old", "from", r.RemoteAddr)
+		}
 		fail(w, http.StatusForbidden, "the code isn't good: each works once, for two minutes. Get another one on the page at "+s.in.cfg.URL)
 		return
 	}

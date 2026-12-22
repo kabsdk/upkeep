@@ -230,8 +230,10 @@ func (s *Server) heard(name string, hello *upkeepv1.Hello) {
 	}
 	if err != nil {
 		why = "what it said of its config can't be used: " + err.Error()
-		s.log.Warn(fmt.Sprintf("%s's Hello says something of its config that the server can't use, so its schedules go without it: %v",
-			name, err), "agent", name)
+		if s.agentSays(name, aboutStream) {
+			s.log.Warn(fmt.Sprintf("%s's Hello says something of its config that the server can't use, so its schedules go without it: %v",
+				name, err), "agent", name)
+		}
 		c = nil
 	}
 	s.mu.Lock()
@@ -247,7 +249,7 @@ func (s *Server) heard(name string, hello *upkeepv1.Hello) {
 	}
 	s.marks[name] = pc != nil
 	s.mu.Unlock()
-	if err := s.store.SaveConfig(name, c); err != nil {
+	if err := s.store.SaveConfig(name, c); err != nil && s.agentSays(name, aboutStream) {
 		s.log.Warn(fmt.Sprintf("can't keep %s's config on the disk; the server knows it until it stops", name), "agent", name,
 			"error", err)
 	}

@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -48,6 +49,7 @@ const (
 	perName     = 4               // connections under one name
 	idle        = 5 * time.Minute // a connection without a stream is closed after this
 	refusals    = 10              // refused connections that are logged each minute; the rest are counted
+	perMinute   = 10              // lines a minute of one kind that one agent, token or person can cause; the rest are counted
 )
 
 // Server passes lease messages on between the agents in its list.
@@ -103,14 +105,12 @@ type Server struct {
 	statuses   map[string]*agentStatus // what each agent last said of its state, since the server started
 	said       map[string]string       // why the server has nothing of an agent's config, when it knows
 	marks      map[string]bool         // whether the agent marks the runs of upkeep unblock (decision 44)
-	refused    struct {
-		since     time.Time
-		n, unsaid int
-	}
-	strangers  journal.Few // what the people port says of somebody who has shown nothing
-	waited     [2]int      // connections that waited for a place, on each port
-	agentsMost int         // the places on the agents' port
-	peopleMost int         // the places on the people port
+	refused    journal.Few             // connections on the agents' port
+	strangers  journal.Few             // what the people port says of somebody who has shown nothing
+	callers    map[string]*callerLines // what it says it refused each token and person, by caller.key
+	waited     [2]int                  // connections that waited for a place, on each port
+	agentsMost int                     // the places on the agents' port
+	peopleMost int                     // the places on the people port
 }
 
 // The ports, as waited has them.
@@ -135,6 +135,20 @@ type name struct {
 	// How often the agent was refused since that was logged, and when it was.
 	refused   int
 	refusedAt time.Time
+	said      [2]journal.Few // the lines about it that it can cause without end, by their kind
+}
+
+// The kinds of lines about an agent that agentSays counts. Two, so that a connection that comes and goes doesn't hide that the
+// agent's messages can't be stored.
+const (
+	aboutMessages = iota // its runs' messages couldn't be stored, or came after a gap
+	aboutStream          // it connected, its stream ended, and what the server can't use of its Hello and its state
+)
+
+// callerLines counts the lines about what a token or a person was refused.
+type callerLines struct {
+	journal.Few
+	who caller
 }
 
 // session is one agent's stream.
@@ -321,6 +335,7 @@ func New(cfg *Config, f agentconfig.Files, log *slog.Logger) (*Server, error) {
 	s.agentsMost = max(64, perName*len(s.agents))
 	if cfg.People != nil && cfg.People.SignIn != nil {
 		s.in = newSignIn(cfg.People.SignIn, l.secret, l.secret2, log, now)
+		s.in.few = s.strangerSays
 		s.in.tokens, s.in.names = map[string]bool{}, s.store
 		for _, t := range cfg.People.Tokens {
 			s.in.tokens[alike(t.Name)] = true
@@ -372,19 +387,34 @@ func (s *Server) admit(chain []*x509.Certificate) error {
 // refuse says that a connection was refused, for the first few each minute. The rest are counted, and said by report.
 func (s *Server) refuse(from string, err error) {
 	s.mu.Lock()
-	r := &s.refused
-	now := s.now()
-	if now.Sub(r.since) >= time.Minute {
-		r.since, r.n = now, 0
-	}
-	r.n++
-	if r.n > refusals {
-		r.unsaid++
-		s.mu.Unlock()
-		return
-	}
+	say := s.refused.Take(s.now(), refusals)
 	s.mu.Unlock()
-	s.log.Warn("refused a connection from "+from, "from", from, "error", err)
+	if say {
+		s.log.Warn("refused a connection from "+from, "from", from, "error", err)
+	}
+}
+
+// agentSays says whether one more line of this kind about an agent may go into the log now. Only for lines that say that
+// something was refused, failed or changed by itself: one that says what somebody asked for, or what was done, is always written.
+func (s *Server) agentSays(agent string, kind int) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.nameOf(agent).said[kind].Take(s.now(), perMinute)
+}
+
+// callerSays says whether one more line about what a token or a person was refused may go into the log.
+func (s *Server) callerSays(who caller) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.callers[who.key()]
+	if c == nil {
+		if s.callers == nil {
+			s.callers = map[string]*callerLines{}
+		}
+		c = &callerLines{who: who}
+		s.callers[who.key()] = c
+	}
+	return c.Take(s.now(), perMinute)
 }
 
 // strangerSays says whether one more line about somebody who has shown nothing on the people port may go into the log.
@@ -443,6 +473,9 @@ func (s *Server) leave(who string) {
 func (s *Server) nameOf(who string) *name {
 	n := s.names[who]
 	if n == nil {
+		if s.names == nil {
+			s.names = map[string]*name{}
+		}
 		n = &name{tokens: burst}
 		s.names[who] = n
 	}
@@ -563,7 +596,9 @@ func (s *Server) Session(stream upkeepv1.Upkeep_SessionServer) (err error) {
 	}
 	// Again: the connection may be older than the CRL, or the certificate's end.
 	if err := s.good(cert, name); err != nil {
-		s.log.Warn(fmt.Sprintf("%s's certificate isn't good any more; refused", name), "agent", name, "from", from, "error", err)
+		if s.agentSays(name, aboutStream) {
+			s.log.Warn(fmt.Sprintf("%s's certificate isn't good any more; refused", name), "agent", name, "from", from, "error", err)
+		}
 		return status.Errorf(codes.Unauthenticated, "the certificate of %s isn't good any more: %v", name, err)
 	}
 	in, failed := make(chan *upkeepv1.AgentMsg), make(chan error, 1)
@@ -608,7 +643,9 @@ func (s *Server) Session(stream upkeepv1.Upkeep_SessionServer) (err error) {
 	}
 	defer func() { s.close(sess, err) }()
 	s.heard(name, hello)
-	s.log.Info(fmt.Sprintf("%s connected", name), "agent", name, "from", from, "boot", short(hello.GetBootId()), "version", short(hello.GetVersion()))
+	if s.agentSays(name, aboutStream) {
+		s.log.Info(fmt.Sprintf("%s connected", name), "agent", name, "from", from, "boot", short(hello.GetBootId()), "version", short(hello.GetVersion()))
+	}
 	s.noteCame(name, hello.GetBootId(), hello.GetVersion())
 	s.remind(sess)
 	go s.send(sess, stream)
@@ -727,7 +764,9 @@ func (s *Server) open(ctx context.Context, name string, cert *x509.Certificate, 
 	s.mu.Unlock()
 	if old != nil {
 		old.end(fmt.Errorf("a newer stream of %s, from %s, took its place", name, from))
-		s.log.Warn(fmt.Sprintf("a newer stream of %s, from %s, took the place of the one from %s", name, from, old.from), "agent", name)
+		if s.agentSays(name, aboutStream) {
+			s.log.Warn(fmt.Sprintf("a newer stream of %s, from %s, took the place of the one from %s", name, from, old.from), "agent", name)
+		}
 	}
 	return sess
 }
@@ -755,7 +794,9 @@ func (s *Server) close(sess *session, err error) {
 		why = cause.Error()
 		said += ": " + why
 	}
-	s.log.Info(fmt.Sprintf("%s's stream ended: %s", sess.name, why), "agent", sess.name, "why", why)
+	if s.agentSays(sess.name, aboutStream) {
+		s.log.Info(fmt.Sprintf("%s's stream ended: %s", sess.name, why), "agent", sess.name, "why", why)
+	}
 	switch {
 	case s.stopping.Load(), !latest: // the server stops; or a newer stream took its place, and connected
 	case st != nil && st.rebooting != 0:
@@ -959,28 +1000,46 @@ func (s *Server) peopleCertificate(*tls.ClientHelloInfo) (*tls.Certificate, erro
 	return &s.cert, nil
 }
 
-// report says what was dropped since the last time, and how many connections were refused without a word.
+// report says what was dropped since the last time, and how many lines didn't go into the log, by who caused them.
 func (s *Server) report() {
 	type drop struct {
 		who, last string
 		count     int
 	}
 	var drops []drop
+	type line struct{ text, key, who string }
+	var more []line
 	s.mu.Lock()
 	for who, n := range s.names {
 		if n.dropped > 0 {
 			drops = append(drops, drop{who, n.last, n.dropped})
 			n.dropped = 0
 		}
+		for kind, about := range []string{"its runs' messages", "its connection"} {
+			if u := n.said[kind].Unsaid(); u > 0 {
+				more = append(more, line{fmt.Sprintf("%s: %s about %s, which aren't in the log one by one", who, count(u, "more line"), about), "agent", who})
+			}
+		}
 	}
-	unsaid := s.refused.unsaid
-	s.refused.unsaid = 0
+	for key, c := range s.callers {
+		if u := c.Unsaid(); u > 0 {
+			more = append(more, line{fmt.Sprintf("the people port refused %s %s, which aren't in the log one by one", c.who.name, count(u, "more request")),
+				c.who.kind(), c.who.name})
+		} else if s.now().Sub(c.Since()) >= time.Hour {
+			delete(s.callers, key)
+		}
+	}
+	unsaid := s.refused.Unsaid()
 	strangers, waited := s.strangers.Unsaid(), s.waited
 	s.waited = [2]int{}
 	s.mu.Unlock()
 	for _, d := range drops {
 		s.log.Warn(fmt.Sprintf("dropped %s from %s; the last because %s", count(d.count, "lease message"), d.who, d.last),
 			"agent", d.who, "count", d.count, "last", d.last)
+	}
+	slices.SortFunc(more, func(a, b line) int { return strings.Compare(a.text, b.text) })
+	for _, m := range more {
+		s.log.Warn(m.text, m.key, m.who)
 	}
 	if unsaid > 0 {
 		s.log.Warn(fmt.Sprintf("refused %s, which aren't in the log one by one", count(unsaid, "more connection")), "count", unsaid)

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"crypto/x509"
 	"errors"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/identity"
+	"github.com/kabsdk/upkeep/internal/journal"
 	"github.com/kabsdk/upkeep/internal/lease"
 	"github.com/kabsdk/upkeep/internal/link"
 	"github.com/kabsdk/upkeep/internal/sealed"
@@ -41,7 +43,12 @@ const (
 	// each agent (decision 39). The rest are dropped before they are opened.
 	wirePerSecond = 20
 	wireBurst     = 100
-	wireRefusals  = 10 // callers that are refused and logged each minute; the rest are counted
+	// Job requests, and aborts, that the Upkeep server may pass on at once, and then each minute. Each is a line in the job log, which
+	// says who asked, so the rest are dropped before they are one. An honest server asks again after 10 seconds.
+	askedBurst     = 60
+	askedPerMinute = 20
+	wireRefusals   = 10 // callers that are refused and logged each minute; the rest are counted
+	wireChanges    = 10 // the same for lines about upkeep-connect that comes and goes, and its stream
 	// What the agent says while upkeep-connect is connected and hasn't said yet whether it has a stream.
 	notYet = "upkeep-connect hasn't said yet whether it is connected"
 )
@@ -94,16 +101,39 @@ type wire struct {
 	requests chan *link.Request
 	aborts   func(*link.Abort)
 	acks     func(*link.Ack)
-	again    func()              // the outbox sends again what the server hasn't acknowledged
-	lastSeq  func() uint64       // the last job request the agent answered
-	fresh    func()              // has the agent's report sent again, to an upkeep-connect that has just connected
-	drops    map[string]*dropped // since report said them, by what was dropped
-	tokens   float64             // for lease messages that come in
-	filled   time.Time           // when tokens was
-	refused  struct {
-		since     time.Time
-		n, unsaid int
+	again    func()                // the outbox sends again what the server hasn't acknowledged
+	lastSeq  func() uint64         // the last job request the agent answered
+	fresh    func()                // has the agent's report sent again, to an upkeep-connect that has just connected
+	drops    map[dropKind]*dropped // since report said them, by what was dropped
+	leases   allowance             // of what comes in
+	asked    allowance
+	aborted  allowance
+	refused  journal.Few // callers on the socket
+	changes  journal.Few // lines about upkeep-connect's connection, and its stream
+}
+
+// allowance is how much of one kind may come in: so much at once, and more as time goes by.
+type allowance struct {
+	most, perSecond float64
+	left            float64
+	filled          time.Time // when left was
+}
+
+func newAllowance(most, perSecond float64) allowance {
+	return allowance{most: most, perSecond: perSecond, left: most}
+}
+
+// take takes one, if there is one left.
+func (a *allowance) take(now time.Time) bool {
+	if !a.filled.IsZero() && now.After(a.filled) {
+		a.left = min(a.most, a.left+now.Sub(a.filled).Seconds()*a.perSecond)
 	}
+	a.filled = now
+	if a.left < 1 {
+		return false
+	}
+	a.left--
+	return true
 }
 
 // dropped is what was dropped of one kind.
@@ -122,7 +152,8 @@ type peer struct {
 
 // newWire makes the agent's end of the wire from what the config check read.
 func newWire(cfg *agentconfig.Config, id agentconfig.Identity, bootID string, log *slog.Logger, now func() time.Time) *wire {
-	w := &wire{log: log, me: cfg.AgentName, now: now, ca: id.CA, lookup: lookupAccount, tokens: wireBurst,
+	w := &wire{log: log, me: cfg.AgentName, now: now, ca: id.CA, lookup: lookupAccount,
+		leases: newAllowance(wireBurst, wirePerSecond), asked: newAllowance(askedBurst, askedPerMinute/60.), aborted: newAllowance(askedBurst, askedPerMinute/60.),
 		state: Connection{Why: "upkeep-connect hasn't connected to the agent", Since: now()},
 		settings: link.Settings{Name: cfg.AgentName, BootID: bootID, Server: cfg.UpkeepServer.Name, Address: cfg.UpkeepServer.Address,
 			CA: string(id.CAFile), CRL: string(id.CRLFile), Keepalive: cfg.Connection.Keepalive.Duration,
@@ -304,7 +335,9 @@ func (w *wire) set(p *peer, up bool, why string) bool {
 	w.mu.Unlock()
 	switch {
 	case up && !was.Up:
-		w.log.Info("connected to the Upkeep server")
+		if w.changeSays() {
+			w.log.Info("connected to the Upkeep server")
+		}
 		if connected != nil {
 			connected() // the others may have waited for this machine
 		}
@@ -312,23 +345,37 @@ func (w *wire) set(p *peer, up bool, why string) bool {
 			again() // what the server didn't acknowledge on the last connection
 		}
 	case !up && why != notYet && (was.Up || why != was.Why): // it says soon, and that is logged
-		w.log.Warn(NotConnected(why), "why", why)
+		if w.changeSays() {
+			w.log.Warn(NotConnected(why), "why", why)
+		}
 	}
 	return true
 }
 
-// What was dropped, as report says it.
-const (
-	toSend = "to send"
-	cameIn = "that came in"
+// changeSays says whether one more line about upkeep-connect's connection or its stream may go into the log now. report says how many
+// more there were, and how it is.
+func (w *wire) changeSays() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.changes.Take(w.now(), wireChanges)
+}
+
+// dropKind is what was dropped, as report says it.
+type dropKind struct{ thing, which string }
+
+var (
+	toSend      = dropKind{"lease message", "to send"}
+	cameIn      = dropKind{"lease message", "that came in"}
+	jobRequests = dropKind{"job request", "from the Upkeep server"}
+	runAborts   = dropKind{"abort", "from the Upkeep server"}
 )
 
-// drop counts a lease message that was dropped, and why. report says so.
-func (w *wire) drop(what string, why error) {
+// drop counts a message that was dropped, and why. report says so.
+func (w *wire) drop(what dropKind, why error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.drops == nil {
-		w.drops = map[string]*dropped{}
+		w.drops = map[dropKind]*dropped{}
 	}
 	d := w.drops[what]
 	if d == nil {
@@ -340,16 +387,26 @@ func (w *wire) drop(what string, why error) {
 }
 
 // report says what was dropped since it last did: how many, and why the last one was. And how many callers on the socket
-// were refused, and not logged one by one.
+// were refused, and how often the connection changed, that weren't logged one by one.
 func (w *wire) report() {
 	w.mu.Lock()
-	drops, unsaid := w.drops, w.refused.unsaid
-	w.drops, w.refused.unsaid = nil, 0
+	drops, unsaid, changes := w.drops, w.refused.Unsaid(), w.changes.Unsaid()
+	w.drops = nil
 	w.mu.Unlock()
-	for _, what := range slices.Sorted(maps.Keys(drops)) {
+	for _, what := range slices.SortedFunc(maps.Keys(drops), func(a, b dropKind) int {
+		return cmp.Or(cmp.Compare(a.thing, b.thing), cmp.Compare(a.which, b.which))
+	}) {
 		d := drops[what]
-		w.log.Warn(fmt.Sprintf("dropped %s %s; the last because %s", count(d.n, "lease message"), what, d.last), "count", d.n,
+		w.log.Warn(fmt.Sprintf("dropped %s %s; the last because %s", count(d.n, what.thing), what.which, d.last), "count", d.n,
 			"last", d.last)
+	}
+	if changes > 0 {
+		now := "this machine is connected to the Upkeep server"
+		if c := w.Connection(); !c.Up {
+			now = NotConnected(c.Why)
+		}
+		w.log.Warn(fmt.Sprintf("the connection comes and goes: %s about it, which aren't in the log one by one. Now %s", count(changes, "more line"), now),
+			"count", changes)
 	}
 	if unsaid > 0 {
 		w.log.Warn(fmt.Sprintf("refused %s on the socket for upkeep-connect, which aren't in the log one by one",
@@ -484,15 +541,7 @@ func (w *wire) admit(cred *syscall.Ucred) error {
 // refuse logs why a caller was refused, for the first few each minute. The rest are counted, and report says so.
 func (w *wire) refuse(err error) {
 	w.mu.Lock()
-	r := &w.refused
-	if now := w.now(); now.Sub(r.since) >= time.Minute || now.Before(r.since) {
-		r.since, r.n = now, 0
-	}
-	r.n++
-	logged := r.n <= wireRefusals
-	if !logged {
-		r.unsaid++
-	}
+	logged := w.refused.Take(w.now(), wireRefusals)
 	w.mu.Unlock()
 	if logged {
 		w.log.Warn("refused on the socket for upkeep-connect: "+err.Error(), "error", err)
@@ -538,9 +587,11 @@ func (w *wire) handle(conn net.Conn, pid int32) {
 	}
 	if old != nil { // after the state is the newer one's, so that nothing of the older one's changes it
 		old.conn.Close()
-		w.log.Warn(fmt.Sprintf("upkeep-connect connected again, as PID %d, and the agent ended the connection of PID %d. "+
-			"If this repeats, two of them are running", pid, old.pid), "pid", pid, "old", old.pid)
-	} else {
+		if w.changeSays() {
+			w.log.Warn(fmt.Sprintf("upkeep-connect connected again, as PID %d, and the agent ended the connection of PID %d. "+
+				"If this repeats, two of them are running", pid, old.pid), "pid", pid, "old", old.pid)
+		}
+	} else if w.changeSays() {
 		w.log.Info(fmt.Sprintf("upkeep-connect connected to the agent, as PID %d", pid), "pid", pid)
 	}
 	done, wrote := make(chan struct{}), make(chan error, 1) // why the agent stopped writing to it
@@ -589,9 +640,11 @@ func (w *wire) handle(conn net.Conn, pid int32) {
 			w.request(m.Request)
 		case m.Abort != nil:
 			w.mu.Lock()
-			abort := w.aborts
+			abort, ok := w.aborts, w.aborted.take(w.now())
 			w.mu.Unlock()
-			if abort != nil {
+			if !ok {
+				w.drop(runAborts, errTooMany)
+			} else if abort != nil {
 				abort(m.Abort) // which only queues it
 			}
 		case m.Ack != nil:
@@ -639,7 +692,10 @@ func (w *wire) take(l *link.Lease) {
 	if w.cant != "" {
 		return
 	}
-	if !w.token() {
+	w.mu.Lock()
+	ok := w.leases.take(w.now()) // the wire's, whichever connection of upkeep-connect passes the message on
+	w.mu.Unlock()
+	if !ok {
 		w.drop(cameIn, fmt.Errorf("upkeep-connect passes on more than %d a second", wirePerSecond))
 		return
 	}
@@ -656,22 +712,8 @@ func (w *wire) take(l *link.Lease) {
 	}
 }
 
-// token takes one of the tokens for lease messages that come in, if there is one. They are the wire's, whichever
-// connection of upkeep-connect passes the messages on.
-func (w *wire) token() bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	now := w.now()
-	if !w.filled.IsZero() && now.After(w.filled) {
-		w.tokens = min(wireBurst, w.tokens+now.Sub(w.filled).Seconds()*wirePerSecond)
-	}
-	w.filled = now
-	if w.tokens < 1 {
-		return false
-	}
-	w.tokens--
-	return true
-}
+// errTooMany is why a job request or an abort is dropped before the agent looks at it.
+var errTooMany = fmt.Errorf("the agent takes %d of them at once, and then %d a minute", askedBurst, askedPerMinute)
 
 // plain is what upkeep-connect says, as the agent shows it: printable, and not too long.
 func plain(s string) string {
@@ -707,11 +749,15 @@ func (w *wire) reports(fresh func()) {
 }
 
 // request passes a job request on to the agent, which answers them one at a time, in order. One that doesn't fit in the
-// queue is dropped: the server asks again, and the same number gets the same answer.
+// queue, or that is one too many, is dropped: the server asks again, and the same number gets the same answer.
 func (w *wire) request(q *link.Request) {
 	w.mu.Lock()
-	requests := w.requests
+	requests, ok := w.requests, w.asked.take(w.now())
 	w.mu.Unlock()
+	if !ok {
+		w.drop(jobRequests, errTooMany)
+		return
+	}
 	if requests == nil {
 		return
 	}

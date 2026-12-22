@@ -1131,6 +1131,12 @@ $ sudo tee /etc/upkeep/sign-in.secret &gt;/dev/null</code></pre>
       knows, such as one from after the copy that you put back: look in its journal. Keep it on disk:
       <a href="#journal">make <code>/var/log/journal</code></a> if it isn't there. And send it to another machine too, so that it isn't gone with this
       one.</p>
+    <p>The journal keeps only so much, and the oldest lines go first: see how far back yours goes with
+      <code>journalctl --list-boots</code>, and give it more room with <code>SystemMaxUse=</code> in <code>journald.conf</code>. It also takes only so many
+      lines of a service at a time. So what was asked for and done is always written, and what
+      somebody outside can cause without end, such as refused requests, is written ten times a minute and then
+      counted. A line such as <code>the people port refused grafana 90 more requests, which aren't in the log one by one</code> is worth a look: a
+      script has the wrong role, or somebody is trying things.</p>
   </div>
 
   <div class="sub" id="backup">

@@ -66,6 +66,10 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 - **The server and a restore can't work on the database at the same time,** also not in the moment when the server starts.
 - **A schedule stays blocked when the runs that would end the block can't be read,** and the log says so.
 - **What `backup` and `restore` show to root is text only,** also what comes from the database.
+- **Nobody can push the record of who did what out of the log.** What was asked for and done is written each time. What an agent, a token,
+  a person or a stranger can cause without end is written ten times a minute, and then counted: every 30 seconds a line says how many more
+  there were, and of whom. If you search the server's log for each refused request or each time that an agent connected, look for those
+  lines too. The agent takes 60 job requests from the server at once and then 20 a minute, and as many aborts.
 - **Connections that say nothing no longer keep agents out.** Until now a few of them, made again every ten seconds, took every place on
   port 8443. Now the oldest that has shown no certificate goes. Still open that port to the agents alone.
 - **One agent can't fill the server's disk in hours.** The server keeps 512 MiB of one agent's output a day, and after that only how its

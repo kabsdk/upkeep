@@ -150,7 +150,7 @@ func (s *Server) reported(sess *session, st *upkeepv1.AgentStatus) {
 	if s.sessions[sess.name] != sess {
 		return
 	}
-	if err != nil && !sess.warned {
+	if err != nil && !sess.warned && s.nameOf(sess.name).said[aboutStream].Take(s.now(), perMinute) {
 		sess.warned = true
 		s.log.Warn(fmt.Sprintf("%s says something of its state that the server can't use, so its status is only what the "+
 			"server knows, and the page says why; the server warns of it once on each stream: %v", sess.name, err), "agent", sess.name)

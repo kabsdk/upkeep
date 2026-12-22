@@ -440,15 +440,19 @@ func (s *Server) stored(sess *session, r *upkeepv1.RunMsgs) error {
 		upto, err = s.keep(sess.name, r)
 	}
 	if err != nil {
-		s.log.Warn(fmt.Sprintf("can't store %s's messages of %s; it sends them again", sess.name, r.GetRun()), "agent", sess.name,
-			"run", r.GetRun(), "error", err)
+		if s.agentSays(sess.name, aboutMessages) {
+			s.log.Warn(fmt.Sprintf("can't store %s's messages of %s; it sends them again", sess.name, r.GetRun()), "agent", sess.name,
+				"run", r.GetRun(), "error", err)
+		}
 		return nil
 	}
 	// The acknowledgement says all that the server has, which only grows. Fewer than the agent sent before these means a
 	// gap, as when messages it acknowledged were lost, and the agent sends again from upto+1.
 	if upto < r.GetFirst()-1 {
-		s.log.Warn(fmt.Sprintf("has %d of %s's messages of %s, and got them from %d on; asked for the rest again", upto, sess.name,
-			r.GetRun(), r.GetFirst()), "agent", sess.name, "run", r.GetRun())
+		if s.agentSays(sess.name, aboutMessages) {
+			s.log.Warn(fmt.Sprintf("has %d of %s's messages of %s, and got them from %d on; asked for the rest again", upto, sess.name,
+				r.GetRun(), r.GetFirst()), "agent", sess.name, "run", r.GetRun())
+		}
 	} else {
 		s.news.tell(sess.name, r.GetRun())
 		s.mu.Lock()
@@ -671,7 +675,9 @@ const remindOf = 10
 func (s *Server) remind(sess *session) {
 	runs, err := s.store.Unended(sess.name, remindOf)
 	if err != nil {
-		s.log.Warn(fmt.Sprintf("can't read which runs of %s haven't ended: %v", sess.name, err), "agent", sess.name, "error", err)
+		if s.agentSays(sess.name, aboutStream) {
+			s.log.Warn(fmt.Sprintf("can't read which runs of %s haven't ended: %v", sess.name, err), "agent", sess.name, "error", err)
+		}
 		return
 	}
 	if s.sched != nil {
