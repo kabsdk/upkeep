@@ -54,7 +54,8 @@ type Store interface {
 	LastOut(agent string) (int64, error)
 	// Facts are a run's facts, by their keys.
 	Facts(agent, run string) ([]RunFact, error)
-	// LatestFacts are the latest values of an agent's facts, or of every agent's if agent is "", by their keys.
+	// LatestFacts are the latest values of the facts of each of an agent's jobs, or of every agent's if agent is "", by their
+	// jobs and keys.
 	LatestFacts(agent string) (map[string][]AgentFact, error)
 	// FindOutput finds the latest runs whose output has text in it, at most foundOfOne of an agent and limit in all, until
 	// ctx ends.

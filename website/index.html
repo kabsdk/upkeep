@@ -379,7 +379,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
   <div class="sub" id="facts">
     <h3>Facts</h3>
     <p>A script may write <code>key=value</code> lines to the file in <code>$UPKEEP_FACTS</code>, such as
-      <code>updates.pending=12</code>. The page shows each agent's latest facts with the run that reported them, and for
+      <code>updates.pending=12</code>. They belong to the job that reported them. The page shows with each of an agent's jobs what it last reported, and for
       each run what a fact was before the first step that needs the lease and after, with what changed on top. When no
       agent matches by name, the filter finds agents by their facts: <code>reboot.required=1</code>. Upkeep
       never interprets a fact, and a fact never changes what the agent does. The key <code>summary</code> is shown as
@@ -728,7 +728,7 @@ $ curl -H "Authorization: Bearer $(cat ~/.config/upkeep/token)" -H "Content-Type
       <tr><td><code>GET /server</code></td><td>The server: version, since when, time zone, certificates</td></tr>
       <tr><td><code>GET /agents</code></td><td>Every agent: its status, what runs, its last run and its next</td></tr>
       <tr><td><code>GET /agents/A/config</code></td><td>Its config, as the agent last said</td></tr>
-      <tr><td><code>GET /agents/A/facts</code>, <code>/facts</code></td><td>The latest facts of one agent, or of all</td></tr>
+      <tr><td><code>GET /agents/A/facts</code>, <code>/facts</code></td><td>The latest facts of one agent's jobs, or of all agents'</td></tr>
       <tr><td><code>GET /agents/A/runs</code>, <code>/runs</code></td><td>The latest runs of one agent, also with <code>?job=NAME</code>, or of all</td></tr>
       <tr><td><code>GET /agents/A/runs/RUN/messages</code></td><td>A run's output, one JSON object a line. <code>?follow=1</code> goes on until the run ends, and <code>?from=N</code> starts at message N</td></tr>
       <tr><td><code>GET /agents/A/runs/RUN/facts</code></td><td>What it reported, before the change and after</td></tr>

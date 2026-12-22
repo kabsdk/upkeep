@@ -463,7 +463,7 @@ after, and can be inspected per job. Which steps need the lease is decision
   fact in each group counts.
 - The run's page and the job's page show the two side by side, with what
   changed on top. A job with no step that needs the lease has one group.
-- The agent's page keeps the latest value of each fact.
+- The agent's page keeps the latest value of each fact. Changed by decision 57: each job keeps its own.
 - **Why by the lease:** Upkeep doesn't know which step is the patch. It does
   know where the machine starts to change, as the owner marked it.
 - **What it asks of the owner:** a script that reports facts, in a step
@@ -1985,3 +1985,22 @@ Decided by Claude, 22 December 2026. The same reviewer's seven tasks found these
 - **Rejected:**
   - Starting a run's agents after a restart, if none had been asked yet. The run says that the server restarted, and is incomplete, as
     any other that a restart cut short.
+
+### 57. Facts belong to the job, and a group's past runs show what happened
+
+Asked for by the owner, 22 December 2026, who saw a mockup of it first.
+
+- **A fact is a job's, and not the agent's.** The server kept one value of each name for an agent, so the job that ran last took
+  the place of what another had said: `updates.pending` was the patch's or the search's, by which had run later, beside values that only one
+  of them reports. Now each job on an agent keeps its own, and the list of all of an agent's facts is gone from the page. An agent's
+  jobs say what each last reported, and the job's page has the rest, run by run, as before.
+  - The search still finds agents by facts, and says which job reported each.
+  - A database from before gets them by job when the server starts, out of the facts of the runs, which it had all along.
+- **A group's past run names its job, and has a line for each member** with its steps as bars. Before, it had the schedule's name and
+  one piece for each member, so nobody saw what ran or where the time went.
+- **The time in which nothing ran is short, and says how long it was.** A schedule that waits ten minutes between two
+  members had most of the line for the wait, and none for steps that take seconds. A button on the run's page shows it to scale.
+  The page calls it the schedule's wait only if it is as long as the schedule says, and otherwise just says how long it was.
+- **The log of a schedule's run has every step,** when each got and gave back the lease, and the wait. It is open from the start.
+- **Rejected:** how often a check was tried, in that log. The server can't tell a try that failed from a warning without another field from
+  the agent, and a run's output says it already, try by try and with the reason. Each step in the log leads there.

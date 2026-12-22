@@ -464,8 +464,10 @@ For example, `dnf-check` writes `updates.pending=12`, `updates.security=3` and
   bytes, and a run reports at most 64 facts. A line that breaks these rules is
   left out, and the run says why. It doesn't fail the step.
 - The agent sends the facts with the run's events, so the server has them for
-  each run. The UI shows each agent's latest facts, with the run that reported
-  them and when, and finds agents by them.
+  each run. A fact belongs to the job that reported it: two jobs that report
+  one of the same name each keep their own ([decision 57](decisions.md)). The
+  UI shows with each of an agent's jobs what it last reported, and finds agents
+  by it.
 - A run keeps its facts in two groups: those reported **before** the first
   step that needs the lease, and those from then on, **after**. The UI shows
   them side by side for each run, with what changed on top. To see what a
@@ -632,7 +634,7 @@ message that the agent can't write, as on a full disk, is lost, and the next one
 that it can says how many were. The Upkeep server keeps runs and their output
 for a year, at most 1,048,576 messages of a run, and of the rest only its end;
 the agent keeps them for 30 days. The server never deletes a job's last run on an
-agent, nor one that an agent's latest value of a fact is from.
+agent, nor one that a job's latest value of a fact is from.
 
 **Two runs of one name.** A machine that was rebuilt counts from `patch #1` again, and
 one that was restored from a backup from what it had then. The server tells a run from
@@ -1621,8 +1623,8 @@ log says which person or token asked, for what and why. The page is at `/`, its 
 | `POST /api/v1/agents/{agent}/runs/{run}/abort` | ask the agent to abort a run, `{"reason": "..."}` | operator |
 | `GET /api/v1/agents/{agent}/runs/{run}/messages` | a run's events and output, one JSON object a line, from `?from=N`; with `?follow=1` also those that come, until it ends | viewer |
 | `GET /api/v1/agents/{agent}/runs/{run}/facts` | a run's facts: of each key what was reported before the first step that needs the lease and after, and by which step | viewer |
-| `GET /api/v1/agents/{agent}/facts` | the agent's latest facts, each with the run and the step that reported it, and when | viewer |
-| `GET /api/v1/facts` | the latest facts of every agent, their values only | viewer |
+| `GET /api/v1/agents/{agent}/facts` | the latest facts of each of the agent's jobs, each with the job, the run and the step that reported it, and when | viewer |
+| `GET /api/v1/facts` | the latest facts of every agent, by job, their values only | viewer |
 | `GET /api/v1/find` | the latest 8 runs with `?q=` in their output, at most 3 of one agent, each with the first line that has it. `q` is 3 to 200 bytes, and a to z are found whatever their case. `cut` when two seconds, or half a second in one run, weren't enough, and `back_to` how far back it came; a 429 while two others look | viewer |
 | `POST /api/v1/agents/{agent}/pause`, `resume` | have the schedules skip the agent, or include it again, `{"reason": "..."}` | operator |
 | `POST /api/v1/agents/{agent}/quarantine`, `quarantine/end` | drop the agent's stream and refuse it, or end that | admin |
@@ -1907,7 +1909,8 @@ or can't be read.
     runs, the text in their output, and "Run patch on ldap01". It looks in
     the output of the latest runs first, for two seconds, and says how far
     back it came. When no agent matches by name, group or
-    status, facts count too: `kernel` lists every agent with its kernel.
+    status, facts count too: `kernel` lists every agent with its kernel, and
+    the job that reported it.
   - **Agents**, the landing page: one table, sorted by name. A click on a
     column's title opens the values in that column, with how many agents have
     each, to tick and untick: "Blocked" and "Running patch" under Status, days
@@ -1922,8 +1925,9 @@ or can't be read.
     deferred stays the last run, and under Needs attention, until that job passes, so a
     later check doesn't hide it.
   - **An agent:** a table of its jobs, like a Jenkins server's: each job with
-    its steps under its name, its last run, the runs before that, and its
-    next, and Run. Then its facts, its connection and its config. Pause, which has the
+    its steps under its name, its last run, what it last reported, with the way
+    to its facts, the runs before that, and its
+    next, and Run. Then its connection and its config. Pause, which has the
     schedules skip it, and for an admin Quarantine.
   - **A job on an agent** has a page of its own: its steps in order, with the
     part that needs the group's lease underlined, and its runs. A run is a bar
@@ -1936,9 +1940,14 @@ or can't be read.
     Run again.
   - **A group:** on top, whether something is running now: which job, what
     each member is doing, who holds the lease and who waits for it, or when
-    the next run is. Below it, one line for each past run over the group: its
-    result, its members, when and how long. A line opens the time line, which
-    shows who was out when, with a link to the output of a member that failed.
+    the next run is. Below it, the past runs over the group, each named by its job, with
+    its schedule or who asked for it. Each is a small time line with a line for
+    every member: its steps as bars, yellow while it held the lease, so one
+    sees who was out when. Time in which none of them ran, such as the
+    schedule's wait between two, is drawn short and says how long it was.
+    A past run opens the large time line, with each step's time and a log of
+    what happened in order. There a button shows the wait to scale, and
+    each step leads to its output.
     In the list of groups, those that run or need attention come first.
   - **A schedule:** its agents against its last runs, as a grid, and who
     changed it, when and why. Pause, resume, run now and edit are here.

@@ -52,7 +52,7 @@ tr[data-h]{cursor:pointer}tr[data-h]:hover{background:var(--pl)}td:first-child,t
 .lw{position:relative;margin-top:8px}.menu{position:absolute;z-index:15;width:258px;max-width:100%;background:var(--bg);border:1px solid var(--bd);border-radius:10px;box-shadow:0 14px 44px #0003;padding:6px}.menu button{display:block;width:100%;text-align:left;background:none;border:0;border-radius:6px;padding:7px 10px;font-weight:600}.menu button:hover,.menu label:hover{background:var(--pl)}.menu button[aria-pressed=true]::after{content:"✓";float:right}.menu:focus{outline:0}.menu .mv{max-height:min(50vh,400px);overflow:auto}.menu button+.ms{border-top:1px solid var(--ln);margin-top:6px;padding-top:6px}.menu p{margin:0;padding:8px 10px;font-size:13.5px}.menu button:disabled{opacity:.45;background:none;cursor:default}.menu label{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:6px;cursor:pointer}.menu input{width:16px;height:16px;margin:0;flex:none;accent-color:var(--ink)}.menu label i{font-style:normal;margin-left:auto;color:var(--mu);font-size:13.5px;font-variant-numeric:tabular-nums}
 .fb{display:flex;align-items:center;gap:8px 16px;margin-top:14px}.fb input{flex:none}.chips{flex:1;min-width:0;height:38px;display:flex;gap:8px;align-items:center;overflow-x:auto;scrollbar-width:none;white-space:nowrap}.chips .btn,.chips .mu{flex:none}.chips .all{display:none}.chip{display:inline-flex;align-items:center;flex:none;background:var(--pl);border-radius:8px;padding:0 0 0 12px;min-height:32px;font-size:14px;color:var(--mu)}.chip button{background:none;border:0;border-radius:8px;padding:0 10px 0 6px;min-height:32px;font-weight:700;color:var(--ink)}.chip button+button{margin-left:-4px}.chip button i{font-style:normal;font-weight:500;font-size:17px;line-height:1;color:var(--mu);margin-left:7px}.chip button:hover i{color:var(--ink)}.chips :focus-visible{outline-offset:-2px}
 /* an agent: its jobs, each with its steps */
-.jbs{margin-top:8px}.jbs td{padding-top:14px;padding-bottom:14px}.jn{font-size:17px;font-weight:800}.sl{display:block;margin-top:3px;font-size:13.5px;color:var(--mu)}.sl i{font-style:normal;color:var(--bd);margin:0 3px}.sl .bad{color:var(--bad);font-weight:700}.sl span{white-space:nowrap}.jbs .ar{text-align:right;padding-right:10px}.ps{white-space:nowrap}.ps a{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:5px;background:var(--pl);margin-right:3px}.ps a .ic{width:12px;height:12px;margin:0}.ps a:hover{outline:2px solid var(--ink)}.ps .bad{background:var(--tbad)}.ps .warn{background:var(--twarn)}
+.jbs{margin-top:8px}.jbs td{padding-top:14px;padding-bottom:14px}.jn{font-size:17px;font-weight:800}.sl{display:block;margin-top:3px;font-size:13.5px;color:var(--mu)}.sl i{font-style:normal;color:var(--bd);margin:0 3px}.sl .bad{color:var(--bad);font-weight:700}.sl span{white-space:nowrap}.jbs .ar{text-align:right;padding-right:10px}.rp{font-size:14.5px;min-width:150px}.ps{white-space:nowrap}.ps a{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:5px;background:var(--pl);margin-right:3px}.ps a .ic{width:12px;height:12px;margin:0}.ps a:hover{outline:2px solid var(--ink)}.ps .bad{background:var(--tbad)}.ps .warn{background:var(--twarn)}
 .flow{display:flex;flex-wrap:wrap;gap:8px 0;list-style:none;margin:8px 0 16px;padding:0;font-size:13.5px;font-weight:600}.flow li{padding:3px 12px 4px 0;color:var(--mu)}.flow li::after{content:"→";margin-left:12px;color:var(--bd)}.flow li:last-child::after{content:""}.flow .h{font-weight:500}.flow li.h::after{content:"";margin-left:2px}.flow li.k span{border-bottom:3px solid var(--key);padding-bottom:1px}.flow li em{font-style:normal;font-weight:500}.lg{font-size:13.5px;color:var(--mu);margin:-8px 0 14px}.lg i{display:inline-block;width:22px;height:4px;border-radius:2px;background:var(--key);margin-right:8px;vertical-align:3px}.hd .lg{margin:20px 0 0}
 .rr{display:grid;grid-template-columns:46px 128px minmax(0,1fr) 72px 176px;gap:0 14px;align-items:center;padding:8px 10px;border-top:1px solid var(--ln)}.rr:hover{background:var(--pl);text-decoration:none}.rr>b{font-variant-numeric:tabular-nums}.rr small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.rr>:nth-child(2) small{display:block;margin:0}.rr>:nth-child(4){text-align:right}
 .gh{min-width:0}.bar{display:flex;gap:2px;height:25px;border-radius:5px;overflow:hidden}
@@ -67,14 +67,19 @@ tr[data-h]{cursor:pointer}tr[data-h]:hover{background:var(--pl)}td:first-child,t
 .jump{position:absolute;right:18px;bottom:14px;background:var(--key);color:var(--kink);border:0;border-radius:99px;padding:7px 14px;font-weight:800}
 /* a group: what goes on now, and who has the lease */
 .now{border:2px solid var(--ln);border-radius:16px;padding:14px 16px 16px;margin-top:16px}.now.run{border-color:var(--run)}.now.bad{border-color:var(--bad)}.now header{display:flex;flex-wrap:wrap;align-items:center;gap:6px 22px}.now h2{margin:0;font-size:20px}.nl{flex:1 1 300px;display:grid;gap:4px;font-size:15.5px}.nl>span{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 10px}.now .brd{margin-top:14px}
-.rr.gq{grid-template-columns:160px 190px minmax(0,1fr) 66px 130px}.gq small{display:block;margin:0}.sg.no{flex:0 0 106px;background:none;border:1px dashed var(--bd);color:var(--mu);font-weight:500;font-size:12.5px;line-height:22px;text-align:center}
+.rr.gq{grid-template-columns:210px minmax(0,1fr) 120px;gap:0 20px;padding:12px 10px}.gq small{display:block;margin:0}.gq .jn{color:var(--ink);font-size:16.5px}.gq .du{text-align:right;font-variant-numeric:tabular-nums}.gq .du .bad{color:var(--bad);white-space:normal}.gq .du .warn{color:var(--warn);white-space:normal}
+.pl{position:relative;min-width:0}.gl{display:grid;grid-template-columns:74px minmax(0,1fr);gap:0 10px;align-items:center}.gl>b{font-size:13.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pl .tk0{display:block;height:26px}.pl .tk0 .sg{height:20px;top:1px;line-height:20px}.pl .tk0 .tx{line-height:26px}.pl .kb{bottom:1px}
+.pl.many .gl>b{font-size:12.5px;line-height:18px}.pl.many .tk0{height:18px}.pl.many .tk0 .sg{height:13px;line-height:13px;font-size:11px}.pl.many .kb{height:3px}.pl.many .tk0 .tx{line-height:18px;font-size:12.5px}
+.over{position:absolute;inset:0 0 0 84px;pointer-events:none}.gap{position:absolute;top:0;bottom:0;display:grid;place-items:center;background:var(--bg);border:dashed var(--bd);border-width:0 1px;font-size:12.5px;line-height:1.25;font-weight:600;color:var(--mu);white-space:nowrap;overflow:hidden;pointer-events:auto}.rr:hover .gap{background:var(--pl)}
 .brd{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:12px;margin:18px 0 0}
 .tl{display:block;border-radius:12px;background:var(--pl);padding:14px 16px 13px;border:2px solid transparent;position:relative;overflow:hidden}.tl:hover{border-color:var(--bd);text-decoration:none}.tl .nm{display:block;overflow:hidden;text-overflow:ellipsis;font-size:15.5px}.tl .w{display:block;margin-top:22px;font-weight:800;font-size:19px;line-height:1.2}.tl p{margin:2px 0 0;font-size:13.5px;color:var(--mu);min-height:20px}
 .tl.key{background:var(--key);color:var(--kink)}.tl.key .dom,.tl.key p{color:#4a4216}.tl .ky{position:absolute;right:14px;bottom:8px;width:58px;height:58px;padding:0;background:none;stroke-width:1.5}.tl .w .ic{width:17px;height:17px}.tl.key .w .ic{color:var(--kink)}.tl.bad:not(.key) .w{color:var(--bad)}.tl.run:not(.key) .w{color:var(--run)}.tl.key.bad{border-color:var(--bad)}.tl.key.bad .w{color:#8f1d0d}
 .brd.many{grid-template-columns:repeat(auto-fill,minmax(min(100%,200px),1fr))}.brd.many .tl{padding:10px 12px}.brd.many .nm{font-size:14px}.brd.many .w{margin-top:8px;font-size:15px}.brd.many .ky{width:26px;height:26px;bottom:auto;top:32px;right:12px}.brd.mini{margin:10px 0 0}.brd.mini .tl{padding:10px 14px}.brd.mini .w{margin-top:6px;font-size:15px}.brd.mini .ky{width:34px;height:34px}
-.ln{display:grid;grid-template-columns:230px minmax(0,1fr);gap:0 14px;align-items:center;min-height:38px}.ln>:first-child{overflow:hidden;text-overflow:ellipsis}
+.lanes{margin-top:14px}.area{position:relative}.lanes .over{left:414px}.ln{display:grid;grid-template-columns:400px minmax(0,1fr);gap:0 14px;align-items:center;min-height:38px;padding:7px 0}.stp{margin:2px 0 0;font-size:13px;color:var(--mu);white-space:normal}.stp span{white-space:nowrap}.stp i{font-style:normal;color:var(--bd);margin:0 2px 0 5px}.stp b{color:var(--ink);font-weight:600}.stp .bad{color:var(--bad)}
+.topl{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:18px}.topl .lg{margin:0}.lgt td:nth-child(2){font-weight:700;white-space:nowrap}#x-wt:empty{display:none}.lgt td:last-child{width:100%;overflow-wrap:anywhere}.lgt .w td{background:var(--pl)}.lgt a{text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--bd)}.ln>:first-child{overflow:hidden;text-overflow:ellipsis}
 .tk0{position:relative;height:30px;background:linear-gradient(var(--ln),var(--ln)) 0 50%/100% 1px no-repeat}.tk0 .sg{position:absolute;top:0;height:25px;border-radius:4px;min-width:3px;line-height:25px;border-right:1px solid var(--bg)}.tk0 .kb{position:absolute;bottom:0;height:4px;background:var(--key);border-radius:2px;min-width:3px}.why{grid-column:2;margin:0 0 8px;padding:3px 0;font-size:13.5px;justify-self:start}.why .s{white-space:normal}.tk0 .sg.bad,.tk0 .sg.warn{min-width:12px}.tk0 .tx{position:relative;background:var(--bg);padding-right:8px;line-height:30px;font-size:13.5px;color:var(--mu)}
-.ax{position:relative;height:20px;margin-left:244px;font-size:13px;color:var(--mu);font-variant-numeric:tabular-nums}.ax span{position:absolute;transform:translateX(-50%);white-space:nowrap}.ax span:first-child{transform:none}
+.lanes .tk0{height:42px}.lanes .tk0 .sg{height:35px;line-height:35px}.lanes .tk0 .tx{line-height:42px}
+.ax{position:relative;height:20px;margin-left:414px;font-size:13px;color:var(--mu);font-variant-numeric:tabular-nums}.ax span{position:absolute;transform:translateX(-50%);white-space:nowrap}.ax span:first-child{transform:none}
 details{border-top:1px solid var(--ln);margin-top:8px}summary{cursor:pointer;font-weight:700;padding:12px 0}pre.y{background:var(--pl);border-radius:8px;padding:12px 14px;overflow:auto;margin:0 0 14px}
 /* schedules */
 .wk{display:inline-flex;gap:2px;margin-right:6px}.wk i{font-style:normal;width:15px;text-align:center;font-size:13px;color:var(--mu);opacity:.75}.wk i.on{opacity:1;color:var(--ink);font-weight:800;box-shadow:0 2px 0 var(--ink)}
@@ -219,8 +224,8 @@ const SCH=[
  {name:'tools',job:'patch',targets:['jen01','ha02'],days:[-1],from:'01:00',to:'02:00',conc:1,join:12},
  {name:'upkeep-server',job:'patch',targets:['patch01'],days:[-1],from:'05:00',to:null,conc:1,join:12},
  {name:'apps',job:'patch',targets:['app01','matrix01','game01','plex01','backup01'],days:[0],from:'02:00',to:'05:00',conc:1,join:11},
- {name:'postgres',job:'patch',targets:['group:postgres'],days:[0],from:'02:00',to:'04:00',conc:1,join:8},
- {name:'wrk',job:'patch',targets:['group:wrk'],days:[0,3],from:'02:00',to:null,conc:1,join:6},
+ {name:'postgres',job:'patch',targets:['group:postgres'],days:[0],from:'02:00',to:'04:00',conc:1,wait:10,join:8},
+ {name:'wrk',job:'patch',targets:['group:wrk'],days:[0,3],from:'02:00',to:null,conc:1,wait:10,join:6},
  {name:'lb-ldap',job:'patch',targets:['group:lb','group:ldap'],days:[1],from:'02:00',to:'04:00',conc:2,join:9},
  {name:'k3s',job:'patch',targets:['k3s01','k3s02','k3s03'],days:[2],from:'02:00',to:'05:00',conc:1,join:7},
  {name:'storage',job:'patch',targets:['ceph01','ceph02','ceph03','storage01'],days:[5],from:'03:00',to:'07:00',conc:1,join:7},
@@ -391,7 +396,7 @@ async function checks(r,pi,a,list,peer,quiet){
  return null;
 }
 // What a step reports before the first step that needs the lease is a fact from before the change; the rest is from after.
-async function facts(r,pi,a,f){Object.assign(r.facts,f);const T=a.jobs[r.job]?.disruptive&&r.ph[pi].k==='pre'?r.fb:r.fa;for(const [k,v] of Object.entries(f)){a.facts[k]={v:String(v),run:r.id,t:now()};T[k]={v:String(v),step:r.ph[pi].name}}await emit(r,pi,[[.05,'ag',`facts reported: ${Object.entries(f).map(([k,v])=>`${k}=${v}`).join(', ')}`]])}
+async function facts(r,pi,a,f){Object.assign(r.facts,f);const T=a.jobs[r.job]?.disruptive&&r.ph[pi].k==='pre'?r.fb:r.fa;for(const [k,v] of Object.entries(f)){(a.facts[r.job]??={})[k]={v:String(v),run:r.id,t:now()};T[k]={v:String(v),step:r.ph[pi].name}}await emit(r,pi,[[.05,'ag',`facts reported: ${Object.entries(f).map(([k,v])=>`${k}=${v}`).join(', ')}`]])}
 
 function factsOf(a,s){
  if(s==='pg-facts'){const p=G.postgres.primary;return {'postgres.primary':A[p].host,'postgres.role':p===a.id?'primary':'standby'}}
@@ -614,7 +619,7 @@ function finish(r,a,res){
 // ---------- schedules ----------
 async function runSchedule(sched,trig){
  const n=++sched.n,sc={...sched}; // a run keeps the settings it started with
- const sr={id:++sseq,sched:sc.name,n,t:now(),end:0,status:'running',trig,items:[],log:[],until:sc.to&&trig.type!=='person'?at(now(),0,sc.to)+(sc.to<=sc.from?DAY:0):Infinity};
+ const sr={id:++sseq,sched:sc.name,job:sc.job,wait:sc.wait||0,n,t:now(),end:0,status:'running',trig,items:[],log:[],until:sc.to&&trig.type!=='person'?at(now(),0,sc.to)+(sc.to<=sc.from?DAY:0):Infinity};
  SR.unshift(sr);SRI.set(sr.id,sr);
  const L=(x)=>sr.log.push([now(),x]);
  const list=expand(sc.targets).filter(id=>A[id].joinT<=now());
@@ -624,16 +629,16 @@ async function runSchedule(sched,trig){
  const halt=why=>{for(const it of sr.items)if(it.st==='queued'){it.st='skipped';it.note=why;L(`${it.a}: skipped: ${why}`)}};
  for(const it of sr.items)if(A[it.a].paused){it.st='skipped';it.note='schedules paused';L(`${it.a}: skipped: schedules are paused for it`)}
  else if(A[it.a].state==='blocked'&&A[it.a].jobs[sc.job]?.disruptive){it.st='skipped';it.note='blocked';L(`${it.a}: skipped: it is blocked`)}
- const active=new Set();
+ const active=new Set();let held=0; // places that wait before the next agent
  await new Promise(done=>{
   const pump=()=>{
    if(now()>sr.until)for(const it of sr.items)if(it.st==='queued'){it.st='skipped';it.note='window closed';L(`${it.a}: skipped: the window closed at ${sc.to}`)}
-   while(active.size<sc.conc){
+   while(active.size+held<sc.conc){
     const it=sr.items.find(x=>x.st==='queued'&&!(A[x.a].grp&&[...active].some(id=>A[id].grp===A[x.a].grp)));if(!it)break;
     if(A[it.a].paused){it.st='skipped';it.note='schedules paused';L(`${it.a}: skipped: schedules are paused for it`);continue}
     if(A[it.a].state==='blocked'&&A[it.a].jobs[sc.job]?.disruptive){it.st='skipped';it.note='blocked';L(`${it.a}: skipped: it is blocked`);continue}
     it.st='running';active.add(it.a);L(`${it.a}: asking for ${sc.job}`);
-    const fail=r=>{if(!sc.stop||it.hit)return;it.hit=true;halt(`${A[it.a].host} failed`);blockSched(sched,r)},next=()=>{if(active.delete(it.a))pump()};
+    const fail=r=>{if(!sc.stop||it.hit)return;it.hit=true;halt(`${A[it.a].host} failed`);blockSched(sched,r)},next=()=>{if(!active.delete(it.a))return;if(sc.wait&&sr.items.some(x=>x.st==='queued')){held++;sr.nextAt=now()+sc.wait*MIN;L(`waits ${sc.wait}m before the next agent`);sleep(sc.wait*60).then(()=>{held--;pump()})}pump()};
     // An agent that isn't back within its boot_timeout has failed. The schedule doesn't wait for it any longer.
     runJob(A[it.a],sc.job,{type:'schedule',who:'schedule '+sc.name,sched:sc.name,sr:sr.id},r=>{it.run=r.id;r.lost=()=>{it.st='blocked';it.note='not back from its reboot';L(`${it.a}: not back from its reboot after 15m: it counts as failed`);fail(r);next()}})
      .then(r=>{it.st=r.status;it.note='';L(`${it.a}: ${sc.job} #${r.n}: ${RS[r.status].toLowerCase()}${msgT(r)?' · '+msgT(r):''}`);if(r.status==='failed'||r.status==='blocked')fail(r);next()});
@@ -805,18 +810,36 @@ const pTip=x=>`${x.p.name}: ${el(x.end-x.t)}${x.p.note?', '+x.p.note.replace(/[�
 const barH=(r,W)=>{if(!r.ph.length)return `<small>${esc(cap(r.msg))}</small>`;const P=pieces(r),T=P.reduce((s,x)=>s+Math.max(1000,x.end-x.t),0),G=r.status!=='running'&&!P.some(x=>x.p.k==='run'||x.p.k==='reboot')?T*2:0;return `<span class="bar">${P.map(x=>`<span class="sg ${x.c} ${x.key?'k':''}" style="flex:${Math.max(1,Math.round((x.end-x.t)/1000))} 1 0" title="${esc(pTip(x))}">${(l=>l?`<span>${l}</span>`:'')(fit(Math.max(1000,x.end-x.t)/(T+G)*W-4,x.p,el(x.end-x.t)))}</span>`).join('')}${G?`<span class="gh" style="flex:${Math.round(G/1000)} 1 0"></span>`:''}</span>`};
 const gone=r=>r.status==='running'&&A[r.agent].conn==='down';
 const endWord=r=>gone(r)?S2('bad','Not back','from its reboot'):r.status==='running'?S2('run','Running'):`<span class="s ${RC[r.status]}">${ic(RC[r.status])}${word(r.status)}</span> ${r.at?`<small>at ${esc(r.at.name)}</small>`:r.status==='okrb'?'<small>reboot pending</small>':r.status==='none'?'<small>nothing to do</small>':''}`;
+// Where a time is on a line, in percent. While none of the runs is going on for longer than a minute, such as between two
+// agents, that takes a small, fixed width, or the steps, which take seconds, had no room; toScale is to scale. wait is how
+// long the schedule waits between two agents. most is the longest work of the lines that this one is compared with.
+let toScale=false;
+function scaleOf(spans,{wait=0,real=false,most=0}={}){
+ const P=[];for(const [f,t] of [...spans].sort((a,b)=>a[0]-b[0])){const l=P[P.length-1];if(l&&f<=l[1]+MIN)l[1]=Math.max(l[1],t);else P.push([f,t])}
+ const Z=P[P.length-1];Z[1]=Math.max(Z[1],P[0][0]+1000);
+ const from=P[0][0],to=Z[1],work=P.reduce((n,[f,t])=>n+t-f,0),gaps=P.slice(1).map(([f],i)=>({from:P[i][1],to:f,waits:!!wait&&f-P[i][1]>=wait-2000&&f-P[i][1]<=wait+MIN}));
+ const gap=gaps.length?Math.min(10,40/gaps.length):0,each=(100-gap*gaps.length)/Math.max(work,Math.min(most,work*3));
+ const x=t=>{if(real)return (Math.max(from,Math.min(to,t))-from)/(to-from)*100;let at=0;for(const [i,[f,e]] of P.entries()){if(t<=e||i===P.length-1)return at+Math.max(0,Math.min(t,e)-f)*each;at+=(e-f)*each+gap}return at};
+ return {P,gaps,x,from,to,work,waited:gaps.reduce((n,g)=>n+(g.waits?g.to-g.from:0),0)};
+}
+const spanOf=r=>[r.t,Math.max(r.t,r.end||now())],long=ms=>el(ms).replace(/ 00[ms]$/,'');
+const gapsH=(S,W)=>S.gaps.map(g=>{const l=S.x(g.from),w=S.x(g.to)-l,d=long(g.to-g.from),x=g.waits?d+' wait':d;return `<span class="gap" style="left:${l.toFixed(2)}%;width:${w.toFixed(2)}%" title="${g.waits?`The schedule waits ${d} between two agents`:`None of these ran for ${d}`}">${w/100*W>x.length*7+4?`<span>${x}</span>`:''}</span>`}).join('');
+// One agent's run on a time line: a piece for each step, and yellow below while it held the lease.
+function laneH(r,S,W,link){
+ const L=pieces(r),k=L.filter(x=>x.key);
+ return L.map(x=>{const l=S.x(x.t),w=S.x(x.end)-l,t=fit(w/100*W,x.p,el(x.end-x.t)),at=`class="sg ${x.c}" style="left:${l.toFixed(2)}%;width:${w.toFixed(2)}%" title="${esc(pTip(x))}"`;return link?`<a ${at} href="${rH(r)}?step=${r.ph.indexOf(x.p)}">${t?`<span>${t}</span>`:`<span class="sr">${esc(x.p.name)}</span>`}</a>`:`<span ${at}>${t?`<span>${t}</span>`:''}</span>`}).join('')
+  +(k.length?`<i class="kb" style="left:${S.x(k[0].t).toFixed(2)}%;width:${(S.x(k[k.length-1].end)-S.x(k[0].t)).toFixed(2)}%" title="Held the lease"></i>`:'');
+}
 // Several agents on one time line, so you can see who was out when.
-function lanes(items){
- const R=items.filter(x=>x.r);if(!R.length)return items.map(x=>`<div class="ln"><span>${aL(x.a)}</span><div class="tk0"><span class="tx">${x.note||''}</span></div></div>`).join('');const LW=mainW()-(innerWidth>980?244:0);
- const t0=Math.min(...R.map(x=>x.r.t)),t1=Math.max(t0+3e4,...R.map(x=>x.r.end||now())),W=t1-t0,pc=t=>Math.max(0,Math.min(100,(t-t0)/W*100)).toFixed(2);
- const D=[1e4,3e4,MIN,2*MIN,5*MIN,10*MIN,20*MIN,HOUR,2*HOUR,6*HOUR].find(d=>W/d<=Math.max(1,Math.min(6,Math.floor(LW/96))))||DAY,ax=[];
- for(let t=0;t<=W*.96;t+=D)ax.push(`<span style="left:${(t/W*100).toFixed(2)}%">${D<MIN?hms(t0+t):hm(t0+t)}</span>`);
- const row=({a,r,note})=>{
-  if(!r||!r.ph.length)return `<div class="tk0"><span class="tx">${note||esc(r?word(r.status)+': '+r.msg:'')}</span></div>`;
-  const L=pieces(r),k=L.filter(x=>x.key);
-  return `<div class="tk0">${L.map(x=>{const w=pc(x.end)-pc(x.t);return `<a class="sg ${x.c}" href="${rH(r)}?step=${r.ph.indexOf(x.p)}" style="left:${pc(x.t)}%;width:${w.toFixed(2)}%" title="${esc(pTip(x))}">${(l=>l?`<span>${l}</span>`:`<span class="sr">${esc(x.p.name)}</span>`)(fit(w/100*LW,x.p,el(x.end-x.t)))}</a>`}).join('')}${k.length?`<i class="kb" style="left:${pc(k[0].t)}%;width:${(pc(k[k.length-1].end)-pc(k[0].t)).toFixed(2)}%" title="Held the lease"></i>`:''}</div>`};
- const why=r=>r&&r.ph.length&&!['ok','running','none'].includes(r.status)?`<a class="why" href="${rH(r)}${r.at?`?step=${r.ph.indexOf(r.at)}`:''}"><span class="s ${RC[r.status]}">${r.status==='okrb'?'Reboot pending':word(r.status)}${r.at&&r.status!=='aborted'?' at '+esc(r.at.name):''}</span> <small>${esc(dot(r.status!=='aborted'&&r.at?.line||r.at?.note||r.msg||''))}</small> <u>See the output</u></a>`:'';
- return `${items.map(x=>`<div class="ln"><span>${aL(x.a)}</span>${row(x)}${why(x.r)}</div>`).join('')}<div class="ax" aria-hidden="true">${ax.join('')}</div>`;
+function lanes(items,wait){
+ const R=items.filter(x=>x.r&&x.r.ph.length),line=(x,bar,st='',why='')=>`<div class="ln"><div>${aL(x.a)}${st}</div><div class="tk0">${bar}</div>${why}</div>`,noted=x=>line(x,`<span class="tx">${x.note||esc(x.r?word(x.r.status)+': '+x.r.msg:'')}</span>`);
+ if(!R.length)return `<div class="lanes">${items.map(noted).join('')}</div>`;
+ const W=mainW()-414,S=scaleOf(R.map(x=>spanOf(x.r)),{wait,real:toScale}),px=t=>S.x(t)/100*W,over=toScale?S.to-S.from:S.work;
+ const D=[1e4,3e4,MIN,2*MIN,5*MIN,10*MIN,20*MIN,HOUR,2*HOUR,6*HOUR].find(d=>over/d<=Math.max(1,Math.min(9,Math.floor(W/90))))||DAY,ax=[],room=D<MIN?72:52,free=t=>!ax.length||px(t)-px(ax[ax.length-1][0])>=room;
+ for(const [f,t] of S.P){if(free(f))ax.push([f,D<MIN?hms(f):hm(f+MIN/2)]);for(let m=Math.ceil(f/D)*D;m<=t&&ax.length<60;m+=D)if(free(m)&&px(m)<W-20)ax.push([m,D<MIN?hms(m):hm(m)])}
+ const steps=r=>`<p class="stp">${pieces(r).map(x=>`<span><b class="${x.c==='bad'?'bad':''}">${esc(x.p.name)}</b> ${x.p.end?el(x.end-x.t):TL(x.t)}</span>`).join('<i>→</i> ')}</p>`;
+ const why=r=>!['ok','running','none'].includes(r.status)?`<a class="why" href="${rH(r)}${r.at?`?step=${r.ph.indexOf(r.at)}`:''}"><span class="s ${RC[r.status]}">${r.status==='okrb'?'Reboot pending':word(r.status)}${r.at&&r.status!=='aborted'?' at '+esc(r.at.name):''}</span> <small>${esc(dot(r.status!=='aborted'&&r.at?.line||r.at?.note||r.msg||''))}</small> <u>See the output</u></a>`:'';
+ return `<div class="lanes"><div class="area">${items.map(x=>x.r&&x.r.ph.length?line(x,laneH(x.r,S,W,true),steps(x.r),why(x.r)):noted(x)).join('')}${S.gaps.length?`<div class="over">${gapsH(S,W)}</div>`:''}</div><div class="ax" aria-hidden="true">${ax.map(([t,x])=>`<span style="left:${S.x(t).toFixed(2)}%">${x}</span>`).join('')}</div></div>`;
 }
 
 // ---------- router ----------
@@ -850,7 +873,7 @@ const hay=a=>{const r=lastRun(a);return `${a.id} ${a.grp?'group '+a.grp:'single'
 // The agents where every word matches. Only when there are none, the facts count too: "kernel" then lists every agent
 // with its kernel. Returns the facts that matched beside each agent.
 function find(T){const L=all(),D=L.filter(a=>{const h=hay(a);return T.every(t=>h.includes(t))});return D.length?D.map(a=>[a,[]]):L.map(a=>[a,match(a,T)]).filter(x=>x[1])}
-function match(a,T){const h=hay(a),L=[];for(const t of T){if(h.includes(t))continue;const f=Object.entries(a.facts).find(([k,f])=>(k+'='+f.v).toLowerCase().includes(t));if(!f)return null;L.push(f[0]+'='+f[1].v)}return [...new Set(L)]}
+function match(a,T){const h=hay(a),L=[];for(const t of T){if(h.includes(t))continue;const F=Object.entries(a.facts).flatMap(([j,o])=>Object.entries(o).map(([k,f])=>[k+'='+f.v,j])).filter(([x])=>x.toLowerCase().includes(t));if(!F.length)return null;for(const [x,j] of F)L.push(`${x} (${j})`)}return [...new Set(L)]}
 
 // The columns of the agent list. val: what an agent has in that column, as [key, text, order, colour]. The column's menu
 // lists those values, each with a tick box. In the address they are ?status=blocked,lost&next=2026-12-17.
@@ -925,11 +948,10 @@ agents:{title:()=>'Agents',
 agent:{title:p=>A[p.id]?A[p.id].host:'Not found',
  mount(p){
   const a=A[p.id];if(!a)return notFound('agent called '+p.id);
-  const t=['facts','connection','config'].includes(p.q.tab)?p.q.tab:'jobs',T=(k,l)=>[k,l,`#/agent/${a.id}${k==='jobs'?'':'?tab='+k}`];
+  const t=['connection','config'].includes(p.q.tab)?p.q.tab:'jobs',T=(k,l)=>[k,l,`#/agent/${a.id}${k==='jobs'?'':'?tab='+k}`];
   return `<p class="bc"><a href="#/">Agents</a></p><header class="hd"><div><h1>${a.host}<span class="dom">.${DOM}</span></h1><div class="sub" id="x-st"></div></div><div class="acts" id="x-acts"></div></header><div id="x-ban"></div>
-  ${tabs([T('jobs','Jobs'),T('facts','Latest facts'),T('connection','Connection'),T('config','Config')],t)}
-  ${t==='jobs'?`<table class="stack jbs"><thead><tr><th>Job, and its steps</th><th>Last run</th><th>Earlier runs</th><th>Next</th><th></th></tr></thead><tbody id="x-jb"></tbody></table>`
-   :t==='facts'?'<div class="tw"><table class="stack"><thead><tr><th>Fact</th><th>Value</th><th>From</th><th>When</th></tr></thead><tbody id="x-facts"></tbody></table></div>'
+  ${tabs([T('jobs','Jobs'),T('connection','Connection'),T('config','Config')],t)}
+  ${t==='jobs'?`<table class="stack jbs"><thead><tr><th>Job, and its steps</th><th>Last run</th><th>It reported</th><th>Earlier runs</th><th>Next</th><th></th></tr></thead><tbody id="x-jb"></tbody></table>`
    :t==='connection'?'<dl id="x-cn"></dl><h2>Events</h2><ul class="feed" id="x-cev"></ul>':'<p class="mu" style="margin-top:14px"><code>/etc/upkeep/agent.yaml</code> on the machine. The Upkeep server can\'t change it.</p><pre class="y" id="x-cfg"></pre>'}`;
  },
  upd(p){
@@ -940,8 +962,7 @@ agent:{title:p=>A[p.id]?A[p.id].host:'Not found',
   set($('#x-ban'),bans(a));
   if($('#x-jb'))set($('#x-jb'),Object.keys(a.jobs).map(j=>{
    const L=runs.filter(r=>r.agent===a.id&&r.job===j).slice(0,11),r=L[0],why=runWhy(a,j),p1=r&&r.status==='running'&&stepNow(r),n=jobNext(a,j,nextFor(a,j)).replace(/^next /,'');
-   return `<tr data-h="${jH(a,j)}"><td><a class="jn" href="${jH(a,j)}">${esc(j)}</a>${stepLine(a,j)}</td><td data-l="Last run">${r?`<a href="${rH(r)}">${endWord(r)}</a>${p1?`<br><small>${esc(p1.name)} ${TL(p1.t)}</small>`:r.end?`<br><small>${TA(r.end)}</small>`:''}`:'<small>never</small>'}</td><td data-l="Earlier" class="ps">${L.slice(1).map(x=>`<a class="${RC[x.status]}" href="${rH(x)}" title="${esc(`${j} #${x.n}: ${word(x.status)}${x.at?' at '+x.at.name:''}, ${when(x.t)}`)}">${ic(RC[x.status])}<span class="sr">#${x.n} ${word(x.status)}</span></a>`).join('')||'<small>none</small>'}</td><td data-l="Next" class="nw">${/^(today|tomorrow|\w{3} \d)/.test(n)?n:`<small>${n||'not scheduled'}</small>`}</td><td class="ar"><button class="btn sm" type="button" data-act="run" data-a="${a.id}" data-j="${esc(j)}" aria-label="Run ${esc(j)}" ${why?`disabled title="${esc(why)}"`:''}>Run…</button></td></tr>`}).join(''));
-  if($('#x-facts'))set($('#x-facts'),Object.entries(a.facts).sort().map(([k,f])=>{const r=RI.get(f.run);return `<tr><td><code>${esc(k)}</code></td><td data-l="Value">${esc(f.v)}</td><td data-l="From">${r?rL(r):''}</td><td data-l="When">${TA(f.t)}</td></tr>`}).join('')||'<tr><td colspan="4" class="mu">Its scripts have reported nothing yet.</td></tr>');
+   return `<tr data-h="${jH(a,j)}"><td><a class="jn" href="${jH(a,j)}">${esc(j)}</a>${stepLine(a,j)}</td><td data-l="Last run">${r?`<a href="${rH(r)}">${endWord(r)}</a>${p1?`<br><small>${esc(p1.name)} ${TL(p1.t)}</small>`:r.end?`<br><small>${TA(r.end)}</small>`:''}`:'<small>never</small>'}</td><td data-l="Reported" class="rp">${reportedH(a,j,r)}</td><td data-l="Earlier" class="ps">${L.slice(1).map(x=>`<a class="${RC[x.status]}" href="${rH(x)}" title="${esc(`${j} #${x.n}: ${word(x.status)}${x.at?' at '+x.at.name:''}, ${when(x.t)}`)}">${ic(RC[x.status])}<span class="sr">#${x.n} ${word(x.status)}</span></a>`).join('')||'<small>none</small>'}</td><td data-l="Next" class="nw">${/^(today|tomorrow|\w{3} \d)/.test(n)?n:`<small>${n||'not scheduled'}</small>`}</td><td class="ar"><button class="btn sm" type="button" data-act="run" data-a="${a.id}" data-j="${esc(j)}" aria-label="Run ${esc(j)}" ${why?`disabled title="${esc(why)}"`:''}>Run…</button></td></tr>`}).join(''));
   if($('#x-cn')){const c=connInfo(a);
    set($('#x-cn'),`<dt>Connection</dt><dd>${S2(c[0],c[1],`for ${TL(a.connT)}`)}</dd><dt>Booted</dt><dd>${when(a.bootT)} <small>boot ID ${a.boot}</small></dd><dt>Agent</dt><dd>${a.ver}</dd><dt>Certificate</dt><dd>${a.revoked?'revoked':`expires in ${a.cert.exp} days`} <small>serial ${a.cert.serial}</small></dd>${a.grp?`<dt>Group config</dt><dd><code>${ghash(a)}</code> <small>${disagree(a.grp)?'the members differ':'same on every member'}</small></dd>`:''}`);
    set($('#x-cev'),a.cev.slice(0,40).map(([t,x])=>`<li><small>${when(t)}</small><span>${esc(cap(x))}</span></li>`).join(''))}
@@ -1022,7 +1043,7 @@ groups:{title:()=>'Groups',
 group:{title:p=>G[p.name]?p.name:'Not found',
  mount(p){const g=G[p.name];if(!g)return notFound('group called '+p.name);
   return `<p class="bc"><a href="#/groups">Groups</a></p><h1>${g.name}</h1><div id="x-ban"></div><div id="x-now"></div>
-  <h2>Past runs</h2><div id="x-rd"></div><p><button class="btn sm" type="button" data-act="more" id="x-more" style="margin-top:12px">Older runs</button></p>
+  <h2>Past runs</h2><p class="lg" id="x-lg"><i></i>while it holds the lease</p><div id="x-rd"></div><p><button class="btn sm" type="button" data-act="more" id="x-more" style="margin-top:12px">Older runs</button></p>
   <details><summary>What its members check on each other</summary><pre class="y">${esc([...GRP[g.name].peer.map(c=>'each member:  '+c.join(' ')),...GRP[g.name].shared.map(c=>'the service:  '+c.join(' '))].join('\n'))}</pre></details>
   <details><summary>The lease's log</summary><p class="mu">A member has the lease when every other one has said yes. It ends when that member's last check passes. Nobody else can end it.</p><div class="tw"><table><thead><tr><th>When</th><th>Member</th><th></th><th>For</th></tr></thead><tbody id="x-kl"></tbody></table></div></details>`},
  upd(p){
@@ -1032,7 +1053,8 @@ group:{title:p=>G[p.name]?p.name:'Not found',
   const M=new Map(),lim=($('#x-rd')._lim||12),N=goingIn(g);
   for(const r of runs){if(!g.members.includes(r.agent)||!A[r.agent].jobs[r.job]?.disruptive||r.status==='running'&&!(gone(r)&&r.trig.sr)||N.some(x=>x.sr&&x.sr.id===r.trig.sr))continue;const k=r.trig.sr?'s'+r.trig.sr:'r'+r.id;if(!M.has(k)){if(M.size>lim)break;M.set(k,[])}M.get(k).unshift(r)}
   const L=[...M.values()];
-  set($('#x-rd'),L.slice(0,lim).map(R=>roundH(g,R)).join('')||'<p class="none">No member has had one yet.</p>');
+  const some=L.slice(0,lim),most=Math.max(0,...some.map(R=>(P=>P.length?scaleOf(P).work:0)(roundSpans(R))));$('#x-lg').hidden=!some.length;
+  set($('#x-rd'),some.map(R=>roundH(g,R,most)).join('')||'<p class="none">No member has had one yet.</p>');
   $('#x-more').hidden=L.length<=lim;
   set($('#x-kl'),g.log.slice(0,40).map(([t,m,x,rid])=>`<tr><td class="nw">${when(t)}</td><td>${aL(A[m])}</td><td>${esc(x)}</td><td>${rid&&RI.get(rid)?rL(RI.get(rid)):''}</td></tr>`).join(''));
  }},
@@ -1052,7 +1074,7 @@ schedule:{title:p=>p.name,
   const sc=SCH.find(x=>x.name===p.name),L=SR.filter(x=>x.sched===p.name).slice(0,12),hi=HIST.filter(x=>x.name===p.name);
   set($('#x-hi'),hi.slice(0,8).map(histH).join(''));
   if(sc){const no=can('operator')?'':'disabled title="Viewers can\'t change anything"',on=SR.some(x=>x.sched===sc.name&&x.status==='running');
-  set($('#x-d'),`<span>${esc(sc.job)}</span><span>${week(sc)} ${timeT(sc)}</span><span>${sc.conc} at a time</span><span><small>next</small> ${offS(sc)?'none, '+offS(sc):when(nextOf(sc))}</span>${sc.stop?'':'<small>goes on when an agent fails</small>'}`);
+  set($('#x-d'),`<span>${esc(sc.job)}</span><span>${week(sc)} ${timeT(sc)}</span><span>${sc.conc} at a time${sc.wait?`, ${sc.wait}m between two`:''}</span><span><small>next</small> ${offS(sc)?'none, '+offS(sc):when(nextOf(sc))}</span>${sc.stop?'':'<small>goes on when an agent fails</small>'}`);
   set($('#x-a'),`<button class="btn" type="button" data-act="spause" data-s="${sc.name}" ${no}>${sc.paused?'Resume':'Pause'}</button><button class="btn" type="button" data-act="srun" data-s="${sc.name}" ${no||(on?'disabled title="It is running now"':'')}>Run now…</button><a class="btn" href="#/schedule/${sc.name}/edit" ${no?'aria-disabled="true" title="Viewers can\'t change anything"':''}>Edit</a>`);
   const B=sc.block,by=B?[...new Map(B.by).values()].map(x=>RI.get(x)):[],one=x=>`${whyB(x)}. <a href="${rH(x)}${x.at?`?step=${x.ph.indexOf(x.at)}`:''}"><u>See the output</u></a>`;
   set($('#x-ban'),(B?`<div class="note bad"><div><b>Blocked</b> since ${when(B.t)}${by.length>1?`<ul>${by.map(x=>`<li>${one(x)}</li>`).join('')}</ul>`:': '+one(by[0])+'<br>'}It starts no run until ${untilB(sc)}. A run with nothing to do or a reboot pending isn't enough.</div><button class="btn sm" type="button" data-act="sgo" data-s="${sc.name}" ${no}>Resume anyway…</button></div>`:'')+(sc.paused?`<div class="note"><div><b>Paused</b> since ${when(sc.paused.t)}, by ${esc(sc.paused.who)}${sc.paused.reason?`: ${esc(sc.paused.reason)}`:''}</div></div>`:''));
@@ -1064,7 +1086,7 @@ sedit:{title:p=>p.name?`Edit ${p.name}`:'New schedule',
  mount(p){
   ED=null;edUrl=location.hash;const sc=p.name&&SCH.find(x=>x.name===p.name);if(p.name&&!sc)return notFound('schedule called '+p.name);
   if(!can('operator'))return `<h1>${p.name?'Edit '+esc(p.name):'New schedule'}</h1><p class="mu">Viewers can't change schedules.</p>`;
-  const c=sc?core(sc):{name:'',job:'',targets:[],dow:[],from:'02:00',to:null,conc:1,stop:true};
+  const c=sc?core(sc):{name:'',job:'',targets:[],dow:[],from:'02:00',to:null,conc:1,wait:0,stop:true};
   ED={...c,old:sc?c:null,targets:[...c.targets],dow:c.dow?[...c.dow]:[...D7],win:!!c.to,to:c.to||at2(c.from,60)};ED.def=stopDef(ED);ED.was=JSON.stringify(edVal());
   const J=[...new Set(all().flatMap(a=>Object.keys(a.jobs)))];
   return `<p class="bc"><a href="#/schedules">Schedules</a>${sc?` / <a href="#/schedule/${sc.name}">${sc.name}</a>`:''}</p><h1>${sc?'Edit '+sc.name:'New schedule'}</h1><div id="x-ban"></div>
@@ -1078,6 +1100,7 @@ sedit:{title:p=>p.name?`Edit ${p.name}`:'New schedule',
     <div class="tm tw2"><input class="f t" id="e-from" inputmode="numeric" maxlength="5" aria-label="Start, as HH:MM" value="${ED.from}"><span id="e-tow" ${ED.win?'':'hidden'}>to <input class="f t" id="e-to" inputmode="numeric" maxlength="5" aria-label="End, as HH:MM" value="${ED.to}"></span></div>
     <p class="mu" id="e-tx"></p></fieldset>
    <div class="fld"><label for="e-conc">Agents at a time</label><input class="f t" id="e-conc" inputmode="numeric" maxlength="2" value="${ED.conc}"><p class="mu">Never two members of one group, whatever you set here.</p></div>
+   <div class="fld"><label for="e-wait">Wait between two, in minutes</label><input class="f t" id="e-wait" inputmode="numeric" maxlength="4" value="${ED.wait||0}"></div>
    <fieldset class="fld"><legend>When an agent fails</legend><div class="tm"><label><input type="checkbox" id="e-stop" ${ED.stop?'checked':''}> Stop, and block the schedule</label></div><p class="mu" id="e-sx"></p></fieldset>
    <p class="err" id="e-err" role="alert"></p>
    <div class="acts"><button class="btn" type="submit">Save…</button><a class="btn q" href="#/${sc?'schedule/'+sc.name:'schedules'}">Cancel</a>${sc?'<button class="btn red" type="button" data-act="sdel" style="margin-left:auto">Delete…</button>':''}</div>
@@ -1088,7 +1111,7 @@ sedit:{title:p=>p.name?`Edit ${p.name}`:'New schedule',
   f.addEventListener('submit',e=>{e.preventDefault();edSave()});
   f.addEventListener('input',e=>{const t=e.target;
    if(t.id==='e-add'){edSug();return}
-   if(t.id==='e-name')ED.name=t.value.trim();if(t.id==='e-job')ED.job=t.value;if(t.id==='e-from')ED.from=t.value.trim();if(t.id==='e-to')ED.to=t.value.trim();if(t.id==='e-conc')ED.conc=+t.value||0;
+   if(t.id==='e-name')ED.name=t.value.trim();if(t.id==='e-job')ED.job=t.value;if(t.id==='e-from')ED.from=t.value.trim();if(t.id==='e-to')ED.to=t.value.trim();if(t.id==='e-conc')ED.conc=+t.value||0;if(t.id==='e-wait')ED.wait=/^\d+$/.test(t.value.trim())?+t.value:t.value.trim()===''?0:-1;
    if(t.name==='e-win'){ED.win=!!t.value;if(ED.win&&isT(ED.from)&&(!isT(ED.to)||ED.to===ED.from))$('#e-to').value=ED.to=at2(ED.from,60)}
    if(t.id==='e-stop'){ED.stop=t.checked;ED.def=null}else if(t.type==='checkbox')ED.dow=[...f.querySelectorAll('.days input:checked')].map(x=>+x.value);
    edDraw()});
@@ -1107,15 +1130,16 @@ sedit:{title:p=>p.name?`Edit ${p.name}`:'New schedule',
   set($('#x-ban'),sc&&JSON.stringify(core(sc))===JSON.stringify(ED.old)?'':`<div class="note bad"><div><b>${esc(h?.who||'Someone')} ${h?.verb||'changed'} this schedule while you were editing.</b> ${esc(h?.what.join('; ')||'')}</div>${sc?'<button class="btn sm" type="button" data-act="sreload">Drop mine and load the new version</button>':''}</div>`)}},
 srun:{title:p=>`${p.name} #${p.n}`,
  mount(p){const sr=SR.find(x=>x.sched===p.name&&x.n===p.n);if(!sr)return notFound(`run #${p.n} of schedule ${p.name}`);
-  return `<p class="bc">${p.g?`<a href="#/groups">Groups</a> / ${gL(p.g)}`:`<a href="#/schedules">Schedules</a> / <a href="#/schedule/${sr.sched}">${sr.sched}</a>`}</p><header class="hd"><div><h1>${sr.sched} #${sr.n}</h1><div class="sub" id="x-m"></div></div><div class="acts" id="x-a"></div></header><p class="lg" id="x-lg" style="margin:18px 0 0" hidden><i></i>while it holds the lease</p><div id="x-ls" style="margin-top:14px"></div><details><summary>Log</summary><pre class="y" id="x-log"></pre></details>`},
+  return `<p class="bc">${p.g?`<a href="#/groups">Groups</a> / ${gL(p.g)}`:`<a href="#/schedules">Schedules</a> / <a href="#/schedule/${sr.sched}">${sr.sched}</a>`}</p><header class="hd"><div><h1>${esc(sr.job)} <span class="dom">${sr.sched} #${sr.n}</span></h1><div class="sub" id="x-m"></div></div><div class="acts" id="x-a"></div></header><div class="topl"><p class="lg"><span id="x-lg" hidden><i></i>while it holds the lease</span></p><button class="btn sm" type="button" data-act="scale" id="x-sc" hidden></button></div><div id="x-ls"></div><details open><summary>Log</summary><table class="lgt"><tbody id="x-log"></tbody></table></details>`},
  // As seen from a group: only its members, and a link to the rest.
  upd(p){const sr=SR.find(x=>x.sched===p.name&&x.n===p.n);if(!sr)return;const I=sr.items.filter(i=>!p.g||A[i.a].grp===p.g),n=I.length,part=n<sr.items.length,left=I.filter(x=>x.st==='queued'||x.st==='running').length,okN=I.filter(x=>['ok','okrb','none'].includes(x.st)).length,q=I.map(i=>RI.get(i.run)).filter(Boolean);
   const st=!part?sr.status:left?'running':['blocked','failed'].find(k=>I.some(i=>i.st===k))||(okN===n?'ok':sr.stopBy?'stopped':'issues'),t1=part&&!left&&q.length?Math.max(...q.map(r=>r.end||sr.end||now())):sr.end,t0=part&&q.length?Math.min(...q.map(r=>r.t)):sr.t;
-  set($('#x-m'),`<span>${S2(RC[st],word(st),st==='running'?`${n-left} of ${n} done`:okN===n?pl(n,'agent'):st==='issues'?`${okN} of ${n}`:`${okN} of ${n} passed`)}</span><span>${t1&&!left?el(t1-t0):TL(t0)}</span><small>${when(sr.t)}${sr.trig.type==='person'?`, by ${esc(sr.trig.who)}${sr.trig.reason?`: ${esc(sr.trig.reason)}`:''}`:''}</small>${part?`<a href="${srH(sr)}"><u>All ${sr.items.length} agents</u></a>`:''}`);
+  const Y=q.filter(r=>r.ph.length).map(spanOf),wait=(sr.wait||0)*MIN,Z=Y.length?scaleOf(Y,{wait}):null;$('#x-sc').hidden=!Z?.gaps.length;$('#x-sc').textContent=toScale?'Shorten the wait':'Show the wait to scale';
+  set($('#x-m'),`<span>${S2(RC[st],word(st),st==='running'?`${n-left} of ${n} done`:okN===n?pl(n,'agent'):st==='issues'?`${okN} of ${n}`:`${okN} of ${n} passed`)}</span><b>${t1&&!left?el(t1-t0):TL(t0)}</b>${Z?.waited?`<small>${el(Z.to-Z.from-Z.waited)} of work, ${long(Z.waited)} of waiting</small>`:''}<small>${when(sr.t)}${sr.trig.type==='person'?`, by ${esc(sr.trig.who)}${sr.trig.reason?`: ${esc(sr.trig.reason)}`:''}`:''}</small>${part?`<a href="${srH(sr)}"><u>All ${sr.items.length} agents</u></a>`:''}`);
   const wq=sr.items.filter(x=>x.st==='queued').length;set($('#x-a'),sr.halt&&wq?`<button class="btn red" type="button" data-act="sstop" data-id="${sr.id}" ${can('operator')?'':'disabled title="Viewers can\'t change anything"'}>Stop this run…</button>`:'');
   $('#x-lg').hidden=!I.some(x=>RI.get(x.run)?.ph.some(h=>h.k==='lease'&&h.t));
-  set($('#x-ls'),lanes(I.map(it=>({a:A[it.a],r:RI.get(it.run),note:it.st==='queued'?(A[it.a].paused?'Will be skipped: paused':'Waiting for its turn'):(x=>x?.status==='refused'?`Refused ${esc(x.msg)}`:`Skipped${it.note?': '+esc(it.note):''}`)(RI.get(it.run))}))));
-  set($('#x-log'),esc(sr.log.map(([t,x])=>hms(t)+'  '+x).join('\n')))}},
+  set($('#x-ls'),lanes(I.map(it=>({a:A[it.a],r:RI.get(it.run),note:it.st==='queued'?(A[it.a].paused?'Will be skipped: paused':'Waiting for its turn'):(x=>x?.status==='refused'?`Refused ${esc(x.msg)}`:`Skipped${it.note?': '+esc(it.note):''}`)(RI.get(it.run))})),wait));
+  set($('#x-log'),srLog(sr,I,Z,wait))}},
 // ---------- activity and the server ----------
 activity:{title:()=>'Activity',
  mount(p){const f=p.q.f||'all';return `<header class="hd"><h1>Activity</h1><input class="f" type="search" id="x-q" placeholder="Filter by name, person or text" aria-label="Filter activity"></header>${tabs([['all','All'],['person','People'],['run','Runs'],['conn','Connections'],['alert','Alerts']].map(([k,l])=>[k,l,'#/activity'+(k==='all'?'':'?f='+k)]),f)}<p id="x-new" hidden style="margin:12px 0 0"><button class="btn sm" type="button" data-act="newer"></button></p><ul class="feed" id="x-feed"></ul>`},
@@ -1133,18 +1157,33 @@ server:{title:()=>'Upkeep server',
   for(const g of GORD)L.push(`upkeep_lease_held{group="${g}",holder="${G[g].lease.holder||''}"} ${G[g].lease.holder?1:0}`);
   set($('#x-met'),esc(L.join('\n')))}},
 };
+// What happened in a schedule's run, in order.
+function srLog(sr,I,Z,wait){
+ const L=[[sr.t,null,`${sr.sched} #${sr.n} started${sr.trig.type==='person'?`, by ${esc(sr.trig.who)}${sr.trig.reason?`: ${esc(sr.trig.reason)}`:''}`:', at its time'}: ${esc(sr.job)} on ${pl(I.length,'agent')}`]],ends=[];
+ for(const it of I){
+  const r=RI.get(it.run);if(!r){if(it.st==='skipped')L.push([sr.end||sr.t,it.a,`skipped${it.note?': '+esc(it.note):''}`]);continue}
+  const ls=r.ph.find(p=>p.k==='lease'&&p.st==='ok'),un=r.ph.find(p=>p.k==='unlease'&&p.t);if(ls)L.push([ls.end||ls.t,it.a,'gets the lease: every other member says yes']);
+  for(const x of pieces(r))L.push([x.t,it.a,`<a href="${rH(r)}?step=${r.ph.indexOf(x.p)}">${esc(x.p.name)}</a>${x.c==='bad'?`<span class="s bad"> failed after ${el(x.end-x.t)}</span>`:x.p.end?` took ${el(x.end-x.t)}`:` runs, for ${TL(x.t)}`}`]);
+  if(un&&un.st==='ok')L.push([un.end||un.t,it.a,'gives the lease back']);
+  if(r.end){ends.push(r.end);L.push([r.end,it.a,`<b>${word(r.status)}</b>${r.ph.length?` after ${el(r.end-r.t)}`:''}${['ok','none'].includes(r.status)?r.summary?': '+esc(r.summary):'':r.msg?': '+esc(r.msg):''}`])}
+ }
+ for(const g of Z?.gaps||[])if(g.waits)L.push([g.from,null,`Waits ${long(g.to-g.from)} before the next agent, as the schedule says`]);
+ if(wait&&!sr.end&&ends.length&&!sr.items.some(x=>x.st==='running')&&sr.items.some(x=>x.st==='queued')){const t=Math.max(...ends);L.push([t,null,`Waits ${long(wait)} before the next agent, as the schedule says, until ${hms(t+wait)}`])}
+ if(sr.end)L.push([sr.end,null,`It ended: ${esc(sr.sum)}`]);
+ return L.map((x,i)=>[x,i]).sort(([a,i],[b,j])=>a[0]-b[0]||i-j).map(([[t,a,x]])=>`<tr class="${a?'':'w'}"><td class="nw">${hms(t)}</td><td>${a?A[a].host:''}</td><td>${x}</td></tr>`).join('');
+}
 const nextOf=sc=>sc.nextT??nextFire(sc,now());
 // ---------- a schedule in words, what changed in it, and its editor ----------
 const D7=[1,2,3,4,5,6,0],isT=t=>/^([01]\d|2[0-3]):[0-5]\d$/.test(t),TZ=Intl.DateTimeFormat().resolvedOptions().timeZone;
 const at2=(t,m)=>{const [h,x]=t.split(':').map(Number),n=(h*60+x+m)%1440;return pad(Math.floor(n/60))+':'+pad(n%60)};
-const core=s=>({name:s.name,job:s.job,targets:[...s.targets],dow:s.dow&&s.dow.length<7?D7.filter(d=>s.dow.includes(d)):null,from:s.from,to:s.to||null,conc:s.conc,stop:s.stop!==false});
+const core=s=>({name:s.name,job:s.job,targets:[...s.targets],dow:s.dow&&s.dow.length<7?D7.filter(d=>s.dow.includes(d)):null,from:s.from,to:s.to||null,conc:s.conc,wait:s.wait||0,stop:s.stop!==false});
 const daysT=d=>!d||d.length===7?'every day':D7.filter(x=>d.includes(x)).map(x=>DOW[x]).join(', '),timeT=s=>s.to?`${s.from}–${s.to}`:s.from,tgT=x=>x.startsWith('group:')?'group '+x.slice(6):F(x);
 function schedDiff(o,n){
- const L=[],w=s=>`${daysT(s.dow)} ${timeT(s)}`,j=x=>x.map(tgT).join(', ');if(!o)return [`Job: ${n.job}`,`Runs on: ${j(n.targets)}`,`When: ${w(n)}`,`At a time: ${n.conc}`,`When an agent fails: ${n.stop?'stop':'go on'}`];
+ const L=[],w=s=>`${daysT(s.dow)} ${timeT(s)}`,j=x=>x.map(tgT).join(', ');if(!o)return [`Job: ${n.job}`,`Runs on: ${j(n.targets)}`,`When: ${w(n)}`,`At a time: ${n.conc}`,...(n.wait?[`Wait between two: ${n.wait}m`]:[]),`When an agent fails: ${n.stop?'stop':'go on'}`];
  if(o.job!==n.job)L.push(`Job: ${o.job} → ${n.job}`);if(w(o)!==w(n))L.push(`When: ${w(o)} → ${w(n)}`);
  const add=n.targets.filter(x=>!o.targets.includes(x)),del=o.targets.filter(x=>!n.targets.includes(x));
  if(add.length)L.push(`Also on: ${j(add)}`);if(del.length)L.push(`No longer on: ${j(del)}`);if(!add.length&&!del.length&&j(o.targets)!==j(n.targets))L.push(`Order: ${j(n.targets)}`);
- if(o.conc!==n.conc)L.push(`At a time: ${o.conc} → ${n.conc}`);if(o.stop!==n.stop)L.push(`When an agent fails: ${n.stop?'go on → stop':'stop → go on'}`);return L;
+ if(o.conc!==n.conc)L.push(`At a time: ${o.conc} → ${n.conc}`);if(o.wait!==n.wait)L.push(`Wait between two: ${o.wait?o.wait+'m':'none'} → ${n.wait?n.wait+'m':'none'}`);if(o.stop!==n.stop)L.push(`When an agent fails: ${n.stop?'go on → stop':'stop → go on'}`);return L;
 }
 const histH=x=>`<li><small>${when(x.t)}</small><span>${esc(x.who)} ${x.verb} <a href="#/schedule/${x.name}">${x.name}</a>${x.what.length?`: ${esc(x.what.join('; '))}`:''}${x.reason?` <small>“${esc(x.reason)}”</small>`:''}</span></li>`;
 let ED=null;
@@ -1158,13 +1197,13 @@ function edCheck(){
  if(!ED.old){if(!/^[a-z][a-z0-9-]{0,31}$/.test(ED.name))return ['e-name','Give it a name: small letters, digits and dashes, starting with a letter.'];if(ED.name==='new'||SCH.some(x=>x.name===ED.name))return ['e-name',`There is already a schedule called ${ED.name}.`]}
  if(!ED.job)return ['e-job','Choose a job.'];if(!ED.targets.length)return ['e-add','Choose at least one group or agent.'];if(!ED.dow.length)return ['e-all','Choose at least one day.'];
  if(!isT(ED.from))return ['e-from','Write the time as HH:MM, such as 02:00.'];if(ED.win&&!isT(ED.to))return ['e-to','Write the end as HH:MM, such as 05:00.'];if(ED.win&&ED.to===ED.from)return ['e-to','The window has to end at another time than it starts.'];
- if(!(ED.conc>=1))return ['e-conc','Write how many agents may run at a time.'];return null;
+ if(!(ED.conc>=1))return ['e-conc','Write how many agents may run at a time.'];if(!(ED.wait>=0))return ['e-wait','Write how many minutes, such as 10, or 0 for none.'];return null;
 }
 // How long the schedule takes, from each agent's past runs of the job. Null when an agent has none.
 function guess(s,q){
  const D=new Map();for(const id of expand(s.targets)){const x=runs.filter(r=>r.agent===id&&r.job===s.job&&['ok','okrb'].includes(r.status)).slice(0,10).map(r=>r.end-r.t).sort((a,b)=>a-b);if(!x.length)return null;D.set(id,x[Math.floor((x.length-1)*q)])}
  if(!D.size)return null;
- const Q=[...D.keys()];let on=[],t=0,last=0;while(Q.length||on.length){let i;while(on.length<s.conc&&(i=Q.findIndex(id=>!(A[id].grp&&on.some(x=>A[x.id].grp===A[id].grp))))>=0){const [id]=Q.splice(i,1);last=t;on.push({id,e:t+D.get(id)})}on.sort((a,b)=>a.e-b.e);t=on.shift().e}
+ const Q=[...D.keys()];let on=[],t=0,last=0;while(Q.length||on.length){let i;while(on.length<s.conc&&(i=Q.findIndex(id=>!(A[id].grp&&on.some(x=>A[x.id].grp===A[id].grp))))>=0){const [id]=Q.splice(i,1);last=t;on.push({id,e:t+D.get(id)})}on.sort((a,b)=>a.e-b.e);t=on.shift().e+(Q.length?(s.wait||0)*MIN:0)}
  return {t,last};
 }
 function edDraw(){
@@ -1218,13 +1257,12 @@ function nowCard(g,mini){
 }
 // The member that keeps the lease because it is blocked, or not back from its reboot.
 const stuckIn=g=>(a=>a&&(a.state==='blocked'||a.conn==='down')?a:null)(A[g.lease.holder]);
-// One past run of a group on one line: a piece per member, in the order they went, as wide as each took.
-function roundH(g,R){
- const st=x=>gone(x)?'blocked':x.status,end=x=>x.end||sr?.end||now(),r=R[0],sr=r.trig.sr&&SRI.get(r.trig.sr),w=['blocked','failed','deferred','refused','aborted','okrb'].find(x=>R.some(y=>st(y)===x))||'ok',bad=R.filter(x=>st(x)===w&&w!=='ok'),t0=Math.min(...R.map(x=>x.t)),t1=Math.max(...R.map(end));
- const skip=sr?sr.items.filter(i=>g.members.includes(i.a)&&!R.some(x=>x.agent===i.a)):[],W0=Math.max(120,innerWidth>980?mainW()-160-190-66-130-76:mainW()-20)-skip.length*110,D=x=>Math.max(1000,end(x)-x.t),T0=R.reduce((n,x)=>n+D(x),0),odd=x=>/^(bad|warn)/.test(RC[st(x)]);
- // Every member has room for its name, however short its run was, if all the names fit; else those that failed or were deferred.
- const fx=x=>Math.max(A[x.agent].host.length*7.6+26,Math.round(D(x)/T0*W0)),W=W0-R.filter(odd).reduce((n,x)=>n+fx(x),0),T=R.filter(x=>!odd(x)).reduce((n,x)=>n+D(x),0),nw=x=>Math.ceil(A[x.agent].host.length*7.6+16),all=R.filter(x=>!odd(x)).reduce((n,x)=>n+nw(x),0)<=W;
- return `<a class="rr gq" href="${sr?`${srH(sr)}?group=${g.name}`:rH(r)}"><span><b>${sr?`${sr.sched} #${sr.n}`:`${esc(r.job)} #${r.n}`}</b>${sr?'':`<small>only ${A[r.agent].host}, by ${esc(byWho(r))}</small>`}</span><span>${S2(RC[w],word(w))}${bad.length?`<small>${bad.map(x=>A[x.agent].host).join(', ')}${bad.length===1?gone(bad[0])?' is not back':bad[0].at?' at '+esc(bad[0].at.name):'':''}</small>`:''}</span><span class="bar">${R.map(x=>{const c=odd(x)?RC[st(x)].split(' ')[0]:'',l=all?esc(A[x.agent].host):fit((c?fx(x):D(x)/T*W)-4,{name:A[x.agent].host},'');return `<span class="sg ${c}" style="flex:${c?`0 0 ${fx(x)}px`:`${Math.round(D(x)/1000)} 1 0${all?`;min-width:${nw(x)}px`:''}`}" title="${esc(`${A[x.agent].host}: ${gone(x)?'Not back from its reboot':word(x.status)}, ${el(end(x)-x.t)}`)}">${l?`<span>${l}</span>`:''}</span>`}).join('')}${skip.map(i=>`<span class="sg no" title="${esc(i.note||'')}">${A[i.a].host} skipped</span>`).join('')}</span><span class="nw">${el(t1-t0)}</span><small>${when(sr?sr.t:r.t)}</small></a>`;
+// What a past run was: its job, when and by whom, and on one time line what each member did, with the wait between two.
+const roundSpans=R=>R.filter(r=>r.ph.length).map(r=>[r.t,gone(r)?SRI.get(r.trig.sr)?.end||now():spanOf(r)[1]]);
+function roundH(g,R,most){
+ const st=x=>gone(x)?'blocked':x.status,r=R[0],sr=r.trig.sr&&SRI.get(r.trig.sr),w=['blocked','failed','deferred','refused','aborted','okrb'].find(x=>R.some(y=>st(y)===x)),odd=R.filter(x=>st(x)===w),quiet=!w&&R.every(x=>x.status==='none'),c=w?RC[w]:quiet?'idle':'ok';
+ const I=sr?sr.items.filter(i=>g.members.includes(i.a)).map(i=>({a:A[i.a],r:R.find(x=>x.agent===i.a),note:i.note})):[{a:A[r.agent],r}],P=roundSpans(R),W=mainW()-370-84,S=P.length?scaleOf(P,{wait:(sr?.wait||0)*MIN,most}):null;
+ return `<a class="rr gq" href="${sr?`${srH(sr)}?group=${g.name}`:rH(r)}"><span><b class="s ${c}">${ic(c)}<span class="sr">${w?word(w):quiet?'Nothing to do':'Passed'}</span><span class="jn">${esc(r.job)}</span></b><small>${when(sr?sr.t:r.t)}</small><small>${sr?`${sr.sched} #${sr.n}`:`${esc(r.job)} #${r.n}, by ${esc(byWho(r))}`}</small></span><span class="pl ${I.length>5?'many':''}">${I.map(x=>`<span class="gl"><b title="${x.a.id}">${x.a.host}</b><span class="tk0">${x.r&&x.r.ph.length?laneH(x.r,S,W):`<span class="tx" title="${esc(x.note||x.r?.msg||'')}">${x.r?word(x.r.status):'Skipped'}</span>`}</span></span>`).join('')}${S?.gaps.length?`<span class="over">${gapsH(S,W)}</span>`:''}</span><span class="du">${S?`<b>${el(S.to-S.from-S.waited)}</b>`:''}${S?.waited?`<small>+ ${long(S.waited)} wait</small>`:''}${w?`<small class="${RC[w]}">${odd.some(gone)?'Not back':word(w)}${I.length>1?`: ${odd.length>2?pl(odd.length,'member'):andL(odd.map(x=>A[x.agent].host))}`:''}</small>`:quiet?'<small>Nothing to do</small>':''}</span></a>`;
 }
 function board(g,mini,N){
  const over=m=>N.flatMap(x=>x.I||[]).find(i=>i.a===m&&i.st!=='queued'&&i.st!=='running');
@@ -1259,6 +1297,12 @@ function resultH(r,a,st,cut){
  return '';
 }
 function runWhy(a,j){const d=a.jobs[j];if(!can('operator'))return "Viewers can't run jobs";if(!d)return `${a.id} has no job ${j}`;if(a.revoked||a.quar)return 'It is refused';if(!up(a))return "It isn't connected";if(a.run)return `It is running ${a.run.job} #${a.run.n}`;if(a.state==='blocked'&&d.disruptive)return 'It is blocked';if(a.grp&&d.disruptive&&disagree(a.grp))return `The members of group ${a.grp} have different configs`;return ''}
+// What a job last reported on an agent: its summary, and the way to its facts. Each job has its own.
+function reportedH(a,j,last){
+ const F=Object.entries(a.facts[j]||{}),id=F.reduce((x,[,f])=>!x||f.t>x.t?f:x,null)?.run,r=id&&RI.get(id);if(!r)return '<small>no facts</small>';
+ const R=F.filter(([,f])=>f.run===id),n=R.filter(([k])=>k!=='summary').length,sum=R.find(([k])=>k==='summary')?.[1].v;
+ return `${sum?esc(sum):''}${sum&&n?'<br>':''}${n?`<a href="${jH(a,j)}?view=facts&run=${r.n}"><small><u>${pl(n,'fact')}</u></small></a>`:''}${r!==last?` <small>from #${r.n}</small>`:''}`;
+}
 // The facts of a run: before the change and after it, with those that changed first.
 function factRows(r){return [...new Set([...Object.keys(r.fb),...Object.keys(r.fa)])].filter(k=>k!=='summary').sort().map(k=>{const b=r.fb[k],a=r.fa[k];return {k,b,a,ch:!!(b&&a&&b.v!==a.v)}}).sort((x,y)=>y.ch-x.ch)}
 function factH(r){
@@ -1355,6 +1399,7 @@ const ACTS={
  find:palOpen,run:b=>runAsk(A[b.dataset.a],b.dataset.j),
  sort:b=>{SORT={k:MENU,d:+b.dataset.d};menuClose(true);PAGES.agents.upd(cur)},
  newer:()=>{actHeld=0;scrollTo(0,0);PAGES.activity.upd(cur)},
+ scale:()=>{toScale=!toScale;PAGES[cur.page].upd(cur);fill(document)},
  more:()=>{const t=$('#x-rl')||$('#x-rd');t._lim=(t._lim||(t.id==='x-rl'?12:6))*2;PAGES[cur.page].upd(cur);fill(document)},
  sreload:()=>{ED=null;cur.key=null;route()},
  sdel:()=>{const sc=SCH.find(x=>x.name===ED.name);if(!sc)return;ask(`Delete schedule ${sc.name}?`,`<p>It starts no more runs. Its past runs stay.</p>${endsNow(sc)}`,({reason})=>{SR.find(x=>x.sched===sc.name&&x.status==='running')?.halt?.(me());SCH.splice(SCH.indexOf(sc),1);applyDoc(me(),'deleted',sc.name,[],reason);toast('Deleted');ED=null;go('#/schedules')},'Delete')},

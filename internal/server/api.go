@@ -34,8 +34,8 @@ import (
 //	GET  /api/v1/groups                                   the groups, with their members, as the agents say
 //	GET  /api/v1/runs                                     the runs of every agent, the latest first
 //	GET  /api/v1/find                                     the latest runs with the text ?q= in their output
-//	GET  /api/v1/facts                                    every agent's latest facts, to find agents by them
-//	GET  /api/v1/agents/{agent}/facts                     an agent's latest facts, each with the run that reported it
+//	GET  /api/v1/facts                                    the latest facts of every agent's jobs, to find agents by them
+//	GET  /api/v1/agents/{agent}/facts                     the latest facts of an agent's jobs, each with the run that reported it
 //	GET  /api/v1/agents/{agent}/runs/{run}/facts          a run's facts, before the first step that needs the lease and after
 //	GET  /api/v1/activity                                 what happened, the latest first: all, or of one ?kind= or ?agent=
 //	GET  /api/v1/server                                   the server itself: its version, since when it runs, its certificates

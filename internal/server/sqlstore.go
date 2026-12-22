@@ -80,6 +80,9 @@ func (st *SQLStore) init() error {
 	if _, err := st.db.Exec(schema + scheduleSchema + activitySchema + factsSchema + leasesSchema + heldSchema + bornSchema); err != nil {
 		return err
 	}
+	if err := factsPerJob(st.db); err != nil {
+		return fmt.Errorf("the facts can't be put by job: %w", err)
+	}
 	var format string
 	err := st.db.QueryRow(`SELECT value FROM meta WHERE key = 'format'`).Scan(&format)
 	switch {

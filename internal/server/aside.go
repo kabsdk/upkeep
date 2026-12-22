@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS born (
 `
 
 // runTables are those that have an agent's run in their key, or name it.
-var runTables = []string{"runs", "msgs", "facts", "latest_facts", "leases", "born"}
+var runTables = []string{"runs", "msgs", "facts", "job_facts", "leases", "born"}
 
 // aside is the name of the n-th run that another took the name of.
 func aside(run string, n int) string { return fmt.Sprintf("%s.%d", run, n) }
@@ -172,14 +172,14 @@ const (
 )
 
 // Old are the runs that Forget may delete, at most limit: those that the server first heard of before before. Never a job's
-// last run on an agent, nor one that reported the latest value of a fact, nor any of the year before the newest run: a server
+// last run on an agent, nor one that reported the latest value of a fact of its job, nor any of the year before the newest run: a server
 // whose clock is years ahead would delete all of them.
 func (st *SQLStore) Old(before int64, limit int) (old [][2]string, err error) {
 	rows, err := st.look.Query(`SELECT agent, run FROM (SELECT r.agent, r.run, coalesce(b.seen, r.started) AS seen,
 			max(coalesce(b.seen, r.started)) OVER (PARTITION BY r.agent, rtrim(r.run, '0123456789.')) AS last, max(r.started) OVER () AS newest
 			FROM runs AS r LEFT JOIN born AS b ON b.agent = r.agent AND b.run = r.run) AS r
 		WHERE seen < ?1 AND seen < last AND seen < newest - ?2
-			AND NOT EXISTS (SELECT 1 FROM latest_facts AS f WHERE f.agent = r.agent AND f.run = r.run)
+			AND NOT EXISTS (SELECT 1 FROM job_facts AS f WHERE f.agent = r.agent AND f.run = r.run)
 		ORDER BY seen LIMIT ?3`, before, keepRuns.Milliseconds(), limit)
 	if err != nil {
 		return nil, err

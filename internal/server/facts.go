@@ -14,11 +14,13 @@ import (
 )
 
 // The facts that the steps of runs report (decision 22), as the agents send them: each run's, from before the first step
-// that needs the lease and from then on, and of each agent the latest value of every fact. The server shows them, finds
-// agents by them, and decides nothing by them.
+// that needs the lease and from then on, and of each job on an agent the latest value of every fact (decision 57). The
+// server shows them, finds agents by them, and decides nothing by them.
 
-// AgentFact is the latest value of one of an agent's facts, and the run and the step that reported it.
+// AgentFact is the latest value of a fact that a job reports on an agent, and the run and the step that reported it. Another
+// job there may report one of the same name: each has its own.
 type AgentFact struct {
+	Job   string `json:"job"`
 	Key   string `json:"key"`
 	Value string `json:"value"`
 	Run   string `json:"run"`
@@ -40,11 +42,11 @@ type FactValue struct {
 	Step  string `json:"step"`
 }
 
-// What the server takes of an agent's facts: as many of a run as an agent keeps, and the latest value of so many of one
-// agent, which are more than its scripts have.
+// What the server takes of an agent's facts: as many of a run as an agent keeps, and the latest value of so many of all of
+// an agent's jobs, which are more than its scripts have.
 const (
 	maxRunFacts   = 64
-	maxAgentFacts = 256
+	maxAgentFacts = 512
 	maxFactValue  = 256 // bytes
 )
 
@@ -63,16 +65,43 @@ CREATE TABLE IF NOT EXISTS facts (
 	step   TEXT NOT NULL,
 	PRIMARY KEY (agent, run, key, before)
 ) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS latest_facts (
+CREATE TABLE IF NOT EXISTS job_facts (
 	agent TEXT NOT NULL,
+	job   TEXT NOT NULL,
 	key   TEXT NOT NULL,
 	value TEXT NOT NULL,
 	run   TEXT NOT NULL,
 	step  TEXT NOT NULL,
 	at    INTEGER NOT NULL,
-	PRIMARY KEY (agent, key)
+	PRIMARY KEY (agent, job, key)
 ) WITHOUT ROWID;
 `
+
+// factsPerJob fills job_facts in a database of a server that kept the latest facts of an agent, where one job's took the
+// place of another's: from the facts of the runs, which it kept too. at is then when the run began.
+func factsPerJob(db *sql.DB) error {
+	var old bool
+	if err := db.QueryRow(`SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'latest_facts')`).Scan(&old); err != nil || !old {
+		return err
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// SQLite takes the other columns of a row with max() from the row that has the max. Of one run, what was reported after
+	// counts, and not what was before.
+	if _, err := tx.Exec(`INSERT OR IGNORE INTO job_facts (agent, job, key, value, run, step, at)
+		SELECT agent, job, key, value, run, step, started FROM (
+			SELECT f.agent, substr(f.run, 1, length(rtrim(f.run, '0123456789.')) - 1) AS job, f.key, f.value, f.run, f.step, r.started, max(r.started * 2 + 1 - f.before)
+			FROM facts AS f JOIN runs AS r ON r.agent = f.agent AND r.run = f.run GROUP BY f.agent, job, f.key)`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DROP TABLE latest_facts`); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
 
 // tidyFacts drops the facts of an event that an agent wouldn't send.
 func tidyFacts(e *upkeepv1.RunEvent) {
@@ -130,7 +159,7 @@ func addFacts(tx *sql.Tx, agent, run string, n newFacts) error {
 		return err
 	}
 	defer ins.Close()
-	latest, err := tx.Prepare(`INSERT INTO latest_facts (agent, key, value, run, step, at) VALUES (?, ?, ?, ?, ?, ?)
+	latest, err := tx.Prepare(`INSERT INTO job_facts (agent, job, key, value, run, step, at) VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT DO UPDATE SET value = excluded.value, run = excluded.run, step = excluded.step, at = excluded.at
 		WHERE excluded.at >= at`)
 	if err != nil {
@@ -152,12 +181,12 @@ func addFacts(tx *sql.Tx, agent, run string, n newFacts) error {
 			}
 		}
 		at := min(x.at, now) // or a fact of a machine whose clock was ahead would stay the latest
-		if _, err := latest.Exec(agent, key, x.last.Value, run, x.last.Step, at); err != nil {
+		if _, err := latest.Exec(agent, jobOf(run), key, x.last.Value, run, x.last.Step, at); err != nil {
 			return err
 		}
 	}
-	_, err = tx.Exec(`DELETE FROM latest_facts WHERE agent = ?1 AND key IN (SELECT key FROM latest_facts WHERE agent = ?1
-		ORDER BY at DESC, key LIMIT -1 OFFSET ?2)`, agent, maxAgentFacts)
+	_, err = tx.Exec(`DELETE FROM job_facts WHERE agent = ?1 AND (job, key) IN (SELECT job, key FROM job_facts WHERE agent = ?1
+		ORDER BY at DESC, job, key LIMIT -1 OFFSET ?2)`, agent, maxAgentFacts)
 	return err
 }
 
@@ -195,9 +224,10 @@ func withFact(all []RunFact, key string, before bool, v FactValue) []RunFact {
 	return all
 }
 
-// LatestFacts are the latest values of an agent's facts, or of every agent's if agent is "", by their keys.
+// LatestFacts are the latest values of the facts of each of an agent's jobs, or of every agent's if agent is "", by their
+// jobs and keys.
 func (st *SQLStore) LatestFacts(agent string) (map[string][]AgentFact, error) {
-	rows, err := st.db.Query(`SELECT agent, key, value, run, step, at FROM latest_facts WHERE ?1 = '' OR agent = ?1 ORDER BY agent, key`, agent)
+	rows, err := st.db.Query(`SELECT agent, job, key, value, run, step, at FROM job_facts WHERE ?1 = '' OR agent = ?1 ORDER BY agent, job, key`, agent)
 	if err != nil {
 		return nil, err
 	}
@@ -206,7 +236,7 @@ func (st *SQLStore) LatestFacts(agent string) (map[string][]AgentFact, error) {
 	for rows.Next() {
 		var a string
 		var f AgentFact
-		if err := rows.Scan(&a, &f.Key, &f.Value, &f.Run, &f.Step, &f.At); err != nil {
+		if err := rows.Scan(&a, &f.Job, &f.Key, &f.Value, &f.Run, &f.Step, &f.At); err != nil {
 			return nil, err
 		}
 		all[a] = append(all[a], f)
@@ -264,12 +294,13 @@ func factsOf(msgs []*upkeepv1.RunMsg) []RunFact {
 func (m *memoryStore) LatestFacts(agent string) (map[string][]AgentFact, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	last := map[[2]string]AgentFact{}
+	last := map[[3]string]AgentFact{}
 	for k, msgs := range m.runs {
 		for _, msg := range msgs {
 			for _, f := range msg.GetEvent().GetFacts() {
-				if was, ok := last[[2]string{k[0], f.GetKey()}]; (agent == "" || agent == k[0]) && (!ok || msg.GetAtUnixMs() >= was.At) {
-					last[[2]string{k[0], f.GetKey()}] = AgentFact{f.GetKey(), f.GetValue(), k[1], msg.GetEvent().GetStep(), msg.GetAtUnixMs()}
+				id := [3]string{k[0], jobOf(k[1]), f.GetKey()}
+				if was, ok := last[id]; (agent == "" || agent == k[0]) && (!ok || msg.GetAtUnixMs() >= was.At) {
+					last[id] = AgentFact{id[1], f.GetKey(), f.GetValue(), k[1], msg.GetEvent().GetStep(), msg.GetAtUnixMs()}
 				}
 			}
 		}
@@ -279,12 +310,12 @@ func (m *memoryStore) LatestFacts(agent string) (map[string][]AgentFact, error) 
 		all[k[0]] = append(all[k[0]], f)
 	}
 	for _, facts := range all {
-		slices.SortFunc(facts, func(a, b AgentFact) int { return cmp.Compare(a.Key, b.Key) })
+		slices.SortFunc(facts, func(a, b AgentFact) int { return cmp.Or(cmp.Compare(a.Job, b.Job), cmp.Compare(a.Key, b.Key)) })
 	}
 	return all, nil
 }
 
-// apiAgentFacts gives the latest value of each of an agent's facts.
+// apiAgentFacts gives the latest value of each fact of each of an agent's jobs.
 func (s *Server) apiAgentFacts(w http.ResponseWriter, r *http.Request, _ caller) {
 	a, ok := s.agent(w, r)
 	if !ok {
@@ -298,21 +329,24 @@ func (s *Server) apiAgentFacts(w http.ResponseWriter, r *http.Request, _ caller)
 	reply(w, http.StatusOK, map[string]any{"facts": append([]AgentFact{}, facts[a]...)})
 }
 
-// apiFacts gives every agent's latest facts, their values only, to find agents by them.
+// apiFacts gives the latest facts of every agent's jobs, their values only, to find agents by them.
 func (s *Server) apiFacts(w http.ResponseWriter, _ *http.Request, _ caller) {
 	facts, err := s.store.LatestFacts("")
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "the facts can't be read: "+err.Error())
 		return
 	}
-	all := map[string]map[string]string{}
+	all := map[string]map[string]map[string]string{}
 	for a, list := range facts {
 		if !s.agents[a] {
 			continue
 		}
-		all[a] = map[string]string{}
+		all[a] = map[string]map[string]string{}
 		for _, f := range list {
-			all[a][f.Key] = f.Value
+			if all[a][f.Job] == nil {
+				all[a][f.Job] = map[string]string{}
+			}
+			all[a][f.Job][f.Key] = f.Value
 		}
 	}
 	reply(w, http.StatusOK, map[string]any{"agents": all})
