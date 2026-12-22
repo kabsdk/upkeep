@@ -249,7 +249,7 @@ func TestMemberUnreadable(t *testing.T) {
 
 // Nothing that a State has is lost in its copy, or the file would say less than what the machine does.
 func TestClone(t *testing.T) {
-	s := State{Format: Format, BootID: "1", Mine: &Lease{ID: "x"}, Held: true, Alone: true, Again: true, Forgot: true, Instead: []string{"a"}, Past: []string{"b"},
+	s := State{Format: Format, BootID: "1", Mine: &Lease{ID: "x"}, Held: true, Yes: []string{"app02"}, Alone: true, Again: true, Forgot: true, Instead: []string{"a"}, Past: []string{"b"},
 		Notes: map[string]Lease{"app02": {ID: "y"}}}
 	v := reflect.ValueOf(s)
 	for i := range v.NumField() {
@@ -261,8 +261,8 @@ func TestClone(t *testing.T) {
 	if !reflect.DeepEqual(c, s) {
 		t.Errorf("%+v", c)
 	}
-	c.Mine.ID, c.Instead[0], c.Past[0], c.Notes["app02"] = "z", "z", "z", Lease{}
-	if s.Mine.ID != "x" || s.Instead[0] != "a" || s.Past[0] != "b" || s.Notes["app02"].ID != "y" {
+	c.Mine.ID, c.Instead[0], c.Past[0], c.Notes["app02"], c.Yes[0] = "z", "z", "z", Lease{}, "z"
+	if s.Mine.ID != "x" || s.Instead[0] != "a" || s.Past[0] != "b" || s.Notes["app02"].ID != "y" || s.Yes[0] != "app02" {
 		t.Errorf("a change to the copy changes %+v", s)
 	}
 }

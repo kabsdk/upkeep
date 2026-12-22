@@ -120,7 +120,8 @@ func (s State) sound() bool {
 			return false
 		}
 	}
-	return s.Mine == nil && !s.Held && !s.Again && !s.Forgot && len(s.Instead) == 0 || s.Mine != nil && s.Mine.sound() && !(s.Held && s.Again)
+	return s.Mine == nil && !s.Held && !s.Again && !s.Forgot && len(s.Instead) == 0 && len(s.Yes) == 0 ||
+		s.Mine != nil && s.Mine.sound() && !(s.Held && s.Again)
 }
 
 // Run sends again what may have got lost, until ctx ends.
@@ -326,6 +327,9 @@ func (m *Member) say(was, now State, out Out) {
 		m.log.Info("this machine has the lease "+mine.Purpose(), "lease", mine.ID, "by", mine.By)
 	case now.Again && (was.Mine == nil || was.Mine.ID != mine.ID):
 		m.log.Info("this machine had the lease "+mine.Purpose()+", and asks for it again", "lease", mine.ID, "by", mine.By)
+	case now.Again && was.Held:
+		m.log.Warn("this machine has the lease "+mine.Purpose()+", and its group has a member now that hasn't said yes to it. It asks for it again",
+			"lease", mine.ID, "by", mine.By)
 	case mine == nil && (was.Held || was.Again):
 		m.log.Info("this machine's lease "+was.Mine.Purpose()+" is over", "lease", was.Mine.ID)
 	}

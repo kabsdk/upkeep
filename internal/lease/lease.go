@@ -20,8 +20,11 @@
 //   - A message is from the machine that it says it is from.
 //   - From when a machine asks for the lease until it is over, at most one machine of the group loses its State or gets an
 //     older one back, and that one boots when it does.
-//   - While a machine has the lease, no other that has one comes in. One that is taken out of the group meanwhile still
-//     counts for those that said yes to it, until they hear that it is over or root says so (decision 43).
+//   - A machine that is taken out of the group while it has the lease still counts for those that said yes to it, until
+//     they hear that it is over or root says so (decision 43).
+//
+// One that comes into the group may have the lease of the group that it was in. A machine is sure of its lease only among
+// those that said yes to it, so neither is sure of its own then (decision 58).
 //
 // It relies on nothing else. Messages may be lost, late, doubled or in any order, because the Upkeep server passes them
 // on, and that may be in somebody else's hands.
@@ -78,6 +81,9 @@ type State struct {
 	Mine *Lease `json:"mine,omitempty"`
 	// Every other member has said yes to Mine, and the machine hasn't booted since.
 	Held bool `json:"held,omitempty"`
+	// Who they were. A member that comes into the group later isn't among them: it hasn't said yes, and may have a lease
+	// of its own. Until it has, the machine isn't sure of Mine, and these still count: they have noted it.
+	Yes []string `json:"yes,omitempty"`
 	// The machine was in no group when it got Mine, so nobody has said yes to it.
 	Alone bool `json:"alone,omitempty"`
 	// The machine had the lease, or may have had it, before it booted or lost its files, and asks for it again. It may be
@@ -198,7 +204,7 @@ func (s State) clone() State {
 		l := *s.Mine
 		s.Mine = &l
 	}
-	s.Notes, s.Past, s.Instead = maps.Clone(s.Notes), slices.Clone(s.Past), slices.Clone(s.Instead)
+	s.Notes, s.Past, s.Instead, s.Yes = maps.Clone(s.Notes), slices.Clone(s.Past), slices.Clone(s.Instead), slices.Clone(s.Yes)
 	return s
 }
 
@@ -276,8 +282,10 @@ func (m *Machine) Opens() []Message {
 
 // Start is for a process that has just read the State.
 //
-// Within one boot, a machine that has the lease still has it, unless it was in no group then, and is in one now. One that
-// only wanted it doesn't any more: what it heard is gone, and whoever wants the lease asks anew.
+// Within one boot, a machine that has the lease still has it, unless a member is in its group now that hasn't said yes to
+// it: the machine was in no group then, or the group has got a member since, or it is another group. That member may have
+// a lease of its own, from the group that it was in. One that only wanted the lease doesn't any more: what it heard is
+// gone, and whoever wants the lease asks anew.
 //
 // After a boot the State may be from a backup, and the lease long over. So the machine asks for it Again. If it only
 // wanted it, it may have got it after that backup, so somebody has to look.
@@ -292,17 +300,36 @@ func (m *Machine) Start() Out {
 			out.Forgot = &l
 		}
 		return out
-	case m.State.Held && m.State.Alone && len(m.others()) > 0:
-		return m.again(*m.State.Mine)
+	}
+	// One that said yes and isn't a member any more hasn't said it, should it be one again: it may have let go of its note.
+	yes := slices.DeleteFunc(slices.Clone(m.State.Yes), func(o string) bool { return !slices.Contains(m.others(), o) })
+	out := Out{Changed: len(yes) != len(m.State.Yes)}
+	m.State.Yes = yes
+	switch {
+	case m.State.Held && len(yes) < len(m.others()):
+		// It hasn't booted, so nobody can have had the lease since, and those that said yes have noted it: it keeps its ID,
+		// and their yes. Until the new member has said yes too, the machine isn't sure, as after a boot.
+		m.State.Held, m.State.Alone, m.State.Again = false, false, true
+		m.said()
+		return Out{Changed: true, Send: m.Asks()}
 	case m.State.Held:
-		return Out{}
-	case m.State.Again:
-		m.ask()
-		out := m.all() // the others may have been taken out of the group since, and then there is nobody to ask
-		out.Send = m.Asks()
 		return out
+	case m.State.Again:
+		m.said()
+		got := m.all() // the others may have been taken out of the group since, and then there is nobody to ask
+		got.Changed, got.Send = got.Changed || out.Changed, m.Asks()
+		return got
 	}
 	return m.Done()
+}
+
+// said is ask for a process that has just read the State: what the others said to the process before it is gone, but for
+// the yes of those in State.Yes, which is written down.
+func (m *Machine) said() {
+	m.ask()
+	for _, o := range m.State.Yes {
+		m.yes[o] = true
+	}
 }
 
 // Want begins to ask for the lease. The machine may not have it or want it already.
@@ -312,7 +339,7 @@ func (m *Machine) Want(run runner.RunID, by string, now time.Time) Out {
 
 func (m *Machine) want(l Lease) Out {
 	l.ID = m.NewID()
-	m.State.Mine, m.State.Held, m.State.Alone, m.State.BootID = &l, false, false, m.BootID
+	m.State.Mine, m.State.Held, m.State.Yes, m.State.Alone, m.State.BootID = &l, false, nil, false, m.BootID
 	m.ask()
 	out := m.all() // there may be nobody to ask
 	out.Changed, out.Send = true, m.Asks()
@@ -536,7 +563,7 @@ func (m *Machine) all() Out {
 	}
 	// Instead stays until Done. Whoever asks about one of them hears that it is over only once the run is: a machine that was
 	// taken out of the group, and noted one, has nobody else to wait for (decision 43).
-	m.State.Held, m.State.Alone, m.State.Again = true, len(m.others()) == 0, false
+	m.State.Held, m.State.Yes, m.State.Alone, m.State.Again = true, m.others(), len(m.others()) == 0, false
 	return Out{Changed: true, Got: true}
 }
 

@@ -1234,7 +1234,7 @@ What follows from that:
   again, and runs all the checks again.
 
 **What each machine writes down** is in `/var/lib/upkeep/lease.json`: the lease
-that it has or wants, the IDs of its last ones that are over, and for each other
+that it has or wants, who said yes to it, the IDs of its last ones that are over, and for each other
 member the last lease that it said yes to, until it hears that this is over. It is
 written before anything is sent, to a temporary file, with fsync and a rename. If
 it can't be written, nothing has happened, and nothing is sent. So a member with a
@@ -1290,8 +1290,8 @@ After a boot that the agent didn't ask for, the agent is Blocked anyway if a run
 lease. So it is if the machine only wanted the lease when it went down: it may be a
 backup from that moment.
 
-**What it relies on.** While these hold, two members of a group never have the
-lease at the same time:
+**What it relies on.** While these hold, two members that have the same group block never
+have the lease at the same time:
 
 1. A message is from the machine that signed it.
 2. From when a machine asks for the lease until that is over, no second member loses
@@ -1300,10 +1300,10 @@ lease at the same time:
 3. A machine that gets older files back boots when it does, and has another boot ID
    then. Putting a virtual machine back to a snapshot with its memory goes unnoticed,
    and so does restoring a container that has the boot ID of its host.
-4. `members` only changes as [Changing a group](#changing-a-group) says. `check-config`
-   refuses a config that takes out a member whose lease this machine said yes to, and
-   an agent that has one all the same doesn't use the lease until it hears that that
-   lease is over, or root forgets it ([decision 43](decisions.md)).
+4. A member that is taken out has no lease then, as [Changing a group](#changing-a-group)
+   says. `check-config` refuses a config that takes out a member whose lease this machine
+   said yes to, and an agent that has one all the same doesn't use the lease until it
+   hears that that lease is over, or root forgets it ([decision 43](decisions.md)).
 5. Nobody restores a machine, within `boot_timeout`, from a backup of the moment when
    the agent rebooted it. Nothing tells that boot from the one that the agent asked for.
    An older backup of such a moment counts as that too if the machine's clock is behind when
@@ -1311,12 +1311,19 @@ lease at the same time:
    says how old the files are. It only matters while another member has the lease and
    nobody who knows that answers.
 
+**A member that comes in** may have the lease of the group that it was in.
+`lease.json` says who said yes to a lease. An agent that starts with a member in
+its group that isn't among them is not sure of its lease, as after a boot: it says no
+to everybody, and asks that member too. The lease keeps its ID, and the yes of the
+others counts ([decision 58](decisions.md)).
+
 Messages may be lost, late, doubled or in any order, because the Upkeep server
 passes them on, and that may be in somebody else's hands. The tests try every order
 of events for two and three members that ask once or twice, with the code that the
 agent runs (`internal/lease`): also with one that boots, that loses its files or that
-gets older ones back at any moment, and with one that joins. They also check that from
-every one of those moments a member can get the lease again.
+gets older ones back at any moment, and with one that joins, alone before or from another
+group with that one's lease. They also check that from every one of those moments a
+member can get the lease again.
 
 Another test (`internal/jobs`) has three whole agents run jobs at random: with a server
 that loses, delays, doubles and repeats their messages, scripts that fail, full disks,
@@ -1379,8 +1386,15 @@ whether it still has it.
 
 ### Changing a group
 
-- **Change it while no member has the lease,** and on all members in one go. Until
-  their blocks are the same they say no to each other, and no member goes down.
+- **Change it while no member has the lease,** and on all members in one go. The group's
+  page and `sudo upkeep lease` on each member say whether one has it. Until their blocks
+  are the same they say no to each other, and no member goes down.
+- **If a member has the lease all the same** when another comes in, its agent asks that
+  one too ([decision 58](decisions.md)). If the new member has no lease, the run goes on,
+  and nobody notices. If it has the lease of the group that it was in, as when two groups
+  become one, neither is sure of its own any more. A run that has started nothing with it
+  is Deferred. One in the middle of its steps is Blocked before its next command, because
+  two members of one group are down: look at both, and run `sudo upkeep unblock` on each.
 - **A new member:** its agent first, then its name in `members`. From then on it has to
   answer, or nobody gets the lease.
 - **A member that is gone for good:** if it had the lease, first run
@@ -1410,8 +1424,8 @@ whether it still has it.
   again, and comes in under the new one. Rename it while it has no lease.
 - **A single that joins while a run has the machine down** says no to the others until
   that run has ended, and asks them for the lease that it has. The run goes on
-  meanwhile. If another member has the lease, both are down already: the one that asks
-  is Blocked before its next command. If the single is rebuilt or restored at that
+  meanwhile. If another member has the lease, both are down already, and both are
+  Blocked before their next command. If the single is rebuilt or restored at that
   moment, nobody knows of its lease.
 - **A single's job may have no closing check, a member's has one.** A run that began
   without, on a machine that is in a group by now, is Deferred before its first
@@ -1439,6 +1453,7 @@ services' own ports.
 | ldap02 has the lease and never comes back | It doesn't answer, so nobody gets the lease until root on the others forgets that lease and takes ldap02 out of `members` |
 | ldap02 is restored from last night's backup while it has the lease | ldap01 has noted that lease. It says yes to nobody, and ldap02 is blocked until somebody has looked |
 | In the same change, ldap03 joins and asks for the lease | ldap01 says no to it as well, for the same reason |
+| ldap03 comes into the group with the lease of the group that it was in, while ldap01 has the lease | Neither has the other's yes, so neither is sure of its lease. Each asks, hears that the other has one, and doesn't go on |
 | ldap02 is restored from a backup of when it had the lease, while ldap01 has it | ldap02 asks for it again after the boot, hears that ldap01 has it, and is blocked |
 | The agent program crashes in the middle of a run | `lease.json` still says that it has the lease, and the command carries on in its unit |
 | The Upkeep server goes down in the middle of a run | The run goes on to its end, and its lease is over. Nobody gets the next one until the server is back |

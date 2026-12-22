@@ -256,7 +256,7 @@ func TestGroupHearsItInTime(t *testing.T) {
 					one.Member().Connected()
 				})
 				one.Wait()
-				one.ended(id, Blocked, "another member has the lease now, and this machine had it before it booted or joined the group: app02.example.com has it since ", c.steps)
+				one.ended(id, Blocked, "another member has the lease now, and this machine had it before it booted or its group changed: app02.example.com has it since ", c.steps)
 				if one.cmds.reboots > 0 {
 					t.Error("it rebooted")
 				}
@@ -301,7 +301,7 @@ func TestGroupRestoredWhileAThirdReboots(t *testing.T) {
 			}
 			if !back {
 				one.Wait()
-				one.ended(id, Blocked, "another member may have the lease now, and this machine had it before it booted or joined the group: "+
+				one.ended(id, Blocked, "another member may have the lease now, and this machine had it before it booted or its group changed: "+
 					"app02.example.com hasn't heard whether the lease that app03.example.com got for reboot #1 is over", ran)
 				one.has("again for reboot #1")
 				three.boot += "+"
@@ -386,6 +386,6 @@ func TestGroupHearsOfAThirdLate(t *testing.T) {
 		}
 		n.set(func(n *network) { n.cut = "app03.example.com" })
 		one.Wait()
-		one.ended(id, Blocked, "another member may have the lease now, and this machine had it before it booted or joined the group: app02.example.com hasn't heard ", ran)
+		one.ended(id, Blocked, "another member may have the lease now, and this machine had it before it booted or its group changed: app02.example.com hasn't heard ", ran)
 	})
 }

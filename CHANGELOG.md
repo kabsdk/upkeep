@@ -16,6 +16,9 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 - **A lease that root took by hand only ends with `upkeep lease release`.** On a machine that was restored and had forgotten it, a later
   `upkeep lease take` that was aborted or too late could end it, and the next member could go down while root still worked on this one. A
   job's forgotten lease could end in a similar way when `agent.json` was deleted. That machine is blocked now, until `upkeep unblock`.
+- **Two groups that become one no longer have two leases** (decision 58). A member of each could keep the lease of its old group, and both
+  could go down. Now a machine is sure of its lease only among the members that said yes to it, and asks one that comes in. It holds once
+  every member has the new agent. Still change a group while no member has the lease.
 - **`upkeep unblock` always has a next run number.** A member that was broken into could name a run with the highest number there is, and
   leave another machine blocked for good. Numbers are counted from the machine's own runs only.
 - **Facts belong to the job that reported them** (decision 57). Until now a job took the place of what another had reported on the same

@@ -545,11 +545,11 @@ func TestGroupRestoredWithTheLease(t *testing.T) {
 		one.boot = "a third"
 		one.up()
 		one.Wait()
-		one.ended(id, Blocked, "another member has the lease now, and this machine had it before it booted or joined the group: app02.example.com has it since ",
+		one.ended(id, Blocked, "another member has the lease now, and this machine had it before it booted or its group changed: app02.example.com has it since ",
 			"pre-check peer app02 shared")
 		one.has("again for reboot #1")
 		_, err := one.Take("root", here)
-		refuses(t, err, "this machine had the lease for reboot #1, and isn't sure of it since it booted, joined the group or lost its files. Don't take it down "+
+		refuses(t, err, "this machine had the lease for reboot #1, and isn't sure of it since it booted, its group changed or it lost its files. Don't take it down "+
 			"before sudo upkeep lease says that it has it. Now: app02.example.com has it since ")
 		two.Wait()
 		one.unblocks(t)
@@ -586,7 +586,7 @@ func TestGroupHearsItLate(t *testing.T) {
 		time.Sleep(2 * time.Minute) // its post-check runs
 		n.set(func(n *network) { n.cut = "" })
 		one.Wait()
-		one.ended(id, Blocked, "another member has the lease now, and this machine had it before it booted or joined the group: app02.example.com has it since ",
+		one.ended(id, Blocked, "another member has the lease now, and this machine had it before it booted or its group changed: app02.example.com has it since ",
 			"pre-check peer app02 shared post-check")
 		two.Wait()
 	})

@@ -474,7 +474,8 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       end, and <code>upkeep unblock</code> runs the closing check that the job has now.</li>
     <li><b>Change who is in a group only while no member has the lease,</b> and on all members in one go. <code>sudo upkeep lease</code>
       says on each whether it has it, and so does the group's page. Pause the group's schedules meanwhile. This matters most when two
-      groups become one: if a machine of each has its group's lease then, both keep it, and both may be down.</li>
+      groups become one: if a machine of each is in the middle of a run then, both are down, both are blocked, and each needs
+      <code>sudo upkeep unblock</code> once you have looked at it.</li>
     <li><b>Not several at once.</b> If more than one member is restored from a backup, pause their schedules, and look at
       each before the next job runs.</li>
     <li><b>A machine that is gone for good</b> is taken out of <code>members</code> on the others. In a group of two, take

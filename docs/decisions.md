@@ -727,6 +727,7 @@ nobody, and keeps asking the machine whose lease it is. How it works in full is 
 - **What it doesn't survive:** a second member that loses its files while one has the
   lease, a virtual machine that is put back with its memory, and a holder that is taken
   out of `members` while it still works. No protocol with two machines could do the first.
+  For a member that comes in with a lease of its own, see [decision 58](#58-a-machine-is-sure-of-its-lease-only-among-those-that-said-yes-to-it).
 - **The same machine, restored from a backup of when it had the lease,** believes that it
   still has it. So after every boot it asks the others for the lease again, whatever the
   lease was for, and is blocked if another one has it. If nobody answers, the run goes on
@@ -2015,3 +2016,25 @@ Asked for by the owner, 22 December 2026, who saw a mockup of it first.
 - **The log of a schedule's run has every step,** when each got and gave back the lease, and the wait. It is open from the start.
 - **Rejected:** how often a check was tried, in that log. The server can't tell a try that failed from a warning without another field from
   the agent, and a run's output says it already, try by try and with the reason. Each step in the log leads there.
+
+### 58. A machine is sure of its lease only among those that said yes to it
+
+From the security review of 22 December 2026, finding 23. The lease is every other member's yes (decision 31), but a machine that had
+it stayed sure of it when its group got another member, and that one may have had the lease of the group that it was in. So when two
+groups became one, a member of each could have a lease, and both could go down. That was among the things that the lease relied on,
+where a person had to see to it.
+
+- **`lease.json` says who said yes.** When the agent starts and a member of its group isn't among them, the machine isn't sure of its
+  lease, as after a boot: it says no to everybody, and asks for it again. A run that has started nothing with it waits for the answer. One
+  in the middle of its steps goes on until it hears a no, and is Blocked then.
+- **The lease keeps its ID, and the yes of the others counts.** The machine hasn't booted, so nobody can have had the lease since, and those
+  that said yes have noted this one. A new ID would have a run with the lease wait for members that have nothing new to say.
+- **One that was taken out and is put back is asked too.** It may have let go of its note meanwhile.
+- **No message changes,** so agents of two versions understand each other. The machine that has the lease is the one that asks, so this holds
+  once every member has the new agent. A `lease.json` from before doesn't say who said yes: the agent asks them all once more.
+- **Both are Blocked if both are in the middle of their steps.** Two members of one group are down then, and somebody should look at both.
+  Before, nothing said so.
+- **Rejected:**
+  - An agent that refuses a config with a new member while it has the lease. The config is right, and an agent that doesn't start can't
+    carry its run to the end.
+  - Asking everybody again at every start of the agent. A member that is down for a moment would hold up a run for nothing.

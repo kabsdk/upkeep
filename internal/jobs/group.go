@@ -172,7 +172,7 @@ const (
 	notStarted = "isn't started, because "
 )
 
-// lose ends a run whose machine had the lease before it booted or joined the group, and can't have it again.
+// lose ends a run whose machine had the lease before it booted or its group changed, and can't have it again.
 func (r *Run) lose(why string, now time.Time) {
 	if r.Running {
 		r.takeBack()
@@ -298,7 +298,7 @@ func (e *Engine) gone(id runner.RunID) string {
 	case v.Mine.Run != id:
 		return "the machine may have been restored from a backup: another member says that it had the lease " + v.Mine.Purpose() + " since"
 	case v.Refused != "":
-		return "another member has the lease now, and this machine had it before it booted or joined the group: " + v.Refused +
+		return "another member has the lease now, and this machine had it before it booted or its group changed: " + v.Refused +
 			". Don't take this one down before that is over"
 	}
 	return ""
@@ -432,7 +432,7 @@ func (e *Engine) silent() (why, then string) {
 // the machine was back in time, and doesn't go on until that lease is over.
 func (e *Engine) confirm(ctx context.Context, r *Run) bool {
 	long := max(askFor, e.cfg.RebootLimit.BootTimeout.Duration)
-	waits, limit := "it asks the other members of the group for the lease again, because the machine has booted or joined the group. ", askFor
+	waits, limit := "it asks the other members of the group for the lease again, because the machine has booted or its group has changed. ", askFor
 	if r.Confirm == ConfirmMust {
 		limit = long
 		waits += "It was away for long, or its clock is behind, so if one doesn't answer within " + show(limit) + ", the agent is blocked"
@@ -473,7 +473,7 @@ func (e *Engine) confirm(ctx context.Context, r *Run) bool {
 				r.unconfirmed(why)
 				r.pass(time.Now())
 			case waited:
-				r.lose("another member may have the lease now, and this machine had it before it booted or joined the group: "+third, time.Now())
+				r.lose("another member may have the lease now, and this machine had it before it booted or its group changed: "+third, time.Now())
 			default:
 				waited, late = true, time.After(long)
 				say("another member may have the lease now: " + third + ". Unless that changes within " + show(long) + ", the agent is blocked")

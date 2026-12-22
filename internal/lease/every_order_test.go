@@ -99,9 +99,16 @@ type trial struct {
 	// With leaves: the last member gets a config without the others too, while it is in its run, and later one with them
 	// again, as when a change is rolled back. Meanwhile it asks for no lease of its own: that would be no group's business.
 	flaps bool
+	// With joins: the last member comes from another group. The other member of that one is outside this search: it is
+	// always well, never asks, and says yes at once. So the last member may have that group's lease, which nobody here has
+	// said yes to, when it gets the config of this group. Until then two may be down: one of each group.
+	comes bool
 	// What breaks the protocol, to see that the search finds it.
 	sabotage func(before State, after *Machine, msg Message, out *Out)
 }
+
+// outside is the member of another group that isn't in the search: see trial.comes.
+const outside = "m9"
 
 // most is how many worlds a search may meet, so that one that is too big fails before it takes all the machine's memory:
 // this many take about 200 MB, and the searches run beside each other.
@@ -160,7 +167,7 @@ func (s *State) String() string {
 			notes += m + l.ID
 		}
 	}
-	return fmt.Sprint(name(s.Mine), s.Held, s.Again, s.Instead, s.BootID, slices.Sorted(slices.Values(s.Past)), notes)
+	return fmt.Sprint(name(s.Mine), s.Held, s.Yes, s.Alone, s.Again, s.Forgot, s.Instead, s.BootID, slices.Sorted(slices.Values(s.Past)), notes)
 }
 
 func (s *search) number(n node) uint32 {
@@ -209,11 +216,14 @@ func (s *search) after(id uint32, event int) *after {
 		if event < heard && s.sabotage != nil {
 			s.sabotage(before, &n.Machine, Message{}, &out)
 		}
+		if mine := n.State.Mine; n.Group.Block == "other" && mine != nil && !n.State.Held { // the one outside says yes
+			out.Got = n.Take(Message{Kind: Yes, Block: "other", From: outside, To: n.Me, Lease: *mine}).Got || out.Got
+		}
 		a.got = out.Got && n.Group.Block != "alone" // one that it gets alone is no group's business
 		n.down = n.down || a.got
 		a.what = n.Me + " " + a.what
 		for _, m := range out.Send {
-			if m.Kind != No { // all that one does is make a machine give up, and here it may do that at any time
+			if m.Kind != No && m.To != outside { // all that a no does is make a machine give up, and here it may do that at any time
 				a.sent.set(s.message(m))
 			}
 		}
@@ -424,6 +434,9 @@ func (t trial) run(tt *testing.T) (worlds int, story []string) {
 		if t.joins && i < len(members)-1 {
 			g = Group{Members: members[:len(members)-1], Block: "old"}
 		}
+		if t.comes && i == len(members)-1 {
+			g = Group{Members: []string{me, outside}, Block: "other"}
+		}
 		first.nodes[i] = s.number(node{Machine: Machine{Me: me, BootID: "0", Group: g}})
 	}
 	type step struct{ from, node, event uint32 }
@@ -454,7 +467,18 @@ func (t trial) run(tt *testing.T) (worlds int, story []string) {
 					broken = !goes[next.nodes]
 				}
 				for j := range members {
-					broken = broken || a.got && j != i && s.nodes[w.nodes[j]].down
+					if j == i {
+						continue
+					}
+					if !t.comes {
+						broken = broken || a.got && s.nodes[w.nodes[j]].down
+						continue
+					}
+					// One of each group may be down. But no machine is sure of the lease, now or from before, while a
+					// machine that its own config has as a member is down.
+					a, b := s.nodes[a.node], s.nodes[w.nodes[j]]
+					broken = broken || a.State.Held && b.down && slices.Contains(a.Group.Members, b.Me) ||
+						b.State.Held && a.down && slices.Contains(b.Group.Members, a.Me)
 				}
 				s.settle(&next, members, i, w.sent)
 				if slices.ContainsFunc(seen[next.nodes], func(r rest) bool { return r.covers(next.rest) }) && !broken {
@@ -504,6 +528,11 @@ func TestEveryOrder(t *testing.T) {
 		// Not if it loses its files: nobody else knows of the lease that it had alone.
 		{"a single and another one become a group", trial{asks: []int{2, 2}, boots: 2, joins: true}},
 		{"a third member joins, and one is restored", trial{asks: []int{1, 0, 1}, losses: 1, restores: true, joins: true}},
+		// Finding 23 of the security review: a member that has the lease of the group that it was in.
+		{"a third member comes from another group", trial{asks: []int{1, 1, 1}, joins: true, comes: true}},
+		{"a third member comes from another group, and one boots", trial{asks: []int{1, 0, 1}, boots: 1, joins: true, comes: true}},
+		{"a third member comes from another group, and asks twice", trial{asks: []int{1, 0, 2}, joins: true, comes: true}},
+		{"a single and one from another group become a group", trial{asks: []int{2, 2}, boots: 1, joins: true, comes: true}},
 		{"a third member is taken out", trial{asks: []int{1, 1, 1}, leaves: true}},
 		{"a third member is taken out, and one loses its files", trial{asks: []int{1, 0, 1}, losses: 1, leaves: true}},
 		{"a third member is taken out, and one boots", trial{asks: []int{1, 1, 1}, boots: 1, leaves: true}},
@@ -603,6 +632,12 @@ func TestEveryOrderFinds(t *testing.T) {
 				if after.State.Held && !before.Held && len(after.State.Instead) > 0 {
 					after.over(after.State.Instead)
 					after.State.Instead = nil
+				}
+			}},
+		{"a machine stays sure of its lease when a member comes that hasn't said yes to it", trial{asks: []int{1, 1, 1}, joins: true, comes: true},
+			func(before State, after *Machine, msg Message, out *Out) {
+				if msg.Kind == "" && before.Held && !before.Alone && after.State.Mine != nil && !after.State.Held {
+					after.State, after.yes, *out = before, map[string]bool{}, Out{}
 				}
 			}},
 		{"two machines lose their files", trial{asks: []int{2, 1}, losses: 2}, nil}, // which it doesn't promise to survive

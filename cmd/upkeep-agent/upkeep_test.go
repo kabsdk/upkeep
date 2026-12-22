@@ -290,7 +290,7 @@ func TestShowLease(t *testing.T) {
 		"This machine has the lease of group app since 2026-12-16 02:00:04, for patch #7, asked for by root\n": {Group: "app", Mine: patch, Held: true},
 		"This machine has the lease of group app since 2026-12-16 02:00:04, to work on it by hand, asked for by kabs as root\n" +
 			"When the machine is well again: sudo upkeep lease release\n": {Group: "app", Mine: byHand, Held: true},
-		"This machine had the lease of group app, to work on it by hand, asked for by kabs as root, before it booted, joined the group or lost its files. " +
+		"This machine had the lease of group app, to work on it by hand, asked for by kabs as root, before it booted, its group changed or it lost its files. " +
 			"It isn't sure of it, and asks the others again: app02 didn't answer\n" +
 			"Don't go on before this says that the machine has it. Or give it up: sudo upkeep lease release\n": {Group: "app", Mine: byHand, Again: true, Waits: "app02 didn't answer"},
 		"This machine has every other member's yes to the lease of group app, to work on it by hand, asked for by kabs as root, and checks now whether they are well. " +

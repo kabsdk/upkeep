@@ -195,7 +195,7 @@ func leaseLines(l jobs.Lease, blocked []jobs.Block) (lines []string) {
 	case l.Held:
 		lines = append(lines, fmt.Sprintf("this machine has the lease of group %s since %s, %s, asked for by %s", l.Group, at(m.Since), m.Purpose(), plain(m.By)))
 	case l.Again:
-		lines = append(lines, fmt.Sprintf("this machine had the lease of group %s, %s, asked for by %s, before it booted, joined the group or lost its files. "+
+		lines = append(lines, fmt.Sprintf("this machine had the lease of group %s, %s, asked for by %s, before it booted, its group changed or it lost its files. "+
 			"It isn't sure of it, and asks the others again: %s", l.Group, m.Purpose(), plain(m.By), plain(l.Waits)))
 	default:
 		lines = append(lines, fmt.Sprintf("this machine asks for the lease of group %s, %s: %s", l.Group, m.Purpose(), plain(l.Waits)))

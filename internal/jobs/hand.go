@@ -89,7 +89,7 @@ func (e *Engine) Take(by string, there func() bool) (runner.RunID, error) {
 		case e.dropped() != "":
 			return refused("%s", e.dropped())
 		case mine != nil && !v.Held: // also if the agent is blocked
-			return refused("this machine had the lease %s, and isn't sure of it since it booted, joined the group or lost its files. Don't take it down before "+
+			return refused("this machine had the lease %s, and isn't sure of it since it booted, its group changed or it lost its files. Don't take it down before "+
 				"sudo upkeep lease says that it has it. Now: %s", mine.Purpose(), e.whyNot(v))
 		case b != nil:
 			return refused("the machine has the lease already, because %s blocked the agent. It keeps it until upkeep unblock", b.Run.Title())
