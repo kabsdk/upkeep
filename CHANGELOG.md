@@ -5,8 +5,8 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 ## Unreleased
 
 - **The agent no longer stops for good when `upkeep-connect` connects at a bad moment.** On a machine in a group, two parts of the
-  agent could wait for each other for ever: no job went on, `upkeep status` and `upkeep abort` didn't answer, and the group waited if the machine had the lease. Only
-  a restart of the agent ended it.
+  agent could wait for each other for ever: no job went on, `upkeep status` and `upkeep abort` didn't answer, and the group waited if the
+  machine had the lease. Only a restart of the agent ended it.
 - **If you copied the example of `server.yaml` from `docs/architecture.md`, look at its token.** Its `sha256` was that of the word `test`, so
   anybody who reached the people port could run jobs with it. If yours starts with `9f86d081`, take it out, restart the server, and make a new one with
   `upkeepctl token`.

@@ -95,7 +95,7 @@ func TestDamagedPages(t *testing.T) {
 	}
 }
 
-// A copy that is cut short anywhere, or has a page of nothing in it, isn't restored, and what was there stays.
+// A copy that is cut off at the end of a page, or has a page of nothing in it, isn't restored, and what was there stays.
 func TestBadCopies(t *testing.T) {
 	dir := t.TempDir()
 	quarantinedStore(t, dir).Close()

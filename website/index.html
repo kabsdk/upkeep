@@ -1155,8 +1155,8 @@ $ sudo upkeep-server restore /var/backups/upkeep.db</code></pre>
         that connects can't say yes for the machine.</li>
       <li><b>Every member protects itself.</b> A machine goes down only with a yes from each other member, signed with a
         key that only root on that member can read. The server can pass a yes on, not make one up.</li>
-      <li><b>Requests can't be replayed:</b> each carries the agent's name, its boot ID and a sequence number, which the
-        agent remembers also after a restart.</li>
+      <li><b>Requests can't be replayed:</b> each comes on the agent's own connection, and carries its boot ID and a sequence number,
+        which the agent remembers also after a restart.</li>
       <li><b>A local reboot limit</b> on each agent, so nobody can reboot it over and over.</li>
       <li><b>An audit log on both sides.</b></li>
     </ol>

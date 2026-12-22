@@ -34,6 +34,7 @@ import (
 
 const (
 	wireQueue = 64               // lease messages that wait for upkeep-connect; more are dropped, as any may be lost
+	wireConns = 8                // connections of upkeep-connect's user at once; one that the newer one ended may take a moment to go
 	wireWrite = 10 * time.Second // for upkeep-connect to read what the agent tells it
 	maxWhy    = 512              // of upkeep-connect's reason, as the agent shows it
 	// Lease messages that upkeep-connect may pass on each second, after a burst, as the Upkeep server takes them from
@@ -430,6 +431,7 @@ func listenFor(path string, mode fs.FileMode, gid int) (*net.UnixListener, error
 
 // serve takes upkeep-connect's connections until the listener is closed. A newer one takes the place of the older.
 func (w *wire) serve(l *net.UnixListener) {
+	places := make(chan struct{}, wireConns)
 	for {
 		conn, err := l.AcceptUnix()
 		if errors.Is(err, net.ErrClosed) {
@@ -444,12 +446,22 @@ func (w *wire) serve(l *net.UnixListener) {
 		if err == nil {
 			err = w.admit(cred)
 		}
+		if err == nil {
+			select {
+			case places <- struct{}{}:
+			default:
+				err = fmt.Errorf("PID %d is refused, as there are %d connections already", cred.Pid, wireConns)
+			}
+		}
 		if err != nil {
 			w.refuse(err)
 			conn.Close()
 			continue
 		}
-		go w.handle(conn, cred.Pid)
+		go func() {
+			defer func() { <-places }()
+			w.handle(conn, cred.Pid)
+		}()
 	}
 }
 

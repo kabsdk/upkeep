@@ -1487,8 +1487,8 @@ services' own ports.
    other member, signed with a key that only root on that member can read, and checked
    against the Upkeep CA and `members`. The Upkeep server passes messages on and can't
    make one up, and no member can say yes for another.
-7. **Requests can't be replayed.** Each carries the agent's name, its boot ID
-   and a sequence number. Each lease has a random ID, which every message about it
+7. **Requests can't be replayed.** Each comes on the agent's own stream, and carries the
+   agent's boot ID and a sequence number. Each lease has a random ID, which every message about it
    names.
 8. **A local reboot limit** on each agent, so nobody can reboot it over and
    over.
@@ -1809,7 +1809,8 @@ or can't be read.
      and `tls.crl`, and the agents are restarted.
 
   The new CA doesn't know whom the old one revoked. A machine that was revoked and not
-  rebuilt gets no certificate from it because nobody signs one.
+  rebuilt gets no certificate from it because nobody signs one. Until step 4, revoke a
+  machine in each folder that has signed for it, and do the three steps with each of those.
 
   Somebody who has the old key can make certificates that are taken until step 4. So
   if that is why it is replaced, pause the schedules, and do it in one go. A

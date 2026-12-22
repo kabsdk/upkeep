@@ -44,7 +44,7 @@ func TestGuideKeepsTokensOffTheCommandLine(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, line := range inArgument.FindAllString(string(text), -1) {
+		for _, line := range inArgument.FindAllString(strings.ReplaceAll(string(text), "\\\n", " "), -1) {
 			t.Errorf("%s has the token in curl's arguments: %s", name, line)
 		}
 	}

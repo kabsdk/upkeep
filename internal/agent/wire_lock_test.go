@@ -1,7 +1,11 @@
 package agent
 
 import (
+	"errors"
+	"io"
+	"net"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -41,4 +45,45 @@ func TestWireDoesNotWaitForEngineWithItsLock(t *testing.T) {
 		t.Error("the engine waits for the wire's lock, and the wire for the engine's: neither ever goes on")
 	}
 	engine.Unlock() // which the engine never gets to
+}
+
+// While the engine's lock is held for long, as when the disk hangs, connections wait for it, and only so many: the agent runs as root,
+// and upkeep-connect doesn't.
+func TestWireTakesFewConnections(t *testing.T) {
+	ca := identitytest.New("Upkeep CA")
+	w := newWired(t, newMember(t, ca, "a.example.com"), "upkeep.example.com:8443")
+	var asks atomic.Int32
+	free := make(chan struct{})
+	w.serveServer(make(chan *link.Request, 16), func(*link.Abort) {}, func(*link.Ack) {}, func() {}, func() uint64 {
+		asks.Add(1)
+		<-free
+		return 7
+	})
+	var last net.Conn
+	for range 5 * wireConns {
+		c, err := net.Dial("unix", w.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		last = c
+	}
+	last.SetReadDeadline(time.Now().Add(10 * time.Second))
+	if _, err := last.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Errorf("one too many isn't refused: %v", err)
+	}
+	if n := asks.Load(); n > wireConns {
+		t.Errorf("%d connections wait", n)
+	}
+	close(free)
+	eventually(t, "a place is free again", func() bool {
+		c, err := net.Dial("unix", w.path)
+		if err != nil {
+			return false
+		}
+		defer c.Close()
+		c.SetReadDeadline(time.Now().Add(time.Second))
+		_, err = c.Read(make([]byte, 1))
+		return err == nil
+	})
 }
