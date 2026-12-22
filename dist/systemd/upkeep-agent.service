@@ -18,6 +18,9 @@ RestartSec=30s
 # An agent that stands still, whatever the cause, is ended and started again. It says that it goes on only as long as it gets its own
 # locks. A disk that hangs for a minute mustn't end it.
 WatchdogSec=10min
+# Before it is ready it reads what every run that it keeps has for the Upkeep server: seconds, but minutes for gigabytes of output on a
+# slow disk. systemd's own limit, 90 seconds, would end it each time.
+TimeoutStartSec=10min
 UMask=0077
 # No network: the agent's only socket is a local one.
 RestrictAddressFamilies=AF_UNIX

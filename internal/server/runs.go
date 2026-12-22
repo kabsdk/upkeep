@@ -25,10 +25,12 @@ type Store interface {
 	Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg) (upto uint64, err error)
 	// Born notes when an agent's run began, by the agent's clock, and that the server hears it now. A run of its name that
 	// began at another time is another one: Born gives that one a name of its own, and returns it. If it isn't sure that the
-	// run began then, as by an answer, one that began later is this one.
-	Born(agent, run string, at, now int64, sure bool) (old string, err error)
-	// Restored gives a run another name, which it returns, if these messages aren't the ones that the store has of it.
-	Restored(agent, run string, first uint64, msgs []*upkeepv1.RunMsg) (old string, err error)
+	// run began then, as by an answer, one that began later is this one. If another would have to get a name and may is
+	// false, nothing changes, and the error is errAsides.
+	Born(agent, run string, at, now int64, sure, may bool) (old string, err error)
+	// Restored gives a run another name, which it returns, if these messages aren't the ones that the store has of it. If it
+	// may not, nothing changes, and the error is errAsides.
+	Restored(agent, run string, first uint64, msgs []*upkeepv1.RunMsg, may bool) (old string, err error)
 	// Old are at most limit runs, each an agent and its run, that the server first heard of before a time and that may go.
 	Old(before int64, limit int) ([][2]string, error)
 	// Forget deletes those of these runs that are still that old.
@@ -444,7 +446,9 @@ func (s *Server) stored(sess *session, r *upkeepv1.RunMsgs) error {
 		err = s.born(sess.name, r.GetRun(), began, true)
 	}
 	if err == nil {
-		err = s.putAside(sess.name, r.GetRun(), func() (string, error) { return s.store.Restored(sess.name, r.GetRun(), r.GetFirst(), r.GetMsgs()) })
+		err = s.putAside(sess.name, r.GetRun(), func(may bool) (string, error) {
+			return s.store.Restored(sess.name, r.GetRun(), r.GetFirst(), r.GetMsgs(), may)
+		})
 	}
 	if by := r.GetMsgs()[0].GetEvent().GetBy(); err == nil && r.GetFirst() == 1 && by != "" { // before anybody can read who asked
 		s.noteAsked(sess.name, r.GetRun(), by, began)

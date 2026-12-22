@@ -49,7 +49,7 @@ func TestRebuiltMachine(t *testing.T) {
 		}
 		born := func(at int64, want string) {
 			t.Helper()
-			if old, err := s.Born(asideAgent, "patch-1", at, at, true); err != nil || old != want {
+			if old, err := s.Born(asideAgent, "patch-1", at, at, true, true); err != nil || old != want {
 				t.Errorf("%T: Born(%d) = %q, %v; want %q", s, at, old, err, want)
 			}
 		}
@@ -118,11 +118,11 @@ func TestRestoredMidRun(t *testing.T) {
 	add := func(first uint64, want uint64, msgs ...*upkeepv1.RunMsg) {
 		t.Helper()
 		if first == 1 {
-			if _, err := st.Born(asideAgent, "patch-1", msgs[0].GetAtUnixMs(), 1, true); err != nil {
+			if _, err := st.Born(asideAgent, "patch-1", msgs[0].GetAtUnixMs(), 1, true, true); err != nil {
 				t.Fatal(err)
 			}
 		}
-		old, err := st.Restored(asideAgent, "patch-1", first, msgs)
+		old, err := st.Restored(asideAgent, "patch-1", first, msgs, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -165,10 +165,10 @@ func TestBornBefore(t *testing.T) {
 	if _, err := st.Add(asideAgent, "patch-1", 1, []*upkeepv1.RunMsg{event(5, "started", "")}); err != nil {
 		t.Fatal(err)
 	}
-	if old, err := st.Born(asideAgent, "patch-1", 5, 5, true); err != nil || old != "" {
+	if old, err := st.Born(asideAgent, "patch-1", 5, 5, true, true); err != nil || old != "" {
 		t.Errorf("the same run: %q, %v", old, err)
 	}
-	if old, err := st.Born(asideAgent, "patch-1", 6, 6, true); err != nil || old != "patch-1.1" {
+	if old, err := st.Born(asideAgent, "patch-1", 6, 6, true, true); err != nil || old != "patch-1.1" {
 		t.Errorf("another one: %q, %v", old, err)
 	}
 }
@@ -272,7 +272,23 @@ func TestRunOfTheSameName(t *testing.T) {
 	if _, found, _ := st.Run(asideAgent, fmt.Sprintf("patch-1.%d", asidesAnHour+1)); found {
 		t.Errorf("more than %d runs were put aside within an hour", asidesAnHour)
 	}
-	if log := pp.logs.String(); !strings.Contains(log, "The older run is now patch-1.2") || !strings.Contains(log, "the server takes no run of it for a while") {
+	// A run whose name is free is taken all the same, and so is the rest of one that the server has.
+	for n, text := range []string{"started", "goes on"} {
+		if err := pp.srv.stored(sess, &upkeepv1.RunMsgs{Run: "find-updates-900", First: uint64(n + 1), BeganMs: ahead + 70_000,
+			Msgs: []*upkeepv1.RunMsg{event(ahead+70_000, text, "")}}); err != nil {
+			t.Fatal(err)
+		}
+		if len(sess.out) == 0 {
+			t.Fatalf("a new run's message %d, past the limit, isn't acknowledged: %s", n+1, pp.logs.String())
+		}
+		if got := (<-sess.out).GetAck(); got.GetRun() != "find-updates-900" || got.GetUpto() != uint64(n+1) {
+			t.Errorf("a new run's message %d, past the limit: %v", n+1, got)
+		}
+	}
+	if err := pp.srv.born(asideAgent, "find-updates-901", ahead+80_000, false); err != nil {
+		t.Errorf("an answer that names a new run, past the limit: %v", err)
+	}
+	if log := pp.logs.String(); !strings.Contains(log, "The older run is now patch-1.2") || !strings.Contains(log, "the server takes no other one of that kind for a while") {
 		t.Errorf("the log: %s", log)
 	}
 	if e, err := st.Entries("", "", 100); err != nil || !slices.ContainsFunc(e, func(e Entry) bool {
@@ -302,7 +318,7 @@ func TestForget(t *testing.T) {
 		t.Helper()
 		e := event(at, "started", "")
 		e.GetEvent().Facts, e.GetEvent().Step, e.GetEvent().Lease = facts, "patch", "taken"
-		if _, err := st.Born(agent, run, at, at, true); err != nil {
+		if _, err := st.Born(agent, run, at, at, true, true); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := st.Add(agent, run, 1, []*upkeepv1.RunMsg{e, event(at+1, "ended", "succeeded")}); err != nil {
@@ -375,7 +391,7 @@ func TestAsideWithAWrongClock(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	if _, err := st.Born(asideAgent, "patch-1", 10, 1000, true); err != nil {
+	if _, err := st.Born(asideAgent, "patch-1", 10, 1000, true, true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.Add(asideAgent, "patch-1", 1, []*upkeepv1.RunMsg{event(10, "started", "")}); err != nil {
@@ -384,7 +400,7 @@ func TestAsideWithAWrongClock(t *testing.T) {
 	if err := st.SaveEntry(Entry{At: 1500, Kind: actPerson, Agent: asideAgent, Run: "patch-1", Text: "asked for an abort"}); err != nil {
 		t.Fatal(err)
 	}
-	if old, err := st.Born(asideAgent, "patch-1", 20, 2000, true); err != nil || old != "patch-1.1" { // an hour behind, say
+	if old, err := st.Born(asideAgent, "patch-1", 20, 2000, true, true); err != nil || old != "patch-1.1" { // an hour behind, say
 		t.Fatalf("Born = %q, %v", old, err)
 	}
 	if e, err := st.Entries("", "", 10); err != nil || len(e) != 1 || e[0].Run != "patch-1.1" {

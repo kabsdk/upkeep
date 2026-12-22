@@ -1302,7 +1302,7 @@ const DO = {
     const st = stateOf(s), job = D.doc.find((x) => x.name === s)?.job;
     if (!st.blocked) return null;
     return { title: `Resume ${s} anyway?`, ok: "Resume", path: schedDo(s, "resume-anyway"), said: "Resumed",
-      body: [h("p", {}, `${job} hasn't succeeded on ${blockedBy(st)} since it failed. `, st.paused ? "The schedule is also paused, and stays so." : nextStart(s)), h("p", { class: "mu" }, "An agent that is blocked itself is skipped.")] };
+      body: [h("p", {}, `${job} hasn't succeeded on ${blockedBy(st)} since it failed. `, st.paused ? "The schedule is also paused, and stays so." : nextStart(s)), h("p", { class: "mu" }, "An agent that is blocked itself still refuses.")] };
   },
   srun: (s) => {
     const sc = D.doc.find((x) => x.name === s), st = stateOf(s), all = D.agents.filter((a) => (a.next || []).some((x) => x.schedule === s)), off = all.filter((a) => a.paused || a.quarantined);

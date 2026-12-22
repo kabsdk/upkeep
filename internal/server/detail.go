@@ -169,12 +169,21 @@ func (m *memoryStore) LastOut(agent string) (at int64, err error) {
 	return at, nil
 }
 
+// allRunsQuery reads only the latest runs of each agent, by the index: all of them are too many for a page that asks again every few
+// seconds.
+const allRunsQuery = `WITH RECURSIVE names (agent) AS (SELECT min(agent) FROM runs
+		UNION ALL SELECT (SELECT min(r.agent) FROM runs AS r WHERE r.agent > names.agent) FROM names WHERE names.agent IS NOT NULL)
+	SELECT agent, run, started, ended, result FROM (
+		SELECT r.agent, r.run, r.started, r.ended, r.result,
+			row_number() OVER (PARTITION BY r.agent ORDER BY r.started DESC, r.run) > (?1 + 1) / 2 AS more
+		FROM names CROSS JOIN runs AS r ON r.agent = names.agent
+			AND r.run IN (SELECT l.run FROM runs AS l WHERE l.agent = names.agent ORDER BY l.started DESC, l.run LIMIT ?1))
+	ORDER BY more, started DESC, agent, run LIMIT ?1`
+
 // AllRuns are the runs of every agent, the latest first, at most limit. Those of one agent beyond half of that come only where
 // there is room, or an agent that has many would hide that another's failed.
 func (st *SQLStore) AllRuns(limit int) ([]RunInfo, error) {
-	rows, err := st.look.Query(`SELECT agent, run, started, ended, result FROM (
-			SELECT agent, run, started, ended, result, row_number() OVER (PARTITION BY agent ORDER BY started DESC, run) > (?1 + 1) / 2 AS more FROM runs)
-		ORDER BY more, started DESC, agent, run LIMIT ?1`, limit)
+	rows, err := st.look.Query(allRunsQuery, limit)
 	if err != nil {
 		return nil, err
 	}

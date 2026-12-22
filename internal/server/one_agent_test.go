@@ -178,7 +178,7 @@ func TestJobsOfOneAgent(t *testing.T) {
 	at := pp.clock().Add(-2 * keepRuns).UnixMilli()
 	for i := range maxJobs + 50 {
 		run, at := fmt.Sprintf("job%dx-1", i), at+int64(i)
-		if _, err := st.Born("a.example.com", run, at, at, true); err != nil {
+		if _, err := st.Born("a.example.com", run, at, at, true, true); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := st.Add("a.example.com", run, 1, []*upkeepv1.RunMsg{event(at, "started", ""), event(at, "done", "succeeded")}); err != nil {

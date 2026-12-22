@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -34,7 +35,7 @@ func aside(run string, n int) string { return fmt.Sprintf("%s.%d", run, n) }
 // Born notes that an agent's run began at at, by the agent's clock, and that the server hears it now. If the server has a run of
 // that name that began at another time, it is another run: it gets a name of its own, which Born returns. Of an answer to a
 // request that isn't sure: the first message of the run that it names may have come before it, with a later time.
-func (st *SQLStore) Born(agent, run string, at, now int64, sure bool) (old string, err error) {
+func (st *SQLStore) Born(agent, run string, at, now int64, sure, may bool) (old string, err error) {
 	tx, err := st.db.Begin()
 	if err != nil {
 		return "", err
@@ -51,6 +52,9 @@ func (st *SQLStore) Born(agent, run string, at, now int64, sure bool) (old strin
 		return "", nil
 	}
 	if has {
+		if !may {
+			return "", errAsides
+		}
 		if old, err = setAside(tx, agent, run, now); err != nil {
 			return "", err
 		}
@@ -66,7 +70,7 @@ func (st *SQLStore) Born(agent, run string, at, now int64, sure bool) (old strin
 // a backup in the middle of a run goes on from there in another way. Then what the server has gets another name, which Restored
 // returns, and the server has nothing of this run, so that the agent sends all of it. Only what the messages say is compared:
 // the server may have changed their times (see tidy).
-func (st *SQLStore) Restored(agent, run string, first uint64, msgs []*upkeepv1.RunMsg) (old string, err error) {
+func (st *SQLStore) Restored(agent, run string, first uint64, msgs []*upkeepv1.RunMsg, may bool) (old string, err error) {
 	tx, err := st.db.Begin()
 	if err != nil {
 		return "", err
@@ -74,6 +78,9 @@ func (st *SQLStore) Restored(agent, run string, first uint64, msgs []*upkeepv1.R
 	defer tx.Rollback()
 	if other, err := differ(tx, agent, run, first, msgs); err != nil || !other {
 		return "", err
+	}
+	if !may {
+		return "", errAsides
 	}
 	if old, err = setAside(tx, agent, run, 0); err != nil {
 		return "", err
@@ -275,7 +282,7 @@ func (s *Server) forget(ctx context.Context) {
 	}
 }
 
-func (m *memoryStore) Born(agent, run string, at, now int64, sure bool) (old string, err error) {
+func (m *memoryStore) Born(agent, run string, at, now int64, sure, may bool) (old string, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k := [2]string{agent, run}
@@ -288,6 +295,9 @@ func (m *memoryStore) Born(agent, run string, at, now int64, sure bool) (old str
 		return "", nil
 	}
 	if len(msgs) > 0 && was != at {
+		if !may {
+			return "", errAsides
+		}
 		for n := 1; ; n++ {
 			if old = aside(run, n); m.runs[[2]string{agent, old}] == nil {
 				break
@@ -306,7 +316,7 @@ func (m *memoryStore) Born(agent, run string, at, now int64, sure bool) (old str
 	return old, nil
 }
 
-func (m *memoryStore) Restored(string, string, uint64, []*upkeepv1.RunMsg) (string, error) {
+func (m *memoryStore) Restored(string, string, uint64, []*upkeepv1.RunMsg, bool) (string, error) {
 	return "", nil
 }
 
@@ -318,23 +328,27 @@ func (m *memoryStore) Forget(int64, [][2]string) error { return nil }
 // somebody has broken into can say as often as it likes that it was rebuilt.
 const asidesAnHour = 20
 
+// errAsides is for a run that would have to put another aside when that may not be. A run whose name is free is taken all the same: a
+// machine that was rebuilt, and has a job every minute, has others too.
+var errAsides = errors.New("the server has another run of that name, and has put aside as many of this agent's as it does within an hour")
+
 // born notes when an agent's run began, by its first message or, not sure, by an answer that names it.
 func (s *Server) born(agent, run string, at int64, sure bool) error {
-	return s.putAside(agent, run, func() (string, error) { return s.store.Born(agent, run, at, s.now().UnixMilli(), sure) })
+	return s.putAside(agent, run, func(may bool) (string, error) { return s.store.Born(agent, run, at, s.now().UnixMilli(), sure, may) })
 }
 
 // putAside does what may give an older run of that name another one, and says so in the log and the feed.
-func (s *Server) putAside(agent, run string, do func() (old string, err error)) error {
+func (s *Server) putAside(agent, run string, do func(may bool) (old string, err error)) error {
 	s.mu.Lock()
 	n := s.asides[agent]
 	if s.now().Sub(n.since) >= time.Hour {
 		n = noted{since: s.now()}
 	}
 	s.mu.Unlock()
-	if n.n >= asidesAnHour {
-		return fmt.Errorf("the agent began %d runs within an hour under names that older ones have, so the server takes no run of it for a while", n.n)
+	old, err := do(n.n < asidesAnHour)
+	if errors.Is(err, errAsides) {
+		return fmt.Errorf("the agent began %d runs within an hour under names that older ones have, so the server takes no other one of that kind for a while", n.n)
 	}
-	old, err := do()
 	if old == "" {
 		return err
 	}

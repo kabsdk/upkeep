@@ -560,7 +560,7 @@ func TestRestoredServer(t *testing.T) {
 	for run, msgs := range map[string][]*upkeepv1.RunMsg{"backup-1": {msg("started", "")}, "patch-9": {msg("started", ""), msg("step patch", "")},
 		"health-1": {msg("started", ""), msg("over", "succeeded")}, "patch-5": {msg("started", ""), msg("step patch", "")},
 		"patch-6": {msg("started", ""), msg("step patch", "")}} {
-		if _, err := store.Born(m.name, run, 1000, 1000, true); err != nil {
+		if _, err := store.Born(m.name, run, 1000, 1000, true, true); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := store.Add(m.name, run, 1, msgs); err != nil {
