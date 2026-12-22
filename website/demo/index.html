@@ -5,10 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Upkeep demo</title>
 <meta name="claude:search" content="An interactive demo of Upkeep, a generic job runner for a fleet of Linux machines. A searchable list, filtered by its column titles, shows every agent with one status, its last run and its next. Each agent has its jobs and their runs, drawn as bars of steps the owner named; a run shows its live output, and its facts before and after the change. A group page is a board of who holds the lease that lets one member be down at a time, with what is running now and one line for each past run. Schedules are edited in a form, at an exact time or in a window. Dark side rail, dense tables, one yellow accent for the lease. Like Jenkins or a deployment console.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
+@font-face{font-family:Manrope;src:url(../manrope.woff2) format("woff2");font-weight:400 800;font-style:normal;font-display:swap}
 :root{color-scheme:light dark;--bg:light-dark(#fff,#15181b);--pl:light-dark(#f2f2ef,#1e2226);--ln:light-dark(#e2e2dd,#2c3136);--bd:light-dark(#c3c4bd,#454c52);--ink:light-dark(#14171a,#eceeee);--mu:light-dark(#5c6266,#a1a8ad);
 --ok:light-dark(#1a7f4b,#55c88a);--bad:light-dark(#c2301c,#ff8270);--run:light-dark(#1f5fd6,#82abff);--warn:light-dark(#8a5700,#ecb34f);
 --tok:light-dark(#d9eee1,#1c3a2a);--tbad:light-dark(#fadfda,#4a211b);--trun:light-dark(#dbe6fb,#1f3054);--twarn:light-dark(#f7e8cb,#402f12);

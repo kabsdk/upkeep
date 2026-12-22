@@ -1,9 +1,11 @@
 package server
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -47,5 +49,57 @@ func TestGuideKeepsTokensOffTheCommandLine(t *testing.T) {
 		for _, line := range inArgument.FindAllString(strings.ReplaceAll(string(text), "\\\n", " "), -1) {
 			t.Errorf("%s has the token in curl's arguments: %s", name, line)
 		}
+	}
+}
+
+// The site is published as it is, under a path of its own, for people who shouldn't be told on to a third party. So it loads
+// nothing from elsewhere, has every file and place that it links to, and links to none from the root of its host.
+func TestSiteStandsAlone(t *testing.T) {
+	const dir = "../../website/"
+	for _, page := range []string{"index.html", "demo/index.html"} {
+		b, err := os.ReadFile(dir + page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(b)
+		for _, m := range regexp.MustCompile(`<(?:link|script|img|iframe|source)\b[^>]*\b(?:href|src)="([^"]*)"|\burl\(([^)]*)\)|@import[^;]*`).FindAllStringSubmatch(text, -1) {
+			from := strings.Trim(m[1]+m[2], `"'`)
+			if strings.HasPrefix(from, "data:") {
+				continue
+			}
+			if _, err := os.Stat(filepath.Join(filepath.Dir(dir+page), from)); err != nil || from == "" || strings.HasPrefix(from, "/") {
+				t.Errorf("%s loads what isn't in website/: %s", page, m[0])
+			}
+		}
+		if page != "index.html" {
+			continue // the demo makes its links as it goes
+		}
+		ids := map[string]bool{}
+		for _, m := range regexp.MustCompile(`\bid="([^"]*)"`).FindAllStringSubmatch(text, -1) {
+			if ids[m[1]] {
+				t.Errorf("%s has two places called %s", page, m[1])
+			}
+			ids[m[1]] = true
+		}
+		for _, m := range regexp.MustCompile(`<a\b[^>]*\bhref="([^"]*)"`).FindAllStringSubmatch(text, -1) {
+			switch to := m[1]; {
+			case strings.HasPrefix(to, "#"):
+				if !ids[to[1:]] {
+					t.Errorf("%s links to %s, which isn't there", page, to)
+				}
+			case strings.HasPrefix(to, "https://"):
+			default:
+				if _, err := os.Stat(dir + to); err != nil || strings.HasPrefix(to, "/") {
+					t.Errorf("%s links to %s, which isn't in website/", page, to)
+				}
+			}
+		}
+	}
+	here, err := os.ReadFile(dir + "manrope.woff2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page, err := os.ReadFile("page/manrope.woff2"); err != nil || !bytes.Equal(here, page) {
+		t.Errorf("the site's font isn't the page's: %v", err)
 	}
 }
