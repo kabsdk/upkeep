@@ -84,7 +84,7 @@ func TestPlacesGivenBackOnce(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		c.(*placed).shown()
+		c.(*placed).shown("somebody")
 		got = append(got, c)
 	}
 	got[0].Close()
@@ -96,7 +96,7 @@ func TestPlacesGivenBackOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.(*placed).shown()
+	c.(*placed).shown("somebody")
 	over := make(chan error)
 	go func() {
 		_, err := p.Accept()
@@ -298,9 +298,13 @@ func TestOutputOfOneAgentInADay(t *testing.T) {
 			t.Errorf("store %d: the note was taken for another run's message, and the run was put aside", i)
 		}
 		// Another run has a note too, and its end. Blocked ends it once more, and only once.
-		o.send("patch-2", 1, event(1000, "started", ""), event(1001, "done", "succeeded"), event(1002, "blocked", "blocked"), event(1003, "blocked", "blocked"))
+		o.send("patch-2", 1, startedBy(1000, "kabs as root"), event(1001, "done", "succeeded"), event(1002, "blocked", "blocked"), event(1003, "blocked", "blocked"))
 		if got := o.texts("patch-2"); len(got) != 3 || !strings.HasPrefix(got[0], "1 "+notKept) || got[1] != "2 done" || got[2] != "3 blocked" {
 			t.Errorf("store %d: kept %.90q", i, got)
+		}
+		by := []RunInfo{{Agent: "a.example.com", Run: "patch-2"}}
+		if err := st.Detail(by); err != nil || by[0].By != "kabs as root" {
+			t.Errorf("store %d: the run is by %q, %v", i, by[0].By, err)
 		}
 		if n := strings.Count(o.logs.String(), "it has sent more than 2 MiB of output since "); n != 1 {
 			t.Errorf("store %d: the log says %d times that the day is full", i, n)

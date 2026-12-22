@@ -73,7 +73,9 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
   a person or a stranger can cause without end is written ten times a minute, and then counted: every 30 seconds a line says how many more
   there were, and of whom. The agent takes 60 job requests from the server at once and then 20 a minute, and as many aborts.
 - **The people port has limits,** so that somebody who only reaches it can't keep people out: 256 connections, of which the oldest that has
-  shown no token and no session goes first, ten seconds for a request's body, and 64 open requests for one token or person.
+  shown no token and no session goes first, ten seconds for a request's body, and for one token or person 32 connections that keep their place,
+  64 open requests, 300 changes at once and then 120 a minute, and 20 runs and aborts on one agent at once and then 10 a minute.
+- **A job that is asked for is no longer lost when the agent has too many requests at that moment.** The server asks again after 10 seconds.
 - **A quarantine works on a full disk.** The agent is cut off at once, and the answer says that a restart of the server would forget it until it
   is written down, which the server does as soon as it can. A pause that can't be written down fails, and is no longer said to be there.
 - **A name in the log and in Activity means one person** (decision 59). Somebody whose name at the provider is another person's too is shown with the

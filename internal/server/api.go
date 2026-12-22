@@ -69,6 +69,7 @@ const (
 	// The connections that the people port has at once: a browser takes one or a few, a proxy in front one for each request
 	// that goes on, and upkeepctl one. See places.
 	peoplePlaces = 256
+	peopleEach   = 32 // of one token or person, that keep their place
 	maxOpen      = 64 // requests that one token or person has open at once, with the runs that they follow
 	shortToken   = 32 // an API token shorter than this many characters is never taken
 )
@@ -258,11 +259,12 @@ func (s *Server) ServePeople(ctx context.Context, l net.Listener) error {
 		},
 		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: s.peopleCertificate},
 		ErrorLog:  log.New(httpSays{s}, "", 0)}
-	l = newPlaces(l, s.peopleMost, func(from string) {
+	places := newPlaces(l, s.peopleMost, func(from string) {
 		if s.strangerSays() {
 			s.log.Warn("the people port closed a connection from "+from+": "+errPlace.Error(), "from", from)
 		}
 	}, func() { s.waits(peoplePort) })
+	places.each, l = peopleEach, places
 	go func() {
 		<-ctx.Done()
 		hs.Close()
@@ -358,7 +360,7 @@ func (s *Server) allow(role string, h handler) http.HandlerFunc {
 			return
 		}
 		if p := placeOf(r.Context()); p != nil {
-			p.shown() // its connection keeps its place from now on
+			p.shown(who.key()) // its connection keeps its place from now on
 		}
 		http.NewResponseController(w).SetWriteDeadline(time.Time{}) // guard's, for somebody whom the server doesn't know
 		if roles[who.role] < roles[role] {
@@ -404,6 +406,10 @@ func (s *Server) allow(role string, h handler) http.HandlerFunc {
 		}
 		defer done()
 		if roles[role] > roles["viewer"] { // who it is, whole: what is done says only the name
+			if !s.mayAsk(who, "", anyChange) {
+				s.tooOften(w, r, who, "changes", anyChange)
+				return
+			}
 			who.log(s.log, r)
 		}
 		if r.ContentLength != 0 && !s.body(w, r, who) {
@@ -411,6 +417,17 @@ func (s *Server) allow(role string, h handler) http.HandlerFunc {
 		}
 		h(w, r, who)
 	}
+}
+
+// tooOften answers somebody who asks for more than they may.
+func (s *Server) tooOften(w http.ResponseWriter, r *http.Request, who caller, what string, most rate) {
+	if s.callerSays(who) {
+		s.log.Warn(fmt.Sprintf("%s may not %s %s now: they have asked for too many %s", who.name, r.Method, r.URL.EscapedPath(), what), who.kind(), who.name,
+			"from", r.RemoteAddr)
+	}
+	w.Header().Set("Retry-After", "60")
+	fail(w, http.StatusTooManyRequests, fmt.Sprintf("nothing was done: %s may ask for %.0f %s at once, and then %.0f a minute. Try again in a minute", who.name,
+		most.atOnce, what, most.aMinute))
 }
 
 // body reads the request's body for the handler, within bodyWait, and looks once more whether the caller may still ask: the body
@@ -806,6 +823,10 @@ func (s *Server) apiRun(w http.ResponseWriter, r *http.Request, who caller) {
 		fail(w, http.StatusNotFound, fmt.Sprintf("%s isn't a job's name, such as patch", short(job)))
 		return
 	}
+	if !s.mayAsk(who, a, ofOneRun) {
+		s.tooOften(w, r, who, "runs and aborts on one agent", ofOneRun)
+		return
+	}
 	run, err := s.Ask(r.Context(), a, job, who.name, why)
 	asked := func(what string) {
 		s.note(Entry{Kind: actPerson, Text: what, By: who.name, Reason: why, Agent: a, Run: run})
@@ -839,6 +860,10 @@ func (s *Server) apiAbort(w http.ResponseWriter, r *http.Request, who caller) {
 	}
 	why, ok := reason(w, r)
 	if !ok {
+		return
+	}
+	if !s.mayAsk(who, a, ofOneRun) {
+		s.tooOften(w, r, who, "runs and aborts on one agent", ofOneRun)
 		return
 	}
 	switch err := s.AbortRun(a, r.PathValue("run"), who.name, why); {

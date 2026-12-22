@@ -217,6 +217,8 @@ func TestTurnsInAGroup(t *testing.T) {
 			[]string{agentC, agentA, agentB}, "", "c running, a running, b waiting", "c succeeded, a running, b waiting"},
 		{"an outsider", map[string]*AgentConfig{agentA: says(agentA, agentB), agentB: says(agentA, agentB), agentD: says(agentA, agentB, agentD)},
 			[]string{agentD, "group:lb"}, "", "d running, a running, b waiting", "d running, a running, b waiting"},
+		{"two in no group, which another one names in its own", map[string]*AgentConfig{agentA: {Jobs: jobs}, agentD: says(agentA, agentC, agentD)},
+			[]string{agentC, agentA}, "", "c running, a running", "c succeeded, a running"},
 	} {
 		t.Run(c.what, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

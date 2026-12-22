@@ -22,11 +22,16 @@ type places struct {
 	// called with the lock held.
 	closed func(from string)
 	waits  func()
+	// How many connections of one caller keep their place, or 0 for any number: whoever has more can't take all of them. The others are
+	// like those of somebody who hasn't shown who they are, but don't count as asking.
+	each int
 
 	mu     sync.Mutex
 	room   *sync.Cond // a place was given back, or the listener closed
 	all    int
 	asking []*placed // those that haven't shown who they are, the oldest first
+	extra  []*placed // those of a caller that has each of them already, the oldest first
+	kept   map[string]int
 	done   bool
 }
 
@@ -42,6 +47,7 @@ type placed struct {
 	p    *places
 	from string // its address, without the port
 	gone bool   // its place was given back
+	who  string // whose it is, if it keeps its place
 }
 
 // placeKey is where the people port's requests find their connection's place.
@@ -65,8 +71,12 @@ func (p *places) Accept() (net.Conn, error) {
 	switch {
 	case same >= max(1, p.total/4):
 		out = p.oldest(c.from)
-	case len(p.asking) >= max(1, p.total/2), p.all >= p.total:
+	case len(p.asking) >= max(1, p.total/2):
 		out = p.oldest("")
+	case p.all >= p.total:
+		if out = p.oldest(""); len(p.extra) > 0 {
+			out = p.extra[0]
+		}
 	}
 	if out != nil {
 		p.forget(out)
@@ -114,12 +124,18 @@ func (p *places) forget(c *placed) {
 	c.gone = true
 	p.all--
 	p.unasked(c)
+	if c.who != "" {
+		if p.kept[c.who]--; p.kept[c.who] == 0 {
+			delete(p.kept, c.who)
+		}
+	}
 	p.room.Signal()
 }
 
-// unasked takes a connection out of those that haven't shown who they are. p.mu is held.
+// unasked takes a connection out of those that don't keep their place. p.mu is held.
 func (p *places) unasked(c *placed) {
-	p.asking = slices.DeleteFunc(p.asking, func(a *placed) bool { return a == c })
+	is := func(a *placed) bool { return a == c }
+	p.asking, p.extra = slices.DeleteFunc(p.asking, is), slices.DeleteFunc(p.extra, is)
 }
 
 // Close closes the listener, and whoever waits in Accept for a place.
@@ -131,11 +147,25 @@ func (p *places) Close() error {
 	return p.Listener.Close()
 }
 
-// shown says that the connection has shown who it is: from now on it keeps its place until it ends.
-func (c *placed) shown() {
-	c.p.mu.Lock()
-	defer c.p.mu.Unlock()
-	c.p.unasked(c)
+// shown says that the connection has shown who it is: from now on it keeps its place until it ends, unless that caller has as many as
+// one may.
+func (c *placed) shown(who string) {
+	p := c.p
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if c.gone || c.who != "" {
+		return
+	}
+	p.unasked(c)
+	if p.each > 0 && p.kept[who] >= p.each {
+		p.extra = append(p.extra, c)
+		return
+	}
+	if p.kept == nil {
+		p.kept = map[string]int{}
+	}
+	p.kept[who]++
+	c.who = who
 }
 
 func (c *placed) Close() error {
@@ -168,4 +198,4 @@ func addressOf(a net.Addr) string {
 }
 
 // errPlace is why the listener closed a connection that hadn't shown who it was.
-var errPlace = errors.New("it hadn't shown who it is yet, and its place was needed for a newer connection")
+var errPlace = errors.New("it hadn't shown who it is yet, or whoever it is has many others, and its place was needed for a newer connection")

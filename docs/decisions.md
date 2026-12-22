@@ -1180,10 +1180,12 @@ proposed until 7b is merged.
   connection that comes and goes, and the count then says how it is now.
 - **The agent takes 60 job requests at once, and then 20 a minute, and as many aborts.** Each is a
   line in the job log that says who asked, so what is over that is dropped before it is one, and
-  counted. An honest server asks with the same number again after 10 seconds, six times a
-  minute, and for 60 different jobs in one moment only if as many schedules start then. Nothing
-  is lost: the request is asked for again, and dropped isn't refused, as the same number has to
-  get the same answer. Aborts have an allowance of their own, or requests could use it up.
+  counted. An honest server sends a request again with the same number after 10 seconds without an answer, up to
+  the 30 that it waits, and for 60 different jobs in one moment only if as many schedules start then. So nothing
+  is lost, and dropped isn't refused, as the same number has to
+  get the same answer. Aborts have an allowance of their own, or requests could use it up. An abort has no answer, and one that is dropped
+  has to be asked for again. So that nobody uses up either for the others, one token or person gets 20 runs and aborts of an agent at once
+  from the server, and then 10 a minute.
 - **A newer connection of `upkeep-connect` takes the place of the older one,** as after it
   restarts. The journal says so with both PIDs: if it repeats, two of them run.
 - **It replaces** the new CRL that `upkeep-connect` was to hand over in decision 32, and
@@ -1406,7 +1408,8 @@ what the spec left open.
   still what keeps the members apart: this is timing. An agent has the group of the target that it
   came from, and not what it says itself: a member that is quarantined as the run starts may have said nothing, and
   its quarantine may end before its turn. One that is named by itself has the group in which it counts, and an
-  outsider none, so that nobody waits for it. Members that don't agree still wait for each other.
+  outsider none, so that nobody waits for it. What another agent says of it counts only while it is quarantined, or the server has nothing of
+  its config: any agent could hold up any other by naming it. Members that don't agree still wait for each other.
 - **Each turn ends as one of:** the run's result; skipped, when the agent isn't connected,
   or the run stopped or its window closed before its turn; refused, when the agent said
   no; or lost.
@@ -1593,6 +1596,11 @@ with its output, live while it runs. It changes nothing yet.
     that only sit there. A plain limit would have let strangers keep people off the page, which they never could.
   - **A stranger has ten seconds for a request's body and a minute for the answer.** Both end once the server knows the caller, as a run
     is followed for hours. `http.Server`'s own time limits would end that too.
+  - **One token or person keeps 32 connections.** The others give their place to whoever comes, as a viewer's token could otherwise take all 256
+    and keep out whoever has to quarantine an agent.
+  - **One token or person asks for 300 changes at once, and then 120 a minute.** Each is a line in the log that is always written, and journald
+    drops what a service says beyond 10,000 lines in 30 seconds, others' records too. What is over that isn't done, so nothing is
+    done without its line.
   - **One token or person has 64 requests open,** of which 16 follow a run, and a change of the schedules is read no further than 500 of them.
   - **Behind a proxy** all of its connections are one address, and one that has carried a good request keeps its place. Telling
     strangers apart is the proxy's work then: only it sees where they come from, and `X-Forwarded-For` is what somebody typed.
@@ -2107,8 +2115,8 @@ Decided by Claude, 21 December 2026, as the owner asked.
   - It reads each table of that database by itself, and each row: one that can't be read must not cost a quarantine that can. A row that says
     something of an agent that this version doesn't understand held that agent back somehow, so it is quarantined, and the restore names it.
     The server's own start still refuses such a row: there nobody is looking.
-  - It carries over whose each name is (decision 59), and the database that is replaced wins where the two differ, as it is newer. Else a
-    name that somebody first had after the copy could become another person's.
+  - It carries over the names that somebody first had after the copy (decision 59), or they could become another person's. Where the two
+    databases differ, the replaced one didn't come after the copy, such as one that began anew. Then the copy wins, as its record says those names.
   - If that database is gone or can't be read, no design could know of a quarantine since the copy. The restore says so, and to revoke
     the certificates, which are files.
   - The feed has an entry of it, and the server's first start puts that in its journal, the audit log, which a restore's own process

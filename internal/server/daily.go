@@ -98,6 +98,9 @@ func (s *Server) keep(agent string, r *upkeepv1.RunMsgs) (uint64, error) {
 		}
 		// What it says of the lease is kept, a row for each run: the schedules and the page go by when an agent was last out.
 		e := &upkeepv1.RunEvent{Lease: m.GetEvent().GetLease()}
+		if r.GetFirst()+i == 1 { // who asked for the run is in the record whatever else isn't
+			e.By = m.GetEvent().GetBy()
+		}
 		if !d.noted[r.GetRun()] && len(d.noted) < dayRuns {
 			d.noted[r.GetRun()] = true
 			e.Text = notKept + fmt.Sprintf("the Upkeep server keeps %d MiB of an agent's output a day, and after that only how its runs "+

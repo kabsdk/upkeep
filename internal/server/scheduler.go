@@ -142,6 +142,7 @@ type scheduler struct {
 	wake chan struct{}
 	// changed is told when a schedule's state changes, such as a block, so the metrics say it soon. It never waits.
 	changed func()
+	says    func(agent string) bool // whether one more line about what an agent sends may go into the log; nil if any may
 
 	mu     sync.Mutex
 	doc    Document
@@ -775,6 +776,9 @@ func (s *scheduler) succeeded(agent, job, run string, marks bool) {
 			continue
 		}
 		if !marks && slices.ContainsFunc(st.Blocked.Failed, func(f Failure) bool { return f.Agent == agent }) {
+			if s.says != nil && !s.says(agent) {
+				continue
+			}
 			s.log.Warn(fmt.Sprintf("schedule %s stays blocked: %s succeeded on %s, but the agent's version doesn't say whether that was "+
 				"a run of upkeep unblock, which doesn't count; update the agent, or resume the schedule anyway", sc.Name, run, agent),
 				"schedule", sc.Name, "agent", agent, "agent_run", run)

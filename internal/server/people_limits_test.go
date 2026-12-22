@@ -49,16 +49,16 @@ func TestPlaces(t *testing.T) {
 		return errors.Is(err, net.ErrClosed)
 	}
 	a, b := take(), take()
-	a.shown()
+	a.shown("somebody")
 	c := take()
 	d := take() // the third of this address that hasn't shown who it is: b, the oldest of them, goes
 	if !gone(b) || gone(a) || gone(c) || gone(d) || len(closed) != 1 {
 		t.Fatalf("after four: b gone %v, a gone %v, c gone %v, d gone %v, closed %v", gone(b), gone(a), gone(c), gone(d), closed)
 	}
-	c.shown()
-	d.shown()
+	c.shown("somebody")
+	d.shown("somebody")
 	for range 5 {
-		take().shown()
+		take().shown("somebody")
 	}
 	if p.all != 8 || len(p.asking) != 0 {
 		t.Fatalf("%d places taken, %d of them asking", p.all, len(p.asking))
@@ -66,6 +66,109 @@ func TestPlaces(t *testing.T) {
 	a.Close()
 	if p.all != 7 {
 		t.Fatalf("%d places taken after one closed", p.all)
+	}
+}
+
+// One token's connections don't take every place: past so many of them, the oldest of the others goes for whoever comes.
+func TestPlacesOfOneCaller(t *testing.T) {
+	inner, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := newPlaces(inner, 8, func(string) {}, func() { t.Error("a connection waits") })
+	p.each = 3
+	defer p.Close()
+	take := func() *placed {
+		t.Helper()
+		c, err := net.Dial("tcp", inner.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		got, err := p.Accept()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.(*placed)
+	}
+	var one []*placed
+	for range 8 {
+		c := take()
+		c.shown("one")
+		c.shown("one") // with its next request
+		one = append(one, c)
+	}
+	for range 5 {
+		take().shown("another")
+	}
+	for i, c := range one {
+		if out := i >= 3; c.gone != out {
+			t.Errorf("connection %d of the first: gone is %v", i, c.gone)
+		}
+	}
+	if len(p.extra) != 2 || p.kept["one"] != 3 || p.kept["another"] != 3 || p.all != 8 {
+		t.Errorf("%d places taken, %d of them extra, kept: %v", p.all, len(p.extra), p.kept)
+	}
+	one[0].Close()
+	p.extra[0].shown("another") // a place that it may keep is there for the first only
+	if one[1].shown("another"); one[1].who != "one" {
+		t.Error("a connection changed hands")
+	}
+	if p.kept["one"] != 2 || len(p.extra) != 2 {
+		t.Errorf("after one closed: %d extra, kept: %v", len(p.extra), p.kept)
+	}
+}
+
+// One token or person asks for so many changes, and so many runs of one agent, and no more: each is a line in the log, and an agent takes only
+// so many of everybody. What is over that isn't done, and nobody else has less for it.
+func TestChangesOfOneCaller(t *testing.T) {
+	pp := newPeople(t, "a.example.com", "b.example.com")
+	pp.srv.held = map[string]Held{}
+	pp.srv.cfg.People.Tokens = append(pp.srv.cfg.People.Tokens, Token{Name: "other", Role: "operator", SHA256: hexSum("another-token-of-at-least-32-characters"), Expires: "2999-01-01"})
+	const one, other = "op-token-of-at-least-32-characters", "another-token-of-at-least-32-characters"
+	post := func(token, path string) int {
+		t.Helper()
+		status, _ := pp.ask("POST", "/api/v1/agents/"+path, `{"reason":"a test"}`, bearer(token))
+		return status
+	}
+	for i := range 22 {
+		want := http.StatusServiceUnavailable // nobody is connected
+		if i >= 20 {
+			want = http.StatusTooManyRequests
+		}
+		path := "a.example.com/jobs/patch/run"
+		if i%2 == 1 {
+			path = "a.example.com/runs/patch-1/abort"
+		}
+		if got := post(one, path); got != want {
+			t.Fatalf("%s, number %d: %d", path, i+1, got)
+		}
+	}
+	for _, x := range [][2]string{{one, "b.example.com/jobs/patch/run"}, {other, "a.example.com/jobs/patch/run"}} {
+		if got := post(x[0], x[1]); got != http.StatusServiceUnavailable {
+			t.Errorf("%s by %s: %d", x[1], x[0], got)
+		}
+	}
+	pp.wait(time.Minute)
+	if got := post(one, "a.example.com/jobs/patch/run"); got != http.StatusServiceUnavailable {
+		t.Errorf("a minute later: %d", got)
+	}
+	n := 0
+	for ; n < 400 && post(one, "a.example.com/resume") != http.StatusTooManyRequests; n++ {
+	}
+	if asks := strings.Count(pp.logs.String(), "ci asks for POST"); n < 270 || n > 300 || asks > 420 {
+		t.Errorf("%d changes at once, and %d lines of what ci asks for", n, asks)
+	}
+	if !strings.Contains(pp.logs.String(), "ci may not POST /api/v1/agents/a.example.com/resume now: they have asked for too many changes") {
+		t.Error("the log doesn't say that ci was refused")
+	}
+	if got := post(other, "a.example.com/resume"); got != http.StatusConflict { // it isn't paused
+		t.Errorf("another token's: %d", got)
+	}
+	pp.wait(2 * time.Hour)
+	pp.srv.report()
+	if len(pp.srv.changes) != 0 {
+		t.Errorf("%d are still counted", len(pp.srv.changes))
 	}
 }
 

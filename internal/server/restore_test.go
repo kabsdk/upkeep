@@ -799,7 +799,7 @@ func quarantinedStoreAt(t *testing.T, path, agent string) {
 }
 
 // One row that can't be understood costs no other one: whoever was quarantined still is, and so is the agent whose row says nothing that
-// this version knows. Whose each name was is carried over too, and the database that is replaced knows it better than the copy.
+// this version knows. Whose each name was is carried over too, unless the copy has it as somebody else's.
 func TestRestoreReadsEachRow(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, DBFile)
@@ -854,7 +854,7 @@ func TestRestoreReadsEachRow(t *testing.T) {
 	if _, states, _, err := st.LoadSchedules(); err != nil || states["night"].Paused.By != RestoredBy || states["week"].Paused.By != "kabs" {
 		t.Errorf("the schedules: %+v, %v", states, err)
 	}
-	for name, sub := range map[string]string{"anna": "1", "bo": "3", "cy": "4"} {
+	for name, sub := range map[string]string{"anna": "1", "bo": "2", "cy": "4"} {
 		if theirs, err := st.Person(name, sub, false); err != nil || !theirs {
 			t.Errorf("%s isn't %s's: %v", name, sub, err)
 		}

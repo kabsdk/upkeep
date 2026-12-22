@@ -99,6 +99,10 @@ func (s *Server) apiCode(w http.ResponseWriter, r *http.Request, who caller) {
 		reply(w, http.StatusForbidden, map[string]any{"error": "confirm with a second factor first", "second_factor": true})
 		return
 	}
+	if !s.mayAsk(who, "", anyChange) {
+		s.tooOften(w, r, who, "changes and codes", anyChange)
+		return
+	}
 	code, until := s.in.newCode(who.session)
 	s.log.Info(who.name+" asked for a code to sign in to upkeepctl", "person", who.name, "sub", who.sub, "from", r.RemoteAddr)
 	w.Header().Set("Cache-Control", "no-store")

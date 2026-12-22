@@ -772,7 +772,8 @@ end has ten lines a minute, and then every 30 seconds one that says how many mor
 a refused connection or request, an agent whose stream comes and goes, messages that can't be
 stored. Each agent, token and person is counted for itself, so nobody hides another's. The
 agent takes 60 job requests of the server at once, and then 20 a minute, and as many aborts. It
-drops and counts the rest, and an honest server asks again ([decision 40](decisions.md)).
+drops and counts the rest, and an honest server sends a request again after 10 seconds without an answer
+([decision 40](decisions.md)).
 
 What the commands write isn't in the journal, only in the run's folder. While the
 journal itself is stopped, the agent goes on, and its lines of that time are lost.
@@ -1117,7 +1118,8 @@ revision and is logged with who, why and what changed.
   members of one group never run at once, whatever it says: the lease would
   defer the second, and a deferred agent isn't asked again in that run. An agent's group is here the one
   that the schedule names, or for an agent that it names by itself the one that it is in. An agent that says it is in
-  a group whose members don't have it, waits for none of them, and none of them for it.
+  a group whose members don't have it, waits for none of them, and none of them for it. Nor does an agent wait for one that only names
+  it: what others say of an agent counts only if it is quarantined, or the server has nothing of its config.
 - `wait`: from one agent's end to the next one's start, at most 24 hours.
 - `stop_on_failure`: filled in when it is left out ([decision 23](decisions.md)).
 
@@ -1676,7 +1678,7 @@ safe don't depend on it.
   was made, and the restore says that too: a revoked certificate stays revoked, as the CRL is a file.
   If only some of it can't be read, the rest still counts, and an agent of which it says something that
   this version doesn't understand is quarantined, with that as the reason.
-  A name stays the person's whose it was in the database that was replaced ([decision 59](decisions.md)).
+  A name that somebody got after the copy was made stays theirs ([decision 59](decisions.md)).
 - What else happened since the copy isn't there: runs that agents had handed in, and changes of the
   schedules. The server's journal still has all of it, if it is kept on disk.
 - **The server makes a new database only where none has been.** If `upkeep.db` is empty, or is gone and its
@@ -1705,9 +1707,12 @@ or a character that can't be shown is refused with a 400 that says where. The pa
 
 **Its limits** ([decision 46](decisions.md)). It has 256 connections at once. At most half of them haven't shown a good
 token or session yet, and half of those are from one address. One too many doesn't wait: the
-oldest that has shown nothing is closed, so strangers never keep a person out. Whoever has
+oldest that has shown nothing is closed, so strangers never keep a person out. Of one token or person,
+32 connections keep their place, and the others give theirs to whoever comes. Whoever has
 shown nothing gets 10 seconds for a request's body and a minute for the answer. One token or
-person has 64 requests open at most. An API token shorter than 32 characters is never taken.
+person has 64 requests open at most. It asks for at most 300 changes at once, and then 120 a minute; and on one agent for 20
+runs and aborts at once, and then 10 a minute. What is over that isn't done, and the answer is a 429 that says so. The
+schedules' own runs don't count. An API token shorter than 32 characters is never taken.
 
 The API is JSON:
 

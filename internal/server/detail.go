@@ -172,7 +172,7 @@ func (m *memoryStore) LastOut(agent string) (at int64, err error) {
 // AllRuns are the runs of every agent, the latest first, at most limit. Those of one agent beyond half of that come only where
 // there is room, or an agent that has many would hide that another's failed.
 func (st *SQLStore) AllRuns(limit int) ([]RunInfo, error) {
-	rows, err := st.db.Query(`SELECT agent, run, started, ended, result FROM (
+	rows, err := st.look.Query(`SELECT agent, run, started, ended, result FROM (
 			SELECT agent, run, started, ended, result, row_number() OVER (PARTITION BY agent ORDER BY started DESC, run) > (?1 + 1) / 2 AS more FROM runs)
 		ORDER BY more, started DESC, agent, run LIMIT ?1`, limit)
 	if err != nil {

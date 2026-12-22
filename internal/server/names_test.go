@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
@@ -322,6 +323,32 @@ func TestWhoAskedIsNoted(t *testing.T) {
 	at += 1000
 	first("patch-11", "the Upkeep server, for kabs") // which the agent only says
 	is("patch-11", "the agent, which says: the Upkeep server, for kabs")
+}
+
+// An agent drops a request that is one too many for now. The server sends it again, with the same number, and hears the answer.
+func TestDroppedRequestIsSentAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const agent = "a.example.com"
+		sess := &session{name: agent, ctx: t.Context(), out: make(chan *upkeepv1.ServerMsg, 8)}
+		sess.asking.answers = make(chan *upkeepv1.Answer, 1)
+		m := &upkeepv1.ServerMsg{Msg: &upkeepv1.ServerMsg_Request{Request: &upkeepv1.JobRequest{Seq: 7, Job: "patch"}}}
+		began := time.Now()
+		go func() {
+			for _, a := range []*upkeepv1.Answer{{Seq: 6, Job: "patch", Refused: "to an older one"}, {Seq: 7, Job: "patch", Run: "patch-1"}} {
+				if q := (<-sess.out).GetRequest(); q.GetSeq() != 7 || q.GetJob() != "patch" {
+					t.Errorf("sent %v", q)
+				}
+				sess.answered(a)
+			}
+		}()
+		a, err := sess.answer(t.Context(), m)
+		if err != nil || a.GetRun() != "patch-1" {
+			t.Errorf("%v, %v", a, err)
+		}
+		if took := time.Since(began); took != 2*askAgainAfter {
+			t.Errorf("after %s", took)
+		}
+	})
 }
 
 // An answer of the provider that was asked for before another one, and comes after it, doesn't bring back the role that it took away.

@@ -149,10 +149,11 @@ func (s *Server) UseStore(st Store) {
 	}
 }
 
-// answerWithin is how long Ask waits for an agent's answer, and askAgainWithin how long the server asks with the same
+// answerWithin is how long Ask waits for an agent's answer, askAgainAfter when it sends the request once more meanwhile, and askAgainWithin how long the server asks with the same
 // number again, for the same job, when it didn't get the answer: the agent then gives the same answer.
 const (
 	answerWithin   = 30 * time.Second
+	askAgainAfter  = 10 * time.Second
 	askAgainWithin = 10 * time.Minute
 )
 
@@ -248,6 +249,10 @@ func (s *Server) Ask(ctx context.Context, agent, job, by, reason string) (string
 		m := &upkeepv1.ServerMsg{Msg: &upkeepv1.ServerMsg_Request{Request: &upkeepv1.JobRequest{Seq: seq, Job: job, BootId: sess.bootID,
 			RequestedBy: by, Reason: reason}}}
 		select {
+		case <-sess.asking.answers: // to a request before this one, which was sent twice
+		default:
+		}
+		select {
 		case sess.out <- m:
 		default:
 			return "", fmt.Errorf("%s %w", agent, errBusy)
@@ -255,7 +260,7 @@ func (s *Server) Ask(ctx context.Context, agent, job, by, reason string) (string
 		// Whatever comes now, this number may be taken: if it was, the next one is the one after it, and if it wasn't,
 		// the agent says so and the server catches up.
 		sess.asking.last = max(sess.asking.last, seq)
-		a, err := sess.answer(ctx, seq)
+		a, err := sess.answer(ctx, m)
 		s.mu.Lock()
 		if err != nil {
 			s.lost[agent] = unanswered{seq, job, s.now()}
@@ -307,15 +312,23 @@ func (s *Server) unanswered(agent, job string, last uint64) bool {
 	return ok && u.job == job && u.seq == last && s.now().Sub(u.at) < askAgainWithin
 }
 
-// answer waits for the answer to request seq.
-func (sess *session) answer(ctx context.Context, seq uint64) (*upkeepv1.Answer, error) {
+// answer waits for the answer to a request, and sends it again meanwhile: the agent may have dropped it, as one too many (decision 40). The same
+// number gets the same answer, and starts nothing twice.
+func (sess *session) answer(ctx context.Context, m *upkeepv1.ServerMsg) (*upkeepv1.Answer, error) {
 	t := time.NewTimer(answerWithin)
 	defer t.Stop()
+	again := time.NewTicker(askAgainAfter)
+	defer again.Stop()
 	for {
 		select {
 		case a := <-sess.asking.answers:
-			if a.GetSeq() == seq {
+			if a.GetSeq() == m.GetRequest().GetSeq() {
 				return a, nil
+			}
+		case <-again.C:
+			select {
+			case sess.out <- m:
+			default: // it takes nothing now
 			}
 		case <-t.C:
 			return nil, fmt.Errorf("%s didn't answer within %s; it may have started the job, which its runs show", sess.name,

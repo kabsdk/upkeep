@@ -274,7 +274,14 @@ func TestFailureBlocks(t *testing.T) {
 		w.logs.expect(t, "schedule lb didn't start at 2000-01-02 02:00: it is blocked")
 		w.s.succeeded("c.example.com", "patch", "patch-7", true) // another agent
 		w.s.succeeded("a.example.com", "reboot", "reboot-3", true)
-		w.s.succeeded("a.example.com", "patch", "patch-2", false) // an older agent, which doesn't mark unblock runs
+		said := 0
+		w.s.says = func(string) bool { said++; return said == 1 }
+		for range 5 { // of an older agent, which doesn't mark unblock runs, and may send that as often as it likes
+			w.s.succeeded("a.example.com", "patch", "patch-2", false)
+		}
+		if n := strings.Count(w.logs.String(), "but the agent's version doesn't say whether that was"); n != 1 {
+			t.Errorf("the log has it %d times", n)
+		}
 		if w.status("lb").Blocked == nil {
 			t.Fatal("unblocked by another agent's or another job's success")
 		}

@@ -174,7 +174,7 @@ func (w known) turns(sc Schedule) (agents []string, group map[string]string, not
 }
 
 // counts is the group of each agent that is in one: the one that it says it is in, if its word on that counts, or else one that an
-// agent whose word counts names it in. Members that don't agree are in the group all the same: they may be the same machines.
+// agent whose word counts names it in, if the server has nothing of its own word, or it is quarantined. Members that don't agree are in the group all the same: they may be the same machines.
 func (w known) counts() map[string]string {
 	groups := map[string]bool{}
 	for a, c := range w.configs {
@@ -192,8 +192,14 @@ func (w known) counts() map[string]string {
 			}
 		}
 	}
-	maps.Copy(named, says)
-	return named
+	// What another says of an agent whose own config the server has counts for nothing: any agent could put any other in its group, and so keep
+	// it waiting.
+	for m, g := range named {
+		if says[m] == "" && (w.quarantined[m] || w.configs[m] == nil) {
+			says[m] = g
+		}
+	}
+	return says
 }
 
 // check says what is wrong with the schedules that a change would make, each problem at its schedule, and fills in what

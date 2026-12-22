@@ -296,7 +296,6 @@ func readDecided(path string, now time.Time) decided {
 	}
 	if tables["people"] {
 		if err := pairs(db, `SELECT name, sub FROM people`, func(name, sub string) { d.people[name] = sub }); err != nil {
-			d.people = nil
 			d.odd = append(d.odd, "Whose each name was in the database that was here can't be read"+why(err)+
 				": a name that somebody first had after the copy was made may become another person's.")
 		}
@@ -324,8 +323,9 @@ func pairs(db *sql.DB, query string, row func(a, b string)) error {
 	return errors.Join(err, rows.Err())
 }
 
-// keepPeople has each name be whose it was in the database that is replaced, which is newer than the copy: else it could become somebody
-// else's (decision 59).
+// keepPeople takes over the names that the database that is replaced knew and the copy doesn't, as they are newer than it: else they could
+// become somebody else's (decision 59). Where the two differ, that database didn't come after the copy, such as one that began anew. Then the
+// copy's word counts, as its record says those names.
 func (st *SQLStore) keepPeople(people map[string]string) error {
 	tx, err := st.db.Begin()
 	if err != nil {
@@ -333,7 +333,7 @@ func (st *SQLStore) keepPeople(people map[string]string) error {
 	}
 	defer tx.Rollback()
 	for name, sub := range people {
-		if _, err := tx.Exec(`INSERT INTO people (name, sub) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET sub = excluded.sub`, name, sub); err != nil {
+		if _, err := tx.Exec(`INSERT INTO people (name, sub) VALUES (?, ?) ON CONFLICT DO NOTHING`, name, sub); err != nil {
 			return err
 		}
 	}

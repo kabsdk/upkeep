@@ -108,6 +108,7 @@ type Server struct {
 	refused    journal.Few             // connections on the agents' port
 	strangers  journal.Few             // what the people port says of somebody who has shown nothing
 	callers    map[string]*callerLines // what it says it refused each token and person, by caller.key
+	changes    map[string]*allowance   // what each of them may still ask for: see mayAsk
 	waited     [2]int                  // connections that waited for a place, on each port
 	agentsMost int                     // the places on the agents' port
 	peopleMost int                     // the places on the people port
@@ -350,6 +351,7 @@ func New(cfg *Config, f agentconfig.Files, log *slog.Logger) (*Server, error) {
 	s.sched = newScheduler(s, s.store, log, now, s.loc)
 	s.sched.zone = s.zone
 	s.sched.changed = s.metricsChanged
+	s.sched.says = func(agent string) bool { return s.agentSays(agent, aboutMessages) }
 	return s, nil
 }
 
@@ -415,6 +417,50 @@ func (s *Server) callerSays(who caller) bool {
 		s.callers[who.key()] = c
 	}
 	return c.Take(s.now(), perMinute)
+}
+
+// allowance is how much somebody may still ask for: so many at once, and then so many a minute.
+type allowance struct {
+	left   float64
+	filled time.Time
+	rate   rate
+}
+
+type rate struct{ atOnce, aMinute float64 }
+
+// What one token or person may ask for on the people port. Each change is a line or more in the log, always, so there are only so many of
+// them; and of runs and aborts, of one agent, fewer than the agent takes of everybody (decision 40), so that nobody uses up the others'.
+var (
+	anyChange = rate{300, 120}
+	ofOneRun  = rate{20, 10}
+)
+
+func (a *allowance) take(now time.Time) bool {
+	if since := now.Sub(a.filled); since > 0 {
+		a.left = min(a.rate.atOnce, a.left+since.Minutes()*a.rate.aMinute)
+	}
+	a.filled = now
+	if a.left < 1 {
+		return false
+	}
+	a.left--
+	return true
+}
+
+// mayAsk says whether a token or a person may ask for one more change, or for one more of about, such as an agent's runs.
+func (s *Server) mayAsk(who caller, about string, r rate) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := who.key() + "\x00" + about
+	a := s.changes[key]
+	if a == nil {
+		if s.changes == nil {
+			s.changes = map[string]*allowance{}
+		}
+		a = &allowance{left: r.atOnce, filled: s.now(), rate: r}
+		s.changes[key] = a
+	}
+	return a.take(s.now())
 }
 
 // strangerSays says whether one more line about somebody who has shown nothing on the people port may go into the log.
@@ -501,7 +547,7 @@ func (c counting) ServerHandshake(raw net.Conn) (net.Conn, credentials.AuthInfo,
 		return nil, nil, err
 	}
 	if p, ok := raw.(*placed); ok { // it has shown who it is, and keeps its place
-		p.shown()
+		p.shown(who) // enter says how many it may have
 	}
 	return &counted{Conn: conn, leave: sync.OnceFunc(func() { c.s.leave(who) })}, info, nil
 }
@@ -1027,6 +1073,11 @@ func (s *Server) report() {
 				c.who.kind(), c.who.name})
 		} else if s.now().Sub(c.Since()) >= time.Hour {
 			delete(s.callers, key)
+		}
+	}
+	for key, a := range s.changes {
+		if s.now().Sub(a.filled) >= time.Hour { // it is full again
+			delete(s.changes, key)
 		}
 	}
 	unsaid := s.refused.Unsaid()

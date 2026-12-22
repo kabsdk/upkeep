@@ -731,7 +731,9 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
 {"run":"patch-15"}</code></pre>
     <p><code>curl</code> reads the token from its input here (from version 7.55 on). Don't write it among its arguments: every user of
       the machine can read those while it runs. With a certificate from the Upkeep CA, add <code>--cacert ca.pem</code>. Times are Unix milliseconds. An error has a status and
-      <code>{"error": "..."}</code>, in words that say what to do. Below, <code>A</code> is an agent, <code>S</code> a schedule.</p>
+      <code>{"error": "..."}</code>, in words that say what to do. A 429 says that
+      nothing was done, as one token may ask for 300 changes at once and then 120 a minute, and on one agent for 20 runs and aborts at once and then 10 a
+      minute. Below, <code>A</code> is an agent, <code>S</code> a schedule.</p>
     <div class="tw"><table>
       <tr><th>To look, as a viewer</th><th></th></tr>
       <tr><td><code>GET /me</code></td><td>Who you are, your role, and whether you can change anything</td></tr>
