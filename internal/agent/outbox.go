@@ -57,11 +57,12 @@ type outbox struct {
 	boxes   map[string]*box   // by the run's name, such as patch-15
 	gone    map[string]uint64 // runs whose end the server waits for, and the agent has none to send; and how much the server has of each
 	reopens int               // how many runs the server asked for again since then, after it had had all of them
+	rewinds int               // and how often it took back an acknowledgement of one that it didn't have all of yet
 	since   time.Time
 }
 
-// reopensAnHour is how many runs the agent sends again in an hour that the server had all of: each is read from the disk, and a
-// server that somebody broke into could ask for them without end.
+// reopensAnHour is how many runs the agent sends again in an hour that the server had all of, and how often it goes back in one
+// that it is still sending: each is read from the disk, and a server that somebody broke into could ask for them without end.
 const reopensAnHour = 20
 
 // resultLost is the end of a run that nobody can know any more.
@@ -439,13 +440,9 @@ func (o *outbox) reopen(run string, upto uint64) {
 	if _, ok := runner.ParseRunID(run); !ok { // or it could be any path
 		return
 	}
-	if o.now().Sub(o.since) >= time.Hour {
-		o.since, o.reopens = o.now(), 0
-	}
-	if o.reopens >= reopensAnHour {
+	if !o.may(&o.reopens) {
 		return
 	}
-	o.reopens++
 	b := o.open(run)
 	if b.broken || b.n <= upto && !b.ended {
 		if !b.broken {
@@ -461,8 +458,24 @@ func (o *outbox) reopen(run string, upto uint64) {
 	o.poke()
 }
 
-// rewind takes the server at its word that it has only upto of a box's messages, and sends from there again.
+// may counts one more of what the server may ask for reopensAnHour times an hour, and says whether it may. o.mu is held.
+func (o *outbox) may(count *int) bool {
+	if o.now().Sub(o.since) >= time.Hour {
+		o.since, o.reopens, o.rewinds = o.now(), 0, 0
+	}
+	if *count >= reopensAnHour {
+		return false
+	}
+	*count++
+	return true
+}
+
+// rewind takes the server at its word that it has only upto of a box's messages, and sends from there again. An honest server says
+// so after it lost some, as in a crash. Past the allowance the box stays as it is, and the server says it again.
 func (o *outbox) rewind(b *box, upto uint64) {
+	if !o.may(&o.rewinds) {
+		return
+	}
 	at, err := o.offset(b.run, upto)
 	if err != nil {
 		o.log.Warn(fmt.Sprintf("the Upkeep server has %d of %s's messages, and the agent can't find where the rest begin", upto,

@@ -115,7 +115,7 @@ func TestCheckConfigOK(t *testing.T) {
 		"  agent   web01.infra.example.com\n",
 		"  server  patch01.infra.example.com at patch01.infra.example.com:8443\n",
 		"  group   web: web01.infra.example.com, web02.infra.example.com; hash ",
-		"  jobs    find-updates  list; never with the lease; the Upkeep server may start it at any time\n",
+		"  jobs    find-updates  list; never with the lease; the Upkeep server may start it at any time, at most 10 times an hour\n",
 		"          local-only    list; never with the lease; only root can start it\n",
 		"          patch         pre-check; with the lease: patch, reboot (if requested), post-check (until well for 1m); then: report; point of no return: patch; " +
 			"the Upkeep server may start it 22:00-06:00 at most every 16h\n",

@@ -16,6 +16,13 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 - **A lease that root took by hand only ends with `upkeep lease release`.** On a machine that was restored and had forgotten it, a later
   `upkeep lease take` that was aborted or too late could end it, and the next member could go down while root still worked on this one. A
   job's forgotten lease could end in a similar way when `agent.json` was deleted. That machine is blocked now, until `upkeep unblock`.
+- **The server can start at most ten runs an hour of any job** (decision 52): of the jobs with the lease together, and of each other job. Every
+  run that it started counts now, also one that was Deferred before the lease, one of a job with a `min_interval`, and one of a job
+  without the lease. Until now, whoever got into the server could start those over and over. Runs that root starts no longer use up the
+  ten. `upkeep-agent check-config` says it for each job. The agent keeps the count in `agent.json`, so an older agent doesn't start with that file.
+- **If a job's last run is gone from the machine's disk, the server waits until `min_interval` after it.** Before, it could start the job at once.
+- **The agent's clean-up deletes only folders that are a run's own,** and not notes or copies that you put beside them.
+- **The server can't have the same output sent again without end.** The agent goes back at most 20 times an hour.
 - **Two groups that become one no longer have two leases** (decision 58). A member of each could keep the lease of its old group, and both
   could go down. Now a machine is sure of its lease only among the members that said yes to it, and asks one that comes in. It holds once
   every member has the new agent. Still change a group while no member has the lease.

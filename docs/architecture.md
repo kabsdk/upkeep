@@ -182,8 +182,8 @@ can only be started by root on the machine. Use it for a job that does harm
 at the wrong moment, such as restoring a backup.
 
 **When the server may start the others** ([decision 35](decisions.md)) is
-`remote_limit`, also beside the job's steps. Without it, that is at any time, and
-for the jobs that need the lease at most ten times an hour.
+`remote_limit`, also beside the job's steps. Without it, that is at any time, at most
+ten times an hour.
 
 ```yaml
 jobs:
@@ -199,19 +199,21 @@ jobs:
   Otherwise the server could start and abort a job without end, and the steps before
   the lease with it. Only a run of a job with the lease that ended as Deferred or
   Nothing to do before its first step with it doesn't count, so a schedule can try that
-  again the same night. The run of an `upkeep unblock` doesn't count either.
+  again the same night. The run of an `upkeep unblock` doesn't count either. If what the
+  agent kept of the job's last run is gone, it takes it that the run counted.
 - For a job that runs every night, take no more than 24 hours less the window, such as
   16h with 22:00-06:00. The agent may have its turn at 05:00 one night and at 22:00 the
   next. The longest is `runs.keep`, because the agent goes by the runs that it still has.
   It never deletes a job's last run that counts, however old that is by its clock.
-- **Ten an hour.** A job with a step that needs the lease and without `min_interval` is
-  refused when ten runs with the lease began on the machine within the last hour, of any
-  job and whoever started them, by the same rules of what counts. It is for whoever gets
-  into the server, and no person should ever meet it ([decision 52](decisions.md)).
+- **Ten an hour.** The Upkeep server starts at most ten runs an hour on a machine: of the
+  jobs with a step that needs the lease together, and of each other job by itself. Each of
+  them counts, whatever it did and however it ended, also of a job with a `min_interval`.
+  Runs that root started don't. The agent keeps the count in `agent.json`. It is for whoever
+  gets into the server, and no person should ever meet it ([decision 52](decisions.md)).
 - The agent refuses anything else, whoever asked the server for it, and says why and
   that root can: "the config doesn't let the Upkeep server start patch now: it is 14:02
-  by this machine's clock, and remote_limit.window is 22:00-06:00". If it can't read its
-  last runs or the machine's time zone, it refuses as well.
+  by this machine's clock, and remote_limit.window is 22:00-06:00". If it can't read the
+  machine's time zone, or the last runs of a job with a `min_interval`, it refuses as well.
 - **Root on the machine is never bound by it.** `sudo upkeep run patch` starts the job
   at any time. So after a repair, start the patch that failed there.
 
@@ -569,7 +571,7 @@ boot ID, whoever rebooted it.
 | Succeeded, reboot pending | A step asked for a reboot, but the machine couldn't reboot now, or the job has no reboot step left. Or, in a job with a reboot step, an earlier run asked for one, and the machine hasn't rebooted since. The next run that gets to its reboot step tries again |
 | Nothing to do | A script exited 11 and ended the run. What was done was put back. In a job with a reboot step, also no reboot is pending |
 | Deferred | Not now: a peer is unhealthy, the run can't have the lease (another member has it, doesn't answer, or has another group block), a script exited 12, or the run was held up for too long. What was done was put back |
-| Refused | Not started: no such job, offline or quarantined, another job is running, blocked (for a job that needs the lease), `remote: false` or `remote_limit` doesn't let the Upkeep server start it now, ten runs with the lease began within the hour, or the Upkeep server sees that the group's members have different group blocks |
+| Refused | Not started: no such job, offline or quarantined, another job is running, blocked (for a job that needs the lease), `remote: false` or `remote_limit` doesn't let the Upkeep server start it now, the server started ten runs within the hour, or the Upkeep server sees that the group's members have different group blocks |
 | Aborted | Stopped by a person, and what was done was put back |
 | Failed | A step without the lease failed, or one up to the point of no return could never be started. What was done was put back, and the agent takes other jobs |
 | Blocked | A step with the lease failed, so the machine may be down or half changed. Or the machine was put in a group during the run, and [nothing checked it](#changing-a-group). The agent keeps the lease, alerts and takes no more jobs that need it until root runs `upkeep unblock` |
@@ -626,7 +628,7 @@ twice, and keeps it once. `server.acked` in the folder says up to which one the
 server has them, and the agent syncs `server.jsonl` to the disk before it sends.
 The server stores a batch only after the ones before it, and each acknowledgement
 says how many it has on its disk. If that is fewer than it acknowledged before,
-as after a crash, the agent sends the rest again. Of the output, the server
+as after a crash, the agent sends the rest again, up to 20 times an hour. Of the output, the server
 gets at most `runs.max_output` of each run, from the start, counted as
 `server.jsonl` has it, so the folder holds at most that twice; the run's end says
 how many lines it didn't get, and the machine keeps what it can of them. A
@@ -675,7 +677,8 @@ never deletes:
 - the run that is going on;
 - one that blocks the agent;
 - a job's last one, also if the job isn't in the config any more, and the unblocks
-  after it. `upkeep status` shows those.
+  after it. `upkeep status` shows those;
+- a folder that isn't a run's own, such as a copy of one under another name.
 
 ## On the machine
 
@@ -986,7 +989,8 @@ timing alone can do harm too: they can start a job at a bad moment, reboot all t
 single agents on one night when their limits allow it, abort runs before their point
 of no return, or let nothing run at all. What each agent allows is its `remote_limit`
 and `reboot_limit`, and those are on the agent. A job without a `remote_limit` can be
-started at any time: one that needs the lease ten times an hour, any other over and over.
+started at any time, ten times an hour. So can the steps before the lease of one with a
+`min_interval`, by a server that holds back the lease's messages.
 A job that hasn't succeeded for days shows as an alert.
 
 **Set up with files, scheduled and run from the UI or the API**
@@ -1466,7 +1470,7 @@ services' own ports.
    has, and nothing else. Scripts, checks and the agent itself come from
    the deployment. A hijacked Upkeep server can at worst start those jobs, when and as often
    as each job's `remote_limit` lets it. Without one that is at any time, also at a bad
-   moment, and for a job that needs the lease ten times an hour.
+   moment, ten times an hour.
 2. **The agent's config decides.** Its jobs, its group and its peers come
    from the deployment, so the Upkeep server can't split a group into singles. Whoever
    has the deployment, or anything else that writes these files as root, has every machine.

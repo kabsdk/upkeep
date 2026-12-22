@@ -70,7 +70,9 @@ func (e *Engine) Requested(seq uint64, bootID, job, by string) Answer {
 		err = refused("it was asked for before the machine's last boot")
 	} else {
 		e.request = seq
-		id, err = e.start(job, by, func(j *agentconfig.Job) error { return e.remote(job, j) }, false, func() bool { return true })
+		id, err = e.asking(func() (runner.RunID, error) {
+			return e.start(job, by, func(j *agentconfig.Job) error { return e.remote(job, j) }, false, func() bool { return true })
+		})
 		e.request = 0
 	}
 	if err == nil {

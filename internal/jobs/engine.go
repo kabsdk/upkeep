@@ -61,7 +61,9 @@ type Engine struct {
 	telling runner.RunID
 	// The number of the Upkeep server's request that begin starts a run for, to write down with it; 0 for none.
 	request uint64
-	dates   map[string]Dates
+	// The run that begin starts is one that the Upkeep server asked for, and counts as one of its starts.
+	asked bool
+	dates map[string]Dates
 
 	aborts chan abortRequest // to the run that is going on
 	runs   sync.WaitGroup
@@ -77,11 +79,18 @@ type abortRequest struct {
 // agentState is what the agent knows apart from its runs, in agent.json in its state directory.
 type agentState struct {
 	Format  int               `json:"format"`
-	Numbers map[string]uint64 `json:"numbers"`           // the number of each job's last run
-	Current *current          `json:"current,omitempty"` // the run that is going on, or was when the agent stopped
-	Blocked []Block           `json:"blocked,omitempty"` // one for each job that blocked it; upkeep unblock takes the first
-	Reboot  *PendingReboot    `json:"reboot,omitempty"`
-	Request *Answered         `json:"request,omitempty"` // the Upkeep server's last job request, and its answer
+	Numbers map[string]uint64 `json:"numbers"` // the number of each job's last run
+	// When that run began, whoever started it. If what the agent kept of the run is gone, this is all that it knows of it,
+	// and min_interval goes by it. Nothing for a job whose last run an older version of the agent started.
+	Began   map[string]time.Time `json:"began,omitempty"`
+	Current *current             `json:"current,omitempty"` // the run that is going on, or was when the agent stopped
+	Blocked []Block              `json:"blocked,omitempty"` // one for each job that blocked it; upkeep unblock takes the first
+	Reboot  *PendingReboot       `json:"reboot,omitempty"`
+	Request *Answered            `json:"request,omitempty"` // the Upkeep server's last job request, and its answer
+	// When the runs began that the Upkeep server started, of each job, the latest last: no more than StartsAnHour of each.
+	// Here and not read from the runs, so that neither the clean-up, nor a run that can't be read, nor a hundred runs that
+	// did nothing make the agent lose count. A machine that was rebuilt has none, and starts anew.
+	Starts map[string][]time.Time `json:"starts,omitempty"`
 }
 
 // blocked is the block that has to go first, or nil if the agent isn't blocked.
@@ -213,8 +222,13 @@ func (e *Engine) recall() error {
 		id := runner.RunID{Job: job}
 		var r *Run
 		for _, id.Number = range runs[job] {
-			// Without run.json it is no run's folder, or the disk was full when the run was to begin.
+			// Without run.json it is no run's folder, or the disk was full when the run was to begin: unless a command of it
+			// has files there, and then it was a run, and nobody knows how far it came.
 			if r, err = e.load(id); !errors.Is(err, fs.ErrNotExist) {
+				break
+			}
+			if n, lerr := e.commands.Last(id); lerr != nil || n > 0 {
+				err = errors.New("its run.json is gone, and it has started commands")
 				break
 			}
 		}
@@ -294,7 +308,18 @@ func (e *Engine) StartRemote(job, by string, there func() bool) (runner.RunID, e
 	if by != "" {
 		by = "the Upkeep server, for " + by
 	}
-	return e.startFor(job, by, func(j *agentconfig.Job) error { return e.remote(job, j) }, false, there)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.asking(func() (runner.RunID, error) {
+		return e.start(job, by, func(j *agentconfig.Job) error { return e.remote(job, j) }, false, there)
+	})
+}
+
+// asking runs start, which is for the Upkeep server.
+func (e *Engine) asking(start func() (runner.RunID, error)) (runner.RunID, error) {
+	e.asked = true
+	defer func() { e.asked = false }()
+	return start()
 }
 
 func (e *Engine) startFor(job, by string, may func(*agentconfig.Job) error, ignoreLimit bool, there func() bool) (runner.RunID, error) {
@@ -442,9 +467,22 @@ func (e *Engine) begin(job string, there func() bool, plan func(runner.RunID) *R
 	}
 	err = e.change(func(a *agentState) {
 		a.Numbers[job] = number
+		a.Began = maps.Clone(a.Began)
+		if a.Began == nil {
+			a.Began = map[string]time.Time{}
+		}
+		a.Began[job] = r.Started
 		a.Current = &current{r.ID, r.closing()}
 		if e.request != 0 {
 			a.Request = &Answered{Seq: e.request, Job: r.ID.Job, Run: &r.ID, Started: r.Started}
+		}
+		if e.asked { // in the same write as the run: the two are never apart
+			a.Starts = maps.Clone(a.Starts)
+			if a.Starts == nil {
+				a.Starts = map[string][]time.Time{}
+			}
+			all := append(slices.Clone(a.Starts[job]), r.Started)
+			a.Starts[job] = all[max(0, len(all)-agentconfig.StartsAnHour):]
 		}
 	})
 	if err != nil {

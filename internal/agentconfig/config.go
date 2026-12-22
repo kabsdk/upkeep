@@ -71,14 +71,14 @@ type Job struct {
 	Steps       []*Step      `yaml:"steps"`
 }
 
-// StartsAnHour is how many runs with the lease may begin on a machine within an hour before the agent refuses the Upkeep
-// server another, unless the job has a min_interval of its own (decision 52).
+// StartsAnHour is how many runs the Upkeep server may start on a machine within an hour: of the jobs that need the lease
+// together, and of each other job. The agent refuses the next one, whatever those runs did (decisions 35 and 52).
 const StartsAnHour = 10
 
-// CountsStarts says whether StartsAnHour holds for the job: it needs the lease, and its config has no min_interval.
-func (j *Job) CountsStarts() bool {
+// NeedsLease says whether a step of the job needs the group's lease.
+func (j *Job) NeedsLease() bool {
 	_, to := j.LeaseSteps()
-	return to > 0 && (j.RemoteLimit == nil || j.RemoteLimit.MinInterval.Duration <= 0)
+	return to > 0
 }
 
 // RemoteLimit is when the Upkeep server may start a job (decision 35). It never keeps root on the machine from it.

@@ -827,15 +827,21 @@ Upkeep server that doesn't fit. Root on the machine isn't bound by it.
   failed. Only a run that ended as Deferred or Nothing to do before its first step with the
   lease doesn't, so a schedule can try again the same night. At first, no run that ended
   before that step counted. The security review started a job and aborted it 50 times in a
-  row, and the steps before the lease ran each time.
+  row, and the steps before the lease ran each time. A server that holds back the lease's
+  messages can bring a Deferred about, so `min_interval` alone doesn't say how often those
+  steps run. The ten an hour of decision 52 do.
 - **A limit that limits nothing is refused,** such as an empty one from a deployment's
   variable that isn't set. Whoever wrote it thinks that there is a limit.
 - **No file of its own.** The agent finds that run among those it keeps. So `min_interval`
-  can't be longer than `runs.keep`, and a machine that was rebuilt starts anew.
+  can't be longer than `runs.keep`, and a machine that was rebuilt starts anew. `agent.json`
+  says when each job's last run began. If what the agent kept of that run is gone, it takes it
+  that the run counted, until `min_interval` after it began.
 - **Not for a lease.** A limit doesn't decide who may be down together. That is the group's.
 - **Rejected:**
   - A limit on the server. That is the part it is meant against.
   - One limit for the whole agent. `find-updates` may run by day, and `patch` may not.
+  - Refusing the server until root has run the job, when a run's files are gone. A clean-up
+    that was cut off locked the job for good.
 
 ### 36. The closing check has to stay well, and a group without checks gets a warning
 
@@ -1860,17 +1866,25 @@ questions 4 and 7.
     blocked for a run that had ended.
   - The time that is compared is the one that the agent sent. The server shows its own time instead of one that is ahead of
     its clock, and that one is different each time that the same message comes.
-- **At most ten runs an hour of the jobs that need the lease,** when the Upkeep server asks, for a job without a `min_interval` of its
-  own. All of the machine's runs with the lease count together, of any job and whoever started them, by the rules of
-  decision 35. Root is never bound by it.
+- **At most ten runs an hour that the Upkeep server starts:** of the jobs that need the lease together, and of each other job by
+  itself. Every run that it started counts, whatever the run did and however it ended, also of a job with a `min_interval`. Root is never
+  bound by it, and what root or a timer on the machine starts doesn't count. Changed by Claude on 22 December 2026, after the security
+  review: before, only jobs with the lease and without a `min_interval` had the limit, and a run that was Deferred before the lease
+  didn't count.
   - **Why:** without it, whoever has the server could patch or restart a machine without end, by a config that says nothing. The
     lease keeps two members from being down at once, and doesn't keep one from being restarted all day.
   - **Why so many:** a person who tries a job, sees it fail and tries again should never meet it. It is there for what no person
     does. A job that runs nightly should have a `min_interval` of its own.
-  - It doesn't count jobs without the lease: they restart nothing, by the group's own config. A machine without a
-    group has the limit too, for its jobs with `lease: true`.
-  - A run that the agent can't read any more counts for nothing once its file is an hour old. A newer one could be one of
-    the ten, so the agent refuses, and names it.
+  - **Why every run:** a server that holds back the lease's messages decides itself whether a run ends as Deferred, and the steps before
+    the lease ran each time. A run that started nothing still keeps a folder for `runs.keep`, and 200 of them began within an hour.
+  - **Why each other job by itself:** `find-updates` mustn't use up what `patch` needs.
+  - **Why not root's runs:** every run counts now, so a timer that looks every few minutes would keep the server out.
+  - **In `agent.json`,** written with the run's start: when the last ten of each job began. It was read from the runs, and then the clean-up
+    deleted them when the clock was wrong, a hundred short runs hid them, and one that couldn't be read stopped every other job. A machine
+    that was rebuilt has none.
+  - **A wrong clock:** a start that the clock puts in the future counts as one of now. A clock that jumps ahead while the agent is stopped
+    makes the ten look old, which gives ten more, once.
+  - A machine without a group has the limit too.
 - **A command that passed and printed nothing is said to have,** in the run's output, with how long it took. A page with a
   command and an empty space below it looks as if nothing had happened. The agent says it and not the page, as only the
   agent knows how a command ended.
@@ -1887,6 +1901,7 @@ questions 4 and 7.
   - Refusing the new run's messages until somebody has looked: the machine does nothing wrong.
   - `min_interval: 1h` for every job with the lease, as proposed at first: it would keep a person from a second try after
     a mistake, and that is where people meet a limit first.
+  - One count for the whole machine: ten runs of a harmless job kept the server from `patch`.
 
 ### 53. The server's database is copied and put back by the server's own program, and the CA can be replaced
 

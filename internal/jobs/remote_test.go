@@ -197,8 +197,8 @@ func TestRemoteWindowZone(t *testing.T) {
 	})
 }
 
-// Without a min_interval, the server can start no more than ten runs with the lease an hour, of all jobs together. Root
-// can, and what doesn't need the lease isn't counted.
+// The server can start no more than ten runs an hour of the jobs that need the lease, of all of them together and also of
+// one with a min_interval. Each other job has ten of its own. Root can, and what root starts isn't counted.
 func TestTenAnHour(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
@@ -218,6 +218,8 @@ func TestTenAnHour(t *testing.T) {
 			m.Wait()
 			return err
 		}
+		m.start("patch") // root's
+		m.Wait()
 		first := time.Now()
 		for i := range 10 {
 			job := []string{"patch", "by-day"}[i%2]
@@ -226,27 +228,26 @@ func TestTenAnHour(t *testing.T) {
 			}
 			time.Sleep(time.Minute)
 		}
-		for _, job := range []string{"patch", "by-day"} {
-			refuses(t, remote(job), "10 runs with the lease began in the last hour, and it may start no more than 10 an hour of a job without "+
-				"remote_limit.min_interval, so not before "+first.Add(time.Hour).UTC().Format(time.DateTime)+" UTC by this machine's clock")
+		for _, job := range []string{"patch", "by-day", "limited"} {
+			refuses(t, remote(job), "the Upkeep server started 10 runs of the jobs that need the lease in the last hour, and it may start no more than "+
+				"10 an hour of them, so not before "+first.Add(time.Hour).UTC().Format(time.DateTime)+" UTC by this machine's clock. Root on this machine can: sudo upkeep run "+job)
 		}
-		if err := errors.Join(remote("harmless"), remote("limited")); err != nil {
+		if err := remote("harmless"); err != nil {
 			t.Error(err)
 		}
-		m.down() // the runs are on the disk
+		m.down() // the count is on the disk
 		m.up()
 		m.start("patch")
 		m.Wait()
-		refuses(t, remote("patch"), "12 runs with the lease began in the last hour")
+		refuses(t, remote("patch"), "the Upkeep server started 10 runs of the jobs that need the lease in the last hour")
 		time.Sleep(time.Hour)
-		if err := remote("patch"); err != nil {
+		if err := errors.Join(remote("patch"), remote("limited")); err != nil {
 			t.Error(err)
 		}
 	})
 }
 
-// A run that can't be read: if it is an hour old, it can't be one of the ten. If it isn't, the agent refuses and names it,
-// for an hour.
+// A run that can't be read doesn't keep the server from the other jobs any more: the count isn't read from the runs.
 func TestTenAnHourUnreadable(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
@@ -266,25 +267,14 @@ func TestTenAnHourUnreadable(t *testing.T) {
 		if err := start(); err != nil {
 			t.Fatal(err)
 		}
-		// The clock was a day behind when it began: by this clock, it hasn't yet.
-		if began, err := m.lastStarts(time.Now().Add(-25*time.Hour), time.Now().Add(-24*time.Hour)); err != nil || len(began) != 0 {
-			t.Errorf("runs of the future: %v, %v", began, err)
-		}
-		file := m.runFile(runner.RunID{Job: "by-day", Number: 1})
-		if err := os.WriteFile(file, []byte(`{"half`), 0o600); err != nil {
+		if err := os.WriteFile(m.runFile(runner.RunID{Job: "by-day", Number: 1}), []byte(`{"half`), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		written := func(at time.Time) {
-			t.Helper()
-			if err := os.Chtimes(file, at, at); err != nil {
-				t.Fatal(err)
+		for i := 1; i < 10; i++ {
+			if err := start(); err != nil {
+				t.Fatalf("run %d: %v", i+1, err)
 			}
 		}
-		written(time.Now())
-		refuses(t, start(), "by-day-1 in "+m.runsDir()+" can't be read")
-		written(time.Now().Add(-time.Hour))
-		if err := start(); err != nil {
-			t.Error(err)
-		}
+		refuses(t, start(), "the Upkeep server started 10 runs of the jobs that need the lease in the last hour")
 	})
 }

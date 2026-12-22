@@ -747,3 +747,37 @@ func TestOutboxWithoutEnd(t *testing.T) {
 		t.Errorf("left: %v", o.gone)
 	}
 }
+
+// A server that takes back what it acknowledged gets the run from there again, and only so often an hour. Afterwards it still gets it all.
+func TestTakenBackWithoutEnd(t *testing.T) {
+	for _, unended := range []bool{false, true} {
+		t.Run(fmt.Sprintf("unended=%v", unended), func(t *testing.T) {
+			dir := t.TempDir()
+			id := runner.RunID{Job: "patch", Number: 1}
+			if err := os.MkdirAll(filepath.Join(dir, id.String()), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			sends, l, now := 0, &logs{}, time.Now()
+			o := newOutbox(dir, 1<<20, slog.New(slog.NewTextHandler(l, nil)), func(link.Msg) bool { sends++; return true })
+			o.now = func() time.Time { return now }
+			for range 3 {
+				o.Event(jobs.Event{Run: id, Text: "x"})
+			}
+			takesBack := func(times int) {
+				for range times {
+					o.flush()
+					o.acknowledged(&link.Ack{Run: "patch-1", Upto: 3})
+					o.acknowledged(&link.Ack{Run: "patch-1", Upto: 0, Unended: unended})
+				}
+			}
+			takesBack(5 * reopensAnHour)
+			if lines := strings.Count(l.String(), "\n"); sends != 1+reopensAnHour || lines > reopensAnHour {
+				t.Errorf("sent the same messages %d times within the hour, and logged %d lines; want no more than %d", sends, lines, reopensAnHour)
+			}
+			now, sends = now.Add(time.Hour), 0
+			if takesBack(2); sends != 1 { // the first has nothing to send, and is what is taken back
+				t.Errorf("an hour later it sent them %d times", sends)
+			}
+		})
+	}
+}

@@ -4,7 +4,7 @@ Upkeep starts jobs as root on every machine it manages, so a hole in it is a hol
 a compromised Upkeep server can do: it can start only the jobs each agent's config already has, by name, never send a
 command, and never give two members of a group the lease at once. It can start those jobs at a bad moment, or not at
 all. A job's `remote_limit` in the agent's config says when and how often. Without one that is at any time,
-and at most ten times an hour for a job that needs the lease ([docs/architecture.md](docs/architecture.md), "What keeps it safe").
+at most ten times an hour ([docs/architecture.md](docs/architecture.md), "What keeps it safe").
 
 ## Reporting
 

@@ -353,3 +353,22 @@ func TestLimitFreesTheDisk(t *testing.T) {
 		}
 	}
 }
+
+// A script may leave files of its own in the run's folder, also with these names.
+func TestTrimmedLeavesOtherFiles(t *testing.T) {
+	r, run := wrote(t, "output")
+	files := map[string]string{"report.cut": "the script's", "report.out": "the script's other one"}
+	for name, text := range files {
+		if err := os.WriteFile(filepath.Join(r.Dir(run), name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.Trimmed(run); err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range files {
+		if b, err := os.ReadFile(filepath.Join(r.Dir(run), name)); err != nil || string(b) != text {
+			t.Errorf("%s: %q, %v; want it as the script left it", name, b, err)
+		}
+	}
+}

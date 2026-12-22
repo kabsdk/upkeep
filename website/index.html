@@ -256,9 +256,9 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       Upkeep server may start the job: in this window, and no sooner than this after the job's last run began. A run that said
       11 or 12 before its first step with the lease doesn't count, so a schedule can try that again the same night. For a job
       that runs every night, take no more than 24 hours less the window. The agent refuses anything else, also when a person
-      asks for it in the UI. Without it the server can start the job at any time, and so can whoever breaks into it. Then
-      one limit is left: without a <code>min_interval</code>, a job with a step that needs the lease is refused once ten runs with
-      the lease, of any job, began on the machine within an hour. Root on the machine is never bound by any of it:
+      asks for it in the UI. Without it the server can start the job at any time, and so can whoever breaks into it. One
+      limit is always there: the server starts at most ten runs an hour on a machine, of the jobs with a step that needs the lease
+      together, and of each other job. Root on the machine is never bound by any of it:
       <code>sudo upkeep run patch</code>.</p>
     <div class="tw"><table>
       <tr><th>Window</th><th>Whose clock</th><th>What it decides</th></tr>
@@ -961,7 +961,7 @@ ldap01$ sudo systemctl restart upkeep-agent</code></pre>
   agent   ldap01.infra.example.com
   server  patch01.infra.example.com at patch01.infra.example.com:8443
   group   ldap: ldap01.infra.example.com, ldap02.infra.example.com; hash 3f2a9c0b1d4e
-  jobs    find-updates  list-updates; never with the lease; the Upkeep server may start it at any time
+  jobs    find-updates  list-updates; never with the lease; the Upkeep server may start it at any time, at most 10 times an hour
           patch         pre-check; with the lease: patch, reboot (if requested), post-check (until well for 1m); point of no return: patch; the Upkeep server may start it 22:00-06:00 at most every 16h
           reboot        pre-check; with the lease: reboot, post-check (until well for 1m); point of no return: reboot; the Upkeep server may start it at any time, with at most 10 runs an hour on this machine
 
@@ -1144,7 +1144,7 @@ $ sudo upkeep-server restore /var/backups/upkeep.db</code></pre>
     <ol>
       <li><b>Jobs by name only.</b> The Upkeep server can pick a job the agent's config has, and nothing else. A
         hijacked server can start those at a bad moment, or let none run. A job's <a href="#remote-limit">limit</a> says
-        when and how often. Without one, that is at any time, and at most ten times an hour for a job that needs the lease.</li>
+        when and how often. Without one, that is at any time, at most ten times an hour.</li>
       <li><b>The agent's config decides.</b> Its jobs, its group and its peers come from the machine's files, so the
         server can't split a group into singles. Whoever writes those files has every machine: Upkeep doesn't protect against that.</li>
       <li><b>Checks run on the agent,</b> against its peers' services directly, never through the server.</li>

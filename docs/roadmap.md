@@ -59,7 +59,7 @@ vulnerabilities, in the order to do them.
 2. **A machine that was rebuilt mixed its runs with its old ones.** Built
    ([decision 52](decisions.md)): the older run is `patch #1.1`.
 3. **No limit by default on what the server may start.** Built: ten an hour, for the jobs that
-   need the lease and have no `min_interval` of their own.
+   need the lease together, and for each other job.
 4. **A check that passes without a word looked like nothing happened.** Built: the run says that
    the command printed nothing and passed, and the script contract asks for one line of what
    a check saw. The lab's own checks do since the same day.

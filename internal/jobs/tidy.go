@@ -2,6 +2,9 @@ package jobs
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"time"
 
@@ -38,6 +41,27 @@ func (e *Engine) deleteOld(ctx context.Context, now time.Time) {
 	}
 }
 
+// ours says whether a folder with a run's name is that run's, or empty. Somebody may have put something aside beside the runs:
+// keep-patch-15, a copy of patch-15, or notes-1.
+func (e *Engine) ours(id runner.RunID) bool {
+	data, err := os.ReadFile(e.runFile(id))
+	if err == nil {
+		var r struct {
+			ID runner.RunID `json:"run"`
+		}
+		// One that can't be read is this run's: another version of the agent wrote it, or a crash cut it off.
+		return json.Unmarshal(data, &r) != nil || r.ID == id || r.ID == (runner.RunID{})
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	if n, err := e.commands.Last(id); err != nil || n > 0 { // a clean-up that was cut off
+		return err == nil
+	}
+	files, err := os.ReadDir(e.commands.Dir(id))
+	return err == nil && len(files) == 0
+}
+
 // old are the runs in whose folders nothing has changed for as long as the config says, which is since they ended. Of
 // each job the last run that did more than unblock the agent stays, with all that came after it: Status shows those, and
 // the highest number must not be given out again if agent.json is lost. So do the runs that blocked the agent, the one that
@@ -70,7 +94,7 @@ func (e *Engine) old(now time.Time) (old []runner.RunID, err error) {
 				continue
 			}
 			// Not what run.json says: a run of another version of the agent may not be readable.
-			if fi, err := os.Lstat(e.commands.Dir(id)); err == nil && fi.IsDir() && now.Sub(fi.ModTime()) > e.cfg.Runs.Keep.Duration {
+			if fi, err := os.Lstat(e.commands.Dir(id)); err == nil && fi.IsDir() && now.Sub(fi.ModTime()) > e.cfg.Runs.Keep.Duration && e.ours(id) {
 				old = append(old, id)
 			}
 		}

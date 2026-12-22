@@ -212,6 +212,9 @@ func (r *Runner) Trimmed(run RunID) error {
 		return err
 	}
 	for _, path := range made {
+		if !fileName.MatchString(filepath.Base(path)) { // a script's own
+			continue
+		}
 		if err := os.Rename(path, strings.TrimSuffix(path, cutExt)+"out"); err != nil {
 			return err
 		}

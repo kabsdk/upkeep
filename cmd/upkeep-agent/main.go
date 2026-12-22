@@ -270,8 +270,12 @@ func describe(j *agentconfig.Job) string {
 	if l != nil && l.MinInterval.Duration > 0 {
 		limit += fmt.Sprintf(" at most every %s", l.MinInterval)
 	}
-	if j.CountsStarts() {
+	switch {
+	case l != nil && l.MinInterval.Duration > 0: // which says more; the ten an hour are then for its runs that don't count
+	case j.NeedsLease():
 		limit += fmt.Sprintf(", with at most %d runs an hour on this machine", agentconfig.StartsAnHour)
+	default:
+		limit += fmt.Sprintf(", at most %d times an hour", agentconfig.StartsAnHour)
 	}
 	return strings.Join(append(parts, limit), "; ")
 }

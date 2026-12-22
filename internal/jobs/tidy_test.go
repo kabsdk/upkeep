@@ -3,6 +3,7 @@ package jobs
 import (
 	"bytes"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -293,6 +294,48 @@ func TestOldRunsAfterAWrongClock(t *testing.T) {
 			t.Errorf("after clock correction: %s accepted %s after %s with min_interval=16h", id, m.read(id).Started.Sub(original.Started), first)
 		} else if !strings.Contains(err.Error(), "min_interval") {
 			t.Fatal(err)
+		}
+	})
+}
+
+// Only a run's own folder is deleted. Somebody may have put notes there, or a copy of a run after a bad night.
+func TestCleanUpLeavesOtherFolders(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMachine(t)
+		m.up()
+		defer m.down()
+		for range 2 {
+			m.start("backup")
+			m.Wait()
+		}
+		runs := m.cmds.spool
+		var names []string
+		for _, n := range []string{"notes-1", "notes-2"} {
+			if err := errors.Join(os.Mkdir(filepath.Join(runs, n), 0o700), os.WriteFile(filepath.Join(runs, n, "what-we-saw.txt"), nil, 0o600)); err != nil {
+				t.Fatal(err)
+			}
+			names = append(names, filepath.Join(n, "what-we-saw.txt"))
+		}
+		for _, n := range []string{"keep-backup-1", "keep-backup-2"} {
+			if err := os.CopyFS(filepath.Join(runs, n), os.DirFS(filepath.Join(runs, "backup-1"))); err != nil {
+				t.Fatal(err)
+			}
+			names = append(names, filepath.Join(n, "run.json"))
+		}
+		old := time.Now().Add(-2 * m.cfg.Runs.Keep.Duration)
+		for _, n := range append(names, "backup-1/x") {
+			if err := os.Chtimes(filepath.Join(runs, filepath.Dir(n)), old, old); err != nil {
+				t.Fatal(err)
+			}
+		}
+		m.deleteOld(t.Context(), time.Now())
+		for _, n := range names {
+			if _, err := os.Stat(filepath.Join(runs, n)); err != nil {
+				t.Errorf("no run's own folder, and it was deleted: %v", err)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(runs, "backup-1")); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("the old run is still there: %v", err)
 		}
 	})
 }
