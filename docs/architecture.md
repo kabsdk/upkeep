@@ -2082,7 +2082,11 @@ or can't be read.
     the output of the latest runs first, for two seconds, and says how far
     back it came. When no agent matches by name, group or
     status, facts count too: `kernel` lists every agent with its kernel, and
-    the job that reported it.
+    the job that reported it. What is typed is split at spaces, and each word
+    is looked for by itself, in an agent's facts, name, group and status. A key
+    with a value has to be a whole word of a fact, apart from capitals:
+    `updates.pending=1` doesn't find 10, and `os=AlmaLinux` finds
+    `os=AlmaLinux 9.5`. The filter on Agents finds in the same way.
   - **Agents**, the landing page: one table, sorted by name. A click on a
     column's title opens the values in that column, with how many agents have
     each, to tick and untick: "Blocked" and "Running patch" under Status, days

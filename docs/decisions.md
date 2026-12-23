@@ -2246,6 +2246,9 @@ Asked for by the owner, 22 December 2026, who saw a mockup of it first.
   of them reports. Now each job on an agent keeps its own, and the list of all of an agent's facts is gone from the page. An agent's
   jobs say what each last reported, and the job's page has the rest, run by run, as before.
   - The search still finds agents by facts, and says which job reported each.
+  - A key with a value is exact there and in the filter on Agents (the owner, 23 December 2026): `updates.pending=1` also found 10, 11 and
+    12, and nothing said so. It has to be a whole word of the fact, and not the whole fact, as what is typed is split at spaces. The price is
+    that the start of a value is only found without its key, which the page says when nothing matches.
   - A database from before gets them by job when the server starts, out of the facts of the runs, which it had all along.
 - **A group's past run names its job, and has a line for each member** with its steps as bars. Before, it had the schedule's name and
   one piece for each member, so nobody saw what ran or where the time went.
