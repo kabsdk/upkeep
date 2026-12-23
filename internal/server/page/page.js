@@ -155,7 +155,7 @@ setInterval(() => {
 
 // A name with its first label first: lbint01 .infra.example.com
 const host = (n) => n.split(".")[0];
-const nameH = (n) => h("span", { class: "nm" }, h("b", {}, host(n)), h("span", { class: "dom" }, n.slice(host(n).length)));
+const nameH = (n) => h("span", { class: "nm" }, h("b", {}, host(n)), h("span", { class: "dom" }, n.slice(host(n).length).split(/(?=\.)/).map((x) => [h("wbr"), x])));
 const agentHref = (a) => "#/agents/" + enc(a);
 const jobHref = (a, j) => `${agentHref(a)}/jobs/${enc(j)}`;
 const runHref = (a, r) => `${agentHref(a)}/runs/${enc(r)}`;
