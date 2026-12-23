@@ -20,7 +20,7 @@ GO_FILES     = $(shell find . -name '*.go' -not -path './.cache/*')
 .PHONY: build packages test vet fmt-check lint vulns check systemd-test packages-test trial alerts-test page-test docs proto
 
 build:
-	$(GO) build -trimpath -ldflags "-X github.com/kabsdk/upkeep/internal/version.Version=$(VERSION)" -o bin/ ./cmd/...
+	$(GO) build -trimpath -buildvcs=false -ldflags "-X github.com/kabsdk/upkeep/internal/version.Version=$(VERSION)" -o bin/ ./cmd/...
 
 # The .rpm and .deb packages, in bin/packages. A release: make packages PACKAGE_VERSION=0.1.0
 packages: build

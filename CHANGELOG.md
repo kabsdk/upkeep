@@ -4,7 +4,8 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
-Nothing yet.
+- **The packages of a release are on GitHub,** and the guide says where.
+- **A commit gives the same packages wherever it is built,** also in a git worktree. There the programs differed in what Go notes of the commit. `version` says it, as before.
 
 ## 0.1.0, 2026-12-23
 
