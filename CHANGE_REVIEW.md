@@ -51,7 +51,7 @@ answered "n/a".
    Does the program itself (`check-config`) refuse a bad one before it is used, so that no tool has to?
 6. **Documented.** Do `docs/architecture.md`, `docs/agent.yaml`, `website/index.html` and `CHANGELOG.md` say what
    changed, in words an operator uses?
-7. **One UI.** Is the demo still the server's page, with the server's fields and limits (once the `Makefile` has `demo`)?
+7. **One UI.** Is the demo still the server's page, with the server's fields and limits?
    Does the change keep *What every page keeps to* in AGENTS.md?
 
 ## What else to look for
@@ -64,9 +64,9 @@ In this order:
 4. **Simplifications** that remove real complexity from the change.
 
 Leave out style that `gofmt` and `go vet` handle, naming taste, restructuring the change doesn't need, and problems
-that were there before. Mention up to three of those at the end, one line each, under "Seen, not from this change". Once the
-`Makefile` has `demo`, name every old difference between the demo and the page there too. It holds up neither a merge nor a
-release, but the author opens an issue for it before the merge (*The page and its demo* in AGENTS.md).
+that were there before. Mention up to three of those at the end, one line each, under "Seen, not from this change". Name
+every old difference between the demo and the page there too. It holds up neither a merge nor a release, but the author opens
+an issue for it before the merge (*The page and its demo* in AGENTS.md).
 
 ## Each finding
 

@@ -1,5 +1,5 @@
-/* The look is the UI demo's, website/demo/index.html. The font is in the program: page/manrope-LICENSE.txt. */
-@font-face{font-family:Manrope;src:url(/manrope.woff2) format("woff2");font-weight:400 800;font-style:normal;font-display:swap}
+/* The font is in the program: page/manrope-LICENSE.txt. */
+@font-face{font-family:Manrope;src:url(manrope.woff2) format("woff2");font-weight:400 800;font-style:normal;font-display:swap}
 :root{color-scheme:light dark;--bg:light-dark(#fff,#15181b);--pl:light-dark(#f2f2ef,#1e2226);--ln:light-dark(#e2e2dd,#2c3136);--bd:light-dark(#c3c4bd,#454c52);
 --ink:light-dark(#14171a,#eceeee);--mu:light-dark(#5c6266,#a1a8ad);--ok:light-dark(#1a7f4b,#55c88a);--bad:light-dark(#c2301c,#ff8270);
 --run:light-dark(#1f5fd6,#82abff);--warn:light-dark(#8a5700,#ecb34f);--tok:light-dark(#d9eee1,#1c3a2a);--tbad:light-dark(#fadfda,#4a211b);

@@ -3,8 +3,8 @@
 This is what Upkeep does, and the spec every change keeps to. What is
 decided, and why, is in [decisions.md](decisions.md). The complete agent
 config is in [agent.yaml](agent.yaml). What is built so far, and in which
-order the rest comes, is in [roadmap.md](roadmap.md). The demo UI is in
-[../website/demo/index.html](../website/demo/index.html).
+order the rest comes, is in [roadmap.md](roadmap.md). The UI demo, which is
+the server's own page on a made-up API, is in [../website/demo/](../website/demo/).
 
 ## In short
 

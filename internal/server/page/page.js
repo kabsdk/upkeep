@@ -1,7 +1,7 @@
 "use strict";
 // The Upkeep server's page (decisions 46, 49 and 51). It reads what it shows from the API, as upkeepctl does, and asks the
 // API for every change: nothing is decided here. It writes what agents, their scripts and people say as text, never as
-// HTML. It looks as the UI demo does (website/demo/index.html).
+// HTML. The UI demo is this same file (decision 64): after a change here, make demo copies it there.
 
 const $ = (id) => document.getElementById(id);
 const main = $("main");

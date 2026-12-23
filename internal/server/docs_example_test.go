@@ -56,7 +56,7 @@ func TestGuideKeepsTokensOffTheCommandLine(t *testing.T) {
 // nothing from elsewhere, has every file and place that it links to, and links to none from the root of its host.
 func TestSiteStandsAlone(t *testing.T) {
 	const dir = "../../website/"
-	for _, page := range []string{"index.html", "demo/index.html"} {
+	for _, page := range []string{"index.html", "demo/index.html", "demo/page.css", "demo/page.js", "demo/demo.js"} {
 		b, err := os.ReadFile(dir + page)
 		if err != nil {
 			t.Fatal(err)

@@ -1831,7 +1831,7 @@ and the system's font. Now the page is made from the mockup, `website/demo/index
 with everything in it that only looks. What changes something stays out until the page asks for a
 second factor (decision 46), and so do its buttons: a button that can only refuse helps nobody. Decision
 51 adds them.
-Decision 63 turns it round: once increment 16 is there, the demo is made from the page.
+Decision 64 turns it round: the demo is made from the page.
 
 - **The font is Manrope, in the program.** The mockup's look is its font as much as its
   colours, and the system's differs on each computer. It is one file of 25 KB with the
@@ -2426,14 +2426,31 @@ three reviews agreed. All three did. It replaces decision 12 and the files of de
 - **Why `AGENTS.md`:** most other coding agents read that file, and few read `CLAUDE.md`.
 - **Why `CLAUDE.md` is still there, with one line:** Claude Code reads `AGENTS.md` by itself only since version 2.1.277, and only where there is
   no `CLAUDE.md` and no `CLAUDE.local.md`, which somebody may have for themselves. The import works beside both.
-- **The demo is made from the page,** and not the page from the demo, as decision 49 has it. That is so once increment 16 is there, which has a
-  decision of its own.
+- **The demo is made from the page,** and not the page from the demo, as decision 49 has it. Decision 64 says how.
 - **A difference between the two that a change makes is a must-fix. An old one gets an issue,** and holds up neither a merge nor a release:
   a fix to the lease shouldn't have to repair the demo first. It is written down because a review looks at its change, so nobody had to
-  see how the two drifted apart. The demo's Activity goes back 13 weeks, as it leaves out most runs that passed, and the server's
-  doesn't. The demo shortens the tries of a check, and the agent writes out each one.
+  see how the two drifted apart. The demo's Activity went back 13 weeks, as it left out most runs that passed, and the server's
+  doesn't. The demo shortened the tries of a check, and the agent writes out each one.
 - **The owner's word is what they tell the agent in its own session, or a decision on `dev`.** The repository is public, and agents post
   with the owner's account too, so neither a text on GitHub nor the account it is from proves that the owner said it.
 - **Rejected:**
   - A symlink: in a clone on Windows it is a file with the other's name in it.
   - The rules in both files: they would drift apart too.
+
+### 64. The UI demo is the server's own page, on a made-up API and in UTC
+
+23 December 2026, the owner. The demo was a page of its own, from which the server's was made (decision 49), and each then got what the
+other lacked: Back brought a person back only on the server's page, and any old run could be found by its number only in the demo.
+
+- **The demo has nothing of its own that can drift.** `make demo` copies `internal/server/page/` to `website/demo/`, and adds the line that loads
+  `demo.js`. That answers what the page asks for, from machines that it makes up. The page doesn't know that it is in a demo. All
+  that it needed was addresses without a slash in front, as the demo is in a folder.
+- **The copies are in git, and a test in `make check` compares them with the page.** So nobody changes one of the two alone. A rule
+  that said so hadn't been enough.
+- **What the demo answers is still written by hand,** after the server's code. Increment 17 brings a test for it.
+- **The demo is in UTC:** its server, and the browser's clock on its page. It replays 13 weeks each time that somebody opens it. In the
+  viewer's own time zone, a change to or from daylight saving in those weeks changed what happened: on one day patch #10 on `media01` was one run in
+  UTC and another in Copenhagen. So a link into the demo showed different things to different people. For that, the demo doesn't
+  show what the page does for somebody in another time zone than the server's.
+- **Rejected:**
+  - Links in place of the copies, or `make demo` when the site is published: `website/` is published as it is, and only when something in it has changed (decision 60).

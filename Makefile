@@ -17,7 +17,7 @@ DOCS_PORT   ?= 8088
 VERSION     ?= $(or $(PACKAGE_VERSION),$(shell bash tools/version.sh))
 GO_FILES     = $(shell find . -name '*.go' -not -path './.cache/*')
 
-.PHONY: build packages test vet fmt-check lint vulns check systemd-test packages-test trial alerts-test page-test docs proto
+.PHONY: build packages test vet fmt-check lint vulns check systemd-test packages-test trial alerts-test page-test demo docs proto
 
 build:
 	$(GO) build -trimpath -buildvcs=false -ldflags "-X github.com/kabsdk/upkeep/internal/version.Version=$(VERSION)" -o bin/ ./cmd/...
@@ -82,6 +82,10 @@ alerts-test:
 # What the page's script shows when it doesn't know something, with Node in a container.
 page-test:
 	docker run --rm --network none -v "$(CURDIR):/src:ro" $(or $(NODE_IMAGE),node:22-alpine) node --test --test-timeout=10000 /src/test/page/page_test.js
+
+# The UI demo, website/demo/, from the server's page. After every change of internal/server/page/.
+demo:
+	bash tools/demo.sh
 
 # The documentation site, on loopback only.
 docs:
