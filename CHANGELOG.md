@@ -36,6 +36,8 @@ Between the first step and the last, nothing alerts about a machine that is bloc
   that you see what Upkeep does. The addresses in it are the page's, such as `#/agents/…` for `#/agent/…`.
 - **The page uses the guide's words for how a run ended:** *Succeeded* or *Nothing to do* for *Passed*, and *Blocked* for a run that blocked its agent, which said *Failed*.
   The search, the filter in Activity and your bookmarks of a filtered list still take the old words, and "failed" finds what is blocked too.
+- **The guide has a new order:** what Upkeep is, writing jobs, groups, using it, running it, security, what to do when something fails, and a reference. Every link to a
+  part of it still leads there.
 - **The packages of a release are on GitHub,** and the guide says where.
 - **A commit gives the same packages wherever it is built,** also in a git worktree. There the programs differed in what Go notes of the commit. `version` says it, as before.
 

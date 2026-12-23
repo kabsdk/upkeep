@@ -52,6 +52,25 @@ func TestGuideKeepsTokensOffTheCommandLine(t *testing.T) {
 	}
 }
 
+// The guide's addresses are in bookmarks and in what people send each other. A section may move or get another name, but its address
+// leads to it as long as there is a guide. A new one goes in here too.
+func TestGuideKeepsItsAddresses(t *testing.T) {
+	guide, err := os.ReadFile("../../website/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range strings.Fields(`
+		agent agent-status api audit-log backup browser-certificate certificates check-config config contract early facts
+		failures groups how install introduction jobs journal kept machine meanwhile metrics need older one-at-a-time packages
+		page parts reboots reference remote-limit replace-ca restore results retire running safe schedules second-factor
+		security server server-agent server-config server-crl server-zone setup sign-in stable states status steps token top
+		units upgrades upkeepctl using waysin what who wont words`) {
+		if !strings.Contains(string(guide), ` id="`+id+`"`) {
+			t.Errorf("website/index.html has no place called %s any more: give the id to where its text is now", id)
+		}
+	}
+}
+
 // The site is published as it is, under a path of its own, for people who shouldn't be told on to a third party. So it loads
 // nothing from elsewhere, has every file and place that it links to, and links to none from the root of its host.
 func TestSiteStandsAlone(t *testing.T) {

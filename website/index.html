@@ -88,8 +88,8 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
 <header class="top"><div>
   <a class="brand" href="#top"><i aria-hidden="true"></i>Upkeep</a>
   <nav aria-label="Site">
-    <a href="#how">How it works</a>
-    <a href="#setup">Set up and run</a>
+    <a href="#parts">How it works</a>
+    <a href="#running">Set up and run</a>
     <a href="#security">Security</a>
     <a href="demo/">UI demo</a>
     <a href="https://github.com/kabsdk/upkeep">Source</a>
@@ -100,18 +100,20 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
 <aside class="toc">
   <div class="eyebrow">Contents</div>
   <nav aria-label="Contents"><ol>
-    <li><a href="#what">What Upkeep is</a>
-      <ol><li><a href="#words">Words</a></li><li><a href="#wont">What it won't do</a></li></ol></li>
-    <li><a href="#how">How it works</a>
-      <ol><li><a href="#parts">The parts</a></li><li><a href="#steps">Jobs and steps</a></li><li><a href="#contract">The script contract</a></li><li><a href="#units">How a command runs</a></li><li><a href="#meanwhile">Changes during a run</a></li><li><a href="#facts">Facts</a></li><li><a href="#reboots">Reboots</a></li><li><a href="#results">Results</a></li></ol></li>
+    <li><a href="#introduction">Introduction</a>
+      <ol><li><a href="#what">What Upkeep is</a></li><li><a href="#parts">The parts</a></li><li><a href="#words">Terms</a></li><li><a href="#wont">What it won't do</a></li><li><a href="#who">Where to configure and manage Upkeep</a></li></ol></li>
+    <li><a href="#jobs">Writing jobs</a>
+      <ol><li><a href="#steps">Jobs and steps</a></li><li><a href="#contract">The script contract</a></li><li><a href="#early">When a run ends early</a></li><li><a href="#units">How a command runs</a></li><li><a href="#meanwhile">Changes during a run</a></li><li><a href="#facts">Facts</a></li><li><a href="#reboots">Reboots</a></li></ol></li>
     <li><a href="#groups">Groups and leases</a></li>
-    <li><a href="#setup">Set up, configure, run</a>
-      <ol><li><a href="#who">Who does what where</a></li><li><a href="#schedules">Schedules</a></li><li><a href="#machine">On the machine</a></li><li><a href="#kept">What the agent keeps</a></li><li><a href="#metrics">Metrics and alerts</a></li><li><a href="#api">The API</a></li></ol></li>
-    <li><a href="#agent">Installing Upkeep</a>
-      <ol><li><a href="#need">What you need</a></li><li><a href="#install">On each machine</a></li><li><a href="#certificates">Certificates</a></li><li><a href="#retire">Retiring a machine</a></li><li><a href="#config">The agent's config</a></li><li><a href="#check-config">check-config</a></li><li><a href="#server">The server</a></li><li><a href="#backup">Backing up the server</a></li></ol></li>
-    <li><a href="#security">Security</a>
-      <ol><li><a href="#safe">What keeps it safe</a></li><li><a href="#waysin">Ways in</a></li></ol></li>
+    <li><a href="#using">Using Upkeep</a>
+      <ol><li><a href="#page">The page</a></li><li><a href="#agent-status">An agent's status</a></li><li><a href="#schedules">Schedules</a></li><li><a href="#upkeepctl">upkeepctl</a></li><li><a href="#machine">On the machine</a></li></ol></li>
+    <li><a href="#running">Running Upkeep</a>
+      <ol><li><a href="#need">What you need</a></li><li><a href="#packages">The packages</a></li><li><a href="#server">The server</a></li><li><a href="#install">On each machine</a></li><li><a href="#server-agent">The server's machine as an agent</a></li><li><a href="#retire">Retiring a machine</a></li><li><a href="#upgrades">Upgrading, going back and removing</a></li><li><a href="#certificates">Certificates</a></li><li><a href="#backup">Backing up the server</a></li><li><a href="#metrics">Metrics and alerts</a></li><li><a href="#kept">Run history and output</a></li></ol></li>
+    <li><a href="#security">Security and access</a>
+      <ol><li><a href="#safe">What keeps it safe</a></li><li><a href="#waysin">Access methods</a></li><li><a href="#sign-in">Sign-in and roles</a></li><li><a href="#browser-certificate">A certificate for browsers</a></li><li><a href="#second-factor">A second factor for changes</a></li><li><a href="#token">API tokens</a></li><li><a href="#audit-log">The audit log</a></li></ol></li>
     <li><a href="#failures">When something fails</a></li>
+    <li><a href="#reference">Reference</a>
+      <ol><li><a href="#config">The agent's config</a></li><li><a href="#check-config">check-config</a></li><li><a href="#server-config">The server's config</a></li><li><a href="#api">The API</a></li><li><a href="#results">Results</a></li></ol></li>
     <li><a href="#status">Status</a></li>
   </ol></nav>
 </aside>
@@ -132,21 +134,46 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     change until version 1: see <a href="#status">Status</a>.</p>
 </header>
 
-<section class="chapter" id="what">
+<section class="chapter" id="introduction">
   <div class="eyebrow">1</div>
-  <h2>What Upkeep is</h2>
-  <p>Every machine runs an agent, which keeps a connection open to one Upkeep server.</p>
-  <ul>
-    <li>The <b>Upkeep server</b> decides <b>when</b>: schedules, and people pressing Run.</li>
-    <li>Each <b>agent's config</b>, a file on the machine, decides <b>what</b> a job does and <b>whether</b> it is safe
-      right now. The server can only ask for a job by name.</li>
-  </ul>
-  <p>Upkeep knows no package manager, kernel or cluster. A job is a list of steps that you name, and each runs a script. You
-    mark the steps that may take the machine down, and only one member of a group is in those at a time. The agent owns
-    what no script can do safely on its own: taking the group's lease, rebooting, and carrying on after the reboot.</p>
+  <h2>Introduction</h2>
+
+  <div class="sub" id="what">
+    <h3>What Upkeep is</h3>
+    <p>Every machine runs an agent, which keeps a connection open to one Upkeep server.</p>
+    <ul>
+      <li>The <b>Upkeep server</b> decides <b>when</b>: schedules, and people pressing Run.</li>
+      <li>Each <b>agent's config</b>, a file on the machine, decides <b>what</b> a job does and <b>whether</b> it is safe
+        right now. The server can only ask for a job by name.</li>
+    </ul>
+    <p>Upkeep knows no package manager, kernel or cluster. A job is a list of steps that you name, and each runs a script. You
+      mark the steps that may take the machine down, and only one member of a group is in those at a time. The agent owns
+      what no script can do safely on its own: taking the group's lease, rebooting, and carrying on after the reboot.</p>
+  </div>
+
+  <div class="sub" id="parts">
+    <h3 id="how">The parts</h3>
+<pre><code>        Upkeep server          schedules, UI, runs and output
+              ^
+              |                gRPC stream, always opened by the agent
+     +--------+--------+
+   agent    agent    agent     one on every machine
+     |
+  job scripts and checks       on the machine, installed with its files</code></pre>
+    <ul>
+      <li><b>Upkeep server.</b> Holds the schedules, the web UI, and every run with its output. It can ask an agent to
+        run a job by name. It can't say what the job does, and it can't make the agent run it.</li>
+      <li><b>Agent.</b> Dials the Upkeep server and keeps one stream open, through <code>upkeep-connect</code>, its
+        part that talks to the network and isn't root. Runs each command in its own transient
+        systemd unit, never through a shell, streams its output, owns the lease and the reboot, and never listens on a
+        port.</li>
+      <li><b>Scripts.</b> The actual work, installed with the machine's other files: patch with dnf, drain a Kubernetes node, put a Ceph
+        node in maintenance, check a service. The only place that knows any of these tools.</li>
+    </ul>
+  </div>
 
   <div class="sub" id="words">
-    <h3>Words</h3>
+    <h3>Terms</h3>
     <div class="tw"><table>
       <tr><td>Upkeep server</td><td>The one central service: schedules, the UI, run history.</td></tr>
       <tr><td>Agent</td><td>A machine Upkeep runs jobs on, and the program on it. Always shown by its full name, such as <code>ldap01.infra.example.com</code>.</td></tr>
@@ -179,32 +206,25 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <li>Have jobs, checks or groups defined on the server. It goes by what the agents' configs say.</li>
     </ul>
   </div>
+
+  <div class="sub" id="who">
+    <h3 id="setup">Where to configure and manage Upkeep</h3>
+    <p>Files set Upkeep up, and the UI is where it is run day to day. Upkeep doesn't know what writes those files:
+      any tool that writes files will do, or an editor.</p>
+    <div class="tw"><table>
+      <tr><th>What</th><th>Where</th><th>Not here</th></tr>
+      <tr><td>Install</td><td><b>Packages and files:</b> the server, the agents, their certificates, and the server's list of agents</td><td>Nobody adds an agent from the UI or the API</td></tr>
+      <tr><td>Jobs</td><td><b>The agent's config,</b> a file: commands, checks, group, reboot limit</td><td>The API and the UI show it, never change it</td></tr>
+      <tr><td>Schedules</td><td><b>The UI,</b> <code>upkeepctl</code> or the API, whichever suits</td><td></td></tr>
+      <tr><td>Day to day</td><td><b>The UI first:</b> status, run now, abort, pause, quarantine, output, schedules. Also the API and <code>upkeepctl</code></td><td></td></tr>
+      <tr><td>Break glass</td><td><b>Root on the machine:</b> <code>upkeep unblock</code>, <code>upkeep lease take</code> and <code>release</code>, <code>upkeep run</code> with <code>--ignore-reboot-limit</code></td><td>The Upkeep server never can</td></tr>
+    </table></div>
+  </div>
 </section>
 
-<section class="chapter" id="how">
+<section class="chapter" id="jobs">
   <div class="eyebrow">2</div>
-  <h2>How it works</h2>
-
-  <div class="sub" id="parts">
-    <h3>The parts</h3>
-<pre><code>        Upkeep server          schedules, UI, runs and output
-              ^
-              |                gRPC stream, always opened by the agent
-     +--------+--------+
-   agent    agent    agent     one on every machine
-     |
-  job scripts and checks       on the machine, installed with its files</code></pre>
-    <ul>
-      <li><b>Upkeep server.</b> Holds the schedules, the web UI, and every run with its output. It can ask an agent to
-        run a job by name. It can't say what the job does, and it can't make the agent run it.</li>
-      <li><b>Agent.</b> Dials the Upkeep server and keeps one stream open, through <code>upkeep-connect</code>, its
-        part that talks to the network and isn't root. Runs each command in its own transient
-        systemd unit, never through a shell, streams its output, owns the lease and the reboot, and never listens on a
-        port.</li>
-      <li><b>Scripts.</b> The actual work, installed with the machine's other files: patch with dnf, drain a Kubernetes node, put a Ceph
-        node in maintenance, check a service. The only place that knows any of these tools.</li>
-    </ul>
-  </div>
+  <h2>Writing jobs</h2>
 
   <div class="sub" id="steps">
     <h3>Jobs and steps</h3>
@@ -445,57 +465,6 @@ exit "$rc"</code></pre>
       that long after the agent asked for the reboot, the agent is blocked, if it still runs: see
       <a href="#failures">when something fails</a>.</p>
   </div>
-
-  <div class="sub" id="results">
-    <h3>Results</h3>
-    <div class="tw"><table>
-      <tr><th>Result</th><th>Meaning</th></tr>
-      <tr><td>Succeeded</td><td>Everything passed. In a job with a reboot step, also no reboot is pending</td></tr>
-      <tr><td>Succeeded, reboot pending</td><td>A step asked for a reboot, but the machine couldn't reboot now, or the job has no reboot step left. Or, in a job with a reboot step, an earlier run asked for one, and the machine hasn't rebooted since. The next run that gets to its reboot step tries again</td></tr>
-      <tr><td>Nothing to do</td><td>A script exited 11 and ended the run. What was done was put back. In a job with a reboot step, also no reboot is pending</td></tr>
-      <tr><td>Deferred</td><td>Not now: a peer is unhealthy, the run can't have the lease (another member has it, doesn't answer, or has another group block), a script exited 12, or the run was held up for too long. What was done was put back</td></tr>
-      <tr><td>Refused</td><td>Not started: no such job, offline or quarantined, another job is running, blocked, <code>remote: false</code> or <a href="#remote-limit"><code>remote_limit</code></a> doesn't let the server start it now, or it has started ten within the hour</td></tr>
-      <tr><td>Aborted</td><td>Stopped by a person, and what was done was put back</td></tr>
-      <tr><td>Failed</td><td>A step without the lease failed, or one up to the point of no return could never be started. What was done was put back, and the agent takes other jobs</td></tr>
-      <tr><td>Blocked</td><td>A step with the lease failed, so the machine may be down or half changed. Or the machine was put in a group during the run, and nothing checked it. The agent keeps the lease and takes no more jobs that need it until root runs <code>upkeep unblock</code></td></tr>
-      <tr><td>Lost</td><td>Only on the Upkeep server: the run's end never came, and nobody can know it any more: the machine was rebuilt or restored from a backup, or the agent's files of the run are gone or damaged</td></tr>
-    </table></div>
-    <p><code>upkeep unblock</code>, <a href="#machine">on the machine</a>, runs the closing check and the shared checks,
-      and the lease is over if they pass. In a group they have to <a href="#stable">stay well</a>, which takes at least a
-      minute unless <code>stable</code> says otherwise. Only the step that was the closing check when the job blocked the agent can
-      unblock it. If that step isn't the closing check in the config any more, such as without its <code>retry</code>, the
-      unblock is refused, and says what to repair. If two jobs have blocked the agent, each needs an unblock of its
-      own.</p>
-    <p id="states"><b>A run has a result, an agent has a status, and a schedule has a state.</b> A result says how one run ended, and stays.
-      The <a href="#agent-status">agent's status</a> says how the agent is now. The schedule's state says whether it starts runs: it does unless it is paused or
-      blocked. This is what the end of a run does to the other two:</p>
-    <div class="tw"><table>
-      <tr><th>The run is</th><th>Its agent</th><th>The schedule that asked for the run</th></tr>
-      <tr><td>Succeeded, Nothing to do</td><td>Stays as it was</td><td>Goes on with the next agent</td></tr>
-      <tr><td>Succeeded, reboot pending</td><td>Is <b>reboot pending</b> until the machine has booted</td><td>Goes on with the next agent</td></tr>
-      <tr><td>Deferred, Refused, Aborted</td><td>Stays as it was</td><td>Goes on with the next agent, and doesn't ask this one again in the same run</td></tr>
-      <tr><td>Failed</td><td>Stays as it was, and takes other jobs</td><td>Starts no more agents and is <b>blocked</b>, unless it is set to go on after a failure</td></tr>
-      <tr><td>Blocked</td><td>Is <b>blocked</b></td><td>As after Failed</td></tr>
-      <tr><td>Lost</td><td>Stays as it was, but a rebuilt or restored machine that had its group's lease is <b>blocked</b></td><td>As after Failed</td></tr>
-    </table></div>
-    <p>Whatever the result, once a step has exited 10 the agent is also <b>reboot pending</b> until the machine has booted.</p>
-    <p>A blocked agent refuses a schedule's job that needs the lease. That isn't a failure, so the schedule goes on with the others. In a group
-      their runs are Deferred, as the blocked member still has the lease.</p>
-    <p>Blocked and Lost each mean something else for a run, an agent and a schedule, and each ends in its own way. An unblock of the
-      agent doesn't end the schedule's block, and resuming the schedule doesn't unblock the agent.</p>
-    <div class="tw"><table>
-      <tr><th>What</th><th>It means</th><th>What ends it</th></tr>
-      <tr><td>A run is Blocked</td><td>It may have left the machine down or half changed</td><td>Nothing. The run stays Blocked in the history, also after the <a href="#machine">unblock</a>, which is a run of its own</td></tr>
-      <tr><td>An agent is blocked</td><td>It takes no more jobs that need the lease</td><td>Look at the machine, do what is left, and run <code>sudo upkeep unblock</code> on it, once for each job that blocked it</td></tr>
-      <tr><td>A schedule is blocked</td><td>Its job failed on an agent, and it starts no more runs</td><td>The job ends as Succeeded on each agent on which it failed, whoever starts it. Or somebody resumes the schedule anyway. Or the schedule is
-        changed: to go on after a failure, to another job, or to agents other than those. Nothing to do, reboot pending and an unblock
-        aren't enough: they don't say that the update is good for the next agent</td></tr>
-      <tr><td>A run is Lost</td><td>Nobody can know any more how it ended</td><td>Nothing</td></tr>
-      <tr><td>An agent is lost</td><td>It isn't connected, and not because of a reboot by Upkeep that may still be going on</td><td>It connects again. If the machine is up, <code>sudo upkeep status</code> on it says why it isn't connected</td></tr>
-      <tr><td>An agent's turn in a schedule is lost</td><td>The server waits no more for the run: the agent was away for longer than its <code>boot_timeout</code>, its answer never came, its
-        run is Lost, or somebody chose to stop waiting</td><td>Nothing: the turn counts as a failure. The run may still go on on the machine, and if it ends as Succeeded, this agent no longer blocks the schedule</td></tr>
-    </table></div>
-  </div>
 </section>
 
 <section class="chapter" id="groups">
@@ -563,22 +532,29 @@ exit "$rc"</code></pre>
     give two members of a group the lease at once.</p>
 </section>
 
-<section class="chapter" id="setup">
+<section class="chapter" id="using">
   <div class="eyebrow">4</div>
-  <h2>Set up, configure, run</h2>
-  <p>Files set Upkeep up, and the UI is where it is run day to day. Upkeep doesn't know what writes those files:
-    any tool that writes files will do, or an editor.</p>
+  <h2>Using Upkeep</h2>
 
-  <div class="sub" id="who">
-    <h3>Who does what where</h3>
-    <div class="tw"><table>
-      <tr><th>What</th><th>Where</th><th>Not here</th></tr>
-      <tr><td>Install</td><td><b>Packages and files:</b> the server, the agents, their certificates, and the server's list of agents</td><td>Nobody adds an agent from the UI or the API</td></tr>
-      <tr><td>Jobs</td><td><b>The agent's config,</b> a file: commands, checks, group, reboot limit</td><td>The API and the UI show it, never change it</td></tr>
-      <tr><td>Schedules</td><td><b>The UI,</b> <code>upkeepctl</code> or the API, whichever suits</td><td></td></tr>
-      <tr><td>Day to day</td><td><b>The UI first:</b> status, run now, abort, pause, quarantine, output, schedules. Also the API and <code>upkeepctl</code></td><td></td></tr>
-      <tr><td>Break glass</td><td><b>Root on the machine:</b> <code>upkeep unblock</code>, <code>upkeep lease take</code> and <code>release</code>, <code>upkeep run</code> with <code>--ignore-reboot-limit</code></td><td>The Upkeep server never can</td></tr>
-    </table></div>
+  <div class="sub" id="page">
+    <h3>The page</h3>
+    <p>The page shows the agents, their jobs, facts and config, each run's output, live, the groups, the schedules
+      and what happened, with a search from everywhere (<code>/</code>), also in the output of old runs. Each agent's
+      config file is there as it is on the machine, for everybody who can sign in, so put no secret in it.</p>
+  </div>
+
+  <div class="sub" id="agent-status">
+    <h3>An agent's status</h3>
+    <p>Each agent has one status, the first that is true: <b>quarantined</b>, <b>lost</b>, or <i>never connected</i> until it has been once, or
+      <b>down</b> while it reboots, until its <code>boot_timeout</code> has passed; <b>blocked</b>, with the run and why; <b>config differs</b>, when a group's
+      members don't agree who is in it or what they check on each other, so that none of them gets the lease, or when the agent says it is in
+      a group that doesn't name it; <b>running</b>; <b>certificate expires</b>, within 30 days;
+      <b>reboot pending</b>; <b>paused</b>; <b>online</b>. The agent tells the server what only it knows, and the page and
+      <code>upkeepctl agents</code> show it beside the status, also who has a group's lease and what the others wait for;
+      for one that isn't connected, as it said last. When the server doesn't know what an agent says of itself, as from
+      an agent older than the server, its status is marked <i>own state unknown</i>. When it can't read an agent's runs, the status is
+      <b>runs unknown</b> instead of <i>online</i>, and the server's journal says why. If it says that the database is damaged,
+      <a href="#restore">put the last copy back</a>; if the disk is full or can't be read, repair that and restart the server.</p>
   </div>
 
   <div class="sub" id="schedules">
@@ -671,6 +647,24 @@ revision 8:
       <code>group</code> stops nobody else's schedules. If two such agents name each other, quarantine one of them.</p>
   </div>
 
+  <div class="sub" id="upkeepctl">
+    <h3>upkeepctl</h3>
+    <p>Install the package <code>upkeepctl</code> where you work. Make the directory <code>~/.config/upkeep</code>, and put the
+      server's address in the file <code>server</code> there. With <code>people.tls</code> that is the page's, such as <code>https://upkeep.example.com</code>.
+      Without it, it is the <code>name</code> in <code>server.yaml</code>, such as <code>https://upkeep01.infra.example.com</code>, which is all that the Upkeep
+      CA has signed, and the CA's <code>ca.pem</code> goes in the directory too. Put the CA's <code>crl.pem</code> there too: then <code>upkeepctl</code> sends nothing to a server
+      whose certificate was revoked. Then sign in: choose <b>Command line</b> on the page, and type the code that it shows.</p>
+<pre><code>$ upkeepctl sign-in
+On https://upkeep.example.com choose Command line, and type the code that it shows: 7K2M-0QXR-V9TD
+Signed in as ann, operator, until 2027-01-14 22:10 or until you sign out of the page.
+$ upkeepctl run ldap01.infra.example.com patch --reason "new kernel"</code></pre>
+    <p>It can do what you can on the page, and the log has your name. Never give the code to anybody: with it, they are you. When you sign
+      in to the page again, or the server restarts, sign in here again too. <code>upkeepctl run</code> asks the agent for the job and shows its
+      output as it comes, and <code>upkeepctl watch</code>, <code>runs</code>, <code>agents</code>, <code>abort</code> and the
+      <a href="#schedules">schedule commands</a> do the rest. Every action needs a reason, on one line. A script's output is shown without
+      its colours.</p>
+  </div>
+
   <div class="sub" id="machine">
     <h3>On the machine</h3>
     <p>Root on the machine asks the agent with <code>upkeep</code>:</p>
@@ -731,140 +725,12 @@ patch         #15       2026-12-16 03:02:11  blocked: step post-check, try 120 i
         <code>/var/log/journal</code> and run <code>journalctl --flush</code>.</li>
     </ul>
   </div>
-
-  <div class="sub" id="kept">
-    <h3>What the agent keeps</h3>
-    <ul>
-      <li><b>5MB of output per run,</b> unless <code>runs.max_output</code> says otherwise: the first half and the last
-        half of all that its commands wrote, and the last 4KB of each command. The middle is cut, also while a script is
-        writing, so one that loops doesn't fill the disk. Where something is missing, the file has a line such as
-        <code>[upkeep: 1.2GB of output was cut here: see runs.max_output]</code>. Until the run has ended, the file may
-        have zeros there.</li>
-      <li><b>Runs for 30 days,</b> unless <code>runs.keep</code> says otherwise (at least 1d). The agent deletes older
-        ones by itself, and the job log names them. It keeps each job's last run, the one that is going on, and one that
-        blocks the agent.</li>
-      <li>The limit doesn't work while the agent is down. On a file system that can't free the middle of a file, such as an
-        old NFS, it works once the run has ended.</li>
-    </ul>
-  </div>
-
-  <div class="sub" id="metrics">
-    <h3>Metrics and alerts</h3>
-    <p>Prometheus scrapes each agent and the Upkeep server, each on its own machine, so an alert about a machine also comes while the
-      Upkeep server is down. The packages bring all of it, and nothing answers until you say so:</p>
-<pre><code>$ sudo systemctl enable --now upkeep-metrics.socket         <span class="c"># on each agent's machine</span>
-$ sudo systemctl enable --now upkeep-server-metrics.socket  <span class="c"># on the server's machine</span></code></pre>
-    <p>The agent's metrics are then at <code>http://127.0.0.1:9138/metrics</code>, and the server's at
-      <code>http://127.0.0.1:9139/metrics</code>, for the machine itself alone. For a Prometheus on another machine:</p>
-    <ol>
-      <li>Give the socket another address, with <code>sudo systemctl edit upkeep-metrics.socket</code>. The empty line takes the first
-        one away. The last two are optional: they have systemd turn away everybody but this machine and your Prometheus.
-<pre><code>[Socket]
-ListenStream=
-ListenStream=9138
-IPAddressDeny=any
-IPAddressAllow=localhost 192.0.2.10</code></pre>
-        Then <code>sudo systemctl restart upkeep-metrics.socket</code>. The server's works the same way. If another program has the port,
-        <code>enable --now</code> says only that a job failed: take another number here and in Prometheus's targets.</li>
-      <li>Open the port in the firewall, to Prometheus alone. <b>The firewall is what counts:</b> there is no sign-in and no encryption, and
-        systemd leaves <code>IPAddressDeny=</code> out where the kernel can't do it, as in some containers. So see from a third machine that
-        <code>curl</code> gets no answer. Whoever gets through can read them all, and with very many connections keep Prometheus from them. If the network between them isn't trusted, leave the address as it is, and put a proxy with TLS in front.</li>
-      <li>Tell Prometheus. The alerts need these two names of jobs:
-<pre><code>scrape_configs:
-  - job_name: upkeep-agent
-    static_configs:
-      - targets: ['ldap01.infra.example.com:9138', 'ldap02.infra.example.com:9138']
-  - job_name: upkeep-server
-    static_configs:
-      - targets: ['upkeep01.infra.example.com:9139']</code></pre></li>
-    </ol>
-    <p><code>sudo upkeep status</code> and <code>check-config</code> say where the metrics are, and whom systemd was told to let in. They have names,
-      versions, times and states in them, and no reasons, output or people. What answers is a small program with a user of its own, which can
-      read the metrics and nothing else on the machine, and can't connect to anything. What Prometheus gets says what is wrong:</p>
-    <div class="tw"><table>
-      <tr><th>Prometheus gets</th><th>So</th></tr>
-      <tr><td><code>upkeep_agent_up 1</code>, and the rest</td><td>The agent runs. It writes its metrics after each event of a run, and every 30 seconds</td></tr>
-      <tr><td><code>upkeep_agent_up 0</code>, and nothing else</td><td>The agent hasn't written them for 90 seconds: it has stopped, or can't. Old ones are never shown. The server's is <code>upkeep_server_up</code></td></tr>
-      <tr><td>Connection refused</td><td>The machine is up, and the socket isn't enabled, has another address, or failed: <code>sudo upkeep status</code> says which, or on the server's machine <code>sudo upkeep-server check-config</code></td></tr>
-      <tr><td>No answer</td><td>The machine is off, a firewall is in the way, or what answers can't start: then the same two commands say so</td></tr>
-      <tr><td>Something else</td><td>Another program has the port. Give the socket another number, as in step 1</td></tr>
-    </table></div>
-    <p>The alerts are Prometheus rules, in <code>/usr/share/doc/upkeep-server/alerts.yml</code> on the server's machine, and
-      <a href="https://github.com/kabsdk/upkeep/blob/main/monitoring/alerts.yml">in the source</a>. Take the one of the release that the agents and the server have. Load them with <code>rule_files</code>, and change their numbers there. They need Prometheus 2.42 or later. A job's
-      label is <code>upkeep_job</code>, as Prometheus keeps <code>job</code> for its own.</p>
-    <div class="tw"><table>
-      <tr><th>Alert</th><th>When</th><th>Then</th></tr>
-      <tr><td><code>UpkeepServerDown</code></td><td>No agent has been connected to the server for 10 minutes</td><td>Runs that need the lease are deferred. On the server: <code>systemctl status upkeep-server</code></td></tr>
-      <tr><td><code>UpkeepServerStopped</code></td><td>The server has stopped writing its metrics for more than 5 minutes</td><td><code>systemctl status upkeep-server</code>. Stopped for good: <code>sudo systemctl disable --now upkeep-server-metrics.socket</code>, and take it out of Prometheus's targets</td></tr>
-      <tr><td><code>UpkeepServerMetricsMissing</code></td><td>The server's agents say its name, but it isn't among the targets of Prometheus's job <code>upkeep-server</code>, or has given it no metrics for 14 days</td><td>Enable <code>upkeep-server-metrics.socket</code> there, and add it to that job</td></tr>
-      <tr><td><code>UpkeepAgentMetricsMissing</code></td><td>An agent is in the server's list, but it isn't among the targets of Prometheus's job <code>upkeep-agent</code>, or has given it no metrics for 14 days</td><td>Enable <code>upkeep-metrics.socket</code> there, and add it to that job. If the machine is gone for good, take it out of <code>agents</code> in <code>server.yaml</code></td></tr>
-      <tr><td><code>UpkeepNotScraped</code></td><td>Nothing of Upkeep's has answered Prometheus on a machine for 20 minutes</td><td>Refused: <code>systemctl status upkeep-metrics.socket</code> there, or the server's. No answer: the machine is off, a firewall is in the way, or <code>upkeep-metrics.service</code> can't start. Another error, or none: another program has the port</td></tr>
-      <tr><td><code>UpkeepAgentNotConnected</code></td><td>An agent has been cut off for 10 minutes, while others are connected</td><td>On the machine: <code>sudo upkeep status</code></td></tr>
-      <tr><td><code>UpkeepConnectionUnsteady</code></td><td>An agent was cut off more than 10 times in an hour</td><td>A copy of the machine may have its name and certificate. On the server, <code>journalctl -u upkeep-server</code> says where each stream comes from. If every agent alerts, the server keeps restarting</td></tr>
-      <tr><td><code>UpkeepAgentStopped</code></td><td>The agent has stopped writing its metrics for more than 5 minutes</td><td><code>systemctl status upkeep-agent</code></td></tr>
-      <tr><td><code>UpkeepStepStuck</code></td><td>A step has run 30 minutes longer than its <code>timeout</code> and <code>retry</code> allow</td><td><code>sudo upkeep status</code></td></tr>
-      <tr><td><code>UpkeepBlocked</code></td><td>The agent is blocked. This stays for 3 days when the machine says nothing any more, as it may be down, or for an hour after you took it out of Prometheus's targets</td><td><code>sudo upkeep status</code> says by which run, and why. Look at the machine, do what is left, then <code>sudo upkeep unblock</code></td></tr>
-      <tr><td><code>UpkeepScheduleBlocked</code></td><td>A schedule's job failed on an agent, so the schedule starts no run. One alert for each agent. It stays as <code>UpkeepBlocked</code> does when the server says nothing any more</td><td><code>upkeepctl schedules</code> says in which run, and why. Repair, then run the job on that agent, or <code>upkeepctl schedule resume NAME --anyway --reason TEXT</code></td></tr>
-      <tr><td><code>UpkeepNoSuccess</code></td><td>A job hasn't succeeded or had nothing to do for 14 days. A run that waits for a reboot doesn't count, nor does an unblock</td><td>Its last run, in <code>sudo upkeep status</code>. The next success ends the alert</td></tr>
-      <tr><td><code>UpkeepMembersDisagree</code></td><td>A group's members have had different group blocks for 15 minutes</td><td>No member goes down. The alert names each member and its hash. <code>sudo upkeep status</code> says when an agent doesn't use its new config yet</td></tr>
-      <tr><td><code>UpkeepLeaseHeldLong</code></td><td>A member has had the lease for 4 hours</td><td>If root took it: <code>sudo upkeep lease release</code> once the machine is well</td></tr>
-      <tr><td><code>UpkeepLeaseNotedLong</code></td><td>Members have waited 4 hours to hear that a lease is over, and the member that had it doesn't say that it has it. One alert for each lease</td><td>Nobody else gets the lease meanwhile. <code>sudo upkeep lease</code> on that member. If it is gone for good: <code>sudo upkeep lease forget</code> with its name on each machine that said yes, then take it out of <code>members</code></td></tr>
-      <tr><td><code>UpkeepCertificateExpires</code></td><td>A certificate of the agent or the server expires within 30 days, the people port's within 14, or the CA's within 180</td><td>Renew it, and restart the agent or the server. Nothing renews the CA's: <a href="#replace-ca">replace it</a>. That alert ends on a machine once it has the new CA too</td></tr>
-    </table></div>
-    <p class="muted">For a job that runs less
-      often than every 14 days, copy <code>UpkeepNoSuccess</code> with a number of its own, as the file says. A job that no
-      schedule runs, or whose schedule is paused, fires it 14 days after its last run.</p>
-  </div>
-  <div class="sub" id="api">
-    <h3>The API</h3>
-    <p>The page and <code>upkeepctl</code> use the same API, and so can a script of yours. It is JSON over HTTPS on the people port, under
-      <code>/api/v1</code>. Give it an <a href="#upkeepctl">API token</a>, and a reason with everything that changes something, as one
-      line of text of at most 1024 bytes:</p>
-<pre><code>$ auth() { printf 'Authorization: Bearer %s\n' "$(cat ~/.config/upkeep/token)"; }
-$ auth | curl -H @- https://upkeep.example.com/api/v1/agents
-$ auth | curl -H @- -H "Content-Type: application/json" \
-    -d '{"reason": "new kernel"}' https://upkeep.example.com/api/v1/agents/ldap01.infra.example.com/jobs/patch/run
-{"run":"patch-15"}</code></pre>
-    <p><code>curl</code> reads the token from its input here (from version 7.55 on). Don't write it among its arguments: every user of
-      the machine can read those while it runs. Without <code>people.tls</code>, use the server's own <code>name</code> in the address, and add <code>--cacert ca.pem</code> with the Upkeep CA's certificate. Times are Unix milliseconds. An error has a status and
-      <code>{"error": "..."}</code>, in words that say what to do. A 429 says that
-      nothing was done, as one token may ask for 300 changes at once and then 120 a minute, and on one agent for 20 runs and aborts at once and then 10 a
-      minute. Below, <code>A</code> is an agent, <code>S</code> a schedule.</p>
-    <div class="tw"><table>
-      <tr><th>To look, as a viewer</th><th></th></tr>
-      <tr><td><code>GET /me</code></td><td>Who you are, your role, and whether you can change anything</td></tr>
-      <tr><td><code>GET /server</code></td><td>The server: version, since when, time zone, certificates</td></tr>
-      <tr><td><code>GET /agents</code></td><td>Every agent: its status, what runs, its last run and its next</td></tr>
-      <tr><td><code>GET /agents/A/config</code></td><td>Its config, as the agent last said</td></tr>
-      <tr><td><code>GET /agents/A/facts</code>, <code>/facts</code></td><td>The latest facts of one agent's jobs, or of all agents'</td></tr>
-      <tr><td><code>GET /agents/A/runs</code>, <code>/runs</code></td><td>The latest runs of one agent, also with <code>?job=NAME</code>, or of all</td></tr>
-      <tr><td><code>GET /agents/A/runs/RUN/messages</code></td><td>A run's output, one JSON object a line. <code>?follow=1</code> goes on until the run ends, and <code>?from=N</code> starts at message N</td></tr>
-      <tr><td><code>GET /agents/A/runs/RUN/facts</code></td><td>What it reported, before the change and after</td></tr>
-      <tr><td><code>GET /groups</code></td><td>The groups and their members</td></tr>
-      <tr><td><code>GET /schedules</code>, <code>/schedules/changes</code></td><td>The schedules with their revision, and who changed them</td></tr>
-      <tr><td><code>GET /schedules/S/runs</code>, <code>/schedules/S/runs/N</code></td><td>A schedule's runs, or one with each agent's turn</td></tr>
-      <tr><td><code>GET /activity</code></td><td>What happened: runs, connections, alerts, and what people did</td></tr>
-      <tr><td><code>GET /find?q=TEXT</code></td><td>The latest runs with that text in their output</td></tr>
-      <tr><td><code>POST /schedules/check</code></td><td>What a change of the schedules would do, without making it</td></tr>
-    </table></div>
-    <div class="tw"><table>
-      <tr><th>To change something, as an operator</th><th></th></tr>
-      <tr><td><code>POST /agents/A/jobs/JOB/run</code></td><td>Run a job now. A 409 is the agent's refusal, with why</td></tr>
-      <tr><td><code>POST /agents/A/runs/RUN/abort</code></td><td>Abort a run</td></tr>
-      <tr><td><code>POST /agents/A/pause</code>, <code>/resume</code></td><td>Have the schedules skip the agent, or not any more</td></tr>
-      <tr><td><code>PUT /schedules</code></td><td>Send the whole document back, with the revision that you read. A 409 if somebody changed it since</td></tr>
-      <tr><td><code>POST /schedules/S/run</code>, <code>/pause</code>, <code>/resume</code>, <code>/resume-anyway</code></td><td>As the buttons of a schedule</td></tr>
-      <tr><td><code>POST /schedules/S/runs/N/stop</code>, <code>/stop-waiting</code></td><td>Stop a schedule's run, or wait no more for its agents</td></tr>
-      <tr><td><code>POST /agents/A/quarantine</code>, <code>/quarantine/end</code></td><td>As an admin: refuse the agent, or let it in again</td></tr>
-    </table></div>
-    <p>No request has a place for a command or a parameter: a job's name is all there is. What each request answers is in
-      <a href="https://github.com/kabsdk/upkeep/blob/main/docs/architecture.md">the spec</a>.</p>
-  </div>
 </section>
 
-<section class="chapter" id="agent">
+<section class="chapter" id="running">
   <div class="eyebrow">5</div>
-  <h2>Installing Upkeep</h2>
+  <h2 id="agent">Running Upkeep</h2>
+
   <div class="sub" id="need">
     <h3>What you need</h3>
     <ul>
@@ -887,41 +753,51 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
       <a href="#metrics">alerts</a> and <a href="#backup">the server's backup</a>.</p>
   </div>
 
-  <p>Upkeep comes as four packages, <code>.rpm</code> for AlmaLinux and RHEL and <code>.deb</code> for Debian and Ubuntu. Those of <a href="https://github.com/kabsdk/upkeep/releases/latest">the latest release</a> are for
-    x86-64, and aren't signed. To make them yourself, as for another kind of processor, run <code>make packages</code> on such a machine, in a checkout of
-    <a href="https://github.com/kabsdk/upkeep">the source</a>, with git and Go 1.26: they are in <code>bin/packages/</code>. Copy each to its machines. What you write yourself are files: a config for
-    each machine, its certificates and the jobs' scripts. Whatever writes the rest of a machine can write them, or a
-    person with an editor. Nobody adds an agent from the UI.</p>
-  <div class="tw"><table>
-    <tr><th>Package</th><th>Where</th><th>What</th></tr>
-    <tr><td><code>upkeep-agent</code></td><td>Every machine, also the server's if it runs jobs</td><td>The agent, the command <code>upkeep</code> and <code>upkeep-connect</code>, with their services</td></tr>
-    <tr><td><code>upkeep-server</code></td><td>The one Upkeep server</td><td>The server, with its service</td></tr>
-    <tr><td><code>upkeepctl</code></td><td>Where you work</td><td>The command for people, which asks the server</td></tr>
-    <tr><td><code>upkeep-ca</code></td><td>Where the CA's key is kept, never on the Upkeep server</td><td>The CA</td></tr>
-  </table></div>
-  <ul>
-    <li><b>Installing starts nothing,</b> on any distribution: first come the config and the certificates.</li>
-    <li><b>Upgrading restarts what runs.</b> A job that is running carries on, so the job that patches a machine can
-      upgrade its agent too, if the packages are in a repository that the machine uses. Upgrade the server first: a newer
-      agent with an older server works, but the server may not show all of its state. Whoever watches with <code>sudo upkeep run</code> is cut
-      off then, with exit 2: <code>sudo upkeep watch</code> shows the rest. The metrics' ports stay open, so that nobody else can take them. So a
-      change in the units of their sockets counts from the next boot, or after <code>sudo systemctl restart upkeep-metrics.socket</code>, but another address at once.</li>
-    <li id="older"><b>Going back to an older agent</b> works only while no job runs, the agent isn't blocked and the machine doesn't have the lease:
-      <code>sudo upkeep status</code> and <code>sudo upkeep lease</code> say so. Stop the agent, delete <code>/var/lib/upkeep/agent.json</code>,
-      install the older version and start it: it finds out the rest from its runs. Never delete <code>lease.json</code> for this. <code>apt install -y</code> also needs
-      <code>--allow-downgrades</code>. Before you go back to 0.1.0, run <code>sudo systemctl disable --now upkeep-metrics.socket</code>: it has no metrics for it.</li>
-    <li><b>A config that the new version can't use</b> doesn't fail the package, nor does anything else that keeps
-      it from running. The package says what is wrong, though <code>dnf -q</code> hides that, and the agent shows as lost. It starts by itself once the file is repaired.</li>
-    <li><b>Removing keeps</b> <code>/etc/upkeep</code>, <code>/var/lib/upkeep</code>, <code>/var/lib/upkeep-server</code>
-      and the users, also with <code>apt purge</code>: they hold the machine's keys, and whether it is blocked and who has
-      its group's lease. In the middle of
-      a run, while the machine has its group's lease, or if systemd doesn't say whether a job's command runs, the agent can't be removed, and
-      the package says what to do. If it has to go all the same, stop the agent first. While a job's command runs, that isn't enough:
-      wait for it, or run <code>sudo upkeep abort</code> before you stop the agent. For a machine that goes for good, see <a href="#retire">Retiring a machine</a>.</li>
-    <li><b>Units that you installed by hand,</b> <code>/etc/systemd/system/upkeep-*.service</code>, are used in place of
-      the packages', and stay as they are when Upkeep is upgraded. Remove them, then
-      <code>sudo systemctl daemon-reload</code>, and restart the services.</li>
-  </ul>
+  <div class="sub" id="packages">
+    <h3>The packages</h3>
+    <p>Upkeep comes as four packages, <code>.rpm</code> for AlmaLinux and RHEL and <code>.deb</code> for Debian and Ubuntu. Those of <a href="https://github.com/kabsdk/upkeep/releases/latest">the latest release</a> are for
+      x86-64, and aren't signed. To make them yourself, as for another kind of processor, run <code>make packages</code> on such a machine, in a checkout of
+      <a href="https://github.com/kabsdk/upkeep">the source</a>, with git and Go 1.26: they are in <code>bin/packages/</code>. Copy each to its machines. What you write yourself are files: a config for
+      each machine, its certificates and the jobs' scripts. Whatever writes the rest of a machine can write them, or a
+      person with an editor. Nobody adds an agent from the UI.</p>
+    <div class="tw"><table>
+      <tr><th>Package</th><th>Where</th><th>What</th></tr>
+      <tr><td><code>upkeep-agent</code></td><td>Every machine, also the server's if it runs jobs</td><td>The agent, the command <code>upkeep</code> and <code>upkeep-connect</code>, with their services</td></tr>
+      <tr><td><code>upkeep-server</code></td><td>The one Upkeep server</td><td>The server, with its service</td></tr>
+      <tr><td><code>upkeepctl</code></td><td>Where you work</td><td>The command for people, which asks the server</td></tr>
+      <tr><td><code>upkeep-ca</code></td><td>Where the CA's key is kept, never on the Upkeep server</td><td>The CA</td></tr>
+    </table></div>
+  </div>
+
+  <div class="sub" id="server">
+    <h3>The server</h3>
+    <p>There is one Upkeep server. It runs as the service <code>upkeep-server</code>, as the system user
+      <code>upkeep-server</code>, and listens on port 8443 for the agents. Open that port to them alone: the server takes
+      nobody else, but whoever reaches the port and opens hundreds of connections a second can still keep agents out. The package
+      <code>upkeep-server</code> has the program, its service and its user. You write
+      <code>/etc/upkeep/server.yaml</code>, root's, mode 0644:</p>
+<pre><code>version: 1
+name: upkeep01.infra.example.com
+agents:
+  - ldap01.infra.example.com
+  - ldap02.infra.example.com</code></pre>
+    <p>The file's other keys are under <a href="#server-config">The server's config</a>.</p>
+    <p>The server takes no agent that isn't in that list, also not one with a good certificate. Restart it when an agent
+      is added or taken out, and when its config, certificate or key changed. It reads the CA and the
+      CRL again by itself when its files change, and ends the stream of an agent that the CRL revokes.</p>
+    <p>It makes its key itself, readable by its own user alone, and gets its certificate, the CA and the CRL as an agent
+      does:</p>
+<pre><code>upkeep01$ sudo dnf install ./upkeep-server-*.rpm
+upkeep01$ sudo upkeep-server check-config
+upkeep01$ sudo upkeep-server certificates --requests &gt;upkeep01.json
+$ upkeep-ca sign upkeep-ca upkeep01.infra.example.com --server --key ~/upkeep-ca.key &lt;upkeep01.json &gt;upkeep01.signed
+upkeep01$ sudo upkeep-server certificates --install &lt;upkeep01.signed
+upkeep01$ sudo systemctl enable --now upkeep-server</code></pre>
+    <p><code>sudo upkeep-server check-config</code> checks its config and files, also whether its user can read them,
+      and <code>sudo upkeep-server certificates</code> says until when its certificate is good. Restart it when
+      <code>--install</code> says that it installed its certificate.</p>
+    <p>Its metrics, for Prometheus, are off until you enable <code>upkeep-server-metrics.socket</code>: see <a href="#metrics">Metrics and alerts</a>.</p>
+  </div>
 
   <div class="sub" id="install">
     <h3>On each machine</h3>
@@ -959,6 +835,62 @@ $ sudo systemctl enable --now upkeep-agent</code></pre>
     <p class="warn">YAML 1.1, which many tools write, reads <code>22:00</code> as the number 1320, <code>0755</code> as
       493 and <code>on</code> as true. Quote such arguments and names. The agent refuses a name, or a part of a command,
       that isn't text, and names it.</p>
+  </div>
+
+  <div class="sub" id="server-agent">
+    <h3>The server's machine as an agent</h3>
+    <p>The server's machine can be an agent too, with jobs of its own, such as its patch, as a single: add its name to <code>agents</code>. Its agent has the
+      server's name, so that revoking the name revokes both. A machine restored from a backup has the backup's programs,
+      config and CRL: write them again once it is back. A server that somebody broke into is revoked like an agent; the
+      agents get the new CRL and take that machine as the server no more. Whoever else checks the server by the Upkeep CA has to be told:</p>
+    <ul>
+      <li><code>upkeepctl</code> needs the new <code>crl.pem</code> beside its <code>ca.pem</code>, in <code>~/.config/upkeep</code>, on every
+        machine where it is used. Without that file it still trusts the old certificate.</li>
+      <li><code>curl</code> needs <code>--crlfile crl.pem</code> with its <code>--cacert</code>.</li>
+      <li>Browsers don't look at the CRL, and a proxy may not. If yours trust the Upkeep CA, <a href="#replace-ca">replace the CA</a> as well.</li>
+    </ul>
+  </div>
+
+  <div class="sub" id="retire">
+    <h3>Retiring a machine</h3>
+    <p>For a machine that is sold, given away or used for something else. Its certificates are good for up to a year, and removing the
+      package keeps its keys.</p>
+    <ol>
+      <li>Take it out of the schedules, and <a href="#groups">out of its group</a> while no member has the lease.</li>
+      <li>On the machine itself, remove the package. Then delete
+        <code>/etc/upkeep</code> and <code>/var/lib/upkeep</code>.</li>
+      <li>Take it out of Prometheus's targets, or <code>UpkeepNotScraped</code> rings after 20 minutes. And take it out of <code>agents</code> in
+        <code>server.yaml</code>, and restart the server, or <code>UpkeepAgentMetricsMissing</code> rings a day later.</li>
+      <li><code>upkeep-ca revoke upkeep-ca MACHINE --key FILE</code>, commit the folder, and run the three steps of
+        <a href="#certificates">Certificates</a> on every other machine, which gives it the new CRL, and restart its agent. <a href="#server-crl">The server needs it too</a>.</li>
+    </ol>
+  </div>
+
+  <div class="sub" id="upgrades">
+    <h3>Upgrading, going back and removing</h3>
+    <ul>
+      <li><b>Installing starts nothing,</b> on any distribution: first come the config and the certificates.</li>
+      <li><b>Upgrading restarts what runs.</b> A job that is running carries on, so the job that patches a machine can
+        upgrade its agent too, if the packages are in a repository that the machine uses. Upgrade the server first: a newer
+        agent with an older server works, but the server may not show all of its state. Whoever watches with <code>sudo upkeep run</code> is cut
+        off then, with exit 2: <code>sudo upkeep watch</code> shows the rest. The metrics' ports stay open, so that nobody else can take them. So a
+        change in the units of their sockets counts from the next boot, or after <code>sudo systemctl restart upkeep-metrics.socket</code>, but another address at once.</li>
+      <li id="older"><b>Going back to an older agent</b> works only while no job runs, the agent isn't blocked and the machine doesn't have the lease:
+        <code>sudo upkeep status</code> and <code>sudo upkeep lease</code> say so. Stop the agent, delete <code>/var/lib/upkeep/agent.json</code>,
+        install the older version and start it: it finds out the rest from its runs. Never delete <code>lease.json</code> for this. <code>apt install -y</code> also needs
+        <code>--allow-downgrades</code>. Before you go back to 0.1.0, run <code>sudo systemctl disable --now upkeep-metrics.socket</code>: it has no metrics for it.</li>
+      <li><b>A config that the new version can't use</b> doesn't fail the package, nor does anything else that keeps
+        it from running. The package says what is wrong, though <code>dnf -q</code> hides that, and the agent shows as lost. It starts by itself once the file is repaired.</li>
+      <li><b>Removing keeps</b> <code>/etc/upkeep</code>, <code>/var/lib/upkeep</code>, <code>/var/lib/upkeep-server</code>
+        and the users, also with <code>apt purge</code>: they hold the machine's keys, and whether it is blocked and who has
+        its group's lease. In the middle of
+        a run, while the machine has its group's lease, or if systemd doesn't say whether a job's command runs, the agent can't be removed, and
+        the package says what to do. If it has to go all the same, stop the agent first. While a job's command runs, that isn't enough:
+        wait for it, or run <code>sudo upkeep abort</code> before you stop the agent. For a machine that goes for good, see <a href="#retire">Retiring a machine</a>.</li>
+      <li><b>Units that you installed by hand,</b> <code>/etc/systemd/system/upkeep-*.service</code>, are used in place of
+        the packages', and stay as they are when Upkeep is upgraded. Remove them, then
+        <code>sudo systemctl daemon-reload</code>, and restart the services.</li>
+    </ul>
   </div>
 
   <div class="sub" id="certificates">
@@ -1040,278 +972,6 @@ ldap01$ sudo systemctl restart upkeep-agent</code></pre>
       the schedules first and do all of it in one go.</p>
   </div>
 
-  <div class="sub" id="retire">
-    <h3>Retiring a machine</h3>
-    <p>For a machine that is sold, given away or used for something else. Its certificates are good for up to a year, and removing the
-      package keeps its keys.</p>
-    <ol>
-      <li>Take it out of the schedules, and <a href="#groups">out of its group</a> while no member has the lease.</li>
-      <li>On the machine itself, remove the package. Then delete
-        <code>/etc/upkeep</code> and <code>/var/lib/upkeep</code>.</li>
-      <li>Take it out of Prometheus's targets, or <code>UpkeepNotScraped</code> rings after 20 minutes. And take it out of <code>agents</code> in
-        <code>server.yaml</code>, and restart the server, or <code>UpkeepAgentMetricsMissing</code> rings a day later.</li>
-      <li><code>upkeep-ca revoke upkeep-ca MACHINE --key FILE</code>, commit the folder, and run the three steps of
-        <a href="#certificates">Certificates</a> on every other machine, which gives it the new CRL, and restart its agent. <a href="#server-crl">The server needs it too</a>.</li>
-    </ol>
-  </div>
-
-  <div class="sub" id="config">
-    <h3>The agent's config</h3>
-    <p><code>/etc/upkeep/agent.yaml</code> holds the agent's name, the server it dials, its jobs, its group and its
-      reboot limit. The complete file, with every key and its default, is
-      <code>/usr/share/doc/upkeep-agent/agent.yaml</code>, and <a href="https://github.com/kabsdk/upkeep/blob/main/docs/agent.yaml">in the source</a>. A small one, for a
-      machine alone:</p>
-<pre><code>version: 1
-agent_name: web01.infra.example.com
-upkeep_server:
-  name: upkeep01.infra.example.com     <span class="c"># as in its certificate</span>
-jobs:
-  find-updates:                        <span class="c"># changes nothing: try this one first</span>
-    steps:
-      - name: list-updates
-        run: [/usr/bin/dnf, --quiet, updateinfo, list]
-        timeout: 5m
-  patch:
-    steps:
-      - name: patch
-        lease: true
-        run: [/usr/libexec/upkeep/jobs/dnf-patch]
-        timeout: 1h
-      - name: reboot
-        lease: true
-        reboot: if_requested
-      - name: post-check
-        lease: true
-        run: [/usr/bin/systemctl, is-active, nginx.service]
-        timeout: 2m
-        retry: {every: 30s, for: 1h}</code></pre>
-    <p>It is read strictly:</p>
-    <ul>
-      <li><b>Refused:</b> an unknown or duplicate key, a key with no value, a second YAML document, a YAML tag such as
-        <code>!secret</code> or <code>!!binary</code>, a value that doesn't parse, a command written as a string, a step that does nothing or has another
-        step's name, a reboot without the lease, a step without the lease between two that have it, an
-        <code>undo</code> that isn't a later step, <code>{peer}</code> outside the peer checks, a group this agent
-        isn't in, and one file for both keys.</li>
-      <li><b>Files:</b> a command's program, and every directory above it, must be root's and writable by root only.
-        Symbolic links are followed as the kernel follows them, and checked the same way. A script's <code>#!</code>
-        interpreter is checked too, and a file that the line gives it; for <code>#!/usr/bin/env name</code>, so is the program env finds, and every
-        directory env looks in before it. The certificates must be root's, and both keys readable by root only. Where
-        the agent writes as root, <code>/var/lib/upkeep</code> and its socket, every directory that exists must be root's and
-        writable by root only, and a file already there must be a regular file or a socket, never a link. Every
-        directory on the commands' <code>PATH</code> must be root's alone too, since scripts run programs by name, and
-        so must <code>/root</code>, their <code>HOME</code>.</li>
-      <li><b>Programs that run another one</b> can't be a command's program: a shell, an interpreter such as
-        <code>python3</code>, or <code>env</code>, <code>nice</code> or <code>sudo</code>. The agent couldn't check
-        what they run. Give the script's own path: its <code>#!</code> line says what runs it.</li>
-      <li><b>Warnings,</b> which don't stop the agent: a certificate that isn't there yet, has expired or expires within
-        30 days, or is for another name or use, a CA or CRL that isn't there or can't be used, a second CA without its CRL, and
-        the same key in both key files. Each says what it means until it is repaired: no connection, or no lease for the group. Also
-        a directory above the installed config that others can write, and an argument that is a
-        program, which may have been meant as a second command. Also an argument that is a file which others than root can write or
-        replace: if the program runs it, they decide what runs as root. If it is only data, leave it. Also what looks like a forgotten
-        <code>lease: true</code> or <code>retry</code>: add it, or write <code>lease: false</code> on the step. And a step
-        with <code>retry</code> whose <code>timeout</code> is so long that one try that hangs is its only one. And a group
-        without a <code>peer_check</code>, or with one that has no <code>{peer}</code> and so checks no member. And no user
-        <code>upkeep-connect</code>, or no user or group <code>upkeep-metrics</code>.</li>
-    </ul>
-    <div class="tw"><table>
-      <tr><th>Key</th><th>Default</th><th>Meaning</th></tr>
-      <tr><td><code>version</code></td><td></td><td>1</td></tr>
-      <tr><td><code>agent_name</code></td><td></td><td>The machine's full name, as in its certificates and in the server's list</td></tr>
-      <tr><td><code>upkeep_server</code></td><td>port 8443 of its name</td><td><code>name</code>, as in the server's certificate, and <code>address</code>, host and port, if the agent has to dial another one</td></tr>
-      <tr><td><code>group</code></td><td>none</td><td><code>name</code>, <code>members</code>, <code>peer_check</code> and <code>shared_check</code>: see <a href="#groups">Groups and leases</a></td></tr>
-      <tr><td><code>jobs.&lt;name&gt;.remote</code></td><td>true</td><td>false: only root can start the job, on the machine. The Upkeep server can't</td></tr>
-      <tr><td><code>jobs.&lt;name&gt;.remote_limit</code></td><td>ten an hour</td><td><code>window</code> and <code>min_interval</code>: <a href="#remote-limit">when the Upkeep server may start the job</a>. Ten an hour always holds: for the jobs that need the lease together, and for each other job</td></tr>
-      <tr><td><code>jobs.&lt;name&gt;.steps</code></td><td></td><td>The job's <a href="#steps">steps</a>, in order</td></tr>
-      <tr><td><code>check_timeout</code></td><td>2m</td><td>The timeout of each of the group's peer and shared checks</td></tr>
-      <tr><td><code>reboot_limit</code></td><td>2h, none, 15m</td><td><code>min_uptime</code>: no reboot sooner after the last boot; 0 for none. <code>window</code>, such as <code>"02:00-05:00"</code>: no reboot outside it, in the machine's local time. <code>boot_timeout</code>: how long a reboot may take. See <a href="#reboots">Reboots</a></td></tr>
-      <tr><td><code>runs</code></td><td>30d, 5MB</td><td><code>keep</code> and <code>max_output</code>: how long the agent keeps a run, and how much of its output. See <a href="#kept">What the agent keeps</a></td></tr>
-    </table></div>
-    <p>The agent keeps its own files in <code>/var/lib/upkeep</code> on every machine: each run's output, and whether it is
-      blocked. To have them on another disk, mount it there. On a machine that has run jobs, stop the agent and copy the
-      files to the disk first: with an empty directory, it doesn't know that it is blocked.</p>
-    <p class="muted">Lengths of time are written 30s, 15m, 2h or 30d; sizes 512KB, 5MB or 1GB. The agent's job log,
-      every job it ran and who asked, is in the systemd journal: <code>journalctl -t upkeep-agent _UID=0</code>. The agent reads its
-      config when it starts: after a change by hand, <code>upkeep-agent check-config &amp;&amp; systemctl restart
-      upkeep-agent</code>.</p>
-  </div>
-
-  <div class="sub" id="check-config">
-    <h3>check-config</h3>
-    <p><code>upkeep-agent check-config</code> checks <code>/etc/upkeep/agent.yaml</code>, or the file given; run it as
-      root. <code>check-config -</code> reads it from stdin. It exits 0 when the agent can use the config, 1 when it
-      can't, and 2 when it couldn't read the file. Every problem names the field, what is wrong and what is
-      expected:</p>
-<pre><code>$ sudo upkeep-agent check-config
-/etc/upkeep/agent.yaml: ok
-  agent   ldap01.infra.example.com
-  server  upkeep01.infra.example.com at upkeep01.infra.example.com:8443
-  group   ldap: ldap01.infra.example.com, ldap02.infra.example.com; hash 3f2a9c0b1d4e
-  jobs    find-updates  list-updates; never with the lease; the Upkeep server may start it at any time, at most 10 times an hour
-          patch         pre-check; with the lease: patch, reboot (if requested), post-check (until well for 1m); point of no return: patch; the Upkeep server may start it 22:00-06:00 at most every 16h
-          reboot        pre-check; with the lease: reboot, post-check (until well for 1m); point of no return: reboot; the Upkeep server may start it at any time, with at most 10 runs an hour on this machine
-  metrics on [::]:9138, for every address that a firewall lets through
-
-$ sudo upkeep-agent check-config
-/etc/upkeep/agent.yaml: 1 problem; the agent can't use it
-  jobs.patch.steps[patch]: unknown key leas; did you mean lease? (line 18)
-
-$ sudo upkeep-agent check-config
-/etc/upkeep/agent.yaml: 2 problems; the agent can't use it
-  jobs.patch.steps[reboot].lease: needs lease: true; a reboot takes the machine down
-  jobs.patch.steps[patch].run: /usr/libexec/upkeep/jobs/dnf-patch is writable by its group (mode 0775); it must be writable by its owner only</code></pre>
-    <p>The YAML is read first: a key it doesn't know, or a value of the wrong kind, is reported before what the values
-      mean.</p>
-    <p>Members of a group must show the same hash: it is how Upkeep finds a member whose group block differs.</p>
-  </div>
-
-  <div class="sub" id="server">
-    <h3>The server</h3>
-    <p>There is one Upkeep server. It runs as the service <code>upkeep-server</code>, as the system user
-      <code>upkeep-server</code>, and listens on port 8443 for the agents. Open that port to them alone: the server takes
-      nobody else, but whoever reaches the port and opens hundreds of connections a second can still keep agents out. The package
-      <code>upkeep-server</code> has the program, its service and its user. You write
-      <code>/etc/upkeep/server.yaml</code>, root's, mode 0644:</p>
-<pre><code>version: 1
-name: upkeep01.infra.example.com
-agents:
-  - ldap01.infra.example.com
-  - ldap02.infra.example.com</code></pre>
-    <div class="tw"><table>
-      <tr><th>Key</th><th>Default</th><th>Meaning</th></tr>
-      <tr><td><code>version</code></td><td></td><td>1</td></tr>
-      <tr><td><code>name</code></td><td></td><td>The server's full name, as in its certificate</td></tr>
-      <tr><td><code>agents</code></td><td></td><td>Who may connect, each by its <code>agent_name</code></td></tr>
-      <tr><td><code>listen</code></td><td>:8443</td><td>Where agents connect: an IP address, or none for all, and a port</td></tr>
-      <tr><td><code>tls</code></td><td>these files</td><td><code>cert</code>, <code>key</code>, <code>ca</code> and <code>crl</code>: <code>server.pem</code>, <code>server.key</code>, <code>ca.pem</code> and <code>crl.pem</code> in <code>/etc/upkeep/tls</code></td></tr>
-      <tr><td><code>people</code></td><td>none</td><td>Without it there is no page, no API and no <code>upkeepctl</code>. With it, give at least one of the next two, or nobody gets in</td></tr>
-      <tr><td><code>people.tokens</code></td><td>none</td><td>API tokens: <code>name</code>, <code>role</code>, <code>sha256</code> and <code>expires</code>. <code>upkeepctl token</code> <a href="#token">prints the lines</a></td></tr>
-      <tr><td><code>people.sign_in</code></td><td>none</td><td>The page's sign-in, as below</td></tr>
-      <tr><td><code>people.listen</code></td><td>:443</td><td>Where people connect</td></tr>
-      <tr><td><code>people.tls</code></td><td>the server's own</td><td><code>cert</code> and <code>key</code> that browsers can check</td></tr>
-    </table></div>
-    <p>The server takes no agent that isn't in that list, also not one with a good certificate. Restart it when an agent
-      is added or taken out, and when its config, certificate or key changed. It reads the CA and the
-      CRL again by itself when its files change, and ends the stream of an agent that the CRL revokes.</p>
-    <p>It makes its key itself, readable by its own user alone, and gets its certificate, the CA and the CRL as an agent
-      does:</p>
-<pre><code>upkeep01$ sudo dnf install ./upkeep-server-*.rpm
-upkeep01$ sudo upkeep-server check-config
-upkeep01$ sudo upkeep-server certificates --requests &gt;upkeep01.json
-$ upkeep-ca sign upkeep-ca upkeep01.infra.example.com --server --key ~/upkeep-ca.key &lt;upkeep01.json &gt;upkeep01.signed
-upkeep01$ sudo upkeep-server certificates --install &lt;upkeep01.signed
-upkeep01$ sudo systemctl enable --now upkeep-server</code></pre>
-    <p><code>sudo upkeep-server check-config</code> checks its config and files, also whether its user can read them,
-      and <code>sudo upkeep-server certificates</code> says until when its certificate is good. Restart it when
-      <code>--install</code> says that it installed its certificate.</p>
-    <p><b>The page.</b> People sign in to the server's page, such as <code>https://upkeep.example.com/</code>, at an
-      OIDC provider, such as Authelia or Keycloak. Register a client there with the redirect URI
-      <code>https://upkeep.example.com/sign-in/done</code>, the scopes <code>openid profile email groups</code>
-      and a secret. Put the secret in <code>/etc/upkeep/sign-in.secret</code>, the <code>upkeep-server</code> user's,
-      mode 0600, or in the file that <code>client_secret_file</code> names. An editor or <code>cp</code> would make a file that
-      everybody can read at first. This makes it right from the start, and then asks for the secret: end with Enter and Ctrl-D.</p>
-<pre><code>$ sudo install -m 0600 -o upkeep-server -g upkeep-server /dev/null /etc/upkeep/sign-in.secret
-$ sudo tee /etc/upkeep/sign-in.secret &gt;/dev/null</code></pre>
-    <p>Then say in <code>server.yaml</code> which groups give which role:</p>
-<pre><code>people:
-  tls:
-    cert: /etc/upkeep/people.pem
-    key: /etc/upkeep/people.key
-  sign_in:
-    issuer: https://auth.example.com
-    client_id: upkeep
-    url: https://upkeep.example.com
-    roles:
-      viewer: [staff]
-      operator: [ops]
-      admin: [sysadmins]</code></pre>
-    <p>A viewer can look, an operator can also run, abort and change schedules, and an admin can also quarantine an agent.</p>
-    <p><b>Give browsers a certificate that they can check.</b> Without <code>people.tls</code>, the people port shows
-      the server's own certificate, which browsers don't know. Don't add the Upkeep CA to a browser: it isn't limited to
-      some names, so its key could then sign for any site, your provider's sign-in page too. Put a certificate from
-      your organisation's web CA, for the page's own name, and its key in <code>people.tls</code>: the certificate
-      root's, mode 0644, the key the <code>upkeep-server</code> user's, mode 0600, both copied in place rather than
-      linked: <code>sudo install -m 0600 -o upkeep-server -g upkeep-server people.key /etc/upkeep/people.key</code>. The server reads them again within a minute of a change, and an expired one is shown until it is renewed,
-      with a warning and an alert, while the server serves agents all the same. Or put a proxy with that certificate in front, which checks the server's with
-      the Upkeep CA. If <code>upkeepctl</code> goes through it, it mustn't answer with a redirect, to a sign-in of its own for
-      example: <code>upkeepctl</code> doesn't follow one, as its token would go along. With <code>people.tls</code>, <code>upkeepctl</code> checks the port with the system's CAs: leave
-      <code>~/.config/upkeep/ca.pem</code> out, or it refuses the server and says so.</p>
-    <p>The server checks the provider's certificate with the system's CAs. <code>issuer</code> is the provider's
-      address exactly as it names itself, to the last slash. Every address that the provider names for itself has to be
-      <code>https</code> too: behind a proxy it may have to be told so. The groups are in the claim <code>groups</code>, unless
-      <code>groups_claim</code> names another. Somebody in none of the groups can't sign in, and the page says which
-      groups the provider said they are in. <code>check-config</code> and the server's log at start say whether people
-      can sign in. The page shows the agents, their jobs, facts and config, each run's output, live, the groups, the schedules
-      and what happened, with a search from everywhere (<code>/</code>), also in the output of old runs. Each agent's
-      config file is there as it is on the machine, for everybody who can sign in, so put no secret in it. A session lasts 12 hours, and a restarted server signs everybody out.</p>
-    <p>The role is read when somebody signs in, and a session keeps it. When the provider then gives the same person another role, or
-      none, at any sign-in or second factor, their other sessions end, <code>upkeepctl</code>'s too. So a change of somebody's groups
-      counts from their next sign-in. When you take somebody out of a group at the provider who mustn't change anything from now on, take
-      their API tokens out of <code>server.yaml</code>, and restart the server, outside your schedules' windows:
-      <code>sudo systemctl restart upkeep-server</code>.</p>
-    <p id="second-factor"><b>A second factor for changes.</b> The page has buttons to run and abort jobs, pause agents and change the
-      schedules, and for admins to quarantine an agent. They work once <code>server.yaml</code> says how your provider asks
-      for a second factor. Until then a session can only look, and changes are made with <code>upkeepctl</code> and an API
-      token.</p>
-<pre><code>people:
-  sign_in:
-    # as above, and:
-    second_factor:
-      client_id: upkeep-changes
-      # client_secret_file: /etc/upkeep/second-factor.secret
-      # acr: gold</code></pre>
-    <p>The first change in a session sends you to the provider once more, and back to where you were, where you say yes to
-      what you asked for. Whether the provider asks you anything then is its own decision. One that remembers that you signed in with
-      two factors sends you straight back, also after you signed out of the page, and when your sign-in to the page already had both
-      factors you aren't sent at all. So how long a second factor counts is set at your provider, and Upkeep takes its word for that,
-      as it does for who you are. Signing out of the page doesn't sign you out of the provider. The provider has to say in the
-      ID token that there was a second factor: <code>mfa</code> in <code>amr</code>, or in <code>acr</code> the value that you
-      give in <code>acr</code>, which the server also asks for.</p>
-    <ul>
-      <li><b>Your provider decides by client,</b> as Authelia does: register a second client with the same redirect URI, the same groups and scopes,
-        <code>openid profile email groups</code>, and a policy of two factors, name it in <code>client_id</code>, and put its secret in
-        <code>/etc/upkeep/second-factor.secret</code>, made the same way as <code>sign-in.secret</code> above, or in the file that
-        <code>client_secret_file</code> names.</li>
-      <li><b>Your provider goes by <code>acr_values</code>,</b> as Keycloak does with step-up: leave <code>client_id</code> out
-        and set <code>acr</code>.</li>
-      <li><b>Everybody already signs in with two factors:</b> write <code>second_factor: {}</code>.</li>
-    </ul>
-    <p>If the provider doesn't say it, the page tells you what it said instead, and nothing is changed.</p>
-    <p id="agent-status">Each agent has one status, the first that is true: <b>quarantined</b>, <b>lost</b>, or <i>never connected</i> until it has been once, or
-      <b>down</b> while it reboots, until its <code>boot_timeout</code> has passed; <b>blocked</b>, with the run and why; <b>config differs</b>, when a group's
-      members don't agree who is in it or what they check on each other, so that none of them gets the lease, or when the agent says it is in
-      a group that doesn't name it; <b>running</b>; <b>certificate expires</b>, within 30 days;
-      <b>reboot pending</b>; <b>paused</b>; <b>online</b>. The agent tells the server what only it knows, and the page and
-      <code>upkeepctl agents</code> show it beside the status, also who has a group's lease and what the others wait for;
-      for one that isn't connected, as it said last. When the server doesn't know what an agent says of itself, as from
-      an agent older than the server, its status is marked <i>own state unknown</i>. When it can't read an agent's runs, the status is
-      <b>runs unknown</b> instead of <i>online</i>, and the server's journal says why. If it says that the database is damaged,
-      <a href="#restore">put the last copy back</a>; if the disk is full or can't be read, repair that and restart the server.</p>
-    <p>Its metrics, for Prometheus, are off until you enable <code>upkeep-server-metrics.socket</code>: see <a href="#metrics">Metrics and alerts</a>.</p>
-    <p>The server's machine can be an agent too, with jobs of its own, such as its patch, as a single: add its name to <code>agents</code>. Its agent has the
-      server's name, so that revoking the name revokes both. A machine restored from a backup has the backup's programs,
-      config and CRL: write them again once it is back. A server that somebody broke into is revoked like an agent; the
-      agents get the new CRL and take that machine as the server no more. Whoever else checks the server by the Upkeep CA has to be told:</p>
-    <ul>
-      <li><code>upkeepctl</code> needs the new <code>crl.pem</code> beside its <code>ca.pem</code>, in <code>~/.config/upkeep</code>, on every
-        machine where it is used. Without that file it still trusts the old certificate.</li>
-      <li><code>curl</code> needs <code>--crlfile crl.pem</code> with its <code>--cacert</code>.</li>
-      <li>Browsers don't look at the CRL, and a proxy may not. If yours trust the Upkeep CA, <a href="#replace-ca">replace the CA</a> as well.</li>
-    </ul>
-    <p><b>The server's journal is the audit log:</b> who asked for what, and why. A name there, and in Activity, is always the same person's:
-      somebody whose name at your provider is another person's too is "ann (2222aaaa)", with the beginning of their ID there, and one called
-      <code>root</code> is "root (signed in)". When Activity says "the agent, which says: …", the server didn't ask for that run as far as it
-      knows, such as one from after the copy that you put back: look in its journal. Keep it on disk:
-      <a href="#journal">make <code>/var/log/journal</code></a> if it isn't there. And send it to another machine too, so that it isn't gone with this
-      one.</p>
-    <p>The journal keeps only so much, and the oldest lines go first: see how far back yours goes with
-      <code>journalctl --list-boots</code>, and give it more room with <code>SystemMaxUse=</code> in <code>journald.conf</code>. It also takes only so many
-      lines of a service at a time. So what was asked for and done is always written, and what
-      somebody outside can cause without end, such as refused requests, is written ten times a minute and then
-      counted. A line such as <code>the people port refused grafana 90 more requests, which aren't in the log one by one</code> is worth a look: a
-      script has the wrong role, or somebody is trying things.</p>
-  </div>
-
   <div class="sub" id="backup">
     <h3>Backing up the server</h3>
     <p>The schedules, who is paused or quarantined, and a year of runs with their output are in one database,
@@ -1364,11 +1024,101 @@ $ sudo upkeep-server restore /var/backups/upkeep.db</code></pre>
       <code>/var/lib/upkeep-server</code> somewhere else. If nothing at all is left there, it starts as a new server, and only its log says
       so: stop it, and put a copy back.</p>
   </div>
+
+  <div class="sub" id="metrics">
+    <h3>Metrics and alerts</h3>
+    <p>Prometheus scrapes each agent and the Upkeep server, each on its own machine, so an alert about a machine also comes while the
+      Upkeep server is down. The packages bring all of it, and nothing answers until you say so:</p>
+<pre><code>$ sudo systemctl enable --now upkeep-metrics.socket         <span class="c"># on each agent's machine</span>
+$ sudo systemctl enable --now upkeep-server-metrics.socket  <span class="c"># on the server's machine</span></code></pre>
+    <p>The agent's metrics are then at <code>http://127.0.0.1:9138/metrics</code>, and the server's at
+      <code>http://127.0.0.1:9139/metrics</code>, for the machine itself alone. For a Prometheus on another machine:</p>
+    <ol>
+      <li>Give the socket another address, with <code>sudo systemctl edit upkeep-metrics.socket</code>. The empty line takes the first
+        one away. The last two are optional: they have systemd turn away everybody but this machine and your Prometheus.
+<pre><code>[Socket]
+ListenStream=
+ListenStream=9138
+IPAddressDeny=any
+IPAddressAllow=localhost 192.0.2.10</code></pre>
+        Then <code>sudo systemctl restart upkeep-metrics.socket</code>. The server's works the same way. If another program has the port,
+        <code>enable --now</code> says only that a job failed: take another number here and in Prometheus's targets.</li>
+      <li>Open the port in the firewall, to Prometheus alone. <b>The firewall is what counts:</b> there is no sign-in and no encryption, and
+        systemd leaves <code>IPAddressDeny=</code> out where the kernel can't do it, as in some containers. So see from a third machine that
+        <code>curl</code> gets no answer. Whoever gets through can read them all, and with very many connections keep Prometheus from them. If the network between them isn't trusted, leave the address as it is, and put a proxy with TLS in front.</li>
+      <li>Tell Prometheus. The alerts need these two names of jobs:
+<pre><code>scrape_configs:
+  - job_name: upkeep-agent
+    static_configs:
+      - targets: ['ldap01.infra.example.com:9138', 'ldap02.infra.example.com:9138']
+  - job_name: upkeep-server
+    static_configs:
+      - targets: ['upkeep01.infra.example.com:9139']</code></pre></li>
+    </ol>
+    <p><code>sudo upkeep status</code> and <code>check-config</code> say where the metrics are, and whom systemd was told to let in. They have names,
+      versions, times and states in them, and no reasons, output or people. What answers is a small program with a user of its own, which can
+      read the metrics and nothing else on the machine, and can't connect to anything. What Prometheus gets says what is wrong:</p>
+    <div class="tw"><table>
+      <tr><th>Prometheus gets</th><th>So</th></tr>
+      <tr><td><code>upkeep_agent_up 1</code>, and the rest</td><td>The agent runs. It writes its metrics after each event of a run, and every 30 seconds</td></tr>
+      <tr><td><code>upkeep_agent_up 0</code>, and nothing else</td><td>The agent hasn't written them for 90 seconds: it has stopped, or can't. Old ones are never shown. The server's is <code>upkeep_server_up</code></td></tr>
+      <tr><td>Connection refused</td><td>The machine is up, and the socket isn't enabled, has another address, or failed: <code>sudo upkeep status</code> says which, or on the server's machine <code>sudo upkeep-server check-config</code></td></tr>
+      <tr><td>No answer</td><td>The machine is off, a firewall is in the way, or what answers can't start: then the same two commands say so</td></tr>
+      <tr><td>Something else</td><td>Another program has the port. Give the socket another number, as in step 1</td></tr>
+    </table></div>
+    <p>The alerts are Prometheus rules, in <code>/usr/share/doc/upkeep-server/alerts.yml</code> on the server's machine, and
+      <a href="https://github.com/kabsdk/upkeep/blob/main/monitoring/alerts.yml">in the source</a>. Take the one of the release that the agents and the server have. Load them with <code>rule_files</code>, and change their numbers there. They need Prometheus 2.42 or later. A job's
+      label is <code>upkeep_job</code>, as Prometheus keeps <code>job</code> for its own.</p>
+    <div class="tw"><table>
+      <tr><th>Alert</th><th>When</th><th>Then</th></tr>
+      <tr><td><code>UpkeepServerDown</code></td><td>No agent has been connected to the server for 10 minutes</td><td>Runs that need the lease are deferred. On the server: <code>systemctl status upkeep-server</code></td></tr>
+      <tr><td><code>UpkeepServerStopped</code></td><td>The server has stopped writing its metrics for more than 5 minutes</td><td><code>systemctl status upkeep-server</code>. Stopped for good: <code>sudo systemctl disable --now upkeep-server-metrics.socket</code>, and take it out of Prometheus's targets</td></tr>
+      <tr><td><code>UpkeepServerMetricsMissing</code></td><td>The server's agents say its name, but it isn't among the targets of Prometheus's job <code>upkeep-server</code>, or has given it no metrics for 14 days</td><td>Enable <code>upkeep-server-metrics.socket</code> there, and add it to that job</td></tr>
+      <tr><td><code>UpkeepAgentMetricsMissing</code></td><td>An agent is in the server's list, but it isn't among the targets of Prometheus's job <code>upkeep-agent</code>, or has given it no metrics for 14 days</td><td>Enable <code>upkeep-metrics.socket</code> there, and add it to that job. If the machine is gone for good, take it out of <code>agents</code> in <code>server.yaml</code></td></tr>
+      <tr><td><code>UpkeepNotScraped</code></td><td>Nothing of Upkeep's has answered Prometheus on a machine for 20 minutes</td><td>Refused: <code>systemctl status upkeep-metrics.socket</code> there, or the server's. No answer: the machine is off, a firewall is in the way, or <code>upkeep-metrics.service</code> can't start. Another error, or none: another program has the port</td></tr>
+      <tr><td><code>UpkeepAgentNotConnected</code></td><td>An agent has been cut off for 10 minutes, while others are connected</td><td>On the machine: <code>sudo upkeep status</code></td></tr>
+      <tr><td><code>UpkeepConnectionUnsteady</code></td><td>An agent was cut off more than 10 times in an hour</td><td>A copy of the machine may have its name and certificate. On the server, <code>journalctl -u upkeep-server</code> says where each stream comes from. If every agent alerts, the server keeps restarting</td></tr>
+      <tr><td><code>UpkeepAgentStopped</code></td><td>The agent has stopped writing its metrics for more than 5 minutes</td><td><code>systemctl status upkeep-agent</code></td></tr>
+      <tr><td><code>UpkeepStepStuck</code></td><td>A step has run 30 minutes longer than its <code>timeout</code> and <code>retry</code> allow</td><td><code>sudo upkeep status</code></td></tr>
+      <tr><td><code>UpkeepBlocked</code></td><td>The agent is blocked. This stays for 3 days when the machine says nothing any more, as it may be down, or for an hour after you took it out of Prometheus's targets</td><td><code>sudo upkeep status</code> says by which run, and why. Look at the machine, do what is left, then <code>sudo upkeep unblock</code></td></tr>
+      <tr><td><code>UpkeepScheduleBlocked</code></td><td>A schedule's job failed on an agent, so the schedule starts no run. One alert for each agent. It stays as <code>UpkeepBlocked</code> does when the server says nothing any more</td><td><code>upkeepctl schedules</code> says in which run, and why. Repair, then run the job on that agent, or <code>upkeepctl schedule resume NAME --anyway --reason TEXT</code></td></tr>
+      <tr><td><code>UpkeepNoSuccess</code></td><td>A job hasn't succeeded or had nothing to do for 14 days. A run that waits for a reboot doesn't count, nor does an unblock</td><td>Its last run, in <code>sudo upkeep status</code>. The next success ends the alert</td></tr>
+      <tr><td><code>UpkeepMembersDisagree</code></td><td>A group's members have had different group blocks for 15 minutes</td><td>No member goes down. The alert names each member and its hash. <code>sudo upkeep status</code> says when an agent doesn't use its new config yet</td></tr>
+      <tr><td><code>UpkeepLeaseHeldLong</code></td><td>A member has had the lease for 4 hours</td><td>If root took it: <code>sudo upkeep lease release</code> once the machine is well</td></tr>
+      <tr><td><code>UpkeepLeaseNotedLong</code></td><td>Members have waited 4 hours to hear that a lease is over, and the member that had it doesn't say that it has it. One alert for each lease</td><td>Nobody else gets the lease meanwhile. <code>sudo upkeep lease</code> on that member. If it is gone for good: <code>sudo upkeep lease forget</code> with its name on each machine that said yes, then take it out of <code>members</code></td></tr>
+      <tr><td><code>UpkeepCertificateExpires</code></td><td>A certificate of the agent or the server expires within 30 days, the people port's within 14, or the CA's within 180</td><td>Renew it, and restart the agent or the server. Nothing renews the CA's: <a href="#replace-ca">replace it</a>. That alert ends on a machine once it has the new CA too</td></tr>
+    </table></div>
+    <p class="muted">For a job that runs less
+      often than every 14 days, copy <code>UpkeepNoSuccess</code> with a number of its own, as the file says. A job that no
+      schedule runs, or whose schedule is paused, fires it 14 days after its last run.</p>
+  </div>
+
+  <div class="sub" id="kept">
+    <h3>Run history and output</h3>
+    <p>The agent keeps:</p>
+    <ul>
+      <li><b>5MB of output per run,</b> unless <code>runs.max_output</code> says otherwise: the first half and the last
+        half of all that its commands wrote, and the last 4KB of each command. The middle is cut, also while a script is
+        writing, so one that loops doesn't fill the disk. Where something is missing, the file has a line such as
+        <code>[upkeep: 1.2GB of output was cut here: see runs.max_output]</code>. Until the run has ended, the file may
+        have zeros there.</li>
+      <li><b>Runs for 30 days,</b> unless <code>runs.keep</code> says otherwise (at least 1d). The agent deletes older
+        ones by itself, and the job log names them. It keeps each job's last run, the one that is going on, and one that
+        blocks the agent.</li>
+      <li>The limit doesn't work while the agent is down. On a file system that can't free the middle of a file, such as an
+        old NFS, it works once the run has ended.</li>
+    </ul>
+    <p>The output of every job and every agent's config are on the Upkeep server for a year, and each job's last run for longer. Of
+      one agent, the server keeps 512 MiB a day, which one with <code>runs.max_output</code> as it comes doesn't reach; after that, only how its
+      runs end, until the day is over. The run says so in place of its output, and Activity names the agent. Look at that agent then:
+      a script may be stuck in a loop, or somebody else may be in control of it. Upkeep can't know whether a
+      script prints a password, so let scripts read secrets from a file and never print them.</p>
+  </div>
 </section>
 
 <section class="chapter" id="security">
   <div class="eyebrow">6</div>
-  <h2>Security</h2>
+  <h2>Security and access</h2>
 
   <div class="sub" id="safe">
     <h3>What keeps it safe</h3>
@@ -1394,7 +1144,7 @@ $ sudo upkeep-server restore /var/backups/upkeep.db</code></pre>
   </div>
 
   <div class="sub" id="waysin">
-    <h3>Ways in</h3>
+    <h3>Access methods</h3>
     <p>Each way in takes one kind of credential.</p>
     <div class="tw"><table>
       <tr><th>Way in</th><th>Who</th><th>Credential</th></tr>
@@ -1406,21 +1156,98 @@ $ sudo upkeep-server restore /var/backups/upkeep.db</code></pre>
       <tr><td>Local socket for <code>upkeep-connect</code></td><td><code>upkeep-connect</code></td><td>The caller's user ID, <code>upkeep-connect</code>'s</td></tr>
       <tr><td>Metrics, 9138 on an agent and 9139 on the server, each off until you enable it</td><td>Prometheus</td><td>None: they can only be read, and your firewall says by whom</td></tr>
     </table></div>
-    <p id="upkeepctl">Install the package <code>upkeepctl</code> where you work. Make the directory <code>~/.config/upkeep</code>, and put the
-      server's address in the file <code>server</code> there. With <code>people.tls</code> that is the page's, such as <code>https://upkeep.example.com</code>.
-      Without it, it is the <code>name</code> in <code>server.yaml</code>, such as <code>https://upkeep01.infra.example.com</code>, which is all that the Upkeep
-      CA has signed, and the CA's <code>ca.pem</code> goes in the directory too. Put the CA's <code>crl.pem</code> there too: then <code>upkeepctl</code> sends nothing to a server
-      whose certificate was revoked. Then sign in: choose <b>Command line</b> on the page, and type the code that it shows.</p>
-<pre><code>$ upkeepctl sign-in
-On https://upkeep.example.com choose Command line, and type the code that it shows: 7K2M-0QXR-V9TD
-Signed in as ann, operator, until 2027-01-14 22:10 or until you sign out of the page.
-$ upkeepctl run ldap01.infra.example.com patch --reason "new kernel"</code></pre>
-    <p>It can do what you can on the page, and the log has your name. Never give the code to anybody: with it, they are you. When you sign
-      in to the page again, or the server restarts, sign in here again too. <code>upkeepctl run</code> asks the agent for the job and shows its
-      output as it comes, and <code>upkeepctl watch</code>, <code>runs</code>, <code>agents</code>, <code>abort</code> and the
-      <a href="#schedules">schedule commands</a> do the rest. Every action needs a reason, on one line. A script's output is shown without
-      its colours.</p>
-    <p><span id="token"></span>For a script, or without a sign-in provider, make an API token with <code>upkeepctl token NAME --role operator --expires
+    <p>The agent port serves only the agents' stream, and the people port never asks for a client certificate.
+      Agents' certificates are for client use only, and the server's for server use only, so a stolen agent key can
+      neither call the API nor pose as the server. When the CRL on the Upkeep server changes, it reads it within 30
+      seconds, and ends the stream of every agent that it revokes.</p>
+  </div>
+
+  <div class="sub" id="sign-in">
+    <h3>Sign-in and roles</h3>
+    <p>People sign in to the server's page, such as <code>https://upkeep.example.com/</code>, at an
+      OIDC provider, such as Authelia or Keycloak. Register a client there with the redirect URI
+      <code>https://upkeep.example.com/sign-in/done</code>, the scopes <code>openid profile email groups</code>
+      and a secret. Put the secret in <code>/etc/upkeep/sign-in.secret</code>, the <code>upkeep-server</code> user's,
+      mode 0600, or in the file that <code>client_secret_file</code> names. An editor or <code>cp</code> would make a file that
+      everybody can read at first. This makes it right from the start, and then asks for the secret: end with Enter and Ctrl-D.</p>
+<pre><code>$ sudo install -m 0600 -o upkeep-server -g upkeep-server /dev/null /etc/upkeep/sign-in.secret
+$ sudo tee /etc/upkeep/sign-in.secret &gt;/dev/null</code></pre>
+    <p>Then say in <code>server.yaml</code> which groups give which role:</p>
+<pre><code>people:
+  tls:
+    cert: /etc/upkeep/people.pem
+    key: /etc/upkeep/people.key
+  sign_in:
+    issuer: https://auth.example.com
+    client_id: upkeep
+    url: https://upkeep.example.com
+    roles:
+      viewer: [staff]
+      operator: [ops]
+      admin: [sysadmins]</code></pre>
+    <p>A viewer can look, an operator can also run, abort and change schedules, and an admin can also quarantine an agent.</p>
+    <p>The server checks the provider's certificate with the system's CAs. <code>issuer</code> is the provider's
+      address exactly as it names itself, to the last slash. Every address that the provider names for itself has to be
+      <code>https</code> too: behind a proxy it may have to be told so. The groups are in the claim <code>groups</code>, unless
+      <code>groups_claim</code> names another. Somebody in none of the groups can't sign in, and the page says which
+      groups the provider said they are in. <code>check-config</code> and the server's log at start say whether people
+      can sign in. A session lasts 12 hours, and a restarted server signs everybody out.</p>
+    <p>The role is read when somebody signs in, and a session keeps it. When the provider then gives the same person another role, or
+      none, at any sign-in or second factor, their other sessions end, <code>upkeepctl</code>'s too. So a change of somebody's groups
+      counts from their next sign-in. When you take somebody out of a group at the provider who mustn't change anything from now on, take
+      their API tokens out of <code>server.yaml</code>, and restart the server, outside your schedules' windows:
+      <code>sudo systemctl restart upkeep-server</code>.</p>
+  </div>
+
+  <div class="sub" id="browser-certificate">
+    <h3>A certificate for browsers</h3>
+    <p><b>Give browsers a certificate that they can check.</b> Without <code>people.tls</code>, the people port shows
+      the server's own certificate, which browsers don't know. Don't add the Upkeep CA to a browser: it isn't limited to
+      some names, so its key could then sign for any site, your provider's sign-in page too. Put a certificate from
+      your organisation's web CA, for the page's own name, and its key in <code>people.tls</code>: the certificate
+      root's, mode 0644, the key the <code>upkeep-server</code> user's, mode 0600, both copied in place rather than
+      linked: <code>sudo install -m 0600 -o upkeep-server -g upkeep-server people.key /etc/upkeep/people.key</code>. The server reads them again within a minute of a change, and an expired one is shown until it is renewed,
+      with a warning and an alert, while the server serves agents all the same. Or put a proxy with that certificate in front, which checks the server's with
+      the Upkeep CA. If <code>upkeepctl</code> goes through it, it mustn't answer with a redirect, to a sign-in of its own for
+      example: <code>upkeepctl</code> doesn't follow one, as its token would go along. With <code>people.tls</code>, <code>upkeepctl</code> checks the port with the system's CAs: leave
+      <code>~/.config/upkeep/ca.pem</code> out, or it refuses the server and says so.</p>
+  </div>
+
+  <div class="sub" id="second-factor">
+    <h3>A second factor for changes</h3>
+    <p>The page has buttons to run and abort jobs, pause agents and change the
+      schedules, and for admins to quarantine an agent. They work once <code>server.yaml</code> says how your provider asks
+      for a second factor. Until then a session can only look, and changes are made with <code>upkeepctl</code> and an API
+      token.</p>
+<pre><code>people:
+  sign_in:
+    # as above, and:
+    second_factor:
+      client_id: upkeep-changes
+      # client_secret_file: /etc/upkeep/second-factor.secret
+      # acr: gold</code></pre>
+    <p>The first change in a session sends you to the provider once more, and back to where you were, where you say yes to
+      what you asked for. Whether the provider asks you anything then is its own decision. One that remembers that you signed in with
+      two factors sends you straight back, also after you signed out of the page, and when your sign-in to the page already had both
+      factors you aren't sent at all. So how long a second factor counts is set at your provider, and Upkeep takes its word for that,
+      as it does for who you are. Signing out of the page doesn't sign you out of the provider. The provider has to say in the
+      ID token that there was a second factor: <code>mfa</code> in <code>amr</code>, or in <code>acr</code> the value that you
+      give in <code>acr</code>, which the server also asks for.</p>
+    <ul>
+      <li><b>Your provider decides by client,</b> as Authelia does: register a second client with the same redirect URI, the same groups and scopes,
+        <code>openid profile email groups</code>, and a policy of two factors, name it in <code>client_id</code>, and put its secret in
+        <code>/etc/upkeep/second-factor.secret</code>, made the same way as <code>sign-in.secret</code> above, or in the file that
+        <code>client_secret_file</code> names.</li>
+      <li><b>Your provider goes by <code>acr_values</code>,</b> as Keycloak does with step-up: leave <code>client_id</code> out
+        and set <code>acr</code>.</li>
+      <li><b>Everybody already signs in with two factors:</b> write <code>second_factor: {}</code>.</li>
+    </ul>
+    <p>If the provider doesn't say it, the page tells you what it said instead, and nothing is changed.</p>
+  </div>
+
+  <div class="sub" id="token">
+    <h3>API tokens</h3>
+    <p>For a script, or without a sign-in provider, make an API token with <code>upkeepctl token NAME --role operator --expires
       2027-06-30 --out ~/.config/upkeep/token</code>. It writes the token to a file only you can read, and prints the lines for
       <code>people.tokens</code> in <code>server.yaml</code>: its SHA-256, never the token. Put them
       there, and run <code>sudo upkeep-server check-config &amp;&amp; sudo systemctl restart upkeep-server</code>. With <code>people:</code> and only
@@ -1431,15 +1258,22 @@ $ upkeepctl run ldap01.infra.example.com patch --reason "new kernel"</code></pre
       CA's certificate to use in place of <code>ca.pem</code>. Put the <code>crl.pem</code> beside that certificate too: without one there, <code>upkeepctl</code>
       doesn't notice that the server's certificate was revoked. A viewer can look, an operator can also run, abort and change schedules, and an admin
       can also quarantine an agent.</p>
-    <p>The output of every job and every agent's config are on the Upkeep server for a year, and each job's last run for longer. Of
-      one agent, the server keeps 512 MiB a day, which one with <code>runs.max_output</code> as it comes doesn't reach; after that, only how its
-      runs end, until the day is over. The run says so in place of its output, and Activity names the agent. Look at that agent then:
-      a script may be stuck in a loop, or somebody else may be in control of it. Upkeep can't know whether a
-      script prints a password, so let scripts read secrets from a file and never print them.</p>
-    <p>The agent port serves only the agents' stream, and the people port never asks for a client certificate.
-      Agents' certificates are for client use only, and the server's for server use only, so a stolen agent key can
-      neither call the API nor pose as the server. When the CRL on the Upkeep server changes, it reads it within 30
-      seconds, and ends the stream of every agent that it revokes.</p>
+  </div>
+
+  <div class="sub" id="audit-log">
+    <h3>The audit log</h3>
+    <p><b>The server's journal is the audit log:</b> who asked for what, and why. A name there, and in Activity, is always the same person's:
+      somebody whose name at your provider is another person's too is "ann (2222aaaa)", with the beginning of their ID there, and one called
+      <code>root</code> is "root (signed in)". When Activity says "the agent, which says: …", the server didn't ask for that run as far as it
+      knows, such as one from after the copy that you put back: look in its journal. Keep it on disk:
+      <a href="#journal">make <code>/var/log/journal</code></a> if it isn't there. And send it to another machine too, so that it isn't gone with this
+      one.</p>
+    <p>The journal keeps only so much, and the oldest lines go first: see how far back yours goes with
+      <code>journalctl --list-boots</code>, and give it more room with <code>SystemMaxUse=</code> in <code>journald.conf</code>. It also takes only so many
+      lines of a service at a time. So what was asked for and done is always written, and what
+      somebody outside can cause without end, such as refused requests, is written ten times a minute and then
+      counted. A line such as <code>the people port refused grafana 90 more requests, which aren't in the log one by one</code> is worth a look: a
+      script has the wrong role, or somebody is trying things.</p>
   </div>
 </section>
 
@@ -1530,8 +1364,241 @@ $ upkeepctl run ldap01.infra.example.com patch --reason "new kernel"</code></pre
   </ul>
 </section>
 
-<section class="chapter" id="status">
+<section class="chapter" id="reference">
   <div class="eyebrow">8</div>
+  <h2>Reference</h2>
+  <p>The commands of <code>upkeepctl</code> are under <a href="#upkeepctl">upkeepctl</a> and <a href="#schedules">Schedules</a>. Each program's exit codes are
+    in its own section: <a href="#contract">a job's scripts</a>, <a href="#machine"><code>upkeep</code></a>, <a href="#check-config"><code>check-config</code></a> and
+    <a href="#certificates"><code>certificates</code></a>. The defaults are in the tables of the two configs.</p>
+
+  <div class="sub" id="config">
+    <h3>The agent's config</h3>
+    <p><code>/etc/upkeep/agent.yaml</code> holds the agent's name, the server it dials, its jobs, its group and its
+      reboot limit. The complete file, with every key and its default, is
+      <code>/usr/share/doc/upkeep-agent/agent.yaml</code>, and <a href="https://github.com/kabsdk/upkeep/blob/main/docs/agent.yaml">in the source</a>. A small one, for a
+      machine alone:</p>
+<pre><code>version: 1
+agent_name: web01.infra.example.com
+upkeep_server:
+  name: upkeep01.infra.example.com     <span class="c"># as in its certificate</span>
+jobs:
+  find-updates:                        <span class="c"># changes nothing: try this one first</span>
+    steps:
+      - name: list-updates
+        run: [/usr/bin/dnf, --quiet, updateinfo, list]
+        timeout: 5m
+  patch:
+    steps:
+      - name: patch
+        lease: true
+        run: [/usr/libexec/upkeep/jobs/dnf-patch]
+        timeout: 1h
+      - name: reboot
+        lease: true
+        reboot: if_requested
+      - name: post-check
+        lease: true
+        run: [/usr/bin/systemctl, is-active, nginx.service]
+        timeout: 2m
+        retry: {every: 30s, for: 1h}</code></pre>
+    <p>It is read strictly:</p>
+    <ul>
+      <li><b>Refused:</b> an unknown or duplicate key, a key with no value, a second YAML document, a YAML tag such as
+        <code>!secret</code> or <code>!!binary</code>, a value that doesn't parse, a command written as a string, a step that does nothing or has another
+        step's name, a reboot without the lease, a step without the lease between two that have it, an
+        <code>undo</code> that isn't a later step, <code>{peer}</code> outside the peer checks, a group this agent
+        isn't in, and one file for both keys.</li>
+      <li><b>Files:</b> a command's program, and every directory above it, must be root's and writable by root only.
+        Symbolic links are followed as the kernel follows them, and checked the same way. A script's <code>#!</code>
+        interpreter is checked too, and a file that the line gives it; for <code>#!/usr/bin/env name</code>, so is the program env finds, and every
+        directory env looks in before it. The certificates must be root's, and both keys readable by root only. Where
+        the agent writes as root, <code>/var/lib/upkeep</code> and its socket, every directory that exists must be root's and
+        writable by root only, and a file already there must be a regular file or a socket, never a link. Every
+        directory on the commands' <code>PATH</code> must be root's alone too, since scripts run programs by name, and
+        so must <code>/root</code>, their <code>HOME</code>.</li>
+      <li><b>Programs that run another one</b> can't be a command's program: a shell, an interpreter such as
+        <code>python3</code>, or <code>env</code>, <code>nice</code> or <code>sudo</code>. The agent couldn't check
+        what they run. Give the script's own path: its <code>#!</code> line says what runs it.</li>
+      <li><b>Warnings,</b> which don't stop the agent: a certificate that isn't there yet, has expired or expires within
+        30 days, or is for another name or use, a CA or CRL that isn't there or can't be used, a second CA without its CRL, and
+        the same key in both key files. Each says what it means until it is repaired: no connection, or no lease for the group. Also
+        a directory above the installed config that others can write, and an argument that is a
+        program, which may have been meant as a second command. Also an argument that is a file which others than root can write or
+        replace: if the program runs it, they decide what runs as root. If it is only data, leave it. Also what looks like a forgotten
+        <code>lease: true</code> or <code>retry</code>: add it, or write <code>lease: false</code> on the step. And a step
+        with <code>retry</code> whose <code>timeout</code> is so long that one try that hangs is its only one. And a group
+        without a <code>peer_check</code>, or with one that has no <code>{peer}</code> and so checks no member. And no user
+        <code>upkeep-connect</code>, or no user or group <code>upkeep-metrics</code>.</li>
+    </ul>
+    <div class="tw"><table>
+      <tr><th>Key</th><th>Default</th><th>Meaning</th></tr>
+      <tr><td><code>version</code></td><td></td><td>1</td></tr>
+      <tr><td><code>agent_name</code></td><td></td><td>The machine's full name, as in its certificates and in the server's list</td></tr>
+      <tr><td><code>upkeep_server</code></td><td>port 8443 of its name</td><td><code>name</code>, as in the server's certificate, and <code>address</code>, host and port, if the agent has to dial another one</td></tr>
+      <tr><td><code>group</code></td><td>none</td><td><code>name</code>, <code>members</code>, <code>peer_check</code> and <code>shared_check</code>: see <a href="#groups">Groups and leases</a></td></tr>
+      <tr><td><code>jobs.&lt;name&gt;.remote</code></td><td>true</td><td>false: only root can start the job, on the machine. The Upkeep server can't</td></tr>
+      <tr><td><code>jobs.&lt;name&gt;.remote_limit</code></td><td>ten an hour</td><td><code>window</code> and <code>min_interval</code>: <a href="#remote-limit">when the Upkeep server may start the job</a>. Ten an hour always holds: for the jobs that need the lease together, and for each other job</td></tr>
+      <tr><td><code>jobs.&lt;name&gt;.steps</code></td><td></td><td>The job's <a href="#steps">steps</a>, in order</td></tr>
+      <tr><td><code>check_timeout</code></td><td>2m</td><td>The timeout of each of the group's peer and shared checks</td></tr>
+      <tr><td><code>reboot_limit</code></td><td>2h, none, 15m</td><td><code>min_uptime</code>: no reboot sooner after the last boot; 0 for none. <code>window</code>, such as <code>"02:00-05:00"</code>: no reboot outside it, in the machine's local time. <code>boot_timeout</code>: how long a reboot may take. See <a href="#reboots">Reboots</a></td></tr>
+      <tr><td><code>runs</code></td><td>30d, 5MB</td><td><code>keep</code> and <code>max_output</code>: how long the agent keeps a run, and how much of its output. See <a href="#kept">Run history and output</a></td></tr>
+    </table></div>
+    <p>The agent keeps its own files in <code>/var/lib/upkeep</code> on every machine: each run's output, and whether it is
+      blocked. To have them on another disk, mount it there. On a machine that has run jobs, stop the agent and copy the
+      files to the disk first: with an empty directory, it doesn't know that it is blocked.</p>
+    <p class="muted">Lengths of time are written 30s, 15m, 2h or 30d; sizes 512KB, 5MB or 1GB. The agent's job log,
+      every job it ran and who asked, is in the systemd journal: <code>journalctl -t upkeep-agent _UID=0</code>. The agent reads its
+      config when it starts: after a change by hand, <code>upkeep-agent check-config &amp;&amp; systemctl restart
+      upkeep-agent</code>.</p>
+  </div>
+
+  <div class="sub" id="check-config">
+    <h3>check-config</h3>
+    <p><code>upkeep-agent check-config</code> checks <code>/etc/upkeep/agent.yaml</code>, or the file given; run it as
+      root. <code>check-config -</code> reads it from stdin. It exits 0 when the agent can use the config, 1 when it
+      can't, and 2 when it couldn't read the file. Every problem names the field, what is wrong and what is
+      expected:</p>
+<pre><code>$ sudo upkeep-agent check-config
+/etc/upkeep/agent.yaml: ok
+  agent   ldap01.infra.example.com
+  server  upkeep01.infra.example.com at upkeep01.infra.example.com:8443
+  group   ldap: ldap01.infra.example.com, ldap02.infra.example.com; hash 3f2a9c0b1d4e
+  jobs    find-updates  list-updates; never with the lease; the Upkeep server may start it at any time, at most 10 times an hour
+          patch         pre-check; with the lease: patch, reboot (if requested), post-check (until well for 1m); point of no return: patch; the Upkeep server may start it 22:00-06:00 at most every 16h
+          reboot        pre-check; with the lease: reboot, post-check (until well for 1m); point of no return: reboot; the Upkeep server may start it at any time, with at most 10 runs an hour on this machine
+  metrics on [::]:9138, for every address that a firewall lets through
+
+$ sudo upkeep-agent check-config
+/etc/upkeep/agent.yaml: 1 problem; the agent can't use it
+  jobs.patch.steps[patch]: unknown key leas; did you mean lease? (line 18)
+
+$ sudo upkeep-agent check-config
+/etc/upkeep/agent.yaml: 2 problems; the agent can't use it
+  jobs.patch.steps[reboot].lease: needs lease: true; a reboot takes the machine down
+  jobs.patch.steps[patch].run: /usr/libexec/upkeep/jobs/dnf-patch is writable by its group (mode 0775); it must be writable by its owner only</code></pre>
+    <p>The YAML is read first: a key it doesn't know, or a value of the wrong kind, is reported before what the values
+      mean.</p>
+    <p>Members of a group must show the same hash: it is how Upkeep finds a member whose group block differs.</p>
+  </div>
+
+  <div class="sub" id="server-config">
+    <h3>The server's config</h3>
+    <p>The keys of <code>/etc/upkeep/server.yaml</code>. A small one is under <a href="#server">The server</a>.</p>
+    <div class="tw"><table>
+      <tr><th>Key</th><th>Default</th><th>Meaning</th></tr>
+      <tr><td><code>version</code></td><td></td><td>1</td></tr>
+      <tr><td><code>name</code></td><td></td><td>The server's full name, as in its certificate</td></tr>
+      <tr><td><code>agents</code></td><td></td><td>Who may connect, each by its <code>agent_name</code></td></tr>
+      <tr><td><code>listen</code></td><td>:8443</td><td>Where agents connect: an IP address, or none for all, and a port</td></tr>
+      <tr><td><code>tls</code></td><td>these files</td><td><code>cert</code>, <code>key</code>, <code>ca</code> and <code>crl</code>: <code>server.pem</code>, <code>server.key</code>, <code>ca.pem</code> and <code>crl.pem</code> in <code>/etc/upkeep/tls</code></td></tr>
+      <tr><td><code>people</code></td><td>none</td><td>Without it there is no page, no API and no <code>upkeepctl</code>. With it, give at least one of the next two, or nobody gets in</td></tr>
+      <tr><td><code>people.tokens</code></td><td>none</td><td>API tokens: <code>name</code>, <code>role</code>, <code>sha256</code> and <code>expires</code>. <code>upkeepctl token</code> <a href="#token">prints the lines</a></td></tr>
+      <tr><td><code>people.sign_in</code></td><td>none</td><td>The page's sign-in: see <a href="#sign-in">Sign-in and roles</a></td></tr>
+      <tr><td><code>people.listen</code></td><td>:443</td><td>Where people connect</td></tr>
+      <tr><td><code>people.tls</code></td><td>the server's own</td><td><code>cert</code> and <code>key</code> that browsers can check</td></tr>
+    </table></div>
+  </div>
+
+  <div class="sub" id="api">
+    <h3>The API</h3>
+    <p>The page and <code>upkeepctl</code> use the same API, and so can a script of yours. It is JSON over HTTPS on the people port, under
+      <code>/api/v1</code>. Give it an <a href="#upkeepctl">API token</a>, and a reason with everything that changes something, as one
+      line of text of at most 1024 bytes:</p>
+<pre><code>$ auth() { printf 'Authorization: Bearer %s\n' "$(cat ~/.config/upkeep/token)"; }
+$ auth | curl -H @- https://upkeep.example.com/api/v1/agents
+$ auth | curl -H @- -H "Content-Type: application/json" \
+    -d '{"reason": "new kernel"}' https://upkeep.example.com/api/v1/agents/ldap01.infra.example.com/jobs/patch/run
+{"run":"patch-15"}</code></pre>
+    <p><code>curl</code> reads the token from its input here (from version 7.55 on). Don't write it among its arguments: every user of
+      the machine can read those while it runs. Without <code>people.tls</code>, use the server's own <code>name</code> in the address, and add <code>--cacert ca.pem</code> with the Upkeep CA's certificate. Times are Unix milliseconds. An error has a status and
+      <code>{"error": "..."}</code>, in words that say what to do. A 429 says that
+      nothing was done, as one token may ask for 300 changes at once and then 120 a minute, and on one agent for 20 runs and aborts at once and then 10 a
+      minute. Below, <code>A</code> is an agent, <code>S</code> a schedule.</p>
+    <div class="tw"><table>
+      <tr><th>To look, as a viewer</th><th></th></tr>
+      <tr><td><code>GET /me</code></td><td>Who you are, your role, and whether you can change anything</td></tr>
+      <tr><td><code>GET /server</code></td><td>The server: version, since when, time zone, certificates</td></tr>
+      <tr><td><code>GET /agents</code></td><td>Every agent: its status, what runs, its last run and its next</td></tr>
+      <tr><td><code>GET /agents/A/config</code></td><td>Its config, as the agent last said</td></tr>
+      <tr><td><code>GET /agents/A/facts</code>, <code>/facts</code></td><td>The latest facts of one agent's jobs, or of all agents'</td></tr>
+      <tr><td><code>GET /agents/A/runs</code>, <code>/runs</code></td><td>The latest runs of one agent, also with <code>?job=NAME</code>, or of all</td></tr>
+      <tr><td><code>GET /agents/A/runs/RUN/messages</code></td><td>A run's output, one JSON object a line. <code>?follow=1</code> goes on until the run ends, and <code>?from=N</code> starts at message N</td></tr>
+      <tr><td><code>GET /agents/A/runs/RUN/facts</code></td><td>What it reported, before the change and after</td></tr>
+      <tr><td><code>GET /groups</code></td><td>The groups and their members</td></tr>
+      <tr><td><code>GET /schedules</code>, <code>/schedules/changes</code></td><td>The schedules with their revision, and who changed them</td></tr>
+      <tr><td><code>GET /schedules/S/runs</code>, <code>/schedules/S/runs/N</code></td><td>A schedule's runs, or one with each agent's turn</td></tr>
+      <tr><td><code>GET /activity</code></td><td>What happened: runs, connections, alerts, and what people did</td></tr>
+      <tr><td><code>GET /find?q=TEXT</code></td><td>The latest runs with that text in their output</td></tr>
+      <tr><td><code>POST /schedules/check</code></td><td>What a change of the schedules would do, without making it</td></tr>
+    </table></div>
+    <div class="tw"><table>
+      <tr><th>To change something, as an operator</th><th></th></tr>
+      <tr><td><code>POST /agents/A/jobs/JOB/run</code></td><td>Run a job now. A 409 is the agent's refusal, with why</td></tr>
+      <tr><td><code>POST /agents/A/runs/RUN/abort</code></td><td>Abort a run</td></tr>
+      <tr><td><code>POST /agents/A/pause</code>, <code>/resume</code></td><td>Have the schedules skip the agent, or not any more</td></tr>
+      <tr><td><code>PUT /schedules</code></td><td>Send the whole document back, with the revision that you read. A 409 if somebody changed it since</td></tr>
+      <tr><td><code>POST /schedules/S/run</code>, <code>/pause</code>, <code>/resume</code>, <code>/resume-anyway</code></td><td>As the buttons of a schedule</td></tr>
+      <tr><td><code>POST /schedules/S/runs/N/stop</code>, <code>/stop-waiting</code></td><td>Stop a schedule's run, or wait no more for its agents</td></tr>
+      <tr><td><code>POST /agents/A/quarantine</code>, <code>/quarantine/end</code></td><td>As an admin: refuse the agent, or let it in again</td></tr>
+    </table></div>
+    <p>No request has a place for a command or a parameter: a job's name is all there is. What each request answers is in
+      <a href="https://github.com/kabsdk/upkeep/blob/main/docs/architecture.md">the spec</a>.</p>
+  </div>
+
+  <div class="sub" id="results">
+    <h3>Results</h3>
+    <div class="tw"><table>
+      <tr><th>Result</th><th>Meaning</th></tr>
+      <tr><td>Succeeded</td><td>Everything passed. In a job with a reboot step, also no reboot is pending</td></tr>
+      <tr><td>Succeeded, reboot pending</td><td>A step asked for a reboot, but the machine couldn't reboot now, or the job has no reboot step left. Or, in a job with a reboot step, an earlier run asked for one, and the machine hasn't rebooted since. The next run that gets to its reboot step tries again</td></tr>
+      <tr><td>Nothing to do</td><td>A script exited 11 and ended the run. What was done was put back. In a job with a reboot step, also no reboot is pending</td></tr>
+      <tr><td>Deferred</td><td>Not now: a peer is unhealthy, the run can't have the lease (another member has it, doesn't answer, or has another group block), a script exited 12, or the run was held up for too long. What was done was put back</td></tr>
+      <tr><td>Refused</td><td>Not started: no such job, offline or quarantined, another job is running, blocked, <code>remote: false</code> or <a href="#remote-limit"><code>remote_limit</code></a> doesn't let the server start it now, or it has started ten within the hour</td></tr>
+      <tr><td>Aborted</td><td>Stopped by a person, and what was done was put back</td></tr>
+      <tr><td>Failed</td><td>A step without the lease failed, or one up to the point of no return could never be started. What was done was put back, and the agent takes other jobs</td></tr>
+      <tr><td>Blocked</td><td>A step with the lease failed, so the machine may be down or half changed. Or the machine was put in a group during the run, and nothing checked it. The agent keeps the lease and takes no more jobs that need it until root runs <code>upkeep unblock</code></td></tr>
+      <tr><td>Lost</td><td>Only on the Upkeep server: the run's end never came, and nobody can know it any more: the machine was rebuilt or restored from a backup, or the agent's files of the run are gone or damaged</td></tr>
+    </table></div>
+    <p><code>upkeep unblock</code>, <a href="#machine">on the machine</a>, runs the closing check and the shared checks,
+      and the lease is over if they pass. In a group they have to <a href="#stable">stay well</a>, which takes at least a
+      minute unless <code>stable</code> says otherwise. Only the step that was the closing check when the job blocked the agent can
+      unblock it. If that step isn't the closing check in the config any more, such as without its <code>retry</code>, the
+      unblock is refused, and says what to repair. If two jobs have blocked the agent, each needs an unblock of its
+      own.</p>
+    <p id="states"><b>A run has a result, an agent has a status, and a schedule has a state.</b> A result says how one run ended, and stays.
+      The <a href="#agent-status">agent's status</a> says how the agent is now. The schedule's state says whether it starts runs: it does unless it is paused or
+      blocked. This is what the end of a run does to the other two:</p>
+    <div class="tw"><table>
+      <tr><th>The run is</th><th>Its agent</th><th>The schedule that asked for the run</th></tr>
+      <tr><td>Succeeded, Nothing to do</td><td>Stays as it was</td><td>Goes on with the next agent</td></tr>
+      <tr><td>Succeeded, reboot pending</td><td>Is <b>reboot pending</b> until the machine has booted</td><td>Goes on with the next agent</td></tr>
+      <tr><td>Deferred, Refused, Aborted</td><td>Stays as it was</td><td>Goes on with the next agent, and doesn't ask this one again in the same run</td></tr>
+      <tr><td>Failed</td><td>Stays as it was, and takes other jobs</td><td>Starts no more agents and is <b>blocked</b>, unless it is set to go on after a failure</td></tr>
+      <tr><td>Blocked</td><td>Is <b>blocked</b></td><td>As after Failed</td></tr>
+      <tr><td>Lost</td><td>Stays as it was, but a rebuilt or restored machine that had its group's lease is <b>blocked</b></td><td>As after Failed</td></tr>
+    </table></div>
+    <p>Whatever the result, once a step has exited 10 the agent is also <b>reboot pending</b> until the machine has booted.</p>
+    <p>A blocked agent refuses a schedule's job that needs the lease. That isn't a failure, so the schedule goes on with the others. In a group
+      their runs are Deferred, as the blocked member still has the lease.</p>
+    <p>Blocked and Lost each mean something else for a run, an agent and a schedule, and each ends in its own way. An unblock of the
+      agent doesn't end the schedule's block, and resuming the schedule doesn't unblock the agent.</p>
+    <div class="tw"><table>
+      <tr><th>What</th><th>It means</th><th>What ends it</th></tr>
+      <tr><td>A run is Blocked</td><td>It may have left the machine down or half changed</td><td>Nothing. The run stays Blocked in the history, also after the <a href="#machine">unblock</a>, which is a run of its own</td></tr>
+      <tr><td>An agent is blocked</td><td>It takes no more jobs that need the lease</td><td>Look at the machine, do what is left, and run <code>sudo upkeep unblock</code> on it, once for each job that blocked it</td></tr>
+      <tr><td>A schedule is blocked</td><td>Its job failed on an agent, and it starts no more runs</td><td>The job ends as Succeeded on each agent on which it failed, whoever starts it. Or somebody resumes the schedule anyway. Or the schedule is
+        changed: to go on after a failure, to another job, or to agents other than those. Nothing to do, reboot pending and an unblock
+        aren't enough: they don't say that the update is good for the next agent</td></tr>
+      <tr><td>A run is Lost</td><td>Nobody can know any more how it ended</td><td>Nothing</td></tr>
+      <tr><td>An agent is lost</td><td>It isn't connected, and not because of a reboot by Upkeep that may still be going on</td><td>It connects again. If the machine is up, <code>sudo upkeep status</code> on it says why it isn't connected</td></tr>
+      <tr><td>An agent's turn in a schedule is lost</td><td>The server waits no more for the run: the agent was away for longer than its <code>boot_timeout</code>, its answer never came, its
+        run is Lost, or somebody chose to stop waiting</td><td>Nothing: the turn counts as a failure. The run may still go on on the machine, and if it ends as Succeeded, this agent no longer blocks the schedule</td></tr>
+    </table></div>
+  </div>
+</section>
+
+<section class="chapter" id="status">
+  <div class="eyebrow">9</div>
   <h2>Status</h2>
   <p>This is 0.1.0, the first release. Everything on this page is built. Nobody outside the project has reviewed its security.
     Settings may change until version 1: the <a href="https://github.com/kabsdk/upkeep/blob/main/CHANGELOG.md">changelog</a> says what to do first at each release. With SELinux in enforcing
