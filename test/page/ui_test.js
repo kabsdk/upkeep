@@ -52,7 +52,7 @@ async function open(hash, { width = 1280, zone, clock = "UTC", days = 0 } = {}) 
   await pg.clock.pauseAt(Date.UTC(2026, 11, 23 + days, 12, 0, 1));
   await pg.addInitScript(watch, answers);
   await pg.goto(at + (zone ? "?zone=" + zone : "") + hash);
-  await pg.waitForFunction(() => cur.ready);
+  await pg.waitForFunction(() => cur.ready).catch((e) => { throw new Error([...wrong, e.message].join("\n")); });
   return Object.assign(pg, { done: async () => {
     const unknown = await pg.evaluate("[...new Set(unknown)]");
     await c.close();
