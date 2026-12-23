@@ -81,8 +81,8 @@ Read the spec, and the decisions it points to, before changing anything.
 
 ## The page and its demo
 
-> Increment 17 brings `test/page/api.json` and the demo's own controls, and 18 `make ui-test`, and each takes its part out of this
-> note. The page and the guide don't keep to all of the next two sections yet. What you add or change does.
+> Increment 18 brings `make ui-test`, and takes this line out. The page and the guide don't keep to all of the next two sections
+> yet. What you add or change does.
 
 - **There is one page** (decision 64). The demo in `website/demo/` is the server's own `index.html`, `page.js`, `page.css` and font, on a
   made-up API in `demo.js`. `make demo` copies them, and adds the line that loads `demo.js`, and the server's content

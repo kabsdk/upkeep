@@ -2448,7 +2448,11 @@ other lacked: Back brought a person back only on the server's page, and any old 
   that it needed was addresses without a slash in front, as the demo is in a folder.
 - **The copies are in git, and a test in `make check` compares them with the page.** It fails when only one of the two was changed. A rule
   that said so hadn't been enough.
-- **What the demo answers is still written by hand,** after the server's code. Increment 17 brings a test for it.
+- **What the demo answers is still written by hand,** after the server's code. `make page-test` compares it with `test/page/api.json`, which is
+  made from the types of the server's answers. It finds a field that is missing, or that has another name or type, and a path that the page asks
+  for and the demo doesn't have. It doesn't find a value that the server wouldn't give.
+- **The demo says that it is one, and has one button that Upkeep hasn't:** *Break something*, at the top of the sidebar. What Upkeep is for shows only
+  when a machine goes wrong.
 - **The demo is in UTC:** its server, and the browser's clock on its page. It replays 13 weeks each time that somebody opens it. In the
   viewer's own time zone, a change to or from daylight saving in those weeks changed what happened: on one day patch #10 on `media01` was one run in
   UTC and another in Copenhagen. So a link into the demo showed different things to different people. The price: the demo doesn't
