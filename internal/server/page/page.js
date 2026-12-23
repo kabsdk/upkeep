@@ -1099,7 +1099,7 @@ const stateOf = (name) => D.status.find((s) => s.name === name) || {};
 const mine = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 const abroad = () => !!D.zone && D.zone !== mine(); // the server's clock isn't the browser's
 const zoned = (text) => (abroad() ? text.replace(/\b\d\d:\d\d(-\d\d:\d\d)?\b/g, "$& " + D.zone) : text);
-const zoneH = () => (abroad() ? h("small", { title: "Schedules go by the server's time zone. Other times on the page are in yours, " + mine() }, " " + D.zone) : null);
+const zoneH = () => (abroad() ? h("small", { title: "Schedules go by the server's time zone. Other times on the page are in yours, " + mine() }, " ", D.zone.split("/").map((x, i) => [i ? ["/", h("wbr")] : null, x])) : null);
 const WEEK = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const weekH = (sc) => h("span", { class: "wk", title: sc.days?.length ? sc.days.map(cap).join(", ") : "Every day" }, WEEK.map((d) => h("i", { class: !sc.days?.length || sc.days.includes(d) ? "on" : null }, d[0].toUpperCase())));
 const whenH = (sc) => [weekH(sc), " ", h("span", { class: "nw" }, sc.at || sc.window.replace("-", "–"), zoneH())];
