@@ -487,9 +487,9 @@ exit "$rc"</code></pre>
       <tr><th>What</th><th>It means</th><th>What ends it</th></tr>
       <tr><td>A run is Blocked</td><td>It may have left the machine down or half changed</td><td>Nothing. The run stays Blocked in the history, also after the <a href="#machine">unblock</a>, which is a run of its own</td></tr>
       <tr><td>An agent is blocked</td><td>It takes no more jobs that need the lease</td><td>Look at the machine, do what is left, and run <code>sudo upkeep unblock</code> on it, once for each job that blocked it</td></tr>
-      <tr><td>A schedule is blocked</td><td>Its job failed on an agent, and it starts no more runs</td><td>The job ends as Succeeded on each agent on which it failed, whoever starts it. Nothing to do, reboot pending and
-        an unblock aren't enough: they don't say that the update is good for the next agent. Or somebody resumes the schedule anyway. Or the schedule is
-        changed: to go on after a failure, to another job, or to agents other than those</td></tr>
+      <tr><td>A schedule is blocked</td><td>Its job failed on an agent, and it starts no more runs</td><td>The job ends as Succeeded on each agent on which it failed, whoever starts it. Or somebody resumes the schedule anyway. Or the schedule is
+        changed: to go on after a failure, to another job, or to agents other than those. Nothing to do, reboot pending and an unblock
+        aren't enough: they don't say that the update is good for the next agent</td></tr>
       <tr><td>A run is Lost</td><td>Nobody can know any more how it ended</td><td>Nothing</td></tr>
       <tr><td>An agent is lost</td><td>It isn't connected, and not because of a reboot by Upkeep that may still be going on</td><td>It connects again. If the machine is up, <code>sudo upkeep status</code> on it says why it isn't connected</td></tr>
       <tr><td>An agent's turn in a schedule is lost</td><td>The server waits no more for the run: the agent was away for longer than its <code>boot_timeout</code>, its answer never came, its
@@ -633,8 +633,8 @@ revision 8:
     </table></div>
     <p id="server-zone">The Upkeep server's time zone is its machine's, or <code>TZ</code> if its unit sets that. The page <em>Upkeep server</em> shows which it is. The server
       reads it when it starts. So restart the server after a change, such as with <code>timedatectl set-timezone</code>, but only while no
-      schedule runs, and outside every window in both the old and the new zone: a schedule whose window is open in the new zone
-      starts at once, even if it has run that night.</p>
+      schedule runs, and once that night's windows and start times are past in both the old and the new zone. A schedule whose
+      time is still to come in the new zone, or whose window is open there, may run again that night.</p>
     <p>A change with a mistake is refused, and each problem is named at its schedule. What an agent will likely refuse at
       its turn is a warning, and the change is saved all the same: an agent without the job, a time outside its
       <code>remote_limit</code> by its own clock, or a <code>min_interval</code> longer than the time between two starts.
