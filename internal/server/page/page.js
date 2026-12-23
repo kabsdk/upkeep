@@ -1123,14 +1123,14 @@ PAGES.schedules = {
   nav: "schedules",
   title: () => "Schedules",
   load: async () => (await api("/schedules/changes")).changes,
-  frame: () => [h("header", { class: "hd" }, h("h1", {}, "Schedules"), h("div", { class: "acts", id: "x-acts" })), h("div", { id: "x-ban" }), h("div", { class: "mt" }, h("table", { class: "stack" }, th("Schedule", "Runs", "On", "When", "Last run", abroad() ? "Next, your time" : "Next"), h("tbody", { id: "x-b" }))), h("h2", {}, "Changes"), h("ul", { class: "feed", id: "x-hi" })],
+  frame: () => [h("header", { class: "hd" }, h("h1", {}, "Schedules"), h("div", { class: "acts", id: "x-acts" })), h("div", { id: "x-ban" }), h("div", { class: "tw mt" }, h("table", { class: "stack sch" }, th("Schedule", "Runs", "On", "When", "Last run", abroad() ? "Next, your time" : "Next"), h("tbody", { id: "x-b" }))), h("h2", {}, "Changes"), h("ul", { class: "feed", id: "x-hi" })],
   draw: (p, changes) => {
     put($("x-acts"), linkBtn("New schedule", "#/new-schedule"));
     put($("x-ban"), D.warnings.length ? note("warn", h("b", {}, "This may not go as meant:"), h("ul", {}, D.warnings.map((w) => h("li", {}, w)))) : null);
     put($("x-b"), D.doc.length ? D.doc.map((sc) => {
       const st = stateOf(sc.name), l = st.last;
       return row(schedHref(sc.name), h("td", { class: "nw" }, h("a", { href: schedHref(sc.name) }, h("b", {}, sc.name))), h("td", { class: "nw", "data-l": "Runs" }, sc.job), h("td", { "data-l": "On" }, onH(sc)), h("td", { class: "wn", "data-l": "When" }, whenH(sc)),
-        h("td", { class: "nw", "data-l": "Last run" }, l ? h("a", { href: srunHref(sc.name, l.n), title: l.summary }, S(...res(l.result).slice(0, 2), agoH(l.ended))) : h("small", {}, "never")), h("td", { class: "nw", "data-l": "Next" }, whenNext(st)));
+        h("td", { "data-l": "Last run" }, l ? h("a", { href: srunHref(sc.name, l.n), title: l.summary }, S(...res(l.result).slice(0, 2), agoH(l.ended))) : h("small", {}, "never")), h("td", { class: "nw", "data-l": "Next" }, whenNext(st)));
     }) : h("tr", {}, h("td", { colspan: 6, class: "none" }, "There are none yet.")));
     put($("x-hi"), changes.slice(0, 8).map(changeH));
   },
