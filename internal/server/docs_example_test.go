@@ -61,11 +61,13 @@ func TestGuideKeepsItsAddresses(t *testing.T) {
 		t.Fatal(err)
 	}
 	ids := strings.Fields(`
-		agent agent-status api audit-log backup browser-certificate certificates check-config commands config contract early facts
-		failures groups how install introduction jobs journal kept machine machine-broken-into meanwhile metrics need older one-at-a-time packages
-		page parts reboots reference remote-limit replace-ca restore restored results retire running safe schedules second-factor
-		security server server-agent server-broken-into server-config server-crl server-zone setup sign-in stable states status steps token top
-		units upgrades upkeepctl using waysin what who wont words`)
+		agent agent-status api audit-log backup browser-certificate certificates check-config commands config contract early
+		facts failures first-agent first-agent-config first-ca first-need first-next first-packages first-run first-script
+		first-server first-server-config first-token first-upkeepctl getting-started groups how install introduction jobs
+		journal kept machine machine-broken-into meanwhile metrics need older one-at-a-time packages page parts reboots
+		reference remote-limit replace-ca restore restored results retire running safe schedules second-factor security
+		server server-agent server-broken-into server-config server-crl server-zone setup sign-in stable states status steps
+		token top units upgrades upkeepctl using waysin what who wont words`)
 	for _, id := range ids {
 		if !strings.Contains(string(guide), ` id="`+id+`"`) {
 			t.Errorf("website/index.html has no place called %s any more: give the id to where its text is now", id)

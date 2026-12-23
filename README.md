@@ -21,7 +21,7 @@ may change until version 1. What comes next: [docs/roadmap.md](docs/roadmap.md).
 
 | | |
 | --- | --- |
-| Documentation | [kabsdk.github.io/upkeep](https://kabsdk.github.io/upkeep/). That of a checkout: `make docs`, then http://127.0.0.1:8088/ |
+| Documentation | [kabsdk.github.io/upkeep](https://kabsdk.github.io/upkeep/). To try it: [Getting started](https://kabsdk.github.io/upkeep/#getting-started). That of a checkout: `make docs`, then http://127.0.0.1:8088/ |
 | The UI, as a demo | [kabsdk.github.io/upkeep/demo](https://kabsdk.github.io/upkeep/demo/) |
 | The packages | Of [the latest release](https://github.com/kabsdk/upkeep/releases/latest), `.rpm` and `.deb`. From a checkout: `make packages`, with Go 1.26, puts them in `bin/packages/` |
 | Design and decisions | [docs/architecture.md](docs/architecture.md), [docs/decisions.md](docs/decisions.md) |
