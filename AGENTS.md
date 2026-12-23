@@ -94,7 +94,7 @@ Read the spec, and the decisions it points to, before changing anything.
   `test/page/api.json` and `demo.js` change in the same commit. A demo that can do more than the product hides what the
   product lacks.
 - **The demo is in UTC,** so that a link into it shows the same run to everybody.
-- **A new link of the page gets a row in `LINKS`** in `test/page/ui_test.js`, and a new kind of page one in `KINDS`.
+- **A new link of the page gets a row in `LINKS`** in `test/page/ui_test.js`. A kind of page that no link leads to goes into `KINDS`.
 - **A difference between the two that a change makes is a must-fix in its review.** One that was there before holds up neither a
   merge nor a release, but it gets an issue on GitHub.
 

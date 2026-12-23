@@ -13,7 +13,7 @@ You need Linux (WSL2 works), Go 1.26, Docker and Python 3. `go.mod` names the ex
 make build          # bin/upkeep-agent, which is the command upkeep too, under that name; they report the commit
 make packages       # bin/packages: the .rpm and .deb packages, of the version in PACKAGE_VERSION or of the commit
 make test           # go vet and the unit tests
-make check          # everything a pull request must pass: formatting, vet, staticcheck, tests, known vulnerabilities
+make check          # formatting, vet, staticcheck, tests, known vulnerabilities
 make systemd-test   # commands, jobs and the agent's service against a real systemd, in a container
 make packages-test  # the packages, installed, upgraded and removed in a container with systemd
 make trial          # the container trial: a group of three killed, restored and cut off at random; no two down at once
@@ -53,7 +53,7 @@ Nothing is pushed to `main` or `dev` directly.
    same state. GitHub runs `make check`, `make page-test`, `make ui-test` and the tests against systemd for each pull request.
 4. **Review.** Two reviews, one per lens, as [CHANGE_REVIEW.md](CHANGE_REVIEW.md) describes. The author answers each
    finding in the pull request, and fixes the must-fixes.
-5. **Merge.** Once the must-fixes are in and `make check` passes, the increment is squashed onto `dev`, and
+5. **Merge.** Once the must-fixes are in and the tests pass on GitHub, the increment is squashed onto `dev`, and
    [docs/roadmap.md](docs/roadmap.md) says it is done.
 
 An increment is small enough to review in one sitting: one concern, usually under 1,500 changed lines with its tests.

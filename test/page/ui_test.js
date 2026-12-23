@@ -15,7 +15,7 @@ before(async () => {
   at = `http://127.0.0.1:${server.address().port}/upkeep/demo/`;
   browser = await chromium.launch();
 });
-after(async () => { await browser.close(); server.close(); });
+after(async () => { server.close(); await browser?.close(); }); // or it waits for ever when there is no browser
 
 // In the page, before its scripts: each field that they read of an answer and that no answer of the server's has, by api.json, is
 // put into the list unknown. Such a one is undefined, and most of the page takes that for "there is none". moved is the
@@ -33,6 +33,7 @@ function watch(answers) {
   let real;
   Object.defineProperty(globalThis, "fetch", { get: () => real, set(demo) {
     real = async (path, more) => {
+      if (!path.startsWith("/api/v1/")) console.error("it asks for " + path); // the demo takes the place of fetch, so it is no request
       const r = await demo(path, more), asked = (more.method ? more.method + " " : "") + path.replace("/api/v1", "").split("?")[0], [form] = forms.find(([, x]) => x.test(asked)) || [];
       if (r.ok && form && !form.endsWith("/messages")) r.json = async () => watched(answers[form], parse(await r.text()), form);
       return r;
@@ -47,7 +48,8 @@ function watch(answers) {
 // amiss says what is wrong with what the page shows now, also in what is folded up: that it can't show it, a link in a link,
 // or a value that isn't one.
 const amiss = () => {
-  const out = cur.failed && !["#/agents/nobody", "#/nothing"].includes(location.hash) ? [document.querySelector("main").innerText] : [], none = /undefined|NaN|\[object|Invalid Date/;
+  const old = document.querySelector("#stale:not([hidden])"), out = old ? [`${old.textContent}: ${old.title}`] : [], none = /undefined|NaN|\[object|Invalid Date/;
+  if (cur.failed && !["#/agents/nobody", "#/nothing"].includes(location.hash)) out.push(document.querySelector("main").innerText);
   for (const a of document.querySelectorAll("a a")) out.push("a link in a link: " + a.textContent);
   for (const x of document.querySelectorAll("body, body *")) {
     for (const n of x.childNodes) if (n.nodeType === Node.TEXT_NODE && none.test(n.data)) out.push(n.data);
@@ -63,19 +65,21 @@ async function open(hash, { width = 1280, zone, clock = "UTC", days = 0 } = {}) 
   pg.setDefaultTimeout(10_000);
   pg.on("console", (m) => ["error", "warning"].includes(m.type()) && wrong.push(m.text()));
   pg.on("pageerror", (e) => wrong.push(String(e)));
-  pg.on("request", (r) => r.url().startsWith(at) || r.url().startsWith("data:") || wrong.push("it asks for " + r.url()));
+  c.on("request", (r) => r.url().startsWith(at) || r.url().startsWith("data:") || wrong.push("it asks for " + r.url()));
   Object.assign(pg, { wrong, done: async () => {
     wrong.push(...(await pg.evaluate(amiss)));
     const unknown = await pg.evaluate("[...new Set(unknown)]");
     await c.close();
     assert.deepEqual([...new Set(wrong)], []);
-    assert.deepEqual(unknown, [], "the page reads fields that no answer has");
+    assert.deepEqual(unknown, [], "the page reads fields that test/page/api.json doesn't have");
   } });
   await pg.clock.install({ time: Date.UTC(2026, 11, 23 + days, 19) });
   await pg.clock.pauseAt(Date.UTC(2026, 11, 23 + days, 20));
   await pg.addInitScript(watch, answers);
   await pg.goto(at + (zone ? "?zone=" + zone : "") + hash);
   await shown(pg);
+  if (wrong.length) throw new Error(wrong.join("\n"));
+  assert.equal(await pg.evaluate("D.zone"), zone || "UTC");
   await pg.clock.runFor(1000);
   return pg;
 }
@@ -102,7 +106,7 @@ async function click(pg, what) {
   return pg.evaluate("location.hash");
 }
 
-// ---------- one page of every kind ----------
+// ---------- every kind of page ----------
 
 const app = "#/agents/app01" + M, back = "#/agents/backup01" + M, media = "#/agents/media01" + M, wrk = "#/agents/wrk01" + M;
 const KINDS = ["#/agents", back, media, wrk + "?tab=connection", media + "?tab=config", app + "/jobs/patch", media + "/jobs/patch?view=facts&run=11", media + "/runs/patch-11", media + "/runs/patch-11?view=facts",
@@ -112,14 +116,24 @@ const KINDS = ["#/agents", back, media, wrk + "?tab=connection", media + "?tab=c
 // tooWide says what is wider than the window, or than the box around it that scrolls.
 const tooWide = () => [document.documentElement, ...document.querySelectorAll(".tw")].filter((x) => x.scrollWidth > (x.classList.contains("tw") ? x.clientWidth : innerWidth))
   .map((x) => `${x.className || "the page"} is ${x.scrollWidth} wide, and has ${x.clientWidth}`);
-for (const zone of ["", ZONE]) for (const width of [1221, 1280, 1363, 1440]) test(`nothing is cut off at ${width} px${zone && " with the server in " + zone}`, async () => {
-  const pg = await open(KINDS[0], { width, zone }), wide = [];
-  for (const hash of KINDS) {
+// It goes to these, and to where each link that it comes to leads, but one of a kind: a number, or an agent's name, makes no
+// other kind.
+for (const zone of ["", ZONE]) for (const width of [1221, 1280, 1363, 1440]) test(`no page fails or is cut off at ${width} px${zone && " with the server in " + zone}`, async () => {
+  const pg = await open(KINDS[0], { width, zone }), kind = (x) => x.replace(/\/[^/?]+\.infra\.example\.com/g, "/x").replace(/\d+/g, "0"), seen = new Set(KINDS.map(kind)), todo = [...KINDS], pages = new Set();
+  for (const hash of todo) {
     await go(pg, hash);
-    wide.push(...(await pg.evaluate(tooWide)).map((x) => `${hash}: ${x}`));
+    await pg.evaluate("look(cur)"); // as it does by itself after a while
+    const { wide, links, page } = await pg.evaluate(`({ wide: (${tooWide})(), page: cur.page, links: [...document.querySelectorAll('a[href^="#/"]')].map((a) => a.getAttribute("href")) })`);
+    pg.wrong.push(...(await pg.evaluate(amiss)), ...wide.map((x) => `${hash}: ${x}`));
+    pages.add(page);
+    for (const x of links) if (!seen.has(kind(x))) {
+      seen.add(kind(x));
+      todo.push(x);
+    }
   }
+  const never = (await pg.evaluate("Object.keys(PAGES)")).filter((x) => !pages.has(x));
   await pg.done();
-  assert.deepEqual(wide, []);
+  assert.deepEqual(never, [], "no link leads to these pages: put an address of each into KINDS");
 });
 
 // ---------- links ----------
@@ -239,20 +253,7 @@ test("a link into the demo shows everybody the same", async () => {
   }
 });
 
-// It opens each link that it comes to, but one of a kind: a number in an address, or a host's name, makes no other kind.
-test("no page fails, or has a link in a link, or a value that isn't one", async () => {
-  const pg = await open("#/agents"), kind = (x) => x.replace(/\d+/g, "0").replace(/(agents|groups|schedules)\/[^/?]+/, "$1/x"), seen = new Set(KINDS.map(kind)), todo = [...KINDS];
-  for (const hash of todo) {
-    await go(pg, hash);
-    for (const x of await pg.evaluate(() => [...document.querySelectorAll("main a")].map((a) => a.getAttribute("href")))) if (x?.startsWith("#/") && !seen.has(kind(x))) {
-      seen.add(kind(x));
-      todo.push(x);
-    }
-  }
-  await pg.done();
-  assert.ok(seen.size > 30, `it saw ${seen.size} kinds only`);
-});
-test("nor has the search, or what asks for a reason", async () => {
+test("nothing is wrong in the search, or in what asks for a reason", async () => {
   const pg = await open("#/agents"), look = async () => pg.wrong.push(...(await pg.evaluate(amiss)));
   for (const [hash, name] of [[wrk + "/runs/patch-13", "Abort"], [media + "/jobs/patch", "Run patch"], [media, "Pause"], ["#/schedules/tools", "Run now"], ["#/schedules/tools", "Pause"]]) {
     await go(pg, hash);
