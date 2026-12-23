@@ -1,0 +1,30 @@
+#!/bin/bash
+# probe-summary FILE [FROM [TO]]: what probe wrote, between two times (as they are written, 2026-12-18T15:00:00), for
+# each target: how often it was asked, how often nothing or an error answered, and its longest time without a good
+# answer. A good answer is a status below 500.
+set -u
+if [ $# -lt 1 ]; then echo "usage: probe-summary FILE [FROM [TO]]" >&2; exit 2; fi
+sort "$1" | awk -v from="${2:-}" -v to="${3:-}" '
+  (from != "" && $1 < from) || (to != "" && $1 > to) { next }
+  {
+    name = $2; asked[name]++
+    if ($3 == "000" || $3 >= 500) {
+      failed[name]++
+      if (!(name in since)) since[name] = $1
+      last[name] = $1
+    } else if (name in since) {
+      gap = seconds($1) - seconds(since[name])
+      if (gap > longest[name]) { longest[name] = gap; at[name] = since[name] }
+      delete since[name]
+    }
+  }
+  END {
+    for (name in since) {
+      gap = seconds(last[name]) - seconds(since[name]) + 0.5
+      if (gap > longest[name]) { longest[name] = gap; at[name] = since[name] }
+    }
+    printf "%-16s %8s %8s %12s  %s\n", "TARGET", "ASKED", "FAILED", "LONGEST (s)", "FROM"
+    for (name in asked) printf "%-16s %8d %8d %12.1f  %s\n", name, asked[name], failed[name], longest[name], at[name]
+  }
+  function seconds(t,   d, h) { split(substr(t, 12), h, ":"); return substr(t, 9, 2) * 86400 + h[1] * 3600 + h[2] * 60 + h[3] }
+'

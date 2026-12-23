@@ -1,0 +1,349 @@
+package server
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
+	_ "modernc.org/sqlite" // pure Go: the program stays static (decision 42)
+)
+
+// Where the Upkeep server keeps its data: one SQLite database, which its own user owns (decision 42).
+const (
+	DataDir = "/var/lib/upkeep-server"
+	DBFile  = "upkeep.db"
+)
+
+// dbFormat is the database's layout. A server refuses one with another.
+const dbFormat = "1"
+
+const schema = `
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS runs (
+	agent   TEXT NOT NULL,
+	run     TEXT NOT NULL,
+	n       INTEGER NOT NULL,          -- its messages that are stored, from 1
+	started INTEGER NOT NULL,          -- Unix milliseconds of its first message
+	ended   INTEGER NOT NULL DEFAULT 0,
+	result  TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (agent, run)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS msgs (
+	agent   TEXT NOT NULL,
+	run     TEXT NOT NULL,
+	n       INTEGER NOT NULL,
+	at      INTEGER NOT NULL,
+	command INTEGER NOT NULL DEFAULT 0, -- a line of output from this command, or 0 for an event
+	step    TEXT NOT NULL DEFAULT '',
+	text    TEXT NOT NULL,
+	bad     INTEGER NOT NULL DEFAULT 0,
+	result  TEXT NOT NULL DEFAULT '',
+	by      TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (agent, run, n)
+) WITHOUT ROWID;
+`
+
+// SQLStore keeps the runs and their messages in a SQLite database.
+type SQLStore struct {
+	db   *sql.DB
+	look *sql.DB // only to read, for what may take a while: it holds up nobody who writes
+	Made bool    // OpenStore made it: there was no database, and nothing that one leaves
+}
+
+// OpenStore opens the database at path. It makes one only where none has been: an empty file, or none beside what a database leaves,
+// is one that was lost, and the server doesn't go on as a new one, which knows of nobody who is quarantined (decision 53).
+func OpenStore(path string) (*SQLStore, error) {
+	made, err := none(path)
+	if err != nil {
+		return nil, err
+	}
+	// FULL: what the server acknowledges is on the disk, and the agent may forget it (decision 42).
+	q := url.Values{"_pragma": {"journal_mode(WAL)", "synchronous(FULL)", "busy_timeout(5000)"}, "mode": {"rw"}}
+	if made {
+		q.Set("mode", "rwc")
+	}
+	db, err := sql.Open("sqlite", "file:"+path+"?"+q.Encode())
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1) // one writer; the server's reads are short
+	st := &SQLStore{db: db, Made: made}
+	if err := st.init(); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("the database %s: %w. If it is broken, put a copy back: sudo upkeep-server restore FILE", path, err)
+	}
+	q = url.Values{"mode": {"ro"}, "_pragma": {"query_only(1)", "busy_timeout(5000)"}}
+	if st.look, err = sql.Open("sqlite", "file:"+path+"?"+q.Encode()); err != nil {
+		db.Close()
+		return nil, err
+	}
+	st.look.SetMaxOpenConns(finders)
+	return st, nil
+}
+
+// none says whether there has never been a database at path, as far as its directory tells, and refuses one that was lost.
+func none(path string) (bool, error) {
+	const back = "Put a copy back: sudo upkeep-server restore FILE"
+	fi, err := os.Stat(path)
+	switch {
+	case err == nil && fi.Size() > 0:
+		return false, nil
+	case err == nil:
+		return false, fmt.Errorf("the database %s is empty, 0 bytes: what it had is lost, and the server doesn't start as a new one. %s. "+
+			"If this server has never run before, delete the file", path, back)
+	case !errors.Is(err, fs.ErrNotExist):
+		return false, err
+	}
+	all, err := os.ReadDir(filepath.Dir(path))
+	if err != nil {
+		return false, err
+	}
+	var left []string
+	for _, f := range all { // its log, what a restore kept or left, and what a backup that was killed left
+		copying, _ := filepath.Match("backup-*.tmp", f.Name())
+		if copying || strings.HasPrefix(f.Name(), filepath.Base(path)) {
+			left = append(left, f.Name())
+		}
+	}
+	if len(left) == 0 {
+		return true, nil
+	}
+	return false, fmt.Errorf("the database %s isn't there, and what one leaves is: %s. So it was lost, and the server doesn't start as a new "+
+		"one. %s. One named %s.old-DATE-TIME is what a restore replaced then. For a new, empty database, move those files somewhere else",
+		path, strings.Join(left, ", "), back, DBFile)
+}
+
+func (st *SQLStore) init() error {
+	// Tables that a later version adds are made here too: an older server's database takes them, and keeps its format.
+	if _, err := st.db.Exec(schema + scheduleSchema + activitySchema + factsSchema + leasesSchema + heldSchema + bornSchema + namesSchema); err != nil {
+		return err
+	}
+	if err := askedOnce(st.db); err != nil {
+		return fmt.Errorf("who asked for each run can't be noted: %w", err)
+	}
+	if err := factsPerJob(st.db); err != nil {
+		return fmt.Errorf("the facts can't be put by job: %w", err)
+	}
+	var format string
+	err := st.db.QueryRow(`SELECT value FROM meta WHERE key = 'format'`).Scan(&format)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		_, err = st.db.Exec(`INSERT INTO meta (key, value) VALUES ('format', ?)`, dbFormat)
+		return err
+	case err != nil:
+		return err
+	case format != dbFormat:
+		return fmt.Errorf("its format is %s, and this server knows only %s: it is from another version of the Upkeep server",
+			short(format), dbFormat)
+	}
+	return nil
+}
+
+// Close closes the database.
+func (st *SQLStore) Close() error { return errors.Join(st.look.Close(), st.db.Close()) }
+
+// Add stores a run's messages from first on, in one transaction, and says up to which number it has all of them. Those
+// that it has already are kept as they were; after a gap, nothing is stored. Past maxRunMsgs, it keeps only the run's
+// end, and a note in place of the first message that it doesn't keep. A message that says nothing is counted, and has no row.
+func (st *SQLStore) Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg) (uint64, error) {
+	tx, err := st.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	var have uint64
+	var result string
+	err = tx.QueryRow(`SELECT n, result FROM runs WHERE agent = ? AND run = ?`, agent, run).Scan(&have, &result)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	if first > have+1 || first-1+uint64(len(msgs)) <= have {
+		return have, nil
+	}
+	if have == 0 {
+		if _, err := tx.Exec(`INSERT INTO runs (agent, run, n, started) VALUES (?, ?, 0, ?)`, agent, run, msgs[0].GetAtUnixMs()); err != nil {
+			return 0, err
+		}
+	}
+	ins, err := tx.Prepare(`INSERT INTO msgs (agent, run, n, at, command, step, text, bad, result, by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return 0, err
+	}
+	defer ins.Close()
+	n := have
+	var facts newFacts
+	var lease newLease
+	for _, m := range msgs[have+1-first:] {
+		n++
+		e, l := m.GetEvent(), m.GetLine()
+		if result == "" { // what comes after a run's end is kept, and changes nothing of what the run says
+			facts.add(m.GetAtUnixMs(), e)
+			lease.add(m.GetAtUnixMs(), e.GetLease())
+		}
+		if saysNothing(m) {
+			continue
+		}
+		if n > maxRunMsgs && !ends(result, e.GetResult()) {
+			if n > maxRunMsgs+1 {
+				continue
+			}
+			e, l = &upkeepv1.RunEvent{Text: fmt.Sprintf("the Upkeep server keeps %d messages of a run; of the rest, only its end",
+				maxRunMsgs)}, nil
+		}
+		if _, err := ins.Exec(agent, run, n, m.GetAtUnixMs(), l.GetCommand(), e.GetStep(), e.GetText()+l.GetText(), e.GetBad(),
+			e.GetResult(), e.GetBy()); err != nil {
+			return 0, err
+		}
+		if ends(result, e.GetResult()) {
+			result = e.GetResult()
+			if _, err := tx.Exec(`UPDATE runs SET ended = ?, result = ? WHERE agent = ? AND run = ?`, m.GetAtUnixMs(), result, agent, run); err != nil {
+				return 0, err
+			}
+		}
+	}
+	if err := errors.Join(addFacts(tx, agent, run, facts), addLease(tx, agent, run, lease)); err != nil {
+		return 0, err
+	}
+	if _, err := tx.Exec(`UPDATE runs SET n = ? WHERE agent = ? AND run = ?`, n, agent, run); err != nil {
+		return 0, err
+	}
+	return n, tx.Commit()
+}
+
+// ends says whether a message with this result ends a run that has this one so far. A run ends once. Only a machine that doesn't
+// know how its lease ended is blocked for a run that had ended, and that once too.
+func ends(was, result string) bool {
+	return result != "" && (was == "" || result == "blocked" && was != "blocked")
+}
+
+// Unended are the latest runs of an agent that have no end, with how many messages there are of each.
+func (st *SQLStore) Unended(agent string, limit int) (map[string]uint64, error) {
+	rows, err := st.db.Query(`SELECT run, n FROM runs WHERE agent = ? AND result = '' ORDER BY started DESC LIMIT ?`, agent, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	open := map[string]uint64{}
+	for rows.Next() {
+		var run string
+		var n uint64
+		if err := rows.Scan(&run, &n); err != nil {
+			return nil, err
+		}
+		open[run] = n
+	}
+	return open, rows.Err()
+}
+
+// Runs are an agent's runs, the latest first, at most limit.
+func (st *SQLStore) Runs(agent string, limit int) ([]RunInfo, error) {
+	rows, err := st.db.Query(`SELECT run, started, ended, result FROM runs WHERE agent = ? ORDER BY started DESC, run LIMIT ?`, agent, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var all []RunInfo
+	for rows.Next() {
+		var r RunInfo
+		if err := rows.Scan(&r.Run, &r.Started, &r.Ended, &r.Result); err != nil {
+			return nil, err
+		}
+		all = append(all, r)
+	}
+	return all, rows.Err()
+}
+
+// JobRuns are the latest runs of an agent's job, or of each of its jobs if job is "", at most each of a job, the latest
+// first.
+func (st *SQLStore) JobRuns(agent, job string, each int) ([]RunInfo, error) {
+	rows, err := st.db.Query(`SELECT run, started, ended, result FROM (
+			SELECT run, started, ended, result, row_number() OVER (PARTITION BY rtrim(run, '0123456789.') ORDER BY started DESC, run) AS i
+			FROM runs WHERE agent = ?1 AND (?2 = '' OR rtrim(run, '0123456789.') = ?2 || '-'))
+		WHERE i <= ?3 ORDER BY started DESC, run`, agent, job, each)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var all []RunInfo
+	for rows.Next() {
+		var r RunInfo
+		if err := rows.Scan(&r.Run, &r.Started, &r.Ended, &r.Result); err != nil {
+			return nil, err
+		}
+		all = append(all, r)
+	}
+	return all, rows.Err()
+}
+
+// LastRuns are the latest run of each of an agent's jobs that ended with one of results, or at all. A run's job is its
+// name without the number, and SQLite takes the other columns of a row with max() from the row that has the max.
+func (st *SQLStore) LastRuns(agent string, results ...string) ([]RunInfo, error) {
+	where, args := "result != ''", []any{agent}
+	if len(results) > 0 {
+		where = "result IN (?" + strings.Repeat(", ?", len(results)-1) + ")"
+		for _, r := range results {
+			args = append(args, r)
+		}
+	}
+	rows, err := st.db.Query(`SELECT run, max(started), ended, result FROM runs WHERE agent = ? AND `+where+`
+		GROUP BY rtrim(run, '0123456789.')`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var all []RunInfo
+	for rows.Next() {
+		var r RunInfo
+		if err := rows.Scan(&r.Run, &r.Started, &r.Ended, &r.Result); err != nil {
+			return nil, err
+		}
+		all = append(all, r)
+	}
+	return all, rows.Err()
+}
+
+// Run is what the store knows of a run, and whether it has it.
+func (st *SQLStore) Run(agent, run string) (RunInfo, bool, error) {
+	r := RunInfo{Run: run}
+	err := st.db.QueryRow(`SELECT started, ended, result, n FROM runs WHERE agent = ? AND run = ?`, agent, run).Scan(&r.Started, &r.Ended,
+		&r.Result, &r.n)
+	if errors.Is(err, sql.ErrNoRows) {
+		return RunInfo{}, false, nil
+	}
+	return r, err == nil, err
+}
+
+// Messages are at most limit of a run's messages that the store has, from number from on.
+func (st *SQLStore) Messages(agent, run string, from uint64, limit int) ([]Numbered, error) {
+	rows, err := st.db.Query(`SELECT n, at, command, step, text, bad, result, by FROM msgs WHERE agent = ? AND run = ? AND n >= ?
+		ORDER BY n LIMIT ?`, agent, run, from, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var all []Numbered
+	for rows.Next() {
+		var n uint64
+		var at int64
+		var command int32
+		var step, text, result, by string
+		var bad bool
+		if err := rows.Scan(&n, &at, &command, &step, &text, &bad, &result, &by); err != nil {
+			return nil, err
+		}
+		m := &upkeepv1.RunMsg{AtUnixMs: at}
+		if command > 0 {
+			m.Msg = &upkeepv1.RunMsg_Line{Line: &upkeepv1.OutputLine{Command: command, Text: text}}
+		} else {
+			m.Msg = &upkeepv1.RunMsg_Event{Event: &upkeepv1.RunEvent{Step: step, Text: text, Bad: bad, Result: result, By: by}}
+		}
+		all = append(all, Numbered{n, m})
+	}
+	return all, rows.Err()
+}

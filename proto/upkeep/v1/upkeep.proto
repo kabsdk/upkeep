@@ -1,0 +1,229 @@
+// The protocol between upkeep-connect, on each machine, and the Upkeep server. The agent's root process never reads it:
+// upkeep-connect passes on what the agent may hear, over a local socket of its own (decision 32).
+//
+// Make the Go code again with `make proto` after a change.
+syntax = "proto3";
+
+package upkeep.v1;
+
+option go_package = "github.com/kabsdk/upkeep/internal/api/upkeepv1;upkeepv1";
+
+service Upkeep {
+  // One stream for each agent, opened by its upkeep-connect, for as long as it is connected. The first message is a
+  // Hello, and the server answers it with a Welcome, or ends the stream and says why.
+  rpc Session(stream AgentMsg) returns (stream ServerMsg);
+}
+
+// What an agent sends.
+message AgentMsg {
+  oneof msg {
+    Hello hello = 1;
+    LeaseMsg lease = 2;
+    Answer answer = 3;
+    RunMsgs runs = 4;
+    AgentStatus status = 5;
+  }
+}
+
+// What the Upkeep server sends. Later also Crl.
+message ServerMsg {
+  oneof msg {
+    Welcome welcome = 1;
+    LeaseMsg lease = 2;
+    JobRequest request = 3;
+    Abort abort = 4;
+    Ack ack = 5;
+  }
+}
+
+// Who the agent is: the name in its certificate, which has to be the same, and the boot it is in. last_seq is the number
+// of the last job request that the agent has answered, so the next one has the number after it.
+message Hello {
+  string name = 1;
+  string boot_id = 2;
+  string version = 3;
+  uint64 last_seq = 4;
+  AgentConfig config = 5;
+}
+
+// What the server may know of the agent's config, to show it and to time its schedules: never anything that decides what
+// runs or whether it is safe, which only the agent's config does (decision 44). An older agent sends none.
+message AgentConfig {
+  string group = 1;            // empty for one in no group
+  repeated string members = 2; // the group's, in its order
+  repeated JobInfo jobs = 3;   // in the order of their names
+  int64 boot_timeout_ms = 4;   // reboot_limit.boot_timeout
+  string time_zone = 5;        // the machine's, such as Europe/Copenhagen, for its windows
+  bool too_many = 6;           // it has more jobs, steps or members than it tells, and nothing else is set
+  // To show, and nothing else (decision 50). file is the config file as it is on the machine, empty if it is too long; the
+  // group's checks are each a command as the job log shows it.
+  string file = 7;
+  repeated string peer_check = 8;
+  repeated string shared_check = 9;
+}
+
+// One of the agent's jobs, as far as the server's schedules need it.
+message JobInfo {
+  string name = 1;
+  bool remote = 2;                  // the server may ask for it
+  bool lease = 3;                   // it has a step with lease: true
+  bool reboot = 4;                  // it has a step that reboots
+  string remote_window = 5;         // remote_limit.window, such as 22:00-06:00, or empty for any time
+  int64 remote_min_interval_ms = 6; // remote_limit.min_interval, or 0
+  repeated JobStep steps = 7;       // in their order, to show them (decision 49); an older agent tells of none
+}
+
+// One of a job's steps, for the page to show: its name, and never what it runs.
+message JobStep {
+  string name = 1;
+  bool lease = 2;    // lease: true
+  string reboot = 3; // if_requested or always, for one that reboots the machine; else empty
+  bool no_return = 4; // the job's point of no return: once it has started a command, the agent aborts the run no more
+}
+
+// Run a job, by name: there is no field for anything else. seq is the agent's last_seq and one; the same seq again gets
+// the same answer. boot_id is the boot the server knows the agent to be in: a request from before a reboot is refused.
+// requested_by and reason are what the server says, and the agent can't check them.
+message JobRequest {
+  uint64 seq = 1;
+  string job = 2;
+  string boot_id = 3;
+  string requested_by = 4;
+  string reason = 5;
+}
+
+// The answer to a JobRequest: the run it became, such as "patch-15", or why it was refused. last_seq is the agent's last
+// request number after it, so that a server that is behind can catch up. job is the job that the request with this
+// number was for: a request that is asked again gets the answer it had, which may be another job's. started_ms is when the run
+// began by the machine's clock, the time of its first message: with it the server tells the run from an older one of the same
+// name, as a machine that was rebuilt counts from 1 again. An older agent sends none.
+message Answer {
+  uint64 seq = 1;
+  string run = 2;
+  string refused = 3;
+  uint64 last_seq = 4;
+  string job = 5;
+  int64 started_ms = 6;
+}
+
+// Abort a run, such as "patch-15".
+message Abort {
+  string run = 1;
+  string requested_by = 2;
+  string reason = 3;
+}
+
+// What happened in a run, in order. The first of msgs is the run's message number `first`; the agent numbers them from 1.
+// The agent sends them again after a lost stream from the last one acknowledged, so the server may get one twice.
+message RunMsgs {
+  string run = 1;
+  uint64 first = 2;
+  repeated RunMsg msgs = 3;
+  // When the run began: at_unix_ms of its first message, which these may be long after. The server may have another run of that
+  // name, from before the machine was rebuilt, and by this never adds one's messages to the other's (decision 52). An older agent
+  // doesn't say it, and then only a first message does.
+  int64 began_ms = 4;
+}
+
+// One thing in a run: an event, or a line of output.
+message RunMsg {
+  int64 at_unix_ms = 1;
+  oneof msg {
+    RunEvent event = 2;
+    OutputLine line = 3;
+  }
+}
+
+// An event of a run, as the agent's job log says it. result is set only on the run's last one. unblocks is set on each
+// event of a run of upkeep unblock: the run that blocked the agent, such as patch-14. Its success doesn't say that the job
+// did its work, so it doesn't clear a blocked schedule (decision 23).
+message RunEvent {
+  string step = 1;
+  string text = 2;
+  bool bad = 3;
+  string result = 4;
+  string by = 5;
+  string unblocks = 6;
+  repeated Fact facts = 7; // that the step has just reported; an older server ignores them
+  // "taken" when the run has got the group's lease, and "over" when the machine doesn't have it any more, which may be in
+  // another run: the one that unblocked the agent, or that gave the lease back. For the page only: the lease itself is
+  // between the members.
+  string lease = 8;
+}
+
+// A value that a step reported, such as updates.pending and 12. before is one from before the first step that needs the
+// lease, and the rest are from then on (decision 22). The server shows them, and decides nothing by them.
+message Fact {
+  string key = 1;
+  string value = 2;
+  bool before = 3;
+}
+
+// A line that a command wrote, stdout and stderr together. command is the command's number in the run.
+message OutputLine {
+  int32 command = 1;
+  string text = 2;
+}
+
+// The server has stored a run's messages up to this number, so the agent needn't send them again.
+message Ack {
+  string run = 1;
+  uint64 upto = 2;
+  // At a connection: the server has no end of this run. An agent that has more of it, or nothing, says so (decision 53).
+  bool unended = 3;
+}
+
+// The server takes the agent. takes_status says that it takes an AgentStatus: an older server ends the stream at a
+// message of a kind that it doesn't know, so an agent sends none to it.
+message Welcome {
+  string version = 1;
+  bool takes_status = 2;
+}
+
+// What the agent says of its own state, as upkeep status does: after each Welcome, and when it changes (decision 47). The
+// server shows it, and decides nothing by it: only the agent's config and its runs do.
+message AgentStatus {
+  repeated Blocked blocked = 1;        // the runs that blocked the agent, the one that upkeep unblock takes first
+  uint32 more_blocked = 2;             // how many more blocked it than it tells
+  PendingReboot reboot = 3;            // the reboot that the machine still needs, if it does
+  LeaseState lease = 4;                // the lease that this machine has in its group, or asks for
+  int64 rebooting_since_ms = 5;        // the agent asked systemd to reboot the machine then, in the run going on
+  repeated CertExpiry certificates = 6; // the certificates that the agent started with
+}
+
+// A run that blocked the agent: its closing check didn't pass, and a person has to look.
+message Blocked {
+  string run = 1;
+  string why = 2;
+  int64 since_ms = 3;
+}
+
+// The reboot that a step of a run asked for, and that hasn't happened.
+message PendingReboot {
+  string run = 1;
+  string step = 2;
+  int64 since_ms = 3;
+}
+
+// This machine's lease in its group, for a run: held, or asked for, and then why it doesn't have it yet.
+message LeaseState {
+  string run = 1;
+  bool held = 2;
+  int64 since_ms = 3;
+  string waits = 4;
+}
+
+// When one of the agent's certificates expires: use is connection, lease or ca.
+message CertExpiry {
+  string use = 1;
+  int64 until_ms = 2;
+}
+
+// A lease message, sealed by its sender (decision 38). The server passes it on to the agent named in `to`, and reads
+// nothing else of it. The agent that gets it checks the seal, and that it is for itself.
+message LeaseMsg {
+  string to = 1;
+  bytes body = 2;
+  bytes cert = 3;
+  bytes sig = 4;
+}

@@ -1,0 +1,43 @@
+[Unit]
+Description=Upkeep agent
+# The directory may be a disk of its own. It says whether the agent is blocked and which job was running, so without the
+# disk the agent must not start.
+RequiresMountsFor=/var/lib/upkeep/runs
+# upkeep-connect keeps its stream to the Upkeep server, and stops and restarts with it.
+Wants=upkeep-connect.service
+# It never gives up, however often it was started: see Restart.
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+ExecStart=/usr/bin/upkeep-agent daemon
+# Also when the config can't be used: the agent starts by itself once that is repaired. The commands of a job that is
+# running have units of their own, and carry on meanwhile.
+Restart=always
+RestartSec=30s
+# An agent that stands still, whatever the cause, is ended and started again. It says that it goes on only as long as it gets its own
+# locks. A disk that hangs for a minute mustn't end it.
+WatchdogSec=10min
+# Before it is ready it reads what every run that it keeps has for the Upkeep server: seconds, but minutes for gigabytes of output on a
+# slow disk. systemd's own limit, 90 seconds, would end it each time.
+TimeoutStartSec=10min
+UMask=0077
+# No network: the agent's only socket is a local one.
+RestrictAddressFamilies=AF_UNIX
+# What the agent itself never needs. The commands of the jobs have none of these limits: it asks systemd for a unit of their own.
+# It writes files that others own, such as a script's in a run's folder, and starts no program.
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER
+NoNewPrivileges=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+# Its memory has the key for lease messages.
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,5 @@
+#!/bin/sh
+# The closing check: the service answers. Then the witness hears that the member is up again.
+set -eu
+curl -sf -o /dev/null --max-time 2 http://localhost:8080/
+echo "$(hostname -s) up $(date +%T.%3N)" >>/witness/log

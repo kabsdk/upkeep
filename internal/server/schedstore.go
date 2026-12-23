@@ -1,0 +1,417 @@
+package server
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"slices"
+	"strings"
+	"sync"
+)
+
+// The schedules' part of the store (decision 44): every revision of the document, with who made it, when and why; each
+// schedule's pause, block and run count; its runs; and what each agent last said of its config.
+
+// keptRuns is how many runs of a schedule the store keeps: the older ones go as a new one ends.
+const keptRuns = 1000
+
+const scheduleSchema = `
+CREATE TABLE IF NOT EXISTS schedule_changes (
+	revision INTEGER PRIMARY KEY,
+	at       INTEGER NOT NULL,
+	by       TEXT NOT NULL,
+	reason   TEXT NOT NULL,
+	what     TEXT NOT NULL, -- JSON: a line for each change
+	doc      TEXT NOT NULL  -- JSON: the schedules as this revision has them
+);
+CREATE TABLE IF NOT EXISTS schedule_states (name TEXT PRIMARY KEY, state TEXT NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS schedule_runs (
+	schedule TEXT NOT NULL,
+	n        INTEGER NOT NULL,
+	ended    INTEGER NOT NULL DEFAULT 0,
+	run      TEXT NOT NULL, -- JSON
+	PRIMARY KEY (schedule, n)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS agent_configs (agent TEXT PRIMARY KEY, config TEXT NOT NULL) WITHOUT ROWID;
+`
+
+// LoadSchedules reads the latest document, each schedule's state, and the runs that hadn't ended.
+func (st *SQLStore) LoadSchedules() (Document, map[string]*schedState, []*SchedRun, error) {
+	doc := Document{Schedules: []Schedule{}}
+	var data string
+	err := st.db.QueryRow(`SELECT revision, doc FROM schedule_changes ORDER BY revision DESC LIMIT 1`).Scan(&doc.Revision, &data)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		return doc, nil, nil, err
+	default:
+		if err := strictly(data, &doc.Schedules); err != nil {
+			return doc, nil, nil, fmt.Errorf("the schedules of revision %d: %w", doc.Revision, err)
+		}
+	}
+	for _, sc := range doc.Schedules { // a change was checked when it was made, and the file may be damaged or changed since
+		if wrong := sc.form(1, nil); len(wrong) > 0 {
+			return doc, nil, nil, fmt.Errorf("schedule %s of revision %d: %s", short(sc.Name), doc.Revision, wrong[0])
+		}
+	}
+	states, err := st.states()
+	if err != nil {
+		return doc, nil, nil, err
+	}
+	going, err := st.schedRuns(`SELECT run FROM schedule_runs WHERE ended = 0 ORDER BY schedule, n`)
+	return doc, states, going, err
+}
+
+// states is what the store has of each schedule: its pause, its block and its run count.
+func (st *SQLStore) states() (map[string]*schedState, error) {
+	rows, err := st.db.Query(`SELECT name, state FROM schedule_states`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	states := map[string]*schedState{}
+	for rows.Next() {
+		var name, data string
+		s := &schedState{}
+		if err := rows.Scan(&name, &data); err != nil {
+			return nil, err
+		}
+		if err := strictly(data, s); err != nil {
+			return nil, fmt.Errorf("the state of schedule %s: %w", short(name), err)
+		}
+		states[name] = s
+	}
+	return states, rows.Err()
+}
+
+// strictly reads JSON that says who or what is held back, or what runs when. A key that this version doesn't know may be a newer one's
+// that matters, so it is an error, and so is a row that says nothing.
+func strictly(data string, v any) error {
+	d := json.NewDecoder(strings.NewReader(data))
+	d.DisallowUnknownFields()
+	if err := d.Decode(v); err != nil {
+		return err
+	}
+	if d.More() || strings.TrimSpace(data) == "null" {
+		return errors.New("it isn't what this version of the Upkeep server writes")
+	}
+	return nil
+}
+
+// SaveDocument keeps a new revision of the document, and the change that made it.
+func (st *SQLStore) SaveDocument(d Document, c Change) error {
+	doc, err := json.Marshal(d.Schedules)
+	if err != nil {
+		return err
+	}
+	what, err := json.Marshal(c.What)
+	if err != nil {
+		return err
+	}
+	_, err = st.db.Exec(`INSERT INTO schedule_changes (revision, at, by, reason, what, doc) VALUES (?, ?, ?, ?, ?, ?)`, d.Revision, c.At,
+		c.By, c.Reason, string(what), string(doc))
+	return err
+}
+
+// Changes are the latest changes of the document, the latest first, at most limit.
+func (st *SQLStore) Changes(limit int) ([]Change, error) {
+	rows, err := st.db.Query(`SELECT revision, at, by, reason, what FROM schedule_changes ORDER BY revision DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	all := []Change{}
+	for rows.Next() {
+		var c Change
+		var what string
+		if err := rows.Scan(&c.Revision, &c.At, &c.By, &c.Reason, &what); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(what), &c.What); err != nil {
+			return nil, err
+		}
+		all = append(all, c)
+	}
+	return all, rows.Err()
+}
+
+// SaveState keeps a schedule's state.
+func (st *SQLStore) SaveState(name string, s *schedState) error { return saveState(st.db, name, s) }
+
+// execer is the database, or a transaction.
+type execer interface {
+	Exec(query string, args ...any) (sql.Result, error)
+}
+
+func saveState(db execer, name string, s *schedState) error {
+	data, err := json.Marshal(s)
+	if err != nil {
+		return err
+	}
+	_, err = db.Exec(`INSERT INTO schedule_states (name, state) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET state = excluded.state`,
+		name, string(data))
+	return err
+}
+
+// SaveRun keeps a schedule's run as it is now. Once it has ended, the schedule's oldest runs past keptRuns go.
+func (st *SQLStore) SaveRun(r *SchedRun) error { return st.saveRun(nil, r) }
+
+// BeginRun keeps a schedule's new run and the state that counts it, in one transaction: with only one of them, a server that
+// stops right then would forget a start, or make it twice.
+func (st *SQLStore) BeginRun(s *schedState, r *SchedRun) error { return st.saveRun(s, r) }
+
+func (st *SQLStore) saveRun(s *schedState, r *SchedRun) error {
+	data, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	tx, err := st.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if s != nil {
+		if err := saveState(tx, r.Schedule, s); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(`INSERT INTO schedule_runs (schedule, n, ended, run) VALUES (?, ?, ?, ?)
+		ON CONFLICT (schedule, n) DO UPDATE SET ended = excluded.ended, run = excluded.run`, r.Schedule, r.N, r.Ended, string(data)); err != nil {
+		return err
+	}
+	if r.Ended != 0 {
+		if _, err := tx.Exec(`DELETE FROM schedule_runs WHERE schedule = ? AND n <= ? AND ended != 0`, r.Schedule, r.N-keptRuns); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// SchedRuns are a schedule's runs, the latest first, at most limit.
+func (st *SQLStore) SchedRuns(name string, limit int) ([]*SchedRun, error) {
+	return st.schedRuns(`SELECT run FROM schedule_runs WHERE schedule = ? ORDER BY n DESC LIMIT ?`, name, limit)
+}
+
+// SchedRun is one of a schedule's runs, or nil.
+func (st *SQLStore) SchedRun(name string, n int64) (*SchedRun, error) {
+	return first(st.schedRuns(`SELECT run FROM schedule_runs WHERE schedule = ? AND n = ?`, name, n))
+}
+
+// LastSchedRun is the latest of a schedule's runs that has ended, or nil.
+func (st *SQLStore) LastSchedRun(name string) (*SchedRun, error) {
+	return first(st.schedRuns(`SELECT run FROM schedule_runs WHERE schedule = ? AND ended != 0 ORDER BY n DESC LIMIT 1`, name))
+}
+
+func first(runs []*SchedRun, err error) (*SchedRun, error) {
+	if err != nil || len(runs) == 0 {
+		return nil, err
+	}
+	return runs[0], nil
+}
+
+func (st *SQLStore) schedRuns(query string, args ...any) ([]*SchedRun, error) {
+	rows, err := st.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	return schedRunsOf(rows)
+}
+
+// schedRunsOf reads the runs of a query for them, and closes it.
+func schedRunsOf(rows *sql.Rows) ([]*SchedRun, error) {
+	defer rows.Close()
+	all := []*SchedRun{}
+	for rows.Next() {
+		var data string
+		r := &SchedRun{}
+		if err := rows.Scan(&data); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(data), r); err != nil {
+			return nil, err
+		}
+		all = append(all, r)
+	}
+	return all, rows.Err()
+}
+
+// SaveConfig keeps what an agent last said of its config; nil forgets it.
+func (st *SQLStore) SaveConfig(agent string, c *AgentConfig) error {
+	if c == nil {
+		_, err := st.db.Exec(`DELETE FROM agent_configs WHERE agent = ?`, agent)
+		return err
+	}
+	data, err := json.Marshal(c)
+	if err != nil {
+		return err
+	}
+	_, err = st.db.Exec(`INSERT INTO agent_configs (agent, config) VALUES (?, ?) ON CONFLICT (agent) DO UPDATE SET config = excluded.config`,
+		agent, string(data))
+	return err
+}
+
+// Configs are what each agent last said of its config.
+func (st *SQLStore) Configs() (map[string]*AgentConfig, error) {
+	rows, err := st.db.Query(`SELECT agent, config FROM agent_configs`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	all := map[string]*AgentConfig{}
+	for rows.Next() {
+		var agent, data string
+		c := &AgentConfig{}
+		if err := rows.Scan(&agent, &data); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(data), c); err != nil {
+			return nil, err
+		}
+		all[agent] = c
+	}
+	return all, rows.Err()
+}
+
+// memorySchedules is the schedules' part of the memory store, for tests. It keeps copies, as the database does.
+type memorySchedules struct {
+	smu     sync.Mutex
+	docs    []Document
+	changes []Change
+	states  map[string][]byte
+	sruns   map[string][]byte // by schedule and number
+	configs map[string][]byte
+	entries []Entry
+	held    map[string]Held
+}
+
+func copyOf[T any](v T) []byte {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+
+func (m *memorySchedules) LoadSchedules() (Document, map[string]*schedState, []*SchedRun, error) {
+	m.smu.Lock()
+	defer m.smu.Unlock()
+	doc := Document{Schedules: []Schedule{}}
+	if n := len(m.docs); n > 0 {
+		json.Unmarshal(copyOf(m.docs[n-1]), &doc)
+	}
+	states := map[string]*schedState{}
+	for name, b := range m.states {
+		s := &schedState{}
+		json.Unmarshal(b, s)
+		states[name] = s
+	}
+	var going []*SchedRun
+	for _, b := range m.sruns {
+		r := &SchedRun{}
+		json.Unmarshal(b, r)
+		if r.Ended == 0 {
+			going = append(going, r)
+		}
+	}
+	return doc, states, going, nil
+}
+
+func (m *memorySchedules) SaveDocument(d Document, c Change) error {
+	m.smu.Lock()
+	defer m.smu.Unlock()
+	var dc Document
+	json.Unmarshal(copyOf(d), &dc)
+	m.docs, m.changes = append(m.docs, dc), append(m.changes, c)
+	return nil
+}
+
+func (m *memorySchedules) Changes(limit int) ([]Change, error) {
+	m.smu.Lock()
+	defer m.smu.Unlock()
+	all := slices.Clone(m.changes)
+	slices.Reverse(all)
+	return all[:min(limit, len(all))], nil
+}
+
+func (m *memorySchedules) SaveState(name string, s *schedState) error {
+	m.smu.Lock()
+	defer m.smu.Unlock()
+	if m.states == nil {
+		m.states = map[string][]byte{}
+	}
+	m.states[name] = copyOf(s)
+	return nil
+}
+
+func (m *memorySchedules) BeginRun(s *schedState, r *SchedRun) error {
+	return errors.Join(m.SaveState(r.Schedule, s), m.SaveRun(r)) // neither can fail
+}
+
+func (m *memorySchedules) SaveRun(r *SchedRun) error {
+	m.smu.Lock()
+	defer m.smu.Unlock()
+	if m.sruns == nil {
+		m.sruns = map[string][]byte{}
+	}
+	m.sruns[string(copyOf([]any{r.Schedule, r.N}))] = copyOf(r)
+	return nil
+}
+
+func (m *memorySchedules) SchedRuns(name string, limit int) ([]*SchedRun, error) {
+	m.smu.Lock()
+	defer m.smu.Unlock()
+	all := []*SchedRun{}
+	for _, b := range m.sruns {
+		r := &SchedRun{}
+		json.Unmarshal(b, r)
+		if r.Schedule == name {
+			all = append(all, r)
+		}
+	}
+	slices.SortFunc(all, func(a, b *SchedRun) int { return int(b.N - a.N) })
+	return all[:min(limit, len(all))], nil
+}
+
+func (m *memorySchedules) SchedRun(name string, n int64) (*SchedRun, error) {
+	return m.find(name, func(r *SchedRun) bool { return r.N == n })
+}
+
+func (m *memorySchedules) LastSchedRun(name string) (*SchedRun, error) {
+	return m.find(name, func(r *SchedRun) bool { return r.Ended != 0 })
+}
+
+func (m *memorySchedules) find(name string, ok func(*SchedRun) bool) (*SchedRun, error) {
+	all, err := m.SchedRuns(name, math.MaxInt)
+	if i := slices.IndexFunc(all, ok); i >= 0 {
+		return all[i], nil
+	}
+	return nil, err
+}
+
+func (m *memorySchedules) SaveConfig(agent string, c *AgentConfig) error {
+	m.smu.Lock()
+	defer m.smu.Unlock()
+	if m.configs == nil {
+		m.configs = map[string][]byte{}
+	}
+	if c == nil {
+		delete(m.configs, agent)
+	} else {
+		m.configs[agent] = copyOf(c)
+	}
+	return nil
+}
+
+func (m *memorySchedules) Configs() (map[string]*AgentConfig, error) {
+	m.smu.Lock()
+	defer m.smu.Unlock()
+	all := map[string]*AgentConfig{}
+	for a, b := range m.configs {
+		c := &AgentConfig{}
+		json.Unmarshal(b, c)
+		all[a] = c
+	}
+	return all, nil
+}

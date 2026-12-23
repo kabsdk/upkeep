@@ -1,0 +1,105 @@
+package server
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// The example of server.yaml in docs/architecture.md is there to be copied, so the server mustn't take it with a token that
+// everybody knows.
+func TestExampleConfigHasNoKnownToken(t *testing.T) {
+	doc, err := os.ReadFile("../../docs/architecture.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile("(?s)```yaml\n(version: 1\nname: .*?)```").FindSubmatch(doc)
+	if m == nil {
+		t.Fatal("no example of server.yaml")
+	}
+	c, err := ParseConfig(m[1])
+	if err != nil {
+		if lines := strings.Split(err.Error(), "\n"); len(lines) > 1 || !strings.Contains(lines[0], "sha256") {
+			t.Errorf("the example has something else wrong than its token: %v", err)
+		}
+		return
+	}
+	for _, tok := range c.People.Tokens {
+		for _, word := range []string{"test", "token", "secret", "password", "example", "changeme", ""} {
+			if sum := sha256.Sum256([]byte(word)); tok.SHA256 == hex.EncodeToString(sum[:]) {
+				t.Errorf("the server takes the example, and its token %s, %s, is the word %q", tok.Name, tok.Role, word)
+			}
+		}
+	}
+}
+
+// Every user of a machine can read the arguments of its processes, so no example puts a token in one.
+func TestGuideKeepsTokensOffTheCommandLine(t *testing.T) {
+	inArgument := regexp.MustCompile(`(?m)^.*\bcurl\b.*Authorization: Bearer .*$`)
+	for _, name := range []string{"website/index.html", "docs/architecture.md", "README.md"} {
+		text, err := os.ReadFile("../../" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range inArgument.FindAllString(strings.ReplaceAll(string(text), "\\\n", " "), -1) {
+			t.Errorf("%s has the token in curl's arguments: %s", name, line)
+		}
+	}
+}
+
+// The site is published as it is, under a path of its own, for people who shouldn't be told on to a third party. So it loads
+// nothing from elsewhere, has every file and place that it links to, and links to none from the root of its host.
+func TestSiteStandsAlone(t *testing.T) {
+	const dir = "../../website/"
+	for _, page := range []string{"index.html", "demo/index.html"} {
+		b, err := os.ReadFile(dir + page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(b)
+		for _, m := range regexp.MustCompile(`<(?:link|script|img|iframe|source)\b[^>]*\b(?:href|src)="([^"]*)"|\burl\(([^)]*)\)|@import[^;]*`).FindAllStringSubmatch(text, -1) {
+			from := strings.Trim(m[1]+m[2], `"'`)
+			if strings.HasPrefix(from, "data:") {
+				continue
+			}
+			if _, err := os.Stat(filepath.Join(filepath.Dir(dir+page), from)); err != nil || from == "" || strings.HasPrefix(from, "/") {
+				t.Errorf("%s loads what isn't in website/: %s", page, m[0])
+			}
+		}
+		if page != "index.html" {
+			continue // the demo makes its links as it goes
+		}
+		ids := map[string]bool{}
+		for _, m := range regexp.MustCompile(`\bid="([^"]*)"`).FindAllStringSubmatch(text, -1) {
+			if ids[m[1]] {
+				t.Errorf("%s has two places called %s", page, m[1])
+			}
+			ids[m[1]] = true
+		}
+		for _, m := range regexp.MustCompile(`<a\b[^>]*\bhref="([^"]*)"`).FindAllStringSubmatch(text, -1) {
+			switch to := m[1]; {
+			case strings.HasPrefix(to, "#"):
+				if !ids[to[1:]] {
+					t.Errorf("%s links to %s, which isn't there", page, to)
+				}
+			case strings.HasPrefix(to, "https://"):
+			default:
+				if _, err := os.Stat(dir + to); err != nil || strings.HasPrefix(to, "/") {
+					t.Errorf("%s links to %s, which isn't in website/", page, to)
+				}
+			}
+		}
+	}
+	here, err := os.ReadFile(dir + "manrope.woff2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page, err := os.ReadFile("page/manrope.woff2"); err != nil || !bytes.Equal(here, page) {
+		t.Errorf("the site's font isn't the page's: %v", err)
+	}
+}

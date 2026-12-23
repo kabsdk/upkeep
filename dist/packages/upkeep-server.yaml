@@ -1,0 +1,38 @@
+# The package upkeep-server, .rpm and .deb: make packages. tools/packages.sh sets the variables.
+name: upkeep-server
+version: ${PACKAGE_VERSION}
+version_schema: none
+release: "1"
+arch: ${PACKAGE_ARCH}
+section: admin
+maintainer: kabsdk <kabsdk@users.noreply.github.com>
+homepage: https://github.com/kabsdk/upkeep
+license: Apache-2.0 AND OFL-1.1 # the page's font
+description: |
+  The Upkeep server: decides when each machine's maintenance jobs run
+  Upkeep runs the maintenance jobs that you define on each Linux machine, one
+  group member at a time, and doesn't let the next one start until the last has
+  passed its checks. This is the server that the agents connect to, one for all
+  of them: schedules, the page, and every run with its output.
+
+  Installing it starts nothing: it first needs its config and certificate.
+contents:
+  - {src: "${BIN}/upkeep-server", expand: true, dst: /usr/bin/upkeep-server, file_info: {mode: 0755}}
+  - {src: dist/systemd/upkeep-server.service, dst: /usr/lib/systemd/system/upkeep-server.service, file_info: {mode: 0644}}
+  - {src: dist/systemd/80-upkeep-server.preset, dst: /usr/lib/systemd/system-preset/80-upkeep-server.preset, file_info: {mode: 0644}}
+  - {src: dist/sysusers/upkeep-server.conf, dst: /usr/lib/sysusers.d/upkeep-server.conf, file_info: {mode: 0644}}
+  - {dst: /etc/upkeep, type: dir, file_info: {mode: 0755}}
+  - {dst: /etc/upkeep/tls, type: dir, file_info: {mode: 0755}}
+  - {src: monitoring/alerts.yml, dst: /usr/share/doc/upkeep-server/alerts.yml, file_info: {mode: 0644}}
+  - {src: "${NOTICES}", expand: true, dst: /usr/share/doc/upkeep-server/copyright, file_info: {mode: 0644}}
+scripts:
+  postinstall: dist/packages/upkeep-server.postinstall
+  preremove: dist/packages/upkeep-server.preremove
+  postremove: dist/packages/postremove
+overrides:
+  rpm:
+    depends: [systemd >= 240, ca-certificates, tzdata]
+  deb:
+    depends: [systemd (>= 240), ca-certificates, tzdata]
+rpm:
+  buildhost: upkeep

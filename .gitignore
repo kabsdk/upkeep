@@ -1,10 +1,10 @@
 # Build output
 /bin/
-/dist/
 
 # Test output and tool caches
 /test/results/
 /.cache/
+__pycache__/
 
 # Editor and agent settings that are personal
 .claude/settings.local.json
@@ -12,5 +12,3 @@
 .idea/
 *:Zone.Identifier
 
-# ansible-lint caches the collection here
-/ansible/.ansible/

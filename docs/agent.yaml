@@ -1,177 +1,376 @@
 # /etc/upkeep/agent.yaml: the complete agent config, shown for ldap01.
 #
-# Ansible writes this file (role upkeep_agent), and the next run overwrites
-# any change made by hand. The agent sends its contents to the Upkeep server
-# when it connects. The Upkeep server shows it but can never change it.
+# The machine's deployment writes this file, configuration management or an
+# editor, and its next run overwrites any change made by hand. The agent sends its contents to the
+# Upkeep server when it connects. The Upkeep server shows it, to everybody who
+# may see the agent, but can never change it. So put no secret in it: a script
+# reads its own from a file that only root can read.
 #
-# Upkeep itself knows no package manager, kernel or cluster. A job is a set
-# of commands, and each command is a script that Ansible installed (role
-# upkeep_scripts). The Upkeep server can only ask for a job by name.
+# Upkeep itself knows no package manager, kernel or cluster. A job is a list
+# of steps, and each step runs a script that the deployment installed. The
+# Upkeep server can only ask for a job by name.
 #
-# There are no schedules or windows in this file, because the Upkeep server
-# owns those. Field names are a draft.
+# The scripts named here are examples: they are your own, and Upkeep brings none.
+# So check-config refuses this file as it stands, on a machine without them.
 #
-# Exit codes every script may use:
+# There are no schedules in this file, because the Upkeep server owns those.
+# The windows here are limits, in the machine's local time: when the server may
+# start a job at all, and when the machine may reboot. Until version 1, names
+# may still change.
+#
+# `upkeep-agent check-config` checks the file; run it as root. The deployment
+# runs it on every new version before putting it in place, and again on every
+# run, and
+# the agent refuses a config it can't use: an unknown key, a key with no
+# value, a value that doesn't parse, a command written as a string, a job that
+# makes no sense, a file that isn't root's. Everything left out below has the
+# default shown.
+#
+# Exit codes every step's commands may use:
 #   0   ok
-#   10  ok, and a reboot is needed (run only)
-#   11  nothing to do: skip the rest of the job (pre_check and run)
-#   12  not now: nothing was changed, try again later (pre_check and drain)
+#   10  ok, and a reboot is needed: the job's reboot step does it
+#   11  nothing to do: skip the rest of the job, the reboot too; if the machine
+#       still needs one, exit 10
+#   12  not now: try the job again later
 #   any other code, a signal or a timeout: failed
+# With 11 and 12 a command says that it changed nothing itself, and the run ends
+# early: see undo. Put a script around a tool whose own exit codes mean
+# something else, such as rsync's 10, 11 and 12.
 #
-# Every command is an argv list, never a shell string. Its file must be owned
-# by root and not writable by anyone else, or the agent refuses to start.
+# Every command is an argv list, never a shell string: the program's absolute
+# path, then its arguments. The program's file must be owned by root and
+# writable by root only, and so must every directory above it. Symbolic links
+# are followed, and checked the same way. A script's #! interpreter is checked
+# too, a file that the #! line gives it, and for #!/usr/bin/env, the program env
+# finds and every directory it looks in on the way. Every directory on the
+# commands' PATH must be root's alone. A command's program can't be a shell, an
+# interpreter such as python3, or a program that starts another one, such as env
+# or sudo: the agent couldn't check what they run. Name the script itself.
+# check-config warns about an argument that is a file which others than root can
+# write.
 
 version: 1
 
 # Who this agent is: always the full name. It must match the name in the
-# agent's certificate, or the agent refuses to connect. Ansible takes it from
-# the inventory, never from `hostname -f`.
-agent_name: ldap01.infra.aslot-int.dk
+# agent's certificate, or the agent refuses to connect. The deployment takes it
+# from its list of machines, never from `hostname -f`.
+agent_name: ldap01.infra.example.com
 
 # The Upkeep server to dial. The agent keeps one gRPC stream open to it, and
 # accepts it only if its certificate carries the name given here.
 upkeep_server:
-  name: patch01.infra.aslot-int.dk
-  address: patch01.infra.aslot-int.dk:8443
+  name: patch01.infra.example.com
+  address: patch01.infra.example.com:8443
 
+# The certificate files must be root's and writable by root only; the keys
+# readable by root only (0600). Each certificate is for agent_name and good for
+# one thing only (decision 38). If one isn't there yet, has expired or can't be
+# used, the config is still accepted, with a warning: the agent runs local jobs,
+# but can't connect, and the others don't take its lease messages.
+# upkeep-agent certificates shows until when each is good. With --requests it
+# makes the keys and says what upkeep-ca has to sign; --install takes what it
+# signed, with the CA and the CRL, and puts each where this section says.
 tls:
-  ca: /etc/upkeep/tls/ca.pem          # Ansible's Upkeep CA, the only CA trusted
-  cert: /etc/upkeep/tls/agent.pem     # issued by Ansible for agent_name
+  ca: /etc/upkeep/tls/ca.pem          # the Upkeep CA, the only CA trusted
+  cert: /etc/upkeep/tls/agent.pem     # for the connection to the Upkeep server
   key: /etc/upkeep/tls/agent.key      # made on this machine; it never leaves it
+  lease_cert: /etc/upkeep/tls/lease.pem  # for signing lease messages
+  lease_key: /etc/upkeep/tls/lease.key   # made here too; never the same as key
   crl: /etc/upkeep/tls/crl.pem        # revoked certificates, signed by the CA.
-                                      # A newer CRL that the Upkeep server
-                                      # passes on replaces it, if the CA signed it.
+                                      # The agent reads these files when it
+                                      # starts; after a new one, upkeep status
+                                      # asks for a restart.
 
+# How upkeep-connect keeps the stream to the Upkeep server.
 connection:
-  keepalive: 20s                      # HTTP/2 ping interval
-  reconnect_min: 1s                   # backoff after a dropped stream, with
-  reconnect_max: 60s                  # random jitter between these two
+  keepalive: 20s                      # how often it pings: from 10s to 1h
+  reconnect_min: 1s                   # after a dropped stream, it waits at
+  reconnect_max: 60s                  # random between reconnect_min and a
+                                      # limit that is twice that at first,
+                                      # and doubles each time, up to
+                                      # reconnect_max. Each from 1s to 1h.
 
-# Checks used by more than one job below.
+# The timeout of each of the group's peer and shared checks.
+check_timeout: 2m
+
+# Checks used by more than one step below. The agent ignores this key itself;
+# it is only a place for YAML anchors.
 checks: &checks
   - [/usr/libexec/upkeep/checks/unit-active, slapd.service]
   - [/usr/libexec/upkeep/checks/tcp, "127.0.0.1:636"]
   - [/usr/libexec/upkeep/checks/ldap-search]
 
 # The jobs the Upkeep server may ask for, by name. A request for any other
-# job is refused, and the refusal is logged here and on the Upkeep server.
+# job is refused, and the refusal is logged here and on the Upkeep server. The
+# names of jobs and steps are yours: a lower-case letter, then lower-case
+# letters, digits and hyphens. Only a job named lease is refused: that is what
+# `upkeep lease take` is called in the list of runs.
 #
-# Phases always run in this order, each only if it is configured:
-#   pre_check, take lease, drain, run, reboot, undrain, post_check, release lease
+# A job is a list of steps, run in this order. Each has a name and either
+#   run      one command, or a list of commands that run in order; or
+#   reboot   always, or if_requested: when an earlier step exited 10. The agent
+#            reboots by itself, within reboot_limit, and carries on afterwards.
+#            If it can't reboot now, only the reboot is skipped.
 #
-# disruptive: true   takes the group's lease (if the agent is in a group)
-#                    and holds it until post_check passes.
-# reboot:            never (default), if_requested (run exited 10) or always.
-# remote: false      only root can start the job, through the local socket.
+# And, if you need them:
+#   lease: true   The machine may be down or half changed in this step, or the
+#                 step checks that it is healthy again. In a group, the agent
+#                 takes the lease before the first step with this mark, and
+#                 it is over when the last one has passed, so that only one
+#                 member is in between at a time. A reboot needs it, and so
+#                 does every step between two that have it. On a single agent
+#                 there is no lease to take, but the mark still decides what a
+#                 failure means: see below.
+#                 ONLY YOU KNOW which steps need it. Forget it on a step that
+#                 takes the machine down, and two members can go down at once.
+#                 Where the mark looks forgotten, check-config asks, until the
+#                 step says lease: true or lease: false.
+#                 Let the last step with the lease be a check, with retry: it
+#                 decides whether the next member may go, and `upkeep unblock`
+#                 runs it again. In a group every job with the lease needs it.
+#   undo: NAME    The later step that puts back what this one did. It also runs
+#                 when the run ends early: by exit 11 or 12, by an abort,
+#                 because a step without the lease failed, or because the run
+#                 was held up for too long. `undo: none` says that there is
+#                 nothing to put back, as after a check.
+#                 The first step with the lease and without an undo, such as a
+#                 patch, is the point of no return: once its first command has
+#                 started nobody can abort the run, and after that command 12
+#                 is a failure and 11 means go on.
+#   timeout: 1h   For one try of the step, all its commands together. With
+#                 retry, give it a much shorter one, such as 2m for a check: a
+#                 try that hangs takes all of it.
+#   retry: {every: 30s, for: 1h}
+#                 Try the step again when it fails, 30 seconds after the last
+#                 try ended, and start no new try later than an hour after the
+#                 step began. Left out, a failure is final. Give it to the first
+#                 step after a reboot, when services may still be starting.
+#                 With stable: 5m beside them, the step also has to go on passing
+#                 for that long. A failure starts the count again. In a group,
+#                 the last check with the lease has stable: 1m unless you say
+#                 otherwise, so here it passes three times in a row before the
+#                 next member may go. 0s is for one pass.
+#
+# When a step with the lease fails, the agent is blocked: no later step and no
+# undo runs, it keeps the lease, and it takes no other job that needs one. A
+# person looks at the machine, does what is left, and runs `upkeep unblock` as
+# root on it. When another step fails, what was done is put back, and the job
+# has failed. The same goes for a step up to the point of no return whose
+# script could never be started, as when it is missing: it has changed nothing.
+#
+# Beside a job's steps, if you need them:
+#   remote: false  Only root can start the job, through the local socket.
+#   remote_limit: {window: "22:00-06:00", min_interval: 16h}
+#                 When the Upkeep server may start the job: in this window, in
+#                 the machine's local time, and no sooner than this after the
+#                 job's last run began, whoever started it. A run that said 11
+#                 or 12 before its first step with the lease doesn't count. For
+#                 a job that runs every night, take no more than 24 hours less
+#                 the window. Left out, the server can start it at any time,
+#                 and so can whoever breaks into it, ten times an hour: of the
+#                 jobs with the lease together, and of each other job. Root on
+#                 the machine can start the job at any time all the same.
 jobs:
-  check:                              # changes nothing; reports facts
-    run: [/usr/libexec/upkeep/jobs/dnf-check]
-    timeout: 5m
+  find-updates:                       # never takes the lease; reports facts
+    steps:
+      - name: list-updates
+        run: [/usr/libexec/upkeep/jobs/dnf-check]
+        timeout: 5m
 
   patch:
-    disruptive: true
-    pre_check: *checks
-    run: [/usr/libexec/upkeep/jobs/dnf-patch]   # restarts what it updated;
-    timeout: 60m                                # exits 10 if a reboot is needed
-    reboot: if_requested
-    post_check: *checks
+    remote_limit: {window: "22:00-06:00", min_interval: 16h}
+    steps:
+      - name: pre-check
+        run: *checks
+        timeout: 2m
+      - name: patch
+        lease: true
+        run: [/usr/libexec/upkeep/jobs/dnf-patch]   # restarts what it updated;
+        timeout: 1h                                 # exits 10 as long as a reboot is needed
+      - name: reboot
+        lease: true
+        reboot: if_requested
+      - name: post-check
+        lease: true
+        run: *checks
+        timeout: 2m
+        retry: {every: 30s, for: 1h}
 
   reboot:
-    disruptive: true
-    pre_check: *checks
-    reboot: always
-    post_check: *checks
-
-# How post_check is retried, for every job. A job may override it.
-post_check:
-  retry_every: 30s
-  give_up_after: 1h                   # then the agent is blocked and alerts. It
-                                      # keeps the lease until root runs
-                                      # `upkeep unblock` on this machine.
+    steps:
+      - name: pre-check
+        run: *checks
+        timeout: 2m
+      - name: reboot
+        lease: true
+        reboot: always
+      - name: post-check
+        lease: true
+        run: *checks
+        timeout: 2m
+        retry: {every: 30s, for: 1h}
 
 # How soon this machine may reboot again, and how long it may take. Root can
-# override the limit through the local socket. The Upkeep server can't.
+# ignore the limit for one run, with `upkeep run <job> --ignore-reboot-limit`.
+# The Upkeep server can't.
 reboot_limit:
-  min_uptime: 2h                      # refuse a reboot sooner than this after boot
-  window: null                        # or "02:00-05:00" local time: reboot only inside it
-  boot_timeout: 15m                   # not back by then: blocked, and alerting
+  min_uptime: 2h                      # refuse a reboot sooner than this after boot; 0 for none
+  window: ""                          # or "02:00-05:00" local time: reboot only inside it
+  boot_timeout: 15m                   # not back by then: down, and alerting; back later, the
+                                      # run goes on with a warning. Still up by then, with the
+                                      # agent still running: blocked
 
-# Every run's phases and output. Each command runs in its own transient
-# systemd unit, upkeep-<run>-<step>.service, and writes its stdout and stderr
-# to <spool>/<run>/<step>.out. The agent streams them to the Upkeep server as
-# they happen. While the stream is down it keeps them here and sends them
-# when it reconnects, so no output is lost across a reboot or an agent restart.
+# Every run's steps and output. Each command runs in its own transient
+# systemd unit, upkeep-<run>-<n>.service, such as upkeep-patch-15-04.service
+# for the fourth command of patch #15, and writes its stdout and stderr to
+# /var/lib/upkeep/runs/patch-15/04.out. The agent streams them to the Upkeep
+# server as they happen. While the stream is down it keeps them here and sends
+# them when it reconnects, so nothing within max_output is lost across a
+# reboot or an agent restart. How each command ended is beside it, in 04.exit. The Upkeep server
+# keeps its own copy for a year, and of one agent at most 512 MiB a day; after that, only how its
+# runs end. A run every hour with 5MB of output each fits.
 runs:
-  spool: /var/lib/upkeep/runs
-  keep: 30d                           # the Upkeep server keeps its own copy for a year
-  max_output: 5MB                     # per run; beyond it, the middle is cut
+  keep: 30d                           # older runs are deleted, but never a job's last one; at least 1d
+  max_output: 5MB                     # per run; beyond it, the middle is cut. KB, MB, GB; at least 64KB
 
-# The group this agent is in. Leave the block out for a single agent.
+# The group this agent is in. Leave the block out for a single agent. A
+# group has at least two members, and this agent is one of them.
 #
-# It must be identical on every member: Ansible writes it once, from
-# group_vars. The agent hashes this block, and only this block, and sends the
-# hash with Hello and with every lease message. If the members' hashes differ,
-# the keeper refuses lease requests and the Upkeep server alerts and schedules
-# no member of the group.
+# It must be identical on every member: write it once, from one place for
+# all of them. The agent hashes this block, and only this block, and sends the
+# hash with every lease message. If the members' hashes differ, they say no to
+# each other, and no member goes down until they agree.
+#
+# Put machines in one group that mustn't be down together, whatever runs on
+# them. A member goes down only when every other one has said yes to it. So one
+# that is gone for good has to be taken out here, on the others. In a group of
+# two, leave the whole block out of the one that is left. If it had the lease,
+# first run sudo upkeep lease forget NAME on every member that is left: until
+# then, check-config refuses a config without it, as it may be down mid-run.
 group:
   name: ldap
-  members:                            # patch order; the first member is the keeper
-    - ldap01.infra.aslot-int.dk
-    - ldap02.infra.aslot-int.dk
+  members:                            # of two that ask at once, the first gets it
+    - ldap01.infra.example.com
+    - ldap02.infra.example.com
   # Run against every other member, directly and never through the Upkeep
-  # server: before taking the lease, and again before a reboot. {peer} is
-  # replaced by the other member's name.
+  # server: with the lease and before anything changes, and again before a
+  # reboot. {peer} is replaced by the other member's name.
   peer_check:
     - [/usr/libexec/upkeep/checks/tcp, "{peer}:636"]
     - [/usr/libexec/upkeep/checks/ldap-replication, "{peer}"]
-  # The group's service as clients see it: before taking the lease, and as
-  # part of post_check.
+  # The group's service as clients see it: with the lease and before anything
+  # changes, and again before the lease is over.
   shared_check:
-    - [/usr/libexec/upkeep/checks/tcp, "ldap.infra.aslot-int.dk:636"]
+    - [/usr/libexec/upkeep/checks/tcp, "ldap.infra.example.com:636"]
 
 # Other machines differ only in their checks and jobs. For example:
 #
-# k3s01-03 (group k3s): the node is drained around the patch.
+# k3s01-03: the node is drained around the patch. If the drain says not now
+# (12), uncordon runs and the lease is over. The nodes keep their disks in Ceph,
+# so they are in one group with ceph01-03. A pre-check that looks whether a Ceph
+# node is in maintenance isn't enough: a Ceph node's own job could look at the
+# same moment, and then both go down. The block is the same on all six, so every
+# node runs each of its checks: node-ok only looks at ports, and needs no access to
+# the other cluster.
 #   patch:
-#     disruptive: true
-#     pre_check:
-#       - [/usr/libexec/upkeep/checks/ceph-not-in-maintenance]  # exit 12 = not now
-#     drain:   [/usr/libexec/upkeep/jobs/k8s-drain, --timeout=15m]  # exit 12 if blocked
-#     run:     [/usr/libexec/upkeep/jobs/dnf-patch]
-#     reboot: if_requested
-#     undrain: [/usr/libexec/upkeep/jobs/k8s-uncordon]
-#     post_check:
-#       - [/usr/libexec/upkeep/checks/k8s-node-ready]
+#     steps:
+#       - name: drain
+#         lease: true
+#         undo: uncordon
+#         run: [/usr/libexec/upkeep/jobs/k8s-drain, --timeout=15m]    # 12 if blocked
+#         timeout: 20m
+#       - name: patch
+#         lease: true
+#         run: [/usr/libexec/upkeep/jobs/dnf-patch]
+#       - name: reboot
+#         lease: true
+#         reboot: if_requested
+#       - name: uncordon
+#         lease: true
+#         run: [/usr/libexec/upkeep/jobs/k8s-uncordon]
+#         timeout: 2m
+#         retry: {every: 30s, for: 15m}
+#       - name: post-check
+#         lease: true
+#         run: [/usr/libexec/upkeep/checks/k8s-node-ready]
+#         timeout: 2m
+#         retry: {every: 30s, for: 1h}
 #
-# ceph01-03 (group ceph): maintenance mode around the patch, a long post_check.
+# db01 and db02 (group postgres): the primary moves away first, and back again.
 #   patch:
-#     disruptive: true
-#     pre_check:
-#       - [/usr/libexec/upkeep/checks/ceph-ok-to-stop]           # exit 12 = not now
-#     drain:   [/usr/libexec/upkeep/jobs/ceph-maintenance, enter]
-#     run:     [/usr/libexec/upkeep/jobs/dnf-patch]
-#     reboot: if_requested
-#     undrain: [/usr/libexec/upkeep/jobs/ceph-maintenance, exit]
-#     post_check:
-#       - [/usr/libexec/upkeep/checks/ceph-health-ok]
-#     post_check_retry: {retry_every: 1m, give_up_after: 12h}
+#     steps:
+#       - name: pre-check
+#         run: [/usr/local/libexec/pg-ready]
+#       - name: failover
+#         lease: true
+#         undo: failback
+#         run: [/usr/local/libexec/pg-failover]
+#       - name: post-failover-check
+#         lease: true
+#         undo: none                                # it only looks
+#         run: [/usr/local/libexec/pg-cluster-ok]   # 12 = not now: failback runs
+#       - name: patch
+#         lease: true
+#         run: [/usr/libexec/upkeep/jobs/dnf-patch]
+#       - name: reboot
+#         lease: true
+#         reboot: if_requested
+#       - name: failback
+#         lease: true
+#         run: [/usr/local/libexec/pg-failback]
+#         timeout: 5m
+#         retry: {every: 30s, for: 15m}
+#       - name: post-check
+#         lease: true
+#         run: [/usr/local/libexec/pg-cluster-ok]
+#         timeout: 2m
+#         retry: {every: 30s, for: 1h}
 #
-# app01 and matrix01 (single): one more job.
-#   compose-update:
-#     disruptive: true
-#     run: [/usr/libexec/upkeep/jobs/compose-update, /srv/compose/matrix]
-#     post_check: *checks
+# A single machine whose patch also updates containers. Upkeep has nothing for
+# that, so the step runs a script of your own: it calls dnf-patch, then does
+# the rest, and ends with the exit code that is true for both. That is 10 if a
+# reboot is needed, also if neither changed anything, and 11 only if there is
+# nothing at all to do, because 11 skips the reboot.
+#   patch:
+#     steps:
+#       - name: pre-check
+#         run: *checks
+#       - name: patch
+#         lease: true
+#         run: [/usr/local/libexec/patch-with-containers]
+#       - name: reboot
+#         lease: true
+#         reboot: if_requested
+#       - name: post-check
+#         lease: true
+#         run: *checks
+#         timeout: 2m
+#         retry: {every: 30s, for: 1h}
 
-# The agent opens no port of its own. It writes its metrics (blocked since,
-# last success per job, the phase it is in and since when, and the lease
-# holder if it is a keeper) for node_exporter's textfile collector.
+# The agent opens no port of its own. It writes its metrics for node_exporter's
+# textfile collector, in the directory that node_exporter's
+# --collector.textfile.directory names: when it starts, after each event of a
+# run, and every 30 seconds. It makes a new file, mode 0644, and puts it in
+# place of the old one. That directory, and each one above it, must be writable
+# by its owner only, who may be another user, such as node_exporter's; a link on
+# the way must be in a directory of root's alone. monitoring/alerts.yml, of the
+# same release, has the alerts that read them. Left out, the agent writes no
+# metrics, and removes the file that it wrote before.
 metrics:
-  textfile: /var/lib/node_exporter/textfile_collector/upkeep.prom
+  textfile: /var/lib/prometheus/node-exporter/upkeep.prom
 
-paths:
-  state: /var/lib/upkeep              # boot ID, sequence numbers, and lease/<group>.json on a keeper
-  log: /var/log/upkeep/jobs.log       # every job this agent ran, and who asked for it
-
-# Root-only break-glass: `upkeep run <job>`, `upkeep unblock`,
-# `upkeep lease clear`, `upkeep reboot-limit override`.
-local_socket: /run/upkeep/agent.sock
+# The agent keeps its files in /var/lib/upkeep, on every machine: in agent.json
+# each job's last run, the run going on, whether the agent is blocked, and the
+# reboot that the machine still needs; in lease.json what it knows about its
+# group's lease; and the runs. To have them on another disk, mount it there. On a
+# machine that has run jobs, stop the agent and copy the files to the disk first:
+# with an empty directory, it doesn't know that it is blocked.
+# The directory must be root's and writable by root only. The job log, every
+# job this agent ran and who asked, goes to the systemd journal:
+# journalctl -t upkeep-agent _UID=0.
+#
+# Root on this machine asks the agent with `upkeep run <job>`, `upkeep watch`,
+# `upkeep abort`, `upkeep unblock` and `upkeep status`, and in a group with
+# `upkeep lease`, `upkeep lease take` and `upkeep lease release`. The agent
+# listens on /run/upkeep/agent.sock, a socket for root alone. It reads this file
+# when it starts: after a change, restart it, which a running job survives.

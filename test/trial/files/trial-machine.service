@@ -1,0 +1,16 @@
+# The trial's machine: a boot ID of its own at each boot, and the witness told of each boot and each shutdown in order.
+[Unit]
+Description=The trial's machine
+DefaultDependencies=no
+RequiresMountsFor=/witness
+Before=sysinit.target upkeep-agent.service upkeep-connect.service shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/trial/boot
+ExecStop=/usr/libexec/trial/halt
+
+[Install]
+WantedBy=sysinit.target

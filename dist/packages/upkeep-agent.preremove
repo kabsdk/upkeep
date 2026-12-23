@@ -1,0 +1,44 @@
+#!/bin/sh
+# Before upkeep-agent is removed, and not before an upgrade: rpm says 0 then, and dpkg remove. Not while the command of a
+# job runs: the agent's program writes down how it ended, and without that the agent, installed again, would be blocked. Nor in the
+# middle of a run, or while this machine has its group's lease: no other member gets that before this agent says that it is over.
+case "$1" in
+0 | remove) ;;
+*) exit 0 ;;
+esac
+if [ -d /run/systemd/system ]; then
+	# Which commands run. It fails if systemd doesn't say: that isn't none.
+	commands() {
+		units=$(systemctl list-units --plain --no-legend 'upkeep-*.service') || return 1
+		running=$(printf '%s\n' "$units" | grep -oE '^upkeep-[a-z][a-z0-9-]*-[0-9]+-[0-9]+\.service')
+		return 0
+	}
+	refuse() {
+		echo "upkeep-agent: not removed, as $1" >&2
+		echo "$2" >&2
+		exit 1
+	}
+	busy="Remove it once the job has ended: sudo upkeep watch. To end it now: sudo upkeep abort"
+	unsure="Look at what is wrong, and remove it then: systemctl list-units 'upkeep-*'"
+	commands || refuse "systemd doesn't say whether a job is running" "$unsure"
+	[ -z "$running" ] || refuse "a job is running: $(echo $running)" "$busy. If the agent is stopped, start it first"
+	# The agent takes jobs until it has stopped, so one may have begun since.
+	was=$(systemctl is-active upkeep-agent.service)
+	systemctl stop upkeep-agent.service upkeep-connect.service || :
+	again() { case "$was" in active | activating) systemctl start upkeep-agent.service || : ;; esac; }
+	case "$(systemctl is-active upkeep-agent.service)" in
+	inactive | failed | unknown) ;;
+	*) again; refuse "the agent doesn't stop" "$unsure" ;;
+	esac
+	commands || { again; refuse "systemd doesn't say whether a job is running" "$unsure"; }
+	[ -z "$running" ] || { again; refuse "a job is running: $(echo $running)" "$busy"; }
+	# One that didn't run can't carry on, and whoever removes it knows that: see the documentation, Retiring a machine.
+	case "$was" in active | activating)
+		! grep -qs '^  "current":' /var/lib/upkeep/agent.json || { again; refuse "a job's run hasn't ended" "$busy"; }
+		! grep -qs '^  "mine":' /var/lib/upkeep/lease.json || { again; refuse "this machine has its group's lease, and no other member gets it before it is over" \
+			"See for what: sudo upkeep lease. To end it: sudo upkeep unblock if a run blocked the machine, or sudo upkeep lease release"; }
+		;;
+	esac
+fi
+systemctl disable --now upkeep-agent.service upkeep-connect.service || :
+exit 0

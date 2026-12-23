@@ -8,13 +8,10 @@
 
 <!-- New input, files, privileges, identities or secrets, and how each is checked. "Nothing new" is a fine answer. -->
 
-## Deployment with Ansible
-
-<!-- What the collection now writes or checks, and what an existing machine needs. Nothing by hand. -->
-
 ## Operation
 
-<!-- What the operator sees, what an error says, and what happens after a crash, restart or reboot. -->
+<!-- What the operator sees, what an error says, what a machine needs installed (the files, documented), and what
+happens after a crash, restart or reboot. -->
 
 ## Open questions
 
@@ -22,7 +19,7 @@
 
 ## Checklist
 
-- [ ] `make check` passes; `make ansible-test` too if the role changed
+- [ ] `make check` passes, and `make systemd-test` if the agent or its units changed
 - [ ] Tests for the behaviour this changes
 - [ ] `docs/architecture.md`, `docs/agent.yaml`, `website/index.html` and `CHANGELOG.md` updated where behaviour changed
-- [ ] Three reviews (security, Ansible, operation) and an answer to each finding, in the comments
+- [ ] Two reviews (security, operation) and an answer to each finding, in the comments

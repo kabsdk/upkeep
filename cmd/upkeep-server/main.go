@@ -1,0 +1,426 @@
+// Command upkeep-server is the Upkeep server. As far as it is built, it takes the agents in its list, and passes lease
+// messages from one to another (decision 39).
+//
+//	upkeep-server daemon               run the server, as the upkeep-server service does
+//	upkeep-server check-config [FILE]  check the config, /etc/upkeep/server.yaml if no FILE is given, or stdin for -
+//	upkeep-server certificates         how it is with the server's certificate; with --requests, what has to be signed;
+//	                                   with --install, put in place what the CA signed
+//	upkeep-server backup FILE          write a copy of its database to FILE, also while it runs
+//	upkeep-server restore FILE         put such a copy in place, while it is stopped
+//	upkeep-server version              print the version
+//
+// check-config exits 0 when the config can be used, 1 when it can't, and 2 when it was called wrongly or couldn't
+// read the file. certificates exits 0 when all is well or it could say what to sign, 1 when not, and 2 when the
+// config or the key can't be read.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net"
+	"os"
+	"os/signal"
+	"os/user"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/kabsdk/upkeep/internal/agentconfig"
+	"github.com/kabsdk/upkeep/internal/journal"
+	"github.com/kabsdk/upkeep/internal/server"
+	"github.com/kabsdk/upkeep/internal/version"
+)
+
+const usage = `Usage:
+  upkeep-server daemon                run the server; the service upkeep-server does this
+  upkeep-server check-config [FILE]   check the server's config (default ` + server.DefaultPath + `; - for stdin)
+  upkeep-server certificates          show until when the CA and the server's certificate are good, and what is revoked
+  upkeep-server certificates --requests [--dry-run]
+                                      make the server's key if there is none, and print as JSON what the CA has to
+                                      sign; with --dry-run, make nothing and say only what it would ask for
+  upkeep-server certificates --install < SIGNED
+                                      check what upkeep-ca sign --server printed, and put it where the config says
+  upkeep-server backup FILE           write a copy of the server's database to FILE, or to stdout for -; the server may
+                                      run meanwhile
+  upkeep-server restore FILE          put such a copy in place of the database, which it keeps beside it; the
+                                      server has to be stopped. Every schedule is paused then, until somebody resumes it
+  upkeep-server version               print the version
+`
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+}
+
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprint(stderr, usage)
+		return 2
+	}
+	switch args[0] {
+	case "check-config":
+		if len(args) == 2 && (args[1] == "-h" || args[1] == "--help") {
+			fmt.Fprint(stdout, usage)
+			return 0
+		}
+		if len(args) > 2 || (len(args) == 2 && strings.HasPrefix(args[1], "-") && args[1] != "-") {
+			fmt.Fprint(stderr, usage)
+			return 2
+		}
+		path := server.DefaultPath
+		if len(args) == 2 {
+			path = args[1]
+		}
+		return checkConfig(path, checking(), stdin, stdout, stderr)
+	case "daemon":
+		if len(args) > 1 {
+			fmt.Fprint(stderr, usage)
+			return 2
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		signal.Ignore(syscall.SIGPIPE) // a write to stderr while the journal is stopped
+		log := journal.Logger(stderr, os.Getenv, "upkeep-server")
+		euid := uint32(os.Geteuid())
+		files := agentconfig.Files{FS: agentconfig.OS, Owner: owner, Top: top, KeyOwner: &euid}
+		if err := daemon(ctx, server.DefaultPath, files, log); err != nil {
+			log.Error("the Upkeep server can't run", "error", err)
+			return 1
+		}
+		return 0
+	case "certificates":
+		if len(args) == 2 && args[1] == "--install" {
+			return install(server.DefaultPath, checking(), stdin, stdout, stderr)
+		}
+		ask, dryRun := len(args) > 1 && args[1] == "--requests", len(args) > 2 && args[2] == "--dry-run"
+		if len(args) > 3 || len(args) > 1 && !ask || len(args) > 2 && !dryRun {
+			fmt.Fprint(stderr, usage)
+			return 2
+		}
+		return certificates(server.DefaultPath, checking(), ask, dryRun, stdout, stderr)
+	case "backup", "restore":
+		if len(args) == 2 && (args[1] == "-h" || args[1] == "--help") {
+			fmt.Fprint(stdout, usage)
+			return 0
+		}
+		if len(args) != 2 || args[1] == "" || strings.HasPrefix(args[1], "-") && args[1] != "-" {
+			fmt.Fprint(stderr, usage)
+			return 2
+		}
+		if args[0] == "restore" {
+			return restore(args[1], stdin, stdout, stderr)
+		}
+		return backup(args[1], stdout, stderr)
+	case "version", "--version":
+		fmt.Fprintln(stdout, "upkeep-server", version.Version)
+		return 0
+	case "help", "-h", "--help":
+		fmt.Fprint(stdout, usage)
+		return 0
+	default:
+		fmt.Fprintf(stderr, "upkeep-server: unknown command %q\n%s", args[0], usage)
+		return 2
+	}
+}
+
+// daemon serves until ctx ends. Without a config, its certificates or its port, it can't.
+func daemon(ctx context.Context, path string, files agentconfig.Files, log *slog.Logger) error {
+	cfg, err := server.ReadConfig(path, files)
+	if err != nil && !strings.HasPrefix(err.Error(), path) {
+		err = fmt.Errorf("%s: %w", path, err)
+	}
+	if err != nil {
+		return err
+	}
+	s, err := server.New(cfg, files, log)
+	if err != nil {
+		return err
+	}
+	if err := checkDataDir(dataDir); err != nil {
+		return err
+	}
+	mine, err := server.Lock(dataDir)
+	if err != nil {
+		return err
+	}
+	defer mine.Close()
+	st, err := server.OpenStore(filepath.Join(dataDir, server.DBFile))
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	if st.Made {
+		log.Warn("the Upkeep server made a new, empty database: it knows of no schedule and no run, and of nobody who is paused or quarantined. "+
+			"If this server had one before, stop it, and put a copy back: sudo upkeep-server restore FILE", "file", filepath.Join(dataDir, server.DBFile))
+	}
+	s.UseStore(st)
+	s.UseMetricsFile(server.MetricsFile)
+	l, err := net.Listen("tcp", cfg.Listen)
+	if err != nil {
+		return err
+	}
+	if cfg.People == nil {
+		log.Info("the Upkeep server is up", "name", cfg.Name, "listen", l.Addr().String(), "agents", len(cfg.Agents), "version", version.Version)
+		return s.Serve(ctx, l)
+	}
+	pl, err := net.Listen("tcp", cfg.People.Listen)
+	if err != nil { // the server doesn't start without a port that its config has
+		l.Close()
+		if errors.Is(err, syscall.EACCES) {
+			return fmt.Errorf("people.listen: %w. A port below 1024 needs CAP_NET_BIND_SERVICE, which the server's unit gives it", err)
+		}
+		return fmt.Errorf("people.listen: %w", err)
+	}
+	signIn := "none"
+	if cfg.People.SignIn != nil {
+		signIn = cfg.People.SignIn.Issuer
+	}
+	log.Info("the Upkeep server is up", "name", cfg.Name, "listen", l.Addr().String(), "people", pl.Addr().String(),
+		"agents", len(cfg.Agents), "tokens", len(cfg.People.Tokens), "sign_in", signIn, "version", version.Version)
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	people := make(chan error, 1)
+	go func() {
+		people <- s.ServePeople(ctx, pl)
+		stop() // the server doesn't go on without its people port
+	}()
+	err = s.Serve(ctx, l)
+	stop()
+	if perr := <-people; err == nil && perr != nil {
+		err = fmt.Errorf("the people port: %w", perr)
+	}
+	return err
+}
+
+// checkDataDir says what is wrong with the directory of the server's database: it is there, and only the user that the
+// server runs as can use it.
+func checkDataDir(dir string) error {
+	fi, err := os.Stat(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%s doesn't exist: the server keeps its database there. Its unit makes it, with "+
+			"StateDirectory=upkeep-server", dir)
+	}
+	if err != nil {
+		return err
+	}
+	st, _ := fi.Sys().(*syscall.Stat_t)
+	switch {
+	case !fi.IsDir():
+		return fmt.Errorf("%s isn't a directory: the server keeps its database there", dir)
+	case st == nil || st.Uid != uint32(os.Getuid()):
+		return fmt.Errorf("%s doesn't belong to the user that the server runs as, who alone may use its database", dir)
+	case fi.Mode().Perm()&0o077 != 0:
+		return fmt.Errorf("%s has mode %04o: only the server's own user may use its database, 0700", dir, fi.Mode().Perm())
+	}
+	return nil
+}
+
+// owner is who the server's files belong to, top the highest directory that is checked, installed the config that the
+// server uses, and dataDir where it keeps its database. Tests change them.
+var (
+	owner     uint32 = 0
+	top              = "/"
+	dataDir          = server.DataDir
+	installed        = server.DefaultPath
+)
+
+// checking is how check-config looks at files: as the server does, with its key owned by the user the server runs as,
+// which is server.User when there is one.
+func checking() agentconfig.Files {
+	keys := uint32(os.Geteuid())
+	if u, err := user.Lookup(server.User); err == nil {
+		if id, err := strconv.ParseUint(u.Uid, 10, 32); err == nil {
+			keys = uint32(id)
+		}
+	}
+	return agentconfig.Files{FS: agentconfig.OS, Owner: owner, Top: top, KeyOwner: &keys}
+}
+
+// checkConfig prints what the config says when the server can use it, and every problem when it can't. Warnings go to
+// stderr either way.
+func checkConfig(path string, files agentconfig.Files, stdin io.Reader, stdout, stderr io.Writer) int {
+	var c *server.Config
+	var err error
+	var draft string
+	if path == "-" {
+		path = "stdin"
+		data, rerr := io.ReadAll(io.LimitReader(stdin, server.MaxSize+1))
+		if rerr != nil {
+			fmt.Fprintf(stderr, "stdin: %v\n", rerr)
+			return 2
+		}
+		c, err = server.ParseConfig(data)
+	} else if abs, _ := filepath.Abs(path); abs == installed {
+		c, err = server.ReadConfig(path, files)
+	} else {
+		// Another file, such as the one that a deployment tool checks before it puts it in place, in a directory of its own.
+		c, draft, err = server.ReadDraft(path, files)
+	}
+	if re := (*server.ReadError)(nil); errors.As(err, &re) {
+		switch {
+		case errors.Is(err, agentconfig.ErrNotExist) || errors.Is(err, fs.ErrNotExist):
+			fmt.Fprintf(stderr, "%s doesn't exist; the server can't start without its config\n", path)
+		case errors.Is(err, fs.ErrPermission):
+			fmt.Fprintf(stderr, "%s can't be read as user %d; run this as root\n", path, os.Geteuid())
+		default:
+			fmt.Fprintf(stderr, "%v\n", err)
+		}
+		return 2
+	}
+	var problems, warnings []string
+	var until time.Time
+	if draft != "" {
+		warnings = append(warnings, draft)
+	}
+	if err != nil {
+		problems = strings.Split(err.Error(), "\n")
+	} else {
+		var more []string
+		problems, more, until = server.Check(c, files)
+		warnings = append(warnings, more...)
+		// Whoever wrote the files may have given them modes that root can read through and the server can't.
+		if abs, _ := filepath.Abs(path); abs == installed {
+			if a, ok := serverAccount(); !ok {
+				warnings = append(warnings, fmt.Sprintf("there is no user %s, which the service runs as: make it, a system user "+
+					"and group with no shell and no home", server.User))
+			} else {
+				read := []string{path, c.TLS.CA, c.TLS.CRL, c.TLS.Cert, c.TLS.Key}
+				if p := c.People; p != nil && p.TLS != nil {
+					read = append(read, p.TLS.Cert, p.TLS.Key)
+				}
+				if p := c.People; p != nil && p.SignIn != nil {
+					read = append(read, p.SignIn.ClientSecretFile)
+					if two := p.SignIn.SecondFactor; two != nil && two.ClientID != "" {
+						read = append(read, two.ClientSecretFile)
+					}
+				}
+				problems = append(problems, a.cannotRead(read...)...)
+			}
+		}
+	}
+	if n := len(problems); n > 0 {
+		word := "problems"
+		if n == 1 {
+			word = "problem"
+		}
+		fmt.Fprintf(stderr, "%s: %d %s; the server can't use it\n", path, n, word)
+		for _, p := range problems {
+			fmt.Fprintf(stderr, "  %s\n", p)
+		}
+		printWarnings(stderr, warnings)
+		return 1
+	}
+	fmt.Fprintf(stdout, "%s: ok\n", path)
+	fmt.Fprintf(stdout, "  server  %s, on %s\n", c.Name, c.Listen)
+	fmt.Fprintf(stdout, "  agents  %d\n", len(c.Agents))
+	if !until.IsZero() {
+		fmt.Fprintf(stdout, "  cert    good until %s\n", until.Local().Format(time.DateTime))
+	}
+	if p := c.People; p != nil {
+		fmt.Fprintf(stdout, "  people  on %s, %d tokens\n", p.Listen, len(p.Tokens))
+		if p.SignIn != nil {
+			can := "it can only look, as there is no people.sign_in.second_factor"
+			if p.SignIn.SecondFactor != nil {
+				can = "changes after a second factor"
+			}
+			fmt.Fprintf(stdout, "  page    sign-in with %s, at %s; %s\n", p.SignIn.Issuer, p.SignIn.URL, can)
+		} else {
+			fmt.Fprintf(stdout, "  page    nobody can sign in: no people.sign_in\n")
+		}
+	} else {
+		fmt.Fprintf(stdout, "  people  none: no page, no API and no upkeepctl\n")
+	}
+	printWarnings(stderr, warnings)
+	return 0
+}
+
+// account is the server's own user, with its groups.
+type account struct {
+	uid  uint32
+	gids []uint32
+}
+
+// serverAccount finds the server's own user. Tests replace it.
+var serverAccount = func() (account, bool) {
+	u, err := user.Lookup(server.User)
+	if err != nil {
+		return account{}, false
+	}
+	uid, err := strconv.ParseUint(u.Uid, 10, 32)
+	if err != nil {
+		return account{}, false
+	}
+	a := account{uid: uint32(uid)}
+	groups, _ := u.GroupIds()
+	for _, g := range append(groups, u.Gid) {
+		if id, err := strconv.ParseUint(g, 10, 32); err == nil {
+			a.gids = append(a.gids, uint32(id))
+		}
+	}
+	return a, true
+}
+
+// cannotRead says which of the files the account can't read, for the mode of the file or of a directory on the way.
+// A file that isn't there, or can't be looked at, is left to the other checks.
+func (a account) cannotRead(paths ...string) []string {
+	var problems []string
+	for _, p := range paths {
+		real, err := filepath.EvalSymlinks(p)
+		if err != nil {
+			real = filepath.Clean(p) // as when this user can't search a directory on the way either
+		}
+		parts := strings.Split(strings.TrimPrefix(real, "/"), "/")
+		for i := range parts {
+			at := "/" + strings.Join(parts[:i+1], "/")
+			bit, need := os.FileMode(0o1), "search"
+			if i == len(parts)-1 {
+				bit, need = 0o4, "read"
+			}
+			if i == 0 {
+				if ok, why := a.may(filepath.Dir(at), 0o1); !ok {
+					problems = append(problems, fmt.Sprintf("%s: user %s can't search /, %s", p, server.User, why))
+					break
+				}
+			}
+			if ok, why := a.may(at, bit); !ok {
+				problems = append(problems, fmt.Sprintf("%s: user %s can't %s %s, %s; the server runs as that user", p,
+					server.User, need, at, why))
+				break
+			}
+		}
+	}
+	return problems
+}
+
+// may says whether the account has the permission bit, 1 to search or 4 to read, on path, and if not, why not.
+func (a account) may(path string, bit os.FileMode) (bool, string) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return true, ""
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return true, ""
+	}
+	mode := fi.Mode().Perm()
+	why := fmt.Sprintf("which has mode %04o and belongs to user %d, group %d", mode, st.Uid, st.Gid)
+	switch {
+	case st.Uid == a.uid:
+		return mode&(bit<<6) != 0, why
+	case slices.Contains(a.gids, st.Gid):
+		return mode&(bit<<3) != 0, why
+	}
+	return mode&bit != 0, why
+}
+
+func printWarnings(w io.Writer, warnings []string) {
+	for _, p := range warnings {
+		fmt.Fprintf(w, "warning: %s\n", p)
+	}
+}

@@ -16,11 +16,26 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
         with:
-          go-version: "1.26"
+          go-version-file: go.mod
       - name: Tools
         run: |
           go install honnef.co/go/tools/cmd/staticcheck@2026.2.2
-          pipx install --include-deps ansible-core==2.20.1
-          pipx inject ansible-core ansible-lint
           echo "$HOME/go/bin" >> "$GITHUB_PATH"
       - run: make check
+      - name: The checked-in Go code of the protocol is what proto/ makes
+        run: |
+          make proto
+          git status --porcelain -- internal/api proto
+          test -z "$(git status --porcelain -- internal/api proto)"
+
+  systemd:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: make build
+      - run: bash test/systemd/run.sh
+      - run: bash test/systemd/run.sh ubuntu:24.04
+      - run: bash test/systemd/run.sh debian:13

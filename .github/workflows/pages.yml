@@ -1,0 +1,40 @@
+# Publishes the documentation, website/, to GitHub Pages: https://kabsdk.github.io/upkeep/
+#
+# main gets dev at a release only, so the site is about the latest release. Two jobs, as actions/deploy-pages recommends: with
+# both steps in one, deploy-pages at times doesn't find what was just uploaded.
+name: Pages
+
+on:
+  push:
+    branches: [main]
+    paths: ["website/**", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: website
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5

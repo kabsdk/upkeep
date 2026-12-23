@@ -1,0 +1,362 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"slices"
+	"strings"
+	"syscall"
+	"text/tabwriter"
+	"time"
+
+	"github.com/kabsdk/upkeep/internal/agent"
+	"github.com/kabsdk/upkeep/internal/agentconfig"
+	"github.com/kabsdk/upkeep/internal/jobs"
+	"github.com/kabsdk/upkeep/internal/text"
+	"github.com/kabsdk/upkeep/internal/version"
+)
+
+const upkeepUsage = `Usage, as root:
+  upkeep run JOB    start a job, and show its output until it ends; Ctrl+C only stops watching
+      --ignore-reboot-limit   this run may reboot the machine whatever reboot_limit in the config says
+  upkeep watch      show the output of the job that is running, until it ends
+  upkeep abort      stop the job that is running, and put back what it did
+  upkeep unblock    run the closing check of the job that blocked the agent; if it passes, the agent takes every job again
+  upkeep lease      show whether this machine has its group's lease, and which other member may have it
+  upkeep lease take      take it to work on the machine by hand, so that no other member goes down for a job meanwhile
+  upkeep lease release   give it back, once the group's shared checks pass
+  upkeep lease forget NAME   forget the lease that this machine said yes to, of a member that is gone for good
+  upkeep status     show what is running, whether the agent is blocked or the machine needs a reboot, and how each job ended last
+  upkeep version    print the version
+
+It ends with exit code 0 if that went well, 1 if it didn't or was refused, and 2 if the agent couldn't be asked or has
+stopped answering, as when the job reboots the machine.
+`
+
+const (
+	ignoreLimit  = "--ignore-reboot-limit"
+	leaseCommand = "lease"
+)
+
+// upkeep is the command for root on the machine. It asks the agent on its local socket, and decides nothing itself.
+func upkeep(args []string, stdout, stderr io.Writer) int {
+	var req agent.Request
+	show := showStatus
+	asked := strings.Join(args, " ")
+	if i := slices.Index(args, ignoreLimit); len(args) == 3 && args[0] == agent.DoRun && i > 0 {
+		args, req.IgnoreLimit = slices.Delete(slices.Clone(args), i, i+1), true
+	}
+	switch {
+	case len(args) == 2 && args[0] == agent.DoRun && !strings.HasPrefix(args[1], "-"):
+		req.Do, req.Job = agent.DoRun, args[1]
+	case len(args) == 1 && slices.Contains([]string{agent.DoWatch, agent.DoAbort, agent.DoUnblock, agent.DoStatus}, args[0]):
+		req = agent.Request{Do: args[0]}
+	case len(args) == 1 && args[0] == leaseCommand:
+		req.Do, show = agent.DoStatus, showLease
+	case len(args) == 2 && args[0] == leaseCommand && (args[1] == agent.DoTake || args[1] == agent.DoRelease):
+		req.Do = args[1]
+	case len(args) == 3 && args[0] == leaseCommand && args[1] == agent.DoForget && !strings.HasPrefix(args[2], "-"):
+		req.Do, req.Member, show = agent.DoForget, args[2], showLease
+	case len(args) == 1 && (args[0] == "version" || args[0] == "--version"):
+		fmt.Fprintln(stdout, "upkeep", version.Version)
+		return 0
+	case len(args) == 1 && (args[0] == "help" || args[0] == "-h" || args[0] == "--help"):
+		fmt.Fprint(stdout, upkeepUsage)
+		return 0
+	default:
+		if len(args) > 0 && !slices.Contains([]string{agent.DoRun, agent.DoWatch, agent.DoAbort, agent.DoUnblock, agent.DoStatus, leaseCommand, "version", "help"}, args[0]) {
+			fmt.Fprintf(stderr, "upkeep: there is no command %q\n", args[0])
+		}
+		fmt.Fprint(stderr, upkeepUsage)
+		return 2
+	}
+	if os.Geteuid() != 0 {
+		fmt.Fprintf(stderr, "upkeep: only root may do this: sudo upkeep %s\n", asked)
+		return 2
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return ask(ctx, agentconfig.Socket, req, show, stdout, stderr)
+}
+
+// ask asks the agent, and shows its answer until the run has ended. show is for its status.
+func ask(ctx context.Context, socket string, req agent.Request, show func(io.Writer, agent.Status), stdout, stderr io.Writer) int {
+	run, code, reboots := "", 1, false
+	err := agent.Ask(ctx, socket, req, func(m agent.Message) {
+		switch m.Kind {
+		case agent.Output:
+			fmt.Fprintln(stdout, "  "+text.Line(m.Text))
+		case agent.Refused:
+			fmt.Fprintln(stderr, "upkeep: "+text.Line(m.Text))
+		case agent.Notice:
+			if req.Do == agent.DoForget { // what was done
+				fmt.Fprintln(stdout, capital(text.Line(m.Text)))
+				break
+			}
+			fmt.Fprintln(stderr, "upkeep: note: "+text.Line(m.Text))
+		case agent.Ended:
+			fmt.Fprintln(stdout, m.Run, text.Line(m.Text))
+			if m.Folder != "" {
+				fmt.Fprintln(stdout, "The output of each command is in "+m.Folder)
+			}
+			if wanted(req, m.Result) {
+				code = 0
+			}
+		case agent.State:
+			show(stdout, *m.Status)
+			code = 0
+		default:
+			if run == "" {
+				m.Text = m.Run + " " + m.Text
+			}
+			run, reboots = m.Run, m.Reboots
+			fmt.Fprintln(stdout, m.At.Local().Format(time.TimeOnly), text.Line(m.Text))
+		}
+	})
+	goesOn, starts := run+" goes on", ""
+	if run == "" {
+		goesOn = "what runs goes on"
+		switch req.Do {
+		case agent.DoRun:
+			starts = "If " + req.Job + " hasn't started yet, it won't now. To see whether it has: sudo upkeep status\n"
+		case agent.DoUnblock:
+			starts = "If the unblock hasn't started yet, it won't now. To see whether it has: sudo upkeep status\n"
+		case agent.DoTake, agent.DoRelease:
+			starts = "If that hasn't started yet, it won't now. To see whether the machine has the lease: sudo upkeep lease\n"
+		case agent.DoAbort:
+			starts = "It may still abort the job once it answers again. If the agent restarts first, abort it again\n"
+		}
+	}
+	switch {
+	case err == nil:
+		return code
+	case ctx.Err() != nil && starts != "":
+		fmt.Fprintf(stderr, "\nupkeep: stopped waiting; the agent hasn't answered yet\n%s", starts)
+		return 130
+	case ctx.Err() != nil:
+		goesOn += "\nTo see it again: sudo upkeep watch"
+		if req.Do != agent.DoAbort {
+			goesOn += "\nTo stop it:      sudo upkeep abort"
+		}
+		fmt.Fprintf(stderr, "\nupkeep: stopped watching; %s\n", goesOn)
+		return 130
+	case errors.Is(err, agent.ErrCutOff) && starts != "":
+		if req.Do == agent.DoAbort { // a new agent doesn't know of it, unless the run had taken it in
+			starts = "If the job still runs, abort it again: sudo upkeep abort\n"
+		}
+		fmt.Fprintf(stderr, "upkeep: %v, as when it restarts\n%sWhy it stopped:  %s\n", err, starts, seeLog)
+	case errors.Is(err, agent.ErrCutOff) && reboots:
+		fmt.Fprintf(stderr, "upkeep: the machine reboots, and %s after the boot\nTo see it then:          sudo upkeep watch\n"+
+			"To see how it has ended: sudo upkeep status\n", goesOn)
+	case errors.Is(err, agent.ErrCutOff):
+		fmt.Fprintf(stderr, "upkeep: %v, as when it restarts; %s if its first command had started\nTo see whether it does: sudo upkeep status\n"+
+			"To see it again:        sudo upkeep watch\nWhy it stopped:         %s\n", err, goesOn, seeLog)
+	case errors.Is(err, os.ErrDeadlineExceeded):
+		fmt.Fprintf(stderr, "upkeep: the agent runs, but hasn't answered in 30 seconds. Its disk may hang. A job that is running carries on, also "+
+			"if you restart the agent.\n%sWhat it said last:   %s\nTo restart it:       sudo systemctl restart upkeep-agent\n", starts, seeLog)
+	default:
+		fmt.Fprintf(stderr, "upkeep: %v\nIs it running? See %s\n", err, seeLog)
+	}
+	return 2
+}
+
+// seeLog shows what the agent said last. systemctl status doesn't, once an agent that can't start has ended.
+const seeLog = "sudo journalctl -t upkeep-agent _UID=0 -n 20"
+
+// wanted says whether a run ended as whoever asked for it wanted.
+func wanted(req agent.Request, as jobs.Result) bool {
+	switch as {
+	case jobs.Succeeded, jobs.RebootPending, jobs.NothingToDo:
+		return req.Do != agent.DoAbort
+	}
+	return req.Do == agent.DoAbort && as == jobs.Aborted
+}
+
+func at(t time.Time) string { return t.Local().Format(time.DateTime) }
+
+// leaseLines say what the agent knows of its group's lease, beginning with this machine. blocked is what blocks it.
+func leaseLines(l jobs.Lease, blocked []jobs.Block) (lines []string) {
+	switch m := l.Mine; {
+	case l.Group == "" && m == nil:
+		lines = append(lines, "this machine is in no group any more")
+	case l.Group == "" && m != nil:
+		lines = append(lines, fmt.Sprintf("this machine is in no group any more, and root has the lease since %s, %s, asked for by %s. Until it is over, "+
+			"no job runs that needs it", at(m.Since), m.Purpose(), text.Line(m.By)))
+	case m == nil:
+		lines = append(lines, "this machine doesn't have the lease of group "+l.Group)
+	case l.Held && l.Checks == jobs.ChecksRun:
+		lines = append(lines, fmt.Sprintf("this machine has every other member's yes to the lease of group %s, %s, asked for by %s, and checks now whether "+
+			"they are well. Don't start yet", l.Group, m.Purpose(), text.Line(m.By)))
+	case l.Held:
+		lines = append(lines, fmt.Sprintf("this machine has the lease of group %s since %s, %s, asked for by %s", l.Group, at(m.Since), m.Purpose(), text.Line(m.By)))
+	case l.Again:
+		lines = append(lines, fmt.Sprintf("this machine had the lease of group %s, %s, asked for by %s, before it booted, its group changed or it lost its files. "+
+			"It isn't sure of it, and asks the others again: %s", l.Group, m.Purpose(), text.Line(m.By), text.Line(l.Waits)))
+	default:
+		lines = append(lines, fmt.Sprintf("this machine asks for the lease of group %s, %s: %s", l.Group, m.Purpose(), text.Line(l.Waits)))
+	}
+	if m := l.Mine; m != nil && m.ByHand() {
+		switch {
+		case len(blocked) > 0:
+			lines = append(lines, "the agent is blocked too, by "+blocked[0].Run.Title()+". The machine keeps the lease until you have run both, in this order: "+
+				"sudo upkeep unblock, and then sudo upkeep lease release")
+		case !l.Held && l.Again:
+			lines = append(lines, "don't go on before this says that the machine has it. Or give it up: sudo upkeep lease release")
+		case !l.Held || l.Checks == jobs.ChecksRun:
+		case l.Checks == jobs.ChecksCut:
+			lines = append(lines, "but the checks of the other members were cut off, so nobody knows whether they are well. Before you take this one down: "+
+				"sudo upkeep lease release, and then sudo upkeep lease take")
+		default:
+			lines = append(lines, "when the machine is well again: sudo upkeep lease release")
+		}
+	}
+	for _, o := range l.Others {
+		lines = append(lines, fmt.Sprintf("another member may have it: %s, since %s, %s, asked for by %s. This machine said yes to that, and hasn't heard "+
+			"that it is over", o.Member, at(o.Since), o.Purpose(), text.Line(o.By)))
+	}
+	for _, o := range l.Dropped {
+		lines = append(lines, fmt.Sprintf("a machine that was taken out of the group may have it: %s, since %s, %s, asked for by %s. This machine "+
+			"said yes to that, and hasn't heard that it is over. It may be down in the middle of its run, so no job that needs the lease runs here, "+
+			"and no other member gets it from this machine, until it says that it is over. If it can't, put it back in the group, or if it will "+
+			"never come back: sudo upkeep lease forget %s", o.Member, at(o.Since), o.Purpose(), text.Line(o.By), o.Member))
+	}
+	if l.Mute != "" {
+		lines = append(lines, "this machine answers no other member, so none of them gets the lease: "+text.Line(l.Mute))
+	}
+	if l.Down != "" {
+		lines = append(lines, text.Line(l.Down))
+	}
+	return lines
+}
+
+// showLease prints what the agent knows of its group's lease.
+func showLease(to io.Writer, s agent.Status) {
+	if s.Lease == nil {
+		fmt.Fprintln(to, "This machine is in no group, so there is no lease.")
+		return
+	}
+	for _, l := range leaseLines(*s.Lease, s.Blocked) {
+		fmt.Fprintln(to, capital(l))
+	}
+}
+
+// capital begins a line with a capital letter.
+func capital(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+// showStatus prints the agent's status.
+func showStatus(to io.Writer, s agent.Status) {
+	if r := s.Running; r == nil {
+		fmt.Fprintln(to, "Running:  nothing")
+	} else {
+		fmt.Fprint(to, "Running:  ", r.Run.Title())
+		if r.Unblocks != nil {
+			fmt.Fprintf(to, ", to unblock the agent, which %s blocked,", r.Unblocks.Title())
+		}
+		if r.By != "" { // else the run can't be read
+			fmt.Fprintf(to, " since %s, asked for by %s", at(r.Since), text.Line(r.By))
+		}
+		fmt.Fprintln(to)
+		if !r.StepSince.IsZero() {
+			fmt.Fprintf(to, "          step %s since %s\n", r.Step, at(r.StepSince))
+		}
+		if r.Failed != "" {
+			fmt.Fprintf(to, "          its last try failed: %s\n", text.Line(r.Failed))
+		}
+		if r.Passed > 0 {
+			fmt.Fprintf(to, "          it has passed %d of %d times in a row\n", r.Passed, r.Passes)
+		}
+		if !r.NextTry.IsZero() {
+			fmt.Fprintf(to, "          try %d starts at %s\n", r.Try+1, at(r.NextTry))
+		} else if r.Try > 1 {
+			fmt.Fprintf(to, "          this is try %d\n", r.Try)
+		}
+		if r.Stuck != "" {
+			fmt.Fprintf(to, "          %s\n", text.Line(r.Stuck))
+		}
+	}
+	if len(s.Blocked) == 0 {
+		fmt.Fprintln(to, "Blocked:  no")
+	}
+	for i, b := range s.Blocked {
+		label := "Blocked:  "
+		if i > 0 {
+			label = "          and "
+		}
+		fmt.Fprintf(to, "%ssince %s, by %s: %s\n", label, at(b.Since), b.Run.Title(), text.Line(b.Why))
+	}
+	if len(s.Blocked) > 0 && (s.Running == nil || s.Running.Unblocks == nil) {
+		fmt.Fprintln(to, "          "+jobs.ThenUnblock)
+	}
+	if c := s.Server; c != nil && c.Up {
+		fmt.Fprintf(to, "Server:   connected since %s\n", at(c.Since))
+	} else if c != nil {
+		fmt.Fprintf(to, "Server:   not connected since %s: %s\n", at(c.Since), text.Line(c.Why))
+	}
+	if s.Lease != nil {
+		l := *s.Lease
+		if c := s.Server; c != nil && l.Down == agent.NotConnected(c.Why) { // the line above says it
+			l.Down = ""
+		}
+		for i, line := range leaseLines(l, s.Blocked) {
+			fmt.Fprintln(to, []string{"Lease:    ", "          "}[min(i, 1)]+line)
+		}
+	}
+	if p := s.Reboot; p != nil {
+		fmt.Fprintf(to, "Reboot:   pending since %s, asked for by step %s of %s\n", at(p.Since), p.Step, p.Run.Title())
+		switch l, first := s.Lease, ""; {
+		case s.Running != nil: // a reboot would cut it off
+		case l != nil && !l.Held && (l.Mine != nil || len(s.Blocked) > 0):
+			fmt.Fprintln(to, "          Don't do it before the machine has the lease: another member may be down")
+		case len(s.Blocked) > 0 || l != nil && l.Held:
+			fmt.Fprintln(to, "          To do it now: sudo systemctl reboot")
+		case l != nil && len(l.Dropped) > 0:
+			fmt.Fprintln(to, "          Don't do it before the lease of the machine that was taken out of the group is over: it may be down")
+		case l != nil && l.Down != "":
+			fmt.Fprintln(to, "          The machine can't ask for the lease. To do it now, see that every other member is well, and then: sudo systemctl reboot")
+		default:
+			if l != nil {
+				first = "sudo upkeep lease take, and then "
+			}
+			fmt.Fprintln(to, "          The next run that gets to a reboot step does it. To do it now: sudo upkeep run JOB --ignore-reboot-limit,\n"+
+				"          with a job that has one, or "+first+"sudo systemctl reboot")
+		}
+	}
+	if s.Changed != "" {
+		fmt.Fprintln(to, "Changed: ", s.Changed)
+	}
+	fmt.Fprintln(to)
+	t := tabwriter.NewWriter(to, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(t, "JOB\tLAST RUN\tENDED\tRESULT")
+	for _, l := range s.Jobs {
+		if l.Run == nil {
+			fmt.Fprintf(t, "%s\tnever\t\t\n", l.Job)
+			continue
+		}
+		ended, result := "", []string{}
+		if !l.Ended.IsZero() {
+			ended = at(l.Ended)
+		}
+		for _, s := range []string{string(l.Result) + jobs.WithWarning(l.Warned), text.Line(l.Why)} {
+			if s != "" {
+				result = append(result, s)
+			}
+		}
+		if l.Unblocked != nil {
+			result[0] += ", unblocked since by " + l.Unblocked.Title()
+		}
+		if l.Rebooted {
+			result[0] += ", rebooted since"
+		}
+		fmt.Fprintf(t, "%s\t#%d\t%s\t%s\n", l.Job, l.Run.Number, ended, strings.Join(result, ": "))
+	}
+	t.Flush()
+}

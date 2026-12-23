@@ -1,0 +1,417 @@
+package main
+
+import (
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/hex"
+	"encoding/pem"
+	"io"
+	"log"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/kabsdk/upkeep/internal/identity/identitytest"
+)
+
+// token writes the token to a file that only its owner can read, never prints it, and prints its SHA-256.
+func TestToken(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "token")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"token", "kabs", "--role", "operator", "--expires", "2027-06-30", "--out", out}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := strings.TrimSpace(string(data))
+	sum := sha256.Sum256([]byte(secret))
+	if strings.Contains(stdout.String(), secret) || !strings.Contains(stdout.String(), "sha256: "+hex.EncodeToString(sum[:])) {
+		t.Errorf("printed:\n%s", stdout.String())
+	}
+	if fi, _ := os.Stat(out); fi.Mode().Perm() != 0o600 {
+		t.Errorf("mode %o", fi.Mode().Perm())
+	}
+	if code := run([]string{"token", "kabs", "--expires", "2027-06-30", "--out", out}, &stdout, &stderr); code == 0 {
+		t.Error("an existing token file was written over")
+	}
+	if code := run([]string{"token", "kabs", "--out", out + "2"}, &stdout, &stderr); code != 2 {
+		t.Error("a token without an end was made")
+	}
+}
+
+// A server whose certificate isn't from the CA in ca.pem, as one with people.tls, is refused, with what to do.
+func TestOtherCA(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, `{"agents":[]}`) }))
+	defer srv.Close()
+	// Every httptest server has the same certificate, so the other CA is one of the test's own.
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Other CA"}, IsCA: true, BasicConstraintsValid: true,
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), KeyUsage: x509.KeyUsageCertSign}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	ca := filepath.Join(dir, "ca.pem")
+	os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o644)
+	tok := filepath.Join(dir, "token")
+	os.WriteFile(tok, []byte("s3cret\n"), 0o600)
+	t.Setenv("UPKEEP_SERVER", srv.URL)
+	t.Setenv("UPKEEP_CA", ca)
+	t.Setenv("UPKEEP_TOKEN_FILE", tok)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"agents"}, &stdout, &stderr); code == 0 ||
+		!strings.Contains(stderr.String(), "the server's certificate isn't from the CA in "+ca+". If the server has people.tls") {
+		t.Errorf("exit %d: %s", code, stderr.String())
+	}
+}
+
+// run asks for the job, follows it to its end, and exits by its result. A token file that others can read is refused.
+func TestRunFollows(t *testing.T) {
+	var asked string
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer s3cret" {
+			w.WriteHeader(401)
+			io.WriteString(w, `{"error":"an API token that the server doesn't have"}`)
+			return
+		}
+		switch r.URL.Path {
+		case "/api/v1/agents/a.example.com/jobs/patch/run":
+			b, _ := io.ReadAll(r.Body)
+			asked = string(b)
+			w.WriteHeader(201)
+			io.WriteString(w, `{"run":"patch-4"}`)
+		case "/api/v1/agents/a.example.com/runs/patch-4/messages":
+			io.WriteString(w, `{"n":1,"at":0,"text":"started"}`+"\n"+`{"n":2,"at":0,"command":1,"text":"Complete!"}`+"\n"+
+				`{"n":3,"at":0,"text":"patch #4 failed","result":"failed"}`+"\n")
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	ca := filepath.Join(dir, "ca.pem")
+	os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o644)
+	tok := filepath.Join(dir, "token")
+	os.WriteFile(tok, []byte("s3cret\n"), 0o644)
+	t.Setenv("UPKEEP_SERVER", srv.URL)
+	t.Setenv("UPKEEP_CA", ca)
+	t.Setenv("UPKEEP_TOKEN_FILE", tok)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"run", "a.example.com", "patch", "--reason", "Tuesday"}, &stdout, &stderr); code != 2 ||
+		!strings.Contains(stderr.String(), "can be read by others than you") {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	os.Chmod(tok, 0o600)
+	stdout.Reset()
+	if code := run([]string{"run", "a.example.com", "patch"}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "--reason is needed") {
+		t.Fatalf("without a reason: exit %d: %s", code, stderr.String())
+	}
+	code := run([]string{"run", "a.example.com", "patch", "--reason", "Tuesday"}, &stdout, &stderr)
+	if code != 1 || asked != `{"reason":"Tuesday"}` {
+		t.Fatalf("exit %d, asked %q: %s", code, asked, stderr.String())
+	}
+	if !regexp.MustCompile(`(?s)a.example.com started patch-4\n.* == started\n.*   Complete!\n.* == patch #4 failed\n$`).MatchString(stdout.String()) {
+		t.Errorf("printed:\n%s", stdout.String())
+	}
+}
+
+// The schedule commands: what get writes, put sends back with the reason; a refused change says each problem on its own
+// line; each action goes to its own path; a wrong command or count of arguments is refused before anything is sent.
+func TestSchedules(t *testing.T) {
+	var asked []string
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		asked = append(asked, r.Method+" "+r.URL.Path+" "+string(b))
+		switch r.Method + " " + r.URL.Path {
+		case "GET /api/v1/schedules":
+			io.WriteString(w, `{"revision":3,"time_zone":"Europe/Copenhagen","schedules":[{"name":"lb","job":"patch",`+
+				`"targets":["group:lb"],"days":["tue"],"at":"03:00","at_once":1,"stop_on_failure":true}],`+
+				`"status":[{"name":"lb","blocked":{"at":1,"run":2,"failed":[{"agent":"lb1.example.com","run":"patch-4",`+
+				`"why":"patch-4 failed"}]},"missed":{"start":946778400000,"why":"it is blocked"},"runs":2,"last_start":946692000000},`+
+				`{"name":"old","removed":true,"going":7,"runs":7}],"warnings":["schedule lb: lb2.example.com has no job patch, and will refuse it"]}`)
+		case "GET /api/v1/agents":
+			io.WriteString(w, `{"agents":[{"name":"a.example.com","connected":true,"status":"running","running":{"run":"patch-4"}},`+
+				`{"name":"b.example.com","connected":false,"status":"lost","lost_since":946692000000},`+
+				`{"name":"c.example.com","connected":true,"status":"online","state_unknown":"what it said can't be used"},`+
+				`{"name":"e.example.com","connected":true,"status":"runs unknown","runs_unknown":"the disk"},`+
+				`{"name":"old.example.com","connected":false},`+
+				`{"name":"d.example.com","connected":false,"status":"down","down_since":946692000000,"said_at":946692000000,`+
+				`"lease":{"run":"patch-7","held":true,"since":946692000000}},`+
+				`{"name":"g2.example.com","connected":true,"status":"config differs","differs_in":"lb","outside":true},`+
+				`{"name":"h.example.com","connected":true,"status":"config differs","differs_in":"lb","reboot":{"run":"patch-5","step":"reboot",`+
+				`"since":0}},`+
+				`{"name":"e.example.com","connected":true,"status":"blocked","blocked":[{"run":"patch-2","why":"step drain failed",`+
+				`"since":946692000000},{"run":"patch-3","why":"x","since":946692000000}],"more_blocked":2},`+
+				`{"name":"f.example.com","connected":true,"status":"reboot pending","reboot":{"run":"patch-5","step":"reboot",`+
+				`"since":946692000000},"lease":{"run":"patch-5","held":true,"since":946692000000},"expires":{"use":"lease","until":946692000000}},`+
+				`{"name":"g.example.com","connected":true,"status":"certificate expires","expires":{"use":"ca","until":946692000000},`+
+				`"lease":{"run":"patch-1","held":false,"since":946692000000,"waits":"f.example.com has it"}},`+
+				`{"name":"i.example.com","connected":false,"status":"quarantined","quarantined":{"at":946692000000,"by":"eve","reason":"its key"},`+
+				`"paused":{"at":946692000000,"by":"bob","reason":"a new disk"},"said_at":946692000000,"reboot":{"run":"patch-5","step":"reboot","since":0}},`+
+				`{"name":"j.example.com","connected":true,"status":"paused","paused":{"at":946692000000,"by":"bob","reason":"a new disk"}}]}`)
+		case "PUT /api/v1/schedules":
+			if strings.Contains(string(b), `"wednesday"`) {
+				w.WriteHeader(400)
+				io.WriteString(w, `{"error":"the schedules weren't changed: a; b","problems":["schedule 1 (lb): a","schedule 1 (lb): b"]}`)
+				return
+			}
+			io.WriteString(w, `{"revision":4,"what":["changed lb: days tue → tue,thu"],"warnings":["schedule lb: w"]}`)
+		case "GET /api/v1/agents/lb1.example.com/config":
+			io.WriteString(w, `{"group":"lb","members":["lb1.example.com","lb2.example.com"],"boot_timeout":"10m0s",`+
+				`"time_zone":"Etc/UTC","version":"v1","jobs":[{"name":"patch","remote":true,"lease":true,"reboot":true,`+
+				`"remote_window":"01:00-05:00","remote_min_interval":"24h0m0s"}]}`)
+		case "GET /api/v1/schedules/lb/runs":
+			io.WriteString(w, `{"time_zone":"Europe/Copenhagen","runs":[{"schedule":"lb","n":2,"started":1,"ended":2,"result":"failed","notes":["stopped: lb1 failed"],`+
+				`"agents":[{"agent":"lb1.example.com","state":"failed","run":"patch-4"},{"agent":"lb2.example.com","state":"skipped",`+
+				`"note":"the run stopped"}]}]}`)
+		case "POST /api/v1/schedules/lb/run":
+			w.WriteHeader(201)
+			io.WriteString(w, `{"run":3}`)
+		case "POST /api/v1/schedules/lb/runs/3/stop":
+			w.WriteHeader(202)
+			io.WriteString(w, `{"stopped":"the agents that run finish, and no other starts"}`)
+		case "POST /api/v1/schedules/lb/runs/3/stop-waiting":
+			w.WriteHeader(202)
+			io.WriteString(w, `{"stopped":"the server no longer waits for lb1.example.com"}`)
+		case "POST /api/v1/schedules/check":
+			if strings.Contains(asked[len(asked)-1], "nope") {
+				io.WriteString(w, `{"what":[],"problems":["schedule 1 (nope): days has \"x\""],"warnings":[]}`)
+				return
+			}
+			io.WriteString(w, `{"what":["changed lb: days tue → tue,thu"],"warnings":[]}`)
+		case "POST /api/v1/schedules/lb/resume-anyway", "POST /api/v1/agents/a.example.com/pause", "POST /api/v1/agents/a.example.com/resume",
+			"POST /api/v1/agents/a.example.com/quarantine", "POST /api/v1/agents/a.example.com/quarantine/end":
+			io.WriteString(w, `{}`)
+		default:
+			w.WriteHeader(404)
+			io.WriteString(w, `{"error":"no such thing"}`)
+		}
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	ca := filepath.Join(dir, "ca.pem")
+	os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o644)
+	tok := filepath.Join(dir, "token")
+	os.WriteFile(tok, []byte("s3cret\n"), 0o600)
+	t.Setenv("UPKEEP_SERVER", srv.URL)
+	t.Setenv("UPKEEP_CA", ca)
+	t.Setenv("UPKEEP_TOKEN_FILE", tok)
+	do := func(want int, args ...string) string {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr); code != want {
+			t.Fatalf("%v: exit %d, not %d: %s%s", args, code, want, stdout.String(), stderr.String())
+		}
+		return stdout.String() + stderr.String()
+	}
+
+	// The agents, as the page has them, and why; from a server from before the page, by whether they are connected.
+	at := time.UnixMilli(946692000000).Local().Format(time.DateTime)
+	if out := do(0, "agents"); out != "a.example.com                            running patch-4\n"+
+		"b.example.com                            lost since "+time.UnixMilli(946692000000).Local().Format(time.DateTime)+"\n"+
+		"c.example.com                            online; its own state unknown: what it said can't be used\n"+
+		"e.example.com                            runs unknown (the disk)\n"+
+		"old.example.com                          lost\n"+
+		"d.example.com                            down, rebooting since "+at+"; as it said at "+at+": has the group's lease for patch-7 since "+at+"\n"+
+		"g2.example.com                           config differs: it says that it is in group lb, and none of that group's members names it\n"+
+		"h.example.com                            config differs: group lb's members have different group configs; see upkeepctl config "+
+		"on each; reboot pending for step reboot of patch-5\n"+
+		"e.example.com                            blocked by patch-2 since "+at+": step drain failed (and by 3 more)\n"+
+		"f.example.com                            reboot pending for step reboot of patch-5 since "+at+
+		"; its certificate for lease messages expires on "+at+"; has the group's lease for patch-5 since "+at+"\n"+
+		"g.example.com                            certificate expires: the CA's certificate on "+at+
+		"; asks for the group's lease for patch-1: f.example.com has it\n"+
+		"i.example.com                            quarantined by eve since "+at+": its key; paused by bob since "+at+": a new disk; as it said at "+
+		at+": reboot pending for step reboot of patch-5\n"+
+		"j.example.com                            paused by bob since "+at+": a new disk\n" {
+		t.Errorf("agents:\n%s", out)
+	}
+	if out := do(0, "schedules"); !strings.Contains(out, "times in Europe/Copenhagen") ||
+		!strings.Contains(out, "blocked since run #2 (lb1.example.com: patch-4 failed), until patch succeeds on lb1.example.com, "+
+			"or resume --anyway") || !strings.Contains(out, "on group:lb") ||
+		!strings.Contains(out, "didn't start at Sun 2000-01-02 03:00: it is blocked") ||
+		!strings.Contains(out, "old                  removed; its run #7 goes on") ||
+		!strings.Contains(out, "warnings:\n  schedule lb: lb2.example.com has no job patch") {
+		t.Errorf("schedules printed:\n%s", out)
+	}
+	doc := do(0, "schedules", "get")
+	if strings.Contains(doc, "status") || strings.Contains(doc, "time_zone") || strings.Contains(doc, "warnings") ||
+		!strings.Contains(doc, `"revision": 3`) {
+		t.Errorf("get wrote more or less than the document:\n%s", doc)
+	}
+	file := filepath.Join(dir, "schedules.json")
+	os.WriteFile(file, []byte(strings.Replace(doc, `"tue"`, `"tue", "thu"`, 1)), 0o644)
+	asked = nil
+	if out := do(0, "schedules", "put", file, "--reason", "Thursdays too"); !strings.Contains(out, "revision 4:\n  changed lb: days tue → tue,thu\nwarnings:\n  schedule lb: w\n") {
+		t.Errorf("put printed:\n%s", out)
+	}
+	if len(asked) != 1 || !strings.Contains(asked[0], `"revision":3`) || !strings.Contains(asked[0], `"reason":"Thursdays too"`) ||
+		!strings.Contains(asked[0], `"thu"`) {
+		t.Errorf("put sent %q", asked)
+	}
+	os.WriteFile(file, []byte(strings.Replace(doc, `"tue"`, `"wednesday"`, 1)), 0o644)
+	if out := do(1, "schedules", "put", file, "--reason", "x"); !strings.Contains(out, "weren't changed:\n  schedule 1 (lb): a\n  schedule 1 (lb): b") {
+		t.Errorf("a refused put printed:\n%s", out)
+	}
+	os.WriteFile(file, []byte(`{"schedules":[]}`), 0o644)
+	asked = nil
+	if out := do(1, "schedules", "put", file, "--reason", "x"); len(asked) != 0 || !strings.Contains(out, "no revision") {
+		t.Errorf("a file without a revision was sent: %q %s", asked, out)
+	}
+	if out := do(1, "schedules", "put", file); !strings.Contains(out, "--reason is needed") {
+		t.Errorf("a put without a reason: %s", out)
+	}
+
+	if out := do(0, "config", "lb1.example.com"); !strings.Contains(out, "boot_timeout 10m0s") ||
+		!strings.Contains(out, "group lb: lb1.example.com, lb2.example.com") ||
+		!strings.Contains(out, "needs the lease; reboots; the server may start it in 01:00-05:00; at most once in 24h0m0s") {
+		t.Errorf("config printed:\n%s", out)
+	}
+	if out := do(0, "schedule", "runs", "lb"); strings.Contains(out, "can't load") || !strings.Contains(out, "failed     at its time") ||
+		!regexp.MustCompile(`lb1.example.com +failed +patch-4\n`).MatchString(out) ||
+		!regexp.MustCompile(`lb2.example.com +skipped +the run stopped\n`).MatchString(out) {
+		t.Errorf("runs printed:\n%s", out)
+	}
+
+	asked = nil
+	do(0, "schedule", "run", "lb", "--reason", "now")
+	if out := do(0, "schedule", "stop", "lb", "#3", "--reason", "enough"); out != "run #3 of schedule lb: the agents that run finish, "+
+		"and no other starts\n" {
+		t.Errorf("stop printed %q", out)
+	}
+	if out := do(0, "schedule", "stop-waiting", "lb", "3", "--reason", "lb1 hangs"); out != "run #3 of schedule lb: the server no longer waits for lb1.example.com\n" {
+		t.Errorf("stop-waiting printed %q", out)
+	}
+	do(0, "schedule", "resume", "lb", "--anyway", "--reason", "fixed by hand")
+	want := []string{`POST /api/v1/schedules/lb/run {"reason":"now"}`, `POST /api/v1/schedules/lb/runs/3/stop {"reason":"enough"}`,
+		`POST /api/v1/schedules/lb/runs/3/stop-waiting {"reason":"lb1 hangs"}`,
+		`POST /api/v1/schedules/lb/resume-anyway {"reason":"fixed by hand"}`}
+	if strings.Join(asked, "\n") != strings.Join(want, "\n") {
+		t.Errorf("asked\n%s\nnot\n%s", strings.Join(asked, "\n"), strings.Join(want, "\n"))
+	}
+	if out := do(1, "schedule", "pause", "nope", "--reason", "x"); !strings.Contains(out, "no such thing") {
+		t.Errorf("a 404 printed %s", out)
+	}
+
+	asked = nil
+	do(0, "agent", "pause", "a.example.com", "--reason", "a new disk")
+	do(0, "agent", "resume", "a.example.com", "--reason", "it is in")
+	if out := do(0, "agent", "quarantine", "a.example.com", "--reason", "its key"); !strings.Contains(out, "the server refuses a.example.com until an admin") {
+		t.Errorf("quarantine printed %q", out)
+	}
+	do(0, "agent", "quarantine", "a.example.com", "--end", "--reason", "it was not")
+	want = []string{`POST /api/v1/agents/a.example.com/pause {"reason":"a new disk"}`, `POST /api/v1/agents/a.example.com/resume {"reason":"it is in"}`,
+		`POST /api/v1/agents/a.example.com/quarantine {"reason":"its key"}`, `POST /api/v1/agents/a.example.com/quarantine/end {"reason":"it was not"}`}
+	if strings.Join(asked, "\n") != strings.Join(want, "\n") {
+		t.Errorf("asked\n%s\nnot\n%s", strings.Join(asked, "\n"), strings.Join(want, "\n"))
+	}
+
+	asked = nil
+	doc = filepath.Join(dir, "doc.json")
+	os.WriteFile(doc, []byte(`{"revision":3,"schedules":[{"name":"lb"}]}`), 0o600)
+	if out := do(0, "schedules", "check", doc); out != "  changed lb: days tue → tue,thu\n" {
+		t.Errorf("check printed %q", out)
+	}
+	os.WriteFile(doc, []byte(`{"revision":3,"schedules":[{"name":"nope"}]}`), 0o600)
+	if out := do(1, "schedules", "check", doc); !strings.Contains(out, "it would be refused:\n  schedule 1 (nope): days has") {
+		t.Errorf("check printed %q", out)
+	}
+	if want := `POST /api/v1/schedules/check {"schedules":[{"name":"lb"}]}`; asked[1] != want {
+		t.Errorf("asked %s, not %s", asked[1], want)
+	}
+	os.WriteFile(doc, []byte(`{"revision":2,"schedules":[{"name":"lb"}]}`), 0o600)
+	if out := do(1, "schedules", "check", doc); !strings.Contains(out, "is from revision 2, and the schedules are at 3 now") {
+		t.Errorf("check of an old file printed %q", out)
+	}
+
+	asked = nil
+	do(2, "agent", "pause", "a.example.com", "--end", "--reason", "x")
+	do(2, "schedule", "pause", "lb", "--anyway", "--reason", "x")
+	do(2, "agent", "stop", "a.example.com")
+	do(2, "schedule", "start", "lb")
+	do(2, "schedule", "stop", "lb", "--reason", "x")
+	do(2, "schedules", "put")
+	do(2, "config")
+	if len(asked) != 0 {
+		t.Errorf("a wrong command was sent: %q", asked)
+	}
+}
+
+// Times are shown in the server's zone; one that this machine can't load, such as an abbreviation, is said.
+func TestZoneOf(t *testing.T) {
+	var out bytes.Buffer
+	if loc := zoneOf("Europe/Copenhagen", &out); loc.String() != "Europe/Copenhagen" || out.Len() != 0 {
+		t.Errorf("%s, %q", loc, out.String())
+	}
+	if loc := zoneOf("CEST", &out); loc != time.Local || !strings.Contains(out.String(), `the server's time zone is "CEST", which this `+
+		"machine can't load: times are shown in its own") {
+		t.Errorf("%s, %q", loc, out.String())
+	}
+}
+
+// With the CA's CRL beside its certificate, upkeepctl sends nothing to a server whose certificate is revoked, or when it can't tell.
+func TestRevokedServer(t *testing.T) {
+	ca, other, key := identitytest.New("Upkeep CA"), identitytest.New("Upkeep CA 2"), identitytest.Key()
+	cert := ca.Issue("localhost", &key.PublicKey, identitytest.ForServer, func(c *x509.Certificate) {
+		c.NotBefore, c.NotAfter = time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
+	})
+	var asked atomic.Bool
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked.Store(true)
+		io.WriteString(w, `{"agents":[]}`)
+	}))
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{cert.Raw}, PrivateKey: key}}}
+	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+	srv.StartTLS()
+	defer srv.Close()
+	_, port, _ := net.SplitHostPort(srv.Listener.Addr().String())
+	dir := t.TempDir()
+	crl := filepath.Join(dir, "crl.pem")
+	os.WriteFile(filepath.Join(dir, "token"), []byte("made-for-this-test\n"), 0o600)
+	t.Setenv("UPKEEP_SERVER", "https://localhost:"+port)
+	t.Setenv("UPKEEP_CA", filepath.Join(dir, "ca.pem"))
+	t.Setenv("UPKEEP_TOKEN_FILE", filepath.Join(dir, "token"))
+	for _, x := range []struct {
+		name string
+		cas  []*x509.Certificate
+		crl  []byte
+		want string // or "" if it is taken
+	}{
+		{"no CRL", []*x509.Certificate{ca.Cert}, nil, ""},
+		{"it isn't revoked", []*x509.Certificate{ca.Cert}, ca.Revoke(), ""},
+		{"it is revoked", []*x509.Certificate{ca.Cert}, ca.Revoke(cert), "the server's certificate is revoked, by " + crl},
+		{"a CRL that can't be used", []*x509.Certificate{ca.Cert}, []byte("damaged\n"), crl + ", which says what the CA beside it has revoked, can't be used: "},
+		{"only another CA's CRL", []*x509.Certificate{ca.Cert, other.Cert}, other.Revoke(), "nobody can say whether the server's certificate was revoked"},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			asked.Store(false)
+			os.WriteFile(filepath.Join(dir, "ca.pem"), identitytest.PEM(x.cas...), 0o644)
+			os.Remove(crl)
+			if x.crl != nil {
+				os.WriteFile(crl, x.crl, 0o644)
+			}
+			var stdout, stderr bytes.Buffer
+			code := run([]string{"agents"}, &stdout, &stderr)
+			if (code == 0) != (x.want == "") || asked.Load() != (x.want == "") || !strings.Contains(stderr.String(), x.want) {
+				t.Errorf("exit %d, asked %v: %s", code, asked.Load(), stderr.String())
+			}
+		})
+	}
+}

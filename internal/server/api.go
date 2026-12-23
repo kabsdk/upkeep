@@ -1,0 +1,1001 @@
+package server
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"crypto/tls"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"log/slog"
+	"maps"
+	"net"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/kabsdk/upkeep/internal/link"
+	"github.com/kabsdk/upkeep/internal/text"
+	"github.com/kabsdk/upkeep/internal/version"
+)
+
+// The people port (decision 19): HTTPS with the server's certificate, never a client certificate, an API token for
+// each program that uses it, and the page, which people sign in to with OIDC (signin.go). A session of the page can
+// only look: every change refuses it (decision 46). The API is JSON:
+//
+//	GET  /api/v1/me                                       who asks, with which role, and whether they may change anything
+//	GET  /api/v1/agents                                   the agents: connected or not, group, what runs now, the last run
+//	GET  /api/v1/groups                                   the groups, with their members, as the agents say
+//	GET  /api/v1/runs                                     the runs of every agent, the latest first
+//	GET  /api/v1/find                                     the latest runs with the text ?q= in their output
+//	GET  /api/v1/facts                                    the latest facts of every agent's jobs, to find agents by them
+//	GET  /api/v1/agents/{agent}/facts                     the latest facts of an agent's jobs, each with the run that reported it
+//	GET  /api/v1/agents/{agent}/runs/{run}/facts          a run's facts, before the first step that needs the lease and after
+//	GET  /api/v1/activity                                 what happened, the latest first: all, or of one ?kind= or ?agent=
+//	GET  /api/v1/server                                   the server itself: its version, since when it runs, its certificates
+//	GET  /api/v1/agents/{agent}/runs                      an agent's runs, the latest first: of all its jobs together, of
+//	                                                      one ?job=, or the latest ?each= of each job
+//	POST /api/v1/agents/{agent}/jobs/{job}/run            ask the agent to run a job: {"reason": "..."}
+//	POST /api/v1/agents/{agent}/runs/{run}/abort          ask the agent to abort a run: {"reason": "..."}
+//	GET  /api/v1/agents/{agent}/runs/{run}/messages       a run's messages, one JSON object a line, from ?from=N;
+//	                                                      with ?follow=1, also those that come, until the run ends
+//
+// The schedules have their own part of the API, in api_schedules.go. Every action has a reason, for the audit log, which
+// says who asked: the token's name.
+
+// The most of a request's parts that the API reads; the longest a run is followed in one request, and how long one that
+// the server doesn't have yet is waited for; the most runs one token follows at once; how many runs and messages it
+// gives at most at once.
+const (
+	apiHeaders  = 16 << 10
+	apiBody     = 8 << 10
+	followLimit = 6 * time.Hour
+	unknownRun  = 30 * time.Second
+	maxFollows  = 16
+	runsLimit   = 200
+	// Of every agent together. It is enough to find a run of the last weeks, and small enough to look at often.
+	allRunsLimit = 300
+	msgsPage     = 1000
+	msgsWrite    = 50 // so many of a page are written at a time, each time within writeWait
+	// The connections that the people port has at once: a browser takes one or a few, a proxy in front one for each request
+	// that goes on, and upkeepctl one. See places.
+	peoplePlaces = 256
+	peopleEach   = 32 // of one token or person, that keep their place
+	maxOpen      = 64 // requests that one token or person has open at once, with the runs that they follow
+	shortToken   = 32 // an API token shorter than this many characters is never taken
+)
+
+// How long the server waits for the body of a request, and for a reader: of somebody who has shown no token and no session, for them
+// to take the whole answer, of which the longest is the page's script and the slowest the end of a sign-in; of a caller that it
+// knows, for them to take the next messages of a run. Variables for tests.
+var (
+	bodyWait  = 10 * time.Second
+	writeWait = time.Minute
+)
+
+// guard is around everything that the people port answers. It says how a browser may treat an answer, which the page's own files
+// say in their own way over it, and it gives a request the time limits of somebody whom the server doesn't know. allow takes
+// those off once the caller has shown who they are: a run is followed for hours.
+func guard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Cache-Control", "no-store") // nobody's output or config stays in a browser or a proxy
+		limit := http.NewResponseController(w)
+		if r.ContentLength != 0 { // only then: with HTTP/1.1, one that passes while a handler runs ends the request
+			limit.SetReadDeadline(time.Now().Add(bodyWait))
+		}
+		limit.SetWriteDeadline(time.Now().Add(writeWait))
+		next.ServeHTTP(w, r)
+	})
+}
+
+// httpSays passes on to the log what Go's HTTP server says, which is mostly of connections that failed. Anybody who reaches the
+// port can cause those.
+type httpSays struct{ s *Server }
+
+func (h httpSays) Write(p []byte) (int, error) {
+	if h.s.strangerSays() {
+		h.s.log.Warn("the people port: " + brief(strings.TrimSpace(string(p))))
+	}
+	return len(p), nil
+}
+
+// following counts what each token and person has going now: the runs that they follow, or their requests.
+type following struct {
+	mu sync.Mutex
+	n  map[string]int
+}
+
+// start says whether the token may have one more, with most of them at once, and if it may, done is called when it is over.
+func (f *following) start(token string, most int) (done func(), ok bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.n[token] >= most {
+		return nil, false
+	}
+	if f.n == nil {
+		f.n = map[string]int{}
+	}
+	f.n[token]++
+	return func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.n[token]--; f.n[token] == 0 {
+			delete(f.n, token)
+		}
+	}, true
+}
+
+// Msg is one of a run's messages, as the API gives it.
+type Msg struct {
+	N       uint64 `json:"n"`
+	At      int64  `json:"at"` // Unix milliseconds
+	Command int32  `json:"command,omitempty"`
+	Step    string `json:"step,omitempty"`
+	Text    string `json:"text"`
+	Bad     bool   `json:"bad,omitempty"`
+	Result  string `json:"result,omitempty"`
+	By      string `json:"by,omitempty"`
+}
+
+// AgentInfo is an agent, as the API gives it.
+type AgentInfo struct {
+	Name      string `json:"name"`
+	Connected bool   `json:"connected"`
+	// The first of these that is true: lost, down, blocked, config differs, running, certificate expires, reboot pending,
+	// online (decision 47).
+	Status  string   `json:"status"`
+	Group   string   `json:"group,omitempty"`   // as the agent last said
+	Version string   `json:"version,omitempty"` // the agent's, as its last Hello said
+	Running *RunInfo `json:"running,omitempty"` // its latest run, while that hasn't ended
+	// Its last run: of its jobs' last runs that passed (succeeded, nothing to do, reboot pending), failed, were blocked or
+	// were deferred, the newest that didn't pass; or else its newest run that ended. An aborted run doesn't end a
+	// failure's place.
+	Last *RunInfo `json:"last,omitempty"`
+	// For one in a group, when it last ended the group's lease: until then it may have been down.
+	LastOut int64 `json:"last_out,omitempty"`
+	// While it is lost, since when, in Unix milliseconds: when its stream ended, or when the server started if it hasn't
+	// connected since.
+	LostSince int64 `json:"lost_since,omitempty"`
+	// While it is lost, that it never was connected, as far as the server knows; then there is no LostSince.
+	NeverConnected bool `json:"never_connected,omitempty"`
+	// While it is down for the reboot that it said it asked for, since when, until its boot_timeout has passed.
+	DownSince int64 `json:"down_since,omitempty"`
+	// What it said of itself last (decision 47): the runs that blocked it, and how many more there are than it tells; the
+	// reboot that its machine needs; its lease in its group; of its certificates that expire within 30 days, the first.
+	// While it isn't connected, as it said on its last stream, at SaidAt, if the server has heard it since it started.
+	Blocked     []BlockInfo `json:"blocked,omitempty"`
+	MoreBlocked int         `json:"more_blocked,omitempty"`
+	Reboot      *RebootInfo `json:"reboot,omitempty"`
+	Lease       *LeaseInfo  `json:"lease,omitempty"`
+	Expires     *CertInfo   `json:"expires,omitempty"`
+	Certificate *CertInfo   `json:"certificate,omitempty"` // the first of them to expire, whenever that is
+	SaidAt      int64       `json:"said_at,omitempty"`
+	// While its status is config differs, the group whose members' configs don't all say the same of the group. It may not
+	// be the agent's own group: another member's config may name it.
+	DiffersIn string `json:"differs_in,omitempty"`
+	// Then also whether it is only this agent that differs: it says that it is in that group, and none of the group's members names it.
+	Outside bool `json:"outside,omitempty"`
+	// While it is connected, why the server doesn't know what it says of itself, so that its status is only what the
+	// server knows.
+	StateUnknown string `json:"state_unknown,omitempty"`
+	// Why the server can't read its runs, so that Running, Last and LastOut may lack one.
+	RunsUnknown string `json:"runs_unknown,omitempty"`
+	// Who paused it, so that the schedules skip it, and who quarantined it, so that the server refuses it (decision 51).
+	Paused      *Action `json:"paused,omitempty"`
+	Quarantined *Action `json:"quarantined,omitempty"`
+	// When the schedules next start its jobs, the soonest first (decision 49).
+	Next []NextRun `json:"next,omitempty"`
+	Jobs []string  `json:"jobs,omitempty"` // the names of its jobs, as its config last said
+}
+
+// GroupInfo is a group, as its members say in their configs.
+type GroupInfo struct {
+	Name string `json:"name"`
+	// Its members, as most of the agents that say they are in it say, in their order; on a tie, as the first of them in
+	// the server's list says.
+	Members []string `json:"members"`
+	// When its members' configs don't all agree, each of them, with what its config says. They refuse each other the
+	// lease until their configs agree.
+	Differ []MemberSays `json:"differ,omitempty"`
+	// The agents that say they are in the group, and that none of the others that say so names. They get no lease in it, its schedules
+	// leave them out, and what they say counts for nobody else.
+	Outside []MemberSays `json:"outside,omitempty"`
+}
+
+// MemberSays is what a member's config says of its group: which one it is in, if any, its members, and what they check on
+// each other.
+type MemberSays struct {
+	Agent       string   `json:"agent"`
+	Group       string   `json:"group,omitempty"`
+	Members     []string `json:"members,omitempty"`
+	PeerCheck   []string `json:"peer_check,omitempty"`
+	SharedCheck []string `json:"shared_check,omitempty"`
+}
+
+// ServePeople serves the people port on l until ctx ends.
+func (s *Server) ServePeople(ctx context.Context, l net.Listener) error {
+	mux := http.NewServeMux()
+	s.handlePage(mux)
+	mux.HandleFunc("GET /api/v1/me", s.allow("viewer", s.apiMe))
+	mux.HandleFunc("POST /api/v1/sign-in", s.apiSignIn)
+	mux.HandleFunc("POST /api/v1/sign-in/code", s.allow("viewer", s.apiCode))
+	mux.HandleFunc("POST /api/v1/sign-out", s.allow("viewer", s.apiSignOut))
+	mux.HandleFunc("GET /api/v1/groups", s.allow("viewer", s.apiGroups))
+	mux.HandleFunc("GET /api/v1/agents", s.allow("viewer", s.apiAgents))
+	mux.HandleFunc("GET /api/v1/runs", s.allow("viewer", s.apiAllRuns))
+	mux.HandleFunc("GET /api/v1/find", s.allow("viewer", s.apiFind))
+	mux.HandleFunc("GET /api/v1/facts", s.allow("viewer", s.apiFacts))
+	mux.HandleFunc("GET /api/v1/agents/{agent}/facts", s.allow("viewer", s.apiAgentFacts))
+	mux.HandleFunc("GET /api/v1/agents/{agent}/runs/{run}/facts", s.allow("viewer", s.apiRunFacts))
+	mux.HandleFunc("GET /api/v1/activity", s.allow("viewer", s.apiActivity))
+	mux.HandleFunc("GET /api/v1/server", s.allow("viewer", s.apiServer))
+	mux.HandleFunc("GET /api/v1/agents/{agent}/runs", s.allow("viewer", s.apiRuns))
+	mux.HandleFunc("POST /api/v1/agents/{agent}/jobs/{job}/run", s.allow("operator", s.apiRun))
+	mux.HandleFunc("POST /api/v1/agents/{agent}/runs/{run}/abort", s.allow("operator", s.apiAbort))
+	mux.HandleFunc("GET /api/v1/agents/{agent}/runs/{run}/messages", s.allow("viewer", s.apiMessages))
+	s.handleSchedules(mux)
+	hs := &http.Server{Handler: guard(mux), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: apiHeaders,
+		BaseContext: func(net.Listener) context.Context { return ctx },
+		ConnContext: func(ctx context.Context, c net.Conn) context.Context { // so that allow finds the connection's place
+			if t, ok := c.(*tls.Conn); ok {
+				if p, ok := t.NetConn().(*placed); ok {
+					return context.WithValue(ctx, placeKey{}, p)
+				}
+			}
+			return ctx
+		},
+		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: s.peopleCertificate},
+		ErrorLog:  log.New(httpSays{s}, "", 0)}
+	places := newPlaces(l, s.peopleMost, func(from string) {
+		if s.strangerSays() {
+			s.log.Warn("the people port closed a connection from "+from+": "+errPlace.Error(), "from", from)
+		}
+	}, func() { s.waits(peoplePort) })
+	places.each, l = peopleEach, places
+	go func() {
+		<-ctx.Done()
+		hs.Close()
+	}()
+	if s.in != nil {
+		go s.in.look(ctx)
+	}
+	err := hs.ServeTLS(l, "", "")
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
+}
+
+type caller struct {
+	name    string
+	role    string
+	person  bool      // signed in, to the page or to upkeepctl, and not with an API token
+	cli     bool      // signed in to upkeepctl
+	sub     string    // who at the provider, if signed in
+	session [32]byte  // the session's key, if signed in
+	strong  bool      // that session has had a second factor
+	until   time.Time // when the token or the session ends
+}
+
+// kind is what the log calls the caller.
+func (c caller) kind() string {
+	if c.person {
+		return "person"
+	}
+	return "token"
+}
+
+// log says who asks for a change, before it is done or refused.
+func (c caller) log(l *slog.Logger, r *http.Request) {
+	with := []any{c.kind(), c.name}
+	if c.person {
+		with = append(with, "sub", c.sub)
+	}
+	if c.cli {
+		with = append(with, "with", "upkeepctl")
+	}
+	l.Info(fmt.Sprintf("%s asks for %s %s", c.name, r.Method, r.URL.EscapedPath()), append(with, "from", r.RemoteAddr)...)
+}
+
+// key is whose follows the caller's are counted with.
+func (c caller) key() string {
+	if c.person {
+		return "page:" + c.sub
+	}
+	return "token:" + c.name
+}
+
+// stillGood says whether the caller's token or session still is: a session ends when its person signs out.
+func (s *Server) stillGood(c caller) bool {
+	if !s.now().Before(c.until) {
+		return false
+	}
+	if c.person {
+		_, ok := s.in.still(c.session)
+		return ok
+	}
+	return true
+}
+
+// caller is who a session is for, by its key.
+func (p person) caller(key [32]byte) caller {
+	return caller{name: p.name, role: p.role, person: true, cli: p.page != [32]byte{}, sub: p.sub, session: key, strong: p.strong, until: p.until}
+}
+
+type handler func(w http.ResponseWriter, r *http.Request, who caller)
+
+// allow takes a request only with a token that the config has, hasn't expired, and has the role or a higher one; or with a
+// session of the page of somebody with the role. To change something with a session, its person has to have used a second
+// factor in it, and the request has to come from the page itself (decision 51).
+func (s *Server) allow(role string, h handler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		who, why := s.token(r)
+		if s.in != nil && r.Header.Get("Authorization") == "" {
+			if p, key, ok := s.in.session(r); ok {
+				who, why = p.caller(key), ""
+			} else {
+				why = "not signed in: sign in to the page, or send Authorization: Bearer and an API token"
+			}
+		}
+		if why != "" {
+			// A browser that hasn't signed in to the page isn't news.
+			if _, err := r.Cookie(sessionCookie); (err == nil || r.Header.Get("Authorization") != "" || s.in == nil) && s.strangerSays() {
+				s.log.Warn("the people port refused a request from "+r.RemoteAddr+": "+why, "from", r.RemoteAddr, "method", r.Method, "path", r.URL.Path)
+			}
+			w.Header().Set("WWW-Authenticate", `Bearer realm="upkeep"`)
+			reply(w, http.StatusUnauthorized, map[string]any{"error": why, "sign_in": s.in != nil}) // the page says whether anybody can
+			return
+		}
+		if p := placeOf(r.Context()); p != nil {
+			p.shown(who.key()) // its connection keeps its place from now on
+		}
+		http.NewResponseController(w).SetWriteDeadline(time.Time{}) // guard's, for somebody whom the server doesn't know
+		if roles[who.role] < roles[role] {
+			if s.callerSays(who) {
+				s.log.Warn(fmt.Sprintf("%s, %s, may not %s %s", who.name, article(who.role), r.Method, r.URL.EscapedPath()), who.kind(), who.name,
+					"from", r.RemoteAddr)
+			}
+			whose := "the token " + who.name + " is " + article(who.role) + "'s"
+			if who.person {
+				whose = who.name + " is " + article(who.role)
+			}
+			needs := article(role)
+			if role != "admin" {
+				needs += " or more"
+			}
+			fail(w, http.StatusForbidden, whose+", and this needs "+needs)
+			return
+		}
+		if who.person && roles[role] > roles["viewer"] {
+			refuse := func(why string, more map[string]any) {
+				if s.callerSays(who) {
+					s.log.Warn(fmt.Sprintf("%s may not %s %s: %s", who.name, r.Method, r.URL.EscapedPath(), why), "person", who.name, "from", r.RemoteAddr)
+				}
+				reply(w, http.StatusForbidden, more)
+			}
+			switch {
+			case !who.cli && !s.in.fromPage(r):
+				refuse("the request isn't from the page", map[string]any{"error": "this doesn't come from the page at " + s.in.cfg.URL + ", so it isn't done"})
+				return
+			case s.in.cfg.SecondFactor == nil:
+				refuse("it can only look", map[string]any{"error": "whoever is signed in can only look on this server, as its server.yaml has no " +
+					"people.sign_in.second_factor. To change anything, use upkeepctl with an API token, after upkeepctl sign-out"})
+				return
+			case !who.strong:
+				refuse("it needs a second factor first", map[string]any{"error": "confirm with a second factor first", "second_factor": true})
+				return
+			}
+		}
+		done, ok := s.requests.start(who.key(), maxOpen)
+		if !ok {
+			fail(w, http.StatusTooManyRequests, fmt.Sprintf("%s has %d requests open already; try again when one has its answer", who.name, maxOpen))
+			return
+		}
+		defer done()
+		if roles[role] > roles["viewer"] { // who it is, whole: what is done says only the name
+			if !s.mayAsk(who, "", anyChange) {
+				s.tooOften(w, r, who, "changes", anyChange)
+				return
+			}
+			who.log(s.log, r)
+		}
+		if r.ContentLength != 0 && !s.body(w, r, who) {
+			return
+		}
+		h(w, r, who)
+	}
+}
+
+// tooOften answers somebody who asks for more than they may.
+func (s *Server) tooOften(w http.ResponseWriter, r *http.Request, who caller, what string, most rate) {
+	if s.callerSays(who) {
+		s.log.Warn(fmt.Sprintf("%s may not %s %s now: they have asked for too many %s", who.name, r.Method, r.URL.EscapedPath(), what), who.kind(), who.name,
+			"from", r.RemoteAddr)
+	}
+	w.Header().Set("Retry-After", "60")
+	fail(w, http.StatusTooManyRequests, fmt.Sprintf("nothing was done: %s may ask for %.0f %s at once, and then %.0f a minute. Try again in a minute", who.name,
+		most.atOnce, what, most.aMinute))
+}
+
+// body reads the request's body for the handler, within bodyWait, and looks once more whether the caller may still ask: the body
+// may come long after the head, which is when they were looked at. Otherwise a change that was held open would be done under the
+// name of somebody who has signed out. It answers if the request goes no further.
+func (s *Server) body(w http.ResponseWriter, r *http.Request, who caller) bool {
+	// Not http.Server's ReadTimeout, which would end a run that is followed too; and it is taken off again for the same reason.
+	limit := http.NewResponseController(w)
+	limit.SetReadDeadline(time.Now().Add(bodyWait))
+	all, err := io.ReadAll(io.LimitReader(r.Body, apiDocument+1))
+	if err != nil {
+		fail(w, http.StatusRequestTimeout, fmt.Sprintf("the request's body didn't come whole within %s", bodyWait))
+		return false
+	}
+	if len(all) > apiDocument {
+		fail(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("the request's body is longer than %d bytes", apiDocument))
+		return false
+	}
+	limit.SetReadDeadline(time.Time{})
+	r.Body = io.NopCloser(bytes.NewReader(all))
+	if !s.stillGood(who) {
+		s.log.Warn(fmt.Sprintf("%s %s of %s wasn't done: their token or sign-in ended before the whole request was here", r.Method, r.URL.Path, who.name),
+			who.kind(), who.name, "from", r.RemoteAddr)
+		w.Header().Set("WWW-Authenticate", `Bearer realm="upkeep"`)
+		reply(w, http.StatusUnauthorized, map[string]any{"error": "your token or sign-in ended before the whole request was here, so nothing was done",
+			"sign_in": s.in != nil})
+		return false
+	}
+	return true
+}
+
+// article is a role with its article.
+func article(role string) string {
+	if role == "viewer" {
+		return "a viewer"
+	}
+	return "an " + role
+}
+
+// token is who sent the request, by its API token, or why nobody is.
+func (s *Server) token(r *http.Request) (caller, string) {
+	if s.cfg.People == nil {
+		return caller{}, "the server has no tokens"
+	}
+	auth := r.Header.Get("Authorization")
+	secret, ok := strings.CutPrefix(auth, "Bearer ")
+	if !ok || secret == "" {
+		return caller{}, "no API token: send Authorization: Bearer and the token"
+	}
+	if len(secret) < shortToken { // the config has only its hash, so this is where it shows
+		return caller{}, fmt.Sprintf("an API token of fewer than %d characters, which could be guessed and is never taken: make one with upkeepctl token",
+			shortToken)
+	}
+	sum := sha256.Sum256([]byte(secret))
+	var found *Token
+	for i := range s.cfg.People.Tokens {
+		t := &s.cfg.People.Tokens[i]
+		want, err := hex.DecodeString(t.SHA256)
+		if err == nil && subtle.ConstantTimeCompare(sum[:], want) == 1 {
+			found = t
+		}
+	}
+	if found == nil && s.in != nil {
+		if p, ok := s.in.still(sum); ok && p.page != [32]byte{} {
+			return p.caller(sum), ""
+		}
+	}
+	if found == nil {
+		return caller{}, "an API token that the server doesn't have, or a sign-in to upkeepctl that has ended"
+	}
+	end, _ := time.Parse(time.DateOnly, found.Expires)
+	if !s.now().Before(end) {
+		return caller{}, fmt.Sprintf("the API token %s expired on %s", found.Name, found.Expires)
+	}
+	return caller{name: found.Name, role: found.Role, until: end}, ""
+}
+
+func fail(w http.ResponseWriter, code int, why string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(map[string]string{"error": why})
+}
+
+func reply(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}
+
+// agent is the request's agent, if the server's list has it.
+func (s *Server) agent(w http.ResponseWriter, r *http.Request) (string, bool) {
+	a := r.PathValue("agent")
+	if !s.agents[a] {
+		fail(w, http.StatusNotFound, fmt.Sprintf("%s isn't in the Upkeep server's list of agents", short(a)))
+		return "", false
+	}
+	return a, true
+}
+
+// reason is the reason a request gives for an action, which it must.
+func reason(w http.ResponseWriter, r *http.Request) (string, bool) {
+	var body struct {
+		Reason string `json:"reason"`
+	}
+	d := json.NewDecoder(io.LimitReader(r.Body, apiBody))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&body); err != nil {
+		fail(w, http.StatusBadRequest, "the body isn't {\"reason\": \"...\"}: "+err.Error())
+		return "", false
+	}
+	body.Reason = strings.TrimSpace(body.Reason)
+	if why := noReason(body.Reason); why != "" {
+		fail(w, http.StatusBadRequest, why)
+		return "", false
+	}
+	return body.Reason, true
+}
+
+// noReason says why this can't be the reason of an action, or "". It is one line of text: everybody reads it beside other entries,
+// and none of it may look like another one.
+func noReason(why string) string {
+	if why == "" || len(why) > link.MaxReason {
+		return fmt.Sprintf("every action needs a reason, for the audit log, of at most %d bytes", link.MaxReason)
+	}
+	for i, c := range []rune(why) {
+		switch {
+		case text.Shown(c):
+		case c == '\n' || c == '\r':
+			return fmt.Sprintf("a reason is one line of text, and this one has a line break after %q", string([]rune(why)[max(0, i-20):i]))
+		default:
+			return fmt.Sprintf("a reason is one line of text, and this one has a character that can't be shown, %U, after %q; leave it out", c,
+				string([]rune(why)[max(0, i-20):i]))
+		}
+	}
+	return ""
+}
+
+func (s *Server) apiMe(w http.ResponseWriter, _ *http.Request, who caller) {
+	via := "token"
+	if who.cli {
+		via = "upkeepctl"
+	} else if who.person {
+		via = "sign-in"
+	}
+	may := roles[who.role] >= roles["operator"]
+	reply(w, http.StatusOK, map[string]any{"name": who.name, "role": who.role, "via": via, "until": who.until.UnixMilli(),
+		"changes": may && (!who.person || who.strong), "second_factor": may && who.person && !who.strong && s.in.cfg.SecondFactor != nil})
+}
+
+// stays are the results that stay an agent's last run until its job passes, so that a later run of another job doesn't
+// hide them (the spec's UI, Agents); passes are those that end that, as the scheduler counts them. Another, such as
+// aborted, does neither.
+var (
+	stays  = map[string]bool{"failed": true, "blocked": true, "deferred": true}
+	passes = []string{"succeeded", "nothing to do", "reboot pending"}
+)
+
+func (s *Server) apiAgents(w http.ResponseWriter, _ *http.Request, _ caller) {
+	all := []AgentInfo{}
+	differs := map[string]string{} // each agent in a group whose members disagree, and that group
+	outside := map[string]string{} // each that is outside the group that it says it is in
+	for _, g := range s.groups() {
+		for _, m := range g.Differ {
+			differs[m.Agent] = g.Name
+		}
+		for _, m := range g.Outside {
+			outside[m.Agent] = g.Name
+		}
+	}
+	next := s.sched.nextRuns()
+	for _, a := range s.cfg.Agents {
+		info := AgentInfo{Name: a, Connected: s.session(a) != nil, Status: "online", Next: next[a]}
+		if c, _ := s.configOf(a); c != nil {
+			info.Group, info.Version = c.Group, c.Version
+			for _, j := range c.Jobs {
+				info.Jobs = append(info.Jobs, j.Name)
+			}
+		}
+		latest, err := s.store.Runs(a, 1)
+		if err == nil && len(latest) == 1 && latest[0].Result == "" {
+			latest[0].Agent = a
+			err = s.store.Detail(latest)
+			r := latest[0]
+			r.Agent, r.Job = "", jobOf(r.Run)
+			info.Running = &r
+		}
+		// Of each job's last run that passed or stays, the newest that stays; or else the newest run that ended.
+		var decided, lasts []RunInfo
+		if err == nil {
+			decided, err = s.store.LastRuns(a, append(slices.Collect(maps.Keys(stays)), passes...)...)
+		}
+		for _, r := range decided {
+			if l := info.Last; stays[r.Result] && (l == nil || r.Started > l.Started) {
+				info.Last = &r
+			}
+		}
+		if err == nil && info.Last == nil {
+			lasts, err = s.store.LastRuns(a)
+		}
+		for _, r := range lasts {
+			if l := info.Last; l == nil || r.Started > l.Started {
+				info.Last = &r
+			}
+		}
+		if info.Last != nil {
+			info.Last.Job = jobOf(info.Last.Run)
+		}
+		if err == nil && info.Group != "" {
+			info.LastOut, err = s.store.LastOut(a)
+		}
+		if err != nil {
+			s.log.Warn(fmt.Sprintf("can't read %s's runs", a), "agent", a, "error", err)
+			info.RunsUnknown = "the server can't read them from its database; its journal says why"
+		}
+		s.status(&info, cmpOr(differs[a], outside[a]))
+		info.Outside = info.DiffersIn != "" && differs[a] == ""
+		if c, _ := s.configOf(a); info.Status == "lost" && c == nil && len(latest) == 0 && err == nil && !s.wasHere(a) {
+			info.NeverConnected, info.LostSince = true, 0
+		}
+		all = append(all, info)
+	}
+	slices.SortFunc(all, func(a, b AgentInfo) int { return strings.Compare(a.Name, b.Name) })
+	reply(w, http.StatusOK, map[string]any{"agents": all})
+}
+
+func (s *Server) apiGroups(w http.ResponseWriter, _ *http.Request, _ caller) {
+	reply(w, http.StatusOK, map[string]any{"groups": s.groups()})
+}
+
+// groups are the groups that the agents' configs say.
+func (s *Server) groups() []GroupInfo {
+	k := s.view()
+	said := map[string]*AgentConfig{}
+	for _, a := range s.cfg.Agents {
+		if c := k.configs[a]; c != nil && !k.quarantined[a] { // what a quarantined agent last said counts for no group
+			said[a] = c
+		}
+	}
+	return groupsOf(s.cfg.Agents, said)
+}
+
+// says is what an agent's config says of its group.
+func (c *AgentConfig) says(agent string) MemberSays {
+	return MemberSays{agent, c.Group, c.Members, c.PeerCheck, c.SharedCheck}
+}
+
+// groupsOf are the groups that the agents' configs say, sorted by name. agents is the server's list, in its order.
+func groupsOf(agents []string, said map[string]*AgentConfig) []GroupInfo {
+	in := map[string][]string{} // each group's agents whose word on it counts, in the list's order
+	out := map[string][]MemberSays{}
+	var names []string
+	for _, a := range agents {
+		c := said[a]
+		if c == nil || c.Group == "" || slices.Contains(names, c.Group) {
+			continue
+		}
+		names = append(names, c.Group)
+		counts, outside := known{configs: said}.claims(c.Group)
+		for _, b := range agents {
+			if slices.Contains(counts, b) {
+				in[c.Group] = append(in[c.Group], b)
+			}
+		}
+		for _, b := range outside {
+			out[c.Group] = append(out[c.Group], said[b].says(b))
+		}
+	}
+	slices.Sort(names)
+	all := []GroupInfo{}
+	for _, name := range names {
+		g := GroupInfo{Name: name, Outside: out[name]}
+		best := 0
+		for _, a := range in[name] {
+			n := 0
+			for _, b := range in[name] {
+				if slices.Equal(said[a].Members, said[b].Members) {
+					n++
+				}
+			}
+			if n > best {
+				g.Members, best = slices.Clone(said[a].Members), n
+			}
+		}
+		// Every member that a config names counts: one whose own config says no group, or another, has no lease with them.
+		named := slices.Clone(in[name])
+		for _, a := range in[name] {
+			for _, m := range said[a].Members {
+				if !slices.Contains(named, m) {
+					named = append(named, m)
+				}
+			}
+		}
+		differ := false
+		var checks *AgentConfig // the first that says what they check on each other: an older agent doesn't
+		var says []MemberSays
+		for _, a := range named {
+			c := said[a]
+			if c == nil {
+				continue // it hasn't said what its config is: the page shows it as lost
+			}
+			says = append(says, c.says(a))
+			if c.Group != name || !slices.Equal(c.Members, g.Members) {
+				differ = true
+			}
+			if c.File == "" && c.PeerCheck == nil && c.SharedCheck == nil {
+				continue
+			}
+			if checks == nil {
+				checks = c
+			}
+			if !slices.Equal(c.PeerCheck, checks.PeerCheck) || !slices.Equal(c.SharedCheck, checks.SharedCheck) {
+				differ = true
+			}
+		}
+		if differ {
+			g.Differ = says
+		}
+		all = append(all, g)
+	}
+	return all
+}
+
+func (s *Server) apiRuns(w http.ResponseWriter, r *http.Request, _ caller) {
+	a, ok := s.agent(w, r)
+	if !ok {
+		return
+	}
+	job, each := r.URL.Query().Get("job"), r.URL.Query().Get("each")
+	n, bad := strconv.Atoi(cmp.Or(each, strconv.Itoa(runsLimit)))
+	if job != "" && !jobName.MatchString(job) || bad != nil || n < 1 || n > runsLimit {
+		fail(w, http.StatusBadRequest, fmt.Sprintf("job is a job's name, and each how many runs of each job to give, from 1 to %d", runsLimit))
+		return
+	}
+	var runs []RunInfo
+	var err error
+	if job == "" && each == "" {
+		runs, err = s.runsOf(a, runsLimit)
+	} else {
+		runs, err = s.store.JobRuns(a, job, n)
+		for i := range runs {
+			runs[i].Agent = a
+		}
+	}
+	if err == nil {
+		err = s.store.Detail(runs)
+	}
+	s.replyRuns(w, runs, err)
+}
+
+// apiAllRuns gives the runs of every agent, to find one: without their steps, which one agent's runs have.
+func (s *Server) apiAllRuns(w http.ResponseWriter, _ *http.Request, _ caller) {
+	runs, err := s.store.AllRuns(allRunsLimit)
+	s.replyRuns(w, runs, err)
+}
+
+func (s *Server) replyRuns(w http.ResponseWriter, runs []RunInfo, err error) {
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "the runs can't be read: "+err.Error())
+		return
+	}
+	for i := range runs {
+		runs[i].Job = jobOf(runs[i].Run)
+	}
+	reply(w, http.StatusOK, map[string]any{"runs": append([]RunInfo{}, runs...)})
+}
+
+// apiServer says what the server is, for the page.
+func (s *Server) apiServer(w http.ResponseWriter, _ *http.Request, _ caller) {
+	doc, _ := s.sched.status()
+	certs := []CertInfo{{Use: "server", Until: s.cert.Leaf.NotAfter.UnixMilli()}}
+	s.mu.Lock()
+	if s.people != nil {
+		certs = append(certs, CertInfo{Use: "people", Until: s.people.cert.Leaf.NotAfter.UnixMilli()})
+	}
+	connected := len(s.sessions)
+	s.mu.Unlock()
+	reply(w, http.StatusOK, map[string]any{"name": s.cfg.Name, "version": version.Version, "started": s.started.UnixMilli(),
+		"time_zone": s.zone, "agents": len(s.cfg.Agents), "connected": connected, "certificates": certs, "schedules": len(doc.Schedules),
+		"revision": doc.Revision})
+}
+
+func (s *Server) apiRun(w http.ResponseWriter, r *http.Request, who caller) {
+	a, ok := s.agent(w, r)
+	if !ok {
+		return
+	}
+	why, ok := reason(w, r)
+	if !ok {
+		return
+	}
+	job := r.PathValue("job")
+	if !jobName.MatchString(job) {
+		fail(w, http.StatusNotFound, fmt.Sprintf("%s isn't a job's name, such as patch", short(job)))
+		return
+	}
+	if !s.mayAsk(who, a, ofOneRun) {
+		s.tooOften(w, r, who, "runs and aborts on one agent", ofOneRun)
+		return
+	}
+	run, err := s.Ask(r.Context(), a, job, who.name, why)
+	asked := func(what string) {
+		s.note(Entry{Kind: actPerson, Text: what, By: who.name, Reason: why, Agent: a, Run: run})
+	}
+	var refused Refused
+	switch {
+	case errors.As(err, &refused):
+		asked("asked for " + job + ", which the agent refused: " + refused.Why)
+		fail(w, http.StatusConflict, refused.Why)
+	case errors.Is(err, ErrNotConnected):
+		fail(w, http.StatusServiceUnavailable, s.away(a))
+	case err != nil:
+		s.log.Warn(fmt.Sprintf("asked %s for %s, for %s, and it may not have started: %v", a, job, who.name, err), "agent", a, "job", job,
+			"by", who.name, "reason", why)
+		asked("asked for " + job + ", and it may not have started: " + err.Error())
+		fail(w, http.StatusBadGateway, err.Error())
+	default:
+		asked("asked for a run")
+		reply(w, http.StatusCreated, map[string]string{"run": run})
+	}
+}
+
+func (s *Server) apiAbort(w http.ResponseWriter, r *http.Request, who caller) {
+	a, ok := s.agent(w, r)
+	if !ok {
+		return
+	}
+	if !runName.MatchString(r.PathValue("run")) {
+		fail(w, http.StatusNotFound, fmt.Sprintf("%s isn't a run's name, such as patch-15", short(r.PathValue("run"))))
+		return
+	}
+	why, ok := reason(w, r)
+	if !ok {
+		return
+	}
+	if !s.mayAsk(who, a, ofOneRun) {
+		s.tooOften(w, r, who, "runs and aborts on one agent", ofOneRun)
+		return
+	}
+	switch err := s.AbortRun(a, r.PathValue("run"), who.name, why); {
+	case errors.Is(err, ErrNotConnected):
+		fail(w, http.StatusServiceUnavailable, s.away(a))
+	case err != nil:
+		fail(w, http.StatusBadRequest, err.Error())
+	default:
+		s.note(Entry{Kind: actPerson, Text: "asked to abort a run", By: who.name, Reason: why, Agent: a, Run: r.PathValue("run")})
+		reply(w, http.StatusAccepted, map[string]string{"asked": "the run's messages say whether it was aborted"})
+	}
+}
+
+// apiMessages writes a run's messages, one JSON object a line, and with follow those that come, until the run has
+// ended, the caller goes, or followLimit. A run that the server doesn't have is waited for a little, as its first
+// messages may still be on their way.
+func (s *Server) apiMessages(w http.ResponseWriter, r *http.Request, who caller) {
+	a, ok := s.agent(w, r)
+	if !ok {
+		return
+	}
+	run := r.PathValue("run")
+	if !keptName.MatchString(run) {
+		fail(w, http.StatusNotFound, fmt.Sprintf("%s isn't a run's name, such as patch-15", short(run)))
+		return
+	}
+	from, err := strconv.ParseUint(cmp.Or(r.URL.Query().Get("from"), "1"), 10, 64)
+	if err != nil || from == 0 {
+		fail(w, http.StatusBadRequest, "from is a message's number, from 1")
+		return
+	}
+	follow := r.URL.Query().Get("follow") == "1"
+	if follow {
+		done, ok := s.following.start(who.key(), maxFollows)
+		if !ok {
+			fail(w, http.StatusTooManyRequests, fmt.Sprintf("%s follows %d runs already", who.name, maxFollows))
+			return
+		}
+		defer done()
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), followLimit)
+	defer cancel()
+	failed := func(err error) {
+		s.log.Warn(fmt.Sprintf("can't read %s's run %s", a, run), "agent", a, "run", run, "error", err)
+	}
+	enc := json.NewEncoder(w)
+	flusher, _ := w.(http.Flusher)
+	limit := http.NewResponseController(w)
+	wrote := false
+	for since := s.now(); ; {
+		woken, done := s.news.wait(a, run) // before the reads, so that nothing stored in between is missed
+		info, found, err := s.store.Run(a, run)
+		ended := info.Result != "" // before the messages, so that they have its end
+		for err == nil && found {
+			if ctx.Err() != nil || !s.stillGood(who) {
+				done()
+				return
+			}
+			var page []Numbered
+			if page, err = s.store.Messages(a, run, from, msgsPage); err != nil || len(page) == 0 {
+				break
+			}
+			if !wrote {
+				w.Header().Set("Content-Type", "application/x-ndjson")
+				wrote = true
+			}
+			for some := range slices.Chunk(page, msgsWrite) {
+				limit.SetWriteDeadline(time.Now().Add(writeWait))
+				for _, m := range some {
+					msg := asMsg(m)
+					if m.N == 1 && msg.By != "" { // the agent's word, and Detail has what the server knows
+						runs := []RunInfo{{Agent: a, Run: run}}
+						if err := s.store.Detail(runs); err != nil {
+							s.log.Warn(fmt.Sprintf("can't read who asked for %s's %s", a, run), "agent", a, "run", run, "error", err)
+							msg.By = agentSays + msg.By
+						} else {
+							msg.By = runs[0].By
+						}
+					}
+					if enc.Encode(msg) != nil { // the reader has gone, or doesn't read
+						done()
+						return
+					}
+				}
+			}
+			from = page[len(page)-1].N + 1
+		}
+		switch {
+		case err != nil && !wrote:
+			done()
+			failed(err)
+			fail(w, http.StatusInternalServerError, "the server can't read the run: "+err.Error())
+			return
+		case err != nil:
+			done()
+			failed(err)
+			return
+		case !found && (!follow || s.now().Sub(since) >= unknownRun):
+			done()
+			fail(w, http.StatusNotFound, fmt.Sprintf("the Upkeep server has no run %s of %s", run, a))
+			return
+		}
+		if found && !wrote {
+			w.Header().Set("Content-Type", "application/x-ndjson")
+			w.WriteHeader(http.StatusOK)
+			wrote = true
+		}
+		if wrote && flusher != nil {
+			limit.SetWriteDeadline(time.Now().Add(writeWait))
+			flusher.Flush()
+			limit.SetWriteDeadline(time.Time{}) // with HTTP/2 it would end the answer while there is nothing to write
+		}
+		if found && (!follow || ended) {
+			done()
+			return
+		}
+		wait := time.NewTimer(unknownRun)
+		select {
+		case <-woken:
+		case <-wait.C: // to see again whether a run that the server doesn't have has come, and whether the caller may still
+		case <-ctx.Done():
+		}
+		wait.Stop()
+		done()
+		if ctx.Err() != nil || !s.stillGood(who) { // signed out, or the token or the session ended: within unknownRun
+			return
+		}
+	}
+}
+
+func asMsg(m Numbered) Msg {
+	e, l := m.Msg.GetEvent(), m.Msg.GetLine()
+	return Msg{N: m.N, At: m.Msg.GetAtUnixMs(), Command: l.GetCommand(), Step: e.GetStep(), Text: e.GetText() + l.GetText(),
+		Bad: e.GetBad(), Result: e.GetResult(), By: e.GetBy()}
+}

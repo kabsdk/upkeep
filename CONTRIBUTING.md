@@ -1,22 +1,30 @@
 # Contributing to Upkeep
 
-Upkeep is built in small and medium increments, each reviewed for security, deployment with Ansible and simple
-operation before it lands. [CLAUDE.md](CLAUDE.md) has the rules every change keeps, and
+Upkeep is built in small and medium increments, each reviewed for security and simple operation before it
+lands. [CLAUDE.md](CLAUDE.md) has the rules every change keeps, and
 [docs/decisions.md](docs/decisions.md) the reasons.
 
 ## Building and testing
 
-You need Linux (WSL2 works), Go 1.26, Docker, Python 3 and ansible-core 2.20 with ansible-lint.
+You need Linux (WSL2 works), Go 1.26, Docker and Python 3. `go.mod` names the exact Go version, which `make` builds with and
+`go` fetches by itself.
 
 ```sh
-make build          # bin/upkeep-agent
+make build          # bin/upkeep-agent, which is the command upkeep too, under that name; they report the commit
+make packages       # bin/packages: the .rpm and .deb packages, of the version in PACKAGE_VERSION or of the commit
 make test           # go vet and the unit tests
-make check          # everything a pull request must pass: formatting, vet, staticcheck, tests, ansible-lint
-make ansible-test   # the Ansible role on a container with systemd, run twice: the second run changes nothing
+make check          # everything a pull request must pass: formatting, vet, staticcheck, tests, known vulnerabilities
+make systemd-test   # commands, jobs and the agent's service against a real systemd, in a container
+make packages-test  # the packages, installed, upgraded and removed in a container with systemd
+make trial          # the container trial: a group of three killed, restored and cut off at random; no two down at once
+make alerts-test    # the alerts in monitoring/ with promtool, in a container, against the metrics that the agent writes
+make page-test      # what the page's script shows when it doesn't know something, with Node in a container
 make docs           # the documentation site on http://127.0.0.1:8088/
 ```
 
-`make check` runs staticcheck if it is installed (`go install honnef.co/go/tools/cmd/staticcheck@2026.2.2`).
+`make check` runs staticcheck if it is installed (`go install honnef.co/go/tools/cmd/staticcheck@2026.2.2`). Its last part,
+`make vulns`, needs the network. It fails when Go's list of known vulnerabilities has one that the code reaches: name a
+fixed Go version or library in `go.mod`. Run it before a release too, as the list grows while the code stands still.
 
 ## Branches
 
@@ -30,13 +38,18 @@ Nothing is pushed to `main` or `dev` directly.
 
 ## An increment
 
-1. **Plan.** Open a draft pull request against `dev` from the template. Say what changes, what it means for security,
-   for Ansible and for the operator, and list what is unclear as questions. The owner answers questions; nobody else
+1. **Plan.** Open a draft pull request against `dev` from the template. Say what changes, what it means for security
+   and for the operator, and list what is unclear as questions. The owner answers questions; nobody else
    decides them.
-2. **Build.** Code with its tests, the Ansible change that deploys it, and the documents: `docs/architecture.md`,
+2. **Build.** Code with its tests, and the documents: `docs/architecture.md`,
    `docs/agent.yaml` when the config changes, `website/index.html` and a line under *Unreleased* in `CHANGELOG.md`.
-3. **Check.** `make check` passes, and `make ansible-test` when the role changed.
-4. **Review.** Three reviews, one per lens, as [CHANGE_REVIEW.md](CHANGE_REVIEW.md) describes. The author answers each
+3. **Check.** `make check` passes, and `make systemd-test` when anything that
+   starts units did. `make packages-test` when `dist/` or `tools/packages.sh` changed. `make alerts-test` when the metrics or the alerts changed. `make page-test` when the page's script changed. `make trial` when the lease, the agent's
+   runs or the connection changed, and before `dev` goes to `main`. A failed trial prints `TRIAL_SEED`, and keeps the
+   witness and each machine's journal in the folder that it names. The same seed draws the same numbers
+   at each tick, but what they lead to also depends on the machines, so it repeats a run only as far as they are in the
+   same state.
+4. **Review.** Two reviews, one per lens, as [CHANGE_REVIEW.md](CHANGE_REVIEW.md) describes. The author answers each
    finding in the pull request, and fixes the must-fixes.
 5. **Merge.** Once the must-fixes are in and `make check` passes, the increment is squashed onto `dev`, and
    [docs/roadmap.md](docs/roadmap.md) says it is done.
@@ -44,7 +57,24 @@ Nothing is pushed to `main` or `dev` directly.
 An increment is small enough to review in one sitting: one concern, usually under 1,500 changed lines with its tests.
 If it grows past that, split it.
 
+## A release
+
+Versions are `0.1.0`: the last number goes up for fixes, the middle one when an operator has something to change or an
+agent and a server of the two versions can't work together. The owner makes a release:
+
+1. On `dev`: `make check`, `make systemd-test`, `make packages-test` and `make trial`. In `CHANGELOG.md`, *Unreleased* becomes `## 0.1.0, 2026-12-31`, with a new, empty *Unreleased*
+   above it. What an operator must do comes first in it.
+2. `dev` goes to `main` through a pull request, merged with a merge commit, so that `main` has the commits of `dev`.
+3. On `main`: `git tag -a v0.1.0 -m "Upkeep 0.1.0"` and `git push origin v0.1.0`.
+4. `make packages PACKAGE_VERSION=0.1.0` in a clean checkout of the tag. It refuses one with changes. The packages are in
+   `bin/packages`, and the same tag gives the same packages again. They aren't signed: give their checksums
+   (`sha256sum bin/packages/*`) in a place of their own.
+5. The documentation publishes itself: when `main` gets a change of `website/`, `.github/workflows/pages.yml` puts that folder at
+   <https://kabsdk.github.io/upkeep/> ([decision 60](docs/decisions.md)). Before the first time, choose *GitHub Actions* as the source
+   under *Settings*, *Pages*. With the free plan the repository has to be public for that.
+
 ## Dependencies
 
 A dependency linked into a program must be under MIT, BSD, ISC, Apache-2.0 or MPL-2.0. Prefer the standard library;
-each new dependency is named, with its licence and why it is needed, in the pull request.
+each new dependency is named, with its licence and why it is needed, in the pull request. The page's font isn't linked
+code: it is a file under the SIL Open Font License, which goes with it (decision 49).

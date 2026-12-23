@@ -1,0 +1,6 @@
+#!/bin/sh
+# Before upkeep-server is removed, and not before an upgrade: rpm says 0 then, and dpkg remove.
+case "$1" in
+0 | remove) systemctl disable --now upkeep-server.service || : ;;
+esac
+exit 0

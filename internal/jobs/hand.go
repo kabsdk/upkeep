@@ -1,0 +1,253 @@
+package jobs
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/kabsdk/upkeep/internal/agentconfig"
+	"github.com/kabsdk/upkeep/internal/lease"
+	"github.com/kabsdk/upkeep/internal/runner"
+)
+
+// Hand is what a run does for root, who wants the lease to work on the machine (decision 33). Such a run is no job's, and has
+// one step without a command. All that it runs are the checks of its guard.
+type Hand string
+
+// The values of Hand.
+const (
+	// It takes the lease, as a job does, and keeps it when it has succeeded.
+	Take Hand = "take"
+	// It gives that back. If it doesn't succeed, the machine keeps it.
+	Release Hand = "release"
+)
+
+func newHand(id runner.RunID, what Hand, by, bootID string, now time.Time) *Run {
+	p := Plan{Steps: []Step{{Name: string(what)}}, LeaseTo: 1, NoReturn: -1, Closing: -1}
+	return &Run{Format: runFormat, ID: id, Hand: what, By: by, Started: now, Began: now, BootID: bootID, Plan: p, Phase: Forward,
+		Steps: make([]StepRecord, 1), Held: what == Release}
+}
+
+// isHand says whether a run that was read is one that newHand can have made.
+func (r *Run) isHand() bool {
+	p := r.Plan
+	return r.ID.Job == lease.JobByHand && (r.Hand == Take || r.Hand == Release) && r.Unblocks == nil && !r.Running &&
+		len(p.Steps) == 1 && p.LeaseFrom == 0 && p.LeaseTo == 1 && p.NoReturn == -1 && p.Closing == -1
+}
+
+// byHand is what next does for such a run.
+func (r *Run) byHand(now time.Time) {
+	switch {
+	case !r.checked.IsZero():
+		r.Held = r.Hand == Take
+		r.finish(Succeeded, now)
+	case r.Hand == Release:
+		r.Guard = GuardShared
+	default:
+		r.late(r.Began, now)
+		if !r.tooLate(now) { // whoever wanted to work on the machine then has gone home
+			r.Guard, r.Began = GuardLease, now
+		}
+	}
+}
+
+const seeLease = "To see whether the machine has the lease: sudo upkeep lease"
+
+// leaseOver is what a run says once the machine doesn't have the lease any more.
+const leaseOver = "the lease is over, and another member can have it"
+
+// handVerdict is what the last event of such a run says.
+func (r *Run) handVerdict() string {
+	const keeps = ". The machine keeps the lease"
+	switch {
+	case r.Result == Aborted && r.Hand == Release:
+		return r.Why + keeps
+	case r.Hand == Take && r.Result == Succeeded:
+		return "the machine has the lease, and no other member goes down for a job until it is over. When the machine is well again: sudo upkeep lease release"
+	case r.Result == Succeeded:
+		return leaseOver
+	case r.Hand == Take && r.Held: // it went down meanwhile, or had it before
+		return string(r.Result) + ": " + r.Why + ". " + seeLease
+	case r.Hand == Take:
+		return "the machine doesn't have the lease: " + r.Why
+	}
+	return string(r.Result) + ": " + r.Why + keeps
+}
+
+// Take takes the lease for whoever by names, who wants to work on the machine (decision 33). It asks for it and checks the
+// others as a job does. Until Release, no job runs that needs the lease, here or on another member. A Refused error says why
+// nothing was done. there is as for Start.
+func (e *Engine) Take(by string, there func() bool) (runner.RunID, error) {
+	return e.hand(Take, by, there, func() error {
+		v := e.lease.View()
+		mine := v.Mine
+		switch b := e.agent.blocked(); {
+		case e.lease.Alone():
+			return refused("this machine is in no group, so there is no lease to take")
+		case e.dropped() != "":
+			return refused("%s", e.dropped())
+		case mine != nil && !v.Held: // also if the agent is blocked
+			return refused("this machine had the lease %s, and isn't sure of it since it booted, its group changed or it lost its files. Don't take it down before "+
+				"sudo upkeep lease says that it has it. Now: %s", mine.Purpose(), e.whyNot(v))
+		case b != nil:
+			return refused("the machine has the lease already, because %s blocked the agent. It keeps it until upkeep unblock", b.Run.Title())
+		case mine != nil:
+			return refused("the machine has the lease already, %s, since %s, asked for by %s", mine.Purpose(), mine.Since.Local().Format(time.DateTime+" MST"), mine.By)
+		}
+		if why := e.lease.Down(); why != "" {
+			return refused("%s", why)
+		}
+		return nil
+	})
+}
+
+// Release ends the lease that Take took, if the group's shared checks pass. Not while the agent is blocked: the machine may
+// be down or half changed, and only the closing check says whether it is well.
+func (e *Engine) Release(by string, there func() bool) (runner.RunID, error) {
+	return e.hand(Release, by, there, func() error {
+		switch l, b := e.lease.View().Mine, e.agent.blocked(); {
+		case l == nil:
+			return refused("the machine doesn't have the lease")
+		case !l.ByHand():
+			return refused("the machine has the lease %s, and not to work on it by hand. It is over once the closing check has passed: upkeep unblock runs "+
+				"that", l.Purpose())
+		case b != nil:
+			return refused("%s blocked the agent, so the machine keeps the lease. First: sudo upkeep unblock. Then end the lease", b.Run.Title())
+		}
+		return nil
+	})
+}
+
+func (e *Engine) hand(what Hand, by string, there func() bool, may func() error) (id runner.RunID, err error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err = e.takes(by); err == nil {
+		err = may()
+	}
+	if err == nil {
+		id, err = e.begin(lease.JobByHand, there, func(id runner.RunID) *Run { return newHand(id, what, by, e.bootID, time.Now()) })
+	}
+	if err != nil {
+		e.log.Warn("the lease: not done", "what", string(what), "by", by, "error", err)
+	}
+	return id, err
+}
+
+// Forget is root's word that a machine whose lease this one said yes to is gone for good, or that its lease is over
+// (decision 43). This machine says yes to the other members again, and may have the lease itself. A Refused error says why
+// nothing was done; otherwise it says what was forgotten.
+func (e *Engine) Forget(o, by string) (string, error) {
+	if by == "" {
+		return "", refused("nobody is named who asks for it")
+	}
+	l, ok, err := e.lease.Forget(o)
+	switch {
+	case err != nil:
+		e.log.Warn("the lease: not forgotten", "member", o, "by", by, "error", err)
+		return "", err
+	case !ok: // as after it heard that the lease is over: run on each member, that is no mistake
+		said := "this machine has noted no lease of " + o + ", so there is nothing to forget"
+		if v := e.lease.View(); len(v.Notes) > 0 {
+			said += ". It has noted the lease of " + strings.Join(slices.Sorted(maps.Keys(v.Notes)), " and ")
+		}
+		e.log.Info("the lease: "+said, "member", o, "by", by)
+		return said, nil
+	}
+	e.log.Warn("forgot that "+o+" has the lease "+l.Purpose()+", which this machine had said yes to", "member", o, "lease", l.ID, "by", by)
+	said := fmt.Sprintf("this machine has forgotten that %s has the lease since %s, %s, asked for by %s", o, l.Since.Local().Format(time.DateTime+" MST"),
+		l.Purpose(), l.By)
+	if g := e.cfg.Group; g != nil && slices.Contains(g.Members, o) {
+		said += ". " + o + " is still a member, so nobody gets the lease while it doesn't answer"
+	}
+	return said, nil
+}
+
+// whyNot says why a machine that asks for the lease doesn't have it yet.
+func (e *Engine) whyNot(v lease.View) string {
+	if v.Refused != "" {
+		return v.Refused
+	}
+	why, then := e.silent()
+	return why + then
+}
+
+// Checks is how far the checks are that Take runs once every other member has said yes.
+type Checks string
+
+// The values of Checks, beside nothing: they have passed.
+const (
+	ChecksRun Checks = "running"
+	// The run ended before they had passed, because the machine or the agent went down.
+	ChecksCut Checks = "cut off"
+)
+
+// handChecks is for a lease that root has.
+func (e *Engine) handChecks(take runner.RunID) Checks {
+	r, err := e.load(take)
+	switch c := e.agent.Current; {
+	case c != nil && c.RunID == take && (err != nil || r.Result == ""):
+		return ChecksRun
+	case err != nil || r.Result != Succeeded:
+		return ChecksCut
+	}
+	return ""
+}
+
+// Lease is what the agent knows of its group's lease.
+type Lease struct {
+	Group string       `json:"group"`          // nothing if the machine is in none any more, and root took the lease while it was
+	Mine  *lease.Lease `json:"mine,omitempty"` // the one that this machine has, or asks for
+	// The machine has it for sure. Otherwise it asks for it, and Waits says what it waits for, or why it can't have it.
+	Held  bool   `json:"held,omitempty"`
+	Waits string `json:"waits,omitempty"`
+	// It had it before it booted or lost its files, and asks for it again.
+	Again bool `json:"again,omitempty"`
+	// Root has it, and doesn't know yet whether the other members are well.
+	Checks Checks `json:"checks,omitempty"`
+	// Those of the other members that this machine has said yes to, and hasn't heard are over, by member.
+	Others []Other `json:"others,omitempty"`
+	// Why the machine can't ask anybody now, or nothing if it can.
+	Down string `json:"down,omitempty"`
+	// Why it answers nobody now, so that no other member gets the lease either.
+	Mute string `json:"mute,omitempty"`
+	// The leases that this machine has said yes to, and hasn't heard are over, of machines that aren't members any more.
+	// Until root forgets them, no job that needs the lease runs here, and no other member gets it (decision 43).
+	Dropped []Other `json:"dropped,omitempty"`
+}
+
+// Other is the lease of another member.
+type Other struct {
+	Member string `json:"member"`
+	lease.Lease
+}
+
+// leaseStatus is nil on a machine that is in no group, unless root still has the lease from when it was in one. No job that
+// needs it runs then.
+func (e *Engine) leaseStatus() *Lease {
+	g, v := e.cfg.Group, e.lease.View()
+	dropped := v.Gone
+	if g == nil {
+		if (v.Mine == nil || !v.Mine.ByHand()) && len(dropped) == 0 {
+			return nil
+		}
+		g = new(agentconfig.Group)
+	}
+	l := &Lease{Group: g.Name, Mine: v.Mine, Held: v.Held, Again: v.Again, Down: e.lease.Down(), Mute: v.Lost}
+	if v.Mine != nil && !v.Held {
+		l.Waits = e.whyNot(v)
+	}
+	if v.Held && v.Mine.ByHand() {
+		l.Checks = e.handChecks(v.Mine.Run)
+	}
+	for _, m := range g.Members {
+		if o, ok := v.Notes[m]; ok {
+			l.Others = append(l.Others, Other{m, o})
+		}
+	}
+	for _, m := range dropped {
+		l.Dropped = append(l.Dropped, Other{m, v.Notes[m]})
+	}
+	return l
+}

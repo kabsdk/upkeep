@@ -1,0 +1,670 @@
+// upkeepctl is the Upkeep server's API on the command line: the agents, their runs, running a job, following its
+// output, and aborting it. It is a thin client: the server and the agent decide everything.
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/kabsdk/upkeep/internal/identity"
+	"github.com/kabsdk/upkeep/internal/server"
+	"github.com/kabsdk/upkeep/internal/text"
+	"github.com/kabsdk/upkeep/internal/version"
+)
+
+const usage = `Usage:
+  upkeepctl agents                                   the agents: each one's status, such as lost, blocked or online, and why
+  upkeepctl runs AGENT                               an agent's runs, the latest first
+  upkeepctl run AGENT JOB --reason TEXT [--detach]   ask the agent to run a job, and follow it
+  upkeepctl watch AGENT RUN                          follow a run, such as patch-15, from its start
+  upkeepctl abort AGENT RUN --reason TEXT            ask the agent to abort a run
+  upkeepctl config AGENT                             what the agent said of its config: its group and jobs
+  upkeepctl agent pause AGENT --reason TEXT          have the schedules skip the agent, until somebody resumes it
+  upkeepctl agent resume AGENT --reason TEXT         have the schedules include it again
+  upkeepctl agent quarantine AGENT --reason TEXT [--end]
+                                                     drop the agent's connection and refuse it; --end lets it in again
+
+  upkeepctl schedules                                the schedules, when each starts next, and what goes on with it
+  upkeepctl schedules get                            the schedules as JSON, to change and put back
+  upkeepctl schedules check FILE                     what putting that file back would change, and what is wrong with it
+  upkeepctl schedules put FILE --reason TEXT         put back what get wrote, changed; - reads it from stdin
+  upkeepctl schedules changes                        who changed the schedules, when, why and what
+  upkeepctl schedule runs NAME                       a schedule's runs, the latest first, with each agent's turn
+  upkeepctl schedule run NAME --reason TEXT          start a run of the schedule now
+  upkeepctl schedule stop NAME RUN --reason TEXT     stop the run: the agents that run finish, and no other starts
+  upkeepctl schedule stop-waiting NAME RUN --reason TEXT
+                                                     wait no more for the agents of a stopped run: each counts as lost
+  upkeepctl schedule pause NAME --reason TEXT        start no run until it is resumed
+  upkeepctl schedule resume NAME --reason TEXT [--anyway]
+                                                     end the pause; --anyway ends a block without the job's success
+  upkeepctl sign-in                                  use upkeepctl as yourself: with a code that the page gives you
+  upkeepctl sign-out                                 end that
+  upkeepctl token NAME --role ROLE --expires DATE --out FILE
+                                                     make an API token in FILE, and say what server.yaml needs
+  upkeepctl version
+
+Where the server is, and how upkeepctl knows it:
+  UPKEEP_SERVER       https://patch01.example.com, or https://host:port (default: what ~/.config/upkeep/server says)
+  UPKEEP_CA           the CA's certificate, to check the server's (default ~/.config/upkeep/ca.pem; without
+                      it, the system's CAs check it, as for a server with people.tls). A crl.pem beside it, the
+                      CA's too, says which certificates were revoked
+  UPKEEP_TOKEN_FILE   an API token, in a file only you can read (default: your sign-in, or else ~/.config/upkeep/token)
+
+run exits 0 when the run succeeded, had nothing to do, or waits for a reboot, and 1 otherwise. Any command exits 1 when it
+fails, and 2 when it was called wrongly.
+`
+
+func main() { os.Exit(runWith(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
+
+func run(args []string, stdout, stderr io.Writer) int {
+	return runWith(args, strings.NewReader(""), stdout, stderr)
+}
+
+func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprint(stderr, usage)
+		return 2
+	}
+	fs := flag.NewFlagSet("upkeepctl "+args[0], flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	why := fs.String("reason", "", "why, for the audit log")
+	detach := fs.Bool("detach", false, "don't follow the run")
+	role := fs.String("role", "operator", "viewer, operator or admin")
+	expires := fs.String("expires", "", "the date the token stops working, such as 2027-06-30")
+	out := fs.String("out", "", "the file to write the token to")
+	anyway := fs.Bool("anyway", false, "resume a blocked schedule without the job's success")
+	end := fs.Bool("end", false, "end an agent's quarantine")
+	pos, err := parse(fs, args[1:])
+	if err != nil {
+		return 2
+	}
+	cmd := args[0]
+	if (cmd == "schedules" || cmd == "schedule" || cmd == "agent") && len(pos) > 0 {
+		cmd, pos = cmd+" "+pos[0], pos[1:]
+	}
+	want := map[string]int{"sign-in": 0, "sign-out": 0, "agents": 0, "runs": 1, "run": 2, "watch": 2, "abort": 2, "token": 1, "version": 0, "config": 1,
+		"schedules": 0, "schedules get": 0, "schedules put": 1, "schedules check": 1, "schedules changes": 0, "schedule runs": 1, "schedule run": 1,
+		"schedule stop": 2, "schedule stop-waiting": 2, "schedule pause": 1, "schedule resume": 1, "agent pause": 1, "agent resume": 1, "agent quarantine": 1}
+	n, ok := want[cmd]
+	switch {
+	case args[0] == "help" || args[0] == "-h" || args[0] == "--help":
+		fmt.Fprint(stdout, usage)
+		return 0
+	case !ok:
+		fmt.Fprintf(stderr, "upkeepctl: unknown command %q\n%s", cmd, usage)
+		return 2
+	case len(pos) != n:
+		fmt.Fprintf(stderr, "upkeepctl %s: takes %d arguments\n%s", cmd, n, usage)
+		return 2
+	case *end && cmd != "agent quarantine", *anyway && cmd != "schedule resume":
+		fmt.Fprintf(stderr, "upkeepctl %s: --end is for agent quarantine, and --anyway for schedule resume\n", cmd)
+		return 2
+	}
+	switch args[0] {
+	case "version":
+		fmt.Fprintln(stdout, "upkeepctl", version.Version)
+		return 0
+	case "sign-in":
+		return signIn(stdin, stdout, stderr)
+	case "sign-out":
+		return signOut(stdout, stderr)
+	case "token":
+		return token(pos[0], *role, *expires, *out, stdout, stderr)
+	}
+	c, err := newClient()
+	if err != nil {
+		fmt.Fprintln(stderr, "upkeepctl:", err)
+		return 2
+	}
+	switch cmd {
+	case "agents":
+		err = c.agents(stdout)
+	case "config":
+		err = c.config(pos[0], stdout)
+	case "schedules":
+		err = c.schedules(stdout)
+	case "schedules get":
+		err = c.getSchedules(stdout)
+	case "schedules put":
+		err = c.putSchedules(pos[0], *why, stdout)
+	case "schedules check":
+		err = c.checkSchedules(pos[0], stdout)
+	case "schedules changes":
+		err = c.changes(stdout)
+	case "schedule runs":
+		err = c.schedRuns(pos[0], stdout)
+	case "schedule run", "schedule stop", "schedule stop-waiting", "schedule pause", "schedule resume":
+		err = c.schedule(strings.TrimPrefix(cmd, "schedule "), pos, *why, *anyway, stdout)
+	case "agent pause", "agent resume", "agent quarantine":
+		err = c.hold(strings.TrimPrefix(cmd, "agent "), pos[0], *why, *end, stdout)
+	case "runs":
+		err = c.runs(pos[0], stdout)
+	case "run":
+		return c.start(pos[0], pos[1], *why, *detach, stdout, stderr)
+	case "watch":
+		var result string
+		result, err = c.follow(pos[0], pos[1], stdout)
+		if err == nil {
+			return exitFor(result)
+		}
+	case "abort":
+		err = c.post(fmt.Sprintf("/api/v1/agents/%s/runs/%s/abort", url.PathEscape(pos[0]), url.PathEscape(pos[1])), *why, nil)
+		if err == nil {
+			fmt.Fprintf(stdout, "asked %s to abort %s; upkeepctl watch %s %s says what became of it\n", pos[0], pos[1], pos[0], pos[1])
+		}
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, "upkeepctl:", err)
+		return 1
+	}
+	return 0
+}
+
+// parse reads flags before, between and after the arguments.
+func parse(fs *flag.FlagSet, args []string) ([]string, error) {
+	var pos []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return nil, err
+		}
+		if fs.NArg() == 0 {
+			return pos, nil
+		}
+		pos, args = append(pos, fs.Arg(0)), fs.Args()[1:]
+	}
+}
+
+type client struct {
+	base  string
+	token string
+	mine  bool   // the token is of a sign-in, and not an API token
+	ca    string // the file with the CA that checks the server's certificate, if there is one
+	http  *http.Client
+}
+
+func home(name string) string {
+	h, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(h, ".config", "upkeep", name)
+}
+
+// newClient is a client with what says who asks: the API token of UPKEEP_TOKEN_FILE, or the sign-in, or the usual API token.
+func newClient() (*client, error) {
+	c, err := connect("")
+	if err != nil {
+		return nil, err
+	}
+	path := os.Getenv("UPKEEP_TOKEN_FILE")
+	if path == "" {
+		path = home("session")
+		if _, err := os.Lstat(path); err == nil {
+			s, err := readSession(path)
+			if err == nil && s.Server != c.base {
+				err = fmt.Errorf("you are signed in to %s, and this is for %s: sign in there with upkeepctl sign-in, or upkeepctl sign-out to use an API token", s.Server, c.base)
+			}
+			c.mine, c.token = true, s.Token
+			return c, err
+		}
+		path = home("token")
+	}
+	c.token, err = readSecret(path)
+	return c, err
+}
+
+// connect is a client that nobody is known by yet, for this server, or the one that the environment or the config names.
+func connect(base string) (*client, error) {
+	if base == "" {
+		base = os.Getenv("UPKEEP_SERVER")
+	}
+	if base == "" {
+		data, _ := os.ReadFile(home("server"))
+		base = strings.TrimSpace(string(data))
+	}
+	base = strings.TrimRight(base, "/")
+	if u, err := url.Parse(base); base == "" || err != nil || u.Scheme != "https" || u.Host == "" {
+		return nil, errors.New("UPKEEP_SERVER, or ~/.config/upkeep/server, isn't the server's address, such as https://patch01.example.com")
+	}
+	cfg := &tls.Config{MinVersion: tls.VersionTLS13}
+	ca := os.Getenv("UPKEEP_CA")
+	if ca == "" {
+		ca = home("ca.pem")
+	}
+	if pem, err := os.ReadFile(ca); err == nil {
+		cfg.RootCAs = x509.NewCertPool()
+		if !cfg.RootCAs.AppendCertsFromPEM(pem) {
+			return nil, fmt.Errorf("%s has no certificate", ca)
+		}
+		if cfg.VerifyConnection, err = notRevoked(pem, filepath.Join(filepath.Dir(ca), "crl.pem")); err != nil {
+			return nil, err
+		}
+	} else if os.Getenv("UPKEEP_CA") != "" {
+		return nil, err
+	} else {
+		ca = "" // the system's CAs check it
+	}
+	// No redirect is followed: the token, or a code, would go along to where it points.
+	return &client{base: base, ca: ca, http: &http.Client{Transport: &http.Transport{TLSClientConfig: cfg, ResponseHeaderTimeout: 60 * time.Second},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+}
+
+// notRevoked looks whether the server's certificate was revoked, by the CRL beside the CA's certificate; without one, nothing
+// does. It comes after the check that every TLS client makes, and before anything is sent.
+func notRevoked(caPEM []byte, path string) (func(tls.ConnectionState) error, error) {
+	crl, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	ca, err := identity.ReadCA(caPEM)
+	if err == nil {
+		err = ca.ReadCRL(crl)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s, which says what the CA beside it has revoked, can't be used: %w. Take crl.pem again from the CA's folder", path, err)
+	}
+	return func(cs tls.ConnectionState) error {
+		if len(cs.PeerCertificates) == 0 {
+			return errors.New("the server has no certificate")
+		}
+		err := ca.CheckRevoked(cs.PeerCertificates[0])
+		if errors.As(err, new(*identity.RevokedError)) {
+			return fmt.Errorf("the server's certificate is revoked, by %s: whoever answers there may not be the Upkeep server any more, so "+
+				"nothing was sent to it", path)
+		} else if err != nil {
+			return fmt.Errorf("nobody can say whether the server's certificate was revoked, by %s: %w. Take crl.pem again from the CA's folder", path, err)
+		}
+		return nil
+	}, nil
+}
+
+// readSecret reads the API token from a file that only its owner can read, as ssh reads a key.
+func readSecret(path string) (string, error) {
+	data, err := readOwn(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", fmt.Errorf("the API token: %w; sign in with upkeepctl sign-in, or set UPKEEP_TOKEN_FILE, or put it there", err)
+	} else if err != nil {
+		return "", err
+	}
+	secret := strings.TrimSpace(string(data))
+	if secret == "" || strings.ContainsAny(secret, " \t\r\n") {
+		return "", fmt.Errorf("%s doesn't hold one API token", path)
+	}
+	return secret, nil
+}
+
+// readOwn reads a file that only its owner can read.
+func readOwn(path string) ([]byte, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if fi.Mode().Perm()&0o077 != 0 {
+		return nil, fmt.Errorf("%s can be read by others than you (mode %04o); chmod 600 it", path, fi.Mode().Perm())
+	}
+	return os.ReadFile(path)
+}
+
+// errEnded is a sign-in that the server doesn't take any more.
+var errEnded = errors.New("you aren't signed in any more: run upkeepctl sign-in again, or upkeepctl sign-out to use the API token in ~/.config/upkeep/token")
+
+func (c *client) do(method, path string, body io.Reader) (*http.Response, error) {
+	req, err := http.NewRequest(method, c.base+path, body)
+	if err != nil {
+		return nil, err
+	}
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, c.unknownCA(err)
+	}
+	if resp.StatusCode >= 300 {
+		defer resp.Body.Close()
+		if to, err := resp.Location(); err == nil && resp.StatusCode < 400 {
+			why := "Set UPKEEP_SERVER, or ~/.config/upkeep/server, to the server's own address"
+			if to.Host == req.URL.Host {
+				why = "Is a name in the command empty, or does a proxy in front of the server ask for a sign-in?"
+			}
+			return nil, fmt.Errorf("%s sends upkeepctl on to %q, and it doesn't go there: what it sends is for the Upkeep server only. %s",
+				c.base, to.Scheme+"://"+to.Host+to.EscapedPath(), why)
+		}
+		if c.mine && resp.StatusCode == http.StatusUnauthorized {
+			return nil, errEnded
+		}
+		var e struct {
+			Error    string   `json:"error"`
+			Problems []string `json:"problems"`
+		}
+		_ = decode(io.LimitReader(resp.Body, 1<<20), &e)
+		switch {
+		case len(e.Problems) > 0:
+			e.Error = "the schedules weren't changed:\n  " + strings.Join(e.Problems, "\n  ")
+		case e.Error == "":
+			e.Error = text.Line(resp.Status)
+		}
+		return nil, errors.New(e.Error)
+	}
+	return resp, nil
+}
+
+// unknownCA says what to do about a certificate that isn't from the CA that this uses. The CA alone checks the server, so that no
+// other can stand in for it; a server with people.tls has a certificate from another.
+func (c *client) unknownCA(err error) error {
+	err = said{err}
+	if unknown := (x509.UnknownAuthorityError{}); c.ca == "" || !errors.As(err, &unknown) {
+		return err
+	}
+	return fmt.Errorf("%w: the server's certificate isn't from the CA in %s. If the server has people.tls, its "+
+		"certificate is from a CA that the system knows: remove %s, or set UPKEEP_CA to that CA's certificate. If the Upkeep "+
+		"CA was replaced, put the new one's certificate there", err, c.ca, c.ca)
+}
+
+// said is an error with words from the other end in it, such as the names in its certificate, as one line of text.
+type said struct{ error }
+
+func (e said) Error() string { return text.Line(e.error.Error()) }
+func (e said) Unwrap() error { return e.error }
+
+// decode reads an answer of the server's. Every text in it is one line without what a terminal would take for more than text:
+// scripts, agents and people said it, and the server isn't always the one that it should be. So whatever is printed of it is safe.
+func decode(r io.Reader, v any) error {
+	var all any
+	d := json.NewDecoder(r)
+	d.UseNumber()
+	if err := d.Decode(&all); err != nil {
+		return err
+	}
+	data, err := json.Marshal(lines(all))
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(data, v)
+}
+
+// lines is what JSON stands for, with each of its texts as a line.
+func lines(v any) any {
+	switch v := v.(type) {
+	case string:
+		return text.Line(v)
+	case []any:
+		for i := range v {
+			v[i] = lines(v[i])
+		}
+	case map[string]any:
+		for k := range v {
+			v[k] = lines(v[k])
+		}
+	}
+	return v
+}
+
+func (c *client) get(path string, v any) error {
+	resp, err := c.do(http.MethodGet, path, nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	return decode(resp.Body, v)
+}
+
+func (c *client) post(path, why string, v any) error {
+	if strings.TrimSpace(why) == "" {
+		return errors.New("--reason is needed: every action says why, for the audit log")
+	}
+	body, _ := json.Marshal(map[string]string{"reason": why})
+	resp, err := c.do(http.MethodPost, path, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if v == nil {
+		return nil
+	}
+	return decode(resp.Body, v)
+}
+
+// hold has the schedules skip an agent, or the server refuse it, or ends that.
+func (c *client) hold(what, agent, why string, end bool, stdout io.Writer) error {
+	path, said := "/"+what, map[string]string{"pause": "the schedules skip %s until somebody resumes it; a run that goes on finishes",
+		"resume": "the schedules include %s again", "quarantine": "the server refuses %s until an admin ends that with --end; if its key " +
+			"may be stolen, revoke its certificate too"}[what]
+	if what == "quarantine" && end {
+		path, said = "/quarantine/end", "%s may connect again"
+	}
+	if err := c.post("/api/v1/agents/"+url.PathEscape(agent)+path, why, nil); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, said+"\n", agent)
+	return nil
+}
+
+func (c *client) agents(stdout io.Writer) error {
+	var r struct{ Agents []server.AgentInfo }
+	if err := c.get("/api/v1/agents", &r); err != nil {
+		return err
+	}
+	for _, a := range r.Agents {
+		state, parts := a.Status, []string(nil)
+		// also says what the agent said of itself beside its status: right after it when that is what the status is.
+		also := func(is, what, rest string) {
+			if a.Status == is {
+				state += " " + rest
+			} else {
+				parts = append(parts, what+" "+rest)
+			}
+		}
+		switch {
+		case state == "": // a server from before the page says only whether it is connected
+			state = map[bool]string{true: "online", false: "lost"}[a.Connected]
+		case a.Status == "running" && a.Running != nil:
+			state += " " + a.Running.Run
+		case a.NeverConnected:
+			state += ", never connected"
+		case a.Status == "lost" && a.LostSince > 0:
+			state += " since " + stamp(a.LostSince)
+		case a.Status == "down" && a.DownSince > 0:
+			state += ", rebooting since " + stamp(a.DownSince)
+		case a.Status == "config differs" && a.Outside:
+			state += ": it says that it is in group " + a.DiffersIn + ", and none of that group's members names it"
+		case a.Status == "config differs" && a.DiffersIn != "":
+			state += ": group " + a.DiffersIn + "'s members have different group configs; see upkeepctl config on each"
+		}
+		if q := a.Quarantined; q != nil {
+			also("quarantined", "quarantined", "by "+q.By+since(q.At)+": "+q.Reason)
+		}
+		if p := a.Paused; p != nil {
+			also("paused", "paused", "by "+p.By+since(p.At)+": "+p.Reason)
+		}
+		held := len(parts) // what follows is what the agent said
+		if b := a.Blocked; len(b) > 0 {
+			rest := "by " + b[0].Run + since(b[0].Since) + ": " + b[0].Why
+			if more := len(b) - 1 + a.MoreBlocked; more > 0 {
+				rest += fmt.Sprintf(" (and by %d more)", more)
+			}
+			also("blocked", "blocked", rest)
+		}
+		if r := a.Reboot; r != nil {
+			also("reboot pending", "reboot pending", "for step "+r.Step+" of "+r.Run+since(r.Since))
+		}
+		if e := a.Expires; e != nil && a.Status == "certificate expires" {
+			state += ": " + certWord[e.Use] + " on " + stamp(e.Until)
+		} else if e != nil {
+			parts = append(parts, certWord[e.Use]+" expires on "+stamp(e.Until))
+		}
+		if l := a.Lease; l != nil && l.Held {
+			parts = append(parts, "has the group's lease for "+l.Run+since(l.Since))
+		} else if l != nil && l.Waits != "" {
+			parts = append(parts, "asks for the group's lease for "+l.Run+": "+l.Waits)
+		} else if l != nil {
+			parts = append(parts, "asks for the group's lease for "+l.Run)
+		}
+		if len(parts) > held && a.SaidAt > 0 {
+			parts[held] = "as it said at " + stamp(a.SaidAt) + ": " + parts[held]
+		}
+		if a.StateUnknown != "" {
+			parts = append(parts, "its own state unknown: "+a.StateUnknown)
+		}
+		if a.RunsUnknown != "" {
+			also("runs unknown", "its runs unknown:", "("+a.RunsUnknown+")")
+		}
+		fmt.Fprintf(stdout, "%-40s %s\n", a.Name, strings.Join(append([]string{state}, parts...), "; "))
+	}
+	return nil
+}
+
+// certWord names the certificate an agent says will expire soon.
+var certWord = map[string]string{"connection": "its connection certificate", "lease": "its certificate for lease messages",
+	"ca": "the CA's certificate"}
+
+func stamp(ms int64) string { return time.UnixMilli(ms).Local().Format(time.DateTime) }
+
+// since is " since" a time, or nothing for one that the agent didn't know, which it says as 0.
+func since(ms int64) string {
+	if ms <= 0 {
+		return ""
+	}
+	return " since " + stamp(ms)
+}
+
+func (c *client) runs(agent string, stdout io.Writer) error {
+	var r struct{ Runs []server.RunInfo }
+	if err := c.get("/api/v1/agents/"+url.PathEscape(agent)+"/runs", &r); err != nil {
+		return err
+	}
+	for _, x := range r.Runs {
+		result := x.Result
+		if result == "" {
+			result = "running"
+		}
+		fmt.Fprintf(stdout, "%-24s %s  %s\n", x.Run, time.UnixMilli(x.Started).Local().Format(time.DateTime), result)
+	}
+	return nil
+}
+
+func (c *client) start(agent, job, why string, detach bool, stdout, stderr io.Writer) int {
+	var r struct{ Run string }
+	err := c.post(fmt.Sprintf("/api/v1/agents/%s/jobs/%s/run", url.PathEscape(agent), url.PathEscape(job)), why, &r)
+	if err != nil {
+		fmt.Fprintf(stderr, "upkeepctl: %s didn't start %s: %v\n", agent, job, err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "%s started %s\n", agent, r.Run)
+	if detach {
+		return 0
+	}
+	result, err := c.follow(agent, r.Run, stdout)
+	if err != nil {
+		fmt.Fprintln(stderr, "upkeepctl:", err)
+		return 1
+	}
+	return exitFor(result)
+}
+
+// follow writes a run's messages as they come, until it has ended, and says how it ended. When the server's answer
+// ends with nothing new, it asks again after a while, longer each time.
+func (c *client) follow(agent, run string, stdout io.Writer) (string, error) {
+	from, pause := uint64(1), time.Duration(0)
+	for {
+		time.Sleep(pause)
+		before := from
+		resp, err := c.do(http.MethodGet, fmt.Sprintf("/api/v1/agents/%s/runs/%s/messages?follow=1&from=%d", url.PathEscape(agent),
+			url.PathEscape(run), from), nil)
+		if err != nil {
+			return "", err
+		}
+		s := bufio.NewScanner(resp.Body)
+		s.Buffer(make([]byte, 64<<10), 1<<20)
+		for s.Scan() {
+			var m server.Msg
+			if err := decode(bytes.NewReader(s.Bytes()), &m); err != nil {
+				resp.Body.Close()
+				return "", err
+			}
+			from = m.N + 1
+			at := time.UnixMilli(m.At).Local().Format(time.TimeOnly)
+			if m.Command > 0 {
+				fmt.Fprintf(stdout, "%s   %s\n", at, m.Text)
+			} else {
+				fmt.Fprintf(stdout, "%s == %s\n", at, m.Text)
+			}
+			if m.Result != "" {
+				resp.Body.Close()
+				return m.Result, nil
+			}
+		}
+		resp.Body.Close() // the server ends a follow after hours, or the connection broke: ask again from where it was
+		if from == before {
+			pause = min(max(2*pause, time.Second), 30*time.Second)
+		} else {
+			pause = 0
+		}
+	}
+}
+
+// exitFor is upkeepctl's exit code for a run's result.
+func exitFor(result string) int {
+	switch result {
+	case "succeeded", "nothing to do", "reboot pending":
+		return 0
+	}
+	return 1
+}
+
+// token makes a new API token in a file that only its owner can read, and says the lines server.yaml needs for it: its
+// SHA-256, never the token.
+func token(name, role, expires, out string, stdout, stderr io.Writer) int {
+	if why := server.TokenProblem(name, role); why != "" {
+		fmt.Fprintln(stderr, "upkeepctl token:", why)
+		return 2
+	}
+	if _, err := time.Parse(time.DateOnly, expires); err != nil {
+		fmt.Fprintln(stderr, "upkeepctl token: --expires is a date, such as 2027-06-30: every token has an end")
+		return 2
+	}
+	if out == "" {
+		fmt.Fprintln(stderr, "upkeepctl token: --out is the file to write it to; it is never printed")
+		return 2
+	}
+	b := make([]byte, 32)
+	rand.Read(b)
+	secret := base64.RawURLEncoding.EncodeToString(b)
+	f, err := os.OpenFile(out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		fmt.Fprintln(stderr, "upkeepctl token:", err)
+		return 1
+	}
+	if _, err := f.WriteString(secret + "\n"); err != nil || f.Close() != nil {
+		fmt.Fprintln(stderr, "upkeepctl token: can't write", out)
+		return 1
+	}
+	sum := sha256.Sum256([]byte(secret))
+	fmt.Fprintf(stdout, "The token is in %s. Add this to people.tokens in the server's server.yaml:\n\n"+
+		"    - name: %s\n      role: %s\n      sha256: %s\n      expires: %q\n", out, name, role, hex.EncodeToString(sum[:]), expires)
+	return 0
+}

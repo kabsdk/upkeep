@@ -1,0 +1,62 @@
+# The rival of decision 34: a group's members patched one at a time by serial: 1, with the reboot module, and a lease
+# directory on the group's first member that only one run at a time can make. It runs the same scripts and checks as
+# Upkeep's jobs in the lab (docs/first-pair.md), so that only the way the members are kept apart differs. It is written
+# as a careful person would after the first try: ssh ends a dead connection as the lab's autopatch does, the lease names
+# its holder, and a machine must still be well a minute after its first good check.
+#
+#   ansible-playbook -i INVENTORY test/rival/patch.yml -e group=lbext [-e job=reboot]
+- name: Patch a group, one member at a time
+  hosts: "{{ group }}"
+  serial: 1
+  vars:
+    job: patch
+    keeper: "{{ groups[group][0] }}"
+    lease: /var/lib/rival-lease
+    checks: [[/usr/libexec/upkeep/checks/haproxy], [/usr/libexec/upkeep/checks/keepalived]]
+    ansible_ssh_common_args: -o ServerAliveInterval=10 -o ServerAliveCountMax=2
+  tasks:
+    - name: The machine is well
+      ansible.builtin.command: {argv: "{{ item }}"}
+      loop: "{{ checks }}"
+      changed_when: false
+    - name: Every other member is well
+      ansible.builtin.command: {argv: [/usr/libexec/upkeep/checks/haproxy-peer, "{{ item }}:9102"]}
+      loop: "{{ groups[group] | difference([inventory_hostname]) }}"
+      changed_when: false
+    - name: Take the lease, which fails if another run has it
+      ansible.builtin.command: {argv: [mkdir, "{{ lease }}"]}
+      delegate_to: "{{ keeper }}"
+    - name: Say who has the lease
+      ansible.builtin.copy:
+        content: "{{ inventory_hostname }} has it for {{ job }}, since {{ now(utc=true, fmt='%Y-%m-%d %H:%M:%S') }} UTC\n"
+        dest: "{{ lease }}/holder"
+        mode: "0644"
+      delegate_to: "{{ keeper }}"
+    - name: Patch
+      ansible.builtin.command: {argv: [/usr/libexec/upkeep/jobs/dnf-patch]}
+      register: patch
+      when: job == 'patch'
+      failed_when: patch.rc not in [0, 10, 11]
+    - name: Reboot
+      ansible.builtin.reboot: {reboot_timeout: 900}
+      when: job == 'reboot' or patch.rc | default(0) == 10
+    - name: The machine is well again
+      ansible.builtin.command: {argv: "{{ item }}"}
+      loop: "{{ checks }}"
+      register: check
+      until: check.rc == 0
+      retries: 60
+      delay: 30
+      changed_when: false
+    - name: Wait a minute
+      ansible.builtin.pause: {seconds: 60}
+    - name: The machine is still well
+      ansible.builtin.command: {argv: "{{ item }}"}
+      loop: "{{ checks }}"
+      changed_when: false
+    - name: Give the lease back
+      ansible.builtin.file: {path: "{{ lease }}/holder", state: absent}
+      delegate_to: "{{ keeper }}"
+    - name: Remove the lease
+      ansible.builtin.command: {argv: [rmdir, "{{ lease }}"]}
+      delegate_to: "{{ keeper }}"
