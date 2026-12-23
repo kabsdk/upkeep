@@ -33,6 +33,7 @@ import (
 	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
 	"github.com/kabsdk/upkeep/internal/identity"
 	"github.com/kabsdk/upkeep/internal/journal"
+	"github.com/kabsdk/upkeep/internal/promtext"
 	"github.com/kabsdk/upkeep/internal/sealed"
 	"github.com/kabsdk/upkeep/internal/version"
 	"github.com/kabsdk/upkeep/internal/zone"
@@ -77,6 +78,7 @@ type Server struct {
 	// Where the server writes its metrics, or nowhere if it is empty (UseMetricsFile), and a poke to write them soon.
 	metricsFile string
 	metricsPoke chan struct{}
+	metricsGone promtext.Gone
 	in          *signIn // how people sign in to the page, if they can
 	stopping    atomic.Bool
 

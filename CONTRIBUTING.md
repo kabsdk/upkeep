@@ -63,7 +63,7 @@ Versions are `0.1.0`: the last number goes up for fixes, the middle one when an 
 agent and a server of the two versions can't work together. The owner makes a release:
 
 1. On `dev`: `make check`, `make systemd-test`, `make packages-test` and `make trial`. In `CHANGELOG.md`, *Unreleased* becomes `## 0.1.0, 2026-12-31`, with a new, empty *Unreleased*
-   above it. What an operator must do comes first in it.
+   above it. What an operator must do comes first in it. If the unit of a metrics' socket changed, say so: another address counts at once, so Prometheus's targets change too, and the rest from the next boot.
 2. `dev` goes to `main` through a pull request, merged with a merge commit, so that `main` has the commits of `dev`.
 3. On `main`: `git tag -a v0.1.0 -m "Upkeep 0.1.0"` and `git push origin v0.1.0`.
 4. `make packages PACKAGE_VERSION=0.1.0` in a fresh clone of the tag. It refuses one with changes. The packages are in

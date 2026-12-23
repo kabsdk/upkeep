@@ -19,13 +19,12 @@ import (
 // machineFS has every program the reference config and base name, and the agent's certificates.
 func machineFS() fakeFS {
 	m := map[string]fs.FileMode{
-		"/etc/upkeep/tls/ca.pem":                   0o644,
-		"/etc/upkeep/tls/agent.pem":                0o644,
-		"/etc/upkeep/tls/agent.key":                0o600,
-		"/etc/upkeep/tls/lease.pem":                0o644,
-		"/etc/upkeep/tls/lease.key":                0o600,
-		"/etc/upkeep/tls/crl.pem":                  0o644,
-		"/var/lib/prometheus/node-exporter/README": 0o644,
+		"/etc/upkeep/tls/ca.pem":    0o644,
+		"/etc/upkeep/tls/agent.pem": 0o644,
+		"/etc/upkeep/tls/agent.key": 0o600,
+		"/etc/upkeep/tls/lease.pem": 0o644,
+		"/etc/upkeep/tls/lease.key": 0o600,
+		"/etc/upkeep/tls/crl.pem":   0o644,
 	}
 	for _, p := range []string{
 		"checks/unit-active", "checks/tcp", "checks/ldap-search", "checks/ldap-replication",
@@ -62,65 +61,6 @@ func (m fakeFS) certify(name string) {
 		if e, ok := m["/etc/upkeep/tls/"+file]; ok && e.head == "" {
 			e.head = string(data)
 			m["/etc/upkeep/tls/"+file] = e
-		}
-	}
-}
-
-// The directory for the metrics, and those above it, may be anybody's that only its owner can write. A link on the way must
-// be in a directory of root's alone.
-func TestMetricsDir(t *testing.T) {
-	const dir = "/var/lib/prometheus/node-exporter"
-	for _, c := range []struct {
-		name string
-		fs   func(fakeFS)
-		want string
-	}{
-		{"root's", func(fakeFS) {}, ""},
-		{"node_exporter's", func(m fakeFS) { m[dir] = fakeEntry{mode: fs.ModeDir | 0o755, uid: 65534} }, ""},
-		// As Debian's package makes it.
-		{"under node_exporter's", func(m fakeFS) { m["/var/lib/prometheus"] = fakeEntry{mode: fs.ModeDir | 0o755, uid: 65534} }, ""},
-		{"missing", func(m fakeFS) { delete(m, dir) }, "/var/lib/prometheus/node-exporter doesn't exist; the agent's metrics won't reach node_exporter until it does"},
-		{"its group may write to it", func(m fakeFS) { m[dir] = fakeEntry{mode: fs.ModeDir | 0o775, uid: 65534} },
-			"directory /var/lib/prometheus/node-exporter is writable by its group (mode 0775); it must be writable by its owner only; " +
-				"the agent writes no metrics until that is repaired"},
-		{"under one that others may write to", func(m fakeFS) { m["/var/lib/prometheus"] = fakeEntry{mode: fs.ModeDir | 0o777} },
-			"the agent writes no metrics until that is repaired"},
-		{"a link that root made", func(m fakeFS) {
-			delete(m, dir)
-			m.add("/srv/node-exporter", fakeEntry{mode: fs.ModeDir | 0o755})
-			m.link(dir, "/srv/node-exporter")
-		}, ""},
-		{"a link that another user may have made", func(m fakeFS) {
-			delete(m, dir)
-			m.add("/srv/node-exporter", fakeEntry{mode: fs.ModeDir | 0o755})
-			m.link(dir, "/srv/node-exporter")
-			m["/var/lib/prometheus"] = fakeEntry{mode: fs.ModeDir | 0o755, uid: 65534}
-		}, "/var/lib/prometheus/node-exporter is a symbolic link in a directory that isn't root's alone"},
-		{"a directory in the file's place", func(m fakeFS) { m.add(dir+"/upkeep.prom", fakeEntry{mode: fs.ModeDir | 0o755}) },
-			"/var/lib/prometheus/node-exporter/upkeep.prom is a directory; the agent writes no metrics until it is gone"},
-		{"a link in the file's place", func(m fakeFS) { m.link(dir+"/upkeep.prom", "/etc/shadow") }, ""},
-	} {
-		m := machineFS()
-		m.add(dir, fakeEntry{mode: fs.ModeDir | 0o755})
-		c.fs(m)
-		cfg, err := Parse([]byte(strings.Replace(base, "jobs:", "metrics: {textfile: "+dir+"/upkeep.prom}\njobs:", 1)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		r := checkOn(cfg, m)
-		var got []string
-		for _, w := range r.Warnings {
-			if w.Field == "metrics.textfile" {
-				got = append(got, w.String())
-			}
-		}
-		switch {
-		case !r.OK():
-			t.Errorf("%s: problems %v", c.name, r.Problems)
-		case c.want == "" && len(got) > 0:
-			t.Errorf("%s: %v", c.name, got)
-		case c.want != "" && (len(got) != 1 || !strings.Contains(got[0], c.want)):
-			t.Errorf("%s: %v, want %q", c.name, got, c.want)
 		}
 	}
 }
@@ -393,15 +333,13 @@ func TestProblems(t *testing.T) {
 			"starts and ends at the same time"},
 		{"runs for minutes", "jobs:", "runs: {keep: 30m}\njobs:", "runs.keep", "30m is too short; at least 1d"},
 		{"a tiny output limit", "jobs:", "runs: {max_output: 1KB}\njobs:", "runs.max_output", "too small"},
-		{"a relative path", "jobs:", "metrics: {textfile: upkeep.prom}\njobs:", "metrics.textfile", "isn't a clean absolute path"},
-		{"a NUL in a path", "jobs:", "metrics: {textfile: \"/run/upkeep\\0x.prom\"}\njobs:", "metrics.textfile", "NUL"},
+		{"a relative path", "jobs:", "tls: {ca: ca.pem}\njobs:", "tls.ca", "isn't a clean absolute path"},
+		{"a NUL in a path", "jobs:", "tls: {ca: \"/etc/upkeep\\0x.pem\"}\njobs:", "tls.ca", "NUL"},
 		{"a certificate path with ..", "jobs:", "tls: {ca: /etc/upkeep/../upkeep/tls/ca.pem}\njobs:", "tls.ca",
 			"isn't a clean absolute path"},
 		{"a script whose interpreter others can write", "run: [/usr/libexec/upkeep/jobs/dnf-check]",
 			"run: [/usr/libexec/upkeep/jobs/venv-job]", "jobs.check.steps[list].run",
 			"its interpreter /opt/venv/bin/python: directory /opt/venv is writable"},
-		{"metrics not in a .prom file", "jobs:", "metrics: {textfile: /var/lib/node_exporter/upkeep}\njobs:",
-			"metrics.textfile", "a .prom file"},
 		{"a key others can read", "jobs:", "tls: {key: /etc/upkeep/tls/ca.pem}\njobs:", "tls.key",
 			"can be read or written by its group and others"},
 	}
@@ -813,6 +751,8 @@ func TestParseErrors(t *testing.T) {
 			"jobs.check: expected a job: its steps, under the key steps, got a list; is it indented one level too little?"},
 		{"a typo in a step", strings.Replace(base, "lease: true", "leas: true", 1),
 			"jobs.patch.steps[patch]: unknown key leas; did you mean lease? (line 14)"},
+		{"a setting that is gone", "metrics: {textfile: /var/lib/prometheus/node-exporter/upkeep.prom}\n" + base,
+			"unknown key metrics; there is no such setting any more: take it out. Prometheus scrapes the agent once upkeep-metrics.socket is enabled (line 1)"},
 		{"a typo at the top", base + "check_timeot: 2m\n", "unknown key check_timeot; did you mean check_timeout?"},
 		{"a key that is nothing like another", base + "colour: blue\n", "unknown key colour; the keys here are version, "},
 		{"a tab", strings.Replace(base, dnfCheck, "\trun: [x]\n", 1),

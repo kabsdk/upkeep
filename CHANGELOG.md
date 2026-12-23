@@ -4,6 +4,27 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+**Before you upgrade,** if you have the agents' metrics:
+
+1. Take `metrics:` out of each `agent.yaml` and restart the agent, which removes its file. The new agent doesn't start with a config that has it, and says so. If you upgrade
+   first, delete the file by hand, or node_exporter gives Prometheus its old values for ever.
+2. Upgrade the server and the agents, and turn the metrics on as the guide says under *Metrics and alerts*. Take `/run/upkeep-server` away from node_exporter on the
+   server's machine.
+3. Give Prometheus the new `monitoring/alerts.yml`. It reads only the jobs `upkeep-agent` and `upkeep-server`, and needs Prometheus 2.42.
+
+Between the first step and the last, nothing alerts about a machine that is blocked.
+
+- **Prometheus scrapes each agent and the server,** and node_exporter isn't needed any more. The agent's metrics are on port 9138, and the server's on
+  9139. Both are off until you enable `upkeep-metrics.socket` and `upkeep-server-metrics.socket`, and then for the machine itself alone, until you give
+  them another address. What answers is a program of its own that can read the metrics and do nothing else. `upkeep status` and `check-config` say where they are.
+  `metrics.textfile` is gone.
+- **Values from before a program stopped aren't shown as new any more.** There is `upkeep_agent_up` and `upkeep_server_up`, 0 when it has stopped, and nothing else then.
+- **Alerts:** new are `UpkeepNotScraped`, for a machine on which nothing answers, or another program does, and `UpkeepAgentMetricsMissing`, for an agent that nobody has told Prometheus of.
+  Those for something that is blocked stay for 3 days when the machine says nothing any more.
+- **Metrics:** new are `upkeep_server_info` and `upkeep_server_agent_info`. The one that says since when a job is blocked is 0 while it isn't, and that of a schedule for an hour after. An alert
+  of your own that only asks whether they are there has to ask for `> 0`.
+- **Tried with SELinux in enforcing mode,** on AlmaLinux 9 and 10: installing, connecting, a small job, the metrics, starting with the machine, and an upgrade, also by
+  Upkeep's own job. SELinux denied nothing. A reboot by Upkeep and a group haven't been tried with it.
 - **The packages of a release are on GitHub,** and the guide says where.
 - **A commit gives the same packages wherever it is built,** also in a git worktree. There the programs differed in what Go notes of the commit. `version` says it, as before.
 

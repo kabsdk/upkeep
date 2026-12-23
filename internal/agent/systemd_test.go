@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
@@ -14,6 +16,7 @@ import (
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
+	"github.com/kabsdk/upkeep/internal/scrape"
 )
 
 // These tests run the agent as its service, and ask it with the upkeep command, as root on a machine made for them:
@@ -298,6 +301,67 @@ func TestSystemdConnect(t *testing.T) {
 	})
 	says(t, "status", 0, "Server:   not connected since ", ": this machine's certificate or key for the connection, /etc/upkeep/tls/agent.pem or "+
 		"/etc/upkeep/tls/agent.key, can't be used: ")
+}
+
+// The agent's metrics get to Prometheus through a file, and through a process that isn't the agent (decision 62).
+func TestSystemdMetrics(t *testing.T) {
+	needs(t, "agent")
+	setUp(t)
+	const socket, dir, file = "upkeep-metrics.socket", "/run/upkeep-metrics", "/run/upkeep-metrics/metrics"
+	says(t, "status", 0, "Metrics:  off; for Prometheus to get them: sudo systemctl enable --now "+socket)
+	must(t, "systemctl", "start", socket)
+	t.Cleanup(func() { must(t, "systemctl", "stop", socket) })
+	says(t, "status", 0, "Metrics:  on 127.0.0.1:9138, for this machine only")
+	get := func() string {
+		t.Helper()
+		r, err := http.Get("http://127.0.0.1:9138/metrics")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Body.Close()
+		b, err := io.ReadAll(r.Body)
+		if err != nil || r.StatusCode != 200 {
+			t.Fatalf("%d, %v", r.StatusCode, err)
+		}
+		return string(b)
+	}
+	until(t, "the agent has written its metrics", func() bool { return strings.Contains(get(), "\nupkeep_agent_up 1\n") })
+	for _, want := range []string{`upkeep_agent_info{agent="app01.example.com",`, `upkeep_blocked_since_timestamp_seconds{upkeep_job="patch"} 0`} {
+		if got := get(); !strings.Contains(got, want) {
+			t.Errorf("no %s in\n%s", want, got)
+		}
+	}
+	if out := must(t, "stat", "-c", "%U %G %a", dir, file); out != "root upkeep-metrics 750\nroot upkeep-metrics 640\n" {
+		t.Errorf("the file and its directory: %q", out)
+	}
+
+	// Another agent writes in the same directory, or upkeep-metrics, which goes on, would never see its file.
+	was, pid := must(t, "stat", "-c", "%i", dir), must(t, "systemctl", "show", "-p", "MainPID", "upkeep-metrics.service")
+	must(t, "systemctl", "stop", service)
+	must(t, "touch", "-d", "2 minutes ago", file)
+	if got := get(); !strings.Contains(got, "\nupkeep_agent_up 0\n") || strings.Contains(got, "upkeep_agent_info") {
+		t.Errorf("while the agent is stopped:\n%s", got)
+	}
+	must(t, "systemctl", "start", service)
+	until(t, "the new agent has written its metrics", func() bool { return strings.Contains(get(), "\nupkeep_agent_up 1\n") })
+	if now := must(t, "stat", "-c", "%i", dir); now != was {
+		t.Errorf("the directory was %s, and is %s", was, now)
+	}
+	if now := must(t, "systemctl", "show", "-p", "MainPID", "upkeep-metrics.service"); now != pid {
+		t.Errorf("upkeep-metrics was %s, and is %s", pid, now)
+	}
+
+	// Without its group.
+	must(t, "groupmod", "-n", "upkeep-gone", scrape.Agent.User)
+	t.Cleanup(func() { must(t, "groupmod", "-n", scrape.Agent.User, "upkeep-gone") })
+	must(t, "systemctl", "restart", service)
+	until(t, "upkeep status says why there are no metrics", func() bool {
+		out, _ := sh(t, "/usr/bin/upkeep", "status")
+		return strings.Contains(out, "Metrics:  the agent can't write them: there is no group upkeep-metrics")
+	})
+	if out := must(t, "/usr/bin/upkeep-agent", "check-config"); !strings.Contains(out, "warning: there is no user or no group upkeep-metrics") {
+		t.Errorf("check-config: %s", out)
+	}
 }
 
 func TestSystemdCtrlC(t *testing.T) {

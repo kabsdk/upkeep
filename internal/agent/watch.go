@@ -48,6 +48,8 @@ type Status struct {
 	Changed string `json:"changed,omitempty"`
 	// Server is how it is with the stream to the Upkeep server.
 	Server *Connection `json:"server,omitempty"`
+	// NoMetrics is why the agent can't write its metrics; empty if it can.
+	NoMetrics string `json:"no_metrics,omitempty"`
 }
 
 // hub passes what happens in the runs on to whoever watches. A run never waits for them.
@@ -57,7 +59,7 @@ type hub struct {
 	last     []Message // of the last run, for somebody who comes later; without the oldest if there are too many
 	size     int       // of last
 	lost     int       // how many of its lines of output aren't in last any more
-	changed  func()    // after each event, if the agent writes metrics; set before the engine runs
+	changed  func()    // after each event; set before the engine runs
 }
 
 // maxWaiting is how much may wait for somebody whose terminal is slow, and how much is kept of the last run, in bytes.

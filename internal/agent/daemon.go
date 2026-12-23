@@ -70,11 +70,8 @@ func Daemon(ctx context.Context, log *slog.Logger) error {
 	ctx, stop := context.WithCancel(ctx)
 	h := new(hub)
 	var e *jobs.Engine
-	var m *metrics
-	if r.Config.Metrics.Textfile != "" {
-		m = newMetrics(r.Config, r.Identity, agentconfig.Machine, log, func() jobs.Gauges { return e.Gauges() }, w)
-		h.changed = m.changed
-	}
+	m := newMetrics(r.Config, r.Identity, log, func() jobs.Gauges { return e.Gauges() }, w)
+	h.changed = m.changed
 	o := newOutbox(agentconfig.RunsDir, r.Config.Runs.MaxOutput.Bytes, log, w.post)
 	o.load()
 	rep := newReporter(r.Identity, func() jobs.State { return e.State() }, w.post)
@@ -85,10 +82,7 @@ func Daemon(ctx context.Context, log *slog.Logger) error {
 	}
 	defer e.Close()
 	defer stop()
-	tidyTextfile(agentconfig.Machine, agentconfig.StateDir, r.Config.Metrics.Textfile, log)
-	if m != nil {
-		go m.run(ctx)
-	}
+	go m.run(ctx)
 	o.end = e.EndOf
 	o.finish()
 	w.to(e.Member())
@@ -143,7 +137,8 @@ func Daemon(ctx context.Context, log *slog.Logger) error {
 		w.Connection()
 		o.waiting()
 	}, log)
-	s := &server{engine: e, hub: h, log: log, changed: changes(files, program, helper, w.changed), connection: w.Connection}
+	s := &server{engine: e, hub: h, log: log, changed: changes(files, program, helper, w.changed), connection: w.Connection,
+		noMetrics: m.why}
 	err = s.serve(ctx, l)
 	log.Info("the agent stops")
 	return err

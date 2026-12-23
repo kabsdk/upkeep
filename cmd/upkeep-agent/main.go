@@ -10,7 +10,8 @@
 // read the file, as when it isn't run as root. The deployment runs it on every new config before putting it in place: it
 // also refuses one that takes a machine out of the group whose lease this machine said yes to (decision 43).
 //
-// upkeep-agent unit is for systemd alone: the units of a job's commands run it. See internal/runner.
+// upkeep-agent unit is for systemd alone: the units of a job's commands run it. See internal/runner. And upkeep-agent
+// metrics-port is for the package alone. See scrape.Source.Port.
 //
 // Under the name upkeep, it is the command with which root on the machine asks the agent for something: see upkeep. One
 // program file under two names can't be of two versions.
@@ -37,6 +38,7 @@ import (
 	"github.com/kabsdk/upkeep/internal/lease"
 	"github.com/kabsdk/upkeep/internal/link"
 	"github.com/kabsdk/upkeep/internal/runner"
+	"github.com/kabsdk/upkeep/internal/scrape"
 	"github.com/kabsdk/upkeep/internal/version"
 )
 
@@ -86,6 +88,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "warning: there is no user %s, which upkeep-connect runs as: make it, a system user and "+
 				"group with no shell and no home\n", link.User)
 		}
+		if path == agentconfig.DefaultPath && code == 0 {
+			scrape.Agent.Report(context.Background(), stdout, stderr)
+		}
 		return code
 	case "certificates":
 		if len(args) == 2 && args[1] == "--install" {
@@ -112,6 +117,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 1
 		}
 		return 0
+	case "metrics-port":
+		return scrape.Agent.Port(context.Background(), "upkeep-agent", stderr)
 	case "unit":
 		return runner.UnitCommand(args[1:], agentconfig.Machine, os.Getenv, stderr)
 	case "version", "--version":

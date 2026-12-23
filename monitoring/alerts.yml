@@ -1,17 +1,15 @@
-# Upkeep's alerts, as Prometheus alerting rules. They read the metrics that each agent writes for node_exporter's
-# textfile collector (metrics.textfile in the agent's config), so they work while the Upkeep server is down. The Upkeep
-# server writes its own, of the schedules, to /run/upkeep-server/upkeep-server.prom: give node_exporter on its machine
-# that directory too, after the agent's (node_exporter 1.9.0 or later takes --collector.textfile.directory twice). Take this file from the same release as the agents and the server: it reads their metrics by name.
+# Upkeep's alerts, as Prometheus alerting rules. They read the metrics of each agent, on port 9138 of its machine once
+# upkeep-metrics.socket is enabled there, so they work while the Upkeep server is down, and those of the server, on port
+# 9139 with upkeep-server-metrics.socket. Prometheus has to scrape them as the jobs upkeep-agent and upkeep-server: these
+# rules read no others. Take this file from the same release as the agents and the server: it reads their metrics by name.
 #
 # Load this file in Prometheus with rule_files. The numbers in it are yours to change: how long a job may go without a
 # success, how long a lease may be held, and how long anything may last before it alerts.
-#
-# A machine that is off has no metrics at all: that is node_exporter's own alert, that its target is down.
 groups:
   - name: upkeep
     rules:
       - alert: UpkeepServerDown
-        expr: max by (server) (upkeep_connected) == 0
+        expr: max by (server) (upkeep_connected{job="upkeep-agent"}) == 0
         for: 10m
         labels:
           severity: critical
@@ -23,34 +21,78 @@ groups:
             upkeep-server.
 
       - alert: UpkeepServerStopped
-        expr: time() - upkeep_server_written_timestamp_seconds > 300
-        for: 1m
+        expr: upkeep_server_up{job="upkeep-server"} == 0
+        for: 5m
         labels:
           severity: warning
         annotations:
-          summary: "The Upkeep server {{ $labels.server }} hasn't written its metrics for {{ $value | humanizeDuration }}"
+          summary: "The Upkeep server on {{ $labels.instance }} doesn't write its metrics"
           description: >-
-            It writes them every 30 seconds. It has stopped, or can't write the file. Until it writes them again, its
-            other metrics are old, such as which schedules are blocked. On {{ $labels.instance }}: systemctl status
-            upkeep-server, and journalctl -u upkeep-server. If it was stopped for good, such as moved to another
-            machine, its old metrics go with: sudo systemctl clean --what=runtime upkeep-server.
+            It writes them every 30 seconds, and hasn't for more than 5 minutes. It has stopped, or can't write the file.
+            Until it writes them again there are no others of it, such as which schedules are blocked. On
+            {{ $labels.instance }}: systemctl status upkeep-server, and journalctl -u upkeep-server -u
+            upkeep-server-metrics, which also says so when the file is too large. If it was stopped for good, such as
+            moved to another machine: sudo systemctl disable --now upkeep-server-metrics.socket, and take it out of
+            Prometheus's targets.
 
       - alert: UpkeepServerMetricsMissing
-        expr: max by (server) (upkeep_connected) unless on (server) upkeep_server_written_timestamp_seconds
+        # No job on the left: agents that Prometheus scrapes by another name have this alert too. And a server that it has
+        # had metrics of, and still has as a target, isn't missing but down: UpkeepServerStopped or UpkeepNotScraped.
+        expr: >-
+          max by (server) (upkeep_connected)
+          unless on (server) (
+          last_over_time(upkeep_server_info{job="upkeep-server"}[14d:10m])
+          and on (instance, job) last_over_time(up[1d])
+          )
         for: 15m
         labels:
           severity: warning
         annotations:
           summary: "There are no metrics from the Upkeep server {{ $labels.server }}"
           description: >-
-            Its agents say its name, but none of its own metrics come, so a blocked schedule doesn't alert. Give
-            node_exporter on its machine /run/upkeep-server, after the agent's directory. The unit of the
-            server's package makes that directory: if it isn't there, see systemctl cat upkeep-server for an older unit in
-            /etc/systemd/system, and remove that. After a reboot the
-            server writes them once it has started.
+            Its agents say its name, but it isn't among the targets of Prometheus's job upkeep-server, or has given it
+            none in 14 days, so a blocked schedule doesn't alert. On its machine: sudo systemctl enable --now
+            upkeep-server-metrics.socket. Prometheus has to scrape port 9139 there as the job upkeep-server.
+
+      # As this comes from the server's list, it also finds an agent that nobody has told Prometheus of. The rest is as in
+      # UpkeepServerMetricsMissing.
+      - alert: UpkeepAgentMetricsMissing
+        expr: >-
+          max by (server, agent) (upkeep_server_agent_info)
+          unless on (server, agent) (
+          last_over_time(upkeep_agent_info{job="upkeep-agent"}[14d:10m])
+          and on (instance, job) last_over_time(up[1d])
+          )
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "There are no metrics from the agent {{ $labels.agent }}"
+          description: >-
+            It is in the list of the Upkeep server {{ $labels.server }}, but it isn't among the targets of Prometheus's
+            job upkeep-agent, or has given it none in 14 days, so nothing alerts if it is blocked. On
+            {{ $labels.agent }}: sudo systemctl enable --now upkeep-metrics.socket. Prometheus has to scrape port 9138
+            there as the job upkeep-agent. If the machine is gone for good, take it out of agents in the server's config.
+
+      - alert: UpkeepNotScraped
+        # Longer than a reboot. Another program may answer on the port.
+        expr: >-
+          up{job=~"upkeep-agent|upkeep-server"} unless on (instance, job)
+          (upkeep_agent_up{job="upkeep-agent"} or upkeep_server_up{job="upkeep-server"})
+        for: 20m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Prometheus gets no metrics of {{ $labels.job }} from {{ $labels.instance }}"
+          description: >-
+            Nothing of Upkeep's has answered it for 20 minutes. Prometheus's page of targets says why. If the connection is
+            refused, the machine is up, and the port isn't open there: systemctl status upkeep-metrics.socket, or
+            upkeep-server-metrics.socket on the server's machine. If it times out, the machine is off, a firewall doesn't
+            let Prometheus through, or what answers there can't start: systemctl status upkeep-metrics.service, or
+            upkeep-server-metrics.service. If it is another error, or none, another program answers on the port.
 
       - alert: UpkeepAgentNotConnected
-        expr: upkeep_connected == 0 unless on (server) (max by (server) (upkeep_connected) == 0)
+        expr: upkeep_connected{job="upkeep-agent"} == 0 unless on (server) (max by (server) (upkeep_connected{job="upkeep-agent"}) == 0)
         for: 10m
         labels:
           severity: warning
@@ -62,7 +104,7 @@ groups:
             members'. On the machine: sudo upkeep status.
 
       - alert: UpkeepConnectionUnsteady
-        expr: increase(upkeep_connection_lost_total[1h]) > 10
+        expr: increase(upkeep_connection_lost_total{job="upkeep-agent"}[1h]) > 10
         labels:
           severity: warning
         annotations:
@@ -74,19 +116,19 @@ groups:
             upkeep-server. Or the network between them is unsteady.
 
       - alert: UpkeepAgentStopped
-        expr: time() - upkeep_agent_written_timestamp_seconds > 300
-        for: 1m
+        expr: upkeep_agent_up{job="upkeep-agent"} == 0
+        for: 5m
         labels:
           severity: warning
         annotations:
-          summary: "The agent on {{ $labels.instance }} hasn't written its metrics for {{ $value | humanizeDuration }}"
+          summary: "The agent on {{ $labels.instance }} doesn't write its metrics"
           description: >-
-            The agent writes them every 30 seconds. It has stopped, or can't write the file. Until it writes them
-            again, its other metrics are old. On the machine: systemctl status upkeep-agent, and journalctl -u
-            upkeep-agent.
+            It writes them every 30 seconds, and hasn't for more than 5 minutes. It has stopped, or can't write the file.
+            Until it writes them again there are no others of it. On the machine: systemctl status upkeep-agent, and
+            journalctl -u upkeep-agent.
 
       - alert: UpkeepStepStuck
-        expr: time() - upkeep_step_started_timestamp_seconds > upkeep_step_limit_seconds + 1800
+        expr: time() - upkeep_step_started_timestamp_seconds{job="upkeep-agent"} > upkeep_step_limit_seconds{job="upkeep-agent"} + 1800
         for: 1m
         labels:
           severity: warning
@@ -96,8 +138,19 @@ groups:
             That is 30 minutes longer than its timeout and retry allow. The run waits for something that doesn't
             come, such as room on the disk. On the machine: sudo upkeep status.
 
+      # A machine that is blocked may well be down. So this stays while the agent says nothing, if a block was the last
+      # that it said, for 3 days, or for an hour after it has left Prometheus's targets. The timestamps leave out a job that
+      # it had stopped to speak of before that, such as one that was taken out of its config.
       - alert: UpkeepBlocked
-        expr: upkeep_blocked_since_timestamp_seconds > 0
+        expr: >-
+          upkeep_blocked_since_timestamp_seconds{job="upkeep-agent"} > 0
+          or (
+          last_over_time(upkeep_blocked_since_timestamp_seconds{job="upkeep-agent"}[3d]) > 0
+          unless max_over_time(timestamp(upkeep_blocked_since_timestamp_seconds{job="upkeep-agent"})[3d:5m])
+          < on (instance, job) group_left () max by (instance, job) (max_over_time(timestamp(upkeep_agent_info{job="upkeep-agent"})[3d:5m]))
+          and on (instance, job) present_over_time(up[1h])
+          unless on (instance, job) upkeep_agent_info{job="upkeep-agent"}
+          )
         labels:
           severity: critical
         annotations:
@@ -105,10 +158,21 @@ groups:
           description: >-
             A step with the lease failed, so the machine may be down or half changed. In a group the agent keeps the
             lease, and no other member goes down until it is unblocked. On the machine, sudo upkeep status says which
-            run blocked it, and why. Look at the machine, do by hand what is left, and then: sudo upkeep unblock.
+            run blocked it, and why. Look at the machine, do by hand what is left, and then: sudo upkeep unblock. If
+            the agent has stopped or can't be reached, this is what it said last. If the machine is gone for good, take it
+            out of Prometheus's targets: an hour later this ends.
 
+      # It stays while the server says nothing, as UpkeepBlocked does, also on another machine.
       - alert: UpkeepScheduleBlocked
-        expr: upkeep_schedule_blocked_since_timestamp_seconds > 0
+        expr: >-
+          upkeep_schedule_blocked_since_timestamp_seconds{job="upkeep-server"} > 0
+          or (
+          last_over_time(upkeep_schedule_blocked_since_timestamp_seconds{job="upkeep-server"}[3d]) > 0
+          unless max_over_time(timestamp(upkeep_schedule_blocked_since_timestamp_seconds{job="upkeep-server"})[3d:5m])
+          < on (instance, job) group_left () max by (instance, job) (max_over_time(timestamp(upkeep_server_info{job="upkeep-server"})[3d:5m]))
+          and on (instance, job) present_over_time(up[1h])
+          unless on (server, job) upkeep_server_info{job="upkeep-server"}
+          )
         labels:
           severity: warning
         annotations:
@@ -117,13 +181,16 @@ groups:
             The schedule starts no run until {{ $labels.upkeep_job }} succeeds on each agent that it failed on, or
             someone resumes it anyway. upkeepctl schedules says in which run, and why. Repair what failed, then run
             the job there: upkeepctl run {{ $labels.agent }} {{ $labels.upkeep_job }} --reason TEXT. Or, if the next
-            agent may go on anyway: upkeepctl schedule resume {{ $labels.schedule }} --anyway --reason TEXT.
+            agent may go on anyway: upkeepctl schedule resume {{ $labels.schedule }} --anyway --reason TEXT. If the server
+            has stopped or can't be reached, this is what it said last. If its machine is gone for good, take it out of
+            Prometheus's targets: an hour later this ends.
 
       # For a job that runs less often, copy this rule, give it upkeep_job="name" and its own number, and add
       # upkeep_job!="name" to both metrics here. A job that no schedule runs, and that nobody starts, fires this 14 days
       # after its last run, as does one whose schedule is paused. A blocked schedule fires UpkeepScheduleBlocked at once.
       - alert: UpkeepNoSuccess
-        expr: time() - (upkeep_job_last_success_timestamp_seconds or upkeep_job_known_since_timestamp_seconds) > 14 * 86400
+        expr: time() - (upkeep_job_last_success_timestamp_seconds{job="upkeep-agent"} or upkeep_job_known_since_timestamp_seconds{job="upkeep-agent"}) > 14 * 86400
+        keep_firing_for: 15m # over a reboot
         labels:
           severity: warning
         annotations:
@@ -134,7 +201,7 @@ groups:
             the machine: sudo upkeep status, and the job's last run.
 
       - alert: UpkeepMembersDisagree
-        expr: count by (server, group) (count by (server, group, block) (upkeep_agent_info{group!=""})) > 1
+        expr: count by (server, group) (count by (server, group, block) (upkeep_agent_info{job="upkeep-agent",group!=""})) > 1
         for: 15m
         labels:
           severity: warning
@@ -143,12 +210,12 @@ groups:
           description: >-
             Members whose group blocks differ say no to each other, so no member of {{ $labels.group }} goes down
             until they agree again. Each agent and the hash of its block: {{ range printf
-            "upkeep_agent_info{server=%q,group=%q}" $labels.server $labels.group | query | sortByLabel "agent" }}{{
+            "upkeep_agent_info{job='upkeep-agent',server=%q,group=%q}" $labels.server $labels.group | query | sortByLabel "agent" }}{{
             .Labels.agent }} {{ .Labels.block }}; {{ end }}An agent uses a new config once it has been restarted, and
             sudo upkeep status says so when it doesn't yet.
 
       - alert: UpkeepLeaseHeldLong
-        expr: time() - upkeep_lease_since_timestamp_seconds > 4 * 3600
+        expr: time() - upkeep_lease_since_timestamp_seconds{job="upkeep-agent"} > 4 * 3600
         for: 1m
         labels:
           severity: warning
@@ -163,9 +230,9 @@ groups:
       # is UpkeepLeaseHeldLong.
       - alert: UpkeepLeaseNotedLong
         expr: >-
-          max by (group, member) (time() - upkeep_lease_noted_since_timestamp_seconds) > 4 * 3600
+          max by (group, member) (time() - upkeep_lease_noted_since_timestamp_seconds{job="upkeep-agent"}) > 4 * 3600
           unless on (member)
-          label_replace(upkeep_lease_since_timestamp_seconds * on (instance, job) group_left (agent) upkeep_agent_info,
+          label_replace(upkeep_lease_since_timestamp_seconds{job="upkeep-agent"} * on (instance, job) group_left (agent) upkeep_agent_info{job="upkeep-agent"},
           "member", "$1", "agent", "(.*)")
         for: 1m
         labels:
@@ -183,9 +250,10 @@ groups:
         # The people port's certificate may come from a web CA that renews it near its end, as ACME does. The Upkeep CA's
         # takes work on every machine to replace, and no certificate outlives it.
         expr: >-
-          upkeep_certificate_expiry_timestamp_seconds{use!~"people|ca"} - time() < 30 * 86400
-          or upkeep_certificate_expiry_timestamp_seconds{use="people"} - time() < 14 * 86400
-          or upkeep_certificate_expiry_timestamp_seconds{use="ca"} - time() < 180 * 86400
+          upkeep_certificate_expiry_timestamp_seconds{job=~"upkeep-agent|upkeep-server",use!~"people|ca"} - time() < 30 * 86400
+          or upkeep_certificate_expiry_timestamp_seconds{job=~"upkeep-agent|upkeep-server",use="people"} - time() < 14 * 86400
+          or upkeep_certificate_expiry_timestamp_seconds{job=~"upkeep-agent|upkeep-server",use="ca"} - time() < 180 * 86400
+        keep_firing_for: 15m # over a reboot
         labels:
           severity: warning
         annotations:

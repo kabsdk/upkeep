@@ -33,7 +33,6 @@ type Config struct {
 	RebootLimit  RebootLimit     `yaml:"reboot_limit"`
 	Runs         Runs            `yaml:"runs"`
 	Group        *Group          `yaml:"group"`
-	Metrics      Metrics         `yaml:"metrics"`
 
 	Text string `yaml:"-"` // the file as it is, to show it: nothing is read from this again
 }
@@ -250,11 +249,6 @@ type Group struct {
 	Members     []string `yaml:"members" json:"members"`
 	PeerCheck   Commands `yaml:"peer_check" json:"peer_check,omitempty"`
 	SharedCheck Commands `yaml:"shared_check" json:"shared_check,omitempty"`
-}
-
-// Metrics is where the agent writes its metrics for node_exporter.
-type Metrics struct {
-	Textfile string `yaml:"textfile"`
 }
 
 // Command is an argv list: the program's absolute path, then its arguments. Never a shell string.

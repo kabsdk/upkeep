@@ -12,16 +12,36 @@ description: |
   Upkeep's agent: runs this machine's maintenance jobs, one group member at a time
   Upkeep runs the maintenance jobs that you define on each Linux machine, one
   group member at a time, and doesn't let the next one start until the last has
-  passed its checks. This is the agent, with the command upkeep, and
-  upkeep-connect, which keeps the connection to the Upkeep server.
+  passed its checks. This is the agent, with the command upkeep,
+  upkeep-connect, which keeps the connection to the Upkeep server, and
+  upkeep-metrics, which answers Prometheus.
 
   Installing it starts nothing: it first needs its config and certificates.
 contents:
   - {src: "${BIN}/upkeep-agent", expand: true, dst: /usr/bin/upkeep-agent, file_info: {mode: 0755}}
   - {src: upkeep-agent, dst: /usr/bin/upkeep, type: symlink}
   - {src: "${BIN}/upkeep-connect", expand: true, dst: /usr/bin/upkeep-connect, file_info: {mode: 0755}}
+  - {src: "${BIN}/upkeep-metrics", expand: true, dst: /usr/bin/upkeep-metrics, file_info: {mode: 0755}}
   - {src: dist/systemd/upkeep-agent.service, dst: /usr/lib/systemd/system/upkeep-agent.service, file_info: {mode: 0644}}
   - {src: dist/systemd/upkeep-connect.service, dst: /usr/lib/systemd/system/upkeep-connect.service, file_info: {mode: 0644}}
+  - {src: dist/systemd/upkeep-metrics.service, dst: /usr/lib/systemd/system/upkeep-metrics.service, file_info: {mode: 0644}}
+  - {src: dist/systemd/upkeep-metrics.socket, dst: /usr/lib/systemd/system/upkeep-metrics.socket, file_info: {mode: 0644}}
+  # The root directory of upkeep-metrics.service, with what systemd mounts on: SELinux doesn't let it make them itself.
+  - {dst: /usr/lib/upkeep-metrics, type: dir, file_info: {mode: 0755}}
+  - {src: usr/bin, dst: /usr/lib/upkeep-metrics/bin, type: symlink}
+  - {dst: /usr/lib/upkeep-metrics/dev, type: dir, file_info: {mode: 0755}}
+  - {dst: /usr/lib/upkeep-metrics/etc, type: dir, file_info: {mode: 0755}}
+  - {dst: /usr/lib/upkeep-metrics/proc, type: dir, file_info: {mode: 0755}}
+  - {dst: /usr/lib/upkeep-metrics/root, type: dir, file_info: {mode: 0755}}
+  - {dst: /usr/lib/upkeep-metrics/run, type: dir, file_info: {mode: 0755}}
+  - {dst: /usr/lib/upkeep-metrics/run/systemd, type: dir, file_info: {mode: 0755}}
+  - {dst: /usr/lib/upkeep-metrics/run/systemd/incoming, type: dir, file_info: {mode: 0755}}
+  - {dst: /usr/lib/upkeep-metrics/run/upkeep-metrics, type: dir, file_info: {mode: 0755}}
+  - {dst: /usr/lib/upkeep-metrics/sys, type: dir, file_info: {mode: 0755}}
+  - {dst: /usr/lib/upkeep-metrics/usr, type: dir, file_info: {mode: 0755}}
+  - {dst: /usr/lib/upkeep-metrics/usr/bin, type: dir, file_info: {mode: 0755}}
+  - {dst: /usr/lib/upkeep-metrics/var, type: dir, file_info: {mode: 0755}}
+  - {src: dist/packages/mountpoint, dst: /usr/lib/upkeep-metrics/usr/bin/upkeep-metrics, file_info: {mode: 0644}}
   - {src: dist/systemd/80-upkeep-agent.preset, dst: /usr/lib/systemd/system-preset/80-upkeep-agent.preset, file_info: {mode: 0644}}
   - {src: dist/sysusers/upkeep-agent.conf, dst: /usr/lib/sysusers.d/upkeep-agent.conf, file_info: {mode: 0644}}
   - {dst: /etc/upkeep, type: dir, file_info: {mode: 0755}}

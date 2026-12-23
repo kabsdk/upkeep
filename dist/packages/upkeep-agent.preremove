@@ -40,5 +40,5 @@ if [ -d /run/systemd/system ]; then
 		;;
 	esac
 fi
-systemctl disable --now upkeep-agent.service upkeep-connect.service || :
+systemctl disable --now upkeep-agent.service upkeep-connect.service upkeep-metrics.socket upkeep-metrics.service || :
 exit 0

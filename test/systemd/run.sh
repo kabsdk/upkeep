@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# The tests of the command runner, of whole jobs and of the agent's service against a real systemd: systemd_test.go in
-# internal/runner, internal/jobs and internal/agent, run as root in a container that boots systemd. Then, under a running
+# The tests of the command runner, of whole jobs, of the agent's service and of the metrics' against a real systemd:
+# systemd_test.go in internal/runner, internal/jobs, internal/agent and internal/scrape, run as root in a container that boots systemd. Then, under a running
 # command, the container is killed and started again, as after a power cut, and shut down in order and started again. At the
 # end the agent itself reboots it.
 # Usage: test/systemd/run.sh [IMAGE] (make systemd-test). IMAGE, or BASE_IMAGE, is almalinux:9 unless given, such as
 # ubuntu:24.04; KEEP=1 leaves the container running.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-for p in upkeep-agent upkeep-connect; do
+for p in upkeep-agent upkeep-connect upkeep-metrics upkeep-server; do
 	[ -x "bin/$p" ] || { echo "bin/$p is missing: make build first" >&2; exit 1; }
 done
 [ $# -le 1 ] || { echo "usage: $0 [IMAGE]" >&2; exit 2; }
@@ -43,15 +43,19 @@ docker exec "$name" systemctl --version | head -1
 CGO_ENABLED=0 go test -c -o "$work/runner.test" ./internal/runner
 CGO_ENABLED=0 go test -c -o "$work/jobs.test" ./internal/jobs
 CGO_ENABLED=0 go test -c -o "$work/agent.test" ./internal/agent
-docker cp -q bin/upkeep-agent "$name:/usr/bin/upkeep-agent"
-docker cp -q bin/upkeep-connect "$name:/usr/bin/upkeep-connect"
-docker cp -q "$work/runner.test" "$name:/usr/bin/runner.test"
-docker cp -q "$work/jobs.test" "$name:/usr/bin/jobs.test"
-docker cp -q "$work/agent.test" "$name:/usr/bin/agent.test"
+CGO_ENABLED=0 go test -c -o "$work/scrape.test" ./internal/scrape
+for p in upkeep-agent upkeep-connect upkeep-metrics upkeep-server; do docker cp -q "bin/$p" "$name:/usr/bin/$p"; done
+for p in runner jobs agent scrape; do docker cp -q "$work/$p.test" "$name:/usr/bin/$p.test"; done
 docker cp -q dist/systemd/upkeep-agent.service "$name:/etc/systemd/system/upkeep-agent.service"
+for u in upkeep-metrics upkeep-server-metrics; do
+	docker cp -q dist/systemd/$u.service "$name:/usr/lib/systemd/system/$u.service"
+	docker cp -q dist/systemd/$u.socket "$name:/usr/lib/systemd/system/$u.socket"
+	docker exec "$name" mkdir /usr/lib/$u
+done
+cat dist/sysusers/*.conf | grep -v '^u upkeep-connect ' | docker exec -i "$name" sh -c 'cat >/usr/lib/sysusers.d/upkeep.conf' # a test makes that one
 docker exec "$name" ln -s upkeep-agent /usr/bin/upkeep
-docker exec "$name" chown root:root /usr/bin/upkeep-agent /usr/bin/upkeep-connect /usr/bin/runner.test /usr/bin/jobs.test /usr/bin/agent.test \
-	/etc/systemd/system/upkeep-agent.service
+docker exec "$name" sh -ec 'chown root:root /usr/bin/upkeep* /usr/bin/*.test /etc/systemd/system/upkeep-agent.service /usr/lib/systemd/system/upkeep-*
+	systemd-sysusers; systemctl daemon-reload' >/dev/null 2>&1
 
 part() { # part NAME PATTERN [PROGRAM]: run one part, which must run something and skip nothing
 	docker exec -e UPKEEP_SYSTEMD_TEST="$1" "$name" "/usr/bin/${3:-runner.test}" -test.v -test.timeout 5m -test.run "$2" | tee "$work/log" |
@@ -74,6 +78,7 @@ docker start "$name" >/dev/null
 booted
 part after-shutdown '^TestAfterShutdown$'
 part agent '^TestSystemd' agent.test
+part metrics '^TestSystemd' scrape.test
 part agent-before-shutdown '^TestServiceBeforeShutdown$' agent.test
 docker stop -t 60 "$name" >/dev/null
 docker start "$name" >/dev/null

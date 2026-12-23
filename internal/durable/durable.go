@@ -54,12 +54,15 @@ func WriteJSON(path string, v any) error {
 func WriteFile(path string, data []byte) error { return WriteFileFor(path, data, -1) }
 
 // WriteFileFor is WriteFile for the user uid, who owns the file from the start. With -1 it is the caller's.
-func WriteFileFor(path string, data []byte, uid int) error { return write(path, data, uid, 0o600) }
+func WriteFileFor(path string, data []byte, uid int) error { return write(path, data, uid, -1, 0o600) }
 
 // WriteReadable is WriteFile for a file that everybody may read, such as a certificate.
-func WriteReadable(path string, data []byte) error { return write(path, data, -1, 0o644) }
+func WriteReadable(path string, data []byte) error { return write(path, data, -1, -1, 0o644) }
 
-func write(path string, data []byte, uid int, perm os.FileMode) error {
+// WriteForGroup is WriteFile for a file that the group gid may read too.
+func WriteForGroup(path string, data []byte, gid int) error { return write(path, data, -1, gid, 0o640) }
+
+func write(path string, data []byte, uid, gid int, perm os.FileMode) error {
 	tmp := path + ".tmp"
 	// One that is left there goes, or a link, but no directory: a new file has the owner and the mode that a key needs from
 	// its first moment.
@@ -70,8 +73,8 @@ func write(path string, data []byte, uid int, perm os.FileMode) error {
 	if err != nil {
 		return err
 	}
-	if uid >= 0 {
-		err = f.Chown(uid, -1)
+	if uid >= 0 || gid >= 0 {
+		err = f.Chown(uid, gid)
 	}
 	if err == nil && perm != 0o600 {
 		err = f.Chmod(perm) // whatever the umask

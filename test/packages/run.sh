@@ -36,6 +36,8 @@ runs_installed() { [ "$(on stat -Lc %d:%i "/proc/$(pid "$1")/exe")" = "$(on stat
 booted() { until_ok "systemd doesn't boot" 60 on sh -c 'case "$(systemctl is-system-running)" in running | degraded) ;; *) false ;; esac'; }
 unit_of() { on systemctl show -p FragmentPath --value "$1" | sed 's|^/lib/|/usr/lib/|'; }
 as_root() { on sh -ec "$(sed 's/sudo //g' <<<"$1")"; } # what a package says to run
+metrics() { on bash -c "exec 3<>/dev/tcp/127.0.0.1/$1 && printf 'GET /metrics HTTP/1.0\r\n\r\n' >&3 && cat <&3"; } # metrics PORT: what Prometheus gets
+metrics_say() { grep -qE -- "$2" <<<"$(metrics "$1")"; }
 hint() { grep -oE "sudo rm .* && sudo systemctl restart $1" <<<"$2"; }
 needrestart=/etc/needrestart/conf.d/upkeep.conf
 other_needrestart() { # one with other text, about which dpkg would ask, and fail without a terminal
@@ -77,11 +79,11 @@ install() { on "${add[@]}" "$@" 2>&1 || fail "installing $* failed"; }
 # 1. Installed, and nothing started.
 other_needrestart
 out=$(install "$(file upkeep-agent 0.0.1)" "$(file upkeep-server 0.0.1)" "$(file upkeep-ca 0.0.1)" "$(file upkeepctl 0.0.1)")
-for u in upkeep-agent upkeep-connect upkeep-server; do
+for u in upkeep-agent upkeep-connect upkeep-server upkeep-metrics.socket upkeep-server-metrics.socket; do
 	[ "$(on systemctl is-enabled $u 2>&1 || true)" = disabled ] || fail "$u is enabled after the install"
 	[ "$(on systemctl is-active $u 2>&1 || true)" = inactive ] || fail "$u was started by the install"
 done
-for u in upkeep-connect upkeep-server; do
+for u in upkeep-connect upkeep-server upkeep-metrics upkeep-server-metrics; do
 	out=$(on getent passwd $u) || fail "there is no user $u"
 	says '^[^:]*:x:[1-9][0-9]{0,2}:[1-9][0-9]{0,2}:[^:]*:/nonexistent:/usr/sbin/nologin$' "$out" "the user $u"
 	on getent group $u >/dev/null || fail "there is no group $u"
@@ -96,7 +98,8 @@ for p in upkeep-agent upkeep-server upkeepctl upkeep-ca; do
 	[ "$(on "$p" version | awk '{print $NF}')" = 0.0.1 ] || fail "$p version says $(on "$p" version)"
 done
 on systemd-analyze verify /usr/lib/systemd/system/upkeep-agent.service /usr/lib/systemd/system/upkeep-connect.service \
-	/usr/lib/systemd/system/upkeep-server.service >"$work/verify" 2>&1 || fail "systemd-analyze verify: $(cat "$work/verify")"
+	/usr/lib/systemd/system/upkeep-server.service /usr/lib/systemd/system/upkeep-metrics.service /usr/lib/systemd/system/upkeep-metrics.socket \
+	/usr/lib/systemd/system/upkeep-server-metrics.service /usr/lib/systemd/system/upkeep-server-metrics.socket >"$work/verify" 2>&1 || fail "systemd-analyze verify: $(cat "$work/verify")"
 ! grep -i upkeep "$work/verify" || fail "systemd-analyze verify warns"
 if [ "$kind" = deb ]; then
 	on grep -q override_rc $needrestart || fail "needrestart isn't told to leave commands alone"
@@ -155,9 +158,25 @@ certify upkeep-server --server
 on systemctl enable -q --now upkeep-server upkeep-agent || fail "the services don't start"
 until_ok "the agent isn't connected" 30 status_says '^Server:   connected since '
 ! status_says '^Changed:' || fail "upkeep status says that something changed right after the install: $(on upkeep status)"
-ok "set up as the guide does it, and connected"
+out=$(on upkeep-agent check-config 2>&1) || fail "check-config: $out"
+says '^  metrics off; for Prometheus to get them: sudo systemctl enable --now upkeep-metrics.socket$' "$out" "check-config"
+as_packaged() { on "${unchanged[@]}" upkeep-agent || true; on "${unchanged[@]}" upkeep-server || true; on find /usr/lib/upkeep-metrics /usr/lib/upkeep-server-metrics | sort; }
+before=$(as_packaged)
+on systemctl enable -q --now upkeep-metrics.socket upkeep-server-metrics.socket || fail "the metrics' sockets don't start"
+until_ok "Prometheus doesn't get the agent's metrics" 10 metrics_say 9138 '^upkeep_agent_up 1$'
+until_ok "Prometheus doesn't get the server's metrics" 10 metrics_say 9139 '^upkeep_server_up 1$'
+until_ok "the agent's metrics don't say that it is connected" 40 metrics_say 9138 "^upkeep_connected\{server=\"$host\"\} 1$" # it writes them every 30 seconds
+metrics_say 9139 "^upkeep_server_agent_info\{server=\"$host\",agent=\"gone.test.example\"\} 1$" || fail "the server's metrics: $(metrics 9139)"
+for p in upkeep-agent upkeep-server; do
+	out=$(on "$p" check-config 2>&1) || fail "$p check-config: $out"
+	says '^  metrics on 127.0.0.1:913[89], for this machine only$' "$out" "$p check-config"
+done
+out=$(diff <(echo "$before") <(as_packaged)) || fail "the metrics' services changed what the packages brought: $out"
+ok "set up as the guide does it, and connected, with metrics for Prometheus"
 
 # 3. The agent's own job upgrades it: the agent and upkeep-connect are the new ones, and the job goes on to its end.
+opened() { on systemctl show -p ActiveEnterTimestampMonotonic --value upkeep-metrics.socket upkeep-server-metrics.socket; }
+ports=$(opened)
 agent=$(pid upkeep-agent) connect=$(pid upkeep-connect) server=$(pid upkeep-server)
 docker exec -d "$name" sh -c 'upkeep run upgrade >/root/run.out 2>&1'
 until_ok "the job that upgrades the agent didn't succeed" 90 status_says '^upgrade  *#1  .*  succeeded'
@@ -168,6 +187,8 @@ on grep -q '^after' /var/lib/upkeep/runs/upgrade-1/01.out || fail "the job's com
 for u in upkeep-agent upkeep-connect; do
 	runs_installed $u || fail "$u still runs the old program"
 done
+until_ok "Prometheus doesn't get the new agent's metrics" 10 metrics_say 9138 '^upkeep_agent_info\{.*version="0.0.2"'
+runs_installed upkeep-metrics || fail "upkeep-metrics still runs the old program"
 until_ok "the new agent isn't connected" 30 status_says '^Server:   connected since '
 ! status_says '^Changed:' || fail "the agent runs with something older than what is installed: $(on upkeep status)"
 ok "the agent's own job upgraded it, and went on to its end"
@@ -176,6 +197,15 @@ ok "the agent's own job upgraded it, and went on to its end"
 install "$(file upkeep-server 0.0.2)" "$(file upkeepctl 0.0.2)" "$(file upkeep-ca 0.0.2)" >/dev/null
 [ "$(pid upkeep-server)" != "$server" ] || fail "the server wasn't restarted"
 runs_installed upkeep-server || fail "the server still runs the old program"
+until_ok "Prometheus doesn't get the new server's metrics" 10 metrics_say 9139 '^upkeep_server_info\{.*version="0.0.2"'
+[ "$(on stat -Lc %d:%i "/proc/$(pid upkeep-server-metrics)/exe")" = "$(on stat -Lc %d:%i /usr/bin/upkeep-server)" ] || fail "upkeep-server-metrics still runs the old program"
+[ "$(opened)" = "$ports" ] || fail "an upgrade closed a port of the metrics, where another user could take it"
+for p in upkeep-agent upkeep-server; do # as an upgrade in a network namespace of its own would
+	status=0
+	out=$(on unshare -n "$p" metrics-port 2>&1) || status=$?
+	[ $status = 2 ] || fail "$p metrics-port in another network namespace gives $status: $out"
+done
+status_says '^Metrics:  on 127.0.0.1:9138, for this machine only$' || fail "after the upgrades: $(on upkeep status)"
 until_ok "the agent didn't connect to the new server" 30 status_says '^Server:   connected since '
 [ "$(on systemctl is-enabled upkeep-agent upkeep-server | sort -u)" = enabled ] || fail "an upgrade disabled a service"
 
@@ -314,6 +344,19 @@ until_ok "the agent isn't back" 15 status_says '^Running:  nothing'
 ! status_says '^Changed:' || fail "after the unit in /etc went: $(on upkeep status)"
 ok "a unit that changed, or that is used instead of the package's, is said"
 
+# The metrics have another address, and nobody has restarted their sockets, so systemd has closed them.
+elsewhere() { # elsewhere COMMAND: with each socket's drop-in
+	on sh -ec "for u in upkeep-metrics:9140 upkeep-server-metrics:9141; do d=/etc/systemd/system/\${u%:*}.socket.d; $1; done; systemctl daemon-reload"
+}
+elsewhere 'mkdir $d; printf "[Socket]\nListenStream=\nListenStream=127.0.0.1:%s\n" ${u#*:} >$d/test.conf'
+out=$(on "${again[@]}" "$(file upkeep-agent 0.0.2)" "$(file upkeep-server 0.0.2)" 2>&1) || fail "installing them again failed: $out"
+until_ok "after an upgrade, the agent's metrics aren't at their new address" 10 metrics_say 9140 '^upkeep_agent_up 1$'
+until_ok "after an upgrade, the server's metrics aren't at their new address" 10 metrics_say 9141 '^upkeep_server_up 1$'
+elsewhere 'rm -r $d'
+on systemctl restart upkeep-metrics.socket upkeep-server-metrics.socket
+until_ok "the agent isn't back" 15 status_says '^Running:  nothing'
+ok "an upgrade opens the metrics' ports at an address that nobody had put in use"
+
 # 6. The new version can't run: the install succeeds, and says why, whether it is the config or not. Each is back once it
 # is repaired.
 on sh -ec 'cp -p /etc/upkeep/agent.yaml /root/good; cp -p /etc/upkeep/server.yaml /root/good-server; echo "colour: red" | tee -a /etc/upkeep/server.yaml >>/etc/upkeep/agent.yaml'
@@ -350,6 +393,10 @@ for u in upkeep-agent upkeep-connect upkeep-server; do
 	! on pgrep -x "$u" >/dev/null || fail "$u still runs"
 	! on sh -c "ls /etc/systemd/system/*/$u.service" >/dev/null 2>&1 || fail "$u is still enabled"
 	! on test -e /usr/bin/$u || fail "/usr/bin/$u is still there"
+done
+for u in upkeep-metrics upkeep-server-metrics; do
+	[ "$(on systemctl is-active $u.socket $u.service 2>&1 | sort -u)" = inactive ] || fail "$u still answers"
+	! on test -e /usr/lib/$u || fail "/usr/lib/$u is still there: $(on find /usr/lib/$u)"
 done
 on sh -c 'ls /etc/upkeep/agent.yaml /etc/upkeep/server.yaml /etc/upkeep/tls/*.key /var/lib/upkeep/agent.json /var/lib/upkeep/runs/upgrade-1 /var/lib/upkeep-server/upkeep.db' \
 	>/dev/null || fail "removing them took what isn't theirs"

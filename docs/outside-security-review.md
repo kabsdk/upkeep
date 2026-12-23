@@ -19,7 +19,9 @@ this sound" is no evidence. `docs/decisions.md` tells you what was intended. You
 - An **agent** (`upkeep-agent`) runs as root on each Linux machine. It has a config file that names jobs. A job is a list of
   steps, and a step is a list of commands, each with its arguments. Commands run in transient systemd units, never in a shell.
 - **`upkeep-connect`** runs beside it as a user without privileges, and is the only part of an agent that touches the
-  network. It dials the server and passes messages between the server and the agent over a local socket.
+  network but `upkeep-metrics`. It dials the server and passes messages between the server and the agent over a local socket.
+- **`upkeep-metrics`** answers Prometheus on an agent's machine, once somebody has enabled its socket, and `upkeep-server metrics` on the
+  server's. Each has a user of its own, gets its port from systemd, and can read one file.
 - One **server** (`upkeep-server`) knows the list of agents, runs the schedules, and keeps the output in SQLite. It asks an
   agent to start a job **by name**. It can't send a command, an argument, a file or a variable.
 - People use a **web page** (OIDC, with a second factor before a change), **`upkeepctl`**, or the **HTTP API** with a token.
@@ -43,7 +45,9 @@ each one could do at most, if the design holds. Compare it with the code: is eac
 | A compromised server | The server's user or root on it, its key, its database and all connections | Start the jobs that each agent's config allows, when and as often as it allows. Abort runs before their point of no return. Withhold or reorder messages. Read all output and every agent's config. **Never** run anything else, give two members the lease, or end a lease |
 | A compromised agent | Root on that machine, and both its keys | Lie about that machine. Keep its group from getting the lease. **Never** touch another agent, another agent's runs, the page of whoever looks at it, or the server's availability |
 | A compromised `upkeep-connect` | That user, on one machine | What a compromised server can do to that one agent, and use that agent's connection |
-| A local user without privileges | A shell on an agent's or the server's machine | Nothing |
+| A compromised `upkeep-metrics`, or the server's | That user, on one machine | Say something else than the metrics to Prometheus, so that no alert comes. Read what whoever reaches the port can read. Write a few lines to the journal, and have the kernel write some 50 KB when they use up the service's memory. That ends it, so they have to break in again, 5 seconds later at the earliest |
+| Whoever reaches the metrics' port: a user of the machine, or who the firewall lets in | One machine's metrics | Read them, as there is no sign-in: names, versions, times and states. With very many connections, keep Prometheus from them |
+| A local user without privileges | A shell on an agent's or the server's machine | Nothing but the row above, fill the machine's journal, as any program that logs can, and take the metrics' port while it is closed: before it is enabled, or in the moment when root restarts its socket. Then the socket fails, and `check-config` says so |
 | A signed-in viewer, or operator | A session in the browser or in `upkeepctl` | What the role allows. No change without the second factor |
 | A malicious web page, open in that person's browser | Their browser | Nothing |
 | Whoever reads an old backup, a log or a process list | Those | No key, token or password that Upkeep put there |
@@ -66,6 +70,10 @@ Start at `internal/link/link.go`, `internal/agent/wire.go`, `internal/agent/outb
 permissions, how the agent checks who is at the other end, and what it does with a peer that sends something malformed or nothing.
 Start at `internal/link/link.go`, `internal/connect/connect.go` and `dist/systemd/`. The units' sandboxes are there too: is each as
 tight as it can be? The agent's own unit has nearly none, because of what it starts. Is that reason good enough?
+
+**3b. Nor does a compromised `upkeep-metrics`.** It reaches nothing: no file but the metrics, no service of the machine, no other machine, and
+neither the agent nor the server. What does its unit leave it?
+Start at `internal/scrape/` and `dist/systemd/upkeep-metrics.service`.
 
 **4. A compromised agent can only speak for itself.** The server keeps each agent's runs, facts and names apart from the others',
 the page shows them as text and never as markup, the audit log says who really did it, and no agent can use so much of the server

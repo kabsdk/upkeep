@@ -19,6 +19,24 @@ description: |
 contents:
   - {src: "${BIN}/upkeep-server", expand: true, dst: /usr/bin/upkeep-server, file_info: {mode: 0755}}
   - {src: dist/systemd/upkeep-server.service, dst: /usr/lib/systemd/system/upkeep-server.service, file_info: {mode: 0644}}
+  - {src: dist/systemd/upkeep-server-metrics.service, dst: /usr/lib/systemd/system/upkeep-server-metrics.service, file_info: {mode: 0644}}
+  - {src: dist/systemd/upkeep-server-metrics.socket, dst: /usr/lib/systemd/system/upkeep-server-metrics.socket, file_info: {mode: 0644}}
+  # The root directory of upkeep-server-metrics.service, with what systemd mounts on: SELinux doesn't let it make them itself.
+  - {dst: /usr/lib/upkeep-server-metrics, type: dir, file_info: {mode: 0755}}
+  - {src: usr/bin, dst: /usr/lib/upkeep-server-metrics/bin, type: symlink}
+  - {dst: /usr/lib/upkeep-server-metrics/dev, type: dir, file_info: {mode: 0755}}
+  - {dst: /usr/lib/upkeep-server-metrics/etc, type: dir, file_info: {mode: 0755}}
+  - {dst: /usr/lib/upkeep-server-metrics/proc, type: dir, file_info: {mode: 0755}}
+  - {dst: /usr/lib/upkeep-server-metrics/root, type: dir, file_info: {mode: 0755}}
+  - {dst: /usr/lib/upkeep-server-metrics/run, type: dir, file_info: {mode: 0755}}
+  - {dst: /usr/lib/upkeep-server-metrics/run/systemd, type: dir, file_info: {mode: 0755}}
+  - {dst: /usr/lib/upkeep-server-metrics/run/systemd/incoming, type: dir, file_info: {mode: 0755}}
+  - {dst: /usr/lib/upkeep-server-metrics/run/upkeep-server, type: dir, file_info: {mode: 0755}}
+  - {dst: /usr/lib/upkeep-server-metrics/sys, type: dir, file_info: {mode: 0755}}
+  - {dst: /usr/lib/upkeep-server-metrics/usr, type: dir, file_info: {mode: 0755}}
+  - {dst: /usr/lib/upkeep-server-metrics/usr/bin, type: dir, file_info: {mode: 0755}}
+  - {dst: /usr/lib/upkeep-server-metrics/var, type: dir, file_info: {mode: 0755}}
+  - {src: dist/packages/mountpoint, dst: /usr/lib/upkeep-server-metrics/usr/bin/upkeep-server, file_info: {mode: 0644}}
   - {src: dist/systemd/80-upkeep-server.preset, dst: /usr/lib/systemd/system-preset/80-upkeep-server.preset, file_info: {mode: 0644}}
   - {src: dist/sysusers/upkeep-server.conf, dst: /usr/lib/sysusers.d/upkeep-server.conf, file_info: {mode: 0644}}
   - {dst: /etc/upkeep, type: dir, file_info: {mode: 0755}}

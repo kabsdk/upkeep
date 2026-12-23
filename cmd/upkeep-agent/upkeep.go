@@ -16,6 +16,7 @@ import (
 	"github.com/kabsdk/upkeep/internal/agent"
 	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/jobs"
+	"github.com/kabsdk/upkeep/internal/scrape"
 	"github.com/kabsdk/upkeep/internal/text"
 	"github.com/kabsdk/upkeep/internal/version"
 )
@@ -42,10 +43,11 @@ const (
 	leaseCommand = "lease"
 )
 
-// upkeep is the command for root on the machine. It asks the agent on its local socket, and decides nothing itself.
+// upkeep is the command for root on the machine. It asks the agent on its local socket, and decides nothing itself. Where the metrics
+// are it asks systemd and the kernel, as the agent's unit doesn't let the agent ask.
 func upkeep(args []string, stdout, stderr io.Writer) int {
 	var req agent.Request
-	show := showStatus
+	show := func(to io.Writer, s agent.Status) { showStatus(to, s, scrape.Agent.Say(context.Background())) }
 	asked := strings.Join(args, " ")
 	if i := slices.Index(args, ignoreLimit); len(args) == 3 && args[0] == agent.DoRun && i > 0 {
 		args, req.IgnoreLimit = slices.Delete(slices.Clone(args), i, i+1), true
@@ -252,8 +254,8 @@ func capital(s string) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
-// showStatus prints the agent's status.
-func showStatus(to io.Writer, s agent.Status) {
+// showStatus prints the agent's status, with where Prometheus gets its metrics.
+func showStatus(to io.Writer, s agent.Status, metrics string) {
 	if r := s.Running; r == nil {
 		fmt.Fprintln(to, "Running:  nothing")
 	} else {
@@ -329,6 +331,13 @@ func showStatus(to io.Writer, s agent.Status) {
 			fmt.Fprintln(to, "          The next run that gets to a reboot step does it. To do it now: sudo upkeep run JOB --ignore-reboot-limit,\n"+
 				"          with a job that has one, or "+first+"sudo systemctl reboot")
 		}
+	}
+	if metrics != "" {
+		fmt.Fprint(to, "Metrics:  ")
+		if s.NoMetrics != "" {
+			fmt.Fprintf(to, "the agent can't write them: %s. They are ", text.Line(s.NoMetrics))
+		}
+		fmt.Fprintln(to, text.Line(metrics))
 	}
 	if s.Changed != "" {
 		fmt.Fprintln(to, "Changed: ", s.Changed)

@@ -8,35 +8,36 @@ import (
 	"log/slog"
 	"maps"
 	"os"
+	"os/user"
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
+	"sync"
 	"time"
-
-	"golang.org/x/sys/unix"
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/durable"
 	"github.com/kabsdk/upkeep/internal/jobs"
 	"github.com/kabsdk/upkeep/internal/promtext"
+	"github.com/kabsdk/upkeep/internal/scrape"
 	"github.com/kabsdk/upkeep/internal/version"
 )
 
-// metrics writes the agent's metrics for node_exporter's textfile collector (decision 12): when the agent starts, after
-// each event of a run, and every metricsEvery, so that a file that stops changing says that the agent has stopped.
-// Nothing ever reads them back: they change nothing that the agent does.
+// metrics writes the agent's metrics to the file that upkeep-metrics answers Prometheus with (decision 62): when the agent
+// starts, after each event of a run, and every metricsEvery, so that a file that stops changing says that the agent has
+// stopped. Nothing ever reads them back: they change nothing that the agent does.
 type metrics struct {
-	path       string
-	files      agentconfig.Files
+	write      func(data []byte) error
+	mu         sync.Mutex
+	failed     string // why the last write failed
 	log        *slog.Logger
 	now        func() time.Time
 	gauges     func() jobs.Gauges
 	connection func() Connection
 	lost       func() int
 	fixed      fixed
+	gone       promtext.Gone
 	poke       chan struct{}
-	failed     string // why the last write failed, so that the log says it once
 }
 
 // metricsEvery is how often the agent writes its metrics when nothing happens.
@@ -48,8 +49,7 @@ type fixed struct {
 	expiry                               map[string]time.Time // by use: connection, lease and ca
 }
 
-func newMetrics(cfg *agentconfig.Config, id agentconfig.Identity, files agentconfig.Files, log *slog.Logger,
-	gauges func() jobs.Gauges, w *wire) *metrics {
+func newMetrics(cfg *agentconfig.Config, id agentconfig.Identity, log *slog.Logger, gauges func() jobs.Gauges, w *wire) *metrics {
 	f := fixed{agent: cfg.AgentName, version: version.Version, server: cfg.UpkeepServer.Name, expiry: map[string]time.Time{}}
 	if g := cfg.Group; g != nil {
 		f.group, f.block = g.Name, g.Hash()[:12]
@@ -63,8 +63,8 @@ func newMetrics(cfg *agentconfig.Config, id agentconfig.Identity, files agentcon
 	if id.CA != nil {
 		f.expiry["ca"] = id.CA.Until()
 	}
-	return &metrics{path: cfg.Metrics.Textfile, files: files, log: log, now: time.Now, gauges: gauges, connection: w.Connection,
-		lost: w.Lost, fixed: f, poke: make(chan struct{}, 1)}
+	return &metrics{write: func(data []byte) error { return writeMetrics(scrape.Agent.Path, scrape.Agent.User, data) }, log: log, now: time.Now,
+		gauges: gauges, connection: w.Connection, lost: w.Lost, fixed: f, poke: make(chan struct{}, 1)}
 }
 
 // run writes the metrics until ctx ends.
@@ -72,7 +72,7 @@ func (m *metrics) run(ctx context.Context) {
 	t := time.NewTicker(metricsEvery)
 	defer t.Stop()
 	for {
-		m.write()
+		m.update()
 		select {
 		case <-ctx.Done():
 			return
@@ -90,24 +90,32 @@ func (m *metrics) changed() {
 	}
 }
 
-// write writes them, and logs why it can't, once for each new reason.
-func (m *metrics) write() {
-	err := writeTextfile(m.files, m.path, m.render())
+// update writes them, and logs why it can't, once for each new reason.
+func (m *metrics) update() {
 	why := ""
-	if err != nil {
+	if err := m.write(m.render()); err != nil {
 		why = err.Error()
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	switch {
 	case why == m.failed:
 	case why != "":
-		m.log.Warn("the agent can't write its metrics: "+why, "file", m.path)
+		m.log.Warn("the agent can't write its metrics: " + why)
 	default:
-		m.log.Info("the agent writes its metrics again", "file", m.path)
+		m.log.Info("the agent writes its metrics again")
 	}
 	m.failed = why
 }
 
-// render is the file's content, in the text format that node_exporter reads.
+// why is why the agent can't write them, or empty.
+func (m *metrics) why() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.failed
+}
+
+// render is the file's content, in Prometheus's text format.
 func (m *metrics) render() []byte {
 	var b promtext.Builder
 	now, g, c, f := m.now(), m.gauges(), m.connection(), m.fixed
@@ -117,12 +125,19 @@ func (m *metrics) render() []byte {
 		labels("agent", f.agent, "version", f.version, "server", f.server, "group", f.group, "block", f.block)+" 1")
 	gauge("upkeep_agent_written_timestamp_seconds", "When the agent wrote this file. It writes it every 30 seconds.",
 		" "+seconds(now))
-	var blocked []string
-	for _, k := range g.Blocked {
-		blocked = append(blocked, labels("upkeep_job", k.Run.Job)+" "+seconds(k.Since))
+	since := map[string]string{}
+	for job := range g.Jobs {
+		since[job] = "0" // said, so that an alert can tell it from metrics that don't come
 	}
-	gauge("upkeep_blocked_since_timestamp_seconds", "Since when a run of the job has blocked the agent, while it does.",
-		blocked...)
+	for _, k := range g.Blocked {
+		since[k.Run.Job] = seconds(k.Since)
+	}
+	var blocked []string
+	for _, job := range slices.Sorted(maps.Keys(since)) {
+		blocked = append(blocked, labels("upkeep_job", job)+" "+since[job])
+	}
+	gauge("upkeep_blocked_since_timestamp_seconds", "Since when a run of the job has blocked the agent, or 0 while none does.",
+		m.gone.Add(blocked, now)...)
 	var known, succeeded []string
 	for _, job := range slices.Sorted(maps.Keys(g.Jobs)) {
 		d := g.Jobs[job]
@@ -173,141 +188,27 @@ func (m *metrics) render() []byte {
 	return b.Bytes()
 }
 
-// writeTextfile puts data in place of the file at path, so that node_exporter never reads half of it. Its directory, and
-// those on the way, may be other users' (MetricsDir). The agent opens them without following a link, makes a new file
-// there that can't be there already, never through a link, and renames it over the old one, which replaces a link
-// instead of writing through it. Only these calls act on names in that directory: any other, such as a plain open or
-// stat, would follow a link that the directory's owner put there.
-func writeTextfile(files agentconfig.Files, path string, data []byte) error {
-	dir, name := filepath.Split(path)
-	d, real, err := openMetricsDir(files, dir)
+// writeMetrics puts data in place of the file at path, which only root writes and the group may read. It makes the
+// directory, and never another in its place: see scrape.Agent.
+func writeMetrics(path, group string, data []byte) error {
+	g, err := user.LookupGroup(group)
+	if err != nil {
+		return fmt.Errorf("there is no group %s, which upkeep-metrics runs as: make it, a system user and group with no shell "+
+			"and no home (%w)", group, err)
+	}
+	gid, err := strconv.Atoi(g.Gid)
 	if err != nil {
 		return err
 	}
-	defer unix.Close(d)
-	tmp := "." + name + ".new" // node_exporter reads only files that end in .prom
-	if err := unix.Unlinkat(d, tmp, 0); err != nil && !errors.Is(err, unix.ENOENT) {
-		return fmt.Errorf("%s: %w", filepath.Join(real, tmp), err)
+	dir := filepath.Dir(path)
+	if err := os.Mkdir(dir, 0o750); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
 	}
-	fd, err := unix.Openat(d, tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o644)
-	if err != nil {
-		return fmt.Errorf("%s: %w", filepath.Join(real, tmp), err)
+	if err := os.Chown(dir, -1, gid); err != nil {
+		return err
 	}
-	f := os.NewFile(uintptr(fd), filepath.Join(real, tmp))
-	_, err = f.Write(data)
-	if err == nil {
-		err = f.Chmod(0o644) // the agent's umask is 077, and node_exporter isn't root
+	if err := os.Chmod(dir, 0o750); err != nil {
+		return err
 	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		if err = unix.Renameat(d, tmp, d, name); err != nil {
-			err = fmt.Errorf("%s: %w", filepath.Join(real, name), err)
-		}
-	}
-	if err != nil {
-		unix.Unlinkat(d, tmp, 0)
-	}
-	return err
-}
-
-// removeTextfile removes the file that the agent wrote before at path, which its config doesn't name any more: only a
-// regular file, in a directory that MetricsDir allows. It says whether there was one. A file or directory that isn't
-// there is no error.
-func removeTextfile(files agentconfig.Files, path string) (bool, error) {
-	dir, name := filepath.Split(path)
-	d, real, err := openMetricsDir(files, dir)
-	if errors.Is(err, agentconfig.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	defer unix.Close(d)
-	var st unix.Stat_t
-	switch err := unix.Fstatat(d, name, &st, unix.AT_SYMLINK_NOFOLLOW); {
-	case errors.Is(err, unix.ENOENT):
-		return false, nil
-	case err != nil:
-		return false, fmt.Errorf("%s: %w", filepath.Join(real, name), err)
-	case st.Mode&unix.S_IFMT != unix.S_IFREG:
-		return false, fmt.Errorf("%s isn't a regular file, so the agent leaves it", filepath.Join(real, name))
-	}
-	if err := unix.Unlinkat(d, name, 0); errors.Is(err, unix.ENOENT) {
-		return false, nil
-	} else if err != nil {
-		return false, fmt.Errorf("%s: %w", filepath.Join(real, name), err)
-	}
-	return true, nil
-}
-
-// openMetricsDir checks the directory of the metrics with MetricsDir, and opens where that says it is, one name at a
-// time from /, without following a link: if one was put on the way since, it fails.
-func openMetricsDir(files agentconfig.Files, dir string) (int, string, error) {
-	real, err := files.MetricsDir(dir)
-	if err != nil {
-		return -1, "", err
-	}
-	d, err := openNoLinks(real)
-	return d, real, err
-}
-
-// openNoLinks opens the directory at path, which has no links in it, one name at a time from /, and never follows one.
-func openNoLinks(path string) (int, error) {
-	d, err := unix.Open("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return -1, err
-	}
-	for _, part := range strings.Split(path, "/") {
-		if part == "" {
-			continue
-		}
-		next, err := unix.Openat(d, part, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-		unix.Close(d)
-		switch {
-		case errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOTDIR):
-			return -1, fmt.Errorf("%s: something on the way to it isn't a directory any more, such as a link put there since "+
-				"it was checked", path)
-		case err != nil:
-			return -1, fmt.Errorf("%s: %w", path, err)
-		}
-		d = next
-	}
-	return d, nil
-}
-
-// tidyTextfile removes the metrics file that the agent wrote under an earlier config, if this one names another or none,
-// and notes the one that it writes now, in metrics.json in its own directory.
-func tidyTextfile(files agentconfig.Files, state, now string, log *slog.Logger) {
-	type written struct {
-		Textfile string `json:"textfile"`
-	}
-	p := filepath.Join(state, "metrics.json")
-	var was written
-	err := durable.ReadJSON(p, &was)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-	case err != nil:
-		log.Warn("the agent can't tell which metrics file it wrote before, and leaves it: "+err.Error(), "file", p)
-	case was.Textfile == now:
-		return
-	case was.Textfile != "":
-		if gone, err := removeTextfile(files, was.Textfile); err != nil {
-			log.Warn("the agent can't remove the metrics file that its config doesn't name any more: "+err.Error(), "file", was.Textfile)
-		} else if gone {
-			log.Info("the agent removed the metrics file that its config doesn't name any more", "file", was.Textfile)
-		}
-	}
-	if now == "" {
-		err = os.Remove(p)
-		if errors.Is(err, fs.ErrNotExist) {
-			err = nil
-		}
-	} else {
-		err = durable.WriteJSON(p, written{now})
-	}
-	if err != nil {
-		log.Warn("the agent can't note which metrics file it writes", "error", err)
-	}
+	return durable.WriteForGroup(path, data, gid)
 }

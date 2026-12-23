@@ -7,13 +7,13 @@ tests:
   # Of server a, web01 is cut off and web02 isn't. Of server b, nobody is connected.
   - interval: 1m
     input_series:
-      - series: upkeep_connected{instance="web01", server="a"}
+      - series: upkeep_connected{job="upkeep-agent", instance="web01", server="a"}
         values: 0x20
-      - series: upkeep_connected{instance="web02", server="a"}
+      - series: upkeep_connected{job="upkeep-agent", instance="web02", server="a"}
         values: 1x20
-      - series: upkeep_connected{instance="web03", server="b"}
+      - series: upkeep_connected{job="upkeep-agent", instance="web03", server="b"}
         values: 0x20
-      - series: upkeep_connected{instance="web04", server="b"}
+      - series: upkeep_connected{job="upkeep-agent", instance="web04", server="b"}
         values: 0x20
     alert_rule_test:
       - {eval_time: 9m, alertname: UpkeepAgentNotConnected, exp_alerts: []}
@@ -21,7 +21,7 @@ tests:
       - eval_time: 11m
         alertname: UpkeepAgentNotConnected
         exp_alerts:
-          - exp_labels: {severity: warning, instance: web01, server: a}
+          - exp_labels: {severity: warning, job: upkeep-agent, instance: web01, server: a}
             exp_annotations:
               summary: web01 isn't connected to the Upkeep server
               description: >-
@@ -42,16 +42,16 @@ tests:
   # web01 loses its connection every 2 minutes, and web02 lost it 3 times before the test began.
   - interval: 2m
     input_series:
-      - series: upkeep_connection_lost_total{instance="web01", server="a"}
+      - series: upkeep_connection_lost_total{job="upkeep-agent", instance="web01", server="a"}
         values: 0+1x60
-      - series: upkeep_connection_lost_total{instance="web02", server="a"}
+      - series: upkeep_connection_lost_total{job="upkeep-agent", instance="web02", server="a"}
         values: 3x60
     alert_rule_test:
       - {eval_time: 16m, alertname: UpkeepConnectionUnsteady, exp_alerts: []}
       - eval_time: 30m
         alertname: UpkeepConnectionUnsteady
         exp_alerts:
-          - exp_labels: {severity: warning, instance: web01, server: a}
+          - exp_labels: {severity: warning, job: upkeep-agent, instance: web01, server: a}
             exp_annotations:
               summary: web01 lost its connection to the Upkeep server 15 times in an hour
               description: >-
@@ -60,148 +60,664 @@ tests:
                 says where each stream comes from. If every agent of the server alerts, the server keeps restarting:
                 systemctl status upkeep-server. Or the network between them is unsteady.
 
-  # web01's agent writes every minute, and web02's stopped at the start. It is over 5 minutes old from the sixth on,
-  # and the alert waits a minute more.
+  # The agent on web01 stops at 10 minutes, and its machine stays up. The server on patch01 does so too.
   - interval: 1m
     input_series:
-      - series: upkeep_agent_written_timestamp_seconds{instance="web01"}
-        values: 0+60x10
-      - series: upkeep_agent_written_timestamp_seconds{instance="web02"}
-        values: 0x10
+      - series: upkeep_agent_up{job="upkeep-agent", instance="web01"}
+        values: 1x9 0x60
+      - series: upkeep_agent_up{job="upkeep-agent", instance="web02"}
+        values: 1x70
+      - series: upkeep_server_up{job="upkeep-server", instance="patch01"}
+        values: 1x9 0x60
+      - series: up{job="upkeep-agent", instance="web01"}
+        values: 1x70
+      - series: up{job="upkeep-server", instance="patch01"}
+        values: 1x70
     alert_rule_test:
-      - {eval_time: 6m, alertname: UpkeepAgentStopped, exp_alerts: []}
-      - eval_time: 7m
+      - {eval_time: 14m, alertname: UpkeepAgentStopped, exp_alerts: []}
+      - {eval_time: 14m, alertname: UpkeepServerStopped, exp_alerts: []}
+      - eval_time: 16m
         alertname: UpkeepAgentStopped
         exp_alerts:
-          - exp_labels: {severity: warning, instance: web02}
+          - exp_labels: {severity: warning, job: upkeep-agent, instance: web01}
             exp_annotations:
-              summary: The agent on web02 hasn't written its metrics for 7m 0s
+              summary: The agent on web01 doesn't write its metrics
               description: >-
-                The agent writes them every 30 seconds. It has stopped, or can't write the file. Until it writes them
-                again, its other metrics are old. On the machine: systemctl status upkeep-agent, and journalctl -u
-                upkeep-agent.
-
-  # The server on patch01 wrote its metrics every minute until the second, and then stopped. They are over 5 minutes old
-  # from the eighth on, and the alert waits a minute more.
-  - interval: 1m
-    input_series:
-      - series: upkeep_server_written_timestamp_seconds{instance="patch01", server="a"}
-        values: 0 60 120x10
-    alert_rule_test:
-      - {eval_time: 8m, alertname: UpkeepServerStopped, exp_alerts: []}
-      - eval_time: 9m
+                It writes them every 30 seconds, and hasn't for more than 5 minutes. It has stopped, or can't write the
+                file. Until it writes them again there are no others of it. On the machine: systemctl status upkeep-agent,
+                and journalctl -u upkeep-agent.
+      - eval_time: 16m
         alertname: UpkeepServerStopped
         exp_alerts:
-          - exp_labels: {severity: warning, instance: patch01, server: a}
+          - exp_labels: {severity: warning, job: upkeep-server, instance: patch01}
             exp_annotations:
-              summary: The Upkeep server a hasn't written its metrics for 7m 0s
+              summary: The Upkeep server on patch01 doesn't write its metrics
               description: >-
-                It writes them every 30 seconds. It has stopped, or can't write the file. Until it writes them again,
-                its other metrics are old, such as which schedules are blocked. On patch01: systemctl status
-                upkeep-server, and journalctl -u upkeep-server. If it was stopped for good, such as moved to another
-                machine, its old metrics go with: sudo systemctl clean --what=runtime upkeep-server.
+                It writes them every 30 seconds, and hasn't for more than 5 minutes. It has stopped, or can't write the
+                file. Until it writes them again there are no others of it, such as which schedules are blocked. On
+                patch01: systemctl status upkeep-server, and journalctl -u upkeep-server -u upkeep-server-metrics, which
+                also says so when the file is too large. If it was stopped for good, such as moved to another machine:
+                sudo systemctl disable --now upkeep-server-metrics.socket, and take it out of Prometheus's targets.
+      - {eval_time: 60m, alertname: UpkeepNotScraped, exp_alerts: []}
 
-  # Agents of servers a and b are connected, but only b's metrics come, and a's stop at 5 minutes, as after a reboot.
+  # web01 reboots, which takes 14 minutes, and later goes down for good. Another job's target is down all the time.
   - interval: 1m
     input_series:
-      - series: upkeep_connected{instance="web01", server="a"}
-        values: 1x30
-      - series: upkeep_connected{instance="web02", server="b"}
-        values: 1x30
-      - series: upkeep_server_written_timestamp_seconds{instance="patch02", server="b"}
-        values: 0+60x30
-      - series: upkeep_server_written_timestamp_seconds{instance="patch01", server="a"}
-        values: 0+60x5 stale
+      - series: up{job="upkeep-agent", instance="web01"}
+        values: 1x9 0x13 1x9 0x60
+      - series: up{job="other", instance="web09"}
+        values: 0x100
+      - series: upkeep_agent_up{job="upkeep-agent", instance="web01"}
+        values: 1x9 stale _x13 0 1x8 stale
     alert_rule_test:
-      - {eval_time: 20m, alertname: UpkeepServerMetricsMissing, exp_alerts: []}
-      - eval_time: 21m
+      - {eval_time: 23m, alertname: UpkeepNotScraped, exp_alerts: []}
+      - {eval_time: 24m, alertname: UpkeepAgentStopped, exp_alerts: []}
+      - {eval_time: 53m, alertname: UpkeepNotScraped, exp_alerts: []}
+      - eval_time: 54m
+        alertname: UpkeepNotScraped
+        exp_alerts:
+          - exp_labels: {severity: warning, job: upkeep-agent, instance: web01}
+            exp_annotations:
+              summary: Prometheus gets no metrics of upkeep-agent from web01
+              description: >-
+                Nothing of Upkeep's has answered it for 20 minutes. Prometheus's page of targets says why. If the
+                connection is refused, the machine is up, and the port isn't open there: systemctl status
+                upkeep-metrics.socket, or upkeep-server-metrics.socket on the server's machine. If it times out, the
+                machine is off, a firewall doesn't let Prometheus through, or what answers there can't start: systemctl
+                status upkeep-metrics.service, or upkeep-server-metrics.service. If it is another error, or none, another
+                program answers on the port.
+      - {eval_time: 54m, alertname: UpkeepAgentStopped, exp_alerts: []}
+
+  # After web02 has started again, another program has the port of the agent's metrics. web03's agent has stopped, which has another alert.
+  - interval: 1m
+    input_series:
+      - series: up{job="upkeep-agent", instance="web02"}
+        values: 1x9 0 1x60
+      - series: upkeep_agent_up{job="upkeep-agent", instance="web02"}
+        values: 1x9 stale
+      - series: up{job="upkeep-agent", instance="web03"}
+        values: 1x70
+      - series: upkeep_agent_up{job="upkeep-agent", instance="web03"}
+        values: 1x9 0x60
+    alert_rule_test:
+      - {eval_time: 29m, alertname: UpkeepNotScraped, exp_alerts: []}
+      - eval_time: 30m
+        alertname: UpkeepNotScraped
+        exp_alerts:
+          - exp_labels: {severity: warning, job: upkeep-agent, instance: web02}
+            exp_annotations:
+              summary: Prometheus gets no metrics of upkeep-agent from web02
+              description: >-
+                Nothing of Upkeep's has answered it for 20 minutes. Prometheus's page of targets says why. If the
+                connection is refused, the machine is up, and the port isn't open there: systemctl status
+                upkeep-metrics.socket, or upkeep-server-metrics.socket on the server's machine. If it times out, the
+                machine is off, a firewall doesn't let Prometheus through, or what answers there can't start: systemctl
+                status upkeep-metrics.service, or upkeep-server-metrics.service. If it is another error, or none, another
+                program answers on the port.
+
+  # Agents of five servers are connected. Prometheus gets a's metrics, never got b's, and got c's until 30 minutes: c has
+  # stopped, or its machine is off. d's machine was taken out of the targets then, and e's has another job.
+  - interval: 5m
+    input_series:
+      - series: upkeep_connected{job="upkeep-agent", instance="web01", server="a"}
+        values: 1x4800
+      - series: upkeep_connected{job="upkeep-agent", instance="web02", server="b"}
+        values: 1x4800
+      - series: upkeep_connected{job="upkeep-agent", instance="web03", server="c"}
+        values: 1x4800
+      - series: upkeep_connected{job="upkeep-agent", instance="web04", server="d"}
+        values: 1x4800
+      - series: upkeep_connected{job="other", instance="web05", server="e"}
+        values: 1x4800
+      - series: upkeep_server_info{job="upkeep-server", instance="patch01", server="a", version="1"}
+        values: 1x4800
+      - series: up{job="upkeep-server", instance="patch01"}
+        values: 1x4800
+      - series: upkeep_server_info{job="upkeep-server", instance="patch03", server="c", version="1"}
+        values: 1x6 stale
+      - series: up{job="upkeep-server", instance="patch03"}
+        values: 1x6 0x4793
+      - series: upkeep_server_info{job="upkeep-server", instance="patch04", server="d", version="1"}
+        values: 1x6 stale
+      - series: up{job="upkeep-server", instance="patch04"}
+        values: 1x6 stale
+      - series: upkeep_server_info{job="other", instance="patch05", server="e", version="1"}
+        values: 1x4800
+      - series: up{job="other", instance="patch05"}
+        values: 1x4800
+    alert_rule_test:
+      - {eval_time: 10m, alertname: UpkeepServerMetricsMissing, exp_alerts: []}
+      - eval_time: 24h
         alertname: UpkeepServerMetricsMissing
         exp_alerts:
-          - exp_labels: {severity: warning, server: a}
-            exp_annotations:
-              summary: There are no metrics from the Upkeep server a
+          - exp_labels: {severity: warning, server: b}
+            exp_annotations: &serverbmissing
+              summary: There are no metrics from the Upkeep server b
               description: >-
-                Its agents say its name, but none of its own metrics come, so a blocked schedule doesn't alert. Give
-                node_exporter on its machine /run/upkeep-server, after the agent's directory. The unit of the server's package makes that directory: if it isn't there, see systemctl cat upkeep-server for an older unit in /etc/systemd/system, and remove that. After a reboot
-                the server writes them once it has started.
+                Its agents say its name, but it isn't among the targets of Prometheus's job upkeep-server, or has given
+                it none in 14 days, so a blocked schedule doesn't alert. On its machine: sudo systemctl enable --now
+                upkeep-server-metrics.socket. Prometheus has to scrape port 9139 there as the job upkeep-server.
+          - exp_labels: {severity: warning, server: e}
+            exp_annotations: &serveremissing
+              summary: There are no metrics from the Upkeep server e
+              description: >-
+                Its agents say its name, but it isn't among the targets of Prometheus's job upkeep-server, or has given
+                it none in 14 days, so a blocked schedule doesn't alert. On its machine: sudo systemctl enable --now
+                upkeep-server-metrics.socket. Prometheus has to scrape port 9139 there as the job upkeep-server.
+      - eval_time: 26h
+        alertname: UpkeepServerMetricsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, server: b}
+            exp_annotations: *serverbmissing
+          - exp_labels: {severity: warning, server: d}
+            exp_annotations: &serverdmissing
+              summary: There are no metrics from the Upkeep server d
+              description: >-
+                Its agents say its name, but it isn't among the targets of Prometheus's job upkeep-server, or has given
+                it none in 14 days, so a blocked schedule doesn't alert. On its machine: sudo systemctl enable --now
+                upkeep-server-metrics.socket. Prometheus has to scrape port 9139 there as the job upkeep-server.
+          - exp_labels: {severity: warning, server: e}
+            exp_annotations: *serveremissing
+      - eval_time: 360h
+        alertname: UpkeepServerMetricsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, server: b}
+            exp_annotations: *serverbmissing
+          - exp_labels: {severity: warning, server: c}
+            exp_annotations:
+              summary: There are no metrics from the Upkeep server c
+              description: >-
+                Its agents say its name, but it isn't among the targets of Prometheus's job upkeep-server, or has given
+                it none in 14 days, so a blocked schedule doesn't alert. On its machine: sudo systemctl enable --now
+                upkeep-server-metrics.socket. Prometheus has to scrape port 9139 there as the job upkeep-server.
+          - exp_labels: {severity: warning, server: d}
+            exp_annotations: *serverdmissing
+          - exp_labels: {severity: warning, server: e}
+            exp_annotations: *serveremissing
+
+  # Of the agents in a's list, Prometheus gets web01's metrics and never got web02's. At 30 minutes the agent on web03
+  # stops, web04's machine goes off, and web05 is taken out of the targets.
+  - interval: 5m
+    input_series:
+      - series: upkeep_server_agent_info{job="upkeep-server", instance="patch01", server="a", agent="web01"}
+        values: 1x400
+      - series: upkeep_server_agent_info{job="upkeep-server", instance="patch01", server="a", agent="web02"}
+        values: 1x400
+      - series: upkeep_server_agent_info{job="upkeep-server", instance="patch01", server="a", agent="web03"}
+        values: 1x400
+      - series: upkeep_server_agent_info{job="upkeep-server", instance="patch01", server="a", agent="web04"}
+        values: 1x400
+      - series: upkeep_server_agent_info{job="upkeep-server", instance="patch01", server="a", agent="web05"}
+        values: 1x400
+      - series: upkeep_agent_info{job="upkeep-agent", instance="web01", server="a", agent="web01"}
+        values: 1x400
+      - series: up{job="upkeep-agent", instance="web01"}
+        values: 1x400
+      - series: upkeep_agent_info{job="upkeep-agent", instance="web03", server="a", agent="web03"}
+        values: 1x6 stale
+      - series: up{job="upkeep-agent", instance="web03"}
+        values: 1x400
+      - series: upkeep_agent_info{job="upkeep-agent", instance="web04", server="a", agent="web04"}
+        values: 1x6 stale
+      - series: up{job="upkeep-agent", instance="web04"}
+        values: 1x6 0x393
+      - series: upkeep_agent_info{job="upkeep-agent", instance="web05", server="a", agent="web05"}
+        values: 1x6 stale
+      - series: up{job="upkeep-agent", instance="web05"}
+        values: 1x6 stale
+    alert_rule_test:
+      - {eval_time: 20m, alertname: UpkeepAgentMetricsMissing, exp_alerts: []}
+      - eval_time: 24h
+        alertname: UpkeepAgentMetricsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, server: a, agent: web02}
+            exp_annotations: &web02missing
+              summary: There are no metrics from the agent web02
+              description: >-
+                It is in the list of the Upkeep server a, but it isn't among the targets of Prometheus's job
+                upkeep-agent, or has given it none in 14 days, so nothing alerts if it is blocked. On web02: sudo
+                systemctl enable --now upkeep-metrics.socket. Prometheus has to scrape port 9138 there as the job
+                upkeep-agent. If the machine is gone for good, take it out of agents in the server's config.
+      - eval_time: 26h
+        alertname: UpkeepAgentMetricsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, server: a, agent: web02}
+            exp_annotations: *web02missing
+          - exp_labels: {severity: warning, server: a, agent: web05}
+            exp_annotations:
+              summary: There are no metrics from the agent web05
+              description: >-
+                It is in the list of the Upkeep server a, but it isn't among the targets of Prometheus's job
+                upkeep-agent, or has given it none in 14 days, so nothing alerts if it is blocked. On web05: sudo
+                systemctl enable --now upkeep-metrics.socket. Prometheus has to scrape port 9138 there as the job
+                upkeep-agent. If the machine is gone for good, take it out of agents in the server's config.
+
+  # Every agent is cut off from the server. A file with the metrics of an old agent, which something else gives
+  # Prometheus, says otherwise: it counts for nothing.
+  - interval: 1m
+    input_series:
+      - series: upkeep_connected{job="node", instance="old01", server="a"}
+        values: 1x20
+      - series: upkeep_connected{job="upkeep-agent", instance="web01", server="a"}
+        values: 0x20
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: UpkeepServerDown
+        exp_alerts:
+          - exp_labels: {severity: critical, server: a}
+            exp_annotations:
+              summary: No agent is connected to the Upkeep server a
+              description: >-
+                Every agent of a has been cut off from it for 10 minutes. Runs that need the lease are deferred
+                meanwhile, as members ask each other through the server. On the server: systemctl status
+                upkeep-server.
 
   # A step with a limit of 10 minutes began at the start.
   - interval: 1m
     input_series:
-      - series: upkeep_step_started_timestamp_seconds{instance="web01", upkeep_job="patch", step="post-check"}
+      - series: upkeep_step_started_timestamp_seconds{job="upkeep-agent", instance="web01", upkeep_job="patch", step="post-check"}
         values: 0x50
-      - series: upkeep_step_limit_seconds{instance="web01", upkeep_job="patch", step="post-check"}
+      - series: upkeep_step_limit_seconds{job="upkeep-agent", instance="web01", upkeep_job="patch", step="post-check"}
         values: 600x50
     alert_rule_test:
       - {eval_time: 41m, alertname: UpkeepStepStuck, exp_alerts: []}
       - eval_time: 42m
         alertname: UpkeepStepStuck
         exp_alerts:
-          - exp_labels: {severity: warning, instance: web01, upkeep_job: patch, step: post-check}
+          - exp_labels: {severity: warning, job: upkeep-agent, instance: web01, upkeep_job: patch, step: post-check}
             exp_annotations:
               summary: Step post-check of patch on web01 has run for 42m 0s
               description: >-
                 That is 30 minutes longer than its timeout and retry allow. The run waits for something that doesn't
                 come, such as room on the disk. On the machine: sudo upkeep status.
 
-  # web01 is blocked from the second minute on.
+  # web01 is blocked at 1 minute, and unblocked at 10. Then it reboots, from 20 to 23, and web02 has never been blocked.
   - interval: 1m
     input_series:
-      - series: upkeep_blocked_since_timestamp_seconds{instance="web01", upkeep_job="patch"}
-        values: _ 60x5
+      - series: upkeep_blocked_since_timestamp_seconds{job="upkeep-agent", instance="web01", upkeep_job="patch"}
+        values: 0 60x8 0x9 stale _x2 0x20
+      - series: upkeep_agent_info{job="upkeep-agent", instance="web01", agent="web01", server="a"}
+        values: 1x19 stale _x2 1x20
+      - series: up{job="upkeep-agent", instance="web01"}
+        values: 1x19 0x2 1x20
+      - series: upkeep_blocked_since_timestamp_seconds{job="upkeep-agent", instance="web02", upkeep_job="patch"}
+        values: 0x40
+      - series: upkeep_agent_info{job="upkeep-agent", instance="web02", agent="web02", server="a"}
+        values: 1x40
+      - series: up{job="upkeep-agent", instance="web02"}
+        values: 1x40
     alert_rule_test:
       - {eval_time: 0m, alertname: UpkeepBlocked, exp_alerts: []}
       - eval_time: 1m
         alertname: UpkeepBlocked
         exp_alerts:
-          - exp_labels: {severity: critical, instance: web01, upkeep_job: patch}
+          - exp_labels: {severity: critical, job: upkeep-agent, instance: web01, upkeep_job: patch}
             exp_annotations:
               summary: patch blocked the agent on web01
-              description: >-
+              description: &blocked >-
                 A step with the lease failed, so the machine may be down or half changed. In a group the agent keeps
                 the lease, and no other member goes down until it is unblocked. On the machine, sudo upkeep status
                 says which run blocked it, and why. Look at the machine, do by hand what is left, and then: sudo
-                upkeep unblock.
+                upkeep unblock. If the agent has stopped or can't be reached, this is what it said last. If the machine is
+                gone for good, take it out of Prometheus's targets: an hour later this ends.
+      - eval_time: 9m
+        alertname: UpkeepBlocked
+        exp_alerts:
+          - exp_labels: {severity: critical, job: upkeep-agent, instance: web01, upkeep_job: patch}
+            exp_annotations:
+              summary: patch blocked the agent on web01
+              description: *blocked
+      - {eval_time: 15m, alertname: UpkeepBlocked, exp_alerts: []}
+      - {eval_time: 21m, alertname: UpkeepBlocked, exp_alerts: []}
+      - {eval_time: 30m, alertname: UpkeepBlocked, exp_alerts: []}
 
-  # Schedule lb-nightly is blocked from the second minute to the third, when a success ends it.
+  # Two jobs blocked web01, and patch was unblocked before the machine went off at 20 minutes: k3s still has it blocked.
   - interval: 1m
     input_series:
-      - series: upkeep_schedule_blocked_since_timestamp_seconds{instance="patch01", server="a", schedule="lb-nightly", upkeep_job="patch", agent="lb02"}
-        values: _ 60 60 stale
+      - series: upkeep_blocked_since_timestamp_seconds{job="upkeep-agent", instance="web01", upkeep_job="patch"}
+        values: 60x9 0x9 stale
+      - series: upkeep_blocked_since_timestamp_seconds{job="upkeep-agent", instance="web01", upkeep_job="k3s"}
+        values: 60x19 stale
+      - series: upkeep_agent_info{job="upkeep-agent", instance="web01", agent="web01", server="a"}
+        values: 1x19 stale
+      - series: up{job="upkeep-agent", instance="web01"}
+        values: 1x19 0x100
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: UpkeepBlocked
+        exp_alerts:
+          - exp_labels: {severity: critical, job: upkeep-agent, instance: web01, upkeep_job: patch}
+            exp_annotations:
+              summary: patch blocked the agent on web01
+              description: *blocked
+          - exp_labels: {severity: critical, job: upkeep-agent, instance: web01, upkeep_job: k3s}
+            exp_annotations:
+              summary: k3s blocked the agent on web01
+              description: *blocked
+      - eval_time: 15m
+        alertname: UpkeepBlocked
+        exp_alerts:
+          - exp_labels: {severity: critical, job: upkeep-agent, instance: web01, upkeep_job: k3s}
+            exp_annotations:
+              summary: k3s blocked the agent on web01
+              description: *blocked
+      - eval_time: 60m
+        alertname: UpkeepBlocked
+        exp_alerts:
+          - exp_labels: {severity: critical, job: upkeep-agent, instance: web01, upkeep_job: k3s}
+            exp_annotations:
+              summary: k3s blocked the agent on web01
+              description: *blocked
+
+  # web01 is off for two days while it is blocked, and comes back unblocked.
+  - interval: 10m
+    input_series:
+      - series: upkeep_blocked_since_timestamp_seconds{job="upkeep-agent", instance="web01", upkeep_job="patch"}
+        values: 60x3 stale _x286 0x20
+      - series: upkeep_agent_info{job="upkeep-agent", instance="web01", agent="web01", server="a"}
+        values: 1x3 stale _x286 1x20
+      - series: up{job="upkeep-agent", instance="web01"}
+        values: 1x3 0x286 1x20
+    alert_rule_test:
+      - eval_time: 12h
+        alertname: UpkeepBlocked
+        exp_alerts:
+          - exp_labels: {severity: critical, job: upkeep-agent, instance: web01, upkeep_job: patch}
+            exp_annotations:
+              summary: patch blocked the agent on web01
+              description: *blocked
+      - eval_time: 47h
+        alertname: UpkeepBlocked
+        exp_alerts:
+          - exp_labels: {severity: critical, job: upkeep-agent, instance: web01, upkeep_job: patch}
+            exp_annotations:
+              summary: patch blocked the agent on web01
+              description: *blocked
+      - {eval_time: 49h, alertname: UpkeepBlocked, exp_alerts: []}
+
+  # The agent on web01 stops while it is blocked, and its machine goes on: what it said last counts. web02's stops unblocked.
+  - interval: 1m
+    input_series:
+      - series: upkeep_blocked_since_timestamp_seconds{job="upkeep-agent", instance="web01", upkeep_job="patch"}
+        values: 60x9 stale
+      - series: upkeep_agent_info{job="upkeep-agent", instance="web01", agent="web01", server="a"}
+        values: 1x9 stale
+      - series: up{job="upkeep-agent", instance="web01"}
+        values: 1x70
+      - series: upkeep_blocked_since_timestamp_seconds{job="upkeep-agent", instance="web02", upkeep_job="patch"}
+        values: 0x9 stale
+      - series: upkeep_agent_info{job="upkeep-agent", instance="web02", agent="web02", server="a"}
+        values: 1x9 stale
+      - series: up{job="upkeep-agent", instance="web02"}
+        values: 1x70
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: UpkeepBlocked
+        exp_alerts:
+          - exp_labels: {severity: critical, job: upkeep-agent, instance: web01, upkeep_job: patch}
+            exp_annotations:
+              summary: patch blocked the agent on web01
+              description: *blocked
+
+  # web01 leaves Prometheus's targets while it is blocked, and comes back as web09.
+  - interval: 1m
+    input_series:
+      - series: upkeep_blocked_since_timestamp_seconds{job="upkeep-agent", instance="web01", upkeep_job="patch"}
+        values: 60x9 stale
+      - series: upkeep_agent_info{job="upkeep-agent", instance="web01", agent="web01", server="a"}
+        values: 1x9 stale
+      - series: up{job="upkeep-agent", instance="web01"}
+        values: 1x9 stale
+      - series: upkeep_blocked_since_timestamp_seconds{job="upkeep-agent", instance="web09", upkeep_job="patch"}
+        values: _x9 60x300
+      - series: upkeep_agent_info{job="upkeep-agent", instance="web09", agent="web09", server="a"}
+        values: _x9 1x300
+      - series: up{job="upkeep-agent", instance="web09"}
+        values: _x9 1x300
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: UpkeepBlocked
+        exp_alerts:
+          - exp_labels: {severity: critical, job: upkeep-agent, instance: web01, upkeep_job: patch}
+            exp_annotations:
+              summary: patch blocked the agent on web01
+              description: *blocked
+          - exp_labels: {severity: critical, job: upkeep-agent, instance: web09, upkeep_job: patch}
+            exp_annotations:
+              summary: patch blocked the agent on web09
+              description: *blocked
+      - eval_time: 3h
+        alertname: UpkeepBlocked
+        exp_alerts:
+          - exp_labels: {severity: critical, job: upkeep-agent, instance: web09, upkeep_job: patch}
+            exp_annotations:
+              summary: patch blocked the agent on web09
+              description: *blocked
+
+  # Job patch leaves the config of web01 when somebody has unblocked it: then the agent says nothing of it any more.
+  - interval: 1m
+    input_series:
+      - series: upkeep_blocked_since_timestamp_seconds{job="upkeep-agent", instance="web01", upkeep_job="patch"}
+        values: 60x9 stale
+      - series: upkeep_agent_info{job="upkeep-agent", instance="web01", agent="web01", server="a"}
+        values: 1x40
+      - series: up{job="upkeep-agent", instance="web01"}
+        values: 1x40
+    alert_rule_test:
+      - {eval_time: 11m, alertname: UpkeepBlocked, exp_alerts: []}
+      - {eval_time: 30m, alertname: UpkeepBlocked, exp_alerts: []}
+
+  # patch isn't in web01's config any more. Somebody unblocks it at 12 minutes, which the agent says, and the machine is off
+  # from 13 on.
+  - interval: 1m
+    input_series:
+      - series: upkeep_blocked_since_timestamp_seconds{job="upkeep-agent", instance="web01", upkeep_job="patch"}
+        values: 60x11 0 stale
+      - series: upkeep_agent_info{job="upkeep-agent", instance="web01", agent="web01", server="a"}
+        values: 1x12 stale
+      - series: up{job="upkeep-agent", instance="web01"}
+        values: 1x12 0x60
+    alert_rule_test:
+      - {eval_time: 14m, alertname: UpkeepBlocked, exp_alerts: []}
+      - {eval_time: 60m, alertname: UpkeepBlocked, exp_alerts: []}
+
+  # Job patch leaves web01's config while it blocks the agent, and the machine is off a day later: patch doesn't alert
+  # again. k3s does, which blocks it by then, though the agent has become another version since. web02's only job is new
+  # when it blocks the agent, and the machine is off at once.
+  - interval: 1m
+    input_series:
+      - series: upkeep_blocked_since_timestamp_seconds{job="upkeep-agent", instance="web01", upkeep_job="patch"}
+        values: 60x9 stale
+      - series: upkeep_blocked_since_timestamp_seconds{job="upkeep-agent", instance="web01", upkeep_job="k3s"}
+        values: 0x1400 84000x49 stale
+      - series: upkeep_agent_info{job="upkeep-agent", instance="web01", agent="web01", server="a", version="1"}
+        values: 1x700 stale
+      - series: upkeep_agent_info{job="upkeep-agent", instance="web01", agent="web01", server="a", version="2"}
+        values: _x701 1x749 stale
+      - series: up{job="upkeep-agent", instance="web01"}
+        values: 1x1450 0x60
+      - series: upkeep_blocked_since_timestamp_seconds{job="upkeep-agent", instance="web02", upkeep_job="patch"}
+        values: _x1441 86460x1 stale
+      - series: upkeep_agent_info{job="upkeep-agent", instance="web02", agent="web02", server="a", version="2"}
+        values: 1x1442 stale
+      - series: up{job="upkeep-agent", instance="web02"}
+        values: 1x1442 0x60
+    alert_rule_test:
+      - {eval_time: 1400m, alertname: UpkeepBlocked, exp_alerts: []}
+      - eval_time: 1460m
+        alertname: UpkeepBlocked
+        exp_alerts:
+          - exp_labels: {severity: critical, job: upkeep-agent, instance: web01, upkeep_job: k3s}
+            exp_annotations:
+              summary: k3s blocked the agent on web01
+              description: *blocked
+          - exp_labels: {severity: critical, job: upkeep-agent, instance: web02, upkeep_job: patch}
+            exp_annotations:
+              summary: patch blocked the agent on web02
+              description: *blocked
+
+  # Prometheus itself is away from 20 to 40 minutes. web01 was unblocked at 10, and web02 is blocked.
+  - interval: 1m
+    input_series:
+      - series: upkeep_blocked_since_timestamp_seconds{job="upkeep-agent", instance="web01", upkeep_job="patch"}
+        values: 60x9 0x9 _x20 0x20
+      - series: upkeep_agent_info{job="upkeep-agent", instance="web01", agent="web01", server="a"}
+        values: 1x19 _x20 1x20
+      - series: up{job="upkeep-agent", instance="web01"}
+        values: 1x19 _x20 1x20
+      - series: upkeep_blocked_since_timestamp_seconds{job="upkeep-agent", instance="web02", upkeep_job="patch"}
+        values: 60x19 _x20 60x20
+      - series: upkeep_agent_info{job="upkeep-agent", instance="web02", agent="web02", server="a"}
+        values: 1x19 _x20 1x20
+      - series: up{job="upkeep-agent", instance="web02"}
+        values: 1x19 _x20 1x20
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: UpkeepBlocked
+        exp_alerts:
+          - exp_labels: {severity: critical, job: upkeep-agent, instance: web02, upkeep_job: patch}
+            exp_annotations:
+              summary: patch blocked the agent on web02
+              description: *blocked
+      - eval_time: 50m
+        alertname: UpkeepBlocked
+        exp_alerts:
+          - exp_labels: {severity: critical, job: upkeep-agent, instance: web02, upkeep_job: patch}
+            exp_annotations:
+              summary: patch blocked the agent on web02
+              description: *blocked
+
+  # Schedule lb-nightly is blocked from 1 minute to 3, when a success on lb02 ends it. The server is down from 10 minutes on.
+  - interval: 1m
+    input_series:
+      - series: upkeep_schedule_blocked_since_timestamp_seconds{job="upkeep-server", instance="patch01", server="a", schedule="lb-nightly", upkeep_job="patch", agent="lb02"}
+        values: 0 60 60 0x6 stale
+      - series: upkeep_schedule_blocked_since_timestamp_seconds{job="upkeep-server", instance="patch01", server="a", schedule="lb-nightly", upkeep_job="patch", agent="lb01"}
+        values: 0x9 stale
+      - series: upkeep_server_info{job="upkeep-server", instance="patch01", server="a"}
+        values: 1x9 stale
+      - series: up{job="upkeep-server", instance="patch01"}
+        values: 1x9 0x60
     alert_rule_test:
       - {eval_time: 0m, alertname: UpkeepScheduleBlocked, exp_alerts: []}
       - eval_time: 1m
         alertname: UpkeepScheduleBlocked
         exp_alerts:
-          - exp_labels: {severity: warning, instance: patch01, server: a, schedule: lb-nightly, upkeep_job: patch, agent: lb02}
+          - exp_labels: {severity: warning, job: upkeep-server, instance: patch01, server: a, schedule: lb-nightly, upkeep_job: patch, agent: lb02}
             exp_annotations:
               summary: "Schedule lb-nightly is blocked: patch failed on lb02"
-              description: >-
+              description: &scheduleblocked >-
                 The schedule starts no run until patch succeeds on each agent that it failed on, or someone resumes it
                 anyway. upkeepctl schedules says in which run, and why. Repair what failed, then run the job there:
                 upkeepctl run lb02 patch --reason TEXT. Or, if the next agent may go on anyway: upkeepctl schedule
-                resume lb-nightly --anyway --reason TEXT.
+                resume lb-nightly --anyway --reason TEXT. If the server has stopped or can't be reached, this is what it
+                said last. If its machine is gone for good, take it out of Prometheus's targets: an hour later this ends.
       - {eval_time: 4m, alertname: UpkeepScheduleBlocked, exp_alerts: []}
+      - {eval_time: 30m, alertname: UpkeepScheduleBlocked, exp_alerts: []}
+
+  # The same schedule is taken away while it is blocked, and the server is down from 30 minutes on.
+  - interval: 1m
+    input_series:
+      - series: upkeep_schedule_blocked_since_timestamp_seconds{job="upkeep-server", instance="patch01", server="a", schedule="lb-nightly", upkeep_job="patch", agent="lb02"}
+        values: 60x9 stale
+      - series: upkeep_server_info{job="upkeep-server", instance="patch01", server="a"}
+        values: 1x30 stale
+      - series: up{job="upkeep-server", instance="patch01"}
+        values: 1x30 0x30
+    alert_rule_test:
+      - {eval_time: 11m, alertname: UpkeepScheduleBlocked, exp_alerts: []}
+      - {eval_time: 30m, alertname: UpkeepScheduleBlocked, exp_alerts: []}
+      - {eval_time: 50m, alertname: UpkeepScheduleBlocked, exp_alerts: []}
+
+  # The same schedule is blocked when the server goes down.
+  - interval: 1m
+    input_series:
+      - series: upkeep_schedule_blocked_since_timestamp_seconds{job="upkeep-server", instance="patch01", server="a", schedule="lb-nightly", upkeep_job="patch", agent="lb02"}
+        values: 60x9 stale
+      - series: upkeep_schedule_blocked_since_timestamp_seconds{job="upkeep-server", instance="patch01", server="a", schedule="lb-nightly", upkeep_job="patch", agent="lb01"}
+        values: 0x9 stale
+      - series: upkeep_server_info{job="upkeep-server", instance="patch01", server="a"}
+        values: 1x9 stale
+      - series: up{job="upkeep-server", instance="patch01"}
+        values: 1x9 0x60
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: UpkeepScheduleBlocked
+        exp_alerts:
+          - exp_labels: {severity: warning, job: upkeep-server, instance: patch01, server: a, schedule: lb-nightly, upkeep_job: patch, agent: lb02}
+            exp_annotations:
+              summary: "Schedule lb-nightly is blocked: patch failed on lb02"
+              description: *scheduleblocked
+
+  # The server moves to another machine while the schedule is blocked, and there it is repaired.
+  - interval: 1m
+    input_series:
+      - series: upkeep_schedule_blocked_since_timestamp_seconds{job="upkeep-server", instance="patch01", server="a", schedule="lb-nightly", upkeep_job="patch", agent="lb02"}
+        values: 60x9 stale
+      - series: upkeep_server_info{job="upkeep-server", instance="patch01", server="a"}
+        values: 1x9 stale
+      - series: up{job="upkeep-server", instance="patch01"}
+        values: 1x9 0x60
+      - series: upkeep_schedule_blocked_since_timestamp_seconds{job="upkeep-server", instance="patch02", server="a", schedule="lb-nightly", upkeep_job="patch", agent="lb02"}
+        values: _x20 60x9 0x40
+      - series: upkeep_server_info{job="upkeep-server", instance="patch02", server="a"}
+        values: _x20 1x50
+      - series: up{job="upkeep-server", instance="patch02"}
+        values: _x20 1x50
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: UpkeepScheduleBlocked
+        exp_alerts:
+          - exp_labels: {severity: warning, job: upkeep-server, instance: patch01, server: a, schedule: lb-nightly, upkeep_job: patch, agent: lb02}
+            exp_annotations:
+              summary: "Schedule lb-nightly is blocked: patch failed on lb02"
+              description: *scheduleblocked
+      - eval_time: 25m
+        alertname: UpkeepScheduleBlocked
+        exp_alerts:
+          - exp_labels: {severity: warning, job: upkeep-server, instance: patch02, server: a, schedule: lb-nightly, upkeep_job: patch, agent: lb02}
+            exp_annotations:
+              summary: "Schedule lb-nightly is blocked: patch failed on lb02"
+              description: *scheduleblocked
+      - {eval_time: 35m, alertname: UpkeepScheduleBlocked, exp_alerts: []}
+
+  # web01 is off for 5 minutes while one of its certificates is about to expire: that doesn't end the alert.
+  - interval: 1m
+    input_series:
+      - series: upkeep_certificate_expiry_timestamp_seconds{job="upkeep-agent", instance="web01", use="lease"}
+        values: 86400x9 stale _x4 86400x5 2592000000x40
+    alert_rule_test:
+      - eval_time: 13m
+        alertname: UpkeepCertificateExpires
+        exp_alerts:
+          - exp_labels: {severity: warning, job: upkeep-agent, instance: web01, use: lease}
+            exp_annotations:
+              summary: The lease certificate of web01 expires in 23h 51m 0s
+              description: >-
+                It should have been renewed at 60 days left. Renew it as the machine's files were set up, and restart
+                the agent, which reads its certificates when it starts. sudo upkeep-agent check-config says which file
+                it is.
+      - {eval_time: 40m, alertname: UpkeepCertificateExpires, exp_alerts: []}
 
   # patch last succeeded at the start, k3s never has, and daily succeeds every day.
   - interval: 1d
     input_series:
-      - series: upkeep_job_known_since_timestamp_seconds{instance="web01", upkeep_job="patch"}
+      - series: upkeep_job_known_since_timestamp_seconds{job="upkeep-agent", instance="web01", upkeep_job="patch"}
         values: 0x20
-      - series: upkeep_job_last_success_timestamp_seconds{instance="web01", upkeep_job="patch"}
+      - series: upkeep_job_last_success_timestamp_seconds{job="upkeep-agent", instance="web01", upkeep_job="patch"}
         values: 0x20
-      - series: upkeep_job_known_since_timestamp_seconds{instance="web01", upkeep_job="k3s"}
+      - series: upkeep_job_known_since_timestamp_seconds{job="upkeep-agent", instance="web01", upkeep_job="k3s"}
         values: 86400x20
-      - series: upkeep_job_known_since_timestamp_seconds{instance="web01", upkeep_job="daily"}
+      - series: upkeep_job_known_since_timestamp_seconds{job="upkeep-agent", instance="web01", upkeep_job="daily"}
         values: 0x20
-      - series: upkeep_job_last_success_timestamp_seconds{instance="web01", upkeep_job="daily"}
+      - series: upkeep_job_last_success_timestamp_seconds{job="upkeep-agent", instance="web01", upkeep_job="daily"}
         values: 0+86400x20
     alert_rule_test:
       - {eval_time: 14d, alertname: UpkeepNoSuccess, exp_alerts: []}
       - eval_time: 15d
         alertname: UpkeepNoSuccess
         exp_alerts:
-          - exp_labels: {severity: warning, instance: web01, upkeep_job: patch}
+          - exp_labels: {severity: warning, job: upkeep-agent, instance: web01, upkeep_job: patch}
             exp_annotations:
               summary: patch hasn't succeeded on web01 for 15d 0h 0m 0s
               description: &nosuccess >-
@@ -211,11 +727,11 @@ tests:
       - eval_time: 16d
         alertname: UpkeepNoSuccess
         exp_alerts:
-          - exp_labels: {severity: warning, instance: web01, upkeep_job: patch}
+          - exp_labels: {severity: warning, job: upkeep-agent, instance: web01, upkeep_job: patch}
             exp_annotations:
               summary: patch hasn't succeeded on web01 for 16d 0h 0m 0s
               description: *nosuccess
-          - exp_labels: {severity: warning, instance: web01, upkeep_job: k3s}
+          - exp_labels: {severity: warning, job: upkeep-agent, instance: web01, upkeep_job: k3s}
             exp_annotations:
               summary: k3s hasn't succeeded on web01 for 15d 0h 0m 0s
               description: *nosuccess
@@ -223,19 +739,19 @@ tests:
   # web's members of server a disagree. db's agree, a single has no group, and web of server b is another group.
   - interval: 1m
     input_series:
-      - series: upkeep_agent_info{instance="web02", agent="web02", server="a", group="web", block="bbb"}
+      - series: upkeep_agent_info{job="upkeep-agent", instance="web02", agent="web02", server="a", group="web", block="bbb"}
         values: 1x20
-      - series: upkeep_agent_info{instance="web01", agent="web01", server="a", group="web", block="aaa"}
+      - series: upkeep_agent_info{job="upkeep-agent", instance="web01", agent="web01", server="a", group="web", block="aaa"}
         values: 1x20
-      - series: upkeep_agent_info{instance="web03", agent="web03", server="a", group="web", block="aaa"}
+      - series: upkeep_agent_info{job="upkeep-agent", instance="web03", agent="web03", server="a", group="web", block="aaa"}
         values: 1x20
-      - series: upkeep_agent_info{instance="db01", agent="db01", server="a", group="db", block="ccc"}
+      - series: upkeep_agent_info{job="upkeep-agent", instance="db01", agent="db01", server="a", group="db", block="ccc"}
         values: 1x20
-      - series: upkeep_agent_info{instance="db02", agent="db02", server="a", group="db", block="ccc"}
+      - series: upkeep_agent_info{job="upkeep-agent", instance="db02", agent="db02", server="a", group="db", block="ccc"}
         values: 1x20
-      - series: upkeep_agent_info{instance="app01", agent="app01", server="a", group="", block=""}
+      - series: upkeep_agent_info{job="upkeep-agent", instance="app01", agent="app01", server="a", group="", block=""}
         values: 1x20
-      - series: upkeep_agent_info{instance="web11", agent="web11", server="b", group="web", block="ddd"}
+      - series: upkeep_agent_info{job="upkeep-agent", instance="web11", agent="web11", server="b", group="web", block="ddd"}
         values: 1x20
     alert_rule_test:
       - {eval_time: 14m, alertname: UpkeepMembersDisagree, exp_alerts: []}
@@ -253,21 +769,21 @@ tests:
   # web01 has had the lease since the start, and web02 has noted it since then.
   - interval: 10m
     input_series:
-      - series: upkeep_lease_since_timestamp_seconds{instance="web01", group="web", upkeep_job="lease"}
+      - series: upkeep_lease_since_timestamp_seconds{job="upkeep-agent", instance="web01", group="web", upkeep_job="lease"}
         values: 0x30
-      - series: upkeep_agent_info{instance="web01", agent="web01", server="a", group="web", block="aaa"}
+      - series: upkeep_agent_info{job="upkeep-agent", instance="web01", agent="web01", server="a", group="web", block="aaa"}
         values: 1x30
-      - series: upkeep_lease_noted_since_timestamp_seconds{instance="web02", group="web", member="web01"}
+      - series: upkeep_lease_noted_since_timestamp_seconds{job="upkeep-agent", instance="web02", group="web", member="web01"}
         values: 0x30
       # web03 was left in no group meanwhile.
-      - series: upkeep_lease_noted_since_timestamp_seconds{instance="web03", member="web01"}
+      - series: upkeep_lease_noted_since_timestamp_seconds{job="upkeep-agent", instance="web03", member="web01"}
         values: 0x30
     alert_rule_test:
       - {eval_time: 4h10m, alertname: UpkeepLeaseHeldLong, exp_alerts: []}
       - eval_time: 4h11m
         alertname: UpkeepLeaseHeldLong
         exp_alerts:
-          - exp_labels: {severity: warning, instance: web01, group: web, upkeep_job: lease}
+          - exp_labels: {severity: warning, job: upkeep-agent, instance: web01, group: web, upkeep_job: lease}
             exp_annotations:
               summary: web01 has had the lease of web for 4h 11m 0s
               description: >-
@@ -280,9 +796,9 @@ tests:
   # since a minute later. An alert for db01's lease, with the longer wait.
   - interval: 10m
     input_series:
-      - series: upkeep_lease_noted_since_timestamp_seconds{instance="db02", group="db", member="db01"}
+      - series: upkeep_lease_noted_since_timestamp_seconds{job="upkeep-agent", instance="db02", group="db", member="db01"}
         values: 0x30
-      - series: upkeep_lease_noted_since_timestamp_seconds{instance="db03", group="db", member="db01"}
+      - series: upkeep_lease_noted_since_timestamp_seconds{job="upkeep-agent", instance="db03", group="db", member="db01"}
         values: 60x30
     alert_rule_test:
       - {eval_time: 4h10m, alertname: UpkeepLeaseNotedLong, exp_alerts: []}
@@ -302,7 +818,7 @@ tests:
   # db02 was left in no group while it had noted the lease of db01, which is off.
   - interval: 10m
     input_series:
-      - series: upkeep_lease_noted_since_timestamp_seconds{instance="db02", member="db01"}
+      - series: upkeep_lease_noted_since_timestamp_seconds{job="upkeep-agent", instance="db02", member="db01"}
         values: 0x30
     alert_rule_test:
       - eval_time: 4h11m
@@ -322,27 +838,27 @@ tests:
   # port's on patch01 15 days after, which is in time until 14 days are left; web01's CA's 182 days after, in time until 180.
   - interval: 1d
     input_series:
-      - series: upkeep_certificate_expiry_timestamp_seconds{instance="patch01", use="people"}
+      - series: upkeep_certificate_expiry_timestamp_seconds{job="upkeep-server", instance="patch01", use="people"}
         values: 1296000x5
-      - series: upkeep_certificate_expiry_timestamp_seconds{instance="web01", use="connection"}
+      - series: upkeep_certificate_expiry_timestamp_seconds{job="upkeep-agent", instance="web01", use="connection"}
         values: 2678400x5
-      - series: upkeep_certificate_expiry_timestamp_seconds{instance="web01", use="ca"}
+      - series: upkeep_certificate_expiry_timestamp_seconds{job="upkeep-agent", instance="web01", use="ca"}
         values: 15724800x5
-      - series: upkeep_certificate_expiry_timestamp_seconds{instance="patch01", use="server"}
+      - series: upkeep_certificate_expiry_timestamp_seconds{job="upkeep-server", instance="patch01", use="server"}
         values: 2764800x5
     alert_rule_test:
       - {eval_time: 1d, alertname: UpkeepCertificateExpires, exp_alerts: []}
       - eval_time: 2d
         alertname: UpkeepCertificateExpires
         exp_alerts:
-          - exp_labels: {severity: warning, instance: patch01, use: people}
+          - exp_labels: {severity: warning, job: upkeep-server, instance: patch01, use: people}
             exp_annotations:
               summary: The people certificate of patch01 expires in 13d 0h 0m 0s
               description: >-
                 This is the certificate that browsers see on the Upkeep server's people port, people.tls in its
                 server.yaml. Renew it as it was set up: the server reads it again within a minute of a change, without
                 a restart. If this stays, the server's log says why it didn't take the new one.
-          - exp_labels: {severity: warning, instance: web01, use: connection}
+          - exp_labels: {severity: warning, job: upkeep-agent, instance: web01, use: connection}
             exp_annotations:
               summary: The connection certificate of web01 expires in 29d 0h 0m 0s
               description: >-
@@ -352,28 +868,28 @@ tests:
       - eval_time: 3d
         alertname: UpkeepCertificateExpires
         exp_alerts:
-          - exp_labels: {severity: warning, instance: patch01, use: people}
+          - exp_labels: {severity: warning, job: upkeep-server, instance: patch01, use: people}
             exp_annotations:
               summary: The people certificate of patch01 expires in 12d 0h 0m 0s
               description: >-
                 This is the certificate that browsers see on the Upkeep server's people port, people.tls in its
                 server.yaml. Renew it as it was set up: the server reads it again within a minute of a change, without
                 a restart. If this stays, the server's log says why it didn't take the new one.
-          - exp_labels: {severity: warning, instance: web01, use: connection}
+          - exp_labels: {severity: warning, job: upkeep-agent, instance: web01, use: connection}
             exp_annotations:
               summary: The connection certificate of web01 expires in 28d 0h 0m 0s
               description: >-
                 It should have been renewed at 60 days left. Renew it as the machine's files were set up, and restart
                 the agent, which reads its certificates when it starts. sudo upkeep-agent check-config says which file
                 it is.
-          - exp_labels: {severity: warning, instance: patch01, use: server}
+          - exp_labels: {severity: warning, job: upkeep-server, instance: patch01, use: server}
             exp_annotations:
               summary: The server certificate of patch01 expires in 29d 0h 0m 0s
               description: >-
                 This is the Upkeep server's certificate. Renew it as the server's files were set up, and restart
                 upkeep-server, which reads it when it starts. sudo upkeep-server certificates says which file it is,
                 and until when it is good.
-          - exp_labels: {severity: warning, instance: web01, use: ca}
+          - exp_labels: {severity: warning, job: upkeep-agent, instance: web01, use: ca}
             exp_annotations:
               summary: The ca certificate of web01 expires in 179d 0h 0m 0s
               description: >-

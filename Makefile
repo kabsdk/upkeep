@@ -74,7 +74,7 @@ packages-test:
 trial: packages
 	bash test/trial/run.sh
 
-# The alerts in monitoring/alerts.yml, with promtool in a container: the agent's metrics as node_exporter reads them,
+# The alerts in monitoring/alerts.yml, with promtool in a container: the metrics as Prometheus gets them,
 # and each alert fires when it should and not before.
 alerts-test:
 	bash test/monitoring/run.sh

@@ -1,0 +1,19 @@
+[Unit]
+Description=Upkeep agent's metrics for Prometheus: the port
+
+[Socket]
+# The agent's directory, if it hasn't run yet: the service has it bound in place when it starts, and wouldn't see a new one.
+ExecStartPre=/usr/bin/install -d -o root -g upkeep-metrics -m 0750 /run/upkeep-metrics
+# This machine only. For Prometheus on another one: sudo systemctl edit upkeep-metrics.socket, and there [Socket], an empty
+# ListenStream= to take this one away, and yours. The metrics are neither secret nor encrypted, and a firewall has to say
+# who gets them. IPAddressDeny=any and IPAddressAllow= say it too, but systemd leaves them out where the kernel can't do it.
+ListenStream=127.0.0.1:9138
+# Also an address that the machine doesn't have yet, as during its boot.
+FreeBind=yes
+# What waits in the kernel for a slow client counts as the service's memory, also a while after its connection was ended. Without
+# a limit that is megabytes for each.
+SendBuffer=16K
+ReceiveBuffer=16K
+
+[Install]
+WantedBy=sockets.target

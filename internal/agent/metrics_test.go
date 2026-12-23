@@ -2,15 +2,17 @@ package agent
 
 import (
 	"bytes"
+	"errors"
 	"log/slog"
 	"os"
+	"os/user"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
-	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/jobs"
 	"github.com/kabsdk/upkeep/internal/lease"
 	"github.com/kabsdk/upkeep/internal/runner"
@@ -48,8 +50,9 @@ upkeep_agent_info{agent="web01.example.com",version="0.8.0",server="upkeep.examp
 # HELP upkeep_agent_written_timestamp_seconds When the agent wrote this file. It writes it every 30 seconds.
 # TYPE upkeep_agent_written_timestamp_seconds gauge
 upkeep_agent_written_timestamp_seconds 1797588000.5
-# HELP upkeep_blocked_since_timestamp_seconds Since when a run of the job has blocked the agent, while it does.
+# HELP upkeep_blocked_since_timestamp_seconds Since when a run of the job has blocked the agent, or 0 while none does.
 # TYPE upkeep_blocked_since_timestamp_seconds gauge
+upkeep_blocked_since_timestamp_seconds{upkeep_job="k3s"} 0
 upkeep_blocked_since_timestamp_seconds{upkeep_job="patch"} 1797584400.5
 # HELP upkeep_job_last_success_timestamp_seconds When the job's last run that succeeded, or had nothing to do, ended.
 # TYPE upkeep_job_last_success_timestamp_seconds gauge
@@ -98,6 +101,20 @@ upkeep_certificate_expiry_timestamp_seconds{use="lease"} 1829124000.5
 	}
 }
 
+// A job that blocked the agent and is in its config no more is said to be unblocked, once it is.
+func TestMetricsOfAGoneBlock(t *testing.T) {
+	m := sampleMetrics()
+	g := m.gauges()
+	g.Jobs = nil
+	m.gauges = func() jobs.Gauges { return g }
+	for _, since := range []string{"1797584400.5", "0"} {
+		if want := `upkeep_blocked_since_timestamp_seconds{upkeep_job="patch"} ` + since + "\n"; !strings.Contains(string(m.render()), want) {
+			t.Errorf("no %q in\n%s", want, m.render())
+		}
+		g.Blocked = nil
+	}
+}
+
 // A single that is idle, not connected and has no certificates yet says only what is so.
 func TestMetricsOfAnIdleSingle(t *testing.T) {
 	m := &metrics{now: func() time.Time { return at }, gauges: func() jobs.Gauges { return jobs.Gauges{} },
@@ -119,218 +136,71 @@ func TestMetricsOfAnIdleSingle(t *testing.T) {
 	}
 }
 
-// testFiles checks files as the agent does, below dir, with this test's user in root's place.
-func testFiles(dir string) agentconfig.Files {
-	return agentconfig.Files{FS: agentconfig.OS, Owner: uint32(os.Getuid()), Top: dir}
-}
-
-func TestWriteTextfile(t *testing.T) {
-	defer syscall.Umask(syscall.Umask(0o077)) // as the agent's
-	top := t.TempDir()
-	dir := filepath.Join(top, "textfile")
-	path := filepath.Join(dir, "upkeep.prom")
-	f := testFiles(top)
-	mode := func(p string) os.FileMode {
-		t.Helper()
-		fi, err := os.Lstat(p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return fi.Mode()
-	}
-	content := func() string {
-		t.Helper()
-		b, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(b)
-	}
-
-	if err := writeTextfile(f, path, []byte("a 1\n")); err == nil || !strings.Contains(err.Error(), "textfile") {
-		t.Errorf("without its directory: %v", err)
-	}
-
-	// Nobody but its owner may write to node_exporter's directory: others could put their own file in the agent's place.
-	if err := os.Mkdir(dir, 0o777); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(dir, 0o777); err != nil {
-		t.Fatal(err)
-	}
-	if err := writeTextfile(f, path, []byte("a 1\n")); err == nil || !strings.Contains(err.Error(), "writable by") {
-		t.Errorf("in a directory that others may write to: %v", err)
-	}
-	if err := os.Chmod(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := writeTextfile(f, path, []byte("a 1\n")); err != nil || content() != "a 1\n" || mode(path) != 0o644 {
-		t.Errorf("first: %v, %q, %s", err, content(), mode(path))
-	}
-
-	// A link where the file or the agent's new file goes is replaced, and what it points to is left alone.
-	target := filepath.Join(top, "shadow")
-	if err := os.WriteFile(target, []byte("secret"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for _, link := range []string{path, filepath.Join(dir, ".upkeep.prom.new")} {
-		os.Remove(link)
-		if err := os.Symlink(target, link); err != nil {
-			t.Fatal(err)
-		}
-		if err := writeTextfile(f, path, []byte("b 2\n")); err != nil || content() != "b 2\n" || mode(path) != 0o644 {
-			t.Errorf("with a link at %s: %v, %q, %s", link, err, content(), mode(path))
-		}
-		if b, err := os.ReadFile(target); err != nil || string(b) != "secret" || mode(target) != 0o600 {
-			t.Errorf("with a link at %s, its target: %q, %v", link, b, err)
-		}
-	}
-	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
-		t.Errorf("left in the directory: %v, %v", entries, err)
-	}
-
-	// A directory above it that others may write to could lead anywhere: the agent doesn't write then.
-	if err := os.Chmod(top, 0o777); err != nil {
-		t.Fatal(err)
-	}
-	err := writeTextfile(f, path, []byte("c 3\n"))
-	if err == nil || !strings.Contains(err.Error(), "writable by") || content() != "b 2\n" {
-		t.Errorf("under a directory that others may write to: %v, %q", err, content())
-	}
-	os.Chmod(top, 0o700)
-
-	// The directory may be a link that root made.
-	other := filepath.Join(top, "elsewhere")
-	if err := os.Mkdir(other, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(other, filepath.Join(top, "linked")); err != nil {
-		t.Fatal(err)
-	}
-	if err := writeTextfile(f, filepath.Join(top, "linked", "upkeep.prom"), []byte("d 4\n")); err != nil {
-		t.Errorf("through a link: %v", err)
-	} else if b, err := os.ReadFile(filepath.Join(other, "upkeep.prom")); err != nil || string(b) != "d 4\n" {
-		t.Errorf("through a link: %q, %v", b, err)
-	}
-
-	// The file's place is a directory.
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(path, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := writeTextfile(f, path, []byte("e 5\n")); err == nil {
-		t.Error("over a directory: no error")
-	}
-	if _, err := os.Lstat(filepath.Join(dir, ".upkeep.prom.new")); err == nil {
-		t.Error("the new file is left behind")
-	}
-}
-
-// The walk to the directory never follows a link, though MetricsDir allowed one: it may have been put there since.
-func TestOpenNoLinks(t *testing.T) {
-	top := t.TempDir()
-	if err := os.Mkdir(filepath.Join(top, "real"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(filepath.Join(top, "real"), filepath.Join(top, "link")); err != nil {
-		t.Fatal(err)
-	}
-	d, err := openNoLinks(filepath.Join(top, "real"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	syscall.Close(d)
-	for _, p := range []string{filepath.Join(top, "link"), filepath.Join(top, "link", ".")} {
-		if _, err := openNoLinks(p); err == nil || !strings.Contains(err.Error(), "isn't a directory any more") {
-			t.Errorf("%s: %v", p, err)
-		}
-	}
-}
-
-// When the config names another file, or none, the agent removes the one it wrote before: only a regular file.
-func TestTidyTextfile(t *testing.T) {
-	top := t.TempDir()
-	state, dir := filepath.Join(top, "upkeep"), filepath.Join(top, "textfile")
-	for _, d := range []string{state, dir} {
-		if err := os.Mkdir(d, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	f := testFiles(top)
-	var log bytes.Buffer
-	l := slog.New(slog.NewTextHandler(&log, nil))
-	one, two := filepath.Join(dir, "one.prom"), filepath.Join(dir, "two.prom")
-	there := func(p string) bool { _, err := os.Lstat(p); return err == nil }
-	written := func() string {
-		b, _ := os.ReadFile(filepath.Join(state, "metrics.json"))
-		return string(b)
-	}
-
-	tidyTextfile(f, state, one, l)
-	if !strings.Contains(written(), one) {
-		t.Fatalf("not noted: %q", written())
-	}
-	for _, p := range []string{one, two} {
-		if err := writeTextfile(f, p, []byte("a 1\n")); err != nil {
-			t.Fatal(err)
-		}
-	}
-	tidyTextfile(f, state, one, l) // the same: nothing changes
-	if !there(one) || !there(two) {
-		t.Error("removed with the same config")
-	}
-	tidyTextfile(f, state, two, l)
-	if there(one) || !there(two) || !strings.Contains(written(), two) {
-		t.Errorf("moved: %t %t %q", there(one), there(two), written())
-	}
-
-	// A link in the old one's place stays, and so does what it points to.
-	if err := os.Symlink(filepath.Join(state, "metrics.json"), one); err != nil {
-		t.Fatal(err)
-	}
-	tidyTextfile(f, state, one, l)
-	tidyTextfile(f, state, two, l)
-	if !there(one) || !strings.Contains(log.String(), "isn't a regular file, so the agent leaves it") {
-		t.Errorf("the link: %t\n%s", there(one), log.String())
-	}
-
-	// Metrics turned off.
-	tidyTextfile(f, state, "", l)
-	if there(two) || there(filepath.Join(state, "metrics.json")) {
-		t.Errorf("turned off: %t %q", there(two), written())
-	}
-	tidyTextfile(f, state, "", l) // and again: nothing to do
-
-	// The old one's directory is gone.
-	tidyTextfile(f, state, filepath.Join(top, "gone", "x.prom"), l)
-	tidyTextfile(f, state, two, l)
-	if n := strings.Count(log.String(), "the agent removed"); strings.Contains(log.String(), "gone") || n != 2 {
-		t.Errorf("a directory that is gone, %d removed:\n%s", n, log.String())
-	}
-}
-
 // The log says once that the metrics can't be written, and once that they can again.
 func TestMetricsLogOnce(t *testing.T) {
-	top := t.TempDir()
 	var log bytes.Buffer
 	m := sampleMetrics()
-	m.files, m.path, m.log = testFiles(top), filepath.Join(top, "textfile", "upkeep.prom"), slog.New(slog.NewTextHandler(&log, nil))
-	m.write()
-	m.write()
-	if err := os.Mkdir(filepath.Join(top, "textfile"), 0o755); err != nil {
-		t.Fatal(err)
+	m.log = slog.New(slog.NewTextHandler(&log, nil))
+	for _, err := range []error{errors.New("no room"), errors.New("no room"), nil, nil} {
+		m.write = func([]byte) error { return err }
+		m.update()
+		want := ""
+		if err != nil {
+			want = "no room"
+		}
+		if got := m.why(); got != want {
+			t.Errorf("status gets %q", got)
+		}
 	}
-	m.write()
-	m.write()
 	if n := strings.Count(log.String(), "can't write its metrics"); n != 1 {
 		t.Errorf("%d times that it can't:\n%s", n, log.String())
 	}
 	if n := strings.Count(log.String(), "writes its metrics again"); n != 1 {
 		t.Errorf("%d times that it can again:\n%s", n, log.String())
 	}
-	if _, err := os.Stat(m.path); err != nil {
-		t.Error(err)
+}
+
+// The file for upkeep-metrics: only its group may read it, its directory is made once and stays the same one, and
+// without the group there is none that anybody else could read.
+func TestWriteMetrics(t *testing.T) {
+	defer syscall.Umask(syscall.Umask(0o077)) // as the agent's
+	g, err := user.LookupGroupId(strconv.Itoa(os.Getgid()))
+	if err != nil {
+		t.Skip(err)
+	}
+	dir := filepath.Join(t.TempDir(), "upkeep-metrics")
+	path := filepath.Join(dir, "metrics")
+	if err := writeMetrics(path, "no-such-group", []byte("a 1\n")); err == nil || !strings.Contains(err.Error(), "there is no group no-such-group") {
+		t.Errorf("without its group: %v", err)
+	}
+	if _, err := os.Lstat(dir); err == nil {
+		t.Error("without its group there is a directory")
+	}
+	var was os.FileInfo
+	for _, text := range []string{"a 1\n", "b 2\n"} {
+		if err := writeMetrics(path, g.Name, []byte(text)); err != nil {
+			t.Fatal(err)
+		}
+		d, err := os.Lstat(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Lstat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.Mode() != os.ModeDir|0o750 || f.Mode() != 0o640 {
+			t.Errorf("modes %s and %s", d.Mode(), f.Mode())
+		}
+		if b, err := os.ReadFile(path); err != nil || string(b) != text {
+			t.Errorf("%q, %v", b, err)
+		}
+		if was != nil && !os.SameFile(was, d) {
+			t.Error("the directory is another one")
+		}
+		was = d
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Errorf("left in the directory: %v, %v", entries, err)
 	}
 }
