@@ -13,7 +13,7 @@ Upkeep server can only ask for it by name. Upkeep knows no package manager, kern
 steps, exit codes, output, groups, leases and reboots. Scripts may report
 facts, which Upkeep shows but never acts on. There is no rollback: an agent
 that ends unhealthy blocks until a person clears it. Each agent dials out and
-keeps a gRPC stream open, so no machine has to listen on a port. Its metrics can have
+keeps a gRPC stream open, so no agent has to listen on a port. Its metrics can have
 one ([decision 62](#62-prometheus-scrapes-each-agent-and-the-server-and-a-program-of-its-own-answers-it)).
 
 ## Decided
@@ -1430,7 +1430,9 @@ what the spec left open.
     goes on, or one that was asked and whose answer didn't come. The server can't tell a
     reboot that didn't come back from a cut network, so it waits as long as the agent
     would itself. Lost counts as a failure, as not back within `boot_timeout` does in
-    decision 23. The run goes on on the machine, and its success clears the block.
+    decision 23. The run goes on on the machine, and its success clears the block. A lost
+    turn has ended. So if the schedule goes on after a failure, the next member of the
+    group starts, and the lost one's run may still go on. The lease keeps the two apart.
   - **Stop, and Stop again.** Stop is decision 23's: agents that run finish. A run whose
     end the server never hears of, from a hung job, a machine restored from an older disk
     or one that was broken into, would hold the schedule for good: a second Stop makes the

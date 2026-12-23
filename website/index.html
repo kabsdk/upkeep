@@ -34,7 +34,7 @@ h1{font-size:clamp(28px,4vw,40px);font-weight:800;letter-spacing:-.01em}
 h2{font-size:26px;font-weight:800}
 h3{font-size:18px;font-weight:800;padding-top:8px}
 p,ul,ol{margin:0;max-width:70ch}
-ul,ol{padding-left:1.3em;display:grid;gap:4px}
+ul,ol{padding-left:1.3em;display:grid;grid-template-columns:minmax(0,1fr);gap:4px}
 section{display:grid;gap:16px;scroll-margin-top:16px;min-width:0}
 section.chapter{border-top:3px solid var(--ink);padding-top:24px;gap:18px}
 .sub{display:grid;gap:12px;scroll-margin-top:16px;min-width:0}
@@ -122,12 +122,14 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
   <h1>Upkeep</h1>
   <p class="lede">Upkeep runs the maintenance jobs you define on each Linux machine, one group member at a time, and
     doesn't let the next one start until the last has passed its checks. Patching is its first job. Nobody logs in to a
-    machine to patch it, and nobody needs a port on it.</p>
+    machine to patch it, and no agent opens a port for it. The Upkeep server listens, on 8443 and 443.</p>
   <div class="cards">
-    <div><b>Status</b><span>0.1.0, the first release: see <a href="#status">Status</a></span></div>
+    <div><b>Status</b><span>0.1.0</span></div>
     <div><b>Runs on</b><span>Linux with systemd: see <a href="#need">What you need</a></span></div>
     <div><b>The UI</b><span><a href="demo/">The demo</a>, with made-up history</span></div>
   </div>
+  <p class="warn">This is the first release. Nobody outside the project has reviewed Upkeep's security yet, and settings may
+    change until version 1: see <a href="#status">Status</a>.</p>
 </header>
 
 <section class="chapter" id="what">
@@ -156,10 +158,10 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <tr><td>Run</td><td>One job on one agent, numbered like a Jenkins build: <code>ldap02.infra.example.com › patch #15</code>.</td></tr>
       <tr><td>Fact</td><td>A <code>key=value</code> a script reports, such as <code>updates.pending=12</code>. Shown, never acted on.</td></tr>
       <tr><td>Schedule</td><td>A job, a list of groups and agents, the days, an exact time or a time window, and how many run at once.</td></tr>
-      <tr><td>Blocked</td><td>A run failed in a step that needs the lease, so the machine may be down or half changed. The agent takes no more jobs that need the lease until root on the machine clears it.</td></tr>
+      <tr><td>Blocked</td><td>A run failed in a step that needs the lease, so the machine may be down or half changed. The agent takes no more jobs that need the lease until root on the machine clears it. A schedule can be <a href="#states">blocked too</a>.</td></tr>
       <tr><td>Quarantine</td><td>The server refuses the agent, until an admin ends that. For a machine that somebody may have broken into.</td></tr>
       <tr><td>CRL</td><td>The CA's list of the certificates that it has revoked. Every machine has a copy.</td></tr>
-      <tr><td>Ports</td><td>The server has two: the agent port, 8443, for agents alone, and the people port, 443, for the page, the API and <code>upkeepctl</code>. <a href="#metrics">Metrics</a> can have one on each machine.</td></tr>
+      <tr><td>Ports</td><td>The server has two: the agent port, 8443, for agents alone, and the people port, 443, for the page, the API and <code>upkeepctl</code>, once <code>server.yaml</code> has <code>people</code>. <a href="#metrics">Metrics</a> can have one on each machine.</td></tr>
     </table></div>
   </div>
 
@@ -167,13 +169,14 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <h3>What it won't do</h3>
     <ul>
       <li>Know packages, kernels, package managers or clusters, or read a tool's output. Scripts do.</li>
-      <li>Roll anything back. A blocked agent waits for a person, who decides what to undo.</li>
+      <li>Take a patch back. <a href="#early"><code>undo</code></a> only runs a step that you wrote, such as a failback, when a run
+        ends early. A blocked agent waits for a person, who decides what to do.</li>
       <li>Run a command it was sent. There is no remote shell.</li>
       <li>Take a parameter, a file or a secret when a job is started. A job always runs as the agent's config has it.</li>
       <li>Run a workflow across machines, where one machine's job starts another's.</li>
       <li>Let a fact decide anything. Only exit codes do.</li>
       <li>Start a job because something happened. Schedules and people start jobs.</li>
-      <li>Hold jobs, checks or groups on the server.</li>
+      <li>Have jobs, checks or groups defined on the server. It goes by what the agents' configs say.</li>
     </ul>
   </div>
 </section>
@@ -205,8 +208,8 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
 
   <div class="sub" id="steps">
     <h3>Jobs and steps</h3>
-    <p>A job is a list of steps in the agent's config, run in order. You name them. The Upkeep server only knows the
-      job's name.</p>
+    <p>A job is a list of steps in the agent's config, run in order. You name them. The Upkeep server
+      sees that config, as the agent sends it, but can't change it, and can only ask for a job by its name.</p>
 <pre><code>patch:                                  <span class="c"># under jobs: in the config</span>
   steps:
     - name: pre-check
@@ -399,7 +402,8 @@ exit "$rc"</code></pre>
     <p>A script may write <code>key=value</code> lines to the file in <code>$UPKEEP_FACTS</code>, such as
       <code>updates.pending=12</code>. They belong to the job that reported them. The page shows with each of an agent's jobs what it last reported, and for
       each run what a fact was before the first step that needs the lease and after, with what changed on top. Upkeep
-      never interprets a fact, and a fact never changes what the agent does. The key <code>summary</code> is shown as
+      never interprets a fact, and a fact never changes what the agent does: <code>reboot.required=1</code> asks for no reboot, and
+      <a href="#contract">exit code 10</a> does. The key <code>summary</code> is shown as
       the run's summary, quoted as the script's words.</p>
     <p>When no agent matches by name, group or status, the filter on <em>Agents</em> and the search find agents by their
       facts. A key with a value is exact: <code>updates.pending=1</code> doesn't find 10 or 12, and <code>pending=1</code>
@@ -462,6 +466,35 @@ exit "$rc"</code></pre>
       unblock it. If that step isn't the closing check in the config any more, such as without its <code>retry</code>, the
       unblock is refused, and says what to repair. If two jobs have blocked the agent, each needs an unblock of its
       own.</p>
+    <p id="states"><b>A run has a result, an agent has a status, and a schedule has a state.</b> A result says how one run ended, and stays.
+      The <a href="#agent-status">agent's status</a> says how the agent is now. The schedule's state says whether it starts runs: it does unless it is paused or
+      blocked. This is what the end of a run does to the other two:</p>
+    <div class="tw"><table>
+      <tr><th>The run is</th><th>Its agent</th><th>The schedule that asked for the run</th></tr>
+      <tr><td>Succeeded, Nothing to do</td><td>Stays as it was</td><td>Goes on with the next agent</td></tr>
+      <tr><td>Succeeded, reboot pending</td><td>Is <b>reboot pending</b> until the machine has booted</td><td>Goes on with the next agent</td></tr>
+      <tr><td>Deferred, Refused, Aborted</td><td>Stays as it was</td><td>Goes on with the next agent, and doesn't ask this one again in the same run</td></tr>
+      <tr><td>Failed</td><td>Stays as it was, and takes other jobs</td><td>Starts no more agents and is <b>blocked</b>, unless it is set to go on after a failure</td></tr>
+      <tr><td>Blocked</td><td>Is <b>blocked</b></td><td>As after Failed</td></tr>
+      <tr><td>Lost</td><td>Stays as it was, but a rebuilt or restored machine that had its group's lease is <b>blocked</b></td><td>As after Failed</td></tr>
+    </table></div>
+    <p>Whatever the result, once a step has exited 10 the agent is also <b>reboot pending</b> until the machine has booted.</p>
+    <p>A blocked agent refuses a schedule's job that needs the lease. That isn't a failure, so the schedule goes on with the others. In a group
+      their runs are Deferred, as the blocked member still has the lease.</p>
+    <p>Blocked and Lost each mean something else for a run, an agent and a schedule, and each ends in its own way. An unblock of the
+      agent doesn't end the schedule's block, and resuming the schedule doesn't unblock the agent.</p>
+    <div class="tw"><table>
+      <tr><th>What</th><th>It means</th><th>What ends it</th></tr>
+      <tr><td>A run is Blocked</td><td>It may have left the machine down or half changed</td><td>Nothing. The run stays Blocked in the history, also after the <a href="#machine">unblock</a>, which is a run of its own</td></tr>
+      <tr><td>An agent is blocked</td><td>It takes no more jobs that need the lease</td><td>Look at the machine, do what is left, and run <code>sudo upkeep unblock</code> on it, once for each job that blocked it</td></tr>
+      <tr><td>A schedule is blocked</td><td>Its job failed on an agent, and it starts no more runs</td><td>The job ends as Succeeded on each agent on which it failed, whoever starts it. Or somebody resumes the schedule anyway. Or the schedule is
+        changed: to go on after a failure, to another job, or to agents other than those. Nothing to do, reboot pending and an unblock
+        aren't enough: they don't say that the update is good for the next agent</td></tr>
+      <tr><td>A run is Lost</td><td>Nobody can know any more how it ended</td><td>Nothing</td></tr>
+      <tr><td>An agent is lost</td><td>It isn't connected, and not because of a reboot by Upkeep that may still be going on</td><td>It connects again. If the machine is up, <code>sudo upkeep status</code> on it says why it isn't connected</td></tr>
+      <tr><td>An agent's turn in a schedule is lost</td><td>The server waits no more for the run: the agent was away for longer than its <code>boot_timeout</code>, its answer never came, its
+        run is Lost, or somebody chose to stop waiting</td><td>Nothing: the turn counts as a failure. The run may still go on on the machine, and if it ends as Succeeded, this agent no longer blocks the schedule</td></tr>
+    </table></div>
   </div>
 </section>
 
@@ -521,8 +554,12 @@ exit "$rc"</code></pre>
   <p class="warn">The lease is only as good as what you give it: <code>lease: true</code> on every step that takes the
     machine down, and checks that notice when it isn't healthy. Upkeep can't prove that a machine is well. It knows what
     your checks say.</p>
-  <p>Schedules and groups are kept apart. If two members of a group end up in schedules that run at once, nothing
-    breaks: the lease lets only one of them go. A mistake on the Upkeep server can start a job at a bad time. It can't
+  <p id="one-at-a-time"><b>"One group member at a time"</b> goes for the steps from taking the lease until it is over. The steps before and
+    after can run on two members at once, and so can a whole job without <code>lease: true</code>, such as a backup. That happens when
+    their runs are started separately, by people or by two schedules. One schedule starts the next member once the previous
+    one's turn has ended. But if that turn ended as <a href="#states">lost</a>, and the schedule is set to go on after a failure, the
+    previous run may still be going on. The lease keeps the two members apart then too. In a job without it, nothing does.</p>
+  <p>Schedules and groups are kept apart. A mistake on the Upkeep server can start a job at a bad time. It can't
     give two members of a group the lease at once.</p>
 </section>
 
@@ -557,8 +594,8 @@ exit "$rc"</code></pre>
       somebody else changed the schedules in the meantime. Every change is logged with who and why. Pausing is kept
       apart: a change never resumes a paused schedule.</p>
     <p>When the job fails on an agent, the schedule stops: the agents that are left are skipped, and the schedule is
-      blocked until the job has succeeded there, or until somebody resumes it anyway. An unblock isn't enough, and neither
-      is a run with nothing to do or a reboot pending: they don't say that the update is good for the next agent. An agent that isn't back from its
+      blocked until the job has succeeded there, or until somebody resumes it anyway: <a href="#states">Results</a> has all
+      that ends a block. An agent that isn't back from its
       reboot in time counts as failed. Each schedule has a switch for this. It is off by default for a job without a
       <code>lease: true</code> step, such as a backup, because one that fails shouldn't stop the others.</p>
     <p>Make them in the UI, under Schedules, once a <a href="#second-factor">second factor</a> is set up there, or with
@@ -587,13 +624,17 @@ revision 8:
         goes in the order of its <code>members</code></td></tr>
       <tr><td><code>days</code></td><td><code>mon</code> to <code>sun</code>; left out, every day</td></tr>
       <tr><td><code>at</code> or <code>window</code></td><td>An exact time, such as <code>"02:00"</code>, or a window, such as
-        <code>"22:00-02:00"</code>, in the Upkeep server's time zone</td></tr>
-      <tr><td><code>at_once</code></td><td>How many agents run at once; 1 if left out. Two members of one group never
-        do</td></tr>
+        <code>"22:00-02:00"</code>, in the <a href="#server-zone">Upkeep server's time zone</a></td></tr>
+      <tr><td><code>at_once</code></td><td>How many agents run at once; 1 if left out. In a group, the next agent
+        waits until the previous one's turn has ended</td></tr>
       <tr><td><code>wait</code></td><td>From one agent's end to the next one's start, such as <code>10m</code></td></tr>
       <tr><td><code>stop_on_failure</code></td><td>Whether a failure stops it; left out, the server fills it in by the
         job</td></tr>
     </table></div>
+    <p id="server-zone">The Upkeep server's time zone is its machine's, or <code>TZ</code> if its unit sets that. The page <em>Upkeep server</em> shows which it is. The server
+      reads it when it starts. So restart the server after a change, such as with <code>timedatectl set-timezone</code>, but only while no
+      schedule runs, and once that night's windows and start times are past in both the old and the new zone. A schedule whose
+      time is still to come in the new zone, or whose window is open there, may run again that night.</p>
     <p>A change with a mistake is refused, and each problem is named at its schedule. What an agent will likely refuse at
       its turn is a warning, and the change is saved all the same: an agent without the job, a time outside its
       <code>remote_limit</code> by its own clock, or a <code>min_interval</code> longer than the time between two starts.
@@ -1236,7 +1277,7 @@ $ sudo tee /etc/upkeep/sign-in.secret &gt;/dev/null</code></pre>
       <li><b>Everybody already signs in with two factors:</b> write <code>second_factor: {}</code>.</li>
     </ul>
     <p>If the provider doesn't say it, the page tells you what it said instead, and nothing is changed.</p>
-    <p>Each agent has one status, the first that is true: <b>quarantined</b>, <b>lost</b>, or <i>never connected</i> until it has been once, or
+    <p id="agent-status">Each agent has one status, the first that is true: <b>quarantined</b>, <b>lost</b>, or <i>never connected</i> until it has been once, or
       <b>down</b> while it reboots, until its <code>boot_timeout</code> has passed; <b>blocked</b>, with the run and why; <b>config differs</b>, when a group's
       members don't agree who is in it or what they check on each other, so that none of them gets the lease, or when the agent says it is in
       a group that doesn't name it; <b>running</b>; <b>certificate expires</b>, within 30 days;
@@ -1386,7 +1427,9 @@ $ upkeepctl run ldap01.infra.example.com patch --reason "new kernel"</code></pre
       <code>tokens:</code> under it, there is an API for <code>upkeepctl</code> without any provider; without <code>people:</code>, nothing listens on
       port 443. The server takes no token shorter than 32 characters, whoever made it. A sign-in is used before that file, and
       <code>UPKEEP_TOKEN_FILE</code> before both, so <b>a script should set that</b>: it then never runs as whoever signed in on the same
-      account. A viewer can look, an operator can also run, abort and change schedules, and an admin
+      account. <code>UPKEEP_SERVER</code> takes the place of the file <code>server</code>, and <code>UPKEEP_CA</code> names a
+      CA's certificate to use in place of <code>ca.pem</code>. Put the <code>crl.pem</code> beside that certificate too: without one there, <code>upkeepctl</code>
+      doesn't notice that the server's certificate was revoked. A viewer can look, an operator can also run, abort and change schedules, and an admin
       can also quarantine an agent.</p>
     <p>The output of every job and every agent's config are on the Upkeep server for a year, and each job's last run for longer. Of
       one agent, the server keeps 512 MiB a day, which one with <code>runs.max_output</code> as it comes doesn't reach; after that, only how its

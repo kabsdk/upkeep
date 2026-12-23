@@ -82,7 +82,7 @@ func TestReference(t *testing.T) {
 	if c.AgentName != "ldap01.infra.example.com" || !slices.Contains(c.Group.Members, c.AgentName) {
 		t.Errorf("agent %q, group %v", c.AgentName, c.Group.Members)
 	}
-	if c.UpkeepServer.Address != "patch01.infra.example.com:8443" {
+	if c.UpkeepServer.Address != "upkeep01.infra.example.com:8443" {
 		t.Errorf("address %q", c.UpkeepServer.Address)
 	}
 	steps := c.Jobs["patch"].Steps

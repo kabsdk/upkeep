@@ -22,7 +22,8 @@ which keeps a connection open to the Upkeep server.
 Upkeep knows no package manager, kernel or cluster. A job is a list of steps,
 named by whoever writes it, and each step runs a script. The agent owns the parts no script can do safely on
 its own: taking the group's lease, rebooting, and carrying on after the
-reboot. Nobody logs in to a machine to patch it, and nobody needs a port on it.
+reboot. Nobody logs in to a machine to patch it, and no agent opens a port for
+it. The Upkeep server listens, on 8443 and 443.
 
 ## Words
 
@@ -79,7 +80,8 @@ reboot. Nobody logs in to a machine to patch it, and nobody needs a port on it.
 
 ## Jobs and steps
 
-A job is defined in the agent's config. The Upkeep server only knows its name.
+A job is defined in the agent's config. The Upkeep server gets that config and goes
+by it, but can't change it, and can only ask for a job by its name.
 
 ```yaml
 patch:
@@ -461,7 +463,7 @@ know, which a newer version wrote: it might be a lease.
 **Facts.** A script may write `key=value` lines to the file in `$UPKEEP_FACTS`.
 Each command has a file of its own, such as `04.facts` in the run's folder.
 For example, `dnf-check` writes `updates.pending=12`, `updates.security=3` and
-`reboot.required=0`.
+`reboot.required=0`. Even `reboot.required=1` asks for no reboot: exit code 10 does.
 
 - Keys match `[a-z][a-z0-9_.]{0,63}`, values are plain text of at most 256
   bytes, and a run reports at most 64 facts. A line that breaks these rules is
@@ -578,9 +580,9 @@ boot ID, whoever rebooted it.
 | Blocked | A step with the lease failed, so the machine may be down or half changed. Or the machine was put in a group during the run, and [nothing checked it](#changing-a-group). The agent keeps the lease, alerts and takes no more jobs that need it until root runs `upkeep unblock` |
 | Lost | Only on the Upkeep server: the run's end never came, and nobody can know it any more, as the machine was rebuilt or restored from a backup, or what the agent kept of the run is gone or damaged |
 
-There is no rollback. A blocked agent needs a person, and that person decides
-what to undo, and does by hand what the steps that didn't run would have done,
-such as an uncordon. `upkeep unblock` then runs the closing check and the
+Nothing takes a patch back: `undo` only runs a step of the job, when a run ends
+early. A blocked agent needs a person, and that person decides what to do, and
+does by hand what the steps that didn't run would have done, such as an uncordon. `upkeep unblock` then runs the closing check and the
 shared checks, and the lease is over if they pass:
 
 - It is the closing check of the config that the agent runs with now, because the
@@ -814,7 +816,7 @@ what led to the reboot is gone. How every run ended is still in `/var/lib/upkeep
   and the CRL say of its own lease certificate is looked at each time.
 - **`upkeep status` says whether the agent is connected,** since when, and if
   not, why: "Server:   not connected since 2026-12-18 09:00:00: the Upkeep server
-  at patch01:8443: dial tcp ...: connection refused".
+  at upkeep01:8443: dial tcp ...: connection refused".
 - A request names a job. It has no field for a command or an argument, so the
   protocol can't express "run this".
 - **Who connects** ([decision 39](decisions.md)). Both ends use TLS 1.3 alone.
@@ -853,7 +855,7 @@ what led to the reboot is gone. How every run ended is still in `/var/lib/upkeep
   that isn't connected is dropped without a word: that is how it is while a
   member reboots, and the lease asks again.
 - **`upkeep-connect` tells the agent whether it is connected,** and if not, why,
-  in words, such as "the Upkeep server at patch01:8443: dial tcp ...: connection
+  in words, such as "the Upkeep server at upkeep01:8443: dial tcp ...: connection
   refused".
 - Keepalive pings, every `connection.keepalive`, hold the stream open. After a
   dropped stream, `upkeep-connect` waits at random between `reconnect_min` and a
@@ -1115,9 +1117,10 @@ revision and is logged with who, why and what changed.
   says who says what. Each agent goes once.
 - `days`: `mon` to `sun`; left out, every day.
 - `at` (such as `"02:00"`) or `window` (such as `"22:00-02:00"`), one of them.
-- `at_once`: how many agents may run at once, 1 if left out, at most 100. Two
-  members of one group never run at once, whatever it says: the lease would
-  defer the second, and a deferred agent isn't asked again in that run. An agent's group is here the one
+- `at_once`: how many agents may run at once, 1 if left out, at most 100. Whatever it
+  says, in a group the next agent waits until the previous one's turn has ended: otherwise the lease
+  would defer it, and a deferred agent isn't asked again in that run. A lost turn has ended too, so if the
+  schedule goes on after a failure, two may run. An agent's group is here the one
   that the schedule names, or for an agent that it names by itself the one that it is in. An agent that says it is in
   a group whose members don't have it, waits for none of them, and none of them for it. Nor does an agent wait for one that only names
   it: what others say of an agent counts only if it is quarantined, or the server has nothing of its config.
@@ -1199,7 +1202,8 @@ needs the lease; for others, such as a backup, going on is. Agents that
 already run finish, the rest of that run is skipped, and the schedule is
 **blocked**: it keeps its settings but starts no run. It goes on by itself once
 the job has succeeded on every agent that failed, when a person resumes it
-anyway, or when its job is changed. Nothing to do and reboot pending aren't
+anyway, or when a change gives it another job, takes those agents out, or has it go on
+after a failure. Nothing to do and reboot pending aren't
 enough, and neither is `upkeep unblock`: they don't say that the update is good
 for the next agent. A run that ended Failed or Blocked counts as a failure, and
 so does a lost agent, such as one that isn't back from its reboot within its
@@ -1610,7 +1614,7 @@ Its config is `/etc/upkeep/server.yaml`, read as strictly as the agent's.
 
 ```yaml
 version: 1
-name: patch01.infra.example.com     # the server's name, as in its certificate
+name: upkeep01.infra.example.com    # the server's name, as in its certificate
 listen: ":8443"                     # where agents connect: an IP address, or
                                     # none for all, and a port
 tls:                                # these files unless it says otherwise
@@ -2161,7 +2165,7 @@ The reasons are in [decision 25](decisions.md).
   output. Scripts do.
 - Update containers. Your own patch script can, in the same run. No script comes with
   Upkeep.
-- Roll anything back. A blocked agent waits for a person.
+- Take a patch back. `undo` only runs a step of the job. A blocked agent waits for a person.
 - Run a command it was sent. There is no remote shell.
 - Take a parameter, a file or a secret when a job is started. A job is always
   run as the agent's config has it.
@@ -2170,7 +2174,7 @@ The reasons are in [decision 25](decisions.md).
 - Let a fact decide anything. Only exit codes do.
 - Start a job because something happened. Schedules start jobs, and people do,
   in the UI, with `upkeepctl` or through the API.
-- Hold checks, jobs or groups on the server.
+- Have checks, jobs or groups defined on the server.
 - Keep an inventory or report vulnerabilities.
 
 ## What it's built from

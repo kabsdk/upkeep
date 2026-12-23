@@ -113,8 +113,8 @@ var (
 var required = map[string]string{
 	"version":            "1",
 	"agent_name":         "ldap01.infra.example.com",
-	"upkeep_server":      "{name: patch01.infra.example.com}",
-	"upkeep_server.name": "patch01.infra.example.com",
+	"upkeep_server":      "{name: upkeep01.infra.example.com}",
+	"upkeep_server.name": "upkeep01.infra.example.com",
 	"group.name":         "ldap",
 	"group.members":      "[ldap01.infra.example.com, ldap02.infra.example.com]",
 }
