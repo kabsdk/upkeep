@@ -2423,9 +2423,12 @@ three reviews agreed. All three did. It replaces decision 12 and the files of de
   no `CLAUDE.md` and no `CLAUDE.local.md`, which somebody may have for themselves. The import works beside both.
 - **The demo is made from the page,** and not the page from the demo, as decision 49 has it. That is so once increment 16 is there, which has a
   decision of its own.
-- **Why a difference between the two is a must-fix, also an old one:** a review looks at its change, so nobody had to see how they drifted
-  apart. The demo's Activity goes back 13 weeks, as it leaves out most runs that passed, and the server's doesn't. The demo shortens the
-  tries of a check, and the agent writes out each one.
+- **A difference between the two that a change makes is a must-fix. An old one gets an issue,** and holds up neither a merge nor a release:
+  a fix to the lease shouldn't have to repair the demo first. It is written down because a review looks at its change, so nobody had to
+  see how the two drifted apart. The demo's Activity goes back 13 weeks, as it leaves out most runs that passed, and the server's
+  doesn't. The demo shortens the tries of a check, and the agent writes out each one.
+- **The owner's word is what they tell the agent in its own session, or a decision on `dev`.** The repository is public, and agents post
+  with the owner's account too, so neither a text on GitHub nor the account it is from proves that the owner said it.
 - **Rejected:**
   - A symlink: in a clone on Windows it is a file with the other's name in it.
   - The rules in both files: they would drift apart too.

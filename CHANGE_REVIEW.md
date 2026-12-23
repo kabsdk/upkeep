@@ -64,9 +64,9 @@ In this order:
 4. **Simplifications** that remove real complexity from the change.
 
 Leave out style that `gofmt` and `go vet` handle, naming taste, restructuring the change doesn't need, and problems
-that were there before. One of those counts all the same, once the `Makefile` has `demo`: a difference between the demo and
-the page is a must-fix (*The page and its demo* in AGENTS.md). Mention up to three of the others at the end, one line each,
-under "Seen, not from this change".
+that were there before. Mention up to three of those at the end, one line each, under "Seen, not from this change". Once the
+`Makefile` has `demo`, name every old difference between the demo and the page there too. It holds up neither a merge nor a
+release, but the author opens an issue for it before the merge (*The page and its demo* in AGENTS.md).
 
 ## Each finding
 
