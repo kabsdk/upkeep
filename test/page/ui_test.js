@@ -20,7 +20,7 @@ after(async () => { await browser.close(); server.close(); });
 // In the page, before its scripts: each field that they read of an answer and that no answer of the server's has, by api.json, is
 // put into the list unknown. Such a one is undefined, and most of the page takes that for "there is none".
 function watch(answers) {
-  const unknown = (globalThis.unknown = []), parse = JSON.parse, forms = Object.keys(answers).map((form) => [form, new RegExp(`^/api/v1${form.replace("POST ", "").replace(/\{\w+\}/g, "[^/]+")}$`)]);
+  const unknown = (globalThis.unknown = []), parse = JSON.parse, forms = Object.keys(answers).map((form) => [form, new RegExp(`^${form.replace(/\{\w+\}/g, "[^/]+")}$`)]);
   const watched = (shape, v, at) => {
     if (typeof shape === "string" || v === null || typeof v !== "object") return v;
     for (const k of Object.keys(v)) v[k] = watched(Array.isArray(shape) ? shape[0] : shape["*"] ?? shape[k] ?? shape[k + "?"] ?? "", v[k], Array.isArray(shape) ? at + "[]" : `${at}.${k}`);
@@ -32,7 +32,7 @@ function watch(answers) {
   let real;
   Object.defineProperty(globalThis, "fetch", { get: () => real, set(demo) {
     real = async (path, more) => {
-      const r = await demo(path, more), [form] = forms.find(([, x]) => x.test(path.split("?")[0])) || [];
+      const r = await demo(path, more), asked = (more.method ? more.method + " " : "") + path.replace("/api/v1", "").split("?")[0], [form] = forms.find(([, x]) => x.test(asked)) || [];
       if (r.ok && form && !form.endsWith("/messages")) r.json = async () => watched(answers[form], parse(await r.text()), form);
       return r;
     };
