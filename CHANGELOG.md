@@ -32,8 +32,8 @@ Between the first step and the last, nothing alerts about a machine that is bloc
 - **The guide is more exact.** It says what "one group member at a time" covers, that `undo` takes no patch back, what the server sees of an agent's config, what the end of a run does to its
   agent and its schedule, and what ends each kind of blocked and lost. It also says where the server's time zone comes from, and has `UPKEEP_SERVER` and `UPKEEP_CA`.
 - **The UI demo is the server's own page,** on machines that it makes up, so it shows what you get. It is in UTC, starts at 02:00 with three schedules running, and runs ten
-  times as fast as the clock. Its buttons work, also as a viewer or an admin, and **Break something,** at the top of the sidebar, breaks the machines so that you see what
-  Upkeep does. The addresses in it are the page's, such as `#/agents/…` for `#/agent/…`.
+  times as fast as the clock. Its buttons work, you can be a viewer, an operator or an admin in it, and **Break something,** at the top of the sidebar, breaks the machines so
+  that you see what Upkeep does. The addresses in it are the page's, such as `#/agents/…` for `#/agent/…`.
 - **The packages of a release are on GitHub,** and the guide says where.
 - **A commit gives the same packages wherever it is built,** also in a git worktree. There the programs differed in what Go notes of the commit. `version` says it, as before.
 

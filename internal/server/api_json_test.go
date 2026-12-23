@@ -16,7 +16,8 @@ import (
 
 var update = flag.Bool("update", false, "write test/page/api.json anew")
 
-// answers are what the API's GETs answer with, each a line of Msg for a run's messages.
+// answers are what the API's GETs answer with, each a line of Msg for a run's messages, and of the changes the one from which the page
+// draws. The others answer with a word or a number.
 var answers = map[string]any{
 	"/me":                                 MeAnswer{},
 	"/server":                             ServerAnswer{},
@@ -35,6 +36,15 @@ var answers = map[string]any{
 	"/schedules/changes":                  ChangesAnswer{},
 	"/schedules/{name}/runs":              SchedRunsAnswer{},
 	"/schedules/{name}/runs/{n}":          SchedRunAnswer{},
+	"POST /schedules/check":               Trial{},
+}
+
+// methodOf is the method and the path of one of answers.
+func methodOf(path string) (string, string) {
+	if method, rest, ok := strings.Cut(path, " "); ok {
+		return method, rest
+	}
+	return "GET", path
 }
 
 // shape is a type as its JSON has it: an object's fields, with a ? after the name of one that may be left out, a list with what is
@@ -93,8 +103,8 @@ func TestAPIJSON(t *testing.T) {
 		}
 	}
 	for path := range answers {
-		if endpoints["GET /api/v1"+path] == "" {
-			t.Errorf("%s is in answers, and the API has no such GET", path)
+		if method, rest := methodOf(path); endpoints[method+" /api/v1"+rest] == "" {
+			t.Errorf("%s is in answers, and the API has no such endpoint", path)
 		}
 	}
 	var want bytes.Buffer
@@ -122,7 +132,7 @@ func TestAPIJSON(t *testing.T) {
 	}
 }
 
-// Each GET answers with its type in answers, and nothing else.
+// Each of answers is what the API sends, and nothing else.
 func TestAnswersAreOfTheirTypes(t *testing.T) {
 	const a = "a.example.com"
 	pp := rolesPeople(t)
@@ -132,9 +142,11 @@ func TestAnswersAreOfTheirTypes(t *testing.T) {
 	pp.srv.configs[a] = &AgentConfig{Jobs: []JobInfo{{Name: "patch", Steps: []JobStep{{Name: "patch", Lease: true}}}}, BootTimeout: Duration(time.Minute)}
 	fill := strings.NewReplacer("{agent}", a, "{run}", "patch-1", "{name}", "nightly", "{n}", "1", "/find", "/find?q=pending")
 	for path, of := range answers {
-		resp, body := pp.get("GET", "/api/v1"+fill.Replace(path), "viewer-token-of-at-least-32-characters")
-		if resp.StatusCode != http.StatusOK {
-			t.Errorf("%s: %d %s", path, resp.StatusCode, body)
+		method, rest := methodOf(path)
+		status, body := pp.ask(method, "/api/v1"+fill.Replace(rest), `{"name": "nightly", "schedules": [{"name": "nightly", "job": "patch", "targets": ["`+a+`"], "at": "02:00"}]}`,
+			map[string]string{"Authorization": "Bearer viewer-token-of-at-least-32-characters"})
+		if status != http.StatusOK {
+			t.Errorf("%s: %d %s", path, status, body)
 			continue
 		}
 		body, _, _ = strings.Cut(body, "\n")

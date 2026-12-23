@@ -537,6 +537,38 @@
    "started": "int",
    "time_zone": "string",
    "version": "string"
+  },
+  "POST /schedules/check": {
+   "at_most?": "int",
+   "next?": [
+    "int"
+   ],
+   "problems?": [
+    "string"
+   ],
+   "schedule?": {
+    "at?": "string",
+    "at_once?": "int",
+    "days?": [
+     "string"
+    ],
+    "job": "string",
+    "name": "string",
+    "stop_on_failure?": "bool",
+    "targets": [
+     "string"
+    ],
+    "wait?": "string",
+    "window?": "string"
+   },
+   "unblocks?": "string",
+   "usually?": "int",
+   "warnings": [
+    "string"
+   ],
+   "what": [
+    "string"
+   ]
   }
  },
  "limits": {

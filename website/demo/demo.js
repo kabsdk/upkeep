@@ -2,7 +2,8 @@
 // The made-up API of the UI demo (decision 64). The page beside this file is the Upkeep server's own, and everything it asks
 // with fetch is answered here, by machines, runs and schedules that exist nowhere else. The answers have the fields, words
 // and limits of internal/server, and a run says what an agent says (internal/jobs). What the page never asks, such as
-// each=0, isn't refused as the server refuses it. It draws only its own controls, which break the machines.
+// each=0, isn't refused as the server refuses it, and neither is asking for more changes a minute than a person can. It draws
+// only its own controls, which break the machines.
 
 (() => {
 
@@ -140,12 +141,13 @@ for (const [hosts, kind, group, more] of [
       connected: false, went: 0, outbox: [], runs: [], facts: {}, // for the server: since when it is away, what it still has to hand in, and what it has said, the latest run last
       kernel: 10, installed: 10, pending: [], looked: 0, booted: 0, // its packages
       trouble: {}, // what is wrong with it, for its scripts to find
+      noted: {}, // the leases of the other members that it has said yes to and hasn't heard are over, by member
       ...more, certificate: START + (more?.certificate || whole(110, 330)) * DAY,
     });
   }
 }
 const agent = (host) => AGENTS.get(host + DOMAIN);
-for (const [name, g] of Object.entries(GROUPS)) Object.assign(g, { name, members: [...AGENTS.values()].filter((a) => a.group === name).map((a) => a.name), lease: null });
+for (const [name, g] of Object.entries(GROUPS)) Object.assign(g, { name, members: [...AGENTS.values()].filter((a) => a.group === name).map((a) => a.name) });
 const groupOf = (a) => (a.edited ? { ...GROUPS[a.group], ...a.edited } : GROUPS[a.group]); // as its own config has it
 let primary = agent("db01"); // of the databases
 
@@ -507,13 +509,19 @@ function tell(r, m) {
   });
 }
 
+const needs = (a, job) => a.jobs[job]?.some((s) => s.lease); // the lease
 // ask asks an agent for a job, for whoever by names, as the Upkeep server does. It gives the run, or why the agent refuses.
 function ask(a, job, by) {
   const b = a.blocked[0];
   if (a.running) return { refused: `it is running ${title(a.running.run)}, and runs one job at a time` };
   if (!Object.hasOwn(a.jobs, job)) return { refused: `the config has no job "${job}"; its jobs are ${Object.keys(a.jobs).sort().join(", ")}` };
-  if (b && a.jobs[job].some((s) => s.lease)) {
+  if (b && needs(a, job)) {
     return { refused: `it is blocked since ${stamp(b.since)}, and ${job} needs the lease. The reason is ${title(b.run)}, ${b.why}. Look at the machine, then run upkeep unblock on it, as root` };
+  }
+  const leased = needs(a, job), began = a.runs.filter((r) => now() - r.started < HOUR && r.by.startsWith("the Upkeep server") && (r.job === job || (leased && needs(a, r.job)))).map((r) => r.started), most = 10;
+  if (began.length >= most) {
+    return { refused: `${job} isn't started: the Upkeep server started ${leased ? `${began.length} runs of the jobs that need the lease` : `it ${began.length} times`} in the last hour, and the agent takes no more than ${most} an hour from it, `
+      + `so not before ${stamp(began.at(-most) + HOUR)} by this machine's clock. No setting changes that. If nobody meant to start that many, the server's journal says who asked. Root on this machine can: sudo upkeep run ${job}` };
   }
   return { run: starting(a, job, "the Upkeep server, for " + by) };
 }
@@ -537,7 +545,7 @@ const runOf = (a, name) => a.runs.find((r) => r.run === name);
 const ABORTED = Symbol(); // thrown to leave what an abort cuts short
 function* carryOut(a, r, unblocks) {
   const steps = a.jobs[r.job], g = GROUPS[a.group], { peer, shared } = groupOf(a) || {}, needs = steps.findIndex((s) => s.lease), closing = steps.findLastIndex((s) => s.lease);
-  const noReturn = steps.findIndex((s) => s.lease && !s.undo), begun = new Set(), facts = {}; // begun: the steps of which a command has started
+  const noReturn = steps.findIndex((s) => s.lease && !s.undo), begun = r.begun = new Set(), facts = {}; // begun: the steps of which a command has started
   let asked = "", stays = "", warned = ""; // the step that asked for the reboot; why there was none; the step that had a warning
   let step = steps[unblocks ? closing : 0], commands = 0, runs = false, early = "", unsure = false; // runs: a command does; unsure: nobody knows whether it still has the lease
   let aborted = "", stop = false; // who aborted it, and that nothing is waited for because of that
@@ -607,38 +615,43 @@ function* carryOut(a, r, unblocks) {
   }
 
   // The lease. What the members say to each other goes through the Upkeep server.
-  const answers = (o) => a.connected && o.connected, mute = () => others(a).filter((o) => !answers(o)).map((o) => o.name);
-  const EVERY = "Nobody gets the lease until every member answers", silent = (names) => `${names.join(" and ")} didn't answer. ${EVERY}: see whether each is up and its agent runs, ` +
-    "and take one that is gone for good out of the group's members";
-  // Why a member that answers says no, or "".
-  function refusal() {
-    const has = g.lease && AGENTS.get(g.lease.agent), place = (o) => g.members.indexOf(o.name), theirs = others(a).filter(answers);
-    const first = theirs.find((o) => o.lease && !o.lease.held && place(o) < place(a)), unlike = theirs.find((o) => o.edited !== a.edited);
-    return has && answers(has) ? `${has.name} has it since ${stamp(g.lease.since)}, for ${title(g.lease.run)}, asked for by ${g.lease.by}`
-      : unlike ? `the group block in the config of ${unlike.name} isn't the same as this machine's. \`upkeep-agent check-config\` shows each one's hash; an agent uses a new config once it has been restarted`
-        : first ? `${first.name} asks for it too, for ${title(first.lease.run)}, and comes first in the group's members` : "";
+  const mute = () => others(a).filter((o) => !talks(a, o)).map((o) => o.name), EVERY = ". Nobody gets the lease until every member answers";
+  // What the other members answer: why one of them says no, and what those say that haven't heard that a third one's lease is over.
+  function answers() {
+    const no = [], third = [], place = (o) => g.members.indexOf(o.name);
+    for (const o of others(a).filter((x) => talks(a, x))) {
+      const has = o.lease, [of] = Object.values(o.noted).filter((l) => l.agent !== a.name);
+      if (o.edited !== a.edited) no.push(`the group block in the config of ${o.name} isn't the same as this machine's. \`upkeep-agent check-config\` shows each one's hash; an agent uses a new config once it has been restarted`);
+      else if (has?.held) no.push(`${o.name} has it since ${stamp(has.since)}, for ${title(has.run)}, asked for by ${has.by}`);
+      else if (has && place(o) < place(a)) no.push(`${o.name} asks for it too, for ${title(has.run)}, and comes first in the group's members`);
+      else if (!has && of) third.push(`${o.name} hasn't heard whether the lease that ${of.agent} got for ${title(of.run)} is over`);
+    }
+    return { no: no[0], third };
+  }
+  // What it waits for, and what to do about that.
+  function waits(names, third) {
+    const noted = names.map((n) => a.noted[n]).filter(Boolean);
+    return [names.length && `${names.join(" and ")} didn't answer`, ...noted.map((l) => `this machine noted that ${l.agent} has the lease since ${stamp(l.since)}, for ${title(l.run)}, asked for by ${l.by}, and hasn't heard that it is over`), ...third].filter(Boolean).join("; ")
+      + (noted.length ? `${EVERY}. One that has the lease may be down in the middle of its run: bring it back, and see with upkeep status on it whether its run goes on or it is blocked. Only if it will never come back, `
+        + `run on this machine and on every other member that is left: ${noted.map((l) => "sudo upkeep lease forget " + l.agent).join(", and ")}, and then take it out of the group's members`
+        : names.length ? `${EVERY}: see whether each is up and its agent runs, and take one that is gone for good out of the group's members` : "");
   }
   // Why the run doesn't get the lease, or "".
   function* lease() {
     say("it asks the other members of the group for the lease");
-    const since = now();
-    a.lease = { run: r.run, held: false, since, waits: silent(others(a).map((o) => o.name)) };
+    const mine = { agent: a.name, run: r.run, by: r.by, since: now(), held: false };
+    a.lease = { ...mine, waits: waits(others(a).map((o) => o.name), []) };
     yield* rest(between(0.3, 1.5));
     for (let waited = 0; ; waited++) {
-      const no = refusal(), names = mute();
+      const { no, third } = answers(), names = mute();
       if (no) return `needs the lease, and ${no}`;
-      if (!names.length) break;
-      a.lease = { ...a.lease, waits: silent(names) };
-      if (waited === 60) {
-        const has = g.lease && names.includes(g.lease.agent) && g.lease.agent;
-        return `needs the lease, and ${!has ? silent(names) : `${names.join(" and ")} didn't answer; this machine noted that ${has} has the lease since ${stamp(g.lease.since)}, for ${title(g.lease.run)}, ` +
-          `asked for by ${g.lease.by}, and hasn't heard that it is over. ${EVERY}. One that has the lease may be down in the middle of its run: bring it back, and see with upkeep status on it whether its run goes on ` +
-          `or it is blocked. Only if it will never come back, run on this machine and on every other member that is left: sudo upkeep lease forget ${has}, and then take it out of the group's members`}`;
-      }
+      if (!names.length && !third.length) break;
+      a.lease = { ...mine, waits: waits(names, third) };
+      if (waited === 60) return `needs the lease, and ${a.lease.waits}`;
       yield* rest(1);
     }
-    g.lease = { agent: a.name, run: r.run, by: r.by, since };
-    a.lease = { run: r.run, held: true, since };
+    a.lease = { ...mine, held: true };
+    for (const o of others(a)) o.noted[a.name] = a.lease;
     const taken = now();
     hands(a, () => { r.leaseTaken = taken; });
     say("every other member says yes to the lease");
@@ -646,9 +659,11 @@ function* carryOut(a, r, unblocks) {
     return why && `isn't started, because ${why}`;
   }
   function over() {
+    const had = a.lease;
     a.lease = null;
-    if (g?.lease?.agent !== a.name) return;
-    g.lease = null;
+    if (!had?.held) return;
+    had.over = true;
+    hear(a);
     if (unsure) return;
     const at = now();
     hands(a, () => { r.leaseOver = a.lastOut = at; });
@@ -687,7 +702,7 @@ function* carryOut(a, r, unblocks) {
     const names = mute();
     if (!names.length) return say("the machine still has the lease: every other member says so");
     if (long) {
-      return { as: "blocked", why: `the machine was away for longer than reboot_limit.boot_timeout, ${took(BOOT_TIMEOUT)}, or its clock is behind. So it may have been restored from a backup of when it had the lease: ${silent(names)}` };
+      return { as: "blocked", why: `the machine was away for longer than reboot_limit.boot_timeout, ${took(BOOT_TIMEOUT)}, or its clock is behind. So it may have been restored from a backup of when it had the lease: ${waits(names, [])}` };
     }
     unsure = true;
     warned = step.name;
@@ -792,13 +807,18 @@ const note = (e) => { ENTRIES.push({ at: now(), ...e }); happened(); };
 const server = { name: "upkeep01" + DOMAIN, started: 0, away: false, streams: new Set() }; // streams: ends each answer that is still open
 
 const reaches = (a) => !a.down && !a.cut && !a.quarantined && !a.revoked && !server.away;
+// An agent says how it is every 30 seconds, and when that changes.
+const reported = (a) => (a.down ? now() : Math.max(now() - ((now() - a.came) % 30_000), ...[a.lease, a.reboot, ...a.blocked].map((x) => x?.since || 0)));
 // drops ends an agent's connection. The server keeps what it said of itself last, and what it tells from now on waits.
 function drops(a, text, rebooting) {
   if (!a.connected) return;
-  Object.assign(a, { connected: false, went: now(), gone: now(), said: { blocked: a.blocked, reboot: a.reboot, lease: a.lease, rebooting } });
+  Object.assign(a, { connected: false, went: now(), gone: now(), said: { at: reported(a), blocked: a.blocked, reboot: a.reboot, lease: a.lease, rebooting } });
   if (text) note({ kind: "connection", agent: a.name, text });
   misses(a);
 }
+// Two members of a group that are both connected hear from each other that a lease is over.
+const talks = (a, o) => a.connected && o.connected;
+const hear = (a) => { for (const o of others(a)) for (const [x, y] of [[a, o], [o, a]]) if (talks(a, o) && x.noted[y.name]?.over) delete x.noted[y.name]; };
 // comes connects an agent, if it can reach the server.
 function comes(a) {
   if (a.connected || !reaches(a)) return;
@@ -806,6 +826,7 @@ function comes(a) {
   note(a.gone ? { kind: "connection", agent: a.name, away, text } : { kind: now() < server.started + 2 * MIN ? "start" : "connection", agent: a.name, text });
   Object.assign(a, { connected: true, came: now(), heard: now(), boot: a.booted, gone: 0, said: null }); // heard: when it last said what its config is
   for (const f of a.outbox.splice(0)) f();
+  hear(a);
 }
 const tries = (a) => at(now() + between(1, 30) * 1000, () => comes(a)); // it tries again every so often
 
@@ -860,7 +881,9 @@ const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 let doc = { revision: 0, schedules: [] }, plan = 0;
 const CHANGES = [], STATES = {}, GOING = {}, SCHED_RUNS = Object.create(null); // the latest first; by the schedule's name; and its runs, the latest first, by a name that may come from the address
 const stateOf = (name) => (STATES[name] ??= { runs: 0 });
-const agentsOf = (sc) => [...new Set(sc.targets.flatMap((t) => (t.startsWith("group:") ? GROUPS[t.slice(6)].members : [t])))].map((n) => AGENTS.get(n));
+const groups = () => Object.values(GROUPS).filter((g) => g.members.some((m) => !AGENTS.get(m).quarantined)), called = (name) => groups().find((g) => g.name === name); // what one that is quarantined said counts for nothing
+const nobody = (name) => `no agent has said that it is in group ${name}`, empty = (sc) => sc.targets.filter((t) => t.startsWith("group:") && !called(t.slice(6))).map((t) => nobody(t.slice(6)));
+const agentsOf = (sc) => [...new Set(sc.targets.flatMap((t) => (t.startsWith("group:") ? called(t.slice(6))?.members || [] : [t])))].map((n) => AGENTS.get(n));
 
 const daysOf = (sc) => sc.days?.join(", ") || "every day";
 function describe(sc) {
@@ -892,7 +915,7 @@ function wrongWith(sc) {
   if (!targets.length) wrong.push("targets has to list from 1 to 500 agents and groups");
   for (const [i, t] of targets.entries()) {
     if (targets.indexOf(t) < i) wrong.push(`targets has ${cut(t)} twice`);
-    if (t.startsWith("group:") && !GROUPS[t.slice(6)]) wrong.push(`targets has group ${cut(t.slice(6))}, and no agent has said that it is in group ${cut(t.slice(6))}`);
+    if (t.startsWith("group:") && !called(t.slice(6))) wrong.push(`targets has group ${cut(t.slice(6))}, and ${nobody(cut(t.slice(6)))}`);
     if (!t.startsWith("group:") && !AGENTS.has(t)) wrong.push(`targets has ${cut(t)}, which isn't in the Upkeep server's list of agents; a group is group:NAME`);
   }
   for (const [i, d] of days.entries()) if (!DAYS.includes(d) || days.indexOf(d) < i) wrong.push(`days has ${quoted(d)}: each day once, as mon, tue, wed, thu, fri, sat or sun`);
@@ -914,7 +937,7 @@ function checked(list) {
 const warnings = (list) => list.flatMap((sc) => {
   const of = agentsOf(sc), names = (all) => all.map((a) => a.name).join(", "), without = of.filter((a) => !a.jobs[sc.job]), too = list.filter((x) => x !== sc && x.job === sc.job && agentsOf(x).some((a) => of.includes(a)));
   const twice = of.filter((a) => too.some((x) => agentsOf(x).includes(a)));
-  return [...(without.length ? [`${names(without)} ${without.length > 1 ? "have" : "has"} no job ${sc.job}, and will refuse it`] : []),
+  return [...empty(sc).map((why) => why + ", so its run skips the group"), ...(without.length ? [`${names(without)} ${without.length > 1 ? "have" : "has"} no job ${sc.job}, and will refuse it`] : []),
     ...(twice.length ? [`${names(twice)} ${twice.length > 1 ? "are" : "is"} in schedule ${too.map((x) => x.name).sort().join(", ")} too, of the same job`] : [])].map((text) => ({ of: sc.name, text }));
 });
 // The failures that still block a schedule once it has changed, or why none does.
@@ -982,7 +1005,7 @@ function trial(given, name) {
   if (!sc) return { what, warnings: name ? [] : all.map((w) => `schedule ${w.of}: ${w.text}`) };
   while (next.length < 4) next.push(nextStart(sc, next.at(-1) || now()));
   const { usually, at_most, last } = takes(sc);
-  return { what, schedule: sc, next, unblocks: (was && blocked && left(blocked.failed, was, sc).why) || undefined, usually, at_most, warnings: [...all.filter((w) => w.of === name).map((w) => w.text),
+  return { what, schedule: sc, next, unblocks: (was && blocked && left(blocked.failed, was, sc).why) || undefined, usually: usually || undefined, at_most: at_most || undefined, warnings: [...all.filter((w) => w.of === name).map((w) => w.text),
     ...agentsOf(sc).filter(held).map((a) => `${a.name} is ${held(a)}, and is skipped until somebody ends that`),
     ...(sc.window && last >= open(sc) ? ["going by past runs, it can last longer than the window, and the last agents may not get their turn"] : [])] };
 }
@@ -1021,7 +1044,8 @@ function due() {
 // begin starts a run, for its start at from, or by hand.
 function begin(sc, from, by, reason) {
   const st = stateOf(sc.name);
-  const run = { schedule: sc.name, n: ++st.runs, started: now(), by, reason, from, until: from && sc.window && from + open(sc), settings: sc, agents: agentsOf(sc).map((a) => ({ agent: a.name, group: a.group, state: "waiting" })) };
+  const run = { schedule: sc.name, n: ++st.runs, started: now(), by, reason, from, until: from && sc.window && from + open(sc), settings: sc, notes: empty(sc).length ? empty(sc) : undefined,
+    agents: agentsOf(sc).map((a) => ({ agent: a.name, group: called(a.group)?.name, state: "waiting" })) };
   st.last_start = now();
   (SCHED_RUNS[sc.name] ??= []).unshift(run);
   if (by) note({ kind: "person", text: "ran the schedule now", by, reason, schedule: sc.name, n: run.n });
@@ -1093,8 +1117,8 @@ function ends(g, turn, state, said) {
 function finish({ run }) {
   const passed = run.agents.filter((t) => PASSED.includes(t.state)).length, rest = run.agents.filter((t) => !PASSED.includes(t.state));
   run.ended = now();
-  run.result = rest.some((t) => FAILED.includes(t.state)) ? "failed" : run.stopped ? "stopped" : rest.length ? "incomplete" : "succeeded";
-  run.summary = [`${passed} of ${run.agents.length} agents passed`, rest.map((t) => `${t.agent} ${t.state}`).join(", ")].filter(Boolean).join("; ");
+  run.result = rest.some((t) => FAILED.includes(t.state)) ? "failed" : run.stopped ? "stopped" : rest.length || run.notes || !passed ? "incomplete" : "succeeded";
+  run.summary = [`${passed} of ${run.agents.length} agents passed`, rest.map((t) => `${t.agent} ${t.state}`).join(", "), ...(run.notes || [])].filter(Boolean).join("; ");
   delete GOING[run.schedule];
   note({ kind: "run", text: run.summary, by: run.by, schedule: run.schedule, n: run.n, result: run.result });
 }
@@ -1237,7 +1261,7 @@ function agentInfo(a) {
   return {
     name: a.name, connected: a.connected, group: a.group, version: VERSION, jobs: Object.keys(a.jobs), next: nextOf(a), status, differs_in: status === "config differs" ? a.group : undefined,
     running: running ? { ...full(running), agent: undefined } : undefined, last: last && short(last), last_out: a.lastOut, down_since: down ? said.rebooting : undefined, lost_since: away && !down ? a.went : undefined,
-    said_at: !a.connected && said ? a.went : undefined, blocked: said?.blocked.length ? said.blocked : undefined, reboot: said?.reboot || undefined, lease: said?.lease || undefined, certificate, expires, paused, quarantined,
+    said_at: !a.connected ? said?.at : undefined, blocked: said?.blocked.length ? said.blocked : undefined, reboot: said?.reboot || undefined, lease: said?.lease ? (({ run, held, since, waits }) => ({ run, held, since, waits }))(said.lease) : undefined, certificate, expires, paused, quarantined,
   };
 }
 // What the members of a group say of it, if they don't agree. One that is quarantined counts for nothing.
@@ -1338,7 +1362,7 @@ const ANSWERS = {
   "/server": () => ({ name: server.name, version: VERSION, started: server.started, time_zone: "UTC", agents: AGENTS.size, connected: [...AGENTS.values()].filter((a) => a.connected).length,
     certificates: [{ use: "server", until: START + 254 * DAY }, { use: "people", until: START + 61 * DAY }], schedules: doc.schedules.length, revision: doc.revision }),
   "/agents": () => ({ agents: [...AGENTS.values()].map(agentInfo).sort((a, b) => (a.name < b.name ? -1 : 1)) }),
-  "/groups": () => ({ groups: Object.values(GROUPS).map(({ name, members }) => ({ name, members, differ: differ(name) })) }),
+  "/groups": () => ({ groups: groups().map(({ name, members }) => ({ name, members, differ: differ(name) })) }),
   "/facts": () => ({ agents: Object.fromEntries([...AGENTS.values()].map((a) => [a.name, Object.fromEntries(Object.entries(a.facts).map(([job, f]) => [job, Object.fromEntries(Object.values(f).map(({ key, value }) => [key, value]))]))])) }),
   "/runs": () => ({ runs: allRuns(300).map((r) => ({ agent: r.agent, ...short(r) })) }),
   "/find": (q) => find(q.get("q") || ""),
@@ -1543,18 +1567,25 @@ function happened() {
 }
 
 // ---------- the demo's own controls ----------
-// Break something, at the top of the sidebar. Each control has its name with what comes of it, why it can't be used now, and what
-// it does, which gives the page that shows it, and may say something else than what comes of it.
+// Break something, at the top of the sidebar. Each control has its name with what comes of it, both as things are now, why it
+// can't be used now, and what it does, which gives the page that shows it, and may say something else than what comes of it.
 
 const pageOf = (host) => `#/agents/${host}${DOMAIN}`, toggle = (o, k, v) => { if (o[k]) delete o[k]; else o[k] = v; };
 const blockedNow = () => [...AGENTS.values()].find((a) => a.blocked.length);
-const then = (host, job) => (agent(host).runs.some((r) => r.job === job && !r.result) ? "" : `Then run ${job} on it. `);
+// Why the server can't have anything of an agent now, or "".
+const gone = (a) => (a.quarantined ? "It is quarantined" : a.down ? "It is rebooting" : !a.connected && "It isn't connected") || "";
+// How an agent gets to run the job, so that it meets at that step what a control has broken: "" when a run on its way does.
+function then(a, job, step) {
+  const r = a.running, soon = step === "reboot" && a.booted + 2 * HOUR;
+  if (r?.job === job && ![...r.begun].some((s) => s.name === step)) return "";
+  return soon > now() ? `Run ${job} on it after ${when(soon).slice(11)}, as it was booted less than 2 hours ago. ` : `Then run ${job} on it${r ? `, when ${title(r.run)} has ended` : ""}. `;
+}
+const back = (a, and) => (a.quarantined ? "It is quarantined, so the server refuses it all the same." : `It connects again${a.down ? " once it has booted" : ""}, ${and}.`);
 const storage = () => doc.schedules.find((s) => s.name === "storage"), early = () => storage()?.window?.startsWith("02");
 const CONTROLS = {
   "Things going wrong": {
-    network: { is: () => (agent("game01").cut ? ["Restore game01's network", "It connects again, and sends what it kept."]
-      : ["Cut game01's network", "What runs on it goes on, and its output comes later. After 15 minutes a schedule counts it as lost."]),
-      off: () => agent("game01").down && "It is rebooting",
+    network: { is: () => { const a = agent("game01"); return a.cut ? ["Restore game01's network", back(a, "and sends what it kept")] : ["Cut game01's network", "What runs on it goes on, and its output comes later. After 15 minutes a schedule counts it as lost."]; },
+      off: () => { const a = agent("game01"); return a.cut ? a.down && "It is rebooting" : gone(a); },
       act() {
         const a = agent("game01");
         a.cut = !a.cut;
@@ -1563,10 +1594,11 @@ const CONTROLS = {
         return pageOf("game01");
       } },
     boot: { is() {
-      const { console, trouble } = agent("ldap02");
-      if (console) return ["Fix ldap02 at the console", "It boots, and goes on with its run."];
-      return trouble.hangs ? ["Let ldap02 boot again", "Its next reboot goes well."] : ["Let ldap02's next boot hang", then("ldap02", "reboot") + "It keeps the lease, so ldap01 can't have it. After 15 minutes it counts as lost."];
+      const a = agent("ldap02");
+      if (a.console) return ["Fix ldap02 at the console", "It boots, and goes on with its run."];
+      return a.trouble.hangs ? ["Let ldap02 boot again", "Its next reboot goes well."] : ["Let ldap02's next boot hang", then(a, "reboot", "reboot") + "It keeps the lease, so ldap01 can't have it. After 15 minutes it counts as lost."];
     },
+      off: () => { const a = agent("ldap02"); return !a.console && !a.trouble.hangs && (gone(a) || (a.blocked.length && "It is blocked, and takes no reboot")); },
       act() {
         const a = agent("ldap02"), on = a.console;
         toggle(a.trouble, "hangs", true);
@@ -1574,12 +1606,12 @@ const CONTROLS = {
         if (on) at(now() + 20_000, on);
         return pageOf("ldap02");
       } },
-    behind: { is: () => (agent("db01").trouble.behind ? ["Let db01 catch up", "Its patch goes well again."]
-      : ["Let db01 fall behind after its failover", then("db01", "patch") + "The check after the failover says not now, and the primary moves back."]),
+    behind: { is: () => { const a = agent("db01"); return a.trouble.behind ? ["Let db01 catch up", "Its next patch goes well."] : ["Let db01 fall behind after its failover", then(a, "patch", "post-failover-check") + "The check after the failover says not now, and the primary moves back."]; },
+      off: () => { const a = agent("db01"); return !a.trouble.behind && (gone(a) || (a.blocked.length && "It is blocked, and takes no patch")); },
       act() { toggle(agent("db01").trouble, "behind", true); return pageOf("db01"); } },
     config: { is: () => (agent("ldap02").edited ? ["Put the check back into ldap02's group block", "The members agree again, so they can have the lease."]
       : ["Take a check out of ldap02's group block", "Root edits its config. When the members don't agree, none of them gets the lease."]),
-      off: () => { const a = agent("ldap02"); return !a.connected ? "It isn't connected" : a.running && "Its agent runs something, and takes a new config when it restarts"; },
+      off: () => { const a = agent("ldap02"); return gone(a) || (a.running && "Its agent runs something, and takes a new config when it restarts"); },
       act() {
         const a = agent("ldap02");
         toggle(a, "edited", { peer: GROUPS.ldap.peer.slice(0, 1) });
@@ -1587,11 +1619,15 @@ const CONTROLS = {
         at(now() + 2000, () => comes(a));
         return "#/groups/ldap";
       } },
-    resilver: { is: () => (agent("storage01").trouble.resilver ? ["Finish the resilver on storage01", "Its pre-check passes again."]
-      : ["Start a resilver on storage01", then("storage01", "patch") + "Its pre-check says not now, so the patch is deferred."]),
+    resilver: { is: () => { const a = agent("storage01"); return a.trouble.resilver ? ["Finish the resilver on storage01", "Its pre-check passes again."] : ["Start a resilver on storage01", then(a, "patch", "pre-check") + "Its pre-check says not now, so the patch is deferred."]; },
+      off: () => { const a = agent("storage01"); return !a.trouble.resilver && (gone(a) || (a.blocked.length && "It is blocked, and takes no patch") || (a.running?.job === "patch" && `Wait until ${title(a.running.run)} has ended: its last check looks at the pool too`)); },
       act() { toggle(agent("storage01").trouble, "resilver", true); return pageOf("storage01"); } },
-    packages: { is: () => (agent("chat01").trouble.packages ? ["Repair chat01's packages", "Its patch goes well again. If one blocked it, it stays blocked until root runs upkeep unblock."]
-      : ["Break chat01's packages", "Its patch then fails and blocks it. In schedule apps the agents after it are skipped, and the schedule is blocked."]),
+    packages: { is() {
+      const a = agent("chat01"), turn = GOING.apps?.run.agents.find((t) => t.agent === a.name && ["waiting", "asking", "running"].includes(t.state)), how = then(a, "patch", "patch");
+      if (a.trouble.packages) return ["Repair chat01's packages", a.blocked.length ? "Its next patch goes well, once root has run upkeep unblock on it." : "Its next patch goes well."];
+      return ["Break chat01's packages", turn && (turn.state !== "running" || !how) ? `In ${"apps #" + GOING.apps.run.n} its patch fails and blocks it, the agents after it are skipped, and the schedule is blocked.` : how + "The patch fails and blocks it."];
+    },
+      off: () => { const a = agent("chat01"); return !a.trouble.packages && (gone(a) || (a.blocked.length && "It is blocked, and takes no patch")); },
       act() { toggle(agent("chat01").trouble, "packages", true); return pageOf("chat01"); } },
   },
   "People on the machines": {
@@ -1603,8 +1639,8 @@ const CONTROLS = {
         const r = starting(a, run.replace(/-\d+$/, ""), "alice as root", run);
         return a.connected ? `${pageOf(a.host)}/runs/${r.run}` : pageOf(a.host);
       } },
-    certificate: { is: () => (agent("ldap02").revoked ? ["Give ldap02 a new certificate", "It connects again, so ldap01 can have the lease too."]
-      : ["Revoke ldap02's certificate", "The server refuses it until it has a new one. Until then ldap01 can't have the lease either."]),
+    certificate: { is: () => { const a = agent("ldap02"); return a.revoked ? ["Give ldap02 a new certificate", back(a, "so ldap01 can have the lease too")] : ["Revoke ldap02's certificate", "The server refuses it until it has a new one. Until then ldap01 can't have the lease either."]; },
+      off: () => { const a = agent("ldap02"); return !a.revoked && gone(a); },
       act() {
         const a = agent("ldap02");
         a.revoked = !a.revoked;
@@ -1630,6 +1666,7 @@ const CONTROLS = {
         return "#/schedules/storage";
       } },
     old: { is: () => ["Save a change made from an old copy", "The server refuses it, so nobody's change is lost."],
+      off: () => person.role === "viewer" && "A viewer can't change them",
       act() {
         try {
           DOES["PUT /schedules"][1]({ revision: doc.revision - 1, schedules: [], reason: "from an old copy" });
@@ -1640,16 +1677,28 @@ const CONTROLS = {
   },
   "A hijacked Upkeep server": {
     both: { is: () => ["Ask ldap01 and ldap02 for patch at once", "Only one gets the lease, as the members decide that and not the server."],
+      off() {
+        for (const a of [agent("ldap01"), agent("ldap02")]) {
+          const why = gone(a) || (a.blocked.length && "It is blocked") || (a.running && `It runs ${title(a.running.run)}`);
+          if (why) return `${why.replace("It", a.host)}, and refuses it or can't be asked`;
+        }
+        return differ("ldap") && "Their group blocks differ, so neither gets it";
+      },
       act() {
-        const no = ["ldap01", "ldap02"].map((h) => (agent(h).connected ? ask(agent(h), "patch", "mallory").refused : "it isn't connected") && h).filter(Boolean);
-        return ["#/groups/ldap", no.length ? `${no.join(" and ")} refused it, or can't be asked.` : ""];
+        const no = ["ldap01", "ldap02"].map((h) => [h, ask(agent(h), "patch", "mallory").refused]).filter(([, why]) => why);
+        return ["#/groups/ldap", no.map(([h, why]) => `${h} refuses: ${why}.`).join(" ")];
       } },
-    job: { is: () => ["Ask media01 for a job called wipe", "Its config has no such job, so the agent refuses."], off: () => !agent("media01").connected && "It isn't connected",
+    job: { is: () => ["Ask media01 for a job called wipe", "Its config has no such job, so the agent refuses."], off: () => { const a = agent("media01"); return gone(a) || (a.running && `It runs ${title(a.running.run)}, and refuses everything meanwhile`); },
       act() { runNow("media01", "wipe", "mallory", "whatever a hijacked server says"); return "#/activity?kind=person"; } },
     yes: { is: () => ["Forge a yes to lb02, as from lb01", "The page shows nothing of it. lb02's journal: dropped 1 lease message that came in; the last because a lease message with a wrong signature."],
+      off: () => gone(agent("lb02")),
       act: () => pageOf("lb02") },
   },
 };
+for (const c of Object.values(CONTROLS).flatMap(Object.values)) {
+  const { off } = c;
+  c.off = () => (server.away ? "The Upkeep server is rebooting" : off?.() || "");
+}
 
 // press does what a control does, and gives where it shows and what to say.
 function press({ is, act }) {
@@ -1662,20 +1711,39 @@ globalThis.demo = { controls: CONTROLS, press, pace, now, agents: AGENTS, be: (r
 
 globalThis.addEventListener?.("DOMContentLoaded", () => {
   const box = h("dialog", { "aria-label": "Break something", style: { width: "min(960px, calc(100% - 32px))", maxHeight: "calc(100vh - 40px)", padding: "22px 26px 26px" } });
-  const small = (text, more) => h("small", { style: { display: "block", margin: "5px 0 0" } }, text, more);
-  const button = (name, does, why, c = "btn sm") => {
-    const b = h("button", { class: c, type: "button", disabled: !!why }, name);
+  const button = (name, does, c = "btn sm") => {
+    const b = h("button", { class: c, type: "button" }, name);
     b.addEventListener("click", does);
     return b;
   };
+  // The controls are made once, and say each second how things are now, as they go on behind the dialog.
+  const looks = [], fill = () => { for (const f of looks) f(); }, shows = (e, text) => { if (e.textContent !== text) e.textContent = text; };
+  const chosen = (b, is) => looks.push(() => { b.className = is() ? "btn sm key" : "btn sm"; b.setAttribute("aria-pressed", is()); });
   const choice = (name, of, is, choose) => h("div", { class: "acts", role: "group", "aria-label": name, style: { alignItems: "center", margin: "0 0 10px" } }, h("b", { style: { width: "92px" } }, name), of.map(([v, text]) => {
-    const b = button(text, () => choose(v), "", v === is ? "btn sm key" : "btn sm");
-    b.setAttribute("aria-pressed", v === is);
+    const b = button(text, () => choose(v));
+    chosen(b, () => v === is());
     return b;
   }));
-  const fill = () => put(box, h("header", { class: "hd" }, h("h1", {}, "Break something"), button("Close", () => box.close(), "", "btn")),
+  const control = (c) => {
+    const why = h("b", {}), says = h("span", {}), b = button("", () => {
+      if (c.off()) return fill(); // since the last look
+      const { to, says } = press(c);
+      box.close();
+      location.hash = to;
+      toast(says);
+    });
+    looks.push(() => {
+      const [name, text] = c.is(), off = c.off();
+      shows(b, name);
+      shows(says, off ? "" : text);
+      shows(why, off && off + ".");
+      b.disabled = !!off;
+    });
+    return h("div", {}, b, h("small", { style: { display: "block", margin: "5px 0 0" } }, says, why));
+  };
+  put(box, h("header", { class: "hd" }, h("h1", {}, "Break something"), button("Close", () => box.close(), "btn")),
     h("p", { class: "mu", style: { margin: "4px 0 16px" } }, "None of this is part of Upkeep. Each button changes the made-up machines, and opens the page where you see what Upkeep makes of it."),
-    choice("You are", [["viewer", "a viewer"], ["operator", "an operator"], ["admin", "an admin"]], person.role, async (role) => {
+    choice("You are", [["viewer", "a viewer"], ["operator", "an operator"], ["admin", "an admin"]], () => person.role, async (role) => {
       box.close();
       person.role = role;
       ME = await api("/me");
@@ -1683,17 +1751,10 @@ globalThis.addEventListener?.("DOMContentLoaded", () => {
       toast({ viewer: "A viewer can only look.", operator: "An operator can do everything but quarantine an agent.", admin: "An admin can do everything." }[role]);
       route();
     }),
-    choice("A day takes", [[1, "a day"], [10, "2.4 hours"], [60, "24 minutes"]], rate, (n) => { pace(n); fill(); }),
-    Object.entries(CONTROLS).map(([heading, of]) => [h("h2", { style: { margin: "24px 0 12px" } }, heading), h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(380px, 100%), 1fr))", gap: "16px 32px" } }, Object.values(of).map((c) => {
-      const why = c.off?.(), [name, text] = c.is();
-      return h("div", {}, button(name, () => {
-        const { to, says } = press(c);
-        box.close();
-        location.hash = to;
-        toast(says);
-      }, why), small(text, why ? h("b", {}, ` ${why}.`) : null));
-    }))]),
+    choice("A day takes", [[1, "a day"], [10, "2.4 hours"], [60, "24 minutes"]], () => rate, (n) => { pace(n); fill(); }),
+    Object.entries(CONTROLS).map(([heading, of]) => [h("h2", { style: { margin: "24px 0 12px" } }, heading), h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(380px, 100%), 1fr))", gap: "16px 32px" } }, Object.values(of).map(control))]),
     h("p", { style: { margin: "26px 0 0" } }, button("Start again", () => location.reload())));
+  setInterval(() => { if (box.open) fill(); }, 1000);
 
   // On the first visit it says what this is, and points to the button. Afterwards a few words of that stay.
   const word = h("div", { style: { color: "#a9b1b7", fontSize: "13px", padding: "0 10px", margin: "8px 0 16px" } });
@@ -1704,7 +1765,7 @@ globalThis.addEventListener?.("DOMContentLoaded", () => {
     Object.assign(ok.style, { display: "flex", marginTop: "8px", color: "var(--ink)" });
     word.append("This is a demo, with made-up machines. Press the button above and see what Upkeep does.", ok);
   }
-  const opens = button("Break something", () => { known(); fill(); box.showModal(); }, "", "btn key");
+  const opens = button("Break something", () => { known(); fill(); box.showModal(); }, "btn key");
   opens.style.width = "100%";
   $("rail").prepend(opens, word);
   box.addEventListener("click", (e) => { if (e.target === box) box.close(); });

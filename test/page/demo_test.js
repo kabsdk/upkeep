@@ -87,16 +87,59 @@ test("the demo answers each GET as the server does", async () => {
     }
   };
   await all();
-  d.on(180 * DAY); // so that the limits count
+  d.on(180 * DAY);
   await all();
+  d.press("network");
+  const { schedules } = await d.get("/schedules"), check = async (name, change) => {
+    asked.add("POST /schedules/check");
+    const [status, got] = await d.does("/schedules/check", { name, schedules: schedules.map((x) => (x.name === name ? { ...x, ...change } : x)) });
+    assert.deepEqual([status, ...differs(answers["POST /schedules/check"], got, "POST /schedules/check")], [200]);
+    return got;
+  };
+  assert.ok((await check("apps", { window: "01:00-05:00" })).at_most);
+  assert.equal((await check("worker", { wait: "5m" })).schedule.at, "02:00");
+  assert.ok((await check("apps", { window: "01:00" })).problems);
+  d.machine("chat01").trouble.packages = true;
+  const [, { run: n }] = await d.asks("/schedules/apps/run");
+  await d.until(async () => (await d.sched("apps", n)).ended, 3 * HOUR);
+  assert.equal((await check("apps", { stop_on_failure: false })).unblocks, "it is set to go on after a failure");
   assert.deepEqual(Object.keys(answers).filter((a) => !asked.has(a)), [], "the demo isn't asked for these");
 });
 
+test("the demo stops where the server does", async () => {
+  const d = demo(), { schedules } = await d.get("/schedules"), text = (list, what) => list.filter((x) => x.agent === long("game01")).length + " " + what;
+  for (let i = 0; i <= limits.changesLimit; i++) {
+    const { revision } = await d.get("/schedules");
+    assert.equal((await d.does("/schedules", { revision, reason: "a try", schedules: i % 2 ? schedules : schedules.slice(1) }, "PUT"))[0], 200);
+  }
+  assert.equal((await d.get("/schedules/changes")).changes.length, limits.changesLimit);
+  for (let i = 0; i < 2 * limits.feedOfOne + 4; i++) {
+    d.press("network");
+    d.on(MIN);
+  }
+  assert.equal(text((await d.get("/activity")).entries, "entries"), limits.feedOfOne + " entries");
+  let last;
+  for (let i = 0; i <= 10; i++) {
+    last = await d.run("game01", "find-updates");
+    if (last.run) await d.ends(last);
+  }
+  const { runs } = await d.get("/find?q=core libraries");
+  assert.deepEqual([runs.length, text(runs, "of game01")], [limits.foundLimit, limits.foundOfOne + " of game01"]);
+  assert.match(last.error, /^find-updates isn't started: the Upkeep server started it 10 times in the last hour, and the agent takes no more than 10 an hour from it, so not before .* UTC by this machine's clock\./);
+  d.on(HOUR);
+  assert.ok((await d.run("game01", "find-updates")).run);
+});
+
 test("the demo answers everything that the page asks for", async () => {
-  const src = fs.readFileSync(root + "internal/server/page/page.js", "utf8"), d = demo(0), read = [];
+  const src = fs.readFileSync(root + "internal/server/page/page.js", "utf8"), d = demo(0), read = [], passed = [];
+  assert.deepEqual(src.match(/\b(fetch\(|XMLHttpRequest|EventSource|WebSocket|sendBeacon|import\().*/g), ['fetch("/api/v1" + path, { credentials: "same-origin", headers: { Accept: "application/json" }, signal, ...more }).catch((e) => {'],
+    "the page asks in another way than with ask()");
   for (const m of src.matchAll(/\b(api|ask|stream|agentDo|schedDo)\(|\bsend\("(\w+)", |\bpath: /g)) {
     const [call, what, verb] = m, line = src.slice(0, m.index).split("\n").length, rest = src.slice(m.index + call.length);
-    if (/^(path\b|q\.path\b|a, what\)|s, what\))/.test(rest) || (call === "path: " && /^(agentDo|schedDo)\(/.test(rest))) continue; // it is passed on, and read where it comes from
+    if (/^(path\b|q\.path\b|a, what\)|s, what\))/.test(rest) || (call === "path: " && /^(agentDo|schedDo)\(/.test(rest))) { // it is passed on, and read where it comes from
+      if (call !== "path: ") passed.push(src.slice(src.lastIndexOf("\n", m.index) + 1, m.index + call.length));
+      continue;
+    }
     const [, own, , text, more] = /^(\w+, )?(["`])(\/?(?:(?!\2).)*)\2([^\n]?[^\n]?[^\n]?)/.exec(rest) || [], base = { agentDo: "/agents/x-1/", schedDo: "/schedules/x-1/" }[what];
     assert.ok(text && !!own === !!base && (!more.startsWith(" + ") || text.includes("?") || /^"\/activity" \+ \(p\.q\.get\("kind"\) \? "\?/.test(rest)), `page.js:${line}: this test can't read which path it asks for`);
     const path = (base || "") + text.replace(/\$\{which\}$/, "").replace(/\$\{(enc\([\w.]+\)|p\.n|v\.n \+ 1)\}/g, "x-1"); // which is a query
@@ -106,6 +149,8 @@ test("the demo answers everything that the page asks for", async () => {
     read.push(method + " " + path);
   }
   assert.ok(new Set(read).size > 25, read.join("\n"));
+  assert.deepEqual(passed, ["async function ask(", "const api = async (path) => (await ask(", "const send = async (method, path, body, signal) => (await ask(", "async function stream(", "  const reader = (await ask(",
+    '    const answer = q.send ? await q.send(reason) : await send("POST", '], "these pass a path on: what is given to a new one of them has to be read here too");
 });
 
 test("who may do what, and what a change needs", async () => {
@@ -145,7 +190,7 @@ test("an agent is paused, quarantined, and refuses", async () => {
   d.be("admin");
   assert.deepEqual(await d.asks(a + "/quarantine"), [200, { quarantined: true }]);
   const q = await d.agent("wrk01");
-  assert.deepEqual([q.status, q.connected, q.said_at, q.lost_since, q.next[0].off], ["quarantined", false, d.now(), undefined, "agent quarantined"]);
+  assert.deepEqual([q.status, q.connected, d.now() - q.said_at < 30 * SEC, q.lost_since, q.next[0].off], ["quarantined", false, true, undefined, "agent quarantined"]);
   assert.deepEqual((await d.feed(2)).sort(), ["disconnected: quarantined", "quarantined the agent"]);
   assert.match((await d.run("wrk01", "patch")).error, /^wrk01\S+ is quarantined, by visitor on .*: a try\. The server refuses it until an admin ends that$/);
   assert.match(await d.ends(await d.run("wrk02", "patch")), /needs the lease, and wrk01\S+ didn't answer\. Nobody gets the lease until every member answers/);
@@ -436,12 +481,92 @@ test("a reboot too soon, a member that is silent after a boot, and the server's 
   assert.equal((await d.turn("worker", n, "wrk02")).note, "the Upkeep server restarted during the run");
 });
 
+test("a lease that ends while its holder is cut off is still noted, and a group whose members are all quarantined isn't there", async () => {
+  const d = demo(), admin = (host, what) => d.asks(`/agents/${long(host)}/${what}`);
+  d.be("admin");
+  let r = await d.run("ldap02", "patch");
+  await d.until(async () => (await d.agent("ldap02")).lease?.held, MIN);
+  d.press("certificate");
+  d.on(3 * HOUR);
+  const noted = (host, run) => new RegExp(`^deferred after 1m\\S*: step \\S+ needs the lease, and ${long(host)} didn't answer; this machine noted that ${long(host)} has the lease since .* UTC, for ${run}, asked for by .*, and hasn't heard that it is over[.;]`);
+  assert.match(await d.ends(await d.run("ldap01", "patch")), noted("ldap02", r.run.replace("-", " #")));
+  d.press("certificate");
+  d.on(MIN);
+  assert.match((await d.says(r)).at(-1), /^(succeeded|reboot pending|nothing to do) after/);
+  assert.match(await d.ends(await d.run("ldap01", "patch")), /^(succeeded|reboot pending|nothing to do) after/);
+
+  r = await d.run("wrk02", "patch");
+  await d.until(async () => (await d.agent("wrk02")).lease?.held, MIN);
+  await admin("wrk02", "quarantine");
+  d.on(3 * HOUR);
+  const why = await d.ends(await d.run("wrk04", "patch")), of = `the lease that ${long("wrk02")} got for ${r.run.replace("-", " #")} is over`;
+  assert.match(why, noted("wrk02", r.run.replace("-", " #")));
+  assert.ok(why.includes(["wrk01", "wrk03", "wrk05"].map((x) => `; ${long(x)} hasn't heard whether ${of}`).join("")), why);
+
+  const check = async () => { const { schedules } = await d.get("/schedules"); return (await d.does("/schedules/check", { schedules, name: "lb-ldap" }))[1]; };
+  assert.equal((await d.get("/groups")).groups.length, 5);
+  await admin("ldap01", "quarantine");
+  assert.equal((await d.get("/groups")).groups.length, 5);
+  await admin("ldap02", "quarantine");
+  assert.deepEqual((await d.get("/groups")).groups.map((g) => g.name), ["cluster", "db", "lb", "worker"]);
+  const none = "no agent has said that it is in group ldap";
+  assert.deepEqual((await check()).problems, [`schedule 1 (find-updates): targets has group ldap, and ${none}`, `schedule 5 (lb-ldap): targets has group ldap, and ${none}`]);
+  const [, { run: n }] = await d.asks("/schedules/lb-ldap/run");
+  await d.until(async () => (await d.sched("lb-ldap", n)).ended, 5 * HOUR);
+  const run = await d.sched("lb-ldap", n);
+  assert.deepEqual([run.result, run.notes, (await d.get("/schedules/lb-ldap/runs")).runs[0].notes], ["incomplete", [none], [none]]);
+  assert.ok(run.summary.endsWith("; " + none) && !run.agents.some((x) => /^ldap/.test(x.agent)), run.summary);
+});
+
+test("a control says what happens at that moment, or why it can't be pressed", async () => {
+  const d = demo(0), c = (k) => d.controls[k].off() || d.controls[k].is()[1], hhmm = (t) => new Date(t).toISOString().slice(11, 16);
+  const quiet = Object.fromEntries(Object.keys(d.controls).map((k) => [k, c(k)]));
+  // The night: the schedules patch db01, and then chat01.
+  assert.match(quiet.packages, /^In apps #\d+ its patch fails and blocks it, the agents after it are skipped/);
+  await d.until(async () => (await d.agent("db01")).running?.job === "patch", MIN);
+  assert.match(c("behind"), /^The check after the failover says not now/);
+  await d.until(() => c("behind") !== quiet.behind && !/^The check/.test(c("behind")), 10 * MIN);
+  assert.match(c("behind"), /^(Then run patch on it, when patch #\d+ has ended\. The check|It is rebooting)/);
+  d.on(6 * HOUR);
+  assert.equal(c("behind"), "Then run patch on it. The check after the failover says not now, and the primary moves back.");
+  assert.equal(c("packages"), "Then run patch on it. The patch fails and blocks it.");
+
+  const r = await d.run("ldap02", "reboot");
+  await d.until(async () => (await d.agent("ldap02")).status === "down", MIN);
+  assert.deepEqual(["boot", "config", "certificate", "both"].map(c), [...Array(3).fill("It is rebooting"), "ldap02 is rebooting, and refuses it or can't be asked"]);
+  await d.ends(r);
+  assert.match(c("boot"), new RegExp(`^Run reboot on it after ${hhmm(d.machine("ldap02").booted + 2 * HOUR)}, as it was booted less than 2 hours ago\\. It keeps the lease`));
+  d.on(3 * HOUR);
+  d.press("certificate");
+  assert.deepEqual(["boot", "config"].map(c), Array(2).fill("It isn't connected"));
+  d.press("certificate");
+  d.on(MIN);
+  d.press("config");
+  d.on(3 * SEC);
+  assert.equal(c("both"), "Their group blocks differ, so neither gets it");
+  d.press("config");
+  d.be("admin");
+  await d.asks(`/agents/${long("ldap02")}/quarantine`);
+  assert.deepEqual(["boot", "config"].map(c), Array(2).fill("It is quarantined"));
+  await d.asks(`/agents/${long("ldap02")}/quarantine/end`);
+
+  const s = await d.run("storage01", "patch");
+  assert.equal(c("resilver"), `Wait until ${s.run.replace("-", " #")} has ended: its last check looks at the pool too`);
+  await d.ends(s);
+  d.be("viewer");
+  assert.equal(c("old"), "A viewer can't change them");
+  d.be("operator");
+  await d.run("upkeep01", "reboot");
+  await d.until(() => d.ask("/me").then(() => false, () => true), MIN);
+  assert.deepEqual([...new Set(Object.keys(quiet).map(c))], ["The Upkeep server is rebooting"]);
+});
+
 // What the demo never sends.
 const NEVER = [
   /^\/(agents\.agents\[\]\.last|runs\.runs\[\])\.(agent|by|lease_over|lease_taken|steps|summary|text)\b/, // the server sends no more of a run there either
   /^\/agents\.agents\[\]\.running\.(agent|ended|lease_over|result|text)$/, // it goes on
   /\.(never_connected|runs_unknown|state_unknown|more_blocked|remote_window|remote_min_interval)$/, // no agent is new, or older than the server, blocked by over 16 runs, or limits what the server may start
-  /\.outside\b/, /\.notes$/, // no agent says that it is in a group whose members don't name it, and members agree on who is in it
+  /\.outside\b/, // no agent says that it is in a group whose members don't name it
   /^\/find\.(cut|back_to)$/, // the server hasn't too much output to look through all of it
 ];
 test("the demo sends every other field, so that a new one, or one with another name, is noticed", () => {
