@@ -326,7 +326,7 @@ func (s *Server) apiAgentFacts(w http.ResponseWriter, r *http.Request, _ caller)
 		fail(w, http.StatusInternalServerError, "the facts can't be read: "+err.Error())
 		return
 	}
-	reply(w, http.StatusOK, map[string]any{"facts": append([]AgentFact{}, facts[a]...)})
+	reply(w, http.StatusOK, AgentFactsAnswer{append([]AgentFact{}, facts[a]...)})
 }
 
 // apiFacts gives the latest facts of every agent's jobs, their values only, to find agents by them.
@@ -349,7 +349,7 @@ func (s *Server) apiFacts(w http.ResponseWriter, _ *http.Request, _ caller) {
 			all[a][f.Job][f.Key] = f.Value
 		}
 	}
-	reply(w, http.StatusOK, map[string]any{"agents": all})
+	reply(w, http.StatusOK, FactsAnswer{all})
 }
 
 // apiRunFacts gives a run's facts, before and after.
@@ -370,6 +370,6 @@ func (s *Server) apiRunFacts(w http.ResponseWriter, r *http.Request, _ caller) {
 	case !found:
 		fail(w, http.StatusNotFound, fmt.Sprintf("the Upkeep server has no run %s of %s", short(run), a))
 	default:
-		reply(w, http.StatusOK, map[string]any{"facts": append([]RunFact{}, facts...)})
+		reply(w, http.StatusOK, RunFactsAnswer{append([]RunFact{}, facts...)})
 	}
 }

@@ -1,0 +1,553 @@
+{
+ "answers": {
+  "/activity": {
+   "entries": [
+    {
+     "agent?": "string",
+     "at": "int",
+     "away?": "int",
+     "by?": "string",
+     "kind": "string",
+     "n?": "int",
+     "reason?": "string",
+     "result?": "string",
+     "run?": "string",
+     "schedule?": "string",
+     "summary?": "string",
+     "text?": "string"
+    }
+   ],
+   "time_zone": "string"
+  },
+  "/agents": {
+   "agents": [
+    {
+     "blocked?": [
+      {
+       "run": "string",
+       "since": "int",
+       "why": "string"
+      }
+     ],
+     "certificate?": {
+      "until": "int",
+      "use": "string"
+     },
+     "connected": "bool",
+     "differs_in?": "string",
+     "down_since?": "int",
+     "expires?": {
+      "until": "int",
+      "use": "string"
+     },
+     "group?": "string",
+     "jobs?": [
+      "string"
+     ],
+     "last?": {
+      "agent?": "string",
+      "by?": "string",
+      "ended?": "int",
+      "job?": "string",
+      "lease_over?": "int",
+      "lease_taken?": "int",
+      "result?": "string",
+      "run": "string",
+      "started": "int",
+      "steps?": [
+       {
+        "bad?": "bool",
+        "from": "int",
+        "name": "string",
+        "to?": "int"
+       }
+      ],
+      "summary?": "string",
+      "text?": "string"
+     },
+     "last_out?": "int",
+     "lease?": {
+      "held": "bool",
+      "run": "string",
+      "since": "int",
+      "waits?": "string"
+     },
+     "lost_since?": "int",
+     "more_blocked?": "int",
+     "name": "string",
+     "never_connected?": "bool",
+     "next?": [
+      {
+       "at?": "int",
+       "job": "string",
+       "lease?": "bool",
+       "off?": "string",
+       "schedule": "string",
+       "waits?": "int"
+      }
+     ],
+     "outside?": "bool",
+     "paused?": {
+      "at": "int",
+      "by": "string",
+      "reason": "string"
+     },
+     "quarantined?": {
+      "at": "int",
+      "by": "string",
+      "reason": "string"
+     },
+     "reboot?": {
+      "run": "string",
+      "since": "int",
+      "step": "string"
+     },
+     "running?": {
+      "agent?": "string",
+      "by?": "string",
+      "ended?": "int",
+      "job?": "string",
+      "lease_over?": "int",
+      "lease_taken?": "int",
+      "result?": "string",
+      "run": "string",
+      "started": "int",
+      "steps?": [
+       {
+        "bad?": "bool",
+        "from": "int",
+        "name": "string",
+        "to?": "int"
+       }
+      ],
+      "summary?": "string",
+      "text?": "string"
+     },
+     "runs_unknown?": "string",
+     "said_at?": "int",
+     "state_unknown?": "string",
+     "status": "string",
+     "version?": "string"
+    }
+   ]
+  },
+  "/agents/{agent}/config": {
+   "boot_timeout": "string",
+   "file?": "string",
+   "group?": "string",
+   "heard": "int",
+   "jobs": [
+    {
+     "lease": "bool",
+     "name": "string",
+     "reboot": "bool",
+     "remote": "bool",
+     "remote_min_interval?": "string",
+     "remote_window?": "string",
+     "steps?": [
+      {
+       "lease?": "bool",
+       "name": "string",
+       "no_return?": "bool",
+       "reboot?": "string"
+      }
+     ]
+    }
+   ],
+   "members?": [
+    "string"
+   ],
+   "peer_check?": [
+    "string"
+   ],
+   "shared_check?": [
+    "string"
+   ],
+   "time_zone?": "string",
+   "version?": "string"
+  },
+  "/agents/{agent}/facts": {
+   "facts": [
+    {
+     "at": "int",
+     "job": "string",
+     "key": "string",
+     "run": "string",
+     "step": "string",
+     "value": "string"
+    }
+   ]
+  },
+  "/agents/{agent}/runs": {
+   "runs": [
+    {
+     "agent?": "string",
+     "by?": "string",
+     "ended?": "int",
+     "job?": "string",
+     "lease_over?": "int",
+     "lease_taken?": "int",
+     "result?": "string",
+     "run": "string",
+     "started": "int",
+     "steps?": [
+      {
+       "bad?": "bool",
+       "from": "int",
+       "name": "string",
+       "to?": "int"
+      }
+     ],
+     "summary?": "string",
+     "text?": "string"
+    }
+   ]
+  },
+  "/agents/{agent}/runs/{run}/facts": {
+   "facts": [
+    {
+     "after?": {
+      "step": "string",
+      "value": "string"
+     },
+     "before?": {
+      "step": "string",
+      "value": "string"
+     },
+     "key": "string"
+    }
+   ]
+  },
+  "/agents/{agent}/runs/{run}/messages": {
+   "at": "int",
+   "bad?": "bool",
+   "by?": "string",
+   "command?": "int",
+   "n": "int",
+   "result?": "string",
+   "step?": "string",
+   "text": "string"
+  },
+  "/facts": {
+   "agents": {
+    "*": {
+     "*": {
+      "*": "string"
+     }
+    }
+   }
+  },
+  "/find": {
+   "back_to?": "int",
+   "cut?": "bool",
+   "runs": [
+    {
+     "agent": "string",
+     "job": "string",
+     "run": "string",
+     "started": "int",
+     "text": "string"
+    }
+   ]
+  },
+  "/groups": {
+   "groups": [
+    {
+     "differ?": [
+      {
+       "agent": "string",
+       "group?": "string",
+       "members?": [
+        "string"
+       ],
+       "peer_check?": [
+        "string"
+       ],
+       "shared_check?": [
+        "string"
+       ]
+      }
+     ],
+     "members": [
+      "string"
+     ],
+     "name": "string",
+     "outside?": [
+      {
+       "agent": "string",
+       "group?": "string",
+       "members?": [
+        "string"
+       ],
+       "peer_check?": [
+        "string"
+       ],
+       "shared_check?": [
+        "string"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "/me": {
+   "changes": "bool",
+   "name": "string",
+   "role": "string",
+   "second_factor": "bool",
+   "until": "int",
+   "via": "string"
+  },
+  "/runs": {
+   "runs": [
+    {
+     "agent?": "string",
+     "by?": "string",
+     "ended?": "int",
+     "job?": "string",
+     "lease_over?": "int",
+     "lease_taken?": "int",
+     "result?": "string",
+     "run": "string",
+     "started": "int",
+     "steps?": [
+      {
+       "bad?": "bool",
+       "from": "int",
+       "name": "string",
+       "to?": "int"
+      }
+     ],
+     "summary?": "string",
+     "text?": "string"
+    }
+   ]
+  },
+  "/schedules": {
+   "revision": "int",
+   "schedules": [
+    {
+     "at?": "string",
+     "at_once?": "int",
+     "days?": [
+      "string"
+     ],
+     "job": "string",
+     "name": "string",
+     "stop_on_failure?": "bool",
+     "targets": [
+      "string"
+     ],
+     "wait?": "string",
+     "window?": "string"
+    }
+   ],
+   "status": [
+    {
+     "blocked?": {
+      "at": "int",
+      "failed": [
+       {
+        "agent": "string",
+        "run?": "string",
+        "why": "string"
+       }
+      ],
+      "run": "int"
+     },
+     "going?": "int",
+     "last?": {
+      "ended": "int",
+      "n": "int",
+      "result": "string",
+      "summary": "string"
+     },
+     "last_start?": "int",
+     "missed?": {
+      "start": "int",
+      "why": "string"
+     },
+     "name": "string",
+     "next?": "int",
+     "paused?": {
+      "at": "int",
+      "by": "string",
+      "reason": "string"
+     },
+     "removed?": "bool",
+     "runs": "int"
+    }
+   ],
+   "time_zone": "string",
+   "warnings": [
+    "string"
+   ]
+  },
+  "/schedules/changes": {
+   "changes": [
+    {
+     "at": "int",
+     "by": "string",
+     "reason": "string",
+     "revision": "int",
+     "what": [
+      "string"
+     ]
+    }
+   ],
+   "time_zone": "string"
+  },
+  "/schedules/{name}/runs": {
+   "runs": [
+    {
+     "agents": [
+      {
+       "agent": "string",
+       "born?": "int",
+       "ended?": "int",
+       "group?": "string",
+       "note?": "string",
+       "run?": "string",
+       "started?": "int",
+       "state": "string"
+      }
+     ],
+     "by?": "string",
+     "ended?": "int",
+     "from?": "int",
+     "n": "int",
+     "notes?": [
+      "string"
+     ],
+     "reason?": "string",
+     "result?": "string",
+     "schedule": "string",
+     "settings": {
+      "at?": "string",
+      "at_once?": "int",
+      "days?": [
+       "string"
+      ],
+      "job": "string",
+      "name": "string",
+      "stop_on_failure?": "bool",
+      "targets": [
+       "string"
+      ],
+      "wait?": "string",
+      "window?": "string"
+     },
+     "started": "int",
+     "stopped?": {
+      "at": "int",
+      "by": "string",
+      "reason": "string"
+     },
+     "summary?": "string",
+     "until?": "int"
+    }
+   ],
+   "time_zone": "string"
+  },
+  "/schedules/{name}/runs/{n}": {
+   "run": {
+    "agents": [
+     {
+      "agent": "string",
+      "born?": "int",
+      "ended?": "int",
+      "group?": "string",
+      "note?": "string",
+      "run?": "string",
+      "started?": "int",
+      "state": "string"
+     }
+    ],
+    "by?": "string",
+    "ended?": "int",
+    "from?": "int",
+    "n": "int",
+    "notes?": [
+     "string"
+    ],
+    "reason?": "string",
+    "result?": "string",
+    "schedule": "string",
+    "settings": {
+     "at?": "string",
+     "at_once?": "int",
+     "days?": [
+      "string"
+     ],
+     "job": "string",
+     "name": "string",
+     "stop_on_failure?": "bool",
+     "targets": [
+      "string"
+     ],
+     "wait?": "string",
+     "window?": "string"
+    },
+    "started": "int",
+    "stopped?": {
+     "at": "int",
+     "by": "string",
+     "reason": "string"
+    },
+    "summary?": "string",
+    "until?": "int"
+   },
+   "runs": [
+    {
+     "agent?": "string",
+     "by?": "string",
+     "ended?": "int",
+     "job?": "string",
+     "lease_over?": "int",
+     "lease_taken?": "int",
+     "result?": "string",
+     "run": "string",
+     "started": "int",
+     "steps?": [
+      {
+       "bad?": "bool",
+       "from": "int",
+       "name": "string",
+       "to?": "int"
+      }
+     ],
+     "summary?": "string",
+     "text?": "string"
+    }
+   ],
+   "time_zone": "string"
+  },
+  "/server": {
+   "agents": "int",
+   "certificates": [
+    {
+     "until": "int",
+     "use": "string"
+    }
+   ],
+   "connected": "int",
+   "name": "string",
+   "revision": "int",
+   "schedules": "int",
+   "started": "int",
+   "time_zone": "string",
+   "version": "string"
+  }
+ },
+ "limits": {
+  "allRunsLimit": 300,
+  "changesLimit": 200,
+  "feedLimit": 200,
+  "feedOfOne": 50,
+  "foundLimit": 8,
+  "foundOfOne": 3,
+  "runsLimit": 200,
+  "schedRuns": 100
+ },
+ "made by": "go test ./internal/server -run TestAPIJSON -update"
+}

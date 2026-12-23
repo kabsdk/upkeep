@@ -573,8 +573,8 @@ func (s *Server) apiMe(w http.ResponseWriter, _ *http.Request, who caller) {
 		via = "sign-in"
 	}
 	may := roles[who.role] >= roles["operator"]
-	reply(w, http.StatusOK, map[string]any{"name": who.name, "role": who.role, "via": via, "until": who.until.UnixMilli(),
-		"changes": may && (!who.person || who.strong), "second_factor": may && who.person && !who.strong && s.in.cfg.SecondFactor != nil})
+	reply(w, http.StatusOK, MeAnswer{Name: who.name, Role: who.role, Via: via, Until: who.until.UnixMilli(),
+		Changes: may && (!who.person || who.strong), SecondFactor: may && who.person && !who.strong && s.in.cfg.SecondFactor != nil})
 }
 
 // stays are the results that stay an agent's last run until its job passes, so that a later run of another job doesn't
@@ -650,11 +650,11 @@ func (s *Server) apiAgents(w http.ResponseWriter, _ *http.Request, _ caller) {
 		all = append(all, info)
 	}
 	slices.SortFunc(all, func(a, b AgentInfo) int { return strings.Compare(a.Name, b.Name) })
-	reply(w, http.StatusOK, map[string]any{"agents": all})
+	reply(w, http.StatusOK, AgentsAnswer{all})
 }
 
 func (s *Server) apiGroups(w http.ResponseWriter, _ *http.Request, _ caller) {
-	reply(w, http.StatusOK, map[string]any{"groups": s.groups()})
+	reply(w, http.StatusOK, GroupsAnswer{s.groups()})
 }
 
 // groups are the groups that the agents' configs say.
@@ -791,7 +791,7 @@ func (s *Server) replyRuns(w http.ResponseWriter, runs []RunInfo, err error) {
 	for i := range runs {
 		runs[i].Job = jobOf(runs[i].Run)
 	}
-	reply(w, http.StatusOK, map[string]any{"runs": append([]RunInfo{}, runs...)})
+	reply(w, http.StatusOK, RunsAnswer{append([]RunInfo{}, runs...)})
 }
 
 // apiServer says what the server is, for the page.
@@ -804,9 +804,8 @@ func (s *Server) apiServer(w http.ResponseWriter, _ *http.Request, _ caller) {
 	}
 	connected := len(s.sessions)
 	s.mu.Unlock()
-	reply(w, http.StatusOK, map[string]any{"name": s.cfg.Name, "version": version.Version, "started": s.started.UnixMilli(),
-		"time_zone": s.zone, "agents": len(s.cfg.Agents), "connected": connected, "certificates": certs, "schedules": len(doc.Schedules),
-		"revision": doc.Revision})
+	reply(w, http.StatusOK, ServerAnswer{Name: s.cfg.Name, Version: version.Version, Started: s.started.UnixMilli(), TimeZone: s.zone,
+		Agents: len(s.cfg.Agents), Connected: connected, Certificates: certs, Schedules: len(doc.Schedules), Revision: doc.Revision})
 }
 
 func (s *Server) apiRun(w http.ResponseWriter, r *http.Request, who caller) {
