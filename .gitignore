@@ -8,6 +8,7 @@ __pycache__/
 
 # Editor and agent settings that are personal
 .claude/settings.local.json
+CLAUDE.local.md
 .vscode/
 .idea/
 *:Zone.Identifier

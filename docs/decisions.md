@@ -1829,6 +1829,7 @@ and the system's font. Now the page is made from the mockup, `website/demo/index
 with everything in it that only looks. What changes something stays out until the page asks for a
 second factor (decision 46), and so do its buttons: a button that can only refuse helps nobody. Decision
 51 adds them.
+Decision 63 turns it round: once increment 16 is there, the demo is made from the page.
 
 - **The font is Manrope, in the program.** The mockup's look is its font as much as its
   colours, and the system's differs on each computer. It is one file of 25 KB with the
@@ -2412,3 +2413,22 @@ three reviews agreed. All three did. It replaces decision 12 and the files of de
   - A push to a gateway or by remote write: every machine would need an address and a credential for it, and nothing would say that a machine is gone.
   - 503 when the program has stopped: Prometheus couldn't tell it from a machine that is off.
   - A port under 1024, which only root can take, also while it is closed: exporters aren't looked for there, and `upkeep status` shows when another program has the port.
+
+### 63. The rules for whoever changes Upkeep are in `AGENTS.md`, with new ones for the page, its demo and the guide
+
+23 December 2026, the owner. The rules were in `CLAUDE.md`, which only imports them now.
+
+- **Why `AGENTS.md`:** most other coding agents read that file, and few read `CLAUDE.md`.
+- **Why `CLAUDE.md` is still there, with one line:** Claude Code reads `AGENTS.md` by itself only since version 2.1.277, and only where there is
+  no `CLAUDE.md` and no `CLAUDE.local.md`, which somebody may have for themselves. The import works beside both.
+- **The demo is made from the page,** and not the page from the demo, as decision 49 has it. That is so once increment 16 is there, which has a
+  decision of its own.
+- **A difference between the two that a change makes is a must-fix. An old one gets an issue,** and holds up neither a merge nor a release:
+  a fix to the lease shouldn't have to repair the demo first. It is written down because a review looks at its change, so nobody had to
+  see how the two drifted apart. The demo's Activity goes back 13 weeks, as it leaves out most runs that passed, and the server's
+  doesn't. The demo shortens the tries of a check, and the agent writes out each one.
+- **The owner's word is what they tell the agent in its own session, or a decision on `dev`.** The repository is public, and agents post
+  with the owner's account too, so neither a text on GitHub nor the account it is from proves that the owner said it.
+- **Rejected:**
+  - A symlink: in a clone on Windows it is a file with the other's name in it.
+  - The rules in both files: they would drift apart too.

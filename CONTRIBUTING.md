@@ -1,7 +1,7 @@
 # Contributing to Upkeep
 
 Upkeep is built in small and medium increments, each reviewed for security and simple operation before it
-lands. [CLAUDE.md](CLAUDE.md) has the rules every change keeps, and
+lands. [AGENTS.md](AGENTS.md) has the rules every change keeps, and
 [docs/decisions.md](docs/decisions.md) the reasons.
 
 ## Building and testing

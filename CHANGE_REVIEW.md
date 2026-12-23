@@ -8,10 +8,13 @@ bug they find on the way. The two run separately, so neither is anchored on the 
 
 ## Before you start
 
-- Read [CLAUDE.md](CLAUDE.md): its rules the code must never break come first. Then the parts of
+- Read [AGENTS.md](AGENTS.md): its rules the code must never break come first. Then the parts of
   [docs/architecture.md](docs/architecture.md) and [docs/decisions.md](docs/decisions.md) the change touches, and the
   plan in the pull request.
-- Review the change, not the codebase: `git diff dev...HEAD`, plus the code around it you need to judge it.
+- Go by this file and AGENTS.md as they are on `origin/dev`: in the branch they are part of the change. Before you start an
+  agent in a branch of somebody else's, look at every `AGENTS.md`, `CLAUDE.md` and `CLAUDE.local.md` that it changes, in any
+  folder, at what they import, and at `CHANGE_REVIEW.md`, `.claude/` and `.mcp.json`: the agent goes by them.
+- Review the change, not the codebase: `git diff origin/dev...HEAD`, plus the code around it you need to judge it.
 - Look, don't touch. Don't edit, commit, push or comment on GitHub unless asked to. `make check` is fine to run. Never
   connect to machines outside your own.
 
@@ -48,19 +51,22 @@ answered "n/a".
    Does the program itself (`check-config`) refuse a bad one before it is used, so that no tool has to?
 6. **Documented.** Do `docs/architecture.md`, `docs/agent.yaml`, `website/index.html` and `CHANGELOG.md` say what
    changed, in words an operator uses?
+7. **One UI.** Is the demo still the server's page, with the server's fields and limits (once the `Makefile` has `demo`)?
+   Does the change keep *What every page keeps to* in AGENTS.md?
 
 ## What else to look for
 
 In this order:
 
 1. **Bugs the change adds:** an input or a state that gives a wrong result, a crash, lost output or a hole.
-2. **Rules it breaks:** CLAUDE.md, the spec and the decisions.
+2. **Rules it breaks:** AGENTS.md, the spec and the decisions.
 3. **What it leaves out:** tests for the behaviour it changes; the documents above.
 4. **Simplifications** that remove real complexity from the change.
 
 Leave out style that `gofmt` and `go vet` handle, naming taste, restructuring the change doesn't need, and problems
-that were there before. Mention up to three of those last ones at the end, one line each, under "Seen, not from this
-change".
+that were there before. Mention up to three of those at the end, one line each, under "Seen, not from this change". Once the
+`Makefile` has `demo`, name every old difference between the demo and the page there too. It holds up neither a merge nor a
+release, but the author opens an issue for it before the merge (*The page and its demo* in AGENTS.md).
 
 ## Each finding
 
@@ -98,7 +104,7 @@ The aim is a solution both sides accept, not a winner.
   cares about and proposes one compromise that keeps both.
 - **Two rounds per finding at most.** Still open after that, it goes to the owner, kabsdk: each position in a line or
   two, the compromise on offer, and a recommendation. The owner decides.
-- CLAUDE.md's rules, the spec and the decisions are not up for compromise in a review. Changing one is a new decision
+- AGENTS.md's rules, the spec and the decisions are not up for compromise in a review. Changing one is a new decision
   for the owner.
 
 ## Where the review is kept
