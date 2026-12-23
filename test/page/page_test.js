@@ -128,7 +128,7 @@ test("a fact with its key and value is found exactly, and a part of one anywhere
     ["pending=1", 0], ["kernel.args=ro quiet crashkernel=1G", 3], ["crashkernel=1G", 3], ["crashkernel=1", 0]])
     assert.equal(P.matching(P.words(typed), () => {}).length, n, typed);
   assert.deepEqual(P.matching(["updates.pending=1"], () => {}).map(([x, f]) => x.name + " " + f), ["m1.example.com updates.pending=1 (find-updates)"]);
-  const hint = (typed) => P.wholeHint(P.words(typed)).flat().map((x) => x.text ?? x).join("");
-  assert.equal(hint("web kernel.running=5.14"), " kernel.running=5.14 is looked for exactly. Without its key, 5.14 is found anywhere.");
-  assert.equal(hint("kernel.running="), "");
+  const hint = (typed) => (P.wholeHint(P.words(typed)) || []).map((x) => x.text ?? x).join("");
+  assert.equal(hint("updates.pending=1 os=Alma"), " os=alma is looked for exactly. Without its key, alma is looked for anywhere.");
+  for (const typed of ["updates.pending=1 nosuch", "os="]) assert.equal(hint(typed), "", typed);
 });

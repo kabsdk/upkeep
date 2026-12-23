@@ -404,7 +404,7 @@ exit "$rc"</code></pre>
     <p>When no agent matches by name, group or status, the filter on <em>Agents</em> and the search find agents by their
       facts. A key with a value is exact: <code>updates.pending=1</code> doesn't find 10 or 12, and <code>pending=1</code>
       finds nothing. Anything else is found anywhere in a fact, such as <code>updates.pend</code>. To find a part of a
-      value, leave out the key: <code>os=Alma</code> finds nothing, and <code>Alma</code> does.</p>
+      value, leave out the key: <code>os=Alma</code> finds nothing, but <code>Alma</code> finds AlmaLinux.</p>
     <p>What you type is split at spaces, and each word is looked for by itself. So <code>os=AlmaLinux</code> finds every
       version, and <code>os=AlmaLinux 10</code> also finds an agent with AlmaLinux 9.5 and 10 updates. Each agent that is
       found shows the facts that matched.</p>

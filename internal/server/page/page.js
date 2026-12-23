@@ -232,9 +232,15 @@ function wantFacts(then) {
   FACTS.at = Date.now();
   api("/facts").then((f) => { FACTS.of = f.agents; then(); }, () => {}); // the names are there without them
 }
+const factLines = (name) => Object.entries(FACTS.of[name] || {}).flatMap(([j, of]) => Object.entries(of).map(([k, v]) => [`${k}=${v}`, j]));
 // A typed key with a value, such as updates.pending=1, has to be a whole word of a fact, or 1 would find 10 too.
 const isWhole = (t) => /^[a-z][a-z0-9_.]*=./.test(t);
-const wholeHint = (T) => T.filter(isWhole).slice(0, 1).map((t) => [" ", h("b", {}, t), " is looked for exactly. Without its key, ", h("b", {}, t.slice(t.indexOf("=") + 1)), " is found anywhere."]);
+const inFact = (t) => (isWhole(t) ? ([x]) => words(x).includes(t) : ([x]) => x.toLowerCase().includes(t));
+// wholeHint says so for the first one that no agent has.
+function wholeHint(T) {
+  const t = T.find((t) => isWhole(t) && !D.agents.some((a) => factLines(a.name).some(inFact(t))));
+  return t ? [" ", h("b", {}, t), " is looked for exactly. Without its key, ", h("b", {}, t.slice(t.indexOf("=") + 1)), " is looked for anywhere."] : null;
+}
 // matching gives the agents where every word is in the name, the group or the status. Only when there are none, the facts
 // count too: "kernel" then lists every agent with its kernel. Each comes with its facts that matched.
 function matching(T, then) {
@@ -242,8 +248,8 @@ function matching(T, then) {
   if (named.length || !T.length) return named.map((a) => [a, []]);
   wantFacts(then);
   return D.agents.flatMap((a) => {
-    const had = new Set(), F = Object.entries(FACTS.of[a.name] || {}).flatMap(([j, of]) => Object.entries(of).map(([k, v]) => [`${k}=${v}`, j]));
-    const all = T.every((t) => { if (hay(a).includes(t)) return true; const whole = isWhole(t), f = F.filter(([x]) => (whole ? words(x) : x.toLowerCase()).includes(t)); for (const [x, j] of f) had.add(`${x} (${j})`); return !!f.length; });
+    const had = new Set(), F = factLines(a.name);
+    const all = T.every((t) => { if (hay(a).includes(t)) return true; const f = F.filter(inFact(t)); for (const [x, j] of f) had.add(`${x} (${j})`); return !!f.length; });
     return all ? [[a, [...had]]] : [];
   });
 }
