@@ -66,9 +66,10 @@ agent and a server of the two versions can't work together. The owner makes a re
    above it. What an operator must do comes first in it.
 2. `dev` goes to `main` through a pull request, merged with a merge commit, so that `main` has the commits of `dev`.
 3. On `main`: `git tag -a v0.1.0 -m "Upkeep 0.1.0"` and `git push origin v0.1.0`.
-4. `make packages PACKAGE_VERSION=0.1.0` in a clean checkout of the tag. It refuses one with changes. The packages are in
-   `bin/packages`, and the same tag gives the same packages again. They aren't signed: give their checksums
-   (`sha256sum bin/packages/*`) in a place of their own.
+4. `make packages PACKAGE_VERSION=0.1.0` in a fresh clone of the tag. It refuses one with changes. The packages are in
+   `bin/packages`, and the same tag gives the same packages again: compare two clones. They aren't signed.
+   `sha256sum *.rpm *.deb > SHA256SUMS` goes with them.
+   `gh release create v0.1.0 --draft --verify-tag` puts them on GitHub. Download the draft, install it, and then publish it.
 5. The documentation publishes itself: when `main` gets a change of `website/`, `.github/workflows/pages.yml` puts that folder at
    <https://kabsdk.github.io/upkeep/> ([decision 60](docs/decisions.md)). Before the first time, choose *GitHub Actions* as the source
    under *Settings*, *Pages*. With the free plan the repository has to be public for that.

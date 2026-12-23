@@ -810,9 +810,9 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
       <a href="#metrics">alerts</a> and <a href="#backup">the server's backup</a>.</p>
   </div>
 
-  <p>Upkeep comes as four packages, <code>.rpm</code> for AlmaLinux and RHEL and <code>.deb</code> for Debian and Ubuntu. To make them, run
-    <code>make packages</code> in a checkout of <a href="https://github.com/kabsdk/upkeep">the source</a>, with git and Go 1.26: they are in <code>bin/packages/</code>, for the kind of
-    processor that you made them on. Copy each to its machines. What you write yourself are files: a config for
+  <p>Upkeep comes as four packages, <code>.rpm</code> for AlmaLinux and RHEL and <code>.deb</code> for Debian and Ubuntu. Those of <a href="https://github.com/kabsdk/upkeep/releases/latest">the latest release</a> are for
+    x86-64, and aren't signed. To make them yourself, as for another kind of processor, run <code>make packages</code> on such a machine, in a checkout of
+    <a href="https://github.com/kabsdk/upkeep">the source</a>, with git and Go 1.26: they are in <code>bin/packages/</code>. Copy each to its machines. What you write yourself are files: a config for
     each machine, its certificates and the jobs' scripts. Whatever writes the rest of a machine can write them, or a
     person with an editor. Nobody adds an agent from the UI.</p>
   <div class="tw"><table>
