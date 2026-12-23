@@ -52,6 +52,7 @@ wrong. Only if that is clearly better than a playbook does the rest follow.
 | 16 | One page | The UI demo runs the server's own page, on a made-up API and in UTC, so that the two can't drift apart (decision 64) |
 | 17 | The demo acts | The page's buttons do in the UI demo what they do in Upkeep, the visitor chooses to be a viewer, an operator or an admin, and the demo's own controls break its machines. Each answer to a GET, and to the check of a schedule, has a type: `test/page/api.json` is made from them, and a test compares the demo with it |
 | 18 | Browser tests | Tests of the page in a browser, run on the demo, with `make ui-test`: what is cut off, pages that fail, where the main links lead, Back, and fields that no answer has. GitHub can run the tests for each pull request (decision 60) |
+| 19 | The guide's words | The page says Succeeded, Nothing to do and Blocked, as the guide does, and the words it had before still find them (decision 65) |
 
 ## Found on 21 December 2026
 

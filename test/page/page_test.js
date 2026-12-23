@@ -61,10 +61,10 @@ test("a group whose runs aren't known isn't quiet", () => {
   }
 });
 
-test("only a word that means it is a mark for passed", () => {
+test("only a word that means it is a mark for a good end", () => {
   const P = page();
   P.setD(known);
-  for (const [result, icon, word] of [["succeeded", "ok", "Passed"], ["reboot pending", "ok", "Passed"], ["failed", "bad", "Failed"], ["unknown", "idle", "Unknown"], ["melted", "idle", "Melted"]]) {
+  for (const [result, icon, word] of [["succeeded", "ok", "Succeeded"], ["reboot pending", "ok", "Succeeded"], ["nothing to do", "ok", "Nothing to do"], ["blocked", "bad", "Blocked"], ["failed", "bad", "Failed"], ["unknown", "idle", "Unknown"], ["melted", "idle", "Melted"]]) {
     const run = { agent: a.name, run: "patch-1", job: "patch", result, started: t, ended: t + 1000, steps: [] };
     const row = P.pastH({ name: "lb", members: [a.name] }, { run, at: t }, { configs: new Map() }, new Map([["a.example.com/patch-1", run]]), 0);
     assert.equal(icons(row)[0], "ic " + icon, result);

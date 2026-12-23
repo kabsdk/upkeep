@@ -175,13 +175,13 @@ const S = (c, word, ...more) => [h("span", { class: "s " + c }, SHAPES[c] ? ic(c
 
 // How a run ended: the colour, the word, and what goes with it.
 const RESULT = {
-  succeeded: ["ok", "Passed"],
-  "nothing to do": ["ok", "Passed", "nothing to do"],
-  "reboot pending": ["ok", "Passed", "reboot pending"],
+  succeeded: ["ok", "Succeeded"],
+  "nothing to do": ["ok", "Nothing to do"],
+  "reboot pending": ["ok", "Succeeded", "reboot pending"],
   deferred: ["warn", "Deferred"],
   aborted: ["idle", "Aborted"],
   failed: ["bad", "Failed"],
-  blocked: ["bad", "Failed", "blocked the agent"],
+  blocked: ["bad", "Blocked"],
   // An agent's turn in a schedule's run, and the run itself.
   refused: ["warn", "Refused"],
   skipped: ["idle", "Skipped"],
@@ -193,6 +193,10 @@ const RESULT = {
   incomplete: ["warn", "Not all passed"],
 };
 const res = (r) => (Object.hasOwn(RESULT, r || "running") ? RESULT[r || "running"] : ["idle", cap(r)]);
+// A result is also found by the word that the page had for it in 0.1.0: some type it, and an address may have it. And whoever looks
+// for what failed is told of what is blocked too.
+const BEFORE = { __proto__: null, succeeded: "Passed", "nothing to do": "Passed", "reboot pending": "Passed", blocked: "Failed" };
+const foundBy = (r) => [...res(r).slice(1), BEFORE[r]].join(" ");
 // The step at which a run went wrong: the last one of which the agent last said that something failed.
 const failedAt = (r) => (res(r.result)[0] === "bad" ? (r.steps || []).findLast((s) => s.bad)?.name : "");
 const endH = (r) => {
@@ -432,15 +436,15 @@ const LIST = { sort: "name", down: false, menu: null, kept: null }; // kept: the
 const RANK = { bad: 0, warn: 1, run: 2, idle: 3, on: 4 };
 const slug = (x) => x.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 const dayKey = (t) => { const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
-// value is what an agent has in the column: [key, text, order, colour]. The column's menu lists those, to tick. In the
-// address they are ?status=blocked,lost&next=2026-12-17.
+// value is what an agent has in the column: [key, text, order, colour, another key that finds it too]. The column's menu lists
+// those, to tick. In the address they are ?status=blocked,lost&next=2026-12-17.
 const COLS = [
   { k: "name", title: "Agent", by: (a) => a.name, sort: ["A to Z", "Z to A"] },
   { k: "group", title: "Group", by: (a) => a.group || "~", sort: ["A to Z", "Z to A"], value: (a) => (a.group ? [a.group, a.group, a.group] : ["single", "single", "~"]) },
   { k: "status", title: "Status", by: (a) => Math.min(RANK[status(a)[0]], unmet(a) ? 1.5 : 9), sort: ["Worst first", "Best first"],
     value: (a) => { const [c, w] = status(a), l = a.status === "running" ? "Running " + a.running.job : a.status === "certificate expires" ? "Certificate expires" : w; return [slug(l), l, RANK[c], c]; } },
   { k: "last", title: "Last run", by: (a) => (a.last ? -a.last.ended : Infinity), sort: ["Newest first", "Oldest first"],
-    value: (a) => { if (!a.last) return ["never", "never", 9]; const [c, w] = res(a.last.result), l = `${w} ${a.last.job}`; return [slug(l), l, { bad: 0, warn: 1, ok: 3 }[c] ?? 2, c]; } },
+    value: (a) => { if (!a.last) return ["never", "never", 9]; const [c, w] = res(a.last.result), l = `${w} ${a.last.job}`; return [slug(l), l, { bad: 0, warn: 1, ok: 3 }[c] ?? 2, c, BEFORE[a.last.result] && slug(`${BEFORE[a.last.result]} ${a.last.job}`)]; } },
   { k: "next", title: "Next change", sort: ["Soonest first", "Latest first"],
     by: (a) => { const n = nextOf(a); return a.status === "blocked" || !n ? Infinity : n.waits ? 0 : n.at || Infinity; },
     value: (a) => {
@@ -459,7 +463,8 @@ const ticked = (q, k) => (q.get(k) || "").split(",").filter((x) => /^[a-z0-9-]+$
 const listHref = (q, page = "agents") => { const s = [...q].filter(([, v]) => v).map(([k, v]) => `${k}=${k === "q" ? enc(v) : v}`).join("&"); return `#/${page}` + (s ? "?" + s : ""); };
 const words = (s) => s.toLowerCase().split(/\s+/).filter(Boolean);
 const hay = (a) => `${a.name} ${a.group ? "group " + a.group : "single"} ${status(a)[1]} ${offline(a) ? "offline" : ""}`.toLowerCase();
-const passes = (a, q, but) => (q.get("f") !== "needs" || needs(a)) && FCOLS.every((c) => { const T = ticked(q, c.k); return c.k === but || !T.length || T.includes(c.value(a)[0]); });
+const keysOf = (c, a) => { const v = c.value(a); return [v[0], v[4]]; };
+const passes = (a, q, but) => (q.get("f") !== "needs" || needs(a)) && FCOLS.every((c) => { const T = ticked(q, c.k); return c.k === but || !T.length || keysOf(c, a).some((k) => T.includes(k)); });
 
 const PAGES = {};
 PAGES.agents = {
@@ -517,9 +522,10 @@ function menuDraw(found, q) {
   const T = c.value ? ticked(q, c.k) : [], V = new Map(), opens = !LIST.kept;
   for (const k of T) V.set(k, { text: k.replace(/-/g, " "), order: 9e15, n: 0 });
   for (const a of c.value ? D.agents : []) {
-    const [k, text, order, colour] = c.value(a), n = V.get(k)?.n || 0;
-    V.set(k, { text, order, colour, n: n + (found.includes(a) && passes(a, q, c.k) ? 1 : 0) });
+    const [k, text, order, colour] = c.value(a);
+    V.set(k, { text, order, colour, n: 0 });
   }
+  if (c.value) for (const a of found.filter((a) => passes(a, q, c.k))) for (const k of keysOf(c, a)) if (V.has(k)) V.get(k).n++;
   const kept = LIST.kept || [], place = (k) => (kept.includes(k) ? kept.indexOf(k) : 1e9);
   const list = [...V].filter(([k, v]) => v.n || T.includes(k) || kept.includes(k)).sort(([k, v], [l, w]) => place(k) - place(l) || compare(v.order, w.order) || compare(v.text, w.text));
   LIST.kept = list.map(([k]) => k);
@@ -527,7 +533,7 @@ function menuDraw(found, q) {
   if (opens || m.querySelectorAll("input").length !== list.length) {
     m.replaceChildren(...flat([
       c.value ? h("div", { class: "mv", role: "group", "aria-label": "Show only" }, list.map(([k, v]) => h("label", {}, h("input", { type: "checkbox", value: k }), v.colour && SHAPES[v.colour] ? S(v.colour, v.text) : h("span", {}, v.text), h("i", {})))) : null,
-      c.k === "last" ? h("p", { class: "mu" }, "A job that failed or was deferred stays here until it passes.") : null,
+      c.k === "last" ? h("p", { class: "mu" }, "A job that failed or was deferred stays here until it ends well.") : null,
       c.value ? h("button", { type: "button", "data-act": "untick" }, "Untick all") : null,
       h("div", { class: "ms", role: "group", "aria-label": "Sort by " + c.title }, c.sort.map((t, i) => h("button", { type: "button", "data-act": "sort", "data-down": i }, `${i ? "↓" : "↑"} ${t}`))),
     ]));
@@ -1040,7 +1046,7 @@ function pastH(g, x, d, byRun, most) {
   const T = turnsOf(x), wait = waitOf(x.r?.settings), worst = ["lost", "blocked", "failed", "refused", "deferred", "aborted", "skipped"].find((w) => T.some((t) => t.state === w)) || T.find((t) => !GOOD.includes(t.state))?.state;
   // The server has a member's steps as long as it lists the run. Else its turn is one piece.
   const runs = new Map(T.filter((t) => t.run && t.started).map((t) => { const r = byRun.get(t.agent + "/" + t.run); return [t, r ? { ...r, ended: r.ended || t.ended } : { job: x.r?.settings.job, started: t.started, ended: t.ended || t.started, result: t.state }]; }));
-  const [c, word] = worst ? res(worst) : T.every((t) => t.state === "nothing to do") ? res("nothing to do") : ["ok", "Passed"], odd = T.filter((t) => t.state === worst);
+  const [c, word] = worst ? res(worst) : T.every((t) => t.state === "nothing to do") ? res("nothing to do") : res("succeeded"), odd = T.filter((t) => t.state === worst);
   const W = width() - 370 - 100, P = [...runs.values()].map(spanOf), S = P.length ? scaleOf(P, { wait, most }) : null;
   const first = T.find((t) => runs.has(t)), many = T.length > 5;
   const member = (t) => {
@@ -1699,7 +1705,7 @@ PAGES.activity = {
     h("div", { id: "x-tabs" }), h("ul", { class: "feed", id: "x-feed" })],
   draw: (p, entries) => {
     put($("x-tabs"), tabsH(FEEDS.map(([k, t]) => [k, t, listHref(new Map([["kind", k], ["q", p.q.get("q")]]), "activity")]), p.q.get("kind") || ""));
-    const T = words(p.q.get("q") || ""), L = entries.filter((e) => { const s = [e.by, e.agent, e.run && runT(e.run), e.schedule, e.n && "#" + e.n, e.text, e.reason, e.summary, e.kind === "run" ? res(e.result)[1] : ""].join(" ").toLowerCase(); return T.every((t) => s.includes(t)); });
+    const T = words(p.q.get("q") || ""), L = entries.filter((e) => { const s = [e.by, e.agent, e.run && runT(e.run), e.schedule, e.n && "#" + e.n, e.text, e.reason, e.summary, e.kind === "run" ? foundBy(e.result) : ""].join(" ").toLowerCase(); return T.every((t) => s.includes(t)); });
     put($("x-feed"), L.length ? L.map(entryH) : h("li", {}, h("span"), h("span", { class: "mu" }, entries.length ? "Nothing matches." : "Nothing yet.")));
   },
 };
@@ -1918,7 +1924,7 @@ function palFind(q) {
   })), 6);
   add("Groups", D.groups.filter((g) => hit(`group ${g.name} ${g.members.join(" ")}`)).map((g) => { const k = g.members.map(agentOf).find((a) => a && holds(a)); return { href: groupHref(g.name), left: h("b", {}, g.name), right: k ? host(k.name) + " holds the lease" : plural(g.members.length, "member") }; }), 4);
   add("Schedules", D.doc.filter((s) => hit(`schedule ${s.name} ${s.job} ${s.targets.join(" ")}`)).map((s) => ({ href: schedHref(s.name), left: h("b", {}, s.name), right: whenNext(stateOf(s.name)) })), 4);
-  add("Runs, newest first", PAL.runs.filter((r) => { const s = `run ${r.job} ${r.agent} ${agentOf(r.agent)?.group || ""} ${res(r.result)[1]}`.toLowerCase(); return T.every((t) => (/^#\d+(\.\d+)?$/.test(t) ? t === "#" + numberOf(r.run) : s.includes(t))); })
+  add("Runs, newest first", PAL.runs.filter((r) => { const s = `run ${r.job} ${r.agent} ${agentOf(r.agent)?.group || ""} ${foundBy(r.result)}`.toLowerCase(); return T.every((t) => (/^#\d+(\.\d+)?$/.test(t) ? t === "#" + numberOf(r.run) : s.includes(t))); })
     .map((r) => ({ href: runHref(r.agent, r.run), left: [h("b", {}, runT(r.run)), ` ${r.agent}, ${at(r.started)}`], right: S(...res(r.result).slice(0, 2)) })), 6);
   if (T[0] !== "run") doIt();
   add("Agents, by their facts", M.filter(([, facts]) => facts).map(([a]) => a), 7); // after what has the words in its name

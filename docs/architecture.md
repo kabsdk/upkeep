@@ -2102,7 +2102,7 @@ or can't be read.
     quarantined, down, lost, blocked, config differs, running, certificate
     expires, reboot pending, paused, runs unknown, online. Beside it are its last run, green
     or red, and the next job that needs the lease. A job that failed or was
-    deferred stays the last run, and under Needs attention, until that job passes, so a
+    deferred stays the last run, and under Needs attention, until that job ends well, so a
     later check doesn't hide it.
   - **An agent:** a table of its jobs, like a Jenkins server's: each job with
     its steps under its name, its last run, what it last reported, with the way
