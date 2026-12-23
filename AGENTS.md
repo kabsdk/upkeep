@@ -81,8 +81,7 @@ Read the spec, and the decisions it points to, before changing anything.
 
 ## The page and its demo
 
-> Increment 18 brings `make ui-test`, and takes this line out. The page and the guide don't keep to all of the next two sections
-> yet. What you add or change does.
+> The page and the guide don't keep to all of the next two sections yet. What you add or change does.
 
 - **There is one page** (decision 64). The demo in `website/demo/` is the server's own `index.html`, `page.js`, `page.css` and font, on a
   made-up API in `demo.js`. `make demo` copies them, and adds the line that loads `demo.js`, and the server's content
@@ -95,6 +94,7 @@ Read the spec, and the decisions it points to, before changing anything.
   `test/page/api.json` and `demo.js` change in the same commit. A demo that can do more than the product hides what the
   product lacks.
 - **The demo is in UTC,** so that a link into it shows the same run to everybody.
+- **A new link of the page gets a row in `LINKS`** in `test/page/ui_test.js`, and a new kind of page one in `KINDS`.
 - **A difference between the two that a change makes is a must-fix in its review.** One that was there before holds up neither a
   merge nor a release, but it gets an issue on GitHub.
 

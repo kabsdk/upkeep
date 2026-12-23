@@ -1357,19 +1357,24 @@ function status({ name }) {
     last: last && { n: last.n, ended: last.ended, result: last.result, summary: last.summary } };
 }
 
+// The server's own zone. make ui-test gives another one in the page's address, as ?zone=NAME, since the page is wider when it
+// isn't the browser's. Only the name changes: the schedules stay in UTC.
+let zone = new URLSearchParams(globalThis.location?.search).get("zone") || "UTC";
+try { new Intl.DateTimeFormat("en", { timeZone: zone }); } catch { zone = "UTC"; }
+
 const YOU = "visitor", person = { role: "operator" }, ROLES = { viewer: 0, operator: 1, admin: 2 };
 
 // What the server answers to each GET: q is the query, and then what is in the path.
 const ANSWERS = {
   "/me": () => ({ name: YOU, role: person.role, via: "sign-in", until: now() + 12 * HOUR, changes: person.role !== "viewer", second_factor: false }),
-  "/server": () => ({ name: server.name, version: VERSION, started: server.started, time_zone: "UTC", agents: AGENTS.size, connected: [...AGENTS.values()].filter((a) => a.connected).length,
+  "/server": () => ({ name: server.name, version: VERSION, started: server.started, time_zone: zone, agents: AGENTS.size, connected: [...AGENTS.values()].filter((a) => a.connected).length,
     certificates: [{ use: "server", until: START + 254 * DAY }, { use: "people", until: START + 61 * DAY }], schedules: doc.schedules.length, revision: doc.revision }),
   "/agents": () => ({ agents: [...AGENTS.values()].map(agentInfo).sort((a, b) => (a.name < b.name ? -1 : 1)) }),
   "/groups": () => ({ groups: groups().map(({ name, members }) => ({ name, members, differ: differ(name) })) }),
   "/facts": () => ({ agents: Object.fromEntries([...AGENTS.values()].map((a) => [a.name, Object.fromEntries(Object.entries(a.facts).map(([job, f]) => [job, Object.fromEntries(Object.values(f).map(({ key, value }) => [key, value]))]))])) }),
   "/runs": () => ({ runs: allRuns(300).map((r) => ({ agent: r.agent, ...short(r) })) }),
   "/find": (q) => find(q.get("q") || ""),
-  "/activity": (q) => ({ time_zone: "UTC", entries: activity(q.get("kind"), q.get("agent")) }),
+  "/activity": (q) => ({ time_zone: zone, entries: activity(q.get("kind"), q.get("agent")) }),
   "/agents/{agent}/config": (q, name) => config(known(name)),
   "/agents/{agent}/facts": (q, name) => ({ facts: Object.values(known(name).facts).flatMap(Object.values).sort((a, b) => (a.job + " " + a.key < b.job + " " + b.key ? -1 : 1)) }),
   "/agents/{agent}/runs": (q, name) => {
@@ -1377,15 +1382,15 @@ const ANSWERS = {
     return { runs: latest(known(name).runs).filter((r) => (!job || r.job === job) && (n[q.get("each") ? r.job : ""] = (n[q.get("each") ? r.job : ""] || 0) + 1) <= each).map(full) };
   },
   "/agents/{agent}/runs/{run}/facts": (q, name, run) => ({ facts: Object.entries(knownRun(name, run).facts).sort().map(([key, f]) => ({ key, ...f })) }),
-  "/schedules": () => ({ revision: doc.revision, time_zone: "UTC", schedules: doc.schedules, warnings: warnings(doc.schedules).map((w) => `schedule ${w.of}: ${w.text}`),
+  "/schedules": () => ({ revision: doc.revision, time_zone: zone, schedules: doc.schedules, warnings: warnings(doc.schedules).map((w) => `schedule ${w.of}: ${w.text}`),
     status: [...doc.schedules.map(status), ...Object.values(GOING).filter((g) => !doc.schedules.some((sc) => sc.name === g.run.schedule)).map(({ run }) => ({ name: run.schedule, removed: true, going: run.n, runs: run.n }))] }),
-  "/schedules/changes": () => ({ time_zone: "UTC", changes: CHANGES.slice(0, 200) }),
-  "/schedules/{name}/runs": (q, name) => ({ time_zone: "UTC", runs: schedRuns(name).slice(0, 100) }),
+  "/schedules/changes": () => ({ time_zone: zone, changes: CHANGES.slice(0, 200) }),
+  "/schedules/{name}/runs": (q, name) => ({ time_zone: zone, runs: schedRuns(name).slice(0, 100) }),
   "/schedules/{name}/runs/{n}": (q, name, n) => {
     if (!NAME.test(name) || !/^\d{1,18}$/.test(n) || n < 1) throw no(404, "a schedule's run is a schedule's name and a number, from 1");
     const run = SCHED_RUNS[name]?.find((r) => r.n === Number(n));
     if (!run) throw no(404, `schedule ${name} has no run #${n}`);
-    return { time_zone: "UTC", run, runs: run.agents.filter((t) => t.run).map((t) => full(knownRun(t.agent, t.run))) };
+    return { time_zone: zone, run, runs: run.agents.filter((t) => t.run).map((t) => full(knownRun(t.agent, t.run))) };
   },
 };
 // What the server does for each change: who may, at least, and what it answers, with the body, and then what is in the path.

@@ -1,4 +1,4 @@
-# Runs make check on every pull request and on pushes to dev and main.
+# Runs the tests on every pull request and on pushes to dev and main (decision 60).
 name: CI
 
 on:
@@ -27,6 +27,13 @@ jobs:
           make proto
           git status --porcelain -- internal/api proto
           test -z "$(git status --porcelain -- internal/api proto)"
+
+  page:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - run: make page-test
+      - run: make ui-test
 
   systemd:
     runs-on: ubuntu-24.04
