@@ -1259,8 +1259,11 @@ Proposed with increment 8.
 
 1. **How the agent updates itself.** Answered by decision 48: it doesn't. Its package is
    upgraded like any other, by whatever deploys the machine or by a job that patches it.
-2. **Ceph jobs only from the local socket?** `remote: false` on a job makes
-   that possible. Should Ceph's `patch` use it?
+2. **Ceph jobs only from the local socket?** No: a schedule on the server starts Ceph's `patch`
+   as any other. The server can only name the job; the node's own checks decide whether it can be
+   spared, `remote_limit` keeps it to the night, and the lease to one node at a time. With
+   `remote: false` a timer on each node would start it, which no schedule, page or
+   `stop_on_failure` would know of. A machine whose owner wants that can still have it.
 3. **How people sign in with `upkeepctl`:** Answered by decision 54: with a code that the page
    gives to somebody who is signed in to it.
 4. **The runs of a machine that was rebuilt.** Answered by decision 52: the time at which a run
