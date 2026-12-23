@@ -2446,12 +2446,12 @@ other lacked: Back brought a person back only on the server's page, and any old 
   loads `demo.js`, which answers what the page asks for, from machines that it makes up. The other is the server's content security policy, which GitHub
   Pages doesn't send, and here it lets nothing out. The page doesn't know that it is in a demo. All
   that it needed was addresses without a slash in front, as the demo is in a folder.
-- **The copies are in git, and a test in `make check` compares them with the page.** So nobody changes one of the two alone. A rule
+- **The copies are in git, and a test in `make check` compares them with the page.** It fails when only one of the two was changed. A rule
   that said so hadn't been enough.
 - **What the demo answers is still written by hand,** after the server's code. Increment 17 brings a test for it.
 - **The demo is in UTC:** its server, and the browser's clock on its page. It replays 13 weeks each time that somebody opens it. In the
   viewer's own time zone, a change to or from daylight saving in those weeks changed what happened: on one day patch #10 on `media01` was one run in
-  UTC and another in Copenhagen. So a link into the demo showed different things to different people. For that, the demo doesn't
+  UTC and another in Copenhagen. So a link into the demo showed different things to different people. The price: the demo doesn't
   show what the page does for somebody in another time zone than the server's.
 - **It starts at 02:00 and runs ten times as fast,** whenever somebody opens it: three schedules begin then, and a patch with its reboot is over in half a
   minute.

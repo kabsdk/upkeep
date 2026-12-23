@@ -1,7 +1,8 @@
 "use strict";
 // The made-up API of the UI demo (decision 64). The page beside this file is the Upkeep server's own, and everything it asks
 // with fetch is answered here, by machines, runs and schedules that exist nowhere else. The answers have the fields, words
-// and limits of internal/server, and a run says what an agent says (internal/jobs). It draws nothing.
+// and limits of internal/server, and a run says what an agent says (internal/jobs). What the page never asks, such as
+// each=0, isn't refused as the server refuses it. It draws nothing.
 
 (() => {
 
@@ -544,20 +545,21 @@ function* carryOut(a, r) {
 
   // Why the run doesn't get the lease, or "".
   function* lease() {
-    const text = "it asks the other members of the group for the lease";
-    say(text);
-    a.lease = { run: r.run, held: false, since: now(), waits: text };
+    say("it asks the other members of the group for the lease");
+    const since = now(), silent = (names) => `${names.join(" and ")} didn't answer. Nobody gets the lease until every member answers: see whether each is up and its agent runs, ` +
+      "and take one that is gone for good out of the group's members";
+    a.lease = { run: r.run, held: false, since, waits: silent(others(a).map((o) => o.name)) };
     yield between(0.3, 1.5);
     const holder = g.lease && AGENTS.get(g.lease.agent), mute = others(a).filter((o) => !o.connected).map((o) => o.name);
     if (holder?.connected) return `needs the lease, and ${holder.name} has it since ${stamp(g.lease.since)}, for ${title(g.lease.run)}, asked for by ${g.lease.run.by}`;
     if (mute.length) {
+      a.lease.waits = silent(mute);
       yield 60;
-      return `needs the lease, and ${mute.join(" and ")} didn't answer. Nobody gets the lease until every member answers: see whether each is up and its agent runs, ` +
-        "and take one that is gone for good out of the group's members";
+      return `needs the lease, and ${silent(mute)}`;
     }
-    g.lease = { agent: a.name, run: r, since: now() };
+    g.lease = { agent: a.name, run: r, since };
     r.leaseTaken = now();
-    a.lease = { run: r.run, held: true, since: now() };
+    a.lease = { run: r.run, held: true, since };
     say("every other member says yes to the lease");
     const why = yield* checks(true);
     return why && `isn't started, because ${why}`;
@@ -657,12 +659,12 @@ function* carryOut(a, r) {
   }
 
   let { as, why } = end || { as: "succeeded", why: "" };
+  if (as === "blocked") a.blocked.push({ run: r.run, why, since: now() });
+  else over();
   if (stays) {
     if (as === "succeeded") as = "reboot pending";
     why = [why, `a reboot is still needed: ${`step ${asked}`} asked for it; ${stays}`].filter(Boolean).join("; ");
   }
-  if (as !== "blocked") over();
-  else a.blocked.push({ run: r.run, why, since: now() });
   Object.assign(r, { ended: now(), result: as, text: `${as} after ${took(now() - r.started)}${warned && `, with a warning at step ${warned}`}${why && ": " + why}${as === "blocked" ? UNBLOCK : ""}` });
   a.running = null;
   say(r.text, { result: as, bad: FAILED.includes(as) || undefined });
@@ -1029,7 +1031,9 @@ function knownRun(name, run) {
   if (!r) throw no(404, `the Upkeep server has no run ${run} of ${name}`);
   return r;
 }
+const NAME = /^[a-z][a-z0-9-]{0,62}$/, RUN = /^[a-z][a-z0-9-]{0,62}-[1-9]\d{0,18}(\.[1-9]\d{0,8})?$/;
 function schedRuns(name) {
+  if (!NAME.test(name)) throw no(404, `${name} isn't a schedule's name`);
   if (!SCHED_RUNS[name] && !doc.schedules.some((sc) => sc.name === name)) throw no(404, `there is no schedule ${name}, and it has no runs`);
   return SCHED_RUNS[name] || [];
 }
@@ -1061,6 +1065,7 @@ const ANSWERS = {
   "/schedules/changes": () => ({ time_zone: "UTC", changes: CHANGES.slice(0, 200) }),
   "/schedules/{name}/runs": (q, name) => ({ time_zone: "UTC", runs: schedRuns(name).slice(0, 100) }),
   "/schedules/{name}/runs/{n}": (q, name, n) => {
+    if (!NAME.test(name) || !/^\d{1,18}$/.test(n) || n < 1) throw no(404, "a schedule's run is a schedule's name and a number, from 1");
     const run = SCHED_RUNS[name]?.find((r) => r.n === Number(n));
     if (!run) throw no(404, `schedule ${name} has no run #${n}`);
     return { time_zone: "UTC", run, runs: run.agents.filter((t) => t.run).map((t) => full(knownRun(t.agent, t.run))) };
@@ -1071,6 +1076,8 @@ const PATHS = Object.entries(ANSWERS).map(([path, f]) => [new RegExp(`^${path.re
 // A run's messages, one JSON object a line. With follow the answer stays open until the run ends, or the page leaves it. A run
 // that isn't there is waited for, for 30 seconds, as its first messages may be on their way.
 async function messages(name, run, q, signal) {
+  known(name);
+  if (!RUN.test(run)) throw no(404, `${run} isn't a run's name, such as patch-15`);
   const follow = q.get("follow") === "1";
   for (let i = 0; follow && !runOf(known(name), run) && i < 300; i++) {
     await new Promise((go) => setTimeout(go, 100));
