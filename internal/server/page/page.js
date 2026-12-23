@@ -1608,7 +1608,7 @@ PAGES.editor = {
         set("Days", h("div", { class: "days", id: "e-days" }, WEEK.map((d) => h("label", {}, h("input", { type: "checkbox", value: d, checked: ED.days.includes(d) }), h("span", {}, cap(d)))), h("button", { class: "btn sm", type: "button", id: "e-all", "data-act": "everyday" }, "Every day"))),
         set("Time", h("div", { class: "tm" }, pick("", "At an exact time"), pick("1", "In a time window")),
           h("div", { class: "tm tw2" }, text("e-from", "Start, as HH:MM", ED.from, 5), h("span", { id: "e-tow" }, "to ", text("e-to", "End, as HH:MM", ED.to, 5))), h("p", { class: "mu", id: "e-tx" })),
-        field("Agents at a time", "e-many", text("e-many", "Agents at a time", ED.many, 3, { inputmode: "numeric" }), h("p", { class: "mu" }, "Never two members of one group, whatever you set here.")),
+        field("Agents at a time", "e-many", text("e-many", "Agents at a time", ED.many, 3, { inputmode: "numeric" }), h("p", { class: "mu" }, "In a group, the next agent waits until the one before it has ended, or is lost.")),
         field("Wait between two agents", "e-wait", text("e-wait", "Wait between two agents, such as 10m", ED.wait, 8, { placeholder: "none" }), h("p", { class: "mu" }, "From one agent's end to the next one's start, such as 10m or 1h.")),
         set("When an agent fails", h("div", { class: "tm" }, h("label", {}, h("input", { type: "checkbox", id: "e-stop", checked: ED.stop }), " Stop, and block the schedule")), h("p", { class: "mu", id: "e-sx" })),
         h("p", { class: "err", id: "e-err", role: "alert" }),

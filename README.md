@@ -4,7 +4,8 @@ Upkeep runs the maintenance jobs you define on each Linux machine, one group mem
 next one start until the last has passed its checks. It replaces cron jobs and Jenkins jobs that SSH into machines to
 patch them.
 
-- An agent on each machine dials one Upkeep server and keeps a connection open. Nobody needs a port on a machine.
+- An agent on each machine dials one Upkeep server and keeps a connection open. No agent opens a port for that: the server
+  listens, on 8443 for the agents and on 443 for people.
 - The Upkeep server decides **when**: schedules, and people pressing Run.
 - Each agent's config, written by whatever deploys the machine, decides **what** a job does and **whether** it is safe right now. The
   server can only ask for a job by name.

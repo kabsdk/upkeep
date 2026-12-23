@@ -62,7 +62,7 @@ const usage = `Usage:
   upkeepctl version
 
 Where the server is, and how upkeepctl knows it:
-  UPKEEP_SERVER       https://patch01.example.com, or https://host:port (default: what ~/.config/upkeep/server says)
+  UPKEEP_SERVER       https://upkeep01.infra.example.com, or https://host:port (default: what ~/.config/upkeep/server says)
   UPKEEP_CA           the CA's certificate, to check the server's (default ~/.config/upkeep/ca.pem; without
                       it, the system's CAs check it, as for a server with people.tls). A crl.pem beside it, the
                       CA's too, says which certificates were revoked
@@ -242,7 +242,7 @@ func connect(base string) (*client, error) {
 	}
 	base = strings.TrimRight(base, "/")
 	if u, err := url.Parse(base); base == "" || err != nil || u.Scheme != "https" || u.Host == "" {
-		return nil, errors.New("UPKEEP_SERVER, or ~/.config/upkeep/server, isn't the server's address, such as https://patch01.example.com")
+		return nil, errors.New("UPKEEP_SERVER, or ~/.config/upkeep/server, isn't the server's address, such as https://upkeep01.infra.example.com")
 	}
 	cfg := &tls.Config{MinVersion: tls.VersionTLS13}
 	ca := os.Getenv("UPKEEP_CA")

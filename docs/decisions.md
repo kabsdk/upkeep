@@ -13,7 +13,7 @@ Upkeep server can only ask for it by name. Upkeep knows no package manager, kern
 steps, exit codes, output, groups, leases and reboots. Scripts may report
 facts, which Upkeep shows but never acts on. There is no rollback: an agent
 that ends unhealthy blocks until a person clears it. Each agent dials out and
-keeps a gRPC stream open, so no machine has to listen on a port. Its metrics can have
+keeps a gRPC stream open, so no agent has to listen on a port. Its metrics can have
 one ([decision 62](#62-prometheus-scrapes-each-agent-and-the-server-and-a-program-of-its-own-answers-it)).
 
 ## Decided

@@ -29,6 +29,8 @@ Between the first step and the last, nothing alerts about a machine that is bloc
   `kernel=5.14.0-570` any more, nor `pending=1` `updates.pending=1`. Without its key, `5.14` finds it.
 - **Schedules fits the window.** In one of 1,221 to about 1,500 px the column *Next* was cut off, and nobody could scroll to it. It was worse where the browser
   isn't in the server's time zone.
+- **The guide is more exact.** It says what "one group member at a time" covers, that `undo` takes no patch back, what the server sees of an agent's config, what the end of a run does to its
+  agent and its schedule, and what ends each kind of blocked and lost. It also says where the server's time zone comes from, and has `UPKEEP_SERVER` and `UPKEEP_CA`.
 - **The packages of a release are on GitHub,** and the guide says where.
 - **A commit gives the same packages wherever it is built,** also in a git worktree. There the programs differed in what Go notes of the commit. `version` says it, as before.
 
