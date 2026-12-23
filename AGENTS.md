@@ -81,13 +81,12 @@ Read the spec, and the decisions it points to, before changing anything.
 
 ## The page and its demo
 
-> This section counts once the `Makefile` has `demo`: increment 16 brings it, 17 `test/page/api.json`, and 18 `make ui-test`, and each
-> takes its part out of this note. Until then the demo is separate code: don't change it, and don't copy from it. The page and the
-> guide don't keep to all of the next two sections yet. What you add or change does.
+> Increment 17 brings `test/page/api.json` and the demo's own controls, and 18 `make ui-test`, and each takes its part out of this
+> note. The page and the guide don't keep to all of the next two sections yet. What you add or change does.
 
-- **There is one page.** The demo in `website/demo/` is the server's own `index.html`, `page.js`, `page.css` and font, on a
-  made-up API in `demo.js`. `make demo` copies them, and adds the line that loads `demo.js`. The page itself has no code for the
-  demo. Never write a second version of anything that the page draws.
+- **There is one page** (decision 64). The demo in `website/demo/` is the server's own `index.html`, `page.js`, `page.css` and font, on a
+  made-up API in `demo.js`. `make demo` copies them, and adds the line that loads `demo.js`, and the server's content
+  security policy with nothing allowed out. The page itself has no code for the demo. Never write a second version of anything that the page draws.
 - **Change `internal/server/page/`, run `make demo`, and commit both together.** Never edit the copies in `website/demo/`:
   `make check` fails when one isn't what `make demo` makes.
 - **`demo.js` answers the API, and has the demo's own controls. It draws nothing else.** What the demo should show, the
@@ -135,7 +134,7 @@ Read the spec, and the decisions it points to, before changing anything.
 ## Repository
 
 - The product is at the repository root: `cmd/`, `internal/`, the documentation
-  site in `website/` (the UI demo is `website/demo/index.html`), the design in `docs/`, the files that go with the
+  site in `website/`, with the UI demo in `website/demo/`, the design in `docs/`, the files that go with the
   programs, and the packages, in `dist/`.
 - Go 1.26, static binaries (`CGO_ENABLED=0`). Anything linked into a program must be under MIT, BSD, ISC, Apache-2.0
   or MPL-2.0. The GPL family, the SSPL and the BUSL are not allowed.

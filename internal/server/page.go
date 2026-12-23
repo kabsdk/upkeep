@@ -6,9 +6,9 @@ import (
 	"net/http"
 )
 
-// The page (decisions 46 and 49): one HTML file, its script, its style and its font, in the program. It reads what it
-// shows from the API, as upkeepctl does, and changes nothing yet. It loads nothing from anywhere else, and writes what
-// agents and their scripts say as text, never as HTML. The font is Manrope, whose licence goes with it.
+// The page (decisions 46, 49 and 51): one HTML file, its script, its style and its font, in the program. It reads what it
+// shows from the API, as upkeepctl does, and asks the API for every change. It loads nothing from anywhere else, and writes
+// what agents, their scripts and people say as text, never as HTML. The font is Manrope, whose licence goes with it.
 //
 //go:embed page/index.html page/page.js page/page.css page/manrope.woff2 page/manrope-LICENSE.txt
 var pageFiles embed.FS

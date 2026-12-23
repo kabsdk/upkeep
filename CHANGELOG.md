@@ -31,6 +31,9 @@ Between the first step and the last, nothing alerts about a machine that is bloc
   isn't in the server's time zone.
 - **The guide is more exact.** It says what "one group member at a time" covers, that `undo` takes no patch back, what the server sees of an agent's config, what the end of a run does to its
   agent and its schedule, and what ends each kind of blocked and lost. It also says where the server's time zone comes from, and has `UPKEEP_SERVER` and `UPKEEP_CA`.
+- **The UI demo is the server's own page,** on machines that it makes up, so it shows what you get. It is in UTC, starts at 02:00 with three schedules running, and runs ten
+  times as fast as the clock. For now it only looks: it refuses every change, so the editor can't check a schedule either. Both, and the demo's own
+  controls, come with the next increment. The addresses in it are the page's, such as `#/agents/…` for `#/agent/…`.
 - **The packages of a release are on GitHub,** and the guide says where.
 - **A commit gives the same packages wherever it is built,** also in a git worktree. There the programs differed in what Go notes of the commit. `version` says it, as before.
 

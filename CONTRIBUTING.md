@@ -19,6 +19,7 @@ make packages-test  # the packages, installed, upgraded and removed in a contain
 make trial          # the container trial: a group of three killed, restored and cut off at random; no two down at once
 make alerts-test    # the alerts in monitoring/ with promtool, in a container, against the metrics that the agent writes
 make page-test      # what the page's script shows when it doesn't know something, with Node in a container
+make demo           # the UI demo in website/demo/, from the server's page: after every change of internal/server/page/
 make docs           # the documentation site on http://127.0.0.1:8088/
 ```
 
