@@ -402,10 +402,12 @@ exit "$rc"</code></pre>
       never interprets a fact, and a fact never changes what the agent does. The key <code>summary</code> is shown as
       the run's summary, quoted as the script's words.</p>
     <p>When no agent matches by name, group or status, the filter on <em>Agents</em> and the search find agents by their
-      facts. A key with a value is exact: <code>updates.pending=1</code> doesn't find 10 or 12. Anything else is found
-      anywhere in a fact, such as <code>updates.pend</code>, or <code>9.5</code> in <code>os=AlmaLinux 9.5</code>. What
-      you type is split at spaces. So of a value with spaces only the first word is exact:
-      <code>os=AlmaLinux 9.5</code> works, and <code>os=Alma</code> finds nothing.</p>
+      facts. A key with a value is exact: <code>updates.pending=1</code> doesn't find 10 or 12, and <code>pending=1</code>
+      finds nothing. Anything else is found anywhere in a fact, such as <code>updates.pend</code>. To find a part of a
+      value, leave out the key: <code>os=Alma</code> finds nothing, and <code>Alma</code> does.</p>
+    <p>What you type is split at spaces, and each word is looked for by itself. So <code>os=AlmaLinux</code> finds every
+      version, and <code>os=AlmaLinux 10</code> also finds an agent with AlmaLinux 9.5 and 10 updates. Each agent that is
+      found shows the facts that matched.</p>
     <p class="muted">Keys match <code>[a-z][a-z0-9_.]{0,63}</code>, values are plain text of at most 256 bytes, and a
       run reports at most 64 facts. A line that breaks these rules is left out, and the run says why. It doesn't fail the
       step.</p>

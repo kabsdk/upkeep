@@ -25,8 +25,8 @@ Between the first step and the last, nothing alerts about a machine that is bloc
   of your own that only asks whether they are there has to ask for `> 0`.
 - **Tried with SELinux in enforcing mode,** on AlmaLinux 9 and 10: installing, connecting, a small job, the metrics, starting with the machine, and an upgrade, also by
   Upkeep's own job. SELinux denied nothing. A reboot by Upkeep and a group haven't been tried with it.
-- **`updates.pending=1` no longer finds 10, 11 and 12 too.** In the filter on *Agents* and in the search, a key with a value has to be the whole fact. The start of a value
-  finds nothing any more when its key stands before it: for `kernel=5.14.0-570`, type `5.14` and not `kernel=5.14`.
+- **`updates.pending=1` no longer finds 10, 11 and 12 too.** In the filter on *Agents* and in the search, a key with a value is exact now. So `kernel=5.14` doesn't find
+  `kernel=5.14.0-570` any more, nor `pending=1` `updates.pending=1`. Without its key, `5.14` finds it.
 - **Schedules fits the window.** In one of 1,221 to about 1,500 px the column *Next* was cut off, and nobody could scroll to it. It was worse where the browser
   isn't in the server's time zone.
 - **The packages of a release are on GitHub,** and the guide says where.

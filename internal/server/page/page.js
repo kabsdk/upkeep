@@ -232,16 +232,18 @@ function wantFacts(then) {
   FACTS.at = Date.now();
   api("/facts").then((f) => { FACTS.of = f.agents; then(); }, () => {}); // the names are there without them
 }
+// A typed key with a value, such as updates.pending=1, has to be a whole word of a fact, or 1 would find 10 too.
+const isWhole = (t) => /^[a-z][a-z0-9_.]*=./.test(t);
+const wholeHint = (T) => T.filter(isWhole).slice(0, 1).map((t) => [" ", h("b", {}, t), " is looked for exactly. Without its key, ", h("b", {}, t.slice(t.indexOf("=") + 1)), " is found anywhere."]);
 // matching gives the agents where every word is in the name, the group or the status. Only when there are none, the facts
-// count too: "kernel" then lists every agent with its kernel. Each comes with its facts that matched. A word such as
-// updates.pending=1 has to be the whole fact, or its first word, as T is split at spaces and a value may have some.
+// count too: "kernel" then lists every agent with its kernel. Each comes with its facts that matched.
 function matching(T, then) {
   const named = D.agents.filter((a) => T.every((t) => hay(a).includes(t)));
   if (named.length || !T.length) return named.map((a) => [a, []]);
   wantFacts(then);
   return D.agents.flatMap((a) => {
     const had = new Set(), F = Object.entries(FACTS.of[a.name] || {}).flatMap(([j, of]) => Object.entries(of).map(([k, v]) => [`${k}=${v}`, j]));
-    const all = T.every((t) => { if (hay(a).includes(t)) return true; const f = F.filter(([x]) => (/^[a-z][a-z0-9_.]*=./.test(t) ? x.toLowerCase().split(/\s/, 1)[0] === t : x.toLowerCase().includes(t))); for (const [x, j] of f) had.add(`${x} (${j})`); return !!f.length; });
+    const all = T.every((t) => { if (hay(a).includes(t)) return true; const whole = isWhole(t), f = F.filter(([x]) => (whole ? words(x) : x.toLowerCase()).includes(t)); for (const [x, j] of f) had.add(`${x} (${j})`); return !!f.length; });
     return all ? [[a, [...had]]] : [];
   });
 }
@@ -492,7 +494,7 @@ PAGES.agents = {
     put($("x-chips"), less ? [h("span", { class: "mu" }, `${V.length} of ${L.length}`), h("button", { class: "btn sm", type: "button", "data-act": "unfilter" }, "Show all"), chips] : null);
     put($("x-b"), V.map((a) => row(agentHref(a.name), h("td", {}, agentA(a.name), foundH(M.get(a))), h("td", { "data-l": "Group" }, a.group ? groupA(a.group) : h("small", {}, "single")), h("td", { "data-l": "Status" }, statusH(a)), h("td", { "data-l": "Last run" }, lastH(a)), h("td", { "data-l": "Next" }, nextH(a)))));
     $("x-none").hidden = V.length > 0;
-    put($("x-none"), L.length ? "No agent matches." : "The server's list of agents is empty.");
+    put($("x-none"), L.length ? ["No agent matches.", M.size ? null : wholeHint(T)] : "The server's list of agents is empty.");
     menuDraw(found, q);
   },
 };
@@ -1919,7 +1921,7 @@ function palDraw() {
   PAL.list = found.flatMap(([, items]) => items);
   PAL.i = Math.max(0, Math.min(PAL.i, PAL.list.length - 1));
   let i = 0;
-  put($("pal-r"), found.length ? found.map(([title, items]) => [h("h3", {}, title), items.map((x) => { const on = i === PAL.i; return h("a", { role: "option", id: "po-" + i++, href: x.href, class: on ? "on" : null, "aria-selected": on }, h("span", {}, x.left), h("small", {}, x.right)); })]) : h("p", { class: "none" }, $("pal-q").value.trim() ? "Nothing matches." : "Nothing runs, and nothing needs attention."));
+  put($("pal-r"), found.length ? found.map(([title, items]) => [h("h3", {}, title), items.map((x) => { const on = i === PAL.i; return h("a", { role: "option", id: "po-" + i++, href: x.href, class: on ? "on" : null, "aria-selected": on }, h("span", {}, x.left), h("small", {}, x.right)); })]) : h("p", { class: "none" }, $("pal-q").value.trim() ? ["Nothing matches.", wholeHint(words($("pal-q").value))] : "Nothing runs, and nothing needs attention."));
   const O = PAL.out?.q === $("pal-q").value.trim() ? PAL.out : null;
   put($("pal-n"), !O ? "" : O.busy ? "Looking in the output…" : O.why ? "The output wasn't searched: " + O.why : !O.cut ? "" : O.back_to ? `Output searched back to ${at(O.back_to)}` : "There was no time to search all output");
   $("pal-q").setAttribute("aria-activedescendant", "po-" + PAL.i);
