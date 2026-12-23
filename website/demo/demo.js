@@ -160,6 +160,7 @@ function jobsOf(k, group) {
   const post = { name: "post-check", lease: true, run: [...(k.closing || []), ...checks], timeout: 120, every: k.every || 30, tries: k.tries || 3600 };
   const reboot = (when) => ({ name: "reboot", lease: true, reboot: when });
   return {
+    __proto__: null, // so that it has no job "constructor"
     "find-updates": [{ name: "list-updates", run: [[LIB + "jobs/dnf-check"]], timeout: 300 }],
     patch: [pre, ...before, { name: "patch", lease: true, run: [[LIB + "jobs/dnf-patch"]] }, reboot("if_requested"), ...after, post],
     reboot: [pre, ...before, reboot("always"), ...after, post],
@@ -879,7 +880,7 @@ function starts() {
 
 const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 let doc = { revision: 0, schedules: [] }, plan = 0;
-const CHANGES = [], STATES = {}, GOING = {}, SCHED_RUNS = Object.create(null); // the latest first; by the schedule's name; and its runs, the latest first, by a name that may come from the address
+const CHANGES = [], [STATES, GOING, SCHED_RUNS] = [1, 2, 3].map(() => Object.create(null)); // the latest first; by the schedule's name; and its runs, the latest first, by a name that may come from the address
 const stateOf = (name) => (STATES[name] ??= { runs: 0 });
 const groups = () => Object.values(GROUPS).filter((g) => g.members.some((m) => !AGENTS.get(m).quarantined)), called = (name) => groups().find((g) => g.name === name); // what one that is quarantined said counts for nothing
 const nobody = (name) => `no agent has said that it is in group ${name}`, empty = (sc) => sc.targets.filter((t) => t.startsWith("group:") && !called(t.slice(6))).map((t) => nobody(t.slice(6)));
@@ -900,10 +901,12 @@ function changes(old, list) {
   }).filter(Boolean), ...old.filter((s) => !list.some((sc) => sc.name === s.name)).map((s) => "removed " + s.name)];
 }
 
-// A wait such as 10m, in milliseconds, or NaN.
+// A wait as Go reads one, such as 1h30m, in milliseconds, or NaN.
+const UNITS = { h: HOUR, m: MIN, s: 1000, ms: 1, us: 1e-3, "\u00b5s": 1e-3, "\u03bcs": 1e-3, ns: 1e-6 };
 function long(text) {
-  const parts = text && /^(\d+(\.\d+)?(h|m|s))+$/.test(text) ? text.match(/[\d.]+[hms]/g) : [];
-  return text === "0" ? 0 : parts.length ? parts.reduce((n, p) => n + Number.parseFloat(p) * { h: HOUR, m: MIN, s: 1000 }[p.at(-1)], 0) : NaN;
+  const [, sign, rest] = /^([-+]?)(.*)$/s.exec(text), parts = [...rest.matchAll(/(\d+\.?\d*|\.\d+)(ms|[nu\u00b5\u03bc]?s|[hm])/g)];
+  if (rest === "0") return 0;
+  return parts.length && parts.map(([p]) => p).join("") === rest ? parts.reduce((n, [, x, unit]) => n + x * UNITS[unit], 0) * (sign === "-" ? -1 : 1) : NaN;
 }
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/, NAME = /^[a-z][a-z0-9-]{0,62}$/, quoted = (s) => JSON.stringify(cut(s)), cut = (s) => (String(s).length > 64 ? String(s).slice(0, 64) + "..." : String(s));
 // What is wrong with a schedule (form in internal/server/schedule.go).
@@ -924,7 +927,7 @@ function wrongWith(sc) {
   else if (window && !(TIME.test(from) && TIME.test(to))) wrong.push(`window is ${quoted(window)}, and has to be two times of day such as 01:00-05:00`);
   else if (window && from === to) wrong.push(`window ${window} starts when it ends`);
   if (at_once < 0 || at_once > 100) wrong.push(`at_once is ${at_once}, and has to be from 1 to 100`);
-  if (wait && !(long(wait) <= DAY)) wrong.push(`wait is ${quoted(wait)}, and has to be a duration of at most 24h0m0s, such as 10m`);
+  if (wait && !(long(wait) >= 0 && long(wait) <= DAY)) wrong.push(`wait is ${quoted(wait)}, and has to be a duration of at most 24h0m0s, such as 10m`);
   return wrong;
 }
 // The schedules of a change with what was left out filled in, and what is wrong with them.
@@ -1389,8 +1392,13 @@ const ANSWERS = {
 const conflict = (text) => no(409, text), when = (t) => new Date(t).toISOString().slice(0, 16).replace("T", " ");
 const unreached = (a) => no(503, a.quarantined ? `${a.name} is quarantined, by ${a.quarantined.by} on ${when(a.quarantined.at)}: ${a.quarantined.reason}. The server refuses it until an admin ends that` : `${a.name} isn't connected to the Upkeep server`);
 function reasonOf(body) {
-  const why = (body.reason || "").trim();
+  const why = (body.reason || "").replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
   if (!why || new TextEncoder().encode(why).length > 1024) throw no(400, "every action needs a reason, for the audit log, of at most 1024 bytes");
+  const all = [...why], i = all.findIndex((c) => !/[\t\u200c\u200d\p{L}\p{M}\p{N}\p{P}\p{S}\p{Zs}]/u.test(c)), after = JSON.stringify(all.slice(Math.max(0, i - 20), i).join("")); // Shown in internal/text
+  if (i >= 0) {
+    throw no(400, "a reason is one line of text, and this one has " + (/[\n\r]/.test(all[i]) ? "a line break after " + after
+      : `a character that can't be shown, U+${all[i].codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}, after ${after}; leave it out`));
+  }
   return why;
 }
 function schedule(name) {
@@ -1630,7 +1638,7 @@ const CONTROLS = {
       off: () => { const a = agent("chat01"); return !a.trouble.packages && (gone(a) || (a.blocked.length && "It is blocked, and takes no patch")); },
       act() { toggle(agent("chat01").trouble, "packages", true); return pageOf("chat01"); } },
   },
-  "People on the machines": {
+  "What people do outside this page": {
     unblock: { is: () => [`Fix ${blockedNow()?.host || "a blocked machine"} and run upkeep unblock on it`, "The closing check has to pass, in a group for a minute. Then the agent takes every job again."],
       off: () => { const a = blockedNow(); return !a ? "None is blocked" : a.running && `It runs ${title(a.running.run)}`; },
       act() {
@@ -1639,8 +1647,8 @@ const CONTROLS = {
         const r = starting(a, run.replace(/-\d+$/, ""), "alice as root", run);
         return a.connected ? `${pageOf(a.host)}/runs/${r.run}` : pageOf(a.host);
       } },
-    certificate: { is: () => { const a = agent("ldap02"); return a.revoked ? ["Give ldap02 a new certificate", back(a, "so ldap01 can have the lease too")] : ["Revoke ldap02's certificate", "The server refuses it until it has a new one. Until then ldap01 can't have the lease either."]; },
-      off: () => { const a = agent("ldap02"); return !a.revoked && gone(a); },
+    certificate: { is: () => { const a = agent("ldap02"); return a.revoked ? ["Give ldap02 a new certificate", "Once the machine is rebuilt, if its key was stolen. " + back(a, "so ldap01 can have the lease too")]
+      : ["Revoke ldap02's certificate", "As when its key may be stolen. Whoever has the CA's key does that. The server refuses ldap02 until it has a new one, and until then ldap01 can't have the lease either."]; },
       act() {
         const a = agent("ldap02");
         a.revoked = !a.revoked;
@@ -1676,7 +1684,7 @@ const CONTROLS = {
       } },
   },
   "A hijacked Upkeep server": {
-    both: { is: () => ["Ask ldap01 and ldap02 for patch at once", "Only one gets the lease, as the members decide that and not the server."],
+    both: { is: () => ["Ask ldap01 and ldap02 for patch at once", "Only one gets the lease, as the members decide that and not the server. That one is patched: such a server can start any job that a config has."],
       off() {
         for (const a of [agent("ldap01"), agent("ldap02")]) {
           const why = gone(a) || (a.blocked.length && "It is blocked") || (a.running && `It runs ${title(a.running.run)}`);
@@ -1688,7 +1696,7 @@ const CONTROLS = {
         const no = ["ldap01", "ldap02"].map((h) => [h, ask(agent(h), "patch", "mallory").refused]).filter(([, why]) => why);
         return ["#/groups/ldap", no.map(([h, why]) => `${h} refuses: ${why}.`).join(" ")];
       } },
-    job: { is: () => ["Ask media01 for a job called wipe", "Its config has no such job, so the agent refuses."], off: () => { const a = agent("media01"); return gone(a) || (a.running && `It runs ${title(a.running.run)}, and refuses everything meanwhile`); },
+    job: { is: () => ["Ask media01 for a job called wipe", "Its config has no such job, so the agent refuses, and its journal says so. Activity is the server's own word: such a server can leave it out."], off: () => { const a = agent("media01"); return gone(a) || (a.running && `It runs ${title(a.running.run)}, and refuses everything meanwhile`); },
       act() { runNow("media01", "wipe", "mallory", "whatever a hijacked server says"); return "#/activity?kind=person"; } },
     yes: { is: () => ["Forge a yes to lb02, as from lb01", "The page shows nothing of it. lb02's journal: dropped 1 lease message that came in; the last because a lease message with a wrong signature."],
       off: () => gone(agent("lb02")),
@@ -1707,7 +1715,12 @@ function press({ is, act }) {
   live();
   return { to, says: says || text };
 }
-globalThis.demo = { controls: CONTROLS, press, pace, now, agents: AGENTS, be: (role) => { person.role = role; } }; // for test/page/demo_test.js, and for whoever tries things in the console
+// be gives the visitor a role, which the page has to ask for, so not while the server is away.
+function be(role) {
+  if (!server.away) person.role = role;
+  return !server.away;
+}
+globalThis.demo = { controls: CONTROLS, press, pace, now, agents: AGENTS, be }; // for test/page/demo_test.js, and for whoever tries things in the console
 
 globalThis.addEventListener?.("DOMContentLoaded", () => {
   const box = h("dialog", { "aria-label": "Break something", style: { width: "min(960px, calc(100% - 32px))", maxHeight: "calc(100vh - 40px)", padding: "22px 26px 26px" } });
@@ -1719,9 +1732,10 @@ globalThis.addEventListener?.("DOMContentLoaded", () => {
   // The controls are made once, and say each second how things are now, as they go on behind the dialog.
   const looks = [], fill = () => { for (const f of looks) f(); }, shows = (e, text) => { if (e.textContent !== text) e.textContent = text; };
   const chosen = (b, is) => looks.push(() => { b.className = is() ? "btn sm key" : "btn sm"; b.setAttribute("aria-pressed", is()); });
-  const choice = (name, of, is, choose) => h("div", { class: "acts", role: "group", "aria-label": name, style: { alignItems: "center", margin: "0 0 10px" } }, h("b", { style: { width: "92px" } }, name), of.map(([v, text]) => {
+  const choice = (name, of, is, choose, off = () => false) => h("div", { class: "acts", role: "group", "aria-label": name, style: { alignItems: "center", margin: "0 0 10px" } }, h("b", { style: { width: "92px" } }, name), of.map(([v, text]) => {
     const b = button(text, () => choose(v));
     chosen(b, () => v === is());
+    looks.push(() => { b.disabled = off(); });
     return b;
   }));
   const control = (c) => {
@@ -1744,13 +1758,13 @@ globalThis.addEventListener?.("DOMContentLoaded", () => {
   put(box, h("header", { class: "hd" }, h("h1", {}, "Break something"), button("Close", () => box.close(), "btn")),
     h("p", { class: "mu", style: { margin: "4px 0 16px" } }, "None of this is part of Upkeep. Each button changes the made-up machines, and opens the page where you see what Upkeep makes of it."),
     choice("You are", [["viewer", "a viewer"], ["operator", "an operator"], ["admin", "an admin"]], () => person.role, async (role) => {
+      if (!be(role)) return fill();
       box.close();
-      person.role = role;
       ME = await api("/me");
       $("who-name").textContent = `${ME.name} (${ME.role})`;
       toast({ viewer: "A viewer can only look.", operator: "An operator can do everything but quarantine an agent.", admin: "An admin can do everything." }[role]);
       route();
-    }),
+    }, () => server.away),
     choice("A day takes", [[1, "a day"], [10, "2.4 hours"], [60, "24 minutes"]], () => rate, (n) => { pace(n); fill(); }),
     Object.entries(CONTROLS).map(([heading, of]) => [h("h2", { style: { margin: "24px 0 12px" } }, heading), h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(380px, 100%), 1fr))", gap: "16px 32px" } }, Object.values(of).map(control))]),
     h("p", { style: { margin: "26px 0 0" } }, button("Start again", () => location.reload())));

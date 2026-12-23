@@ -2,7 +2,7 @@
 // do: make page-test. It opens nothing.
 "use strict";
 const fs = require("fs"), vm = require("vm"), assert = require("assert"), { test } = require("node:test");
-const { answers, limits } = require("./api.json");
+const { answers, roles, limits } = require("./api.json");
 const SEC = 1000, MIN = 60 * SEC, HOUR = 60 * MIN, DAY = 24 * HOUR;
 const root = __dirname + "/../../", long = (name) => name + ".infra.example.com";
 
@@ -154,6 +154,16 @@ test("the demo answers everything that the page asks for", async () => {
 });
 
 test("who may do what, and what a change needs", async () => {
+  const level = ["viewer", "operator", "admin"], fill = { agent: long("app01"), job: "patch", run: "patch-1", name: "db", n: "1" };
+  for (const [i, who] of level.entries()) {
+    const d = demo(0);
+    d.be(who);
+    for (const [e, role] of Object.entries(roles).filter(([e, role]) => !e.startsWith("GET") && role !== "code" && e !== "POST /sign-out")) { // which the page asks for with a form
+      const [method, path] = e.split(" "), [status, said] = await d.does(path.replace(/\{(\w+)\}/g, (_, k) => fill[k]), { reason: "a try" }, method);
+      assert.notEqual(said, "404 page not found\n", `the demo has no ${e}`);
+      assert.equal(status === 403, i < level.indexOf(role), `${e} as ${who}: ${status}, and it needs ${role}`);
+    }
+  }
   const d = demo(), a = `/agents/${long("wrk01")}`, is = async (path, status, error) => assert.deepEqual(await d.asks(path), [status, { error }]);
   await is(a + "/quarantine", 403, "visitor is an operator, and this needs an admin");
   await is(a + "/quarantine/end", 403, "visitor is an operator, and this needs an admin");
@@ -166,6 +176,9 @@ test("who may do what, and what a change needs", async () => {
   d.be("operator");
   assert.deepEqual(await d.does(a + "/pause", { reason: " " }), [400, { error: "every action needs a reason, for the audit log, of at most 1024 bytes" }]);
   assert.deepEqual(await d.does(a + "/pause", { reason: "å".repeat(513) }), [400, { error: "every action needs a reason, for the audit log, of at most 1024 bytes" }]);
+  for (const [why, error] of [["now\u202eton", 'a character that can\'t be shown, U+202E, after "now"; leave it out'], ["one\ntwo", 'a line break after "one"'], ["\ufeffx", 'a character that can\'t be shown, U+FEFF, after ""; leave it out']]) {
+    assert.deepEqual(await d.does(a + "/pause", { reason: why }), [400, { error: "a reason is one line of text, and this one has " + error }]);
+  }
   await is("/agents/nobody/pause", 404, "nobody isn't in the Upkeep server's list of agents");
   await is("/schedules/none/pause", 404, "there is no schedule none");
   await is(a + "/runs/patch/abort", 404, "patch isn't a run's name, such as patch-15");
@@ -284,6 +297,10 @@ test("a schedule is paused, run, stopped and changed", async () => {
   assert.equal(wrong.length, 8, wrong.join("\n"));
   assert.equal(wrong[2], `schedule ${list.length + 1} (X): targets has group none, and no agent has said that it is in group none`);
 
+  for (const [wait, ok] of Object.entries({ "90000ms": 1, ".5h": 1, "1h30m": 1, "+5.m": 1, 0: 1, "24h": 1, "1500us": 1, "24h1ns": 0, "-1m": 0, 5: 0, ".m": 0, "1h ": 0, "5d": 0 })) {
+    assert.equal((await d.does("/schedules/check", { schedules: [{ ...nightly, wait }], name: "nightly" }))[1].problems?.length ?? 0, ok ? 0 : 1, wait);
+  }
+
   assert.deepEqual((await put((L) => L))[1].what, []);
   assert.equal((await put((L) => [...L, nightly]))[1].revision, was + 1);
   assert.equal((await put((L) => [...L, nightly]))[0], 400);
@@ -295,6 +312,12 @@ test("a schedule is paused, run, stopped and changed", async () => {
   await d.until(async () => (await d.sched("nightly", one)).ended, 3 * HOUR);
   const gone = await d.sched("nightly", one);
   assert.deepEqual([gone.result, gone.stopped.reason, gone.agents[1].note], ["stopped", "the schedule was removed: not needed", "the schedule was removed"]);
+
+  // A name and a job that every object of JavaScript has too.
+  assert.equal((await put((L) => [...L, { ...nightly, name: "constructor", job: "constructor", window: undefined, wait: undefined, at: new Date(d.now() + MIN).toISOString().slice(11, 16) }]))[0], 200);
+  await d.until(async () => (await d.schedule("constructor")).last?.ended, HOUR);
+  assert.match((await d.schedule("constructor")).last.summary, /^0 of 3 agents passed; lb01\S+ refused, /);
+  assert.deepEqual((await put((L) => L.filter((x) => x.name !== "constructor")))[1].what, ["removed constructor"]);
 
   await put((L) => [...L, { ...nightly, wait: undefined, at_once: 1, window: `${new Date(d.now() + MIN).toISOString().slice(11, 16)}-${new Date(d.now() + 2 * MIN).toISOString().slice(11, 16)}` }]);
   await d.until(async () => (await d.sched("nightly", one + 1).catch(() => ({}))).ended, 3 * HOUR);
@@ -533,7 +556,7 @@ test("a control says what happens at that moment, or why it can't be pressed", a
 
   const r = await d.run("ldap02", "reboot");
   await d.until(async () => (await d.agent("ldap02")).status === "down", MIN);
-  assert.deepEqual(["boot", "config", "certificate", "both"].map(c), [...Array(3).fill("It is rebooting"), "ldap02 is rebooting, and refuses it or can't be asked"]);
+  assert.deepEqual(["boot", "config", "both"].map(c), [...Array(2).fill("It is rebooting"), "ldap02 is rebooting, and refuses it or can't be asked"]);
   await d.ends(r);
   assert.match(c("boot"), new RegExp(`^Run reboot on it after ${hhmm(d.machine("ldap02").booted + 2 * HOUR)}, as it was booted less than 2 hours ago\\. It keeps the lease`));
   d.on(3 * HOUR);
@@ -548,7 +571,13 @@ test("a control says what happens at that moment, or why it can't be pressed", a
   d.be("admin");
   await d.asks(`/agents/${long("ldap02")}/quarantine`);
   assert.deepEqual(["boot", "config"].map(c), Array(2).fill("It is quarantined"));
+  d.press("certificate"); // also one that isn't connected
   await d.asks(`/agents/${long("ldap02")}/quarantine/end`);
+  d.on(MIN);
+  assert.equal((await d.agent("ldap02")).status, "lost");
+  d.press("certificate");
+  d.on(MIN);
+  assert.equal((await d.agent("ldap02")).status, "online");
 
   const s = await d.run("storage01", "patch");
   assert.equal(c("resilver"), `Wait until ${s.run.replace("-", " #")} has ended: its last check looks at the pool too`);
@@ -559,6 +588,9 @@ test("a control says what happens at that moment, or why it can't be pressed", a
   await d.run("upkeep01", "reboot");
   await d.until(() => d.ask("/me").then(() => false, () => true), MIN);
   assert.deepEqual([...new Set(Object.keys(quiet).map(c))], ["The Upkeep server is rebooting"]);
+  assert.equal(d.be("admin"), false);
+  await d.until(() => d.ask("/me").then(() => true, () => false), 5 * MIN);
+  assert.equal((await d.get("/me")).role, "operator");
 });
 
 // What the demo never sends.

@@ -90,14 +90,15 @@ func shape(t *testing.T, of reflect.Type) any {
 	return nil
 }
 
-// test/page/api.json is what the API answers and its limits, for make page-test to hold the UI demo to.
+// test/page/api.json is what the API answers, who may ask, and its limits, for make page-test to hold the UI demo to.
 func TestAPIJSON(t *testing.T) {
 	const file = "../../test/page/api.json"
-	gets := map[string]any{}
+	gets, may := map[string]any{}, map[string]string{}
 	for path, answer := range answers {
 		gets[path] = shape(t, reflect.TypeOf(answer))
 	}
-	for e := range endpoints { // TestEveryEndpointsRole holds these to the server's routes
+	for e, role := range endpoints { // TestEveryEndpointsRole holds these to the server's routes
+		may[strings.Replace(e, "/api/v1", "", 1)] = role
 		if path, ok := strings.CutPrefix(e, "GET /api/v1"); ok && gets[path] == nil {
 			t.Errorf("%s isn't in answers", e)
 		}
@@ -114,6 +115,7 @@ func TestAPIJSON(t *testing.T) {
 	if err := enc.Encode(map[string]any{
 		"made by": "go test ./internal/server -run TestAPIJSON -update",
 		"answers": gets,
+		"roles":   may,
 		"limits": map[string]int{"runsLimit": runsLimit, "allRunsLimit": allRunsLimit, "feedLimit": feedLimit, "feedOfOne": feedOfOne,
 			"schedRuns": schedRuns, "changesLimit": changesLimit, "foundLimit": foundLimit, "foundOfOne": foundOfOne},
 	}); err != nil {
@@ -132,30 +134,40 @@ func TestAPIJSON(t *testing.T) {
 	}
 }
 
-// Each of answers is what the API sends, and nothing else.
+// Each of answers is what the API sends, and nothing else: also of a server that has seen nothing yet, whose lists are [] and not null,
+// or the page's script throws.
 func TestAnswersAreOfTheirTypes(t *testing.T) {
 	const a = "a.example.com"
-	pp := rolesPeople(t)
+	pp, empty := rolesPeople(t), rolesPeople(t)
+	pp.srv.sched.doc.Schedules, empty.srv.sched.doc.Schedules = []Schedule{}, []Schedule{} // as when they are started
 	pp.srv.store.Add(a, "patch-1", 1, []*upkeepv1.RunMsg{reported(11, "pre-check", "<pending=9"), reported(20, "patch", "pending=0")})
-	pp.srv.store.SaveRun(&SchedRun{Schedule: "nightly", N: 1, Started: 10, Ended: 30, Result: "succeeded", Agents: []Turn{{Agent: a, State: "succeeded", Run: "patch-1"}}})
+	pp.srv.store.SaveRun(&SchedRun{Schedule: "nightly", N: 1, Started: 10, Ended: 30, Result: "succeeded", Settings: Schedule{Targets: []string{a}}, Agents: []Turn{{Agent: a, State: "succeeded", Run: "patch-1"}}})
 	pp.srv.store.SaveDocument(Document{Revision: 1}, Change{Revision: 1, At: 5, By: "kabs", What: []string{"added nightly"}})
 	pp.srv.configs[a] = &AgentConfig{Jobs: []JobInfo{{Name: "patch", Steps: []JobStep{{Name: "patch", Lease: true}}}}, BootTimeout: Duration(time.Minute)}
 	fill := strings.NewReplacer("{agent}", a, "{run}", "patch-1", "{name}", "nightly", "{n}", "1", "/find", "/find?q=pending")
 	for path, of := range answers {
 		method, rest := methodOf(path)
-		status, body := pp.ask(method, "/api/v1"+fill.Replace(rest), `{"name": "nightly", "schedules": [{"name": "nightly", "job": "patch", "targets": ["`+a+`"], "at": "02:00"}]}`,
-			map[string]string{"Authorization": "Bearer viewer-token-of-at-least-32-characters"})
-		if status != http.StatusOK {
-			t.Errorf("%s: %d %s", path, status, body)
-			continue
-		}
-		body, _, _ = strings.Cut(body, "\n")
-		answer := reflect.New(reflect.TypeOf(of))
-		dec := json.NewDecoder(strings.NewReader(body))
-		dec.DisallowUnknownFields()
-		err := dec.Decode(answer.Interface())
-		if again, _ := json.Marshal(answer.Interface()); err != nil || string(again) != body {
-			t.Errorf("%s isn't a %T: %v\n%s\n%s", path, of, err, body, again)
+		for what, srv := range map[string]*people{"": pp, "of a new server": empty} {
+			status, body := srv.ask(method, "/api/v1"+fill.Replace(rest), `{"name": "nightly", "schedules": [{"name": "nightly", "job": "patch", "targets": ["`+a+`"], "at": "02:00"}]}`,
+				map[string]string{"Authorization": "Bearer viewer-token-of-at-least-32-characters"})
+			if status == http.StatusNotFound && srv == empty && (strings.Contains(path, "{run}") || strings.Contains(path, "{name}") || path == "/agents/{agent}/config") {
+				continue // it has none
+			}
+			if status != http.StatusOK {
+				t.Errorf("%s %s: %d %s", path, what, status, body)
+				continue
+			}
+			body, _, _ = strings.Cut(body, "\n")
+			answer := reflect.New(reflect.TypeOf(of))
+			dec := json.NewDecoder(strings.NewReader(body))
+			dec.DisallowUnknownFields()
+			err := dec.Decode(answer.Interface())
+			if again, _ := json.Marshal(answer.Interface()); err != nil || string(again) != body {
+				t.Errorf("%s %s isn't a %T: %v\n%s\n%s", path, what, of, err, body, again)
+			}
+			if strings.Contains(body, ":null") || strings.Contains(body, "[null") {
+				t.Errorf("%s %s has null, for which the page's script isn't made: %s", path, what, body)
+			}
 		}
 	}
 }
