@@ -555,6 +555,23 @@ test("a control says what happens at that moment, or why it can't be pressed", a
   assert.equal(d.press("packages").to, "#/schedules/apps");
   d.press("packages");
 
+  // Only a run that patches chat01 breaks it, and only the job that a schedule has started is lost for it.
+  const packages = () => { const says = c("packages"), { to } = d.press("packages"); d.press("packages"); return [says, to]; };
+  await d.asks("/schedules/find-updates/run");
+  await d.until(async () => (await d.agent("chat01")).running?.job === "find-updates", 10 * MIN);
+  assert.match(packages().join(), /^Then run schedule apps: .*,#\/schedules\/apps$/);
+  await d.until(async () => !(await d.schedule("find-updates")).going, 30 * MIN);
+  const [, { run: n }] = await d.asks("/schedules/apps/run"), by = await d.run("game01", "patch");
+  assert.match(packages().join(), new RegExp(`^In apps #${n} chat01's .*,#/schedules/apps/runs/${n}$`));
+  assert.equal(c("network"), `What runs on game01 goes on, and its output comes later. If game01 is still cut off at its turn in apps #${n}, it is skipped.`);
+  await d.asks(`/agents/${long("chat01")}/pause`);
+  assert.deepEqual(packages(), ["Then run patch on chat01. The patch fails and blocks chat01.", "#/agents/" + long("chat01")]);
+  await d.asks(`/agents/${long("chat01")}/resume`);
+  await d.run("chat01", "patch");
+  assert.deepEqual(packages(), ["The patch fails and blocks chat01.", "#/agents/" + long("chat01")]);
+  await d.ends(by);
+  await d.until(async () => (await d.sched("apps", n)).ended, 3 * HOUR);
+
   const r = await d.run("ldap02", "reboot");
   await d.until(async () => (await d.agent("ldap02")).status === "down", MIN);
   assert.deepEqual(["boot", "config", "both"].map(c), Array(3).fill("ldap02 is rebooting"));

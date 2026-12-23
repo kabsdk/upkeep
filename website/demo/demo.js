@@ -1591,29 +1591,39 @@ function runs(a, job, step) {
   return then(`${job} on ${a.host}`) + (soon > now() ? ` after ${when(soon).slice(11)}, as it was booted less than 2 hours ago. ` : r ? `, when its ${title(r.run)} has ended. ` : ". ");
 }
 const back = (a, and) => (a.quarantined ? `${a.host} is quarantined, so the server refuses it all the same.` : `${a.host} connects again${a.down ? " once it has booted" : ""}, ${and}.`);
-// The run of a schedule in which an agent has its turn, or will have it.
-const turnOf = (a) => Object.values(GOING).map(({ run }) => ({ run, turn: run.agents.find((t) => t.agent === a.name && ["waiting", "asking", "running"].includes(t.state)) })).find((x) => x.turn);
+// The run of a schedule in which an agent has its turn, or else one in which it will have it. on says whether it has it.
+function turnOf(a, job) {
+  const all = Object.values(GOING).map(({ run }) => ({ run, state: run.agents.find((t) => t.agent === a.name)?.state })).filter(({ run }) => !job || run.settings.job === job);
+  const on = all.find((x) => x.state === "running"), will = !held(a) && all.find((x) => ["waiting", "asking"].includes(x.state));
+  return on || will ? { run: (on || will).run, on: !!on } : null;
+}
 const named = (name) => doc.schedules.find((s) => s.name === name), early = () => named("storage")?.window?.startsWith("02");
+// Where chat01 is patched next: in a run of a schedule, in schedule apps once that is run, or else as how says.
+function patched() {
+  const a = agent("chat01"), how = runs(a, "patch", "patch"), its = turnOf(a, "patch"), apps = named("apps");
+  if (its && its.on === !how) return { run: its.run };
+  return { how, schedule: how && !held(a) && apps?.job === "patch" && agentsOf(apps).includes(a) ? apps : null };
+}
 const CONTROLS = {
   "Things going wrong": {
     packages: { is() {
-      const a = agent("chat01"), its = turnOf(a), how = runs(a, "patch", "patch"), sc = its?.run.settings || named("apps");
+      const a = agent("chat01"), { run, schedule, how } = patched(), sc = run?.settings || schedule;
       if (a.trouble.packages) return ["Repair chat01's packages", "chat01's next patch goes well" + (a.blocked.length ? ", once root has run upkeep unblock on it." : ".")];
       const all = "chat01's patch fails and blocks it" + (sc?.stop_on_failure ? ", the agents after it are skipped, and the schedule is blocked." : ".");
-      return ["Break chat01's packages", its && (its.turn.state !== "running" || !how) ? `In ${its.run.schedule} #${its.run.n} ${all}` : !how || !sc || !agentsOf(sc).includes(a) ? how + "The patch fails and blocks chat01."
-        : `${then("schedule " + sc.name)}${GOING[sc.name] ? `, when its run #${GOING[sc.name].run.n} has ended` : ""}: ${all}`];
+      return ["Break chat01's packages", run ? `In ${run.schedule} #${run.n} ${all}` : !schedule ? how + "The patch fails and blocks chat01."
+        : `${then("schedule apps")}${GOING.apps ? `, when its run #${GOING.apps.run.n} has ended` : ""}: ${all}`];
     },
       off: () => { const a = agent("chat01"); return !a.trouble.packages && unfit(a, "patch"); },
       act() {
-        const a = agent("chat01"), its = turnOf(a);
-        toggle(a.trouble, "packages", true);
-        return !a.trouble.packages ? pageOf("chat01") : its ? `#/schedules/${its.run.schedule}/runs/${its.run.n}` : named("apps") ? "#/schedules/apps" : pageOf("chat01");
+        const { run, schedule } = patched();
+        toggle(agent("chat01").trouble, "packages", true);
+        return !agent("chat01").trouble.packages ? pageOf("chat01") : run ? `#/schedules/${run.schedule}/runs/${run.n}` : schedule ? "#/schedules/apps" : pageOf("chat01");
       } },
     network: { is() {
       const a = agent("game01"), its = turnOf(a), goesOn = "What runs on game01 goes on, and its output comes later.";
       if (a.cut) return ["Restore game01's network", back(a, "and sends what it kept")];
-      return ["Cut game01's network", a.running ? goesOn + (its ? ` After 15 minutes ${its.run.schedule} #${its.run.n} counts game01 as lost.` : "")
-        : its ? `If game01 is still cut off at its turn in ${its.run.schedule} #${its.run.n}, it is skipped.` : `game01 is lost until it is back. To see more, ${person.role === "viewer" ? "be an operator and " : ""}run patch on it first: ${goesOn[0].toLowerCase()}${goesOn.slice(1)}`];
+      const turn = !its ? "" : its.on ? `After 15 minutes ${its.run.schedule} #${its.run.n} counts game01 as lost.` : `If game01 is still cut off at its turn in ${its.run.schedule} #${its.run.n}, it is skipped.`;
+      return ["Cut game01's network", a.running ? [goesOn, turn].filter(Boolean).join(" ") : turn || `game01 is lost until it is back. To see more, ${person.role === "viewer" ? "be an operator and " : ""}run patch on it first: ${goesOn[0].toLowerCase()}${goesOn.slice(1)}`];
     },
       off: () => { const a = agent("game01"); return a.cut ? a.down && gone(a) : gone(a); },
       act() {
@@ -1786,6 +1796,7 @@ globalThis.addEventListener?.("DOMContentLoaded", () => {
   const opens = button("Break something", () => { known(); fill(); box.showModal(); }, "btn key");
   opens.style.width = "100%";
   $("rail").prepend(opens, word);
+  $("rail").parentElement.style.overflowY = "auto"; // what a control does makes it higher than a low window
   box.addEventListener("click", (e) => { if (e.target === box) box.close(); });
   document.body.append(box);
 });
