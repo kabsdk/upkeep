@@ -155,6 +155,36 @@ test("back has the same filter in Activity", async () => {
   await pg.done();
 });
 
+// ---------- the demo's own controls ----------
+
+test("another role, and a change of somebody else's, leave what was typed into the editor", async () => {
+  const pg = await open("#/schedules/storage/edit"), press = async (name) => {
+    await pg.click("text=Break something");
+    await pg.click(`dialog[open] button:has-text("${name}")`);
+    await pg.clock.runFor(2000);
+    assert.deepEqual([await pg.inputValue("#e-many"), await pg.evaluate("location.hash"), await pg.evaluate("edValue().at_once")], ["2", "#/schedules/storage/edit", 2], name);
+  };
+  await pg.fill("#e-many", "2");
+  await press("a viewer");
+  assert.equal(await pg.innerText("#who-name"), "visitor (viewer)");
+  await press("an operator");
+  await press("Let alice move");
+  assert.match(await pg.innerText("main"), /Somebody changed this schedule while you were editing/);
+  await pg.done();
+});
+
+test("what the last control does stays in view", async () => {
+  const pg = await open("#/agents");
+  assert.match(await pg.innerText("#rail"), /This is a demo of Upkeep, with made-up machines\. It is 02:00 there/);
+  await pg.click("text=Break something");
+  await pg.click('dialog[open] button:has-text("Break chat01")');
+  await pg.clock.runFor(10_000);
+  assert.equal(await pg.evaluate("location.hash"), "#/schedules/apps/runs/12");
+  assert.match(await pg.innerText("#rail [role=status]"), /^In apps #12 chat01's patch fails and blocks it/);
+  assert.match(await pg.innerText("#rail"), /It is 02:01 there, and a minute takes 6 seconds/);
+  await pg.done();
+});
+
 // ---------- the same for everybody, and always ----------
 
 test("a link into the demo shows everybody the same", async () => {
