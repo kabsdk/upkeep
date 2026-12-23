@@ -25,6 +25,8 @@ Between the first step and the last, nothing alerts about a machine that is bloc
   of your own that only asks whether they are there has to ask for `> 0`.
 - **Tried with SELinux in enforcing mode,** on AlmaLinux 9 and 10: installing, connecting, a small job, the metrics, starting with the machine, and an upgrade, also by
   Upkeep's own job. SELinux denied nothing. A reboot by Upkeep and a group haven't been tried with it.
+- **Schedules fits the window.** In one of 1,221 to about 1,500 px the column *Next* was cut off, and nobody could scroll to it. It was worse where the browser
+  isn't in the server's time zone.
 - **The packages of a release are on GitHub,** and the guide says where.
 - **A commit gives the same packages wherever it is built,** also in a git worktree. There the programs differed in what Go notes of the commit. `version` says it, as before.
 
