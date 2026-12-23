@@ -36,7 +36,7 @@ function page(fetch) {
     fetch, getComputedStyle: () => ({ paddingLeft: "0", paddingRight: "0" }), console, AbortController, Intl, URLSearchParams, TextEncoder, Error, localStorage: none, sessionStorage: none, scrollTo() {},
     AbortSignal: { timeout: (ms) => { limits.push(ms); const c = new AbortController(); setImmediate(() => c.abort(new DOMException("late", "TimeoutError"))); return c.signal; } } });
   const src = fs.readFileSync(__dirname + "/../../internal/server/page/page.js", "utf8").replace(/\nstart\(\);\s*$/, "\n");
-  vm.runInContext(src + "\nglobalThis.P = { nowCard, pastH, runDraw, look, status, notesOf, runWhy, PAGES, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
+  vm.runInContext(src + "\nglobalThis.P = { matching, words, FACTS, nowCard, pastH, runDraw, look, status, notesOf, runWhy, PAGES, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
   return { ...ctx.P, ids, limits };
 }
 const a = { name: "a.example.com", status: "online", connected: true }, t = 1.7e12;
@@ -116,4 +116,14 @@ test("a server that doesn't answer shows", async () => {
   await P.look(cur);
   assert.equal(P.ids.stale.hidden, false);
   assert.ok(P.limits.every((ms) => ms > 10000 && ms <= 30000));
+});
+
+test("a fact with its key and value is found exactly, and a part of one anywhere", () => {
+  const P = page(), L = Array.from({ length: 25 }, (_, i) => ({ name: `m${i}.example.com`, status: "online", connected: true }));
+  P.setD({ ...known, agents: L });
+  P.FACTS.at = Date.now();
+  P.FACTS.of = Object.fromEntries(L.map((x, i) => [x.name, { "find-updates": { "updates.pending": `${i}`, os: i < 12 ? "AlmaLinux 9.5" : "AlmaLinux 10.1" } }]));
+  for (const [typed, n] of [["updates.pending=1", 1], ["Updates.Pending=1", 1], ["updates.pending=25", 0], ["updates.pend", 25], ["updates.pending=", 25],
+    ["os=AlmaLinux", 25], ["os=AlmaLinux 9.5", 12], ["os=Alma", 0], ["9.5", 12], ["updates.pending=1 os=AlmaLinux", 1], ["updates.pending=1 10.1", 0]])
+    assert.equal(P.matching(P.words(typed), () => {}).length, n, typed);
 });

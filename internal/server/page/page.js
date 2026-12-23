@@ -233,14 +233,15 @@ function wantFacts(then) {
   api("/facts").then((f) => { FACTS.of = f.agents; then(); }, () => {}); // the names are there without them
 }
 // matching gives the agents where every word is in the name, the group or the status. Only when there are none, the facts
-// count too: "kernel" then lists every agent with its kernel. Each comes with its facts that matched.
+// count too: "kernel" then lists every agent with its kernel. Each comes with its facts that matched. A word such as
+// updates.pending=1 has to be the whole fact, or its first word, as T is split at spaces and a value may have some.
 function matching(T, then) {
   const named = D.agents.filter((a) => T.every((t) => hay(a).includes(t)));
   if (named.length || !T.length) return named.map((a) => [a, []]);
   wantFacts(then);
   return D.agents.flatMap((a) => {
     const had = new Set(), F = Object.entries(FACTS.of[a.name] || {}).flatMap(([j, of]) => Object.entries(of).map(([k, v]) => [`${k}=${v}`, j]));
-    const all = T.every((t) => { if (hay(a).includes(t)) return true; const f = F.filter(([x]) => x.toLowerCase().includes(t)); for (const [x, j] of f) had.add(`${x} (${j})`); return !!f.length; });
+    const all = T.every((t) => { if (hay(a).includes(t)) return true; const f = F.filter(([x]) => (/^[a-z][a-z0-9_.]*=./.test(t) ? x.toLowerCase().split(/\s/, 1)[0] === t : x.toLowerCase().includes(t))); for (const [x, j] of f) had.add(`${x} (${j})`); return !!f.length; });
     return all ? [[a, [...had]]] : [];
   });
 }
