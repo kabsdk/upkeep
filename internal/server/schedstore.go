@@ -330,7 +330,7 @@ func (m *memorySchedules) SaveDocument(d Document, c Change) error {
 func (m *memorySchedules) Changes(limit int) ([]Change, error) {
 	m.smu.Lock()
 	defer m.smu.Unlock()
-	all := slices.Clone(m.changes)
+	all := append([]Change{}, m.changes...)
 	slices.Reverse(all)
 	return all[:min(limit, len(all))], nil
 }

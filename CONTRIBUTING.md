@@ -18,7 +18,7 @@ make systemd-test   # commands, jobs and the agent's service against a real syst
 make packages-test  # the packages, installed, upgraded and removed in a container with systemd
 make trial          # the container trial: a group of three killed, restored and cut off at random; no two down at once
 make alerts-test    # the alerts in monitoring/ with promtool, in a container, against the metrics that the agent writes
-make page-test      # what the page's script shows when it doesn't know something, with Node in a container
+make page-test      # what the page's script shows when it doesn't know something, and the UI demo against the API, with Node in a container
 make demo           # the UI demo in website/demo/, from the server's page: after every change of internal/server/page/
 make docs           # the documentation site on http://127.0.0.1:8088/
 ```
@@ -45,7 +45,7 @@ Nothing is pushed to `main` or `dev` directly.
 2. **Build.** Code with its tests, and the documents: `docs/architecture.md`,
    `docs/agent.yaml` when the config changes, `website/index.html` and a line under *Unreleased* in `CHANGELOG.md`.
 3. **Check.** `make check` passes, and `make systemd-test` when anything that
-   starts units did. `make packages-test` when `dist/` or `tools/packages.sh` changed. `make alerts-test` when the metrics or the alerts changed. `make page-test` when the page's script changed. `make trial` when the lease, the agent's
+   starts units did. `make packages-test` when `dist/` or `tools/packages.sh` changed. `make alerts-test` when the metrics or the alerts changed. `make page-test` when the page, the demo or the API changed. `make trial` when the lease, the agent's
    runs or the connection changed, and before `dev` goes to `main`. A failed trial prints `TRIAL_SEED`, and keeps the
    witness and each machine's journal in the folder that it names. The same seed draws the same numbers
    at each tick, but what they lead to also depends on the machines, so it repeats a run only as far as they are in the

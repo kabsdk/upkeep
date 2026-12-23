@@ -79,9 +79,10 @@ trial: packages
 alerts-test:
 	bash test/monitoring/run.sh
 
-# What the page's script shows when it doesn't know something, with Node in a container.
+# What the page's script shows when it doesn't know something, and whether the UI demo answers as the server does and its
+# controls do what they say, with Node in a container.
 page-test:
-	docker run --rm --network none -v "$(CURDIR):/src:ro" $(or $(NODE_IMAGE),node:22-alpine) node --test --test-timeout=10000 /src/test/page/page_test.js
+	docker run --rm --network none -v "$(CURDIR):/src:ro" $(or $(NODE_IMAGE),node:22-alpine) node --test --test-timeout=30000 /src/test/page/page_test.js /src/test/page/demo_test.js
 
 # The UI demo, website/demo/, from the server's page. After every change of internal/server/page/.
 demo:

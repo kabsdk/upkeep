@@ -74,8 +74,8 @@ func (s *Server) apiSchedules(w http.ResponseWriter, _ *http.Request, _ caller) 
 			status[i].Last = &LastSchedRun{N: r.N, Ended: r.Ended, Result: r.Result, Summary: r.Summary}
 		}
 	}
-	reply(w, http.StatusOK, map[string]any{"revision": doc.Revision, "time_zone": s.zone, "schedules": doc.Schedules,
-		"status": status, "warnings": s.sched.warnings()})
+	reply(w, http.StatusOK, SchedulesAnswer{Revision: doc.Revision, TimeZone: s.zone, Schedules: doc.Schedules, Status: status,
+		Warnings: s.sched.warnings()})
 }
 
 // document reads a request's body, of at most apiDocument bytes, which is one JSON object of what into has.
@@ -269,7 +269,7 @@ func (s *Server) apiChanges(w http.ResponseWriter, _ *http.Request, _ caller) {
 		fail(w, http.StatusInternalServerError, "the changes can't be read: "+err.Error())
 		return
 	}
-	reply(w, http.StatusOK, map[string]any{"time_zone": s.zone, "changes": all})
+	reply(w, http.StatusOK, ChangesAnswer{s.zone, all})
 }
 
 func (s *Server) apiSchedRuns(w http.ResponseWriter, r *http.Request, _ caller) {
@@ -293,7 +293,7 @@ func (s *Server) apiSchedRuns(w http.ResponseWriter, r *http.Request, _ caller) 
 		fail(w, http.StatusNotFound, fmt.Sprintf("there is no schedule %s, and it has no runs", name))
 		return
 	}
-	reply(w, http.StatusOK, map[string]any{"time_zone": s.zone, "runs": runs})
+	reply(w, http.StatusOK, SchedRunsAnswer{s.zone, runs})
 }
 
 // apiSchedRun gives one of a schedule's runs, and beside it the agents' runs that it started, each with its steps.
@@ -335,7 +335,7 @@ func (s *Server) apiSchedRun(w http.ResponseWriter, r *http.Request, _ caller) {
 	case run == nil:
 		fail(w, http.StatusNotFound, fmt.Sprintf("schedule %s has no run #%d", name, n))
 	default:
-		reply(w, http.StatusOK, map[string]any{"time_zone": s.zone, "run": run, "runs": runs})
+		reply(w, http.StatusOK, SchedRunAnswer{s.zone, run, runs})
 	}
 }
 

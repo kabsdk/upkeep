@@ -339,7 +339,7 @@ func (s *Server) apiActivity(w http.ResponseWriter, r *http.Request, _ caller) {
 			return of[e.Agent] > feedOfOne
 		})
 	}
-	reply(w, http.StatusOK, map[string]any{"time_zone": s.zone, "entries": append([]Entry{}, all[:min(feedLimit, len(all))]...)})
+	reply(w, http.StatusOK, ActivityAnswer{s.zone, append([]Entry{}, all[:min(feedLimit, len(all))]...)})
 }
 
 // runsOf are an agent's runs, the latest first, at most limit, each with its agent and its job.
