@@ -85,8 +85,8 @@ Read the spec, and the decisions it points to, before changing anything.
 > note. The page and the guide don't keep to all of the next two sections yet. What you add or change does.
 
 - **There is one page** (decision 64). The demo in `website/demo/` is the server's own `index.html`, `page.js`, `page.css` and font, on a
-  made-up API in `demo.js`. `make demo` copies them, and adds the line that loads `demo.js`. The page itself has no code for the
-  demo. Never write a second version of anything that the page draws.
+  made-up API in `demo.js`. `make demo` copies them, and adds the line that loads `demo.js` and the server's content security policy.
+  The page itself has no code for the demo. Never write a second version of anything that the page draws.
 - **Change `internal/server/page/`, run `make demo`, and commit both together.** Never edit the copies in `website/demo/`:
   `make check` fails when one isn't what `make demo` makes.
 - **`demo.js` answers the API, and has the demo's own controls. It draws nothing else.** What the demo should show, the

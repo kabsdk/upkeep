@@ -364,6 +364,7 @@ const SCRIPTS = {
       for (const s of services) {
         yield 0.8;
         m.out(`+ systemctl restart ${s}`);
+        if (s === "upkeep-server.service") starts();
       }
     }
     m.fact("updates.installed", n);
@@ -520,13 +521,13 @@ function* carryOut(a, r) {
       no: (code, ...lines) => { out(...lines); return code; },
       fact: (key, value) => { facts.push([key, String(value)]); },
     }, ...argv.slice(1))) || 0;
-    if (facts.length) {
-      for (const [key, value] of facts) {
-        (r.facts[key] ??= {})[needs >= 0 && steps.indexOf(step) < needs ? "before" : "after"] = { value, step: step.name };
-        (a.facts[r.job] ??= {})[key] = { job: r.job, key, value, run: r.run, step: step.name, at: now() };
-      }
-      say(`step ${step.name} reported ${facts.sort().map((f) => f.join("=")).join(", ")}`, { step: step.name });
+    const side = needs >= 0 && steps.indexOf(step) < needs ? "before" : "after";
+    const news = facts.filter(([key, value]) => { const was = r.facts[key]?.[side]; return was?.value !== value || was.step !== step.name; });
+    for (const [key, value] of news) {
+      (r.facts[key] ??= {})[side] = { value, step: step.name };
+      (a.facts[r.job] ??= {})[key] = { job: r.job, key, value, run: r.run, step: step.name, at: now() };
     }
+    if (news.length) say(`step ${step.name} reported ${news.sort().map((f) => f.join("=")).join(", ")}`, { step: step.name });
     if (quiet && (code === 0 || code === 10)) say(`command ${two(n)} printed nothing, and passed in ${took(now() - began)}${code ? " with exit code 10" : ""}`, step && { step: step.name });
     return { code, line: `${line}: exit code ${code}${{ 11: " (nothing to do)", 12: " (not now)" }[code] || ""}` };
   }

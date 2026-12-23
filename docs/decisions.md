@@ -2442,8 +2442,9 @@ three reviews agreed. All three did. It replaces decision 12 and the files of de
 23 December 2026, the owner. The demo was a page of its own, from which the server's was made (decision 49), and each then got what the
 other lacked: Back brought a person back only on the server's page, and any old run could be found by its number only in the demo.
 
-- **The demo has nothing of its own that can drift.** `make demo` copies `internal/server/page/` to `website/demo/`, and adds the line that loads
-  `demo.js`. That answers what the page asks for, from machines that it makes up. The page doesn't know that it is in a demo. All
+- **The demo has nothing of its own that can drift.** `make demo` copies `internal/server/page/` to `website/demo/`, and adds two lines. One
+  loads `demo.js`, which answers what the page asks for, from machines that it makes up. The other is the server's content security policy, which GitHub
+  Pages doesn't send, and here it lets nothing out. The page doesn't know that it is in a demo. All
   that it needed was addresses without a slash in front, as the demo is in a folder.
 - **The copies are in git, and a test in `make check` compares them with the page.** So nobody changes one of the two alone. A rule
   that said so hadn't been enough.
@@ -2452,5 +2453,7 @@ other lacked: Back brought a person back only on the server's page, and any old 
   viewer's own time zone, a change to or from daylight saving in those weeks changed what happened: on one day patch #10 on `media01` was one run in
   UTC and another in Copenhagen. So a link into the demo showed different things to different people. For that, the demo doesn't
   show what the page does for somebody in another time zone than the server's.
+- **It starts at 02:00 and runs ten times as fast,** whenever somebody opens it: three schedules begin then, and a patch with its reboot is over in half a
+  minute.
 - **Rejected:**
   - Links in place of the copies, or `make demo` when the site is published: `website/` is published as it is, and only when something in it has changed (decision 60).

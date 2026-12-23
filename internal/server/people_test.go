@@ -590,6 +590,9 @@ func TestPage(t *testing.T) {
 	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "no\npeople.sign_in") && !strings.Contains(rec.Body.String(), "people.sign_in") {
 		t.Errorf("without sign-in: %d %s", rec.Code, rec.Body)
 	}
+	if !strings.Contains(rec.Body.String(), `href="/page.css"`) {
+		t.Errorf("a relative address in said.html, which is served under /sign-in/ too: %s", rec.Body)
+	}
 	// Without a sign-in, the page hears that nobody can, and a request without a token is in the log, as before the page.
 	rec = httptest.NewRecorder()
 	srv.allow("viewer", srv.apiMe)(rec, httptest.NewRequest("GET", "/api/v1/me", nil))
