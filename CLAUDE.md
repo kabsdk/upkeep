@@ -58,8 +58,9 @@ Read the spec, and the decisions it points to, before changing anything.
   an argument, a script or an environment variable. Nothing a person or the server typed reaches a script.
 - **No shell, anywhere.** Commands are argv lists from the agent's config, run in transient systemd units
   (decision 17). Never `sh -c`, never a string split into words.
-- **The agent never listens on a network port, and its root process never opens a network socket** (decision 32).
-  `upkeep-connect`, which isn't root, dials the server. The agent has two local sockets: root's, and the one for
+- **The agent and `upkeep-connect` never listen on a network port, and the root process never opens a network socket**
+  (decision 32). `upkeep-connect`, which isn't root, dials the server. Only `upkeep-metrics` answers on a port, which systemd
+  opens for it, and it can read one file and do nothing else (decision 62). The agent has two local sockets: root's, and the one for
   `upkeep-connect`, which takes only what the server may say.
 - **The agent's config is the authority** for what runs and whether it is safe. The server shows it and can never
   change it. Commands must be root-owned files that only root can write, or the agent refuses them.
@@ -74,7 +75,7 @@ Read the spec, and the decisions it points to, before changing anything.
 - **No secrets** in logs, argv, metrics, the UI, API or CLI output. Keys never leave the machine they were made on.
 - **Each way in takes one kind of credential** (decision 19): agents a client certificate on the agent port; people
   OIDC or an API token on the people port; root its user ID on the local socket, and `upkeep-connect` its own on the
-  other.
+  other. The metrics' ports take none: there is nothing to do there but read them (decision 62).
 
 ## Repository
 

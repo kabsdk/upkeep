@@ -2,7 +2,8 @@
 # After upkeep-agent is installed or upgraded, by rpm and by dpkg. A new agent isn't started: it has no config yet. One
 # that runs is restarted, with upkeep-connect, as the two must be one version (decision 47). The commands of a job that
 # is running carry on meanwhile, also when that job is what upgrades the agent.
-systemd-sysusers upkeep-agent.conf || echo "upkeep-agent: the user upkeep-connect couldn't be made: the agent can't connect without it" >&2
+systemd-sysusers upkeep-agent.conf || echo "upkeep-agent: the users upkeep-connect and upkeep-metrics couldn't be made: the agent can't connect" \
+	"without the first, and Prometheus gets no metrics without the other" >&2
 [ -d /run/systemd/system ] || exit 0 # systemd doesn't run here, as in an image that is being built
 systemctl daemon-reload || :
 others=
@@ -16,6 +17,18 @@ for unit in upkeep-agent.service upkeep-connect.service; do
 done
 [ -z "$others" ] || echo "upkeep-agent: used instead of this package's:$others. Unless you want that:" \
 	"sudo rm$others && sudo systemctl daemon-reload && sudo systemctl restart upkeep-agent" >&2
+# Not its socket: while that is closed, any user could take the port, so a changed one counts from the next boot. If its
+# address changed, systemd has closed it at the reload, and only the program that is to be restarted still has the port.
+held=
+if systemctl is-active -q upkeep-metrics.socket; then
+	upkeep-agent metrics-port
+	held=$?
+fi
+if [ "$held" = 1 ]; then
+	systemctl restart upkeep-metrics.socket || :
+else
+	systemctl try-restart upkeep-metrics.service || :
+fi
 case "$(systemctl is-active upkeep-agent.service)" in
 active | activating) ;; # also one that can't run now, and is started again and again
 *) exit 0 ;;

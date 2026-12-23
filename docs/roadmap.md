@@ -48,6 +48,7 @@ wrong. Only if that is clearly better than a playbook does the rest follow.
 | 12e | The buttons | The page asks for a run, aborts one, pauses and quarantines an agent, and pauses, runs, stops, edits, adds and deletes schedules, once its person has used a second factor. A change of the schedules can be tried before it is made (decision 51). In the lab since 21 December 2026 |
 | 13 | Packages and install | `.rpm` and `.deb` packages with the programs, their units and users: `upkeep-agent`, `upkeep-server`, `upkeepctl` and `upkeep-ca`. Installing starts nothing, an upgrade restarts what runs, also when the agent's own job is what upgrades it, and removing keeps the config, the keys and what the agent knows (decision 48). Tested on AlmaLinux 9, Ubuntu 24.04 and Debian 13, and the container trial installs them. In the lab since 21 December 2026 |
 | 14 | The lab | The ldap group and the single machines: since 21 December 2026, each with its own nightly schedule, and the server's own machine too. The k3s nodes and the Ceph nodes have their agents since 23 December 2026, as two groups. Then storage01 |
+| 15 | Prometheus scrapes | The metrics of each agent and of the server on a port of its own, which is off until it is enabled, answered by a program that can read them and nothing else; node_exporter isn't needed any more, and `metrics.textfile` is gone; alerts for a machine that isn't scraped, and for an agent that nobody scrapes (decision 62) |
 
 ## Found on 21 December 2026
 

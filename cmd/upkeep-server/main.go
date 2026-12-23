@@ -7,11 +7,14 @@
 //	                                   with --install, put in place what the CA signed
 //	upkeep-server backup FILE          write a copy of its database to FILE, also while it runs
 //	upkeep-server restore FILE         put such a copy in place, while it is stopped
+//	upkeep-server metrics              answer Prometheus with the server's metrics, as the upkeep-server-metrics service does
 //	upkeep-server version              print the version
 //
 // check-config exits 0 when the config can be used, 1 when it can't, and 2 when it was called wrongly or couldn't
 // read the file. certificates exits 0 when all is well or it could say what to sign, 1 when not, and 2 when the
 // config or the key can't be read.
+//
+// upkeep-server metrics-port is for the package alone. See scrape.Source.Port.
 package main
 
 import (
@@ -34,6 +37,7 @@ import (
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/journal"
+	"github.com/kabsdk/upkeep/internal/scrape"
 	"github.com/kabsdk/upkeep/internal/server"
 	"github.com/kabsdk/upkeep/internal/version"
 )
@@ -51,6 +55,8 @@ const usage = `Usage:
                                       run meanwhile
   upkeep-server restore FILE          put such a copy in place of the database, which it keeps beside it; the
                                       server has to be stopped. Every schedule is paused then, until somebody resumes it
+  upkeep-server metrics               answer Prometheus with the server's metrics; the service upkeep-server-metrics does
+                                      this, and upkeep-server-metrics.socket opens its port
   upkeep-server version               print the version
 `
 
@@ -94,6 +100,23 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 1
 		}
 		return 0
+	case "metrics":
+		if len(args) > 1 {
+			fmt.Fprint(stderr, usage)
+			return 2
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		signal.Ignore(syscall.SIGPIPE)
+		// To stderr: the unit lets it open no socket, and so not the journal's.
+		log := slog.New(slog.NewTextHandler(stderr, nil))
+		if err := scrape.Run(ctx, scrape.Server, os.Getenv, log); err != nil {
+			log.Error("upkeep-server metrics can't run", "error", err)
+			return 1
+		}
+		return 0
+	case "metrics-port":
+		return scrape.Server.Port(context.Background(), "upkeep-server", stderr)
 	case "certificates":
 		if len(args) == 2 && args[1] == "--install" {
 			return install(server.DefaultPath, checking(), stdin, stdout, stderr)
@@ -160,7 +183,7 @@ func daemon(ctx context.Context, path string, files agentconfig.Files, log *slog
 			"If this server had one before, stop it, and put a copy back: sudo upkeep-server restore FILE", "file", filepath.Join(dataDir, server.DBFile))
 	}
 	s.UseStore(st)
-	s.UseMetricsFile(server.MetricsFile)
+	s.UseMetricsFile(scrape.Server.Path)
 	l, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
 		return err
@@ -335,6 +358,9 @@ func checkConfig(path string, files agentconfig.Files, stdin io.Reader, stdout, 
 		}
 	} else {
 		fmt.Fprintf(stdout, "  people  none: no page, no API and no upkeepctl\n")
+	}
+	if abs, _ := filepath.Abs(path); abs == server.DefaultPath {
+		scrape.Server.Report(context.Background(), stdout, stderr)
 	}
 	printWarnings(stderr, warnings)
 	return 0

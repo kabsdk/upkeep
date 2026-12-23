@@ -347,17 +347,11 @@ group:
 #         timeout: 2m
 #         retry: {every: 30s, for: 1h}
 
-# The agent opens no port of its own. It writes its metrics for node_exporter's
-# textfile collector, in the directory that node_exporter's
-# --collector.textfile.directory names: when it starts, after each event of a
-# run, and every 30 seconds. It makes a new file, mode 0644, and puts it in
-# place of the old one. That directory, and each one above it, must be writable
-# by its owner only, who may be another user, such as node_exporter's; a link on
-# the way must be in a directory of root's alone. monitoring/alerts.yml, of the
-# same release, has the alerts that read them. Left out, the agent writes no
-# metrics, and removes the file that it wrote before.
-metrics:
-  textfile: /var/lib/prometheus/node-exporter/upkeep.prom
+# The metrics have no setting here. The agent opens no port of its own: it writes
+# them to /run/upkeep-metrics/metrics, and upkeep-metrics, a program with a user
+# of its own that can read that file and nothing else, answers Prometheus on
+# http://127.0.0.1:9138/metrics once upkeep-metrics.socket is enabled. That unit
+# has the address. monitoring/alerts.yml, of the same release, has the alerts.
 
 # The agent keeps its files in /var/lib/upkeep, on every machine: in agent.json
 # each job's last run, the run going on, whether the agent is blocked, and the

@@ -22,7 +22,7 @@ which keeps a connection open to the Upkeep server.
 Upkeep knows no package manager, kernel or cluster. A job is a list of steps,
 named by whoever writes it, and each step runs a script. The agent owns the parts no script can do safely on
 its own: taking the group's lease, rebooting, and carrying on after the
-reboot. Nobody logs in to a machine to patch it, and no machine opens a port.
+reboot. Nobody logs in to a machine to patch it, and nobody needs a port on it.
 
 ## Words
 
@@ -70,7 +70,8 @@ reboot. Nobody logs in to a machine to patch it, and no machine opens a port.
 - **Agent.** Dials the Upkeep server and keeps one gRPC stream open. It runs
   each command in its own transient systemd unit, never through a shell,
   streams its output, owns the lease and the reboot, and never listens on a
-  port.
+  port. Its metrics, for whoever wants them, are handed out by a program that can do
+  nothing else, `upkeep-metrics`.
 - **Scripts.** The actual work, installed by the deployment and versioned
   with it: `dnf-check`, `dnf-patch`,
   `k8s-drain`, `ceph-maintenance`, the checks. This is the only place that knows dnf,
@@ -1003,9 +1004,8 @@ time it runs, so a machine that changed under an unchanged config is found.
   a CA or CRL that can't be used, a second CA in `tls.ca` whose CRL isn't in
   `tls.crl`, and the same key in both key files. Each says
   what it means until it is repaired: no connection, or no lease for the group. A
-  machine that has none at all gets one warning. Also a metrics
-  directory that is missing, or that the agent won't write to by the rules in
-  Monitoring, below, a directory in the metrics file's place, one above the
+  machine that has none at all gets one warning. Also that there is no user or group
+  `upkeep-metrics`, a directory above the
   installed config that others can write, and an argument that is a program,
   which may have been meant as a second command, or a file that others can write. Also a
   step with one try right after a reboot, and what looks like a forgotten `lease: true`:
@@ -1051,15 +1051,17 @@ or an editor. The UI, the API and every message name the file and the problem,
 never a tool.
 
 **Upkeep comes as four packages,** `.rpm` and `.deb`, each named after its program
-([decision 48](decisions.md)): `upkeep-agent`, with `upkeep` and
-`upkeep-connect`; `upkeep-server`; `upkeepctl`; and `upkeep-ca`. The first two have
+([decision 48](decisions.md)): `upkeep-agent`, with `upkeep`,
+`upkeep-connect` and `upkeep-metrics`; `upkeep-server`; `upkeepctl`; and `upkeep-ca`. The first two have
 their services, and make their users.
 
 - Installing starts and enables nothing, also in an image whose first boot sets every
   service as systemd's presets say. The config and the certificates come first.
 - An upgrade restarts what runs, the agent together with `upkeep-connect`. The
   command of a job that is running carries on, also when that job is what
-  upgrades the agent.
+  upgrades the agent. The metrics' sockets stay open: what changed in their units
+  counts from the next boot, or once root restarts them. Only one whose address
+  changed is restarted, as systemd has closed it already.
 - A config that the new version can't use doesn't fail the package, which says
   what is wrong. The agent doesn't run then, so in a group nobody goes down.
 - `upkeep-agent` can't be removed while the command of a job runs: nothing would
@@ -1538,8 +1540,9 @@ services' own ports.
    from having the same power.
 3. **Checks run on the agent,** against its peers' services directly, never
    through the Upkeep server.
-4. **The agent only connects out,** from a process that isn't root. No machine
-   opens a port for Upkeep, and no password is shared between machines.
+4. **The agent only connects out,** from a process that isn't root. The only port on its
+   machine is the one for Prometheus, if somebody enables it, where the metrics can be
+   read and nothing asked. No password is shared between machines.
 5. **Each agent has its own certificate, from the Upkeep CA.** The Upkeep server
    doesn't hold the CA, so it can't create an identity or claim to be ldap02.
 6. **Every member protects itself.** A machine goes down only with a yes from each
@@ -1572,7 +1575,7 @@ read, and never prints them.
 
 - **The Upkeep server is down.** Nothing new starts. A running job finishes,
   a rebooted agent carries on by itself, and output is spooled until the
-  server is back. Alerts still fire, because they come through node_exporter.
+  server is back. Alerts still fire, because Prometheus asks each machine itself.
   A run that has the lease ends as usual, and then the lease is over. Nobody gets
   the next one until the server is back.
 - **An agent loses its connection.** The UI shows it as lost at once. A
@@ -1582,7 +1585,7 @@ read, and never prints them.
 - **The agent itself restarts mid-job.** The command keeps running in its
   own unit. The agent finds it again when it starts, and carries on.
 - **A machine doesn't come back.** It answers nobody, so no other member goes
-  down too. node_exporter's alert says that it is down, and if it had the lease, the
+  down too. An alert says after 20 minutes that Prometheus gets no answer there, and if it had the lease, the
   others alert after 4 hours that they wait for that to end. If it is gone for good,
   forget its lease on the others, then take it out of the group: see
   [Changing a group](#changing-a-group).
@@ -1958,6 +1961,7 @@ or can't be read.
   | People port, 443 | `upkeepctl`, for a person | a session of its own, for a code that the page showed that person; it has their name and role, and ends with the page's: when they sign out there, sign in again, or get another role |
   | Local socket | root | the caller's user ID; on the server, the break-glass way in |
   | The agent's socket for `upkeep-connect` | that service | the caller's user ID |
+  | Metrics, 9138 and 9139, each off until it is enabled | Prometheus | none: they can only be read, and a firewall says by whom |
 
   The agent port serves only the agents' stream, and the people port never
   asks for a client certificate.
@@ -1988,20 +1992,36 @@ or can't be read.
     cookie, and it ends when it would have. Then they say yes to what they asked for, which
     the browser's tab kept. A change by a session also has to come from the page
     itself, by its `Origin`. Without the setting, the page can only look.
-- **Monitoring** ([decisions 12, 41 and 45](decisions.md)). Each agent writes its
-  own metrics for node_exporter's textfile collector, to `metrics.textfile`:
-  when it starts, after each event of a run, and every 30 seconds. It makes a
-  new file and puts it in place of the old one, so node_exporter never reads
-  half of it, and never writes through a link. The file's directory, and every
-  one above it, must be writable by its owner only. That owner may be another
-  user, as with node_exporter's directory, and may write metrics of their own
-  there anyway. A link on the way must be in a directory of root's alone.
-  Otherwise the agent writes nothing, and logs why once. The file is 0644, and
-  has no reasons, commands, output or people in it. When the setting is taken
-  out or names another file, the agent removes the one that it wrote before,
-  if that is still a file: `metrics.json` in its state directory notes which.
+- **Monitoring** ([decisions 41, 45 and 62](decisions.md)). Prometheus scrapes each
+  agent and the Upkeep server, in the same way. Each writes its metrics to a file in
+  `/run` when it starts, after each event of a run or a schedule, and every 30
+  seconds, and a small program answers with that file:
+
+  | | The agent | The Upkeep server |
+  |---|---|---|
+  | File | `/run/upkeep-metrics/metrics` | `/run/upkeep-server/upkeep-server.prom` |
+  | Answers | `upkeep-metrics` | `upkeep-server metrics` |
+  | Its user | `upkeep-metrics` | `upkeep-server-metrics` |
+  | Units | `upkeep-metrics.socket`, `.service` | `upkeep-server-metrics.socket`, `.service` |
+  | Address | `127.0.0.1:9138` | `127.0.0.1:9139` |
+  | Prometheus's job | `upkeep-agent` | `upkeep-server` |
+
+  - **Off until its socket is enabled,** and then for this machine only. A drop-in for
+    the socket gives it another address. systemd opens the port and starts the
+    program at the first connection. `check-config`, of the agent and of the server, and
+    `upkeep status` say where it answers and whom systemd was told to let in, and also when what
+    answers can't start, or when somebody has changed the unit since the port was opened. A
+    change that came with the package doesn't show.
+  - **It answers GET and HEAD of `/metrics` and nothing else,** over HTTP, without a sign-in:
+    5 seconds to ask and 10 to be answered. Of 256 connections, one more ends the oldest. A
+    firewall says who gets in. The metrics have no reasons, commands, output or people in them.
+  - **It never says what is old.** When the file is over 90 seconds old, or can't be
+    read, the answer is `upkeep_agent_up 0`, or `upkeep_server_up 0`, and nothing else. Otherwise it
+    is 1.
+  - **It can read its file and no other.** It can't see the machine's other files, share
+    memory with its programs, or connect to anything, also when somebody has broken into it.
   - **Metrics:**
-    - blocked since, for each job that blocked the agent;
+    - since when each job has blocked the agent, or 0 while it doesn't;
     - when each job last succeeded or had nothing to do, and when the agent
       first had it, kept in `jobs.json` in its state directory. A run that
       ends as reboot pending, and the run of an unblock, aren't successes;
@@ -2017,16 +2037,16 @@ or can't be read.
 
     A job's label is `upkeep_job`, as Prometheus keeps `job` for its own.
   - **Alerts:** `monitoring/alerts.yml`, Prometheus rules that read these
-    metrics, so they work while the Upkeep server is down, and the last two
-    the server's, below:
+    metrics, so they work while the Upkeep server is down, and some of them the
+    server's, below. Prometheus's jobs have to have the names above:
     - the Upkeep server is down: none of its agents is connected to it;
-    - an agent is lost: it isn't connected while others are, or it hasn't
-      written its metrics for 5 minutes;
+    - an agent is lost: it isn't connected while others are, or it has stopped
+      writing its metrics for more than 5 minutes;
     - an agent was cut off more than 10 times in an hour: a copy of the
       machine may have its name and certificate, as the server lets the newer
       stream of a name count;
     - a run is stuck in a step: 30 minutes past the step's limit;
-    - an agent is blocked;
+    - an agent is blocked. This stays for 3 days when the machine says nothing any more;
     - a job hasn't succeeded for 14 days, or since the agent first had it;
     - a group's members disagree: their group blocks differ. It names each
       member and its hash;
@@ -2035,28 +2055,19 @@ or can't be read.
       member that had it doesn't say that it has it: one alert for each lease;
     - a certificate expires within 30 days; the people port's within 14, and the
       CA's, which nothing renews, within 180;
-    - the Upkeep server hasn't written its metrics for 5 minutes, or none of
-      them come while its agents say its name;
-    - a schedule is blocked, once for each agent that its job failed on.
+    - the Upkeep server has stopped writing its metrics for more than 5 minutes;
+    - nothing of Upkeep's answers Prometheus on a machine for 20 minutes;
+    - an agent in the server's list, or the server that the agents name, isn't among
+      Prometheus's targets, or has given it no metrics for 14 days;
+    - a schedule is blocked, once for each agent that its job failed on. This stays as
+      that of a blocked agent does.
 
-    The numbers are in the file, to change there. A machine that is off has no
-    metrics at all: that is node_exporter's own alert.
-  - **The Upkeep server's metrics,** for what only it knows: since when a
-    failure has blocked each schedule that it blocks, with its name and job,
-    once for each agent that the job has to succeed on first; when it wrote the
-    file; and until when its own certificate is good. It
-    writes them to `/run/upkeep-server/upkeep-server.prom`, when it starts, soon
-    after a schedule's state changes, and every 30 seconds, in a new file put in
-    place of the old one. Its unit makes the directory, 0755, and keeps it when
-    the server stops, so that the time in the file says that it has;
-    `systemctl clean --what=runtime upkeep-server` removes it when the server
-    is stopped for good. node_exporter 1.9.0 or later on the server's machine
-    is given that directory after its own, where the agent writes
-    (`--collector.textfile.directory` twice, the agent's first): when the two
-    files name the same metric, node_exporter goes by the first, so the
-    server's user can't hide what the agent on its machine says. The file is
-    0644, and has no reasons, runs or people in it: `upkeepctl schedules` says
-    which run blocked a schedule, and why.
+    The numbers are in the file, to change there.
+  - **The Upkeep server's metrics,** for what only it knows: its version; the agents in
+    its list; for each schedule, with its name and job, and each agent that the job has to succeed on, since when a
+    failure there has blocked it, and 0 for an hour after that, or until it restarts; when it wrote the file; and until when its own certificate is good. Its unit
+    makes the directory, and keeps it when the server stops.
+    `upkeepctl schedules` says which run blocked a schedule, and why.
 - **UI.** Names, colours and times instead of sentences, and each kind of
   page looks like what it shows. Four lists in the side rail: Agents, Groups,
   Schedules, Activity.

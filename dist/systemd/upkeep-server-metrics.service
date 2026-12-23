@@ -1,0 +1,61 @@
+[Unit]
+Description=Upkeep server's metrics for Prometheus
+# The socket has the port, and starts this at the first connection.
+Requires=upkeep-server-metrics.socket
+After=upkeep-server-metrics.socket
+# It never gives up, however often it was started: see Restart.
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/upkeep-server metrics
+Restart=always
+# While it waits for this, systemd doesn't start it for a connection either. Shorter than Prometheus waits for an answer, and long
+# enough that one that ends each time doesn't fill the journal.
+RestartSec=5s
+# Whoever breaks into this gets as little as can be: its own user, which owns nothing, in a directory with its program and the
+# server's metrics alone.
+User=upkeep-server-metrics
+Group=upkeep-server-metrics
+UMask=0077
+RootDirectory=/usr/lib/upkeep-server-metrics
+BindReadOnlyPaths=/usr/bin/upkeep-server
+BindReadOnlyPaths=/run/upkeep-server
+ProtectSystem=strict
+# No /dev or /proc either. PrivateDevices= and MountAPIVFS= would share the machine's /dev/shm and message queues with it, and
+# so would each Protect= setting that needs /proc or /sys, as it brings MountAPIVFS= along.
+DevicePolicy=closed
+MountAPIVFS=no
+# PrivateNetwork= puts the machine's /sys in there, from systemd 255 on.
+InaccessiblePaths=+/sys
+# No network but the port that it is given. PrivateNetwork= and RestrictAddressFamilies= alone don't do it: connect() on that
+# socket, or on a connection that it took, reaches the machine's own network, and io_uring goes round the filter for
+# families.
+PrivateNetwork=yes
+RestrictAddressFamilies=none
+SystemCallArchitectures=native
+# All that the program calls, beside what systemd always allows. @system-service would also let it use the kernel's keyrings,
+# shared memory and message queues, which it has in common with the machine, and ask about the machine's network.
+SystemCallFilter=@basic-io @io-event @signal accept4 clone fcntl fstat getpeername getsockname getsockopt madvise
+SystemCallFilter=newfstatat openat prctl readlinkat seccomp tgkill
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+MemoryMax=128M
+MemorySwapMax=0
+# Go has a thread for each CPU, and one that it can't start ends it.
+Environment=GOMAXPROCS=2
+TasksMax=64
+LimitCORE=0
+# It says a line when something changes. Whoever breaks in could push everything else out of the machine's journal. So the
+# program also refuses itself children, whose crashes systemd logs without this limit.
+LogRateLimitIntervalSec=1h
+LogRateLimitBurst=20

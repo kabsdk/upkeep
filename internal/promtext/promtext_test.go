@@ -1,6 +1,7 @@
 package promtext
 
 import (
+	"slices"
 	"testing"
 	"time"
 )
@@ -34,6 +35,25 @@ func TestSeconds(t *testing.T) {
 	} {
 		if got := Seconds(c.t); got != c.want {
 			t.Errorf("Seconds(%d ms) = %s, want %s", c.t.UnixMilli(), got, c.want)
+		}
+	}
+}
+
+func TestGone(t *testing.T) {
+	var g Gone
+	at := time.UnixMilli(1797588000000)
+	for _, c := range []struct {
+		after     time.Duration
+		say, want []string
+	}{
+		{0, []string{`x{a="1"} 5`, `x{a="2"} 0`, `x{a="3 0"} 7`}, []string{`x{a="1"} 5`, `x{a="2"} 0`, `x{a="3 0"} 7`}},
+		{2 * time.Hour, []string{`x{a="1"} 5`, `x{a="3 0"} 0`}, []string{`x{a="1"} 5`, `x{a="3 0"} 0`}}, // it was there: 2 never blocked
+		{2*time.Hour + time.Minute, nil, []string{`x{a="1"} 0`}},
+		{3 * time.Hour, nil, []string{`x{a="1"} 0`}},
+		{3*time.Hour + time.Second, nil, nil},
+	} {
+		if got := g.Add(c.say, at.Add(c.after)); !slices.Equal(got, c.want) {
+			t.Errorf("after %s: %q", c.after, got)
 		}
 	}
 }

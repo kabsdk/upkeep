@@ -122,7 +122,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
   <h1>Upkeep</h1>
   <p class="lede">Upkeep runs the maintenance jobs you define on each Linux machine, one group member at a time, and
     doesn't let the next one start until the last has passed its checks. Patching is its first job. Nobody logs in to a
-    machine to patch it, and no machine opens a port.</p>
+    machine to patch it, and nobody needs a port on it.</p>
   <div class="cards">
     <div><b>Status</b><span>0.1.0, the first release: see <a href="#status">Status</a></span></div>
     <div><b>Runs on</b><span>Linux with systemd: see <a href="#need">What you need</a></span></div>
@@ -159,7 +159,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <tr><td>Blocked</td><td>A run failed in a step that needs the lease, so the machine may be down or half changed. The agent takes no more jobs that need the lease until root on the machine clears it.</td></tr>
       <tr><td>Quarantine</td><td>The server refuses the agent, until an admin ends that. For a machine that somebody may have broken into.</td></tr>
       <tr><td>CRL</td><td>The CA's list of the certificates that it has revoked. Every machine has a copy.</td></tr>
-      <tr><td>Ports</td><td>The server has two: the agent port, 8443, for agents alone, and the people port, 443, for the page, the API and <code>upkeepctl</code>.</td></tr>
+      <tr><td>Ports</td><td>The server has two: the agent port, 8443, for agents alone, and the people port, 443, for the page, the API and <code>upkeepctl</code>. <a href="#metrics">Metrics</a> can have one on each machine.</td></tr>
     </table></div>
   </div>
 
@@ -654,6 +654,7 @@ Running:  nothing
 Blocked:  since 2026-12-16 03:02:11, by patch #15: step post-check, try 120 in 59m30s: command 122, /usr/libexec/upkeep/checks/unit-active slapd.service: exit code 1
           Look at the machine, do what is left, and then: sudo upkeep unblock
 Server:   connected since 2026-12-15 08:12:40
+Metrics:  on [::]:9138, for every address that a firewall lets through
 Lease:    this machine has the lease of group ldap since 2026-12-16 02:00:01, for patch #15
 
 JOB           LAST RUN  ENDED                RESULT
@@ -702,39 +703,68 @@ patch         #15       2026-12-16 03:02:11  blocked: step post-check, try 120 i
 
   <div class="sub" id="metrics">
     <h3>Metrics and alerts</h3>
-    <p>Each agent writes its metrics to <code>metrics.textfile</code>, for node_exporter's textfile collector: when it
-      starts, after each event of a run, and every 30 seconds. So the alerts work while the Upkeep server is down, and the
-      agent opens no port. It puts a new file in place of the old one, in the directory that node_exporter's
-      <code>--collector.textfile.directory</code> names, such as <code>/var/lib/prometheus/node-exporter</code>. That
-      directory, and each one above it, must be writable by its owner only, who may be another user; a link on the way must
-      be in a directory of root's alone. Otherwise the agent writes nothing, and says why in its journal. Take the setting
-      out, or name another file, and the agent removes the file that it wrote before.</p>
-    <p>The Upkeep server writes its own, for what only it knows, to <code>/run/upkeep-server/upkeep-server.prom</code>:
-      which schedules are blocked, since when and on which agents, when it wrote the file, and when its certificate expires.
-      Its unit makes the directory. Give node_exporter 1.9.0 or later on the server's machine that directory after the one
-      where the agent writes, with <code>--collector.textfile.directory</code> twice, the agent's first: where both files
-      name a metric, node_exporter goes by the first.</p>
+    <p>Prometheus scrapes each agent and the Upkeep server, each on its own machine, so an alert about a machine also comes while the
+      Upkeep server is down. The packages bring all of it, and nothing answers until you say so:</p>
+<pre><code>$ sudo systemctl enable --now upkeep-metrics.socket         <span class="c"># on each agent's machine</span>
+$ sudo systemctl enable --now upkeep-server-metrics.socket  <span class="c"># on the server's machine</span></code></pre>
+    <p>The agent's metrics are then at <code>http://127.0.0.1:9138/metrics</code>, and the server's at
+      <code>http://127.0.0.1:9139/metrics</code>, for the machine itself alone. For a Prometheus on another machine:</p>
+    <ol>
+      <li>Give the socket another address, with <code>sudo systemctl edit upkeep-metrics.socket</code>. The empty line takes the first
+        one away. The last two are optional: they have systemd turn away everybody but this machine and your Prometheus.
+<pre><code>[Socket]
+ListenStream=
+ListenStream=9138
+IPAddressDeny=any
+IPAddressAllow=localhost 192.0.2.10</code></pre>
+        Then <code>sudo systemctl restart upkeep-metrics.socket</code>. The server's works the same way. If another program has the port,
+        <code>enable --now</code> says only that a job failed: take another number here and in Prometheus's targets.</li>
+      <li>Open the port in the firewall, to Prometheus alone. <b>The firewall is what counts:</b> there is no sign-in and no encryption, and
+        systemd leaves <code>IPAddressDeny=</code> out where the kernel can't do it, as in some containers. So see from a third machine that
+        <code>curl</code> gets no answer. Whoever gets through can read them all, and with very many connections keep Prometheus from them. If the network between them isn't trusted, leave the address as it is, and put a proxy with TLS in front.</li>
+      <li>Tell Prometheus. The alerts need these two names of jobs:
+<pre><code>scrape_configs:
+  - job_name: upkeep-agent
+    static_configs:
+      - targets: ['ldap01.infra.example.com:9138', 'ldap02.infra.example.com:9138']
+  - job_name: upkeep-server
+    static_configs:
+      - targets: ['upkeep01.infra.example.com:9139']</code></pre></li>
+    </ol>
+    <p><code>sudo upkeep status</code> and <code>check-config</code> say where the metrics are, and whom systemd was told to let in. They have names,
+      versions, times and states in them, and no reasons, output or people. What answers is a small program with a user of its own, which can
+      read the metrics and nothing else on the machine, and can't connect to anything. What Prometheus gets says what is wrong:</p>
+    <div class="tw"><table>
+      <tr><th>Prometheus gets</th><th>So</th></tr>
+      <tr><td><code>upkeep_agent_up 1</code>, and the rest</td><td>The agent runs. It writes its metrics after each event of a run, and every 30 seconds</td></tr>
+      <tr><td><code>upkeep_agent_up 0</code>, and nothing else</td><td>The agent hasn't written them for 90 seconds: it has stopped, or can't. Old ones are never shown. The server's is <code>upkeep_server_up</code></td></tr>
+      <tr><td>Connection refused</td><td>The machine is up, and the socket isn't enabled, has another address, or failed: <code>sudo upkeep status</code> says which, or on the server's machine <code>sudo upkeep-server check-config</code></td></tr>
+      <tr><td>No answer</td><td>The machine is off, a firewall is in the way, or what answers can't start: then the same two commands say so</td></tr>
+      <tr><td>Something else</td><td>Another program has the port. Give the socket another number, as in step 1</td></tr>
+    </table></div>
     <p>The alerts are Prometheus rules, in <code>/usr/share/doc/upkeep-server/alerts.yml</code> on the server's machine, and
-      <a href="https://github.com/kabsdk/upkeep/blob/main/monitoring/alerts.yml">in the source</a>. Take the one of the release that the agents and the server have. Load them with <code>rule_files</code>, and change their numbers there. A job's
+      <a href="https://github.com/kabsdk/upkeep/blob/main/monitoring/alerts.yml">in the source</a>. Take the one of the release that the agents and the server have. Load them with <code>rule_files</code>, and change their numbers there. They need Prometheus 2.42 or later. A job's
       label is <code>upkeep_job</code>, as Prometheus keeps <code>job</code> for its own.</p>
     <div class="tw"><table>
       <tr><th>Alert</th><th>When</th><th>Then</th></tr>
       <tr><td><code>UpkeepServerDown</code></td><td>No agent has been connected to the server for 10 minutes</td><td>Runs that need the lease are deferred. On the server: <code>systemctl status upkeep-server</code></td></tr>
-      <tr><td><code>UpkeepServerStopped</code></td><td>The server hasn't written its metrics for 5 minutes</td><td><code>systemctl status upkeep-server</code>. Stopped for good: <code>sudo systemctl clean --what=runtime upkeep-server</code>, before you remove the package</td></tr>
-      <tr><td><code>UpkeepServerMetricsMissing</code></td><td>The server's agents say its name, but none of its metrics have come for 15 minutes</td><td>Give node_exporter <code>/run/upkeep-server</code>. If that isn't there, an older unit in <code>/etc/systemd/system</code> is used: remove it</td></tr>
+      <tr><td><code>UpkeepServerStopped</code></td><td>The server has stopped writing its metrics for more than 5 minutes</td><td><code>systemctl status upkeep-server</code>. Stopped for good: <code>sudo systemctl disable --now upkeep-server-metrics.socket</code>, and take it out of Prometheus's targets</td></tr>
+      <tr><td><code>UpkeepServerMetricsMissing</code></td><td>The server's agents say its name, but it isn't among the targets of Prometheus's job <code>upkeep-server</code>, or has given it no metrics for 14 days</td><td>Enable <code>upkeep-server-metrics.socket</code> there, and add it to that job</td></tr>
+      <tr><td><code>UpkeepAgentMetricsMissing</code></td><td>An agent is in the server's list, but it isn't among the targets of Prometheus's job <code>upkeep-agent</code>, or has given it no metrics for 14 days</td><td>Enable <code>upkeep-metrics.socket</code> there, and add it to that job. If the machine is gone for good, take it out of <code>agents</code> in <code>server.yaml</code></td></tr>
+      <tr><td><code>UpkeepNotScraped</code></td><td>Nothing of Upkeep's has answered Prometheus on a machine for 20 minutes</td><td>Refused: <code>systemctl status upkeep-metrics.socket</code> there, or the server's. No answer: the machine is off, a firewall is in the way, or <code>upkeep-metrics.service</code> can't start. Another error, or none: another program has the port</td></tr>
       <tr><td><code>UpkeepAgentNotConnected</code></td><td>An agent has been cut off for 10 minutes, while others are connected</td><td>On the machine: <code>sudo upkeep status</code></td></tr>
       <tr><td><code>UpkeepConnectionUnsteady</code></td><td>An agent was cut off more than 10 times in an hour</td><td>A copy of the machine may have its name and certificate. On the server, <code>journalctl -u upkeep-server</code> says where each stream comes from. If every agent alerts, the server keeps restarting</td></tr>
-      <tr><td><code>UpkeepAgentStopped</code></td><td>The agent hasn't written its metrics for 5 minutes</td><td><code>systemctl status upkeep-agent</code></td></tr>
+      <tr><td><code>UpkeepAgentStopped</code></td><td>The agent has stopped writing its metrics for more than 5 minutes</td><td><code>systemctl status upkeep-agent</code></td></tr>
       <tr><td><code>UpkeepStepStuck</code></td><td>A step has run 30 minutes longer than its <code>timeout</code> and <code>retry</code> allow</td><td><code>sudo upkeep status</code></td></tr>
-      <tr><td><code>UpkeepBlocked</code></td><td>The agent is blocked</td><td><code>sudo upkeep status</code> says by which run, and why. Look at the machine, do what is left, then <code>sudo upkeep unblock</code></td></tr>
-      <tr><td><code>UpkeepScheduleBlocked</code></td><td>A schedule's job failed on an agent, so the schedule starts no run. One alert for each agent</td><td><code>upkeepctl schedules</code> says in which run, and why. Repair, then run the job on that agent, or <code>upkeepctl schedule resume NAME --anyway --reason TEXT</code></td></tr>
+      <tr><td><code>UpkeepBlocked</code></td><td>The agent is blocked. This stays for 3 days when the machine says nothing any more, as it may be down, or for an hour after you took it out of Prometheus's targets</td><td><code>sudo upkeep status</code> says by which run, and why. Look at the machine, do what is left, then <code>sudo upkeep unblock</code></td></tr>
+      <tr><td><code>UpkeepScheduleBlocked</code></td><td>A schedule's job failed on an agent, so the schedule starts no run. One alert for each agent. It stays as <code>UpkeepBlocked</code> does when the server says nothing any more</td><td><code>upkeepctl schedules</code> says in which run, and why. Repair, then run the job on that agent, or <code>upkeepctl schedule resume NAME --anyway --reason TEXT</code></td></tr>
       <tr><td><code>UpkeepNoSuccess</code></td><td>A job hasn't succeeded or had nothing to do for 14 days. A run that waits for a reboot doesn't count, nor does an unblock</td><td>Its last run, in <code>sudo upkeep status</code>. The next success ends the alert</td></tr>
       <tr><td><code>UpkeepMembersDisagree</code></td><td>A group's members have had different group blocks for 15 minutes</td><td>No member goes down. The alert names each member and its hash. <code>sudo upkeep status</code> says when an agent doesn't use its new config yet</td></tr>
       <tr><td><code>UpkeepLeaseHeldLong</code></td><td>A member has had the lease for 4 hours</td><td>If root took it: <code>sudo upkeep lease release</code> once the machine is well</td></tr>
       <tr><td><code>UpkeepLeaseNotedLong</code></td><td>Members have waited 4 hours to hear that a lease is over, and the member that had it doesn't say that it has it. One alert for each lease</td><td>Nobody else gets the lease meanwhile. <code>sudo upkeep lease</code> on that member. If it is gone for good: <code>sudo upkeep lease forget</code> with its name on each machine that said yes, then take it out of <code>members</code></td></tr>
       <tr><td><code>UpkeepCertificateExpires</code></td><td>A certificate of the agent or the server expires within 30 days, the people port's within 14, or the CA's within 180</td><td>Renew it, and restart the agent or the server. Nothing renews the CA's: <a href="#replace-ca">replace it</a>. That alert ends on a machine once it has the new CA too</td></tr>
     </table></div>
-    <p class="muted">A machine that is off has no metrics: node_exporter's own alert says so. For a job that runs less
+    <p class="muted">For a job that runs less
       often than every 14 days, copy <code>UpkeepNoSuccess</code> with a number of its own, as the file says. A job that no
       schedule runs, or whose schedule is paused, fires it 14 days after its last run.</p>
   </div>
@@ -797,7 +827,7 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
         it reboots, no other member gets the lease.</li>
       <li><b>One place for the CA's key,</b> such as your own computer. Never the Upkeep server.</li>
       <li><b>The network:</b> from every agent to the server, TCP port 8443; from people to the server, port 443; and from the server to your
-        sign-in provider. Upkeep opens no port on an agent. What a group's checks ask of the other members is yours to open.</li>
+        sign-in provider. An agent needs no port. If <a href="#metrics">Prometheus</a> is to get the metrics: from it to every agent, TCP port 9138, and to the server, 9139. What a group's checks ask of the other members is yours to open.</li>
       <li><b>Names:</b> each machine has a full name in small letters, such as <code>ldap01.infra.example.com</code>, which is its
         <code>agent_name</code>. The agents have to find the server's in DNS or in <code>/etc/hosts</code>.</li>
       <li><b>Clocks that are right,</b> as certificates and schedules go by them.</li>
@@ -827,11 +857,12 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
     <li><b>Upgrading restarts what runs.</b> A job that is running carries on, so the job that patches a machine can
       upgrade its agent too, if the packages are in a repository that the machine uses. Upgrade the server first: a newer
       agent with an older server works, but the server may not show all of its state. Whoever watches with <code>sudo upkeep run</code> is cut
-      off then, with exit 2: <code>sudo upkeep watch</code> shows the rest.</li>
+      off then, with exit 2: <code>sudo upkeep watch</code> shows the rest. The metrics' ports stay open, so that nobody else can take them. So a
+      change in the units of their sockets counts from the next boot, or after <code>sudo systemctl restart upkeep-metrics.socket</code>, but another address at once.</li>
     <li id="older"><b>Going back to an older agent</b> works only while no job runs, the agent isn't blocked and the machine doesn't have the lease:
       <code>sudo upkeep status</code> and <code>sudo upkeep lease</code> say so. Stop the agent, delete <code>/var/lib/upkeep/agent.json</code>,
       install the older version and start it: it finds out the rest from its runs. Never delete <code>lease.json</code> for this. <code>apt install -y</code> also needs
-      <code>--allow-downgrades</code>.</li>
+      <code>--allow-downgrades</code>. Before you go back to 0.1.0, run <code>sudo systemctl disable --now upkeep-metrics.socket</code>: it has no metrics for it.</li>
     <li><b>A config that the new version can't use</b> doesn't fail the package, nor does anything else that keeps
       it from running. The package says what is wrong, though <code>dnf -q</code> hides that, and the agent shows as lost. It starts by itself once the file is repaired.</li>
     <li><b>Removing keeps</b> <code>/etc/upkeep</code>, <code>/var/lib/upkeep</code>, <code>/var/lib/upkeep-server</code>
@@ -858,8 +889,9 @@ $ sudo systemctl enable --now upkeep-agent</code></pre>
       <tr><th>File</th><th>What</th></tr>
       <tr><td><code>/usr/bin/upkeep-agent</code></td><td>The agent. <code>/usr/bin/upkeep</code>, a link to it, is the command with which root asks it for something</td></tr>
       <tr><td><code>/usr/bin/upkeep-connect</code></td><td>Keeps the connection to the Upkeep server</td></tr>
-      <tr><td><code>/usr/lib/systemd/system/</code></td><td><code>upkeep-agent.service</code> and <code>upkeep-connect.service</code></td></tr>
-      <tr><td><code>/usr/lib/sysusers.d/upkeep-agent.conf</code></td><td>The system user and group <code>upkeep-connect</code>, with no shell and no home</td></tr>
+      <tr><td><code>/usr/bin/upkeep-metrics</code></td><td>Answers Prometheus, once <a href="#metrics">you enable its socket</a>. <code>/usr/lib/upkeep-metrics/</code> is all that it can see of the machine's files, with the metrics</td></tr>
+      <tr><td><code>/usr/lib/systemd/system/</code></td><td><code>upkeep-agent.service</code>, <code>upkeep-connect.service</code>, <code>upkeep-metrics.socket</code> and <code>upkeep-metrics.service</code></td></tr>
+      <tr><td><code>/usr/lib/sysusers.d/upkeep-agent.conf</code></td><td>The system users and groups <code>upkeep-connect</code> and <code>upkeep-metrics</code>, with no shell and no home</td></tr>
       <tr><td><code>/etc/upkeep/</code>, <code>/etc/upkeep/tls/</code></td><td>Empty, mode 0755, which an <code>.rpm</code> sets again on each upgrade: for <a href="#config">the agent's config</a>, and for the keys, the certificates, the CA and what it has revoked</td></tr>
       <tr><td><code>/etc/needrestart/conf.d/upkeep.conf</code></td><td>Only in the <code>.deb</code>: after an apt install, needrestart would kill a command that is running</td></tr>
       <tr><td><code>/usr/share/doc/upkeep-agent/</code></td><td><code>agent.yaml</code>, a complete config with every key explained, and the licences</td></tr>
@@ -967,10 +999,10 @@ ldap01$ sudo systemctl restart upkeep-agent</code></pre>
       package keeps its keys.</p>
     <ol>
       <li>Take it out of the schedules, and <a href="#groups">out of its group</a> while no member has the lease.</li>
-      <li>On the machine itself, remove the package. Delete the file that <code>metrics.textfile</code> names, or the alert for an agent that
-        stopped stays, and then <code>/etc/upkeep</code> and <code>/var/lib/upkeep</code>.</li>
-      <li>Take it out of <code>agents</code> in <code>server.yaml</code>, and restart the server, or its alert for an agent that isn't connected
-        rings after ten minutes.</li>
+      <li>On the machine itself, remove the package. Then delete
+        <code>/etc/upkeep</code> and <code>/var/lib/upkeep</code>.</li>
+      <li>Take it out of Prometheus's targets, or <code>UpkeepNotScraped</code> rings after 20 minutes. And take it out of <code>agents</code> in
+        <code>server.yaml</code>, and restart the server, or <code>UpkeepAgentMetricsMissing</code> rings a day later.</li>
       <li><code>upkeep-ca revoke upkeep-ca MACHINE --key FILE</code>, commit the folder, and run the three steps of
         <a href="#certificates">Certificates</a> on every other machine, which gives it the new CRL, and restart its agent. <a href="#server-crl">The server needs it too</a>.</li>
     </ol>
@@ -1026,14 +1058,14 @@ jobs:
         what they run. Give the script's own path: its <code>#!</code> line says what runs it.</li>
       <li><b>Warnings,</b> which don't stop the agent: a certificate that isn't there yet, has expired or expires within
         30 days, or is for another name or use, a CA or CRL that isn't there or can't be used, a second CA without its CRL, and
-        the same key in both key files. Each says what it means until it is repaired: no connection, or no lease for the group. Also a metrics directory that is
-        missing or that the agent won't write to, as <a href="#metrics">Metrics and alerts</a> says, a directory in the
-        metrics file's place, a directory above the installed config that others can write, and an argument that is a
+        the same key in both key files. Each says what it means until it is repaired: no connection, or no lease for the group. Also
+        a directory above the installed config that others can write, and an argument that is a
         program, which may have been meant as a second command. Also an argument that is a file which others than root can write or
         replace: if the program runs it, they decide what runs as root. If it is only data, leave it. Also what looks like a forgotten
         <code>lease: true</code> or <code>retry</code>: add it, or write <code>lease: false</code> on the step. And a step
         with <code>retry</code> whose <code>timeout</code> is so long that one try that hangs is its only one. And a group
-        without a <code>peer_check</code>, or with one that has no <code>{peer}</code> and so checks no member.</li>
+        without a <code>peer_check</code>, or with one that has no <code>{peer}</code> and so checks no member. And no user
+        <code>upkeep-connect</code>, or no user or group <code>upkeep-metrics</code>.</li>
     </ul>
     <div class="tw"><table>
       <tr><th>Key</th><th>Default</th><th>Meaning</th></tr>
@@ -1047,7 +1079,6 @@ jobs:
       <tr><td><code>check_timeout</code></td><td>2m</td><td>The timeout of each of the group's peer and shared checks</td></tr>
       <tr><td><code>reboot_limit</code></td><td>2h, none, 15m</td><td><code>min_uptime</code>: no reboot sooner after the last boot; 0 for none. <code>window</code>, such as <code>"02:00-05:00"</code>: no reboot outside it, in the machine's local time. <code>boot_timeout</code>: how long a reboot may take. See <a href="#reboots">Reboots</a></td></tr>
       <tr><td><code>runs</code></td><td>30d, 5MB</td><td><code>keep</code> and <code>max_output</code>: how long the agent keeps a run, and how much of its output. See <a href="#kept">What the agent keeps</a></td></tr>
-      <tr><td><code>metrics.textfile</code></td><td>none</td><td>Where the agent writes its metrics for node_exporter, a <code>.prom</code> file. See <a href="#metrics">Metrics and alerts</a></td></tr>
     </table></div>
     <p>The agent keeps its own files in <code>/var/lib/upkeep</code> on every machine: each run's output, and whether it is
       blocked. To have them on another disk, mount it there. On a machine that has run jobs, stop the agent and copy the
@@ -1072,6 +1103,7 @@ jobs:
   jobs    find-updates  list-updates; never with the lease; the Upkeep server may start it at any time, at most 10 times an hour
           patch         pre-check; with the lease: patch, reboot (if requested), post-check (until well for 1m); point of no return: patch; the Upkeep server may start it 22:00-06:00 at most every 16h
           reboot        pre-check; with the lease: reboot, post-check (until well for 1m); point of no return: reboot; the Upkeep server may start it at any time, with at most 10 runs an hour on this machine
+  metrics on [::]:9138, for every address that a firewall lets through
 
 $ sudo upkeep-agent check-config
 /etc/upkeep/agent.yaml: 1 problem; the agent can't use it
@@ -1208,8 +1240,7 @@ $ sudo tee /etc/upkeep/sign-in.secret &gt;/dev/null</code></pre>
       an agent older than the server, its status is marked <i>own state unknown</i>. When it can't read an agent's runs, the status is
       <b>runs unknown</b> instead of <i>online</i>, and the server's journal says why. If it says that the database is damaged,
       <a href="#restore">put the last copy back</a>; if the disk is full or can't be read, repair that and restart the server.</p>
-    <p>Its metrics are in <code>/run/upkeep-server</code>, which its unit makes: give node_exporter on the machine that
-      directory after the agent's (<a href="#metrics">Metrics and alerts</a>).</p>
+    <p>Its metrics, for Prometheus, are off until you enable <code>upkeep-server-metrics.socket</code>: see <a href="#metrics">Metrics and alerts</a>.</p>
     <p>The server's machine can be an agent too, with jobs of its own, such as its patch, as a single: add its name to <code>agents</code>. Its agent has the
       server's name, so that revoking the name revokes both. A machine restored from a backup has the backup's programs,
       config and CRL: write them again once it is back. A server that somebody broke into is revoked like an agent; the
@@ -1301,7 +1332,8 @@ $ sudo upkeep-server restore /var/backups/upkeep.db</code></pre>
       <li><b>The agent's config decides.</b> Its jobs, its group and its peers come from the machine's files, so the
         server can't split a group into singles. Whoever writes those files has every machine: Upkeep doesn't protect against that.</li>
       <li><b>Checks run on the agent,</b> against its peers' services directly, never through the server.</li>
-      <li><b>The agent only connects out,</b> from a process that isn't root. No machine opens a port for Upkeep.</li>
+      <li><b>The agent only connects out,</b> from a process that isn't root. The only port on its
+        machine is the one for <a href="#metrics">Prometheus</a>, if you enable it. What answers there isn't the agent, and can only show the metrics.</li>
       <li><b>Each agent has its own certificates.</b> The server doesn't hold the CA, so it can't create
         an identity. One certificate is for the connection and one for lease messages, so whoever breaks into the part
         that connects can't say yes for the machine.</li>
@@ -1325,6 +1357,7 @@ $ sudo upkeep-server restore /var/backups/upkeep.db</code></pre>
       <tr><td>People port, 443</td><td>scripts</td><td>An API token with a role and an expiry, listed by its SHA-256 in <code>server.yaml</code></td></tr>
       <tr><td>Local socket</td><td>root</td><td>The caller's user ID</td></tr>
       <tr><td>Local socket for <code>upkeep-connect</code></td><td><code>upkeep-connect</code></td><td>The caller's user ID, <code>upkeep-connect</code>'s</td></tr>
+      <tr><td>Metrics, 9138 on an agent and 9139 on the server, each off until you enable it</td><td>Prometheus</td><td>None: they can only be read, and your firewall says by whom</td></tr>
     </table></div>
     <p id="upkeepctl">Install the package <code>upkeepctl</code> where you work. Make the directory <code>~/.config/upkeep</code>, and put the
       server's address in the file <code>server</code> there. With <code>people.tls</code> that is the page's, such as <code>https://upkeep.example.com</code>.
@@ -1452,8 +1485,8 @@ $ upkeepctl run ldap01.infra.example.com patch --reason "new kernel"</code></pre
   <div class="eyebrow">8</div>
   <h2>Status</h2>
   <p>This is 0.1.0, the first release. Everything on this page is built. Nobody outside the project has reviewed its security.
-    Settings may change until version 1: the <a href="https://github.com/kabsdk/upkeep/blob/main/CHANGELOG.md">changelog</a> says what to do first at each release. SELinux in enforcing
-    mode hasn't been tried.</p>
+    Settings may change until version 1: the <a href="https://github.com/kabsdk/upkeep/blob/main/CHANGELOG.md">changelog</a> says what to do first at each release. With SELinux in enforcing
+    mode, installing, connecting, a small job, the metrics and an upgrade have been tried, on AlmaLinux 9 and 10. A reboot by Upkeep and a group haven't.</p>
   <div class="tw"><table>
     <tr><th>Part</th><th>What works</th><th>How it was tried</th></tr>
     <tr><td>Jobs</td><td>Steps, checks, undo, abort, retries, reboots, facts, limits on output and on what the server may start</td><td>Unit tests, and a real systemd in a container: AlmaLinux 9 and 10, Ubuntu 24.04 and Debian 13</td></tr>

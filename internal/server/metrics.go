@@ -9,15 +9,12 @@ import (
 
 	"github.com/kabsdk/upkeep/internal/durable"
 	"github.com/kabsdk/upkeep/internal/promtext"
+	"github.com/kabsdk/upkeep/internal/version"
 )
 
-// MetricsFile is where the server writes its metrics for node_exporter's textfile collector (decision 45): in the
-// directory that its unit makes, RuntimeDirectory=upkeep-server, which node_exporter on the machine reads as well as its
-// own. The unit keeps it when the server stops, so that the file's time says so.
-const MetricsFile = "/run/upkeep-server/upkeep-server.prom"
-
-// UseMetricsFile has the server write its metrics to path, MetricsFile for the service, from when it serves. Without it,
-// as in tests, it writes none.
+// UseMetricsFile has the server write its metrics to path, from when it serves: that of scrape.Server for the service, in
+// the directory that its unit makes, RuntimeDirectory=upkeep-server, and keeps when the server stops. Without it, as in
+// tests, it writes none.
 func (s *Server) UseMetricsFile(path string) { s.metricsFile = path }
 
 // metricsEvery is how often the server writes its metrics when nothing happens.
@@ -64,20 +61,26 @@ func (s *Server) metricsChanged() {
 	}
 }
 
-// metrics is the file's content. Like the agent's, it has no reasons, runs or people in it, as it is 0644 for
-// node_exporter: which run blocked a schedule, and why, is for upkeepctl schedules. Agents' names are in every agent's
-// file already.
+// metrics is the file's content. Like the agent's, it has no reasons, runs or people in it, as whoever reaches the port
+// gets it: which run blocked a schedule, and why, is for upkeepctl schedules.
 func (s *Server) metrics() []byte {
 	var b promtext.Builder
+	b.Gauge("upkeep_server_info", "The Upkeep server and its version.",
+		promtext.Labels("server", s.cfg.Name, "version", version.Version)+" 1")
+	var agents []string
+	for _, a := range s.cfg.Agents {
+		agents = append(agents, promtext.Labels("server", s.cfg.Name, "agent", a)+" 1")
+	}
+	b.Gauge("upkeep_server_agent_info", "Each agent in the Upkeep server's list.", agents...)
 	b.Gauge("upkeep_server_written_timestamp_seconds", "When the Upkeep server wrote this file. It writes it every 30 seconds.",
 		promtext.Labels("server", s.cfg.Name)+" "+promtext.Seconds(s.now()))
 	var blocked []string
-	for _, x := range s.sched.blocked() {
+	for _, x := range s.sched.blocked() { // not each schedule with each agent: that can be a quarter of a million
 		blocked = append(blocked, promtext.Labels("server", s.cfg.Name, "schedule", x.schedule, "upkeep_job", x.job, "agent",
 			x.agent)+" "+promtext.Seconds(x.since))
 	}
-	b.Gauge("upkeep_schedule_blocked_since_timestamp_seconds",
-		"Since when a failure has blocked the schedule, for each agent that its job has to succeed on first.", blocked...)
+	b.Gauge("upkeep_schedule_blocked_since_timestamp_seconds", "Since when a failure on the agent has blocked the schedule, "+
+		"until its job succeeds there. After that it is 0 for an hour.", s.metricsGone.Add(blocked, s.now())...)
 	certs := []string{promtext.Labels("use", "server") + " " + promtext.Seconds(s.cert.Leaf.NotAfter)}
 	s.mu.Lock()
 	if s.people != nil {

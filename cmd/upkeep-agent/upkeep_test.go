@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -17,6 +18,9 @@ import (
 	"github.com/kabsdk/upkeep/internal/lease"
 	"github.com/kabsdk/upkeep/internal/runner"
 )
+
+// shows is showStatus without the line about the metrics, which systemd is asked for.
+func shows(to io.Writer, s agent.Status) { showStatus(to, s, "") }
 
 // answering is an agent that gives the same answer to everybody, and then hangs up or waits.
 func answering(t *testing.T, hangUp bool, answer ...agent.Message) (socket string) {
@@ -95,7 +99,7 @@ func TestShow(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
-			code := ask(t.Context(), answering(t, c.hangUp, c.answer...), agent.Request{Do: c.do, Job: "patch"}, showStatus, &stdout, &stderr)
+			code := ask(t.Context(), answering(t, c.hangUp, c.answer...), agent.Request{Do: c.do, Job: "patch"}, shows, &stdout, &stderr)
 			got := regexp.MustCompile(`(?m)^\d\d:\d\d:\d\d `).ReplaceAllString(stdout.String(), "TIME ")
 			if code != c.code || got != c.stdout || stderr.String() != c.stderr {
 				t.Errorf("%d\n%q\n%q\nwant %d\n%q\n%q", code, got, stderr.String(), c.code, c.stdout, c.stderr)
@@ -113,7 +117,7 @@ func TestStopWatching(t *testing.T) {
 		ctx, interrupt := context.WithCancel(t.Context())
 		var stderr bytes.Buffer
 		stdout := writer(func(b []byte) { interrupt() })
-		if code := ask(ctx, socket, agent.Request{Do: do}, showStatus, stdout, &stderr); code != 130 || stderr.String() != want {
+		if code := ask(ctx, socket, agent.Request{Do: do}, shows, stdout, &stderr); code != 130 || stderr.String() != want {
 			t.Errorf("%s: %d, %q", do, code, stderr.String())
 		}
 	}
@@ -127,12 +131,12 @@ func TestStopWatching(t *testing.T) {
 		ctx, interrupt := context.WithCancel(t.Context())
 		interrupt()
 		var stderr bytes.Buffer
-		if code := ask(ctx, socket, agent.Request{Do: do, Job: "patch"}, showStatus, &stderr, &stderr); code != 130 || stderr.String() != want {
+		if code := ask(ctx, socket, agent.Request{Do: do, Job: "patch"}, shows, &stderr, &stderr); code != 130 || stderr.String() != want {
 			t.Errorf("%s: %d, %q", do, code, stderr.String())
 		}
 	}
 	var stderr bytes.Buffer
-	if code := ask(t.Context(), socket+".gone", agent.Request{Do: "abort"}, showStatus, &stderr, &stderr); code != 2 ||
+	if code := ask(t.Context(), socket+".gone", agent.Request{Do: "abort"}, shows, &stderr, &stderr); code != 2 ||
 		!strings.HasPrefix(stderr.String(), "upkeep: the agent doesn't answer") || !strings.HasSuffix(stderr.String(), "See sudo journalctl -t upkeep-agent _UID=0 -n 20\n") {
 		t.Errorf("%d, %q", code, stderr.String())
 	}
@@ -267,11 +271,23 @@ JOB  LAST RUN  ENDED  RESULT
 			{Member: "app02.example.com", Lease: lease.Lease{ID: "a", Run: *id("patch", 7), By: "root", Since: at}}}}}},
 	} {
 		var stdout, stderr bytes.Buffer
-		if code := ask(t.Context(), answering(t, false, agent.Message{Kind: agent.State, Status: &s}), agent.Request{Do: "status"}, showStatus, &stdout, &stderr); code != 0 || stderr.Len() > 0 {
+		if code := ask(t.Context(), answering(t, false, agent.Message{Kind: agent.State, Status: &s}), agent.Request{Do: "status"}, shows, &stdout, &stderr); code != 0 || stderr.Len() > 0 {
 			t.Errorf("%d, %q", code, stderr.String())
 		}
 		if stdout.String() != want {
 			t.Errorf("got\n%s", stdout.String())
+		}
+	}
+}
+
+func TestShowMetrics(t *testing.T) {
+	for want, s := range map[string]agent.Status{
+		"\nMetrics:  on 127.0.0.1:9138, for this machine only\n":                                               {},
+		"\nMetrics:  the agent can't write them: no room. They are on 127.0.0.1:9138, for this machine only\n": {NoMetrics: "no room"},
+	} {
+		var out bytes.Buffer
+		if showStatus(&out, s, "on 127.0.0.1:9138, for this machine only"); !strings.Contains(out.String(), want) {
+			t.Errorf("no %q in\n%s", want, out.String())
 		}
 	}
 }
@@ -346,7 +362,7 @@ func TestShowPendingReboot(t *testing.T) {
 	} {
 		var out bytes.Buffer
 		c.s.Reboot = pending
-		showStatus(&out, agent.Status{Status: c.s})
+		shows(&out, agent.Status{Status: c.s})
 		if !strings.Contains(out.String(), c.want) {
 			t.Errorf("%s: no %q in\n%s", c.name, c.want, out.String())
 		}

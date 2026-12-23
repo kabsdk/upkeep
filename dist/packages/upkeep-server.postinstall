@@ -1,7 +1,8 @@
 #!/bin/sh
 # After upkeep-server is installed or upgraded, by rpm and by dpkg. A new server isn't started: it has no config yet. One
 # that runs is restarted. The agents connect again, and their jobs carry on meanwhile.
-systemd-sysusers upkeep-server.conf || echo "upkeep-server: the user upkeep-server couldn't be made: the server can't run without it" >&2
+systemd-sysusers upkeep-server.conf || echo "upkeep-server: the users upkeep-server and upkeep-server-metrics couldn't be made: the server can't run" \
+	"without the first, and Prometheus gets no metrics without the other" >&2
 [ -d /run/systemd/system ] || exit 0 # systemd doesn't run here, as in an image that is being built
 systemctl daemon-reload || :
 unit=upkeep-server.service
@@ -14,6 +15,18 @@ case "$path" in
 			"sudo rm $path && sudo systemctl daemon-reload && sudo systemctl restart upkeep-server" >&2
 	;;
 esac
+# Not its socket: while that is closed, any user could take the port, so a changed one counts from the next boot. If its
+# address changed, systemd has closed it at the reload, and only the program that is to be restarted still has the port.
+held=
+if systemctl is-active -q upkeep-server-metrics.socket; then
+	upkeep-server metrics-port
+	held=$?
+fi
+if [ "$held" = 1 ]; then
+	systemctl restart upkeep-server-metrics.socket || :
+else
+	systemctl try-restart upkeep-server-metrics.service || :
+fi
 case "$(systemctl is-active $unit)" in
 active | activating) ;; # also one that can't run now, and is started again and again
 *) exit 0 ;;

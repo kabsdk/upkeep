@@ -77,6 +77,8 @@ type server struct {
 	changed func() string
 	// connection says how it is with the stream to the Upkeep server.
 	connection func() Connection
+	// noMetrics says why the agent can't write its metrics.
+	noMetrics func() string
 }
 
 // serve takes connections until ctx ends. Then it closes the socket.
@@ -140,7 +142,11 @@ func (s *server) answer(ctx context.Context, conn *net.UnixConn) {
 			now := s.connection()
 			c = &now
 		}
-		_ = to.Encode(Message{Kind: State, At: time.Now(), Status: &Status{st, s.changed(), c}})
+		noMetrics := ""
+		if s.noMetrics != nil {
+			noMetrics = s.noMetrics()
+		}
+		_ = to.Encode(Message{Kind: State, At: time.Now(), Status: &Status{st, s.changed(), c, noMetrics}})
 		return
 	}
 	if slices.Contains([]string{DoRun, DoUnblock, DoTake, DoRelease}, req.Do) {

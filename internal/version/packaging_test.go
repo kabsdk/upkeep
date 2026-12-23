@@ -44,9 +44,11 @@ func TestInstalledServicesStayDisabledAtFirstBoot(t *testing.T) {
 	need(t, "systemctl")
 	image := t.TempDir()
 	units, _ := filepath.Glob(filepath.Join(root, "dist/systemd/*.service"))
-	if len(units) == 0 {
+	sockets, _ := filepath.Glob(filepath.Join(root, "dist/systemd/*.socket"))
+	if len(units) == 0 || len(sockets) == 0 {
 		t.Fatal("no units")
 	}
+	units = append(units, sockets...)
 	for _, u := range units {
 		write(t, filepath.Join(image, "usr/lib/systemd/system", filepath.Base(u)), read(t, "dist/systemd/"+filepath.Base(u)), 0o644)
 	}
@@ -59,7 +61,11 @@ func TestInstalledServicesStayDisabledAtFirstBoot(t *testing.T) {
 	}
 	for _, u := range units {
 		out, _ := exec.Command("systemctl", "--root="+image, "is-enabled", filepath.Base(u)).Output()
-		if s := strings.TrimSpace(string(out)); s != "disabled" {
+		want := "disabled"
+		if !strings.Contains(read(t, "dist/systemd/"+filepath.Base(u)), "\n[Install]\n") {
+			want = "static" // only its socket starts it
+		}
+		if s := strings.TrimSpace(string(out)); s != want {
 			t.Errorf("%s is %s after the first boot of an image that it was installed in", filepath.Base(u), s)
 		}
 	}

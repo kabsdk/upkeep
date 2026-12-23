@@ -17,8 +17,8 @@ Group=upkeep-server
 UMask=0077
 StateDirectory=upkeep-server
 StateDirectoryMode=0700
-# Its metrics, /run/upkeep-server/upkeep-server.prom, for node_exporter's textfile collector, which reads this directory
-# too. Kept when the server stops, so that the time in them says that it has.
+# Its metrics, /run/upkeep-server/upkeep-server.prom, which upkeep-server-metrics.service has bound in place: another
+# directory at the next start of the server would be one that it doesn't see.
 RuntimeDirectory=upkeep-server
 RuntimeDirectoryMode=0755
 RuntimeDirectoryPreserve=yes

@@ -749,7 +749,7 @@ func checkRuns(c *Config, r *Report) {
 	}
 }
 
-// checkPaths checks where the agent writes as root: its own directory, its socket and its metrics. Directories that
+// checkPaths checks where the agent writes as root: its own directory and its socket. Directories that
 // exist must be root's and writable by root only; the rest the agent makes itself.
 func checkPaths(c *Config, f Files, r *Report) {
 	for _, dir := range []string{StateDir, RunsDir} {
@@ -760,27 +760,6 @@ func checkPaths(c *Config, f Files, r *Report) {
 	}
 	if err := f.writableFile(Socket, fs.ModeSocket); err != nil {
 		r.problem("", "%v; the agent makes its socket here, as root", about(Socket, err))
-	}
-	t := c.Metrics.Textfile
-	if t == "" {
-		return
-	}
-	if !cleanPath(r, "metrics.textfile", t) {
-		return
-	}
-	if !strings.HasSuffix(t, ".prom") {
-		r.problem("metrics.textfile", "%s isn't a .prom file, which node_exporter reads", show(t))
-		return
-	}
-	// node_exporter's directory may belong to another user: the agent only puts a new file in place of the old one there.
-	// The directories above it may not, as MetricsDir says when the agent writes.
-	dir := filepath.Dir(t)
-	if _, err := f.FS.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
-		r.warn("metrics.textfile", "%s doesn't exist; the agent's metrics won't reach node_exporter until it does", show(dir))
-	} else if real, err := f.MetricsDir(dir); err != nil {
-		r.warn("metrics.textfile", "%v; the agent writes no metrics until that is repaired", about(t, err))
-	} else if fi, err := f.FS.Lstat(filepath.Join(real, filepath.Base(t))); err == nil && fi.IsDir() {
-		r.warn("metrics.textfile", "%s is a directory; the agent writes no metrics until it is gone", show(t))
 	}
 }
 

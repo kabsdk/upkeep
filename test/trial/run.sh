@@ -321,7 +321,7 @@ installed=1
 for m in "${machines[@]}"; do until_says "$m" 90 '^Server:   connected since ' "0: $m isn't connected"; done
 out=$(on upkeep upkeep run patch 2>&1) || fail "0: the server's own job didn't end well: $out"
 witness_ok "0"
-# The server's metrics, in the directory that its unit makes, for node_exporter, which isn't its user.
+# The server's metrics, in the directory that its unit makes, for upkeep-server-metrics, which isn't its user.
 out=$(on upkeep stat -c '%U %a' /run/upkeep-server /run/upkeep-server/upkeep-server.prom 2>&1 | tr '\n' ' ')
 [ "$out" = "upkeep-server 755 upkeep-server 644 " ] || fail "0: the server's metrics file and its directory: $out"
 on upkeep grep -q '^upkeep_server_written_timestamp_seconds{server=' /run/upkeep-server/upkeep-server.prom ||

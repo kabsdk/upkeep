@@ -13,7 +13,8 @@ Upkeep server can only ask for it by name. Upkeep knows no package manager, kern
 steps, exit codes, output, groups, leases and reboots. Scripts may report
 facts, which Upkeep shows but never acts on. There is no rollback: an agent
 that ends unhealthy blocks until a person clears it. Each agent dials out and
-keeps a gRPC stream open, so no machine listens on a port.
+keeps a gRPC stream open, so no machine has to listen on a port. Its metrics can have
+one ([decision 62](#62-prometheus-scrapes-each-agent-and-the-server-and-a-program-of-its-own-answers-it)).
 
 ## Decided
 
@@ -85,6 +86,8 @@ command or an argument.
   Requests arrive at once, output is live, and a lost agent shows at once.
 - **Rejected:** the Upkeep server dialing agents, which puts a port on every
   machine. Long-polling, which has no live output.
+- **Since decision 62** a machine can have a port for its metrics, where nothing can be asked but
+  them.
 
 ### 6. The Upkeep server decides when, the agent config decides what and whether
 
@@ -141,6 +144,8 @@ Blocked since, last success per job, the step it is in and since when, and since
 has the lease. Decision 41 says what else, and the alerts.
 
 - **Why:** alerts work without the Upkeep server, and Upkeep opens no port.
+- **Replaced by decision 62:** Prometheus scrapes each agent. The alerts still work without the
+  Upkeep server.
 
 ### 13. One Upkeep server. HA only ever as three nodes with a quorum
 
@@ -307,6 +312,7 @@ Decided 14 December 2026.
 | Local socket on each machine | root | the caller's user ID | uid 0 |
 | Socket for `upkeep-connect` on each machine | that service | the caller's user ID | its own user (decision 32) |
 | Local socket on the server | root | the caller's user ID | uid 0, the break-glass way in |
+| Metrics, 9138 and 9139, each off until it is enabled | Prometheus | none: they can only be read | a firewall (decision 62) |
 
 - The agent port serves only the agents' stream. The people port never asks
   for a client certificate, so an agent's key can't call the API or sign in.
@@ -786,6 +792,8 @@ from another member. A new CRL was on this list until
   server can only name a job" would rest on that code. Now it rests on one small parser,
   and systemd refuses the root process any socket but a local one
   (`RestrictAddressFamilies=AF_UNIX`), as it has since increment 3b.
+- **Neither part listens on the network.** The only thing on an agent's machine that does is
+  `upkeep-metrics`, which can read the metrics and nothing else (decision 62).
 - **systemd takes from the root process what it has no need of,** 22 December 2026: new
   privileges, all capabilities but the four for reading and writing other users' files, namespaces and
   memory that is written and then run. The commands of jobs have none of these limits, as
@@ -1205,7 +1213,9 @@ proposed until 7b is merged.
 
 ### 41. The agent's metrics, and the alerts as Prometheus rules
 
-Proposed with increment 8.
+Proposed with increment 8. Since
+[decision 62](#62-prometheus-scrapes-each-agent-and-the-server-and-a-program-of-its-own-answers-it) Prometheus scrapes the agent, and what is
+said here of where the file is, who may read it and how it is removed doesn't hold any more.
 
 - **What the metrics say,** beyond decision 12: whether the agent is connected to the
   Upkeep server, since when, and how many times it was cut off since it started; when its
@@ -1472,7 +1482,9 @@ what the spec left open.
 
 Decided by Claude, 19 December 2026, as the owner asked.
 
-The first schedule in the lab showed two things that the server should say itself.
+The first schedule in the lab showed two things that the server should say itself. Since
+[decision 62](#62-prometheus-scrapes-each-agent-and-the-server-and-a-program-of-its-own-answers-it) Prometheus scrapes the server's metrics, and node_exporter has no
+part in it. The file stays where it is.
 
 - **The server writes its metrics for node_exporter, as the agent does** (decisions 12
   and 41), to `/run/upkeep-server/upkeep-server.prom`: when it starts, soon after a
@@ -1751,7 +1763,7 @@ package, as they must be one version (decision 47).
   the config was written first, it would begin before its certificates are there. A preset says the
   same to systemd: Debian and Ubuntu enable every service that no preset names when an image boots
   for the first time.
-- **An upgrade restarts what runs.** That is safe at any time: a command has a unit of its
+- **An upgrade restarts what runs,** but not the metrics' sockets (decision 62). That is safe at any time: a command has a unit of its
   own (decision 17), and the agent picks its run up again. So a job that runs `dnf upgrade`
   may upgrade the agent that runs it, and the install test does just that. Upkeep has no
   updater of its own: its packages are upgraded like any other, by the deployment or by a
@@ -2331,3 +2343,72 @@ members down. These changed what the server or the agent does:
 - **A command that never started, and whose files the disk can't take back, could still start.** The run waits, and now says why.
 - **Left as it is:** a machine that is restored in the middle of a run, and then reports another value of a fact that isn't among the four in
   the step's line. The server keeps the first value until the job runs again. To notice it, the server would have to keep each message's facts.
+
+### 62. Prometheus scrapes each agent and the server, and a program of its own answers it
+
+23 December 2026. The owner asked why the metrics went through node_exporter, had the answer reviewed, and asked for this if most of the
+three reviews agreed. All three did. It replaces decision 12 and the files of decisions 41 and 45. What the metrics say stays.
+
+- **The agent and the server write a file, as before, and a small program answers Prometheus with it.** The agent's is
+  `/run/upkeep-metrics/metrics`, and `upkeep-metrics` answers on port 9138. The server's is still `/run/upkeep-server/upkeep-server.prom`, and
+  `upkeep-server metrics`, in a service of its own, answers on port 9139. So both are read in one way, and nothing else has to be installed.
+- **Why not node_exporter:** every machine had to have it, with the right directory, two of them on the server's machine, in the right order. Root
+  had to write safely into a directory of another user's. The agent's metrics came under the names and with the rules of another
+  program's scrape. And after an agent stopped, its last values were served for ever as if they were new.
+- **Why a program of its own, and not the agent, `upkeep-connect` or the server:** whoever breaks into what listens has what it has. The agent is
+  root. `upkeep-connect` can ask the agent to start jobs, and has the connection's key. The server has the keys, the database and the
+  sessions. `upkeep-metrics` has one file, which it can only read.
+- **Why through a file:** it goes one way. Nothing that somebody sends to the port reaches the agent or the server, and neither ever waits for it.
+- **systemd opens the port** (`upkeep-metrics.socket`) and hands it over. So the program needs no right to open one, and no other user can take the port
+  while it is down.
+- **What it can do is limited by its unit:** a user of its own that owns nothing, a root directory with the program and the metrics alone, no
+  capabilities, no network, and only the system calls that it makes. Some of these matter more than they seem:
+  - Without the filter for system calls, `PrivateNetwork=` and `RestrictAddressFamilies=` don't hold. `connect()` on the socket that systemd gives, or on a
+    connection that it took, reaches the machine's own network, and io_uring goes round the filter for address families.
+  - The filter is a list of what the program calls. `@system-service` without what is known to be bad left in the kernel's keyrings, which every user of the
+    machine can share, and the next thing that nobody thinks of would be left in too.
+  - It has no `/dev`, `/proc` or `/sys`. The usual settings, such as `PrivateDevices=` and `ProtectKernelTunables=`, bring the machine's own in, with its
+    `/dev/shm` and message queues, which any user can share or fill.
+  - What it logs is limited, or it could push the agent's job log and audit out of the machine's journal. systemd logs each child that crashes without
+    that limit, and no setting of the unit takes children from a program and leaves it its threads. So the program does that itself when it starts.
+
+  A test breaks into the service, lists every file that it can read or make, and tries the ways out that we know of, with the filter and without.
+- **Nobody gets the port while it is in use.** It is over 1024, so any user of the machine can take it while it is closed, and answer Prometheus with what they
+  like. So an upgrade restarts the program and not the socket, whose unit counts from the next boot if it has changed. When its address has changed, systemd
+  has closed the old port by itself, and an upgrade restarts the socket too. The port is also closed before somebody
+  enables it, and for a moment when root restarts the socket. If another program has it then, the socket fails, and `check-config` and `upkeep status` say so.
+- **Nobody keeps Prometheus out by being slow.** 256 connections may be open, and one more ends the oldest. What waits in the kernel for a slow client is
+  limited in the socket's unit, as it counts as the service's memory, also for a while after a connection was ended. Whoever a firewall lets in can still keep
+  Prometheus out with thousands of connections: then the service is out of memory, and starts again. The agent and the server don't notice.
+- **Off until somebody turns it on,** and then for the machine itself alone. Whoever wants Prometheus on another machine to get in gives the socket's unit
+  another address. There is no setting in `agent.yaml` or `server.yaml`: the port is systemd's, and one place says where it is. `check-config` and
+  `upkeep status` say what it is, as systemd has it.
+- **No sign-in and no encryption.** It says nothing that is worth a password: names, versions, times and states, and no reasons, output or people. With TLS,
+  every machine would have one more key, and the part that anybody can reach would have the most code. A firewall says who gets in, or a proxy in front, if the network
+  between them isn't trusted. systemd's own filter by address (`IPAddressAllow=`) is a second fence and not the first: where the kernel can't do it, systemd leaves it out
+  and goes on. So `check-config` and `upkeep status` say what systemd was told, and that a firewall is what counts.
+- **What was so before the program stopped is never said as new.** When the file is over 90 seconds old, or isn't there, the answer is
+  `upkeep_agent_up 0` and nothing else. It isn't an error, so these stay apart: an agent that has stopped (`upkeep_agent_up` is 0), a port that isn't
+  open (refused), and no answer: the machine is off or behind a firewall, or what answers can't start, which `check-config` and `upkeep status` say there.
+- **Alerts:**
+  - They read the jobs `upkeep-agent` and `upkeep-server` and no others, and Prometheus must use these names. If it doesn't, the two alerts for
+    missing metrics say so. An old file that something else still gives Prometheus counts for nothing.
+  - `UpkeepBlocked` and `UpkeepScheduleBlocked` stay when the machine is gone, for three days, by what it said last: a machine that is blocked may well be
+    down. For that the agent says 0 for a job that blocks nothing, or an alert couldn't tell a block that ended from a machine that says nothing. The server
+    says it only for an hour after a block, and not after a restart, as each schedule with each of its agents can be more than Prometheus gets, 4 MiB.
+  - The server says which agents are in its list. So an agent that nobody has told Prometheus of is found. One that is only down isn't also called missing.
+  - A machine on which nothing answers, or another program does, has an alert of Upkeep's, after 20 minutes.
+- **`metrics.textfile` is gone at once,** as the owner said: a version in which both work is one more way to keep right. An agent whose config still has it
+  doesn't start, and says why. The agent doesn't look for the file that 0.1.0 wrote: 0.1.0 removes it itself when the setting is taken out first.
+- **Ports 9138 and 9139,** as the owner wanted them among the exporters', which begin at 9100. Every number from 9100 to 9999 is taken in Prometheus's list of default
+  ports, so these are two that hardly anything uses: 9138 is a Heka exporter's, which can't be found any more, and 9139 an Azure SQL exporter's, which hasn't changed for years.
+  IANA has given them to nobody. 9100 itself is node_exporter's, which often runs on the same machine. Where something else has the port, the socket's unit takes another.
+- **Cost:** a port on each machine whose metrics somebody wants, and a process there, which starts with the first scrape and needs 3 to 5 MB.
+- **Rejected:**
+  - The server as the only target, with the agents' metrics sent to it: every alert about a machine would end when the server does, and the server could hide what
+    an agent says.
+  - A port in the agent, in `upkeep-connect` or in the server: see above.
+  - The program asks the agent over a local socket: it would be a way to root's process, for what a file does.
+  - A push to a gateway or by remote write: every machine would need an address and a credential for it, and nothing would say that a machine is gone.
+  - 503 when the program has stopped: Prometheus couldn't tell it from a machine that is off.
+  - A port under 1024, which only root can take, also while it is closed: exporters aren't looked for there, and `upkeep status` shows when another program has the port.
