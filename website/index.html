@@ -34,7 +34,7 @@ h1{font-size:clamp(28px,4vw,40px);font-weight:800;letter-spacing:-.01em}
 h2{font-size:26px;font-weight:800}
 h3{font-size:18px;font-weight:800;padding-top:8px}
 p,ul,ol{margin:0;max-width:70ch}
-ul,ol{padding-left:1.3em;display:grid;gap:4px}
+ul,ol{padding-left:1.3em;display:grid;grid-template-columns:minmax(0,1fr);gap:4px}
 section{display:grid;gap:16px;scroll-margin-top:16px;min-width:0}
 section.chapter{border-top:3px solid var(--ink);padding-top:24px;gap:18px}
 .sub{display:grid;gap:12px;scroll-margin-top:16px;min-width:0}
@@ -122,14 +122,14 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
   <h1>Upkeep</h1>
   <p class="lede">Upkeep runs the maintenance jobs you define on each Linux machine, one group member at a time, and
     doesn't let the next one start until the last has passed its checks. Patching is its first job. Nobody logs in to a
-    machine to patch it, and no agent opens a port for it: only the Upkeep server listens.</p>
+    machine to patch it, and no agent opens a port for it. The Upkeep server listens, on 8443 and 443.</p>
   <div class="cards">
-    <div><b>Status</b><span>0.1.0, the first release</span></div>
+    <div><b>Status</b><span>0.1.0</span></div>
     <div><b>Runs on</b><span>Linux with systemd: see <a href="#need">What you need</a></span></div>
     <div><b>The UI</b><span><a href="demo/">The demo</a>, with made-up history</span></div>
   </div>
-  <p class="warn">Nobody outside the project has reviewed Upkeep's security yet, and settings may change until version 1: see
-    <a href="#status">Status</a>.</p>
+  <p class="warn">This is the first release. Nobody outside the project has reviewed Upkeep's security yet, and settings may
+    change until version 1: see <a href="#status">Status</a>.</p>
 </header>
 
 <section class="chapter" id="what">
@@ -176,7 +176,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <li>Run a workflow across machines, where one machine's job starts another's.</li>
       <li>Let a fact decide anything. Only exit codes do.</li>
       <li>Start a job because something happened. Schedules and people start jobs.</li>
-      <li>Have jobs, checks or groups defined on the server. It only shows what the agents' configs say.</li>
+      <li>Have jobs, checks or groups defined on the server. It goes by what the agents' configs say.</li>
     </ul>
   </div>
 </section>
@@ -478,20 +478,22 @@ exit "$rc"</code></pre>
       <tr><td>Blocked</td><td>Is <b>blocked</b></td><td>As after Failed</td></tr>
       <tr><td>Lost</td><td>Stays as it was, but a rebuilt or restored machine that had its group's lease is <b>blocked</b></td><td>As after Failed</td></tr>
     </table></div>
+    <p>Whatever the result, once a step has exited 10 the agent is also <b>reboot pending</b> until the machine has booted.</p>
     <p>A blocked agent refuses a schedule's job that needs the lease. That isn't a failure, so the schedule goes on with the others. In a group
       their runs are Deferred, as the blocked member still has the lease.</p>
     <p>Blocked and Lost each mean something else for a run, an agent and a schedule, and each ends in its own way. An unblock of the
-      agent doesn't end the schedule's block, nor the other way round.</p>
+      agent doesn't end the schedule's block, and resuming the schedule doesn't unblock the agent.</p>
     <div class="tw"><table>
       <tr><th>What</th><th>It means</th><th>What ends it</th></tr>
       <tr><td>A run is Blocked</td><td>It may have left the machine down or half changed</td><td>Nothing. The run stays Blocked in the history, also after the <a href="#machine">unblock</a>, which is a run of its own</td></tr>
-      <tr><td>An agent is blocked</td><td>It takes no more jobs that need the lease</td><td><code>sudo upkeep unblock</code> on the machine, once for each job that blocked it</td></tr>
-      <tr><td>A schedule is blocked</td><td>Its job failed on an agent, and it starts no more runs</td><td>The job succeeds on each agent on which it failed, whoever starts it. Or somebody resumes the schedule anyway. Or it is
-        changed: to go on after a failure, to another job, or to agents without those</td></tr>
+      <tr><td>An agent is blocked</td><td>It takes no more jobs that need the lease</td><td>Look at the machine, do what is left, and run <code>sudo upkeep unblock</code> on it, once for each job that blocked it</td></tr>
+      <tr><td>A schedule is blocked</td><td>Its job failed on an agent, and it starts no more runs</td><td>The job ends as Succeeded on each agent on which it failed, whoever starts it. Nothing to do, reboot pending and
+        an unblock aren't enough: they don't say that the update is good for the next agent. Or somebody resumes the schedule anyway. Or the schedule is
+        changed: to go on after a failure, to another job, or to agents other than those</td></tr>
       <tr><td>A run is Lost</td><td>Nobody can know any more how it ended</td><td>Nothing</td></tr>
-      <tr><td>An agent is lost</td><td>It isn't connected, and not because of a reboot that may still be going on</td><td>It connects again</td></tr>
+      <tr><td>An agent is lost</td><td>It isn't connected, and not because of a reboot by Upkeep that may still be going on</td><td>It connects again. If the machine is up, <code>sudo upkeep status</code> on it says why it isn't connected</td></tr>
       <tr><td>An agent's turn in a schedule is lost</td><td>The server waits no more for the run: the agent was away for longer than its <code>boot_timeout</code>, its answer never came, its
-        run is Lost, or somebody chose to stop waiting</td><td>Nothing: the turn counts as a failure. The run may still go on on the machine, and if it succeeds, the schedule's block ends</td></tr>
+        run is Lost, or somebody chose to stop waiting</td><td>Nothing: the turn counts as a failure. The run may still go on on the machine, and if it ends as Succeeded, this agent no longer blocks the schedule</td></tr>
     </table></div>
   </div>
 </section>
@@ -552,11 +554,11 @@ exit "$rc"</code></pre>
   <p class="warn">The lease is only as good as what you give it: <code>lease: true</code> on every step that takes the
     machine down, and checks that notice when it isn't healthy. Upkeep can't prove that a machine is well. It knows what
     your checks say.</p>
-  <p id="one-at-a-time"><b>"One group member at a time"</b> goes for the steps from taking the lease until it is over, and not for whole
-    runs. A schedule starts the next member of a group once the run of the one before it has ended. But the steps before the
-    lease can run on two members at once: when their runs are started separately, by people or by two schedules, or when a
-    schedule goes on after it has given a member up as <a href="#states">lost</a>, whose run may still go on. Nothing breaks
-    then: the lease lets only one of them go.</p>
+  <p id="one-at-a-time"><b>"One group member at a time"</b> goes for the steps from taking the lease until it is over. The steps before and
+    after can run on two members at once, and so can a whole job without <code>lease: true</code>, such as a backup. That happens when
+    their runs are started separately, by people or by two schedules. One schedule starts the next member once the previous
+    one's turn has ended. But if that turn ended as <a href="#states">lost</a>, and the schedule is set to go on after a failure, the
+    previous run may still be going on. The lease keeps the two members apart then too. In a job without it, nothing does.</p>
   <p>Schedules and groups are kept apart. A mistake on the Upkeep server can start a job at a bad time. It can't
     give two members of a group the lease at once.</p>
 </section>
@@ -592,9 +594,8 @@ exit "$rc"</code></pre>
       somebody else changed the schedules in the meantime. Every change is logged with who and why. Pausing is kept
       apart: a change never resumes a paused schedule.</p>
     <p>When the job fails on an agent, the schedule stops: the agents that are left are skipped, and the schedule is
-      blocked until the job has succeeded there, or until somebody resumes it anyway. An unblock isn't enough, and neither
-      is a run with nothing to do or a reboot pending: they don't say that the update is good for the next agent.
-      <a href="#states">Results</a> has all that ends a block. An agent that isn't back from its
+      blocked until the job has succeeded there, or until somebody resumes it anyway: <a href="#states">Results</a> has all
+      that ends a block. An agent that isn't back from its
       reboot in time counts as failed. Each schedule has a switch for this. It is off by default for a job without a
       <code>lease: true</code> step, such as a backup, because one that fails shouldn't stop the others.</p>
     <p>Make them in the UI, under Schedules, once a <a href="#second-factor">second factor</a> is set up there, or with
@@ -625,14 +626,15 @@ revision 8:
       <tr><td><code>at</code> or <code>window</code></td><td>An exact time, such as <code>"02:00"</code>, or a window, such as
         <code>"22:00-02:00"</code>, in the <a href="#server-zone">Upkeep server's time zone</a></td></tr>
       <tr><td><code>at_once</code></td><td>How many agents run at once; 1 if left out. In a group, the next agent
-        waits until the run of the one before it has ended, or is <a href="#states">lost</a></td></tr>
+        waits until the previous one's turn has ended</td></tr>
       <tr><td><code>wait</code></td><td>From one agent's end to the next one's start, such as <code>10m</code></td></tr>
       <tr><td><code>stop_on_failure</code></td><td>Whether a failure stops it; left out, the server fills it in by the
         job</td></tr>
     </table></div>
     <p id="server-zone">The Upkeep server's time zone is its machine's, or <code>TZ</code> if its unit sets that. The page <em>Upkeep server</em> shows which it is. The server
-      reads it when it starts: after a change, such as with <code>timedatectl set-timezone</code>, restart the server, outside your
-      schedules' windows.</p>
+      reads it when it starts. So restart the server after a change, such as with <code>timedatectl set-timezone</code>, but only while no
+      schedule runs, and outside every window in both the old and the new zone: a schedule whose window is open in the new zone
+      starts at once, even if it has run that night.</p>
     <p>A change with a mistake is refused, and each problem is named at its schedule. What an agent will likely refuse at
       its turn is a warning, and the change is saved all the same: an agent without the job, a time outside its
       <code>remote_limit</code> by its own clock, or a <code>min_interval</code> longer than the time between two starts.
@@ -1426,7 +1428,8 @@ $ upkeepctl run ldap01.infra.example.com patch --reason "new kernel"</code></pre
       port 443. The server takes no token shorter than 32 characters, whoever made it. A sign-in is used before that file, and
       <code>UPKEEP_TOKEN_FILE</code> before both, so <b>a script should set that</b>: it then never runs as whoever signed in on the same
       account. <code>UPKEEP_SERVER</code> takes the place of the file <code>server</code>, and <code>UPKEEP_CA</code> names a
-      CA's certificate to use in place of <code>ca.pem</code>. The <code>crl.pem</code> that counts is then the one beside that certificate. A viewer can look, an operator can also run, abort and change schedules, and an admin
+      CA's certificate to use in place of <code>ca.pem</code>. Put the <code>crl.pem</code> beside that certificate too: without one there, <code>upkeepctl</code>
+      doesn't notice that the server's certificate was revoked. A viewer can look, an operator can also run, abort and change schedules, and an admin
       can also quarantine an agent.</p>
     <p>The output of every job and every agent's config are on the Upkeep server for a year, and each job's last run for longer. Of
       one agent, the server keeps 512 MiB a day, which one with <code>runs.max_output</code> as it comes doesn't reach; after that, only how its

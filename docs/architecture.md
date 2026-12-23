@@ -23,7 +23,7 @@ Upkeep knows no package manager, kernel or cluster. A job is a list of steps,
 named by whoever writes it, and each step runs a script. The agent owns the parts no script can do safely on
 its own: taking the group's lease, rebooting, and carrying on after the
 reboot. Nobody logs in to a machine to patch it, and no agent opens a port for
-it: only the Upkeep server listens.
+it. The Upkeep server listens, on 8443 and 443.
 
 ## Words
 
@@ -80,8 +80,8 @@ it: only the Upkeep server listens.
 
 ## Jobs and steps
 
-A job is defined in the agent's config. The Upkeep server gets that config to show
-it, but can't change it, and can only ask for a job by its name.
+A job is defined in the agent's config. The Upkeep server gets that config and goes
+by it, but can't change it, and can only ask for a job by its name.
 
 ```yaml
 patch:
@@ -463,7 +463,7 @@ know, which a newer version wrote: it might be a lease.
 **Facts.** A script may write `key=value` lines to the file in `$UPKEEP_FACTS`.
 Each command has a file of its own, such as `04.facts` in the run's folder.
 For example, `dnf-check` writes `updates.pending=12`, `updates.security=3` and
-`reboot.required=0`. That last one asks for no reboot: exit code 10 does.
+`reboot.required=0`. Even `reboot.required=1` asks for no reboot: exit code 10 does.
 
 - Keys match `[a-z][a-z0-9_.]{0,63}`, values are plain text of at most 256
   bytes, and a run reports at most 64 facts. A line that breaks these rules is
@@ -581,8 +581,8 @@ boot ID, whoever rebooted it.
 | Lost | Only on the Upkeep server: the run's end never came, and nobody can know it any more, as the machine was rebuilt or restored from a backup, or what the agent kept of the run is gone or damaged |
 
 Nothing takes a patch back: `undo` only runs a step of the job, when a run ends
-early. A blocked agent needs a person, and that person decides what to undo, and does by hand what the steps that didn't run would have done,
-such as an uncordon. `upkeep unblock` then runs the closing check and the
+early. A blocked agent needs a person, and that person decides what to do, and
+does by hand what the steps that didn't run would have done, such as an uncordon. `upkeep unblock` then runs the closing check and the
 shared checks, and the lease is over if they pass:
 
 - It is the closing check of the config that the agent runs with now, because the
@@ -1118,8 +1118,9 @@ revision and is logged with who, why and what changed.
 - `days`: `mon` to `sun`; left out, every day.
 - `at` (such as `"02:00"`) or `window` (such as `"22:00-02:00"`), one of them.
 - `at_once`: how many agents may run at once, 1 if left out, at most 100. Whatever it
-  says, in a group the next agent waits until the turn of the one before it has ended: otherwise the lease
-  would defer it, and a deferred agent isn't asked again in that run. An agent's group is here the one
+  says, in a group the next agent waits until the previous one's turn has ended: otherwise the lease
+  would defer it, and a deferred agent isn't asked again in that run. A lost turn has ended too, so if the
+  schedule goes on after a failure, two may run. An agent's group is here the one
   that the schedule names, or for an agent that it names by itself the one that it is in. An agent that says it is in
   a group whose members don't have it, waits for none of them, and none of them for it. Nor does an agent wait for one that only names
   it: what others say of an agent counts only if it is quarantined, or the server has nothing of its config.
