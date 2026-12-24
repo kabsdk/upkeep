@@ -536,8 +536,8 @@ app01.infra.example.com started find-updates-2
     <p>In this order, each works before the next one begins:</p>
     <ol>
       <li><a href="#install">More agents</a>, with steps 7 and 8 for each, and port 8443 open to it.</li>
-      <li><a href="#groups">Groups</a>, for machines that mustn't be down at the same time.</li>
       <li><a href="#jobs">Jobs that change something</a>, such as patching.</li>
+      <li><a href="#groups">Groups</a>, for machines that mustn't be down at the same time.</li>
       <li><a href="#sign-in">Sign-in</a>, so that people can use the page. Then take <code>first-steps</code> out of <code>people.tokens</code>, restart the server, and delete
         <code>~/.config/upkeep/token</code>, or the token stays good until its day.</li>
       <li><a href="#schedules">Schedules</a>, which start the jobs.</li>
@@ -1043,7 +1043,7 @@ echo "summary=$pending updates pending" &gt;&gt;"$UPKEEP_FACTS"</code></pre>
     <h3>A normal night</h3>
     <p>A <a href="#schedules">schedule</a> runs the job <code>patch</code> on <code>ldap01</code> and <code>ldap02</code>, one after the other. A <b>peer check</b> asks another member whether it serves, and a <b>shared check</b> asks for the service
       at the address that its clients use. In yellow is the time with the lease. A line with a dot goes through the Upkeep server, and a dashed one straight from machine to machine:</p>
-    <p class="muted swipe">It is wider than your screen: scroll it sideways.</p>
+    <p class="muted swipe">The picture is wider than your screen: scroll it sideways.</p>
 <div class="tw" tabindex="0" role="region" aria-label="A normal night, as a picture">
 <svg class="seq" role="img" width="856" height="814" viewBox="0 0 856 814">
 <title>A normal night, in the order in which it happens</title>
@@ -1111,19 +1111,19 @@ echo "summary=$pending updates pending" &gt;&gt;"$UPKEEP_FACTS"</code></pre>
 
   <div class="sub" id="failed-night">
     <h3>A failed check</h3>
-    <p>Here <code>ldap01</code> isn't well after its reboot. It keeps the lease until a person has looked at it, so nothing takes <code>ldap02</code> down. In blue is what you do:</p>
-    <p class="muted swipe">It is wider than your screen: scroll it sideways.</p>
+    <p>Here <code>ldap01</code> isn't well after its reboot. It keeps the lease until a person has looked at it, so no job gets it for <code>ldap02</code>. In blue is what you do:</p>
+    <p class="muted swipe">The picture is wider than your screen: scroll it sideways.</p>
 <div class="tw" tabindex="0" role="region" aria-label="A failed check, as a picture">
-<svg class="seq" role="img" width="856" height="779" viewBox="0 0 856 779">
+<svg class="seq" role="img" width="856" height="756" viewBox="0 0 856 756">
 <title>A night on which ldap01 fails its closing check</title>
-<desc>ldap01 has the lease, and has patched and rebooted. Its closing check fails until its retry runs out. It tells the server that patch failed, and that the agent is blocked. It keeps the lease. The schedule is blocked and skips ldap02, which stays up and serves. A person repairs ldap01 and runs sudo upkeep unblock. The closing check and the shared check pass three times in a row, and ldap01 tells ldap02 that the lease is over. The schedule is still blocked, so a person starts it by hand: the server starts patch on ldap01, which has the lease meanwhile, and succeeds. Now the schedule is no longer blocked, and the server starts patch on ldap02.</desc>
+<desc>ldap01 has the lease, and has patched and rebooted. Its closing check fails until its retry runs out. It tells the server that patch failed, and that the agent is blocked. It keeps the lease. The schedule is blocked and skips ldap02, which stays up and serves. A person repairs ldap01 and runs sudo upkeep unblock. The closing check and the shared check pass three times in a row, and ldap01 tells ldap02 that the lease is over. The schedule is still blocked, so a person starts patch on ldap01 through the server. ldap01 has the lease meanwhile, and patch succeeds. Now the block is over, and the next night is a normal one.</desc>
 <rect class="l" x="8" y="52" width="312" height="400" rx="6"/>
 <rect class="l" x="8" y="559" width="312" height="72" rx="6"/>
-<path class="c" d="M164 38V775"/>
+<path class="c" d="M164 38V752"/>
 <rect class="n" x="94" y="6" width="140" height="32" rx="5"/><text class="b" x="164" y="27" text-anchor="middle">ldap01</text>
-<path class="c" d="M504 38V775"/>
+<path class="c" d="M504 38V752"/>
 <rect class="n" x="434" y="6" width="140" height="32" rx="5"/><text class="b" x="504" y="27" text-anchor="middle">Upkeep server</text>
-<path class="c" d="M738 38V775"/>
+<path class="c" d="M738 38V752"/>
 <rect class="n" x="668" y="6" width="140" height="32" rx="5"/><text class="b" x="738" y="27" text-anchor="middle">ldap02</text>
 <text class="b" x="18" y="70">has the lease</text>
 <rect class="x" x="18" y="86" width="292" height="32" rx="5"/>
@@ -1152,7 +1152,7 @@ echo "summary=$pending updates pending" &gt;&gt;"$UPKEEP_FACTS"</code></pre>
 <text x="412" y="430" text-anchor="middle">the lease is over</text>
 <rect class="x who" x="390" y="464" width="228" height="51" rx="5"/>
 <text x="504" y="484.5" text-anchor="middle">the schedule is still blocked:</text>
-<text x="504" y="503.5" text-anchor="middle">you start it by hand</text>
+<text x="504" y="503.5" text-anchor="middle">you start patch on ldap01</text>
 <path class="m" d="M504 549H173"/>
 <path class="h" d="M164 549l9 -5v10z"/>
 <text x="412" y="541" text-anchor="middle">start patch</text>
@@ -1162,11 +1162,9 @@ echo "summary=$pending updates pending" &gt;&gt;"$UPKEEP_FACTS"</code></pre>
 <path class="m" d="M164 667H495"/>
 <path class="h" d="M504 667l-9 -5v10z"/>
 <text x="412" y="659" text-anchor="middle">patch succeeded</text>
-<rect class="x" x="390" y="685" width="228" height="32" rx="5"/>
-<text x="504" y="705.5" text-anchor="middle">the block is over</text>
-<path class="m" d="M504 751H729"/>
-<path class="h" d="M738 751l-9 -5v10z"/>
-<text x="621" y="743" text-anchor="middle">start patch</text>
+<rect class="x ok" x="390" y="685" width="228" height="51" rx="5"/>
+<text x="504" y="705.5" text-anchor="middle">the block is over: the next</text>
+<text x="504" y="724.5" text-anchor="middle">night is a normal one</text>
 </svg>
 </div>
     <p>What you do then, one command after the other, is <a href="#recover">below</a>.</p>
@@ -1187,9 +1185,9 @@ group:
     - ldap01.infra.example.com
     - ldap02.infra.example.com
   peer_check:                    <span class="c"># the other member serves</span>
-    - [/usr/bin/ldapwhoami, -x, -H, "ldaps://{peer}"]
+    - [/usr/bin/ldapsearch, -x, -LLL, -H, "ldaps://{peer}", -s, base, -b, "dc=example,dc=com", dn]
   shared_check:                  <span class="c"># so does the address that clients use</span>
-    - [/usr/bin/ldapwhoami, -x, -H, "ldaps://ldap.infra.example.com"]
+    - [/usr/bin/ldapsearch, -x, -LLL, -H, "ldaps://ldap.infra.example.com", -s, base, -b, "dc=example,dc=com", dn]
 
 jobs:
   patch:
@@ -1197,7 +1195,7 @@ jobs:
       - name: pre-check
         run: &amp;checks             <span class="c"># this member serves</span>
           - [/usr/bin/systemctl, is-active, slapd.service]
-          - [/usr/bin/ldapwhoami, -x, -H, "ldaps://ldap01.infra.example.com"]
+          - [/usr/bin/ldapsearch, -x, -LLL, -H, "ldaps://ldap01.infra.example.com", -s, base, -b, "dc=example,dc=com", dn]
         timeout: 2m
       - name: patch
         lease: true
@@ -1205,7 +1203,7 @@ jobs:
       - name: reboot
         lease: true
         reboot: if_requested
-      - name: post-check
+      - name: post-check             <span class="c"># the closing check</span>
         lease: true
         run: *checks
         timeout: 2m
@@ -1213,17 +1211,30 @@ jobs:
     <ul>
       <li><b><code>peer_check</code></b> asks each other member whether it serves, just before this one stops doing so: once it has the lease, and again before a reboot. It runs on the
         member that goes down, once for each other one, with that one's name in place of <code>{peer}</code>. A script finds the name in <code>UPKEEP_PEER</code> too.</li>
-      <li><b><code>shared_check</code></b> asks for the service at the address that its clients use. It runs after the peer checks, and again with the closing check.</li>
+      <li><b><code>shared_check</code></b> asks for the service at the address that its clients use. It runs after the peer checks, and again with the closing check. If clients know each
+        member by name, leave it out.</li>
       <li>Each is a list of commands, also if it is only one, and each command may take as long as <code>check_timeout</code>, 2 minutes by default.</li>
-      <li><b>If one fails before the first step with the lease,</b> nothing has been done yet. The run ends as Deferred, and the lease is over. If a peer check fails before the reboot, only
-        the reboot is skipped. If the shared check fails after the closing check, both are tried again, and in the end the agent is blocked.</li>
-      <li><b><code>ldapwhoami</code></b> is in the package <code>openldap-clients</code> on AlmaLinux and RHEL, and in <code>ldap-utils</code> on Debian and Ubuntu.
-        <code>check-config</code> refuses a program that isn't there.</li>
-      <li>With <code>-x</code> and no name it asks as nobody, which the LDAP server has to allow. Don't write a password here: whoever may see the agent on the page sees its commands. Each
-        member's certificate needs both names, its own and <code>ldap.infra.example.com</code>, and the machines have to trust the CA that signed it.</li>
+      <li>What follows if one fails is in the table under <a href="#steps">Jobs and steps</a>.</li>
+      <li><b><code>ldapsearch</code> reads one entry here,</b> as <code>ldapwhoami</code> also passes on a server that has lost its data. Take an entry that is always there. This doesn't prove that the
+        rest is there too, or that the members have the same data. If you have a check for that, add it.</li>
+      <li>It is in the package <code>openldap-clients</code> on AlmaLinux and RHEL, and in <code>ldap-utils</code> on Debian and Ubuntu. <code>check-config</code> refuses a program that isn't there.</li>
+      <li><b>With <code>-x</code> alone it asks as nobody.</b> If your LDAP server doesn't allow that, leave it so, and make an account that can read only this entry. Put its password into a file of
+        root's, mode 0600 and without a newline at its end, and add <code>-D, "cn=upkeep,dc=example,dc=com", -y, /etc/upkeep/ldap-check.pw</code> to each command. Never write the password into the config:
+        whoever may see the agent on the page sees its commands.</li>
+      <li>Each member's certificate needs both names, its own and <code>ldap.infra.example.com</code>, and the machines have to trust the CA that signed it.</li>
     </ul>
-    <p>The script <code>dnf-patch</code> is under <a href="#patching">Patching</a>. <code>sudo upkeep-agent check-config</code> checks the file on each member, and the group's page shows whether
-      the members' blocks agree.</p>
+    <p>The script <code>dnf-patch</code> is under <a href="#patching">Patching</a>.</p>
+    <p><b>To put it in force,</b> write the file on both members while no job runs on them. Then, on each:</p>
+<pre><code>ldap01$ sudo upkeep-agent check-config
+/etc/upkeep/agent.yaml: ok
+…
+  group   ldap: ldap01.infra.example.com, ldap02.infra.example.com; hash cf2d21eed7f2
+…
+ldap01$ sudo systemctl restart upkeep-agent</code></pre>
+    <p>The hash has to be the same on both. Until its restart an agent goes by the old file, and patches as if it were alone. Then try the lease and the checks once on each member, which patches
+      nothing: <code>sudo upkeep lease take</code>, and <code>sudo upkeep lease release</code>. <a href="#by-hand">What they print</a> is below. If the members don't agree,
+      <code>upkeepctl agents</code> and the group's page say so.</p>
+    <p>What starts <code>patch</code> every night is a <a href="#schedules">schedule</a>. The example there is that of this group.</p>
     <p class="warn">The lease is only as good as what you give it: <code>lease: true</code> on every step that takes the
       machine down, and checks that notice when it isn't healthy. Upkeep can't prove that a machine is well. It knows what
       your checks say.</p>
@@ -1261,24 +1272,30 @@ ldap01$ sudo systemctl restart slapd.service</code></pre>
 15:33:31 step post-check passed in 1m1s
 15:33:31 the lease is over, and another member can have it
 patch #2 the closing check passed, so the agent takes every job again</code></pre>
-    <p>If the machine isn't well yet, it goes on trying for as long as the closing check's <code>retry</code> says. <code>sudo upkeep abort</code> in a second terminal ends that, and the agent
-      stays blocked.</p>
-    <p><b>4. Start the schedule again.</b> It is still blocked: <code>ldap01</code> is well again, but that doesn't say that the update is good, and <code>ldap02</code> would be next. It starts nothing by
-      itself until <code>patch</code> has succeeded on <code>ldap01</code>:</p>
+    <p><b>4. Run <code>patch</code> there again.</b> The schedule is still blocked: <code>ldap01</code> is well again, but that doesn't say that the update is good, and <code>ldap02</code> would be next. It
+      starts nothing until <code>patch</code> has succeeded on <code>ldap01</code>. This starts it now, whatever the schedule's window, and may reboot the machine:</p>
 <pre><code>$ upkeepctl schedules
 revision 1, times in UTC
 ldap-nightly         patch          every day  in 01:00-05:00   blocked since run #4 (ldap01.infra.example.com: …
-$ upkeepctl schedule run ldap-nightly --reason "ldap01 is repaired"
-schedule ldap-nightly #5 started; upkeepctl schedule runs ldap-nightly shows it
-$ upkeepctl schedule runs ldap-nightly
-#5     2026-12-24 15:33:31  succeeded  by first-steps: ldap01 is repaired
-       2 of 2 agents passed
-       ldap01.infra.example.com                 succeeded      patch-3
-       ldap02.infra.example.com                 succeeded      patch-1
+…
+$ upkeepctl run ldap01.infra.example.com patch --reason "ldap01 is repaired"
+…
+15:33:31 == succeeded after 1m8s
+$ upkeepctl schedules
+revision 1, times in UTC
+ldap-nightly         patch          every day  in 01:00-05:00   next Fri 2026-12-25 01:00
 …</code></pre>
-    <p>Both have had their turn a few minutes later. <code>upkeepctl run ldap01.infra.example.com patch --reason TEXT</code> would end the block too, and leave <code>ldap02</code> to the next
-      night. A run that ends as "nothing to do" or "reboot pending" isn't a success. To let the schedule go on without one, run
-      <code>upkeepctl schedule resume ldap-nightly --anyway --reason TEXT</code>. All that ends a block is under <a href="#states">Results</a>.</p>
+    <p>The next night is a normal one, and <code>ldap02</code> gets the update then. To have it now, run <code>upkeepctl schedule run ldap-nightly --reason TEXT</code>. It starts at once too, takes
+      <code>ldap01</code> first once more, and goes on to <code>ldap02</code> after anything but a failure. So don't run it before <code>patch</code> has succeeded on <code>ldap01</code>.</p>
+    <p><b>If it goes otherwise:</b></p>
+    <ul>
+      <li><b>The closing check still fails.</b> The unblock goes on trying for as long as the check's <code>retry</code> says, or until <code>sudo upkeep abort</code> in a second terminal. Then the
+        agent stays blocked, and you can run it again whenever you like. If the check is wrong and not the machine, repair it in the config, and restart the agent before the unblock.</li>
+      <li><b>The repair takes long, or needs a reboot.</b> The agent stays blocked and keeps the lease until the unblock, also over a reboot.</li>
+      <li><b><code>patch</code> ends as Deferred on <code>ldap01</code>.</b> Then <code>ldap02</code> isn't well or doesn't answer, which the reason says: see <a href="#failures">When something
+        fails</a>. As after "nothing to do" and "reboot pending", the schedule stays blocked. All that ends a block is under <a href="#states">Results</a>.</li>
+      <li><b><code>ldap01</code> never comes back.</b> Then it has to <a href="#group-changes">leave the group</a>.</li>
+    </ul>
   </div>
 
   <div class="sub" id="by-hand">
@@ -1289,22 +1306,29 @@ $ upkeepctl schedule runs ldap-nightly
 15:36:54 it asks the other members of the group for the lease
 15:36:54 every other member says yes to the lease
 15:36:54 the peer check of ldap02.infra.example.com: command 01, …
-  anonymous
-15:36:54 the shared check: command 02, /usr/bin/ldapwhoami -x -H ldaps://ldap.infra.example.com
-  anonymous
+  dn: dc=example,dc=com
+15:36:54 the shared check: command 02, /usr/bin/ldapsearch -x -LLL -H ldaps://ldap.infra.example.com …
+  dn: dc=example,dc=com
 lease #1 the machine has the lease, and no other member goes down for a job until it is over. …</code></pre>
-    <p>Until you give it back, no job takes another member down. A run there ends as Deferred, and says who has the lease and why:</p>
+    <p>Until you give it back, no other member gets the lease. A job there that needs it ends as Deferred, and says who has it and why:</p>
 <pre><code>$ upkeepctl run ldap02.infra.example.com patch --reason "while ldap01 is worked on"
 …
 15:36:55 == deferred after 0s: step patch needs the lease, and ldap01.infra.example.com has it since 2026-12-24 15:36:54 …</code></pre>
-    <p>Give it back when the machine is well again. The shared checks run first, and it keeps the lease if one fails:</p>
-<pre><code>ldap01$ sudo upkeep lease release
+    <p>That holds back only Upkeep's jobs that need the lease. Whoever wants to work on <code>ldap02</code> by hand has to take the lease too.</p>
+    <p><b>Before you give it back, see for yourself that this machine is well,</b> with the checks of its job. The release runs only the shared checks, which <code>ldap02</code> may be holding up
+      alone:</p>
+<pre><code>ldap01$ systemctl is-active slapd.service
+active
+ldap01$ ldapsearch -x -LLL -H ldaps://ldap01.infra.example.com -s base -b dc=example,dc=com dn
+dn: dc=example,dc=com
+
+ldap01$ sudo upkeep lease release
 15:36:55 lease #2 started, to end the lease that the machine has for work by hand, asked for by root
-15:36:55 the shared check: command 01, /usr/bin/ldapwhoami -x -H ldaps://ldap.infra.example.com
-  anonymous
+15:36:55 the shared check: command 01, /usr/bin/ldapsearch -x -LLL -H ldaps://ldap.infra.example.com …
+  dn: dc=example,dc=com
 lease #2 the lease is over, and another member can have it</code></pre>
+    <p>If a shared check fails, this machine keeps the lease.</p>
     <ul>
-      <li><b>Your own checks come first.</b> The release looks at the service as clients see it, which <code>ldap02</code> may be holding up alone. It doesn't look at this machine.</li>
       <li><b>If you reboot the machine meanwhile,</b> wait until <code>sudo upkeep lease</code> says that it has the lease again.</li>
       <li><b>If a job blocked the agent as well,</b> run <code>sudo upkeep unblock</code> first.</li>
     </ul>
@@ -1316,13 +1340,15 @@ lease #2 the lease is over, and another member can have it</code></pre>
       <li><b>The lease is every other member's yes.</b> A member says yes only if it neither has the lease nor wants it, and
         it first writes down whom it says yes to. So every member has to answer. If one is off, nobody goes down, because
         one is down already.</li>
-      <li><b>Only the machine that has it can end it,</b> after its closing check has passed. No other machine can, nor the
+      <li><b>Only the machine that has it can end it,</b> after its closing check has passed, or when root on it gives it back. No other machine can, nor the
         Upkeep server, nor a timer. So a machine that is down or blocked holds up its group until somebody has looked at
         it.</li>
       <li><b>The Upkeep server can't forge a yes.</b> Lease messages travel over the streams already open, signed by their sender, and the server passes them on. Agents never connect to
         each other: only your peer checks do.</li>
       <li><b>Members must agree.</b> Every lease message has a hash of the group block. If one member's block differs, no
-        member gets the lease until they agree again.</li>
+        member gets the lease until they agree again: write the same block on every member, compare the hash that <code>check-config</code> prints, and restart each agent whose
+        <code>upkeep status</code> has a line <code>Changed:</code>. An agent that says it is in the group, but that no member names, gets no lease either. Name it on every member, or take the
+        block out of its config.</li>
     </ul>
     <p id="one-at-a-time"><b>"One group member at a time"</b> goes for the steps from taking the lease until it is over. The steps before and
       after can run on two members at once, and so can a whole job without <code>lease: true</code>, such as a backup. That happens when
@@ -1352,6 +1378,7 @@ lease #2 the lease is over, and another member can have it</code></pre>
 
   <div class="sub" id="group-changes">
     <h3>Changing a group</h3>
+    <p>A change counts once every member has its new file and its agent has <a href="#group-config">restarted</a>.</p>
     <ul>
       <li><b>Put a machine in a group while no job runs on it.</b> If a run began with a job that had no closing check, it is
         deferred before its first command with the lease. If the machine is down for it already, the agent is blocked at the
@@ -1365,7 +1392,8 @@ lease #2 the lease is over, and another member can have it</code></pre>
         the whole group block out of the one that is left, and put it back when the other is there again. If it had the
         lease, first run <code>sudo upkeep lease forget NAME</code> on every member that is left: it may be down in the
         middle of its run, so <code>upkeep-agent check-config</code> refuses a config without it until then, and an agent
-        that has one anyway runs no job that needs the lease.</li>
+        that has one anyway runs no job that needs the lease. A schedule on <code>group:ldap</code> would then run on nobody: give it the
+        machine that is left, which also ends a block of that schedule by the lost one. The rest is under <a href="#retire">Retiring a machine</a>.</li>
     </ul>
   </div>
 
@@ -1374,7 +1402,7 @@ lease #2 the lease is over, and another member can have it</code></pre>
     <ul>
       <li><b>A machine may lose its files.</b> If one is rebuilt or restored from a backup while it has the lease, the others
         still know, and say yes to nobody. It hears of it within minutes after it is back, and is blocked until somebody has
-        looked at it and run <code>upkeep unblock</code>.</li>
+        looked at it and run <code>upkeep unblock</code>. If root had taken the lease by hand, it isn't blocked, and keeps the lease until <code>upkeep lease release</code>.</li>
       <li><b>The clock of a restored machine has to be right when it boots.</b> If an old backup is restored and the clock is
         behind, the boot can look like the agent's own reboot. If a member doesn't answer then, the run goes on after a minute,
         and two members may be down.</li>
@@ -1562,7 +1590,7 @@ $ upkeepctl runs ldap01.infra.example.com --job patch --result failed,blocked \
       <tr><td><code>upkeep unblock</code></td><td>Runs the closing check of the job that blocked the agent, and unblocks it if that passes. It tries for as long as the check's <code>retry</code> says: <code>upkeep abort</code> stops it</td></tr>
       <tr><td><code>upkeep status</code></td><td>What is running, why it doesn't get on if it doesn't, whether the agent is blocked and why, whether it is connected to the Upkeep server, whether the machine still needs a reboot, and how each job ended last</td></tr>
       <tr><td><code>upkeep lease</code></td><td>Whether this machine has its <a href="#lease-rules">group's lease</a>, since when and for what, and which other member may have it</td></tr>
-      <tr><td><code>upkeep lease take</code>, <code>release</code></td><td>Takes the lease before you work on the machine by hand, and gives it back afterwards. Giving it back runs the shared checks, which another member may answer, and no closing check: see for yourself that this machine is well</td></tr>
+      <tr><td><code>upkeep lease take</code>, <code>release</code></td><td>Takes the lease before you <a href="#by-hand">work on the machine by hand</a>, and gives it back afterwards</td></tr>
       <tr><td><code>upkeep lease forget NAME</code></td><td>Forgets the lease of a member that is gone for good, which this machine said yes to</td></tr>
     </table></div>
 <pre><code>$ sudo upkeep run patch
@@ -1961,7 +1989,7 @@ IPAddressAllow=localhost 192.0.2.10</code></pre>
       <tr><td><code>UpkeepAgentStopped</code></td><td>The agent has stopped writing its metrics for more than 5 minutes</td><td><code>systemctl status upkeep-agent</code></td></tr>
       <tr><td><code>UpkeepStepStuck</code></td><td>A step has run 30 minutes longer than its <code>timeout</code> and <code>retry</code> allow</td><td><code>sudo upkeep status</code></td></tr>
       <tr><td><code>UpkeepBlocked</code></td><td>The agent is blocked. This stays for 3 days when the machine says nothing any more, as it may be down, or for an hour after you took it out of Prometheus's targets</td><td><code>sudo upkeep status</code> says by which run, and why. Look at the machine, do what is left, then <code>sudo upkeep unblock</code>: <a href="#recover">step by step</a></td></tr>
-      <tr><td><code>UpkeepScheduleBlocked</code></td><td>A schedule's job failed on an agent, so the schedule starts no run. One alert for each agent. It stays as <code>UpkeepBlocked</code> does when the server says nothing any more</td><td><code>upkeepctl schedules</code> says in which run, and why. Repair, then run the job on that agent, or <code>upkeepctl schedule resume NAME --anyway --reason TEXT</code></td></tr>
+      <tr><td><code>UpkeepScheduleBlocked</code></td><td>A schedule's job failed on an agent, so the schedule starts no run. One alert for each agent. It stays as <code>UpkeepBlocked</code> does when the server says nothing any more</td><td><code>upkeepctl schedules</code> says in which run, and why. Repair, then run the job on that agent, or <code>upkeepctl schedule resume NAME --anyway --reason TEXT</code>: <a href="#recover">step by step</a></td></tr>
       <tr><td><code>UpkeepNoSuccess</code></td><td>A job hasn't succeeded or had nothing to do for 14 days. A run that waits for a reboot doesn't count, nor does an unblock</td><td>Its last run, in <code>sudo upkeep status</code>. The next success ends the alert</td></tr>
       <tr><td><code>UpkeepMembersDisagree</code></td><td>A group's members have had different group blocks for 15 minutes</td><td>No member goes down. The alert names each member and its hash. <code>sudo upkeep status</code> says when an agent doesn't use its new config yet</td></tr>
       <tr><td><code>UpkeepLeaseHeldLong</code></td><td>A member has had the lease for 4 hours</td><td>If root took it: <code>sudo upkeep lease release</code> once the machine is well</td></tr>
@@ -2165,6 +2193,9 @@ $ sudo tee /etc/upkeep/sign-in.secret &gt;/dev/null</code></pre>
   <p>What each alert means is under <a href="#metrics">Metrics and alerts</a>, what a result means and what ends a block under <a href="#results">Results</a>, and the commands under
     <a href="#machine">On the machine</a>.</p>
   <ul>
+    <li><b>An agent is blocked, because its closing check failed.</b> The machine may be down or half changed. In a group it keeps the lease, so no job
+      gets it for another member. <code>sudo upkeep status</code> on it says what failed. <a href="#recover">From a failure back to normal</a> has every command
+      from there on.</li>
     <li><b>The Upkeep server is down.</b> Nothing new starts. A running job finishes, a rebooted agent carries on by
       itself, and output is kept until the server is back. Nobody gets a lease until then. If its machine is lost, install
       another one and <a href="#backup">restore the backup</a>.</li>

@@ -1,7 +1,6 @@
 package server
 
 import (
-	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -22,16 +21,6 @@ func TestGuideFailedNight(t *testing.T) {
 		f := newFleet() // of its group lb, a is ldap01 and b is ldap02
 		w := newSched(t, f, NewMemoryStore())
 		w.put("kabs", Schedule{Name: "ldap", Job: "patch", Targets: []string{"group:lb"}, At: "02:00"})
-		ends := func(agent, run, result, says string) {
-			t.Helper()
-			f.end(t, agent, run, result)
-			got = append(got, "ldap01 > Upkeep server: patch "+says)
-		}
-		starts := func(states, member string) {
-			t.Helper()
-			w.expect("ldap", w.status("ldap").Runs, states)
-			got = append(got, "Upkeep server > "+member+": start patch")
-		}
 		blocked := func(is bool, says string) {
 			t.Helper()
 			if w.status("ldap").Blocked != nil != is {
@@ -41,7 +30,8 @@ func TestGuideFailedNight(t *testing.T) {
 		}
 		time.Sleep(2 * time.Hour)
 		w.expect("ldap", 1, "a running, b waiting")
-		ends("a.example.com", "patch-1", "blocked", "failed: blocked")
+		f.end(t, "a.example.com", "patch-1", "blocked")
+		got = append(got, "ldap01 > Upkeep server: patch failed: blocked")
 		w.expect("ldap", 1, "a blocked, b skipped")
 		blocked(true, "the schedule is blocked, and skips ldap02")
 		time.Sleep(24 * time.Hour)
@@ -50,18 +40,17 @@ func TestGuideFailedNight(t *testing.T) {
 			t.Errorf("a blocked schedule started: %d runs", n)
 		}
 		got = append(got, "ldap02: stays up, and serves")
-		blocked(true, "the schedule is still blocked: you start it by hand")
-		if _, err := w.s.runNow("ldap", "kabs", "ldap01 is repaired"); err != nil {
-			t.Fatal(err)
-		}
-		synctest.Wait()
-		starts("a running, b waiting", "ldap01")
-		ends("a.example.com", "patch-2", "succeeded", "succeeded")
+		blocked(true, "the schedule is still blocked: you start patch on ldap01")
+		got = append(got, "Upkeep server > ldap01: start patch", "ldap01 > Upkeep server: patch succeeded") // by hand, and not by the schedule
 		w.s.succeeded("a.example.com", "patch", "patch-2", true)
-		blocked(false, "the block is over")
-		starts("a succeeded, b running", "ldap02")
+		blocked(false, "the block is over: the next night is a normal one")
+		if len(f.running()) > 0 {
+			t.Error("the schedule starts something before the next night")
+		}
+		time.Sleep(24 * time.Hour)
+		w.expect("ldap", 2, "a running, b waiting")
+		f.end(t, "a.example.com", "patch-2", "nothing to do") // the fleet didn't count the one by hand
+		w.expect("ldap", 2, "a nothing to do, b running")
 	})
-	if !slices.Equal(got, want) {
-		t.Errorf("it goes\n%s\n\nand the picture says\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
-	}
+	guidetest.Same(t, got, want)
 }
