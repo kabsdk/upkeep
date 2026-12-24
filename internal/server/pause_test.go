@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -451,6 +452,21 @@ func TestPauseSkipAndRunOnTheAPI(t *testing.T) {
 		t.Error(got)
 	}
 
+	first := func(from, want string) {
+		t.Helper()
+		if got := answerOf[FirstAnswer](pp, "/schedules/n/first?from="+url.QueryEscape(from)); got.From != ms(from) || got.First != ms(want) || got.TimeZone == "" {
+			t.Errorf("from %s: %+v", from, got)
+		}
+	}
+	first("2027-01-15 01:59", "2027-01-16 02:00") // the one at two is skipped
+	first("2027-01-16 02:00", "2027-01-16 02:00")
+	first("2027-01-16 02:01", "2027-01-17 02:00")
+	if resp, body := pp.get("GET", "/api/v1/schedules/n/first?from=2027-01-15", viewerToken); resp.StatusCode != 400 || !strings.Contains(body, "from: 2027-01-15 isn't a time such as") {
+		t.Errorf("%d %s", resp.StatusCode, body)
+	}
+	if resp, body := pp.get("GET", "/api/v1/schedules/none/first?from=2027-01-16+02:00", viewerToken); resp.StatusCode != 404 {
+		t.Errorf("%d %s", resp.StatusCode, body)
+	}
 	post("/schedules/n/run", `{"reason":"x","at":"2027-01-15 1:55"}`, 400, "at: 2027-01-15 1:55 isn't a time such as 2027-01-16 01:40")
 	post("/schedules/n/run", `{"reason":"x","at":"2027-01-15 23:00"}`, 202, fmt.Sprintf(`{"start":%d}`, ms("2027-01-15 23:00")))
 	post("/schedules/m/run", `{"reason":"x","at":"2027-01-16 02:00"}`, 202, `"start"`)
@@ -461,6 +477,9 @@ func TestPauseSkipAndRunOnTheAPI(t *testing.T) {
 	pp.wait(time.Minute)
 	post("/schedules/n/pause", `{"reason":"x"}`, 200, "") // so it isn't made either
 	coming("n Fri 02:00, paused", "m Fri 02:30", "n Fri 23:00, paused, ci")
+	if st := answerOf[SchedulesAnswer](pp, "/schedules").Status[0]; st.Once == nil || st.OnceOff != "paused" {
+		t.Errorf("%+v, off %q", st.Once, st.OnceOff)
+	}
 	if got := next("b.example.com"); got != "n paused; " {
 		t.Error(got)
 	}

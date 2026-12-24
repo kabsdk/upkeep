@@ -79,6 +79,7 @@ func TestPauseSkipAndRunAt(t *testing.T) {
 		{"older: schedule skip n", next, 1, "", "upkeepctl: the Upkeep server is older than this upkeepctl and doesn't know schedule skip: update the server\n"},
 		{"schedules", next + "," + skipped + "," + once, 0, "", "Sat 2000-01-01 03:00 skipped, by ann: a release; runs once on Sun 2000-01-02 00:00, for bob: new disks; next Sat 2000-01-01 03:00\n"},
 		{"schedules", next + `,"paused":{"at":1,"by":"ann","reason":"a release","until":946713600000}`, 0, "", "paused by ann until Sat 2000-01-01 09:00: a release; next Sat 2000-01-01 03:00\n"},
+		{"schedules", once + `,"once_off":"blocked"`, 0, "", "doesn't run on Sun 2000-01-02 00:00, as bob asked, because it was blocked after that\n"},
 		{"schedules", next + `,"paused":{"at":1,"by":"ann","reason":"a release"}`, 0, "", "paused by ann: a release\n"},
 	} {
 		args := strings.Fields(c.args)

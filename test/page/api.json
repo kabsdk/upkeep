@@ -531,6 +531,7 @@
       "reason": "string",
       "start": "int"
      },
+     "once_off?": "string",
      "paused?": {
       "at": "int",
       "by": "string",
@@ -599,6 +600,11 @@
      "usually?": "int"
     }
    ],
+   "time_zone": "string"
+  },
+  "/schedules/{name}/first": {
+   "first?": "int",
+   "from": "int",
    "time_zone": "string"
   },
   "/schedules/{name}/now": {
@@ -836,6 +842,7 @@
   "GET /schedules": "viewer",
   "GET /schedules/changes": "viewer",
   "GET /schedules/coming": "viewer",
+  "GET /schedules/{name}/first": "viewer",
   "GET /schedules/{name}/now": "viewer",
   "GET /schedules/{name}/runs": "viewer",
   "GET /schedules/{name}/runs/{n}": "viewer",

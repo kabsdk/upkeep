@@ -41,6 +41,15 @@
   <form id="mform">
     <h2 id="m-title"></h2>
     <div id="m-body"></div>
+    <div id="m-when" hidden>
+      <label for="m-pick" id="m-pick-l"></label>
+      <select id="m-pick" class="f"></select>
+      <div id="m-own" hidden>
+        <label for="m-time" id="m-time-l"></label>
+        <input type="datetime-local" id="m-time" class="f">
+      </div>
+      <p class="mu" id="m-says" role="status"></p>
+    </div>
     <div id="m-why">
       <label for="m-reason">Reason</label>
       <input type="text" id="m-reason" class="f" maxlength="1000" autocomplete="off">

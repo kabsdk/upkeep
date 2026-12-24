@@ -67,6 +67,11 @@ type (
 		// Since when, in Unix milliseconds, the server has all entries of a kind, for the kinds of which it dropped older ones.
 		KeptFrom map[string]int64 `json:"kept_from,omitempty"`
 	}
+	FirstAnswer struct {
+		TimeZone string `json:"time_zone"`
+		From     int64  `json:"from"`            // the time that was asked for, in Unix milliseconds
+		First    int64  `json:"first,omitempty"` // the schedule's first start from then on
+	}
 	SchedulesAnswer struct {
 		Revision  int64            `json:"revision"`
 		TimeZone  string           `json:"time_zone"`

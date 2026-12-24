@@ -26,6 +26,7 @@ import (
 //	GET  /api/v1/schedules/coming                    the starts of the next seven days, and which are likely to be in each other's way
 //	GET  /api/v1/schedules/changes                   who changed the schedules, when, why and what, the latest first
 //	GET  /api/v1/schedules/{name}/now                what a run would do if it started now, for each agent, and why
+//	GET  /api/v1/schedules/{name}/first?from=…       which time 2026-12-30 08:00 is, by the server's clock, and its first start from then on
 //	GET  /api/v1/schedules/{name}/runs               a schedule's runs, the latest first, with each agent's turn
 //	GET  /api/v1/schedules/{name}/runs/{n}           one of them, and beside it the agents' runs, with their steps
 //	POST /api/v1/schedules/{name}/run                start a run now: {"reason": "..."}, or once at a time that at names, by the
@@ -57,6 +58,7 @@ func (s *Server) handleSchedules(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/schedules/coming", s.allow("viewer", s.apiComing))
 	mux.HandleFunc("GET /api/v1/schedules/changes", s.allow("viewer", s.apiChanges))
 	mux.HandleFunc("GET /api/v1/schedules/{name}/now", s.allow("viewer", s.apiNow))
+	mux.HandleFunc("GET /api/v1/schedules/{name}/first", s.allow("viewer", s.apiFirst))
 	mux.HandleFunc("GET /api/v1/schedules/{name}/runs", s.allow("viewer", s.apiSchedRuns))
 	mux.HandleFunc("GET /api/v1/schedules/{name}/runs/{n}", s.allow("viewer", s.apiSchedRun))
 	mux.HandleFunc("POST /api/v1/schedules/{name}/run", s.allow("operator", s.apiRunNow))
@@ -443,6 +445,25 @@ func (s *Server) apiRunNow(w http.ResponseWriter, r *http.Request, who caller) {
 		return
 	}
 	reply(w, http.StatusCreated, map[string]int64{"run": run.N})
+}
+
+// apiFirst is for whoever is about to pause a schedule until a time, or to ask for a run at one.
+func (s *Server) apiFirst(w http.ResponseWriter, r *http.Request, _ caller) {
+	from, err := s.sched.ahead(r.URL.Query().Get("from"))
+	if err != nil {
+		fail(w, http.StatusBadRequest, "from: "+err.Error())
+		return
+	}
+	first, err := s.sched.firstFrom(r.PathValue("name"), from)
+	if err != nil {
+		schedFail(w, r.PathValue("name"), err)
+		return
+	}
+	answer := FirstAnswer{TimeZone: s.zone, From: from}
+	if !first.IsZero() {
+		answer.First = first.UnixMilli()
+	}
+	reply(w, http.StatusOK, answer)
 }
 
 // apiStart does something with one start of a schedule, which the request names: the page and its reader may be behind.

@@ -72,7 +72,11 @@ func (c *client) schedules(stdout io.Writer) error {
 				now = append(now, fmt.Sprintf("%s skipped, by %s: %s", on(x.Start), x.By, x.Reason))
 			}
 			if o := st.Once; o != nil {
-				now = append(now, fmt.Sprintf("runs once on %s, for %s: %s", on(o.Start), o.By, o.Reason))
+				once := fmt.Sprintf("runs once on %s, for %s: %s", on(o.Start), o.By, o.Reason)
+				if st.OnceOff != "" {
+					once = fmt.Sprintf("doesn't run on %s, as %s asked, because it was %s after that", on(o.Start), o.By, st.OnceOff)
+				}
+				now = append(now, once)
 			}
 			if st.Next != 0 && (st.Paused == nil || st.Paused.Until != 0) && st.Blocked == nil {
 				now = append(now, "next "+on(st.Next))

@@ -36,6 +36,7 @@ var endpoints = map[string]string{
 	"GET /api/v1/schedules/coming":                        "viewer",
 	"GET /api/v1/schedules/changes":                       "viewer",
 	"GET /api/v1/schedules/{name}/now":                    "viewer",
+	"GET /api/v1/schedules/{name}/first":                  "viewer",
 	"GET /api/v1/schedules/{name}/runs":                   "viewer",
 	"GET /api/v1/schedules/{name}/runs/{n}":               "viewer",
 	"POST /api/v1/schedules/{name}/run":                   "operator",

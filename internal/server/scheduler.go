@@ -476,12 +476,35 @@ func (s *scheduler) will(sc Schedule) time.Time {
 		return t
 	}
 	if p := st.Paused; p.covers(t) && p.Until != 0 {
-		t, _ = sc.next(time.UnixMilli(p.Until).Add(-time.Second), s.loc)
+		return s.first(sc, p.Until)
 	}
 	if st.skips(t) {
 		t, _ = sc.next(t, s.loc)
 	}
 	return t
+}
+
+// first is the schedule's first start from then on, and not one that is skipped. Called with s.mu held.
+func (s *scheduler) first(sc Schedule, from int64) time.Time {
+	t, _ := sc.next(time.UnixMilli(from).Add(-time.Second), s.loc)
+	if s.state(sc.Name).skips(t) {
+		t, _ = sc.next(t, s.loc)
+	}
+	return t
+}
+
+// firstFrom is first of a schedule by its name.
+func (s *scheduler) firstFrom(name string, from int64) (time.Time, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ctx == nil {
+		return time.Time{}, errNotStarted
+	}
+	sc, err := s.schedule(name)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return s.first(sc, from), nil
 }
 
 // after is a schedule's first start after t that it hasn't made yet: the clock may have gone back to before one that it has.
@@ -1207,8 +1230,13 @@ func (s *scheduler) try(in []Schedule, name string) Trial {
 	}
 	agents, _ := k.agents(sc)
 	for _, a := range agents {
-		if is, who := s.f.heldOf(a).word(); is != "" {
-			t.Warnings = append(t.Warnings, fmt.Sprintf("%s is %s, by %s, and is skipped until somebody ends that", a, is, who.By))
+		h := s.f.heldOf(a)
+		if is, who := h.word(); is != "" {
+			until := "somebody ends that"
+			if h.Quarantined == nil && h.Paused != nil && h.Paused.Until != 0 {
+				until = s.when(h.Paused.Until)
+			}
+			t.Warnings = append(t.Warnings, fmt.Sprintf("%s is %s, by %s, and is skipped until %s", a, is, who.By, until))
 		}
 	}
 	if s.unskips(&state, sc, now) {
@@ -1580,8 +1608,10 @@ type ScheduleStatus struct {
 	Next int64 `json:"next,omitempty"`
 	// The start that a person had it skip: one that is still to come, or its last one.
 	Skipped *Planned `json:"skipped,omitempty"`
-	Once    *Planned `json:"once,omitempty"`  // the run that a person asked for at a time of their own
-	Going   int64    `json:"going,omitempty"` // the number of its run that goes on
+	Once    *Planned `json:"once,omitempty"` // the run that a person asked for at a time of their own
+	// Why Once won't be made, as things are now: the schedule was paused or blocked after that.
+	OnceOff string `json:"once_off,omitempty"`
+	Going   int64  `json:"going,omitempty"` // the number of its run that goes on
 	// Since when that goes on.
 	GoingSince int64 `json:"going_since,omitempty"`
 	Runs       int64 `json:"runs"` // the number of its last run
@@ -1589,8 +1619,7 @@ type ScheduleStatus struct {
 	// Its latest run that has ended, as the API gives it.
 	Last *LastSchedRun `json:"last,omitempty"`
 
-	from    time.Time // its next start whatever is in its way
-	onceOff string    // what is in the way of Once
+	from time.Time // its next start whatever is in its way
 }
 
 // LastSchedRun is how a schedule's latest run ended.
@@ -1627,7 +1656,7 @@ func (s *scheduler) status() (Document, []ScheduleStatus) {
 	for _, sc := range s.doc.Schedules {
 		st := s.state(sc.Name)
 		// A pause and a missed start are replaced, never written into; a block is, so the caller has a copy.
-		v := ScheduleStatus{Name: sc.Name, Paused: st.Paused, Missed: st.Missed, Once: st.Once, onceOff: st.stopsOnce(), Runs: st.Runs, LastStart: st.LastStart, from: s.next[sc.Name]}
+		v := ScheduleStatus{Name: sc.Name, Paused: st.Paused, Missed: st.Missed, Once: st.Once, OnceOff: st.stopsOnce(), Runs: st.Runs, LastStart: st.LastStart, from: s.next[sc.Name]}
 		if x := st.Skipped; x != nil && x.Start > st.LastStart {
 			v.Skipped = x
 		}
@@ -1697,10 +1726,7 @@ func (s *scheduler) nextRuns() map[string][]NextRun {
 			t, p := s.will(sc), s.f.heldOf(a).Paused
 			if is == "paused" && p.Until != 0 { // until then the schedule skips it, also in a run that goes on
 				if is, n.Waits = "", 0; p.covers(t) {
-					t, _ = sc.next(time.UnixMilli(p.Until).Add(-time.Second), s.loc)
-				}
-				if st.skips(t) {
-					t, _ = sc.next(t, s.loc)
+					t = s.first(sc, p.Until)
 				}
 			}
 			once := st != nil && st.Once != nil && st.stopsOnce() == "" && !p.covers(time.UnixMilli(st.Once.Start))
