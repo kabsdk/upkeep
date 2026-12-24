@@ -1452,7 +1452,7 @@ lease #4 the lease is over, and another member can have it</code></pre>
       members check on each other, and when each took the lease. If the members' configs differ, both pages say so, and the group's page says who says what.</p>
     <p><b><a href="demo/#/schedules">Schedules</a></b> has how each schedule ended last and when it is next, what is <em>Coming up</em>, and who changed what.
       <a href="demo/#/schedules/lb-ldap">A schedule's page</a> has how its last runs went on each agent, and each leads to the agent's run, or to why it had none. The number above them opens <a href="demo/#/schedules/apps/runs/11">that night</a>: who had which turn, how long each step took, and a log of it all. While it goes on, you can stop it
-      there. <em>Run now…</em> says first on which agents it would run, and why not on the others. <a href="#schedules">More on schedules</a> is below.</p>
+      there. <em>Run now…</em> says first on which agents it would run, and why not on the others. <a href="#pause-until">Pauses and single starts</a> are below.</p>
     <p><b><a href="demo/#/activity">Activity</a></b> has what happened on all agents, and who did it, with the reason that they gave. Choose <a href="demo/#/activity?kind=person"><em>People</em></a>, <em>Runs</em>, <em>Connections</em> or <em>Alerts</em>, and a
       result, or type a person, a job or a text. <em>Up to</em> takes you back to a day.</p>
     <p><b><a href="demo/#/server">The Upkeep server</a></b>, behind <em>Server up</em> at the bottom left, has its certificates and its time zone, and how many agents have which version, so that after an upgrade nobody is left
@@ -1485,7 +1485,7 @@ lease #4 the lease is over, and another member can have it</code></pre>
       <tr><td><b>Running</b></td><td>A job runs on it</td><td>Nothing</td></tr>
       <tr><td><b>Certificate expires</b></td><td>One of its certificates ends within 30 days, or has ended</td><td>Run <a href="#three-steps">the three steps</a> for it</td></tr>
       <tr><td><b>Reboot pending</b></td><td>A step asked for a reboot that hasn't happened</td><td>The job's next run may do it: <a href="#reboots">Reboots</a></td></tr>
-      <tr><td><b>Paused</b></td><td>Every schedule skips it</td><td>Resume it when that is over</td></tr>
+      <tr><td><b>Paused</b></td><td>Every schedule skips it</td><td>Resume it when that is over, unless its pause has an end</td></tr>
       <tr><td><b>State unknown</b></td><td>The server doesn't know what the agent says of itself, as from an agent older than the server. The agent may be blocked</td><td>Run <code>sudo upkeep status</code> on it, and upgrade an older agent</td></tr>
       <tr><td><b>Runs unknown</b></td><td>The server can't read the agent's runs, and the server's journal says why</td><td>If the database is damaged, <a href="#restore">put the last copy back</a>. If the disk is full or can't be read, repair
         that and <a href="#apply-server">restart the server</a></td></tr>
@@ -1520,6 +1520,20 @@ lease #4 the lease is over, and another member can have it</code></pre>
     <p>Schedules are one document in the Upkeep server's database, with a revision number. Change them on the page, or with <code>upkeepctl</code>, which gets a copy and sends it back. A change shows what is
       different, and is refused if somebody else changed the same schedule in the meantime, or with <code>upkeepctl</code> any of them. Every change is logged with who and why. Pausing is kept
       apart: a change never resumes a paused schedule.</p>
+    <p id="pause-until"><b>To have a schedule start less often than it says, or once more,</b> use one of these. Each asks for a reason:</p>
+    <div class="tw wrap"><table>
+      <tr><th>You want</th><th>On its page</th><th>With <code>upkeepctl schedule</code></th></tr>
+      <tr><td>No start for some days</td><td><em>Pause</em>, and choose <em>Until</em>. Without an end it stays paused until somebody resumes it</td><td><code>pause NAME --until "2026-12-30 08:00"</code></td></tr>
+      <tr><td>The next start left out</td><td><em>Skip next…</em>, and <em>Undo</em> until its time</td><td><code>skip NAME</code>, also with <code>--undo</code></td></tr>
+      <tr><td>One start at a time of your own</td><td><em>Run now…</em>, and choose <em>Once, at another time…</em>. <em>Take back</em> until then</td><td><code>run NAME --at "2026-12-30 23:00"</code>, also with <code>--cancel</code></td></tr>
+    </table></div>
+    <ul>
+      <li><b>Times are by the server's clock,</b> also where the page shows yours beside it.</li>
+      <li><b>A pause that ends makes nothing up.</b> The first start is the one at its end or after it. A schedule that a failure has blocked stays blocked.</li>
+      <li><b>A run at a time of your own starts outside the days and the window,</b> and also while the schedule is paused or blocked, as <em>Run now…</em> does. But it isn't made if somebody
+        pauses the schedule or a failure blocks it after you asked, if a run of the schedule still goes on, or if the server is down then. <em>Activity</em> says so.</li>
+      <li><b>An agent's pause</b> can have an end too: from then on the schedules have it again.</li>
+    </ul>
     <p>When the job fails on an agent, the schedule stops: the agents that are left are skipped, and the schedule is
       blocked until the job has succeeded there, or until somebody resumes it anyway: <a href="#states">Results</a> has all
       that ends a block. An agent that isn't back from its
@@ -1605,14 +1619,15 @@ revision 8:
       <tr><td><code>upkeepctl schedules coming</code></td><td>What starts in the next seven days, and what may be in its way: a window that is likely too short, or another
         schedule on the same agents or groups</td></tr>
       <tr><td><code>upkeepctl schedule now NAME</code></td><td>On which agents a run would do its job now, on which only the steps before the lease, and why not on the others</td></tr>
-      <tr><td><code>upkeepctl schedule run NAME</code></td><td>Starts a run now, outside its days and window, also while
+      <tr><td><code>upkeepctl schedule run NAME</code></td><td>Starts a run now, or once <a href="#pause-until"><code>--at</code> a time</a>, outside its days and window, also while
         it is paused or blocked</td></tr>
+      <tr><td><code>upkeepctl schedule skip NAME</code></td><td>Leaves out its next start, or with <code>--undo</code> makes it after all</td></tr>
       <tr><td><code>upkeepctl schedule stop NAME RUN</code></td><td>The agents that run finish, and no other starts</td></tr>
       <tr><td><code>upkeepctl schedule stop-waiting NAME RUN</code></td><td>Of a run that is stopped: the server waits no more for
         the agents that still run, and each counts as lost</td></tr>
-      <tr><td><code>upkeepctl schedule pause NAME</code>, <code>resume</code></td><td>Pauses it, or ends the pause</td></tr>
+      <tr><td><code>upkeepctl schedule pause NAME</code>, <code>resume</code></td><td>Pauses it, also <code>--until</code> a time, or ends the pause</td></tr>
       <tr><td><code>upkeepctl schedule resume NAME --anyway</code></td><td>Ends its block without the job's success</td></tr>
-      <tr><td><code>upkeepctl agent pause AGENT</code>, <code>resume</code></td><td>Has every schedule skip that agent, until
+      <tr><td><code>upkeepctl agent pause AGENT</code>, <code>resume</code></td><td>Has every schedule skip that agent, <code>--until</code> a time or until
         somebody resumes it</td></tr>
     </table></div>
     <p>Commands that change something need <code>--reason</code>. Commands that only show something don't.</p>
@@ -1856,6 +1871,8 @@ $ sudo systemctl enable --now upkeep-agent</code></pre>
         upgrade its agent too, if the packages are in a repository that the machine uses. Whoever watches with <code>sudo upkeep run</code> is cut
         off then, with exit 2: <code>sudo upkeep watch</code> shows the rest.</li>
       <li><b>Upgrade the server first,</b> which <a href="#apply-server">restarts it</a>: a newer agent with an older server works, but the server may not show all of its state.</li>
+      <li><b>Going back to an older server:</b> put back <a href="#backup">a copy of its database</a> from before the upgrade. An older one doesn't start with what it can't read, such as
+        a pause that has an end.</li>
       <li><b>The metrics' ports stay open</b> during an upgrade, so that nobody else can take them. So a
         change in the units of their sockets counts from the next boot, or after <code>sudo systemctl restart upkeep-metrics.socket</code>, but another address at once.</li>
       <li id="older"><b>Going back to an older agent</b> works only while no job runs, the agent isn't blocked and the machine doesn't have the lease:
@@ -2004,7 +2021,7 @@ $ sudo upkeep-server restore /var/backups/upkeep.db</code></pre>
         works while it is stopped. That is a file, and a restore doesn't change it.</li>
       <li><b>Start the server:</b> <code>sudo systemctl start upkeep-server</code>.</li>
       <li><b>Look at each schedule, and resume it,</b> on the page or with <code>upkeepctl schedule resume NAME --reason TEXT</code>. Every one is
-        paused. Its reason says if a failure had blocked it. Changes of the schedules after the copy are lost: do them again first. The
+        paused, also one whose pause had an end. Its reason says if a failure had blocked it. A run that somebody asked for at a time of their own isn't made, and <code>restore</code> names it. Changes of the schedules after the copy are lost: do them again first. The
         server's journal has them, if the machine still has it: <code>journalctl -u upkeep-server --since</code> the time of the copy,
         which <code>restore</code> says by the last run in it.</li>
     </ol>
@@ -2610,6 +2627,7 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
       <tr><td><code>GET /groups</code></td><td>The groups and their members</td></tr>
       <tr><td><code>GET /schedules</code>, <code>/schedules/changes</code></td><td>The schedules with their revision, and who changed them</td></tr>
       <tr><td><code>GET /schedules/coming</code>, <code>/schedules/S/now</code></td><td>What starts in the next seven days, and what a run of a schedule would do now, agent by agent</td></tr>
+      <tr><td><code>GET /schedules/S/first?from=TIME</code></td><td>The schedule's first start from a time on, such as <code>2026-12-30+08:00</code>, as at the end of a pause</td></tr>
       <tr><td><code>GET /schedules/S/runs</code>, <code>/schedules/S/runs/N</code></td><td>A schedule's runs, or one with each agent's turn</td></tr>
       <tr><td><code>GET /activity</code></td><td>What happened: runs, connections, alerts, and what people did</td></tr>
       <tr><td><code>GET /find?q=TEXT</code></td><td>The latest runs with that text in their output</td></tr>
@@ -2619,9 +2637,10 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
       <tr><th>To change something, as an operator</th><th></th></tr>
       <tr><td><code>POST /agents/A/jobs/JOB/run</code></td><td>Run a job now. A 409 is the agent's refusal, with why</td></tr>
       <tr><td><code>POST /agents/A/runs/RUN/abort</code></td><td>Abort a run</td></tr>
-      <tr><td><code>POST /agents/A/pause</code>, <code>/resume</code></td><td>Have the schedules skip the agent, or not any more</td></tr>
+      <tr><td><code>POST /agents/A/pause</code>, <code>/resume</code></td><td>Have the schedules skip the agent, also with <code>until</code>, or not any more</td></tr>
       <tr><td><code>PUT /schedules</code></td><td>Send the whole document back, with the revision that you read. A 409 if somebody changed it since</td></tr>
-      <tr><td><code>POST /schedules/S/run</code>, <code>/pause</code>, <code>/resume</code>, <code>/resume-anyway</code></td><td>As the buttons of a schedule</td></tr>
+      <tr><td><code>POST /schedules/S/run</code>, <code>/pause</code>, <code>/resume</code>, <code>/resume-anyway</code></td><td>As the buttons of a schedule. <code>pause</code> also takes <code>until</code>, and <code>run</code> takes <code>at</code>: a time by the server's clock, such as <code>"2026-12-30 08:00"</code></td></tr>
+      <tr><td><code>POST /schedules/S/skip</code>, <code>/skip/undo</code>, <code>/run/cancel</code></td><td>Skip the next start, make it after all, or take back the run that was asked for with <code>at</code>. <code>start</code> says which start you mean, as <code>/schedules</code> has it, or you get a 409</td></tr>
       <tr><td><code>POST /schedules/S/runs/N/stop</code>, <code>/stop-waiting</code></td><td>Stop a schedule's run, or wait no more for its agents</td></tr>
       <tr><td><code>POST /agents/A/quarantine</code>, <code>/quarantine/end</code></td><td>As an admin: refuse the agent, or let it in again</td></tr>
     </table></div>

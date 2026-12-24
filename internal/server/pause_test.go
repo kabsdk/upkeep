@@ -181,6 +181,9 @@ func TestSkip(t *testing.T) {
 		if st := w.is("n", 1, "2000-01-03 02:00"); st.Skipped != nil {
 			t.Error("it still shows the start that was skipped before its last run")
 		}
+		if _, states, _, err := w.st.LoadSchedules(); err != nil || states["n"].Skipped != nil { // an older server doesn't start with it
+			t.Errorf("it is still in the database: %v", err)
+		}
 	})
 }
 

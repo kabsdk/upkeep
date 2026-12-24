@@ -68,6 +68,7 @@ wrong. Only if that is clearly better than a playbook does the rest follow.
 | 32 | Groups in the guide | Two pictures of a night, one that fails too, a config that works as it is, and the way from a failure back to normal with real output |
 | 33 | Using and running in the guide | Every view of the page with a link into the demo, a schedule made step by step, two nights by the clock, answers of the API, and monitoring up to an alert that fires |
 | 34 | The guide's wording | What several sections said is said once and linked to, except where missing it could do harm. No paragraph over 100 words, and an agent's statuses as a table |
+| 35 | Pauses with an end | A pause of a schedule or an agent can end by itself, one start can be skipped, and a schedule can run once at a time that somebody chooses: on the page, with `upkeepctl` and by the API |
 
 ## Found on 21 December 2026
 

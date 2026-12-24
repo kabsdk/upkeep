@@ -26,7 +26,7 @@ type schedState struct {
 	Paused  *Pause  `json:"paused,omitempty"`
 	Blocked *Block  `json:"blocked,omitempty"`
 	Missed  *Missed `json:"missed,omitempty"` // the last start that it didn't make
-	// The start that a person had it skip. It stays when that has passed, as the clock may go back to before it.
+	// The start that a person had it skip. It stays until the next one is made, as the clock may go back to before it.
 	Skipped *Planned `json:"skipped,omitempty"`
 	Once    *Planned `json:"once,omitempty"` // the run that a person asked for at a time of their own
 	// The number of its last run; the next has the one after it, also after a rename back.
@@ -592,6 +592,9 @@ func (s *scheduler) begin(sc Schedule, asked *Planned, from, until time.Time) (*
 	r := &SchedRun{Schedule: sc.Name, N: st.Runs, Started: now.UnixMilli(), By: by, Reason: reason, Asked: since, Settings: sc, Agents: []Turn{}}
 	if !from.IsZero() {
 		st.Served, r.From = from.UnixMilli(), from.UnixMilli()
+		if st.Skipped != nil && st.Skipped.Start < r.From {
+			st.Skipped = nil
+		}
 	}
 	if !until.IsZero() {
 		r.Until = until.UnixMilli()
