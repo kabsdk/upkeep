@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/server"
+	"github.com/kabsdk/upkeep/internal/text"
 )
 
 // schedules lists the schedules: each one's job and time, when it starts next, and whether it is paused, blocked or
@@ -329,9 +330,13 @@ func (c *client) schedRuns(name string, which url.Values, stdout, stderr io.Writ
 
 // ahead gets what the schedules are about to do. A server that has no such path answers without saying what is wrong.
 func (c *client) ahead(path string, v any) error {
-	err := c.get(path, v)
+	return tooOld(c.get(path, v), "say what the schedules are about to do")
+}
+
+// tooOld says that the server is too old to do something, if err is the answer of one that doesn't know the path.
+func tooOld(err error, do string) error {
 	if err != nil && err.Error() == "404 "+http.StatusText(http.StatusNotFound) {
-		return errors.New("the Upkeep server is older than this upkeepctl and can't say what the schedules are about to do: update the server")
+		return fmt.Errorf("the Upkeep server is older than this upkeepctl and can't %s: update the server", do)
 	}
 	return err
 }
@@ -641,6 +646,30 @@ func (c *client) config(agent string, stdout io.Writer) error {
 			parts = append(parts, "at most once in "+time.Duration(j.RemoteMinInterval).String())
 		}
 		fmt.Fprintf(stdout, "  %-20s %s\n", j.Name, strings.Join(parts, "; "))
+	}
+	return nil
+}
+
+// runConfig writes the config file that a run began with.
+func (c *client) runConfig(agent, run string, stdout io.Writer) error {
+	resp, err := c.do(http.MethodGet, "/api/v1/agents/"+url.PathEscape(agent)+"/runs/"+url.PathEscape(run)+"/config", nil)
+	if err != nil {
+		return tooOld(err, "say which config a run began with")
+	}
+	defer resp.Body.Close()
+	var r server.RunConfigAnswer
+	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil { // not decode, which would make one line of it
+		return err
+	}
+	if r.File == "" {
+		its := ""
+		if r.SHA256 != "" {
+			its = "; its SHA-256 is " + r.SHA256
+		}
+		return errors.New(text.Line(fmt.Sprintf("the config that %s on %s began with can't be shown: %s%s", run, agent, r.Why, its)))
+	}
+	for line := range strings.Lines(r.File) {
+		fmt.Fprintln(stdout, text.Line(strings.TrimSuffix(line, "\n")))
 	}
 	return nil
 }

@@ -624,7 +624,7 @@ func TestAgentsAndGroups(t *testing.T) {
 		{"c.example.com", "patch-3", []*upkeepv1.RunMsg{ev(0, "started", ""), ev(1, "done", "reboot pending")}}, // it got past the failure
 		{"c.example.com", "reboot-1", []*upkeepv1.RunMsg{ev(2, "started", ""), ev(3, "aborted", "aborted")}},    // the newest of all
 	} {
-		if _, err := pp.srv.store.Add(x.agent, x.run, 1, x.msgs); err != nil {
+		if _, err := pp.srv.store.Add(x.agent, x.run, 1, x.msgs, ""); err != nil {
 			t.Fatal(err)
 		}
 	}

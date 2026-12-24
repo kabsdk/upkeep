@@ -12,6 +12,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -620,7 +621,7 @@ func toServer(m link.Msg) *upkeepv1.AgentMsg {
 		return &upkeepv1.AgentMsg{Msg: &upkeepv1.AgentMsg_Answer{Answer: &upkeepv1.Answer{Seq: a.Seq, Job: a.Job, Run: a.Run,
 			Refused: a.Refused, LastSeq: a.Last, StartedMs: a.Started}}}
 	}
-	r := &upkeepv1.RunMsgs{Run: m.Runs.Run, First: m.Runs.First, BeganMs: m.Runs.Began}
+	r := &upkeepv1.RunMsgs{Run: m.Runs.Run, First: m.Runs.First, BeganMs: m.Runs.Began, ConfigSha256: hash(m.Runs.Config)}
 	for _, x := range m.Runs.Msgs {
 		msg := &upkeepv1.RunMsg{AtUnixMs: x.At}
 		if x.Command > 0 {
@@ -632,6 +633,12 @@ func toServer(m link.Msg) *upkeepv1.AgentMsg {
 		r.Msgs = append(r.Msgs, msg)
 	}
 	return &upkeepv1.AgentMsg{Msg: &upkeepv1.AgentMsg_Runs{Runs: r}}
+}
+
+// hash is a hash in hex as the server gets it, or none.
+func hash(text string) []byte {
+	b, _ := hex.DecodeString(text)
+	return b
 }
 
 func facts(all []link.Fact) (out []*upkeepv1.Fact) {
@@ -668,7 +675,7 @@ func config(c *link.AgentConfig) *upkeepv1.AgentConfig {
 		return nil
 	}
 	out := &upkeepv1.AgentConfig{Group: c.Group, Members: c.Members, BootTimeoutMs: c.BootTimeout.Milliseconds(), TimeZone: c.TimeZone,
-		TooMany: c.TooMany, File: c.File, PeerCheck: c.PeerCheck, SharedCheck: c.SharedCheck, RebootWindow: c.RebootWindow}
+		TooMany: c.TooMany, File: c.File, PeerCheck: c.PeerCheck, SharedCheck: c.SharedCheck, RebootWindow: c.RebootWindow, FileSha256: hash(c.FileHash)}
 	for _, j := range c.Jobs {
 		job := &upkeepv1.JobInfo{Name: j.Name, Remote: j.Remote, Lease: j.Lease, Reboot: j.Reboot, RemoteWindow: j.RemoteWindow,
 			RemoteMinIntervalMs: j.RemoteMinInterval.Milliseconds()}

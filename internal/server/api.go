@@ -262,6 +262,7 @@ func (s *Server) ServePeople(ctx context.Context, l net.Listener) error {
 	mux.HandleFunc("GET /api/v1/time", s.allow("viewer", s.apiTime))
 	mux.HandleFunc("GET /api/v1/agents/{agent}/runs", s.allow("viewer", s.apiRuns))
 	mux.HandleFunc("GET /api/v1/agents/{agent}/runs/{run}", s.allow("viewer", s.apiOneRun))
+	mux.HandleFunc("GET /api/v1/agents/{agent}/runs/{run}/config", s.allow("viewer", s.apiRunConfig))
 	mux.HandleFunc("POST /api/v1/agents/{agent}/jobs/{job}/run", s.allow("operator", s.apiRun))
 	mux.HandleFunc("POST /api/v1/agents/{agent}/runs/{run}/abort", s.allow("operator", s.apiAbort))
 	mux.HandleFunc("GET /api/v1/agents/{agent}/runs/{run}/messages", s.allow("viewer", s.apiMessages))

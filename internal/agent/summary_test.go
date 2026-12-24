@@ -43,6 +43,10 @@ func TestSummary(t *testing.T) {
 	cfg.Text = "group:\n  name: lb\n"
 	cfg.Group.PeerCheck = agentconfig.Commands{{"/usr/libexec/check", "{peer}:443", "two words"}}
 	cfg.Group.SharedCheck = agentconfig.Commands{{"/usr/libexec/check", "lb:443"}}
+	// As sha256sum has it, so that somebody can compare it with the file on the machine.
+	if s := summary(cfg); s.FileHash != "16ceeb4fb084bb473dbcb0a740cd28d410f57f19c61375145b1ea83417712373" {
+		t.Errorf("the file's hash is %s", s.FileHash)
+	}
 	if s := summary(cfg); s.File != cfg.Text || !slices.Equal(s.PeerCheck, []string{`/usr/libexec/check {peer}:443 "two words"`}) || !slices.Equal(s.SharedCheck, []string{"/usr/libexec/check lb:443"}) {
 		t.Errorf("the file and the checks: %+v", s)
 	}
@@ -50,7 +54,7 @@ func TestSummary(t *testing.T) {
 	for range 50 {
 		cfg.Group.PeerCheck = append(cfg.Group.PeerCheck, agentconfig.Command{strings.Repeat("x", 199)})
 	}
-	if s := summary(cfg); s.File != "" || s.PeerCheck != nil || s.SharedCheck != nil || s.Group != "lb" || len(s.Jobs) != 3 {
+	if s := summary(cfg); s.File != "" || s.FileHash != fileHash(cfg) || s.PeerCheck != nil || s.SharedCheck != nil || s.Group != "lb" || len(s.Jobs) != 3 {
 		t.Errorf("a long file and long checks: %+v", s)
 	}
 	cfg.Group.Members[0] = "changed.example.com"
@@ -67,7 +71,7 @@ func TestSummary(t *testing.T) {
 	for i := range link.MaxConfigJobs {
 		cfg.Jobs[fmt.Sprintf("job-%d", i)] = &agentconfig.Job{}
 	}
-	if s := summary(cfg); !s.TooMany || len(s.Jobs) != 0 || s.Group != "" || s.BootTimeout != 0 {
+	if s := summary(cfg); !s.TooMany || s.FileHash != fileHash(cfg) || len(s.Jobs) != 0 || s.Group != "" || s.BootTimeout != 0 {
 		t.Errorf("%d jobs: a summary of %+v", len(cfg.Jobs), s)
 	}
 }

@@ -156,7 +156,7 @@ func TestLeftOut(t *testing.T) {
 		at := pp.clock().UnixMilli()/day*day - 10*day
 		run := func(agent string, n, at int64) {
 			t.Helper()
-			if _, err := st.Add(agent, fmt.Sprintf("patch-%d", n), 1, []*upkeepv1.RunMsg{event(at, "started", ""), event(at, "done", "succeeded")}); err != nil {
+			if _, err := st.Add(agent, fmt.Sprintf("patch-%d", n), 1, []*upkeepv1.RunMsg{event(at, "started", ""), event(at, "done", "succeeded")}, ""); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -192,7 +192,7 @@ func TestShareAroundMidnight(t *testing.T) {
 		midnight, minute := pp.clock().UnixMilli()/day*day, time.Minute.Milliseconds()
 		run := func(agent string, n, at int64, result string) {
 			t.Helper()
-			if _, err := st.Add(agent, fmt.Sprintf("patch-%d", n), 1, []*upkeepv1.RunMsg{event(at, "started", ""), event(at, "done", result)}); err != nil {
+			if _, err := st.Add(agent, fmt.Sprintf("patch-%d", n), 1, []*upkeepv1.RunMsg{event(at, "started", ""), event(at, "done", result)}, ""); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -264,7 +264,7 @@ func TestEdgesOfBefore(t *testing.T) {
 		pp := newPeople(t, a)
 		pp.srv.UseStore(st)
 		for n := range runsLimit + 10 {
-			if _, err := st.Add(a, fmt.Sprintf("patch-%d", n+1), 1, []*upkeepv1.RunMsg{event(0, "started", ""), event(0, "done", "succeeded")}); err != nil {
+			if _, err := st.Add(a, fmt.Sprintf("patch-%d", n+1), 1, []*upkeepv1.RunMsg{event(0, "started", ""), event(0, "done", "succeeded")}, ""); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -287,7 +287,7 @@ func TestResultsAreFound(t *testing.T) {
 		pp.srv.UseStore(st)
 		for n, result := range []string{"succeeded", "timed out", "unknown", "failed", ""} {
 			msgs := []*upkeepv1.RunMsg{event(int64(n+1), "started", ""), event(int64(n+1), "done", result)}
-			if _, err := st.Add(a, fmt.Sprintf("patch-%d", n+1), 1, msgs); err != nil {
+			if _, err := st.Add(a, fmt.Sprintf("patch-%d", n+1), 1, msgs, ""); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -348,7 +348,7 @@ func TestSmallFleet(t *testing.T) {
 				if k == 1 && d%7 != 0 {
 					continue
 				}
-				if _, err := st.Add(agent, fmt.Sprintf("patch-%d", d+1), 1, []*upkeepv1.RunMsg{event(at+(d+1)*day, "started", ""), event(at+(d+1)*day, "done", "succeeded")}); err != nil {
+				if _, err := st.Add(agent, fmt.Sprintf("patch-%d", d+1), 1, []*upkeepv1.RunMsg{event(at+(d+1)*day, "started", ""), event(at+(d+1)*day, "done", "succeeded")}, ""); err != nil {
 					t.Fatal(err)
 				}
 				runs++
@@ -498,7 +498,7 @@ func TestOlder(t *testing.T) {
 			}
 			of[a]++
 			jobs[a+" "+job]++
-			if _, err := st.Add(a, fmt.Sprintf("%s-%d", job, of[a]), 1, msgs); err != nil {
+			if _, err := st.Add(a, fmt.Sprintf("%s-%d", job, of[a]), 1, msgs, ""); err != nil {
 				t.Fatal(err)
 			}
 			if n%4 == 0 {
@@ -629,7 +629,7 @@ func TestOlder(t *testing.T) {
 			t.Errorf("store %d: %d runs; of one that isn't there: %d %s", i, len(L), resp.StatusCode, body)
 		}
 		// A run's number, however old it is, also of one whose name another took.
-		if _, err := st.Add("b.example.com", "patch-7.1", 1, []*upkeepv1.RunMsg{event(1, "started", ""), event(2, "done", "succeeded")}); err != nil {
+		if _, err := st.Add("b.example.com", "patch-7.1", 1, []*upkeepv1.RunMsg{event(1, "started", ""), event(2, "done", "succeeded")}, ""); err != nil {
 			t.Fatal(err)
 		}
 		var names []string

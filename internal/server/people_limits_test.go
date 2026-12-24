@@ -230,7 +230,7 @@ func followOutlasts(t *testing.T, name string, http2 bool) {
 	add := func(n uint64, text string) {
 		t.Helper()
 		ev := &upkeepv1.RunMsg{AtUnixMs: at, Msg: &upkeepv1.RunMsg_Event{Event: &upkeepv1.RunEvent{Text: text}}}
-		if _, err := pp.srv.store.Add("a.example.com", "patch-1", n, []*upkeepv1.RunMsg{ev}); err != nil {
+		if _, err := pp.srv.store.Add("a.example.com", "patch-1", n, []*upkeepv1.RunMsg{ev}, ""); err != nil {
 			t.Fatal(err)
 		}
 		pp.srv.news.tell("a.example.com", "patch-1")

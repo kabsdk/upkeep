@@ -375,13 +375,15 @@ type AgentConfig struct {
 	Jobs          []*JobInfo             `protobuf:"bytes,3,rep,name=jobs,proto3" json:"jobs,omitempty"`                                           // in the order of their names
 	BootTimeoutMs int64                  `protobuf:"varint,4,opt,name=boot_timeout_ms,json=bootTimeoutMs,proto3" json:"boot_timeout_ms,omitempty"` // reboot_limit.boot_timeout
 	TimeZone      string                 `protobuf:"bytes,5,opt,name=time_zone,json=timeZone,proto3" json:"time_zone,omitempty"`                   // the machine's, such as Europe/Copenhagen, for its windows
-	TooMany       bool                   `protobuf:"varint,6,opt,name=too_many,json=tooMany,proto3" json:"too_many,omitempty"`                     // it has more jobs, steps or members than it tells, and nothing else is set
+	TooMany       bool                   `protobuf:"varint,6,opt,name=too_many,json=tooMany,proto3" json:"too_many,omitempty"`                     // it has more jobs, steps or members than it tells, and nothing else is set but file_sha256
 	// To show, and nothing else (decision 50). file is the config file as it is on the machine, empty if it is too long; the
 	// group's checks are each a command as the job log shows it.
-	File          string   `protobuf:"bytes,7,opt,name=file,proto3" json:"file,omitempty"`
-	PeerCheck     []string `protobuf:"bytes,8,rep,name=peer_check,json=peerCheck,proto3" json:"peer_check,omitempty"`
-	SharedCheck   []string `protobuf:"bytes,9,rep,name=shared_check,json=sharedCheck,proto3" json:"shared_check,omitempty"`
-	RebootWindow  string   `protobuf:"bytes,10,opt,name=reboot_window,json=rebootWindow,proto3" json:"reboot_window,omitempty"` // reboot_limit.window, as remote_window below, or empty for any time; to show, too
+	File         string   `protobuf:"bytes,7,opt,name=file,proto3" json:"file,omitempty"`
+	PeerCheck    []string `protobuf:"bytes,8,rep,name=peer_check,json=peerCheck,proto3" json:"peer_check,omitempty"`
+	SharedCheck  []string `protobuf:"bytes,9,rep,name=shared_check,json=sharedCheck,proto3" json:"shared_check,omitempty"`
+	RebootWindow string   `protobuf:"bytes,10,opt,name=reboot_window,json=rebootWindow,proto3" json:"reboot_window,omitempty"` // reboot_limit.window, as remote_window below, or empty for any time; to show, too
+	// SHA-256 of the file as the agent read it, also of one that it doesn't send: a run names its config by it. An older agent doesn't say it.
+	FileSha256    []byte `protobuf:"bytes,11,opt,name=file_sha256,json=fileSha256,proto3" json:"file_sha256,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -484,6 +486,13 @@ func (x *AgentConfig) GetRebootWindow() string {
 		return x.RebootWindow
 	}
 	return ""
+}
+
+func (x *AgentConfig) GetFileSha256() []byte {
+	if x != nil {
+		return x.FileSha256
+	}
+	return nil
 }
 
 // One of the agent's jobs, as far as the server's schedules need it.
@@ -887,7 +896,10 @@ type RunMsgs struct {
 	// When the run began: at_unix_ms of its first message, which these may be long after. The server may have another run of that
 	// name, from before the machine was rebuilt, and by this never adds one's messages to the other's (decision 52). An older agent
 	// doesn't say it, and then only a first message does.
-	BeganMs       int64 `protobuf:"varint,4,opt,name=began_ms,json=beganMs,proto3" json:"began_ms,omitempty"`
+	BeganMs int64 `protobuf:"varint,4,opt,name=began_ms,json=beganMs,proto3" json:"began_ms,omitempty"`
+	// The config that the run began with: file_sha256 as the Hello of that time had it. These messages may come long after that, when the
+	// agent has another. Empty from an older agent, and if the agent doesn't know it.
+	ConfigSha256  []byte `protobuf:"bytes,5,opt,name=config_sha256,json=configSha256,proto3" json:"config_sha256,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -948,6 +960,13 @@ func (x *RunMsgs) GetBeganMs() int64 {
 		return x.BeganMs
 	}
 	return 0
+}
+
+func (x *RunMsgs) GetConfigSha256() []byte {
+	if x != nil {
+		return x.ConfigSha256
+	}
+	return nil
 }
 
 // One thing in a run: an event, or a line of output.
@@ -1902,7 +1921,7 @@ const file_upkeep_v1_upkeep_proto_rawDesc = "" +
 	"\aboot_id\x18\x02 \x01(\tR\x06bootId\x12\x18\n" +
 	"\aversion\x18\x03 \x01(\tR\aversion\x12\x19\n" +
 	"\blast_seq\x18\x04 \x01(\x04R\alastSeq\x12.\n" +
-	"\x06config\x18\x05 \x01(\v2\x16.upkeep.v1.AgentConfigR\x06config\"\xc0\x02\n" +
+	"\x06config\x18\x05 \x01(\v2\x16.upkeep.v1.AgentConfigR\x06config\"\xe1\x02\n" +
 	"\vAgentConfig\x12\x14\n" +
 	"\x05group\x18\x01 \x01(\tR\x05group\x12\x18\n" +
 	"\amembers\x18\x02 \x03(\tR\amembers\x12&\n" +
@@ -1915,7 +1934,9 @@ const file_upkeep_v1_upkeep_proto_rawDesc = "" +
 	"peer_check\x18\b \x03(\tR\tpeerCheck\x12!\n" +
 	"\fshared_check\x18\t \x03(\tR\vsharedCheck\x12#\n" +
 	"\rreboot_window\x18\n" +
-	" \x01(\tR\frebootWindow\"\xe7\x01\n" +
+	" \x01(\tR\frebootWindow\x12\x1f\n" +
+	"\vfile_sha256\x18\v \x01(\fR\n" +
+	"fileSha256\"\xe7\x01\n" +
 	"\aJobInfo\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06remote\x18\x02 \x01(\bR\x06remote\x12\x14\n" +
@@ -1947,12 +1968,13 @@ const file_upkeep_v1_upkeep_proto_rawDesc = "" +
 	"\x05Abort\x12\x10\n" +
 	"\x03run\x18\x01 \x01(\tR\x03run\x12!\n" +
 	"\frequested_by\x18\x02 \x01(\tR\vrequestedBy\x12\x16\n" +
-	"\x06reason\x18\x03 \x01(\tR\x06reason\"s\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason\"\x98\x01\n" +
 	"\aRunMsgs\x12\x10\n" +
 	"\x03run\x18\x01 \x01(\tR\x03run\x12\x14\n" +
 	"\x05first\x18\x02 \x01(\x04R\x05first\x12%\n" +
 	"\x04msgs\x18\x03 \x03(\v2\x11.upkeep.v1.RunMsgR\x04msgs\x12\x19\n" +
-	"\bbegan_ms\x18\x04 \x01(\x03R\abeganMs\"\x87\x01\n" +
+	"\bbegan_ms\x18\x04 \x01(\x03R\abeganMs\x12#\n" +
+	"\rconfig_sha256\x18\x05 \x01(\fR\fconfigSha256\"\x87\x01\n" +
 	"\x06RunMsg\x12\x1c\n" +
 	"\n" +
 	"at_unix_ms\x18\x01 \x01(\x03R\batUnixMs\x12+\n" +

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,6 +33,7 @@ type AgentConfig struct {
 	// To show, and nothing else (decision 50): the config file as it is on the machine, unless it is too long, and what the
 	// group's members check, each command on a line.
 	File        string   `json:"file,omitempty"`
+	FileSHA256  string   `json:"file_sha256,omitempty"` // of the file on the machine; none from an agent that is older than that
 	PeerCheck   []string `json:"peer_check,omitempty"`
 	SharedCheck []string `json:"shared_check,omitempty"`
 }
@@ -112,7 +114,7 @@ func agentConfig(c *upkeepv1.AgentConfig, version string, now time.Time) (*Agent
 		return nil, nil
 	}
 	out := &AgentConfig{Group: c.GetGroup(), Members: c.GetMembers(), Jobs: []JobInfo{}, TimeZone: c.GetTimeZone(), Version: short(version),
-		Heard: now.UnixMilli()}
+		Heard: now.UnixMilli(), FileSHA256: configHash(c.GetFileSha256())}
 	switch {
 	case out.Group != "" && !groupName.MatchString(out.Group):
 		return nil, fmt.Errorf("a group whose name isn't one: %q", short(out.Group))
@@ -254,6 +256,7 @@ func (s *Server) heard(name string, hello *upkeepv1.Hello) {
 	}
 	s.marks[name] = pc != nil
 	s.mu.Unlock()
+	s.keepVersion(name, pc)
 	if err := s.store.SaveConfig(name, c); err != nil && s.agentSays(name, aboutStream) {
 		s.log.Warn(fmt.Sprintf("can't keep %s's config on the disk; the server knows it until it stops", name), "agent", name,
 			"error", err)
@@ -265,4 +268,9 @@ func (s *Server) configOf(name string) (*AgentConfig, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.configs[name], s.said[name]
+}
+
+// noConfig is what the server says when it has nothing of an agent's config, and why, if it knows.
+func noConfig(name, why string) string {
+	return fmt.Sprintf("the server has nothing of %s's config: %s", name, cmp.Or(why, "it hasn't connected since the server started keeping that"))
 }

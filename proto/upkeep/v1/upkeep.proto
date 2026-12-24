@@ -54,13 +54,15 @@ message AgentConfig {
   repeated JobInfo jobs = 3;   // in the order of their names
   int64 boot_timeout_ms = 4;   // reboot_limit.boot_timeout
   string time_zone = 5;        // the machine's, such as Europe/Copenhagen, for its windows
-  bool too_many = 6;           // it has more jobs, steps or members than it tells, and nothing else is set
+  bool too_many = 6;           // it has more jobs, steps or members than it tells, and nothing else is set but file_sha256
   // To show, and nothing else (decision 50). file is the config file as it is on the machine, empty if it is too long; the
   // group's checks are each a command as the job log shows it.
   string file = 7;
   repeated string peer_check = 8;
   repeated string shared_check = 9;
   string reboot_window = 10; // reboot_limit.window, as remote_window below, or empty for any time; to show, too
+  // SHA-256 of the file as the agent read it, also of one that it doesn't send: a run names its config by it. An older agent doesn't say it.
+  bytes file_sha256 = 11;
 }
 
 // One of the agent's jobs, as far as the server's schedules need it.
@@ -124,6 +126,9 @@ message RunMsgs {
   // name, from before the machine was rebuilt, and by this never adds one's messages to the other's (decision 52). An older agent
   // doesn't say it, and then only a first message does.
   int64 began_ms = 4;
+  // The config that the run began with: file_sha256 as the Hello of that time had it. These messages may come long after that, when the
+  // agent has another. Empty from an older agent, and if the agent doesn't know it.
+  bytes config_sha256 = 5;
 }
 
 // One thing in a run: an event, or a line of output.

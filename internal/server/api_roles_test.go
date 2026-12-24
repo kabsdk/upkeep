@@ -23,6 +23,7 @@ var endpoints = map[string]string{
 	"GET /api/v1/agents/{agent}/facts":                    "viewer",
 	"GET /api/v1/agents/{agent}/jobs/{job}/facts/{key}":   "viewer",
 	"GET /api/v1/agents/{agent}/runs/{run}/facts":         "viewer",
+	"GET /api/v1/agents/{agent}/runs/{run}/config":        "viewer",
 	"GET /api/v1/activity":                                "viewer",
 	"GET /api/v1/server":                                  "viewer",
 	"GET /api/v1/time":                                    "viewer",

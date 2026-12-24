@@ -208,7 +208,7 @@ func TestAgentStatus(t *testing.T) {
 		t.Errorf("b: %+v", x)
 	}
 	if _, err := pp.srv.store.Add("b.example.com", "patch-4", 1, []*upkeepv1.RunMsg{{AtUnixMs: now,
-		Msg: &upkeepv1.RunMsg_Event{Event: &upkeepv1.RunEvent{Text: "started"}}}}); err != nil {
+		Msg: &upkeepv1.RunMsg_Event{Event: &upkeepv1.RunEvent{Text: "started"}}}}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if x := agents()["b"]; x.Status != "running" || x.Expires == nil || x.Expires.Use != "ca" {
@@ -222,7 +222,7 @@ func TestAgentStatus(t *testing.T) {
 	}
 	// Also while a run goes on, such as its unblock.
 	if _, err := pp.srv.store.Add("a.example.com", "patch-15", 1, []*upkeepv1.RunMsg{{AtUnixMs: now,
-		Msg: &upkeepv1.RunMsg_Event{Event: &upkeepv1.RunEvent{Text: "started"}}}}); err != nil {
+		Msg: &upkeepv1.RunMsg_Event{Event: &upkeepv1.RunEvent{Text: "started"}}}}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if x := agents()["a"]; x.Status != "blocked" || x.Running == nil {

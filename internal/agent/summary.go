@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"maps"
 	"slices"
 	"strings"
@@ -19,10 +21,10 @@ func summary(cfg *agentconfig.Config) *link.AgentConfig {
 		steps += len(j.Steps)
 	}
 	if len(cfg.Jobs) > link.MaxConfigJobs || steps > link.MaxConfigSteps || cfg.Group != nil && len(cfg.Group.Members) > link.MaxConfigMembers {
-		return &link.AgentConfig{Jobs: []link.JobInfo{}, TooMany: true}
+		return &link.AgentConfig{Jobs: []link.JobInfo{}, TooMany: true, FileHash: fileHash(cfg)}
 	}
 	s := &link.AgentConfig{Jobs: []link.JobInfo{}, BootTimeout: cfg.RebootLimit.BootTimeout.Duration, TimeZone: zone.Name(),
-		RebootWindow: cfg.RebootLimit.Window}
+		RebootWindow: cfg.RebootLimit.Window, FileHash: fileHash(cfg)}
 	if len(cfg.Text) <= link.MaxConfigFile {
 		s.File = strings.ToValidUTF8(cfg.Text, "?")
 	}
@@ -48,6 +50,12 @@ func summary(cfg *agentconfig.Config) *link.AgentConfig {
 		s.Jobs = append(s.Jobs, info)
 	}
 	return s
+}
+
+// fileHash names a version of the config file.
+func fileHash(cfg *agentconfig.Config) string {
+	h := sha256.Sum256([]byte(cfg.Text))
+	return hex.EncodeToString(h[:])
 }
 
 // shown is each command as the job log shows it.

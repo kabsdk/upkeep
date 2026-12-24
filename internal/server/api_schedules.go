@@ -577,13 +577,8 @@ func (s *Server) apiConfig(w http.ResponseWriter, r *http.Request, _ caller) {
 		return
 	}
 	c, why := s.configOf(a)
-	switch {
-	case c == nil && why != "":
-		fail(w, http.StatusNotFound, fmt.Sprintf("the server has nothing of %s's config: %s", a, why))
-		return
-	case c == nil:
-		fail(w, http.StatusNotFound, fmt.Sprintf("the server has nothing of %s's config: it hasn't connected since the server started "+
-			"keeping that", a))
+	if c == nil {
+		fail(w, http.StatusNotFound, noConfig(a, why))
 		return
 	}
 	reply(w, http.StatusOK, c)

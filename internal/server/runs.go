@@ -20,8 +20,9 @@ import (
 // Store keeps the runs' messages that the agents send.
 type Store interface {
 	// Add stores an agent's run's messages, numbered from first, and says up to which number it has all of them. One that
-	// says nothing only counts.
-	Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg) (upto uint64, err error)
+	// says nothing only counts. config is the hash of the config that the run began with, or empty. It is noted with messages of a run that goes on, and once:
+	// an agent that somebody broke into could say it of an old run that has none.
+	Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg, config string) (upto uint64, err error)
 	// Born notes when an agent's run began, by the agent's clock, and that the server hears it now. A run of its name that
 	// began at another time is another one: Born gives that one a name of its own, and returns it. If it isn't sure that the
 	// run began then, as by an answer, one that began later is this one. If another would have to get a name and may is
@@ -102,6 +103,19 @@ type Store interface {
 	SaveConfig(agent string, c *AgentConfig) error
 	// Configs are what each agent last said of its config.
 	Configs() (map[string]*AgentConfig, error)
+	// SaveVersion keeps the config that an agent has now, by its hash, for the runs that begin with it: file is empty if the agent didn't send
+	// it, and hash if the agent doesn't say that. The store keeps keptConfigs of an agent: those without a run go first, and dropped says that one
+	// with a run went.
+	SaveVersion(agent, hash, file string, now int64) (dropped bool, err error)
+	// VersionOf is the hash of the config that a run began with, or empty.
+	VersionOf(agent, run string) (string, error)
+	// Version is a version of an agent's config.
+	Version(agent, hash string) (file string, found bool, err error)
+	// PassedBefore is the last run of a run's job before it that passed, or empty. Not one that was only to unblock the agent, nor one that came later than
+	// sentTogether after it.
+	PassedBefore(agent, run string) (string, error)
+	// ForgetVersions deletes the versions that no run has and that were replaced before a time.
+	ForgetVersions(before int64) error
 	// SaveHeld keeps what a person decided about an agent: that it is paused, or quarantined.
 	SaveHeld(agent string, h Held) error
 	// Held is what holds each agent back that something does.
@@ -565,27 +579,33 @@ func (n *news) tell(agent, run string) {
 
 // memoryStore keeps the runs' messages in memory, for tests: they are lost when the server stops, and it keeps them all.
 type memoryStore struct {
-	mu     sync.Mutex
-	runs   map[[2]string][]*upkeepv1.RunMsg
-	when   map[[2]string]int64     // when they were born
-	seen   map[[2]string]int64     // when the server first heard of them
-	asked  map[[2]string][]askedAt // for whom the server asked for them
-	people map[string]string       // whose each name is
+	mu       sync.Mutex
+	runs     map[[2]string][]*upkeepv1.RunMsg
+	when     map[[2]string]int64     // when they were born
+	seen     map[[2]string]int64     // when the server first heard of them
+	asked    map[[2]string][]askedAt // for whom the server asked for them
+	people   map[string]string       // whose each name is
+	versions map[[2]string]string    // each agent's configs, by their hashes
+	ranWith  map[[2]string]string    // the hash of each run's config
 	memorySchedules
 }
 
 // NewMemoryStore keeps the runs' messages until the server stops.
 func NewMemoryStore() Store {
 	return &memoryStore{runs: map[[2]string][]*upkeepv1.RunMsg{}, when: map[[2]string]int64{},
-		seen: map[[2]string]int64{}, asked: map[[2]string][]askedAt{}, people: map[string]string{}}
+		seen: map[[2]string]int64{}, asked: map[[2]string][]askedAt{}, people: map[string]string{}, versions: map[[2]string]string{},
+		ranWith: map[[2]string]string{}}
 }
 
-func (m *memoryStore) Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg) (uint64, error) {
+func (m *memoryStore) Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg, config string) (uint64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k := [2]string{agent, run}
 	have := uint64(len(m.runs[k]))
 	if first <= have+1 && first-1+uint64(len(msgs)) > have {
+		if have == 0 || m.ranWith[k] == "" && info(run, m.runs[k]).Result == "" {
+			m.ranWith[k] = config
+		}
 		m.runs[k] = append(m.runs[k], msgs[have+1-first:]...)
 	}
 	return uint64(len(m.runs[k])), nil

@@ -189,6 +189,14 @@ function yaml(a) {
   return lines.join("\n") + "\n";
 }
 
+// The versions that a config had before: until how many days ago, and what each had otherwise. Before SAYS days ago the agents were of a version that doesn't say with which one
+// a run begins.
+const SAYS = 50, WERE = { backup01: [[4, "timeout: 2m\n        retry: {every: 30s, for: 1h}", "timeout: 1m\n        retry: {every: 30s, for: 1h}"], [10, "for: 1h", "for: 2h"]] };
+const configAt = (a, t) => (t < START - SAYS * DAY ? undefined : (WERE[a.name.split(".")[0]] || []).reduce((f, [days, is, was]) => (t < START - days * DAY ? f.replace(is, was) : f), yaml(a)));
+// A hash in name only, as the page just compares them.
+const hashed = (text) => Array.from({ length: 8 }, (_, n) => [...text].reduce((x, c) => Math.imul(x ^ c.charCodeAt(0), 16777619) >>> 0, 2166136261 + n).toString(16).padStart(8, "0")).join("");
+const versionAt = (a, t) => { const file = configAt(a, t); return file ? { sha256: hashed(file), file } : { why: "nobody noted which config it was, as when the agent or the server is of an older version: update both, and the runs that begin after that have it" }; };
+
 // ---------- packages: what dnf finds and does ----------
 
 // Name, version, size in MB, and whether it is a security update.
@@ -1518,7 +1526,7 @@ function nextOf(a) {
 function config(a) {
   const g = groupOf(a);
   return {
-    group: a.group, members: g?.members, boot_timeout: goes(BOOT_TIMEOUT), reboot_window: a.window, time_zone: "UTC", version: VERSION, heard: a.heard, file: yaml(a), peer_check: g && argvs(g.peer), shared_check: g && argvs(g.shared),
+    group: a.group, members: g?.members, boot_timeout: goes(BOOT_TIMEOUT), reboot_window: a.window, time_zone: "UTC", version: VERSION, heard: a.heard, file: yaml(a), file_sha256: hashed(yaml(a)), peer_check: g && argvs(g.peer), shared_check: g && argvs(g.shared),
     jobs: Object.entries(a.jobs).map(([name, steps]) => {
       const back = steps.find((s) => s.lease && !s.undo);
       return { name, remote: true, lease: !!back, reboot: steps.some((s) => s.reboot), steps: steps.map((s) => ({ name: s.name, lease: s.lease, reboot: s.reboot, no_return: s === back || undefined })) };
@@ -1631,6 +1639,11 @@ const ANSWERS = {
     return { run: full(r), older: L[i + 1]?.run, newer: L[i - 1]?.run };
   },
   "/agents/{agent}/runs/{run}/facts": (q, name, run) => ({ facts: Object.entries(knownRun(name, run).facts).sort().map(([key, f]) => ({ key, ...f })) }),
+  "/agents/{agent}/runs/{run}/config": (q, name, run) => {
+    const a = known(name), r = knownRun(name, run), is = versionAt(a, r.started), good = ["succeeded", "nothing to do", "reboot pending"], than = (v) => (v.sha256 === is.sha256 ? { ...v, file: undefined } : v);
+    const p = r.result && !good.includes(r.result) && a.runs.findLast((x) => x.job === r.job && x.started < r.started && good.includes(x.result) && !x.unblocks);
+    return { ...is, now: { ...than(versionAt(a, now())), heard: a.heard }, passed: p ? { run: p.run, ...than(versionAt(a, p.started)) } : undefined };
+  },
   "/schedules": () => ({ revision: doc.revision, time_zone: zone, schedules: doc.schedules, freezes: doc.freezes.filter((f) => f.to >= dayOf(now())), frozen: freezeAt(now()), warnings: warnings(doc.schedules).map((w) => `schedule ${w.of}: ${w.text}`),
     status: [...doc.schedules.map(status), ...Object.values(GOING).filter((g) => !doc.schedules.some((sc) => sc.name === g.run.schedule)).map(({ run }) => ({ name: run.schedule, removed: true, going: run.n, going_since: run.started, runs: run.n }))] }),
   "/schedules/changes": (q) => { const { list, more } = part(CHANGES.map((c) => [[c.at, 2, c.revision], c]), q, 200); return { time_zone: zone, changes: list, more }; },

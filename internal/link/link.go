@@ -76,12 +76,14 @@ type Answer struct {
 	Started int64  `json:"started,omitempty"`
 }
 
-// Runs are a run's messages, numbered from First. Began is when the run began, in Unix milliseconds, as its first message says.
+// Runs are a run's messages, numbered from First. Began is when the run began, in Unix milliseconds, as its first message says, and Config
+// the FileHash of the config that it began with, or empty if the agent doesn't know it.
 type Runs struct {
-	Run   string   `json:"run"`
-	Began int64    `json:"began,omitempty"`
-	First uint64   `json:"first"`
-	Msgs  []RunMsg `json:"msgs"`
+	Run    string   `json:"run"`
+	Began  int64    `json:"began,omitempty"`
+	Config string   `json:"config,omitempty"`
+	First  uint64   `json:"first"`
+	Msgs   []RunMsg `json:"msgs"`
 }
 
 // RunMsg is an event of a run, or, with Command, a line that its command number Command wrote.
@@ -169,12 +171,13 @@ type AgentConfig struct {
 	TimeZone    string        `json:"time_zone,omitempty"`
 	// reboot_limit.window, for the server's page to show, or empty for any time.
 	RebootWindow string `json:"reboot_window,omitempty"`
-	TooMany      bool   `json:"too_many,omitempty"` // more jobs, steps or members than it tells; nothing else is set
+	TooMany      bool   `json:"too_many,omitempty"` // more jobs, steps or members than it tells; only FileHash is set beside it
 	// For the server's page to show, and nothing else (decision 50): the config file's text, unless it is too long, and what
 	// the group's members check, each command as the job log shows it.
 	File        string   `json:"file,omitempty"`
 	PeerCheck   []string `json:"peer_check,omitempty"`
 	SharedCheck []string `json:"shared_check,omitempty"`
+	FileHash    string   `json:"file_hash,omitempty"` // SHA-256 of the file as the agent read it, in hex, also of one that is too long to send
 }
 
 // JobInfo is one of the agent's jobs, as far as the server's schedules need it.

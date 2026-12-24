@@ -2634,3 +2634,18 @@ wasn't there.
 - **Nobody is alerted of a start in a freeze.** But `UpkeepNoSuccess` counts on, as it doesn't know the schedules: it says that a machine hasn't been patched for 14 days, which is so. With a weekly job a freeze of 8 days can be enough. The guide says to silence it.
 - **Whatever starts later or not at all because of a freeze says so,** until the freeze is over, also when none of the schedule's starts is left in it. Whoever changes the freezes hears before that which runs it ends or drops, and which days another freeze keeps.
 - **One that is over is left out of a change, and not refused,** as a file in Git may still have it. The answer names the day by the server's clock, and the page says that nothing was frozen: that clock may be wrong.
+
+### 76. A run says which config it began with, by the file's hash
+
+24 December 2026, the owner: yes, with a new field in the protocol.
+
+- **The agent says it, and the server doesn't guess.** The config that an agent said last isn't the one of a run that went on while it was edited, or that ran while the server was down. So each run's messages have the SHA-256 of the file as the agent read it when it started, as that is what it goes by.
+- **What isn't known is shown as unknown.** That is so for a run by an agent of 0.1.0, for one that a server of 0.1.0 heard of, and for one whose agent restarted before it had written the run's first message. A file of over 64 KiB is known by its hash alone. The page never shows today's config in its place.
+- **An agent's word counts for itself.** The server keeps the versions by agent and hash, so no agent can put a text under a hash that another one says. It takes a text only if that hash is the text's own, a run's hash only as long as the run goes on, and never compares a run with one that it first heard of more than an hour after it: an agent that somebody broke into can't change what its older runs show.
+- **Kept as long as a run that began with it,** and for a year without one, as messages of a run may come late. At most 200 of an agent, or one that says another config each time it connects could fill the disk; those that no run began with go first. It takes 20 new ones a day, and says in Activity if there were more, or if one that a run has was dropped: so whoever broke into a machine needs ten days to push out the config of an older run, and is seen on the first.
+- **The agent keeps the hash with the run's messages** and not in `run.json`, which an agent of 0.1.0 wouldn't read any more, so that one can go back to it.
+- **Compared with the last run that passed,** only for one that ended and didn't pass: that is where the question comes up. An unblock is no such run.
+- **The page compares the texts,** and the server only keeps them. Whether two are the same, the hashes say, also when a text is missing.
+- **Rejected:**
+  - The hashes of the scripts that a run executed: the agent doesn't know which files a command reads.
+  - A cleaned copy without what looks like a secret: it would miss some, and nobody would know which. The guide says that no secret belongs in the file ([decision 50](#50-facts-the-config-file-and-the-rest-of-the-mockup-on-the-page)).

@@ -211,7 +211,7 @@ func TestReminderOfAFollowedRun(t *testing.T) {
 	s.saveTurn(turnRunning, 0)
 	for i := range remindOf {
 		run := "backup-" + strconv.Itoa(i+1)
-		if _, err := s.db.Add(asideAgent, run, 1, []*upkeepv1.RunMsg{event(int64(1100+i), "started", "")}); err != nil {
+		if _, err := s.db.Add(asideAgent, run, 1, []*upkeepv1.RunMsg{event(int64(1100+i), "started", "")}, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -267,7 +267,7 @@ func TestLastMessages(t *testing.T) {
 	for i := range 5 {
 		msgs = append(msgs, &upkeepv1.RunMsg{AtUnixMs: int64(i + 1), Msg: &upkeepv1.RunMsg_Line{Line: &upkeepv1.OutputLine{Command: 1, Text: "x"}}})
 	}
-	if _, err := pp.srv.store.Add("a.example.com", "patch-1", 1, msgs); err != nil {
+	if _, err := pp.srv.store.Add("a.example.com", "patch-1", 1, msgs, ""); err != nil {
 		t.Fatal(err)
 	}
 	for query, want := range map[string]string{"": "1 2 3 4 5", "?last=2": "4 5", "?last=5": "1 2 3 4 5", "?last=99": "1 2 3 4 5", "?last=2&from=5": "5", "?last=0": "1 2 3 4 5"} {

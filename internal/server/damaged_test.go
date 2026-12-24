@@ -54,7 +54,7 @@ func TestDamagedDatabaseInUse(t *testing.T) {
 	if errors.Is(err, ErrServerRuns) {
 		return
 	}
-	n, aerr := st.Add("a.example.com", "patch-1", 1, []*upkeepv1.RunMsg{event(1, "started", ""), event(2, "failed", "failed")})
+	n, aerr := st.Add("a.example.com", "patch-1", 1, []*upkeepv1.RunMsg{event(1, "started", ""), event(2, "failed", "failed")}, "")
 	t.Errorf("restored under a server that runs: %v; that server still acknowledges %d messages: %v", err, n, aerr)
 	now, err := OpenStore(filepath.Join(dir, DBFile))
 	if err != nil {
@@ -142,7 +142,7 @@ func TestCopyHasNoSignIns(t *testing.T) {
 	}
 	slices.Sort(all)
 	// asked has whom the server asked for a run, and people whose each name is, with the provider's ID of them, which opens nothing.
-	want := []string{"activity", "agent_configs", "agent_held", "asked", "born", "facts", "job_facts", "job_passed", "leases", "meta", "msgs", "people", "runs", "schedule_changes", "schedule_runs", "schedule_states"}
+	want := []string{"activity", "agent_configs", "agent_held", "asked", "born", "configs", "facts", "job_facts", "job_passed", "leases", "meta", "msgs", "people", "runs", "schedule_changes", "schedule_runs", "schedule_states"}
 	if !slices.Equal(all, want) {
 		got, _ := json.Marshal(all)
 		t.Errorf("the database has %s: is any of them for signing in?", got)

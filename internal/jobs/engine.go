@@ -527,7 +527,7 @@ func (e *Engine) begin(job string, there func() bool, plan func(runner.RunID) *R
 	if r.IgnoreLimit {
 		what += ", ignoring the reboot limit"
 	}
-	e.tell(Event{Run: r.ID, At: r.Started, By: r.By, Text: what, Unblocks: r.Unblocks})
+	e.tell(Event{Run: r.ID, At: r.Started, By: r.By, Begins: true, Text: what, Unblocks: r.Unblocks})
 	if !there() { // last of all: the disk may hang, and the journal too
 		r.endEarly(Aborted, r.By+" had stopped waiting before it could begin", time.Now())
 	}
