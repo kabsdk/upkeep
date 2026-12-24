@@ -176,7 +176,7 @@ type AgentInfo struct {
 	// rebooted. Neither while the server doesn't know.
 	LastReboot string `json:"last_reboot,omitempty"`
 	// Of its jobs that need the lease (LeaseJobs), the newest run that may have changed the machine, as its agent said; and the newest
-	// since that passed and changed nothing, if one did. Not one that was only to unblock the agent.
+	// since that passed and doesn't count as one, if there is one. Not one that was only to unblock the agent.
 	LastChange  *RunInfo `json:"last_change,omitempty"`
 	NothingToDo *RunInfo `json:"nothing_to_do,omitempty"`
 	// For one in a group, when it last ended the group's lease: until then it may have been down.
@@ -214,7 +214,7 @@ type AgentInfo struct {
 	// When the schedules next start its jobs, the soonest first (decision 49).
 	Next      []NextRun `json:"next,omitempty"`
 	Jobs      []string  `json:"jobs,omitempty"`       // the names of its jobs, as its config last said
-	LeaseJobs []string  `json:"lease_jobs,omitempty"` // of those that need the lease: only they change the machine
+	LeaseJobs []string  `json:"lease_jobs,omitempty"` // of those that need the lease: only their runs count as a change
 }
 
 // GroupInfo is a group, as its members say in their configs.

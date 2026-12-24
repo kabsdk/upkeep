@@ -2537,17 +2537,19 @@ two days. No list said that it stopped there.
 24 December 2026, the owner. It had each agent's last run (decision 46), which was *find-updates, 20h ago* on 25 of the demo's 26 agents, as that runs every night. When a machine was last patched
 wasn't there.
 
-- **What changes a machine is a job that needs the lease,** also on one that is in no group. A reboot is a change too.
+- **Upkeep can't know what a script did, so the last change is the last run that may have changed the machine.** Whoever writes the job says which can, by `lease: true`, `undo` and the exit codes 11
+  and 12. A script that finds nothing to do and exits 0 counts as a change, and one that changes the machine in a step without the lease doesn't.
+- **Only a job that needs the lease counts,** also on a machine that is in no group. A reboot is a change too.
 - **The agent says with a run's end whether it may have changed the machine:** it got past its point of no return, and there ran more than the closing check and what puts something back. A result can't say it.
   A patch that had nothing to do ends as *reboot pending* as long as an earlier reboot waits, which would be a change each night, and one that patched and then failed at a step after the lease has *failed*.
   - An older agent doesn't say it, so there the server goes by the result, and by the words for a patch that had nothing to do.
-  - A script that exits 10 as long as a reboot is needed, as the `dnf-patch` that comes with Upkeep does, changed the machine each time, as far as the agent can tell.
+  - A script that exits 10 as long as a reboot is needed, as the `dnf-patch` in the guide does, changed the machine each time, as far as the agent can tell.
 - **A run that had nothing to change stands below the last change,** or a machine that is up to date would look like one that nobody patches.
 - **A run that failed, was blocked or was deferred comes first,** of any job, as before: a check that failed is news too, until it passes. The last change stands below it, and the list's order goes by that, or a machine
   whose search for updates fails each night would look like the one that was changed last. An aborted run isn't there: it has put back what it did.
 - **An unblock isn't a change:** it is a run of the job that blocked the agent, and only looks whether the machine is well. The run before it is one, and stays there as *Blocked, unblocked since*, with its own time.
   The server keeps which runs were unblocks, and finds it for older ones in what they said first.
-- **Never, unknown and none are three words.** None of the jobs in its config has changed the machine; the server doesn't know which of its jobs would; and no step of its jobs has `lease: true`, so Upkeep can't know.
+- **Never, unknown and none are three words.** No run of the jobs in its config counts as a change; the server doesn't know its jobs, or can't read its runs; and no step of them has `lease: true`.
 - **The server keeps a job's last change for longer than a year,** as it does the job's last run, or the page would say *never*.
 
 ### 70. The list of agents can be of one job

@@ -241,7 +241,7 @@ const (
 )
 
 // Old are the runs that Forget may delete, at most limit: those that the server first heard of before before. Never the last run
-// of one of the maxJobs jobs of an agent that ran last, as many as a config has, nor the last that changed the machine, nor the last
+// of one of the maxJobs jobs of an agent that ran last, as many as a config has, nor the last that may have changed the machine, nor the last
 // success, as the page says when they were, nor one that reported the latest value of a fact of its job, nor any of the year before the newest run: a
 // server whose clock is years ahead would delete all of them.
 func (st *SQLStore) Old(before int64, limit int) (old [][2]string, err error) {
