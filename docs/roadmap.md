@@ -64,6 +64,7 @@ wrong. Only if that is clearly better than a playbook does the rest follow.
 | 28 | A run's page | Tries that say the same are folded, *Copy* takes one step's output or all, the search in it has arrows, and a run and its steps say when they began and ended, to the second (decision 71) |
 | 29 | Before it runs | What a run of a schedule would do now, agent by agent, what starts in the next seven days and what is in its way, and a schedule that is made from another (decision 72) |
 | 30 | Facts | Agents are found by comparing a fact, with the run that reported it and its age, and a fact has its value in each run (decision 73) |
+| 31 | Writing jobs | The guide's chapter of that name: a job that grows, tables of exit codes, tries and what an early end still runs, played by tests on the engine, and facts from a script to the search |
 
 ## Found on 21 December 2026
 

@@ -81,6 +81,8 @@ Between the first step and the last, nothing alerts about a machine that is bloc
   reported it and how long ago, and *not reported since* if a later run of that job passed without it. `/facts` has that in `from`.
 - **One fact goes back run by run:** its key on a job's tab *Facts* leads to the value in each run, with those marked where it changed. `/agents/A/jobs/J/facts/KEY` gives them. The facts of an old run say that a later one
   reported newer facts.
+- **The guide's chapter *Writing jobs* is new.** A job grows from one step to a check, the lease, a reboot and a step back. Tables say what each exit code does at each place, how a check is
+  tried again, and what still runs when a run ends early. There are scripts for a patch and for facts, with what they printed on AlmaLinux.
 - **The guide has a chapter *Getting started*:** from three machines to a server, an agent and a first run, one command after the other, each with what it prints and a check
   that it worked.
 - **`upkeepctl` gives up after 10 seconds** when a firewall drops what it sends, where it said nothing for two minutes. `upkeepctl token` refuses an end that has passed, and says what to do
