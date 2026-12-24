@@ -195,7 +195,7 @@ const SAYS = 50, WERE = { backup01: [[4, "timeout: 2m\n        retry: {every: 30
 const configAt = (a, t) => (t < START - SAYS * DAY ? undefined : (WERE[a.name.split(".")[0]] || []).reduce((f, [days, is, was]) => (t < START - days * DAY ? f.replace(is, was) : f), yaml(a)));
 // A hash in name only, as the page just compares them.
 const hashed = (text) => Array.from({ length: 8 }, (_, n) => [...text].reduce((x, c) => Math.imul(x ^ c.charCodeAt(0), 16777619) >>> 0, 2166136261 + n).toString(16).padStart(8, "0")).join("");
-const versionAt = (a, t) => { const file = configAt(a, t); return file ? { sha256: hashed(file), file } : { why: "nobody noted which config it was, as when the agent or the server was of an older version" }; };
+const versionAt = (a, t) => { const file = configAt(a, t); return file ? { sha256: hashed(file), file } : { why: "nobody noted which config it was, as when the agent or the server is of an older version: update both, and the runs that begin after that have it" }; };
 
 // ---------- packages: what dnf finds and does ----------
 

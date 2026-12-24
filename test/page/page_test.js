@@ -39,7 +39,7 @@ function page(fetch) {
     fetch, getComputedStyle: () => ({ paddingLeft: "0", paddingRight: "0" }), console, AbortController, Intl, URLSearchParams, TextEncoder, Error, localStorage: none, sessionStorage: none, scrollTo() {},
     AbortSignal: { timeout: (ms) => { limits.push(ms); const c = new AbortController(); setImmediate(() => c.abort(new DOMException("late", "TimeoutError"))); return c.signal; }, any: (L) => AbortSignal.any(L) } });
   const src = fs.readFileSync(__dirname + "/../../internal/server/page/page.js", "utf8").replace(/\nstart\(\);\s*$/, "\n");
-  vm.runInContext(src + "\nglobalThis.P = { diffOf, hunksOf, beganH, beganWith, whatH, changesOf, outOf, waitsT, soonest, skipsOne, SHAPES, saidOf, stepperH, saidIn, palNumber, PAL, palTry, typedIn, likes, config, some, whenNext, DO, matching, words, noneH, foundH, foundS, reportedH, factsIn, FACTS, nowCard, pastH, runDraw, pastScale, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, lastH, otherH, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, successH, nextH, colsOf, passes, tryAdd, nowH, host, twiceIn, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
+  vm.runInContext(src + "\nglobalThis.P = { diffOf, hunksOf, beganElse, beganH, beganWith, whatH, changesOf, outOf, waitsT, soonest, skipsOne, SHAPES, saidOf, stepperH, saidIn, palNumber, PAL, palTry, typedIn, likes, config, some, whenNext, DO, matching, words, noneH, foundH, foundS, reportedH, factsIn, FACTS, nowCard, pastH, runDraw, pastScale, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, lastH, otherH, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, successH, nextH, colsOf, passes, tryAdd, nowH, host, twiceIn, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
   return { ...ctx.P, ids, limits };
 }
 const a = { name: "a.example.com", status: "online", connected: true }, t = 1.7e12;
@@ -783,23 +783,47 @@ test("each part of what changed has some lines around it, and the number of its 
   assert.deepEqual(P.hunksOf(P.diffOf("a\nb", "a\nb")), []);
 });
 
+test("each part of what changed says which job and step it is in, however far above that is", () => {
+  const P = page(), job = (n, same) => [`  job-${n}:`, "    steps:", `${same ? "    " : "      "}- name: work-${n}`, ...["run: [/x]", "timeout: 1m", "# a remark", "retry: 1", "", "lease: true", "every: 2"].map((l) => (l && " ".repeat(same ? 6 : 8)) + l)];
+  const where = (of, to) => P.hunksOf(P.diffOf(of.join("\n"), to.join("\n"))).map(([, , path]) => path);
+  for (const same of [false, true]) {
+    const all = ["version: 1", "jobs:", ...Array.from({ length: 9 }, (_, n) => job(n, same)).flat(), "group:", "  name: lb"], at = (l, n) => all.map((x, i) => (x.trim() === l ? i : -1)).filter((i) => i >= 0)[n];
+    const but = (i, l) => all.map((x, j) => (j === i ? l : x));
+    assert.deepEqual(where(all, but(at("every: 2", 0), " ".repeat(same ? 6 : 8) + "every: 3")), ["jobs › job-0 › steps › work-0"]);
+    assert.deepEqual(where(all, all.toSpliced(at("lease: true", 8), 1)), ["jobs › job-8 › steps › work-8"]);
+    assert.deepEqual(where(all, all.toSpliced(at("# a remark", 3), 1)), ["jobs › job-3 › steps › work-3"]);
+    assert.deepEqual(where(all, but(at("- name: work-4", 0), all[at("- name: work-4", 0)] + "b")), ["jobs › job-4 › steps"]);
+    assert.deepEqual(where(all, but(all.length - 1, "  name: web")), ["group"]);
+    assert.deepEqual(where(all, but(0, "version: 2")), [""]);
+    assert.deepEqual(where(all, all.toSpliced(at("job-5:", 0), all.indexOf("  job-6:") - at("job-5:", 0))), ["jobs"]); // a whole job
+    assert.deepEqual(where(all, but(at("every: 2", 6), "# x").toSpliced(at("lease: true", 7), 1)), ["jobs › job-6 › steps › work-6", "jobs › job-7 › steps › work-7"]);
+    const remark = all.toSpliced(at("run: [/x]", 2), 0, "# at the start of the line"), end = (n) => remark.map((x, i) => (x.trim() === "every: 2" ? i : -1)).filter((i) => i >= 0)[n];
+    assert.deepEqual(where(remark, remark.toSpliced(end(2), 1)), ["jobs › job-2 › steps › work-2"]);
+    const one = all.toSpliced(at("job-5:", 0), 2), last = one.findIndex((x, i) => i > one.indexOf(all[at("- name: work-5", 0)]) && x.trim() === "every: 2"); // its steps are the job's before it now
+    assert.deepEqual(where(all, one.toSpliced(last + 1, 0, one[last].replace("every", "more"))), ["jobs", "jobs › job-4 › steps › work-5"]);
+  }
+});
+
 test("a run's page says what changed in the config, or why it can't, and never takes a text that is missing for one that is the same", () => {
   const P = page(), p = { agent: a.name, run: "patch-9" }, says = (cfg, result = "failed") => flatText(P.beganH(p, { cfg: cfg && { result, now: {}, ...cfg } })).replace(/\s+/g, " ");
   const v = (sha256, file, why) => ({ sha256, file, why }), one = v("1", "a: 1\nb: 2\n"), two = v("2", "a: 1\nb: 3\nc: 4\n");
   assert.equal(says(undefined), "Asking the server…");
   assert.equal(says({ why: "the agent didn't say it", now: two }), "Not known: the agent didn't say it.");
   const all = says({ ...two, now: v("2"), passed: { run: "patch-7", ...one } });
-  assert.equal(all, "What changed since patch #7, the last run before it that passed2 lines added, 1 line removed.line 1 a: 1- b: 2+ b: 3+ c: 4What has changed since this runNothing: it is the same file.The config that the agent went bya: 1 b: 3 c: 4 ");
-  assert.match(says({ ...one, now: two }), /^The server has no run of patch before this one that passed\.What has changed since this run2 lines added, 1 line removed/);
-  assert.match(says({ ...one, now: two }, "succeeded"), /^What has changed since this run/);
-  assert.match(says({ ...one, now: two }, ""), /^What has changed since this run/); // it goes on
-  assert.match(says({ ...one, now: { why: "it doesn't say it" } }), /What has changed since this runNot known: it doesn't say it\./);
+  assert.equal(all, "What changed since patch #7, the last run that passed before this one2 lines added, 1 line removed.line 1 a: 1- b: 2+ b: 3+ c: 4What has changed since this run beganNothing: the agent still goes by the same config.The config that this run began witha: 1 b: 3 c: 4 ");
+  assert.match(says({ ...one, now: two }), /^The server has no run of patch before this one that passed\.What has changed since this run began2 lines added, 1 line removed/);
+  assert.match(says({ ...one, now: two }, "succeeded"), /^What has changed since this run began/);
+  assert.match(says({ ...one, now: two }, ""), /^What has changed since this run began/); // it goes on
+  assert.match(says({ ...one, now: { why: "it doesn't say it" } }), /What has changed since this run beganNot known: it doesn't say it\./);
   assert.match(says({ ...one, now: v("3", undefined, "it is too long") }), /It is another file\. What changed can't be shown: it is too long\./);
   const gone = says({ ...v("1", undefined, "the server doesn't have it"), now: v("1", undefined, "too"), passed: { run: "patch-7", ...two } });
-  assert.match(gone, /that passedIt is another file\. What changed can't be shown: the server doesn't have it\.What has changed since this runNothing: it is the same file\.The config that the agent went byIt can't be shown: the server doesn't have it\.$/);
-  assert.match(says({ ...one, now: v("4", "a: 1\nb: 2") }), /Only what can't be seen/);
+  assert.match(gone, /that passed before this oneIt is another file\. What changed can't be shown: the server doesn't have it\.What has changed since this run beganNothing: the agent still goes by the same config\.The config that this run began withIt can't be shown: the server doesn't have it\. Its SHA-256 is 1\.$/);
+  assert.match(says({ ...one, now: v("4", "a: 1\nb: 2") }), /Only a line break at its end, or characters that are shown here as \?\./);
+  assert.match(says({ ...one, now: two, passed: { run: "patch-7", ...v("1") } }), /that passed before this oneNothing: it began with the same config\./);
+  // Beside the tab it says so only if both are known.
+  assert.deepEqual([undefined, one, { ...one, passed: v("1") }, { ...one, passed: v(undefined) }, { passed: one }, { ...one, passed: two }].map(P.beganElse), [false, false, false, false, false, true]);
   // Of an agent that isn't connected, it says from when that is.
-  const heard = { ...one, now: { ...v("1"), heard: t } }, last = /What has changed since this runBy what the agent said last, .*, as it isn't connected\.Nothing: it is the same file\./;
+  const heard = { ...one, now: { ...v("1"), heard: t } }, last = /What has changed since this run beganBy what the agent said last, .*, as it isn't connected\.Nothing: the agent still goes by the same config\./;
   P.setD(known);
   assert.doesNotMatch(says(heard), /said last/);
   P.setD({ ...known, agents: [{ ...a, connected: false }] });
@@ -807,7 +831,9 @@ test("a run's page says what changed in the config, or why it can't, and never t
 });
 
 test("a run's page asks for its config again when the run has another result, or after a minute, and for none that the server doesn't have yet", async () => {
-  const asks = [], P = page(async (path) => { asks.push(path); return { ok: true, status: 200, json: async () => ({ sha256: "1", now: {} }) }; }), p = { agent: a.name, run: "patch-9", q: new URLSearchParams("view=config") };
+  let no;
+  const asks = [], P = page(async (path) => { asks.push(path); return { ok: !no, status: no || 200, json: async () => (no ? { error: "x" } : { sha256: "1", now: {} }) }; }), p = { agent: a.name, run: "patch-9", q: new URLSearchParams("view=config") };
+  P.setD(known);
   const run = (result) => Promise.resolve({ run: { result } }), none = await P.beganWith(p, Promise.resolve(null));
   assert.equal(none.why, "the server has nothing of this run yet");
   assert.equal(asks.length, 0);
@@ -819,6 +845,19 @@ test("a run's page asks for its config again when the run has another result, or
   assert.deepEqual([failed.result, asks.length], ["failed", 2]);
   await P.beganWith(p, run("failed"), { ...failed, at: Date.now() - 61e3 });
   assert.equal(asks.length, 3);
-  assert.equal(await P.beganWith({ ...p, q: new URLSearchParams() }, run("failed"), goes), goes); // another view
-  assert.deepEqual(asks, Array(3).fill("/api/v1/agents/a.example.com/runs/patch-9/config"));
+  // The agent has connected again, perhaps with another config.
+  P.setD({ ...known, agents: [{ ...a, connected_since: t }] });
+  const back = await P.beganWith(p, run("failed"), failed);
+  assert.equal(await P.beganWith(p, run("failed"), back), back);
+  assert.equal(asks.length, 4);
+  // In another view it is asked for only if the run didn't pass, for the tab, and the page is there also without an answer.
+  const other = { ...p, q: new URLSearchParams() };
+  for (const result of [undefined, "succeeded", "reboot pending"]) assert.equal(await P.beganWith(other, run(result), goes), goes);
+  assert.equal(asks.length, 4);
+  assert.equal((await P.beganWith(other, run("blocked"))).sha256, "1");
+  assert.equal(asks.length, 5);
+  no = 500;
+  assert.equal(await P.beganWith(other, run("blocked"), undefined), undefined);
+  await assert.rejects(P.beganWith(p, run("blocked"), undefined));
+  assert.deepEqual(asks, Array(7).fill("/api/v1/agents/a.example.com/runs/patch-9/config"));
 });

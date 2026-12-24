@@ -30,7 +30,7 @@ func TestSQLStore(t *testing.T) {
 		event(4, "patch #1 succeeded", "succeeded")}
 	add := func(first uint64, msgs []*upkeepv1.RunMsg, want uint64) {
 		t.Helper()
-		got, err := st.Add("a.example.com", "patch-1", first, msgs)
+		got, err := st.Add("a.example.com", "patch-1", first, msgs, "")
 		if err != nil || got != want {
 			t.Fatalf("Add(%d, %d messages) = %d, %v; want %d", first, len(msgs), got, err, want)
 		}
@@ -76,7 +76,7 @@ func TestSQLStore(t *testing.T) {
 	maxRunMsgs = 2
 	long := []*upkeepv1.RunMsg{event(1, "started", ""), line(2, 1, "a"), line(3, 1, "b"), line(4, 1, "c"),
 		event(5, "patch #2 failed", "failed")}
-	if n, err := st.Add("a.example.com", "patch-2", 1, long); err != nil || n != 5 {
+	if n, err := st.Add("a.example.com", "patch-2", 1, long, ""); err != nil || n != 5 {
 		t.Fatalf("Add = %d, %v", n, err)
 	}
 	if got, err = st.Messages("a.example.com", "patch-2", 1, 10); err != nil || len(got) != 4 || got[3].N != 5 ||
@@ -122,7 +122,7 @@ func TestLastRuns(t *testing.T) {
 			if r.result != "" {
 				msgs = append(msgs, event(r.at, "ended", r.result))
 			}
-			if _, err := s.Add(r.agent, r.run, 1, msgs); err != nil {
+			if _, err := s.Add(r.agent, r.run, 1, msgs, ""); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -163,7 +163,7 @@ func TestRunEndsOnce(t *testing.T) {
 			later := event(3, "", "")
 			later.GetEvent().Step, later.GetEvent().Facts = "later", again.GetEvent().Facts
 			for n, m := range []*upkeepv1.RunMsg{event(1, "started", ""), first, later, again} {
-				if _, err := s.Add("a.example.com", run, uint64(n+1), []*upkeepv1.RunMsg{m}); err != nil {
+				if _, err := s.Add("a.example.com", run, uint64(n+1), []*upkeepv1.RunMsg{m}, ""); err != nil {
 					t.Fatal(err)
 				}
 			}

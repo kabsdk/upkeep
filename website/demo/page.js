@@ -1071,7 +1071,7 @@ PAGES.run = {
   draw: (p) => {
     PAGES.run.turn(p);
     const v = RV, href = runHref(p.agent, p.run), n = v.facts.filter((f) => f.key !== "summary" && changed(f)).length;
-    put($("x-tb"), tabsH([["out", "Output", href], ["facts", ["Facts", n ? [" ", h("i", {}, n + " changed")] : null], href + "?view=facts"], ["config", "Config", href + "?view=config"]], PAGES.run.view(p) || "out"));
+    put($("x-tb"), tabsH([["out", "Output", href], ["facts", ["Facts", n ? [" ", h("i", {}, n + " changed")] : null], href + "?view=facts"], ["config", ["Config", beganElse(v.cfg) ? [" ", h("i", {}, "changed")] : null], href + "?view=config"]], PAGES.run.view(p) || "out"));
     put($("x-cf"), PAGES.run.view(p) === "config" ? beganH(p, v) : null);
     put($("x-ft"), factsIn(p.agent, jobOf(p.run), v.is?.run, v.facts, v.latest, !!v.end, !!jobIn(v.c, p.job)?.steps?.some((s) => s.lease)));
     v.summary = (v.facts.find((f) => f.key === "summary")?.after || v.facts.find((f) => f.key === "summary")?.before)?.value;
@@ -1079,30 +1079,32 @@ PAGES.run = {
   },
 };
 // The config that a run began with. It stays what it is, but the agent's may change, and once the run has ended there may be one to compare it with.
+// Of one that didn't pass, the tab says so without being opened.
 async function beganWith(p, its, had) {
-  if (PAGES.run.view(p) !== "config") return had;
-  const is = await its, result = is?.run.result || "";
+  const is = await its, result = is?.run.result || "", shown = PAGES.run.view(p) === "config", came = agentOf(p.agent)?.connected_since;
+  if (!shown && (!result || GOOD.includes(result))) return had;
   if (!is) return { why: "the server has nothing of this run yet" };
-  if (had?.now && had.result === result && Date.now() - had.at < MIN) return had;
-  return { ...(await api(`/agents/${enc(p.agent)}/runs/${enc(p.run)}/config`)), result, at: Date.now() };
+  if (had?.result === result && had.came === came && Date.now() - had.at < MIN) return had;
+  return api(`/agents/${enc(p.agent)}/runs/${enc(p.run)}/config`).then((c) => ({ ...c, result, came, at: Date.now() }), (e) => { if (shown) throw e; return had; });
 }
+const beganElse = (c) => !!c?.passed?.sha256 && !!c.sha256 && c.passed.sha256 !== c.sha256; // than the last run that passed before it
 function beganH(p, v) {
   const c = v.cfg, bad = c?.result && !GOOD.includes(c.result);
   if (!c) return h("p", { class: "mu" }, "Asking the server…");
   if (!c.sha256) return h("p", { class: "none" }, `Not known: ${c.why}.`);
-  return [c.passed ? [h("h2", {}, "What changed since ", h("a", { href: runHref(p.agent, c.passed.run) }, h("u", {}, runT(c.passed.run))), ", the last run before it that passed"), changesH(c.passed, c)] : bad ? h("p", { class: "mu mt" }, `The server has no run of ${jobOf(p.run)} before this one that passed.`) : null,
-    h("h2", {}, "What has changed since this run"), c.now.heard && !agentOf(p.agent)?.connected ? h("p", { class: "mu" }, "By what the agent said last, ", h("span", { title: full(c.now.heard) }, at(c.now.heard)), ", as it isn't connected.") : null, changesH(c, c.now),
-    h("h2", {}, "The config that the agent went by"), c.file ? h("pre", { class: "y" }, c.file) : h("p", { class: "mu" }, `It can't be shown: ${c.why}.`)];
+  return [c.passed ? [h("h2", {}, "What changed since ", h("a", { href: runHref(p.agent, c.passed.run) }, h("u", {}, runT(c.passed.run))), ", the last run that passed before this one"), changesH(c.passed, c, "it began with the same config")] : bad ? h("p", { class: "mu mt" }, `The server has no run of ${jobOf(p.run)} before this one that passed.`) : null,
+    h("h2", {}, "What has changed since this run began"), c.now.heard && !agentOf(p.agent)?.connected ? h("p", { class: "mu" }, "By what the agent said last, ", h("span", { title: full(c.now.heard) }, at(c.now.heard)), ", as it isn't connected.") : null, changesH(c, c.now, "the agent still goes by the same config"),
+    h("h2", {}, "The config that this run began with"), c.file ? h("pre", { class: "y" }, c.file) : h("p", { class: "mu" }, `It can't be shown: ${c.why}. Its SHA-256 is `, h("code", {}, c.sha256), ".")];
 }
 // From one version of a config to another. Whether they are the same, their hashes say, also when a text is missing.
-function changesH(was, is) {
+function changesH(was, is, same) {
   if (!was.sha256 || !is.sha256) return h("p", { class: "mu" }, `Not known: ${was.sha256 ? is.why : was.why}.`);
-  if (was.sha256 === is.sha256) return h("p", {}, "Nothing: it is the same file.");
+  if (was.sha256 === is.sha256) return h("p", {}, `Nothing: ${same}.`);
   if (!was.file || !is.file) return h("p", {}, `It is another file. What changed can't be shown: ${was.file ? is.why : was.why}.`);
   const D = diffOf(was.file, is.file), n = (op) => D.filter(([x]) => x === op).length, [more, less] = [n("+"), n("-")];
-  if (!more && !less) return h("p", {}, "Only what can't be seen, such as spaces at the end of the file.");
+  if (!more && !less) return h("p", {}, "Only a line break at its end, or characters that are shown here as ?.");
   return [h("p", { class: "mu" }, [more && `${plural(more, "line")} added`, less && `${plural(less, "line")} removed`].filter(Boolean).join(", ") + "."),
-    h("pre", { class: "y df" }, hunksOf(D).map(([at, L]) => [h("small", {}, `line ${at}`), L.map(([op, line]) => h({ "+": "ins", "-": "del", " ": "span" }[op], {}, `${op} ${line}`))]))];
+    h("pre", { class: "y df" }, hunksOf(D).map(([at, L, path]) => [h("small", {}, `line ${at}${path ? ", in " + path : ""}`), L.map(([op, line]) => h({ "+": "ins", "-": "del", " ": "span" }[op], {}, `${op} ${line}`))]))];
 }
 // The lines of two texts, each with " " if both have it, "-" if only the first does and "+" if only the second: the fewest of these (Myers' algorithm).
 // Of two that differ in more than most lines it gives those of the one and then of the other, as it would take long.
@@ -1130,14 +1132,21 @@ function diffOf(a, b, most = 1000) {
   return [...head, ...mid.reverse(), ...tail];
 }
 // The lines that differ, with some around them: each part with the number of its first line in the second text. In each block what went stands before what came.
+// Each part says what its first changed line is in, such as jobs › patch › steps › post-check, by what is indented less above it.
 function hunksOf(D, around = 3) {
-  const out = [], near = (i) => D.slice(Math.max(0, i - around), i + around + 1).some(([op]) => op !== " ");
+  const out = [], up = { "-": [], "+": [] }, near = (i) => D.slice(Math.max(0, i - around), i + around + 1).some(([op]) => op !== " ");
   let n = 1, block = [];
   D.forEach(([op, line], i) => {
     if (near(i)) {
       if (!i || !near(i - 1)) out.push([n, (block = [])]);
       const at = op === "-" ? block.findLastIndex(([x]) => x !== "+") + 1 : block.length;
       block.splice(at, 0, [op, line]);
+    }
+    const d = line.search(/\S/), item = line.startsWith("- ", d);
+    for (const side of op === " " ? ["-", "+"] : [op]) {
+      const over = d < 0 ? up[side] : up[side].filter((x) => x.d < d || (x.d === d && item && !x.item));
+      if (op !== " ") out.at(-1)[2] ??= over.map((x) => x.name).filter(Boolean).join(" › ");
+      if (d >= 0 && line[d] !== "#") up[side] = [...over, { d, item, name: (item ? /^- +name: *(.*)/ : /^([^:]*):/).exec(line.slice(d))?.[1] }];
     }
     if (op !== "-") n++;
   });

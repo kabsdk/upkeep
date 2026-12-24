@@ -110,7 +110,7 @@ func TestAgentDoesNotNameWhoAsked(t *testing.T) {
 		says := map[string]string{"patch-1": "the Upkeep server, for kabs", "patch-2": "the Upkeep server, for kabs", "patch-3": "root", "patch-4": "kabs as root",
 			"patch-5": "kabs", "patch-6": "the Upkeep server, for kabs as root", "patch-7": "root", "patch-8": "the Upkeep server, for ann", "patch-9": ""}
 		for run, by := range says {
-			if _, err := st.Add("a.example.com", run, 1, []*upkeepv1.RunMsg{startedBy(at, by), event(at, "done", "failed")}); err != nil {
+			if _, err := st.Add("a.example.com", run, 1, []*upkeepv1.RunMsg{startedBy(at, by), event(at, "done", "failed")}, ""); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -156,7 +156,7 @@ func TestAskedBeforeItWasNoted(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer st.Close()
-		if _, err := st.Add("a.example.com", run, 1, []*upkeepv1.RunMsg{startedBy(1, "the Upkeep server, for schedule night"), event(2, "done", "succeeded")}); err != nil {
+		if _, err := st.Add("a.example.com", run, 1, []*upkeepv1.RunMsg{startedBy(1, "the Upkeep server, for schedule night"), event(2, "done", "succeeded")}, ""); err != nil {
 			t.Fatal(err)
 		}
 		runs := []RunInfo{{Agent: "a.example.com", Run: run}}

@@ -633,7 +633,7 @@ func TestRestoredServer(t *testing.T) {
 		if _, err := store.Born(m.name, run, 1000, 1000, true, true); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := store.Add(m.name, run, 1, msgs); err != nil {
+		if _, err := store.Add(m.name, run, 1, msgs, ""); err != nil {
 			t.Fatal(err)
 		}
 	}

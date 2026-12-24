@@ -157,7 +157,7 @@ func TestNow(t *testing.T) {
 			c.cfg(cfg)
 		}
 		if c.busy != "" {
-			if _, err := pp.srv.store.Add(a, c.busy, 1, []*upkeepv1.RunMsg{event(at, "started", "")}); err != nil {
+			if _, err := pp.srv.store.Add(a, c.busy, 1, []*upkeepv1.RunMsg{event(at, "started", "")}, ""); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -316,7 +316,7 @@ func aheadOf(t *testing.T, at time.Time, minutes int64, agents ...string) *peopl
 	pp.wait(at.Sub(pp.clock()))
 	pp.srv.zone, pp.srv.sched.loc = at.Location().String(), at.Location()
 	for _, a := range agents {
-		if _, err := pp.srv.store.Add(a, "patch-1", 1, []*upkeepv1.RunMsg{event(1000, "started", ""), event(1000+minutes*60_000, "ended", "succeeded")}); err != nil {
+		if _, err := pp.srv.store.Add(a, "patch-1", 1, []*upkeepv1.RunMsg{event(1000, "started", ""), event(1000+minutes*60_000, "ended", "succeeded")}, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -412,10 +412,10 @@ func TestComingWithoutTheLease(t *testing.T) {
 	pp.srv.sched.going["look-old"] = &going{run: &SchedRun{Schedule: "look-old", N: 3, Started: since, Settings: Schedule{Job: "look", Targets: names[:1]}, Agents: []Turn{{Agent: names[0], Group: "lb"}}}}
 	pp.srv.sched.mu.Unlock()
 	for _, job := range []string{"look-9", "look-8"} {
-		if _, err := pp.srv.store.Add(names[2], job, 1, []*upkeepv1.RunMsg{event(1000, "started", ""), event(1000+3_600_000, "ended", "succeeded")}); err != nil {
+		if _, err := pp.srv.store.Add(names[2], job, 1, []*upkeepv1.RunMsg{event(1000, "started", ""), event(1000+3_600_000, "ended", "succeeded")}, ""); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := pp.srv.store.Add(names[0], job, 1, []*upkeepv1.RunMsg{event(1000, "started", ""), event(1000+3_600_000, "ended", "succeeded")}); err != nil {
+		if _, err := pp.srv.store.Add(names[0], job, 1, []*upkeepv1.RunMsg{event(1000, "started", ""), event(1000+3_600_000, "ended", "succeeded")}, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -454,7 +454,7 @@ func TestComingHoldsNobodyUp(t *testing.T) {
 	if rows.Close(); !strings.Contains(plan, "runs_of_job (agent=? AND") || strings.Contains(plan, "TEMP B-TREE") {
 		t.Errorf("the runs of a job are looked for among all:\n%s", plan)
 	}
-	if _, err := st.Add("a.example.com", "patch-1", 1, []*upkeepv1.RunMsg{event(1000, "started", ""), event(2000, "ended", "succeeded")}); err != nil {
+	if _, err := st.Add("a.example.com", "patch-1", 1, []*upkeepv1.RunMsg{event(1000, "started", ""), event(2000, "ended", "succeeded")}, ""); err != nil {
 		t.Fatal(err)
 	}
 	tx, err := st.db.Begin() // somebody writes, and takes long
@@ -543,7 +543,7 @@ func TestComing(t *testing.T) {
 	took := func(agent, job string, minutes int64) {
 		t.Helper()
 		n++
-		if _, err := pp.srv.store.Add(agent, fmt.Sprintf("%s-%d", job, n), 1, []*upkeepv1.RunMsg{event(1000, "started", ""), event(1000+minutes*60_000, "ended", "succeeded")}); err != nil {
+		if _, err := pp.srv.store.Add(agent, fmt.Sprintf("%s-%d", job, n), 1, []*upkeepv1.RunMsg{event(1000, "started", ""), event(1000+minutes*60_000, "ended", "succeeded")}, ""); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -149,6 +149,9 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case !ok:
 		fmt.Fprintf(stderr, "upkeepctl: unknown command %q\n%s", cmd, usage)
 		return 2
+	case len(pos) != n && cmd == "config":
+		fmt.Fprintf(stderr, "upkeepctl config: takes AGENT, or AGENT and RUN\n%s", usage)
+		return 2
 	case len(pos) != n:
 		fmt.Fprintf(stderr, "upkeepctl %s: takes %d arguments\n%s", cmd, n, usage)
 		return 2

@@ -1253,6 +1253,7 @@ Blocked:  since 2026-12-24 16:18:03, by patch #1: … /usr/bin/systemctl is-acti
 …
 Lease:    this machine has the lease of group ldap since 2026-12-24 16:08:21, for patch #1, …
 …</code></pre>
+    <p>Whether the config has changed since <code>patch</code> last passed is on the run's page, under <a href="demo/#/agents/backup01.infra.example.com/runs/patch-10?view=config"><em>Config</em></a>.</p>
     <p><b>2. Repair it.</b> What the check looked at says more. Here a key belonged to root only:</p>
 <pre><code>ldap01$ sudo journalctl --boot --unit slapd.service --output cat
 …
@@ -1444,7 +1445,7 @@ lease #4 the lease is over, and another member can have it</code></pre>
     <p><b><a href="demo/#/agents/backup01.infra.example.com/runs/patch-10?step=post-check">A run</a></b> shows its output, live while it runs. At the left are its steps with their times. The step that you choose is in the address, so send that to show somebody
       what failed. The arrows at the top lead to the job's runs before and after. Why a reboot is still to do stands there too. A step that passed with a warning says so in its output. <em>Find in output</em>
       looks through all steps, also in tries that are folded. The tab <em>Facts</em> has what the run reported, <a href="#facts">before the change and after</a>.</p>
-    <p>Its tab <a href="demo/#/agents/backup01.infra.example.com/runs/patch-10?view=config"><em>Config</em></a> has the config that the agent went by when the run began, and what has changed in it since. For a run that didn't pass, it also shows what changed since the last one that did.
+    <p>Its tab <a href="demo/#/agents/backup01.infra.example.com/runs/patch-10?view=config"><em>Config</em></a> has the config that the run began with, and what has changed in it since. For a run that didn't pass, it also shows what had changed since the last one that did, and <em>changed</em> beside the tab says that something had.
       It says so when that isn't known, as for a run by an agent of 0.1.0. <code>upkeepctl config AGENT patch-10</code> prints the config of that run.</p>
     <p>Of a step that was tried many times, a run's page shows the first and the last of the tries that wrote the same and ended the same, and
       says how many are between them. <b>Copy</b> takes the step that is shown, or all output, and <b>Download</b> all of it, both with every try. In

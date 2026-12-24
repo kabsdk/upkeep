@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -44,7 +43,7 @@ func TestRebuiltMachine(t *testing.T) {
 			if result != "" {
 				msgs = append(msgs, event(at+2, "ended", result))
 			}
-			if n, err := s.Add(asideAgent, "patch-1", 1, msgs); err != nil || n != uint64(len(msgs)) {
+			if n, err := s.Add(asideAgent, "patch-1", 1, msgs, ""); err != nil || n != uint64(len(msgs)) {
 				t.Fatalf("%T: Add = %d, %v", s, n, err)
 			}
 		}
@@ -130,7 +129,7 @@ func TestRestoredMidRun(t *testing.T) {
 		if old != "" {
 			aside = append(aside, old)
 		}
-		if n, err := st.Add(asideAgent, "patch-1", first, msgs); err != nil || n != want {
+		if n, err := st.Add(asideAgent, "patch-1", first, msgs, ""); err != nil || n != want {
 			t.Fatalf("Add(%d) = %d, %v; want %d", first, n, err, want)
 		}
 	}
@@ -163,7 +162,7 @@ func TestBornBefore(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	if _, err := st.Add(asideAgent, "patch-1", 1, []*upkeepv1.RunMsg{event(5, "started", "")}); err != nil {
+	if _, err := st.Add(asideAgent, "patch-1", 1, []*upkeepv1.RunMsg{event(5, "started", "")}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if old, err := st.Born(asideAgent, "patch-1", 5, 5, true, true); err != nil || old != "" {
@@ -322,7 +321,7 @@ func TestForget(t *testing.T) {
 		if _, err := st.Born(agent, run, at, at, true, true); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := st.Add(agent, run, 1, []*upkeepv1.RunMsg{e, event(at+1, "ended", "succeeded")}); err != nil {
+		if _, err := st.Add(agent, run, 1, []*upkeepv1.RunMsg{e, event(at+1, "ended", "succeeded")}, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -336,28 +335,28 @@ func TestForget(t *testing.T) {
 
 	for i, result := range []string{"succeeded", "succeeded", "blocked", "succeeded", "nothing to do", "nothing to do"} { // the third is the last that changed the machine
 		unblocks := map[int]string{3: "apps-3"}[i]
-		if _, err := st.Add(asideAgent, fmt.Sprintf("apps-%d", i+1), 1, ran(int64(i+2), result, unblocks)); err != nil {
+		if _, err := st.Add(asideAgent, fmt.Sprintf("apps-%d", i+1), 1, ran(int64(i+2), result, unblocks), ""); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for i, result := range []string{"succeeded", "nothing to do", "reboot pending", "failed", "failed"} { // the last success is before the last that changed the machine
-		if _, err := st.Add(asideAgent, fmt.Sprintf("web-%d", i+1), 1, ran(int64(i+20), result, "")); err != nil {
+		if _, err := st.Add(asideAgent, fmt.Sprintf("web-%d", i+1), 1, ran(int64(i+20), result, ""), ""); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for i, result := range []string{"nothing to do", "succeeded"} { // the first is no change, and has a later one
-		if _, err := st.Add(asideAgent, fmt.Sprintf("mail-%d", i+1), 1, ran(int64(i+30), result, "")); err != nil {
+		if _, err := st.Add(asideAgent, fmt.Sprintf("mail-%d", i+1), 1, ran(int64(i+30), result, ""), ""); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for i, result := range []string{"succeeded", "blocked", "succeeded", "failed"} { // the third only unblocked the agent, so the first is the last success
 		unblocks := map[int]string{2: "home-2"}[i]
-		if _, err := st.Add(asideAgent, fmt.Sprintf("home-%d", i+1), 1, ran(int64(i+40), result, unblocks)); err != nil {
+		if _, err := st.Add(asideAgent, fmt.Sprintf("home-%d", i+1), 1, ran(int64(i+40), result, unblocks), ""); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for i := range 9 { // all at one time, as an agent may say
-		if _, err := st.Add(asideAgent, fmt.Sprintf("same-%d", i+1), 1, ran(0, "succeeded", "")); err != nil {
+		if _, err := st.Add(asideAgent, fmt.Sprintf("same-%d", i+1), 1, ran(0, "succeeded", ""), ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -382,8 +381,9 @@ func TestForget(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i, run := range []string{"patch-1", "patch-45", ""} { // the first one's config goes with it
-		if err := errors.Join(st.SaveVersion(asideAgent, fmt.Sprint(i), "x", 1), st.RanWith(asideAgent, run, fmt.Sprint(i))); err != nil {
-			t.Fatal(err)
+		_, err := st.SaveVersion(asideAgent, fmt.Sprint(i), "x", 1)
+		if _, serr := st.db.Exec(`UPDATE runs SET config = ? WHERE agent = ? AND run = ?`, fmt.Sprint(i), asideAgent, run); err != nil || serr != nil {
+			t.Fatal(err, serr)
 		}
 	}
 	pp.srv.forget(context.Background())
@@ -432,7 +432,7 @@ func TestAsideWithAWrongClock(t *testing.T) {
 	if _, err := st.Born(asideAgent, "patch-1", 10, 1000, true, true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.Add(asideAgent, "patch-1", 1, []*upkeepv1.RunMsg{event(10, "started", "")}); err != nil {
+	if _, err := st.Add(asideAgent, "patch-1", 1, []*upkeepv1.RunMsg{event(10, "started", "")}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.SaveEntry(Entry{At: 1500, Kind: actPerson, Agent: asideAgent, Run: "patch-1", Text: "asked for an abort"}); err != nil {
@@ -450,7 +450,7 @@ func TestAsideWithAWrongClock(t *testing.T) {
 func TestUnended(t *testing.T) {
 	for _, s := range bothStores(t) {
 		for run, msgs := range map[string][]*upkeepv1.RunMsg{"patch-1": {event(1, "started", ""), event(2, "ended", "failed")}, "patch-2": {event(3, "started", ""), line(4, 1, "one")}} {
-			if _, err := s.Add(asideAgent, run, 1, msgs); err != nil {
+			if _, err := s.Add(asideAgent, run, 1, msgs, ""); err != nil {
 				t.Fatal(err)
 			}
 		}

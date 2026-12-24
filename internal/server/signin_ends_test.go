@@ -215,7 +215,7 @@ func TestMessagesEndWithTheSession(t *testing.T) {
 	for i := range msgs {
 		msgs[i] = &upkeepv1.RunMsg{AtUnixMs: pp.clock().UnixMilli(), Msg: &upkeepv1.RunMsg_Line{Line: &upkeepv1.OutputLine{Command: 1, Text: text}}}
 	}
-	if _, err := pp.srv.store.Add("a.example.com", "patch-1", 1, msgs); err != nil {
+	if _, err := pp.srv.store.Add("a.example.com", "patch-1", 1, msgs, ""); err != nil {
 		t.Fatal(err)
 	}
 	s := pp.strong("staff")

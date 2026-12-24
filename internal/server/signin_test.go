@@ -258,7 +258,7 @@ func TestFollowEndsWithTheSession(t *testing.T) {
 	pp := newPeople(t, "a.example.com")
 	at := pp.clock().UnixMilli()
 	ev := &upkeepv1.RunMsg{AtUnixMs: at, Msg: &upkeepv1.RunMsg_Event{Event: &upkeepv1.RunEvent{Text: "started"}}}
-	if _, err := pp.srv.store.Add("a.example.com", "patch-1", 1, []*upkeepv1.RunMsg{ev}); err != nil {
+	if _, err := pp.srv.store.Add("a.example.com", "patch-1", 1, []*upkeepv1.RunMsg{ev}, ""); err != nil {
 		t.Fatal(err)
 	}
 	resp, _ := pp.signIn(map[string]any{"preferred_username": "kabs", "groups": []string{"staff"}}, nil, nil)
@@ -277,7 +277,7 @@ func TestFollowEndsWithTheSession(t *testing.T) {
 	}
 	pp.get("POST", "/sign-out", "", s)
 	ev = &upkeepv1.RunMsg{AtUnixMs: at + 1, Msg: &upkeepv1.RunMsg_Event{Event: &upkeepv1.RunEvent{Text: "more"}}}
-	if _, err := pp.srv.store.Add("a.example.com", "patch-1", 2, []*upkeepv1.RunMsg{ev}); err != nil {
+	if _, err := pp.srv.store.Add("a.example.com", "patch-1", 2, []*upkeepv1.RunMsg{ev}, ""); err != nil {
 		t.Fatal(err)
 	}
 	pp.srv.news.tell("a.example.com", "patch-1")

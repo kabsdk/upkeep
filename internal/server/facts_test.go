@@ -33,7 +33,7 @@ func TestFacts(t *testing.T) {
 	for _, s := range bothStores(t) {
 		add := func(agent, run string, first uint64, msgs ...*upkeepv1.RunMsg) {
 			t.Helper()
-			if _, err := s.Add(agent, run, first, msgs); err != nil {
+			if _, err := s.Add(agent, run, first, msgs, ""); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -111,7 +111,7 @@ func TestOldFacts(t *testing.T) {
 				"check-7": {event(10, "started", ""), reported(30, "check", "gone=1", "kept=1"), event(31, "done", "succeeded")},
 				c.later:   {event(c.at, "started", ""), reported(c.at+1, "check", "kept=2"), end},
 			} {
-				if _, err := s.Add(a, run, 1, msgs); err != nil {
+				if _, err := s.Add(a, run, 1, msgs, ""); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -143,7 +143,7 @@ func TestOldFactsOfAWrongClock(t *testing.T) {
 			t.Fatal(err)
 		}
 		for i, m := range []*upkeepv1.RunMsg{event(at, "started", ""), reported(at+1, "check", facts...), event(at+2, "done", "succeeded")} {
-			if _, err := st.Add(a, run, uint64(i+1), []*upkeepv1.RunMsg{m}); err != nil {
+			if _, err := st.Add(a, run, uint64(i+1), []*upkeepv1.RunMsg{m}, ""); err != nil {
 				t.Fatal(err)
 			}
 			time.Sleep(2 * time.Millisecond)
@@ -250,7 +250,7 @@ func TestPassedJobsAreFew(t *testing.T) {
 	defer st.Close()
 	ran := func(run string, at int64, facts ...string) {
 		t.Helper()
-		if _, err := st.Add(a, run, 1, []*upkeepv1.RunMsg{event(at, "started", ""), reported(at+1, "check", facts...), event(at+2, "done", "succeeded")}); err != nil {
+		if _, err := st.Add(a, run, 1, []*upkeepv1.RunMsg{event(at, "started", ""), reported(at+1, "check", facts...), event(at+2, "done", "succeeded")}, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -291,7 +291,7 @@ func TestFactRuns(t *testing.T) {
 		pp.srv.UseStore(st)
 		add := func(agent, run string, msgs ...*upkeepv1.RunMsg) {
 			t.Helper()
-			if _, err := st.Add(agent, run, 1, msgs); err != nil {
+			if _, err := st.Add(agent, run, 1, msgs, ""); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -333,7 +333,7 @@ func TestFactRuns(t *testing.T) {
 func TestFactRunsChange(t *testing.T) {
 	for _, st := range bothStores(t) {
 		for i, facts := range [][]string{{"<x=1"}, {"<x=5", "x=1"}, {"<x=1", "x=2"}, {"<x=2"}} {
-			if _, err := st.Add("a.example.com", fmt.Sprintf("patch-%d", i+1), 1, []*upkeepv1.RunMsg{reported(int64(i), "patch", facts...)}); err != nil {
+			if _, err := st.Add("a.example.com", fmt.Sprintf("patch-%d", i+1), 1, []*upkeepv1.RunMsg{reported(int64(i), "patch", facts...)}, ""); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -365,8 +365,8 @@ func TestTidyFacts(t *testing.T) {
 
 func TestFactsAPI(t *testing.T) {
 	pp := newPeople(t, "a.example.com", "b.example.com")
-	pp.srv.store.Add("a.example.com", "patch-1", 1, []*upkeepv1.RunMsg{reported(11, "pre-check", "<pending=9"), reported(20, "patch", "pending=0")})
-	pp.srv.store.Add("c.example.com", "patch-1", 1, []*upkeepv1.RunMsg{reported(11, "patch", "pending=1")}) // it was taken out of the list
+	pp.srv.store.Add("a.example.com", "patch-1", 1, []*upkeepv1.RunMsg{reported(11, "pre-check", "<pending=9"), reported(20, "patch", "pending=0")}, "")
+	pp.srv.store.Add("c.example.com", "patch-1", 1, []*upkeepv1.RunMsg{reported(11, "patch", "pending=1")}, "") // it was taken out of the list
 	for _, c := range []struct {
 		path string
 		code int
@@ -393,7 +393,7 @@ func TestFactsAPI(t *testing.T) {
 			t.Errorf("%s without a token: %d", c.path, resp.StatusCode)
 		}
 	}
-	pp.srv.store.Add("a.example.com", "patch-2", 1, []*upkeepv1.RunMsg{event(30, "started", ""), event(31, "done", "succeeded")})
+	pp.srv.store.Add("a.example.com", "patch-2", 1, []*upkeepv1.RunMsg{event(30, "started", ""), event(31, "done", "succeeded")}, "")
 	if _, body := pp.get("GET", "/api/v1/facts", "op-token-of-at-least-32-characters"); !strings.Contains(body, `"pending":{"run":"patch-1","at":20,"old":true}`) {
 		t.Errorf("a fact that isn't reported any more: %s", body)
 	}
@@ -406,7 +406,7 @@ func TestFindOutput(t *testing.T) {
 			if i%50 == 0 {
 				text = fmt.Sprintf("  Upgrading   : OpenSSL-libs-3.2.%d 50%% done", i)
 			}
-			s.Add("a.example.com", fmt.Sprintf("patch-%d", i+1), 1, []*upkeepv1.RunMsg{event(int64(i), "started, openssl", ""), line(int64(i), 1, text), line(int64(i), 1, "Complete!")})
+			s.Add("a.example.com", fmt.Sprintf("patch-%d", i+1), 1, []*upkeepv1.RunMsg{event(int64(i), "started, openssl", ""), line(int64(i), 1, text), line(int64(i), 1, "Complete!")}, "")
 		}
 		for _, c := range []struct {
 			text  string
@@ -428,14 +428,14 @@ func TestFindOutput(t *testing.T) {
 			t.Errorf("%T: %+v", s, found)
 		}
 		// The runs of one agent don't hide another's.
-		s.Add("b.example.com", "patch-1", 1, []*upkeepv1.RunMsg{event(1, "started", ""), line(1, 1, "openssl, long ago")})
+		s.Add("b.example.com", "patch-1", 1, []*upkeepv1.RunMsg{event(1, "started", ""), line(1, 1, "openssl, long ago")}, "")
 		if found, _ := s.FindOutput(t.Context(), "openssl", 8); len(found.Runs) != foundOfOne+1 || found.Runs[foundOfOne].Agent != "b.example.com" {
 			t.Errorf("%T: %+v", s, found)
 		}
 	}
 	// When the time is up, it says so, and that isn't an error. Here it hasn't looked in any run yet.
 	st := bothStores(t)[0].(*SQLStore)
-	st.Add("a.example.com", "patch-1", 1, []*upkeepv1.RunMsg{event(7, "started", "")})
+	st.Add("a.example.com", "patch-1", 1, []*upkeepv1.RunMsg{event(7, "started", "")}, "")
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if found, err := st.FindOutput(ctx, "x", 1); err != nil || found.Runs != nil || !found.Cut || found.Back != 0 {
@@ -460,7 +460,7 @@ func TestLookOnly(t *testing.T) {
 
 func TestFindAPI(t *testing.T) {
 	pp := newPeople(t, "a.example.com")
-	pp.srv.store.Add("a.example.com", "patch-1", 1, []*upkeepv1.RunMsg{event(7, "started", ""), line(8, 1, "Upgrading: openssl")})
+	pp.srv.store.Add("a.example.com", "patch-1", 1, []*upkeepv1.RunMsg{event(7, "started", ""), line(8, 1, "Upgrading: openssl")}, "")
 	for _, c := range []struct {
 		q    string
 		code int
@@ -570,7 +570,7 @@ func TestFactsOfABatch(t *testing.T) {
 		for i := range 1000 {
 			msgs = append(msgs, reported(int64(i), "pre-check", fmt.Sprintf("<n=%d", i), fmt.Sprintf("m=%d", i), fmt.Sprintf("k%d=x", i)))
 		}
-		if _, err := s.Add("a.example.com", "patch-1", 1, msgs); err != nil {
+		if _, err := s.Add("a.example.com", "patch-1", 1, msgs, ""); err != nil {
 			t.Fatal(err)
 		}
 		facts, err := s.Facts("a.example.com", "patch-1")
@@ -594,11 +594,11 @@ func TestFactsPerJob(t *testing.T) {
 		{"find-updates-9", reported(10, "list", "pending=8")}, {"find-updates-10", reported(20, "list", "pending=0", "kernel=5")},
 		{"patch-1", reported(12, "pre-check", "<pending=8", "<free=1")}, {"patch-2.1", reported(5, "patch", "pending=99")},
 	} {
-		if _, err := st.Add("a.example.com", x.run, 1, []*upkeepv1.RunMsg{x.msg}); err != nil {
+		if _, err := st.Add("a.example.com", x.run, 1, []*upkeepv1.RunMsg{x.msg}, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := st.Add("a.example.com", "patch-1", 2, []*upkeepv1.RunMsg{reported(15, "patch", "pending=3")}); err != nil {
+	if _, err := st.Add("a.example.com", "patch-1", 2, []*upkeepv1.RunMsg{reported(15, "patch", "pending=3")}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.db.Exec(`DELETE FROM job_facts; CREATE TABLE latest_facts (agent TEXT, key TEXT)`); err != nil {

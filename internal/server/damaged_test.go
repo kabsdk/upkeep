@@ -54,7 +54,7 @@ func TestDamagedDatabaseInUse(t *testing.T) {
 	if errors.Is(err, ErrServerRuns) {
 		return
 	}
-	n, aerr := st.Add("a.example.com", "patch-1", 1, []*upkeepv1.RunMsg{event(1, "started", ""), event(2, "failed", "failed")})
+	n, aerr := st.Add("a.example.com", "patch-1", 1, []*upkeepv1.RunMsg{event(1, "started", ""), event(2, "failed", "failed")}, "")
 	t.Errorf("restored under a server that runs: %v; that server still acknowledges %d messages: %v", err, n, aerr)
 	now, err := OpenStore(filepath.Join(dir, DBFile))
 	if err != nil {

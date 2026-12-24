@@ -165,7 +165,7 @@ func manyRuns(t *testing.T, st Store, agent string, at int64, n int) {
 	t.Helper()
 	for i := range n {
 		msgs := []*upkeepv1.RunMsg{event(at+int64(i), "started", ""), event(at+int64(i), "done", "succeeded")}
-		if _, err := st.Add(agent, fmt.Sprintf("patch-%d", i+1), 1, msgs); err != nil {
+		if _, err := st.Add(agent, fmt.Sprintf("patch-%d", i+1), 1, msgs, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -182,7 +182,7 @@ func TestRunsOfOneHideNobodys(t *testing.T) {
 		if all := ask[RunsAnswer](t, pp, "/runs", nil); len(all.Runs) != allRunsLimit || all.LeftOut != nil {
 			t.Errorf("store %d: %d runs of the only agent, and %v left out", i, len(all.Runs), all.LeftOut)
 		}
-		if _, err := st.Add("b.example.com", "patch-1", 1, []*upkeepv1.RunMsg{event(at, "started", ""), event(at, "it failed", "failed")}); err != nil {
+		if _, err := st.Add("b.example.com", "patch-1", 1, []*upkeepv1.RunMsg{event(at, "started", ""), event(at, "it failed", "failed")}, ""); err != nil {
 			t.Fatal(err)
 		}
 		var got struct {
@@ -222,7 +222,7 @@ func TestJobsOfOneAgent(t *testing.T) {
 		if _, err := st.Born("a.example.com", run, at, at, true, true); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := st.Add("a.example.com", run, 1, []*upkeepv1.RunMsg{event(at, "started", ""), event(at, "done", "succeeded")}); err != nil {
+		if _, err := st.Add("a.example.com", run, 1, []*upkeepv1.RunMsg{event(at, "started", ""), event(at, "done", "succeeded")}, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -371,7 +371,7 @@ func TestResultsPastTheMostMessagesOfARun(t *testing.T) {
 	maxRunMsgs = 2
 	st := bothStores(t)[0]
 	msgs := []*upkeepv1.RunMsg{event(1, "started", ""), line(2, 1, "a"), event(3, "failed", "failed"), event(4, "b", "failed"), event(5, "c", "succeeded")}
-	if n, err := st.Add("a.example.com", "patch-1", 1, msgs); err != nil || n != 5 {
+	if n, err := st.Add("a.example.com", "patch-1", 1, msgs, ""); err != nil || n != 5 {
 		t.Fatalf("Add = %d, %v", n, err)
 	}
 	if got, err := st.Messages("a.example.com", "patch-1", 1, 10); err != nil || len(got) != 3 {
@@ -425,7 +425,7 @@ func TestFullDiskTakesNothingOfTheDay(t *testing.T) {
 
 type noAdd struct{ Store }
 
-func (*noAdd) Add(string, string, uint64, []*upkeepv1.RunMsg) (uint64, error) {
+func (*noAdd) Add(string, string, uint64, []*upkeepv1.RunMsg, string) (uint64, error) {
 	return 0, errors.New("database or disk is full")
 }
 

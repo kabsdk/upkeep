@@ -72,7 +72,7 @@ func TestDetail(t *testing.T) {
 			{"a.example.com", "patch-7", []*upkeepv1.RunMsg{event(30, "started", ""), stepEvent(31, "pre", "step pre", false)}},
 			{"a.example.com", "find-updates-2", []*upkeepv1.RunMsg{event(5, "started", ""), event(6, "nothing to do", "nothing to do")}},
 		} {
-			if _, err := s.Add(x.agent, x.run, 1, x.msgs); err != nil {
+			if _, err := s.Add(x.agent, x.run, 1, x.msgs, ""); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -103,7 +103,7 @@ func TestDetail(t *testing.T) {
 // The runs of the page are read fast, also when each has much output: their events by their index.
 func TestDetailOfMuchOutput(t *testing.T) {
 	st := bothStores(t)[0].(*SQLStore)
-	if _, err := st.Add("a.example.com", "patch-1", 1, []*upkeepv1.RunMsg{event(1, "started", ""), stepEvent(2, "patch", "step patch", false)}); err != nil {
+	if _, err := st.Add("a.example.com", "patch-1", 1, []*upkeepv1.RunMsg{event(1, "started", ""), stepEvent(2, "patch", "step patch", false)}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.db.Exec(`WITH RECURSIVE c(i) AS (SELECT 3 UNION ALL SELECT i + 1 FROM c WHERE i < 200000) INSERT INTO msgs (agent, run, n, at, command, text)
@@ -130,12 +130,12 @@ func TestJobRuns(t *testing.T) {
 	for _, s := range bothStores(t) {
 		for i := range 30 {
 			for _, r := range []string{fmt.Sprintf("health-%d", i+10), fmt.Sprintf("health-check-%d", i+10)} {
-				s.Add("a.example.com", r, 1, []*upkeepv1.RunMsg{event(int64(100+i), "started", "")})
+				s.Add("a.example.com", r, 1, []*upkeepv1.RunMsg{event(int64(100+i), "started", "")}, "")
 			}
 		}
-		s.Add("a.example.com", "patch-9", 1, []*upkeepv1.RunMsg{event(1, "started", ""), event(2, "done", "succeeded")})
-		s.Add("a.example.com", "patch-10", 1, []*upkeepv1.RunMsg{event(3, "started", "")})
-		s.Add("b.example.com", "patch-11", 1, []*upkeepv1.RunMsg{event(4, "started", "")})
+		s.Add("a.example.com", "patch-9", 1, []*upkeepv1.RunMsg{event(1, "started", ""), event(2, "done", "succeeded")}, "")
+		s.Add("a.example.com", "patch-10", 1, []*upkeepv1.RunMsg{event(3, "started", "")}, "")
+		s.Add("b.example.com", "patch-11", 1, []*upkeepv1.RunMsg{event(4, "started", "")}, "")
 		for _, c := range []struct {
 			job  string
 			each int
@@ -251,7 +251,7 @@ func TestDetailIsBounded(t *testing.T) {
 			msgs = append(msgs, stepEvent(int64(i+1), fmt.Sprintf("s%d-%s", i%2, strings.Repeat("x", 200)), "x", false))
 		}
 		msgs = append(msgs, event(99999, strings.Repeat("y", 100000), "failed"))
-		if _, err := s.Add("a.example.com", "patch-1", 1, msgs); err != nil {
+		if _, err := s.Add("a.example.com", "patch-1", 1, msgs, ""); err != nil {
 			t.Fatal(err)
 		}
 		runs := []RunInfo{{Agent: "a.example.com", Run: "patch-1", Result: "failed", Ended: 99999}}
@@ -278,7 +278,7 @@ func TestOneAgentInTheFeed(t *testing.T) {
 		pp.srv.noteConnection(Entry{Agent: "a.example.com", Text: "connected"})
 	}
 	for i := range 300 {
-		if _, err := pp.srv.store.Add("a.example.com", fmt.Sprintf("patch-%d", i+1), 1, []*upkeepv1.RunMsg{event(at+int64(i), "started", ""), event(at+int64(i), "done", "succeeded")}); err != nil {
+		if _, err := pp.srv.store.Add("a.example.com", fmt.Sprintf("patch-%d", i+1), 1, []*upkeepv1.RunMsg{event(at+int64(i), "started", ""), event(at+int64(i), "done", "succeeded")}, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -447,7 +447,7 @@ func TestPageAPI(t *testing.T) {
 		{"a.example.com", "patch-1", []*upkeepv1.RunMsg{event(at, "started", ""), stepEvent(at+5, "patch", "step patch", false), event(at+9, "succeeded after 9s", "succeeded")}},
 		{"b.example.com", "patch-4", []*upkeepv1.RunMsg{event(at+20, "started", ""), stepEvent(at+25, "pre", "step pre", false)}},
 	} {
-		if _, err := pp.srv.store.Add(x.agent, x.run, 1, x.msgs); err != nil {
+		if _, err := pp.srv.store.Add(x.agent, x.run, 1, x.msgs, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -552,7 +552,7 @@ func TestPageAPI(t *testing.T) {
 		{"patch-2", []*upkeepv1.RunMsg{event(at+100, "started", ""), leaseEvent(at+101, "taken"), stepEvent(at+102, "patch", "step patch", false), leaseEvent(at+105, "over"), event(at+109, "succeeded", "succeeded")}},
 		{"patch-3", []*upkeepv1.RunMsg{event(at+200, "started", ""), stepEvent(at+205, "pre", "step pre", true), event(at+209, "failed", "failed")}},
 	} {
-		if _, err := pp.srv.store.Add("a.example.com", r.run, 1, r.msgs); err != nil {
+		if _, err := pp.srv.store.Add("a.example.com", r.run, 1, r.msgs, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -579,7 +579,7 @@ func TestLeaseOfARun(t *testing.T) {
 		} {
 			for i, m := range r.msgs {
 				tidy(m, time.UnixMilli(1000))
-				if _, err := s.Add("a.example.com", r.run, uint64(i+1), []*upkeepv1.RunMsg{m}); err != nil {
+				if _, err := s.Add("a.example.com", r.run, uint64(i+1), []*upkeepv1.RunMsg{m}, ""); err != nil {
 					t.Fatal(err)
 				}
 			}

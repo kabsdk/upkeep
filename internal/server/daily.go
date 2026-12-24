@@ -14,8 +14,9 @@ import (
 // server's disk in hours. An agent with its config as it comes never meets it: 512 MiB are 24 runs that each write all that
 // runs.max_output lets them, 5 MB, in lines of 60 characters, and a third of it is left. Variables for tests.
 var (
-	dayBytes int64 = 512 << 20
-	dayRuns        = 10_000 // a job that runs each minute has 1,440
+	dayBytes   int64 = 512 << 20
+	dayRuns          = 10_000 // a job that runs each minute has 1,440
+	dayConfigs       = 20     // new versions of its config: of more, only the runs' hashes
 )
 
 const (
@@ -32,8 +33,11 @@ type day struct {
 	since time.Time
 	bytes int64
 	runs  int
-	full  bool            // it had more than dayBytes: until the day is over, only how its runs end is kept
-	noted map[string]bool // the runs that have a note of that
+	// The new versions of its config, and whether Activity has said that one which older runs began with is gone.
+	configs int
+	dropped bool
+	full    bool            // it had more than dayBytes: until the day is over, only how its runs end is kept
+	noted   map[string]bool // the runs that have a note of that
 }
 
 // dayOf is the agent's day. s.mu is held.
@@ -62,20 +66,15 @@ func (s *Server) mayBegin(agent string) error {
 
 // keep stores a run's messages, those that the agent's day still has room for. Of the others, which are acknowledged all the
 // same, it stores only how a run ended.
-func (s *Server) keep(agent string, r *upkeepv1.RunMsgs) (upto uint64, err error) {
+func (s *Server) keep(agent string, r *upkeepv1.RunMsgs) (uint64, error) {
 	info, found, err := s.store.Run(agent, r.GetRun())
 	if err != nil {
 		return 0, err
 	}
-	defer func() {
-		// Only as long as the run goes on: an agent that somebody broke into could say it of an old one that has none.
-		if hash := configHash(r.GetConfigSha256()); err == nil && upto > 0 && hash != "" && info.Result == "" {
-			err = s.store.RanWith(agent, r.GetRun(), hash)
-		}
-	}()
+	config := configHash(r.GetConfigSha256())
 	have, last := info.n, r.GetFirst()-1+uint64(len(r.GetMsgs()))
 	if r.GetFirst() > have+1 || last <= have { // after a gap nothing is stored, and what the server has already costs nothing
-		return s.store.Add(agent, r.GetRun(), r.GetFirst(), r.GetMsgs())
+		return s.store.Add(agent, r.GetRun(), r.GetFirst(), r.GetMsgs(), config)
 	}
 	msgs := append([]*upkeepv1.RunMsg{}, r.GetMsgs()...)
 	var used int64
@@ -125,7 +124,7 @@ func (s *Server) keep(agent string, r *upkeepv1.RunMsgs) (upto uint64, err error
 		s.log.Warn(agent+": "+what, "agent", agent, "run", r.GetRun())
 		s.noteConnection(Entry{Agent: agent, Text: what})
 	}
-	upto, err = s.store.Add(agent, r.GetRun(), r.GetFirst(), msgs)
+	upto, err := s.store.Add(agent, r.GetRun(), r.GetFirst(), msgs, config)
 	if err != nil { // the agent sends it again, which isn't more
 		s.mu.Lock()
 		d.bytes -= used

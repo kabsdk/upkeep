@@ -165,7 +165,7 @@ func (st *SQLStore) Close() error { return errors.Join(st.look.Close(), st.db.Cl
 // Add stores a run's messages from first on, in one transaction, and says up to which number it has all of them. Those
 // that it has already are kept as they were; after a gap, nothing is stored. Past maxRunMsgs, it keeps only the run's
 // end, and a note in place of the first message that it doesn't keep. A message that says nothing is counted, and has no row.
-func (st *SQLStore) Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg) (uint64, error) {
+func (st *SQLStore) Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg, config string) (uint64, error) {
 	tx, err := st.db.Begin()
 	if err != nil {
 		return 0, err
@@ -179,6 +179,9 @@ func (st *SQLStore) Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg
 	}
 	if first > have+1 || first-1+uint64(len(msgs)) <= have {
 		return have, nil
+	}
+	if result != "" {
+		config = ""
 	}
 	if have == 0 {
 		if _, err := tx.Exec(`INSERT INTO runs (agent, run, n, started) VALUES (?, ?, 0, ?)`, agent, run, msgs[0].GetAtUnixMs()); err != nil {
@@ -231,7 +234,7 @@ func (st *SQLStore) Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg
 	if err := errors.Join(addFacts(tx, agent, run, facts), addLease(tx, agent, run, lease)); err != nil {
 		return 0, err
 	}
-	if _, err := tx.Exec(`UPDATE runs SET n = ? WHERE agent = ? AND run = ?`, n, agent, run); err != nil {
+	if _, err := tx.Exec(`UPDATE runs SET n = ?, config = coalesce(config, nullif(?, '')) WHERE agent = ? AND run = ?`, n, config, agent, run); err != nil {
 		return 0, err
 	}
 	return n, tx.Commit()

@@ -75,7 +75,7 @@ func TestLastChangeOfJobs(t *testing.T) {
 			{"a.example.com", "late-1", ran(10, "succeeded", "")},
 			{"a.example.com", "late-2", append(saying(20, "nothing to do", false), event(25, "blocked: nobody knows how its lease ended", "blocked"))},
 		} {
-			if _, err := s.Add(r.agent, r.run, 1, r.msgs); err != nil {
+			if _, err := s.Add(r.agent, r.run, 1, r.msgs, ""); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -175,7 +175,7 @@ func TestLastChange(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			pp := newPeople(t, "a.example.com")
 			for run, msgs := range c.runs {
-				if _, err := pp.srv.store.Add("a.example.com", run, 1, msgs); err != nil {
+				if _, err := pp.srv.store.Add("a.example.com", run, 1, msgs, ""); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -219,7 +219,7 @@ func TestAgentsOfJob(t *testing.T) {
 	pp := newPeople(t, names...)
 	add := func(agent, run string, msgs []*upkeepv1.RunMsg) {
 		t.Helper()
-		if _, err := pp.srv.store.Add(agent, run, 1, msgs); err != nil {
+		if _, err := pp.srv.store.Add(agent, run, 1, msgs, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -286,10 +286,10 @@ func TestAgentsOfJob(t *testing.T) {
 func TestLastReboot(t *testing.T) {
 	const a = "a.example.com"
 	pp := newPeople(t, a)
-	if _, err := pp.srv.store.Add(a, "patch-5", 1, ran(10, "reboot pending", "")); err != nil {
+	if _, err := pp.srv.store.Add(a, "patch-5", 1, ran(10, "reboot pending", ""), ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pp.srv.store.Add(a, "find-updates-1", 1, ran(10, "succeeded", "")); err != nil {
+	if _, err := pp.srv.store.Add(a, "find-updates-1", 1, ran(10, "succeeded", ""), ""); err != nil {
 		t.Fatal(err)
 	}
 	pp.srv.mu.Lock()
@@ -348,7 +348,7 @@ func TestChangesNoted(t *testing.T) {
 	}
 	add := func(agent, run string, msgs []*upkeepv1.RunMsg) {
 		t.Helper()
-		if _, err := st.Add(agent, run, 1, msgs); err != nil {
+		if _, err := st.Add(agent, run, 1, msgs, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -378,11 +378,11 @@ func TestChangesNoted(t *testing.T) {
 		if want == "patch-4" {
 			end := event(31, "ended", "succeeded") // the one that went on while the server was replaced
 			end.GetEvent().Unblocks = "patch-1"
-			if _, err := st.Add("a.example.com", "patch-3", 2, []*upkeepv1.RunMsg{end}); err != nil {
+			if _, err := st.Add("a.example.com", "patch-3", 2, []*upkeepv1.RunMsg{end}, ""); err != nil {
 				t.Fatal(err)
 			}
 			add("a.example.com", "patch-4", ran(25, "succeeded", ""))
-			if _, err := st.Add("a.example.com", "mail-1", 2, []*upkeepv1.RunMsg{event(31, "ended", "succeeded")}); err != nil {
+			if _, err := st.Add("a.example.com", "mail-1", 2, []*upkeepv1.RunMsg{event(31, "ended", "succeeded")}, ""); err != nil {
 				t.Fatal(err)
 			}
 			add("a.example.com", "mail-2", saying(40, "succeeded", false)) // what an agent says stays, also after another start

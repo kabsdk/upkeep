@@ -244,7 +244,7 @@ func TestBlockWhenRunsCantBeRead(t *testing.T) {
 		}
 		defer db.Close()
 		for run, at := range map[string]int64{"backup-1": 1, "backup-2": 5} {
-			if _, err := db.Add("a.example.com", run, 1, []*upkeepv1.RunMsg{event(at, "started", "")}); err != nil {
+			if _, err := db.Add("a.example.com", run, 1, []*upkeepv1.RunMsg{event(at, "started", "")}, ""); err != nil {
 				t.Fatal(err)
 			}
 		}

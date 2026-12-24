@@ -23,7 +23,7 @@ func TestBackupAndRestore(t *testing.T) {
 	}
 	add := func(run string, at int64) {
 		t.Helper()
-		if _, err := st.Add("a.example.com", run, 1, []*upkeepv1.RunMsg{event(at, "started", ""), event(at+1, "ended", "succeeded")}); err != nil {
+		if _, err := st.Add("a.example.com", run, 1, []*upkeepv1.RunMsg{event(at, "started", ""), event(at+1, "ended", "succeeded")}, ""); err != nil {
 			t.Error(err)
 		}
 	}

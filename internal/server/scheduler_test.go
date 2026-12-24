@@ -304,7 +304,7 @@ func TestFailureBlocks(t *testing.T) {
 		}
 		// The success of an older run, which the agent hands in only now. Its number is higher, as the machine was rebuilt after it.
 		for run, at := range map[string]int64{"patch-8": 1000, "patch-1": 2000, "patch-2": 3000} {
-			if _, err := w.st.Add("a.example.com", run, 1, []*upkeepv1.RunMsg{event(at, "started", "")}); err != nil {
+			if _, err := w.st.Add("a.example.com", run, 1, []*upkeepv1.RunMsg{event(at, "started", "")}, ""); err != nil {
 				t.Fatal(err)
 			}
 		}

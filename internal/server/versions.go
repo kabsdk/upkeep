@@ -11,6 +11,7 @@ import (
 	"math"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
 	"github.com/kabsdk/upkeep/internal/link"
@@ -27,7 +28,7 @@ const configsSchema = `
 CREATE TABLE IF NOT EXISTS configs (
 	agent TEXT NOT NULL,
 	hash  TEXT NOT NULL,
-	file  TEXT NOT NULL,    -- empty if the server didn't get it, see keepVersion
+	file  TEXT NOT NULL,    -- empty if the agent didn't send it, as it is too long
 	until INTEGER NOT NULL, -- when the agent had another one, by the server's clock, or 0 for its last
 	PRIMARY KEY (agent, hash)
 ) WITHOUT ROWID;
@@ -48,33 +49,31 @@ func configsNoted(db *sql.DB) error {
 	return err
 }
 
-func (st *SQLStore) SaveVersion(agent, hash, file string, now int64) error {
+func (st *SQLStore) SaveVersion(agent, hash, file string, now int64) (dropped bool, err error) {
 	tx, err := st.db.Begin()
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer tx.Rollback()
 	if _, err := tx.Exec(`UPDATE configs SET until = ? WHERE agent = ? AND hash != ? AND until = 0`, now, agent, hash); err != nil {
-		return err
+		return false, err
 	}
 	if hash != "" {
 		if _, err := tx.Exec(`INSERT INTO configs (agent, hash, file, until) VALUES (?, ?, ?, 0) ON CONFLICT (agent, hash) DO UPDATE SET until = 0,
 			file = CASE excluded.file WHEN '' THEN file ELSE excluded.file END`, agent, hash, file); err != nil {
-			return err
+			return false, err
 		}
 	}
 	// Those without a run go first, and of these the one that was replaced first.
-	if _, err := tx.Exec(`DELETE FROM configs WHERE agent = ?1 AND hash IN (SELECT hash FROM configs AS c WHERE agent = ?1
-		ORDER BY until = 0 DESC, EXISTS (SELECT 1 FROM runs AS r WHERE r.agent = ?1 AND r.config = c.hash) DESC, until DESC LIMIT -1 OFFSET ?2)`,
-		agent, keptConfigs); err != nil {
-		return err
+	const last = ` FROM configs AS c WHERE agent = ?1 ORDER BY until = 0 DESC, EXISTS (SELECT 1 FROM runs AS r WHERE r.agent = ?1 AND r.config = c.hash) DESC, until DESC
+		LIMIT -1 OFFSET ?2`
+	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM runs WHERE agent = ?1 AND config IN (SELECT hash`+last+`))`, agent, keptConfigs).Scan(&dropped); err != nil {
+		return false, err
 	}
-	return tx.Commit()
-}
-
-func (st *SQLStore) RanWith(agent, run, hash string) error {
-	_, err := st.db.Exec(`UPDATE runs SET config = ? WHERE agent = ? AND run = ? AND config IS NULL`, hash, agent, run)
-	return err
+	if _, err := tx.Exec(`DELETE FROM configs WHERE agent = ?1 AND hash IN (SELECT hash`+last+`)`, agent, keptConfigs); err != nil {
+		return false, err
+	}
+	return dropped, tx.Commit()
 }
 
 func (st *SQLStore) VersionOf(agent, run string) (hash string, err error) {
@@ -92,9 +91,11 @@ func (st *SQLStore) Version(agent, hash string) (file string, found bool, err er
 
 func (st *SQLStore) PassedBefore(agent, run string) (string, error) {
 	var passed string
-	err := st.look.QueryRow(`SELECT run FROM runs WHERE agent = ? AND rtrim(run, '0123456789.') = ? AND unblocks IS NOT 1 AND result IN (`+marks(len(passes))+`)
-		AND (started, run) < (SELECT started, run FROM runs WHERE agent = ? AND run = ?) ORDER BY started DESC, run DESC LIMIT 1`,
-		slices.Concat([]any{agent, jobOf(run) + "-"}, anys(passes), []any{agent, run})...).Scan(&passed)
+	const seen = `SELECT coalesce((SELECT seen FROM born WHERE agent = r.agent AND run = r.run), r.started)`
+	err := st.look.QueryRow(`SELECT run FROM runs AS r WHERE agent = ? AND rtrim(run, '0123456789.') = ? AND unblocks IS NOT 1 AND result IN (`+marks(len(passes))+`)
+		AND (started, run) < (SELECT started, run FROM runs WHERE agent = ? AND run = ?) AND (`+seen+`) < (`+seen+` + ? FROM runs AS r WHERE agent = ? AND run = ?)
+		ORDER BY started DESC, run DESC LIMIT 1`,
+		slices.Concat([]any{agent, jobOf(run) + "-"}, anys(passes), []any{agent, run, sentTogether.Milliseconds(), agent, run})...).Scan(&passed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -109,23 +110,14 @@ func (st *SQLStore) ForgetVersions(before int64) error {
 }
 
 // The memory store keeps every version.
-func (m *memoryStore) SaveVersion(agent, hash, file string, _ int64) error {
+func (m *memoryStore) SaveVersion(agent, hash, file string, _ int64) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if hash != "" {
 		k := [2]string{agent, hash}
 		m.versions[k] = cmp.Or(file, m.versions[k])
 	}
-	return nil
-}
-
-func (m *memoryStore) RanWith(agent, run, hash string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if k := [2]string{agent, run}; m.ranWith[k] == "" {
-		m.ranWith[k] = hash
-	}
-	return nil
+	return false, nil
 }
 
 func (m *memoryStore) VersionOf(agent, run string) (string, error) {
@@ -144,8 +136,13 @@ func (m *memoryStore) Version(agent, hash string) (file string, found bool, err 
 func (m *memoryStore) PassedBefore(agent, run string) (string, error) {
 	all, err := m.Runs(context.Background(), RunQuery{Agent: agent, Limit: math.MaxInt})
 	i := slices.IndexFunc(all, func(r RunInfo) bool { return r.Run == run })
+	seen := func(r RunInfo) int64 {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return cmp.Or(m.seen[[2]string{agent, r.Run}], r.Started)
+	}
 	for _, r := range all[i+1:] {
-		if !r.unblocks && jobOf(r.Run) == jobOf(run) && slices.Contains(passes, r.Result) {
+		if seen(r) < seen(all[i])+sentTogether.Milliseconds() && !r.unblocks && jobOf(r.Run) == jobOf(run) && slices.Contains(passes, r.Result) {
 			return r.Run, err
 		}
 	}
@@ -153,6 +150,10 @@ func (m *memoryStore) PassedBefore(agent, run string) (string, error) {
 }
 
 func (m *memoryStore) ForgetVersions(int64) error { return nil }
+
+// sentTogether is how long after a run one that began before it may come and still count as that: runs that waited for the server come in the
+// order of their names, such as patch-10 before patch-9. Of one that comes later nobody knows whether the agent had it then, or made it up.
+const sentTogether = time.Hour
 
 // configHash is a hash that an agent gave, in hex as sha256sum writes it, or "" if it is none.
 func configHash(b []byte) string {
@@ -165,14 +166,51 @@ func configHash(b []byte) string {
 // keepVersion keeps the config that an agent has now, as its Hello says. A text that isn't the one of the hash it leaves out: an agent that
 // somebody broke into could change what the runs before that show, and those once it is repaired.
 func (s *Server) keepVersion(agent string, c *upkeepv1.AgentConfig) {
-	hash, file := configHash(c.GetFileSha256()), ""
-	if f, sum := c.GetFile(), sha256.Sum256([]byte(c.GetFile())); len(f) <= link.MaxConfigFile && configHash(sum[:]) == hash {
-		file = shown(f, link.MaxConfigFile)
+	hash, file := configHash(c.GetFileSha256()), shown(c.GetFile(), link.MaxConfigFile)
+	if sum := sha256.Sum256([]byte(c.GetFile())); hash != "" && file != "" && configHash(sum[:]) != hash {
+		if s.agentSays(agent, aboutStream) {
+			s.log.Warn(fmt.Sprintf("%s says that its config file has the hash %s, and sent one that has another: the server doesn't keep it for the runs that begin with it",
+				agent, hash), "agent", agent)
+		}
+		hash = ""
 	}
-	if err := s.store.SaveVersion(agent, hash, file, s.now().UnixMilli()); err != nil && s.agentSays(agent, aboutStream) {
+	_, found, err := s.store.Version(agent, hash)
+	s.mu.Lock()
+	d := s.dayOf(agent)
+	if hash != "" && !found {
+		d.configs++
+	}
+	more, since, until := d.configs > dayConfigs && !found, d.since, d.since.Add(aDay)
+	say := d.configs == dayConfigs+1 && more
+	s.mu.Unlock()
+	if more {
+		hash, file = "", ""
+	}
+	dropped := false
+	if err == nil {
+		dropped, err = s.store.SaveVersion(agent, hash, file, s.now().UnixMilli())
+	}
+	if say {
+		s.oddConfigs(agent, fmt.Sprintf("it came with more than %d new versions of its config since %s: until %s the server keeps no other one, and of the runs that begin "+
+			"with one only its hash", dayConfigs, s.sched.when(since.UnixMilli()), s.sched.when(until.UnixMilli())))
+	}
+	s.mu.Lock()
+	say = dropped && !d.dropped
+	d.dropped = d.dropped || dropped
+	s.mu.Unlock()
+	if say {
+		s.oddConfigs(agent, fmt.Sprintf("the server keeps %d versions of its config, and dropped the oldest that a run began with", keptConfigs))
+	}
+	if err != nil && s.agentSays(agent, aboutStream) {
 		s.log.Warn(fmt.Sprintf("can't keep %s's config on the disk for the runs that begin with it; it tries again when the agent connects", agent),
 			"agent", agent, "error", err)
 	}
+}
+
+// oddConfigs says what an honest agent hardly ever does.
+func (s *Server) oddConfigs(agent, what string) {
+	s.log.Warn(agent+": "+what, "agent", agent)
+	s.noteConnection(Entry{Agent: agent, Text: what})
 }
 
 // ConfigVersion is a version of an agent's config file, or why the server doesn't have it.
@@ -195,9 +233,9 @@ type PassedConfig struct {
 }
 
 const (
-	whyUnsaid = "nobody noted which config it was, as when the agent or the server was of an older version"
-	whyGone   = "the server never got this version of the file, or no longer has it"
-	whyNoText = "the server has only its hash, as an agent doesn't send a file of more than %d KiB, and one whose hash is another isn't kept"
+	whyUnsaid = "nobody noted which config it was, as when the agent or the server is of an older version: update both, and the runs that begin after that have it"
+	whyGone   = "the server doesn't have this version of the file: it never got it, or didn't keep it"
+	whyUnsent = "the file is longer than %d KiB, so the agent didn't send it"
 )
 
 // ofRun is the config that a run began with.
@@ -219,7 +257,7 @@ func (s *Server) version(agent, hash string) (ConfigVersion, error) {
 	case !found:
 		return ConfigVersion{SHA256: hash, Why: whyGone}, err
 	case file == "":
-		return ConfigVersion{SHA256: hash, Why: fmt.Sprintf(whyNoText, link.MaxConfigFile>>10)}, err
+		return ConfigVersion{SHA256: hash, Why: fmt.Sprintf(whyUnsent, link.MaxConfigFile>>10)}, err
 	}
 	return ConfigVersion{SHA256: hash, File: file}, err
 }

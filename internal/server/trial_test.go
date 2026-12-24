@@ -133,7 +133,7 @@ func TestCheckAPI(t *testing.T) {
 	pp := newPeople(t, "a.example.com", "b.example.com")
 	pp.srv.cfg.People.Tokens = append(pp.srv.cfg.People.Tokens, Token{Name: "eye", Role: "viewer", SHA256: hexSum("viewer-token-of-at-least-32-characters"), Expires: "2999-01-01"})
 	add := func(agent, run string, took int64, result string) {
-		if _, err := pp.srv.store.Add(agent, run, 1, []*upkeepv1.RunMsg{event(1000, "started", ""), event(1000+took, result, result)}); err != nil {
+		if _, err := pp.srv.store.Add(agent, run, 1, []*upkeepv1.RunMsg{event(1000, "started", ""), event(1000+took, result, result)}, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
