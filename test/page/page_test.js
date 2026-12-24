@@ -36,7 +36,7 @@ function page(fetch) {
     fetch, getComputedStyle: () => ({ paddingLeft: "0", paddingRight: "0" }), console, AbortController, Intl, URLSearchParams, TextEncoder, Error, localStorage: none, sessionStorage: none, scrollTo() {},
     AbortSignal: { timeout: (ms) => { limits.push(ms); const c = new AbortController(); setImmediate(() => c.abort(new DOMException("late", "TimeoutError"))); return c.signal; }, any: (L) => AbortSignal.any(L) } });
   const src = fs.readFileSync(__dirname + "/../../internal/server/page/page.js", "utf8").replace(/\nstart\(\);\s*$/, "\n");
-  vm.runInContext(src + "\nglobalThis.P = { SHAPES, saidOf, stepperH, saidIn, palNumber, PAL, config, some, whenNext, DO, matching, words, wholeHint, FACTS, nowCard, pastH, runDraw, pastScale, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, lastH, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, successH, nextH, colsOf, passes, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
+  vm.runInContext(src + "\nglobalThis.P = { SHAPES, saidOf, stepperH, saidIn, palNumber, PAL, config, some, whenNext, DO, matching, words, wholeHint, FACTS, nowCard, pastH, runDraw, pastScale, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, lastH, otherH, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, successH, nextH, colsOf, passes, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
   return { ...ctx.P, ids, limits };
 }
 const a = { name: "a.example.com", status: "online", connected: true }, t = 1.7e12;
@@ -526,16 +526,18 @@ test("for one job the list says its last run, its last success and its next, and
   assert.deepEqual(P.colsOf(new Map()).map((c) => c.title), ["Agent", "Group", "Status", "Last change", "Next change"]);
   const says = (x) => { const n = new Node_("td"); n.append(...x.filter(Boolean)); return n.kids.map((k) => k.text).join(" ").replace(/\s+/g, " ").trim(); };
   const base = { name: "a.example.com", version: "1", status: "online", jobs: ["patch"], lease_jobs: ["patch"] }, ok = run(4, "succeeded", 3 * D), pending = run(5, "reboot pending", D);
-  const waits = { run: "patch-5", step: "reboot" }, tomorrow = [{ schedule: "p", job: "patch", lease: true, at: Date.now() + D }];
+  const waits = { run: "patch-5", step: "reboot" }, left = "succeeded-reboot-pending", tomorrow = [{ schedule: "p", job: "patch", lease: true, at: Date.now() + D }];
   for (const [more, last, success, next, values] of [
     [{ last: ok, last_success: ok, next: tomorrow }, "Succeeded 3 days ago", "3 days ago", /^tomorrow/, ["succeeded", "7-days"]],
     [{ last: run(5, "failed", D), last_success: run(4, "nothing to do", 20 * D) }, "Failed 24h ago", "20 days ago", /^not scheduled$/, ["failed", "30-days"]],
     [{ last: run(5, "blocked", D), last_success: run(4, "succeeded", 40 * D), status: "blocked", blocked: [{ run: "patch-5", why: "x" }], next: tomorrow }, "Blocked 24h ago", "40 days ago", /^not while blocked$/, ["blocked", "older"]],
-    [{ last: pending, last_success: ok, reboot: waits }, "Succeeded 24h ago", "3 days ago reboot pending", /./, ["succeeded", "7-days"]],
-    [{ last: pending, last_success: ok }, "Succeeded 24h ago, rebooted since", "3 days ago", /./, ["succeeded", "7-days"]],
-    [{ last: pending, last_success: ok, state_unknown: "an older agent" }, "Succeeded 24h ago", "3 days ago", /./, ["succeeded", "7-days"]], // so it doesn't know that
+    [{ last: pending, last_success: ok, last_reboot: "waits", reboot: waits }, "Succeeded reboot pending, 24h ago", "3 days ago reboot pending", /./, [left, "7-days"]],
+    [{ last: pending, last_success: ok, last_reboot: "waits", reboot: { run: "apps-2", step: "reboot" } }, "Succeeded reboot pending, 24h ago", "3 days ago reboot pending", /./, [left, "7-days"]], // which another job asked for first
+    [{ last: pending, last_success: ok, last_reboot: "done" }, "Succeeded reboot pending, 24h ago, rebooted since", "3 days ago", /./, [left, "7-days"]],
+    [{ last: pending, last_success: ok, status: "lost" }, "Succeeded reboot pending, 24h ago", "3 days ago", /./, [left, "7-days"]], // the server doesn't know
+    [{ last: run(6, "failed", D), last_success: ok, reboot: waits }, "Failed 24h ago", "3 days ago reboot pending", /./, ["failed", "7-days"]], // the run before it left that
     [{ last: ok, last_success: ok, reboot: { run: "apps-2", step: "reboot" } }, "Succeeded 3 days ago", "3 days ago", /./, ["succeeded", "7-days"]], // another job's
-    [{ last: pending, reboot: waits }, "Succeeded 24h ago", "never reboot pending", /./, ["succeeded", "never"]],
+    [{ last: pending, last_reboot: "waits", reboot: waits }, "Succeeded reboot pending, 24h ago", "never reboot pending", /./, [left, "never"]],
     [{}, "never", "never", /./, ["never", "never"]],
     [{ runs_unknown: "the disk" }, "unknown", "unknown", /./, ["unknown", "unknown"]],
   ]) {
@@ -556,4 +558,11 @@ test("for one job the list says its last run, its last success and its next, and
   const x = { ...base, last: ok, last_success: ok };
   assert.deepEqual(["7-days", "older,never", "7-days,older"].map((v) => P.passes(x, new Map([...q, ["success", v]]))), [true, false, true]);
   assert.ok(P.passes(x, new Map([["success", "never"]])), "a list of any change has no such column");
+  assert.deepEqual([P.saidOf(col.ended, left), P.saidOf(col.ended, "failed")], ["Succeeded, reboot pending", "Failed"]);
+
+  // What another job's run does to an agent is in its row, and in the order.
+  const other = { run: "find-updates-9", job: "find-updates", started: 1, ended: Date.now() - 2 * 3600e3, result: "failed" }, row = (more, all) => { P.setD({ ...known, agents: [{ ...x, last: other, ...more, ...all }] }); return [says([P.otherH({ ...x, ...more })]), col.status.by({ ...x, ...more })]; };
+  assert.deepEqual(row({}), ["find-updates failed 2h ago", 1.5]);
+  assert.deepEqual(row({ status: "blocked", blocked: [{ run: "find-updates-9", why: "x" }] })[0], "", "the status says it");
+  assert.deepEqual([row({ last: other })[0], row({}, { last: ok }), row({}, { last: { ...other, result: "succeeded" } })], ["", ["", 4], ["", 4]]);
 });

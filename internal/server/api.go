@@ -171,6 +171,9 @@ type AgentInfo struct {
 	// nothing to do. Neither is one that was only to unblock the agent. Then Next has only that job, and there is no LastChange or NothingToDo.
 	Last        *RunInfo `json:"last,omitempty"`
 	LastSuccess *RunInfo `json:"last_success,omitempty"`
+	// Then also what became of the reboot that Last left to do, if it ended as reboot pending: "waits", or "done" once the machine has
+	// rebooted. Neither while the server doesn't know.
+	LastReboot string `json:"last_reboot,omitempty"`
 	// Of its jobs that need the lease (LeaseJobs), the newest run that may have changed the machine, as its agent said; and the newest
 	// since that passed and changed nothing, if one did. Not one that was only to unblock the agent.
 	LastChange  *RunInfo `json:"last_change,omitempty"`
@@ -629,8 +632,37 @@ func (s *Server) ofJob(info *AgentInfo, job string) (err error) {
 	return err
 }
 
+// lastReboot is what became of the reboot that a run left to do, by what the agent has said of itself since. The agent names only the run
+// that asked for a reboot first, so any reboot that waited when this run ended is this run's too.
+func (s *Server) lastReboot(agent string, r *RunInfo) string {
+	st := s.statusFor(agent)
+	switch {
+	case r == nil || r.Result != "reboot pending" || st == nil || st.refused != "":
+		return ""
+	case st.reboot != nil && st.reboot.Since <= r.Ended:
+		return "waits"
+	case st.at > r.Ended:
+		return "done"
+	}
+	return "" // the run's end came before the report that says it
+}
+
+// jobAsked is the job that ?job= names, or "". false after it has refused what isn't a job's name.
+func jobAsked(w http.ResponseWriter, r *http.Request) (string, bool) {
+	job := r.URL.Query().Get("job")
+	if job != "" && !jobName.MatchString(job) {
+		fail(w, http.StatusBadRequest, fmt.Sprintf("%s isn't a job's name", short(strconv.Quote(job))))
+		return "", false
+	}
+	return job, true
+}
+
 func (s *Server) apiAgents(w http.ResponseWriter, r *http.Request, _ caller) {
-	of := AgentsAnswer{Agents: []AgentInfo{}, Job: r.URL.Query().Get("job")}
+	job, ok := jobAsked(w, r)
+	if !ok {
+		return
+	}
+	of := AgentsAnswer{Agents: []AgentInfo{}, Job: job}
 	differs := map[string]string{} // each agent in a group whose members disagree, and that group
 	outside := map[string]string{} // each that is outside the group that it says it is in
 	for _, g := range s.groups() {
@@ -688,11 +720,17 @@ func (s *Server) apiAgents(w http.ResponseWriter, r *http.Request, _ caller) {
 		if err == nil && info.Group != "" {
 			info.LastOut, err = s.store.LastOut(a)
 		}
+		if r.Context().Err() != nil {
+			return // whoever asked is gone
+		}
 		if err != nil {
 			s.log.Warn(fmt.Sprintf("can't read %s's runs", a), "agent", a, "error", err)
 			info.RunsUnknown = "the server can't read them from its database; its journal says why"
 		}
 		s.status(&info, cmpOr(differs[a], outside[a]))
+		if of.Job != "" {
+			info.LastReboot = s.lastReboot(a, info.Last)
+		}
 		info.Outside = info.DiffersIn != "" && differs[a] == ""
 		if c, _ := s.configOf(a); info.Status == "lost" && c == nil && len(latest) == 0 && err == nil && !s.wasHere(a) {
 			info.NeverConnected, info.LostSince = true, 0
@@ -807,12 +845,12 @@ func (s *Server) apiRuns(w http.ResponseWriter, r *http.Request, _ caller) {
 	if !ok {
 		return
 	}
-	job, each := r.URL.Query().Get("job"), r.URL.Query().Get("each")
-	n, bad := strconv.Atoi(cmp.Or(each, strconv.Itoa(runsLimit)))
-	if job != "" && !jobName.MatchString(job) {
-		fail(w, http.StatusBadRequest, fmt.Sprintf("%s isn't a job's name", short(strconv.Quote(job))))
+	job, ok := jobAsked(w, r)
+	if !ok {
 		return
 	}
+	each := r.URL.Query().Get("each")
+	n, bad := strconv.Atoi(cmp.Or(each, strconv.Itoa(runsLimit)))
 	if bad != nil || n < 1 || n > runsLimit {
 		fail(w, http.StatusBadRequest, fmt.Sprintf("each is how many runs of each job to give, from 1 to %d", runsLimit))
 		return

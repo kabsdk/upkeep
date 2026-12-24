@@ -282,6 +282,63 @@ func TestAgentsOfJob(t *testing.T) {
 	}
 }
 
+// What became of the reboot that a job's last run left to do. The agent names only the run that asked first, here apps-2.
+func TestLastReboot(t *testing.T) {
+	const a = "a.example.com"
+	pp := newPeople(t, a)
+	if _, err := pp.srv.store.Add(a, "patch-5", 1, ran(10, "reboot pending", "")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pp.srv.store.Add(a, "find-updates-1", 1, ran(10, "succeeded", "")); err != nil {
+		t.Fatal(err)
+	}
+	pp.srv.mu.Lock()
+	pp.srv.configs[a] = &AgentConfig{Jobs: []JobInfo{{Name: "patch", Lease: true}, {Name: "find-updates"}}}
+	pp.srv.mu.Unlock()
+	last, err := pp.srv.store.Newest(a, "patch")
+	if err != nil || last == nil {
+		t.Fatal(last, err)
+	}
+	end := last.Ended
+	waits := func(since int64) *RebootInfo { return &RebootInfo{Run: "apps-2", Step: "reboot", Since: since} }
+	for _, c := range []struct {
+		name, job string
+		said      *agentStatus
+		want      string
+	}{
+		{"nothing, since the server started", "patch", nil, ""},
+		{"what the server can't use", "patch", &agentStatus{at: end + 9, refused: "x"}, ""},
+		{"what was so before the run ended", "patch", &agentStatus{at: end - 1}, ""},
+		{"no reboot", "patch", &agentStatus{at: end + 9}, "done"},
+		{"one that another job's run asked for before", "patch", &agentStatus{at: end + 9, reboot: waits(end - 9)}, "waits"},
+		{"one that a step of this run asked for", "patch", &agentStatus{at: end, reboot: waits(end)}, "waits"},
+		{"one that was asked for since", "patch", &agentStatus{at: end + 9, reboot: waits(end + 1)}, "done"},
+		{"a reboot, and the job's last run left none", "find-updates", &agentStatus{at: end + 9, reboot: waits(end)}, ""},
+		{"a reboot, and no job is asked for", "", &agentStatus{at: end + 9, reboot: waits(end)}, ""},
+	} {
+		for _, connected := range []bool{false, true} {
+			pp.srv.mu.Lock()
+			delete(pp.srv.sessions, a)
+			if connected {
+				pp.srv.sessions[a] = &session{name: a}
+			}
+			delete(pp.srv.statuses, a)
+			if c.said != nil {
+				pp.srv.statuses[a] = c.said
+			}
+			pp.srv.mu.Unlock()
+			var got AgentsAnswer
+			_, body := pp.get("GET", "/api/v1/agents?job="+c.job, "op-token-of-at-least-32-characters")
+			if err := json.Unmarshal([]byte(body), &got); err != nil || len(got.Agents) != 1 {
+				t.Fatalf("%v %s", err, body)
+			}
+			if r := got.Agents[0].LastReboot; r != c.want {
+				t.Errorf("it said %s, connected %v: %q, want %q", c.name, connected, r, c.want)
+			}
+		}
+	}
+}
+
 // A database of a server that didn't note it: which runs changed the machine, and which only unblocked their agent, is in what they say.
 func TestChangesNoted(t *testing.T) {
 	path := filepath.Join(t.TempDir(), DBFile)

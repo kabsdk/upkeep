@@ -537,11 +537,12 @@ func TestAgentsOfJob(t *testing.T) {
 		{`"status":"online"`, "online; never ran; never succeeded; not scheduled"},
 		{`"status":"online",` + last + `,"next":[{"schedule":"p","job":"patch","waits":7}]`, "online; last run patch-4 failed at " + at + "; never succeeded; next now: waiting in schedule p, run 7"},
 		{`"status":"blocked","blocked":[{"run":"patch-4","why":"x"}],` + last + `,"next":[{"schedule":"p","job":"patch","lease":true,"at":946692000000}]`,
-			"blocked by patch-4: x; last run patch-4 failed at " + at + "; never succeeded; next: none while it is blocked"},
+			"blocked by patch-4: x; last run patch-4 failed at " + at + "; never succeeded; next: none while the agent is blocked"},
 		{`"status":"blocked","blocked":[{"run":"patch-4","why":"x"}],"next":[{"schedule":"p","job":"patch","at":946692000000}]`, "blocked by patch-4: x; never ran; never succeeded; next at " + at},
 		{`"status":"online","next":[{"schedule":"p","job":"patch","at":946692000000},{"schedule":"q","job":"patch","at":946692099000}]`, "online; never ran; never succeeded; next at " + at},
-		{`"status":"online",` + strings.Replace(last, "failed", "reboot pending", 1), "online; last run patch-4 reboot pending at " + at + ", rebooted since; never succeeded; not scheduled"},
-		{`"status":"reboot pending","reboot":{"run":"patch-4","step":"patch"},` + strings.Replace(last, "failed", "reboot pending", 1), "reboot pending for step patch of patch-4; last run patch-4 reboot pending at " + at + "; never succeeded; not scheduled"},
+		{`"status":"online","last_reboot":"done",` + strings.Replace(last, "failed", "reboot pending", 1), "online; last run patch-4 reboot pending at " + at + ", rebooted since; never succeeded; not scheduled"},
+		{`"status":"lost","never_connected":true,` + strings.Replace(last, "failed", "reboot pending", 1), "lost, never connected; last run patch-4 reboot pending at " + at + "; never succeeded; not scheduled"}, // so nobody knows
+		{`"status":"reboot pending","last_reboot":"waits","reboot":{"run":"patch-4","step":"patch"},` + strings.Replace(last, "failed", "reboot pending", 1), "reboot pending for step patch of patch-4; last run patch-4 reboot pending at " + at + "; never succeeded; not scheduled"},
 		{`"status":"state unknown","state_unknown":"older",` + strings.Replace(last, "failed", "reboot pending", 1), "state unknown (older); last run patch-4 reboot pending at " + at + "; never succeeded; not scheduled"},
 		{`"status":"online","next":[{"schedule":"p","job":"patch","off":"paused"}]`, "online; never ran; never succeeded; next: none while schedule p is paused"},
 		{`"status":"online","next":[{"schedule":"p","job":"patch","off":"agent quarantined"}]`, "online; never ran; never succeeded; next: none while the agent is quarantined"},
@@ -552,13 +553,13 @@ func TestAgentsOfJob(t *testing.T) {
 			t.Errorf("exit %d, asked %q:\n%s%swant %s", code, asked, out, more, c.want)
 		}
 	}
-	answer = `{"job":"no pe","agents":[],"without":["a.example.com","b.example.com"],"unknown":["c.example.com"]}`
-	if code, out, more := do("agents", "--job", "no pe"); code != 0 || asked != "/api/v1/agents?job=no+pe" || out != "" || more != "no agent is known to have the job no pe\n"+
+	answer = `{"job":"nope","agents":[],"without":["a.example.com","b.example.com"],"unknown":["c.example.com"]}`
+	if code, out, more := do("agents", "--job", "nope"); code != 0 || asked != "/api/v1/agents?job=nope" || out != "" || more != "no agent is known to have the job nope\n"+
 		"2 don't have the job: a.example.com, b.example.com\n1 may have it, as the server doesn't know their configs: c.example.com\n" {
 		t.Errorf("exit %d, asked %q: %s%s", code, asked, out, more)
 	}
 	answer = `{"agents":[{"name":"a.example.com","status":"online",` + last + `}]}` // an older server gives all agents, each with its last run of any job
-	if code, out, more := do("agents", "--job", "patch"); code != 1 || out != "" || !strings.Contains(more, "is older than this upkeepctl") {
+	if code, out, more := do("agents", "--job", "patch"); code != 1 || out != "" || !strings.Contains(more, "is older than this upkeepctl") || !strings.Contains(more, "leave --job out") {
 		t.Errorf("exit %d: %s%s", code, out, more)
 	}
 	for _, args := range [][]string{{"agents", "--job="}, {"agents", "--result", "failed"}, {"watch", "a", "b", "--job", "patch"}} {

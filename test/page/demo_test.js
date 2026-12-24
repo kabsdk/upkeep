@@ -93,6 +93,7 @@ test("the demo answers each GET as the server does", async () => {
   const most = (list, n, what) => assert.ok(list.length <= n, `${what} has ${list.length}, and the server gives ${n} at most`);
   const all = async () => {
     for (const p of ["/me", "/server", "/facts", "/groups"]) await get(p);
+    for (const job of ["patch", "nobody-has-it"]) await get("/agents", "/agents?job=" + job);
     const { agents } = await get("/agents"), { schedules } = await get("/schedules"), feed = (await get("/activity")).entries, of = {};
     for (const kind of ["person", "run", "connection", "alert"]) most((await get("/activity", "/activity?kind=" + kind)).entries, limits.feedLimit, kind);
     most((await get("/runs")).runs, limits.allRunsLimit, "/runs");
@@ -119,7 +120,6 @@ test("the demo answers each GET as the server does", async () => {
   await all();
   d.on(180 * DAY);
   await all();
-  for (const job of ["patch", "nobody-has-it"]) await get("/agents", "/agents?job=" + job);
   d.press("network");
   const { schedules } = await d.get("/schedules"), check = async (name, change) => {
     asked.add("POST /schedules/check");
@@ -607,7 +607,7 @@ test("a lease that ends while its holder is cut off is still noted, and a group 
 });
 
 test("the agents of one job are those that have it, with that job's runs", async () => {
-  const d = demo(), all = (await d.get("/agents")).agents, of = async (job) => d.get("/agents?job=" + job);
+  const d = demo(0), all = (await d.get("/agents")).agents, of = async (job) => d.get("/agents?job=" + job);
   for (const job of ["patch", "find-updates"]) {
     const got = await of(job);
     assert.deepEqual([got.job, got.agents.length, got.without], [job, 26, undefined]);
@@ -616,11 +616,18 @@ test("the agents of one job are those that have it, with that job's runs", async
       assert.equal(a.last?.run, runs[0]?.run, a.name);
       assert.equal(a.last_success?.run, runs.find((r) => ["succeeded", "nothing to do"].includes(r.result))?.run, a.name);
       assert.deepEqual([(a.next || []).filter((n) => n.job !== job), a.last_change, a.nothing_to_do], [[], undefined, undefined]);
+      if (a.last?.result !== "reboot pending") assert.equal(a.last_reboot, undefined, a.name);
       assert.equal(a.status, all.find((x) => x.name === a.name).status);
     }
   }
   const none = await of("nobody-has-it");
   assert.deepEqual([none.agents, none.without], [[], all.map((a) => a.name)]);
+  const media = async () => { const { last, last_success: s, last_reboot: r } = (await of("patch")).agents.find((a) => a.name === long("media01")); return [last.run, last.result, s.run, r]; };
+  assert.deepEqual(await media(), ["patch-11", "reboot pending", "patch-10", "waits"]);
+  assert.match(await d.ends(await d.run("media01", "reboot")), /^succeeded/);
+  assert.deepEqual(await media(), ["patch-11", "reboot pending", "patch-10", "done"]);
+  assert.ok((await of("reboot")).agents.every((a) => !("next" in JSON.parse(JSON.stringify(a)))), "as from the server, which leaves out what is empty");
+  for (const path of ["/agents?job=Patch", "/agents?job=patch%20", `/agents/${all[0].name}/runs?job=A%20B`]) await assert.rejects(d.get(path), /isn't a job's name/);
 });
 
 test("a control says what happens at that moment, or why it can't be pressed", async () => {

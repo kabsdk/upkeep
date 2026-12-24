@@ -487,7 +487,7 @@ func TestPageAPI(t *testing.T) {
 		t.Errorf("the schedule's run: %+v", one)
 	}
 	for path, want := range map[string]int{"/api/v1/schedules/lb/runs/2": 404, "/api/v1/schedules/lb/runs/x": 404, "/api/v1/schedules/LB/runs/1": 404,
-		"/api/v1/activity?kind=other": 400, "/api/v1/agents/a.example.com/runs?each=0": 400, "/api/v1/agents/a.example.com/runs?job=A%20B": 400,
+		"/api/v1/activity?kind=other": 400, "/api/v1/agents/a.example.com/runs?each=0": 400, "/api/v1/agents/a.example.com/runs?job=A%20B": 400, "/api/v1/agents?job=patch%20": 400, "/api/v1/agents?job=Patch": 400,
 		"/api/v1/agents/a.example.com/runs?each=201": 400, "/api/v1/activity?agent=z.example.com": 404} {
 		if resp, body := pp.get("GET", path, "op-token-of-at-least-32-characters"); resp.StatusCode != want {
 			t.Errorf("%s: %d %s", path, resp.StatusCode, body)

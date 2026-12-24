@@ -1456,6 +1456,7 @@ test("the list for one job says who has it, when it last succeeded there, and le
   await go(pg, "#/agents?job=patch&f=needs");
   await pg.evaluate(() => { const a = agentOf("chat01.infra.example.com"); a.last = { ...a.last, job: "find-updates", result: "failed" }; redraw(); });
   assert.deepEqual([(await names()).includes("chat01"), (await names()).length + " " + (await pg.innerText("#x-sum a:has-text('attention')")).split(" ")[1]], [true, "4 need"]);
+  assert.match(await pg.innerText('#x-b tr:has-text("chat01.") td[data-l=Status]'), /^Online\s+find-updates failed \d+h ago$/);
   await go(pg, "#/agents?job=find-updates");
   assert.notEqual(await next("ci01"), nextOfPatch);
   await go(pg, "#/agents?job=reboot");
@@ -1496,7 +1497,23 @@ test("the list for one job says who has it, when it last succeeded there, and le
   assert.deepEqual(await pg.evaluate(() => {
     const none = (d) => { PAGES.agents.draw(cur, d); return [$("x-of"), $("x-none")].map((x) => x.innerText.trim()); }, [a] = D.agents.splice(0, 25);
     return [none({ agents: D.agents }), none({ agents: [], unknown: [a.name] })];
-  }), [["nobody-has-it is on 1 of 1 agent.", "No agent matches."], ["nobody-has-it is on 0 of 1 agent. app01.infra.example.com may have it: the server doesn't know its config.", "No agent is known to have the job nobody-has-it."]]);
+  }), [["nobody-has-it is on 1 of 1 agent.", "No agent with the job nobody-has-it matches."], ["nobody-has-it is on 0 of 1 agent. app01.infra.example.com may have it: the server doesn't know its config.", "No agent is known to have the job nobody-has-it."]]);
+
+  // The arrow keys choose each job on their way. The answers come late here, and Back leads to the list before all of them.
+  await go(pg, "#/agents?q=01");
+  await pg.evaluate(() => {
+    const all = fetch, late = new Promise((r) => { globalThis.answers = r; });
+    globalThis.fetch = async (path, o) => { if (path.includes("/agents?job=")) await late; return all(path, o); };
+  });
+  await pg.focus("#x-job");
+  for (let i = 0; i < 3; i++) await pg.keyboard.press("ArrowDown");
+  assert.deepEqual([await at(), await pg.inputValue("#x-job")], ["#/agents?job=reboot&q=01", "reboot"]);
+  await pg.evaluate("answers()");
+  await shown(pg, "#/agents?q=01");
+  assert.deepEqual([await at(), await pg.inputValue("#x-job"), await of()], ["#/agents?job=reboot&q=01", "reboot", "reboot is on 23 of 26 agents. ceph01.infra.example.com, ceph02.infra.example.com and ceph03.infra.example.com don't have it."]);
+  await pg.goBack();
+  await shown(pg, "#/agents?job=reboot&q=01");
+  assert.deepEqual([await at(), await pg.inputValue("#x-job")], ["#/agents?q=01", ""]);
 
   // Who doesn't have it is told from whose config the server doesn't know; and what never succeeded comes first.
   await pg.evaluate(() => {

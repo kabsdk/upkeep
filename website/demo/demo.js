@@ -1405,18 +1405,25 @@ try { new Intl.DateTimeFormat("en", { timeZone: zone }); } catch { zone = "UTC";
 
 const YOU = "visitor", person = { role: "operator" }, ROLES = { viewer: 0, operator: 1, admin: 2 };
 
+function jobIn(q) {
+  const job = q.get("job");
+  if (job && !NAME.test(job)) throw no(400, `${quoted(job)} isn't a job's name`);
+  return job;
+}
+
 // What the server answers to each GET: q is the query, and then what is in the path.
 const ANSWERS = {
   "/me": () => ({ name: YOU, role: person.role, via: "sign-in", until: now() + 12 * HOUR, changes: person.role !== "viewer", second_factor: false }),
   "/server": () => ({ name: server.name, version: VERSION, started: server.started, time_zone: zone, agents: AGENTS.size, connected: [...AGENTS.values()].filter((a) => a.connected).length,
     certificates: [{ use: "server", until: START + 254 * DAY }, { use: "people", until: START + 61 * DAY }], schedules: doc.schedules.length, revision: doc.revision }),
   "/agents": (q) => {
-    const job = q.get("job"), all = [...AGENTS.values()].sort((a, b) => (a.name < b.name ? -1 : 1)), without = job ? all.filter((a) => !a.jobs[job]).map((a) => a.name) : [];
+    const job = jobIn(q), all = [...AGENTS.values()].sort((a, b) => (a.name < b.name ? -1 : 1)), without = job ? all.filter((a) => !a.jobs[job]).map((a) => a.name) : [];
     const agents = all.filter((a) => !without.includes(a.name)).map((a) => {
       const { last, last_change, nothing_to_do, next, ...info } = agentInfo(a);
       if (!job) return { ...info, last, last_change, nothing_to_do, next };
       const runs = a.runs.filter((r) => r.job === job && r.result && !r.unblocks), of = [runs.at(-1), runs.findLast((r) => ["succeeded", "nothing to do"].includes(r.result))].map((r) => r && short(r));
-      return { ...info, last: of[0], last_success: of[1], next: next?.filter((n) => n.job === job) };
+      const [one, success] = of, left = next?.filter((n) => n.job === job);
+      return { ...info, last: one, last_success: success, last_reboot: one?.result !== "reboot pending" ? undefined : info.reboot?.since <= one.ended ? "waits" : "done", next: left?.length ? left : undefined };
     });
     return { agents, job: job || undefined, without: without.length ? without : undefined };
   },
@@ -1430,7 +1437,7 @@ const ANSWERS = {
   "/agents/{agent}/config": (q, name) => config(known(name)),
   "/agents/{agent}/facts": (q, name) => ({ facts: Object.values(known(name).facts).flatMap(Object.values).sort((a, b) => (a.job + " " + a.key < b.job + " " + b.key ? -1 : 1)) }),
   "/agents/{agent}/runs": (q, name) => {
-    const n = {}, job = q.get("job"), each = Number(q.get("each")), runs = known(name).runs.filter((r) => !job || r.job === job);
+    const n = {}, job = jobIn(q), each = Number(q.get("each")), runs = known(name).runs.filter((r) => !job || r.job === job);
     for (const x of ["before", "result", "number"]) if (each && q.has(x)) throw no(400, "each gives the latest runs of each job, so it doesn't go with " + x);
     return each ? { runs: latest(runs).filter((r) => (n[r.job] = (n[r.job] || 0) + 1) <= each).map(full) } : runsIn(runs, q, 200, Infinity, full);
   },

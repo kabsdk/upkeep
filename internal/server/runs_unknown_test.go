@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -33,6 +35,23 @@ func (s noNewest) Newest(agent, job string, results ...string) (*RunInfo, error)
 		return nil, errors.New("the disk")
 	}
 	return s.Store.Newest(agent, job, results...)
+}
+
+// Whoever goes away before the answer is there puts nothing in the journal.
+func TestAgentsAskedAndGone(t *testing.T) {
+	pp := newPeople(t, "a.example.com", "b.example.com")
+	pp.srv.mu.Lock()
+	pp.srv.configs["b.example.com"] = &AgentConfig{Jobs: []JobInfo{{Name: "patch"}}}
+	pp.srv.mu.Unlock()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, query := range []string{"", "?job=patch"} {
+		w := httptest.NewRecorder()
+		pp.srv.apiAgents(w, httptest.NewRequestWithContext(ctx, "GET", "/api/v1/agents"+query, nil), caller{})
+		if log := pp.logs.String(); strings.Contains(log, "can't read") || w.Body.Len() > 0 {
+			t.Errorf("%q: answered %q, and said:\n%s", query, w.Body, log)
+		}
+	}
 }
 
 // An agent whose runs the server can't read isn't shown as one that is well and never ran anything.

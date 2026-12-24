@@ -862,9 +862,10 @@ exit "$rc"</code></pre>
     <p><b>Older</b> at the end of a list gets what came before. An agent's <b>Activity</b> has what all of its jobs did, in one list, but no turn that a
       schedule skipped: that is on the schedule's page. What you
       choose above a list is in the address, so a bookmark opens the same list again.</p>
-    <p>To see which machines nobody has patched for a month, choose <code>patch</code> above the list of agents, where it says <i>Any change</i>, and sort
-      <b>Last success</b> by <i>Oldest first</i>. The list has the agents with that job then, and above it is who doesn't have it.
-      A run that left a reboot to do doesn't count as a success, also not once the machine has rebooted: the next run that succeeds does.</p>
+    <p>To see which machines nobody has patched for a month, choose <code>patch</code> as the <b>Job</b> above the list of agents, and under
+      <b>Last success</b> tick <i>more than 30 days ago</i> and <i>never</i>, or sort by <i>Oldest first</i>, where <i>never</i> comes first. The list has
+      the agents with that job then, and above it is who doesn't have it. One <i>may have it</i> while the server doesn't know its config, as before it has connected once.
+      A run that left a reboot to do doesn't count as a success, also not once the machine has <i>rebooted since</i>: the next run that succeeds does.</p>
   </div>
 
   <div class="sub" id="agent-status">
@@ -1893,7 +1894,7 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
       <tr><th>To look, as a viewer</th><th></th></tr>
       <tr><td><code>GET /me</code></td><td>Who you are, your role, and whether you can change anything</td></tr>
       <tr><td><code>GET /server</code></td><td>The server: version, since when, time zone, certificates</td></tr>
-      <tr><td><code>GET /agents</code></td><td>Every agent: its status, what runs, its last run, the last that changed the machine, and its next. With <code>?job=NAME</code> only those that have the job, with its last run and success, and who doesn't</td></tr>
+      <tr><td><code>GET /agents</code></td><td>Every agent: its status, what runs, its last run, the last that changed the machine, and its next. With <code>?job=NAME</code> only those that have the job, with its last run and success, in <code>without</code> who doesn't, and in <code>unknown</code> who may</td></tr>
       <tr><td><code>GET /agents/A/config</code></td><td>Its config, as the agent last said</td></tr>
       <tr><td><code>GET /agents/A/facts</code>, <code>/facts</code></td><td>The latest facts of one agent's jobs, or of all agents'</td></tr>
       <tr><td><code>GET /agents/A/runs</code>, <code>/runs</code></td><td>The runs of one agent, also with <code>?job=NAME</code>, or of all; both also with <code>?number=55</code></td></tr>

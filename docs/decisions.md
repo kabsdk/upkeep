@@ -2558,6 +2558,7 @@ wasn't there.
   fewer agents than the number above it says.
 - **"Success" is the word of `UpkeepNoSuccess`:** a run that succeeded or had nothing to do. "Passed" is three results elsewhere, with *reboot pending*, and nobody has checked the machine after that one.
   - A run's result stays *reboot pending* also once the machine has booted. So the last success keeps its time, with *reboot pending* below it while the agent waits for that, and *rebooted since* beside the last run after it.
+  - The server says which of the two, as `last_reboot`, or neither. An agent names only the run that asked for a reboot first, which may be another job's; and of one that it hasn't heard since it started, the server doesn't know.
 - **An unblock is neither a job's last run nor its success,** as in decision 69.
 - **Who doesn't have the job and whose config the server doesn't know are two answers.** One that has never connected may have it.
 - **The answer says which job it is for:** an older server ignores the question and gives all agents, and `upkeepctl` would show the last run of any job as this one's.

@@ -96,6 +96,7 @@
       "text?": "string"
      },
      "last_out?": "int",
+     "last_reboot?": "string",
      "last_success?": {
       "agent?": "string",
       "by?": "string",

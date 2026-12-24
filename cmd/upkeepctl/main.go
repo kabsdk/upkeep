@@ -514,7 +514,7 @@ func (c *client) agents(job string, stdout, stderr io.Writer) error {
 		return err
 	}
 	if r.Job != job { // it would be all agents, each with the last run of any job
-		return errors.New("the Upkeep server is older than this upkeepctl and can't list the agents by --job: update the server, or leave it out")
+		return errors.New("the Upkeep server is older than this upkeepctl and can't list the agents by --job: update the server, or leave --job out")
 	}
 	for _, a := range r.Agents {
 		said := says(a)
@@ -542,7 +542,7 @@ func ofJob(a server.AgentInfo, job string) []string {
 	last, success, next := "never ran", "never succeeded", "not scheduled"
 	if r := a.Last; r != nil {
 		last = "last run " + r.Run + " " + r.Result + " at " + stamp(r.Ended)
-		if r.Result == "reboot pending" && a.Reboot == nil && a.StateUnknown == "" {
+		if a.LastReboot == "done" {
 			last += ", rebooted since"
 		}
 	}
@@ -555,7 +555,7 @@ func ofJob(a server.AgentInfo, job string) []string {
 	if len(a.Next) > 0 {
 		switch n := a.Next[0]; {
 		case a.Status == "blocked" && n.Lease:
-			next = "next: none while it is blocked"
+			next = "next: none while the agent is blocked"
 		case n.Waits > 0:
 			next = fmt.Sprintf("next now: waiting in schedule %s, run %d", n.Schedule, n.Waits)
 		case strings.HasPrefix(n.Off, "agent "):

@@ -360,13 +360,19 @@ const noEnd = (a, job) => (a.runs_unknown || !a.version ? "unknown" : job || a.l
 const asChange = (a, r) => (r === a.last_change && r.result === "blocked" ? ["idle", "Blocked", "unblocked since"] : res(r.result).slice(0, 2));
 const NONE = { none: "No step of its jobs has lease: true, so Upkeep doesn't know which of them changes the machine", never: "None of the jobs in its config has changed the machine, as far as the server knows" };
 function lastH(a, job) {
-  const r = endOf(a, job), change = a.last_change, none = noEnd(a, job), [c, word, since = job && r?.result === "reboot pending" && !a.reboot && !a.state_unknown ? "rebooted since" : ""] = r ? asChange(a, r) : [];
+  const r = endOf(a, job), change = a.last_change, none = noEnd(a, job), [c, word, since = a.last_reboot === "done" ? "rebooted since" : ""] = r ? asChange(a, r) : [], left = job && r && res(r.result)[2];
   const below = change && change.run !== r.run ? [change, " changed it, "] : [a.nothing_to_do, " had nothing to do, "];
-  return [r ? h("a", { href: runHref(a.name, r.run) }, S(c, word, job ? "" : r.job + ", ", agoH(r.ended), since ? ", " + since : "")) : h("small", { title: job ? null : NONE[none] }, none),
+  return [r ? h("a", { href: runHref(a.name, r.run) }, S(c, word, job ? left && left + ", " : r.job + ", ", agoH(r.ended), since ? ", " + since : "")) : h("small", { title: job ? null : NONE[none] }, none),
     below[0] ? h("div", {}, h("small", {}, h("a", { href: runHref(a.name, below[0].run) }, below[0].job, below[1], agoH(below[0].ended)))) : null];
 }
 // When the job last succeeded, and that its reboot is still to come: until then a newer run isn't a success.
-const successH = (a, job) => [a.last_success ? h("a", { href: runHref(a.name, a.last_success.run) }, agoH(a.last_success.ended)) : h("small", {}, noEnd(a, job)), a.reboot && jobOf(a.reboot.run) === job ? h("div", {}, h("small", { class: "s warn" }, "reboot pending")) : null];
+const successH = (a, job) => [a.last_success ? h("a", { href: runHref(a.name, a.last_success.run) }, agoH(a.last_success.ended)) : h("small", {}, noEnd(a, job)), a.last_reboot === "waits" || (a.reboot && jobOf(a.reboot.run) === job) ? h("div", {}, h("small", { class: "s warn" }, "reboot pending")) : null];
+
+// Why an agent needs attention for a run of another job than the list is of.
+const otherH = (a) => {
+  const { last, name } = agentOf(a.name) || {};
+  return last && unmet({ last }) && last.run !== a.last?.run && statusHref(a) !== runHref(name, last.run) ? h("div", {}, h("small", {}, h("a", { href: runHref(name, last.run) }, `${last.job} ${res(last.result)[1].toLowerCase()} `, agoH(last.ended)))) : null;
+};
 
 // The next time that the schedules start a job of the agent that needs the lease, or one job.
 const nextOf = (a, job) => (a.next || []).find((n) => (job ? n.job === job : n.lease));
@@ -544,11 +550,11 @@ const endedIn = (r, job, w = res(r.result)[1]) => (job ? w : `${w} ${r.job}`);
 const colsFor = (job) => [
   { k: "name", title: "Agent", tip: "Sort", by: (a) => a.name, sort: ["A to Z", "Z to A"] },
   { k: "group", title: "Group", by: (a) => a.group || "~", sort: ["A to Z", "Z to A"], value: (a) => (a.group ? [a.group, a.group, a.group] : ["single", "single", "~"]) },
-  { k: "status", title: "Status", by: (a) => Math.min(RANK[status(a)[0]], unknownOf(a) ? 1 : unmet(a) ? 1.5 : 9), sort: ["Worst first", "Best first"],
+  { k: "status", title: "Status", by: (a) => Math.min(RANK[status(a)[0]], unknownOf(a) ? 1 : unmet(agentOf(a.name) || a) ? 1.5 : 9), sort: ["Worst first", "Best first"],
     value: (a) => { const [c, w] = status(a), l = a.status === "running" ? "Running " + a.running.job : a.status === "certificate expires" ? "Certificate expires" : w; return [slug(l), l, RANK[c], c]; } },
-  { k: "ended", sort: ["Newest first", "Oldest first"], ...(job ? { title: "Last run" } : { title: "Last change", tip: "Sort by when the machine was last changed, and filter. A run that didn't pass, of any job, stands above that until the job passes." }),
+  { k: "ended", sort: ["Newest first", "Oldest first"], ...(job ? { title: "Last run", said: Object.fromEntries(Object.keys(RESULT).map((r) => [slug(saysOf(r)), saysOf(r)])) } : { title: "Last change", tip: "Sort by when the machine was last changed, and filter. A run that didn't pass, of any job, stands above that until the job passes." }),
     by: (a) => { const r = job ? a.last : a.last_change; return r ? -r.ended : Infinity; },
-    value: (a) => { const r = endOf(a, job), none = noEnd(a, job); if (!r) return [none, none, none === "unknown" ? 1 : 9]; const [c, w, since] = asChange(a, r), l = endedIn(r, job, w); return since ? [`unblocked-${r.job}`, `${l}, ${since}`, 2, c] : [slug(l), l, { bad: 0, warn: 1, ok: 3 }[c] ?? 2, c]; } },
+    value: (a) => { const r = endOf(a, job), none = noEnd(a, job); if (!r) return [none, none, none === "unknown" ? 1 : 9]; const [c, w, since] = asChange(a, r), l = endedIn(r, job, job ? saysOf(r.result) : w); return since ? [`unblocked-${r.job}`, `${l}, ${since}`, 2, c] : [slug(l), l, { bad: 0, warn: 1, ok: 3 }[c] ?? 2, c]; } },
   job ? { k: "success", title: "Last success", tip: "Sort and filter. This is the last run that succeeded or had nothing to do. One that left a reboot to do isn't here: nothing has checked the machine after that.", sort: ["Newest first", "Oldest first"], said: AGES,
     by: (a) => (a.last_success ? -a.last_success.ended : Infinity),
     value: (a) => { const r = a.last_success, d = r && days(Date.now() - r.ended), k = !r ? noEnd(a, job) : d <= 7 ? "7-days" : d <= 30 ? "30-days" : "older"; return [k, AGES[k], Object.keys(AGES).indexOf(k)]; } } : null,
@@ -600,7 +606,7 @@ PAGES.agents = {
     return [
       h("header", { class: "hd" }, h("div", {}, h("h1", {}, "Agents"), h("div", { class: "sub", id: "x-sum" }))),
       h("div", { class: "fb" }, h("input", { class: "f", type: "search", id: "x-q", placeholder: "Filter by name or fact", "aria-label": "Filter agents by name, group, status or fact", value: p.q.get("q") }),
-        h("select", { class: "f", id: "x-job", "data-keep": "x-job", "aria-label": "Any change, or one job" }), h("div", { class: "chips", id: "x-chips" })),
+        h("label", { class: "to" }, h("small", {}, "Job"), h("select", { class: "f", id: "x-job", "data-keep": "x-job" })), h("div", { class: "chips", id: "x-chips" })),
       job ? h("div", { class: "mu mt", id: "x-of" }) : null,
       h("div", { class: "lw", id: "x-lw" },
         h("table", { class: "stack fl" + (job ? " of" : "") }, h("thead", {}, h("tr", {}, colsOf(p.q).map((c) => h("th", { id: "th-" + c.k }, h("button", { type: "button", "data-act": "col", "data-k": c.k, title: c.tip || "Sort and filter", "aria-haspopup": "dialog", "aria-expanded": "false" }))))), h("tbody", { id: "x-b" })),
@@ -636,9 +642,9 @@ PAGES.agents = {
     const chips = [q.get("f") === "needs" ? chip("f", "", [["needs", "Needs attention"]]) : null, ...C.filter((c) => c.value).map((c) => { const t = ticked(q, c.k); return t.length ? chip(c.k, c.title + ":", t.map((k) => [k, label(c, k)])) : null; })].filter(Boolean);
     const less = chips.length || T.length;
     put($("x-chips"), less ? [h("span", { class: "mu" }, `${V.length} of ${L.length}`), h("button", { class: "btn sm", type: "button", "data-act": "unfilter" }, "Show all"), chips] : null);
-    put($("x-b"), V.map((a) => row(agentHref(a.name), h("td", {}, agentA(a.name), foundH(M.get(a.name))), h("td", { "data-l": "Group" }, a.group ? groupA(a.group) : h("small", {}, "single")), h("td", { "data-l": "Status" }, statusH(a, true)), h("td", { "data-l": job ? "Last run" : "Changed" }, lastH(a, job)), job ? h("td", { "data-l": "Success" }, successH(a, job)) : null, h("td", { "data-l": "Next" }, nextH(a, job)))));
+    put($("x-b"), V.map((a) => row(agentHref(a.name), h("td", {}, agentA(a.name), foundH(M.get(a.name))), h("td", { "data-l": "Group" }, a.group ? groupA(a.group) : h("small", {}, "single")), h("td", { "data-l": "Status" }, statusH(a, true), job ? otherH(a) : null), h("td", { "data-l": job ? "Last run" : "Changed" }, lastH(a, job)), job ? h("td", { "data-l": "Success" }, successH(a, job)) : null, h("td", { "data-l": "Next" }, nextH(a, job)))));
     $("x-none").hidden = V.length > 0;
-    put($("x-none"), L.length ? ["No agent matches.", M.size ? null : wholeHint(T)] : all.length ? `No agent ${d.unknown?.length ? "is known to have" : "has"} the job ${job}.` : "The server's list of agents is empty.");
+    put($("x-none"), L.length ? [`No agent ${job && `with the job ${job} `}matches.`, M.size ? null : wholeHint(T)] : all.length ? `No agent ${d.unknown?.length ? "is known to have" : "has"} the job ${job}.` : "The server's list of agents is empty.");
     menuDraw(L, found, q);
   },
 };
@@ -2491,9 +2497,12 @@ for (const [type, on] of [["mouseover", true], ["mouseout", false], ["focusin", 
 });
 document.addEventListener("input", (e) => {
   if (e.target.id === "x-q" && cur.ready) refilter((q) => q.set("q", e.target.value));
-  if (e.target.id === "x-job" && cur.ready) { // a page of its own, so that Back leads to this one; what is chosen stays, but for the columns that only one of them has
+  if (e.target.id === "x-job" && cur.page === "agents") { // a page of its own, so that Back leads to this one; what is chosen stays, but for the columns that only one of them has
     const jobs = e.target.value && jobIs(cur.q);
-    location.hash = listHref(new Map([["job", e.target.value], ...[...cur.q].filter(([k, v]) => k !== "job" && (jobs || !["ended", "success"].includes(k === "sort" ? v.replace("-", "") : k)))]));
+    const to = listHref(new Map([["job", e.target.value], ...[...cur.q].filter(([k, v]) => k !== "job" && (jobs || !["ended", "success"].includes(k === "sort" ? v.replace("-", "") : k)))]));
+    // The arrow keys choose each job on their way: a page that isn't there yet gives its place to the next one.
+    if (cur.ready && cur.hash === location.hash) location.hash = to;
+    else location.replace(to);
   }
   if (["x-kind", "x-only"].includes(e.target.id) && cur.ready) refilter((q) => q.set(e.target.id.slice(2), e.target.value), true);
   if (e.target.id === "x-res" && cur.ready) refilter((q) => q.set("result", e.target.value), true);
