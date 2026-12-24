@@ -36,7 +36,7 @@ function page(fetch) {
     fetch, getComputedStyle: () => ({ paddingLeft: "0", paddingRight: "0" }), console, AbortController, Intl, URLSearchParams, TextEncoder, Error, localStorage: none, sessionStorage: none, scrollTo() {},
     AbortSignal: { timeout: (ms) => { limits.push(ms); const c = new AbortController(); setImmediate(() => c.abort(new DOMException("late", "TimeoutError"))); return c.signal; } } });
   const src = fs.readFileSync(__dirname + "/../../internal/server/page/page.js", "utf8").replace(/\nstart\(\);\s*$/, "\n");
-  vm.runInContext(src + "\nglobalThis.P = { besides, some, whenNext, DO, matching, words, wholeHint, FACTS, nowCard, pastH, runDraw, look, status, notesOf, runWhy, PAGES, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
+  vm.runInContext(src + "\nglobalThis.P = { besides, some, whenNext, DO, matching, words, wholeHint, FACTS, nowCard, pastH, runDraw, look, status, notesOf, runWhy, PAGES, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
   return { ...ctx.P, ids, limits };
 }
 const a = { name: "a.example.com", status: "online", connected: true }, t = 1.7e12;
@@ -194,4 +194,52 @@ test("a long list of agents is cut short", () => {
   const { some } = page(), n = (k) => Array.from({ length: k }, (_, i) => "a" + (i + 1));
   assert.equal(some(n(5)), "a1, a2, a3, a4 and a5");
   assert.equal(some(n(100)), "a1, a2, a3, a4 and 96 more");
+});
+
+test("a list that goes on has all of the server's once, whatever comes meanwhile", async () => {
+  let all = [], id = 0, held = null, calls = 0; // the latest first, some of the same moment
+  const add = (n, when) => { for (let i = 0; i < n; i++) { id++; all.push({ at: when ?? 1000 + (id >> 1), kind: "connection", text: "entry " + id }); } all.sort((x, y) => y.at - x.at || y.text.slice(6) - x.text.slice(6)); };
+  const { listOf, goOn } = page(async (path) => {
+    const u = new URL(path, "http://x"), [at, n] = (u.searchParams.get("before") || "").split(".").map(Number), slow = u.searchParams.get("kind") === "slow";
+    const L = all.filter((e) => !at || e.at < at || (e.at === at && +e.text.slice(6) < n)), some = L.slice(0, 5), last = some.at(-1);
+    calls++;
+    if (slow) await new Promise((go) => { held = go; });
+    return { ok: true, json: async () => ({ entries: slow ? [] : some, more: L.length > 5 ? `${last.at}.${last.text.slice(6)}` : undefined }) };
+  });
+  const p = { lists: {}, turns: {} }, load = (...q) => listOf(p, "activity", "/activity", q), text = (L) => L.all.map((e) => e.text), down = (L) => all.slice(0, all.findIndex((e) => e.text === L.all.at(-1).text) + 1).map((e) => e.text);
+  add(23);
+  let L = await load();
+  assert.deepEqual(text(L), all.slice(0, 5).map((e) => e.text));
+  await goOn(p, L);
+  await goOn(p, L);
+  const end = L.all.at(-1).text;
+  for (const n of [0, 1, 4, 5, 17, 2]) { // 17 are more than the newest part has
+    add(n);
+    L = await load();
+    assert.deepEqual([text(L), L.all.at(-1).text], [down(L), end], n + " more");
+  }
+  // What comes late, or is gone since, is so within as many looks as there are parts, and no look asks for more than two.
+  add(3, 1008);
+  all = all.filter((e) => e.text !== "entry 15");
+  calls = 0;
+  for (let i = 0; i < 9; i++) L = await load();
+  assert.ok(calls <= 18, calls + " questions");
+  assert.deepEqual([text(L), L.all.at(-1).text, text(L).includes("entry " + id), text(L).includes("entry 15")], [down(L), end, true, false]);
+  while (L.more) await goOn(p, L);
+  assert.deepEqual(text(L), all.map((e) => e.text));
+  // Up to a day, it goes on before that day.
+  L = await load("before=1010");
+  while (L.more) await goOn(p, L);
+  assert.deepEqual(text(L), all.filter((e) => e.at < 1010).map((e) => e.text));
+  // The answer to an earlier choice comes last, and changes nothing.
+  const late = load("kind=slow");
+  L = await load("kind=quick");
+  held();
+  await late;
+  assert.equal(p.lists.activity, L);
+});
+
+test("the page's words have the server's limits", () => {
+  const src = fs.readFileSync(__dirname + "/../../internal/server/page/page.js", "utf8"), { feedOfOne, keptEntries } = require("./api.json").limits;
+  assert.ok(src.includes(`more than ${feedOfOne} runs or connections in a day`) && src.includes(`keeps the last ${keptEntries.toLocaleString("en")} of them`));
 });

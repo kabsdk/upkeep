@@ -599,9 +599,9 @@ func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 	defer stop()
 	// A restore isn't in the unit's journal, which is the audit log. It left the feed's newest entry, and the first start after it says
 	// that in the log.
-	if last, err := s.store.Entries("", "", 1); err == nil && len(last) == 1 && last[0].By == RestoredBy && last[0].Text == putBack {
+	if last, err := s.store.LastEntry(); err == nil && last.By == RestoredBy && last.Text == putBack {
 		s.log.Warn(fmt.Sprintf("the first start since %s %s, on %s: %s", RestoredBy, putBack,
-			time.UnixMilli(last[0].At).In(s.loc).Format("2006-01-02 15:04"), last[0].Reason), "by", RestoredBy)
+			time.UnixMilli(last.At).In(s.loc).Format("2006-01-02 15:04"), last.Reason), "by", RestoredBy)
 	}
 	if err := s.startSchedules(ctx); err != nil {
 		return err

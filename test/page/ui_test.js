@@ -262,6 +262,182 @@ test("a turn that has no run leads to its place in the schedule's run, and Back 
   await pg.done();
 });
 
+// ---------- lists that go on ----------
+const feed = (pg) => pg.locator("#x-feed li").evaluateAll((L) => L.map((x) => x.querySelector("small").title + " " + x.innerText)), rest = (pg) => pg.innerText("#x-rest");
+const more = async (pg) => { // and the next part is there
+  const was = await pg.locator("#x-feed li").count();
+  await pg.click("text=/^Older$/");
+  await pg.waitForFunction((n) => document.querySelectorAll("#x-feed li").length > n && !document.querySelector("#x-rest").innerText.includes("Loading"), was);
+};
+test("Activity goes on to its first entry, has none twice, and Back brings the older ones back", async () => {
+  const pg = await open("#/activity"), all = await pg.evaluate(async () => { let n = 0; for (let m = ""; ; ) { const a = await api("/activity" + (m && "?before=" + encodeURIComponent(m))); n += a.entries.length; if (!(m = a.more)) return n; } });
+  assert.match(await rest(pg), /^Older\s*Back to \w+/);
+  await more(pg);
+  await more(pg);
+  const three = await feed(pg);
+  assert.equal(three.length, 600);
+  await pg.clock.runFor(60_000); // runs go on, and the page asks for the newest part again
+  const now = await feed(pg);
+  assert.ok(now.length > 600 && now.at(-1) === three.at(-1), `${now.length} entries`);
+  assert.deepEqual(three.filter((x) => !now.includes(x) && !/Running/.test(x)), []);
+  await pg.locator("#x-feed a", { hasText: "find-updates #" }).last().click();
+  await shown(pg, "#/activity");
+  const from = await pg.evaluate("location.hash");
+  await pg.goBack();
+  await shown(pg, from);
+  assert.equal((await feed(pg)).at(-1), three.at(-1));
+  assert.ok((await pg.evaluate("scrollY")) > 1000);
+  while ((await rest(pg)).startsWith("Older")) await more(pg);
+  const last = await feed(pg);
+  assert.equal(await rest(pg), "That is the end of the list");
+  assert.ok(last.length >= all && new Set(last).size === last.length, `${last.length} of ${all}`);
+  assert.match(last.at(-1), /Oct|Sep/);
+  await pg.done();
+});
+test("Activity's choices are the server's, and the address has them", async () => {
+  const pg = await open("#/activity");
+  await pg.selectOption("#x-res", "failed");
+  await pg.waitForFunction(() => /That is the end/.test(document.querySelector("#x-rest").innerText));
+  const bad = await feed(pg);
+  assert.ok(bad.length > 5 && bad.every((x) => /Failed|Blocked|Lost|Not all passed/.test(x)), bad.join("\n"));
+  await pg.fill("#x-to", "2026-11-20");
+  await pg.waitForFunction((n) => document.querySelectorAll("#x-feed li").length < n && !/Loading/.test(document.querySelector("#x-feed").innerText), bad.length);
+  assert.deepEqual(await feed(pg), bad.filter((x) => !/ Dec 2026| 2[1-9] Nov 2026| 30 Nov 2026/.test(x.split("\n")[0])));
+  await pg.fill("#x-q", "patch");
+  const hash = await pg.evaluate("location.hash"), here = await feed(pg);
+  assert.equal(hash, "#/activity?result=failed&to=2026-11-20&q=patch");
+  assert.ok(here.length > 0);
+  const other = await open(hash);
+  assert.deepEqual([await feed(other), await other.inputValue("#x-res"), await other.inputValue("#x-to"), await other.inputValue("#x-q")], [here, "failed", "2026-11-20", "patch"]);
+  await click(other, "text=Connections");
+  assert.equal(await other.evaluate("location.hash"), "#/activity?kind=connection&result=failed&to=2026-11-20&q=patch");
+  assert.ok(await other.isDisabled("#x-res"));
+  await other.done();
+  await pg.done();
+});
+test("an answer that comes after a later one changes nothing", async () => {
+  const pg = await open("#/server"), shown = () => pg.evaluate("[document.querySelector('#x-sv').innerText.match(/Version\\s+(\\S+)/)[1], document.querySelector('#stale').hidden]");
+  for (const late of [{ status: 200, body: '"version":"old"' }, { status: 503, body: '"error":"it is busy"' }]) {
+    await pg.evaluate(async (late) => {
+      const all = (globalThis.all ??= fetch), real = await (await all("/api/v1/server", {})).text();
+      let answer, begun;
+      const held = new Promise((done) => { answer = done; }), asks = new Promise((done) => { begun = done; });
+      fetch = async (path, o) => {
+        if (path !== "/api/v1/server") return all(path, o);
+        if (!begun) return new Response(real.replace(/"version":"[^"]*"/, '"version":"new"'));
+        begun = begun();
+        await held;
+        return new Response(late.status === 200 ? real.replace(/"version":"[^"]*"/, late.body) : `{${late.body}}`, { status: late.status });
+      };
+      const first = look(cur);
+      await asks;
+      await look(cur);
+      answer();
+      await first;
+    }, late);
+    assert.deepEqual(await shown(), ["new", true]);
+  }
+  await pg.done();
+});
+test("Activity up to a day goes on before that day", async () => {
+  const pg = await open("#/activity?to=2026-12-15"), one = await feed(pg);
+  assert.match(one[0], /15 Dec 2026/);
+  await more(pg);
+  const two = await feed(pg);
+  assert.ok(two.length > one.length && new Set(two).size === two.length);
+  assert.deepEqual(two.slice(0, one.length), one);
+  await pg.done();
+});
+test("Activity says what it doesn't have, and why", async () => {
+  const pg = await open("#/activity"), say = (more, status = 200) => pg.evaluate(([more, status]) => {
+    globalThis.all ??= fetch;
+    fetch = async (path, o) => (/^\/api\/v1\/activity/.test(path) ? new Response(JSON.stringify(status === 200 ? { ...(await (await all(path, o)).json()), ...more } : { error: "it is busy" }), { status }) : all(path, o));
+  }, [more, status]);
+  await say({ left_out: { "b.example.com": 7, "a.example.com": 1 }, kept_from: { connection: 1e12, person: 4e12 } });
+  await pg.evaluate("look(cur)");
+  const notes = async () => (await rest(pg)).split("\n").filter((x) => x && !/^Older|^Back to/.test(x)), gone = `What people did: complete since ${await pg.evaluate("at(4e12)")}. The server keeps the last 10,000 of them.`;
+  assert.deepEqual(await notes(), ["Not all of a.example.com, b.example.com is here: they have more than 50 runs or connections in a day.", gone]); // the connections are all here so far
+  await say({ entries: [], more: undefined, kept_from: { person: 4e12 } }); // also when it has dropped all that would be here
+  await pg.evaluate("look(cur)");
+  assert.deepEqual([(await pg.innerText("#x-feed")).trim(), await notes()], ["Nothing yet.", [gone]]);
+  await say({}, 503);
+  await pg.selectOption("#x-res", "failed");
+  await pg.waitForFunction(() => /^\s*Not loaded: it is busy$/.test(document.querySelector("#x-feed").innerText));
+  await say({});
+  await pg.selectOption("#x-res", "");
+  await pg.waitForFunction(() => document.querySelectorAll("#x-feed li").length > 100);
+  await say({}, 503);
+  const n = (await feed(pg)).length;
+  await pg.click("text=/^Older$/");
+  await pg.waitForFunction(() => /Not loaded/.test(document.querySelector("#x-rest").innerText));
+  assert.match(await rest(pg), /^Older\s*Not loaded: it is busy/);
+  assert.equal((await feed(pg)).length, n);
+  await say({});
+  await more(pg);
+  assert.doesNotMatch(await rest(pg), /Not loaded/);
+  await pg.done();
+});
+test("the text filter says how far it looks", async () => {
+  const pg = await open("#/activity");
+  assert.equal(await pg.innerText("#x-say"), "");
+  await pg.fill("#x-q", "backup01");
+  assert.match(await pg.innerText("#x-say"), /^The filter looks only at what is loaded, back to \w+/);
+  await pg.selectOption("#x-res", "failed");
+  await pg.waitForFunction(() => /That is the end/.test(document.querySelector("#x-rest").innerText));
+  assert.deepEqual([await pg.innerText("#x-say"), (await feed(pg)).length > 0], ["", true]); // it looked at all
+  await go(pg, "#/activity?kind=connection&result=failed"); // these have no result
+  assert.ok((await feed(pg)).length > 5);
+  await pg.done();
+});
+test("the search finds a run by its number, however old it is", async () => {
+  const pg = await open("#/agents");
+  assert.equal(await pg.evaluate(`api("/runs").then(({ runs }) => runs.some((r) => r.run === "find-updates-15"))`), false);
+  await pg.keyboard.press("/");
+  await pg.keyboard.type("backup01 find-updates #15");
+  await pg.clock.runFor(2000);
+  assert.equal(await click(pg, pg.locator("#pal a", { hasText: "find-updates #15" }).first()), back + "/runs/find-updates-15");
+  await pg.done();
+});
+test("the search says how much of what it found it shows, and what it didn't search", async () => {
+  const pg = await open("#/agents"), found = () => pg.innerText("#pal-r"), notes = () => pg.innerText("#pal-n"), type = async (q) => { await pg.fill("#pal-q", q); await pg.clock.runFor(2000); };
+  await pg.evaluate(() => { // the server gives them 20 at a time, and busy makes it give none
+    const all = fetch;
+    globalThis.busy = "";
+    fetch = async (path, o) => {
+      if (busy && path.includes(busy)) return new Response(JSON.stringify({ error: "it is busy" }), { status: 503 });
+      const u = new URL(path, "http://x"), n = u.searchParams.get("number"), from = +u.searchParams.get("before");
+      if (!n) return all(path, o);
+      const { runs } = await (await all("/api/v1/runs?number=" + n, o)).json();
+      return new Response(JSON.stringify({ runs: runs.slice(from, from + 20), more: runs.length > from + 20 ? String(from + 20) : undefined }));
+    };
+  });
+  await pg.keyboard.press("/");
+  await type("find-updates");
+  assert.match(await found(), /Runs, newest first \(6 of \d+, add a number such as #55\)/i);
+  assert.match(await notes(), /^Runs searched back to \w+ .*\. A number such as #55 finds older ones$/m);
+  await type("find-updates #15");
+  assert.match(await found(), /Runs, newest first \(6 of 26, add an agent or a job\)/i);
+  assert.doesNotMatch(await notes(), /Runs/);
+  await pg.evaluate("busy = 'number='");
+  await pg.fill("#pal-q", "backup01 find-updates #16");
+  assert.match(await found(), /^Looking…$/);
+  assert.match(await notes(), /^Looking for #16…$/m);
+  await pg.clock.runFor(2000);
+  assert.match(await found(), /^Nothing matches in what was searched\.$/);
+  assert.match(await notes(), /^Runs with #16 weren't searched: it is busy$/m);
+  await pg.evaluate("busy = ''");
+  await type("backup01 find-updates #16 ");
+  assert.match(await found(), /find-updates #16/);
+  await type("nobody #16");
+  assert.match(await found(), /^Nothing matches\./);
+  await pg.keyboard.press("Escape");
+  await pg.evaluate("busy = '/runs'");
+  await pg.keyboard.press("/");
+  await type("find-updates");
+  assert.match(await notes(), /^Runs weren't searched: it is busy$/m);
+  await pg.done();
+});
+
 // ---------- from run to run ----------
 
 const arrow = (pg, name) => pg.locator(`[data-keep="${name}"]`), isOff = async (pg, name) => (await arrow(pg, name).getAttribute("aria-disabled")) === "true";

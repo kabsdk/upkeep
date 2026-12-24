@@ -598,12 +598,14 @@ function menuClose(focus) {
   if (focus) $("th-" + k)?.firstChild.focus();
 }
 // refilter puts a list's filters in the address, without a new page: so they are there when one comes back to it.
-function refilter(change) {
+function refilter(change, again) { // again: the server has to be asked for something else
   const q = new Map(cur.q);
   change(q);
   history.replaceState(history.state, "", listHref(q, cur.page));
   cur.q = parse().q;
+  if (again) cur.why = "";
   redraw();
+  if (again) look(cur);
 }
 
 // ---------- one agent ----------
@@ -1758,6 +1760,79 @@ PAGES.editor = {
   },
 };
 
+// ---------- lists that go on ----------
+// Of these the server gives a part at a time, the latest first. The page asks for the newest part again and again, and keeps the
+// older ones that a person has asked for, also for when they come back (WAS). what: what is in an answer, when it was, and which it is.
+const LONG = {
+  activity: { of: (a) => a.entries, when: (e) => e.at, which: (e) => (e.kind === "run" && e.agent ? `${e.agent}/${e.run}` : JSON.stringify(e)) },
+};
+const beforeOf = (path, before) => { const [at, q] = path.split("?"), u = new URLSearchParams(q); u.set("before", before); return at + "?" + u; }; // in place of the day that somebody chose
+const asked = (path, q) => path + (q.length ? "?" + q.join("&") : "");
+const timeOf = (more) => (more ? parseInt(more, 10) : -Infinity); // how far back a part goes that says this as more
+// fill puts a part into a list, of what was before a time: what the list had in between is as the server says now. Only one that a
+// person asked for makes the list longer.
+function fill(L, part, from = Infinity, longer) {
+  const { of, when, which } = LONG[L.name], end = longer ? -Infinity : timeOf(L.more), some = of(part).filter((x) => when(x) >= end), has = new Set(some.map(which)), to = Math.max(timeOf(part.more), end);
+  const rest = L.all.filter((x) => !has.has(which(x)) && (when(x) >= from || when(x) <= to));
+  L.all = [...rest.filter((x) => when(x) >= from), ...some, ...rest.filter((x) => when(x) < from)];
+  if (longer) L.more = part.more || "";
+  for (const a of Object.keys(part.left_out || {})) L.left.add(a);
+}
+async function listOf(p, name, base, q) {
+  const turn = (p.turns[name] = (p.turns[name] || 0) + 1), path = asked(base, q), was = p.lists[name], { when } = LONG[name], parts = [];
+  const next = async (more) => { const part = await api(beforeOf(path, more)); parts.push([part, timeOf(more)]); return part.more; };
+  const first = await api(path);
+  let L = was?.path === path && was.on ? was : null, more = first.more;
+  if (L) {
+    while (more && L.all.length && timeOf(more) >= when(L.all[0])) more = await next(more); // what came since is more than a part
+    // And one of the older parts, each in its turn: an agent that was cut off tells late what it did.
+    if (L.again && timeOf(L.again) < timeOf(more)) more = L.again;
+    L.again = timeOf(more) > timeOf(L.more) ? await next(more) : "";
+  }
+  if (p.turns[name] !== turn) return L; // somebody has chosen something else meanwhile
+  const fresh = !L;
+  L ||= { name, path, all: [], left: new Set() }; // on: whether somebody asked for older ones
+  fill(L, first, Infinity, fresh);
+  for (const x of parts) fill(L, ...x);
+  L.kept = first.kept_from || {};
+  return (p.lists[name] = L);
+}
+// goOn gets the next older part of a list.
+async function goOn(p, L) {
+  if (L.busy) return;
+  Object.assign(L, { on: true, busy: true, why: "" });
+  redraw();
+  try {
+    const from = L.more;
+    fill(L, await api(beforeOf(L.path, from)), timeOf(from), true);
+  } catch (e) {
+    if (e instanceof SignedOut) return signIn(e.canSignIn);
+    L.why = e.message;
+  } finally {
+    L.busy = false;
+    if (cur === p) redraw();
+  }
+}
+const backTo = (L) => at(timeOf(L.more));
+// The end of such a list: how far back it goes, and the way on.
+const restH = (L) => h("p", { class: "rest" }, L.more ? h("button", { class: "btn sm", type: "button", "data-act": "goon", "data-v": L.name, "data-keep": "goon-" + L.name, "aria-disabled": L.busy ? "true" : null }, L.busy ? "Loading…" : "Older") : null,
+  L.why ? h("span", { class: "bad" }, `Not loaded: ${L.why}`) : L.more ? h("small", {}, "Back to " + backTo(L)) : L.all.length ? h("small", {}, "That is the end of the list") : null);
+// The choices of what the server is asked for. In the address they are ?result=failed&to=2026-12-17.
+const ENDS = [["", "Any result"], ["failed", "Failed or blocked", "failed,blocked,lost,incomplete,unknown"], ["deferred", "Deferred or refused", "deferred,refused"], ["stopped", "Aborted or stopped", "aborted,stopped"],
+  ["succeeded", "Succeeded", "succeeded,nothing to do,reboot pending"]];
+const resultOf = (q) => ENDS.find(([k]) => k === q.get("result")) || ENDS[0];
+// The end of that day by the browser's clock.
+function until(q) {
+  const [, y, m, d] = /^(20\d\d)-(\d\d)-(\d\d)$/.exec(q.get("to") || "") || [], t = y && new Date(y, m - 1, d);
+  return t && t.getMonth() === m - 1 ? new Date(y, m - 1, +d + 1).getTime() : 0;
+}
+const chosen = (q) => new Map([["result", resultOf(q)[0]], ["to", until(q) ? q.get("to") : ""], ["q", q.get("q")]]);
+const askedOf = (q) => [resultOf(q)[2] ? "result=" + enc(resultOf(q)[2]) : "", until(q) ? "before=" + until(q) : ""].filter(Boolean);
+// ends: whether what is listed can end in some way.
+const choicesH = (q, ends) => [
+  h("select", { class: "f", id: "x-res", "data-keep": "x-res", "aria-label": "Result", disabled: !ends, title: ends ? null : "These have no result" }, ENDS.map(([k, t]) => h("option", { value: k, selected: k === resultOf(q)[0] }, t))),
+  h("label", { class: "to" }, h("small", {}, "Up to"), h("input", { class: "f", type: "date", id: "x-to", "data-keep": "x-to", max: dayKey(Date.now()), value: until(q) ? q.get("to") : "" }))];
+
 // ---------- activity, and the server ----------
 const FEEDS = [["", "All"], ["person", "People"], ["run", "Runs"], ["connection", "Connections"], ["alert", "Alerts"]];
 // One change of the schedules may be of many: the first, and how many more.
@@ -1777,16 +1852,33 @@ function entryH(e) {
   else kids = [what, " ", what ? e.text : cap(e.text)];
   return h("li", { class: e.kind }, h("small", { title: full(e.at) }, at(e.at)), h("span", {}, kids));
 }
+const FEED = {
+  kind: (q) => (FEEDS.some(([k]) => k === q.get("kind")) ? q.get("kind") : ""),
+  asks: (q) => [FEED.kind(q) ? "kind=" + FEED.kind(q) : "", ...askedOf(FEED.ends(q) ? q : new Map(q).set("result", ""))].filter(Boolean),
+  ends: (q) => !["connection", "alert"].includes(FEED.kind(q)),
+  text: (e) => [e.by, e.agent, e.run && runT(e.run), e.schedule, e.n && "#" + e.n, e.text, e.reason, e.summary, e.kind === "run" ? foundBy(e.result) : ""].join(" ").toLowerCase(),
+};
 PAGES.activity = {
   nav: "activity",
   title: () => "Activity",
-  load: async (p) => (await api("/activity" + (p.q.get("kind") ? "?kind=" + enc(p.q.get("kind")) : ""))).entries,
-  frame: (p) => [h("header", { class: "hd" }, h("h1", {}, "Activity"), h("input", { class: "f", type: "search", id: "x-q", placeholder: "Filter by name, person or text", "aria-label": "Filter activity", value: p.q.get("q") })),
-    h("div", { id: "x-tabs" }), h("ul", { class: "feed", id: "x-feed" })],
-  draw: (p, entries) => {
-    put($("x-tabs"), tabsH(FEEDS.map(([k, t]) => [k, t, listHref(new Map([["kind", k], ["q", p.q.get("q")]]), "activity")]), p.q.get("kind") || ""));
-    const T = words(p.q.get("q") || ""), L = entries.filter((e) => { const s = [e.by, e.agent, e.run && runT(e.run), e.schedule, e.n && "#" + e.n, e.text, e.reason, e.summary, e.kind === "run" ? foundBy(e.result) : ""].join(" ").toLowerCase(); return T.every((t) => s.includes(t)); });
-    put($("x-feed"), L.length ? L.map(entryH) : h("li", {}, h("span"), h("span", { class: "mu" }, entries.length ? "Nothing matches." : "Nothing yet.")));
+  load: (p) => listOf(p, "activity", "/activity", FEED.asks(p.q)),
+  frame: (p) => [h("header", { class: "hd" }, h("h1", {}, "Activity"), h("div", { class: "ch" }, choicesH(p.q, FEED.ends(p.q)), h("input", { class: "f", type: "search", id: "x-q", placeholder: "Filter by name, person or text", "aria-label": "Filter activity", value: p.q.get("q") }))),
+    h("div", { id: "x-tabs" }), h("div", { id: "x-say" }), h("ul", { class: "feed", id: "x-feed" }), h("div", { id: "x-rest" })],
+  draw: (p, L) => {
+    const kind = FEED.kind(p.q), T = words(p.q.get("q") || "");
+    put($("x-tabs"), tabsH(FEEDS.map(([k, t]) => [k, t, listHref(new Map([["kind", k], ...chosen(p.q)]), "activity")]), kind));
+    const line = (text) => h("li", {}, h("span"), h("span", { class: "mu" }, text));
+    if (L.path !== asked("/activity", FEED.asks(p.q))) { // another choice, and its answer isn't here yet
+      for (const id of ["x-say", "x-rest"]) put($(id));
+      return put($("x-feed"), line(p.why ? `Not loaded: ${p.why}` : "Loading…"));
+    }
+    const some = T.length ? L.all.filter((e) => T.every((t) => FEED.text(e).includes(t))) : L.all, left = [...L.left].sort();
+    put($("x-say"), T.length && L.more ? h("p", { class: "mu" }, `The filter looks only at what is loaded, back to ${backTo(L)}.`) : null);
+    put($("x-feed"), some.length ? some.map(entryH) : line(L.all.length || L.path !== "/activity" ? "Nothing matches." : "Nothing yet."));
+    // Of these kinds the server has dropped the oldest.
+    const gone = Object.entries(L.kept).filter(([, from]) => timeOf(L.more) < from);
+    put($("x-rest"), restH(L), left.length ? h("p", { class: "mu" }, "Not all of ", left.slice(0, 4).map((a, i) => [i ? ", " : "", h("u", {}, agentA(a))]), left.length > 4 ? ` and ${left.length - 4} more` : "",
+      ` is here: ${left.length > 1 ? "they have" : "it has"} more than 50 runs or connections in a day.`) : null, gone.map(([k, from]) => h("p", { class: "mu" }, `${{ person: "What people did", run: "Runs of schedules", connection: "Connections", alert: "Alerts" }[k] || cap(k)}: complete since ${at(from)}. The server keeps the last 10,000 of them.`)));
   },
 };
 PAGES.server = {
@@ -1849,10 +1941,10 @@ async function route() {
     return redraw();
   }
   for (const s of cur.stops) s();
-  if (cur.ready) WAS.set(cur.id, { y: scrollY, older, open: [...main.querySelectorAll("details[open]")].map((x) => x.firstChild.textContent) });
+  if (cur.ready) WAS.set(cur.id, { y: scrollY, older, lists: cur.lists, open: [...main.querySelectorAll("details[open]")].map((x) => x.firstChild.textContent) });
   const id = history.state?.id || `${Date.now()}-${++visits}`, was = WAS.get(id);
   history.replaceState({ id }, "");
-  const p = (cur = { ...parse(), id, hash: location.hash, stops: [] }), P = PAGES[p.page];
+  const p = (cur = { ...parse(), id, hash: location.hash, stops: [], lists: was?.lists || {}, turns: {} }), P = PAGES[p.page];
   older = was?.older || 12;
   $("stale").hidden = true;
   for (const a of document.querySelectorAll("[data-nav]")) a.toggleAttribute("aria-current", a.dataset.nav === P?.nav);
@@ -1900,18 +1992,22 @@ function again(p) {
 }
 
 async function look(p) {
+  const turn = (p.turn = (p.turn || 0) + 1); // the one that began last says how it is
   try {
     await base();
     const P = PAGES[p.page], d = P && !p.failed && P.load ? await P.load(p) : null;
-    if (cur !== p) return;
+    if (cur !== p || p.turn !== turn) return;
+    p.why = "";
     if (P && !p.failed) {
       data = d;
       P.draw(p, d);
     }
     fresh();
   } catch (e) {
-    if (cur !== p) return;
+    if (cur !== p || p.turn !== turn) return;
     if (e instanceof SignedOut) return signIn(e.canSignIn);
+    p.why = e.message;
+    redraw();
     stale(e);
   }
 }
@@ -1950,18 +2046,44 @@ function signIn(can) {
 }
 
 // ---------- search: one box for everything ----------
-const PAL = { list: [], i: 0, runs: [], out: null, stop: null, timer: 0, asked: new Set() };
-// palLook looks for what was typed in the output of the runs, a little after the last key.
+const PAL = { list: [], i: 0, runs: [], latest: {}, num: null, out: null, stop: null, timer: 0, asked: new Set() }; // latest, num and out: how the search went among the latest runs, for a number, and in the output
+function palKeep(runs) {
+  PAL.runs = [...new Map([...PAL.runs, ...runs].map((r) => [r.agent + "/" + r.run, r])).values()].sort((a, b) => b.started - a.started);
+  if ($("pal").open) palDraw();
+}
+// palNumber gets every run with a number, however old it is.
+async function palNumber(n, signal) {
+  const num = (PAL.num = { n, busy: true });
+  try {
+    for (let more = ""; ; ) {
+      const got = await (await ask(`/runs?number=${n}${more && "&before=" + enc(more)}`, signal)).json();
+      if (PAL.num !== num) return;
+      palKeep(got.runs);
+      if (!(more = got.more)) break;
+    }
+    num.all = true;
+  } catch (e) {
+    if (PAL.num !== num || e.name === "AbortError") return;
+    num.why = e.message;
+  }
+  num.busy = false;
+  if ($("pal").open) palDraw();
+}
+const numberIn = (q) => /(?:^|\s)#(\d+(?:\.\d+)?)(?=\s|$)/.exec(q)?.[1];
+// palLook looks for what was typed in the output of the runs, a little after the last key, and for the runs with a number such as #55.
 function palLook() {
-  const q = $("pal-q").value.trim();
+  const q = $("pal-q").value.trim(), n = numberIn(q), number = n && !(PAL.num?.n === n && PAL.num.all);
   clearTimeout(PAL.timer);
   PAL.stop?.abort();
   PAL.out = null;
-  if (new TextEncoder().encode(q).length < 3) return;
+  const long = new TextEncoder().encode(q).length >= 3;
+  if (!long && !n) return;
+  if (long) PAL.out = { q, busy: true };
+  if (number) PAL.num = { n, busy: true };
   PAL.timer = setTimeout(async () => {
     const stop = (PAL.stop = new AbortController());
-    PAL.out = { q, busy: true };
-    palDraw();
+    if (number) palNumber(n, stop.signal);
+    if (!long) return;
     const found = await ask("/find?q=" + enc(q), stop.signal).then((r) => r.json(), (e) => (e.name === "AbortError" ? null : { runs: [], why: e.message }));
     if (!found || PAL.stop !== stop) return;
     PAL.out = { q, ...found };
@@ -1983,7 +2105,7 @@ function palRuns(L) {
 }
 function palFind(q) {
   const T = words(q), hit = (s) => T.every((t) => s.toLowerCase().includes(t)), out = [];
-  const add = (title, items, max) => { if (items.length) out.push([title + (items.length > max && /^(Agents|Jobs)$/.test(title) ? ` (${max} of ${items.length})` : ""), items.slice(0, max)]); };
+  const add = (title, items, max, hint = "") => { if (items.length) out.push([title + (items.length > max && title !== "Do" ? ` (${max} of ${items.length}${hint})` : ""), items.slice(0, max)]); };
   const agent = (a, facts) => ({ href: agentHref(a.name), left: nameH(a.name), right: facts?.length ? facts.join(", ") : statusH(a) });
   if (!T.length) {
     add("Needs attention", D.agents.filter(needs).map((a) => agent(a)), 6);
@@ -2010,7 +2132,7 @@ function palFind(q) {
   add("Groups", D.groups.filter((g) => hit(`group ${g.name} ${g.members.join(" ")}`)).map((g) => { const k = g.members.map(agentOf).find((a) => a && holds(a)); return { href: groupHref(g.name), left: h("b", {}, g.name), right: k ? host(k.name) + " holds the lease" : plural(g.members.length, "member") }; }), 4);
   add("Schedules", D.doc.filter((s) => hit(`schedule ${s.name} ${s.job} ${s.targets.join(" ")}`)).map((s) => ({ href: schedHref(s.name), left: h("b", {}, s.name), right: whenNext(stateOf(s.name)) })), 4);
   add("Runs, newest first", PAL.runs.filter((r) => { const s = `run ${r.job} ${r.agent} ${agentOf(r.agent)?.group || ""} ${foundBy(r.result)}`.toLowerCase(); return T.every((t) => (/^#\d+(\.\d+)?$/.test(t) ? t === "#" + numberOf(r.run) : s.includes(t))); })
-    .map((r) => ({ href: runHref(r.agent, r.run), left: [h("b", {}, runT(r.run)), ` ${r.agent}, ${at(r.started)}`], right: S(...res(r.result)) })), 6);
+    .map((r) => ({ href: runHref(r.agent, r.run), left: [h("b", {}, runT(r.run)), ` ${r.agent}, ${at(r.started)}`], right: S(...res(r.result)) })), 6, numberIn(q) ? ", add an agent or a job" : ", add a number such as #55");
   if (T[0] !== "run") doIt();
   add("Agents, by their facts", M.filter(([, facts]) => facts).map(([a]) => a), 7); // after what has the words in its name
   const O = PAL.out?.q === q.trim() ? PAL.out : null;
@@ -2018,13 +2140,14 @@ function palFind(q) {
   return out;
 }
 function palDraw() {
-  const found = palFind($("pal-q").value);
+  const q = $("pal-q").value.trim(), found = palFind(q), O = PAL.out?.q === q ? PAL.out : null, N = PAL.num && PAL.num.n === numberIn(q) ? PAL.num : null;
   PAL.list = found.flatMap(([, items]) => items);
   PAL.i = Math.max(0, Math.min(PAL.i, PAL.list.length - 1));
   let i = 0;
-  put($("pal-r"), found.length ? found.map(([title, items]) => [h("h3", {}, title), items.map((x) => { const on = i === PAL.i; return h("a", { role: "option", id: "po-" + i++, href: x.href, class: on ? "on" : null, "aria-selected": on }, h("span", {}, x.left), h("small", {}, x.right)); })]) : h("p", { class: "none" }, $("pal-q").value.trim() ? ["Nothing matches.", wholeHint(words($("pal-q").value))] : "Nothing runs, and nothing needs attention."));
-  const O = PAL.out?.q === $("pal-q").value.trim() ? PAL.out : null;
-  put($("pal-n"), !O ? "" : O.busy ? "Looking in the output…" : O.why ? "The output wasn't searched: " + O.why : !O.cut ? "" : O.back_to ? `Output searched back to ${at(O.back_to)}` : "There was no time to search all output");
+  put($("pal-r"), found.length ? found.map(([title, items]) => [h("h3", {}, title), items.map((x) => { const on = i === PAL.i; return h("a", { role: "option", id: "po-" + i++, href: x.href, class: on ? "on" : null, "aria-selected": on }, h("span", {}, x.left), h("small", {}, x.right)); })]) : h("p", { class: "none" }, !q ? "Nothing runs, and nothing needs attention." : O?.busy || N?.busy ? "Looking…" : O?.why || N?.why || PAL.latest.why ? "Nothing matches in what was searched." : ["Nothing matches.", wholeHint(words(q))]));
+  put($("pal-n"), (!q ? [] : [N?.busy ? `Looking for #${N.n}…` : N?.why ? `Runs with #${N.n} weren't searched: ${N.why}` : "",
+    N ? "" : PAL.latest.why ? "Runs weren't searched: " + PAL.latest.why : PAL.latest.back ? `Runs searched back to ${at(PAL.latest.back)}. A number such as #55 finds older ones` : "",
+    !O ? "" : O.busy ? "Looking in the output…" : O.why ? "The output wasn't searched: " + O.why : !O.cut ? "" : O.back_to ? `Output searched back to ${at(O.back_to)}` : "There was no time to search all output"]).filter(Boolean).map((x) => h("p", {}, x)));
   $("pal-q").setAttribute("aria-activedescendant", "po-" + PAL.i);
 }
 function palOpen() {
@@ -2032,11 +2155,12 @@ function palOpen() {
   if (!$("pal").open) {
     $("pal-q").value = "";
     PAL.i = 0;
-    PAL.out = null;
+    Object.assign(PAL, { out: null, num: null, runs: [], latest: {} });
     PAL.asked.clear();
     palDraw();
     $("pal").showModal();
-    api("/runs").then(({ runs }) => { PAL.runs = runs; if ($("pal").open) palDraw(); }, () => {}); // the rest is there without them
+    const latest = PAL.latest;
+    api("/runs").then(({ runs, more }) => { latest.back = more && timeOf(more); if (PAL.latest === latest) palKeep(runs); }, (e) => { latest.why = e.message; }); // the rest is there without them
   }
   $("pal-q").focus();
 }
@@ -2086,6 +2210,7 @@ const ACTS = {
   unchip: (b) => refilter((q) => { const L = ticked(q, b.dataset.k).filter((x) => x !== b.dataset.v); q.set(b.dataset.k, L.join(",")); }),
   unfilter: () => { $("x-q").value = ""; refilter((q) => q.clear()); },
   more: () => { older += 24; redraw(); },
+  goon: (b) => goOn(cur, cur.lists[b.dataset.v]),
   scale: () => { toScale = !toScale; redraw(); },
   part: (b) => { if ($("o-q").value && b.dataset.v) { $("o-q").value = ""; runFind(); } Object.assign(RV, { sel: b.dataset.v, auto: false, before: null, want: null }); stepAt(b.dataset.v); runDraw(); },
   newest: () => { RV.auto = true; RV.want = null; stepAt(null); RV.bottom = true; $("o-jump").hidden = true; runDraw(); $("o-log").scrollTop = $("o-log").scrollHeight; },
@@ -2109,6 +2234,8 @@ for (const [type, on] of [["mouseover", true], ["mouseout", false], ["focusin", 
 });
 document.addEventListener("input", (e) => {
   if (e.target.id === "x-q" && cur.ready) refilter((q) => q.set("q", e.target.value));
+  if (e.target.id === "x-res" && cur.ready) refilter((q) => q.set("result", e.target.value), true);
+  if (e.target.id === "x-to" && cur.ready) refilter((q) => until(q.set("to", e.target.value)) || q.delete("to"), true); // while one types, it is no date yet
 });
 document.addEventListener("change", (e) => {
   if (e.target.closest("#x-menu") && cur.ready) refilter((q) => { const T = ticked(q, LIST.menu), v = e.target.value; q.set(LIST.menu, (e.target.checked ? [...T, v] : T.filter((x) => x !== v)).join(",")); });

@@ -40,6 +40,8 @@ type Change struct {
 	What     []string `json:"what"`
 }
 
+func (c Change) place() place { return place{at: c.At, of: inChanges, id: c.Revision} }
+
 // What the document may hold.
 const (
 	maxSchedules = 500
