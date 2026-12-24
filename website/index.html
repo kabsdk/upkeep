@@ -88,7 +88,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
 <header class="top"><div>
   <a class="brand" href="#top"><i aria-hidden="true"></i>Upkeep</a>
   <nav aria-label="Site">
-    <a href="#parts">How it works</a>
+    <a href="#introduction">How it works</a>
     <a href="#running">Set up and run</a>
     <a href="#security">Security</a>
     <a href="demo/">UI demo</a>
@@ -108,7 +108,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <li><a href="#using">Using Upkeep</a>
       <ol><li><a href="#page">The page</a></li><li><a href="#agent-status">An agent's status</a></li><li><a href="#schedules">Schedules</a></li><li><a href="#upkeepctl">upkeepctl</a></li><li><a href="#machine">On the machine</a></li></ol></li>
     <li><a href="#running">Running Upkeep</a>
-      <ol><li><a href="#need">What you need</a></li><li><a href="#packages">The packages</a></li><li><a href="#server">The server</a></li><li><a href="#install">On each machine</a></li><li><a href="#server-agent">The server's machine as an agent</a></li><li><a href="#retire">Retiring a machine</a></li><li><a href="#upgrades">Upgrading, going back and removing</a></li><li><a href="#certificates">Certificates</a></li><li><a href="#backup">Backing up the server</a></li><li><a href="#metrics">Metrics and alerts</a></li><li><a href="#kept">Run history and output</a></li></ol></li>
+      <ol><li><a href="#need">What you need</a></li><li><a href="#packages">The packages</a></li><li><a href="#server">The server</a></li><li><a href="#install">Installing an agent</a></li><li><a href="#server-agent">The server's machine as an agent</a></li><li><a href="#server-revoked">A server that somebody broke into</a></li><li><a href="#retire">Retiring a machine</a></li><li><a href="#upgrades">Upgrading, going back and removing</a></li><li><a href="#certificates">Certificates</a></li><li><a href="#backup">Backing up the server</a></li><li><a href="#metrics">Metrics and alerts</a></li><li><a href="#kept">Run history and output</a></li></ol></li>
     <li><a href="#security">Security and access</a>
       <ol><li><a href="#safe">What keeps it safe</a></li><li><a href="#waysin">Access methods</a></li><li><a href="#sign-in">Sign-in and roles</a></li><li><a href="#browser-certificate">A certificate for browsers</a></li><li><a href="#second-factor">A second factor for changes</a></li><li><a href="#token">API tokens</a></li><li><a href="#audit-log">The audit log</a></li></ol></li>
     <li><a href="#failures">When something fails</a></li>
@@ -342,7 +342,7 @@ exit "$rc"</code></pre>
     <p>A script can end a run (exit 11 or 12), a person can abort it, the lease may not be free, a step without
       the lease can fail, and the run can be held up for too long. Then the agent puts back what was done: it runs the <code>undo</code> of every step that has started. If a step with the
       lease has started, the closing check and the shared checks follow before the lease is over. If putting things back fails, the agent is
-      blocked if it has the lease.</p>
+      blocked if it has the lease. What the page then calls the run is under <a href="#results">Results</a>.</p>
     <p><b>After an abort,</b> a step with an <code>undo</code>, or one that puts something back, finishes the try it is in, which can take as long as its
       timeout: a whole failover is easier to put back than half of one. If that was its last try and it fails, the
       agent is blocked like after any failure with the lease. Any other step is stopped at once.</p>
@@ -653,7 +653,7 @@ revision 8:
       server's address in the file <code>server</code> there. With <code>people.tls</code> that is the page's, such as <code>https://upkeep.example.com</code>.
       Without it, it is the <code>name</code> in <code>server.yaml</code>, such as <code>https://upkeep01.infra.example.com</code>, which is all that the Upkeep
       CA has signed, and the CA's <code>ca.pem</code> goes in the directory too. Put the CA's <code>crl.pem</code> there too: then <code>upkeepctl</code> sends nothing to a server
-      whose certificate was revoked. Then sign in: choose <b>Command line</b> on the page, and type the code that it shows.</p>
+      whose certificate was revoked. Then sign in: choose <b>Command line</b> on the page, and type the code that it shows. Without a page, or for a script, there are <a href="#token">API tokens</a>.</p>
 <pre><code>$ upkeepctl sign-in
 On https://upkeep.example.com choose Command line, and type the code that it shows: 7K2M-0QXR-V9TD
 Signed in as ann, operator, until 2027-01-14 22:10 or until you sign out of the page.
@@ -748,7 +748,7 @@ patch         #15       2026-12-16 03:02:11  blocked: step post-check, try 120 i
         <code>upkeepctl</code> and the API, with tokens.</li>
     </ul>
     <p>In this order, and each works before the next one begins: the <a href="#certificates">CA</a>; <a href="#server">the server</a>;
-      <a href="#install">one agent</a> with a job that changes nothing; <a href="#upkeepctl">upkeepctl</a> with an API token, to run that job; the
+      <a href="#install">one agent</a> with a job that changes nothing; <a href="#upkeepctl">upkeepctl</a> with an <a href="#token">API token</a>, to run that job; the
       other agents; <a href="#groups">groups</a>; the page; <a href="#schedules">schedules</a>; and then
       <a href="#metrics">alerts</a> and <a href="#backup">the server's backup</a>.</p>
   </div>
@@ -759,7 +759,7 @@ patch         #15       2026-12-16 03:02:11  blocked: step post-check, try 120 i
       x86-64, and aren't signed. To make them yourself, as for another kind of processor, run <code>make packages</code> on such a machine, in a checkout of
       <a href="https://github.com/kabsdk/upkeep">the source</a>, with git and Go 1.26: they are in <code>bin/packages/</code>. Copy each to its machines. What you write yourself are files: a config for
       each machine, its certificates and the jobs' scripts. Whatever writes the rest of a machine can write them, or a
-      person with an editor. Nobody adds an agent from the UI.</p>
+      person with an editor. Nobody adds an agent from the UI. <b>Installing starts nothing,</b> on any distribution: first come the config and the certificates.</p>
     <div class="tw"><table>
       <tr><th>Package</th><th>Where</th><th>What</th></tr>
       <tr><td><code>upkeep-agent</code></td><td>Every machine, also the server's if it runs jobs</td><td>The agent, the command <code>upkeep</code> and <code>upkeep-connect</code>, with their services</td></tr>
@@ -786,7 +786,7 @@ agents:
       is added or taken out, and when its config, certificate or key changed. It reads the CA and the
       CRL again by itself when its files change, and ends the stream of an agent that the CRL revokes.</p>
     <p>It makes its key itself, readable by its own user alone, and gets its certificate, the CA and the CRL as an agent
-      does:</p>
+      does. That takes a CA, which you make once: see <a href="#certificates">Certificates</a>.</p>
 <pre><code>upkeep01$ sudo dnf install ./upkeep-server-*.rpm
 upkeep01$ sudo upkeep-server check-config
 upkeep01$ sudo upkeep-server certificates --requests &gt;upkeep01.json
@@ -800,7 +800,7 @@ upkeep01$ sudo systemctl enable --now upkeep-server</code></pre>
   </div>
 
   <div class="sub" id="install">
-    <h3>On each machine</h3>
+    <h3>Installing an agent</h3>
 <pre><code>$ sudo dnf install ./upkeep-agent-*.rpm
 <span class="c"># or, on Debian and Ubuntu: sudo apt install ./upkeep-agent_*.deb</span>
 <span class="c"># write /etc/upkeep/agent.yaml, root's, mode 0640, and the jobs' scripts</span>
@@ -839,9 +839,14 @@ $ sudo systemctl enable --now upkeep-agent</code></pre>
 
   <div class="sub" id="server-agent">
     <h3>The server's machine as an agent</h3>
-    <p>The server's machine can be an agent too, with jobs of its own, such as its patch, as a single: add its name to <code>agents</code>. Its agent has the
+    <p>The server's machine can be an agent too, with jobs of its own, such as its patch, as a single: add its name to <code>agents</code> in <code>server.yaml</code>. Its agent has the
       server's name, so that revoking the name revokes both. A machine restored from a backup has the backup's programs,
-      config and CRL: write them again once it is back. A server that somebody broke into is revoked like an agent; the
+      config and CRL: write them again once it is back.</p>
+  </div>
+
+  <div class="sub" id="server-revoked">
+    <h3>A server that somebody broke into</h3>
+    <p>A server that somebody broke into is <a href="#certificates">revoked like an agent</a>; the
       agents get the new CRL and take that machine as the server no more. Whoever else checks the server by the Upkeep CA has to be told:</p>
     <ul>
       <li><code>upkeepctl</code> needs the new <code>crl.pem</code> beside its <code>ca.pem</code>, in <code>~/.config/upkeep</code>, on every
@@ -869,7 +874,6 @@ $ sudo systemctl enable --now upkeep-agent</code></pre>
   <div class="sub" id="upgrades">
     <h3>Upgrading, going back and removing</h3>
     <ul>
-      <li><b>Installing starts nothing,</b> on any distribution: first come the config and the certificates.</li>
       <li><b>Upgrading restarts what runs.</b> A job that is running carries on, so the job that patches a machine can
         upgrade its agent too, if the packages are in a repository that the machine uses. Upgrade the server first: a newer
         agent with an older server works, but the server may not show all of its state. Whoever watches with <code>sudo upkeep run</code> is cut
@@ -1201,7 +1205,7 @@ $ sudo tee /etc/upkeep/sign-in.secret &gt;/dev/null</code></pre>
 
   <div class="sub" id="browser-certificate">
     <h3>A certificate for browsers</h3>
-    <p><b>Give browsers a certificate that they can check.</b> Without <code>people.tls</code>, the people port shows
+    <p>Without <code>people.tls</code>, the people port shows
       the server's own certificate, which browsers don't know. Don't add the Upkeep CA to a browser: it isn't limited to
       some names, so its key could then sign for any site, your provider's sign-in page too. Put a certificate from
       your organisation's web CA, for the page's own name, and its key in <code>people.tls</code>: the certificate
@@ -1221,7 +1225,7 @@ $ sudo tee /etc/upkeep/sign-in.secret &gt;/dev/null</code></pre>
       token.</p>
 <pre><code>people:
   sign_in:
-    # as above, and:
+    # as under Sign-in and roles, and:
     second_factor:
       client_id: upkeep-changes
       # client_secret_file: /etc/upkeep/second-factor.secret
@@ -1236,7 +1240,7 @@ $ sudo tee /etc/upkeep/sign-in.secret &gt;/dev/null</code></pre>
     <ul>
       <li><b>Your provider decides by client,</b> as Authelia does: register a second client with the same redirect URI, the same groups and scopes,
         <code>openid profile email groups</code>, and a policy of two factors, name it in <code>client_id</code>, and put its secret in
-        <code>/etc/upkeep/second-factor.secret</code>, made the same way as <code>sign-in.secret</code> above, or in the file that
+        <code>/etc/upkeep/second-factor.secret</code>, made the same way as <a href="#sign-in"><code>sign-in.secret</code></a>, or in the file that
         <code>client_secret_file</code> names.</li>
       <li><b>Your provider goes by <code>acr_values</code>,</b> as Keycloak does with step-up: leave <code>client_id</code> out
         and set <code>acr</code>.</li>
@@ -1252,10 +1256,10 @@ $ sudo tee /etc/upkeep/sign-in.secret &gt;/dev/null</code></pre>
       <code>people.tokens</code> in <code>server.yaml</code>: its SHA-256, never the token. Put them
       there, and run <code>sudo upkeep-server check-config &amp;&amp; sudo systemctl restart upkeep-server</code>. With <code>people:</code> and only
       <code>tokens:</code> under it, there is an API for <code>upkeepctl</code> without any provider; without <code>people:</code>, nothing listens on
-      port 443. The server takes no token shorter than 32 characters, whoever made it. A sign-in is used before that file, and
+      port 443. The server takes no token shorter than 32 characters, whoever made it. <a href="#upkeepctl"><code>upkeepctl</code></a> uses a sign-in before that file, and
       <code>UPKEEP_TOKEN_FILE</code> before both, so <b>a script should set that</b>: it then never runs as whoever signed in on the same
-      account. <code>UPKEEP_SERVER</code> takes the place of the file <code>server</code>, and <code>UPKEEP_CA</code> names a
-      CA's certificate to use in place of <code>ca.pem</code>. Put the <code>crl.pem</code> beside that certificate too: without one there, <code>upkeepctl</code>
+      account. <code>UPKEEP_SERVER</code> takes the place of the file <code>server</code> in <code>~/.config/upkeep</code>, and <code>UPKEEP_CA</code> names a
+      CA's certificate to use in place of the <code>ca.pem</code> there. Put the <code>crl.pem</code> beside that certificate too: without one there, <code>upkeepctl</code>
       doesn't notice that the server's certificate was revoked. A viewer can look, an operator can also run, abort and change schedules, and an admin
       can also quarantine an agent.</p>
   </div>
@@ -1337,6 +1341,7 @@ $ sudo tee /etc/upkeep/sign-in.secret &gt;/dev/null</code></pre>
       lease when it was lost, it is blocked within minutes after it is back, until you have looked at it and run
       <code>upkeep unblock</code>. Its runs count from 1 again. The older ones stay, as <code>patch #1.1</code>.</li>
     <li><b>Somebody has broken into a machine.</b> Whoever has its keys can say yes for it to the others in its group.
+      For the Upkeep server, see <a href="#server-revoked">A server that somebody broke into</a>.
       <ol>
         <li>As an admin, quarantine it in the UI, or with <code>upkeepctl agent quarantine</code>. Have an admin before you need one: a group
           under <code>roles</code>, or a token made with <code>--role admin</code>. A quarantine works on a full disk too. If the answer says
@@ -1367,9 +1372,11 @@ $ sudo tee /etc/upkeep/sign-in.secret &gt;/dev/null</code></pre>
 <section class="chapter" id="reference">
   <div class="eyebrow">8</div>
   <h2>Reference</h2>
-  <p>The commands of <code>upkeepctl</code> are under <a href="#upkeepctl">upkeepctl</a> and <a href="#schedules">Schedules</a>. Each program's exit codes are
-    in its own section: <a href="#contract">a job's scripts</a>, <a href="#machine"><code>upkeep</code></a>, <a href="#check-config"><code>check-config</code></a> and
-    <a href="#certificates"><code>certificates</code></a>. The defaults are in the tables of the two configs.</p>
+  <p>Commands: <a href="#upkeepctl"><code>upkeepctl</code></a> and <a href="#schedules">its schedule commands</a>, <a href="#machine"><code>upkeep</code></a>, and
+    <a href="#certificates"><code>upkeep-ca</code> and <code>certificates</code></a>. Exit codes: <a href="#contract">a job's scripts</a>, <a href="#machine"><code>upkeep</code></a>,
+    <a href="#check-config"><code>check-config</code></a> and <a href="#certificates"><code>certificates</code></a>. <code>upkeepctl</code> exits 0 when it did what you
+    asked, 1 when it didn't, and 2 when it was called wrongly. For a run, 0 is one that succeeded, had nothing to do or waits for a reboot. Defaults are with each
+    key, in the tables of the two configs, <a href="#steps">for a step</a> and <a href="#schedules">for a schedule</a>.</p>
 
   <div class="sub" id="config">
     <h3>The agent's config</h3>
@@ -1502,7 +1509,7 @@ $ sudo upkeep-agent check-config
   <div class="sub" id="api">
     <h3>The API</h3>
     <p>The page and <code>upkeepctl</code> use the same API, and so can a script of yours. It is JSON over HTTPS on the people port, under
-      <code>/api/v1</code>. Give it an <a href="#upkeepctl">API token</a>, and a reason with everything that changes something, as one
+      <code>/api/v1</code>. Give it an <a href="#token">API token</a>, and a reason with everything that changes something, as one
       line of text of at most 1024 bytes:</p>
 <pre><code>$ auth() { printf 'Authorization: Bearer %s\n' "$(cat ~/.config/upkeep/token)"; }
 $ auth | curl -H @- https://upkeep.example.com/api/v1/agents

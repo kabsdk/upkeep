@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -53,20 +54,26 @@ func TestGuideKeepsTokensOffTheCommandLine(t *testing.T) {
 }
 
 // The guide's addresses are in bookmarks and in what people send each other. A section may move or get another name, but its address
-// leads to it as long as there is a guide. A new one goes in here too.
+// leads to it as long as there is a guide.
 func TestGuideKeepsItsAddresses(t *testing.T) {
 	guide, err := os.ReadFile("../../website/index.html")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range strings.Fields(`
+	ids := strings.Fields(`
 		agent agent-status api audit-log backup browser-certificate certificates check-config config contract early facts
 		failures groups how install introduction jobs journal kept machine meanwhile metrics need older one-at-a-time packages
 		page parts reboots reference remote-limit replace-ca restore results retire running safe schedules second-factor
-		security server server-agent server-config server-crl server-zone setup sign-in stable states status steps token top
-		units upgrades upkeepctl using waysin what who wont words`) {
+		security server server-agent server-config server-crl server-revoked server-zone setup sign-in stable states status steps token top
+		units upgrades upkeepctl using waysin what who wont words`)
+	for _, id := range ids {
 		if !strings.Contains(string(guide), ` id="`+id+`"`) {
 			t.Errorf("website/index.html has no place called %s any more: give the id to where its text is now", id)
+		}
+	}
+	for _, m := range regexp.MustCompile(` id="([^"]+)"`).FindAllStringSubmatch(string(guide), -1) {
+		if !slices.Contains(ids, m[1]) {
+			t.Errorf("website/index.html has a new place, %s: put it into this test's list, so that it stays", m[1])
 		}
 	}
 }
