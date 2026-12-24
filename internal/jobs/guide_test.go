@@ -1,6 +1,7 @@
 package jobs
 
 import (
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -22,24 +23,20 @@ import (
 	"github.com/kabsdk/upkeep/internal/runner"
 )
 
-// The guide's chapter "Writing jobs" has its jobs and its tables from here: these tests read them out of the page, and play each row.
-
-// table is the first table of a section, with its first row, as a reader sees it.
-func table(t *testing.T, id string) (rows [][]string) {
-	t.Helper()
-	s, _, _ := strings.Cut(guidetest.Section(t, id), "</table>")
-	for _, r := range regexp.MustCompile(`(?s)<tr>(.*?)</tr>`).FindAllStringSubmatch(s, -1) {
-		var row []string
-		for _, c := range regexp.MustCompile(`(?s)<t[hd]>(.*?)</t[hd]>`).FindAllStringSubmatch(r[1], -1) {
-			row = append(row, strings.Join(strings.Fields(guidetest.Shown(strings.ReplaceAll(c[1], "<br>", " "))), " "))
-		}
-		rows = append(rows, row)
+// What the API's example shows of an agent's refusal is what the agent says.
+func TestGuideRefusal(t *testing.T) {
+	m := newMachine(t)
+	m.cfg = parsed(t, "app01.infra.example.com", "", "  find-updates: {steps: [{name: a, run: [/a]}]}\n  patch: {steps: [{name: a, run: [/a]}]}\n")
+	m.up()
+	defer m.down()
+	_, err := m.Start("nope", "ann", false, here)
+	says, _ := json.Marshal(map[string]string{"error": strings.TrimPrefix(err.Error(), "refused: ")})
+	if want := strings.Replace(string(says), ":", ": ", 1); !strings.Contains(guidetest.Shown(guidetest.Section(t, "api-examples")), want) {
+		t.Errorf("the guide doesn't show %s", want)
 	}
-	if len(rows) < 2 {
-		t.Fatalf("section %s has no table", id)
-	}
-	return rows
 }
+
+// The guide's chapter "Writing jobs" has its jobs and its tables from here: these tests read them out of the page, and play each row.
 
 // jobsIn are the jobs that a section shows, each as it stands below jobs: in a config.
 func jobsIn(t *testing.T, id string) (jobs []string) {
@@ -149,7 +146,7 @@ func TestGuideFacts(t *testing.T) {
 		m.cfg, m.upFor = parsed(t, "app01.infra.example.com", "", jobsIn(t, "facts")[0]), 100*time.Hour
 		m.cmds.facts = map[string]string{}
 		want, steps := map[string]string{}, []string{}
-		for _, row := range table(t, "facts")[1:] {
+		for _, row := range guidetest.Table(t, "facts")[1:] {
 			lease, _, _ := strings.Cut(row[1], ",")
 			for name := range strings.SplitSeq(row[0], ", ") {
 				steps = append(steps, name+" "+lease)
@@ -251,7 +248,7 @@ func TestGuideUndo(t *testing.T) {
 		"failover to its end, failback, post-check and the shared checks": " failover failback" + closes,
 		"everything: the abort is refused":                                " failback" + closes,
 	}
-	rows := table(t, "early")[1:]
+	rows := guidetest.Table(t, "early")[1:]
 	if len(rows) != len(plays) {
 		t.Errorf("%d rows, and %d are played", len(rows), len(plays))
 	}
@@ -305,7 +302,7 @@ func TestGuideExitCodes(t *testing.T) {
 		"In a step that puts something back, when a run ends early": {{step: "failback", more: map[string][]int{"post-failover-check": {12}}}},
 		"A group's peer check or shared check":                      {{step: "peer db02"}, {step: "shared"}},
 	}
-	rows := table(t, "exit-codes")
+	rows := guidetest.Table(t, "exit-codes")
 	if len(rows)-1 != len(places) {
 		t.Errorf("%d rows, and %d are played", len(rows)-1, len(places))
 	}
@@ -384,7 +381,7 @@ func names(ran []string) (all []string) {
 
 // When the tries of a closing check begin, and how its passes are counted.
 func TestGuideTries(t *testing.T) {
-	rows := table(t, "retry")
+	rows := guidetest.Table(t, "retry")
 	for col := 1; col < len(rows[0]); col++ {
 		t.Run(rows[0][col], func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -756,7 +753,7 @@ func TestGuideAfterABoot(t *testing.T) {
 		}},
 	}
 	rows := map[string]bool{}
-	for _, r := range table(t, "after-a-boot")[1:] {
+	for _, r := range guidetest.Table(t, "after-a-boot")[1:] {
 		rows[strings.Join(r, ": ")] = true
 	}
 	_, below, _ := strings.Cut(guidetest.Section(t, "after-a-boot"), "</table>")

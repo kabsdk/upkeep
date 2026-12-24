@@ -11,14 +11,19 @@ import (
 	"testing"
 )
 
-// Section is the HTML of one section of the guide.
-func Section(t testing.TB, id string) string {
+func page(t testing.TB) string {
 	t.Helper()
 	b, err := os.ReadFile("../../website/index.html")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, s, ok := strings.Cut(string(b), `<div class="sub" id="`+id+`">`)
+	return string(b)
+}
+
+// Section is the HTML of one section of the guide.
+func Section(t testing.TB, id string) string {
+	t.Helper()
+	_, s, ok := strings.Cut(page(t), `<div class="sub" id="`+id+`">`)
 	if !ok {
 		t.Fatalf("the guide has no section %s", id)
 	}
@@ -31,6 +36,31 @@ var tag = regexp.MustCompile(`<[^>]*>`)
 
 // Shown is HTML as a reader sees it.
 func Shown(s string) string { return html.UnescapeString(tag.ReplaceAllString(s, "")) }
+
+var (
+	tableRow  = regexp.MustCompile(`(?s)<tr>(.*?)</tr>`)
+	tableCell = regexp.MustCompile(`(?s)<t[hd]>(.*?)</t[hd]>`)
+)
+
+// Table is the first table of a section, or the one in the element with this id, with its first row, as a reader sees it.
+func Table(t testing.TB, id string) (rows [][]string) {
+	t.Helper()
+	_, s, ok := strings.Cut(page(t), ` id="`+id+`"`)
+	if s, _, _ = strings.Cut(s, "</table>"); !ok || strings.Contains(s, `<div class="sub"`) {
+		t.Fatalf("%s has no table in the guide", id)
+	}
+	for _, r := range tableRow.FindAllStringSubmatch(s, -1) {
+		var row []string
+		for _, c := range tableCell.FindAllStringSubmatch(r[1], -1) {
+			row = append(row, strings.Join(strings.Fields(Shown(strings.ReplaceAll(c[1], "<br>", " "))), " "))
+		}
+		rows = append(rows, row)
+	}
+	if len(rows) < 2 {
+		t.Fatalf("the table in %s is empty", id)
+	}
+	return rows
+}
 
 var drawn = regexp.MustCompile(`<rect class="(l|x)[^"]*" x="(\d+)" y="(\d+)" width="(\d+)" height="(\d+)"` +
 	`|<path class="m( d)?" d="M(\d+) (\d+)H(\d+)"/>` +

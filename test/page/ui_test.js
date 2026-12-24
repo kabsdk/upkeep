@@ -2118,12 +2118,121 @@ test("nothing is wrong in the search, or in what asks for a reason", async () =>
 
 test("each link of the guide into the demo leads to what it is about", async () => {
   const guide = fs.readFileSync(path.join(site, "index.html"), "utf8"), links = [...new Set([...guide.matchAll(/href="demo\/(#\/[^"]+)"/g)].map((m) => m[1].replaceAll("&amp;", "&")))];
-  assert.deepEqual(links, ["#/agents/app01.infra.example.com/runs/patch-11", "#/agents/media01.infra.example.com/runs/patch-11?view=facts"]);
+  const app = "#/agents/app01" + M, shows = { // what the text at the link says is there
+    [app + "/runs/patch-11"]: ["main", /patch #11[\s\S]*dnf-patch/],
+    ["#/agents/media01" + M + "/runs/patch-11?view=facts"]: ["main table", /Before [\s\S]*After [\s\S]*updates\.pending/],
+    "#/agents": ["#x-b", /app01[\s\S]*wrk05/],
+    "#/agents?f=needs": ["#x-b", /^backup01\S*\s+single\s+Blocked[\s\S]*Reboot pending[\s\S]*Certificate expires/],
+    "#/agents?job=patch&sort=-success": ["main", /Last success ↓[\s\S]*?backup01/],
+    [back]: ["main", /Look at the machine, do what is left[\s\S]*Job and steps\s+Last run\s+Reported\s+Earlier runs\s+Next[\s\S]*Run…/],
+    [back + "?tab=activity"]: ["main", /People[\s\S]*find-updates #91 by schedule/],
+    [back + "?tab=connection"]: ["main", /version [\s\S]*Certificate[\s\S]*Back after a reboot/],
+    [back + "?tab=config"]: ["main", /agent_name: backup01/],
+    [app + "/jobs/patch"]: ["main", /Each bar shows how that run's time was divided[\s\S]*#11/],
+    [app + "/jobs/patch?view=facts"]: ["main table", /updates\.pending/],
+    [back + "/runs/patch-10?step=post-check"]: ["main", /post-check[\s\S]*step post-check failed after/],
+    "#/groups": ["main", /Holds the lease, [\s\S]*Waiting for its turn/],
+    "#/groups/db": ["main", /Past runs[\s\S]*What its members check on each other[\s\S]*The lease's log/],
+    "#/schedules": ["main", /Last run[\s\S]*Coming up[\s\S]*Changes/],
+    "#/schedules/lb-ldap": ["main", /Run now…[\s\S]*Last runs by agent[\s\S]*Changes/],
+    "#/schedules/apps/runs/11": ["main", /app01[\s\S]*post-check[\s\S]*Log[\s\S]*Blocked after/],
+    "#/activity": ["main", /All\s+People\s+Runs\s+Connections\s+Alerts/],
+    "#/activity?kind=person": ["main", /alice paused the schedule: storage[\s\S]*new disks in ceph02/],
+    "#/server": ["main", /Agents' versions[\s\S]*Time zone[\s\S]*Certificate/],
+    [back + "/runs/patch-10?find=lock.exclusive"]: ["#o-log", /lock\.exclusive/],
+    "#/new-schedule": ["main", /Runs on, in this order[\s\S]*Next runs/],
+  };
+  assert.deepEqual(links, Object.keys(shows));
   const pg = await open(links[0]); // done() fails when a page can't show something
-  assert.match(await pg.innerText("h1"), /patch #11/);
-  assert.match(await pg.innerText("#o-log"), /dnf-patch/);
-  await go(pg, links[1]);
-  assert.match(await pg.innerText("main table"), /Before [\s\S]*After [\s\S]*updates\.pending/);
+  for (const to of links) {
+    await go(pg, to);
+    await pg.clock.runFor(1500);
+    const [where, what] = shows[to];
+    assert.match(await pg.locator(where).first().innerText(), what, to);
+  }
+  await pg.done();
+});
+test("what the guide names on the page is there", async () => {
+  const guide = fs.readFileSync(path.join(site, "index.html"), "utf8"), section = /<div class="sub" id="page">[\s\S]*?<div class="sub"/.exec(guide)[0].replaceAll("&amp;", "&");
+  const pg = await open("#/agents"), all = new Set(), named = (x) => [...x.matchAll(/<em>(.*?)<\/em>/g)].map((m) => m[1]);
+  const look = async () => {
+    const seen = await pg.evaluate(() => [...document.querySelectorAll("body *")].filter((e) => e.checkVisibility()).flatMap((e) => [e.placeholder, ...[...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data)]).filter(Boolean).map((x) => x.replace(/[↑↓✓]/g, "").trim()));
+    for (const x of seen) all.add(x);
+    return seen;
+  };
+  for (const [, to, text] of section.matchAll(/href="demo\/(#\/[^"]+)">([\s\S]*?)<\/a>/g)) {
+    await go(pg, to);
+    await pg.clock.runFor(1500);
+    const seen = await look();
+    for (const x of named(text)) assert.ok(seen.includes(x), `${to} has no ${x}`);
+    if (/tab=|view=/.test(to)) assert.deepEqual(named(text), [(await pg.locator(".tabs [aria-current]").first().innerText()).trim()]);
+    if (to === "#/agents?job=patch&sort=-success") {
+      await pg.locator("th button", { hasText: "Last success" }).first().click();
+      await look();
+    }
+  }
+  await pg.keyboard.press("/");
+  await pg.fill("#pal-q", "run patch");
+  await pg.clock.runFor(1500);
+  assert.match(await pg.innerText("#pal-r"), /Run patch/i);
+  const names = new Set(named(section)), js = fs.readFileSync(path.join(site, "demo", "page.js"), "utf8"), rare = ["more than 30 days ago", "may have it", "rebooted since"]; // which none of the demo's machines has
+  assert.ok(names.size > 20, [...names].join());
+  assert.deepEqual([...names].filter((x) => !all.has(x)), rare);
+  for (const x of rare) assert.match(js, new RegExp(`["\`] ?${x}`));
+  await pg.done();
+});
+
+test("a press lands where it was aimed at after a group was chosen or typed for a schedule", async () => {
+  const pg = await open("#/new-schedule"), press = async (l) => { const b = await l.boundingBox(); await pg.mouse.click(b.x + b.width / 2, b.y + b.height / 2); };
+  const monday = pg.locator("#e-days label", { hasText: "Mon" }), add = pg.locator("#e-add"), list = pg.locator("#e-sug"), stops = pg.locator("#e-stop");
+  await pg.setViewportSize({ width: 1280, height: 1600 }); // at the end of a scrolled page nothing jumps
+  await press(add);
+  await list.waitFor();
+  await press(list.locator("[role=option]", { hasText: "group, 2 agents" }).first());
+  assert.ok(await list.isHidden(), "the list is still open");
+  assert.equal(await monday.locator("input").isChecked(), true);
+  await press(monday);
+  assert.equal(await monday.locator("input").isChecked(), false);
+  await add.fill("app"); // and nothing is chosen
+  assert.ok(await list.isVisible());
+  const was = await stops.isChecked();
+  await press(stops);
+  assert.equal(await stops.isChecked(), !was);
+  assert.ok(await list.isHidden());
+  await press(add);
+  await add.press("Enter");
+  assert.ok(await list.isHidden());
+  await press(add); // it has the focus still
+  assert.ok(await list.isVisible());
+  await pg.done();
+});
+
+test("the guide's steps make a schedule on the page", async () => {
+  const guide = fs.readFileSync(path.join(site, "index.html"), "utf8"), steps = /id="new-schedule"[\s\S]*?<\/ol>/.exec(guide)[0];
+  const pg = await open("#/schedules");
+  assert.equal(await click(pg, pg.locator("main a", { hasText: /^New schedule$/ })), "#/new-schedule");
+  const editor = (await pg.innerText("main")).toLowerCase();
+  for (const [, word] of steps.matchAll(/<em>(.*?)<\/em>/g)) assert.ok(word === "Schedules" || editor.includes(word.toLowerCase()), "the editor has no " + word);
+  assert.deepEqual([await pg.inputValue("#e-many"), await pg.inputValue("#e-wait"), await pg.isChecked("#e-stop")], ["1", "", true]);
+  await pg.fill("#e-name", "ldap-nightly");
+  await pg.selectOption("#e-job", "patch");
+  await pg.fill("#e-add", "ldap");
+  await pg.locator("#e-sug [role=option]", { hasText: "group, 2 agents" }).click();
+  await pg.getByLabel("In a time window").check();
+  await pg.fill("#e-from", "01:00");
+  await pg.fill("#e-to", "05:00");
+  await pg.fill("#e-wait", "10m");
+  await pg.clock.runFor(2000);
+  assert.match(await pg.innerText("#e-pv"), /Next runs[\s\S]*01:00[\s\S]*Usually takes/);
+  await pg.locator("#e-f button[type=submit]").click();
+  await pg.clock.runFor(500);
+  const asks = pg.locator("dialog[open]");
+  assert.match(await asks.innerText(), /ldap-nightly[\s\S]*Reason/);
+  await asks.locator("input,textarea").first().fill("patch ldap every night");
+  await asks.locator("button", { hasText: /^(Save|Add)/ }).click();
+  await pg.clock.runFor(2000);
+  await go(pg, "#/schedules/ldap-nightly");
+  assert.match(await pg.innerText("main"), /patch[\s\S]*01:00–05:00[\s\S]*patch ldap every night/);
   await pg.done();
 });
 
