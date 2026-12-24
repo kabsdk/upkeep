@@ -1545,7 +1545,7 @@ function notPassed(L) {
 }
 // What the schedules do in the next days. The server reads runs of all their agents for it, so it is asked again only when a schedule has changed or has started.
 async function comingIn(p) {
-  const key = JSON.stringify([D.doc, D.status.map((s) => [s.name, s.next, s.going, s.paused?.at, s.paused?.until, !!s.blocked, s.skipped?.start, s.once?.start, s.once_off])]);
+  const key = JSON.stringify([D.doc, D.status.map((s) => [s.name, s.next, s.going, s.paused?.at, s.paused?.until, !!s.blocked, s.once?.start, s.once_off])]);
   if (p.upOf === key || (p.upWhy && Date.now() < p.upNot)) return;
   p.upOf = key;
   p.upNot = Date.now() + 60_000; // so long it doesn't ask again if this fails

@@ -666,6 +666,9 @@ func TestRestoreStartsNothingByAnEnd(t *testing.T) {
 		if n, m := w.s.state("n").Skipped, w.s.state("m").Skipped; n == nil || n.By != "eve" || m == nil || m.By != "bob" {
 			t.Errorf("skipped: %+v, %+v", n, m)
 		}
+		if o := w.s.state("m").Once; o != nil {
+			t.Errorf("a run is still asked for: %+v", o)
+		}
 		time.Sleep(72 * time.Hour)
 		synctest.Wait()
 		if st := w.status("n"); len(f.asked) != 0 || st.Paused == nil || st.Paused.By != "ann" || st.Paused.Until != 0 || w.status("m").Once != nil {

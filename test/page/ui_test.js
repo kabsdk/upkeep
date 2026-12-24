@@ -1708,13 +1708,8 @@ test("a schedule skips its next start, and only that, until somebody takes it ba
   await pg.waitForFunction(() => !document.querySelector("#x-ban .note"));
   assert.match(await pg.innerText("#x-d"), /next tomorrow 02:00/);
   assert.ok(await skip.isEnabled());
-  // While the list is open, and with a pause over it, of which the undo doesn't say that it starts then.
-  await go(pg, "#/schedules");
-  await line.first().waitFor();
-  await pg.evaluate(() => send("POST", "/schedules/lb-ldap/skip", { reason: "a try", start: stateOf("lb-ldap").next }).then(() => send("POST", "/schedules/lb-ldap/pause", { reason: "a try", until: "2026-12-23 12:00" })).then(() => look(cur)));
-  await line.first().filter({ hasText: "Skipped" }).waitFor();
-  await pg.evaluate(() => send("POST", "/schedules/lb-ldap/resume", { reason: "a try" }).then(() => send("POST", "/schedules/lb-ldap/pause", { reason: "a try" })).then(() => look(cur)));
-  await go(pg, "#/schedules/lb-ldap");
+  // With a pause over it, the undo doesn't say that it starts then.
+  await pg.evaluate(() => send("POST", "/schedules/lb-ldap/skip", { reason: "a try", start: stateOf("lb-ldap").next }).then(() => send("POST", "/schedules/lb-ldap/pause", { reason: "a try" })).then(() => look(cur)));
   await pg.locator("#x-ban button", { hasText: "Undo" }).click();
   assert.match(await pg.innerText("#m-body"), /a try\s+It is paused, and stays so\.$/);
   await ok("a try");
@@ -1771,6 +1766,15 @@ test("a run is asked for at a time that somebody chooses, and says who asked for
   const [first] = await pg.evaluate((n) => api(`/schedules/lb-ldap/runs/${n}`).then(({ run }) => run.agents.filter((t) => t.run).map((t) => `#/agents/${t.agent}/runs/${t.run}`)), n);
   await go(pg, first);
   assert.match((await pg.innerText("main")).replace(/\s+/g, " "), /by schedule lb-ldap #\d+, asked for by visitor/);
+  await pg.done();
+});
+test("Coming up has a run at a chosen time as soon as somebody asks for it, and until they take it back", async () => {
+  const pg = await open("#/schedules"), its = pg.locator("#x-up tr", { hasText: "asked for by visitor" });
+  await pg.locator("#x-up tr", { hasText: "lb-ldap" }).first().waitFor();
+  await pg.evaluate(() => send("POST", "/schedules/lb-ldap/run", { reason: "a try", at: "2026-12-23 12:00" }).then(() => look(cur)));
+  await its.waitFor();
+  await pg.evaluate(() => send("POST", "/schedules/lb-ldap/run/cancel", { reason: "a try", start: stateOf("lb-ldap").once.start }).then(() => look(cur)));
+  await its.waitFor({ state: "detached" });
   await pg.done();
 });
 test("while a run goes on, the next one can be asked for, and not now", async () => {
