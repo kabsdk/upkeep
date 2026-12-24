@@ -36,11 +36,13 @@ Between the first step and the last, nothing alerts about a machine that is bloc
   that you see what Upkeep does. The addresses in it are the page's, such as `#/agents/…` for `#/agent/…`.
 - **The page uses the guide's words for how a run ended:** *Succeeded* or *Nothing to do* for *Passed*, and *Blocked* for a run that blocked its agent, which said *Failed*.
   The search, the filter in Activity and your bookmarks of a filtered list still take the old words, and "failed" finds what is blocked too.
-- **From one run to the next:** a run's page has *Older*, *All runs* and *Newer*, which keep the step that you chose, and its heading names the machine.
+- **From one run to the next:** a run's page has *Older*, *All runs* and *Newer*, which keep the step that you chose. That step is in the address now, for a link and for Back, and the heading
+  names the machine.
 - **More of the page leads somewhere:** a last run to that run, as does a status that a run caused, the time of a next start to its schedule, *Running* and *Blocked* of a schedule to the run, and an agent that was skipped
   to its place in the schedule's run. There an agent's name leads to the agent now, and its run stands beside it. A group's page has the schedules that run something on it.
 - **An agent's jobs show every schedule that runs them,** with its name, where only the first was.
-- ***Run now* says on how many of a schedule's agents it can run,** and which are blocked, paused, quarantined or not connected.
+- ***Run now* says on how many of a schedule's agents it can run at most,** and why not on the others: paused, quarantined, not connected, blocked, without the job, or in a group
+  that gives no lease now.
 - **The guide has a chapter *Getting started*:** from three machines to a server, an agent and a first run, one command after the other, each with what it prints and a check
   that it worked.
 - **`upkeepctl` gives up after 10 seconds** when a firewall drops what it sends, where it said nothing for two minutes. `upkeepctl token` refuses an end that has passed, and says what to do

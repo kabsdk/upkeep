@@ -2118,7 +2118,8 @@ or can't be read.
     part that needs the group's lease underlined, and its runs. A run is a bar
     of those steps, each as wide as it took. Any number of steps fits.
   - **A run:** its steps on the left, with their time, and the output on the
-    right, live, with search in it. It opens at the step that failed. Abort is there until
+    right, live, with search in it. It opens at the step that failed,
+    or at the one that somebody chose, which is in the address. Abort is there until
     the job's point of no return has started. One
     line says what went wrong, whether anything was changed or put back, and
     what to do. Its facts, before and after, are beside the output. Abort and
@@ -2127,7 +2128,8 @@ or can't be read.
     facts.
   - **A group:** on top, whether something is running now: which job, what
     each member is doing, who holds the lease and who waits for it, or when
-    the next run is, and the schedules that run something on it. Below it, the past runs over the group, each named by its job, with
+    the next run is, and the schedules that run something on it, or that skip it as
+    the server can't tell who is in it. Below it, the past runs over the group, each named by its job, with
     its schedule or who asked for it. Each is a small time line with a line for
     every member: its steps as bars, yellow while it held the lease, so one
     sees who was out when. Time in which none of them ran, such as the
@@ -2143,7 +2145,10 @@ or can't be read.
   - **A schedule:** its agents against its last runs, as a grid, and who
     changed it, when and why. An agent's turn that has no run, such as one
     that was skipped, leads to its line in the schedule's run. *Run now* says
-    who can't take part, and why. Pause, resume, run now and edit are here.
+    on how many agents at most, as things are now, and names those that are
+    paused, quarantined, not connected, blocked, busy or without the job, and
+    those that get no lease: the members of their group don't agree, or
+    another member is out. Pause, resume, run now and edit are here.
     Pausing says what it does to a run that is going on. A blocked schedule
     says which agents failed, where, and what has to happen before it goes
     on. A run of a schedule can be stopped.

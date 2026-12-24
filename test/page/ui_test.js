@@ -156,6 +156,7 @@ const LINKS = [
   [app, "tr:has(.jn:text-is('patch')) td[data-l=Next] small a", "#/schedules/apps"],
   [app, "tr:has(.jn:text-is('patch')) >> text=All runs", app + "/jobs/patch"],
   [app + "/jobs/patch", "#x-st >> text=/^Wed/", "#/schedules/apps"],
+  [back + "/jobs/patch", "#x-st >> text=/^Blocked/", back + "/runs/patch-10", step("post-check")],
   ["#/agents", "text=/^worker$/ >> nth=0", "#/groups/worker"],
   [back, "main .note >> text=patch #10", back + "/runs/patch-10", step("post-check")],
   [media, "text=5 facts", media + "/jobs/patch?view=facts&run=11"],
@@ -175,7 +176,7 @@ const LINKS = [
   ["#/schedules/apps/runs/11", "text=See the output", back + "/runs/patch-10", step("post-check")],
   ["#/schedules/apps/runs/11", `a[title^="patch"][href*="app01"]`, app + "/runs/patch-11?step=patch", step("patch")],
   ["#/groups", ".now:has(a:text-is('ldap')) >> text=/^patch, /", "#/schedules/lb-ldap"],
-  ["#/groups/worker", ".gs >> text=running now", "#/schedules/worker/runs/13?group=worker"],
+  ["#/groups/worker", ".gs >> text=Running", "#/schedules/worker/runs/13?group=worker"],
   ["#/groups/cluster", ".gs a >> nth=1", "#/schedules/k3s"],
   ["#/groups/cluster", ".gs a >> nth=2", "#/schedules/storage"],
   ["#/groups/worker", "text=worker #12", "#/schedules/worker/runs/12?group=worker"],
@@ -203,7 +204,7 @@ test("what keeps an agent from its work leads to its connection, and a reboot to
   await pg.clock.runFor(600_000); // until no other machine reboots
   await go(pg, "#/schedules/find-updates");
   await pg.locator("#x-acts button", { hasText: "Run now" }).click();
-  assert.deepEqual((await pg.innerText("#m-body")).split(/\n+/), ["Runs find-updates on 24 of 26 agents, 4 at a time.", "game01 isn't connected, and is skipped.", "ci01 is quarantined, and is skipped."]);
+  assert.deepEqual((await pg.innerText("#m-body")).split(/\n+/), ["Runs find-updates on up to 24 of 26 agents, 4 at a time. Each decides at its turn.", "ci01 is quarantined, and is skipped.", "game01 isn't connected, and is skipped."]);
   await pg.done();
 });
 
@@ -238,6 +239,8 @@ test("a schedule that is blocked leads to the run that failed", async () => {
   await pg.clock.runFor(300_000);
   await go(pg, "#/schedules");
   assert.equal(await click(pg, "tr:has(b:text-is('apps')) td[data-l=Next] a:has-text('Blocked')"), "#/agents/chat01" + M + "/runs/patch-12");
+  await go(pg, "#/schedules/apps");
+  assert.equal(await click(pg, "#x-d a:has-text('Blocked')"), "#/agents/chat01" + M + "/runs/patch-12");
   await pg.done();
 });
 
@@ -293,9 +296,38 @@ test("an arrow doesn't move away, and hides no failure", async () => {
   await pg.click('#x-steps [data-v=""]');
   assert.equal(await click(pg, arrow(pg, "older")), back + "/runs/patch-9?step=");
   await step("")(pg);
+  await pg.evaluate("location.hash += 'patch'"); // the same run, at another step
+  await step("patch")(pg);
   await pg.fill("#o-q", "the");
-  await pg.click('#x-steps [data-v="patch"]'); // that ends the search
-  assert.equal(await click(pg, arrow(pg, "newer")), back + "/runs/patch-10?step=patch");
+  await pg.click('#x-steps [data-v="post-check"]'); // that ends the search
+  assert.equal(await click(pg, arrow(pg, "newer")), back + "/runs/patch-10?step=post-check");
+  await pg.done();
+});
+test("Back from an arrow is at the step that was chosen last", async () => {
+  const pg = await open(back + "/runs/patch-9?step=reboot");
+  await step("reboot")(pg);
+  await pg.click('#x-steps [data-v="patch"]');
+  assert.equal(await pg.evaluate("location.hash"), back + "/runs/patch-9?step=patch");
+  await click(pg, arrow(pg, "newer"));
+  const from = await pg.evaluate("location.hash");
+  await pg.goBack();
+  await shown(pg, from);
+  assert.equal(await pg.evaluate("location.hash"), back + "/runs/patch-9?step=patch");
+  await step("patch")(pg);
+  await pg.done();
+});
+test("the focus stays on the link that has it while runs go on", async () => {
+  const pg = await open("#/agents"), at = () => pg.evaluate(() => { const a = document.activeElement; return [a.closest("[data-h]")?.dataset.h, a.closest("td")?.dataset.l, a.textContent]; });
+  for (let i = 0; i < 90 && !(await pg.locator(cell("chat01", "Status"), { hasText: "Running" }).count()); i++) await pg.clock.runFor(2000);
+  for (const [hash, what] of [["#/agents", cell("chat01", "Next")], ["#/agents/chat01" + M, "tr:has(.jn:text-is('patch')) >> text=All runs"], ["#/groups/worker", ".gs a:has-text('Running')"]]) {
+    await go(pg, hash);
+    await pg.locator(what).first().focus();
+    const was = await at();
+    await pg.evaluate("focused = document.activeElement");
+    for (let i = 0; i < 30 && (await pg.evaluate("focused.isConnected")); i++) await pg.clock.runFor(1000);
+    assert.ok(!(await pg.evaluate("focused.isConnected")), hash);
+    assert.deepEqual(await at(), was, hash);
+  }
   await pg.done();
 });
 test("the arrows of the facts stay with the facts", async () => {
@@ -311,7 +343,10 @@ test("the arrows of the facts stay with the facts", async () => {
 test("a run that begins while the one before it is open is its newer one", async () => {
   const pg = await open("#/agents/wrk02" + M + "/runs/patch-12");
   assert.ok(await isOff(pg, "newer"));
+  assert.equal(await arrow(pg, "newer").getAttribute("title"), "This is the job's latest run");
+  await arrow(pg, "newer").focus();
   await pg.clock.runFor(120_000);
+  assert.deepEqual([await isOff(pg, "newer"), await pg.evaluate("document.activeElement.dataset.keep")], [false, "newer"]);
   assert.match(await click(pg, arrow(pg, "newer")), /wrk02.*\/runs\/patch-13\b/);
   await pg.done();
 });
@@ -323,14 +358,14 @@ test("Run now says on how many it can run, and who can't", async () => {
     await pg.keyboard.press("Escape");
     return body;
   };
-  assert.deepEqual(await said(), ["Runs find-updates on 26 agents, 4 at a time."]); // a blocked one refuses only what needs the lease
+  assert.deepEqual(await said(), ["Runs find-updates on up to 26 agents, 4 at a time. Each decides at its turn.", "app01, db01 and wrk01 run other jobs now, and refuse find-updates while they do."]); // a blocked one refuses only what needs the lease
   await go(pg, media);
   await pg.locator("#x-acts button", { hasText: "Pause" }).click();
   await pg.fill("#m-reason", "a disk is on its way");
   await pg.click("#m-ok");
   await pg.clock.runFor(600_000);
   await go(pg, "#/schedules/apps");
-  assert.deepEqual(await said(), ["Runs patch on 3 of 5 agents, 1 at a time.", "backup01 is blocked, and will refuse patch.", "media01 is paused, and is skipped."]);
+  assert.deepEqual(await said(), ["Runs patch on up to 3 of 5 agents, 1 at a time. Each decides at its turn.", "backup01 is blocked, and will refuse patch.", "media01 is paused, and is skipped."]);
   await pg.done();
 });
 

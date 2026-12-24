@@ -36,7 +36,7 @@ function page(fetch) {
     fetch, getComputedStyle: () => ({ paddingLeft: "0", paddingRight: "0" }), console, AbortController, Intl, URLSearchParams, TextEncoder, Error, localStorage: none, sessionStorage: none, scrollTo() {},
     AbortSignal: { timeout: (ms) => { limits.push(ms); const c = new AbortController(); setImmediate(() => c.abort(new DOMException("late", "TimeoutError"))); return c.signal; } } });
   const src = fs.readFileSync(__dirname + "/../../internal/server/page/page.js", "utf8").replace(/\nstart\(\);\s*$/, "\n");
-  vm.runInContext(src + "\nglobalThis.P = { besides, some, matching, words, wholeHint, FACTS, nowCard, pastH, runDraw, look, status, notesOf, runWhy, PAGES, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
+  vm.runInContext(src + "\nglobalThis.P = { besides, some, whenNext, DO, matching, words, wholeHint, FACTS, nowCard, pastH, runDraw, look, status, notesOf, runWhy, PAGES, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
   return { ...ctx.P, ids, limits };
 }
 const a = { name: "a.example.com", status: "online", connected: true }, t = 1.7e12;
@@ -133,11 +133,61 @@ test("a fact with its key and value is found exactly, and a part of one anywhere
   for (const typed of ["updates.pending=1 nosuch", "os="]) assert.equal(hint(typed), "", typed);
 });
 
-test("what is beside a run, in a list as long as the server makes one", () => {
-  const { besides } = page(), L = (n) => Array.from({ length: n }, (_, i) => ({ run: "patch-" + (500 - i) })), around = (n, run) => besides(L(n), run).map((r) => r?.run);
-  assert.deepEqual(around(200, "patch-499"), ["patch-498", "patch-500"]);
-  assert.deepEqual(around(3, "patch-501"), ["patch-500", undefined]); // it has begun since
-  assert.deepEqual(around(200, "patch-7"), [undefined, undefined]); // older than all of them, and not newer
+test("an arrow without a run beside it says why", () => {
+  const { besides } = page(), L = (n) => Array.from({ length: n }, (_, i) => ({ run: "patch-" + (n - i) })), around = (n, run) => besides(L(n), "patch-" + run).map((x) => x.run || x);
+  assert.deepEqual(around(3, 2), ["patch-1", "patch-3"]);
+  assert.deepEqual(around(3, 3), ["patch-2", "This is the job's latest run"]);
+  assert.deepEqual(around(3, 1), ["The server has no older run of this job", "patch-2"]);
+  assert.deepEqual(around(3, 4), Array(2).fill("The list of the job's runs doesn't have this one")); // it began a moment ago, or was deleted
+  assert.deepEqual(around(200, 1), ["The page knows only the job's last 200 runs", "patch-2"]);
+  assert.deepEqual(around(200, 0), Array(2).fill("The page knows only the job's last 200 runs"));
+});
+
+// A schedule of a group with two members, and what the page says of it.
+const lb = { name: "lb", members: ["lb01.example.com", "lb02.example.com"] }, sc = { name: "nightly", job: "patch", targets: ["group:lb"], at_once: 2 };
+const hrefs = (n) => n.find((x) => x.tag === "a").map((x) => x.attrs.href), text = (body) => body.flat(9).filter(Boolean).map((x) => x.text ?? x).join("\n");
+function withGroup(P, { more = [{}, {}], st = {}, next = { at: t }, doc = [sc] }) {
+  P.setD({ ...known, groups: [lb], doc, status: [{ name: "nightly", next: t, ...st }], agents: lb.members.map((name, i) => ({ name, group: "lb", status: "online", connected: true, jobs: ["patch"], next: next && [{ schedule: "nightly", job: "patch", lease: true, ...next }], ...more[i] })) });
+  return { card: P.nowCard(lb, []), ask: () => text(P.DO.srun("nightly").body) };
+}
+
+test("a group says which schedules run on it, and which can't", () => {
+  const P = page(), failed = (...L) => ({ at: t, run: 5, failed: L.map((x) => ({ agent: x + ".example.com", run: "patch-5", why: "it failed" })) });
+  const has_ = (more, says, not) => { const { card } = withGroup(P, more), gs = has(card, "gs")[0]; assert.match(gs.text, says); if (not) assert.doesNotMatch(card.text, not); return gs; };
+  has_({}, /nightlypatch, /, /skips/i);
+  assert.match(withGroup(P, { next: null }).card.text, /Nothing is running.*nightly.*Skips this group as the server can't tell who is in it/);
+  has_({ next: null }, /Skips this group/, /No schedule runs|not scheduled/);
+  has_({ more: [{}, { next: undefined }] }, /Skips this group/); // the first is a target by itself too
+  has_({ next: null, doc: [{ ...sc, targets: ["db01.example.com"] }] }, /No schedule runs anything on lb/);
+  has_({ more: [{ paused: {} }, { quarantined: {} }] }, /skips lb01 \(paused\) and lb02 \(quarantined\)/);
+  const both = has_({ st: { going: 6, blocked: failed("lb01") } }, /Running.*Blocked by lb01/);
+  assert.deepEqual(hrefs(both).slice(1), ["#/schedules/nightly/runs/6?group=lb", "#/agents/lb01.example.com/runs/patch-5"]);
+  assert.deepEqual(icons(both), ["ic run", "ic bad"]);
+});
+
+test("a blocked schedule leads to the run that blocked it, and to itself if there are more", () => {
+  const P = page(), f = (agent) => ({ agent, run: "patch-5" }), at = (failed, links) => text([P.whenNext({ name: "nightly", next: t, blocked: { failed } }, links)]);
+  P.setD(known);
+  const to = (failed, links) => [P.whenNext({ name: "nightly", next: t, blocked: { failed } }, links)].flat(9).filter((x) => x?.tag === "a").map((x) => x.attrs.href);
+  assert.deepEqual(to([f("a")], {}), ["#/agents/a/runs/patch-5"]);
+  assert.deepEqual(to([f("a"), f("b")], {}), ["#/schedules/nightly"]);
+  assert.deepEqual(to([f("a"), f("b")], { here: true }), []);
+  assert.deepEqual(to([f("a")]), []);
+  assert.match(at([], {}), /^Blocked/); // the server says who failed: if it doesn't, the schedule is blocked all the same
+});
+
+test("Run now promises no more than the server knows", () => {
+  const P = page(), says = (more) => withGroup(P, more).ask(), two = (x) => ({ more: [x, x] }), second = (x) => ({ more: [{}, x] });
+  assert.match(says({}), /^Runs patch on up to 2 agents, 2 at a time\. Each decides at its turn\.$/);
+  assert.match(says(two({ differs_in: "lb", status: "config differs" })), /^No agent can run patch now\.\nlb01 and lb02 get no lease, as the members of group lb have different configs\.$/);
+  assert.match(says(second({ quarantined: {}, connected: false })), /^No agent can run patch now\.\nlb01 gets no lease while lb02 is quarantined\.\nlb02 is quarantined, and is skipped\.$/);
+  assert.match(says(second({ connected: false })), /\nlb01 gets no lease while lb02 is not connected\.\nlb02 isn't connected, and is skipped\.$/);
+  assert.match(says(second({ status: "blocked", blocked: [{ run: "patch-5", why: "it failed", at: t }], lease: { held: true } })), /\nlb01 gets no lease while lb02 is blocked\.\nlb02 is blocked, and will refuse patch\.$/);
+  assert.match(says(second({ paused: {} })), /on up to 1 of 2 agents.*\nlb02 is paused, and is skipped\.$/);
+  assert.match(says(second({ jobs: ["backup"] })), /on up to 1 of 2 agents.*\nlb02 has no job patch that the server knows of\.$/);
+  assert.match(says(second({ running: { run: "backup-3" } })), /on up to 2 agents.*\nlb02 runs another job now, and refuses patch while it does\.$/);
+  assert.match(says(second({ state_unknown: "it is older than the server" })), /on up to 2 agents.*\nlb02 may be blocked: the server doesn't know its state\.$/);
+  assert.match(says({ next: null }), /^No agent can run patch now\.\nIt skips group lb, as the server can't tell who is in it\.$/);
 });
 
 test("a long list of agents is cut short", () => {
