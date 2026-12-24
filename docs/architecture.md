@@ -2106,24 +2106,30 @@ or can't be read.
     expires, reboot pending, paused, runs unknown, online. Beside it are its last run, green
     or red, and the next job that needs the lease. A job that failed, blocked the agent or was
     deferred stays the last run, and under Needs attention, until that job ends well, so a
-    later check doesn't hide it.
+    later check doesn't hide it. The last run leads to that run, as does a
+    status that a run caused. One of the connection or the certificate leads to
+    the agent's connection, and the next time to its schedule.
   - **An agent:** a table of its jobs, like a Jenkins server's: each job with
     its steps under its name, its last run, what it last reported, with the way
-    to its facts, the runs before that, and its
+    to its facts, the runs before that, when each schedule runs it
     next, and Run. Then its connection and its config. Pause, which has the
     schedules skip it, and for an admin Quarantine.
   - **A job on an agent** has a page of its own: its steps in order, with the
     part that needs the group's lease underlined, and its runs. A run is a bar
     of those steps, each as wide as it took. Any number of steps fits.
   - **A run:** its steps on the left, with their time, and the output on the
-    right, live, with search in it. It opens at the step that failed. Abort is there until
+    right, live, with search in it. It opens at the step that failed,
+    or at the one that somebody chose, which is in the address. Abort is there until
     the job's point of no return has started. One
     line says what went wrong, whether anything was changed or put back, and
     what to do. Its facts, before and after, are beside the output. Abort and
-    Run again.
+    Run again. *Older* and *Newer* lead to the job's runs beside it on the
+    same machine, and stay on the step that was chosen, on all output or on the
+    facts.
   - **A group:** on top, whether something is running now: which job, what
     each member is doing, who holds the lease and who waits for it, or when
-    the next run is. Below it, the past runs over the group, each named by its job, with
+    the next run is, and the schedules that run something on it, or that skip it as
+    the server can't tell who is in it. Below it, the past runs over the group, each named by its job, with
     its schedule or who asked for it. Each is a small time line with a line for
     every member: its steps as bars, yellow while it held the lease, so one
     sees who was out when. Time in which none of them ran, such as the
@@ -2131,13 +2137,18 @@ or can't be read.
     Below its bars each member has its steps by name, with their times; in
     a run over more than five members, only those that failed. A step or
     its bar opens that member's run at that step, and a member's name its
-    run. The job opens the whole run: the large time line, where the same
-    leads to the same, and a log of what happened in order. There a button
+    run. The job opens the whole run: the large time line, where a name leads
+    to the agent and its run stands beside it, and a log of what happened in order. There a button
     shows the wait to scale. A member's run names the schedule's run that it
     was in, which leads back.
     In the list of groups, those that run or need attention come first.
   - **A schedule:** its agents against its last runs, as a grid, and who
-    changed it, when and why. Pause, resume, run now and edit are here.
+    changed it, when and why. An agent's turn that has no run, such as one
+    that was skipped, leads to its line in the schedule's run. *Run now* says
+    on how many agents at most, as things are now, and names those that are
+    paused, quarantined, not connected, blocked, busy or without the job, and
+    those that get no lease: the members of their group don't agree, or
+    another member is out. Pause, resume, run now and edit are here.
     Pausing says what it does to a run that is going on. A blocked schedule
     says which agents failed, where, and what has to happen before it goes
     on. A run of a schedule can be stopped.
