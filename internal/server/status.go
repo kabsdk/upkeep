@@ -55,6 +55,7 @@ type agentStatus struct {
 	rebooting   int64     // when it asked for the reboot, in Unix milliseconds, or 0; never after the server heard it
 	expires     *CertInfo // its certificate that expires first
 	again       []again
+	noLease     string // why no run may have the lease now, or ""
 	refused     string // why the server couldn't use its last report, which it dropped
 	at          int64  // when the server heard it, in Unix milliseconds
 }
@@ -155,6 +156,9 @@ func checkStatus(st *upkeepv1.AgentStatus) (*agentStatus, error) {
 		}
 		seen[a.GetJob()] = true
 		out.again = append(out.again, again{a.GetJob(), a.GetRun(), a.GetFromMs()})
+	}
+	if out.noLease = st.GetNoLease(); !text(out.noLease, maxStatusText) {
+		return nil, bad("a reason for no lease that is longer than %d bytes or can't be printed", maxStatusText)
 	}
 	return out, nil
 }

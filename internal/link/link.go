@@ -215,7 +215,8 @@ type Status struct {
 	Lease        *LeaseState `json:"lease,omitempty"`
 	Rebooting    int64       `json:"rebooting,omitempty"` // when the agent asked systemd for the reboot, in the run going on
 	Certificates []CertUntil `json:"certificates,omitempty"`
-	Again        []Again     `json:"again,omitempty"` // at most MaxConfigJobs, each job once
+	Again        []Again     `json:"again,omitempty"`    // at most MaxConfigJobs, each job once
+	NoLease      string      `json:"no_lease,omitempty"` // why no run may have the lease now
 }
 
 // Again is from when the agent lets the server start a job again: 0 if neither remote_limit.min_interval nor the most that it
@@ -420,6 +421,9 @@ func (s *Status) Check() error {
 			return bad("a certificate that isn't for the connection, lease messages or the CA, or one twice")
 		}
 		seen[c.Use] = true
+	}
+	if len(s.NoLease) > MaxStatusText {
+		return bad("a reason for no lease that is too long")
 	}
 	if len(s.Again) > MaxConfigJobs {
 		return bad(fmt.Sprintf("more than %d jobs that may start again", MaxConfigJobs))

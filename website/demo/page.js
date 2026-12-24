@@ -1449,28 +1449,38 @@ function notPassed(L) {
 }
 // What the schedules do in the next days. The server reads runs of all their agents for it, so it is asked again only when a schedule has changed or has started.
 async function comingIn(p) {
-  const key = JSON.stringify([D.doc, D.status.map((s) => [s.name, s.next, !!s.paused, !!s.blocked])]);
-  if (p.up?.key === key && !p.up.why) return;
-  p.up = await api("/schedules/coming").then((x) => ({ ...x, key }), (e) => { if (e instanceof SignedOut) throw e; return { ...p.up, key, why: e.message }; });
+  const key = JSON.stringify([D.doc, D.status.map((s) => [s.name, s.next, s.going, !!s.paused, !!s.blocked])]);
+  if (p.upOf === key) return;
+  p.upOf = key;
+  const got = await api("/schedules/coming").catch((e) => e), bad = got instanceof Error;
+  if (cur !== p || p.upOf !== key) return;
+  if (got instanceof SignedOut) return signIn(got.canSignIn);
+  Object.assign(p, bad ? { upOf: "", upWhy: got.message } : { up: got, upWhy: "" });
+  redraw();
 }
 const UP = 40; // so many starts show at once
 function comingDraw(p) {
-  const { starts: all = [], why } = p.up, L = p.all ? all : all.slice(0, UP);
-  put($("x-ch"), "Coming up", all.length || why ? h("small", {}, ` the next ${p.up.days || 7} days${abroad() ? ", your time" : ""}`) : null);
+  const { starts: all = [] } = p.up || {}, why = p.upWhy, L = p.all ? all : all.slice(0, UP);
+  put($("x-ch"), "Coming up", all.length || why || !p.up ? h("small", {}, ` the next ${p.up?.days || 7} days${abroad() ? ", your time" : ""}`) : null);
   put($("x-up"), why ? h("p", { class: "mu" }, `The server can't say it now: ${why}.`) : null,
     L.length ? h("table", { class: "stack up" }, th("When", "Schedule", "Runs", "On", "Usually takes", ""), Object.values(Object.groupBy(L, (c) => dayKey(c.at))).map((of) => h("tbody", {},
       h("tr", { class: "dy" }, h("th", { colspan: 6, scope: "rowgroup" }, cap(day(of[0].at)))),
       of.map((c) => h("tr", { "data-h": schedHref(c.schedule), class: c.off ? "off" : null }, h("td", { class: "nw", "data-l": "When" }, hm(c.at), c.until ? h("small", {}, " until ", dayStart(c.at) === dayStart(c.until) ? "" : day(c.until) + " ", hm(c.until)) : null),
         h("td", { class: "nw", "data-l": "Schedule" }, schedA(c.schedule)), h("td", { class: "nw", "data-l": "Runs" }, c.job), h("td", { class: "nw", "data-l": "On" }, plural(c.agents, "agent")), h("td", { class: "nw", "data-l": "Usually" }, c.usually ? took(c.usually) : h("small", {}, "unknown")),
-        h("td", { class: "wy" }, c.off ? S(c.off === "blocked" ? "bad" : "idle", cap(c.off), "it starts nothing") : null, c.late ? h("div", {}, S("warn", "May be too long", "by past runs, the last agents may not get their turn in the window")) : null, (c.overlaps || []).map((o) => h("div", {}, overlapH(c, o))))))))) : why ? null : h("p", { class: "mu" }, "No schedule starts anything."));
+        h("td", { class: "wy" }, c.off ? S(c.off === "blocked" ? "bad" : "idle", cap(c.off), "it starts nothing") : null, c.late ? h("div", {}, S("warn", "May be too long", `it has taken up to ${took(c.most)}, so the last agents may not get their turn in the window`)) : null, (c.overlaps || []).map((o) => h("div", {}, overlapH(c, o))), c.more_overlaps ? h("div", {}, h("small", {}, `and ${c.more_overlaps} more overlaps`)) : null)))))) : why ? null : h("p", { class: "mu" }, p.up ? "No schedule starts anything." : "Asking the server…"));
   const more = all.slice(L.length), warned = more.filter((c) => c.late || c.overlaps).length;
   if (more.length) $("x-up").append(h("p", { class: "rest" }, h("button", { class: "btn sm", type: "button", "data-act": "upall" }, `Show all ${all.length} starts`), warned ? h("small", {}, ` ${warned} more with a warning`) : null));
 }
-const overlapH = (c, o) => S("warn", "Overlap", schedA(o.schedule), o.at === c.at ? " starts at the same time" : " usually still goes on then", o.agents ? `, also on ${some(o.agents.map(host))}` : "", o.groups ? `${o.agents ? ", and" : ","} on others of group ${and(o.groups)}, of which one runs at a time` : "");
+const overlapH = (c, o) => {
+  const run = o.run && h("a", { href: srunHref(o.schedule, o.run) }, srunT(o.schedule, o.run)), list = (names, more) => (more ? `${names.join(", ")} and ${more} more` : and(names));
+  if (o.schedule === c.schedule) return S("warn", "May be missed", run, " is running now, and usually still is then");
+  return S("warn", "Overlap", run || schedA(o.schedule), run ? " is running now, and usually still is then" : o.at === c.at ? " starts at the same time" : " usually still goes on then", o.agents ? `, also on ${list(o.agents.map(host), o.more_agents)}` : "",
+    o.groups ? `${o.agents ? ", and" : ","} on others of group ${list(o.groups, o.more_groups)}, of which one runs at a time` : "");
+};
 PAGES.schedules = {
   nav: "schedules",
   title: () => "Schedules",
-  load: async (p) => { const [L] = await Promise.all([changesIn(p), comingIn(p)]); return L; },
+  load: (p) => { comingIn(p); return changesIn(p); }, // the page doesn't wait for it, as it can take the server long
   frame: () => [h("header", { class: "hd" }, h("h1", {}, "Schedules"), h("div", { class: "acts", id: "x-acts" })), h("div", { id: "x-ban" }), h("div", { class: "tw mt" }, h("table", { class: "stack sch" }, th("Schedule", "Runs", "On", "When", "Last run", abroad() ? "Next, your time" : "Next"), h("tbody", { id: "x-b" }))), h("h2", { id: "x-ch" }), h("div", { class: "tw", id: "x-up" }), h("h2", {}, "Changes"), h("ul", { class: "feed", id: "x-hi" }), h("div", { id: "x-rest" })],
   draw: (p, L) => {
     comingDraw(p);
@@ -1631,16 +1641,22 @@ function runWhy(a, c, j) {
   if (job.lease && a.outside) return `None of the members of group ${a.differs_in} names it`;
   return job.lease && a.differs_in ? `The members of group ${a.differs_in} have different configs` : "";
 }
-// nowH is what a run of the schedule would do now, as the server says it: who runs its job, by name, and then the others, each with its reason.
+// nowH is what a run of the schedule would do now, as the server says it: who runs its job, by name, and then the others, each with its
+// reason. WHY says a reason that is another one for each agent, where many of them are folded together.
+const WHY = { member: "no lease, because of another member", differs: "no lease, as their groups' configs differ", outside: "no lease, as their groups leave them out", lease: "no run may have the lease now", window: "outside the window in their config", away: "not connected", "many starts": "too many starts in the last hour" };
 function nowH(sc, x) {
   const of = (turn) => x.agents.filter((t) => t.turn === turn), runs = of("runs"), may = of("may"), not = x.agents.filter((t) => !["runs", "may"].includes(t.turn)), many = x.agents.length;
   const names = (L) => (L.length > 10 ? h("details", {}, h("summary", {}, plural(L.length, "agent")), L.map((t) => host(t.agent)).join(", ")) : h("b", {}, and(L.map((t) => host(t.agent)))));
-  const why = (L) => h("ul", { class: "why2" }, Object.values(Object.groupBy(L, (t) => t.text + (t.from || ""))).map((T) => h("li", {}, names(T), " ", h("small", {}, T[0].text, T[0].from ? `, until ${at(T[0].from)}` : ""))));
+  const each = (T) => h("li", {}, names(T), " ", h("small", {}, T[0].text, T[0].from ? `, until ${at(T[0].from)}` : ""));
+  const why = (L) => h("ul", { class: "why2" }, Object.values(Object.groupBy(L, (t) => t.why)).flatMap((W) => {
+    const T = Object.values(Object.groupBy(W, (t) => t.text + (t.from || "")));
+    return T.length > 10 ? h("li", {}, h("details", {}, h("summary", {}, plural(W.length, "agent"), " ", h("small", {}, WHY[W[0].why] || W[0].why)), h("ul", { class: "why2" }, T.map(each)))) : T.map(each);
+  }));
   return [x.going ? h("p", {}, h("b", {}, `It is running now, as #${x.going}.`), " The next run has to wait until that has ended.") : null,
     h("p", {}, runs.length ? ["As it is now, it runs ", h("b", {}, x.job), ` on ${runs.length === many ? (many > 1 ? "all " : "") : runs.length + " of "}${plural(many, "agent")}${runs.length > x.at_once ? `, ${x.at_once} at a time` : ""}:`] : ["As it is now, ", may.length ? "it isn't known to run " : "it runs ", h("b", {}, x.job), " on ", many && may.length ? "any agent." : "no agent."]),
-    runs.length ? h("div", {}, names(runs)) : null,
-    may.length ? [h("p", {}, "Perhaps also on:"), why(may)] : null, not.length ? [h("p", {}, "Not on:"), why(not)] : null, (x.notes || []).map((n) => h("p", {}, `It leaves out a group: ${n}.`)),
-    x.outside ? h("p", {}, x.outside === "days" ? `Today isn't one of its days, ${daysT(sc.days)}. ` : `Now is outside its window, ${dash(sc.window)}${abroad() ? " " + D.zone : ""}. `, "The run starts all the same.") : null,
+    runs.length ? h("div", { class: "on2" }, names(runs)) : null,
+    may.length ? [h("p", {}, runs.length ? "Perhaps also on:" : "Perhaps on:"), why(may)] : null, not.length ? [h("p", {}, "Not on:"), why(not)] : null, (x.notes || []).map((n) => h("p", {}, `It leaves out a group: ${n}.`)),
+    x.outside ? h("p", {}, `Now is outside its ${x.outside}, ${[x.outside === "days" ? daysT(sc.days) : "", sc.window ? dash(sc.window) : ""].filter(Boolean).join(" ")}${abroad() ? " " + D.zone : ""}. The run starts all the same.`) : null,
     h("p", { class: "mu" }, "Each agent decides at its turn, by what is so then.")];
 }
 const runBtn = (a, c, j, label, size) => btn(label, "run", { a: a.name, j }, runWhy(a, c, j), size);
@@ -1938,7 +1954,7 @@ function edDraw() {
   put($("e-pv"), h("h2", {}, "Next runs", abroad() ? h("small", {}, " your time") : null),
     e.old && st.paused ? note("warn", "It is paused, so none of these start until somebody resumes it.") : null,
     e.old && st.blocked ? (t?.unblocks ? note("", `It is blocked by ${blockedBy(st)}. Saving this unblocks it.`) : note("warn", `It is blocked, so none of these start until ${e.old.job} succeeds on ${blockedBy(st)}.`)) : null,
-    t?.next ? h("ul", {}, t.next.map((x) => h("li", {}, at(x)))) : h("p", { class: "mu" }, t?.problems || EV.why ? "None, as it is." : "Choose the job, what it runs on, the days and the time."),
+    t?.next ? h("ul", {}, t.next.map((x) => h("li", {}, at(x)))) : h("p", { class: "mu" }, t?.problems ? "None, as it is." : EV.why ? "Not known now." : "Choose the job, what it runs on, the days and the time."),
     t?.usually ? h("p", {}, "Usually takes ", h("b", {}, long(t.usually)), long(t.at_most) === long(t.usually) ? "" : [", at most ", h("b", {}, long(t.at_most))], " ", h("small", {}, "going by past runs")) : null,
     (t?.problems || (EV.why && !t ? [EV.why] : [])).map((x) => note("bad", edOwn(x))), (t?.warnings || []).map((x) => note("warn", cap(x) + ".")),
     e.old && st.going ? note("", "It is running now. A change counts from its next run.") : null);

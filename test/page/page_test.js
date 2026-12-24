@@ -275,13 +275,13 @@ test("Run now says what the server says: on whom it runs, on whom not and why, a
   assert.match(says({ agents: of(runs, runs, runs) }), /^As it is now, it runs patch on all 3 agents, 1 at a time:\nm0, m1 and m2\n/);
   assert.match(says({ at_once: 3, agents: of(runs, runs, runs, away) }), /patch on 3 of 4 agents:\nm0, m1 and m2\nNot on:\nm3\n?.*not connected\n/s);
   assert.match(says({ agents: of(away, away, turn("skipped", "paused by ann")) }), /runs patch on \n?no agent\.\nNot on:\nm0 and m1.*not connected.*m2.*paused by ann\n/s);
-  assert.match(says({ agents: of(turn("may", "its state isn't known")) }), /it isn't known to run patch on \n?any agent\.\nPerhaps also on:\nm0.*its state isn't known/s);
+  assert.match(says({ agents: of(turn("may", "its state isn't known")) }), /it isn't known to run patch on \n?any agent\.\nPerhaps on:\nm0.*its state isn't known/s);
   assert.match(says({ agents: of(turn("refused", "too many", t + 3600e3)) }), /too many, until \S/);
   assert.doesNotMatch(says({ agents: of(away) }), /until|Perhaps|window|days/);
   assert.match(says({ notes: ["group lb: nobody is in it"] }), /no agent\.\nIt leaves out a group: group lb: nobody is in it\./);
   assert.match(says({ going: 7 }), /^It is running now, as #7\./);
   assert.match(says({ outside: "window" }, { window: "02:00-05:00" }), /Now is outside its window, 02:00–05:00\. The run starts all the same\./);
-  assert.match(says({ outside: "days" }, { days: ["mon"] }), /Today isn't one of its days, .*\. The run starts all the same\./);
+  assert.match(says({ outside: "days" }, { days: ["mon"] }), /Now is outside its days, Mon\. The run starts all the same\./);
 });
 
 test("an agent has its whole name where another one has the same first label", () => {

@@ -74,7 +74,7 @@ func Daemon(ctx context.Context, log *slog.Logger) error {
 	h.changed = m.changed
 	o := newOutbox(agentconfig.RunsDir, r.Config.Runs.MaxOutput.Bytes, log, w.post)
 	o.load()
-	rep := newReporter(r.Identity, func() jobs.State { return e.State() }, w.post)
+	rep := newReporter(r.Identity, func() jobs.State { return e.State() }, w.mineNow, w.post)
 	e, err = jobs.Open(ctx, r.Config, runner.New(agentconfig.RunsDir, helper), log, watchers{h, o, rep}, w)
 	if err != nil {
 		stop()

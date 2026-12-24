@@ -76,7 +76,7 @@ func TestNow(t *testing.T) {
 		{"lost", agent{off: true, st: fine}, "skipped, away: not connected"},
 		{"booting", agent{off: true, st: func(st *agentStatus) { st.rebooting = at - 1000 }}, "skipped, away: not connected: rebooting"},
 		{"busy", agent{st: fine, busy: "find-updates-7"}, "refused, busy: busy with find-updates #7 now"},
-		{"untold", agent{st: fine, cfg: nil}, "may, config unknown: the server has nothing of the config: it is too long"},
+		{"untold", agent{st: fine, cfg: nil}, "may, config unknown: config unknown to the server: it is too long"},
 		{"jobless", agent{st: fine, cfg: job(func(j *JobInfo) { j.Name = "backup" })}, "refused, no job: no job patch in the config"},
 		{"blocked", agent{st: func(st *agentStatus) { st.blocked = []BlockInfo{{Run: "patch-10"}, {Run: "reboot-2"}} }}, "refused, blocked: blocked by patch #10"},
 		{"blocked-no-lease", agent{cfg: noLease, st: func(st *agentStatus) { st.blocked = []BlockInfo{{Run: "patch-10"}} }}, "runs"},
@@ -89,10 +89,10 @@ func TestNow(t *testing.T) {
 		{"too-soon", agent{cfg: interval, st: func(st *agentStatus) {
 			st.again = []again{{"find-updates", "", at + 5}, {"patch", "patch-14", at + 3_600_000}}
 		}},
-			"refused, too soon: too soon after patch #14: remote_limit.min_interval in the config is 20h, from +1h0m0s"},
+			"refused, too soon: too soon after patch #14 (remote_limit.min_interval in the config: 20h), from +1h0m0s"},
 		{"soon-enough", agent{cfg: interval, st: func(st *agentStatus) { st.again = []again{{"patch", "patch-14", at}} }}, "runs"},
 		{"many", agent{st: func(st *agentStatus) { st.again = []again{{"patch", "", at + 60_000}} }}, "refused, many starts: the server has started as many runs in the last hour as an agent takes, from +1m0s"},
-		{"outside", agent{st: fine, cfg: in("web", "web1", "web2")}, "no lease, outside: no lease: no other member of group web names it"},
+		{"outside", agent{st: fine, cfg: in("web", "web1", "web2")}, "no lease, outside: no lease: left out by the other members of group web"},
 		{"web1", agent{st: fine, cfg: in("web", "web1", "web2")}, "runs"},
 		{"web2", agent{st: fine, cfg: in("web", "web1", "web2")}, "runs"},
 		{"db1", agent{st: fine, cfg: in("db", "db1", "db2")}, "no lease, differs: no lease: the members of group db have different configs"},
@@ -109,6 +109,28 @@ func TestNow(t *testing.T) {
 			"refused, by hand: root has the lease, to work on the machine by hand"},
 		{"k1", agent{st: fine, cfg: in("k", "k1", "k2")}, "runs"}, // the lease of a run that goes on is over once that has ended
 		{"k2", agent{busy: "patch-8", cfg: in("k", "k1", "k2"), st: func(st *agentStatus) { st.lease = &LeaseInfo{Run: "patch-8", Held: true} }}, "refused, busy: busy with patch #8 now"},
+		{"q1", agent{st: fine, cfg: in("q", "q1", "q2")}, "no lease, member: no lease while q2.example.com is quarantined"},
+		{"q2", agent{st: fine, cfg: in("q", "q1", "q2"), held: Held{Quarantined: &Action{By: "bob"}}}, "skipped, quarantined: quarantined by bob"},
+		{"ask1", agent{st: fine, cfg: in("ask", "ask1", "ask2")}, "runs"}, // root only asks for the lease there
+		{"ask2", agent{cfg: in("ask", "ask1", "ask2"), st: func(st *agentStatus) { st.lease = &LeaseInfo{Run: "lease-1"} }}, "refused, by hand: root has the lease, to work on the machine by hand"},
+		{"free1", agent{st: fine, cfg: in("free", "free1", "free2")}, "runs"}, // that one is blocked, and gave its lease back
+		{"free2", agent{cfg: in("free", "free1", "free2"), st: func(st *agentStatus) { st.blocked = []BlockInfo{{Run: "patch-3"}} }}, "refused, blocked: blocked by patch #3"},
+		{"left", agent{st: func(st *agentStatus) { st.noLease = "old1 was taken out of the group" }}, "refused, lease: no run may have the lease now: old1 was taken out of the group"},
+		{"left-no-lease", agent{cfg: noLease, st: func(st *agentStatus) { st.noLease = "old1 was taken out of the group" }}, "runs"},
+		// Of two reasons, the one that the agent looks at first.
+		{"blocked-and-root-only", agent{cfg: job(func(j *JobInfo) { j.Remote = false }), st: func(st *agentStatus) { st.blocked, st.noLease = []BlockInfo{{Run: "patch-10"}}, "x" }}, "refused, blocked: blocked by patch #10"},
+		{"left-and-root-only", agent{cfg: job(func(j *JobInfo) { j.Remote = false }), st: func(st *agentStatus) { st.noLease = "x" }}, "refused, lease: no run may have the lease now: x"},
+		{"two1", agent{st: fine, cfg: func(c *AgentConfig) {
+			in("two", "two1", "two2")(c)
+			c.Jobs[0].RemoteWindow = "02:00-05:00"
+		}}, "refused, window: remote_limit in the config lets the server start it only in 02:00-05:00, by the machine's clock"},
+		{"two2", agent{off: true, st: fine, cfg: func(c *AgentConfig) {
+			in("two", "two1", "two2")(c)
+			c.Jobs[0].RemoteWindow = "02:00-05:00"
+		}}, "skipped, away: not connected"},
+		{"unusable", agent{st: func(st *agentStatus) {
+			st.refused, st.blocked = "a status with a mistake", []BlockInfo{{Run: "patch-3"}}
+		}}, "may, state unknown: may be blocked, which the server doesn't know"},
 		{"old", agent{}, "may, state unknown: may be blocked, which the server doesn't know"},
 		{"old-no-lease", agent{cfg: noLease}, "runs"},
 		{"zoneless", agent{st: fine, cfg: func(c *AgentConfig) { c.TimeZone, c.Jobs[0].RemoteWindow = "", "02:00-05:00" }},
@@ -235,6 +257,152 @@ func TestNowOutside(t *testing.T) {
 	}
 }
 
+// startsOf is each start as TestComing reads it.
+func startsOf(got ComingAnswer, loc *time.Location) (said []string) {
+	at := func(t int64, form string) string { return time.UnixMilli(t).In(loc).Format(form) }
+	for _, c := range got.Starts {
+		s := fmt.Sprintf("%s %s: %s on %d", at(c.At, "Mon 15:04"), c.Schedule, c.Job, c.Agents)
+		if c.Until != 0 {
+			s += " until " + at(c.Until, "15:04")
+		}
+		if c.Usually != 0 {
+			s += fmt.Sprintf(", %dm", c.Usually/60_000)
+		}
+		if c.Late {
+			s += fmt.Sprintf(", late by %dm", c.Most/60_000)
+		}
+		if c.Off != "" {
+			s += ", " + c.Off
+		}
+		for _, o := range c.Overlaps {
+			s += fmt.Sprintf(", with %s of %s", o.Schedule, at(o.At, "15:04"))
+			if o.Run != 0 {
+				s += fmt.Sprintf(" #%d", o.Run)
+			}
+			s += ": " + strings.Join(append(o.Agents, o.Groups...), " ")
+			if o.MoreAgents+o.MoreGroups > 0 {
+				s += fmt.Sprintf(" +%d +%d", o.MoreAgents, o.MoreGroups)
+			}
+		}
+		if c.MoreOverlaps > 0 {
+			s += fmt.Sprintf(", and %d more", c.MoreOverlaps)
+		}
+		said = append(said, s)
+	}
+	return said
+}
+
+// aheadOf is a server with these agents, at a time, whose runs of patch take so many minutes.
+func aheadOf(t *testing.T, at time.Time, minutes int64, agents ...string) *people {
+	t.Helper()
+	pp := newPeople(t, agents...)
+	pp.wait(at.Sub(pp.clock()))
+	pp.srv.zone, pp.srv.sched.loc = at.Location().String(), at.Location()
+	for _, a := range agents {
+		if _, err := pp.srv.store.Add(a, "patch-1", 1, []*upkeepv1.RunMsg{event(1000, "started", ""), event(1000+minutes*60_000, "ended", "succeeded")}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return pp
+}
+
+// A run that goes on counts as what it is: with the agents that still have their turn before them, and for its own next start.
+func TestComingWhileItRuns(t *testing.T) {
+	at, names := time.Date(2027, 1, 15, 1, 40, 0, 0, time.UTC), []string{"a.example.com", "b.example.com", "c.example.com"}
+	pp := aheadOf(t, at, 60, names...)
+	fri := []string{"fri"}
+	long := Schedule{Name: "long", Job: "patch", Targets: names[:2], At: "02:00", Days: fri} // 2 hours
+	pp.scheduled(long, Schedule{Name: "on-a", Job: "patch", Targets: names[:1], At: "02:10", Days: fri}, Schedule{Name: "on-b", Job: "patch", Targets: names[1:2], At: "03:29", Days: fri},
+		Schedule{Name: "after", Job: "patch", Targets: names[1:2], At: "03:30", Days: []string{"sat"}}, Schedule{Name: "other", Job: "patch", Targets: names[2:], At: "02:20", Days: fri})
+	pp.srv.sched.mu.Lock()
+	since := at.Add(-10 * time.Minute).UnixMilli() // a person started it
+	pp.srv.sched.going["long"] = &going{run: &SchedRun{Schedule: "long", N: 7, Started: since, Settings: long, Agents: []Turn{{Agent: names[0], Ended: since + 1}, {Agent: names[1]}}}}
+	gone := Schedule{Name: "gone", Job: "patch", Targets: names[2:], At: "09:00"} // somebody has deleted it since
+	pp.srv.sched.going["gone"] = &going{run: &SchedRun{Schedule: "gone", N: 3, Started: since, Settings: gone, Agents: []Turn{{Agent: names[2]}}}}
+	pp.srv.sched.mu.Unlock()
+	want := []string{
+		"Fri 02:00 long: patch on 2, 120m, with long of 01:30 #7: ",
+		"Fri 02:10 on-a: patch on 1, 60m, with long of 02:00: a.example.com",
+		"Fri 02:20 other: patch on 1, 60m, with gone of 01:30 #3: c.example.com",
+		"Fri 03:29 on-b: patch on 1, 60m, with long of 01:30 #7: b.example.com, with long of 02:00: b.example.com",
+		"Sat 03:30 after: patch on 1, 60m",
+	}
+	if said := startsOf(answerOf[ComingAnswer](pp, "/schedules/coming"), time.UTC); !slices.Equal(said, want) {
+		t.Errorf("\n%s\nwant\n%s", strings.Join(said, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// Where many schedules meet, a start says a few of them and how many more there are. Those that share nothing don't meet, and two on
+// members of one group do.
+func TestComingMany(t *testing.T) {
+	at := time.Date(2027, 1, 15, 1, 40, 0, 0, time.UTC)
+	var agents []string
+	for i := range 8 {
+		agents = append(agents, fmt.Sprintf("a%d.example.com", i))
+	}
+	singles := []string{"s1.example.com", "s2.example.com"}
+	pp := aheadOf(t, at, 60, append(slices.Clone(agents), singles...)...)
+	pp.srv.mu.Lock()
+	for _, a := range agents[:2] {
+		pp.srv.configs[a] = &AgentConfig{Group: "lb", Members: agents[:2], Jobs: []JobInfo{{Name: "patch", Remote: true, Lease: true}}}
+	}
+	pp.srv.mu.Unlock()
+	fri, sat := []string{"fri"}, []string{"sat"}
+	scs := []Schedule{{Name: "one", Job: "patch", Targets: agents[:1], At: "02:00", Days: sat}, {Name: "two", Job: "patch", Targets: agents[1:2], At: "02:00", Days: sat},
+		{Name: "s1", Job: "patch", Targets: singles[:1], At: "02:00", Days: sat}, {Name: "s2", Job: "patch", Targets: singles[1:], At: "02:00", Days: sat}}
+	for i := range 8 {
+		scs = append(scs, Schedule{Name: fmt.Sprintf("all%d", i), Job: "patch", Targets: agents, At: "02:00", Days: fri})
+	}
+	pp.scheduled(scs...)
+	said := startsOf(answerOf[ComingAnswer](pp, "/schedules/coming"), time.UTC)
+	of := func(n int) (s string) {
+		for i := range n {
+			s += fmt.Sprintf(", with all%d of 02:00: a0.example.com a1.example.com a2.example.com a3.example.com +4 +0", i)
+		}
+		return s
+	}
+	for _, want := range []string{"Fri 02:00 all5: patch on 8, 480m" + of(5), "Fri 02:00 all6: patch on 8, 480m" + of(4) + ", and 2 more", "Fri 02:00 all7: patch on 8, 480m" + of(4) + ", and 3 more",
+		"Sat 02:00 two: patch on 1, 60m, with one of 02:00: lb", "Sat 02:00 s1: patch on 1, 60m", "Sat 02:00 s2: patch on 1, 60m"} {
+		if !slices.Contains(said, want) {
+			t.Errorf("%s isn't in\n%s", want, strings.Join(said, "\n"))
+		}
+	}
+	for range cap(pp.srv.trying) {
+		pp.srv.trying <- struct{}{}
+	}
+	if resp, body := pp.get("GET", "/api/v1/schedules/coming", viewerToken); resp.StatusCode != http.StatusTooManyRequests {
+		t.Errorf("while others ask: %d %s", resp.StatusCode, body)
+	}
+}
+
+// On the day on which the clocks go forward a window may be shorter, and then too short, or not there at all. A blocked schedule starts
+// nothing, and the scheduler's own next start is one of those to come.
+func TestComingClocks(t *testing.T) {
+	loc, err := time.LoadLocation("Europe/Copenhagen")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pp := aheadOf(t, time.Date(2027, 3, 26, 12, 0, 0, 0, loc), 70, "a.example.com", "b.example.com") // a Friday
+	days := []string{"sat", "sun"}
+	pp.scheduled(Schedule{Name: "short", Job: "patch", Targets: []string{"a.example.com", "b.example.com"}, Window: "01:30-03:30", Days: days},
+		Schedule{Name: "missed", Job: "patch", Targets: []string{"a.example.com"}, Window: "02:10-02:50", Days: []string{"sun", "mon"}},
+		Schedule{Name: "blocked", Job: "patch", Targets: []string{"a.example.com"}, At: "02:20", Days: []string{"sat"}},
+		Schedule{Name: "again", Job: "patch", Targets: []string{"b.example.com"}, At: "23:00", Days: []string{"thu"}})
+	pp.srv.sched.mu.Lock()
+	pp.srv.sched.state("blocked").Blocked = &Block{}
+	pp.srv.sched.next["again"] = time.Date(2027, 4, 8, 23, 0, 0, 0, loc) // it made the one of this Thursday before the clock was set back
+	pp.srv.sched.mu.Unlock()
+	want := []string{
+		"Sat 01:30 short: patch on 2 until 03:30, 140m",
+		"Sat 02:20 blocked: patch on 1, 70m, blocked",
+		"Sun 01:30 short: patch on 2 until 03:30, 140m, late by 140m",
+		"Mon 02:10 missed: patch on 1 until 02:50, 70m",
+	}
+	if said := startsOf(answerOf[ComingAnswer](pp, "/schedules/coming"), loc); !slices.Equal(said, want) {
+		t.Errorf("\n%s\nwant\n%s", strings.Join(said, "\n"), strings.Join(want, "\n"))
+	}
+}
+
 // The coming starts are those of seven days, by their times, and say which are likely to be late or in each other's way.
 func TestComing(t *testing.T) {
 	names := []string{"a.example.com", "b.example.com", "c.example.com", "d.example.com"}
@@ -274,33 +442,14 @@ func TestComing(t *testing.T) {
 	pp.srv.sched.state("paused").Paused = &Action{By: "ann"}
 	pp.srv.sched.mu.Unlock()
 	got := answerOf[ComingAnswer](pp, "/schedules/coming")
-	var said []string
-	for _, c := range got.Starts {
-		s := fmt.Sprintf("%s %s: %s on %d", time.UnixMilli(c.At).UTC().Format("Mon 15:04"), c.Schedule, c.Job, c.Agents)
-		if c.Until != 0 {
-			s += " until " + time.UnixMilli(c.Until).UTC().Format("15:04")
-		}
-		if c.Usually != 0 {
-			s += fmt.Sprintf(", %dm", c.Usually/60_000)
-		}
-		if c.Late {
-			s += ", late"
-		}
-		if c.Off != "" {
-			s += ", " + c.Off
-		}
-		for _, o := range c.Overlaps {
-			s += fmt.Sprintf(", with %s of %s: %s", o.Schedule, time.UnixMilli(o.At).UTC().Format("15:04"), strings.Join(append(o.Agents, o.Groups...), " "))
-		}
-		said = append(said, s)
-	}
+	said := startsOf(got, time.UTC)
 	want := []string{
 		"Fri 02:00 lb: patch on 2, 80m",
 		"Fri 02:10 paused: check on 1, 1m, paused",
 		"Fri 03:19 same: check on 2, 2m, with lb of 02:00: b.example.com",
 		"Fri 03:20 after: check on 1, 1m, with same of 03:19: b.example.com",
 		"Sat 01:30 new: new on 1",
-		"Sat 03:00 late: patch on 2 until 03:30, 80m, late",
+		"Sat 03:00 late: patch on 2 until 03:30, 80m, late by 80m",
 		"Sun 01:30 new: new on 1",
 		"Mon 01:30 new: new on 1",
 		"Mon 02:00 lb: patch on 2, 80m",

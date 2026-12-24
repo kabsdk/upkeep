@@ -191,12 +191,12 @@ func (s *Server) apiCheckSchedules(w http.ResponseWriter, r *http.Request, _ cal
 	}
 	t := s.sched.try(body.Schedules, body.Name)
 	if t.Schedule != nil {
-		var late bool
-		if t.Usually, t.AtMost, late, err = s.takes(*t.Schedule); err != nil {
+		var last int64
+		if t.Usually, t.AtMost, last, err = s.takes(*t.Schedule); err != nil {
 			fail(w, http.StatusInternalServerError, "the runs can't be read: "+err.Error())
 			return
 		}
-		if late {
+		if open := t.Schedule.open().Milliseconds(); open > 0 && last >= open {
 			t.Warnings = append(t.Warnings, "going by past runs, it can last longer than the window, and the last agents may not get their turn")
 		}
 	}
@@ -204,8 +204,8 @@ func (s *Server) apiCheckSchedules(w http.ResponseWriter, r *http.Request, _ cal
 }
 
 // takes is how long a schedule's run usually takes, and at most, in milliseconds, by the last runs of its job on each of its
-// agents that passed: 0 if one has none. late says whether its last agent may then start only once the window has closed.
-func (s *Server) takes(sc Schedule) (usually, most int64, late bool, err error) {
+// agents that passed: 0 if one has none. last is how long after its start its last agent then starts.
+func (s *Server) takes(sc Schedule) (usually, most, last int64, err error) {
 	const runsOfEach = 10
 	k := s.view()
 	agents, _ := k.agents(sc)
@@ -213,7 +213,7 @@ func (s *Server) takes(sc Schedule) (usually, most int64, late bool, err error) 
 	for _, a := range agents {
 		runs, err := s.store.JobRuns(a, sc.Job, runsOfEach)
 		if err != nil {
-			return 0, 0, false, err
+			return 0, 0, 0, err
 		}
 		var took []int64
 		for _, r := range runs {
@@ -222,7 +222,7 @@ func (s *Server) takes(sc Schedule) (usually, most int64, late bool, err error) 
 			}
 		}
 		if len(took) == 0 {
-			return 0, 0, false, nil
+			return 0, 0, 0, nil
 		}
 		slices.Sort(took)
 		group := ""
@@ -232,8 +232,8 @@ func (s *Server) takes(sc Schedule) (usually, most int64, late bool, err error) 
 		mid, longest = append(mid, turnOf{group, took[(len(took)-1)/2]}), append(longest, turnOf{group, took[len(took)-1]})
 	}
 	usually, _ = lasts(mid, sc)
-	most, start := lasts(longest, sc)
-	return usually, most, sc.open() > 0 && start >= sc.open().Milliseconds(), nil
+	most, last = lasts(longest, sc)
+	return usually, most, last, nil
 }
 
 // turnOf is how long an agent's turn takes, and its group, of which one member runs at a time.

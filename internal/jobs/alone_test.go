@@ -133,6 +133,9 @@ func TestLeftAloneWithANote(t *testing.T) {
 		if a := one.Requested(1, one.boot, "k3s", "kabs"); a.Run.Number != 0 || !strings.HasPrefix(a.Refused, "k3s needs the lease, and "+why) {
 			t.Errorf("the server's request got %+v", a) // the same start
 		}
+		if no := one.State().NoLease; !strings.HasPrefix(no, why) {
+			t.Errorf("the server hears %q", no)
+		}
 		s, err := one.Status()
 		if err != nil || s.Lease == nil || s.Lease.Group != "" || len(s.Lease.Dropped) != 1 || s.Lease.Dropped[0].Member != two.name {
 			t.Errorf("the status says %+v, %v", s.Lease, err)

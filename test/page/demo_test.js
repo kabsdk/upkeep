@@ -166,8 +166,15 @@ test("the demo says what a run would do now, and what is coming up, as the serve
   assert.deepEqual(starts.map((s) => s.at), starts.map((s) => s.at).sort((a, b) => a - b));
   assert.deepEqual(by("two").overlaps.map((o) => [o.schedule, o.at === by("two").at, o.agents, o.groups]), [["one", true, undefined, ["db"]]]);
   assert.deepEqual(by("both").overlaps.map((o) => [o.schedule, o.agents, o.groups]), [["one", [long("db01")], ["db"]], ["two", [long("db02")], ["db"]]]);
-  assert.deepEqual([by("short").late, by("one").late], [true, undefined]);
+  assert.deepEqual([by("short").late, by("short").most > 10 * MIN, by("one").late, by("one").most], [true, true, undefined, undefined]);
   assert.ok(starts.filter((s) => s.schedule === "storage").every((s) => s.off === "paused" && !s.overlaps));
+  // One that goes on now, and more than a start says.
+  await d.asks("/schedules/both/run");
+  d.on(2 * SEC);
+  const { schedules, revision: now2 } = await d.get("/schedules"), soon = new Date(d.now() + 2 * MIN).toISOString().slice(11, 16);
+  assert.equal((await d.does("/schedules", { revision: now2, reason: "a try", schedules: [...schedules, ...[1, 2, 3, 4, 5, 6, 7].map((n) => sc("n" + n, { targets: was.find((x) => x.name === "find-updates").targets, at: soon }))] }, "PUT"))[0], 200);
+  const n7 = (await d.get("/schedules/coming")).starts.find((s) => s.schedule === "n7");
+  assert.deepEqual([n7.overlaps[0].schedule, n7.overlaps[0].run, n7.overlaps[0].agents.length, n7.overlaps.length, n7.more_overlaps, n7.overlaps[1].agents.length, n7.overlaps[1].more_agents], ["both", 1, 2, 4, 3, 4, 22]);
 });
 
 test("the demo stops where the server does", async () => {
@@ -754,6 +761,7 @@ const NEVER = [
   /^\/agents\.agents\[\]\.running\.(agent|ended|lease_over|result|text)$/, // it goes on
   /^\/agents\.unknown$|\.(never_connected|runs_unknown|state_unknown|more_blocked|remote_window|remote_min_interval)$/, // no agent is new, or older than the server, blocked by over 16 runs, or limits what the server may start
   /^\/(agents|groups)\..*\.outside\b/, // no agent says that it is in a group whose members don't name it
+  /\/coming\..*\.more_groups$/, // it has five groups, and an overlap names that many
   /\/now\.notes\b/, // somebody is in every group that a schedule has
   /^\/activity\.kept_from\b/, // the server hasn't dropped any
   /^\/(runs|agents\/\{agent\}\/runs)\.left_out\b/, // no agent has that many more runs than the others

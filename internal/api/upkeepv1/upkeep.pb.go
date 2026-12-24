@@ -1400,7 +1400,10 @@ type AgentStatus struct {
 	Certificates     []*CertExpiry          `protobuf:"bytes,6,rep,name=certificates,proto3" json:"certificates,omitempty"`                                    // the certificates that the agent started with
 	// Each job with a remote_limit.min_interval that the server may start, except one of which the agent can't tell when it ran
 	// last, and each other one that has had its starts of the hour. An older agent sends none.
-	Again         []*StartsAgain `protobuf:"bytes,7,rep,name=again,proto3" json:"again,omitempty"`
+	Again []*StartsAgain `protobuf:"bytes,7,rep,name=again,proto3" json:"again,omitempty"`
+	// Why no run may have the lease now, or empty: this machine's certificate for lease messages can't be used, or it said yes to the
+	// lease of a machine that has left the group since, and may be down. An older agent doesn't say it.
+	NoLease       string `protobuf:"bytes,8,opt,name=no_lease,json=noLease,proto3" json:"no_lease,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1482,6 +1485,13 @@ func (x *AgentStatus) GetAgain() []*StartsAgain {
 		return x.Again
 	}
 	return nil
+}
+
+func (x *AgentStatus) GetNoLease() string {
+	if x != nil {
+		return x.NoLease
+	}
+	return ""
 }
 
 // A run that blocked the agent: its closing check didn't pass, and a person has to look.
@@ -1975,7 +1985,7 @@ const file_upkeep_v1_upkeep_proto_rawDesc = "" +
 	"\aunended\x18\x03 \x01(\bR\aunended\"F\n" +
 	"\aWelcome\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12!\n" +
-	"\ftakes_status\x18\x02 \x01(\bR\vtakesStatus\"\xd4\x02\n" +
+	"\ftakes_status\x18\x02 \x01(\bR\vtakesStatus\"\xef\x02\n" +
 	"\vAgentStatus\x12,\n" +
 	"\ablocked\x18\x01 \x03(\v2\x12.upkeep.v1.BlockedR\ablocked\x12!\n" +
 	"\fmore_blocked\x18\x02 \x01(\rR\vmoreBlocked\x120\n" +
@@ -1983,7 +1993,8 @@ const file_upkeep_v1_upkeep_proto_rawDesc = "" +
 	"\x05lease\x18\x04 \x01(\v2\x15.upkeep.v1.LeaseStateR\x05lease\x12,\n" +
 	"\x12rebooting_since_ms\x18\x05 \x01(\x03R\x10rebootingSinceMs\x129\n" +
 	"\fcertificates\x18\x06 \x03(\v2\x15.upkeep.v1.CertExpiryR\fcertificates\x12,\n" +
-	"\x05again\x18\a \x03(\v2\x16.upkeep.v1.StartsAgainR\x05again\"\\\n" +
+	"\x05again\x18\a \x03(\v2\x16.upkeep.v1.StartsAgainR\x05again\x12\x19\n" +
+	"\bno_lease\x18\b \x01(\tR\anoLease\"\\\n" +
 	"\aBlocked\x12\x10\n" +
 	"\x03run\x18\x01 \x01(\tR\x03run\x12\x10\n" +
 	"\x03why\x18\x02 \x01(\tR\x03why\x12\x19\n" +

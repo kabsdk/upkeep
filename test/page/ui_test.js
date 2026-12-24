@@ -1409,7 +1409,7 @@ test("Schedules says what is coming up, by day, and what is in the way of what",
   await pg.evaluate((M) => api("/schedules").then((now) => send("PUT", "/schedules", { revision: now.revision, reason: "a try", schedules: [...now.schedules, { name: "again", job: "patch", targets: ["group:db"], at: "02:00" }, { name: "short", job: "patch", targets: ["ceph01" + M, "ceph02" + M, "ceph03" + M], window: "03:00-03:05" }, ...["late", "later", "last"].map((name) => ({ name, job: "find-updates", targets: ["ci01" + M], window: "23:30-00:30" }))] })), M);
   await go(pg, "#/schedules");
   await pg.locator("#x-up a", { hasText: "short" }).first().waitFor();
-  assert.match(await line("short"), /May be too long by past runs, the last agents may not get their turn in the window/);
+  assert.match(await line("short"), /May be too long it has taken up to \S+.*, so the last agents may not get their turn in the window/);
   assert.match(await line("late"), /^23:30 until (?:tomorrow|\S+ \d+ \S+) 00:30 late /);
   assert.equal(await up.locator("tr[data-h]").count(), 40);
   assert.match(await up.locator(".rest").innerText(), /^Show all \d\d starts\s+\d more with a warning$/);
@@ -1418,17 +1418,72 @@ test("Schedules says what is coming up, by day, and what is in the way of what",
   assert.match(await up.innerText(), /Overlap (db|again) starts at the same time, also on db01 and db02/);
   const asked = await pg.evaluate(async () => { let n = 0; const was = api; api = (path, ...more) => { n += path === "/schedules/coming"; return was(path, ...more); }; for (let i = 0; i < 3; i++) await look(cur); api = was; return n; });
   assert.equal(asked, 0);
+  // But when a schedule was paused: then it starts nothing.
+  await pg.evaluate(() => send("POST", "/schedules/late/pause", { reason: "a try" }));
+  await pg.evaluate(() => look(cur));
+  await pg.locator("#x-up tr.off", { hasText: "late" }).first().waitFor();
   // An error there leaves the rest of the page as it is.
   await go(pg, "#/agents");
   await pg.evaluate(() => { const was = api; api = (path, ...more) => (path === "/schedules/coming" ? Promise.reject(new Error("it is busy")) : was(path, ...more)); });
   await go(pg, "#/schedules");
   assert.deepEqual([await up.innerText(), await pg.locator("#x-b tr").count() > 8], ["The server can't say it now: it is busy.", true]);
+  // Nor does the page wait for it, and what comes for the page before isn't put on this one.
+  await go(pg, "#/agents");
+  await pg.evaluate(() => { const was = api; api = (path, ...more) => (path === "/schedules/coming" ? new Promise((yes) => { globalThis.comes = yes; }) : was(path, ...more)); });
+  await go(pg, "#/schedules");
+  assert.deepEqual([await up.innerText(), await pg.innerText("#x-ch"), await pg.locator("#x-b tr").count() > 8], ["Asking the server…", "Coming up the next 7 days", true]);
+  await pg.evaluate(() => comes({ days: 7, starts: [] }));
+  await pg.locator("#x-up", { hasText: "No schedule starts anything." }).waitFor();
+  await pg.done();
+});
+test("Coming up says it of a run that goes on now, and of more overlaps than fit", async () => {
+  const pg = await open("#/agents"), up = pg.locator("#x-up");
+  await pg.evaluate(() => { const was = api, at = Date.now() + 36e5, one = { schedule: "db", job: "patch", at, agents: 2 }; api = (path, ...more) => (path !== "/schedules/coming" ? was(path, ...more) : Promise.resolve({ days: 7, starts: [
+    { ...one, overlaps: [{ schedule: "db", at: 1, run: 7 }, { schedule: "apps", at: 1, run: 3, agents: ["a.x", "b.x"], more_agents: 4 }, { schedule: "lb-ldap", at, groups: ["db", "ldap"], more_groups: 2 }], more_overlaps: 5 }] })); });
+  await go(pg, "#/schedules");
+  await up.locator("tr[data-h]").waitFor();
+  assert.deepEqual((await up.locator("td.wy > div").allInnerTexts()).map((x) => x.replace(/\s+/g, " ")), ["May be missed schedule db #7 is running now, and usually still is then", "Overlap schedule apps #3 is running now, and usually still is then, also on a, b and 4 more",
+    "Overlap lb-ldap starts at the same time, on others of group db, ldap and 2 more, of which one runs at a time", "and 5 more overlaps"]);
+  await pg.done();
+});
+test("the dialog of Run now folds the many that each have a reason of their own, and keeps to the window", async () => {
+  const pg = await open("#/schedules/find-updates");
+  await pg.evaluate(() => { const was = api; api = (path, ...more) => (!path.endsWith("/now") ? was(path, ...more) : Promise.resolve({ job: "patch", at_once: 1, runs: 0, agents: Array.from({ length: 40 }, (_, i) => ({ agent: `m${i}.x`, turn: "refused",
+    ...(i < 25 ? { why: "too soon", text: `too soon after patch #${i}`, from: Date.now() + i * 6e4 } : { why: ["busy", "blocked"][i % 2], text: "by patch #" + i }) })) })); });
+  await pg.locator("#x-acts button", { hasText: "Run now" }).click();
+  const folds = pg.locator("#m-first > ul > li > details");
+  await folds.first().waitFor();
+  assert.deepEqual([await folds.locator("> summary").allInnerTexts(), await pg.locator("#m-first > ul > li").count()], [["25 agents too soon"], 16]);
+  assert.ok(await pg.locator("#m-ok").evaluate((b) => b.getBoundingClientRect().bottom < innerHeight));
+  await folds.locator("summary").click();
+  assert.match(await folds.innerText(), /m3 too soon after patch #3, until /);
+  // An answer for a dialog that was closed doesn't come into the next one.
+  await pg.keyboard.press("Escape");
+  await pg.evaluate(() => { api = (path) => (path.endsWith("/now") ? new Promise((yes) => { (globalThis.L ??= []).push(yes); }) : new Promise(() => {})); });
+  await pg.locator("#x-acts button", { hasText: "Run now" }).click();
+  await pg.keyboard.press("Escape");
+  await pg.locator("#x-acts button", { hasText: "Run now" }).click();
+  await pg.evaluate(() => { L[1]({ job: "patch", at_once: 1, runs: 1, agents: [{ agent: "new.x", turn: "runs" }] }); L[0]({ job: "patch", at_once: 1, runs: 1, agents: [{ agent: "old.x", turn: "runs" }] }); });
+  await pg.locator("#m-first b", { hasText: "new" }).waitFor();
+  assert.doesNotMatch(await pg.innerText("#m-first"), /old/);
+  await pg.done();
+});
+test("the editor doesn't say when a schedule runs if the server can't be asked", async () => {
+  const pg = await open("#/schedules/lb-ldap/edit");
+  await pg.locator("#e-pv li").first().waitFor();
+  await pg.evaluate(() => { globalThis.fetch = () => Promise.reject(new TypeError("no answer")); edTry(); });
+  await pg.locator("#e-pv .mu", { hasText: "Not known now." }).waitFor();
   await pg.done();
 });
 test("a schedule is duplicated: all but its name", async () => {
   const pg = await open("#/schedules/lb-ldap");
   assert.equal(await click(pg, pg.locator("#x-acts a", { hasText: "Duplicate" })), "#/new-schedule?of=lb-ldap");
   await pg.locator("#e-name, [name=name]").first().waitFor();
+  await pg.fill("#e-name", "lb-ldap-2");
+  await pg.waitForFunction(() => ED.name === "lb-ldap-2" && edValue().name === "lb-ldap-2");
+  assert.deepEqual(await pg.evaluate(() => { const L = edWith(D.doc, edValue()).map((s) => s.name); return [L.includes("lb-ldap"), L.includes("lb-ldap-2")]; }), [true, true]); // a new one beside it
+  await pg.fill("#e-name", "");
+  await pg.waitForFunction(() => ED.name === "");
   const [was, now] = await pg.evaluate(() => [edOf(D.doc.find((s) => s.name === "lb-ldap")), ED]);
   assert.deepEqual([now.name, now.old], ["", null]);
   for (const k of ["job", "targets", "days", "window", "at_once"]) assert.deepEqual(now[k], was[k], k);

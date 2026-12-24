@@ -879,7 +879,8 @@ service Upkeep {
 //                                              or OutputLine{command, text}}},
 //            AgentStatus{blocked: Blocked{run, step, why, since}, more_blocked,
 //                        reboot{run, step, since}, lease{run, held, since, waits},
-//                        rebooting_since, certificates: CertExpiry{use, until}}
+//                        rebooting_since, certificates: CertExpiry{use, until},
+//                        again: StartsAgain{job, from, run}, no_lease}
 // ServerMsg: Welcome{takes_status}, LeaseMsg, JobRequest{seq, job, boot_id, requested_by, reason},
 //            Abort{run, requested_by, reason}, Ack{run, upto, unended}
 ```
@@ -930,7 +931,8 @@ agent's config.
 the step that failed, why and since when, and how many more; the reboot that waits; its lease in its
 group, held or asked for, with what it waits for; since when it is rebooting,
 sent before it asks systemd for the reboot; and when its connection certificate,
-its certificate for lease messages and the CA's expire. The agent sends it after
+its certificate for lease messages and the CA's expire; from when on it lets the server start
+each job again; and why no run may have the lease now, if that is so ([decision 72](decisions.md)). The agent sends it after
 each event of a run and every 30 seconds, only when it changed, to
 `upkeep-connect` also while the stream is down, and again each time
 `upkeep-connect` connects. `upkeep-connect` keeps the latest and sends it after
@@ -1757,7 +1759,7 @@ The API is JSON:
 | `PUT /api/v1/schedules` | a new document, `{"revision": N, "schedules": [...], "reason": "..."}`; a 409 if it is no longer at revision N, a 400 with each problem; answers with what changed, and warnings | operator |
 | `POST /api/v1/schedules/check` | what a new document would do, without making it, `{"schedules": [...], "name": "..."}`: `what` would change, or the `problems`, and without a `name` all `warnings`; of the schedule called `name` its `warnings`, its `next` starts, why it would no longer be blocked (`unblocks`), and how long its run `usually` takes and `at_most` has taken, in milliseconds, by its agents' last 10 runs of the job | viewer |
 | `GET /api/v1/schedules/changes` | who changed the schedules, when, why and what, 200 changes at once, the latest first | viewer |
-| `GET /api/v1/schedules/coming` | the starts of the next seven days, the soonest first: the job, how many agents, how long it `usually` takes, `off` when the schedule is paused or blocked, `late` when by past runs the last agents would start after its window has closed, and in `overlaps` each earlier start that shares an agent or a group with it and usually still goes on; a 429 while others ask | viewer |
+| `GET /api/v1/schedules/coming` | the starts of the next seven days, the soonest first: the job, how many agents, how long it `usually` takes, `off` when the schedule is paused or blocked, `late` when by past runs the last agents would start after its window has closed, with how long it takes at `most`, and in `overlaps` the earlier starts, and the runs that go on now, that share an agent or a group with it and usually still go on then. If that run is the schedule's own, the start is missed as long as it does. Of more than five overlaps, agents or groups there it gives the first four and how many more there are. A 429 while others ask | viewer |
 | `GET /api/v1/schedules/{name}/now` | what a run would do if it started now: of each agent in the schedule's order its `turn`, which is `runs`, `may` where the server doesn't know enough, `skipped`, `refused` or `no lease`, with `why` and a `text` for people | viewer |
 | `GET /api/v1/schedules/{name}/runs` | a schedule's runs, 100 at once, the latest first, with each agent's turn | viewer |
 | `GET /api/v1/schedules/{name}/runs/{n}` | one of them, and with it the agents' runs that it started, with their steps | viewer |

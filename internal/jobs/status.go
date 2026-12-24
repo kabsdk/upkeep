@@ -90,13 +90,14 @@ type State struct {
 	Reboot  *PendingReboot
 	Lease   *Lease // nil on a machine that is in no group
 	Again   []Again
+	NoLease string // why no run may have the lease now, by the machines that have left the group
 }
 
 // State reads it.
 func (e *Engine) State() State {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return State{Blocked: slices.Clone(e.agent.Blocked), Reboot: e.agent.Reboot, Lease: e.leaseStatus(), Again: e.again(time.Now())}
+	return State{Blocked: slices.Clone(e.agent.Blocked), Reboot: e.agent.Reboot, Lease: e.leaseStatus(), Again: e.again(time.Now()), NoLease: e.dropped()}
 }
 
 // lastRun looks for the last of a job's runs that has ended.

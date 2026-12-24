@@ -1330,20 +1330,26 @@ function outside(sc) {
 }
 // The starts of the next seven days, and which are likely to be in each other's way (apiComing in internal/server/ahead.go).
 function coming() {
-  const all = [], on = {};
+  const all = [], on = {}, few = (L) => (L.length > 5 ? [L.slice(0, 4), L.length - 4] : [L.length ? L : undefined]);
+  const both = (A, B) => { // what two runs have in common
+    const agents = B.filter((a) => A.includes(a)).map((a) => a.name).sort(), groups = [...new Set(B.filter((a) => !A.includes(a) && a.group && A.some((x) => x.group === a.group)).map((a) => a.group))].sort();
+    if (!agents.length && !groups.length) return null;
+    const [some, more_agents] = few(agents), [of, more_groups] = few(groups);
+    return { agents: some, more_agents, groups: of, more_groups };
+  };
+  const goes = Object.values(GOING).map(({ run }) => ({ schedule: run.schedule, at: run.started, run: run.n, on: run.agents.filter((t) => !t.ended).map((t) => AGENTS.get(t.agent)), usually: takes(run.settings).usually || 0 }));
   for (const sc of doc.schedules) {
-    const st = stateOf(sc.name), { usually, last } = takes(sc), agents = (on[sc.name] = agentsOf(sc)), off = st.paused ? "paused" : st.blocked ? "blocked" : undefined;
+    const st = stateOf(sc.name), { usually, at_most, last } = takes(sc), agents = (on[sc.name] = agentsOf(sc)), off = st.paused ? "paused" : st.blocked ? "blocked" : undefined;
     for (let t = nextStart(sc, (st.next || now() + 1) - 1); t < now() + 7 * DAY; t = nextStart(sc, t)) {
-      all.push({ schedule: sc.name, job: sc.job, at: t, until: sc.window && t + open(sc), agents: agents.length, usually: usually || undefined, off, late: (sc.window && last >= open(sc)) || undefined });
+      all.push({ schedule: sc.name, job: sc.job, at: t, until: sc.window && t + open(sc), agents: agents.length, usually: usually || undefined, off, ...(sc.window && last >= open(sc) ? { late: true, most: at_most } : {}) });
     }
   }
   all.sort((a, b) => a.at - b.at);
   all.forEach((c, i) => {
-    const overlaps = c.off ? [] : all.slice(0, i).filter((was) => was.schedule !== c.schedule && !was.off && (was.at === c.at || was.at + (was.usually || 0) > c.at)).flatMap((was) => {
-      const [A, B] = [on[was.schedule], on[c.schedule]], agents = B.filter((a) => A.includes(a)).map((a) => a.name).sort(), groups = [...new Set(B.filter((a) => !A.includes(a) && a.group && A.some((x) => x.group === a.group)).map((a) => a.group))].sort();
-      return agents.length || groups.length ? [{ schedule: was.schedule, at: was.at, agents: agents.length ? agents : undefined, groups: groups.length ? groups : undefined }] : [];
-    });
-    if (overlaps.length) c.overlaps = overlaps;
+    if (c.off) return;
+    const with_ = (x) => { const o = x.run && x.schedule === c.schedule ? {} : both(x.on || on[x.schedule], on[c.schedule]); return o ? [{ schedule: x.schedule, at: x.at, run: x.run, ...o }] : []; };
+    const L = [...goes.filter((g) => c.at < g.at + g.usually), ...all.slice(0, i).filter((was) => was.schedule !== c.schedule && !was.off && (was.at === c.at || was.at + (was.usually || 0) > c.at))].flatMap(with_);
+    [c.overlaps, c.more_overlaps] = few(L);
   });
   return { time_zone: zone, days: 7, starts: all };
 }

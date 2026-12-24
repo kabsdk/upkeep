@@ -531,6 +531,8 @@
      "at": "int",
      "job": "string",
      "late?": "bool",
+     "more_overlaps?": "int",
+     "most?": "int",
      "off?": "string",
      "overlaps?": [
       {
@@ -541,6 +543,9 @@
        "groups?": [
         "string"
        ],
+       "more_agents?": "int",
+       "more_groups?": "int",
+       "run?": "int",
        "schedule": "string"
       }
      ],

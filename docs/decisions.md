@@ -2582,7 +2582,7 @@ wasn't there.
 24 December 2026, the owner. *Run now* asked for a reason and didn't say on which agents the job would run; and that two schedules share a night showed only in the morning.
 
 - **The server says it, and nothing is decided by it.** Each agent decides at its turn (decision 44), so the page and `upkeepctl` say "as it is now". The page had rules of its own for that before, which knew less.
-- **Where the server doesn't know enough, it says `may`, and why.** Only the agent knows its runs since the last unblock, or how many starts it has taken in an hour. So it says for each job from when on it takes the job again. One of 0.1.0 doesn't.
-- **Two schedules overlap only where they share an agent or a group.** Others may run side by side. By how long the earlier one usually takes, which nobody knows of a job that never ran.
+- **Where the server doesn't know enough, it says `may`, and why.** Only the agent knows its runs since the last unblock, or how many starts it has taken in an hour. So it says for each job from when on it takes the job again, and why no run may have the lease now, if that is so. One of 0.1.0 says neither.
+- **Two schedules overlap only where they share an agent or a group.** Others may run side by side. By how long the earlier one usually takes, which nobody knows of a job that never ran. A run that goes on now counts too, with the agents that still have their turn before them.
 - **A window is too short when the last agent would start after it closes,** as the editor warns. A run may well end after it.
-- **It isn't part of `/schedules`,** which every refresh asks for: it reads runs of each schedule's agents. The page asks again when a schedule has changed or has started.
+- **It isn't part of `/schedules`,** which every refresh asks for: it reads runs of each schedule's agents. The page doesn't wait for it, and asks again when a schedule has changed or has started.

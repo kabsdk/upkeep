@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -22,8 +23,8 @@ type NowTurn struct {
 	Group string `json:"group,omitempty"`
 	// runs; may, where the server doesn't know enough; or why it wouldn't: skipped, refused, or no lease, as it asks for one in vain.
 	Turn string `json:"turn"`
-	// What is in the way: unlisted, paused, quarantined, away, no job, root only, busy, blocked, by hand, window, too soon, many starts,
-	// outside, differs or member; and for may: config unknown, state unknown, zone unknown or interval unknown.
+	// What is in the way: unlisted, paused, quarantined, away, no job, root only, busy, blocked, by hand, lease, window, too soon, many
+	// starts, outside, differs or member; and for may: config unknown, state unknown, zone unknown or interval unknown.
 	Why  string `json:"why,omitempty"`
 	Text string `json:"text,omitempty"` // that for people, to stand after the names of one agent or of many
 	From int64  `json:"from,omitempty"` // for too soon and many starts: until when, in Unix milliseconds, by the machine's clock
@@ -73,13 +74,15 @@ func (k ahead) turn(ctx context.Context, agent, job string) (t NowTurn, err erro
 	case len(runs) == 1 && runs[0].Result == "":
 		return is(turnRefused, "busy", "busy with %s now", titleOf(runs[0].Run))
 	case c == nil:
-		return is(turnMay, "config unknown", "the server has nothing of the config%s", k.why(agent))
+		return is(turnMay, "config unknown", "config unknown to the server%s", k.why(agent))
 	case j == nil:
 		return is(turnRefused, "no job", "no job %s in the config", job)
 	case j.Lease && st != nil && len(st.blocked) > 0:
 		return is(turnRefused, "blocked", "blocked by %s", titleOf(st.blocked[0].Run))
 	case j.Lease && st != nil && byHand(st.lease):
 		return is(turnRefused, "by hand", "root has the lease, to work on the machine by hand")
+	case j.Lease && st != nil && st.noLease != "":
+		return is(turnRefused, "lease", "no run may have the lease now: %s", st.noLease)
 	case !j.Remote:
 		return is(turnRefused, "root only", "only root on the machine may start it, by the config (remote: false)")
 	}
@@ -109,7 +112,7 @@ func (k ahead) turn(ctx context.Context, agent, job string) (t NowTurn, err erro
 			case a.run == "":
 				return is(turnRefused, "many starts", "the server has started as many runs in the last hour as an agent takes")
 			default:
-				return is(turnRefused, "too soon", "too soon after %s: remote_limit.min_interval in the config is %s", titleOf(a.run), every)
+				return is(turnRefused, "too soon", "too soon after %s (remote_limit.min_interval in the config: %s)", titleOf(a.run), every)
 			}
 		}
 	}
@@ -133,7 +136,7 @@ func (k ahead) turn(ctx context.Context, agent, job string) (t NowTurn, err erro
 func (k ahead) noLease(agent string, c *AgentConfig) (text, why string) {
 	switch {
 	case k.outside[agent] != "":
-		return fmt.Sprintf("no lease: no other member of group %s names it", c.Group), "outside"
+		return fmt.Sprintf("no lease: left out by the other members of group %s", c.Group), "outside"
 	case k.differs[agent] != "":
 		return fmt.Sprintf("no lease: the members of group %s have different configs", c.Group), "differs"
 	}
@@ -247,21 +250,39 @@ type ComingStart struct {
 	Agents   int    `json:"agents"`
 	Usually  int64  `json:"usually,omitempty"` // how long it takes, in milliseconds, by past runs, if each of its agents has one
 	Off      string `json:"off,omitempty"`     // paused or blocked: it starts nothing then
-	// By past runs the last agents may not get their turn before the window closes, as the editor warns.
-	Late bool `json:"late,omitempty"`
-	// The schedules whose run usually still goes on then, and has an agent, or a member of a group, that this one has too.
-	Overlaps []Overlap `json:"overlaps,omitempty"`
+	// By past runs the last agents may not get their turn before the window closes, as the editor warns: and then how long it takes at most.
+	Late bool  `json:"late,omitempty"`
+	Most int64 `json:"most,omitempty"`
+	// The runs that usually still go on then, and have an agent, or a member of a group, that this one has too.
+	Overlaps     []Overlap `json:"overlaps,omitempty"`
+	MoreOverlaps int       `json:"more_overlaps,omitempty"` // how many more there are
 }
 
-// Overlap is a schedule's earlier start, and what it shares with this one.
+// Overlap is a schedule's earlier start, or its run that goes on now, and what it shares with this one. If that is this start's own
+// schedule, the start is missed as long as the run goes on.
 type Overlap struct {
-	Schedule string   `json:"schedule"`
-	At       int64    `json:"at"`
-	Agents   []string `json:"agents,omitempty"`
-	Groups   []string `json:"groups,omitempty"` // of agents that aren't the same: one of a group runs at a time
+	Schedule   string   `json:"schedule"`
+	At         int64    `json:"at"`
+	Run        int64    `json:"run,omitempty"` // the number of the one that goes on now
+	Agents     []string `json:"agents,omitempty"`
+	MoreAgents int      `json:"more_agents,omitempty"`
+	Groups     []string `json:"groups,omitempty"` // of agents that aren't the same: one of a group runs at a time
+	MoreGroups int      `json:"more_groups,omitempty"`
 }
 
-const comingDays = 7
+const (
+	comingDays = 7
+	// How many overlaps of a start, and names in one, the answer has. With all, a hundred schedules of one hour would make 50 MB.
+	comingFew = 5
+)
+
+// fewOf is the first of L and how many more there are, or all of it if there are no more than comingFew.
+func fewOf(L []string) ([]string, int) {
+	if len(L) <= comingFew {
+		return L, 0
+	}
+	return L[:comingFew-1], len(L) - comingFew + 1
+}
 
 // apiComing gives the starts of the next seven days, the soonest first.
 func (s *Server) apiComing(w http.ResponseWriter, r *http.Request, _ caller) {
@@ -279,6 +300,11 @@ func (s *Server) apiComing(w http.ResponseWriter, r *http.Request, _ caller) {
 	end := now.AddDate(0, 0, comingDays)
 	all := []ComingStart{}
 	on := map[string]map[string]string{} // schedule → agent → its group
+	goes, err := s.goingOn()
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "the runs can't be read: "+err.Error())
+		return
+	}
 	for i, sc := range doc.Schedules {
 		if r.Context().Err() != nil {
 			return
@@ -288,7 +314,7 @@ func (s *Server) apiComing(w http.ResponseWriter, r *http.Request, _ caller) {
 		for _, a := range agents {
 			on[sc.Name][a] = group[a]
 		}
-		usually, _, late, err := s.takes(sc)
+		usually, most, last, err := s.takes(sc)
 		if err != nil {
 			fail(w, http.StatusInternalServerError, "the runs can't be read: "+err.Error())
 			return
@@ -299,33 +325,96 @@ func (s *Server) apiComing(w http.ResponseWriter, r *http.Request, _ caller) {
 			from = time.UnixMilli(status[i].Next).Add(-time.Second)
 		}
 		for at, until := sc.next(from, s.sched.loc); !at.IsZero() && at.Before(end); at, until = sc.next(at, s.sched.loc) {
-			c := ComingStart{Schedule: sc.Name, Job: sc.Job, At: at.UnixMilli(), Agents: len(agents), Usually: usually, Off: off, Late: late}
+			c := ComingStart{Schedule: sc.Name, Job: sc.Job, At: at.UnixMilli(), Agents: len(agents), Usually: usually, Off: off}
 			if !until.IsZero() {
 				if !until.After(at) {
 					continue // the clocks go forward over the window, and it is missed
 				}
-				c.Until = until.UnixMilli()
+				if c.Until = until.UnixMilli(); last >= c.Until-c.At { // of this day: the clocks may change in it
+					c.Late, c.Most = true, most
+				}
 			}
 			all = append(all, c)
 		}
 	}
 	slices.SortStableFunc(all, func(a, b ComingStart) int { return cmp.Compare(a.At, b.At) })
+	both := map[[2]string]*Overlap{} // of two schedules: each pair may meet on every day
 	for i := range all {
+		c := &all[i]
+		if c.Off != "" {
+			continue
+		}
+		n := 0
+		add := func(o *Overlap, schedule string, at, run int64) {
+			if o == nil {
+				return
+			}
+			if n++; n <= comingFew {
+				o := *o
+				o.Schedule, o.At, o.Run = schedule, at, run
+				c.Overlaps = append(c.Overlaps, o)
+			}
+		}
+		for _, g := range goes {
+			switch {
+			case c.At >= g.since+g.usually:
+			case g.schedule == c.Schedule:
+				add(&Overlap{}, g.schedule, g.since, g.n)
+			default:
+				add(shared(g.on, on[c.Schedule]), g.schedule, g.since, g.n)
+			}
+		}
 		for _, was := range all[:i] {
-			if was.Schedule == all[i].Schedule || was.Off != "" || all[i].Off != "" || all[i].At > was.At && all[i].At >= was.At+was.Usually {
+			if was.Schedule == c.Schedule || was.Off != "" || c.At > was.At && c.At >= was.At+was.Usually {
 				continue
 			}
-			if o := shared(was, on[was.Schedule], on[all[i].Schedule]); o != nil {
-				all[i].Overlaps = append(all[i].Overlaps, *o)
+			pair := [2]string{was.Schedule, c.Schedule}
+			o, done := both[pair]
+			if !done {
+				o = shared(on[was.Schedule], on[c.Schedule])
+				both[pair] = o
 			}
+			add(o, was.Schedule, was.At, 0)
+		}
+		if n > comingFew {
+			c.Overlaps, c.MoreOverlaps = c.Overlaps[:comingFew-1], n-comingFew+1
 		}
 	}
 	reply(w, http.StatusOK, ComingAnswer{TimeZone: s.zone, Days: comingDays, Starts: all})
 }
 
-// shared is what the agents of two schedules have in common, by the earlier one's start, or nil.
-func shared(was ComingStart, a, b map[string]string) *Overlap {
-	o := Overlap{Schedule: was.Schedule, At: was.At}
+// goingRun is a schedule's run that goes on now, with the agents that haven't ended in it, and how long it usually takes.
+type goingRun struct {
+	schedule          string
+	n, since, usually int64
+	on                map[string]string // agent → its group
+}
+
+func (s *Server) goingOn() (all []goingRun, err error) {
+	settings := []Schedule{}
+	s.sched.mu.Lock()
+	for _, name := range slices.Sorted(maps.Keys(s.sched.going)) {
+		run := s.sched.going[name].run
+		g := goingRun{schedule: name, n: run.N, since: run.Started, on: map[string]string{}}
+		for _, t := range run.Agents {
+			if t.Ended == 0 {
+				g.on[t.Agent] = t.Group
+			}
+		}
+		all, settings = append(all, g), append(settings, run.Settings)
+	}
+	s.sched.mu.Unlock()
+	for i := range all {
+		if err == nil {
+			all[i].usually, _, _, err = s.takes(settings[i])
+		}
+	}
+	return all, err
+}
+
+// shared is what the agents of two runs have in common, or nil.
+func shared(a, b map[string]string) *Overlap {
+	var o Overlap
 	groups := map[string]bool{}
 	for _, g := range a {
 		groups[g] = g != ""
@@ -342,5 +431,7 @@ func shared(was ComingStart, a, b map[string]string) *Overlap {
 	}
 	slices.Sort(o.Agents)
 	slices.Sort(o.Groups)
+	o.Agents, o.MoreAgents = fewOf(o.Agents)
+	o.Groups, o.MoreGroups = fewOf(o.Groups)
 	return &o
 }

@@ -643,7 +643,7 @@ func facts(all []link.Fact) (out []*upkeepv1.Fact) {
 
 // statusOf is the agent's report, as the server gets it.
 func statusOf(s *link.Status) *upkeepv1.AgentStatus {
-	out := &upkeepv1.AgentStatus{MoreBlocked: uint32(s.MoreBlocked), RebootingSinceMs: s.Rebooting}
+	out := &upkeepv1.AgentStatus{MoreBlocked: uint32(s.MoreBlocked), RebootingSinceMs: s.Rebooting, NoLease: s.NoLease}
 	for _, b := range s.Blocked {
 		out.Blocked = append(out.Blocked, &upkeepv1.Blocked{Run: b.Run, Why: b.Why, SinceMs: b.Since, Step: b.Step})
 	}

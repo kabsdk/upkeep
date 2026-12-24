@@ -530,13 +530,14 @@ func TestAhead(t *testing.T) {
 				"its run #7 goes on: no other starts before that has ended\nnow is outside its window: a run that a person starts runs all the same\ngroup:x: nobody is in it\n" +
 				fmt.Sprintf("%-40s runs\n%-40s refused   too soon after patch #4, until Sat 2000-01-01 02:00\n", "a.example.com", "b.example.com")},
 		{"schedules coming", "/api/v1/schedules/coming", `{"time_zone":"Europe/Copenhagen","days":7,"starts":[{"schedule":"db","job":"patch","at":946692000000,"agents":2,"off":"paused"},` +
-			`{"schedule":"apps","job":"patch","at":946692000000,"until":946695600000,"agents":5,"usually":61400,"late":true,"overlaps":[{"schedule":"db","at":946692000000,"agents":["a","b"],"groups":["db"]},` +
-			`{"schedule":"lb","at":946690000000,"groups":["x","y"]}]}]}`,
+			`{"schedule":"apps","job":"patch","at":946692000000,"until":946695600000,"agents":5,"usually":61400,"late":true,"most":125000,"overlaps":[{"schedule":"db","at":946692000000,"agents":["a","b"],"groups":["db"]},` +
+			`{"schedule":"lb","at":946690000000,"groups":["x","y"],"more_groups":3},{"schedule":"apps","at":946690000000,"run":7},{"schedule":"web","at":946690000000,"run":3,"agents":["c"],"more_agents":9}],"more_overlaps":2}]}`,
 			"the next 7 days, times in Europe/Copenhagen\n" +
 				"Sat 2000-01-01 03:00  db                   patch          on 2 agents, how long it takes isn't known\n  starts nothing: the schedule is paused\n" +
 				"Sat 2000-01-01 03:00  apps                 patch          on 5 agents, usually takes 1m1s\n" +
-				"  by past runs, the last agents may not get their turn before its window closes, Sat 2000-01-01 04:00\n" +
-				"  schedule db starts at the same time, also on a, b, and on others of group db\n  schedule lb usually still goes on then, on others of group x, y\n"},
+				"  it has taken up to 2m5s, so the last agents may not get their turn before its window closes, Sat 2000-01-01 04:00\n" +
+				"  schedule db starts at the same time, also on a, b, and on others of group db\n  schedule lb usually still goes on then, on others of group x, y, 3 more\n" +
+				"  its run #7 usually still goes on then, and this start is missed as long as it does\n  schedule web #3 goes on now, and usually still does then, also on c, 9 more\n  and 2 more overlaps\n"},
 		{"schedules coming", "/api/v1/schedules/coming", `{"time_zone":"UTC","days":7,"starts":[]}`, "the next 7 days, times in UTC\nno schedule starts anything\n"},
 	} {
 		answer = c.answer

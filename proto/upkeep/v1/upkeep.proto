@@ -196,6 +196,9 @@ message AgentStatus {
   // Each job with a remote_limit.min_interval that the server may start, except one of which the agent can't tell when it ran
   // last, and each other one that has had its starts of the hour. An older agent sends none.
   repeated StartsAgain again = 7;
+  // Why no run may have the lease now, or empty: this machine's certificate for lease messages can't be used, or it said yes to the
+  // lease of a machine that has left the group since, and may be down. An older agent doesn't say it.
+  string no_lease = 8;
 }
 
 // A run that blocked the agent: its closing check didn't pass, and a person has to look.

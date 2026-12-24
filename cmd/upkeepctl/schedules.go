@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -317,6 +318,12 @@ func (c *client) coming(stdout io.Writer) error {
 	loc := zoneOf(r.TimeZone, stdout)
 	fmt.Fprintf(stdout, "the next %d days, times in %s\n", r.Days, r.TimeZone)
 	at := func(t int64) string { return time.UnixMilli(t).In(loc).Format("Mon 2006-01-02 15:04") }
+	list := func(names []string, more int) string {
+		if more > 0 {
+			names = append(slices.Clone(names), fmt.Sprintf("%d more", more))
+		}
+		return strings.Join(names, ", ")
+	}
 	for _, s := range r.Starts {
 		takes := "how long it takes isn't known"
 		if s.Usually != 0 {
@@ -327,21 +334,30 @@ func (c *client) coming(stdout io.Writer) error {
 			fmt.Fprintf(stdout, "  starts nothing: the schedule is %s\n", s.Off)
 		}
 		if s.Late {
-			fmt.Fprintf(stdout, "  by past runs, the last agents may not get their turn before its window closes, %s\n", at(s.Until))
+			fmt.Fprintf(stdout, "  it has taken up to %s, so the last agents may not get their turn before its window closes, %s\n", (time.Duration(s.Most) * time.Millisecond).Round(time.Second), at(s.Until))
 		}
 		for _, o := range s.Overlaps {
+			if o.Schedule == s.Schedule {
+				fmt.Fprintf(stdout, "  its run #%d usually still goes on then, and this start is missed as long as it does\n", o.Run)
+				continue
+			}
 			when := "usually still goes on then"
-			if o.At == s.At {
+			if o.Run != 0 {
+				when = fmt.Sprintf("#%d goes on now, and usually still does then", o.Run)
+			} else if o.At == s.At {
 				when = "starts at the same time"
 			}
 			var on []string
 			if len(o.Agents) > 0 {
-				on = append(on, "also on "+strings.Join(o.Agents, ", "))
+				on = append(on, "also on "+list(o.Agents, o.MoreAgents))
 			}
 			if len(o.Groups) > 0 {
-				on = append(on, "on others of group "+strings.Join(o.Groups, ", "))
+				on = append(on, "on others of group "+list(o.Groups, o.MoreGroups))
 			}
 			fmt.Fprintf(stdout, "  schedule %s %s, %s\n", o.Schedule, when, strings.Join(on, ", and "))
+		}
+		if s.MoreOverlaps > 0 {
+			fmt.Fprintf(stdout, "  and %d more overlaps\n", s.MoreOverlaps)
 		}
 	}
 	if len(r.Starts) == 0 {

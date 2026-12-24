@@ -87,6 +87,7 @@ func TestLinkStatus(t *testing.T) {
 	for range MaxConfigJobs {
 		full.Again = append(full.Again, Again{Job: strings.Repeat("j", MaxName), From: 8, Run: strings.Repeat("r", MaxName)})
 	}
+	full.NoLease = strings.Repeat("x", MaxStatusText)
 	var b bytes.Buffer
 	if err := Write(&b, Msg{Status: full}); err != nil {
 		t.Fatal(err)
@@ -111,6 +112,7 @@ func TestLinkStatus(t *testing.T) {
 		{"a long wait", func(s *Status) { s.Lease.Waits = strings.Repeat("x", MaxStatusText+1) }},
 		{"a certificate of another use", func(s *Status) { s.Certificates[0].Use = "server" }},
 		{"a certificate twice", func(s *Status) { s.Certificates[1].Use = "connection" }},
+		{"a long reason for no lease", func(s *Status) { s.NoLease += "x" }},
 		{"one job too many that may start again", func(s *Status) { s.Again = append(s.Again, s.Again[0]) }},
 		{"a job that may start again without a name", func(s *Status) { s.Again[1].Job = "" }},
 		{"a long name of a job that may start again", func(s *Status) { s.Again[1].Job += "j" }},
