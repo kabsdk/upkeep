@@ -274,40 +274,56 @@ function wantFacts() {
   FACTS.at = Date.now();
   api("/facts", stays).then((f) => Object.assign(FACTS, { of: f.agents, from: f.from, why: "" }), (e) => { FACTS.why = e.message; }).then(() => { redraw(); if ($("pal").open) palDraw(); });
 }
-const factsOn = (a) => Object.entries(FACTS.of?.[a] || {}).flatMap(([job, of]) => Object.entries(of).map(([key, value]) => ({ agent: a, job, key, text: `${key}=${value}`, value, ...FACTS.from[a][job][key] })));
+// gone: the agent has no such job any more, so nothing will ever replace the fact.
+const factsOn = (a) => { const jobs = agentOf(a)?.jobs; return Object.entries(FACTS.of?.[a] || {}).flatMap(([job, of]) => Object.entries(of).map(([key, value]) => ({ agent: a, job, key, text: `${key}=${value}`, value, gone: !!jobs && !jobs.includes(job), ...FACTS.from[a][job][key] }))); };
 // What can be asked of a fact beside a part of its text: updates.pending>0 and the like, os=alma*, and !key for the agents that don't
 // report it, or not any more.
 const TERM = /^([a-z][a-z0-9_.]*)(>=|<=|!=|>|<|=)(.*)$/, LACKS = /^!([a-z][a-z0-9_.]*)$/, NUMBER = /^-?\d+(\.\d+)?$/;
 const THAN = { ">": (x, y) => x > y, ">=": (x, y) => x >= y, "<": (x, y) => x < y, "<=": (x, y) => x <= y };
-function isLike(s, t) { // t may have a * for any text. It's no regular expression, as many of them would take one very long
-  const [head, ...L] = t.split("*"), tail = L.pop();
-  if (tail === undefined) return s === t;
-  let i = s.startsWith(head) ? head.length : -1;
-  for (const x of L) if (i >= 0) i = s.indexOf(x, i) < 0 ? -1 : s.indexOf(x, i) + x.length;
-  return i >= 0 && s.length - tail.length >= i && s.endsWith(tail);
+// likes makes a test of a text that may have a * for any text. It's no regular expression, as many of them would take one very long.
+function likes(t) {
+  const [head, ...L] = t.split("*"), tail = L.pop(), parts = L.filter(Boolean);
+  if (tail === undefined) return (s) => s === t;
+  return (s) => {
+    if (!s.startsWith(head)) return false;
+    let i = head.length;
+    for (const x of parts) {
+      const at = s.indexOf(x, i);
+      if (at < 0) return false;
+      i = at + x.length;
+    }
+    return s.length - tail.length >= i && s.endsWith(tail);
+  };
 }
 function inFact(t) {
   const [, key, op, v] = TERM.exec(t) || [];
   // A key with a value has to be a whole word of a fact, or updates.pending=1 would find 10 too. With a * it may be all of the fact.
   if (op === "=" && v) {
-    return (f) => [...words(f.text), f.text.toLowerCase()].some((x) => isLike(x, t));
+    const like = likes(t);
+    return (f) => [...words(f.text), f.text.toLowerCase()].some(like);
   }
   if (op === "!=") { const is = inFact(`${key}=${v}`); return (f) => f.key === key && (v ? !is(f) : f.value !== ""); }
   if (THAN[op]) return (f) => f.key === key && (!v || (NUMBER.test(v) && NUMBER.test(f.value) && THAN[op](+f.value, +v)));
-  if (t.includes("*")) return (f) => [f.text, f.value].some((x) => [...words(x), x.toLowerCase()].some((x) => isLike(x, t)));
+  if (t.includes("*")) { const like = likes(t); return (f) => [f.text, f.value].some((x) => [...words(x), x.toLowerCase()].some(like)); }
   return (f) => f.text.toLowerCase().includes(t);
 }
 // noneH says that nothing matches, and what may be wrong with the words, if it is that.
-function noneH(T, none) {
+function noneH(T, none, job) {
   if (T[0] === "version") return `${none} The versions are ${and([...new Set(D.agents.map(versionOf))].sort())}.`;
   if (!FACTS.of) return FACTS.why ? `${none} The facts can't be read: ${FACTS.why}.` : "Reading the facts…";
-  const F = D.agents.flatMap((a) => factsOn(a.name)), b = (x) => h("b", {}, x);
+  const on = (a) => factsOn(a.name).filter((f) => !job || f.job === job), F = D.agents.flatMap(on), b = (x) => h("b", {}, x);
   for (const t of T) {
-    const [, key, op, v] = TERM.exec(t) || [, LACKS.exec(t)?.[1]];
+    const [, key, op, v] = TERM.exec(t) || [, /^!(.+)/.exec(t)?.[1]];
     if (!key || (op && F.some(inFact(t)))) continue;
-    if (op !== "=" && !F.some((f) => f.key === key)) return [none, " No agent reports a fact ", b(key), "."];
-    if (!op && D.agents.every((a) => factsOn(a.name).some((f) => f.key === key && !f.old))) return [none, " Each has a job that reports ", b(key), "."];
-    if (THAN[op]) return [none, ...(NUMBER.test(v) ? [" No ", b(key), ` is ${{ ">": "more than", ">=": "at least", "<": "less than", "<=": "at most" }[op]} ${v}.`] : [` ${op} compares numbers, and `, b(v), " isn't one."])];
+    const of = F.filter((f) => f.key === key), like = [...new Set(F.map((f) => f.key))].filter((k) => k.includes(key.replaceAll("*", ""))).sort().slice(0, 5);
+    if (!of.length && (op !== "=" || like.length)) return [none, " No agent reports a fact ", b(key), job ? ` from ${job}.` : ".", ...(like.length ? [like.length > 1 ? " There are " : " There is ", b(and(like)), "."] : [])];
+    if (!op && D.agents.every((a) => (job && !a.jobs?.includes(job)) || on(a).some((f) => f.key === key && !f.old && !f.gone))) return [none, ...(job ? [` ${cap(job)} reports `, b(key), " on each."] : [" Each has a job that reports ", b(key), "."])];
+    if (THAN[op]) {
+      if (!NUMBER.test(v)) return [none, ` ${op} compares numbers, and `, b(v), " isn't one."];
+      const odd = new Set(of.filter((f) => !NUMBER.test(f.value)).map((f) => f.agent)).size;
+      if (of.every((f) => !NUMBER.test(f.value))) return [none, " ", b(key), ` isn't a number on any agent, so ${op} can't compare it. != and * can.`];
+      return [none, " No ", b(key), ` is ${{ ">": "more than", ">=": "at least", "<": "less than", "<=": "at most" }[op]} ${v}.`, odd ? ` On ${plural(odd, "agent")} it isn't a number.` : ""];
+    }
     if (op === "=" && v && !v.includes("*")) return [none, " ", b(t), " is looked for exactly. Without its key, ", b(v), " is looked for anywhere."];
   }
   return none;
@@ -324,21 +340,22 @@ function versions(T) {
   return T;
 }
 // What is typed to find agents, in words. A comparison is one, also with spaces in it.
-const typedIn = (q) => versions(words(q.replace(/([\w.])\s*(>=|<=|!=|[<>=])\s*/g, "$1$2").replace(/(^|\s)!\s+/g, "$1!")));
+const typedIn = (q) => versions(words(q.slice(0, 400).replace(/([\w.])\s*(>=|<=|=>|=<|!=|[<>=])\s*/g, (_, x, op) => x + ({ "=>": ">=", "=<": "<=" }[op] || op)).replace(/(^|\s)!\s+/g, "$1!")));
 const inAgent = (a, t) => hay(a).includes(t) || t === versionIn(a);
 // matching gives the agents where every word is in the name, the group or the status. Only when there are none, the facts
-// count too: "kernel" then lists every agent with its kernel. Each comes with its facts that matched.
-function matching(T) {
+// count too: "kernel" then lists every agent with its kernel. Each comes with its facts that matched. With a job, only that one's facts count.
+function matching(T, job) {
   const named = D.agents.filter((a) => T.every((t) => inAgent(a, t)));
   if (named.length || !T.length) return named.map((a) => [a, []]);
   wantFacts();
   if (!FACTS.of) return [];
-  const ON = new Map(D.agents.map((a) => [a, factsOn(a.name)])), reported = (key) => [...ON.values()].some((F) => F.some((f) => f.key === key));
+  const ON = new Map(D.agents.map((a) => [a, factsOn(a.name).filter((f) => !job || f.job === job)])), reported = (key) => [...ON.values()].some((F) => F.some((f) => f.key === key));
   const asks = T.map((t) => {
     const key = LACKS.exec(t)?.[1], fits = key || inFact(t);
-    if (!key) return [t, (F) => F.filter(fits)];
+    // Another job may have said since that it is otherwise: that is said too.
+    if (!key) return [t, (F) => F.filter(fits).map((f) => ({ ...f, but: TERM.test(t) ? F.filter((x) => x.key === f.key && x.at > f.at && !fits(x)).sort((x, y) => y.at - x.at)[0] : null }))];
     if (!reported(key)) return [t, () => []]; // a mistyped one would find them all
-    return [t, (F) => { const L = F.filter((f) => f.key === key), last = L.sort((x, y) => y.at - x.at)[0]; return L.some((f) => !f.old) ? [] : [{ ...last, lacks: key }]; }];
+    return [t, (F) => { const L = F.filter((f) => f.key === key), last = L.sort((x, y) => y.at - x.at)[0]; return L.some((f) => !f.old && !f.gone) ? [] : [{ ...last, lacks: key }]; }];
   });
   return D.agents.flatMap((a) => {
     const had = new Set(), all = asks.every(([t, of]) => { if (inAgent(a, t)) return true; const L = of(ON.get(a)); for (const f of L) had.add(f); return !!L.length; });
@@ -347,9 +364,13 @@ function matching(T) {
 }
 // A fact that was found, and where it is from: [what it says, the run, when, what else there is to it].
 const cut = (s, n) => (s.length > n ? s.slice(0, n) + "…" : s);
-const foundT = (f) => (f.lacks ? f.lacks + (f.run ? " not reported since " : " not reported") : cut(f.text, 90));
-const foundH = (facts) => facts.map((f) => [" ", h("small", { class: "ff", title: f.lacks || f.text }, foundT(f), f.lacks ? "" : " (", f.run ? [h("a", { href: factsHref(f.agent, f.job, "run", numberOf(f.run)) }, h("u", {}, runT(f.run))), ", ", agoH(f.at)] : null, f.lacks ? "" : (f.old ? ", not reported since" : "") + ")")]);
-const foundS = (f) => foundT(f) + (f.run ? (f.lacks ? `${runT(f.run)}, ${ago(f.at)}` : ` (${runT(f.run)}, ${ago(f.at)}${f.old ? ", not reported since" : ""})`) : "");
+const foundIs = (f, n, run, when) => { // run and when make what names a run, and its age
+  const from = (x) => [run(x), ", ", when(x)];
+  if (f.lacks) return [f.lacks, " not reported", f.run ? [" since ", from(f)] : ""];
+  return [cut(f.text, n), " (", from(f), f.gone ? ", not in its config any more" : f.old ? ", not reported since" : "", f.but ? ["; ", run(f.but), " reported ", cut(f.but.value, 30) || "nothing", ", ", when(f.but)] : "", ")"];
+};
+const foundH = (facts) => facts.map((f) => [" ", h("small", { class: "ff", title: f.lacks || f.text }, foundIs(f, 90, (x) => h("a", { href: factsHref(x.agent, x.job, "run", numberOf(x.run)) }, h("u", {}, runT(x.run))), (x) => agoH(x.at)))]);
+const foundS = (f) => foundIs(f, 60, (x) => runT(x.run), (x) => ago(x.at)).flat(9).join("");
 
 const dash = (w) => w.replace("-", "–"), between = (w) => w.replace("-", " and "); // a window such as 02:00-05:00
 // An agent's status: [colour, word, more, why], as the server says which one it has. why is for a tooltip.
@@ -666,7 +687,7 @@ PAGES.agents = {
     ];
   },
   draw: (p, d) => {
-    const q = p.q, all = D.agents, job = jobIs(q), C = colsOf(q), L = job ? d.agents : all, T = typedIn(q.get("q") || ""), M = new Map(matching(T).map(([a, f]) => [a.name, f])), found = L.filter((a) => M.has(a.name));
+    const q = p.q, all = D.agents, job = jobIs(q), C = colsOf(q), L = job ? d.agents : all, T = typedIn(q.get("q") || ""), M = new Map(matching(T, job).map(([a, f]) => [a.name, f])), found = L.filter((a) => M.has(a.name));
     const [col, down] = orderIn(q);
     const V = found.filter((a) => passes(a, q)).sort((a, b) => compare(col.by(a), col.by(b)) * (down ? -1 : 1) || compare(a.name, b.name));
     const jobs = [...new Set(["", ...(job ? [job] : []), ...all.flatMap((a) => a.jobs || [])])].sort(), choice = $("x-job");
@@ -695,7 +716,7 @@ PAGES.agents = {
     put($("x-chips"), less ? [h("span", { class: "mu" }, `${V.length} of ${L.length}`), h("button", { class: "btn sm", type: "button", "data-act": "unfilter" }, "Show all"), chips] : null);
     put($("x-b"), V.map((a) => row(agentHref(a.name), h("td", {}, agentA(a.name), foundH(M.get(a.name))), h("td", { "data-l": "Group" }, a.group ? groupA(a.group) : h("small", {}, "single")), h("td", { "data-l": "Status" }, statusH(a, true), job ? otherH(a) : null), h("td", { "data-l": job ? "Last run" : "Changed" }, lastH(a, job)), job ? h("td", { "data-l": "Success" }, successH(a, job)) : null, h("td", { "data-l": "Next" }, nextH(a, job)))));
     $("x-none").hidden = V.length > 0;
-    put($("x-none"), L.length ? ((none) => (M.size ? none : noneH(T, none)))(`No agent ${job && `with the job ${job} `}matches.`) : all.length ? `No agent ${d.unknown?.length ? "is known to have" : "has"} the job ${job}.` : "The server's list of agents is empty.");
+    put($("x-none"), L.length ? ((none) => (M.size ? none : noneH(T, none, job)))(`No agent ${job && `with the job ${job} `}matches.`) : all.length ? `No agent ${d.unknown?.length ? "is known to have" : "has"} the job ${job}.` : "The server's list of agents is empty.");
     menuDraw(L, found, q);
   },
 };
@@ -898,22 +919,22 @@ const newestOf = (F) => F.reduce((x, f) => (!x || f.at > x.at ? f : x), null);
 const changed = (f) => !!(f.before && f.after && f.before.value !== f.after.value);
 const factsOf = async (a, run) => (await api(`/agents/${enc(a)}/runs/${enc(run)}/facts`)).facts;
 const latestOf = async (a) => (await api(`/agents/${enc(a)}/facts`)).facts;
-// A run's facts, and what the job's other runs have to do with them: that a later one reported newer ones, or what an earlier one
+// A run's facts, and what the job's other runs have to do with them: that a later one reported newer facts, or what an earlier one
 // reported and this one, the latest with any, didn't. It goes by when they were reported, as the server has it: a machine that was built
 // anew counts from 1 again, and the clock of one may have been ahead when the run began.
 function factsIn(a, j, r, facts, latest, over, two) {
   const F = latest.filter((f) => f.job === j && f.run !== r?.run), is = newestOf(F), own = r && newestOf(latest.filter((f) => f.job === j && f.run === r.run));
   const newer = !!(r && is && (own ? is.at > own.at : facts.length || is.at > r.started)); // with none of its own left, all have newer values
   const rest = newer || !r?.result ? [] : F.filter((f) => f.key !== "summary" && !facts.some((x) => x.key === f.key));
-  return [newer ? h("p", { class: "mu" }, h("a", { href: factsHref(a, j, "run", numberOf(is.run)) }, h("u", {}, runT(is.run))), " reported newer ones, ", agoH(is.at), ".") : null, factsH(facts, over, two, (key) => factKeyH(a, j, key)),
+  return [newer ? h("p", { class: "mu" }, h("a", { href: factsHref(a, j, "run", numberOf(is.run)) }, h("u", {}, runT(is.run))), " reported newer facts, ", agoH(is.at), ".") : null, factsH(facts, over, two, (key) => factKeyH(a, j, key)),
     rest.length ? [h("h2", {}, "Not reported by this run"), h("table", { class: "stack" }, th("Fact", "Last value", "Reported by"), h("tbody", {}, rest.map((f) => h("tr", {}, h("td", {}, factKeyH(a, j, f.key)), h("td", { "data-l": "Last value" }, f.value), h("td", { "data-l": "By" }, h("a", { href: factsHref(a, j, "run", numberOf(f.run)) }, h("u", {}, runT(f.run))), ", ", agoH(f.at))))))] : null];
 }
-const factKeyH = (a, j, key) => h("a", { href: factsHref(a, j, "key", key), title: "Its value in each run" }, h("code", {}, key));
+const factKeyH = (a, j, key) => h("a", { href: factsHref(a, j, "key", key), title: "Its value in each run" }, h("u", {}, h("code", {}, key)));
 // One fact over a job's runs.
-const valuesH = (a, L) => (L.all.length ? [h("table", { class: "stack" }, th("Run", "When", "Value"), h("tbody", {}, L.all.map((r) => h("tr", { class: r.changed ? "ch" : null },
-  h("td", {}, h("a", { href: runHref(a, r.run) + "?view=facts" }, runT(r.run))), h("td", { "data-l": "When", title: full(r.started) }, at(r.started)),
-  h("td", { "data-l": "Value" }, (r.after || r.before).value, changed(r) ? h("small", {}, ` ${r.before.value || "empty"} before`) : null))))),
-  h("p", { class: "mu" }, "Marked: another value than the last run before it that reported one."), restH(L)] : h("p", { class: "none" }, "No run has reported it."));
+const valuesH = (a, job, key, L) => (L.all.length ? [h("p", { class: "mu" }, "Marked: another value than the last run before it that reported one. Runs that didn't report it aren't listed."),
+  h("table", { class: "stack" }, th("Run", "When", "Value"), h("tbody", {}, L.all.map((r) => h("tr", { class: r.changed ? "ch" : null },
+    h("td", {}, h("a", { href: runHref(a, r.run) + "?view=facts" }, runT(r.run))), h("td", { "data-l": "When", title: full(r.started) }, at(r.started)),
+    h("td", { "data-l": "Value" }, (r.after || r.before).value, changed(r) ? h("small", {}, ` ${r.before.value || "empty"} before`) : null))))), restH(L)] : h("p", { class: "none" }, `No run of ${job} has reported ${key}.`));
 function factsH(facts, over, two, keyH) {
   const R = facts.filter((f) => f.key !== "summary").sort((x, y) => changed(y) - changed(x)), by = (side) => [...new Set(R.map((f) => f[side]?.step).filter(Boolean))].join(", ");
   const td = (v, l) => h("td", { "data-l": l }, v ? v.value : h("small", {}, "not reported")), key = (f) => h("td", {}, keyH(f.key));
@@ -978,7 +999,7 @@ PAGES.job = {
     if (V) {
       const key = PAGES.job.key(p), f = latest.find((f) => f.job === p.job && f.key === key);
       put($("x-fs"), h("a", { class: "btn sm", href: jobHref(a.name, p.job) + "?view=facts" }, "All facts"), h("b", {}, h("code", {}, key)), f?.old ? h("small", {}, `not reported since #${numberOf(f.run)}`) : null);
-      return put($("x-ft"), valuesH(a.name, V));
+      return put($("x-ft"), valuesH(a.name, p.job, key, V));
     }
     if (PAGES.job.facts(p)) {
       const r = is?.run;
@@ -2535,7 +2556,7 @@ function palTry() {
 function palFind(q) {
   const T = typedIn(q), hit = (s) => T.every((t) => s.toLowerCase().includes(t)), out = [];
   const add = (title, items, max, hint = "") => { if (items.length) out.push([title + (items.length > max && title !== "Do" ? ` (${max} of ${items.length}${hint})` : ""), items.slice(0, max)]); };
-  const agent = (a, facts) => ({ href: agentHref(a.name), left: nameH(a.name), right: facts?.length ? facts.map(foundS).join(", ") : statusH(a) });
+  const agent = (a, facts) => ({ href: agentHref(a.name), left: nameH(a.name), right: facts?.length ? facts.map((f) => h("span", { class: "fs" }, foundS(f))) : statusH(a) });
   if (!T.length) {
     add("Needs attention", D.agents.filter(needs).map((a) => agent(a)), 6);
     const [A, F] = palTry();
@@ -2584,7 +2605,7 @@ function palDraw() {
   PAL.i = Math.max(0, Math.min(PAL.i, PAL.list.length - 1));
   let i = 0;
   const quiet = !q && !D.agents.some((a) => a.running || needs(a)) && h("p", { class: "none" }, "Nothing runs, and nothing needs attention.");
-  put($("pal-r"), quiet, found.length ? found.map(([title, items]) => [h("h3", {}, title), items.map((x) => { const on = i === PAL.i; return h("a", { role: "option", id: "po-" + i++, href: x.href, tabindex: x.href ? null : "0", class: on ? "on" : null, "aria-selected": on }, h("span", {}, x.left), h("small", {}, x.right)); })]) : !q ? null : h("p", { class: "none" }, O?.busy || N?.busy ? "Looking…" : O?.why || N?.why || PAL.latest.why ? "Nothing matches in what was searched." : noneH(words(q), "Nothing matches.")));
+  put($("pal-r"), quiet, found.length ? found.map(([title, items]) => [h("h3", {}, title), items.map((x) => { const on = i === PAL.i; return h("a", { role: "option", id: "po-" + i++, href: x.href, tabindex: x.href ? null : "0", class: on ? "on" : null, "aria-selected": on }, h("span", {}, x.left), h("small", {}, x.right)); })]) : !q ? null : h("p", { class: "none" }, O?.busy || N?.busy ? "Looking…" : O?.why || N?.why || PAL.latest.why ? "Nothing matches in what was searched." : noneH(typedIn(q), "Nothing matches.")));
   put($("pal-n"), (!q ? ["Words that a script printed are found too, in the output of the runs"] : [N?.busy ? `Looking for #${N.n}…` : N?.why ? `Runs with #${N.n} weren't searched: ${N.why}` : "",
     N ? "" : PAL.latest.why ? "Runs weren't searched: " + PAL.latest.why : PAL.latest.back ? `Runs searched back to ${at(PAL.latest.back)}. A number such as #55 finds older ones` : "",
     !O ? "" : O.busy ? "Looking in the output…" : O.why ? "The output wasn't searched: " + O.why : !O.cut ? "" : O.back_to ? `Output searched back to ${at(O.back_to)}` : "There was no time to search all output"]).filter(Boolean).map((x) => h("p", {}, x)));

@@ -749,9 +749,9 @@ exit "$rc"</code></pre>
     <table>
       <tr><td><code>updates.pending=1</code></td><td>This value, or a whole word of it, so not 10 or 12. <code>pending=1</code> finds nothing, as the key is exact too.</td></tr>
       <tr><td><code>kernel.running=5.14*</code></td><td>A <code>*</code> stands for any text.</td></tr>
-      <tr><td><code>updates.pending&gt;0</code></td><td>Numbers. There are <code>&gt;=</code>, <code>&lt;</code> and <code>&lt;=</code> too. A value that isn't a number is never found so.</td></tr>
+      <tr><td><code>updates.pending&gt;0</code></td><td>Numbers. There are <code>&gt;=</code>, <code>&lt;</code> and <code>&lt;=</code> too. A value that isn't a number is never found so, and versions aren't compared: 9.10 is less than 9.9 here.</td></tr>
       <tr><td><code>updates.pending!=0</code></td><td>Any other value, of the agents that report the fact.</td></tr>
-      <tr><td><code>!updates.pending</code></td><td>The agents on which no job reports it, or none does any more.</td></tr>
+      <tr><td><code>!updates.pending</code></td><td>The agents on which no job reports it, or none does any more. If no agent ever reported it, none is found.</td></tr>
       <tr><td><code>Alma</code></td><td>Anywhere in a key or a value.</td></tr>
     </table>
     <p>What you type is split at spaces, and each word is looked for by itself. So <code>os=AlmaLinux</code> finds every

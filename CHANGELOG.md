@@ -80,7 +80,7 @@ Between the first step and the last, nothing alerts about a machine that is bloc
 - **Agents are found by more of their facts:** `updates.pending>0`, also `>=`, `<`, `<=` and `!=`, `kernel.running=5.14*`, and `!updates.pending` for those that don't report it. What is found says which run
   reported it and how long ago, and *not reported since* if a later run of that job passed without it. `/facts` has that in `from`.
 - **One fact goes back run by run:** its key on a job's tab *Facts* leads to the value in each run, with those marked where it changed. `/agents/A/jobs/J/facts/KEY` gives them. The facts of an old run say that a later one
-  reported newer ones.
+  reported newer facts.
 - **The guide has a chapter *Getting started*:** from three machines to a server, an agent and a first run, one command after the other, each with what it prints and a check
   that it worked.
 - **`upkeepctl` gives up after 10 seconds** when a firewall drops what it sends, where it said nothing for two minutes. `upkeepctl token` refuses an end that has passed, and says what to do

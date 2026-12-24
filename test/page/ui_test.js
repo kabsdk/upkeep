@@ -1398,6 +1398,13 @@ test("agents are found by a fact, with its run and its age, once the facts are t
   assert.match(await pg.innerText("#pal-r"), new RegExp(`^Agents, by their facts \\(7 of ${found.length}\\)`, "i"));
   assert.equal(await click(pg, pg.locator("#pal-r a", { hasText: `All ${found.length} in the list of agents` })), "#/agents?q=updates.pending%3E9");
   assert.deepEqual(await rows(), found);
+  await pg.locator("#x-q").blur();
+  await pg.keyboard.press("/");
+  for (const [typed, why] of [["updates.pending > 999", "Nothing matches. No updates.pending is more than 999."], ["pending > 9", "Nothing matches. No agent reports a fact pending. There is updates.pending."]]) {
+    await pg.fill("#pal-q", typed);
+    await pg.clock.runFor(2000);
+    assert.equal(await pg.innerText("#pal-r .none"), why);
+  }
   await pg.done();
 });
 test("one fact of a job goes back run by run, and marks where it changed", async () => {
@@ -1426,20 +1433,20 @@ test("one fact of a job goes back run by run, and marks where it changed", async
   await go(pg, media + "/jobs/patch?view=facts&key=updates.pending");
   assert.match((await pg.locator(".fct tbody tr", { hasText: "patch #11" }).innerText()).replace(/\s+/g, " "), /^patch #11 .* 0 11 before$/);
   await go(pg, ldap + "/jobs/find-updates?view=facts&key=no.such");
-  assert.equal(await pg.innerText(".fct"), "No run has reported it.");
+  assert.equal(await pg.innerText(".fct"), "No run of find-updates has reported no.such.");
   await pg.done();
 });
-test("the facts of an old run say that a later one reported newer ones, and the latest what it left out", async () => {
+test("the facts of an old run say that a later one reported newer facts, and the latest what it left out", async () => {
   const pg = await open("#/agents"), a = await pg.evaluate(async () => { // one whose latest run of find-updates reported no security updates, and an earlier one did
     const { from } = await api("/facts");
     return Object.keys(from).find((a) => from[a]["find-updates"]?.["updates.security_for"]?.old && !from[a]["find-updates"]["updates.pending"].old);
   }), at = `#/agents/${a}/jobs/find-updates?view=facts`;
   await go(pg, at);
-  assert.doesNotMatch(await pg.innerText(".fct"), /reported newer ones/);
+  assert.doesNotMatch(await pg.innerText(".fct"), /reported newer facts/);
   assert.match(await pg.innerText(".fct"), /Not reported by this run\s+Fact\s+Last value\s+Reported by\s+updates\.security_for\s+[\w -]+\s+find-updates #\d+, .+ ago$/);
   const last = await pg.innerText("#x-fs b"), before = await pg.locator(".fct table >> nth=1").locator("a >> nth=1").innerText();
   await click(pg, pg.locator(".fct table >> nth=1").locator("a >> nth=1"));
-  assert.match(await pg.innerText(".fct"), new RegExp(`^${last} reported newer ones, .+ ago\\.`));
+  assert.match(await pg.innerText(".fct"), new RegExp(`^${last} reported newer facts, .+ ago\\.`));
   assert.doesNotMatch(await pg.innerText(".fct"), /Not reported by this run/);
   assert.match(await pg.innerText("#x-fs"), new RegExp(before));
   assert.equal(await click(pg, ".fct p a"), `${at}&run=${last.split("#")[1]}`);
@@ -1454,10 +1461,10 @@ test("the facts of an old run say that a later one reported newer ones, and the 
 test("a run's own page says it too when a later run reported newer facts, also if it was open at its output", async () => {
   const pg = await open(app + "/runs/patch-10"), tab = pg.locator("#x-tb a", { hasText: "Facts" });
   await tab.click();
-  await pg.locator(".fct, #x-ft, main", { hasText: /patch #1\d reported newer ones/ }).first().waitFor();
+  await pg.locator(".fct, #x-ft, main", { hasText: /patch #1\d reported newer facts/ }).first().waitFor();
   await go(pg, "#/agents");
   await go(pg, app + "/runs/patch-10?view=facts");
-  assert.match(await pg.innerText("main"), /patch #1\d reported newer ones, (just now|.+ ago)\./);
+  assert.match(await pg.innerText("main"), /patch #1\d reported newer facts, (just now|.+ ago)\./);
   await pg.done();
 });
 test("a run that begins while the one before it is open is its newer one", async () => {

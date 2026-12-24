@@ -203,6 +203,86 @@ func TestOldFactsOfAWrongClock(t *testing.T) {
 	}
 }
 
+// A run whose facts the server left out, as the agent's day was full, makes nothing old: it may well have reported them.
+func TestOldFactsOfAFullDay(t *testing.T) {
+	bound(t, 64<<10, dayRuns)
+	for i, st := range bothStores(t) {
+		o := newOneAgent(t, st)
+		is := func(when, want string) {
+			t.Helper()
+			facts, err := st.LatestFacts("a.example.com")
+			got := ""
+			for _, f := range facts["a.example.com"] {
+				got += fmt.Sprintf("%s=%s %v, ", f.Key, f.Value, f.Old)
+			}
+			if err != nil || got != want {
+				t.Errorf("store %d, %s: %s %v, want %s", i, when, got, err, want)
+			}
+		}
+		o.send("check-1", 1, event(1000, "started", ""), reported(1001, "check", "gone=1", "pending=12"), event(1002, "done", "succeeded"))
+		for n := range uint64(10) {
+			o.send("loud-1", n+1, line(1000, 1, strings.Repeat("x", 8<<10)))
+		}
+		o.send("check-2", 1, event(1200, "started", ""), reported(1201, "check", "pending=40"), event(1202, "done", "succeeded"))
+		is("after the full day", "gone=1 false, pending=12 false, ")
+		if st, ok := st.(*SQLStore); ok { // and in a database of a server that noted nothing yet
+			if _, err := st.db.Exec(`DROP TABLE job_passed`); err != nil {
+				t.Fatal(err)
+			}
+			if err := passedPerJob(st.db); err != nil {
+				t.Fatal(err)
+			}
+			is("filled anew", "gone=1 false, pending=12 false, ")
+		}
+		o.wait(aDay)
+		o.send("check-3", 1, event(1300, "started", ""), reported(1301, "check", "pending=41"), event(1302, "done", "succeeded"))
+		is("a day later", "gone=1 true, pending=41 false, ")
+	}
+}
+
+// An agent that gives each run a job of its own fills no table, and what a run made old stays so when that run is deleted.
+func TestPassedJobsAreFew(t *testing.T) {
+	const a = "a.example.com"
+	st, err := OpenStore(filepath.Join(t.TempDir(), "upkeep.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ran := func(run string, at int64, facts ...string) {
+		t.Helper()
+		if _, err := st.Add(a, run, 1, []*upkeepv1.RunMsg{event(at, "started", ""), reported(at+1, "check", facts...), event(at+2, "done", "succeeded")}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range int64(maxAgentFacts + 20) {
+		ran(fmt.Sprintf("job%d-1", i), 100+i)
+	}
+	few := func(when string) {
+		t.Helper()
+		var n, first int
+		if err := st.db.QueryRow(`SELECT count(*), min(began) FROM job_passed`).Scan(&n, &first); err != nil || n != maxAgentFacts || first != 120 {
+			t.Errorf("%s: %d jobs, the first from %d, %v", when, n, first, err)
+		}
+	}
+	few("noted at each end")
+	if _, err := st.db.Exec(`DROP TABLE job_passed`); err != nil {
+		t.Fatal(err)
+	}
+	if err := passedPerJob(st.db); err != nil {
+		t.Fatal(err)
+	}
+	few("filled from the runs")
+
+	ran("check-1", 5000, "gone=1")
+	ran("check-2", 6000)
+	if err := st.Forget(7000, [][2]string{{a, "check-2"}}); err != nil {
+		t.Fatal(err)
+	}
+	if facts, err := st.LatestFacts(a); err != nil || len(facts[a]) != 1 || !facts[a][0].Old {
+		t.Errorf("once the run that made it old is deleted: %+v, %v", facts, err)
+	}
+}
+
 // One fact over a job's runs goes back to the first, and says at which run it changed. A job whose name begins the same has its own.
 func TestFactRuns(t *testing.T) {
 	const a, path = "a.example.com", "/agents/a.example.com/jobs/check/facts/pending"

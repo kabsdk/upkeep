@@ -122,19 +122,31 @@ func passedPerJob(db *sql.DB) error {
 		return err
 	}
 	// As in factsPerJob, the run is that of the row with the max.
-	if _, err := tx.Exec(`INSERT INTO job_passed (agent, job, run, began)
-		SELECT agent, substr(run, 1, length(rtrim(run, '0123456789.')) - 1), run, max(min(started, seen)) FROM (
-			SELECT r.*, coalesce(b.seen, r.started) AS seen FROM runs AS r LEFT JOIN born AS b ON b.agent = r.agent AND b.run = r.run)
-		WHERE unblocks IS NOT 1 AND result IN (`+marks(len(passes))+`) GROUP BY agent, rtrim(run, '0123456789.')`, anys(passes)...); err != nil {
+	if _, err := tx.Exec(`INSERT INTO job_passed (agent, job, run, began) SELECT agent, job, run, began FROM (
+		SELECT *, row_number() OVER (PARTITION BY agent ORDER BY began DESC, job) AS nth FROM (
+			SELECT agent, substr(run, 1, length(rtrim(run, '0123456789.')) - 1) AS job, run, max(min(started, seen)) AS began FROM (
+				SELECT r.*, coalesce(b.seen, r.started) AS seen FROM runs AS r LEFT JOIN born AS b ON b.agent = r.agent AND b.run = r.run)
+			WHERE unblocks IS NOT 1 AND result IN (`+marks(len(passes))+`) GROUP BY agent, job)) WHERE nth <= ?`, append(anys(passes), maxAgentFacts)...); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM job_passed AS p WHERE `+leftOut("p"), notKept); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
+// leftOut is true for a run of which the server didn't keep everything: it may have reported facts that the server hasn't.
+func leftOut(table string) string {
+	return `EXISTS (SELECT 1 FROM msgs AS m WHERE m.agent = ` + table + `.agent AND m.run = ` + table + `.run AND m.command = 0 AND m.step = '' AND instr(m.text, ?) = 1)`
+}
+
 // addPassed notes that a run has passed: it makes older what earlier runs of its job reported and it didn't.
 func addPassed(tx *sql.Tx, agent, run string) error {
-	_, err := tx.Exec(`INSERT INTO job_passed (agent, job, run, began) SELECT agent, ?, run, min(started, ?) FROM runs WHERE agent = ? AND run = ?
-		ON CONFLICT DO UPDATE SET run = excluded.run, began = excluded.began WHERE excluded.began >= began`, jobOf(run), time.Now().UnixMilli(), agent, run)
+	if _, err := tx.Exec(`INSERT INTO job_passed (agent, job, run, began) SELECT agent, ?, run, min(started, ?) FROM runs WHERE agent = ? AND run = ? AND NOT `+leftOut("runs")+`
+		ON CONFLICT DO UPDATE SET run = excluded.run, began = excluded.began WHERE excluded.began >= began`, jobOf(run), time.Now().UnixMilli(), agent, run, notKept); err != nil {
+		return err
+	}
+	_, err := tx.Exec(`DELETE FROM job_passed WHERE agent = ?1 AND job IN (SELECT job FROM job_passed WHERE agent = ?1 ORDER BY began DESC, job LIMIT -1 OFFSET ?2)`, agent, maxAgentFacts)
 	return err
 }
 
@@ -288,8 +300,12 @@ func withFact(all []RunFact, key string, before bool, v FactValue) []RunFact {
 // LatestFacts are the latest values of the facts of each of an agent's jobs, or of every agent's if agent is "", by their
 // jobs and keys.
 func (st *SQLStore) LatestFacts(agent string) (map[string][]AgentFact, error) {
+	where, args := "", []any{}
+	if agent != "" {
+		where, args = "WHERE f.agent = ?", append(args, agent)
+	}
 	rows, err := st.look.Query(`SELECT f.agent, f.job, f.key, f.value, f.run, f.step, f.at, coalesce(p.began > f.at AND p.run != f.run, 0)
-		FROM job_facts AS f LEFT JOIN job_passed AS p ON p.agent = f.agent AND p.job = f.job WHERE ? IN ('', f.agent) ORDER BY f.agent, f.job, f.key`, agent)
+		FROM job_facts AS f LEFT JOIN job_passed AS p ON p.agent = f.agent AND p.job = f.job `+where+` ORDER BY f.agent, f.job, f.key`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -403,7 +419,10 @@ func (m *memoryStore) LatestFacts(agent string) (map[string][]AgentFact, error) 
 		if len(msgs) == 0 {
 			continue
 		}
-		if r, id := info(k[1], msgs), [2]string{k[0], jobOf(k[1])}; !r.unblocks && slices.Contains(passes, r.Result) && r.Started >= passed[id].Started {
+		left := func(m *upkeepv1.RunMsg) bool {
+			return noteOfNotKept(m.GetLine().GetCommand(), m.GetEvent().GetStep(), m.GetEvent().GetText())
+		}
+		if r, id := info(k[1], msgs), [2]string{k[0], jobOf(k[1])}; !r.unblocks && slices.Contains(passes, r.Result) && r.Started >= passed[id].Started && !slices.ContainsFunc(msgs, left) {
 			passed[id] = r
 		}
 	}
