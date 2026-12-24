@@ -1832,6 +1832,7 @@ test("days can be frozen, on which no schedule starts anything, until somebody r
   assert.equal(await pg.locator("#x-hi li").count(), 1);
   await go(pg, "#/schedules/lb-ldap/edit");
   await pg.locator("#e-pv li", { hasText: "Thu 7 Jan 02:00" }).waitFor();
+  assert.match(await pg.locator("#e-pv li").first().innerText(), /^Thu 7 Jan 02:00/);
   assert.deepEqual(await pg.locator("#e-pv p", { hasText: "freeze" }).allInnerTexts(), ["None in the freeze from Thu 24 Dec to Sun 3 Jan: Christmas.", "None in the freeze from Tue 12 Jan to Thu 14 Jan: the office moves."]);
   await pg.fill("#e-many", "1");
   await pg.click("#e-f button[type=submit]");
@@ -1851,6 +1852,10 @@ test("days can be frozen, on which no schedule starts anything, until somebody r
   assert.deepEqual((await note.allInnerTexts()).map((t) => t.replace(/\s+/g, " ")), [office + " Remove…", "Freeze on Mon 1 Feb: an audit. Remove…"]);
   assert.equal(await next("lb-ldap"), "tomorrow 02:00");
   assert.match(await change.innerText(), /visitor unfroze 2026-12-24 to 2027-01-03: Christmas\s+we work after all$/);
+
+  // Coming up follows a freeze that moves no schedule's next start.
+  await pg.evaluate(() => api("/schedules").then((n) => send("PUT", "/schedules", { revision: n.revision, schedules: n.schedules, freezes: [...n.freezes, { from: "2026-12-28", to: "2026-12-28", reason: "x" }], reason: "x" })).then(() => look(cur)));
+  await pg.locator("#x-up tbody", { hasText: "Mon 28 Dec" }).locator("tr.off", { hasText: "find-updates" }).first().waitFor();
   await pg.done();
 });
 test("whoever asks for a run hears of a freeze, and whoever freezes days hears of a run that somebody asked for", async () => {
@@ -1886,6 +1891,7 @@ test("whoever asks for a run hears of a freeze, and whoever freezes days hears o
 test("the days of a freeze are the server's, also abroad, and are still there after the second factor", async () => {
   const pg = await open("#/schedules", { zone: "Asia/Tokyo" }), days = () => pg.evaluate(() => ["m-from", "m-to", "m-reason"].map((id) => $(id).value));
   assert.match(await pg.locator("#x-ban .note").first().innerText(), /^Freeze from Tue 12 Jan to Thu 14 Jan, Asia\/Tokyo: the office moves\./);
+  assert.deepEqual(await pg.evaluate("[Date.UTC(2027, 0, 11, 14, 59), Date.UTC(2027, 0, 11, 15)].map((t) => !!freezeAt(t))"), [false, true]);
   await pg.evaluate("ME.second_factor = true");
   await pg.locator("#x-acts button", { hasText: "Freeze…" }).click();
   assert.equal(await pg.innerText("#m-says"), "By the server's clock, Asia/Tokyo.");

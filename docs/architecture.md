@@ -1137,8 +1137,8 @@ revision and is logged with who, why and what changed.
 Beside `schedules` the document may have `freezes` ([decision 75](decisions.md)): whole days on which no schedule
 starts anything by itself, at most 100 of at most 366 days, such as
 `{"from": "2026-12-23", "to": "2027-01-03", "reason": "Christmas"}`, both days included. A change without `freezes` is
-refused while there is one. One that is over is dropped, also from the database, so that an older server can start again then. In a
-change it is left out with a warning.
+refused while there is one. One that is over isn't shown any more, and
+the next change drops it, also from the database, so that an older server can start again then. In a change it is left out with a warning.
 
 A change is refused with each problem at its schedule, such as "schedule 2
 (ldap): targets has group ldap, and the members of group ldap don't agree on who

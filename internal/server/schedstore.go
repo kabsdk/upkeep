@@ -132,16 +132,6 @@ func (d Document) kept() (string, error) {
 	return string(b), err
 }
 
-// ThawDocument keeps the document without the freezes that are over, as the revision that it is.
-func (st *SQLStore) ThawDocument(d Document) error {
-	doc, err := d.kept()
-	if err != nil {
-		return err
-	}
-	_, err = st.db.Exec(`UPDATE schedule_changes SET doc = ? WHERE revision = ?`, doc, d.Revision)
-	return err
-}
-
 // SaveDocument keeps a new revision of the document, the change that made it, and what that did to the schedules' states: all or nothing.
 func (st *SQLStore) SaveDocument(d Document, c Change, states map[string]*schedState) error {
 	doc, err := d.kept()
@@ -384,18 +374,6 @@ func (m *memorySchedules) SaveDocument(d Document, c Change, states map[string]*
 	var dc Document
 	json.Unmarshal(copyOf(d), &dc)
 	m.docs, m.changes = append(m.docs, dc), append(m.changes, c)
-	return nil
-}
-
-func (m *memorySchedules) ThawDocument(d Document) error {
-	m.smu.Lock()
-	defer m.smu.Unlock()
-	for i := range m.docs {
-		if m.docs[i].Revision == d.Revision {
-			m.docs[i] = Document{}
-			json.Unmarshal(copyOf(d), &m.docs[i])
-		}
-	}
 	return nil
 }
 

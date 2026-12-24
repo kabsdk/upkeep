@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -76,8 +77,11 @@ func TestFreeze(t *testing.T) {
 				if doc, _ := w.s.status(); len(doc.Freezes) != 0 || doc.Freezes == nil || doc.Revision != 2 {
 					t.Errorf("after it: %+v", doc)
 				}
+				if _, what, _, err := w.s.put(2, []Schedule{backupIn("22:00-02:00")}, nil, "kabs", "x"); err != nil || len(what) != 2 || strings.Contains(strings.Join(what, "\n"), "froze") {
+					t.Errorf("%q, %v", what, err)
+				}
 				if doc, _, _, _ := w.st.LoadSchedules(); len(doc.Freezes) != 0 {
-					t.Errorf("kept after it: %+v", doc.Freezes)
+					t.Errorf("kept after the next change: %+v", doc.Freezes)
 				}
 				if said := w.said(); strings.Contains(said, "didn't start") {
 					t.Error(said)
@@ -222,6 +226,36 @@ func TestFreezeAndTheRest(t *testing.T) {
 		if got := w.s.try([]Schedule{backupIn("03:00-06:00")}, []Freeze{{"2000-01-02", "2000-01-12", "x"}}, "n"); !slices.Equal(got.Next, []int64{clockOn(t, "2000-01-13 03:00"),
 			clockOn(t, "2000-01-14 03:00"), clockOn(t, "2000-01-15 03:00"), clockOn(t, "2000-01-16 03:00")}) {
 			t.Errorf("%+v", got)
+		}
+	})
+}
+
+// A clock that is ahead for a moment ends no freeze for good.
+func TestFreezeAndAClockThatWasAhead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var skew atomic.Int64
+		w := newClockSched(t, newFleet(), NewMemoryStore(), time.Now().UTC(), &skew)
+		w.put("kabs", backupIn("02:00-04:00"))
+		w.freeze(Freeze{"2000-01-01", "2000-01-05", "x"})
+		skew.Store(int64(20 * 24 * time.Hour))
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if doc, _ := w.s.status(); len(doc.Freezes) != 0 {
+			t.Errorf("by its clock it is over: %+v", doc.Freezes)
+		}
+		skew.Store(0)
+		time.Sleep(time.Minute)
+		if doc, _ := w.s.status(); len(doc.Freezes) != 1 {
+			t.Errorf("%+v", doc.Freezes)
+		}
+		w.sleepTo("2000-01-03 02:00")
+		w.is("n", 0, "2000-01-06 02:00")
+		w.sleepTo("2000-01-06 00:00") // over to the second: whoever doesn't know of freezes ends none now
+		doc, _ := w.s.status()
+		tried := w.s.try(doc.Schedules, nil, "n")
+		_, _, problems, err := w.s.put(doc.Revision, doc.Schedules, nil, "kabs", "x")
+		if len(doc.Freezes) != 0 || err != nil || len(problems)+len(tried.Problems) != 0 {
+			t.Errorf("%+v, %q, %q, %v", doc.Freezes, tried.Problems, problems, err)
 		}
 	})
 }
@@ -371,11 +405,8 @@ func TestFreezesInTheStore(t *testing.T) {
 		t.Errorf("%+v, %v", got, err)
 	}
 	doc.Freezes = []Freeze{}
-	if err := st.ThawDocument(doc); err != nil {
-		t.Fatal(err)
-	}
-	if err := strictly(kept(), &older); err != nil || len(older) != 1 {
-		t.Errorf("an older server can't read %s: %v", kept(), err)
+	if without, err := doc.kept(); err != nil || strictly(without, &older) != nil || len(older) != 1 {
+		t.Errorf("an older server can't read %s: %v", without, err)
 	}
 	for _, bad := range []string{`{}`, `{"schedules":null,"freezes":[]}`, `{"schedules":[],"freezes":[{"from":"x"}]}`, `{"schedules":[],"freezes":[],"more":1}`} {
 		if _, err := st.db.Exec(`UPDATE schedule_changes SET doc = ?`, bad); err != nil {

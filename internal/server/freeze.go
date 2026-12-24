@@ -91,6 +91,17 @@ func (ss spans) freeze(t time.Time) *Freeze {
 	return nil
 }
 
+// open are those that aren't over. The document keeps one that is until the next change, as the clock may go back to before its end.
+func (ss spans) open(now time.Time) []Freeze {
+	out := []Freeze{}
+	for _, f := range ss {
+		if f.until.After(now) {
+			out = append(out, f.Freeze)
+		}
+	}
+	return out
+}
+
 // free is t, which is one of a schedule's starts, or the first one after it that is in no freeze and that st doesn't skip.
 func (ss spans) free(sc Schedule, st *schedState, t time.Time, loc *time.Location) time.Time {
 	for !t.IsZero() {

@@ -338,26 +338,6 @@ func (s *scheduler) freezeAt(t time.Time) *Freeze {
 	return s.frozen.freeze(t)
 }
 
-// thaw drops the freezes that are over. Called with s.mu held.
-func (s *scheduler) thaw(now time.Time) {
-	doc := s.doc
-	doc.Freezes = nil
-	for _, f := range s.frozen {
-		if f.until.After(now) {
-			doc.Freezes = append(doc.Freezes, f.Freeze)
-			continue
-		}
-		s.log.Info(fmt.Sprintf("the freeze %s is over: %s", f.Freeze, f.Reason), "reason", f.Reason)
-	}
-	if len(doc.Freezes) == len(s.frozen) {
-		return
-	}
-	s.hold(doc)
-	if err := s.st.ThawDocument(s.doc); err != nil {
-		s.log.Warn("can't keep on the disk that a freeze is over; an older server doesn't start until that is done", "error", err)
-	}
-}
-
 // resume carries on with a run that went on when the server stopped: the agents that it had asked are followed to their
 // run's end, and count; those it was asking may have started the job, and count as lost; the rest are skipped.
 func (s *scheduler) resume(r *SchedRun) {
@@ -429,9 +409,6 @@ func (s *scheduler) loop(ctx context.Context) {
 				first = sooner(first, time.UnixMilli(st.Paused.Until))
 			}
 		}
-		for _, f := range s.frozen {
-			first = sooner(first, f.until)
-		}
 		first = sooner(first, s.ends)
 		s.mu.Unlock()
 		d := clockLook
@@ -473,7 +450,6 @@ func (s *scheduler) due() {
 		s.dueOf(sc, now)
 		s.dueOnce(sc, now)
 	}
-	s.thaw(now)
 }
 
 // saysEnd says that a schedule's pause has come to its end, once, or that it holds again. Called with s.mu held.
@@ -1253,9 +1229,8 @@ func (s *scheduler) put(base int64, in []Schedule, freezes []Freeze, by, reason 
 			errConflict, s.doc.Revision, base)
 	}
 	k, now := s.f.view(), s.now()
-	s.thaw(now)
 	out, problems := k.check(in)
-	frozen, _, wrong := checkFreezes(freezes, s.doc.Freezes, now, s.loc)
+	frozen, _, wrong := checkFreezes(freezes, s.frozen.open(now), now, s.loc)
 	if problems = append(problems, wrong...); len(problems) > 0 {
 		return s.doc, nil, problems, nil
 	}
@@ -1341,7 +1316,7 @@ func (s *scheduler) put(base int64, in []Schedule, freezes []Freeze, by, reason 
 // new days or times they have none then, and of unplans the run that somebody asked for, as that was for another job. A freeze doesn't drop it,
 // as it may go again before then. Called with s.mu held.
 func (s *scheduler) changes(next Document, now time.Time) (what, unskips, unplans []string) {
-	what = append(changes(s.doc.Schedules, next.Schedules), freezeChanges(s.doc.Freezes, next.Freezes)...)
+	what = append(changes(s.doc.Schedules, next.Schedules), freezeChanges(s.frozen.open(now), next.Freezes)...)
 	frozen := spansOf(next.Freezes, s.loc)
 	for _, sc := range s.doc.Schedules {
 		st := s.states[sc.Name]
@@ -1418,7 +1393,7 @@ func (s *scheduler) try(in []Schedule, freezes []Freeze, name string) Trial {
 	t := Trial{What: []string{}, Problems: problems, Warnings: []string{}}
 	s.mu.Lock()
 	was := s.doc // a change replaces what is in it, and never writes into it
-	frozen, over, wrong := checkFreezes(freezes, was.Freezes, now, s.loc)
+	frozen, over, wrong := checkFreezes(freezes, s.frozen.open(now), now, s.loc)
 	if t.Problems = append(t.Problems, wrong...); len(t.Problems) > 0 {
 		s.mu.Unlock()
 		return t
@@ -1923,7 +1898,9 @@ func (s *scheduler) status() (Document, []ScheduleStatus) {
 				Runs: s.going[name].run.N})
 		}
 	}
-	return s.doc, all
+	doc := s.doc
+	doc.Freezes = s.frozen.open(s.now())
+	return doc, all
 }
 
 // NextRun is when a schedule next starts one of an agent's jobs, or why it doesn't (decision 49).
