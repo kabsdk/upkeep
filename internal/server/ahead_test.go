@@ -251,6 +251,10 @@ func TestNowOutside(t *testing.T) {
 	if got := answerOf[NowAnswer](pp, "/schedules/week/now"); got.Outside != "days" || !slices.Equal(got.Days, week) || got.Window != "" || got.AtOnce != 3 || got.Going != 0 || got.Off != "" {
 		t.Errorf("%+v", got)
 	}
+	pp.scheduled(Schedule{Name: "week", Job: "patch", Targets: []string{"a.example.com"}, Window: "02:00-05:00"})
+	if got := answerOf[NowAnswer](pp, "/schedules/week/now"); got.Outside != "window" || got.Window != "02:00-05:00" || got.Days != nil {
+		t.Errorf("%+v", got)
+	}
 	for _, c := range []struct {
 		st   schedState
 		want string
