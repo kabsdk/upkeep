@@ -2718,6 +2718,8 @@ $ api /agents/nope/runs
       <tr><td>Lost</td><td>Stays as it was, but a rebuilt or restored machine that had its group's lease is <b>blocked</b></td><td>As after Failed</td></tr>
     </table></div>
     <p>Whatever the result, once a step has exited 10 the agent is also <b>reboot pending</b> until the machine has booted.</p>
+    <p><b>A schedule's run has a result too:</b> Failed if it failed on an agent, Stopped if somebody stopped it, Succeeded if every agent passed, and otherwise
+      <b>Not all passed</b>, which the API and <code>upkeepctl</code> call <code>incomplete</code>: an agent was Deferred, Refused or skipped, or the schedule found no agent.</p>
     <p>A blocked agent refuses a schedule's job that needs the lease. That isn't a failure, so the schedule goes on with the others. In a group
       their runs are Deferred, as the blocked member still has the lease.</p>
     <p>Blocked and Lost each mean something else for a run, an agent and a schedule, and each ends in its own way. An unblock of the
