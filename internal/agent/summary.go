@@ -21,7 +21,8 @@ func summary(cfg *agentconfig.Config) *link.AgentConfig {
 	if len(cfg.Jobs) > link.MaxConfigJobs || steps > link.MaxConfigSteps || cfg.Group != nil && len(cfg.Group.Members) > link.MaxConfigMembers {
 		return &link.AgentConfig{Jobs: []link.JobInfo{}, TooMany: true}
 	}
-	s := &link.AgentConfig{Jobs: []link.JobInfo{}, BootTimeout: cfg.RebootLimit.BootTimeout.Duration, TimeZone: zone.Name()}
+	s := &link.AgentConfig{Jobs: []link.JobInfo{}, BootTimeout: cfg.RebootLimit.BootTimeout.Duration, TimeZone: zone.Name(),
+		RebootWindow: cfg.RebootLimit.Window}
 	if len(cfg.Text) <= link.MaxConfigFile {
 		s.File = strings.ToValidUTF8(cfg.Text, "?")
 	}

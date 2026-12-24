@@ -15,7 +15,7 @@ func full() *upkeepv1.AgentStatus {
 		Lease: &upkeepv1.LeaseState{Run: "patch-15", Held: true, SinceMs: 3}, RebootingSinceMs: 4,
 		Certificates: []*upkeepv1.CertExpiry{{Use: "connection", UntilMs: 30}, {Use: "lease", UntilMs: 20}, {Use: "ca", UntilMs: 40}}}
 	for range maxBlocked {
-		st.Blocked = append(st.Blocked, &upkeepv1.Blocked{Run: "patch-14", Why: strings.Repeat("é", maxStatusText/2), SinceMs: 1})
+		st.Blocked = append(st.Blocked, &upkeepv1.Blocked{Run: "patch-14", Step: "post-check", Why: strings.Repeat("é", maxStatusText/2), SinceMs: 1})
 	}
 	st.MoreBlocked = 2
 	return st
@@ -26,8 +26,8 @@ func TestCheckStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got.blocked) != maxBlocked || got.moreBlocked != 2 || got.blocked[0].Run != "patch-14" || got.blocked[0].Since != 1 ||
-		*got.reboot != (RebootInfo{"patch-15", "reboot", 2}) || *got.lease != (LeaseInfo{Run: "patch-15", Held: true, Since: 3}) ||
+	if len(got.blocked) != maxBlocked || got.moreBlocked != 2 || got.blocked[0].Run != "patch-14" || got.blocked[0].Step != "post-check" || got.blocked[0].Since != 1 ||
+		*got.reboot != (RebootInfo{Run: "patch-15", Step: "reboot", Since: 2}) || *got.lease != (LeaseInfo{Run: "patch-15", Held: true, Since: 3}) ||
 		got.rebooting != 4 || *got.expires != (CertInfo{"lease", 20}) {
 		t.Errorf("got %+v", got)
 	}
@@ -43,6 +43,8 @@ func TestCheckStatus(t *testing.T) {
 		{"a reason that isn't text", func(s *upkeepv1.AgentStatus) { s.Blocked[0].Why = "a\x1b[2J" }},
 		{"a reason that isn't UTF-8", func(s *upkeepv1.AgentStatus) { s.Blocked[0].Why = "a\xff" }},
 		{"a blocked run before 1970", func(s *upkeepv1.AgentStatus) { s.Blocked[0].SinceMs = -1 }},
+		{"a long step of a blocked run", func(s *upkeepv1.AgentStatus) { s.Blocked[0].Step = strings.Repeat("a", maxStep+1) }},
+		{"a step of a blocked run that isn't text", func(s *upkeepv1.AgentStatus) { s.Blocked[0].Step = "a\x1b[2J" }},
 		{"a reboot without a run", func(s *upkeepv1.AgentStatus) { s.Reboot.Run = "" }},
 		{"a step on two lines", func(s *upkeepv1.AgentStatus) { s.Reboot.Step = "a\nb" }},
 		{"a long step", func(s *upkeepv1.AgentStatus) { s.Reboot.Step = strings.Repeat("a", maxStep+1) }},
@@ -144,9 +146,11 @@ func TestAgentStatus(t *testing.T) {
 	web := []string{"a.example.com", "b.example.com"}
 
 	a := open("a.example.com", helloWith("a.example.com", "web", web))
-	says(a, "a.example.com", &upkeepv1.AgentStatus{Blocked: []*upkeepv1.Blocked{{Run: "patch-14", Why: "the closing check failed", SinceMs: now}},
+	says(a, "a.example.com", &upkeepv1.AgentStatus{Blocked: []*upkeepv1.Blocked{{Run: "patch-14", Step: "post-check", Why: "the closing check failed", SinceMs: now}},
 		Lease: &upkeepv1.LeaseState{Run: "patch-14", Held: true, SinceMs: now - 1}, Certificates: certs})
-	b := open("b.example.com", helloWith("b.example.com", "web", web))
+	bHello := helloWith("b.example.com", "web", web)
+	bHello.GetHello().Config.RebootWindow = "02:00-05:00"
+	b := open("b.example.com", bHello)
 	says(b, "b.example.com", &upkeepv1.AgentStatus{Reboot: &upkeepv1.PendingReboot{Run: "patch-3", Step: "reboot", SinceMs: now},
 		Lease: &upkeepv1.LeaseState{Run: "patch-3", SinceMs: now, Waits: "a.example.com has the lease"}, Certificates: certs})
 	open("c.example.com", helloWith("c.example.com", "db", []string{"c.example.com", "e.example.com"}))
@@ -157,11 +161,11 @@ func TestAgentStatus(t *testing.T) {
 	dSaid := pp.clock().UnixMilli()
 
 	got := agents()
-	if x := got["a"]; x.Status != "blocked" || len(x.Blocked) != 1 || x.Blocked[0] != (BlockInfo{"patch-14", "the closing check failed", now}) ||
-		x.Lease == nil || !x.Lease.Held || x.Expires != nil {
+	if x := got["a"]; x.Status != "blocked" || len(x.Blocked) != 1 || x.Blocked[0] != (BlockInfo{"patch-14", "post-check", "the closing check failed", now}) ||
+		x.Lease == nil || !x.Lease.Held || x.Expires != nil || x.ConnectedSince != now {
 		t.Errorf("a: %+v", x)
 	}
-	if x := got["b"]; x.Status != "reboot pending" || x.Reboot == nil || *x.Reboot != (RebootInfo{"patch-3", "reboot", now}) ||
+	if x := got["b"]; x.Status != "reboot pending" || x.Reboot == nil || *x.Reboot != (RebootInfo{"patch-3", "reboot", now, "02:00-05:00"}) ||
 		x.Lease == nil || x.Lease.Held || x.Lease.Waits != "a.example.com has the lease" {
 		t.Errorf("b: %+v", x)
 	}
@@ -205,7 +209,7 @@ func TestAgentStatus(t *testing.T) {
 	cuts["d.example.com"]()
 	<-ends["d.example.com"]
 	// What it said last stays beside its status, as it said it then: such as that it has the lease.
-	if x := agents()["d"]; x.Status != "down" || x.DownSince != now || x.LostSince != 0 || x.SaidAt != dSaid ||
+	if x := agents()["d"]; x.Status != "down" || x.ConnectedSince != 0 || x.DownSince != now || x.LostSince != 0 || x.SaidAt != dSaid ||
 		x.Lease == nil || !x.Lease.Held || x.StateUnknown != "" {
 		t.Errorf("d: %+v", x)
 	}

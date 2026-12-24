@@ -877,7 +877,7 @@ service Upkeep {
 //            RunMsgs{run, first, began_ms, msgs: RunMsg{at, RunEvent{step, text, bad, result, by,
 //                                                             unblocks}
 //                                              or OutputLine{command, text}}},
-//            AgentStatus{blocked: Blocked{run, why, since}, more_blocked,
+//            AgentStatus{blocked: Blocked{run, step, why, since}, more_blocked,
 //                        reboot{run, step, since}, lease{run, held, since, waits},
 //                        rebooting_since, certificates: CertExpiry{use, until}}
 // ServerMsg: Welcome{takes_status}, LeaseMsg, JobRequest{seq, job, boot_id, requested_by, reason},
@@ -926,7 +926,7 @@ agent's config.
 
 **What the agent says of its state** ([decision 47](decisions.md)).
 `AgentStatus` has what only the agent knows: at most 16 runs that block it, with
-why and since when, and how many more; the reboot that waits; its lease in its
+the step that failed, why and since when, and how many more; the reboot that waits; its lease in its
 group, held or asked for, with what it waits for; since when it is rebooting,
 sent before it asks systemd for the reboot; and when its connection certificate,
 its certificate for lease messages and the CA's expire. The agent sends it after
@@ -1735,7 +1735,7 @@ The API is JSON:
 | Request | What it does | Role |
 |---|---|---|
 | `GET /api/v1/me` | who asks, with which role, by what (`via`: `token`, `sign-in` or `upkeepctl`), whether they can change anything now (`changes`), and whether they could after a second factor (`second_factor`) | viewer |
-| `GET /api/v1/agents` | the agents: connected or not, a status (quarantined, lost and since when, or `never_connected`, down and since when, blocked, config differs, running, certificate expires, reboot pending, paused, state unknown, runs unknown or online), who `paused` or `quarantined` it, when and why, group, version and the names of its `jobs` as each last said, the `certificate` it connects with that expires first, what runs now, when the schedules next start its jobs, or that they are paused or blocked, for one in a group when it was `last_out`, which is when it last ended the group's lease, and the last run: of each job's last run that passed, failed, was blocked or was deferred, the newest that didn't pass, or else the newest run; and what it says of itself: the runs that block it, the reboot that waits, its lease, a certificate that expires within 30 days; for one that isn't connected as it said last, at `said_at`; `state_unknown`, with why, when the server doesn't know what a connected agent says of itself; `runs_unknown`, with why, when the server can't read its runs; `differs_in`, the group whose members' configs disagree, with `outside` if only this agent differs, as it says that it is in that group and none of its members names it | viewer |
+| `GET /api/v1/agents` | the agents: connected or not, and since when (`connected_since`), a status (quarantined, lost and since when, or `never_connected`, down and since when, blocked, config differs, running, certificate expires, reboot pending, paused, state unknown, runs unknown or online), who `paused` or `quarantined` it, when and why, group, version and the names of its `jobs` as each last said, the `certificate` it connects with that expires first, what runs now, when the schedules next start its jobs, or that they are paused or blocked, for one in a group when it was `last_out`, which is when it last ended the group's lease, and the last run: of each job's last run that passed, failed, was blocked or was deferred, the newest that didn't pass, or else the newest run; and what it says of itself: the runs that block it, the reboot that waits, its lease, a certificate that expires within 30 days; for one that isn't connected as it said last, at `said_at`; `state_unknown`, with why, when the server doesn't know what a connected agent says of itself; `runs_unknown`, with why, when the server can't read its runs; `differs_in`, the group whose members' configs disagree, with `outside` if only this agent differs, as it says that it is in that group and none of its members names it | viewer |
 | `GET /api/v1/runs` | the runs of all the agents together, 300 at once, the latest first by when they began, without their steps, at most 150 of one agent in 24 hours; with `?number=55` those that are a job's 55th, also `patch-55.1` | viewer |
 | `GET /api/v1/activity` | what happened, 200 things at once, the latest first: runs by when they ended, or began if they go on, connections, alerts and what people did, also what an agent refused or didn't answer, at most 50 runs and 50 connections of one agent in 24 hours; `kept_from`, for a kind of which the server has dropped the oldest, the time since when it has all; of one `?kind=` (`person`, `run`, `connection` or `alert`) or one `?agent=` | viewer |
 | `GET /api/v1/server` | the server itself: its version, since when it runs, its time zone, how many agents are connected, and when its certificates expire | viewer |
@@ -1752,7 +1752,7 @@ The API is JSON:
 | `POST /api/v1/agents/{agent}/pause`, `resume` | have the schedules skip the agent, or include it again, `{"reason": "..."}` | operator |
 | `POST /api/v1/agents/{agent}/quarantine`, `quarantine/end` | drop the agent's stream and refuse it, or end that | admin |
 | `GET /api/v1/agents/{agent}/config` | what the agent last said of its config, with the file as it is on the machine | viewer |
-| `GET /api/v1/schedules` | the schedules document, the server's time zone, what goes on with each schedule and how its last run ended, and warnings | viewer |
+| `GET /api/v1/schedules` | the schedules document, the server's time zone, what goes on with each schedule and since when (`going_since`), how its last run ended and which agents didn't pass in it (`not_passed`), and warnings | viewer |
 | `PUT /api/v1/schedules` | a new document, `{"revision": N, "schedules": [...], "reason": "..."}`; a 409 if it is no longer at revision N, a 400 with each problem; answers with what changed, and warnings | operator |
 | `POST /api/v1/schedules/check` | what a new document would do, without making it, `{"schedules": [...], "name": "..."}`: `what` would change, or the `problems`, and without a `name` all `warnings`; of the schedule called `name` its `warnings`, its `next` starts, why it would no longer be blocked (`unblocks`), and how long its run `usually` takes and `at_most` has taken, in milliseconds, by its agents' last 10 runs of the job | viewer |
 | `GET /api/v1/schedules/changes` | who changed the schedules, when, why and what, 200 changes at once, the latest first | viewer |
@@ -2098,11 +2098,12 @@ or can't be read.
     the output of the latest runs first, for two seconds, and says how far
     back it came. When no agent matches by name, group or
     status, facts count too: `kernel` lists every agent with its kernel, and
-    the job that reported it. What is typed is split at spaces, and each word
+    the job that reported it. Before anything is typed it shows what needs attention, what runs, and what one can look for, with names and
+    facts that this server has. What is typed is split at spaces, and each word
     is looked for by itself, in an agent's facts, name, group and status. A key
     with a value has to be a whole word of a fact, apart from capitals:
     `updates.pending=1` doesn't find 10, and `os=AlmaLinux` finds
-    `os=AlmaLinux 9.5`. The filter on Agents finds in the same way. The
+    `os=AlmaLinux 9.5`. `version 0.1.0` finds the agents of that version, and not of 10.1.0. The filter on Agents finds in the same way. The
     search and Activity also find a run by its result, and by the words that the
     page had before: "failed" finds what is blocked too, and "passed" what ended well. A run's number, as in `patch #55`, finds it however old it is.
   - **Agents**, the landing page: one table, sorted by name. A click on a
@@ -2119,17 +2120,18 @@ or can't be read.
     or red, and the next job that needs the lease. A job that failed, blocked the agent or was
     deferred stays the last run, and under Needs attention, until that job ends well, so a
     later check doesn't hide it. The last run leads to that run, as does a
-    status that a run caused. One of the connection or the certificate leads to
+    status that a run caused. Blocked says at which step, and Reboot pending when the machine may reboot. One of the connection or the certificate leads to
     the agent's connection, and the next time to its schedule.
   - **An agent:** a table of its jobs, like a Jenkins server's: each job with
     its steps under its name, its last run, what it last reported, with the way
     to its facts, the runs before that, when each schedule runs it
-    next, and Run. Then *Activity*, with what the page Activity has, for this agent only, but not the turns that a schedule skipped, as it says; its connection; and
+    next, and Run. On top it says what blocked it, with the last lines that the check printed, what a reboot waits for, or what ends
+    when a certificate does, and leads to that part of the guide. Then *Activity*, with what the page Activity has, for this agent only, but not the turns that a schedule skipped, as it says; its connection; and
     its config. Pause, which has the
     schedules skip it, and for an admin Quarantine.
   - **A job on an agent** has a page of its own: its steps in order, with the
     part that needs the group's lease underlined, and its runs. A run is a bar
-    of those steps, each as wide as it took. Any number of steps fits. The runs go on with *Older*, and have the choices of Activity. The text
+    of those steps, as wide as each one's share of that run's time. Any number of steps fits. The runs go on with *Older*, and have the choices of Activity. The text
     box finds who asked for one, the schedule and a step.
   - **A run:** its steps on the left, with their time, and the output on the
     right, live, with search in it. It opens at the step that failed,
@@ -2147,7 +2149,9 @@ or can't be read.
     its schedule or who asked for it. Each is a small time line with a line for
     every member: its steps as bars, yellow while it held the lease, so one
     sees who was out when. Time in which none of them ran, such as the
-    schedule's wait between two, is drawn short and says how long it was.
+    schedule's wait between two, is drawn short and says how long it was. The bars of all runs in the list have one scale. A run that
+    would be too short to read on it is drawn longer, and a line above says below which length. A reboot step that had nothing to do
+    has no bar.
     Below its bars each member has its steps by name, with their times; in
     a run over more than five members, only those that failed. A step or
     its bar opens that member's run at that step, and a member's name its
@@ -2158,6 +2162,8 @@ or can't be read.
     The page has the last 50 runs of each job of a member and the last 100 of a schedule. It says since when its past runs, and the lease's log, are
     complete, if the server has more.
     In the list of groups, those come first that run, or have a member that is red or of which the server doesn't know something.
+  - **Schedules:** those that are blocked first, then those that run, the others by their next start, and last the paused ones. If a last run
+    didn't pass everywhere, it says on which agents.
   - **A schedule:** its agents against its last runs, as a grid, and who
     changed it, when and why. An agent's turn that has no run, such as one
     that was skipped, leads to its line in the schedule's run. *Older* adds runs to the grid, and more of its changes. With more than 40 agents, a
@@ -2180,7 +2186,7 @@ or can't be read.
     server, by `/schedules/check`, so the page has none of the rules.
   - **Activity:** one feed of runs, connections, alerts and what people did. *Older* goes on to the first thing that the server has, and
     beside it stands how far back the list goes. The server applies the choice of a result and of the last day to show, and the page the filter
-    by text, so that finds only what is loaded, and says so. An agent of which there is more in that time than the list has is named. All choices are in the address.
+    by text, so that finds only what is loaded, and says so. For who has scrolled down, what is new waits behind a button. An agent of which there is more in that time than the list has is named. All choices are in the address.
   - Every action asks for a reason, for the audit log. A button that can't do anything now is
     grey and says why.
   - A status that needs attention says which run caused it and which rule

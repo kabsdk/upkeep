@@ -47,6 +47,7 @@ func TestReport(t *testing.T) {
 	for i := range link.MaxBlocked + 2 {
 		st.Blocked = append(st.Blocked, jobs.Block{Run: runner.RunID{Job: "j", Number: uint64(i + 1)}, Why: "failed", Since: at})
 	}
+	st.Blocked[1].Step = "post-check"
 	st.Blocked[0].Why = "line\none\x00" + strings.Repeat("é", link.MaxStatusText)
 	st.Reboot = &jobs.PendingReboot{Run: patch15, Step: "reboot", Since: at.Add(time.Second)}
 	st.Lease = &jobs.Lease{Group: "web", Mine: &lease.Lease{Run: patch15, Since: at.Add(2 * time.Second)}, Waits: "b.example.com has it"}
@@ -60,7 +61,7 @@ func TestReport(t *testing.T) {
 		t.Fatalf("sent %d", len(got))
 	}
 	s := got[0]
-	if len(s.Blocked) != link.MaxBlocked || s.MoreBlocked != 2 || s.Blocked[1].Run != "j-2" || s.Blocked[1].Since != at.UnixMilli() {
+	if len(s.Blocked) != link.MaxBlocked || s.MoreBlocked != 2 || s.Blocked[1].Run != "j-2" || s.Blocked[0].Step != "" || s.Blocked[1].Step != "post-check" || s.Blocked[1].Since != at.UnixMilli() {
 		t.Errorf("blocked: %+v, %d more", s.Blocked, s.MoreBlocked)
 	}
 	if why := s.Blocked[0].Why; len(why) > link.MaxStatusText || !strings.HasPrefix(why, "line?one?é") || !strings.HasSuffix(why, "...") {

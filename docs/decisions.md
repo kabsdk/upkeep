@@ -2514,3 +2514,17 @@ two days. No list said that it stopped there.
   It needs attention, as does one whose runs the server can't read, whatever else its status says, and moves its group up: it may hold the lease.
 - **An agent that refused a run, was skipped, or is lost hasn't finished,** and is counted by itself: "2 of 5 finished, 1 refused".
 - **A certificate expires, or has expired.** "Expiring" was asked for, and would be untrue of the second.
+
+### 68. The page says what to look at next, from fields and not from sentences
+
+24 December 2026, the owner. The first UI demo said more than the page: at which step an agent is blocked, what a reboot waits for, who didn't pass.
+
+- **The server gives each as a field:** the step that failed, the window of `reboot_limit`, since when an agent is connected and a schedule's run goes on, and which agents didn't pass.
+  - **Rejected:** taking the step out of the sentence that says why. It is written for people, and 9 of its 32 forms name no step.
+  - Since when a group's configs differ isn't there: the server knows only when it last heard each one.
+- **One scale for a group's past runs,** so that a longer bar is a longer run. Beside one run of hours nobody could read the others, so a run below 60 pixels, or below a third of the line if most would be, is drawn longer, and a line
+  says below which length.
+  - **Rejected:** the longest run cut short: it is the one that somebody looks for.
+- **Days are words:** "Wed, Sat" and "Mon–Fri". `M T W T F S S` has two T and two S, and the days that were off had too little contrast.
+- **What is new in Activity waits while somebody reads further down,** and comes when they go back up.
+- **The search suggests only what this server has.** Fixed examples would find nothing on most servers.

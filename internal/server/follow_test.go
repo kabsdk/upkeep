@@ -2,8 +2,11 @@ package server
 
 import (
 	"bytes"
+	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -255,4 +258,35 @@ func TestFollow(t *testing.T) {
 	turn.Started = time.Now().Add(time.Hour).UnixMilli()
 	s.send(9000, 2, event(9100, "failed", "failed"))
 	follows("of a clock that is behind, before it has sent anything", followedRun, "")
+}
+
+// Whoever wants only how a run ended needn't read all of its output.
+func TestLastMessages(t *testing.T) {
+	pp := newPeople(t, "a.example.com")
+	var msgs []*upkeepv1.RunMsg
+	for i := range 5 {
+		msgs = append(msgs, &upkeepv1.RunMsg{AtUnixMs: int64(i + 1), Msg: &upkeepv1.RunMsg_Line{Line: &upkeepv1.OutputLine{Command: 1, Text: "x"}}})
+	}
+	if _, err := pp.srv.store.Add("a.example.com", "patch-1", 1, msgs); err != nil {
+		t.Fatal(err)
+	}
+	for query, want := range map[string]string{"": "1 2 3 4 5", "?last=2": "4 5", "?last=5": "1 2 3 4 5", "?last=99": "1 2 3 4 5", "?last=2&from=5": "5", "?last=0": "1 2 3 4 5"} {
+		_, body := pp.ask("GET", "/api/v1/agents/a.example.com/runs/patch-1/messages"+query, "", bearer(opToken))
+		var got []string
+		for line := range strings.Lines(body) {
+			var m Msg
+			if err := json.Unmarshal([]byte(line), &m); err != nil {
+				t.Fatalf("%s: %v", line, err)
+			}
+			got = append(got, fmt.Sprint(m.N))
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("%s: %v, want %s", query, got, want)
+		}
+	}
+	for _, query := range []string{"?last=-1", "?last=x"} {
+		if status, body := pp.ask("GET", "/api/v1/agents/a.example.com/runs/patch-1/messages"+query, "", bearer(opToken)); status != 400 {
+			t.Errorf("%s: %d %s", query, status, body)
+		}
+	}
 }

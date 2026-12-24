@@ -33,6 +33,7 @@
       {
        "run": "string",
        "since": "int",
+       "step?": "string",
        "why": "string"
       }
      ],
@@ -41,6 +42,7 @@
       "use": "string"
      },
      "connected": "bool",
+     "connected_since?": "int",
      "differs_in?": "string",
      "down_since?": "int",
      "expires?": {
@@ -107,7 +109,8 @@
      "reboot?": {
       "run": "string",
       "since": "int",
-      "step": "string"
+      "step": "string",
+      "window?": "string"
      },
      "running?": {
       "agent?": "string",
@@ -167,6 +170,7 @@
    "peer_check?": [
     "string"
    ],
+   "reboot_window?": "string",
    "shared_check?": [
     "string"
    ],
@@ -396,9 +400,16 @@
       "run": "int"
      },
      "going?": "int",
+     "going_since?": "int",
      "last?": {
       "ended": "int",
       "n": "int",
+      "not_passed?": [
+       {
+        "agent": "string",
+        "state": "string"
+       }
+      ],
       "result": "string",
       "summary": "string"
      },

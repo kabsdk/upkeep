@@ -17,7 +17,7 @@ func TestSummary(t *testing.T) {
 	yes, no := true, false
 	cfg := &agentconfig.Config{
 		Group:       &agentconfig.Group{Name: "lb", Members: []string{"a.example.com", "b.example.com"}},
-		RebootLimit: agentconfig.RebootLimit{BootTimeout: agentconfig.Duration{Duration: 10 * time.Minute}},
+		RebootLimit: agentconfig.RebootLimit{BootTimeout: agentconfig.Duration{Duration: 10 * time.Minute}, Window: "02:00-05:00"},
 		Jobs: map[string]*agentconfig.Job{
 			"patch": {RemoteLimit: &agentconfig.RemoteLimit{Window: "01:00-05:00", MinInterval: agentconfig.Duration{Duration: 16 * time.Hour}},
 				Steps: []*agentconfig.Step{{Name: "pre"}, {Name: "patch", Lease: &yes}, {Name: "reboot", Lease: &yes, Reboot: agentconfig.RebootIfRequested}}},
@@ -33,7 +33,7 @@ func TestSummary(t *testing.T) {
 			Steps: []link.StepInfo{{Name: "pre"}, {Name: "patch", Lease: true, NoReturn: true}, {Name: "reboot", Lease: true, Reboot: "if_requested"}}},
 		{Name: "restore", Steps: []link.StepInfo{{Name: "run"}}},
 	}
-	if s.Group != "lb" || len(s.Members) != 2 || s.BootTimeout != 10*time.Minute || s.TimeZone != "Europe/Copenhagen" ||
+	if s.Group != "lb" || len(s.Members) != 2 || s.BootTimeout != 10*time.Minute || s.RebootWindow != "02:00-05:00" || s.TimeZone != "Europe/Copenhagen" ||
 		fmt.Sprint(s.Jobs) != fmt.Sprint(want) {
 		t.Errorf("summary %+v", s)
 	}

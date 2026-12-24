@@ -223,15 +223,15 @@ func TestScheduleRun(t *testing.T) {
 		w.expect("lb", 1, "a running, b waiting, c succeeded")
 		f.end(t, "a.example.com", "patch-1", "nothing to do")
 		w.expect("lb", 1, "a nothing to do, b running, c succeeded")
-		if w.status("lb").Going != 1 {
-			t.Error("the run doesn't go on")
+		if st := w.status("lb"); st.Going != 1 || st.GoingSince != w.run("lb", 1).Started {
+			t.Errorf("the run doesn't go on, or since another time: %+v", st)
 		}
 		f.end(t, "b.example.com", "patch-1", "reboot pending")
 		r := w.expect("lb", 1, "a nothing to do, b reboot pending, c succeeded")
 		if r.Result != "succeeded" || r.Summary != "3 of 3 agents passed" || r.Ended == 0 {
 			t.Errorf("result %q, summary %q", r.Result, r.Summary)
 		}
-		if st := w.status("lb"); st.Going != 0 || st.Runs != 1 {
+		if st := w.status("lb"); st.Going != 0 || st.GoingSince != 0 || st.Runs != 1 {
 			t.Errorf("status %+v", st)
 		}
 		// The next day, the same.
@@ -447,6 +447,9 @@ func TestSkipped(t *testing.T) {
 		r = w.expect("w", 1, "c skipped, a refused, b succeeded, d skipped")
 		if r.Result != "incomplete" || r.Agents[3].Note != "the schedule's window closed at 03:00" || w.status("w").Blocked != nil {
 			t.Errorf("result %s, d: %s", r.Result, r.Agents[3].Note)
+		}
+		if got, want := lastOf(r).NotPassed, []NotPassed{{"c.example.com", "skipped"}, {"a.example.com", "refused"}, {"d.example.com", "skipped"}}; !slices.Equal(got, want) {
+			t.Errorf("who didn't pass: %v", got)
 		}
 
 		f.mu.Lock()
@@ -784,7 +787,7 @@ func TestRemovedRun(t *testing.T) {
 		w.put("kabs")
 		w.expect("p", 1, "c running, a skipped")
 		_, all := w.s.status()
-		if len(all) != 1 || !all[0].Removed || all[0].Going != 1 {
+		if len(all) != 1 || !all[0].Removed || all[0].Going != 1 || all[0].GoingSince == 0 {
 			t.Errorf("status: %+v", all)
 		}
 		w.put("kabs", Schedule{Name: "p", Job: "backup", Targets: []string{"c.example.com"}, At: "03:00"})

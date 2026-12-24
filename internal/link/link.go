@@ -165,7 +165,9 @@ type AgentConfig struct {
 	Jobs        []JobInfo     `json:"jobs"`
 	BootTimeout time.Duration `json:"boot_timeout"`
 	TimeZone    string        `json:"time_zone,omitempty"`
-	TooMany     bool          `json:"too_many,omitempty"` // more jobs, steps or members than it tells; nothing else is set
+	// reboot_limit.window, for the server's page to show, or empty for any time.
+	RebootWindow string `json:"reboot_window,omitempty"`
+	TooMany      bool   `json:"too_many,omitempty"` // more jobs, steps or members than it tells; nothing else is set
 	// For the server's page to show, and nothing else (decision 50): the config file's text, unless it is too long, and what
 	// the group's members check, each command as the job log shows it.
 	File        string   `json:"file,omitempty"`
@@ -216,6 +218,7 @@ type Status struct {
 // Blocked is a run that blocked the agent.
 type Blocked struct {
 	Run   string `json:"run"`
+	Step  string `json:"step,omitempty"` // that failed, if one did
 	Why   string `json:"why"`
 	Since int64  `json:"since"`
 }
@@ -390,7 +393,7 @@ func (s *Status) Check() error {
 		return bad(fmt.Sprintf("more than %d blocked runs, or a count of more that doesn't fit", MaxBlocked))
 	}
 	for _, b := range s.Blocked {
-		if b.Run == "" || len(b.Run) > MaxName || len(b.Why) > MaxStatusText {
+		if b.Run == "" || len(b.Run) > MaxName || len(b.Step) > MaxName || len(b.Why) > MaxStatusText {
 			return bad("a blocked run without a name, or with a part that is too long")
 		}
 	}

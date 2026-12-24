@@ -18,6 +18,7 @@ import (
 // BlockInfo is a run that blocked an agent, as the agent says.
 type BlockInfo struct {
 	Run   string `json:"run"`
+	Step  string `json:"step,omitempty"` // that failed; none if none did, or from an older agent
 	Why   string `json:"why"`
 	Since int64  `json:"since"` // Unix milliseconds
 }
@@ -27,6 +28,8 @@ type RebootInfo struct {
 	Run   string `json:"run"`
 	Step  string `json:"step"`
 	Since int64  `json:"since"`
+	// reboot_limit.window of the agent's config, such as 02:00-05:00, by its machine's clock, or empty for any time.
+	Window string `json:"window,omitempty"`
 }
 
 // LeaseInfo is an agent's lease in its group: held, or asked for, and then what it waits for.
@@ -81,10 +84,12 @@ func checkStatus(st *upkeepv1.AgentStatus) (*agentStatus, error) {
 			return nil, bad("%s, whose name isn't a run's, such as patch-15", which)
 		case !text(b.GetWhy(), maxStatusText):
 			return nil, bad("%s, whose reason is longer than %d bytes or can't be printed", which, maxStatusText)
+		case !text(b.GetStep(), maxStep):
+			return nil, bad("%s, whose step is longer than %d bytes or can't be printed", which, maxStep)
 		case b.GetSinceMs() < 0:
 			return nil, bad("%s, blocked since before 1970", which)
 		}
-		out.blocked = append(out.blocked, BlockInfo{Run: b.GetRun(), Why: b.GetWhy(), Since: b.GetSinceMs()})
+		out.blocked = append(out.blocked, BlockInfo{Run: b.GetRun(), Step: b.GetStep(), Why: b.GetWhy(), Since: b.GetSinceMs()})
 	}
 	if r := st.GetReboot(); r != nil {
 		switch {
@@ -192,6 +197,11 @@ func (s *Server) status(info *AgentInfo, differs string) {
 	if st != nil && st.refused == "" {
 		info.Blocked, info.MoreBlocked, info.Reboot, info.Lease = st.blocked, st.moreBlocked, st.reboot, st.lease
 		info.Certificate = st.expires
+		if c, _ := s.configOf(info.Name); c != nil && st.reboot != nil {
+			r := *st.reboot // the report is everybody's
+			r.Window = c.RebootWindow
+			info.Reboot = &r
+		}
 		if st.expires != nil && time.UnixMilli(st.expires.Until).Before(s.now().Add(agentconfig.WarnBefore)) {
 			info.Expires = st.expires
 		}

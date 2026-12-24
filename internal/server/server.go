@@ -161,6 +161,7 @@ type session struct {
 	asking asking
 	cert   *x509.Certificate
 	from   string // the address it connected from
+	since  time.Time
 	out    chan *upkeepv1.ServerMsg
 	ctx    context.Context
 	end    context.CancelCauseFunc
@@ -797,7 +798,7 @@ func short(s string) string {
 // same name ends: it may be what a cut network left behind.
 func (s *Server) open(ctx context.Context, name string, cert *x509.Certificate, from string, hello *upkeepv1.Hello) *session {
 	ctx, end := context.WithCancelCause(ctx)
-	sess := &session{name: name, bootID: hello.GetBootId(), cert: cert, from: from, out: make(chan *upkeepv1.ServerMsg, queue),
+	sess := &session{name: name, bootID: hello.GetBootId(), cert: cert, from: from, since: s.now(), out: make(chan *upkeepv1.ServerMsg, queue),
 		ctx: ctx, end: end}
 	sess.asking.last, sess.asking.answers = hello.GetLastSeq(), make(chan *upkeepv1.Answer, 1)
 	s.mu.Lock()

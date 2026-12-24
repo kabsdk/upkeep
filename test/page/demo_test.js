@@ -350,7 +350,7 @@ test("a schedule is paused, run, stopped and changed", async () => {
   const [, { run: one }] = await s("nightly/run");
   d.on(10 * SEC);
   assert.deepEqual((await put((L) => L.filter((x) => x.name !== "nightly"), "not needed"))[1].what, ["removed nightly"]);
-  assert.deepEqual((await d.get("/schedules")).status.at(-1), { name: "nightly", removed: true, going: one, runs: one });
+  assert.deepEqual((await d.get("/schedules")).status.at(-1), { name: "nightly", removed: true, going: one, going_since: (await d.sched("nightly", one)).started, runs: one });
   await d.until(async () => (await d.sched("nightly", one)).ended, 3 * HOUR);
   const gone = await d.sched("nightly", one);
   assert.deepEqual([gone.result, gone.stopped.reason, gone.agents[1].note], ["stopped", "the schedule was removed: not needed", "the schedule was removed"]);

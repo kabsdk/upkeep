@@ -540,6 +540,12 @@ func TestBlocked(t *testing.T) {
 			m.start("backup") // needs no lease
 			m.Wait()
 			m.down()
+			if b := m.agent.blocked(); b.Step != "patch" {
+				t.Errorf("it says that step %q failed", b.Step)
+			}
+			if err := os.Remove(m.agentFile()); err != nil { // the run's own file says it as well
+				t.Fatal(err)
+			}
 			m.up()
 		}
 		m.down()

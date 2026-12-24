@@ -25,8 +25,10 @@ type AgentConfig struct {
 	Jobs        []JobInfo `json:"jobs"`
 	BootTimeout Duration  `json:"boot_timeout"`
 	TimeZone    string    `json:"time_zone,omitempty"`
-	Version     string    `json:"version,omitempty"` // the agent's, as its Hello says
-	Heard       int64     `json:"heard"`             // Unix milliseconds of that Hello
+	// reboot_limit.window, to show, or empty for any time; also from an agent that is too old to say it.
+	RebootWindow string `json:"reboot_window,omitempty"`
+	Version      string `json:"version,omitempty"` // the agent's, as its Hello says
+	Heard        int64  `json:"heard"`             // Unix milliseconds of that Hello
 	// To show, and nothing else (decision 50): the config file as it is on the machine, unless it is too long, and what the
 	// group's members check, each command on a line.
 	File        string   `json:"file,omitempty"`
@@ -135,6 +137,9 @@ func agentConfig(c *upkeepv1.AgentConfig, version string, now time.Time) (*Agent
 	bt, err := duration(c.GetBootTimeoutMs())
 	if err != nil || bt == 0 {
 		return nil, errors.New("a boot_timeout that isn't one")
+	}
+	if out.RebootWindow = c.GetRebootWindow(); out.RebootWindow != "" && !timeWindow.MatchString(out.RebootWindow) {
+		return nil, errors.New("a reboot_limit.window that isn't one")
 	}
 	out.BootTimeout = Duration(bt)
 	if f := c.GetFile(); len(f) <= link.MaxConfigFile {

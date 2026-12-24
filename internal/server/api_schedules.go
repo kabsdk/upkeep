@@ -72,7 +72,7 @@ func (s *Server) apiSchedules(w http.ResponseWriter, _ *http.Request, _ caller) 
 			return
 		}
 		if r != nil {
-			status[i].Last = &LastSchedRun{N: r.N, Ended: r.Ended, Result: r.Result, Summary: r.Summary}
+			status[i].Last = lastOf(r)
 		}
 	}
 	reply(w, http.StatusOK, SchedulesAnswer{Revision: doc.Revision, TimeZone: s.zone, Schedules: doc.Schedules, Status: status,

@@ -36,7 +36,7 @@ function page(fetch) {
     fetch, getComputedStyle: () => ({ paddingLeft: "0", paddingRight: "0" }), console, AbortController, Intl, URLSearchParams, TextEncoder, Error, localStorage: none, sessionStorage: none, scrollTo() {},
     AbortSignal: { timeout: (ms) => { limits.push(ms); const c = new AbortController(); setImmediate(() => c.abort(new DOMException("late", "TimeoutError"))); return c.signal; }, any: (L) => AbortSignal.any(L) } });
   const src = fs.readFileSync(__dirname + "/../../internal/server/page/page.js", "utf8").replace(/\nstart\(\);\s*$/, "\n");
-  vm.runInContext(src + "\nglobalThis.P = { SHAPES, stepperH, config, some, whenNext, DO, matching, words, wholeHint, FACTS, nowCard, pastH, runDraw, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, lastH, COLS, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
+  vm.runInContext(src + "\nglobalThis.P = { SHAPES, stepperH, config, some, whenNext, DO, matching, words, wholeHint, FACTS, nowCard, pastH, runDraw, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, lastH, COLS, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
   return { ...ctx.P, ids, limits };
 }
 const a = { name: "a.example.com", status: "online", connected: true }, t = 1.7e12;
@@ -358,4 +358,92 @@ test("the icons of a schedule's grid are the page's own", () => {
 test("the page's words have the server's limits", () => {
   const src = fs.readFileSync(__dirname + "/../../internal/server/page/page.js", "utf8"), { feedOfOne, keptEntries } = require("./api.json").limits;
   assert.ok(src.includes(`more than ${feedOfOne} runs or connections in a day`) && src.includes(`keeps the last ${keptEntries.toLocaleString("en")} of them`));
+});
+
+test("each way to the guide leads to a place that is there, by the name that it has", () => {
+  const root = __dirname + "/../../", src = fs.readFileSync(root + "internal/server/page/page.js", "utf8"), guide = fs.readFileSync(root + "website/index.html", "utf8");
+  const ways = [...new Set([...src.matchAll(/guideA\("([^"]+)", "([^"]+)"\)/g)].map((m) => m[1] + "|" + m[2]))].map((x) => x.split("|"));
+  assert.deepEqual(ways.map(([id]) => id).sort(), ["certificates", "failures", "groups", "reboots", "replace-ca"]);
+  assert.equal(ways.length, [...src.matchAll(/guideA\("/g)].length - 2); // two of them twice, and none with words of its own
+  for (const [id, name] of ways) {
+    const at = guide.split(`id="${id}"`);
+    assert.equal(at.length, 2, id);
+    assert.equal(/<(h2|h3|b)\b[^>]*>(.*?)<\/\1>/s.exec(at[1])[2].replace(/<[^>]+>/g, "").replace(/\.$/, "").trim(), name);
+  }
+  const frame = fs.readFileSync(root + "internal/server/page/index.html", "utf8");
+  assert.match(frame, /<a href="https:\/\/kabsdk\.github\.io\/upkeep\/" target="_blank" rel="noreferrer">Documentation<\/a>/);
+});
+
+test("days are words, and three in a row are from one to another", () => {
+  const { daysT } = page();
+  for (const [days, says] of [["", "every day"], ["mon tue wed thu fri sat sun", "every day"], ["wed", "Wed"], ["sat wed", "Wed, Sat"], ["mon tue", "Mon, Tue"], ["mon tue wed thu fri", "Mon–Fri"], ["mon wed thu fri sun", "Mon, Wed–Fri, Sun"], ["sat sun mon", "Mon, Sat, Sun"]])
+    assert.equal(daysT(days ? days.split(" ") : undefined), says);
+  assert.equal(daysT([]), "every day");
+});
+
+test("bars of one list have one scale, and say from where on they haven't", () => {
+  const P = page(), MIN = 60_000, W = 500, line = (...mins) => { let from = 0; return mins.map((m) => { const span = [from, from + m * MIN]; from = span[1] + 90 * MIN; return span; }); };
+  const scale = (...lines) => { const all = P.oneScale(lines.map((x) => P.scaleOf(x)), W); return { under: all.under, px: lines.map((x) => { const S = P.scaleOf(x, { all }), [f, t] = x[0]; return Math.round(((S.x(t) - S.x(f)) / 100) * W); }) }; };
+  assert.deepEqual(scale(line(5), line(10)), { under: 0, px: [250, 500] });
+  const hours = scale(line(180), line(3), line(6), line(4));
+  assert.equal(hours.px[0], 500);
+  assert.deepEqual(hours.px.slice(1), [167, 167, 167]); // to scale they would be 8, 17 and 11
+  assert.equal(hours.under, 60 * MIN);
+  const one = scale(line(60), line(50), line(1));
+  assert.deepEqual([one.px, Math.round(one.under / 6000) / 10], [[500, 417, 60], 7.2]);
+  assert.equal(P.oneScale([], W), null);
+  const two = scale(line(10, 10), line(10)); // the wait between two has room of its own, and the longest line fits
+  assert.equal(two.px[0], two.px[1]);
+});
+
+test("version and a number find the agents that have that one", () => {
+  const P = page(), L = ["0.1.0", "10.1.0", "0.1.0-rc.1", undefined, "0.1.0"].map((version, i) => ({ name: `m${i}.example.com`, status: "online", connected: true, version }));
+  P.setD({ ...known, agents: L });
+  const found = (typed) => P.matching(P.versions(P.words(typed)), () => {}).map(([x]) => x.name[1]).join("");
+  for (const [typed, want] of [["version 0.1.0", "04"], ["Version 10.1.0", "1"], ["version 0.1.0-rc.1", "2"], ["version unknown", "3"], ["m4 version 0.1.0", "4"], ["version 0.1.0 m4", "4"], ["version 9", ""], ["version", ""]]) assert.equal(found(typed), want, typed);
+  assert.equal(P.wholeHint(P.versions(["version", "9"])), " The versions are 0.1.0, 0.1.0-rc.1, 10.1.0 and unknown.");
+});
+
+test("a status says what somebody needs to know next, and its note what to do", () => {
+  const P = page(), b = (more) => ({ ...a, ...more }), says = (x, c, said) => P.notesOf(x, c, said).map((n) => n.text).join("\n"), S = (x) => { const [c, w, more, why] = P.status(x); return [c, w, [more].flat().map((m) => m?.text ?? m).join(""), why]; };
+  const blocked = b({ status: "blocked", blocked: [{ run: "patch-13", step: "post-check", why: "step post-check, try 3: exit code 2", since: t }] });
+  P.setD({ ...known, agents: [blocked] });
+  assert.deepEqual(S(blocked), ["bad", "Blocked", "at post-check, patch #13", "step post-check, try 3: exit code 2"]);
+  assert.equal(S(b({ status: "blocked", blocked: [{ run: "patch-13", why: "it rebooted by itself" }] }))[2], "by patch #13");
+  const note = P.notesOf(blocked, null, ["one", "two"])[0];
+  assert.match(note.text, /by patch #13: step post-check, try 3: exit code 2 See the outputone\ntwoLook at the machine, .*sudo upkeep unblock Guide: When something fails$/);
+  assert.deepEqual(hrefs(note), ["#/agents/a.example.com/runs/patch-13", "#/agents/a.example.com/runs/patch-13?step=post-check", "https://kabsdk.github.io/upkeep/#failures"]);
+
+  const reboot = { run: "patch-11", step: "patch", since: t }, jobs = (...L) => ({ config: { jobs: L.map((x) => ({ name: x.toLowerCase(), reboot: x !== x.toLowerCase() })) } });
+  const inWindow = b({ status: "reboot pending", reboot: { ...reboot, window: "02:00-05:00" } });
+  assert.deepEqual(S(inWindow).slice(0, 3), ["warn", "Reboot pending", "waits for 02:00–05:00"]);
+  assert.match(S(inWindow)[3], /^Since .*\. It may reboot only between 02:00 and 05:00, by the machine's clock\.$/);
+  assert.match(S(b({ status: "reboot pending", reboot }))[2], /^since /);
+  assert.match(says(inWindow, jobs("PATCH", "find", "REBOOT")), /asked for it\. The next run of patch or reboot can do it, between 02:00 and 05:00 by the machine's clock\. Guide: Reboots$/);
+  assert.match(says(b({ reboot }), jobs("PATCH")), /asked for it\. The next run of patch can do it\. Guide/);
+  assert.match(says(inWindow, jobs("find")), /asked for it\. It may reboot only between 02:00 and 05:00 by the machine's clock\. Guide/); // no job of its config does
+  assert.match(says(b({ reboot })), /asked for it\. Guide/);
+
+  for (const [use, end] of [["connection", /it can't connect.* Guide: Certificates$/], ["lease", /refuse its lease messages.* Guide: Certificates$/], ["ca", /no agent can connect\. Guide: Replacing the CA$/]]) assert.match(says(b({ expires: { use, until: t } })), end);
+  assert.match(says(b({ differs_in: "lb" })), /Guide: Groups and leases$/);
+  assert.match(says(b({ differs_in: "lb", outside: true })), /Guide: Groups and leases$/);
+});
+
+test("a reboot that wasn't needed isn't drawn, and says so", () => {
+  const P = page(), c = { config: { jobs: [{ name: "patch", steps: [{ name: "patch" }, { name: "reboot", reboot: "if_requested" }, { name: "check" }] }, { name: "reboot", steps: [{ name: "reboot", reboot: "always" }] }] } };
+  const run = (ms, more) => ({ agent: a.name, run: "patch-1", job: "patch", result: "succeeded", started: t, ended: t + 9000 + ms, steps: [{ name: "patch", from: t, to: t + 5000 }, { name: "reboot", from: t + 5000, to: t + 5000 + ms }, { name: "check", from: t + 5000 + ms, to: t + 9000 + ms }], ...more });
+  const not = (r) => P.pieces(r, c).map((p) => !!p.unneeded).join();
+  assert.equal(not(run(20)), "false,true,false");
+  assert.equal(P.stepsH(P.pieces(run(20), c)).text, "patch 5s→ reboot not needed→ check 4s");
+  assert.equal(has(P.barH(run(20), c, 900), "sg").length, 2);
+  assert.equal(not(run(65_000)), "false,false,false"); // it rebooted
+  assert.equal(not(run(20, { result: "nothing to do" })), "false,true,false");
+  for (const more of [{ result: "blocked" }, { result: "reboot pending" }, { result: undefined, ended: undefined }, { job: "reboot" }]) assert.equal(not(run(20, more)), "false,false,false", JSON.stringify(more));
+});
+
+test("those that didn't pass are named, the worst first, and only a few of many", () => {
+  const { notPassed } = page(), L = (...x) => x.map((s, i) => ({ agent: `m${i}.example.com`, state: s }));
+  assert.equal(notPassed(L("deferred")), "m0");
+  assert.equal(notPassed(L("deferred", "failed", "skipped")), "m1, m0 and m2");
+  assert.equal(notPassed(L("skipped", "skipped", "blocked", "refused", "lost")), "m2, m4 and 3 more");
 });

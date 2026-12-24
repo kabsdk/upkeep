@@ -645,7 +645,7 @@ func facts(all []link.Fact) (out []*upkeepv1.Fact) {
 func statusOf(s *link.Status) *upkeepv1.AgentStatus {
 	out := &upkeepv1.AgentStatus{MoreBlocked: uint32(s.MoreBlocked), RebootingSinceMs: s.Rebooting}
 	for _, b := range s.Blocked {
-		out.Blocked = append(out.Blocked, &upkeepv1.Blocked{Run: b.Run, Why: b.Why, SinceMs: b.Since})
+		out.Blocked = append(out.Blocked, &upkeepv1.Blocked{Run: b.Run, Why: b.Why, SinceMs: b.Since, Step: b.Step})
 	}
 	if r := s.Reboot; r != nil {
 		out.Reboot = &upkeepv1.PendingReboot{Run: r.Run, Step: r.Step, SinceMs: r.Since}
@@ -665,7 +665,7 @@ func config(c *link.AgentConfig) *upkeepv1.AgentConfig {
 		return nil
 	}
 	out := &upkeepv1.AgentConfig{Group: c.Group, Members: c.Members, BootTimeoutMs: c.BootTimeout.Milliseconds(), TimeZone: c.TimeZone,
-		TooMany: c.TooMany, File: c.File, PeerCheck: c.PeerCheck, SharedCheck: c.SharedCheck}
+		TooMany: c.TooMany, File: c.File, PeerCheck: c.PeerCheck, SharedCheck: c.SharedCheck, RebootWindow: c.RebootWindow}
 	for _, j := range c.Jobs {
 		job := &upkeepv1.JobInfo{Name: j.Name, Remote: j.Remote, Lease: j.Lease, Reboot: j.Reboot, RemoteWindow: j.RemoteWindow,
 			RemoteMinIntervalMs: j.RemoteMinInterval.Milliseconds()}

@@ -444,13 +444,13 @@ func TestStatusToServer(t *testing.T) {
 	w.stop()
 	r := recorder{takes: true, got: make(chan *upkeepv1.AgentMsg, 16)}
 	stop := w.serve(r)
-	blocked := &link.Status{Blocked: []link.Blocked{{Run: "patch-14", Why: "the closing check failed", Since: 1}},
+	blocked := &link.Status{Blocked: []link.Blocked{{Run: "patch-14", Step: "post-check", Why: "the closing check failed", Since: 1}},
 		Lease: &link.LeaseState{Run: "patch-14", Held: true, Since: 2}, Certificates: []link.CertUntil{{Use: "ca", Until: 3}}}
 	a := w.agent(t, w.settings("a.example.com", false))
 	a.send(link.Msg{Status: blocked}) // before the stream is up: kept for after the Welcome
 	a.expectState(true, "")
 	st := r.next(t).GetStatus()
-	if st == nil || len(st.GetBlocked()) != 1 || st.GetBlocked()[0].GetRun() != "patch-14" || st.GetBlocked()[0].GetWhy() != "the closing check failed" ||
+	if st == nil || len(st.GetBlocked()) != 1 || st.GetBlocked()[0].GetRun() != "patch-14" || st.GetBlocked()[0].GetWhy() != "the closing check failed" || st.GetBlocked()[0].GetStep() != "post-check" ||
 		!st.GetLease().GetHeld() || st.GetLease().GetSinceMs() != 2 || st.GetCertificates()[0].GetUntilMs() != 3 {
 		t.Fatalf("got %v", st)
 	}

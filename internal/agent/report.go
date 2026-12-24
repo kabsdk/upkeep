@@ -114,7 +114,7 @@ func (r *reporter) build(st jobs.State) *link.Status {
 			s.MoreBlocked = len(st.Blocked) - i
 			break
 		}
-		s.Blocked = append(s.Blocked, link.Blocked{Run: b.Run.String(), Why: brief(b.Why), Since: ms(b.Since)})
+		s.Blocked = append(s.Blocked, link.Blocked{Run: b.Run.String(), Step: b.Step, Why: brief(b.Why), Since: ms(b.Since)})
 	}
 	if p := st.Reboot; p != nil {
 		s.Reboot = &link.Reboot{Run: p.Run.String(), Step: p.Step, Since: ms(p.Since)}
