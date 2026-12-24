@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"net/url"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -408,13 +409,13 @@ func TestShortlyAwayBetweenParts(t *testing.T) {
 	for i, st := range bothStores(t) {
 		pp := newPeople(t, "a.example.com")
 		pp.srv.UseStore(st)
-		for _, e := range []Entry{{At: 1000, Text: "disconnected"}, {At: 6000, Text: "reconnected after 5s", Away: 5000}} {
+		for _, e := range []Entry{{At: 1e12, Text: "disconnected"}, {At: 1e12 + 5000, Text: "reconnected after 5s", Away: 5000}} {
 			e.Kind, e.Agent = actConnection, "a.example.com"
 			if err := st.SaveEntry(e); err != nil {
 				t.Fatal(err)
 			}
 		}
-		for before, want := range map[string]int{"9000": 1, "3000": 0} {
+		for before, want := range map[string]int{"1000000009000": 1, "1000000003000": 0} {
 			if a := ask[ActivityAnswer](t, pp, "/activity", url.Values{"before": {before}}); len(a.Entries) != want {
 				t.Errorf("store %d, before %s: %v", i, before, a.Entries)
 			}
@@ -476,7 +477,9 @@ func TestOlder(t *testing.T) {
 		for n := range 2400 {
 			a, job := noisy, "patch"
 			if rnd.IntN(10) == 0 {
-				a, job = agents[1+rnd.IntN(3)], "find-updates"
+				if a, job = agents[1+rnd.IntN(3)], "find-updates"; rnd.IntN(3) == 0 {
+					job = "patch"
+				}
 			}
 			at := began + int64(rnd.IntN(900)) // so most have another at the same time
 			end := event(at+int64(rnd.IntN(3)), "done", "succeeded")
@@ -484,9 +487,11 @@ func TestOlder(t *testing.T) {
 				end = event(at+int64(rnd.IntN(2000)), "it failed", "failed")
 				failed[a]++
 			}
-			msgs := []*upkeepv1.RunMsg{event(at, "started", ""), end}
+			asked := event(at, "started, asked for by ann", "")
+			asked.GetEvent().By = "ann"
+			msgs := []*upkeepv1.RunMsg{asked, stepEvent(at, job, "succeeded after 0s", false), end}
 			if n%600 == 0 {
-				msgs = msgs[:1] // it goes on
+				msgs = msgs[:2] // it goes on
 				if end.GetEvent().GetResult() == "failed" {
 					failed[a]--
 				}
@@ -593,6 +598,36 @@ func TestOlder(t *testing.T) {
 		if len(seen) != 2*schedRuns+5 {
 			t.Errorf("store %d: %d runs of the schedule, of %d", i, len(seen), 2*schedRuns+5)
 		}
+		// From a job's latest run to its first and back, one by one, as its list has them.
+		var L []string
+		listed := map[string]RunInfo{}
+		for q := (url.Values{"job": {"find-updates"}}); len(L) == 0 || q.Get("before") != ""; {
+			a := ask[RunsAnswer](t, pp, "/agents/b.example.com/runs", q)
+			for _, r := range a.Runs {
+				L = append(L, r.Run)
+				listed[r.Run] = r
+			}
+			q.Set("before", a.More)
+		}
+		for n, run := range L {
+			want := RunAnswer{}
+			if n > 0 {
+				want.Newer = L[n-1]
+			}
+			if n+1 < len(L) {
+				want.Older = L[n+1]
+			}
+			is := ask[RunAnswer](t, pp, "/agents/b.example.com/runs/"+run, url.Values{})
+			if !reflect.DeepEqual(is.Run, listed[run]) || !strings.HasSuffix(is.Run.By, "ann") || len(is.Run.Steps) != 1 {
+				t.Fatalf("store %d: %s is %+v, and in the list %+v", i, run, is.Run, listed[run])
+			}
+			if is.Older != want.Older || is.Newer != want.Newer {
+				t.Fatalf("store %d: beside %s are %s and %s, and in the list %s and %s", i, is.Run.Run, is.Older, is.Newer, want.Older, want.Newer)
+			}
+		}
+		if resp, body := pp.get("GET", "/api/v1/agents/b.example.com/runs/patch-999", opToken); len(L) < 20 || resp.StatusCode != 404 {
+			t.Errorf("store %d: %d runs; of one that isn't there: %d %s", i, len(L), resp.StatusCode, body)
+		}
 		// A run's number, however old it is, also of one whose name another took.
 		if _, err := st.Add("b.example.com", "patch-7.1", 1, []*upkeepv1.RunMsg{event(1, "started", ""), event(2, "done", "succeeded")}); err != nil {
 			t.Fatal(err)
@@ -630,12 +665,13 @@ func TestOlder(t *testing.T) {
 }
 
 func TestPlace(t *testing.T) {
-	for _, p := range []place{{at: 5, of: inEntries, id: 7}, {at: 5, of: inRuns, agent: "a.example.com", run: "patch-5.1"}, {at: 5, of: inChanges, id: 1}} {
+	for _, p := range []place{{at: 5e12, of: inEntries, id: 7}, {at: 5, of: inRuns, agent: "a.example.com", run: "patch-5.1"}, {at: 5e12, of: inChanges, id: 1}} {
 		if got, err := parsePlace(p.String()); err != nil || got != p {
 			t.Errorf("%v: %+v, %v", p, got, err)
 		}
 	}
-	for _, bad := range []string{"", "x", "-5", "5.", "5.3.1", "5.1.a", "5.1.a/b", "5.1.a/patch-0", "5.0.x", "99999999999999999999"} {
+	for _, bad := range []string{"", "x", "-5", "5.", "5000000000000.3.1", "5.1.a", "5.1.a/b", "5.1.a/patch-0", "5000000000000.0.x", "99999999999999999999",
+		"17.02.2026", "1.2.2026", "1.1.2026", "2026.2.17", "20261217", "1797465600"} {
 		if p, err := parsePlace(bad); err == nil {
 			t.Errorf("%q is taken as %+v", bad, p)
 		}

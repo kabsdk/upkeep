@@ -258,12 +258,12 @@ func (in *signIn) twoFactors(claims map[string]any) (bool, string) {
 	return slices.Contains(amr, "mfa"), fmt.Sprintf("the ID token's amr is %q, without mfa", short(strings.Join(amr, " ")))
 }
 
-// pageRoute is where on the page a sign-in goes back to: a route of the page, such as /agents/web01.example.com. No part
+// pageRoute is where on the page a sign-in goes back to: a route of the page, such as /agents/web01.example.com, with a list's choices. No part
 // starts with a dot, so none is . or .., which the redirect would clean away, and none is empty, as in //host.
-var pageRoute = regexp.MustCompile(`^(/[A-Za-z0-9_~@:-][A-Za-z0-9._~@:-]*)*/?$`)
+var pageRoute = regexp.MustCompile(`^(/[A-Za-z0-9_~@:-][A-Za-z0-9._~@:-]*)*/?(\?[A-Za-z0-9._~!*'()@:%=&,+/-]*)?$`)
 
 // goodRoute says whether to is a route of the page that a sign-in may go back to.
-func goodRoute(to string) bool { return len(to) <= 300 && pageRoute.MatchString(to) }
+func goodRoute(to string) bool { return len(to) <= 1000 && pageRoute.MatchString(to) }
 
 // mac is the HMAC of what, for the sign-in's use, as text.
 func (in *signIn) mac(use, what string) string {
@@ -315,6 +315,9 @@ func (in *signIn) start(w http.ResponseWriter, r *http.Request) {
 	to := r.URL.Query().Get("to")
 	_, _, signedIn := in.session(r)
 	second := r.URL.Query().Get("second") == "1" && in.cfg.SecondFactor != nil && signedIn
+	if !goodRoute(to) {
+		to, _, _ = strings.Cut(to, "?")
+	}
 	if !goodRoute(to) {
 		to = "/"
 	}

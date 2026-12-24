@@ -78,7 +78,7 @@ test("the demo answers each GET as the server does", async () => {
       await get("/agents/{agent}/facts", at + "/facts");
       const { runs } = await get("/agents/{agent}/runs", at + "/runs");
       most(runs, limits.runsLimit, at + "/runs");
-      for (const { run } of runs.filter((r, i) => r.job !== "find-updates" || i < 3)) for (const what of ["facts", "messages"]) await get(`/agents/{agent}/runs/{run}/${what}`, `${at}/runs/${run}/${what}`);
+      for (const { run } of runs.filter((r, i) => r.job !== "find-updates" || i < 3)) for (const what of ["", "/facts", "/messages"]) await get("/agents/{agent}/runs/{run}" + what, `${at}/runs/${run}${what}`);
     }
     for (const { name } of schedules) {
       const { runs } = await get("/schedules/{name}/runs", `/schedules/${name}/runs`);
@@ -160,10 +160,15 @@ test("the demo's lists go on to the end, as the server's do", async () => {
   const missing = [...own.keys()].filter((k) => !feed.seen.has(k)), left = Object.values(feed.left).reduce((a, b) => a + b, 0);
   assert.ok(missing.every((k) => k.startsWith(long("game01"))) && left >= missing.length, `${missing.length} missing, ${left} left out`);
   assert.deepEqual(Object.keys(feed.left), [long("game01")]);
+  const L = [...(await walk(`/agents/${long("app01")}/runs?job=find-updates`, (x) => x.runs, (r) => r.run)).seen.keys()];
+  for (const [i, run] of L.entries()) {
+    const is = await d.get(`/agents/${long("app01")}/runs/${run}`);
+    assert.deepEqual([is.run.run, is.older, is.newer], [run, L[i + 1], L[i - 1]]);
+  }
   const bad = [...own.values()].filter((r) => ["failed", "blocked", "lost"].includes(r.result));
   assert.deepEqual([...(await walk("/runs?result=failed,blocked,lost", (x) => x.runs, run)).seen.keys()].sort(), bad.map(run).sort());
   assert.deepEqual([...(await walk("/runs?number=5", (x) => x.runs, run)).seen.keys()].sort(), [...own.keys()].filter((k) => /-5(\.\d+)?$/.test(k)).sort());
-  for (const p of ["/runs?before=x", "/activity?before=5.1.x", "/activity?result=good", "/runs?number=x", "/schedules/apps/runs?before=x", `/agents/${long("app01")}/runs?each=2&number=5`, `/agents/${long("app01")}/runs?number=x`, "/activity?before=9223372036854775807", "/activity?before=0", "/activity?before=0.0.0"]) assert.equal((await d.ask(p)).status, 400, p);
+  for (const p of ["/runs?before=x", "/activity?before=5.1.x", "/activity?result=good", "/runs?number=x", "/schedules/apps/runs?before=x", `/agents/${long("app01")}/runs?each=2&number=5`, `/agents/${long("app01")}/runs?number=x`, "/activity?before=9223372036854775807", "/activity?before=0", "/activity?before=0.0.0", "/activity?before=17.02.2026", "/runs?before=1797465600"]) assert.equal((await d.ask(p)).status, 400, p);
 });
 
 test("the demo answers everything that the page asks for", async () => {
@@ -185,7 +190,7 @@ test("the demo answers everything that the page asks for", async () => {
     read.push(method + " " + path);
   }
   assert.ok(new Set(read).size > 25, read.join("\n"));
-  assert.deepEqual(passed, ["async function ask(", "const api = async (path) => (await ask(", "const send = async (method, path, body, signal) => (await ask(", "async function stream(", "  const reader = (await ask(",
+  assert.deepEqual(passed, ["async function ask(", "async function api(", "    return await (await ask(", "const send = async (method, path, body, signal) => (await ask(", "async function stream(", "  const reader = (await ask(",
     '    const answer = q.send ? await q.send(reason) : await send("POST", ',
     "async function listOf(", "  const next = async (more) => { const part = await api(", "  const first = await api(", "    fill(L, await api("], "these pass a path on: what is given to a new one of them has to be read here too");
 });

@@ -1255,7 +1255,7 @@ const orderOf = ([a, of, ...x], [b, to, ...y]) => b - a || of - to || (of === 1 
 const RESULTS = ["succeeded", "nothing to do", "reboot pending", "failed", "blocked", "lost", "deferred", "aborted", "refused", "incomplete", "stopped", "unknown"];
 function placeOf(text) {
   const [, at, of, id] = /^(\d{1,18})(?:\.([012])\.(.+))?$/.exec(text) || [];
-  if (!at || at > 1e15 || (!of && !(at > 0)) || (of && (of === "1" ? !/^[^/]*\/.+$/.test(id) : !(/^\d+$/.test(id) && id > 0)))) throw no(400, "before is what an earlier answer said as more, or a time in Unix milliseconds");
+  if (!at || at > 1e15 || (of !== "1" && at < 1e12) || (of && (of === "1" ? !/^[^/]*\/.+$/.test(id) : !(/^\d+$/.test(id) && id > 0)))) throw no(400, "before is what an earlier answer said as more, or a time in Unix milliseconds");
   return !of ? [at - 1, -1] : [+at, +of, ...(of === "1" ? id.split("/") : [+id])];
 }
 // part is what comes after ?before= of things [place, what the answer has of it, whose], at most limit, and of one agent at most ofOne in 24 hours.
@@ -1413,6 +1413,10 @@ const ANSWERS = {
     const n = {}, job = q.get("job"), each = Number(q.get("each")), runs = known(name).runs.filter((r) => !job || r.job === job);
     for (const x of ["before", "result", "number"]) if (each && q.has(x)) throw no(400, "each gives the latest runs of each job, so it doesn't go with " + x);
     return each ? { runs: latest(runs).filter((r) => (n[r.job] = (n[r.job] || 0) + 1) <= each).map(full) } : runsIn(runs, q, 200, Infinity, full);
+  },
+  "/agents/{agent}/runs/{run}": (q, name, run) => {
+    const r = knownRun(name, run), L = known(name).runs.filter((x) => x.job === r.job).sort((x, y) => orderOf(runPlace(x, x.started), runPlace(y, y.started))), i = L.indexOf(r);
+    return { run: full(r), older: L[i + 1]?.run, newer: L[i - 1]?.run };
   },
   "/agents/{agent}/runs/{run}/facts": (q, name, run) => ({ facts: Object.entries(knownRun(name, run).facts).sort().map(([key, f]) => ({ key, ...f })) }),
   "/schedules": () => ({ revision: doc.revision, time_zone: zone, schedules: doc.schedules, warnings: warnings(doc.schedules).map((w) => `schedule ${w.of}: ${w.text}`),

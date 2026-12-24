@@ -34,9 +34,9 @@ function page(fetch) {
   const limits = [];
   const ctx = vm.createContext({ document, Node: Node_, location: { hash: "" }, history: { replaceState() {} }, addEventListener() {}, setInterval() {}, clearTimeout() {}, setTimeout() {},
     fetch, getComputedStyle: () => ({ paddingLeft: "0", paddingRight: "0" }), console, AbortController, Intl, URLSearchParams, TextEncoder, Error, localStorage: none, sessionStorage: none, scrollTo() {},
-    AbortSignal: { timeout: (ms) => { limits.push(ms); const c = new AbortController(); setImmediate(() => c.abort(new DOMException("late", "TimeoutError"))); return c.signal; } } });
+    AbortSignal: { timeout: (ms) => { limits.push(ms); const c = new AbortController(); setImmediate(() => c.abort(new DOMException("late", "TimeoutError"))); return c.signal; }, any: (L) => AbortSignal.any(L) } });
   const src = fs.readFileSync(__dirname + "/../../internal/server/page/page.js", "utf8").replace(/\nstart\(\);\s*$/, "\n");
-  vm.runInContext(src + "\nglobalThis.P = { besides, some, whenNext, DO, matching, words, wholeHint, FACTS, nowCard, pastH, runDraw, look, status, notesOf, runWhy, PAGES, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
+  vm.runInContext(src + "\nglobalThis.P = { SHAPES, stepperH, config, some, whenNext, DO, matching, words, wholeHint, FACTS, nowCard, pastH, runDraw, look, status, notesOf, runWhy, PAGES, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
   return { ...ctx.P, ids, limits };
 }
 const a = { name: "a.example.com", status: "online", connected: true }, t = 1.7e12;
@@ -80,7 +80,7 @@ test("the step in which a run was lost isn't marked as passed", () => {
   P.setCur({ agent: a.name, run: "patch-1.1", job: "patch", stops: [] });
   const part = (name, more) => ({ name, kind: "step", from: t, to: t + 5, el: {}, ...more });
   const marks = (result, parts) => {
-    P.setRV({ c: { config: null }, all: [], runs: [], parts, first: { at: t }, end: { at: t + 5, result, text: "" }, sel: "", was: "", hits: [], facts: [] });
+    P.setRV({ c: { config: null }, is: null, runs: [], parts, first: { at: t }, end: { at: t + 5, result, text: "" }, sel: "", was: "", hits: [], facts: [] });
     P.runDraw();
     return P.ids["x-steps"].kids.slice(1).map((s) => icons(s)[0]).join();
   };
@@ -134,13 +134,29 @@ test("a fact with its key and value is found exactly, and a part of one anywhere
 });
 
 test("an arrow without a run beside it says why", () => {
-  const { besides } = page(), L = (n) => Array.from({ length: n }, (_, i) => ({ run: "patch-" + (n - i) })), around = (n, run) => besides(L(n), "patch-" + run).map((x) => x.run || x);
-  assert.deepEqual(around(3, 2), ["patch-1", "patch-3"]);
-  assert.deepEqual(around(3, 3), ["patch-2", "This is the job's latest run"]);
-  assert.deepEqual(around(3, 1), ["The server has no older run of this job", "patch-2"]);
-  assert.deepEqual(around(3, 4), Array(2).fill("The list of the job's runs doesn't have this one")); // it began a moment ago, or was deleted
-  assert.deepEqual(around(200, 1), ["The page knows only the job's last 200 runs", "patch-2"]);
-  assert.deepEqual(around(200, 0), Array(2).fill("The page knows only the job's last 200 runs"));
+  const { stepperH } = page(), says = (is) => stepperH(is, (run) => "#" + run).filter(Boolean).map((a) => a.attrs.href || a.attrs.title);
+  assert.deepEqual(says({ older: "patch-1", newer: "patch-3" }), ["#patch-1", "#patch-3"]);
+  assert.deepEqual(says({ older: "patch-1" }), ["#patch-1", "This is the job's latest run"]);
+  assert.deepEqual(says({ newer: "patch-2" }), ["The server has no older run of this job", "#patch-2"]);
+  assert.deepEqual(says(null), Array(2).fill("The server doesn't have this run yet"));
+});
+
+test("a page asks for a few things at a time, however many it needs", async () => {
+  let open = 0, most = 0, n = 0;
+  const P = page(async (path) => {
+    most = Math.max(most, ++open);
+    n++;
+    await new Promise(setImmediate);
+    open--;
+    if (/lost/.test(path)) throw new Error("no network");
+    return { ok: true, json: async () => ({ jobs: [] }) };
+  });
+  const agents = Array.from({ length: 300 }, (_, i) => ({ name: `${i % 7 ? "m" : "lost"}${i}.example.com` }));
+  P.setD({ ...known, agents });
+  const got = await Promise.allSettled(agents.map((a) => P.config(a.name)));
+  assert.deepEqual([n, got.filter((x) => x.status === "fulfilled").length], [300, 257]);
+  assert.ok(most <= 16, `${most} at once`);
+  await P.config("m1.example.com");
 });
 
 // A schedule of a group with two members, and what the page says of it.
@@ -237,6 +253,15 @@ test("a list that goes on has all of the server's once, whatever comes meanwhile
   held();
   await late;
   assert.equal(p.lists.activity, L);
+});
+
+test("the icons of a schedule's grid are the page's own", () => {
+  const css = fs.readFileSync(__dirname + "/../../internal/server/page/page.css", "utf8"), { SHAPES } = page();
+  for (const k of ["ok", "bad", "warn", "idle", "wait"]) {
+    const drawn = [...css.matchAll(new RegExp(`\\.mx td>a\\.${k}\\{background-image:url\\("(.*?)"\\)`, "g"))], [d, c] = SHAPES[k], colour = new RegExp(`--${k === "idle" || k === "wait" ? "mu" : k}:light-dark\\(#(\\w+),#(\\w+)\\)`).exec(css);
+    assert.equal(drawn.length, 2, k); // for a light page and a dark one
+    drawn.forEach(([, x], i) => assert.ok(x.includes(d ? `d='${d}'` : `cx='${c[0]}' cy='${c[1]}' r='${c[2]}'`) && x.includes(`stroke='%23${colour[i + 1]}'`), `${k}: ${x}`));
+  }
 });
 
 test("the page's words have the server's limits", () => {

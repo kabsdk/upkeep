@@ -40,6 +40,7 @@ import (
 //	GET  /api/v1/find                                     the latest runs with the text ?q= in their output
 //	GET  /api/v1/facts                                    the latest facts of every agent's jobs, to find agents by them
 //	GET  /api/v1/agents/{agent}/facts                     the latest facts of an agent's jobs, each with the run that reported it
+//	GET  /api/v1/agents/{agent}/runs/{run}                a run, and the ones of its job right before it and after it
 //	GET  /api/v1/agents/{agent}/runs/{run}/facts          a run's facts, before the first step that needs the lease and after
 //	GET  /api/v1/activity                                 what happened, the latest first: all, or of one ?kind= or ?agent=,
 //	                                                      or what ended with a ?result=
@@ -244,6 +245,7 @@ func (s *Server) ServePeople(ctx context.Context, l net.Listener) error {
 	mux.HandleFunc("GET /api/v1/activity", s.allow("viewer", s.apiActivity))
 	mux.HandleFunc("GET /api/v1/server", s.allow("viewer", s.apiServer))
 	mux.HandleFunc("GET /api/v1/agents/{agent}/runs", s.allow("viewer", s.apiRuns))
+	mux.HandleFunc("GET /api/v1/agents/{agent}/runs/{run}", s.allow("viewer", s.apiOneRun))
 	mux.HandleFunc("POST /api/v1/agents/{agent}/jobs/{job}/run", s.allow("operator", s.apiRun))
 	mux.HandleFunc("POST /api/v1/agents/{agent}/runs/{run}/abort", s.allow("operator", s.apiAbort))
 	mux.HandleFunc("GET /api/v1/agents/{agent}/runs/{run}/messages", s.allow("viewer", s.apiMessages))
@@ -758,8 +760,12 @@ func (s *Server) apiRuns(w http.ResponseWriter, r *http.Request, _ caller) {
 	}
 	job, each := r.URL.Query().Get("job"), r.URL.Query().Get("each")
 	n, bad := strconv.Atoi(cmp.Or(each, strconv.Itoa(runsLimit)))
-	if job != "" && !jobName.MatchString(job) || bad != nil || n < 1 || n > runsLimit {
-		fail(w, http.StatusBadRequest, fmt.Sprintf("job is a job's name, and each how many runs of each job to give, from 1 to %d", runsLimit))
+	if job != "" && !jobName.MatchString(job) {
+		fail(w, http.StatusBadRequest, fmt.Sprintf("%s isn't a job's name", short(strconv.Quote(job))))
+		return
+	}
+	if bad != nil || n < 1 || n > runsLimit {
+		fail(w, http.StatusBadRequest, fmt.Sprintf("each is how many runs of each job to give, from 1 to %d", runsLimit))
 		return
 	}
 	if each == "" {
@@ -780,6 +786,39 @@ func (s *Server) apiRuns(w http.ResponseWriter, r *http.Request, _ caller) {
 		err = s.store.Detail(runs)
 	}
 	s.gives(w, RunsAnswer{Runs: runs}, err)
+}
+
+// apiOneRun gives a run, and the ones beside it, so that one can go from run to run however old they are.
+func (s *Server) apiOneRun(w http.ResponseWriter, r *http.Request, _ caller) {
+	a, ok := s.agent(w, r)
+	if !ok {
+		return
+	}
+	name := r.PathValue("run")
+	run, found, err := s.store.Run(a, name)
+	if err == nil && !found {
+		fail(w, http.StatusNotFound, fmt.Sprintf("the Upkeep server has no run %s of %s", short(name), a))
+		return
+	}
+	run.Agent, run.Job = a, jobOf(name)
+	q := RunQuery{Agent: a, Job: run.Job, After: RunQuery{}.placeOf(run), Limit: 1}
+	is, beside := []RunInfo{run}, [2]string{}
+	if err == nil {
+		err = s.store.Detail(is)
+	}
+	for i := range beside {
+		if q.Newer = i == 1; err == nil {
+			var next []RunInfo
+			if next, err = s.store.Runs(r.Context(), q); len(next) > 0 {
+				beside[i] = next[0].Run
+			}
+		}
+	}
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "the run can't be read: "+err.Error())
+		return
+	}
+	reply(w, http.StatusOK, RunAnswer{is[0], beside[0], beside[1]})
 }
 
 // apiAllRuns gives the runs of every agent, to find one: without their steps, which one agent's runs have.

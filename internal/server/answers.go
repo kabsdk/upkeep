@@ -34,6 +34,12 @@ type (
 		// Of all the agents' runs together, how many more each of these has between the first and the last.
 		LeftOut map[string]int `json:"left_out,omitempty"`
 	}
+	RunAnswer struct {
+		Run RunInfo `json:"run"`
+		// The runs of its job right before it and right after it, if there are any.
+		Older string `json:"older,omitempty"`
+		Newer string `json:"newer,omitempty"`
+	}
 	FactsAnswer struct {
 		Agents map[string]map[string]map[string]string `json:"agents"` // agent → job → key → value
 	}

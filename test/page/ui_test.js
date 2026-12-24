@@ -109,7 +109,7 @@ async function click(pg, what) {
 // ---------- every kind of page ----------
 
 const app = "#/agents/app01" + M, back = "#/agents/backup01" + M, media = "#/agents/media01" + M, wrk = "#/agents/wrk01" + M;
-const KINDS = ["#/agents", back, media, wrk + "?tab=connection", media + "?tab=config", app + "/jobs/patch", media + "/jobs/patch?view=facts&run=11", media + "/runs/patch-11", media + "/runs/patch-11?view=facts",
+const KINDS = ["#/agents", back, media, back + "?tab=activity", wrk + "?tab=connection", media + "?tab=config", app + "/jobs/patch", media + "/jobs/patch?view=facts&run=11", media + "/runs/patch-11", media + "/runs/patch-11?view=facts",
   app + "/runs/patch-12", back + "/runs/patch-10", "#/groups", "#/groups/worker", "#/groups/cluster", "#/schedules", "#/schedules/apps", "#/schedules/storage", "#/schedules/apps/runs/11", "#/schedules/apps/runs/12", "#/schedules/worker/runs/12?group=worker",
   "#/new-schedule", "#/schedules/apps/edit", "#/activity", "#/activity?kind=person", "#/server", "#/agents/nobody", "#/nothing"];
 
@@ -370,7 +370,7 @@ test("Activity says what it doesn't have, and why", async () => {
   const n = (await feed(pg)).length;
   await pg.click("text=/^Older$/");
   await pg.waitForFunction(() => /Not loaded/.test(document.querySelector("#x-rest").innerText));
-  assert.match(await rest(pg), /^Older\s*Not loaded: it is busy/);
+  assert.match(await rest(pg), /^Older\s*Not loaded: it is busy\s*Back to \w+/);
   assert.equal((await feed(pg)).length, n);
   await say({});
   await more(pg);
@@ -387,6 +387,453 @@ test("the text filter says how far it looks", async () => {
   assert.deepEqual([await pg.innerText("#x-say"), (await feed(pg)).length > 0], ["", true]); // it looked at all
   await go(pg, "#/activity?kind=connection&result=failed"); // these have no result
   assert.ok((await feed(pg)).length > 5);
+  await pg.done();
+});
+test("an agent's Activity has what each of its jobs did, and leads there from where it isn't all", async () => {
+  const pg = await open(back + "?tab=activity");
+  const did = await pg.evaluate(() => api("/agents/" + cur.agent + "/runs").then(({ runs }) => runs.filter((r) => (r.ended || r.started) > Date.now() - 8 * DAY).map((r) => runT(r.run)))), here = (await feed(pg)).join("\n");
+  assert.ok(new Set(did.map((x) => x.split(" ")[0])).size > 1, "of one job: " + did);
+  for (const x of did) assert.ok(here.includes(x), x + " isn't in it");
+  await pg.selectOption("#x-kind", "connection");
+  await pg.waitForFunction(() => !/Loading|patch/.test(document.querySelector("#x-feed").innerText));
+  assert.deepEqual([await pg.evaluate("location.hash"), await pg.isDisabled("#x-res")], [back + "?tab=activity&kind=connection", true]);
+  await pg.selectOption("#x-kind", "");
+  await pg.selectOption("#x-res", "failed");
+  await pg.waitForFunction(() => !/Loading/.test(document.querySelector("#x-feed").innerText));
+  assert.ok((await feed(pg)).every((x) => /Failed|Blocked/.test(x) && !/backup01/.test(x)) && (await feed(pg)).length > 0);
+  await go(pg, "#/activity?kind=run&q=patch");
+  await pg.evaluate("data.left.add('game01.infra.example.com'), redraw()");
+  assert.match(await rest(pg), /Not all of game01\.infra\.example\.com is here: it has more than 50 runs or connections in a day\.$/);
+  assert.equal(await click(pg, "#x-rest a"), "#/agents/game01" + M + "?tab=activity&kind=run&q=patch");
+  assert.equal(await pg.inputValue("#x-kind"), "run");
+  await pg.done();
+});
+// parts makes the server give a list n at a time, and calls counts how often it was asked for more.
+const parts = (pg, path, of, n = 20) => pg.evaluate(([path, of, n]) => {
+  const all = fetch;
+  globalThis.calls = 0;
+  fetch = async (asked, more) => {
+    const u = new URL(asked, "http://x"), before = u.searchParams.get("before");
+    if (!u.pathname.endsWith(path)) return all(asked, more);
+    if (before) calls++;
+    u.searchParams.delete("before");
+    const got = await (await all(u.pathname + u.search, more)).json(), place = (x) => (asked.includes("/schedules/") ? String(x.n) : `${x.started}.1.${x.agent}/${x.run}`), L = got[of], from = before ? L.findIndex((x) => place(x) === before) + 1 : 0;
+    return new Response(JSON.stringify({ ...got, [of]: L.slice(from, from + n), more: L.length > from + n ? place(L[from + n - 1]) : undefined }));
+  };
+}, [path, of, n]);
+const lines = (pg) => pg.locator("a.rr").evaluateAll((L) => L.map((x) => x.innerText.replace(/\s+/g, " ")));
+test("a job's runs go on, and are found by who asked, the schedule, the step and how they ended", async () => {
+  const pg = await open("#/agents"), hash = app + "/jobs/find-updates", all = await pg.evaluate(`api("/agents/app01${M}/runs?job=find-updates").then((x) => x.runs.map((r) => "#" + numberOf(r.run)))`);
+  await parts(pg, "/runs", "runs");
+  await go(pg, hash);
+  const numbers = async () => (await lines(pg)).map((x) => x.split(" ")[0]);
+  assert.deepEqual(await numbers(), all.slice(0, 12));
+  assert.match(await rest(pg), /^Older\s*Back to \w+/);
+  await pg.fill("#x-q", "nobody");
+  assert.match(await pg.innerText("#x-say"), /^The filter looks only at what is loaded, back to \w.*\.$/);
+  await pg.fill("#x-q", "");
+  assert.equal(await pg.innerText("#x-say"), "");
+  for (let n = 0; (await rest(pg)).startsWith("Older") && n < 20; n++) {
+    await pg.click("text=/^Older$/");
+    await pg.waitForFunction((n) => document.querySelectorAll("a.rr").length > n, (await numbers()).length - 1);
+    await pg.waitForFunction(() => !/Loading/.test(document.querySelector("#x-rest").innerText));
+  }
+  assert.ok(all.length > 60);
+  assert.deepEqual([await numbers(), await rest(pg), await pg.evaluate("document.activeElement.innerText")], [all, "That is the end of the list", "That is the end of the list"]);
+  await pg.clock.runFor(60_000);
+  assert.deepEqual((await numbers()).slice(-60), all.slice(-60));
+  await go(pg, app + "/jobs/patch");
+  const said = await pg.evaluate(`api("/agents/app01${M}/runs?job=patch").then((x) => x.runs.map((r) => [runT(r.run).split(" ")[1], r.by, r.result, r.steps.map((s) => s.name)]))`);
+  for (const [typed, is] of [["schedule apps", ([, by]) => /schedule apps/.test(by)], ["reboot pending", ([, , result]) => result === "reboot pending"], ["reboot", ([, , , steps]) => steps.includes("reboot")], ["ann", ([, by]) => /ann/.test(by)]]) {
+    await pg.fill("#x-q", typed);
+    const want = said.filter(is).map((x) => x[0]);
+    assert.deepEqual(await numbers(), want.slice(0, 12), typed);
+  }
+  await pg.done();
+});
+test("Older shows what is here before it asks for more", async () => {
+  const pg = await open("#/agents");
+  await parts(pg, "/runs", "runs", 60);
+  await go(pg, app + "/jobs/find-updates");
+  for (const want of [[36, 0], [60, 0], [84, 1]]) {
+    await pg.evaluate((n) => { while (n--) document.querySelector("[data-act=goon]").click(); }, want[1] + 1); // the last one twice, while it loads
+    await pg.waitForFunction((n) => document.querySelectorAll("a.rr").length === n, want[0]);
+    assert.equal(await pg.evaluate("calls"), want[1]);
+  }
+  await pg.done();
+});
+test("the connection of an agent shows its newest, and leads to all", async () => {
+  const pg = await open("#/agents"), [name, n] = await pg.evaluate(async () => (await Promise.all(D.agents.map(async (a) => [a.name, (await api("/activity?kind=connection&agent=" + a.name)).entries.length]))).sort((a, b) => b[1] - a[1])[0]);
+  assert.ok(n > 8, `${name} has ${n}`);
+  await go(pg, `#/agents/${name}?tab=connection`);
+  assert.equal(await pg.locator(".feed li").count(), 8);
+  assert.match(await pg.innerText(".rest"), /^All of them\s*Back to \w+/);
+  assert.equal(await click(pg, "text=All of them"), `#/agents/${name}?tab=activity&kind=connection`);
+  assert.equal((await feed(pg)).length, n);
+  await pg.done();
+});
+test("a page that was left holds up no other, and Older can be pressed again", async () => {
+  const pg = await open("#/activity"), hold = (what) => pg.evaluate((what) => {
+    globalThis.all ??= fetch;
+    globalThis.held = 0;
+    fetch = (path, o) => (what && path.includes(what) ? new Promise((_, no) => { held++; o.signal.addEventListener("abort", () => no(o.signal.reason)); }) : all(path, o));
+  }, what);
+  await hold("before=");
+  const was = (await feed(pg)).length;
+  await pg.click("text=/^Older$/");
+  await pg.waitForFunction("held");
+  assert.match(await rest(pg), /^Loading…/);
+  await go(pg, "#/schedules");
+  await pg.goBack();
+  await shown(pg, "#/schedules");
+  assert.match(await rest(pg), /^Older\s*Back to/);
+  await hold("");
+  await more(pg);
+  assert.ok((await feed(pg)).length > was);
+  // A page that asks for more than may be asked for at once, and has no answer to any of it.
+  await hold("/config");
+  await pg.evaluate(() => { CONFIGS.clear(); for (const a of D.agents.slice(0, 40)) config(a.name).catch(() => {}); });
+  await pg.waitForFunction("held === 12");
+  await go(pg, "#/schedules");
+  assert.equal(await pg.evaluate("ITS.asking + ITS.wait.length"), 0);
+  await pg.done();
+});
+test("a job that isn't there says so, also with a choice, and a schedule that nobody changed lately does", async () => {
+  const pg = await open("#/agents");
+  await pg.evaluate((to) => { location.hash = to; }, app + "/jobs/nosuch?result=failed");
+  await pg.waitForFunction(() => cur.failed && /has no job nosuch, and no runs of it/.test(document.querySelector("main").innerText));
+  await pg.context().close();
+  const other = await open("#/schedules");
+  await other.evaluate(() => { const all = fetch; fetch = (path, o) => (path.endsWith("/schedules/changes") ? new Response(JSON.stringify({ time_zone: "UTC", changes: [{ revision: 9, at: Date.now() - 864e5, by: "ann", reason: "", what: ["added other: patch on x"] }], more: `${Date.now() - 864e5}.2.9` })) : all(path, o)); });
+  await go(other, "#/schedules/apps");
+  assert.equal((await other.innerText("#x-hi")).trim(), `None since ${await other.evaluate("at(Date.now() - 864e5)")}.`);
+  await other.done();
+});
+test("confirming with a second factor leads back to the page with its choices", async () => {
+  const pg = await open(back + "/jobs/patch");
+  await pg.selectOption("#x-res", "failed");
+  const [to] = await Promise.all([pg.waitForRequest(/sign-in/), pg.evaluate("ASK = { act: 'run', args: [] }, confirmed('a try')")]);
+  assert.equal(new URL(to.url()).searchParams.get("to"), back.slice(1) + "/jobs/patch?result=failed");
+  await pg.context().close();
+});
+test("a job's choices are the server's, and its address opens the same page", async () => {
+  const pg = await open(back + "/jobs/patch");
+  await pg.selectOption("#x-res", "failed");
+  await pg.waitForFunction(() => !/Loading/.test(document.querySelector("#x-rl").innerText));
+  const bad = await lines(pg);
+  assert.ok(bad.length > 0 && bad.every((x) => /Failed|Blocked/.test(x)), bad.join("\n"));
+  await pg.fill("#x-q", "post-check");
+  const hash = await pg.evaluate("location.hash"), other = await open(hash);
+  assert.equal(hash, back + "/jobs/patch?result=failed&q=post-check");
+  assert.deepEqual([await lines(other), await other.inputValue("#x-res"), await other.inputValue("#x-q")], [await lines(pg), "failed", "post-check"]);
+  await other.fill("#x-to", "2026-01-01");
+  await other.waitForFunction(() => /Nothing matches/.test(document.querySelector("#x-rl").innerText));
+  await other.evaluate("signIn(true)"); // the session ended: signing in leads back to the same
+  assert.equal(new URL(await other.locator("a.key").getAttribute("href"), "http://x").searchParams.get("to"), back.slice(1) + "/jobs/patch?result=failed&q=post-check&to=2026-01-01");
+  await other.context().close();
+  await pg.done();
+});
+test("a schedule's runs go on beside its agents' names, and Back is as far", async () => {
+  const pg = await open("#/schedules"), [name, all] = await pg.evaluate(async () => { const L = await Promise.all(D.doc.map(async (s) => [s.name, (await srunsOf(s.name)).map((r) => "#" + r.n)])); return L.sort((a, b) => b[1].length - a[1].length)[0]; });
+  assert.ok(all.length > 40, name + " has " + all.length);
+  await parts(pg, "/runs", "runs");
+  await go(pg, "#/schedules/" + name);
+  const heads = () => pg.locator("#x-mx th a").evaluateAll((L) => L.map((x) => x.firstChild.data)), left = () => pg.locator("#x-mx tbody td").first().evaluate((x) => x.getBoundingClientRect().x), was = await left();
+  assert.deepEqual(await heads(), all.slice(0, 12));
+  for (const n of [24, 36]) {
+    await pg.click("#x-more >> text=/^Older$/");
+    await pg.waitForFunction((n) => document.querySelectorAll("#x-mx th a").length === n, n);
+    assert.equal(await pg.evaluate("at(cur.lists.sruns.all[cur.lists.sruns.shown - 1].started)"), (await pg.innerText("#x-more small")).replace("Back to ", ""));
+  }
+  assert.deepEqual(await heads(), all.slice(0, 36));
+  const x = await pg.evaluate("$('x-tw').scrollLeft");
+  assert.ok(x > 400 && (await left()) === was, `${x}: the newest are out of sight, and the names aren't`);
+  await pg.clock.runFor(30_000);
+  assert.deepEqual([await pg.evaluate("$('x-tw').scrollLeft"), (await heads()).length], [x, 36]);
+  const there = await click(pg, pg.locator("#x-mx tbody tr").first().locator("td a").last());
+  await pg.goBack();
+  await shown(pg, there);
+  assert.deepEqual([await pg.evaluate("$('x-tw').scrollLeft"), (await heads()).length], [x, 36]);
+  await pg.done();
+});
+test("the changes of the schedules go on, and those of one", async () => {
+  const pg = await open("#/schedules"), before = await pg.locator("#x-hi li").count();
+  assert.match(await rest(pg), before < 8 ? /^That is the end of the list$/ : /^Older/);
+  await pg.evaluate(async () => {
+    const all = D.doc;
+    for (let i = 0; i < 20; i++) await send("PUT", "/schedules", { revision: (await api("/schedules")).revision, reason: "try " + i, schedules: i % 2 ? all : all.filter((x) => x.name !== (i % 4 ? "apps" : "worker")) });
+    await look(cur);
+  });
+  const says = () => pg.locator("#x-hi li").evaluateAll((L) => L.map((x) => (/try \d+/.exec(x.innerText) || [""])[0]));
+  assert.deepEqual(await says(), Array.from({ length: 8 }, (_, i) => "try " + (19 - i)));
+  await pg.click("text=/^Older$/");
+  assert.deepEqual((await says()).slice(0, 20), Array.from({ length: 20 }, (_, i) => "try " + (19 - i)));
+  assert.equal(await rest(pg), "That is the end of the list");
+  await go(pg, "#/schedules/apps");
+  assert.equal((await says()).length, 8);
+  await pg.click("#x-rest >> text=/^Older$/");
+  assert.deepEqual((await says()).slice(0, 10), Array.from({ length: 10 }, (_, i) => "try " + (19 - (i >> 1) * 4 - (i % 2))));
+  await pg.done();
+});
+test("with many agents, a choice shows only those that didn't pass", async () => {
+  const pg = await open("#/schedules/worker");
+  assert.equal(await pg.locator("#x-only").count(), 0); // it has few
+  await pg.evaluate(() => { // and now 60 more, of which two failed and one was skipped, as if it was larger
+    const all = fetch, grow = (r) => r.agents.push(...Array.from({ length: 60 }, (_, i) => ({ agent: `m${i}.example.com`, state: globalThis.fine ? "succeeded" : i === 7 || i === 30 ? "failed" : i === 50 ? "skipped" : i === 40 ? "running" : i === 41 ? "waiting" : "succeeded", started: r.started, ended: r.started + 60e3 })));
+    fetch = async (path, more) => {
+      const r = await all(path, more);
+      if (!/\/schedules\/worker\/runs/.test(path)) return r;
+      const got = await r.json();
+      for (const x of "run" in got ? [got.run] : got.runs) grow(x);
+      return new Response(JSON.stringify(got));
+    };
+  });
+  await pg.evaluate("look(cur)");
+  const names = (what) => pg.locator(what).evaluateAll((L) => L.map((x) => x.innerText.split(/[.\s]/)[0])), n = (await names("#x-mx tbody tr")).length;
+  assert.ok(n > 60 && (await pg.innerText("#x-only")).startsWith(`All ${n} agents`));
+  await pg.selectOption("#x-only", "not-passed");
+  const some = await names("#x-mx tbody tr");
+  assert.deepEqual(some.filter((x) => /^m\d/.test(x)), ["m7", "m30", "m50"]);
+  assert.ok(some.length < 12, some.join());
+  assert.equal(await pg.evaluate("location.hash"), "#/schedules/worker?only=not-passed");
+  assert.deepEqual(await pg.locator("#x-mx a").evaluateAll((L) => L.map((x) => x.hash).filter((x) => /schedules/.test(x) && !/[?&]only=not-passed$/.test(x))), []);
+  await go(pg, "#/schedules/worker/runs/11?only=not-passed");
+  const ln = await names(".ln"), head = await pg.innerText("#x-m"), log = await pg.innerText("#x-log");
+  assert.deepEqual(ln.filter((x) => /^m\d/.test(x)), ["m7", "m30", "m50"]);
+  assert.match(log, /on \d\d agents/);
+  assert.ok(/m30/.test(log) && !/m31/.test(log), "the log has the others too");
+  await pg.selectOption("#x-only", "");
+  await pg.waitForFunction(() => document.querySelectorAll(".ln").length > 60);
+  assert.deepEqual([await pg.innerText("#x-m"), /m31/.test(await pg.innerText("#x-log"))], [head, true]);
+  await pg.evaluate(() => { // and where all passed
+    const all = fetch;
+    fetch = async (path, o) => { const r = await all(path, o); if (!/\/schedules\/worker\/runs$/.test(path)) return r; const got = await r.json(); for (const x of got.runs) for (const t of x.agents) t.state = "succeeded"; return new Response(JSON.stringify(got)); };
+  });
+  await go(pg, "#/schedules/worker?only=not-passed");
+  assert.match(await pg.innerText("#x-mx tbody"), /^In these \d+ runs, each that ended has passed\.$/);
+  await pg.evaluate(() => { const all = fetch; fetch = async (path, o) => { const r = await all(path, o); if (!/\/schedules\/apps\/runs\/12$/.test(path)) return r; const got = await r.json(); for (const t of got.run.agents) t.state = globalThis.state; return new Response(JSON.stringify(got)); }; });
+  for (const [state, says] of [["waiting", "None has ended yet."], ["succeeded", "Each that ended has passed."]]) {
+    await pg.evaluate((x) => { globalThis.state = x; }, state);
+    await go(pg, "#/schedules/apps/runs/12?only=not-passed");
+    assert.equal(await pg.innerText("#x-ls"), says);
+    await go(pg, "#/schedules");
+  }
+  await pg.done();
+});
+test("in a schedule's runs that scroll, what has the focus isn't behind the names", async () => {
+  const pg = await open("#/schedules/find-updates");
+  while (await pg.locator("#x-more button").count()) { const n = await pg.locator("#x-mh a").count(); await pg.click("#x-more button"); await pg.waitForFunction((n) => document.querySelectorAll("#x-mh a").length > n, n); if (n > 24) break; }
+  const n = await pg.locator("#x-mh a").count();
+  assert.ok(n >= 36, String(n));
+  await pg.locator("#x-mb tr").first().locator("a").last().focus();
+  const hidden = [];
+  for (let i = 0; i < n - 1; i++) {
+    await pg.keyboard.press("Shift+Tab");
+    const [from, names] = await pg.evaluate(() => [document.activeElement.getBoundingClientRect().left, document.querySelector("#x-mb td").getBoundingClientRect().right]);
+    if (from < names) hidden.push([i, from, names]);
+  }
+  assert.deepEqual(hidden, []);
+  await pg.done();
+});
+test("the focus stays where it was: on a tab, and at the end of a group's past runs", async () => {
+  const pg = await open("#/agents"), on = () => pg.evaluate("document.activeElement.innerText");
+  await go(pg, media);
+  await pg.locator(".tabs a", { hasText: "Activity" }).focus();
+  await pg.keyboard.press("Enter");
+  await shown(pg, media);
+  assert.equal(await on(), "Activity");
+  await go(pg, "#/groups/worker");
+  while (await pg.locator("#x-more button").count()) { await pg.focus("#x-more button"); await pg.keyboard.press("Enter"); }
+  assert.equal(await on(), "That is the end of the list");
+  await pg.done();
+});
+test("a page that couldn't be shown is shown once it can", async () => {
+  const pg = await open("#/agents");
+  await pg.evaluate(() => { const all = fetch; globalThis.down = true; fetch = async (path, o) => (down && /\/activity/.test(path) ? new Response(JSON.stringify({ error: "it is busy" }), { status: 503 }) : all(path, o)); });
+  await pg.evaluate(`location.hash = "#/activity"`);
+  await pg.locator("h1", { hasText: "Can't show this" }).waitFor();
+  assert.match(await pg.innerText("main"), /it is busy/);
+  await pg.clock.runFor(20_000);
+  await pg.locator("h1", { hasText: "Can't show this" }).waitFor();
+  await pg.evaluate("down = false");
+  await pg.clock.runFor(20_000);
+  await pg.locator("#x-feed li").first().waitFor();
+  await pg.done();
+});
+test("a job's runs say why they aren't there, and a schedule's changes go by its own", async () => {
+  const pg = await open("#/agents");
+  await go(pg, app + "/jobs/patch");
+  await pg.evaluate(() => {
+    const all = fetch;
+    globalThis.down = true;
+    fetch = async (path, o) => {
+      if (down && /\/runs\?.*result=/.test(path)) return new Response(JSON.stringify({ error: "it is busy" }), { status: 503 });
+      const r = await all(path, o);
+      if (!/\/schedules\/changes/.test(path)) return r;
+      const { changes } = await r.json(), own = changes.filter((c) => c.what.some((w) => w.split(" ")[1] === "apps:")).slice(0, 1);
+      return new Response(JSON.stringify({ changes: [...own, ...Array.from({ length: 30 }, (_, i) => ({ revision: 900 - i, at: Date.now() - i * 1000, by: "ann", reason: "x", what: ["added other"] }))] }));
+    };
+  });
+  await pg.selectOption("#x-res", "failed");
+  await pg.waitForFunction(() => document.querySelector("#x-rl").innerText === "Not loaded: it is busy");
+  await go(pg, "#/schedules/apps");
+  assert.equal(await pg.innerText("#x-rest"), "That is the end of the list");
+  await go(pg, "#/schedules/apps/runs/11"); // that a step reboots is in the config of its agent
+  assert.match(await pg.innerText("#x-lg"), /^reboot/);
+  await pg.done();
+});
+test("an agent's Activity says that it has no turn that was skipped", async () => {
+  const pg = await open(media + "?tab=activity"), says = () => pg.innerText("#x-rest");
+  assert.match(await says(), /A turn that a schedule skipped isn't here\. It is on the schedule's page\./);
+  await pg.selectOption("#x-kind", "person");
+  await pg.waitForFunction(() => !/skipped/.test(document.querySelector("#x-rest").innerText));
+  await go(pg, "#/activity");
+  assert.doesNotMatch(await says(), /skipped/);
+  await pg.done();
+});
+test("the order of the agents is in the address, also the other way round, and Show all keeps it", async () => {
+  const pg = await open("#/agents"), names = (pg) => pg.locator("#x-b tr").evaluateAll((L) => L.map((x) => x.dataset.h));
+  let was = await names(pg);
+  for (const [down, hash] of [["0", "#/agents?sort=ended"], ["1", "#/agents?sort=-ended"]]) {
+    await pg.click("#th-ended button");
+    await pg.click(`#x-menu [data-down="${down}"]`);
+    assert.equal(await pg.evaluate("location.hash"), hash);
+    const other = await open(hash);
+    assert.deepEqual(await names(other), await names(pg));
+    assert.notDeepEqual(await names(pg), was);
+    was = await names(pg);
+    await other.done();
+  }
+  const all = await names(pg);
+  await pg.fill("#x-q", "app");
+  await pg.click("text=Show all");
+  assert.deepEqual([await names(pg), await pg.evaluate("location.hash")], [all, "#/agents?sort=-ended"]);
+  await click(pg, "#x-sum a >> nth=-1");
+  assert.match(await pg.evaluate("location.hash"), /sort=-ended/);
+  await pg.click("#th-name button");
+  await pg.click('#x-menu [data-down="0"]');
+  assert.doesNotMatch(await pg.evaluate("location.hash"), /sort/);
+  await pg.done();
+});
+test("what one does shows at once, also after a choice", async () => {
+  const pg = await open(media + "?tab=activity");
+  await pg.selectOption("#x-kind", "person");
+  await pg.waitForFunction(() => !/Loading|find-updates/.test(document.querySelector("#x-feed").innerText));
+  await pg.locator("#x-acts button", { hasText: "Pause" }).click();
+  await pg.fill("#m-reason", "a new disk");
+  await pg.click("#m-ok");
+  await pg.locator("#x-feed li", { hasText: "a new disk" }).waitFor();
+  await pg.done();
+});
+test("a group's page has its past runs whatever else its members do, and says since when it has all", async () => {
+  const pg = await open("#/groups/worker"), end = async () => {
+    while (await pg.locator("#x-more button").count()) await pg.click("#x-more button");
+    return [await pg.innerText("#x-more"), await pg.locator("#x-rd > *").evaluateAll((L) => L.map((x) => x.innerText))];
+  };
+  assert.equal((await pg.evaluate(`api("/agents/wrk01${M}/runs?each=50").then((x) => x.runs.filter((r) => r.job === "find-updates").length)`)), 50); // it has more of these, which need no lease
+  const [all, runs] = await end();
+  assert.deepEqual([all, await pg.textContent("#x-kn")], ["That is the end of the list", "The latest 40 times."]);
+  assert.ok(runs.length > 12);
+  // One member has had 50 runs of the job by itself in the last hours, that didn't need to do anything.
+  await pg.evaluate((M) => {
+    const all = fetch;
+    globalThis.none = false;
+    fetch = async (path, o) => {
+      const r = await all(path, o), many = path.includes(`/agents/wrk01${M}/runs?each=`);
+      if (!many && !(none && /each=|schedules\/\w+\/runs/.test(path))) return r;
+      const got = await r.json();
+      if (none) got.runs = got.runs.filter((x) => !x.ended).concat(/schedules/.test(path) ? { ...got.runs.at(-1), agents: [] } : []);
+      else for (let i = 0; i < 50; i++) got.runs.push({ agent: "wrk01" + M, run: `patch-${900 - i}`, job: "patch", started: Date.now() - (i + 1) * 36e5, ended: Date.now() - (i + 1) * 36e5 + 6e4, result: "nothing to do", text: "nothing to do after 1m0s", by: "ann" });
+      if (/schedules/.test(path)) got.more = "2";
+      return new Response(JSON.stringify(got));
+    };
+  }, M);
+  await pg.evaluate("look(cur)");
+  const [some, more] = await end(), since = await pg.evaluate("at(Date.now() - 50 * 36e5)");
+  assert.equal(some, `Complete since ${since}. What is older and not here is on the pages of its members and schedules.`);
+  assert.deepEqual(more.filter((x) => !/ann/.test(x)), runs, "a schedule's runs are all there");
+  assert.equal(more.length, runs.length + 50);
+  assert.equal(await pg.textContent("#x-kn"), `The latest 40 times, complete since ${since}.`);
+  await pg.evaluate("none = true, look(cur)");
+  await pg.waitForFunction(() => /^None since /.test(document.querySelector("#x-rd").innerText));
+  await pg.done();
+});
+test("a group's lists count only what they show, and end with since when they have all", async () => {
+  const pg = await open("#/groups/worker"), look = async (mode) => {
+    await pg.evaluate((m) => { globalThis.mode = m; return look(cur); }, mode);
+    while (await pg.locator("#x-more button").count()) await pg.click("#x-more button");
+    return [await pg.innerText("#x-more"), await pg.locator("#x-kn").evaluate((e) => (e.hidden ? "no line" : e.textContent)), await pg.locator("#x-kl tr").count()];
+  };
+  await pg.evaluate((M) => {
+    const all = fetch, DAY = 864e5;
+    // 50 nights of a job, that needed the lease in one of 25.
+    const nights = (agent, job, ever = true) => Array.from({ length: 50 }, (_, i) => {
+      const started = Date.now() - (i + 1) * DAY, took = i % 25 || !ever ? {} : { lease_taken: started + 1e4, lease_over: started + 5e4 };
+      return { agent, run: `${job}-${900 - i}`, job, started, ended: started + 6e4, result: i % 25 ? "nothing to do" : "succeeded", text: "x", by: "ann", ...took };
+    });
+    fetch = async (path, o) => {
+      const r = await all(path, o), agent = /agents\/([^/]+)\/runs\?each=/.exec(path)?.[1], schedule = /schedules\/([^/]+)\/runs$/.exec(path)?.[1];
+      if (!globalThis.mode || !(agent || schedule)) return r;
+      const got = await r.json();
+      if (mode === "often" && schedule === "find-updates") got.more = "2"; // it needs no lease, and isn't here
+      if (mode !== "often" && schedule) got.runs = [];
+      if (mode === "few" && agent) got.runs = nights(agent, "patch");
+      if (mode === "renamed" && agent) got.runs = agent === "wrk01" + M ? nights(agent, "update-os") : [];
+      if (mode === "unknown" && agent) got.runs = agent === "wrk01" + M ? nights(agent, "update-os", false) : [];
+      if (mode === "before" && agent) got.runs = agent === "wrk01" + M ? nights(agent, "find-updates") : []; // it needs no lease now
+      if (mode === "never" && agent) got.runs = agent === "wrk01" + M ? nights(agent, "find-updates", false) : [];
+      return new Response(JSON.stringify(got));
+    };
+  }, M);
+  const whole = await look(""), since = await pg.evaluate("at(Date.now() - 50 * 864e5)");
+  assert.equal(whole[0], "That is the end of the list");
+  assert.deepEqual(await look("often"), whole);
+  const members = await pg.evaluate(`D.groups.find((g) => g.name === "worker").members.length`);
+  assert.deepEqual(await look("few"), [`Complete since ${since}. What is older and not here is on the pages of its members and schedules.`, `Complete since ${since}.`, members * 4]);
+  assert.deepEqual((await look("renamed")).slice(1), [`Complete since ${since}.`, 4], "of a job that no config has now");
+  assert.deepEqual((await look("unknown")).slice(1), [`Complete since ${since}.`, 1], "of one that may have needed the lease"); // the line says that there are none
+  assert.deepEqual((await look("before")).slice(1), [`Complete since ${since}.`, 4], "of one that needed the lease then");
+  assert.deepEqual((await look("never")).slice(1), ["no line", 1]);
+  await pg.done();
+});
+test("what a person asked for goes on when they leave the page", async () => {
+  const pg = await open("#/schedules/apps/edit");
+  await pg.evaluate(() => { // the server takes its time, once
+    const all = fetch;
+    globalThis.slow = null;
+    fetch = async (path, o) => {
+      if (globalThis.wait && path.endsWith("/schedules")) { wait = false; await new Promise((go) => (slow = go)); o?.signal?.throwIfAborted(); }
+      return all(path, o);
+    };
+  });
+  await pg.click('[data-act="sremove"]');
+  await pg.fill("#m-reason", "not needed");
+  await pg.evaluate("wait = true");
+  await pg.click("#m-ok");
+  await pg.waitForFunction("slow");
+  await pg.keyboard.press("Escape");
+  await pg.evaluate(`location.hash = "#/agents"`);
+  await pg.locator("h1", { hasText: "Agents" }).waitFor();
+  await pg.evaluate("slow()");
+  await pg.waitForFunction(() => /Deleted/.test(document.querySelector("#toast").textContent));
+  assert.equal(await pg.evaluate(`api("/schedules").then((x) => x.schedules.some((s) => s.name === "apps"))`), false);
+  // And the search, which stays open over the page.
+  await pg.evaluate(() => {
+    const all = fetch;
+    Object.assign(globalThis, { held: [], hold: true, ended: [] });
+    fetch = async (path, o) => { if (hold) await new Promise((go, no) => { held.push([path, go]); o?.signal?.addEventListener("abort", () => { ended.push(path); no(o.signal.reason); }); }); return all(path, o); };
+    FACTS.at = 0;
+    CONFIGS.clear();
+  });
+  await pg.keyboard.press("/");
+  await pg.fill("#pal-q", "patch");
+  await pg.waitForFunction(() => ["/runs", "/facts", "/config"].every((x) => held.some(([path]) => path.endsWith(x))));
+  await pg.evaluate(`hold = false, location.hash = "#/groups"`);
+  await pg.locator("h1", { hasText: "Groups" }).waitFor();
+  await pg.evaluate("held.forEach(([, go]) => go())");
+  await pg.clock.runFor(2000);
+  assert.doesNotMatch(await pg.innerText("#pal-n"), /weren't searched/);
+  assert.deepEqual((await pg.evaluate("ended")).filter((x) => /\/(runs|facts|config)$/.test(x)), []);
   await pg.done();
 });
 test("the search finds a run by its number, however old it is", async () => {
@@ -600,7 +1047,7 @@ async function returns(pg, row, now) {
 }
 test("back has the same runs, as far down", async () => {
   const pg = await open(app + "/jobs/find-updates");
-  await pg.click("text=Older runs");
+  await pg.click("text=/^Older$/");
   await returns(pg, pg.locator("a.rr").nth(19), "[scrollY, document.querySelectorAll('a.rr').length]");
 });
 test("back has the same filter in Activity, as far down", async () => {
