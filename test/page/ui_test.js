@@ -684,8 +684,8 @@ test("a job's runs say why they aren't there, and a schedule's changes go by its
   await pg.waitForFunction(() => document.querySelector("#x-rl").innerText === "Not loaded: it is busy");
   await go(pg, "#/schedules/apps");
   assert.equal(await pg.innerText("#x-rest"), "That is the end of the list");
-  await go(pg, "#/schedules/apps/runs/11"); // that a step reboots is in the config of its agent
-  assert.match(await pg.innerText("#x-lg"), /^reboot/);
+  await go(pg, "#/schedules/apps/runs/9"); // that a step reboots is in the config of its agent
+  assert.match(await pg.innerText("#x-lg"), /reboot/);
   await pg.done();
 });
 test("an agent's Activity says that it has no turn that was skipped", async () => {
@@ -1003,6 +1003,48 @@ test("what comes while somebody reads in Activity waits, and pushes nothing away
   assert.equal(await button.count(), 0);
   await pg.done();
 });
+test("what somebody reads in Activity stays when others come between, when the list loses its end, and when they come back", async () => {
+  const pg = await open("#/activity"), rows = () => pg.locator("#x-feed li").allInnerTexts(), button = pg.locator("#x-new button");
+  await pg.evaluate(() => { // the server gives the last 200, whatever comes
+    const all = fetch;
+    globalThis.came = [];
+    fetch = async (path, o) => {
+      const r = await all(path, o);
+      if (!path.includes("/activity") || path.includes("before=")) return r;
+      const got = await r.json(), entries = [...came, ...got.entries].sort((a, b) => b.at - a.at).slice(0, 200);
+      return new Response(JSON.stringify({ ...got, entries, more: came.length ? String(entries.at(-1).at) : got.more }));
+    };
+  });
+  const come = (n, back) => pg.evaluate(async ([n, back]) => { const at = LONG.activity.when(cur.lists.activity.top.list[3]); for (; n; n--) came.push({ at: back ? at - n : Date.now() + came.length, kind: "connection", agent: D.agents[0].name, text: "comes " + came.length }); await look(cur); }, [n, back]);
+  await pg.evaluate("scrollTo(0, 9000)");
+  const was = await rows(), end = await pg.innerText("#x-rest"), y = await pg.evaluate("scrollY");
+  assert.equal(was.length, 200);
+  await come(5, true); // an agent that was cut off tells late
+  assert.match(await button.innerText(), /^Show ([5-9]|1\d) new$/);
+  assert.deepEqual([await rows(), await pg.evaluate("scrollY")], [was, y]);
+  await come(300);
+  assert.match(await button.innerText(), /^Show 200 new$/);
+  assert.deepEqual([await pg.innerText("#x-rest"), await pg.evaluate("scrollY")], [end, y]);
+  assert.deepEqual(await rows(), was);
+  const from = pg.locator("#x-feed li a[href*='/runs/']").last();
+  await from.scrollIntoViewIfNeeded();
+  const left = await pg.evaluate("scrollY");
+  await click(pg, from);
+  await pg.goBack();
+  await shown(pg);
+  assert.equal(await pg.evaluate("scrollY"), left);
+  assert.deepEqual(await rows(), was);
+  assert.match(await button.innerText(), /^Show \d+ new$/);
+  await pg.evaluate("came.length = 0; look(cur)");
+  await pg.locator("#x-rest button").click(); // what Older adds is below
+  await pg.waitForFunction(() => document.querySelectorAll("#x-feed li").length > 300);
+  assert.deepEqual((await rows()).slice(0, 200), was);
+  await come(1);
+  await button.click(); // it still does what it says after Back
+  await pg.waitForFunction(() => scrollY === 0 && /comes/.test(document.querySelector("#x-feed li").innerText));
+  assert.equal(await button.count(), 0);
+  await pg.done();
+});
 test("the schedules are in the order in which somebody looks for them", async () => {
   const pg = await open("#/schedules"), names = () => pg.locator("#x-b td:first-child").allInnerTexts();
   const was = await names(), at = (k) => pg.locator(`#x-b tr:has(b:text-is("${k}"))`);
@@ -1028,8 +1070,20 @@ test("what blocked an agent is on its page, with the check's last words and the 
   await step("post-check")(pg);
   await go(pg, back + "/jobs/patch");
   assert.equal(await note.locator("pre").count(), 1);
+  // Not of a command of another step, which passed, and not for good while the run's end isn't there.
+  assert.deepEqual(await pg.evaluate(async (a) => {
+    const all = fetch, of = async (...step) => { SAID.clear(); return [(await saidIn(a, "patch-10", ...step)).length, SAID.size]; }, got = [await of("post-check"), await of("reboot"), await of()];
+    fetch = async (path, o) => { const r = await all(path, o); return new Response((await r.text()).split("\n").filter((l) => !l.includes('"result":')).join("\n")); };
+    got.push(await of("post-check"));
+    fetch = all;
+    return got;
+  }, "backup01" + M), [[1, 1], [0, 1], [0, 1], [1, 0]]);
   await go(pg, "#/schedules/apps/runs/11");
   assert.match(await pg.innerText(".ln .why pre"), /^Failed to create\/acquire the lock/);
+  assert.deepEqual([(await pg.innerText("#x-ls")).match(/reboot (not needed|skipped)/g).sort(), await pg.innerText("#x-lg")], [[...Array(4).fill("reboot not needed"), "reboot skipped"], ""]); // none is drawn, so the legend has none
+  assert.match(await pg.innerText("#x-log"), /reboot wasn't needed/);
+  await go(pg, "#/schedules/apps");
+  assert.match(await pg.innerText("#x-d"), /Running\s+for \d+s\s+next Wed 30 Dec 02:00$/);
   await go(pg, back + "?tab=connection");
   assert.match(await pg.innerText("main dl"), /Connected\s+for \d+h/);
   await go(pg, "#/agents/chat01" + M);
@@ -1051,6 +1105,9 @@ test("the server's page leads to the agents of each version, and a column says w
   const pg = await open("#/server");
   await pg.evaluate(() => { D.agents[3].version = "10.1.0"; D.agents[4].version = "0.0.9"; redraw(); });
   assert.match(await pg.innerText("#x-sv"), /Agents' versions\s+0\.1\.0 on 24, 0\.0\.9 on 1, 10\.1\.0 on 1/);
+  await pg.evaluate(() => { D.agents[4].version = "c7d4ac3"; redraw(); }); // a build's version is its commit
+  const link = pg.locator("#x-sv a", { hasText: "c7d4ac3" });
+  assert.equal(await link.getAttribute("href"), "#/agents?q=version%20c7d4ac3");
   await pg.locator("#x-sv a", { hasText: /^0\.1\.0$/ }).click();
   await pg.waitForFunction(() => cur.page === "agents" && cur.ready);
   await pg.evaluate(() => { D.agents[3].version = "10.1.0"; D.agents[4].version = "0.0.9"; redraw(); });
@@ -1072,6 +1129,26 @@ test("the ways back and the steps are easy to hit and to read", async () => {
   assert.ok(changed !== page && Math.max(r, g, b) - Math.min(r, g, b) < 6 && weight === "700", `${changed} on ${page}, ${weight}`); // grey: green says that something succeeded
   await pg.done();
 });
+test("the row that somebody chose in the search stays the chosen one, and no other", async () => {
+  const pg = await open("#/agents"), on = async () => (await pg.innerText("#pal-r a.on")).split("\n")[0];
+  const more = (of, name) => pg.evaluate(([of, name]) => { const a = agentOf(of); CONFIGS.set(name, CONFIGS.get(of)); D.agents.unshift({ ...a, name }); palDraw(); }, [of + M, name + M]);
+  await pg.keyboard.press("/");
+  await pg.fill("#pal-q", "ceph01");
+  assert.match(await on(), /^ceph01/);
+  await more("ceph01", "a-ceph01"); // nobody has chosen one yet
+  await more("ceph01", "ceph011");
+  assert.match(await on(), /^ceph011/);
+  await pg.keyboard.press("ArrowDown");
+  await pg.keyboard.press("ArrowUp"); // the first one, by hand
+  await more("ceph01", "ceph012");
+  assert.match(await on(), /^ceph011/);
+  await pg.fill("#pal-q", "patch wrk05"); // the way to the job, and to run it, have one address
+  await pg.clock.runFor(2000);
+  while (!(await on()).startsWith("Run patch")) await pg.keyboard.press("ArrowDown");
+  await more("wrk05", "wrk051");
+  assert.match(await on(), /^Run patch on wrk05\./);
+  await pg.done();
+});
 test("the search says how much of what it found it shows, and what it didn't search", async () => {
   const pg = await open("#/agents"), found = () => pg.innerText("#pal-r"), notes = () => pg.innerText("#pal-n"), type = async (q) => { await pg.fill("#pal-q", q); await pg.clock.runFor(2000); };
   await pg.evaluate(() => { // the server gives them 20 at a time, and busy makes it give none
@@ -1086,6 +1163,8 @@ test("the search says how much of what it found it shows, and what it didn't sea
     };
   });
   await pg.keyboard.press("/");
+  assert.equal(await notes(), "Words that a script printed are found too, in the output of the runs");
+  assert.match(await found(), /reboot\.required=1/); // the one worth looking for
   await type("find-updates");
   assert.match(await found(), /Runs, newest first \(6 of \d+, add a number such as #55\)/i);
   assert.match(await notes(), /^Runs searched back to \w+ .*\. A number such as #55 finds older ones$/m);

@@ -548,7 +548,11 @@ func (c *client) agents(stdout io.Writer) error {
 			also("blocked", "blocked", rest)
 		}
 		if r := a.Reboot; r != nil {
-			also("reboot pending", "reboot pending", "for step "+r.Step+" of "+r.Run+since(r.Since))
+			rest := "for step " + r.Step + " of " + r.Run + since(r.Since)
+			if r.Window != "" {
+				rest += ", may reboot " + r.Window
+			}
+			also("reboot pending", "reboot pending", rest)
 		}
 		if e := a.Expires; e != nil && a.Status == "certificate expires" {
 			state += ": " + certWord[e.Use] + " on " + stamp(e.Until)

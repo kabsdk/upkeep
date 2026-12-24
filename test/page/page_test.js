@@ -36,7 +36,7 @@ function page(fetch) {
     fetch, getComputedStyle: () => ({ paddingLeft: "0", paddingRight: "0" }), console, AbortController, Intl, URLSearchParams, TextEncoder, Error, localStorage: none, sessionStorage: none, scrollTo() {},
     AbortSignal: { timeout: (ms) => { limits.push(ms); const c = new AbortController(); setImmediate(() => c.abort(new DOMException("late", "TimeoutError"))); return c.signal; }, any: (L) => AbortSignal.any(L) } });
   const src = fs.readFileSync(__dirname + "/../../internal/server/page/page.js", "utf8").replace(/\nstart\(\);\s*$/, "\n");
-  vm.runInContext(src + "\nglobalThis.P = { SHAPES, stepperH, config, some, whenNext, DO, matching, words, wholeHint, FACTS, nowCard, pastH, runDraw, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, lastH, COLS, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
+  vm.runInContext(src + "\nglobalThis.P = { SHAPES, stepperH, config, some, whenNext, DO, matching, words, wholeHint, FACTS, nowCard, pastH, runDraw, pastScale, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, lastH, COLS, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
   return { ...ctx.P, ids, limits };
 }
 const a = { name: "a.example.com", status: "online", connected: true }, t = 1.7e12;
@@ -396,12 +396,20 @@ test("bars of one list have one scale, and say from where on they haven't", () =
   assert.equal(two.px[0], two.px[1]);
 });
 
+test("a run that was lost counts until then, and not until today", () => {
+  const P = page(), now = Date.now(), x = { r: { settings: {} }, turns: [{ agent: "a", run: "patch-1", state: "lost", started: now - 9e8, ended: now - 9e8 + 60_000 }] };
+  P.setD({ ...known, agents: [a] });
+  for (const known of [[], [["a/patch-1", { agent: "a", run: "patch-1", started: now - 9e8 }]]]) assert.equal(P.pastScale(x, new Map(known)).work, 60_000);
+});
+
 test("version and a number find the agents that have that one", () => {
-  const P = page(), L = ["0.1.0", "10.1.0", "0.1.0-rc.1", undefined, "0.1.0"].map((version, i) => ({ name: `m${i}.example.com`, status: "online", connected: true, version }));
+  const P = page(), L = ["0.1.0", "10.1.0", "0.1.0-RC.1", undefined, "0.1.0", "c7d4ac3"].map((version, i) => ({ name: `m${i}.example.com`, status: "online", connected: true, version }));
   P.setD({ ...known, agents: L });
   const found = (typed) => P.matching(P.versions(P.words(typed)), () => {}).map(([x]) => x.name[1]).join("");
-  for (const [typed, want] of [["version 0.1.0", "04"], ["Version 10.1.0", "1"], ["version 0.1.0-rc.1", "2"], ["version unknown", "3"], ["m4 version 0.1.0", "4"], ["version 0.1.0 m4", "4"], ["version 9", ""], ["version", ""]]) assert.equal(found(typed), want, typed);
-  assert.equal(P.wholeHint(P.versions(["version", "9"])), " The versions are 0.1.0, 0.1.0-rc.1, 10.1.0 and unknown.");
+  for (const [typed, want] of [["version 0.1.0", "04"], ["Version 10.1.0", "1"], ["version 0.1.0-rc.1", "2"], ["version unknown", "3"], ["m4 version 0.1.0", "4"], ["version 0.1.0 m4", "4"], ["version C7D4ac3", "5"], ["version 9", ""], ["version", ""]]) assert.equal(found(typed), want, typed);
+  assert.equal(P.wholeHint(["version", "9"]), " The versions are 0.1.0, 0.1.0-RC.1, 10.1.0, c7d4ac3 and unknown.");
+  P.FACTS.of = { [L[1].name]: { inventory: { "postgres.version": "16.4" } } }; // one that no agent has may be something else's
+  assert.equal(found("postgres version 16"), "1");
 });
 
 test("a status says what somebody needs to know next, and its note what to do", () => {
@@ -416,15 +424,17 @@ test("a status says what somebody needs to know next, and its note what to do", 
 
   const reboot = { run: "patch-11", step: "patch", since: t }, jobs = (...L) => ({ config: { jobs: L.map((x) => ({ name: x.toLowerCase(), reboot: x !== x.toLowerCase() })) } });
   const inWindow = b({ status: "reboot pending", reboot: { ...reboot, window: "02:00-05:00" } });
-  assert.deepEqual(S(inWindow).slice(0, 3), ["warn", "Reboot pending", "waits for 02:00–05:00"]);
+  assert.deepEqual(S(inWindow).slice(0, 3), ["warn", "Reboot pending", "may reboot 02:00–05:00"]);
   assert.match(S(inWindow)[3], /^Since .*\. It may reboot only between 02:00 and 05:00, by the machine's clock\.$/);
   assert.match(S(b({ status: "reboot pending", reboot }))[2], /^since /);
   assert.match(says(inWindow, jobs("PATCH", "find", "REBOOT")), /asked for it\. The next run of patch or reboot can do it, between 02:00 and 05:00 by the machine's clock\. Guide: Reboots$/);
   assert.match(says(b({ reboot }), jobs("PATCH")), /asked for it\. The next run of patch can do it\. Guide/);
   assert.match(says(inWindow, jobs("find")), /asked for it\. It may reboot only between 02:00 and 05:00 by the machine's clock\. Guide/); // no job of its config does
   assert.match(says(b({ reboot })), /asked for it\. Guide/);
+  assert.match(says({ ...inWindow, blocked: blocked.blocked }, jobs("PATCH")), /asked for it\. It may reboot only between .* clock\. Guide/); // nothing runs until somebody unblocks it
 
-  for (const [use, end] of [["connection", /it can't connect.* Guide: Certificates$/], ["lease", /refuse its lease messages.* Guide: Certificates$/], ["ca", /no agent can connect\. Guide: Replacing the CA$/]]) assert.match(says(b({ expires: { use, until: t } })), end);
+  for (const [use, end] of [["connection", /it can't connect.* Guide: Certificates$/], ["lease", /refuse its lease messages.* Guide: Certificates$/], ["ca", /no agent can connect\. Guide: Replacing the CA$/]]) assert.match(says(b({ group: "lb", expires: { use, until: t } })), end);
+  assert.match(says(b({ expires: { use: "lease", until: t } })), /^Its certificate for lease messages expired, on \S.*\d\. +Guide/); // nobody refuses it anything
   assert.match(says(b({ differs_in: "lb" })), /Guide: Groups and leases$/);
   assert.match(says(b({ differs_in: "lb", outside: true })), /Guide: Groups and leases$/);
 });
@@ -432,13 +442,21 @@ test("a status says what somebody needs to know next, and its note what to do", 
 test("a reboot that wasn't needed isn't drawn, and says so", () => {
   const P = page(), c = { config: { jobs: [{ name: "patch", steps: [{ name: "patch" }, { name: "reboot", reboot: "if_requested" }, { name: "check" }] }, { name: "reboot", steps: [{ name: "reboot", reboot: "always" }] }] } };
   const run = (ms, more) => ({ agent: a.name, run: "patch-1", job: "patch", result: "succeeded", started: t, ended: t + 9000 + ms, steps: [{ name: "patch", from: t, to: t + 5000 }, { name: "reboot", from: t + 5000, to: t + 5000 + ms }, { name: "check", from: t + 5000 + ms, to: t + 9000 + ms }], ...more });
-  const not = (r) => P.pieces(r, c).map((p) => !!p.unneeded).join();
-  assert.equal(not(run(20)), "false,true,false");
+  const not = (r) => P.pieces(r, c).map((p) => p.stayed || "").join();
+  assert.equal(not(run(20)), ",not needed,");
   assert.equal(P.stepsH(P.pieces(run(20), c)).text, "patch 5s→ reboot not needed→ check 4s");
   assert.equal(has(P.barH(run(20), c, 900), "sg").length, 2);
-  assert.equal(not(run(65_000)), "false,false,false"); // it rebooted
-  assert.equal(not(run(20, { result: "nothing to do" })), "false,true,false");
-  for (const more of [{ result: "blocked" }, { result: "reboot pending" }, { result: undefined, ended: undefined }, { job: "reboot" }]) assert.equal(not(run(20, more)), "false,false,false", JSON.stringify(more));
+  assert.equal(not(run(65_000)), ",,"); // it rebooted
+  assert.equal(not(run(20, { result: "nothing to do" })), ",not needed,");
+  for (const result of ["blocked", "reboot pending", "aborted"]) assert.equal(not(run(20, { result })), ",skipped,", result); // the limit may have refused it
+  for (const more of [{ result: undefined, ended: undefined }, { job: "reboot" }]) assert.equal(not(run(20, more)), ",,", JSON.stringify(more));
+  const failed = run(20, { result: "failed" });
+  failed.steps[1].bad = true;
+  assert.deepEqual(P.pieces(failed, c).map((p) => p.c), ["", "bad", ""]);
+  assert.equal(not(failed), ",,"); // nothing skipped it: it failed
+  const log = (r) => P.PAGES.srun.log({ schedule: "apps", n: 1, started: t, ended: t + 9000, result: "succeeded", settings: { job: "patch" }, agents: [{ agent: a.name, run: "patch-1", state: r.result, started: t, ended: r.ended }] }, [r], new Map([[a.name, c]]), [a.name]).map((n) => n.text).join("\n");
+  assert.match(log(run(20)), /reboot wasn't needed\n/);
+  assert.match(log(run(20, { result: "blocked" })), /reboot was skipped\n/);
 });
 
 test("those that didn't pass are named, the worst first, and only a few of many", () => {

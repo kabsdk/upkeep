@@ -165,7 +165,7 @@ func TestSchedules(t *testing.T) {
 				`{"name":"e.example.com","connected":true,"status":"blocked","blocked":[{"run":"patch-2","why":"step drain failed",`+
 				`"since":946692000000},{"run":"patch-3","why":"x","since":946692000000}],"more_blocked":2},`+
 				`{"name":"f.example.com","connected":true,"status":"reboot pending","reboot":{"run":"patch-5","step":"reboot",`+
-				`"since":946692000000},"lease":{"run":"patch-5","held":true,"since":946692000000},"expires":{"use":"lease","until":946692000000}},`+
+				`"since":946692000000,"window":"02:00-05:00"},"lease":{"run":"patch-5","held":true,"since":946692000000},"expires":{"use":"lease","until":946692000000}},`+
 				`{"name":"g.example.com","connected":true,"status":"certificate expires","expires":{"use":"ca","until":946692000000},`+
 				`"lease":{"run":"patch-1","held":false,"since":946692000000,"waits":"f.example.com has it"}},`+
 				`{"name":"i.example.com","connected":false,"status":"quarantined","quarantined":{"at":946692000000,"by":"eve","reason":"its key"},`+
@@ -239,7 +239,7 @@ func TestSchedules(t *testing.T) {
 		"h.example.com                            config differs: group lb's members have different group configs; see upkeepctl config "+
 		"on each; reboot pending for step reboot of patch-5\n"+
 		"e.example.com                            blocked by patch-2 since "+at+": step drain failed (and by 3 more)\n"+
-		"f.example.com                            reboot pending for step reboot of patch-5 since "+at+
+		"f.example.com                            reboot pending for step reboot of patch-5 since "+at+", may reboot 02:00-05:00"+
 		"; its certificate for lease messages expires on "+at+"; has the group's lease for patch-5 since "+at+"\n"+
 		"g.example.com                            certificate expires: the CA's certificate on "+at+
 		"; asks for the group's lease for patch-1: f.example.com has it\n"+
