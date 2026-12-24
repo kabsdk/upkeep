@@ -71,6 +71,8 @@ type (
 		TimeZone string `json:"time_zone"`
 		From     int64  `json:"from"`            // the time that was asked for, in Unix milliseconds
 		First    int64  `json:"first,omitempty"` // the schedule's first start from then on
+		// The freeze that First goes past.
+		Past *Freeze `json:"past,omitempty"`
 		// The freeze that From is in: a run that a person asks for then is made all the same.
 		Frozen *Freeze `json:"frozen,omitempty"`
 	}

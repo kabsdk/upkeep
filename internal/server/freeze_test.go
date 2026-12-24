@@ -77,7 +77,7 @@ func TestFreeze(t *testing.T) {
 				if doc, _ := w.s.status(); len(doc.Freezes) != 0 || doc.Freezes == nil || doc.Revision != 2 {
 					t.Errorf("after it: %+v", doc)
 				}
-				if _, what, _, err := w.s.put(2, []Schedule{backupIn("22:00-02:00")}, nil, "kabs", "x"); err != nil || len(what) != 2 || strings.Contains(strings.Join(what, "\n"), "froze") {
+				if _, what, _, err := w.s.put(2, []Schedule{backupIn("22:00-02:00")}, nil, "kabs", "x"); err != nil || len(what) != 3 || what[2] != "unfroze 2000-01-03 to 2000-01-12, as that is over: Christmas" {
 					t.Errorf("%q, %v", what, err)
 				}
 				if doc, _, _, _ := w.st.LoadSchedules(); len(doc.Freezes) != 0 {
@@ -94,11 +94,15 @@ func TestFreeze(t *testing.T) {
 // A freeze that begins ends a run that goes on as its window would, whether it was there before or somebody adds it now: an agent that runs
 // finishes, and no other starts. A person's run isn't cut.
 func TestFreezeInARun(t *testing.T) {
-	for _, x := range []string{"at midnight", "added now", "by a person"} {
+	for _, x := range []string{"at midnight", "added now", "without a window", "by a person"} {
 		t.Run(x, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				w := newSched(t, newFleet(), NewMemoryStore())
-				w.put("kabs", Schedule{Name: "n", Job: "backup", Targets: []string{"c.example.com", "a.example.com"}, Window: "23:00-02:00"})
+				sc := Schedule{Name: "n", Job: "backup", Targets: []string{"c.example.com", "a.example.com"}, Window: "23:00-02:00"}
+				if x == "without a window" {
+					sc.Window, sc.At = "", "23:00"
+				}
+				w.put("kabs", sc)
 				freeze := Freeze{"2000-01-02", "2000-01-02", "the move"}
 				if x == "at midnight" {
 					w.freeze(freeze)
@@ -157,6 +161,24 @@ func TestFreezeWhileAsking(t *testing.T) {
 	})
 }
 
+// A start in the last minute before a freeze that the server gets to only in it isn't made, also without a window.
+func TestFreezeRightAfterAStart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newSched(t, newFleet(), NewMemoryStore())
+		sc := backupIn("")
+		sc.At = "23:59"
+		w.put("kabs", sc)
+		w.freeze(Freeze{"2000-01-02", "2000-01-03", "x"})
+		w.sleepTo("2000-01-01 23:58")
+		w.stop()
+		time.Sleep(2 * time.Minute) // to the second: a little later it is too late for it anyway
+		w = newSched(t, w.f, w.st)
+		if st := w.is("n", 0, "2000-01-04 23:59"); st.Missed == nil || st.Missed.Start != clockOn(t, "2000-01-01 23:59") {
+			t.Errorf("%+v", st.Missed)
+		}
+	})
+}
+
 // A start from before a freeze that the server sees only in it isn't made late, and is a missed one.
 func TestFreezeAfterAStart(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -211,16 +233,35 @@ func TestFreezeAndTheRest(t *testing.T) {
 		if err := w.s.skip("n", clockOn(t, "2000-01-06 02:00"), "ann", "x"); err != nil {
 			t.Error(err)
 		}
-		w.is("n", 1, "2000-01-07 02:00")
+		if st := w.is("n", 1, "2000-01-07 02:00"); st.Frozen == nil || st.Frozen.Reason != "sooner" {
+			t.Errorf("it goes past %+v", st.Frozen)
+		}
 		if err := w.s.pause("n", true, clockOn(t, "2000-01-07 03:00"), "ann", "x"); err != nil {
 			t.Error(err)
 		}
-		w.is("n", 1, "2000-01-10 02:00")
+		if st := w.is("n", 1, "2000-01-10 02:00"); st.Frozen == nil || st.Frozen.Reason != "later" { // which comes after the pause
+			t.Errorf("it goes past %+v", st.Frozen)
+		}
+		for from, want := range map[string][3]string{"2000-01-07 03:00": {"2000-01-10 02:00", "later", ""}, "2000-01-05 03:00": {"2000-01-07 02:00", "", "across"}, "2000-01-05 01:00": {"2000-01-07 02:00", "across", "across"}, "2000-01-10 01:00": {"2000-01-10 02:00", "", ""}} {
+			reason := func(f *Freeze) string {
+				if f == nil {
+					return ""
+				}
+				return f.Reason
+			}
+			if at, past, in, err := w.s.firstFrom("n", clockOn(t, from)); err != nil || [3]string{w.s.when(at.UnixMilli()), reason(past), reason(in)} != want {
+				t.Errorf("from %s: %s, past %+v, in %+v, %v", from, at, past, in, err)
+			}
+		}
 		if err := w.s.pause("n", false, 0, "ann", "x"); err != nil {
 			t.Error(err)
 		}
 		w.f.holds(map[string]Held{"c.example.com": {Paused: &Pause{Until: clockOn(t, "2000-01-08 01:00")}}})
-		if n := w.s.nextRuns()["c.example.com"]; len(n) != 1 || n[0].At != clockOn(t, "2000-01-10 02:00") {
+		if n := w.s.nextRuns()["c.example.com"]; len(n) != 1 || n[0].At != clockOn(t, "2000-01-10 02:00") || !n[0].Frozen {
+			t.Errorf("%+v", n)
+		}
+		w.f.holds(map[string]Held{"c.example.com": {Paused: &Pause{Until: clockOn(t, "2000-01-10 01:00")}}}) // after the freeze
+		if n := w.s.nextRuns()["c.example.com"]; len(n) != 1 || n[0].At != clockOn(t, "2000-01-10 02:00") || n[0].Frozen {
 			t.Errorf("%+v", n)
 		}
 		if got := w.s.try([]Schedule{backupIn("03:00-06:00")}, []Freeze{{"2000-01-02", "2000-01-12", "x"}}, "n"); !slices.Equal(got.Next, []int64{clockOn(t, "2000-01-13 03:00"),
@@ -243,6 +284,9 @@ func TestFreezeAndAClockThatWasAhead(t *testing.T) {
 		if doc, _ := w.s.status(); len(doc.Freezes) != 0 {
 			t.Errorf("by its clock it is over: %+v", doc.Freezes)
 		}
+		if doc, _ := w.s.status(); w.s.try([]Schedule{backupIn("03:00-04:00")}, doc.Freezes, "").What[1] != "unfroze 2000-01-01 to 2000-01-05, as that is over: x" {
+			t.Error("a change then doesn't say that it drops the freeze")
+		}
 		skew.Store(0)
 		time.Sleep(time.Minute)
 		if doc, _ := w.s.status(); len(doc.Freezes) != 1 {
@@ -253,7 +297,10 @@ func TestFreezeAndAClockThatWasAhead(t *testing.T) {
 		w.sleepTo("2000-01-06 00:00") // over to the second: whoever doesn't know of freezes ends none now
 		doc, _ := w.s.status()
 		tried := w.s.try(doc.Schedules, nil, "n")
-		_, _, problems, err := w.s.put(doc.Revision, doc.Schedules, nil, "kabs", "x")
+		same, what, problems, err := w.s.put(doc.Revision, doc.Schedules, nil, "kabs", "x")
+		if len(what) != 0 || same.Revision != doc.Revision { // that it is over is no change
+			t.Errorf("%q", what)
+		}
 		if len(doc.Freezes) != 0 || err != nil || len(problems)+len(tried.Problems) != 0 {
 			t.Errorf("%+v, %q, %q, %v", doc.Freezes, tried.Problems, problems, err)
 		}
@@ -289,16 +336,29 @@ func TestFreezeAndAChosenRun(t *testing.T) {
 		off("frozen", "")
 		w.restart()
 		off("frozen", "")
-		w.freeze()
+		next := func(agent, want string, frozen bool) {
+			t.Helper()
+			if n := w.s.nextRuns()[agent]; len(n) != 1 || w.s.when(n[0].At) != want || n[0].Frozen != frozen {
+				t.Errorf("%s: %+v", agent, n)
+			}
+		}
+		doc, _ = w.s.status()
+		tried = w.s.try(doc.Schedules, []Freeze{}, "").What
+		if what, want := w.freeze(), []string{"unfroze 2000-01-02 to 2000-01-04: x", "changed n: makes the run on 2000-01-03 20:00 after all, which bob had asked for"}; !slices.Equal(what, want) || !slices.Equal(tried, want) {
+			t.Errorf("%q\n%q", what, tried)
+		}
 		off("", "")
 		w.freeze(freeze)
 		w.sleepTo("2000-01-01 02:01")
 		w.f.end(t, "c.example.com", "backup-1", "succeeded")
+		next("c.example.com", "2000-01-05 02:00", true) // and not bob's
+		next("a.example.com", "2000-01-01 12:00", false)
 		w.sleepTo("2000-01-03 20:01")
 		if st := w.is("n", 1, "2000-01-05 02:00"); st.Once != nil || st.Missed == nil || st.Missed.Why != "that day was frozen after bob had asked for it" {
 			t.Errorf("%+v, %+v", st.Once, st.Missed)
 		}
 		plan("n", "2000-01-03 21:00")
+		next("c.example.com", "2000-01-03 21:00", false)
 		if what := w.freeze(Freeze{"2000-01-02", "2000-01-04", "y"}); !slices.Equal(what, []string{"changed 2000-01-02 to 2000-01-04: x → y"}) {
 			t.Errorf("%q", what)
 		}
@@ -490,13 +550,19 @@ func TestFreezesOnTheAPI(t *testing.T) {
 	put(`,"freezes":[{"from":"2027-01-15","to":"2027-01-16","reason":"x","days":1}]`, 400, `unknown field`)
 	put(`,"freezes":[`+strings.Repeat(`{},`, 100)+`{}]`, 400, "more than 100 freezes, which is the most that the server keeps")
 
+	pp.srv.sched.mu.Lock()
+	pp.srv.sched.state("m").Blocked = &Block{Run: 1, Failed: []Failure{{Agent: "a.example.com", Why: "x"}}}
+	pp.srv.sched.mu.Unlock()
 	var off []string
-	for _, c := range answerOf[ComingAnswer](pp, "/schedules/coming").Starts[:5] {
+	for _, c := range answerOf[ComingAnswer](pp, "/schedules/coming").Starts[:6] {
 		off = append(off, c.Schedule+" "+c.Off)
 	}
-	if !slices.Equal(off, []string{"n frozen", "m frozen", "n frozen", "m frozen", "n "}) {
+	if !slices.Equal(off, []string{"n frozen", "m frozen", "n frozen", "m frozen", "n ", "m blocked"}) {
 		t.Errorf("%q", off)
 	}
+	pp.srv.sched.mu.Lock()
+	pp.srv.sched.state("m").Blocked = nil
+	pp.srv.sched.mu.Unlock()
 	if n := answerOf[NowAnswer](pp, "/schedules/n/now"); n.Frozen == nil || n.Frozen.Reason != "the move" {
 		t.Errorf("%+v", n.Frozen)
 	}

@@ -52,7 +52,7 @@ const usage = `Usage:
                                                      drop the agent's connection and refuse it; --end lets it in again
 
   upkeepctl schedules                                the schedules, when each starts next, and what goes on with it
-  upkeepctl schedules get                            the schedules as JSON, to change and put back
+  upkeepctl schedules get                            the schedules and the freezes as JSON, to change and put back
   upkeepctl schedules check FILE                     what putting that file back would change, and what is wrong with it
   upkeepctl schedules put FILE --reason TEXT         put back what get wrote, changed; - reads it from stdin
   upkeepctl schedules changes [--before DATE]        who changed the schedules, when, why and what

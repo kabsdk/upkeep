@@ -472,12 +472,12 @@ func (s *Server) apiFirst(w http.ResponseWriter, r *http.Request, _ caller) {
 		fail(w, http.StatusBadRequest, "from: "+err.Error())
 		return
 	}
-	first, frozen, err := s.sched.firstFrom(r.PathValue("name"), from)
+	first, past, frozen, err := s.sched.firstFrom(r.PathValue("name"), from)
 	if err != nil {
 		schedFail(w, r.PathValue("name"), err)
 		return
 	}
-	answer := FirstAnswer{TimeZone: s.zone, From: from, Frozen: frozen}
+	answer := FirstAnswer{TimeZone: s.zone, From: from, Past: past, Frozen: frozen}
 	if !first.IsZero() {
 		answer.First = first.UnixMilli()
 	}

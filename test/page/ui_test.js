@@ -1853,9 +1853,89 @@ test("days can be frozen, on which no schedule starts anything, until somebody r
   assert.equal(await next("lb-ldap"), "tomorrow 02:00");
   assert.match(await change.innerText(), /visitor unfroze 2026-12-24 to 2027-01-03: Christmas\s+we work after all$/);
 
+  // Nor does one go that somebody has made longer meanwhile.
+  await pg.locator("#x-ban button").first().click();
+  await pg.evaluate(() => api("/schedules").then((n) => send("PUT", "/schedules", { revision: n.revision, schedules: n.schedules, freezes: n.freezes.map((f) => (f.from === "2027-01-12" ? { ...f, to: "2027-01-20" } : f)), reason: "longer" })));
+  await pg.fill("#m-reason", "x");
+  await pg.click("#m-ok");
+  await pg.waitForFunction(() => document.getElementById("m-err").textContent);
+  assert.equal(await err(), "Not done: somebody has changed or removed it meanwhile. Cancel to see what");
+  await pg.keyboard.press("Escape");
+
   // Coming up follows a freeze that moves no schedule's next start.
   await pg.evaluate(() => api("/schedules").then((n) => send("PUT", "/schedules", { revision: n.revision, schedules: n.schedules, freezes: [...n.freezes, { from: "2026-12-28", to: "2026-12-28", reason: "x" }], reason: "x" })).then(() => look(cur)));
   await pg.locator("#x-up tbody", { hasText: "Mon 28 Dec" }).locator("tr.off", { hasText: "find-updates" }).first().waitFor();
+  await pg.done();
+});
+// slowly holds back the page's next GET of the schedules until go() is called.
+const slowly = (pg) => pg.evaluate(() => { const all = fetch; globalThis.held = null; fetch = (path, o) => (path === "/api/v1/schedules" && !o?.method && !held ? new Promise((yes) => (held = () => yes(all(path, o)))) : all(path, o)); });
+test("a freeze is of the days that somebody confirmed, whatever the dialog has while the server answers", async () => {
+  const pg = await open("#/schedules"), ask = async (from, to, reason) => {
+    await pg.locator("#x-acts button", { hasText: "Freeze…" }).click();
+    for (const [id, v] of [["#m-from", from], ["#m-to", to], ["#m-reason", reason]]) await pg.fill(id, v);
+  };
+  await ask("2026-12-24", "2027-01-03", "Christmas");
+  await slowly(pg);
+  await pg.click("#m-ok");
+  await pg.waitForFunction("held");
+  await pg.fill("#m-to", "2026-12-24");
+  await pg.keyboard.press("Escape");
+  await ask("2027-02-01", "2027-02-02", "an audit");
+  await pg.evaluate("held()");
+  await pg.locator("#x-ban .note", { hasText: "Christmas" }).waitFor();
+  assert.deepEqual(await pg.evaluate("D.freezes.map((f) => [f.from, f.to, f.reason].join())"), ["2026-12-24,2027-01-03,Christmas", "2027-01-12,2027-01-14,the office moves"]);
+  await pg.click("#m-ok");
+  await pg.locator("#x-ban .note", { hasText: "an audit" }).waitFor();
+  assert.equal(await pg.locator("#x-ban > .note").count(), 3);
+  await ask("2027-03-01", "2027-03-02", "a test"); // of more than three only two are there at once
+  await pg.click("#m-ok");
+  await pg.locator("#x-ban summary", { hasText: "2 more freezes" }).click();
+  assert.deepEqual([await pg.locator("#x-ban > .note").count(), await pg.locator("#x-fr .note").allInnerTexts().then((L) => L.map((t) => t.replace(/\s+/g, " ")))], [2, ["Freeze from Mon 1 Feb to Tue 2 Feb: an audit. Remove…", "Freeze from Mon 1 Mar to Tue 2 Mar: a test. Remove…"]]);
+  await pg.evaluate("look(cur)");
+  assert.ok(await pg.locator("#x-fr .note").last().isVisible());
+  await pg.done();
+});
+test("a change of a schedule leaves alone what somebody freezes or removes while its editor or its dialog is open", async () => {
+  const pg = await open("#/schedules/lb-ldap/edit"), other = (change) => pg.evaluate(`api("/schedules").then((n) => send("PUT", "/schedules", { revision: n.revision, schedules: n.schedules, freezes: ${change}, reason: "by somebody else" }))`), is = async () => (await pg.evaluate("api('/schedules')")).freezes.map((f) => f.reason);
+  await pg.locator("#e-pv li").first().waitFor();
+  await other(`[{ from: "2027-02-01", to: "2027-02-01", reason: "an audit" }]`); // the one that was there is gone
+  await pg.fill("#e-many", "1");
+  await pg.click("#e-f button[type=submit]");
+  await pg.locator("#dlg[open]").waitFor();
+  assert.deepEqual(await pg.locator("#m-body li").allInnerTexts(), ["at_once 2 → 1"]);
+  await other(`[...n.freezes, { from: "2027-02-08", to: "2027-02-08", reason: "a fair" }]`);
+  await pg.fill("#m-reason", "one at a time");
+  await pg.click("#m-ok");
+  await pg.locator("#x-hi li", { hasText: "one at a time" }).waitFor();
+  assert.deepEqual(await is(), ["an audit", "a fair"]);
+  await pg.done();
+});
+test("wherever a start is later because of a freeze, that is said", async () => {
+  const pg = await open("#/agents");
+  await frozen(pg, "2026-12-24", "2027-01-03", "Christmas");
+  const [lb] = await pg.evaluate("D.agents.filter((a) => a.next?.some((n) => n.schedule === 'lb-ldap')).map((a) => a.name)");
+  await go(pg, "#/agents");
+  assert.match(await pg.locator("#x-b tr", { hasText: lb }).locator("td[data-l=Next]").innerText(), /^Thu 7 Jan 02:00 patch, after a freeze$/);
+  await go(pg, "#/agents/" + lb);
+  assert.match(await pg.locator("tr:has(.jn:text-is('patch')) td[data-l=Next]").innerText(), /^Thu 7 Jan 02:00 after a freeze\s+lb-ldap$/);
+  await go(pg, "#/schedules/lb-ldap");
+  await pg.locator("#x-acts button", { hasText: "Pause" }).click();
+  await pg.selectOption("#m-pick", "own");
+  await pg.fill("#m-time", "2026-12-23T12:00");
+  assert.equal(await says(pg, "freeze"), "Its first start from then on: Thu 7 Jan 02:00, as there is a freeze from Thu 24 Dec to Sun 3 Jan. No start before that is made up.");
+  await pg.fill("#m-reason", "new disks");
+  await pg.click("#m-ok");
+  await pg.locator("#x-ban .note", { hasText: "Paused" }).waitFor();
+  assert.equal((await pg.innerText("#x-ban")).match(/By itself it starts again Thu 7 Jan 02:00/g).length, 1);
+  await pg.locator("#x-acts button", { hasText: "Resume" }).click();
+  await pg.fill("#m-reason", "x");
+  await pg.click("#m-ok");
+  await pg.locator("#x-acts button", { hasText: "Pause" }).click(); // without an end it starts nothing by itself
+  await pg.selectOption("#m-pick", "");
+  await pg.fill("#m-reason", "x");
+  await pg.click("#m-ok");
+  await pg.locator("#x-ban .note", { hasText: "Paused" }).waitFor();
+  assert.ok(!(await pg.innerText("#x-ban")).includes("By itself"), await pg.innerText("#x-ban"));
   await pg.done();
 });
 test("whoever asks for a run hears of a freeze, and whoever freezes days hears of a run that somebody asked for", async () => {
@@ -1874,6 +1954,11 @@ test("whoever asks for a run hears of a freeze, and whoever freezes days hears o
   await note.filter({ hasText: "It skips its start" }).locator("button").click();
   assert.match(await pg.innerText("#m-body"), /It doesn't start then all the same, as there is a freeze from Wed 23 Dec to Thu 24 Dec\.$/);
   await pg.keyboard.press("Escape");
+  await go(pg, "#/schedules");
+  await pg.locator("#x-ban button").first().click();
+  assert.equal((await says(pg, "after all")).trim(), "Schedule lb-ldap makes the run on 2026-12-24 21:00 after all, which visitor had asked for");
+  await pg.keyboard.press("Escape");
+  await go(pg, "#/schedules/lb-ldap");
   await pg.evaluate(() => send("POST", "/schedules/lb-ldap/run/undo", { reason: "a try", start: stateOf("lb-ldap").once.start }).then(() => look(cur)));
   await press("Run now");
   await pg.locator("#m-first p", { hasText: "There is a freeze from Wed 23 Dec to Thu 24 Dec: stocktaking. This runs all the same, as a person asks for it." }).waitFor();

@@ -102,10 +102,12 @@ func (ss spans) open(now time.Time) []Freeze {
 	return out
 }
 
-// free is t, which is one of a schedule's starts, or the first one after it that is in no freeze and that st doesn't skip.
-func (ss spans) free(sc Schedule, st *schedState, t time.Time, loc *time.Location) time.Time {
+// free is t, which is one of a schedule's starts, or the first one after it that is in no freeze and that st doesn't skip. past is the first
+// freeze that it went past.
+func (ss spans) free(sc Schedule, st *schedState, t time.Time, loc *time.Location) (_ time.Time, past *Freeze) {
 	for !t.IsZero() {
 		if f := ss.at(t); f != nil {
+			past = cmp.Or(past, &f.Freeze)
 			t, _ = sc.next(f.until.Add(-time.Second), loc)
 		} else if st.skips(t) {
 			t, _ = sc.next(t, loc)
@@ -113,7 +115,7 @@ func (ss spans) free(sc Schedule, st *schedState, t time.Time, loc *time.Locatio
 			break
 		}
 	}
-	return t
+	return t, past
 }
 
 // checkFreezes says what is wrong with the freezes of a change, or gives them as the document keeps them: without those that are over, which
@@ -155,20 +157,32 @@ func checkFreezes(in, was []Freeze, now time.Time, loc *time.Location) (out []Fr
 	return out, over, nil
 }
 
+// over says which freezes of old a change leaves out because they are over. The clock may be ahead, and then somebody has to add them again.
+func over(old spans, now time.Time) (what []string) {
+	for _, f := range old {
+		if !f.until.After(now) {
+			what = append(what, fmt.Sprintf("unfroze %s, as that is over: %s", f.days(), f.Reason))
+		}
+	}
+	return what
+}
+
+// days are its days after a verb.
+func (f Freeze) days() string { return pick(f.From == f.To, f.From, f.From+" to "+f.To) }
+
 // freezeChanges says what a change of the freezes does, a line each. The second word is a day, as the page finds a schedule's lines by its
 // name there.
 func freezeChanges(old, new []Freeze) (what []string) {
-	days := func(f Freeze) string { return pick(f.From == f.To, f.From, f.From+" to "+f.To) }
 	for _, f := range new {
 		if i := slices.IndexFunc(old, f.sameDays); i < 0 {
-			what = append(what, fmt.Sprintf("froze %s: %s", days(f), f.Reason))
+			what = append(what, fmt.Sprintf("froze %s: %s", f.days(), f.Reason))
 		} else if old[i].Reason != f.Reason {
-			what = append(what, fmt.Sprintf("changed %s: %s → %s", days(f), old[i].Reason, f.Reason))
+			what = append(what, fmt.Sprintf("changed %s: %s → %s", f.days(), old[i].Reason, f.Reason))
 		}
 	}
 	for _, f := range old {
 		if !slices.ContainsFunc(new, f.sameDays) {
-			what = append(what, fmt.Sprintf("unfroze %s: %s", days(f), f.Reason))
+			what = append(what, fmt.Sprintf("unfroze %s: %s", f.days(), f.Reason))
 		}
 	}
 	return what

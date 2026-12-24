@@ -134,6 +134,7 @@
      "next?": [
       {
        "at?": "int",
+       "frozen?": "bool",
        "job": "string",
        "lease?": "bool",
        "off?": "string",
@@ -619,6 +620,11 @@
    "first?": "int",
    "from": "int",
    "frozen?": {
+    "from": "string",
+    "reason": "string",
+    "to": "string"
+   },
+   "past?": {
     "from": "string",
     "reason": "string",
     "to": "string"

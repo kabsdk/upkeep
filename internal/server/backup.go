@@ -513,7 +513,7 @@ func settle(fresh string, did *Restored, was decided, now time.Time) (err error)
 		did.Said = append(did.Said, fmt.Sprintf("Every schedule is paused, %d in all: none starts a run by itself until somebody resumes it.", did.Schedules))
 	}
 	if was.unknown != "" {
-		did.Said = append(did.Said, "Who was quarantined or paused after the copy was made isn't known, as "+was.unknown+". If a machine was quarantined "+
+		did.Said = append(did.Said, "Who was quarantined or paused after the copy was made, and which days were frozen, isn't known, as "+was.unknown+". If a machine was quarantined "+
 			"because somebody else may have its keys, revoke its certificates and give the server the new CRL before you start it.")
 	}
 	if len(still) > 0 {

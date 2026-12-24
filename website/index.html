@@ -1536,7 +1536,7 @@ lease #4 the lease is over, and another member can have it</code></pre>
         job drops it.</li>
       <li><b>An agent's pause</b> can have an end too: from then on the schedules have it again, also one whose run began before that and has its turn later.</li>
       <li><b>A freeze is whole days,</b> the first and the last included. No start in it is made up. A schedule's run that goes on when it begins finishes where it has started, and skips the
-        other agents. What a person starts then runs all the same, and the dialog says that there is a freeze. But a run at a time of your own isn't made if somebody freezes that day after you asked.</li>
+        other agents. What a person starts then runs all the same, and the dialog says that there is a freeze. But a run at a time of your own isn't made if somebody freezes that day after you asked. For other days, freeze those first, and then remove the old freeze.</li>
     </ul>
     <p>When the job fails on an agent, the schedule stops: the agents that are left are skipped, and the schedule is
       blocked until the job has succeeded there, or until somebody resumes it anyway: <a href="#states">Results</a> has all
@@ -2034,7 +2034,7 @@ $ sudo upkeep-server restore /var/backups/upkeep.db</code></pre>
         server's journal has them, if the machine still has it: <code>journalctl -u upkeep-server --since</code> the time of the copy,
         which <code>restore</code> says by the last run in it.</li>
       <li><b>Look at each schedule, and resume it,</b> on the page or with <code>upkeepctl schedule resume NAME --reason TEXT</code>. Every one is
-        paused, also one whose pause had an end. Its reason says if a failure had blocked it. A start that somebody had it skip is still skipped, but no run at a time of somebody's own is made: <code>restore</code> names both,
+        paused, also one whose pause had an end. <a href="#freezes">Freeze</a> the days again first that were frozen after the copy was made: <code>restore</code> names them, if it could read what was there. The reason of the pause says if a failure had blocked the schedule. A start that somebody had it skip is still skipped, but no run at a time of somebody's own is made: <code>restore</code> names both,
         and says if somebody had undone the skip after the copy was made.</li>
     </ol>
     <p>What else happened after the copy was made is gone from the server, though the agents keep their runs for 30 days. A run that was

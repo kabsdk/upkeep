@@ -1723,7 +1723,7 @@ safe don't depend on it.
   after it was made, is still skipped, also if somebody undid that after the copy, or of two the one that was asked for last. If the schedule has other times in the copy, its start nearest to that one is, within 12 hours.
   The restore names each. Of two pauses of an agent the longer one counts. A freeze that the copy lacks is named, as every change of the schedules after it is lost. The restore
   says all that, the page's Activity has it, and so has the server's journal at its first start. If the
-  database that was there is gone or can't be read, nobody can know who was quarantined after the copy
+  database that was there is gone or can't be read, nobody can know who was quarantined and which days were frozen after the copy
   was made, and the restore says that too: a revoked certificate stays revoked, as the CRL is a file.
   If only some of it can't be read, the rest still counts, and an agent of which it says something that
   this version doesn't understand is quarantined, with that as the reason.
@@ -1792,7 +1792,7 @@ The API is JSON:
 | `GET /api/v1/schedules/changes` | who changed the schedules, when, why and what, 200 changes at once, the latest first | viewer |
 | `GET /api/v1/schedules/coming` | the starts of the next seven days, the soonest first: the job, how many agents, how long it `usually` takes, `off` when the schedule is paused or blocked then, the day is frozen, or that start is skipped, `by` whoever asked for a run at that time, `late` when by past runs the last agents would start after its window has closed, with how long it takes at `most`, and in `overlaps` the earlier starts, and the runs that go on now, that share an agent with it, or a group whose lease both need, and usually still go on then. If that run is the schedule's own, the start is missed as long as it does. Of more than five overlaps, agents or groups there it gives the first four and how many more there are. A 429 while others ask, a 503 after 10 seconds | viewer |
 | `GET /api/v1/schedules/{name}/now` | what a run would do if it started now: of each agent in the schedule's order its `turn`, which is `runs`, `may` where the server doesn't know enough, `skipped`, `refused` or `no lease`, with `why` and a `text` for people. With `no lease` its run starts all the same, and ends at the first step that needs the lease, unless it gets that within a minute. `off` says that the schedule is paused or blocked, and `frozen` which freeze there is | viewer |
-| `GET /api/v1/schedules/{name}/first` | which time `?from=2026-12-30 08:00` is, by the server's clock, and the schedule's `first` start from then on, whether it is paused or not, and the freeze which that time is in (`frozen`) | viewer |
+| `GET /api/v1/schedules/{name}/first` | which time `?from=2026-12-30 08:00` is, by the server's clock, and the schedule's `first` start from then on, whether it is paused or not, the freeze that `first` goes past (`past`), and the one which that time is in (`frozen`) | viewer |
 | `GET /api/v1/time` | which time `?at=2026-12-30 08:00` is, by the server's clock, as Unix milliseconds in `at`; a 400 if it has passed, or no day has it | viewer |
 | `GET /api/v1/schedules/{name}/runs` | a schedule's runs, 100 at once, the latest first, with each agent's turn | viewer |
 | `GET /api/v1/schedules/{name}/runs/{n}` | one of them, and with it the agents' runs that it started, with their steps | viewer |

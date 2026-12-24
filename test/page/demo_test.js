@@ -297,7 +297,7 @@ test("the demo answers everything that the page asks for", async () => {
   }
   assert.ok(new Set(read).size > 25, read.join("\n"));
   assert.deepEqual(passed, ["async function ask(", "async function api(", "    return await read(await ask(", "const send = async (method, path, body, signal) => (await ask(", "async function stream(", "  const reader = (await ask(",
-    '    const answer = q.send ? await q.send(reason) : await send("POST", ',
+    '    const answer = q.send ? await q.send(reason, days) : await send("POST", ',
     "async function listOf(", "  const next = async (more) => { const part = await api(", "  const first = await api(", "    fill(L, await api("], "these pass a path on: what is given to a new one of them has to be read here too");
 });
 
@@ -530,9 +530,12 @@ test("no schedule starts anything in a freeze, and each goes on after it", async
   assert.deepEqual((await put((F) => [...F, days(2, 5)]))[1].what, what);
   const w = await of("worker"), coming = (await d.get("/schedules/coming")).starts.filter((x) => x.schedule === "worker");
   assert.deepEqual([w.frozen, w.next, w.once_off, ...coming.map((x) => x.off)], [days(2, 5), at(7, 2), "frozen", "frozen", "frozen", undefined]);
+  const its = (await d.get("/agents")).agents.map((a) => (a.next || []).find((n) => n.schedule === "worker")).filter(Boolean);
+  assert.ok(its.length && its.every((n) => n.at === at(7, 2) && n.frozen), JSON.stringify(its));
+  assert.deepEqual((await put((F) => F.filter((f) => f.reason !== "a try"), "/schedules/check", "POST"))[1].what, [`unfroze ${day(2)} to ${day(5)}: a try`, `changed worker: makes the run on ${text(at(3, 12))} after all, which visitor had asked for`]);
   assert.deepEqual((await d.does("/schedules/check", { ...(await d.get("/schedules")), revision: undefined, name: "worker" }))[1].next[0], at(7, 2));
-  const first = async (h) => { const { first: t, frozen } = await d.get("/schedules/worker/first?from=" + encodeURIComponent(text(at(3, h)))); return [t, frozen]; };
-  assert.deepEqual([await first(1), (await d.get("/schedules/worker/now")).frozen], [[at(7, 2), days(2, 5)], undefined]);
+  const first = async (h) => { const { first: t, past, frozen } = await d.get("/schedules/worker/first?from=" + encodeURIComponent(text(at(3, h)))); return [t, past, frozen]; };
+  assert.deepEqual([await first(1), await first(-47), (await d.get("/schedules/worker/now")).frozen], [[at(7, 2), days(2, 5), days(2, 5)], [at(7, 2), days(2, 5), undefined], undefined]);
 
   // In it nothing starts by itself, which is no missed start, and what a person asks for then does.
   d.on(at(3, 13) - d.now());

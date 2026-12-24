@@ -999,17 +999,20 @@ function frozenBy(given) {
   const problems = all.flatMap((f, i) => (wrong(f, i) ? [`freeze ${i + 1}: ${wrong(f, i)}`] : [])), over = (f) => f.to < dayOf(now());
   return { problems, over: problems.length ? [] : all.filter(over).map((f) => `the freeze ${freezeT(f)} is over, so it is left out`), freezes: all.filter((f) => !over(f)).sort((a, b) => (a.from + a.to < b.from + b.to ? -1 : 1)) };
 }
+const overIn = (freezes) => freezes.filter((f) => f.to < dayOf(now())).map((f) => `unfroze ${freezeDays(f)}, as that is over: ${f.reason}`);
 const freezeChanges = (old, freezes) => [...freezes.flatMap((f) => { const was = old.find(sameDays(f)); return !was ? [`froze ${freezeDays(f)}: ${f.reason}`] : was.reason !== f.reason ? [`changed ${freezeDays(f)}: ${was.reason} → ${f.reason}`] : []; }),
   ...old.filter((f) => !freezes.some(sameDays(f))).map((f) => `unfroze ${freezeDays(f)}: ${f.reason}`)];
 
 // save replaces the schedules and the freezes, for whoever by names, and says what changed, or what is wrong with them.
 const otherTimes = (was, sc) => was.at !== sc.at || was.window !== sc.window || daysOf(was) !== daysOf(sc);
 // What a change does, also to a start that somebody had a schedule skip and that it doesn't have any more, and to a run that they asked for: of a job that is another one now, or on a day that is frozen then.
-const changed = (old, list, freezes) => [...changes(old, list), ...freezeChanges(doc.freezes, freezes), ...old.flatMap((was) => {
+const changed = (old, list, freezes) => { const what = changedNow(old, list, freezes); return what.length ? [...what, ...overIn(doc.freezes)] : what; };
+const changedNow = (old, list, freezes) => [...changes(old, list), ...freezeChanges(doc.freezes.filter((f) => f.to >= dayOf(now())), freezes), ...old.flatMap((was) => {
   const sc = list.find((s) => s.name === was.name), st = stateOf(was.name), { skipped: x, once: o } = st, run = o && `doesn't make the run on ${when(o.start)}, which ${o.by} had asked for`;
   if (!sc) return o ? [`removed ${was.name}: ${run}`] : [];
   return [...(o && sc.job !== was.job ? [`changed ${sc.name}: ${run}, as its job is another one now`] : []), ...(otherTimes(was, sc) && unskips(st, sc) ? [`changed ${sc.name}: skips no start any more, as it has none on ${when(x.start)} now, which ${x.by} had it skip`] : []),
-    ...(o && sc.job === was.job && !stopsOnce(st) && stopsOnce(st, freezes) ? [`changed ${sc.name}: ${run}, because of the freeze`] : [])];
+    ...(o && sc.job === was.job && !stopsOnce(st) && stopsOnce(st, freezes) ? [`changed ${sc.name}: ${run}, because of the freeze`] : []),
+    ...(o && sc.job === was.job && stopsOnce(st) && !stopsOnce(st, freezes) ? [`changed ${sc.name}: makes the run on ${when(o.start)} after all, which ${o.by} had asked for`] : [])];
 })];
 function save(by, reason, given, ofFreezes = doc.freezes) {
   const { problems, list } = checked(given), old = doc.schedules, f = frozenBy(ofFreezes), what = problems.push(...f.problems) ? [] : changed(old, list, f.freezes);
@@ -1095,9 +1098,9 @@ const covers = (p, t) => !!p && (!p.until || t < p.until), skips = (st, t) => st
 const unskips = (st, sc) => st.skipped?.start > now() && nextStart(sc, st.skipped.start - 1) !== st.skipped.start;
 const stopsOnce = ({ once, since, blocked }, freezes) => (!once ? undefined : since.paused ? "paused" : since.failed && blocked ? "blocked" : !since.frozen && freezeAt(once.start, freezes) ? "frozen" : undefined);
 // The first start from then on that is in no freeze and isn't skipped, and the next one that it makes as things are now.
-const free = (sc, t) => { while (freezeAt(t) || skips(stateOf(sc.name), t)) t = nextStart(sc, t); return t; };
-const firstOf = (sc, from) => free(sc, nextStart(sc, from - 1));
-const will = (sc) => { const { paused: p, next } = stateOf(sc.name); return p?.until && covers(p, next) ? firstOf(sc, p.until) : free(sc, next); };
+const past = (sc, t) => { let f; while (freezeAt(t) || skips(stateOf(sc.name), t)) { f ||= freezeAt(t); t = nextStart(sc, t); } return [t, f]; }; // the start, and the first freeze that it goes past
+const firstPast = (sc, from) => past(sc, nextStart(sc, from - 1)), will = (sc) => willPast(sc)[0];
+const willPast = (sc) => { const { paused: p, next } = stateOf(sc.name); return p?.until && covers(p, next) ? firstPast(sc, p.until) : past(sc, next); };
 
 // The next start of any schedule, the next end of a pause, or the next freeze: an older wait ends without one.
 function wait() {
@@ -1481,10 +1484,10 @@ function nextOf(a) {
     const st = stateOf(sc.name), run = GOING[sc.name]?.run, waits = !(a.quarantined || (a.paused && !a.paused.until)) && run?.agents.some((t) => t.agent === a.name && t.state === "waiting") ? run.n : undefined;
     const mine = agentsOf(sc).includes(a), other = waits && (!mine || run.settings.job !== sc.job); // it keeps the job and the agents that it began with
     const p = a.paused, is = a.quarantined ? "quarantined" : p && !p.until ? "paused" : "", own = is ? "agent " + is : st.blocked ? "blocked" : st.paused && !st.paused.until ? "paused" : undefined;
-    const start = own ? Infinity : covers(p, will(sc)) ? firstOf(sc, p.until) : will(sc), once = st.once && !is && !stopsOnce(st) && !covers(p, st.once.start) ? st.once.start : Infinity;
+    const [start, frozen] = own ? [Infinity] : covers(p, will(sc)) ? firstPast(sc, p.until) : willPast(sc), once = st.once && !is && !stopsOnce(st) && !covers(p, st.once.start) ? st.once.start : Infinity;
     const next1 = Math.min(start, once), off = next1 < Infinity ? undefined : own;
     if (other) next.push({ schedule: sc.name, job: run.settings.job, lease: lease(run.settings.job), waits });
-    if (mine) next.push({ schedule: sc.name, job: sc.job, lease: lease(sc.job), at: off ? undefined : next1, off, waits: other ? undefined : waits });
+    if (mine) next.push({ schedule: sc.name, job: sc.job, lease: lease(sc.job), at: off ? undefined : next1, frozen: (!!frozen && start <= once) || undefined, off, waits: other ? undefined : waits });
   }
   const rank = (n) => (n.waits ? 0 : n.at || Infinity);
   return next.length ? next.sort((x, y) => (rank(x) === rank(y) ? 0 : rank(x) - rank(y))) : undefined;
@@ -1550,7 +1553,7 @@ function schedRuns(name) {
 const notPassed = (run) => { const L = run.agents.filter((t) => !PASSED.includes(t.state)).map(({ agent, state }) => ({ agent, state })); return L.length ? L : undefined; };
 function status({ name }) {
   const st = stateOf(name), last = SCHED_RUNS[name]?.find((r) => r.ended);
-  return { name, paused: st.paused, blocked: st.blocked || undefined, missed: st.missed, frozen: st.next && freezeAt(st.next), next: will(doc.schedules.find((sc) => sc.name === name)), skipped: st.skipped?.start > now() ? st.skipped : undefined, once: st.once, once_off: stopsOnce(st), going: GOING[name]?.run.n, going_since: GOING[name]?.run.started, runs: st.runs, last_start: st.last_start,
+  return { name, paused: st.paused, blocked: st.blocked || undefined, missed: st.missed, frozen: st.next && willPast(doc.schedules.find((sc) => sc.name === name))[1], next: will(doc.schedules.find((sc) => sc.name === name)), skipped: st.skipped?.start > now() ? st.skipped : undefined, once: st.once, once_off: stopsOnce(st), going: GOING[name]?.run.n, going_since: GOING[name]?.run.started, runs: st.runs, last_start: st.last_start,
     last: last && { n: last.n, ended: last.ended, result: last.result, summary: last.summary, not_passed: notPassed(last) } };
 }
 
@@ -1615,7 +1618,7 @@ const ANSWERS = {
     return { time_zone: zone, at: now(), job: sc.job, at_once: sc.at_once, runs: agents.filter((t) => t.turn === "runs").length, going: GOING[name]?.run.n, off: ((st) => (st.paused ? "paused" : st.blocked ? "blocked" : undefined))(stateOf(name)), frozen: freezeAt(now()), outside: outside(sc), days: sc.days, window: sc.window, notes: notes.length ? notes : undefined, agents };
   },
   "/time": (q) => ({ time_zone: zone, at: meant("at", q.get("at") || "") }),
-  "/schedules/{name}/first": (q, name) => { const from = meant("from", q.get("from") || ""); return { time_zone: zone, from, first: firstOf(schedule(name), from), frozen: freezeAt(from) }; },
+  "/schedules/{name}/first": (q, name) => { const from = meant("from", q.get("from") || ""), [first, past] = firstPast(schedule(name), from); return { time_zone: zone, from, first, past, frozen: freezeAt(from) }; },
   "/schedules/{name}/runs": (q, name) => {
     const before = q.get("before");
     if (before && !/^[1-9]\d{0,17}$/.test(before)) throw no(400, "before is the number of a run of the schedule, such as 55");

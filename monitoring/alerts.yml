@@ -187,7 +187,7 @@ groups:
 
       # For a job that runs less often, copy this rule, give it upkeep_job="name" and its own number, and add
       # upkeep_job!="name" to both metrics here. A job that no schedule runs, and that nobody starts, fires this 14 days
-      # after its last run, as does one whose schedule is paused. A blocked schedule fires UpkeepScheduleBlocked at once.
+      # after its last run, as does one whose schedule is paused or frozen. A blocked schedule fires UpkeepScheduleBlocked at once.
       - alert: UpkeepNoSuccess
         expr: time() - (upkeep_job_last_success_timestamp_seconds{job="upkeep-agent"} or upkeep_job_known_since_timestamp_seconds{job="upkeep-agent"}) > 14 * 86400
         keep_firing_for: 15m # over a reboot
