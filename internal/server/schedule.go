@@ -478,7 +478,7 @@ func describe(sc Schedule) string {
 		s += ", waiting " + sc.Wait + " between two"
 	}
 	if !sc.stops() {
-		s += ", going on after a failure"
+		s += ", continues if an agent fails"
 	}
 	return s
 }

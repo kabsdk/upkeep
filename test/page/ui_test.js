@@ -51,6 +51,10 @@ const amiss = () => {
   const old = document.querySelector("#stale:not([hidden])"), out = old ? [`${old.textContent}: ${old.title}`] : [], none = /undefined|NaN|\[object|Invalid Date/;
   if (cur.failed && !["#/agents/nobody", "#/nothing"].includes(location.hash)) out.push(document.querySelector("main").innerText);
   for (const a of document.querySelectorAll("a a")) out.push("a link in a link: " + a.textContent);
+  for (const a of document.querySelectorAll('a[href^="#/schedules/"][href*="/runs/"]:not(.mx th a)')) { // a number says of what it is
+    const [, name, n] = /^#\/schedules\/([^/]+)\/runs\/(\d+)/.exec(a.getAttribute("href"));
+    if (/#\d/.test(a.textContent) && !a.textContent.toLowerCase().includes(`schedule ${name} #${n}`)) out.push("a schedule's run by another name: " + a.textContent);
+  }
   for (const x of document.querySelectorAll("body, body *")) {
     for (const n of x.childNodes) if (n.nodeType === Node.TEXT_NODE && none.test(n.data)) out.push(n.data);
     for (const n of x.attributes) if (none.test(n.value)) out.push(`${n.name}="${n.value}"`);
@@ -836,6 +840,53 @@ test("what a person asked for goes on when they leave the page", async () => {
   assert.deepEqual((await pg.evaluate("ended")).filter((x) => /\/(runs|facts|config)$/.test(x)), []);
   await pg.done();
 });
+test("one thing has one word on every page", async () => {
+  const pg = await open("#/schedules/apps/runs/12"), to = async (hash, wait) => { await pg.evaluate((x) => { location.hash = x; }, hash); await pg.locator(wait).first().waitFor(); }, text = async (at) => (await pg.locator(at).first().innerText()).replace(/\s+/g, " ").trim();
+  const said = { heading: await text("h1"), title: await pg.title(), job: await text("#x-m > :first-child") };
+  said.going = await text("#x-m > :nth-child(2)");
+  await to("#/activity?kind=run&q=schedule find-updates #", "#x-feed li > span > a[href^='#/schedules/']");
+  said.run = await text("#x-feed li > span:has(> a[href^='#/schedules/'])");
+  said.by = await text("#x-feed li small:has(a)");
+  await to("#/activity?kind=alert&q=schedule apps", "#x-feed li a");
+  said.alert = await text("#x-feed li > span");
+  said.alertLeads = await pg.locator("#x-feed li > span").first().locator("a").evaluateAll((L) => L.map((x) => x.getAttribute("href")));
+  await to("#/schedules/find-updates", "#x-mb td");
+  said.row = await text("#x-mb td:has-text('lb01')");
+  said.after = await text("#x-d > :last-child");
+  said.job = [said.job, await text("#x-d > :first-child")];
+  said.grid = await text(".hd2 h2");
+  await to("#/groups/ldap", ".tl");
+  said.tile = await text(".tl");
+  said.past = await text("#x-rd .jb");
+  await to("#/groups/worker", ".now.run .tl");
+  said.now = (await text(".now header .nl > span")).replace(/, for .*/, "");
+  await to("#/schedules/apps/runs/11", "#x-log tr");
+  said.log = await text("#x-log tr td:last-child");
+  await to(app + "/runs/patch-12", "#x-steps [data-v]");
+  said.asked = (await text("#x-m")).replace(/^Running \S+ /, "");
+  await to(app, "#x-jb tr");
+  said.columns = await text(".jbs thead");
+  await to("#/agents?q=chat01", "#x-b tr");
+  said.next = await text("#x-b [data-l=Next]");
+  await to("#/new-schedule", "#e-add");
+  await pg.fill("#e-add", "lb01");
+  said.suggested = await text("[role=option]");
+  said.second = await pg.locator("#m-two").textContent();
+  await to("#/agents?q=certificate expires", "#x-b tr");
+  said.expires = await text("#x-b [data-l=Status]");
+  assert.deepEqual(said, {
+    heading: "Schedule apps #12", title: "Schedule apps #12 · Upkeep", job: ["job patch", "job find-updates"], going: "Running 0 of 5 finished",
+    run: "Succeeded schedule find-updates #91 26 of 26 agents passed",
+    alert: "Schedule apps blocked: patch-10 failed, and blocked the agent, patch #10 on backup01.infra.example.com, in schedule apps #11",
+    alertLeads: ["#/schedules/apps", back + "/runs/patch-10", "#/agents/backup01" + M, "#/schedules/apps/runs/11"],
+    grid: "Last runs by agent", now: "Running schedule worker #13 patch, 0 of 5 finished", past: "Succeeded patch Thu 17 Dec 02:00 schedule lb-ldap #9",
+    log: "Schedule apps #11 started, at its time: patch on 5 agents", asked: "today 02:00, by schedule apps #12", columns: "Job and steps Last run Reported Earlier runs Next",
+    next: "now waiting in schedule apps #12", suggested: "lb01.infra.example.com group lb", second: "You may be asked for your second factor next.",
+    row: "lb01.infra.example.com group lb", after: "continues if an agent fails", by: "by schedule find-updates",
+    tile: "ldap01.infra.example.com Online last had the lease 6 days ago", expires: "Certificate expires in 24 days",
+  });
+  await pg.done();
+});
 test("the search finds a run by its number, however old it is", async () => {
   const pg = await open("#/agents");
   assert.equal(await pg.evaluate(`api("/runs").then(({ runs }) => runs.some((r) => r.run === "find-updates-15"))`), false);
@@ -1089,7 +1140,7 @@ test("what the last control does stays in view", async () => {
   await pg.click('dialog[open] button:has-text("Break chat01")');
   await pg.clock.runFor(10_000);
   assert.equal(await pg.evaluate("location.hash"), "#/schedules/apps/runs/12");
-  assert.match(await pg.innerText("#rail [role=status]"), /^In apps #12 chat01's patch fails and blocks it/);
+  assert.match(await pg.innerText("#rail [role=status]"), /^In schedule apps #12 chat01's patch fails and blocks it/);
   assert.match(await pg.innerText("#rail"), /It is 02:01 there, and a minute takes 6 seconds/);
   await pg.done();
 });

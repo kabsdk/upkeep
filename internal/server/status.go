@@ -184,9 +184,9 @@ func (s *Server) statusFor(agent string) *agentStatus {
 
 // status is an agent's one status, the first of these that is true (decision 47): lost or down; blocked; config differs, as
 // its group's members don't agree; running; certificate expires, within the time at which the agent warns of it; reboot
-// pending; online. differs is the group whose members disagree, with the agent among them, or "". Beside it is what the
-// agent said of itself last: on
-// this stream, or for one that isn't connected, on its last, and when.
+// pending; paused; state unknown; runs unknown; online. differs is the group whose members disagree, with the agent among
+// them, or "". Beside it is what the agent said of itself last: on this stream, or for one that isn't connected, on its
+// last, and when.
 func (s *Server) status(info *AgentInfo, differs string) {
 	st := s.statusFor(info.Name)
 	if st != nil && st.refused == "" {
@@ -235,6 +235,8 @@ func (s *Server) status(info *AgentInfo, differs string) {
 		info.Status = "reboot pending"
 	case info.Paused != nil:
 		info.Status = "paused"
+	case info.StateUnknown != "": // it may be blocked
+		info.Status = "state unknown"
 	case info.RunsUnknown != "": // one may have failed, or be going on
 		info.Status = "runs unknown"
 	default:

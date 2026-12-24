@@ -290,7 +290,7 @@ func (c *client) schedule(what string, args []string, why string, anyway bool, s
 		if err := c.post(base+"/run", why, &r); err != nil {
 			return err
 		}
-		fmt.Fprintf(stdout, "schedule %s's run #%d started; upkeepctl schedule runs %s shows it\n", args[0], r.Run, args[0])
+		fmt.Fprintf(stdout, "schedule %s #%d started; upkeepctl schedule runs %s shows it\n", args[0], r.Run, args[0])
 	case what == "stop", what == "stop-waiting":
 		n, err := strconv.ParseInt(strings.TrimPrefix(args[1], "#"), 10, 64)
 		if err != nil {
@@ -300,7 +300,7 @@ func (c *client) schedule(what string, args []string, why string, anyway bool, s
 		if err := c.post(fmt.Sprintf("%s/runs/%d/%s", base, n, what), why, &r); err != nil {
 			return err
 		}
-		fmt.Fprintf(stdout, "run #%d of schedule %s: %s\n", n, args[0], r.Stopped)
+		fmt.Fprintf(stdout, "schedule %s #%d: %s\n", args[0], n, r.Stopped)
 	case what == "pause":
 		if err := c.post(base+"/pause", why, nil); err != nil {
 			return err

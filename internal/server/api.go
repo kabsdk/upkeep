@@ -156,8 +156,7 @@ type Msg struct {
 type AgentInfo struct {
 	Name      string `json:"name"`
 	Connected bool   `json:"connected"`
-	// The first of these that is true: lost, down, blocked, config differs, running, certificate expires, reboot pending,
-	// online (decision 47).
+	// The first that is true of those in (*Server).status.
 	Status  string   `json:"status"`
 	Group   string   `json:"group,omitempty"`   // as the agent last said
 	Version string   `json:"version,omitempty"` // the agent's, as its last Hello said

@@ -888,7 +888,7 @@ const agentsOf = (sc) => [...new Set(sc.targets.flatMap((t) => (t.startsWith("gr
 
 const daysOf = (sc) => sc.days?.join(", ") || "every day";
 function describe(sc) {
-  return `${sc.job} on ${sc.targets.join(", ")}, ${daysOf(sc)} ${sc.window ? "in " + sc.window : "at " + sc.at}${sc.at_once > 1 ? `, ${sc.at_once} at once` : ""}${sc.wait ? `, waiting ${sc.wait} between two` : ""}${sc.stop_on_failure ? "" : ", going on after a failure"}`;
+  return `${sc.job} on ${sc.targets.join(", ")}, ${daysOf(sc)} ${sc.window ? "in " + sc.window : "at " + sc.at}${sc.at_once > 1 ? `, ${sc.at_once} at once` : ""}${sc.wait ? `, waiting ${sc.wait} between two` : ""}${sc.stop_on_failure ? "" : ", continues if an agent fails"}`;
 }
 // What a change does, a line for each schedule.
 function changes(old, list) {
@@ -945,7 +945,7 @@ const warnings = (list) => list.flatMap((sc) => {
 });
 // The failures that still block a schedule once it has changed, or why none does.
 function left(failed, was, sc) {
-  if (!sc.stop_on_failure) return { why: "it is set to go on after a failure" };
+  if (!sc.stop_on_failure) return { why: "it is set to continue if an agent fails" };
   if (sc.job !== was.job) return { why: `its job is ${sc.job} now` };
   const still = failed.filter((f) => agentsOf(sc).some((a) => a.name === f.agent));
   return still.length ? { still } : { why: "the agents that failed aren't in it any more" };
@@ -1515,13 +1515,13 @@ const DOES = {
     if (run.stopped) throw conflict(`${run.stopped.by} stopped it already, on ${when(run.stopped.at)}, and the agents that run finish. To count those as lost now, stop waiting for them`);
     run.stopped = { at: now(), by: YOU, reason };
     g.halt ||= "stopped by " + YOU;
-    note({ kind: "person", text: "stopped the schedule's run", by: YOU, reason, schedule: name, n: run.n });
+    note({ kind: "person", text: "stopped the run", by: YOU, reason, schedule: name, n: run.n });
     drive(g);
     return [202, { stopped: "the agents that run finish, and no other starts" }];
   }],
   "POST /schedules/{name}/runs/{n}/stop-waiting": ["operator", (body, name, n) => {
     const reason = reasonOf(body), g = going(name, n), of = [...g.active.keys()], names = of.map((t) => t.agent).sort().join(", ");
-    if (!g.run.stopped) throw conflict(`run #${n} of schedule ${name} isn't stopped, so more of its agents may still start; stop it first`);
+    if (!g.run.stopped) throw conflict(`schedule ${name} #${n} isn't stopped, so more of its agents may still start; stop it first`);
     note({ kind: "person", text: `stopped waiting for ${names || "its agents"}`, by: YOU, reason, schedule: name, n: g.run.n });
     for (const turn of of) ends(g, turn, "lost", `${YOU} stopped waiting for it: its run goes on on the machine, and when it succeeds there, the schedule goes on`);
     return [202, { stopped: `the server no longer waits for ${names || "the agents that it asks"}: each is lost, which counts as a failure, and its run goes on on the machine` }];
@@ -1544,7 +1544,7 @@ const DOES = {
 function going(name, n) {
   const g = GOING[name];
   if (!g) schedule(name);
-  if (!g || g.run.n !== Number(n)) throw conflict(`run #${n} of schedule ${name} doesn't go on`);
+  if (!g || g.run.n !== Number(n)) throw conflict(`schedule ${name} #${n} doesn't go on`);
   return g;
 }
 const pattern = (path) => new RegExp(`^${path.replace(/\{\w+\}/g, "([^/]+)")}$`);
@@ -1657,7 +1657,7 @@ const CONTROLS = {
       const a = agent("chat01"), { run, schedule, how } = patched(), sc = run?.settings || schedule;
       if (a.trouble.packages) return ["Repair chat01's packages", "chat01's next patch goes well" + (a.blocked.length ? ", once root has run upkeep unblock on it." : ".")];
       const all = "chat01's patch fails and blocks it" + (sc?.stop_on_failure ? ", the agents after it are skipped, and the schedule is blocked." : ".");
-      return ["Break chat01's packages", run ? `In ${run.schedule} #${run.n} ${all}` : !schedule ? how + "The patch fails and blocks chat01."
+      return ["Break chat01's packages", run ? `In schedule ${run.schedule} #${run.n} ${all}` : !schedule ? how + "The patch fails and blocks chat01."
         : `${then("schedule apps")}${GOING.apps ? `, when its run #${GOING.apps.run.n} has ended` : ""}: ${all}`];
     },
       off: () => { const a = agent("chat01"); return !a.trouble.packages && unfit(a, "patch"); },
@@ -1669,7 +1669,7 @@ const CONTROLS = {
     network: { is() {
       const a = agent("game01"), its = turnOf(a), goesOn = "What runs on game01 goes on, and its output comes later.";
       if (a.cut) return ["Restore game01's network", back(a, "and sends what it kept")];
-      const turn = !its ? "" : its.on ? `After 15 minutes ${its.run.schedule} #${its.run.n} counts game01 as lost.` : `If game01 is still cut off at its turn in ${its.run.schedule} #${its.run.n}, it is skipped.`;
+      const turn = !its ? "" : its.on ? `After 15 minutes schedule ${its.run.schedule} #${its.run.n} counts game01 as lost.` : `If game01 is still cut off at its turn in schedule ${its.run.schedule} #${its.run.n}, it is skipped.`;
       return ["Cut game01's network", a.running ? [goesOn, turn].filter(Boolean).join(" ") : turn || `game01 is lost until it is back. To see more, ${person.role === "viewer" ? "be an operator and " : ""}run patch on it first: ${goesOn[0].toLowerCase()}${goesOn.slice(1)}`];
     },
       off: () => { const a = agent("game01"); return a.cut ? a.down && gone(a) : gone(a); },

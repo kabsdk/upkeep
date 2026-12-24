@@ -566,10 +566,10 @@ func (c *client) agents(stdout io.Writer) error {
 			parts[held] = "as it said at " + stamp(a.SaidAt) + ": " + parts[held]
 		}
 		if a.StateUnknown != "" {
-			parts = append(parts, "its own state unknown: "+a.StateUnknown)
+			also("state unknown", "its own state unknown", "("+a.StateUnknown+")")
 		}
 		if a.RunsUnknown != "" {
-			also("runs unknown", "its runs unknown:", "("+a.RunsUnknown+")")
+			also("runs unknown", "its runs unknown", "("+a.RunsUnknown+")")
 		}
 		fmt.Fprintf(stdout, "%-40s %s\n", a.Name, strings.Join(append([]string{state}, parts...), "; "))
 	}

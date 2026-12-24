@@ -189,7 +189,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <tr><td>Step</td><td>One part of a job, with a name you choose, such as <code>pre-check</code> or <code>failover</code>, and commands to run or a reboot.</td></tr>
       <tr><td>Run</td><td>One job on one agent, numbered like a Jenkins build: <code>ldap02.infra.example.com › patch #15</code>.</td></tr>
       <tr><td>Fact</td><td>A <code>key=value</code> a script reports, such as <code>updates.pending=12</code>. Shown, never acted on.</td></tr>
-      <tr><td>Schedule</td><td>A job, a list of groups and agents, the days, an exact time or a time window, and how many run at once.</td></tr>
+      <tr><td>Schedule</td><td>A job, a list of groups and agents, the days, an exact time or a time window, and how many run at once. Its runs have numbers of their own: <code>schedule apps #10</code>.</td></tr>
       <tr><td>Blocked</td><td>A run failed in a step that needs the lease, so the machine may be down or half changed. The agent takes no more jobs that need the lease until root on the machine clears it. A schedule can be <a href="#states">blocked too</a>.</td></tr>
       <tr><td>Quarantine</td><td>The server refuses the agent, until an admin ends that. For a machine that <a href="#machine-broken-into">somebody may have broken into</a>.</td></tr>
       <tr><td>CRL</td><td>The CA's list of the certificates that it has revoked. Every machine has a copy.</td></tr>
@@ -844,7 +844,7 @@ exit "$rc"</code></pre>
   <p id="one-at-a-time"><b>"One group member at a time"</b> goes for the steps from taking the lease until it is over. The steps before and
     after can run on two members at once, and so can a whole job without <code>lease: true</code>, such as a backup. That happens when
     their runs are started separately, by people or by two schedules. One schedule starts the next member once the previous
-    one's turn has ended. But if that turn ended as <a href="#states">lost</a>, and the schedule is set to go on after a failure, the
+    one's turn has ended. But if that turn ended as <a href="#states">lost</a>, and the schedule is set to continue if an agent fails, the
     previous run may still be going on. The lease keeps the two members apart then too. In a job without it, nothing does.</p>
   <p>Schedules and groups are kept apart. A mistake on the Upkeep server can start a job at a bad time. It can't
     give two members of a group the lease at once.</p>
@@ -870,12 +870,13 @@ exit "$rc"</code></pre>
       <b>down</b> while it reboots, until its <code>boot_timeout</code> has passed; <b>blocked</b>, with the run and why; <b>config differs</b>, when a group's
       members don't agree who is in it or what they check on each other, so that none of them gets the lease, or when the agent says it is in
       a group that doesn't name it; <b>running</b>; <b>certificate expires</b>, within 30 days;
-      <b>reboot pending</b>; <b>paused</b>; <b>online</b>. The agent tells the server what only it knows, and the page and
+      <b>reboot pending</b>; <b>paused</b>; <b>state unknown</b>; <b>runs unknown</b>; <b>online</b>. The agent tells the server what only it knows, and the page and
       <code>upkeepctl agents</code> show it beside the status, also who has a group's lease and what the others wait for;
-      for one that isn't connected, as it said last. When the server doesn't know what an agent says of itself, as from
-      an agent older than the server, its status is marked <i>own state unknown</i>. When it can't read an agent's runs, the status is
-      <b>runs unknown</b> instead of <i>online</i>, and the server's journal says why. If it says that the database is damaged,
-      <a href="#restore">put the last copy back</a>; if the disk is full or can't be read, repair that and restart the server.</p>
+      for one that isn't connected, as it said last.</p>
+    <p><b>State unknown</b>: the server doesn't know what the agent says of itself, as from an agent older than the server. The agent may be blocked.
+      <b>Runs unknown</b>: the server can't read the agent's runs, and the server's journal says why. If the database is damaged,
+      <a href="#restore">put the last copy back</a>. If the disk is full or can't be read, repair that and restart the server.
+      Both need attention, and stand beside any other status too, the first as <i>own state unknown</i>.</p>
   </div>
 
   <div class="sub" id="schedules">
@@ -1946,7 +1947,7 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
       <tr><td>Succeeded, Nothing to do</td><td>Stays as it was</td><td>Goes on with the next agent</td></tr>
       <tr><td>Succeeded, reboot pending</td><td>Is <b>reboot pending</b> until the machine has booted</td><td>Goes on with the next agent</td></tr>
       <tr><td>Deferred, Refused, Aborted</td><td>Stays as it was</td><td>Goes on with the next agent, and doesn't ask this one again in the same run</td></tr>
-      <tr><td>Failed</td><td>Stays as it was, and takes other jobs</td><td>Starts no more agents and is <b>blocked</b>, unless it is set to go on after a failure</td></tr>
+      <tr><td>Failed</td><td>Stays as it was, and takes other jobs</td><td>Starts no more agents and is <b>blocked</b>, unless it is set to continue if an agent fails</td></tr>
       <tr><td>Blocked</td><td>Is <b>blocked</b></td><td>As after Failed</td></tr>
       <tr><td>Lost</td><td>Stays as it was, but a rebuilt or restored machine that had its group's lease is <b>blocked</b></td><td>As after Failed</td></tr>
     </table></div>
@@ -1960,7 +1961,7 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
       <tr><td>A run is Blocked</td><td>It may have left the machine down or half changed</td><td>Nothing. The run stays Blocked in the history, also after the <a href="#machine">unblock</a>, which is a run of its own</td></tr>
       <tr><td>An agent is blocked</td><td>It takes no more jobs that need the lease</td><td>Look at the machine, do what is left, and run <code>sudo upkeep unblock</code> on it, once for each job that blocked it</td></tr>
       <tr><td>A schedule is blocked</td><td>Its job failed on an agent, and it starts no more runs</td><td>The job ends as Succeeded on each agent on which it failed, whoever starts it. Or somebody resumes the schedule anyway. Or the schedule is
-        changed: to go on after a failure, to another job, or to agents other than those. Nothing to do, reboot pending and an unblock
+        changed: to continue if an agent fails, to another job, or to agents other than those. Nothing to do, reboot pending and an unblock
         aren't enough: they don't say that the update is good for the next agent</td></tr>
       <tr><td>A run is Lost</td><td>Nobody can know any more how it ended</td><td>Nothing</td></tr>
       <tr><td>An agent is lost</td><td>It isn't connected, and not because of a reboot by Upkeep that may still be going on</td><td>It connects again. If the machine is up, <code>sudo upkeep status</code> on it says why it isn't connected</td></tr>

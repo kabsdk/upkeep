@@ -241,7 +241,7 @@ func (s *scheduler) resume(r *SchedRun) {
 		}
 	}
 	s.going[r.Schedule] = g
-	s.log.Warn(fmt.Sprintf("schedule %s's run #%d went on when the server stopped; it follows the agents that it had asked, and starts no other",
+	s.log.Warn(fmt.Sprintf("schedule %s #%d went on when the server stopped; it follows the agents that it had asked, and starts no other",
 		r.Schedule, r.N), "schedule", r.Schedule, "run", r.N)
 	go s.drive(g)
 }
@@ -417,7 +417,7 @@ func (s *scheduler) note(e Entry) {
 
 func (s *scheduler) saveRun(r *SchedRun) {
 	if err := s.st.SaveRun(r); err != nil {
-		s.log.Warn(fmt.Sprintf("can't keep schedule %s's run #%d on the disk", r.Schedule, r.N), "schedule", r.Schedule, "error", err)
+		s.log.Warn(fmt.Sprintf("can't keep schedule %s #%d on the disk", r.Schedule, r.N), "schedule", r.Schedule, "error", err)
 	}
 }
 
@@ -458,13 +458,13 @@ func (s *scheduler) begin(sc Schedule, by, reason string, from, until time.Time)
 	if by != "" {
 		who = "by " + by
 	}
-	s.log.Info(fmt.Sprintf("schedule %s's run #%d started %s: %s on %d agents", sc.Name, r.N, who, sc.Job, len(r.Agents)),
+	s.log.Info(fmt.Sprintf("schedule %s #%d started %s: %s on %d agents", sc.Name, r.N, who, sc.Job, len(r.Agents)),
 		"schedule", sc.Name, "run", r.N, "by", by, "reason", reason)
 	if by != "" {
 		s.note(Entry{Kind: actPerson, Text: "ran the schedule now", By: by, Reason: reason, Schedule: sc.Name, N: r.N})
 	}
 	for _, n := range notes {
-		s.log.Warn(fmt.Sprintf("schedule %s's run #%d: %s", sc.Name, r.N, n), "schedule", sc.Name, "run", r.N)
+		s.log.Warn(fmt.Sprintf("schedule %s #%d: %s", sc.Name, r.N, n), "schedule", sc.Name, "run", r.N)
 	}
 	go s.drive(g)
 	return r, nil
@@ -514,13 +514,13 @@ func (s *scheduler) drive(g *going) {
 			t := &r.Agents[i]
 			if is, who := s.f.heldOf(t.Agent).word(); is != "" {
 				t.State, t.Note, t.Ended, changed = turnSkipped, "it is "+is+", by "+who.By, now.UnixMilli(), true
-				s.log.Info(fmt.Sprintf("schedule %s's run #%d skipped %s: it is %s, by %s", sc.Name, r.N, t.Agent, is, who.By),
+				s.log.Info(fmt.Sprintf("schedule %s #%d skipped %s: it is %s, by %s", sc.Name, r.N, t.Agent, is, who.By),
 					"schedule", sc.Name, "run", r.N, "agent", t.Agent)
 				continue
 			}
 			if !s.f.connected(t.Agent) {
 				t.State, t.Note, t.Ended, changed = turnSkipped, "it isn't connected to the Upkeep server", now.UnixMilli(), true
-				s.log.Info(fmt.Sprintf("schedule %s's run #%d skipped %s: it isn't connected", sc.Name, r.N, t.Agent),
+				s.log.Info(fmt.Sprintf("schedule %s #%d skipped %s: it isn't connected", sc.Name, r.N, t.Agent),
 					"schedule", sc.Name, "run", r.N, "agent", t.Agent)
 				continue
 			}
@@ -636,7 +636,7 @@ func (s *scheduler) waiting(g *going) bool {
 func (s *scheduler) ask(g *going, i int, agent string) {
 	r := g.run
 	by := "schedule " + r.Schedule
-	reason := fmt.Sprintf("run #%d of schedule %s", r.N, r.Schedule)
+	reason := fmt.Sprintf("schedule %s #%d", r.Schedule, r.N)
 	if r.By != "" {
 		by += ", run now by " + r.By
 		reason += ": " + r.Reason
@@ -673,7 +673,7 @@ func (s *scheduler) ask(g *going, i int, agent string) {
 	s.saveRun(r)
 	turn := *t
 	s.mu.Unlock()
-	s.log.Info(fmt.Sprintf("schedule %s's run #%d started %s on %s", r.Schedule, r.N, run, agent), "schedule", r.Schedule,
+	s.log.Info(fmt.Sprintf("schedule %s #%d started %s on %s", r.Schedule, r.N, run, agent), "schedule", r.Schedule,
 		"run", r.N, "agent", agent, "agent_run", run)
 	s.watch(g, i, turn)
 }
@@ -759,7 +759,7 @@ func (s *scheduler) ended(g *going, e turnEnd) {
 		}
 		delete(g.active, e.i)
 	}
-	what := fmt.Sprintf("schedule %s's run #%d: %s", r.Schedule, r.N, t.Agent)
+	what := fmt.Sprintf("schedule %s #%d: %s", r.Schedule, r.N, t.Agent)
 	if t.Run != "" {
 		what += " " + t.Run
 	}
@@ -846,7 +846,7 @@ func (s *scheduler) finish(g *going) {
 	}
 	delete(s.going, r.Schedule)
 	s.saveRun(r)
-	s.log.Info(fmt.Sprintf("schedule %s's run #%d ended: %s: %s", r.Schedule, r.N, r.Result, r.Summary), "schedule", r.Schedule,
+	s.log.Info(fmt.Sprintf("schedule %s #%d ended: %s: %s", r.Schedule, r.N, r.Result, r.Summary), "schedule", r.Schedule,
 		"run", r.N, "result", r.Result)
 	s.note(Entry{Kind: actRun, Text: r.Summary, By: r.By, Schedule: r.Schedule, N: r.N, Result: r.Result})
 }
@@ -984,7 +984,7 @@ func (s *scheduler) put(base int64, in []Schedule, by, reason string) (doc Docum
 func (w known) left(b *Block, o, sc Schedule) (left []Failure, why string) {
 	switch {
 	case !sc.stops():
-		return nil, "it is set to go on after a failure"
+		return nil, "it is set to continue if an agent fails"
 	case sc.Job != o.Job:
 		return nil, "its job is " + sc.Job + " now"
 	}
@@ -1206,9 +1206,9 @@ func (s *scheduler) stop(name string, n int64, forget bool, by, reason string) (
 		if _, err := s.schedule(name); err != nil && g == nil {
 			return "", err
 		}
-		return "", fmt.Errorf("%w: run #%d of schedule %s doesn't go on", errConflict, n, name)
+		return "", fmt.Errorf("%w: schedule %s #%d doesn't go on", errConflict, name, n)
 	case forget && g.run.Stopped == nil:
-		return "", fmt.Errorf("%w: run #%d of schedule %s isn't stopped, so more of its agents may still start; stop it first", errConflict, n, name)
+		return "", fmt.Errorf("%w: schedule %s #%d isn't stopped, so more of its agents may still start; stop it first", errConflict, name, n)
 	case !forget && g.run.Stopped != nil:
 		return "", fmt.Errorf("%w: %s stopped it already, on %s, and the agents that run finish. To count those as lost now, stop waiting for them",
 			errConflict, g.run.Stopped.By, s.when(g.run.Stopped.At))
@@ -1218,8 +1218,8 @@ func (s *scheduler) stop(name string, n int64, forget bool, by, reason string) (
 			g.halt = "stopped by " + by
 		}
 		s.saveRun(g.run)
-		s.log.Info(fmt.Sprintf("%s stopped schedule %s's run #%d", by, name, n), "schedule", name, "run", n, "by", by, "reason", reason)
-		s.note(Entry{Kind: actPerson, Text: "stopped the schedule's run", By: by, Reason: reason, Schedule: name, N: n})
+		s.log.Info(fmt.Sprintf("%s stopped schedule %s #%d", by, name, n), "schedule", name, "run", n, "by", by, "reason", reason)
+		s.note(Entry{Kind: actPerson, Text: "stopped the run", By: by, Reason: reason, Schedule: name, N: n})
 		poke(g)
 		return "the agents that run finish, and no other starts", nil
 	case g.forgot != "":
@@ -1233,7 +1233,7 @@ func (s *scheduler) stop(name string, n int64, forget bool, by, reason string) (
 	g.forgot = fmt.Sprintf("%s stopped waiting for it: its run goes on on the machine, and when it succeeds there, the "+
 		"schedule goes on", by)
 	close(g.forget)
-	s.log.Warn(fmt.Sprintf("%s stopped waiting for %s in schedule %s's run #%d; each is lost", by, strings.Join(running, ", "), name, n),
+	s.log.Warn(fmt.Sprintf("%s stopped waiting for %s in schedule %s #%d; each is lost", by, strings.Join(running, ", "), name, n),
 		"schedule", name, "run", n, "by", by, "reason", reason)
 	s.note(Entry{Kind: actPerson, Text: "stopped waiting for " + pick(len(running) == 0, "its agents", strings.Join(running, ", ")), By: by,
 		Reason: reason, Schedule: name, N: n})

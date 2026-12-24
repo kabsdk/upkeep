@@ -48,7 +48,8 @@ it. The Upkeep server listens, on 8443 and 443.
   Upkeep shows facts but never acts on them.
 - **Schedule.** A job, a list of groups and agents, the days, an exact time or
   a time window, and how many run at once. A schedule run is one firing of a
-  schedule, numbered per schedule.
+  schedule, numbered per schedule: *schedule apps #10* is one, while a bare
+  *#10* is always a job's run.
 - **Blocked.** A run failed in a step that needs the lease, so the machine may
   be down or half changed. The agent takes no more jobs that need the lease
   until root on the machine clears it.
@@ -938,8 +939,9 @@ memory for the stream it came on, and shows it; it decides nothing by it. One
 that doesn't check out is dropped with a warning, and the stream goes on, as for
 a config that can't be used. What an agent that isn't connected said last stays,
 marked as said then; a connected agent whose state the server doesn't know is
-marked *own state unknown*, with why. One whose runs the server can't read from its database
-is *runs unknown*, where it would be *online*. An
+*state unknown*, and one whose runs it can't read from its database *runs unknown*,
+where it would be *online*, each with why, and is marked so beside another
+status. Both need attention, also while the agent is paused or a run goes on. An
 agent and `upkeep-connect` must be the same version: an older `upkeep-connect`
 ends the connection when a newer agent sends its state, so `upkeep-connect`'s
 unit stops and restarts with the agent's, which starts it.
@@ -1120,7 +1122,7 @@ revision and is logged with who, why and what changed.
 - `at_once`: how many agents may run at once, 1 if left out, at most 100. Whatever it
   says, in a group the next agent waits until the previous one's turn has ended: otherwise the lease
   would defer it, and a deferred agent isn't asked again in that run. A lost turn has ended too, so if the
-  schedule goes on after a failure, two may run. An agent's group is here the one
+  schedule continues if an agent fails, two may run. An agent's group is here the one
   that the schedule names, or for an agent that it names by itself the one that it is in. An agent that says it is in
   a group whose members don't have it, waits for none of them, and none of them for it. Nor does an agent wait for one that only names
   it: what others say of an agent counts only if it is quarantined, or the server has nothing of its config.
@@ -1189,7 +1191,7 @@ may have started the job, and is lost. It starts no other agent in that run.
 **Run now** starts a run at once, outside the days and the window, also while
 the schedule is paused or blocked, as a person asks for it. The agent's job log
 says "asked for by the Upkeep server, for schedule lb-nightly", or "schedule
-lb-nightly, run now by ann", for "run #12 of schedule lb-nightly".
+lb-nightly, run now by ann", for "schedule lb-nightly #12".
 
 A schedule can **wait between two agents**, such as 10 minutes from when one has ended
 until the next starts. That is for what a check can't see, such as memory that fills
@@ -1197,13 +1199,13 @@ up, and gives a person the time to pause the schedule. It is the server's, so no
 safety rests on it: what the next member goes by is the closing check.
 
 **When an agent fails** ([decision 23](decisions.md)), the schedule stops,
-unless it is set to go on. Stopping is the default for a job with a step that
-needs the lease; for others, such as a backup, going on is. Agents that
+unless it is set to continue. Stopping is the default for a job with a step that
+needs the lease; for others, such as a backup, continuing is. Agents that
 already run finish, the rest of that run is skipped, and the schedule is
 **blocked**: it keeps its settings but starts no run. It goes on by itself once
 the job has succeeded on every agent that failed, when a person resumes it
-anyway, or when a change gives it another job, takes those agents out, or has it go on
-after a failure. Nothing to do and reboot pending aren't
+anyway, or when a change gives it another job, takes those agents out, or has it
+continue if an agent fails. Nothing to do and reboot pending aren't
 enough, and neither is `upkeep unblock`: they don't say that the update is good
 for the next agent. A run that ended Failed or Blocked counts as a failure, and
 so does a lost agent, such as one that isn't back from its reboot within its
@@ -1733,7 +1735,7 @@ The API is JSON:
 | Request | What it does | Role |
 |---|---|---|
 | `GET /api/v1/me` | who asks, with which role, by what (`via`: `token`, `sign-in` or `upkeepctl`), whether they can change anything now (`changes`), and whether they could after a second factor (`second_factor`) | viewer |
-| `GET /api/v1/agents` | the agents: connected or not, a status (quarantined, lost and since when, or `never_connected`, down and since when, blocked, config differs, running, certificate expires, reboot pending, paused, runs unknown or online), who `paused` or `quarantined` it, when and why, group, version and the names of its `jobs` as each last said, the `certificate` it connects with that expires first, what runs now, when the schedules next start its jobs, or that they are paused or blocked, for one in a group when it was `last_out`, which is when it last ended the group's lease, and the last run: of each job's last run that passed, failed, was blocked or was deferred, the newest that didn't pass, or else the newest run; and what it says of itself: the runs that block it, the reboot that waits, its lease, a certificate that expires within 30 days; for one that isn't connected as it said last, at `said_at`; `state_unknown`, with why, when the server doesn't know what a connected agent says of itself; `runs_unknown`, with why, when the server can't read its runs; `differs_in`, the group whose members' configs disagree, with `outside` if only this agent differs, as it says that it is in that group and none of its members names it | viewer |
+| `GET /api/v1/agents` | the agents: connected or not, a status (quarantined, lost and since when, or `never_connected`, down and since when, blocked, config differs, running, certificate expires, reboot pending, paused, state unknown, runs unknown or online), who `paused` or `quarantined` it, when and why, group, version and the names of its `jobs` as each last said, the `certificate` it connects with that expires first, what runs now, when the schedules next start its jobs, or that they are paused or blocked, for one in a group when it was `last_out`, which is when it last ended the group's lease, and the last run: of each job's last run that passed, failed, was blocked or was deferred, the newest that didn't pass, or else the newest run; and what it says of itself: the runs that block it, the reboot that waits, its lease, a certificate that expires within 30 days; for one that isn't connected as it said last, at `said_at`; `state_unknown`, with why, when the server doesn't know what a connected agent says of itself; `runs_unknown`, with why, when the server can't read its runs; `differs_in`, the group whose members' configs disagree, with `outside` if only this agent differs, as it says that it is in that group and none of its members names it | viewer |
 | `GET /api/v1/runs` | the runs of all the agents together, 300 at once, the latest first by when they began, without their steps, at most 150 of one agent in 24 hours; with `?number=55` those that are a job's 55th, also `patch-55.1` | viewer |
 | `GET /api/v1/activity` | what happened, 200 things at once, the latest first: runs by when they ended, or began if they go on, connections, alerts and what people did, also what an agent refused or didn't answer, at most 50 runs and 50 connections of one agent in 24 hours; `kept_from`, for a kind of which the server has dropped the oldest, the time since when it has all; of one `?kind=` (`person`, `run`, `connection` or `alert`) or one `?agent=` | viewer |
 | `GET /api/v1/server` | the server itself: its version, since when it runs, its time zone, how many agents are connected, and when its certificates expire | viewer |
@@ -2113,7 +2115,7 @@ or can't be read.
     and Blocked ticked.
     Each agent has **one** status, the first of these that is true:
     quarantined, down, lost, blocked, config differs, running, certificate
-    expires, reboot pending, paused, runs unknown, online. Beside it are its last run, green
+    expires, reboot pending, paused, state unknown, runs unknown, online. Beside it are its last run, green
     or red, and the next job that needs the lease. A job that failed, blocked the agent or was
     deferred stays the last run, and under Needs attention, until that job ends well, so a
     later check doesn't hide it. The last run leads to that run, as does a
@@ -2155,7 +2157,7 @@ or can't be read.
     was in, which leads back.
     The page has the last 50 runs of each job of a member and the last 100 of a schedule. It says since when its past runs, and the lease's log, are
     complete, if the server has more.
-    In the list of groups, those that run or need attention come first.
+    In the list of groups, those come first that run, or have a member that is red or of which the server doesn't know something.
   - **A schedule:** its agents against its last runs, as a grid, and who
     changed it, when and why. An agent's turn that has no run, such as one
     that was skipped, leads to its line in the schedule's run. *Older* adds runs to the grid, and more of its changes. With more than 40 agents, a

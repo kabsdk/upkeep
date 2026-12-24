@@ -69,6 +69,25 @@ func helloWith(name, group string, members []string) *upkeepv1.AgentMsg {
 		Config: &upkeepv1.AgentConfig{Group: group, Members: members, BootTimeoutMs: (10 * time.Minute).Milliseconds()}}}}
 }
 
+// One that doesn't say how it is may be blocked, so that comes before what the server can't read, and after what a person did.
+func TestStatusWithoutTheAgentsWord(t *testing.T) {
+	pp := newPeople(t, "a.example.com")
+	is := func(runs string) string {
+		info := AgentInfo{Name: "a.example.com", Connected: true, Status: "online", RunsUnknown: runs}
+		pp.srv.status(&info, "")
+		return info.Status
+	}
+	if got := is("") + ", " + is("the disk"); got != "state unknown, state unknown" {
+		t.Error(got)
+	}
+	pp.srv.mu.Lock()
+	pp.srv.held = map[string]Held{"a.example.com": {Paused: &Action{By: "ann"}}}
+	pp.srv.mu.Unlock()
+	if got := is("the disk"); got != "paused" {
+		t.Error(got)
+	}
+}
+
 func statusMsg(st *upkeepv1.AgentStatus) *upkeepv1.AgentMsg {
 	return &upkeepv1.AgentMsg{Msg: &upkeepv1.AgentMsg_Status{Status: st}}
 }

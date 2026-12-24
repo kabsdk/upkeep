@@ -154,7 +154,7 @@ func TestSchedules(t *testing.T) {
 		case "GET /api/v1/agents":
 			io.WriteString(w, `{"agents":[{"name":"a.example.com","connected":true,"status":"running","running":{"run":"patch-4"}},`+
 				`{"name":"b.example.com","connected":false,"status":"lost","lost_since":946692000000},`+
-				`{"name":"c.example.com","connected":true,"status":"online","state_unknown":"what it said can't be used"},`+
+				`{"name":"c.example.com","connected":true,"status":"state unknown","state_unknown":"what it said can't be used"},`+
 				`{"name":"e.example.com","connected":true,"status":"runs unknown","runs_unknown":"the disk"},`+
 				`{"name":"old.example.com","connected":false},`+
 				`{"name":"d.example.com","connected":false,"status":"down","down_since":946692000000,"said_at":946692000000,`+
@@ -170,7 +170,7 @@ func TestSchedules(t *testing.T) {
 				`"lease":{"run":"patch-1","held":false,"since":946692000000,"waits":"f.example.com has it"}},`+
 				`{"name":"i.example.com","connected":false,"status":"quarantined","quarantined":{"at":946692000000,"by":"eve","reason":"its key"},`+
 				`"paused":{"at":946692000000,"by":"bob","reason":"a new disk"},"said_at":946692000000,"reboot":{"run":"patch-5","step":"reboot","since":0}},`+
-				`{"name":"j.example.com","connected":true,"status":"paused","paused":{"at":946692000000,"by":"bob","reason":"a new disk"}}]}`)
+				`{"name":"j.example.com","connected":true,"status":"paused","paused":{"at":946692000000,"by":"bob","reason":"a new disk"},"state_unknown":"it is older","runs_unknown":"the disk"}]}`)
 		case "PUT /api/v1/schedules":
 			if strings.Contains(string(b), `"wednesday"`) {
 				w.WriteHeader(400)
@@ -231,7 +231,7 @@ func TestSchedules(t *testing.T) {
 	at := time.UnixMilli(946692000000).Local().Format(time.DateTime)
 	if out := do(0, "agents"); out != "a.example.com                            running patch-4\n"+
 		"b.example.com                            lost since "+time.UnixMilli(946692000000).Local().Format(time.DateTime)+"\n"+
-		"c.example.com                            online; its own state unknown: what it said can't be used\n"+
+		"c.example.com                            state unknown (what it said can't be used)\n"+
 		"e.example.com                            runs unknown (the disk)\n"+
 		"old.example.com                          lost\n"+
 		"d.example.com                            down, rebooting since "+at+"; as it said at "+at+": has the group's lease for patch-7 since "+at+"\n"+
@@ -245,7 +245,7 @@ func TestSchedules(t *testing.T) {
 		"; asks for the group's lease for patch-1: f.example.com has it\n"+
 		"i.example.com                            quarantined by eve since "+at+": its key; paused by bob since "+at+": a new disk; as it said at "+
 		at+": reboot pending for step reboot of patch-5\n"+
-		"j.example.com                            paused by bob since "+at+": a new disk\n" {
+		"j.example.com                            paused by bob since "+at+": a new disk; its own state unknown (it is older); its runs unknown (the disk)\n" {
 		t.Errorf("agents:\n%s", out)
 	}
 	if out := do(0, "schedules"); !strings.Contains(out, "times in Europe/Copenhagen") ||
@@ -297,11 +297,11 @@ func TestSchedules(t *testing.T) {
 
 	asked = nil
 	do(0, "schedule", "run", "lb", "--reason", "now")
-	if out := do(0, "schedule", "stop", "lb", "#3", "--reason", "enough"); out != "run #3 of schedule lb: the agents that run finish, "+
+	if out := do(0, "schedule", "stop", "lb", "#3", "--reason", "enough"); out != "schedule lb #3: the agents that run finish, "+
 		"and no other starts\n" {
 		t.Errorf("stop printed %q", out)
 	}
-	if out := do(0, "schedule", "stop-waiting", "lb", "3", "--reason", "lb1 hangs"); out != "run #3 of schedule lb: the server no longer waits for lb1.example.com\n" {
+	if out := do(0, "schedule", "stop-waiting", "lb", "3", "--reason", "lb1 hangs"); out != "schedule lb #3: the server no longer waits for lb1.example.com\n" {
 		t.Errorf("stop-waiting printed %q", out)
 	}
 	do(0, "schedule", "resume", "lb", "--anyway", "--reason", "fixed by hand")

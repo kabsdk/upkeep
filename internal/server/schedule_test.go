@@ -156,7 +156,7 @@ func TestChanges(t *testing.T) {
 	}
 	got := changes(old, new)
 	want := []string{
-		"added c: backup on c.example.com, every day in 22:00-02:00, 2 at once, waiting 10m between two, going on after a failure",
+		"added c: backup on c.example.com, every day in 22:00-02:00, 2 at once, waiting 10m between two, continues if an agent fails",
 		"changed a: targets group:lb → group:lb, c.example.com; days every day → mon; at 02:00 → 02:30",
 		"removed b",
 	}

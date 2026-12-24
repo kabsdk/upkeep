@@ -369,7 +369,7 @@ func TestPeopleOnTheWire(t *testing.T) {
 		}
 		return got
 	}
-	if got := call("view-secret-of-at-least-32-characters", "GET", "/api/v1/agents", "", 200); !strings.Contains(string(got), `{"name":"a.example.com","connected":true,"status":"online"`) {
+	if got := call("view-secret-of-at-least-32-characters", "GET", "/api/v1/agents", "", 200); !strings.Contains(string(got), `{"name":"a.example.com","connected":true,"status":"state unknown"`) {
 		t.Errorf("agents: %s", got)
 	}
 	call("view-secret-of-at-least-32-characters", "POST", "/api/v1/agents/a.example.com/jobs/patch/run", `{"reason":"look"}`, 403)
