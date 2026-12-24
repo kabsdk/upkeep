@@ -2463,3 +2463,15 @@ other lacked: Back brought a person back only on the server's page, and any old 
   minute.
 - **Rejected:**
   - Links in place of the copies, or `make demo` when the site is published: `website/` is published as it is, and only when something in it has changed (decision 60).
+
+### 65. The page uses the guide's words for a result
+
+23 December 2026, the owner. The page said "Passed" where the guide says Succeeded, and "Failed" where it says Blocked, so whoever looked up in the guide
+what they saw on the page didn't find it, or found the wrong row: after "Failed" an agent takes other jobs, and when it is Blocked it waits for root.
+
+- **A run's result has the word that it has in the guide's table:** Succeeded and Nothing to do, which both were "Passed", Failed, and Blocked, which was "Failed". One that
+  succeeded and waits for a reboot says so beside it, but in the filter both are Succeeded. Steps and checks still *pass*, and "4 of 5 passed" counts every good end.
+- **The old words still find a result** in the search and in Activity. So "failed" finds a blocked run too, which is what most who type it want.
+- **In the list of agents Failed and Blocked are two filters,** so that each can be had alone. The menu always has both when it has one, or a filter for what went
+  wrong would miss an agent that is blocked later. The filter has another name in the address now: one with the
+  old name, which may be a bookmark, opens with both, and Succeeded and Nothing to do for "passed".

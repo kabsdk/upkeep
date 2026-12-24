@@ -150,7 +150,7 @@ const LINKS = [
   [media + "/jobs/patch", ".tabs >> text=Facts", media + "/jobs/patch?view=facts"],
   ["#/activity", "main a:has-text('patch #11')", media + "/runs/patch-11"],
   [back + "/runs/patch-10", "text=apps #11", "#/schedules/apps/runs/11"],
-  ["#/schedules", "tr:has-text('tools') >> text=Passed", "#/schedules/tools/runs/12"],
+  ["#/schedules", "tr:has-text('tools') >> text=Succeeded", "#/schedules/tools/runs/12"],
   ["#/schedules/apps/runs/11", "text=See the output", back + "/runs/patch-10", step("post-check")],
   ["#/schedules/apps/runs/11", `a[title^="patch"][href*="app01"]`, app + "/runs/patch-11?step=patch", step("patch")],
   ["#/groups/worker", "text=worker #12", "#/schedules/worker/runs/12?group=worker"],
@@ -172,6 +172,34 @@ test("a hit in old output leads to the run, with the same words found in it", as
   assert.equal(await click(pg, pg.locator("#pal a", { hasText: "patch #10" }).first()), back + "/runs/patch-10?find=lock.exclusive");
   assert.equal(await pg.inputValue("#o-q"), "lock.exclusive");
   assert.match(await pg.innerText("#o-n"), /[1-9]/);
+  await pg.done();
+});
+
+test("what is blocked says so, and is found by the words of 0.1.0 too", async () => {
+  const pg = await open(back + "/runs/patch-10"), rows = () => pg.locator("#x-b tr").count(), found = async (q) => { await pg.fill("#pal-q", q); await pg.clock.runFor(2000); return pg.innerText("#pal-r"); };
+  assert.match(await pg.innerText("#x-h, main .hd"), /Blocked at post-check/);
+  const list = async (hash) => { await go(pg, "#/agents?" + hash); return [(await pg.locator("#x-chips .chip button").allInnerTexts()).map((x) => x.replace(/\s*×$/, "")), await rows()]; };
+  assert.deepEqual(await list("last=failed-patch"), [["Failed patch", "Blocked patch"], 1]); // as someone may have bookmarked it
+  assert.match(await pg.innerText("#x-b"), /backup01[^]*Blocked patch/);
+  assert.deepEqual(await list("ended=failed-patch"), [["Failed patch"], 0]);
+  const [, passed] = await list("ended=succeeded-find-updates");
+  assert.ok(passed > 20);
+  assert.deepEqual(await list("last=passed-find-updates"), [["Succeeded find-updates", "Nothing to do find-updates"], passed]);
+  await pg.evaluate((name) => { agentOf(name).last.result = "nothing to do"; }, "app01" + M);
+  await pg.click("#th-ended button");
+  assert.match(await pg.innerText("#x-menu"), new RegExp(`Failed patch\\s*0\\b[^]*Nothing to do find-updates\\s*1\\b[^]*Succeeded find-updates\\s*${passed - 1}\\b[^]*until it ends well`));
+  assert.deepEqual(await pg.evaluate(() => [...document.querySelectorAll("#x-menu label")].filter((l) => { const [x, n] = [l.children[1], l.lastChild].map((e) => e.getBoundingClientRect()); return x.right > n.left || [l, l.children[1]].some((e) => e.scrollWidth > e.clientWidth); }).map((l) => l.innerText)), []);
+  await pg.click("text=Break something"); // the run that blocked backup01 is too old for Activity
+  await pg.click('dialog[open] button:has-text("Break chat01")');
+  await pg.clock.runFor(300_000);
+  for (const word of ["failed", "blocked"]) {
+    await go(pg, `#/activity?kind=run&q=${word}+chat01+patch`);
+    assert.match(await pg.innerText("#x-feed"), /Blocked patch #\d+ on chat01/);
+  }
+  await pg.keyboard.press("Escape");
+  await pg.keyboard.press("/");
+  for (const word of ["failed", "blocked"]) assert.match(await found(`run ${word} backup01`), /patch #10[^]*Blocked/);
+  assert.match(await found("run passed app01"), /Succeeded/);
   await pg.done();
 });
 
