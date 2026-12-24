@@ -185,9 +185,10 @@ test("what is blocked says so, and is found by the words of 0.1.0 too", async ()
   const [, passed] = await list("ended=succeeded-find-updates");
   assert.ok(passed > 20);
   assert.deepEqual(await list("last=passed-find-updates"), [["Succeeded find-updates", "Nothing to do find-updates"], passed]);
+  await pg.evaluate((name) => { agentOf(name).last.result = "nothing to do"; }, "app01" + M);
   await pg.click("#th-ended button");
-  assert.match(await pg.innerText("#x-menu"), new RegExp(`Succeeded find-updates\\s*${passed}\\b[^]*until it ends well`));
-  assert.deepEqual(await pg.evaluate(() => [...document.querySelectorAll("#x-menu label")].filter((l) => { const [x, n] = [l.children[1], l.lastChild].map((e) => e.getBoundingClientRect()); return x.right > n.left || l.scrollWidth > l.clientWidth; }).map((l) => l.innerText)), []);
+  assert.match(await pg.innerText("#x-menu"), new RegExp(`Failed patch\\s*0\\b[^]*Nothing to do find-updates\\s*1\\b[^]*Succeeded find-updates\\s*${passed - 1}\\b[^]*until it ends well`));
+  assert.deepEqual(await pg.evaluate(() => [...document.querySelectorAll("#x-menu label")].filter((l) => { const [x, n] = [l.children[1], l.lastChild].map((e) => e.getBoundingClientRect()); return x.right > n.left || [l, l.children[1]].some((e) => e.scrollWidth > e.clientWidth); }).map((l) => l.innerText)), []);
   await pg.click("text=Break something"); // the run that blocked backup01 is too old for Activity
   await pg.click('dialog[open] button:has-text("Break chat01")');
   await pg.clock.runFor(300_000);

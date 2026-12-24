@@ -2090,9 +2090,9 @@ or can't be read.
     is looked for by itself, in an agent's facts, name, group and status. A key
     with a value has to be a whole word of a fact, apart from capitals:
     `updates.pending=1` doesn't find 10, and `os=AlmaLinux` finds
-    `os=AlmaLinux 9.5`. The filter on Agents finds in the same way. A run is
-    found by its result, here and in Activity, also by the words that the page
-    had before: "failed" finds what is blocked too, and "passed" what ended well.
+    `os=AlmaLinux 9.5`. The filter on Agents finds in the same way. The
+    search and Activity also find a run by its result, and by the words that the
+    page had before: "failed" finds what is blocked too, and "passed" what ended well.
   - **Agents**, the landing page: one table, sorted by name. A click on a
     column's title opens the values in that column, with how many agents have
     each, to tick and untick: "Blocked" and "Running patch" under Status, days

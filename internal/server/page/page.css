@@ -62,10 +62,10 @@ tr[data-h]:hover{background:var(--pl)}td:first-child,th:first-child{padding-left
 .none{color:var(--mu);padding:26px 10px;overflow-wrap:anywhere}
 .note{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;border-radius:8px;padding:11px 14px;margin:14px 0 0;background:var(--pl)}.note ul{margin:4px 0;padding-left:18px}
 .note.bad{background:var(--tbad)}.note.warn{background:var(--twarn)}.note>div{flex:1 1 320px;overflow-wrap:anywhere}.note code{background:light-dark(#ffffffb0,#00000050)}.note u{text-underline-offset:3px}
-.lw{position:relative;margin-top:8px}.menu{position:absolute;z-index:15;width:max-content;min-width:258px;max-width:100%;background:var(--bg);border:1px solid var(--bd);border-radius:10px;box-shadow:0 14px 44px #0003;padding:6px}
+.lw{position:relative;margin-top:8px}.menu{position:absolute;z-index:15;width:300px;max-width:100%;background:var(--bg);border:1px solid var(--bd);border-radius:10px;box-shadow:0 14px 44px #0003;padding:6px}
 .menu button{display:block;width:100%;text-align:left;background:none;border:0;border-radius:6px;padding:7px 10px;font-weight:600}.menu button:hover,.menu label:hover{background:var(--pl)}
 .menu button[aria-pressed=true]::after{content:"✓";float:right}.menu:focus{outline:0}.menu .mv{max-height:min(50vh,400px);overflow:auto}.menu button+.ms{border-top:1px solid var(--ln);margin-top:6px;padding-top:6px}
-.menu p{contain:inline-size;margin:0;padding:8px 10px;font-size:13.5px}.menu button:disabled{opacity:.45;background:none;cursor:default}.menu label{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:6px;cursor:pointer}
+.menu .s{white-space:normal;overflow-wrap:anywhere}.menu p{margin:0;padding:8px 10px;font-size:13.5px}.menu button:disabled{opacity:.45;background:none;cursor:default}.menu label{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:6px;cursor:pointer}
 .menu input{width:16px;height:16px;margin:0;flex:none;accent-color:var(--ink)}.menu label i{font-style:normal;margin-left:auto;color:var(--mu);font-size:13.5px;font-variant-numeric:tabular-nums}
 .fb{display:flex;align-items:center;gap:8px 16px;margin-top:14px}.fb input{flex:none}.chips{flex:1;min-width:0;height:38px;display:flex;gap:8px;align-items:center;overflow-x:auto;scrollbar-width:none;white-space:nowrap}
 .chips .btn,.chips .mu{flex:none}.chip{display:inline-flex;align-items:center;flex:none;background:var(--pl);border-radius:8px;padding:0 0 0 12px;min-height:32px;font-size:14px;color:var(--mu)}
