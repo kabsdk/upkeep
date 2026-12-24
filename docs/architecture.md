@@ -1709,7 +1709,7 @@ safe don't depend on it.
   person. Whoever was quarantined or paused in the database that was replaced still is, and so is
   whoever was in the copy. A schedule that was blocked there says so in its pause's reason. A pause of a schedule that had an end has none
   any more, and a run that was asked for at a time isn't made. A start that somebody had it skip, in the copy or
-  after it was made, is still skipped, also if somebody undid that after the copy: the restore names each. Of two pauses of an agent the longer one counts. The restore
+  after it was made, is still skipped, also if somebody undid that after the copy, or of two the one that was asked for last: the restore names each. Of two pauses of an agent the longer one counts. The restore
   says all that, the page's Activity has it, and so has the server's journal at its first start. If the
   database that was there is gone or can't be read, nobody can know who was quarantined after the copy
   was made, and the restore says that too: a revoked certificate stays revoked, as the CRL is a file.

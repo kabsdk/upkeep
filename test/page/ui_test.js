@@ -1818,6 +1818,8 @@ test("a run that a person asked for is told from the schedule's own starts, wher
   await post("/schedules/lb-ldap/pause", { until: "2026-12-23 12:00" });
   await go(pg, "#/schedules");
   assert.match(await flat("#x-b tr:has(b:text-is('lb-ldap'))"), /Paused until today 12:00 ?, runs once today 22:00/);
+  await go(pg, "#/groups/lb"); // the pause is over by then, and lb01's isn't
+  assert.match(await flat(".gs"), /lb-ldap ?patch, Paused until today 12:00 ?, runs once today 22:00, skips lb01 \(paused\)/);
   await go(pg, "#/schedules/lb-ldap");
   assert.match(await flat("#x-ban"), /By itself it starts again tomorrow 02:00\./);
   await post("/schedules/lb-ldap/resume");

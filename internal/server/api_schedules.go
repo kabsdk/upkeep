@@ -95,12 +95,13 @@ func (s *Server) apiSchedules(w http.ResponseWriter, _ *http.Request, _ caller) 
 
 // oneObject reads a request's body, of at most most bytes, which is one JSON object of what into has, and nothing after it.
 func oneObject(body io.Reader, most int64, into any) error {
-	d := json.NewDecoder(io.LimitReader(body, most))
+	all := &io.LimitedReader{R: body, N: most + 1}
+	d := json.NewDecoder(all)
 	d.DisallowUnknownFields()
 	if err := d.Decode(into); err != nil {
 		return err
 	}
-	if d.Decode(&struct{}{}) != io.EOF {
+	if d.Decode(&struct{}{}) != io.EOF || all.N == 0 {
 		return errors.New("there is more after it")
 	}
 	return nil

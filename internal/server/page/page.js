@@ -1352,8 +1352,8 @@ function schedulesH(g, M) {
   const L = D.doc.map((sc) => ({ sc, st: stateOf(sc.name), skipped: skipsGroup(sc, g.name, M), on: M.filter((m) => isOn(sc, m)) })).filter((x) => x.skipped || x.on.length).sort((a, b) => soonest(a.st) - soonest(b.st) || 0);
   if (!L.length) return h("p", { class: "gs" }, `No schedule runs anything on ${g.name}.`);
   return h("div", { class: "gs" }, h("p", {}, `Schedules on ${g.name}`), L.map(({ sc, st, skipped, on }) => {
-    const out = on.filter((m) => outOf(m, soonest(st)));
-    return h("p", {}, schedA(sc.name), h("small", {}, sc.job, ", "), whenNext(st, { q: "?group=" + enc(g.name) }), skipped ? [" ", skipsH(sc)] : out.length && !st.going && !st.blocked && !st.paused ? h("small", {}, `, skips ${some(out.map((m) => `${host(m.name)} (${outOf(m, soonest(st))})`))}`) : null);
+    const t = st.paused || st.blocked ? askedRun(st)?.start : soonest(st), out = t ? on.filter((m) => outOf(m, t)) : []; // of what it starts next, if it does
+    return h("p", {}, schedA(sc.name), h("small", {}, sc.job, ", "), whenNext(st, { q: "?group=" + enc(g.name) }), skipped ? [" ", skipsH(sc)] : out.length && !st.going ? h("small", {}, `, skips ${some(out.map((m) => `${host(m.name)} (${outOf(m, t)})`))}`) : null);
   }));
 }
 // Why a run that begins at t skips the agent, or "".

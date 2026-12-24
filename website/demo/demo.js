@@ -1517,7 +1517,7 @@ function schedRuns(name) {
 const notPassed = (run) => { const L = run.agents.filter((t) => !PASSED.includes(t.state)).map(({ agent, state }) => ({ agent, state })); return L.length ? L : undefined; };
 function status({ name }) {
   const st = stateOf(name), last = SCHED_RUNS[name]?.find((r) => r.ended);
-  return { name, paused: st.paused, blocked: st.blocked || undefined, missed: st.missed, next: will(doc.schedules.find((sc) => sc.name === name)), skipped: st.skipped?.start > (st.last_start || 0) ? st.skipped : undefined, once: st.once, once_off: stopsOnce(st), going: GOING[name]?.run.n, going_since: GOING[name]?.run.started, runs: st.runs, last_start: st.last_start,
+  return { name, paused: st.paused, blocked: st.blocked || undefined, missed: st.missed, next: will(doc.schedules.find((sc) => sc.name === name)), skipped: st.skipped?.start > now() ? st.skipped : undefined, once: st.once, once_off: stopsOnce(st), going: GOING[name]?.run.n, going_since: GOING[name]?.run.started, runs: st.runs, last_start: st.last_start,
     last: last && { n: last.n, ended: last.ended, result: last.result, summary: last.summary, not_passed: notPassed(last) } };
 }
 

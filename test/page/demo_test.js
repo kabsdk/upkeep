@@ -449,7 +449,7 @@ test("a pause ends by itself, a start is skipped, and one is made at a time that
   const { runs } = await e.schedule("worker");
   e.on(start - e.now() + HOUR);
   const passed = await e.schedule("worker");
-  assert.deepEqual([passed.runs, passed.missed?.start === start, passed.skipped.start], [runs, false, start]);
+  assert.deepEqual([passed.runs, passed.missed?.start === start, passed.skipped], [runs, false, undefined]);
   e.on(4 * DAY); // and the one after it is made
   assert.deepEqual([(await e.schedule("worker")).runs, (await e.schedule("worker")).skipped], [runs + 1, undefined]);
   assert.equal((await e.does("/schedules", { revision, schedules: later, reason: "a try" }, "PUT"))[0], 200);

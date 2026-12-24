@@ -108,32 +108,39 @@ func (s *Server) heldOf(agent string) Held {
 	return h
 }
 
-// endPauses says of the agents' pauses that have come to their end that they have, once, and when the next one does.
+// pausedAgain is what the feed says when a pause holds again whose end it had already.
+const pausedAgain = "the server's clock went back, and it is paused again"
+
+// endPauses says of the agents' pauses that have come to their end that they have, once, or that they hold again, and when the next one ends.
 func (s *Server) endPauses(now time.Time) (next time.Time) {
 	s.mu.Lock()
-	var over []string
+	var turned []string
 	for a, h := range s.held {
-		switch {
-		case h.EndSaid:
-		case h.Paused.over(now):
-			over = append(over, a)
-		case h.Paused != nil && h.Paused.Until != 0:
-			next = sooner(next, time.UnixMilli(h.Paused.Until))
+		if h.EndSaid != h.Paused.over(now) {
+			turned = append(turned, a)
+		}
+		if p := h.Paused.at(now); p != nil && p.Until != 0 {
+			next = sooner(next, time.UnixMilli(p.Until))
 		}
 	}
 	s.mu.Unlock()
-	slices.Sort(over)
-	for _, a := range over {
+	slices.Sort(turned)
+	for _, a := range turned {
 		var p *Pause
 		err := s.hold(a, func(h *Held) error {
-			if h.EndSaid || !h.Paused.over(now) {
+			if h.EndSaid == h.Paused.over(now) {
 				return errConflict // somebody was faster
 			}
-			p, h.EndSaid = h.Paused, true
+			p, h.EndSaid = h.Paused, !h.EndSaid
 			return nil
 		})
 		if err != nil {
-			continue // it is over all the same, and the next look says so
+			continue // it counts all the same, and the next look says so
+		}
+		if !p.over(now) {
+			s.log.Warn(fmt.Sprintf("%s is paused again%s, as %s had it: the server's clock went back to before that", a, s.sched.untilT(p.Until), p.By), "agent", a)
+			s.note(Entry{Kind: actAlert, Text: pausedAgain + s.sched.untilT(p.Until) + ", as " + p.By + " had it", Agent: a})
+			continue
 		}
 		s.log.Info(fmt.Sprintf("%s: its pause ended, as %s had said until when", a, p.By), "agent", a, "by", p.By, "reason", p.Reason)
 		s.note(Entry{At: p.Until, Kind: actPerson, Text: "had paused the agent until now", By: p.By, Reason: p.Reason, Agent: a})

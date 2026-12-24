@@ -393,9 +393,7 @@ func settle(fresh string, did *Restored, was decided, now time.Time) (err error)
 		if s == nil {
 			s = &schedState{}
 		}
-		if s.EndSaid { // it was over
-			s.Paused, s.EndSaid = nil, false
-		}
+		s.Paused, s.EndSaid = s.Paused.at(now), false
 		on := ""
 		if s.Blocked == nil {
 			on = cmpOr(before.blockedOn(), s.blockedOn())
@@ -403,9 +401,9 @@ func settle(fresh string, did *Restored, was decided, now time.Time) (err error)
 		if on != "" {
 			blocks = append(blocks, fmt.Sprintf("Schedule %s was blocked by the failure on %s: see that it is repaired before you resume it.", sc.Name, on))
 		}
-		if p := before.byPerson(); p != nil {
+		if p := before.byPerson(now); p != nil {
 			s.Paused = p
-		} else if s.byPerson() == nil {
+		} else if s.byPerson(now) == nil {
 			why := "the database was put back from a copy: " + did.Has + ". See what was paused, quarantined or changed after the copy was made, " +
 				"and then resume this schedule."
 			if on != "" {
@@ -418,21 +416,30 @@ func settle(fresh string, did *Restored, was decided, now time.Time) (err error)
 			s.Paused = &Pause{Action: s.Paused.Action}
 		}
 		asked := []*Chosen{s.Once}
-		undone := s.Skipped != nil && before != nil && (before.Skipped == nil || before.Skipped.Start != s.Skipped.Start)
+		says := ""
+		if s.Skipped != nil && s.Skipped.Start <= now.UnixMilli() {
+			s.Skipped = nil
+		}
 		if before != nil {
-			if x := before.Skipped; x != nil && x.Start > now.UnixMilli() && (s.Skipped == nil || s.Skipped.Start != x.Start) {
-				s.Skipped, undone = x, false
+			switch x, own := before.Skipped, s.Skipped; {
+			case x == nil || x.Start <= now.UnixMilli():
+				if own != nil && was.unknown == "" {
+					says = " The database that was here didn't have it skip that one any more: undo it, if that is right."
+				}
+			case own == nil || own.Start == x.Start:
+				s.Skipped = x
+			default: // it skips one at a time: the one that somebody asked for last
+				if s.Skipped = x; own.At > x.At {
+					s.Skipped, own = own, x
+				}
+				says = fmt.Sprintf(" It doesn't skip the one on %s, as %s had it do in the other database.", onClock(own.Start), own.By)
 			}
 			if s.Once == nil || before.Once == nil || before.Once.Start != s.Once.Start {
 				asked = append(asked, before.Once)
 			}
 		}
-		if x := s.Skipped; x != nil && x.Start > now.UnixMilli() {
-			says := fmt.Sprintf("Schedule %s still skips its start on %s, as %s had it do.", sc.Name, onClock(x.Start), x.By)
-			if undone {
-				says += " Somebody undid that after the copy was made: undo it again, if that is still right."
-			}
-			ends = append(ends, says)
+		if x := s.Skipped; x != nil {
+			ends = append(ends, fmt.Sprintf("Schedule %s still skips its start on %s, as %s had it do.%s", sc.Name, onClock(x.Start), x.By, says))
 		}
 		for _, o := range asked {
 			if o != nil {
@@ -497,9 +504,9 @@ func settle(fresh string, did *Restored, was decided, now time.Time) (err error)
 		Reason: cut("it has "+did.Has+". "+strings.Join(did.Said, " "), 4*link.MaxReason)})
 }
 
-// byPerson is a person's pause of a schedule: an earlier restore's tells of another copy.
-func (st *schedState) byPerson() *Pause {
-	if st == nil || st.Paused == nil || st.EndSaid || st.Paused.By == RestoredBy {
+// byPerson is a person's pause of a schedule that holds now: an earlier restore's tells of another copy.
+func (st *schedState) byPerson(now time.Time) *Pause {
+	if st == nil || st.Paused.at(now) == nil || st.Paused.By == RestoredBy {
 		return nil
 	}
 	return st.Paused

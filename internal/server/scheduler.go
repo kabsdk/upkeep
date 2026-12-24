@@ -23,12 +23,12 @@ import (
 
 // schedState is what the server keeps of a schedule besides its settings.
 type schedState struct {
-	// A person's pause. One that is over stays until the next start is made, as the clock may go back to before its end.
+	// A person's pause, also one that is over, as the clock may go back to before its end.
 	Paused  *Pause  `json:"paused,omitempty"`
 	EndSaid bool    `json:"end_said,omitempty"` // whether the log and the feed have its end
 	Blocked *Block  `json:"blocked,omitempty"`
 	Missed  *Missed `json:"missed,omitempty"`  // the last start that it didn't make
-	Skipped *Skip   `json:"skipped,omitempty"` // the start that a person had it skip, which stays for as long and for the same reason
+	Skipped *Skip   `json:"skipped,omitempty"` // the start that a person had it skip, also one that has passed, for the same reason
 	Once    *Chosen `json:"once,omitempty"`
 	// The number of its last run; the next has the one after it, also after a rename back.
 	Runs      int64 `json:"runs"`
@@ -266,7 +266,7 @@ func (s *scheduler) start(ctx context.Context) error {
 		// open, and says why not once it is closed, as when the server was down.
 		st := s.state(sc.Name)
 		since := st.Since
-		if since > now.UnixMilli() { // the clock was ahead, and nobody has looked at the starts since it is right again
+		if since > now.Add(24*time.Hour).UnixMilli() { // the clock was ahead when it was written, as one that is right now isn't so far behind
 			since = 0
 		}
 		last, _ := sc.last(now, s.loc)
@@ -291,23 +291,19 @@ func (s *scheduler) sameSkip(sc Schedule) {
 	if x == nil || s.when(x.Start) == x.Clock {
 		return
 	}
-	is := time.UnixMilli(x.Start)
+	is, still := time.UnixMilli(x.Start), x.Start > s.now().UnixMilli()
 	for t, _ := sc.next(is.Add(-48*time.Hour), s.loc); !t.IsZero() && t.Before(is.Add(48*time.Hour)); t, _ = sc.next(t, s.loc) {
-		if s.when(t.UnixMilli()) == x.Clock {
+		// It has one start a day. That is at another minute if the clocks go forward over it in one of the zones, and also if its times were
+		// changed after the one that it skipped.
+		if clock := s.when(t.UnixMilli()); clock == x.Clock || still && clock[:10] == x.Clock[:10] {
 			moved := *x
-			moved.Start = t.UnixMilli()
+			moved.Start, moved.Clock = t.UnixMilli(), clock
 			st.Skipped = &moved
-			s.log.Info(fmt.Sprintf("the server's time zone has changed: schedule %s still skips its start at %s", sc.Name, x.Clock), "schedule", sc.Name)
+			s.log.Info(fmt.Sprintf("the server's time zone has changed: schedule %s still skips its start at %s", sc.Name, clock), "schedule", sc.Name)
 			s.saveState(sc.Name)
 			return
 		}
 	}
-	st.Skipped = nil
-	s.log.Warn(fmt.Sprintf("the server's time zone has changed, and schedule %s has no start at %s any more, which %s had it skip", sc.Name, x.Clock, x.By),
-		"schedule", sc.Name)
-	s.note(Entry{Kind: actAlert, Text: fmt.Sprintf("skips no start any more, as it has none at %s in the server's new time zone, which %s had it skip", x.Clock, x.By),
-		Schedule: sc.Name})
-	s.saveState(sc.Name)
 }
 
 // resume carries on with a run that went on when the server stopped: the agents that it had asked are followed to their
@@ -416,19 +412,24 @@ func (s *scheduler) due() {
 	now := s.now()
 	s.ends = ends
 	for _, sc := range s.doc.Schedules {
-		if st := s.state(sc.Name); !st.EndSaid && st.Paused.over(now) {
-			s.saysEnd(sc.Name, st)
+		if st := s.state(sc.Name); st.EndSaid != st.Paused.over(now) {
+			s.saysEnd(sc.Name, st, now)
 		}
 		s.dueOf(sc, now)
 		s.dueOnce(sc, now)
 	}
 }
 
-// saysEnd says that a schedule's pause has come to its end, once. Called with s.mu held.
-func (s *scheduler) saysEnd(name string, st *schedState) {
+// saysEnd says that a schedule's pause has come to its end, once, or that it holds again. Called with s.mu held.
+func (s *scheduler) saysEnd(name string, st *schedState, now time.Time) {
 	p := st.Paused
-	st.EndSaid = true
+	st.EndSaid = p.over(now)
 	s.saveState(name)
+	if !st.EndSaid {
+		s.log.Warn(fmt.Sprintf("schedule %s is paused again%s, as %s had it: the server's clock went back to before that", name, s.untilT(p.Until), p.By), "schedule", name)
+		s.note(Entry{Kind: actAlert, Text: pausedAgain + s.untilT(p.Until) + ", as " + p.By + " had it", Schedule: name})
+		return
+	}
 	s.log.Info(fmt.Sprintf("the pause of schedule %s ended, as %s had said until when", name, p.By), "schedule", name, "by", p.By, "reason", p.Reason)
 	s.note(Entry{At: p.Until, Kind: actPerson, Text: "had paused the schedule until now", By: p.By, Reason: p.Reason, Schedule: name})
 }
@@ -484,8 +485,8 @@ func (st *schedState) skips(t time.Time) bool {
 // dueOf starts a schedule if its time has come. Called with s.mu held.
 func (s *scheduler) dueOf(sc Schedule, now time.Time) {
 	start := s.next[sc.Name]
-	if st := s.state(sc.Name); st.Since > now.UnixMilli()+1 { // the clock was ahead when it dealt with a start
-		st.Since = now.UnixMilli()
+	if st := s.state(sc.Name); max(st.Since, st.LastStart) > now.UnixMilli()+1 { // the clock was ahead when it dealt with a start
+		st.Since, st.LastStart = min(st.Since, now.UnixMilli()), min(st.LastStart, now.UnixMilli())
 		s.saveState(sc.Name)
 	}
 	if start.IsZero() || start.After(now) {
@@ -688,12 +689,6 @@ func (s *scheduler) begin(sc Schedule, asked *Planned, from, until time.Time) (*
 	r := &SchedRun{Schedule: sc.Name, N: st.Runs, Started: now.UnixMilli(), By: by, Reason: reason, Asked: since, Settings: sc, Agents: []Turn{}}
 	if !from.IsZero() {
 		st.Served, r.From = from.UnixMilli(), from.UnixMilli()
-		if !st.Paused.covers(from) {
-			st.Paused, st.EndSaid = nil, false
-		}
-		if st.Skipped != nil && st.Skipped.Start < r.From {
-			st.Skipped = nil
-		}
 	}
 	if !until.IsZero() {
 		r.Until = until.UnixMilli()
@@ -1817,7 +1812,7 @@ func (s *scheduler) status() (Document, []ScheduleStatus) {
 		if st.Once != nil {
 			v.Once = &st.Once.Planned
 		}
-		if x := st.Skipped; x != nil && x.Start > st.LastStart {
+		if x := st.Skipped; x != nil && x.Start > s.now().UnixMilli() {
 			v.Skipped = &x.Planned
 		}
 		if b := st.Blocked; b != nil {

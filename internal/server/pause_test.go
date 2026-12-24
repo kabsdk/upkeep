@@ -180,8 +180,9 @@ func TestPauseEndsOnce(t *testing.T) {
 		}
 		time.Sleep(3 * time.Hour)
 		synctest.Wait()
-		if n := strings.Count(w.said(), "had paused the schedule until now"); n != 1 || w.status("n").Paused != nil {
-			t.Errorf("its end is said %d times, paused %+v", n, w.status("n").Paused)
+		said := w.said() // before the clock went back, and when it was over again
+		if n, again := strings.Count(said, "had paused the schedule until now"), strings.Count(said, "the server's clock went back, and it is paused again until 2000-01-01 03:00, as ann had it"); n != 2 || again != 1 || w.status("n").Paused != nil {
+			t.Errorf("its end is said %d times, and %d times that it holds again, paused %+v\n%s", n, again, w.status("n").Paused, said)
 		}
 	})
 }
@@ -237,10 +238,7 @@ func TestSkip(t *testing.T) {
 		skew.Store(0)
 		w.sleepTo("2000-01-02 02:00")
 		if st := w.is("n", 1, "2000-01-03 02:00"); st.Skipped != nil {
-			t.Error("it still shows the start that was skipped before its last run")
-		}
-		if _, states, _, err := w.st.LoadSchedules(); err != nil || states["n"].Skipped != nil { // an older server doesn't start with it
-			t.Errorf("it is still in the database: %v", err)
+			t.Error("it still shows the start that it skipped")
 		}
 	})
 }
@@ -598,7 +596,16 @@ func TestPauseSkipAndRunOnTheAPI(t *testing.T) {
 	if a := agent(); a.Paused == nil || a.Quarantined == nil { // it is before its end again
 		t.Errorf("with the clock set back: %+v, %+v", a.Paused, a.Quarantined)
 	}
-	all, _ := pp.srv.store.Entries(t.Context(), EntryQuery{Agent: "b.example.com", Limit: 10})
+	for range 2 {
+		if next := pp.srv.endPauses(pp.clock()); next.UnixMilli() != ms("2027-01-16 02:00") {
+			t.Errorf("it ends once more at %s", next)
+		}
+	}
+	again, _ := pp.srv.store.Entries(t.Context(), EntryQuery{Kinds: []string{actAlert}, Agent: "b.example.com", Limit: 10})
+	if held, _ := pp.srv.store.Held(); len(again) != 1 || again[0].Text != "the server's clock went back, and it is paused again until 2027-01-16 02:00, as ci had it" || held["b.example.com"].EndSaid {
+		t.Errorf("%+v, %+v", again, held)
+	}
+	all, _ := pp.srv.store.Entries(t.Context(), EntryQuery{Kinds: []string{actPerson}, Agent: "b.example.com", Limit: 10})
 	if len(all) != 2 || all[0].Text != "had paused the agent until now" || all[0].By != "ci" || all[0].Reason != "new disks" || all[0].At != ms("2027-01-16 02:00") || all[1].Text != "paused the agent until 2027-01-16 02:00" {
 		t.Errorf("the feed: %+v", all)
 	}
@@ -676,7 +683,7 @@ func TestRestoreStartsNothingByAnEnd(t *testing.T) {
 			"bob had asked for a run of schedule m on " + onClock(clockOn(t, "2000-01-02 01:00")) + ". It isn't made: ask for it again if it is still to come.",
 			"eve had asked for a run of schedule m on " + onClock(clockOn(t, "2000-01-02 03:00")) + ". It isn't made: ask for it again if it is still to come.",
 			"Schedule n still skips its start on " + onClock(clockOn(t, "2000-01-02 02:00")) + ", as eve had it do.",
-			"Schedule m still skips its start on " + onClock(clockOn(t, "2000-01-01 12:00")) + ", as bob had it do. Somebody undid that after the copy was made: undo it again, if that is still right."} {
+			"Schedule m still skips its start on " + onClock(clockOn(t, "2000-01-01 12:00")) + ", as bob had it do. The database that was here didn't have it skip that one any more: undo it, if that is right."} {
 			if !strings.Contains(strings.Join(did.Said, "\n"), want) {
 				t.Errorf("the restore doesn't say %q:\n%s", want, strings.Join(did.Said, "\n"))
 			}
@@ -917,7 +924,7 @@ func TestAChangeDropsASkip(t *testing.T) {
 	})
 }
 
-// A pause that ends leaves the skip of a start that is still to come, and what was skipped before the last run isn't shown any more.
+// A pause that ends leaves the skip of a start that is still to come, and one that has passed isn't shown any more.
 func TestSkipAfterAPause(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newSched(t, newFleet(), NewMemoryStore())
@@ -929,12 +936,6 @@ func TestSkipAfterAPause(t *testing.T) {
 			t.Errorf("%+v, %+v", st.Paused, st.Skipped)
 		}
 		w.sleepTo("2000-01-01 12:00")
-		if st := w.status("n"); st.Skipped == nil { // its last one
-			t.Error("the start that it skipped isn't shown")
-		}
-		if _, err := w.s.runNow("n", "ann", "x"); err != nil {
-			t.Fatal(err)
-		}
 		if st := w.status("n"); st.Skipped != nil {
 			t.Errorf("%+v", st.Skipped)
 		}
@@ -985,10 +986,73 @@ func TestPauseAndAClockThatWasAhead(t *testing.T) {
 		w.is("n", 0, "2000-01-02 02:00")
 		w.sleepTo("2000-01-02 02:00")
 		w.is("n", 1, "2000-01-03 02:00")
-		if st := w.s.state("n"); st.Paused != nil || st.EndSaid {
-			t.Errorf("it keeps the pause for longer than it has to: %+v", st.Paused)
-		}
 	})
+}
+
+// Nor does a start that is made while the clock is ahead, or a start that somebody had it skip. And after that, the server still knows which starts
+// it has made and which not.
+func TestStartWhileTheClockIsAhead(t *testing.T) {
+	for _, skipped := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			var skew atomic.Int64
+			f, st := newFleet(), NewMemoryStore()
+			w := newClockSched(t, f, st, time.Now().UTC(), &skew)
+			w.put("kabs", backupIn("02:00-04:00"))
+			if skipped {
+				w.sleepTo("2000-01-01 02:20")
+				f.end(t, "c.example.com", "backup-1", "succeeded")
+				w.must(w.s.skip("n", clockOn(t, "2000-01-02 02:00"), "ann", "x"))
+			} else {
+				w.must(w.s.pause("n", true, clockOn(t, "2000-01-03 12:00"), "ann", "new disks"))
+			}
+			runs := w.status("n").Runs
+			w.sleepTo("2000-01-01 02:30")
+			skew.Store(int64(4 * 24 * time.Hour))
+			time.Sleep(time.Minute)
+			synctest.Wait()
+			if got := w.status("n").Runs; got != runs+1 {
+				t.Fatalf("%d runs: by its clock the start of the 5th has come", got)
+			}
+			f.end(t, "c.example.com", fmt.Sprintf("backup-%d", runs+1), "succeeded")
+			skew.Store(0)
+			w.sleepTo("2000-01-02 02:10")
+			if got := w.status("n"); got.Runs != runs+1 || !skipped && got.Paused == nil {
+				t.Errorf("skipped %t: %d runs, paused %+v", skipped, got.Runs, got.Paused)
+			}
+			if skipped { // the next one can be skipped, and one that the server doesn't make is known
+				w.must(w.s.skip("n", clockOn(t, "2000-01-03 02:00"), "ann", "x"))
+				if w.status("n").Skipped == nil {
+					t.Error("the skip isn't shown, so nobody can undo it")
+				}
+				w.must(w.s.unskip("n", clockOn(t, "2000-01-03 02:00"), "ann", "x"))
+				w.stop()
+				w.sleepTo("2000-01-03 06:46")
+				w = newClockSched(t, f, st, w.s.now(), new(atomic.Int64))
+				synctest.Wait()
+				if m := w.status("n").Missed; m == nil || m.Start != clockOn(t, "2000-01-03 02:00") {
+					t.Errorf("missed: %+v", m)
+				}
+			}
+		})
+	}
+}
+
+// A change after today's start is for tomorrow, also if the server starts again with a clock that is a little behind.
+func TestRestartWithAClockThatIsBehind(t *testing.T) {
+	for _, behind := range []time.Duration{10 * time.Second, 30 * time.Minute, time.Hour} {
+		synctest.Test(t, func(t *testing.T) {
+			f, st := newFleet(), NewMemoryStore()
+			w := newSched(t, f, st)
+			w.put("kabs", backupIn("20:00-21:00"))
+			w.sleepTo("2000-01-01 10:00")
+			w.put("kabs", backupIn("08:00-16:00"))
+			w.stop()
+			w = newClockSched(t, f, st, time.Now().UTC().Add(-behind), new(atomic.Int64))
+			time.Sleep(2 * time.Hour)
+			synctest.Wait()
+			w.is("n", 0, "2000-01-02 08:00")
+		})
+	}
 }
 
 // After the clock was weeks ahead for a moment, the server still makes the starts of a day on which it starts again, and says which it missed.
@@ -1185,9 +1249,19 @@ func TestSkipInAnotherZone(t *testing.T) {
 		w.stop()
 		w = newClockSched(t, f, st, time.Now().In(zoneFor(t, "Europe/Copenhagen")), new(atomic.Int64))
 		synctest.Wait()
-		if got := w.status("n"); got.Skipped != nil || !strings.Contains(w.said(), "skips no start any more, as it has none at 2000-03-26 02:30 in the server's new time zone, which ann had it skip") {
-			t.Errorf("%+v:\n%s", got.Skipped, w.said())
+		if got := w.is("n", 0, "2000-03-27 00:30"); got.Skipped == nil || w.s.when(got.Skipped.Start) != "2000-03-26 03:00" { // half past two there
+			t.Errorf("%+v", got.Skipped)
 		}
+		w.stop() // and back
+		w = newClockSched(t, f, st, time.Now().UTC(), new(atomic.Int64))
+		if got := w.is("n", 0, "2000-03-27 02:30"); got.Skipped == nil || w.s.when(got.Skipped.Start) != "2000-03-26 02:30" {
+			t.Errorf("%+v", got.Skipped)
+		}
+		w.sleepTo("2000-03-26 12:00") // it has skipped that one: a later start of the same day, by new times, is made
+		w.put("kabs", backupIn("22:00-23:00"))
+		w.stop()
+		w = newClockSched(t, f, st, time.Now().In(zoneFor(t, "Europe/Copenhagen")), new(atomic.Int64))
+		w.is("n", 0, "2000-03-26 20:00") // ten in the evening there
 	})
 }
 
@@ -1199,7 +1273,8 @@ func TestEmptyTimesAreRefused(t *testing.T) {
 	pp.scheduled(Schedule{Name: "n", Job: "patch", Targets: []string{"a.example.com"}, At: "02:00"})
 	for path, field := range map[string]string{"/schedules/n/run": "at", "/schedules/n/pause": "until", "/agents/a.example.com/pause": "until"} {
 		for body, says := range map[string]string{
-			`{"reason":"x","%s":""}`:                           "a time in it is empty",
+			`{"reason":"x","%s":""}`: "a time in it is empty",
+			`{"reason":"x"}` + strings.Repeat(" ", 8<<10) + `{"%s":"2027-01-15 23:00"}`: "there is more after it",
 			`{"reason":"x","%s":null}`:                         "a time in it is empty",
 			`{"reason":"x"} {"%s":"2027-01-15 23:00"}`:         "there is more after it",
 			`{"reason":"x","%s":"2027-01-15 23:00"}{}`:         "there is more after it",
@@ -1228,6 +1303,64 @@ func TestTimeOnTheAPI(t *testing.T) {
 	}
 	if resp, body := pp.get("GET", "/api/v1/time?at=2027-01-14+08:00", viewerToken); resp.StatusCode != 400 || !strings.Contains(body, "at: 2027-01-14 08:00 has passed") {
 		t.Errorf("%d %s", resp.StatusCode, body)
+	}
+}
+
+// A restore keeps a schedule's pause by a person who still relies on it, and a skip of either database. Of two skips it keeps the one that was asked
+// for last, and names the other.
+func TestRestoreOfPausesAndSkips(t *testing.T) {
+	in := func(d time.Duration) int64 { return time.Now().Add(d * time.Hour).UnixMilli() }
+	skip := func(by string, asked, start time.Duration) *Skip {
+		return &Skip{Planned{Action: Action{At: in(asked), By: by, Reason: "x"}, Start: in(start)}, "2000-01-01 02:00"}
+	}
+	early, late, passed := skip("ann", -9, 24), skip("bob", -3, 72), skip("eve", -9, -1)
+	const gone, other = "didn't have it skip that one any more", "It doesn't skip the one on "
+	for _, x := range []struct {
+		copied, here *Skip
+		older        bool // the database that was here is older than the copy
+		by, says     string
+	}{
+		{early, nil, false, "ann", gone}, {early, passed, false, "ann", gone}, {early, nil, true, "ann", ""}, {early, early, false, "ann", ""}, {nil, late, false, "bob", ""},
+		{early, late, false, "bob", other + onClock(early.Start) + ", as ann had it do"}, {late, early, true, "bob", other + onClock(early.Start) + ", as ann had it do"},
+		{passed, nil, false, "", ""},
+	} {
+		made := func(revision int64, st schedState) (string, []byte) {
+			dir := t.TempDir()
+			db, err := OpenStore(filepath.Join(dir, DBFile))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			if err := db.SaveDocument(Document{Revision: revision, Schedules: []Schedule{backupIn("02:00-04:00")}}, Change{Revision: revision}, map[string]*schedState{"n": &st}); err != nil {
+				t.Fatal(err)
+			}
+			return dir, copyMade(t, dir)
+		}
+		// Its end was said, as the clock was ahead for a moment: it holds all the same.
+		dir, _ := made(map[bool]int64{true: 1, false: 2}[x.older], schedState{Skipped: x.here, EndSaid: true, Paused: &Pause{Action: Action{By: "ann", Reason: "new disks"}, Until: in(48)}})
+		_, copied := made(2, schedState{Skipped: x.copied})
+		did, err := Restore(dir, bytes.NewReader(copied))
+		if err != nil {
+			t.Fatal(err)
+		}
+		db, err := OpenStore(filepath.Join(dir, DBFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		states, err := db.states()
+		if err = errors.Join(err, db.Close()); err != nil {
+			t.Fatal(err)
+		}
+		st, by, said := states["n"], "", strings.Join(did.Said, "\n")
+		if st.Skipped != nil {
+			by = st.Skipped.By
+		}
+		if by != x.by || !strings.Contains(said, x.says) || x.says == "" && (strings.Contains(said, gone) || strings.Contains(said, other)) || strings.Contains(said, "still skips") != (by != "") {
+			t.Errorf("of %+v and %+v it keeps %q, and says\n%s", x.copied, x.here, by, said)
+		}
+		if st.Paused == nil || st.Paused.Reason != "new disks" || st.Paused.Until != 0 || st.EndSaid {
+			t.Errorf("paused: %+v", st.Paused)
+		}
 	}
 }
 
