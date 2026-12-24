@@ -530,7 +530,7 @@ function ask(a, job, by) {
 // starting starts a run. unblocks is the run that blocked the agent, for root's upkeep unblock: that is a run of the closing check alone.
 function starting(a, job, by, unblocks) {
   a.numbers[job] = (a.numbers[job] || 0) + 1;
-  const r = { agent: a.name, run: `${job}-${a.numbers[job]}`, job, by, started: now(), told: 0, messages: [], facts: {},
+  const r = { agent: a.name, run: `${job}-${a.numbers[job]}`, job, by, unblocks, started: now(), told: 0, messages: [], facts: {},
     readers: new Set(), ends: [] }; // who is told of each message, and of its end
   hands(a, () => {
     a.runs.push(r);
@@ -547,7 +547,7 @@ const ABORTED = Symbol(); // thrown to leave what an abort cuts short
 function* carryOut(a, r, unblocks) {
   const steps = a.jobs[r.job], g = GROUPS[a.group], { peer, shared } = groupOf(a) || {}, needs = steps.findIndex((s) => s.lease), closing = steps.findLastIndex((s) => s.lease);
   const noReturn = steps.findIndex((s) => s.lease && !s.undo), begun = r.begun = new Set(), facts = {}; // begun: the steps of which a command has started
-  let asked = "", stays = "", warned = "", wants = null; // the step that asked for the reboot; why there was none; the step that had a warning; the reboot that is pending once the run ends
+  let asked = "", stays = "", warned = "", wants = null; // the step that asked for the reboot; what to say of the job's reboot step if one is still needed; the step that had a warning; the reboot that is pending once the run ends
   let step = steps[unblocks ? closing : 0], commands = 0, runs = false, early = "", unsure = false; // runs: a command does; unsure: nobody knows whether it still has the lease
   let aborted = "", stop = false; // who aborted it, and that nothing is waited for because of that
   const say = (text, more) => tell(r, { text, ...more });
@@ -671,22 +671,28 @@ function* carryOut(a, r, unblocks) {
     say("the lease is over, and another member can have it");
   }
 
+  const asks = () => { asked ||= step.name; wants ||= { run: r.run, step: step.name, since: now() }; };
+  const asker = () => `step ${asked || `${a.reboot.step} of ${title(a.reboot.run)}`}`; // of this run, or of the one before that asked for the reboot that waits
   function* reboot() {
-    if (step.reboot === "always") asked = step.name;
-    if (!asked) return say(`step ${step.name}: not needed`, { step: step.name });
+    if (step.reboot === "always") asks();
+    if (!asked && !a.reboot) {
+      stays = " after the job's reboot step"; // if a later step asks for one
+      return say(`step ${step.name}: not needed`, { step: step.name });
+    }
     const why = limit(a) || (g && [...begun].some((s) => s.lease) && (yield* checks(false)));
     if (why) {
-      stays = `not rebooted: ${why}`;
-      return say(`step ${step.name}: ${stays}`, { step: step.name });
+      stays = `; not rebooted: ${why}`;
+      return say(`step ${step.name}: not rebooted: ${why}`, { step: step.name });
     }
     begun.add(step);
-    say(`step ${step.name}: the agent asks systemd to reboot the machine${asked === step.name ? "" : `, because step ${asked} asked for it`}. The run goes on after the boot`, { step: step.name });
+    say(`step ${step.name}: the agent asks systemd to reboot the machine${asked === step.name ? "" : `, because ${asker()} asked for it`}. The run goes on after the boot`, { step: step.name });
     const began = now();
     yield between(1, 3);
     goesDown(a, began);
     yield a.trouble.hangs ? (on) => { a.console = on; } : a.trouble.boot || between(55, 95);
     Object.assign(a, { booted: now() - whole(15, 30) * 1000, kernel: a.installed, reboot: null });
     asked = "";
+    stays = " after the job's reboot step";
     wants = null;
     comesBack(a);
     const away = now() - began, long = away > BOOT_TIMEOUT;
@@ -722,10 +728,7 @@ function* carryOut(a, r, unblocks) {
         begun.add(step);
         const c = yield* command(argv, `step ${step.name}${n > 1 ? `, try ${n}` : ""}${phase ? ", " + phase : ""}`, step);
         const ends = !phase && !last && (noReturn < 0 || i < noReturn || (i === noReturn && first)) && { 11: "nothing to do", 12: "deferred" }[c.code];
-        if (c.code === 10 && !both) {
-          asked ||= step.name;
-          wants ||= { run: r.run, step: step.name, since: now() };
-        }
+        if (c.code === 10 && !both) asks();
         const where = `step ${step.name}${n > 1 ? `, try ${n} in ${took(now() - at)}` : ""}: `;
         if (ends && aborted) throw ABORTED;
         if (ends) return { as: ends, why: where + c.line };
@@ -779,15 +782,19 @@ function* carryOut(a, r, unblocks) {
     if (!end) a.blocked = a.blocked.filter((b) => b.run !== unblocks);
   } else if (as === "blocked") a.blocked = [...a.blocked, { run: r.run, step: end.step, why, since: now() }];
   if (unblocks ? !end : as !== "blocked") over();
-  if (stays) {
-    if (as === "succeeded") as = "reboot pending";
-    why = [why, `a reboot is still needed: step ${asked} asked for it; ${stays}`].filter(Boolean).join("; ");
+  // Run.changed in internal/jobs/run.go, and Run.finish.
+  const changed = !["nothing to do", "deferred"].includes(early || as) && (as === "blocked" || noReturn >= 0) &&
+    steps.some((s, i) => s.lease && i !== closing && begun.has(s) && (as === "blocked" || i >= noReturn) && !steps.some((x) => x.undo === s.name));
+  const well = ["succeeded", "nothing to do"].includes(as), its = steps.find((s) => s.reboot);
+  if (!unblocks && (asked || (a.reboot && its && well))) {
+    why = [why, `a reboot is still needed: ${asker()} asked for it${!its ? ", and this job has no reboot step" : stays || ", and the run ended before its reboot step"}`].filter(Boolean).join("; ");
+    if (as === "succeeded" || (well && its)) as = "reboot pending";
   }
   const text = unblocks ? (end ? `the agent stays blocked: ${why}${UNBLOCK}` : "the closing check passed, so the agent takes every job again")
     : `${as} after ${took(now() - r.started)}${warned && `, with a warning at step ${warned}`}${why && ": " + why}${as === "blocked" ? UNBLOCK : ""}`, ended = now();
   a.running = null;
   a.reboot ||= wants;
-  hands(a, () => Object.assign(r, { ended, result: as, text }));
+  hands(a, () => Object.assign(r, { ended, result: as, text, changed }));
   say(text, { result: as, bad: FAILED.includes(as) || !!(unblocks && end) || undefined });
   hands(a, () => {
     if (as === "succeeded" && !unblocks) succeeded(r);
@@ -1296,13 +1303,14 @@ function runsIn(runs, q, limit, ofOne, form) {
 function agentInfo(a) {
   const said = a.connected ? a : a.said, latest = a.runs.at(-1), running = latest && !latest.result ? latest : undefined, newest = {}; // of each job, the last run that passed or stays
   for (const r of a.runs) if (r.result) newest[r.job] = r;
+  const leased = Object.keys(a.jobs).filter((j) => needs(a, j)), done = a.runs.filter((r) => r.result && leased.includes(r.job) && !r.unblocks).reverse(), change = done.find((r) => r.changed ?? ["succeeded", "reboot pending", "blocked"].includes(r.result)), idle = done.find((r) => r === change || PASSED.includes(r.result));
   const lasts = Object.values(newest).sort((x, y) => y.started - x.started), last = lasts.find((r) => ["failed", "blocked", "deferred"].includes(r.result)) || lasts[0];
   const certificate = said ? { use: "connection", until: a.certificate } : undefined, expires = said && a.certificate < now() + 30 * DAY ? certificate : undefined;
   const { quarantined, paused } = a, away = !quarantined && !a.connected, down = away && said?.rebooting && now() < said.rebooting + BOOT_TIMEOUT;
   const status = quarantined ? "quarantined" : down ? "down" : away ? "lost" : a.blocked.length ? "blocked" : differ(a.group) ? "config differs" : running ? "running" : expires ? "certificate expires" : a.reboot ? "reboot pending" : paused ? "paused" : "online";
   return {
-    name: a.name, connected: a.connected, connected_since: a.connected ? a.came : undefined, group: a.group, version: VERSION, jobs: Object.keys(a.jobs), next: nextOf(a), status, differs_in: status === "config differs" ? a.group : undefined,
-    running: running ? { ...full(running), agent: undefined } : undefined, last: last && short(last), last_out: a.lastOut, down_since: down ? said.rebooting : undefined, lost_since: away && !down ? a.went : undefined,
+    name: a.name, connected: a.connected, connected_since: a.connected ? a.came : undefined, group: a.group, version: VERSION, jobs: Object.keys(a.jobs), lease_jobs: leased.length ? leased : undefined, next: nextOf(a), status, differs_in: status === "config differs" ? a.group : undefined,
+    running: running ? { ...full(running), agent: undefined } : undefined, last: last && short(last), last_change: change && short(change), nothing_to_do: idle && idle !== change ? short(idle) : undefined, last_out: a.lastOut, down_since: down ? said.rebooting : undefined, lost_since: away && !down ? a.went : undefined,
     said_at: !a.connected ? said?.at : undefined, blocked: said?.blocked.length ? said.blocked : undefined, reboot: said?.reboot ? { ...said.reboot, window: a.window } : undefined, lease: said?.lease ? (({ run, held, since, waits }) => ({ run, held, since, waits }))(said.lease) : undefined, certificate, expires, paused, quarantined,
   };
 }

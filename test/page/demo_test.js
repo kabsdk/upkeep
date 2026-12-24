@@ -58,6 +58,36 @@ function demo(first = 6 * HOUR) {
   return d;
 }
 
+test("the last change of a machine stays while patches have nothing to do", async () => {
+  const d = demo(), of = async () => { const { last_change: c, nothing_to_do: n } = await d.agent("home01"); return [c.run, n?.run]; };
+  await d.ends(await d.run("home01", "patch"));
+  const [patched] = await of(), idle = [];
+  for (let i = 0; i < 2; i++) {
+    idle.push(await d.run("home01", "patch"));
+    assert.match(await d.ends(idle[i]), /^nothing to do/);
+  }
+  assert.deepEqual(await of(), [patched, idle[1].run]);
+  // The machine has just booted, so another reboot is skipped. Until it comes, what had nothing to do ends as "reboot pending" too.
+  const up = await d.run("home01", "reboot");
+  assert.match(await d.ends(up), /^succeeded/);
+  const skipped = await d.run("home01", "reboot"), still = `a reboot is still needed: step reboot of ${skipped.run.replace("-", " #")} asked for it`;
+  assert.match(await d.ends(skipped), /^reboot pending .*; not rebooted: the machine has been up for /);
+  assert.deepEqual(await of(), [up.run, skipped.run]);
+  const r = await d.run("home01", "patch"), says = await d.ends(r);
+  assert.match(says, /^reboot pending after .*exit code 11 \(nothing to do\); a reboot is still needed/);
+  assert.ok(says.endsWith(`${still}, and the run ended before its reboot step`), says);
+  assert.deepEqual(await of(), [up.run, r.run]);
+  assert.equal((await d.agent("home01")).status, "reboot pending");
+  d.on(3 * HOUR);
+  const boots = await d.run("home01", "reboot");
+  assert.match(await d.ends(boots), /^succeeded/);
+  assert.deepEqual([(await d.agent("home01")).status, ...(await of())], ["online", boots.run, undefined]);
+  // A patch that needs no reboot itself does the one that waits, or says why not.
+  const e = demo();
+  for (let i = 0; i < 2; i++) await e.ends(await e.run("home01", "reboot"));
+  assert.match(await e.ends(await e.run("home01", "patch")), /^reboot pending after [^:]*: a reboot is still needed: step reboot of reboot #\d+ asked for it; not rebooted: the machine has been up for /);
+});
+
 test("the demo answers each GET as the server does", async () => {
   const d = demo(0), asked = new Set(), get = (form, path = form) => { asked.add(form); return d.get(path); };
   const most = (list, n, what) => assert.ok(list.length <= n, `${what} has ${list.length}, and the server gives ${n} at most`);
@@ -446,7 +476,9 @@ test("each control does what it says", async () => {
       assert.match(press().to, /^#\/agents\/backup01\S+\/runs\/patch-\d+$/);
       const run = (await d.agent("backup01")).running.run, said = await d.ends({ host: "backup01", run });
       assert.equal(said, "the closing check passed, so the agent takes every job again");
-      assert.equal((await d.agent("backup01")).blocked, undefined);
+      const { blocked, last, last_change, nothing_to_do } = await d.agent("backup01");
+      assert.equal(blocked, undefined);
+      assert.deepEqual([last.run, last_change.result, nothing_to_do], [run, "blocked", undefined]); // an unblock changes nothing, and the run before it did
       assert.equal(d.controls.unblock.off(), "No machine is blocked");
       d.machine("chat01").trouble.packages = true;
       await d.ends(await d.run("chat01", "patch"));
@@ -510,7 +542,7 @@ test("a reboot too soon, a member that is silent after a boot, and the server's 
   d.on(MIN);
   r = await d.run("ldap02", "reboot");
   assert.match(await d.ends(r), /^reboot pending after \S+: a reboot is still needed: step reboot asked for it; not rebooted: the machine has been up for \d+m\S*, and reboot_limit\.min_uptime is 2h$/);
-  assert.equal((await d.agent("ldap02")).status, "online");
+  assert.equal((await d.agent("ldap02")).status, "reboot pending");
 
   d.press("boot");
   d.on(3 * HOUR);
@@ -660,7 +692,7 @@ test("a control says what happens at that moment, or why it can't be pressed", a
 
 // What the demo never sends.
 const NEVER = [
-  /^\/(agents\.agents\[\]\.last|runs\.runs\[\])\.(agent|by|lease_over|lease_taken|steps|summary|text)\b/, // the server sends no more of a run there either
+  /^\/(agents\.agents\[\]\.(last|last_change|nothing_to_do)|runs\.runs\[\])\.(agent|by|lease_over|lease_taken|steps|summary|text)\b/, // the server sends no more of a run there either
   /^\/agents\.agents\[\]\.running\.(agent|ended|lease_over|result|text)$/, // it goes on
   /\.(never_connected|runs_unknown|state_unknown|more_blocked|remote_window|remote_min_interval)$/, // no agent is new, or older than the server, blocked by over 16 runs, or limits what the server may start
   /\.outside\b/, // no agent says that it is in a group whose members don't name it

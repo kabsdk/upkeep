@@ -26,12 +26,14 @@ const dbFormat = "1"
 const schema = `
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS runs (
-	agent   TEXT NOT NULL,
-	run     TEXT NOT NULL,
-	n       INTEGER NOT NULL,          -- its messages that are stored, from 1
-	started INTEGER NOT NULL,          -- Unix milliseconds of its first message
-	ended   INTEGER NOT NULL DEFAULT 0,
-	result  TEXT NOT NULL DEFAULT '',
+	agent    TEXT NOT NULL,
+	run      TEXT NOT NULL,
+	n        INTEGER NOT NULL,           -- its messages that are stored, from 1
+	started  INTEGER NOT NULL,           -- Unix milliseconds of its first message
+	ended    INTEGER NOT NULL DEFAULT 0,
+	result   TEXT NOT NULL DEFAULT '',
+	unblocks INTEGER, -- once it has ended, whether it was only to unblock the agent; an older server leaves it and the next out
+	changed  INTEGER, -- and whether it may have changed the machine: see hasChanged
 	PRIMARY KEY (agent, run)
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS msgs (
@@ -130,6 +132,9 @@ func (st *SQLStore) init() error {
 	if err := factsPerJob(st.db); err != nil {
 		return fmt.Errorf("the facts can't be put by job: %w", err)
 	}
+	if err := changesNoted(st.db); err != nil {
+		return fmt.Errorf("which runs changed their machine can't be noted: %w", err)
+	}
 	var format string
 	err := st.db.QueryRow(`SELECT value FROM meta WHERE key = 'format'`).Scan(&format)
 	switch {
@@ -202,7 +207,9 @@ func (st *SQLStore) Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg
 		}
 		if ends(result, e.GetResult()) {
 			result = e.GetResult()
-			if _, err := tx.Exec(`UPDATE runs SET ended = ?, result = ? WHERE agent = ? AND run = ?`, m.GetAtUnixMs(), result, agent, run); err != nil {
+			// The first end says the last two: what blocks the agent once the run had ended doesn't know them.
+			if _, err := tx.Exec(`UPDATE runs SET ended = ?, result = ?, unblocks = coalesce(unblocks, ?), changed = coalesce(changed, ?) WHERE agent = ? AND run = ?`,
+				m.GetAtUnixMs(), result, e.GetUnblocks() != "", hasChanged(e), agent, run); err != nil {
 				return 0, err
 			}
 		}
@@ -273,7 +280,7 @@ func (st *SQLStore) LastRuns(agent string, results ...string) ([]RunInfo, error)
 			args = append(args, r)
 		}
 	}
-	rows, err := st.db.Query(`SELECT run, max(started), ended, result FROM runs WHERE agent = ? AND `+where+`
+	rows, err := st.look.Query(`SELECT run, max(started), ended, result FROM runs WHERE agent = ? AND `+where+`
 		GROUP BY rtrim(run, '0123456789.')`, args...)
 	if err != nil {
 		return nil, err
@@ -289,6 +296,74 @@ func (st *SQLStore) LastRuns(agent string, results ...string) ([]RunInfo, error)
 	}
 	return all, rows.Err()
 }
+
+// hasChanged says whether a run that ended with e may have changed the machine: as its agent says, or for an older one by how it ended. That one
+// says "reboot pending" also of a run that had nothing to do, and then only the text tells.
+func hasChanged(e *upkeepv1.RunEvent) bool {
+	if e.Changed != nil {
+		return e.GetChanged()
+	}
+	return e.GetUnblocks() == "" && (e.GetResult() == "succeeded" || e.GetResult() == "blocked" ||
+		e.GetResult() == "reboot pending" && !strings.Contains(e.GetText(), idled))
+}
+
+const idled = "exit code 11 (nothing to do); a reboot is still needed: "
+
+// changesNoted notes unblocks and changed for the runs that an older server stored, also between two starts of this one, by what their
+// messages say.
+func changesNoted(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, column := range []string{"unblocks", "changed"} {
+		var there bool
+		if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('runs') WHERE name = ?)`, column).Scan(&there); err != nil {
+			return err
+		}
+		if !there {
+			if _, err := tx.Exec(`ALTER TABLE runs ADD COLUMN ` + column + ` INTEGER`); err != nil {
+				return err
+			}
+		}
+	}
+	const says = `EXISTS (SELECT 1 FROM msgs AS m WHERE m.agent = runs.agent AND m.run = runs.run AND `
+	if _, err := tx.Exec(`UPDATE runs SET unblocks = ` + says + `m.n = 1 AND m.text LIKE 'started, to unblock the agent, %') WHERE unblocks IS NULL AND result != ''`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE runs SET changed = NOT unblocks AND (result IN ('succeeded', 'blocked') OR result = 'reboot pending' AND NOT `+
+		says+`m.result = 'reboot pending' AND instr(m.text, ?1))) WHERE changed IS NULL AND result != ''`, idled); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (st *SQLStore) LastChange(agent string, jobs []string) (change, idle *RunInfo, err error) {
+	args := []any{agent}
+	for _, j := range jobs {
+		args = append(args, j+"-")
+	}
+	for _, which := range []string{`changed = 1 OR ` + idles, `changed = 1`} {
+		r := &RunInfo{}
+		var changed bool
+		err := st.look.QueryRow(`SELECT run, started, ended, result, changed FROM runs WHERE agent = ? AND rtrim(run, '0123456789.') IN (`+marks(len(jobs))+`)
+			AND (`+which+`) ORDER BY started DESC, run LIMIT 1`, args...).Scan(&r.Run, &r.Started, &r.Ended, &r.Result, &changed)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			return nil, idle, nil
+		case err != nil:
+			return nil, nil, err
+		case changed:
+			return r, idle, nil
+		}
+		idle = r
+	}
+	return nil, idle, nil
+}
+
+// idles are the runs that passed and had nothing to change.
+const idles = `changed = 0 AND unblocks = 0 AND result IN ('succeeded', 'nothing to do', 'reboot pending')`
 
 // Run is what the store knows of a run, and whether it has it.
 func (st *SQLStore) Run(agent, run string) (RunInfo, bool, error) {

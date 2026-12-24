@@ -93,6 +93,8 @@ type RunMsg struct {
 	Bad     bool   `json:"bad,omitempty"`
 	Result  string `json:"result,omitempty"`
 	By      string `json:"by,omitempty"`
+	// With Result, whether the run may have changed the machine; nil if the agent can't tell.
+	Changed *bool `json:"changed,omitempty"`
 	// On each event of a run of upkeep unblock: the run that blocked the agent.
 	Unblocks string `json:"unblocks,omitempty"`
 	// The facts that the step has just reported.

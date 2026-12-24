@@ -570,7 +570,7 @@ app01.infra.example.com started find-updates-2
       <tr><td><code>name</code></td><td>Lower-case letters, digits and hyphens, a letter first, at most 32; its own within the job, and not <code>none</code></td></tr>
       <tr><td><code>run</code></td><td>One command, or a list of commands that run in order</td></tr>
       <tr><td><code>reboot</code></td><td>Instead of <code>run</code>: <code>always</code>, or <code>if_requested</code>, when an earlier step exited 10</td></tr>
-      <tr><td><code>lease: true</code></td><td>The machine may be down or half changed in this step, or the step checks that it is healthy again. On a single agent there is no lease to take, but the mark still decides what a failure means. <code>lease: false</code> says that a step doesn't need it, where check-config asks</td></tr>
+      <tr><td><code>lease: true</code></td><td>The machine may be down or half changed in this step, or the step checks that it is healthy again. On a single agent there is no lease to take, but the mark still decides what a failure means, and which jobs the page counts as a <a href="#last-change">change</a>. <code>lease: false</code> says that a step doesn't need it, where check-config asks</td></tr>
       <tr><td><code>undo</code></td><td>The later step that puts back what this one did, or <code>none</code> if it leaves nothing to put back</td></tr>
       <tr><td><code>timeout</code></td><td>For one try of the step, all its commands together. Default: 1h. With <code>retry</code>, give it a much shorter one, such as 2m for a check: a try that hangs takes all of it</td></tr>
       <tr><td><code>retry</code></td><td>Try again when it fails: <code>{every: 30s, for: 1h}</code>, 30 seconds after the last try ended, and no new try later than an hour after the step began. Left out, a failure is final. The first step after a reboot needs it: services may still be starting. With <code>stable: 5m</code>, the step also has to <a href="#stable">go on passing</a> for that long</td></tr>
@@ -877,6 +877,10 @@ exit "$rc"</code></pre>
       <b>Runs unknown</b>: the server can't read the agent's runs, and the server's journal says why. If the database is damaged,
       <a href="#restore">put the last copy back</a>. If the disk is full or can't be read, repair that and restart the server.
       Both need attention, and stand beside any other status too, the first as <i>own state unknown</i>.</p>
+    <p id="last-change"><b>Last change</b> on the list of agents is the last run that changed the machine, by a step with <code>lease: true</code>. What had nothing to do since stands
+      below it, and a run of any job that failed, was blocked or was deferred above it, until that job passes. Instead of a run it may say <b>never</b>, when none of the agent's
+      jobs has changed the machine yet; <b>unknown</b>, when the server doesn't know the agent's jobs; or <b>none</b>, when no step has <code>lease: true</code>, so Upkeep can't
+      know which job changes the machine.</p>
   </div>
 
   <div class="sub" id="schedules">
@@ -1431,7 +1435,7 @@ IPAddressAllow=localhost 192.0.2.10</code></pre>
       <li>The limit doesn't work while the agent is down. On a file system that can't free the middle of a file, such as an
         old NFS, it works once the run has ended.</li>
     </ul>
-    <p>The output of every job and every agent's config are on the Upkeep server for a year, and each job's last run for longer. Of
+    <p>The output of every job and every agent's config are on the Upkeep server for a year, and each job's last run and last change for longer. Of
       one agent, the server keeps 512 MiB a day, which one with <code>runs.max_output</code> as it comes doesn't reach; after that, only how its
       runs end, until the day is over. The run says so in place of its output, and Activity names the agent. Look at that agent then:
       a script may be stuck in a loop, or somebody else may be in control of it. Upkeep can't know whether a
@@ -1885,7 +1889,7 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
       <tr><th>To look, as a viewer</th><th></th></tr>
       <tr><td><code>GET /me</code></td><td>Who you are, your role, and whether you can change anything</td></tr>
       <tr><td><code>GET /server</code></td><td>The server: version, since when, time zone, certificates</td></tr>
-      <tr><td><code>GET /agents</code></td><td>Every agent: its status, what runs, its last run and its next</td></tr>
+      <tr><td><code>GET /agents</code></td><td>Every agent: its status, what runs, its last run, the last that changed the machine, and its next</td></tr>
       <tr><td><code>GET /agents/A/config</code></td><td>Its config, as the agent last said</td></tr>
       <tr><td><code>GET /agents/A/facts</code>, <code>/facts</code></td><td>The latest facts of one agent's jobs, or of all agents'</td></tr>
       <tr><td><code>GET /agents/A/runs</code>, <code>/runs</code></td><td>The runs of one agent, also with <code>?job=NAME</code>, or of all; both also with <code>?number=55</code></td></tr>

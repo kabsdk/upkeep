@@ -22,6 +22,8 @@ type Event struct {
 	Result Result // how the run ended; only its last event has one
 	// The agent has asked for the machine's reboot, so this may be the last thing it says before that.
 	Reboots bool
+	// With Result, whether the run may have changed the machine; nil if the agent can't tell, as from a run that it can't read.
+	Changed *bool
 	// The run that blocked the agent, if this one is to unblock it.
 	Unblocks *runner.RunID
 	// The run that blocks the agent now that this one has unblocked it from another.
@@ -157,7 +159,8 @@ func WithWarning(steps []string) string {
 
 // verdict is a run's last event. left is what blocks the agent after it, if anything does.
 func (r *Run) verdict(now time.Time, left *Block) Event {
-	e := Event{Run: r.ID, At: now, Result: r.Result, Bad: r.Result == Failed || r.Result == Blocked, Unblocks: r.Unblocks}
+	changed := r.changed()
+	e := Event{Run: r.ID, At: now, Result: r.Result, Changed: &changed, Bad: r.Result == Failed || r.Result == Blocked, Unblocks: r.Unblocks}
 	if r.Hand != "" {
 		e.Text = r.handVerdict()
 		if r.Hand == Release && r.Result == Succeeded {

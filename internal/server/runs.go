@@ -53,6 +53,9 @@ type Store interface {
 	// LastRuns are the latest run of each of an agent's jobs that ended with one of results, or that ended at all if none
 	// are given, in no order.
 	LastRuns(agent string, results ...string) ([]RunInfo, error)
+	// LastChange is the latest run of one of these jobs of an agent that may have changed the machine, and the latest since that passed and
+	// had nothing to change: each nil if there is none. A run that was only to unblock the agent is neither.
+	LastChange(agent string, jobs []string) (change, idle *RunInfo, err error)
 	// Detail fills in who asked for each of the runs, how it ended, its steps and its lease. Each has its agent.
 	Detail(runs []RunInfo) error
 	// Asked notes that the server asked for an agent's run, for whoever by names, and when the run began by the agent's clock. Not for one that
@@ -148,6 +151,8 @@ type RunInfo struct {
 	LeaseOver  int64 `json:"lease_over,omitempty"`
 
 	n uint64 // how many messages of it the store has, as Run gives it
+	// For the store in memory: it was only to unblock the agent, and it may have changed the machine.
+	unblocks, changed bool
 }
 
 // UseStore makes the server keep the runs' messages in st, which it does in memory if this isn't called before Serve.
@@ -610,6 +615,9 @@ func info(run string, msgs []*upkeepv1.RunMsg) RunInfo {
 	r := RunInfo{Run: run, Started: msgs[0].GetAtUnixMs()}
 	for _, m := range msgs {
 		if as := m.GetEvent().GetResult(); ends(r.Result, as) {
+			if r.Result == "" {
+				r.unblocks, r.changed = m.GetEvent().GetUnblocks() != "", hasChanged(m.GetEvent())
+			}
 			r.Ended, r.Result = m.GetAtUnixMs(), as
 		}
 	}
@@ -656,6 +664,21 @@ func (m *memoryStore) LastRuns(agent string, results ...string) ([]RunInfo, erro
 		}
 	}
 	return slices.Collect(maps.Values(last)), nil
+}
+
+func (m *memoryStore) LastChange(agent string, jobs []string) (change, idle *RunInfo, err error) {
+	all, err := m.Runs(context.Background(), RunQuery{Agent: agent, Limit: math.MaxInt})
+	for _, r := range all {
+		r.Agent = ""
+		switch {
+		case !slices.Contains(jobs, jobOf(r.Run)):
+		case r.changed:
+			return &r, idle, err
+		case idle == nil && !r.unblocks && slices.Contains(passes, r.Result):
+			idle = &r
+		}
+	}
+	return nil, idle, err
 }
 
 // jobOf is a run's job: patch for patch-15.

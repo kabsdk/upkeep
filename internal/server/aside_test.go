@@ -331,7 +331,29 @@ func TestForget(t *testing.T) {
 	add(asideAgent, "check-1", 1, &upkeepv1.Fact{Key: "kernel", Value: "one"})
 	add(asideAgent, "check-2", 2)
 	add(asideAgent, "check-3", 1000)
-	add(asideAgent, "reboot-1", 1)       // the job's only run
+	add(asideAgent, "reboot-1", 1) // the job's only run
+
+	for i, result := range []string{"succeeded", "succeeded", "blocked", "succeeded", "nothing to do", "nothing to do"} { // the third is the last that changed the machine
+		unblocks := map[int]string{3: "apps-3"}[i]
+		if _, err := st.Add(asideAgent, fmt.Sprintf("apps-%d", i+1), 1, ran(int64(i+2), result, unblocks)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, result := range []string{"succeeded", "reboot pending", "failed", "failed"} {
+		if _, err := st.Add(asideAgent, fmt.Sprintf("web-%d", i+1), 1, ran(int64(i+20), result, "")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, result := range []string{"nothing to do", "succeeded"} { // the first is no change, and has a later one
+		if _, err := st.Add(asideAgent, fmt.Sprintf("mail-%d", i+1), 1, ran(int64(i+30), result, "")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 9 { // all at one time, as an agent may say
+		if _, err := st.Add(asideAgent, fmt.Sprintf("same-%d", i+1), 1, ran(0, "succeeded", "")); err != nil {
+			t.Fatal(err)
+		}
+	}
 	add("b.example.com", "patch-1", 300) // another agent's
 	pp := newPeople(t, asideAgent)
 	pp.srv.UseStore(st)
@@ -361,7 +383,7 @@ func TestForget(t *testing.T) {
 	for _, r := range runs {
 		got = append(got, r.Run)
 	}
-	if want := []string{"patch-1", "check-3", "patch-45", "patch-43", "patch-42", "patch-41", "patch-1", "check-1", "patch-44", "reboot-1"}; !slices.Equal(got, want) {
+	if want := []string{"patch-1", "check-3", "patch-45", "patch-43", "patch-42", "patch-41", "patch-1", "mail-2", "web-4", "web-2", "apps-6", "apps-3", "check-1", "patch-44", "reboot-1", "same-1"}; !slices.Equal(got, want) {
 		t.Errorf("left: %v, want %v", got, want)
 	}
 	for _, table := range []string{"msgs", "facts", "leases", "born"} {
@@ -379,7 +401,7 @@ func TestForget(t *testing.T) {
 			t.Errorf("%s, which isn't older than that, is gone: %v", run, err)
 		}
 	}
-	if !strings.Contains(pp.logs.String(), "deleted 41 runs that began more than a year ago") {
+	if !strings.Contains(pp.logs.String(), "deleted 56 runs that began more than a year ago") {
 		t.Errorf("the log: %s", pp.logs)
 	}
 }
