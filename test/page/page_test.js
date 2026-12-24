@@ -39,7 +39,7 @@ function page(fetch) {
     fetch, getComputedStyle: () => ({ paddingLeft: "0", paddingRight: "0" }), console, AbortController, Intl, URLSearchParams, TextEncoder, Error, localStorage: none, sessionStorage: none, scrollTo() {},
     AbortSignal: { timeout: (ms) => { limits.push(ms); const c = new AbortController(); setImmediate(() => c.abort(new DOMException("late", "TimeoutError"))); return c.signal; }, any: (L) => AbortSignal.any(L) } });
   const src = fs.readFileSync(__dirname + "/../../internal/server/page/page.js", "utf8").replace(/\nstart\(\);\s*$/, "\n");
-  vm.runInContext(src + "\nglobalThis.P = { diffOf, hunksOf, beganH, whatH, changesOf, outOf, waitsT, soonest, skipsOne, SHAPES, saidOf, stepperH, saidIn, palNumber, PAL, palTry, typedIn, likes, config, some, whenNext, DO, matching, words, noneH, foundH, foundS, reportedH, factsIn, FACTS, nowCard, pastH, runDraw, pastScale, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, lastH, otherH, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, successH, nextH, colsOf, passes, tryAdd, nowH, host, twiceIn, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
+  vm.runInContext(src + "\nglobalThis.P = { diffOf, hunksOf, beganH, beganWith, whatH, changesOf, outOf, waitsT, soonest, skipsOne, SHAPES, saidOf, stepperH, saidIn, palNumber, PAL, palTry, typedIn, likes, config, some, whenNext, DO, matching, words, noneH, foundH, foundS, reportedH, factsIn, FACTS, nowCard, pastH, runDraw, pastScale, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, lastH, otherH, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, successH, nextH, colsOf, passes, tryAdd, nowH, host, twiceIn, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
   return { ...ctx.P, ids, limits };
 }
 const a = { name: "a.example.com", status: "online", connected: true }, t = 1.7e12;
@@ -784,18 +784,41 @@ test("each part of what changed has some lines around it, and the number of its 
 });
 
 test("a run's page says what changed in the config, or why it can't, and never takes a text that is missing for one that is the same", () => {
-  const P = page(), p = { agent: a.name, run: "patch-9" }, says = (cfg, result = "failed") => flatText(P.beganH(p, { cfg, is: { run: { result } } })).replace(/\s+/g, " ");
+  const P = page(), p = { agent: a.name, run: "patch-9" }, says = (cfg, result = "failed") => flatText(P.beganH(p, { cfg: cfg && { result, now: {}, ...cfg } })).replace(/\s+/g, " ");
   const v = (sha256, file, why) => ({ sha256, file, why }), one = v("1", "a: 1\nb: 2\n"), two = v("2", "a: 1\nb: 3\nc: 4\n");
   assert.equal(says(undefined), "Asking the server…");
   assert.equal(says({ why: "the agent didn't say it", now: two }), "Not known: the agent didn't say it.");
   const all = says({ ...two, now: v("2"), passed: { run: "patch-7", ...one } });
-  assert.equal(all, "What changed since patch #7, the last run before it that passed2 lines added, 1 line removed.line 1 a: 1- b: 2+ b: 3+ c: 4What has changed since this runNothing: it is the same file.The file when it begana: 1 b: 3 c: 4 ");
+  assert.equal(all, "What changed since patch #7, the last run before it that passed2 lines added, 1 line removed.line 1 a: 1- b: 2+ b: 3+ c: 4What has changed since this runNothing: it is the same file.The config that the agent went bya: 1 b: 3 c: 4 ");
   assert.match(says({ ...one, now: two }), /^The server has no run of patch before this one that passed\.What has changed since this run2 lines added, 1 line removed/);
   assert.match(says({ ...one, now: two }, "succeeded"), /^What has changed since this run/);
   assert.match(says({ ...one, now: two }, ""), /^What has changed since this run/); // it goes on
   assert.match(says({ ...one, now: { why: "it doesn't say it" } }), /What has changed since this runNot known: it doesn't say it\./);
   assert.match(says({ ...one, now: v("3", undefined, "it is too long") }), /It is another file\. What changed can't be shown: it is too long\./);
   const gone = says({ ...v("1", undefined, "the server doesn't have it"), now: v("1", undefined, "too"), passed: { run: "patch-7", ...two } });
-  assert.match(gone, /that passedIt is another file\. What changed can't be shown: the server doesn't have it\.What has changed since this runNothing: it is the same file\.The file when it beganIt can't be shown: the server doesn't have it\.$/);
+  assert.match(gone, /that passedIt is another file\. What changed can't be shown: the server doesn't have it\.What has changed since this runNothing: it is the same file\.The config that the agent went byIt can't be shown: the server doesn't have it\.$/);
   assert.match(says({ ...one, now: v("4", "a: 1\nb: 2") }), /Only what can't be seen/);
+  // Of an agent that isn't connected, it says from when that is.
+  const heard = { ...one, now: { ...v("1"), heard: t } }, last = /What has changed since this runBy what the agent said last, .*, as it isn't connected\.Nothing: it is the same file\./;
+  P.setD(known);
+  assert.doesNotMatch(says(heard), /said last/);
+  P.setD({ ...known, agents: [{ ...a, connected: false }] });
+  assert.match(says(heard), last);
+});
+
+test("a run's page asks for its config again when the run has another result, or after a minute, and for none that the server doesn't have yet", async () => {
+  const asks = [], P = page(async (path) => { asks.push(path); return { ok: true, status: 200, json: async () => ({ sha256: "1", now: {} }) }; }), p = { agent: a.name, run: "patch-9", q: new URLSearchParams("view=config") };
+  const run = (result) => Promise.resolve({ run: { result } }), none = await P.beganWith(p, Promise.resolve(null));
+  assert.equal(none.why, "the server has nothing of this run yet");
+  assert.equal(asks.length, 0);
+  const goes = await P.beganWith(p, run(undefined), none);
+  assert.equal(goes.sha256, "1");
+  assert.equal(await P.beganWith(p, run(undefined), goes), goes);
+  assert.equal(asks.length, 1);
+  const failed = await P.beganWith(p, run("failed"), goes);
+  assert.deepEqual([failed.result, asks.length], ["failed", 2]);
+  await P.beganWith(p, run("failed"), { ...failed, at: Date.now() - 61e3 });
+  assert.equal(asks.length, 3);
+  assert.equal(await P.beganWith({ ...p, q: new URLSearchParams() }, run("failed"), goes), goes); // another view
+  assert.deepEqual(asks, Array(3).fill("/api/v1/agents/a.example.com/runs/patch-9/config"));
 });

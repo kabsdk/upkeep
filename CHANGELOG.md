@@ -88,7 +88,7 @@ Between the first step and the last, nothing alerts about a machine that is bloc
   `schedules`. What a person starts runs all the same, and the dialog says that there is a freeze. **Update `upkeepctl` with the server:** while there is a freeze, a change from the one of 0.1.0 is refused, as it would end it without a word.
   **Before you go back to the server of 0.1.0,** remove every freeze, or change something in the schedules if the last one is over: it doesn't start with a database that has one. `UpkeepNoSuccess` counts on in a freeze:
   of 8 days and more it can fire for a weekly job, so silence it.
-- **Which config a run had:** its page has a tab *Config* with the agent's file as it was when the run began, what has changed in it since, and for a run that didn't pass, what had changed since the last
+- **Which config a run had:** its page has a tab *Config* with the config that the agent went by, what has changed in it since, and for a run that didn't pass, what had changed since the last
   one that did. `upkeepctl config AGENT RUN` prints the file. **Update the agents too:** the server knows it only of runs that an agent with this version began, and says so of the others. The server keeps
   the older versions of the file with their runs, so replace a secret that was ever in it.
 - **A schedule can be duplicated:** the editor for a new one opens with all but the name.

@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/durable"
 	"github.com/kabsdk/upkeep/internal/jobs"
 	"github.com/kabsdk/upkeep/internal/link"
@@ -127,8 +128,8 @@ type cut struct {
 	Said    bool  `json:"said,omitempty"` // that output is missing, in the step that goes on
 }
 
-func newOutbox(dir string, limit int64, hash string, log *slog.Logger, send func(link.Msg) bool) *outbox {
-	return &outbox{dir: dir, limit: limit, hash: hash, log: log, send: send, now: time.Now, kick: make(chan struct{}, 1),
+func newOutbox(dir string, cfg *agentconfig.Config, log *slog.Logger, send func(link.Msg) bool) *outbox {
+	return &outbox{dir: dir, limit: cfg.Runs.MaxOutput.Bytes, hash: fileHash(cfg), log: log, send: send, now: time.Now, kick: make(chan struct{}, 1),
 		end:   func(runner.RunID) (jobs.Event, bool) { return jobs.Event{}, true },
 		boxes: map[string]*box{}, gone: map[string]goneRun{}}
 }

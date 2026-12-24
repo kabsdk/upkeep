@@ -220,6 +220,7 @@
   "/agents/{agent}/config": {
    "boot_timeout": "string",
    "file?": "string",
+   "file_sha256?": "string",
    "group?": "string",
    "heard": "int",
    "jobs": [
@@ -342,6 +343,7 @@
    "file?": "string",
    "now": {
     "file?": "string",
+    "heard?": "int",
     "sha256?": "string",
     "why?": "string"
    },

@@ -434,6 +434,10 @@ func TestEngine(t *testing.T) {
 			r.Facts.After["summary"].Value != "12 packages installed" || r.Facts.Dropped != "" {
 			t.Errorf("facts: %+v", r.Facts)
 		}
+		begins := func(v Event) bool { return v.Begins }
+		if !m.events[0].Begins || slices.ContainsFunc(m.events[1:], begins) {
+			t.Errorf("which event is the run's first: %+v", m.events)
+		}
 		if len(m.out) != 4 || m.out[3] != "output of patch-1 4" {
 			t.Errorf("output: %q", m.out)
 		}

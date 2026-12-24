@@ -20,7 +20,7 @@ func TestAcknowledgesTooMuch(t *testing.T) {
 	}
 	var got uint64
 	takes := 1
-	o := newOutbox(dir, 1<<20, "", slog.New(slog.DiscardHandler), func(m link.Msg) bool {
+	o := newOutbox(dir, withLimit(1<<20), slog.New(slog.DiscardHandler), func(m link.Msg) bool {
 		if takes == 0 {
 			return false
 		}

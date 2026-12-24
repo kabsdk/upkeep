@@ -1,7 +1,9 @@
 package server
 
 import (
+	"cmp"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"errors"
@@ -25,7 +27,7 @@ const configsSchema = `
 CREATE TABLE IF NOT EXISTS configs (
 	agent TEXT NOT NULL,
 	hash  TEXT NOT NULL,
-	file  TEXT NOT NULL,    -- empty if the agent didn't send it, as it is too long
+	file  TEXT NOT NULL,    -- empty if the server didn't get it, see keepVersion
 	until INTEGER NOT NULL, -- when the agent had another one, by the server's clock, or 0 for its last
 	PRIMARY KEY (agent, hash)
 ) WITHOUT ROWID;
@@ -46,7 +48,6 @@ func configsNoted(db *sql.DB) error {
 	return err
 }
 
-// SaveVersion: a file that the store has stays as it first came, or an agent that somebody broke into could change what its old runs show.
 func (st *SQLStore) SaveVersion(agent, hash, file string, now int64) error {
 	tx, err := st.db.Begin()
 	if err != nil {
@@ -58,7 +59,7 @@ func (st *SQLStore) SaveVersion(agent, hash, file string, now int64) error {
 	}
 	if hash != "" {
 		if _, err := tx.Exec(`INSERT INTO configs (agent, hash, file, until) VALUES (?, ?, ?, 0) ON CONFLICT (agent, hash) DO UPDATE SET until = 0,
-			file = CASE file WHEN '' THEN excluded.file ELSE file END`, agent, hash, file); err != nil {
+			file = CASE excluded.file WHEN '' THEN file ELSE excluded.file END`, agent, hash, file); err != nil {
 			return err
 		}
 	}
@@ -81,12 +82,12 @@ func (st *SQLStore) VersionOf(agent, run string) (hash string, err error) {
 	return hash, err
 }
 
-func (st *SQLStore) Version(agent, hash string) (is, file string, err error) {
-	err = st.look.QueryRow(`SELECT hash, file FROM configs WHERE agent = ?1 AND (hash = ?2 OR ?2 = '' AND until = 0)`, agent, hash).Scan(&is, &file)
+func (st *SQLStore) Version(agent, hash string) (file string, found bool, err error) {
+	err = st.look.QueryRow(`SELECT file FROM configs WHERE agent = ? AND hash = ?`, agent, hash).Scan(&file)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", "", nil
+		return "", false, nil
 	}
-	return is, file, err
+	return file, err == nil, err
 }
 
 func (st *SQLStore) PassedBefore(agent, run string) (string, error) {
@@ -108,20 +109,12 @@ func (st *SQLStore) ForgetVersions(before int64) error {
 }
 
 // The memory store keeps every version.
-type memoryVersion struct {
-	hash, file string
-	last       bool
-}
-
 func (m *memoryStore) SaveVersion(agent, hash, file string, _ int64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	all := m.versions[agent]
-	for i := range all {
-		all[i].last = all[i].hash == hash
-	}
-	if hash != "" && !slices.ContainsFunc(all, func(v memoryVersion) bool { return v.last }) {
-		m.versions[agent] = append(all, memoryVersion{hash, file, true})
+	if hash != "" {
+		k := [2]string{agent, hash}
+		m.versions[k] = cmp.Or(file, m.versions[k])
 	}
 	return nil
 }
@@ -141,15 +134,11 @@ func (m *memoryStore) VersionOf(agent, run string) (string, error) {
 	return m.ranWith[[2]string{agent, run}], nil
 }
 
-func (m *memoryStore) Version(agent, hash string) (is, file string, err error) {
+func (m *memoryStore) Version(agent, hash string) (file string, found bool, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, v := range m.versions[agent] {
-		if v.hash == hash || hash == "" && v.last {
-			return v.hash, v.file, nil
-		}
-	}
-	return "", "", nil
+	file, found = m.versions[[2]string{agent, hash}]
+	return file, found, nil
 }
 
 func (m *memoryStore) PassedBefore(agent, run string) (string, error) {
@@ -173,13 +162,14 @@ func configHash(b []byte) string {
 	return hex.EncodeToString(b)
 }
 
-// keepVersion keeps the config that an agent has now, as its Hello says.
+// keepVersion keeps the config that an agent has now, as its Hello says. A text that isn't the one of the hash it leaves out: an agent that
+// somebody broke into could change what the runs before that show, and those once it is repaired.
 func (s *Server) keepVersion(agent string, c *upkeepv1.AgentConfig) {
-	file := ""
-	if f := c.GetFile(); len(f) <= link.MaxConfigFile {
+	hash, file := configHash(c.GetFileSha256()), ""
+	if f, sum := c.GetFile(), sha256.Sum256([]byte(c.GetFile())); len(f) <= link.MaxConfigFile && configHash(sum[:]) == hash {
 		file = shown(f, link.MaxConfigFile)
 	}
-	if err := s.store.SaveVersion(agent, configHash(c.GetFileSha256()), file, s.now().UnixMilli()); err != nil && s.agentSays(agent, aboutStream) {
+	if err := s.store.SaveVersion(agent, hash, file, s.now().UnixMilli()); err != nil && s.agentSays(agent, aboutStream) {
 		s.log.Warn(fmt.Sprintf("can't keep %s's config on the disk for the runs that begin with it; it tries again when the agent connects", agent),
 			"agent", agent, "error", err)
 	}
@@ -192,6 +182,12 @@ type ConfigVersion struct {
 	Why    string `json:"why,omitempty"`
 }
 
+// LastConfig is the config that an agent had when it said so last.
+type LastConfig struct {
+	ConfigVersion
+	Heard int64 `json:"heard,omitempty"` // Unix milliseconds
+}
+
 // PassedConfig is the config of another run.
 type PassedConfig struct {
 	Run string `json:"run"`
@@ -199,23 +195,31 @@ type PassedConfig struct {
 }
 
 const (
-	whyUnsaid = "the agent didn't say which config the run began with, as one of an older version doesn't"
-	whyGone   = "the server doesn't have this version: the agent had it only while it wasn't connected, or it is older than the last %d"
-	whyLong   = "the file is longer than %d KiB, and an agent doesn't send such a one"
+	whyUnsaid = "nobody noted which config it was, as when the agent or the server was of an older version"
+	whyGone   = "the server never got this version of the file, or no longer has it"
+	whyNoText = "the server has only its hash, as an agent doesn't send a file of more than %d KiB, and one whose hash is another isn't kept"
 )
 
 // ofRun is the config that a run began with.
 func (s *Server) ofRun(agent, run string) (ConfigVersion, error) {
 	hash, err := s.store.VersionOf(agent, run)
-	if err != nil || hash == "" {
-		return ConfigVersion{Why: whyUnsaid}, err
+	if err != nil {
+		return ConfigVersion{}, err
 	}
-	is, file, err := s.store.Version(agent, hash)
+	return s.version(agent, hash)
+}
+
+// version is an agent's config of that hash, or of none.
+func (s *Server) version(agent, hash string) (ConfigVersion, error) {
+	if hash == "" {
+		return ConfigVersion{Why: whyUnsaid}, nil
+	}
+	file, found, err := s.store.Version(agent, hash)
 	switch {
-	case is == "":
-		return ConfigVersion{SHA256: hash, Why: fmt.Sprintf(whyGone, keptConfigs)}, err
+	case !found:
+		return ConfigVersion{SHA256: hash, Why: whyGone}, err
 	case file == "":
-		return ConfigVersion{SHA256: hash, Why: fmt.Sprintf(whyLong, link.MaxConfigFile>>10)}, err
+		return ConfigVersion{SHA256: hash, Why: fmt.Sprintf(whyNoText, link.MaxConfigFile>>10)}, err
 	}
 	return ConfigVersion{SHA256: hash, File: file}, err
 }
@@ -236,14 +240,11 @@ func (s *Server) apiRunConfig(w http.ResponseWriter, r *http.Request, _ caller) 
 	if err == nil {
 		out.ConfigVersion, err = s.ofRun(a, name)
 	}
-	if err == nil {
-		out.Now.SHA256, out.Now.File, err = s.store.Version(a, "")
-	}
-	switch {
-	case out.Now.SHA256 == "":
-		out.Now.Why = "the agent doesn't say which config it has, as one of an older version doesn't"
-	case out.Now.File == "":
-		out.Now.Why = fmt.Sprintf(whyLong, link.MaxConfigFile>>10)
+	if c, why := s.configOf(a); c == nil {
+		out.Now.Why = noConfig(a, why)
+	} else if err == nil {
+		out.Now.Heard = c.Heard
+		out.Now.ConfigVersion, err = s.version(a, c.FileSHA256)
 	}
 	if err == nil && run.Result != "" && !slices.Contains(passes, run.Result) {
 		var passed string

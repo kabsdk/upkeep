@@ -1031,10 +1031,10 @@ PAGES.run = {
     // A run that the server doesn't have yet has no facts either: its page waits for it.
     const none = (e) => { if (e.status === 404) return []; throw e; }, find = p.q.get("find") || "";
     if (RV?.key === p.agent + "/" + p.run) {
-      const v = RV, had = !!v.end, [facts, is, latest, cfg] = await Promise.all([had && v.had ? v.facts : factsOf(p.agent, p.run).catch(none), runOf(p.agent, p.run), PAGES.run.facts(p) ? latestOf(p.agent) : v.latest, beganWith(p, v)]);
+      const v = RV, had = !!v.end, its = runOf(p.agent, p.run), [facts, is, latest, cfg] = await Promise.all([had && v.had ? v.facts : factsOf(p.agent, p.run).catch(none), its, PAGES.run.facts(p) ? latestOf(p.agent) : v.latest, beganWith(p, its, v.cfg)]);
       return Object.assign(v, { facts, is, had, latest, cfg });
     }
-    const [c, runs, facts, is, latest, cfg] = await Promise.all([config(p.agent), runsOf(p.agent, "?job=" + enc(jobOf(p.run))), factsOf(p.agent, p.run).catch(none), runOf(p.agent, p.run), PAGES.run.facts(p) ? latestOf(p.agent) : [], beganWith(p)]);
+    const its = runOf(p.agent, p.run), [c, runs, facts, is, latest, cfg] = await Promise.all([config(p.agent), runsOf(p.agent, "?job=" + enc(jobOf(p.run))), factsOf(p.agent, p.run).catch(none), its, PAGES.run.facts(p) ? latestOf(p.agent) : [], beganWith(p, its)]);
     // The schedule's run that it was in, for the way back to all of it. Of an old one the server may have no more than its schedule.
     const own = is?.run, schedule = askedFor(own?.by)[1];
     const of = schedule && (await srunsOf(schedule).catch((e) => { if (e.status === 404) return []; throw e; })).find((x) => x.agents.some((t) => t.agent === p.agent && t.run === p.run));
@@ -1079,19 +1079,20 @@ PAGES.run = {
   },
 };
 // The config that a run began with. It stays what it is, but the agent's may change, and once the run has ended there may be one to compare it with.
-async function beganWith(p, v) {
-  const had = v?.cfg, ended = !!v?.end;
-  if (PAGES.run.view(p) !== "config" || (had && had.ended === ended && Date.now() - had.at < MIN)) return had;
-  const c = await api(`/agents/${enc(p.agent)}/runs/${enc(p.run)}/config`).catch((e) => { if (e.status === 404) return { why: "the server has nothing of this run yet", now: {} }; throw e; });
-  return { ...c, ended, at: Date.now() };
+async function beganWith(p, its, had) {
+  if (PAGES.run.view(p) !== "config") return had;
+  const is = await its, result = is?.run.result || "";
+  if (!is) return { why: "the server has nothing of this run yet" };
+  if (had?.now && had.result === result && Date.now() - had.at < MIN) return had;
+  return { ...(await api(`/agents/${enc(p.agent)}/runs/${enc(p.run)}/config`)), result, at: Date.now() };
 }
 function beganH(p, v) {
-  const c = v.cfg, bad = v.is?.run.result && !GOOD.includes(v.is.run.result);
+  const c = v.cfg, bad = c?.result && !GOOD.includes(c.result);
   if (!c) return h("p", { class: "mu" }, "Asking the server…");
   if (!c.sha256) return h("p", { class: "none" }, `Not known: ${c.why}.`);
   return [c.passed ? [h("h2", {}, "What changed since ", h("a", { href: runHref(p.agent, c.passed.run) }, h("u", {}, runT(c.passed.run))), ", the last run before it that passed"), changesH(c.passed, c)] : bad ? h("p", { class: "mu mt" }, `The server has no run of ${jobOf(p.run)} before this one that passed.`) : null,
-    h("h2", {}, "What has changed since this run"), changesH(c, c.now),
-    h("h2", {}, "The file when it began"), c.file ? h("pre", { class: "y" }, c.file) : h("p", { class: "mu" }, `It can't be shown: ${c.why}.`)];
+    h("h2", {}, "What has changed since this run"), c.now.heard && !agentOf(p.agent)?.connected ? h("p", { class: "mu" }, "By what the agent said last, ", h("span", { title: full(c.now.heard) }, at(c.now.heard)), ", as it isn't connected.") : null, changesH(c, c.now),
+    h("h2", {}, "The config that the agent went by"), c.file ? h("pre", { class: "y" }, c.file) : h("p", { class: "mu" }, `It can't be shown: ${c.why}.`)];
 }
 // From one version of a config to another. Whether they are the same, their hashes say, also when a text is missing.
 function changesH(was, is) {

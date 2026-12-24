@@ -2640,8 +2640,8 @@ wasn't there.
 24 December 2026, the owner: yes, with a new field in the protocol.
 
 - **The agent says it, and the server doesn't guess.** The config that an agent said last isn't the one of a run that went on while it was edited, or that ran while the server was down. So each run's messages have the SHA-256 of the file as the agent read it when it started, as that is what it goes by.
-- **What isn't known is shown as unknown.** That is so for a run by an agent of 0.1.0, for one whose agent restarted before it had written the run's first message, and for a file of over 64 KiB. The page never shows today's config in its place.
-- **An agent's word counts for itself.** The server keeps the versions by agent and hash, so no agent can put a text under a hash that another one says. The first text that came with a hash stays.
+- **What isn't known is shown as unknown.** That is so for a run by an agent of 0.1.0, for one that a server of 0.1.0 heard of, and for one whose agent restarted before it had written the run's first message. A file of over 64 KiB is known by its hash alone. The page never shows today's config in its place.
+- **An agent's word counts for itself.** The server keeps the versions by agent and hash, so no agent can put a text under a hash that another one says. It takes a text only if that hash is the text's own, and a run's hash only as long as the run goes on: an agent that somebody broke into can't change what its older runs show.
 - **Kept as long as a run that began with it,** and for a year without one, as messages of a run may come late. At most 200 of an agent, or one that says another config each time it connects could fill the disk; those that no run began with go first.
 - **The agent keeps the hash with the run's messages** and not in `run.json`, which an agent of 0.1.0 wouldn't read any more, so that one can go back to it.
 - **Compared with the last run that passed,** only for one that ended and didn't pass: that is where the question comes up. An unblock is no such run.

@@ -91,6 +91,7 @@ func (m *member) identity() agentconfig.Identity {
 func (m *member) config(server string) *agentconfig.Config {
 	c := &agentconfig.Config{AgentName: m.name, UpkeepServer: agentconfig.Server{Name: "upkeep.example.com", Address: server}}
 	c.TLS.CA, c.TLS.CRL = "/etc/upkeep/tls/ca.pem", "/etc/upkeep/tls/crl.pem"
+	c.Text, c.Runs.MaxOutput.Bytes = "agent_name: "+m.name+"\n", 1<<20
 	c.Connection.Keepalive.Duration, c.Connection.ReconnectMin.Duration, c.Connection.ReconnectMax.Duration = 30*time.Second, time.Second, 2*time.Second
 	return c
 }

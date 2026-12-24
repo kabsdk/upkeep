@@ -72,7 +72,7 @@ func Daemon(ctx context.Context, log *slog.Logger) error {
 	var e *jobs.Engine
 	m := newMetrics(r.Config, r.Identity, log, func() jobs.Gauges { return e.Gauges() }, w)
 	h.changed = m.changed
-	o := newOutbox(agentconfig.RunsDir, r.Config.Runs.MaxOutput.Bytes, fileHash(r.Config), log, w.post)
+	o := newOutbox(agentconfig.RunsDir, r.Config, log, w.post)
 	o.load()
 	rep := newReporter(r.Identity, func() jobs.State { return e.State() }, w.mineNow, w.post)
 	e, err = jobs.Open(ctx, r.Config, runner.New(agentconfig.RunsDir, helper), log, watchers{h, o, rep}, w)

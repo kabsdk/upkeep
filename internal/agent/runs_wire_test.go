@@ -76,7 +76,7 @@ func TestRunsOnTheWire(t *testing.T) {
 
 	f := &fakeJobs{answers: map[uint64]jobs.Answer{}}
 	runs, hash := t.TempDir(), fileHash(m.config(addr))
-	o := newOutbox(runs, 1<<20, hash, slog.New(slog.DiscardHandler), w.post)
+	o := newOutbox(runs, m.config(addr), slog.New(slog.DiscardHandler), w.post)
 	go o.run(ctx)
 	requests := make(chan *link.Request, 16)
 	go answer(ctx, f, requests, w.post, slog.New(slog.DiscardHandler))
@@ -111,8 +111,8 @@ func TestRunsOnTheWire(t *testing.T) {
 	}
 	eventually(t, "the server has 3 of patch-1's messages", has(3))
 	eventually(t, "the server knows its config", func() bool { is, _ := store.VersionOf(m.name, id.String()); return is == hash })
-	if is, _, err := store.Version(m.name, ""); is != hash || err != nil {
-		t.Errorf("the agent's config is %q, %v; want %s", is, err, hash)
+	if file, _, err := store.Version(m.name, hash); file != m.config(addr).Text || err != nil {
+		t.Errorf("the config that it began with is %q, %v", file, err)
 	}
 
 	// upkeep-connect is cut off: the agent keeps what happens, and sends it when it is back.
@@ -198,7 +198,7 @@ func TestOutboxLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	var sent []link.Msg
-	o := newOutbox(dir, 1<<20, "", slog.New(slog.DiscardHandler), func(m link.Msg) bool { sent = append(sent, m); return true })
+	o := newOutbox(dir, withLimit(1<<20), slog.New(slog.DiscardHandler), func(m link.Msg) bool { sent = append(sent, m); return true })
 	o.load()
 	o.Output(runner.RunID{Job: "patch", Number: 7}, 1, runner.Line{Text: "a", Next: 2}) // given again after the restart
 	o.Output(runner.RunID{Job: "patch", Number: 7}, 1, runner.Line{Text: "b", Next: 4})
@@ -232,7 +232,7 @@ func TestOutboxDuplicateAck(t *testing.T) {
 		t.Fatal(err)
 	}
 	sends := 0
-	o := newOutbox(dir, 1<<20, "", slog.New(slog.DiscardHandler), func(link.Msg) bool { sends++; return true })
+	o := newOutbox(dir, withLimit(1<<20), slog.New(slog.DiscardHandler), func(link.Msg) bool { sends++; return true })
 	for range 600 {
 		o.Event(jobs.Event{Run: id, Text: "x"})
 	}
@@ -261,7 +261,7 @@ func TestOutboxLost(t *testing.T) {
 		t.Fatal(err)
 	}
 	var sent []link.RunMsg
-	o := newOutbox(dir, 1<<20, "", slog.New(slog.DiscardHandler), func(m link.Msg) bool { sent = append(sent, m.Runs.Msgs...); return true })
+	o := newOutbox(dir, withLimit(1<<20), slog.New(slog.DiscardHandler), func(m link.Msg) bool { sent = append(sent, m.Runs.Msgs...); return true })
 	o.Output(id, 1, runner.Line{Text: "a", Next: 2})
 	must := func(err error) {
 		t.Helper()
@@ -312,7 +312,7 @@ func TestOutboxLimit(t *testing.T) {
 		return int64(len(b)) + 1
 	}
 	var sent []link.RunMsg
-	o := newOutbox(dir, size("12345", 10)+size("67890", 20), "", slog.New(slog.DiscardHandler),
+	o := newOutbox(dir, withLimit(size("12345", 10)+size("67890", 20)), slog.New(slog.DiscardHandler),
 		func(m link.Msg) bool { sent = append(sent, m.Runs.Msgs...); return true })
 	out := func(from int, texts ...string) {
 		for i, text := range texts {
@@ -333,13 +333,13 @@ func TestOutboxLimit(t *testing.T) {
 	if len(sent) != 4 || sent[3].Text != says || sent[3].Step != "patch" {
 		t.Fatalf("sent %+v", sent)
 	}
-	o = newOutbox(dir, o.limit, "", o.log, o.send)
+	o = newOutbox(dir, withLimit(o.limit), o.log, o.send)
 	out(3, "y", "z")
 	if b := o.boxes[id.String()]; b.step != "patch" {
 		t.Errorf("after a restart the output is of step %q", b.step)
 	}
 	o.Event(jobs.Event{Run: id, Step: "post-check", Text: "step post-check: command 02, /check"})
-	o = newOutbox(dir, o.limit, "", o.log, o.send)
+	o = newOutbox(dir, withLimit(o.limit), o.log, o.send)
 	lines(2, "p", "q")
 	// The sentence can't be written, as on a full disk: it comes with the next line that is missing, and isn't counted as lost.
 	o.Event(jobs.Event{Run: id, Step: "last", Text: "step last: command 03, /last"})
@@ -407,7 +407,7 @@ func TestPeopleOnTheWire(t *testing.T) {
 	t.Cleanup(cancel)
 	f := &fakeJobs{answers: map[uint64]jobs.Answer{}}
 	runs := t.TempDir()
-	o := newOutbox(runs, 1<<20, "", slog.New(slog.DiscardHandler), w.post)
+	o := newOutbox(runs, withLimit(1<<20), slog.New(slog.DiscardHandler), w.post)
 	go o.run(ctx)
 	requests := make(chan *link.Request, 16)
 	go answer(ctx, f, requests, w.post, slog.New(slog.DiscardHandler))
@@ -510,7 +510,7 @@ func TestSchedulesOnTheWire(t *testing.T) {
 	t.Cleanup(cancel)
 	f := &fakeJobs{answers: map[uint64]jobs.Answer{}}
 	runs := t.TempDir()
-	o := newOutbox(runs, 1<<20, "", slog.New(slog.DiscardHandler), w.post)
+	o := newOutbox(runs, withLimit(1<<20), slog.New(slog.DiscardHandler), w.post)
 	go o.run(ctx)
 	requests := make(chan *link.Request, 16)
 	go answer(ctx, f, requests, w.post, slog.New(slog.DiscardHandler))
@@ -649,7 +649,7 @@ func TestRestoredServer(t *testing.T) {
 
 	addr, _, _ := upkeepServerToo(t, ca, store, nil, m.name)
 	w := newWired(t, m, addr)
-	o := newOutbox(runs, 1<<20, "", slog.New(slog.DiscardHandler), w.post)
+	o := newOutbox(runs, withLimit(1<<20), slog.New(slog.DiscardHandler), w.post)
 	o.end = func(id runner.RunID) (jobs.Event, bool) {
 		if id.String() == "patch-6" { // the agent stopped before it told this
 			return jobs.Event{Run: id, At: time.UnixMilli(5002), Text: "succeeded after 2s", Result: jobs.Succeeded}, true
@@ -691,7 +691,7 @@ func TestOutboxReopen(t *testing.T) {
 	}
 	os.WriteFile(filepath.Join(dir, "runs", "patch-1", ackedFile), []byte("1\n"), 0o600)
 	var sent []link.Msg
-	o := newOutbox(filepath.Join(dir, "runs"), 1<<20, "", slog.New(slog.DiscardHandler), func(m link.Msg) bool { sent = append(sent, m); return true })
+	o := newOutbox(filepath.Join(dir, "runs"), withLimit(1<<20), slog.New(slog.DiscardHandler), func(m link.Msg) bool { sent = append(sent, m); return true })
 	now := time.Unix(1_797_000_000, 0)
 	o.now = func() time.Time { return now }
 	for _, run := range []string{"../other-1", "patch", "/patch-1", "patch-1/../patch-1"} {
@@ -793,7 +793,7 @@ func TestOutboxWithoutEnd(t *testing.T) {
 		os.WriteFile(filepath.Join(dir, run, ackedFile), []byte("1\n"), 0o600)
 	}
 	sent := map[string]*link.Runs{}
-	o := newOutbox(dir, 1<<20, "", slog.New(slog.DiscardHandler), func(m link.Msg) bool {
+	o := newOutbox(dir, withLimit(1<<20), slog.New(slog.DiscardHandler), func(m link.Msg) bool {
 		if sent[m.Runs.Run] != nil {
 			t.Errorf("%s was sent twice: %+v", m.Runs.Run, m.Runs)
 		}
@@ -858,7 +858,7 @@ func TestTakenBackWithoutEnd(t *testing.T) {
 				t.Fatal(err)
 			}
 			sends, l, now := 0, &logs{}, time.Now()
-			o := newOutbox(dir, 1<<20, "", slog.New(slog.NewTextHandler(l, nil)), func(link.Msg) bool { sends++; return true })
+			o := newOutbox(dir, withLimit(1<<20), slog.New(slog.NewTextHandler(l, nil)), func(link.Msg) bool { sends++; return true })
 			o.now = func() time.Time { return now }
 			for range 3 {
 				o.Event(jobs.Event{Run: id, Text: "x"})

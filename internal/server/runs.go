@@ -102,15 +102,15 @@ type Store interface {
 	SaveConfig(agent string, c *AgentConfig) error
 	// Configs are what each agent last said of its config.
 	Configs() (map[string]*AgentConfig, error)
-	// SaveVersion keeps the config that an agent has now, by its hash, for the runs that begin with it: file is empty if the agent doesn't send
-	// it, and hash if it doesn't say that. The store keeps keptConfigs of an agent: those without a run go first.
+	// SaveVersion keeps the config that an agent has now, by its hash, for the runs that begin with it: file is empty if the server didn't get
+	// it, and hash if the agent doesn't say that. The store keeps keptConfigs of an agent: those without a run go first.
 	SaveVersion(agent, hash, file string, now int64) error
 	// RanWith notes the hash of the config that a run began with, unless the store has one.
 	RanWith(agent, run, hash string) error
 	// VersionOf is that hash, or empty.
 	VersionOf(agent, run string) (string, error)
-	// Version is a version of an agent's config, or its last one if hash is empty, or nothing if the store doesn't have it.
-	Version(agent, hash string) (is, file string, err error)
+	// Version is a version of an agent's config.
+	Version(agent, hash string) (file string, found bool, err error)
 	// PassedBefore is the last run of a run's job before it that passed, or empty. Not one that was only to unblock the agent.
 	PassedBefore(agent, run string) (string, error)
 	// ForgetVersions deletes the versions that no run has and that were replaced before a time.
@@ -499,9 +499,6 @@ func (s *Server) stored(sess *session, r *upkeepv1.RunMsgs) error {
 	if err == nil {
 		upto, err = s.keep(sess.name, r)
 	}
-	if hash := configHash(r.GetConfigSha256()); err == nil && upto > 0 && hash != "" {
-		err = s.store.RanWith(sess.name, r.GetRun(), hash)
-	}
 	if err != nil {
 		if s.agentSays(sess.name, aboutMessages) {
 			s.log.Warn(fmt.Sprintf("can't store %s's messages of %s; it sends them again", sess.name, r.GetRun()), "agent", sess.name,
@@ -587,15 +584,15 @@ type memoryStore struct {
 	seen     map[[2]string]int64     // when the server first heard of them
 	asked    map[[2]string][]askedAt // for whom the server asked for them
 	people   map[string]string       // whose each name is
-	versions map[string][]memoryVersion
-	ranWith  map[[2]string]string // the hash of each run's config
+	versions map[[2]string]string    // each agent's configs, by their hashes
+	ranWith  map[[2]string]string    // the hash of each run's config
 	memorySchedules
 }
 
 // NewMemoryStore keeps the runs' messages until the server stops.
 func NewMemoryStore() Store {
 	return &memoryStore{runs: map[[2]string][]*upkeepv1.RunMsg{}, when: map[[2]string]int64{},
-		seen: map[[2]string]int64{}, asked: map[[2]string][]askedAt{}, people: map[string]string{}, versions: map[string][]memoryVersion{},
+		seen: map[[2]string]int64{}, asked: map[[2]string][]askedAt{}, people: map[string]string{}, versions: map[[2]string]string{},
 		ranWith: map[[2]string]string{}}
 }
 

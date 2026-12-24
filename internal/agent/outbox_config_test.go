@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/jobs"
 	"github.com/kabsdk/upkeep/internal/link"
 	"github.com/kabsdk/upkeep/internal/runner"
@@ -18,9 +19,11 @@ import (
 func TestRunSaysItsConfig(t *testing.T) {
 	dir := t.TempDir()
 	var sent []link.Runs
-	start := func(hash string) *outbox {
+	start := func(file string) *outbox {
 		sent = nil
-		o := newOutbox(dir, 1<<20, hash, slog.New(slog.DiscardHandler), func(m link.Msg) bool { sent = append(sent, *m.Runs); return true })
+		cfg := withLimit(1 << 20)
+		cfg.Text = file
+		o := newOutbox(dir, cfg, slog.New(slog.DiscardHandler), func(m link.Msg) bool { sent = append(sent, *m.Runs); return true })
 		o.load()
 		return o
 	}
@@ -30,6 +33,11 @@ func TestRunSaysItsConfig(t *testing.T) {
 		var got []string
 		for _, r := range sent {
 			got = append(got, r.Config)
+		}
+		for i, file := range want {
+			if file != "" {
+				want[i] = fileHash(&agentconfig.Config{Text: file})
+			}
 		}
 		if sent = nil; !slices.Equal(got, want) {
 			t.Errorf("the server heard %q, want %q", got, want)
@@ -66,4 +74,9 @@ func TestRunSaysItsConfig(t *testing.T) {
 	said(o, "")
 	o = start("four")
 	said(o, "one", "two", "")
+}
+
+// withLimit is a config that lets the server have so many bytes of a run's output.
+func withLimit(n int64) *agentconfig.Config {
+	return &agentconfig.Config{Runs: agentconfig.Runs{MaxOutput: agentconfig.Size{Bytes: n}}}
 }

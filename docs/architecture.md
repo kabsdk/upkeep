@@ -929,7 +929,7 @@ agent's config.
 **Which config a run began with** ([decision 76](decisions.md)). Each `RunMsgs` has the hash of the
 file that the agent went by then. The agent keeps it with the run's first message, and if it stops before it could write
 that one, the hash isn't known. The server keeps each version of an agent's file by its hash as long as it has a run of that agent
-that began with it, and for a year without one, at most 200 of an agent: of more, those without a run go first. Where it doesn't
+that began with it, and for a year without one, at most 200 of an agent: of more, those without a run go first. It takes a text only if the hash is its own. Where it doesn't
 know which one a run had, it says so, and never shows the agent's last one instead.
 
 **What the agent says of its state** ([decision 47](decisions.md)).
