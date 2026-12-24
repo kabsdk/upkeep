@@ -698,19 +698,19 @@ if [ -e /run/reboot-required ]; then exit 10; fi</code></pre>
     <p>With the job <code>patch</code> from above, a run looks like this. The lines with <code>==</code> are the agent's, and the others are what the commands print:</p>
 <pre><code>$ upkeepctl run app01.infra.example.com patch --reason "the first patch"
 app01.infra.example.com started patch-1
-13:43:37 == started, asked for by the Upkeep server, for first-steps
-13:43:37 == step pre-check: command 01, /usr/bin/systemctl is-active nginx.service
-13:43:37   active
-13:43:37 == step pre-check: command 02, /usr/libexec/upkeep/checks/web-answers
-13:43:37   http://localhost/ answers with 200
-13:43:37 == step pre-check passed in 0s
-13:43:37 == step patch: command 03, /usr/libexec/upkeep/jobs/dnf-patch
+13:43:38 == started, asked for by the Upkeep server, for first-steps
+13:43:38 == step pre-check: command 01, /usr/bin/systemctl is-active nginx.service
+13:43:38   active
+13:43:38 == step pre-check: command 02, /usr/libexec/upkeep/checks/web-answers
+13:43:38   http://localhost/ answers with 200
+13:43:38 == step pre-check passed in 0s
+13:43:38 == step patch: command 03, /usr/libexec/upkeep/jobs/dnf-patch
            …
-13:43:46   Reboot is required to fully utilize these updates.
-13:43:46   More information: https://access.redhat.com/solutions/27943
-13:43:46 == step patch passed in 9s
+13:43:47   Reboot is required to fully utilize these updates.
+13:43:47   More information: https://access.redhat.com/solutions/27943
+13:43:47 == step patch passed in 9s
            …
-13:43:48 == succeeded after 11s</code></pre>
+13:44:34 == succeeded after 57s</code></pre>
     <p>On the page, a run has its steps at the left and the output of each beside them. <a href="demo/#/agents/app01.infra.example.com/runs/patch-11">See one in the demo.</a></p>
     <p>When there is nothing to install, this script still says 0 or 10, so its run counts as the machine's <a href="#last-change">last change</a>. One that exits 11 then ends the run: the reboot is skipped, and the closing check still runs. See
       <a href="#exit-codes">all exit codes</a>.</p>
@@ -868,10 +868,10 @@ app01.infra.example.com started patch-1
   min_uptime: 2h                <span class="c"># the default; 0 for none</span>
   window: "02:00-05:00"         <span class="c"># by the machine's clock; left out, at any time</span></code></pre>
     <p>A run whose machine rebooted:</p>
-<pre><code>13:43:46 == step patch passed in 9s
-13:43:46 == step reboot: the agent asks systemd to reboot the machine, because step patch asked for it. The run goes on after the boot
-13:43:47 == the agent is back after a reboot
-13:43:47 == step reboot: the machine was back after 1s</code></pre>
+<pre><code>13:43:47 == step patch passed in 9s
+13:43:47 == step reboot: the agent asks systemd to reboot the machine, because step patch asked for it. The run goes on after the boot
+13:44:34 == the agent is back after a reboot
+13:44:34 == step reboot: the machine was back after 47s</code></pre>
     <p><b>If the machine can't reboot now,</b> only the reboot is skipped. The steps after it run, and the run ends as
       "reboot pending" and says why:</p>
     <ul>
@@ -884,13 +884,13 @@ app01.infra.example.com started patch-1
     <p>This one has <code>window: "02:00-05:00"</code> in its <code>reboot_limit</code>, and ran by day:</p>
 <pre><code>$ upkeepctl run app01.infra.example.com patch --reason "by day"
            …
-14:04:11 == step patch passed in 8s
-14:04:11 == step reboot: not rebooted: it is 14:04 by this machine's clock, and reboot_limit.window is 02:00-05:00
+14:04:09 == step patch passed in 2s
+14:04:09 == step reboot: not rebooted: it is 14:04 by this machine's clock, and reboot_limit.window is 02:00-05:00
            …
-14:04:11 == reboot pending after 9s: a reboot is still needed: step patch asked for it; …
+14:04:10 == reboot pending after 3s: a reboot is still needed: step patch asked for it; …
 $ ssh app01.infra.example.com sudo upkeep status
   …
-Reboot:   pending since 2026-12-24 14:04:11, asked for by step patch of patch #1
+Reboot:   pending since 2027-01-04 14:04:09, asked for by step patch of patch #3
           The next run that gets to a reboot step does it. To do it now: sudo upkeep run JOB --ignore-reboot-limit,
           with a job that has one, or sudo systemctl reboot
   …</code></pre>
@@ -1254,10 +1254,10 @@ UpkeepScheduleBlocked   Schedule ldap-nightly is blocked: patch failed on ldap01
     <p><b>1. See why,</b> on the machine. The last check that failed is in the line <code>Blocked</code>:</p>
 <pre><code>ldap01$ sudo upkeep status
 Running:  nothing
-Blocked:  since 2026-12-24 16:18:03, by patch #1: … /usr/bin/systemctl is-active slapd.service: exit code 3
+Blocked:  since 2026-12-24 01:17:33, by patch #1: … /usr/bin/systemctl is-active slapd.service: exit code 3
           Look at the machine, do what is left, and then: sudo upkeep unblock
 …
-Lease:    this machine has the lease of group ldap since 2026-12-24 16:08:21, for patch #1, …
+Lease:    this machine has the lease of group ldap since 2026-12-24 01:00:00, for patch #1, …
 …</code></pre>
     <p>Whether the config has changed since <code>patch</code> last passed is on the run's page, under <a href="demo/#/agents/backup01.infra.example.com/runs/patch-10?view=config"><em>Config</em></a>.</p>
     <p><b>2. Repair it.</b> What the check looked at says more. Here a key belonged to root only:</p>
@@ -1270,26 +1270,26 @@ ldap01$ sudo systemctl restart slapd.service</code></pre>
     <p><b>3. Unblock the agent.</b> That does nothing but run the closing check and the shared check, as at the end of the job. Do by hand first what the job hadn't done yet, such as a
       failback:</p>
 <pre><code>ldap01$ sudo upkeep unblock
-16:19:17 patch #2 started, to unblock the agent, which patch #1 blocked, asked for by ann as root
-16:19:17 step post-check, closing check: command 01, /usr/bin/systemctl is-active slapd.service
+09:00:08 patch #2 started, to unblock the agent, which patch #1 blocked, asked for by ann as root
+09:00:08 step post-check, closing check: command 01, /usr/bin/systemctl is-active slapd.service
   active
 …
-16:19:17 step post-check passed 1 of 3 times in a row; the next try is in 30s
+09:00:09 step post-check passed 1 of 3 times in a row; the next try is in 30s
 …
-16:20:18 step post-check passed in 1m1s
-16:20:18 the lease is over, and another member can have it
+09:01:10 step post-check passed in 1m1s
+09:01:10 the lease is over, and another member can have it
 patch #2 the closing check passed, so the agent takes every job again</code></pre>
     <p><b>4. Run <code>patch</code> there again.</b> The schedule is still blocked: <code>ldap01</code> is well again, but that doesn't say that the update is good, and <code>ldap02</code> would be next. It
       starts nothing until <code>patch</code> has succeeded on <code>ldap01</code>. This starts it now, whatever the schedule's window, and may reboot the machine:</p>
 <pre><code>$ upkeepctl schedules
-revision 1, times in UTC
-ldap-nightly         patch          every day  in 01:00-05:00   blocked since schedule ldap-nightly #7 (ldap01.infra.example.com: …
+revision 8, times in UTC
+ldap-nightly         patch          every day  in 01:00-05:00   blocked since schedule ldap-nightly #1 (ldap01.infra.example.com: …
 …
 $ upkeepctl run ldap01.infra.example.com patch --reason "ldap01 is repaired"
 …
-16:21:24 == succeeded after 1m6s
+09:11:14 == succeeded after 1m6s
 $ upkeepctl schedules
-revision 1, times in UTC
+revision 8, times in UTC
 ldap-nightly         patch          every day  in 01:00-05:00   next Fri 2026-12-25 01:00
 …</code></pre>
     <p>The next night is a normal one, and <code>ldap02</code> gets the update then. To have it now, run <code>upkeepctl schedule run ldap-nightly --reason TEXT</code>. It starts at once too, takes
@@ -1309,18 +1309,18 @@ ldap-nightly         patch          every day  in 01:00-05:00   next Fri 2026-12
     <h3>Working on a member by hand</h3>
     <p>Take the lease before you stop something on a member. It is refused if another member has it, doesn't answer or doesn't pass its peer check, and if the shared check fails:</p>
 <pre><code>ldap01$ sudo upkeep lease take
-16:21:24 lease #3 started, to take the lease to work on the machine by hand, asked for by ann as root
-16:21:24 it asks the other members of the group for the lease
-16:21:24 every other member says yes to the lease
-16:21:24 the peer check of ldap02.infra.example.com: command 01, …
+10:30:07 lease #3 started, to take the lease to work on the machine by hand, asked for by ann as root
+10:30:07 it asks the other members of the group for the lease
+10:30:07 every other member says yes to the lease
+10:30:07 the peer check of ldap02.infra.example.com: command 01, …
   dn: dc=example,dc=com
-16:21:24 the shared check: command 02, /usr/bin/ldapsearch -x -LLL -H ldaps://ldap.infra.example.com …
+10:30:08 the shared check: command 02, /usr/bin/ldapsearch -x -LLL -H ldaps://ldap.infra.example.com …
   dn: dc=example,dc=com
 lease #3 the machine has the lease, and no other member goes down for a job until it is over. …</code></pre>
     <p>Until you give it back, no other member gets the lease. A job there that needs it ends as Deferred, and says who has it and why:</p>
 <pre><code>$ upkeepctl run ldap02.infra.example.com patch --reason "while ldap01 is worked on"
 …
-16:21:25 == deferred after 0s: step patch needs the lease, and ldap01.infra.example.com has it since 2026-12-24 16:21:24 …</code></pre>
+10:30:08 == deferred after 0s: step patch needs the lease, and ldap01.infra.example.com has it since 2026-12-24 10:30:07 …</code></pre>
     <p>That holds back only Upkeep's jobs that need the lease. Whoever wants to work on <code>ldap02</code> by hand has to take the lease too.</p>
     <p><b>Before you give it back, see for yourself that this machine is well,</b> with the checks of its job. The release runs only the shared checks, which <code>ldap02</code> may be holding up
       alone:</p>
@@ -1330,8 +1330,8 @@ ldap01$ ldapsearch -x -LLL -H ldaps://ldap01.infra.example.com -s base -b dc=exa
 dn: dc=example,dc=com
 
 ldap01$ sudo upkeep lease release
-16:21:25 lease #4 started, to end the lease that the machine has for work by hand, asked for by ann as root
-16:21:25 the shared check: command 01, /usr/bin/ldapsearch -x -LLL -H ldaps://ldap.infra.example.com …
+10:30:09 lease #4 started, to end the lease that the machine has for work by hand, asked for by ann as root
+10:30:09 the shared check: command 01, /usr/bin/ldapsearch -x -LLL -H ldaps://ldap.infra.example.com …
   dn: dc=example,dc=com
 lease #4 the lease is over, and another member can have it</code></pre>
     <p>If a shared check fails, this machine keeps the lease.</p>
@@ -1566,7 +1566,7 @@ lease #4 the lease is over, and another member can have it</code></pre>
     <div class="tw wrap" id="bad-night"><table>
       <tr><th>Time</th><th><code>ldap01</code></th><th><code>ldap02</code></th><th>The schedule</th></tr>
       <tr><td>01:00</td><td><code>patch</code> starts</td><td>Waits for its turn</td><td>Running</td></tr>
-      <tr><td>01:18</td><td>Blocked: its closing check failed</td><td>Skipped</td><td>Failed, and blocked</td></tr>
+      <tr><td>01:17</td><td>Blocked: its closing check failed</td><td>Skipped</td><td>Failed, and blocked</td></tr>
       <tr><td>09:00</td><td>You repair and unblock it</td><td></td><td>Still blocked</td></tr>
       <tr><td>09:10</td><td>You run <code>patch</code> there: Succeeded</td><td></td><td>Next tomorrow at 01:00</td></tr>
       <tr><td>01:00 the next night</td><td><code>patch</code> starts, with little left to do</td><td>Waits for its turn</td><td>Running</td></tr>
@@ -1712,37 +1712,37 @@ $ upkeepctl runs ldap01.infra.example.com --job patch --result failed,blocked \
       <tr><td><code>upkeep lease take</code>, <code>release</code></td><td>Takes the lease before you <a href="#by-hand">work on the machine by hand</a>, and gives it back afterwards</td></tr>
       <tr><td><code>upkeep lease forget NAME</code></td><td>Forgets the lease of a member that is gone for good, which this machine said yes to</td></tr>
     </table></div>
-<pre><code>$ sudo upkeep run patch
-02:00:00 patch #15 started, asked for by ann as root
-02:00:00 step pre-check: command 01, /usr/libexec/upkeep/checks/unit-active slapd.service
-  slapd.service is active
-02:00:01 step pre-check passed in 1s
-02:00:01 step patch: command 02, /usr/libexec/upkeep/jobs/dnf-patch
-  Upgraded: openldap-2.6.8-4.el9.x86_64
+<pre><code>ldap01$ sudo upkeep run patch
+14:04:10 patch #16 started, asked for by ann as root
+14:04:10 step pre-check: command 01, /usr/bin/systemctl is-active slapd.service
+  active
+14:04:10 step pre-check: command 02, /usr/bin/ldapsearch -x -LLL -H ldaps://ldap01.infra.example.com …
+  dn: dc=example,dc=com
+…
+14:04:11 step patch: command 05, /usr/libexec/upkeep/jobs/dnf-patch
 ^C
-upkeep: stopped watching; patch #15 goes on
+upkeep: stopped watching; patch #16 goes on
 To see it again: sudo upkeep watch
 To stop it:      sudo upkeep abort
 
-$ sudo upkeep status
+ldap01$ sudo upkeep status                 <span class="c"># a quarter of an hour later</span>
 Running:  nothing
-Blocked:  since 2026-12-16 03:02:11, by patch #15: step post-check, try 120 in 59m30s: command 122, /usr/libexec/upkeep/checks/unit-active slapd.service: exit code 1
+Blocked:  since 2027-01-04 14:14:51, by patch #16: step post-check, try 20 in 9m31s: command 26, /usr/bin/systemctl is-active slapd.service: exit code 3
           Look at the machine, do what is left, and then: sudo upkeep unblock
-Server:   connected since 2026-12-15 08:12:40
-Lease:    this machine has the lease of group ldap since 2026-12-16 02:00:01, for patch #15, asked for by ann as root
+Server:   connected since 2027-01-04 14:05:20
+Lease:    this machine has the lease of group ldap since 2027-01-04 14:04:10, for patch #16, asked for by ann as root
 Metrics:  on [::]:9138, for every address that a firewall lets through
 
-JOB           LAST RUN  ENDED                RESULT
-find-updates  #42       2026-12-15 22:00:03  succeeded
-patch         #15       2026-12-16 03:02:11  blocked: step post-check, try 120 in 59m30s: …</code></pre>
+JOB    LAST RUN  ENDED                RESULT
+patch  #16       2027-01-04 14:14:51  blocked: step post-check, try 20 in 9m31s: …</code></pre>
     <ul>
       <li><b>Ctrl+C only stops the watching,</b> and so does a dropped connection. The job carries on. If it hadn't
         started yet, because the agent hangs or its disk does, it doesn't start any more.</li>
       <li><b>The exit code</b> is 0 if it went well, also with a reboot pending or nothing to do; 1 if it didn't or was
         refused; 2 if the agent couldn't be asked or stopped answering, as when the job reboots the machine; 130 after Ctrl+C. The agent
         has 30 seconds to begin its answer.</li>
-      <li><b>An unblock is a run of its own,</b> such as patch #16, with only the closing check, or without any if the job
-        had none when it blocked the agent. Patch #15 stays Blocked in the history. <code>upkeep abort</code> stops the check, and the agent stays
+      <li><b>An unblock is a run of its own,</b> such as patch #17, with only the closing check, or without any if the job
+        had none when it blocked the agent. Patch #16 stays Blocked in the history. <code>upkeep abort</code> stops the check, and the agent stays
         blocked. If you repaired the check in the config, restart the agent first. On a machine that was restored, the run
         that blocked it isn't in its history: the unblock has the next number after it, and <code>upkeep status</code> shows
         the unblock with the run that it unblocked.</li>
@@ -1754,7 +1754,7 @@ patch         #15       2026-12-16 03:02:11  blocked: step post-check, try 120 i
         refused. <code>journalctl -t upkeep-agent _UID=0</code> shows all of it. Search it by field, such as <code>journalctl _UID=0 UPKEEP_JOB=patch UPKEEP_RESULT=failed</code>.
         <code>_UID=0</code> leaves out what other users wrote to the journal under the agent's name. A message is always one
         line: <code>;</code> stands where a script's or a person's text had a line break. What the
-        commands wrote is in the run's folder, <code>/var/lib/upkeep/runs/patch-15</code>.</li>
+        commands wrote is in the run's folder, <code>/var/lib/upkeep/runs/patch-16</code>.</li>
       <li id="keep-journal"><b>Keep the journal on disk.</b> On a distribution that keeps
         it in memory, such as AlmaLinux, a reboot empties it. Make the directory
         <code>/var/log/journal</code> and run <code>journalctl --flush</code>.</li>
