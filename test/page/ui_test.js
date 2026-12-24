@@ -1597,7 +1597,7 @@ test("a pause has an end only if somebody chooses one, by the server's clock", a
   assert.deepEqual([await pg.inputValue("#m-pick"), await pg.isVisible("#m-own"), await pg.isVisible("#m-says"), await pg.evaluate("document.activeElement.id")], ["", false, false, "m-reason"]);
   // Tomorrow it would start just then: a start at the end is made.
   await pick(1);
-  assert.equal(await says(pg, "first start"), "Its first start from then on: tomorrow 02:00. What it misses until then isn't made up.");
+  assert.equal(await says(pg, "first start"), "Its first start from then on: tomorrow 02:00. No start before that is made up.");
   await pick(2);
   assert.match(await says(pg, "31 Dec"), /^Its first start from then on: Thu 31 Dec 02:00\./);
   await pick(3);
@@ -1620,7 +1620,7 @@ test("a pause has an end only if somebody chooses one, by the server's clock", a
   // The one that has no end says so in the same place, and nothing is left of the last answer.
   await press("Resume");
   assert.ok(!(await pg.isVisible("#m-when")));
-  assert.match(await pg.innerText("#m-body"), /^It goes on with its next start\. Missed runs aren't made up\.$/);
+  assert.match(await pg.innerText("#m-body"), /^It goes on with its next start\. No start before that is made up\.$/);
   await pg.fill("#m-reason", "it is there");
   await pg.click("#m-ok");
   await pg.locator("#x-acts button", { hasText: "Pause" }).click();

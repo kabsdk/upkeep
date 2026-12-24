@@ -1809,7 +1809,7 @@ const DO = {
   quarantine: (a) => ({ title: `Quarantine ${host(a)}?`, ok: "Quarantine", path: agentDo(a, "quarantine"), said: "Quarantined",
     body: [h("p", {}, "The server drops its connection and refuses it. If its key may be stolen, revoke its certificate too."), agentOf(a).group ? h("p", {}, `No member of group ${agentOf(a).group} can take the lease until it is back, as each asks all the others.`) : null] }),
   unquarantine: (a) => ({ title: `End the quarantine of ${host(a)}?`, ok: "End it", path: agentDo(a, "quarantine/end"), said: "It may connect again", body: h("p", {}, "It may connect again.") }),
-  spause: (s) => ({ title: `Pause schedule ${s}?`, ok: "Pause", path: schedDo(s, "pause"), said: "Paused", when: { ...UNTIL, says: async (t) => { const { first } = await firstFrom(s, t); return stateOf(s).blocked ? "It stays blocked." : `Its first start from then on: ${at(first)}${abroad() ? ", your time" : ""}. What it misses until then isn't made up.`; } },
+  spause: (s) => ({ title: `Pause schedule ${s}?`, ok: "Pause", path: schedDo(s, "pause"), said: "Paused", when: { ...UNTIL, says: async (t) => { const { first } = await firstFrom(s, t); return stateOf(s).blocked ? "It stays blocked." : `Its first start from then on: ${at(first)}${abroad() ? ", your time" : ""}. No start before that is made up.`; } },
     body: [h("p", {}, "It starts no new run until then."), goesOn(s)] }),
   sskip: (s) => {
     const { next } = stateOf(s);
@@ -1824,7 +1824,7 @@ const DO = {
     return x ? { title: `Take back the run ${at(x.start)}?`, ok: "Take back", path: schedDo(s, "run/cancel"), more: { start: x.start }, said: "Taken back", body: h("p", {}, `${x.by} asked for it: ${x.reason}. The schedule's own starts stay as they are.`) } : null;
   },
   sresume: (s) => ({ title: `Resume schedule ${s}?`, ok: "Resume", path: schedDo(s, "resume"), said: "Resumed",
-    body: h("p", {}, stateOf(s).blocked ? `It stays blocked by ${blockedBy(stateOf(s))}.` : stateOf(s).paused?.until ? "It goes on with its next start." : nextStart(s), " Missed runs aren't made up.") }),
+    body: h("p", {}, stateOf(s).blocked ? `It stays blocked by ${blockedBy(stateOf(s))}.` : stateOf(s).paused?.until ? "It goes on with its next start." : nextStart(s), " No start before that is made up.") }),
   sanyway: (s) => {
     const st = stateOf(s), job = D.doc.find((x) => x.name === s)?.job;
     if (!st.blocked) return null;
