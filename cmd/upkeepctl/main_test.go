@@ -30,9 +30,9 @@ import (
 
 // token writes the token to a file that only its owner can read, never prints it, and prints its SHA-256.
 func TestToken(t *testing.T) {
-	out := filepath.Join(t.TempDir(), "token")
+	out, soon := filepath.Join(t.TempDir(), "token"), time.Now().AddDate(0, 6, 0).Format(time.DateOnly)
 	var stdout, stderr bytes.Buffer
-	if code := run([]string{"token", "kabs", "--role", "operator", "--expires", "2027-06-30", "--out", out}, &stdout, &stderr); code != 0 {
+	if code := run([]string{"token", "kabs", "--role", "operator", "--expires", soon, "--out", out}, &stdout, &stderr); code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr.String())
 	}
 	data, err := os.ReadFile(out)
@@ -47,8 +47,11 @@ func TestToken(t *testing.T) {
 	if fi, _ := os.Stat(out); fi.Mode().Perm() != 0o600 {
 		t.Errorf("mode %o", fi.Mode().Perm())
 	}
-	if code := run([]string{"token", "kabs", "--expires", "2027-06-30", "--out", out}, &stdout, &stderr); code == 0 {
-		t.Error("an existing token file was written over")
+	if code := run([]string{"token", "kabs", "--expires", soon, "--out", out}, &stdout, &stderr); code == 0 || !strings.Contains(stderr.String(), "there already") {
+		t.Errorf("an existing token file was written over, or it doesn't say so: %s", stderr.String())
+	}
+	if code := run([]string{"token", "kabs", "--expires", time.Now().UTC().Format(time.DateOnly), "--out", out + "2"}, &stdout, &stderr); code != 2 {
+		t.Error("a token that has expired already was made")
 	}
 	if code := run([]string{"token", "kabs", "--out", out + "2"}, &stdout, &stderr); code != 2 {
 		t.Error("a token without an end was made")

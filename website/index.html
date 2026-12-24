@@ -238,7 +238,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <h3>1. Three machines</h3>
     <div class="tw"><table>
       <tr><th>Machine</th><th>In the commands</th><th>What it is for</th></tr>
-      <tr><td>Your own computer</td><td><code>$</code></td><td>It keeps the CA's key, which never goes to another machine, and you run <code>upkeepctl</code> on it</td></tr>
+      <tr><td>Your own computer</td><td><code>$</code></td><td>It keeps the CA's key, which never goes to the other two, and you run <code>upkeepctl</code> on it</td></tr>
       <tr><td><code>upkeep01.infra.example.com</code></td><td><code>upkeep01$</code></td><td>The Upkeep server</td></tr>
       <tr><td><code>app01.infra.example.com</code></td><td><code>app01$</code></td><td>The first agent. Jobs run on it</td></tr>
     </table></div>
@@ -247,37 +247,49 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <ul>
       <li>AlmaLinux 9 or 10, Debian 13 or Ubuntu 24.04 on all three, on x86-64. RHEL 9 and 10 should do as well as AlmaLinux, but nobody has tried them. Your own computer can be a virtual machine.</li>
       <li>A user on the two machines that you can reach with <code>ssh</code>, and that may use <code>sudo</code>.</li>
-      <li>Each machine finds the Upkeep server by its full name, in DNS or in <code>/etc/hosts</code>.</li>
+      <li>Names that are known, in DNS or in <code>/etc/hosts</code>: your own computer has to find both machines by their full names, and <code>app01</code> the server.</li>
       <li>Clocks that are right on all three.</li>
       <li>Port 8443 on <code>upkeep01</code> open to <code>app01</code>, and port 443 open to your own computer. <code>app01</code> needs no open port.</li>
     </ul>
-    <p>AlmaLinux and RHEL have a firewall that is on from the start. This opens both ports to every machine, which is enough for a
-      try. Later, <a href="#server">open 8443 to the agents alone</a>.</p>
-<pre><code>upkeep01$ sudo firewall-cmd --permanent --add-port=8443/tcp --add-port=443/tcp
+    <p>AlmaLinux and RHEL have a firewall that is on from the start. Open each port to the one machine that needs it, with the addresses of <code>app01</code> and of your own
+      computer in place of these two. When you come to <code>upkeep01</code> with <code>ssh</code>, <code>echo $SSH_CONNECTION</code> there begins with your own computer's:</p>
+<pre><code>upkeep01$ sudo firewall-cmd --permanent \
+    --add-rich-rule='rule family=ipv4 source address=192.0.2.11 port port=8443 protocol=tcp accept'
+success
+upkeep01$ sudo firewall-cmd --permanent \
+    --add-rich-rule='rule family=ipv4 source address=192.0.2.20 port port=443 protocol=tcp accept'
 success
 upkeep01$ sudo firewall-cmd --reload
 success</code></pre>
-    <p><b>Check</b> on <code>app01</code> and on your own computer that the name is known:</p>
+    <p>Debian and Ubuntu have none that is on: whoever can reach <code>upkeep01</code> can reach both ports, until you give it one that opens them to these two alone.</p>
+    <p><b>Check</b> that the names are known. If one isn't, nothing is printed:</p>
 <pre><code>app01$ getent hosts upkeep01.infra.example.com
 192.0.2.10      upkeep01.infra.example.com
 $ getent hosts upkeep01.infra.example.com
-192.0.2.10      upkeep01.infra.example.com</code></pre>
+192.0.2.10      upkeep01.infra.example.com
+$ getent hosts app01.infra.example.com
+192.0.2.11      app01.infra.example.com</code></pre>
   </div>
 
   <div class="sub" id="first-packages">
     <h3>2. The packages</h3>
-    <p>Download the four packages of <a href="https://github.com/kabsdk/upkeep/releases/latest">the latest release</a> to your own computer, into a new
-      directory that you keep, such as <code>~/upkeep</code>. The CA's own directory is made there too, so stay in it for the whole chapter. The package manager asks
-      before it installs: answer <code>y</code>. With the <code>.rpm</code> files, for AlmaLinux and RHEL:</p>
+    <p>Download the four packages of <a href="https://github.com/kabsdk/upkeep/releases/latest">the latest release</a> and its <code>SHA256SUMS</code> to your own computer, into a new
+      directory that you keep, such as <code>~/upkeep</code>. The CA's own directory is made there too, so stay in it for the whole chapter, and go back to it after a break. First see that the download is
+      whole. That doesn't say who made the packages, as <a href="#packages">they aren't signed</a>:</p>
 <pre><code>$ cd ~/upkeep
-$ sudo dnf install ./upkeep-ca-*.rpm ./upkeepctl-*.rpm
+$ sha256sum --check --ignore-missing SHA256SUMS
+upkeep-agent-0.1.0-1.x86_64.rpm: OK
+upkeep-ca-0.1.0-1.x86_64.rpm: OK
+upkeep-server-0.1.0-1.x86_64.rpm: OK
+upkeepctl-0.1.0-1.x86_64.rpm: OK</code></pre>
+    <p>The package manager asks before it installs: answer <code>y</code>. With the <code>.rpm</code> files, for AlmaLinux and RHEL:</p>
+<pre><code>$ sudo dnf install ./upkeep-ca-*.rpm ./upkeepctl-*.rpm
 $ scp upkeep-server-*.rpm upkeep01.infra.example.com:
 $ scp upkeep-agent-*.rpm app01.infra.example.com:
 upkeep01$ sudo dnf install ./upkeep-server-*.rpm
 app01$ sudo dnf install ./upkeep-agent-*.rpm</code></pre>
     <p>With the <code>.deb</code> files, for Debian and Ubuntu:</p>
-<pre><code>$ cd ~/upkeep
-$ sudo apt install ./upkeep-ca_*.deb ./upkeepctl_*.deb
+<pre><code>$ sudo apt install ./upkeep-ca_*.deb ./upkeepctl_*.deb
 $ scp upkeep-server_*.deb upkeep01.infra.example.com:
 $ scp upkeep-agent_*.deb app01.infra.example.com:
 upkeep01$ sudo apt install ./upkeep-server_*.deb
@@ -306,8 +318,8 @@ revoked</code></pre>
 
   <div class="sub" id="first-token">
     <h3>4. A token for you</h3>
-    <p><code>upkeepctl</code> shows the Upkeep server a token. Make one with the role <code>operator</code>, which may start jobs. Choose the day on which
-      it ends:</p>
+    <p><code>upkeepctl</code> shows the Upkeep server a token. Make one with the role <code>operator</code>, which may start and abort runs, pause agents and change the schedules. Choose the day on which
+      it ends, and keep the lines that this prints for step 5. If you lose them, delete the token's file and run it again:</p>
 <pre><code>$ mkdir -p ~/.config/upkeep
 $ upkeepctl token first-steps --role operator --expires 2027-06-30 \
     --out ~/.config/upkeep/token
@@ -325,7 +337,8 @@ The token is in /home/ann/.config/upkeep/token. Add this to people.tokens in the
   <div class="sub" id="first-server-config">
     <h3>5. The server's config</h3>
     <p>Write <code>/etc/upkeep/server.yaml</code> on <code>upkeep01</code>, with the four lines that step 4 printed at its end:</p>
-<pre><code>upkeep01$ sudo tee /etc/upkeep/server.yaml &gt;/dev/null &lt;&lt;'EOF'
+<pre><code>upkeep01$ sudo install -m 0644 /dev/null /etc/upkeep/server.yaml
+upkeep01$ sudo tee /etc/upkeep/server.yaml &gt;/dev/null &lt;&lt;'EOF'
 version: 1
 name: upkeep01.infra.example.com
 agents:
@@ -368,21 +381,22 @@ upkeep01$ sudo systemctl enable --now upkeep-server
 Created symlink /etc/systemd/system/multi-user.target.wants/upkeep-server.service → /usr/lib/systemd/system/upkeep-server.service.</code></pre>
     <p>"Commit" is for a <code>upkeep-ca</code> that is kept in Git, as <a href="#certificates">Certificates</a> suggests. Without Git, just keep the directory. The last
       line of <code>--install</code> is for a server that runs already. Here the start is enough.</p>
-    <p><b>Check</b> that it is up. It says once that its database is new, which is right for a new server:</p>
-<pre><code>upkeep01$ systemctl is-active upkeep-server
-active
-upkeep01$ sudo journalctl -u upkeep-server -o cat
+    <p><b>Check</b> that the last line of its log says that it is up. It says once that its database is new, which is right for a new server:</p>
+<pre><code>upkeep01$ sudo journalctl -u upkeep-server -o cat
 Starting Upkeep server...
 Started Upkeep server.
 the Upkeep server made a new, empty database: it knows of no schedule and no run, and of nobody who is paused or quarantined. If this server had one before, stop it, and put a copy back: sudo upkeep-server restore FILE
 the Upkeep server is up</code></pre>
+    <p>That log is also the <a href="#audit-log">audit log</a>. AlmaLinux and RHEL keep it only until the machine restarts. This has them keep it:</p>
+<pre><code>upkeep01$ sudo mkdir -p /var/log/journal
+upkeep01$ sudo journalctl --flush</code></pre>
   </div>
 
   <div class="sub" id="first-agent-config">
     <h3>7. The agent's config</h3>
     <p>Write <code>/etc/upkeep/agent.yaml</code> on <code>app01</code>. It has one job, <code>find-updates</code>, which lists the updates that the machine could have
       and installs none. On Debian and Ubuntu, run <code>sudo apt update</code> first, and write the line with <code>run</code> as
-      <code>run: [/usr/bin/apt-get, --simulate, upgrade]</code>:</p>
+      <code>run: [/usr/bin/apt-get, --simulate, --with-new-pkgs, upgrade]</code>:</p>
 <pre><code>app01$ sudo install -m 0640 /dev/null /etc/upkeep/agent.yaml
 app01$ sudo tee /etc/upkeep/agent.yaml &gt;/dev/null &lt;&lt;'EOF'
 version: 1
@@ -396,7 +410,8 @@ jobs:
         run: [/usr/bin/dnf, --quiet, repoquery, --upgrades, --latest-limit=1]
         timeout: 5m
 EOF</code></pre>
-    <p><b>Check</b> it. The warning is right here, as the certificates come in the next step:</p>
+    <p><b>Check</b> it. The warning is right here, as the certificates come in the next step. If <code>upkeep01</code> is the agent too, it has the CA already, and there are four warnings, one for each
+      file of the agent's own that is still missing:</p>
 <pre><code>app01$ sudo upkeep-agent check-config
 /etc/upkeep/agent.yaml: ok
   agent   app01.infra.example.com
@@ -409,7 +424,7 @@ warning: tls: there are no certificates yet, such as /etc/upkeep/tls/agent.pem; 
 
   <div class="sub" id="first-agent">
     <h3>8. The agent's certificates, and its start</h3>
-    <p>As with the server. The agent has two keys, so the CA signs two certificates:</p>
+    <p>As with the server. The agent has two keys, so the CA signs two certificates. On <code>upkeep01</code>, <code>--install</code> names only these two:</p>
 <pre><code>app01$ sudo upkeep-agent certificates --requests &gt;app01.json
 $ scp app01.infra.example.com:app01.json .
 $ upkeep-ca sign upkeep-ca app01.infra.example.com \
@@ -424,7 +439,8 @@ app01$ sudo upkeep-agent certificates --install &lt;app01.signed
 The agent uses them once it is restarted: sudo systemctl restart upkeep-agent
 app01$ sudo systemctl enable --now upkeep-agent
 Created symlink /etc/systemd/system/multi-user.target.wants/upkeep-agent.service → /usr/lib/systemd/system/upkeep-agent.service.</code></pre>
-    <p><b>Check</b> that the line <code>Server</code> says <i>connected</i>. That can take a few seconds:</p>
+    <p><b>Check</b> that the line <code>Server</code> says <i>connected</i>. That can take half a minute. If it says <code>no route to host</code> or <code>i/o timeout</code>, a firewall is in the
+      way: port 8443 of <code>upkeep01</code> has to be open to this machine, as in step 1:</p>
 <pre><code>app01$ sudo upkeep status
 Running:  nothing
 Blocked:  no
@@ -440,7 +456,7 @@ find-updates  never</code></pre>
     <p>Tell <code>upkeepctl</code> where the server is, and give it the CA's certificate and its list of revoked certificates:</p>
 <pre><code>$ echo https://upkeep01.infra.example.com &gt;~/.config/upkeep/server
 $ cp upkeep-ca/ca.pem upkeep-ca/crl.pem ~/.config/upkeep/</code></pre>
-    <p><b>Check</b> that the agent is online:</p>
+    <p><b>Check</b> that the agent is online. Here <code>no route to host</code> or <code>i/o timeout</code> is about port 443:</p>
 <pre><code>$ upkeepctl agents
 app01.infra.example.com                  online</code></pre>
   </div>
@@ -467,7 +483,10 @@ $ upkeepctl watch app01.infra.example.com find-updates-1</code></pre>
   <div class="sub" id="first-script">
     <h3>11. A script that reports facts</h3>
     <p>A command alone can only print. A script of yours can also report facts, such as how many updates there are, and the server <a href="#facts">keeps them</a>. Write one
-      on <code>app01</code>. On Debian and Ubuntu its third line is <code>updates=$(apt-get --simulate upgrade | sed -n '/^Inst /p')</code>:</p>
+      on <code>app01</code>. On Debian and Ubuntu, put these two lines in place of its third:</p>
+<pre><code>apt-get --quiet --error-on=any update &gt;/dev/null
+updates=$(apt-get --simulate --with-new-pkgs upgrade | sed -n '/^Inst [^ ]* \[/p')</code></pre>
+    <p>The script:</p>
 <pre><code>app01$ sudo install -d /usr/libexec/upkeep/jobs
 app01$ sudo tee /usr/libexec/upkeep/jobs/list-updates &gt;/dev/null &lt;&lt;'EOF'
 #!/bin/bash
@@ -479,12 +498,14 @@ echo "updates.pending=$count" &gt;&gt;"$UPKEEP_FACTS"
 echo "summary=updates pending: $count" &gt;&gt;"$UPKEEP_FACTS"
 EOF
 app01$ sudo chmod 0755 /usr/libexec/upkeep/jobs/list-updates</code></pre>
-    <p>Put it in place of the command in <code>/etc/upkeep/agent.yaml</code>, check the config, and restart the agent, which reads its config only when it
-      starts:</p>
-<pre><code>app01$ sudo sed -i 's|run: .*|run: [/usr/libexec/upkeep/jobs/list-updates]|' /etc/upkeep/agent.yaml
-app01$ sudo upkeep-agent check-config
-/etc/upkeep/agent.yaml: ok
+    <p>Put it in place of the command, in a copy of the config, and check that before it replaces the old one. Then restart the agent, which reads its config only when it
+      starts. This <code>sed</code> is for a config with one <code>run</code>:</p>
+<pre><code>app01$ sudo cp -p /etc/upkeep/agent.yaml /etc/upkeep/agent.yaml.new
+app01$ sudo sed -i 's|run: .*|run: [/usr/libexec/upkeep/jobs/list-updates]|' /etc/upkeep/agent.yaml.new
+app01$ sudo upkeep-agent check-config /etc/upkeep/agent.yaml.new
+/etc/upkeep/agent.yaml.new: ok
   …
+app01$ sudo mv /etc/upkeep/agent.yaml.new /etc/upkeep/agent.yaml
 app01$ sudo systemctl restart upkeep-agent</code></pre>
     <p><b>Check</b> that the run reports what it found:</p>
 <pre><code>$ upkeepctl run app01.infra.example.com find-updates --reason "with facts"
@@ -497,21 +518,24 @@ app01.infra.example.com started find-updates-2
 19:08:03 == step list-updates reported summary=updates pending: 30, updates.pending=30
 19:08:03 == step list-updates passed in 0s
 19:08:03 == succeeded after 0s</code></pre>
+    <p>The facts are on the page too, once people can sign in.</p>
   </div>
 
   <div class="sub" id="first-next">
     <h3>Where to go from here</h3>
-    <ul>
-      <li><a href="#install">More agents</a>: for each, add its name under <code>agents</code> in <code>server.yaml</code> and restart the server,
-        install the package <code>upkeep-agent</code>, and do steps 7 and 8.</li>
-      <li><a href="#sign-in">Sign-in</a>, so that people can use the page.</li>
-      <li><a href="#jobs">Jobs that change something</a>, such as patching.</li>
+    <p>In this order, each works before the next one begins:</p>
+    <ol>
+      <li><a href="#install">More agents</a>, with steps 7 and 8 for each, and port 8443 open to it.</li>
       <li><a href="#groups">Groups</a>, for machines that mustn't be down at the same time.</li>
+      <li><a href="#jobs">Jobs that change something</a>, such as patching.</li>
+      <li><a href="#sign-in">Sign-in</a>, so that people can use the page. Then take <code>first-steps</code> out of <code>people.tokens</code>, restart the server, and delete
+        <code>~/.config/upkeep/token</code>, or the token stays good until its day.</li>
       <li><a href="#schedules">Schedules</a>, which start the jobs.</li>
       <li><a href="#metrics">Alerts</a>, and <a href="#backup">the server's backup</a>.</li>
-    </ul>
-    <p>Keep the directory <code>upkeep-ca</code> and the key <code>~/upkeep-ca.key</code>, and a copy of both: every further certificate needs them, and without the directory nobody can
-      revoke one. The key has no password, so whoever can read it can sign for any machine. <a href="#certificates">Certificates</a> has the rest.</p>
+    </ol>
+    <p><b>The certificates end after a year,</b> the server's too, and nothing renews them by itself. <a href="#certificates">Renew them</a> once a month, from now on.</p>
+    <p>Keep the directory <code>upkeep-ca</code> and the key <code>~/upkeep-ca.key</code>: every further certificate needs them, and without the directory nobody can
+      revoke one. The key has no password, so whoever can read it can sign for any machine. Keep a copy of both somewhere offline or encrypted, never on the Upkeep server or on a machine with an agent.</p>
   </div>
 </section>
 
@@ -603,8 +627,8 @@ rc=0
 dnf needs-restarting --reboothint || rc=$?   <span class="c"># 0: no reboot is needed; 1: one is</span>
 [ "$rc" = 1 ] &amp;&amp; exit 10                      <span class="c"># Upkeep reboots, if the job has a step for it</span>
 exit "$rc"</code></pre>
-    <p>On Debian and Ubuntu it is <code>apt-get update</code>, <code>apt-get --yes upgrade</code> with
-      <code>DEBIAN_FRONTEND=noninteractive</code>, and exit 10 if there is a file <code>/run/reboot-required</code>. A check can be as short
+    <p>On Debian and Ubuntu it is <code>apt-get update</code>, <code>apt-get --yes --with-new-pkgs upgrade</code> with
+      <code>DEBIAN_FRONTEND=noninteractive</code>, which without <code>--with-new-pkgs</code> leaves out a new kernel, and exit 10 if there is a file <code>/run/reboot-required</code>. A check can be as short
       as <code>[/usr/bin/systemctl, is-active, nginx.service]</code>, a program and its arguments, without a script.</p>
     <ul>
       <li>Every command is an argv list, never a shell string, and its file must be owned by root and writable by
@@ -1040,9 +1064,7 @@ patch         #15       2026-12-16 03:02:11  blocked: step post-check, try 120 i
       <li><b>An OIDC provider,</b> such as Authelia or Keycloak, if people are to use the page. Without one there are
         <code>upkeepctl</code> and the API, with tokens.</li>
     </ul>
-    <p><a href="#getting-started">Getting started</a> goes from the CA to the first run. After that, each works before the next one begins: the other
-      agents; <a href="#groups">groups</a>; <a href="#sign-in">the page</a>; <a href="#schedules">schedules</a>; and then <a href="#metrics">alerts</a> and
-      <a href="#backup">the server's backup</a>.</p>
+    <p><a href="#getting-started">Getting started</a> goes from the CA to the first run, and ends with <a href="#first-next">what comes after that, in its order</a>.</p>
   </div>
 
   <div class="sub" id="packages">
@@ -1079,7 +1101,7 @@ agents:
       is added or taken out, and when its config, certificate or key changed. It reads the CA and the
       CRL again by itself when its files change, and ends the stream of an agent that the CRL revokes.</p>
     <p>It makes its key itself, readable by its own user alone, and gets its certificate, the CA and the CRL as an agent
-      does. That takes a CA, which you make once: see <a href="#certificates">Certificates</a>. The commands, from the package to the start, are in
+      does. That takes a CA, which you make once: see <a href="#certificates">Certificates</a>, also for how to renew it. The commands, from the package to the start, are in
       Getting started, steps <a href="#first-packages">2</a>, <a href="#first-server-config">5</a> and <a href="#first-server">6</a>.</p>
     <p><code>sudo upkeep-server check-config</code> checks its config and files, also whether its user can read them,
       and <code>sudo upkeep-server certificates</code> says until when its certificate is good. Restart it when
@@ -1191,7 +1213,15 @@ $ scp ldap01:ldap01.json .
 $ upkeep-ca sign upkeep-ca ldap01.infra.example.com --key ~/upkeep-ca.key &lt;ldap01.json &gt;ldap01.signed
 $ scp ldap01.signed ldap01:
 ldap01$ sudo upkeep-agent certificates --install &lt;ldap01.signed
-ldap01$ sudo systemctl restart upkeep-agent</code></pre>
+ldap01$ sudo systemctl restart upkeep-agent
+
+<span class="c"># for the Upkeep server</span>
+upkeep01$ sudo upkeep-server certificates --requests &gt;upkeep01.json
+$ scp upkeep01:upkeep01.json .
+$ upkeep-ca sign upkeep-ca upkeep01.infra.example.com --server --key ~/upkeep-ca.key &lt;upkeep01.json &gt;upkeep01.signed
+$ scp upkeep01.signed upkeep01:
+upkeep01$ sudo upkeep-server certificates --install &lt;upkeep01.signed
+upkeep01$ sudo systemctl restart upkeep-server</code></pre>
     <p>The folder <code>upkeep-ca</code> has <code>ca.pem</code>, <code>crl.pem</code> and every certificate signed. It
       isn't secret: keep it with the rest of the machines' files, such as in git, and commit all of it, new files too, after every sign and
       revoke. Without it nobody can revoke what was signed. The key is secret, and never goes in the folder. It has no
@@ -1227,7 +1257,7 @@ ldap01$ sudo systemctl restart upkeep-agent</code></pre>
       revoked, and the machine has had a certificate since, your folder isn't up to date. Run the
       three steps on every other machine to give it the new CRL, and restart its agent.</p>
     <p id="server-crl"><b>The server needs the new CRL too,</b> and until it has it, it still takes the revoked machine. If its machine has an agent, that
-      agent's three steps do it, as both use the same file. If not, run the <a href="#first-server">server's own three</a>, also when
+      agent's three steps do it, as both use the same file. If not, run the server's own three, above, also when
       <code>--requests</code> prints <code>[]</code>. It reads the file within half a minute, without a restart, and ends the machine's connection. It never takes an older CRL in place of a newer one while it runs: its journal says so, and what to do.</p>
     <p id="replace-ca"><b>Replacing the CA.</b> Its certificate is good for ten years. Replace it before the last 60 days, or
       at once if somebody else may have its key. Every machine can trust two CAs, so nothing stops meanwhile.</p>
