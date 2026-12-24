@@ -74,6 +74,9 @@ func TestConfigOfARun(t *testing.T) {
 
 			const one, two, never = "jobs: one\n", "jobs: two\n", "jobs: never sent\n"
 			long := strings.Repeat("#", link.MaxConfigFile+1)
+			unsaid := ConfigVersion{Why: "nobody noted which config it was, as when the agent or the server was of an older version"}
+			begins("old-1", nil, "succeeded", "") // the agent hasn't connected since
+			is("old-1", unsaid, ConfigVersion{Why: "the server has nothing of " + a + "'s config: it hasn't connected since the server started keeping that"}, nil)
 			has(one)
 			begins("patch-1", sumOf(one), "succeeded", "")
 			is("patch-1", ver(one), same(one), nil)
@@ -95,7 +98,6 @@ func TestConfigOfARun(t *testing.T) {
 			begins("patch-9", nil, "failed", "")
 			noText := but(long, "the server has only its hash, as an agent doesn't send a file of more than 64 KiB, and one whose hash is another isn't kept")
 			gone := but(never, "the server never got this version of the file, or no longer has it")
-			unsaid := ConfigVersion{Why: "nobody noted which config it was, as when the agent or the server was of an older version"}
 			is("patch-5", ver(two), noText, nil)
 			is("patch-6", ver(one), noText, passed("patch-1", same(one)))
 			is("patch-7", gone, noText, nil)
