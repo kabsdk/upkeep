@@ -102,7 +102,7 @@ test("the demo answers each GET as the server does", async () => {
   d.machine("chat01").trouble.packages = true;
   const [, { run: n }] = await d.asks("/schedules/apps/run");
   await d.until(async () => (await d.sched("apps", n)).ended, 3 * HOUR);
-  assert.equal((await check("apps", { stop_on_failure: false })).unblocks, "it is set to go on after a failure");
+  assert.equal((await check("apps", { stop_on_failure: false })).unblocks, "it is set to continue if an agent fails");
   assert.deepEqual(Object.keys(answers).filter((a) => !asked.has(a)), [], "the demo isn't asked for these");
 });
 
@@ -373,7 +373,7 @@ test("each control does what it says", async () => {
     on("network", async (d, press) => {
       const [, { run: n }] = await d.asks("/schedules/apps/run");
       await d.until(async () => (await d.turn("apps", n, "game01")).state === "running", 2 * HOUR);
-      assert.deepEqual(press(), { to: "#/agents/" + long("game01"), says: `What runs on game01 goes on, and its output comes later. After 15 minutes apps #${n} counts game01 as lost.`, was: "Cut game01's network", is: "Restore game01's network" });
+      assert.deepEqual(press(), { to: "#/agents/" + long("game01"), says: `What runs on game01 goes on, and its output comes later. After 15 minutes schedule apps #${n} counts game01 as lost.`, was: "Cut game01's network", is: "Restore game01's network" });
       const before = (await d.agent("game01")).running.run, r = { host: "game01", run: before }, said = (await d.says(r)).length;
       assert.equal((await d.agent("game01")).status, "lost");
       d.on(14 * MIN);
@@ -577,8 +577,8 @@ test("a control says what happens at that moment, or why it can't be pressed", a
   const d = demo(0), c = (k) => d.controls[k].off() || d.controls[k].is()[1], hhmm = (t) => new Date(t).toISOString().slice(11, 16);
   const quiet = Object.fromEntries(Object.keys(d.controls).map((k) => [k, c(k)]));
   // The night: the schedules patch db01, and app01 before chat01 and game01.
-  assert.match(quiet.packages, /^In apps #12 chat01's patch fails and blocks it, the agents after it are skipped, and the schedule is blocked\.$/);
-  assert.equal(quiet.network, "If game01 is still cut off at its turn in apps #12, it is skipped.");
+  assert.match(quiet.packages, /^In schedule apps #12 chat01's patch fails and blocks it, the agents after it are skipped, and the schedule is blocked\.$/);
+  assert.equal(quiet.network, "If game01 is still cut off at its turn in schedule apps #12, it is skipped.");
   d.press("network");
   await d.until(async () => (await d.agent("db01")).running?.job === "patch", MIN);
   assert.match(c("behind"), /^The check after the failover says not now/);
@@ -604,8 +604,8 @@ test("a control says what happens at that moment, or why it can't be pressed", a
   assert.match(packages().join(), /^Then run schedule apps: .*,#\/schedules\/apps$/);
   await d.until(async () => !(await d.schedule("find-updates")).going, 30 * MIN);
   const [, { run: n }] = await d.asks("/schedules/apps/run"), by = await d.run("game01", "patch");
-  assert.match(packages().join(), new RegExp(`^In apps #${n} chat01's .*,#/schedules/apps/runs/${n}$`));
-  assert.equal(c("network"), `What runs on game01 goes on, and its output comes later. If game01 is still cut off at its turn in apps #${n}, it is skipped.`);
+  assert.match(packages().join(), new RegExp(`^In schedule apps #${n} chat01's .*,#/schedules/apps/runs/${n}$`));
+  assert.equal(c("network"), `What runs on game01 goes on, and its output comes later. If game01 is still cut off at its turn in schedule apps #${n}, it is skipped.`);
   await d.asks(`/agents/${long("chat01")}/pause`);
   assert.deepEqual(packages(), ["Then run patch on chat01. The patch fails and blocks chat01.", "#/agents/" + long("chat01")]);
   await d.asks(`/agents/${long("chat01")}/resume`);

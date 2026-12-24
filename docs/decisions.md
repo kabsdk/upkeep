@@ -1694,7 +1694,7 @@ certificates expire. The server keeps it and shows it, on the page, in
   when the agent restarts: it dials the socket again. So its unit is now `PartOf=` the
   agent's, which `Wants=` it: restarting the agent after an upgrade restarts both.
 - **Upgrade the server first.** A newer agent with an older server only says nothing of its
-  state; an older agent with a newer server shows as *own state unknown*.
+  state; an older agent with a newer server shows as *state unknown*.
 - **The server keeps it in memory only,** for the stream it came on. A new stream clears
   it, and the state of an old stream that ends late is ignored. After a restart of the
   server it has the state again as soon as each agent connects.
@@ -1704,10 +1704,11 @@ certificates expire. The server keeps it and shows it, on the page, in
   lease while a member that isn't connected may, as that is when somebody might forget a
   lease that is still held. When the server doesn't know a member's state, the group page
   says that whether it has the lease isn't known.
-- **Own state unknown:** a connected agent that hasn't said its state on this stream, as an
+- **State unknown:** a connected agent that hasn't said its state on this stream, as an
   older one, or whose state the server couldn't use, has its status only as the server
   knows it. The list, the group page and `upkeepctl` say so, and why, so that a green
-  "online" is never more than the server knows.
+  "online" is never more than the server knows. Since decision 67 that is a status of its
+  own where it would be *online*, and *own state unknown* stands beside another one.
 - **A state that doesn't check out is dropped, and the stream goes on** (a run's name that
   isn't one, text too long or not printable, a time before 1970, a certificate named twice).
   The server's log warns once on each stream, so that an agent can't fill it with reports
@@ -1722,7 +1723,8 @@ certificates expire. The server keeps it and shows it, on the page, in
   - **Why not end the stream,** as for a run's output that doesn't check out: output is
     kept, and a run that can't be kept must not be acknowledged; a state is only shown.
 - **Each agent's status,** the first of these that is true: lost or down, blocked, config
-  differs, running, certificate expires, reboot pending, online. Config differs is each
+  differs, running, certificate expires, reboot pending, paused (decision 51), state unknown,
+  runs unknown (decision 67), online. Config differs is each
   member of a group whose members' configs don't all say the same members, as the group
   page has it (decision 46): they refuse each other the lease. An agent that says it is in a group
   whose members don't name it has that status alone. Certificate expires is a
@@ -1920,7 +1922,7 @@ looks. Left are the buttons, which wait for the second factor (decision 46), and
 - **The agent says when a run gets the group's lease and when the lease is over,** each as an event of the run that
   is marked as such. A run had shown taking the lease and never releasing it. An unblock says it too, as it is
   what ends the lease of the run that blocked. The lease's log on the group's page, the part of a run's bar with the lease,
-  and when a member was last out are all made from these two times. It is what happened on each machine as that machine said
+  and when a member last had the lease are all made from these two times. It is what happened on each machine as that machine said
   it, and nobody decides by it.
   - **Not worked out from the steps,** as the first try did: a run that waits for the lease when the agent restarts
     already names its first step with it, and a job may go on for long after its last one.
@@ -1937,8 +1939,8 @@ looks. Left are the buttons, which wait for the second factor (decision 46), and
   agent's upgrade two more. Now an agent that is back within a minute has one, "reconnected after 2s", and the
   agents that connect in the server's first two minutes have one together, which names those that didn't. A
   disconnect with a reason, such as a revoked certificate, keeps its line, and an agent's own page, under Connection, still has each.
-- **On a group's page a member is "in service"** when nothing keeps it out, with when it was last out:
-  when it last ended the lease.
+- **On a group's page a member is "Online"** when nothing keeps it out ("in service" until decision 67), with when it last had the
+  lease: when it last ended it.
 - **Rejected:**
   - Facts in the `Hello`, or a message of their own: they would arrive without the run, and an older server
     ends the stream of an agent that sends a kind of message it doesn't know.
@@ -2500,3 +2502,14 @@ two days. No list said that it stopped there.
   for a weekly patch are a year, and says since when all are there.
 - **A run says which runs are beside it,** as the page can't tell of one that is older than the list that it has.
 - **Rejected:** loading more by itself when one scrolls to the end: nobody would get to what stands below, and one couldn't say when to stop.
+
+### 67. One word for one thing, also between two pages
+
+24 December 2026, the owner. The same state had two names, and one name stood for two things.
+
+- **A bare number is a job's run.** A schedule may have its job's name, so its run is *schedule apps #10* wherever it stands: "find-updates #68" could be either. Only the schedule's own page heads its columns with
+  the number alone.
+- **A member of a group is Online, as on Agents,** and not "in service", with when it *last had the lease*. "Last maintenance" was asked for, and isn't what the server knows: a run that is deferred right after it got the lease has maintained nothing.
+- **An agent is *state unknown* when it doesn't say how it is.** It was "online" with a note, and may be blocked. The server gives that status, so `upkeepctl` has it too.
+- **An agent that refused a run, was skipped, or is lost hasn't finished,** and is counted by itself: "2 of 5 finished, 1 refused".
+- **A certificate expires, or has expired.** "Expiring" was asked for, and would be untrue of the second.

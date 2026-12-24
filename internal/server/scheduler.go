@@ -984,7 +984,7 @@ func (s *scheduler) put(base int64, in []Schedule, by, reason string) (doc Docum
 func (w known) left(b *Block, o, sc Schedule) (left []Failure, why string) {
 	switch {
 	case !sc.stops():
-		return nil, "it is set to go on after a failure"
+		return nil, "it is set to continue if an agent fails"
 	case sc.Job != o.Job:
 		return nil, "its job is " + sc.Job + " now"
 	}

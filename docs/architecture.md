@@ -938,8 +938,9 @@ memory for the stream it came on, and shows it; it decides nothing by it. One
 that doesn't check out is dropped with a warning, and the stream goes on, as for
 a config that can't be used. What an agent that isn't connected said last stays,
 marked as said then; a connected agent whose state the server doesn't know is
-marked *own state unknown*, with why. One whose runs the server can't read from its database
-is *runs unknown*, where it would be *online*. An
+*state unknown*, and one whose runs it can't read from its database *runs unknown*,
+where it would be *online*, each with why, and is marked so beside another
+status. An
 agent and `upkeep-connect` must be the same version: an older `upkeep-connect`
 ends the connection when a newer agent sends its state, so `upkeep-connect`'s
 unit stops and restarts with the agent's, which starts it.
@@ -1733,7 +1734,7 @@ The API is JSON:
 | Request | What it does | Role |
 |---|---|---|
 | `GET /api/v1/me` | who asks, with which role, by what (`via`: `token`, `sign-in` or `upkeepctl`), whether they can change anything now (`changes`), and whether they could after a second factor (`second_factor`) | viewer |
-| `GET /api/v1/agents` | the agents: connected or not, a status (quarantined, lost and since when, or `never_connected`, down and since when, blocked, config differs, running, certificate expires, reboot pending, paused, runs unknown or online), who `paused` or `quarantined` it, when and why, group, version and the names of its `jobs` as each last said, the `certificate` it connects with that expires first, what runs now, when the schedules next start its jobs, or that they are paused or blocked, for one in a group when it was `last_out`, which is when it last ended the group's lease, and the last run: of each job's last run that passed, failed, was blocked or was deferred, the newest that didn't pass, or else the newest run; and what it says of itself: the runs that block it, the reboot that waits, its lease, a certificate that expires within 30 days; for one that isn't connected as it said last, at `said_at`; `state_unknown`, with why, when the server doesn't know what a connected agent says of itself; `runs_unknown`, with why, when the server can't read its runs; `differs_in`, the group whose members' configs disagree, with `outside` if only this agent differs, as it says that it is in that group and none of its members names it | viewer |
+| `GET /api/v1/agents` | the agents: connected or not, a status (quarantined, lost and since when, or `never_connected`, down and since when, blocked, config differs, running, certificate expires, reboot pending, paused, state unknown, runs unknown or online), who `paused` or `quarantined` it, when and why, group, version and the names of its `jobs` as each last said, the `certificate` it connects with that expires first, what runs now, when the schedules next start its jobs, or that they are paused or blocked, for one in a group when it was `last_out`, which is when it last ended the group's lease, and the last run: of each job's last run that passed, failed, was blocked or was deferred, the newest that didn't pass, or else the newest run; and what it says of itself: the runs that block it, the reboot that waits, its lease, a certificate that expires within 30 days; for one that isn't connected as it said last, at `said_at`; `state_unknown`, with why, when the server doesn't know what a connected agent says of itself; `runs_unknown`, with why, when the server can't read its runs; `differs_in`, the group whose members' configs disagree, with `outside` if only this agent differs, as it says that it is in that group and none of its members names it | viewer |
 | `GET /api/v1/runs` | the runs of all the agents together, 300 at once, the latest first by when they began, without their steps, at most 150 of one agent in 24 hours; with `?number=55` those that are a job's 55th, also `patch-55.1` | viewer |
 | `GET /api/v1/activity` | what happened, 200 things at once, the latest first: runs by when they ended, or began if they go on, connections, alerts and what people did, also what an agent refused or didn't answer, at most 50 runs and 50 connections of one agent in 24 hours; `kept_from`, for a kind of which the server has dropped the oldest, the time since when it has all; of one `?kind=` (`person`, `run`, `connection` or `alert`) or one `?agent=` | viewer |
 | `GET /api/v1/server` | the server itself: its version, since when it runs, its time zone, how many agents are connected, and when its certificates expire | viewer |
@@ -2113,7 +2114,7 @@ or can't be read.
     and Blocked ticked.
     Each agent has **one** status, the first of these that is true:
     quarantined, down, lost, blocked, config differs, running, certificate
-    expires, reboot pending, paused, runs unknown, online. Beside it are its last run, green
+    expires, reboot pending, paused, state unknown, runs unknown, online. Beside it are its last run, green
     or red, and the next job that needs the lease. A job that failed, blocked the agent or was
     deferred stays the last run, and under Needs attention, until that job ends well, so a
     later check doesn't hide it. The last run leads to that run, as does a

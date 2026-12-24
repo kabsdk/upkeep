@@ -164,7 +164,7 @@ func TestOutsiderIsShown(t *testing.T) {
 		t.Errorf("the outsider: %+v", x)
 	}
 	for _, a := range []string{agentA, agentB} {
-		if x := got[a]; x.Status != "online" || x.DiffersIn != "" || x.Outside {
+		if x := got[a]; x.Status != "state unknown" || x.DiffersIn != "" || x.Outside { // this test has them say nothing of it
 			t.Errorf("a member: %+v", x)
 		}
 	}

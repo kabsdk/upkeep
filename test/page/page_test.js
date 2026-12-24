@@ -36,17 +36,17 @@ function page(fetch) {
     fetch, getComputedStyle: () => ({ paddingLeft: "0", paddingRight: "0" }), console, AbortController, Intl, URLSearchParams, TextEncoder, Error, localStorage: none, sessionStorage: none, scrollTo() {},
     AbortSignal: { timeout: (ms) => { limits.push(ms); const c = new AbortController(); setImmediate(() => c.abort(new DOMException("late", "TimeoutError"))); return c.signal; }, any: (L) => AbortSignal.any(L) } });
   const src = fs.readFileSync(__dirname + "/../../internal/server/page/page.js", "utf8").replace(/\nstart\(\);\s*$/, "\n");
-  vm.runInContext(src + "\nglobalThis.P = { SHAPES, stepperH, config, some, whenNext, DO, matching, words, wholeHint, FACTS, nowCard, pastH, runDraw, look, status, notesOf, runWhy, PAGES, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
+  vm.runInContext(src + "\nglobalThis.P = { SHAPES, stepperH, config, some, whenNext, DO, matching, words, wholeHint, FACTS, nowCard, pastH, runDraw, look, status, notesOf, runWhy, PAGES, doneT, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
   return { ...ctx.P, ids, limits };
 }
 const a = { name: "a.example.com", status: "online", connected: true }, t = 1.7e12;
 const known = { agents: [a], groups: [], doc: [], status: [], warnings: [] };
 
-test("a member that the server doesn't know isn't in service", () => {
+test("a member that the server doesn't know isn't online", () => {
   const P = page();
   P.setD(known);
   const tiles = has(P.nowCard({ name: "lb", members: [a.name, "b.example.com"] }, []), "tl");
-  assert.match(tiles[0].text, /In service/);
+  assert.match(tiles[0].text, /Online/);
   assert.match(tiles[1].text, /Unknown.*not in the server's list/);
   assert.match(tiles[1].className, /warn/);
 });
@@ -61,6 +61,38 @@ test("a group whose runs aren't known isn't quiet", () => {
   }
 });
 
+test("only an agent that is connected, and of which the server knows how it is, is online", () => {
+  const P = page(), not = [{ status: "lost" }, { status: "lost", never_connected: true }, { status: "down", down_since: t }, { status: "quarantined", quarantined: { by: "ann" } }, { status: "state unknown", connected: true, state_unknown: "it hasn't said it" },
+    { status: "runs unknown", connected: true, runs_unknown: "its journal says why" }, { status: "certificate expires", connected: true, expires: { until: 5 } }, { status: "a word of a newer server", connected: true }];
+  for (const x of not) {
+    const agent = { name: "b.example.com", ...x };
+    P.setD({ ...known, agents: [a, agent] });
+    const [tile] = has(P.nowCard({ name: "lb", members: [agent.name] }, []), "tl"), [c, word] = P.status(agent);
+    for (const said of [word, tile.text]) assert.doesNotMatch(said, /online/i, JSON.stringify(x));
+    assert.notEqual(c, "on", JSON.stringify(x));
+  }
+  P.setD({ ...known, agents: [{ name: "b.example.com", ...not[6] }] });
+  assert.deepEqual([...P.status(not[4])], ["warn", "State unknown", "it may be blocked"]);
+  assert.deepEqual([...P.status(not[6])], ["warn", "Certificate expired", null]);
+  for (const typed of ["certificate expires", "expired"]) assert.equal(P.matching(P.words(typed), () => {}).length, 1, typed); // one word finds both
+});
+
+test("a tile says that its member's state is unknown, also where a turn stands in the status's place", () => {
+  const P = page(), unknown = { name: "b.example.com", status: "state unknown", connected: true, state_unknown: "it hasn't said it" }, r = { schedule: "lb-nightly", n: 7, started: t, settings: { job: "patch" } };
+  P.setD({ ...known, agents: [a, unknown] });
+  const tile = (state) => has(P.nowCard({ name: "lb", members: [unknown.name, a.name] }, state ? [{ ...r, agents: [{ agent: unknown.name, state, started: t, ended: state === "waiting" ? undefined : t + 1000 }, { agent: a.name, state: "waiting" }] }] : []), "tl")[0].text;
+  assert.equal(tile(""), "b.example.comState unknownit may be blocked");
+  assert.equal(tile("waiting"), "b.example.comWaiting its turnin schedule lb-nightly #7 own state unknown");
+  assert.equal(tile("succeeded"), "b.example.comDonetook 1s own state unknown");
+});
+
+test("an agent that refused, or was skipped or lost, hasn't finished", () => {
+  const { doneT } = page(), turns = (...states) => states.map((state) => ({ state, ended: state === "waiting" || state === "running" ? undefined : 5 }));
+  assert.equal(doneT(turns("running", "waiting")), "0 of 2 finished");
+  assert.equal(doneT(turns("succeeded", "failed", "refused", "skipped", "skipped", "running")), "2 of 6 finished, 1 refused, 2 skipped");
+  assert.equal(doneT([{ state: "skipped" }, { state: "lost", ended: 5 }]), "0 of 2 finished, 1 skipped, 1 lost");
+});
+
 test("only a word that means it is a mark for a good end", () => {
   const P = page();
   P.setD(known);
@@ -71,7 +103,7 @@ test("only a word that means it is a mark for a good end", () => {
     assert.equal(has(row, "sr")[0].text, word);
   }
   assert.equal(P.status({ status: "online" })[0], "on");
-  for (const s of ["runs unknown", "unlisted", "a word of a newer server"]) assert.notEqual(P.status({ status: s })[0], "on", s);
+  for (const s of ["runs unknown", "state unknown", "unlisted", "a word of a newer server"]) assert.notEqual(P.status({ status: s })[0], "on", s);
 });
 
 test("the step in which a run was lost isn't marked as passed", () => {
