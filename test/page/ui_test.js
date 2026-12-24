@@ -178,15 +178,16 @@ test("a hit in old output leads to the run, with the same words found in it", as
 test("what is blocked says so, and is found by the words of 0.1.0 too", async () => {
   const pg = await open(back + "/runs/patch-10"), rows = () => pg.locator("#x-b tr").count(), found = async (q) => { await pg.fill("#pal-q", q); await pg.clock.runFor(2000); return pg.innerText("#pal-r"); };
   assert.match(await pg.innerText("#x-h, main .hd"), /Blocked at post-check/);
-  await go(pg, "#/agents?last=failed-patch"); // as someone may have bookmarked it
-  assert.equal(await rows(), 1);
+  const list = async (hash) => { await go(pg, "#/agents?" + hash); return [(await pg.locator("#x-chips .chip button").allInnerTexts()).map((x) => x.replace(/\s*×$/, "")), await rows()]; };
+  assert.deepEqual(await list("last=failed-patch"), [["Failed patch", "Blocked patch"], 1]); // as someone may have bookmarked it
   assert.match(await pg.innerText("#x-b"), /backup01[^]*Blocked patch/);
-  await go(pg, "#/agents?last=passed-find-updates");
-  const passed = await rows();
-  await go(pg, "#/agents?last=succeeded-find-updates");
-  assert.deepEqual([await rows(), passed > 20], [passed, true]);
-  await pg.click("#th-last button");
+  assert.deepEqual(await list("ended=failed-patch"), [["Failed patch"], 0]);
+  const [, passed] = await list("ended=succeeded-find-updates");
+  assert.ok(passed > 20);
+  assert.deepEqual(await list("last=passed-find-updates"), [["Succeeded find-updates", "Nothing to do find-updates"], passed]);
+  await pg.click("#th-ended button");
   assert.match(await pg.innerText("#x-menu"), new RegExp(`Succeeded find-updates\\s*${passed}\\b[^]*until it ends well`));
+  assert.deepEqual(await pg.evaluate(() => [...document.querySelectorAll("#x-menu label")].filter((l) => { const [x, n] = [l.children[1], l.lastChild].map((e) => e.getBoundingClientRect()); return x.right > n.left || l.scrollWidth > l.clientWidth; }).map((l) => l.innerText)), []);
   await pg.click("text=Break something"); // the run that blocked backup01 is too old for Activity
   await pg.click('dialog[open] button:has-text("Break chat01")');
   await pg.clock.runFor(300_000);

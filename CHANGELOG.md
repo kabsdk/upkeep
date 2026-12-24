@@ -34,8 +34,8 @@ Between the first step and the last, nothing alerts about a machine that is bloc
 - **The UI demo is the server's own page,** on machines that it makes up, so it shows what you get. It is in UTC, starts at 02:00 with three schedules running, and runs ten
   times as fast as the clock. Its buttons work, you can be a viewer, an operator or an admin in it, and **Break something,** at the top of the sidebar, breaks the machines so
   that you see what Upkeep does. The addresses in it are the page's, such as `#/agents/…` for `#/agent/…`.
-- **The page uses the guide's words for how a run ended:** *Succeeded*, *Nothing to do* and *Blocked*, for *Passed* and *Failed*. The search, the filters and your
-  bookmarks still take the old words, and "failed" finds what is blocked too.
+- **The page uses the guide's words for how a run ended:** *Succeeded* or *Nothing to do* for *Passed*, and *Blocked* for a run that blocked its agent, which said *Failed*.
+  The search, the filter in Activity and your bookmarks of a filtered list still take the old words, and "failed" finds what is blocked too.
 - **The packages of a release are on GitHub,** and the guide says where.
 - **A commit gives the same packages wherever it is built,** also in a git worktree. There the programs differed in what Go notes of the commit. `version` says it, as before.
 

@@ -2090,18 +2090,21 @@ or can't be read.
     is looked for by itself, in an agent's facts, name, group and status. A key
     with a value has to be a whole word of a fact, apart from capitals:
     `updates.pending=1` doesn't find 10, and `os=AlmaLinux` finds
-    `os=AlmaLinux 9.5`. The filter on Agents finds in the same way.
+    `os=AlmaLinux 9.5`. The filter on Agents finds in the same way. A run is
+    found by its result, here and in Activity, also by the words that the page
+    had before: "failed" finds what is blocked too, and "passed" what ended well.
   - **Agents**, the landing page: one table, sorted by name. A click on a
     column's title opens the values in that column, with how many agents have
     each, to tick and untick: "Blocked" and "Running patch" under Status, days
     under Next change. Nothing ticked shows everything. The same menu sorts,
     and nothing in it moves while it is open. What is ticked stands beside the
     search box and in the page's address, so a filtered list can be
-    bookmarked.
+    bookmarked. An address of 0.1.0, with `last=failed-patch`, opens with Failed
+    and Blocked ticked.
     Each agent has **one** status, the first of these that is true:
     quarantined, down, lost, blocked, config differs, running, certificate
     expires, reboot pending, paused, runs unknown, online. Beside it are its last run, green
-    or red, and the next job that needs the lease. A job that failed or was
+    or red, and the next job that needs the lease. A job that failed, blocked the agent or was
     deferred stays the last run, and under Needs attention, until that job ends well, so a
     later check doesn't hide it.
   - **An agent:** a table of its jobs, like a Jenkins server's: each job with

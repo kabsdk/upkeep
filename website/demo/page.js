@@ -443,8 +443,8 @@ const COLS = [
   { k: "group", title: "Group", by: (a) => a.group || "~", sort: ["A to Z", "Z to A"], value: (a) => (a.group ? [a.group, a.group, a.group] : ["single", "single", "~"]) },
   { k: "status", title: "Status", by: (a) => Math.min(RANK[status(a)[0]], unmet(a) ? 1.5 : 9), sort: ["Worst first", "Best first"],
     value: (a) => { const [c, w] = status(a), l = a.status === "running" ? "Running " + a.running.job : a.status === "certificate expires" ? "Certificate expires" : w; return [slug(l), l, RANK[c], c]; } },
-  { k: "last", title: "Last run", by: (a) => (a.last ? -a.last.ended : Infinity), sort: ["Newest first", "Oldest first"],
-    value: (a) => { if (!a.last) return ["never", "never", 9]; const [c, w] = res(a.last.result), l = `${w} ${a.last.job}`; return [slug(l), l, { bad: 0, warn: 1, ok: 3 }[c] ?? 2, c, BEFORE[a.last.result] && slug(`${BEFORE[a.last.result]} ${a.last.job}`)]; } },
+  { k: "ended", title: "Last run", by: (a) => (a.last ? -a.last.ended : Infinity), sort: ["Newest first", "Oldest first"],
+    value: (a) => { if (!a.last) return ["never", "never", 9]; const [c, w] = res(a.last.result), l = `${w} ${a.last.job}`; return [slug(l), l, { bad: 0, warn: 1, ok: 3 }[c] ?? 2, c]; } },
   { k: "next", title: "Next change", sort: ["Soonest first", "Latest first"],
     by: (a) => { const n = nextOf(a); return a.status === "blocked" || !n ? Infinity : n.waits ? 0 : n.at || Infinity; },
     value: (a) => {
@@ -458,13 +458,16 @@ const COLS = [
 ];
 const FCOLS = COLS.filter((c) => c.value);
 const compare = (x, y) => (x < y ? -1 : x > y ? 1 : 0);
+// The filter of Last run in an address of 0.1.0, ?last=failed-patch, in the words of today.
+const endedOf = (last) => last.split(",").flatMap((k) => (k.startsWith("passed-") ? ["succeeded", "nothing-to-do"].map((w) => w + k.slice(6)) : k.startsWith("failed-") ? [k, "blocked" + k.slice(6)] : k)).join(",");
+// What a value in the address says when no agent has it now.
+const saidOf = (k) => { const [, w] = Object.values(RESULT).find(([, w]) => k.startsWith(slug(w) + "-")) || []; return w ? `${w} ${k.slice(slug(w).length + 1)}` : k.replace(/-/g, /^\d{4}-/.test(k) ? "-" : " "); };
 const ticked = (q, k) => (q.get(k) || "").split(",").filter((x) => /^[a-z0-9-]+$/.test(x));
 // The address of a list with its filters; q is what was typed.
 const listHref = (q, page = "agents") => { const s = [...q].filter(([, v]) => v).map(([k, v]) => `${k}=${k === "q" ? enc(v) : v}`).join("&"); return `#/${page}` + (s ? "?" + s : ""); };
 const words = (s) => s.toLowerCase().split(/\s+/).filter(Boolean);
 const hay = (a) => `${a.name} ${a.group ? "group " + a.group : "single"} ${status(a)[1]} ${offline(a) ? "offline" : ""}`.toLowerCase();
-const keysOf = (c, a) => { const v = c.value(a); return [v[0], v[4]]; };
-const passes = (a, q, but) => (q.get("f") !== "needs" || needs(a)) && FCOLS.every((c) => { const T = ticked(q, c.k); return c.k === but || !T.length || keysOf(c, a).some((k) => T.includes(k)); });
+const passes = (a, q, but) => (q.get("f") !== "needs" || needs(a)) && FCOLS.every((c) => { const T = ticked(q, c.k); return c.k === but || !T.length || T.includes(c.value(a)[0]); });
 
 const PAGES = {};
 PAGES.agents = {
@@ -498,7 +501,7 @@ PAGES.agents = {
       e.classList.toggle("on", n > 0);
       put(e.firstChild, c.title + (on ? (LIST.down ? " ↓" : " ↑") : ""), n ? [" ", h("i", {}, n)] : null, ic("cv"));
     }
-    const label = (c, k) => { const a = L.find((x) => c.value(x)[0] === k); return a ? c.value(a)[1] : k.replace(/-/g, /^\d{4}-/.test(k) ? "-" : " "); };
+    const label = (c, k) => { const a = L.find((x) => c.value(x)[0] === k); return a ? c.value(a)[1] : saidOf(k); };
     const chip = (k, title, list) => h("span", { class: "chip" }, title, list.map(([v, t]) => h("button", { type: "button", "data-act": "unchip", "data-k": k, "data-v": v, "aria-label": "Remove the filter " + title + " " + t }, t, h("i", { "aria-hidden": "true" }, "×"))));
     const chips = [q.get("f") === "needs" ? chip("f", "", [["needs", "Needs attention"]]) : null, ...FCOLS.map((c) => { const t = ticked(q, c.k); return t.length ? chip(c.k, c.title + ":", t.map((k) => [k, label(c, k)])) : null; })].filter(Boolean);
     const less = chips.length || T.length;
@@ -520,12 +523,12 @@ function menuDraw(found, q) {
     return;
   }
   const T = c.value ? ticked(q, c.k) : [], V = new Map(), opens = !LIST.kept;
-  for (const k of T) V.set(k, { text: k.replace(/-/g, " "), order: 9e15, n: 0 });
+  for (const k of T) V.set(k, { text: saidOf(k), order: 9e15, n: 0 });
   for (const a of c.value ? D.agents : []) {
     const [k, text, order, colour] = c.value(a);
     V.set(k, { text, order, colour, n: 0 });
   }
-  if (c.value) for (const a of found.filter((a) => passes(a, q, c.k))) for (const k of keysOf(c, a)) if (V.has(k)) V.get(k).n++;
+  if (c.value) for (const a of found.filter((a) => passes(a, q, c.k))) V.get(c.value(a)[0]).n++;
   const kept = LIST.kept || [], place = (k) => (kept.includes(k) ? kept.indexOf(k) : 1e9);
   const list = [...V].filter(([k, v]) => v.n || T.includes(k) || kept.includes(k)).sort(([k, v], [l, w]) => place(k) - place(l) || compare(v.order, w.order) || compare(v.text, w.text));
   LIST.kept = list.map(([k]) => k);
@@ -533,7 +536,7 @@ function menuDraw(found, q) {
   if (opens || m.querySelectorAll("input").length !== list.length) {
     m.replaceChildren(...flat([
       c.value ? h("div", { class: "mv", role: "group", "aria-label": "Show only" }, list.map(([k, v]) => h("label", {}, h("input", { type: "checkbox", value: k }), v.colour && SHAPES[v.colour] ? S(v.colour, v.text) : h("span", {}, v.text), h("i", {})))) : null,
-      c.k === "last" ? h("p", { class: "mu" }, "A job that failed or was deferred stays here until it ends well.") : null,
+      c.k === "ended" ? h("p", { class: "mu" }, "A job that failed, blocked its agent or was deferred stays here until it ends well.") : null,
       c.value ? h("button", { type: "button", "data-act": "untick" }, "Untick all") : null,
       h("div", { class: "ms", role: "group", "aria-label": "Sort by " + c.title }, c.sort.map((t, i) => h("button", { type: "button", "data-act": "sort", "data-down": i }, `${i ? "↓" : "↑"} ${t}`))),
     ]));
@@ -612,8 +615,8 @@ const byWhom = (by) => { const [, schedule, who, name] = askedFor(by); return wh
 // Why a run ended as it did, without the word and the time that the page has beside it.
 const whyOf = (text) => cap((text || "").replace(/^[a-z ]+ after [^:]*: /, ""));
 const squareH = (r) => {
-  const [c, word] = res(r.result), step = failedAt(r);
-  return h("a", { class: c, href: runHref(r.agent, r.run), title: `${runT(r.run)}: ${word}${step ? " at " + step : ""}, ${at(r.started)}` }, ic(c), h("span", { class: "sr" }, runT(r.run) + " " + word));
+  const [c, word, more] = res(r.result), step = failedAt(r);
+  return h("a", { class: c, href: runHref(r.agent, r.run), title: `${runT(r.run)}: ${word}${more ? ", " + more : ""}${step ? " at " + step : ""}, ${at(r.started)}` }, ic(c), h("span", { class: "sr" }, runT(r.run) + " " + word));
 };
 
 const agentTabs = (a, on) => tabsH([["jobs", "Jobs", agentHref(a)], ["connection", "Connection", agentHref(a) + "?tab=connection"], ["config", "Config", agentHref(a) + "?tab=config"]], on);
@@ -1731,6 +1734,7 @@ function parse() {
   try { seg = path.split("/").filter(Boolean).map(decodeURIComponent); } catch { seg = ["?"]; }
   const q = new Map(new URLSearchParams(query || "")), [a, b, c, d] = seg, n = seg.length;
   const p = (page, more) => ({ page, q, ...more });
+  if (q.has("last")) q.set("ended", endedOf(q.get("last"))).delete("last");
   if (!n || (a === "agents" && n === 1)) return p("agents");
   if (a === "agents" && n === 2) return p("agent", { agent: b });
   if (a === "agents" && n === 4 && c === "jobs") return p("job", { agent: b, job: d });
@@ -1925,7 +1929,7 @@ function palFind(q) {
   add("Groups", D.groups.filter((g) => hit(`group ${g.name} ${g.members.join(" ")}`)).map((g) => { const k = g.members.map(agentOf).find((a) => a && holds(a)); return { href: groupHref(g.name), left: h("b", {}, g.name), right: k ? host(k.name) + " holds the lease" : plural(g.members.length, "member") }; }), 4);
   add("Schedules", D.doc.filter((s) => hit(`schedule ${s.name} ${s.job} ${s.targets.join(" ")}`)).map((s) => ({ href: schedHref(s.name), left: h("b", {}, s.name), right: whenNext(stateOf(s.name)) })), 4);
   add("Runs, newest first", PAL.runs.filter((r) => { const s = `run ${r.job} ${r.agent} ${agentOf(r.agent)?.group || ""} ${foundBy(r.result)}`.toLowerCase(); return T.every((t) => (/^#\d+(\.\d+)?$/.test(t) ? t === "#" + numberOf(r.run) : s.includes(t))); })
-    .map((r) => ({ href: runHref(r.agent, r.run), left: [h("b", {}, runT(r.run)), ` ${r.agent}, ${at(r.started)}`], right: S(...res(r.result).slice(0, 2)) })), 6);
+    .map((r) => ({ href: runHref(r.agent, r.run), left: [h("b", {}, runT(r.run)), ` ${r.agent}, ${at(r.started)}`], right: S(...res(r.result)) })), 6);
   if (T[0] !== "run") doIt();
   add("Agents, by their facts", M.filter(([, facts]) => facts).map(([a]) => a), 7); // after what has the words in its name
   const O = PAL.out?.q === q.trim() ? PAL.out : null;
