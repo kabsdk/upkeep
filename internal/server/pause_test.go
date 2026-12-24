@@ -1258,10 +1258,27 @@ func TestSkipInAnotherZone(t *testing.T) {
 			t.Errorf("%+v", got.Skipped)
 		}
 		w.sleepTo("2000-03-26 12:00") // it has skipped that one: a later start of the same day, by new times, is made
-		w.put("kabs", backupIn("22:00-23:00"))
+		w.put("kabs", backupIn("14:15-15:00"))
 		w.stop()
 		w = newClockSched(t, f, st, time.Now().In(zoneFor(t, "Europe/Copenhagen")), new(atomic.Int64))
-		w.is("n", 0, "2000-03-26 20:00") // ten in the evening there
+		w.is("n", 0, "2000-03-26 12:15") // a quarter past two there
+	})
+	synctest.Test(t, func(t *testing.T) { // the clocks go forward from 23:00 to midnight there, so that Saturday has none of its starts
+		f, st := newFleet(), NewMemoryStore()
+		time.Sleep(time.Until(time.Date(2027, 3, 27, 12, 0, 0, 0, time.UTC)))
+		w := newSched(t, f, st)
+		sc := backupIn("")
+		sc.At = "23:30"
+		w.put("kabs", sc)
+		w.must(w.s.skip("n", clockOn(t, "2027-03-27 23:30"), "ann", "a release"))
+		w.stop()
+		w = newClockSched(t, f, st, time.Now().In(zoneFor(t, "America/Nuuk")), new(atomic.Int64))
+		if got := w.is("n", 0, "2027-03-29 00:30"); got.Skipped == nil || w.s.when(got.Skipped.Start) != "2027-03-28 00:00" {
+			t.Errorf("%+v", got.Skipped)
+		}
+		if _, states, _, err := st.LoadSchedules(); err != nil || states["n"].Skipped.Clock != "2027-03-28 00:00" {
+			t.Errorf("%v, stored: %+v", err, states["n"].Skipped)
+		}
 	})
 }
 
@@ -1308,13 +1325,26 @@ func TestTimeOnTheAPI(t *testing.T) {
 
 // A restore keeps a schedule's pause by a person who still relies on it, and a skip of either database. Of two skips it keeps the one that was asked
 // for last, and names the other.
-func TestRestoreOfPausesAndSkips(t *testing.T) {
+func TestRestoreOfPausesAndSkips(t *testing.T) { synctest.Test(t, restoreOfPausesAndSkips) }
+
+func restoreOfPausesAndSkips(t *testing.T) {
 	in := func(d time.Duration) int64 { return time.Now().Add(d * time.Hour).UnixMilli() }
-	skip := func(by string, asked, start time.Duration) *Skip {
-		return &Skip{Planned{Action: Action{At: in(asked), By: by, Reason: "x"}, Start: in(start)}, "2000-01-01 02:00"}
+	// The schedule of the copy started nine hours ago, and starts each day at that time, but not on the fifth after the next one.
+	first := time.Now().Add(15 * time.Hour)
+	sc := backupIn("")
+	sc.At = first.Format("15:04")
+	for d := range 6 {
+		sc.Days = append(sc.Days, weekdays[first.AddDate(0, 0, d-1).Weekday()])
 	}
-	early, late, passed := skip("ann", -9, 24), skip("bob", -3, 72), skip("eve", -9, -1)
-	const gone, other = "didn't have it skip that one any more", "It doesn't skip the one on "
+	skip := func(by string, asked, start time.Duration) *Skip {
+		at := first.Add(start * time.Hour)
+		return &Skip{Planned{Action: Action{At: in(asked), By: by, Reason: "x"}, Start: at.UnixMilli()}, at.Format("2006-01-02 15:04")}
+	}
+	early, late, passed := skip("ann", -9, 24), skip("bob", -3, 72), skip("eve", -9, -24)
+	// These are by times that the schedule had only after the copy was made.
+	night, before, after, over := skip("bob", -3, 24+3), skip("bob", -3, 13), skip("bob", -3, 24+13), skip("bob", -3, 96+11)
+	never, soon := skip("bob", -3, 5*24), skip("bob", -3, -14)
+	const gone, other, moved, none = "didn't have it skip that one any more", "It doesn't skip the one on ", "By the copy that one is on ", "so that skip is gone"
 	for _, x := range []struct {
 		copied, here *Skip
 		older        bool // the database that was here is older than the copy
@@ -1323,6 +1353,9 @@ func TestRestoreOfPausesAndSkips(t *testing.T) {
 		{early, nil, false, "ann", gone}, {early, passed, false, "ann", gone}, {early, nil, true, "ann", ""}, {early, early, false, "ann", ""}, {nil, late, false, "bob", ""},
 		{early, late, false, "bob", other + onClock(early.Start) + ", as ann had it do"}, {late, early, true, "bob", other + onClock(early.Start) + ", as ann had it do"},
 		{passed, nil, false, "", ""},
+		{nil, night, false, "bob", moved + onClock(early.Start)}, {early, night, false, "bob", moved + onClock(early.Start)}, {late, night, false, "bob", other + onClock(late.Start)},
+		{nil, before, false, "bob", moved + onClock(early.Start)}, {nil, after, false, "bob", moved + onClock(first.Add(48*time.Hour).UnixMilli())},
+		{nil, over, false, "bob", moved + onClock(first.Add(96*time.Hour).UnixMilli())}, {nil, never, false, "", none}, {early, never, false, "ann", none}, {nil, soon, false, "", none},
 	} {
 		made := func(revision int64, st schedState) (string, []byte) {
 			dir := t.TempDir()
@@ -1331,7 +1364,7 @@ func TestRestoreOfPausesAndSkips(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer db.Close()
-			if err := db.SaveDocument(Document{Revision: revision, Schedules: []Schedule{backupIn("02:00-04:00")}}, Change{Revision: revision}, map[string]*schedState{"n": &st}); err != nil {
+			if err := db.SaveDocument(Document{Revision: revision, Schedules: []Schedule{sc}}, Change{Revision: revision}, map[string]*schedState{"n": &st}); err != nil {
 				t.Fatal(err)
 			}
 			return dir, copyMade(t, dir)
@@ -1355,7 +1388,7 @@ func TestRestoreOfPausesAndSkips(t *testing.T) {
 		if st.Skipped != nil {
 			by = st.Skipped.By
 		}
-		if by != x.by || !strings.Contains(said, x.says) || x.says == "" && (strings.Contains(said, gone) || strings.Contains(said, other)) || strings.Contains(said, "still skips") != (by != "") {
+		if by != x.by || !strings.Contains(said, x.says) || x.says == "" && (strings.Contains(said, gone) || strings.Contains(said, other)) || strings.Contains(said, "still skips") != (by != "") || (x.says != none && !strings.HasPrefix(x.says, moved)) && strings.Contains(said, "By the copy ") && x.here != night {
 			t.Errorf("of %+v and %+v it keeps %q, and says\n%s", x.copied, x.here, by, said)
 		}
 		if st.Paused == nil || st.Paused.Reason != "new disks" || st.Paused.Until != 0 || st.EndSaid {

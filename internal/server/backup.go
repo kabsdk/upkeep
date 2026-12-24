@@ -421,11 +421,25 @@ func settle(fresh string, did *Restored, was decided, now time.Time) (err error)
 			s.Skipped = nil
 		}
 		if before != nil {
-			switch x, own := before.Skipped, s.Skipped; {
-			case x == nil || x.Start <= now.UnixMilli():
+			x, own := before.Skipped, s.Skipped
+			undone := x == nil || x.Start <= now.UnixMilli()
+			if !undone { // its times may have been changed after the copy was made
+				had := fmt.Sprintf("%s had schedule %s skip its start on %s. By the copy ", x.By, sc.Name, onClock(x.Start))
+				switch is := x.of(sc, time.Local, now); {
+				case is == nil || is.Start <= now.UnixMilli():
+					x = nil
+					ends = append(ends, had+"it has none to come within 12 hours of that, so that skip is gone.")
+				case is.Clock != x.Clock: // the server may have another zone than whoever restores, and sees to that when it starts
+					x = is
+					ends = append(ends, had+"that one is on "+onClock(x.Start)+".")
+				}
+			}
+			switch {
+			case undone:
 				if own != nil && was.unknown == "" {
 					says = " The database that was here didn't have it skip that one any more: undo it, if that is right."
 				}
+			case x == nil:
 			case own == nil || own.Start == x.Start:
 				s.Skipped = x
 			default: // it skips one at a time: the one that somebody asked for last

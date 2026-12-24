@@ -291,19 +291,33 @@ func (s *scheduler) sameSkip(sc Schedule) {
 	if x == nil || s.when(x.Start) == x.Clock {
 		return
 	}
-	is, still := time.UnixMilli(x.Start), x.Start > s.now().UnixMilli()
-	for t, _ := sc.next(is.Add(-48*time.Hour), s.loc); !t.IsZero() && t.Before(is.Add(48*time.Hour)); t, _ = sc.next(t, s.loc) {
-		// It has one start a day. That is at another minute if the clocks go forward over it in one of the zones, and also if its times were
-		// changed after the one that it skipped.
-		if clock := s.when(t.UnixMilli()); clock == x.Clock || still && clock[:10] == x.Clock[:10] {
+	if x = x.of(sc, s.loc, s.now()); x != nil {
+		st.Skipped = x
+		s.log.Info(fmt.Sprintf("the server's time zone has changed: schedule %s still skips its start at %s", sc.Name, x.Clock), "schedule", sc.Name)
+		s.saveState(sc.Name)
+	}
+}
+
+// of is the skip of the start of sc that is at the same time by the clock in loc. For one that is still to come, it is else the nearest within 12
+// hours: the clocks may go forward over it in one of two zones, or sc may be from a copy and have other times. nil is that there is none.
+func (x *Skip) of(sc Schedule, loc *time.Location, now time.Time) *Skip {
+	const form = "2006-01-02 15:04"
+	meant, err := time.Parse(form, x.Clock)
+	if err != nil {
+		return nil
+	}
+	var found *Skip
+	is := time.UnixMilli(x.Start)
+	for t, _ := sc.next(is.Add(-48*time.Hour), loc); !t.IsZero() && t.Before(is.Add(48*time.Hour)); t, _ = sc.next(t, loc) {
+		clock := t.Format(form)
+		at, _ := time.Parse(form, clock)
+		if off := at.Sub(meant).Abs(); off == 0 || off <= 12*time.Hour && x.Start > now.UnixMilli() { // it has one a day
 			moved := *x
 			moved.Start, moved.Clock = t.UnixMilli(), clock
-			st.Skipped = &moved
-			s.log.Info(fmt.Sprintf("the server's time zone has changed: schedule %s still skips its start at %s", sc.Name, clock), "schedule", sc.Name)
-			s.saveState(sc.Name)
-			return
+			found = &moved
 		}
 	}
+	return found
 }
 
 // resume carries on with a run that went on when the server stopped: the agents that it had asked are followed to their
@@ -1758,7 +1772,7 @@ type ScheduleStatus struct {
 	Missed  *Missed `json:"missed,omitempty"` // the last start that it didn't make
 	// Unix milliseconds of its next start, after the end of a pause that has one, and not one that is skipped.
 	Next int64 `json:"next,omitempty"`
-	// The start that a person had it skip: one that is still to come, or its last one.
+	// The start that a person had it skip, while that is still to come.
 	Skipped *Planned `json:"skipped,omitempty"`
 	Once    *Planned `json:"once,omitempty"` // the run that a person asked for at a time of their own
 	// Why Once won't be made, as things are now: the schedule was paused or blocked after that.
