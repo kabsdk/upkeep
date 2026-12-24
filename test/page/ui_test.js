@@ -2152,6 +2152,61 @@ test("each link of the guide into the demo leads to what it is about", async () 
   }
   await pg.done();
 });
+test("what the guide names on the page is there", async () => {
+  const guide = fs.readFileSync(path.join(site, "index.html"), "utf8"), section = /<div class="sub" id="page">[\s\S]*?<div class="sub"/.exec(guide)[0].replaceAll("&amp;", "&");
+  const pg = await open("#/agents"), all = new Set(), named = (x) => [...x.matchAll(/<em>(.*?)<\/em>/g)].map((m) => m[1]);
+  const look = async () => {
+    const seen = await pg.evaluate(() => [...document.querySelectorAll("body *")].filter((e) => e.checkVisibility()).flatMap((e) => [e.placeholder, ...[...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data)]).filter(Boolean).map((x) => x.replace(/[↑↓✓]/g, "").trim()));
+    for (const x of seen) all.add(x);
+    return seen;
+  };
+  for (const [, to, text] of section.matchAll(/href="demo\/(#\/[^"]+)">([\s\S]*?)<\/a>/g)) {
+    await go(pg, to);
+    await pg.clock.runFor(1500);
+    const seen = await look();
+    for (const x of named(text)) assert.ok(seen.includes(x), `${to} has no ${x}`);
+    if (/tab=|view=/.test(to)) assert.deepEqual(named(text), [(await pg.locator(".tabs [aria-current]").first().innerText()).trim()]);
+    if (to === "#/agents?job=patch&sort=-success") {
+      await pg.locator("th button", { hasText: "Last success" }).first().click();
+      await look();
+    }
+  }
+  await pg.keyboard.press("/");
+  await pg.fill("#pal-q", "run patch");
+  await pg.clock.runFor(1500);
+  assert.match(await pg.innerText("#pal-r"), /Run patch/i);
+  const names = new Set(named(section)), js = fs.readFileSync(path.join(site, "demo", "page.js"), "utf8"), rare = ["more than 30 days ago", "may have it", "rebooted since"]; // which none of the demo's machines has
+  assert.ok(names.size > 20, [...names].join());
+  assert.deepEqual([...names].filter((x) => !all.has(x)), rare);
+  for (const x of rare) assert.match(js, new RegExp(`["\`] ?${x}`));
+  await pg.done();
+});
+
+test("a press lands where it was aimed at after a group was chosen or typed for a schedule", async () => {
+  const pg = await open("#/new-schedule"), press = async (l) => { const b = await l.boundingBox(); await pg.mouse.click(b.x + b.width / 2, b.y + b.height / 2); };
+  const monday = pg.locator("#e-days label", { hasText: "Mon" }), add = pg.locator("#e-add"), list = pg.locator("#e-sug"), stops = pg.locator("#e-stop");
+  await pg.setViewportSize({ width: 1280, height: 1600 }); // at the end of a scrolled page nothing jumps
+  await press(add);
+  await list.waitFor();
+  await press(list.locator("[role=option]", { hasText: "group, 2 agents" }).first());
+  assert.ok(await list.isHidden(), "the list is still open");
+  assert.equal(await monday.locator("input").isChecked(), true);
+  await press(monday);
+  assert.equal(await monday.locator("input").isChecked(), false);
+  await add.fill("app"); // and nothing is chosen
+  assert.ok(await list.isVisible());
+  const was = await stops.isChecked();
+  await press(stops);
+  assert.equal(await stops.isChecked(), !was);
+  assert.ok(await list.isHidden());
+  await press(add);
+  await add.press("Enter");
+  assert.ok(await list.isHidden());
+  await press(add); // it has the focus still
+  assert.ok(await list.isVisible());
+  await pg.done();
+});
+
 test("the guide's steps make a schedule on the page", async () => {
   const guide = fs.readFileSync(path.join(site, "index.html"), "utf8"), steps = /id="new-schedule"[\s\S]*?<\/ol>/.exec(guide)[0];
   const pg = await open("#/schedules");
@@ -2163,7 +2218,6 @@ test("the guide's steps make a schedule on the page", async () => {
   await pg.selectOption("#e-job", "patch");
   await pg.fill("#e-add", "ldap");
   await pg.locator("#e-sug [role=option]", { hasText: "group, 2 agents" }).click();
-  await pg.click("#e-all");
   await pg.getByLabel("In a time window").check();
   await pg.fill("#e-from", "01:00");
   await pg.fill("#e-to", "05:00");

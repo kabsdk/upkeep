@@ -1374,7 +1374,7 @@ function boardH(M, N, mini) {
     } else if (c === "on" && !key) {
       more = m.last_out ? ["last had the lease ", agoH(m.last_out)] : null;
     }
-    if (key && m.status !== "running") more = [more, more ? ", " : "", m.said_at ? "held the lease when it last said" : "holds the lease"];
+    if (key && m.status !== "running") more = [more, more ? ", " : "", m.said_at ? "held the lease when it last said" : ["holds the lease", m.lease.since ? [" for ", forH(m.lease.since)] : null]];
     if (turn && c !== "bad") why = null; // the turn stands where the status would
     more = [more, unsaid(m, !!turn && c !== "bad")];
     return h("a", { class: `tl ${c} ${key ? "key" : ""}`.trim(), href: m.running ? runHref(m.name, m.running.run) : statusHref(m) || agentHref(m.name) }, nameH(m.name), h("span", { class: "w" }, word), h("p", { title: why }, more), key ? ic("key", "ky") : null);
@@ -2096,8 +2096,8 @@ PAGES.editor = {
       h("div", { class: "frm" }, h("form", { id: "e-f", novalidate: true },
         p.schedule ? null : field("Name", "e-name", h("input", { class: "f", id: "e-name", autocomplete: "off", spellcheck: "false", maxlength: 63, placeholder: "web-servers", value: ED.name })),
         field("Job", "e-job", h("select", { class: "f", id: "e-job" }, ED.job ? null : h("option", { value: "", selected: true, disabled: true }, "Choose a job"), jobs.map((j) => h("option", { selected: j === ED.job }, j)))),
-        set("Runs on, in this order", h("ol", { class: "tg", id: "e-tg" }), h("input", { class: "f", id: "e-add", autocomplete: "off", spellcheck: "false", placeholder: "Add a group or an agent", "aria-label": "Add a group or an agent", role: "combobox", "aria-expanded": "false", "aria-autocomplete": "list", "aria-controls": "e-sug" }),
-          h("div", { class: "sug", id: "e-sug", role: "listbox", "aria-label": "Groups and agents", tabindex: "-1", hidden: true })),
+        set("Runs on, in this order", h("ol", { class: "tg", id: "e-tg" }), h("div", { class: "add" }, h("input", { class: "f", id: "e-add", autocomplete: "off", spellcheck: "false", placeholder: "Add a group or an agent", "aria-label": "Add a group or an agent", role: "combobox", "aria-expanded": "false", "aria-autocomplete": "list", "aria-controls": "e-sug" }),
+          h("div", { class: "sug", id: "e-sug", role: "listbox", "aria-label": "Groups and agents", tabindex: "-1", hidden: true }))),
         set("Days", h("div", { class: "days", id: "e-days" }, WEEK.map((d) => h("label", {}, h("input", { type: "checkbox", value: d, checked: ED.days.includes(d) }), h("span", {}, cap(d)))), h("button", { class: "btn sm", type: "button", id: "e-all", "data-act": "everyday" }, "Every day"))),
         set("Time", h("div", { class: "tm" }, pick("", "At an exact time"), pick("1", "In a time window")),
           h("div", { class: "tm tw2" }, text("e-from", "Start, as HH:MM", ED.from, 5), h("span", { id: "e-tow" }, "to ", text("e-to", "End, as HH:MM", ED.to, 5))), h("p", { class: "mu", id: "e-tx" })),
@@ -2130,7 +2130,7 @@ PAGES.editor = {
       t.value = ED[t.id.slice(2)] = `${m[1].padStart(2, "0")}:${m[2] || "00"}`;
       edChanged();
     });
-    add.addEventListener("focus", () => sugShow(true));
+    for (const x of ["focus", "click"]) add.addEventListener(x, () => sugShow(true)); // it has the focus already after a choice
     add.addEventListener("keydown", (e) => {
       const L = [...box.querySelectorAll("[data-t]")], d = { ArrowDown: 1, ArrowUp: -1 }[e.key];
       if (e.key === "Enter") {
@@ -2149,7 +2149,7 @@ PAGES.editor = {
       ED.targets.push(x.dataset.t);
       add.value = "";
       edChanged();
-      sugShow(true);
+      sugShow(false);
     });
     edTry();
   },

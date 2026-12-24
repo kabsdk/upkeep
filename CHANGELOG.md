@@ -81,6 +81,9 @@ Between the first step and the last, nothing alerts about a machine that is bloc
   reported it and how long ago, and *not reported since* if a later run of that job passed without it. `/facts` has that in `from`.
 - **One fact goes back run by run:** its key on a job's tab *Facts* leads to the value in each run, with those marked where it changed. `/agents/A/jobs/J/facts/KEY` gives them. The facts of an old run say that a later one
   reported newer facts.
+- **No press is lost any more after a group or an agent was chosen for a schedule.** The list of them lies over the form now, and closes after a choice. It pushed the form down before, so the next press
+  could miss, and leave the days or the time as they were.
+- **A blocked member's tile says for how long it has had the lease.**
 - **The guide goes through every view of the page,** each with a link that opens it in the demo, and says who may do what. It makes a schedule step by step, and has two nights of it by the
   clock, one of which fails. *Metrics and alerts* goes as far as an alert that you see fire, and *The API by example* has the answers of a real server.
 - **The guide's chapter *Writing jobs* is new.** A job grows from one step to a check, the lease, a reboot and a step back. Tables say what each exit code does at each place, how a check is

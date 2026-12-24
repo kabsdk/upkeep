@@ -39,8 +39,10 @@ func TestExampleConfigHasNoKnownToken(t *testing.T) {
 	}
 }
 
-// Every user of a machine can read the arguments of its processes, so no example puts a token in one.
-func TestGuideKeepsTokensOffTheCommandLine(t *testing.T) {
+// Every user of a machine can read the arguments of its processes, so no example puts a token in one. And none gives it to whoever answers.
+func TestGuideKeepsTokensToItself(t *testing.T) {
+	anyServer := regexp.MustCompile(`(?m)^.*\bcurl\b.*\s(-[A-Za-z]*k[A-Za-z]*\b|--insecure).*$`)
+	noCRL := regexp.MustCompile(`(?m)^.*--cacert [~\w].*$`)
 	inArgument := regexp.MustCompile(`(?m)^.*\bcurl\b.*Authorization: Bearer .*$`)
 	for _, name := range []string{"website/index.html", "docs/architecture.md", "README.md"} {
 		text, err := os.ReadFile("../../" + name)
@@ -49,6 +51,14 @@ func TestGuideKeepsTokensOffTheCommandLine(t *testing.T) {
 		}
 		for _, line := range inArgument.FindAllString(strings.ReplaceAll(string(text), "\\\n", " "), -1) {
 			t.Errorf("%s has the token in curl's arguments: %s", name, line)
+		}
+		for _, line := range anyServer.FindAllString(string(text), -1) {
+			t.Errorf("%s has curl take any certificate: %s", name, line)
+		}
+		for _, line := range noCRL.FindAllString(string(text), -1) {
+			if !strings.Contains(line, "--crlfile") {
+				t.Errorf("%s has curl send a token to a server whose certificate is revoked: %s", name, line)
+			}
 		}
 	}
 }

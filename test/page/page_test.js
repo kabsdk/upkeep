@@ -109,6 +109,7 @@ test("a tile says who holds the lease, and whose turn is skipped", () => {
   const tile = (more, runs = []) => { P.setD({ ...known, agents: [{ ...a, last_out: t, ...more }] }); return has(P.nowCard({ name: "lb", members: [a.name] }, runs), "tl")[0].text; };
   assert.match(tile({}), /^a\.example\.comOnlinelast had the lease /);
   assert.equal(tile({ lease: { held: true, run: "lease-1" } }), "a.example.comOnlineholds the lease"); // one that root took for work by hand
+  assert.match(tile({ status: "blocked", blocked: [{ run: "patch-1", why: "it failed" }], lease: { held: true, run: "patch-1", since: Date.now() - 2 * 3600e3 } }), /, holds the lease for 2h 00m$/);
   assert.equal(tile({}, [r]), "a.example.comWaiting for its turnin schedule lb-nightly #7");
   assert.equal(tile({ status: "paused", paused: { by: "ann" } }, [r]), "a.example.comWill be skipped: it is pausedin schedule lb-nightly #7");
 });
