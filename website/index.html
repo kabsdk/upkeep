@@ -1020,11 +1020,13 @@ echo "summary=$pending updates pending" &gt;&gt;"$UPKEEP_FACTS"</code></pre>
       <tr><td><code>updates.pending!=0</code></td><td>Any other value, of the agents that report the fact.</td></tr>
       <tr><td><code>!updates.pending</code></td><td>The agents on which no job reports it, or none does any more. If no agent ever reported it, none is found.</td></tr>
       <tr><td><code>updates.pending</code></td><td>Every value. Without <code>=</code>, <code>&gt;</code> and the like, a text is found anywhere in a key or a value, such as <code>Alma</code>.</td></tr>
+      <tr><td><code>find-updates:updates.pending=0</code></td><td>Only what the job <code>find-updates</code> reported, as another job may report the same key. The job goes before each of the forms above, but after a <code>!</code>.</td></tr>
     </table>
     <p>Each agent that is found shows the facts that matched, with the run that reported them and how long ago. If two of its jobs report the key, it shows those of both that match, and what the other one
-      said later. With a job chosen above the list, only that one's facts count.
-      What you type is split at spaces, and each word is looked for by itself. So <code>os=AlmaLinux</code> finds every
+      said later. With a job chosen above the list, only that one's facts count.</p>
+    <p>What you type is split at spaces, and each word is looked for by itself. So <code>os=AlmaLinux</code> finds every
       version, and <code>os=AlmaLinux 10</code> also finds an agent with AlmaLinux 9.5 and 10 updates. <code>version 0.1.0</code> finds the agents of that version of Upkeep.</p>
+    <p><code>upkeepctl facts</code> lists the latest facts of all agents, or of the one that you name, and with <code>--job find-updates</code> those of that job.</p>
     <p class="warn"><b>Write every key in every run,</b> 0 included. A later run that passes and says nothing of a key doesn't delete it: the old value stays, as <em>Not reported since</em>, and is
       still found.</p>
     <p><b>Names come first.</b> Facts are looked at only when no agent matches by name, group or status. So <code>reboot</code> finds the agents with a reboot pending, and
@@ -1281,7 +1283,7 @@ patch #2 the closing check passed, so the agent takes every job again</code></pr
       starts nothing until <code>patch</code> has succeeded on <code>ldap01</code>. This starts it now, whatever the schedule's window, and may reboot the machine:</p>
 <pre><code>$ upkeepctl schedules
 revision 1, times in UTC
-ldap-nightly         patch          every day  in 01:00-05:00   blocked since run #7 (ldap01.infra.example.com: …
+ldap-nightly         patch          every day  in 01:00-05:00   blocked since schedule ldap-nightly #7 (ldap01.infra.example.com: …
 …
 $ upkeepctl run ldap01.infra.example.com patch --reason "ldap01 is repaired"
 …
@@ -1462,7 +1464,8 @@ lease #4 the lease is over, and another member can have it</code></pre>
       <a href="demo/#/schedules/lb-ldap">A schedule's page</a> has how its last runs went on each agent, and each leads to the agent's run, or to why it had none. The number above them opens <a href="demo/#/schedules/apps/runs/11">that night</a>: who had which turn, how long each step took, and a log of it all. While it goes on, you can stop it
       there. <em>Run now…</em> says first on which agents it would run, and why not on the others. <a href="#pause-until">Pauses, freezes and single starts</a> are below.</p>
     <p><b><a href="demo/#/activity">Activity</a></b> has what happened on all agents, and who did it, with the reason that they gave. Choose <a href="demo/#/activity?kind=person"><em>People</em></a>, <em>Runs</em>, <em>Connections</em> or <em>Alerts</em>, and a
-      result, or type a person, a job or a text. <em>Up to</em> takes you back to a day.</p>
+      result, or type a person, a job or a text. <em>Up to</em> takes you back to a day. A schedule's run is one line there, which leads to its agents' runs: those that passed have none of their own, but what you type finds them all
+      the same.</p>
     <p><b><a href="demo/#/server">The Upkeep server</a></b>, behind <em>Server up</em> at the bottom left, has its certificates and its time zone, and how many agents have which version, so that after an upgrade nobody is left
       out.</p>
     <p><b>The search</b> opens with <code>/</code> on every page. It finds agents, jobs, groups, schedules and the latest runs by their names, any run by its number, such as <code>#10</code>, and agents by a
@@ -2174,6 +2177,7 @@ ALERTS{alertname="UpkeepAgentStopped", …, instance="app01.infra.example.com:91
     <p>The Upkeep server keeps the output of every job for a year, and each job's last run, last success and last change for longer. Upkeep can't know whether a
       script prints a password, so let scripts read secrets from a file and never print them.</p>
     <p>It also keeps each agent's config, and the older ones for as long as it has a run that began with them, or for a year, at most 200 of each agent. So a secret that was once in the file stays readable there after you take it out: replace the secret.</p>
+    <p>What <em>Activity</em> has is kept for a year too, and of one agent at most its last 5,000 connections, and as many of what people did to it. If there were more, <em>Activity</em> says since when it has them all.</p>
     <p>Of one agent, the server keeps 512 MiB a day. With the default of <code>runs.max_output</code>, that is enough for a run in each hour that writes all it may. After that, the server keeps only
       how the agent's runs end, until the day is over. The run says so in place of its output, and Activity names the agent. Look at that agent then:
       a script may be stuck in a loop, or somebody else may be in control of it.</p>
@@ -2649,7 +2653,7 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
       <tr><td><code>GET /agents/A/facts</code>, <code>/facts</code></td><td>The latest facts of one agent's jobs, or of all agents', with the run that reported each, when, and <code>old</code> if a later run of the job passed without it</td></tr>
       <tr><td><code>GET /agents/A/jobs/JOB/facts/KEY</code></td><td>One fact, in each run of the job that reported it</td></tr>
       <tr><td><code>GET /agents/A/runs</code>, <code>/runs</code></td><td>The runs of one agent, also with <code>?job=NAME</code>, or of all; both also with <code>?number=55</code></td></tr>
-      <tr><td><code>GET /agents/A/runs/RUN</code></td><td>One run, with the runs of its job right before and after it</td></tr>
+      <tr><td><code>GET /agents/A/runs/RUN</code></td><td>One run, with the runs of its job right before and after it, and the number of the schedule's run that it was in</td></tr>
       <tr><td><code>GET /agents/A/runs/RUN/messages</code></td><td>A run's output, one JSON object a line. <code>?follow=1</code> goes on until the run ends, <code>?from=N</code> starts at message N, and <code>?last=N</code> gives only the last N</td></tr>
       <tr><td><code>GET /agents/A/runs/RUN/facts</code></td><td>What it reported, before the change and after</td></tr>
       <tr><td><code>GET /agents/A/runs/RUN/config</code></td><td>The config that it began with, and the one that the agent has <code>now</code>. If it ended and didn't pass, also that of the last run before it that <code>passed</code></td></tr>
@@ -2659,7 +2663,7 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
       <tr><td><code>GET /schedules/S/first?from=TIME</code></td><td>The schedule's first start from a time on, such as <code>2026-12-30+08:00</code>, as at the end of a pause</td></tr>
       <tr><td><code>GET /time?at=TIME</code></td><td>Which time that is, by the server's clock, in Unix milliseconds. It has to be to come</td></tr>
       <tr><td><code>GET /schedules/S/runs</code>, <code>/schedules/S/runs/N</code></td><td>A schedule's runs, or one with each agent's turn</td></tr>
-      <tr><td><code>GET /activity</code></td><td>What happened: runs, connections, alerts, and what people did</td></tr>
+      <tr><td><code>GET /activity</code></td><td>What happened: runs, connections, alerts, and what people did. A run that passed in a schedule's run is under that one, and left out here unless you add <code>?all_runs=1</code></td></tr>
       <tr><td><code>GET /find?q=TEXT</code></td><td>The latest runs with that text in their output</td></tr>
       <tr><td><code>POST /schedules/check</code></td><td>What a change of the schedules would do, without making it</td></tr>
     </table></div>
