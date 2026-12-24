@@ -913,7 +913,7 @@ test("the empty search shows what one can look for, and each finds something", a
   assert.deepEqual((await titles()).map((x) => x.toLowerCase()), ["needs attention", "running now", "what you can look for"]);
   assert.match(await pg.innerText("#pal .keys"), /^↑\s*↓\s*to choose, Enter to open, Esc to close$/);
   const all = await tries.allInnerTexts();
-  assert.equal(all.length, 4, all.join("\n"));
+  assert.equal(all.length, 5, all.join("\n"));
   for (const [i, x] of all.entries()) {
     const typed = x.split("\n")[0].trim();
     if (i % 2) await tries.nth(i).click();
