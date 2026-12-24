@@ -58,7 +58,7 @@ func TestPauseSkipAndRunAt(t *testing.T) {
 		{"agent pause a.example.com --until 2000-01-01_09:00", next, 0, `agents/a.example.com/pause {"reason":"x","until":"2000-01-01 09:00"}`,
 			"the schedules skip a.example.com until 2000-01-01 09:00 by the server's clock, or until somebody resumes it before; a run that goes on finishes\n"},
 		{"schedule skip n", next, 0, `schedules/n/skip {"reason":"x","start":946692000000}`, "schedule n skips its start on Sat 2000-01-01 03:00, and starts next on Sun 2000-01-02 03:00\n"},
-		{"schedule skip n --undo", skipped, 0, `schedules/n/skip/undo {"reason":"x","start":946692000000}`, "schedule n starts on Sat 2000-01-01 03:00 after all\n"},
+		{"schedule skip n --undo", skipped, 0, `schedules/n/skip/undo {"reason":"x","start":946692000000}`, "schedule n doesn't skip its start on Sat 2000-01-01 03:00 any more\n"},
 		{"schedule skip n --undo", next, 1, "", "upkeepctl: schedule n skips no start\n"},
 		{"schedule skip m", next, 1, "", "upkeepctl: there is no schedule m\n"},
 		{"schedule run n", next, 0, `schedules/n/run {"reason":"x"}`, "schedule n #5 started; upkeepctl schedule runs n shows it\n"},

@@ -981,14 +981,18 @@ function left(failed, was, sc) {
 }
 
 // save replaces the schedules, for whoever by names, and says what changed, or what is wrong with them.
+const otherTimes = (was, sc) => was.at !== sc.at || was.window !== sc.window || daysOf(was) !== daysOf(sc);
+// What a change does, also to a start that somebody had a schedule skip and that it doesn't have any more.
+const changed = (old, list) => [...changes(old, list), ...list.filter((sc) => { const was = old.find((s) => s.name === sc.name); return was && otherTimes(was, sc) && unskips(stateOf(sc.name), sc); })
+  .map((sc) => { const x = stateOf(sc.name).skipped; return `changed ${sc.name}: skips no start any more, as it has none on ${when(x.start)} now, which ${x.by} had it skip`; })];
 function save(by, reason, given) {
-  const { problems, list } = checked(given), old = doc.schedules, what = problems.length ? [] : changes(old, list);
+  const { problems, list } = checked(given), old = doc.schedules, what = problems.length ? [] : changed(old, list);
   if (!what.length) return { what, problems };
   doc = { revision: doc.revision + 1, schedules: list };
   CHANGES.unshift({ revision: doc.revision, at: now(), by, reason, what });
   for (const sc of list) {
     const was = old.find((s) => s.name === sc.name), st = stateOf(sc.name);
-    if (!was || was.at !== sc.at || was.window !== sc.window || daysOf(was) !== daysOf(sc)) {
+    if (!was || otherTimes(was, sc)) {
       st.next = nextStart(sc, now());
       if (unskips(st, sc)) st.skipped = undefined;
     }
@@ -1036,7 +1040,7 @@ function spans(turns, sc) {
 function trial(given, name) {
   const { problems, list } = checked(given), sc = list.find((s) => s.name === name), was = doc.schedules.find((s) => s.name === name), st = STATES[name] || {}, { blocked, paused, skipped } = st, next = [];
   if (problems.length) return { what: [], problems, warnings: [] };
-  const what = changes(doc.schedules, list), all = warnings(list);
+  const what = changed(doc.schedules, list), all = warnings(list);
   if (!sc) return { what, warnings: name ? [] : all.map((w) => `schedule ${w.of}: ${w.text}`) };
   for (let t = nextStart(sc, now()); next.length < 4; t = nextStart(sc, t)) if (!(paused?.until && covers(paused, t)) && !skips(st, t)) next.push(t);
   const { usually, at_most, last } = takes(sc);
@@ -1056,10 +1060,10 @@ function nextStart(sc, after) {
   }
 }
 // A pause is for the starts before its end, whenever they are looked at. A schedule may skip one start, and have one that a person asked for at
-// a time of their own, which a pause or a block that came later stops.
+// a time of their own, which a pause or a failure stops that they didn't know of: knew has what they did.
 const covers = (p, t) => !!p && (!p.until || t < p.until), skips = (st, t) => st.skipped?.start === t;
 const unskips = (st, sc) => st.skipped?.start > now() && nextStart(sc, st.skipped.start - 1) !== st.skipped.start;
-const stopsOnce = ({ once: o, paused: p, blocked: b }) => (!o ? undefined : p?.at > o.at && covers(p, o.start) ? "paused" : b?.at > o.at ? "blocked" : undefined);
+const stopsOnce = ({ once: o, knew, paused: p, blocked: b }) => (!o ? undefined : p && p.at !== knew.paused && covers(p, o.start) ? "paused" : b?.failed.some((f) => !knew.failed.includes(f.agent + " " + f.run)) ? "blocked" : undefined);
 // The first start from then on that isn't skipped, and the next one that it makes as things are now.
 const firstOf = (sc, from) => { const t = nextStart(sc, from - 1); return skips(stateOf(sc.name), t) ? nextStart(sc, t) : t; };
 const will = (sc) => { const st = stateOf(sc.name), { paused: p, next } = st; return p?.until && covers(p, next) ? firstOf(sc, p.until) : skips(st, next) ? nextStart(sc, next) : next; };
@@ -1086,12 +1090,14 @@ function due() {
   for (const sc of doc.schedules) {
     const st = stateOf(sc.name), start = st.next, going = GOING[sc.name]?.run.n;
     if (start <= now()) {
-      const late = now() - start >= (sc.window ? open(sc) : MIN + 1), paused = covers(st.paused, start), off = paused ? "it is paused" : st.blocked ? "it is blocked" : late ? LATE : going ? `its run #${going} still goes on` : "";
+      const late = now() - start >= (sc.window ? open(sc) : MIN + 1), off = st.blocked ? "it is blocked" : late ? LATE : going ? `its run #${going} still goes on` : "";
       st.next = nextStart(sc, now());
-      if (!paused && skips(st, start)) ; // as a person said
+      if (covers(st.paused, start) || skips(st, start)) ; // as a person said
       else if (!off) begin(sc, start);
-      else st.missed = { start, why: off };
-      if (off && !paused && !st.blocked && !skips(st, start)) didnt(sc, start, `didn't start: ${off}`);
+      else {
+        st.missed = { start, why: off };
+        if (!st.blocked) didnt(sc, start, `didn't start: ${off}`);
+      }
     }
     ends(st, "had paused the schedule until now", { schedule: sc.name });
     if (!(st.once?.start <= now())) continue;
@@ -1394,10 +1400,10 @@ function coming() {
   const goes = Object.values(GOING).map(({ run }) => ({ schedule: run.schedule, at: run.started, run: run.n, job: run.settings.job, on: run.agents.filter((t) => !t.ended).map((t) => AGENTS.get(t.agent)), usually: takes(run.settings).usually || 0 }));
   for (const sc of doc.schedules) {
     const st = stateOf(sc.name), { usually, at_most, last } = takes(sc), agents = (on[sc.name] = agentsOf(sc)), { once } = st;
-    if (once?.start < now() + 7 * DAY) all.push({ schedule: sc.name, job: sc.job, at: once.start, agents: agents.length, usually: usually || undefined, off: stopsOnce(st), by: once.by });
     for (let t = nextStart(sc, (st.next || now() + 1) - 1); t < now() + 7 * DAY; t = nextStart(sc, t)) {
       all.push({ schedule: sc.name, job: sc.job, at: t, until: sc.window && t + open(sc), agents: agents.length, usually: usually || undefined, off: covers(st.paused, t) ? "paused" : st.blocked ? "blocked" : skips(st, t) ? "skipped" : undefined, ...(sc.window && last >= open(sc) ? { late: true, most: at_most } : {}) });
     }
+    if (once?.start < now() + 7 * DAY) all.push({ schedule: sc.name, job: sc.job, at: once.start, agents: agents.length, usually: usually || undefined, off: stopsOnce(st), by: once.by }); // of two at the same time its own is made
   }
   all.sort((a, b) => a.at - b.at);
   all.forEach((c, i) => {
@@ -1433,7 +1439,7 @@ const argvs = (list) => list.map((c) => c.join(" "));
 function nextOf(a) {
   const next = [], lease = (job) => a.jobs[job]?.some((s) => s.lease) || undefined;
   for (const sc of doc.schedules) {
-    const st = stateOf(sc.name), run = GOING[sc.name]?.run, waits = !held(a) && run?.agents.some((t) => t.agent === a.name && t.state === "waiting") ? run.n : undefined;
+    const st = stateOf(sc.name), run = GOING[sc.name]?.run, waits = !(a.quarantined || (a.paused && !a.paused.until)) && run?.agents.some((t) => t.agent === a.name && t.state === "waiting") ? run.n : undefined;
     const mine = agentsOf(sc).includes(a), other = waits && (!mine || run.settings.job !== sc.job); // it keeps the job and the agents that it began with
     const p = a.paused, is = a.quarantined ? "quarantined" : p && !p.until ? "paused" : "", own = is ? "agent " + is : st.blocked ? "blocked" : st.paused && !st.paused.until ? "paused" : undefined;
     const start = own ? Infinity : covers(p, will(sc)) ? firstOf(sc, p.until) : will(sc), once = st.once && !is && !stopsOnce(st) && !covers(p, st.once.start) ? st.once.start : Infinity;
@@ -1669,6 +1675,7 @@ const DOES = {
     if (start) {
       if (st.once) throw conflict(`${st.once.by} asked for a run of it on ${when(st.once.start)} already: ${st.once.reason}. It takes one at a time; take that back first`);
       st.once = { at: now(), by: YOU, reason, start };
+      st.knew = { paused: st.paused?.at, failed: (st.blocked?.failed || []).map((f) => f.agent + " " + f.run) };
       note({ kind: "person", text: "asked for a run of the schedule on " + when(start), ...said });
       wait();
       return [202, { start }];

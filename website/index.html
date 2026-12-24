@@ -1532,7 +1532,7 @@ lease #4 the lease is over, and another member can have it</code></pre>
       <li><b>A pause that ends makes nothing up.</b> The first start is the one at its end or after it. A schedule that a failure has blocked stays blocked.</li>
       <li><b>A run at a time of your own starts outside the days and the window,</b> and also while the schedule is paused or blocked, as <em>Run now…</em> does. But it isn't made if somebody
         pauses the schedule or a failure blocks it after you asked, if a run of the schedule still goes on, or if the server is down then. <em>Activity</em> says so.</li>
-      <li><b>An agent's pause</b> can have an end too: from then on the schedules have it again.</li>
+      <li><b>An agent's pause</b> can have an end too: from then on the schedules have it again, also one whose run began before that and has its turn later.</li>
     </ul>
     <p>When the job fails on an agent, the schedule stops: the agents that are left are skipped, and the schedule is
       blocked until the job has succeeded there, or until somebody resumes it anyway: <a href="#states">Results</a> has all
@@ -1637,8 +1637,8 @@ revision 8:
       on the same agent, which refuses the later start, or in the same group, where the later one is deferred while another member has the lease.
       <b>May be too long</b>: the last agents may not get their turn before the window closes. <b>May be missed</b>: the schedule's own last run may still go on.
       Nothing of that is made up later, so move one of the two.</p>
-    <p><b>One run of a schedule goes on at a time.</b> A start that was missed, because the server was down, the schedule paused or blocked, or its last run
-      still going on, isn't made up, and <code>upkeepctl schedules</code> shows the last one with why.</p>
+    <p><b>One run of a schedule goes on at a time.</b> A start that was missed, because the server was down, the schedule blocked, or its last run
+      still going on, isn't made up, and <code>upkeepctl schedules</code> shows the last one with why. A start in a pause isn't made up either, and doesn't count as missed.</p>
     <p><b>An agent is skipped</b> if it isn't connected at its turn, if somebody paused it, or if its turn comes after the window closes.</p>
     <p><b>An agent is lost,</b> which counts as a failure, if it is away for longer than its <code>boot_timeout</code> while its job runs: the server can't tell a reboot
       that didn't come back from a cut network. A run whose agent never says that its job has ended can be stopped. Then <code>stop-waiting</code> has the server
@@ -2020,10 +2020,11 @@ $ sudo upkeep-server restore /var/backups/upkeep.db</code></pre>
         somebody else may have its keys, <a href="#revoke">revoke its certificates</a> and <a href="#server-crl">give the server the new CRL</a> before you start it, which
         works while it is stopped. That is a file, and a restore doesn't change it.</li>
       <li><b>Start the server:</b> <code>sudo systemctl start upkeep-server</code>.</li>
-      <li><b>Look at each schedule, and resume it,</b> on the page or with <code>upkeepctl schedule resume NAME --reason TEXT</code>. Every one is
-        paused, also one whose pause had an end. Its reason says if a failure had blocked it. A run that somebody asked for at a time of their own isn't made, and <code>restore</code> names it. Changes of the schedules after the copy are lost: do them again first. The
+      <li><b>Do the changes of the schedules again</b> that were made after the copy, as they are lost. The
         server's journal has them, if the machine still has it: <code>journalctl -u upkeep-server --since</code> the time of the copy,
         which <code>restore</code> says by the last run in it.</li>
+      <li><b>Look at each schedule, and resume it,</b> on the page or with <code>upkeepctl schedule resume NAME --reason TEXT</code>. Every one is
+        paused, also one whose pause had an end. Its reason says if a failure had blocked it. A start that somebody had it skip is still skipped, but no run at a time of somebody's own is made: <code>restore</code> names both.</li>
     </ol>
     <p>What else happened after the copy was made is gone from the server, though the agents keep their runs for 30 days. A run that was
       going on when it was made is sent again by its agent.</p>

@@ -414,10 +414,22 @@ func settle(fresh string, did *Restored, was decided, now time.Time) (err error)
 			ends = append(ends, fmt.Sprintf("Schedule %s was paused until %s. Now it stays paused until somebody resumes it.", sc.Name, onClock(s.Paused.Until)))
 			s.Paused = &Pause{Action: s.Paused.Action}
 		}
-		if s.Once != nil {
-			ends = append(ends, fmt.Sprintf("%s had asked for a run of schedule %s on %s. It isn't made: ask for it again if it is still to come.", s.Once.By, sc.Name, onClock(s.Once.Start)))
-			s.Once = nil
+		asked := []*Chosen{s.Once}
+		if before != nil {
+			if x := before.Skipped; x != nil && x.Start > now.UnixMilli() && (s.Skipped == nil || s.Skipped.Start != x.Start) {
+				s.Skipped = x
+				ends = append(ends, fmt.Sprintf("Schedule %s still skips its start on %s, as %s had it do after the copy was made.", sc.Name, onClock(x.Start), x.By))
+			}
+			if s.Once == nil || before.Once == nil || before.Once.Start != s.Once.Start {
+				asked = append(asked, before.Once)
+			}
 		}
+		for _, o := range asked {
+			if o != nil {
+				ends = append(ends, fmt.Sprintf("%s had asked for a run of schedule %s on %s. It isn't made: ask for it again if it is still to come.", o.By, sc.Name, onClock(o.Start)))
+			}
+		}
+		s.Once = nil
 		if err := st.SaveState(sc.Name, s); err != nil {
 			return err
 		}

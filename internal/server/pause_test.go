@@ -2,11 +2,14 @@ package server
 
 import (
 	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -64,6 +67,26 @@ func backupIn(window string) Schedule {
 	return Schedule{Name: "n", Job: "backup", Targets: []string{"c.example.com"}, Window: window}
 }
 
+func failedOnC(run string) *Block {
+	return &Block{At: 1, Run: 1, Failed: []Failure{{Agent: "c.example.com", Run: run, Why: "x"}}}
+}
+
+func (w *schedWorld) restart() {
+	w.t.Helper()
+	w.stop()
+	synctest.Wait()
+	*w = *newSched(w.t, w.f, w.st)
+	synctest.Wait()
+}
+
+// must is for what has to go well.
+func (w *schedWorld) must(err error) {
+	w.t.Helper()
+	if err != nil {
+		w.t.Fatal(err)
+	}
+}
+
 // A pause ends by itself at its end, and the schedule goes on with its first start from then on: a start at the end itself is made, and one
 // from before it isn't, though its window is still open.
 func TestPauseWithAnEnd(t *testing.T) {
@@ -86,7 +109,7 @@ func TestPauseWithAnEnd(t *testing.T) {
 					if down {
 						w.sleepTo("2000-01-01 01:00")
 						w.stop()
-						time.Sleep(time.UnixMilli(clockOn(t, x.until)).Add(10 * time.Minute).Sub(time.Now()))
+						time.Sleep(time.Until(time.UnixMilli(clockOn(t, x.until)).Add(10 * time.Minute)))
 						w = newSched(t, f, st)
 						synctest.Wait()
 					}
@@ -261,7 +284,7 @@ func TestRunAtAChosenTime(t *testing.T) {
 	}{
 		"nothing in the way": {},
 		"paused before":      {before: func(w *schedWorld) error { return w.s.pause("n", true, 0, "ann", "x") }},
-		"blocked before":     {before: func(w *schedWorld) error { w.s.state("n").Blocked = &Block{At: 1}; return nil }},
+		"blocked before":     {before: func(w *schedWorld) error { w.s.state("n").Blocked = failedOnC("backup-7"); return nil }},
 		"the schedule has other times": {after: func(w *schedWorld) error {
 			sc := backupIn("02:00-05:00")
 			sc.Days = []string{"mon", "tue"}
@@ -276,7 +299,7 @@ func TestRunAtAChosenTime(t *testing.T) {
 		}},
 		"paused after, until before it": {after: func(w *schedWorld) error { return w.s.pause("n", true, clockOn(w.t, "2000-01-01 22:00"), "bob", "x") }},
 		"paused after":                  {after: func(w *schedWorld) error { return w.s.pause("n", true, 0, "bob", "x") }, why: "it was paused after that"},
-		"blocked after":                 {after: func(w *schedWorld) error { w.s.state("n").Blocked = &Block{At: time.Now().UnixMilli()}; return nil }, why: "it was blocked after that"},
+		"blocked after":                 {after: func(w *schedWorld) error { w.s.state("n").Blocked = failedOnC("backup-7"); return nil }, why: "it was blocked after that"},
 		"a run goes on":                 {after: func(w *schedWorld) error { time.Sleep(time.Hour); _, err := w.s.runNow("n", "bob", "x"); return err }, why: "its run #1 still went on"},
 		"the server was down": {after: func(w *schedWorld) error {
 			w.stop()
@@ -537,8 +560,12 @@ func TestPauseSkipAndRunOnTheAPI(t *testing.T) {
 	if a := agent(); a.Paused == nil || a.Paused.Until != ms("2027-01-16 02:00") {
 		t.Errorf("%+v", a.Paused)
 	}
+	if next := pp.srv.endPauses(pp.clock()); next.UnixMilli() != ms("2027-01-16 02:00") {
+		t.Errorf("the next pause ends at %s", next)
+	}
 	pp.srv.held["b.example.com"] = Held{Paused: pp.srv.held["b.example.com"].Paused, Quarantined: &Action{By: "root"}}
 	pp.wait(24*time.Hour + 20*time.Minute)
+	post("/agents/b.example.com/resume", `{"reason":"x"}`, 409, "it isn't paused")
 	if a := agent(); a.Paused != nil { // though nobody has written it down yet
 		t.Errorf("after its end: %+v", a.Paused)
 	}
@@ -583,6 +610,9 @@ func TestAgentsPauseEndsInARun(t *testing.T) {
 		w.put("kabs", Schedule{Name: "n", Job: "backup", Targets: []string{"c.example.com", "a.example.com", "b.example.com"}, At: "02:00"})
 		time.Sleep(2 * time.Hour)
 		w.expect("n", 1, "c skipped, a running, b waiting")
+		if n := w.s.nextRuns()["b.example.com"]; len(n) != 1 || n[0].Waits != 1 || n[0].Off != "" { // it may still have its turn
+			t.Errorf("%+v", n)
+		}
 		time.Sleep(time.Hour)
 		f.end(t, "a.example.com", "backup-1", "succeeded")
 		w.expect("n", 1, "c skipped, a succeeded, b running")
@@ -610,6 +640,9 @@ func TestRestoreStartsNothingByAnEnd(t *testing.T) {
 			t.Fatal(err)
 		}
 		copied := copyMade(t, dir)
+		w.must(w.s.unplan("m", clockOn(t, "2000-01-02 01:00"), "eve", "x"))
+		w.must(w.s.plan("m", clockOn(t, "2000-01-02 03:00"), "eve", "x")) // the copy lacks what comes from here on
+		w.must(w.s.skip("n", clockOn(t, "2000-01-02 02:00"), "eve", "x"))
 		w.stop()
 		synctest.Wait()
 		db.Close()
@@ -618,7 +651,9 @@ func TestRestoreStartsNothingByAnEnd(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, want := range []string{"Schedule n was paused until " + onClock(clockOn(t, "2000-01-02 01:00")) + ". Now it stays paused until somebody resumes it.",
-			"bob had asked for a run of schedule m on " + onClock(clockOn(t, "2000-01-02 01:00")) + ". It isn't made: ask for it again if it is still to come."} {
+			"bob had asked for a run of schedule m on " + onClock(clockOn(t, "2000-01-02 01:00")) + ". It isn't made: ask for it again if it is still to come.",
+			"eve had asked for a run of schedule m on " + onClock(clockOn(t, "2000-01-02 03:00")) + ". It isn't made: ask for it again if it is still to come.",
+			"Schedule n still skips its start on " + onClock(clockOn(t, "2000-01-02 02:00")) + ", as eve had it do after the copy was made."} {
 			if !strings.Contains(strings.Join(did.Said, "\n"), want) {
 				t.Errorf("the restore doesn't say %q:\n%s", want, strings.Join(did.Said, "\n"))
 			}
@@ -628,6 +663,9 @@ func TestRestoreStartsNothingByAnEnd(t *testing.T) {
 		}
 		defer db.Close()
 		w = newSched(t, f, db)
+		if n, m := w.s.state("n").Skipped, w.s.state("m").Skipped; n == nil || n.By != "eve" || m == nil || m.By != "bob" {
+			t.Errorf("skipped: %+v, %+v", n, m)
+		}
 		time.Sleep(72 * time.Hour)
 		synctest.Wait()
 		if st := w.status("n"); len(f.asked) != 0 || st.Paused == nil || st.Paused.By != "ann" || st.Paused.Until != 0 || w.status("m").Once != nil {
@@ -636,4 +674,257 @@ func TestRestoreStartsNothingByAnEnd(t *testing.T) {
 		w.stop()
 		synctest.Wait()
 	})
+}
+
+// A start that somebody had the schedule not make isn't made later either, whatever comes after it: a server that restarts in its window makes
+// only one that nobody has dealt with.
+func TestNotMadeAfterARestart(t *testing.T) {
+	for name, do := range map[string]func(w *schedWorld){
+		"skipped, and then the next one": func(w *schedWorld) {
+			w.must(w.s.skip("n", clockOn(w.t, "2000-01-01 02:00"), "ann", "x"))
+			w.sleepTo("2000-01-01 02:10")
+			w.must(w.s.skip("n", clockOn(w.t, "2000-01-02 02:00"), "ann", "x"))
+		},
+		"paused, and then a chosen run is missed": func(w *schedWorld) {
+			w.must(w.s.pause("n", true, clockOn(w.t, "2000-01-01 02:30"), "ann", "x"))
+			w.sleepTo("2000-01-01 02:40")
+			w.must(w.s.plan("n", clockOn(w.t, "2000-01-01 02:50"), "ann", "x"))
+			w.must(w.s.pause("n", true, 0, "bob", "x"))
+			w.sleepTo("2000-01-01 02:55")
+			w.must(w.s.pause("n", false, 0, "bob", "x"))
+		},
+		"blocked, and then a chosen run is missed": func(w *schedWorld) {
+			w.s.state("n").Blocked = failedOnC("backup-7")
+			w.sleepTo("2000-01-01 02:40")
+			w.must(w.s.plan("n", clockOn(w.t, "2000-01-01 02:50"), "ann", "x"))
+			w.must(w.s.pause("n", true, 0, "bob", "x"))
+			w.sleepTo("2000-01-01 02:55")
+			w.must(w.s.pause("n", false, 0, "bob", "x"))
+			w.must(w.s.resumeAnyway("n", "bob", "x"))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newSched(t, newFleet(), NewMemoryStore())
+				w.put("kabs", backupIn("02:00-05:00"))
+				do(w)
+				w.sleepTo("2000-01-01 03:00")
+				w.restart()
+				if st := w.status("n"); st.Runs != 0 || len(w.f.asked) != 0 {
+					t.Errorf("%d runs, asked %v", st.Runs, w.f.asked)
+				}
+			})
+		})
+	}
+}
+
+// What a person kept from being made is no missed start and alerts nobody, also when the clock jumps over it; what the server was down for is
+// one, also right after a pause has ended.
+func TestWhatCountsAsMissed(t *testing.T) {
+	alerts := func(w *schedWorld) (all []string) {
+		entries, err := w.st.Entries(w.t.Context(), EntryQuery{Kinds: []string{actAlert}, Limit: 10})
+		w.must(err)
+		for _, e := range entries {
+			all = append(all, w.s.when(e.At)+" "+e.Text)
+		}
+		return all
+	}
+	for name, x := range map[string]struct {
+		do     func(w *schedWorld, skew *atomic.Int64)
+		missed string
+		alerts []string
+	}{
+		"paused": {do: func(w *schedWorld, _ *atomic.Int64) {
+			w.must(w.s.pause("n", true, clockOn(w.t, "2000-01-01 06:00"), "ann", "x"))
+			w.sleepTo("2000-01-01 07:00")
+		}},
+		"skipped, while it is blocked": {do: func(w *schedWorld, _ *atomic.Int64) {
+			w.must(w.s.skip("n", clockOn(w.t, "2000-01-01 02:00"), "ann", "x"))
+			w.s.state("n").Blocked = failedOnC("backup-7")
+			w.sleepTo("2000-01-01 07:00")
+		}},
+		"skipped, and the clock jumps over it and the next": {do: func(w *schedWorld, skew *atomic.Int64) {
+			w.must(w.s.skip("n", clockOn(w.t, "2000-01-01 02:00"), "ann", "x"))
+			skew.Store(int64(30 * time.Hour))
+			time.Sleep(time.Minute)
+		}, missed: "2000-01-02 02:00", alerts: []string{"2000-01-02 02:00 didn't start: the server was down or busy then, or its clock was set forward"}},
+		"down over a pause's end and the start after it": {do: func(w *schedWorld, _ *atomic.Int64) {
+			w.must(w.s.pause("n", true, clockOn(w.t, "2000-01-01 01:00"), "ann", "x"))
+			w.stop()
+			w.sleepTo("2000-01-01 07:00")
+			*w = *newSched(w.t, w.f, w.st)
+		}, missed: "2000-01-01 02:00", alerts: []string{"2000-01-01 02:00 didn't start: the server was down or busy then, or its clock was set forward"}},
+		"blocked": {do: func(w *schedWorld, _ *atomic.Int64) {
+			w.s.state("n").Blocked = failedOnC("backup-7")
+			w.sleepTo("2000-01-01 07:00")
+		}, missed: "2000-01-01 02:00"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var skew atomic.Int64
+				w := newClockSched(t, newFleet(), NewMemoryStore(), time.Now().UTC(), &skew)
+				w.put("kabs", backupIn("02:00-04:00"))
+				do := x.do
+				do(w, &skew)
+				synctest.Wait()
+				missed := ""
+				if m := w.status("n").Missed; m != nil {
+					missed = w.s.when(m.Start)
+				}
+				if got := alerts(w); missed != x.missed || !slices.Equal(got, x.alerts) {
+					t.Errorf("missed %s, not %s; alerts %q, not %q", missed, x.missed, got, x.alerts)
+				}
+			})
+		})
+	}
+}
+
+// noRoom can't write a run down while full is set.
+type noRoom struct {
+	Store
+	full  bool
+	tried int
+}
+
+func (f *noRoom) BeginRun(st *schedState, r *SchedRun) error {
+	if f.full {
+		f.tried++
+		return errors.New("the disk is full")
+	}
+	return f.Store.BeginRun(st, r)
+}
+
+// A chosen run that can't be written down is tried again for a minute, now and then, and the journal says it once. If the disk has room by
+// then it is made, and else the alert says why not.
+func TestChosenRunOnAFullDisk(t *testing.T) {
+	for _, room := range []bool{true, false} {
+		synctest.Test(t, func(t *testing.T) {
+			f := &noRoom{Store: NewMemoryStore()}
+			w := newSched(t, newFleet(), f)
+			w.put("kabs", backupIn("02:00-04:00"))
+			w.must(w.s.plan("n", clockOn(t, "2000-01-01 01:00"), "ann", "x"))
+			w.sleepTo("2000-01-01 00:59")
+			f.full = true
+			time.Sleep(90 * time.Second) // half a minute after its time
+			synctest.Wait()
+			if n := strings.Count(w.logs.String(), "schedule n doesn't start yet: its run can't be written down: the disk is full"); f.tried < 3 || f.tried > 4 || n != 1 || w.status("n").Once == nil {
+				t.Errorf("tried %d times, said %d times", f.tried, n)
+			}
+			f.full = !room
+			time.Sleep(time.Minute)
+			synctest.Wait()
+			if st := w.status("n"); room && (st.Runs != 1 || st.Missed != nil) || !room && (st.Runs != 0 || st.Missed == nil || st.Missed.Why != "its run can't be written down: the disk is full") || st.Once != nil {
+				t.Errorf("room %t: %+v, missed %+v", room, st, st.Missed)
+			}
+		})
+	}
+}
+
+// What came after somebody asked for a run stops it, also a failure on one more agent, and a pause with the clock set back in between. What
+// was there when they asked doesn't.
+func TestWhatStopsAChosenRun(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var skew atomic.Int64
+		w := newClockSched(t, newFleet(), NewMemoryStore(), time.Now().UTC(), &skew)
+		w.put("kabs", backupIn("20:00-21:00"))
+		w.s.state("n").Blocked = failedOnC("backup-7")
+		w.sleepTo("2000-01-01 10:00")
+		w.must(w.s.pause("n", true, 0, "bob", "x"))
+		w.must(w.s.plan("n", clockOn(t, "2000-01-01 11:00"), "ann", "x"))
+		off := func(want string) {
+			t.Helper()
+			if got := w.status("n").OnceOff; got != want {
+				t.Errorf("off as %q, not %q", got, want)
+			}
+		}
+		off("")
+		w.must(w.s.pause("n", false, 0, "bob", "x"))
+		off("")
+		skew.Store(-int64(10 * time.Minute))
+		w.must(w.s.pause("n", true, 0, "bob", "x"))
+		off("paused")
+		w.must(w.s.pause("n", false, 0, "bob", "x"))
+		off("")
+		w.s.mu.Lock()
+		w.s.block(&SchedRun{Schedule: "n", N: 3, Settings: backupIn("20:00-21:00")}, Failure{Agent: "a.example.com", Run: "backup-1", Why: "x"})
+		w.s.mu.Unlock()
+		off("blocked")
+		if st, err := json.Marshal(w.status("n").Once); err != nil || strings.Contains(string(st), "failed") {
+			t.Errorf("%s, %v", st, err)
+		}
+	})
+}
+
+// A change after which the schedule has no start any more at the time that somebody had it skip says so, before and after it is made, and in Activity
+// with both names. A schedule that is removed takes its skip along.
+func TestAChangeDropsASkip(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newSched(t, newFleet(), NewMemoryStore())
+		w.put("kabs", backupIn("02:00-04:00"))
+		skip := func() { t.Helper(); w.must(w.s.skip("n", clockOn(t, "2000-01-01 02:00"), "ann", "x")) }
+		skip()
+		want := []string{"changed n: window 02:00-04:00 → 03:00-04:00", "changed n: skips no start any more, as it has none on 2000-01-01 02:00 now, which ann had it skip"}
+		if got := w.s.try([]Schedule{backupIn("03:00-04:00")}, "").What; !slices.Equal(got, want) {
+			t.Errorf("%q", got)
+		}
+		doc, _ := w.s.status()
+		if _, what, _, err := w.s.put(doc.Revision, []Schedule{backupIn("03:00-04:00")}, "bob", "x"); err != nil || !slices.Equal(what, want) {
+			t.Errorf("%q, %v", what, err)
+		}
+		w.is("n", 0, "2000-01-01 03:00")
+		w.put("bob", backupIn("02:00-04:00"))
+		w.is("n", 0, "2000-01-01 02:00")
+		skip()
+		w.put("bob", backupIn("02:00-05:00")) // it still has that start
+		w.is("n", 0, "2000-01-02 02:00")
+		w.put("bob")
+		w.put("bob", backupIn("02:00-04:00"))
+		w.is("n", 0, "2000-01-01 02:00")
+	})
+}
+
+// A pause that ends leaves the skip of a start that is still to come, and what was skipped before the last run isn't shown any more.
+func TestSkipAfterAPause(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newSched(t, newFleet(), NewMemoryStore())
+		w.put("kabs", backupIn("02:00-04:00"))
+		w.must(w.s.skip("n", clockOn(t, "2000-01-01 02:00"), "ann", "x"))
+		w.must(w.s.pause("n", true, clockOn(t, "2000-01-01 01:00"), "ann", "x"))
+		w.sleepTo("2000-01-01 01:30")
+		if st := w.is("n", 0, "2000-01-02 02:00"); st.Paused != nil || st.Skipped == nil {
+			t.Errorf("%+v, %+v", st.Paused, st.Skipped)
+		}
+		w.sleepTo("2000-01-01 12:00")
+		if st := w.status("n"); st.Skipped == nil { // its last one
+			t.Error("the start that it skipped isn't shown")
+		}
+		if _, err := w.s.runNow("n", "ann", "x"); err != nil {
+			t.Fatal(err)
+		}
+		if st := w.status("n"); st.Skipped != nil {
+			t.Errorf("%+v", st.Skipped)
+		}
+	})
+}
+
+// Of a start of the schedule's own and a run that a person asked for at the same time, the first is made, and Coming up says so of the other. It has
+// chosen runs of its days alone.
+func TestComingChosenRuns(t *testing.T) {
+	pp := aheadOf(t, time.Date(2027, 1, 15, 1, 40, 0, 0, time.UTC), 60, "a.example.com")
+	pp.srv.held = map[string]Held{}
+	pp.scheduled(Schedule{Name: "n", Job: "patch", Targets: []string{"a.example.com"}, At: "02:00"}, Schedule{Name: "m", Job: "patch", Targets: []string{"a.example.com"}, At: "12:00"})
+	pp.srv.sched.mu.Lock()
+	for _, sc := range pp.srv.sched.doc.Schedules {
+		pp.srv.sched.next[sc.Name] = pp.srv.sched.after(sc, pp.clock())
+	}
+	pp.srv.sched.mu.Unlock()
+	for name, at := range map[string]string{"n": "2027-01-15 02:00", "m": "2027-01-22 01:41"} {
+		if err := pp.srv.sched.plan(name, clockOn(t, at), "ann", "x"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all := answerOf[ComingAnswer](pp, "/schedules/coming").Starts
+	if len(all) != 15 || all[0].By != "" || len(all[0].Overlaps) != 0 || all[1].By != "ann" || all[1].At != all[0].At || len(all[1].Overlaps) != 1 || all[1].Overlaps[0].Schedule != "n" {
+		t.Errorf("%d: %+v", len(all), all[:2])
+	}
 }

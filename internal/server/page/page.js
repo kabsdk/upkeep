@@ -1352,12 +1352,13 @@ function schedulesH(g, M) {
   const L = D.doc.map((sc) => ({ sc, st: stateOf(sc.name), skipped: skipsGroup(sc, g.name, M), on: M.filter((m) => isOn(sc, m)) })).filter((x) => x.skipped || x.on.length).sort((a, b) => soonest(a.st) - soonest(b.st) || 0);
   if (!L.length) return h("p", { class: "gs" }, `No schedule runs anything on ${g.name}.`);
   return h("div", { class: "gs" }, h("p", {}, `Schedules on ${g.name}`), L.map(({ sc, st, skipped, on }) => {
-    const out = on.filter(outOf);
-    return h("p", {}, schedA(sc.name), h("small", {}, sc.job, ", "), whenNext(st, { q: "?group=" + enc(g.name) }), skipped ? [" ", skipsH(sc)] : out.length && !st.going && !st.blocked && !st.paused ? h("small", {}, `, skips ${some(out.map((m) => `${host(m.name)} (${outOf(m)})`))}`) : null);
+    const out = on.filter((m) => outOf(m, st.next));
+    return h("p", {}, schedA(sc.name), h("small", {}, sc.job, ", "), whenNext(st, { q: "?group=" + enc(g.name) }), skipped ? [" ", skipsH(sc)] : out.length && !st.going && !st.blocked && !st.paused ? h("small", {}, `, skips ${some(out.map((m) => `${host(m.name)} (${outOf(m, st.next)})`))}`) : null);
   }));
 }
-const outOf = (a) => (a.quarantined ? "quarantined" : a.paused ? "paused" : "");
-const waitsT = (a) => (a && outOf(a) ? `Will be skipped: it is ${outOf(a)}` : "Waiting for its turn");
+// Why a run that begins at t skips the agent, or "".
+const outOf = (a, t) => (a.quarantined ? "quarantined" : a.paused && !(a.paused.until <= t) ? "paused" : "");
+const waitsT = (a) => (!a || !outOf(a) ? "Waiting for its turn" : a.paused?.until && !a.quarantined ? `Waiting for its turn, and skipped if that comes before ${at(a.paused.until)}` : `Will be skipped: it is ${outOf(a)}`);
 const skipsH = (sc) => h("a", { href: schedHref(sc.name) }, S("warn", "Skips this group", "as the server can't tell who is in it"));
 function boardH(M, N, mini) {
   return h("div", { class: `brd ${mini ? "mini" : ""} ${M.length > 4 ? "many" : ""}`.trim() }, M.map((m) => {
@@ -1619,7 +1620,7 @@ PAGES.schedule = {
     put($("x-d"), sc ? [h("span", {}, h("small", {}, "job "), sc.job), h("span", {}, whenH(sc)), h("span", {}, `${sc.at_once || 1} at a time${sc.wait ? `, ${sc.wait} between two` : ""}`), h("span", {}, st.going || st.blocked || st.paused ? null : h("small", {}, "next "), whenNext(st, { here: true }), abroad() && st.next && !st.going && !st.blocked && !st.paused ? h("small", {}, " your time") : null), st.going && st.next && !st.blocked && !st.paused ? h("span", {}, h("small", {}, "next "), at(soonest(st)), abroad() ? h("small", {}, " your time") : null) : null, sc.stop_on_failure === false ? h("small", {}, "continues if an agent fails") : null] : null);
     put($("x-acts"), sc ? [st.paused ? btn("Resume", "sresume", { s: sc.name }, barred()) : btn("Pause", "spause", { s: sc.name }, barred()),
       btn("Skip next…", "sskip", { s: sc.name }, barred() || skipWhy(st)),
-      btn("Run now…", "srun", { s: sc.name }, barred() || (st.going && `It is running now, as #${st.going}`)), linkBtn("Edit", schedHref(sc.name) + "/edit"), linkBtn("Duplicate", "#/new-schedule?of=" + enc(sc.name))] : null);
+      btn("Run now…", "srun", { s: sc.name }, barred()), linkBtn("Edit", schedHref(sc.name) + "/edit"), linkBtn("Duplicate", "#/new-schedule?of=" + enc(sc.name))] : null);
     put($("x-ban"),
       sc ? null : note("", h("b", {}, "Removed."), changes[0] ? ` ${at(changes[0].at)}, by ${changes[0].by}: ${changes[0].reason}` : ""),
       st.blocked ? noteWith(sc ? btn("Resume anyway…", "sanyway", { s: sc.name }, barred(), "sm") : null, "bad", h("b", {}, "Blocked"), " since " + at(st.blocked.at), h("ul", {}, st.blocked.failed.map((f) => h("li", {}, agentA(f.agent), ": ", f.why, f.run ? [". ", h("a", { href: runHref(f.agent, f.run) }, h("u", {}, "See the output"))] : null))),
@@ -1802,21 +1803,21 @@ const DO = {
   pause: (a) => {
     const x = agentOf(a), w = (x.next || []).find((n) => n.waits);
     return { title: `Pause ${host(a)}?`, ok: "Pause", path: agentDo(a, "pause"), said: "Paused", when: { ...UNTIL, says: async () => "Schedules include it again from then on." },
-      body: [h("p", {}, "Schedules skip it until then."), x.running ? h("p", {}, h("b", {}, `${runT(x.running.run)} is running on it now and finishes.`)) : w ? h("p", {}, h("b", {}, `${cap(srunT(w.schedule, w.waits))} is waiting to run it, and will skip it.`)) : null] };
+      body: [h("p", {}, "Schedules skip it until then."), x.running ? h("p", {}, h("b", {}, `${runT(x.running.run)} is running on it now and finishes.`)) : w ? h("p", {}, h("b", {}, `${cap(srunT(w.schedule, w.waits))} is waiting to run it, and skips it if its turn comes in the pause.`)) : null] };
   },
   resume: (a) => ({ title: `Resume ${host(a)}?`, ok: "Resume", path: agentDo(a, "resume"), said: "Resumed", body: h("p", {}, "Schedules include it again.") }),
   quarantine: (a) => ({ title: `Quarantine ${host(a)}?`, ok: "Quarantine", path: agentDo(a, "quarantine"), said: "Quarantined",
     body: [h("p", {}, "The server drops its connection and refuses it. If its key may be stolen, revoke its certificate too."), agentOf(a).group ? h("p", {}, `No member of group ${agentOf(a).group} can take the lease until it is back, as each asks all the others.`) : null] }),
   unquarantine: (a) => ({ title: `End the quarantine of ${host(a)}?`, ok: "End it", path: agentDo(a, "quarantine/end"), said: "It may connect again", body: h("p", {}, "It may connect again.") }),
-  spause: (s) => ({ title: `Pause schedule ${s}?`, ok: "Pause", path: schedDo(s, "pause"), said: "Paused", when: { ...UNTIL, says: async (t) => { const { first } = await firstFrom(s, t); return stateOf(s).blocked ? "It stays blocked." : `Its first start from then on: ${at(first)}. What it misses until then isn't made up.`; } },
+  spause: (s) => ({ title: `Pause schedule ${s}?`, ok: "Pause", path: schedDo(s, "pause"), said: "Paused", when: { ...UNTIL, says: async (t) => { const { first } = await firstFrom(s, t); return stateOf(s).blocked ? "It stays blocked." : `Its first start from then on: ${at(first)}${abroad() ? ", your time" : ""}. What it misses until then isn't made up.`; } },
     body: [h("p", {}, "It starts no new run until then."), goesOn(s)] }),
   sskip: (s) => {
     const { next } = stateOf(s);
     return next ? { title: `Skip the start ${at(next)}?`, ok: "Skip it", path: schedDo(s, "skip"), more: { start: next }, said: "Skipped", body: [h("p", {}, `Schedule ${s} doesn't run then, and goes on with its start after that.`), goesOn(s)] } : null;
   },
   sunskip: (s) => {
-    const x = stateOf(s).skipped;
-    return x ? { title: `Start ${at(x.start)} after all?`, ok: "Start it", path: schedDo(s, "skip/undo"), more: { start: x.start }, said: "It starts then", body: h("p", {}, `${x.by} had schedule ${s} skip that: ${x.reason}`) } : null;
+    const st = stateOf(s), x = st.skipped, off = st.blocked ? "blocked" : st.paused && !(st.paused.until <= x?.start) ? "paused" : "";
+    return x ? { title: `Undo the skip of ${at(x.start)}?`, ok: "Undo it", path: schedDo(s, "skip/undo"), more: { start: x.start }, said: "Undone", body: [h("p", {}, `${x.by} had schedule ${s} skip that start: ${x.reason}`), h("p", {}, off ? `It is ${off}, and stays so.` : "It starts then after all.")] } : null;
   },
   suncall: (s) => {
     const x = stateOf(s).once;
@@ -1834,8 +1835,8 @@ const DO = {
     const sc = D.doc.find((x) => x.name === s), st = stateOf(s);
     if (!sc) return null;
     return { title: `Run ${s}?`, ok: "Run now", path: schedDo(s, "run"), said: ({ start }) => (start ? `It runs ${at(start)}` : ""), then: ({ run }) => { if (run) location.hash = srunHref(s, run); },
-      when: { field: "at", label: "When", none: "Now", days: [], own: "Once, at another time…", ok: "Run it then", from: 1, says: async (t) => { const { from } = await firstFrom(s, t); return `It starts ${at(from)}${abroad() ? ", your time" : ""}, whatever its days and window are: but not if somebody pauses it or a failure blocks it before that, or while a run of it still goes on.`; } }, first: () => api(`/schedules/${enc(s)}/now`).then(nowH),
-      body: st.blocked ? h("p", {}, `The schedule stays blocked until ${sc.job} succeeds on ${blockedBy(st)}.`) : st.paused ? h("p", {}, "The schedule stays paused.") : null };
+      when: { field: "at", label: "When", none: !st.going && "Now", days: [], own: "Once, at another time…", ok: "Run it then", from: 1, says: async (t) => { const { from } = await firstFrom(s, t); return `It starts ${at(from)}${abroad() ? ", your time" : ""}, whatever its days and window are: but not if somebody pauses it or a failure blocks it before that, or while a run of it still goes on.`; } }, first: st.going ? null : () => api(`/schedules/${enc(s)}/now`).then(nowH),
+      body: st.going ? h("p", {}, h("b", {}, `It is running now, as #${st.going}.`), " Another run can start once that has ended.") : st.blocked ? h("p", {}, `The schedule stays blocked until ${sc.job} succeeds on ${blockedBy(st)}.`) : st.paused ? h("p", {}, "The schedule stays paused.") : null };
   },
   sstop: (s, n) => {
     const T = data?.r?.agents || [], of = (...L) => T.filter((t) => L.includes(t.state)).map((t) => host(t.agent)), on = of("running", "asking"), q = of("waiting");
@@ -1874,10 +1875,10 @@ function whenFor(w, was) {
   if (!w) return;
   const at0 = Date.now(), days = w.days.map((d) => at0 + d * DAY).filter(onServer);
   $("m-pick-l").textContent = w.label;
-  put($("m-pick"), h("option", { value: "" }, w.none), days.map((t) => h("option", { value: onServer(t) }, cap(at(t)))), h("option", { value: "own" }, w.own));
+  put($("m-pick"), w.none ? h("option", { value: "" }, w.none) : null, days.map((t) => h("option", { value: onServer(t) }, cap(at(t)))), h("option", { value: "own" }, w.own));
   $("m-time-l").textContent = "Day and time" + (abroad() ? `, by the server's clock, ${D.zone}` : "");
   $("m-time").value = (was || onServer(at0 + w.from * HOUR)).replace(" ", "T");
-  $("m-pick").value = was ? "own" : "";
+  $("m-pick").value = was || !w.none ? "own" : "";
   picked();
 }
 let picking = 0;

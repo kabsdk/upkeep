@@ -1158,8 +1158,9 @@ time zone, and either
 An agent whose `remote_limit` doesn't let the job start at its turn refuses it, and the
 schedule run says why. It isn't tried again in that run.
 
-A start that was missed, because the server was down or the schedule paused,
-isn't made up. After a restart the server looks back a week for the last one. It
+A start that was missed, because the server was down or the schedule blocked,
+isn't made up. Nor is one that somebody had it not make, by a pause or a skip,
+which isn't a missed one. After a restart the server looks back a week for the last one. It
 writes a run down before it asks any agent. While it can't, it starts nothing, says
 so in its log, and tries again every ten seconds as long as the start isn't too late.
 An exact time counts for a minute after it, and a window's start
@@ -1199,14 +1200,15 @@ lb-nightly, run now by ann", for "schedule lb-nightly #12".
 **What a person can change about the next starts** ([decision 74](decisions.md)), each with a reason, and
 each by the server's clock:
 
-- **A pause may have an end,** a schedule's and an agent's. It is for the starts before that, whenever the server
-  looks at them, so none of them is made up. One at the end is made. A block stays when a pause ends.
+- **A pause may have an end,** a schedule's and an agent's. A schedule's is for the starts before that, whenever the server
+  looks at them, so none of them is made up. One at the end is made. A block stays when a pause ends. An agent's is for
+  its turns before that, also in a run that began earlier: one that comes later is made.
 - **The next start can be skipped,** one at a time. The request names the start, and is refused if that isn't the
   next one any more. It can be taken back until then. A change of the days or times after which it isn't a start any more
-  drops the skip.
+  drops the skip, and says so.
 - **A run at a time of one's own,** one for each schedule, as *Run now* at that time: "schedule lb-nightly, asked for by
-  ann". A pause or a block that came after it was asked for stops it, as does a run that still goes on. It
-  counts for a minute, like an exact time. When it isn't made, that is a missed start, and Activity has an alert.
+  ann". A pause that was made after it was asked for stops it, and so does a failure that blocked the schedule after that, or a run that still goes on. It
+  counts for a minute, like an exact time, and is tried again in that minute if it can't be written down. When it isn't made, that is a missed start, and Activity has an alert.
 
 A schedule can **wait between two agents**, such as 10 minutes from when one has ended
 until the next starts. That is for what a check can't see, such as memory that fills
@@ -1704,7 +1706,8 @@ safe don't depend on it.
   paused, by `upkeep-server restore` where no person had paused it, and each is resumed by a
   person. Whoever was quarantined or paused in the database that was replaced still is, and so is
   whoever was in the copy. A schedule that was blocked there says so in its pause's reason. A pause of a schedule that had an end has none
-  any more, and a run that was asked for at a time isn't made. The restore
+  any more, and a run that was asked for at a time isn't made. A start that somebody had it skip after the
+  copy was made is still skipped. The restore
   says all that, the page's Activity has it, and so has the server's journal at its first start. If the
   database that was there is gone or can't be read, nobody can know who was quarantined after the copy
   was made, and the restore says that too: a revoked certificate stays revoked, as the CRL is a file.

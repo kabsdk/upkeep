@@ -345,9 +345,6 @@ func (s *Server) apiComing(w http.ResponseWriter, r *http.Request, _ caller) {
 		if !st.from.IsZero() { // it may have made one after now already, as when the clock was set back
 			from = st.from.Add(-time.Second)
 		}
-		if o := st.Once; o != nil && o.Start < end.UnixMilli() {
-			all = append(all, ComingStart{Schedule: sc.Name, Job: sc.Job, At: o.Start, Agents: len(agents), Usually: usually, Off: st.OnceOff, By: o.By})
-		}
 		for at, until := sc.next(from, s.sched.loc); !at.IsZero() && at.Before(end); at, until = sc.next(at, s.sched.loc) {
 			off := pick(st.Paused.covers(at), "paused", pick(st.Blocked != nil, "blocked", pick(st.Skipped != nil && st.Skipped.Start == at.UnixMilli(), "skipped", "")))
 			c := ComingStart{Schedule: sc.Name, Job: sc.Job, At: at.UnixMilli(), Agents: len(agents), Usually: usually, Off: off}
@@ -360,6 +357,9 @@ func (s *Server) apiComing(w http.ResponseWriter, r *http.Request, _ caller) {
 				}
 			}
 			all = append(all, c)
+		}
+		if o := st.Once; o != nil && o.Start < end.UnixMilli() { // after its own ones, as of two at the same time that is made
+			all = append(all, ComingStart{Schedule: sc.Name, Job: sc.Job, At: o.Start, Agents: len(agents), Usually: usually, Off: st.OnceOff, By: o.By})
 		}
 	}
 	slices.SortStableFunc(all, func(a, b ComingStart) int { return cmp.Compare(a.At, b.At) })

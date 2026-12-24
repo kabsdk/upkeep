@@ -617,6 +617,11 @@ func (w known) warnings(scs []Schedule, loc *time.Location, zone string, now tim
 	return out
 }
 
+// sameTimes says whether both start at the same times on the same days.
+func (sc Schedule) sameTimes(o Schedule) bool {
+	return sc.At == o.At && sc.Window == o.Window && slices.Equal(sc.Days, o.Days)
+}
+
 // when is the schedule's time, as at or as its window.
 func (sc Schedule) when() string { return pick(sc.Window == "", sc.At, sc.Window) }
 

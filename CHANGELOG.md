@@ -78,6 +78,7 @@ Between the first step and the last, nothing alerts about a machine that is bloc
 - ***Coming up* below the schedules has what starts in the next seven days,** with how long it usually takes. It says where another schedule is in the way, on the same agents or for the lease of the same group, also one that is running now, and where
   the last agents may not get their turn before the window closes. `upkeepctl schedules coming` and `/schedules/coming` say the same.
 - **A pause can have an end,** of a schedule and of an agent. Without one, somebody still has to resume it, and the dialog suggests none. A start from before the end isn't made up.
+  Nor is a start in any pause said to be missed any more, as somebody meant it so.
 - **One start of a schedule can be skipped,** and taken back until its time.
 - **A schedule can run once at a time that you choose,** as *Run now* would then. That is asked for with a reason and can be taken back. It isn't made if somebody pauses the schedule or a failure blocks it after that.
 - All three are on a schedule's page, in *Coming up*, in `upkeepctl` as `schedule pause NAME --until TIME`, `schedule skip NAME` and `schedule run NAME --at TIME`, and in the API: `until` in `/pause`, `at` in `/run`,

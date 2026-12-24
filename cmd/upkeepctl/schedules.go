@@ -494,7 +494,7 @@ func (c *client) schedSkip(name, why string, undo bool, stdout io.Writer) error 
 		return err
 	}
 	if undo {
-		fmt.Fprintf(stdout, "schedule %s starts on %s after all\n", name, on(start))
+		fmt.Fprintf(stdout, "schedule %s doesn't skip its start on %s any more\n", name, on(start))
 		return nil
 	}
 	then := ""

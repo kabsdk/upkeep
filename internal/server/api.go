@@ -548,7 +548,8 @@ func (s *Server) agent(w http.ResponseWriter, r *http.Request) (string, bool) {
 // reason is the reason a request gives for an action, which it must.
 func reason(w http.ResponseWriter, r *http.Request) (string, bool) {
 	var body struct{ given }
-	return body.Reason, body.read(w, r, &body, `{"reason": "..."}`)
+	ok := body.read(w, r, &body, `{"reason": "..."}`)
+	return body.Reason, ok
 }
 
 // given is the reason in a request, which every action has, whatever else is beside it.

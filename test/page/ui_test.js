@@ -1638,7 +1638,22 @@ test("a pause has an end only if somebody chooses one, by the server's clock", a
   assert.match(await pg.innerText("#x-ban"), /Schedules skip it since today 02:00, until tomorrow 02:00, by visitor: a new disk/);
   await go(pg, "#/agents");
   assert.match(await pg.locator("#x-b tr", { hasText: "ci01" }).innerText(), /Paused\s+until tomorrow 02:00/);
+  // In the editor, of one that is paused until a time.
+  await go(pg, "#/schedules/storage/edit");
+  await pg.locator(".note.warn", { hasText: "It is paused until Tue 29 Dec 08:00, and starts none of these before that." }).waitFor();
   await pg.done();
+});
+test("the dialog says what the server answers of the time that is chosen now, and not of the one before", async () => {
+  const pg = await open("#/schedules/lb-ldap");
+  await pg.locator("#x-acts button", { hasText: "Pause" }).click();
+  await pg.evaluate(() => { globalThis.L = []; api = () => new Promise((yes) => L.push(yes)); });
+  await pg.selectOption("#m-pick", { index: 1 });
+  await pg.selectOption("#m-pick", { index: 2 });
+  await pg.evaluate(() => L[1]({ first: Date.UTC(2026, 11, 31, 2) }));
+  await says(pg, "31 Dec");
+  await pg.evaluate(async () => { L[0]({ first: Date.UTC(2026, 11, 24, 2) }); for (let i = 0; i < 20; i++) await null; });
+  assert.match(await pg.innerText("#m-says"), /31 Dec/);
+  await pg.context().close();
 });
 test("the end of a pause that somebody chose is still there after the second factor", async () => {
   const pg = await open("#/schedules/lb-ldap");
@@ -1664,7 +1679,7 @@ test("a time that somebody chooses is one of the server's clock, also abroad", a
   await pg.locator("#x-acts button", { hasText: "Pause" }).click();
   assert.equal((await pg.locator("#m-pick option").allInnerTexts())[1], "Tomorrow 02:00");
   await pg.selectOption("#m-pick", { index: 1 });
-  assert.match(await says(pg, "first start"), /: tomorrow 02:00\./);
+  assert.match(await says(pg, "first start"), /: tomorrow 02:00, your time\./);
   await pg.fill("#m-reason", "a try");
   await pg.click("#m-ok");
   await pg.locator("#x-ban .note", { hasText: "Paused" }).waitFor();
@@ -1688,11 +1703,21 @@ test("a schedule skips its next start, and only that, until somebody takes it ba
   assert.match((await line.first().innerText()).replace(/\s+/g, " "), /^02:00 until 04:00 lb-ldap .* Skipped it starts nothing\s*$/);
   await go(pg, "#/schedules/lb-ldap");
   await pg.locator("#x-ban button").click();
-  assert.match(await pg.innerText("#dlg"), /^Start tomorrow 02:00 after all\?\s+visitor had schedule lb-ldap skip that: the switch is replaced/);
+  assert.match(await pg.innerText("#dlg"), /^Undo the skip of tomorrow 02:00\?\s+visitor had schedule lb-ldap skip that start: the switch is replaced\s+It starts then after all\./);
   await ok("it comes later");
   await pg.waitForFunction(() => !document.querySelector("#x-ban .note"));
   assert.match(await pg.innerText("#x-d"), /next tomorrow 02:00/);
   assert.ok(await skip.isEnabled());
+  // While the list is open, and with a pause over it, of which the undo doesn't say that it starts then.
+  await go(pg, "#/schedules");
+  await line.first().waitFor();
+  await pg.evaluate(() => send("POST", "/schedules/lb-ldap/skip", { reason: "a try", start: stateOf("lb-ldap").next }).then(() => send("POST", "/schedules/lb-ldap/pause", { reason: "a try", until: "2026-12-23 12:00" })).then(() => look(cur)));
+  await line.first().filter({ hasText: "Skipped" }).waitFor();
+  await pg.evaluate(() => send("POST", "/schedules/lb-ldap/resume", { reason: "a try" }).then(() => send("POST", "/schedules/lb-ldap/pause", { reason: "a try" })).then(() => look(cur)));
+  await go(pg, "#/schedules/lb-ldap");
+  await pg.locator("#x-ban button", { hasText: "Undo" }).click();
+  assert.match(await pg.innerText("#m-body"), /a try\s+It is paused, and stays so\.$/);
+  await ok("a try");
   // Where it starts nothing by itself there is nothing to skip.
   await go(pg, "#/schedules/storage");
   assert.ok(await skip.isEnabled()); // its pause has an end, and its next start is after that
@@ -1746,6 +1771,19 @@ test("a run is asked for at a time that somebody chooses, and says who asked for
   const [first] = await pg.evaluate((n) => api(`/schedules/lb-ldap/runs/${n}`).then(({ run }) => run.agents.filter((t) => t.run).map((t) => `#/agents/${t.agent}/runs/${t.run}`)), n);
   await go(pg, first);
   assert.match((await pg.innerText("main")).replace(/\s+/g, " "), /by schedule lb-ldap #\d+, asked for by visitor/);
+  await pg.done();
+});
+test("while a run goes on, the next one can be asked for, and not now", async () => {
+  const pg = await open("#/schedules/lb-ldap"), run = pg.locator("#x-acts button", { hasText: "Run now" });
+  await pg.evaluate(() => send("POST", "/schedules/lb-ldap/run", { reason: "a try" }).then(() => look(cur)));
+  await pg.locator("#x-d", { hasText: "Running" }).waitFor();
+  await run.click();
+  assert.deepEqual([await pg.locator("#m-pick option").allInnerTexts(), await pg.isVisible("#m-own"), await pg.innerText("#m-ok"), await pg.locator("#m-first").count()], [["Once, at another time…"], true, "Run it then", 0]);
+  assert.match(await pg.innerText("#m-body"), /^It is running now, as #\d+\. Another run can start once that has ended\.$/);
+  await pg.fill("#m-time", "2026-12-23T12:00");
+  await pg.fill("#m-reason", "and once more");
+  await pg.click("#m-ok");
+  await pg.locator("#x-ban .note", { hasText: "It runs once today 12:00" }).waitFor();
   await pg.done();
 });
 test("Coming up says it of a run that a person asked for, and the schedule's own start that it is in the way of", async () => {

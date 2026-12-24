@@ -28,12 +28,13 @@ type schedState struct {
 	Missed  *Missed `json:"missed,omitempty"` // the last start that it didn't make
 	// The start that a person had it skip. It stays until the next one is made, as the clock may go back to before it.
 	Skipped *Planned `json:"skipped,omitempty"`
-	Once    *Planned `json:"once,omitempty"` // the run that a person asked for at a time of their own
+	Once    *Chosen  `json:"once,omitempty"`
 	// The number of its last run; the next has the one after it, also after a rename back.
 	Runs      int64 `json:"runs"`
 	LastStart int64 `json:"last_start,omitempty"`
 	Served    int64 `json:"served,omitempty"` // the start that its last run by itself was for: it isn't made again when the clock goes back
-	Since     int64 `json:"since,omitempty"`  // when its days, time or window were last set: a start before that isn't its
+	// A start before that isn't made any more: its days, time or window were set then, or it was dealt with.
+	Since int64 `json:"since,omitempty"`
 }
 
 // Missed is a start that a schedule didn't make, and why.
@@ -70,6 +71,14 @@ func (p *Pause) over(now time.Time) bool {
 type Planned struct {
 	Action
 	Start int64 `json:"start"` // Unix milliseconds
+}
+
+// Chosen is a run that a person asked for at a time of their own, with what they could see in its way: that doesn't stop it. What came later
+// does, as they didn't know of it. It doesn't go by the times, as the clock may have been set back in between.
+type Chosen struct {
+	Planned
+	Paused int64    `json:"paused,omitempty"` // when the pause was made that was there
+	Failed []string `json:"failed,omitempty"` // the agents and runs whose failure blocked the schedule
 }
 
 // Block is why a schedule starts no run: the agents on which its job failed. It goes when the job has succeeded on each,
@@ -187,6 +196,7 @@ type scheduler struct {
 	states map[string]*schedState
 	next   map[string]time.Time // each schedule's next start
 	unkept map[string]string    // why a start that is due waits: its run couldn't be written down
+	unmade map[string]string    // the same of the run that a person asked for
 	going  map[string]*going    // each schedule's run that goes on
 	ends   time.Time            // when the next pause of an agent ends
 }
@@ -212,7 +222,7 @@ type turnEnd struct {
 
 func newScheduler(f fleet, st Store, log *slog.Logger, now func() time.Time, loc *time.Location) *scheduler {
 	return &scheduler{f: f, st: st, log: log, now: now, loc: loc, wake: make(chan struct{}, 1), states: map[string]*schedState{},
-		next: map[string]time.Time{}, unkept: map[string]string{}, going: map[string]*going{}}
+		next: map[string]time.Time{}, unkept: map[string]string{}, unmade: map[string]string{}, going: map[string]*going{}}
 }
 
 // start reads what the store has, carries on with the runs that went on when the server stopped, and runs the schedules
@@ -234,7 +244,7 @@ func (s *scheduler) start(ctx context.Context) error {
 		// open, and says why not once it is closed, as when the server was down.
 		st := s.state(sc.Name)
 		last, _ := sc.last(now, s.loc)
-		if ms := last.UnixMilli(); !last.IsZero() && ms > st.LastStart && ms != st.Served && ms >= st.Since && !st.skips(last) && (st.Missed == nil || st.Missed.Start != ms) {
+		if ms := last.UnixMilli(); !last.IsZero() && ms > st.LastStart && ms != st.Served && ms >= st.Since && (st.Missed == nil || st.Missed.Start != ms) {
 			s.next[sc.Name] = last
 		} else {
 			s.next[sc.Name] = s.after(sc, now)
@@ -308,7 +318,11 @@ func (s *scheduler) loop(ctx context.Context) {
 		}
 		for _, sc := range s.doc.Schedules {
 			if st := s.states[sc.Name]; st != nil && st.Once != nil {
-				first = sooner(first, time.UnixMilli(st.Once.Start))
+				t := time.UnixMilli(st.Once.Start)
+				if s.unmade[sc.Name] != "" {
+					t = s.now().Add(lookAgain)
+				}
+				first = sooner(first, t)
 			}
 			if st := s.states[sc.Name]; st != nil && st.Paused != nil && st.Paused.Until != 0 {
 				first = sooner(first, time.UnixMilli(st.Paused.Until))
@@ -371,6 +385,7 @@ func (s *scheduler) dueOnce(sc Schedule, now time.Time) {
 	st := s.state(sc.Name)
 	o := st.Once
 	if o == nil || o.Start > now.UnixMilli() {
+		delete(s.unmade, sc.Name)
 		return
 	}
 	at, why := time.UnixMilli(o.Start), st.stopsOnce()
@@ -378,32 +393,31 @@ func (s *scheduler) dueOnce(sc Schedule, now time.Time) {
 	case why != "":
 		why = "it was " + why + " after that"
 	case now.Sub(at) > lateStart:
-		why = cmpOr(s.unkept[sc.Name], "the server was down or busy then, or its clock was set forward")
+		why = cmpOr(s.unmade[sc.Name], "the server was down or busy then, or its clock was set forward")
 	case g != nil:
 		why = fmt.Sprintf("its run #%d still went on", g.run.N)
 	default:
-		_, err := s.begin(sc, o, time.Time{}, time.Time{})
-		if err != nil && s.unkept[sc.Name] == "" {
-			s.unkept[sc.Name] = err.Error()
+		_, err := s.begin(sc, &o.Planned, time.Time{}, time.Time{})
+		if err != nil && s.unmade[sc.Name] == "" {
+			s.unmade[sc.Name] = err.Error()
 			s.log.Error(fmt.Sprintf("schedule %s doesn't start yet: %v", sc.Name, err), "schedule", sc.Name)
 		}
 		return
 	}
-	delete(s.unkept, sc.Name)
+	delete(s.unmade, sc.Name)
 	st.Once, st.Missed = nil, &Missed{Start: o.Start, Why: why}
 	s.log.Warn(fmt.Sprintf("schedule %s didn't start at %s, as %s had asked: %s", sc.Name, s.when(o.Start), o.By, why), "schedule", sc.Name, "by", o.By)
 	s.note(Entry{At: o.Start, Kind: actAlert, Text: fmt.Sprintf("didn't start, as %s had asked: %s", o.By, why), Schedule: sc.Name})
 	s.saveState(sc.Name)
 }
 
-// stopsOnce is what keeps the run that a person asked for at a time of their own from being made, paused or blocked, or "". A pause or a block that was there when
-// they asked doesn't stop it, as it doesn't stop a run now. Of one that came later they didn't know.
+// stopsOnce is what keeps the run that a person asked for at a time of their own from being made, paused or blocked, or "".
 func (st *schedState) stopsOnce() string {
 	switch o := st.Once; {
 	case o == nil:
-	case st.Paused != nil && st.Paused.At > o.At && st.Paused.covers(time.UnixMilli(o.Start)):
+	case st.Paused != nil && st.Paused.At != o.Paused && st.Paused.covers(time.UnixMilli(o.Start)):
 		return "paused"
-	case st.Blocked != nil && st.Blocked.At > o.At:
+	case st.Blocked != nil && slices.ContainsFunc(st.Blocked.Failed, func(f Failure) bool { return !slices.Contains(o.Failed, f.Agent+" "+f.Run) }):
 		return "blocked"
 	}
 	return ""
@@ -434,7 +448,9 @@ func (s *scheduler) dueOf(sc Schedule, now time.Time) {
 			s.next[sc.Name] = n
 			break
 		}
-		s.missed(sc, start, "the server was down or busy then, or its clock was set forward")
+		if !s.keptBack(sc, start) {
+			s.missed(sc, start, "the server was down or busy then, or its clock was set forward")
+		}
 		start = n
 	}
 	late := now.Sub(start) > lateStart
@@ -444,10 +460,7 @@ func (s *scheduler) dueOf(sc Schedule, now time.Time) {
 	st, unkept := s.state(sc.Name), s.unkept[sc.Name]
 	delete(s.unkept, sc.Name)
 	switch g := s.going[sc.Name]; {
-	case st.Paused.covers(start):
-		s.missed(sc, start, "it is paused")
-	case st.skips(start):
-		s.log.Info(fmt.Sprintf("schedule %s didn't start at %s: %s had it skip that", sc.Name, s.when(start.UnixMilli()), st.Skipped.By), "schedule", sc.Name)
+	case s.keptBack(sc, start):
 	case st.Blocked != nil:
 		s.missed(sc, start, "it is blocked")
 	case !until.IsZero() && !until.After(start):
@@ -466,6 +479,23 @@ func (s *scheduler) dueOf(sc Schedule, now time.Time) {
 			}
 		}
 	}
+}
+
+// keptBack says whether somebody had a start not be made. That is as meant, so it is no missed one. Called with s.mu held.
+func (s *scheduler) keptBack(sc Schedule, start time.Time) bool {
+	st, why := s.state(sc.Name), ""
+	switch {
+	case st.Paused.covers(start):
+		why = "it is paused"
+	case st.skips(start):
+		why = st.Skipped.By + " had it skip that"
+	default:
+		return false
+	}
+	s.log.Info(fmt.Sprintf("schedule %s didn't start at %s: %s", sc.Name, s.when(start.UnixMilli()), why), "schedule", sc.Name)
+	st.Since = start.UnixMilli() + 1
+	s.saveState(sc.Name)
+	return true
 }
 
 // will is the schedule's next start that it makes as things are now: after the end of a pause that has one, and not one that is skipped.
@@ -522,8 +552,8 @@ func (s *scheduler) missed(sc Schedule, start time.Time, why string) {
 	s.log.Info(fmt.Sprintf("schedule %s didn't start at %s: %s", sc.Name, start.In(s.loc).Format("2006-01-02 15:04"), why),
 		"schedule", sc.Name)
 	st := s.state(sc.Name)
-	st.Missed = &Missed{Start: start.UnixMilli(), Why: why}
-	if st.Paused == nil && st.Blocked == nil { // else it is as meant, each night
+	st.Missed, st.Since = &Missed{Start: start.UnixMilli(), Why: why}, start.UnixMilli()+1
+	if st.Blocked == nil { // else somebody has been told
 		s.note(Entry{At: start.UnixMilli(), Kind: actAlert, Text: "didn't start: " + why, Schedule: sc.Name})
 	}
 	s.saveState(sc.Name)
@@ -583,7 +613,7 @@ func (s *scheduler) begin(sc Schedule, asked *Planned, from, until time.Time) (*
 	by, reason, how, since := "", "", "ran the schedule now", int64(0)
 	if asked != nil {
 		by, reason = asked.By, asked.Reason
-		if asked == st.Once {
+		if asked.Start != 0 {
 			st.Once, how, since = nil, "had asked for this run at this time", asked.At
 		}
 	}
@@ -1088,11 +1118,11 @@ func (s *scheduler) put(base int64, in []Schedule, by, reason string) (doc Docum
 	if len(problems) > 0 {
 		return s.doc, nil, problems, nil
 	}
-	what = changes(s.doc.Schedules, out)
+	now := s.now()
+	what, unskips := s.changes(out, now)
 	if len(what) == 0 {
 		return s.doc, nil, nil, nil
 	}
-	now := s.now()
 	next := Document{Revision: s.doc.Revision + 1, Schedules: out}
 	if err := s.st.SaveDocument(next, Change{Revision: next.Revision, At: now.UnixMilli(), By: by, Reason: reason, What: what}); err != nil {
 		return s.doc, nil, nil, fmt.Errorf("can't keep the schedules on the disk, so nothing changed: %w", err)
@@ -1105,12 +1135,11 @@ func (s *scheduler) put(base int64, in []Schedule, by, reason string) (doc Docum
 	for _, sc := range out {
 		o, had := old[sc.Name]
 		delete(old, sc.Name)
-		if !had || o.At != sc.At || o.Window != sc.Window || !slices.Equal(o.Days, sc.Days) {
+		if !had || !o.sameTimes(sc) {
 			s.next[sc.Name] = s.after(sc, now)
 			st := s.state(sc.Name)
 			st.Since = now.UnixMilli()
-			if s.unskips(st, sc, now) {
-				s.log.Info(fmt.Sprintf("schedule %s doesn't start at %s any more, so there is nothing to skip", sc.Name, s.when(st.Skipped.Start)), "schedule", sc.Name)
+			if slices.Contains(unskips, sc.Name) {
 				st.Skipped = nil
 			}
 			s.saveState(sc.Name)
@@ -1149,14 +1178,23 @@ func (s *scheduler) put(base int64, in []Schedule, by, reason string) (doc Docum
 	return s.doc, what, nil, nil
 }
 
-// unskips says whether a start that is still to come, and that a person had the schedule skip, isn't one of its starts as sc has them.
-func (s *scheduler) unskips(st *schedState, sc Schedule, now time.Time) bool {
-	if st == nil || st.Skipped == nil || st.Skipped.Start <= now.UnixMilli() {
-		return false
+// changes says what a change to these schedules does, a line each, and of which it drops the start that somebody had them skip, as with their
+// new days or times they have none then. Called with s.mu held.
+func (s *scheduler) changes(next []Schedule, now time.Time) (what, unskips []string) {
+	what = changes(s.doc.Schedules, next)
+	for _, sc := range next {
+		o, err := s.schedule(sc.Name)
+		st := s.states[sc.Name]
+		if err != nil || o.sameTimes(sc) || st == nil || st.Skipped == nil || st.Skipped.Start <= now.UnixMilli() {
+			continue
+		}
+		t := time.UnixMilli(st.Skipped.Start)
+		if n, _ := sc.next(t.Add(-time.Second), s.loc); !n.Equal(t) {
+			unskips = append(unskips, sc.Name)
+			what = append(what, fmt.Sprintf("changed %s: skips no start any more, as it has none on %s now, which %s had it skip", sc.Name, s.when(st.Skipped.Start), st.Skipped.By))
+		}
 	}
-	t := time.UnixMilli(st.Skipped.Start)
-	n, _ := sc.next(t.Add(-time.Second), s.loc)
-	return !n.Equal(t)
+	return what, unskips
 }
 
 // left are the failures that still block a schedule once a change has made sc of it, which was o, or why none does.
@@ -1197,8 +1235,15 @@ type Trial struct {
 
 // try says what put would do with the schedules in, and more of the one called name.
 func (s *scheduler) try(in []Schedule, name string) Trial {
+	k, now := s.f.view(), s.now()
+	out, problems := k.check(in)
+	t := Trial{What: []string{}, Problems: problems, Warnings: []string{}}
+	if len(problems) > 0 {
+		return t
+	}
 	s.mu.Lock()
 	was := s.doc.Schedules // a change replaces it, and never writes into it
+	what, unskips := s.changes(out, now)
 	var block *Block
 	var state schedState
 	if st := s.states[name]; st != nil {
@@ -1208,13 +1253,7 @@ func (s *scheduler) try(in []Schedule, name string) Trial {
 		}
 	}
 	s.mu.Unlock()
-	k, now := s.f.view(), s.now()
-	out, problems := k.check(in)
-	t := Trial{What: []string{}, Problems: problems, Warnings: []string{}}
-	if len(problems) > 0 {
-		return t
-	}
-	t.What = append(t.What, changes(was, out)...)
+	t.What = append(t.What, what...)
 	warnings := k.warnings(out, s.loc, s.zone, now)
 	if name == "" {
 		t.Warnings = append(t.Warnings, warnings...)
@@ -1242,7 +1281,7 @@ func (s *scheduler) try(in []Schedule, name string) Trial {
 			t.Warnings = append(t.Warnings, fmt.Sprintf("%s is %s, by %s, and is skipped until %s", a, is, who.By, until))
 		}
 	}
-	if s.unskips(&state, sc, now) {
+	if slices.Contains(unskips, name) {
 		t.Warnings = append(t.Warnings, fmt.Sprintf("%s had it skip the start on %s, which it doesn't have any more, so it skips none", state.Skipped.By, s.when(state.Skipped.Start)))
 	}
 	for at, until := sc.next(now, s.loc); !at.IsZero() && len(t.Next) < 4; at, until = sc.next(at, s.loc) {
@@ -1407,7 +1446,15 @@ func (s *scheduler) planOr(name string, start int64, undo bool, by, reason strin
 			s.when(st.Once.Start), st.Once.Reason)
 	default:
 		text = "asked for a run of the schedule on " + s.when(start)
-		st.Once = &Planned{Action: Action{At: s.now().UnixMilli(), By: by, Reason: reason}, Start: start}
+		st.Once = &Chosen{Planned: Planned{Action: Action{At: s.now().UnixMilli(), By: by, Reason: reason}, Start: start}}
+		if st.Paused != nil {
+			st.Once.Paused = st.Paused.At
+		}
+		if st.Blocked != nil {
+			for _, f := range st.Blocked.Failed {
+				st.Once.Failed = append(st.Once.Failed, f.Agent+" "+f.Run)
+			}
+		}
 	}
 	if err := s.decide(name, st); err != nil {
 		return err
@@ -1659,7 +1706,10 @@ func (s *scheduler) status() (Document, []ScheduleStatus) {
 	for _, sc := range s.doc.Schedules {
 		st := s.state(sc.Name)
 		// A pause and a missed start are replaced, never written into; a block is, so the caller has a copy.
-		v := ScheduleStatus{Name: sc.Name, Paused: st.Paused, Missed: st.Missed, Once: st.Once, OnceOff: st.stopsOnce(), Runs: st.Runs, LastStart: st.LastStart, from: s.next[sc.Name]}
+		v := ScheduleStatus{Name: sc.Name, Paused: st.Paused, Missed: st.Missed, OnceOff: st.stopsOnce(), Runs: st.Runs, LastStart: st.LastStart, from: s.next[sc.Name]}
+		if st.Once != nil {
+			v.Once = &st.Once.Planned
+		}
 		if x := st.Skipped; x != nil && x.Start > st.LastStart {
 			v.Skipped = x
 		}
@@ -1728,8 +1778,8 @@ func (s *scheduler) nextRuns() map[string][]NextRun {
 			h := s.f.heldOf(a)
 			is, _ := h.word()
 			t, p := s.will(sc), h.Paused
-			if is == "paused" && p.Until != 0 { // until then the schedule skips it, also in a run that goes on
-				if is, n.Waits = "", 0; p.covers(t) {
+			if is == "paused" && p.Until != 0 { // in a run that goes on it has its turn if that comes after the pause
+				if is = ""; p.covers(t) {
 					t = s.first(sc, p.Until)
 				}
 			}

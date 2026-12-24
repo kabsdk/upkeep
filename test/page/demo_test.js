@@ -419,7 +419,7 @@ test("a pause ends by itself, a start is skipped, and one is made at a time that
   assert.match((await s("storage", "pause", { until: text(at(9, 8)) }))[1].error, /^alice paused it already, on \S+ 15:12 until \S+ 08:00: new disks in ceph02 this week; resume it first to change that$/);
   d.on(6 * DAY);
   const then = await of("storage");
-  assert.deepEqual([then.paused, then.next, then.missed.why], [undefined, was.next, "it is paused"]);
+  assert.deepEqual([then.paused, then.next, then.missed], [undefined, was.next, undefined]); // a person had it so
   const ended = (await d.get("/activity?kind=person")).entries.find((e) => e.schedule === "storage");
   assert.deepEqual([ended.text, ended.by, ended.at], ["had paused the schedule until now", "alice", was.paused.until]);
 
@@ -443,6 +443,7 @@ test("a pause ends by itself, a start is skipped, and one is made at a time that
   await S("worker", "skip", { start });
   const { revision, schedules } = await e.get("/schedules"), later = schedules.map((x) => (x.name === "worker" ? { ...x, at: "02:30" } : x));
   const [, tried] = await e.does("/schedules/check", { schedules: later, name: "worker" });
+  assert.equal(tried.what[1], `changed worker: skips no start any more, as it has none on ${text(start)} now, which visitor had it skip`);
   assert.equal(tried.warnings[0], `visitor had it skip the start on ${text(start)}, which it doesn't have any more, so it skips none`);
   const { runs } = await e.schedule("worker");
   e.on(start - e.now() + HOUR);
@@ -486,11 +487,22 @@ test("a pause ends by itself, a start is skipped, and one is made at a time that
   assert.deepEqual([(await f.schedule("tools")).last_start >= sinceThen, (await f.schedule("lb-ldap")).missed.why, (await f.schedule("k3s")).missed.why], [true, "it was paused after that", `its run #${n} still went on`]);
   assert.ok((await f.get("/activity?kind=alert")).entries.some((x) => x.text === "didn't start, as visitor had asked: it was paused after that"));
 
+  // At the time of its own start that one is made, and Coming up says so of the other.
+  const h = demo(), its = (await h.schedule("worker")).next;
+  await h.does("/schedules/worker/run", { reason: "a try", at: text(its) });
+  const [own, chosen] = (await h.get("/schedules/coming")).starts.filter((x) => x.schedule === "worker");
+  assert.deepEqual([own.by, own.at, (own.overlaps || []).some((o) => o.schedule === "worker"), chosen.by, chosen.at, chosen.overlaps.some((o) => o.schedule === "worker")], [undefined, its, false, "visitor", its, true]);
+
   // An agent's pause with an end: the schedules have it again from then on.
   const g = demo(), a = `/agents/${long("wrk01")}`, end = at(0, 9);
   assert.deepEqual(await g.does(a + "/pause", { reason: "a try", until: text(end) }), [200, { paused: true }]);
   assert.deepEqual([(await g.agent("wrk01")).paused.until, (await g.agent("wrk01")).next.find((x) => x.schedule === "worker").at], [end, (await g.schedule("worker")).next]);
   assert.match((await g.does("/schedules/check", { schedules, name: "worker" }))[1].warnings.join(), /wrk01\S+ is paused, by visitor, and is skipped until \S+ 09:00/);
+  await g.asks("/schedules/worker/run"); // in which wrk03 waits, and has its turn if that comes after the pause
+  g.on(SEC);
+  assert.ok((await g.agent("wrk03")).next.find((x) => x.schedule === "worker").waits);
+  assert.deepEqual(await g.does(`/agents/${long("wrk03")}/pause`, { reason: "a try", until: text(end) }), [200, { paused: true }]);
+  assert.ok((await g.agent("wrk03")).next.find((x) => x.schedule === "worker").waits);
   g.on(end - g.now() + SEC);
   assert.deepEqual([(await g.agent("wrk01")).status, (await g.feed(1))[0]], ["online", "had paused the agent until now"]);
 });
