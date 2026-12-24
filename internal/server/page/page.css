@@ -44,7 +44,7 @@ main.fit{height:100vh;display:flex;flex-direction:column;padding-bottom:18px;max
 .tabs a:hover{color:var(--ink);text-decoration:none}.tabs a[aria-current]{color:var(--ink);border-color:var(--ink)}.tabs a:focus-visible{outline-offset:-2px}.tabs i{font-style:normal;font-weight:500;font-size:13.5px;margin-left:3px;font-variant-numeric:tabular-nums}
 details{border-top:1px solid var(--ln);margin-top:8px}#x-of details{border:0;margin:0}#x-of summary{padding:4px 0;font-weight:500}summary{cursor:pointer;font-weight:700;padding:12px 0}pre.y{background:var(--pl);border-radius:8px;padding:12px 14px;overflow:auto;margin:0 0 14px}
 /* facts: before a change and after it, with what changed first */
-tr.ch td{font-weight:700}tr.ch td:nth-child(3){background:var(--pl)}.fct th small{font-weight:500}.fct .mu{margin-top:12px}.fct :is(td,th):nth-child(3){padding-left:10px}.fct td,.ff{overflow-wrap:anywhere}
+tr.ch td{font-weight:700}tr.ch td:nth-child(3){background:var(--pl)}.fct th small{font-weight:500}.fct .mu{margin-top:12px}.fct :is(td,th):nth-child(3){padding-left:10px}.fct td,.ff{overflow-wrap:anywhere}.ff a{white-space:nowrap}
 .fsel{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:14px 0 4px}.fsel .btn+.btn{margin-left:-6px}.btn[aria-disabled]{opacity:.45;cursor:not-allowed}.btn[aria-disabled]:hover{border-color:var(--ln);text-decoration:none}
 .bcs{display:flex;justify-content:space-between;align-items:center;gap:6px 16px;flex-wrap:wrap}.stepper{display:flex;gap:6px}
 .tw{overflow-x:auto;position:relative}.mt{margin-top:14px}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:9px 18px 9px 0;border-bottom:1px solid var(--ln);vertical-align:middle}

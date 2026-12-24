@@ -1749,8 +1749,9 @@ The API is JSON:
 | `GET /api/v1/agents/{agent}/runs/{run}/messages` | a run's events and output, one JSON object a line, from `?from=N`, or only the last N with `?last=N`; with `?follow=1` also those that come, until it ends | viewer |
 | `GET /api/v1/agents/{agent}/runs/{run}` | a run, as the list has it, and the runs of its job right before and after it: `older` and `newer` | viewer |
 | `GET /api/v1/agents/{agent}/runs/{run}/facts` | a run's facts: of each key what was reported before the first step that needs the lease and after, and by which step | viewer |
-| `GET /api/v1/agents/{agent}/facts` | the latest facts of each of the agent's jobs, each with the job, the run and the step that reported it, and when | viewer |
-| `GET /api/v1/facts` | the latest facts of every agent, by job, their values only | viewer |
+| `GET /api/v1/agents/{agent}/facts` | the latest facts of each of the agent's jobs, each with the job, the run and the step that reported it, when, and `old` if a later run of the job passed without it | viewer |
+| `GET /api/v1/agents/{agent}/jobs/{job}/facts/{key}` | what the job's runs reported as that fact, 200 runs at once, the latest first: before the first step that needs the lease and after, and `changed` where it isn't what the run before it reported | viewer |
+| `GET /api/v1/facts` | the latest facts of every agent, by job: their values in `agents`, and in `from` the run, when, and `old` | viewer |
 | `GET /api/v1/find` | the latest 8 runs with `?q=` in their output, at most 3 of one agent, each with the first line that has it. `q` is 3 to 200 bytes, and a to z are found whatever their case. `cut` when two seconds, or half a second in one run, weren't enough, and `back_to` how far back it came; a 429 while two others look | viewer |
 | `POST /api/v1/agents/{agent}/pause`, `resume` | have the schedules skip the agent, or include it again, `{"reason": "..."}` | operator |
 | `POST /api/v1/agents/{agent}/quarantine`, `quarantine/end` | drop the agent's stream and refuse it, or end that | admin |
@@ -2103,12 +2104,13 @@ or can't be read.
     the output of the latest runs first, for two seconds, and says how far
     back it came. When no agent matches by name, group or
     status, facts count too: `kernel` lists every agent with its kernel, and
-    the job that reported it. Before anything is typed it shows what needs attention, what runs, and what one can look for, with names and
+    the run that reported it, with its age. Before anything is typed it shows what needs attention, what runs, and what one can look for, with names and
     facts that this server has. What is typed is split at spaces, and each word
     is looked for by itself, in an agent's facts, name, group and status. A key
     with a value has to be a whole word of a fact, apart from capitals:
     `updates.pending=1` doesn't find 10, and `os=AlmaLinux` finds
-    `os=AlmaLinux 9.5`. `version 0.1.0` finds the agents of that version, and not of 10.1.0. The filter on Agents finds in the same way. The
+    `os=AlmaLinux 9.5`. With `*` for any text, `>`, `>=`, `<` and `<=` between numbers, `!=`, and `!key` for the
+    agents that don't report it, or not any more. `version 0.1.0` finds the agents of that version, and not of 10.1.0. The filter on Agents finds in the same way. The
     search and Activity also find a run by its result, and by the words that the
     page had before: "failed" finds what is blocked too, and "passed" what ended well. A run's number, as in `patch #55`, finds it however old it is.
   - **Agents**, the landing page: one table, sorted by name. A click on a
@@ -2152,7 +2154,8 @@ or can't be read.
     what to do. Its facts, before and after, are beside the output. Abort and
     Run again. *Older* and *Newer* lead to the job's runs beside it on the
     same machine, and stay on the step that was chosen, on all output or on the
-    facts.
+    facts. The facts of a run that isn't the latest with any say so, and those of the latest name what earlier runs reported and it didn't.
+  - **A fact:** its value in each run of that job on the agent, those marked in which it is another than in the run before.
   - **A group:** on top, whether something is running now: which job, what
     each member is doing, who holds the lease and who waits for it, or when
     the next run is, and the schedules that run something on it, or that skip it as

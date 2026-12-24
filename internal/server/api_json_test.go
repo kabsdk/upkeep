@@ -151,7 +151,7 @@ func TestAnswersAreOfTheirTypes(t *testing.T) {
 	pp.srv.store.SaveRun(&SchedRun{Schedule: "nightly", N: 1, Started: 10, Ended: 30, Result: "succeeded", Settings: Schedule{Targets: []string{a}}, Agents: []Turn{{Agent: a, State: "succeeded", Run: "patch-1"}}})
 	pp.srv.store.SaveDocument(Document{Revision: 1}, Change{Revision: 1, At: 5, By: "kabs", What: []string{"added nightly"}})
 	pp.srv.configs[a] = &AgentConfig{Jobs: []JobInfo{{Name: "patch", Steps: []JobStep{{Name: "patch", Lease: true}}}}, BootTimeout: Duration(time.Minute)}
-	fill := strings.NewReplacer("{agent}", a, "{run}", "patch-1", "{name}", "nightly", "{n}", "1", "/find", "/find?q=pending")
+	fill := strings.NewReplacer("{agent}", a, "{run}", "patch-1", "{name}", "nightly", "{n}", "1", "{job}", "patch", "{key}", "pending", "/find", "/find?q=pending")
 	for path, of := range answers {
 		method, rest := methodOf(path)
 		for what, srv := range map[string]*people{"": pp, "of a new server": empty} {

@@ -256,10 +256,11 @@ func withFact(all []RunFact, key string, before bool, v FactValue) []RunFact {
 // LatestFacts are the latest values of the facts of each of an agent's jobs, or of every agent's if agent is "", by their
 // jobs and keys.
 func (st *SQLStore) LatestFacts(agent string) (map[string][]AgentFact, error) {
-	rows, err := st.db.Query(`SELECT agent, job, key, value, run, step, at, EXISTS (SELECT 1 FROM runs AS r WHERE r.agent = f.agent
-			AND r.started > (SELECT started FROM runs WHERE agent = f.agent AND run = f.run) AND rtrim(r.run, '0123456789.') = f.job || '-'
-			AND r.unblocks IS NOT 1 AND r.result IN (`+marks(len(passes))+`))
-		FROM job_facts AS f WHERE ? IN ('', agent) ORDER BY agent, job, key`, append(anys(passes), agent)...)
+	rows, err := st.db.Query(`WITH passed AS MATERIALIZED (SELECT agent, job, (SELECT started FROM runs AS r WHERE r.agent = j.agent
+			AND rtrim(run, '0123456789.') = j.job || '-' AND unblocks IS NOT 1 AND result IN (`+marks(len(passes))+`) ORDER BY started DESC LIMIT 1) AS at
+			FROM (SELECT DISTINCT agent, job FROM job_facts WHERE ? IN ('', agent)) AS j)
+		SELECT f.agent, f.job, f.key, f.value, f.run, f.step, f.at, coalesce(p.at > (SELECT started FROM runs WHERE agent = f.agent AND run = f.run), 0)
+		FROM passed AS p CROSS JOIN job_facts AS f ON f.agent = p.agent AND f.job = p.job ORDER BY f.agent, f.job, f.key`, append(anys(passes), agent)...)
 	if err != nil {
 		return nil, err
 	}
