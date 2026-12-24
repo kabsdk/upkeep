@@ -48,8 +48,12 @@
         <label for="m-time" id="m-time-l"></label>
         <input type="datetime-local" id="m-time" class="f">
       </div>
-      <p class="mu" id="m-says" role="status"></p>
     </div>
+    <div id="m-days" class="two" hidden>
+      <div><label for="m-from">First day</label><input type="date" id="m-from" class="f"></div>
+      <div><label for="m-to">Last day</label><input type="date" id="m-to" class="f"></div>
+    </div>
+    <p class="mu" id="m-says" role="status"></p>
     <div id="m-why">
       <label for="m-reason">Reason</label>
       <input type="text" id="m-reason" class="f" maxlength="1000" autocomplete="off">

@@ -39,7 +39,7 @@ function page(fetch) {
     fetch, getComputedStyle: () => ({ paddingLeft: "0", paddingRight: "0" }), console, AbortController, Intl, URLSearchParams, TextEncoder, Error, localStorage: none, sessionStorage: none, scrollTo() {},
     AbortSignal: { timeout: (ms) => { limits.push(ms); const c = new AbortController(); setImmediate(() => c.abort(new DOMException("late", "TimeoutError"))); return c.signal; }, any: (L) => AbortSignal.any(L) } });
   const src = fs.readFileSync(__dirname + "/../../internal/server/page/page.js", "utf8").replace(/\nstart\(\);\s*$/, "\n");
-  vm.runInContext(src + "\nglobalThis.P = { outOf, waitsT, soonest, skipsOne, SHAPES, saidOf, stepperH, saidIn, palNumber, PAL, palTry, typedIn, likes, config, some, whenNext, DO, matching, words, noneH, foundH, foundS, reportedH, factsIn, FACTS, nowCard, pastH, runDraw, pastScale, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, lastH, otherH, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, successH, nextH, colsOf, passes, tryAdd, nowH, host, twiceIn, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
+  vm.runInContext(src + "\nglobalThis.P = { whatH, changesOf, outOf, waitsT, soonest, skipsOne, SHAPES, saidOf, stepperH, saidIn, palNumber, PAL, palTry, typedIn, likes, config, some, whenNext, DO, matching, words, noneH, foundH, foundS, reportedH, factsIn, FACTS, nowCard, pastH, runDraw, pastScale, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, lastH, otherH, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, successH, nextH, colsOf, passes, tryAdd, nowH, host, twiceIn, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
   return { ...ctx.P, ids, limits };
 }
 const a = { name: "a.example.com", status: "online", connected: true }, t = 1.7e12;
@@ -429,6 +429,13 @@ test("a pause that ends before a run skips nobody in it, and what is over or isn
   assert.deepEqual(of({ quarantined: by, paused: { ...by, until: past } }), ["quarantined", "Will be skipped: it is quarantined"]);
   assert.deepEqual([P.soonest({ next: 5, once: { start: 3 } }), P.soonest({ next: 5, once: { start: 3 }, once_off: "paused" }), P.soonest({ once: { start: 3 } })], [3, 5, 3]);
   assert.deepEqual([P.skipsOne({ skipped: { start: soon } }), P.skipsOne({ skipped: { start: past } }), P.skipsOne({})], [true, false, false]);
+});
+
+test("a line of a change leads to a schedule, and one about a freeze to none", () => {
+  const P = page(), links = (line) => [P.whatH(line)].flat(9).filter((x) => x?.find).flatMap((x) => x.find((k) => k.tag === "a")).map((x) => x.text);
+  P.setD(known);
+  assert.deepEqual(["changed lb: at 02:00 → 03:00", "changed 2026-12-24 to 2027-01-03: Christmas → the move", "froze 2026-12-24: x"].map(links), [["lb"], [], []]);
+  assert.deepEqual(P.changesOf([{ what: ["froze 2026-12-24 to 2027-01-03: lb: x", "changed lb: doesn't run on 2026-12-24 21:00"] }], "lb").map((c) => c.what), [["changed lb: doesn't run on 2026-12-24 21:00"]]);
 });
 
 test("what a stop kept from starting is in the log when it was stopped, and after that", () => {

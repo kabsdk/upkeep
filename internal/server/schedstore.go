@@ -48,8 +48,23 @@ func (st *SQLStore) LoadSchedules() (Document, map[string]*schedState, []*SchedR
 	case err != nil:
 		return doc, nil, nil, err
 	default:
-		if err := strictly(data, &doc.Schedules); err != nil {
+		into := any(&doc.Schedules)
+		var both keptDocument
+		if strings.HasPrefix(data, "{") {
+			into = &both
+		}
+		if err := strictly(data, into); err != nil {
 			return doc, nil, nil, fmt.Errorf("the schedules of revision %d: %w", doc.Revision, err)
+		}
+		if into == any(&both) {
+			if doc.Schedules, doc.Freezes = both.Schedules, both.Freezes; doc.Schedules == nil {
+				return doc, nil, nil, fmt.Errorf("the schedules of revision %d aren't there", doc.Revision)
+			}
+		}
+	}
+	for i, f := range doc.Freezes {
+		if wrong := f.form(); wrong != "" {
+			return doc, nil, nil, fmt.Errorf("freeze %d of revision %d: %s", i+1, doc.Revision, wrong)
 		}
 	}
 	for _, sc := range doc.Schedules { // a change was checked when it was made, and the file may be damaged or changed since
@@ -101,9 +116,25 @@ func strictly(data string, v any) error {
 	return nil
 }
 
+// keptDocument is how the document is kept while it has a freeze. Without one it is the list of schedules alone, as an older server
+// writes it. That one can't read this, so it doesn't start, rather than start what is held back (decision 53).
+type keptDocument struct {
+	Schedules []Schedule `json:"schedules"`
+	Freezes   []Freeze   `json:"freezes"`
+}
+
+func (d Document) kept() (string, error) {
+	var v any = d.Schedules
+	if len(d.Freezes) > 0 {
+		v = keptDocument{d.Schedules, d.Freezes}
+	}
+	b, err := json.Marshal(v)
+	return string(b), err
+}
+
 // SaveDocument keeps a new revision of the document, the change that made it, and what that did to the schedules' states: all or nothing.
 func (st *SQLStore) SaveDocument(d Document, c Change, states map[string]*schedState) error {
-	doc, err := json.Marshal(d.Schedules)
+	doc, err := d.kept()
 	if err != nil {
 		return err
 	}
@@ -117,7 +148,7 @@ func (st *SQLStore) SaveDocument(d Document, c Change, states map[string]*schedS
 	}
 	defer tx.Rollback()
 	_, err = tx.Exec(`INSERT INTO schedule_changes (revision, at, by, reason, what, doc) VALUES (?, ?, ?, ?, ?, ?)`, d.Revision, c.At,
-		c.By, c.Reason, string(what), string(doc))
+		c.By, c.Reason, string(what), doc)
 	for name, s := range states {
 		if err == nil {
 			err = saveState(tx, name, s)

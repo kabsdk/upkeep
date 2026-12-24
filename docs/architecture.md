@@ -1134,6 +1134,13 @@ revision and is logged with who, why and what changed.
   group always have the wait between them.
 - `stop_on_failure`: filled in when it is left out ([decision 23](decisions.md)).
 
+Beside `schedules` the document may have `freezes` ([decision 75](decisions.md)): whole days on which no schedule
+starts anything by itself, at most 100 of at most 366 days, such as
+`{"from": "2026-12-23", "to": "2027-01-03", "reason": "Christmas"}`, both days included. A change without `freezes` is
+refused while there is one. One that is over isn't shown any more, and
+the next change drops it, also from the database, so that an older server can start again then. In a change it is left out with a warning that says which day it is by the server's clock.
+A change that removes a freeze says which of its days another one keeps, and one that freezes today which runs it ends, with the agents that they skip then.
+
 A change is refused with each problem at its schedule, such as "schedule 2
 (ldap): targets has group ldap, and the members of group ldap don't agree on who
 is in it". What an agent will likely refuse at its turn is a warning, and saved
@@ -1208,9 +1215,15 @@ each by the server's clock:
   next one any more. It can be undone until then. A change of the days or times after which it isn't a start any more
   drops the skip, and says so. When the server's zone changes, the skip stays with the start at that time by its clock.
 - **A run at a time of one's own,** one for each schedule, as *Run now* at that time: "schedule lb-nightly, asked for by
-  ann". A pause over its time that was made after it was asked for stops it, and so does a failure of the schedule's job after that, or a run that still goes on. It
+  ann". A pause over its time that was made after it was asked for stops it, and so does a failure of the schedule's job after that, a freeze of that day, or a run that still goes on. It
   counts for a minute, like an exact time, and is tried again in that minute if it can't be written down. When it isn't made, that is a missed start, with `by` for who had
   asked, and Activity has an alert. A change of the schedule's job drops it, and says so, as the person asked for another job; so does removing the schedule.
+
+**In a freeze** no schedule makes a start of its own, which isn't a missed one, and `next` is the first one after it. `frozen` is there until it is over,
+and then Activity has an entry. A run that a schedule
+started by itself ends when the freeze begins, as when its window closes: agents that run finish, and those that wait are skipped. So of
+a window over midnight the part before the freeze is used. What a person asks for runs all the same, and the page and `upkeepctl` say
+that there is a freeze.
 
 A schedule can **wait between two agents**, such as 10 minutes from when one has ended
 until the next starts. That is for what a check can't see, such as memory that fills
@@ -1710,9 +1723,9 @@ safe don't depend on it.
   whoever was in the copy. A schedule that was blocked there says so in its pause's reason. A pause of a schedule that had an end has none
   any more, and a run that was asked for at a time isn't made. A start that somebody had it skip, in the copy or
   after it was made, is still skipped, also if somebody undid that after the copy, or of two the one that was asked for last. If the schedule has other times in the copy, its start nearest to that one is, within 12 hours.
-  The restore names each. Of two pauses of an agent the longer one counts. The restore
+  The restore names each. Of two pauses of an agent the longer one counts. A freeze that only one of the copy and the replaced database has is named, as every change of the schedules after the copy is lost, and so is that the replaced one's can't be read. The restore
   says all that, the page's Activity has it, and so has the server's journal at its first start. If the
-  database that was there is gone or can't be read, nobody can know who was quarantined after the copy
+  database that was there is gone or can't be read, nobody can know who was quarantined and which days were frozen after the copy
   was made, and the restore says that too: a revoked certificate stays revoked, as the CRL is a file.
   If only some of it can't be read, the rest still counts, and an agent of which it says something that
   this version doesn't understand is quarantined, with that as the reason.
@@ -1763,7 +1776,7 @@ The API is JSON:
 | `GET /api/v1/server` | the server itself: its version, since when it runs, its time zone, how many agents are connected, and when its certificates expire | viewer |
 | `GET /api/v1/groups` | the groups, with their members as most of them say; when they don't all agree on the members or on what they check on each other, what each member's config says; and `outside`, the agents that say they are in the group and that no other one that says so names. What a quarantined agent last said counts for no group | viewer |
 | `GET /api/v1/agents/{agent}/runs` | an agent's runs, 200 at once, the latest first, each with who asked for it, how it ended, its steps with their times, when it got its group's lease and when it ended it (`lease_taken`, `lease_over`), and its scripts' `summary`; with `?job=NAME` those of that job, and with `?each=N` the last N of each job | viewer |
-| `POST /api/v1/agents/{agent}/jobs/{job}/run` | ask the agent to run a job, `{"reason": "..."}`; answers with the run, or why the agent refused | operator |
+| `POST /api/v1/agents/{agent}/jobs/{job}/run` | ask the agent to run a job, `{"reason": "..."}`; answers with the run, and in `frozen` the freeze that there is, or why the agent refused | operator |
 | `POST /api/v1/agents/{agent}/runs/{run}/abort` | ask the agent to abort a run, `{"reason": "..."}` | operator |
 | `GET /api/v1/agents/{agent}/runs/{run}/messages` | a run's events and output, one JSON object a line, from `?from=N`, or only the last N with `?last=N`; with `?follow=1` also those that come, until it ends | viewer |
 | `GET /api/v1/agents/{agent}/runs/{run}` | a run, as the list has it, and the runs of its job right before and after it: `older` and `newer` | viewer |
@@ -1775,17 +1788,17 @@ The API is JSON:
 | `POST /api/v1/agents/{agent}/pause`, `resume` | have the schedules skip the agent, `{"reason": "..."}`, also until a time by the server's clock, `"until": "2026-12-30 08:00"`, or include it again | operator |
 | `POST /api/v1/agents/{agent}/quarantine`, `quarantine/end` | drop the agent's stream and refuse it, or end that | admin |
 | `GET /api/v1/agents/{agent}/config` | what the agent last said of its config, with the file as it is on the machine | viewer |
-| `GET /api/v1/schedules` | the schedules document, the server's time zone, what goes on with each schedule and since when (`going_since`), its `next` start by itself, after a pause that has an end and past one that is `skipped`, the run that was asked for at a time (`once`, and why that won't be made, `once_off`), how its last run ended and which agents didn't pass in it (`not_passed`), and warnings | viewer |
-| `PUT /api/v1/schedules` | a new document, `{"revision": N, "schedules": [...], "reason": "..."}`; a 409 if it is no longer at revision N, a 400 with each problem; answers with what changed, and warnings | operator |
-| `POST /api/v1/schedules/check` | what a new document would do, without making it, `{"schedules": [...], "name": "..."}`: `what` would change, or the `problems`, and without a `name` all `warnings`; of the schedule called `name` its `warnings`, its `next` starts, why it would no longer be blocked (`unblocks`), and how long its run `usually` takes and `at_most` has taken, in milliseconds, by its agents' last 10 runs of the job | viewer |
+| `GET /api/v1/schedules` | the schedules document with its `freezes`, the one that there is now (`frozen`), the server's time zone, what goes on with each schedule and since when (`going_since`), its `next` start by itself, after a pause that has an end and past one that is `skipped`, the freeze that there is now or that it goes past (`frozen`), the run that was asked for at a time (`once`, and why that won't be made, `once_off`), how its last run ended and which agents didn't pass in it (`not_passed`), and warnings | viewer |
+| `PUT /api/v1/schedules` | a new document, `{"revision": N, "schedules": [...], "freezes": [...], "reason": "..."}`; a 409 if it is no longer at revision N, a 400 with each problem; answers with what changed, and warnings | operator |
+| `POST /api/v1/schedules/check` | what a new document would do, without making it, `{"schedules": [...], "freezes": [...], "name": "..."}`: `what` would change, or the `problems`, and without a `name` all `warnings`; of the schedule called `name` its `warnings`, its `next` starts, why it would no longer be blocked (`unblocks`), and how long its run `usually` takes and `at_most` has taken, in milliseconds, by its agents' last 10 runs of the job | viewer |
 | `GET /api/v1/schedules/changes` | who changed the schedules, when, why and what, 200 changes at once, the latest first | viewer |
-| `GET /api/v1/schedules/coming` | the starts of the next seven days, the soonest first: the job, how many agents, how long it `usually` takes, `off` when the schedule is paused or blocked then, or that start is skipped, `by` whoever asked for a run at that time, `late` when by past runs the last agents would start after its window has closed, with how long it takes at `most`, and in `overlaps` the earlier starts, and the runs that go on now, that share an agent with it, or a group whose lease both need, and usually still go on then. If that run is the schedule's own, the start is missed as long as it does. Of more than five overlaps, agents or groups there it gives the first four and how many more there are. A 429 while others ask, a 503 after 10 seconds | viewer |
-| `GET /api/v1/schedules/{name}/now` | what a run would do if it started now: of each agent in the schedule's order its `turn`, which is `runs`, `may` where the server doesn't know enough, `skipped`, `refused` or `no lease`, with `why` and a `text` for people. With `no lease` its run starts all the same, and ends at the first step that needs the lease, unless it gets that within a minute. `off` says that the schedule is paused or blocked | viewer |
-| `GET /api/v1/schedules/{name}/first` | which time `?from=2026-12-30 08:00` is, by the server's clock, and the schedule's `first` start from then on, whether it is paused or not | viewer |
+| `GET /api/v1/schedules/coming` | the starts of the next seven days, the soonest first: the job, how many agents, how long it `usually` takes, `off` when the schedule is paused or blocked then, the day is frozen, or that start is skipped, `by` whoever asked for a run at that time, `until` when its window closes or, with `freeze`, a freeze ends its run, `late` when by past runs the last agents would start after that, with how long it takes at `most`, and in `overlaps` the earlier starts, and the runs that go on now, that share an agent with it, or a group whose lease both need, and usually still go on then. If that run is the schedule's own, the start is missed as long as it does. Of more than five overlaps, agents or groups there it gives the first four and how many more there are. A 429 while others ask, a 503 after 10 seconds | viewer |
+| `GET /api/v1/schedules/{name}/now` | what a run would do if it started now: of each agent in the schedule's order its `turn`, which is `runs`, `may` where the server doesn't know enough, `skipped`, `refused` or `no lease`, with `why` and a `text` for people. With `no lease` its run starts all the same, and ends at the first step that needs the lease, unless it gets that within a minute. `off` says that the schedule is paused or blocked, and `frozen` which freeze there is | viewer |
+| `GET /api/v1/schedules/{name}/first` | which time `?from=2026-12-30 08:00` is, by the server's clock, and the schedule's `first` start from then on, whether it is paused or not, the freeze that `first` goes past (`past`), and the one which that time is in (`frozen`) | viewer |
 | `GET /api/v1/time` | which time `?at=2026-12-30 08:00` is, by the server's clock, as Unix milliseconds in `at`; a 400 if it has passed, or no day has it | viewer |
 | `GET /api/v1/schedules/{name}/runs` | a schedule's runs, 100 at once, the latest first, with each agent's turn | viewer |
 | `GET /api/v1/schedules/{name}/runs/{n}` | one of them, and with it the agents' runs that it started, with their steps | viewer |
-| `POST /api/v1/schedules/{name}/run` | start a run now, `{"reason": "..."}`, a 201 with its number; or once at a time, `"at": "2026-12-30 23:00"`, a 202 with its `start` | operator |
+| `POST /api/v1/schedules/{name}/run` | start a run now, `{"reason": "..."}`, a 201 with its number; or once at a time, `"at": "2026-12-30 23:00"`, a 202 with its `start`; and in `frozen` the freeze in which that is | operator |
 | `POST /api/v1/schedules/{name}/run/undo` | undo that somebody asked for the run at that `start`, `{"reason": "...", "start": 1798160400000}` | operator |
 | `POST /api/v1/schedules/{name}/skip`, `skip/undo` | skip the next start, which `start` names as `/schedules` has it, or make it after all; a 409 if it isn't the next any more | operator |
 | `POST /api/v1/schedules/{name}/runs/{n}/stop` | stop a run: agents that run finish, and no other starts | operator |
@@ -2200,7 +2213,7 @@ or can't be read.
     complete, if the server has more.
     In the list of groups, those come first that run, or have a member that is red or of which the server doesn't know something.
   - **Schedules:** those that are blocked first, then those that run, the others by their next start, and last the paused ones. If a last run
-    didn't pass everywhere, it says on which agents. Below them are the starts of the next seven days, by `/schedules/coming`. The page asks for those
+    didn't pass everywhere, it says on which agents. Above them are the freezes that aren't over, and *Freeze…* asks for the days and says which runs that somebody asked for aren't made then. Below them are the starts of the next seven days, by `/schedules/coming`. The page asks for those
     again when a schedule has changed or has started, and a minute after it didn't get them.
   - **A schedule:** its agents against its last runs, as a grid, and who
     changed it, when and why. An agent's turn that has no run, such as one

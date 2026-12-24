@@ -80,9 +80,7 @@ func TestGuideStatuses(t *testing.T) {
 
 // Each request in "The API by example" is one that the server has, and what it answers there has only fields that it may have.
 func TestGuideAPIExamples(t *testing.T) {
-	templates := map[string]any{"POST /agents/{agent}/jobs/{job}/run": struct {
-		Run string `json:"run"`
-	}{}}
+	templates := map[string]any{"POST /agents/{agent}/jobs/{job}/run": AskedAnswer{}}
 	for path, of := range answers {
 		method, path := methodOf(path)
 		templates[method+" "+path] = of

@@ -20,9 +20,9 @@ import (
 // The schedules on the people port (decision 44):
 //
 //	GET  /api/v1/schedules                           the schedules document, what goes on with each, and warnings
-//	PUT  /api/v1/schedules                           a new document: {"revision": N, "schedules": [...], "reason": "..."}
+//	PUT  /api/v1/schedules                           a new document: {"revision": N, "schedules": [...], "freezes": [...], "reason": "..."}
 //	POST /api/v1/schedules/check                     what a new document would do, without making it: {"schedules": [...],
-//	                                                 "name": "..."}, the schedule to say more of
+//	                                                 "freezes": [...], "name": "..."}, the schedule to say more of
 //	GET  /api/v1/schedules/coming                    the starts of the next seven days, and which are likely to be in each other's way
 //	GET  /api/v1/schedules/changes                   who changed the schedules, when, why and what, the latest first
 //	GET  /api/v1/schedules/{name}/now                what a run would do if it started now, for each agent, and why
@@ -89,7 +89,7 @@ func (s *Server) apiSchedules(w http.ResponseWriter, _ *http.Request, _ caller) 
 			status[i].Last = lastOf(r)
 		}
 	}
-	reply(w, http.StatusOK, SchedulesAnswer{Revision: doc.Revision, TimeZone: s.zone, Schedules: doc.Schedules, Status: status,
+	reply(w, http.StatusOK, SchedulesAnswer{Revision: doc.Revision, TimeZone: s.zone, Schedules: doc.Schedules, Freezes: doc.Freezes, Frozen: s.sched.freezeAt(s.now()), Status: status,
 		Warnings: s.sched.warnings()})
 }
 
@@ -107,40 +107,55 @@ func oneObject(body io.Reader, most int64, into any) error {
 	return nil
 }
 
-// scheduleList is the schedules in a request. It is read one by one, and no further than the server keeps them: a megabyte of
-// empty ones would take fifty times as much memory before it is refused.
-type scheduleList []Schedule
+// scheduleList is the schedules in a request, and freezeList the freezes.
+type (
+	scheduleList []Schedule
+	freezeList   []Freeze
+)
 
-func (l *scheduleList) UnmarshalJSON(data []byte) error {
+func (l *scheduleList) UnmarshalJSON(data []byte) (err error) {
+	*l, err = oneByOne[Schedule](data, "schedules", maxSchedules)
+	return err
+}
+
+func (l *freezeList) UnmarshalJSON(data []byte) (err error) {
+	*l, err = oneByOne[Freeze](data, "freezes", maxFreezes)
+	return err
+}
+
+// oneByOne reads a list one by one, and no further than the server keeps them: a megabyte of empty ones would take fifty times as much
+// memory before it is refused. null is as none given.
+func oneByOne[T any](data []byte, what string, most int) ([]T, error) {
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
-	if t, err := d.Token(); err != nil || t == nil { // null is as none given
-		return err
+	if t, err := d.Token(); err != nil || t == nil {
+		return nil, err
 	} else if t != json.Delim('[') {
-		return errors.New("the schedules aren't a list")
+		return nil, fmt.Errorf("the %s aren't a list", what)
 	}
-	*l = scheduleList{}
+	all := []T{}
 	for d.More() {
-		if len(*l) == maxSchedules {
-			return fmt.Errorf("more than %d schedules, which is the most that the server keeps", maxSchedules)
+		if len(all) == most {
+			return nil, fmt.Errorf("more than %d %s, which is the most that the server keeps", most, what)
 		}
-		var sc Schedule
-		if err := d.Decode(&sc); err != nil {
-			return err
+		var v T
+		if err := d.Decode(&v); err != nil {
+			return nil, err
 		}
-		*l = append(*l, sc)
+		all = append(all, v)
 	}
-	return nil
+	return all, nil
 }
 
 func (s *Server) apiPutSchedules(w http.ResponseWriter, r *http.Request, who caller) {
 	var body struct {
 		Revision  *int64       `json:"revision"`
 		Schedules scheduleList `json:"schedules"`
+		Freezes   freezeList   `json:"freezes"`
 		Reason    string       `json:"reason"`
 	}
 	if err := oneObject(r.Body, apiDocument, &body); err != nil {
-		fail(w, http.StatusBadRequest, fmt.Sprintf("the body isn't {\"revision\": N, \"schedules\": [...], \"reason\": \"...\"} of at most %d bytes: %v",
+		fail(w, http.StatusBadRequest, fmt.Sprintf("the body isn't {\"revision\": N, \"schedules\": [...], \"freezes\": [...], \"reason\": \"...\"} of at most %d bytes: %v",
 			apiDocument, err))
 		return
 	}
@@ -157,7 +172,7 @@ func (s *Server) apiPutSchedules(w http.ResponseWriter, r *http.Request, who cal
 		fail(w, http.StatusBadRequest, why)
 		return
 	}
-	doc, what, problems, err := s.sched.put(*body.Revision, body.Schedules, who.name, body.Reason)
+	doc, what, problems, err := s.sched.put(*body.Revision, body.Schedules, body.Freezes, who.name, body.Reason)
 	switch {
 	case errors.Is(err, errConflict):
 		reply(w, http.StatusConflict, map[string]any{"error": strings.TrimPrefix(err.Error(), errConflict.Error()+": "),
@@ -173,7 +188,8 @@ func (s *Server) apiPutSchedules(w http.ResponseWriter, r *http.Request, who cal
 		if what == nil {
 			what = []string{}
 		}
-		reply(w, http.StatusOK, map[string]any{"revision": doc.Revision, "what": what, "warnings": s.sched.warnings()})
+		_, over, _ := checkFreezes(body.Freezes, nil, s.now(), s.sched.loc)
+		reply(w, http.StatusOK, map[string]any{"revision": doc.Revision, "what": what, "warnings": append(append([]string{}, over...), s.sched.warnings()...)})
 	}
 }
 
@@ -181,6 +197,7 @@ func (s *Server) apiPutSchedules(w http.ResponseWriter, r *http.Request, who cal
 func (s *Server) apiCheckSchedules(w http.ResponseWriter, r *http.Request, _ caller) {
 	var body struct {
 		Schedules scheduleList `json:"schedules"`
+		Freezes   freezeList   `json:"freezes"`
 		Name      string       `json:"name"`
 	}
 	err := oneObject(r.Body, apiDocument, &body)
@@ -188,7 +205,7 @@ func (s *Server) apiCheckSchedules(w http.ResponseWriter, r *http.Request, _ cal
 		err = errors.New("it has no schedules, all of them: [] for none")
 	}
 	if err != nil {
-		fail(w, http.StatusBadRequest, fmt.Sprintf("the body isn't {\"schedules\": [...], \"name\": \"...\"} of at most %d bytes: %v", apiDocument, err))
+		fail(w, http.StatusBadRequest, fmt.Sprintf("the body isn't {\"schedules\": [...], \"freezes\": [...], \"name\": \"...\"} of at most %d bytes: %v", apiDocument, err))
 		return
 	}
 	select { // it can take a while with many schedules, and anybody who can look may ask
@@ -200,7 +217,7 @@ func (s *Server) apiCheckSchedules(w http.ResponseWriter, r *http.Request, _ cal
 	case <-r.Context().Done():
 		return
 	}
-	t := s.sched.try(body.Schedules, body.Name)
+	t := s.sched.try(body.Schedules, body.Freezes, body.Name)
 	if t.Schedule != nil {
 		var last int64
 		if t.Usually, t.AtMost, last, err = s.newPast(r.Context()).takes(*t.Schedule); err != nil {
@@ -437,7 +454,7 @@ func (s *Server) apiRunNow(w http.ResponseWriter, r *http.Request, who caller) {
 			schedFail(w, r.PathValue("name"), err)
 			return
 		}
-		reply(w, http.StatusAccepted, map[string]int64{"start": start})
+		reply(w, http.StatusAccepted, StartedAnswer{Start: start, Frozen: s.sched.freezeAt(time.UnixMilli(start))})
 		return
 	}
 	run, err := s.sched.runNow(r.PathValue("name"), who.name, body.Reason)
@@ -445,7 +462,7 @@ func (s *Server) apiRunNow(w http.ResponseWriter, r *http.Request, who caller) {
 		schedFail(w, r.PathValue("name"), err)
 		return
 	}
-	reply(w, http.StatusCreated, map[string]int64{"run": run.N})
+	reply(w, http.StatusCreated, StartedAnswer{Run: run.N, Frozen: s.sched.freezeAt(s.now())})
 }
 
 // apiFirst is for whoever is about to pause a schedule until a time, or to ask for a run at one.
@@ -455,12 +472,12 @@ func (s *Server) apiFirst(w http.ResponseWriter, r *http.Request, _ caller) {
 		fail(w, http.StatusBadRequest, "from: "+err.Error())
 		return
 	}
-	first, err := s.sched.firstFrom(r.PathValue("name"), from)
+	first, past, frozen, err := s.sched.firstFrom(r.PathValue("name"), from)
 	if err != nil {
 		schedFail(w, r.PathValue("name"), err)
 		return
 	}
-	answer := FirstAnswer{TimeZone: s.zone, From: from}
+	answer := FirstAnswer{TimeZone: s.zone, From: from, Past: past, Frozen: frozen}
 	if !first.IsZero() {
 		answer.First = first.UnixMilli()
 	}

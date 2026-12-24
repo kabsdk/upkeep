@@ -2620,3 +2620,17 @@ wasn't there.
 - **Rejected:**
   - An alert for a pause without an end that is weeks old: a job that hasn't succeeded for 14 days already has one, also of a paused schedule, and decision 45 turned paused schedules down as a metric for that.
   - A run at a chosen time of a job on one agent, without a schedule: a schedule says on which machines, in which order and what a failure stops.
+
+### 75. A freeze is whole days on which no schedule starts anything
+
+24 December 2026, the owner: for all schedules, and whole days.
+
+- **For all schedules.** With a list of names, a schedule that somebody adds would start in the freeze without a word. For one schedule there is a pause with an end ([decision 74](#74-a-pause-may-have-an-end-and-a-person-can-skip-one-start-or-ask-for-one)).
+- **Whole days, first and last included, by the server's clock.** So a freeze is said, and a schedule's window has the times. Nothing starts from midnight on, also of a window that opened the day before: that run ends there as at the end of its window.
+- **It is in the schedules document,** so with its revision, its log and its check, and not a pause of each schedule: those would have to be ended one by one, and a new schedule would have none.
+- **A person's run isn't held back.** Whoever starts one in a freeze is told of it. One that was asked for at a time before somebody froze that day isn't made, as with a pause that came later, and the change says so before it is made.
+- **A change that says nothing of the freezes is refused while there is one.** An older `upkeepctl`, or a page that was opened before the upgrade, drops what it doesn't know and sends the rest, and the server can't tell that from a person who ended the freeze. An empty list ends them.
+- **An older server doesn't start while there is one,** rather than start what is held back ([decision 53](#53-the-servers-database-is-copied-and-put-back-by-the-servers-own-program-and-the-ca-can-be-replaced)). The document has its old form as long as there is none, and again with the first change after the last one is over: so a clock that is ahead for a moment ends none for good, as with a pause. Only a change made in that moment does, and its log says which it left out.
+- **Nobody is alerted of a start in a freeze.** But `UpkeepNoSuccess` counts on, as it doesn't know the schedules: it says that a machine hasn't been patched for 14 days, which is so. With a weekly job a freeze of 8 days can be enough. The guide says to silence it.
+- **Whatever starts later or not at all because of a freeze says so,** until the freeze is over, also when none of the schedule's starts is left in it. Whoever changes the freezes hears before that which runs it ends or drops, and which days another freeze keeps.
+- **One that is over is left out of a change, and not refused,** as a file in Git may still have it. The answer names the day by the server's clock, and the page says that nothing was frozen: that clock may be wrong.

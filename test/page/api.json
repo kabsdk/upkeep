@@ -134,6 +134,7 @@
      "next?": [
       {
        "at?": "int",
+       "frozen?": "bool",
        "job": "string",
        "lease?": "bool",
        "off?": "string",
@@ -473,6 +474,18 @@
    ]
   },
   "/schedules": {
+   "freezes": [
+    {
+     "from": "string",
+     "reason": "string",
+     "to": "string"
+    }
+   ],
+   "frozen?": {
+    "from": "string",
+    "reason": "string",
+    "to": "string"
+   },
    "revision": "int",
    "schedules": [
     {
@@ -503,6 +516,11 @@
        }
       ],
       "run": "int"
+     },
+     "frozen?": {
+      "from": "string",
+      "reason": "string",
+      "to": "string"
      },
      "going?": "int",
      "going_since?": "int",
@@ -576,6 +594,7 @@
      "agents": "int",
      "at": "int",
      "by?": "string",
+     "freeze?": "bool",
      "job": "string",
      "late?": "bool",
      "more_overlaps?": "int",
@@ -606,6 +625,16 @@
   "/schedules/{name}/first": {
    "first?": "int",
    "from": "int",
+   "frozen?": {
+    "from": "string",
+    "reason": "string",
+    "to": "string"
+   },
+   "past?": {
+    "from": "string",
+    "reason": "string",
+    "to": "string"
+   },
    "time_zone": "string"
   },
   "/schedules/{name}/now": {
@@ -624,6 +653,11 @@
    "days?": [
     "string"
    ],
+   "frozen?": {
+    "from": "string",
+    "reason": "string",
+    "to": "string"
+   },
    "going?": "int",
    "job": "string",
    "notes?": [

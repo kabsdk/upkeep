@@ -2,6 +2,7 @@ package server
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -234,13 +235,38 @@ const (
 
 // decided is what people decided, and whose their names are, as the database has it that a restore replaces.
 type decided struct {
-	held    map[string]Held
-	changed int64 // how often the schedules were changed, their revision
-	states  map[string]*schedState
-	people  map[string]string // name → the provider's ID of the person
-	guessed map[string]bool   // agents whose row says nothing that this version understands: held has them as quarantined
-	unknown string            // why it doesn't say who is quarantined or paused, or not of everybody; or ""
-	odd     []string          // what else it doesn't say: a sentence each
+	held      map[string]Held
+	changed   int64 // how often the schedules were changed, their revision
+	freezes   []Freeze
+	noFreezes bool // whether it may have had others
+	states    map[string]*schedState
+	people    map[string]string // name → the provider's ID of the person
+	guessed   map[string]bool   // agents whose row says nothing that this version understands: held has them as quarantined
+	unknown   string            // why it doesn't say who is quarantined or paused, or not of everybody; or ""
+	odd       []string          // what else it doesn't say: a sentence each
+}
+
+// freezesIn are the freezes in a revision of the document. With an error there may be others.
+func freezesIn(db *sql.DB, revision int64) (freezes []Freeze, err error) {
+	var doc string
+	if err := db.QueryRow(`SELECT doc FROM schedule_changes WHERE revision = ?`, revision).Scan(&doc); err != nil {
+		return nil, err
+	}
+	if json.Valid([]byte(doc)) && strings.HasPrefix(doc, "[") { // as it is without a freeze
+		return nil, nil
+	}
+	var had keptDocument
+	if err := strictly(doc, &had); err != nil {
+		return nil, err
+	}
+	for _, f := range had.Freezes {
+		if why := f.form(); why != "" {
+			err = errors.New("one of them: " + why)
+		} else {
+			freezes = append(freezes, f)
+		}
+	}
+	return freezes, err
 }
 
 // readDecided reads it after unused, and before the file is moved: each table by itself, and each row, so that one that can't be read
@@ -278,7 +304,14 @@ func readDecided(path string, now time.Time) decided {
 	}
 	if tables["schedule_changes"] {
 		// Without an answer it is 0, as in a new database.
-		_ = db.QueryRow(`SELECT coalesce(max(revision), 0) FROM schedule_changes`).Scan(&d.changed)
+		err := db.QueryRow(`SELECT coalesce(max(revision), 0) FROM schedule_changes`).Scan(&d.changed)
+		if err == nil && d.changed > 0 {
+			d.freezes, err = freezesIn(db, d.changed)
+		}
+		if err != nil {
+			d.noFreezes = true
+			d.odd = append(d.odd, "Which days were frozen in the database that was here can't be read"+why(err)+pick(len(d.freezes) > 0, ", or not of all", "")+".")
+		}
 	}
 	if tables["schedule_states"] {
 		err := pairs(db, `SELECT name, state FROM schedule_states`, func(name, data string) {
@@ -504,11 +537,23 @@ func settle(fresh string, did *Restored, was decided, now time.Time) (err error)
 		did.Said = append(did.Said, fmt.Sprintf("Every schedule is paused, %d in all: none starts a run by itself until somebody resumes it.", did.Schedules))
 	}
 	if was.unknown != "" {
-		did.Said = append(did.Said, "Who was quarantined or paused after the copy was made isn't known, as "+was.unknown+". If a machine was quarantined "+
+		did.Said = append(did.Said, "Who was quarantined or paused after the copy was made, and which days were frozen, isn't known, as "+was.unknown+". If a machine was quarantined "+
 			"because somebody else may have its keys, revoke its certificates and give the server the new CRL before you start it.")
 	}
 	if len(still) > 0 {
 		did.Said = append(did.Said, "As in the database that was here, "+strings.Join(still, ", ")+".")
+	}
+	kept, _, _ := checkFreezes(doc.Freezes, nil, now, time.Local)
+	had, _, _ := checkFreezes(was.freezes, nil, now, time.Local)
+	for _, f := range had {
+		if !slices.ContainsFunc(kept, f.sameDays) {
+			did.Said = append(did.Said, fmt.Sprintf("The database that was here had a freeze %s (%s), and the copy hasn't: add it again before you resume a schedule.", f, f.Reason))
+		}
+	}
+	for _, f := range kept {
+		if was.unknown == "" && !was.noFreezes && !slices.ContainsFunc(had, f.sameDays) {
+			did.Said = append(did.Said, fmt.Sprintf("The copy has a freeze %s (%s), and the database that was here hadn't: remove it if it isn't meant any more, as no schedule starts anything then.", f, f.Reason))
+		}
 	}
 	did.Said = append(did.Said, was.odd...)
 	did.Said = append(did.Said, "Agents that are quarantined now: "+cmpOr(strings.Join(out, ", "), "none")+". Paused: "+

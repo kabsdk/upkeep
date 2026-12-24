@@ -52,7 +52,7 @@ const usage = `Usage:
                                                      drop the agent's connection and refuse it; --end lets it in again
 
   upkeepctl schedules                                the schedules, when each starts next, and what goes on with it
-  upkeepctl schedules get                            the schedules as JSON, to change and put back
+  upkeepctl schedules get                            the schedules and the freezes as JSON, to change and put back
   upkeepctl schedules check FILE                     what putting that file back would change, and what is wrong with it
   upkeepctl schedules put FILE --reason TEXT         put back what get wrote, changed; - reads it from stdin
   upkeepctl schedules changes [--before DATE]        who changed the schedules, when, why and what
@@ -537,7 +537,7 @@ func (c *client) hold(what, agent, until, why string, end bool, stdout io.Writer
 		said = "the schedules skip %s until " + until + " by the server's clock, or until somebody resumes it before; a run that goes on finishes"
 		more = map[string]any{"until": until}
 	}
-	if err := olderFor("--until", c.postWith("/api/v1/agents/"+url.PathEscape(agent)+path, why, more, nil)); err != nil {
+	if err := olderFor("--until", "until", c.postWith("/api/v1/agents/"+url.PathEscape(agent)+path, why, more, nil)); err != nil {
 		return err
 	}
 	fmt.Fprintf(stdout, said+"\n", agent)
@@ -800,13 +800,14 @@ func (c *client) runs(agent string, which url.Values, stdout, stderr io.Writer) 
 }
 
 func (c *client) start(agent, job, why string, detach bool, stdout, stderr io.Writer) int {
-	var r struct{ Run string }
+	var r server.AskedAnswer
 	err := c.post(fmt.Sprintf("/api/v1/agents/%s/jobs/%s/run", url.PathEscape(agent), url.PathEscape(job)), why, &r)
 	if err != nil {
 		fmt.Fprintf(stderr, "upkeepctl: %s didn't start %s: %v\n", agent, job, err)
 		return 1
 	}
 	fmt.Fprintf(stdout, "%s started %s\n", agent, r.Run)
+	inFreeze(r.Frozen, stdout)
 	if detach {
 		return 0
 	}

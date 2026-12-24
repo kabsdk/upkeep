@@ -71,24 +71,42 @@ type (
 		TimeZone string `json:"time_zone"`
 		From     int64  `json:"from"`            // the time that was asked for, in Unix milliseconds
 		First    int64  `json:"first,omitempty"` // the schedule's first start from then on
+		// The freeze that First goes past.
+		Past *Freeze `json:"past,omitempty"`
+		// The freeze that From is in: a run that a person asks for then is made all the same.
+		Frozen *Freeze `json:"frozen,omitempty"`
+	}
+	// To a person who started a run of a schedule, or asked for one at a time of theirs.
+	StartedAnswer struct {
+		Run    int64   `json:"run,omitempty"`
+		Start  int64   `json:"start,omitempty"`  // of the one that they asked for, in Unix milliseconds
+		Frozen *Freeze `json:"frozen,omitempty"` // the freeze in which it is made all the same
+	}
+	// To a person who asked an agent to run a job.
+	AskedAnswer struct {
+		Run    string  `json:"run"`
+		Frozen *Freeze `json:"frozen,omitempty"` // the freeze in which it runs all the same
 	}
 	SchedulesAnswer struct {
 		Revision  int64            `json:"revision"`
 		TimeZone  string           `json:"time_zone"`
 		Schedules []Schedule       `json:"schedules"`
+		Freezes   []Freeze         `json:"freezes"`          // those that aren't over
+		Frozen    *Freeze          `json:"frozen,omitempty"` // the one that there is now
 		Status    []ScheduleStatus `json:"status"`
 		Warnings  []string         `json:"warnings"`
 	}
 	// What a run of the schedule would do if it started now, as far as the server knows: each agent decides at its turn.
 	NowAnswer struct {
-		TimeZone string `json:"time_zone"`
-		At       int64  `json:"at"` // Unix milliseconds: as it was then
-		Job      string `json:"job"`
-		AtOnce   int    `json:"at_once"`
-		Runs     int    `json:"runs"`              // how many of the agents would run it
-		Going    int64  `json:"going,omitempty"`   // the schedule's run that goes on, and has to end first
-		Off      string `json:"off,omitempty"`     // paused or blocked: a person's run goes all the same, and it stays so
-		Outside  string `json:"outside,omitempty"` // days or window: that of the schedule which now isn't in. A person's run goes all the same
+		TimeZone string  `json:"time_zone"`
+		At       int64   `json:"at"` // Unix milliseconds: as it was then
+		Job      string  `json:"job"`
+		AtOnce   int     `json:"at_once"`
+		Runs     int     `json:"runs"`              // how many of the agents would run it
+		Going    int64   `json:"going,omitempty"`   // the schedule's run that goes on, and has to end first
+		Off      string  `json:"off,omitempty"`     // paused or blocked: a person's run goes all the same, and it stays so
+		Outside  string  `json:"outside,omitempty"` // days or window: that of the schedule which now isn't in. A person's run goes all the same
+		Frozen   *Freeze `json:"frozen,omitempty"`  // the freeze that is on: a person's run goes all the same
 		// The schedule's own, for Outside.
 		Days   []string `json:"days,omitempty"`
 		Window string   `json:"window,omitempty"`

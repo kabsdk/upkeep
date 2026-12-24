@@ -29,6 +29,7 @@ type Schedule struct {
 type Document struct {
 	Revision  int64      `json:"revision"`
 	Schedules []Schedule `json:"schedules"`
+	Freezes   []Freeze   `json:"freezes,omitzero"` // nil if whoever made the document doesn't know of them
 }
 
 // Change is one revision of the document: who made it, when, why, and what it changed, a line each.

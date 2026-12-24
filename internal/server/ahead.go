@@ -198,7 +198,7 @@ func (s *Server) apiNow(w http.ResponseWriter, r *http.Request, _ caller) {
 	if g := s.sched.going[name]; g != nil {
 		going = g.run.N
 	}
-	off := ""
+	off, frozen := "", s.sched.frozen.freeze(s.now())
 	if st := s.sched.states[name]; st != nil {
 		off = offOf(st.Paused.at(s.now()), st.Blocked)
 	}
@@ -209,7 +209,7 @@ func (s *Server) apiNow(w http.ResponseWriter, r *http.Request, _ caller) {
 	}
 	k := ahead{known: s.view(), s: s, now: s.now()}
 	k.differs, k.outside = s.apart()
-	out := NowAnswer{TimeZone: s.zone, At: k.now.UnixMilli(), Job: sc.Job, AtOnce: max(sc.AtOnce, 1), Going: going, Off: off,
+	out := NowAnswer{TimeZone: s.zone, At: k.now.UnixMilli(), Job: sc.Job, AtOnce: max(sc.AtOnce, 1), Going: going, Off: off, Frozen: frozen,
 		Outside: sc.outside(k.now, s.sched.loc), Days: sc.Days, Window: sc.Window, Agents: []NowTurn{}}
 	agents, group, notes := k.turns(sc)
 	out.Notes = notes
@@ -257,11 +257,12 @@ func (sc Schedule) outside(t time.Time, loc *time.Location) string {
 type ComingStart struct {
 	Schedule string `json:"schedule"`
 	Job      string `json:"job"`
-	At       int64  `json:"at"`              // Unix milliseconds
-	Until    int64  `json:"until,omitempty"` // when its window closes
+	At       int64  `json:"at"`               // Unix milliseconds
+	Until    int64  `json:"until,omitempty"`  // when its window closes, or a freeze ends its run before that
+	Freeze   bool   `json:"freeze,omitempty"` // that is a freeze
 	Agents   int    `json:"agents"`
 	Usually  int64  `json:"usually,omitempty"` // how long it takes, in milliseconds, by past runs, if each of its agents has one
-	Off      string `json:"off,omitempty"`     // paused, blocked or skipped: it starts nothing then
+	Off      string `json:"off,omitempty"`     // paused, frozen, blocked or skipped: it starts nothing then
 	By       string `json:"by,omitempty"`      // who asked for this one, which isn't one of the schedule's own
 	// By past runs the last agents may not get their turn before the window closes, as the editor warns: and then how long it takes at most.
 	Late bool  `json:"late,omitempty"`
@@ -300,6 +301,18 @@ func fewOf(L []string) ([]string, int) {
 	return L[:comingFew-1], len(L) - comingFew + 1
 }
 
+// someOf is these names, or the first of them and how many more there are.
+func someOf(L []string) string {
+	few, more := fewOf(L)
+	if more > 0 {
+		return fmt.Sprintf("%s and %d more", strings.Join(few, ", "), more)
+	}
+	if n := len(few) - 1; n > 0 {
+		return strings.Join(few[:n], ", ") + " and " + few[n]
+	}
+	return strings.Join(few, "")
+}
+
 // apiComing gives the starts of the next seven days, the soonest first.
 func (s *Server) apiComing(w http.ResponseWriter, r *http.Request, _ caller) {
 	select { // it reads runs of each schedule's agents, and anybody who can look may ask
@@ -324,7 +337,7 @@ func (s *Server) apiComing(w http.ResponseWriter, r *http.Request, _ caller) {
 	}
 	doc, status := s.sched.status()
 	k, now := s.newPast(ctx), s.now()
-	end := now.AddDate(0, 0, comingDays)
+	end, frozen := now.AddDate(0, 0, comingDays), spansOf(doc.Freezes, s.sched.loc)
 	all := []ComingStart{}
 	on := map[string]map[string]string{} // schedule → agent → the group whose lease it needs
 	goes, err := s.goingOn(k)
@@ -346,15 +359,30 @@ func (s *Server) apiComing(w http.ResponseWriter, r *http.Request, _ caller) {
 			from = st.from.Add(-time.Second)
 		}
 		for at, until := sc.next(from, s.sched.loc); !at.IsZero() && at.Before(end); at, until = sc.next(at, s.sched.loc) {
-			off := pick(st.Paused.covers(at), "paused", pick(st.Blocked != nil, "blocked", pick(st.Skipped != nil && st.Skipped.Start == at.UnixMilli(), "skipped", "")))
+			off := ""
+			switch {
+			case st.Paused.covers(at):
+				off = "paused"
+			case frozen.at(at) != nil:
+				off = "frozen"
+			case st.Blocked != nil:
+				off = "blocked"
+			case st.Skipped != nil && st.Skipped.Start == at.UnixMilli():
+				off = "skipped"
+			}
 			c := ComingStart{Schedule: sc.Name, Job: sc.Job, At: at.UnixMilli(), Agents: len(agents), Usually: usually, Off: off}
 			if !until.IsZero() {
 				if !until.After(at) {
 					continue // the clocks go forward over the window, and it is missed
 				}
-				if c.Until = until.UnixMilli(); last >= c.Until-c.At { // of this day: the clocks may change in it
-					c.Late, c.Most = true, most
-				}
+				c.Until = until.UnixMilli()
+			}
+			// Without a window, a freeze counts only if the run may still go on then.
+			if f := frozen.after(at); !f.IsZero() && (c.Until > f.UnixMilli() || c.Until == 0 && last >= f.UnixMilli()-c.At) {
+				c.Until, c.Freeze = f.UnixMilli(), true
+			}
+			if c.Until != 0 && last >= c.Until-c.At { // of this day: the clocks may change in it
+				c.Late, c.Most = true, most
 			}
 			all = append(all, c)
 		}
