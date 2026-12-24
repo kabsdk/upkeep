@@ -108,13 +108,14 @@ func TestReport(t *testing.T) {
 	mu.Lock()
 	st.Blocked, st.Reboot = nil, nil
 	st.Lease = &jobs.Lease{Group: "web", Mine: &lease.Lease{Run: patch15, Since: at}, Held: true}
+	st.Again = make([]jobs.Again, link.MaxConfigJobs+1) // more than the server knows of any agent
 	mu.Unlock()
 	p.takes = false
 	r.report()
 	p.takes = true
 	r.report()
 	got = p.taken()
-	if len(got) != 3 || got[2].Blocked != nil || got[2].Reboot != nil || got[2].Lease == nil || !got[2].Lease.Held {
+	if len(got) != 3 || got[2].Blocked != nil || got[2].Reboot != nil || got[2].Lease == nil || !got[2].Lease.Held || got[2].Again != nil {
 		t.Fatalf("got %+v", got)
 	}
 

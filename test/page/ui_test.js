@@ -1427,6 +1427,8 @@ test("Schedules says what is coming up, by day, and what is in the way of what",
   await pg.evaluate(() => { const was = api; api = (path, ...more) => (path === "/schedules/coming" ? Promise.reject(new Error("it is busy")) : was(path, ...more)); });
   await go(pg, "#/schedules");
   assert.deepEqual([await up.innerText(), await pg.locator("#x-b tr").count() > 8], ["The server can't say it now: it is busy.", true]);
+  await pg.evaluate(() => { globalThis.asks = 0; const was = api; api = (path, ...more) => { asks += path === "/schedules/coming"; return was(path, ...more); }; return look(cur); });
+  assert.equal(await pg.evaluate("asks"), 1); // though nothing has changed
   // Nor does the page wait for it, and what comes for the page before isn't put on this one.
   await go(pg, "#/agents");
   await pg.evaluate(() => { const was = api; api = (path, ...more) => (path === "/schedules/coming" ? new Promise((yes) => { globalThis.comes = yes; }) : was(path, ...more)); });
@@ -1434,6 +1436,17 @@ test("Schedules says what is coming up, by day, and what is in the way of what",
   assert.deepEqual([await up.innerText(), await pg.innerText("#x-ch"), await pg.locator("#x-b tr").count() > 8], ["Asking the server…", "Coming up the next 7 days", true]);
   await pg.evaluate(() => comes({ days: 7, starts: [] }));
   await pg.locator("#x-up", { hasText: "No schedule starts anything." }).waitFor();
+  // Of two answers the one to the later question counts, also when it comes first.
+  await pg.evaluate(async () => {
+    const answers = [];
+    api = ((was) => (path, ...more) => (path === "/schedules/coming" ? new Promise((yes) => answers.push(yes)) : was(path, ...more)))(api);
+    for (const next of [1, 2]) { D.status[0].next = next; comingIn(cur); }
+    answers[1]({ days: 7, starts: [] });
+    await new Promise((r) => { queueMicrotask(r); });
+    answers[0]({ days: 7, starts: [{ schedule: "db", job: "patch", at: Date.now() + 36e5, agents: 2 }] });
+  });
+  await pg.clock.runFor(1000);
+  assert.equal(await up.innerText(), "No schedule starts anything.");
   await pg.done();
 });
 test("Coming up says it of a run that goes on now, and of more overlaps than fit", async () => {
@@ -1457,6 +1470,7 @@ test("the dialog of Run now folds the many that each have a reason of their own,
   assert.ok(await pg.locator("#m-ok").evaluate((b) => b.getBoundingClientRect().bottom < innerHeight));
   await folds.locator("summary").click();
   assert.match(await folds.innerText(), /m3 too soon after patch #3, until /);
+  assert.ok(await pg.locator("#m-ok").evaluate((b) => b.getBoundingClientRect().bottom < innerHeight)); // also with the 25 unfolded
   // An answer for a dialog that was closed doesn't come into the next one.
   await pg.keyboard.press("Escape");
   await pg.evaluate(() => { api = (path) => (path.endsWith("/now") ? new Promise((yes) => { (globalThis.L ??= []).push(yes); }) : new Promise(() => {})); });
@@ -1475,6 +1489,13 @@ test("the editor doesn't say when a schedule runs if the server can't be asked",
   await pg.locator("#e-pv .mu", { hasText: "Not known now." }).waitFor();
   await pg.done();
 });
+test("two agents with the same first label have their whole names where others have that label alone", async () => {
+  const pg = await open("#/agents"), title = async (a) => { await go(pg, "#/agents/" + a); return pg.title(); };
+  await pg.evaluate(() => { const was = api; api = async (path, ...more) => { const got = await was(path, ...more); if (path === "/agents") got.agents = [...got.agents, { ...got.agents.find((a) => a.name.startsWith("app01.")), name: "app01.other.example.com" }]; return got; }; return look(cur); });
+  assert.match(await title("app01" + M), /app01\.infra\.example\.com/);
+  assert.doesNotMatch(await title("db01" + M), /infra/);
+  await pg.done();
+});
 test("a schedule is duplicated: all but its name", async () => {
   const pg = await open("#/schedules/lb-ldap");
   assert.equal(await click(pg, pg.locator("#x-acts a", { hasText: "Duplicate" })), "#/new-schedule?of=lb-ldap");
@@ -1485,7 +1506,7 @@ test("a schedule is duplicated: all but its name", async () => {
   await pg.fill("#e-name", "");
   await pg.waitForFunction(() => ED.name === "");
   const [was, now] = await pg.evaluate(() => [edOf(D.doc.find((s) => s.name === "lb-ldap")), ED]);
-  assert.deepEqual([now.name, now.old], ["", null]);
+  assert.deepEqual([now.name, await pg.evaluate("ED.old === null")], ["", true]);
   for (const k of ["job", "targets", "days", "window", "at_once"]) assert.deepEqual(now[k], was[k], k);
   await pg.done();
 });
