@@ -160,13 +160,14 @@ test("the demo says what a run would do now, and what is coming up, as the serve
 
   const { schedules: was, revision } = await d.get("/schedules"), base = was.find((sc) => sc.name === "worker"), sc = (name, more) => ({ ...base, name, targets: ["group:db"], days: undefined, window: undefined, at: "02:00", wait: undefined, ...more });
   const [status, said] = await d.does("/schedules", { revision, reason: "a try", schedules: [...was.filter((x) => ["find-updates", "storage", "apps"].includes(x.name)),
-    sc("one", { targets: [long("db01")] }), sc("two", { targets: [long("db02")] }), sc("look", { job: "find-updates", targets: [long("db02")], at: "02:01" }), sc("short", { targets: ["group:cluster", long("ceph01")], window: "02:00-02:10", at: undefined }), sc("both")] }, "PUT");
+    sc("one", { targets: [long("db01")] }), sc("two", { targets: [long("db02")] }), sc("look", { job: "find-updates", targets: [long("db02")], at: "02:01" }), sc("then", { targets: [long("db01")], at: "02:01" }), sc("short", { targets: ["group:cluster", long("ceph01")], window: "02:00-02:10", at: undefined }), sc("both")] }, "PUT");
   assert.equal(status, 200, JSON.stringify(said));
   const { starts } = await d.get("/schedules/coming"), day = starts.filter((s) => s.at < d.now() + 24 * HOUR), by = (name) => day.find((s) => s.schedule === name);
   assert.deepEqual(starts.map((s) => s.at), starts.map((s) => s.at).sort((a, b) => a - b));
   assert.deepEqual(by("two").overlaps.map((o) => [o.schedule, o.at === by("two").at, o.agents, o.groups]), [["one", true, undefined, ["db"]]]);
   assert.deepEqual(by("both").overlaps.map((o) => [o.schedule, o.agents, o.groups]), [["one", [long("db01")], ["db"]], ["two", [long("db02")], ["db"]]]);
   assert.deepEqual(by("look").overlaps.map((o) => [o.schedule, o.agents, o.groups]), [["two", [long("db02")], undefined], ["both", [long("db02")], undefined]]); // it needs no lease, so nothing of one
+  assert.deepEqual(by("then").overlaps.map((o) => o.schedule), ["one", "two", "both"]);
   assert.deepEqual([by("short").late, by("short").most > 10 * MIN, by("one").late, by("one").most], [true, true, undefined, undefined]);
   assert.ok(starts.filter((s) => s.schedule === "storage").every((s) => s.off === "paused" && !s.overlaps));
   // One that goes on now, and more than a start says.
