@@ -68,6 +68,9 @@ Between the first step and the last, nothing alerts about a machine that is bloc
   doesn't change the machine, such as `last=passed-find-updates`, finds nothing now, and `last=passed-patch` finds only the runs that changed something.
 - **The list of agents can be of one job:** who has it and who doesn't, when it last ran, when it last succeeded, and when it runs next. *Oldest first* has those on top where it never
   succeeded. The search leads there too, with "Job patch, on 26 agents". `upkeepctl agents --job patch` and `/agents?job=patch` say the same.
+- **A check that was tried a hundred times is a few lines on a run's page:** tries with the same output and the same end are folded, but for the first and the last. One that says something else
+  is always shown. From where a run has more output than `runs.max_output` nothing is folded, and the agent says in each step that some is missing, and where the machine has the rest. *Copy* takes one step or all output, with every try and without control characters, and there is one beside `sudo upkeep unblock` too. *Find in output* has arrows, and a run and each of its steps say when they
+  began and ended, to the second. The output's text is larger, and the agent's own lines have a line at their left, in place of italics.
 - ***Run now* says on how many of a schedule's agents it can run at most,** and why not on the others: paused, quarantined, not connected, blocked, without the job, or in a group
   that gives no lease now.
 - **The guide has a chapter *Getting started*:** from three machines to a server, an agent and a first run, one command after the other, each with what it prints and a check

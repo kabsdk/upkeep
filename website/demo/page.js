@@ -155,6 +155,8 @@ function day(t) {
   return { 0: "today", 1: "tomorrow", [-1]: "yesterday" }[n] || `${DOW[new Date(t).getDay()]} ${date(t)}${year}`;
 }
 const at = (t) => `${day(t)} ${hm(t)}`;
+// From a to b to the second, to find it in other logs. The end has its day if that is another.
+const during = (a, b) => `${day(a)} ${hms(a)}${b ? ` – ${dayStart(a) === dayStart(b) ? "" : day(b) + " "}${hms(b)}` : ""}`;
 function took(ms) {
   const s = Math.round(Math.max(0, ms) / 1000), m = Math.floor(s / 60), hr = Math.floor(m / 60);
   if (s < 60) return s + "s";
@@ -518,7 +520,7 @@ function lanesH(items, wait) {
       if (!x.run) return line(x, noted(x));
       const how = x.state === "lost" ? "lost" : x.run.result, P = pieces(x.run, x.config), c = res(how);
       const why = how && !["succeeded", "nothing to do"].includes(how)
-        ? h("a", { class: "why", href: runHref(x.agent, x.run.run) }, statusS(c), " ", h("small", {}, how === "lost" ? x.note : whyOf(x.run.text || x.note)), " ", h("u", {}, "See the output"), x.said?.length ? h("pre", { class: "y" }, x.said.join("\n")) : null)
+        ? h("div", { class: "why" }, h("a", { href: runHref(x.agent, x.run.run) }, statusS(c)), " ", h("small", {}, how === "lost" ? x.note : withRun(whyOf(x.run.text || x.note))), " ", h("a", { href: runHref(x.agent, x.run.run) }, h("u", {}, "See the output")), x.said?.length ? h("pre", { class: "y" }, x.said.join("\n")) : null)
         : null;
       return line(x, P.length ? laneH(x.run, x.config, S, W, { href: hrefOf(x), named: true, says: x === first }) : h("div", { class: "tk0" }, h("span", { class: "tx" }, x.run.text || c[1])), P.length ? stepsH(P, hrefOf(x)) : null, why);
     }),
@@ -529,6 +531,11 @@ function lanesH(items, wait) {
 // Each has its frame, made once, and draw, which puts what the server says now in it. load gets what draw needs besides D.
 
 const crumbs = (...parts) => h("p", { class: "bc" }, parts.filter(Boolean).flatMap((p, i) => [i ? " / " : null, p]));
+// A command to run on a machine, with a button that copies it. A browser lets a page copy only over HTTPS.
+const COPIES = !!globalThis.navigator?.clipboard;
+const toRunH = (cmd) => [h("code", {}, cmd), COPIES ? [" ", h("button", { type: "button", class: "btn sm", "data-act": "copy", "data-v": cmd, "aria-label": "Copy " + cmd }, "Copy")] : null];
+// An agent's sentence, and in it the command that ends a block.
+const withRun = (text) => text.split(/(sudo upkeep unblock)/).map((x, i) => (i % 2 ? toRunH(x) : x));
 const note = (c, ...kids) => h("div", { class: ("note " + c).trim() }, h("div", {}, kids));
 const noteWith = (button, ...of) => { const n = note(...of); if (button) n.append(button); return n; };
 // The way to the guide: to its part with this id, named by its heading.
@@ -726,7 +733,7 @@ function notesOf(a, c, said = []) {
   if (a.status === "down") out.push(note("bad", h("b", {}, "It went down for its reboot ", forH(a.down_since), " ago."), a.group && holds(a) ? " It keeps the lease, so no other member goes down." : null, h("br"), "Once it is back, its run goes on by itself."));
   if (a.said_at && (a.blocked || a.reboot || a.lease || a.expires)) out.push(h("p", { class: "mu mt" }, "As it said ", agoH(a.said_at), ", before its connection ended:"));
   for (const b of a.blocked || []) out.push(note("bad", h("b", {}, "Blocked", b.since ? " since " + at(b.since) : "", " by "), run(b.run), ": ", b.why, " ",
-    h("a", { href: runHref(a.name, b.run) + (b.step ? "?step=" + enc(b.step) : "") }, h("u", {}, "See the output")), b === a.blocked[0] && said.length ? h("pre", { class: "y" }, said.join("\n")) : h("br"), "Look at the machine, do what is left, and then run there: ", h("code", {}, "sudo upkeep unblock"), guideA("failures", "When something fails")));
+    h("a", { href: runHref(a.name, b.run) + (b.step ? "?step=" + enc(b.step) : "") }, h("u", {}, "See the output")), b === a.blocked[0] && said.length ? h("pre", { class: "y" }, said.join("\n")) : h("br"), "Look at the machine, do what is left, and then run there: ", toRunH("sudo upkeep unblock"), guideA("failures", "When something fails")));
   if (a.more_blocked) out.push(note("bad", plural(a.more_blocked, "more run") + " blocked it"));
   if (a.outside) out.push(note("bad", h("b", {}, "It says that it is in group ", groupA(a.differs_in), ", and none of that group's members names it."), " It gets no lease there, and the group's schedules leave it out.", guideA("groups", "Groups and leases")));
   else if (a.differs_in) out.push(note("bad", h("b", {}, "The members of group ", groupA(a.differs_in), " have different configs."), " None of them can take the lease until they are the same.", guideA("groups", "Groups and leases")));
@@ -935,7 +942,7 @@ PAGES.run = {
     // The schedule's run that it was in, for the way back to all of it. Of an old one the server may have no more than its schedule.
     const own = is?.run, schedule = askedFor(own?.by)[1];
     const of = schedule && (await srunsOf(schedule).catch((e) => { if (e.status === 404) return []; throw e; })).find((x) => x.agents.some((t) => t.agent === p.agent && t.run === p.run));
-    return { key: p.agent + "/" + p.run, c, facts, of, summary: own?.summary, n: 0, is, runs: runs.filter((r) => r.run !== p.run), parts: [], end: null, first: null, sel: "", auto: true, hits: [], hit: -1, want: p.q.get("step"), find };
+    return { key: p.agent + "/" + p.run, c, facts, of, summary: own?.summary, n: 0, is, runs: runs.filter((r) => r.run !== p.run), parts: [], folds: [], end: null, first: null, sel: "", auto: true, hits: [], hit: -1, want: p.q.get("step"), find };
   },
   frame: (p) => [
     h("div", { class: "bcs" }, crumbs(h("a", { href: "#/agents" }, "Agents"), h("a", { href: agentHref(p.agent) }, p.agent), h("a", { href: jobHref(p.agent, jobOf(p.run)) }, jobOf(p.run))), h("div", { class: "stepper", id: "x-nx" })),
@@ -944,7 +951,8 @@ PAGES.run = {
     h("div", { class: "runv", id: "x-rv" }, h("nav", { class: "steps", id: "x-steps", "aria-label": "Steps" }),
       h("section", { class: "out", "aria-label": "Output" },
         h("div", { class: "obar" }, h("input", { type: "search", id: "o-q", placeholder: "Find in output", "aria-label": "Find in output" }), h("span", { id: "o-n", role: "status" }),
-          h("span", { class: "r" }, h("label", {}, h("input", { type: "checkbox", id: "o-wrap", checked: pref("wrap") !== "0" }), "Wrap"), h("button", { type: "button", "data-act": "download" }, "Download"))),
+          h("span", { id: "o-go", hidden: true }, [["Previous match", "Shift+Enter", -1, "up"], ["Next match", "Enter", 1, ""]].map(([w, key, d, c]) => h("button", { type: "button", "data-act": "hit", "data-v": d, "aria-label": w, title: `${w} (${key})` }, ic("cv", c)))),
+          h("span", { class: "r" }, h("label", {}, h("input", { type: "checkbox", id: "o-wrap", checked: pref("wrap") !== "0" }), "Wrap"), COPIES ? h("button", { type: "button", "data-act": "copy", title: "Copy this step, or all output, with every try" }, "Copy") : null, h("button", { type: "button", "data-act": "download", title: "Download all output" }, "Download"))),
         h("div", { class: "log" + (pref("wrap") === "0" ? "" : " wrap"), id: "o-log", tabindex: "0", "aria-label": "Output" }), h("button", { class: "jump", id: "o-jump", type: "button", "data-act": "newest", hidden: true }, "Newest output"))),
   ],
   start: (p, d) => {
@@ -955,7 +963,7 @@ PAGES.run = {
     $("o-q").addEventListener("keydown", (e) => { if (e.key === "Enter") runHit(e.shiftKey ? -1 : 1); });
     log.addEventListener("scroll", () => {
       if (RV !== d) return; // the page has been left
-      d.bottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 40;
+      d.bottom = atEnd();
       if (d.bottom) $("o-jump").hidden = true;
     });
     RV.bottom = true;
@@ -1002,6 +1010,8 @@ async function follow(p) {
     if (RV === v) runDraw();
   }
 }
+// What a terminal would take for more than text, left out of a script's line as upkeepctl does (internal/text): people copy it into one.
+const clean = (s) => (/[^\P{C}\t]|[\u2028\u2029]/u.test(s) ? s.replace(/\x1b\[[0-9:;<=>?]*[ -/]*[@-~]/g, "").replace(/[\r\n]+$/, "").replace(/[\n\v\f\r\x85\u2028\u2029]/g, " ").replace(/[^\P{C}\t\u200c\u200d]/gu, "") : s);
 // What the agent says of a command that it starts, as a shell shows it; or nothing for its other lines.
 function commandH(m) {
   const [, what, more, argv] = (!m.command && !m.bad && !m.result && /^(step \S+|the (?:peer|shared) check[^:,]*)(?:, ([^:]*))?: command \d+, ([^]*)$/.exec(m.text)) || [];
@@ -1010,14 +1020,68 @@ function commandH(m) {
 }
 // A command that passed and printed nothing: which one it was, the line above says.
 const silentH = (m) => { const [, how] = (!m.command && !m.bad && /^command \d+ (printed nothing, and passed in [^]*)$/.exec(m.text)) || []; return how ? h("span", { title: m.text }, how) : null; };
+// Tries of a step that say the same as the one before are folded, but for the first and the last of them. The same is the same output, and
+// the same lines of the agent but for their numbers and times, which differ in each try. These are its sentences (internal/jobs/events.go),
+// and a line that isn't known makes a try another one. Once output is missing, nobody can tell. An agent of 0.1.0 says so only at the end.
+const missesIn = (text) => /^from here on, output is missing: |^\d+ lines of output weren't sent |^\d+ of the run's messages for the Upkeep server were lost/.test(text);
+const triedIn = (m) => !m.command && (m.bad ? /; the next try is in [^;]*$|^step \S+ failed after / : /^step \S+ passed (?:in|\d+ of) /).test(m.text);
+const sameIn = (text) => (/^step \S+ reported /.test(text) ? text : text.replace(/^step \S+ passed (?:in|\d+ of) .*/, "passed").replace(/^(step \S+) failed after [^:]*/, "$1").replace(/; the next try is in [^;]*$/, "")
+  .replace(/, try \d+/, "").replace(/\bcommand \d+/, "command").replace(/(printed nothing, and passed in) \S+/, "$1"));
+const foldOf = new WeakMap(); // by line
+function tryAdd(v, part, m, div) {
+  if (v.misses) return;
+  const t = (part.try ??= { says: "", lines: [] }), f = part.same;
+  t.lines.push(div);
+  t.says += (m.command ? ">" + m.text : sameIn(m.text)) + "\n";
+  if (!triedIn(m)) return;
+  part.try = null;
+  if (f?.says !== t.says) part.same = { says: t.says, last: null, mid: [], open: false };
+  else {
+    if (f.last) f.mid.push(f.last);
+    f.last = t.lines;
+    if (f.mid.length < 2) return;
+    if (!f.el) v.folds.push(f);
+    const folds = f.el ? [f.mid.at(-1)] : f.mid, opens = f.open ? null : folds.flat().find((d) => d.classList.contains("here") || v.marked?.intersectsNode(d)), y = opens?.getBoundingClientRect().top;
+    if (opens) f.open = "for a hit";
+    foldDraw(f, opens ? f.mid : folds);
+    if (opens) $("o-log").scrollTop += opens.getBoundingClientRect().top - y;
+  }
+}
+// The hit on show, and what somebody has marked to copy, stay where they are while the run goes on.
+function markedIn(log) {
+  const s = getSelection(), r = s.rangeCount && !s.isCollapsed && s.getRangeAt(0);
+  return r && r.intersectsNode(log) ? r : null;
+}
+const reads = (v) => v.hits[v.hit] || markedIn($("o-log"));
+function foldDraw(f, tries = f.mid) {
+  if (!f.el) f.mid[0][0].before((f.el = h("p", {}, h("span"), h("button", { type: "button", "data-act": "fold" }))));
+  const [says, b] = f.el.childNodes;
+  foldOf.set(f.el, f);
+  says.textContent = `${f.mid.length} more tries with the same output and the same end. `;
+  b.textContent = f.open ? "Fold them" : "Show them";
+  b.setAttribute("aria-expanded", !!f.open);
+  for (const div of tries.flat()) {
+    foldOf.set(div, f);
+    div.hidden = !f.open;
+  }
+}
 // runAdd puts messages in the output, each in its part: a step, what was before the first, or taking and releasing the lease.
 function runAdd(batch) {
   const v = RV, log = $("o-log");
   v.cut = null;
+  v.marked = markedIn(log);
   for (const m of batch) {
     v.first ??= m;
     v.n = m.n;
+    if (m.command) m.text = clean(m.text);
     let part = v.parts.at(-1);
+    if (!m.command && missesIn(m.text)) {
+      if (!v.misses && /^\d+ lines /.test(m.text)) for (const f of v.folds) {
+        foldDraw(Object.assign(f, { open: true }));
+        f.el.remove();
+      }
+      v.misses = true;
+    }
     const says = !m.command && !m.step, over = says && m.text.startsWith("the lease is over");
     if (says && /^aborted by /.test(m.text)) v.aborting = true;
     if (says && /^an abort is refused: /.test(m.text)) [v.asked, v.refused] = [0, m.text.slice(21)];
@@ -1032,17 +1096,20 @@ function runAdd(batch) {
     }
     if (m.step && !m.result) part.bad = !!m.bad;
     // What the agent says of no step ends the one before, unless that goes on, as the server counts it (stepsOf).
-    if (part.kind === "step" && !m.command) part.to = m.step && !m.result ? null : (part.to ?? m.at);
-    if (m.command || commandH(m)) part.ran = true;
+    if (part.kind === "step" && !m.command && m.result !== "lost") part.to = m.step && !m.result ? null : (part.to ?? m.at);
+    const cmd = commandH(m);
+    if (m.command || cmd) part.ran = true;
+    if (cmd) part.said = "";
     if (m.command && m.text.trim()) part.said = m.text.trim();
     if (m.result) {
       v.end = m;
-      part.to ??= m.at;
+      if (m.result !== "lost") part.to ??= m.at; // else nobody knows
     }
-    const cmd = commandH(m), c = m.result ? (m.bad ? "end bad" : "end") : m.bad ? "bad" : m.command ? "" : cmd ? "cmd" : "ag";
+    const c = m.result ? (m.bad ? "end bad" : "end") : m.bad ? "bad" : m.command ? "" : cmd ? "cmd" : "ag";
     const div = h("div", { class: c || null }, h("time", { title: full(m.at) }, hms(m.at)), cmd || silentH(m) || h("span", {}, m.text));
     part.el.append(div);
     if (isHit(div)) v.hits.push(div);
+    if (part.kind === "step" && !m.result) tryAdd(v, part, m, div);
   }
   if (v.find && (v.end || v.hits.length)) { // the search led here: the first line that has it
     v.find = "";
@@ -1051,14 +1118,15 @@ function runAdd(batch) {
     runDraw();
     runCount();
   }
-  if (v.end || v.bottom) return;
-  $("o-jump").hidden = false;
+  if (v.end) return;
+  if (v.bottom && reads(v)) v.bottom = atEnd();
+  if (!v.bottom) $("o-jump").hidden = false;
 }
 const runBad = (v, p) => p.bad && (!v.end || res(v.end.result)[0] === "bad");
 function runDraw() {
   const v = RV, log = $("o-log");
   if (!v || !log) return;
-  const a = agentOf(cur.agent), last = v.parts.at(-1), end = v.end, failed = end && v.parts.findLast((p) => runBad(v, p));
+  const a = agentOf(cur.agent), last = v.parts.at(-1), end = v.end, gone = end?.result === "lost", failed = end && v.parts.findLast((p) => runBad(v, p));
   if (v.want === "" || v.parts.some((p) => p.name === v.want)) [v.sel, v.auto, v.want] = [v.want, false, null]; // "" is all output
   if (v.auto && last) v.sel = end ? (failed || v.parts.find((p) => p.main) || v.parts.find((p) => p.kind === "step") || last).name : last.name;
   // Only what somebody chose goes along: the other run has a step of its own to open at, the one that failed or that runs now.
@@ -1066,21 +1134,21 @@ function runDraw() {
   put($("x-nx"), stepperH(v.is, (run) => runHref(cur.agent, run) + (PAGES.run.facts(cur) ? "?view=facts" : chosen === null ? "" : "?step=" + enc(chosen)), jobHref(cur.agent, cur.job)));
   // What went wrong, or stopped it.
   const [c, word, more] = end ? res(end.result) : v.first ? ["run", "Running"] : ["idle", "Nothing of it yet"];
-  put($("x-m"), h("span", {}, S(v.cut && !end ? "warn" : c, v.cut && !end ? "Cut off" : word, failed ? "at " + failed.name : more)), v.first ? h("span", {}, end ? took(end.at - v.first.at) : forH(v.first.at)) : null,
-    v.first ? h("small", {}, at(v.first.at), v.first.by ? [", ", v.of ? ["by ", h("a", { href: srunHref(v.of.schedule, v.of.n) }, h("u", {}, srunT(v.of.schedule, v.of.n))), v.of.by ? `, run now by ${v.of.by}` : null] : byH(v.first.by)] : "") : null, v.summary ? h("span", {}, `“${v.summary}”`) : null);
+  put($("x-m"), h("span", {}, S(v.cut && !end ? "warn" : c, v.cut && !end ? "Cut off" : word, failed ? "at " + failed.name : more)), v.first ? h("span", {}, gone ? "its end isn't known" : end ? took(end.at - v.first.at) : forH(v.first.at)) : null,
+    v.first ? h("small", { title: full(v.first.at) + (end && !gone ? " – " + full(end.at) : "") }, during(v.first.at, gone ? null : end?.at), v.first.by ? [", ", v.of ? ["by ", h("a", { href: srunHref(v.of.schedule, v.of.n) }, h("u", {}, srunT(v.of.schedule, v.of.n))), v.of.by ? `, run now by ${v.of.by}` : null] : byH(v.first.by)] : "") : null, v.summary ? h("span", {}, `“${v.summary}”`) : null);
   // Once its point of no return has started a command, the agent aborts it no more.
   const late = v.parts.some((p) => p.ran && p.kind === "step" && stepIn(v.c, cur.job, p.name)?.no_return);
   const asked = v.aborting || Date.now() - (v.asked || 0) < 30000; // an older agent doesn't say that it refuses
   put($("x-acts"), byHand(cur.job) ? null : end ? runBtn(a, v.c, cur.job, "Run again…") : v.first ? btn(asked && !late ? "Aborting…" : "Abort", "abort", { a: a.name, r: cur.run },
     barred() || (late && "The change has started, so stopping now could leave the machine half done") || (!a.connected && "It isn't connected") || (asked && "It was asked to"), "red") : null);
   const here = end && (a.blocked || []).some((b) => b.run === cur.run) && !/sudo upkeep unblock/.test(end.text), said = failed?.said;
-  const same = cur.run.replace(/\.\d+$/, ""), taken = same !== cur.run, lost = taken && end?.result === "lost"; // whose name another took: patch-1.1
+  const same = cur.run.replace(/\.\d+$/, ""), taken = same !== cur.run, lost = taken && gone; // whose name another took: patch-1.1
   put($("x-res"),
     taken ? note(lost ? "bad" : "", h("b", {}, lost ? "Its end never came:" : "An older run:"), ` the machine was rebuilt or restored ${lost ? "in the middle of it" : "since"}, and there is another `, runA(cur.agent, same), ".") : null,
     v.cut && !end ? note("warn", h("b", {}, "Its output stopped here:"), ` ${v.cut}. It goes on by itself once the server answers.`) : null,
     v.refused && !end ? note("warn", h("b", {}, "Not aborted:"), ` ${v.refused}.`) : null,
-    end && !lost && !["succeeded", "nothing to do"].includes(end.result) ? note(c === "bad" ? "bad" : "warn", h("b", {}, failed ? cap(failed.name) + " failed:" : word + ":"), " " + cap(failed ? whyOf(end.text).replace(`Step ${failed.name}: `, "") : whyOf(end.text)), said ? [h("br"), h("code", {}, said.length > 300 ? said.slice(0, 300) + "…" : said)] : null,
-      here ? [h("br"), "It still blocks the agent. Look at the machine, and then run there: ", h("code", {}, "sudo upkeep unblock")] : null) : null,
+    end && !lost && !["succeeded", "nothing to do"].includes(end.result) ? note(c === "bad" ? "bad" : "warn", h("b", {}, failed ? cap(failed.name) + " failed:" : word + ":"), " ", withRun(cap(failed ? whyOf(end.text).replace(`Step ${failed.name}: `, "") : whyOf(end.text))), said ? [h("br"), h("code", {}, said.length > 300 ? said.slice(0, 300) + "…" : said)] : null,
+      here ? [h("br"), "It still blocks the agent. Look at the machine, and then run there: ", toRunH("sudo upkeep unblock")] : null) : null,
     !end && offline(a) ? note("bad", h("b", {}, "It isn't connected."), " The run carries on there, and its output arrives when it is back.") : null);
   // The steps: those it came to, and those of the config that it didn't. What the config was in an old run isn't known: with
   // a step that the config hasn't any more, only the run's own are listed; and a run that passed came to all it had to.
@@ -1108,15 +1176,15 @@ function runDraw() {
   const running = !end && last?.kind === "step" ? usual(last) : null;
   put($("x-steps"),
     h("button", { type: "button", "data-act": "part", "data-v": "", "aria-current": v.sel === "" ? "true" : null }, ic("idle"), h("span", { class: "off" }, "all output"), h("small")),
-    rows.map((p) => h("button", { type: "button", "data-act": "part", "data-v": p.name, class: p.key && end?.result !== "deferred" ? "k" : null, disabled: !!p.off, "aria-current": v.sel === p.name && !p.off ? "true" : null },
-      ic(icon(p)), h("span", { class: p.off ? "off" : null }, p.name, p.maybe && !end && !p.past ? " if needed" : ""), h("small", {}, p.off ? "" : p.to && (end || p !== last) ? took(p.to - p.from) : forH(p.from)), running && p === last ? h("em", {}, "usually " + took(running)) : p.off && (end || p.past) ? h("em", {}, p.past ? "not needed" : "not reached") : null)));
+    rows.map((p) => h("button", { type: "button", "data-act": "part", "data-v": p.name, class: p.key && end?.result !== "deferred" ? "k" : null, disabled: !!p.off, title: p.off ? null : p.to && (end || p !== last) ? during(p.from, p.to) : gone ? during(p.from) + ", and its end isn't known" : "since " + during(p.from), "aria-current": v.sel === p.name && !p.off ? "true" : null },
+      ic(icon(p)), h("span", { class: p.off ? "off" : null }, p.name, p.maybe && !end && !p.past ? " if needed" : ""), h("small", {}, p.off ? "" : p.to && (end || p !== last) ? took(p.to - p.from) : gone ? "" : forH(p.from)), running && p === last ? h("em", {}, "usually " + took(running)) : p.off && (end || p.past) ? h("em", {}, p.past ? "not needed" : "not reached") : null)));
   log.classList.toggle("one", v.sel !== "");
   for (const p of v.parts) p.el.hidden = v.sel !== "" && p.name !== v.sel;
   if (v.sel !== v.was) {
     v.was = v.sel;
     log.scrollTop = end && !(failed && failed.name === v.sel) ? 0 : log.scrollHeight;
     v.bottom = true;
-  } else if (!end && v.bottom) log.scrollTop = log.scrollHeight;
+  } else if (!end && v.bottom && !reads(v)) log.scrollTop = log.scrollHeight;
 }
 const isHit = (div) => { const q = $("o-q").value.trim().toLowerCase(), on = q !== "" && div.lastChild.textContent.toLowerCase().includes(q); div.classList.toggle("hit", on); return on; };
 // What is found may be in any step, so all output shows while something is; then the step that was chosen comes back.
@@ -1124,6 +1192,7 @@ function runFind() {
   const v = RV, q = $("o-q").value.trim();
   v.hits = [...document.querySelectorAll("#o-log div")].filter(isHit);
   v.hit = -1;
+  for (const f of v.folds) if (f.open === "for a hit") foldDraw(Object.assign(f, { open: false }));
   if (v.hits.length && !v.before) [v.before, v.sel, v.auto] = [[v.sel, v.auto], "", false];
   if (!q && v.before) [[v.sel, v.auto], v.before] = [v.before, null];
   runDraw();
@@ -1134,14 +1203,23 @@ function runHit(d) {
   for (const x of document.querySelectorAll("#o-log .here")) x.classList.remove("here");
   if (v.hits.length) {
     v.hit = v.hit < 0 ? 0 : (v.hit + d + v.hits.length) % v.hits.length;
-    v.hits[v.hit].classList.add("here");
-    v.hits[v.hit].scrollIntoView({ block: "center" });
-    const log = $("o-log");
-    v.bottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 40; // or the next line would take the reader away from it
+    const div = v.hits[v.hit];
+    if (div.hidden) foldDraw(Object.assign(foldOf.get(div), { open: "for a hit" }));
+    div.classList.add("here");
+    div.scrollIntoView({ block: "center" });
+    v.bottom = atEnd(); // or the next line would take the reader away from it
   }
   runCount();
 }
-const runCount = () => put($("o-n"), RV.hits.length ? `${Math.max(RV.hit, 0) + 1} of ${RV.hits.length}` : $("o-q").value.trim() ? "no match" : "");
+function runCount() {
+  const n = RV.hits.length;
+  put($("o-n"), n ? `${Math.max(RV.hit, 0) + 1} of ${n}` : $("o-q").value.trim() ? "no match" : "");
+  $("o-go").hidden = n < 2;
+}
+function atEnd() {
+  const log = $("o-log");
+  return log.scrollTop + log.clientHeight >= log.scrollHeight - 40;
+}
 
 // ---------- groups: who has the lease ----------
 let older = 12; // how many past runs a group's page lists
@@ -2446,6 +2524,8 @@ function stepAt(name) {
   history.replaceState(history.state, "", runHref(cur.agent, cur.run) + (name === null ? "" : "?step=" + enc(name)));
   Object.assign(cur, { hash: location.hash, q: parse().q });
 }
+// textOf has folded tries too. What a script printed is set in, so that none of it looks like a command or a line of the agent's.
+const textOf = (parts) => parts.flatMap((p) => [...p.el.querySelectorAll("div")]).map((d) => `${d.firstChild.title}  ${d.matches(".cmd") ? "$ " : d.matches(".ag,.bad,.end") ? "==" : "  "} ${d.lastChild.textContent.replaceAll("\n", "\n     ")}\n`);
 const ACTS = {
   run: (b) => asks("run", b.dataset.a, b.dataset.j),
   abort: (b) => asks("abort", b.dataset.a, b.dataset.r),
@@ -2474,9 +2554,19 @@ const ACTS = {
   fresh: () => { scrollTo(0, 0); redraw(); $("x-feed").querySelector("a")?.focus({ preventScroll: true }); },
   scale: () => { toScale = !toScale; redraw(); },
   part: (b) => { if ($("o-q").value && b.dataset.v) { $("o-q").value = ""; runFind(); } Object.assign(RV, { sel: b.dataset.v, auto: false, before: null, want: null }); stepAt(b.dataset.v); runDraw(); },
-  newest: () => { RV.auto = true; RV.want = null; stepAt(null); RV.bottom = true; $("o-jump").hidden = true; runDraw(); $("o-log").scrollTop = $("o-log").scrollHeight; },
+  newest: () => { getSelection().empty(); if ($("o-q").value) { $("o-q").value = ""; runFind(); } RV.auto = true; RV.want = null; stepAt(null); RV.bottom = true; $("o-jump").hidden = true; runDraw(); $("o-log").scrollTop = $("o-log").scrollHeight; },
+  hit: (b) => runHit(+b.dataset.v),
+  fold: (b) => { const f = foldOf.get(b.parentNode); foldDraw(Object.assign(f, { open: !f.open })); if ((RV.bottom = atEnd())) $("o-jump").hidden = true; },
+  copy: async (b) => {
+    const cmd = b.dataset.v, text = cmd || textOf(RV.parts.filter((p) => !p.el.hidden)).join("");
+    if (!text) return toast("There is no output yet");
+    try {
+      await navigator.clipboard.writeText(text);
+      toast("Copied " + (cmd || (RV?.sel ? "the output of " + RV.sel : "all output")));
+    } catch { toast("Not copied: the browser didn't allow it"); }
+  },
   download: () => {
-    const text = [...document.querySelectorAll("#o-log div")].map((d) => `${d.firstChild.title}  ${d.lastChild.textContent}\n`), u = URL.createObjectURL(new Blob(text, { type: "text/plain" }));
+    const text = textOf(RV.parts), u = URL.createObjectURL(new Blob(text, { type: "text/plain" }));
     h("a", { href: u, download: `${host(cur.agent)}-${cur.run}.txt` }).click();
     setTimeout(() => URL.revokeObjectURL(u), MIN);
   },

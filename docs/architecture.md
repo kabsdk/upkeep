@@ -634,8 +634,8 @@ The server stores a batch only after the ones before it, and each acknowledgemen
 says how many it has on its disk. If that is fewer than it acknowledged before,
 as after a crash, the agent sends the rest again, up to 20 times an hour. Of the output, the server
 gets at most `runs.max_output` of each run, from the start, counted as
-`server.jsonl` has it, so the folder holds at most that twice; the run's end says
-how many lines it didn't get, and the machine keeps what it can of them. A
+`server.jsonl` has it, so the folder holds at most that twice; a message says
+in each step where the first is missing, the run's end says how many it didn't get, and the machine keeps what it can of them. A
 message that the agent can't write, as on a full disk, is lost, and the next one
 that it can says how many were. The Upkeep server keeps runs and their output
 for a year, at most 1,048,576 messages of a run, and of the rest only its end;

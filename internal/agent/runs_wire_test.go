@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -309,14 +310,73 @@ func TestOutboxLimit(t *testing.T) {
 	var sent []link.RunMsg
 	o := newOutbox(dir, size("12345", 10)+size("67890", 20), slog.New(slog.DiscardHandler),
 		func(m link.Msg) bool { sent = append(sent, m.Runs.Msgs...); return true })
-	for i, text := range []string{"12345", "67890", "x", "y"} {
-		o.Output(id, 1, runner.Line{Text: text, Next: int64(i+1) * 10})
+	out := func(from int, texts ...string) {
+		for i, text := range texts {
+			o.Output(id, 1, runner.Line{Text: text, Next: int64(from+i+1) * 10})
+		}
 	}
-	o.Event(jobs.Event{Run: id, Text: "patch #1 failed", Result: jobs.Failed})
+	lines := func(command int, texts ...string) {
+		for i, text := range texts {
+			o.Output(id, command, runner.Line{Text: text, Next: int64(i+1) * 10})
+		}
+	}
+	out(0, "12345", "67890")
+	o.Event(jobs.Event{Run: id, Step: "patch", Text: "step patch: command 01, /patch"})
+	out(2, "x", "y")
 	o.flush()
-	if len(sent) != 4 || sent[2].Text != "2 lines of output weren't sent to the Upkeep server, as they were over runs.max_output; "+
-		"the run's folder on the machine keeps what it can of them" {
+	// It is told where the first line of a step is missing, and once, also if the agent restarts there.
+	says := overLimit + filepath.Join(dir, "patch-1")
+	if len(sent) != 4 || sent[3].Text != says || sent[3].Step != "patch" {
 		t.Fatalf("sent %+v", sent)
+	}
+	o = newOutbox(dir, o.limit, o.log, o.send)
+	out(3, "y", "z")
+	if b := o.boxes[id.String()]; b.step != "patch" {
+		t.Errorf("after a restart the output is of step %q", b.step)
+	}
+	o.Event(jobs.Event{Run: id, Step: "post-check", Text: "step post-check: command 02, /check"})
+	o = newOutbox(dir, o.limit, o.log, o.send)
+	lines(2, "p", "q")
+	// The sentence can't be written, as on a full disk: it comes with the next line that is missing, and isn't counted as lost.
+	o.Event(jobs.Event{Run: id, Step: "last", Text: "step last: command 03, /last"})
+	file := o.file("patch-1")
+	for _, err := range []error{os.Rename(file, file+".away"), os.Mkdir(file, 0o700)} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	lines(3, "r")
+	for _, err := range []error{os.Remove(file), os.Rename(file+".away", file)} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	lines(4, "s", "t")
+	o.Event(jobs.Event{Run: id, Text: "patch #1 failed", Result: jobs.Failed})
+	sent = nil
+	o.flush()
+	var got []string
+	for _, m := range sent[3:] {
+		got = append(got, m.Step+": "+m.Text)
+	}
+	over := "8 lines of output weren't sent to the Upkeep server, as they were over runs.max_output; the run's folder on the machine keeps what it can of them"
+	if want := []string{"patch: " + says, "post-check: step post-check: command 02, /check", "post-check: " + says, "last: step last: command 03, /last",
+		"last: " + says, ": " + over, ": patch #1 failed"}; !slices.Equal(got, want) {
+		t.Fatalf("sent %q, not %q", got, want)
+	}
+	// The page folds no tries after either of the two sentences, or the one of what was lost, which it knows by their words.
+	page, err := os.ReadFile("../server/page/page.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	misses := regexp.MustCompile(`const missesIn = \(text\) => /(.*)/\.test\(text\);`).FindSubmatch(page)
+	if misses == nil {
+		t.Fatal("page.js has no missesIn")
+	}
+	for _, text := range []string{says, over, "2 of the run's messages for the Upkeep server were lost, as the agent couldn't keep them"} {
+		if ok, err := regexp.MatchString(string(misses[1]), text); !ok {
+			t.Errorf("the page doesn't know %q: %v", text, err)
+		}
 	}
 }
 

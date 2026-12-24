@@ -3,7 +3,7 @@
 const fs = require("fs"), vm = require("vm"), assert = require("assert"), { test } = require("node:test");
 
 class Node_ {
-  constructor(tag) { Object.assign(this, { tag, kids: [], attrs: {}, style: {}, dataset: {}, className: "", classList: { toggle() {}, add() {}, remove() {} } }); }
+  constructor(tag) { Object.assign(this, { tag, kids: [], attrs: {}, style: {}, dataset: {}, className: "", classList: { toggle() {}, add() {}, remove() {}, contains: () => false } }); }
   append(...k) { for (const x of k) { if (x instanceof Node_) x.up = this; this.kids.push(x); } }
   setAttribute(k, v) { this.attrs[k] = v; }
   removeAttribute(k) { delete this.attrs[k]; }
@@ -11,6 +11,9 @@ class Node_ {
   addEventListener() {}
   get lastChild() { return this.kids.at(-1); }
   get childNodes() { return this.kids; }
+  get textContent() { return this.text; }
+  set textContent(t) { this.kids = [t]; }
+  before(n) { n.up = this.up; this.up.kids.splice(this.up.kids.indexOf(this), 0, n); }
   replaceChildren(...k) { this.kids = []; this.append(...k); }
   contains() { return false; }
   isEqualNode() { return false; }
@@ -36,7 +39,7 @@ function page(fetch) {
     fetch, getComputedStyle: () => ({ paddingLeft: "0", paddingRight: "0" }), console, AbortController, Intl, URLSearchParams, TextEncoder, Error, localStorage: none, sessionStorage: none, scrollTo() {},
     AbortSignal: { timeout: (ms) => { limits.push(ms); const c = new AbortController(); setImmediate(() => c.abort(new DOMException("late", "TimeoutError"))); return c.signal; }, any: (L) => AbortSignal.any(L) } });
   const src = fs.readFileSync(__dirname + "/../../internal/server/page/page.js", "utf8").replace(/\nstart\(\);\s*$/, "\n");
-  vm.runInContext(src + "\nglobalThis.P = { SHAPES, saidOf, stepperH, saidIn, palNumber, PAL, config, some, whenNext, DO, matching, words, wholeHint, FACTS, nowCard, pastH, runDraw, pastScale, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, lastH, otherH, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, successH, nextH, colsOf, passes, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
+  vm.runInContext(src + "\nglobalThis.P = { SHAPES, saidOf, stepperH, saidIn, palNumber, PAL, config, some, whenNext, DO, matching, words, wholeHint, FACTS, nowCard, pastH, runDraw, pastScale, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, lastH, otherH, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, successH, nextH, colsOf, passes, tryAdd, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
   return { ...ctx.P, ids, limits };
 }
 const a = { name: "a.example.com", status: "online", connected: true }, t = 1.7e12;
@@ -565,4 +568,36 @@ test("for one job the list says its last run, its last success and its next, and
   assert.deepEqual(row({}), ["find-updates failed 2h ago", 1.5]);
   assert.deepEqual(row({ status: "blocked", blocked: [{ run: "find-updates-9", why: "x" }] })[0], "", "the status says it");
   assert.deepEqual([row({ last: other })[0], row({}, { last: ok }), row({}, { last: { ...other, result: "succeeded" } })], ["", ["", 4], ["", 4]]);
+});
+
+test("tries that say the same are folded, but for the first and the last, by what the agent says", () => {
+  const tries = require("./tries.json"), P = page();
+  // What is there of the closing check, when each of its tries has written out(its number): how many lines show, and in brackets how many tries are folded.
+  const shows = (events, out = () => [], facts = () => []) => {
+    const v = { folds: [], hits: [] }, el = new Node_("section"), part = { el };
+    const add = (m) => { const div = new Node_("div"); el.append(div); P.tryAdd(v, part, m, div); };
+    for (const e of events.filter((x) => x.step === "post-check")) {
+      for (const text of /; the next try is in /.test(e.text) ? facts() : []) add({ step: e.step, text });
+      add(e);
+      const [, n = 1] = /^step post-check(?:, try (\d+))?: command \d+, \S+( a)?$/.exec(e.text) || [, 0];
+      for (const text of n ? out(+n) : []) add({ command: 1, text });
+    }
+    const L = [];
+    for (const x of el.kids) {
+      if (x.tag === "p") L.push(`[${/^\d+/.exec(x.text)[0]}]`, 0);
+      else if (!x.hidden) L.push((typeof L.at(-1) === "number" ? L.pop() : 0) + 1);
+    }
+    assert.equal(v.folds.length, el.find((x) => x.tag === "p").length);
+    return L.join(" ");
+  };
+  assert.equal(shows(tries.fails), "2 [17] 2"); // the last one ends in other words: that the step failed
+  assert.equal(shows(tries.fails, () => ["no", "still not"]), "4 [17] 4");
+  assert.equal(shows(tries.fails, (n) => ["no", ...(n === 10 ? ["yes?"] : [])]), "3 [7] 10 [7] 3"); // one that writes something else is never folded, nor are those beside it
+  assert.equal(shows(tries.fails, (n) => ["at " + n]), "57");
+  let n = 0;
+  for (const fact of ["n=", "summary=replica lags, try ", "at=command "]) assert.equal(shows(tries.fails, undefined, () => [`step post-check reported ${fact}${++n}`]), "56", "a fact is the script's own words");
+  const three = tries.fails.slice(0, tries.fails.findIndex((x) => /, try 4\b/.test(x.text)));
+  assert.equal(shows(three), "6", "a fold in place of one try saves nothing");
+  // Four with exit code 1, one with 2, four with 1, one that timed out, one of which the second command failed, and five that passed.
+  assert.equal(shows(tries.passes), "2 [2] 6 [2] 13 [3] 5");
 });
