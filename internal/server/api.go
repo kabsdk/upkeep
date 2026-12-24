@@ -214,7 +214,7 @@ type AgentInfo struct {
 	// When the schedules next start its jobs, the soonest first (decision 49).
 	Next      []NextRun `json:"next,omitempty"`
 	Jobs      []string  `json:"jobs,omitempty"`       // the names of its jobs, as its config last said
-	LeaseJobs []string  `json:"lease_jobs,omitempty"` // of those that need the lease: only they change the machine
+	LeaseJobs []string  `json:"lease_jobs,omitempty"` // of those that need the lease: only their runs count as a change
 }
 
 // GroupInfo is a group, as its members say in their configs.

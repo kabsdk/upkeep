@@ -63,9 +63,10 @@ Between the first step and the last, nothing alerts about a machine that is bloc
 - **The API's lists go on:** when there is more, `/runs`, `/activity`, `/agents/A/runs`, `/schedules/changes` and `/schedules/S/runs` say `more`, to send as `?before=`. `?result=` gives only what
   ended so, and `?number=55` the runs with that number. `/activity` and `/runs` have at most 50 and 150 of one agent's runs in 24 hours now, where they had at most that in all, and
   say in `left_out` how many more there are. `/agents/A/runs/R` gives one run, with the runs of its job before and after it.
-- **The list of agents says when each machine was last changed,** where it had its last run, whatever that did. A run with nothing to do stands below that, and a run of any job that failed,
-  was blocked or was deferred above it until that job passes. The API has `last_change`, `nothing_to_do` and `lease_jobs`. An address of 0.1.0 that filters by a job that
-  doesn't change the machine, such as `last=passed-find-updates`, finds nothing now, and `last=passed-patch` finds only the runs that changed something.
+- **The list of agents has each machine's last change,** where it had its last run, whatever that did. That is the last run that got as far as a step that may change the machine: Upkeep can't
+  know what a script did. A run with nothing to do stands below it, and a run of any job that failed, was blocked or was deferred above it until that job passes. The API has `last_change`,
+  `nothing_to_do` and `lease_jobs`. An address of 0.1.0 that filters by a job without the lease, such as `last=passed-find-updates`, finds nothing now, and `last=passed-patch` finds only
+  the runs that may have changed something.
 - **The list of agents can be of one job:** who has it and who doesn't, when it last ran, when it last succeeded, and when it runs next. *Oldest first* has those on top where it never
   succeeded. The search leads there too, with "Job patch, on 26 agents". `upkeepctl agents --job patch` and `/agents?job=patch` say the same.
 - **A check that was tried a hundred times is a few lines on a run's page:** tries with the same output and the same end are folded, but for the first and the last. One that says something else

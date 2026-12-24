@@ -1495,10 +1495,15 @@ lease #4 the lease is over, and another member can have it</code></pre>
       <code>upkeepctl agents</code> show it beside the status, also who has a group's lease and what the others wait for;
       for one that isn't connected, as it said last.</p>
     <p><b>State unknown</b> and <b>runs unknown</b> are also shown beside any other status, the first as <i>own state unknown</i>.</p>
-    <p id="last-change"><b>Last change</b> on the list of agents is the last run that changed the machine, by a step with <code>lease: true</code>. What had nothing to do since stands
-      below it, and a run of any job that failed, was blocked or was deferred above it, until that job passes. Instead of a run it may say <b>never</b>, when none of the agent's
-      jobs has changed the machine yet; <b>unknown</b>, when the server doesn't know the agent's jobs; or <b>none</b>, when no step has <code>lease: true</code>, so Upkeep can't
-      know which job changes the machine.</p>
+    <p id="last-change"><b>Last change</b> on the list of agents is the last run that may have changed the machine. Upkeep can't know what a script did, so it goes by how far the
+      run got: it started a command at its <a href="#exit-codes">point of no return</a> or later with the lease, other than the closing check, or it blocked the agent in a step before that. So:</p>
+    <ul>
+      <li>A script that found nothing to do has to end the run with <a href="#exit-codes">exit code 11</a>. If it exits 0, its run counts as a change.</li>
+      <li>What a step without <code>lease: true</code> changes doesn't count.</li>
+    </ul>
+    <p>What had nothing to do since stands below the last change, and a run of any job that failed, was blocked or was deferred above it, until that job passes. Instead of a run it
+      may say <b>never</b>, when no run of the agent's jobs has got that far yet; <b>unknown</b>, when the server doesn't know the agent's jobs; or <b>none</b>, when no step has
+      <code>lease: true</code>.</p>
   </div>
 
   <div class="sub" id="schedules">
@@ -2591,7 +2596,7 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
       <tr><th>To look, as a viewer</th><th></th></tr>
       <tr><td><code>GET /me</code></td><td>Who you are, your role, and whether you can change anything</td></tr>
       <tr><td><code>GET /server</code></td><td>The server: version, since when, time zone, certificates</td></tr>
-      <tr><td><code>GET /agents</code></td><td>Every agent: its status, what runs, its last run, the last that changed the machine, and its next. With <code>?job=NAME</code> only those that have the job, with its last run and success, in <code>without</code> who doesn't, and in <code>unknown</code> who may</td></tr>
+      <tr><td><code>GET /agents</code></td><td>Every agent: its status, what runs, its last run, the last that may have changed the machine, and its next. With <code>?job=NAME</code> only those that have the job, with its last run and success, in <code>without</code> who doesn't, and in <code>unknown</code> who may</td></tr>
       <tr><td><code>GET /agents/A/config</code></td><td>Its config, as the agent last said</td></tr>
       <tr><td><code>GET /agents/A/facts</code>, <code>/facts</code></td><td>The latest facts of one agent's jobs, or of all agents', with the run that reported each, when, and <code>old</code> if a later run of the job passed without it</td></tr>
       <tr><td><code>GET /agents/A/jobs/JOB/facts/KEY</code></td><td>One fact, in each run of the job that reported it</td></tr>

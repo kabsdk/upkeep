@@ -641,7 +641,7 @@ test("the last change is the machine's, or a run of any job that didn't pass, an
     assert.deepEqual(n.find((k) => k.tag === "a").map((k) => k.attrs.href.split("/").at(-1)), to, says);
   }
   const none = (more) => P.lastH({ ...base, last_change: undefined, ...more })[0].attrs.title;
-  assert.match(none({}), /^None of the jobs in its config has changed/);
+  assert.match(none({}), /^No run of the jobs in its config has reached a step that may change/);
   assert.match(none({ lease_jobs: undefined }), /^No step of its jobs has lease: true/);
   assert.ok(!none({ version: undefined }));
   const order = (more) => col.value({ ...base, ...more })[2], gone = { last_change: undefined };

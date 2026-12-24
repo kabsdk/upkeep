@@ -640,7 +640,7 @@ message that the agent can't write, as on a full disk, is lost, and the next one
 that it can says how many were. The Upkeep server keeps runs and their output
 for a year, at most 1,048,576 messages of a run, and of the rest only its end;
 the agent keeps them for 30 days. The server never deletes the last run of a job, for
-the 256 jobs of an agent that ran last, nor a job's last that changed the machine, nor its last success, nor one that a job's latest value of a fact is
+the 256 jobs of an agent that ran last, nor a job's last that may have changed the machine, nor its last success, nor one that a job's latest value of a fact is
 from.
 
 **Of one agent in a day,** the server keeps 512 MiB of messages, each counted with 100
@@ -2123,7 +2123,7 @@ or can't be read.
     and Blocked ticked.
     Each agent has **one** status, the first of these that is true:
     quarantined, down, lost, blocked, config differs, running, certificate
-    expires, reboot pending, paused, state unknown, runs unknown, online. Beside it are the last run that changed the machine (decision 69), or
+    expires, reboot pending, paused, state unknown, runs unknown, online. Beside it are the last run that may have changed the machine (decision 69), or
     *never*, *unknown* where the server doesn't know the agent's jobs, and *none* where none of them needs the lease;
     and the next job that needs the lease. Below the last change stands what has had nothing to do since. A run that failed, blocked the agent or was
     deferred comes before it, and under Needs attention, until that job ends well, so a

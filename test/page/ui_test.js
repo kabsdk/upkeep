@@ -1198,7 +1198,7 @@ test("the server's page leads to the agents of each version, and a column says w
   assert.equal(await pg.locator("#x-b tr").count(), 24);
   const tips = await pg.locator("thead button").evaluateAll((L) => L.map((b) => b.title));
   assert.deepEqual(tips.slice(0, 3), ["Sort", "Sort and filter", "Sort and filter"]);
-  assert.match(tips[3], /^Sort by when the machine was last changed, and filter\./);
+  assert.match(tips[3], /^Sort by the last run that may have changed the machine, and filter\./);
   assert.match(tips[4], /^Sort and filter\. This is the next job that can take the machine down/);
   await pg.done();
 });

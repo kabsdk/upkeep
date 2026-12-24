@@ -418,14 +418,14 @@ const unknownOf = (a) => !!(a.state_unknown || a.runs_unknown);
 const offline = (a) => ["lost", "down", "quarantined"].includes(a.status);
 const unmet = (a) => !!a.last && (res(a.last.result)[0] === "bad" || a.last.result === "deferred");
 const needs = (a) => ["bad", "warn"].includes(status(a)[0]) || unmet(a) || unknownOf(a);
-// The last run that changed the machine, or before it that of any job which didn't pass and hasn't since. Of one job, its last.
+// The last run that may have changed the machine, or before it that of any job which didn't pass and hasn't since. Of one job, its last.
 const changeOf = (a) => (unmet(a) ? a.last : a.last_change);
 const endOf = (a, job) => (job ? a.last : changeOf(a));
 const noEnd = (a, job) => (a.runs_unknown || !a.version ? "unknown" : job || a.lease_jobs ? "never" : "none"); // only its config says which jobs would
 // One that blocked the agent is its last change only once a later run of the job has passed: the unblock, before any other. A reboot that
 // waits is in the status, for as long as it does.
 const asChange = (a, r) => (r === a.last_change && r.result === "blocked" ? ["idle", "Blocked", "unblocked since"] : res(r.result).slice(0, 2));
-const NONE = { none: "No step of its jobs has lease: true, so Upkeep doesn't know which of them changes the machine", never: "None of the jobs in its config has changed the machine, as far as the server knows" };
+const NONE = { none: "No step of its jobs has lease: true, so Upkeep can't tell which of them may change the machine", never: "No run of the jobs in its config has reached a step that may change the machine, as far as the server knows" };
 function lastH(a, job) {
   const r = endOf(a, job), change = a.last_change, none = noEnd(a, job), [c, word, since = a.last_reboot === "done" ? "rebooted since" : ""] = r ? asChange(a, r) : [], left = job && r && res(r.result)[2];
   const below = change && change.run !== r.run ? [change, " changed it, "] : [a.nothing_to_do, " had nothing to do, "];
@@ -624,7 +624,7 @@ const colsFor = (job) => [
   { k: "group", title: "Group", by: (a) => a.group || "~", sort: ["A to Z", "Z to A"], value: (a) => (a.group ? [a.group, a.group, a.group] : ["single", "single", "~"]) },
   { k: "status", title: "Status", by: (a) => Math.min(RANK[status(a)[0]], unknownOf(a) ? 1 : unmet(agentOf(a.name) || a) ? 1.5 : 9), sort: ["Worst first", "Best first"],
     value: (a) => { const [c, w] = status(a), l = a.status === "running" ? "Running " + a.running.job : a.status === "certificate expires" ? "Certificate expires" : w; return [slug(l), l, RANK[c], c]; } },
-  { k: "ended", sort: ["Newest first", "Oldest first"], ...(job ? { title: "Last run", said: Object.fromEntries(Object.keys(RESULT).map((r) => [slug(saysOf(r)), saysOf(r)])) } : { title: "Last change", tip: "Sort by when the machine was last changed, and filter. A run that didn't pass, of any job, stands above that until the job passes." }),
+  { k: "ended", sort: ["Newest first", "Oldest first"], ...(job ? { title: "Last run", said: Object.fromEntries(Object.keys(RESULT).map((r) => [slug(saysOf(r)), saysOf(r)])) } : { title: "Last change", tip: "Sort by the last run that may have changed the machine, and filter. A run that didn't pass, of any job, stands above that until the job passes." }),
     by: (a) => { const r = job ? a.last : a.last_change; return r ? -r.ended : Infinity; },
     value: (a) => { const r = endOf(a, job), none = noEnd(a, job); if (!r) return [none, none, none === "unknown" ? 1 : 9]; const [c, w, since] = asChange(a, r), l = endedIn(r, job, job ? saysOf(r.result) : w); return since ? [`unblocked-${r.job}`, `${l}, ${since}`, 2, c] : [slug(l), l, { bad: 0, warn: 1, ok: 3 }[c] ?? 2, c]; } },
   job ? { k: "success", title: "Last success", tip: "Sort and filter. This is the last run that succeeded or had nothing to do. One that left a reboot to do isn't here: nothing has checked the machine after that.", sort: ["Newest first", "Oldest first"], said: AGES,
