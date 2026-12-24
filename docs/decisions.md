@@ -2587,3 +2587,14 @@ wasn't there.
 - **Two schedules overlap only where they share an agent, or a group whose lease both jobs need.** Others may run side by side. By how long the earlier one usually takes, which nobody knows of a job that never ran. A run that goes on now counts too, with the agents that still have their turn before them.
 - **A window is too short when the last agent would start after it closes,** as the editor warns. A run may well end after it.
 - **It isn't part of `/schedules`,** which every refresh asks for: it reads runs of each schedule's agents, by an index and on a connection that only reads, so that nobody who writes waits for it. The page doesn't wait for it, and asks again when a schedule has changed or has started.
+
+### 73. A fact says how old it is, and one that is reported no more stays
+
+24 December 2026, the owner. A search gave each agent's last value of a fact without saying when it was reported, and a fact that the job had stopped reporting looked like the others.
+
+- **It stays, and says *not reported since*,** with the run. Leaving it out would hide that an agent ever said it, and which script stopped. `!key` finds an agent on which no job reports it any more, and nobody if no agent ever did, as a mistyped one would find them all. A fact of a job that the agent doesn't have any more says so, and `!key` doesn't count it.
+- **Only a later run that passed makes a fact old.** One that failed may not have come to the step that reports it. Later is by when the runs began, as a machine that was built anew counts from 1 again (decision 52), and no later than the server heard of them, as a machine's clock may be ahead.
+- **Facts of two jobs stay two,** also under one key (decision 57): a filter finds an agent if either fits, and names the run. If the other job has said since that it is otherwise, that is said too: a patch reports 0 updates hours after another job found 14. With a job chosen above the list, only its facts count.
+- **The page compares, and not the server:** it has every agent's facts for the search anyway. Only numbers are more or less than another. Versions aren't compared: `9.10` counts as less than `9.9`.
+- **A fact over time is a list and no chart,** as a kernel's version is no number, and the number of updates once a day is no curve. Who wants one has Prometheus.
+- Nothing is started, skipped or decided by any of it (decisions 3 and 25).

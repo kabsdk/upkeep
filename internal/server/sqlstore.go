@@ -137,6 +137,9 @@ func (st *SQLStore) init() error {
 	if err := changesNoted(st.db); err != nil {
 		return fmt.Errorf("which runs changed their machine can't be noted: %w", err)
 	}
+	if err := passedPerJob(st.db); err != nil {
+		return fmt.Errorf("the last run of each job that passed can't be noted: %w", err)
+	}
 	var format string
 	err := st.db.QueryRow(`SELECT value FROM meta WHERE key = 'format'`).Scan(&format)
 	switch {
@@ -213,6 +216,11 @@ func (st *SQLStore) Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg
 			if _, err := tx.Exec(`UPDATE runs SET ended = ?, result = ?, unblocks = coalesce(unblocks, ?), changed = coalesce(changed, ?) WHERE agent = ? AND run = ?`,
 				m.GetAtUnixMs(), result, e.GetUnblocks() != "", hasChanged(e), agent, run); err != nil {
 				return 0, err
+			}
+			if e.GetUnblocks() == "" && slices.Contains(passes, result) {
+				if err := addPassed(tx, agent, run); err != nil {
+					return 0, err
+				}
 			}
 		}
 	}

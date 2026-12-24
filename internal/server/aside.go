@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS born (
 ) WITHOUT ROWID;
 `
 
-// runTables are those that have an agent's run in their key, or name it.
+// runTables are those that have an agent's run in their key, or name it. job_passed does too, and outlives its run: what that made old stays old.
 var runTables = []string{"runs", "msgs", "facts", "job_facts", "leases", "born", "asked"}
 
 // aside is the name of the n-th run that another took the name of.
@@ -159,7 +159,7 @@ func setAside(tx *sql.Tx, agent, run string, since int64) (string, error) {
 		return "", err
 	}
 	old := aside(run, n+1)
-	for _, table := range runTables {
+	for _, table := range append([]string{"job_passed"}, runTables...) {
 		if _, err := tx.Exec(`UPDATE `+table+` SET run = ? WHERE agent = ? AND run = ?`, old, agent, run); err != nil {
 			return "", err
 		}

@@ -106,7 +106,8 @@ test("the demo answers each GET as the server does", async () => {
     for (const { name } of agents) {
       const at = `/agents/${name}`;
       await get("/agents/{agent}/config", at + "/config");
-      await get("/agents/{agent}/facts", at + "/facts");
+      const { facts } = await get("/agents/{agent}/facts", at + "/facts");
+      for (const { job, key } of facts.filter((f, i) => !i || f.key === "updates.pending")) most((await get("/agents/{agent}/jobs/{job}/facts/{key}", `${at}/jobs/${job}/facts/${key}`)).values, limits.factRunsLimit, key);
       const { runs } = await get("/agents/{agent}/runs", at + "/runs");
       most(runs, limits.runsLimit, at + "/runs");
       for (const { run } of runs.filter((r, i) => r.job !== "find-updates" || i < 3)) for (const what of ["", "/facts", "/messages"]) await get("/agents/{agent}/runs/{run}" + what, `${at}/runs/${run}${what}`);
@@ -183,6 +184,28 @@ test("the demo says what a run would do now, and what is coming up, as the serve
   assert.equal((await d.does("/schedules", { revision: now2, reason: "a try", schedules: [...schedules, ...[1, 2, 3, 4, 5, 6, 7].map((n) => sc("n" + n, { targets: was.find((x) => x.name === "find-updates").targets, at: soon }))] }, "PUT"))[0], 200);
   const n7 = (await d.get("/schedules/coming")).starts.find((s) => s.schedule === "n7");
   assert.deepEqual([n7.overlaps[0].schedule, n7.overlaps[0].run, n7.overlaps[0].agents.length, n7.overlaps.length, n7.more_overlaps, n7.overlaps[1].agents.length, n7.overlaps[1].more_agents], ["both", 1, 2, 4, 3, 4, 22]);
+});
+
+// As in TestOldFacts of the server.
+test("a fact of the demo is old once a later run of its job passed without it", async () => {
+  const d = demo(), check = async () => {
+    const { from } = await d.get("/facts"), seen = { old: 0, open: 0 };
+    for (const [a, jobs] of Object.entries(from)) for (const [job, F] of Object.entries(jobs)) {
+      const { runs } = await d.get(`/agents/${a}/runs?job=${job}&each=200`);
+      for (const [key, f] of Object.entries(F)) {
+        const later = runs.filter((r) => r.started > runs.find((x) => x.run === f.run).started), passed = later.some((r) => ["succeeded", "nothing to do", "reboot pending"].includes(r.result) && !r.unblocks);
+        assert.equal(!!f.old, passed, `${a} ${job} ${key}`);
+        seen.old += passed;
+        seen.open += later.length > 0 && !passed;
+      }
+    }
+    return seen;
+  };
+  const { old } = await check();
+  assert.ok(old > 0);
+  await d.run("home01", "patch");
+  d.on(SEC);
+  assert.ok((await check()).open > 0); // a run that goes on has nothing to say of it yet
 });
 
 test("the demo stops where the server does", async () => {

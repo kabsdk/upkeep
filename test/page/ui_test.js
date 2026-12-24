@@ -113,7 +113,7 @@ async function click(pg, what) {
 // ---------- every kind of page ----------
 
 const app = "#/agents/app01" + M, back = "#/agents/backup01" + M, media = "#/agents/media01" + M, wrk = "#/agents/wrk01" + M;
-const KINDS = ["#/agents", "#/agents?job=patch&sort=-success", "#/agents?job=nobody-has-it", back, media, back + "?tab=activity", wrk + "?tab=connection", media + "?tab=config", app + "/jobs/patch", media + "/jobs/patch?view=facts&run=11", media + "/runs/patch-11", media + "/runs/patch-11?view=facts",
+const KINDS = ["#/agents", "#/agents?job=patch&sort=-success", "#/agents?job=nobody-has-it", back, media, back + "?tab=activity", wrk + "?tab=connection", media + "?tab=config", app + "/jobs/patch", media + "/jobs/patch?view=facts&run=11", media + "/jobs/patch?view=facts&key=kernel.running", "#/agents?q=updates.pending>0", media + "/runs/patch-11", media + "/runs/patch-11?view=facts",
   app + "/runs/patch-12", back + "/runs/patch-10", "#/groups", "#/groups/worker", "#/groups/cluster", "#/schedules", "#/schedules/apps", "#/schedules/storage", "#/schedules/apps/runs/11", "#/schedules/apps/runs/12", "#/schedules/worker/runs/12?group=worker",
   "#/new-schedule", "#/schedules/apps/edit", "#/activity", "#/activity?kind=person", "#/server", "#/agents/nobody", "#/nothing"];
 
@@ -166,10 +166,14 @@ const LINKS = [
   [back + "/jobs/patch", "#x-st >> text=/^Blocked/", back + "/runs/patch-10", step("post-check")],
   ["#/agents", "text=/^worker$/ >> nth=0", "#/groups/worker"],
   [back, "main .note >> text=patch #10", back + "/runs/patch-10", step("post-check")],
-  [media, "text=5 facts", media + "/jobs/patch?view=facts&run=11"],
+  [media, "text=6 facts", media + "/jobs/patch?view=facts&run=11"],
   [media, "tr:has(.jn:text-is('patch')) .ps a", media + "/runs/patch-10"],
   [media, ".tabs >> text=Config", media + "?tab=config"],
   [media + "/jobs/patch", ".tabs >> text=Facts", media + "/jobs/patch?view=facts"],
+  [media + "/jobs/patch?view=facts&run=11", "text=kernel.running", media + "/jobs/patch?view=facts&key=kernel.running"],
+  [media + "/jobs/patch?view=facts&key=kernel.running", ".fct >> text=patch #11", media + "/runs/patch-11?view=facts"],
+  [media + "/jobs/patch?view=facts&key=kernel.running", "text=All facts", media + "/jobs/patch?view=facts"],
+  ["#/agents?q=updates.pending>9", ".ff a >> nth=0", app + "/jobs/find-updates?view=facts&run=91"],
   ["#/activity", "main a:has-text('patch #11')", media + "/runs/patch-11"],
   [back + "/runs/patch-10", "text=apps #11", "#/schedules/apps/runs/11"],
   [back + "/runs/patch-10", "h1 a", back],
@@ -192,7 +196,8 @@ const LINKS = [
 ];
 for (const [hash, what, to, more] of LINKS) test(`on ${hash}, ${what} leads to ${to}`, async () => {
   const pg = await open(hash);
-  assert.equal(await click(pg, what), to);
+  if (to instanceof RegExp) assert.match(await click(pg, what), to);
+  else assert.equal(await click(pg, what), to);
   await more?.(pg);
   await pg.done();
 });
@@ -426,7 +431,7 @@ const parts = (pg, path, of, n = 20) => pg.evaluate(([path, of, n]) => {
     if (!u.pathname.endsWith(path)) return all(asked, more);
     if (before) calls++;
     u.searchParams.delete("before");
-    const got = await (await all(u.pathname + u.search, more)).json(), place = (x) => (asked.includes("/schedules/") ? String(x.n) : `${x.started}.1.${x.agent}/${x.run}`), L = got[of], from = before ? L.findIndex((x) => place(x) === before) + 1 : 0;
+    const got = await (await all(u.pathname + u.search, more)).json(), place = (x) => (asked.includes("/schedules/") ? String(x.n) : `${x.started}.1.${"agent" in x ? x.agent : ""}/${x.run}`), L = got[of], from = before ? L.findIndex((x) => place(x) === before) + 1 : 0;
     return new Response(JSON.stringify({ ...got, [of]: L.slice(from, from + n), more: L.length > from + n ? place(L[from + n - 1]) : undefined }));
   };
 }, [path, of, n]);
@@ -908,7 +913,8 @@ test("the empty search shows what one can look for, and each finds something", a
   assert.deepEqual((await titles()).map((x) => x.toLowerCase()), ["needs attention", "running now", "what you can look for"]);
   assert.match(await pg.innerText("#pal .keys"), /^↑\s*↓\s*to choose, Enter to open, Esc to close$/);
   const all = await tries.allInnerTexts();
-  assert.equal(all.length, 4, all.join("\n"));
+  assert.equal(all.length, 5, all.join("\n"));
+  assert.match(all[4], /^updates\.\w+>0\s/); // a number: of another fact it would find nothing
   for (const [i, x] of all.entries()) {
     const typed = x.split("\n")[0].trim();
     if (i % 2) await tries.nth(i).click();
@@ -1346,6 +1352,125 @@ test("the arrows of the facts stay with the facts", async () => {
   await arrow(pg, "newer").press("Enter");
   await shown(pg, media + "/jobs/patch?view=facts&run=10");
   assert.equal(await pg.evaluate("location.hash + document.activeElement.dataset.keep"), media + "/jobs/patch?view=facts&run=11newer");
+  await pg.done();
+});
+test("agents are found by a fact, with its run and its age, once the facts are there", async () => {
+  const pg = await open("#/agents"), rows = () => pg.locator("#x-b tr").evaluateAll((L) => L.map((r) => r.querySelector("td").innerText.replace(/\s+/g, " "))), none = () => pg.innerText(".none");
+  await pg.evaluate(() => { globalThis.all = fetch; globalThis.answer = []; FACTS.at = 0; fetch = (path, o) => (path.endsWith("/facts") ? new Promise((yes) => answer.push(async (busy) => yes(busy ? new Response('{"error": "it is busy"}', { status: 503 }) : await all(path, o)))) : all(path, o)); });
+  await pg.fill("#x-q", "!postgres.role");
+  await pg.waitForFunction("answer.length");
+  assert.equal(await none(), "Reading the facts…"); // and not every agent, as if none had it
+  await pg.evaluate("answer.pop()(true)");
+  await pg.waitForFunction("FACTS.why");
+  assert.equal(await none(), "No agent matches. The facts can't be read: it is busy.");
+  const asked = async () => { for (let i = 0; i < 10 && !(await pg.evaluate("answer.length")); i++) await pg.clock.runFor(10_000); return pg.evaluate("answer.length"); };
+  assert.equal(await asked(), 1); // again, by itself
+  await pg.evaluate("answer.pop()()");
+  await pg.waitForFunction("FACTS.of && document.querySelector('.ff')");
+  assert.equal((await rows()).length, 24);
+  for (const x of await rows()) assert.match(x, /^\w+\.infra\.example\.com postgres\.role not reported$/);
+  assert.equal(await asked(), 1); // and when they are a minute old
+  await pg.evaluate("answer.pop()()");
+  await pg.fill("#x-q", "updates.pending > 9");
+  const found = await rows();
+  assert.ok(found.length > 5 && found.length < 26, found.length);
+  for (const x of found) assert.match(x, /^\S+( updates\.pending=\d\d \([a-z-]+ #\d+, [^()]+\))+$/);
+  await pg.fill("#x-q", "updates.pending>x");
+  assert.equal(await none(), "No agent matches. > compares numbers, and x isn't one.");
+  await pg.fill("#x-q", "updates.pending>99");
+  assert.equal(await none(), "No agent matches. No updates.pending is more than 99.");
+  await pg.fill("#x-q", "kernel.running=5.14*");
+  assert.ok((await rows()).length > 5);
+
+  // The search draws them once they are there, without another key.
+  await pg.locator("#x-q").blur();
+  await pg.keyboard.press("/");
+  await pg.evaluate("[FACTS.of, FACTS.at] = [null, 0]");
+  await pg.fill("#pal-q", "updates.pending>9");
+  await pg.waitForFunction("answer.length");
+  assert.doesNotMatch(await pg.innerText("#pal-r"), /by their facts/i);
+  await pg.evaluate("answer.pop()()");
+  await pg.locator("#pal-r h3", { hasText: /by their facts/i }).waitFor();
+  await pg.keyboard.press("Escape"); // the search finds the same, and leads to the list when there are more than it shows
+  await pg.locator("#x-q").blur();
+  await pg.keyboard.press("/");
+  await pg.fill("#pal-q", "updates.pending>9");
+  assert.match(await pg.innerText("#pal-r"), new RegExp(`^Agents, by their facts \\(7 of ${found.length}\\)`, "i"));
+  assert.equal(await click(pg, pg.locator("#pal-r a", { hasText: `All ${found.length} in the list of agents` })), "#/agents?q=updates.pending%3E9");
+  assert.deepEqual(await rows(), found);
+  await pg.locator("#x-q").blur();
+  await pg.keyboard.press("/");
+  for (const [typed, why] of [["updates.pending > 999", "Nothing matches. No updates.pending is more than 999."], ["pending > 9", "Nothing matches. No agent reports a fact pending. There is updates.pending."]]) {
+    await pg.fill("#pal-q", typed);
+    await pg.clock.runFor(2000);
+    assert.equal(await pg.innerText("#pal-r .none"), why);
+  }
+  await go(pg, "#/agents?job=reboot&q=updates.pending>9"); // with a job chosen, only its own facts count
+  const [one, ...more] = await rows();
+  assert.match(one, /^home01\.infra\.example\.com updates\.pending=11 \(reboot #\d+, [^()]+\)$/);
+  assert.deepEqual(more, []);
+  await go(pg, "#/agents?job=reboot&q=updates.pending>11");
+  assert.equal(await none(), "No agent with the job reboot matches. No updates.pending is more than 11.");
+  await pg.done();
+});
+test("one fact of a job goes back run by run, and marks where it changed", async () => {
+  const ldap = "#/agents/ldap01" + M, pg = await open("#/agents"), all = await pg.evaluate(`api("/agents/ldap01${M}/jobs/find-updates/facts/updates.pending").then((x) => x.values)`);
+  await parts(pg, "/facts/updates.pending", "values");
+  await go(pg, ldap + "/jobs/find-updates?view=facts&key=updates.pending");
+  const rows = () => pg.locator(".fct tbody tr").evaluateAll((L) => L.map((r) => [r.cells[0].innerText, r.cells[2].innerText, r.className === "ch"]));
+  assert.equal((await rows()).length, 20);
+  const end = () => pg.innerText(".fct .rest");
+  assert.match(await end(), /^Older\s*Back to \w+/);
+  for (let n = 40; (await end()).startsWith("Older"); n += 20) {
+    await pg.click("text=/^Older$/");
+    await pg.waitForFunction((n) => document.querySelectorAll(".fct tbody tr").length === n, Math.min(n, all.length));
+  }
+  assert.equal(await end(), "That is the end of the list");
+  const got = await rows();
+  assert.deepEqual(got, all.map((r) => ["find-updates #" + r.run.replace("find-updates-", ""), r.after.value, !!r.changed]));
+  assert.equal(got.at(-1)[0], "find-updates #1");
+  got.forEach(([run, value, marked], i) => assert.equal(marked, i + 1 < got.length && value !== got[i + 1][1], run));
+  assert.ok(got.some((r) => r[2]) && got.some((r) => !r[2]));
+  assert.equal(await pg.evaluate("getComputedStyle(document.querySelector('.fct tr.ch')).display"), "table-row");
+
+  await go(pg, ldap + "/jobs/find-updates?view=facts&key=updates.security_for"); // it isn't reported without any
+  assert.match(await pg.innerText("#x-fs"), /^All facts\s+updates\.security_for/);
+  // One that a run reported before the lease and after: what it left counts, and beside it what was there before.
+  await go(pg, media + "/jobs/patch?view=facts&key=updates.pending");
+  assert.match((await pg.locator(".fct tbody tr", { hasText: "patch #11" }).innerText()).replace(/\s+/g, " "), /^patch #11 .* 0 11 before$/);
+  await go(pg, ldap + "/jobs/find-updates?view=facts&key=no.such");
+  assert.equal(await pg.innerText(".fct"), "No run of find-updates has reported no.such.");
+  await pg.done();
+});
+test("the facts of an old run say that a later one reported newer facts, and the latest what it left out", async () => {
+  const pg = await open("#/agents"), a = await pg.evaluate(async () => { // one whose latest run of find-updates reported no security updates, and an earlier one did
+    const { from } = await api("/facts");
+    return Object.keys(from).find((a) => from[a]["find-updates"]?.["updates.security_for"]?.old && !from[a]["find-updates"]["updates.pending"].old);
+  }), at = `#/agents/${a}/jobs/find-updates?view=facts`;
+  await go(pg, at);
+  assert.doesNotMatch(await pg.innerText(".fct"), /reported newer facts/);
+  assert.match(await pg.innerText(".fct"), /Not reported by this run\s+Fact\s+Last value\s+Reported by\s+updates\.security_for\s+[\w -]+\s+find-updates #\d+, .+ ago$/);
+  const last = await pg.innerText("#x-fs b"), before = await pg.locator(".fct table >> nth=1").locator("a >> nth=1").innerText();
+  await click(pg, pg.locator(".fct table >> nth=1").locator("a >> nth=1"));
+  assert.match(await pg.innerText(".fct"), new RegExp(`^${last} reported newer facts, .+ ago\\.`));
+  assert.doesNotMatch(await pg.innerText(".fct"), /Not reported by this run/);
+  assert.match(await pg.innerText("#x-fs"), new RegExp(before));
+  assert.equal(await click(pg, ".fct p a"), `${at}&run=${last.split("#")[1]}`);
+  // Of one fact, that the job's last run didn't report it. Another job's fact of that name is another one.
+  await go(pg, at + "&key=updates.security_for");
+  assert.match(await pg.innerText("#x-fs"), /updates\.security_for\s+not reported since #\d+$/);
+  await pg.evaluate((a) => { const was = api; api = (path, ...more) => (path === `/agents/${a}/facts` ? was(path, ...more).then((x) => ({ facts: [{ ...x.facts[0], job: "patch", key: "updates.pending", run: "patch-1", old: true }, ...x.facts] })) : was(path, ...more)); }, a);
+  await go(pg, at + "&key=updates.pending");
+  assert.doesNotMatch(await pg.innerText("#x-fs"), /not reported/);
+  await pg.done();
+});
+test("a run's own page says it too when a later run reported newer facts, also if it was open at its output", async () => {
+  const pg = await open(app + "/runs/patch-10"), tab = pg.locator("#x-tb a", { hasText: "Facts" });
+  await tab.click();
+  await pg.locator(".fct, #x-ft, main", { hasText: /patch #1\d reported newer facts/ }).first().waitFor();
+  await go(pg, "#/agents");
+  await go(pg, app + "/runs/patch-10?view=facts");
+  assert.match(await pg.innerText("main"), /patch #1\d reported newer facts, (just now|.+ ago)\./);
   await pg.done();
 });
 test("a run that begins while the one before it is open is its newer one", async () => {

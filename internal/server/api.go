@@ -40,6 +40,7 @@ import (
 //	GET  /api/v1/find                                     the latest runs with the text ?q= in their output
 //	GET  /api/v1/facts                                    the latest facts of every agent's jobs, to find agents by them
 //	GET  /api/v1/agents/{agent}/facts                     the latest facts of an agent's jobs, each with the run that reported it
+//	GET  /api/v1/agents/{agent}/jobs/{job}/facts/{key}    what the runs of a job reported as one fact, the latest first
 //	GET  /api/v1/agents/{agent}/runs/{run}                a run, and the ones of its job right before it and after it
 //	GET  /api/v1/agents/{agent}/runs/{run}/facts          a run's facts, before the first step that needs the lease and after
 //	GET  /api/v1/activity                                 what happened, the latest first: all, or of one ?kind= or ?agent=,
@@ -254,6 +255,7 @@ func (s *Server) ServePeople(ctx context.Context, l net.Listener) error {
 	mux.HandleFunc("GET /api/v1/find", s.allow("viewer", s.apiFind))
 	mux.HandleFunc("GET /api/v1/facts", s.allow("viewer", s.apiFacts))
 	mux.HandleFunc("GET /api/v1/agents/{agent}/facts", s.allow("viewer", s.apiAgentFacts))
+	mux.HandleFunc("GET /api/v1/agents/{agent}/jobs/{job}/facts/{key}", s.allow("viewer", s.apiFactRuns))
 	mux.HandleFunc("GET /api/v1/agents/{agent}/runs/{run}/facts", s.allow("viewer", s.apiRunFacts))
 	mux.HandleFunc("GET /api/v1/activity", s.allow("viewer", s.apiActivity))
 	mux.HandleFunc("GET /api/v1/server", s.allow("viewer", s.apiServer))
