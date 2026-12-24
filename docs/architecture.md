@@ -1771,7 +1771,7 @@ The API is JSON:
 | `POST /api/v1/schedules/{name}/resume-anyway` | end its block without the job's success | operator |
 
 **Lists that go on** ([decision 66](decisions.md)). When there is more than one answer has, it says `more`, and the same request with that as `?before=` gives
-what comes after it: `/runs`, `/activity`, `/agents/{agent}/runs`, `/schedules/changes` and `/schedules/{name}/runs`. `?before=` also takes a time in Unix
+what comes after it: `/runs`, `/activity`, `/agents/{agent}/runs`, `/agents/{agent}/jobs/{job}/facts/{key}`, `/schedules/changes` and `/schedules/{name}/runs`. `?before=` also takes a time in Unix
 milliseconds, for what was before it, or for a schedule's runs a run's number. `?result=failed,blocked` gives what ended so, in the first three;
 `unknown` is each result that the server doesn't know. An answer can have few things, or none, and still say `more`.
 `left_out` says of which agents there is more in between than an answer has, and how much: `/agents/{agent}/runs` and `/activity?agent=` have all of one agent's. In `/activity` a run

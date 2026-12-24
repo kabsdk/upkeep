@@ -747,11 +747,11 @@ exit "$rc"</code></pre>
     <p>When no agent matches by name, group or status, the filter on <em>Agents</em> and the search find agents by their
       facts:</p>
     <table>
-      <tr><td><code>updates.pending=1</code></td><td>Exactly this value, so not 10 or 12. <code>pending=1</code> finds nothing, as the key is exact too.</td></tr>
+      <tr><td><code>updates.pending=1</code></td><td>This value, or a whole word of it, so not 10 or 12. <code>pending=1</code> finds nothing, as the key is exact too.</td></tr>
       <tr><td><code>kernel.running=5.14*</code></td><td>A <code>*</code> stands for any text.</td></tr>
       <tr><td><code>updates.pending&gt;0</code></td><td>Numbers. There are <code>&gt;=</code>, <code>&lt;</code> and <code>&lt;=</code> too. A value that isn't a number is never found so.</td></tr>
       <tr><td><code>updates.pending!=0</code></td><td>Any other value, of the agents that report the fact.</td></tr>
-      <tr><td><code>!updates.pending</code></td><td>The agents that don't report it, or not any more.</td></tr>
+      <tr><td><code>!updates.pending</code></td><td>The agents on which no job reports it, or none does any more.</td></tr>
       <tr><td><code>Alma</code></td><td>Anywhere in a key or a value.</td></tr>
     </table>
     <p>What you type is split at spaces, and each word is looked for by itself. So <code>os=AlmaLinux</code> finds every
@@ -1918,7 +1918,8 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
       <tr><td><code>GET /server</code></td><td>The server: version, since when, time zone, certificates</td></tr>
       <tr><td><code>GET /agents</code></td><td>Every agent: its status, what runs, its last run, the last that changed the machine, and its next. With <code>?job=NAME</code> only those that have the job, with its last run and success, in <code>without</code> who doesn't, and in <code>unknown</code> who may</td></tr>
       <tr><td><code>GET /agents/A/config</code></td><td>Its config, as the agent last said</td></tr>
-      <tr><td><code>GET /agents/A/facts</code>, <code>/facts</code></td><td>The latest facts of one agent's jobs, or of all agents'</td></tr>
+      <tr><td><code>GET /agents/A/facts</code>, <code>/facts</code></td><td>The latest facts of one agent's jobs, or of all agents', with the run that reported each, when, and <code>old</code> if a later run of the job passed without it</td></tr>
+      <tr><td><code>GET /agents/A/jobs/JOB/facts/KEY</code></td><td>One fact, in each run of the job that reported it</td></tr>
       <tr><td><code>GET /agents/A/runs</code>, <code>/runs</code></td><td>The runs of one agent, also with <code>?job=NAME</code>, or of all; both also with <code>?number=55</code></td></tr>
       <tr><td><code>GET /agents/A/runs/RUN</code></td><td>One run, with the runs of its job right before and after it</td></tr>
       <tr><td><code>GET /agents/A/runs/RUN/messages</code></td><td>A run's output, one JSON object a line. <code>?follow=1</code> goes on until the run ends, <code>?from=N</code> starts at message N, and <code>?last=N</code> gives only the last N</td></tr>
@@ -1941,7 +1942,7 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
       <tr><td><code>POST /schedules/S/runs/N/stop</code>, <code>/stop-waiting</code></td><td>Stop a schedule's run, or wait no more for its agents</td></tr>
       <tr><td><code>POST /agents/A/quarantine</code>, <code>/quarantine/end</code></td><td>As an admin: refuse the agent, or let it in again</td></tr>
     </table></div>
-    <p>The lists of runs, changes and activity come a part at a time, the latest first. When there is more, the answer has
+    <p>The lists of runs, changes, activity and a fact's values come a part at a time, the latest first. When there is more, the answer has
       <code>more</code>: send that as <code>?before=</code> for the next part. <code>?before=</code> also takes a time in Unix
       milliseconds, and for <code>/schedules/S/runs</code> a run's number. <code>?result=failed,blocked</code> gives only what ended so, in
       <code>/runs</code>, <code>/agents/A/runs</code> and <code>/activity</code>. So that one agent doesn't fill them, <code>/runs</code> and <code>/activity</code>

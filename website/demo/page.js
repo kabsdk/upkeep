@@ -294,6 +294,7 @@ function inFact(t) {
   }
   if (op === "!=") { const is = inFact(`${key}=${v}`); return (f) => f.key === key && (v ? !is(f) : f.value !== ""); }
   if (THAN[op]) return (f) => f.key === key && (!v || (NUMBER.test(v) && NUMBER.test(f.value) && THAN[op](+f.value, +v)));
+  if (t.includes("*")) return (f) => [f.text, f.value].some((x) => [...words(x), x.toLowerCase()].some((x) => isLike(x, t)));
   return (f) => f.text.toLowerCase().includes(t);
 }
 // noneH says that nothing matches, and what may be wrong with the words, if it is that.
@@ -305,6 +306,7 @@ function noneH(T, none) {
     const [, key, op, v] = TERM.exec(t) || [, LACKS.exec(t)?.[1]];
     if (!key || (op && F.some(inFact(t)))) continue;
     if (op !== "=" && !F.some((f) => f.key === key)) return [none, " No agent reports a fact ", b(key), "."];
+    if (!op && D.agents.every((a) => factsOn(a.name).some((f) => f.key === key && !f.old))) return [none, " Each has a job that reports ", b(key), "."];
     if (THAN[op]) return [none, ...(NUMBER.test(v) ? [" No ", b(key), ` is ${{ ">": "more than", ">=": "at least", "<": "less than", "<=": "at most" }[op]} ${v}.`] : [` ${op} compares numbers, and `, b(v), " isn't one."])];
     if (op === "=" && v && !v.includes("*")) return [none, " ", b(t), " is looked for exactly. Without its key, ", b(v), " is looked for anywhere."];
   }
@@ -321,6 +323,8 @@ function versions(T) {
   }
   return T;
 }
+// What is typed to find agents, in words. A comparison is one, also with spaces in it.
+const typedIn = (q) => versions(words(q.replace(/([\w.])\s*(>=|<=|!=|[<>=])\s*/g, "$1$2").replace(/(^|\s)!\s+/g, "$1!")));
 const inAgent = (a, t) => hay(a).includes(t) || t === versionIn(a);
 // matching gives the agents where every word is in the name, the group or the status. Only when there are none, the facts
 // count too: "kernel" then lists every agent with its kernel. Each comes with its facts that matched.
@@ -662,7 +666,7 @@ PAGES.agents = {
     ];
   },
   draw: (p, d) => {
-    const q = p.q, all = D.agents, job = jobIs(q), C = colsOf(q), L = job ? d.agents : all, T = versions(words(q.get("q") || "")), M = new Map(matching(T).map(([a, f]) => [a.name, f])), found = L.filter((a) => M.has(a.name));
+    const q = p.q, all = D.agents, job = jobIs(q), C = colsOf(q), L = job ? d.agents : all, T = typedIn(q.get("q") || ""), M = new Map(matching(T).map(([a, f]) => [a.name, f])), found = L.filter((a) => M.has(a.name));
     const [col, down] = orderIn(q);
     const V = found.filter((a) => passes(a, q)).sort((a, b) => compare(col.by(a), col.by(b)) * (down ? -1 : 1) || compare(a.name, b.name));
     const jobs = [...new Set(["", ...(job ? [job] : []), ...all.flatMap((a) => a.jobs || [])])].sort(), choice = $("x-job");
@@ -895,9 +899,11 @@ const changed = (f) => !!(f.before && f.after && f.before.value !== f.after.valu
 const factsOf = async (a, run) => (await api(`/agents/${enc(a)}/runs/${enc(run)}/facts`)).facts;
 const latestOf = async (a) => (await api(`/agents/${enc(a)}/facts`)).facts;
 // A run's facts, and what the job's other runs have to do with them: that a later one reported newer ones, or what an earlier one
-// reported and this one, the latest with any, didn't. It goes by when the run began: a machine that was built anew counts from 1 again.
+// reported and this one, the latest with any, didn't. It goes by when they were reported, as the server has it: a machine that was built
+// anew counts from 1 again, and the clock of one may have been ahead when the run began.
 function factsIn(a, j, r, facts, latest, over, two) {
-  const F = latest.filter((f) => f.job === j && f.run !== r?.run), is = newestOf(F), newer = !!(r && is?.at > r.started);
+  const F = latest.filter((f) => f.job === j && f.run !== r?.run), is = newestOf(F), own = r && newestOf(latest.filter((f) => f.job === j && f.run === r.run));
+  const newer = !!(r && is && (own ? is.at > own.at : facts.length || is.at > r.started)); // with none of its own left, all have newer values
   const rest = newer || !r?.result ? [] : F.filter((f) => f.key !== "summary" && !facts.some((x) => x.key === f.key));
   return [newer ? h("p", { class: "mu" }, h("a", { href: factsHref(a, j, "run", numberOf(is.run)) }, h("u", {}, runT(is.run))), " reported newer ones, ", agoH(is.at), ".") : null, factsH(facts, over, two, (key) => factKeyH(a, j, key)),
     rest.length ? [h("h2", {}, "Not reported by this run"), h("table", { class: "stack" }, th("Fact", "Last value", "Reported by"), h("tbody", {}, rest.map((f) => h("tr", {}, h("td", {}, factKeyH(a, j, f.key)), h("td", { "data-l": "Last value" }, f.value), h("td", { "data-l": "By" }, h("a", { href: factsHref(a, j, "run", numberOf(f.run)) }, h("u", {}, runT(f.run))), ", ", agoH(f.at))))))] : null];
@@ -907,7 +913,7 @@ const factKeyH = (a, j, key) => h("a", { href: factsHref(a, j, "key", key), titl
 const valuesH = (a, L) => (L.all.length ? [h("table", { class: "stack" }, th("Run", "When", "Value"), h("tbody", {}, L.all.map((r) => h("tr", { class: r.changed ? "ch" : null },
   h("td", {}, h("a", { href: runHref(a, r.run) + "?view=facts" }, runT(r.run))), h("td", { "data-l": "When", title: full(r.started) }, at(r.started)),
   h("td", { "data-l": "Value" }, (r.after || r.before).value, changed(r) ? h("small", {}, ` ${r.before.value || "empty"} before`) : null))))),
-  h("p", { class: "mu" }, "Marked: another value than in the run before."), restH(L)] : h("p", { class: "none" }, "No run has reported it."));
+  h("p", { class: "mu" }, "Marked: another value than the last run before it that reported one."), restH(L)] : h("p", { class: "none" }, "No run has reported it."));
 function factsH(facts, over, two, keyH) {
   const R = facts.filter((f) => f.key !== "summary").sort((x, y) => changed(y) - changed(x)), by = (side) => [...new Set(R.map((f) => f[side]?.step).filter(Boolean))].join(", ");
   const td = (v, l) => h("td", { "data-l": l }, v ? v.value : h("small", {}, "not reported")), key = (f) => h("td", {}, keyH(f.key));
@@ -2527,7 +2533,7 @@ function palTry() {
   return [[a && [host(a.name), "an agent"], j && [`${host(a.name)} ${j}`, "its job, and the runs"], r && [`${host(r.agent)} ${runT(r.run)}`, "one run, however old"]].filter(Boolean), F.length ? [[F.find((f) => f === "reboot.required=1") || F.find((f) => /^reboot\.required=/.test(f)) || F[0], "the agents with this fact"], n && [n.key + ">0", "those where it is more than 0"]].filter(Boolean) : []];
 }
 function palFind(q) {
-  const T = versions(words(q)), hit = (s) => T.every((t) => s.toLowerCase().includes(t)), out = [];
+  const T = typedIn(q), hit = (s) => T.every((t) => s.toLowerCase().includes(t)), out = [];
   const add = (title, items, max, hint = "") => { if (items.length) out.push([title + (items.length > max && title !== "Do" ? ` (${max} of ${items.length}${hint})` : ""), items.slice(0, max)]); };
   const agent = (a, facts) => ({ href: agentHref(a.name), left: nameH(a.name), right: facts?.length ? facts.map(foundS).join(", ") : statusH(a) });
   if (!T.length) {

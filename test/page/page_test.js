@@ -39,7 +39,7 @@ function page(fetch) {
     fetch, getComputedStyle: () => ({ paddingLeft: "0", paddingRight: "0" }), console, AbortController, Intl, URLSearchParams, TextEncoder, Error, localStorage: none, sessionStorage: none, scrollTo() {},
     AbortSignal: { timeout: (ms) => { limits.push(ms); const c = new AbortController(); setImmediate(() => c.abort(new DOMException("late", "TimeoutError"))); return c.signal; }, any: (L) => AbortSignal.any(L) } });
   const src = fs.readFileSync(__dirname + "/../../internal/server/page/page.js", "utf8").replace(/\nstart\(\);\s*$/, "\n");
-  vm.runInContext(src + "\nglobalThis.P = { SHAPES, saidOf, stepperH, saidIn, palNumber, PAL, palTry, config, some, whenNext, DO, matching, words, noneH, foundH, foundS, reportedH, factsIn, FACTS, nowCard, pastH, runDraw, pastScale, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, lastH, otherH, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, successH, nextH, colsOf, passes, tryAdd, nowH, host, twiceIn, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
+  vm.runInContext(src + "\nglobalThis.P = { SHAPES, saidOf, stepperH, saidIn, palNumber, PAL, palTry, typedIn, config, some, whenNext, DO, matching, words, noneH, foundH, foundS, reportedH, factsIn, FACTS, nowCard, pastH, runDraw, pastScale, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, lastH, otherH, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, successH, nextH, colsOf, passes, tryAdd, nowH, host, twiceIn, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
   return { ...ctx.P, ids, limits };
 }
 const a = { name: "a.example.com", status: "online", connected: true }, t = 1.7e12;
@@ -230,12 +230,13 @@ test("facts are found by a comparison, a wildcard, and what isn't reported", () 
     two: { "find-updates": { pending: "3" }, patch: { pending: "0" } }, // two jobs report it, each its own
     old: { "find-updates": { pending: ["7", 60, true], "x.pending": "4" } }, none: {}, both: { "find-updates": { gone: ["1", 50, true, 90] }, patch: { gone: ["2", 8, true, 30] }, check: { gone: ["3", 4, true, 60] } },
   });
-  const found = (typed) => P.matching(P.words(typed)).map(([x]) => x.name).join(" ");
+  const found = (typed) => P.matching(P.typedIn(typed)).map(([x]) => x.name).join(" ");
   for (const [typed, want] of [
     ["pending>0", "n12 n10 n1 two old"], ["pending>=1", "n12 n10 n1 two old"], ["pending>1", "n12 n10 two old"], ["pending<1", "n0 less two"], ["pending<=1", "n1 n0 less two"], ["pending>9.5", "n12 n10"], ["pending<-1", "less"],
     ["pending>=0", "n12 n10 n1 n0 two old"], ["PENDING>10", "n12"], ["pending>abc", ""], ["pending>1x", ""], ["nosuch>0", ""], ["ending>0", ""],
     ["pending>", "n12 n10 n1 n0 less empty na of6 two old"], ["pending!=0", "n12 n10 n1 less empty na of6 two old"], ["pending!=", "n12 n10 n1 n0 less na of6 two old"], ["pending!=1*", "n0 less empty na of6 two old"],
-    ["kernel=5.14*", "n12"], ["kernel=5.1*", "n12 n10"], ["kernel=5*1", "n10"], ["kernel=*14.0*", "n12 n0"], ["kernel=5.14", ""], ["kernel=5x14*", ""], ["kernel=14*", ""], ["kernel=5*427*14*", ""], ["kernel=5*14*427*", "n12"], ["kernel=*", "n12 n10 n0"], ["os=alma*", "n12 n10"], ["os=alma*9.5", "n12"], ["os!=alma*", "n1"], ["kernel=5.15.1*1", ""], ["pending=4*", ""],
+    ["kernel=5.14*", "n12"], ["kernel=5.1*", "n12 n10"], ["kernel=5*1", "n10"], ["kernel=*14.0*", "n12 n0"], ["kernel=5.14", ""], ["kernel=5x14*", ""], ["kernel=14*", ""], ["kernel=5*427*14*", ""], ["kernel=5*14*427*", "n12"], ["kernel=*", "n12 n10 n0"], ["os=alma*", "n12 n10"], ["os=alma*9.5", "n12"], ["os!=alma*", "n1"], ["kernel=5.15.1*1", ""], ["pending=4*", ""], ["5.1*", "n12 n10"], ["5*427", "n12"], ["kern*", "n12 n10 n0"], ["almalinux*1", "n10"], ["2*4", ""],
+    ["pending > 10", "n12"], ["pending> 10", "n12"], ["pending >10", "n12"], ["pending  != 0 os = debian", "n1"], ["! kernel os=debian", "n1"], ["! nosuch", ""],
     ["!kernel", "n1 less empty na of6 two old none both"], ["!pending", "old none both"], ["!nosuch", ""], ["!kernel os=debian", "n1"], ["n1 pending>1", "n12 n10"], ["pending>0 pending<5", "n1 two"],
   ]) assert.equal(found(typed), want, typed);
   const says = (typed, i = 0) => P.matching(P.words(typed))[i][1].map(P.foundS);
@@ -247,6 +248,8 @@ test("facts are found by a comparison, a wildcard, and what isn't reported", () 
   const hint = (typed) => flatText(P.noneH(P.words(typed), "None."));
   for (const [typed, want] of [["pending>abc", "None. > compares numbers, and abc isn't one."], ["pending>=99", "None. No pending is at least 99."], ["nosuch<5", "None. No agent reports a fact nosuch."], ["!nosuch", "None. No agent reports a fact nosuch."],
     ["os=xyz*", "None."], ["!kernel nosuch", "None."]]) assert.equal(hint(typed), want, typed);
+  knows(P, { a: { check: { kernel: ["5", 50, true] }, patch: { kernel: "5" } }, b: { patch: { kernel: "6" } } });
+  assert.deepEqual([found("!kernel"), hint("!kernel")], ["", "None. Each has a job that reports kernel."]);
 });
 
 test("a wildcard is looked for at once, however many there are", () => {
@@ -270,19 +273,25 @@ test("facts of an old run, and what a run didn't report any more", () => {
   const P = page(), now = Date.now(), r = (n, started) => ({ run: `check-${n}`, started, ended: started + 5e3, result: "succeeded" });
   P.setD(known);
   const f = (key, n, at, more) => ({ job: "check", key, value: "v" + n, run: `check-${n}`, step: "s", at, ...more });
-  const latest = [f("pending", 78, now - 3600e3), f("gone", 76, now - 50 * 3600e3, { old: true }), f("summary", 76, now - 50 * 3600e3, { old: true }), { ...f("other", 9, now), job: "patch", run: "patch-9" }], one = [{ key: "pending", after: { value: "3", step: "s" } }];
+  let latest = [f("pending", 78, now - 3600e3), f("gone", 76, now - 50 * 3600e3, { old: true }), f("summary", 76, now - 50 * 3600e3, { old: true }), { ...f("other", 9, now), job: "patch", run: "patch-9" }], one = [{ key: "pending", after: { value: "3", step: "s" } }];
   const says = (run, over = true) => flatText(P.factsIn(a.name, "check", run, one, latest, over, false));
   assert.match(says(r(77, now - 26 * 3600e3)), /^check #78 reported newer ones, 1h ago\./);
   assert.doesNotMatch(says(r(77, now - 26 * 3600e3)), /Not reported by this run/);
   const is = says(r(78, now - 3601e3));
   assert.doesNotMatch(is, /newer ones|other|summary/);
   assert.match(is, /Not reported by this run.*gone.*v76.*check #76, 2 days ago/);
-  assert.match(says(r(1, now - 60e3)), /Not reported by this run.*check #76/); // of a machine that was built anew
-  assert.doesNotMatch(says(r(1, now - 60e3)), /newer ones/);
   assert.doesNotMatch(says({ ...r(79, now - 60e3), result: "" }, false), /Not reported by/); // it may still come
   assert.match(says(null, false), /pending/);
   assert.match(flatText(P.reportedH(a.name, "check", latest, { run: "check-79" })), /1 fact from #78, 1h ago$/);
   assert.match(flatText(P.reportedH(a.name, "check", latest, { run: "check-78" })), /1 fact$/);
+  const links = (last) => [P.reportedH(a.name, "check", latest, { run: last })].flat(9).filter((x) => x?.find).flatMap(hrefs).filter((x) => /runs\/|run=/.test(x));
+  assert.deepEqual(links("check-79"), ["#/agents/a.example.com/jobs/check?view=facts&run=78", "#/agents/a.example.com/runs/check-78"]);
+  // The machine's clock was two hours ahead when #78 began, and is right again. The server has the time at which it heard of the facts.
+  assert.match(says(r(78, now + 7200e3)), /Not reported by this run.*check #76/);
+  latest = [f("pending", 79, now - 60e3)];
+  assert.match(says(r(78, now + 7200e3)), /^check #79 reported newer ones, 1 min ago\./);
+  latest = [f("pending", 1, now - 60e3), f("gone", 76, now - 50 * 3600e3, { old: true })]; // it was built anew
+  assert.match(says(r(1, now - 61e3)), /^(?!.*newer ones).*Not reported by this run.*check #76/);
 });
 
 test("an arrow without a run beside it says why", () => {

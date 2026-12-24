@@ -3,7 +3,9 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -122,6 +124,82 @@ func TestOldFacts(t *testing.T) {
 				t.Errorf("%T: with %s at %d, %v: %v, %v", s, c.later, c.at, c.end, old, err)
 			}
 		}
+	}
+}
+
+// A run whose machine's clock was two hours ahead is no later than the ones after it. The store knows it by when it heard of the run, and
+// one of a server that hadn't noted that yet finds the same.
+func TestOldFactsOfAWrongClock(t *testing.T) {
+	const a = "a.example.com"
+	path := filepath.Join(t.TempDir(), "upkeep.db")
+	st, err := OpenStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { st.Close() }()
+	add := func(run string, at int64, facts ...string) {
+		t.Helper()
+		if _, err := st.Born(a, run, at, time.Now().UnixMilli(), true, true); err != nil {
+			t.Fatal(err)
+		}
+		for i, m := range []*upkeepv1.RunMsg{event(at, "started", ""), reported(at+1, "check", facts...), event(at+2, "done", "succeeded")} {
+			if _, err := st.Add(a, run, uint64(i+1), []*upkeepv1.RunMsg{m}); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+	}
+	is := func(want string) {
+		t.Helper()
+		facts, err := st.LatestFacts(a)
+		got := ""
+		for _, f := range facts[a] {
+			got += fmt.Sprintf("%s=%s %s %v, ", f.Key, f.Value, f.Run, f.Old)
+		}
+		if err != nil || got != want {
+			t.Errorf("%s %v, want %s", got, err, want)
+		}
+	}
+	ahead := time.Now().Add(2 * time.Hour).UnixMilli()
+	add("check-7", ahead, "gone=1", "pending=1")
+	is("gone=1 check-7 false, pending=1 check-7 false, ")
+	if _, err := st.Born(a, "check-7", ahead-3600e3, time.Now().UnixMilli(), true, true); err != nil { // another run of that name
+		t.Fatal(err)
+	}
+	is("gone=1 check-7.1 false, pending=1 check-7.1 false, ")
+	add("check-8", time.Now().UnixMilli(), "pending=2")
+	is("gone=1 check-7.1 true, pending=2 check-8 false, ")
+	if _, err := st.db.Exec(`DROP TABLE job_passed`); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if st, err = OpenStore(path); err != nil {
+		t.Fatal(err)
+	}
+	is("gone=1 check-7.1 true, pending=2 check-8 false, ")
+	tx, err := st.db.Begin() // somebody writes, and takes long
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	read := make(chan error, 1)
+	go func() {
+		_, err := st.LatestFacts("")
+		_, runs := st.FactRuns(ctx, a, "check", "pending", place{at: math.MaxInt64}, 5)
+		read <- errors.Join(err, runs)
+	}()
+	select {
+	case err := <-read:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-ctx.Done():
+		t.Error("the facts wait for whoever writes")
+		tx.Rollback()
 	}
 }
 

@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS born (
 `
 
 // runTables are those that have an agent's run in their key, or name it.
-var runTables = []string{"runs", "msgs", "facts", "job_facts", "leases", "born", "asked"}
+var runTables = []string{"runs", "msgs", "facts", "job_facts", "job_passed", "leases", "born", "asked"}
 
 // aside is the name of the n-th run that another took the name of.
 func aside(run string, n int) string { return fmt.Sprintf("%s.%d", run, n) }

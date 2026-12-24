@@ -106,6 +106,38 @@ CREATE TABLE IF NOT EXISTS job_facts (
 ) WITHOUT ROWID;
 `
 
+// passedPerJob makes and fills job_passed in a database of a server that hadn't it: of each job of an agent, the latest run that passed.
+// began is by the agent's clock, but never after the server heard of the run: one that was ahead would make later facts old.
+func passedPerJob(db *sql.DB) error {
+	var has bool
+	if err := db.QueryRow(`SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'job_passed')`).Scan(&has); err != nil || has {
+		return err
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`CREATE TABLE job_passed (agent TEXT NOT NULL, job TEXT NOT NULL, run TEXT NOT NULL, began INTEGER NOT NULL, PRIMARY KEY (agent, job)) WITHOUT ROWID`); err != nil {
+		return err
+	}
+	// As in factsPerJob, the run is that of the row with the max.
+	if _, err := tx.Exec(`INSERT INTO job_passed (agent, job, run, began)
+		SELECT agent, substr(run, 1, length(rtrim(run, '0123456789.')) - 1), run, max(min(started, seen)) FROM (
+			SELECT r.*, coalesce(b.seen, r.started) AS seen FROM runs AS r LEFT JOIN born AS b ON b.agent = r.agent AND b.run = r.run)
+		WHERE unblocks IS NOT 1 AND result IN (`+marks(len(passes))+`) GROUP BY agent, rtrim(run, '0123456789.')`, anys(passes)...); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// addPassed notes that a run has passed: it makes older what earlier runs of its job reported and it didn't.
+func addPassed(tx *sql.Tx, agent, run string) error {
+	_, err := tx.Exec(`INSERT INTO job_passed (agent, job, run, began) SELECT agent, ?, run, min(started, ?) FROM runs WHERE agent = ? AND run = ?
+		ON CONFLICT DO UPDATE SET run = excluded.run, began = excluded.began WHERE excluded.began >= began`, jobOf(run), time.Now().UnixMilli(), agent, run)
+	return err
+}
+
 // factsPerJob fills job_facts in a database of a server that kept the latest facts of an agent, where one job's took the
 // place of another's: from the facts of the runs, which it kept too. at is then when the run began.
 func factsPerJob(db *sql.DB) error {
@@ -256,11 +288,8 @@ func withFact(all []RunFact, key string, before bool, v FactValue) []RunFact {
 // LatestFacts are the latest values of the facts of each of an agent's jobs, or of every agent's if agent is "", by their
 // jobs and keys.
 func (st *SQLStore) LatestFacts(agent string) (map[string][]AgentFact, error) {
-	rows, err := st.db.Query(`WITH passed AS MATERIALIZED (SELECT agent, job, (SELECT started FROM runs AS r WHERE r.agent = j.agent
-			AND rtrim(run, '0123456789.') = j.job || '-' AND unblocks IS NOT 1 AND result IN (`+marks(len(passes))+`) ORDER BY started DESC LIMIT 1) AS at
-			FROM (SELECT DISTINCT agent, job FROM job_facts WHERE ? IN ('', agent)) AS j)
-		SELECT f.agent, f.job, f.key, f.value, f.run, f.step, f.at, coalesce(p.at > (SELECT started FROM runs WHERE agent = f.agent AND run = f.run), 0)
-		FROM passed AS p CROSS JOIN job_facts AS f ON f.agent = p.agent AND f.job = p.job ORDER BY f.agent, f.job, f.key`, append(anys(passes), agent)...)
+	rows, err := st.look.Query(`SELECT f.agent, f.job, f.key, f.value, f.run, f.step, f.at, coalesce(p.began > f.at AND p.run != f.run, 0)
+		FROM job_facts AS f LEFT JOIN job_passed AS p ON p.agent = f.agent AND p.job = f.job WHERE ? IN ('', f.agent) ORDER BY f.agent, f.job, f.key`, agent)
 	if err != nil {
 		return nil, err
 	}
@@ -369,18 +398,19 @@ func (m *memoryStore) LatestFacts(agent string) (map[string][]AgentFact, error) 
 			}
 		}
 	}
-	passed := map[[2]string]int64{} // of each job, when the latest run that passed began
+	passed := map[[2]string]RunInfo{} // of each job, the latest run that passed
 	for k, msgs := range m.runs {
 		if len(msgs) == 0 {
 			continue
 		}
-		if r, id := info(k[1], msgs), [2]string{k[0], jobOf(k[1])}; !r.unblocks && slices.Contains(passes, r.Result) {
-			passed[id] = max(passed[id], r.Started)
+		if r, id := info(k[1], msgs), [2]string{k[0], jobOf(k[1])}; !r.unblocks && slices.Contains(passes, r.Result) && r.Started >= passed[id].Started {
+			passed[id] = r
 		}
 	}
 	all := map[string][]AgentFact{}
 	for k, f := range last {
-		f.Old = passed[[2]string{k[0], k[1]}] > m.runs[[2]string{k[0], f.Run}][0].GetAtUnixMs()
+		p := passed[[2]string{k[0], k[1]}]
+		f.Old = p.Started > f.At && p.Run != f.Run
 		all[k[0]] = append(all[k[0]], f)
 	}
 	for _, facts := range all {

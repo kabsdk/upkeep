@@ -173,7 +173,7 @@ const LINKS = [
   [media + "/jobs/patch?view=facts&run=11", "text=kernel.running", media + "/jobs/patch?view=facts&key=kernel.running"],
   [media + "/jobs/patch?view=facts&key=kernel.running", ".fct >> text=patch #11", media + "/runs/patch-11?view=facts"],
   [media + "/jobs/patch?view=facts&key=kernel.running", "text=All facts", media + "/jobs/patch?view=facts"],
-  ["#/agents?q=updates.pending>9", ".ff a >> nth=0", /\/jobs\/find-updates\?view=facts&run=\d+$/],
+  ["#/agents?q=updates.pending>9", ".ff a >> nth=0", app + "/jobs/find-updates?view=facts&run=91"],
   ["#/activity", "main a:has-text('patch #11')", media + "/runs/patch-11"],
   [back + "/runs/patch-10", "text=apps #11", "#/schedules/apps/runs/11"],
   [back + "/runs/patch-10", "h1 a", back],
@@ -1363,13 +1363,15 @@ test("agents are found by a fact, with its run and its age, once the facts are t
   await pg.evaluate("answer.pop()(true)");
   await pg.waitForFunction("FACTS.why");
   assert.equal(await none(), "No agent matches. The facts can't be read: it is busy.");
-  await pg.evaluate("FACTS.at = 0; redraw()");
-  await pg.waitForFunction("answer.length");
+  const asked = async () => { for (let i = 0; i < 10 && !(await pg.evaluate("answer.length")); i++) await pg.clock.runFor(10_000); return pg.evaluate("answer.length"); };
+  assert.equal(await asked(), 1); // again, by itself
   await pg.evaluate("answer.pop()()");
   await pg.waitForFunction("FACTS.of && document.querySelector('.ff')");
   assert.equal((await rows()).length, 24);
   for (const x of await rows()) assert.match(x, /^\w+\.infra\.example\.com postgres\.role not reported$/);
-  await pg.fill("#x-q", "updates.pending>9");
+  assert.equal(await asked(), 1); // and when they are a minute old
+  await pg.evaluate("answer.pop()()");
+  await pg.fill("#x-q", "updates.pending > 9");
   const found = await rows();
   assert.ok(found.length > 5 && found.length < 26, found.length);
   for (const x of found) assert.match(x, /^\S+( updates\.pending=\d\d \([a-z-]+ #\d+, [^()]+\))+$/);
