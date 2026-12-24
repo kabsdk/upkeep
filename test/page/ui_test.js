@@ -1405,6 +1405,12 @@ test("agents are found by a fact, with its run and its age, once the facts are t
     await pg.clock.runFor(2000);
     assert.equal(await pg.innerText("#pal-r .none"), why);
   }
+  await go(pg, "#/agents?job=reboot&q=updates.pending>9"); // with a job chosen, only its own facts count
+  const [one, ...more] = await rows();
+  assert.match(one, /^home01\.infra\.example\.com updates\.pending=11 \(reboot #\d+, [^()]+\)$/);
+  assert.deepEqual(more, []);
+  await go(pg, "#/agents?job=reboot&q=updates.pending>11");
+  assert.equal(await none(), "No agent with the job reboot matches. No updates.pending is more than 11.");
   await pg.done();
 });
 test("one fact of a job goes back run by run, and marks where it changed", async () => {
