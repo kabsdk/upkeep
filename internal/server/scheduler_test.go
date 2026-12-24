@@ -163,7 +163,7 @@ func newSched(t *testing.T, f *fakeFleet, st Store) *schedWorld {
 func (w *schedWorld) put(by string, scs ...Schedule) {
 	w.t.Helper()
 	doc, _ := w.s.status()
-	if _, _, problems, err := w.s.put(doc.Revision, scs, by, "a test"); err != nil || len(problems) > 0 {
+	if _, _, problems, err := w.s.put(doc.Revision, scs, doc.Freezes, by, "a test"); err != nil || len(problems) > 0 {
 		w.t.Fatalf("put: %v %v", err, problems)
 	}
 }
@@ -555,21 +555,21 @@ func TestPut(t *testing.T) {
 		st := NewMemoryStore()
 		w := newSched(t, newFleet(), st)
 		sc := Schedule{Name: "a", Job: "patch", Targets: []string{"c.example.com"}, At: "02:00"}
-		doc, what, _, err := w.s.put(0, []Schedule{sc}, "kabs", "the first")
+		doc, what, _, err := w.s.put(0, []Schedule{sc}, nil, "kabs", "the first")
 		if err != nil || doc.Revision != 1 || len(what) != 1 {
 			t.Fatalf("put: %v, %d, %v", err, doc.Revision, what)
 		}
-		if _, _, _, err := w.s.put(0, []Schedule{sc}, "other", "late"); err == nil || !strings.Contains(err.Error(), "revision 1") {
+		if _, _, _, err := w.s.put(0, []Schedule{sc}, nil, "other", "late"); err == nil || !strings.Contains(err.Error(), "revision 1") {
 			t.Errorf("a change from an old revision: %v", err)
 		}
-		if doc, what, _, _ := w.s.put(1, []Schedule{sc}, "kabs", "the same"); doc.Revision != 1 || len(what) != 0 {
+		if doc, what, _, _ := w.s.put(1, []Schedule{sc}, nil, "kabs", "the same"); doc.Revision != 1 || len(what) != 0 {
 			t.Errorf("no change made revision %d: %v", doc.Revision, what)
 		}
 		sc.Targets = []string{"e.example.com"}
-		if doc, _, problems, _ := w.s.put(1, []Schedule{sc}, "kabs", "bad"); doc.Revision != 1 || len(problems) != 1 {
+		if doc, _, problems, _ := w.s.put(1, []Schedule{sc}, nil, "kabs", "bad"); doc.Revision != 1 || len(problems) != 1 {
 			t.Errorf("a bad change: revision %d, %v", doc.Revision, problems)
 		}
-		if doc, _, _, _ := w.s.put(1, []Schedule{}, "kabs", "none"); doc.Revision != 2 {
+		if doc, _, _, _ := w.s.put(1, []Schedule{}, nil, "kabs", "none"); doc.Revision != 2 {
 			t.Errorf("revision %d", doc.Revision)
 		}
 		changes, _ := st.Changes(t.Context(), place{}, 10)

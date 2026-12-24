@@ -139,3 +139,71 @@ func TestShowsPauseSkipAndRunAt(t *testing.T) {
 		}
 	}
 }
+
+// Freezes are shown, are in the file that get writes, and go with it to the server. A file without them says nothing of them, so that the server can
+// refuse it, or be an older one.
+func TestFreezes(t *testing.T) {
+	freezes, sent, refuse := "", "", ""
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		switch {
+		case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/now"):
+			io.WriteString(w, `{"time_zone":"UTC","job":"patch","at_once":1,"agents":[],"frozen":{"from":"2026-12-23","to":"2027-01-03","reason":"Christmas"}}`)
+		case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/coming"):
+			io.WriteString(w, `{"time_zone":"UTC","days":7,"starts":[{"schedule":"n","job":"patch","at":946692000000,"agents":2,"off":"frozen"}]}`)
+		case r.Method == "GET":
+			fmt.Fprintf(w, `{"revision":3,"time_zone":"UTC","schedules":[]%s,"status":[],"warnings":[]}`, freezes)
+		case refuse != "":
+			w.WriteHeader(http.StatusBadRequest)
+			io.WriteString(w, refuse)
+		default:
+			sent = string(b)
+			io.WriteString(w, `{"run":5,"revision":4,"what":["x"],"frozen":{"from":"2026-12-24","to":"2026-12-24","reason":"the move"}}`)
+		}
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "ca.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o644)
+	os.WriteFile(filepath.Join(dir, "token"), []byte("s3cret\n"), 0o600)
+	t.Setenv("UPKEEP_SERVER", srv.URL)
+	t.Setenv("UPKEEP_CA", filepath.Join(dir, "ca.pem"))
+	t.Setenv("UPKEEP_TOKEN_FILE", filepath.Join(dir, "token"))
+	file := filepath.Join(dir, "schedules.json")
+	do := func(code int, says string, args ...string) (stdout string) {
+		t.Helper()
+		var out, stderr bytes.Buffer
+		if got := run(args, &out, &stderr); got != code || !strings.Contains(out.String()+stderr.String(), says) {
+			t.Errorf("%v: exit %d, %s%s", args, got, out.String(), stderr.String())
+		}
+		return out.String()
+	}
+	for _, x := range []struct{ server, file, sent string }{
+		{"", "", ""}, // an older server
+		{`,"freezes":[]`, `"freezes": []`, `"freezes":[],`},
+		{`,"freezes":[{"from":"2026-12-23","to":"2027-01-03","reason":"Christmas"}]`, `"reason": "Christmas"`, `"freezes":[{"from":"2026-12-23","to":"2027-01-03","reason":"Christmas"}],`},
+	} {
+		freezes = x.server
+		got := do(0, x.file, "schedules", "get")
+		if x.file == "" && strings.Contains(got, "freezes") {
+			t.Errorf("an older server: %s", got)
+		}
+		os.WriteFile(file, []byte(got), 0o600)
+		do(0, "revision 4:", "schedules", "put", file, "--reason", "y")
+		if want := "{" + x.sent + `"reason":"y","revision":3,"schedules":[]}`; sent != want {
+			t.Errorf("sent %s, not %s", sent, want)
+		}
+		do(0, "x\n", "schedules", "check", file)
+		if want := "{" + x.sent + `"schedules":[]}`; sent != want {
+			t.Errorf("checked %s, not %s", sent, want)
+		}
+	}
+	do(0, "revision 3, times in UTC\na freeze from 2026-12-23 to 2027-01-03, on which no schedule starts anything by itself: Christmas\n", "schedules")
+	do(0, "there is a freeze from 2026-12-23 to 2027-01-03 (Christmas): a run that a person starts runs all the same\n", "schedule", "now", "n")
+	do(0, "  starts nothing: it is in a freeze\n", "schedules", "coming")
+	do(0, "schedule n #5 started; upkeepctl schedule runs n shows it\nit is in a freeze on 2026-12-24, the move: that holds back only what the schedules start by themselves\n",
+		"schedule", "run", "n", "--reason", "x")
+	do(0, "it is in a freeze on 2026-12-24, the move", "schedule", "run", "n", "--at", "2026-12-24 12:00", "--reason", "x")
+	refuse = `{"error":"the body isn't {...}: json: unknown field \"freezes\""}`
+	do(1, "the Upkeep server is older than this upkeepctl and doesn't know freezes: update the server", "schedules", "put", file, "--reason", "y")
+	do(1, "the Upkeep server is older than this upkeepctl and doesn't know freezes: update the server", "schedules", "check", file)
+}

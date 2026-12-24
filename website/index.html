@@ -1526,6 +1526,7 @@ lease #4 the lease is over, and another member can have it</code></pre>
       <tr><td>No start for some days</td><td><em>Pause</em>, and choose <em>Until</em>. Without an end it stays paused until somebody resumes it</td><td><code>pause NAME --until "2026-12-30 08:00"</code></td></tr>
       <tr><td>The next start left out</td><td><em>Skip next…</em>, and <em>Undo</em> until its time</td><td><code>skip NAME</code>, also with <code>--undo</code></td></tr>
       <tr><td>One start at a time of your own</td><td><em>Run now…</em>, and choose <em>Once, at another time…</em>. <em>Undo</em> until then</td><td><code>run NAME --at "2026-12-30 23:00"</code>, also with <code>--undo</code></td></tr>
+      <tr><td>No start of any schedule on some days, such as over Christmas</td><td><em>Freeze…</em> on <em>Schedules</em>, with the first and the last day, and <em>Remove…</em></td><td><a href="#freezes">In the document</a> of the schedules</td></tr>
     </table></div>
     <ul>
       <li><b>The times you give are by the server's clock.</b> If yours is another one, the page shows them by yours, with <em>your time</em> after them.</li>
@@ -1534,6 +1535,8 @@ lease #4 the lease is over, and another member can have it</code></pre>
         pauses the schedule over that time or its job fails after you asked, if a run of the schedule still goes on, or if the server is down then. The schedule's page and <em>Activity</em> say so. A change of the schedule's
         job drops it.</li>
       <li><b>An agent's pause</b> can have an end too: from then on the schedules have it again, also one whose run began before that and has its turn later.</li>
+      <li><b>A freeze is whole days,</b> the first and the last included. No start in it is made up. A schedule's run that goes on when it begins finishes where it has started, and skips the
+        other agents. What a person starts then runs all the same, and the dialog says that there is a freeze. But a run at a time of your own isn't made if somebody freezes that day after you asked.</li>
     </ul>
     <p>When the job fails on an agent, the schedule stops: the agents that are left are skipped, and the schedule is
       blocked until the job has succeeded there, or until somebody resumes it anyway: <a href="#states">Results</a> has all
@@ -1602,6 +1605,12 @@ revision 8:
       <tr><td><code>stop_on_failure</code></td><td>Whether a failure stops it; left out, the server fills it in by the
         job</td></tr>
     </table></div>
+    <p id="freezes"><b>Freezes</b> are in the same document, beside <code>schedules</code>, for all of them:</p>
+<pre><code>  "freezes": [
+    {"from": "2026-12-23", "to": "2027-01-03", "reason": "Christmas"}
+  ]</code></pre>
+    <p>An empty list ends them all. While there is one, a document without <code>freezes</code> is refused, as an <code>upkeepctl</code> that doesn't know them would end them without a word:
+      update it, and get the document again. A freeze that is over goes by itself, and one that is still in your file does nothing.</p>
     <p id="server-zone">The Upkeep server's time zone is its machine's, or <code>TZ</code> if its unit sets that. The page <em>Upkeep server</em> shows which it is. The server
       reads it when it starts. So restart the server after a change, such as with <code>timedatectl set-timezone</code>, but only while no
       schedule runs, and once that night's windows and start times are past in both the old and the new zone. A schedule whose
@@ -1873,7 +1882,7 @@ $ sudo systemctl enable --now upkeep-agent</code></pre>
         off then, with exit 2: <code>sudo upkeep watch</code> shows the rest.</li>
       <li><b>Upgrade the server first,</b> which <a href="#apply-server">restarts it</a>: a newer agent with an older server works, but the server may not show all of its state.</li>
       <li><b>Going back to an older server:</b> put back <a href="#backup">a copy of its database</a> from before the upgrade. An older one doesn't start with what it can't read, such as
-        a pause that has an end.</li>
+        a pause that has an end, or a freeze.</li>
       <li><b>The metrics' ports stay open</b> during an upgrade, so that nobody else can take them. So a
         change in the units of their sockets counts from the next boot, or after <code>sudo systemctl restart upkeep-metrics.socket</code>, but another address at once.</li>
       <li id="older"><b>Going back to an older agent</b> works only while no job runs, the agent isn't blocked and the machine doesn't have the lease:
@@ -2135,7 +2144,7 @@ ALERTS{alertname="UpkeepAgentStopped", …, instance="app01.infra.example.com:91
     </table></div>
     <p class="muted">For a job that runs less
       often than every 14 days, copy <code>UpkeepNoSuccess</code> with a number of its own, as the file says. A job that no
-      schedule runs, or whose schedule is paused, fires it 14 days after its last run.</p>
+      schedule runs, or whose schedule is paused or frozen for that long, fires it 14 days after its last run.</p>
   </div>
 
   <div class="sub" id="kept">
@@ -2642,7 +2651,7 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
       <tr><td><code>POST /agents/A/jobs/JOB/run</code></td><td>Run a job now. A 409 is the agent's refusal, with why</td></tr>
       <tr><td><code>POST /agents/A/runs/RUN/abort</code></td><td>Abort a run</td></tr>
       <tr><td><code>POST /agents/A/pause</code>, <code>/resume</code></td><td>Have the schedules skip the agent, also with <code>until</code>, or not any more</td></tr>
-      <tr><td><code>PUT /schedules</code></td><td>Send the whole document back, with the revision that you read. A 409 if somebody changed it since</td></tr>
+      <tr><td><code>PUT /schedules</code></td><td>Send the whole document back, its <code>freezes</code> too, with the revision that you read. A 409 if somebody changed it since</td></tr>
       <tr><td><code>POST /schedules/S/run</code>, <code>/pause</code>, <code>/resume</code>, <code>/resume-anyway</code></td><td>As the buttons of a schedule. <code>pause</code> also takes <code>until</code>, and <code>run</code> takes <code>at</code>: a time by the server's clock, such as <code>"2026-12-30 08:00"</code></td></tr>
       <tr><td><code>POST /schedules/S/skip</code>, <code>/skip/undo</code>, <code>/run/undo</code></td><td>Skip the next start, make it after all, or undo the run that was asked for with <code>at</code>. <code>start</code> says which start you mean, as <code>/schedules</code> has it, or you get a 409</td></tr>
       <tr><td><code>POST /schedules/S/runs/N/stop</code>, <code>/stop-waiting</code></td><td>Stop a schedule's run, or wait no more for its agents</td></tr>

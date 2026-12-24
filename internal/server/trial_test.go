@@ -24,7 +24,7 @@ func TestTry(t *testing.T) {
 
 		sc := old
 		sc.At, sc.Window, sc.Days = "", "03:00-05:00", []string{"sat"}
-		got := w.s.try([]Schedule{sc}, "w")
+		got := w.s.try([]Schedule{sc}, nil, "w")
 		if want := []string{"changed w: days every day → sat; at 02:00 → none; window none → 03:00-05:00"}; !reflect.DeepEqual(got.What, want) || got.Problems != nil || got.Unblocks != "" {
 			t.Errorf("%+v", got)
 		}
@@ -40,15 +40,15 @@ func TestTry(t *testing.T) {
 		}
 
 		// What the server would refuse, and what it warns of.
-		if got := w.s.try([]Schedule{{Name: "w", Job: "backup", Targets: []string{"x.example.com"}, At: "2"}}, "w"); len(got.Problems) != 2 || got.What == nil || len(got.What) != 0 || got.Next != nil {
+		if got := w.s.try([]Schedule{{Name: "w", Job: "backup", Targets: []string{"x.example.com"}, At: "2"}}, nil, "w"); len(got.Problems) != 2 || got.What == nil || len(got.What) != 0 || got.Next != nil {
 			t.Errorf("%+v", got)
 		}
-		if got := w.s.try([]Schedule{old, {Name: "x", Job: "backup", Targets: []string{"c.example.com"}, At: "04:00"}}, "x"); len(got.Warnings) != 1 || !strings.Contains(got.Warnings[0], "in schedule w too") ||
+		if got := w.s.try([]Schedule{old, {Name: "x", Job: "backup", Targets: []string{"c.example.com"}, At: "04:00"}}, nil, "x"); len(got.Warnings) != 1 || !strings.Contains(got.Warnings[0], "in schedule w too") ||
 			got.Schedule.AtOnce != 1 || got.Schedule.StopOnFailure == nil {
 			t.Errorf("%+v", got)
 		}
 
-		if got := w.s.try([]Schedule{old, {Name: "x", Job: "backup", Targets: []string{"c.example.com"}, At: "04:00"}}, ""); len(got.Warnings) == 0 || !strings.HasPrefix(got.Warnings[0], "schedule ") || got.Schedule != nil {
+		if got := w.s.try([]Schedule{old, {Name: "x", Job: "backup", Targets: []string{"c.example.com"}, At: "04:00"}}, nil, ""); len(got.Warnings) == 0 || !strings.HasPrefix(got.Warnings[0], "schedule ") || got.Schedule != nil {
 			t.Errorf("of no schedule: %+v", got)
 		}
 
@@ -56,7 +56,7 @@ func TestTry(t *testing.T) {
 		f.mu.Lock()
 		f.held = map[string]Held{"c.example.com": {Paused: &Pause{Action: Action{By: "alice"}}}}
 		f.mu.Unlock()
-		if got := w.s.try([]Schedule{old}, "w"); len(got.Warnings) != 1 || got.Warnings[0] != "c.example.com is paused, by alice, and is skipped until somebody ends that" {
+		if got := w.s.try([]Schedule{old}, nil, "w"); len(got.Warnings) != 1 || got.Warnings[0] != "c.example.com is paused, by alice, and is skipped until somebody ends that" {
 			t.Errorf("warnings: %q", got.Warnings)
 		}
 		f.mu.Lock()
@@ -71,12 +71,12 @@ func TestTry(t *testing.T) {
 		if w.status("w").Blocked == nil {
 			t.Fatal("it isn't blocked")
 		}
-		if got := w.s.try([]Schedule{sc}, "w"); got.Unblocks != "" {
+		if got := w.s.try([]Schedule{sc}, nil, "w"); got.Unblocks != "" {
 			t.Errorf("another time unblocks it: %s", got.Unblocks)
 		}
 		sc = old
 		sc.Targets = []string{"c.example.com"}
-		if got := w.s.try([]Schedule{sc}, "w"); got.Unblocks != "the agents that failed aren't in it any more" {
+		if got := w.s.try([]Schedule{sc}, nil, "w"); got.Unblocks != "the agents that failed aren't in it any more" {
 			t.Errorf("unblocks: %q", got.Unblocks)
 		}
 		if w.status("w").Blocked == nil {
@@ -100,7 +100,7 @@ func TestTryClocksForward(t *testing.T) {
 			t.Skip(err)
 		}
 		w.s.loc = loc
-		got := w.s.try([]Schedule{{Name: "w", Job: "backup", Targets: []string{"c.example.com"}, Window: "02:00-03:00"}}, "w")
+		got := w.s.try([]Schedule{{Name: "w", Job: "backup", Targets: []string{"c.example.com"}, Window: "02:00-03:00"}}, nil, "w")
 		if len(got.Next) != 4 || time.UnixMilli(got.Next[0]).In(loc).Format("02 15:04") != "27 02:00" {
 			t.Errorf("next: %v, problems %q", got.Next, got.Problems)
 		}

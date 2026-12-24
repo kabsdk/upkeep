@@ -25,6 +25,7 @@ func (c *client) schedules(stdout io.Writer) error {
 		Revision  int64
 		TimeZone  string `json:"time_zone"`
 		Schedules []server.Schedule
+		Freezes   []server.Freeze
 		Status    []server.ScheduleStatus
 		Warnings  []string
 	}
@@ -34,6 +35,9 @@ func (c *client) schedules(stdout io.Writer) error {
 	loc := zoneOf(r.TimeZone, stdout)
 	on := func(ms int64) string { return time.UnixMilli(ms).In(loc).Format("Mon 2006-01-02 15:04") }
 	fmt.Fprintf(stdout, "revision %d, times in %s\n", r.Revision, r.TimeZone)
+	for _, f := range r.Freezes {
+		fmt.Fprintf(stdout, "a freeze %s, on which no schedule starts anything by itself: %s\n", f, f.Reason)
+	}
 	for i, sc := range r.Schedules {
 		when := "at " + sc.At
 		if sc.Window != "" {
@@ -136,6 +140,17 @@ func (c *client) getSchedules(stdout io.Writer) error {
 type schedulesFile struct {
 	Revision  *int64            `json:"revision"`
 	Schedules []json.RawMessage `json:"schedules"`
+	Freezes   []json.RawMessage `json:"freezes"` // nil in one of an older version: the server says whether that will do
+}
+
+// body is the document for the server, and with. Freezes are left out if the file doesn't have them, as an older server refuses what it doesn't know.
+func (f schedulesFile) body(with map[string]any) io.Reader {
+	with["schedules"] = f.Schedules
+	if f.Freezes != nil {
+		with["freezes"] = f.Freezes
+	}
+	b, _ := json.Marshal(with)
+	return bytes.NewReader(b)
 }
 
 func readSchedules(file string) (doc schedulesFile, err error) {
@@ -173,9 +188,8 @@ func (c *client) checkSchedules(file string, stdout io.Writer) error {
 		return fmt.Errorf("%s is from revision %d, and the schedules are at %d now: somebody changed them, and it would be refused. Start again from "+
 			"upkeepctl schedules get", file, *doc.Revision, is.Revision)
 	}
-	body, _ := json.Marshal(map[string]any{"schedules": doc.Schedules})
-	resp, err := c.do(http.MethodPost, "/api/v1/schedules/check", bytes.NewReader(body))
-	if err != nil {
+	resp, err := c.do(http.MethodPost, "/api/v1/schedules/check", doc.body(map[string]any{}))
+	if err := olderFor("freezes", err); err != nil {
 		return err
 	}
 	defer resp.Body.Close()
@@ -205,9 +219,8 @@ func (c *client) putSchedules(file, why string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	body, _ := json.Marshal(map[string]any{"revision": *doc.Revision, "schedules": doc.Schedules, "reason": why})
-	resp, err := c.do(http.MethodPut, "/api/v1/schedules", bytes.NewReader(body))
-	if err != nil {
+	resp, err := c.do(http.MethodPut, "/api/v1/schedules", doc.body(map[string]any{"revision": *doc.Revision, "reason": why}))
+	if err := olderFor("freezes", err); err != nil {
 		return err
 	}
 	defer resp.Body.Close()
@@ -337,6 +350,9 @@ func (c *client) schedNow(name string, stdout io.Writer) error {
 	if r.Off != "" {
 		fmt.Fprintf(stdout, "the schedule is %s, and stays so\n", r.Off)
 	}
+	if f := r.Frozen; f != nil {
+		fmt.Fprintf(stdout, "there is a freeze %s (%s): a run that a person starts runs all the same\n", f, f.Reason)
+	}
 	for _, n := range r.Notes {
 		fmt.Fprintf(stdout, "it leaves out a group: %s\n", n)
 	}
@@ -385,6 +401,8 @@ func (c *client) coming(stdout io.Writer) error {
 		case "":
 		case "skipped":
 			fmt.Fprintln(stdout, "  starts nothing: somebody had the schedule skip it")
+		case "frozen":
+			fmt.Fprintln(stdout, "  starts nothing: it is in a freeze")
 		default:
 			fmt.Fprintf(stdout, "  starts nothing: the schedule is %s\n", s.Off)
 		}
@@ -452,6 +470,7 @@ func (c *client) of(name string) (server.ScheduleStatus, func(int64) string, err
 // schedRun starts a run of a schedule now, or has the server start it once at a time, or not do that after all.
 func (c *client) schedRun(name, at, why string, undo bool, stdout io.Writer) error {
 	path := "/api/v1/schedules/" + url.PathEscape(name) + "/run"
+	var r server.StartedAnswer
 	switch {
 	case undo:
 		st, on, err := c.of(name)
@@ -466,16 +485,18 @@ func (c *client) schedRun(name, at, why string, undo bool, stdout io.Writer) err
 		}
 		fmt.Fprintf(stdout, "schedule %s doesn't make the run on %s any more that %s had asked for\n", name, on(st.Once.Start), st.Once.By)
 	case at != "":
-		if err := olderFor("--at", c.postWith(path, why, map[string]any{"at": at}, nil)); err != nil {
+		if err := olderFor("--at", c.postWith(path, why, map[string]any{"at": at}, &r)); err != nil {
 			return err
 		}
 		fmt.Fprintf(stdout, "schedule %s starts once at %s, by the server's clock, whatever its days and window are; --undo takes that back\n", name, at)
 	default:
-		var r struct{ Run int64 }
 		if err := c.post(path, why, &r); err != nil {
 			return err
 		}
 		fmt.Fprintf(stdout, "schedule %s #%d started; upkeepctl schedule runs %s shows it\n", name, r.Run, name)
+	}
+	if f := r.Frozen; f != nil {
+		fmt.Fprintf(stdout, "it is in a freeze %s, %s: that holds back only what the schedules start by themselves\n", f, f.Reason)
 	}
 	return nil
 }

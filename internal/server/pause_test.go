@@ -262,7 +262,7 @@ func TestSkipAndTheRest(t *testing.T) {
 		must(w.s.pause("n", false, 0, "ann", "x"))
 		must(w.s.pause("n", true, clockOn(t, "2000-01-02 12:00"), "ann", "x")) // its next one is after the end
 		w.f.holds(map[string]Held{"c.example.com": {Paused: &Pause{Action: Action{By: "ann"}, Until: clockOn(t, "2000-01-01 02:30")}}})
-		if got := w.s.try([]Schedule{backupIn("02:00-04:00")}, "n"); len(got.Warnings) != 1 || got.Warnings[0] != "c.example.com is paused, by ann, and is skipped until 2000-01-01 02:30" ||
+		if got := w.s.try([]Schedule{backupIn("02:00-04:00")}, nil, "n"); len(got.Warnings) != 1 || got.Warnings[0] != "c.example.com is paused, by ann, and is skipped until 2000-01-01 02:30" ||
 			got.Next[0] != clockOn(t, "2000-01-03 02:00") {
 			t.Errorf("%q, next %d", got.Warnings, got.Next)
 		}
@@ -277,11 +277,11 @@ func TestSkipAndTheRest(t *testing.T) {
 		more.Days = []string{"sat"}
 		w.put("kabs", more)
 		w.is("n", 0, "2000-01-08 02:00") // it still has that start
-		if got := w.s.try([]Schedule{backupIn("03:00-04:00")}, "n"); len(got.Warnings) != 1 || got.Warnings[0] != "ann had it skip the start on 2000-01-01 02:00, which it doesn't have any more, so it skips none" ||
+		if got := w.s.try([]Schedule{backupIn("03:00-04:00")}, nil, "n"); len(got.Warnings) != 1 || got.Warnings[0] != "ann had it skip the start on 2000-01-01 02:00, which it doesn't have any more, so it skips none" ||
 			got.Next[0] != clockOn(t, "2000-01-01 03:00") {
 			t.Errorf("%q, next %d", got.Warnings, got.Next)
 		}
-		if got := w.s.try([]Schedule{more}, "n"); len(got.Warnings) != 0 || got.Next[0] != clockOn(t, "2000-01-08 02:00") {
+		if got := w.s.try([]Schedule{more}, nil, "n"); len(got.Warnings) != 0 || got.Next[0] != clockOn(t, "2000-01-08 02:00") {
 			t.Errorf("%q, next %d", got.Warnings, got.Next)
 		}
 		w.put("kabs", backupIn("03:00-04:00"))
@@ -905,11 +905,11 @@ func TestAChangeDropsASkip(t *testing.T) {
 		skip := func() { t.Helper(); w.must(w.s.skip("n", clockOn(t, "2000-01-01 02:00"), "ann", "x")) }
 		skip()
 		want := []string{"changed n: window 02:00-04:00 → 03:00-04:00", "changed n: skips no start any more, as it has none on 2000-01-01 02:00 now, which ann had it skip"}
-		if got := w.s.try([]Schedule{backupIn("03:00-04:00")}, "").What; !slices.Equal(got, want) {
+		if got := w.s.try([]Schedule{backupIn("03:00-04:00")}, nil, "").What; !slices.Equal(got, want) {
 			t.Errorf("%q", got)
 		}
 		doc, _ := w.s.status()
-		if _, what, _, err := w.s.put(doc.Revision, []Schedule{backupIn("03:00-04:00")}, "bob", "x"); err != nil || !slices.Equal(what, want) {
+		if _, what, _, err := w.s.put(doc.Revision, []Schedule{backupIn("03:00-04:00")}, nil, "bob", "x"); err != nil || !slices.Equal(what, want) {
 			t.Errorf("%q, %v", what, err)
 		}
 		w.is("n", 0, "2000-01-01 03:00")
@@ -1155,7 +1155,7 @@ func TestAChangeIsWrittenWithWhatItDoes(t *testing.T) {
 		if _, err := db.db.Exec(`CREATE TRIGGER full BEFORE INSERT ON schedule_states BEGIN SELECT RAISE(ABORT, 'the disk is full'); END`); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, _, err := w.s.put(doc.Revision, []Schedule{backupIn("03:00-05:00")}, "bob", "x"); err == nil || !strings.Contains(err.Error(), "so nothing changed: ") {
+		if _, _, _, err := w.s.put(doc.Revision, []Schedule{backupIn("03:00-05:00")}, nil, "bob", "x"); err == nil || !strings.Contains(err.Error(), "so nothing changed: ") {
 			t.Errorf("%v", err)
 		}
 		is, _ := w.s.status()
@@ -1192,13 +1192,13 @@ func TestAChangeAndAChosenRun(t *testing.T) {
 				w.must(w.s.plan("n", at, "ann", "one more backup"))
 			}
 			warns := ""
-			for _, s := range w.s.try(x.to, "n").Warnings {
+			for _, s := range w.s.try(x.to, nil, "n").Warnings {
 				if strings.Contains(s, "asked for a run") {
 					warns += s
 				}
 			}
 			doc, _ := w.s.status()
-			_, what, _, err := w.s.put(doc.Revision, x.to, "bob", "x")
+			_, what, _, err := w.s.put(doc.Revision, x.to, nil, "bob", "x")
 			w.must(err)
 			said := slices.DeleteFunc(slices.Clone(what), func(s string) bool { return !strings.Contains(s, "make the run") })
 			if warns != x.warns || strings.Join(said, "; ") != x.what {

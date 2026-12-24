@@ -198,7 +198,7 @@ func (s *Server) apiNow(w http.ResponseWriter, r *http.Request, _ caller) {
 	if g := s.sched.going[name]; g != nil {
 		going = g.run.N
 	}
-	off := ""
+	off, frozen := "", s.sched.frozen.freeze(s.now())
 	if st := s.sched.states[name]; st != nil {
 		off = offOf(st.Paused.at(s.now()), st.Blocked)
 	}
@@ -209,7 +209,7 @@ func (s *Server) apiNow(w http.ResponseWriter, r *http.Request, _ caller) {
 	}
 	k := ahead{known: s.view(), s: s, now: s.now()}
 	k.differs, k.outside = s.apart()
-	out := NowAnswer{TimeZone: s.zone, At: k.now.UnixMilli(), Job: sc.Job, AtOnce: max(sc.AtOnce, 1), Going: going, Off: off,
+	out := NowAnswer{TimeZone: s.zone, At: k.now.UnixMilli(), Job: sc.Job, AtOnce: max(sc.AtOnce, 1), Going: going, Off: off, Frozen: frozen,
 		Outside: sc.outside(k.now, s.sched.loc), Days: sc.Days, Window: sc.Window, Agents: []NowTurn{}}
 	agents, group, notes := k.turns(sc)
 	out.Notes = notes
@@ -261,7 +261,7 @@ type ComingStart struct {
 	Until    int64  `json:"until,omitempty"` // when its window closes
 	Agents   int    `json:"agents"`
 	Usually  int64  `json:"usually,omitempty"` // how long it takes, in milliseconds, by past runs, if each of its agents has one
-	Off      string `json:"off,omitempty"`     // paused, blocked or skipped: it starts nothing then
+	Off      string `json:"off,omitempty"`     // paused, frozen, blocked or skipped: it starts nothing then
 	By       string `json:"by,omitempty"`      // who asked for this one, which isn't one of the schedule's own
 	// By past runs the last agents may not get their turn before the window closes, as the editor warns: and then how long it takes at most.
 	Late bool  `json:"late,omitempty"`
@@ -324,7 +324,7 @@ func (s *Server) apiComing(w http.ResponseWriter, r *http.Request, _ caller) {
 	}
 	doc, status := s.sched.status()
 	k, now := s.newPast(ctx), s.now()
-	end := now.AddDate(0, 0, comingDays)
+	end, frozen := now.AddDate(0, 0, comingDays), spansOf(doc.Freezes, s.sched.loc)
 	all := []ComingStart{}
 	on := map[string]map[string]string{} // schedule → agent → the group whose lease it needs
 	goes, err := s.goingOn(k)
@@ -346,7 +346,17 @@ func (s *Server) apiComing(w http.ResponseWriter, r *http.Request, _ caller) {
 			from = st.from.Add(-time.Second)
 		}
 		for at, until := sc.next(from, s.sched.loc); !at.IsZero() && at.Before(end); at, until = sc.next(at, s.sched.loc) {
-			off := pick(st.Paused.covers(at), "paused", pick(st.Blocked != nil, "blocked", pick(st.Skipped != nil && st.Skipped.Start == at.UnixMilli(), "skipped", "")))
+			off := ""
+			switch {
+			case st.Paused.covers(at):
+				off = "paused"
+			case frozen.at(at) != nil:
+				off = "frozen"
+			case st.Blocked != nil:
+				off = "blocked"
+			case st.Skipped != nil && st.Skipped.Start == at.UnixMilli():
+				off = "skipped"
+			}
 			c := ComingStart{Schedule: sc.Name, Job: sc.Job, At: at.UnixMilli(), Agents: len(agents), Usually: usually, Off: off}
 			if !until.IsZero() {
 				if !until.After(at) {

@@ -236,6 +236,7 @@ const (
 type decided struct {
 	held    map[string]Held
 	changed int64 // how often the schedules were changed, their revision
+	freezes []Freeze
 	states  map[string]*schedState
 	people  map[string]string // name → the provider's ID of the person
 	guessed map[string]bool   // agents whose row says nothing that this version understands: held has them as quarantined
@@ -279,6 +280,14 @@ func readDecided(path string, now time.Time) decided {
 	if tables["schedule_changes"] {
 		// Without an answer it is 0, as in a new database.
 		_ = db.QueryRow(`SELECT coalesce(max(revision), 0) FROM schedule_changes`).Scan(&d.changed)
+		var doc string
+		var had keptDocument
+		if db.QueryRow(`SELECT doc FROM schedule_changes WHERE revision = ?`, d.changed).Scan(&doc) == nil && strings.HasPrefix(doc, "{") {
+			if err := strictly(doc, &had); err != nil {
+				d.odd = append(d.odd, "Which freezes were in the database that was here can't be read"+why(err)+".")
+			}
+			d.freezes = slices.DeleteFunc(had.Freezes, func(f Freeze) bool { return f.form() != "" })
+		}
 	}
 	if tables["schedule_states"] {
 		err := pairs(db, `SELECT name, state FROM schedule_states`, func(name, data string) {
@@ -509,6 +518,13 @@ func settle(fresh string, did *Restored, was decided, now time.Time) (err error)
 	}
 	if len(still) > 0 {
 		did.Said = append(did.Said, "As in the database that was here, "+strings.Join(still, ", ")+".")
+	}
+	kept, _, _ := checkFreezes(doc.Freezes, nil, now, time.Local)
+	had, _, _ := checkFreezes(was.freezes, nil, now, time.Local)
+	for _, f := range had {
+		if !slices.ContainsFunc(kept, f.sameDays) {
+			did.Said = append(did.Said, fmt.Sprintf("The database that was here had a freeze %s (%s), and the copy hasn't: add it again before you resume a schedule.", f, f.Reason))
+		}
 	}
 	did.Said = append(did.Said, was.odd...)
 	did.Said = append(did.Said, "Agents that are quarantined now: "+cmpOr(strings.Join(out, ", "), "none")+". Paused: "+

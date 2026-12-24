@@ -74,7 +74,7 @@ func TestGuideKeepsItsAddresses(t *testing.T) {
 		after-a-boot agent agent-status api api-examples apply apply-server audit-log backup bad-night browser-certificate by-hand certificates
 		check-config commands config contract early exit-codes facts failed-night failures find-by-fact first-agent
 		first-agent-config first-ca first-need first-next first-packages first-run first-script first-server first-server-config
-		first-token first-upkeepctl getting-started gone-for-good good-night group-changes group-config groups how install introduction jobs
+		first-token first-upkeepctl freezes getting-started gone-for-good good-night group-changes group-config groups how install introduction jobs
 		journal keep-journal kept last-change lease-rules machine machine-broken-into meanwhile metrics need new-schedule normal-night older
 		one-at-a-time packages page parts patching pause-until reboots rebuilt recover reference remote-limit replace-ca restore restored
 		results retire retry revoke roles running safe schedules second-factor security server server-agent server-broken-into
