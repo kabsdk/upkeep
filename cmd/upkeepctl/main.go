@@ -45,6 +45,7 @@ const usage = `Usage:
   upkeepctl watch AGENT RUN                          follow a run, such as patch-15, from its start
   upkeepctl abort AGENT RUN --reason TEXT            ask the agent to abort a run
   upkeepctl config AGENT                             what the agent said of its config: its group and jobs
+  upkeepctl config AGENT RUN                         the config file that a run began with, such as patch-15
   upkeepctl agent pause AGENT --reason TEXT [--until TIME]
                                                      have the schedules skip the agent, until then or until somebody resumes it
   upkeepctl agent resume AGENT --reason TEXT         have the schedules include it again
@@ -131,6 +132,9 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		"schedules": 0, "schedules get": 0, "schedules put": 1, "schedules check": 1, "schedules changes": 0, "schedules coming": 0, "schedule now": 1, "schedule runs": 1, "schedule run": 1, "schedule skip": 1,
 		"schedule stop": 2, "schedule stop-waiting": 2, "schedule pause": 1, "schedule resume": 1, "agent pause": 1, "agent resume": 1, "agent quarantine": 1}
 	n, ok := want[cmd]
+	if cmd == "config" && len(pos) == 2 { // of a run
+		n = 2
+	}
 	// A flag to which a script gave an empty variable: it would get the latest of all, start a run now, or pause without an end.
 	empty := ""
 	fs.Visit(func(f *flag.Flag) {
@@ -196,7 +200,11 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "agents":
 		err = c.agents(*job, stdout, stderr)
 	case "config":
-		err = c.config(pos[0], stdout)
+		if len(pos) == 2 {
+			err = c.runConfig(pos[0], pos[1], stdout)
+		} else {
+			err = c.config(pos[0], stdout)
+		}
 	case "schedules":
 		err = c.schedules(stdout)
 	case "schedules get":

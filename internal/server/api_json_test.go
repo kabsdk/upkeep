@@ -34,6 +34,7 @@ var answers = map[string]any{
 	"/agents/{agent}/runs":                   RunsAnswer{},
 	"/agents/{agent}/runs/{run}":             RunAnswer{},
 	"/agents/{agent}/runs/{run}/facts":       RunFactsAnswer{},
+	"/agents/{agent}/runs/{run}/config":      RunConfigAnswer{},
 	"/agents/{agent}/runs/{run}/messages":    Msg{},
 	"/schedules":                             SchedulesAnswer{},
 	"/schedules/changes":                     ChangesAnswer{},

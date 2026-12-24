@@ -47,6 +47,7 @@ const (
 type outbox struct {
 	dir   string // where the runs' folders are
 	limit int64  // runs.max_output: the most output of one run that is sent
+	hash  string // the agent's config: its fileHash
 	log   *slog.Logger
 	send  func(link.Msg) bool                          // to upkeep-connect: false if it isn't connected, or doesn't take it now
 	end   func(runner.RunID) (v jobs.Event, over bool) // jobs.Engine's EndOf
@@ -81,6 +82,8 @@ type goneRun struct {
 type box struct {
 	run      string
 	began    int64  // when the first message in the file is from
+	config   string // the hash of the config that the run began with, or empty: a run that another agent process began, and couldn't write it down
+	noted    bool   // the file has that, or began without it
 	n        uint64 // messages in the file
 	acked    uint64 // up to which the server has them
 	ackedAt  int64  // where the message after acked begins in the file
@@ -111,8 +114,9 @@ type mark struct {
 // the agent needs, to know a line that it is given again after a restart.
 type entry struct {
 	link.RunMsg
-	Next int64 `json:"next,omitempty"`
-	Cut  *cut  `json:"cut,omitempty"` // what was cut before this message
+	Next   int64  `json:"next,omitempty"`
+	Cut    *cut   `json:"cut,omitempty"`    // what was cut before this message
+	Config string `json:"config,omitempty"` // the box's: with the first event that could be written
 }
 
 // cut is how many lines of a run's output weren't kept for the server, and where the command that had the last of them goes on.
@@ -123,8 +127,8 @@ type cut struct {
 	Said    bool  `json:"said,omitempty"` // that output is missing, in the step that goes on
 }
 
-func newOutbox(dir string, limit int64, log *slog.Logger, send func(link.Msg) bool) *outbox {
-	return &outbox{dir: dir, limit: limit, log: log, send: send, now: time.Now, kick: make(chan struct{}, 1),
+func newOutbox(dir string, limit int64, hash string, log *slog.Logger, send func(link.Msg) bool) *outbox {
+	return &outbox{dir: dir, limit: limit, hash: hash, log: log, send: send, now: time.Now, kick: make(chan struct{}, 1),
 		end:   func(runner.RunID) (jobs.Event, bool) { return jobs.Event{}, true },
 		boxes: map[string]*box{}, gone: map[string]goneRun{}}
 }
@@ -245,6 +249,9 @@ func (o *outbox) read(b *box) error {
 		} else {
 			b.step = e.Step
 		}
+		if e.Config != "" {
+			b.config, b.noted = e.Config, true
+		}
 		if e.Cut != nil {
 			b.cut = *e.Cut
 			b.next[b.cut.Command] = max(b.next[b.cut.Command], b.cut.Next)
@@ -354,7 +361,13 @@ func (o *outbox) Event(v jobs.Event) {
 	for _, f := range v.Facts {
 		msg.Facts = append(msg.Facts, link.Fact{Key: f.Key, Value: f.Value, Before: f.Before})
 	}
+	if v.Begins {
+		b.config = o.hash
+	}
 	e := entry{RunMsg: msg}
+	if !b.noted {
+		e.Config = b.config
+	}
 	if b.cut.Lines > 0 { // for the agent alone: it may restart before the run ends
 		e.Cut = &b.cut
 	}
@@ -364,7 +377,7 @@ func (o *outbox) Event(v jobs.Event) {
 	}
 	switch {
 	case o.addLine(b, line, v.At.UnixMilli()):
-		b.ended = b.ended || v.Result != ""
+		b.ended, b.noted = b.ended || v.Result != "", true
 	case v.Result != "": // not lost: the run's end waits until it can be written
 		b.lost--
 		b.end, b.endAt = line, v.At.UnixMilli()
@@ -621,7 +634,7 @@ func (o *outbox) flush() {
 				o.mu.Unlock()
 				break
 			}
-			began, first, from, most := b.began, b.sent+1, b.sentAt, min(batchMsgs, window-(b.sent-b.acked), b.n-b.sent)
+			began, config, first, from, most := b.began, b.config, b.sent+1, b.sentAt, min(batchMsgs, window-(b.sent-b.acked), b.n-b.sent)
 			o.mu.Unlock()
 			msgs, end, err := o.batch(run, from, int(most))
 			o.mu.Lock()
@@ -634,7 +647,7 @@ func (o *outbox) flush() {
 			if err != nil || len(msgs) == 0 {
 				break
 			}
-			if !o.send(link.Msg{Runs: &link.Runs{Run: run, Began: began, First: first, Msgs: msgs}}) {
+			if !o.send(link.Msg{Runs: &link.Runs{Run: run, Began: began, Config: config, First: first, Msgs: msgs}}) {
 				return // not connected, or upkeep-connect is busy: later
 			}
 			o.mu.Lock()

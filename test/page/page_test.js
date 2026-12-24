@@ -39,7 +39,7 @@ function page(fetch) {
     fetch, getComputedStyle: () => ({ paddingLeft: "0", paddingRight: "0" }), console, AbortController, Intl, URLSearchParams, TextEncoder, Error, localStorage: none, sessionStorage: none, scrollTo() {},
     AbortSignal: { timeout: (ms) => { limits.push(ms); const c = new AbortController(); setImmediate(() => c.abort(new DOMException("late", "TimeoutError"))); return c.signal; }, any: (L) => AbortSignal.any(L) } });
   const src = fs.readFileSync(__dirname + "/../../internal/server/page/page.js", "utf8").replace(/\nstart\(\);\s*$/, "\n");
-  vm.runInContext(src + "\nglobalThis.P = { whatH, changesOf, outOf, waitsT, soonest, skipsOne, SHAPES, saidOf, stepperH, saidIn, palNumber, PAL, palTry, typedIn, likes, config, some, whenNext, DO, matching, words, noneH, foundH, foundS, reportedH, factsIn, FACTS, nowCard, pastH, runDraw, pastScale, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, lastH, otherH, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, successH, nextH, colsOf, passes, tryAdd, nowH, host, twiceIn, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
+  vm.runInContext(src + "\nglobalThis.P = { diffOf, hunksOf, beganH, whatH, changesOf, outOf, waitsT, soonest, skipsOne, SHAPES, saidOf, stepperH, saidIn, palNumber, PAL, palTry, typedIn, likes, config, some, whenNext, DO, matching, words, noneH, foundH, foundS, reportedH, factsIn, FACTS, nowCard, pastH, runDraw, pastScale, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, lastH, otherH, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, successH, nextH, colsOf, passes, tryAdd, nowH, host, twiceIn, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
   return { ...ctx.P, ids, limits };
 }
 const a = { name: "a.example.com", status: "online", connected: true }, t = 1.7e12;
@@ -749,4 +749,53 @@ test("tries that say the same are folded, but for the first and the last, by wha
   assert.equal(shows(three), "6", "a fold in place of one try saves nothing");
   // Four with exit code 1, one with 2, four with 1, one that timed out, one of which the second command failed, and five that passed.
   assert.equal(shows(tries.passes), "2 [2] 6 [2] 13 [3] 5");
+});
+
+test("the lines that differ between two configs are the fewest, in order, and the rest is in both", () => {
+  const P = page(), diff = (a, b, most) => P.diffOf(a, b, most).map(([op, l]) => op + l);
+  assert.deepEqual(diff("a\nb\nc\n", "a\nx\nc\n"), [" a", "-b", "+x", " c"]);
+  assert.deepEqual(diff("a\n", "a\nb\n"), [" a", "+b"]);
+  assert.deepEqual(diff("a\nb\na\n", "a\na\n"), [" a", "-b", " a"]);
+  assert.deepEqual(diff("a\nb", "a\nb\n"), [" a", " b"]);
+  let seed = 7;
+  const some = (n, of) => Array.from({ length: n }, () => "abcdef"[(seed = (seed * 1103515245 + 12345) % 2147483648) % of]);
+  const common = (X, Y) => { let W = Array(Y.length + 1).fill(0); for (const x of X) { const N = [0]; Y.forEach((y, j) => N.push(x === y ? W[j] + 1 : Math.max(W[j + 1], N[j]))); W = N; } return W.at(-1); };
+  for (let i = 0; i < 300; i++) {
+    const X = some(1 + (i % 17), 2 + (i % 4)), Y = some(1 + (i % 13), 2 + (i % 5)), D = P.diffOf(X.join("\n"), Y.join("\n")), side = (not) => D.filter(([op]) => op !== not).map(([, l]) => l).join("");
+    assert.deepEqual([side("+"), side("-")], [X.join(""), Y.join("")]);
+    assert.equal(D.filter(([op]) => op === " ").length, common(X, Y), `${X.join("")} and ${Y.join("")}`);
+  }
+  // Too many: one text and then the other.
+  assert.deepEqual(diff("s\na\nb\nx\ne", "s\nc\nx\nd\ne", 2), [" s", "-a", "-b", "-x", "+c", "+x", "+d", " e"]);
+  const long = (c) => Array.from({ length: 30000 }, (_, i) => c + i).join("\n"), from = Date.now();
+  assert.equal(diff(long("a"), long("b")).length, 60000);
+  assert.ok(Date.now() - from < 3000, `it took ${Date.now() - from} ms`);
+});
+
+test("each part of what changed has some lines around it, and the number of its first one", () => {
+  const P = page(), text = (L) => L.join("\n"), ten = Array.from({ length: 30 }, (_, i) => "l" + (i + 1)), to = [...ten];
+  to.splice(24, 1, "new", "newer");
+  to.splice(4, 1);
+  const parts = P.hunksOf(P.diffOf(text(ten), text(to))).map(([at, L]) => [at, L.map(([op, l]) => op + l).join(",")]);
+  assert.deepEqual(parts, [[2, " l2, l3, l4,-l5, l6, l7, l8"], [21, " l22, l23, l24,-l25,+new,+newer, l26, l27, l28"]]);
+  assert.deepEqual(P.hunksOf(P.diffOf("a\nb\nc", "x\nb\ny")).map(([at, L]) => [at, L.map(([op, l]) => op + l).join(",")]), [[1, "-a,+x, b,-c,+y"]]);
+  assert.deepEqual(P.hunksOf([["+", "1"], ["-", "2"], ["+", "3"], ["-", "4"], [" ", "5"], ["+", "6"], ["-", "7"]])[0][1].map(([op, l]) => op + l).join(","), "-2,-4,+1,+3, 5,-7,+6");
+  assert.deepEqual(P.hunksOf(P.diffOf("a\nb", "a\nb")), []);
+});
+
+test("a run's page says what changed in the config, or why it can't, and never takes a text that is missing for one that is the same", () => {
+  const P = page(), p = { agent: a.name, run: "patch-9" }, says = (cfg, result = "failed") => flatText(P.beganH(p, { cfg, is: { run: { result } } })).replace(/\s+/g, " ");
+  const v = (sha256, file, why) => ({ sha256, file, why }), one = v("1", "a: 1\nb: 2\n"), two = v("2", "a: 1\nb: 3\nc: 4\n");
+  assert.equal(says(undefined), "Asking the server…");
+  assert.equal(says({ why: "the agent didn't say it", now: two }), "Not known: the agent didn't say it.");
+  const all = says({ ...two, now: v("2"), passed: { run: "patch-7", ...one } });
+  assert.equal(all, "What changed since patch #7, the last run before it that passed2 lines added, 1 line removed.line 1 a: 1- b: 2+ b: 3+ c: 4What has changed since this runNothing: it is the same file.The file when it begana: 1 b: 3 c: 4 ");
+  assert.match(says({ ...one, now: two }), /^The server has no run of patch before this one that passed\.What has changed since this run2 lines added, 1 line removed/);
+  assert.match(says({ ...one, now: two }, "succeeded"), /^What has changed since this run/);
+  assert.match(says({ ...one, now: two }, ""), /^What has changed since this run/); // it goes on
+  assert.match(says({ ...one, now: { why: "it doesn't say it" } }), /What has changed since this runNot known: it doesn't say it\./);
+  assert.match(says({ ...one, now: v("3", undefined, "it is too long") }), /It is another file\. What changed can't be shown: it is too long\./);
+  const gone = says({ ...v("1", undefined, "the server doesn't have it"), now: v("1", undefined, "too"), passed: { run: "patch-7", ...two } });
+  assert.match(gone, /that passedIt is another file\. What changed can't be shown: the server doesn't have it\.What has changed since this runNothing: it is the same file\.The file when it beganIt can't be shown: the server doesn't have it\.$/);
+  assert.match(says({ ...one, now: v("4", "a: 1\nb: 2") }), /Only what can't be seen/);
 });

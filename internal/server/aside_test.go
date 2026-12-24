@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -380,7 +381,16 @@ func TestForget(t *testing.T) {
 	if _, err := st.db.Exec(`UPDATE runs SET started = 1 WHERE agent = ? AND run = 'patch-44'`, asideAgent); err != nil {
 		t.Fatal(err)
 	}
+	for i, run := range []string{"patch-1", "patch-45", ""} { // the first one's config goes with it
+		if err := errors.Join(st.SaveVersion(asideAgent, fmt.Sprint(i), "x", 1), st.RanWith(asideAgent, run, fmt.Sprint(i))); err != nil {
+			t.Fatal(err)
+		}
+	}
 	pp.srv.forget(context.Background())
+	var configs string
+	if err := st.db.QueryRow(`SELECT group_concat(hash ORDER BY hash) FROM configs`).Scan(&configs); err != nil || configs != "1,2" {
+		t.Errorf("the configs that are left: %s, %v", configs, err)
+	}
 	runs, err := st.Runs(t.Context(), RunQuery{Limit: 1000})
 	if err != nil {
 		t.Fatal(err)

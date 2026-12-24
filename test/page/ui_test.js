@@ -114,7 +114,7 @@ async function click(pg, what) {
 
 const app = "#/agents/app01" + M, back = "#/agents/backup01" + M, media = "#/agents/media01" + M, wrk = "#/agents/wrk01" + M;
 const KINDS = ["#/agents", "#/agents?job=patch&sort=-success", "#/agents?job=nobody-has-it", back, media, back + "?tab=activity", wrk + "?tab=connection", media + "?tab=config", app + "/jobs/patch", media + "/jobs/patch?view=facts&run=11", media + "/jobs/patch?view=facts&key=kernel.running", "#/agents?q=updates.pending>0", media + "/runs/patch-11", media + "/runs/patch-11?view=facts",
-  app + "/runs/patch-12", back + "/runs/patch-10", "#/groups", "#/groups/worker", "#/groups/cluster", "#/schedules", "#/schedules/apps", "#/schedules/storage", "#/schedules/apps/runs/11", "#/schedules/apps/runs/12", "#/schedules/worker/runs/12?group=worker",
+  back + "/runs/patch-10?view=config", app + "/runs/patch-12", back + "/runs/patch-10", "#/groups", "#/groups/worker", "#/groups/cluster", "#/schedules", "#/schedules/apps", "#/schedules/storage", "#/schedules/apps/runs/11", "#/schedules/apps/runs/12", "#/schedules/worker/runs/12?group=worker",
   "#/new-schedule", "#/schedules/apps/edit", "#/activity", "#/activity?kind=person", "#/server", "#/agents/nobody", "#/nothing"];
 
 // tooWide says what is wider than the window, or than the box around it that scrolls.
@@ -170,6 +170,7 @@ const LINKS = [
   [media, "tr:has(.jn:text-is('patch')) .ps a", media + "/runs/patch-10"],
   [media, ".tabs >> text=Config", media + "?tab=config"],
   [media + "/jobs/patch", ".tabs >> text=Facts", media + "/jobs/patch?view=facts"],
+  [back + "/runs/patch-10?view=config", "#x-cf >> text=patch #9", back + "/runs/patch-9"],
   [media + "/jobs/patch?view=facts&run=11", "text=kernel.running", media + "/jobs/patch?view=facts&key=kernel.running"],
   [media + "/jobs/patch?view=facts&key=kernel.running", ".fct >> text=patch #11", media + "/runs/patch-11?view=facts"],
   [media + "/jobs/patch?view=facts&key=kernel.running", "text=All facts", media + "/jobs/patch?view=facts"],
@@ -1352,6 +1353,46 @@ test("the arrows of the facts stay with the facts", async () => {
   await arrow(pg, "newer").press("Enter");
   await shown(pg, media + "/jobs/patch?view=facts&run=10");
   assert.equal(await pg.evaluate("location.hash + document.activeElement.dataset.keep"), media + "/jobs/patch?view=facts&run=11newer");
+  await pg.done();
+});
+test("a run's Config has the file that it began with, and what changed before it and since", async () => {
+  const pg = await open(back + "/runs/patch-10?step=post-check"), tab = (name) => pg.click(`.tabs >> text=${name}`), cfg = () => pg.innerText("#x-cf"), diffs = () => pg.locator("#x-cf .df").allInnerTexts();
+  await tab("Config");
+  await pg.waitForSelector("#x-cf h2");
+  assert.equal(await pg.evaluate("location.hash"), back + "/runs/patch-10?view=config");
+  assert.deepEqual(await pg.locator("#x-cf h2").allInnerTexts(), ["What changed since patch #9, the last run before it that passed", "What has changed since this run", "The file when it began"]);
+  const [before, since] = await diffs();
+  assert.match(before, /^line \d+\n[\s\S]*\n- +retry: \{every: 30s, for: 2h\}\n\+ +retry: \{every: 30s, for: 1h\}\n/);
+  assert.match(since, /\n- +timeout: 1m\n\+ +timeout: 2m\n/);
+  assert.match(await pg.innerText("#x-cf pre:last-child"), /^version: 1\nagent_name: backup01[\s\S]*for: 1h/);
+  for (const [name, id] of [["Config", "x-cf"], ["Facts", "x-ft"], ["Output", "x-rv"]]) {
+    await tab(name);
+    await pg.waitForFunction((id) => ["x-rv", "x-ft", "x-cf"].filter((x) => !document.getElementById(x).hidden).join() === id, id);
+  }
+  await tab("Config");
+  await pg.waitForFunction(() => !document.getElementById("x-cf").hidden);
+  assert.match(await cfg(), /for: 1h/);
+  assert.equal(await click(pg, arrow(pg, "older")), back + "/runs/patch-9?view=config"); // the arrows stay with it
+  await pg.waitForFunction(() => document.getElementById("x-cf").innerText.includes("for: 2h"));
+  assert.deepEqual(await pg.locator("#x-cf h2").allInnerTexts(), ["What has changed since this run", "The file when it began"]); // it passed
+  await pg.done();
+});
+test("a run's Config says why the file isn't known, and what of it is", async () => {
+  const pg = await open("#/agents"), cfg = () => pg.innerText("#x-cf");
+  await go(pg, back + "/jobs/patch");
+  const old = await pg.evaluate("[...document.querySelectorAll('main a[href*=\"/runs/patch-\"]')].map((a) => a.getAttribute('href')).at(-1)");
+  await go(pg, old + "?view=config");
+  await pg.waitForSelector("#x-cf .none");
+  assert.match(await cfg(), /^Not known: the agent didn't say which config the run began with/);
+  // The server has the hashes, and not each text.
+  await pg.evaluate(() => { const all = fetch, why = "the file is longer than 64 KiB, and an agent doesn't send such a one"; fetch = async (path, o) => { const r = await all(path, o); if (!path.endsWith("/config") || !path.includes("/runs/")) return r; const c = await r.json(); delete c.file; delete c.passed; return Response.json({ ...c, why, now: { ...c.now, sha256: globalThis.same ? c.sha256 : c.now.sha256 } }); }; });
+  await go(pg, back + "/runs/patch-10?view=config");
+  await pg.waitForSelector("#x-cf h2");
+  assert.equal((await cfg()).replace(/\s+/g, " ").trim(), "The server has no run of patch before this one that passed. What has changed since this run It is another file. What changed can't be shown: the file is longer than 64 KiB, and an agent doesn't send such a one. The file when it began It can't be shown: the file is longer than 64 KiB, and an agent doesn't send such a one.");
+  await pg.evaluate("same = true");
+  await go(pg, back + "/runs/patch-9?view=config");
+  await go(pg, back + "/runs/patch-10?view=config");
+  await pg.waitForFunction(() => document.getElementById("x-cf").innerText.includes("Nothing: it is the same file."));
   await pg.done();
 });
 test("agents are found by a fact, with its run and its age, once the facts are there", async () => {
@@ -2719,6 +2760,7 @@ test("each link of the guide into the demo leads to what it is about", async () 
     [app + "/jobs/patch"]: ["main", /Each bar shows how that run's time was divided[\s\S]*#11/],
     [app + "/jobs/patch?view=facts"]: ["main table", /updates\.pending/],
     [back + "/runs/patch-10?step=post-check"]: ["main", /post-check[\s\S]*step post-check failed after/],
+    [back + "/runs/patch-10?view=config"]: ["#x-cf", /What changed since patch #9, the last run before it that passed[\s\S]*What has changed since this run[\s\S]*The file when it began/],
     "#/groups": ["main", /Holds the lease, [\s\S]*Waiting for its turn/],
     "#/groups/db": ["main", /Past runs[\s\S]*What its members check on each other[\s\S]*The lease's log/],
     "#/schedules": ["main", /Last run[\s\S]*Coming up[\s\S]*Changes/],

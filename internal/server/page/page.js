@@ -1023,26 +1023,27 @@ let RV = null; // the run on show
 PAGES.run = {
   nav: "agents",
   title: (p) => `${runT(p.run)} · ${host(p.agent)}`,
-  facts: (p) => p.q.get("view") === "facts",
-  fit: (p) => !PAGES.run.facts(p),
+  view: (p) => (["facts", "config"].includes(p.q.get("view")) ? p.q.get("view") : ""),
+  facts: (p) => PAGES.run.view(p) === "facts",
+  fit: (p) => !PAGES.run.view(p),
   load: async (p) => {
     known(p.agent);
     // A run that the server doesn't have yet has no facts either: its page waits for it.
     const none = (e) => { if (e.status === 404) return []; throw e; }, find = p.q.get("find") || "";
     if (RV?.key === p.agent + "/" + p.run) {
-      const v = RV, had = !!v.end, [facts, is, latest] = await Promise.all([had && v.had ? v.facts : factsOf(p.agent, p.run).catch(none), runOf(p.agent, p.run), PAGES.run.facts(p) ? latestOf(p.agent) : v.latest]);
-      return Object.assign(v, { facts, is, had, latest });
+      const v = RV, had = !!v.end, [facts, is, latest, cfg] = await Promise.all([had && v.had ? v.facts : factsOf(p.agent, p.run).catch(none), runOf(p.agent, p.run), PAGES.run.facts(p) ? latestOf(p.agent) : v.latest, beganWith(p, v)]);
+      return Object.assign(v, { facts, is, had, latest, cfg });
     }
-    const [c, runs, facts, is, latest] = await Promise.all([config(p.agent), runsOf(p.agent, "?job=" + enc(jobOf(p.run))), factsOf(p.agent, p.run).catch(none), runOf(p.agent, p.run), PAGES.run.facts(p) ? latestOf(p.agent) : []]);
+    const [c, runs, facts, is, latest, cfg] = await Promise.all([config(p.agent), runsOf(p.agent, "?job=" + enc(jobOf(p.run))), factsOf(p.agent, p.run).catch(none), runOf(p.agent, p.run), PAGES.run.facts(p) ? latestOf(p.agent) : [], beganWith(p)]);
     // The schedule's run that it was in, for the way back to all of it. Of an old one the server may have no more than its schedule.
     const own = is?.run, schedule = askedFor(own?.by)[1];
     const of = schedule && (await srunsOf(schedule).catch((e) => { if (e.status === 404) return []; throw e; })).find((x) => x.agents.some((t) => t.agent === p.agent && t.run === p.run));
-    return { key: p.agent + "/" + p.run, c, facts, latest, of, summary: own?.summary, n: 0, is, runs: runs.filter((r) => r.run !== p.run), parts: [], folds: [], end: null, first: null, sel: "", auto: true, hits: [], hit: -1, want: p.q.get("step"), find };
+    return { key: p.agent + "/" + p.run, c, facts, latest, cfg, of, summary: own?.summary, n: 0, is, runs: runs.filter((r) => r.run !== p.run), parts: [], folds: [], end: null, first: null, sel: "", auto: true, hits: [], hit: -1, want: p.q.get("step"), find };
   },
   frame: (p) => [
     h("div", { class: "bcs" }, crumbs(h("a", { href: "#/agents" }, "Agents"), h("a", { href: agentHref(p.agent) }, p.agent), h("a", { href: jobHref(p.agent, jobOf(p.run)) }, jobOf(p.run))), h("div", { class: "stepper", id: "x-nx" })),
     h("header", { class: "hd" }, h("div", {}, h("h1", {}, runT(p.run), " on ", agentA(p.agent)), h("div", { class: "sub", id: "x-m" })), h("div", { class: "acts", id: "x-acts" })),
-    h("div", { id: "x-res" }), h("div", { id: "x-tb" }), h("div", { class: "fct", id: "x-ft", hidden: true }),
+    h("div", { id: "x-res" }), h("div", { id: "x-tb" }), h("div", { class: "fct", id: "x-ft", hidden: true }), h("div", { class: "cfg", id: "x-cf", hidden: true }),
     h("div", { class: "runv", id: "x-rv" }, h("nav", { class: "steps", id: "x-steps", "aria-label": "Steps" }),
       h("section", { class: "out", "aria-label": "Output" },
         h("div", { class: "obar" }, h("input", { type: "search", id: "o-q", placeholder: "Find in output", "aria-label": "Find in output" }), h("span", { id: "o-n", role: "status" }),
@@ -1065,17 +1066,82 @@ PAGES.run = {
     if (d.find) $("o-q").value = d.find;
     follow(p);
   },
-  // Its two views are one page: the output stays while one looks at the facts.
-  turn: (p) => { main.className = PAGES.run.fit(p) ? "fit" : ""; $("x-rv").hidden = PAGES.run.facts(p); $("x-ft").hidden = !PAGES.run.facts(p); },
+  // Its views are one page: the output stays while one looks at the facts or the config.
+  turn: (p) => { const is = PAGES.run.view(p); main.className = is ? "" : "fit"; for (const [id, view] of [["x-rv", ""], ["x-ft", "facts"], ["x-cf", "config"]]) $(id).hidden = view !== is; },
   draw: (p) => {
     PAGES.run.turn(p);
     const v = RV, href = runHref(p.agent, p.run), n = v.facts.filter((f) => f.key !== "summary" && changed(f)).length;
-    put($("x-tb"), tabsH([["out", "Output", href], ["facts", ["Facts", n ? [" ", h("i", {}, n + " changed")] : null], href + "?view=facts"]], PAGES.run.facts(p) ? "facts" : "out"));
+    put($("x-tb"), tabsH([["out", "Output", href], ["facts", ["Facts", n ? [" ", h("i", {}, n + " changed")] : null], href + "?view=facts"], ["config", "Config", href + "?view=config"]], PAGES.run.view(p) || "out"));
+    put($("x-cf"), PAGES.run.view(p) === "config" ? beganH(p, v) : null);
     put($("x-ft"), factsIn(p.agent, jobOf(p.run), v.is?.run, v.facts, v.latest, !!v.end, !!jobIn(v.c, p.job)?.steps?.some((s) => s.lease)));
     v.summary = (v.facts.find((f) => f.key === "summary")?.after || v.facts.find((f) => f.key === "summary")?.before)?.value;
     runDraw();
   },
 };
+// The config that a run began with. It stays what it is, but the agent's may change, and once the run has ended there may be one to compare it with.
+async function beganWith(p, v) {
+  const had = v?.cfg, ended = !!v?.end;
+  if (PAGES.run.view(p) !== "config" || (had && had.ended === ended && Date.now() - had.at < MIN)) return had;
+  const c = await api(`/agents/${enc(p.agent)}/runs/${enc(p.run)}/config`).catch((e) => { if (e.status === 404) return { why: "the server has nothing of this run yet", now: {} }; throw e; });
+  return { ...c, ended, at: Date.now() };
+}
+function beganH(p, v) {
+  const c = v.cfg, bad = v.is?.run.result && !GOOD.includes(v.is.run.result);
+  if (!c) return h("p", { class: "mu" }, "Asking the server…");
+  if (!c.sha256) return h("p", { class: "none" }, `Not known: ${c.why}.`);
+  return [c.passed ? [h("h2", {}, "What changed since ", h("a", { href: runHref(p.agent, c.passed.run) }, h("u", {}, runT(c.passed.run))), ", the last run before it that passed"), changesH(c.passed, c)] : bad ? h("p", { class: "mu mt" }, `The server has no run of ${jobOf(p.run)} before this one that passed.`) : null,
+    h("h2", {}, "What has changed since this run"), changesH(c, c.now),
+    h("h2", {}, "The file when it began"), c.file ? h("pre", { class: "y" }, c.file) : h("p", { class: "mu" }, `It can't be shown: ${c.why}.`)];
+}
+// From one version of a config to another. Whether they are the same, their hashes say, also when a text is missing.
+function changesH(was, is) {
+  if (!was.sha256 || !is.sha256) return h("p", { class: "mu" }, `Not known: ${was.sha256 ? is.why : was.why}.`);
+  if (was.sha256 === is.sha256) return h("p", {}, "Nothing: it is the same file.");
+  if (!was.file || !is.file) return h("p", {}, `It is another file. What changed can't be shown: ${was.file ? is.why : was.why}.`);
+  const D = diffOf(was.file, is.file), n = (op) => D.filter(([x]) => x === op).length, [more, less] = [n("+"), n("-")];
+  if (!more && !less) return h("p", {}, "Only what can't be seen, such as spaces at the end of the file.");
+  return [h("p", { class: "mu" }, [more && `${plural(more, "line")} added`, less && `${plural(less, "line")} removed`].filter(Boolean).join(", ") + "."),
+    h("pre", { class: "y df" }, hunksOf(D).map(([at, L]) => [h("small", {}, `line ${at}`), L.map(([op, line]) => h({ "+": "ins", "-": "del", " ": "span" }[op], {}, `${op} ${line}`))]))];
+}
+// The lines of two texts, each with " " if both have it, "-" if only the first does and "+" if only the second: the fewest of these (Myers' algorithm).
+// Of two that differ in more than most lines it gives those of the one and then of the other, as it would take long.
+function diffOf(a, b, most = 1000) {
+  const X = a.replace(/\n$/, "").split("\n"), Y = b.replace(/\n$/, "").split("\n"), head = [], tail = [], trace = [];
+  while (X.length && Y.length && X[0] === Y[0]) { head.push([" ", X.shift()]); Y.shift(); }
+  while (X.length && Y.length && X.at(-1) === Y.at(-1)) { tail.unshift([" ", X.pop()]); Y.pop(); }
+  const V = new Map([[1, 0]]), down = (V, k, d) => k === -d || (k !== d && V.get(k - 1) < V.get(k + 1)); // V: how far the first d differences lead in X, for each k = x - y
+  let [x, y] = [0, 0];
+  for (let d = 0; x < X.length || y < Y.length; d++) {
+    if (d > most) return [...head, ...X.map((l) => ["-", l]), ...Y.map((l) => ["+", l]), ...tail];
+    trace.push(new Map(V));
+    for (let k = -d; k <= d && (x < X.length || y < Y.length); k += 2) {
+      x = down(V, k, d) ? V.get(k + 1) : V.get(k - 1) + 1;
+      for (y = x - k; x < X.length && y < Y.length && X[x] === Y[y]; y++) x++;
+      V.set(k, x);
+    }
+  }
+  const mid = [];
+  for (let d = trace.length - 1; d >= 0; d--) { // back the same way
+    const from = down(trace[d], x - y, d) ? x - y + 1 : x - y - 1, px = trace[d].get(from), py = px - from;
+    for (; x > px && y > py; y--) mid.push([" ", X[--x]]);
+    if (d) mid.push(from > x - y ? ["+", Y[--y]] : ["-", X[--x]]);
+  }
+  return [...head, ...mid.reverse(), ...tail];
+}
+// The lines that differ, with some around them: each part with the number of its first line in the second text. In each block what went stands before what came.
+function hunksOf(D, around = 3) {
+  const out = [], near = (i) => D.slice(Math.max(0, i - around), i + around + 1).some(([op]) => op !== " ");
+  let n = 1, block = [];
+  D.forEach(([op, line], i) => {
+    if (near(i)) {
+      if (!i || !near(i - 1)) out.push([n, (block = [])]);
+      const at = op === "-" ? block.findLastIndex(([x]) => x !== "+") + 1 : block.length;
+      block.splice(at, 0, [op, line]);
+    }
+    if (op !== "-") n++;
+  });
+  return out;
+}
 function pref(k, v) {
   try {
     if (v === undefined) return localStorage.getItem("upkeep." + k);
@@ -1226,7 +1292,7 @@ function runDraw() {
   if (v.auto && last) v.sel = end ? (failed || v.parts.find((p) => p.main) || v.parts.find((p) => p.kind === "step") || last).name : last.name;
   // Only what somebody chose goes along: the other run has a step of its own to open at, the one that failed or that runs now.
   const [sel, auto] = v.before || [v.sel, v.auto], chosen = v.want ?? (auto ? null : sel);
-  put($("x-nx"), stepperH(v.is, (run) => runHref(cur.agent, run) + (PAGES.run.facts(cur) ? "?view=facts" : chosen === null ? "" : "?step=" + enc(chosen)), jobHref(cur.agent, cur.job)));
+  put($("x-nx"), stepperH(v.is, (run) => runHref(cur.agent, run) + (PAGES.run.view(cur) ? "?view=" + PAGES.run.view(cur) : chosen === null ? "" : "?step=" + enc(chosen)), jobHref(cur.agent, cur.job)));
   // What went wrong, or stopped it.
   const [c, word, more] = end ? res(end.result) : v.first ? ["run", "Running"] : ["idle", "Nothing of it yet"];
   put($("x-m"), h("span", {}, S(v.cut && !end ? "warn" : c, v.cut && !end ? "Cut off" : word, failed ? "at " + failed.name : more)), v.first ? h("span", {}, gone ? "its end isn't known" : end ? took(end.at - v.first.at) : forH(v.first.at)) : null,
@@ -2515,7 +2581,7 @@ async function route() {
     const find = to.q.get("find") !== cur.q.get("find") && to.q.get("find");
     if (to.q.has("step") && to.q.get("step") !== cur.q.get("step")) RV.want = to.q.get("step");
     cur.q = to.q;
-    if (PAGES.run.facts(cur)) look(cur); // for the facts of the job's later runs
+    if (PAGES.run.view(cur)) look(cur); // for the config, or the facts of the job's later runs
     if (!find) return redraw();
     PAGES.run.turn(cur); // the search found something in this very run
     $("o-q").value = find;

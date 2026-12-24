@@ -18,6 +18,7 @@ type Event struct {
 	Text   string // as a person reads it, without the run's name
 	Step   string // the step it is about, if any
 	By     string // who asked for it, if somebody did
+	Begins bool   // the run's first event
 	Bad    bool   // something failed, or passed with a warning
 	Result Result // how the run ended; only its last event has one
 	// The agent has asked for the machine's reboot, so this may be the last thing it says before that.

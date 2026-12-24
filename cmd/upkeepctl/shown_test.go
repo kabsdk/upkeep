@@ -25,6 +25,7 @@ func TestShownAsText(t *testing.T) {
 		"/api/v1/agents/a.example.com/config": line(map[string]any{"version": "1" + esc, "group": "app\nb.example.com", "members": []string{"a" + esc}}),
 		"/api/v1/agents": line(map[string]any{"agents": []any{map[string]any{"name": "a.example.com", "status": "paused", "connected": true,
 			"paused": map[string]any{"at": 1, "by": "kabs", "reason": "a disk" + esc + "\nb.example.com online"}}}}),
+		"/api/v1/agents/a.example.com/runs/patch-4/config": line(map[string]any{"file": "jobs:\n  patch:" + esc + "\n"}),
 		"/api/v1/agents/a.example.com/runs/patch-4/messages": line(map[string]any{"n": 1, "command": 1, "text": "Complete!" + esc}) +
 			line(map[string]any{"n": 2, "text": "failed\nsucceeded", "result": "failed"}),
 		"/api/v1/schedules/changes": line(map[string]any{"time_zone": "UTC", "changes": []any{map[string]any{"revision": 2, "by": "kabs",
@@ -45,6 +46,7 @@ func TestShownAsText(t *testing.T) {
 		lines int
 	}{
 		{"config, with an agent's group", []string{"config", "a.example.com"}, 2},
+		{"config of a run", []string{"config", "a.example.com", "patch-4"}, 2},
 		{"agents, with a person's reason", []string{"agents"}, 1},
 		{"watch, with a script's output", []string{"watch", "a.example.com", "patch-4"}, 2},
 		{"schedules changes, with a person's reason", []string{"schedules", "changes"}, 2},

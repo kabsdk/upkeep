@@ -338,6 +338,22 @@
     "text?": "string"
    }
   },
+  "/agents/{agent}/runs/{run}/config": {
+   "file?": "string",
+   "now": {
+    "file?": "string",
+    "sha256?": "string",
+    "why?": "string"
+   },
+   "passed?": {
+    "file?": "string",
+    "run": "string",
+    "sha256?": "string",
+    "why?": "string"
+   },
+   "sha256?": "string",
+   "why?": "string"
+  },
   "/agents/{agent}/runs/{run}/facts": {
    "facts": [
     {
@@ -871,6 +887,7 @@
   "GET /agents/{agent}/jobs/{job}/facts/{key}": "viewer",
   "GET /agents/{agent}/runs": "viewer",
   "GET /agents/{agent}/runs/{run}": "viewer",
+  "GET /agents/{agent}/runs/{run}/config": "viewer",
   "GET /agents/{agent}/runs/{run}/facts": "viewer",
   "GET /agents/{agent}/runs/{run}/messages": "viewer",
   "GET /facts": "viewer",

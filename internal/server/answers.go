@@ -59,6 +59,12 @@ type (
 	RunFactsAnswer struct {
 		Facts []RunFact `json:"facts"`
 	}
+	// The config that a run began with, and those to compare it with: each without its File if that is the same one.
+	RunConfigAnswer struct {
+		ConfigVersion
+		Now    ConfigVersion `json:"now"`              // the agent's config now
+		Passed *PassedConfig `json:"passed,omitempty"` // for a run that ended without passing: the job's last run before it that passed
+	}
 	ActivityAnswer struct {
 		TimeZone string         `json:"time_zone"`
 		Entries  []Entry        `json:"entries"`

@@ -254,6 +254,7 @@ func (s *Server) heard(name string, hello *upkeepv1.Hello) {
 	}
 	s.marks[name] = pc != nil
 	s.mu.Unlock()
+	s.keepVersion(name, pc)
 	if err := s.store.SaveConfig(name, c); err != nil && s.agentSays(name, aboutStream) {
 		s.log.Warn(fmt.Sprintf("can't keep %s's config on the disk; the server knows it until it stops", name), "agent", name,
 			"error", err)

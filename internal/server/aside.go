@@ -331,7 +331,7 @@ func (s *Server) forget(ctx context.Context) {
 				n += len(some)
 			}
 			if len(old) < oldAtOnce {
-				return nil
+				return s.store.ForgetVersions(before)
 			}
 		}
 	}()

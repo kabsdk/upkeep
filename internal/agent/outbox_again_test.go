@@ -31,7 +31,7 @@ func TestLostEndIsSentAgain(t *testing.T) {
 			id := runner.RunID{Job: "patch", Number: 1}
 			synctest.Test(t, func(t *testing.T) {
 				var sends atomic.Int64
-				o := newOutbox(dir, 1<<20, slog.New(slog.DiscardHandler), func(m link.Msg) bool {
+				o := newOutbox(dir, 1<<20, "", slog.New(slog.DiscardHandler), func(m link.Msg) bool {
 					if m.Runs.Run == id.String() && m.Runs.First == 2 && len(m.Runs.Msgs) == 1 && m.Runs.Msgs[0].Result != "" {
 						sends.Add(1)
 					}
@@ -72,7 +72,7 @@ func TestCutOutputAfterRestart(t *testing.T) {
 	}
 	var out []link.RunMsg
 	makeBox := func() *outbox {
-		return newOutbox(dir, 1<<20, slog.New(slog.DiscardHandler), func(m link.Msg) bool { out = append(out, m.Runs.Msgs...); return true })
+		return newOutbox(dir, 1<<20, "", slog.New(slog.DiscardHandler), func(m link.Msg) bool { out = append(out, m.Runs.Msgs...); return true })
 	}
 	o := makeBox()
 	o.Event(jobs.Event{Run: id, At: time.UnixMilli(1000), Text: "started"})

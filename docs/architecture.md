@@ -876,7 +876,7 @@ service Upkeep {
 //            Answer{seq, job, run, started_ms, refused, last_seq},
 //            RunMsgs{run, first, began_ms, msgs: RunMsg{at, RunEvent{step, text, bad, result, by,
 //                                                             unblocks}
-//                                              or OutputLine{command, text}}},
+//                                              or OutputLine{command, text}}, config_sha256},
 //            AgentStatus{blocked: Blocked{run, step, why, since}, more_blocked,
 //                        reboot{run, step, since}, lease{run, held, since, waits},
 //                        rebooting_since, certificates: CertExpiry{use, until},
@@ -921,10 +921,16 @@ members check on each other, only to be shown ([decision 50](decisions.md)): so 
 agent that is too old to send it looks like one that may reboot at any time. The server keeps the last one, shows
 it, and goes by it for when, never for what an agent does: the agent decides each
 request. One that doesn't parse is dropped, and the journal says why; a time
-zone that can't be loaded by name is left out. An agent with more than 256 jobs
-or members, or 1024 steps, says only that, so that its `Hello` stays within what the server
+zone that can't be loaded by name is left out. `file_sha256` is the hash of the file, also of one that is too long to send. An agent with more than 256 jobs
+or members, or 1024 steps, says only that and the hash, so that its `Hello` stays within what the server
 reads. The warnings and `upkeepctl config` say why the server has nothing of an
 agent's config.
+
+**Which config a run began with** ([decision 76](decisions.md)). Each `RunMsgs` has the hash of the
+file that the agent went by then. The agent keeps it with the run's first message, and if it stops before it could write
+that one, the hash isn't known. The server keeps each version of an agent's file by its hash as long as it has a run of that agent
+that began with it, and for a year without one, at most 200 of an agent: of more, those without a run go first. Where it doesn't
+know which one a run had, it says so, and never shows the agent's last one instead.
 
 **What the agent says of its state** ([decision 47](decisions.md)).
 `AgentStatus` has what only the agent knows: at most 16 runs that block it, with
@@ -1605,7 +1611,7 @@ getting the lease, and have the other members blocked, by asking about leases th
 never were. They can't say yes for a third. So revoke both certificates.
 
 **What the output gives away.** Upkeep can't know whether a script prints a password.
-The output of every job, for a year, and every agent's config are on the Upkeep server,
+The output of every job, for a year, and every agent's config, also the older ones that runs began with, are on the Upkeep server,
 for whoever gets into it. So a script reads its secrets from a file that only root can
 read, and never prints them.
 
@@ -1781,6 +1787,7 @@ The API is JSON:
 | `GET /api/v1/agents/{agent}/runs/{run}/messages` | a run's events and output, one JSON object a line, from `?from=N`, or only the last N with `?last=N`; with `?follow=1` also those that come, until it ends | viewer |
 | `GET /api/v1/agents/{agent}/runs/{run}` | a run, as the list has it, and the runs of its job right before and after it: `older` and `newer` | viewer |
 | `GET /api/v1/agents/{agent}/runs/{run}/facts` | a run's facts: of each key what was reported before the first step that needs the lease and after, and by which step | viewer |
+| `GET /api/v1/agents/{agent}/runs/{run}/config` | the config file that the run began with, and its `sha256`; the agent's last one in `now`, and in `passed` that of the last run of the job before it that passed, if this one ended and didn't pass: each with its `file` if that is another one, or `why` it isn't known | viewer |
 | `GET /api/v1/agents/{agent}/facts` | the latest facts of each of the agent's jobs, each with the job, the run and the step that reported it, when, and `old` if a later run of the job passed without it | viewer |
 | `GET /api/v1/agents/{agent}/jobs/{job}/facts/{key}` | what the job's runs reported as that fact, 200 runs at once, the latest first: before the first step that needs the lease and after, and `changed` where it isn't what the run before it reported | viewer |
 | `GET /api/v1/facts` | the latest facts of every agent, by job: their values in `agents`, and in `from` the run, when, and `old` | viewer |

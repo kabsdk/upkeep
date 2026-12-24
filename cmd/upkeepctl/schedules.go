@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/server"
+	"github.com/kabsdk/upkeep/internal/text"
 )
 
 // schedules lists the schedules: each one's job and time, when it starts next, and whether it is paused, blocked or
@@ -641,6 +642,26 @@ func (c *client) config(agent string, stdout io.Writer) error {
 			parts = append(parts, "at most once in "+time.Duration(j.RemoteMinInterval).String())
 		}
 		fmt.Fprintf(stdout, "  %-20s %s\n", j.Name, strings.Join(parts, "; "))
+	}
+	return nil
+}
+
+// runConfig writes the config file that a run began with.
+func (c *client) runConfig(agent, run string, stdout io.Writer) error {
+	resp, err := c.do(http.MethodGet, "/api/v1/agents/"+url.PathEscape(agent)+"/runs/"+url.PathEscape(run)+"/config", nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	var r server.RunConfigAnswer
+	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil { // not decode, which would make one line of it
+		return err
+	}
+	if r.File == "" {
+		return errors.New(text.Line(r.Why))
+	}
+	for line := range strings.Lines(r.File) {
+		fmt.Fprintln(stdout, text.Line(strings.TrimSuffix(line, "\n")))
 	}
 	return nil
 }

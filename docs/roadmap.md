@@ -70,6 +70,7 @@ wrong. Only if that is clearly better than a playbook does the rest follow.
 | 34 | The guide's wording | What several sections said is said once and linked to, except where missing it could do harm. No paragraph over 100 words, and an agent's statuses as a table |
 | 35 | Pauses with an end | A pause of a schedule or an agent can end by itself, one start can be skipped, and a schedule can run once at a time that somebody chooses: on the page, with `upkeepctl` and by the API |
 | 36 | Freezes | Whole days on which no schedule starts anything, each with a reason: in the schedules document, on the page, with `upkeepctl` and by the API |
+| 37 | The config of each run | The file that a run began with, what had changed in it since the last run that passed, and what has since then: on the run's page, with `upkeepctl` and by the API |
 
 ## Found on 21 December 2026
 

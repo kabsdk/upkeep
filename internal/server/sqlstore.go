@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS runs (
 	result   TEXT NOT NULL DEFAULT '',
 	unblocks INTEGER, -- once it has ended, whether it was only to unblock the agent; an older server leaves it and the next out
 	changed  INTEGER, -- and whether it may have changed the machine: see hasChanged
+	config   TEXT,    -- the hash of the agent's config when it began, or NULL if the agent didn't say it
 	PRIMARY KEY (agent, run)
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS msgs (
@@ -125,7 +126,7 @@ func none(path string) (bool, error) {
 
 func (st *SQLStore) init() error {
 	// Tables that a later version adds are made here too: an older server's database takes them, and keeps its format.
-	if _, err := st.db.Exec(schema + scheduleSchema + activitySchema + factsSchema + leasesSchema + heldSchema + bornSchema + namesSchema); err != nil {
+	if _, err := st.db.Exec(schema + scheduleSchema + activitySchema + factsSchema + leasesSchema + heldSchema + bornSchema + namesSchema + configsSchema); err != nil {
 		return err
 	}
 	if err := askedOnce(st.db); err != nil {
@@ -136,6 +137,9 @@ func (st *SQLStore) init() error {
 	}
 	if err := changesNoted(st.db); err != nil {
 		return fmt.Errorf("which runs changed their machine can't be noted: %w", err)
+	}
+	if err := configsNoted(st.db); err != nil {
+		return fmt.Errorf("the runs' configs can't be noted: %w", err)
 	}
 	if err := passedPerJob(st.db); err != nil {
 		return fmt.Errorf("the last run of each job that passed can't be noted: %w", err)

@@ -182,6 +182,10 @@ func TestSchedules(t *testing.T) {
 			io.WriteString(w, `{"group":"lb","members":["lb1.example.com","lb2.example.com"],"boot_timeout":"10m0s",`+
 				`"time_zone":"Etc/UTC","version":"v1","jobs":[{"name":"patch","remote":true,"lease":true,"reboot":true,`+
 				`"remote_window":"01:00-05:00","remote_min_interval":"24h0m0s"}]}`)
+		case "GET /api/v1/agents/lb1.example.com/runs/patch-4/config":
+			io.WriteString(w, `{"sha256":"ab","file":"jobs:\n\n  patch:\n    steps: []","now":{"why":"x"}}`)
+		case "GET /api/v1/agents/lb1.example.com/runs/patch-1/config":
+			io.WriteString(w, `{"why":"the agent didn't say it","now":{"file":"jobs: now"}}`)
 		case "GET /api/v1/schedules/lb/runs":
 			io.WriteString(w, `{"time_zone":"Europe/Copenhagen","runs":[{"schedule":"lb","n":2,"started":1,"ended":2,"result":"failed","notes":["stopped: lb1 failed"],`+
 				`"agents":[{"agent":"lb1.example.com","state":"failed","run":"patch-4"},{"agent":"lb2.example.com","state":"skipped",`+
@@ -289,6 +293,12 @@ func TestSchedules(t *testing.T) {
 		!strings.Contains(out, "needs the lease; reboots; the server may start it in 01:00-05:00; at most once in 24h0m0s") {
 		t.Errorf("config printed:\n%s", out)
 	}
+	if out := do(0, "config", "lb1.example.com", "patch-4"); out != "jobs:\n\n  patch:\n    steps: []\n" {
+		t.Errorf("a run's config:\n%s", out)
+	}
+	if out := do(1, "config", "lb1.example.com", "patch-1"); out != "upkeepctl: the agent didn't say it\n" {
+		t.Errorf("a run whose config isn't known: %s", out)
+	}
 	if out := do(0, "schedule", "runs", "lb"); strings.Contains(out, "can't load") || !strings.Contains(out, "failed     at its time") ||
 		!regexp.MustCompile(`lb1.example.com +failed +patch-4\n`).MatchString(out) ||
 		!regexp.MustCompile(`lb2.example.com +skipped +the run stopped\n`).MatchString(out) {
@@ -354,6 +364,7 @@ func TestSchedules(t *testing.T) {
 	do(2, "schedule", "stop", "lb", "--reason", "x")
 	do(2, "schedules", "put")
 	do(2, "config")
+	do(2, "config", "a.example.com", "patch-1", "patch-2")
 	if len(asked) != 0 {
 		t.Errorf("a wrong command was sent: %q", asked)
 	}

@@ -112,7 +112,7 @@ test("the demo answers each GET as the server does", async () => {
       for (const { job, key } of facts.filter((f, i) => !i || f.key === "updates.pending")) most((await get("/agents/{agent}/jobs/{job}/facts/{key}", `${at}/jobs/${job}/facts/${key}`)).values, limits.factRunsLimit, key);
       const { runs } = await get("/agents/{agent}/runs", at + "/runs");
       most(runs, limits.runsLimit, at + "/runs");
-      for (const { run } of runs.filter((r, i) => r.job !== "find-updates" || i < 3)) for (const what of ["", "/facts", "/messages"]) await get("/agents/{agent}/runs/{run}" + what, `${at}/runs/${run}${what}`);
+      for (const { run } of runs.filter((r, i) => r.job !== "find-updates" || i < 3)) for (const what of ["", "/facts", "/config", "/messages"]) await get("/agents/{agent}/runs/{run}" + what, `${at}/runs/${run}${what}`);
     }
     await get("/schedules/coming");
     for (const { name } of schedules) {
@@ -975,6 +975,7 @@ const NEVER = [
   /\/now\.notes\b/, // somebody is in every group that a schedule has
   /^\/activity\.kept_from\b/, // the server hasn't dropped any
   /^\/(runs|agents\/\{agent\}\/runs)\.left_out\b/, // no agent has that many more runs than the others
+  /\/config\.now\.why$/, // every agent says which config it has
   /^\/find\.(cut|back_to)$/, // the server hasn't too much output to look through all of it
 ];
 test("the demo sends every other field, so that a new one, or one with another name, is noticed", () => {

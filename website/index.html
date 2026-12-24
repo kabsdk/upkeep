@@ -1444,6 +1444,8 @@ lease #4 the lease is over, and another member can have it</code></pre>
     <p><b><a href="demo/#/agents/backup01.infra.example.com/runs/patch-10?step=post-check">A run</a></b> shows its output, live while it runs. At the left are its steps with their times. The step that you choose is in the address, so send that to show somebody
       what failed. The arrows at the top lead to the job's runs before and after. Why a reboot is still to do stands there too. A step that passed with a warning says so in its output. <em>Find in output</em>
       looks through all steps, also in tries that are folded. The tab <em>Facts</em> has what the run reported, <a href="#facts">before the change and after</a>.</p>
+    <p>Its tab <a href="demo/#/agents/backup01.infra.example.com/runs/patch-10?view=config"><em>Config</em></a> has the agent's config file as it was when the run began, and what has changed in it since. For a run that didn't pass, it also shows what changed since the last one that did.
+      It says so when that isn't known, as for a run by an agent of 0.1.0.</p>
     <p>Of a step that was tried many times, a run's page shows the first and the last of the tries that wrote the same and ended the same, and
       says how many are between them. <b>Copy</b> takes the step that is shown, or all output, and <b>Download</b> all of it, both with every try. In
       that text <code>$</code> stands before a command and <code>==</code> before what the agent says.</p>
@@ -1619,7 +1621,7 @@ revision 8:
     <p>A change with a mistake is refused, and each problem is named at its schedule. What an agent will likely refuse at
       its turn is a warning, and the change is saved all the same: an agent without the job, a time outside its
       <code>remote_limit</code> by its own clock, or a <code>min_interval</code> longer than the time between two starts.
-      Each agent says what jobs it has, its group and its limits when it connects, and <code>upkeepctl config AGENT</code> shows it.</p>
+      Each agent says what jobs it has, its group and its limits when it connects, and <code>upkeepctl config AGENT</code> shows it. With a run, such as <code>upkeepctl config AGENT patch-10</code>, it is the file that the run began with.</p>
     <p>A start in the very minute that an agent's <code>remote_limit</code> opens is a warning too: the server starts on the second,
       and an agent whose clock is a moment behind refuses. Start a minute or more later.</p>
     <div class="tw"><table>
@@ -2165,8 +2167,9 @@ ALERTS{alertname="UpkeepAgentStopped", …, instance="app01.infra.example.com:91
       <li>The limit doesn't work while the agent is down. On a file system that can't free the middle of a file, such as an
         old NFS, it works once the run has ended.</li>
     </ul>
-    <p>The Upkeep server keeps the output of every job and every agent's config for a year, and each job's last run, last success and last change for longer. Upkeep can't know whether a
+    <p>The Upkeep server keeps the output of every job for a year, and each job's last run, last success and last change for longer. Upkeep can't know whether a
       script prints a password, so let scripts read secrets from a file and never print them.</p>
+    <p>It also keeps each agent's config, and the older ones for as long as it has a run that began with them, or for a year. So a secret that was once in the file stays readable there after you take it out: replace the secret.</p>
     <p>Of one agent, the server keeps 512 MiB a day, which one with <code>runs.max_output</code> as it comes doesn't reach; after that, only how its
       runs end, until the day is over. The run says so in place of its output, and Activity names the agent. Look at that agent then:
       a script may be stuck in a loop, or somebody else may be in control of it.</p>
@@ -2639,6 +2642,7 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
       <tr><td><code>GET /agents/A/runs/RUN</code></td><td>One run, with the runs of its job right before and after it</td></tr>
       <tr><td><code>GET /agents/A/runs/RUN/messages</code></td><td>A run's output, one JSON object a line. <code>?follow=1</code> goes on until the run ends, <code>?from=N</code> starts at message N, and <code>?last=N</code> gives only the last N</td></tr>
       <tr><td><code>GET /agents/A/runs/RUN/facts</code></td><td>What it reported, before the change and after</td></tr>
+      <tr><td><code>GET /agents/A/runs/RUN/config</code></td><td>The config that it began with, the one that the agent has <code>now</code>, and that of the last run before it that <code>passed</code></td></tr>
       <tr><td><code>GET /groups</code></td><td>The groups and their members</td></tr>
       <tr><td><code>GET /schedules</code>, <code>/schedules/changes</code></td><td>The schedules with their revision, and who changed them. <code>next</code> is a schedule's next start by itself, and <code>once</code> the run that somebody asked for</td></tr>
       <tr><td><code>GET /schedules/coming</code>, <code>/schedules/S/now</code></td><td>What starts in the next seven days, and what a run of a schedule would do now, agent by agent</td></tr>
