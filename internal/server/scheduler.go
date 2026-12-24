@@ -1725,8 +1725,9 @@ func (s *scheduler) nextRuns() map[string][]NextRun {
 		}
 		for _, a := range agents {
 			n := NextRun{Schedule: sc.Name, Job: sc.Job, Lease: lease(a, sc.Job), Waits: waits[[2]string{sc.Name, a}]}
-			is, _ := s.f.heldOf(a).word()
-			t, p := s.will(sc), s.f.heldOf(a).Paused
+			h := s.f.heldOf(a)
+			is, _ := h.word()
+			t, p := s.will(sc), h.Paused
 			if is == "paused" && p.Until != 0 { // until then the schedule skips it, also in a run that goes on
 				if is, n.Waits = "", 0; p.covers(t) {
 					t = s.first(sc, p.Until)
