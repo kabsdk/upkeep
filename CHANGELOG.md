@@ -94,8 +94,8 @@ Between the first step and the last, nothing alerts about a machine that is bloc
   that it worked.
 - **`upkeepctl` gives up after 10 seconds** when a firewall drops what it sends, where it said nothing for two minutes. `upkeepctl token` refuses an end that has passed, and says what to do
   when the token's file is there already. `upkeep-server check-config` warns of a token that has expired.
-- **The guide says each thing once,** such as when to restart what, what each role may do and how to revoke a certificate, and leads there from everywhere else. Long paragraphs are lists
-  or tables now.
+- **The guide says each thing once,** such as when to restart what, what each role may do and how to revoke a certificate, and leads there from the other places. A warning is repeated where missing
+  it could do harm. Long paragraphs are lists or tables now.
 - **The guide has a new order:** what Upkeep is, writing jobs, groups, using it, running it, security, what to do when something fails, and a reference. Every link to a
   part of it still leads there. New are what to do when somebody has broken into the Upkeep server, step by step, and a table of the commands and their exit codes.
 - **The packages of a release are on GitHub,** and the guide says where.
