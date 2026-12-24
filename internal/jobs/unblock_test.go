@@ -52,7 +52,7 @@ func TestUnblock(t *testing.T) {
 		_, err = m.Unblock("root", here)
 		refuses(t, err, "it is running patch #2")
 		m.Wait()
-		if r := m.read(id); r.Result != Blocked || m.agent.blocked() == nil || m.agent.blocked().Run.Number != 1 {
+		if r := m.read(id); r.Result != Blocked || m.agent.blocked() == nil || m.agent.blocked().Run.Number != 1 || m.agent.blocked().Step != "patch" {
 			t.Errorf("%s: %s; blocked: %+v", r.Result, r.reason(), m.agent.blocked())
 		}
 		_, err = m.Start("patch", "root", false, here)

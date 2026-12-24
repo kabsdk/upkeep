@@ -14,7 +14,7 @@ import (
 )
 
 func goodConfig() *upkeepv1.AgentConfig {
-	return &upkeepv1.AgentConfig{Group: "lb", Members: []string{"a.example.com", "b.example.com"}, BootTimeoutMs: 600000,
+	return &upkeepv1.AgentConfig{Group: "lb", Members: []string{"a.example.com", "b.example.com"}, BootTimeoutMs: 600000, RebootWindow: "02:00-05:00",
 		TimeZone: "Europe/Copenhagen", Jobs: []*upkeepv1.JobInfo{
 			{Name: "patch", Remote: true, Lease: true, Reboot: true, RemoteWindow: "01:00-05:00", RemoteMinIntervalMs: 16 * 3600000,
 				Steps: []*upkeepv1.JobStep{{Name: "pre-check"}, {Name: "patch", Lease: true, NoReturn: true}, {Name: "reboot", Lease: true, Reboot: "if_requested"}}},
@@ -30,7 +30,7 @@ func TestAgentConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Group != "lb" || len(c.Members) != 2 || time.Duration(c.BootTimeout) != 10*time.Minute || c.Version != "v1.2" ||
+	if c.Group != "lb" || len(c.Members) != 2 || time.Duration(c.BootTimeout) != 10*time.Minute || c.RebootWindow != "02:00-05:00" || c.Version != "v1.2" ||
 		c.Heard != now.UnixMilli() || c.job("patch") == nil || time.Duration(c.job("patch").RemoteMinInterval) != 16*time.Hour ||
 		c.job("find-updates").Lease || c.job("nope") != nil {
 		t.Errorf("read %+v", c)
@@ -65,6 +65,7 @@ func TestAgentConfig(t *testing.T) {
 		"a member whose name isn't one":        func(c *upkeepv1.AgentConfig) { c.Members = []string{"a", "b\n"} },
 		"more than 256 members":                func(c *upkeepv1.AgentConfig) { c.Members = make([]string, 257) },
 		"a boot_timeout that isn't one":        func(c *upkeepv1.AgentConfig) { c.BootTimeoutMs = 0 },
+		"a reboot_limit.window that isn't one": func(c *upkeepv1.AgentConfig) { c.RebootWindow = "02:00-05:00\n" },
 		"a job whose name isn't one":           func(c *upkeepv1.AgentConfig) { c.Jobs[1].Name = "Find" },
 		"job patch twice":                      func(c *upkeepv1.AgentConfig) { c.Jobs[1].Name = "patch" },
 		"job patch: a remote_limit.window":     func(c *upkeepv1.AgentConfig) { c.Jobs[0].RemoteWindow = "1:00-5:00" },

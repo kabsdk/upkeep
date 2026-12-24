@@ -230,6 +230,10 @@ func TestTidy(t *testing.T) {
 	if len(e.Step) > 70 || len(e.Text) > maxEventText || !strings.HasPrefix(e.Text, "a?[2J\nbé") || len(e.By) > maxEventBy || e.Result != "unknown" {
 		t.Errorf("step of %d, text of %d: %.20q, by of %d, result %q", len(e.Step), len(e.Text), e.Text, len(e.By), e.Result)
 	}
+	said := line(5, 1, "a\nb\n"+strings.Repeat("é", maxLineText))
+	if tidy(said, now); !strings.HasPrefix(said.GetLine().Text, "a b éé") || len(said.GetLine().Text) != maxLineText {
+		t.Errorf("a line of %d: %.20q", len(said.GetLine().Text), said.GetLine().Text)
+	}
 	good := stepEvent(5, "pre-check", "step pre-check: command 01, /usr/bin/true", true)
 	good.GetEvent().By, good.GetEvent().Result = "the Upkeep server, for kabs", "reboot pending"
 	want := good.String()

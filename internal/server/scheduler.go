@@ -1265,15 +1265,17 @@ func (s *scheduler) warnings() []string {
 
 // ScheduleStatus is what goes on with a schedule now.
 type ScheduleStatus struct {
-	Name      string  `json:"name"`
-	Removed   bool    `json:"removed,omitempty"` // a schedule that is no longer in the document, whose run goes on
-	Paused    *Action `json:"paused,omitempty"`
-	Blocked   *Block  `json:"blocked,omitempty"`
-	Missed    *Missed `json:"missed,omitempty"` // the last start that it didn't make
-	Next      int64   `json:"next,omitempty"`   // Unix milliseconds of its next start
-	Going     int64   `json:"going,omitempty"`  // the number of its run that goes on
-	Runs      int64   `json:"runs"`             // the number of its last run
-	LastStart int64   `json:"last_start,omitempty"`
+	Name    string  `json:"name"`
+	Removed bool    `json:"removed,omitempty"` // a schedule that is no longer in the document, whose run goes on
+	Paused  *Action `json:"paused,omitempty"`
+	Blocked *Block  `json:"blocked,omitempty"`
+	Missed  *Missed `json:"missed,omitempty"` // the last start that it didn't make
+	Next    int64   `json:"next,omitempty"`   // Unix milliseconds of its next start
+	Going   int64   `json:"going,omitempty"`  // the number of its run that goes on
+	// Since when that goes on.
+	GoingSince int64 `json:"going_since,omitempty"`
+	Runs       int64 `json:"runs"` // the number of its last run
+	LastStart  int64 `json:"last_start,omitempty"`
 	// Its latest run that has ended, as the API gives it.
 	Last *LastSchedRun `json:"last,omitempty"`
 }
@@ -1284,6 +1286,24 @@ type LastSchedRun struct {
 	Ended   int64  `json:"ended"`
 	Result  string `json:"result"`
 	Summary string `json:"summary"`
+	// The agents on which the job didn't pass, in the run's order: skipped and refused ones are here too.
+	NotPassed []NotPassed `json:"not_passed,omitempty"`
+}
+
+// NotPassed is an agent on which a schedule's job didn't pass, and how its turn ended, as Turn.State says it.
+type NotPassed struct {
+	Agent string `json:"agent"`
+	State string `json:"state"`
+}
+
+func lastOf(r *SchedRun) *LastSchedRun {
+	l := &LastSchedRun{N: r.N, Ended: r.Ended, Result: r.Result, Summary: r.Summary}
+	for _, t := range r.Agents {
+		if !passed(t.State) {
+			l.NotPassed = append(l.NotPassed, NotPassed{t.Agent, t.State})
+		}
+	}
+	return l
 }
 
 // status is the document, and what goes on with each schedule.
@@ -1302,13 +1322,14 @@ func (s *scheduler) status() (Document, []ScheduleStatus) {
 			v.Next = t.UnixMilli()
 		}
 		if g := s.going[sc.Name]; g != nil {
-			v.Going = g.run.N
+			v.Going, v.GoingSince = g.run.N, g.run.Started
 		}
 		all = append(all, v)
 	}
 	for _, name := range slices.Sorted(maps.Keys(s.going)) { // after the document's, so that the two still line up
 		if _, err := s.schedule(name); err != nil {
-			all = append(all, ScheduleStatus{Name: name, Removed: true, Going: s.going[name].run.N, Runs: s.going[name].run.N})
+			all = append(all, ScheduleStatus{Name: name, Removed: true, Going: s.going[name].run.N, GoingSince: s.going[name].run.Started,
+				Runs: s.going[name].run.N})
 		}
 	}
 	return s.doc, all

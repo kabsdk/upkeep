@@ -25,15 +25,17 @@
   <div class="foot" id="who" hidden>
     <a href="#/server" id="up"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.8"/></svg>Server up</a>
     <span id="who-name"></span>
+    <a href="https://kabsdk.github.io/upkeep/" target="_blank" rel="noreferrer">Documentation</a>
     <button type="button" data-act="cli">Command line…</button>
     <form method="post" action="/sign-out"><button type="submit">Sign out</button></form>
   </div>
 </header>
 <main id="main"></main>
 <dialog id="pal" aria-label="Search">
-  <input id="pal-q" type="text" placeholder="Search agents, facts, groups, schedules, runs and output" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="pal-r" aria-label="Search">
+  <div class="pq"><input id="pal-q" type="text" placeholder="Search agents, facts, groups, schedules, runs and output" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="pal-r" aria-label="Search"><button id="pal-x" type="button" aria-label="Close the search">×</button></div>
   <div id="pal-r" role="listbox" aria-label="Found"></div>
   <div id="pal-n" role="status"></div>
+  <p class="keys"><kbd>↑</kbd> <kbd>↓</kbd> to choose, <kbd>Enter</kbd> to open, <kbd>Esc</kbd> to close</p>
 </dialog>
 <dialog id="dlg" aria-labelledby="m-title">
   <form id="mform">

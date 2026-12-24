@@ -547,7 +547,7 @@ const ABORTED = Symbol(); // thrown to leave what an abort cuts short
 function* carryOut(a, r, unblocks) {
   const steps = a.jobs[r.job], g = GROUPS[a.group], { peer, shared } = groupOf(a) || {}, needs = steps.findIndex((s) => s.lease), closing = steps.findLastIndex((s) => s.lease);
   const noReturn = steps.findIndex((s) => s.lease && !s.undo), begun = r.begun = new Set(), facts = {}; // begun: the steps of which a command has started
-  let asked = "", stays = "", warned = ""; // the step that asked for the reboot; why there was none; the step that had a warning
+  let asked = "", stays = "", warned = "", wants = null; // the step that asked for the reboot; why there was none; the step that had a warning; the reboot that is pending once the run ends
   let step = steps[unblocks ? closing : 0], commands = 0, runs = false, early = "", unsure = false; // runs: a command does; unsure: nobody knows whether it still has the lease
   let aborted = "", stop = false; // who aborted it, and that nothing is waited for because of that
   const say = (text, more) => tell(r, { text, ...more });
@@ -687,6 +687,7 @@ function* carryOut(a, r, unblocks) {
     yield a.trouble.hangs ? (on) => { a.console = on; } : a.trouble.boot || between(55, 95);
     Object.assign(a, { booted: now() - whole(15, 30) * 1000, kernel: a.installed, reboot: null });
     asked = "";
+    wants = null;
     comesBack(a);
     const away = now() - began, long = away > BOOT_TIMEOUT;
     say("the agent is back after a reboot", { step: step.name });
@@ -723,7 +724,7 @@ function* carryOut(a, r, unblocks) {
         const ends = !phase && !last && (noReturn < 0 || i < noReturn || (i === noReturn && first)) && { 11: "nothing to do", 12: "deferred" }[c.code];
         if (c.code === 10 && !both) {
           asked ||= step.name;
-          a.reboot ||= { run: r.run, step: step.name, since: now() };
+          wants ||= { run: r.run, step: step.name, since: now() };
         }
         const where = `step ${step.name}${n > 1 ? `, try ${n} in ${took(now() - at)}` : ""}: `;
         if (ends && aborted) throw ABORTED;
@@ -734,7 +735,7 @@ function* carryOut(a, r, unblocks) {
         if (passed) bad = `it had passed ${passed === 1 ? "once" : `${passed} times in a row`}, and then ${bad}`;
         if (!step.every || now() - at + step.every * 1000 > step.tries * 1000) {
           say(`step ${step.name} failed after ${took(now() - at)}: ${bad}`, { step: step.name, bad: true });
-          return { as: step.lease ? "blocked" : "failed", why: where + bad };
+          return { as: step.lease ? "blocked" : "failed", why: where + bad, step: step.name };
         }
         break;
       }
@@ -768,7 +769,7 @@ function* carryOut(a, r, unblocks) {
     // What was done is put back, and the closing check says whether the lease may be given back.
     for (const s of [...new Set([...begun].map((x) => steps.find((y) => y.name === x.undo)).filter(Boolean)), steps[closing]]) {
       const worse = yield* carry(s, s === steps[closing] ? "closing check" : "putting back");
-      if (worse) end = { as: "blocked", why: `${end.why}; then ${worse.why}` };
+      if (worse) end = { as: "blocked", why: `${end.why}; then ${worse.why}`, step: worse.step };
       if (worse) break;
     }
   }
@@ -776,7 +777,7 @@ function* carryOut(a, r, unblocks) {
   let { as, why } = end || { as: "succeeded", why: "" };
   if (unblocks) {
     if (!end) a.blocked = a.blocked.filter((b) => b.run !== unblocks);
-  } else if (as === "blocked") a.blocked = [...a.blocked, { run: r.run, why, since: now() }];
+  } else if (as === "blocked") a.blocked = [...a.blocked, { run: r.run, step: end.step, why, since: now() }];
   if (unblocks ? !end : as !== "blocked") over();
   if (stays) {
     if (as === "succeeded") as = "reboot pending";
@@ -785,6 +786,7 @@ function* carryOut(a, r, unblocks) {
   const text = unblocks ? (end ? `the agent stays blocked: ${why}${UNBLOCK}` : "the closing check passed, so the agent takes every job again")
     : `${as} after ${took(now() - r.started)}${warned && `, with a warning at step ${warned}`}${why && ": " + why}${as === "blocked" ? UNBLOCK : ""}`, ended = now();
   a.running = null;
+  a.reboot ||= wants;
   hands(a, () => Object.assign(r, { ended, result: as, text }));
   say(text, { result: as, bad: FAILED.includes(as) || !!(unblocks && end) || undefined });
   hands(a, () => {
@@ -1299,9 +1301,9 @@ function agentInfo(a) {
   const { quarantined, paused } = a, away = !quarantined && !a.connected, down = away && said?.rebooting && now() < said.rebooting + BOOT_TIMEOUT;
   const status = quarantined ? "quarantined" : down ? "down" : away ? "lost" : a.blocked.length ? "blocked" : differ(a.group) ? "config differs" : running ? "running" : expires ? "certificate expires" : a.reboot ? "reboot pending" : paused ? "paused" : "online";
   return {
-    name: a.name, connected: a.connected, group: a.group, version: VERSION, jobs: Object.keys(a.jobs), next: nextOf(a), status, differs_in: status === "config differs" ? a.group : undefined,
+    name: a.name, connected: a.connected, connected_since: a.connected ? a.came : undefined, group: a.group, version: VERSION, jobs: Object.keys(a.jobs), next: nextOf(a), status, differs_in: status === "config differs" ? a.group : undefined,
     running: running ? { ...full(running), agent: undefined } : undefined, last: last && short(last), last_out: a.lastOut, down_since: down ? said.rebooting : undefined, lost_since: away && !down ? a.went : undefined,
-    said_at: !a.connected ? said?.at : undefined, blocked: said?.blocked.length ? said.blocked : undefined, reboot: said?.reboot || undefined, lease: said?.lease ? (({ run, held, since, waits }) => ({ run, held, since, waits }))(said.lease) : undefined, certificate, expires, paused, quarantined,
+    said_at: !a.connected ? said?.at : undefined, blocked: said?.blocked.length ? said.blocked : undefined, reboot: said?.reboot ? { ...said.reboot, window: a.window } : undefined, lease: said?.lease ? (({ run, held, since, waits }) => ({ run, held, since, waits }))(said.lease) : undefined, certificate, expires, paused, quarantined,
   };
 }
 // What the members of a group say of it, if they don't agree. One that is quarantined counts for nothing.
@@ -1327,7 +1329,7 @@ function nextOf(a) {
 function config(a) {
   const g = groupOf(a);
   return {
-    group: a.group, members: g?.members, boot_timeout: goes(BOOT_TIMEOUT), time_zone: "UTC", version: VERSION, heard: a.heard, file: yaml(a), peer_check: g && argvs(g.peer), shared_check: g && argvs(g.shared),
+    group: a.group, members: g?.members, boot_timeout: goes(BOOT_TIMEOUT), reboot_window: a.window, time_zone: "UTC", version: VERSION, heard: a.heard, file: yaml(a), peer_check: g && argvs(g.peer), shared_check: g && argvs(g.shared),
     jobs: Object.entries(a.jobs).map(([name, steps]) => {
       const back = steps.find((s) => s.lease && !s.undo);
       return { name, remote: true, lease: !!back, reboot: steps.some((s) => s.reboot), steps: steps.map((s) => ({ name: s.name, lease: s.lease, reboot: s.reboot, no_return: s === back || undefined })) };
@@ -1381,10 +1383,11 @@ function schedRuns(name) {
   if (!SCHED_RUNS[name] && !doc.schedules.some((sc) => sc.name === name)) throw no(404, `there is no schedule ${name}, and it has no runs`);
   return SCHED_RUNS[name] || [];
 }
+const notPassed = (run) => { const L = run.agents.filter((t) => !PASSED.includes(t.state)).map(({ agent, state }) => ({ agent, state })); return L.length ? L : undefined; };
 function status({ name }) {
   const st = stateOf(name), last = SCHED_RUNS[name]?.find((r) => r.ended);
-  return { name, paused: st.paused, blocked: st.blocked || undefined, missed: st.missed, next: st.next, going: GOING[name]?.run.n, runs: st.runs, last_start: st.last_start,
-    last: last && { n: last.n, ended: last.ended, result: last.result, summary: last.summary } };
+  return { name, paused: st.paused, blocked: st.blocked || undefined, missed: st.missed, next: st.next, going: GOING[name]?.run.n, going_since: GOING[name]?.run.started, runs: st.runs, last_start: st.last_start,
+    last: last && { n: last.n, ended: last.ended, result: last.result, summary: last.summary, not_passed: notPassed(last) } };
 }
 
 // The server's own zone. make ui-test gives another one in the page's address, as ?zone=NAME, since the page is wider when it
@@ -1420,7 +1423,7 @@ const ANSWERS = {
   },
   "/agents/{agent}/runs/{run}/facts": (q, name, run) => ({ facts: Object.entries(knownRun(name, run).facts).sort().map(([key, f]) => ({ key, ...f })) }),
   "/schedules": () => ({ revision: doc.revision, time_zone: zone, schedules: doc.schedules, warnings: warnings(doc.schedules).map((w) => `schedule ${w.of}: ${w.text}`),
-    status: [...doc.schedules.map(status), ...Object.values(GOING).filter((g) => !doc.schedules.some((sc) => sc.name === g.run.schedule)).map(({ run }) => ({ name: run.schedule, removed: true, going: run.n, runs: run.n }))] }),
+    status: [...doc.schedules.map(status), ...Object.values(GOING).filter((g) => !doc.schedules.some((sc) => sc.name === g.run.schedule)).map(({ run }) => ({ name: run.schedule, removed: true, going: run.n, going_since: run.started, runs: run.n }))] }),
   "/schedules/changes": (q) => { const { list, more } = part(CHANGES.map((c) => [[c.at, 2, c.revision], c]), q, 200); return { time_zone: zone, changes: list, more }; },
   "/schedules/{name}/runs": (q, name) => {
     const before = q.get("before");
@@ -1561,7 +1564,10 @@ async function messages(name, run, q, signal) {
     signal?.throwIfAborted();
   }
   const r = knownRun(name, run), lines = (all) => all.map((m) => JSON.stringify(m) + "\n").join("");
-  const body = lines(r.messages.slice((Number(q.get("from")) || 1) - 1));
+  const [from, last] = [["from", "1"], ["last", "0"]].map(([k, none]) => (/^\d+$/.test(q.get(k) || none) ? +(q.get(k) || none) : NaN));
+  if (!(from > 0)) throw no(400, "from is a message's number, from 1");
+  if (Number.isNaN(last)) throw no(400, "last is how many of the run's last messages to give");
+  const body = lines(r.messages.slice(Math.max(from - 1, last ? r.messages.length - last : 0)));
   if (!follow || r.result) return new Response(body, { headers: { "Content-Type": "application/x-ndjson" } });
   let each, end;
   const done = () => { r.readers.delete(each); server.streams.delete(end); };

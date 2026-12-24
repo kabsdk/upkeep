@@ -81,7 +81,7 @@ func TestLinkStatus(t *testing.T) {
 	full := &Status{Reboot: &Reboot{Run: "patch-15", Step: "reboot", Since: 1}, Lease: &LeaseState{Run: "patch-15", Held: true, Since: 2},
 		Rebooting: 3, Certificates: []CertUntil{{"connection", 4}, {"lease", 5}, {"ca", 6}}}
 	for range MaxBlocked {
-		full.Blocked = append(full.Blocked, Blocked{Run: "patch-14", Why: strings.Repeat("x", MaxStatusText), Since: 7})
+		full.Blocked = append(full.Blocked, Blocked{Run: "patch-14", Step: "post-check", Why: strings.Repeat("x", MaxStatusText), Since: 7})
 	}
 	full.MoreBlocked = 3
 	var b bytes.Buffer
@@ -100,6 +100,7 @@ func TestLinkStatus(t *testing.T) {
 		{"fewer than none more", func(s *Status) { s.MoreBlocked = -1 }},
 		{"a blocked run without a name", func(s *Status) { s.Blocked[3].Run = "" }},
 		{"a long reason", func(s *Status) { s.Blocked[0].Why += "x" }},
+		{"a long step of a blocked run", func(s *Status) { s.Blocked[0].Step = strings.Repeat("a", MaxName+1) }},
 		{"a long run name", func(s *Status) { s.Blocked[0].Run = strings.Repeat("a", MaxName+1) }},
 		{"a reboot without a run", func(s *Status) { s.Reboot.Run = "" }},
 		{"a long step", func(s *Status) { s.Reboot.Step = strings.Repeat("a", MaxName+1) }},

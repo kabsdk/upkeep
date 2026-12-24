@@ -59,6 +59,9 @@ func TestTwoPairsBecomeOneGroupMidRun(t *testing.T) {
 			if r := m.read(id); r.Result != Blocked || !strings.Contains(r.reason(), "another member has the lease now, and this machine had it before it booted or its group changed") {
 				t.Errorf("%s: %s: %s\nit ran %s", m.name, r.Result, r.reason(), m.cmds.steps())
 			}
+			if b := m.agent.blocked(); b.Step != "" { // the run lost the lease between two steps
+				t.Errorf("%s says that step %s failed", m.name, b.Step)
+			}
 			if m.Member().View().Held {
 				t.Errorf("%s is sure of the lease", m.name)
 			}

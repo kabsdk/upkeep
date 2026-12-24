@@ -207,6 +207,14 @@ func (r *Run) closing() *string {
 	return &name
 }
 
+// failedAt is the name of the step that the run is at, if that step has failed.
+func (r *Run) failedAt() string {
+	if !r.Steps[r.Step].Failed {
+		return ""
+	}
+	return r.Plan.Steps[r.Step].Name
+}
+
 // action is what a run needs next: a command, the machine's reboot, or a while of waiting. None means that it has ended, or
 // has to get past its Guard first.
 type action struct {

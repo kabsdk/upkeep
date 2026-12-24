@@ -38,6 +38,15 @@ Between the first step and the last, nothing alerts about a machine that is bloc
   The search, the filter in Activity and your bookmarks of a filtered list still take the old words, and "failed" finds what is blocked too.
 - **One word for one thing:** a schedule's run is *schedule apps #10* everywhere, also in `upkeepctl`, the server's log and an agent's, as a schedule may have its job's name. A member of a group is *Online*, which was *In service*. How far a run is counts those that
   refused, were skipped or are lost by themselves. An agent that doesn't say how it is has the status *state unknown*, also in the API and `upkeepctl agents`, where it was *online* with a note. It needs attention, as does one whose runs the server can't read.
+- **What an agent waits for stands beside its status:** the step at which it was blocked, and when it may reboot, which `upkeepctl agents` says too. Its page has the last lines that the check printed, says which jobs can do the
+  reboot and what ends with a certificate, and leads to that part of the guide. *Connection* says since when it is connected.
+- **Schedules has those first that are blocked, then those that run,** then by the next start, and names the agents that didn't pass in the last run. Days are words: *Wed, Sat*.
+- **The search says what one can look for,** has a button to close it, finds *schedule apps #10*, and shows a hit in the output whole, which was cut off before the word. The chosen row stays chosen when others come
+  and go above it.
+- **Which version runs where:** the server's page counts the agents of each version, and `version 0.1.0` finds them in the search and on *Agents*.
+- **A group's past runs have one scale,** where runs of three minutes and of six looked alike. A reboot that wasn't needed says so, and so does one that wasn't done; neither has a bar.
+- **Activity doesn't move under who reads it:** what is new waits behind *Show 3 new*.
+- **The API says more:** the `step` in `blocked`, the `window` in `reboot`, `connected_since`, `going_since` and `not_passed`, and `?last=N` gives the end of a run's output.
 - **From one run to the next:** a run's page has *Older*, *All runs* and *Newer*, which keep the step that you chose. That step is in the address now, for a link and for Back, and the heading
   names the machine.
 - **More of the page leads somewhere:** a last run to that run, as does a status that a run caused, the time of a next start to its schedule, *Running* and *Blocked* of a schedule to the run, and an agent that was skipped

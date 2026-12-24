@@ -49,8 +49,9 @@ import (
 //	                                                      one ?job=, or the latest ?each= of each job
 //	POST /api/v1/agents/{agent}/jobs/{job}/run            ask the agent to run a job: {"reason": "..."}
 //	POST /api/v1/agents/{agent}/runs/{run}/abort          ask the agent to abort a run: {"reason": "..."}
-//	GET  /api/v1/agents/{agent}/runs/{run}/messages       a run's messages, one JSON object a line, from ?from=N;
-//	                                                      with ?follow=1, also those that come, until the run ends
+//	GET  /api/v1/agents/{agent}/runs/{run}/messages       a run's messages, one JSON object a line, from ?from=N, or
+//	                                                      the ?last=N; with ?follow=1, also those that come, until the
+//	                                                      run ends
 //
 // What has the latest first goes on with ?before= (see older.go). The schedules have their own part of the API, in
 // api_schedules.go. Every action has a reason, for the audit log, which says who asked: the token's name.
@@ -154,8 +155,9 @@ type Msg struct {
 
 // AgentInfo is an agent, as the API gives it.
 type AgentInfo struct {
-	Name      string `json:"name"`
-	Connected bool   `json:"connected"`
+	Name           string `json:"name"`
+	Connected      bool   `json:"connected"`
+	ConnectedSince int64  `json:"connected_since,omitempty"` // while it is, in Unix milliseconds
 	// The first that is true of those in (*Server).status.
 	Status  string   `json:"status"`
 	Group   string   `json:"group,omitempty"`   // as the agent last said
@@ -601,7 +603,10 @@ func (s *Server) apiAgents(w http.ResponseWriter, r *http.Request, _ caller) {
 	}
 	next := s.sched.nextRuns()
 	for _, a := range s.cfg.Agents {
-		info := AgentInfo{Name: a, Connected: s.session(a) != nil, Status: "online", Next: next[a]}
+		info := AgentInfo{Name: a, Status: "online", Next: next[a]}
+		if sess := s.session(a); sess != nil {
+			info.Connected, info.ConnectedSince = true, sess.since.UnixMilli()
+		}
 		if c, _ := s.configOf(a); c != nil {
 			info.Group, info.Version = c.Group, c.Version
 			for _, j := range c.Jobs {
@@ -959,6 +964,11 @@ func (s *Server) apiMessages(w http.ResponseWriter, r *http.Request, who caller)
 		fail(w, http.StatusBadRequest, "from is a message's number, from 1")
 		return
 	}
+	last, err := strconv.ParseUint(cmp.Or(r.URL.Query().Get("last"), "0"), 10, 64)
+	if err != nil {
+		fail(w, http.StatusBadRequest, "last is how many of the run's last messages to give")
+		return
+	}
 	follow := r.URL.Query().Get("follow") == "1"
 	if follow {
 		done, ok := s.following.start(who.key(), maxFollows)
@@ -981,6 +991,12 @@ func (s *Server) apiMessages(w http.ResponseWriter, r *http.Request, who caller)
 		woken, done := s.news.wait(a, run) // before the reads, so that nothing stored in between is missed
 		info, found, err := s.store.Run(a, run)
 		ended := info.Result != "" // before the messages, so that they have its end
+		if last > 0 && err == nil && found {
+			if info.n > last {
+				from = max(from, info.n-last+1)
+			}
+			last = 0
+		}
 		for err == nil && found {
 			if ctx.Err() != nil || !s.stillGood(who) {
 				done()

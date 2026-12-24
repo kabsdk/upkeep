@@ -749,7 +749,7 @@ exit "$rc"</code></pre>
       value, leave out the key: <code>os=Alma</code> finds nothing, but <code>Alma</code> finds AlmaLinux.</p>
     <p>What you type is split at spaces, and each word is looked for by itself. So <code>os=AlmaLinux</code> finds every
       version, and <code>os=AlmaLinux 10</code> also finds an agent with AlmaLinux 9.5 and 10 updates. Each agent that is
-      found shows the facts that matched.</p>
+      found shows the facts that matched. <code>version 0.1.0</code> finds the agents of that version of Upkeep.</p>
     <p class="muted">Keys match <code>[a-z][a-z0-9_.]{0,63}</code>, values are plain text of at most 256 bytes, and a
       run reports at most 64 facts. A line that breaks these rules is left out, and the run says why. It doesn't fail the
       step.</p>
@@ -867,10 +867,10 @@ exit "$rc"</code></pre>
   <div class="sub" id="agent-status">
     <h3>An agent's status</h3>
     <p>Each agent has one status, the first that is true: <b>quarantined</b>, <b>lost</b>, or <i>never connected</i> until it has been once, or
-      <b>down</b> while it reboots, until its <code>boot_timeout</code> has passed; <b>blocked</b>, with the run and why; <b>config differs</b>, when a group's
+      <b>down</b> while it reboots, until its <code>boot_timeout</code> has passed; <b>blocked</b>, with the step, the run and why; <b>config differs</b>, when a group's
       members don't agree who is in it or what they check on each other, so that none of them gets the lease, or when the agent says it is in
       a group that doesn't name it; <b>running</b>; <b>certificate expires</b>, within 30 days;
-      <b>reboot pending</b>; <b>paused</b>; <b>state unknown</b>; <b>runs unknown</b>; <b>online</b>. The agent tells the server what only it knows, and the page and
+      <b>reboot pending</b>, with the hours in which it may reboot; <b>paused</b>; <b>state unknown</b>; <b>runs unknown</b>; <b>online</b>. The agent tells the server what only it knows, and the page and
       <code>upkeepctl agents</code> show it beside the status, also who has a group's lease and what the others wait for;
       for one that isn't connected, as it said last.</p>
     <p><b>State unknown</b>: the server doesn't know what the agent says of itself, as from an agent older than the server. The agent may be blocked.
@@ -1890,7 +1890,7 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
       <tr><td><code>GET /agents/A/facts</code>, <code>/facts</code></td><td>The latest facts of one agent's jobs, or of all agents'</td></tr>
       <tr><td><code>GET /agents/A/runs</code>, <code>/runs</code></td><td>The runs of one agent, also with <code>?job=NAME</code>, or of all; both also with <code>?number=55</code></td></tr>
       <tr><td><code>GET /agents/A/runs/RUN</code></td><td>One run, with the runs of its job right before and after it</td></tr>
-      <tr><td><code>GET /agents/A/runs/RUN/messages</code></td><td>A run's output, one JSON object a line. <code>?follow=1</code> goes on until the run ends, and <code>?from=N</code> starts at message N</td></tr>
+      <tr><td><code>GET /agents/A/runs/RUN/messages</code></td><td>A run's output, one JSON object a line. <code>?follow=1</code> goes on until the run ends, <code>?from=N</code> starts at message N, and <code>?last=N</code> gives only the last N</td></tr>
       <tr><td><code>GET /agents/A/runs/RUN/facts</code></td><td>What it reported, before the change and after</td></tr>
       <tr><td><code>GET /groups</code></td><td>The groups and their members</td></tr>
       <tr><td><code>GET /schedules</code>, <code>/schedules/changes</code></td><td>The schedules with their revision, and who changed them</td></tr>

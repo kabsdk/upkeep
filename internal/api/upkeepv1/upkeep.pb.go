@@ -381,6 +381,7 @@ type AgentConfig struct {
 	File          string   `protobuf:"bytes,7,opt,name=file,proto3" json:"file,omitempty"`
 	PeerCheck     []string `protobuf:"bytes,8,rep,name=peer_check,json=peerCheck,proto3" json:"peer_check,omitempty"`
 	SharedCheck   []string `protobuf:"bytes,9,rep,name=shared_check,json=sharedCheck,proto3" json:"shared_check,omitempty"`
+	RebootWindow  string   `protobuf:"bytes,10,opt,name=reboot_window,json=rebootWindow,proto3" json:"reboot_window,omitempty"` // reboot_limit.window, as remote_window below, or empty for any time; to show, too
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -476,6 +477,13 @@ func (x *AgentConfig) GetSharedCheck() []string {
 		return x.SharedCheck
 	}
 	return nil
+}
+
+func (x *AgentConfig) GetRebootWindow() string {
+	if x != nil {
+		return x.RebootWindow
+	}
+	return ""
 }
 
 // One of the agent's jobs, as far as the server's schedules need it.
@@ -1462,6 +1470,7 @@ type Blocked struct {
 	Run           string                 `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
 	Why           string                 `protobuf:"bytes,2,opt,name=why,proto3" json:"why,omitempty"`
 	SinceMs       int64                  `protobuf:"varint,3,opt,name=since_ms,json=sinceMs,proto3" json:"since_ms,omitempty"`
+	Step          string                 `protobuf:"bytes,4,opt,name=step,proto3" json:"step,omitempty"` // that failed, or empty if none did; an older agent doesn't say it
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1515,6 +1524,13 @@ func (x *Blocked) GetSinceMs() int64 {
 		return x.SinceMs
 	}
 	return 0
+}
+
+func (x *Blocked) GetStep() string {
+	if x != nil {
+		return x.Step
+	}
+	return ""
 }
 
 // The reboot that a step of a run asked for, and that hasn't happened.
@@ -1794,7 +1810,7 @@ const file_upkeep_v1_upkeep_proto_rawDesc = "" +
 	"\aboot_id\x18\x02 \x01(\tR\x06bootId\x12\x18\n" +
 	"\aversion\x18\x03 \x01(\tR\aversion\x12\x19\n" +
 	"\blast_seq\x18\x04 \x01(\x04R\alastSeq\x12.\n" +
-	"\x06config\x18\x05 \x01(\v2\x16.upkeep.v1.AgentConfigR\x06config\"\x9b\x02\n" +
+	"\x06config\x18\x05 \x01(\v2\x16.upkeep.v1.AgentConfigR\x06config\"\xc0\x02\n" +
 	"\vAgentConfig\x12\x14\n" +
 	"\x05group\x18\x01 \x01(\tR\x05group\x12\x18\n" +
 	"\amembers\x18\x02 \x03(\tR\amembers\x12&\n" +
@@ -1805,7 +1821,9 @@ const file_upkeep_v1_upkeep_proto_rawDesc = "" +
 	"\x04file\x18\a \x01(\tR\x04file\x12\x1d\n" +
 	"\n" +
 	"peer_check\x18\b \x03(\tR\tpeerCheck\x12!\n" +
-	"\fshared_check\x18\t \x03(\tR\vsharedCheck\"\xe7\x01\n" +
+	"\fshared_check\x18\t \x03(\tR\vsharedCheck\x12#\n" +
+	"\rreboot_window\x18\n" +
+	" \x01(\tR\frebootWindow\"\xe7\x01\n" +
 	"\aJobInfo\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06remote\x18\x02 \x01(\bR\x06remote\x12\x14\n" +
@@ -1879,11 +1897,12 @@ const file_upkeep_v1_upkeep_proto_rawDesc = "" +
 	"\x06reboot\x18\x03 \x01(\v2\x18.upkeep.v1.PendingRebootR\x06reboot\x12+\n" +
 	"\x05lease\x18\x04 \x01(\v2\x15.upkeep.v1.LeaseStateR\x05lease\x12,\n" +
 	"\x12rebooting_since_ms\x18\x05 \x01(\x03R\x10rebootingSinceMs\x129\n" +
-	"\fcertificates\x18\x06 \x03(\v2\x15.upkeep.v1.CertExpiryR\fcertificates\"H\n" +
+	"\fcertificates\x18\x06 \x03(\v2\x15.upkeep.v1.CertExpiryR\fcertificates\"\\\n" +
 	"\aBlocked\x12\x10\n" +
 	"\x03run\x18\x01 \x01(\tR\x03run\x12\x10\n" +
 	"\x03why\x18\x02 \x01(\tR\x03why\x12\x19\n" +
-	"\bsince_ms\x18\x03 \x01(\x03R\asinceMs\"P\n" +
+	"\bsince_ms\x18\x03 \x01(\x03R\asinceMs\x12\x12\n" +
+	"\x04step\x18\x04 \x01(\tR\x04step\"P\n" +
 	"\rPendingReboot\x12\x10\n" +
 	"\x03run\x18\x01 \x01(\tR\x03run\x12\x12\n" +
 	"\x04step\x18\x02 \x01(\tR\x04step\x12\x19\n" +

@@ -264,8 +264,12 @@ func TestOutputOfOneAgentInADay(t *testing.T) {
 		if used, _ := o.used(); used != int64(proto.Size(a)+proto.Size(b)+2*rowBytes) {
 			t.Errorf("store %d: two messages of %d and %d bytes took %d of the day", i, proto.Size(a), proto.Size(b), used)
 		}
-		big := strings.Repeat("x", 1<<20)
-		first := []*upkeepv1.RunMsg{event(1000, "started", ""), line(1000, 1, big), line(1000, 1, "a"+big), line(1000, 1, "short"), line(1000, 1, "")}
+		for used, n := int64(0), uint64(1); dayBytes-used > 28<<10; n++ { // until one line of the longest still fits, and not two
+			o.send("patch-8", n, line(1000, 1, strings.Repeat("x", 8<<10)))
+			used, _ = o.used()
+		}
+		big := strings.Repeat("x", maxLineText)
+		first := []*upkeepv1.RunMsg{event(1000, "started", ""), line(1000, 1, big), line(1000, 1, "a"+big[1:]), line(1000, 1, "short"), line(1000, 1, "")}
 		if n := o.send("patch-1", 1, first...); n != 5 {
 			t.Fatalf("store %d: acknowledged %d", i, n)
 		}

@@ -60,6 +60,7 @@ message AgentConfig {
   string file = 7;
   repeated string peer_check = 8;
   repeated string shared_check = 9;
+  string reboot_window = 10; // reboot_limit.window, as remote_window below, or empty for any time; to show, too
 }
 
 // One of the agent's jobs, as far as the server's schedules need it.
@@ -196,6 +197,7 @@ message Blocked {
   string run = 1;
   string why = 2;
   int64 since_ms = 3;
+  string step = 4; // that failed, or empty if none did; an older agent doesn't say it
 }
 
 // The reboot that a step of a run asked for, and that hasn't happened.

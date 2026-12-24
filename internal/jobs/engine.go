@@ -115,6 +115,8 @@ type Block struct {
 	// The name of the run's closing check, empty if it had none. Only that check unblocks the agent. nil if an older
 	// version of the agent wrote this, or if both agent.json and the run's own file were lost, and then nobody knows.
 	Closing *string `json:"closing,omitempty"`
+	// The step that failed, or empty if none did, as when the machine lost the lease between two.
+	Step string `json:"step,omitempty"`
 }
 
 const agentFormat = 1
@@ -252,7 +254,7 @@ func (e *Engine) recall() error {
 		case r.Unblocks != nil && r.Result != "" && !r.unblocked():
 			e.agent.block(current{*r.Unblocks, r.closing()}, "agent.json is gone, and "+id.Title()+" didn't unblock it: "+r.Why, r.Ended)
 		case r.Result == Blocked:
-			e.agent.block(current{id, r.closing()}, r.Why, r.Ended)
+			e.agent.blockedBy(r)
 		case r.Result != "":
 		case e.agent.Current == nil:
 			e.agent.Current = &current{id, r.closing()}
@@ -272,8 +274,17 @@ func (e *Engine) recall() error {
 // block notes that a run has blocked the agent. If one of the same job has already, that one stays: the same closing
 // check has to pass.
 func (a *agentState) block(by current, why string, since time.Time) {
-	if !slices.ContainsFunc(a.Blocked, func(b Block) bool { return b.Run.Job == by.Job }) {
-		a.Blocked = append(a.Blocked, Block{Run: by.RunID, Why: why, Since: since, Closing: by.Closing})
+	a.add(Block{Run: by.RunID, Why: why, Since: since, Closing: by.Closing})
+}
+
+// blockedBy notes a run that ended as blocked, in the same way.
+func (a *agentState) blockedBy(r *Run) {
+	a.add(Block{Run: r.ID, Why: r.Why, Since: r.Ended, Closing: r.closing(), Step: r.failedAt()})
+}
+
+func (a *agentState) add(by Block) {
+	if !slices.ContainsFunc(a.Blocked, func(b Block) bool { return b.Run.Job == by.Run.Job }) {
+		a.Blocked = append(a.Blocked, by)
 	}
 }
 
@@ -1043,7 +1054,7 @@ func (e *Engine) over(ctx context.Context, r *Run) {
 		a.Current, e.telling = nil, r.ID
 		a.needsReboot(r, e.bootID)
 		if r.Result == Blocked {
-			a.block(current{r.ID, r.closing()}, r.Why, r.Ended)
+			a.blockedBy(r)
 		}
 	}) {
 		e.succeeded(r)
