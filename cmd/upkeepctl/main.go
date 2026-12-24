@@ -68,8 +68,9 @@ Where the server is, and how upkeepctl knows it:
                       CA's too, says which certificates were revoked
   UPKEEP_TOKEN_FILE   an API token, in a file only you can read (default: your sign-in, or else ~/.config/upkeep/token)
 
-run exits 0 when the run succeeded, had nothing to do, or waits for a reboot, and 1 otherwise. Any command exits 1 when it
-fails, and 2 when it was called wrongly.
+run and watch exit 0 when the run succeeded, had nothing to do, or waits for a reboot, and 1 otherwise; run --detach and
+abort, 0 once the agent was asked. Any command exits 1 when it fails, and 2 when it was called wrongly, or has no server,
+token or CA that it can use.
 `
 
 func main() { os.Exit(runWith(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
