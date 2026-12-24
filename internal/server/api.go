@@ -259,6 +259,7 @@ func (s *Server) ServePeople(ctx context.Context, l net.Listener) error {
 	mux.HandleFunc("GET /api/v1/agents/{agent}/runs/{run}/facts", s.allow("viewer", s.apiRunFacts))
 	mux.HandleFunc("GET /api/v1/activity", s.allow("viewer", s.apiActivity))
 	mux.HandleFunc("GET /api/v1/server", s.allow("viewer", s.apiServer))
+	mux.HandleFunc("GET /api/v1/time", s.allow("viewer", s.apiTime))
 	mux.HandleFunc("GET /api/v1/agents/{agent}/runs", s.allow("viewer", s.apiRuns))
 	mux.HandleFunc("GET /api/v1/agents/{agent}/runs/{run}", s.allow("viewer", s.apiOneRun))
 	mux.HandleFunc("POST /api/v1/agents/{agent}/jobs/{job}/run", s.allow("operator", s.apiRun))
@@ -559,9 +560,7 @@ type given struct {
 
 // read reads the request into body, of which g is a part, and answers if it isn't as it has to be.
 func (g *given) read(w http.ResponseWriter, r *http.Request, body any, form string) bool {
-	d := json.NewDecoder(io.LimitReader(r.Body, apiBody))
-	d.DisallowUnknownFields()
-	if err := d.Decode(body); err != nil {
+	if err := oneObject(r.Body, apiBody, body); err != nil {
 		fail(w, http.StatusBadRequest, "the body isn't "+form+": "+err.Error())
 		return false
 	}
@@ -573,18 +572,34 @@ func (g *given) read(w http.ResponseWriter, r *http.Request, body any, form stri
 	return true
 }
 
+// clockText is a time in a request, by the server's clock, which may be left out. An empty one is refused: it is a script whose variable is
+// empty, which meant a time, and not now or without an end.
+type clockText string
+
+func (t *clockText) UnmarshalJSON(data []byte) error {
+	var s string
+	if err := json.Unmarshal(data, &s); err != nil {
+		return err
+	}
+	if s == "" {
+		return errors.New("a time in it is empty: leave it out if you mean none")
+	}
+	*t = clockText(s)
+	return nil
+}
+
 // reasonUntil is the reason in a request, and the end that it gives, or 0 for none.
 func (s *Server) reasonUntil(w http.ResponseWriter, r *http.Request) (why string, until int64, ok bool) {
 	var body struct {
 		given
-		Until string `json:"until"`
+		Until clockText `json:"until"`
 	}
 	if !body.read(w, r, &body, `{"reason": "...", "until": "2026-12-30 08:00"}, where until may be left out`) {
 		return "", 0, false
 	}
 	if body.Until != "" {
 		var err error
-		if until, err = s.sched.ahead(body.Until); err != nil {
+		if until, err = s.sched.ahead(string(body.Until)); err != nil {
 			fail(w, http.StatusBadRequest, "until: "+err.Error())
 			return "", 0, false
 		}

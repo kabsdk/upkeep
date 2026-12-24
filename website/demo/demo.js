@@ -984,7 +984,8 @@ function left(failed, was, sc) {
 const otherTimes = (was, sc) => was.at !== sc.at || was.window !== sc.window || daysOf(was) !== daysOf(sc);
 // What a change does, also to a start that somebody had a schedule skip and that it doesn't have any more.
 const changed = (old, list) => [...changes(old, list), ...list.filter((sc) => { const was = old.find((s) => s.name === sc.name); return was && otherTimes(was, sc) && unskips(stateOf(sc.name), sc); })
-  .map((sc) => { const x = stateOf(sc.name).skipped; return `changed ${sc.name}: skips no start any more, as it has none on ${when(x.start)} now, which ${x.by} had it skip`; })];
+  .map((sc) => { const x = stateOf(sc.name).skipped; return `changed ${sc.name}: skips no start any more, as it has none on ${when(x.start)} now, which ${x.by} had it skip`; }),
+  ...old.filter((was) => stateOf(was.name).once).flatMap((was) => { const { start, by } = stateOf(was.name).once, sc = list.find((s) => s.name === was.name), text = `doesn't make the run on ${when(start)}, which ${by} had asked for`; return !sc ? [`removed ${was.name}: ${text}`] : sc.job !== was.job ? [`changed ${was.name}: ${text}, as its job is another one now`] : []; })];
 function save(by, reason, given) {
   const { problems, list } = checked(given), old = doc.schedules, what = problems.length ? [] : changed(old, list);
   if (!what.length) return { what, problems };
@@ -996,6 +997,7 @@ function save(by, reason, given) {
       st.next = nextStart(sc, now());
       if (unskips(st, sc)) st.skipped = undefined;
     }
+    if (was && was.job !== sc.job) st.once = undefined;
     const still = was && st.blocked && left(st.blocked.failed, was, sc).still;
     if (st.blocked) st.blocked = still ? { ...st.blocked, failed: still } : null;
   }
@@ -1047,6 +1049,7 @@ function trial(given, name) {
   return { what, schedule: sc, next, unblocks: (was && blocked && left(blocked.failed, was, sc).why) || undefined, usually: usually || undefined, at_most: at_most || undefined, warnings: [...all.filter((w) => w.of === name).map((w) => w.text),
     ...agentsOf(sc).filter(held).map((a) => `${a.name} is ${held(a)}, and is skipped until ${!a.quarantined && a.paused.until ? when(a.paused.until) : "somebody ends that"}`),
     ...(unskips(st, sc) ? [`${skipped.by} had it skip the start on ${when(skipped.start)}, which it doesn't have any more, so it skips none`] : []),
+    ...(was && st.once && was.job !== sc.job ? [`${st.once.by} asked for a run on ${when(st.once.start)}, of the job as it was: that isn't made then`] : was && st.once && was.targets.join() !== sc.targets.join() ? [`${st.once.by} asked for a run on ${when(st.once.start)}: that runs on these agents then too`] : []),
     ...(sc.window && last >= open(sc) ? ["going by past runs, it can last longer than the window, and the last agents may not get their turn"] : [])] };
 }
 const held = (a) => (a.quarantined ? "quarantined, by " + a.quarantined.by : a.paused ? "paused, by " + a.paused.by : "");
@@ -1060,10 +1063,10 @@ function nextStart(sc, after) {
   }
 }
 // A pause is for the starts before its end, whenever they are looked at. A schedule may skip one start, and have one that a person asked for at
-// a time of their own, which a pause or a failure stops that they didn't know of: knew has what they did.
+// a time of their own, which a pause or a failure stops that came later: since has whether one did.
 const covers = (p, t) => !!p && (!p.until || t < p.until), skips = (st, t) => st.skipped?.start === t;
 const unskips = (st, sc) => st.skipped?.start > now() && nextStart(sc, st.skipped.start - 1) !== st.skipped.start;
-const stopsOnce = ({ once: o, knew, paused: p, blocked: b }) => (!o ? undefined : p && p.at !== knew.paused && covers(p, o.start) ? "paused" : b?.failed.some((f) => !knew.failed.includes(f.agent + " " + f.run)) ? "blocked" : undefined);
+const stopsOnce = ({ once, since, blocked }) => (!once ? undefined : since.paused ? "paused" : since.failed && blocked ? "blocked" : undefined);
 // The first start from then on that isn't skipped, and the next one that it makes as things are now.
 const firstOf = (sc, from) => { const t = nextStart(sc, from - 1); return skips(stateOf(sc.name), t) ? nextStart(sc, t) : t; };
 const will = (sc) => { const st = stateOf(sc.name), { paused: p, next } = st; return p?.until && covers(p, next) ? firstOf(sc, p.until) : skips(st, next) ? nextStart(sc, next) : next; };
@@ -1102,12 +1105,12 @@ function due() {
     ends(st, "had paused the schedule until now", { schedule: sc.name });
     if (!(st.once?.start <= now())) continue;
     const { once } = st, why = stopsOnce(st), on = GOING[sc.name]?.run.n;
-    const off = why ? `it was ${why} after that` : now() - once.start > MIN ? LATE : on ? `its run #${on} still went on` : "";
+    const off = why ? `the schedule was ${why} after ${once.by} had asked for it` : now() - once.start > MIN ? LATE : on ? `its run #${on} still went on` : "";
     st.once = undefined;
     if (!off) begin(sc, undefined, once.by, once.reason, once.at);
     else {
-      st.missed = { start: once.start, why: off };
-      didnt(sc, once.start, `didn't start, as ${once.by} had asked: ${off}`);
+      st.missed = { start: once.start, why: off, by: once.by };
+      didnt(sc, once.start, `didn't make the run that ${once.by} had asked for: ${off}`);
     }
   }
 }
@@ -1198,6 +1201,7 @@ function finish({ run }) {
 function block(run, failure) {
   const st = stateOf(run.schedule);
   if (doc.schedules.find((sc) => sc.name === run.schedule)?.job !== run.settings.job) return; // removed, or another one now
+  if (st.once) st.since.failed = true;
   if (!st.blocked) {
     st.blocked = { at: now(), run: run.n, failed: [] };
     note({ kind: "alert", text: "blocked: " + failure.why, agent: failure.agent, run: failure.run, schedule: run.schedule, n: run.n });
@@ -1215,7 +1219,9 @@ function succeeded(r) {
 
 const untilT = (until) => (until ? " until " + when(until) : "");
 function pause(name, by, reason, until) {
-  stateOf(name).paused = { at: now(), by, reason, until };
+  const st = stateOf(name);
+  st.paused = { at: now(), by, reason, until };
+  if (st.once) st.since.paused = covers(st.paused, st.once.start);
   note({ kind: "person", text: "paused the schedule" + untilT(until), by, reason, schedule: name });
   wait();
 }
@@ -1575,6 +1581,7 @@ const ANSWERS = {
     const sc = schedule(name), agents = agentsOf(sc).map((a) => ({ agent: a.name, group: called(a.group)?.name, ...turnNow(a, sc.job) })), notes = empty(sc);
     return { time_zone: zone, at: now(), job: sc.job, at_once: sc.at_once, runs: agents.filter((t) => t.turn === "runs").length, going: GOING[name]?.run.n, off: ((st) => (st.paused ? "paused" : st.blocked ? "blocked" : undefined))(stateOf(name)), outside: outside(sc), days: sc.days, window: sc.window, notes: notes.length ? notes : undefined, agents };
   },
+  "/time": (q) => ({ time_zone: zone, at: meant("at", q.get("at") || "") }),
   "/schedules/{name}/first": (q, name) => { const from = meant("from", q.get("from") || ""); return { time_zone: zone, from, first: firstOf(schedule(name), from) }; },
   "/schedules/{name}/runs": (q, name) => {
     const before = q.get("before");
@@ -1608,7 +1615,12 @@ function schedule(name) {
   return sc;
 }
 const already = (word, x) => conflict(`${x.by} ${word} it already, on ${when(x.at)}${untilT(x.until)}: ${x.reason}${word === "paused" ? "; resume it first to change that" : ""}`);
-const untilOf = (body) => (body.until ? meant("until", body.until) : undefined);
+// A time that is there and empty isn't one that was left out.
+const timeOf = (body, field, like) => {
+  if (field in body && !body[field]) throw no(400, `the body isn't {"reason": "...", "${field}": "${like}"}, where ${field} may be left out: a time in it is empty: leave it out if you mean none`);
+  return body[field] ? meant(field, body[field]) : undefined;
+};
+const untilOf = (body) => timeOf(body, "until", "2026-12-30 08:00");
 // hold pauses an agent or quarantines it, or ends that.
 const hold = (word, begin, text) => (body, name) => {
   const a = known(name), reason = reasonOf(body), until = begin && word === "paused" ? untilOf(body) : undefined;
@@ -1661,6 +1673,7 @@ const DOES = {
     const reason = reasonOf(body), st = stateOf(schedule(name).name);
     if (!st.paused) throw conflict(st.blocked ? `it isn't paused; it is blocked by the failure on ${failedOn(st)}, which resume --anyway ends` : "it isn't paused");
     st.paused = undefined;
+    if (st.once) st.since.paused = false;
     note({ kind: "person", text: "resumed the schedule", by: YOU, reason, schedule: name });
     return { paused: false };
   }],
@@ -1671,11 +1684,11 @@ const DOES = {
     return { blocked: false };
   }],
   "POST /schedules/{name}/run": ["operator", (body, name) => {
-    const reason = reasonOf(body), start = body.at ? meant("at", body.at) : undefined, sc = schedule(name), st = stateOf(name), said = { by: YOU, reason, schedule: name };
+    const reason = reasonOf(body), start = timeOf(body, "at", "2026-12-30 23:00"), sc = schedule(name), st = stateOf(name), said = { by: YOU, reason, schedule: name };
     if (start) {
-      if (st.once) throw conflict(`${st.once.by} asked for a run of it on ${when(st.once.start)} already: ${st.once.reason}. It takes one at a time; take that back first`);
+      if (st.once) throw conflict(`${st.once.by} asked for a run of it on ${when(st.once.start)} already: ${st.once.reason}. It takes one at a time; undo that first`);
       st.once = { at: now(), by: YOU, reason, start };
-      st.knew = { paused: st.paused?.at, failed: (st.blocked?.failed || []).map((f) => f.agent + " " + f.run) };
+      st.since = { paused: false, failed: false };
       note({ kind: "person", text: "asked for a run of the schedule on " + when(start), ...said });
       wait();
       return [202, { start }];
@@ -1683,10 +1696,10 @@ const DOES = {
     if (GOING[name]) throw conflict(`its run #${GOING[name].run.n} still goes on`);
     return [201, { run: begin(sc, undefined, YOU, reason).n }];
   }],
-  "POST /schedules/{name}/run/cancel": ["operator", withStart((sc, st, start) => {
-    if (st.once?.start !== start) throw conflict(`nobody asked for a run of it on ${when(start)}, or somebody took that back`);
+  "POST /schedules/{name}/run/undo": ["operator", withStart((sc, st, start) => {
+    if (st.once?.start !== start) throw conflict(`nobody asked for a run of it on ${when(start)}, or somebody undid that`);
     st.once = undefined;
-    return "took back the schedule's run on " + when(start);
+    return "undid the schedule's run on " + when(start);
   })],
   "POST /schedules/{name}/skip": ["operator", withStart((sc, st, start, by) => {
     const { skipped: x } = st, next = will(sc);
@@ -1702,7 +1715,7 @@ const DOES = {
     if (start <= now()) throw conflict(when(start) + " has passed");
     if (st.skipped?.start !== start) throw conflict("it doesn't skip its start on " + when(start));
     st.skipped = undefined;
-    return "took back that the schedule skips its start on " + when(start);
+    return "undid the skip of the schedule's start on " + when(start);
   })],
   "POST /schedules/{name}/runs/{n}/stop": ["operator", (body, name, n) => {
     const reason = reasonOf(body), g = going(name, n), { run } = g;

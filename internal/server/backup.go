@@ -393,6 +393,9 @@ func settle(fresh string, did *Restored, was decided, now time.Time) (err error)
 		if s == nil {
 			s = &schedState{}
 		}
+		if s.EndSaid { // it was over
+			s.Paused, s.EndSaid = nil, false
+		}
 		on := ""
 		if s.Blocked == nil {
 			on = cmpOr(before.blockedOn(), s.blockedOn())
@@ -415,14 +418,21 @@ func settle(fresh string, did *Restored, was decided, now time.Time) (err error)
 			s.Paused = &Pause{Action: s.Paused.Action}
 		}
 		asked := []*Chosen{s.Once}
+		undone := s.Skipped != nil && before != nil && (before.Skipped == nil || before.Skipped.Start != s.Skipped.Start)
 		if before != nil {
 			if x := before.Skipped; x != nil && x.Start > now.UnixMilli() && (s.Skipped == nil || s.Skipped.Start != x.Start) {
-				s.Skipped = x
-				ends = append(ends, fmt.Sprintf("Schedule %s still skips its start on %s, as %s had it do after the copy was made.", sc.Name, onClock(x.Start), x.By))
+				s.Skipped, undone = x, false
 			}
 			if s.Once == nil || before.Once == nil || before.Once.Start != s.Once.Start {
 				asked = append(asked, before.Once)
 			}
+		}
+		if x := s.Skipped; x != nil && x.Start > now.UnixMilli() {
+			says := fmt.Sprintf("Schedule %s still skips its start on %s, as %s had it do.", sc.Name, onClock(x.Start), x.By)
+			if undone {
+				says += " Somebody undid that after the copy was made: undo it again, if that is still right."
+			}
+			ends = append(ends, says)
 		}
 		for _, o := range asked {
 			if o != nil {
@@ -444,8 +454,8 @@ func settle(fresh string, did *Restored, was decided, now time.Time) (err error)
 				still = append(still, a+" is still quarantined")
 			}
 		}
-		if o.Paused != nil && h.Paused == nil {
-			h.Paused = o.Paused
+		if p := o.Paused.at(now); p.outlasts(h.Paused.at(now)) {
+			h.Paused, h.EndSaid = p, false
 			still = append(still, a+" is still paused")
 		}
 		if h != has[a] {
@@ -460,7 +470,9 @@ func settle(fresh string, did *Restored, was decided, now time.Time) (err error)
 		if has[a].Quarantined != nil {
 			out = append(out, a)
 		}
-		if has[a].Paused != nil {
+		if p := has[a].Paused.at(now); p != nil && p.Until != 0 {
+			paused = append(paused, a+" until "+onClock(p.Until))
+		} else if p != nil {
 			paused = append(paused, a)
 		}
 	}
@@ -487,7 +499,7 @@ func settle(fresh string, did *Restored, was decided, now time.Time) (err error)
 
 // byPerson is a person's pause of a schedule: an earlier restore's tells of another copy.
 func (st *schedState) byPerson() *Pause {
-	if st == nil || st.Paused == nil || st.Paused.By == RestoredBy {
+	if st == nil || st.Paused == nil || st.EndSaid || st.Paused.By == RestoredBy {
 		return nil
 	}
 	return st.Paused

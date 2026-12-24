@@ -61,7 +61,7 @@ const usage = `Usage:
   upkeepctl schedule now NAME                        what a run of the schedule would do now: on which agents, and why not on others
   upkeepctl schedule run NAME --reason TEXT [--at TIME]
                                                      start a run of the schedule now, or once at that time
-  upkeepctl schedule run NAME --reason TEXT --cancel
+  upkeepctl schedule run NAME --reason TEXT --undo
                                                      don't start the one that somebody asked for with --at
   upkeepctl schedule skip NAME --reason TEXT [--undo]
                                                      skip the schedule's next start; --undo makes it after all
@@ -115,8 +115,7 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	end := fs.Bool("end", false, "end an agent's quarantine")
 	until := fs.String("until", "", "when the pause ends, by the server's clock, such as \"2026-12-30 08:00\"")
 	at := fs.String("at", "", "when to start the run, by the server's clock, such as \"2026-12-30 23:00\"")
-	cancel := fs.Bool("cancel", false, "don't start the run that was asked for with --at")
-	undo := fs.Bool("undo", false, "make the start that was to be skipped")
+	undo := fs.Bool("undo", false, "make the start that was to be skipped, or don't start the run that was asked for with --at")
 	job := fs.String("job", "", "the runs of this job only, or the agents that have it")
 	result := fs.String("result", "", "the runs that ended so, such as failed,blocked")
 	before := fs.String("before", "", "what was before this day, or before what the last part of the list said")
@@ -152,11 +151,11 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case *end && cmd != "agent quarantine", *anyway && cmd != "schedule resume":
 		fmt.Fprintf(stderr, "upkeepctl %s: --end is for agent quarantine, and --anyway for schedule resume\n", cmd)
 		return 2
-	case *until != "" && cmd != "schedule pause" && cmd != "agent pause", *at != "" && cmd != "schedule run", *cancel && cmd != "schedule run", *undo && cmd != "schedule skip":
-		fmt.Fprintf(stderr, "upkeepctl %s: --until is for schedule pause and agent pause, --at and --cancel for schedule run, and --undo for schedule skip\n", cmd)
+	case *until != "" && cmd != "schedule pause" && cmd != "agent pause", *at != "" && cmd != "schedule run", *undo && cmd != "schedule skip" && cmd != "schedule run":
+		fmt.Fprintf(stderr, "upkeepctl %s: --until is for schedule pause and agent pause, --at for schedule run, and --undo for schedule run and schedule skip\n", cmd)
 		return 2
-	case *cancel && *at != "":
-		fmt.Fprintf(stderr, "upkeepctl %s: --at asks for a run, and --cancel takes it back: give one of them\n", cmd)
+	case *undo && *at != "":
+		fmt.Fprintf(stderr, "upkeepctl %s: --at asks for a run, and --undo takes that back: give one of them\n", cmd)
 		return 2
 	case empty != "":
 		fmt.Fprintf(stderr, "upkeepctl %s: --%s is given, and empty\n", cmd, empty)
@@ -215,7 +214,7 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "schedule runs":
 		err = c.schedRuns(pos[0], which, stdout, stderr)
 	case "schedule run":
-		err = c.schedRun(pos[0], *at, *why, *cancel, stdout)
+		err = c.schedRun(pos[0], *at, *why, *undo, stdout)
 	case "schedule skip":
 		err = c.schedSkip(pos[0], *why, *undo, stdout)
 	case "schedule pause":
@@ -696,12 +695,12 @@ func since(ms int64) string {
 	return " since " + stamp(ms)
 }
 
-// untilT is " until" a pause's end, or nothing for one without.
+// untilT is " until" a pause's end, or nothing for one without. It names the zone, as whoever gave the end went by the server's clock.
 func untilT(ms int64) string {
 	if ms == 0 {
 		return ""
 	}
-	return " until " + stamp(ms)
+	return " until " + time.UnixMilli(ms).Local().Format("2006-01-02 15:04 MST")
 }
 
 // placeText is what the last part of a list says as more: a time in Unix milliseconds, and what stood there. 17.2.2026 isn't one: only

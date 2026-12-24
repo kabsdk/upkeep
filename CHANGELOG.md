@@ -79,10 +79,10 @@ Between the first step and the last, nothing alerts about a machine that is bloc
   the last agents may not get their turn before the window closes. `upkeepctl schedules coming` and `/schedules/coming` say the same.
 - **A pause can have an end,** of a schedule and of an agent. Without one, somebody still has to resume it, and the dialog suggests none. A start from before the end isn't made up.
   Nor is a start in any pause said to be missed any more, as somebody meant it so.
-- **One start of a schedule can be skipped,** and taken back until its time.
-- **A schedule can run once at a time that you choose,** as *Run now* would then. That is asked for with a reason and can be taken back. It isn't made if somebody pauses the schedule or a failure blocks it after that.
+- **One start of a schedule can be skipped,** which can be undone until its time.
+- **A schedule can run once at a time that you choose,** as *Run now* would then. That is asked for with a reason and can be undone. It isn't made if somebody pauses the schedule over that time or its job fails after that, and a change of its job drops it.
 - All three are on a schedule's page, in *Coming up*, in `upkeepctl` as `schedule pause NAME --until TIME`, `schedule skip NAME` and `schedule run NAME --at TIME`, and in the API: `until` in `/pause`, `at` in `/run`,
-  `/skip`, `/skip/undo`, `/run/cancel` and `/schedules/{name}/first`. In `/schedules` and `/agents`, `next` is after such an end now, and past a skipped start. The server of 0.1.0 refuses all of it, and doesn't start with a
+  `/skip`, `/skip/undo`, `/run/undo`, `/schedules/{name}/first` and `/time`. In `/schedules` and `/agents`, `next` is after such an end now, and past a skipped start. In `/agents` it can also be the run that somebody asked for, which `/schedules` has as `once`. The server of 0.1.0 refuses all of it, and doesn't start with a
   database that has one of these: to go back to it, put a copy from before the upgrade back.
 - **A schedule can be duplicated:** the editor for a new one opens with all but the name.
 - **Agents are found by more of their facts:** `updates.pending>0`, also `>=`, `<`, `<=` and `!=`, `kernel.running=5.14*`, and `!updates.pending` for those that don't report it. What is found says which run

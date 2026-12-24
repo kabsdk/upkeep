@@ -66,7 +66,11 @@ func (c *client) schedules(stdout io.Writer) error {
 					strings.Join(why, "; "), sc.Job, strings.Join(agents, ", ")))
 			}
 			if m := st.Missed; m != nil && m.Start > st.LastStart {
-				now = append(now, fmt.Sprintf("didn't start at %s: %s", on(m.Start), m.Why))
+				if m.By != "" {
+					now = append(now, fmt.Sprintf("didn't make the run on %s that %s had asked for: %s", on(m.Start), m.By, m.Why))
+				} else {
+					now = append(now, fmt.Sprintf("didn't start at %s: %s", on(m.Start), m.Why))
+				}
 			}
 			if x := st.Skipped; x != nil {
 				now = append(now, fmt.Sprintf("%s skipped, by %s: %s", on(x.Start), x.By, x.Reason))
@@ -74,7 +78,7 @@ func (c *client) schedules(stdout io.Writer) error {
 			if o := st.Once; o != nil {
 				once := fmt.Sprintf("runs once on %s, for %s: %s", on(o.Start), o.By, o.Reason)
 				if st.OnceOff != "" {
-					once = fmt.Sprintf("doesn't run on %s, as %s asked, because it was %s after that", on(o.Start), o.By, st.OnceOff)
+					once = fmt.Sprintf("doesn't make the run on %s that %s asked for, as it was %s after that", on(o.Start), o.By, st.OnceOff)
 				}
 				now = append(now, once)
 			}
@@ -446,10 +450,10 @@ func (c *client) of(name string) (server.ScheduleStatus, func(int64) string, err
 }
 
 // schedRun starts a run of a schedule now, or has the server start it once at a time, or not do that after all.
-func (c *client) schedRun(name, at, why string, cancel bool, stdout io.Writer) error {
+func (c *client) schedRun(name, at, why string, undo bool, stdout io.Writer) error {
 	path := "/api/v1/schedules/" + url.PathEscape(name) + "/run"
 	switch {
-	case cancel:
+	case undo:
 		st, on, err := c.of(name)
 		if err != nil {
 			return err
@@ -457,15 +461,15 @@ func (c *client) schedRun(name, at, why string, cancel bool, stdout io.Writer) e
 		if st.Once == nil {
 			return fmt.Errorf("nobody has asked for a run of schedule %s at a time of their own", name)
 		}
-		if err := c.postWith(path+"/cancel", why, map[string]any{"start": st.Once.Start}, nil); err != nil {
+		if err := c.postWith(path+"/undo", why, map[string]any{"start": st.Once.Start}, nil); err != nil {
 			return err
 		}
-		fmt.Fprintf(stdout, "schedule %s doesn't start on %s, as %s had asked\n", name, on(st.Once.Start), st.Once.By)
+		fmt.Fprintf(stdout, "schedule %s doesn't make the run on %s any more that %s had asked for\n", name, on(st.Once.Start), st.Once.By)
 	case at != "":
 		if err := olderFor("--at", c.postWith(path, why, map[string]any{"at": at}, nil)); err != nil {
 			return err
 		}
-		fmt.Fprintf(stdout, "schedule %s starts once at %s, by the server's clock, whatever its days and window are; --cancel takes that back\n", name, at)
+		fmt.Fprintf(stdout, "schedule %s starts once at %s, by the server's clock, whatever its days and window are; --undo takes that back\n", name, at)
 	default:
 		var r struct{ Run int64 }
 		if err := c.post(path, why, &r); err != nil {
@@ -505,21 +509,36 @@ func (c *client) schedSkip(name, why string, undo bool, stdout io.Writer) error 
 	return nil
 }
 
+// notMade is what schedule pause says of a run that somebody asked for, if the pause keeps that from being made.
+func notMade(st server.ScheduleStatus, on func(int64) string) string {
+	if st.Once == nil || st.OnceOff != "paused" {
+		return ""
+	}
+	return fmt.Sprintf("; the run on %s that %s asked for isn't made", on(st.Once.Start), st.Once.By)
+}
+
 func (c *client) schedPause(name, until, why string, stdout io.Writer) error {
 	path := "/api/v1/schedules/" + url.PathEscape(name) + "/pause"
 	if until == "" {
 		if err := c.post(path, why, nil); err != nil {
 			return err
 		}
-		fmt.Fprintf(stdout, "paused schedule %s; a run that goes on finishes\n", name)
+		not := ""
+		if st, on, err := c.of(name); err == nil {
+			not = notMade(st, on)
+		}
+		fmt.Fprintf(stdout, "paused schedule %s; a run that goes on finishes%s\n", name, not)
 		return nil
 	}
 	if err := olderFor("--until", c.postWith(path, why, map[string]any{"until": until}, nil)); err != nil {
 		return err
 	}
 	then := ""
-	if st, on, err := c.of(name); err == nil && st.Next != 0 && st.Blocked == nil {
-		then = "; it starts next on " + on(st.Next)
+	if st, on, err := c.of(name); err == nil {
+		then = notMade(st, on)
+		if st.Next != 0 && st.Blocked == nil {
+			then += "; by itself it starts next on " + on(st.Next)
+		}
 	}
 	fmt.Fprintf(stdout, "paused schedule %s until %s, by the server's clock; a run that goes on finishes%s\n", name, until, then)
 	return nil

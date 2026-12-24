@@ -20,7 +20,8 @@ import (
 
 // Held is what holds an agent back.
 type Held struct {
-	Paused      *Pause  `json:"paused,omitempty"`
+	Paused      *Pause  `json:"paused,omitempty"`   // also one that is over, as the clock may go back to before its end
+	EndSaid     bool    `json:"end_said,omitempty"` // whether the log and the feed have its end
 	Quarantined *Action `json:"quarantined,omitempty"`
 }
 
@@ -103,19 +104,17 @@ func (s *Server) heldOf(agent string) Held {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	h := s.held[agent]
-	if h.Paused.over(now) { // also before endPauses has written that down
-		h.Paused = nil
-	}
+	h.Paused = h.Paused.at(now)
 	return h
 }
 
-// endPauses ends the agents' pauses that have come to their end, and says when the next one does. Once written down, one has ended also
-// if the clock goes back.
+// endPauses says of the agents' pauses that have come to their end that they have, once, and when the next one does.
 func (s *Server) endPauses(now time.Time) (next time.Time) {
 	s.mu.Lock()
 	var over []string
 	for a, h := range s.held {
 		switch {
+		case h.EndSaid:
 		case h.Paused.over(now):
 			over = append(over, a)
 		case h.Paused != nil && h.Paused.Until != 0:
@@ -127,14 +126,14 @@ func (s *Server) endPauses(now time.Time) (next time.Time) {
 	for _, a := range over {
 		var p *Pause
 		err := s.hold(a, func(h *Held) error {
-			if !h.Paused.over(now) {
+			if h.EndSaid || !h.Paused.over(now) {
 				return errConflict // somebody was faster
 			}
-			p, h.Paused = h.Paused, nil
+			p, h.EndSaid = h.Paused, true
 			return nil
 		})
 		if err != nil {
-			continue // it counts as ended all the same, and is written down with the next look
+			continue // it is over all the same, and the next look says so
 		}
 		s.log.Info(fmt.Sprintf("%s: its pause ended, as %s had said until when", a, p.By), "agent", a, "by", p.By, "reason", p.Reason)
 		s.note(Entry{At: p.Until, Kind: actPerson, Text: "had paused the agent until now", By: p.By, Reason: p.Reason, Agent: a})
@@ -180,7 +179,9 @@ func (s *Server) saveHeld() {
 	agents := slices.Sorted(maps.Keys(s.unsaved))
 	s.mu.Unlock()
 	for _, a := range agents {
-		h := s.heldOf(a)
+		s.mu.Lock()
+		h := s.held[a]
+		s.mu.Unlock()
 		if err := s.store.SaveHeld(a, h); err != nil {
 			continue
 		}
@@ -285,9 +286,9 @@ func (s *Server) apiHold(quarantine, begin bool) handler {
 			case quarantine:
 				h.Quarantined = map[bool]*Action{true: &by}[begin]
 			case begin:
-				h.Paused = &Pause{Action: by, Until: until}
+				h.Paused, h.EndSaid = &Pause{Action: by, Until: until}, false
 			default:
-				h.Paused = nil
+				h.Paused, h.EndSaid = nil, false
 			}
 			return nil
 		})

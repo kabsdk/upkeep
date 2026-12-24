@@ -52,7 +52,11 @@ func TestPauseSkipAndRunAt(t *testing.T) {
 	}{
 		{"schedule pause n", next, 0, `schedules/n/pause {"reason":"x"}`, "paused schedule n; a run that goes on finishes\n"},
 		{"schedule pause n --until 2000-01-01_09:00", next, 0, `schedules/n/pause {"reason":"x","until":"2000-01-01 09:00"}`,
-			"paused schedule n until 2000-01-01 09:00, by the server's clock; a run that goes on finishes; it starts next on Sun 2000-01-02 03:00\n"},
+			"paused schedule n until 2000-01-01 09:00, by the server's clock; a run that goes on finishes; by itself it starts next on Sun 2000-01-02 03:00\n"},
+		{"schedule pause n", next + "," + once + `,"once_off":"paused"`, 0, `schedules/n/pause {"reason":"x"}`, "paused schedule n; a run that goes on finishes; the run on Sun 2000-01-02 00:00 that bob asked for isn't made\n"},
+		{"schedule pause n --until 2000-01-02_09:00", next + "," + once + `,"once_off":"paused"`, 0, `schedules/n/pause {"reason":"x","until":"2000-01-02 09:00"}`,
+			"a run that goes on finishes; the run on Sun 2000-01-02 00:00 that bob asked for isn't made; by itself it starts next on Sun 2000-01-02 03:00\n"},
+		{"schedule pause n", next + "," + once, 0, `schedules/n/pause {"reason":"x"}`, "paused schedule n; a run that goes on finishes\n"},
 		{"schedule pause n --until 2000-01-01_09:00", next + `,"blocked":{"at":1}`, 0, `schedules/n/pause {"reason":"x","until":"2000-01-01 09:00"}`,
 			"paused schedule n until 2000-01-01 09:00, by the server's clock; a run that goes on finishes\n"},
 		{"agent pause a.example.com --until 2000-01-01_09:00", next, 0, `agents/a.example.com/pause {"reason":"x","until":"2000-01-01 09:00"}`,
@@ -63,23 +67,24 @@ func TestPauseSkipAndRunAt(t *testing.T) {
 		{"schedule skip m", next, 1, "", "upkeepctl: there is no schedule m\n"},
 		{"schedule run n", next, 0, `schedules/n/run {"reason":"x"}`, "schedule n #5 started; upkeepctl schedule runs n shows it\n"},
 		{"schedule run n --at 2000-01-02_00:00", next, 0, `schedules/n/run {"at":"2000-01-02 00:00","reason":"x"}`,
-			"schedule n starts once at 2000-01-02 00:00, by the server's clock, whatever its days and window are; --cancel takes that back\n"},
-		{"schedule run n --cancel", once, 0, `schedules/n/run/cancel {"reason":"x","start":946767600000}`, "schedule n doesn't start on Sun 2000-01-02 00:00, as bob had asked\n"},
-		{"schedule run n --cancel", next, 1, "", "upkeepctl: nobody has asked for a run of schedule n at a time of their own\n"},
+			"schedule n starts once at 2000-01-02 00:00, by the server's clock, whatever its days and window are; --undo takes that back\n"},
+		{"schedule run n --undo", once, 0, `schedules/n/run/undo {"reason":"x","start":946767600000}`, "schedule n doesn't make the run on Sun 2000-01-02 00:00 any more that bob had asked for\n"},
+		{"schedule run n --undo", next, 1, "", "upkeepctl: nobody has asked for a run of schedule n at a time of their own\n"},
 		{"schedule run n --at=", next, 2, "", "upkeepctl schedule run: --at is given, and empty\n"},
 		{"schedule pause n --until=", next, 2, "", "upkeepctl schedule pause: --until is given, and empty\n"},
-		{"schedule run n --at 2000-01-02_00:00 --cancel", next, 2, "", "upkeepctl schedule run: --at asks for a run, and --cancel takes it back: give one of them\n"},
+		{"schedule run n --at 2000-01-02_00:00 --undo", next, 2, "", "upkeepctl schedule run: --at asks for a run, and --undo takes that back: give one of them\n"},
 		{"agent quarantine a.example.com --until 2000-01-01_09:00", next, 2, "", "upkeepctl agent quarantine: --until is for schedule pause and agent pause"},
 		{"schedule resume n --undo", next, 2, "", "upkeepctl schedule resume: --until is for"},
 		{"schedule pause n --at 2000-01-01_09:00", next, 2, "", "upkeepctl schedule pause: --until is for"},
-		{"schedule skip n --cancel", next, 2, "", "upkeepctl schedule skip: --until is for"},
 		{"older: schedule pause n --until 2000-01-01_09:00", next, 1, "", "upkeepctl: the Upkeep server is older than this upkeepctl and doesn't know --until: update the server\n"},
 		{"older: agent pause a.example.com --until 2000-01-01_09:00", next, 1, "", "upkeepctl: the Upkeep server is older than this upkeepctl and doesn't know --until: update the server\n"},
 		{"older: schedule run n --at 2000-01-01_09:00", next, 1, "", "upkeepctl: the Upkeep server is older than this upkeepctl and doesn't know --at: update the server\n"},
 		{"older: schedule skip n", next, 1, "", "upkeepctl: the Upkeep server is older than this upkeepctl and doesn't know schedule skip: update the server\n"},
 		{"schedules", next + "," + skipped + "," + once, 0, "", "Sat 2000-01-01 03:00 skipped, by ann: a release; runs once on Sun 2000-01-02 00:00, for bob: new disks; next Sat 2000-01-01 03:00\n"},
 		{"schedules", next + `,"paused":{"at":1,"by":"ann","reason":"a release","until":946713600000}`, 0, "", "paused by ann until Sat 2000-01-01 09:00: a release; next Sat 2000-01-01 03:00\n"},
-		{"schedules", once + `,"once_off":"blocked"`, 0, "", "doesn't run on Sun 2000-01-02 00:00, as bob asked, because it was blocked after that\n"},
+		{"schedules", once + `,"once_off":"blocked"`, 0, "", "doesn't make the run on Sun 2000-01-02 00:00 that bob asked for, as it was blocked after that\n"},
+		{"schedules", next + `,"missed":{"start":946767600000,"why":"its run #4 still went on","by":"bob"}`, 0, "", "didn't make the run on Sun 2000-01-02 00:00 that bob had asked for: its run #4 still went on; next"},
+		{"schedules", next + `,"missed":{"start":946767600000,"why":"it is blocked"}`, 0, "", "didn't start at Sun 2000-01-02 00:00: it is blocked; next"},
 		{"schedules", next + `,"paused":{"at":1,"by":"ann","reason":"a release"}`, 0, "", "paused by ann: a release\n"},
 	} {
 		args := strings.Fields(c.args)
@@ -115,10 +120,10 @@ func TestShowsPauseSkipAndRunAt(t *testing.T) {
 	t.Setenv("UPKEEP_SERVER", srv.URL)
 	t.Setenv("UPKEEP_CA", filepath.Join(dir, "ca.pem"))
 	t.Setenv("UPKEEP_TOKEN_FILE", filepath.Join(dir, "token"))
-	at := time.UnixMilli(946692000000).Local().Format(time.DateTime)
+	at, end := time.UnixMilli(946692000000).Local().Format(time.DateTime), time.UnixMilli(946692000000).Local().Format("2006-01-02 15:04 MST")
 	for _, c := range []struct{ args, answer, want string }{
 		{"agents", `{"agents":[{"name":"a.example.com","status":"paused","connected":true,"paused":{"at":946692000000,"by":"ann","reason":"a disk","until":946692000000}}]}`,
-			fmt.Sprintf("%-40s paused by ann since %s until %s: a disk\n", "a.example.com", at, at)},
+			fmt.Sprintf("%-40s paused by ann since %s until %s: a disk\n", "a.example.com", at, end)},
 		{"schedule runs n", `{"time_zone":"UTC","runs":[{"n":4,"started":946692000000,"asked":946688400000,"by":"ann","reason":"new disks","result":"succeeded"}]}`,
 			"#4     2000-01-01 02:00:00  succeeded  by ann, asked for on 2000-01-01 01:00: new disks\n"},
 		{"schedules coming", `{"time_zone":"UTC","days":7,"starts":[{"schedule":"n","job":"patch","at":946692000000,"agents":2,"off":"skipped"},` +

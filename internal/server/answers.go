@@ -111,6 +111,10 @@ type (
 		Runs     []*SchedRun `json:"runs"`
 		More     string      `json:"more,omitempty"` // as RunsAnswer's
 	}
+	TimeAnswer struct {
+		TimeZone string `json:"time_zone"`
+		At       int64  `json:"at"` // Unix milliseconds of the time that was asked about
+	}
 	SchedRunAnswer struct {
 		TimeZone string    `json:"time_zone"`
 		Run      *SchedRun `json:"run"`

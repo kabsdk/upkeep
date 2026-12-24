@@ -200,7 +200,7 @@ func (s *Server) apiNow(w http.ResponseWriter, r *http.Request, _ caller) {
 	}
 	off := ""
 	if st := s.sched.states[name]; st != nil {
-		off = offOf(st.Paused, st.Blocked)
+		off = offOf(st.Paused.at(s.now()), st.Blocked)
 	}
 	s.sched.mu.Unlock()
 	if err != nil {

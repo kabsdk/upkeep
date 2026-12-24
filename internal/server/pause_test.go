@@ -67,8 +67,14 @@ func backupIn(window string) Schedule {
 	return Schedule{Name: "n", Job: "backup", Targets: []string{"c.example.com"}, Window: window}
 }
 
-func failedOnC(run string) *Block {
-	return &Block{At: 1, Run: 1, Failed: []Failure{{Agent: "c.example.com", Run: run, Why: "x"}}}
+// fails is a failure of the schedule's job on c, in the agent's run, which has no name if the agent didn't answer.
+func (w *schedWorld) fails(name, run string) {
+	w.t.Helper()
+	w.s.mu.Lock()
+	defer w.s.mu.Unlock()
+	sc, err := w.s.schedule(name)
+	w.must(err)
+	w.s.block(&SchedRun{Schedule: name, N: 1, Settings: sc}, Failure{Agent: "c.example.com", Run: run, Why: "x"})
 }
 
 func (w *schedWorld) restart() {
@@ -77,6 +83,12 @@ func (w *schedWorld) restart() {
 	synctest.Wait()
 	*w = *newSched(w.t, w.f, w.st)
 	synctest.Wait()
+}
+
+func (f *fakeFleet) holds(held map[string]Held) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.held = held
 }
 
 // must is for what has to go well.
@@ -133,14 +145,15 @@ func TestPauseWithAnEnd(t *testing.T) {
 	}
 }
 
-// Once a pause has ended, it stays so when the clock goes back, and a block stays when a pause ends.
+// The end of a pause is said once. If the clock goes back to before it, the pause is there again, as nothing may start before its end. A block
+// stays when a pause ends.
 func TestPauseEndsOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var skew atomic.Int64
 		w := newClockSched(t, newFleet(), NewMemoryStore(), time.Now().UTC(), &skew)
 		w.put("kabs", backupIn("05:00-06:00"))
-		w.s.state("n").Blocked = &Block{At: 1, Failed: []Failure{{Agent: "c.example.com", Why: "x"}}}
-		w.f.held = map[string]Held{"a.example.com": {Paused: &Pause{Until: clockOn(t, "2000-01-01 03:10") + 10_000}}}
+		w.fails("n", "backup-7")
+		w.f.holds(map[string]Held{"a.example.com": {Paused: &Pause{Until: clockOn(t, "2000-01-01 03:10") + 10_000}}})
 		time.Sleep(10 * time.Second) // so that the server doesn't look at the clock just then anyway
 		if err := w.s.pause("n", true, clockOn(t, "2000-01-01 03:00"), "ann", "new disks"); err != nil {
 			t.Fatal(err)
@@ -152,18 +165,23 @@ func TestPauseEndsOnce(t *testing.T) {
 		w.sleepTo("2000-01-01 03:10")
 		time.Sleep(10 * time.Second)
 		synctest.Wait()
-		if w.f.held["a.example.com"].Paused != nil {
-			t.Error("the agent's pause hasn't ended")
+		if w.f.heldOf("a.example.com").Paused != nil {
+			t.Error("nobody said that the agent's pause has ended")
 		}
 		skew.Store(-int64(2 * time.Hour))
 		time.Sleep(time.Minute)
 		synctest.Wait()
-		if st := w.status("n"); st.Paused != nil {
-			t.Error("it is paused again")
+		if st := w.status("n"); st.Paused == nil {
+			t.Error("before its end by the clock it isn't paused")
 		}
 		w.stop()
-		if w = newClockSched(t, w.f, w.st, w.s.now(), new(atomic.Int64)); w.status("n").Paused != nil {
-			t.Error("it is paused again after a restart")
+		if w = newClockSched(t, w.f, w.st, w.s.now(), new(atomic.Int64)); w.status("n").Paused == nil {
+			t.Error("nor after a restart")
+		}
+		time.Sleep(3 * time.Hour)
+		synctest.Wait()
+		if n := strings.Count(w.said(), "had paused the schedule until now"); n != 1 || w.status("n").Paused != nil {
+			t.Errorf("its end is said %d times, paused %+v", n, w.status("n").Paused)
 		}
 	})
 }
@@ -245,12 +263,12 @@ func TestSkipAndTheRest(t *testing.T) {
 		}
 		must(w.s.pause("n", false, 0, "ann", "x"))
 		must(w.s.pause("n", true, clockOn(t, "2000-01-02 12:00"), "ann", "x")) // its next one is after the end
-		w.f.held = map[string]Held{"c.example.com": {Paused: &Pause{Action: Action{By: "ann"}, Until: clockOn(t, "2000-01-01 02:30")}}}
+		w.f.holds(map[string]Held{"c.example.com": {Paused: &Pause{Action: Action{By: "ann"}, Until: clockOn(t, "2000-01-01 02:30")}}})
 		if got := w.s.try([]Schedule{backupIn("02:00-04:00")}, "n"); len(got.Warnings) != 1 || got.Warnings[0] != "c.example.com is paused, by ann, and is skipped until 2000-01-01 02:30" ||
 			got.Next[0] != clockOn(t, "2000-01-03 02:00") {
 			t.Errorf("%q, next %d", got.Warnings, got.Next)
 		}
-		w.f.held = nil
+		w.f.holds(nil)
 		must(w.s.skip("n", clockOn(t, "2000-01-03 02:00"), "ann", "x"))
 		w.is("n", 0, "2000-01-04 02:00")
 		must(w.s.pause("n", false, 0, "ann", "x"))
@@ -284,7 +302,7 @@ func TestRunAtAChosenTime(t *testing.T) {
 	}{
 		"nothing in the way": {},
 		"paused before":      {before: func(w *schedWorld) error { return w.s.pause("n", true, 0, "ann", "x") }},
-		"blocked before":     {before: func(w *schedWorld) error { w.s.state("n").Blocked = failedOnC("backup-7"); return nil }},
+		"blocked before":     {before: func(w *schedWorld) error { w.fails("n", "backup-7"); return nil }},
 		"the schedule has other times": {after: func(w *schedWorld) error {
 			sc := backupIn("02:00-05:00")
 			sc.Days = []string{"mon", "tue"}
@@ -298,8 +316,8 @@ func TestRunAtAChosenTime(t *testing.T) {
 			return nil
 		}},
 		"paused after, until before it": {after: func(w *schedWorld) error { return w.s.pause("n", true, clockOn(w.t, "2000-01-01 22:00"), "bob", "x") }},
-		"paused after":                  {after: func(w *schedWorld) error { return w.s.pause("n", true, 0, "bob", "x") }, why: "it was paused after that"},
-		"blocked after":                 {after: func(w *schedWorld) error { w.s.state("n").Blocked = failedOnC("backup-7"); return nil }, why: "it was blocked after that"},
+		"paused after":                  {after: func(w *schedWorld) error { return w.s.pause("n", true, 0, "bob", "x") }, why: "the schedule was paused after ann had asked for it"},
+		"blocked after":                 {after: func(w *schedWorld) error { w.fails("n", "backup-7"); return nil }, why: "the schedule was blocked after ann had asked for it"},
 		"a run goes on":                 {after: func(w *schedWorld) error { time.Sleep(time.Hour); _, err := w.s.runNow("n", "bob", "x"); return err }, why: "its run #1 still went on"},
 		"the server was down": {after: func(w *schedWorld) error {
 			w.stop()
@@ -334,7 +352,7 @@ func TestRunAtAChosenTime(t *testing.T) {
 				}
 				synctest.Wait()
 				runs := w.status("n").Runs
-				if off := w.status("n").OnceOff; strings.HasPrefix(x.why, "it was") != (off != "") || !strings.Contains(x.why, off) {
+				if off := w.status("n").OnceOff; strings.HasPrefix(x.why, "the schedule was") != (off != "") || !strings.Contains(x.why, off) {
 					t.Errorf("before it, it is off as %q, and then %q", off, x.why)
 				}
 				if time.Now().UnixMilli() < clockOn(t, at) {
@@ -349,10 +367,12 @@ func TestRunAtAChosenTime(t *testing.T) {
 					t.Error("it is still to come")
 				}
 				if x.why != "" {
-					if st.Runs != runs || st.Missed == nil || st.Missed.Why != x.why || !strings.Contains(w.said(), "23:00  didn't start, as ann had asked: "+x.why) {
+					if st.Runs != runs || st.Missed == nil || st.Missed.Why != x.why || st.Missed.By != "ann" || !strings.Contains(w.said(), "23:00  didn't make the run that ann had asked for: "+x.why) {
 						t.Errorf("%d runs, missed %+v:\n%s", st.Runs, st.Missed, w.said())
 					}
-					if all, err := w.st.Entries(t.Context(), EntryQuery{Kinds: []string{actAlert}, Limit: 10}); err != nil || len(all) != 1 || all[0].At != clockOn(t, at) {
+					all, err := w.st.Entries(t.Context(), EntryQuery{Kinds: []string{actAlert}, Limit: 10})
+					all = slices.DeleteFunc(all, func(e Entry) bool { return strings.HasPrefix(e.Text, "blocked: ") })
+					if err != nil || len(all) != 1 || all[0].At != clockOn(t, at) {
 						t.Errorf("alerts: %+v, %v", all, err)
 					}
 					return
@@ -542,8 +562,8 @@ func TestPauseSkipAndRunOnTheAPI(t *testing.T) {
 		t.Error(got)
 	}
 	post("/schedules/n/resume", `{"reason":"x"}`, 200, "")
-	post("/schedules/n/run/cancel", fmt.Sprintf(`{"reason":"x","start":%d}`, ms("2027-01-15 22:00")), 409, "nobody asked for a run of it on 2027-01-15 22:00, or somebody took that back")
-	post("/schedules/n/run/cancel", fmt.Sprintf(`{"reason":"x","start":%d}`, ms("2027-01-15 23:00")), 200, "")
+	post("/schedules/n/run/undo", fmt.Sprintf(`{"reason":"x","start":%d}`, ms("2027-01-15 22:00")), 409, "nobody asked for a run of it on 2027-01-15 22:00, or somebody undid that")
+	post("/schedules/n/run/undo", fmt.Sprintf(`{"reason":"x","start":%d}`, ms("2027-01-15 23:00")), 200, "")
 	post("/schedules/n/skip/undo", fmt.Sprintf(`{"reason":"x","start":%d}`, ms("2027-01-15 02:00")), 200, "")
 	coming("n Fri 02:00", "m Fri 02:30, with n of 02:00", "n Sat 02:00", "m Sat 02:00, ci, with n of 02:00")
 
@@ -570,11 +590,12 @@ func TestPauseSkipAndRunOnTheAPI(t *testing.T) {
 		t.Errorf("after its end: %+v", a.Paused)
 	}
 	pp.srv.endPauses(pp.clock())
-	if held, _ := pp.srv.store.Held(); held["b.example.com"].Paused != nil || held["b.example.com"].Quarantined == nil {
+	pp.srv.endPauses(pp.clock())
+	if held, _ := pp.srv.store.Held(); !held["b.example.com"].EndSaid || held["b.example.com"].Quarantined == nil {
 		t.Errorf("kept: %+v", held)
 	}
 	pp.wait(-2 * time.Hour)
-	if a := agent(); a.Paused != nil || a.Quarantined == nil {
+	if a := agent(); a.Paused == nil || a.Quarantined == nil { // it is before its end again
 		t.Errorf("with the clock set back: %+v, %+v", a.Paused, a.Quarantined)
 	}
 	all, _ := pp.srv.store.Entries(t.Context(), EntryQuery{Agent: "b.example.com", Limit: 10})
@@ -641,6 +662,7 @@ func TestRestoreStartsNothingByAnEnd(t *testing.T) {
 		}
 		copied := copyMade(t, dir)
 		w.must(w.s.unplan("m", clockOn(t, "2000-01-02 01:00"), "eve", "x"))
+		w.must(w.s.unskip("m", clockOn(t, "2000-01-01 12:00"), "eve", "x"))
 		w.must(w.s.plan("m", clockOn(t, "2000-01-02 03:00"), "eve", "x")) // the copy lacks what comes from here on
 		w.must(w.s.skip("n", clockOn(t, "2000-01-02 02:00"), "eve", "x"))
 		w.stop()
@@ -653,7 +675,8 @@ func TestRestoreStartsNothingByAnEnd(t *testing.T) {
 		for _, want := range []string{"Schedule n was paused until " + onClock(clockOn(t, "2000-01-02 01:00")) + ". Now it stays paused until somebody resumes it.",
 			"bob had asked for a run of schedule m on " + onClock(clockOn(t, "2000-01-02 01:00")) + ". It isn't made: ask for it again if it is still to come.",
 			"eve had asked for a run of schedule m on " + onClock(clockOn(t, "2000-01-02 03:00")) + ". It isn't made: ask for it again if it is still to come.",
-			"Schedule n still skips its start on " + onClock(clockOn(t, "2000-01-02 02:00")) + ", as eve had it do after the copy was made."} {
+			"Schedule n still skips its start on " + onClock(clockOn(t, "2000-01-02 02:00")) + ", as eve had it do.",
+			"Schedule m still skips its start on " + onClock(clockOn(t, "2000-01-01 12:00")) + ", as bob had it do. Somebody undid that after the copy was made: undo it again, if that is still right."} {
 			if !strings.Contains(strings.Join(did.Said, "\n"), want) {
 				t.Errorf("the restore doesn't say %q:\n%s", want, strings.Join(did.Said, "\n"))
 			}
@@ -697,7 +720,7 @@ func TestNotMadeAfterARestart(t *testing.T) {
 			w.must(w.s.pause("n", false, 0, "bob", "x"))
 		},
 		"blocked, and then a chosen run is missed": func(w *schedWorld) {
-			w.s.state("n").Blocked = failedOnC("backup-7")
+			w.fails("n", "backup-7")
 			w.sleepTo("2000-01-01 02:40")
 			w.must(w.s.plan("n", clockOn(w.t, "2000-01-01 02:50"), "ann", "x"))
 			w.must(w.s.pause("n", true, 0, "bob", "x"))
@@ -743,9 +766,9 @@ func TestWhatCountsAsMissed(t *testing.T) {
 		}},
 		"skipped, while it is blocked": {do: func(w *schedWorld, _ *atomic.Int64) {
 			w.must(w.s.skip("n", clockOn(w.t, "2000-01-01 02:00"), "ann", "x"))
-			w.s.state("n").Blocked = failedOnC("backup-7")
+			w.fails("n", "backup-7")
 			w.sleepTo("2000-01-01 07:00")
-		}},
+		}, alerts: []string{"2000-01-01 00:00 blocked: x"}},
 		"skipped, and the clock jumps over it and the next": {do: func(w *schedWorld, skew *atomic.Int64) {
 			w.must(w.s.skip("n", clockOn(w.t, "2000-01-01 02:00"), "ann", "x"))
 			skew.Store(int64(30 * time.Hour))
@@ -758,9 +781,9 @@ func TestWhatCountsAsMissed(t *testing.T) {
 			*w = *newSched(w.t, w.f, w.st)
 		}, missed: "2000-01-01 02:00", alerts: []string{"2000-01-01 02:00 didn't start: the server was down or busy then, or its clock was set forward"}},
 		"blocked": {do: func(w *schedWorld, _ *atomic.Int64) {
-			w.s.state("n").Blocked = failedOnC("backup-7")
+			w.fails("n", "backup-7")
 			w.sleepTo("2000-01-01 07:00")
-		}, missed: "2000-01-01 02:00"},
+		}, missed: "2000-01-01 02:00", alerts: []string{"2000-01-01 00:00 blocked: x"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -785,13 +808,13 @@ func TestWhatCountsAsMissed(t *testing.T) {
 // noRoom can't write a run down while full is set.
 type noRoom struct {
 	Store
-	full  bool
-	tried int
+	full  atomic.Bool
+	tried atomic.Int64
 }
 
 func (f *noRoom) BeginRun(st *schedState, r *SchedRun) error {
-	if f.full {
-		f.tried++
+	if f.full.Load() {
+		f.tried.Add(1)
 		return errors.New("the disk is full")
 	}
 	return f.Store.BeginRun(st, r)
@@ -807,13 +830,13 @@ func TestChosenRunOnAFullDisk(t *testing.T) {
 			w.put("kabs", backupIn("02:00-04:00"))
 			w.must(w.s.plan("n", clockOn(t, "2000-01-01 01:00"), "ann", "x"))
 			w.sleepTo("2000-01-01 00:59")
-			f.full = true
+			f.full.Store(true)
 			time.Sleep(90 * time.Second) // half a minute after its time
 			synctest.Wait()
-			if n := strings.Count(w.logs.String(), "schedule n doesn't start yet: its run can't be written down: the disk is full"); f.tried < 3 || f.tried > 4 || n != 1 || w.status("n").Once == nil {
-				t.Errorf("tried %d times, said %d times", f.tried, n)
+			if n := strings.Count(w.logs.String(), "schedule n doesn't start yet: its run can't be written down: the disk is full"); f.tried.Load() < 3 || f.tried.Load() > 4 || n != 1 || w.status("n").Once == nil {
+				t.Errorf("tried %d times, said %d times", f.tried.Load(), n)
 			}
-			f.full = !room
+			f.full.Store(!room)
 			time.Sleep(time.Minute)
 			synctest.Wait()
 			if st := w.status("n"); room && (st.Runs != 1 || st.Missed != nil) || !room && (st.Runs != 0 || st.Missed == nil || st.Missed.Why != "its run can't be written down: the disk is full") || st.Once != nil {
@@ -830,7 +853,7 @@ func TestWhatStopsAChosenRun(t *testing.T) {
 		var skew atomic.Int64
 		w := newClockSched(t, newFleet(), NewMemoryStore(), time.Now().UTC(), &skew)
 		w.put("kabs", backupIn("20:00-21:00"))
-		w.s.state("n").Blocked = failedOnC("backup-7")
+		w.fails("n", "backup-7")
 		w.sleepTo("2000-01-01 10:00")
 		w.must(w.s.pause("n", true, 0, "bob", "x"))
 		w.must(w.s.plan("n", clockOn(t, "2000-01-01 11:00"), "ann", "x"))
@@ -848,9 +871,17 @@ func TestWhatStopsAChosenRun(t *testing.T) {
 		off("paused")
 		w.must(w.s.pause("n", false, 0, "bob", "x"))
 		off("")
-		w.s.mu.Lock()
-		w.s.block(&SchedRun{Schedule: "n", N: 3, Settings: backupIn("20:00-21:00")}, Failure{Agent: "a.example.com", Run: "backup-1", Why: "x"})
-		w.s.mu.Unlock()
+		w.fails("n", "backup-8") // on the agent that had failed before
+		off("blocked")
+		w.must(w.s.resumeAnyway("n", "bob", "x"))
+		off("")
+		w.fails("n", "")
+		off("blocked")
+		w.must(w.s.unplan("n", clockOn(t, "2000-01-01 11:00"), "ann", "x"))
+		w.must(w.s.plan("n", clockOn(t, "2000-01-01 11:00"), "ann", "x"))
+		off("")
+		w.must(w.s.resumeAnyway("n", "bob", "x"))
+		w.fails("n", "") // the same again: it didn't answer
 		off("blocked")
 		if st, err := json.Marshal(w.status("n").Once); err != nil || strings.Contains(string(st), "failed") {
 			t.Errorf("%s, %v", st, err)
@@ -929,5 +960,260 @@ func TestComingChosenRuns(t *testing.T) {
 	all := answerOf[ComingAnswer](pp, "/schedules/coming").Starts
 	if len(all) != 15 || all[0].By != "" || len(all[0].Overlaps) != 0 || all[1].By != "ann" || all[1].At != all[0].At || len(all[1].Overlaps) != 1 || all[1].Overlaps[0].Schedule != "n" {
 		t.Errorf("%d: %+v", len(all), all[:2])
+	}
+}
+
+// A clock that is ahead for a moment brings no pause to an end for good: what would start before its end by the right clock doesn't.
+func TestPauseAndAClockThatWasAhead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var skew atomic.Int64
+		w := newClockSched(t, newFleet(), NewMemoryStore(), time.Now().UTC(), &skew)
+		w.put("kabs", backupIn("02:00-04:00"))
+		w.must(w.s.pause("n", true, clockOn(t, "2000-01-01 12:00"), "ann", "new disks"))
+		skew.Store(int64(12 * time.Hour))
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if st := w.status("n"); st.Paused != nil {
+			t.Errorf("by its clock it is over: %+v", st.Paused)
+		}
+		skew.Store(0)
+		time.Sleep(time.Minute)
+		if st := w.is("n", 0, "2000-01-02 02:00"); st.Paused == nil || st.Paused.By != "ann" {
+			t.Errorf("paused: %+v", st.Paused)
+		}
+		w.sleepTo("2000-01-02 01:00")
+		w.is("n", 0, "2000-01-02 02:00")
+		w.sleepTo("2000-01-02 02:00")
+		w.is("n", 1, "2000-01-03 02:00")
+		if st := w.s.state("n"); st.Paused != nil || st.EndSaid {
+			t.Errorf("it keeps the pause for longer than it has to: %+v", st.Paused)
+		}
+	})
+}
+
+// After the clock was weeks ahead for a moment, the server still makes the starts of a day on which it starts again, and says which it missed.
+func TestStartsAfterAClockThatWasAhead(t *testing.T) {
+	for _, x := range []struct {
+		back   string
+		runs   int64
+		missed string
+	}{{"2000-01-02 02:06", 1, ""}, {"2000-01-02 06:46", 0, "2000-01-02 02:00"}} {
+		synctest.Test(t, func(t *testing.T) {
+			var skew atomic.Int64
+			f, st := newFleet(), NewMemoryStore()
+			w := newClockSched(t, f, st, time.Now().UTC(), &skew)
+			w.put("kabs", backupIn("02:00-04:00"))
+			w.must(w.s.pause("n", true, clockOn(t, "2000-01-01 12:00"), "ann", "x"))
+			skew.Store(int64(40 * 24 * time.Hour))
+			time.Sleep(time.Minute)
+			skew.Store(0)
+			time.Sleep(time.Minute)
+			w.sleepTo("2000-01-01 13:00")
+			w.must(w.st.SaveState("n", &schedState{Since: clockOn(t, "2000-02-10 02:00")})) // also if it stopped before it had seen that
+			w.stop()
+			w.sleepTo(x.back)
+			w = newClockSched(t, f, st, w.s.now(), new(atomic.Int64))
+			synctest.Wait()
+			got, missed := w.status("n"), ""
+			if got.Missed != nil {
+				missed = w.s.when(got.Missed.Start)
+			}
+			if got.Runs != x.runs || missed != x.missed {
+				t.Errorf("back at %s: %d runs, missed %q", x.back, got.Runs, missed)
+			}
+		})
+	}
+}
+
+// What the server dealt with while its clock was ahead doesn't count for the days until then once that is right again.
+func TestSinceComesBackWithTheClock(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var skew atomic.Int64
+		w := newClockSched(t, newFleet(), NewMemoryStore(), time.Now().UTC(), &skew)
+		w.put("kabs", backupIn("02:00-04:00"))
+		w.must(w.s.pause("n", true, 0, "ann", "x"))
+		skew.Store(int64(40 * 24 * time.Hour))
+		time.Sleep(time.Minute)
+		skew.Store(0)
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		w.s.mu.Lock()
+		defer w.s.mu.Unlock()
+		if since := w.s.state("n").Since; since > w.s.now().UnixMilli() || since == 0 {
+			t.Errorf("since %s", w.s.when(since))
+		}
+	})
+}
+
+// A run that somebody asked for is of the job as it was then: with another job it isn't made, nor when the schedule is removed, and the change says
+// so. With other agents it is, and whoever makes that change is told.
+func TestAChangeAndAChosenRun(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newSched(t, newFleet(), NewMemoryStore())
+		w.put("kabs", backupIn("02:00-04:00"))
+		at := clockOn(t, "2000-01-01 10:00")
+		w.must(w.s.plan("n", at, "ann", "one more backup"))
+		other, elsewhere := backupIn("02:00-04:00"), backupIn("02:00-04:00")
+		other.Job = "patch"
+		elsewhere.Targets = []string{"d.example.com"}
+		for _, x := range []struct {
+			to      []Schedule
+			warns   string
+			what    string
+			remains bool
+		}{
+			{[]Schedule{elsewhere}, "ann asked for a run on 2000-01-01 10:00: that runs on these agents then too", "", true},
+			{[]Schedule{backupIn("03:00-05:00")}, "", "", true},
+			{[]Schedule{other}, "ann asked for a run on 2000-01-01 10:00, of the job as it was: that isn't made then", "changed n: doesn't make the run on 2000-01-01 10:00, which ann had asked for, as its job is another one now", false},
+			{nil, "", "removed n: doesn't make the run on 2000-01-01 10:00, which ann had asked for", false},
+		} {
+			w.put("kabs", backupIn("02:00-04:00"))
+			if w.status("n").Once == nil {
+				w.must(w.s.plan("n", at, "ann", "one more backup"))
+			}
+			warns := ""
+			for _, s := range w.s.try(x.to, "n").Warnings {
+				if strings.Contains(s, "asked for a run") {
+					warns += s
+				}
+			}
+			doc, _ := w.s.status()
+			_, what, _, err := w.s.put(doc.Revision, x.to, "bob", "x")
+			w.must(err)
+			said := slices.DeleteFunc(slices.Clone(what), func(s string) bool { return !strings.Contains(s, "make the run") })
+			if warns != x.warns || strings.Join(said, "; ") != x.what {
+				t.Errorf("%+v: warns %q, what %q", x.to, warns, what)
+			}
+			if is := w.s.state("n").Once != nil; is != x.remains {
+				t.Errorf("%+v: the run is still to come: %t", x.to, is)
+			}
+		}
+	})
+}
+
+// A start that somebody had the schedule skip is still skipped when the server's time zone changes: the one at that time by its clock.
+func TestSkipInAnotherZone(t *testing.T) {
+	for _, x := range []struct {
+		zone, window, next, alert string
+	}{
+		{"Europe/Copenhagen", "05:00-06:00", "2000-01-02 05:00", ""},
+		{"America/New_York", "05:00-06:00", "2000-01-02 05:00", ""},
+		{"UTC", "05:00-06:00", "2000-01-02 05:00", ""},
+	} {
+		t.Run(x.zone, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f, st := newFleet(), NewMemoryStore()
+				w := newSched(t, f, st)
+				w.put("kabs", backupIn(x.window))
+				w.must(w.s.skip("n", clockOn(t, "2000-01-01 05:00"), "ann", "a release"))
+				w.stop()
+				w = newClockSched(t, f, st, time.Now().In(zoneFor(t, x.zone)), new(atomic.Int64))
+				synctest.Wait()
+				for _, day := range []string{"before", "after"} {
+					if got := w.status("n"); w.s.when(got.Next) != x.next || got.Runs != 0 {
+						t.Errorf("%s it: %d runs, next %s", day, got.Runs, w.s.when(got.Next))
+					}
+					time.Sleep(24*time.Hour - time.Duration(time.Now().In(w.s.loc).Hour())*time.Hour)
+				}
+			})
+		})
+	}
+	synctest.Test(t, func(t *testing.T) { // a night in which the clocks go forward there
+		f, st := newFleet(), NewMemoryStore()
+		time.Sleep(time.Until(time.Date(2000, 3, 25, 12, 0, 0, 0, time.UTC)))
+		w := newSched(t, f, st)
+		sc := backupIn("")
+		sc.At = "02:30"
+		w.put("kabs", sc)
+		w.must(w.s.skip("n", clockOn(t, "2000-03-26 02:30"), "ann", "a release"))
+		w.stop()
+		w = newClockSched(t, f, st, time.Now().In(zoneFor(t, "Europe/Copenhagen")), new(atomic.Int64))
+		synctest.Wait()
+		if got := w.status("n"); got.Skipped != nil || !strings.Contains(w.said(), "skips no start any more, as it has none at 2000-03-26 02:30 in the server's new time zone, which ann had it skip") {
+			t.Errorf("%+v:\n%s", got.Skipped, w.said())
+		}
+	})
+}
+
+// A time in a request that is there and says nothing isn't one that was left out: a script's variable may be empty. Nor is what follows the
+// request left unread.
+func TestEmptyTimesAreRefused(t *testing.T) {
+	pp := aheadOf(t, time.Date(2027, 1, 15, 1, 40, 0, 0, time.UTC), 60, "a.example.com")
+	pp.srv.held = map[string]Held{}
+	pp.scheduled(Schedule{Name: "n", Job: "patch", Targets: []string{"a.example.com"}, At: "02:00"})
+	for path, field := range map[string]string{"/schedules/n/run": "at", "/schedules/n/pause": "until", "/agents/a.example.com/pause": "until"} {
+		for body, says := range map[string]string{
+			`{"reason":"x","%s":""}`:                           "a time in it is empty",
+			`{"reason":"x","%s":null}`:                         "a time in it is empty",
+			`{"reason":"x"} {"%s":"2027-01-15 23:00"}`:         "there is more after it",
+			`{"reason":"x","%s":"2027-01-15 23:00"}{}`:         "there is more after it",
+			`{"reason":"x","%s":{"day":"2027-01-15 23:00"}}`:   "cannot unmarshal",
+			`{"reason":"x","%s":"2027-01-15 23:00","more":""}`: "unknown field",
+		} {
+			body = fmt.Sprintf(body, field)
+			if status, said := pp.ask("POST", "/api/v1"+path, body, bearer("op-token-of-at-least-32-characters")); status != 400 || !strings.Contains(said, says) {
+				t.Errorf("%s %s: %d %s", path, body, status, said)
+			}
+		}
+	}
+	pp.srv.sched.mu.Lock()
+	defer pp.srv.sched.mu.Unlock()
+	if st := pp.srv.sched.state("n"); st.Runs != 0 || st.Paused != nil || st.Once != nil || len(pp.srv.held) != 0 {
+		t.Errorf("%+v, held %v", st, pp.srv.held)
+	}
+}
+
+// The time that a person means, before an agent's pause is given it as its end.
+func TestTimeOnTheAPI(t *testing.T) {
+	pp := aheadOf(t, time.Date(2027, 1, 15, 1, 40, 0, 0, time.UTC), 60, "a.example.com")
+	pp.srv.sched.zone = "UTC"
+	if got := answerOf[TimeAnswer](pp, "/time?at=2027-01-16+08:00"); got.At != clockOn(t, "2027-01-16 08:00") || got.TimeZone == "" {
+		t.Errorf("%+v", got)
+	}
+	if resp, body := pp.get("GET", "/api/v1/time?at=2027-01-14+08:00", viewerToken); resp.StatusCode != 400 || !strings.Contains(body, "at: 2027-01-14 08:00 has passed") {
+		t.Errorf("%d %s", resp.StatusCode, body)
+	}
+}
+
+// Of an agent's pause in the copy and one in the database that was here, a restore keeps the one that holds for longer.
+func TestRestoreKeepsTheLongerPause(t *testing.T) {
+	soon, later := &Pause{Action: Action{By: "ann", Reason: "x"}, Until: time.Now().Add(24 * time.Hour).UnixMilli()}, &Pause{Action: Action{By: "bob", Reason: "x"}, Until: time.Now().Add(48 * time.Hour).UnixMilli()}
+	open, over := &Pause{Action: Action{By: "eve", Reason: "x"}}, &Pause{Action: Action{By: "old", Reason: "x"}, Until: 1000}
+	for _, x := range []struct{ copied, here, want *Pause }{
+		{soon, open, open}, {soon, later, later}, {later, soon, later}, {open, later, open}, {nil, soon, soon}, {soon, nil, soon}, {soon, over, soon}, {over, soon, soon}, {nil, over, nil},
+	} {
+		dir := t.TempDir()
+		db, err := OpenStore(filepath.Join(dir, DBFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if x.copied != nil {
+			err = db.SaveHeld("a.example.com", Held{Paused: x.copied, EndSaid: x.copied == over})
+		}
+		copied := copyMade(t, dir)
+		if err = errors.Join(err, db.SaveHeld("a.example.com", Held{Paused: x.here, EndSaid: x.here == over}), db.Close()); err != nil {
+			t.Fatal(err)
+		}
+		did, err := Restore(dir, bytes.NewReader(copied))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if db, err = OpenStore(filepath.Join(dir, DBFile)); err != nil {
+			t.Fatal(err)
+		}
+		held, err := db.Held()
+		if err = errors.Join(err, db.Close()); err != nil {
+			t.Fatal(err)
+		}
+		got, says := held["a.example.com"].Paused.at(time.Now()), "Paused: none."
+		if x.want != nil {
+			says = "Paused: a.example.com."
+			if x.want.Until != 0 {
+				says = "Paused: a.example.com until " + onClock(x.want.Until) + "."
+			}
+		}
+		if (got == nil) != (x.want == nil) || got != nil && *got != *x.want || !strings.Contains(strings.Join(did.Said, "\n"), says) {
+			t.Errorf("of %+v and %+v it keeps %+v, and says\n%s", x.copied, x.here, got, strings.Join(did.Said, "\n"))
+		}
 	}
 }

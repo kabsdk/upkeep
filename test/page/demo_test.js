@@ -116,6 +116,7 @@ test("the demo answers each GET as the server does", async () => {
     await get("/schedules/coming");
     for (const { name } of schedules) {
       await get("/schedules/{name}/now", `/schedules/${name}/now`);
+      await get("/time", `/time?at=${text(d.now() + DAY).replace(" ", "+")}`);
       await get("/schedules/{name}/first", `/schedules/${name}/first?from=${text(d.now() + DAY).replace(" ", "+")}`);
       const { runs } = await get("/schedules/{name}/runs", `/schedules/${name}/runs`);
       most(runs, limits.schedRuns, `/schedules/${name}/runs`);
@@ -460,10 +461,10 @@ test("a pause ends by itself, a start is skipped, and one is made at a time that
   // A run at a chosen time, one at a time, and taken back.
   const f = demo(), F = (name, what, more) => f.does(`/schedules/${name}/${what}`, { reason: "a try", ...more }), t = at(0, 11);
   assert.deepEqual(await F("k3s", "run", { at: text(t) }), [202, { start: t }]);
-  assert.match((await F("k3s", "run", { at: text(t + HOUR) }))[1].error, /^visitor asked for a run of it on \S+ 11:00 already: a try\. It takes one at a time; take that back first$/);
+  assert.match((await F("k3s", "run", { at: text(t + HOUR) }))[1].error, /^visitor asked for a run of it on \S+ 11:00 already: a try\. It takes one at a time; undo that first$/);
   assert.deepEqual([(await f.schedule("k3s")).once.start, (await f.agent("k3s01")).next.find((n) => n.schedule === "k3s").at, (await f.get("/schedules/coming")).starts.find((x) => x.schedule === "k3s").by], [t, t, "visitor"]);
-  assert.match((await F("k3s", "run/cancel", { start: t + HOUR }))[1].error, /^nobody asked for a run of it on \S+ 12:00, or somebody took that back$/);
-  assert.deepEqual([await F("k3s", "run/cancel", { start: t }), (await f.schedule("k3s")).once], [[200, { start: t }], undefined]);
+  assert.match((await F("k3s", "run/undo", { start: t + HOUR }))[1].error, /^nobody asked for a run of it on \S+ 12:00, or somebody undid that$/);
+  assert.deepEqual([await F("k3s", "run/undo", { start: t }), (await f.schedule("k3s")).once], [[200, { start: t }], undefined]);
   await F("k3s", "run", { at: text(t) });
   const n = (await f.schedule("k3s")).runs + 1;
   f.on(t - f.now() + 10 * SEC);
@@ -484,8 +485,8 @@ test("a pause ends by itself, a start is skipped, and one is made at a time that
   assert.deepEqual([(await f.schedule("tools")).once_off, (await f.schedule("lb-ldap")).once_off, (await f.agent("lb01")).next.find((x) => x.schedule === "lb-ldap").at], [undefined, "paused", undefined]);
   assert.equal((await f.get("/schedules/coming")).starts.find((x) => x.schedule === "k3s").overlaps[0].schedule, "k3s");
   f.on(12 * MIN);
-  assert.deepEqual([(await f.schedule("tools")).last_start >= sinceThen, (await f.schedule("lb-ldap")).missed.why, (await f.schedule("k3s")).missed.why], [true, "it was paused after that", `its run #${n} still went on`]);
-  assert.ok((await f.get("/activity?kind=alert")).entries.some((x) => x.text === "didn't start, as visitor had asked: it was paused after that"));
+  assert.deepEqual([(await f.schedule("tools")).last_start >= sinceThen, (await f.schedule("lb-ldap")).missed.why, (await f.schedule("k3s")).missed.why], [true, "the schedule was paused after visitor had asked for it", `its run #${n} still went on`]);
+  assert.ok((await f.get("/activity?kind=alert")).entries.some((x) => x.text === "didn't make the run that visitor had asked for: the schedule was paused after visitor had asked for it"));
 
   // At the time of its own start that one is made, and Coming up says so of the other.
   const h = demo(), its = (await h.schedule("worker")).next;

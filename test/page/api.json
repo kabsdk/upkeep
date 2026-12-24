@@ -520,6 +520,7 @@
      },
      "last_start?": "int",
      "missed?": {
+      "by?": "string",
       "start": "int",
       "why": "string"
      },
@@ -778,6 +779,10 @@
    "time_zone": "string",
    "version": "string"
   },
+  "/time": {
+   "at": "int",
+   "time_zone": "string"
+  },
   "POST /schedules/check": {
    "at_most?": "int",
    "next?": [
@@ -847,6 +852,7 @@
   "GET /schedules/{name}/runs": "viewer",
   "GET /schedules/{name}/runs/{n}": "viewer",
   "GET /server": "viewer",
+  "GET /time": "viewer",
   "POST /agents/{agent}/jobs/{job}/run": "operator",
   "POST /agents/{agent}/pause": "operator",
   "POST /agents/{agent}/quarantine": "admin",
@@ -858,7 +864,7 @@
   "POST /schedules/{name}/resume": "operator",
   "POST /schedules/{name}/resume-anyway": "operator",
   "POST /schedules/{name}/run": "operator",
-  "POST /schedules/{name}/run/cancel": "operator",
+  "POST /schedules/{name}/run/undo": "operator",
   "POST /schedules/{name}/runs/{n}/stop": "operator",
   "POST /schedules/{name}/runs/{n}/stop-waiting": "operator",
   "POST /schedules/{name}/skip": "operator",
