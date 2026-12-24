@@ -186,6 +186,28 @@ test("the demo says what a run would do now, and what is coming up, as the serve
   assert.deepEqual([n7.overlaps[0].schedule, n7.overlaps[0].run, n7.overlaps[0].agents.length, n7.overlaps.length, n7.more_overlaps, n7.overlaps[1].agents.length, n7.overlaps[1].more_agents], ["both", 1, 2, 4, 3, 4, 22]);
 });
 
+// As in TestOldFacts of the server.
+test("a fact of the demo is old once a later run of its job passed without it", async () => {
+  const d = demo(), check = async () => {
+    const { from } = await d.get("/facts"), seen = { old: 0, open: 0 };
+    for (const [a, jobs] of Object.entries(from)) for (const [job, F] of Object.entries(jobs)) {
+      const { runs } = await d.get(`/agents/${a}/runs?job=${job}&each=200`);
+      for (const [key, f] of Object.entries(F)) {
+        const later = runs.filter((r) => r.started > runs.find((x) => x.run === f.run).started), passed = later.some((r) => ["succeeded", "nothing to do", "reboot pending"].includes(r.result) && !r.unblocks);
+        assert.equal(!!f.old, passed, `${a} ${job} ${key}`);
+        seen.old += passed;
+        seen.open += later.length > 0 && !passed;
+      }
+    }
+    return seen;
+  };
+  const { old } = await check();
+  assert.ok(old > 0);
+  await d.run("home01", "patch");
+  d.on(SEC);
+  assert.ok((await check()).open > 0); // a run that goes on has nothing to say of it yet
+});
+
 test("the demo stops where the server does", async () => {
   const d = demo(), { schedules } = await d.get("/schedules"), text = (list, what) => list.filter((x) => x.agent === long("game01")).length + " " + what;
   for (let i = 0; i <= limits.changesLimit; i++) {

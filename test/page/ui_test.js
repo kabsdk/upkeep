@@ -914,6 +914,7 @@ test("the empty search shows what one can look for, and each finds something", a
   assert.match(await pg.innerText("#pal .keys"), /^↑\s*↓\s*to choose, Enter to open, Esc to close$/);
   const all = await tries.allInnerTexts();
   assert.equal(all.length, 5, all.join("\n"));
+  assert.match(all[4], /^updates\.\w+>0\s/); // a number: of another fact it would find nothing
   for (const [i, x] of all.entries()) {
     const typed = x.split("\n")[0].trim();
     if (i % 2) await tries.nth(i).click();
@@ -1379,6 +1380,15 @@ test("agents are found by a fact, with its run and its age, once the facts are t
   await pg.fill("#x-q", "kernel.running=5.14*");
   assert.ok((await rows()).length > 5);
 
+  // The search draws them once they are there, without another key.
+  await pg.locator("#x-q").blur();
+  await pg.keyboard.press("/");
+  await pg.evaluate("[FACTS.of, FACTS.at] = [null, 0]");
+  await pg.fill("#pal-q", "updates.pending>9");
+  await pg.waitForFunction("answer.length");
+  assert.doesNotMatch(await pg.innerText("#pal-r"), /by their facts/i);
+  await pg.evaluate("answer.pop()()");
+  await pg.locator("#pal-r h3", { hasText: /by their facts/i }).waitFor();
   await pg.keyboard.press("Escape"); // the search finds the same, and leads to the list when there are more than it shows
   await pg.locator("#x-q").blur();
   await pg.keyboard.press("/");
@@ -1406,9 +1416,13 @@ test("one fact of a job goes back run by run, and marks where it changed", async
   assert.equal(got.at(-1)[0], "find-updates #1");
   got.forEach(([run, value, marked], i) => assert.equal(marked, i + 1 < got.length && value !== got[i + 1][1], run));
   assert.ok(got.some((r) => r[2]) && got.some((r) => !r[2]));
+  assert.equal(await pg.evaluate("getComputedStyle(document.querySelector('.fct tr.ch')).display"), "table-row");
 
   await go(pg, ldap + "/jobs/find-updates?view=facts&key=updates.security_for"); // it isn't reported without any
   assert.match(await pg.innerText("#x-fs"), /^All facts\s+updates\.security_for/);
+  // One that a run reported before the lease and after: what it left counts, and beside it what was there before.
+  await go(pg, media + "/jobs/patch?view=facts&key=updates.pending");
+  assert.match((await pg.locator(".fct tbody tr", { hasText: "patch #11" }).innerText()).replace(/\s+/g, " "), /^patch #11 .* 0 11 before$/);
   await go(pg, ldap + "/jobs/find-updates?view=facts&key=no.such");
   assert.equal(await pg.innerText(".fct"), "No run has reported it.");
   await pg.done();
@@ -1427,6 +1441,21 @@ test("the facts of an old run say that a later one reported newer ones, and the 
   assert.doesNotMatch(await pg.innerText(".fct"), /Not reported by this run/);
   assert.match(await pg.innerText("#x-fs"), new RegExp(before));
   assert.equal(await click(pg, ".fct p a"), `${at}&run=${last.split("#")[1]}`);
+  // Of one fact, that the job's last run didn't report it. Another job's fact of that name is another one.
+  await go(pg, at + "&key=updates.security_for");
+  assert.match(await pg.innerText("#x-fs"), /updates\.security_for\s+not reported since #\d+$/);
+  await pg.evaluate((a) => { const was = api; api = (path, ...more) => (path === `/agents/${a}/facts` ? was(path, ...more).then((x) => ({ facts: [{ ...x.facts[0], job: "patch", key: "updates.pending", run: "patch-1", old: true }, ...x.facts] })) : was(path, ...more)); }, a);
+  await go(pg, at + "&key=updates.pending");
+  assert.doesNotMatch(await pg.innerText("#x-fs"), /not reported/);
+  await pg.done();
+});
+test("a run's own page says it too when a later run reported newer facts, also if it was open at its output", async () => {
+  const pg = await open(app + "/runs/patch-10"), tab = pg.locator("#x-tb a", { hasText: "Facts" });
+  await tab.click();
+  await pg.locator(".fct, #x-ft, main", { hasText: /patch #1\d reported newer ones/ }).first().waitFor();
+  await go(pg, "#/agents");
+  await go(pg, app + "/runs/patch-10?view=facts");
+  assert.match(await pg.innerText("main"), /patch #1\d reported newer ones, (just now|.+ ago)\./);
   await pg.done();
 });
 test("a run that begins while the one before it is open is its newer one", async () => {

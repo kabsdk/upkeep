@@ -48,7 +48,7 @@ const known = { agents: [a], groups: [], doc: [], status: [], warnings: [] };
 function knows(P, of) {
   const each = (what) => Object.fromEntries(Object.entries(of).map(([a, jobs]) => [a, Object.fromEntries(Object.entries(jobs).map(([j, F]) => [j, Object.fromEntries(Object.entries(F).map(([k, x]) => [k, what([x].flat(), j)]))]))]));
   P.setD({ ...known, agents: Object.keys(of).map((name) => ({ name, status: "online", connected: true })) });
-  Object.assign(P.FACTS, { at: Date.now(), of: each(([v]) => v), from: each(([, n = 77, old], j) => ({ run: `${j}-${n}`, at: Date.now() - 19 * 3600e3, old })) });
+  Object.assign(P.FACTS, { at: Date.now(), of: each(([v]) => v), from: each(([, n = 77, old, hours = 19], j) => ({ run: `${j}-${n}`, at: Date.now() - hours * 3600e3, old })) });
 }
 const flatText = (x) => [x].flat(9).map((x) => x?.text ?? x ?? "").join("");
 
@@ -221,20 +221,21 @@ test("facts are found by a comparison, a wildcard, and what isn't reported", () 
     n1: { "find-updates": { pending: "1", os: "Debian 12" } }, n0: { "find-updates": { pending: "0", kernel: "15.14.0" } }, less: { "find-updates": { pending: "-2.5" } },
     empty: { "find-updates": { pending: "" } }, na: { "find-updates": { pending: "n/a" } }, of6: { "find-updates": { pending: "5 of 6" } },
     two: { "find-updates": { pending: "3" }, patch: { pending: "0" } }, // two jobs report it, each its own
-    old: { "find-updates": { pending: ["7", 60, true], "x.pending": "4" } }, none: {},
+    old: { "find-updates": { pending: ["7", 60, true], "x.pending": "4" } }, none: {}, both: { "find-updates": { gone: ["1", 50, true, 90] }, patch: { gone: ["2", 8, true, 30] }, check: { gone: ["3", 4, true, 60] } },
   });
   const found = (typed) => P.matching(P.words(typed)).map(([x]) => x.name).join(" ");
   for (const [typed, want] of [
     ["pending>0", "n12 n10 n1 two old"], ["pending>=1", "n12 n10 n1 two old"], ["pending>1", "n12 n10 two old"], ["pending<1", "n0 less two"], ["pending<=1", "n1 n0 less two"], ["pending>9.5", "n12 n10"], ["pending<-1", "less"],
     ["pending>=0", "n12 n10 n1 n0 two old"], ["PENDING>10", "n12"], ["pending>abc", ""], ["pending>1x", ""], ["nosuch>0", ""], ["ending>0", ""],
     ["pending>", "n12 n10 n1 n0 less empty na of6 two old"], ["pending!=0", "n12 n10 n1 less empty na of6 two old"], ["pending!=", "n12 n10 n1 n0 less na of6 two old"], ["pending!=1*", "n0 less empty na of6 two old"],
-    ["kernel=5.14*", "n12"], ["kernel=5.1*", "n12 n10"], ["kernel=5*1", "n10"], ["kernel=*14.0*", "n12 n0"], ["kernel=5.14", ""], ["kernel=5x14*", ""], ["kernel=*", "n12 n10 n0"], ["os=alma*", "n12 n10"], ["os=alma*9.5", "n12"], ["os!=alma*", "n1"], ["kernel=5.15.1*1", ""],
-    ["!kernel", "n1 less empty na of6 two old none"], ["!pending", "old none"], ["!nosuch", ""], ["!kernel os=debian", "n1"], ["n1 pending>1", "n12 n10"], ["pending>0 pending<5", "n1 two"],
+    ["kernel=5.14*", "n12"], ["kernel=5.1*", "n12 n10"], ["kernel=5*1", "n10"], ["kernel=*14.0*", "n12 n0"], ["kernel=5.14", ""], ["kernel=5x14*", ""], ["kernel=14*", ""], ["kernel=5*427*14*", ""], ["kernel=5*14*427*", "n12"], ["kernel=*", "n12 n10 n0"], ["os=alma*", "n12 n10"], ["os=alma*9.5", "n12"], ["os!=alma*", "n1"], ["kernel=5.15.1*1", ""], ["pending=4*", ""],
+    ["!kernel", "n1 less empty na of6 two old none both"], ["!pending", "old none both"], ["!nosuch", ""], ["!kernel os=debian", "n1"], ["n1 pending>1", "n12 n10"], ["pending>0 pending<5", "n1 two"],
   ]) assert.equal(found(typed), want, typed);
   const says = (typed, i = 0) => P.matching(P.words(typed))[i][1].map(P.foundS);
   assert.deepEqual(says("pending>=0", 4), ["pending=3 (find-updates #77, 19h ago)", "pending=0 (patch #77, 19h ago)"]);
   assert.deepEqual(says("pending=7"), ["pending=7 (find-updates #60, 19h ago, not reported since)"]);
   assert.deepEqual([...says("!pending"), ...says("!pending", 1)], ["pending not reported since find-updates #60, 19h ago", "pending not reported"]);
+  assert.deepEqual(says("!gone", 11), ["gone not reported since patch #8, 30h ago"]); // of three jobs, the last that did
   for (const typed of ["pending>=0", "pending=7", "!pending"]) for (const [, F] of P.matching(P.words(typed))) for (const f of F) assert.equal(flatText(P.foundH([f])), " " + P.foundS(f));
   const hint = (typed) => flatText(P.noneH(P.words(typed), "None."));
   for (const [typed, want] of [["pending>abc", "None. > compares numbers, and abc isn't one."], ["pending>=99", "None. No pending is at least 99."], ["nosuch<5", "None. No agent reports a fact nosuch."], ["!nosuch", "None. No agent reports a fact nosuch."],
@@ -262,12 +263,12 @@ test("facts of an old run, and what a run didn't report any more", () => {
   const P = page(), now = Date.now(), r = (n, started) => ({ run: `check-${n}`, started, ended: started + 5e3, result: "succeeded" });
   P.setD(known);
   const f = (key, n, at, more) => ({ job: "check", key, value: "v" + n, run: `check-${n}`, step: "s", at, ...more });
-  const latest = [f("pending", 78, now - 3600e3), f("gone", 76, now - 50 * 3600e3, { old: true }), { ...f("other", 9, now), job: "patch", run: "patch-9" }], one = [{ key: "pending", after: { value: "3", step: "s" } }];
+  const latest = [f("pending", 78, now - 3600e3), f("gone", 76, now - 50 * 3600e3, { old: true }), f("summary", 76, now - 50 * 3600e3, { old: true }), { ...f("other", 9, now), job: "patch", run: "patch-9" }], one = [{ key: "pending", after: { value: "3", step: "s" } }];
   const says = (run, over = true) => flatText(P.factsIn(a.name, "check", run, one, latest, over, false));
   assert.match(says(r(77, now - 26 * 3600e3)), /^check #78 reported newer ones, 1h ago\./);
   assert.doesNotMatch(says(r(77, now - 26 * 3600e3)), /Not reported by this run/);
   const is = says(r(78, now - 3601e3));
-  assert.doesNotMatch(is, /newer ones|other/);
+  assert.doesNotMatch(is, /newer ones|other|summary/);
   assert.match(is, /Not reported by this run.*gone.*v76.*check #76, 2 days ago/);
   assert.match(says(r(1, now - 60e3)), /Not reported by this run.*check #76/); // of a machine that was built anew
   assert.doesNotMatch(says(r(1, now - 60e3)), /newer ones/);

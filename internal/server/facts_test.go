@@ -145,6 +145,9 @@ func TestFactRuns(t *testing.T) {
 		add(a, "patch-1", reported(15, "check", "pending=81"))
 		add("b.example.com", "check-1", reported(15, "check", "pending=82"))
 		add(a, "check-9000", reported(16, "check", "other=x"))
+		if some, err := st.FactRuns(t.Context(), a, "check", "pending", place{at: 31}, 3); err != nil || len(some) != 3 || some[2].Run != "check-2" { // one without it is no gap
+			t.Errorf("store %d: of three from %+v, %v", i, some, err)
+		}
 
 		var changed []string
 		seen, _ := walk(t, pp, path, url.Values{}, func(x FactRunsAnswer) (names []string, at []int64, more string, _ map[string]int) {
@@ -205,6 +208,7 @@ func TestTidyFacts(t *testing.T) {
 func TestFactsAPI(t *testing.T) {
 	pp := newPeople(t, "a.example.com", "b.example.com")
 	pp.srv.store.Add("a.example.com", "patch-1", 1, []*upkeepv1.RunMsg{reported(11, "pre-check", "<pending=9"), reported(20, "patch", "pending=0")})
+	pp.srv.store.Add("c.example.com", "patch-1", 1, []*upkeepv1.RunMsg{reported(11, "patch", "pending=1")}) // it was taken out of the list
 	for _, c := range []struct {
 		path string
 		code int
@@ -230,6 +234,10 @@ func TestFactsAPI(t *testing.T) {
 		if resp, _ := pp.get("GET", c.path, ""); resp.StatusCode != http.StatusUnauthorized {
 			t.Errorf("%s without a token: %d", c.path, resp.StatusCode)
 		}
+	}
+	pp.srv.store.Add("a.example.com", "patch-2", 1, []*upkeepv1.RunMsg{event(30, "started", ""), event(31, "done", "succeeded")})
+	if _, body := pp.get("GET", "/api/v1/facts", "op-token-of-at-least-32-characters"); !strings.Contains(body, `"pending":{"run":"patch-1","at":20,"old":true}`) {
+		t.Errorf("a fact that isn't reported any more: %s", body)
 	}
 }
 

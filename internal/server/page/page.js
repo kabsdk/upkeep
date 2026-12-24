@@ -2343,6 +2343,7 @@ async function route() {
     const find = to.q.get("find") !== cur.q.get("find") && to.q.get("find");
     if (to.q.has("step") && to.q.get("step") !== cur.q.get("step")) RV.want = to.q.get("step");
     cur.q = to.q;
+    if (PAGES.run.facts(cur)) look(cur); // for the facts of the job's later runs
     if (!find) return redraw();
     PAGES.run.turn(cur); // the search found something in this very run
     $("o-q").value = find;
