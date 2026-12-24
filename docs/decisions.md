@@ -2526,5 +2526,8 @@ two days. No list said that it stopped there.
   says below which length.
   - **Rejected:** the longest run cut short: it is the one that somebody looks for.
 - **Days are words:** "Wed, Sat" and "Mon–Fri". `M T W T F S S` has two T and two S, and the days that were off had too little contrast.
-- **What is new in Activity waits while somebody reads further down,** and comes when they go back up.
+- **What is new in Activity waits while somebody reads further down,** and comes when they go back up. An entry in sight still changes in its place: a run that says *Running* and has blocked its
+  agent would be worse than one that moves.
+- **A line of output is one line, and of 16 KiB at most,** also from a hostile agent: the last ones of a check that failed stand on pages by which people act. A step has a step's name there, or the
+  server doesn't take what the agent says of itself.
 - **The search suggests only what this server has.** Fixed examples would find nothing on most servers.

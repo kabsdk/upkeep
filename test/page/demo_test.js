@@ -190,7 +190,7 @@ test("the demo answers everything that the page asks for", async () => {
     read.push(method + " " + path);
   }
   assert.ok(new Set(read).size > 25, read.join("\n"));
-  assert.deepEqual(passed, ["async function ask(", "async function api(", "    return await (await ask(", "const send = async (method, path, body, signal) => (await ask(", "async function stream(", "  const reader = (await ask(",
+  assert.deepEqual(passed, ["async function ask(", "async function api(", "    return await read(await ask(", "const send = async (method, path, body, signal) => (await ask(", "async function stream(", "  const reader = (await ask(",
     '    const answer = q.send ? await q.send(reason) : await send("POST", ',
     "async function listOf(", "  const next = async (more) => { const part = await api(", "  const first = await api(", "    fill(L, await api("], "these pass a path on: what is given to a new one of them has to be read here too");
 });

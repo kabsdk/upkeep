@@ -62,7 +62,6 @@ type agentStatus struct {
 const (
 	maxBlocked    = 16
 	maxStatusText = 1 << 10
-	maxStep       = 128
 )
 
 // checkStatus checks a report, as strictly as the rest of what an agent sends. What it says is wrong names the part, and
@@ -84,8 +83,8 @@ func checkStatus(st *upkeepv1.AgentStatus) (*agentStatus, error) {
 			return nil, bad("%s, whose name isn't a run's, such as patch-15", which)
 		case !text(b.GetWhy(), maxStatusText):
 			return nil, bad("%s, whose reason is longer than %d bytes or can't be printed", which, maxStatusText)
-		case !text(b.GetStep(), maxStep):
-			return nil, bad("%s, whose step is longer than %d bytes or can't be printed", which, maxStep)
+		case b.GetStep() != "" && !stepName.MatchString(b.GetStep()): // the page says it beside its own words
+			return nil, bad("%s, whose step's name isn't one that a config may have", which)
 		case b.GetSinceMs() < 0:
 			return nil, bad("%s, blocked since before 1970", which)
 		}
@@ -95,8 +94,8 @@ func checkStatus(st *upkeepv1.AgentStatus) (*agentStatus, error) {
 		switch {
 		case !runName.MatchString(r.GetRun()):
 			return nil, bad("a pending reboot whose run's name isn't a run's, such as patch-15")
-		case !text(r.GetStep(), maxStep):
-			return nil, bad("a pending reboot whose step is longer than %d bytes or can't be printed", maxStep)
+		case r.GetStep() != "" && !stepName.MatchString(r.GetStep()):
+			return nil, bad("a pending reboot whose step's name isn't one that a config may have")
 		case r.GetSinceMs() < 0:
 			return nil, bad("a reboot pending since before 1970")
 		}

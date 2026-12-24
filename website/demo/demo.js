@@ -547,7 +547,7 @@ const ABORTED = Symbol(); // thrown to leave what an abort cuts short
 function* carryOut(a, r, unblocks) {
   const steps = a.jobs[r.job], g = GROUPS[a.group], { peer, shared } = groupOf(a) || {}, needs = steps.findIndex((s) => s.lease), closing = steps.findLastIndex((s) => s.lease);
   const noReturn = steps.findIndex((s) => s.lease && !s.undo), begun = r.begun = new Set(), facts = {}; // begun: the steps of which a command has started
-  let asked = "", stays = "", warned = ""; // the step that asked for the reboot; why there was none; the step that had a warning
+  let asked = "", stays = "", warned = "", wants = null; // the step that asked for the reboot; why there was none; the step that had a warning; the reboot that is pending once the run ends
   let step = steps[unblocks ? closing : 0], commands = 0, runs = false, early = "", unsure = false; // runs: a command does; unsure: nobody knows whether it still has the lease
   let aborted = "", stop = false; // who aborted it, and that nothing is waited for because of that
   const say = (text, more) => tell(r, { text, ...more });
@@ -687,6 +687,7 @@ function* carryOut(a, r, unblocks) {
     yield a.trouble.hangs ? (on) => { a.console = on; } : a.trouble.boot || between(55, 95);
     Object.assign(a, { booted: now() - whole(15, 30) * 1000, kernel: a.installed, reboot: null });
     asked = "";
+    wants = null;
     comesBack(a);
     const away = now() - began, long = away > BOOT_TIMEOUT;
     say("the agent is back after a reboot", { step: step.name });
@@ -723,7 +724,7 @@ function* carryOut(a, r, unblocks) {
         const ends = !phase && !last && (noReturn < 0 || i < noReturn || (i === noReturn && first)) && { 11: "nothing to do", 12: "deferred" }[c.code];
         if (c.code === 10 && !both) {
           asked ||= step.name;
-          a.reboot ||= { run: r.run, step: step.name, since: now() };
+          wants ||= { run: r.run, step: step.name, since: now() };
         }
         const where = `step ${step.name}${n > 1 ? `, try ${n} in ${took(now() - at)}` : ""}: `;
         if (ends && aborted) throw ABORTED;
@@ -785,6 +786,7 @@ function* carryOut(a, r, unblocks) {
   const text = unblocks ? (end ? `the agent stays blocked: ${why}${UNBLOCK}` : "the closing check passed, so the agent takes every job again")
     : `${as} after ${took(now() - r.started)}${warned && `, with a warning at step ${warned}`}${why && ": " + why}${as === "blocked" ? UNBLOCK : ""}`, ended = now();
   a.running = null;
+  a.reboot ||= wants;
   hands(a, () => Object.assign(r, { ended, result: as, text }));
   say(text, { result: as, bad: FAILED.includes(as) || !!(unblocks && end) || undefined });
   hands(a, () => {
@@ -1562,7 +1564,10 @@ async function messages(name, run, q, signal) {
     signal?.throwIfAborted();
   }
   const r = knownRun(name, run), lines = (all) => all.map((m) => JSON.stringify(m) + "\n").join("");
-  const body = lines(r.messages.slice(Math.max((Number(q.get("from")) || 1) - 1, q.get("last") > 0 ? r.messages.length - q.get("last") : 0)));
+  const [from, last] = [["from", "1"], ["last", "0"]].map(([k, none]) => (/^\d+$/.test(q.get(k) || none) ? +(q.get(k) || none) : NaN));
+  if (!(from > 0)) throw no(400, "from is a message's number, from 1");
+  if (Number.isNaN(last)) throw no(400, "last is how many of the run's last messages to give");
+  const body = lines(r.messages.slice(Math.max(from - 1, last ? r.messages.length - last : 0)));
   if (!follow || r.result) return new Response(body, { headers: { "Content-Type": "application/x-ndjson" } });
   let each, end;
   const done = () => { r.readers.delete(each); server.streams.delete(end); };

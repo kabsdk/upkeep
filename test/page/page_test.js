@@ -36,7 +36,7 @@ function page(fetch) {
     fetch, getComputedStyle: () => ({ paddingLeft: "0", paddingRight: "0" }), console, AbortController, Intl, URLSearchParams, TextEncoder, Error, localStorage: none, sessionStorage: none, scrollTo() {},
     AbortSignal: { timeout: (ms) => { limits.push(ms); const c = new AbortController(); setImmediate(() => c.abort(new DOMException("late", "TimeoutError"))); return c.signal; }, any: (L) => AbortSignal.any(L) } });
   const src = fs.readFileSync(__dirname + "/../../internal/server/page/page.js", "utf8").replace(/\nstart\(\);\s*$/, "\n");
-  vm.runInContext(src + "\nglobalThis.P = { SHAPES, stepperH, config, some, whenNext, DO, matching, words, wholeHint, FACTS, nowCard, pastH, runDraw, pastScale, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, lastH, COLS, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
+  vm.runInContext(src + "\nglobalThis.P = { SHAPES, stepperH, saidIn, palNumber, PAL, config, some, whenNext, DO, matching, words, wholeHint, FACTS, nowCard, pastH, runDraw, pastScale, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, lastH, COLS, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
   return { ...ctx.P, ids, limits };
 }
 const a = { name: "a.example.com", status: "online", connected: true }, t = 1.7e12;
@@ -403,13 +403,21 @@ test("a run that was lost counts until then, and not until today", () => {
 });
 
 test("version and a number find the agents that have that one", () => {
-  const P = page(), L = ["0.1.0", "10.1.0", "0.1.0-RC.1", undefined, "0.1.0", "c7d4ac3"].map((version, i) => ({ name: `m${i}.example.com`, status: "online", connected: true, version }));
+  const P = page(), L = ["0.1.0", "10.1.0", "0.1.0-RC.1", undefined, "0.1.0", "c7d4ac3", "0.1.0 Custom"].map((version, i) => ({ name: `m${i}.example.com`, status: "online", connected: true, version }));
   P.setD({ ...known, agents: L });
   const found = (typed) => P.matching(P.versions(P.words(typed)), () => {}).map(([x]) => x.name[1]).join("");
-  for (const [typed, want] of [["version 0.1.0", "04"], ["Version 10.1.0", "1"], ["version 0.1.0-rc.1", "2"], ["version unknown", "3"], ["m4 version 0.1.0", "4"], ["version 0.1.0 m4", "4"], ["version C7D4ac3", "5"], ["version 9", ""], ["version", ""]]) assert.equal(found(typed), want, typed);
-  assert.equal(P.wholeHint(["version", "9"]), " The versions are 0.1.0, 0.1.0-RC.1, 10.1.0, c7d4ac3 and unknown.");
+  for (const [typed, want] of [["version 0.1.0", "04"], ["Version 10.1.0", "1"], ["version 0.1.0-rc.1", "2"], ["version unknown", "3"], ["m4 version 0.1.0", "4"], ["version 0.1.0 m4", "4"], ["version C7D4ac3", "5"], ["version 0.1.0  custom", "6"], ["m6 version 0.1.0 custom", "6"], ["version 0.1.0 custom m6", "6"], ["version custom", ""], ["version 9", ""], ["version", ""]]) assert.equal(found(typed), want, typed);
+  assert.equal(P.wholeHint(["version", "9"]), " The versions are 0.1.0, 0.1.0 Custom, 0.1.0-RC.1, 10.1.0, c7d4ac3 and unknown.");
   P.FACTS.of = { [L[1].name]: { inventory: { "postgres.version": "16.4" } } }; // one that no agent has may be something else's
   assert.equal(found("postgres version 16"), "1");
+});
+
+test("a request without an answer holds up neither the page of a blocked agent nor the search", async () => {
+  const P = page((path, o) => new Promise((_, no) => { o.signal.addEventListener("abort", () => no(o.signal.reason)); }));
+  assert.deepEqual([...await P.saidIn("a.example.com", "patch-1", "check")], []); // the page is there without them
+  await P.palNumber(55, new AbortController().signal);
+  assert.equal(P.PAL.num.why, "No answer from the Upkeep server");
+  assert.deepEqual(P.limits, [20_000, 20_000]);
 });
 
 test("a status says what somebody needs to know next, and its note what to do", () => {
@@ -432,6 +440,11 @@ test("a status says what somebody needs to know next, and its note what to do", 
   assert.match(says(inWindow, jobs("find")), /asked for it\. It may reboot only between 02:00 and 05:00 by the machine's clock\. Guide/); // no job of its config does
   assert.match(says(b({ reboot })), /asked for it\. Guide/);
   assert.match(says({ ...inWindow, blocked: blocked.blocked }, jobs("PATCH")), /asked for it\. It may reboot only between .* clock\. Guide/); // nothing runs until somebody unblocks it
+  assert.match(says(b({ reboot, differs_in: "lb" }), jobs("PATCH")).split("\n")[1], /asked for it\. Guide/); // nobody gets the lease
+  const steps = { config: { jobs: [{ name: "patch", reboot: true, steps: [{ name: "patch" }, { name: "reboot", reboot: "if_requested" }, { name: "check" }] }, { name: "reboot", reboot: true, steps: [{ name: "reboot", reboot: "always" }] }] } };
+  const goes = (job, ...names) => says(b({ reboot, running: { run: job + "-12", job, steps: names.map((name) => ({ name })) } }), steps);
+  for (const x of [goes("patch"), goes("patch", "patch"), goes("patch", "patch", "reboot")]) assert.match(x, /asked for it\. patch #12, which runs now, can do it\. Guide/);
+  for (const x of [goes("patch", "patch", "reboot", "check"), goes("find-updates", "find")]) assert.match(x, /asked for it\. The next run of patch or reboot can do it\. Guide/); // that step is behind it, or it has none
 
   for (const [use, end] of [["connection", /it can't connect.* Guide: Certificates$/], ["lease", /refuse its lease messages.* Guide: Certificates$/], ["ca", /no agent can connect\. Guide: Replacing the CA$/]]) assert.match(says(b({ group: "lb", expires: { use, until: t } })), end);
   assert.match(says(b({ expires: { use: "lease", until: t } })), /^Its certificate for lease messages expired, on \S.*\d\. +Guide/); // nobody refuses it anything
@@ -448,20 +461,25 @@ test("a reboot that wasn't needed isn't drawn, and says so", () => {
   assert.equal(has(P.barH(run(20), c, 900), "sg").length, 2);
   assert.equal(not(run(65_000)), ",,"); // it rebooted
   assert.equal(not(run(20, { result: "nothing to do" })), ",not needed,");
-  for (const result of ["blocked", "reboot pending", "aborted"]) assert.equal(not(run(20, { result })), ",skipped,", result); // the limit may have refused it
-  for (const more of [{ result: undefined, ended: undefined }, { job: "reboot" }]) assert.equal(not(run(20, more)), ",,", JSON.stringify(more));
+  for (const result of ["blocked", "reboot pending", "aborted"]) assert.equal(not(run(20, { result })), ",not done,", result); // the limit may have refused it, or nobody had asked for it
+  assert.equal(not(run(20, { job: "reboot", result: "reboot pending" })), ",not done,");
+  assert.equal(not(run(20, { job: "reboot" })), ",not done,"); // it reboots always, so it was needed
+  assert.equal(not(run(65_000, { job: "reboot" })), ",,");
+  assert.equal(not(run(20, { result: undefined, ended: undefined })), ",,");
   const failed = run(20, { result: "failed" });
   failed.steps[1].bad = true;
   assert.deepEqual(P.pieces(failed, c).map((p) => p.c), ["", "bad", ""]);
-  assert.equal(not(failed), ",,"); // nothing skipped it: it failed
+  assert.equal(not(failed), ",,"); // it failed
   const log = (r) => P.PAGES.srun.log({ schedule: "apps", n: 1, started: t, ended: t + 9000, result: "succeeded", settings: { job: "patch" }, agents: [{ agent: a.name, run: "patch-1", state: r.result, started: t, ended: r.ended }] }, [r], new Map([[a.name, c]]), [a.name]).map((n) => n.text).join("\n");
-  assert.match(log(run(20)), /reboot wasn't needed\n/);
-  assert.match(log(run(20, { result: "blocked" })), /reboot was skipped\n/);
+  assert.match(log(run(20)), /reboot was not needed\n/);
+  assert.match(log(run(20, { result: "blocked" })), /reboot was not done\n/);
 });
 
 test("those that didn't pass are named, the worst first, and only a few of many", () => {
   const { notPassed } = page(), L = (...x) => x.map((s, i) => ({ agent: `m${i}.example.com`, state: s }));
-  assert.equal(notPassed(L("deferred")), "m0");
-  assert.equal(notPassed(L("deferred", "failed", "skipped")), "m1, m0 and m2");
-  assert.equal(notPassed(L("skipped", "skipped", "blocked", "refused", "lost")), "m2, m4 and 3 more");
+  assert.equal(notPassed(L("failed")), "m0");
+  assert.equal(notPassed(L("deferred", "failed", "skipped", "skipped")), "m1, 1 deferred, 2 skipped"); // nothing ran on those
+  assert.equal(notPassed(L("skipped", "failed", "skipped", "blocked", "refused", "lost", "failed")), "m1, m3 and 2 more, 1 refused, 2 skipped");
+  assert.equal(notPassed(L("skipped", "deferred")), "m1 deferred, 1 skipped"); // the run says "Not all passed"
+  assert.equal(notPassed(L("skipped", "skipped")), "m0 and m1 skipped");
 });

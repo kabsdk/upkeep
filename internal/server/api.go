@@ -49,8 +49,9 @@ import (
 //	                                                      one ?job=, or the latest ?each= of each job
 //	POST /api/v1/agents/{agent}/jobs/{job}/run            ask the agent to run a job: {"reason": "..."}
 //	POST /api/v1/agents/{agent}/runs/{run}/abort          ask the agent to abort a run: {"reason": "..."}
-//	GET  /api/v1/agents/{agent}/runs/{run}/messages       a run's messages, one JSON object a line, from ?from=N;
-//	                                                      with ?follow=1, also those that come, until the run ends
+//	GET  /api/v1/agents/{agent}/runs/{run}/messages       a run's messages, one JSON object a line, from ?from=N, or
+//	                                                      the ?last=N; with ?follow=1, also those that come, until the
+//	                                                      run ends
 //
 // What has the latest first goes on with ?before= (see older.go). The schedules have their own part of the API, in
 // api_schedules.go. Every action has a reason, for the audit log, which says who asked: the token's name.

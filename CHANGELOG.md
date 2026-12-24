@@ -44,7 +44,7 @@ Between the first step and the last, nothing alerts about a machine that is bloc
 - **The search says what one can look for,** has a button to close it, finds *schedule apps #10*, and shows a hit in the output whole, which was cut off before the word. The chosen row stays chosen when others come
   and go above it.
 - **Which version runs where:** the server's page counts the agents of each version, and `version 0.1.0` finds them in the search and on *Agents*.
-- **A group's past runs have one scale,** where runs of three minutes and of six looked alike. A reboot that wasn't needed says so, and has no bar.
+- **A group's past runs have one scale,** where runs of three minutes and of six looked alike. A reboot that wasn't needed says so, and so does one that wasn't done; neither has a bar.
 - **Activity doesn't move under who reads it:** what is new waits behind *Show 3 new*.
 - **The API says more:** the `step` in `blocked`, the `window` in `reboot`, `connected_since`, `going_since` and `not_passed`, and `?last=N` gives the end of a run's output.
 - **From one run to the next:** a run's page has *Older*, *All runs* and *Newer*, which keep the step that you chose. That step is in the address now, for a link and for Back, and the heading

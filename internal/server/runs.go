@@ -398,6 +398,7 @@ func (sess *session) answered(a *upkeepv1.Answer) {
 const (
 	maxEventText = 4 << 10
 	maxEventBy   = 2 * link.MaxBy // "the Upkeep server, for " and a name
+	maxLineText  = 16 << 10       // of a line of output, as an agent cuts it: internal/runner's maxLine
 	clockAhead   = time.Minute
 )
 
@@ -405,10 +406,13 @@ const (
 var resultWord = regexp.MustCompile(`^[a-z][a-z ]{0,31}$`)
 
 // tidy makes a message of a run one that everybody's page can show, whatever the agent sent: the page has the events of
-// all the agents together, by their times. A line of output is kept as it is, as only its run's page has it.
+// all the agents together, by their times, and the last lines of a check that failed stand between other agents: so a line is one line.
 func tidy(m *upkeepv1.RunMsg, now time.Time) {
 	if ms := now.UnixMilli(); m.AtUnixMs < 0 || m.AtUnixMs > ms+clockAhead.Milliseconds() {
 		m.AtUnixMs = ms
+	}
+	if l := m.GetLine(); l != nil {
+		l.Text = clip(strings.ReplaceAll(l.Text, "\n", " "), maxLineText)
 	}
 	e := m.GetEvent()
 	if e == nil {
