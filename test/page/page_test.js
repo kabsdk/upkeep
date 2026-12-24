@@ -269,7 +269,7 @@ test("a blocked schedule leads to the run that blocked it, and to itself if ther
 
 test("Run now says what the server says: on whom it runs, on whom not and why, and that each decides at its turn", () => {
   const P = page(), name = (i) => `m${i}.example.com`, turn = (turn, text, from) => (_, i) => ({ agent: name(i), turn, text, from }), of = (...turns) => turns.map((f, i) => f(0, i));
-  const says = (x, more) => { withGroup(P, {}); return text(P.nowH({ ...sc, ...more }, { at: t, job: "patch", at_once: 1, runs: 0, agents: [], ...x })).replace(/\n(?=[ ,:.])/g, ""); }, runs = turn("runs"), away = turn("skipped", "not connected"), last = /\nEach agent decides at its turn, by what is so then\.$/;
+  const says = (x) => { withGroup(P, {}); return text(P.nowH({ at: t, job: "patch", at_once: 1, runs: 0, agents: [], ...x })).replace(/\n(?=[ ,:.])/g, ""); }, runs = turn("runs"), away = turn("skipped", "not connected"), last = /\nEach agent decides at its turn, by what is so then\.$/;
   for (const x of [{}, { agents: of(runs) }, { agents: of(away) }]) assert.match(says(x), last);
   assert.match(says({ agents: of(runs) }), /^As it is now, it runs patch on 1 agent:\nm0\n/);
   assert.match(says({ agents: of(runs, runs, runs) }), /^As it is now, it runs patch on all 3 agents, 1 at a time:\nm0, m1 and m2\n/);
@@ -278,10 +278,13 @@ test("Run now says what the server says: on whom it runs, on whom not and why, a
   assert.match(says({ agents: of(turn("may", "its state isn't known")) }), /it isn't known to run patch on \n?any agent\.\nPerhaps on:\nm0.*its state isn't known/s);
   assert.match(says({ agents: of(turn("refused", "too many", t + 3600e3)) }), /too many, until \S/);
   assert.doesNotMatch(says({ agents: of(away) }), /until|Perhaps|window|days/);
+  // Its first steps run, so it isn't one of those on which nothing happens.
+  assert.match(says({ agents: of(runs, away, turn("no lease", "no lease while m9 isn't connected")) }), /on 1 of 3 agents:\nm0\nOnly its first steps, up to the one that needs the lease, on:\nm2.*no lease while m9 isn't connected\nIt goes on there if the lease comes within a minute\.\nNot on:\nm1.*not connected\n/s);
+  assert.match(says({ off: "paused" }), /\nThe schedule is paused, and stays so\.\n/);
   assert.match(says({ notes: ["group lb: nobody is in it"] }), /no agent\.\nIt leaves out a group: group lb: nobody is in it\./);
-  assert.match(says({ going: 7 }), /^It is running now, as #7\./);
-  assert.match(says({ outside: "window" }, { window: "02:00-05:00" }), /Now is outside its window, 02:00–05:00\. The run starts all the same\./);
-  assert.match(says({ outside: "days" }, { days: ["mon"] }), /Now is outside its days, Mon\. The run starts all the same\./);
+  assert.match(says({ going: 7, agents: of(runs), outside: "window", window: "02:00-05:00" }), /^It is running now, as #7\.\n? ?Run now is refused until that has ended\.$/);
+  assert.match(says({ outside: "window", window: "02:00-05:00" }), /Now is outside its window, 02:00–05:00\. The run starts all the same\./);
+  assert.match(says({ outside: "days", days: ["mon"] }), /Now is outside its days, Mon\. The run starts all the same\./);
 });
 
 test("an agent has its whole name where another one has the same first label", () => {

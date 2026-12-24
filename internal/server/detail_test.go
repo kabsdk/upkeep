@@ -144,7 +144,7 @@ func TestJobRuns(t *testing.T) {
 			{"patch", 200, "patch-10 patch-9"}, {"patch", 1, "patch-10"}, {"health", 2, "health-39 health-38"}, {"nope", 5, ""}, {"heal%", 5, ""},
 			{"", 1, "health-39 health-check-39 patch-10"},
 		} {
-			runs, err := s.JobRuns("a.example.com", c.job, c.each)
+			runs, err := s.JobRuns(t.Context(), "a.example.com", c.job, c.each)
 			var got []string
 			for _, r := range runs {
 				got = append(got, r.Run)

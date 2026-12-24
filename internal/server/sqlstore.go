@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -86,7 +87,7 @@ func OpenStore(path string) (*SQLStore, error) {
 		db.Close()
 		return nil, err
 	}
-	st.look.SetMaxOpenConns(finders + 4) // so that searches in the output leave some for the pages
+	st.look.SetMaxOpenConns(3*finders + 4) // so that searches in the output, and what reads runs of all agents, leave some for the pages
 	return st, nil
 }
 
@@ -251,11 +252,16 @@ func (st *SQLStore) Unended(agent string, limit int) (map[string]uint64, error) 
 
 // JobRuns are the latest runs of an agent's job, or of each of its jobs if job is "", at most each of a job, the latest
 // first.
-func (st *SQLStore) JobRuns(agent, job string, each int) ([]RunInfo, error) {
-	rows, err := st.db.Query(`SELECT run, started, ended, result FROM (
+func (st *SQLStore) JobRuns(ctx context.Context, agent, job string, each int) ([]RunInfo, error) {
+	sql, args := `SELECT run, started, ended, result FROM (
 			SELECT run, started, ended, result, row_number() OVER (PARTITION BY rtrim(run, '0123456789.') ORDER BY started DESC, run) AS i
-			FROM runs WHERE agent = ?1 AND (?2 = '' OR rtrim(run, '0123456789.') = ?2 || '-'))
-		WHERE i <= ?3 ORDER BY started DESC, run`, agent, job, each)
+			FROM runs WHERE agent = ?)
+		WHERE i <= ? ORDER BY started DESC, run`, []any{agent, each}
+	if job != "" { // by the index runs_of_job, so that it takes as long for an agent with a million runs
+		sql, args = `SELECT run, started, ended, result FROM runs WHERE agent = ? AND rtrim(run, '0123456789.') = ? || '-'
+			ORDER BY started DESC, run LIMIT ?`, []any{agent, job, each}
+	}
+	rows, err := st.look.QueryContext(ctx, sql, args...)
 	if err != nil {
 		return nil, err
 	}

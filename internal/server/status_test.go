@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -61,6 +62,11 @@ func TestCheckStatus(t *testing.T) {
 		{"a job that may start again and isn't a job", func(s *upkeepv1.AgentStatus) { s.Again[0].Job = "Patch" }},
 		{"a job that may start again twice", func(s *upkeepv1.AgentStatus) { s.Again[1].Job = "patch" }},
 		{"a job that may start again before 1970", func(s *upkeepv1.AgentStatus) { s.Again[0].FromMs = -1 }},
+		{"a job that may start again after 9999", func(s *upkeepv1.AgentStatus) { s.Again[0].FromMs = math.MaxInt64 }},
+		{"a blocked run after 9999", func(s *upkeepv1.AgentStatus) { s.Blocked[0].SinceMs = 253402300800_000 }},
+		{"a pending reboot after 9999", func(s *upkeepv1.AgentStatus) { s.Reboot.SinceMs = math.MaxInt64 }},
+		{"a lease after 9999", func(s *upkeepv1.AgentStatus) { s.Lease.SinceMs = math.MaxInt64 }},
+		{"a certificate until after 9999", func(s *upkeepv1.AgentStatus) { s.Certificates[2].UntilMs = math.MaxInt64 }},
 		{"a job that may start again after what isn't a run", func(s *upkeepv1.AgentStatus) { s.Again[0].Run = "patch" }},
 		{"more jobs that may start again than a config has", func(s *upkeepv1.AgentStatus) {
 			for i := range maxJobs - 1 {

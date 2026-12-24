@@ -569,14 +569,19 @@
    ],
    "at": "int",
    "at_once": "int",
+   "days?": [
+    "string"
+   ],
    "going?": "int",
    "job": "string",
    "notes?": [
     "string"
    ],
+   "off?": "string",
    "outside?": "string",
    "runs": "int",
-   "time_zone": "string"
+   "time_zone": "string",
+   "window?": "string"
   },
   "/schedules/{name}/runs": {
    "more?": "string",

@@ -72,9 +72,9 @@ Between the first step and the last, nothing alerts about a machine that is bloc
   is always shown. From where a run has more output than `runs.max_output` nothing is folded, and the agent says in each step that some is missing, and where the machine has the rest. *Copy* takes one step or all output, with every try and without control characters, and there is one beside `sudo upkeep unblock` too. *Find in output* has arrows, and a run and each of its steps say when they
   began and ended, to the second. The output's text is larger, and the agent's own lines have a line at their left, in place of italics.
 - ***Run now* on a schedule says on which agents it would run,** by name, and why not on each of the others: paused, quarantined, not connected, busy, blocked, without the job, outside its
-  `remote_limit` or too soon by it, or in a group that gives no lease now. It says too if now is outside the schedule's days or window. `upkeepctl schedule now NAME` and
-  `/schedules/{name}/now` say the same.
-- ***Coming up* below the schedules has what starts in the next seven days,** with how long it usually takes. It says where another schedule on the same agents or groups is in the way, also one that is running now, and where
+  `remote_limit` or too soon by it. It says too where only the steps before the lease would run, as the group gives none now, and if now is outside the schedule's days or window.
+  `upkeepctl schedule now NAME` and `/schedules/{name}/now` say the same. Upgrade the agents too: one of 0.1.0 doesn't say when it takes a job again, nor why it gives no lease.
+- ***Coming up* below the schedules has what starts in the next seven days,** with how long it usually takes. It says where another schedule is in the way, on the same agents or for the lease of the same group, also one that is running now, and where
   the last agents may not get their turn before the window closes. `upkeepctl schedules coming` and `/schedules/coming` say the same.
 - **A schedule can be duplicated:** the editor for a new one opens with all but the name.
 - **The guide has a chapter *Getting started*:** from three machines to a server, an agent and a first run, one command after the other, each with what it prints and a check

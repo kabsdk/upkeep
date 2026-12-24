@@ -78,6 +78,7 @@ const (
 func checkStatus(st *upkeepv1.AgentStatus) (*agentStatus, error) {
 	bad := func(format string, a ...any) error { return errors.New("a status with " + fmt.Sprintf(format, a...)) }
 	text := func(s string, n int) bool { return utf8.ValidString(s) && printable(s, n) }
+	notime := func(ms int64) bool { return ms < 0 || ms >= 253402300800_000 } // the year 10000: a browser can't show every later one
 	out := &agentStatus{moreBlocked: int(st.GetMoreBlocked())}
 	n, more := len(st.GetBlocked()), st.GetMoreBlocked()
 	switch {
@@ -94,8 +95,8 @@ func checkStatus(st *upkeepv1.AgentStatus) (*agentStatus, error) {
 			return nil, bad("%s, whose reason is longer than %d bytes or can't be printed", which, maxStatusText)
 		case b.GetStep() != "" && !stepName.MatchString(b.GetStep()): // the page says it beside its own words
 			return nil, bad("%s, whose step's name isn't one that a config may have", which)
-		case b.GetSinceMs() < 0:
-			return nil, bad("%s, blocked since before 1970", which)
+		case notime(b.GetSinceMs()):
+			return nil, bad("%s, blocked since before 1970 or after 9999", which)
 		}
 		out.blocked = append(out.blocked, BlockInfo{Run: b.GetRun(), Step: b.GetStep(), Why: b.GetWhy(), Since: b.GetSinceMs()})
 	}
@@ -105,8 +106,8 @@ func checkStatus(st *upkeepv1.AgentStatus) (*agentStatus, error) {
 			return nil, bad("a pending reboot whose run's name isn't a run's, such as patch-15")
 		case r.GetStep() != "" && !stepName.MatchString(r.GetStep()):
 			return nil, bad("a pending reboot whose step's name isn't one that a config may have")
-		case r.GetSinceMs() < 0:
-			return nil, bad("a reboot pending since before 1970")
+		case notime(r.GetSinceMs()):
+			return nil, bad("a reboot pending since before 1970 or after 9999")
 		}
 		out.reboot = &RebootInfo{Run: r.GetRun(), Step: r.GetStep(), Since: r.GetSinceMs()}
 	}
@@ -116,8 +117,8 @@ func checkStatus(st *upkeepv1.AgentStatus) (*agentStatus, error) {
 			return nil, bad("a lease whose run's name isn't a run's, such as patch-15")
 		case !text(l.GetWaits(), maxStatusText):
 			return nil, bad("a lease whose wait is longer than %d bytes or can't be printed", maxStatusText)
-		case l.GetSinceMs() < 0:
-			return nil, bad("a lease since before 1970")
+		case notime(l.GetSinceMs()):
+			return nil, bad("a lease since before 1970 or after 9999")
 		}
 		out.lease = &LeaseInfo{Run: l.GetRun(), Held: l.GetHeld(), Since: l.GetSinceMs(), Waits: l.GetWaits()}
 	}
@@ -133,7 +134,7 @@ func checkStatus(st *upkeepv1.AgentStatus) (*agentStatus, error) {
 				"newer than the server says that; upgrade the server")
 		case seen[u]:
 			return nil, bad("its %s certificate twice", u)
-		case c.GetUntilMs() <= 0:
+		case c.GetUntilMs() == 0 || notime(c.GetUntilMs()):
 			return nil, bad("its %s certificate without an end", u)
 		}
 		seen[c.GetUse()] = true
@@ -149,8 +150,8 @@ func checkStatus(st *upkeepv1.AgentStatus) (*agentStatus, error) {
 		switch {
 		case !jobName.MatchString(a.GetJob()) || seen[a.GetJob()]:
 			return nil, bad("a job that may start again whose name isn't one that a config may have, or that is there twice")
-		case a.GetFromMs() < 0:
-			return nil, bad("a job that may start again before 1970")
+		case notime(a.GetFromMs()):
+			return nil, bad("a job that may start again before 1970 or after 9999")
 		case a.GetRun() != "" && !runName.MatchString(a.GetRun()):
 			return nil, bad("a job that may start again after a run whose name isn't a run's, such as patch-15")
 		}

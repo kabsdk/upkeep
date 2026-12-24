@@ -21,7 +21,8 @@ import (
 type NowTurn struct {
 	Agent string `json:"agent"`
 	Group string `json:"group,omitempty"`
-	// runs; may, where the server doesn't know enough; or why it wouldn't: skipped, refused, or no lease, as it asks for one in vain.
+	// runs; may, where the server doesn't know enough; skipped or refused, and then nothing runs; or no lease: its run starts, and ends
+	// at the first step that needs the lease, unless it gets that within a minute.
 	Turn string `json:"turn"`
 	// What is in the way: unlisted, paused, quarantined, away, no job, root only, busy, blocked, by hand, lease, window, too soon, many
 	// starts, outside, differs or member; and for may: config unknown, state unknown, zone unknown or interval unknown.
@@ -127,7 +128,7 @@ func (k ahead) turn(ctx context.Context, agent, job string) (t NowTurn, err erro
 	case j.RemoteWindow != "" && zone == nil:
 		return is(turnMay, "zone unknown", "may refuse it: remote_limit lets the server start it only in %s, and the server doesn't know the machine's clock", j.RemoteWindow)
 	case every.Duration > 0 && !said:
-		return is(turnMay, "interval unknown", "may be too soon: remote_limit.min_interval is %s, and the server doesn't know since when", every)
+		return is(turnMay, "interval unknown", "may be too soon: remote_limit.min_interval is %s, and the server doesn't know since when, as an agent older than it doesn't say that", every)
 	}
 	return t, nil
 }
@@ -150,8 +151,10 @@ func (k ahead) noLease(agent string, c *AgentConfig) (text, why string) {
 			is = "isn't connected"
 		case st != nil && st.lease != nil && st.lease.Held && len(st.blocked) > 0:
 			is = "is blocked"
-		case st != nil && byHand(st.lease) && st.lease.Held:
+		case st != nil && st.lease != nil && st.lease.Held && byHand(st.lease):
 			is = "has it, for root to work there by hand"
+		case st != nil && st.lease != nil && st.lease.Held: // it says no at once, and who asks for the lease doesn't wait
+			is = "has it for " + titleOf(st.lease.Run)
 		}
 		if is != "" {
 			return fmt.Sprintf("no lease while %s %s", m, is), "member"
@@ -195,6 +198,10 @@ func (s *Server) apiNow(w http.ResponseWriter, r *http.Request, _ caller) {
 	if g := s.sched.going[name]; g != nil {
 		going = g.run.N
 	}
+	off := ""
+	if st := s.sched.states[name]; st != nil {
+		off = offOf(st.Paused, st.Blocked)
+	}
 	s.sched.mu.Unlock()
 	if err != nil {
 		schedFail(w, name, err)
@@ -202,8 +209,8 @@ func (s *Server) apiNow(w http.ResponseWriter, r *http.Request, _ caller) {
 	}
 	k := ahead{known: s.view(), s: s, now: s.now()}
 	k.differs, k.outside = s.apart()
-	out := NowAnswer{TimeZone: s.zone, At: k.now.UnixMilli(), Job: sc.Job, AtOnce: max(sc.AtOnce, 1), Going: going, Outside: sc.outside(k.now, s.sched.loc),
-		Agents: []NowTurn{}}
+	out := NowAnswer{TimeZone: s.zone, At: k.now.UnixMilli(), Job: sc.Job, AtOnce: max(sc.AtOnce, 1), Going: going, Off: off,
+		Outside: sc.outside(k.now, s.sched.loc), Days: sc.Days, Window: sc.Window, Agents: []NowTurn{}}
 	agents, group, notes := k.turns(sc)
 	out.Notes = notes
 	for _, a := range agents {
@@ -219,6 +226,11 @@ func (s *Server) apiNow(w http.ResponseWriter, r *http.Request, _ caller) {
 		out.Agents = append(out.Agents, t)
 	}
 	reply(w, http.StatusOK, out)
+}
+
+// offOf says why a schedule starts nothing by itself: paused, blocked, or nothing.
+func offOf(paused *Action, blocked *Block) string {
+	return pick(paused != nil, "paused", pick(blocked != nil, "blocked", ""))
 }
 
 // outside says what of the schedule's own time t isn't in: days, or window; or nothing. One that starts at an exact time has only days.
@@ -266,7 +278,7 @@ type Overlap struct {
 	Run        int64    `json:"run,omitempty"` // the number of the one that goes on now
 	Agents     []string `json:"agents,omitempty"`
 	MoreAgents int      `json:"more_agents,omitempty"`
-	Groups     []string `json:"groups,omitempty"` // of agents that aren't the same: one of a group runs at a time
+	Groups     []string `json:"groups,omitempty"` // whose lease both need, on agents that aren't the same: only one has it at a time
 	MoreGroups int      `json:"more_groups,omitempty"`
 }
 
@@ -275,6 +287,9 @@ const (
 	// How many overlaps of a start, and names in one, the answer has. With all, a hundred schedules of one hour would make 50 MB.
 	comingFew = 5
 )
+
+// aheadFor is how long the server works on an answer at most.
+var aheadFor = 10 * time.Second
 
 // fewOf is the first of L and how many more there are, or all of it if there are no more than comingFew.
 func fewOf(L []string) ([]string, int) {
@@ -287,39 +302,45 @@ func fewOf(L []string) ([]string, int) {
 // apiComing gives the starts of the next seven days, the soonest first.
 func (s *Server) apiComing(w http.ResponseWriter, r *http.Request, _ caller) {
 	select { // it reads runs of each schedule's agents, and anybody who can look may ask
-	case s.trying <- struct{}{}:
-		defer func() { <-s.trying }()
+	case s.ahead <- struct{}{}:
+		defer func() { <-s.ahead }()
 	case <-time.After(findFor):
 		fail(w, http.StatusTooManyRequests, "others ask what the schedules do now; try again soon")
 		return
 	case <-r.Context().Done():
 		return
 	}
+	ctx, cancel := context.WithTimeout(r.Context(), aheadFor)
+	defer cancel()
+	can := func(err error) bool {
+		switch {
+		case ctx.Err() != nil:
+			fail(w, http.StatusServiceUnavailable, "with so many schedules and agents it takes the server too long")
+		case err != nil:
+			fail(w, http.StatusInternalServerError, "the runs can't be read: "+err.Error())
+		}
+		return ctx.Err() == nil && err == nil
+	}
 	doc, status := s.sched.status()
-	k, now := s.view(), s.now()
+	k, now := s.newPast(ctx), s.now()
 	end := now.AddDate(0, 0, comingDays)
 	all := []ComingStart{}
-	on := map[string]map[string]string{} // schedule → agent → its group
-	goes, err := s.goingOn()
-	if err != nil {
-		fail(w, http.StatusInternalServerError, "the runs can't be read: "+err.Error())
+	on := map[string]map[string]string{} // schedule → agent → the group whose lease it needs
+	goes, err := s.goingOn(k)
+	if !can(err) {
 		return
 	}
 	for i, sc := range doc.Schedules {
-		if r.Context().Err() != nil {
-			return
-		}
 		agents, group, _ := k.turns(sc)
 		on[sc.Name] = map[string]string{}
 		for _, a := range agents {
-			on[sc.Name][a] = group[a]
+			on[sc.Name][a] = k.leaseOf(a, group[a], sc.Job)
 		}
-		usually, most, last, err := s.takes(sc)
-		if err != nil {
-			fail(w, http.StatusInternalServerError, "the runs can't be read: "+err.Error())
+		usually, most, last, err := k.takes(sc)
+		if !can(err) {
 			return
 		}
-		off := pick(status[i].Paused != nil, "paused", pick(status[i].Blocked != nil, "blocked", ""))
+		off := offOf(status[i].Paused, status[i].Blocked)
 		from := now
 		if status[i].Next > 0 { // it may have made one after now already, as when the clock was set back
 			from = time.UnixMilli(status[i].Next).Add(-time.Second)
@@ -343,6 +364,9 @@ func (s *Server) apiComing(w http.ResponseWriter, r *http.Request, _ caller) {
 		c := &all[i]
 		if c.Off != "" {
 			continue
+		}
+		if !can(nil) {
+			return
 		}
 		n := 0
 		add := func(o *Overlap, schedule string, at, run int64) {
@@ -387,10 +411,10 @@ func (s *Server) apiComing(w http.ResponseWriter, r *http.Request, _ caller) {
 type goingRun struct {
 	schedule          string
 	n, since, usually int64
-	on                map[string]string // agent → its group
+	on                map[string]string // agent → the group whose lease it needs
 }
 
-func (s *Server) goingOn() (all []goingRun, err error) {
+func (s *Server) goingOn(k *past) (all []goingRun, err error) {
 	settings := []Schedule{}
 	s.sched.mu.Lock()
 	for _, name := range slices.Sorted(maps.Keys(s.sched.going)) {
@@ -398,7 +422,7 @@ func (s *Server) goingOn() (all []goingRun, err error) {
 		g := goingRun{schedule: name, n: run.N, since: run.Started, on: map[string]string{}}
 		for _, t := range run.Agents {
 			if t.Ended == 0 {
-				g.on[t.Agent] = t.Group
+				g.on[t.Agent] = k.leaseOf(t.Agent, t.Group, run.Settings.Job)
 			}
 		}
 		all, settings = append(all, g), append(settings, run.Settings)
@@ -406,10 +430,18 @@ func (s *Server) goingOn() (all []goingRun, err error) {
 	s.sched.mu.Unlock()
 	for i := range all {
 		if err == nil {
-			all[i].usually, _, _, err = s.takes(settings[i])
+			all[i].usually, _, _, err = k.takes(settings[i])
 		}
 	}
 	return all, err
+}
+
+// leaseOf is the agent's group, if the job needs its lease there, as far as the server knows.
+func (k known) leaseOf(agent, group, job string) string {
+	if j := k.configs[agent].job(job); j != nil && !j.Lease {
+		return ""
+	}
+	return group
 }
 
 // shared is what the agents of two runs have in common, or nil.

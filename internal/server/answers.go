@@ -77,7 +77,11 @@ type (
 		AtOnce   int    `json:"at_once"`
 		Runs     int    `json:"runs"`              // how many of the agents would run it
 		Going    int64  `json:"going,omitempty"`   // the schedule's run that goes on, and has to end first
+		Off      string `json:"off,omitempty"`     // paused or blocked: a person's run goes all the same, and it stays so
 		Outside  string `json:"outside,omitempty"` // days or window: that of the schedule which now isn't in. A person's run goes all the same
+		// The schedule's own, for Outside.
+		Days   []string `json:"days,omitempty"`
+		Window string   `json:"window,omitempty"`
 		// What it can't say of the targets, such as a group whose members don't agree: a run skips those.
 		Notes  []string  `json:"notes,omitempty"`
 		Agents []NowTurn `json:"agents"` // in the order of their turns

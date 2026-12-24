@@ -1450,8 +1450,9 @@ function notPassed(L) {
 // What the schedules do in the next days. The server reads runs of all their agents for it, so it is asked again only when a schedule has changed or has started.
 async function comingIn(p) {
   const key = JSON.stringify([D.doc, D.status.map((s) => [s.name, s.next, s.going, !!s.paused, !!s.blocked])]);
-  if (p.upOf === key) return;
+  if (p.upOf === key || (p.upWhy && Date.now() < p.upNot)) return;
   p.upOf = key;
+  p.upNot = Date.now() + 60_000; // so long it doesn't ask again if this fails
   const got = await api("/schedules/coming").catch((e) => e), bad = got instanceof Error;
   if (cur !== p || p.upOf !== key) return;
   if (got instanceof SignedOut) return signIn(got.canSignIn);
@@ -1472,10 +1473,11 @@ function comingDraw(p) {
   if (more.length) $("x-up").append(h("p", { class: "rest" }, h("button", { class: "btn sm", type: "button", "data-act": "upall" }, `Show all ${all.length} starts`), warned ? h("small", {}, ` ${warned} more with a warning`) : null));
 }
 const overlapH = (c, o) => {
-  const run = o.run && h("a", { href: srunHref(o.schedule, o.run) }, srunT(o.schedule, o.run)), list = (names, more) => (more ? `${names.join(", ")} and ${more} more` : and(names));
+  const run = o.run && h("a", { href: srunHref(o.schedule, o.run) }, srunT(o.schedule, o.run));
+  const list = (L, more, one) => L.map((x, i) => [i ? (i === L.length - 1 && !more ? " and " : ", ") : "", one(x)]).concat(more ? [` and ${more} more`] : []);
   if (o.schedule === c.schedule) return S("warn", "May be missed", run, " is running now, and usually still is then");
-  return S("warn", "Overlap", run || schedA(o.schedule), run ? " is running now, and usually still is then" : o.at === c.at ? " starts at the same time" : " usually still goes on then", o.agents ? `, also on ${list(o.agents.map(host), o.more_agents)}` : "",
-    o.groups ? `${o.agents ? ", and" : ","} on others of group ${list(o.groups, o.more_groups)}, of which one runs at a time` : "");
+  return S("warn", "Overlap", run || schedA(o.schedule), run ? " is running now, and usually still is then" : o.at === c.at ? " starts at the same time" : " usually still goes on then", o.agents ? [", also on ", list(o.agents, o.more_agents, (a) => h("a", { href: agentHref(a) }, host(a))), o.agents.length > 1 ? ", which refuse it while that runs there" : ", which refuses it while that runs there"] : "",
+    o.groups ? [o.agents ? "; and on others of group " : ", on others of group ", list(o.groups, o.more_groups, groupA), ": deferred while one of them has the lease"] : "");
 };
 PAGES.schedules = {
   nav: "schedules",
@@ -1642,21 +1644,23 @@ function runWhy(a, c, j) {
   return job.lease && a.differs_in ? `The members of group ${a.differs_in} have different configs` : "";
 }
 // nowH is what a run of the schedule would do now, as the server says it: who runs its job, by name, and then the others, each with its
-// reason. WHY says a reason that is another one for each agent, where many of them are folded together.
+// reason. One that gets no lease isn't one of those on which nothing happens: its run starts, and does the steps before that. WHY says a reason that is another one for each agent, where many of them are folded together.
 const WHY = { member: "no lease, because of another member", differs: "no lease, as their groups' configs differ", outside: "no lease, as their groups leave them out", lease: "no run may have the lease now", window: "outside the window in their config", away: "not connected", "many starts": "too many starts in the last hour" };
-function nowH(sc, x) {
-  const of = (turn) => x.agents.filter((t) => t.turn === turn), runs = of("runs"), may = of("may"), not = x.agents.filter((t) => !["runs", "may"].includes(t.turn)), many = x.agents.length;
+function nowH(x) {
+  const of = (turn) => x.agents.filter((t) => t.turn === turn), runs = of("runs"), may = of("may"), part = of("no lease"), not = x.agents.filter((t) => !["runs", "may", "no lease"].includes(t.turn)), many = x.agents.length;
   const names = (L) => (L.length > 10 ? h("details", {}, h("summary", {}, plural(L.length, "agent")), L.map((t) => host(t.agent)).join(", ")) : h("b", {}, and(L.map((t) => host(t.agent)))));
   const each = (T) => h("li", {}, names(T), " ", h("small", {}, T[0].text, T[0].from ? `, until ${at(T[0].from)}` : ""));
   const why = (L) => h("ul", { class: "why2" }, Object.values(Object.groupBy(L, (t) => t.why)).flatMap((W) => {
     const T = Object.values(Object.groupBy(W, (t) => t.text + (t.from || "")));
     return T.length > 10 ? h("li", {}, h("details", {}, h("summary", {}, plural(W.length, "agent"), " ", h("small", {}, WHY[W[0].why] || W[0].why)), h("ul", { class: "why2" }, T.map(each)))) : T.map(each);
   }));
-  return [x.going ? h("p", {}, h("b", {}, `It is running now, as #${x.going}.`), " The next run has to wait until that has ended.") : null,
-    h("p", {}, runs.length ? ["As it is now, it runs ", h("b", {}, x.job), ` on ${runs.length === many ? (many > 1 ? "all " : "") : runs.length + " of "}${plural(many, "agent")}${runs.length > x.at_once ? `, ${x.at_once} at a time` : ""}:`] : ["As it is now, ", may.length ? "it isn't known to run " : "it runs ", h("b", {}, x.job), " on ", many && may.length ? "any agent." : "no agent."]),
+  if (x.going) return [h("p", {}, h("b", {}, `It is running now, as #${x.going}.`), " Run now is refused until that has ended.")];
+  return [h("p", {}, runs.length ? ["As it is now, it runs ", h("b", {}, x.job), ` on ${runs.length === many ? (many > 1 ? "all " : "") : runs.length + " of "}${plural(many, "agent")}${runs.length > x.at_once ? `, ${x.at_once} at a time` : ""}:`] : ["As it is now, ", may.length ? "it isn't known to run " : "it runs ", h("b", {}, x.job), " on ", many && may.length ? "any agent." : "no agent."]),
     runs.length ? h("div", { class: "on2" }, names(runs)) : null,
-    may.length ? [h("p", {}, runs.length ? "Perhaps also on:" : "Perhaps on:"), why(may)] : null, not.length ? [h("p", {}, "Not on:"), why(not)] : null, (x.notes || []).map((n) => h("p", {}, `It leaves out a group: ${n}.`)),
-    x.outside ? h("p", {}, `Now is outside its ${x.outside}, ${[x.outside === "days" ? daysT(sc.days) : "", sc.window ? dash(sc.window) : ""].filter(Boolean).join(" ")}${abroad() ? " " + D.zone : ""}. The run starts all the same.`) : null,
+    may.length ? [h("p", {}, runs.length ? "Perhaps also on:" : "Perhaps on:"), why(may)] : null,
+    part.length ? [h("p", {}, "Only its first steps, up to the one that needs the lease, on:"), why(part), h("p", { class: "mu" }, "It goes on there if the lease comes within a minute.")] : null, not.length ? [h("p", {}, "Not on:"), why(not)] : null, (x.notes || []).map((n) => h("p", {}, `It leaves out a group: ${n}.`)),
+    x.outside ? h("p", {}, `Now is outside its ${x.outside}, ${[x.outside === "days" ? daysT(x.days) : "", x.window ? dash(x.window) : ""].filter(Boolean).join(" ")}${abroad() ? " " + D.zone : ""}. The run starts all the same.`) : null,
+    x.off ? h("p", {}, `The schedule is ${x.off}, and stays so.`) : null,
     h("p", { class: "mu" }, "Each agent decides at its turn, by what is so then.")];
 }
 const runBtn = (a, c, j, label, size) => btn(label, "run", { a: a.name, j }, runWhy(a, c, j), size);
@@ -1708,7 +1712,7 @@ const DO = {
   srun: (s) => {
     const sc = D.doc.find((x) => x.name === s), st = stateOf(s);
     if (!sc) return null;
-    return { title: `Run ${s} now?`, ok: "Run now", path: schedDo(s, "run"), then: ({ run }) => { location.hash = srunHref(s, run); }, first: () => api(`/schedules/${enc(s)}/now`).then((x) => nowH(sc, x)),
+    return { title: `Run ${s} now?`, ok: "Run now", path: schedDo(s, "run"), then: ({ run }) => { location.hash = srunHref(s, run); }, first: () => api(`/schedules/${enc(s)}/now`).then(nowH),
       body: st.blocked ? h("p", {}, `The schedule stays blocked until ${sc.job} succeeds on ${blockedBy(st)}.`) : st.paused ? h("p", {}, "The schedule stays paused.") : null };
   },
   sstop: (s, n) => {

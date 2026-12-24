@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -282,23 +283,47 @@ func (c *client) schedRuns(name string, which url.Values, stdout, stderr io.Writ
 	return nil
 }
 
-// schedNow writes what a run of the schedule would do now: each agent's turn, in the schedule's order, and why it wouldn't run.
+// ahead gets what the schedules are about to do. A server that has no such path answers without saying what is wrong.
+func (c *client) ahead(path string, v any) error {
+	err := c.get(path, v)
+	if err != nil && err.Error() == "404 "+http.StatusText(http.StatusNotFound) {
+		return errors.New("the Upkeep server is older than this upkeepctl and can't say what the schedules are about to do: update the server")
+	}
+	return err
+}
+
+// schedNow writes what a run of the schedule would do now: how many agents would run it, then why which wouldn't or may not, and who would.
 func (c *client) schedNow(name string, stdout io.Writer) error {
 	var r server.NowAnswer
-	if err := c.get("/api/v1/schedules/"+url.PathEscape(name)+"/now", &r); err != nil {
+	if err := c.ahead("/api/v1/schedules/"+url.PathEscape(name)+"/now", &r); err != nil {
 		return err
+	}
+	if r.Going != 0 {
+		fmt.Fprintf(stdout, "schedule %s runs now, as #%d: a start is refused until that has ended\n", name, r.Going)
+		return nil
 	}
 	loc := zoneOf(r.TimeZone, stdout)
 	fmt.Fprintf(stdout, "as it is now, schedule %s runs %s on %d of %d agents, %d at a time; each decides at its turn\n", name, r.Job, r.Runs, len(r.Agents), r.AtOnce)
-	if r.Going != 0 {
-		fmt.Fprintf(stdout, "its run #%d goes on: no other starts before that has ended\n", r.Going)
-	}
 	if r.Outside != "" {
-		fmt.Fprintf(stdout, "now is outside its %s: a run that a person starts runs all the same\n", r.Outside)
+		its := r.Window
+		if r.Outside == "days" {
+			its = strings.TrimSpace(strings.Join(r.Days, ",") + " " + r.Window)
+		}
+		fmt.Fprintf(stdout, "now is outside its %s, %s: a run that a person starts runs all the same\n", r.Outside, its)
+	}
+	if r.Off != "" {
+		fmt.Fprintf(stdout, "the schedule is %s, and stays so\n", r.Off)
 	}
 	for _, n := range r.Notes {
-		fmt.Fprintln(stdout, n)
+		fmt.Fprintf(stdout, "it leaves out a group: %s\n", n)
 	}
+	if slices.ContainsFunc(r.Agents, func(t server.NowTurn) bool { return t.Turn == "no lease" }) {
+		fmt.Fprintln(stdout, "a run that gets no lease does its first steps, up to the one that needs it, and goes on if it comes within a minute")
+	}
+	last := map[string]int{"runs": 1} // the few that have a reason would get lost between the many
+	slices.SortStableFunc(r.Agents, func(a, b server.NowTurn) int {
+		return cmp.Or(last[a.Turn]-last[b.Turn], strings.Compare(a.Turn, b.Turn))
+	})
 	for _, t := range r.Agents {
 		line := fmt.Sprintf("%-40s %-9s %s", t.Agent, t.Turn, t.Text)
 		if t.From != 0 {
@@ -312,7 +337,7 @@ func (c *client) schedNow(name string, stdout io.Writer) error {
 // coming writes the starts of the next days, and below each what is in its way.
 func (c *client) coming(stdout io.Writer) error {
 	var r server.ComingAnswer
-	if err := c.get("/api/v1/schedules/coming", &r); err != nil {
+	if err := c.ahead("/api/v1/schedules/coming", &r); err != nil {
 		return err
 	}
 	loc := zoneOf(r.TimeZone, stdout)
@@ -349,12 +374,12 @@ func (c *client) coming(stdout io.Writer) error {
 			}
 			var on []string
 			if len(o.Agents) > 0 {
-				on = append(on, "also on "+list(o.Agents, o.MoreAgents))
+				on = append(on, "also on "+list(o.Agents, o.MoreAgents)+", which refuses it while that runs there")
 			}
 			if len(o.Groups) > 0 {
-				on = append(on, "on others of group "+list(o.Groups, o.MoreGroups))
+				on = append(on, "on others of group "+list(o.Groups, o.MoreGroups)+": deferred while one of them has the lease")
 			}
-			fmt.Fprintf(stdout, "  schedule %s %s, %s\n", o.Schedule, when, strings.Join(on, ", and "))
+			fmt.Fprintf(stdout, "  schedule %s %s, %s\n", o.Schedule, when, strings.Join(on, "; and "))
 		}
 		if s.MoreOverlaps > 0 {
 			fmt.Fprintf(stdout, "  and %d more overlaps\n", s.MoreOverlaps)

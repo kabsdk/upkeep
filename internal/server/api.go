@@ -856,7 +856,7 @@ func (s *Server) apiRuns(w http.ResponseWriter, r *http.Request, _ caller) {
 			return
 		}
 	}
-	runs, err := s.store.JobRuns(a, job, n)
+	runs, err := s.store.JobRuns(r.Context(), a, job, n)
 	for i := range runs {
 		runs[i].Agent = a
 	}

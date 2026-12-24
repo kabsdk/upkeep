@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -192,7 +193,7 @@ func (s *Server) apiCheckSchedules(w http.ResponseWriter, r *http.Request, _ cal
 	t := s.sched.try(body.Schedules, body.Name)
 	if t.Schedule != nil {
 		var last int64
-		if t.Usually, t.AtMost, last, err = s.takes(*t.Schedule); err != nil {
+		if t.Usually, t.AtMost, last, err = s.newPast(r.Context()).takes(*t.Schedule); err != nil {
 			fail(w, http.StatusInternalServerError, "the runs can't be read: "+err.Error())
 			return
 		}
@@ -203,30 +204,52 @@ func (s *Server) apiCheckSchedules(w http.ResponseWriter, r *http.Request, _ cal
 	reply(w, http.StatusOK, t)
 }
 
+// past is what the agents' past runs say of how long their jobs take. It reads those of an agent's job once.
+type past struct {
+	known
+	ctx  context.Context
+	s    *Server
+	read map[[2]string][]int64
+}
+
+func (s *Server) newPast(ctx context.Context) *past {
+	return &past{known: s.view(), ctx: ctx, s: s, read: map[[2]string][]int64{}}
+}
+
+// took is how long the last runs of an agent's job took, of those that passed and did something, the shortest first.
+func (p *past) took(agent, job string) ([]int64, error) {
+	const runsOfEach = 10
+	key := [2]string{agent, job}
+	if took, done := p.read[key]; done {
+		return took, nil
+	}
+	runs, err := p.s.store.JobRuns(p.ctx, agent, job, runsOfEach)
+	if err != nil {
+		return nil, err
+	}
+	var took []int64
+	for _, r := range runs {
+		if slices.Contains(passes, r.Result) && r.Result != "nothing to do" {
+			took = append(took, r.Ended-r.Started)
+		}
+	}
+	slices.Sort(took)
+	p.read[key] = took
+	return took, nil
+}
+
 // takes is how long a schedule's run usually takes, and at most, in milliseconds, by the last runs of its job on each of its
 // agents that passed: 0 if one has none. last is how long after its start its last agent then starts.
-func (s *Server) takes(sc Schedule) (usually, most, last int64, err error) {
-	const runsOfEach = 10
-	k := s.view()
-	agents, _ := k.agents(sc)
+func (p *past) takes(sc Schedule) (usually, most, last int64, err error) {
+	agents, _ := p.agents(sc)
 	var mid, longest []turnOf
 	for _, a := range agents {
-		runs, err := s.store.JobRuns(a, sc.Job, runsOfEach)
-		if err != nil {
+		took, err := p.took(a, sc.Job)
+		if err != nil || len(took) == 0 {
 			return 0, 0, 0, err
 		}
-		var took []int64
-		for _, r := range runs {
-			if slices.Contains(passes, r.Result) && r.Result != "nothing to do" {
-				took = append(took, r.Ended-r.Started)
-			}
-		}
-		if len(took) == 0 {
-			return 0, 0, 0, nil
-		}
-		slices.Sort(took)
 		group := ""
-		if c := k.configs[a]; c != nil {
+		if c := p.configs[a]; c != nil {
 			group = c.Group
 		}
 		mid, longest = append(mid, turnOf{group, took[(len(took)-1)/2]}), append(longest, turnOf{group, took[len(took)-1]})

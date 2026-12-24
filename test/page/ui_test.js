@@ -1415,7 +1415,7 @@ test("Schedules says what is coming up, by day, and what is in the way of what",
   assert.match(await up.locator(".rest").innerText(), /^Show all \d\d starts\s+\d more with a warning$/);
   await up.locator("button").click();
   assert.deepEqual([await up.locator("tr[data-h]").count() > 40, await up.locator("button").count()], [true, 0]);
-  assert.match(await up.innerText(), /Overlap (db|again) starts at the same time, also on db01 and db02/);
+  assert.match(await up.innerText(), /Overlap (db|again) starts at the same time, also on db01 and db02, which refuse it while that runs there/);
   const asked = await pg.evaluate(async () => { let n = 0; const was = api; api = (path, ...more) => { n += path === "/schedules/coming"; return was(path, ...more); }; for (let i = 0; i < 3; i++) await look(cur); api = was; return n; });
   assert.equal(asked, 0);
   // But when a schedule was paused: then it starts nothing.
@@ -1427,8 +1427,12 @@ test("Schedules says what is coming up, by day, and what is in the way of what",
   await pg.evaluate(() => { const was = api; api = (path, ...more) => (path === "/schedules/coming" ? Promise.reject(new Error("it is busy")) : was(path, ...more)); });
   await go(pg, "#/schedules");
   assert.deepEqual([await up.innerText(), await pg.locator("#x-b tr").count() > 8], ["The server can't say it now: it is busy.", true]);
-  await pg.evaluate(() => { globalThis.asks = 0; const was = api; api = (path, ...more) => { asks += path === "/schedules/coming"; return was(path, ...more); }; return look(cur); });
-  assert.equal(await pg.evaluate("asks"), 1); // though nothing has changed
+  await pg.evaluate(() => { globalThis.asks = []; const was = api; api = (path, ...more) => { if (path === "/schedules/coming") asks.push(Date.now()); return was(path, ...more); }; return look(cur); });
+  // It may be too much for the server: so it isn't asked at every look, but once a minute, though nothing has changed.
+  assert.deepEqual(await pg.evaluate("asks"), []);
+  await pg.clock.runFor(60_000);
+  const times = await pg.evaluate("asks");
+  assert.ok(times.length > 1 && times.every((t, i) => !i || t - times[i - 1] >= 60_000), String(times));
   // Nor does the page wait for it, and what comes for the page before isn't put on this one.
   await go(pg, "#/agents");
   await pg.evaluate(() => { const was = api; api = (path, ...more) => (path === "/schedules/coming" ? new Promise((yes) => { globalThis.comes = yes; }) : was(path, ...more)); });
@@ -1455,8 +1459,8 @@ test("Coming up says it of a run that goes on now, and of more overlaps than fit
     { ...one, overlaps: [{ schedule: "db", at: 1, run: 7 }, { schedule: "apps", at: 1, run: 3, agents: ["a.x", "b.x"], more_agents: 4 }, { schedule: "lb-ldap", at, groups: ["db", "ldap"], more_groups: 2 }], more_overlaps: 5 }] })); });
   await go(pg, "#/schedules");
   await up.locator("tr[data-h]").waitFor();
-  assert.deepEqual((await up.locator("td.wy > div").allInnerTexts()).map((x) => x.replace(/\s+/g, " ")), ["May be missed schedule db #7 is running now, and usually still is then", "Overlap schedule apps #3 is running now, and usually still is then, also on a, b and 4 more",
-    "Overlap lb-ldap starts at the same time, on others of group db, ldap and 2 more, of which one runs at a time", "and 5 more overlaps"]);
+  assert.deepEqual((await up.locator("td.wy > div").allInnerTexts()).map((x) => x.replace(/\s+/g, " ")), ["May be missed schedule db #7 is running now, and usually still is then", "Overlap schedule apps #3 is running now, and usually still is then, also on a, b and 4 more, which refuse it while that runs there",
+    "Overlap lb-ldap starts at the same time, on others of group db, ldap and 2 more: deferred while one of them has the lease", "and 5 more overlaps"]);
   await pg.done();
 });
 test("the dialog of Run now folds the many that each have a reason of their own, and keeps to the window", async () => {

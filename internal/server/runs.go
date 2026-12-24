@@ -49,7 +49,7 @@ type Store interface {
 	Runs(ctx context.Context, q RunQuery) ([]RunInfo, error)
 	// JobRuns are the latest runs of an agent's job, or of each of its jobs if job is "", at most each of a job, the latest
 	// first.
-	JobRuns(agent, job string, each int) ([]RunInfo, error)
+	JobRuns(ctx context.Context, agent, job string, each int) ([]RunInfo, error)
 	// LastRuns are the latest run of each of an agent's jobs that ended with one of results, or that ended at all if none
 	// are given, in no order.
 	LastRuns(agent string, results ...string) ([]RunInfo, error)
@@ -640,8 +640,8 @@ func (m *memoryStore) Unended(agent string, limit int) (map[string]uint64, error
 	return open, err
 }
 
-func (m *memoryStore) JobRuns(agent, job string, each int) ([]RunInfo, error) {
-	all, err := m.Runs(context.Background(), RunQuery{Agent: agent, Limit: math.MaxInt})
+func (m *memoryStore) JobRuns(ctx context.Context, agent, job string, each int) ([]RunInfo, error) {
+	all, err := m.Runs(ctx, RunQuery{Agent: agent, Limit: math.MaxInt})
 	n := map[string]int{}
 	return slices.DeleteFunc(all, func(r RunInfo) bool {
 		j := jobOf(r.Run)

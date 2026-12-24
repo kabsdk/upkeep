@@ -1,9 +1,11 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -107,7 +109,7 @@ func TestNow(t *testing.T) {
 		{"wrk1", agent{st: fine, cfg: in("wrk", "wrk1", "wrk2")}, "no lease, member: no lease while wrk2.example.com has it, for root to work there by hand"},
 		{"wrk2", agent{cfg: in("wrk", "wrk1", "wrk2"), st: func(st *agentStatus) { st.lease = &LeaseInfo{Run: "lease-1", Held: true} }},
 			"refused, by hand: root has the lease, to work on the machine by hand"},
-		{"k1", agent{st: fine, cfg: in("k", "k1", "k2")}, "runs"}, // the lease of a run that goes on is over once that has ended
+		{"k1", agent{st: fine, cfg: in("k", "k1", "k2")}, "no lease, member: no lease while k2.example.com has it for patch #8"},
 		{"k2", agent{busy: "patch-8", cfg: in("k", "k1", "k2"), st: func(st *agentStatus) { st.lease = &LeaseInfo{Run: "patch-8", Held: true} }}, "refused, busy: busy with patch #8 now"},
 		{"q1", agent{st: fine, cfg: in("q", "q1", "q2")}, "no lease, member: no lease while q2.example.com is quarantined"},
 		{"q2", agent{st: fine, cfg: in("q", "q1", "q2"), held: Held{Quarantined: &Action{By: "bob"}}}, "skipped, quarantined: quarantined by bob"},
@@ -135,7 +137,7 @@ func TestNow(t *testing.T) {
 		{"old-no-lease", agent{cfg: noLease}, "runs"},
 		{"zoneless", agent{st: fine, cfg: func(c *AgentConfig) { c.TimeZone, c.Jobs[0].RemoteWindow = "", "02:00-05:00" }},
 			"may, zone unknown: may refuse it: remote_limit lets the server start it only in 02:00-05:00, and the server doesn't know the machine's clock"},
-		{"since-when", agent{st: fine, cfg: interval}, "may, interval unknown: may be too soon: remote_limit.min_interval is 20h, and the server doesn't know since when"},
+		{"since-when", agent{st: fine, cfg: interval}, "may, interval unknown: may be too soon: remote_limit.min_interval is 20h, and the server doesn't know since when, as an agent older than it doesn't say that"},
 	}
 	var listed, targets []string
 	for _, c := range cases {
@@ -246,8 +248,19 @@ func TestNowOutside(t *testing.T) {
 	pp.wait(day("2027-01-16 13:00").Sub(pp.clock()))
 	pp.scheduled(Schedule{Name: "week", Job: "patch", Targets: []string{"a.example.com"}, At: "02:00", Days: week, AtOnce: 3})
 	pp.srv.sched.loc = time.UTC
-	if got := answerOf[NowAnswer](pp, "/schedules/week/now"); got.Outside != "days" || got.AtOnce != 3 || got.Going != 0 {
+	if got := answerOf[NowAnswer](pp, "/schedules/week/now"); got.Outside != "days" || !slices.Equal(got.Days, week) || got.Window != "" || got.AtOnce != 3 || got.Going != 0 || got.Off != "" {
 		t.Errorf("%+v", got)
+	}
+	for _, c := range []struct {
+		st   schedState
+		want string
+	}{{schedState{Blocked: &Block{}}, "blocked"}, {schedState{Blocked: &Block{}, Paused: &Action{By: "ann"}}, "paused"}} {
+		pp.srv.sched.mu.Lock()
+		*pp.srv.sched.state("week") = c.st
+		pp.srv.sched.mu.Unlock()
+		if got := answerOf[NowAnswer](pp, "/schedules/week/now"); got.Off != c.want {
+			t.Errorf("%q, want %s", got.Off, c.want)
+		}
 	}
 	pp.srv.sched.mu.Lock()
 	pp.srv.sched.going["week"] = &going{run: &SchedRun{Schedule: "week", N: 7}}
@@ -367,12 +380,119 @@ func TestComingMany(t *testing.T) {
 			t.Errorf("%s isn't in\n%s", want, strings.Join(said, "\n"))
 		}
 	}
-	for range cap(pp.srv.trying) {
-		pp.srv.trying <- struct{}{}
+	for range cap(pp.srv.ahead) {
+		pp.srv.ahead <- struct{}{}
 	}
 	if resp, body := pp.get("GET", "/api/v1/schedules/coming", viewerToken); resp.StatusCode != http.StatusTooManyRequests {
 		t.Errorf("while others ask: %d %s", resp.StatusCode, body)
 	}
+}
+
+// Two jobs meet in a group only if both need its lease; and on the same agent always, as that runs one at a time.
+func TestComingWithoutTheLease(t *testing.T) {
+	at, names, fri := time.Date(2027, 1, 15, 1, 40, 0, 0, time.UTC), []string{"a.example.com", "b.example.com", "c.example.com"}, []string{"fri"}
+	pp := aheadOf(t, at, 60, names...)
+	pp.srv.mu.Lock()
+	for _, a := range names[:2] {
+		pp.srv.configs[a] = &AgentConfig{Group: "lb", Members: names, Jobs: []JobInfo{{Name: "patch", Remote: true, Lease: true}, {Name: "look", Remote: true}}}
+	}
+	pp.srv.mu.Unlock()
+	pp.scheduled(Schedule{Name: "patch-a", Job: "patch", Targets: names[:1], At: "02:00", Days: fri}, Schedule{Name: "look-b", Job: "look", Targets: names[1:2], At: "02:10", Days: fri},
+		Schedule{Name: "look-a", Job: "look", Targets: names[:1], At: "02:20", Days: fri}, Schedule{Name: "patch-b", Job: "patch", Targets: names[1:2], At: "02:20", Days: fri})
+	pp.srv.sched.mu.Lock()
+	since := at.Add(-5 * time.Minute).UnixMilli()
+	for i, job := range []string{"look", "patch"} { // both on c, whose config the server doesn't know, and which was in the group when they began
+		sc := Schedule{Name: job + "-c", Job: job, Targets: names[2:], At: "09:00"}
+		pp.srv.sched.going[sc.Name] = &going{run: &SchedRun{Schedule: sc.Name, N: int64(i + 1), Started: since, Settings: sc, Agents: []Turn{{Agent: names[2], Group: "lb"}}}}
+	}
+	pp.srv.sched.going["look-old"] = &going{run: &SchedRun{Schedule: "look-old", N: 3, Started: since, Settings: Schedule{Job: "look", Targets: names[:1]}, Agents: []Turn{{Agent: names[0], Group: "lb"}}}}
+	pp.srv.sched.mu.Unlock()
+	for _, job := range []string{"look-9", "look-8"} {
+		if _, err := pp.srv.store.Add(names[2], job, 1, []*upkeepv1.RunMsg{event(1000, "started", ""), event(1000+3_600_000, "ended", "succeeded")}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pp.srv.store.Add(names[0], job, 1, []*upkeepv1.RunMsg{event(1000, "started", ""), event(1000+3_600_000, "ended", "succeeded")}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{
+		"Fri 02:00 patch-a: patch on 1, 60m, with look-c of 01:35 #1: lb, with look-old of 01:35 #3: a.example.com, with patch-c of 01:35 #2: lb",
+		"Fri 02:10 look-b: look on 1",
+		"Fri 02:20 look-a: look on 1, 60m, with look-old of 01:35 #3: a.example.com, with patch-a of 02:00: a.example.com",
+		"Fri 02:20 patch-b: patch on 1, 60m, with look-c of 01:35 #1: lb, with patch-c of 01:35 #2: lb, with patch-a of 02:00: lb",
+	}
+	if said := startsOf(answerOf[ComingAnswer](pp, "/schedules/coming"), time.UTC); !slices.Equal(said, want) {
+		t.Errorf("\n%s\nwant\n%s", strings.Join(said, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// What nobody needs to wait for: the runs of one job are found by an index, on a connection that only reads, and a server that would take
+// too long says so.
+func TestComingHoldsNobodyUp(t *testing.T) {
+	st, err := OpenStore(filepath.Join(t.TempDir(), "upkeep.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	var plan string
+	rows, err := st.db.Query(`EXPLAIN QUERY PLAN SELECT run, started, ended, result FROM runs WHERE agent = ? AND rtrim(run, '0123456789.') = ? || '-' ORDER BY started DESC, run LIMIT ?`, "a", "b", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var a, b, c int
+		var line string
+		if err := rows.Scan(&a, &b, &c, &line); err != nil {
+			t.Fatal(err)
+		}
+		plan += line + "\n"
+	}
+	if rows.Close(); !strings.Contains(plan, "runs_of_job (agent=? AND") || strings.Contains(plan, "TEMP B-TREE") {
+		t.Errorf("the runs of a job are looked for among all:\n%s", plan)
+	}
+	if _, err := st.Add("a.example.com", "patch-1", 1, []*upkeepv1.RunMsg{event(1000, "started", ""), event(2000, "ended", "succeeded")}); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := st.db.Begin() // somebody writes, and takes long
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if runs, err := st.JobRuns(ctx, "a.example.com", "patch", 10); err != nil || len(runs) != 1 {
+		t.Errorf("while somebody writes: %v %v", runs, err)
+	}
+	pp := aheadOf(t, time.Date(2027, 1, 15, 1, 40, 0, 0, time.UTC), 60, "a.example.com", "b.example.com")
+	both, count := []string{"a.example.com", "b.example.com"}, &countRuns{Store: pp.srv.store}
+	pp.srv.store = count
+	pp.scheduled(Schedule{Name: "one", Job: "patch", Targets: both, At: "02:00"}, Schedule{Name: "two", Job: "patch", Targets: both, At: "03:00"})
+	if got := answerOf[ComingAnswer](pp, "/schedules/coming"); len(got.Starts) != 14 || count.n != 2 {
+		t.Errorf("%d starts, and the runs of 2 agents were read %d times", len(got.Starts), count.n)
+	}
+	pp.srv.store = slowRuns{pp.srv.store}
+	aheadFor = 50 * time.Millisecond
+	defer func() { aheadFor = 10 * time.Second }()
+	if resp, body := pp.get("GET", "/api/v1/schedules/coming", viewerToken); resp.StatusCode != http.StatusServiceUnavailable || !strings.Contains(body, "too long") {
+		t.Errorf("%d %s", resp.StatusCode, body)
+	}
+}
+
+type countRuns struct {
+	Store
+	n int
+}
+
+func (c *countRuns) JobRuns(ctx context.Context, agent, job string, each int) ([]RunInfo, error) {
+	c.n++
+	return c.Store.JobRuns(ctx, agent, job, each)
+}
+
+type slowRuns struct{ Store }
+
+func (slowRuns) JobRuns(ctx context.Context, _, _ string, _ int) ([]RunInfo, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
 }
 
 // On the day on which the clocks go forward a window may be shorter, and then too short, or not there at all. A blocked schedule starts
@@ -471,4 +591,6 @@ func TestComing(t *testing.T) {
 
 type noJobRuns struct{ Store }
 
-func (noJobRuns) JobRuns(string, string, int) ([]RunInfo, error) { return nil, fmt.Errorf("the disk") }
+func (noJobRuns) JobRuns(context.Context, string, string, int) ([]RunInfo, error) {
+	return nil, fmt.Errorf("the disk")
+}

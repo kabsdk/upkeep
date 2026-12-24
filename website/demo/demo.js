@@ -1318,8 +1318,8 @@ function turnNow(a, job) {
   if (many) return is("refused", "many starts", "the server has started as many runs in the last hour as an agent takes", many);
   if (!needed || !a.group) return is("runs");
   if (differ(a.group)) return is("no lease", "differs", `no lease: the members of group ${a.group} have different configs`);
-  const o = others(a).find((x) => x.quarantined || !x.connected || (x.lease?.held && x.blocked.length));
-  return o ? is("no lease", "member", `no lease while ${o.name} ${o.quarantined ? "is quarantined" : o.connected ? "is blocked" : "isn't connected"}`) : is("runs");
+  const o = others(a).find((x) => x.quarantined || !x.connected || x.lease?.held);
+  return o ? is("no lease", "member", `no lease while ${o.name} ${o.quarantined ? "is quarantined" : !o.connected ? "isn't connected" : o.blocked.length ? "is blocked" : "has it for " + title(o.lease.run)}`) : is("runs");
 }
 // Which of the schedule's days or its window now isn't in.
 function outside(sc) {
@@ -1331,13 +1331,13 @@ function outside(sc) {
 // The starts of the next seven days, and which are likely to be in each other's way (apiComing in internal/server/ahead.go).
 function coming() {
   const all = [], on = {}, few = (L) => (L.length > 5 ? [L.slice(0, 4), L.length - 4] : [L.length ? L : undefined]);
-  const both = (A, B) => { // what two runs have in common
-    const agents = B.filter((a) => A.includes(a)).map((a) => a.name).sort(), groups = [...new Set(B.filter((a) => !A.includes(a) && a.group && A.some((x) => x.group === a.group)).map((a) => a.group))].sort();
+  const both = (A, j, B, k) => { // what two runs have in common, of the jobs j and k
+    const agents = B.filter((a) => A.includes(a)).map((a) => a.name).sort(), groups = [...new Set(B.filter((a) => !A.includes(a) && a.group && needs(a, k) && A.some((x) => x.group === a.group && needs(x, j))).map((a) => a.group))].sort();
     if (!agents.length && !groups.length) return null;
     const [some, more_agents] = few(agents), [of, more_groups] = few(groups);
     return { agents: some, more_agents, groups: of, more_groups };
   };
-  const goes = Object.values(GOING).map(({ run }) => ({ schedule: run.schedule, at: run.started, run: run.n, on: run.agents.filter((t) => !t.ended).map((t) => AGENTS.get(t.agent)), usually: takes(run.settings).usually || 0 }));
+  const goes = Object.values(GOING).map(({ run }) => ({ schedule: run.schedule, at: run.started, run: run.n, job: run.settings.job, on: run.agents.filter((t) => !t.ended).map((t) => AGENTS.get(t.agent)), usually: takes(run.settings).usually || 0 }));
   for (const sc of doc.schedules) {
     const st = stateOf(sc.name), { usually, at_most, last } = takes(sc), agents = (on[sc.name] = agentsOf(sc)), off = st.paused ? "paused" : st.blocked ? "blocked" : undefined;
     for (let t = nextStart(sc, (st.next || now() + 1) - 1); t < now() + 7 * DAY; t = nextStart(sc, t)) {
@@ -1347,7 +1347,7 @@ function coming() {
   all.sort((a, b) => a.at - b.at);
   all.forEach((c, i) => {
     if (c.off) return;
-    const with_ = (x) => { const o = x.run && x.schedule === c.schedule ? {} : both(x.on || on[x.schedule], on[c.schedule]); return o ? [{ schedule: x.schedule, at: x.at, run: x.run, ...o }] : []; };
+    const with_ = (x) => { const o = x.run && x.schedule === c.schedule ? {} : both(x.on || on[x.schedule], x.job, on[c.schedule], c.job); return o ? [{ schedule: x.schedule, at: x.at, run: x.run, ...o }] : []; };
     const L = [...goes.filter((g) => c.at < g.at + g.usually), ...all.slice(0, i).filter((was) => was.schedule !== c.schedule && !was.off && (was.at === c.at || was.at + (was.usually || 0) > c.at))].flatMap(with_);
     [c.overlaps, c.more_overlaps] = few(L);
   });
@@ -1506,7 +1506,7 @@ const ANSWERS = {
   "/schedules/coming": coming,
   "/schedules/{name}/now": (q, name) => {
     const sc = schedule(name), agents = agentsOf(sc).map((a) => ({ agent: a.name, group: called(a.group)?.name, ...turnNow(a, sc.job) })), notes = empty(sc);
-    return { time_zone: zone, at: now(), job: sc.job, at_once: sc.at_once, runs: agents.filter((t) => t.turn === "runs").length, going: GOING[name]?.run.n, outside: outside(sc), notes: notes.length ? notes : undefined, agents };
+    return { time_zone: zone, at: now(), job: sc.job, at_once: sc.at_once, runs: agents.filter((t) => t.turn === "runs").length, going: GOING[name]?.run.n, off: ((st) => (st.paused ? "paused" : st.blocked ? "blocked" : undefined))(stateOf(name)), outside: outside(sc), days: sc.days, window: sc.window, notes: notes.length ? notes : undefined, agents };
   },
   "/schedules/{name}/runs": (q, name) => {
     const before = q.get("before");

@@ -524,11 +524,17 @@ func TestAhead(t *testing.T) {
 	t.Setenv("UPKEEP_CA", filepath.Join(dir, "ca.pem"))
 	t.Setenv("UPKEEP_TOKEN_FILE", filepath.Join(dir, "token"))
 	for _, c := range []struct{ args, path, answer, want string }{
-		{"schedule now apps", "/api/v1/schedules/apps/now", `{"time_zone":"UTC","at":1,"job":"patch","at_once":2,"runs":1,"going":7,"outside":"window","notes":["group:x: nobody is in it"],"agents":[` +
-			`{"agent":"a.example.com","turn":"runs"},{"agent":"b.example.com","turn":"refused","why":"too soon","text":"too soon after patch #4","from":946692000000}]}`,
-			"as it is now, schedule apps runs patch on 1 of 2 agents, 2 at a time; each decides at its turn\n" +
-				"its run #7 goes on: no other starts before that has ended\nnow is outside its window: a run that a person starts runs all the same\ngroup:x: nobody is in it\n" +
-				fmt.Sprintf("%-40s runs\n%-40s refused   too soon after patch #4, until Sat 2000-01-01 02:00\n", "a.example.com", "b.example.com")},
+		{"schedule now apps", "/api/v1/schedules/apps/now", `{"time_zone":"UTC","at":1,"job":"patch","at_once":2,"runs":2,"off":"paused","outside":"window","days":["mon"],"window":"02:00-05:00","notes":["group:x: nobody is in it"],"agents":[` +
+			`{"agent":"a.example.com","turn":"runs"},{"agent":"b.example.com","turn":"refused","why":"too soon","text":"too soon after patch #4","from":946692000000},{"agent":"c.example.com","turn":"runs"},` +
+			`{"agent":"d.example.com","turn":"no lease","why":"member","text":"no lease while b.example.com is quarantined"}]}`,
+			"as it is now, schedule apps runs patch on 2 of 4 agents, 2 at a time; each decides at its turn\n" +
+				"now is outside its window, 02:00-05:00: a run that a person starts runs all the same\nthe schedule is paused, and stays so\nit leaves out a group: group:x: nobody is in it\n" +
+				"a run that gets no lease does its first steps, up to the one that needs it, and goes on if it comes within a minute\n" +
+				fmt.Sprintf("%-40s no lease  no lease while b.example.com is quarantined\n%-40s refused   too soon after patch #4, until Sat 2000-01-01 02:00\n%-40s runs\n%-40s runs\n", "d.example.com", "b.example.com", "a.example.com", "c.example.com")},
+		{"schedule now apps", "/api/v1/schedules/apps/now", `{"time_zone":"UTC","at":1,"job":"patch","at_once":1,"runs":1,"outside":"days","days":["mon","tue"],"window":"02:00-05:00","agents":[{"agent":"a.example.com","turn":"runs"}]}`,
+			"as it is now, schedule apps runs patch on 1 of 1 agents, 1 at a time; each decides at its turn\nnow is outside its days, mon,tue 02:00-05:00: a run that a person starts runs all the same\n" + fmt.Sprintf("%-40s runs\n", "a.example.com")},
+		{"schedule now apps", "/api/v1/schedules/apps/now", `{"time_zone":"UTC","at":1,"job":"patch","at_once":2,"runs":1,"going":7,"outside":"window","window":"02:00-05:00","agents":[{"agent":"a.example.com","turn":"runs"}]}`,
+			"schedule apps runs now, as #7: a start is refused until that has ended\n"},
 		{"schedules coming", "/api/v1/schedules/coming", `{"time_zone":"Europe/Copenhagen","days":7,"starts":[{"schedule":"db","job":"patch","at":946692000000,"agents":2,"off":"paused"},` +
 			`{"schedule":"apps","job":"patch","at":946692000000,"until":946695600000,"agents":5,"usually":61400,"late":true,"most":125000,"overlaps":[{"schedule":"db","at":946692000000,"agents":["a","b"],"groups":["db"]},` +
 			`{"schedule":"lb","at":946690000000,"groups":["x","y"],"more_groups":3},{"schedule":"apps","at":946690000000,"run":7},{"schedule":"web","at":946690000000,"run":3,"agents":["c"],"more_agents":9}],"more_overlaps":2}]}`,
@@ -536,8 +542,8 @@ func TestAhead(t *testing.T) {
 				"Sat 2000-01-01 03:00  db                   patch          on 2 agents, how long it takes isn't known\n  starts nothing: the schedule is paused\n" +
 				"Sat 2000-01-01 03:00  apps                 patch          on 5 agents, usually takes 1m1s\n" +
 				"  it has taken up to 2m5s, so the last agents may not get their turn before its window closes, Sat 2000-01-01 04:00\n" +
-				"  schedule db starts at the same time, also on a, b, and on others of group db\n  schedule lb usually still goes on then, on others of group x, y, 3 more\n" +
-				"  its run #7 usually still goes on then, and this start is missed as long as it does\n  schedule web #3 goes on now, and usually still does then, also on c, 9 more\n  and 2 more overlaps\n"},
+				"  schedule db starts at the same time, also on a, b, which refuses it while that runs there; and on others of group db: deferred while one of them has the lease\n  schedule lb usually still goes on then, on others of group x, y, 3 more: deferred while one of them has the lease\n" +
+				"  its run #7 usually still goes on then, and this start is missed as long as it does\n  schedule web #3 goes on now, and usually still does then, also on c, 9 more, which refuses it while that runs there\n  and 2 more overlaps\n"},
 		{"schedules coming", "/api/v1/schedules/coming", `{"time_zone":"UTC","days":7,"starts":[]}`, "the next 7 days, times in UTC\nno schedule starts anything\n"},
 	} {
 		answer = c.answer
@@ -545,6 +551,22 @@ func TestAhead(t *testing.T) {
 		if code := run(strings.Fields(c.args), &stdout, &stderr); code != 0 || asked != c.path || stdout.String() != c.want {
 			t.Errorf("%s: exit %d, asked %s:\n%s%s\nnot\n%s", c.args, code, asked, stdout.String(), stderr.String(), c.want)
 		}
+	}
+	// A server of 0.1.0 has neither path. One that has them says which schedule isn't there.
+	srv.Config.Handler = http.NotFoundHandler()
+	for _, args := range []string{"schedule now apps", "schedules coming"} {
+		var stdout, stderr bytes.Buffer
+		if code := run(strings.Fields(args), &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "is older than this upkeepctl") {
+			t.Errorf("%s with an older server: exit %d, %s", args, code, stderr.String())
+		}
+	}
+	srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		io.WriteString(w, `{"error":"there is no schedule apps"}`)
+	})
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"schedule", "now", "apps"}, &stdout, &stderr); code != 1 || stderr.String() != "upkeepctl: there is no schedule apps\n" {
+		t.Errorf("no such schedule: exit %d, %s", code, stderr.String())
 	}
 }
 
