@@ -71,6 +71,7 @@ wrong. Only if that is clearly better than a playbook does the rest follow.
 | 35 | Pauses with an end | A pause of a schedule or an agent can end by itself, one start can be skipped, and a schedule can run once at a time that somebody chooses: on the page, with `upkeepctl` and by the API |
 | 36 | Freezes | Whole days on which no schedule starts anything, each with a reason: in the schedules document, on the page, with `upkeepctl` and by the API |
 | 37 | The config of each run | The file that a run began with, what had changed in it since the last run that passed, and what has since then, on the run's page. `upkeepctl` prints the file, and the API gives the texts to compare |
+| 38 | The last check | All that the work since 0.1.0 was to do, gone through again by others than who did it. Activity has a schedule's run as one line and goes back a year, a fact is found by its job, and `upkeepctl` lists the facts |
 
 ## Found on 21 December 2026
 

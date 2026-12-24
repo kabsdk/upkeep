@@ -510,7 +510,7 @@ Decided by the owner, 15 December 2026.
 - **The schedule is then blocked, not paused.** It stays enabled, with the
   same settings and revision, and starts no run.
   - **Paused** always means that a person stopped it, and only a person
-    resumes it.
+    resumes it. Changed by decision 74: or its end does, if that person chose one.
   - **Blocked** always means that something failed, as it does for an agent.
     It says which run caused it.
 - **What clears it:** the job succeeds on every agent that failed, in any run.
@@ -1861,8 +1861,7 @@ Decision 64 turns it round: the demo is made from the page.
   schedules' runs and blocks, starts that a schedule missed, and agents that connect and go.
   The journal has each of these too, as before, and the server decides nothing by the feed.
   What an agent refused, or didn't answer, is there too, as somebody asked for it.
-  It keeps the last 10,000 of each kind, so that an agent whose connection comes and goes
-  all night doesn't push out what people did.
+  How long it keeps them, and which runs it has: changed by decision 77.
   - **One agent can't fill it.** A person has to see what the others did, also when one
     agent is broken or in the wrong hands: the feed notes at most 20 connections an
     hour of one agent, and shows at most 50 of its runs and 50 of its connections among all, since decision 66 in each 24 hours.
@@ -2605,7 +2604,7 @@ wasn't there.
 
 ### 74. A pause may have an end, and a person can skip one start, or ask for one
 
-24 December 2026, the owner: yes to an end for pauses, to skipping one start, and to a run once at a time that somebody chooses. This changes decision 51, by which only a person ended a pause, and adds to *Run now* of decision 44.
+24 December 2026, the owner: yes to an end for pauses, to skipping one start, and to a run once at a time that somebody chooses. This changes decisions 23 and 51, by which only a person ended a pause, and adds to *Run now* of decision 44.
 
 - **No end is suggested.** The dialog begins with none: an end that nobody chose would start a job on a machine that somebody still works on. It says which start is the first after the end that is chosen.
 - **A pause counts by the start and not by when the server looks.** A start before the end is never made up, also when the server was down at that time and the window is still open. Activity has the end, once, with the name of whoever chose it.
@@ -2649,3 +2648,17 @@ wasn't there.
 - **Rejected:**
   - The hashes of the scripts that a run executed: the agent doesn't know which files a command reads.
   - A cleaned copy without what looks like a secret: it would miss some, and nobody would know which. The guide says that no secret belongs in the file ([decision 50](#50-facts-the-config-file-and-the-rest-of-the-mockup-on-the-page)).
+
+### 77. Activity has the runs of a schedule's run as one, and keeps each agent's share for a year
+
+24 December 2026, the owner. This changes decision 49. A nightly job on 100 agents was 100 lines that said the same, and the last 10,000 connections of all agents were a week of a large fleet.
+
+- **A run that passed in a schedule's run is under that one.** Those that go on, that didn't pass, or that a person asked for have a line of their own, so what is left to read is what somebody may have to do something about. The page
+  says so below the list, and an agent's own list has all of its runs.
+- **It goes only when the entry of the schedule's run is on the disk,** both in one write. So no run is missing in both places, also if the disk is full just then. A schedule's run that the server hadn't heard the end of leaves its runs where they are.
+- **A text in the filter looks in all of them,** as somebody who types a machine's name wants its runs, and so does a choice of the result. In the API that is `all_runs=1`.
+- **Kept for a year, as the runs are,** and of one agent at most 5,000 of each kind: that is 13 a day. An agent whose connection comes and goes pushes out only its own, where it pushed out those of all the others. Of what has no agent there are at most 100,000.
+- **Where something was dropped, the page and the API say so,** with the time since when all is there. A server that was 0.1.0 before doesn't know which agents' it dropped, and says it of the kind.
+- **It is fast enough.** Measured with a year of 1,000 agents, 365,000 runs and 500,000 entries: 4 ms for the newest part, 13 ms with every run, 190 ms for those that failed. The end of a schedule's run with 1,000 agents takes 6 ms to write. The first start after
+  the upgrade puts the old runs under theirs, which took 4 s.
+- **Rejected:** folding them in the page alone. It gets 200 things at a time, so one night of 1,000 agents would be five parts with nothing to see in them.

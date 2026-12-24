@@ -451,12 +451,24 @@ func TestDropped(t *testing.T) {
 		pp.srv.UseStore(st)
 		is(nil, Dropped{actConnection, "", 100})
 		is(url.Values{"agent": {b}}, Dropped{actConnection, "", 100})
+		many(actPerson, b, 20_000, 10) // more than 0.1.0 kept, and nothing is dropped
 	}
+
+	// Of more agents than that it says it of the latest.
+	var latest []Dropped
+	for i := range int64(droppedSaid + 5) {
+		d := Dropped{actAlert, fmt.Sprintf("m%02d.example.com", i), 1000 + i}
+		if _, err := st.db.Exec(`INSERT INTO activity_dropped (kind, agent, at) VALUES (?, ?, ?)`, d.Kind, d.Agent, d.At); err != nil {
+			t.Fatal(err)
+		}
+		latest = append([]Dropped{d}, latest...)
+	}
+	is(nil, latest[:20]...)
 }
 
 // The runs that passed in a schedule's run stand under that one once it has ended, and the others for themselves.
 func TestRunsUnderTheirSchedules(t *testing.T) {
-	const a, b, c, d = "a.example.com", "b.example.com", "c.example.com", "d.example.com"
+	const a, b, c, d, e = "a.example.com", "b.example.com", "c.example.com", "d.example.com", "e.example.com"
 	path := filepath.Join(t.TempDir(), DBFile)
 	sqlite, err := OpenStore(path)
 	if err != nil {
@@ -465,12 +477,12 @@ func TestRunsUnderTheirSchedules(t *testing.T) {
 	defer func() { sqlite.Close() }()
 	for name, st := range map[string]Store{"memory": NewMemoryStore(), "sqlite": sqlite} {
 		t.Run(name, func(t *testing.T) {
-			pp := newPeople(t, a, b, c, d)
+			pp := newPeople(t, a, b, c, d, e)
 			pp.srv.UseStore(st)
 			feed := func(q url.Values) (all string) {
 				t.Helper()
-				for _, e := range ask[ActivityAnswer](t, pp, "/activity", q).Entries {
-					all += fmt.Sprintf("%s%s ", strings.TrimSuffix(e.Agent, ".example.com"), cmp.Or(strings.TrimPrefix(e.Run, "patch"), e.Schedule))
+				for _, x := range ask[ActivityAnswer](t, pp, "/activity", q).Entries {
+					all += fmt.Sprintf("%s%s ", strings.TrimSuffix(x.Agent, ".example.com"), cmp.Or(strings.TrimPrefix(x.Run, "patch"), x.Schedule))
 				}
 				return strings.TrimSpace(all)
 			}
@@ -491,13 +503,19 @@ func TestRunsUnderTheirSchedules(t *testing.T) {
 			ends(c, "patch-1", "failed")
 			ends(a, "patch-2", "succeeded") // by hand
 			ends(d, "patch-1", "succeeded") // after the schedule had given up on it
+			ends(e, "patch-1", "reboot pending")
+			ends(a, "patch-3", "succeeded")
+			// Of another schedule's run with the same number, the entry was never written.
+			if err := st.SaveRun(&SchedRun{Schedule: "weekly", N: 7, Started: 1e12, Ended: at, Result: "succeeded", Agents: []Turn{{Agent: a, Run: "patch-3", State: "succeeded"}}}); err != nil {
+				t.Fatal(err)
+			}
 			run := &SchedRun{Schedule: "nightly", N: 7, Started: 1e12, Agents: []Turn{{Agent: a, Run: "patch-1", State: "succeeded"}, {Agent: b, Run: "patch-1", State: "nothing to do"},
-				{Agent: c, Run: "patch-1", State: "failed"}, {Agent: d, Run: "patch-1", State: turnLost}, {Agent: "e.example.com", State: turnSkipped}}}
+				{Agent: c, Run: "patch-1", State: "failed"}, {Agent: d, Run: "patch-1", State: turnLost}, {Agent: e, Run: "patch-1", State: "reboot pending"}, {Agent: "f.example.com", State: turnSkipped}}}
 			pp.srv.sched.going["nightly"] = &going{run: run}
 			if err := st.SaveRun(run); err != nil {
 				t.Fatal(err)
 			}
-			const each = "d-1 a-2 c-1 b-1 a-1"
+			const each = "a-3 e-1 d-1 a-2 c-1 b-1 a-1"
 			if got := feed(nil); got != each {
 				t.Errorf("while the schedule's run goes on: %s", got)
 			}
@@ -520,8 +538,8 @@ func TestRunsUnderTheirSchedules(t *testing.T) {
 				for _, x := range []struct {
 					q    url.Values
 					want string
-				}{{nil, "nightly d-1 a-2 c-1"}, {url.Values{"kind": {actRun}}, "nightly d-1 a-2 c-1"}, {url.Values{"all_runs": {"1"}}, "nightly " + each}, {url.Values{"agent": {b}}, "b-1"},
-					{url.Values{"result": {"succeeded,nothing to do"}}, "d-1 a-2 b-1 a-1"}, {url.Values{"kind": {actPerson}}, ""}} {
+				}{{nil, "nightly a-3 d-1 a-2 c-1"}, {url.Values{"kind": {actRun}}, "nightly a-3 d-1 a-2 c-1"}, {url.Values{"all_runs": {"1"}}, "nightly " + each}, {url.Values{"agent": {b}}, "b-1"},
+					{url.Values{"result": {"succeeded,nothing to do"}}, "a-3 d-1 a-2 b-1 a-1"}, {url.Values{"kind": {actPerson}}, ""}} {
 					if got := feed(x.q); got != x.want {
 						t.Errorf("%v: %q, want %q", x.q, got, x.want)
 					}
@@ -557,7 +575,7 @@ func TestRunsUnderTheirSchedules(t *testing.T) {
 				t.Fatal(old, err)
 			}
 			ends(a, "patch-1", "succeeded")
-			if got := feed(nil); got != "a-1 nightly d-1 a-2 c-1" || in(a, "patch-1.1") != 7 || in(a, "patch-1") != 0 {
+			if got := feed(nil); got != "a-1 nightly a-3 d-1 a-2 c-1" || in(a, "patch-1.1") != 7 || in(a, "patch-1") != 0 {
 				t.Errorf("after a rebuild: %s; the older one is in %d and the new one in %d", got, in(a, "patch-1.1"), in(a, "patch-1"))
 			}
 		})

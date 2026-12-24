@@ -229,6 +229,7 @@ func TestEntries(t *testing.T) {
 	left(fmt.Sprintf("connection::%d:1 connection:a:%d:300 connection:b:10:1 person::1:1", keptOfNone, keptOfAgent))
 	saves("", 1e6)
 	left(fmt.Sprintf("connection::%d:2 connection:a:%d:300 connection:b:10:1 person::1:1", keptOfNone, keptOfAgent))
+	saves("a", 8) // too late: it goes at once, and all since 299 is there as before
 	if got, err := st.Dropped("", actKinds); err != nil || fmt.Sprint(got) != "[{connection a 299} {connection  1}]" {
 		t.Errorf("it says that it dropped %v, %v", got, err)
 	}

@@ -91,6 +91,12 @@ Between the first step and the last, nothing alerts about a machine that is bloc
 - **Which config a run had:** its page has a tab *Config* with the config that the run began with, what has changed in it since, and for a run that didn't pass, what had changed since the last
   one that did. `upkeepctl config AGENT RUN` prints the file. **Update the agents too:** the server knows it only of runs that an agent with this version began, and says so of the others. The server keeps
   the older versions of the file with their runs, so replace a secret that was ever in it.
+- **Activity has a schedule's run as one line,** where a night on 100 agents was 100 of them. A run that passed in it isn't in the list of all agents once the schedule's run has ended: it is on that one's page. Those that didn't pass, that go on, or that a
+  person asked for stay. A text in the filter or a result finds all, as does an agent's own tab. In the API, `/activity?all_runs=1` gives them.
+- **Activity goes back a year for all of it,** with at most 5,000 connections, and as many of each other kind, of one agent. It had the last 10,000 of each kind of all agents, so one whose connection came and went pushed out the others'.
+  The first start of the new server reorders the old runs, which can take some seconds.
+- **`upkeepctl facts` lists the facts that jobs reported,** of all agents or one, and with `--job` those of one job.
+- **A fact can be looked for in one job:** `find-updates:updates.pending=0`, as two jobs may report the same one.
 - **A schedule can be duplicated:** the editor for a new one opens with all but the name.
 - **Agents are found by more of their facts:** `updates.pending>0`, also `>=`, `<`, `<=` and `!=`, `kernel.running=5.14*`, and `!updates.pending` for those that don't report it. What is found says which run
   reported it and how long ago, and *not reported since* if a later run of that job passed without it. `/facts` has that in `from`.

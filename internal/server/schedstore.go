@@ -260,7 +260,7 @@ func turnsNoted(db *sql.DB) error {
 	if !there {
 		for _, q := range []string{`ALTER TABLE runs ADD COLUMN turn_of INTEGER`, `ALTER TABLE runs ADD COLUMN under INTEGER`,
 			`UPDATE runs SET turn_of = t.n FROM (SELECT json_extract(a.value, '$.agent') AS agent, json_extract(a.value, '$.run') AS run, s.n
-				FROM schedule_runs AS s, json_each(s.run, '$.agents') AS a WHERE s.ended != 0) AS t WHERE runs.agent = t.agent AND runs.run = t.run`,
+				FROM schedule_runs AS s, json_each(s.run, '$.agents') AS a) AS t WHERE runs.agent = t.agent AND runs.run = t.run`,
 			runsUnder + `) AS t WHERE runs.agent = t.agent AND runs.run = t.run`} {
 			if _, err := tx.Exec(q); err != nil {
 				return err
