@@ -166,7 +166,8 @@
      "paused?": {
       "at": "int",
       "by": "string",
-      "reason": "string"
+      "reason": "string",
+      "until?": "int"
      },
      "quarantined?": {
       "at": "int",
@@ -524,13 +525,26 @@
      },
      "name": "string",
      "next?": "int",
+     "once?": {
+      "at": "int",
+      "by": "string",
+      "reason": "string",
+      "start": "int"
+     },
      "paused?": {
       "at": "int",
       "by": "string",
-      "reason": "string"
+      "reason": "string",
+      "until?": "int"
      },
      "removed?": "bool",
-     "runs": "int"
+     "runs": "int",
+     "skipped?": {
+      "at": "int",
+      "by": "string",
+      "reason": "string",
+      "start": "int"
+     }
     }
    ],
    "time_zone": "string",
@@ -559,6 +573,7 @@
     {
      "agents": "int",
      "at": "int",
+     "by?": "string",
      "job": "string",
      "late?": "bool",
      "more_overlaps?": "int",
@@ -629,6 +644,7 @@
        "state": "string"
       }
      ],
+     "asked?": "int",
      "by?": "string",
      "ended?": "int",
      "from?": "int",
@@ -680,6 +696,7 @@
       "state": "string"
      }
     ],
+    "asked?": "int",
     "by?": "string",
     "ended?": "int",
     "from?": "int",
@@ -834,8 +851,11 @@
   "POST /schedules/{name}/resume": "operator",
   "POST /schedules/{name}/resume-anyway": "operator",
   "POST /schedules/{name}/run": "operator",
+  "POST /schedules/{name}/run/cancel": "operator",
   "POST /schedules/{name}/runs/{n}/stop": "operator",
   "POST /schedules/{name}/runs/{n}/stop-waiting": "operator",
+  "POST /schedules/{name}/skip": "operator",
+  "POST /schedules/{name}/skip/undo": "operator",
   "POST /sign-in": "code",
   "POST /sign-in/code": "viewer",
   "POST /sign-out": "viewer",

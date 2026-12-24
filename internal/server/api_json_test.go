@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"flag"
+	"maps"
 	"net/http"
 	"os"
 	"reflect"
@@ -78,6 +79,9 @@ func shape(t *testing.T, of reflect.Type) any {
 			name, options, _ := strings.Cut(f.Tag.Get("json"), ",")
 			switch {
 			case name == "-" || !f.IsExported():
+				continue
+			case f.Anonymous && name == "": // its fields stand among the others
+				maps.Copy(fields, shape(t, f.Type).(map[string]any))
 				continue
 			case name == "":
 				t.Fatalf("%s.%s has no name for its JSON", of, f.Name)

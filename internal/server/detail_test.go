@@ -391,7 +391,7 @@ func TestFeedAndNextRuns(t *testing.T) {
 		if len(next["c.example.com"]) != 0 {
 			t.Errorf("next of c, which is in no schedule: %+v", next["c.example.com"])
 		}
-		if err := w.s.pause("backup", true, "kabs", "disks"); err != nil {
+		if err := w.s.pause("backup", true, 0, "kabs", "disks"); err != nil {
 			t.Fatal(err)
 		}
 		if next := w.s.nextRuns()["a.example.com"]; next[0].Schedule != "lb" || next[1].Off != "paused" || next[1].At != 0 {

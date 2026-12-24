@@ -229,7 +229,7 @@ func (s *Server) apiNow(w http.ResponseWriter, r *http.Request, _ caller) {
 }
 
 // offOf says why a schedule starts nothing by itself: paused, blocked, or nothing.
-func offOf(paused *Action, blocked *Block) string {
+func offOf(paused *Pause, blocked *Block) string {
 	return pick(paused != nil, "paused", pick(blocked != nil, "blocked", ""))
 }
 
@@ -261,7 +261,8 @@ type ComingStart struct {
 	Until    int64  `json:"until,omitempty"` // when its window closes
 	Agents   int    `json:"agents"`
 	Usually  int64  `json:"usually,omitempty"` // how long it takes, in milliseconds, by past runs, if each of its agents has one
-	Off      string `json:"off,omitempty"`     // paused or blocked: it starts nothing then
+	Off      string `json:"off,omitempty"`     // paused, blocked or skipped: it starts nothing then
+	By       string `json:"by,omitempty"`      // who asked for this one, which isn't one of the schedule's own
 	// By past runs the last agents may not get their turn before the window closes, as the editor warns: and then how long it takes at most.
 	Late bool  `json:"late,omitempty"`
 	Most int64 `json:"most,omitempty"`
@@ -271,7 +272,7 @@ type ComingStart struct {
 }
 
 // Overlap is a schedule's earlier start, or its run that goes on now, and what it shares with this one. If that is this start's own
-// schedule, the start is missed as long as the run goes on.
+// schedule, which has two starts only if a person asked for one of them, the start is missed as long as the run goes on.
 type Overlap struct {
 	Schedule   string   `json:"schedule"`
 	At         int64    `json:"at"`
@@ -340,12 +341,15 @@ func (s *Server) apiComing(w http.ResponseWriter, r *http.Request, _ caller) {
 		if !can(err) {
 			return
 		}
-		off := offOf(status[i].Paused, status[i].Blocked)
-		from := now
-		if status[i].Next > 0 { // it may have made one after now already, as when the clock was set back
-			from = time.UnixMilli(status[i].Next).Add(-time.Second)
+		st, from := status[i], now
+		if !st.from.IsZero() { // it may have made one after now already, as when the clock was set back
+			from = st.from.Add(-time.Second)
+		}
+		if o := st.Once; o != nil && o.Start < end.UnixMilli() {
+			all = append(all, ComingStart{Schedule: sc.Name, Job: sc.Job, At: o.Start, Agents: len(agents), Usually: usually, Off: st.onceOff, By: o.By})
 		}
 		for at, until := sc.next(from, s.sched.loc); !at.IsZero() && at.Before(end); at, until = sc.next(at, s.sched.loc) {
+			off := pick(st.Paused.covers(at), "paused", pick(st.Blocked != nil, "blocked", pick(st.Skipped != nil && st.Skipped.Start == at.UnixMilli(), "skipped", "")))
 			c := ComingStart{Schedule: sc.Name, Job: sc.Job, At: at.UnixMilli(), Agents: len(agents), Usually: usually, Off: off}
 			if !until.IsZero() {
 				if !until.After(at) {
@@ -389,7 +393,11 @@ func (s *Server) apiComing(w http.ResponseWriter, r *http.Request, _ caller) {
 			}
 		}
 		for _, was := range all[:i] {
-			if was.Schedule == c.Schedule || was.Off != "" || c.At > was.At && c.At >= was.At+was.Usually {
+			if was.Off != "" || c.At > was.At && c.At >= was.At+was.Usually {
+				continue
+			}
+			if was.Schedule == c.Schedule { // the one that a person asked for, and one of its own
+				add(&Overlap{}, was.Schedule, was.At, 0)
 				continue
 			}
 			pair := [2]string{was.Schedule, c.Schedule}

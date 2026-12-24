@@ -73,8 +73,8 @@ func TestNow(t *testing.T) {
 	}{
 		{"fine", agent{st: fine}, "runs"},
 		{"unlisted", agent{st: fine, absent: true}, "skipped, unlisted: not in the server's list of agents"},
-		{"paused", agent{st: fine, held: Held{Paused: &Action{By: "ann"}}}, "skipped, paused: paused by ann"},
-		{"quarantined", agent{off: true, held: Held{Paused: &Action{By: "ann"}, Quarantined: &Action{By: "bob"}}}, "skipped, quarantined: quarantined by bob"},
+		{"paused", agent{st: fine, held: Held{Paused: &Pause{Action: Action{By: "ann"}}}}, "skipped, paused: paused by ann"},
+		{"quarantined", agent{off: true, held: Held{Paused: &Pause{Action: Action{By: "ann"}}, Quarantined: &Action{By: "bob"}}}, "skipped, quarantined: quarantined by bob"},
 		{"lost", agent{off: true, st: fine}, "skipped, away: not connected"},
 		{"booting", agent{off: true, st: func(st *agentStatus) { st.rebooting = at - 1000 }}, "skipped, away: not connected: rebooting"},
 		{"busy", agent{st: fine, busy: "find-updates-7"}, "refused, busy: busy with find-updates #7 now"},
@@ -258,7 +258,7 @@ func TestNowOutside(t *testing.T) {
 	for _, c := range []struct {
 		st   schedState
 		want string
-	}{{schedState{Blocked: &Block{}}, "blocked"}, {schedState{Blocked: &Block{}, Paused: &Action{By: "ann"}}, "paused"}} {
+	}{{schedState{Blocked: &Block{}}, "blocked"}, {schedState{Blocked: &Block{}, Paused: &Pause{Action: Action{By: "ann"}}}, "paused"}} {
 		pp.srv.sched.mu.Lock()
 		*pp.srv.sched.state("week") = c.st
 		pp.srv.sched.mu.Unlock()
@@ -563,7 +563,7 @@ func TestComing(t *testing.T) {
 		Schedule{Name: "nobody", Job: "patch", Targets: []string{"group:gone"}, At: "04:00", Days: []string{"tue"}},                             //
 	)
 	pp.srv.sched.mu.Lock()
-	pp.srv.sched.state("paused").Paused = &Action{By: "ann"}
+	pp.srv.sched.state("paused").Paused = &Pause{Action: Action{By: "ann"}}
 	pp.srv.sched.mu.Unlock()
 	got := answerOf[ComingAnswer](pp, "/schedules/coming")
 	said := startsOf(got, time.UTC)

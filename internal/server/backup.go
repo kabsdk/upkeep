@@ -387,7 +387,7 @@ func settle(fresh string, did *Restored, was decided, now time.Time) (err error)
 	if was.unknown == "" && was.changed < doc.Revision { // such as one that the server made when its own was lost
 		was.unknown = "the database that was here is older than the copy, or was a new one"
 	}
-	var blocks []string
+	var blocks, ends []string
 	for _, sc := range doc.Schedules {
 		s, before := states[sc.Name], was.states[sc.Name]
 		if s == nil {
@@ -408,7 +408,15 @@ func settle(fresh string, did *Restored, was decided, now time.Time) (err error)
 			if on != "" {
 				why += wasBlocked + on + "."
 			}
-			s.Paused = &Action{At: now.UnixMilli(), By: RestoredBy, Reason: cut(why, link.MaxReason)}
+			s.Paused = &Pause{Action: Action{At: now.UnixMilli(), By: RestoredBy, Reason: cut(why, link.MaxReason)}}
+		}
+		if s.Paused.Until != 0 { // or it would start runs before anybody has looked
+			ends = append(ends, fmt.Sprintf("Schedule %s was paused until %s. Now it stays paused until somebody resumes it.", sc.Name, onClock(s.Paused.Until)))
+			s.Paused = &Pause{Action: s.Paused.Action}
+		}
+		if s.Once != nil {
+			ends = append(ends, fmt.Sprintf("%s had asked for a run of schedule %s on %s. It isn't made: ask for it again if it is still to come.", s.Once.By, sc.Name, onClock(s.Once.Start)))
+			s.Once = nil
 		}
 		if err := st.SaveState(sc.Name, s); err != nil {
 			return err
@@ -460,18 +468,20 @@ func settle(fresh string, did *Restored, was decided, now time.Time) (err error)
 	did.Said = append(did.Said, was.odd...)
 	did.Said = append(did.Said, "Agents that are quarantined now: "+cmpOr(strings.Join(out, ", "), "none")+". Paused: "+
 		cmpOr(strings.Join(paused, ", "), "none")+".")
-	did.Said = append(did.Said, blocks...)
+	did.Said = append(append(did.Said, blocks...), ends...)
 	return st.SaveEntry(Entry{At: now.UnixMilli(), Kind: actPerson, By: RestoredBy, Text: putBack,
 		Reason: cut("it has "+did.Has+". "+strings.Join(did.Said, " "), 4*link.MaxReason)})
 }
 
 // byPerson is a person's pause of a schedule: an earlier restore's tells of another copy.
-func (st *schedState) byPerson() *Action {
+func (st *schedState) byPerson() *Pause {
 	if st == nil || st.Paused == nil || st.Paused.By == RestoredBy {
 		return nil
 	}
 	return st.Paused
 }
+
+func onClock(ms int64) string { return time.UnixMilli(ms).Format("2006-01-02 15:04 MST") }
 
 // logged has a closed database on the disk, and is an error if its log is still beside it: under its next name it would lack that.
 func logged(path string) error {

@@ -77,6 +77,20 @@ func (f *fakeFleet) heldOf(agent string) Held {
 	return f.held[agent]
 }
 
+func (f *fakeFleet) endPauses(now time.Time) (next time.Time) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for a, h := range f.held {
+		if h.Paused.over(now) {
+			h.Paused = nil
+			f.held[a] = h
+		} else if h.Paused != nil && h.Paused.Until != 0 {
+			next = sooner(next, time.UnixMilli(h.Paused.Until))
+		}
+	}
+	return next
+}
+
 func (f *fakeFleet) view() known {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -487,10 +501,10 @@ func TestPauseRunNowStop(t *testing.T) {
 		f := newFleet()
 		w := newSched(t, f, NewMemoryStore())
 		w.put("kabs", Schedule{Name: "p", Job: "backup", Targets: []string{"c.example.com", "d.example.com"}, At: "02:00"})
-		if err := w.s.pause("p", true, "kabs", "the network is down"); err != nil {
+		if err := w.s.pause("p", true, 0, "kabs", "the network is down"); err != nil {
 			t.Fatal(err)
 		}
-		if err := w.s.pause("p", true, "kabs", "again"); err == nil {
+		if err := w.s.pause("p", true, 0, "kabs", "again"); err == nil {
 			t.Error("paused twice")
 		}
 		time.Sleep(2 * time.Hour)
@@ -525,7 +539,7 @@ func TestPauseRunNowStop(t *testing.T) {
 		if r.Result != "stopped" || r.Stopped == nil || r.Stopped.By != "kabs" {
 			t.Errorf("result %s, stopped %+v", r.Result, r.Stopped)
 		}
-		if err := w.s.pause("p", false, "kabs", "it is back"); err != nil || w.status("p").Paused != nil {
+		if err := w.s.pause("p", false, 0, "kabs", "it is back"); err != nil || w.status("p").Paused != nil {
 			t.Errorf("resume: %v", err)
 		}
 		if _, err := w.s.runNow("q", "kabs", "x"); err != errNoSchedule {
@@ -574,7 +588,7 @@ func TestRestart(t *testing.T) {
 		w := newSched(t, f, st)
 		w.put("kabs", Schedule{Name: "r", Job: "patch", Targets: []string{"c.example.com", "d.example.com"}, At: "02:00"},
 			Schedule{Name: "s", Job: "backup", Targets: []string{"c.example.com"}, At: "05:00"})
-		if err := w.s.pause("s", true, "kabs", "kept"); err != nil {
+		if err := w.s.pause("s", true, 0, "kabs", "kept"); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(2 * time.Hour)

@@ -209,7 +209,7 @@ type AgentInfo struct {
 	// Why the server can't read its runs, so that Running, Last, LastSuccess, LastChange, NothingToDo and LastOut may lack one.
 	RunsUnknown string `json:"runs_unknown,omitempty"`
 	// Who paused it, so that the schedules skip it, and who quarantined it, so that the server refuses it (decision 51).
-	Paused      *Action `json:"paused,omitempty"`
+	Paused      *Pause  `json:"paused,omitempty"`
 	Quarantined *Action `json:"quarantined,omitempty"`
 	// When the schedules next start its jobs, the soonest first (decision 49).
 	Next      []NextRun `json:"next,omitempty"`
@@ -547,21 +547,48 @@ func (s *Server) agent(w http.ResponseWriter, r *http.Request) (string, bool) {
 
 // reason is the reason a request gives for an action, which it must.
 func reason(w http.ResponseWriter, r *http.Request) (string, bool) {
-	var body struct {
-		Reason string `json:"reason"`
-	}
+	var body struct{ given }
+	return body.Reason, body.read(w, r, &body, `{"reason": "..."}`)
+}
+
+// given is the reason in a request, which every action has, whatever else is beside it.
+type given struct {
+	Reason string `json:"reason"`
+}
+
+// read reads the request into body, of which g is a part, and answers if it isn't as it has to be.
+func (g *given) read(w http.ResponseWriter, r *http.Request, body any, form string) bool {
 	d := json.NewDecoder(io.LimitReader(r.Body, apiBody))
 	d.DisallowUnknownFields()
-	if err := d.Decode(&body); err != nil {
-		fail(w, http.StatusBadRequest, "the body isn't {\"reason\": \"...\"}: "+err.Error())
-		return "", false
+	if err := d.Decode(body); err != nil {
+		fail(w, http.StatusBadRequest, "the body isn't "+form+": "+err.Error())
+		return false
 	}
-	body.Reason = strings.TrimSpace(body.Reason)
-	if why := noReason(body.Reason); why != "" {
+	g.Reason = strings.TrimSpace(g.Reason)
+	if why := noReason(g.Reason); why != "" {
 		fail(w, http.StatusBadRequest, why)
-		return "", false
+		return false
 	}
-	return body.Reason, true
+	return true
+}
+
+// reasonUntil is the reason in a request, and the end that it gives, or 0 for none.
+func (s *Server) reasonUntil(w http.ResponseWriter, r *http.Request) (why string, until int64, ok bool) {
+	var body struct {
+		given
+		Until string `json:"until"`
+	}
+	if !body.read(w, r, &body, `{"reason": "...", "until": "2026-12-30 08:00"}, where until may be left out`) {
+		return "", 0, false
+	}
+	if body.Until != "" {
+		var err error
+		if until, err = s.sched.ahead(body.Until); err != nil {
+			fail(w, http.StatusBadRequest, "until: "+err.Error())
+			return "", 0, false
+		}
+	}
+	return body.Reason, until, true
 }
 
 // noReason says why this can't be the reason of an action, or "". It is one line of text: everybody reads it beside other entries,

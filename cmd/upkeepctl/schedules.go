@@ -32,6 +32,7 @@ func (c *client) schedules(stdout io.Writer) error {
 		return err
 	}
 	loc := zoneOf(r.TimeZone, stdout)
+	on := func(ms int64) string { return time.UnixMilli(ms).In(loc).Format("Mon 2006-01-02 15:04") }
 	fmt.Fprintf(stdout, "revision %d, times in %s\n", r.Revision, r.TimeZone)
 	for i, sc := range r.Schedules {
 		when := "at " + sc.At
@@ -48,8 +49,12 @@ func (c *client) schedules(stdout io.Writer) error {
 			if st.Going != 0 {
 				now = append(now, fmt.Sprintf("run #%d goes on", st.Going))
 			}
-			if st.Paused != nil {
-				now = append(now, fmt.Sprintf("paused by %s: %s", st.Paused.By, st.Paused.Reason))
+			if p := st.Paused; p != nil {
+				until := ""
+				if p.Until != 0 {
+					until = " until " + on(p.Until)
+				}
+				now = append(now, fmt.Sprintf("paused by %s%s: %s", p.By, until, p.Reason))
 			}
 			if b := st.Blocked; b != nil {
 				var why, agents []string
@@ -61,10 +66,16 @@ func (c *client) schedules(stdout io.Writer) error {
 					strings.Join(why, "; "), sc.Job, strings.Join(agents, ", ")))
 			}
 			if m := st.Missed; m != nil && m.Start > st.LastStart {
-				now = append(now, fmt.Sprintf("didn't start at %s: %s", time.UnixMilli(m.Start).In(loc).Format("Mon 2006-01-02 15:04"), m.Why))
+				now = append(now, fmt.Sprintf("didn't start at %s: %s", on(m.Start), m.Why))
 			}
-			if st.Next != 0 && st.Paused == nil && st.Blocked == nil {
-				now = append(now, "next "+time.UnixMilli(st.Next).In(loc).Format("Mon 2006-01-02 15:04"))
+			if x := st.Skipped; x != nil {
+				now = append(now, fmt.Sprintf("%s skipped, by %s: %s", on(x.Start), x.By, x.Reason))
+			}
+			if o := st.Once; o != nil {
+				now = append(now, fmt.Sprintf("runs once on %s, for %s: %s", on(o.Start), o.By, o.Reason))
+			}
+			if st.Next != 0 && (st.Paused == nil || st.Paused.Until != 0) && st.Blocked == nil {
+				now = append(now, "next "+on(st.Next))
 			}
 		}
 		fmt.Fprintf(stdout, "%-20s %-14s %-10s %-16s %s\n", sc.Name, sc.Job, days, when, strings.Join(now, "; "))
@@ -263,7 +274,11 @@ func (c *client) schedRuns(name string, which url.Values, stdout, stderr io.Writ
 		}
 		who := "at its time"
 		if run.By != "" {
-			who = fmt.Sprintf("by %s: %s", run.By, run.Reason)
+			asked := ""
+			if run.Asked != 0 {
+				asked = ", asked for on " + time.UnixMilli(run.Asked).In(loc).Format("2006-01-02 15:04")
+			}
+			who = fmt.Sprintf("by %s%s: %s", run.By, asked, run.Reason)
 		}
 		fmt.Fprintf(stdout, "#%-5d %s  %-10s %s\n", run.N, time.UnixMilli(run.Started).In(loc).Format(time.DateTime), result, who)
 		if run.Summary != "" {
@@ -355,14 +370,25 @@ func (c *client) coming(stdout io.Writer) error {
 			takes = "usually takes " + (time.Duration(s.Usually) * time.Millisecond).Round(time.Second).String()
 		}
 		fmt.Fprintf(stdout, "%s  %-20s %-14s on %d agents, %s\n", at(s.At), s.Schedule, s.Job, s.Agents, takes)
-		if s.Off != "" {
+		if s.By != "" {
+			fmt.Fprintf(stdout, "  %s asked for this one\n", s.By)
+		}
+		switch s.Off {
+		case "":
+		case "skipped":
+			fmt.Fprintln(stdout, "  starts nothing: somebody had the schedule skip it")
+		default:
 			fmt.Fprintf(stdout, "  starts nothing: the schedule is %s\n", s.Off)
 		}
 		if s.Late {
 			fmt.Fprintf(stdout, "  it has taken up to %s, so the last agents may not get their turn before its window closes, %s\n", (time.Duration(s.Most) * time.Millisecond).Round(time.Second), at(s.Until))
 		}
 		for _, o := range s.Overlaps {
-			if o.Schedule == s.Schedule {
+			switch {
+			case o.Schedule == s.Schedule && o.Run == 0:
+				fmt.Fprintf(stdout, "  its run of %s usually still goes on then, and this start is missed as long as it does\n", at(o.At))
+				continue
+			case o.Schedule == s.Schedule:
 				fmt.Fprintf(stdout, "  its run #%d usually still goes on then, and this start is missed as long as it does\n", o.Run)
 				continue
 			}
@@ -391,16 +417,114 @@ func (c *client) coming(stdout io.Writer) error {
 	return nil
 }
 
-// schedule does what a person does to one schedule: run, stop, pause, resume.
+// olderFor says that the server is older than this upkeepctl if it doesn't know a flag's field, or a path.
+func olderFor(what string, err error) error {
+	if err != nil && (err.Error() == "404 "+http.StatusText(http.StatusNotFound) || strings.Contains(err.Error(), "json: unknown field")) {
+		return fmt.Errorf("the Upkeep server is older than this upkeepctl and doesn't know %s: update the server", what)
+	}
+	return err
+}
+
+// of is what the server says of one schedule now, and how to write a time by the server's clock.
+func (c *client) of(name string) (server.ScheduleStatus, func(int64) string, error) {
+	var r server.SchedulesAnswer
+	if err := c.get("/api/v1/schedules", &r); err != nil {
+		return server.ScheduleStatus{}, nil, err
+	}
+	loc := zoneOf(r.TimeZone, io.Discard)
+	on := func(ms int64) string { return time.UnixMilli(ms).In(loc).Format("Mon 2006-01-02 15:04") }
+	for _, st := range r.Status {
+		if st.Name == name && !st.Removed {
+			return st, on, nil
+		}
+	}
+	return server.ScheduleStatus{}, on, fmt.Errorf("there is no schedule %s", name)
+}
+
+// schedRun starts a run of a schedule now, or has the server start it once at a time, or not do that after all.
+func (c *client) schedRun(name, at, why string, cancel bool, stdout io.Writer) error {
+	path := "/api/v1/schedules/" + url.PathEscape(name) + "/run"
+	switch {
+	case cancel:
+		st, on, err := c.of(name)
+		if err != nil {
+			return err
+		}
+		if st.Once == nil {
+			return fmt.Errorf("nobody has asked for a run of schedule %s at a time of their own", name)
+		}
+		if err := c.postWith(path+"/cancel", why, map[string]any{"start": st.Once.Start}, nil); err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "schedule %s doesn't start on %s, as %s had asked\n", name, on(st.Once.Start), st.Once.By)
+	case at != "":
+		if err := olderFor("--at", c.postWith(path, why, map[string]any{"at": at}, nil)); err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "schedule %s starts once at %s, by the server's clock, whatever its days and window are; --cancel takes that back\n", name, at)
+	default:
+		var r struct{ Run int64 }
+		if err := c.post(path, why, &r); err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "schedule %s #%d started; upkeepctl schedule runs %s shows it\n", name, r.Run, name)
+	}
+	return nil
+}
+
+// schedSkip has a schedule skip its next start, or make it after all. The request names the start, so nobody skips another one than they were told.
+func (c *client) schedSkip(name, why string, undo bool, stdout io.Writer) error {
+	path := "/api/v1/schedules/" + url.PathEscape(name) + "/skip"
+	st, on, err := c.of(name)
+	if err != nil {
+		return err
+	}
+	start := st.Next
+	if undo {
+		if st.Skipped == nil {
+			return fmt.Errorf("schedule %s skips no start", name)
+		}
+		path, start = path+"/undo", st.Skipped.Start
+	}
+	if err := olderFor("schedule skip", c.postWith(path, why, map[string]any{"start": start}, nil)); err != nil {
+		return err
+	}
+	if undo {
+		fmt.Fprintf(stdout, "schedule %s starts on %s after all\n", name, on(start))
+		return nil
+	}
+	then := ""
+	if st, on, err := c.of(name); err == nil && st.Next != 0 {
+		then = ", and starts next on " + on(st.Next)
+	}
+	fmt.Fprintf(stdout, "schedule %s skips its start on %s%s\n", name, on(start), then)
+	return nil
+}
+
+func (c *client) schedPause(name, until, why string, stdout io.Writer) error {
+	path := "/api/v1/schedules/" + url.PathEscape(name) + "/pause"
+	if until == "" {
+		if err := c.post(path, why, nil); err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "paused schedule %s; a run that goes on finishes\n", name)
+		return nil
+	}
+	if err := olderFor("--until", c.postWith(path, why, map[string]any{"until": until}, nil)); err != nil {
+		return err
+	}
+	then := ""
+	if st, on, err := c.of(name); err == nil && st.Next != 0 && st.Blocked == nil {
+		then = "; it starts next on " + on(st.Next)
+	}
+	fmt.Fprintf(stdout, "paused schedule %s until %s, by the server's clock; a run that goes on finishes%s\n", name, until, then)
+	return nil
+}
+
+// schedule does what a person does to one schedule: stop, stop-waiting, resume.
 func (c *client) schedule(what string, args []string, why string, anyway bool, stdout io.Writer) error {
 	base := "/api/v1/schedules/" + url.PathEscape(args[0])
 	switch {
-	case what == "run":
-		var r struct{ Run int64 }
-		if err := c.post(base+"/run", why, &r); err != nil {
-			return err
-		}
-		fmt.Fprintf(stdout, "schedule %s #%d started; upkeepctl schedule runs %s shows it\n", args[0], r.Run, args[0])
 	case what == "stop", what == "stop-waiting":
 		n, err := strconv.ParseInt(strings.TrimPrefix(args[1], "#"), 10, 64)
 		if err != nil {
@@ -411,11 +535,6 @@ func (c *client) schedule(what string, args []string, why string, anyway bool, s
 			return err
 		}
 		fmt.Fprintf(stdout, "schedule %s #%d: %s\n", args[0], n, r.Stopped)
-	case what == "pause":
-		if err := c.post(base+"/pause", why, nil); err != nil {
-			return err
-		}
-		fmt.Fprintf(stdout, "paused schedule %s; a run that goes on finishes\n", args[0])
 	case what == "resume" && anyway:
 		if err := c.post(base+"/resume-anyway", why, nil); err != nil {
 			return err

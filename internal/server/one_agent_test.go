@@ -481,7 +481,7 @@ func TestQuarantineOnAFullDisk(t *testing.T) {
 		h.Quarantined = &Action{At: 7, By: "kabs", Reason: "somebody broke into it"}
 		return nil
 	}
-	pause := func(h *Held) error { h.Paused = &Action{At: 1, By: "kabs", Reason: "x"}; return nil }
+	pause := func(h *Held) error { h.Paused = &Pause{Action: Action{At: 1, By: "kabs", Reason: "x"}}; return nil }
 	if err := w.srv.hold("a.example.com", pause); err == nil || w.srv.heldOf("a.example.com").Paused != nil {
 		t.Errorf("a pause that can't be written down: %v", err)
 	}

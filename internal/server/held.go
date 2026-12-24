@@ -8,17 +8,19 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
 // What a person decided about an agent on the server (decision 51): paused, so that the schedules skip it, or
-// quarantined, so that the server doesn't take its connection. Only a person ends either, and the store keeps both.
+// quarantined, so that the server doesn't take its connection. The store keeps both. A pause may have an end; a quarantine only a
+// person ends.
 
 // Held is what holds an agent back.
 type Held struct {
-	Paused      *Action `json:"paused,omitempty"`
+	Paused      *Pause  `json:"paused,omitempty"`
 	Quarantined *Action `json:"quarantined,omitempty"`
 }
 
@@ -97,9 +99,47 @@ func (m *memorySchedules) Held() (map[string]Held, error) {
 
 // heldOf is what holds an agent back now.
 func (s *Server) heldOf(agent string) Held {
+	now := s.now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.held[agent]
+	h := s.held[agent]
+	if h.Paused.over(now) { // also before endPauses has written that down
+		h.Paused = nil
+	}
+	return h
+}
+
+// endPauses ends the agents' pauses that have come to their end, and says when the next one does. Once written down, one has ended also
+// if the clock goes back.
+func (s *Server) endPauses(now time.Time) (next time.Time) {
+	s.mu.Lock()
+	var over []string
+	for a, h := range s.held {
+		switch {
+		case h.Paused.over(now):
+			over = append(over, a)
+		case h.Paused != nil && h.Paused.Until != 0:
+			next = sooner(next, time.UnixMilli(h.Paused.Until))
+		}
+	}
+	s.mu.Unlock()
+	slices.Sort(over)
+	for _, a := range over {
+		var p *Pause
+		err := s.hold(a, func(h *Held) error {
+			if !h.Paused.over(now) {
+				return errConflict // somebody was faster
+			}
+			p, h.Paused = h.Paused, nil
+			return nil
+		})
+		if err != nil {
+			continue // it counts as ended all the same, and is written down with the next look
+		}
+		s.log.Info(fmt.Sprintf("%s: its pause ended, as %s had said until when", a, p.By), "agent", a, "by", p.By, "reason", p.Reason)
+		s.note(Entry{At: p.Until, Kind: actPerson, Text: "had paused the agent until now", By: p.By, Reason: p.Reason, Agent: a})
+	}
+	return next
 }
 
 // word is what holds the agent back, quarantined before paused, and who did that; or "".
@@ -108,7 +148,7 @@ func (h Held) word() (string, *Action) {
 	case h.Quarantined != nil:
 		return "quarantined", h.Quarantined
 	case h.Paused != nil:
-		return "paused", h.Paused
+		return "paused", &h.Paused.Action
 	}
 	return "", nil
 }
@@ -217,24 +257,37 @@ func (s *Server) apiHold(quarantine, begin bool) handler {
 		if !ok {
 			return
 		}
-		why, ok := reason(w, r)
+		var why string
+		var until int64
+		if begin && !quarantine {
+			why, until, ok = s.reasonUntil(w, r)
+		} else {
+			why, ok = reason(w, r)
+		}
 		if !ok {
 			return
 		}
+		now := s.now()
 		err := s.hold(a, func(h *Held) error {
-			x := &h.Paused
-			if quarantine {
-				x = &h.Quarantined
+			is, by := h.Quarantined, Action{At: now.UnixMilli(), By: who.name, Reason: why}
+			if !quarantine {
+				if is = nil; h.Paused != nil && !h.Paused.over(now) {
+					is = &h.Paused.Action
+				}
 			}
 			switch {
-			case begin && *x != nil:
-				return fmt.Errorf("%w: %s %s it already, on %s: %s", errConflict, (*x).By, word, s.sched.when((*x).At), (*x).Reason)
-			case !begin && *x == nil:
+			case begin && quarantine && is != nil:
+				return fmt.Errorf("%w: %s quarantined it already, on %s: %s", errConflict, is.By, s.sched.when(is.At), is.Reason)
+			case begin && is != nil:
+				return fmt.Errorf("%w: %s; resume it first to change that", errConflict, s.sched.pausedBy(h.Paused))
+			case !begin && is == nil:
 				return fmt.Errorf("%w: it isn't %s", errConflict, word)
+			case quarantine:
+				h.Quarantined = map[bool]*Action{true: &by}[begin]
 			case begin:
-				*x = &Action{At: s.now().UnixMilli(), By: who.name, Reason: why}
+				h.Paused = &Pause{Action: by, Until: until}
 			default:
-				*x = nil
+				h.Paused = nil
 			}
 			return nil
 		})
@@ -248,12 +301,15 @@ func (s *Server) apiHold(quarantine, begin bool) handler {
 			schedFail(w, a, err)
 			return
 		}
-		what := done
+		what := done + s.sched.untilT(until)
 		if !begin {
 			what = undone
 		}
 		s.log.Info(fmt.Sprintf("%s: %s %s", a, who.name, what), "agent", a, "by", who.name, "reason", why)
 		s.note(Entry{Kind: actPerson, Text: what, By: who.name, Reason: why, Agent: a})
+		if until != 0 {
+			s.sched.look()
+		}
 		reply(w, http.StatusOK, map[string]bool{word: begin})
 	}
 }

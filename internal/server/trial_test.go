@@ -54,7 +54,7 @@ func TestTry(t *testing.T) {
 
 		// An agent that somebody paused is skipped.
 		f.mu.Lock()
-		f.held = map[string]Held{"c.example.com": {Paused: &Action{By: "alice"}}}
+		f.held = map[string]Held{"c.example.com": {Paused: &Pause{Action: Action{By: "alice"}}}}
 		f.mu.Unlock()
 		if got := w.s.try([]Schedule{old}, "w"); len(got.Warnings) != 1 || got.Warnings[0] != "c.example.com is paused, by alice, and is skipped until somebody ends that" {
 			t.Errorf("warnings: %q", got.Warnings)

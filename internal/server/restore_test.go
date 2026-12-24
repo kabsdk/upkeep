@@ -141,7 +141,7 @@ func TestRestoredScheduleWaits(t *testing.T) {
 		w.put("admin", nightly()) // 02:00-03:00
 		time.Sleep(time.Hour)
 		copied := copyMade(t, dir) // 01:00
-		if err := w.s.pause("night", true, "kabs", "don't touch it"); err != nil {
+		if err := w.s.pause("night", true, 0, "kabs", "don't touch it"); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(90 * time.Minute) // 02:30
@@ -431,16 +431,16 @@ func TestRestoreSettlesTheCopy(t *testing.T) {
 	if err := st.SaveDocument(doc, change); err != nil {
 		t.Fatal(err)
 	}
-	ours := &Action{At: 5, By: "anna", Reason: "in the copy already"}
+	ours := &Pause{Action: Action{At: 5, By: "anna", Reason: "in the copy already"}}
 	if err := st.SaveState("month", &schedState{Paused: ours, Runs: 7}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SaveHeld("c.example.com", Held{Paused: &Action{At: 6, By: "anna", Reason: "its disk"}}); err != nil {
+	if err := st.SaveHeld("c.example.com", Held{Paused: &Pause{Action: Action{At: 6, By: "anna", Reason: "its disk"}}}); err != nil {
 		t.Fatal(err)
 	}
 	copied := copyMade(t, dir)
 	// After the copy: one schedule is paused, one agent quarantined, and another agent's pause ended.
-	if err := st.SaveState("night", &schedState{Paused: &Action{At: 9, By: "kabs", Reason: "don't touch it"},
+	if err := st.SaveState("night", &schedState{Paused: &Pause{Action: Action{At: 9, By: "kabs", Reason: "don't touch it"}},
 		Blocked: &Block{At: 8, Run: 3, Failed: []Failure{{Agent: "a.example.com", Run: "backup-3", Why: "exit code 1"}}}, Runs: 3}); err != nil {
 		t.Fatal(err)
 	}

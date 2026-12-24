@@ -107,7 +107,7 @@ func TestStatusWithoutTheAgentsWord(t *testing.T) {
 		t.Error(got)
 	}
 	pp.srv.mu.Lock()
-	pp.srv.held = map[string]Held{"a.example.com": {Paused: &Action{By: "ann"}}}
+	pp.srv.held = map[string]Held{"a.example.com": {Paused: &Pause{Action: Action{By: "ann"}}}}
 	pp.srv.mu.Unlock()
 	if got := is("the disk"); got != "paused" {
 		t.Error(got)

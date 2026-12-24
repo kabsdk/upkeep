@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -44,7 +45,8 @@ const usage = `Usage:
   upkeepctl watch AGENT RUN                          follow a run, such as patch-15, from its start
   upkeepctl abort AGENT RUN --reason TEXT            ask the agent to abort a run
   upkeepctl config AGENT                             what the agent said of its config: its group and jobs
-  upkeepctl agent pause AGENT --reason TEXT          have the schedules skip the agent, until somebody resumes it
+  upkeepctl agent pause AGENT --reason TEXT [--until TIME]
+                                                     have the schedules skip the agent, until then or until somebody resumes it
   upkeepctl agent resume AGENT --reason TEXT         have the schedules include it again
   upkeepctl agent quarantine AGENT --reason TEXT [--end]
                                                      drop the agent's connection and refuse it; --end lets it in again
@@ -57,11 +59,17 @@ const usage = `Usage:
   upkeepctl schedule runs NAME [--before RUN]        a schedule's runs, the latest first, with each agent's turn
   upkeepctl schedules coming                         what starts in the next seven days, and what may be in its way
   upkeepctl schedule now NAME                        what a run of the schedule would do now: on which agents, and why not on others
-  upkeepctl schedule run NAME --reason TEXT          start a run of the schedule now
+  upkeepctl schedule run NAME --reason TEXT [--at TIME]
+                                                     start a run of the schedule now, or once at that time
+  upkeepctl schedule run NAME --reason TEXT --cancel
+                                                     don't start the one that somebody asked for with --at
+  upkeepctl schedule skip NAME --reason TEXT [--undo]
+                                                     skip the schedule's next start; --undo makes it after all
   upkeepctl schedule stop NAME RUN --reason TEXT     stop the run: the agents that run finish, and no other starts
   upkeepctl schedule stop-waiting NAME RUN --reason TEXT
                                                      wait no more for the agents of a stopped run: each counts as lost
-  upkeepctl schedule pause NAME --reason TEXT        start no run until it is resumed
+  upkeepctl schedule pause NAME --reason TEXT [--until TIME]
+                                                     start no run by itself, until then or until somebody resumes it
   upkeepctl schedule resume NAME --reason TEXT [--anyway]
                                                      end the pause; --anyway ends a block without the job's success
   upkeepctl sign-in                                  use upkeepctl as yourself: with a code that the page gives you
@@ -78,7 +86,7 @@ Where the server is, and how upkeepctl knows it:
   UPKEEP_TOKEN_FILE   an API token, in a file only you can read (default: your sign-in, or else ~/.config/upkeep/token)
 
 A long list comes a part at a time, and says on stderr which --before gives the next part. A date is a day such as 2026-12-17:
---before gives what was before it.
+--before gives what was before it. A TIME for --until and --at is such as "2026-12-30 08:00", by the Upkeep server's clock.
 
 run and watch exit 0 when the run succeeded, had nothing to do, or waits for a reboot, and 1 otherwise; run --detach and
 abort, 0 once the agent was asked. Any command exits 1 when it fails, and 2 when it was called wrongly, or has no server,
@@ -105,6 +113,10 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	out := fs.String("out", "", "the file to write the token to")
 	anyway := fs.Bool("anyway", false, "resume a blocked schedule without the job's success")
 	end := fs.Bool("end", false, "end an agent's quarantine")
+	until := fs.String("until", "", "when the pause ends, by the server's clock, such as \"2026-12-30 08:00\"")
+	at := fs.String("at", "", "when to start the run, by the server's clock, such as \"2026-12-30 23:00\"")
+	cancel := fs.Bool("cancel", false, "don't start the run that was asked for with --at")
+	undo := fs.Bool("undo", false, "make the start that was to be skipped")
 	job := fs.String("job", "", "the runs of this job only, or the agents that have it")
 	result := fs.String("result", "", "the runs that ended so, such as failed,blocked")
 	before := fs.String("before", "", "what was before this day, or before what the last part of the list said")
@@ -117,12 +129,13 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		cmd, pos = cmd+" "+pos[0], pos[1:]
 	}
 	want := map[string]int{"sign-in": 0, "sign-out": 0, "agents": 0, "runs": 1, "run": 2, "watch": 2, "abort": 2, "token": 1, "version": 0, "config": 1,
-		"schedules": 0, "schedules get": 0, "schedules put": 1, "schedules check": 1, "schedules changes": 0, "schedules coming": 0, "schedule now": 1, "schedule runs": 1, "schedule run": 1,
+		"schedules": 0, "schedules get": 0, "schedules put": 1, "schedules check": 1, "schedules changes": 0, "schedules coming": 0, "schedule now": 1, "schedule runs": 1, "schedule run": 1, "schedule skip": 1,
 		"schedule stop": 2, "schedule stop-waiting": 2, "schedule pause": 1, "schedule resume": 1, "agent pause": 1, "agent resume": 1, "agent quarantine": 1}
 	n, ok := want[cmd]
-	empty := "" // a flag that asks for a part of a list, and that a script gave an empty variable: it would get the latest of all
+	// A flag to which a script gave an empty variable: it would get the latest of all, start a run now, or pause without an end.
+	empty := ""
 	fs.Visit(func(f *flag.Flag) {
-		if f.Value.String() == "" && slices.Contains([]string{"job", "result", "before"}, f.Name) {
+		if f.Value.String() == "" && slices.Contains([]string{"job", "result", "before", "until", "at"}, f.Name) {
 			empty = f.Name
 		}
 	})
@@ -138,6 +151,12 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 2
 	case *end && cmd != "agent quarantine", *anyway && cmd != "schedule resume":
 		fmt.Fprintf(stderr, "upkeepctl %s: --end is for agent quarantine, and --anyway for schedule resume\n", cmd)
+		return 2
+	case *until != "" && cmd != "schedule pause" && cmd != "agent pause", *at != "" && cmd != "schedule run", *cancel && cmd != "schedule run", *undo && cmd != "schedule skip":
+		fmt.Fprintf(stderr, "upkeepctl %s: --until is for schedule pause and agent pause, --at and --cancel for schedule run, and --undo for schedule skip\n", cmd)
+		return 2
+	case *cancel && *at != "":
+		fmt.Fprintf(stderr, "upkeepctl %s: --at asks for a run, and --cancel takes it back: give one of them\n", cmd)
 		return 2
 	case empty != "":
 		fmt.Fprintf(stderr, "upkeepctl %s: --%s is given, and empty\n", cmd, empty)
@@ -195,10 +214,16 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		err = c.schedNow(pos[0], stdout)
 	case "schedule runs":
 		err = c.schedRuns(pos[0], which, stdout, stderr)
-	case "schedule run", "schedule stop", "schedule stop-waiting", "schedule pause", "schedule resume":
+	case "schedule run":
+		err = c.schedRun(pos[0], *at, *why, *cancel, stdout)
+	case "schedule skip":
+		err = c.schedSkip(pos[0], *why, *undo, stdout)
+	case "schedule pause":
+		err = c.schedPause(pos[0], *until, *why, stdout)
+	case "schedule stop", "schedule stop-waiting", "schedule resume":
 		err = c.schedule(strings.TrimPrefix(cmd, "schedule "), pos, *why, *anyway, stdout)
 	case "agent pause", "agent resume", "agent quarantine":
-		err = c.hold(strings.TrimPrefix(cmd, "agent "), pos[0], *why, *end, stdout)
+		err = c.hold(strings.TrimPrefix(cmd, "agent "), pos[0], *until, *why, *end, stdout)
 	case "runs":
 		err = c.runs(pos[0], which, stdout, stderr)
 	case "run":
@@ -479,11 +504,16 @@ func (c *client) get(path string, v any) error {
 	return decode(resp.Body, v)
 }
 
-func (c *client) post(path, why string, v any) error {
+func (c *client) post(path, why string, v any) error { return c.postWith(path, why, nil, v) }
+
+// postWith is post with more than the reason, such as until when.
+func (c *client) postWith(path, why string, more map[string]any, v any) error {
 	if strings.TrimSpace(why) == "" {
 		return errors.New("--reason is needed: every action says why, for the audit log")
 	}
-	body, _ := json.Marshal(map[string]string{"reason": why})
+	all := map[string]any{"reason": why}
+	maps.Copy(all, more)
+	body, _ := json.Marshal(all)
 	resp, err := c.do(http.MethodPost, path, bytes.NewReader(body))
 	if err != nil {
 		return err
@@ -496,14 +526,19 @@ func (c *client) post(path, why string, v any) error {
 }
 
 // hold has the schedules skip an agent, or the server refuse it, or ends that.
-func (c *client) hold(what, agent, why string, end bool, stdout io.Writer) error {
+func (c *client) hold(what, agent, until, why string, end bool, stdout io.Writer) error {
 	path, said := "/"+what, map[string]string{"pause": "the schedules skip %s until somebody resumes it; a run that goes on finishes",
 		"resume": "the schedules include %s again", "quarantine": "the server refuses %s until an admin ends that with --end; if its key " +
 			"may be stolen, revoke its certificate too"}[what]
 	if what == "quarantine" && end {
 		path, said = "/quarantine/end", "%s may connect again"
 	}
-	if err := c.post("/api/v1/agents/"+url.PathEscape(agent)+path, why, nil); err != nil {
+	var more map[string]any
+	if until != "" {
+		said = "the schedules skip %s until " + until + " by the server's clock, or until somebody resumes it before; a run that goes on finishes"
+		more = map[string]any{"until": until}
+	}
+	if err := olderFor("--until", c.postWith("/api/v1/agents/"+url.PathEscape(agent)+path, why, more, nil)); err != nil {
 		return err
 	}
 	fmt.Fprintf(stdout, said+"\n", agent)
@@ -606,7 +641,7 @@ func says(a server.AgentInfo) []string {
 		also("quarantined", "quarantined", "by "+q.By+since(q.At)+": "+q.Reason)
 	}
 	if p := a.Paused; p != nil {
-		also("paused", "paused", "by "+p.By+since(p.At)+": "+p.Reason)
+		also("paused", "paused", "by "+p.By+since(p.At)+untilT(p.Until)+": "+p.Reason)
 	}
 	held := len(parts) // what follows is what the agent said
 	if b := a.Blocked; len(b) > 0 {
@@ -659,6 +694,14 @@ func since(ms int64) string {
 		return ""
 	}
 	return " since " + stamp(ms)
+}
+
+// untilT is " until" a pause's end, or nothing for one without.
+func untilT(ms int64) string {
+	if ms == 0 {
+		return ""
+	}
+	return " until " + stamp(ms)
 }
 
 // placeText is what the last part of a list says as more: a time in Unix milliseconds, and what stood there. 17.2.2026 isn't one: only
