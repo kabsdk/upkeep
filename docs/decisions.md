@@ -2324,9 +2324,9 @@ Decided by the owner, 22 December 2026: on GitHub Pages, as Holdfast's is.
   a font would learn who reads the page. A test looks at that, and at every link in the guide.
 - **`.github/workflows/pages.yml` publishes it when `main` gets a change of it.** `main` gets `dev` at a release only, so the site is about
   the version that people have.
-- **The tests run on GitHub too,** by `.github/workflows/ci.yml`: `make check`, the tests of the page, and those against systemd on all but
-  AlmaLinux 10, for each pull request and each commit on `dev` and `main`. The owner decided it on 23 December 2026. `make packages-test`,
-  `make alerts-test` and `make trial` are run by hand.
+- **The tests can run on GitHub too,** by `.github/workflows/ci.yml`: `make check`, the tests of the page, and those against systemd on all but
+  AlmaLinux 10. It is switched off there until the last step of the work on the page and the guide, and is switched on again with that. The owner
+  decided it on 24 December 2026. Until then whoever makes a change runs the tests by hand, as [CONTRIBUTING.md](../CONTRIBUTING.md) says.
 - **With the free plan the repository has to be public.**
 - **Rejected:** the site alone on a branch or in a repository of its own, put there by hand at each release. It is one more step to
   forget, and the site's links to the source would lead nowhere for others.

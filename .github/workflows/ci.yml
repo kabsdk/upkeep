@@ -1,4 +1,4 @@
-# Runs the tests on every pull request and on pushes to dev and main (decision 60).
+# Runs the tests on every pull request and on pushes to dev and main. Switched off on GitHub for now (decision 60).
 name: CI
 
 on:
