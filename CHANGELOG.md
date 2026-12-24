@@ -108,6 +108,8 @@ Between the first step and the last, nothing alerts about a machine that is bloc
   part of it still leads there. New are what to do when somebody has broken into the Upkeep server, step by step, and a table of the commands and their exit codes.
 - **The packages of a release are on GitHub,** and the guide says where.
 - **A commit gives the same packages wherever it is built,** also in a git worktree. There the programs differed in what Go notes of the commit. `version` says it, as before.
+- **A connection could wait for a place that was free:** with every place on the server taken, one that was given back at the very moment in which the next connection began to wait went unnoticed until
+  another was.
 
 ## 0.1.0, 2026-12-23
 
