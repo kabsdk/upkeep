@@ -81,6 +81,8 @@ Between the first step and the last, nothing alerts about a machine that is bloc
   reported it and how long ago, and *not reported since* if a later run of that job passed without it. `/facts` has that in `from`.
 - **One fact goes back run by run:** its key on a job's tab *Facts* leads to the value in each run, with those marked where it changed. `/agents/A/jobs/J/facts/KEY` gives them. The facts of an old run say that a later one
   reported newer facts.
+- **The guide goes through every view of the page,** each with a link that opens it in the demo, and says who may do what. It makes a schedule step by step, and has two nights of it by the
+  clock, one of which fails. *Metrics and alerts* goes as far as an alert that you see fire, and *The API by example* has the answers of a real server.
 - **The guide's chapter *Writing jobs* is new.** A job grows from one step to a check, the lease, a reboot and a step back. Tables say what each exit code does at each place, how a check is
   tried again, and what still runs when a run ends early. There are scripts for a patch and for facts, with what they printed on AlmaLinux.
 - **The guide's chapter *Groups and leases* begins with two pictures,** a normal night and one that fails. Then come a whole config with checks that work, the way from a failure back to normal with

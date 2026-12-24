@@ -66,6 +66,7 @@ wrong. Only if that is clearly better than a playbook does the rest follow.
 | 30 | Facts | Agents are found by comparing a fact, with the run that reported it and its age, and a fact has its value in each run (decision 73) |
 | 31 | Writing jobs | The guide's chapter of that name: a job that grows, tables of exit codes, tries and what an early end still runs, played by tests on the engine, and facts from a script to the search |
 | 32 | Groups in the guide | Two pictures of a night, one that fails too, a config that works as it is, and the way from a failure back to normal with real output |
+| 33 | Using and running in the guide | Every view of the page with a link into the demo, a schedule made step by step, two nights by the clock, answers of the API, and monitoring up to an alert that fires |
 
 ## Found on 21 December 2026
 

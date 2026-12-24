@@ -50,6 +50,7 @@ pre .c{color:var(--sl)}
 table{border-collapse:collapse;width:100%;font-size:15px}
 th,td{text-align:left;vertical-align:top;padding:8px 12px;border-bottom:1px solid var(--ln)}
 th{font-size:12px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:var(--sl);background:var(--pn)}
+th code{text-transform:none}
 tr:last-child td{border-bottom:0}
 td:first-child{font-weight:700;white-space:nowrap}
 .wrap td:first-child{white-space:normal;min-width:11em}
@@ -127,7 +128,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <li><a href="#failures">When something fails</a>
       <ol><li><a href="#machine-broken-into">Somebody has broken into a machine</a></li><li><a href="#server-broken-into">Somebody has broken into the Upkeep server</a></li></ol></li>
     <li><a href="#reference">Reference</a>
-      <ol><li><a href="#commands">Commands, exit codes and defaults</a></li><li><a href="#config">The agent's config</a></li><li><a href="#check-config">check-config</a></li><li><a href="#server-config">The server's config</a></li><li><a href="#api">The API</a></li><li><a href="#results">Results</a></li></ol></li>
+      <ol><li><a href="#commands">Commands, exit codes and defaults</a></li><li><a href="#config">The agent's config</a></li><li><a href="#check-config">check-config</a></li><li><a href="#server-config">The server's config</a></li><li><a href="#api">The API</a></li><li><a href="#api-examples">The API by example</a></li><li><a href="#results">Results</a></li></ol></li>
     <li><a href="#status">Status</a></li>
   </ol></nav>
 </aside>
@@ -1418,21 +1419,51 @@ lease #4 the lease is over, and another member can have it</code></pre>
 
   <div class="sub" id="page">
     <h3>The page</h3>
-    <p>The page shows the agents, their jobs, facts and config, each run's output, live, the groups, the schedules
-      and what happened, with a search from everywhere (<code>/</code>), also in the output of old runs. Each agent's
-      config file is there as it is on the machine, for everybody who can <a href="#sign-in">sign in</a>, so put no secret in it.</p>
-    <p><b>Older</b> at the end of a list gets what came before. An agent's <b>Activity</b> has what all of its jobs did, in one list, but no turn that a
-      schedule skipped: that is on the schedule's page. What you
-      choose above a list is in the address, so a bookmark opens the same list again.</p>
+    <p>The page is at the server's address in a browser, for everybody who can <a href="#sign-in">sign in</a>. The <a href="demo/">demo</a> is the same page on machines that it makes up, and each link here
+      opens it at what the text is about.</p>
+    <p>What you choose on the page is in its address, so a bookmark, or a link that you send, opens the same again. <em>Older</em> at the end of a list gets what came before.</p>
+    <p><b><a href="demo/#/agents">Agents</a></b> is what opens first: each machine with its group, its <a href="#agent-status">status</a>, its <a href="#last-change">last change</a> and its next. The numbers above the list
+      filter it, such as <a href="demo/#/agents?f=needs">those that need attention</a>. So does what you type: a name, a group, a status or <a href="#find-by-fact">a fact</a>.</p>
+    <p><b><a href="demo/#/agents?job=patch&amp;sort=-success">One job on all agents</a>:</b> choose it above the list. To see which machines nobody has patched for a month, choose <code>patch</code>, and under
+      <em>Last success</em> tick <em>more than 30 days ago</em> and <em>never</em>, or sort by <em>Oldest first</em>, where <em>never</em> comes first. The list has
+      the agents with that job then, and above it is who doesn't have it. One <em>may have it</em> while the server doesn't know its config, as before it has connected once.
+      A run that left a reboot to do doesn't count as a success, also not once the machine has <em>rebooted since</em>: the next run that succeeds does.</p>
+    <p><b><a href="demo/#/agents/backup01.infra.example.com">An agent</a>.</b> What is wrong stands at the top, with what to do about it. Below are four tabs:</p>
+    <ul>
+      <li><em>Jobs</em>: how each job ended last, what it reported, its earlier runs, when it is next, and <em>Run…</em> to start it now.</li>
+      <li><a href="demo/#/agents/backup01.infra.example.com?tab=activity"><em>Activity</em></a>: what all its jobs did, and what people did to it, in one list. A turn that a schedule skipped is on the schedule's page instead.</li>
+      <li><a href="demo/#/agents/backup01.infra.example.com?tab=connection"><em>Connection</em></a>: whether it is connected, when it came and went, its version and its certificate.</li>
+      <li><a href="demo/#/agents/backup01.infra.example.com?tab=config"><em>Config</em></a>: its config file as it is on the machine. Everybody who can sign in sees it, so put no secret in it.</li>
+    </ul>
+    <p><b><a href="demo/#/agents/app01.infra.example.com/jobs/patch">A job on one agent</a></b> has its runs, each with how its time was divided. Its tab <a href="demo/#/agents/app01.infra.example.com/jobs/patch?view=facts"><em>Facts</em></a> has what it last
+      reported, and each key there leads to its value in every run.</p>
+    <p><b><a href="demo/#/agents/backup01.infra.example.com/runs/patch-10?step=post-check">A run</a></b> shows its output, live while it runs. At the left are its steps with their times. The step that you choose is in the address, so send that to show somebody
+      what failed. The arrows at the top lead to the job's runs before and after. A warning, such as a reboot that was skipped, stands at its step. The tab <em>Facts</em> has what the run reported, <a href="#facts">before the change and after</a>.</p>
     <p>Of a step that was tried many times, a run's page shows the first and the last of the tries that wrote the same and ended the same, and
       says how many are between them. <b>Copy</b> takes the step that is shown, or all output, and <b>Download</b> all of it, both with every try. In
       that text <code>$</code> stands before a command and <code>==</code> before what the agent says.</p>
     <p>Of a run's output the server gets the first <code>runs.max_output</code>. The run's page says in each step where that ends, and from there on it folds no
       tries. The end of the output is in the run's folder on the machine.</p>
-    <p>To see which machines nobody has patched for a month, choose <code>patch</code> as the <b>Job</b> above the list of agents, and under
-      <b>Last success</b> tick <i>more than 30 days ago</i> and <i>never</i>, or sort by <i>Oldest first</i>, where <i>never</i> comes first. The list has
-      the agents with that job then, and above it is who doesn't have it. One <i>may have it</i> while the server doesn't know its config, as before it has connected once.
-      A run that left a reboot to do doesn't count as a success, also not once the machine has <i>rebooted since</i>: the next run that succeeds does.</p>
+    <p><b><a href="demo/#/groups">Groups</a></b> has each group with what runs on it, which member has the lease, for how long and for which run, and who waits. <a href="demo/#/groups/db">A group's page</a> has its past runs as time lines too, what its
+      members check on each other, and when each took the lease. If the members' configs differ, both pages say so, and the group's page says who says what.</p>
+    <p><b><a href="demo/#/schedules">Schedules</a></b> has how each schedule ended last and when it is next, what is <em>Coming up</em> in the next seven days with what may be in its way, and who changed what.
+      <a href="demo/#/schedules/lb-ldap">A schedule's page</a> has how its last runs went on each agent, and each leads to that agent's turn. <em>Run now…</em> there says first on which agents it would run, and why not on the others. <a href="#schedules">More on schedules</a> is below.</p>
+    <p><b><a href="demo/#/activity">Activity</a></b> has what happened on all of them, and who did it, with the reason that they gave. Choose <a href="demo/#/activity?kind=person"><em>People</em></a>, <em>Runs</em>, <em>Connections</em> or <em>Alerts</em>, and a
+      result. <em>Up to</em> takes you back to a day.</p>
+    <p><b><a href="demo/#/server">The Upkeep server</a></b>, behind <em>Server up</em> at the bottom left, has its certificates and its time zone, and how many agents have which version, so that after an upgrade nobody is left
+      out.</p>
+    <p><b>The search</b> opens with <code>/</code> on every page. It finds agents, jobs, groups, schedules and the latest runs by their names, any run by its number, such as <code>#10</code>, and agents by a
+      fact, such as <code>updates.pending&gt;10</code>. What a script printed is found too, also in old runs, and <a href="demo/#/agents/backup01.infra.example.com/runs/patch-10?find=lock.exclusive">the run opens at the first
+      place</a>. If you type <code>run patch</code>, it offers to run that job.</p>
+    <p id="roles"><b>Who may do what</b> goes by the <a href="#sign-in">role</a> that somebody has:</p>
+    <div class="tw keep"><table>
+      <tr><th></th><th>Viewer</th><th>Operator</th><th>Admin</th></tr>
+      <tr><td>See everything, with every config and all output</td><td>yes</td><td>yes</td><td>yes</td></tr>
+      <tr><td>Run and abort jobs, pause agents, change and run schedules</td><td>no</td><td>yes</td><td>yes</td></tr>
+      <tr><td>Quarantine an agent</td><td>no</td><td>no</td><td>yes</td></tr>
+    </table></div>
+    <p>Every change asks for a reason, and <a href="#audit-log">the log</a> keeps it with your name. The first change in a session also needs a <a href="#second-factor">second factor</a>. Without one in the
+      server's config, a session can only look. Nobody can unblock an agent here: that takes root on its machine.</p>
   </div>
 
   <div class="sub" id="agent-status">
@@ -1462,8 +1493,7 @@ lease #4 the lease is over, and another member can have it</code></pre>
       <li><b>A time window,</b> such as 01:00&ndash;02:00. It starts when the window opens, and no agent starts after
         it closes.</li>
     </ul>
-    <p>Make and change schedules in the UI. <code>upkeepctl</code> and the API can do the same, and there is no file to
-      edit. They are one document on the Upkeep server, with a revision number. A change shows what is different, and is refused if
+    <p>Schedules are one document on the Upkeep server, with a revision number, and there is no file to edit. A change shows what is different, and is refused if
       somebody else changed the schedules in the meantime. Every change is logged with who and why. Pausing is kept
       apart: a change never resumes a paused schedule.</p>
     <p>When the job fails on an agent, the schedule stops: the agents that are left are skipped, and the schedule is
@@ -1471,8 +1501,37 @@ lease #4 the lease is over, and another member can have it</code></pre>
       that ends a block. An agent that isn't back from its
       reboot in time counts as failed. Each schedule has a switch for this. It is off by default for a job without a
       <code>lease: true</code> step, such as a backup, because one that fails shouldn't stop the others.</p>
-    <p>Make them in the UI, under Schedules, once a <a href="#second-factor">second factor</a> is set up there, or with
-      <code>upkeepctl</code>: get the document, change it, and send it back with a reason.
+    <p><b>A night that goes well.</b> <code>ldap-nightly</code> runs <code>patch</code> on the group <code>ldap</code>, in the window 01:00-05:00, and waits 10 minutes between two agents:</p>
+    <div class="tw wrap" id="good-night"><table>
+      <tr><th>Time</th><th><code>ldap01</code></th><th><code>ldap02</code></th><th>The schedule</th></tr>
+      <tr><td>01:00</td><td><code>patch</code> starts</td><td>Waits for its turn</td><td>Running</td></tr>
+      <tr><td>01:08</td><td>Succeeded</td><td>Waits for 10 minutes</td><td>Running</td></tr>
+      <tr><td>01:18</td><td></td><td><code>patch</code> starts</td><td>Running</td></tr>
+      <tr><td>01:26</td><td></td><td>Succeeded</td><td>Succeeded, next tomorrow at 01:00</td></tr>
+    </table></div>
+    <p>What <code>patch</code> does between its start and its end is in <a href="#normal-night">the picture of a normal night</a>.</p>
+    <p><b>A night on which it fails on the first agent.</b> Nothing takes the second one down, and you put it right in the morning:</p>
+    <div class="tw wrap" id="bad-night"><table>
+      <tr><th>Time</th><th><code>ldap01</code></th><th><code>ldap02</code></th><th>The schedule</th></tr>
+      <tr><td>01:00</td><td><code>patch</code> starts</td><td>Waits for its turn</td><td>Running</td></tr>
+      <tr><td>01:18</td><td>Blocked: its closing check failed</td><td>Skipped</td><td>Failed, and blocked</td></tr>
+      <tr><td>09:00</td><td>You repair and unblock it</td><td></td><td>Still blocked</td></tr>
+      <tr><td>09:10</td><td>You run <code>patch</code> there: Succeeded</td><td></td><td>Next tomorrow at 01:00</td></tr>
+      <tr><td>01:00 the next night</td><td><code>patch</code> starts, with little left to do</td><td>Waits for its turn</td><td>Running</td></tr>
+      <tr><td>01:01</td><td>Succeeded</td><td>Waits for 10 minutes</td><td>Running</td></tr>
+      <tr><td>01:11</td><td></td><td><code>patch</code> starts</td><td>Running</td></tr>
+    </table></div>
+    <p>The commands for the morning are under <a href="#recover">From a failure back to normal</a>.</p>
+    <p id="new-schedule"><b>Make one on the page</b> with <em>New schedule</em> on <em>Schedules</em>, as an operator with a <a href="#second-factor">second factor</a>. You can <a href="demo/#/new-schedule">try it in the demo</a>:</p>
+    <ol>
+      <li>Give it a <em>Name</em>, and choose the <em>Job</em>. It is the same one on every agent, by its name.</li>
+      <li>Under <em>Runs on, in this order</em>, type a group or an agent, and choose it. The arrows move it up and down.</li>
+      <li>Choose the <em>Days</em>, and under <em>Time</em> an exact time or a time window.</li>
+      <li><em>Agents at a time</em> is 1, and <em>Wait between two agents</em> is none. Ten minutes give you the chance to stop it while only one machine has the update.</li>
+      <li>Leave <em>Stop, and block the schedule</em> on for a job that changes something.</li>
+      <li><em>Next runs</em>, beside all that, says when it would start, how long it usually takes and what may go wrong. <em>Save…</em> shows the change, and asks for the reason.</li>
+    </ol>
+    <p><b>Or with <code>upkeepctl</code>:</b> get the document, change it, and send it back with a reason.
       <code>upkeepctl schedules check schedules.json</code> says first what that would change.</p>
 <pre><code>$ upkeepctl schedules get &gt; schedules.json
 $ vi schedules.json
@@ -1532,9 +1591,7 @@ revision 8:
       <tr><td><code>upkeepctl agent pause AGENT</code>, <code>resume</code></td><td>Has every schedule skip that agent, until
         somebody resumes it</td></tr>
     </table></div>
-    <p>All of it is on the page too, once you have used a <a href="#second-factor">second factor</a>. Its editor shows
-      when the schedule would start, how long its runs usually take and what may go wrong before you save. <b>Run now</b> says first on which agents it would
-      run and why not on the others, as it is then: each agent still decides at its turn. <b>Duplicate</b> opens the editor for a new schedule with all
+    <p>All of it is on the page too. What <em>Run now…</em> says of each agent is as it is then: each still decides at its turn. <em>Duplicate</em> opens the editor for a new schedule with all
       that the old one has but its name.</p>
     <p><b>Coming up</b> on <i>Schedules</i> has the starts of the next seven days, and warns by how long past runs took. <b>Overlap</b>: another schedule still runs then,
       on the same agent, which refuses the later start, or in the same group, where the later one is deferred while another member has the lease.
@@ -1940,28 +1997,50 @@ $ sudo upkeep-server restore /var/backups/upkeep.db</code></pre>
 <pre><code>$ sudo systemctl enable --now upkeep-metrics.socket         <span class="c"># on each agent's machine</span>
 $ sudo systemctl enable --now upkeep-server-metrics.socket  <span class="c"># on the server's machine</span></code></pre>
     <p>The agent's metrics are then at <code>http://127.0.0.1:9138/metrics</code>, and the server's at
-      <code>http://127.0.0.1:9139/metrics</code>, for the machine itself alone. For a Prometheus on another machine:</p>
+      <code>http://127.0.0.1:9139/metrics</code>, for the machine itself alone. These steps let a Prometheus on another machine have them, here at 192.0.2.10, and end with an alert that you see fire:</p>
     <ol>
-      <li>Give the socket another address, with <code>sudo systemctl edit upkeep-metrics.socket</code>. The empty line takes the first
+      <li><b>Give each socket another address,</b> with <code>sudo systemctl edit upkeep-metrics.socket</code>. The empty line takes the first
         one away. The last two are optional: they have systemd turn away everybody but this machine and your Prometheus.
 <pre><code>[Socket]
 ListenStream=
 ListenStream=9138
 IPAddressDeny=any
 IPAddressAllow=localhost 192.0.2.10</code></pre>
-        Then <code>sudo systemctl restart upkeep-metrics.socket</code>. The server's works the same way. If another program has the port,
+        Then <code>sudo systemctl restart upkeep-metrics.socket</code>. The server's works the same way, with 9139. If another program has the port,
         <code>enable --now</code> says only that a job failed: take another number here and in Prometheus's targets.</li>
-      <li>Open the port in the firewall, to Prometheus alone. <b>The firewall is what counts:</b> there is no sign-in and no encryption, and
+      <li><b>Open the port in the firewall, to Prometheus alone.</b> With firewalld:
+<pre><code>app01$ sudo firewall-cmd --permanent --add-rich-rule=\
+'rule family=ipv4 source address=192.0.2.10 port port=9138 protocol=tcp accept'
+app01$ sudo firewall-cmd --reload</code></pre>
+        The firewall is what counts: there is no sign-in and no encryption, and
         systemd leaves <code>IPAddressDeny=</code> out where the kernel can't do it, as in some containers. So see from a third machine that
         <code>curl</code> gets no answer. Whoever gets through can read them all, and with very many connections keep Prometheus from them. If the network between them isn't trusted, leave the address as it is, and put a proxy with TLS in front.</li>
-      <li>Tell Prometheus. The alerts need these two names of jobs:
-<pre><code>scrape_configs:
+      <li><b>Tell Prometheus.</b> Copy <code>/usr/share/doc/upkeep-server/alerts.yml</code> from the server's machine to Prometheus's, as <code>upkeep-alerts.yml</code> beside its config. This is a whole
+        <code>prometheus.yml</code>. The alerts need these two names of jobs:
+<pre><code>rule_files:
+  - upkeep-alerts.yml
+scrape_configs:
   - job_name: upkeep-agent
     static_configs:
-      - targets: ['ldap01.infra.example.com:9138', 'ldap02.infra.example.com:9138']
+      - targets: ['app01.infra.example.com:9138']         <span class="c"># and every other agent's machine</span>
   - job_name: upkeep-server
     static_configs:
       - targets: ['upkeep01.infra.example.com:9139']</code></pre></li>
+      <li><b>Check it, and restart Prometheus.</b> A minute or two later both answer with 1:
+<pre><code>$ promtool check config /etc/prometheus/prometheus.yml
+Checking /etc/prometheus/prometheus.yml
+  SUCCESS: 1 rule files found
+ SUCCESS: /etc/prometheus/prometheus.yml is valid prometheus config file syntax
+
+Checking /etc/prometheus/upkeep-alerts.yml
+  SUCCESS: 16 rules found
+$ promtool query instant http://localhost:9090 '{__name__=~"upkeep_(agent|server)_up"}'
+upkeep_agent_up{instance="app01.infra.example.com:9138", job="upkeep-agent"} =&gt; 1 …
+upkeep_server_up{instance="upkeep01.infra.example.com:9139", job="upkeep-server"} =&gt; 1 …</code></pre></li>
+      <li><b>See one alert fire,</b> or you don't know that they would. Stop an agent while no job runs on it, with <code>sudo systemctl stop upkeep-agent</code>. After about 7 minutes:
+<pre><code>$ promtool query instant http://localhost:9090 'ALERTS{alertstate="firing"}'
+ALERTS{alertname="UpkeepAgentStopped", …, instance="app01.infra.example.com:9138", …} =&gt; 1 …</code></pre>
+        Start the agent again, and the alert is over within a minute or two. For a mail or a message, Prometheus needs <a href="https://prometheus.io/docs/alerting/latest/alertmanager/">an Alertmanager</a>.</li>
     </ol>
     <p><code>sudo upkeep status</code> and <code>check-config</code> say where the metrics are, and whom systemd was told to let in. They have names,
       versions, times and states in them, and no reasons, output or people. What answers is a small program with a user of its own, which can
@@ -1975,7 +2054,7 @@ IPAddressAllow=localhost 192.0.2.10</code></pre>
       <tr><td>Something else</td><td>Another program has the port. Give the socket another number, as in step 1</td></tr>
     </table></div>
     <p>The alerts are Prometheus rules, in <code>/usr/share/doc/upkeep-server/alerts.yml</code> on the server's machine, and
-      <a href="https://github.com/kabsdk/upkeep/blob/main/monitoring/alerts.yml">in the source</a>. Take the one of the release that the agents and the server have. Load them with <code>rule_files</code>, and change their numbers there. They need Prometheus 2.42 or later. A job's
+      <a href="https://github.com/kabsdk/upkeep/blob/main/monitoring/alerts.yml">in the source</a>. Take the one of the release that the agents and the server have, also after each upgrade. Change their numbers in your copy. They need Prometheus 2.42 or later. A job's
       label is <code>upkeep_job</code>, as Prometheus keeps <code>job</code> for its own.</p>
     <div class="tw"><table>
       <tr><th>Alert</th><th>When</th><th>Then</th></tr>
@@ -2507,6 +2586,67 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
       have all.</p>
     <p>No request has a place for a command or a parameter: a job's name is all there is. What each request answers is in
       <a href="https://github.com/kabsdk/upkeep/blob/main/docs/architecture.md">the spec</a>.</p>
+  </div>
+
+  <div class="sub" id="api-examples">
+    <h3>The API by example</h3>
+    <p>These are answers of a real server, laid out for reading. A … stands for what is left out. <code>auth</code> is the function above, and this one saves typing the rest:</p>
+<pre><code>$ api() { auth | curl -sS -H @- "https://upkeep.example.com/api/v1$1" "${@:2}"; }</code></pre>
+    <p><b>Every agent, with its status.</b> A running step has no <code>to</code> yet, and <code>bad</code> says that its last try failed:</p>
+<pre><code>$ api /agents
+{"agents": [
+  {"name": "app01.infra.example.com", "connected": true, "connected_since": 1798128022667, "status": "online", …,
+   "last": {"run": "find-updates-216", "job": "find-updates", "started": 1798128559094, "ended": 1798128559533,
+            "result": "succeeded"},
+   "last_change": {"run": "patch-3", "job": "patch", …, "result": "succeeded"},
+   "jobs": ["find-updates", "patch"], "lease_jobs": ["patch"]},
+  {"name": "ldap01.infra.example.com", "connected": true, …, "status": "running", "group": "ldap", …,
+   "running": {"run": "patch-1", "job": "patch", "started": 1798128500563, "by": "the Upkeep server, for schedule …",
+               "steps": [{"name": "pre-check", "from": 1798128500572, "to": 1798128501010}, …,
+                         {"name": "post-check", "from": 1798128512474, "bad": true}],
+               "lease_taken": 1798128501018},
+   "lease": {"run": "patch-1", "held": true, "since": 1798128501007},
+   "next": [{"schedule": "ldap-nightly", "job": "patch", "lease": true, "at": 1798160400000}], …}, …]}</code></pre>
+    <p><b>Start a job, and follow its output.</b> <code>-N</code> has <code>curl</code> print each line as it comes:</p>
+<pre><code>$ api /agents/app01.infra.example.com/jobs/patch/run -H "Content-Type: application/json" -d '{"reason": "new kernel"}'
+{"run": "patch-1"}
+$ api "/agents/app01.infra.example.com/runs/patch-1/messages?follow=1" -N
+{"n": 1, "at": 1798128569678, "text": "started, asked for by the Upkeep server, for first-steps", …}
+{"n": 2, "at": 1798128569686, "step": "pre-check", "text": "step pre-check: command 01, …"}
+{"n": 3, "at": 1798128569897, "command": 1, "text": "http://localhost/ answers with 200"}
+{"n": 4, "at": 1798128569900, "step": "pre-check", "text": "step pre-check passed in 0s"}
+…
+{"n": 992, "at": 1798128582123, "text": "succeeded after 12s", "result": "succeeded"}</code></pre>
+    <p>A line with <code>command</code> is what that command printed, and the others are the agent's. The last one has the <code>result</code>. If the connection is cut, go on with <code>&amp;from=</code> and the <code>n</code>
+      after the last that you have.</p>
+    <p><b>What the run reported,</b> and the latest facts of all jobs of an agent:</p>
+<pre><code>$ api /agents/app01.infra.example.com/runs/patch-1/facts
+{"facts": [
+  {"key": "glibc.version", "before": {"value": "2.34-168.el9_6.24", "step": "facts-before"},
+                           "after": {"value": "2.34-290.el9_9.3", "step": "facts-after"}}, …,
+  {"key": "updates.pending", "before": {"value": "96", "step": "facts-before"},
+                             "after": {"value": "0", "step": "facts-after"}}]}
+$ api /agents/app01.infra.example.com/facts
+{"facts": [
+  {"job": "find-updates", "key": "updates.pending", "value": "96", "run": "find-updates-216", "step": "list-updates",
+   "at": 1798128559521}, …,
+  {"job": "patch", "key": "updates.pending", "value": "0", "run": "patch-1", "step": "facts-after", "at": 1798128582114}]}</code></pre>
+    <p><b>A long list</b> comes 200 runs at a time. <code>more</code> goes into the next request as <code>before</code>, and the last part has none:</p>
+<pre><code>$ api "/agents/app01.infra.example.com/runs?job=find-updates"
+{"runs": [
+  {"agent": "app01.infra.example.com", "run": "find-updates-216", "job": "find-updates", "started": 1798128559094,
+   "ended": 1798128559533, "result": "succeeded", "by": "root", …, "summary": "updates pending: 96"}, …],
+ "more": "1798127456034.1.app01.infra.example.com/find-updates-17"}
+$ more=1798127456034.1.app01.infra.example.com/find-updates-17
+$ api "/agents/app01.infra.example.com/runs?job=find-updates&amp;before=$more"
+{"runs": [{"agent": "app01.infra.example.com", "run": "find-updates-16", …}, …]}</code></pre>
+    <p><b>What isn't done</b> comes with a status of its own, here 400, 409 and 404. Add <code>-w '%{http_code}\n'</code> to see it:</p>
+<pre><code>$ api /agents/app01.infra.example.com/jobs/find-updates/run -H "Content-Type: application/json" -d '{}'
+{"error": "every action needs a reason, for the audit log, of at most 1024 bytes"}
+$ api /agents/app01.infra.example.com/jobs/nope/run -H "Content-Type: application/json" -d '{"reason": "x"}'
+{"error": "the config has no job \"nope\"; its jobs are find-updates, patch"}
+$ api /agents/nope/runs
+{"error": "nope isn't in the Upkeep server's list of agents"}</code></pre>
   </div>
 
   <div class="sub" id="results">
