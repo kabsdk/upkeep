@@ -1765,9 +1765,10 @@ PAGES.editor = {
 const LONG = {
   activity: { of: (a) => a.entries, when: (e) => e.at, which: (e) => (e.kind === "run" && e.agent ? `${e.agent}/${e.run}` : JSON.stringify(e)) },
 };
-const beforeOf = (path, before) => `${path}${path.includes("?") ? "&" : "?"}before=${enc(before)}`;
+const beforeOf = (path, before) => { const [at, q] = path.split("?"), u = new URLSearchParams(q); u.set("before", before); return at + "?" + u; }; // in place of the day that somebody chose
 const asked = (path, q) => path + (q.length ? "?" + q.join("&") : "");
 async function listOf(p, name, base, q) {
+  const turn = (p.turns[name] = (p.turns[name] || 0) + 1);
   const path = asked(base, q), { of, when, which } = LONG[name], was = p.lists[name], L = was?.path === path ? was : { name, path, all: [], more: "", left: new Set(), on: false };
   const got = await api(path), first = of(got), left = Object.keys(got.left_out || {});
   // What came since is more than a part: go on until it meets what is here.
@@ -1777,6 +1778,7 @@ async function listOf(p, name, base, q) {
     left.push(...Object.keys(next.left_out || {}));
     more = next.more;
   }
+  if (p.turns[name] !== turn) return L; // somebody has chosen something else meanwhile
   const has = new Set(first.map(which)), last = first.length ? when(first.at(-1)) : 0;
   if (L.on) Object.assign(L, { all: [...first, ...L.all.filter((x) => when(x) <= last && !has.has(which(x)))], left: new Set([...L.left, ...left]) });
   else Object.assign(L, { all: first, more: got.more, left: new Set(left) });
@@ -1804,7 +1806,7 @@ async function goOn(p, L) {
 const backTo = (L) => (L.all.length ? at(LONG[L.name].when(L.all.at(-1))) : "");
 // The end of such a list: how far back it goes, and the way on.
 const restH = (L) => h("p", { class: "rest" }, L.more ? h("button", { class: "btn sm", type: "button", "data-act": "goon", "data-v": L.name, "data-keep": "goon-" + L.name, "aria-disabled": L.busy ? "true" : null }, L.busy ? "Loading…" : "Older") : null,
-  L.why ? h("span", { class: "bad" }, `Not loaded: ${L.why}`) : L.all.length ? h("small", {}, L.more ? "Back to " + backTo(L) : "That is all the server has") : null);
+  L.why ? h("span", { class: "bad" }, `Not loaded: ${L.why}`) : L.all.length ? h("small", {}, L.more ? "Back to " + backTo(L) : "That is the end of the list") : null);
 // The choices of what the server is asked for. In the address they are ?result=failed&to=2026-12-17.
 const ENDS = [["", "Any result"], ["failed", "Failed or blocked", "failed,blocked,lost,incomplete"], ["deferred", "Deferred or refused", "deferred,refused"], ["stopped", "Aborted or stopped", "aborted,stopped"],
   ["succeeded", "Succeeded", "succeeded,nothing to do,reboot pending"]];
@@ -1862,7 +1864,7 @@ PAGES.activity = {
     }
     const some = T.length ? L.all.filter((e) => T.every((t) => FEED.text(e).includes(t))) : L.all, left = [...L.left].sort();
     put($("x-say"), T.length && L.more ? h("p", { class: "mu" }, `The filter looks only at what is loaded, back to ${backTo(L)}.`) : null,
-      left.length ? h("p", { class: "mu" }, "Not all of ", left.slice(0, 4).map((a, i) => [i ? ", " : "", h("u", {}, agentA(a))]), left.length > 4 ? ` and ${left.length - 4} more` : "", ` is here: ${left.length > 1 ? "they" : "it"} did a lot. All runs are on ${left.length > 1 ? "their pages" : "its page"}.`) : null);
+      left.length ? h("p", { class: "mu" }, "Not all of ", left.slice(0, 4).map((a, i) => [i ? ", " : "", h("u", {}, agentA(a))]), left.length > 4 ? ` and ${left.length - 4} more` : "", ` is here: ${left.length > 1 ? "they" : "it"} did a lot.`) : null);
     put($("x-feed"), some.length ? some.map(entryH) : line(L.all.length || L.path !== "/activity" ? "Nothing matches." : "Nothing yet."));
     // Of these kinds the server has dropped the oldest.
     const gone = Object.entries(L.kept).filter(([, from]) => L.all.length && (!L.more || L.all.at(-1).at < from));
@@ -1932,7 +1934,7 @@ async function route() {
   if (cur.ready) WAS.set(cur.id, { y: scrollY, older, lists: cur.lists, open: [...main.querySelectorAll("details[open]")].map((x) => x.firstChild.textContent) });
   const id = history.state?.id || `${Date.now()}-${++visits}`, was = WAS.get(id);
   history.replaceState({ id }, "");
-  const p = (cur = { ...parse(), id, hash: location.hash, stops: [], lists: was?.lists || {} }), P = PAGES[p.page];
+  const p = (cur = { ...parse(), id, hash: location.hash, stops: [], lists: was?.lists || {}, turns: {} }), P = PAGES[p.page];
   older = was?.older || 12;
   $("stale").hidden = true;
   for (const a of document.querySelectorAll("[data-nav]")) a.toggleAttribute("aria-current", a.dataset.nav === P?.nav);

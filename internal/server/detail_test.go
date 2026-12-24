@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -277,7 +278,7 @@ func TestOneAgentInTheFeed(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, others := range []int{0, 150} { // with room for more than its share, and without
+	for _, others := range []int{0, 150} { // with room for more than its share of the day, and without
 		for i := range others {
 			pp.srv.note(Entry{At: at + int64(i), Kind: actPerson, Text: "paused the agent"})
 		}
@@ -285,12 +286,9 @@ func TestOneAgentInTheFeed(t *testing.T) {
 		for _, e := range feed.Entries {
 			n[e.Kind+" "+e.Agent]++
 		}
-		want := feedLimit - connectionsNoted - 2
-		if others > 0 {
-			want = feedOfOne
-		}
-		if n["run a.example.com"] != want || others == 0 && (n["alert "] != 1 || n["connection b.example.com"] != 1) || feed.LeftOut["a.example.com"] < 299-want { // one stands after the feed's last entry
-			t.Errorf("the feed has %v, and left out %v; it should have %d runs of a", n, feed.LeftOut, want)
+		runs := n["run a.example.com"]
+		if runs < feedOfOne || runs > feedOfOne+1 || others == 0 && (n["alert "] != 1 || n["connection b.example.com"] != 1) || feed.LeftOut["a.example.com"] < 299-runs { // one stands after all others
+			t.Errorf("the feed has %v, and left out %v", n, feed.LeftOut)
 		}
 	}
 	all, _ := pp.srv.store.Entries(EntryQuery{Kinds: []string{actConnection}, Agent: "a.example.com", Limit: 1000})
@@ -331,6 +329,22 @@ func TestAskAnswers(t *testing.T) {
 		if run != c.run || (err == nil) != (c.err == "") || err != nil && (!strings.Contains(err.Error(), c.err) || len(err.Error()) > 300) {
 			t.Errorf("%.40q: %q, %v", c.answer.Run+c.answer.Refused, run, err)
 		}
+	}
+	// What a person asked for in vain is found by that.
+	go func() {
+		q := (<-sess.out).GetRequest()
+		sess.asking.answers <- &upkeepv1.Answer{Refused: "it is blocked", Seq: q.Seq, LastSeq: q.Seq, Job: q.Job}
+	}()
+	req, _ := http.NewRequest("POST", pp.base+"/api/v1/agents/a.example.com/jobs/patch/run", strings.NewReader(`{"reason":"a test"}`))
+	req.Host = "upkeep.example.com"
+	req.Header.Set("Authorization", "Bearer "+opToken)
+	resp, err := pp.c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if a := ask[ActivityAnswer](t, pp, "/activity", url.Values{"result": {"refused"}}); len(a.Entries) != 1 || !strings.Contains(a.Entries[0].Text, "which the agent refused: it is blocked") {
+		t.Errorf("refused: %+v", a.Entries)
 	}
 }
 

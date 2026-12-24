@@ -15,6 +15,7 @@ import (
 	"log"
 	"log/slog"
 	"maps"
+	"math"
 	"net"
 	"net/http"
 	"slices"
@@ -762,7 +763,7 @@ func (s *Server) apiRuns(w http.ResponseWriter, r *http.Request, _ caller) {
 		return
 	}
 	if each == "" {
-		s.replyRuns(w, r, RunQuery{Agent: a, Job: job}, runsLimit, runsLimit)
+		s.replyRuns(w, r, RunQuery{Agent: a, Job: job}, runsLimit, math.MaxInt)
 		return
 	}
 	if r.URL.Query().Has("before") || r.URL.Query().Has("result") {
@@ -789,7 +790,7 @@ func (s *Server) apiAllRuns(w http.ResponseWriter, r *http.Request, _ caller) {
 	s.replyRuns(w, r, RunQuery{Number: number}, allRunsLimit, allRunsLimit/2)
 }
 
-// replyRuns gives a query's runs, and those of one agent with what Detail knows of them.
+// replyRuns gives a query's runs, of one agent at most ofOne a day, and those of one agent with what Detail knows of them.
 func (s *Server) replyRuns(w http.ResponseWriter, r *http.Request, q RunQuery, limit, ofOne int) {
 	after, only, ok := paged(w, r.URL.Query())
 	if !ok {

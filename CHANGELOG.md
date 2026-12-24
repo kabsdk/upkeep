@@ -44,7 +44,8 @@ Between the first step and the last, nothing alerts about a machine that is bloc
 - **Activity goes back as far as the server does,** a year for runs, with *Older* at its end. It says how far back it goes, and has a choice of results and of the last day to show. All of that
   is in the address. The search finds a run by its number, such as `backup01 patch #55`, however old it is.
 - **The API's lists go on:** when there is more, `/runs`, `/activity`, `/agents/A/runs`, `/schedules/changes` and `/schedules/S/runs` say `more`, to send as `?before=`. `?result=` gives only what
-  ended so, and `/runs?number=55` the runs with that number. Requests that don't ask for these are answered as before.
+  ended so, and `/runs?number=55` the runs with that number. `/activity` and `/runs` have at most 50 and 150 of one agent's runs a day now, where they had at most that in all. What
+  somebody asked for and an agent refused before this version isn't found by its result.
 - ***Run now* says on how many of a schedule's agents it can run at most,** and why not on the others: paused, quarantined, not connected, blocked, without the job, or in a group
   that gives no lease now.
 - **The guide has a chapter *Getting started*:** from three machines to a server, an agent and a first run, one command after the other, each with what it prints and a check

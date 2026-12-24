@@ -47,8 +47,6 @@ type Store interface {
 	Messages(agent, run string, from uint64, limit int) ([]Numbered, error)
 	// Runs are the runs of a query, the latest first, each with its agent.
 	Runs(q RunQuery) ([]RunInfo, error)
-	// CountRuns is how many a query has up to a place, and with it. Its limit doesn't count.
-	CountRuns(q RunQuery, until place) (int, error)
 	// JobRuns are the latest runs of an agent's job, or of each of its jobs if job is "", at most each of a job, the latest
 	// first.
 	JobRuns(agent, job string, each int) ([]RunInfo, error)

@@ -67,7 +67,7 @@ test("the demo answers each GET as the server does", async () => {
     for (const kind of ["person", "run", "connection", "alert"]) most((await get("/activity", "/activity?kind=" + kind)).entries, limits.feedLimit, kind);
     most((await get("/runs")).runs, limits.allRunsLimit, "/runs");
     most(feed, limits.feedLimit, "/activity");
-    for (const e of feed) if (e.agent && ["run", "connection"].includes(e.kind)) assert.ok((of[e.agent] = (of[e.agent] || 0) + 1) <= limits.feedOfOne, `more than ${limits.feedOfOne} entries of ${e.agent}`);
+    for (const e of feed) if (e.agent && ["run", "connection"].includes(e.kind)) { const day = [e.agent, e.kind, Math.floor(e.at / (24 * HOUR))]; assert.ok((of[day] = (of[day] || 0) + 1) <= limits.feedOfOne, `more than ${limits.feedOfOne} a day of ${day}`); }
     most((await get("/schedules/changes")).changes, limits.changesLimit, "/schedules/changes");
     const { runs } = await get("/find", "/find?q=openssl");
     most(runs, limits.foundLimit, "/find");

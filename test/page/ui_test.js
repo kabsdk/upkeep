@@ -289,7 +289,7 @@ test("Activity goes on to its first entry, has none twice, and Back brings the o
   assert.ok((await pg.evaluate("scrollY")) > 1000);
   while ((await rest(pg)).startsWith("Older")) await more(pg);
   const last = await feed(pg);
-  assert.equal(await rest(pg), "That is all the server has");
+  assert.equal(await rest(pg), "That is the end of the list");
   assert.ok(last.length >= all && new Set(last).size === last.length, `${last.length} of ${all}`);
   assert.match(last.at(-1), /Oct|Sep/);
   await pg.done();
@@ -297,7 +297,7 @@ test("Activity goes on to its first entry, has none twice, and Back brings the o
 test("Activity's choices are the server's, and the address has them", async () => {
   const pg = await open("#/activity");
   await pg.selectOption("#x-res", "failed");
-  await pg.waitForFunction(() => /That is all/.test(document.querySelector("#x-rest").innerText));
+  await pg.waitForFunction(() => /That is the end/.test(document.querySelector("#x-rest").innerText));
   const bad = await feed(pg);
   assert.ok(bad.length > 5 && bad.every((x) => /Failed|Blocked|Lost|Not all passed/.test(x)), bad.join("\n"));
   await pg.fill("#x-to", "2026-11-20");
@@ -313,6 +313,35 @@ test("Activity's choices are the server's, and the address has them", async () =
   assert.equal(await other.evaluate("location.hash"), "#/activity?kind=connection&result=failed&to=2026-11-20&q=patch");
   assert.ok(await other.isDisabled("#x-res"));
   await other.done();
+  await pg.done();
+});
+test("Activity up to a day goes on before that day", async () => {
+  const pg = await open("#/activity?to=2026-12-15"), one = await feed(pg);
+  assert.match(one[0], /15 Dec 2026/);
+  await more(pg);
+  const two = await feed(pg);
+  assert.ok(two.length > one.length && new Set(two).size === two.length);
+  assert.deepEqual(two.slice(0, one.length), one);
+  await pg.done();
+});
+test("Activity says what it doesn't have, and why", async () => {
+  const pg = await open("#/activity"), say = (more, status = 200) => pg.evaluate(([more, status]) => {
+    globalThis.all ??= fetch;
+    fetch = async (path, o) => (/^\/api\/v1\/activity/.test(path) ? new Response(JSON.stringify(status === 200 ? { ...(await (await all(path, o)).json()), ...more } : { error: "it is busy" }), { status }) : all(path, o));
+  }, [more, status]);
+  await say({ left_out: { "b.example.com": 7, "a.example.com": 1 }, kept_from: { connection: 1e12, person: 4e12 } });
+  await pg.evaluate("look(cur)");
+  assert.equal(await pg.innerText("#x-say"), "Not all of a.example.com, b.example.com is here: they did a lot.");
+  assert.equal((await rest(pg)).split("\n").at(-1), `What people did: complete since ${await pg.evaluate("at(4e12)")}. The server keeps the last 10,000 of them.`);
+  await say({}, 503);
+  const n = (await feed(pg)).length;
+  await pg.click("text=/^Older$/");
+  await pg.waitForFunction(() => /Not loaded/.test(document.querySelector("#x-rest").innerText));
+  assert.match(await rest(pg), /^Older\s*Not loaded: it is busy/);
+  assert.equal((await feed(pg)).length, n);
+  await say({});
+  await more(pg);
+  assert.doesNotMatch(await rest(pg), /Not loaded/);
   await pg.done();
 });
 test("the text filter says how far it looks", async () => {

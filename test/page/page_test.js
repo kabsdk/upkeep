@@ -36,7 +36,7 @@ function page(fetch) {
     fetch, getComputedStyle: () => ({ paddingLeft: "0", paddingRight: "0" }), console, AbortController, Intl, URLSearchParams, TextEncoder, Error, localStorage: none, sessionStorage: none, scrollTo() {},
     AbortSignal: { timeout: (ms) => { limits.push(ms); const c = new AbortController(); setImmediate(() => c.abort(new DOMException("late", "TimeoutError"))); return c.signal; } } });
   const src = fs.readFileSync(__dirname + "/../../internal/server/page/page.js", "utf8").replace(/\nstart\(\);\s*$/, "\n");
-  vm.runInContext(src + "\nglobalThis.P = { besides, some, whenNext, DO, matching, words, wholeHint, FACTS, nowCard, pastH, runDraw, look, status, notesOf, runWhy, PAGES, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
+  vm.runInContext(src + "\nglobalThis.P = { besides, some, whenNext, DO, matching, words, wholeHint, FACTS, nowCard, pastH, runDraw, look, status, notesOf, runWhy, PAGES, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
   return { ...ctx.P, ids, limits };
 }
 const a = { name: "a.example.com", status: "online", connected: true }, t = 1.7e12;
@@ -194,4 +194,38 @@ test("a long list of agents is cut short", () => {
   const { some } = page(), n = (k) => Array.from({ length: k }, (_, i) => "a" + (i + 1));
   assert.equal(some(n(5)), "a1, a2, a3, a4 and a5");
   assert.equal(some(n(100)), "a1, a2, a3, a4 and 96 more");
+});
+
+test("a list that goes on has all of the server's once, whatever comes meanwhile", async () => {
+  let all = [], held = null; // the latest first, some of the same moment
+  const add = (n) => { for (let i = 0; i < n; i++) all.unshift({ at: 1000 + (all.length >> 1), kind: "connection", text: "entry " + all.length }); };
+  const { listOf, goOn } = page(async (path) => {
+    const u = new URL(path, "http://x"), [at, n] = (u.searchParams.get("before") || "").split(".").map(Number), slow = u.searchParams.get("kind") === "slow";
+    const L = all.filter((e) => !at || (n === undefined ? e.at < at : +e.text.slice(6) < n)), some = L.slice(0, 5), last = some.at(-1);
+    if (slow) await new Promise((go) => { held = go; });
+    return { ok: true, json: async () => ({ entries: slow ? [] : some, more: L.length > 5 ? `${last.at}.${last.text.slice(6)}` : undefined }) };
+  });
+  const p = { lists: {}, turns: {} }, load = (...q) => listOf(p, "activity", "/activity", q), text = (L) => L.all.map((e) => e.text);
+  add(23);
+  let L = await load();
+  assert.deepEqual(text(L), all.slice(0, 5).map((e) => e.text));
+  await goOn(p, L);
+  for (const n of [0, 1, 4, 5, 17, 2]) { // 17 are more than the newest part has
+    add(n);
+    const had = L.all.at(-1);
+    L = await load();
+    assert.deepEqual(text(L), all.slice(0, all.indexOf(had) + 1).map((e) => e.text), n + " more");
+  }
+  while (L.more) await goOn(p, L);
+  assert.deepEqual(text(L), all.map((e) => e.text));
+  // Up to a day, it goes on before that day.
+  L = await load("before=1010");
+  while (L.more) await goOn(p, L);
+  assert.deepEqual(text(L), all.filter((e) => e.at < 1010).map((e) => e.text));
+  // The answer to an earlier choice comes last, and changes nothing.
+  const late = load("kind=slow");
+  L = await load("kind=quick");
+  held();
+  await late;
+  assert.equal(p.lists.activity, L);
 });

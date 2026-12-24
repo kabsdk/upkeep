@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // The lists that have the latest first, and how one goes on in them: an answer says more, and with that as ?before= comes what
@@ -89,7 +90,6 @@ type RunQuery struct {
 	Agent, Job string   // of any, if empty
 	Results    []string // how they ended, if any are given
 	Number     string   // such as 55, which finds patch-55 and also patch-55.1 (see aside)
-	Not        []string // agents whose runs to leave out
 	ByEnd      bool     // by when they ended, or began if they go on, and not all by when they began
 	After      place    // those that stand after it
 	Limit      int
@@ -137,17 +137,13 @@ func (q RunQuery) where() (at, where string, args []any) {
 	if q.Number != "" {
 		and(`substr(run, length(rtrim(run, '0123456789.')) + 1) || '.' LIKE ?`, q.Number+".%")
 	}
-	if len(q.Not) > 0 {
-		and(`agent NOT IN (`+marks(len(q.Not))+`)`, anys(q.Not)...)
-	}
 	return at, where, args
 }
 
 func (q RunQuery) has(r RunInfo) bool {
 	number := strings.TrimPrefix(r.Run, jobOf(r.Run)+"-") + "."
 	return order(q.After.in(inRuns), q.placeOf(r)) < 0 && (q.Agent == "" || r.Agent == q.Agent) && (q.Job == "" || jobOf(r.Run) == q.Job) &&
-		(len(q.Results) == 0 || slices.Contains(q.Results, r.Result)) && (q.Number == "" || strings.HasPrefix(number, q.Number+".")) &&
-		!slices.Contains(q.Not, r.Agent)
+		(len(q.Results) == 0 || slices.Contains(q.Results, r.Result)) && (q.Number == "" || strings.HasPrefix(number, q.Number+"."))
 }
 
 func (st *SQLStore) Runs(q RunQuery) ([]RunInfo, error) {
@@ -168,14 +164,6 @@ func (st *SQLStore) Runs(q RunQuery) ([]RunInfo, error) {
 	return all, rows.Err()
 }
 
-func (st *SQLStore) CountRuns(q RunQuery, until place) (n int, err error) {
-	at, where, args := q.where()
-	p := until.in(inRuns)
-	err = st.look.QueryRow(`SELECT count(*) FROM runs WHERE `+where+` AND (`+at+` > ? OR `+at+` = ? AND (agent, run) <= (?, ?))`,
-		append(args, p.at, p.at, p.agent, p.run)...).Scan(&n)
-	return n, err
-}
-
 func (m *memoryStore) Runs(q RunQuery) ([]RunInfo, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -191,12 +179,6 @@ func (m *memoryStore) Runs(q RunQuery) ([]RunInfo, error) {
 	}
 	slices.SortFunc(all, func(a, b RunInfo) int { return order(q.placeOf(a), q.placeOf(b)) })
 	return all[:min(q.Limit, len(all))], nil
-}
-
-func (m *memoryStore) CountRuns(q RunQuery, until place) (int, error) {
-	q.Limit = math.MaxInt
-	all, err := m.Runs(q)
-	return len(slices.DeleteFunc(all, func(r RunInfo) bool { return order(q.placeOf(r), until.in(inRuns)) > 0 })), err
 }
 
 // EntryQuery says which of the entries that SaveEntry kept to give, the latest first.
@@ -227,12 +209,10 @@ func (it item) whose() [2]string {
 }
 
 // source is one of the places that a list comes from. open begins after a place there, and gives a function for the next n or more,
-// fewer only if there are no more, without the runs of the agents not.
+// fewer only if there are no more.
 type source struct {
 	of   int
-	open func(after place) func(n int, not []string) ([]item, error)
-	// count is how many runs of an agent there are after a place, up to another.
-	count func(agent string, after, until place) (int, error)
+	open func(after place) func(n int) ([]item, error)
 }
 
 // list is a part of a list, and where it goes on, if it does. LeftOut is how many more of each agent there are between its first and
@@ -243,27 +223,31 @@ type list struct {
 	More    string
 }
 
-// gather puts together what comes after a place, at most limit. Of one agent it takes more than ofOne of a kind only where there is
-// room, so that the many of one don't hide that another's failed.
+// gather puts together what comes after a place, at most limit. Of one agent it takes at most ofOne of a kind a day, so that the many
+// of one don't hide that another's failed, and an agent that doesn't do so many is all there. What it leaves out at the very end
+// comes after all, as there is nothing behind it to hide.
 func gather(sources []source, after place, limit, ofOne int) (l list, err error) {
 	type reading struct {
-		next func(int, []string) ([]item, error)
+		next func(int) ([]item, error)
 		has  []item
 		end  bool
+	}
+	type share struct {
+		whose [2]string
+		day   int64
 	}
 	from := make([]reading, len(sources))
 	for i, s := range sources {
 		from[i].next = s.open(after.in(s.of))
 	}
-	var over []item // beyond ofOne
-	var not []string
-	n := map[[2]string]int{}
+	l.LeftOut = map[string]int{}
+	n, over, since := map[share]int{}, []item{}, map[string]int{} // over: the first of those left out since the last that is in it
 	for len(l.Items) < limit {
 		var first *reading
 		for i := range from {
 			f := &from[i]
 			if len(f.has) == 0 && !f.end {
-				if f.has, err = f.next(limit, not); err != nil {
+				if f.has, err = f.next(limit); err != nil {
 					return l, err
 				}
 				f.end = len(f.has) < limit
@@ -273,59 +257,36 @@ func gather(sources []source, after place, limit, ofOne int) (l list, err error)
 			}
 		}
 		if first == nil {
+			l.Items = append(l.Items, over[:min(limit-len(l.Items), len(over))]...)
 			break
 		}
 		it := first.has[0]
 		first.has = first.has[1:]
-		if who := it.whose(); who[0] != "" {
-			if n[who]++; n[who] > ofOne {
+		who := share{it.whose(), it.at / (24 * time.Hour).Milliseconds()}
+		if n[who]++; who.whose[0] != "" && n[who] > ofOne {
+			if since[who.whose[0]]++; len(over) < limit {
 				over = append(over, it)
-				// There are enough to fill all of the list, so the rest of this agent's needn't be read.
-				if it.of == inRuns && len(over) >= limit && !slices.Contains(not, who[0]) {
-					not = append(not, who[0])
-				}
-				continue
 			}
+			continue
 		}
-		l.Items = append(l.Items, it)
+		for a, n := range since {
+			l.LeftOut[a] += n
+		}
+		clear(since)
+		l.Items, over = append(l.Items, it), over[:0]
 	}
-	fill := min(limit-len(l.Items), len(over))
-	l.Items = append(l.Items, over[:fill]...)
-	slices.SortFunc(l.Items, func(a, b item) int { return order(a.place, b.place) })
 	if len(l.Items) == 0 {
 		return l, nil
 	}
 	last := l.Items[len(l.Items)-1].place
-	l.LeftOut = map[string]int{}
-	for _, it := range over[fill:] {
-		if who := it.whose(); order(it.place, last) < 0 && (it.of != inRuns || !slices.Contains(not, who[0])) {
-			l.LeftOut[who[0]]++
-		}
-	}
 	for _, s := range sources {
-		for _, a := range not {
-			if s.of != inRuns {
-				continue
-			}
-			all, err := s.count(a, after, last)
-			if err != nil {
-				return l, err
-			}
-			for _, it := range l.Items {
-				if it.of == inRuns && it.Run.Agent == a {
-					all--
-				}
-			}
-			l.LeftOut[a] += all
+		next, err := s.open(last.in(s.of))(1)
+		if err != nil {
+			return l, err
 		}
-		if l.More == "" {
-			next, err := s.open(last.in(s.of))(1, nil)
-			if err != nil {
-				return l, err
-			}
-			if len(next) > 0 {
-				l.More = last.String()
-			}
+		if len(next) > 0 {
+			l.More = last.String()
+			break
 		}
 	}
 	return l, nil
@@ -333,10 +294,10 @@ func gather(sources []source, after place, limit, ofOne int) (l list, err error)
 
 // runsFrom is the runs of a query as a source.
 func (s *Server) runsFrom(q RunQuery) source {
-	return source{of: inRuns, open: func(after place) func(int, []string) ([]item, error) {
-		return func(n int, not []string) (some []item, err error) {
+	return source{inRuns, func(after place) func(int) ([]item, error) {
+		return func(n int) (some []item, err error) {
 			q := q
-			q.After, q.Limit, q.Not = after, n, not
+			q.After, q.Limit = after, n
 			runs, err := s.store.Runs(q)
 			for _, r := range runs {
 				after = q.placeOf(r)
@@ -344,10 +305,6 @@ func (s *Server) runsFrom(q RunQuery) source {
 			}
 			return some, err
 		}
-	}, count: func(agent string, after, until place) (int, error) {
-		q := q
-		q.Agent, q.After = agent, after
-		return s.store.CountRuns(q, until)
 	}}
 }
 

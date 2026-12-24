@@ -1862,7 +1862,7 @@ Decision 64 turns it round: the demo is made from the page.
   all night doesn't push out what people did.
   - **One agent can't fill it.** A person has to see what the others did, also when one
     agent is broken or in the wrong hands: the feed notes at most 20 connections an
-    hour of one agent, and shows at most 50 of its runs and 50 of its connections among all. Since decision 66 it is at most that in each part.
+    hour of one agent, and shows at most 50 of its runs and 50 of its connections among all, since decision 66 of each day.
     What an agent says is cut to a length and its times are kept to the server's clock, and
     a run shows at most 256 steps.
   - **Why not read the journal for it:** the server's user would have to be allowed to read
@@ -2486,9 +2486,12 @@ two days. No list said that it stopped there.
 - **An answer says where it stops, and the next begins right after it.** `more` is the time of the last thing, and what tells it from others at the same time. A page number
   or a count would skip or repeat some each time that a run ends meanwhile.
 - **Activity goes by when a run ended,** as before, and the other lists by when one began. A place in one is a place only in that one.
-- **One agent has its share of each part, not of the whole list** (decision 49), and the answer says how many it left out. So whoever looks for all of one agent's
-  asks for that agent alone.
+- **One agent has its share of each day, not of the whole list** (decision 49): at most 50 runs and 50 connections in Activity, and 150 in all runs. Few agents do that much in a
+  day, so all of their runs are there, and one that does more hides nobody's. The answer says of whom it left something out, and that agent's own list has all.
+  **Rejected:** a share of each part, 50 of 200: with three agents most of their runs could be reached nowhere in it.
+- **Older parts are as they were when they were asked for.** The page asks only for the newest part again. A run in an older one that ended meanwhile is in the newest part too, by
+  its end.
 - **The text filter stays in the page,** and says how far it looks. In the server it would have to read a year of runs with their last words for each key that one types.
-- **It isn't slower.** Measured with a year of 100 agents, 41,800 runs: Activity takes the server 33 ms, before 66, and anywhere in the year the same. What it takes to look for a result
-  that no run has, which reads all, is 49 ms. All runs take 1.4 ms, before 52. It costs two indexes.
+- **It isn't slower.** Measured with a year of 100 agents, 41,800 runs: Activity takes the server 33 ms, before 66, and anywhere in the year the same. With a choice of results it reads more: 69 ms for those that failed,
+  and 111 ms with 129,400 runs. All runs take 1.4 ms, before 52. It costs two indexes.
 - **Rejected:** loading more by itself when one scrolls to the end: nobody would get to what stands below, and one couldn't say when to stop.

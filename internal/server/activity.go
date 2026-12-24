@@ -57,8 +57,8 @@ func (e Entry) place() place { return place{at: e.At, of: inEntries, id: e.id} }
 
 // How many entries the feed gives at once, and how many of each kind the store keeps: an agent whose connection comes and
 // goes doesn't push out what people did.
-// Of all the agents together, the feed has no more than feedOfOne runs and feedOfOne connections of one agent while others' fill the
-// rest, so that one doesn't hide them.
+// Of all the agents together, the feed has at most feedOfOne runs and feedOfOne connections of one agent a day, so that one doesn't hide
+// the others'.
 const (
 	feedLimit   = 200
 	feedOfOne   = 50
@@ -329,13 +329,13 @@ func settled(back map[string]bool, e Entry) bool {
 
 // entriesFrom is the entries of a query as a source.
 func (s *Server) entriesFrom(q EntryQuery) source {
-	return source{of: inEntries, open: func(after place) func(int, []string) ([]item, error) {
+	return source{inEntries, func(after place) func(int) ([]item, error) {
 		back, q := map[string]bool{}, q
 		q.After = after
 		if q.Agent == "" && after.at < math.MaxInt64 { // from a little before it, for settled
 			q.After = place{at: after.at + aShortWhile.Milliseconds(), of: inEntries, id: math.MaxInt64}
 		}
-		return func(n int, _ []string) (some []item, err error) {
+		return func(n int) (some []item, err error) {
 			for q.Limit = max(n, 50); len(some) < n; {
 				all, err := s.store.Entries(q)
 				if err != nil {
@@ -361,8 +361,8 @@ func (s *Server) entriesFrom(q EntryQuery) source {
 
 // changesFrom is the changes of the schedules as a source.
 func (s *Server) changesFrom() source {
-	return source{of: inChanges, open: func(after place) func(int, []string) ([]item, error) {
-		return func(n int, _ []string) (some []item, err error) {
+	return source{inChanges, func(after place) func(int) ([]item, error) {
+		return func(n int) (some []item, err error) {
 			changes, err := s.store.Changes(after, n)
 			for _, c := range changes {
 				after = c.place()
@@ -404,7 +404,7 @@ func (s *Server) apiActivity(w http.ResponseWriter, r *http.Request, _ caller) {
 	}
 	of := feedOfOne
 	if agent != "" {
-		of = feedLimit
+		of = math.MaxInt
 	}
 	l, err := gather(from, after, feedLimit, of)
 	var runs []RunInfo

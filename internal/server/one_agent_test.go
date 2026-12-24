@@ -138,8 +138,8 @@ func TestRunsOfOneHideNobodys(t *testing.T) {
 		pp.srv.UseStore(st)
 		at := pp.clock().UnixMilli()
 		manyRuns(t, st, "a.example.com", at+1, allRunsLimit)
-		if all, err := st.Runs(RunQuery{Limit: allRunsLimit}); err != nil || len(all) != allRunsLimit {
-			t.Errorf("store %d: %d runs of the only agent, %v", i, len(all), err)
+		if all := ask[RunsAnswer](t, pp, "/runs", nil); len(all.Runs) != allRunsLimit || all.LeftOut != nil {
+			t.Errorf("store %d: %d runs of the only agent, and %v left out", i, len(all.Runs), all.LeftOut)
 		}
 		if _, err := st.Add("b.example.com", "patch-1", 1, []*upkeepv1.RunMsg{event(at, "started", ""), event(at, "it failed", "failed")}); err != nil {
 			t.Fatal(err)
@@ -160,7 +160,7 @@ func TestRunsOfOneHideNobodys(t *testing.T) {
 		if !slices.ContainsFunc(got.Runs, func(r RunInfo) bool { return r.Agent == "b.example.com" }) {
 			t.Errorf("store %d: the list of runs has %d, and none of b", i, len(got.Runs))
 		}
-		if len(got.Runs) != allRunsLimit || !slices.IsSortedFunc(got.Runs, latestFirst) {
+		if len(got.Runs) != allRunsLimit/2+1 || !slices.IsSortedFunc(got.Runs, latestFirst) {
 			t.Errorf("store %d: %d runs, the latest first: %v", i, len(got.Runs), slices.IsSortedFunc(got.Runs, latestFirst))
 		}
 	}

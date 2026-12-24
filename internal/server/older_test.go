@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"math/rand/v2"
 	"net/url"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
 )
@@ -18,11 +20,9 @@ const opToken = "op-token-of-at-least-32-characters"
 
 func latestFirst(a, b RunInfo) int { return order(RunQuery{}.placeOf(a), RunQuery{}.placeOf(b)) }
 
-// allRunsPlainly is what a list of all agents' runs has, read from every run that there is: of one agent more than half only where
-// there is room.
-const allRunsPlainly = `SELECT agent, run, started, ended, result FROM (
-		SELECT agent, run, started, ended, result, row_number() OVER (PARTITION BY agent ORDER BY started DESC, run) > (?1 + 1) / 2 AS more FROM runs)
-	ORDER BY more, started DESC, agent, run LIMIT ?1`
+// allRunsPlainly is every run, the latest first, and whether it is among its agent's first ?1 of its day.
+const allRunsPlainly = `SELECT agent, run, started, ended, result, row_number() OVER (PARTITION BY agent, started / 86400000 ORDER BY started DESC, run) <= ?1
+	FROM runs ORDER BY started DESC, agent, run`
 
 func TestAllRunsReadsTheLatest(t *testing.T) {
 	st, err := OpenStore(filepath.Join(t.TempDir(), DBFile))
@@ -40,36 +40,45 @@ func TestAllRunsReadsTheLatest(t *testing.T) {
 		for run := range n {
 			// Few times, so that many runs began at the same one.
 			if _, err := st.db.Exec(`INSERT INTO runs (agent, run, n, started, ended, result) VALUES (?, ?, 1, ?, 5, 'succeeded')`,
-				fmt.Sprintf("a%d.example.com", agent), fmt.Sprintf("patch-%d", run+1), 1000+rnd.IntN(60)); err != nil {
+				fmt.Sprintf("a%d.example.com", agent), fmt.Sprintf("patch-%d", run+1), 86400000*(1+rnd.IntN(3))+rnd.IntN(60)); err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
 	for _, limit := range []int{1, 2, 3, 7, 50, 81, 200, 1000} {
-		rows, err := st.db.Query(allRunsPlainly, limit)
+		rows, err := st.db.Query(allRunsPlainly, (limit+1)/2)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var want []string
-		for rows.Next() {
+		var want, over []string
+		left := map[string]int{}
+		for of := map[string]int{}; rows.Next() && len(want) < limit; {
 			var r RunInfo
-			if err := rows.Scan(&r.Agent, &r.Run, &r.Started, &r.Ended, &r.Result); err != nil {
+			var own bool
+			if err := rows.Scan(&r.Agent, &r.Run, &r.Started, &r.Ended, &r.Result, &own); err != nil {
 				t.Fatal(err)
 			}
-			want = append(want, RunQuery{}.placeOf(r).String())
+			name := RunQuery{}.placeOf(r).String()
+			if !own {
+				over = append(over, name)
+				of[r.Agent]++
+				continue
+			}
+			for a, n := range of {
+				left[a] += n
+			}
+			clear(of)
+			want, over = append(want, name), nil
 		}
+		rows.Close()
+		want = append(want, over[:min(limit-len(want), len(over))]...) // nothing is behind these
 		l, err := gather([]source{s.runsFrom(RunQuery{})}, place{}, limit, (limit+1)/2)
 		var got []string
 		for _, it := range l.Items {
 			got = append(got, it.String())
 		}
-		if !slices.IsSortedFunc(l.Items, func(a, b item) int { return order(a.place, b.place) }) {
-			t.Errorf("at most %d: they aren't in order", limit)
-		}
-		slices.Sort(got)
-		slices.Sort(want)
-		if err != nil || !slices.Equal(got, want) {
-			t.Errorf("at most %d: %d runs, %v; from all of them %d", limit, len(got), err, len(want))
+		if err != nil || !slices.Equal(got, want) || !maps.Equal(l.LeftOut, left) || (l.More == "") != (limit == 1000) {
+			t.Errorf("at most %d: %d runs, %v left out, then %q, %v; from all of them %d, and %v", limit, len(got), l.LeftOut, l.More, err, len(want), left)
 		}
 	}
 }
@@ -134,27 +143,161 @@ func feedPage(a ActivityAnswer) (names []string, at []int64, more string, out ma
 	return names, at, a.More, a.LeftOut
 }
 
-// What one agent has beyond its share is counted, of its runs and of its connections, also when it isn't enough to fill the list.
+// What one agent has beyond its share of a day is counted, of its runs and of its connections by themselves, and no agent is named
+// that has no more.
 func TestLeftOut(t *testing.T) {
+	const a, b = "a.example.com", "b.example.com"
+	day := (24 * time.Hour).Milliseconds()
 	for i, st := range bothStores(t) {
-		pp := newPeople(t, "a.example.com")
+		pp := newPeople(t, a, b)
 		pp.srv.UseStore(st)
-		at := pp.clock().UnixMilli() - 10_000_000
+		at := pp.clock().UnixMilli()/day*day - 10*day
+		run := func(agent string, n, at int64) {
+			t.Helper()
+			if _, err := st.Add(agent, fmt.Sprintf("patch-%d", n), 1, []*upkeepv1.RunMsg{event(at, "started", ""), event(at, "done", "succeeded")}); err != nil {
+				t.Fatal(err)
+			}
+		}
 		for n := range int64(150) {
 			st.SaveEntry(Entry{At: at + n, Kind: actPerson, By: "ann", Text: fmt.Sprint("asked ", n)})
 		}
+		run(b, 1, at+500)
 		for n := range int64(feedOfOne + 10) {
-			st.SaveEntry(Entry{At: at + 1000 + n, Kind: actConnection, Agent: "a.example.com", Text: fmt.Sprint("connected ", n)})
-			st.Add("a.example.com", fmt.Sprintf("patch-%d", n+1), 1, []*upkeepv1.RunMsg{event(at+1000+n, "started", ""), event(at+1000+n, "done", "succeeded")})
+			st.SaveEntry(Entry{At: at + 1000 + n, Kind: actConnection, Agent: a, Text: fmt.Sprint("connected ", n)})
+			run(a, n+1, at+1000+n)
 		}
 		first := ask[ActivityAnswer](t, pp, "/activity", nil)
-		if len(first.Entries) != feedLimit || first.LeftOut["a.example.com"] != 20 || first.Entries[99].Kind == actPerson || first.Entries[100].Kind != actPerson {
+		if len(first.Entries) != feedLimit || !maps.Equal(first.LeftOut, map[string]int{a: 20}) || first.Entries[99].Kind == actPerson || first.Entries[101].Kind != actPerson {
 			t.Errorf("store %d: %d entries, and %v left out, of 20", i, len(first.Entries), first.LeftOut)
 		}
-		if next := ask[ActivityAnswer](t, pp, "/activity", url.Values{"before": {first.More}}); len(next.Entries) != 50 || next.More != "" || len(next.LeftOut) != 0 {
+		if next := ask[ActivityAnswer](t, pp, "/activity", url.Values{"before": {first.More}}); len(next.Entries) != 51 || next.More != "" || next.LeftOut != nil {
 			t.Errorf("store %d: then %d entries, and %v left out", i, len(next.Entries), next.LeftOut)
 		}
+		// Its own list has all, however many a day.
+		if own := ask[ActivityAnswer](t, pp, "/activity", url.Values{"agent": {a}}); len(own.Entries) != 2*(feedOfOne+10) || own.LeftOut != nil {
+			t.Errorf("store %d: %d entries of %s, and %v left out", i, len(own.Entries), a, own.LeftOut)
+		}
 	}
+}
+
+// Of a small fleet the whole year is there, also what lies between two things that are far apart.
+func TestSmallFleet(t *testing.T) {
+	const a, b = "a.example.com", "b.example.com"
+	day := (24 * time.Hour).Milliseconds()
+	for i, st := range bothStores(t) {
+		pp := newPeople(t, a, b)
+		pp.srv.UseStore(st)
+		at, runs := pp.clock().UnixMilli()-365*day, 0
+		if err := st.SaveEntry(Entry{At: at, Kind: actPerson, By: "ann", Text: "asked"}); err != nil {
+			t.Fatal(err)
+		}
+		for d := range int64(364) {
+			for k, agent := range []string{a, b} {
+				if k == 1 && d%7 != 0 {
+					continue
+				}
+				if _, err := st.Add(agent, fmt.Sprintf("patch-%d", d+1), 1, []*upkeepv1.RunMsg{event(at+(d+1)*day, "started", ""), event(at+(d+1)*day, "done", "succeeded")}); err != nil {
+					t.Fatal(err)
+				}
+				runs++
+			}
+		}
+		for path, page := range map[string]func() (map[string]int, map[string]int){
+			"/activity": func() (map[string]int, map[string]int) { return walk(t, pp, "/activity", url.Values{}, feedPage) },
+			"/runs":     func() (map[string]int, map[string]int) { return walk(t, pp, "/runs", url.Values{}, runsPage) },
+		} {
+			if seen, left := page(); len(left) != 0 || len(seen) < runs {
+				t.Errorf("store %d: %s has %d of %d runs, and left out %v", i, path, len(seen), runs, left)
+			}
+		}
+	}
+}
+
+// The server keeps so many entries of a kind, and says from when on it has them all.
+func TestKeptFrom(t *testing.T) {
+	st, err := OpenStore(filepath.Join(t.TempDir(), DBFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	pp := newPeople(t, "a.example.com")
+	pp.srv.UseStore(st)
+	if _, err := st.db.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+		INSERT INTO activity (at, kind, agent, entry) SELECT i, 'connection', 'a.example.com', json_object('at', i, 'kind', 'connection', 'agent', 'a.example.com', 'text', 'x') FROM n`, keptEntries-1); err != nil {
+		t.Fatal(err)
+	}
+	if a := ask[ActivityAnswer](t, pp, "/activity", nil); len(a.KeptFrom) != 0 {
+		t.Errorf("with fewer than it keeps: %v", a.KeptFrom)
+	}
+	for i := range int64(5) {
+		if err := st.SaveEntry(Entry{At: keptEntries + i, Kind: actConnection, Agent: "a.example.com", Text: "x"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for q, want := range map[string]map[string]int64{"": {actConnection: 5}, actConnection: {actConnection: 5}, actPerson: nil} {
+		if a := ask[ActivityAnswer](t, pp, "/activity", url.Values{"kind": {q}}); !maps.Equal(a.KeptFrom, want) {
+			t.Errorf("kind %q: %v, and not %v", q, a.KeptFrom, want)
+		}
+	}
+}
+
+// An agent that was away for a moment is one entry, also where one part ends and the next begins between the two.
+func TestShortlyAwayBetweenParts(t *testing.T) {
+	for i, st := range bothStores(t) {
+		pp := newPeople(t, "a.example.com")
+		pp.srv.UseStore(st)
+		for _, e := range []Entry{{At: 1000, Text: "disconnected"}, {At: 6000, Text: "reconnected after 5s", Away: 5000}} {
+			e.Kind, e.Agent = actConnection, "a.example.com"
+			if err := st.SaveEntry(e); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for before, want := range map[string]int{"9000": 1, "3000": 0} {
+			if a := ask[ActivityAnswer](t, pp, "/activity", url.Values{"before": {before}}); len(a.Entries) != want {
+				t.Errorf("store %d, before %s: %v", i, before, a.Entries)
+			}
+		}
+		if a := ask[ActivityAnswer](t, pp, "/activity", url.Values{"agent": {"a.example.com"}}); len(a.Entries) != 2 {
+			t.Errorf("store %d: its own has %v", i, a.Entries)
+		}
+	}
+}
+
+// Without these indexes a year of runs would be read, and sorted, for each part.
+func TestListsHaveAnIndex(t *testing.T) {
+	st, err := OpenStore(filepath.Join(t.TempDir(), DBFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	after := place{at: 77, of: inRuns, agent: "a.example.com", run: "patch-1"}
+	for index, q := range map[string]RunQuery{"runs_over": {ByEnd: true, After: after}, "runs_started": {After: after}, "runs_latest": {Agent: "a.example.com", After: after}} {
+		at, where, args := q.where()
+		if plan := planOf(t, st, `SELECT agent, run FROM runs WHERE `+where+` ORDER BY `+at+` DESC, agent, run LIMIT 200`, args...); !strings.Contains(plan, index) {
+			t.Errorf("%+v: %s", q, plan)
+		}
+	}
+	if plan := planOf(t, st, `SELECT id, entry FROM activity WHERE (at, id) < (?, ?) ORDER BY at DESC, id DESC LIMIT ?`, 77, 5, 200); !strings.Contains(plan, "activity_at") || strings.Contains(plan, "TEMP B-TREE") {
+		t.Error(plan)
+	}
+}
+
+func planOf(t *testing.T, st *SQLStore, what string, args ...any) (plan string) {
+	t.Helper()
+	rows, err := st.db.Query("EXPLAIN QUERY PLAN "+what, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var a, b, c int
+		var s string
+		if err := rows.Scan(&a, &b, &c, &s); err != nil {
+			t.Fatal(err)
+		}
+		plan += s + "; "
+	}
+	return plan
 }
 
 // From the newest to the oldest, a list has each thing once, or says of whose it left out how many. There are many at the same time,

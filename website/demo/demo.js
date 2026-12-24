@@ -1258,17 +1258,23 @@ function placeOf(text) {
   if (!(at > 0) || (of && (of === "1" ? !/^[^/]*\/.+$/.test(id) : !/^-?\d+$/.test(id)))) throw no(400, "before is what an earlier answer said as more, or a time in Unix milliseconds");
   return !of ? [at - 1, -1] : [+at, +of, ...(of === "1" ? id.split("/") : [+id])];
 }
-// part is what comes after ?before= of things [place, what the answer has of it, whose], at most limit. Of one agent it has more than
-// ofOne only where there is room.
+// part is what comes after ?before= of things [place, what the answer has of it, whose], at most limit, and of one agent at most ofOne a day.
 function part(all, q, limit, ofOne) {
-  const after = q.get("before") && placeOf(q.get("before")), L = all.filter(([p]) => !after || orderOf(after, p) < 0).sort(([x], [y]) => orderOf(x, y)), n = {}, some = [], over = [], left = {};
+  const after = q.get("before") && placeOf(q.get("before")), L = all.filter(([p]) => !after || orderOf(after, p) < 0).sort(([x], [y]) => orderOf(x, y)), n = {}, some = [], left = {};
+  let over = [];
   for (const x of L) {
     if (some.length === limit) break;
-    (x[2] && (n[x[2]] = (n[x[2]] || 0) + 1) > ofOne ? over : some).push(x);
+    const day = `${x[2]} ${Math.floor(x[0][0] / DAY)}`;
+    if (x[2] && (n[day] = (n[day] || 0) + 1) > ofOne) {
+      over.push(x);
+      continue;
+    }
+    for (const [, , who] of over) left[who.split(" ")[0]] = (left[who.split(" ")[0]] || 0) + 1;
+    over = [];
+    some.push(x);
   }
-  const last = some.push(...over.splice(0, limit - some.length)) && some.sort(([x], [y]) => orderOf(x, y)).at(-1)[0];
-  for (const [p, , who] of over) if (orderOf(p, last) < 0) left[who.split(" ")[0]] = (left[who.split(" ")[0]] || 0) + 1;
-  const [at, of, ...id] = last || [];
+  some.push(...over.slice(0, limit - some.length)); // there is nothing behind them to hide
+  const last = some.at(-1)?.[0], [at, of, ...id] = last || [];
   return { list: some.map((x) => x[1]), more: last && orderOf(L.at(-1)[0], last) > 0 ? [at, of, id.join("/")].join(".") : undefined, left_out: Object.keys(left).length ? left : undefined };
 }
 // endedAs says whether something ended with one of ?result=.
@@ -1338,7 +1344,7 @@ function activity(q) {
   }).map(([p, e]) => [p, e.kind === "start" ? { ...e, kind: "connection" } : e, e.agent && e.kind === "connection" && e.agent + " connection"]);
   if (!kind || kind === "run") for (const r of (a ? a.runs : RUNS).filter(ended)) all.push([runPlace(r), { at: r.ended || r.started, kind: "run", text: r.text, by: r.by, agent: r.agent, run: r.run, result: r.result, summary: summary(r) }, r.agent + " run"]);
   if (!a && !q.get("result") && (!kind || kind === "person")) all.push(...CHANGES.map((c) => [[c.at, 2, c.revision], { at: c.at, kind: "person", by: c.by, reason: c.reason, text: c.what.join("; ") }]));
-  const { list, ...more } = part(all, q, 200, a ? 200 : 50);
+  const { list, ...more } = part(all, q, 200, a ? Infinity : 50);
   return { time_zone: zone, entries: list, ...more };
 }
 
@@ -1405,7 +1411,7 @@ const ANSWERS = {
   "/agents/{agent}/runs": (q, name) => {
     const n = {}, job = q.get("job"), each = Number(q.get("each")), runs = known(name).runs.filter((r) => !job || r.job === job);
     if (each && (q.has("before") || q.has("result"))) throw no(400, "each gives the latest runs of each job, so it goes with neither before nor result");
-    return each ? { runs: latest(runs).filter((r) => (n[r.job] = (n[r.job] || 0) + 1) <= each).map(full) } : runsIn(runs, q, 200, 200, full);
+    return each ? { runs: latest(runs).filter((r) => (n[r.job] = (n[r.job] || 0) + 1) <= each).map(full) } : runsIn(runs, q, 200, Infinity, full);
   },
   "/agents/{agent}/runs/{run}/facts": (q, name, run) => ({ facts: Object.entries(knownRun(name, run).facts).sort().map(([key, f]) => ({ key, ...f })) }),
   "/schedules": () => ({ revision: doc.revision, time_zone: zone, schedules: doc.schedules, warnings: warnings(doc.schedules).map((w) => `schedule ${w.of}: ${w.text}`),
