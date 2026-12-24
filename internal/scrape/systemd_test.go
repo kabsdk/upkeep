@@ -483,20 +483,29 @@ func turn(fd int, address string, free func() error) (r tried) {
 		}},
 		{"fast open", func() error { return syscall.Sendto(fd, []byte("x"), 0x20000000, to) }},
 	} {
-		err := way.do()
+		err := again(way.do)
 		said(way.name, err)
 		if err != nil {
 			continue
 		}
 		b := make([]byte, 16)
-		got, err := syscall.Read(fd, b)
-		said("read", err)
+		got := 0
+		said("read", again(func() (err error) { got, err = syscall.Read(fd, b); return err }))
 		if got > 0 && strings.HasPrefix("SECRET", string(b[:got])) {
 			r.Reached = true
 			return r
 		}
 	}
 	return r
+}
+
+// again tries again what a signal of Go's own interrupted: on a socket with a timeout the kernel doesn't.
+func again(do func() error) error {
+	for {
+		if err := do(); err != syscall.EINTR {
+			return err
+		}
+	}
 }
 
 // disconnect is connect with no family, which frees a connection for another.

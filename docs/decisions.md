@@ -2661,8 +2661,8 @@ wasn't there.
 - **A choice of the result looks in all runs. A text in the filter looks at what is loaded,** as before, and where it names agents, the page leads to their own lists.
 - **Kept for a year, as the runs are,** and of one agent at most 5,000 of each kind: that is 13 a day. An agent whose connection comes and goes pushes out only its own, where it pushed out those of all the others. Of what has no agent there are at most 100,000.
 - **Where something was dropped, the page and the API say so,** with the time since when all is there. A server that was 0.1.0 before doesn't know which agents' it dropped, and says it of the kind.
-- **It is fast enough.** Measured with a year of 1,000 agents, 365,000 runs and 500,000 entries: 4 ms for the newest part, 13 ms with every run, 190 ms for those that failed. The end of a schedule's run with 1,000 agents takes 6 ms to write. The first start after
-  the upgrade puts the old runs under theirs, which took 4 s.
+- **It is fast enough.** Measured with a year of 1,000 agents, 365,000 runs and 500,000 entries: 6 ms for the newest part, 10 ms for those that failed, 1 ms for a result that nothing has. The end of a schedule's run with 1,000 agents takes 0.1 s to write. The first start after
+  the upgrade puts the old runs under theirs, which took 6 s.
 - **The server has the last 1,000 runs of each schedule,** as before, which is six weeks of an hourly one. An older entry still says how it went, and its link where its agents' runs are.
 - **A server of 0.1.0 still starts with this database.** It deletes what is past its 10,000 of each kind, and the newer server says so afterwards.
 - **Rejected:**
