@@ -82,8 +82,8 @@ type Store interface {
 
 	// LoadSchedules reads the latest document of schedules, each schedule's state, and the runs that hadn't ended.
 	LoadSchedules() (Document, map[string]*schedState, []*SchedRun, error)
-	// SaveDocument keeps a new revision of the schedules, and the change that made it.
-	SaveDocument(d Document, c Change) error
+	// SaveDocument keeps a new revision of the schedules, the change that made it, and what that did to the schedules' states: all or nothing.
+	SaveDocument(d Document, c Change, states map[string]*schedState) error
 	// Changes are the changes of the schedules that stand after a place, the latest first, at most limit.
 	Changes(ctx context.Context, after place, limit int) ([]Change, error)
 	// SaveState keeps a schedule's pause, block and run count.

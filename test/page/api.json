@@ -166,7 +166,8 @@
      "paused?": {
       "at": "int",
       "by": "string",
-      "reason": "string"
+      "reason": "string",
+      "until?": "int"
      },
      "quarantined?": {
       "at": "int",
@@ -519,18 +520,33 @@
      },
      "last_start?": "int",
      "missed?": {
+      "by?": "string",
       "start": "int",
       "why": "string"
      },
      "name": "string",
      "next?": "int",
+     "once?": {
+      "at": "int",
+      "by": "string",
+      "reason": "string",
+      "start": "int"
+     },
+     "once_off?": "string",
      "paused?": {
       "at": "int",
       "by": "string",
-      "reason": "string"
+      "reason": "string",
+      "until?": "int"
      },
      "removed?": "bool",
-     "runs": "int"
+     "runs": "int",
+     "skipped?": {
+      "at": "int",
+      "by": "string",
+      "reason": "string",
+      "start": "int"
+     }
     }
    ],
    "time_zone": "string",
@@ -559,6 +575,7 @@
     {
      "agents": "int",
      "at": "int",
+     "by?": "string",
      "job": "string",
      "late?": "bool",
      "more_overlaps?": "int",
@@ -584,6 +601,11 @@
      "usually?": "int"
     }
    ],
+   "time_zone": "string"
+  },
+  "/schedules/{name}/first": {
+   "first?": "int",
+   "from": "int",
    "time_zone": "string"
   },
   "/schedules/{name}/now": {
@@ -629,6 +651,7 @@
        "state": "string"
       }
      ],
+     "asked?": "int",
      "by?": "string",
      "ended?": "int",
      "from?": "int",
@@ -680,6 +703,7 @@
       "state": "string"
      }
     ],
+    "asked?": "int",
     "by?": "string",
     "ended?": "int",
     "from?": "int",
@@ -755,6 +779,10 @@
    "time_zone": "string",
    "version": "string"
   },
+  "/time": {
+   "at": "int",
+   "time_zone": "string"
+  },
   "POST /schedules/check": {
    "at_most?": "int",
    "next?": [
@@ -819,10 +847,12 @@
   "GET /schedules": "viewer",
   "GET /schedules/changes": "viewer",
   "GET /schedules/coming": "viewer",
+  "GET /schedules/{name}/first": "viewer",
   "GET /schedules/{name}/now": "viewer",
   "GET /schedules/{name}/runs": "viewer",
   "GET /schedules/{name}/runs/{n}": "viewer",
   "GET /server": "viewer",
+  "GET /time": "viewer",
   "POST /agents/{agent}/jobs/{job}/run": "operator",
   "POST /agents/{agent}/pause": "operator",
   "POST /agents/{agent}/quarantine": "admin",
@@ -834,8 +864,11 @@
   "POST /schedules/{name}/resume": "operator",
   "POST /schedules/{name}/resume-anyway": "operator",
   "POST /schedules/{name}/run": "operator",
+  "POST /schedules/{name}/run/undo": "operator",
   "POST /schedules/{name}/runs/{n}/stop": "operator",
   "POST /schedules/{name}/runs/{n}/stop-waiting": "operator",
+  "POST /schedules/{name}/skip": "operator",
+  "POST /schedules/{name}/skip/undo": "operator",
   "POST /sign-in": "code",
   "POST /sign-in/code": "viewer",
   "POST /sign-out": "viewer",

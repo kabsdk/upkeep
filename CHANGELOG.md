@@ -77,6 +77,13 @@ Between the first step and the last, nothing alerts about a machine that is bloc
   `upkeepctl schedule now NAME` and `/schedules/{name}/now` say the same. Upgrade the agents too: one of 0.1.0 doesn't say when it takes a job again, nor why it gives no lease.
 - ***Coming up* below the schedules has what starts in the next seven days,** with how long it usually takes. It says where another schedule is in the way, on the same agents or for the lease of the same group, also one that is running now, and where
   the last agents may not get their turn before the window closes. `upkeepctl schedules coming` and `/schedules/coming` say the same.
+- **A pause can have an end,** of a schedule and of an agent. Without one, somebody still has to resume it, and the dialog suggests none. A start from before the end isn't made up.
+  Nor is a start in any pause said to be missed any more, as somebody meant it so.
+- **One start of a schedule can be skipped,** which can be undone until its time.
+- **A schedule can run once at a time that you choose,** as *Run now* would then. That is asked for with a reason and can be undone. It isn't made if somebody pauses the schedule over that time or its job fails after that, and a change of its job drops it.
+- All three are on a schedule's page, in *Coming up*, in `upkeepctl` as `schedule pause NAME --until TIME`, `schedule skip NAME` and `schedule run NAME --at TIME`, and in the API: `until` in `/pause`, `at` in `/run`,
+  `/skip`, `/skip/undo`, `/run/undo`, `/schedules/{name}/first` and `/time`. In `/schedules` and `/agents`, `next` is after such an end now, and past a skipped start. In `/agents` it can also be the run that somebody asked for, which `/schedules` has as `once`. The server of 0.1.0 refuses all of it, and doesn't start with a
+  database that has one of these: to go back to it, put a copy from before the upgrade back.
 - **A schedule can be duplicated:** the editor for a new one opens with all but the name.
 - **Agents are found by more of their facts:** `updates.pending>0`, also `>=`, `<`, `<=` and `!=`, `kernel.running=5.14*`, and `!updates.pending` for those that don't report it. What is found says which run
   reported it and how long ago, and *not reported since* if a later run of that job passed without it. `/facts` has that in `from`.
@@ -101,6 +108,8 @@ Between the first step and the last, nothing alerts about a machine that is bloc
   part of it still leads there. New are what to do when somebody has broken into the Upkeep server, step by step, and a table of the commands and their exit codes.
 - **The packages of a release are on GitHub,** and the guide says where.
 - **A commit gives the same packages wherever it is built,** also in a git worktree. There the programs differed in what Go notes of the commit. `version` says it, as before.
+- **A connection could wait for a place that was free:** with every place on the server taken, one that was given back at the very moment in which the next connection began to wait went unnoticed until
+  another was.
 
 ## 0.1.0, 2026-12-23
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"flag"
+	"maps"
 	"net/http"
 	"os"
 	"reflect"
@@ -38,6 +39,8 @@ var answers = map[string]any{
 	"/schedules/changes":                     ChangesAnswer{},
 	"/schedules/coming":                      ComingAnswer{},
 	"/schedules/{name}/now":                  NowAnswer{},
+	"/schedules/{name}/first":                FirstAnswer{},
+	"/time":                                  TimeAnswer{},
 	"/schedules/{name}/runs":                 SchedRunsAnswer{},
 	"/schedules/{name}/runs/{n}":             SchedRunAnswer{},
 	"POST /schedules/check":                  Trial{},
@@ -78,6 +81,9 @@ func shape(t *testing.T, of reflect.Type) any {
 			name, options, _ := strings.Cut(f.Tag.Get("json"), ",")
 			switch {
 			case name == "-" || !f.IsExported():
+				continue
+			case f.Anonymous && name == "": // its fields stand among the others
+				maps.Copy(fields, shape(t, f.Type).(map[string]any))
 				continue
 			case name == "":
 				t.Fatalf("%s.%s has no name for its JSON", of, f.Name)
@@ -149,9 +155,9 @@ func TestAnswersAreOfTheirTypes(t *testing.T) {
 	pp.srv.sched.doc.Schedules = []Schedule{{Name: "nightly", Job: "patch", Targets: []string{a}, At: "02:00"}}
 	pp.srv.store.Add(a, "patch-1", 1, []*upkeepv1.RunMsg{reported(11, "pre-check", "<pending=9"), reported(20, "patch", "pending=0")})
 	pp.srv.store.SaveRun(&SchedRun{Schedule: "nightly", N: 1, Started: 10, Ended: 30, Result: "succeeded", Settings: Schedule{Targets: []string{a}}, Agents: []Turn{{Agent: a, State: "succeeded", Run: "patch-1"}}})
-	pp.srv.store.SaveDocument(Document{Revision: 1}, Change{Revision: 1, At: 5, By: "kabs", What: []string{"added nightly"}})
+	pp.srv.store.SaveDocument(Document{Revision: 1}, Change{Revision: 1, At: 5, By: "kabs", What: []string{"added nightly"}}, nil)
 	pp.srv.configs[a] = &AgentConfig{Jobs: []JobInfo{{Name: "patch", Steps: []JobStep{{Name: "patch", Lease: true}}}}, BootTimeout: Duration(time.Minute)}
-	fill := strings.NewReplacer("{agent}", a, "{run}", "patch-1", "{name}", "nightly", "{n}", "1", "{job}", "patch", "{key}", "pending", "/find", "/find?q=pending")
+	fill := strings.NewReplacer("{agent}", a, "{run}", "patch-1", "{name}", "nightly", "{n}", "1", "{job}", "patch", "{key}", "pending", "/find", "/find?q=pending", "/first", "/first?from=2026-12-30+08:00", "/time", "/time?at=2026-12-30+08:00")
 	for path, of := range answers {
 		method, rest := methodOf(path)
 		for what, srv := range map[string]*people{"": pp, "of a new server": empty} {

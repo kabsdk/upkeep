@@ -21,7 +21,7 @@ import (
 func TestPausedAgentSkipped(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFleet()
-		f.held = map[string]Held{"a.example.com": {Paused: &Action{By: "kabs", Reason: "a disk"}}}
+		f.held = map[string]Held{"a.example.com": {Paused: &Pause{Action: Action{By: "kabs", Reason: "a disk"}}}}
 		w := newSched(t, f, NewMemoryStore())
 		w.put("kabs", Schedule{Name: "w", Job: "backup", Targets: []string{"a.example.com", "c.example.com", "d.example.com"}, At: "02:00"})
 		if n := w.s.nextRuns(); n["a.example.com"][0].Off != "agent paused" || n["a.example.com"][0].At != 0 || n["c.example.com"][0].At == 0 {
@@ -33,7 +33,7 @@ func TestPausedAgentSkipped(t *testing.T) {
 			t.Errorf("a: %s", r.Agents[0].Note)
 		}
 		f.mu.Lock()
-		f.held["d.example.com"] = Held{Paused: &Action{By: "eve"}, Quarantined: &Action{By: "alice"}}
+		f.held["d.example.com"] = Held{Paused: &Pause{Action: Action{By: "eve"}}, Quarantined: &Action{By: "alice"}}
 		f.mu.Unlock()
 		f.end(t, "c.example.com", "backup-1", "succeeded")
 		if r = w.expect("w", 1, "a skipped, c succeeded, d skipped"); r.Agents[2].Note != "it is quarantined, by alice" || w.s.nextRuns()["d.example.com"][0].Off != "agent quarantined" {

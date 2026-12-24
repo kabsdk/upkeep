@@ -1452,7 +1452,8 @@ what the spec left open.
   shown. On the night the clocks go forward, a time that the night doesn't have is taken
   after the gap, and a window that lies in it is missed, and says so.
 - **Run now** starts a run at once, outside the days and the window, and also while the
-  schedule is paused, as decision 23 has it for blocked: a person asks for it.
+  schedule is paused, as decision 23 has it for blocked: a person asks for it. Decision 74 has it at a
+  time of their own too.
 - **After the server restarts,** a run that went on is followed for the agents whose
   runs it had started, to their end, and they count. One that it was asking may have
   started the job, and is lost. The rest are skipped: the server doesn't know what
@@ -1988,7 +1989,8 @@ deletes schedules. The API decides on each, as it does for `upkeepctl`.
     skipped; if they don't, it isn't one. So a quarantine ends whatever a machine held up by what it said.
   - The agent is told that it is quarantined, and not by whom or why, as somebody else may have its key. Nothing that it
     says counts from that moment, also on a stream that it opened before.
-  - Both are kept in the database with who, when and why, and only a person ends them, also after a restart. An
+  - Both are kept in the database with who, when and why, and only a person ends them, also after a restart. (Changed by
+    [decision 74](#74-a-pause-may-have-an-end-and-a-person-can-skip-one-start-or-ask-for-one): a pause may have an end that a person gave it.) An
     agent that is taken out of the list and put back is still what it was.
   - **The start of a quarantine counts also when it can't be written down,** as on a full disk. Everything else that
     can't be written down doesn't count. An agent that somebody broke into can fill the disk, and quarantine is what one
@@ -2600,3 +2602,21 @@ wasn't there.
 - **The page compares, and not the server:** it has every agent's facts for the search anyway. Only numbers are more or less than another. Versions aren't compared: `9.10` counts as less than `9.9`.
 - **A fact over time is a list and no chart,** as a kernel's version is no number, and the number of updates once a day is no curve. Who wants one has Prometheus.
 - Nothing is started, skipped or decided by any of it (decisions 3 and 25).
+
+### 74. A pause may have an end, and a person can skip one start, or ask for one
+
+24 December 2026, the owner: yes to an end for pauses, to skipping one start, and to a run once at a time that somebody chooses. This changes decision 51, by which only a person ended a pause, and adds to *Run now* of decision 44.
+
+- **No end is suggested.** The dialog begins with none: an end that nobody chose would start a job on a machine that somebody still works on. It says which start is the first after the end that is chosen.
+- **A pause counts by the start and not by when the server looks.** A start before the end is never made up, also when the server was down at that time and the window is still open. Activity has the end, once, with the name of whoever chose it.
+- **Whether a pause is over goes by the clock at each look.** A clock that is ahead for a moment, as after a virtual machine's start, would otherwise end for good a pause that somebody still relies on. So one that goes back before the end has the pause again, and Activity says so.
+- **A quarantine has no end.** It is for a machine that somebody else may have, and that doesn't get better by waiting.
+- **Skipping names the start that is meant.** So of two people who press it at once one gets a 409, and no second start is lost. It is one start: for more, a pause with an end says it better than a list of skipped ones. It is that start by the server's clock, so it stays skipped when the server's zone changes.
+- **A start that somebody had it not make isn't a missed one,** in a pause as with a skip, and alerts nobody. One that the server couldn't make alerts, also when a pause has ended since.
+- **A run at a chosen time is somebody's *Run now*, later.** So it starts outside the days and the window, and while the schedule is paused or blocked, if that was so when they asked. Of a pause that came later they didn't know, nor of a failure, also on one more agent of a schedule that was blocked already, or once more on the same one. Somebody may rely on that, so it stops the run, and the schedule's page and Activity say so. A change of the schedule's job drops the run too: it was asked for another one. A change of its agents only warns. It isn't made up either. An agent's `remote_limit` holds as for any run. One for each schedule, and at most a year ahead.
+- **After a restore no schedule's pause has an end, and no such run is made** ([decision 53](#53-the-servers-database-is-copied-and-put-back-by-the-servers-own-program-and-the-ca-can-be-replaced)): nothing starts by itself until somebody has looked. An agent's pause keeps its end, as every schedule is paused then, and of the copy's and the replaced database's the longer one counts. A skip in either is kept, or the later one of two, on the night it was meant for also if the copy has other times for the schedule, and the restore names them, as somebody may have undone it since.
+- **One word takes back both,** *Undo*, on the page, in `upkeepctl` and in the API.
+- **Times are given as text, by the server's clock,** such as `2026-12-30 08:00`, as a schedule's are. The page asks the server which time that is. A time that a day has twice, as the clocks go back, is the second one, so nothing starts sooner than meant. One that a day doesn't have is refused.
+- **Rejected:**
+  - An alert for a pause without an end that is weeks old: a job that hasn't succeeded for 14 days already has one, also of a paused schedule, and decision 45 turned paused schedules down as a metric for that.
+  - A run at a chosen time of a job on one agent, without a schedule: a schedule says on which machines, in which order and what a failure stops.

@@ -26,13 +26,18 @@ import (
 //	GET  /api/v1/schedules/coming                    the starts of the next seven days, and which are likely to be in each other's way
 //	GET  /api/v1/schedules/changes                   who changed the schedules, when, why and what, the latest first
 //	GET  /api/v1/schedules/{name}/now                what a run would do if it started now, for each agent, and why
+//	GET  /api/v1/schedules/{name}/first?from=…       which time 2026-12-30 08:00 is, by the server's clock, and its first start from then on
 //	GET  /api/v1/schedules/{name}/runs               a schedule's runs, the latest first, with each agent's turn
 //	GET  /api/v1/schedules/{name}/runs/{n}           one of them, and beside it the agents' runs, with their steps
-//	POST /api/v1/schedules/{name}/run                start a run now: {"reason": "..."}
+//	POST /api/v1/schedules/{name}/run                start a run now: {"reason": "..."}, or once at a time that at names, by the
+//	                                                 server's clock: {"reason": "...", "at": "2026-12-30 23:00"}
+//	POST /api/v1/schedules/{name}/run/undo           don't start that one: {"reason": "...", "start": ...}
+//	POST /api/v1/schedules/{name}/skip               skip its next start, which start names, in Unix milliseconds
+//	POST /api/v1/schedules/{name}/skip/undo          make that one after all
 //	POST /api/v1/schedules/{name}/runs/{n}/stop      stop a run: the agents that run finish, and no other starts
 //	POST /api/v1/schedules/{name}/runs/{n}/stop-waiting
 //	                                                 of a run that is stopped: wait for those agents no more, each lost
-//	POST /api/v1/schedules/{name}/pause              pause it: {"reason": "..."}
+//	POST /api/v1/schedules/{name}/pause              pause it: {"reason": "..."}, and with until to a time by the server's clock
 //	POST /api/v1/schedules/{name}/resume             end its pause
 //	POST /api/v1/schedules/{name}/resume-anyway      end its block, without the job's success
 //	GET  /api/v1/agents/{agent}/config               what the agent last said of its config
@@ -53,9 +58,13 @@ func (s *Server) handleSchedules(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/schedules/coming", s.allow("viewer", s.apiComing))
 	mux.HandleFunc("GET /api/v1/schedules/changes", s.allow("viewer", s.apiChanges))
 	mux.HandleFunc("GET /api/v1/schedules/{name}/now", s.allow("viewer", s.apiNow))
+	mux.HandleFunc("GET /api/v1/schedules/{name}/first", s.allow("viewer", s.apiFirst))
 	mux.HandleFunc("GET /api/v1/schedules/{name}/runs", s.allow("viewer", s.apiSchedRuns))
 	mux.HandleFunc("GET /api/v1/schedules/{name}/runs/{n}", s.allow("viewer", s.apiSchedRun))
 	mux.HandleFunc("POST /api/v1/schedules/{name}/run", s.allow("operator", s.apiRunNow))
+	mux.HandleFunc("POST /api/v1/schedules/{name}/run/undo", s.allow("operator", s.apiStart(s.sched.unplan)))
+	mux.HandleFunc("POST /api/v1/schedules/{name}/skip", s.allow("operator", s.apiStart(s.sched.skip)))
+	mux.HandleFunc("POST /api/v1/schedules/{name}/skip/undo", s.allow("operator", s.apiStart(s.sched.unskip)))
 	mux.HandleFunc("POST /api/v1/schedules/{name}/runs/{n}/stop", s.allow("operator", s.apiStop(false)))
 	mux.HandleFunc("POST /api/v1/schedules/{name}/runs/{n}/stop-waiting", s.allow("operator", s.apiStop(true)))
 	mux.HandleFunc("POST /api/v1/schedules/{name}/pause", s.allow("operator", s.apiPause(true)))
@@ -84,14 +93,15 @@ func (s *Server) apiSchedules(w http.ResponseWriter, _ *http.Request, _ caller) 
 		Warnings: s.sched.warnings()})
 }
 
-// document reads a request's body, of at most apiDocument bytes, which is one JSON object of what into has.
-func document(r *http.Request, into any) error {
-	d := json.NewDecoder(io.LimitReader(r.Body, apiDocument))
+// oneObject reads a request's body, of at most most bytes, which is one JSON object of what into has, and nothing after it.
+func oneObject(body io.Reader, most int64, into any) error {
+	all := &io.LimitedReader{R: body, N: most + 1}
+	d := json.NewDecoder(all)
 	d.DisallowUnknownFields()
 	if err := d.Decode(into); err != nil {
 		return err
 	}
-	if d.Decode(&struct{}{}) != io.EOF {
+	if d.Decode(&struct{}{}) != io.EOF || all.N == 0 {
 		return errors.New("there is more after it")
 	}
 	return nil
@@ -129,7 +139,7 @@ func (s *Server) apiPutSchedules(w http.ResponseWriter, r *http.Request, who cal
 		Schedules scheduleList `json:"schedules"`
 		Reason    string       `json:"reason"`
 	}
-	if err := document(r, &body); err != nil {
+	if err := oneObject(r.Body, apiDocument, &body); err != nil {
 		fail(w, http.StatusBadRequest, fmt.Sprintf("the body isn't {\"revision\": N, \"schedules\": [...], \"reason\": \"...\"} of at most %d bytes: %v",
 			apiDocument, err))
 		return
@@ -173,7 +183,7 @@ func (s *Server) apiCheckSchedules(w http.ResponseWriter, r *http.Request, _ cal
 		Schedules scheduleList `json:"schedules"`
 		Name      string       `json:"name"`
 	}
-	err := document(r, &body)
+	err := oneObject(r.Body, apiDocument, &body)
 	if err == nil && body.Schedules == nil {
 		err = errors.New("it has no schedules, all of them: [] for none")
 	}
@@ -410,16 +420,83 @@ func schedFail(w http.ResponseWriter, name string, err error) {
 }
 
 func (s *Server) apiRunNow(w http.ResponseWriter, r *http.Request, who caller) {
-	why, ok := reason(w, r)
-	if !ok {
+	var body struct {
+		given
+		At clockText `json:"at"`
+	}
+	if !body.read(w, r, &body, `{"reason": "...", "at": "2026-12-30 23:00"}, where at may be left out`) {
 		return
 	}
-	run, err := s.sched.runNow(r.PathValue("name"), who.name, why)
+	if body.At != "" {
+		start, err := s.sched.ahead(string(body.At))
+		if err != nil {
+			fail(w, http.StatusBadRequest, "at: "+err.Error())
+			return
+		}
+		if err := s.sched.plan(r.PathValue("name"), start, who.name, body.Reason); err != nil {
+			schedFail(w, r.PathValue("name"), err)
+			return
+		}
+		reply(w, http.StatusAccepted, map[string]int64{"start": start})
+		return
+	}
+	run, err := s.sched.runNow(r.PathValue("name"), who.name, body.Reason)
 	if err != nil {
 		schedFail(w, r.PathValue("name"), err)
 		return
 	}
 	reply(w, http.StatusCreated, map[string]int64{"run": run.N})
+}
+
+// apiFirst is for whoever is about to pause a schedule until a time, or to ask for a run at one.
+func (s *Server) apiFirst(w http.ResponseWriter, r *http.Request, _ caller) {
+	from, err := s.sched.ahead(r.URL.Query().Get("from"))
+	if err != nil {
+		fail(w, http.StatusBadRequest, "from: "+err.Error())
+		return
+	}
+	first, err := s.sched.firstFrom(r.PathValue("name"), from)
+	if err != nil {
+		schedFail(w, r.PathValue("name"), err)
+		return
+	}
+	answer := FirstAnswer{TimeZone: s.zone, From: from}
+	if !first.IsZero() {
+		answer.First = first.UnixMilli()
+	}
+	reply(w, http.StatusOK, answer)
+}
+
+// apiTime is for whoever is about to give an agent's pause an end.
+func (s *Server) apiTime(w http.ResponseWriter, r *http.Request, _ caller) {
+	at, err := s.sched.ahead(r.URL.Query().Get("at"))
+	if err != nil {
+		fail(w, http.StatusBadRequest, "at: "+err.Error())
+		return
+	}
+	reply(w, http.StatusOK, TimeAnswer{TimeZone: s.zone, At: at})
+}
+
+// apiStart does something with one start of a schedule, which the request names: the page and its reader may be behind.
+func (s *Server) apiStart(do func(name string, start int64, by, reason string) error) handler {
+	return func(w http.ResponseWriter, r *http.Request, who caller) {
+		var body struct {
+			given
+			Start int64 `json:"start"`
+		}
+		if !body.read(w, r, &body, `{"reason": "...", "start": 1798160400000}`) {
+			return
+		}
+		if body.Start == 0 {
+			fail(w, http.StatusBadRequest, "start is needed: which start is meant, in Unix milliseconds, as GET /api/v1/schedules says it")
+			return
+		}
+		if err := do(r.PathValue("name"), body.Start, who.name, body.Reason); err != nil {
+			schedFail(w, r.PathValue("name"), err)
+			return
+		}
+		reply(w, http.StatusOK, map[string]int64{"start": body.Start})
+	}
 }
 
 // apiStop stops a schedule's run, or waits no more for the agents of one that is stopped. They are two requests, so that
@@ -446,11 +523,18 @@ func (s *Server) apiStop(forget bool) handler {
 
 func (s *Server) apiPause(pause bool) handler {
 	return func(w http.ResponseWriter, r *http.Request, who caller) {
-		why, ok := reason(w, r)
+		var why string
+		var until int64
+		var ok bool
+		if pause {
+			why, until, ok = s.reasonUntil(w, r)
+		} else {
+			why, ok = reason(w, r)
+		}
 		if !ok {
 			return
 		}
-		if err := s.sched.pause(r.PathValue("name"), pause, who.name, why); err != nil {
+		if err := s.sched.pause(r.PathValue("name"), pause, until, who.name, why); err != nil {
 			schedFail(w, r.PathValue("name"), err)
 			return
 		}

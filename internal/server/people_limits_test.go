@@ -376,7 +376,7 @@ func TestPauseThatCannotBeKept(t *testing.T) {
 		w.s.mu.Lock()
 		w.s.st = noState{db}
 		w.s.mu.Unlock()
-		said := w.s.pause(sc.Name, true, "kabs", "a freeze")
+		said := w.s.pause(sc.Name, true, 0, "kabs", "a freeze")
 		if st := w.status(sc.Name); said == nil || !strings.Contains(said.Error(), "so nothing changed: the disk is full") || st.Paused != nil {
 			t.Errorf("a pause on a full disk: %v, and the schedule has %+v", said, st.Paused)
 		}
@@ -473,7 +473,7 @@ func TestDocumentsMemory(t *testing.T) {
 		Schedules scheduleList `json:"schedules"`
 	}
 	req, _ := http.NewRequest("POST", "/", strings.NewReader(text))
-	if err := document(req, &body); err == nil || !strings.Contains(err.Error(), "more than 500 schedules") {
+	if err := oneObject(req.Body, apiDocument, &body); err == nil || !strings.Contains(err.Error(), "more than 500 schedules") {
 		t.Errorf("%d schedules, %v", len(body.Schedules), err)
 	}
 	if mb := cap(body.Schedules) * int(unsafe.Sizeof(Schedule{})) >> 20; mb > 1 {
@@ -482,7 +482,7 @@ func TestDocumentsMemory(t *testing.T) {
 	for text, want := range map[string]string{`{"schedules":[{"nme":"x"}]}`: `unknown field "nme"`, `{"schedules":{}}`: "aren't a list", `{"schedules":null}`: ""} {
 		body.Schedules = nil
 		req, _ := http.NewRequest("POST", "/", strings.NewReader(text))
-		if err := document(req, &body); (err == nil) != (want == "") || err != nil && !strings.Contains(err.Error(), want) || body.Schedules != nil && want == "" {
+		if err := oneObject(req.Body, apiDocument, &body); (err == nil) != (want == "") || err != nil && !strings.Contains(err.Error(), want) || body.Schedules != nil && want == "" {
 			t.Errorf("%s: %v, %v", text, body.Schedules, err)
 		}
 	}

@@ -88,6 +88,7 @@ func (p *places) Accept() (net.Conn, error) {
 			p.mu.Unlock()
 			p.waits()
 			p.mu.Lock()
+			continue // it was closed or a place was given back meanwhile, perhaps
 		}
 		p.room.Wait()
 	}

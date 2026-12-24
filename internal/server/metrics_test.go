@@ -24,7 +24,7 @@ func metricsServer(now func() time.Time, log *slog.Logger) *Server {
 		{Name: "backup", Job: "backup", Targets: []string{"lb01.example.com"}}, {Name: "ldap", Job: "patch"}}}
 	sch.states = map[string]*schedState{"lb-nightly": {Blocked: &Block{At: 1797584400500, Run: 4,
 		Failed: []Failure{{Agent: "lb01.example.com", Why: "patch-3 failed"}, {Agent: "lb02.example.com", Why: "lost"}}}},
-		"ldap": {Paused: &Action{}}}
+		"ldap": {Paused: &Pause{Action: Action{}}}}
 	return &Server{cfg: &Config{Name: "upkeep.example.com", Agents: []string{"lb01.example.com", "lb03.example.com"}}, log: log, now: now, sched: sch, metricsPoke: make(chan struct{}, 1),
 		cert: tls.Certificate{Leaf: &x509.Certificate{NotAfter: time.UnixMilli(1829124000000)}}}
 }

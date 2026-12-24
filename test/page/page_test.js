@@ -39,7 +39,7 @@ function page(fetch) {
     fetch, getComputedStyle: () => ({ paddingLeft: "0", paddingRight: "0" }), console, AbortController, Intl, URLSearchParams, TextEncoder, Error, localStorage: none, sessionStorage: none, scrollTo() {},
     AbortSignal: { timeout: (ms) => { limits.push(ms); const c = new AbortController(); setImmediate(() => c.abort(new DOMException("late", "TimeoutError"))); return c.signal; }, any: (L) => AbortSignal.any(L) } });
   const src = fs.readFileSync(__dirname + "/../../internal/server/page/page.js", "utf8").replace(/\nstart\(\);\s*$/, "\n");
-  vm.runInContext(src + "\nglobalThis.P = { SHAPES, saidOf, stepperH, saidIn, palNumber, PAL, palTry, typedIn, likes, config, some, whenNext, DO, matching, words, noneH, foundH, foundS, reportedH, factsIn, FACTS, nowCard, pastH, runDraw, pastScale, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, lastH, otherH, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, successH, nextH, colsOf, passes, tryAdd, nowH, host, twiceIn, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
+  vm.runInContext(src + "\nglobalThis.P = { outOf, waitsT, soonest, skipsOne, SHAPES, saidOf, stepperH, saidIn, palNumber, PAL, palTry, typedIn, likes, config, some, whenNext, DO, matching, words, noneH, foundH, foundS, reportedH, factsIn, FACTS, nowCard, pastH, runDraw, pastScale, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, lastH, otherH, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, successH, nextH, colsOf, passes, tryAdd, nowH, host, twiceIn, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
   return { ...ctx.P, ids, limits };
 }
 const a = { name: "a.example.com", status: "online", connected: true }, t = 1.7e12;
@@ -413,10 +413,22 @@ test("an agent has its whole name where another one has the same first label", (
 test("what asks for a reason names a schedule's run as every page does", () => {
   const P = page(), body = (what, ...of) => text([P.DO[what](...of).body]);
   withGroup(P, { st: { going: 6 }, next: { at: t, waits: 6 } });
-  assert.match(body("pause", "lb01.example.com"), /\nSchedule nightly #6 is waiting to run it, and will skip it\.$/);
+  assert.match(body("pause", "lb01.example.com"), /\nSchedule nightly #6 is waiting to run it, and skips it if its turn comes in the pause\.$/);
   assert.match(body("spause", "nightly"), /\nSchedule nightly #6 is running/);
   assert.match(body("sremove", "nightly"), /Schedule nightly #6 is running now\. What runs on an agent now finishes, and lb01 and lb02 don't start\.$/);
   assert.equal(P.DO.sstop("nightly", 6).title, "Stop schedule nightly #6?");
+});
+
+test("a pause that ends before a run skips nobody in it, and what is over or isn't made is no next start", () => {
+  const P = page(), soon = Date.now() + 60_000, past = Date.now() - 1, by = { by: "ann", reason: "x" };
+  const of = (a) => [P.outOf(a, soon), P.waitsT(a)];
+  assert.deepEqual(of({}), ["", "Waiting for its turn"]);
+  assert.deepEqual(of({ paused: by }), ["paused", "Will be skipped: it is paused"]);
+  assert.deepEqual([P.outOf({ paused: { ...by, until: soon } }, soon), P.outOf({ paused: { ...by, until: soon + 1 } }, soon)], ["", "paused"]);
+  assert.match(P.waitsT({ paused: { ...by, until: soon } }), /^Waiting for its turn, and skipped if that comes before \S+ \d\d:\d\d$/);
+  assert.deepEqual(of({ quarantined: by, paused: { ...by, until: past } }), ["quarantined", "Will be skipped: it is quarantined"]);
+  assert.deepEqual([P.soonest({ next: 5, once: { start: 3 } }), P.soonest({ next: 5, once: { start: 3 }, once_off: "paused" }), P.soonest({ once: { start: 3 } })], [3, 5, 3]);
+  assert.deepEqual([P.skipsOne({ skipped: { start: soon } }), P.skipsOne({ skipped: { start: past } }), P.skipsOne({})], [true, false, false]);
 });
 
 test("what a stop kept from starting is in the log when it was stopped, and after that", () => {

@@ -921,6 +921,22 @@ function long(text) {
   if (rest === "0") return 0;
   return parts.length && parts.map(([p]) => p).join("") === rest ? parts.reduce((n, [, x, unit]) => n + x * UNITS[unit], 0) * (sign === "-" ? -1 : 1) : NaN;
 }
+// The server's own zone. make ui-test gives another one in the page's address, as ?zone=NAME, since the page is wider when it
+// isn't the browser's. The schedules stay in UTC: only the times go by it that a person gives, and that a text has.
+let zone = new URLSearchParams(globalThis.location?.search).get("zone") || "UTC";
+try { new Intl.DateTimeFormat("en", { timeZone: zone }); } catch { zone = "UTC"; }
+const clockOf = new Intl.DateTimeFormat("sv-SE", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }), when = (t) => clockOf.format(t);
+// The time that a person means by a text such as 2026-12-30 08:00 (ahead in internal/server/scheduler.go).
+function meant(field, text) {
+  const asUTC = (x) => Date.parse(x.replace(" ", "T") + "Z"), t = /^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(text) ? asUTC(text) : NaN;
+  if (Number.isNaN(t) || new Date(t).toISOString().slice(0, 16).replace("T", " ") !== text) throw no(400, `${field}: ${cut(text)} isn't a time such as ${when(now() + DAY)}, by the server's clock, ${zone}`);
+  const time = Math.max(...[-DAY, DAY].map((near) => t - (asUTC(when(t + near)) - (t + near))).filter((x) => when(x) === text)); // the clocks may change on that day
+  if (time < 0) throw no(400, `${field}: the server's clock has no ${text}, as it goes forward then`);
+  if (time <= now()) throw no(400, `${field}: ${text} has passed, by the server's clock, ${zone}`);
+  if (time > now() + 365 * DAY) throw no(400, `${field}: ${text} is more than a year from now`);
+  return time;
+}
+
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/, NAME = /^[a-z][a-z0-9-]{0,62}$/, quoted = (s) => JSON.stringify(cut(s)), cut = (s) => (String(s).length > 64 ? String(s).slice(0, 64) + "..." : String(s));
 // What is wrong with a schedule (form in internal/server/schedule.go).
 function wrongWith(sc) {
@@ -965,19 +981,28 @@ function left(failed, was, sc) {
 }
 
 // save replaces the schedules, for whoever by names, and says what changed, or what is wrong with them.
+const otherTimes = (was, sc) => was.at !== sc.at || was.window !== sc.window || daysOf(was) !== daysOf(sc);
+// What a change does, also to a start that somebody had a schedule skip and that it doesn't have any more.
+const changed = (old, list) => [...changes(old, list), ...list.filter((sc) => { const was = old.find((s) => s.name === sc.name); return was && otherTimes(was, sc) && unskips(stateOf(sc.name), sc); })
+  .map((sc) => { const x = stateOf(sc.name).skipped; return `changed ${sc.name}: skips no start any more, as it has none on ${when(x.start)} now, which ${x.by} had it skip`; }),
+  ...old.filter((was) => stateOf(was.name).once).flatMap((was) => { const { start, by } = stateOf(was.name).once, sc = list.find((s) => s.name === was.name), text = `doesn't make the run on ${when(start)}, which ${by} had asked for`; return !sc ? [`removed ${was.name}: ${text}`] : sc.job !== was.job ? [`changed ${was.name}: ${text}, as its job is another one now`] : []; })];
 function save(by, reason, given) {
-  const { problems, list } = checked(given), old = doc.schedules, what = problems.length ? [] : changes(old, list);
+  const { problems, list } = checked(given), old = doc.schedules, what = problems.length ? [] : changed(old, list);
   if (!what.length) return { what, problems };
   doc = { revision: doc.revision + 1, schedules: list };
   CHANGES.unshift({ revision: doc.revision, at: now(), by, reason, what });
   for (const sc of list) {
     const was = old.find((s) => s.name === sc.name), st = stateOf(sc.name);
-    if (!was || was.at !== sc.at || was.window !== sc.window || daysOf(was) !== daysOf(sc)) st.next = nextStart(sc, now());
+    if (!was || otherTimes(was, sc)) {
+      st.next = nextStart(sc, now());
+      if (unskips(st, sc)) st.skipped = undefined;
+    }
+    if (was && was.job !== sc.job) st.once = undefined;
     const still = was && st.blocked && left(st.blocked.failed, was, sc).still;
     if (st.blocked) st.blocked = still ? { ...st.blocked, failed: still } : null;
   }
   for (const { name } of old.filter((s) => !list.some((sc) => sc.name === s.name))) { // its runs stay
-    Object.assign(stateOf(name), { next: undefined, paused: undefined, blocked: null, missed: undefined });
+    Object.assign(stateOf(name), { next: undefined, paused: undefined, blocked: null, missed: undefined, skipped: undefined, once: undefined });
     const g = GOING[name];
     if (g && !g.run.stopped) {
       g.run.stopped = { at: now(), by, reason: "the schedule was removed: " + reason };
@@ -1015,14 +1040,16 @@ function spans(turns, sc) {
 }
 // What a change would do, and more of the schedule called name (try in internal/server/scheduler.go).
 function trial(given, name) {
-  const { problems, list } = checked(given), sc = list.find((s) => s.name === name), was = doc.schedules.find((s) => s.name === name), { blocked } = STATES[name] || {}, next = [];
+  const { problems, list } = checked(given), sc = list.find((s) => s.name === name), was = doc.schedules.find((s) => s.name === name), st = STATES[name] || {}, { blocked, paused, skipped } = st, next = [];
   if (problems.length) return { what: [], problems, warnings: [] };
-  const what = changes(doc.schedules, list), all = warnings(list);
+  const what = changed(doc.schedules, list), all = warnings(list);
   if (!sc) return { what, warnings: name ? [] : all.map((w) => `schedule ${w.of}: ${w.text}`) };
-  while (next.length < 4) next.push(nextStart(sc, next.at(-1) || now()));
+  for (let t = nextStart(sc, now()); next.length < 4; t = nextStart(sc, t)) if (!(paused?.until && covers(paused, t)) && !skips(st, t)) next.push(t);
   const { usually, at_most, last } = takes(sc);
   return { what, schedule: sc, next, unblocks: (was && blocked && left(blocked.failed, was, sc).why) || undefined, usually: usually || undefined, at_most: at_most || undefined, warnings: [...all.filter((w) => w.of === name).map((w) => w.text),
-    ...agentsOf(sc).filter(held).map((a) => `${a.name} is ${held(a)}, and is skipped until somebody ends that`),
+    ...agentsOf(sc).filter(held).map((a) => `${a.name} is ${held(a)}, and is skipped until ${!a.quarantined && a.paused.until ? when(a.paused.until) : "somebody ends that"}`),
+    ...(unskips(st, sc) ? [`${skipped.by} had it skip the start on ${when(skipped.start)}, which it doesn't have any more, so it skips none`] : []),
+    ...(was && st.once && was.job !== sc.job ? [`${st.once.by} asked for a run on ${when(st.once.start)}, of the job as it was: that isn't made then`] : was && st.once && was.targets.join() !== sc.targets.join() ? [`${st.once.by} asked for a run on ${when(st.once.start)}: that runs on these agents then too`] : []),
     ...(sc.window && last >= open(sc) ? ["going by past runs, it can last longer than the window, and the last agents may not get their turn"] : [])] };
 }
 const held = (a) => (a.quarantined ? "quarantined, by " + a.quarantined.by : a.paused ? "paused, by " + a.paused.by : "");
@@ -1035,36 +1062,67 @@ function nextStart(sc, after) {
     if (t > after && (!sc.days || sc.days.includes(DAYS[new Date(day).getUTCDay()]))) return t;
   }
 }
-// The next start of any schedule: an older wait ends without one.
+// A pause is for the starts before its end, whenever they are looked at. A schedule may skip one start, and have one that a person asked for at
+// a time of their own, which a pause or a failure stops that came later: since has whether one did.
+const covers = (p, t) => !!p && (!p.until || t < p.until), skips = (st, t) => st.skipped?.start === t;
+const unskips = (st, sc) => st.skipped?.start > now() && nextStart(sc, st.skipped.start - 1) !== st.skipped.start;
+const stopsOnce = ({ once, since, blocked }) => (!once ? undefined : since.paused ? "paused" : since.failed && blocked ? "blocked" : undefined);
+// The first start from then on that isn't skipped, and the next one that it makes as things are now.
+const firstOf = (sc, from) => { const t = nextStart(sc, from - 1); return skips(stateOf(sc.name), t) ? nextStart(sc, t) : t; };
+const will = (sc) => { const st = stateOf(sc.name), { paused: p, next } = st; return p?.until && covers(p, next) ? firstOf(sc, p.until) : skips(st, next) ? nextStart(sc, next) : next; };
+
+// The next start of any schedule, or the next end of a pause: an older wait ends without one.
 function wait() {
-  const mine = ++plan;
-  if (doc.schedules.length) at(Math.min(...doc.schedules.map((sc) => stateOf(sc.name).next)), () => {
+  const mine = ++plan, all = [...doc.schedules.flatMap((sc) => { const { next, once, paused } = stateOf(sc.name); return [next, once?.start, paused?.until]; }), ...[...AGENTS.values()].map((a) => a.paused?.until)].filter(Boolean);
+  if (all.length) at(Math.min(...all), () => {
     if (mine !== plan || server.away) return;
     due();
     wait();
   });
 }
-// due starts the schedules whose time has come.
+// due starts the schedules whose time has come, once the pauses that end then have ended.
 function due() {
+  const LATE = "the server was down or busy then, or its clock was set forward", didnt = (sc, start, text) => note({ at: start, kind: "alert", schedule: sc.name, text });
+  const ends = (x, text, of) => {
+    if (!(x.paused?.until <= now())) return;
+    const { until, by, reason } = x.paused;
+    x.paused = undefined;
+    note({ at: until, kind: "person", text, by, reason, ...of });
+  };
+  for (const a of AGENTS.values()) ends(a, "had paused the agent until now", { agent: a.name });
   for (const sc of doc.schedules) {
-    const st = stateOf(sc.name), start = st.next, late = now() - start >= (sc.window ? open(sc) : MIN + 1);
-    if (start > now()) continue;
-    st.next = nextStart(sc, now());
-    const off = st.paused ? "it is paused" : st.blocked ? "it is blocked" : late ? "the server was down or busy then, or its clock was set forward" : GOING[sc.name] ? `its run #${GOING[sc.name].run.n} still goes on` : "";
-    if (!off) begin(sc, start);
-    else st.missed = { start, why: off };
-    if (off && !st.paused && !st.blocked) note({ at: start, kind: "alert", schedule: sc.name, text: `didn't start: ${off}` });
+    const st = stateOf(sc.name), start = st.next, going = GOING[sc.name]?.run.n;
+    if (start <= now()) {
+      const late = now() - start >= (sc.window ? open(sc) : MIN + 1), off = st.blocked ? "it is blocked" : late ? LATE : going ? `its run #${going} still goes on` : "";
+      st.next = nextStart(sc, now());
+      if (covers(st.paused, start) || skips(st, start)) ; // as a person said
+      else if (!off) begin(sc, start);
+      else {
+        st.missed = { start, why: off };
+        if (!st.blocked) didnt(sc, start, `didn't start: ${off}`);
+      }
+    }
+    ends(st, "had paused the schedule until now", { schedule: sc.name });
+    if (!(st.once?.start <= now())) continue;
+    const { once } = st, why = stopsOnce(st), on = GOING[sc.name]?.run.n;
+    const off = why ? `the schedule was ${why} after ${once.by} had asked for it` : now() - once.start > MIN ? LATE : on ? `its run #${on} still went on` : "";
+    st.once = undefined;
+    if (!off) begin(sc, undefined, once.by, once.reason, once.at);
+    else {
+      st.missed = { start: once.start, why: off, by: once.by };
+      didnt(sc, once.start, `didn't make the run that ${once.by} had asked for: ${off}`);
+    }
   }
 }
 
-// begin starts a run, for its start at from, or by hand.
-function begin(sc, from, by, reason) {
+// begin starts a run, for its start at from, or by hand: at once, or as somebody asked for it then.
+function begin(sc, from, by, reason, asked) {
   const st = stateOf(sc.name);
-  const run = { schedule: sc.name, n: ++st.runs, started: now(), by, reason, from, until: from && sc.window && from + open(sc), settings: sc, notes: empty(sc).length ? empty(sc) : undefined,
+  const run = { schedule: sc.name, n: ++st.runs, started: now(), by, reason, asked, from, until: from && sc.window && from + open(sc), settings: sc, notes: empty(sc).length ? empty(sc) : undefined,
     agents: agentsOf(sc).map((a) => ({ agent: a.name, group: called(a.group)?.name, state: "waiting" })) };
   st.last_start = now();
   (SCHED_RUNS[sc.name] ??= []).unshift(run);
-  if (by) note({ kind: "person", text: "ran the schedule now", by, reason, schedule: sc.name, n: run.n });
+  if (by) note({ kind: "person", text: asked ? "had asked for this run at this time" : "ran the schedule now", by, reason, schedule: sc.name, n: run.n });
   drive((GOING[sc.name] = { run, halt: "", active: new Map(), places: Array(sc.at_once).fill(0), groups: {} })); // active: a turn → its place; and from when each place and group is free
   if (run.until) at(run.until, () => drive(GOING[sc.name]));
   return run;
@@ -1090,7 +1148,7 @@ function drive(g) {
     at(t + between(0.1, 0.6) * 1000, () => {
       if (turn.state !== "asking" || server.away) return;
       if (!a.connected) return ends(g, turn, "skipped", GONE);
-      const got = ask(a, sc.job, `schedule ${run.schedule}${run.by ? ", run now by " + run.by : ""}`);
+      const got = ask(a, sc.job, `schedule ${run.schedule}${run.by ? (run.asked ? ", asked for by " : ", run now by ") + run.by : ""}`);
       if (got.refused) return ends(g, turn, "refused", got.refused);
       Object.assign(turn, { state: "running", run: got.run.run, born: got.run.started });
       got.run.ends.push((as) => ends(g, turn, as));
@@ -1143,6 +1201,7 @@ function finish({ run }) {
 function block(run, failure) {
   const st = stateOf(run.schedule);
   if (doc.schedules.find((sc) => sc.name === run.schedule)?.job !== run.settings.job) return; // removed, or another one now
+  if (st.once) st.since.failed = true;
   if (!st.blocked) {
     st.blocked = { at: now(), run: run.n, failed: [] };
     note({ kind: "alert", text: "blocked: " + failure.why, agent: failure.agent, run: failure.run, schedule: run.schedule, n: run.n });
@@ -1158,9 +1217,13 @@ function succeeded(r) {
   }
 }
 
-function pause(name, by, reason) {
-  stateOf(name).paused = { at: now(), by, reason };
-  note({ kind: "person", text: "paused the schedule", by, reason, schedule: name });
+const untilT = (until) => (until ? " until " + when(until) : "");
+function pause(name, by, reason, until) {
+  const st = stateOf(name);
+  st.paused = { at: now(), by, reason, until };
+  if (st.once) st.since.paused = covers(st.paused, st.once.start);
+  note({ kind: "person", text: "paused the schedule" + untilT(until), by, reason, schedule: name });
+  wait();
 }
 const failedOn = (st) => st.blocked.failed.map((f) => f.agent).join(", ");
 function resumeAnyway(name, by, reason) {
@@ -1219,7 +1282,7 @@ ago(3, "16:30", () => runNow("home01", "reboot", "bob", "its integrations hang")
 ago(2, "02:59", () => wrong("ceph02", { heals: 380 }, 5));
 ago(2, "12:00", () => runNow("ldap01", "find-updates", "bob", "is the openssl fix out?"));
 ago(2, "16:18", () => runNow("media01", "patch", "alice", "openssl security fix"));
-ago(1, "15:12", () => pause("storage", "alice", "new disks in ceph02 this week"));
+ago(1, "15:12", () => pause("storage", "alice", "new disks in ceph02 this week", clockAt(today + 6 * DAY, "08:00")));
 function away(a, minutes) { // its network is gone
   a.cut = true;
   drops(a, "disconnected");
@@ -1342,16 +1405,17 @@ function coming() {
   };
   const goes = Object.values(GOING).map(({ run }) => ({ schedule: run.schedule, at: run.started, run: run.n, job: run.settings.job, on: run.agents.filter((t) => !t.ended).map((t) => AGENTS.get(t.agent)), usually: takes(run.settings).usually || 0 }));
   for (const sc of doc.schedules) {
-    const st = stateOf(sc.name), { usually, at_most, last } = takes(sc), agents = (on[sc.name] = agentsOf(sc)), off = st.paused ? "paused" : st.blocked ? "blocked" : undefined;
+    const st = stateOf(sc.name), { usually, at_most, last } = takes(sc), agents = (on[sc.name] = agentsOf(sc)), { once } = st;
     for (let t = nextStart(sc, (st.next || now() + 1) - 1); t < now() + 7 * DAY; t = nextStart(sc, t)) {
-      all.push({ schedule: sc.name, job: sc.job, at: t, until: sc.window && t + open(sc), agents: agents.length, usually: usually || undefined, off, ...(sc.window && last >= open(sc) ? { late: true, most: at_most } : {}) });
+      all.push({ schedule: sc.name, job: sc.job, at: t, until: sc.window && t + open(sc), agents: agents.length, usually: usually || undefined, off: covers(st.paused, t) ? "paused" : st.blocked ? "blocked" : skips(st, t) ? "skipped" : undefined, ...(sc.window && last >= open(sc) ? { late: true, most: at_most } : {}) });
     }
+    if (once?.start < now() + 7 * DAY) all.push({ schedule: sc.name, job: sc.job, at: once.start, agents: agents.length, usually: usually || undefined, off: stopsOnce(st), by: once.by }); // of two at the same time its own is made
   }
   all.sort((a, b) => a.at - b.at);
   all.forEach((c, i) => {
     if (c.off) return;
-    const with_ = (x) => { const o = x.run && x.schedule === c.schedule ? {} : both(x.on || on[x.schedule], x.job, on[c.schedule], c.job); return o ? [{ schedule: x.schedule, at: x.at, run: x.run, ...o }] : []; };
-    const L = [...goes.filter((g) => c.at < g.at + g.usually), ...all.slice(0, i).filter((was) => was.schedule !== c.schedule && !was.off && (was.at === c.at || was.at + (was.usually || 0) > c.at))].flatMap(with_);
+    const with_ = (x) => { const o = x.schedule === c.schedule ? {} : both(x.on || on[x.schedule], x.job, on[c.schedule], c.job); return o ? [{ schedule: x.schedule, at: x.at, run: x.run, ...o }] : []; };
+    const L = [...goes.filter((g) => c.at < g.at + g.usually), ...all.slice(0, i).filter((was) => !was.off && (was.at === c.at || was.at + (was.usually || 0) > c.at))].flatMap(with_);
     [c.overlaps, c.more_overlaps] = few(L);
   });
   return { time_zone: zone, days: 7, starts: all };
@@ -1381,11 +1445,13 @@ const argvs = (list) => list.map((c) => c.join(" "));
 function nextOf(a) {
   const next = [], lease = (job) => a.jobs[job]?.some((s) => s.lease) || undefined;
   for (const sc of doc.schedules) {
-    const st = stateOf(sc.name), run = GOING[sc.name]?.run, waits = !held(a) && run?.agents.some((t) => t.agent === a.name && t.state === "waiting") ? run.n : undefined;
+    const st = stateOf(sc.name), run = GOING[sc.name]?.run, waits = !(a.quarantined || (a.paused && !a.paused.until)) && run?.agents.some((t) => t.agent === a.name && t.state === "waiting") ? run.n : undefined;
     const mine = agentsOf(sc).includes(a), other = waits && (!mine || run.settings.job !== sc.job); // it keeps the job and the agents that it began with
-    const off = a.quarantined ? "agent quarantined" : a.paused ? "agent paused" : st.blocked ? "blocked" : st.paused ? "paused" : undefined;
+    const p = a.paused, is = a.quarantined ? "quarantined" : p && !p.until ? "paused" : "", own = is ? "agent " + is : st.blocked ? "blocked" : st.paused && !st.paused.until ? "paused" : undefined;
+    const start = own ? Infinity : covers(p, will(sc)) ? firstOf(sc, p.until) : will(sc), once = st.once && !is && !stopsOnce(st) && !covers(p, st.once.start) ? st.once.start : Infinity;
+    const next1 = Math.min(start, once), off = next1 < Infinity ? undefined : own;
     if (other) next.push({ schedule: sc.name, job: run.settings.job, lease: lease(run.settings.job), waits });
-    if (mine) next.push({ schedule: sc.name, job: sc.job, lease: lease(sc.job), at: off ? undefined : st.next, off, waits: other ? undefined : waits });
+    if (mine) next.push({ schedule: sc.name, job: sc.job, lease: lease(sc.job), at: off ? undefined : next1, off, waits: other ? undefined : waits });
   }
   const rank = (n) => (n.waits ? 0 : n.at || Infinity);
   return next.length ? next.sort((x, y) => (rank(x) === rank(y) ? 0 : rank(x) - rank(y))) : undefined;
@@ -1451,14 +1517,9 @@ function schedRuns(name) {
 const notPassed = (run) => { const L = run.agents.filter((t) => !PASSED.includes(t.state)).map(({ agent, state }) => ({ agent, state })); return L.length ? L : undefined; };
 function status({ name }) {
   const st = stateOf(name), last = SCHED_RUNS[name]?.find((r) => r.ended);
-  return { name, paused: st.paused, blocked: st.blocked || undefined, missed: st.missed, next: st.next, going: GOING[name]?.run.n, going_since: GOING[name]?.run.started, runs: st.runs, last_start: st.last_start,
+  return { name, paused: st.paused, blocked: st.blocked || undefined, missed: st.missed, next: will(doc.schedules.find((sc) => sc.name === name)), skipped: st.skipped?.start > now() ? st.skipped : undefined, once: st.once, once_off: stopsOnce(st), going: GOING[name]?.run.n, going_since: GOING[name]?.run.started, runs: st.runs, last_start: st.last_start,
     last: last && { n: last.n, ended: last.ended, result: last.result, summary: last.summary, not_passed: notPassed(last) } };
 }
-
-// The server's own zone. make ui-test gives another one in the page's address, as ?zone=NAME, since the page is wider when it
-// isn't the browser's. Only the name changes: the schedules stay in UTC.
-let zone = new URLSearchParams(globalThis.location?.search).get("zone") || "UTC";
-try { new Intl.DateTimeFormat("en", { timeZone: zone }); } catch { zone = "UTC"; }
 
 const YOU = "visitor", person = { role: "operator" }, ROLES = { viewer: 0, operator: 1, admin: 2 };
 
@@ -1520,6 +1581,8 @@ const ANSWERS = {
     const sc = schedule(name), agents = agentsOf(sc).map((a) => ({ agent: a.name, group: called(a.group)?.name, ...turnNow(a, sc.job) })), notes = empty(sc);
     return { time_zone: zone, at: now(), job: sc.job, at_once: sc.at_once, runs: agents.filter((t) => t.turn === "runs").length, going: GOING[name]?.run.n, off: ((st) => (st.paused ? "paused" : st.blocked ? "blocked" : undefined))(stateOf(name)), outside: outside(sc), days: sc.days, window: sc.window, notes: notes.length ? notes : undefined, agents };
   },
+  "/time": (q) => ({ time_zone: zone, at: meant("at", q.get("at") || "") }),
+  "/schedules/{name}/first": (q, name) => { const from = meant("from", q.get("from") || ""); return { time_zone: zone, from, first: firstOf(schedule(name), from) }; },
   "/schedules/{name}/runs": (q, name) => {
     const before = q.get("before");
     if (before && !/^[1-9]\d{0,17}$/.test(before)) throw no(400, "before is the number of a run of the schedule, such as 55");
@@ -1534,7 +1597,7 @@ const ANSWERS = {
   },
 };
 // What the server does for each change: who may, at least, and what it answers, with the body, and then what is in the path.
-const conflict = (text) => no(409, text), when = (t) => new Date(t).toISOString().slice(0, 16).replace("T", " ");
+const conflict = (text) => no(409, text);
 const unreached = (a) => no(503, a.quarantined ? `${a.name} is quarantined, by ${a.quarantined.by} on ${when(a.quarantined.at)}: ${a.quarantined.reason}. The server refuses it until an admin ends that` : `${a.name} isn't connected to the Upkeep server`);
 function reasonOf(body) {
   const why = (body.reason || "").replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
@@ -1551,16 +1614,32 @@ function schedule(name) {
   if (!sc) throw no(404, `there is no schedule ${name}`);
   return sc;
 }
-const already = (word, x) => conflict(`${x.by} ${word} it already, on ${when(x.at)}: ${x.reason}`);
+const already = (word, x) => conflict(`${x.by} ${word} it already, on ${when(x.at)}${untilT(x.until)}: ${x.reason}${word === "paused" ? "; resume it first to change that" : ""}`);
+// A time that is there and empty isn't one that was left out.
+const timeOf = (body, field, like) => {
+  if (field in body && !body[field]) throw no(400, `the body isn't {"reason": "...", "${field}": "${like}"}, where ${field} may be left out: a time in it is empty: leave it out if you mean none`);
+  return body[field] ? meant(field, body[field]) : undefined;
+};
+const untilOf = (body) => timeOf(body, "until", "2026-12-30 08:00");
 // hold pauses an agent or quarantines it, or ends that.
 const hold = (word, begin, text) => (body, name) => {
-  const a = known(name), reason = reasonOf(body);
+  const a = known(name), reason = reasonOf(body), until = begin && word === "paused" ? untilOf(body) : undefined;
   if (begin && a[word]) throw already(word, a[word]);
   if (!begin && !a[word]) throw conflict(`it isn't ${word}`);
-  a[word] = begin ? { at: now(), by: YOU, reason } : undefined;
-  note({ kind: "person", text, by: YOU, reason, agent: name });
+  a[word] = begin ? { at: now(), by: YOU, reason, until } : undefined;
+  note({ kind: "person", text: text + untilT(until), by: YOU, reason, agent: name });
+  wait();
   if (word === "quarantined") begin ? drops(a, "disconnected: quarantined") : tries(a);
   return { [word]: begin };
+};
+// withStart is a change to one start of a schedule, which the request names. what does it, and gives the entry's text.
+const withStart = (what) => (body, name) => {
+  const reason = reasonOf(body), { start } = body;
+  if (!start) throw no(400, "start is needed: which start is meant, in Unix milliseconds, as GET /api/v1/schedules says it");
+  const text = what(schedule(name), stateOf(name), start, { at: now(), by: YOU, reason });
+  note({ kind: "person", text, by: YOU, reason, schedule: name });
+  wait();
+  return { start };
 };
 const DOES = {
   "POST /agents/{agent}/jobs/{job}/run": ["operator", (body, name, job) => {
@@ -1585,15 +1664,16 @@ const DOES = {
   "POST /agents/{agent}/quarantine": ["admin", hold("quarantined", true, "quarantined the agent")],
   "POST /agents/{agent}/quarantine/end": ["admin", hold("quarantined", false, "ended the agent's quarantine")],
   "POST /schedules/{name}/pause": ["operator", (body, name) => {
-    const reason = reasonOf(body), st = stateOf(schedule(name).name);
+    const reason = reasonOf(body), until = untilOf(body), st = stateOf(schedule(name).name);
     if (st.paused) throw already("paused", st.paused);
-    pause(name, YOU, reason);
+    pause(name, YOU, reason, until);
     return { paused: true };
   }],
   "POST /schedules/{name}/resume": ["operator", (body, name) => {
     const reason = reasonOf(body), st = stateOf(schedule(name).name);
     if (!st.paused) throw conflict(st.blocked ? `it isn't paused; it is blocked by the failure on ${failedOn(st)}, which resume --anyway ends` : "it isn't paused");
     st.paused = undefined;
+    if (st.once) st.since.paused = false;
     note({ kind: "person", text: "resumed the schedule", by: YOU, reason, schedule: name });
     return { paused: false };
   }],
@@ -1604,10 +1684,39 @@ const DOES = {
     return { blocked: false };
   }],
   "POST /schedules/{name}/run": ["operator", (body, name) => {
-    const reason = reasonOf(body), sc = schedule(name);
+    const reason = reasonOf(body), start = timeOf(body, "at", "2026-12-30 23:00"), sc = schedule(name), st = stateOf(name), said = { by: YOU, reason, schedule: name };
+    if (start) {
+      if (st.once) throw conflict(`${st.once.by} asked for a run of it on ${when(st.once.start)} already: ${st.once.reason}. It takes one at a time; undo that first`);
+      st.once = { at: now(), by: YOU, reason, start };
+      st.since = { paused: false, failed: false };
+      note({ kind: "person", text: "asked for a run of the schedule on " + when(start), ...said });
+      wait();
+      return [202, { start }];
+    }
     if (GOING[name]) throw conflict(`its run #${GOING[name].run.n} still goes on`);
     return [201, { run: begin(sc, undefined, YOU, reason).n }];
   }],
+  "POST /schedules/{name}/run/undo": ["operator", withStart((sc, st, start) => {
+    if (st.once?.start !== start) throw conflict(`nobody asked for a run of it on ${when(start)}, or somebody undid that`);
+    st.once = undefined;
+    return "undid the schedule's run on " + when(start);
+  })],
+  "POST /schedules/{name}/skip": ["operator", withStart((sc, st, start, by) => {
+    const { skipped: x } = st, next = will(sc);
+    if (start <= now()) throw conflict(when(start) + " has passed");
+    if (x?.start > now()) throw conflict(`${x.by} had it skip its start on ${when(x.start)} already: ${x.reason}. It skips one at a time; for more, pause it until a time`);
+    if (st.paused && !st.paused.until) throw conflict("it is paused, so it starts nothing by itself");
+    if (st.blocked) throw conflict("it is blocked, so it starts nothing by itself");
+    if (next !== start) throw conflict(`its next start is on ${when(next)}, and not on ${when(start)}`);
+    st.skipped = { ...by, start };
+    return "had the schedule skip its start on " + when(start);
+  })],
+  "POST /schedules/{name}/skip/undo": ["operator", withStart((sc, st, start) => {
+    if (start <= now()) throw conflict(when(start) + " has passed");
+    if (st.skipped?.start !== start) throw conflict("it doesn't skip its start on " + when(start));
+    st.skipped = undefined;
+    return "undid the skip of the schedule's start on " + when(start);
+  })],
   "POST /schedules/{name}/runs/{n}/stop": ["operator", (body, name, n) => {
     const reason = reasonOf(body), g = going(name, n), { run } = g;
     if (run.stopped) throw conflict(`${run.stopped.by} stopped it already, on ${when(run.stopped.at)}, and the agents that run finish. To count those as lost now, stop waiting for them`);

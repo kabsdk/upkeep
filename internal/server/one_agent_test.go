@@ -119,6 +119,47 @@ func TestPlacesGivenBackOnce(t *testing.T) {
 	}
 }
 
+// A place that is given back, or a close, just before Accept begins to wait isn't missed.
+func TestPlaceGivenBackBeforeTheWait(t *testing.T) {
+	for name, meanwhile := range map[string]func(p *places, first net.Conn){
+		"given back": func(_ *places, first net.Conn) { first.Close() },
+		"closed":     func(p *places, _ net.Conn) { p.Close() },
+	} {
+		inner, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var p *places
+		var first net.Conn
+		p = newPlaces(inner, 1, func(string) {}, func() { meanwhile(p, first) })
+		for range 2 {
+			c, err := net.Dial("tcp", inner.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+		}
+		if first, err = p.Accept(); err != nil {
+			t.Fatal(err)
+		}
+		first.(*placed).shown("somebody")
+		over := make(chan error, 1)
+		go func() {
+			_, err := p.Accept()
+			over <- err
+		}()
+		select {
+		case err := <-over:
+			if errors.Is(err, net.ErrClosed) != (name == "closed") {
+				t.Errorf("%s: %v", name, err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Errorf("%s: Accept still waits", name)
+		}
+		p.Close()
+	}
+}
+
 // manyRuns gives an agent n runs of patch, each started and ended.
 func manyRuns(t *testing.T, st Store, agent string, at int64, n int) {
 	t.Helper()
@@ -481,7 +522,7 @@ func TestQuarantineOnAFullDisk(t *testing.T) {
 		h.Quarantined = &Action{At: 7, By: "kabs", Reason: "somebody broke into it"}
 		return nil
 	}
-	pause := func(h *Held) error { h.Paused = &Action{At: 1, By: "kabs", Reason: "x"}; return nil }
+	pause := func(h *Held) error { h.Paused = &Pause{Action: Action{At: 1, By: "kabs", Reason: "x"}}; return nil }
 	if err := w.srv.hold("a.example.com", pause); err == nil || w.srv.heldOf("a.example.com").Paused != nil {
 		t.Errorf("a pause that can't be written down: %v", err)
 	}
