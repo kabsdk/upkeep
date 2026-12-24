@@ -47,8 +47,8 @@ Between the first step and the last, nothing alerts about a machine that is bloc
   a tab *Activity,* with the runs of all its jobs, what people did, and its connection. With more than 40 agents, a schedule and its runs can show only those that didn't pass.
 - **A group's past runs and its lease's log** aren't cut short any more by another job that runs often, and say since when they are complete.
 - **The order of the agents' list is in the address,** and signing in leads back to the page with its choices. The list is by name again when you come to it by the menu.
-- **`upkeepctl runs AGENT`** has `--job`, `--result` and `--before`, and `schedule runs` and `schedules changes` have `--before`. When there is more, they say on stderr how to get it. With a server
-  that is too old for these, they fail and say so.
+- **`upkeepctl runs AGENT`** has `--job`, `--result` and `--before`, and `schedule runs` and `schedules changes` have `--before`. On stderr they say how to get more if there is more, and
+  that there is nothing of what you asked for. With a server that is too old for these, they fail and say so.
 - **The API's lists go on:** when there is more, `/runs`, `/activity`, `/agents/A/runs`, `/schedules/changes` and `/schedules/S/runs` say `more`, to send as `?before=`. `?result=` gives only what
   ended so, and `?number=55` the runs with that number. `/activity` and `/runs` have at most 50 and 150 of one agent's runs in 24 hours now, where they had at most that in all, and
   say in `left_out` how many more there are. `/agents/A/runs/R` gives one run, with the runs of its job before and after it.

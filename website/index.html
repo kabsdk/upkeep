@@ -859,7 +859,8 @@ exit "$rc"</code></pre>
     <p>The page shows the agents, their jobs, facts and config, each run's output, live, the groups, the schedules
       and what happened, with a search from everywhere (<code>/</code>), also in the output of old runs. Each agent's
       config file is there as it is on the machine, for everybody who can <a href="#sign-in">sign in</a>, so put no secret in it.</p>
-    <p><b>Older</b> at the end of a list gets what came before. An agent's <b>Activity</b> has what all of its jobs did, in one list. What you
+    <p><b>Older</b> at the end of a list gets what came before. An agent's <b>Activity</b> has what all of its jobs did, in one list, but no turn that a
+      schedule skipped: that is on the schedule's page. What you
       choose above a list is in the address, so a bookmark opens the same list again.</p>
   </div>
 
@@ -978,6 +979,14 @@ revision 8:
 On https://upkeep.example.com choose Command line, and type the code that it shows: 7K2M-0QXR-V9TD
 Signed in as ann, operator, until 2027-01-14 22:10 or until you sign out of the page.
 $ upkeepctl run ldap01.infra.example.com patch --reason "new kernel"</code></pre>
+    <p>A list has the latest. Its last line, on stderr, says how to get what came before:</p>
+<pre><code>$ upkeepctl runs ldap01.infra.example.com --job patch --result failed,blocked
+…
+patch-31                 2026-12-02 02:00:04  failed
+there are older ones: --before 1796176804000.1.ldap01.infra.example.com/patch-31
+$ upkeepctl runs ldap01.infra.example.com --job patch --result failed,blocked \
+    --before 1796176804000.1.ldap01.infra.example.com/patch-31</code></pre>
+    <p><code>--before</code> also takes a day, such as <code>2026-12-17</code>, and for a schedule's runs a run's number.</p>
     <p>It can do what you can on the page, and the log has your name. Never give the code to anybody: with it, they are you. When you sign
       in to the page again, or the server restarts, sign in here again too. <code>upkeepctl run</code> asks the agent for the job and shows its
       output as it comes, and <code>upkeepctl watch</code>, <code>runs</code>, <code>agents</code>, <code>abort</code> and the

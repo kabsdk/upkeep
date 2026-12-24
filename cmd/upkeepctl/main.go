@@ -639,15 +639,33 @@ func ended(result string, which url.Values) bool {
 		slices.Contains(asked, "unknown") && !slices.Contains([]string{"", "succeeded", "nothing to do", "reboot pending", "failed", "blocked", "deferred", "aborted"}, result)
 }
 
-// goesOn says how to get the next part of a list, beside what was asked for, on stderr: what reads the list needn't skip it.
-func goesOn(more string, stderr io.Writer) {
+// goesOn says how to get the next part of a list, beside what was asked for, or what there is none of. It does so on stderr: what reads
+// the list needn't skip it.
+func goesOn(n int, more, none string, stderr io.Writer) {
 	if more != "" {
 		fmt.Fprintln(stderr, "there are older ones: --before", text.Line(more))
+	} else if n == 0 {
+		fmt.Fprintln(stderr, none)
 	}
+}
+
+// with says which part of a list was asked for, by its flags.
+func with(which url.Values) string {
+	flags := ""
+	for _, name := range []string{"job", "result", "before"} {
+		if which.Has(name) {
+			flags += " --" + name + " " + strconv.Quote(which.Get(name))
+		}
+	}
+	if flags != "" {
+		return " with" + flags
+	}
+	return ""
 }
 
 func (c *client) runs(agent string, which url.Values, stdout, stderr io.Writer) error {
 	var r server.RunsAnswer
+	none := agent + " has no runs" + with(which)
 	from(which, time.Local)
 	if err := c.get("/api/v1/agents/"+url.PathEscape(agent)+"/runs?"+which.Encode(), &r); err != nil {
 		return err
@@ -657,7 +675,7 @@ func (c *client) runs(agent string, which url.Values, stdout, stderr io.Writer) 
 			return errOlder
 		}
 	}
-	defer goesOn(r.More, stderr)
+	defer goesOn(len(r.Runs), r.More, none, stderr)
 	for _, x := range r.Runs {
 		result := x.Result
 		if result == "" {

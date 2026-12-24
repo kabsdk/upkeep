@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"net/url"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -476,7 +477,9 @@ func TestOlder(t *testing.T) {
 		for n := range 2400 {
 			a, job := noisy, "patch"
 			if rnd.IntN(10) == 0 {
-				a, job = agents[1+rnd.IntN(3)], "find-updates"
+				if a, job = agents[1+rnd.IntN(3)], "find-updates"; rnd.IntN(3) == 0 {
+					job = "patch"
+				}
 			}
 			at := began + int64(rnd.IntN(900)) // so most have another at the same time
 			end := event(at+int64(rnd.IntN(3)), "done", "succeeded")
@@ -484,9 +487,11 @@ func TestOlder(t *testing.T) {
 				end = event(at+int64(rnd.IntN(2000)), "it failed", "failed")
 				failed[a]++
 			}
-			msgs := []*upkeepv1.RunMsg{event(at, "started", ""), end}
+			asked := event(at, "started, asked for by ann", "")
+			asked.GetEvent().By = "ann"
+			msgs := []*upkeepv1.RunMsg{asked, stepEvent(at, job, "succeeded after 0s", false), end}
 			if n%600 == 0 {
-				msgs = msgs[:1] // it goes on
+				msgs = msgs[:2] // it goes on
 				if end.GetEvent().GetResult() == "failed" {
 					failed[a]--
 				}
@@ -595,10 +600,12 @@ func TestOlder(t *testing.T) {
 		}
 		// From a job's latest run to its first and back, one by one, as its list has them.
 		var L []string
+		listed := map[string]RunInfo{}
 		for q := (url.Values{"job": {"find-updates"}}); len(L) == 0 || q.Get("before") != ""; {
 			a := ask[RunsAnswer](t, pp, "/agents/b.example.com/runs", q)
 			for _, r := range a.Runs {
 				L = append(L, r.Run)
+				listed[r.Run] = r
 			}
 			q.Set("before", a.More)
 		}
@@ -610,7 +617,11 @@ func TestOlder(t *testing.T) {
 			if n+1 < len(L) {
 				want.Older = L[n+1]
 			}
-			if is := ask[RunAnswer](t, pp, "/agents/b.example.com/runs/"+run, url.Values{}); is.Run.Run != run || is.Older != want.Older || is.Newer != want.Newer {
+			is := ask[RunAnswer](t, pp, "/agents/b.example.com/runs/"+run, url.Values{})
+			if !reflect.DeepEqual(is.Run, listed[run]) || !strings.HasSuffix(is.Run.By, "ann") || len(is.Run.Steps) != 1 {
+				t.Fatalf("store %d: %s is %+v, and in the list %+v", i, run, is.Run, listed[run])
+			}
+			if is.Older != want.Older || is.Newer != want.Newer {
 				t.Fatalf("store %d: beside %s are %s and %s, and in the list %s and %s", i, is.Run.Run, is.Older, is.Newer, want.Older, want.Newer)
 			}
 		}

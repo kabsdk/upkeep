@@ -760,8 +760,12 @@ func (s *Server) apiRuns(w http.ResponseWriter, r *http.Request, _ caller) {
 	}
 	job, each := r.URL.Query().Get("job"), r.URL.Query().Get("each")
 	n, bad := strconv.Atoi(cmp.Or(each, strconv.Itoa(runsLimit)))
-	if job != "" && !jobName.MatchString(job) || bad != nil || n < 1 || n > runsLimit {
-		fail(w, http.StatusBadRequest, fmt.Sprintf("job is a job's name, and each how many runs of each job to give, from 1 to %d", runsLimit))
+	if job != "" && !jobName.MatchString(job) {
+		fail(w, http.StatusBadRequest, fmt.Sprintf("%s isn't a job's name", short(strconv.Quote(job))))
+		return
+	}
+	if bad != nil || n < 1 || n > runsLimit {
+		fail(w, http.StatusBadRequest, fmt.Sprintf("each is how many runs of each job to give, from 1 to %d", runsLimit))
 		return
 	}
 	if each == "" {

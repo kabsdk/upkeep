@@ -1784,7 +1784,7 @@ anything yet. One token, or one person signed in, follows at most 16 runs at onc
 hours, and `upkeepctl` asks again from where it was, waiting longer each time
 that nothing came, up to 30 seconds.
 
-`upkeepctl` is its client: `agents`, `runs AGENT`, with `--job`, `--result` and `--before` as the API has them, `run AGENT JOB --reason TEXT`,
+`upkeepctl` is its client: `agents`, `runs AGENT`, with `--job` and `--result` as the API has them, `run AGENT JOB --reason TEXT`,
 which follows the run and exits 0 if it succeeded, had nothing to do or waits for a
 reboot, `watch AGENT RUN`, `abort AGENT RUN --reason TEXT`, `config AGENT`,
 `agent pause AGENT`, `agent resume AGENT` and `agent quarantine AGENT [--end]`, each with `--reason TEXT`, and
@@ -1794,7 +1794,9 @@ start and whether it is paused, blocked or running; `schedules get`, which write
 the document to change; `schedules check FILE`, which says what sending it back would change;
 `schedules put FILE --reason TEXT`, which does that and says what changed; `schedules changes`; and `schedule runs NAME`,
 `schedule run NAME`, `schedule stop NAME RUN`, `schedule stop-waiting NAME RUN`, `schedule pause NAME` and
-`schedule resume NAME [--anyway]`, each with `--reason TEXT` but `runs`. It
+`schedule resume NAME [--anyway]`, each with `--reason TEXT` but `runs`. `runs`, `schedules changes` and `schedule runs` take
+`--before`: a run's number for a schedule's runs, else a day such as 2026-12-17, by the clock that the list's times are in, or what the last part of
+the list said. If there is more, or nothing of what was asked for, they say so on stderr. It
 finds the server in `UPKEEP_SERVER`, the CA in `UPKEEP_CA`
 and the token in `UPKEEP_TOKEN_FILE`, never on its command line, or else in
 `~/.config/upkeep/`: `server`, `ca.pem` and `token`. If there is a `crl.pem` beside that CA's certificate, it sends
@@ -2120,7 +2122,7 @@ or can't be read.
   - **An agent:** a table of its jobs, like a Jenkins server's: each job with
     its steps under its name, its last run, what it last reported, with the way
     to its facts, the runs before that, when each schedule runs it
-    next, and Run. Then *Activity*, with what the page Activity has, for this agent only; its connection; and
+    next, and Run. Then *Activity*, with what the page Activity has, for this agent only, but not the turns that a schedule skipped, as it says; its connection; and
     its config. Pause, which has the
     schedules skip it, and for an admin Quarantine.
   - **A job on an agent** has a page of its own: its steps in order, with the

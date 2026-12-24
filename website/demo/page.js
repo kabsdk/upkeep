@@ -32,18 +32,19 @@ async function ask(path, signal, more) {
 const PATIENCE = 20 * 1000;
 // A page may need something of each of a hundred agents, and the server answers a person at most 64 requests at once: so a few at a time.
 // What a page still asks for when somebody leaves it ends there (left), or the next one would wait for it. What isn't the page's,
-// such as the search's and a change's, goes on (stays).
-const LINE = [], stays = new AbortController().signal;
-let asking = 0, left = new AbortController();
+// such as the search's and a change's, goes on (stays), and so has a line of its own.
+const ITS = { most: 12, asking: 0, wait: [] }, OTHERS = { most: 4, asking: 0, wait: [] }, stays = new AbortController().signal;
+let left = new AbortController();
 async function api(path, signal = left.signal) {
-  if (asking < 12) asking++;
-  else await new Promise((go) => LINE.push(go));
+  const line = signal === stays ? OTHERS : ITS;
+  if (line.asking < line.most) line.asking++;
+  else await new Promise((go) => line.wait.push(go));
   try {
     signal.throwIfAborted();
     return await (await ask(path, AbortSignal.any([signal, AbortSignal.timeout(PATIENCE)]))).json();
   } finally {
-    if (LINE.length) LINE.shift()();
-    else asking--;
+    if (line.wait.length) line.wait.shift()();
+    else line.asking--;
   }
 }
 const send = async (method, path, body, signal) => (await ask(path, signal, { method, headers: { Accept: "application/json", "Content-Type": "application/json" }, body: JSON.stringify(body) })).json();
@@ -463,7 +464,7 @@ function lanesH(items, wait) {
 const crumbs = (...parts) => h("p", { class: "bc" }, parts.filter(Boolean).flatMap((p, i) => [i ? " / " : null, p]));
 const note = (c, ...kids) => h("div", { class: ("note " + c).trim() }, h("div", {}, kids));
 const noteWith = (button, ...of) => { const n = note(...of); if (button) n.append(button); return n; };
-const tabsH = (list, on) => h("nav", { class: "tabs", "aria-label": "Show" }, list.map(([k, title, href]) => h("a", { href, "aria-current": k === on ? "true" : null }, title)));
+const tabsH = (list, on) => h("nav", { class: "tabs", "aria-label": "Show" }, list.map(([k, title, href]) => h("a", { href, "data-keep": "tab-" + k, "aria-current": k === on ? "true" : null }, title)));
 const row = (href, ...cells) => h("tr", { "data-h": href }, cells);
 const th = (...titles) => h("thead", {}, h("tr", {}, titles.map((t) => h("th", {}, t))));
 
@@ -747,7 +748,7 @@ function connectionH(a, feed) {
     a.certificate ? ["Certificate", [`${inDays(a.certificate.until)} `, h("small", {}, `${on(a.certificate.until)}, ${(certWord[a.certificate.use] || a.certificate.use).replace(/^Its /, "its ")}`)]] : null];
   return [h("dl", {}, v.filter(Boolean).flatMap(([k, x]) => [h("dt", {}, k), h("dd", {}, x)])), h("h2", {}, "Events"),
     feed.length ? h("ul", { class: "feed" }, feed.slice(0, 8).map((e) => h("li", {}, h("small", { title: full(e.at) }, at(e.at)), h("span", {}, cap(e.text))))) : h("p", { class: "none" }, "None yet."),
-    feed.length > 8 ? h("p", { class: "rest" }, h("a", { class: "btn sm", href: agentHref(a.name) + "?tab=activity&kind=connection" }, "All of them")) : null];
+    feed.length > 8 ? h("p", { class: "rest" }, h("a", { class: "btn sm", href: agentHref(a.name) + "?tab=activity&kind=connection" }, "All of them"), h("small", {}, "Back to " + at(feed[7].at))) : null];
 }
 
 function configH(a, { config: c, why }) {
@@ -1175,9 +1176,9 @@ PAGES.group = {
     const M = g.members.filter(agentOf), names = [...new Set(M.flatMap((m) => (agentOf(m).next || []).map((n) => n.schedule)))];
     const [going, configs, ...L] = await Promise.all([loadGoing(), Promise.all(M.map(async (m) => [m, await config(m)])), ...M.map((m) => runsOf(m, "?each=" + EACH)), ...names.map((s) => api(`/schedules/${enc(s)}/runs`))]);
     const of = new Map(configs), runs = L.slice(0, M.length).flat(), S = L.slice(M.length), first = (x) => x.at(-1).started;
-    // Since when all is here of what the page shows: of the jobs that need the lease, or did when they ran, and root's work with it, and
-    // of the schedules that the past runs have.
-    const jobs = Object.values(Object.groupBy(runs, (r) => r.agent + " " + r.job)).filter((x) => x.length >= EACH && (byHand(x[0].job) || (jobIn(of.get(x[0].agent), x[0].job)?.lease ?? true) || x.some((r) => r.lease_taken || r.lease_over)));
+    // Since when all is here of what the page shows: of what needs the lease, or did when it ran, or that no config has, as root's work
+    // by hand, and of the schedules that the past runs have.
+    const jobs = Object.values(Object.groupBy(runs, (r) => r.agent + " " + r.job)).filter((x) => x.length >= EACH && ((jobIn(of.get(x[0].agent), x[0].job)?.lease ?? true) || x.some((r) => r.lease_taken || r.lease_over)));
     const lease = Math.max(0, ...jobs.map(first));
     return { going, runs, sruns: S.flatMap((x) => x.runs), lease, since: Math.max(lease, ...S.filter((x) => x.more && x.runs.some((r) => inGroup(g, r, of).length)).map((x) => first(x.runs))), configs: of };
   },
@@ -1196,9 +1197,10 @@ PAGES.group = {
     const seen = some.flatMap(turnsOf).map((t) => byRun.get(t.agent + "/" + t.run)).filter(Boolean);
     put($("x-lg"), legendH(seen.some((r) => r.lease_taken), seen.some((r) => pieces(r, d.configs.get(r.agent)).some((q) => q.c === "re"))));
     put($("x-rd"), some.length ? some.map((x) => pastH(g, x, d, byRun, most)) : h("p", { class: "none" }, d.since ? `None since ${at(d.since)}.` : "No member has had one yet."));
-    put($("x-more"), h("p", { class: "rest" }, L.length > older ? h("button", { class: "btn sm", type: "button", "data-act": "more" }, "Older") : null,
-      L.length > older ? h("small", {}, "Back to " + at(some.at(-1).at)) : L.length && !d.since ? h("small", {}, "That is the end of the list") : null),
-    d.since && !(L.length > older && some.at(-1).at >= d.since) ? h("p", { class: "mu" }, `Complete since ${at(d.since)}. What is older and not here is on the pages of its members and schedules.`) : null);
+    const end = L.length > older ? {} : { tabindex: "-1", "data-keep": "more" }; // as in restH
+    put($("x-more"), h("p", { class: "rest" }, L.length > older ? h("button", { class: "btn sm", type: "button", "data-act": "more", "data-keep": "more" }, "Older") : null,
+      L.length > older ? h("small", {}, "Back to " + at(some.at(-1).at)) : L.length && !d.since ? h("small", end, "That is the end of the list") : null),
+    d.since && !(L.length > older && some.at(-1).at >= d.since) ? h("p", { class: "mu", ...end }, `Complete since ${at(d.since)}. What is older and not here is on the pages of its members and schedules.`) : null);
     const checks = checksH(g, d.configs), all = leaseLog(g, d.runs), log = all.slice(0, 40), rest = all.length > log.length, since = d.lease && !(rest && log.at(-1).t >= d.lease) && `omplete since ${at(d.lease)}.`;
     put($("x-kn"), rest ? "The latest 40 times" + (since ? ", c" + since : ".") : since ? "C" + since : null);
     $("x-kn").hidden = !rest && !since;
@@ -1259,6 +1261,8 @@ PAGES.schedules = {
 const passed = (t) => GOOD.includes(t.state), over = (t) => !["waiting", "asking", "running"].includes(t.state);
 const onlyIn = (q) => q.get("only") === "not-passed";
 const onlyH = (q, n, text) => (n > 40 || onlyIn(q) ? h("select", { class: "f", id: "x-only", "data-keep": "x-only", "aria-label": "Which agents" }, [["", `All ${plural(n, "agent")}`], ["not-passed", text]].map(([k, t]) => h("option", { value: k, selected: onlyIn(q) === !!k }, t))) : null);
+// What a list of only those that didn't pass says when it has none.
+const allPassed = (turns, where = "") => (turns.some(over) ? cap(`${where}each that ended has passed.`) : "None has ended yet.");
 PAGES.schedule = {
   nav: "schedules",
   title: (p) => p.schedule,
@@ -1293,7 +1297,9 @@ PAGES.schedule = {
       if (!t) return h("td", { title: "Not in it then" });
       const [c] = res(t.state);
       return h("td", {}, h("a", { class: c, href: t.run ? runHref(a, t.run) : `${srunHref(r.schedule, r.n)}?agent=${enc(a)}${only ? "&only=not-passed" : ""}`, title: `${host(a)}: ${saysOf(t.state)}${t.note ? ", " + t.note : ""}` }, c === "run" ? ic(c) : null));
-    }))) : h("tr", {}, h("td", { class: "none", colspan: L.length + 1 }, "Each that ended has passed.")));
+    }))) : h("tr", {}, h("td", { class: "none", colspan: L.length + 1 }, allPassed(L.flatMap((r) => r.agents), L.length > 1 ? `in these ${L.length} runs, ` : "in this run, "))));
+    // The names stay at the left when the runs scroll: so what gets the focus stops beside them.
+    $("x-tw").style.scrollPaddingLeft = $("x-mh").firstChild.firstChild.offsetWidth + 8 + "px";
     put($("x-more"), R ? restH(R) : null);
     if (R?.asked && !R.busy) { // the ones that came are at its end
       R.asked = false;
@@ -1366,7 +1372,7 @@ PAGES.srun = {
     const Q = seen.flatMap((x) => (x.run ? pieces(x.run, x.config) : []));
     put($("x-lg"), h("div", { class: "topl" }, legendH(Q.some((q) => q.key), Q.some((q) => q.c === "re")) || h("span"),
       h("div", { class: "ch" }, onlyH(p.q, T.length, "Only those that didn't pass"), scaleIn(seen)?.gaps.length ? h("button", { class: "btn sm", type: "button", "data-act": "scale" }, toScale ? "Shorten the wait" : "Show the wait to scale") : null)));
-    put($("x-ls"), seen.length ? lanesH(seen, wait) : h("p", { class: "none" }, `Each that ended has passed.`));
+    put($("x-ls"), seen.length ? lanesH(seen, wait) : h("p", { class: "none" }, allPassed(T)));
     put($("x-log"), PAGES.srun.log(part ? { ...r, agents: T } : r, runs, configs, few.map((t) => t.agent)));
   },
 };
@@ -1882,7 +1888,7 @@ function restH(L, some = L.all) {
   L.has = some.length;
   const keep = "goon-" + L.name, x = some[L.shown - 1], hides = some.length > L.shown;
   return h("p", { class: "rest" }, hides || L.more ? h("button", { class: "btn sm", type: "button", "data-act": "goon", "data-v": L.name, "data-keep": keep, "aria-disabled": L.busy ? "true" : null }, L.busy ? "Loading…" : "Older") : null,
-    L.why ? h("span", { class: "bad" }, `Not loaded: ${L.why}`) : hides || L.more ? h("small", {}, "Back to " + backTo(L, hides && x)) : L.all.length ? h("small", { tabindex: "-1", "data-keep": keep }, "That is the end of the list") : null);
+    L.why ? h("span", { class: "bad" }, `Not loaded: ${L.why}`) : null, hides || L.more ? h("small", {}, "Back to " + backTo(L, hides && x)) : L.all.length ? h("small", { tabindex: "-1", "data-keep": keep }, "That is the end of the list") : null);
 }
 // The choices of what the server is asked for. In the address they are ?result=failed&to=2026-12-17.
 const ENDS = [["", "Any result"], ["failed", "Failed or blocked", "failed,blocked,lost,incomplete,unknown"], ["deferred", "Deferred or refused", "deferred,refused"], ["stopped", "Aborted or stopped", "aborted,stopped"],
@@ -1940,7 +1946,8 @@ const FEED = {
     // Of these kinds the server has dropped the oldest.
     const gone = some ? Object.entries(L.kept).filter(([, from]) => timeOf(L.more) < from) : [];
     put($("x-rest"), some ? restH(L, some) : null, left.length ? h("p", { class: "mu" }, "Not all of ", left.slice(0, 4).map((a, i) => [i ? ", " : "", itsH(a)]), left.length > 4 ? ` and ${left.length - 4} more` : "",
-      ` is here: ${left.length > 1 ? "they have" : "it has"} more than 50 runs or connections in a day.`) : null, gone.map(([k, from]) => h("p", { class: "mu" }, `${{ person: "What people did", run: "Runs of schedules", connection: "Connections", alert: "Alerts" }[k] || cap(k)}: complete since ${at(from)}. The server keeps the last 10,000 of them.`)));
+      ` is here: ${left.length > 1 ? "they have" : "it has"} more than 50 runs or connections in a day.`) : null,
+      some && p.agent && ["", "run"].includes(FEED.kind(p.q)) ? h("p", { class: "mu" }, "A turn that a schedule skipped isn't here. It is on the schedule's page.") : null, gone.map(([k, from]) => h("p", { class: "mu" }, `${{ person: "What people did", run: "Runs of schedules", connection: "Connections", alert: "Alerts" }[k] || cap(k)}: complete since ${at(from)}. The server keeps the last 10,000 of them.`)));
   },
 };
 PAGES.activity = {
@@ -2070,10 +2077,12 @@ async function look(p) {
   const turn = (p.turn = (p.turn || 0) + 1); // the one that began last says how it is
   try {
     await base();
-    const P = PAGES[p.page], d = P && !p.failed && P.load ? await P.load(p) : null;
+    const P = PAGES[p.page];
+    if (P && p.failed) return cur === p && route(); // it couldn't be shown: maybe it can now
+    const d = P?.load ? await P.load(p) : null;
     if (cur !== p || p.turn !== turn) return;
     p.why = "";
-    if (P && !p.failed) {
+    if (P) {
       data = d;
       P.draw(p, d);
     }
@@ -2310,6 +2319,8 @@ document.addEventListener("click", (e) => {
   if (to && !e.target.closest("a,button") && !getSelection().toString()) location.hash = to.dataset.h;
 });
 // A step's name and its piece on the time line light up together.
+// A browser leaves what gets the focus where it is if a part of it shows, also beside what x-tw's scroll-padding keeps free.
+document.addEventListener("keyup", (e) => { if (e.key === "Tab" && e.target.closest?.(".mx :is(td,th)+*")) e.target.scrollIntoView({ block: "nearest", inline: "nearest" }); });
 for (const [type, on] of [["mouseover", true], ["mouseout", false], ["focusin", true], ["focusout", false]]) document.addEventListener(type, (e) => {
   const a = e.target.closest?.("a[data-p]");
   if (a) for (const x of a.closest(".gl,.ln").querySelectorAll(`[data-p="${a.dataset.p}"]`)) x.classList.toggle("on", on);

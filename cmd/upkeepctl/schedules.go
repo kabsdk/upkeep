@@ -213,6 +213,7 @@ func (c *client) putSchedules(file, why string, stdout io.Writer) error {
 // changes writes who changed the schedules, when, why and what.
 func (c *client) changes(which url.Values, stdout, stderr io.Writer) error {
 	var r server.ChangesAnswer
+	none := "there are no changes" + with(which)
 	if _, err := time.Parse(time.DateOnly, which.Get("before")); err == nil { // a day by the server's clock, as the times below
 		var now server.ServerAnswer
 		if err := c.get("/api/v1/server", &now); err != nil {
@@ -228,7 +229,7 @@ func (c *client) changes(which url.Values, stdout, stderr io.Writer) error {
 			return errOlder
 		}
 	}
-	defer goesOn(r.More, stderr)
+	defer goesOn(len(r.Changes), r.More, none, stderr)
 	loc := zoneOf(r.TimeZone, stdout)
 	for _, ch := range r.Changes {
 		fmt.Fprintf(stdout, "revision %d, %s, by %s: %s\n", ch.Revision, time.UnixMilli(ch.At).In(loc).Format("2006-01-02 15:04"), ch.By,
@@ -251,7 +252,7 @@ func (c *client) schedRuns(name string, which url.Values, stdout, stderr io.Writ
 			return errOlder
 		}
 	}
-	defer goesOn(r.More, stderr)
+	defer goesOn(len(r.Runs), r.More, name+" has no runs"+with(which), stderr)
 	loc := zoneOf(r.TimeZone, stdout)
 	for _, run := range r.Runs {
 		result := run.Result
