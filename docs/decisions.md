@@ -2563,3 +2563,14 @@ wasn't there.
 - **Who doesn't have the job and whose config the server doesn't know are two answers.** One that has never connected may have it.
 - **The answer says which job it is for:** an older server ignores the question and gives all agents, and `upkeepctl` would show the last run of any job as this one's.
 - **The server keeps a job's last success for longer than a year,** or the oldest of all would read *never*.
+
+### 71. A run's page folds the tries that say the same
+
+24 December 2026, the owner. A check that failed every 30 seconds for an hour was about 120 times the same text.
+
+- **The same is the same output, and the same lines of the agent** but for their numbers and times. The first and the last of such tries show, with how many are between them. A try that says something else is never folded: that is the one
+  somebody looks for.
+- **An output with a time in it makes each try another one.** The page leaves out nothing of what a check wrote, as it can't know which part of it matters. The guide says so to whoever writes a check.
+- **From where output is missing, as the run had more than `runs.max_output`, nothing is folded.** The agent says it at the first line that it leaves out, or tries whose output never came would look the same. One of 0.1.0
+  says it only at the run's end, so there all is unfolded then.
+- **The page reads the agent's sentences for that,** as decision 68 avoids. A field for each would change the protocol for what only folds a text. A sentence that the page doesn't know folds nothing, and a test holds the page to what the agent says.

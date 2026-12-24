@@ -309,12 +309,28 @@ func TestOutboxLimit(t *testing.T) {
 	var sent []link.RunMsg
 	o := newOutbox(dir, size("12345", 10)+size("67890", 20), slog.New(slog.DiscardHandler),
 		func(m link.Msg) bool { sent = append(sent, m.Runs.Msgs...); return true })
-	for i, text := range []string{"12345", "67890", "x", "y"} {
-		o.Output(id, 1, runner.Line{Text: text, Next: int64(i+1) * 10})
+	out := func(from int, texts ...string) {
+		for i, text := range texts {
+			o.Output(id, 1, runner.Line{Text: text, Next: int64(from+i+1) * 10})
+		}
+	}
+	out(0, "12345", "67890")
+	o.Event(jobs.Event{Run: id, Step: "patch", Text: "step patch: command 01, /patch"})
+	out(2, "x", "y")
+	o.flush()
+	// The first line that is missing is told where it is missing, and once, also if the agent restarts there.
+	if len(sent) != 4 || sent[3].Text != overLimit || sent[3].Step != "patch" {
+		t.Fatalf("sent %+v", sent)
+	}
+	o = newOutbox(dir, o.limit, o.log, o.send)
+	out(3, "y", "z")
+	if b := o.boxes[id.String()]; b.step != "patch" {
+		t.Errorf("after a restart the output is of step %q", b.step)
 	}
 	o.Event(jobs.Event{Run: id, Text: "patch #1 failed", Result: jobs.Failed})
+	sent = nil
 	o.flush()
-	if len(sent) != 4 || sent[2].Text != "2 lines of output weren't sent to the Upkeep server, as they were over runs.max_output; "+
+	if len(sent) != 6 || sent[3].Text != overLimit || sent[4].Text != "3 lines of output weren't sent to the Upkeep server, as they were over runs.max_output; "+
 		"the run's folder on the machine keeps what it can of them" {
 		t.Fatalf("sent %+v", sent)
 	}

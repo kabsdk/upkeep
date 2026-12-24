@@ -885,7 +885,7 @@ test("one thing has one word on every page", async () => {
     alert: "Schedule apps blocked: patch-10 failed, and blocked the agent, patch #10 on backup01.infra.example.com, in schedule apps #11",
     alertLeads: ["#/schedules/apps", back + "/runs/patch-10", "#/agents/backup01" + M, "#/schedules/apps/runs/11"],
     grid: "Last runs by agent", now: "Running schedule worker #13 patch, 0 of 5 finished", past: "Succeeded patch Thu 17 Dec 02:00 schedule lb-ldap #9",
-    log: "Schedule apps #11 started, at its time: patch on 5 agents", asked: "today 02:00, by schedule apps #12", columns: "Job and steps Last run Reported Earlier runs Next",
+    log: "Schedule apps #11 started, at its time: patch on 5 agents", asked: "today 02:00:00, by schedule apps #12", columns: "Job and steps Last run Reported Earlier runs Next",
     next: "now waiting in schedule apps #12", suggested: "lb01.infra.example.com group lb", second: "You may be asked for your second factor next.",
     row: "lb01.infra.example.com group lb", after: "continues if an agent fails", by: "by schedule find-updates",
     tile: "ldap01.infra.example.com Online last had the lease 6 days ago", expires: "Certificate expires in 24 days",
@@ -1385,6 +1385,130 @@ test("a hit in old output leads to the run, with the same words found in it", as
   assert.equal(await click(pg, pg.locator("#pal a", { hasText: "patch #10" }).first()), back + "/runs/patch-10?find=lock.exclusive");
   assert.equal(await pg.inputValue("#o-q"), "lock.exclusive");
   assert.match(await pg.innerText("#o-n"), /[1-9]/);
+  await pg.done();
+});
+
+test("a check that failed 117 times fits on two screens, and unfolded has every try", async () => {
+  const pg = await open(back + "/runs/patch-10"), log = pg.locator("#o-log"), fold = log.locator("p button"), now = () => log.evaluate((e) => {
+    const L = [...e.querySelectorAll("div")].filter((d) => d.offsetHeight), n = (d) => +/# try (\d+)/.exec(d.textContent)?.[1] || 1;
+    return { screens: Math.ceil(e.scrollHeight / innerHeight), tries: [...new Set(L.filter((d) => /borg-repo-ok .*# try|command 0?6, .*next try/.test(d.textContent)).map(n))] };
+  });
+  await step("post-check")(pg); // the one that failed, at which the run opens
+  assert.equal(await log.locator("p").innerText(), "115 more tries with the same output and the same end. Show them");
+  let is = await now();
+  assert.ok(is.screens <= 2, is.screens + " screens");
+  assert.deepEqual(is.tries, [1, 117]);
+  await fold.click();
+  assert.deepEqual([await fold.innerText(), await fold.getAttribute("aria-expanded")], ["Fold them", "true"]);
+  assert.deepEqual((await now()).tries, Array.from({ length: 117 }, (_, i) => i + 1));
+  await fold.click();
+  assert.deepEqual((await now()).tries, [1, 117]);
+  await pg.done();
+});
+test("Find in output has two arrows, and opens the fold that a hit is in until the search is over", async () => {
+  const pg = await open(back + "/runs/patch-10"), n = () => pg.innerText("#o-n"), here = () => pg.locator("#o-log .here").innerText(), folded = () => pg.locator("#o-log div[hidden]").count();
+  const all = await folded();
+  assert.ok(all > 400);
+  assert.ok(await pg.locator("#o-go").isHidden());
+  await pg.fill("#o-q", "borgmatic.timer is active");
+  assert.deepEqual([await n(), await folded()], ["1 of 118", all]); // the first hit is on show
+  assert.deepEqual(await pg.locator("#o-go button").evaluateAll((L) => L.map((b) => b.title)), ["Previous (Shift+Enter)", "Next (Enter)"]);
+  await pg.click("#o-go [aria-label=Next]");
+  await pg.click("#o-go [aria-label=Next]");
+  assert.deepEqual([await n(), await folded()], ["3 of 118", 0]);
+  await pg.click("#o-go [aria-label=Previous]");
+  assert.equal(await n(), "2 of 118");
+  await pg.fill("#o-q", "# try 57");
+  assert.match(await here(), /unit-active.*# try 57/);
+  assert.ok(await pg.locator("#o-log .here").isVisible());
+  assert.deepEqual(await pg.locator("#o-log .here > *").evaluateAll((L) => L.map((x) => getComputedStyle(x).color)), ["rgb(255, 255, 255)", "rgb(255, 255, 255)"]);
+  await pg.fill("#o-q", "asked for by");
+  assert.deepEqual([await n(), await pg.locator("#o-go").isHidden()], ["1 of 1", true]);
+  await pg.fill("#o-q", "");
+  assert.equal(await folded(), all);
+  await step("post-check")(pg);
+  await pg.click("#o-log p button");
+  for (const q of ["timer", ""]) { // what a person has opened stays open
+    await pg.fill("#o-q", q);
+    assert.ok(await pg.locator("#o-log section:not([hidden]) p button", { hasText: "Fold them" }).isVisible());
+  }
+  await pg.done();
+});
+// tries lets a run of its own go on in the page of the run that is open, in which a check fails the same way again and again.
+const tries = (pg, from, to, more = []) => pg.evaluate(([from, to, more]) => {
+  const v = RV, said = (m) => runAdd([{ n: v.n + 1, at: Date.now(), ...m }]);
+  if (from === 1) {
+    Object.assign(v, { parts: [], folds: [], hits: [], end: null, first: null, misses: false, sel: "", auto: false, bottom: true });
+    $("o-log").replaceChildren();
+  }
+  for (let i = from; i <= to; i++) {
+    said({ step: "post-check", text: `step post-check${i > 1 ? `, try ${i}` : ""}: command ${i}, /check` });
+    said({ command: i, text: "no" });
+    said({ step: "post-check", bad: true, text: `step post-check: command ${i}, /check: exit code 1; the next try is in 30s` });
+  }
+  for (const text of more) said({ text });
+}, [from, to, more]);
+const triesOn = (pg) => pg.locator("#o-log div").evaluateAll((L) => L.filter((d) => d.offsetHeight && /# try|command 1$|\/check$/.test(d.lastChild.textContent)).map((d) => +/try (\d+)/.exec(d.textContent)?.[1] || 1));
+test("a run that goes on folds neither the hit on show nor what is marked, and nothing once output is missing", async () => {
+  const pg = await open(back + "/runs/patch-10"), log = pg.locator("#o-log");
+  await tries(pg, 1, 6);
+  assert.deepEqual([await triesOn(pg), await log.locator("p").innerText()], [[1, 6], "4 more tries with the same output and the same end. Show them"]);
+  await pg.fill("#o-q", "try 6");
+  await tries(pg, 7, 7);
+  assert.deepEqual([await pg.innerText("#o-n"), await triesOn(pg)], ["1 of 1", [1, 2, 3, 4, 5, 6, 7]]);
+  await pg.fill("#o-q", "");
+  assert.deepEqual(await triesOn(pg), [1, 7]);
+  await pg.evaluate(() => getSelection().selectAllChildren($("o-log").querySelector("section").lastChild));
+  await tries(pg, 8, 9);
+  assert.deepEqual(await triesOn(pg), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+
+  // Whoever opens a fold reads there, and isn't taken to the newest line.
+  await pg.evaluate(() => getSelection().removeAllRanges());
+  await tries(pg, 1, 40);
+  await pg.click("#o-log p button");
+  await tries(pg, 41, 42);
+  assert.ok(await log.evaluate((e) => e.scrollTop + e.clientHeight < e.scrollHeight - 100));
+  assert.ok(await pg.locator("#o-jump").isVisible());
+
+  const missing = "from here on, output is missing: the run has more than runs.max_output of it, and its folder on the machine keeps what it can of the rest", over = "2 lines of output weren't sent to the Upkeep server, as they were over runs.max_output; the run's folder on the machine keeps what it can of them";
+  await tries(pg, 1, 6, [missing]);
+  await tries(pg, 7, 12, [over]);
+  assert.deepEqual(await triesOn(pg), [1, 6, 7, 8, 9, 10, 11, 12]);
+  await tries(pg, 1, 12, [over]); // an agent of 0.1.0
+  assert.deepEqual([(await triesOn(pg)).length, await log.locator("p").count()], [12, 0]);
+  assert.deepEqual(await log.evaluate((e) => [getComputedStyle(e).fontSize, ...[...new Set([...e.querySelectorAll("div span")].map((x) => getComputedStyle(x).fontStyle))]]), ["14px", "normal"]);
+  await pg.done();
+});
+test("Copy has what is shown, with what is folded, and Download has everything", async () => {
+  const pg = await open(back + "/runs/patch-10"), clip = () => pg.evaluate(() => navigator.clipboard.readText()), copy = async (b) => { await pg.click(b); await pg.locator("#toast.on").waitFor(); const says = [await pg.innerText("#toast"), await clip()]; await pg.clock.runFor(5000); return says; };
+  await pg.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const [said, one] = await copy(".obar [data-act=copy]"), tries = one.match(/borg-repo-ok .*# try \d+$/gm);
+  assert.equal(said, "Copied the output of post-check");
+  assert.equal(tries.length, 116); // the first doesn't say that it is one
+  assert.match(one, /^Wed 16 Dec 2026 02:02:26 {2}\/usr/);
+  assert.doesNotMatch(one, /pre-check|more tries/);
+  await pg.click('#x-steps [data-v=""]');
+  const [says, all] = await copy(".obar [data-act=copy]");
+  assert.equal(says, "Copied all output");
+  assert.ok(all.includes(one) && /started/.test(all));
+  await pg.click('#x-steps [data-v="patch"]');
+  const [file] = await Promise.all([pg.waitForEvent("download"), pg.click(".obar [data-act=download]")]);
+  assert.equal(fs.readFileSync(await file.path(), "utf8"), all);
+  for (const [hash, where] of [[back + "/runs/patch-10", ".note"], [back, ".note"], ["#/schedules/apps/runs/11", ".why"]]) {
+    await go(pg, hash);
+    assert.deepEqual(await copy(where + " [data-act=copy]"), ["Copied sudo upkeep unblock", "sudo upkeep unblock"]);
+  }
+  await pg.done();
+});
+test("a run says when it began and ended, to the second, and so does each step", async () => {
+  const pg = await open(back + "/runs/patch-10"), titles = () => pg.locator("#x-steps button").evaluateAll((L) => L.map((b) => b.title));
+  assert.match(await pg.innerText("#x-m"), /Wed 16 Dec 02:02:00 – 03:02:09/);
+  assert.match(await pg.getAttribute("#x-m small[title]", "title"), /^Wed 16 Dec 2026 02:02:00 – Wed 16 Dec 2026 03:02:09$/);
+  assert.equal((await titles()).at(-1), "Wed 16 Dec 02:02:26 – 03:02:09");
+  await go(pg, wrk + "/runs/" + (await pg.evaluate((n) => agentOf(n).running.run, "wrk01" + M)));
+  assert.match(await pg.innerText("#x-m"), /today \d\d:\d\d:\d\d(?! –)/);
+  assert.match((await titles()).findLast(Boolean), /^since today \d\d:\d\d:\d\d$/);
+  assert.deepEqual(await pg.evaluate((d) => [during(d, d + 1000), during(d, d + 40 * 60e3)], Date.UTC(2026, 11, 16, 23, 30)), ["Wed 16 Dec 23:30:00 – 23:30:01", "Wed 16 Dec 23:30:00 – Thu 17 Dec 00:10:00"]);
   await pg.done();
 });
 

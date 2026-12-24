@@ -645,7 +645,8 @@ exit "$rc"</code></pre>
       <li>With 11 and 12 a command says that it changed nothing itself, and <a href="#early">the run ends early</a>.
         Put a script around a tool whose own exit codes mean something else, such as rsync's 10, 11 and 12.</li>
       <li>A check prints one line of what it saw, also when it passes, such as <code>ldap02 answers, 3 of 3 replicas in
-        sync</code>. That is what you see on the run's page. Of a command that prints nothing, the page says just that.</li>
+        sync</code>. That is what you see on the run's page. Of a command that prints nothing, the page says just that.
+        A time or a duration in that line makes each try look like another one, and the page can't fold those that say the same.</li>
       <li>Scripts never reboot the machine. They exit 10, and the agent reboots it.</li>
       <li>Scripts get <code>UPKEEP_RUN</code>, <code>UPKEEP_JOB</code>, <code>UPKEEP_STEP</code>,
         <code>UPKEEP_PEER</code> (the other member, in a peer check) and <code>UPKEEP_FACTS</code> (where to write <a href="#facts">facts</a>). Nothing the Upkeep server or a person typed ever reaches
@@ -862,6 +863,8 @@ exit "$rc"</code></pre>
     <p><b>Older</b> at the end of a list gets what came before. An agent's <b>Activity</b> has what all of its jobs did, in one list, but no turn that a
       schedule skipped: that is on the schedule's page. What you
       choose above a list is in the address, so a bookmark opens the same list again.</p>
+    <p>Of a step that was tried many times, a run's page shows the first and the last of the tries that wrote the same and ended the same, and
+      says how many are between them. <b>Copy</b> takes what is shown, one step or all output, and <b>Download</b> all of it, both with every try.</p>
     <p>To see which machines nobody has patched for a month, choose <code>patch</code> as the <b>Job</b> above the list of agents, and under
       <b>Last success</b> tick <i>more than 30 days ago</i> and <i>never</i>, or sort by <i>Oldest first</i>, where <i>never</i> comes first. The list has
       the agents with that job then, and above it is who doesn't have it. One <i>may have it</i> while the server doesn't know its config, as before it has connected once.

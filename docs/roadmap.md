@@ -61,6 +61,7 @@ wrong. Only if that is clearly better than a playbook does the rest follow.
 | 25 | What to look at next | Schedules in the order in which somebody looks for them, a search that says what it can find and shows a hit whole, past runs on one scale, which version runs where, and what blocks an agent, a reboot or a schedule where one looks first (decision 68) |
 | 26 | The last change | The list of agents says when a job last changed each machine, and not that a search for updates ran last night (decision 69) |
 | 27 | One job | The list of agents for one job: who has it, when it last ran, last succeeded and runs next, on the page, in the API and in `upkeepctl agents --job` (decision 70) |
+| 28 | A run's page | Tries that say the same are folded, *Copy* takes one step's output or all, the search in it has arrows, and a run and its steps say when they began and ended, to the second (decision 71) |
 
 ## Found on 21 December 2026
 

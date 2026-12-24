@@ -1,0 +1,424 @@
+{
+ "fails": [
+  {
+   "text": "started, asked for by root"
+  },
+  {
+   "step": "patch",
+   "text": "step patch: command 01, /patch"
+  },
+  {
+   "step": "patch",
+   "text": "command 01 printed nothing, and passed in 1s"
+  },
+  {
+   "step": "patch",
+   "text": "step patch passed in 1s"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check: command 02, /first a"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check: command 02, /first a: exit code 1; the next try is in 30s",
+   "bad": true
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check, try 2: command 03, /first a"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check: command 03, /first a: exit code 1; the next try is in 30s",
+   "bad": true
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check, try 3: command 04, /first a"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check: command 04, /first a: exit code 1; the next try is in 30s",
+   "bad": true
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check, try 4: command 05, /first a"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check: command 05, /first a: exit code 1; the next try is in 30s",
+   "bad": true
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check, try 5: command 06, /first a"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check: command 06, /first a: exit code 1; the next try is in 30s",
+   "bad": true
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check, try 6: command 07, /first a"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check: command 07, /first a: exit code 1; the next try is in 30s",
+   "bad": true
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check, try 7: command 08, /first a"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check: command 08, /first a: exit code 1; the next try is in 30s",
+   "bad": true
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check, try 8: command 09, /first a"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check: command 09, /first a: exit code 1; the next try is in 30s",
+   "bad": true
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check, try 9: command 10, /first a"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check: command 10, /first a: exit code 1; the next try is in 30s",
+   "bad": true
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check, try 10: command 11, /first a"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check: command 11, /first a: exit code 1; the next try is in 30s",
+   "bad": true
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check, try 11: command 12, /first a"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check: command 12, /first a: exit code 1; the next try is in 30s",
+   "bad": true
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check, try 12: command 13, /first a"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check: command 13, /first a: exit code 1; the next try is in 30s",
+   "bad": true
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check, try 13: command 14, /first a"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check: command 14, /first a: exit code 1; the next try is in 30s",
+   "bad": true
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check, try 14: command 15, /first a"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check: command 15, /first a: exit code 1; the next try is in 30s",
+   "bad": true
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check, try 15: command 16, /first a"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check: command 16, /first a: exit code 1; the next try is in 30s",
+   "bad": true
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check, try 16: command 17, /first a"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check: command 17, /first a: exit code 1; the next try is in 30s",
+   "bad": true
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check, try 17: command 18, /first a"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check: command 18, /first a: exit code 1; the next try is in 30s",
+   "bad": true
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check, try 18: command 19, /first a"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check: command 19, /first a: exit code 1; the next try is in 30s",
+   "bad": true
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check, try 19: command 20, /first a"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check failed after 9m38s: command 20, /first a: exit code 1",
+   "bad": true
+  },
+  {
+   "text": "blocked after 9m39s: step post-check, try 19 in 9m38s: command 20, /first a: exit code 1. Look at the machine, do what is left, and then: sudo upkeep unblock",
+   "bad": true,
+   "result": "blocked"
+  }
+ ],
+ "made by": "go test ./internal/jobs -run TestTriesJSON -update",
+ "passes": [
+  {
+   "text": "started, asked for by root"
+  },
+  {
+   "step": "patch",
+   "text": "step patch: command 01, /patch"
+  },
+  {
+   "step": "patch",
+   "text": "command 01 printed nothing, and passed in 1s"
+  },
+  {
+   "step": "patch",
+   "text": "step patch passed in 1s"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check: command 02, /first a"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check: command 02, /first a: exit code 1; the next try is in 30s",
+   "bad": true
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check, try 2: command 03, /first a"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check: command 03, /first a: exit code 1; the next try is in 30s",
+   "bad": true
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check, try 3: command 04, /first a"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check: command 04, /first a: exit code 1; the next try is in 30s",
+   "bad": true
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check, try 4: command 05, /first a"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check: command 05, /first a: exit code 1; the next try is in 30s",
+   "bad": true
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check, try 5: command 06, /first a"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check: command 06, /first a: exit code 2; the next try is in 30s",
+   "bad": true
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check, try 6: command 07, /first a"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check: command 07, /first a: exit code 1; the next try is in 30s",
+   "bad": true
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check, try 7: command 08, /first a"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check: command 08, /first a: exit code 1; the next try is in 30s",
+   "bad": true
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check, try 8: command 09, /first a"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check: command 09, /first a: exit code 1; the next try is in 30s",
+   "bad": true
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check, try 9: command 10, /first a"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check: command 10, /first a: exit code 1; the next try is in 30s",
+   "bad": true
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check, try 10: command 11, /first a"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check: command 11, /first a: timed out; the timeout of the step is 1h; the next try is in 30s",
+   "bad": true
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check, try 11: command 12, /first a"
+  },
+  {
+   "step": "post-check",
+   "text": "command 12 printed nothing, and passed in 3s"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check, try 11: command 13, /post-check"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check: command 13, /post-check: exit code 1; the next try is in 30s",
+   "bad": true
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check, try 12: command 14, /first a"
+  },
+  {
+   "step": "post-check",
+   "text": "command 14 printed nothing, and passed in 2s"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check, try 12: command 15, /post-check"
+  },
+  {
+   "step": "post-check",
+   "text": "command 15 printed nothing, and passed in 3s"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check passed 1 of 5 times in a row; the next try is in 30s"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check, try 13: command 16, /first a"
+  },
+  {
+   "step": "post-check",
+   "text": "command 16 printed nothing, and passed in 1s"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check, try 13: command 17, /post-check"
+  },
+  {
+   "step": "post-check",
+   "text": "command 17 printed nothing, and passed in 2s"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check passed 2 of 5 times in a row; the next try is in 30s"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check, try 14: command 18, /first a"
+  },
+  {
+   "step": "post-check",
+   "text": "command 18 printed nothing, and passed in 3s"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check, try 14: command 19, /post-check"
+  },
+  {
+   "step": "post-check",
+   "text": "command 19 printed nothing, and passed in 1s"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check passed 3 of 5 times in a row; the next try is in 30s"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check, try 15: command 20, /first a"
+  },
+  {
+   "step": "post-check",
+   "text": "command 20 printed nothing, and passed in 2s"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check, try 15: command 21, /post-check"
+  },
+  {
+   "step": "post-check",
+   "text": "command 21 printed nothing, and passed in 3s"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check passed 4 of 5 times in a row; the next try is in 30s"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check, try 16: command 22, /first a"
+  },
+  {
+   "step": "post-check",
+   "text": "command 22 printed nothing, and passed in 1s"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check, try 16: command 23, /post-check"
+  },
+  {
+   "step": "post-check",
+   "text": "command 23 printed nothing, and passed in 2s"
+  },
+  {
+   "step": "post-check",
+   "text": "step post-check passed in 8m14s"
+  },
+  {
+   "text": "succeeded after 8m15s",
+   "result": "succeeded"
+  }
+ ]
+}
