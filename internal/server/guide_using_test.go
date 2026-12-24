@@ -2,7 +2,9 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
+	"os"
 	"reflect"
 	"regexp"
 	"slices"
@@ -29,6 +31,7 @@ func without(s string) string {
 		b.WriteRune(c)
 	}
 	s = regexp.MustCompile(`,(\s*,)+`).ReplaceAllString(b.String(), ",")
+	s = regexp.MustCompile(`([\[{]\s*),`).ReplaceAllString(s, "$1")
 	return regexp.MustCompile(`,(\s*[\]}])`).ReplaceAllString(s, "$1")
 }
 
@@ -41,7 +44,7 @@ func TestGuideAPIExamples(t *testing.T) {
 		method, path := methodOf(path)
 		templates[method+" "+path] = of
 	}
-	asked := 0
+	asked, pp := 0, newPeople(t, "app01.infra.example.com")
 	section := guidetest.Section(t, "api-examples")
 	for _, pre := range regexp.MustCompile(`(?s)<pre><code>(.*?)</code></pre>`).FindAllStringSubmatch(section, -1) {
 		for _, part := range strings.Split("\n"+guidetest.Shown(pre[1]), "\n$ ")[1:] {
@@ -69,6 +72,11 @@ func TestGuideAPIExamples(t *testing.T) {
 				of = struct {
 					Error string `json:"error"`
 				}{}
+				_, body, _ := strings.Cut(m[3], "-d '")
+				// Of a job, the agent says it: internal/jobs has that one.
+				if _, says := pp.ask(method, "/api/v1"+m[1]+m[2], strings.TrimSuffix(body, "'"), bearer("op-token-of-at-least-32-characters")); strings.Replace(strings.TrimSpace(says), ":", ": ", 1) != answer && !strings.Contains(m[1], "/jobs/nope/") {
+					t.Errorf("%s: the server says %s", command, says)
+				}
 			}
 			d := json.NewDecoder(strings.NewReader(without(answer)))
 			d.DisallowUnknownFields()
@@ -96,6 +104,11 @@ func TestGuideAPIExamples(t *testing.T) {
 
 // The two nights of the guide's schedule go as its tables say.
 func TestGuideNights(t *testing.T) {
+	says := regexp.MustCompile(`runs patch on the group ldap, in the window (\S+), and waits (\d+) minutes between two agents:`).
+		FindStringSubmatch(guidetest.Shown(guidetest.Section(t, "schedules")))
+	if says == nil {
+		t.Fatal("the text above the tables doesn't say what the schedule is")
+	}
 	for _, id := range []string{"good-night", "bad-night"} {
 		t.Run(id, func(t *testing.T) {
 			rows := guidetest.Table(t, id)
@@ -105,7 +118,7 @@ func TestGuideNights(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				f := newFleet() // of its group lb, a is ldap01 and b is ldap02
 				w := newSched(t, f, NewMemoryStore())
-				w.put("kabs", Schedule{Name: "ldap-nightly", Job: "patch", Targets: []string{"group:lb"}, Window: "01:00-05:00", Wait: "10m"})
+				w.put("kabs", Schedule{Name: "ldap-nightly", Job: "patch", Targets: []string{"group:lb"}, Window: says[1], Wait: says[2] + "m"})
 				clock := func(ms int64) string { return time.UnixMilli(ms).UTC().Format("15:04") }
 				for _, row := range rows[1:] {
 					at, err := time.Parse("15:04", row[0][:5])
@@ -134,7 +147,7 @@ func TestGuideNights(t *testing.T) {
 						case strings.HasPrefix(cell, "Succeeded"), strings.HasPrefix(cell, "Blocked"):
 							turns[agent] = strings.ToLower(regexp.MustCompile(`^\w+`).FindString(cell))
 							f.end(t, agent, "patch-"+strconv.Itoa(f.n[agent]), turns[agent])
-						case cell == "Waits for its turn", cell == "Waits for 10 minutes":
+						case cell == "Waits for its turn", cell == "Waits for "+says[2]+" minutes":
 							turns[agent] = turnWaiting
 						case cell == "Skipped":
 							turns[agent] = turnSkipped
@@ -171,5 +184,61 @@ func TestGuideNights(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// Who may do what is as the API has it.
+func TestGuideRoles(t *testing.T) {
+	needs := map[string]string{ // by the row of the table
+		"See everything, with every config and all output":           "viewer",
+		"Run and abort jobs, pause agents, change and run schedules": "operator",
+		"Quarantine an agent": "admin",
+	}
+	change := map[string]string{} // by request
+	for e, role := range endpoints {
+		if role != "viewer" && role != "code" {
+			change[e] = role
+		}
+	}
+	rows := guidetest.Table(t, "roles")
+	for _, row := range rows[1:] {
+		least := needs[row[0]]
+		for i, who := range rows[0][1:] {
+			if want := map[bool]string{true: "yes", false: "no"}[roles[strings.ToLower(who)] >= roles[least]]; least == "" || row[i+1] != want {
+				t.Errorf("%s, a %s: %s, not %s", row[0], who, row[i+1], want)
+			}
+		}
+		for e, role := range change {
+			if (least == "admin") == strings.Contains(e, "/quarantine") && least != "viewer" {
+				if role != least {
+					t.Errorf("%s needs the role %s, and the guide says %s", e, role, least)
+				}
+				delete(change, e)
+			}
+		}
+	}
+	if len(rows) != 1+len(needs) || len(change) > 0 {
+		t.Errorf("%d rows, and none for %v", len(rows), change)
+	}
+}
+
+// What the example of monitoring shows of the alerts is in their file.
+func TestGuideAlertsExample(t *testing.T) {
+	b, err := os.ReadFile("../../monitoring/alerts.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown := guidetest.Shown(guidetest.Section(t, "metrics"))
+	if want := fmt.Sprintf("SUCCESS: %d rules found", len(regexp.MustCompile(`(?m)^ *- (alert|record): `).FindAll(b, -1))); !strings.Contains(shown, want) {
+		t.Errorf("it doesn't show %q", want)
+	}
+	named := regexp.MustCompile(`alertname="(\w+)"`).FindAllStringSubmatch(shown, -1)
+	for _, m := range named {
+		if !strings.Contains(string(b), "- alert: "+m[1]+"\n") {
+			t.Errorf("there is no alert %s", m[1])
+		}
+	}
+	if len(named) == 0 {
+		t.Error("it shows no alert that fires")
 	}
 }

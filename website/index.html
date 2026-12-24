@@ -1421,11 +1421,11 @@ lease #4 the lease is over, and another member can have it</code></pre>
     <h3>The page</h3>
     <p>The page is at the server's address in a browser, for everybody who can <a href="#sign-in">sign in</a>. The <a href="demo/">demo</a> is the same page on machines that it makes up, and each link here
       opens it at what the text is about.</p>
-    <p>What you choose on the page is in its address, so a bookmark, or a link that you send, opens the same again. <em>Older</em> at the end of a list gets what came before.</p>
-    <p><b><a href="demo/#/agents">Agents</a></b> is what opens first: each machine with its group, its <a href="#agent-status">status</a>, its <a href="#last-change">last change</a> and its next. The numbers above the list
-      filter it, such as <a href="demo/#/agents?f=needs">those that need attention</a>. So does what you type: a name, a group, a status or <a href="#find-by-fact">a fact</a>.</p>
-    <p><b><a href="demo/#/agents?job=patch&amp;sort=-success">One job on all agents</a>:</b> choose it above the list. To see which machines nobody has patched for a month, choose <code>patch</code>, and under
-      <em>Last success</em> tick <em>more than 30 days ago</em> and <em>never</em>, or sort by <em>Oldest first</em>, where <em>never</em> comes first. The list has
+    <p>What you choose above a list, and the step of a run, is in the page's address, so a bookmark, or a link that you send, opens the same again. <em>Older</em> at the end of a list gets what came before.</p>
+    <p><b><a href="demo/#/agents">Agents</a></b> is what opens first: each machine with its group, its <a href="#agent-status">status</a>, its <a href="#last-change">last change</a> and its next one: the next job that can take it down. When the others are next is on the agent's page. The numbers above the list
+      filter it, such as <a href="demo/#/agents?f=needs">those that need attention</a>. So does what you type: a name, a group, a status or <a href="#find-by-fact">a fact</a>. The title of a column sorts by it, and filters by what is in it.</p>
+    <p><b><a href="demo/#/agents?job=patch&amp;sort=-success">One job on all agents</a>:</b> choose it above the list. To see which machines nobody has patched for the longest time, choose <code>patch</code>, and under
+      <em>Last success</em> choose <em>Oldest first</em>, where <em>never</em> comes first. The same menu leaves only those from <em>more than 30 days ago</em>, if there are any. The list has
       the agents with that job then, and above it is who doesn't have it. One <em>may have it</em> while the server doesn't know its config, as before it has connected once.
       A run that left a reboot to do doesn't count as a success, also not once the machine has <em>rebooted since</em>: the next run that succeeds does.</p>
     <p><b><a href="demo/#/agents/backup01.infra.example.com">An agent</a>.</b> What is wrong stands at the top, with what to do about it. Below are four tabs:</p>
@@ -1435,10 +1435,11 @@ lease #4 the lease is over, and another member can have it</code></pre>
       <li><a href="demo/#/agents/backup01.infra.example.com?tab=connection"><em>Connection</em></a>: whether it is connected, when it came and went, its version and its certificate.</li>
       <li><a href="demo/#/agents/backup01.infra.example.com?tab=config"><em>Config</em></a>: its config file as it is on the machine. Everybody who can sign in sees it, so put no secret in it.</li>
     </ul>
-    <p><b><a href="demo/#/agents/app01.infra.example.com/jobs/patch">A job on one agent</a></b> has its runs, each with how its time was divided. Its tab <a href="demo/#/agents/app01.infra.example.com/jobs/patch?view=facts"><em>Facts</em></a> has what it last
+    <p><b><a href="demo/#/agents/app01.infra.example.com/jobs/patch">A job on one agent</a></b> has its runs, each with how its time was divided. Find one by its result or its day, or by who or what started it. Its tab <a href="demo/#/agents/app01.infra.example.com/jobs/patch?view=facts"><em>Facts</em></a> has what it last
       reported, and each key there leads to its value in every run.</p>
     <p><b><a href="demo/#/agents/backup01.infra.example.com/runs/patch-10?step=post-check">A run</a></b> shows its output, live while it runs. At the left are its steps with their times. The step that you choose is in the address, so send that to show somebody
-      what failed. The arrows at the top lead to the job's runs before and after. A warning, such as a reboot that was skipped, stands at its step. The tab <em>Facts</em> has what the run reported, <a href="#facts">before the change and after</a>.</p>
+      what failed. The arrows at the top lead to the job's runs before and after. Why a reboot is still to do stands there too. A step that passed with a warning says so in its output. <em>Find in output</em>
+      looks through all steps, also in tries that are folded. The tab <em>Facts</em> has what the run reported, <a href="#facts">before the change and after</a>.</p>
     <p>Of a step that was tried many times, a run's page shows the first and the last of the tries that wrote the same and ended the same, and
       says how many are between them. <b>Copy</b> takes the step that is shown, or all output, and <b>Download</b> all of it, both with every try. In
       that text <code>$</code> stands before a command and <code>==</code> before what the agent says.</p>
@@ -1446,10 +1447,11 @@ lease #4 the lease is over, and another member can have it</code></pre>
       tries. The end of the output is in the run's folder on the machine.</p>
     <p><b><a href="demo/#/groups">Groups</a></b> has each group with what runs on it, which member has the lease, for how long and for which run, and who waits. <a href="demo/#/groups/db">A group's page</a> has its past runs as time lines too, what its
       members check on each other, and when each took the lease. If the members' configs differ, both pages say so, and the group's page says who says what.</p>
-    <p><b><a href="demo/#/schedules">Schedules</a></b> has how each schedule ended last and when it is next, what is <em>Coming up</em> in the next seven days with what may be in its way, and who changed what.
-      <a href="demo/#/schedules/lb-ldap">A schedule's page</a> has how its last runs went on each agent, and each leads to that agent's turn. <em>Run now…</em> there says first on which agents it would run, and why not on the others. <a href="#schedules">More on schedules</a> is below.</p>
-    <p><b><a href="demo/#/activity">Activity</a></b> has what happened on all of them, and who did it, with the reason that they gave. Choose <a href="demo/#/activity?kind=person"><em>People</em></a>, <em>Runs</em>, <em>Connections</em> or <em>Alerts</em>, and a
-      result. <em>Up to</em> takes you back to a day.</p>
+    <p><b><a href="demo/#/schedules">Schedules</a></b> has how each schedule ended last and when it is next, what is <em>Coming up</em>, and who changed what.
+      <a href="demo/#/schedules/lb-ldap">A schedule's page</a> has how its last runs went on each agent, and each leads to the agent's run, or to why it had none. The number above them opens <a href="demo/#/schedules/apps/runs/11">that night</a>: who had which turn, how long each step took, and a log of it all. While it goes on, you can stop it
+      there. <em>Run now…</em> says first on which agents it would run, and why not on the others. <a href="#schedules">More on schedules</a> is below.</p>
+    <p><b><a href="demo/#/activity">Activity</a></b> has what happened on all agents, and who did it, with the reason that they gave. Choose <a href="demo/#/activity?kind=person"><em>People</em></a>, <em>Runs</em>, <em>Connections</em> or <em>Alerts</em>, and a
+      result, or type a person, a job or a text. <em>Up to</em> takes you back to a day.</p>
     <p><b><a href="demo/#/server">The Upkeep server</a></b>, behind <em>Server up</em> at the bottom left, has its certificates and its time zone, and how many agents have which version, so that after an upgrade nobody is left
       out.</p>
     <p><b>The search</b> opens with <code>/</code> on every page. It finds agents, jobs, groups, schedules and the latest runs by their names, any run by its number, such as <code>#10</code>, and agents by a
@@ -1510,7 +1512,7 @@ lease #4 the lease is over, and another member can have it</code></pre>
       <tr><td>01:26</td><td></td><td>Succeeded</td><td>Succeeded, next tomorrow at 01:00</td></tr>
     </table></div>
     <p>What <code>patch</code> does between its start and its end is in <a href="#normal-night">the picture of a normal night</a>.</p>
-    <p><b>A night on which it fails on the first agent.</b> Nothing takes the second one down, and you put it right in the morning:</p>
+    <p><b>A night on which <code>patch</code> fails on the first agent.</b> Nothing takes the second one down, and you put it right in the morning:</p>
     <div class="tw wrap" id="bad-night"><table>
       <tr><th>Time</th><th><code>ldap01</code></th><th><code>ldap02</code></th><th>The schedule</th></tr>
       <tr><td>01:00</td><td><code>patch</code> starts</td><td>Waits for its turn</td><td>Running</td></tr>
@@ -1997,7 +1999,7 @@ $ sudo upkeep-server restore /var/backups/upkeep.db</code></pre>
 <pre><code>$ sudo systemctl enable --now upkeep-metrics.socket         <span class="c"># on each agent's machine</span>
 $ sudo systemctl enable --now upkeep-server-metrics.socket  <span class="c"># on the server's machine</span></code></pre>
     <p>The agent's metrics are then at <code>http://127.0.0.1:9138/metrics</code>, and the server's at
-      <code>http://127.0.0.1:9139/metrics</code>, for the machine itself alone. These steps let a Prometheus on another machine have them, here at 192.0.2.10, and end with an alert that you see fire:</p>
+      <code>http://127.0.0.1:9139/metrics</code>, for the machine itself alone. These steps let a Prometheus on another machine have them, here at 192.0.2.30, and end with an alert that you see fire:</p>
     <ol>
       <li><b>Give each socket another address,</b> with <code>sudo systemctl edit upkeep-metrics.socket</code>. The empty line takes the first
         one away. The last two are optional: they have systemd turn away everybody but this machine and your Prometheus.
@@ -2005,13 +2007,16 @@ $ sudo systemctl enable --now upkeep-server-metrics.socket  <span class="c"># on
 ListenStream=
 ListenStream=9138
 IPAddressDeny=any
-IPAddressAllow=localhost 192.0.2.10</code></pre>
-        Then <code>sudo systemctl restart upkeep-metrics.socket</code>. The server's works the same way, with 9139. If another program has the port,
+IPAddressAllow=localhost 192.0.2.30</code></pre>
+        Then <code>sudo systemctl restart upkeep-metrics.socket</code>. The server's is <code>upkeep-server-metrics.socket</code>, with 9139. If another program has the port,
         <code>enable --now</code> says only that a job failed: take another number here and in Prometheus's targets.</li>
       <li><b>Open the port in the firewall, to Prometheus alone.</b> With firewalld:
 <pre><code>app01$ sudo firewall-cmd --permanent --add-rich-rule=\
-'rule family=ipv4 source address=192.0.2.10 port port=9138 protocol=tcp accept'
-app01$ sudo firewall-cmd --reload</code></pre>
+'rule family=ipv4 source address=192.0.2.30 port port=9138 protocol=tcp accept'
+app01$ sudo firewall-cmd --reload
+upkeep01$ sudo firewall-cmd --permanent --add-rich-rule=\
+'rule family=ipv4 source address=192.0.2.30 port port=9139 protocol=tcp accept'
+upkeep01$ sudo firewall-cmd --reload</code></pre>
         The firewall is what counts: there is no sign-in and no encryption, and
         systemd leaves <code>IPAddressDeny=</code> out where the kernel can't do it, as in some containers. So see from a third machine that
         <code>curl</code> gets no answer. Whoever gets through can read them all, and with very many connections keep Prometheus from them. If the network between them isn't trusted, leave the address as it is, and put a proxy with TLS in front.</li>
@@ -2592,54 +2597,55 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
     <h3>The API by example</h3>
     <p>These are answers of a real server, laid out for reading. A … stands for what is left out. <code>auth</code> is the function above, and this one saves typing the rest:</p>
 <pre><code>$ api() { auth | curl -sS -H @- "https://upkeep.example.com/api/v1$1" "${@:2}"; }</code></pre>
+    <p>Without <code>people.tls</code>, as at the end of <a href="#getting-started">Getting started</a>, write the server's own name there, and <code>--cacert ~/.config/upkeep/ca.pem</code> after <code>-sS</code>.</p>
     <p><b>Every agent, with its status.</b> A running step has no <code>to</code> yet, and <code>bad</code> says that its last try failed:</p>
 <pre><code>$ api /agents
 {"agents": [
-  {"name": "app01.infra.example.com", "connected": true, "connected_since": 1798128022667, "status": "online", …,
-   "last": {"run": "find-updates-216", "job": "find-updates", "started": 1798128559094, "ended": 1798128559533,
+  {"name": "app01.infra.example.com", "connected": true, "connected_since": 1798130213536, "status": "online", …,
+   "last": {"run": "find-updates-212", "job": "find-updates", "started": 1798130319196, "ended": 1798130319649,
             "result": "succeeded"},
-   "last_change": {"run": "patch-3", "job": "patch", …, "result": "succeeded"},
+   "last_change": {"run": "patch-1", "job": "patch", …, "result": "succeeded"},
    "jobs": ["find-updates", "patch"], "lease_jobs": ["patch"]},
   {"name": "ldap01.infra.example.com", "connected": true, …, "status": "running", "group": "ldap", …,
-   "running": {"run": "patch-1", "job": "patch", "started": 1798128500563, "by": "the Upkeep server, for schedule …",
-               "steps": [{"name": "pre-check", "from": 1798128500572, "to": 1798128501010}, …,
-                         {"name": "post-check", "from": 1798128512474, "bad": true}],
-               "lease_taken": 1798128501018},
-   "lease": {"run": "patch-1", "held": true, "since": 1798128501007},
+   "running": {"run": "patch-6", "job": "patch", "started": 1798130319747, "by": "the Upkeep server, for schedule …",
+               "steps": [{"name": "pre-check", "from": 1798130319763, "to": 1798130320202}, …,
+                         {"name": "post-check", "from": 1798130324075, "bad": true}],
+               "lease_taken": 1798130320220},
+   "lease": {"run": "patch-6", "held": true, "since": 1798130320198},
    "next": [{"schedule": "ldap-nightly", "job": "patch", "lease": true, "at": 1798160400000}], …}, …]}</code></pre>
     <p><b>Start a job, and follow its output.</b> <code>-N</code> has <code>curl</code> print each line as it comes:</p>
 <pre><code>$ api /agents/app01.infra.example.com/jobs/patch/run -H "Content-Type: application/json" -d '{"reason": "new kernel"}'
-{"run": "patch-1"}
-$ api "/agents/app01.infra.example.com/runs/patch-1/messages?follow=1" -N
-{"n": 1, "at": 1798128569678, "text": "started, asked for by the Upkeep server, for first-steps", …}
-{"n": 2, "at": 1798128569686, "step": "pre-check", "text": "step pre-check: command 01, …"}
-{"n": 3, "at": 1798128569897, "command": 1, "text": "http://localhost/ answers with 200"}
-{"n": 4, "at": 1798128569900, "step": "pre-check", "text": "step pre-check passed in 0s"}
+{"run": "patch-2"}
+$ api "/agents/app01.infra.example.com/runs/patch-2/messages?follow=1" -N
+{"n": 1, "at": 1798130328573, "text": "started, asked for by the Upkeep server, for first-steps", …}
+{"n": 2, "at": 1798130328584, "step": "pre-check", "text": "step pre-check: command 01, …"}
+{"n": 3, "at": 1798130328797, "command": 1, "text": "http://localhost/ answers with 200"}
+{"n": 4, "at": 1798130328801, "step": "pre-check", "text": "step pre-check passed in 0s"}
 …
-{"n": 992, "at": 1798128582123, "text": "succeeded after 12s", "result": "succeeded"}</code></pre>
+{"n": 983, "at": 1798130344909, "text": "succeeded after 16s", "result": "succeeded"}</code></pre>
     <p>A line with <code>command</code> is what that command printed, and the others are the agent's. The last one has the <code>result</code>. If the connection is cut, go on with <code>&amp;from=</code> and the <code>n</code>
       after the last that you have.</p>
     <p><b>What the run reported,</b> and the latest facts of all jobs of an agent:</p>
-<pre><code>$ api /agents/app01.infra.example.com/runs/patch-1/facts
+<pre><code>$ api /agents/app01.infra.example.com/runs/patch-2/facts
 {"facts": [
   {"key": "glibc.version", "before": {"value": "2.34-168.el9_6.24", "step": "facts-before"},
                            "after": {"value": "2.34-290.el9_9.3", "step": "facts-after"}}, …,
-  {"key": "updates.pending", "before": {"value": "96", "step": "facts-before"},
+  {"key": "updates.pending", "before": {"value": "95", "step": "facts-before"},
                              "after": {"value": "0", "step": "facts-after"}}]}
 $ api /agents/app01.infra.example.com/facts
-{"facts": [
-  {"job": "find-updates", "key": "updates.pending", "value": "96", "run": "find-updates-216", "step": "list-updates",
-   "at": 1798128559521}, …,
-  {"job": "patch", "key": "updates.pending", "value": "0", "run": "patch-1", "step": "facts-after", "at": 1798128582114}]}</code></pre>
-    <p><b>A long list</b> comes 200 runs at a time. <code>more</code> goes into the next request as <code>before</code>, and the last part has none:</p>
+{"facts": [ …,
+  {"job": "find-updates", "key": "updates.pending", "value": "95", "run": "find-updates-212", "step": "list-updates",
+   "at": 1798130319630}, …,
+  {"job": "patch", "key": "updates.pending", "value": "0", "run": "patch-2", "step": "facts-after", "at": 1798130344899}]}</code></pre>
+    <p><b>A long list</b> comes 200 runs at a time. This gets the next part:</p>
 <pre><code>$ api "/agents/app01.infra.example.com/runs?job=find-updates"
 {"runs": [
-  {"agent": "app01.infra.example.com", "run": "find-updates-216", "job": "find-updates", "started": 1798128559094,
-   "ended": 1798128559533, "result": "succeeded", "by": "root", …, "summary": "updates pending: 96"}, …],
- "more": "1798127456034.1.app01.infra.example.com/find-updates-17"}
-$ more=1798127456034.1.app01.infra.example.com/find-updates-17
+  {"agent": "app01.infra.example.com", "run": "find-updates-212", "job": "find-updates", "started": 1798130319196,
+   "ended": 1798130319649, "result": "succeeded", "by": "root", …, "summary": "updates pending: 95"}, …],
+ "more": "1798130228819.1.app01.infra.example.com/find-updates-13"}
+$ more=1798130228819.1.app01.infra.example.com/find-updates-13
 $ api "/agents/app01.infra.example.com/runs?job=find-updates&amp;before=$more"
-{"runs": [{"agent": "app01.infra.example.com", "run": "find-updates-16", …}, …]}</code></pre>
+{"runs": [{"agent": "app01.infra.example.com", "run": "find-updates-12", …}, …]}</code></pre>
     <p><b>What isn't done</b> comes with a status of its own, here 400, 409 and 404. Add <code>-w '%{http_code}\n'</code> to see it:</p>
 <pre><code>$ api /agents/app01.infra.example.com/jobs/find-updates/run -H "Content-Type: application/json" -d '{}'
 {"error": "every action needs a reason, for the audit log, of at most 1024 bytes"}

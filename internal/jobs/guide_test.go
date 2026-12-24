@@ -1,6 +1,7 @@
 package jobs
 
 import (
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -21,6 +22,19 @@ import (
 	"github.com/kabsdk/upkeep/internal/link"
 	"github.com/kabsdk/upkeep/internal/runner"
 )
+
+// What the API's example shows of an agent's refusal is what the agent says.
+func TestGuideRefusal(t *testing.T) {
+	m := newMachine(t)
+	m.cfg = parsed(t, "app01.infra.example.com", "", "  find-updates: {steps: [{name: a, run: [/a]}]}\n  patch: {steps: [{name: a, run: [/a]}]}\n")
+	m.up()
+	defer m.down()
+	_, err := m.Start("nope", "ann", false, here)
+	says, _ := json.Marshal(map[string]string{"error": strings.TrimPrefix(err.Error(), "refused: ")})
+	if want := strings.Replace(string(says), ":", ": ", 1); !strings.Contains(guidetest.Shown(guidetest.Section(t, "api-examples")), want) {
+		t.Errorf("the guide doesn't show %s", want)
+	}
+}
 
 // The guide's chapter "Writing jobs" has its jobs and its tables from here: these tests read them out of the page, and play each row.
 

@@ -2135,6 +2135,7 @@ test("each link of the guide into the demo leads to what it is about", async () 
     "#/groups/db": ["main", /Past runs[\s\S]*What its members check on each other[\s\S]*The lease's log/],
     "#/schedules": ["main", /Last run[\s\S]*Coming up[\s\S]*Changes/],
     "#/schedules/lb-ldap": ["main", /Run now…[\s\S]*Last runs by agent[\s\S]*Changes/],
+    "#/schedules/apps/runs/11": ["main", /app01[\s\S]*post-check[\s\S]*Log[\s\S]*Blocked after/],
     "#/activity": ["main", /All\s+People\s+Runs\s+Connections\s+Alerts/],
     "#/activity?kind=person": ["main", /alice paused the schedule: storage[\s\S]*new disks in ceph02/],
     "#/server": ["main", /Agents' versions[\s\S]*Time zone[\s\S]*Certificate/],
