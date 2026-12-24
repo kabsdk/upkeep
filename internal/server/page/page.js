@@ -1230,7 +1230,7 @@ function runDraw() {
   // What went wrong, or stopped it.
   const [c, word, more] = end ? res(end.result) : v.first ? ["run", "Running"] : ["idle", "Nothing of it yet"];
   put($("x-m"), h("span", {}, S(v.cut && !end ? "warn" : c, v.cut && !end ? "Cut off" : word, failed ? "at " + failed.name : more)), v.first ? h("span", {}, gone ? "its end isn't known" : end ? took(end.at - v.first.at) : forH(v.first.at)) : null,
-    v.first ? h("small", { title: full(v.first.at) + (end && !gone ? " – " + full(end.at) : "") }, during(v.first.at, gone ? null : end?.at), v.first.by ? [", ", v.of ? ["by ", h("a", { href: srunHref(v.of.schedule, v.of.n) }, h("u", {}, srunT(v.of.schedule, v.of.n))), v.of.by ? `, run now by ${v.of.by}` : null] : byH(v.first.by)] : "") : null, v.summary ? h("span", {}, `“${v.summary}”`) : null);
+    v.first ? h("small", { title: full(v.first.at) + (end && !gone ? " – " + full(end.at) : "") }, during(v.first.at, gone ? null : end?.at), v.first.by ? [", ", v.of ? ["by ", h("a", { href: srunHref(v.of.schedule, v.of.n) }, h("u", {}, srunT(v.of.schedule, v.of.n))), v.of.by ? `, ${v.of.asked ? "asked for" : "run now"} by ${v.of.by}` : null] : byH(v.first.by)] : "") : null, v.summary ? h("span", {}, `“${v.summary}”`) : null);
   // Once its point of no return has started a command, the agent aborts it no more.
   const late = v.parts.some((p) => p.ran && p.kind === "step" && stepIn(v.c, cur.job, p.name)?.no_return);
   const asked = v.aborting || Date.now() - (v.asked || 0) < 30000; // an older agent doesn't say that it refuses
@@ -1867,8 +1867,8 @@ async function firstly(q) {
   if (says instanceof SignedOut) return signIn(says.canSignIn);
   put($("m-first"), says);
 }
-// asked is the time that the dialog has, as the server takes it, or "" for none.
-const asked = () => (!ASK?.when || !$("m-pick").value ? "" : $("m-pick").value === "own" ? $("m-time").value.replace("T", " ") : $("m-pick").value);
+// timeGiven is the time that the dialog has, as the server takes it, or "" for none.
+const timeGiven = () => (!ASK?.when || !$("m-pick").value ? "" : $("m-pick").value === "own" ? $("m-time").value.replace("T", " ") : $("m-pick").value);
 function whenFor(w, was) {
   $("m-when").hidden = !w;
   if (!w) return;
@@ -1883,7 +1883,7 @@ function whenFor(w, was) {
 let picking = 0;
 // picked is for another time: what the button does then, and what the server says of it.
 function picked() {
-  const q = ASK, w = q.when, mine = ++picking, t = asked();
+  const q = ASK, w = q.when, mine = ++picking, t = timeGiven();
   $("m-own").hidden = $("m-pick").value !== "own";
   $("m-ok").textContent = ($("m-pick").value && w.ok) || q.ok;
   $("m-err").textContent = "";
@@ -1926,12 +1926,12 @@ $("mform").addEventListener("submit", async (e) => {
     $("m-err").textContent = "Give a reason. It goes into the log.";
     return $("m-reason").focus();
   }
-  if ($("m-pick").value === "own" && q.when && !asked()) {
+  if ($("m-pick").value === "own" && q.when && !timeGiven()) {
     $("m-err").textContent = "Give a day and a time.";
     return $("m-time").focus();
   }
   if (ME.second_factor) return confirmed(reason);
-  const body = { reason, ...q.more, ...(asked() && { [q.when.field]: asked() }) };
+  const body = { reason, ...q.more, ...(timeGiven() && { [q.when.field]: timeGiven() }) };
   $("m-ok").disabled = true;
   $("m-err").textContent = "";
   const shown = () => ASK === q; // a person may close the dialog meanwhile, and the server does it all the same
@@ -1979,7 +1979,7 @@ function kept() {
 }
 // confirmed sends the person to the provider, to confirm the session with a second factor.
 function confirmed(reason) {
-  keep({ act: ASK.act, args: ASK.args, reason, time: asked() });
+  keep({ act: ASK.act, args: ASK.args, reason, time: timeGiven() });
   leaving = true;
   location.assign("/sign-in?second=1&to=" + enc(cur.hash.replace(/^#/, "")));
 }
@@ -2540,7 +2540,7 @@ function stale(e) {
 // signIn stops the page, and shows how to sign in, or that nobody can.
 function signIn(can) {
   // What was being asked for or edited is there again afterwards.
-  if (ASK && !ASK.plain) keep({ act: ASK.act, args: ASK.args, reason: $("m-reason").value.trim(), time: asked() });
+  if (ASK && !ASK.plain) keep({ act: ASK.act, args: ASK.args, reason: $("m-reason").value.trim(), time: timeGiven() });
   else if (cur.page === "editor" && unsaved()) keep();
   for (const s of cur.stops) s();
   cur = { page: null, stops: [], failed: true };

@@ -45,11 +45,11 @@ func TestGuideStatuses(t *testing.T) {
 	s.mu.Lock()
 	s.configs["a.example.com"] = &AgentConfig{BootTimeout: Duration(time.Hour)}
 	s.statuses["a.example.com"] = st
-	s.held = map[string]Held{"a.example.com": {Paused: &Action{}, Quarantined: &Action{}}}
+	s.held = map[string]Held{"a.example.com": {Paused: &Pause{}, Quarantined: &Action{}}}
 	s.mu.Unlock()
 	info, differs := AgentInfo{Name: "a.example.com", Running: &RunInfo{}, RunsUnknown: "the disk"}, "lb"
 	ends := []func(){
-		func() { s.held["a.example.com"] = Held{Paused: &Action{}} },
+		func() { s.held["a.example.com"] = Held{Paused: &Pause{}} },
 		func() { st.rebooting = 0 },
 		func() { info.Connected = true },
 		func() { st.blocked = nil },
