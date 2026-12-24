@@ -36,6 +36,48 @@ func without(s string) string {
 	return regexp.MustCompile(`,(\s*[\]}])`).ReplaceAllString(s, "$1")
 }
 
+// An agent of which every status of the guide's table is true has the first of them, and then each of the others in turn, once the one before it
+// has ended.
+func TestGuideStatuses(t *testing.T) {
+	pp := newPeople(t, "a.example.com")
+	s, now, day := pp.srv, pp.clock().UnixMilli(), int64(24*60*60*1000)
+	st := &agentStatus{blocked: []BlockInfo{{Run: "patch-1"}}, reboot: &RebootInfo{Run: "patch-1"}, rebooting: now, expires: &CertInfo{Until: now + day}}
+	s.mu.Lock()
+	s.configs["a.example.com"] = &AgentConfig{BootTimeout: Duration(time.Hour)}
+	s.statuses["a.example.com"] = st
+	s.held = map[string]Held{"a.example.com": {Paused: &Action{}, Quarantined: &Action{}}}
+	s.mu.Unlock()
+	info, differs := AgentInfo{Name: "a.example.com", Running: &RunInfo{}, RunsUnknown: "the disk"}, "lb"
+	ends := []func(){
+		func() { s.held["a.example.com"] = Held{Paused: &Action{}} },
+		func() { st.rebooting = 0 },
+		func() { info.Connected = true },
+		func() { st.blocked = nil },
+		func() { differs = "" },
+		func() { info.Running = nil },
+		func() { st.expires = nil },
+		func() { delete(s.statuses, "a.example.com") }, // as only what an agent says of itself has a reboot
+		func() { delete(s.held, "a.example.com") },
+		func() { s.statuses["a.example.com"] = &agentStatus{} },
+		func() { info.RunsUnknown = "" },
+		func() {},
+	}
+	rows := guidetest.Table(t, "agent-status")[1:]
+	if len(rows) != len(ends) {
+		t.Fatalf("the guide has %d statuses, and not %d", len(rows), len(ends))
+	}
+	for i, end := range ends {
+		is := AgentInfo{Name: info.Name, Connected: info.Connected, Running: info.Running, RunsUnknown: info.RunsUnknown}
+		s.status(&is, differs)
+		if !strings.EqualFold(is.Status, rows[i][0]) {
+			t.Errorf("the guide's status %d is %s, and an agent's is %s", i+1, rows[i][0], is.Status)
+		}
+		s.mu.Lock()
+		end()
+		s.mu.Unlock()
+	}
+}
+
 // Each request in "The API by example" is one that the server has, and what it answers there has only fields that it may have.
 func TestGuideAPIExamples(t *testing.T) {
 	templates := map[string]any{"POST /agents/{agent}/jobs/{job}/run": struct {

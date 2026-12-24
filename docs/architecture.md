@@ -1263,7 +1263,7 @@ can't be down at once, all of them are one group. Two groups whose scripts check
 each other don't do that: both can look at the same moment, see that all is well,
 and go.
 
-**The lease is every other member's yes** ([decision 31](decisions.md)). No
+**Every other member must agree before a member gets the lease** ([decision 31](decisions.md)). No
 machine keeps it for the others.
 
 1. The agent writes down that it wants the lease. From then on it says no to

@@ -67,6 +67,7 @@ wrong. Only if that is clearly better than a playbook does the rest follow.
 | 31 | Writing jobs | The guide's chapter of that name: a job that grows, tables of exit codes, tries and what an early end still runs, played by tests on the engine, and facts from a script to the search |
 | 32 | Groups in the guide | Two pictures of a night, one that fails too, a config that works as it is, and the way from a failure back to normal with real output |
 | 33 | Using and running in the guide | Every view of the page with a link into the demo, a schedule made step by step, two nights by the clock, answers of the API, and monitoring up to an alert that fires |
+| 34 | The guide's wording | What several sections said is said once and linked to, except where missing it could do harm. No paragraph over 100 words, and an agent's statuses as a table |
 
 ## Found on 21 December 2026
 
