@@ -211,14 +211,24 @@ func (c *client) putSchedules(file, why string, stdout io.Writer) error {
 }
 
 // changes writes who changed the schedules, when, why and what.
-func (c *client) changes(stdout io.Writer) error {
-	var r struct {
-		TimeZone string `json:"time_zone"`
-		Changes  []server.Change
+func (c *client) changes(which url.Values, stdout, stderr io.Writer) error {
+	var r server.ChangesAnswer
+	if _, err := time.Parse(time.DateOnly, which.Get("before")); err == nil { // a day by the server's clock, as the times below
+		var now server.ServerAnswer
+		if err := c.get("/api/v1/server", &now); err != nil {
+			return err
+		}
+		from(which, zoneOf(now.TimeZone, io.Discard))
 	}
-	if err := c.get("/api/v1/schedules/changes", &r); err != nil {
+	if err := c.get("/api/v1/schedules/changes?"+which.Encode(), &r); err != nil {
 		return err
 	}
+	for _, ch := range r.Changes {
+		if !isBefore(ch.At, which) {
+			return errOlder
+		}
+	}
+	defer goesOn(r.More, stderr)
 	loc := zoneOf(r.TimeZone, stdout)
 	for _, ch := range r.Changes {
 		fmt.Fprintf(stdout, "revision %d, %s, by %s: %s\n", ch.Revision, time.UnixMilli(ch.At).In(loc).Format("2006-01-02 15:04"), ch.By,
@@ -231,14 +241,17 @@ func (c *client) changes(stdout io.Writer) error {
 }
 
 // schedRuns writes a schedule's runs, the latest first, each agent's turn below its run.
-func (c *client) schedRuns(name string, stdout io.Writer) error {
-	var r struct {
-		TimeZone string `json:"time_zone"`
-		Runs     []server.SchedRun
-	}
-	if err := c.get("/api/v1/schedules/"+url.PathEscape(name)+"/runs", &r); err != nil {
+func (c *client) schedRuns(name string, which url.Values, stdout, stderr io.Writer) error {
+	var r server.SchedRunsAnswer
+	if err := c.get("/api/v1/schedules/"+url.PathEscape(name)+"/runs?"+which.Encode(), &r); err != nil {
 		return err
 	}
+	for _, run := range r.Runs {
+		if !isBefore(int64(run.N), which) {
+			return errOlder
+		}
+	}
+	defer goesOn(r.More, stderr)
 	loc := zoneOf(r.TimeZone, stdout)
 	for _, run := range r.Runs {
 		result := run.Result

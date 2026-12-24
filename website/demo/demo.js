@@ -1414,6 +1414,10 @@ const ANSWERS = {
     for (const x of ["before", "result", "number"]) if (each && q.has(x)) throw no(400, "each gives the latest runs of each job, so it doesn't go with " + x);
     return each ? { runs: latest(runs).filter((r) => (n[r.job] = (n[r.job] || 0) + 1) <= each).map(full) } : runsIn(runs, q, 200, Infinity, full);
   },
+  "/agents/{agent}/runs/{run}": (q, name, run) => {
+    const r = knownRun(name, run), L = known(name).runs.filter((x) => x.job === r.job).sort((x, y) => orderOf(runPlace(x, x.started), runPlace(y, y.started))), i = L.indexOf(r);
+    return { run: full(r), older: L[i + 1]?.run, newer: L[i - 1]?.run };
+  },
   "/agents/{agent}/runs/{run}/facts": (q, name, run) => ({ facts: Object.entries(knownRun(name, run).facts).sort().map(([key, f]) => ({ key, ...f })) }),
   "/schedules": () => ({ revision: doc.revision, time_zone: zone, schedules: doc.schedules, warnings: warnings(doc.schedules).map((w) => `schedule ${w.of}: ${w.text}`),
     status: [...doc.schedules.map(status), ...Object.values(GOING).filter((g) => !doc.schedules.some((sc) => sc.name === g.run.schedule)).map(({ run }) => ({ name: run.schedule, removed: true, going: run.n, runs: run.n }))] }),

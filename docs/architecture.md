@@ -1742,6 +1742,7 @@ The API is JSON:
 | `POST /api/v1/agents/{agent}/jobs/{job}/run` | ask the agent to run a job, `{"reason": "..."}`; answers with the run, or why the agent refused | operator |
 | `POST /api/v1/agents/{agent}/runs/{run}/abort` | ask the agent to abort a run, `{"reason": "..."}` | operator |
 | `GET /api/v1/agents/{agent}/runs/{run}/messages` | a run's events and output, one JSON object a line, from `?from=N`; with `?follow=1` also those that come, until it ends | viewer |
+| `GET /api/v1/agents/{agent}/runs/{run}` | a run, as the list has it, and the runs of its job right before and after it: `older` and `newer` | viewer |
 | `GET /api/v1/agents/{agent}/runs/{run}/facts` | a run's facts: of each key what was reported before the first step that needs the lease and after, and by which step | viewer |
 | `GET /api/v1/agents/{agent}/facts` | the latest facts of each of the agent's jobs, each with the job, the run and the step that reported it, and when | viewer |
 | `GET /api/v1/facts` | the latest facts of every agent, by job, their values only | viewer |
@@ -1783,7 +1784,7 @@ anything yet. One token, or one person signed in, follows at most 16 runs at onc
 hours, and `upkeepctl` asks again from where it was, waiting longer each time
 that nothing came, up to 30 seconds.
 
-`upkeepctl` is its client: `agents`, `runs AGENT`, `run AGENT JOB --reason TEXT`,
+`upkeepctl` is its client: `agents`, `runs AGENT`, with `--job`, `--result` and `--before` as the API has them, `run AGENT JOB --reason TEXT`,
 which follows the run and exits 0 if it succeeded, had nothing to do or waits for a
 reboot, `watch AGENT RUN`, `abort AGENT RUN --reason TEXT`, `config AGENT`,
 `agent pause AGENT`, `agent resume AGENT` and `agent quarantine AGENT [--end]`, each with `--reason TEXT`, and
@@ -2105,7 +2106,7 @@ or can't be read.
     each, to tick and untick: "Blocked" and "Running patch" under Status, days
     under Next change. Nothing ticked shows everything. The same menu sorts,
     and nothing in it moves while it is open. What is ticked stands beside the
-    search box and in the page's address, so a filtered list can be
+    search box and in the page's address, and so does the order, so a filtered list can be
     bookmarked. An address of 0.1.0, with `last=failed-patch`, opens with Failed
     and Blocked ticked.
     Each agent has **one** status, the first of these that is true:
@@ -2119,11 +2120,13 @@ or can't be read.
   - **An agent:** a table of its jobs, like a Jenkins server's: each job with
     its steps under its name, its last run, what it last reported, with the way
     to its facts, the runs before that, when each schedule runs it
-    next, and Run. Then its connection and its config. Pause, which has the
+    next, and Run. Then *Activity*, with what the page Activity has, for this agent only; its connection; and
+    its config. Pause, which has the
     schedules skip it, and for an admin Quarantine.
   - **A job on an agent** has a page of its own: its steps in order, with the
     part that needs the group's lease underlined, and its runs. A run is a bar
-    of those steps, each as wide as it took. Any number of steps fits.
+    of those steps, each as wide as it took. Any number of steps fits. The runs go on with *Older*, and have the choices of Activity. The text
+    box finds who asked for one, the schedule and a step.
   - **A run:** its steps on the left, with their time, and the output on the
     right, live, with search in it. It opens at the step that failed,
     or at the one that somebody chose, which is in the address. Abort is there until
@@ -2148,10 +2151,13 @@ or can't be read.
     to the agent and its run stands beside it, and a log of what happened in order. There a button
     shows the wait to scale. A member's run names the schedule's run that it
     was in, which leads back.
+    The page has the last 50 runs of each job of a member and the last 100 of a schedule. It says since when its past runs, and the lease's log, are
+    complete, if the server has more.
     In the list of groups, those that run or need attention come first.
   - **A schedule:** its agents against its last runs, as a grid, and who
     changed it, when and why. An agent's turn that has no run, such as one
-    that was skipped, leads to its line in the schedule's run. *Run now* says
+    that was skipped, leads to its line in the schedule's run. *Older* adds runs to the grid, and more of its changes. With more than 40 agents, a
+    choice there and on a run shows only those that didn't pass. *Run now* says
     on how many agents at most, as things are now, and names those that are
     paused, quarantined, not connected, blocked, busy or without the job, and
     those that get no lease: the members of their group don't agree, or

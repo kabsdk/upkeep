@@ -593,6 +593,30 @@ func TestOlder(t *testing.T) {
 		if len(seen) != 2*schedRuns+5 {
 			t.Errorf("store %d: %d runs of the schedule, of %d", i, len(seen), 2*schedRuns+5)
 		}
+		// From a job's latest run to its first and back, one by one, as its list has them.
+		var L []string
+		for q := (url.Values{"job": {"find-updates"}}); len(L) == 0 || q.Get("before") != ""; {
+			a := ask[RunsAnswer](t, pp, "/agents/b.example.com/runs", q)
+			for _, r := range a.Runs {
+				L = append(L, r.Run)
+			}
+			q.Set("before", a.More)
+		}
+		for n, run := range L {
+			want := RunAnswer{}
+			if n > 0 {
+				want.Newer = L[n-1]
+			}
+			if n+1 < len(L) {
+				want.Older = L[n+1]
+			}
+			if is := ask[RunAnswer](t, pp, "/agents/b.example.com/runs/"+run, url.Values{}); is.Run.Run != run || is.Older != want.Older || is.Newer != want.Newer {
+				t.Fatalf("store %d: beside %s are %s and %s, and in the list %s and %s", i, is.Run.Run, is.Older, is.Newer, want.Older, want.Newer)
+			}
+		}
+		if resp, body := pp.get("GET", "/api/v1/agents/b.example.com/runs/patch-999", opToken); len(L) < 20 || resp.StatusCode != 404 {
+			t.Errorf("store %d: %d runs; of one that isn't there: %d %s", i, len(L), resp.StatusCode, body)
+		}
 		// A run's number, however old it is, also of one whose name another took.
 		if _, err := st.Add("b.example.com", "patch-7.1", 1, []*upkeepv1.RunMsg{event(1, "started", ""), event(2, "done", "succeeded")}); err != nil {
 			t.Fatal(err)

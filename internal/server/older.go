@@ -96,6 +96,7 @@ type RunQuery struct {
 	Number     string   // such as 55, which finds patch-55 and also patch-55.1 (see aside)
 	ByEnd      bool     // by when they ended, or began if they go on, and not all by when they began
 	After      place    // those that stand after it
+	Newer      bool     // those before it instead, the nearest first
 	Limit      int
 }
 
@@ -142,6 +143,9 @@ func (q RunQuery) where() (at, where string, args []any) {
 	}
 	p := q.After.in(inRuns)
 	where, args = at+` <= ? AND (`+at+` < ? OR (agent, run) > (?, ?))`, []any{p.at, p.at, p.agent, p.run}
+	if q.Newer {
+		where = at + ` >= ? AND (` + at + ` > ? OR (agent, run) < (?, ?))`
+	}
 	and := func(what string, more ...any) { where, args = where+" AND "+what, append(args, more...) }
 	if q.Agent != "" {
 		and(`agent = ?`, q.Agent)
@@ -161,13 +165,18 @@ func (q RunQuery) where() (at, where string, args []any) {
 
 func (q RunQuery) has(r RunInfo) bool {
 	number := strings.TrimPrefix(r.Run, jobOf(r.Run)+"-") + "."
-	return order(q.After.in(inRuns), q.placeOf(r)) < 0 && (q.Agent == "" || r.Agent == q.Agent) && (q.Job == "" || jobOf(r.Run) == q.Job) &&
+	from := order(q.After.in(inRuns), q.placeOf(r))
+	return (from < 0 && !q.Newer || from > 0 && q.Newer) && (q.Agent == "" || r.Agent == q.Agent) && (q.Job == "" || jobOf(r.Run) == q.Job) &&
 		(len(q.Results) == 0 || isResult(q.Results, r.Result)) && (q.Number == "" || strings.HasPrefix(number, q.Number+"."))
 }
 
 func (st *SQLStore) Runs(ctx context.Context, q RunQuery) ([]RunInfo, error) {
 	at, where, args := q.where()
-	rows, err := st.look.QueryContext(ctx, `SELECT agent, run, started, ended, result FROM runs WHERE `+where+` ORDER BY `+at+` DESC, agent, run LIMIT ?`, append(args, q.Limit)...)
+	order := at + ` DESC, agent, run`
+	if q.Newer {
+		order = at + `, agent DESC, run DESC`
+	}
+	rows, err := st.look.QueryContext(ctx, `SELECT agent, run, started, ended, result FROM runs WHERE `+where+` ORDER BY `+order+` LIMIT ?`, append(args, q.Limit)...)
 	if err != nil {
 		return nil, err
 	}
@@ -197,6 +206,9 @@ func (m *memoryStore) Runs(_ context.Context, q RunQuery) ([]RunInfo, error) {
 		}
 	}
 	slices.SortFunc(all, func(a, b RunInfo) int { return order(q.placeOf(a), q.placeOf(b)) })
+	if q.Newer {
+		slices.Reverse(all)
+	}
 	return all[:min(q.Limit, len(all))], nil
 }
 

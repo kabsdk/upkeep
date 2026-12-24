@@ -22,6 +22,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,7 +35,8 @@ import (
 
 const usage = `Usage:
   upkeepctl agents                                   the agents: each one's status, such as lost, blocked or online, and why
-  upkeepctl runs AGENT                               an agent's runs, the latest first
+  upkeepctl runs AGENT [--job JOB] [--result RESULT] [--before DATE]
+                                                     an agent's runs, the latest first, such as with --result failed,blocked
   upkeepctl run AGENT JOB --reason TEXT [--detach]   ask the agent to run a job, and follow it
   upkeepctl watch AGENT RUN                          follow a run, such as patch-15, from its start
   upkeepctl abort AGENT RUN --reason TEXT            ask the agent to abort a run
@@ -47,8 +50,8 @@ const usage = `Usage:
   upkeepctl schedules get                            the schedules as JSON, to change and put back
   upkeepctl schedules check FILE                     what putting that file back would change, and what is wrong with it
   upkeepctl schedules put FILE --reason TEXT         put back what get wrote, changed; - reads it from stdin
-  upkeepctl schedules changes                        who changed the schedules, when, why and what
-  upkeepctl schedule runs NAME                       a schedule's runs, the latest first, with each agent's turn
+  upkeepctl schedules changes [--before DATE]        who changed the schedules, when, why and what
+  upkeepctl schedule runs NAME [--before RUN]        a schedule's runs, the latest first, with each agent's turn
   upkeepctl schedule run NAME --reason TEXT          start a run of the schedule now
   upkeepctl schedule stop NAME RUN --reason TEXT     stop the run: the agents that run finish, and no other starts
   upkeepctl schedule stop-waiting NAME RUN --reason TEXT
@@ -68,6 +71,9 @@ Where the server is, and how upkeepctl knows it:
                       it, the system's CAs check it, as for a server with people.tls). A crl.pem beside it, the
                       CA's too, says which certificates were revoked
   UPKEEP_TOKEN_FILE   an API token, in a file only you can read (default: your sign-in, or else ~/.config/upkeep/token)
+
+A long list comes a part at a time, and says on stderr which --before gives the next part. A date is a day such as 2026-12-17:
+--before gives what was before it.
 
 run and watch exit 0 when the run succeeded, had nothing to do, or waits for a reboot, and 1 otherwise; run --detach and
 abort, 0 once the agent was asked. Any command exits 1 when it fails, and 2 when it was called wrongly, or has no server,
@@ -94,6 +100,9 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	out := fs.String("out", "", "the file to write the token to")
 	anyway := fs.Bool("anyway", false, "resume a blocked schedule without the job's success")
 	end := fs.Bool("end", false, "end an agent's quarantine")
+	job := fs.String("job", "", "the runs of this job only")
+	result := fs.String("result", "", "the runs that ended so, such as failed,blocked")
+	before := fs.String("before", "", "what was before this day, or before what the last part of the list said")
 	pos, err := parse(fs, args[1:])
 	if err != nil {
 		return 2
@@ -119,6 +128,21 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case *end && cmd != "agent quarantine", *anyway && cmd != "schedule resume":
 		fmt.Fprintf(stderr, "upkeepctl %s: --end is for agent quarantine, and --anyway for schedule resume\n", cmd)
 		return 2
+	case *job+*result != "" && cmd != "runs", *before != "" && cmd != "runs" && cmd != "schedule runs" && cmd != "schedules changes":
+		fmt.Fprintf(stderr, "upkeepctl %s: --job and --result are for runs, and --before for runs, schedule runs and schedules changes\n", cmd)
+		return 2
+	}
+	which := url.Values{}
+	for k, v := range map[string]string{"job": *job, "result": *result, "before": *before} {
+		if v != "" {
+			which.Set(k, v)
+		}
+	}
+	if *before != "" {
+		if err := checkBefore(cmd, which); err != nil {
+			fmt.Fprintf(stderr, "upkeepctl %s: %v\n", cmd, err)
+			return 2
+		}
 	}
 	switch args[0] {
 	case "version":
@@ -150,15 +174,15 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "schedules check":
 		err = c.checkSchedules(pos[0], stdout)
 	case "schedules changes":
-		err = c.changes(stdout)
+		err = c.changes(which, stdout, stderr)
 	case "schedule runs":
-		err = c.schedRuns(pos[0], stdout)
+		err = c.schedRuns(pos[0], which, stdout, stderr)
 	case "schedule run", "schedule stop", "schedule stop-waiting", "schedule pause", "schedule resume":
 		err = c.schedule(strings.TrimPrefix(cmd, "schedule "), pos, *why, *anyway, stdout)
 	case "agent pause", "agent resume", "agent quarantine":
 		err = c.hold(strings.TrimPrefix(cmd, "agent "), pos[0], *why, *end, stdout)
 	case "runs":
-		err = c.runs(pos[0], stdout)
+		err = c.runs(pos[0], which, stdout, stderr)
 	case "run":
 		return c.start(pos[0], pos[1], *why, *detach, stdout, stderr)
 	case "watch":
@@ -556,11 +580,60 @@ func since(ms int64) string {
 	return " since " + stamp(ms)
 }
 
-func (c *client) runs(agent string, stdout io.Writer) error {
-	var r struct{ Runs []server.RunInfo }
-	if err := c.get("/api/v1/agents/"+url.PathEscape(agent)+"/runs", &r); err != nil {
+// checkBefore checks what --before says: a run's number for a schedule's runs, else a day or what the last part of the list said.
+func checkBefore(cmd string, which url.Values) error {
+	before := which.Get("before")
+	if cmd == "schedule runs" {
+		n := strings.TrimPrefix(before, "#")
+		if i, err := strconv.ParseUint(n, 10, 64); err != nil || i == 0 {
+			return errors.New("--before is the number of a run here, such as 55")
+		}
+		which.Set("before", n)
+		return nil
+	}
+	if _, err := time.Parse(time.DateOnly, before); err != nil && !strings.Contains(before, ".") {
+		return errors.New("--before is a day such as 2026-12-17, or what the last part of the list said")
+	}
+	return nil
+}
+
+// from puts the start of the day in --before in its place, by the clock of loc.
+func from(which url.Values, loc *time.Location) {
+	if day, err := time.ParseInLocation(time.DateOnly, which.Get("before"), loc); err == nil {
+		which.Set("before", strconv.FormatInt(day.UnixMilli(), 10))
+	}
+}
+
+// errOlder is for an answer that has what wasn't asked for: a server from before these questions gives the latest of all.
+var errOlder = errors.New("the Upkeep server is older than this upkeepctl and can't list by --result or --before: update the server, or leave them out")
+
+// isBefore says whether a time, or a schedule's run, is one that --before asked for. Beside a place in a list others have the same time.
+func isBefore(n int64, which url.Values) bool {
+	text, _, place := strings.Cut(which.Get("before"), ".")
+	before, err := strconv.ParseInt(text, 10, 64)
+	return err != nil || n < before || place && n == before
+}
+
+// goesOn says how to get the next part of a list, beside what was asked for, on stderr: what reads the list needn't skip it.
+func goesOn(more string, stderr io.Writer) {
+	if more != "" {
+		fmt.Fprintln(stderr, "there are older ones: --before", text.Line(more))
+	}
+}
+
+func (c *client) runs(agent string, which url.Values, stdout, stderr io.Writer) error {
+	var r server.RunsAnswer
+	from(which, time.Local)
+	if err := c.get("/api/v1/agents/"+url.PathEscape(agent)+"/runs?"+which.Encode(), &r); err != nil {
 		return err
 	}
+	results := strings.Split(which.Get("result"), ",")
+	for _, x := range r.Runs {
+		if !isBefore(x.Started, which) || which.Has("result") && !slices.Contains(results, x.Result) && !slices.Contains(results, "unknown") {
+			return errOlder
+		}
+	}
+	defer goesOn(r.More, stderr)
 	for _, x := range r.Runs {
 		result := x.Result
 		if result == "" {

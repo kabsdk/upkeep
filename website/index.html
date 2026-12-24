@@ -474,7 +474,8 @@ app01.infra.example.com started find-updates-1
 19:08:02 == step list-updates passed in 0s
 19:08:02 == succeeded after 0s</code></pre>
     <p>The last line says how the run ended. On AlmaLinux and RHEL, if there are no updates, the output says that the command printed nothing, and that is a good end too.</p>
-    <p>The server keeps each run with its output. This lists the runs, and shows one again:</p>
+    <p>The server keeps each run with its output. This lists the runs, also with <code>--job</code>, <code>--result failed,blocked</code> or
+      <code>--before 2026-12-17</code>, and shows one again:</p>
 <pre><code>$ upkeepctl runs app01.infra.example.com
 find-updates-1           2026-12-23 19:08:01  succeeded
 $ upkeepctl watch app01.infra.example.com find-updates-1</code></pre>
@@ -858,6 +859,8 @@ exit "$rc"</code></pre>
     <p>The page shows the agents, their jobs, facts and config, each run's output, live, the groups, the schedules
       and what happened, with a search from everywhere (<code>/</code>), also in the output of old runs. Each agent's
       config file is there as it is on the machine, for everybody who can <a href="#sign-in">sign in</a>, so put no secret in it.</p>
+    <p><b>Older</b> at the end of a list gets what came before. An agent's <b>Activity</b> has what all of its jobs did, in one list. What you
+      choose above a list is in the address, so a bookmark opens the same list again.</p>
   </div>
 
   <div class="sub" id="agent-status">
@@ -937,8 +940,8 @@ revision 8:
     <div class="tw"><table>
       <tr><td><code>upkeepctl schedules</code></td><td>Each schedule, when it starts next, and whether it is paused, blocked
         or running</td></tr>
-      <tr><td><code>upkeepctl schedules changes</code></td><td>Who changed the schedules, when, why and what</td></tr>
-      <tr><td><code>upkeepctl schedule runs NAME</code></td><td>Its runs, the latest first, with each agent's turn</td></tr>
+      <tr><td><code>upkeepctl schedules changes</code></td><td>Who changed the schedules, when, why and what, also <code>--before 2026-12-17</code></td></tr>
+      <tr><td><code>upkeepctl schedule runs NAME</code></td><td>Its runs, the latest first, with each agent's turn, also <code>--before 55</code></td></tr>
       <tr><td><code>upkeepctl schedule run NAME</code></td><td>Starts a run now, outside its days and window, also while
         it is paused or blocked</td></tr>
       <tr><td><code>upkeepctl schedule stop NAME RUN</code></td><td>The agents that run finish, and no other starts</td></tr>
@@ -1876,6 +1879,7 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
       <tr><td><code>GET /agents/A/config</code></td><td>Its config, as the agent last said</td></tr>
       <tr><td><code>GET /agents/A/facts</code>, <code>/facts</code></td><td>The latest facts of one agent's jobs, or of all agents'</td></tr>
       <tr><td><code>GET /agents/A/runs</code>, <code>/runs</code></td><td>The runs of one agent, also with <code>?job=NAME</code>, or of all; both also with <code>?number=55</code></td></tr>
+      <tr><td><code>GET /agents/A/runs/RUN</code></td><td>One run, with the runs of its job right before and after it</td></tr>
       <tr><td><code>GET /agents/A/runs/RUN/messages</code></td><td>A run's output, one JSON object a line. <code>?follow=1</code> goes on until the run ends, and <code>?from=N</code> starts at message N</td></tr>
       <tr><td><code>GET /agents/A/runs/RUN/facts</code></td><td>What it reported, before the change and after</td></tr>
       <tr><td><code>GET /groups</code></td><td>The groups and their members</td></tr>

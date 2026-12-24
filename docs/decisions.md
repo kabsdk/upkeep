@@ -2496,4 +2496,7 @@ two days. No list said that it stopped there.
 - **The text filter stays in the page,** and says how far it looks. In the server it would have to read a year of runs with their last words for each key that one types.
 - **It isn't slower.** Measured with a year of 100 agents, 41,800 runs: Activity takes the server 33 ms, before 66, and anywhere in the year the same. With a choice of results it reads more: 68 ms for those that failed,
   and 111 ms with 129,400 runs. All runs take 1.4 ms, before 52. It costs two indexes.
+- **A group's past runs and its lease's log don't go on.** The page puts them together from the last 50 runs of each job of each member and the last 100 of each schedule, which
+  for a weekly patch are a year, and says since when all are there.
+- **A run says which runs are beside it,** as the page can't tell of one that is older than the list that it has.
 - **Rejected:** loading more by itself when one scrolls to the end: nobody would get to what stands below, and one couldn't say when to stop.

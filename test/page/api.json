@@ -214,6 +214,31 @@
     }
    ]
   },
+  "/agents/{agent}/runs/{run}": {
+   "newer?": "string",
+   "older?": "string",
+   "run": {
+    "agent?": "string",
+    "by?": "string",
+    "ended?": "int",
+    "job?": "string",
+    "lease_over?": "int",
+    "lease_taken?": "int",
+    "result?": "string",
+    "run": "string",
+    "started": "int",
+    "steps?": [
+     {
+      "bad?": "bool",
+      "from": "int",
+      "name": "string",
+      "to?": "int"
+     }
+    ],
+    "summary?": "string",
+    "text?": "string"
+   }
+  },
   "/agents/{agent}/runs/{run}/facts": {
    "facts": [
     {
@@ -606,6 +631,7 @@
   "GET /agents/{agent}/config": "viewer",
   "GET /agents/{agent}/facts": "viewer",
   "GET /agents/{agent}/runs": "viewer",
+  "GET /agents/{agent}/runs/{run}": "viewer",
   "GET /agents/{agent}/runs/{run}/facts": "viewer",
   "GET /agents/{agent}/runs/{run}/messages": "viewer",
   "GET /facts": "viewer",

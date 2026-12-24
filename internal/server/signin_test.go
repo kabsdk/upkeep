@@ -69,8 +69,10 @@ func TestSignInMovesToItsAddress(t *testing.T) {
 func TestSignInRoutes(t *testing.T) {
 	for to, good := range map[string]bool{
 		"/": true, "/agents": true, "/agents/a.example.com": true, "/agents/a.example.com/runs/patch-4": true, "/groups/lb_1": true,
+		"/agents?status=blocked,lost&q=lb%20patch&sort=-ended": true, "/activity?q=it's%20(so)!*": true, "/agents/a.example.com?tab=activity": true, "/?a//evil.example.com": true,
+		"/a?b c": false, "/a?b\r\nX: y": false, "/a?b#c": false, "/a?b?c": false, `/a?"><script>`: false,
 		"//evil.example.com": false, `/\evil.example.com`: false, "https://evil.example.com": false, "/a/../../x": false,
-		"/./x": false, "/agents/..": false, "/a b": false, "/a?b": false, "/a#b": false, "/" + strings.Repeat("a", 300): false,
+		"/./x": false, "/agents/..": false, "/a b": false, "/a#b": false, "/" + strings.Repeat("a", 1000): false,
 	} {
 		if goodRoute(to) != good {
 			t.Errorf("%q: %v", to, !good)
@@ -81,6 +83,13 @@ func TestSignInRoutes(t *testing.T) {
 	resp, body := pp.signIn(map[string]any{"preferred_username": "kabs", "groups": []string{"staff"}}, nil, nil)
 	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/#/" {
 		t.Errorf("%d %s %s", resp.StatusCode, resp.Header.Get("Location"), body)
+	}
+	// With a list's choices, or without them if they are more than fits.
+	for to, want := range map[string]string{"/agents?status=lost,down&q=lb%201": "/#/agents?status=lost,down&q=lb%201", "/activity?q=" + strings.Repeat("a", 1000): "/#/activity"} {
+		pp.to = to
+		if resp, body := pp.signIn(map[string]any{"preferred_username": "kabs", "groups": []string{"staff"}}, nil, nil); resp.Header.Get("Location") != want {
+			t.Errorf("%d %s %s", resp.StatusCode, resp.Header.Get("Location"), body)
+		}
 	}
 }
 

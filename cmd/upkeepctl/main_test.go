@@ -11,6 +11,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/hex"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"log"
 	"math/big"
@@ -416,5 +417,79 @@ func TestRevokedServer(t *testing.T) {
 				t.Errorf("exit %d, asked %v: %s", code, asked.Load(), stderr.String())
 			}
 		})
+	}
+}
+
+// The lists of runs and changes take the choices that the API has, and say how to go on. What reads them on stdout gets no more than the list.
+func TestOlder(t *testing.T) {
+	var asked, runs, changes string
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/server" {
+			fmt.Fprint(w, `{"time_zone":"Pacific/Kiritimati"}`)
+			return
+		}
+		asked = r.URL.RequestURI()
+		more := `,"more":"77.1.a.example.com/patch-3\u001b[1m"`
+		if r.URL.Query().Has("before") {
+			more = ""
+		}
+		fmt.Fprintf(w, `{"time_zone":"UTC","runs":[%s],"changes":[%s]%s}`, runs, changes, more)
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	ca, tok := filepath.Join(dir, "ca.pem"), filepath.Join(dir, "token")
+	os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o644)
+	os.WriteFile(tok, []byte("s3cret\n"), 0o600)
+	t.Setenv("UPKEEP_SERVER", srv.URL)
+	t.Setenv("UPKEEP_CA", ca)
+	t.Setenv("UPKEEP_TOKEN_FILE", tok)
+	day := fmt.Sprint(time.Date(2026, 12, 17, 0, 0, 0, 0, time.Local).UnixMilli())
+	there := fmt.Sprint(time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC).UnixMilli()) // the same day begins 14 hours before UTC's in Kiritimati
+	for _, c := range []struct {
+		args, want string
+		code       int
+	}{
+		{"runs a.example.com", "/api/v1/agents/a.example.com/runs?", 0},
+		{"runs a.example.com --job patch --result failed,blocked --before 2026-12-17", "/api/v1/agents/a.example.com/runs?before=" + day + "&job=patch&result=failed%2Cblocked", 0},
+		{"runs --before 77.1.a.example.com/patch-3 a.example.com", "/api/v1/agents/a.example.com/runs?before=77.1.a.example.com%2Fpatch-3", 0},
+		{"schedule runs lb --before #55", "/api/v1/schedules/lb/runs?before=55", 0},
+		{"schedules changes --before 2026-12-17", "/api/v1/schedules/changes?before=" + there, 0},
+		{"schedules changes --before 77.2.5", "/api/v1/schedules/changes?before=77.2.5", 0},
+		{"schedule runs lb", "/api/v1/schedules/lb/runs?", 0},
+		{"schedules changes", "/api/v1/schedules/changes?", 0},
+		{"runs a.example.com --before 55", "", 2},
+		{"runs a.example.com --before #55", "", 2},
+		{"runs a.example.com --before 2026-1-1", "", 2},
+		{"schedules changes --before 55", "", 2},
+		{"schedule runs lb --before 2026-12-17", "", 2},
+		{"schedule runs lb --before 0", "", 2},
+		{"schedule runs lb --result failed", "", 2},
+		{"agents --before 2026-12-17", "", 2},
+	} {
+		asked = ""
+		var stdout, stderr bytes.Buffer
+		if code := run(strings.Fields(c.args), &stdout, &stderr); code != c.code || asked != c.want {
+			t.Errorf("%s: exit %d, asked %q: %s", c.args, code, asked, stderr.String())
+		}
+		says := ""
+		if !strings.Contains(c.args, "--") {
+			says = "there are older ones: --before 77.1.a.example.com/patch-3\n"
+		}
+		if stdout.Len() > 0 || c.code == 0 && stderr.String() != says {
+			t.Errorf("%s: it says %q, and on stdout %q", c.args, stderr.String(), stdout.String())
+		}
+	}
+	// A server from before 0.2.0 knows none of these questions, and gives the latest of all.
+	runs = `{"run":"patch-3","n":3,"started":1797465600000,"result":"succeeded"}`
+	changes = `{"revision":3,"at":1797465600000}`
+	for args, ok := range map[string]bool{
+		"runs a.example.com --result failed": false, "runs a.example.com --result failed,succeeded": true, "runs a.example.com --result failed,unknown": true,
+		"runs a.example.com --before 2026-01-01": false, "runs a.example.com --before 1797465600000.1.a.example.com/patch-4": true, "runs a.example.com": true,
+		"schedule runs lb --before 3": false, "schedule runs lb --before 4": true, "schedules changes --before 2026-01-01": false, "schedules changes --before 1797465600000.2.4": true,
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := run(strings.Fields(args), &stdout, &stderr); (code == 0) != ok || (stdout.Len() > 0) != ok || strings.Contains(stderr.String(), "is older than this upkeepctl") == ok {
+			t.Errorf("%s: exit %d, on stdout %q: %s", args, code, stdout.String(), stderr.String())
+		}
 	}
 }
