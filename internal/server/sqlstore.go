@@ -241,24 +241,6 @@ func (st *SQLStore) Unended(agent string, limit int) (map[string]uint64, error) 
 	return open, rows.Err()
 }
 
-// Runs are an agent's runs, the latest first, at most limit.
-func (st *SQLStore) Runs(agent string, limit int) ([]RunInfo, error) {
-	rows, err := st.db.Query(`SELECT run, started, ended, result FROM runs WHERE agent = ? ORDER BY started DESC, run LIMIT ?`, agent, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var all []RunInfo
-	for rows.Next() {
-		var r RunInfo
-		if err := rows.Scan(&r.Run, &r.Started, &r.Ended, &r.Result); err != nil {
-			return nil, err
-		}
-		all = append(all, r)
-	}
-	return all, rows.Err()
-}
-
 // JobRuns are the latest runs of an agent's job, or of each of its jobs if job is "", at most each of a job, the latest
 // first.
 func (st *SQLStore) JobRuns(agent, job string, each int) ([]RunInfo, error) {

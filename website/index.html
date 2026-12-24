@@ -1875,7 +1875,7 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
       <tr><td><code>GET /agents</code></td><td>Every agent: its status, what runs, its last run and its next</td></tr>
       <tr><td><code>GET /agents/A/config</code></td><td>Its config, as the agent last said</td></tr>
       <tr><td><code>GET /agents/A/facts</code>, <code>/facts</code></td><td>The latest facts of one agent's jobs, or of all agents'</td></tr>
-      <tr><td><code>GET /agents/A/runs</code>, <code>/runs</code></td><td>The latest runs of one agent, also with <code>?job=NAME</code>, or of all</td></tr>
+      <tr><td><code>GET /agents/A/runs</code>, <code>/runs</code></td><td>The runs of one agent, also with <code>?job=NAME</code>, or of all, also with <code>?number=55</code></td></tr>
       <tr><td><code>GET /agents/A/runs/RUN/messages</code></td><td>A run's output, one JSON object a line. <code>?follow=1</code> goes on until the run ends, and <code>?from=N</code> starts at message N</td></tr>
       <tr><td><code>GET /agents/A/runs/RUN/facts</code></td><td>What it reported, before the change and after</td></tr>
       <tr><td><code>GET /groups</code></td><td>The groups and their members</td></tr>
@@ -1895,6 +1895,10 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
       <tr><td><code>POST /schedules/S/runs/N/stop</code>, <code>/stop-waiting</code></td><td>Stop a schedule's run, or wait no more for its agents</td></tr>
       <tr><td><code>POST /agents/A/quarantine</code>, <code>/quarantine/end</code></td><td>As an admin: refuse the agent, or let it in again</td></tr>
     </table></div>
+    <p>The lists of runs, changes and activity come a part at a time, the latest first. When there is more, the answer has
+      <code>more</code>: send that as <code>?before=</code> for the next part. <code>?before=</code> also takes a time in Unix
+      milliseconds, and for <code>/schedules/S/runs</code> a run's number. <code>?result=failed,blocked</code> gives only what ended so, in
+      <code>/runs</code>, <code>/agents/A/runs</code> and <code>/activity</code>.</p>
     <p>No request has a place for a command or a parameter: a job's name is all there is. What each request answers is in
       <a href="https://github.com/kabsdk/upkeep/blob/main/docs/architecture.md">the spec</a>.</p>
   </div>

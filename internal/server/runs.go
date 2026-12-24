@@ -1,7 +1,6 @@
 package server
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -46,17 +45,16 @@ type Store interface {
 	Run(agent, run string) (RunInfo, bool, error)
 	// Messages are at most limit of a run's messages, from number from on.
 	Messages(agent, run string, from uint64, limit int) ([]Numbered, error)
-	// Runs are an agent's runs, the latest first, at most limit.
-	Runs(agent string, limit int) ([]RunInfo, error)
+	// Runs are the runs of a query, the latest first, each with its agent.
+	Runs(q RunQuery) ([]RunInfo, error)
+	// CountRuns is how many a query has up to a place, and with it. Its limit doesn't count.
+	CountRuns(q RunQuery, until place) (int, error)
 	// JobRuns are the latest runs of an agent's job, or of each of its jobs if job is "", at most each of a job, the latest
 	// first.
 	JobRuns(agent, job string, each int) ([]RunInfo, error)
 	// LastRuns are the latest run of each of an agent's jobs that ended with one of results, or that ended at all if none
 	// are given, in no order.
 	LastRuns(agent string, results ...string) ([]RunInfo, error)
-	// AllRuns are the runs of every agent, the latest first, at most limit, each with its agent. One agent has more than half
-	// of them only where the others don't have as many.
-	AllRuns(limit int) ([]RunInfo, error)
 	// Detail fills in who asked for each of the runs, how it ended, its steps and its lease. Each has its agent.
 	Detail(runs []RunInfo) error
 	// Asked notes that the server asked for an agent's run, for whoever by names, and when the run began by the agent's clock. Not for one that
@@ -80,16 +78,16 @@ type Store interface {
 	LoadSchedules() (Document, map[string]*schedState, []*SchedRun, error)
 	// SaveDocument keeps a new revision of the schedules, and the change that made it.
 	SaveDocument(d Document, c Change) error
-	// Changes are the latest changes of the schedules, the latest first, at most limit.
-	Changes(limit int) ([]Change, error)
+	// Changes are the changes of the schedules that stand after a place, the latest first, at most limit.
+	Changes(after place, limit int) ([]Change, error)
 	// SaveState keeps a schedule's pause, block and run count.
 	SaveState(name string, s *schedState) error
 	// SaveRun keeps a schedule's run as it is now.
 	SaveRun(r *SchedRun) error
 	// BeginRun keeps a schedule's new run and the state that counts it: both, or neither.
 	BeginRun(s *schedState, r *SchedRun) error
-	// SchedRuns are a schedule's runs, the latest first, at most limit.
-	SchedRuns(name string, limit int) ([]*SchedRun, error)
+	// SchedRuns are a schedule's runs before one of them, or all if before is 0, the latest first, at most limit.
+	SchedRuns(name string, before int64, limit int) ([]*SchedRun, error)
 	// SchedRun is one of a schedule's runs, or nil.
 	SchedRun(name string, n int64) (*SchedRun, error)
 	// LastSchedRun is the latest of a schedule's runs that has ended, or nil.
@@ -105,8 +103,12 @@ type Store interface {
 
 	// SaveEntry keeps an entry of the page's activity feed.
 	SaveEntry(e Entry) error
-	// Entries are the entries that SaveEntry kept, the latest first, at most limit: of one kind and of one agent, or of any.
-	Entries(kind, agent string, limit int) ([]Entry, error)
+	// Entries are the entries of a query, the latest first.
+	Entries(q EntryQuery) ([]Entry, error)
+	// LastEntry is the one that was kept last, whatever the clock said then, or an empty one.
+	LastEntry() (Entry, error)
+	// EntriesFrom is since when the store has all entries of each of these kinds that it may have dropped the oldest of.
+	EntriesFrom(kinds ...string) (map[string]int64, error)
 }
 
 // Numbered is one of a run's messages, and its number in the run.
@@ -124,6 +126,9 @@ var runName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}-[1-9][0-9]{0,18}$`)
 
 // keptName is a run's name as the server may have it: also patch-15.1, an older run whose name another took (see aside).
 var keptName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}-[1-9][0-9]{0,18}(\.[1-9][0-9]{0,8})?$`)
+
+// runNumber is the part of such a name after the job's.
+var runNumber = regexp.MustCompile(`^[1-9][0-9]{0,18}(\.[1-9][0-9]{0,8})?$`)
 
 // RunInfo is what the store knows of a run.
 type RunInfo struct {
@@ -610,7 +615,7 @@ func info(run string, msgs []*upkeepv1.RunMsg) RunInfo {
 }
 
 func (m *memoryStore) Unended(agent string, limit int) (map[string]uint64, error) {
-	runs, err := m.Runs(agent, 1<<30)
+	runs, err := m.Runs(RunQuery{Agent: agent, Limit: math.MaxInt})
 	open := map[string]uint64{}
 	for _, r := range runs {
 		if r.Result == "" && len(open) < limit {
@@ -622,22 +627,8 @@ func (m *memoryStore) Unended(agent string, limit int) (map[string]uint64, error
 	return open, err
 }
 
-func (m *memoryStore) Runs(agent string, limit int) ([]RunInfo, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	var all []RunInfo
-	for k, msgs := range m.runs {
-		if k[0] != agent || len(msgs) == 0 {
-			continue
-		}
-		all = append(all, info(k[1], msgs))
-	}
-	slices.SortFunc(all, func(a, b RunInfo) int { return cmp.Compare(b.Started, a.Started) })
-	return all[:min(limit, len(all))], nil
-}
-
 func (m *memoryStore) JobRuns(agent, job string, each int) ([]RunInfo, error) {
-	all, err := m.Runs(agent, math.MaxInt)
+	all, err := m.Runs(RunQuery{Agent: agent, Limit: math.MaxInt})
 	n := map[string]int{}
 	return slices.DeleteFunc(all, func(r RunInfo) bool {
 		j := jobOf(r.Run)

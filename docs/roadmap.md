@@ -56,6 +56,7 @@ wrong. Only if that is clearly better than a playbook does the rest follow.
 | 20 | The guide's order | The guide goes from what Upkeep is, by writing jobs, groups, using and running it, to a reference. What the text says of where something else is was put right, a server that somebody broke into and the exit codes have sections of their own, and every old address still leads to its subject |
 | 21 | Getting started | A chapter of the guide that goes from three machines to a first run, one command after the other, each with what it prints. Followed word for word in clean containers on AlmaLinux 9 and 10, Debian 13 and Ubuntu 24.04 |
 | 22 | From run to run | What the page names leads to it: a status and a last run to the run, a next time to its schedule, an agent in a schedule's run to the agent. A run's page has *Older*, *All runs* and *Newer*, and *Run now* says on how many agents at most, and why not on the others |
+| 23 | The whole year | *Older* goes on to the first thing in Activity, with a choice of results and of the last day to show, and the search finds a run by its number however old it is. The API gives its lists a part at a time (decision 66) |
 
 ## Found on 21 December 2026
 

@@ -1156,7 +1156,7 @@ function resumeAnyway(name, by, reason) {
 }
 function runNow(host, job, by, reason) {
   const a = agent(host), got = ask(a, job, by);
-  note({ kind: "person", text: got.refused ? `asked for ${job}, which the agent refused: ${got.refused}` : "asked for a run", by, reason, agent: a.name, run: got.run?.run });
+  note({ kind: "person", text: got.refused ? `asked for ${job}, which the agent refused: ${got.refused}` : "asked for a run", by, reason, agent: a.name, run: got.run?.run, result: got.refused && "refused" });
   return got;
 }
 
@@ -1247,11 +1247,39 @@ const summary = (r) => (r.facts.summary?.after || r.facts.summary?.before)?.valu
 const short = ({ run, job, started, ended, result }) => ({ run, job, started, ended, result });
 const full = (r) => ({ ...short(r), agent: r.agent, by: r.by, text: r.text, steps: stepsOf(r.messages), summary: summary(r), lease_taken: r.leaseTaken, lease_over: r.leaseOver });
 
-// The latest runs of every agent. Those of one beyond half of them come only where there is room.
-function allRuns(limit) {
-  const of = {}, some = [], more = [];
-  for (const r of latest(RUNS)) ((of[r.agent] = (of[r.agent] || 0) + 1) <= (limit + 1) / 2 ? some : more).push(r);
-  return [...some, ...more].slice(0, limit).sort((a, b) => b.started - a.started || (a.agent < b.agent ? -1 : a.agent > b.agent ? 1 : a.run < b.run ? -1 : 1));
+// The lists that have the latest first (internal/server/older.go). A thing in one stands at [its time, 0 for an entry, 1 for a run or
+// 2 for a change of the schedules, and its number, or a run's agent and name].
+const runPlace = (r, time = r.ended || r.started) => [time, 1, r.agent, r.run];
+const abc = (x, y) => (x < y ? -1 : x > y ? 1 : 0);
+const orderOf = ([a, of, ...x], [b, to, ...y]) => b - a || of - to || (of === 1 ? abc(x[0], y[0]) || abc(x[1], y[1]) : y[0] - x[0]);
+const RESULTS = ["succeeded", "nothing to do", "reboot pending", "failed", "blocked", "lost", "deferred", "aborted", "refused", "incomplete", "stopped"];
+function placeOf(text) {
+  const [, at, of, id] = /^(\d{1,18})(?:\.([012])\.(.+))?$/.exec(text) || [];
+  if (!(at > 0) || (of && (of === "1" ? !/^[^/]*\/.+$/.test(id) : !/^-?\d+$/.test(id)))) throw no(400, "before is what an earlier answer said as more, or a time in Unix milliseconds");
+  return !of ? [at - 1, -1] : [+at, +of, ...(of === "1" ? id.split("/") : [+id])];
+}
+// part is what comes after ?before= of things [place, what the answer has of it, whose], at most limit. Of one agent it has more than
+// ofOne only where there is room.
+function part(all, q, limit, ofOne) {
+  const after = q.get("before") && placeOf(q.get("before")), L = all.filter(([p]) => !after || orderOf(after, p) < 0).sort(([x], [y]) => orderOf(x, y)), n = {}, some = [], over = [], left = {};
+  for (const x of L) {
+    if (some.length === limit) break;
+    (x[2] && (n[x[2]] = (n[x[2]] || 0) + 1) > ofOne ? over : some).push(x);
+  }
+  const last = some.push(...over.splice(0, limit - some.length)) && some.sort(([x], [y]) => orderOf(x, y)).at(-1)[0];
+  for (const [p, , who] of over) if (orderOf(p, last) < 0) left[who.split(" ")[0]] = (left[who.split(" ")[0]] || 0) + 1;
+  const [at, of, ...id] = last || [];
+  return { list: some.map((x) => x[1]), more: last && orderOf(L.at(-1)[0], last) > 0 ? [at, of, id.join("/")].join(".") : undefined, left_out: Object.keys(left).length ? left : undefined };
+}
+// endedAs says whether something ended with one of ?result=.
+function endedAs(q) {
+  const only = q.get("result")?.split(",");
+  if (only?.some((r) => !RESULTS.includes(r))) throw no(400, `result is one or more of ${RESULTS.join(", ")}, with commas between them`);
+  return (x) => !only || only.includes(x.result);
+}
+function runsIn(runs, q, limit, ofOne, form) {
+  const { list, ...more } = part(runs.filter(endedAs(q)).map((r) => [runPlace(r, r.started), r, r.agent]), q, limit, ofOne);
+  return { runs: list.map(form), ...more };
 }
 
 function agentInfo(a) {
@@ -1298,27 +1326,20 @@ function config(a) {
   };
 }
 
-function activity(kind, name) {
+function activity(q) {
+  const kind = q.get("kind"), a = q.get("agent") && known(q.get("agent")), ended = endedAs(q);
   if (kind && !["person", "run", "connection", "alert"].includes(kind)) throw no(400, "kind is one of person, run, connection, alert, or left out for all");
-  const a = name && known(name), all = [];
-  for (const k of ["person", "run", "connection", "alert", "start"]) {
-    if (k === "start" ? a && (!kind || kind === "connection") : !kind || kind === k) {
-      all.push(...latest(ENTRIES.filter((e) => e.kind === k && (!a || e.agent === name))).slice(0, 200).map((e) => (k === "start" ? { ...e, kind: "connection" } : e)));
-    }
-  }
-  if (!kind || kind === "run") {
-    for (const r of a ? latest(a.runs).slice(0, 200) : allRuns(200)) all.push({ at: r.ended || r.started, kind: "run", text: r.text, by: r.by, agent: r.agent, run: r.run, result: r.result, summary: summary(r) });
-  }
-  if (!a && (!kind || kind === "person")) all.push(...CHANGES.slice(0, 200).map((c) => ({ at: c.at, kind: "person", by: c.by, reason: c.reason, text: c.what.join("; ") })));
-  all.sort((x, y) => y.at - x.at);
-  // Of all agents together: not that one went, if it was soon back, and at most 50 entries of one.
-  const back = {}, of = {};
-  return (a ? all : all.filter((e) => {
-    if (!e.agent || e.kind !== "connection") return true;
-    const drop = back[e.agent] && e.text === "disconnected";
+  const back = {}, all = latest(ENTRIES.map((e, id) => [[e.at, 0, id], e])).filter(([, e]) => {
+    if ((a && e.agent !== a.name) || (e.kind === "start" && !a) || (kind && kind !== (e.kind === "start" ? "connection" : e.kind)) || !ended(e)) return false;
+    if (a || !e.agent || e.kind !== "connection") return true;
+    const drop = back[e.agent] && e.text === "disconnected"; // it was soon back
     back[e.agent] = e.away < MIN;
     return !drop;
-  }).filter((e) => !e.agent || (e.kind !== "run" && e.kind !== "connection") || (of[e.agent] = (of[e.agent] || 0) + 1) <= 50)).slice(0, 200);
+  }).map(([p, e]) => [p, e.kind === "start" ? { ...e, kind: "connection" } : e, e.agent && e.kind === "connection" && e.agent + " connection"]);
+  if (!kind || kind === "run") for (const r of (a ? a.runs : RUNS).filter(ended)) all.push([runPlace(r), { at: r.ended || r.started, kind: "run", text: r.text, by: r.by, agent: r.agent, run: r.run, result: r.result, summary: summary(r) }, r.agent + " run"]);
+  if (!a && !q.get("result") && (!kind || kind === "person")) all.push(...CHANGES.map((c) => [[c.at, 2, c.revision], { at: c.at, kind: "person", by: c.by, reason: c.reason, text: c.what.join("; ") }]));
+  const { list, ...more } = part(all, q, 200, a ? 200 : 50);
+  return { time_zone: zone, entries: list, ...more };
 }
 
 function find(q) {
@@ -1372,20 +1393,30 @@ const ANSWERS = {
   "/agents": () => ({ agents: [...AGENTS.values()].map(agentInfo).sort((a, b) => (a.name < b.name ? -1 : 1)) }),
   "/groups": () => ({ groups: groups().map(({ name, members }) => ({ name, members, differ: differ(name) })) }),
   "/facts": () => ({ agents: Object.fromEntries([...AGENTS.values()].map((a) => [a.name, Object.fromEntries(Object.entries(a.facts).map(([job, f]) => [job, Object.fromEntries(Object.values(f).map(({ key, value }) => [key, value]))]))])) }),
-  "/runs": () => ({ runs: allRuns(300).map((r) => ({ agent: r.agent, ...short(r) })) }),
+  "/runs": (q) => {
+    const n = q.get("number");
+    if (n && !/^[1-9]\d{0,18}(\.[1-9]\d{0,8})?$/.test(n)) throw no(400, "number is a run's, such as 55");
+    return runsIn(n ? RUNS.filter((r) => (r.run.slice(r.job.length + 1) + ".").startsWith(n + ".")) : RUNS, q, 300, 150, (r) => ({ agent: r.agent, ...short(r) }));
+  },
   "/find": (q) => find(q.get("q") || ""),
-  "/activity": (q) => ({ time_zone: zone, entries: activity(q.get("kind"), q.get("agent")) }),
+  "/activity": activity,
   "/agents/{agent}/config": (q, name) => config(known(name)),
   "/agents/{agent}/facts": (q, name) => ({ facts: Object.values(known(name).facts).flatMap(Object.values).sort((a, b) => (a.job + " " + a.key < b.job + " " + b.key ? -1 : 1)) }),
   "/agents/{agent}/runs": (q, name) => {
-    const n = {}, job = q.get("job"), each = Number(q.get("each")) || 200;
-    return { runs: latest(known(name).runs).filter((r) => (!job || r.job === job) && (n[q.get("each") ? r.job : ""] = (n[q.get("each") ? r.job : ""] || 0) + 1) <= each).map(full) };
+    const n = {}, job = q.get("job"), each = Number(q.get("each")), runs = known(name).runs.filter((r) => !job || r.job === job);
+    if (each && (q.has("before") || q.has("result"))) throw no(400, "each gives the latest runs of each job, so it goes with neither before nor result");
+    return each ? { runs: latest(runs).filter((r) => (n[r.job] = (n[r.job] || 0) + 1) <= each).map(full) } : runsIn(runs, q, 200, 200, full);
   },
   "/agents/{agent}/runs/{run}/facts": (q, name, run) => ({ facts: Object.entries(knownRun(name, run).facts).sort().map(([key, f]) => ({ key, ...f })) }),
   "/schedules": () => ({ revision: doc.revision, time_zone: zone, schedules: doc.schedules, warnings: warnings(doc.schedules).map((w) => `schedule ${w.of}: ${w.text}`),
     status: [...doc.schedules.map(status), ...Object.values(GOING).filter((g) => !doc.schedules.some((sc) => sc.name === g.run.schedule)).map(({ run }) => ({ name: run.schedule, removed: true, going: run.n, runs: run.n }))] }),
-  "/schedules/changes": () => ({ time_zone: zone, changes: CHANGES.slice(0, 200) }),
-  "/schedules/{name}/runs": (q, name) => ({ time_zone: zone, runs: schedRuns(name).slice(0, 100) }),
+  "/schedules/changes": (q) => { const { list, more } = part(CHANGES.map((c) => [[c.at, 2, c.revision], c]), q, 200); return { time_zone: zone, changes: list, more }; },
+  "/schedules/{name}/runs": (q, name) => {
+    const before = q.get("before");
+    if (before && !/^[1-9]\d{0,17}$/.test(before)) throw no(400, "before is the number of a run of the schedule, such as 55");
+    const all = schedRuns(name).filter((r) => !before || r.n < before);
+    return { time_zone: zone, runs: all.slice(0, 100), more: all.length > 100 ? String(all[99].n) : undefined };
+  },
   "/schedules/{name}/runs/{n}": (q, name, n) => {
     if (!NAME.test(name) || !/^\d{1,18}$/.test(n) || n < 1) throw no(404, "a schedule's run is a schedule's name and a number, from 1");
     const run = SCHED_RUNS[name]?.find((r) => r.n === Number(n));

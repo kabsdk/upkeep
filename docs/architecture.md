@@ -1734,11 +1734,11 @@ The API is JSON:
 |---|---|---|
 | `GET /api/v1/me` | who asks, with which role, by what (`via`: `token`, `sign-in` or `upkeepctl`), whether they can change anything now (`changes`), and whether they could after a second factor (`second_factor`) | viewer |
 | `GET /api/v1/agents` | the agents: connected or not, a status (quarantined, lost and since when, or `never_connected`, down and since when, blocked, config differs, running, certificate expires, reboot pending, paused, runs unknown or online), who `paused` or `quarantined` it, when and why, group, version and the names of its `jobs` as each last said, the `certificate` it connects with that expires first, what runs now, when the schedules next start its jobs, or that they are paused or blocked, for one in a group when it was `last_out`, which is when it last ended the group's lease, and the last run: of each job's last run that passed, failed, was blocked or was deferred, the newest that didn't pass, or else the newest run; and what it says of itself: the runs that block it, the reboot that waits, its lease, a certificate that expires within 30 days; for one that isn't connected as it said last, at `said_at`; `state_unknown`, with why, when the server doesn't know what a connected agent says of itself; `runs_unknown`, with why, when the server can't read its runs; `differs_in`, the group whose members' configs disagree, with `outside` if only this agent differs, as it says that it is in that group and none of its members names it | viewer |
-| `GET /api/v1/runs` | the last 300 runs of all the agents together, the latest first, without their steps; more than 150 of one agent only where the others have fewer | viewer |
-| `GET /api/v1/activity` | the last 200 things that happened, the latest first: runs, connections, alerts and what people did, also what an agent refused or didn't answer; at most 50 runs and 50 connections of one agent; of one `?kind=` (`person`, `run`, `connection` or `alert`) or one `?agent=` | viewer |
+| `GET /api/v1/runs` | the runs of all the agents together, 300 at once, the latest first by when they began, without their steps; more than 150 of one agent only where the others have fewer; with `?number=55` those that are a job's 55th, also `patch-55.1` | viewer |
+| `GET /api/v1/activity` | what happened, 200 things at once, the latest first: runs by when they ended, connections, alerts and what people did, also what an agent refused or didn't answer; more than 50 runs and 50 connections of one agent only where the others have fewer; `kept_from` for the kinds of which the server has dropped the oldest; of one `?kind=` (`person`, `run`, `connection` or `alert`) or one `?agent=` | viewer |
 | `GET /api/v1/server` | the server itself: its version, since when it runs, its time zone, how many agents are connected, and when its certificates expire | viewer |
 | `GET /api/v1/groups` | the groups, with their members as most of them say; when they don't all agree on the members or on what they check on each other, what each member's config says; and `outside`, the agents that say they are in the group and that no other one that says so names. What a quarantined agent last said counts for no group | viewer |
-| `GET /api/v1/agents/{agent}/runs` | an agent's last 200 runs, the latest first, each with who asked for it, how it ended, its steps with their times, when it got its group's lease and when it ended it (`lease_taken`, `lease_over`), and its scripts' `summary`; with `?job=NAME` the last of that job, and with `?each=N` the last N of each job | viewer |
+| `GET /api/v1/agents/{agent}/runs` | an agent's runs, 200 at once, the latest first, each with who asked for it, how it ended, its steps with their times, when it got its group's lease and when it ended it (`lease_taken`, `lease_over`), and its scripts' `summary`; with `?job=NAME` those of that job, and with `?each=N` the last N of each job | viewer |
 | `POST /api/v1/agents/{agent}/jobs/{job}/run` | ask the agent to run a job, `{"reason": "..."}`; answers with the run, or why the agent refused | operator |
 | `POST /api/v1/agents/{agent}/runs/{run}/abort` | ask the agent to abort a run, `{"reason": "..."}` | operator |
 | `GET /api/v1/agents/{agent}/runs/{run}/messages` | a run's events and output, one JSON object a line, from `?from=N`; with `?follow=1` also those that come, until it ends | viewer |
@@ -1752,14 +1752,19 @@ The API is JSON:
 | `GET /api/v1/schedules` | the schedules document, the server's time zone, what goes on with each schedule and how its last run ended, and warnings | viewer |
 | `PUT /api/v1/schedules` | a new document, `{"revision": N, "schedules": [...], "reason": "..."}`; a 409 if it is no longer at revision N, a 400 with each problem; answers with what changed, and warnings | operator |
 | `POST /api/v1/schedules/check` | what a new document would do, without making it, `{"schedules": [...], "name": "..."}`: `what` would change, or the `problems`, and without a `name` all `warnings`; of the schedule called `name` its `warnings`, its `next` starts, why it would no longer be blocked (`unblocks`), and how long its run `usually` takes and `at_most` has taken, in milliseconds, by its agents' last 10 runs of the job | viewer |
-| `GET /api/v1/schedules/changes` | who changed the schedules, when, why and what, the latest first | viewer |
-| `GET /api/v1/schedules/{name}/runs` | a schedule's runs, the latest first, with each agent's turn | viewer |
+| `GET /api/v1/schedules/changes` | who changed the schedules, when, why and what, 200 changes at once, the latest first | viewer |
+| `GET /api/v1/schedules/{name}/runs` | a schedule's runs, 100 at once, the latest first, with each agent's turn | viewer |
 | `GET /api/v1/schedules/{name}/runs/{n}` | one of them, and with it the agents' runs that it started, with their steps | viewer |
 | `POST /api/v1/schedules/{name}/run` | start a run now, `{"reason": "..."}` | operator |
 | `POST /api/v1/schedules/{name}/runs/{n}/stop` | stop a run: agents that run finish, and no other starts | operator |
 | `POST /api/v1/schedules/{name}/runs/{n}/stop-waiting` | of a run that is stopped: wait no more for the agents that run, each lost | operator |
 | `POST /api/v1/schedules/{name}/pause`, `resume` | pause the schedule, or end its pause | operator |
 | `POST /api/v1/schedules/{name}/resume-anyway` | end its block without the job's success | operator |
+
+**Lists that go on** ([decision 66](decisions.md)). When there is more than one answer has, it says `more`, and the same request with that as `?before=` gives
+what comes after it: `/runs`, `/activity`, `/agents/{agent}/runs`, `/schedules/changes` and `/schedules/{name}/runs`. `?before=` also takes a time in Unix
+milliseconds, for what was before it, or for a schedule's runs a run's number. `?result=failed,blocked` gives what ended so, in the first three.
+`left_out` says of which agents there is more between an answer's first and last than it has, and how much.
 
 `upkeepctl` learns the page's address from the redirect of `GET /sign-in`, and signs somebody in with
 `POST /api/v1/sign-in` and `{"code": "..."}`, without a token: it answers with a `token` for `Authorization: Bearer`, the
@@ -2092,7 +2097,7 @@ or can't be read.
     `updates.pending=1` doesn't find 10, and `os=AlmaLinux` finds
     `os=AlmaLinux 9.5`. The filter on Agents finds in the same way. The
     search and Activity also find a run by its result, and by the words that the
-    page had before: "failed" finds what is blocked too, and "passed" what ended well.
+    page had before: "failed" finds what is blocked too, and "passed" what ended well. A run's number, as in `patch #55`, finds it however old it is.
   - **Agents**, the landing page: one table, sorted by name. A click on a
     column's title opens the values in that column, with how many agents have
     each, to tick and untick: "Blocked" and "Running patch" under Status, days
@@ -2161,8 +2166,9 @@ or can't be read.
     that aren't saved asks first. A deleted schedule keeps its page, with its
     runs, its changes, and who deleted it. What stands beside the form comes from the
     server, by `/schedules/check`, so the page has none of the rules.
-  - **Activity:** one feed of runs, connections, alerts and what people did,
-    with a filter.
+  - **Activity:** one feed of runs, connections, alerts and what people did. *Older* goes on to the first thing that the server has, and
+    beside it stands how far back the list goes. The server applies the choice of a result and of the last day to show, and the page the filter
+    by text, so that finds only what is loaded, and says so. An agent of which there is more in that time than the list has is named. All choices are in the address.
   - Every action asks for a reason, for the audit log. A button that can't do anything now is
     grey and says why.
   - A status that needs attention says which run caused it and which rule

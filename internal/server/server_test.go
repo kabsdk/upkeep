@@ -483,7 +483,7 @@ func TestWent(t *testing.T) {
 	conn.Close()
 	w.expectLog("a.example.com's stream ended: ")
 	for range 200 { // the feed gets it after the log
-		if all, err := w.srv.store.Entries(actConnection, "a.example.com", 10); err != nil {
+		if all, err := w.srv.store.Entries(EntryQuery{Kinds: []string{actConnection}, Agent: "a.example.com", Limit: 10}); err != nil {
 			t.Fatal(err)
 		} else if len(all) == 1 { // that it came, right after the server's start, is of another kind
 			if all[0].Text != "disconnected" {

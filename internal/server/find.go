@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"slices"
 	"strings"
@@ -148,7 +149,7 @@ func around(line, text string) string {
 }
 
 func (m *memoryStore) FindOutput(_ context.Context, text string, limit int) (s Search, err error) {
-	runs, err := m.AllRuns(1 << 30)
+	runs, err := m.Runs(RunQuery{Limit: math.MaxInt})
 	of := map[string]int{}
 	m.mu.Lock()
 	defer m.mu.Unlock()

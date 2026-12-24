@@ -30,6 +30,9 @@ type (
 	}
 	RunsAnswer struct {
 		Runs []RunInfo `json:"runs"`
+		More string    `json:"more,omitempty"` // what to send as before to get those after them; none at the end
+		// Of all the agents' runs together, how many more each of these has between the first and the last.
+		LeftOut map[string]int `json:"left_out,omitempty"`
 	}
 	FactsAnswer struct {
 		Agents map[string]map[string]map[string]string `json:"agents"` // agent → job → key → value
@@ -41,8 +44,12 @@ type (
 		Facts []RunFact `json:"facts"`
 	}
 	ActivityAnswer struct {
-		TimeZone string  `json:"time_zone"`
-		Entries  []Entry `json:"entries"`
+		TimeZone string         `json:"time_zone"`
+		Entries  []Entry        `json:"entries"`
+		More     string         `json:"more,omitempty"`     // as RunsAnswer's
+		LeftOut  map[string]int `json:"left_out,omitempty"` // as RunsAnswer's, of runs and connections
+		// Since when, in Unix milliseconds, the server has all entries of a kind, for the kinds of which it dropped older ones.
+		KeptFrom map[string]int64 `json:"kept_from,omitempty"`
 	}
 	SchedulesAnswer struct {
 		Revision  int64            `json:"revision"`
@@ -54,10 +61,12 @@ type (
 	ChangesAnswer struct {
 		TimeZone string   `json:"time_zone"`
 		Changes  []Change `json:"changes"`
+		More     string   `json:"more,omitempty"` // as RunsAnswer's
 	}
 	SchedRunsAnswer struct {
 		TimeZone string      `json:"time_zone"`
 		Runs     []*SchedRun `json:"runs"`
+		More     string      `json:"more,omitempty"` // as RunsAnswer's
 	}
 	SchedRunAnswer struct {
 		TimeZone string    `json:"time_zone"`

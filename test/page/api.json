@@ -17,6 +17,13 @@
      "text?": "string"
     }
    ],
+   "kept_from?": {
+    "*": "int"
+   },
+   "left_out?": {
+    "*": "int"
+   },
+   "more?": "string",
    "time_zone": "string"
   },
   "/agents": {
@@ -179,6 +186,10 @@
    ]
   },
   "/agents/{agent}/runs": {
+   "left_out?": {
+    "*": "int"
+   },
+   "more?": "string",
    "runs": [
     {
      "agent?": "string",
@@ -299,6 +310,10 @@
    "via": "string"
   },
   "/runs": {
+   "left_out?": {
+    "*": "int"
+   },
+   "more?": "string",
    "runs": [
     {
      "agent?": "string",
@@ -395,9 +410,11 @@
      ]
     }
    ],
+   "more?": "string",
    "time_zone": "string"
   },
   "/schedules/{name}/runs": {
+   "more?": "string",
    "runs": [
     {
      "agents": [

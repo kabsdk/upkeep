@@ -9,6 +9,7 @@ import (
 	"maps"
 	"math"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -263,13 +264,22 @@ func lasts(turns []turnOf, sc Schedule) (total, last int64) {
 	return total, last
 }
 
-func (s *Server) apiChanges(w http.ResponseWriter, _ *http.Request, _ caller) {
-	all, err := s.store.Changes(changesLimit)
+func (s *Server) apiChanges(w http.ResponseWriter, r *http.Request, _ caller) {
+	after, _, ok := paged(w, url.Values{"before": r.URL.Query()["before"]})
+	if !ok {
+		return
+	}
+	all, err := s.store.Changes(after, changesLimit+1)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "the changes can't be read: "+err.Error())
 		return
 	}
-	reply(w, http.StatusOK, ChangesAnswer{s.zone, all})
+	more := ""
+	if len(all) > changesLimit {
+		all = all[:changesLimit]
+		more = all[changesLimit-1].place().String()
+	}
+	reply(w, http.StatusOK, ChangesAnswer{s.zone, all, more})
 }
 
 func (s *Server) apiSchedRuns(w http.ResponseWriter, r *http.Request, _ caller) {
@@ -278,7 +288,15 @@ func (s *Server) apiSchedRuns(w http.ResponseWriter, r *http.Request, _ caller) 
 		fail(w, http.StatusNotFound, fmt.Sprintf("%s isn't a schedule's name", short(name)))
 		return
 	}
-	runs, err := s.store.SchedRuns(name, schedRuns)
+	var before int64
+	if x := r.URL.Query().Get("before"); x != "" {
+		var err error
+		if before, err = strconv.ParseInt(x, 10, 64); err != nil || before < 1 {
+			fail(w, http.StatusBadRequest, "before is the number of a run of the schedule, such as 55")
+			return
+		}
+	}
+	runs, err := s.store.SchedRuns(name, before, schedRuns+1)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "the runs can't be read: "+err.Error())
 		return
@@ -293,7 +311,12 @@ func (s *Server) apiSchedRuns(w http.ResponseWriter, r *http.Request, _ caller) 
 		fail(w, http.StatusNotFound, fmt.Sprintf("there is no schedule %s, and it has no runs", name))
 		return
 	}
-	reply(w, http.StatusOK, SchedRunsAnswer{s.zone, runs})
+	more := ""
+	if len(runs) > schedRuns {
+		runs = runs[:schedRuns]
+		more = strconv.FormatInt(runs[schedRuns-1].N, 10)
+	}
+	reply(w, http.StatusOK, SchedRunsAnswer{s.zone, runs, more})
 }
 
 // apiSchedRun gives one of a schedule's runs, and beside it the agents' runs that it started, each with its steps.

@@ -35,12 +35,13 @@ import (
 //	GET  /api/v1/me                                       who asks, with which role, and whether they may change anything
 //	GET  /api/v1/agents                                   the agents: connected or not, group, what runs now, the last run
 //	GET  /api/v1/groups                                   the groups, with their members, as the agents say
-//	GET  /api/v1/runs                                     the runs of every agent, the latest first
+//	GET  /api/v1/runs                                     the runs of every agent, the latest first, or those with one ?number=
 //	GET  /api/v1/find                                     the latest runs with the text ?q= in their output
 //	GET  /api/v1/facts                                    the latest facts of every agent's jobs, to find agents by them
 //	GET  /api/v1/agents/{agent}/facts                     the latest facts of an agent's jobs, each with the run that reported it
 //	GET  /api/v1/agents/{agent}/runs/{run}/facts          a run's facts, before the first step that needs the lease and after
-//	GET  /api/v1/activity                                 what happened, the latest first: all, or of one ?kind= or ?agent=
+//	GET  /api/v1/activity                                 what happened, the latest first: all, or of one ?kind= or ?agent=,
+//	                                                      or what ended with a ?result=
 //	GET  /api/v1/server                                   the server itself: its version, since when it runs, its certificates
 //	GET  /api/v1/agents/{agent}/runs                      an agent's runs, the latest first: of all its jobs together, of
 //	                                                      one ?job=, or the latest ?each= of each job
@@ -49,20 +50,19 @@ import (
 //	GET  /api/v1/agents/{agent}/runs/{run}/messages       a run's messages, one JSON object a line, from ?from=N;
 //	                                                      with ?follow=1, also those that come, until the run ends
 //
-// The schedules have their own part of the API, in api_schedules.go. Every action has a reason, for the audit log, which
-// says who asked: the token's name.
+// What has the latest first goes on with ?before= (see older.go). The schedules have their own part of the API, in
+// api_schedules.go. Every action has a reason, for the audit log, which says who asked: the token's name.
 
 // The most of a request's parts that the API reads; the longest a run is followed in one request, and how long one that
 // the server doesn't have yet is waited for; the most runs one token follows at once; how many runs and messages it
 // gives at most at once.
 const (
-	apiHeaders  = 16 << 10
-	apiBody     = 8 << 10
-	followLimit = 6 * time.Hour
-	unknownRun  = 30 * time.Second
-	maxFollows  = 16
-	runsLimit   = 200
-	// Of every agent together. It is enough to find a run of the last weeks, and small enough to look at often.
+	apiHeaders   = 16 << 10
+	apiBody      = 8 << 10
+	followLimit  = 6 * time.Hour
+	unknownRun   = 30 * time.Second
+	maxFollows   = 16
+	runsLimit    = 200
 	allRunsLimit = 300
 	msgsPage     = 1000
 	msgsWrite    = 50 // so many of a page are written at a time, each time within writeWait
@@ -606,7 +606,7 @@ func (s *Server) apiAgents(w http.ResponseWriter, _ *http.Request, _ caller) {
 				info.Jobs = append(info.Jobs, j.Name)
 			}
 		}
-		latest, err := s.store.Runs(a, 1)
+		latest, err := s.store.Runs(RunQuery{Agent: a, Limit: 1})
 		if err == nil && len(latest) == 1 && latest[0].Result == "" {
 			latest[0].Agent = a
 			err = s.store.Detail(latest)
@@ -761,37 +761,62 @@ func (s *Server) apiRuns(w http.ResponseWriter, r *http.Request, _ caller) {
 		fail(w, http.StatusBadRequest, fmt.Sprintf("job is a job's name, and each how many runs of each job to give, from 1 to %d", runsLimit))
 		return
 	}
-	var runs []RunInfo
-	var err error
-	if job == "" && each == "" {
-		runs, err = s.runsOf(a, runsLimit)
-	} else {
-		runs, err = s.store.JobRuns(a, job, n)
-		for i := range runs {
-			runs[i].Agent = a
-		}
+	if each == "" {
+		s.replyRuns(w, r, RunQuery{Agent: a, Job: job}, runsLimit, runsLimit)
+		return
+	}
+	if r.URL.Query().Has("before") || r.URL.Query().Has("result") {
+		fail(w, http.StatusBadRequest, "each gives the latest runs of each job, so it goes with neither before nor result")
+		return
+	}
+	runs, err := s.store.JobRuns(a, job, n)
+	for i := range runs {
+		runs[i].Agent = a
 	}
 	if err == nil {
 		err = s.store.Detail(runs)
 	}
-	s.replyRuns(w, runs, err)
+	s.gives(w, RunsAnswer{Runs: runs}, err)
 }
 
 // apiAllRuns gives the runs of every agent, to find one: without their steps, which one agent's runs have.
-func (s *Server) apiAllRuns(w http.ResponseWriter, _ *http.Request, _ caller) {
-	runs, err := s.store.AllRuns(allRunsLimit)
-	s.replyRuns(w, runs, err)
+func (s *Server) apiAllRuns(w http.ResponseWriter, r *http.Request, _ caller) {
+	number := r.URL.Query().Get("number")
+	if number != "" && !runNumber.MatchString(number) {
+		fail(w, http.StatusBadRequest, "number is a run's, such as 55")
+		return
+	}
+	s.replyRuns(w, r, RunQuery{Number: number}, allRunsLimit, allRunsLimit/2)
 }
 
-func (s *Server) replyRuns(w http.ResponseWriter, runs []RunInfo, err error) {
+// replyRuns gives a query's runs, and those of one agent with what Detail knows of them.
+func (s *Server) replyRuns(w http.ResponseWriter, r *http.Request, q RunQuery, limit, ofOne int) {
+	after, only, ok := paged(w, r.URL.Query())
+	if !ok {
+		return
+	}
+	q.Results = only
+	l, err := gather([]source{s.runsFrom(q)}, after, limit, ofOne)
+	runs := []RunInfo{}
+	for _, it := range l.Items {
+		runs = append(runs, it.Run)
+	}
+	if err == nil && q.Agent != "" {
+		err = s.store.Detail(runs)
+	}
+	s.gives(w, RunsAnswer{runs, l.More, l.LeftOut}, err)
+}
+
+func (s *Server) gives(w http.ResponseWriter, a RunsAnswer, err error) {
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "the runs can't be read: "+err.Error())
 		return
 	}
-	for i := range runs {
-		runs[i].Job = jobOf(runs[i].Run)
+	for i := range a.Runs {
+		a.Runs[i].Job = jobOf(a.Runs[i].Run)
 	}
-	reply(w, http.StatusOK, RunsAnswer{append([]RunInfo{}, runs...)})
+	a.Runs = append([]RunInfo{}, a.Runs...)
+	reply(w, http.StatusOK, a)
 }
 
 // apiServer says what the server is, for the page.
@@ -827,23 +852,23 @@ func (s *Server) apiRun(w http.ResponseWriter, r *http.Request, who caller) {
 		return
 	}
 	run, err := s.Ask(r.Context(), a, job, who.name, why)
-	asked := func(what string) {
-		s.note(Entry{Kind: actPerson, Text: what, By: who.name, Reason: why, Agent: a, Run: run})
+	asked := func(what, result string) {
+		s.note(Entry{Kind: actPerson, Text: what, By: who.name, Reason: why, Agent: a, Run: run, Result: result})
 	}
 	var refused Refused
 	switch {
 	case errors.As(err, &refused):
-		asked("asked for " + job + ", which the agent refused: " + refused.Why)
+		asked("asked for "+job+", which the agent refused: "+refused.Why, "refused")
 		fail(w, http.StatusConflict, refused.Why)
 	case errors.Is(err, ErrNotConnected):
 		fail(w, http.StatusServiceUnavailable, s.away(a))
 	case err != nil:
 		s.log.Warn(fmt.Sprintf("asked %s for %s, for %s, and it may not have started: %v", a, job, who.name, err), "agent", a, "job", job,
 			"by", who.name, "reason", why)
-		asked("asked for " + job + ", and it may not have started: " + err.Error())
+		asked("asked for "+job+", and it may not have started: "+err.Error(), "")
 		fail(w, http.StatusBadGateway, err.Error())
 	default:
-		asked("asked for a run")
+		asked("asked for a run", "")
 		reply(w, http.StatusCreated, map[string]string{"run": run})
 	}
 }

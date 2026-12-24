@@ -262,6 +262,76 @@ test("a turn that has no run leads to its place in the schedule's run, and Back 
   await pg.done();
 });
 
+// ---------- lists that go on ----------
+const feed = (pg) => pg.locator("#x-feed li").evaluateAll((L) => L.map((x) => x.querySelector("small").title + " " + x.innerText)), rest = (pg) => pg.innerText("#x-rest");
+const more = async (pg) => { // and the next part is there
+  const was = await pg.locator("#x-feed li").count();
+  await pg.click("text=/^Older$/");
+  await pg.waitForFunction((n) => document.querySelectorAll("#x-feed li").length > n && !document.querySelector("#x-rest").innerText.includes("Loading"), was);
+};
+test("Activity goes on to its first entry, has none twice, and Back brings the older ones back", async () => {
+  const pg = await open("#/activity"), all = await pg.evaluate(async () => { let n = 0; for (let m = ""; ; ) { const a = await api("/activity" + (m && "?before=" + encodeURIComponent(m))); n += a.entries.length; if (!(m = a.more)) return n; } });
+  assert.match(await rest(pg), /^Older\s*Back to \w+/);
+  await more(pg);
+  await more(pg);
+  const three = await feed(pg);
+  assert.equal(three.length, 600);
+  await pg.clock.runFor(60_000); // runs go on, and the page asks for the newest part again
+  const now = await feed(pg);
+  assert.ok(now.length > 600 && now.at(-1) === three.at(-1), `${now.length} entries`);
+  assert.deepEqual(three.filter((x) => !now.includes(x) && !/Running/.test(x)), []);
+  await pg.locator("#x-feed a", { hasText: "find-updates #" }).last().click();
+  await shown(pg, "#/activity");
+  const from = await pg.evaluate("location.hash");
+  await pg.goBack();
+  await shown(pg, from);
+  assert.equal((await feed(pg)).at(-1), three.at(-1));
+  assert.ok((await pg.evaluate("scrollY")) > 1000);
+  while ((await rest(pg)).startsWith("Older")) await more(pg);
+  const last = await feed(pg);
+  assert.equal(await rest(pg), "That is all the server has");
+  assert.ok(last.length >= all && new Set(last).size === last.length, `${last.length} of ${all}`);
+  assert.match(last.at(-1), /Oct|Sep/);
+  await pg.done();
+});
+test("Activity's choices are the server's, and the address has them", async () => {
+  const pg = await open("#/activity");
+  await pg.selectOption("#x-res", "failed");
+  await pg.waitForFunction(() => /That is all/.test(document.querySelector("#x-rest").innerText));
+  const bad = await feed(pg);
+  assert.ok(bad.length > 5 && bad.every((x) => /Failed|Blocked|Lost|Not all passed/.test(x)), bad.join("\n"));
+  await pg.fill("#x-to", "2026-11-20");
+  await pg.waitForFunction((n) => document.querySelectorAll("#x-feed li").length < n && !/Loading/.test(document.querySelector("#x-feed").innerText), bad.length);
+  assert.deepEqual(await feed(pg), bad.filter((x) => !/ Dec 2026| 2[1-9] Nov 2026| 30 Nov 2026/.test(x.split("\n")[0])));
+  await pg.fill("#x-q", "patch");
+  const hash = await pg.evaluate("location.hash"), here = await feed(pg);
+  assert.equal(hash, "#/activity?result=failed&to=2026-11-20&q=patch");
+  assert.ok(here.length > 0);
+  const other = await open(hash);
+  assert.deepEqual([await feed(other), await other.inputValue("#x-res"), await other.inputValue("#x-to"), await other.inputValue("#x-q")], [here, "failed", "2026-11-20", "patch"]);
+  await click(other, "text=Connections");
+  assert.equal(await other.evaluate("location.hash"), "#/activity?kind=connection&result=failed&to=2026-11-20&q=patch");
+  assert.ok(await other.isDisabled("#x-res"));
+  await other.done();
+  await pg.done();
+});
+test("the text filter says how far it looks", async () => {
+  const pg = await open("#/activity");
+  assert.equal(await pg.innerText("#x-say"), "");
+  await pg.fill("#x-q", "backup01");
+  assert.match(await pg.innerText("#x-say"), /^The filter looks only at what is loaded, back to \w+/);
+  await pg.done();
+});
+test("the search finds a run by its number, however old it is", async () => {
+  const pg = await open("#/agents");
+  assert.equal(await pg.evaluate(`api("/runs").then(({ runs }) => runs.some((r) => r.run === "find-updates-15"))`), false);
+  await pg.keyboard.press("/");
+  await pg.keyboard.type("backup01 find-updates #15");
+  await pg.clock.runFor(2000);
+  assert.equal(await click(pg, pg.locator("#pal a", { hasText: "find-updates #15" }).first()), back + "/runs/find-updates-15");
+  await pg.done();
+});
+
 // ---------- from run to run ----------
 
 const arrow = (pg, name) => pg.locator(`[data-keep="${name}"]`), isOff = async (pg, name) => (await arrow(pg, name).getAttribute("aria-disabled")) === "true";

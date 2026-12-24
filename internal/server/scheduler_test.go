@@ -158,7 +158,7 @@ func (w *schedWorld) put(by string, scs ...Schedule) {
 func (w *schedWorld) run(name string, n int64) *SchedRun {
 	w.t.Helper()
 	synctest.Wait()
-	runs, _ := w.st.SchedRuns(name, 100)
+	runs, _ := w.st.SchedRuns(name, 0, 100)
 	for _, r := range runs {
 		if r.N == n {
 			return r
@@ -555,7 +555,7 @@ func TestPut(t *testing.T) {
 		if doc, _, _, _ := w.s.put(1, []Schedule{}, "kabs", "none"); doc.Revision != 2 {
 			t.Errorf("revision %d", doc.Revision)
 		}
-		changes, _ := st.Changes(10)
+		changes, _ := st.Changes(place{}, 10)
 		if len(changes) != 2 || changes[0].What[0] != "removed a" || changes[1].By != "kabs" || changes[1].Reason != "the first" {
 			t.Errorf("changes %+v", changes)
 		}

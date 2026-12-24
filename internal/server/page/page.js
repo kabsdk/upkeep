@@ -598,12 +598,13 @@ function menuClose(focus) {
   if (focus) $("th-" + k)?.firstChild.focus();
 }
 // refilter puts a list's filters in the address, without a new page: so they are there when one comes back to it.
-function refilter(change) {
+function refilter(change, again) { // again: the server has to be asked for something else
   const q = new Map(cur.q);
   change(q);
   history.replaceState(history.state, "", listHref(q, cur.page));
   cur.q = parse().q;
   redraw();
+  if (again) look(cur);
 }
 
 // ---------- one agent ----------
@@ -1758,6 +1759,68 @@ PAGES.editor = {
   },
 };
 
+// ---------- lists that go on ----------
+// Of these the server gives a part at a time, the latest first. The page asks for the newest part again and again, and keeps the
+// older ones that a person has asked for, also for when they come back (WAS). what: what is in an answer, when it was, and which it is.
+const LONG = {
+  activity: { of: (a) => a.entries, when: (e) => e.at, which: (e) => (e.kind === "run" && e.agent ? `${e.agent}/${e.run}` : JSON.stringify(e)) },
+};
+const beforeOf = (path, before) => `${path}${path.includes("?") ? "&" : "?"}before=${enc(before)}`;
+const asked = (path, q) => path + (q.length ? "?" + q.join("&") : "");
+async function listOf(p, name, base, q) {
+  const path = asked(base, q), { of, when, which } = LONG[name], was = p.lists[name], L = was?.path === path ? was : { name, path, all: [], more: "", left: new Set(), on: false };
+  const got = await api(path), first = of(got), left = Object.keys(got.left_out || {});
+  // What came since is more than a part: go on until it meets what is here.
+  for (let more = got.more; L.on && L.all.length && first.length && more && when(first.at(-1)) >= when(L.all[0]); ) {
+    const next = await api(beforeOf(path, more));
+    first.push(...of(next));
+    left.push(...Object.keys(next.left_out || {}));
+    more = next.more;
+  }
+  const has = new Set(first.map(which)), last = first.length ? when(first.at(-1)) : 0;
+  if (L.on) Object.assign(L, { all: [...first, ...L.all.filter((x) => when(x) <= last && !has.has(which(x)))], left: new Set([...L.left, ...left]) });
+  else Object.assign(L, { all: first, more: got.more, left: new Set(left) });
+  L.kept = got.kept_from || {};
+  return (p.lists[name] = L);
+}
+// goOn gets the next older part of a list.
+async function goOn(p, L) {
+  if (L.busy) return;
+  Object.assign(L, { on: true, busy: true, why: "" }); // from now on a new first part drops nothing
+  redraw();
+  try {
+    const { of, which } = LONG[L.name], got = await api(beforeOf(L.path, L.more)), has = new Set(L.all.map(which));
+    L.all.push(...of(got).filter((x) => !has.has(which(x))));
+    L.more = got.more;
+    for (const a of Object.keys(got.left_out || {})) L.left.add(a);
+  } catch (e) {
+    if (e instanceof SignedOut) return signIn(e.canSignIn);
+    L.why = e.message;
+  } finally {
+    L.busy = false;
+    if (cur === p) redraw();
+  }
+}
+const backTo = (L) => (L.all.length ? at(LONG[L.name].when(L.all.at(-1))) : "");
+// The end of such a list: how far back it goes, and the way on.
+const restH = (L) => h("p", { class: "rest" }, L.more ? h("button", { class: "btn sm", type: "button", "data-act": "goon", "data-v": L.name, "data-keep": "goon-" + L.name, "aria-disabled": L.busy ? "true" : null }, L.busy ? "Loading…" : "Older") : null,
+  L.why ? h("span", { class: "bad" }, `Not loaded: ${L.why}`) : L.all.length ? h("small", {}, L.more ? "Back to " + backTo(L) : "That is all the server has") : null);
+// The choices of what the server is asked for. In the address they are ?result=failed&to=2026-12-17.
+const ENDS = [["", "Any result"], ["failed", "Failed or blocked", "failed,blocked,lost,incomplete"], ["deferred", "Deferred or refused", "deferred,refused"], ["stopped", "Aborted or stopped", "aborted,stopped"],
+  ["succeeded", "Succeeded", "succeeded,nothing to do,reboot pending"]];
+const resultOf = (q) => ENDS.find(([k]) => k === q.get("result")) || ENDS[0];
+// The end of that day by the browser's clock.
+function until(q) {
+  const [, y, m, d] = /^(20\d\d)-(\d\d)-(\d\d)$/.exec(q.get("to") || "") || [], t = y && new Date(y, m - 1, d);
+  return t && t.getMonth() === m - 1 ? new Date(y, m - 1, +d + 1).getTime() : 0;
+}
+const chosen = (q) => new Map([["result", resultOf(q)[0]], ["to", until(q) ? q.get("to") : ""], ["q", q.get("q")]]);
+const askedOf = (q) => [resultOf(q)[2] ? "result=" + enc(resultOf(q)[2]) : "", until(q) ? "before=" + until(q) : ""].filter(Boolean);
+// ends: whether what is listed can end in some way.
+const choicesH = (q, ends) => [
+  h("select", { class: "f", id: "x-res", "data-keep": "x-res", "aria-label": "Result", disabled: !ends, title: ends ? null : "These have no result" }, ENDS.map(([k, t]) => h("option", { value: k, selected: k === resultOf(q)[0] }, t))),
+  h("label", { class: "to" }, h("small", {}, "Up to"), h("input", { class: "f", type: "date", id: "x-to", "data-keep": "x-to", max: dayKey(Date.now()), value: until(q) ? q.get("to") : "" }))];
+
 // ---------- activity, and the server ----------
 const FEEDS = [["", "All"], ["person", "People"], ["run", "Runs"], ["connection", "Connections"], ["alert", "Alerts"]];
 // One change of the schedules may be of many: the first, and how many more.
@@ -1777,16 +1840,33 @@ function entryH(e) {
   else kids = [what, " ", what ? e.text : cap(e.text)];
   return h("li", { class: e.kind }, h("small", { title: full(e.at) }, at(e.at)), h("span", {}, kids));
 }
+const FEED = {
+  kind: (q) => (FEEDS.some(([k]) => k === q.get("kind")) ? q.get("kind") : ""),
+  asks: (q) => [FEED.kind(q) ? "kind=" + FEED.kind(q) : "", ...askedOf(FEED.ends(q) ? q : new Map(q).set("result", ""))].filter(Boolean),
+  ends: (q) => !["connection", "alert"].includes(FEED.kind(q)),
+  text: (e) => [e.by, e.agent, e.run && runT(e.run), e.schedule, e.n && "#" + e.n, e.text, e.reason, e.summary, e.kind === "run" ? foundBy(e.result) : ""].join(" ").toLowerCase(),
+};
 PAGES.activity = {
   nav: "activity",
   title: () => "Activity",
-  load: async (p) => (await api("/activity" + (p.q.get("kind") ? "?kind=" + enc(p.q.get("kind")) : ""))).entries,
-  frame: (p) => [h("header", { class: "hd" }, h("h1", {}, "Activity"), h("input", { class: "f", type: "search", id: "x-q", placeholder: "Filter by name, person or text", "aria-label": "Filter activity", value: p.q.get("q") })),
-    h("div", { id: "x-tabs" }), h("ul", { class: "feed", id: "x-feed" })],
-  draw: (p, entries) => {
-    put($("x-tabs"), tabsH(FEEDS.map(([k, t]) => [k, t, listHref(new Map([["kind", k], ["q", p.q.get("q")]]), "activity")]), p.q.get("kind") || ""));
-    const T = words(p.q.get("q") || ""), L = entries.filter((e) => { const s = [e.by, e.agent, e.run && runT(e.run), e.schedule, e.n && "#" + e.n, e.text, e.reason, e.summary, e.kind === "run" ? foundBy(e.result) : ""].join(" ").toLowerCase(); return T.every((t) => s.includes(t)); });
-    put($("x-feed"), L.length ? L.map(entryH) : h("li", {}, h("span"), h("span", { class: "mu" }, entries.length ? "Nothing matches." : "Nothing yet.")));
+  load: (p) => listOf(p, "activity", "/activity", FEED.asks(p.q)),
+  frame: (p) => [h("header", { class: "hd" }, h("h1", {}, "Activity"), h("div", { class: "ch" }, choicesH(p.q, FEED.ends(p.q)), h("input", { class: "f", type: "search", id: "x-q", placeholder: "Filter by name, person or text", "aria-label": "Filter activity", value: p.q.get("q") }))),
+    h("div", { id: "x-tabs" }), h("div", { id: "x-say" }), h("ul", { class: "feed", id: "x-feed" }), h("div", { id: "x-rest" })],
+  draw: (p, L) => {
+    const kind = FEED.kind(p.q), T = words(p.q.get("q") || "");
+    put($("x-tabs"), tabsH(FEEDS.map(([k, t]) => [k, t, listHref(new Map([["kind", k], ...chosen(p.q)]), "activity")]), kind));
+    const line = (text) => h("li", {}, h("span"), h("span", { class: "mu" }, text));
+    if (L.path !== asked("/activity", FEED.asks(p.q))) { // another choice, and its answer isn't here yet
+      for (const id of ["x-say", "x-rest"]) put($(id));
+      return put($("x-feed"), line("Loading…"));
+    }
+    const some = T.length ? L.all.filter((e) => T.every((t) => FEED.text(e).includes(t))) : L.all, left = [...L.left].sort();
+    put($("x-say"), T.length && L.more ? h("p", { class: "mu" }, `The filter looks only at what is loaded, back to ${backTo(L)}.`) : null,
+      left.length ? h("p", { class: "mu" }, "Not all of ", left.slice(0, 4).map((a, i) => [i ? ", " : "", h("u", {}, agentA(a))]), left.length > 4 ? ` and ${left.length - 4} more` : "", ` is here: ${left.length > 1 ? "they" : "it"} did a lot. All runs are on ${left.length > 1 ? "their pages" : "its page"}.`) : null);
+    put($("x-feed"), some.length ? some.map(entryH) : line(L.all.length || L.path !== "/activity" ? "Nothing matches." : "Nothing yet."));
+    // Of these kinds the server has dropped the oldest.
+    const gone = Object.entries(L.kept).filter(([, from]) => L.all.length && (!L.more || L.all.at(-1).at < from));
+    put($("x-rest"), restH(L), gone.map(([k, from]) => h("p", { class: "mu" }, `${{ person: "What people did", run: "Runs of schedules", connection: "Connections", alert: "Alerts" }[k] || cap(k)}: complete since ${at(from)}. The server keeps the last 10,000 of them.`)));
   },
 };
 PAGES.server = {
@@ -1849,10 +1929,10 @@ async function route() {
     return redraw();
   }
   for (const s of cur.stops) s();
-  if (cur.ready) WAS.set(cur.id, { y: scrollY, older, open: [...main.querySelectorAll("details[open]")].map((x) => x.firstChild.textContent) });
+  if (cur.ready) WAS.set(cur.id, { y: scrollY, older, lists: cur.lists, open: [...main.querySelectorAll("details[open]")].map((x) => x.firstChild.textContent) });
   const id = history.state?.id || `${Date.now()}-${++visits}`, was = WAS.get(id);
   history.replaceState({ id }, "");
-  const p = (cur = { ...parse(), id, hash: location.hash, stops: [] }), P = PAGES[p.page];
+  const p = (cur = { ...parse(), id, hash: location.hash, stops: [], lists: was?.lists || {} }), P = PAGES[p.page];
   older = was?.older || 12;
   $("stale").hidden = true;
   for (const a of document.querySelectorAll("[data-nav]")) a.toggleAttribute("aria-current", a.dataset.nav === P?.nav);
@@ -1900,10 +1980,11 @@ function again(p) {
 }
 
 async function look(p) {
+  const turn = (p.turn = (p.turn || 0) + 1); // the one that began last says how it is
   try {
     await base();
     const P = PAGES[p.page], d = P && !p.failed && P.load ? await P.load(p) : null;
-    if (cur !== p) return;
+    if (cur !== p || p.turn !== turn) return;
     if (P && !p.failed) {
       data = d;
       P.draw(p, d);
@@ -1950,16 +2031,33 @@ function signIn(can) {
 }
 
 // ---------- search: one box for everything ----------
-const PAL = { list: [], i: 0, runs: [], out: null, stop: null, timer: 0, asked: new Set() };
-// palLook looks for what was typed in the output of the runs, a little after the last key.
+const PAL = { list: [], i: 0, runs: [], number: "", out: null, stop: null, timer: 0, asked: new Set() };
+function palKeep(runs) {
+  PAL.runs = [...new Map([...PAL.runs, ...runs].map((r) => [r.agent + "/" + r.run, r])).values()].sort((a, b) => b.started - a.started);
+  if ($("pal").open) palDraw();
+}
+// palNumber gets every run with a number, however old it is.
+async function palNumber(n, signal) {
+  for (let more = ""; ; ) {
+    const got = await ask(`/runs?number=${n}${more && "&before=" + enc(more)}`, signal).then((r) => r.json(), () => null); // the search has the latest without them
+    if (!got || signal.aborted) return;
+    palKeep(got.runs);
+    if (!(more = got.more)) break;
+  }
+  PAL.number = n;
+}
+// palLook looks for what was typed in the output of the runs, a little after the last key, and for the runs with a number such as #55.
 function palLook() {
-  const q = $("pal-q").value.trim();
+  const q = $("pal-q").value.trim(), n = /(?:^|\s)#(\d+(?:\.\d+)?)(?=\s|$)/.exec(q)?.[1];
   clearTimeout(PAL.timer);
   PAL.stop?.abort();
   PAL.out = null;
-  if (new TextEncoder().encode(q).length < 3) return;
+  const long = new TextEncoder().encode(q).length >= 3;
+  if (!long && !n) return;
   PAL.timer = setTimeout(async () => {
     const stop = (PAL.stop = new AbortController());
+    if (n && n !== PAL.number) palNumber(n, stop.signal);
+    if (!long) return;
     PAL.out = { q, busy: true };
     palDraw();
     const found = await ask("/find?q=" + enc(q), stop.signal).then((r) => r.json(), (e) => (e.name === "AbortError" ? null : { runs: [], why: e.message }));
@@ -2036,7 +2134,8 @@ function palOpen() {
     PAL.asked.clear();
     palDraw();
     $("pal").showModal();
-    api("/runs").then(({ runs }) => { PAL.runs = runs; if ($("pal").open) palDraw(); }, () => {}); // the rest is there without them
+    [PAL.runs, PAL.number] = [[], ""];
+    api("/runs").then(({ runs }) => palKeep(runs), () => {}); // the rest is there without them
   }
   $("pal-q").focus();
 }
@@ -2086,6 +2185,7 @@ const ACTS = {
   unchip: (b) => refilter((q) => { const L = ticked(q, b.dataset.k).filter((x) => x !== b.dataset.v); q.set(b.dataset.k, L.join(",")); }),
   unfilter: () => { $("x-q").value = ""; refilter((q) => q.clear()); },
   more: () => { older += 24; redraw(); },
+  goon: (b) => goOn(cur, cur.lists[b.dataset.v]),
   scale: () => { toScale = !toScale; redraw(); },
   part: (b) => { if ($("o-q").value && b.dataset.v) { $("o-q").value = ""; runFind(); } Object.assign(RV, { sel: b.dataset.v, auto: false, before: null, want: null }); stepAt(b.dataset.v); runDraw(); },
   newest: () => { RV.auto = true; RV.want = null; stepAt(null); RV.bottom = true; $("o-jump").hidden = true; runDraw(); $("o-log").scrollTop = $("o-log").scrollHeight; },
@@ -2109,6 +2209,8 @@ for (const [type, on] of [["mouseover", true], ["mouseout", false], ["focusin", 
 });
 document.addEventListener("input", (e) => {
   if (e.target.id === "x-q" && cur.ready) refilter((q) => q.set("q", e.target.value));
+  if (e.target.id === "x-res" && cur.ready) refilter((q) => q.set("result", e.target.value), true);
+  if (e.target.id === "x-to" && cur.ready) refilter((q) => until(q.set("to", e.target.value)) || q.delete("to"), true); // while one types, it is no date yet
 });
 document.addEventListener("change", (e) => {
   if (e.target.closest("#x-menu") && cur.ready) refilter((q) => { const T = ticked(q, LIST.menu), v = e.target.value; q.set(LIST.menu, (e.target.checked ? [...T, v] : T.filter((x) => x !== v)).join(",")); });

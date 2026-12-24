@@ -1862,7 +1862,7 @@ Decision 64 turns it round: the demo is made from the page.
   all night doesn't push out what people did.
   - **One agent can't fill it.** A person has to see what the others did, also when one
     agent is broken or in the wrong hands: the feed notes at most 20 connections an
-    hour of one agent, and shows at most 50 of its runs and 50 of its connections among all.
+    hour of one agent, and shows at most 50 of its runs and 50 of its connections among all. Since decision 66 it is at most that in each part.
     What an agent says is cut to a length and its times are kept to the server's clock, and
     a run shows at most 256 steps.
   - **Why not read the journal for it:** the server's user would have to be allowed to read
@@ -2477,3 +2477,18 @@ what they saw on the page didn't find it, or found the wrong row: after "Failed"
 - **In the list of agents Failed and Blocked are two filters,** so that each can be had alone. The menu always has both when it has one, or a filter for what went
   wrong would miss an agent that is blocked later. The filter has another name in the address now: one with the
   old name, which may be a bookmark, opens with both, and Succeeded and Nothing to do for "passed".
+
+### 66. Lists go on, a part at a time
+
+24 December 2026, Claude. The server kept a year of runs, and the page could reach the last 200 of a job and the last 200 things in Activity, which with 100 agents is
+two days. No list said that it stopped there.
+
+- **An answer says where it stops, and the next begins right after it.** `more` is the time of the last thing, and what tells it from others at the same time. A page number
+  or a count would skip or repeat some each time that a run ends meanwhile.
+- **Activity goes by when a run ended,** as before, and the other lists by when one began. A place in one is a place only in that one.
+- **One agent has its share of each part, not of the whole list** (decision 49), and the answer says how many it left out. So whoever looks for all of one agent's
+  asks for that agent alone.
+- **The text filter stays in the page,** and says how far it looks. In the server it would have to read a year of runs with their last words for each key that one types.
+- **It isn't slower.** Measured with a year of 100 agents, 41,800 runs: Activity takes the server 33 ms, before 66, and anywhere in the year the same. What it takes to look for a result
+  that no run has, which reads all, is 49 ms. All runs take 1.4 ms, before 52. It costs two indexes.
+- **Rejected:** loading more by itself when one scrolls to the end: nobody would get to what stands below, and one couldn't say when to stop.

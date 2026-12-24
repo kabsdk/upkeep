@@ -115,9 +115,11 @@ func (st *SQLStore) SaveDocument(d Document, c Change) error {
 	return err
 }
 
-// Changes are the latest changes of the document, the latest first, at most limit.
-func (st *SQLStore) Changes(limit int) ([]Change, error) {
-	rows, err := st.db.Query(`SELECT revision, at, by, reason, what FROM schedule_changes ORDER BY revision DESC LIMIT ?`, limit)
+// Changes are the changes of the document after a place, the latest first, at most limit.
+func (st *SQLStore) Changes(after place, limit int) ([]Change, error) {
+	p := after.in(inChanges)
+	rows, err := st.db.Query(`SELECT revision, at, by, reason, what FROM schedule_changes WHERE (at, revision) < (?, ?)
+		ORDER BY at DESC, revision DESC LIMIT ?`, p.at, p.id, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -189,9 +191,9 @@ func (st *SQLStore) saveRun(s *schedState, r *SchedRun) error {
 	return tx.Commit()
 }
 
-// SchedRuns are a schedule's runs, the latest first, at most limit.
-func (st *SQLStore) SchedRuns(name string, limit int) ([]*SchedRun, error) {
-	return st.schedRuns(`SELECT run FROM schedule_runs WHERE schedule = ? ORDER BY n DESC LIMIT ?`, name, limit)
+// SchedRuns are a schedule's runs before one of them, or all if before is 0, the latest first, at most limit.
+func (st *SQLStore) SchedRuns(name string, before int64, limit int) ([]*SchedRun, error) {
+	return st.schedRuns(`SELECT run FROM schedule_runs WHERE schedule = ?1 AND (?2 = 0 OR n < ?2) ORDER BY n DESC LIMIT ?3`, name, before, limit)
 }
 
 // SchedRun is one of a schedule's runs, or nil.
@@ -327,11 +329,11 @@ func (m *memorySchedules) SaveDocument(d Document, c Change) error {
 	return nil
 }
 
-func (m *memorySchedules) Changes(limit int) ([]Change, error) {
+func (m *memorySchedules) Changes(after place, limit int) ([]Change, error) {
 	m.smu.Lock()
 	defer m.smu.Unlock()
-	all := append([]Change{}, m.changes...)
-	slices.Reverse(all)
+	all := slices.DeleteFunc(append([]Change{}, m.changes...), func(c Change) bool { return order(after.in(inChanges), c.place()) >= 0 })
+	slices.SortFunc(all, func(a, b Change) int { return order(a.place(), b.place()) })
 	return all[:min(limit, len(all))], nil
 }
 
@@ -359,14 +361,14 @@ func (m *memorySchedules) SaveRun(r *SchedRun) error {
 	return nil
 }
 
-func (m *memorySchedules) SchedRuns(name string, limit int) ([]*SchedRun, error) {
+func (m *memorySchedules) SchedRuns(name string, before int64, limit int) ([]*SchedRun, error) {
 	m.smu.Lock()
 	defer m.smu.Unlock()
 	all := []*SchedRun{}
 	for _, b := range m.sruns {
 		r := &SchedRun{}
 		json.Unmarshal(b, r)
-		if r.Schedule == name {
+		if r.Schedule == name && (before == 0 || r.N < before) {
 			all = append(all, r)
 		}
 	}
@@ -383,7 +385,7 @@ func (m *memorySchedules) LastSchedRun(name string) (*SchedRun, error) {
 }
 
 func (m *memorySchedules) find(name string, ok func(*SchedRun) bool) (*SchedRun, error) {
-	all, err := m.SchedRuns(name, math.MaxInt)
+	all, err := m.SchedRuns(name, 0, math.MaxInt)
 	if i := slices.IndexFunc(all, ok); i >= 0 {
 		return all[i], nil
 	}

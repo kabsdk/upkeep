@@ -130,18 +130,54 @@ test("the demo stops where the server does", async () => {
   assert.ok((await d.run("game01", "find-updates")).run);
 });
 
+test("the demo's lists go on to the end, as the server's do", async () => {
+  const d = demo();
+  for (let i = 0; i < limits.feedOfOne + 20; i++) {
+    d.press("network");
+    d.on(MIN);
+  }
+  const walk = async (path, of, name) => {
+    const seen = new Map(), left = {};
+    let last = Infinity, parts = 0;
+    for (let more = ""; ; parts++) {
+      const got = await d.get(path + (more && (path.includes("?") ? "&" : "?") + "before=" + encodeURIComponent(more)));
+      for (const x of of(got)) {
+        const when = x.at ?? x.started;
+        assert.ok(!seen.has(name(x)), `${path} has ${name(x)} twice`);
+        assert.ok(when <= last, `${path}: ${name(x)} is newer than the one before it`);
+        seen.set(name(x), x);
+        last = when;
+      }
+      for (const [a, n] of Object.entries(got.left_out || {})) left[a] = (left[a] || 0) + n;
+      if (!(more = got.more)) return { seen, left, parts: parts + 1 };
+    }
+  };
+  const run = (r) => r.agent + "/" + r.run, { agents } = await d.get("/agents"), own = new Map();
+  for (const { name } of agents) for (const [k, r] of (await walk(`/agents/${name}/runs`, (x) => x.runs, run)).seen) own.set(k, r);
+  const feed = await walk("/activity", (x) => x.entries, (e) => (e.kind === "run" && e.agent ? run(e) : JSON.stringify(e))), all = await walk("/runs", (x) => x.runs, run);
+  assert.ok(feed.parts > 10 && all.parts > 5 && own.size > 2000);
+  assert.deepEqual([...all.seen.keys()].sort(), [...own.keys()].sort());
+  const missing = [...own.keys()].filter((k) => !feed.seen.has(k)), left = Object.values(feed.left).reduce((a, b) => a + b, 0);
+  assert.ok(missing.every((k) => k.startsWith(long("game01"))) && left >= missing.length, `${missing.length} missing, ${left} left out`);
+  assert.deepEqual(Object.keys(feed.left), [long("game01")]);
+  const bad = [...own.values()].filter((r) => ["failed", "blocked", "lost"].includes(r.result));
+  assert.deepEqual([...(await walk("/runs?result=failed,blocked,lost", (x) => x.runs, run)).seen.keys()].sort(), bad.map(run).sort());
+  assert.deepEqual([...(await walk("/runs?number=5", (x) => x.runs, run)).seen.keys()].sort(), [...own.keys()].filter((k) => /-5(\.\d+)?$/.test(k)).sort());
+  for (const p of ["/runs?before=x", "/activity?before=5.1.x", "/activity?result=good", "/runs?number=x", "/schedules/apps/runs?before=x", `/agents/${long("app01")}/runs?each=2&before=5`]) assert.equal((await d.ask(p)).status, 400, p);
+});
+
 test("the demo answers everything that the page asks for", async () => {
   const src = fs.readFileSync(root + "internal/server/page/page.js", "utf8"), d = demo(0), read = [], passed = [];
   assert.deepEqual(src.match(/\b(fetch\(|XMLHttpRequest|EventSource|WebSocket|sendBeacon|import\().*/g), ['fetch("/api/v1" + path, { credentials: "same-origin", headers: { Accept: "application/json" }, signal, ...more }).catch((e) => {'],
     "the page asks in another way than with ask()");
-  for (const m of src.matchAll(/\b(api|ask|stream|agentDo|schedDo)\(|\bsend\("(\w+)", |\bpath: /g)) {
-    const [call, what, verb] = m, line = src.slice(0, m.index).split("\n").length, rest = src.slice(m.index + call.length);
-    if (/^(path\b|q\.path\b|a, what\)|s, what\))/.test(rest) || (call === "path: " && /^(agentDo|schedDo)\(/.test(rest))) { // it is passed on, and read where it comes from
+  for (const m of src.matchAll(/\b(api|ask|stream|agentDo|schedDo|listOf)\((?:p, "\w+", )?|\bsend\("(\w+)", |\bpath: /g)) {
+    const [call, , verb] = m, what = m[1], line = src.slice(0, m.index).split("\n").length, rest = src.slice(m.index + call.length);
+    if (/^(path\b|q\.path\b|beforeOf\(|p, name, base\b|a, what\)|s, what\))/.test(rest) || (call === "path: " && /^(agentDo|schedDo)\(/.test(rest))) { // it is passed on, and read where it comes from
       if (call !== "path: ") passed.push(src.slice(src.lastIndexOf("\n", m.index) + 1, m.index + call.length));
       continue;
     }
     const [, own, , text, more] = /^(\w+, )?(["`])(\/?(?:(?!\2).)*)\2([^\n]?[^\n]?[^\n]?)/.exec(rest) || [], base = { agentDo: "/agents/x-1/", schedDo: "/schedules/x-1/" }[what];
-    assert.ok(text && !!own === !!base && (!more.startsWith(" + ") || text.includes("?") || /^"\/activity" \+ \(p\.q\.get\("kind"\) \? "\?/.test(rest)), `page.js:${line}: this test can't read which path it asks for`);
+    assert.ok(text && !!own === !!base && (!more.startsWith(" + ") || text.includes("?")), `page.js:${line}: this test can't read which path it asks for`);
     const path = (base || "") + text.replace(/\$\{which\}$/, "").replace(/\$\{[^}]*\}/g, "x-1"); // which is a query
     assert.ok(!path.includes("${"), `page.js:${line}: this test can't read ${path}`);
     const method = verb || (base || call === "path: " ? "POST" : "GET"), r = await d.ask(path, method === "GET" ? {} : { method, body: "{}" });
@@ -150,7 +186,8 @@ test("the demo answers everything that the page asks for", async () => {
   }
   assert.ok(new Set(read).size > 25, read.join("\n"));
   assert.deepEqual(passed, ["async function ask(", "const api = async (path) => (await ask(", "const send = async (method, path, body, signal) => (await ask(", "async function stream(", "  const reader = (await ask(",
-    '    const answer = q.send ? await q.send(reason) : await send("POST", '], "these pass a path on: what is given to a new one of them has to be read here too");
+    '    const answer = q.send ? await q.send(reason) : await send("POST", ',
+    "async function listOf(", "  const got = await api(", "    const next = await api(", "    const { of, which } = LONG[L.name], got = await api("], "these pass a path on: what is given to a new one of them has to be read here too");
 });
 
 test("who may do what, and what a change needs", async () => {
@@ -622,6 +659,8 @@ const NEVER = [
   /^\/agents\.agents\[\]\.running\.(agent|ended|lease_over|result|text)$/, // it goes on
   /\.(never_connected|runs_unknown|state_unknown|more_blocked|remote_window|remote_min_interval)$/, // no agent is new, or older than the server, blocked by over 16 runs, or limits what the server may start
   /\.outside\b/, // no agent says that it is in a group whose members don't name it
+  /^\/activity\.kept_from\b/, // the server hasn't dropped any
+  /^\/(runs|agents\/\{agent\}\/runs)\.left_out\b/, // no agent has that many more runs than the others
   /^\/find\.(cut|back_to)$/, // the server hasn't too much output to look through all of it
 ];
 test("the demo sends every other field, so that a new one, or one with another name, is noticed", () => {
