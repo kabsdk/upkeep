@@ -2115,3 +2115,14 @@ test("nothing is wrong in the search, or in what asks for a reason", async () =>
   }
   await pg.done();
 });
+
+test("each link of the guide into the demo leads to what it is about", async () => {
+  const guide = fs.readFileSync(path.join(site, "index.html"), "utf8"), links = [...new Set([...guide.matchAll(/href="demo\/(#\/[^"]+)"/g)].map((m) => m[1].replaceAll("&amp;", "&")))];
+  assert.deepEqual(links, ["#/agents/app01.infra.example.com/runs/patch-11", "#/agents/media01.infra.example.com/runs/patch-11?view=facts"]);
+  const pg = await open(links[0]); // done() fails when a page can't show something
+  assert.match(await pg.innerText("h1"), /patch #11/);
+  assert.match(await pg.innerText("#o-log"), /dnf-patch/);
+  await go(pg, links[1]);
+  assert.match(await pg.innerText("main table"), /Before [\s\S]*After [\s\S]*updates\.pending/);
+  await pg.done();
+});
