@@ -19,27 +19,28 @@ var update = flag.Bool("update", false, "write test/page/api.json anew")
 // answers are what the API's GETs answer with, each a line of Msg for a run's messages, and of the changes the one from which the page
 // draws. The others answer with a word or a number.
 var answers = map[string]any{
-	"/me":                                 MeAnswer{},
-	"/server":                             ServerAnswer{},
-	"/agents":                             AgentsAnswer{},
-	"/groups":                             GroupsAnswer{},
-	"/runs":                               RunsAnswer{},
-	"/find":                               Search{},
-	"/facts":                              FactsAnswer{},
-	"/activity":                           ActivityAnswer{},
-	"/agents/{agent}/config":              AgentConfig{},
-	"/agents/{agent}/facts":               AgentFactsAnswer{},
-	"/agents/{agent}/runs":                RunsAnswer{},
-	"/agents/{agent}/runs/{run}":          RunAnswer{},
-	"/agents/{agent}/runs/{run}/facts":    RunFactsAnswer{},
-	"/agents/{agent}/runs/{run}/messages": Msg{},
-	"/schedules":                          SchedulesAnswer{},
-	"/schedules/changes":                  ChangesAnswer{},
-	"/schedules/coming":                   ComingAnswer{},
-	"/schedules/{name}/now":               NowAnswer{},
-	"/schedules/{name}/runs":              SchedRunsAnswer{},
-	"/schedules/{name}/runs/{n}":          SchedRunAnswer{},
-	"POST /schedules/check":               Trial{},
+	"/me":                                    MeAnswer{},
+	"/server":                                ServerAnswer{},
+	"/agents":                                AgentsAnswer{},
+	"/groups":                                GroupsAnswer{},
+	"/runs":                                  RunsAnswer{},
+	"/find":                                  Search{},
+	"/facts":                                 FactsAnswer{},
+	"/activity":                              ActivityAnswer{},
+	"/agents/{agent}/config":                 AgentConfig{},
+	"/agents/{agent}/facts":                  AgentFactsAnswer{},
+	"/agents/{agent}/jobs/{job}/facts/{key}": FactRunsAnswer{},
+	"/agents/{agent}/runs":                   RunsAnswer{},
+	"/agents/{agent}/runs/{run}":             RunAnswer{},
+	"/agents/{agent}/runs/{run}/facts":       RunFactsAnswer{},
+	"/agents/{agent}/runs/{run}/messages":    Msg{},
+	"/schedules":                             SchedulesAnswer{},
+	"/schedules/changes":                     ChangesAnswer{},
+	"/schedules/coming":                      ComingAnswer{},
+	"/schedules/{name}/now":                  NowAnswer{},
+	"/schedules/{name}/runs":                 SchedRunsAnswer{},
+	"/schedules/{name}/runs/{n}":             SchedRunAnswer{},
+	"POST /schedules/check":                  Trial{},
 }
 
 // methodOf is the method and the path of one of answers.
@@ -120,7 +121,7 @@ func TestAPIJSON(t *testing.T) {
 		"answers": gets,
 		"roles":   may,
 		"limits": map[string]int{"runsLimit": runsLimit, "allRunsLimit": allRunsLimit, "feedLimit": feedLimit, "feedOfOne": feedOfOne, "keptEntries": keptEntries,
-			"schedRuns": schedRuns, "changesLimit": changesLimit, "foundLimit": foundLimit, "foundOfOne": foundOfOne},
+			"schedRuns": schedRuns, "changesLimit": changesLimit, "foundLimit": foundLimit, "foundOfOne": foundOfOne, "factRunsLimit": factRunsLimit},
 	}); err != nil {
 		t.Fatal(err)
 	}

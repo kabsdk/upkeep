@@ -257,9 +257,28 @@
      "at": "int",
      "job": "string",
      "key": "string",
+     "old?": "bool",
      "run": "string",
      "step": "string",
      "value": "string"
+    }
+   ]
+  },
+  "/agents/{agent}/jobs/{job}/facts/{key}": {
+   "more?": "string",
+   "values": [
+    {
+     "after?": {
+      "step": "string",
+      "value": "string"
+     },
+     "before?": {
+      "step": "string",
+      "value": "string"
+     },
+     "changed?": "bool",
+     "run": "string",
+     "started": "int"
     }
    ]
   },
@@ -347,6 +366,17 @@
     "*": {
      "*": {
       "*": "string"
+     }
+    }
+   },
+   "from": {
+    "*": {
+     "*": {
+      "*": {
+       "at": "int",
+       "old?": "bool",
+       "run": "string"
+      }
      }
     }
    }
@@ -761,6 +791,7 @@
  "limits": {
   "allRunsLimit": 300,
   "changesLimit": 200,
+  "factRunsLimit": 200,
   "feedLimit": 200,
   "feedOfOne": 50,
   "foundLimit": 8,
@@ -775,6 +806,7 @@
   "GET /agents": "viewer",
   "GET /agents/{agent}/config": "viewer",
   "GET /agents/{agent}/facts": "viewer",
+  "GET /agents/{agent}/jobs/{job}/facts/{key}": "viewer",
   "GET /agents/{agent}/runs": "viewer",
   "GET /agents/{agent}/runs/{run}": "viewer",
   "GET /agents/{agent}/runs/{run}/facts": "viewer",

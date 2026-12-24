@@ -46,7 +46,12 @@ type (
 		Newer string `json:"newer,omitempty"`
 	}
 	FactsAnswer struct {
-		Agents map[string]map[string]map[string]string `json:"agents"` // agent → job → key → value
+		Agents map[string]map[string]map[string]string   `json:"agents"` // agent → job → key → value
+		From   map[string]map[string]map[string]FactFrom `json:"from"`   // the same way
+	}
+	FactRunsAnswer struct {
+		Values []FactRun `json:"values"`
+		More   string    `json:"more,omitempty"` // as RunsAnswer's
 	}
 	AgentFactsAnswer struct {
 		Facts []AgentFact `json:"facts"`

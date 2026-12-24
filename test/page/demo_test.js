@@ -106,7 +106,8 @@ test("the demo answers each GET as the server does", async () => {
     for (const { name } of agents) {
       const at = `/agents/${name}`;
       await get("/agents/{agent}/config", at + "/config");
-      await get("/agents/{agent}/facts", at + "/facts");
+      const { facts } = await get("/agents/{agent}/facts", at + "/facts");
+      for (const { job, key } of facts.filter((f, i) => !i || f.key === "updates.pending")) most((await get("/agents/{agent}/jobs/{job}/facts/{key}", `${at}/jobs/${job}/facts/${key}`)).values, limits.factRunsLimit, key);
       const { runs } = await get("/agents/{agent}/runs", at + "/runs");
       most(runs, limits.runsLimit, at + "/runs");
       for (const { run } of runs.filter((r, i) => r.job !== "find-updates" || i < 3)) for (const what of ["", "/facts", "/messages"]) await get("/agents/{agent}/runs/{run}" + what, `${at}/runs/${run}${what}`);

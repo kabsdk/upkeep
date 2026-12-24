@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -49,9 +50,9 @@ func TestFacts(t *testing.T) {
 			t.Errorf("%T: the run's facts are %s, %v", s, got, err)
 		}
 		latest, err := s.LatestFacts("a.example.com")
-		if want := []AgentFact{{"check", "disk", "80", "check-6", "check", 15}, {"check", "pending", "2", "check-7", "check", 40},
-			{"patch", "installed", "9", "patch-1", "patch", 20}, {"patch", "kernel", "5.14.1", "patch-1", "post-check", 30},
-			{"patch", "pending", "0", "patch-1", "post-check", 30}, {"patch", "summary", "9 installed", "patch-1", "patch", 20}}; err != nil || len(latest) != 1 || !reflect.DeepEqual(latest["a.example.com"], want) {
+		if want := []AgentFact{{"check", "disk", "80", "check-6", "check", 15, false}, {"check", "pending", "2", "check-7", "check", 40, false},
+			{"patch", "installed", "9", "patch-1", "patch", 20, false}, {"patch", "kernel", "5.14.1", "patch-1", "post-check", 30, false},
+			{"patch", "pending", "0", "patch-1", "post-check", 30, false}, {"patch", "summary", "9 installed", "patch-1", "patch", 20, false}}; err != nil || len(latest) != 1 || !reflect.DeepEqual(latest["a.example.com"], want) {
 			t.Errorf("%T: the latest facts are %+v, %v", s, latest, err)
 		}
 		if all, err := s.LatestFacts(""); err != nil || len(all) != 2 || len(all["b.example.com"]) != 1 {
@@ -77,6 +78,112 @@ func TestFacts(t *testing.T) {
 			t.Errorf("%T: %d facts, %v", s, len(latest["c.example.com"]), err)
 		} else if _, disk := s.(*SQLStore); disk && len(latest["c.example.com"]) != maxAgentFacts {
 			t.Errorf("%d facts of an agent are kept, not %d", len(latest["c.example.com"]), maxAgentFacts)
+		}
+	}
+}
+
+// A fact is old once a later run of its job passed without it: by when the runs began, and not one of another job, one that failed or
+// goes on, or one that only unblocked the agent.
+func TestOldFacts(t *testing.T) {
+	const a = "a.example.com"
+	for _, c := range []struct {
+		later string
+		at    int64
+		end   *upkeepv1.RunEvent
+		old   bool
+	}{
+		{"check-8", 50, &upkeepv1.RunEvent{Result: "succeeded"}, true},
+		{"check-8", 50, &upkeepv1.RunEvent{Result: "nothing to do"}, true},
+		{"check-8", 50, &upkeepv1.RunEvent{Result: "reboot pending"}, true},
+		{"check-1", 50, &upkeepv1.RunEvent{Result: "succeeded"}, true}, // of a machine that was built anew
+		{"check-8", 5, &upkeepv1.RunEvent{Result: "succeeded"}, false}, // it came late
+		{"check-8", 50, &upkeepv1.RunEvent{Result: "failed"}, false},
+		{"check-8", 50, &upkeepv1.RunEvent{}, false},
+		{"check-8", 50, &upkeepv1.RunEvent{Result: "succeeded", Unblocks: "check-7"}, false},
+		{"check-disk-8", 50, &upkeepv1.RunEvent{Result: "succeeded"}, false},
+		{"patch-8", 50, &upkeepv1.RunEvent{Result: "succeeded"}, false},
+	} {
+		for _, s := range bothStores(t) {
+			end := &upkeepv1.RunMsg{AtUnixMs: c.at + 2, Msg: &upkeepv1.RunMsg_Event{Event: c.end}}
+			for run, msgs := range map[string][]*upkeepv1.RunMsg{
+				"check-7": {event(10, "started", ""), reported(30, "check", "gone=1", "kept=1"), event(31, "done", "succeeded")},
+				c.later:   {event(c.at, "started", ""), reported(c.at+1, "check", "kept=2"), end},
+			} {
+				if _, err := s.Add(a, run, 1, msgs); err != nil {
+					t.Fatal(err)
+				}
+			}
+			facts, err := s.LatestFacts("")
+			old := map[string]bool{}
+			for _, f := range facts[a] {
+				old[f.Job+" "+f.Key] = f.Old
+			}
+			if err != nil || old["check gone"] != c.old || old["check kept"] {
+				t.Errorf("%T: with %s at %d, %v: %v, %v", s, c.later, c.at, c.end, old, err)
+			}
+		}
+	}
+}
+
+// One fact over a job's runs goes back to the first, and says at which run it changed. A job whose name begins the same has its own.
+func TestFactRuns(t *testing.T) {
+	const a, path = "a.example.com", "/agents/a.example.com/jobs/check/facts/pending"
+	for i, st := range bothStores(t) {
+		pp := newPeople(t, a, "b.example.com")
+		pp.srv.UseStore(st)
+		add := func(agent, run string, msgs ...*upkeepv1.RunMsg) {
+			t.Helper()
+			if _, err := st.Add(agent, run, 1, msgs); err != nil {
+				t.Fatal(err)
+			}
+		}
+		const n = 2*factRunsLimit + 3
+		for k := range int64(n) {
+			add(a, fmt.Sprintf("check-%d", k+1), reported(k*10, "check", fmt.Sprintf("pending=%d", k/factRunsLimit), "other=x"))
+		}
+		add(a, "check-disk-1", reported(15, "check", "pending=80"))
+		add(a, "patch-1", reported(15, "check", "pending=81"))
+		add("b.example.com", "check-1", reported(15, "check", "pending=82"))
+		add(a, "check-9000", reported(16, "check", "other=x"))
+
+		var changed []string
+		seen, _ := walk(t, pp, path, url.Values{}, func(x FactRunsAnswer) (names []string, at []int64, more string, _ map[string]int) {
+			for _, v := range x.Values {
+				names, at = append(names, v.Run+"="+v.After.Value), append(at, v.Started)
+				if v.Changed {
+					changed = append(changed, v.Run)
+				}
+			}
+			if len(names) > factRunsLimit {
+				t.Errorf("store %d: %d at once", i, len(names))
+			}
+			return names, at, x.More, nil
+		})
+		if len(seen) != n || seen["check-1=0"] != 1 || seen[fmt.Sprintf("check-%d=2", n)] != 1 {
+			t.Errorf("store %d: %d values of %d", i, len(seen), n)
+		}
+		if want := []string{fmt.Sprintf("check-%d", 2*factRunsLimit+1), fmt.Sprintf("check-%d", factRunsLimit+1)}; !slices.Equal(changed, want) {
+			t.Errorf("store %d: it changed at %v, not at %v", i, changed, want)
+		}
+	}
+}
+
+// What a run left is what counts: that from after, or if it has none, that from before.
+func TestFactRunsChange(t *testing.T) {
+	for _, st := range bothStores(t) {
+		for i, facts := range [][]string{{"<x=1"}, {"<x=5", "x=1"}, {"<x=1", "x=2"}, {"<x=2"}} {
+			if _, err := st.Add("a.example.com", fmt.Sprintf("patch-%d", i+1), 1, []*upkeepv1.RunMsg{reported(int64(i), "patch", facts...)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		pp := newPeople(t, "a.example.com")
+		pp.srv.UseStore(st)
+		var got []string
+		for _, v := range ask[FactRunsAnswer](t, pp, "/agents/a.example.com/jobs/patch/facts/x", nil).Values {
+			got = append(got, fmt.Sprint(v.Run, " ", v.value(), " ", v.Changed))
+		}
+		if want := []string{"patch-4 2 false", "patch-3 2 true", "patch-2 1 false", "patch-1 1 false"}; !slices.Equal(got, want) {
+			t.Errorf("%T: %q", st, got)
 		}
 	}
 }
@@ -108,7 +215,13 @@ func TestFactsAPI(t *testing.T) {
 		{"/api/v1/agents/c.example.com/facts", 404, `isn't in the Upkeep server's list`},
 		{"/api/v1/agents/a.example.com/runs/patch-1/facts", 200, `{"facts":[{"key":"pending","before":{"value":"9","step":"pre-check"},"after":{"value":"0","step":"patch"}}]}`},
 		{"/api/v1/agents/a.example.com/runs/patch-2/facts", 404, `has no run patch-2 of a.example.com`},
-		{"/api/v1/facts", 200, `{"agents":{"a.example.com":{"patch":{"pending":"0"}}}}`},
+		{"/api/v1/facts", 200, `{"agents":{"a.example.com":{"patch":{"pending":"0"}}},"from":{"a.example.com":{"patch":{"pending":{"run":"patch-1","at":20}}}}}`},
+		{"/api/v1/agents/a.example.com/jobs/patch/facts/pending", 200, `{"values":[{"run":"patch-1","started":11,"before":{"value":"9","step":"pre-check"},"after":{"value":"0","step":"patch"}}]}`},
+		{"/api/v1/agents/b.example.com/jobs/patch/facts/pending", 200, `{"values":[]}`},
+		{"/api/v1/agents/c.example.com/jobs/patch/facts/pending", 404, `isn't in the Upkeep server's list`},
+		{"/api/v1/agents/a.example.com/jobs/Patch/facts/pending", 400, `\"Patch\" isn't a job's name`},
+		{"/api/v1/agents/a.example.com/jobs/patch/facts/Pending", 400, `\"Pending\" isn't a fact's`},
+		{"/api/v1/agents/a.example.com/jobs/patch/facts/pending?before=x", 400, `before is what an earlier answer said as more`},
 	} {
 		resp, body := pp.get("GET", c.path, "op-token-of-at-least-32-characters")
 		if resp.StatusCode != c.code || !strings.Contains(body, c.body) {
@@ -325,8 +438,8 @@ func TestFactsPerJob(t *testing.T) {
 	if _, err := st.db.Exec(`DELETE FROM job_facts; CREATE TABLE latest_facts (agent TEXT, key TEXT)`); err != nil {
 		t.Fatal(err)
 	}
-	want := []AgentFact{{"find-updates", "kernel", "5", "find-updates-10", "list", 20}, {"find-updates", "pending", "0", "find-updates-10", "list", 20},
-		{"patch", "free", "1", "patch-1", "pre-check", 12}, {"patch", "pending", "3", "patch-1", "patch", 12}}
+	want := []AgentFact{{"find-updates", "kernel", "5", "find-updates-10", "list", 20, false}, {"find-updates", "pending", "0", "find-updates-10", "list", 20, false},
+		{"patch", "free", "1", "patch-1", "pre-check", 12, false}, {"patch", "pending", "3", "patch-1", "patch", 12, false}}
 	for range 2 {
 		if err := st.Close(); err != nil {
 			t.Fatal(err)

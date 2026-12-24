@@ -219,6 +219,13 @@ function refresh(a) {
 const some = (n, what) => `${n} ${what}${n === 1 ? "" : "s"}`;
 const secure = (a) => a.pending.filter((p) => p.security).length;
 const outdated = (a) => a.installed > a.kernel; // it runs an older kernel than it has
+function updateFacts(m) {
+  m.fact("updates.pending", m.a.pending.length);
+  m.fact("updates.security", secure(m.a));
+  if (secure(m.a)) m.fact("updates.security_for", m.a.pending.filter((p) => p.security).map((p) => p.name).join(" ")); // without any, a run says nothing of them
+  m.fact("reboot.required", outdated(m.a) ? 1 : 0);
+  m.fact("kernel.running", kernelVersion(m.a.kernel));
+}
 function* needsRestarting(m) {
   m.out("+ needs-restarting -r");
   yield 0.6;
@@ -345,10 +352,7 @@ const SCRIPTS = {
   *"dnf-facts"(m) {
     yield between(0.8, 2);
     refresh(m.a);
-    m.fact("updates.pending", m.a.pending.length);
-    m.fact("updates.security", secure(m.a));
-    m.fact("reboot.required", outdated(m.a) ? 1 : 0);
-    m.fact("kernel.running", kernelVersion(m.a.kernel));
+    updateFacts(m);
   },
   *"dnf-check"(m) {
     refresh(m.a);
@@ -356,10 +360,7 @@ const SCRIPTS = {
     yield between(2, 6);
     if (m.a.pending.length) m.out("", ...m.a.pending.map((p) => `${(p.name + ".x86_64").padEnd(34)}${p.version.padEnd(30)}baseos`));
     yield* needsRestarting(m);
-    m.fact("updates.pending", m.a.pending.length);
-    m.fact("updates.security", secure(m.a));
-    m.fact("reboot.required", outdated(m.a) ? 1 : 0);
-    m.fact("kernel.running", kernelVersion(m.a.kernel));
+    updateFacts(m);
     m.fact("summary", m.a.pending.length ? `${some(m.a.pending.length, "update")} pending, ${secure(m.a)} security` : "up to date");
   },
   *"dnf-patch"(m) {
@@ -1256,6 +1257,8 @@ function stepsOf(messages) {
   return steps;
 }
 const summary = (r) => (r.facts.summary?.after || r.facts.summary?.before)?.value;
+// Whether a run of the job that began after the one of a fact passed without it.
+const oldFact = (a, f) => a.runs.some((r) => r.job === f.job && !r.unblocks && PASSED.includes(r.result) && r.started > a.runs.find((x) => x.run === f.run).started) || undefined;
 const short = ({ run, job, started, ended, result }) => ({ run, job, started, ended, result });
 const full = (r) => ({ ...short(r), agent: r.agent, by: r.by, text: r.text, steps: stepsOf(r.messages), summary: summary(r), lease_taken: r.leaseTaken, lease_over: r.leaseOver });
 
@@ -1482,14 +1485,23 @@ const ANSWERS = {
     return { agents, job: job || undefined, without: without.length ? without : undefined };
   },
   "/groups": () => ({ groups: groups().map(({ name, members }) => ({ name, members, differ: differ(name) })) }),
-  "/facts": () => ({ agents: Object.fromEntries([...AGENTS.values()].map((a) => [a.name, Object.fromEntries(Object.entries(a.facts).map(([job, f]) => [job, Object.fromEntries(Object.values(f).map(({ key, value }) => [key, value]))]))])) }),
+  "/facts": () => {
+    const each = (what) => Object.fromEntries([...AGENTS.values()].map((a) => [a.name, Object.fromEntries(Object.entries(a.facts).map(([job, f]) => [job, Object.fromEntries(Object.values(f).map((x) => [x.key, what(a, x)]))]))]));
+    return { agents: each((a, x) => x.value), from: each((a, x) => ({ run: x.run, at: x.at, old: oldFact(a, x) })) };
+  },
   "/runs": (q) => {
     return runsIn(RUNS, q, 300, 150, (r) => ({ agent: r.agent, ...short(r) }));
   },
   "/find": (q) => find(q.get("q") || ""),
   "/activity": activity,
   "/agents/{agent}/config": (q, name) => config(known(name)),
-  "/agents/{agent}/facts": (q, name) => ({ facts: Object.values(known(name).facts).flatMap(Object.values).sort((a, b) => (a.job + " " + a.key < b.job + " " + b.key ? -1 : 1)) }),
+  "/agents/{agent}/facts": (q, name) => ({ facts: Object.values(known(name).facts).flatMap(Object.values).sort((a, b) => (a.job + " " + a.key < b.job + " " + b.key ? -1 : 1)).map((f) => ({ ...f, old: oldFact(known(name), f) })) }),
+  "/agents/{agent}/jobs/{job}/facts/{key}": (q, name, job, key) => {
+    if (!/^[a-z][a-z0-9-]{0,62}$/.test(job) || !/^[a-z][a-z0-9_.]{0,63}$/.test(key)) throw no(400, `"${job}" isn't a job's name, or "${key}" isn't a fact's`);
+    const L = known(name).runs.filter((r) => r.job === job && r.facts[key]).sort((x, y) => orderOf(runPlace(x, x.started), runPlace(y, y.started))), value = (r) => (r.facts[key].after || r.facts[key].before).value;
+    const { list, more } = part(L.map((r, i) => [runPlace(r, r.started), { run: r.run, started: r.started, ...r.facts[key], changed: (L[i + 1] && value(r) !== value(L[i + 1])) || undefined }]), q, 200);
+    return { values: list, more };
+  },
   "/agents/{agent}/runs": (q, name) => {
     const n = {}, job = jobIn(q), each = Number(q.get("each")), runs = known(name).runs.filter((r) => !job || r.job === job);
     for (const x of ["before", "result", "number"]) if (each && q.has(x)) throw no(400, "each gives the latest runs of each job, so it doesn't go with " + x);

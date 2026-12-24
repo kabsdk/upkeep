@@ -187,6 +187,7 @@ const host = (n) => (D?.twice?.has(first(n)) ? n : first(n)); // the whole name 
 const nameH = (n) => h("span", { class: "nm" }, h("b", {}, first(n)), h("span", { class: "dom" }, n.slice(first(n).length).split(/(?=\.)/).map((x) => [h("wbr"), x])));
 const agentHref = (a) => "#/agents/" + enc(a);
 const jobHref = (a, j) => `${agentHref(a)}/jobs/${enc(j)}`;
+const factsHref = (a, j, k, v) => `${jobHref(a, j)}?view=facts&${k}=${enc(v)}`; // of one run, by its number, or one key over the runs
 const runHref = (a, r) => `${agentHref(a)}/runs/${enc(r)}`;
 const groupHref = (g) => "#/groups/" + enc(g);
 const schedHref = (s) => "#/schedules/" + enc(s);
@@ -267,21 +268,47 @@ const runsOf = async (a, which = "") => (await api(`/agents/${enc(a)}/runs${whic
 const srunsOf = async (s) => (await api(`/schedules/${enc(s)}/runs`)).runs;
 
 // The latest facts of every agent's jobs, to find agents by them. They are asked for when somebody looks for what no name has.
-const FACTS = { at: 0, of: {} };
-function wantFacts(then) {
+const FACTS = { at: 0, of: null, why: "" };
+function wantFacts() {
   if (Date.now() - FACTS.at < MIN) return;
   FACTS.at = Date.now();
-  api("/facts", stays).then((f) => { FACTS.of = f.agents; then(); }, () => {}); // the names are there without them
+  api("/facts", stays).then((f) => Object.assign(FACTS, { of: f.agents, from: f.from, why: "" }), (e) => { FACTS.why = e.message; }).then(() => { redraw(); if ($("pal").open) palDraw(); });
 }
-const factLines = (name) => Object.entries(FACTS.of[name] || {}).flatMap(([j, of]) => Object.entries(of).map(([k, v]) => [`${k}=${v}`, j]));
-// A typed key with a value, such as updates.pending=1, has to be a whole word of a fact, or 1 would find 10 too.
-const isWhole = (t) => /^[a-z][a-z0-9_.]*=./.test(t);
-const inFact = (t) => (isWhole(t) ? ([x]) => words(x).includes(t) : ([x]) => x.toLowerCase().includes(t));
-// wholeHint says so for the first one that no agent has.
-function wholeHint(T) {
-  if (T[0] === "version") return ` The versions are ${and([...new Set(D.agents.map(versionOf))].sort())}.`;
-  const t = T.find((t) => isWhole(t) && !D.agents.some((a) => factLines(a.name).some(inFact(t))));
-  return t ? [" ", h("b", {}, t), " is looked for exactly. Without its key, ", h("b", {}, t.slice(t.indexOf("=") + 1)), " is looked for anywhere."] : null;
+const factsOn = (a) => Object.entries(FACTS.of?.[a] || {}).flatMap(([job, of]) => Object.entries(of).map(([key, value]) => ({ agent: a, job, key, text: `${key}=${value}`, value, ...FACTS.from[a][job][key] })));
+// What can be asked of a fact beside a part of its text: updates.pending>0 and the like, os=alma*, and !key for the agents that don't
+// report it, or not any more.
+const TERM = /^([a-z][a-z0-9_.]*)(>=|<=|!=|>|<|=)(.*)$/, LACKS = /^!([a-z][a-z0-9_.]*)$/, NUMBER = /^-?\d+(\.\d+)?$/;
+const THAN = { ">": (x, y) => x > y, ">=": (x, y) => x >= y, "<": (x, y) => x < y, "<=": (x, y) => x <= y };
+function isLike(s, t) { // t may have a * for any text. It's no regular expression, as many of them would take one very long
+  const [head, ...L] = t.split("*"), tail = L.pop();
+  if (tail === undefined) return s === t;
+  let i = s.startsWith(head) ? head.length : -1;
+  for (const x of L) if (i >= 0) i = s.indexOf(x, i) < 0 ? -1 : s.indexOf(x, i) + x.length;
+  return i >= 0 && s.length - tail.length >= i && s.endsWith(tail);
+}
+function inFact(t) {
+  const [, key, op, v] = TERM.exec(t) || [];
+  // A key with a value has to be a whole word of a fact, or updates.pending=1 would find 10 too. With a * it may be all of the fact.
+  if (op === "=" && v) {
+    return (f) => [...words(f.text), f.text.toLowerCase()].some((x) => isLike(x, t));
+  }
+  if (op === "!=") { const is = inFact(`${key}=${v}`); return (f) => f.key === key && (v ? !is(f) : f.value !== ""); }
+  if (THAN[op]) return (f) => f.key === key && (!v || (NUMBER.test(v) && NUMBER.test(f.value) && THAN[op](+f.value, +v)));
+  return (f) => f.text.toLowerCase().includes(t);
+}
+// noneH says that nothing matches, and what may be wrong with the words, if it is that.
+function noneH(T, none) {
+  if (T[0] === "version") return `${none} The versions are ${and([...new Set(D.agents.map(versionOf))].sort())}.`;
+  if (!FACTS.of) return FACTS.why ? `${none} The facts can't be read: ${FACTS.why}.` : "Reading the facts…";
+  const F = D.agents.flatMap((a) => factsOn(a.name)), b = (x) => h("b", {}, x);
+  for (const t of T) {
+    const [, key, op, v] = TERM.exec(t) || [, LACKS.exec(t)?.[1]];
+    if (!key || (op && F.some(inFact(t)))) continue;
+    if (op !== "=" && !F.some((f) => f.key === key)) return [none, " No agent reports a fact ", b(key), "."];
+    if (THAN[op]) return [none, ...(NUMBER.test(v) ? [" No ", b(key), ` is ${{ ">": "more than", ">=": "at least", "<": "less than", "<=": "at most" }[op]} ${v}.`] : [` ${op} compares numbers, and `, b(v), " isn't one."])];
+    if (op === "=" && v && !v.includes("*")) return [none, " ", b(t), " is looked for exactly. Without its key, ", b(v), " is looked for anywhere."];
+  }
+  return none;
 }
 // "version 0.1.0" is one thing to look for, and whole, as 0.1.0 is in 10.1.0 too, if an agent has that one. An agent that never
 // connected has none.
@@ -297,17 +324,28 @@ function versions(T) {
 const inAgent = (a, t) => hay(a).includes(t) || t === versionIn(a);
 // matching gives the agents where every word is in the name, the group or the status. Only when there are none, the facts
 // count too: "kernel" then lists every agent with its kernel. Each comes with its facts that matched.
-function matching(T, then) {
+function matching(T) {
   const named = D.agents.filter((a) => T.every((t) => inAgent(a, t)));
   if (named.length || !T.length) return named.map((a) => [a, []]);
-  wantFacts(then);
+  wantFacts();
+  if (!FACTS.of) return [];
+  const ON = new Map(D.agents.map((a) => [a, factsOn(a.name)])), reported = (key) => [...ON.values()].some((F) => F.some((f) => f.key === key));
+  const asks = T.map((t) => {
+    const key = LACKS.exec(t)?.[1], fits = key || inFact(t);
+    if (!key) return [t, (F) => F.filter(fits)];
+    if (!reported(key)) return [t, () => []]; // a mistyped one would find them all
+    return [t, (F) => { const L = F.filter((f) => f.key === key), last = L.sort((x, y) => y.at - x.at)[0]; return L.some((f) => !f.old) ? [] : [{ ...last, lacks: key }]; }];
+  });
   return D.agents.flatMap((a) => {
-    const had = new Set(), F = factLines(a.name);
-    const all = T.every((t) => { if (inAgent(a, t)) return true; const f = F.filter(inFact(t)); for (const [x, j] of f) had.add(`${x} (${j})`); return !!f.length; });
+    const had = new Set(), all = asks.every(([t, of]) => { if (inAgent(a, t)) return true; const L = of(ON.get(a)); for (const f of L) had.add(f); return !!L.length; });
     return all ? [[a, [...had]]] : [];
   });
 }
-const foundH = (facts) => facts.map((f) => [" ", h("small", { class: "ff", title: f }, f.length > 90 ? f.slice(0, 90) + "…" : f)]);
+// A fact that was found, and where it is from: [what it says, the run, when, what else there is to it].
+const cut = (s, n) => (s.length > n ? s.slice(0, n) + "…" : s);
+const foundT = (f) => (f.lacks ? f.lacks + (f.run ? " not reported since " : " not reported") : cut(f.text, 90));
+const foundH = (facts) => facts.map((f) => [" ", h("small", { class: "ff", title: f.lacks || f.text }, foundT(f), f.lacks ? "" : " (", f.run ? [h("a", { href: factsHref(f.agent, f.job, "run", numberOf(f.run)) }, h("u", {}, runT(f.run))), ", ", agoH(f.at)] : null, f.lacks ? "" : (f.old ? ", not reported since" : "") + ")")]);
+const foundS = (f) => foundT(f) + (f.run ? (f.lacks ? `${runT(f.run)}, ${ago(f.at)}` : ` (${runT(f.run)}, ${ago(f.at)}${f.old ? ", not reported since" : ""})`) : "");
 
 const dash = (w) => w.replace("-", "–"), between = (w) => w.replace("-", " and "); // a window such as 02:00-05:00
 // An agent's status: [colour, word, more, why], as the server says which one it has. why is for a tooltip.
@@ -624,7 +662,7 @@ PAGES.agents = {
     ];
   },
   draw: (p, d) => {
-    const q = p.q, all = D.agents, job = jobIs(q), C = colsOf(q), L = job ? d.agents : all, T = versions(words(q.get("q") || "")), M = new Map(matching(T, redraw).map(([a, f]) => [a.name, f])), found = L.filter((a) => M.has(a.name));
+    const q = p.q, all = D.agents, job = jobIs(q), C = colsOf(q), L = job ? d.agents : all, T = versions(words(q.get("q") || "")), M = new Map(matching(T).map(([a, f]) => [a.name, f])), found = L.filter((a) => M.has(a.name));
     const [col, down] = orderIn(q);
     const V = found.filter((a) => passes(a, q)).sort((a, b) => compare(col.by(a), col.by(b)) * (down ? -1 : 1) || compare(a.name, b.name));
     const jobs = [...new Set(["", ...(job ? [job] : []), ...all.flatMap((a) => a.jobs || [])])].sort(), choice = $("x-job");
@@ -653,7 +691,7 @@ PAGES.agents = {
     put($("x-chips"), less ? [h("span", { class: "mu" }, `${V.length} of ${L.length}`), h("button", { class: "btn sm", type: "button", "data-act": "unfilter" }, "Show all"), chips] : null);
     put($("x-b"), V.map((a) => row(agentHref(a.name), h("td", {}, agentA(a.name), foundH(M.get(a.name))), h("td", { "data-l": "Group" }, a.group ? groupA(a.group) : h("small", {}, "single")), h("td", { "data-l": "Status" }, statusH(a, true), job ? otherH(a) : null), h("td", { "data-l": job ? "Last run" : "Changed" }, lastH(a, job)), job ? h("td", { "data-l": "Success" }, successH(a, job)) : null, h("td", { "data-l": "Next" }, nextH(a, job)))));
     $("x-none").hidden = V.length > 0;
-    put($("x-none"), L.length ? [`No agent ${job && `with the job ${job} `}matches.`, M.size ? null : wholeHint(T)] : all.length ? `No agent ${d.unknown?.length ? "is known to have" : "has"} the job ${job}.` : "The server's list of agents is empty.");
+    put($("x-none"), L.length ? ((none) => (M.size ? none : noneH(T, none)))(`No agent ${job && `with the job ${job} `}matches.`) : all.length ? `No agent ${d.unknown?.length ? "is known to have" : "has"} the job ${job}.` : "The server's list of agents is empty.");
     menuDraw(L, found, q);
   },
 };
@@ -844,19 +882,35 @@ const noFacts = (none) => [none + ". A script reports them, as key=value lines i
 // What a job last reported on an agent: its summary, and the way to its facts. Each job has its own, so one never hides
 // another's.
 function reportedH(a, j, facts, last) {
-  const F = facts.filter((f) => f.job === j), from = F.reduce((x, f) => (!x || f.at > x.at ? f : x), null)?.run;
+  const F = facts.filter((f) => f.job === j), is = newestOf(F), from = is?.run;
   if (!from) return h("small", {}, "no facts");
   const R = F.filter((f) => f.run === from), n = R.filter((f) => f.key !== "summary").length, sum = R.find((f) => f.key === "summary")?.value;
-  return [sum || null, sum && n ? h("br") : null, n ? h("a", { href: `${jobHref(a, j)}?view=facts&run=${numberOf(from)}` }, h("small", {}, h("u", {}, plural(n, "fact")))) : null,
-    from !== last?.run ? [" ", h("small", {}, "from #" + numberOf(from))] : null];
+  return [sum || null, sum && n ? h("br") : null, n ? h("a", { href: factsHref(a, j, "run", numberOf(from)) }, h("small", {}, h("u", {}, plural(n, "fact")))) : null,
+    from !== last?.run ? [" ", h("small", {}, h("a", { href: runHref(a, from) }, h("u", {}, "from #" + numberOf(from))), ", ", agoH(is.at))] : null];
 }
+const newestOf = (F) => F.reduce((x, f) => (!x || f.at > x.at ? f : x), null);
 
 // A run's facts: before the change and after it, with those that changed first.
 const changed = (f) => !!(f.before && f.after && f.before.value !== f.after.value);
 const factsOf = async (a, run) => (await api(`/agents/${enc(a)}/runs/${enc(run)}/facts`)).facts;
-function factsH(facts, over, two) {
+const latestOf = async (a) => (await api(`/agents/${enc(a)}/facts`)).facts;
+// A run's facts, and what the job's other runs have to do with them: that a later one reported newer ones, or what an earlier one
+// reported and this one, the latest with any, didn't. It goes by when the run began: a machine that was built anew counts from 1 again.
+function factsIn(a, j, r, facts, latest, over, two) {
+  const F = latest.filter((f) => f.job === j && f.run !== r?.run), is = newestOf(F), newer = !!(r && is?.at > r.started);
+  const rest = newer || !r?.result ? [] : F.filter((f) => f.key !== "summary" && !facts.some((x) => x.key === f.key));
+  return [newer ? h("p", { class: "mu" }, h("a", { href: factsHref(a, j, "run", numberOf(is.run)) }, h("u", {}, runT(is.run))), " reported newer ones, ", agoH(is.at), ".") : null, factsH(facts, over, two, (key) => factKeyH(a, j, key)),
+    rest.length ? [h("h2", {}, "Not reported by this run"), h("table", { class: "stack" }, th("Fact", "Last value", "Reported by"), h("tbody", {}, rest.map((f) => h("tr", {}, h("td", {}, factKeyH(a, j, f.key)), h("td", { "data-l": "Last value" }, f.value), h("td", { "data-l": "By" }, h("a", { href: factsHref(a, j, "run", numberOf(f.run)) }, h("u", {}, runT(f.run))), ", ", agoH(f.at))))))] : null];
+}
+const factKeyH = (a, j, key) => h("a", { href: factsHref(a, j, "key", key), title: "Its value in each run" }, h("code", {}, key));
+// One fact over a job's runs.
+const valuesH = (a, L) => (L.all.length ? [h("table", { class: "stack" }, th("Run", "When", "Value"), h("tbody", {}, L.all.map((r) => h("tr", { class: r.changed ? "ch" : null },
+  h("td", {}, h("a", { href: runHref(a, r.run) + "?view=facts" }, runT(r.run))), h("td", { "data-l": "When", title: full(r.started) }, at(r.started)),
+  h("td", { "data-l": "Value" }, (r.after || r.before).value, changed(r) ? h("small", {}, ` ${r.before.value || "empty"} before`) : null))))),
+  h("p", { class: "mu" }, "Marked: another value than in the run before."), restH(L)] : h("p", { class: "none" }, "No run has reported it."));
+function factsH(facts, over, two, keyH) {
   const R = facts.filter((f) => f.key !== "summary").sort((x, y) => changed(y) - changed(x)), by = (side) => [...new Set(R.map((f) => f[side]?.step).filter(Boolean))].join(", ");
-  const td = (v, l) => h("td", { "data-l": l }, v ? v.value : h("small", {}, "not reported")), key = (f) => h("td", {}, h("code", {}, f.key));
+  const td = (v, l) => h("td", { "data-l": l }, v ? v.value : h("small", {}, "not reported")), key = (f) => h("td", {}, keyH(f.key));
   if (!R.length) return h("p", { class: "none" }, over ? noFacts("None") : "Nothing reported yet.");
   if (!two && !R.some((f) => f.before)) return h("table", { class: "stack" }, th("Fact", "Value", "Reported by"), h("tbody", {}, R.map((f) => h("tr", {}, key(f), td(f.after, "Value"), h("td", { "data-l": "By" }, f.after.step)))));
   return [h("table", { class: "stack" }, h("thead", {}, h("tr", {}, h("th", {}, "Fact"), h("th", {}, "Before ", h("small", {}, by("before"))), h("th", {}, "After ", h("small", {}, by("after"))))),
@@ -893,17 +947,21 @@ PAGES.job = {
     const of = PAGES.job.facts(p), [c, said, L] = await Promise.all([config(p.agent), saidOfBlock(agentOf(p.agent)), listOf(p, "runs", `/agents/${enc(p.agent)}/runs`, of ? ["job=" + enc(p.job)] : PAGES.job.asks(p))]);
     if (!L.all.length && !jobIn(c, p.job) && (L.path === asked(L.base, ["job=" + enc(p.job)]) || !(await runsOf(p.agent, "?job=" + enc(p.job))).length)) throw new Error(`${p.agent} has no job ${p.job}, and no runs of it.`);
     if (!of) return { c, said, L };
+    const key = PAGES.job.key(p);
+    if (key) { const [V, latest] = await Promise.all([listOf(p, "values", `/agents/${enc(p.agent)}/jobs/${enc(p.job)}/facts/${enc(key)}`, []), latestOf(p.agent)]); return { c, said, L, V, latest }; }
     // The facts of one run: the one in the address, or the latest that came to a step.
     const last = L.all.find((r) => r.steps?.length), n = p.q.get("run"), is = (n && (await runOf(p.agent, `${p.job}-${n}`))) || (last && (await runOf(p.agent, last.run)));
-    return { c, said, L, is, facts: is ? await factsOf(p.agent, is.run.run) : null };
+    const [facts, latest] = is ? await Promise.all([factsOf(p.agent, is.run.run), latestOf(p.agent)]) : [];
+    return { c, said, L, is, facts, latest };
   },
   facts: (p) => p.q.get("view") === "facts",
+  key: (p) => p.q.get("key"),
   asks: (p) => ["job=" + enc(p.job), ...askedOf(p.q)],
   frame: (p) => [crumbs(h("a", { href: "#/agents" }, "Agents"), h("a", { href: agentHref(p.agent) }, p.agent)),
     h("header", { class: "hd" }, h("div", {}, h("h1", {}, p.job), h("div", { class: "sub", id: "x-st" })), h("div", { class: "acts", id: "x-acts" })), h("div", { id: "x-ban" }), h("div", { id: "x-fl" }),
     tabsH([["runs", "Runs", jobHref(p.agent, p.job)], ["facts", "Facts", jobHref(p.agent, p.job) + "?view=facts"]], PAGES.job.facts(p) ? "facts" : "runs"),
     PAGES.job.facts(p) ? [h("div", { class: "fsel", id: "x-fs" }), h("div", { class: "fct", id: "x-ft" })] : [h("div", { class: "ch by" }, choicesH(p.q, "Person, schedule, step or text", "Filter its runs by person, schedule, step or text")), h("div", { id: "x-say" }), h("p", { class: "mu how", id: "x-how", hidden: true }, "Each bar shows how that run's time was divided. The total is on its right."), h("div", { id: "x-rl" }), h("div", { id: "x-rest" })]],
-  draw: (p, { c, said, L, is, facts }) => {
+  draw: (p, { c, said, L, is, facts, V, latest }) => {
     const a = agentOf(p.agent), job = jobIn(c, p.job), W = width() - 46 - 128 - 72 - 176 - 76;
     put($("x-st"), h("span", {}, "on ", agentA(a.name)), h("span", {}, statusH(a, true)), h("span", {}, h("small", {}, "next "), nextH(a, p.job)));
     put($("x-ban"), notesOf(a, c, said));
@@ -911,10 +969,15 @@ PAGES.job = {
     const steps = job?.steps || [], key = c.config?.group && steps.some((s) => s.lease);
     put($("x-fl"), steps.length ? h("ol", { class: "flow", "aria-label": "Its steps" }, h("li", { class: "h" }, "Steps"), steps.map((s) => h("li", { class: key && s.lease ? "k" : null }, h("span", {}, s.name, s.reboot === "if_requested" ? h("em", {}, " if needed") : null)))) : null,
       key ? h("p", { class: "lg" }, h("i", {}), "while it holds the lease of group ", groupA(c.config.group)) : !job && byHand(p.job) ? h("p", { class: "mu mt" }, cap(byHand(p.job)) + ".") : null);
+    if (V) {
+      const key = PAGES.job.key(p), f = latest.find((f) => f.job === p.job && f.key === key);
+      put($("x-fs"), h("a", { class: "btn sm", href: jobHref(a.name, p.job) + "?view=facts" }, "All facts"), h("b", {}, h("code", {}, key)), f?.old ? h("small", {}, `not reported since #${numberOf(f.run)}`) : null);
+      return put($("x-ft"), valuesH(a.name, V));
+    }
     if (PAGES.job.facts(p)) {
       const r = is?.run;
-      put($("x-fs"), r ? [stepperH(is, (run) => `${jobHref(a.name, p.job)}?view=facts&run=${numberOf(run)}`), h("a", { href: runHref(a.name, r.run) }, h("b", {}, runT(r.run))), h("span", {}, endH(r)), h("small", {}, at(r.started))] : null);
-      return put($("x-ft"), r ? factsH(facts, !!r.result, steps.some((s) => s.lease)) : h("p", { class: "none" }, L.all.length ? noFacts("None") : "Never run."));
+      put($("x-fs"), r ? [stepperH(is, (run) => factsHref(a.name, p.job, "run", numberOf(run))), h("a", { href: runHref(a.name, r.run) }, h("b", {}, runT(r.run))), h("span", {}, endH(r)), h("small", {}, at(r.started))] : null);
+      return put($("x-ft"), r ? factsIn(a.name, p.job, r, facts, latest, !!r.result, steps.some((s) => s.lease)) : h("p", { class: "none" }, L.all.length ? noFacts("None") : "Never run."));
     }
     const some = foundIn(L, PAGES.job.asks(p), p.q);
     put($("x-say"), some ? farH(L, p.q) : null);
@@ -937,14 +1000,14 @@ PAGES.run = {
     // A run that the server doesn't have yet has no facts either: its page waits for it.
     const none = (e) => { if (e.status === 404) return []; throw e; }, find = p.q.get("find") || "";
     if (RV?.key === p.agent + "/" + p.run) {
-      const v = RV, had = !!v.end, [facts, is] = await Promise.all([had && v.had ? v.facts : factsOf(p.agent, p.run).catch(none), runOf(p.agent, p.run)]);
-      return Object.assign(v, { facts, is, had });
+      const v = RV, had = !!v.end, [facts, is, latest] = await Promise.all([had && v.had ? v.facts : factsOf(p.agent, p.run).catch(none), runOf(p.agent, p.run), PAGES.run.facts(p) ? latestOf(p.agent) : v.latest]);
+      return Object.assign(v, { facts, is, had, latest });
     }
-    const [c, runs, facts, is] = await Promise.all([config(p.agent), runsOf(p.agent, "?job=" + enc(jobOf(p.run))), factsOf(p.agent, p.run).catch(none), runOf(p.agent, p.run)]);
+    const [c, runs, facts, is, latest] = await Promise.all([config(p.agent), runsOf(p.agent, "?job=" + enc(jobOf(p.run))), factsOf(p.agent, p.run).catch(none), runOf(p.agent, p.run), PAGES.run.facts(p) ? latestOf(p.agent) : []]);
     // The schedule's run that it was in, for the way back to all of it. Of an old one the server may have no more than its schedule.
     const own = is?.run, schedule = askedFor(own?.by)[1];
     const of = schedule && (await srunsOf(schedule).catch((e) => { if (e.status === 404) return []; throw e; })).find((x) => x.agents.some((t) => t.agent === p.agent && t.run === p.run));
-    return { key: p.agent + "/" + p.run, c, facts, of, summary: own?.summary, n: 0, is, runs: runs.filter((r) => r.run !== p.run), parts: [], folds: [], end: null, first: null, sel: "", auto: true, hits: [], hit: -1, want: p.q.get("step"), find };
+    return { key: p.agent + "/" + p.run, c, facts, latest, of, summary: own?.summary, n: 0, is, runs: runs.filter((r) => r.run !== p.run), parts: [], folds: [], end: null, first: null, sel: "", auto: true, hits: [], hit: -1, want: p.q.get("step"), find };
   },
   frame: (p) => [
     h("div", { class: "bcs" }, crumbs(h("a", { href: "#/agents" }, "Agents"), h("a", { href: agentHref(p.agent) }, p.agent), h("a", { href: jobHref(p.agent, jobOf(p.run)) }, jobOf(p.run))), h("div", { class: "stepper", id: "x-nx" })),
@@ -978,7 +1041,7 @@ PAGES.run = {
     PAGES.run.turn(p);
     const v = RV, href = runHref(p.agent, p.run), n = v.facts.filter((f) => f.key !== "summary" && changed(f)).length;
     put($("x-tb"), tabsH([["out", "Output", href], ["facts", ["Facts", n ? [" ", h("i", {}, n + " changed")] : null], href + "?view=facts"]], PAGES.run.facts(p) ? "facts" : "out"));
-    put($("x-ft"), factsH(v.facts, !!v.end, !!jobIn(v.c, p.job)?.steps?.some((s) => s.lease)));
+    put($("x-ft"), factsIn(p.agent, jobOf(p.run), v.is?.run, v.facts, v.latest, !!v.end, !!jobIn(v.c, p.job)?.steps?.some((s) => s.lease)));
     v.summary = (v.facts.find((f) => f.key === "summary")?.after || v.facts.find((f) => f.key === "summary")?.before)?.value;
     runDraw();
   },
@@ -2082,6 +2145,7 @@ const LONG = {
     text: (e) => [...said(e), e.schedule && (e.n ? srunT(e.schedule, e.n) : "schedule " + e.schedule), e.reason, e.kind === "run" ? foundBy(e.result) : ""] },
   runs: { of: (a) => a.runs, when: (r) => r.started, which: (r) => r.run, text: (r) => [...said(r), ...(r.steps || []).map((s) => s.name), foundBy(r.result)], first: 12, step: 24 },
   sruns: { of: (a) => a.runs, when: (r) => r.n, time: (r) => r.started, which: (r) => r.n, first: 12, step: 12 },
+  values: { of: (a) => a.values, when: (r) => r.started, which: (r) => r.run },
   changes: { of: (a) => a.changes, when: (c) => c.at, which: (c) => c.revision, first: 8, step: 24 },
 };
 const beforeOf = (path, before) => { const [at, q] = path.split("?"), u = new URLSearchParams(q); u.set("before", before); return at + "?" + u; }; // in place of the day that somebody chose
@@ -2457,14 +2521,14 @@ function palRuns(L) {
 // palTry is what one can look for, of what this server has: an agent, its job, one run, and a fact.
 function palTry() {
   const a = D.agents.find((x) => x.last) || D.agents.find((x) => x.jobs?.length) || D.agents[0], j = a?.last?.job || a?.jobs?.[0], r = PAL.runs[0];
-  wantFacts(() => { if ($("pal").open) palDraw(); });
-  const F = D.agents.flatMap((x) => factLines(x.name).map(([f]) => f)).filter((f) => f.length <= 32 && !/\s/.test(f));
-  return [[a && [host(a.name), "an agent"], j && [`${host(a.name)} ${j}`, "its job, and the runs"], r && [`${host(r.agent)} ${runT(r.run)}`, "one run, however old"]].filter(Boolean), F.length ? [[F.find((f) => f === "reboot.required=1") || F.find((f) => /^reboot\.required=/.test(f)) || F[0], "the agents with this fact"]] : []];
+  wantFacts();
+  const all = D.agents.flatMap((x) => factsOn(x.name)), F = all.map((f) => f.text).filter((f) => f.length <= 32 && !/\s/.test(f)), n = all.find((f) => +f.value > 0 && NUMBER.test(f.value) && f.key !== "reboot.required");
+  return [[a && [host(a.name), "an agent"], j && [`${host(a.name)} ${j}`, "its job, and the runs"], r && [`${host(r.agent)} ${runT(r.run)}`, "one run, however old"]].filter(Boolean), F.length ? [[F.find((f) => f === "reboot.required=1") || F.find((f) => /^reboot\.required=/.test(f)) || F[0], "the agents with this fact"], n && [n.key + ">0", "those where it is more than 0"]].filter(Boolean) : []];
 }
 function palFind(q) {
   const T = versions(words(q)), hit = (s) => T.every((t) => s.toLowerCase().includes(t)), out = [];
   const add = (title, items, max, hint = "") => { if (items.length) out.push([title + (items.length > max && title !== "Do" ? ` (${max} of ${items.length}${hint})` : ""), items.slice(0, max)]); };
-  const agent = (a, facts) => ({ href: agentHref(a.name), left: nameH(a.name), right: facts?.length ? facts.join(", ") : statusH(a) });
+  const agent = (a, facts) => ({ href: agentHref(a.name), left: nameH(a.name), right: facts?.length ? facts.map(foundS).join(", ") : statusH(a) });
   if (!T.length) {
     add("Needs attention", D.agents.filter(needs).map((a) => agent(a)), 6);
     const [A, F] = palTry();
@@ -2483,7 +2547,7 @@ function palFind(q) {
   };
   if (T[0] === "run") doIt();
   const first = (a) => (a.name.startsWith(T[0]) ? 0 : 1);
-  const M = matching(T, () => { if ($("pal").open) palDraw(); }).sort(([a], [b]) => first(a) - first(b)).map(([a, f]) => [agent(a, f), f.length]);
+  const M = matching(T).sort(([a], [b]) => first(a) - first(b)).map(([a, f]) => [agent(a, f), f.length]);
   add("Agents", M.filter(([, facts]) => !facts).map(([a]) => a), 7);
   const onJob = Map.groupBy(D.agents.flatMap((a) => a.jobs || []), (j) => j);
   add("Jobs", [...onJob].filter(([j]) => T.some((t) => j.toLowerCase().includes(t)) && hit("job " + j)).map(([j, on]) => ({ href: listHref(new Map([["job", j]])), left: ["Job ", h("b", {}, j), ", on " + plural(on.length, "agent")] })).concat(D.agents.flatMap((a) => (a.jobs || []).filter((j) => T.some((t) => j.toLowerCase().includes(t)) && hit(`job ${j} ${a.name} ${a.group || ""}`)).map((j) => {
@@ -2498,7 +2562,9 @@ function palFind(q) {
   add("Runs, newest first", PAL.runs.filter((r) => { const s = `run ${r.job} ${r.agent} ${agentOf(r.agent)?.group || ""} ${foundBy(r.result)}`.toLowerCase(); return T.every((t) => (/^#\d+(\.\d+)?$/.test(t) ? t === "#" + numberOf(r.run) : s.includes(t))); })
     .map((r) => ({ href: runHref(r.agent, r.run), left: [h("b", {}, runT(r.run)), ` ${r.agent}, ${at(r.started)}`], right: S(...res(r.result)) })), 6, numberIn(q) ? ", add an agent or a job" : ", add a number such as #55");
   if (T[0] !== "run") doIt();
-  add("Agents, by their facts", M.filter(([, facts]) => facts).map(([a]) => a), 7); // after what has the words in its name
+  const F = M.filter(([, facts]) => facts).map(([a]) => a);
+  add("Agents, by their facts", F, 7); // after what has the words in its name
+  if (F.length > 7) out.at(-1)[1].push({ href: listHref(new Map([["q", q.trim()]])), left: `All ${F.length} in the list of agents`, right: "" });
   const O = PAL.out?.q === q.trim() ? PAL.out : null;
   if (O?.runs) add("In output, newest first", O.runs.map((r) => ({ href: runHref(r.agent, r.run) + "?find=" + enc(O.q), left: [h("b", {}, runT(r.run)), ` ${r.agent}, ${at(r.started)}`], right: h("code", {}, marked(r.text, O.q)) })), 8);
   return out;
@@ -2511,7 +2577,7 @@ function palDraw() {
   PAL.i = Math.max(0, Math.min(PAL.i, PAL.list.length - 1));
   let i = 0;
   const quiet = !q && !D.agents.some((a) => a.running || needs(a)) && h("p", { class: "none" }, "Nothing runs, and nothing needs attention.");
-  put($("pal-r"), quiet, found.length ? found.map(([title, items]) => [h("h3", {}, title), items.map((x) => { const on = i === PAL.i; return h("a", { role: "option", id: "po-" + i++, href: x.href, tabindex: x.href ? null : "0", class: on ? "on" : null, "aria-selected": on }, h("span", {}, x.left), h("small", {}, x.right)); })]) : !q ? null : h("p", { class: "none" }, O?.busy || N?.busy ? "Looking…" : O?.why || N?.why || PAL.latest.why ? "Nothing matches in what was searched." : ["Nothing matches.", wholeHint(words(q))]));
+  put($("pal-r"), quiet, found.length ? found.map(([title, items]) => [h("h3", {}, title), items.map((x) => { const on = i === PAL.i; return h("a", { role: "option", id: "po-" + i++, href: x.href, tabindex: x.href ? null : "0", class: on ? "on" : null, "aria-selected": on }, h("span", {}, x.left), h("small", {}, x.right)); })]) : !q ? null : h("p", { class: "none" }, O?.busy || N?.busy ? "Looking…" : O?.why || N?.why || PAL.latest.why ? "Nothing matches in what was searched." : noneH(words(q), "Nothing matches.")));
   put($("pal-n"), (!q ? ["Words that a script printed are found too, in the output of the runs"] : [N?.busy ? `Looking for #${N.n}…` : N?.why ? `Runs with #${N.n} weren't searched: ${N.why}` : "",
     N ? "" : PAL.latest.why ? "Runs weren't searched: " + PAL.latest.why : PAL.latest.back ? `Runs searched back to ${at(PAL.latest.back)}. A number such as #55 finds older ones` : "",
     !O ? "" : O.busy ? "Looking in the output…" : O.why ? "The output wasn't searched: " + O.why : !O.cut ? "" : O.back_to ? `Output searched back to ${at(O.back_to)}` : "There was no time to search all output"]).filter(Boolean).map((x) => h("p", {}, x)));

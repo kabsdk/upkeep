@@ -2,11 +2,15 @@ package server
 
 import (
 	"cmp"
+	"context"
 	"database/sql"
 	"fmt"
+	"math"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,6 +30,15 @@ type AgentFact struct {
 	Run   string `json:"run"`
 	Step  string `json:"step"`
 	At    int64  `json:"at"` // Unix milliseconds
+	// A run of the job that began after that one passed, and didn't report it: the job may never do so again.
+	Old bool `json:"old,omitempty"`
+}
+
+// FactFrom is where the latest value of a fact is from, as in AgentFact.
+type FactFrom struct {
+	Run string `json:"run"`
+	At  int64  `json:"at"`
+	Old bool   `json:"old,omitempty"`
 }
 
 // RunFact is a fact of a run: what it was before the first step that needs the lease, and after. A job without such a
@@ -35,6 +48,19 @@ type RunFact struct {
 	Before *FactValue `json:"before,omitempty"`
 	After  *FactValue `json:"after,omitempty"`
 }
+
+// FactRun is what one of a job's runs reported as a fact.
+type FactRun struct {
+	Run     string     `json:"run"`
+	Started int64      `json:"started"` // Unix milliseconds
+	Before  *FactValue `json:"before,omitempty"`
+	After   *FactValue `json:"after,omitempty"`
+	// The run before it that reported the fact left another value.
+	Changed bool `json:"changed,omitempty"`
+}
+
+// value is what the run left: that from after, if it reported one.
+func (f FactRun) value() string { return cmp.Or(f.After, f.Before).Value }
 
 // FactValue is what a step reported.
 type FactValue struct {
@@ -49,6 +75,9 @@ const (
 	maxAgentFacts = 512
 	maxFactValue  = 256 // bytes
 )
+
+// factRunsLimit is how many values of one fact the API gives at once.
+const factRunsLimit = 200
 
 // summaryKey is the fact that is shown as its run's summary.
 const summaryKey = "summary"
@@ -227,7 +256,10 @@ func withFact(all []RunFact, key string, before bool, v FactValue) []RunFact {
 // LatestFacts are the latest values of the facts of each of an agent's jobs, or of every agent's if agent is "", by their
 // jobs and keys.
 func (st *SQLStore) LatestFacts(agent string) (map[string][]AgentFact, error) {
-	rows, err := st.db.Query(`SELECT agent, job, key, value, run, step, at FROM job_facts WHERE ?1 = '' OR agent = ?1 ORDER BY agent, job, key`, agent)
+	rows, err := st.db.Query(`SELECT agent, job, key, value, run, step, at, EXISTS (SELECT 1 FROM runs AS r WHERE r.agent = f.agent
+			AND r.started > (SELECT started FROM runs WHERE agent = f.agent AND run = f.run) AND rtrim(r.run, '0123456789.') = f.job || '-'
+			AND r.unblocks IS NOT 1 AND r.result IN (`+marks(len(passes))+`))
+		FROM job_facts AS f WHERE ? IN ('', agent) ORDER BY agent, job, key`, append(anys(passes), agent)...)
 	if err != nil {
 		return nil, err
 	}
@@ -236,10 +268,41 @@ func (st *SQLStore) LatestFacts(agent string) (map[string][]AgentFact, error) {
 	for rows.Next() {
 		var a string
 		var f AgentFact
-		if err := rows.Scan(&a, &f.Job, &f.Key, &f.Value, &f.Run, &f.Step, &f.At); err != nil {
+		if err := rows.Scan(&a, &f.Job, &f.Key, &f.Value, &f.Run, &f.Step, &f.At, &f.Old); err != nil {
 			return nil, err
 		}
 		all[a] = append(all[a], f)
+	}
+	return all, rows.Err()
+}
+
+// FactRuns are the runs of an agent's job that reported a fact and stand after a place, the latest first, at most limit.
+func (st *SQLStore) FactRuns(ctx context.Context, agent, job, key string, after place, limit int) ([]FactRun, error) {
+	_, where, args := RunQuery{Agent: agent, Job: job, After: after}.where()
+	rows, err := st.look.QueryContext(ctx, `SELECT r.run, r.started, f.before, f.value, f.step FROM (SELECT agent, run, started FROM runs
+			WHERE `+where+` AND EXISTS (SELECT 1 FROM facts AS f WHERE f.agent = runs.agent AND f.run = runs.run AND f.key = ?)
+			ORDER BY started DESC, run LIMIT ?) AS r
+		JOIN facts AS f ON f.agent = r.agent AND f.run = r.run AND f.key = ? ORDER BY r.started DESC, r.run`, append(args, key, limit, key)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var all []FactRun
+	for rows.Next() {
+		var r FactRun
+		var before bool
+		var v FactValue
+		if err := rows.Scan(&r.Run, &r.Started, &before, &v.Value, &v.Step); err != nil {
+			return nil, err
+		}
+		if n := len(all); n == 0 || all[n-1].Run != r.Run {
+			all = append(all, r)
+		}
+		if f := &all[len(all)-1]; before {
+			f.Before = &v
+		} else {
+			f.After = &v
+		}
 	}
 	return all, rows.Err()
 }
@@ -300,19 +363,40 @@ func (m *memoryStore) LatestFacts(agent string) (map[string][]AgentFact, error) 
 			for _, f := range msg.GetEvent().GetFacts() {
 				id := [3]string{k[0], jobOf(k[1]), f.GetKey()}
 				if was, ok := last[id]; (agent == "" || agent == k[0]) && (!ok || msg.GetAtUnixMs() >= was.At) {
-					last[id] = AgentFact{id[1], f.GetKey(), f.GetValue(), k[1], msg.GetEvent().GetStep(), msg.GetAtUnixMs()}
+					last[id] = AgentFact{Job: id[1], Key: f.GetKey(), Value: f.GetValue(), Run: k[1], Step: msg.GetEvent().GetStep(), At: msg.GetAtUnixMs()}
 				}
 			}
 		}
 	}
+	passed := map[[2]string]int64{} // of each job, when the latest run that passed began
+	for k, msgs := range m.runs {
+		if len(msgs) == 0 {
+			continue
+		}
+		if r, id := info(k[1], msgs), [2]string{k[0], jobOf(k[1])}; !r.unblocks && slices.Contains(passes, r.Result) {
+			passed[id] = max(passed[id], r.Started)
+		}
+	}
 	all := map[string][]AgentFact{}
 	for k, f := range last {
+		f.Old = passed[[2]string{k[0], k[1]}] > m.runs[[2]string{k[0], f.Run}][0].GetAtUnixMs()
 		all[k[0]] = append(all[k[0]], f)
 	}
 	for _, facts := range all {
 		slices.SortFunc(facts, func(a, b AgentFact) int { return cmp.Or(cmp.Compare(a.Job, b.Job), cmp.Compare(a.Key, b.Key)) })
 	}
 	return all, nil
+}
+
+func (m *memoryStore) FactRuns(ctx context.Context, agent, job, key string, after place, limit int) (all []FactRun, err error) {
+	runs, err := m.Runs(ctx, RunQuery{Agent: agent, Job: job, After: after, Limit: math.MaxInt})
+	for _, r := range runs {
+		facts, _ := m.Facts(agent, r.Run)
+		if i := slices.IndexFunc(facts, func(f RunFact) bool { return f.Key == key }); i >= 0 && len(all) < limit {
+			all = append(all, FactRun{Run: r.Run, Started: r.Started, Before: facts[i].Before, After: facts[i].After})
+		}
+	}
+	return all, err
 }
 
 // apiAgentFacts gives the latest value of each fact of each of an agent's jobs.
@@ -329,27 +413,60 @@ func (s *Server) apiAgentFacts(w http.ResponseWriter, r *http.Request, _ caller)
 	reply(w, http.StatusOK, AgentFactsAnswer{append([]AgentFact{}, facts[a]...)})
 }
 
-// apiFacts gives the latest facts of every agent's jobs, their values only, to find agents by them.
+// apiFactRuns gives what the runs of an agent's job reported as one fact.
+func (s *Server) apiFactRuns(w http.ResponseWriter, r *http.Request, _ caller) {
+	a, ok := s.agent(w, r)
+	if !ok {
+		return
+	}
+	job, key := r.PathValue("job"), r.PathValue("key")
+	if !jobName.MatchString(job) || !factKey.MatchString(key) {
+		fail(w, http.StatusBadRequest, fmt.Sprintf("%s isn't a job's name, or %s isn't a fact's", short(strconv.Quote(job)), short(strconv.Quote(key))))
+		return
+	}
+	after, _, ok := paged(w, url.Values{"before": r.URL.Query()["before"]})
+	if !ok {
+		return
+	}
+	all, err := s.store.FactRuns(r.Context(), a, job, key, after, factRunsLimit+1)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "the facts can't be read: "+err.Error())
+		return
+	}
+	for i := range len(all) - 1 {
+		all[i].Changed = all[i].value() != all[i+1].value()
+	}
+	more := ""
+	if len(all) > factRunsLimit {
+		all = all[:factRunsLimit]
+		last := all[factRunsLimit-1]
+		more = RunQuery{}.placeOf(RunInfo{Agent: a, Run: last.Run, Started: last.Started}).String()
+	}
+	reply(w, http.StatusOK, FactRunsAnswer{append([]FactRun{}, all...), more})
+}
+
+// apiFacts gives the latest facts of every agent's jobs, and where they are from, to find agents by them.
 func (s *Server) apiFacts(w http.ResponseWriter, _ *http.Request, _ caller) {
 	facts, err := s.store.LatestFacts("")
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "the facts can't be read: "+err.Error())
 		return
 	}
-	all := map[string]map[string]map[string]string{}
+	all := FactsAnswer{map[string]map[string]map[string]string{}, map[string]map[string]map[string]FactFrom{}}
 	for a, list := range facts {
 		if !s.agents[a] {
 			continue
 		}
-		all[a] = map[string]map[string]string{}
+		values, from := map[string]map[string]string{}, map[string]map[string]FactFrom{}
 		for _, f := range list {
-			if all[a][f.Job] == nil {
-				all[a][f.Job] = map[string]string{}
+			if values[f.Job] == nil {
+				values[f.Job], from[f.Job] = map[string]string{}, map[string]FactFrom{}
 			}
-			all[a][f.Job][f.Key] = f.Value
+			values[f.Job][f.Key], from[f.Job][f.Key] = f.Value, FactFrom{f.Run, f.At, f.Old}
 		}
+		all.Agents[a], all.From[a] = values, from
 	}
-	reply(w, http.StatusOK, FactsAnswer{all})
+	reply(w, http.StatusOK, all)
 }
 
 // apiRunFacts gives a run's facts, before and after.
