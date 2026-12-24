@@ -93,6 +93,7 @@ test("the demo answers each GET as the server does", async () => {
   const most = (list, n, what) => assert.ok(list.length <= n, `${what} has ${list.length}, and the server gives ${n} at most`);
   const all = async () => {
     for (const p of ["/me", "/server", "/facts", "/groups"]) await get(p);
+    for (const job of ["patch", "nobody-has-it"]) await get("/agents", "/agents?job=" + job);
     const { agents } = await get("/agents"), { schedules } = await get("/schedules"), feed = (await get("/activity")).entries, of = {};
     for (const kind of ["person", "run", "connection", "alert"]) most((await get("/activity", "/activity?kind=" + kind)).entries, limits.feedLimit, kind);
     most((await get("/runs")).runs, limits.allRunsLimit, "/runs");
@@ -605,6 +606,30 @@ test("a lease that ends while its holder is cut off is still noted, and a group 
   assert.ok(run.summary.endsWith("; " + none) && !run.agents.some((x) => /^ldap/.test(x.agent)), run.summary);
 });
 
+test("the agents of one job are those that have it, with that job's runs", async () => {
+  const d = demo(0), all = (await d.get("/agents")).agents, of = async (job) => d.get("/agents?job=" + job);
+  for (const job of ["patch", "find-updates"]) {
+    const got = await of(job);
+    assert.deepEqual([got.job, got.agents.length, got.without], [job, 26, undefined]);
+    for (const a of got.agents) {
+      const runs = (await d.get(`/agents/${a.name}/runs?job=${job}`)).runs.filter((r) => r.result);
+      assert.equal(a.last?.run, runs[0]?.run, a.name);
+      assert.equal(a.last_success?.run, runs.find((r) => ["succeeded", "nothing to do"].includes(r.result))?.run, a.name);
+      assert.deepEqual([(a.next || []).filter((n) => n.job !== job), a.last_change, a.nothing_to_do], [[], undefined, undefined]);
+      if (a.last?.result !== "reboot pending") assert.equal(a.last_reboot, undefined, a.name);
+      assert.equal(a.status, all.find((x) => x.name === a.name).status);
+    }
+  }
+  const none = await of("nobody-has-it");
+  assert.deepEqual([none.agents, none.without], [[], all.map((a) => a.name)]);
+  const media = async () => { const { last, last_success: s, last_reboot: r } = (await of("patch")).agents.find((a) => a.name === long("media01")); return [last.run, last.result, s.run, r]; };
+  assert.deepEqual(await media(), ["patch-11", "reboot pending", "patch-10", "waits"]);
+  assert.match(await d.ends(await d.run("media01", "reboot")), /^succeeded/);
+  assert.deepEqual(await media(), ["patch-11", "reboot pending", "patch-10", "done"]);
+  assert.ok((await of("reboot")).agents.every((a) => !("next" in JSON.parse(JSON.stringify(a)))), "as from the server, which leaves out what is empty");
+  for (const path of ["/agents?job=Patch", "/agents?job=patch%20", `/agents/${all[0].name}/runs?job=A%20B`]) await assert.rejects(d.get(path), /isn't a job's name/);
+});
+
 test("a control says what happens at that moment, or why it can't be pressed", async () => {
   const d = demo(0), c = (k) => d.controls[k].off() || d.controls[k].is()[1], hhmm = (t) => new Date(t).toISOString().slice(11, 16);
   const quiet = Object.fromEntries(Object.keys(d.controls).map((k) => [k, c(k)]));
@@ -692,9 +717,9 @@ test("a control says what happens at that moment, or why it can't be pressed", a
 
 // What the demo never sends.
 const NEVER = [
-  /^\/(agents\.agents\[\]\.(last|last_change|nothing_to_do)|runs\.runs\[\])\.(agent|by|lease_over|lease_taken|steps|summary|text)\b/, // the server sends no more of a run there either
+  /^\/(agents\.agents\[\]\.(last|last_success|last_change|nothing_to_do)|runs\.runs\[\])\.(agent|by|lease_over|lease_taken|steps|summary|text)\b/, // the server sends no more of a run there either
   /^\/agents\.agents\[\]\.running\.(agent|ended|lease_over|result|text)$/, // it goes on
-  /\.(never_connected|runs_unknown|state_unknown|more_blocked|remote_window|remote_min_interval)$/, // no agent is new, or older than the server, blocked by over 16 runs, or limits what the server may start
+  /^\/agents\.unknown$|\.(never_connected|runs_unknown|state_unknown|more_blocked|remote_window|remote_min_interval)$/, // no agent is new, or older than the server, blocked by over 16 runs, or limits what the server may start
   /\.outside\b/, // no agent says that it is in a group whose members don't name it
   /^\/activity\.kept_from\b/, // the server hasn't dropped any
   /^\/(runs|agents\/\{agent\}\/runs)\.left_out\b/, // no agent has that many more runs than the others

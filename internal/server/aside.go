@@ -241,17 +241,19 @@ const (
 )
 
 // Old are the runs that Forget may delete, at most limit: those that the server first heard of before before. Never the last run
-// of one of the maxJobs jobs of an agent that ran last, as many as a config has, nor the last that changed the machine, as the page
-// says when that was, nor one that reported the latest value of a fact of its job, nor any of the year before the newest run: a
+// of one of the maxJobs jobs of an agent that ran last, as many as a config has, nor the last that changed the machine, nor the last
+// success, as the page says when they were, nor one that reported the latest value of a fact of its job, nor any of the year before the newest run: a
 // server whose clock is years ahead would delete all of them.
 func (st *SQLStore) Old(before int64, limit int) (old [][2]string, err error) {
 	rows, err := st.look.Query(`SELECT agent, run FROM (SELECT *, dense_rank() OVER (PARTITION BY agent ORDER BY last DESC, job) AS nth,
 			row_number() OVER (PARTITION BY agent, job ORDER BY seen DESC, started DESC, run) AS i,
-			row_number() OVER (PARTITION BY agent, job, changed IS 1 ORDER BY seen DESC, started DESC, run) AS i_changed FROM (
-			SELECT r.agent, r.run, r.started, r.changed, rtrim(r.run, '0123456789.') AS job, coalesce(b.seen, r.started) AS seen,
+			row_number() OVER (PARTITION BY agent, job, changed ORDER BY seen DESC, started DESC, run) AS i_changed,
+			row_number() OVER (PARTITION BY agent, job, success ORDER BY seen DESC, started DESC, run) AS i_success FROM (
+			SELECT r.agent, r.run, r.started, rtrim(r.run, '0123456789.') AS job, coalesce(b.seen, r.started) AS seen,
+			r.changed IS 1 AS changed, r.unblocks IS NOT 1 AND r.result IN ('succeeded', 'nothing to do') AS success,
 			max(coalesce(b.seen, r.started)) OVER (PARTITION BY r.agent, rtrim(r.run, '0123456789.')) AS last, max(r.started) OVER () AS newest
 			FROM runs AS r LEFT JOIN born AS b ON b.agent = r.agent AND b.run = r.run)) AS r
-		WHERE seen < ?1 AND (i > 1 AND NOT (changed IS 1 AND i_changed = 1) OR nth > ?4) AND seen < newest - ?2
+		WHERE seen < ?1 AND (i > 1 AND NOT (changed AND i_changed = 1) AND NOT (success AND i_success = 1) OR nth > ?4) AND seen < newest - ?2
 			AND NOT EXISTS (SELECT 1 FROM job_facts AS f WHERE f.agent = r.agent AND f.run = r.run)
 		ORDER BY seen LIMIT ?3`, before, keepRuns.Milliseconds(), limit, maxJobs)
 	if err != nil {

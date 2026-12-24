@@ -166,7 +166,14 @@ type AgentInfo struct {
 	// Its last run: of its jobs' last runs that passed (succeeded, nothing to do, reboot pending), failed, were blocked or
 	// were deferred, the newest that didn't pass; or else its newest run that ended. An aborted run doesn't end a
 	// failure's place.
-	Last *RunInfo `json:"last,omitempty"`
+	//
+	// Where only the agents that have one job are asked for, that job's: the newest run that ended, and the newest that succeeded or had
+	// nothing to do. Neither is one that was only to unblock the agent. Then Next has only that job, and there is no LastChange or NothingToDo.
+	Last        *RunInfo `json:"last,omitempty"`
+	LastSuccess *RunInfo `json:"last_success,omitempty"`
+	// Then also what became of the reboot that Last left to do, if it ended as reboot pending: "waits", or "done" once the machine has
+	// rebooted. Neither while the server doesn't know.
+	LastReboot string `json:"last_reboot,omitempty"`
 	// Of its jobs that need the lease (LeaseJobs), the newest run that may have changed the machine, as its agent said; and the newest
 	// since that passed and changed nothing, if one did. Not one that was only to unblock the agent.
 	LastChange  *RunInfo `json:"last_change,omitempty"`
@@ -198,7 +205,7 @@ type AgentInfo struct {
 	// While it is connected, why the server doesn't know what it says of itself, so that its status is only what the
 	// server knows.
 	StateUnknown string `json:"state_unknown,omitempty"`
-	// Why the server can't read its runs, so that Running, Last, LastChange, NothingToDo and LastOut may lack one.
+	// Why the server can't read its runs, so that Running, Last, LastSuccess, LastChange, NothingToDo and LastOut may lack one.
 	RunsUnknown string `json:"runs_unknown,omitempty"`
 	// Who paused it, so that the schedules skip it, and who quarantined it, so that the server refuses it (decision 51).
 	Paused      *Action `json:"paused,omitempty"`
@@ -592,10 +599,70 @@ func (s *Server) apiMe(w http.ResponseWriter, _ *http.Request, who caller) {
 var (
 	stays  = map[string]bool{"failed": true, "blocked": true, "deferred": true}
 	passes = []string{"succeeded", "nothing to do", "reboot pending"}
+	// As UpkeepNoSuccess counts them: once the machine has rebooted, nobody has checked it after that.
+	successes = []string{"succeeded", "nothing to do"}
 )
 
+// last fills in the agent's last run: of each job's last run that passed or stays, the newest that stays; or else the newest that ended.
+func (s *Server) last(info *AgentInfo) error {
+	decided, err := s.store.LastRuns(info.Name, append(slices.Collect(maps.Keys(stays)), passes...)...)
+	for _, r := range decided {
+		if l := info.Last; stays[r.Result] && (l == nil || r.Started > l.Started) {
+			info.Last = &r
+		}
+	}
+	var lasts []RunInfo
+	if err == nil && info.Last == nil {
+		lasts, err = s.store.LastRuns(info.Name)
+	}
+	for _, r := range lasts {
+		if l := info.Last; l == nil || r.Started > l.Started {
+			info.Last = &r
+		}
+	}
+	return err
+}
+
+// ofJob fills in what goes for one of the agent's jobs only.
+func (s *Server) ofJob(info *AgentInfo, job string) (err error) {
+	info.Next = slices.DeleteFunc(info.Next, func(n NextRun) bool { return n.Job != job })
+	if info.Last, err = s.store.Newest(info.Name, job); err == nil {
+		info.LastSuccess, err = s.store.Newest(info.Name, job, successes...)
+	}
+	return err
+}
+
+// lastReboot is what became of the reboot that a run left to do, by what the agent has said of itself since. The agent names only the run
+// that asked for a reboot first, so any reboot that waited when this run ended is this run's too.
+func (s *Server) lastReboot(agent string, r *RunInfo) string {
+	st := s.statusFor(agent)
+	switch {
+	case r == nil || r.Result != "reboot pending" || st == nil || st.refused != "":
+		return ""
+	case st.reboot != nil && st.reboot.Since <= r.Ended:
+		return "waits"
+	case st.at > r.Ended:
+		return "done"
+	}
+	return "" // the run's end came before the report that says it
+}
+
+// jobAsked is the job that ?job= names, or "". false after it has refused what isn't a job's name.
+func jobAsked(w http.ResponseWriter, r *http.Request) (string, bool) {
+	job := r.URL.Query().Get("job")
+	if job != "" && !jobName.MatchString(job) {
+		fail(w, http.StatusBadRequest, fmt.Sprintf("%s isn't a job's name", short(strconv.Quote(job))))
+		return "", false
+	}
+	return job, true
+}
+
 func (s *Server) apiAgents(w http.ResponseWriter, r *http.Request, _ caller) {
-	all := []AgentInfo{}
+	job, ok := jobAsked(w, r)
+	if !ok {
+		return
+	}
+	of := AgentsAnswer{Agents: []AgentInfo{}, Job: job}
 	differs := map[string]string{} // each agent in a group whose members disagree, and that group
 	outside := map[string]string{} // each that is outside the group that it says it is in
 	for _, g := range s.groups() {
@@ -608,6 +675,13 @@ func (s *Server) apiAgents(w http.ResponseWriter, r *http.Request, _ caller) {
 	}
 	next := s.sched.nextRuns()
 	for _, a := range s.cfg.Agents {
+		if c, _ := s.configOf(a); of.Job != "" && c == nil {
+			of.Unknown = append(of.Unknown, a)
+			continue
+		} else if of.Job != "" && c.job(of.Job) == nil {
+			of.Without = append(of.Without, a)
+			continue
+		}
 		info := AgentInfo{Name: a, Status: "online", Next: next[a]}
 		if sess := s.session(a); sess != nil {
 			info.Connected, info.ConnectedSince = true, sess.since.UnixMilli()
@@ -629,51 +703,44 @@ func (s *Server) apiAgents(w http.ResponseWriter, r *http.Request, _ caller) {
 			r.Agent, r.Job = "", jobOf(r.Run)
 			info.Running = &r
 		}
-		// Of each job's last run that passed or stays, the newest that stays; or else the newest run that ended.
-		var decided, lasts []RunInfo
-		if err == nil {
-			decided, err = s.store.LastRuns(a, append(slices.Collect(maps.Keys(stays)), passes...)...)
-		}
-		for _, r := range decided {
-			if l := info.Last; stays[r.Result] && (l == nil || r.Started > l.Started) {
-				info.Last = &r
+		switch {
+		case err != nil:
+		case of.Job != "":
+			err = s.ofJob(&info, of.Job)
+		default:
+			if err = s.last(&info); err == nil && len(info.LeaseJobs) > 0 {
+				info.LastChange, info.NothingToDo, err = s.store.LastChange(a, info.LeaseJobs)
 			}
 		}
-		if err == nil && info.Last == nil {
-			lasts, err = s.store.LastRuns(a)
-		}
-		for _, r := range lasts {
-			if l := info.Last; l == nil || r.Started > l.Started {
-				info.Last = &r
-			}
-		}
-		if info.Last != nil {
-			info.Last.Job = jobOf(info.Last.Run)
-		}
-		if err == nil && len(info.LeaseJobs) > 0 {
-			info.LastChange, info.NothingToDo, err = s.store.LastChange(a, info.LeaseJobs)
-			for _, r := range []*RunInfo{info.LastChange, info.NothingToDo} {
-				if r != nil {
-					r.Job = jobOf(r.Run)
-				}
+		for _, r := range []*RunInfo{info.Last, info.LastSuccess, info.LastChange, info.NothingToDo} {
+			if r != nil {
+				r.Job = jobOf(r.Run)
 			}
 		}
 		if err == nil && info.Group != "" {
 			info.LastOut, err = s.store.LastOut(a)
+		}
+		if r.Context().Err() != nil {
+			return // whoever asked is gone
 		}
 		if err != nil {
 			s.log.Warn(fmt.Sprintf("can't read %s's runs", a), "agent", a, "error", err)
 			info.RunsUnknown = "the server can't read them from its database; its journal says why"
 		}
 		s.status(&info, cmpOr(differs[a], outside[a]))
+		if of.Job != "" {
+			info.LastReboot = s.lastReboot(a, info.Last)
+		}
 		info.Outside = info.DiffersIn != "" && differs[a] == ""
 		if c, _ := s.configOf(a); info.Status == "lost" && c == nil && len(latest) == 0 && err == nil && !s.wasHere(a) {
 			info.NeverConnected, info.LostSince = true, 0
 		}
-		all = append(all, info)
+		of.Agents = append(of.Agents, info)
 	}
-	slices.SortFunc(all, func(a, b AgentInfo) int { return strings.Compare(a.Name, b.Name) })
-	reply(w, http.StatusOK, AgentsAnswer{all})
+	slices.SortFunc(of.Agents, func(a, b AgentInfo) int { return strings.Compare(a.Name, b.Name) })
+	slices.Sort(of.Without)
+	slices.Sort(of.Unknown)
+	reply(w, http.StatusOK, of)
 }
 
 func (s *Server) apiGroups(w http.ResponseWriter, _ *http.Request, _ caller) {
@@ -778,12 +845,12 @@ func (s *Server) apiRuns(w http.ResponseWriter, r *http.Request, _ caller) {
 	if !ok {
 		return
 	}
-	job, each := r.URL.Query().Get("job"), r.URL.Query().Get("each")
-	n, bad := strconv.Atoi(cmp.Or(each, strconv.Itoa(runsLimit)))
-	if job != "" && !jobName.MatchString(job) {
-		fail(w, http.StatusBadRequest, fmt.Sprintf("%s isn't a job's name", short(strconv.Quote(job))))
+	job, ok := jobAsked(w, r)
+	if !ok {
 		return
 	}
+	each := r.URL.Query().Get("each")
+	n, bad := strconv.Atoi(cmp.Or(each, strconv.Itoa(runsLimit)))
 	if bad != nil || n < 1 || n > runsLimit {
 		fail(w, http.StatusBadRequest, fmt.Sprintf("each is how many runs of each job to give, from 1 to %d", runsLimit))
 		return

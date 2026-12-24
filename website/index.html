@@ -862,6 +862,10 @@ exit "$rc"</code></pre>
     <p><b>Older</b> at the end of a list gets what came before. An agent's <b>Activity</b> has what all of its jobs did, in one list, but no turn that a
       schedule skipped: that is on the schedule's page. What you
       choose above a list is in the address, so a bookmark opens the same list again.</p>
+    <p>To see which machines nobody has patched for a month, choose <code>patch</code> as the <b>Job</b> above the list of agents, and under
+      <b>Last success</b> tick <i>more than 30 days ago</i> and <i>never</i>, or sort by <i>Oldest first</i>, where <i>never</i> comes first. The list has
+      the agents with that job then, and above it is who doesn't have it. One <i>may have it</i> while the server doesn't know its config, as before it has connected once.
+      A run that left a reboot to do doesn't count as a success, also not once the machine has <i>rebooted since</i>: the next run that succeeds does.</p>
   </div>
 
   <div class="sub" id="agent-status">
@@ -992,6 +996,7 @@ there are older ones: --before 1796176804000.1.ldap01.infra.example.com/patch-31
 $ upkeepctl runs ldap01.infra.example.com --job patch --result failed,blocked \
     --before 1796176804000.1.ldap01.infra.example.com/patch-31</code></pre>
     <p><code>--before</code> also takes a day, such as <code>2026-12-17</code>, and for a schedule's runs a run's number.</p>
+    <p><code>upkeepctl agents --job patch</code> says when that job last ran on each agent that has it, when it last succeeded and when it runs next.</p>
     <p>It can do what you can on the page, and the log has your name. Never give the code to anybody: with it, they are you. When you sign
       in to the page again, or the server restarts, sign in here again too. <code>upkeepctl run</code> asks the agent for the job and shows its
       output as it comes, and <code>upkeepctl watch</code>, <code>runs</code>, <code>agents</code>, <code>abort</code> and the
@@ -1435,7 +1440,7 @@ IPAddressAllow=localhost 192.0.2.10</code></pre>
       <li>The limit doesn't work while the agent is down. On a file system that can't free the middle of a file, such as an
         old NFS, it works once the run has ended.</li>
     </ul>
-    <p>The output of every job and every agent's config are on the Upkeep server for a year, and each job's last run and last change for longer. Of
+    <p>The output of every job and every agent's config are on the Upkeep server for a year, and each job's last run, last success and last change for longer. Of
       one agent, the server keeps 512 MiB a day, which one with <code>runs.max_output</code> as it comes doesn't reach; after that, only how its
       runs end, until the day is over. The run says so in place of its output, and Activity names the agent. Look at that agent then:
       a script may be stuck in a loop, or somebody else may be in control of it. Upkeep can't know whether a
@@ -1889,7 +1894,7 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
       <tr><th>To look, as a viewer</th><th></th></tr>
       <tr><td><code>GET /me</code></td><td>Who you are, your role, and whether you can change anything</td></tr>
       <tr><td><code>GET /server</code></td><td>The server: version, since when, time zone, certificates</td></tr>
-      <tr><td><code>GET /agents</code></td><td>Every agent: its status, what runs, its last run, the last that changed the machine, and its next</td></tr>
+      <tr><td><code>GET /agents</code></td><td>Every agent: its status, what runs, its last run, the last that changed the machine, and its next. With <code>?job=NAME</code> only those that have the job, with its last run and success, in <code>without</code> who doesn't, and in <code>unknown</code> who may</td></tr>
       <tr><td><code>GET /agents/A/config</code></td><td>Its config, as the agent last said</td></tr>
       <tr><td><code>GET /agents/A/facts</code>, <code>/facts</code></td><td>The latest facts of one agent's jobs, or of all agents'</td></tr>
       <tr><td><code>GET /agents/A/runs</code>, <code>/runs</code></td><td>The runs of one agent, also with <code>?job=NAME</code>, or of all; both also with <code>?number=55</code></td></tr>

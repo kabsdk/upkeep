@@ -24,6 +24,11 @@ type (
 	}
 	AgentsAnswer struct {
 		Agents []AgentInfo `json:"agents"`
+		// With ?job=, that job, which only the agents above have by their configs; those that don't have it, and those whose config the
+		// server doesn't know. An older server says nothing of it, and gives all agents.
+		Job     string   `json:"job,omitempty"`
+		Without []string `json:"without,omitempty"`
+		Unknown []string `json:"unknown,omitempty"`
 	}
 	GroupsAnswer struct {
 		Groups []GroupInfo `json:"groups"`

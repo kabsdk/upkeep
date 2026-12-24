@@ -2,8 +2,10 @@ package server
 
 import (
 	"encoding/json"
+	"net/http"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
@@ -66,6 +68,7 @@ func TestLastChangeOfJobs(t *testing.T) {
 			{"a.example.com", "old-2", older(20, "reboot pending", stillNeeded)},
 			{"a.example.com", "idle-1", ran(10, "blocked", "")},
 			{"a.example.com", "idle-2", ran(20, "succeeded", "idle-1")},
+			{"a.example.com", "idle-3", append(ran(30, "succeeded", "idle-1"), event(35, "blocked: nobody knows how its lease ended", "blocked"))},
 			{"a.example.com", "none-1", saying(10, "nothing to do", false)},
 			{"a.example.com", "none-2", saying(20, "failed", false)},
 			// The lease of a run that had ended blocks the agent, and that says nothing of what the run did.
@@ -102,10 +105,34 @@ func TestLastChangeOfJobs(t *testing.T) {
 				t.Errorf("%T: of %v: %q, then %q, %v; want %q, then %q", s, c.jobs, name(change), name(idle), err, c.change, c.idle)
 			}
 		}
+		for _, c := range []struct {
+			job     string
+			results []string
+			want    string
+		}{
+			{"patch", nil, "patch-4"}, // the fifth goes on
+			{"patch", []string{"succeeded"}, "patch-1"},
+			{"db", successes, "db-8.1"},
+			{"ipv6", nil, ""},
+			{"ipv6-reboot", nil, "ipv6-reboot-7"},
+			{"ipv6-reboot", successes, ""},
+			{"web", nil, "web-6"},
+			{"web", successes, "web-1"},
+			{"idle", nil, "idle-1"},
+			{"idle", successes, ""},
+		} {
+			got, err := s.Newest("a.example.com", c.job, c.results...)
+			if err != nil || got == nil && c.want != "" || got != nil && (got.Run != c.want || got.Agent != "") {
+				t.Errorf("%T: the newest run of %s that ended with %v: %+v, %v, want %s", s, c.job, c.results, got, err, c.want)
+			}
+		}
 		if st, ok := s.(*SQLStore); ok {
 			st.Close()
 			if change, idle, err := st.LastChange("a.example.com", []string{"patch"}); change != nil || idle != nil || err == nil {
 				t.Errorf("a database that can't be read says %v, %v, %v", change, idle, err)
+			}
+			if _, err := st.Newest("a.example.com", "patch"); err == nil {
+				t.Error("a database that can't be read says that a job never ran")
 			}
 		}
 	}
@@ -183,6 +210,132 @@ func TestLastChange(t *testing.T) {
 				t.Errorf("lease_jobs: %v, want %v", a.LeaseJobs, need)
 			}
 		})
+	}
+}
+
+// With ?job=, only the agents that have the job, each with what goes for that job.
+func TestAgentsOfJob(t *testing.T) {
+	names := []string{"a.example.com", "b.example.com", "c.example.com", "d.example.com", "e.example.com"}
+	pp := newPeople(t, names...)
+	add := func(agent, run string, msgs []*upkeepv1.RunMsg) {
+		t.Helper()
+		if _, err := pp.srv.store.Add(agent, run, 1, msgs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("a.example.com", "patch-1", ran(10, "succeeded", ""))
+	add("a.example.com", "patch-2", ran(20, "nothing to do", ""))
+	add("a.example.com", "patch-3", ran(30, "reboot pending", "")) // nobody has checked the machine after it
+	add("a.example.com", "find-updates-1", ran(40, "succeeded", ""))
+	add("b.example.com", "patch-1", ran(10, "blocked", ""))
+	add("b.example.com", "patch-2", ran(20, "succeeded", "patch-1")) // it only unblocked the agent
+	add("c.example.com", "patch-1", ran(10, "succeeded", ""))        // it had the job once
+	pp.srv.mu.Lock()
+	for _, a := range names[:2] {
+		pp.srv.configs[a] = &AgentConfig{Jobs: []JobInfo{{Name: "patch", Lease: true}, {Name: "find-updates"}}}
+	}
+	pp.srv.configs["c.example.com"] = &AgentConfig{Jobs: []JobInfo{{Name: "find-updates"}}}
+	pp.srv.configs["e.example.com"] = &AgentConfig{}
+	pp.srv.mu.Unlock()
+	if err := pp.srv.sched.start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	op := bearer("op-token-of-at-least-32-characters")
+	if status, said := pp.ask("PUT", "/api/v1/schedules", `{"revision":0,"reason":"r","schedules":[{"name":"p","job":"patch","targets":["a.example.com"],"at":"02:00"},
+		{"name":"f","job":"find-updates","targets":["a.example.com"],"at":"01:00"}]}`, op); status != http.StatusOK {
+		t.Fatalf("%d %s", status, said)
+	}
+	run := func(r *RunInfo) string {
+		if r == nil {
+			return ""
+		}
+		return r.Run + " " + r.Job
+	}
+	for _, c := range []struct{ query, agents, without, unknown, next string }{
+		{"", "a:find-updates-1 find-updates,,patch-3 patch b:patch-2 patch,,patch-1 patch c:patch-1 patch,, d:,, e:,,", "", "", "f p"},
+		{"?job=patch", "a:patch-3 patch,patch-2 patch, b:patch-1 patch,,", "c.example.com e.example.com", "d.example.com", "p"},
+		{"?job=find-updates", "a:find-updates-1 find-updates,find-updates-1 find-updates, b:,, c:,,", "e.example.com", "d.example.com", "f"},
+		{"?job=nope", "", "a.example.com b.example.com c.example.com e.example.com", "d.example.com", ""},
+	} {
+		var got AgentsAnswer
+		_, body := pp.get("GET", "/api/v1/agents"+c.query, "op-token-of-at-least-32-characters")
+		if err := json.Unmarshal([]byte(body), &got); err != nil {
+			t.Fatalf("%v %s", err, body)
+		}
+		var said, next []string
+		for _, a := range got.Agents {
+			for _, n := range a.Next {
+				next = append(next, n.Schedule)
+			}
+			said = append(said, a.Name[:1]+":"+run(a.Last)+","+run(a.LastSuccess)+","+run(a.LastChange))
+		}
+		if s := strings.Join(said, " "); s != c.agents {
+			t.Errorf("%q: %q, want %q", c.query, s, c.agents)
+		}
+		slices.Sort(next)
+		if n := strings.Join(next, " "); n != c.next {
+			t.Errorf("%q: next by %q, want %q", c.query, n, c.next)
+		}
+		if got.Agents == nil || strings.Join(got.Without, " ") != c.without || strings.Join(got.Unknown, " ") != c.unknown || "?job="+got.Job != c.query && got.Job+c.query != "" {
+			t.Errorf("%q: job %q, without %q, unknown %q", c.query, got.Job, got.Without, got.Unknown)
+		}
+	}
+}
+
+// What became of the reboot that a job's last run left to do. The agent names only the run that asked first, here apps-2.
+func TestLastReboot(t *testing.T) {
+	const a = "a.example.com"
+	pp := newPeople(t, a)
+	if _, err := pp.srv.store.Add(a, "patch-5", 1, ran(10, "reboot pending", "")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pp.srv.store.Add(a, "find-updates-1", 1, ran(10, "succeeded", "")); err != nil {
+		t.Fatal(err)
+	}
+	pp.srv.mu.Lock()
+	pp.srv.configs[a] = &AgentConfig{Jobs: []JobInfo{{Name: "patch", Lease: true}, {Name: "find-updates"}}}
+	pp.srv.mu.Unlock()
+	last, err := pp.srv.store.Newest(a, "patch")
+	if err != nil || last == nil {
+		t.Fatal(last, err)
+	}
+	end := last.Ended
+	waits := func(since int64) *RebootInfo { return &RebootInfo{Run: "apps-2", Step: "reboot", Since: since} }
+	for _, c := range []struct {
+		name, job string
+		said      *agentStatus
+		want      string
+	}{
+		{"nothing, since the server started", "patch", nil, ""},
+		{"what the server can't use", "patch", &agentStatus{at: end + 9, refused: "x"}, ""},
+		{"what was so before the run ended", "patch", &agentStatus{at: end - 1}, ""},
+		{"no reboot", "patch", &agentStatus{at: end + 9}, "done"},
+		{"one that another job's run asked for before", "patch", &agentStatus{at: end + 9, reboot: waits(end - 9)}, "waits"},
+		{"one that a step of this run asked for", "patch", &agentStatus{at: end, reboot: waits(end)}, "waits"},
+		{"one that was asked for since", "patch", &agentStatus{at: end + 9, reboot: waits(end + 1)}, "done"},
+		{"a reboot, and the job's last run left none", "find-updates", &agentStatus{at: end + 9, reboot: waits(end)}, ""},
+		{"a reboot, and no job is asked for", "", &agentStatus{at: end + 9, reboot: waits(end)}, ""},
+	} {
+		for _, connected := range []bool{false, true} {
+			pp.srv.mu.Lock()
+			delete(pp.srv.sessions, a)
+			if connected {
+				pp.srv.sessions[a] = &session{name: a}
+			}
+			delete(pp.srv.statuses, a)
+			if c.said != nil {
+				pp.srv.statuses[a] = c.said
+			}
+			pp.srv.mu.Unlock()
+			var got AgentsAnswer
+			_, body := pp.get("GET", "/api/v1/agents?job="+c.job, "op-token-of-at-least-32-characters")
+			if err := json.Unmarshal([]byte(body), &got); err != nil || len(got.Agents) != 1 {
+				t.Fatalf("%v %s", err, body)
+			}
+			if r := got.Agents[0].LastReboot; r != c.want {
+				t.Errorf("it said %s, connected %v: %q, want %q", c.name, connected, r, c.want)
+			}
+		}
 	}
 }
 

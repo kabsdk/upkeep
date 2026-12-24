@@ -56,6 +56,9 @@ type Store interface {
 	// LastChange is the latest run of one of these jobs of an agent that may have changed the machine, and the latest since that passed and
 	// had nothing to change: each nil if there is none. A run that was only to unblock the agent is neither.
 	LastChange(agent string, jobs []string) (change, idle *RunInfo, err error)
+	// Newest is the latest run of an agent's job that ended with one of results, or at all if none are given; nil if there is none. Not one
+	// that was only to unblock the agent: that says nothing of what the job does.
+	Newest(agent, job string, results ...string) (*RunInfo, error)
 	// Detail fills in who asked for each of the runs, how it ended, its steps and its lease. Each has its agent.
 	Detail(runs []RunInfo) error
 	// Asked notes that the server asked for an agent's run, for whoever by names, and when the run began by the agent's clock. Not for one that
@@ -679,6 +682,17 @@ func (m *memoryStore) LastChange(agent string, jobs []string) (change, idle *Run
 		}
 	}
 	return nil, idle, err
+}
+
+func (m *memoryStore) Newest(agent, job string, results ...string) (*RunInfo, error) {
+	all, err := m.Runs(context.Background(), RunQuery{Agent: agent, Limit: math.MaxInt})
+	for _, r := range all {
+		if !r.unblocks && jobOf(r.Run) == job && (slices.Contains(results, r.Result) || len(results) == 0 && r.Result != "") {
+			r.Agent = ""
+			return &r, err
+		}
+	}
+	return nil, err
 }
 
 // jobOf is a run's job: patch for patch-15.

@@ -36,7 +36,7 @@ function page(fetch) {
     fetch, getComputedStyle: () => ({ paddingLeft: "0", paddingRight: "0" }), console, AbortController, Intl, URLSearchParams, TextEncoder, Error, localStorage: none, sessionStorage: none, scrollTo() {},
     AbortSignal: { timeout: (ms) => { limits.push(ms); const c = new AbortController(); setImmediate(() => c.abort(new DOMException("late", "TimeoutError"))); return c.signal; }, any: (L) => AbortSignal.any(L) } });
   const src = fs.readFileSync(__dirname + "/../../internal/server/page/page.js", "utf8").replace(/\nstart\(\);\s*$/, "\n");
-  vm.runInContext(src + "\nglobalThis.P = { SHAPES, saidOf, stepperH, saidIn, palNumber, PAL, config, some, whenNext, DO, matching, words, wholeHint, FACTS, nowCard, pastH, runDraw, pastScale, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, lastH, COLS, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
+  vm.runInContext(src + "\nglobalThis.P = { SHAPES, saidOf, stepperH, saidIn, palNumber, PAL, config, some, whenNext, DO, matching, words, wholeHint, FACTS, nowCard, pastH, runDraw, pastScale, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, lastH, otherH, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, successH, nextH, colsOf, passes, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
   return { ...ctx.P, ids, limits };
 }
 const a = { name: "a.example.com", status: "online", connected: true }, t = 1.7e12;
@@ -116,7 +116,7 @@ test("what the server doesn't know of an agent stands beside every status, says 
     const x = { ...both, ...more };
     assert.deepEqual(titles(row(x, true)), says, x.status);
     assert.ok(P.needs(x), x.status);
-    assert.equal(P.COLS.find((c) => c.k === "status").by(x), 1, x.status); // with those to look at, before what is well
+    assert.equal(P.colsOf(new Map()).find((c) => c.k === "status").by(x), 1, x.status); // with those to look at, before what is well
   }
   assert.deepEqual(row({ ...both, status: "state unknown" }, true).find((x) => x.tag === "a").map((x) => x.attrs.href), ["#/agents/b.example.com"]);
   assert.ok(!P.needs({ ...a, status: "paused", paused: { by: "ann" } }) && !P.needs(a));
@@ -483,7 +483,7 @@ test("those that didn't pass are named, the worst first, and only a few of many"
 });
 
 test("the last change is the machine's, or a run of any job that didn't pass, and says why there is none", () => {
-  const P = page(), run = (job, n, result, ago) => ({ run: `${job}-${n}`, job, started: Date.now() - ago - 1000, ended: Date.now() - ago, result }), H = 3600e3, col = P.COLS.find((c) => c.k === "ended");
+  const P = page(), run = (job, n, result, ago) => ({ run: `${job}-${n}`, job, started: Date.now() - ago - 1000, ended: Date.now() - ago, result }), H = 3600e3, col = P.colsOf(new Map()).find((c) => c.k === "ended");
   const patched = run("patch", 4, "succeeded", 48 * H), looked = run("find-updates", 9, "succeeded", 2 * H), idle = run("patch", 5, "nothing to do", 3 * H);
   const base = { name: "a.example.com", version: "1", jobs: ["patch", "find-updates"], lease_jobs: ["patch"], last: looked, last_change: patched };
   for (const [more, says, value, to] of [
@@ -518,4 +518,51 @@ test("the last change is the machine's, or a run of any job that didn't pass, an
   assert.ok(by({}) < by({ last_change: run("patch", 3, "succeeded", 72 * H), last: run("find-updates", 9, "failed", H) }) && by({}) < by({ last_change: undefined }), "the newest change first, whatever failed since, and those without one last");
   assert.equal(P.saidOf(col, "unblocked-os-patch"), "Blocked os-patch, unblocked since");
   assert.equal(P.saidOf(col, "failed-os-patch"), "Failed os-patch");
+});
+
+test("for one job the list says its last run, its last success and its next, and what never passed is the oldest", () => {
+  const P = page(), D = 86400e3, q = new Map([["job", "patch"]]), col = Object.fromEntries(P.colsOf(q).map((c) => [c.k, c])), run = (n, result, ago) => ({ run: `patch-${n}`, job: "patch", started: Date.now() - ago - 1000, ended: Date.now() - ago, result });
+  assert.deepEqual(P.colsOf(q).map((c) => c.title), ["Agent", "Group", "Status", "Last run", "Last success", "Next"]);
+  assert.deepEqual(P.colsOf(new Map()).map((c) => c.title), ["Agent", "Group", "Status", "Last change", "Next change"]);
+  const says = (x) => { const n = new Node_("td"); n.append(...x.filter(Boolean)); return n.kids.map((k) => k.text).join(" ").replace(/\s+/g, " ").trim(); };
+  const base = { name: "a.example.com", version: "1", status: "online", jobs: ["patch"], lease_jobs: ["patch"] }, ok = run(4, "succeeded", 3 * D), pending = run(5, "reboot pending", D);
+  const waits = { run: "patch-5", step: "reboot" }, left = "succeeded-reboot-pending", tomorrow = [{ schedule: "p", job: "patch", lease: true, at: Date.now() + D }];
+  for (const [more, last, success, next, values] of [
+    [{ last: ok, last_success: ok, next: tomorrow }, "Succeeded 3 days ago", "3 days ago", /^tomorrow/, ["succeeded", "7-days"]],
+    [{ last: run(5, "failed", D), last_success: run(4, "nothing to do", 20 * D) }, "Failed 24h ago", "20 days ago", /^not scheduled$/, ["failed", "30-days"]],
+    [{ last: run(5, "blocked", D), last_success: run(4, "succeeded", 40 * D), status: "blocked", blocked: [{ run: "patch-5", why: "x" }], next: tomorrow }, "Blocked 24h ago", "40 days ago", /^not while blocked$/, ["blocked", "older"]],
+    [{ last: pending, last_success: ok, last_reboot: "waits", reboot: waits }, "Succeeded reboot pending, 24h ago", "3 days ago reboot pending", /./, [left, "7-days"]],
+    [{ last: pending, last_success: ok, last_reboot: "waits", reboot: { run: "apps-2", step: "reboot" } }, "Succeeded reboot pending, 24h ago", "3 days ago reboot pending", /./, [left, "7-days"]], // which another job asked for first
+    [{ last: pending, last_success: ok, last_reboot: "done" }, "Succeeded reboot pending, 24h ago, rebooted since", "3 days ago", /./, [left, "7-days"]],
+    [{ last: pending, last_success: ok, status: "lost" }, "Succeeded reboot pending, 24h ago", "3 days ago", /./, [left, "7-days"]], // the server doesn't know
+    [{ last: run(6, "failed", D), last_success: ok, reboot: waits }, "Failed 24h ago", "3 days ago reboot pending", /./, ["failed", "7-days"]], // the run before it left that
+    [{ last: ok, last_success: ok, reboot: { run: "apps-2", step: "reboot" } }, "Succeeded 3 days ago", "3 days ago", /./, ["succeeded", "7-days"]], // another job's
+    [{ last: pending, last_reboot: "waits", reboot: waits }, "Succeeded reboot pending, 24h ago", "never reboot pending", /./, [left, "never"]],
+    [{}, "never", "never", /./, ["never", "never"]],
+    [{ runs_unknown: "the disk" }, "unknown", "unknown", /./, ["unknown", "unknown"]],
+  ]) {
+    const x = { ...base, ...more }, all = [says(P.lastH(x, "patch")), says(P.successH(x, "patch"))];
+    assert.deepEqual(all, [last, success]);
+    assert.match(says([P.nextH(x, "patch")].flat()), next, last);
+    assert.deepEqual([col.ended.value(x)[0], col.success.value(x)[0]], values, last);
+  }
+  const nightly = new Map([["job", "find-updates"]]), blocked = { ...base, status: "blocked", blocked: [{ run: "patch-5", why: "x" }], next: [{ schedule: "f", job: "find-updates", at: Date.now() + D }] };
+  assert.match(says([P.nextH(blocked, "find-updates")].flat()), /^tomorrow/, "a blocked agent still runs what doesn't need the lease");
+  assert.match(P.colsOf(nightly).find((c) => c.k === "next").value(blocked)[0], /^\d{4}-/);
+  const by = [[], [40], [3], [20]].map(([d]) => col.success.by({ ...base, last_success: d && run(1, "succeeded", d * D) }));
+  assert.deepEqual([...by].sort((x, y) => y - x), [by[0], by[1], by[3], by[2]], "oldest first");
+  for (const [d, k] of [[7.3, "7-days"], [7.6, "30-days"], [30.4, "30-days"], [30.6, "older"]]) { // as the column says it, rounded
+    const x = { ...base, last_success: run(1, "succeeded", d * D) };
+    assert.deepEqual([col.success.value(x)[0], says(P.successH(x, "patch"))], [k, `${Math.round(d)} days ago`]);
+  }
+  const x = { ...base, last: ok, last_success: ok };
+  assert.deepEqual(["7-days", "older,never", "7-days,older"].map((v) => P.passes(x, new Map([...q, ["success", v]]))), [true, false, true]);
+  assert.ok(P.passes(x, new Map([["success", "never"]])), "a list of any change has no such column");
+  assert.deepEqual([P.saidOf(col.ended, left), P.saidOf(col.ended, "failed")], ["Succeeded, reboot pending", "Failed"]);
+
+  // What another job's run does to an agent is in its row, and in the order.
+  const other = { run: "find-updates-9", job: "find-updates", started: 1, ended: Date.now() - 2 * 3600e3, result: "failed" }, row = (more, all) => { P.setD({ ...known, agents: [{ ...x, last: other, ...more, ...all }] }); return [says([P.otherH({ ...x, ...more })]), col.status.by({ ...x, ...more })]; };
+  assert.deepEqual(row({}), ["find-updates failed 2h ago", 1.5]);
+  assert.deepEqual(row({ status: "blocked", blocked: [{ run: "find-updates-9", why: "x" }] })[0], "", "the status says it");
+  assert.deepEqual([row({ last: other })[0], row({}, { last: ok }), row({}, { last: { ...other, result: "succeeded" } })], ["", ["", 4], ["", 4]]);
 });

@@ -60,6 +60,7 @@ wrong. Only if that is clearly better than a playbook does the rest follow.
 | 24 | One word for one thing | The words of the page that had two meanings, or two words for one, such as a schedule's run beside a job's, and *in service* beside *online* (decision 67) |
 | 25 | What to look at next | Schedules in the order in which somebody looks for them, a search that says what it can find and shows a hit whole, past runs on one scale, which version runs where, and what blocks an agent, a reboot or a schedule where one looks first (decision 68) |
 | 26 | The last change | The list of agents says when a job last changed each machine, and not that a search for updates ran last night (decision 69) |
+| 27 | One job | The list of agents for one job: who has it, when it last ran, last succeeded and runs next, on the page, in the API and in `upkeepctl agents --job` (decision 70) |
 
 ## Found on 21 December 2026
 

@@ -640,7 +640,7 @@ message that the agent can't write, as on a full disk, is lost, and the next one
 that it can says how many were. The Upkeep server keeps runs and their output
 for a year, at most 1,048,576 messages of a run, and of the rest only its end;
 the agent keeps them for 30 days. The server never deletes the last run of a job, for
-the 256 jobs of an agent that ran last, nor a job's last that changed the machine, nor one that a job's latest value of a fact is
+the 256 jobs of an agent that ran last, nor a job's last that changed the machine, nor its last success, nor one that a job's latest value of a fact is
 from.
 
 **Of one agent in a day,** the server keeps 512 MiB of messages, each counted with 100
@@ -1736,7 +1736,7 @@ The API is JSON:
 | Request | What it does | Role |
 |---|---|---|
 | `GET /api/v1/me` | who asks, with which role, by what (`via`: `token`, `sign-in` or `upkeepctl`), whether they can change anything now (`changes`), and whether they could after a second factor (`second_factor`) | viewer |
-| `GET /api/v1/agents` | the agents: connected or not, and since when (`connected_since`), a status (quarantined, lost and since when, or `never_connected`, down and since when, blocked, config differs, running, certificate expires, reboot pending, paused, state unknown, runs unknown or online), who `paused` or `quarantined` it, when and why, group, version and the names of its `jobs` as each last said, the `certificate` it connects with that expires first, what runs now, when the schedules next start its jobs, or that they are paused or blocked, for one in a group when it was `last_out`, which is when it last ended the group's lease, and the last run: of each job's last run that passed, failed, was blocked or was deferred, the newest that didn't pass, or else the newest run; `last_change`, the newest run that may have changed the machine, as its agent said, of the jobs that need the lease (`lease_jobs`), and `nothing_to_do`, the newest since that passed and changed nothing, but in neither a run that was only to unblock the agent; and what it says of itself: the runs that block it, each with the `step` that failed, the reboot that waits, with the `window` in which it may come, its lease, a certificate that expires within 30 days; for one that isn't connected as it said last, at `said_at`; `state_unknown`, with why, when the server doesn't know what a connected agent says of itself; `runs_unknown`, with why, when the server can't read its runs; `differs_in`, the group whose members' configs disagree, with `outside` if only this agent differs, as it says that it is in that group and none of its members names it | viewer |
+| `GET /api/v1/agents` | the agents: connected or not, and since when (`connected_since`), a status (quarantined, lost and since when, or `never_connected`, down and since when, blocked, config differs, running, certificate expires, reboot pending, paused, state unknown, runs unknown or online), who `paused` or `quarantined` it, when and why, group, version and the names of its `jobs` as each last said, the `certificate` it connects with that expires first, what runs now, when the schedules next start its jobs, or that they are paused or blocked, for one in a group when it was `last_out`, which is when it last ended the group's lease, and the last run: of each job's last run that passed, failed, was blocked or was deferred, the newest that didn't pass, or else the newest run; `last_change`, the newest run that may have changed the machine, as its agent said, of the jobs that need the lease (`lease_jobs`), and `nothing_to_do`, the newest since that passed and changed nothing, but in neither a run that was only to unblock the agent; and what it says of itself: the runs that block it, each with the `step` that failed, the reboot that waits, with the `window` in which it may come, its lease, a certificate that expires within 30 days; for one that isn't connected as it said last, at `said_at`; `state_unknown`, with why, when the server doesn't know what a connected agent says of itself; `runs_unknown`, with why, when the server can't read its runs; `differs_in`, the group whose members' configs disagree, with `outside` if only this agent differs, as it says that it is in that group and none of its members names it. With `?job=NAME` only the agents whose config has that job, which the answer names as `job`: `last` is that job's newest run, `last_success` its newest that succeeded or had nothing to do, neither a run that was only to unblock the agent, `last_reboot` what became of the reboot that `last` left to do (`waits`, or `done` once the machine has rebooted; missing while the server doesn't know), `next` has only that job, and `last_change` and `nothing_to_do` aren't there; `without` are the agents that don't have it, and `unknown` those whose config the server doesn't know | viewer |
 | `GET /api/v1/runs` | the runs of all the agents together, 300 at once, the latest first by when they began, without their steps, at most 150 of one agent in 24 hours; with `?number=55` those that are a job's 55th, also `patch-55.1` | viewer |
 | `GET /api/v1/activity` | what happened, 200 things at once, the latest first: runs by when they ended, or began if they go on, connections, alerts and what people did, also what an agent refused or didn't answer, at most 50 runs and 50 connections of one agent in 24 hours; `kept_from`, for a kind of which the server has dropped the oldest, the time since when it has all; of one `?kind=` (`person`, `run`, `connection` or `alert`) or one `?agent=` | viewer |
 | `GET /api/v1/server` | the server itself: its version, since when it runs, its time zone, how many agents are connected, and when its certificates expire | viewer |
@@ -2094,8 +2094,8 @@ or can't be read.
     ([decision 47](decisions.md)); beside it, what the agent says: the runs that
     block it and why, the step that waits for a reboot, its part in the lease, a
     certificate that expires within 30 days.
-  - **Search**, from every page with `/` or Ctrl+K: agents, groups, schedules,
-    runs, the text in their output, and "Run patch on ldap01". It looks in
+  - **Search**, from every page with `/` or Ctrl+K: agents, groups, schedules, jobs,
+    each with how many agents have it, runs, the text in their output, and "Run patch on ldap01". It looks in
     the output of the latest runs first, for two seconds, and says how far
     back it came. When no agent matches by name, group or
     status, facts count too: `kernel` lists every agent with its kernel, and
@@ -2124,6 +2124,11 @@ or can't be read.
     later check doesn't hide it. One that blocked the agent stays as the last change once the agent is unblocked. Each leads to its run, as does a
     status that a run caused. Blocked says at which step, and Reboot pending when the machine may reboot. One of the connection or the certificate leads to
     the agent's connection, and the next time to its schedule.
+    With one job chosen above the list, which the address has too, it has only the agents with that job (decision 70): its last run, whatever became of that; its last
+    success, by the age of which one can filter; and its next. A last run that left a reboot to do says so, and once the machine has rebooted, *rebooted since*; while
+    that reboot waits, *reboot pending* stands below the last success. One that never succeeded is the oldest. Above the list is on how many agents the job is, who
+    doesn't have it, and who may, as the server doesn't know the config. What needs attention is the same as without a job, and if that is a run of another job, it
+    stands below the status.
   - **An agent:** a table of its jobs, like a Jenkins server's: each job with
     its steps under its name, its last run, what it last reported, with the way
     to its facts, the runs before that, when each schedule runs it
