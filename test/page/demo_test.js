@@ -163,7 +163,7 @@ test("the demo's lists go on to the end, as the server's do", async () => {
   const bad = [...own.values()].filter((r) => ["failed", "blocked", "lost"].includes(r.result));
   assert.deepEqual([...(await walk("/runs?result=failed,blocked,lost", (x) => x.runs, run)).seen.keys()].sort(), bad.map(run).sort());
   assert.deepEqual([...(await walk("/runs?number=5", (x) => x.runs, run)).seen.keys()].sort(), [...own.keys()].filter((k) => /-5(\.\d+)?$/.test(k)).sort());
-  for (const p of ["/runs?before=x", "/activity?before=5.1.x", "/activity?result=good", "/runs?number=x", "/schedules/apps/runs?before=x", `/agents/${long("app01")}/runs?each=2&before=5`]) assert.equal((await d.ask(p)).status, 400, p);
+  for (const p of ["/runs?before=x", "/activity?before=5.1.x", "/activity?result=good", "/runs?number=x", "/schedules/apps/runs?before=x", `/agents/${long("app01")}/runs?each=2&number=5`, `/agents/${long("app01")}/runs?number=x`, "/activity?before=9223372036854775807", "/activity?before=0", "/activity?before=0.0.0"]) assert.equal((await d.ask(p)).status, 400, p);
 });
 
 test("the demo answers everything that the page asks for", async () => {
@@ -187,7 +187,7 @@ test("the demo answers everything that the page asks for", async () => {
   assert.ok(new Set(read).size > 25, read.join("\n"));
   assert.deepEqual(passed, ["async function ask(", "const api = async (path) => (await ask(", "const send = async (method, path, body, signal) => (await ask(", "async function stream(", "  const reader = (await ask(",
     '    const answer = q.send ? await q.send(reason) : await send("POST", ',
-    "async function listOf(", "  const got = await api(", "    const next = await api(", "    const { of, which } = LONG[L.name], got = await api("], "these pass a path on: what is given to a new one of them has to be read here too");
+    "async function listOf(", "  const next = async (more) => { const part = await api(", "  const first = await api(", "    fill(L, await api("], "these pass a path on: what is given to a new one of them has to be read here too");
 });
 
 test("who may do what, and what a change needs", async () => {

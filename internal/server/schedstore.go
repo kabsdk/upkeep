@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -116,9 +117,9 @@ func (st *SQLStore) SaveDocument(d Document, c Change) error {
 }
 
 // Changes are the changes of the document after a place, the latest first, at most limit.
-func (st *SQLStore) Changes(after place, limit int) ([]Change, error) {
+func (st *SQLStore) Changes(ctx context.Context, after place, limit int) ([]Change, error) {
 	p := after.in(inChanges)
-	rows, err := st.db.Query(`SELECT revision, at, by, reason, what FROM schedule_changes WHERE (at, revision) < (?, ?)
+	rows, err := st.db.QueryContext(ctx, `SELECT revision, at, by, reason, what FROM schedule_changes WHERE (at, revision) < (?, ?)
 		ORDER BY at DESC, revision DESC LIMIT ?`, p.at, p.id, limit)
 	if err != nil {
 		return nil, err
@@ -329,7 +330,7 @@ func (m *memorySchedules) SaveDocument(d Document, c Change) error {
 	return nil
 }
 
-func (m *memorySchedules) Changes(after place, limit int) ([]Change, error) {
+func (m *memorySchedules) Changes(_ context.Context, after place, limit int) ([]Change, error) {
 	m.smu.Lock()
 	defer m.smu.Unlock()
 	all := slices.DeleteFunc(append([]Change{}, m.changes...), func(c Change) bool { return order(after.in(inChanges), c.place()) >= 0 })

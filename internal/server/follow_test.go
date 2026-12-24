@@ -191,7 +191,7 @@ func TestRestoredRunKeepsItsLinks(t *testing.T) {
 	if link := r.Agents[0].Run; link != "patch-1.1" {
 		t.Errorf("failed turn links to %s (%s), want patch-1.1", link, s.resultOf(link))
 	}
-	entries, err := s.db.Entries(EntryQuery{Kinds: []string{actAlert}, Agent: asideAgent, Limit: 10})
+	entries, err := s.db.Entries(t.Context(), EntryQuery{Kinds: []string{actAlert}, Agent: asideAgent, Limit: 10})
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("alert: %v %v", entries, err)
 	}

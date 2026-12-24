@@ -76,7 +76,7 @@ func TestDetail(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		runs, err := s.Runs(RunQuery{Limit: 10})
+		runs, err := s.Runs(t.Context(), RunQuery{Limit: 10})
 		if err == nil {
 			err = s.Detail(runs)
 		}
@@ -94,7 +94,7 @@ func TestDetail(t *testing.T) {
 		if r := runs[2]; r.Run != "find-updates-2" || r.Steps != nil || r.Text != "nothing to do" {
 			t.Errorf("%T, the one without a step: %+v", s, r)
 		}
-		if runs, err := s.Runs(RunQuery{Limit: 1}); err != nil || len(runs) != 1 || runs[0].Run != "patch-7" {
+		if runs, err := s.Runs(t.Context(), RunQuery{Limit: 1}); err != nil || len(runs) != 1 || runs[0].Run != "patch-7" {
 			t.Errorf("%T, only one: %v %+v", s, err, runs)
 		}
 	}
@@ -181,7 +181,7 @@ func TestEntries(t *testing.T) {
 			if c.kind != "" {
 				q.Kinds = []string{c.kind}
 			}
-			all, err := s.Entries(q)
+			all, err := s.Entries(t.Context(), q)
 			var at []string
 			for _, e := range all {
 				at = append(at, fmt.Sprint(e.At))
@@ -190,7 +190,7 @@ func TestEntries(t *testing.T) {
 				t.Errorf("%T, %q of %q: %s, %v; want %s", s, c.kind, c.agent, got, err, c.want)
 			}
 		}
-		if all, _ := s.Entries(EntryQuery{Kinds: []string{actPerson}, Limit: 1}); len(all) != 1 || all[0].By != "kabs" || all[0].Reason != "why" || all[0].Run != "patch-1" {
+		if all, _ := s.Entries(t.Context(), EntryQuery{Kinds: []string{actPerson}, Limit: 1}); len(all) != 1 || all[0].By != "kabs" || all[0].Reason != "why" || all[0].Run != "patch-1" {
 			t.Errorf("%T: %+v", s, all)
 		}
 	}
@@ -291,13 +291,13 @@ func TestOneAgentInTheFeed(t *testing.T) {
 			t.Errorf("the feed has %v, and left out %v", n, feed.LeftOut)
 		}
 	}
-	all, _ := pp.srv.store.Entries(EntryQuery{Kinds: []string{actConnection}, Agent: "a.example.com", Limit: 1000})
+	all, _ := pp.srv.store.Entries(t.Context(), EntryQuery{Kinds: []string{actConnection}, Agent: "a.example.com", Limit: 1000})
 	if len(all) != connectionsNoted || !strings.Contains(all[0].Text, "comes and goes") {
 		t.Errorf("%d entries, the last %+v", len(all), all[0])
 	}
 	pp.wait(time.Hour)
 	pp.srv.noteConnection(Entry{Agent: "a.example.com", Text: "connected"})
-	if all, _ = pp.srv.store.Entries(EntryQuery{Kinds: []string{actConnection}, Agent: "a.example.com", Limit: 1000}); len(all) != connectionsNoted+1 {
+	if all, _ = pp.srv.store.Entries(t.Context(), EntryQuery{Kinds: []string{actConnection}, Agent: "a.example.com", Limit: 1000}); len(all) != connectionsNoted+1 {
 		t.Errorf("an hour later: %d entries", len(all))
 	}
 }
@@ -404,7 +404,7 @@ func TestFeedAndNextRuns(t *testing.T) {
 		if next := w.s.nextRuns()["b.example.com"]; next[0].Waits != 0 || next[0].Off != "blocked" {
 			t.Errorf("next of b, once a failed: %+v", next)
 		}
-		all, err := w.st.Entries(EntryQuery{Limit: 100})
+		all, err := w.st.Entries(t.Context(), EntryQuery{Limit: 100})
 		var got []string
 		for _, e := range all {
 			got = append(got, strings.TrimSpace(fmt.Sprintf("%s %s%s: %s %s", e.Kind, e.Schedule, pick(e.N == 0, "", fmt.Sprintf(" #%d", e.N)), pick(e.Kind == actPerson, e.By, e.Agent), e.Text)))
@@ -417,7 +417,7 @@ func TestFeedAndNextRuns(t *testing.T) {
 		before := len(all)
 		time.Sleep(26 * time.Hour)
 		synctest.Wait()
-		if all, _ := w.st.Entries(EntryQuery{Limit: 100}); len(all) != before {
+		if all, _ := w.st.Entries(t.Context(), EntryQuery{Limit: 100}); len(all) != before {
 			t.Errorf("paused and blocked: %+v", all[:len(all)-before])
 		}
 	})

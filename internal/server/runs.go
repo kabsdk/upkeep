@@ -46,7 +46,7 @@ type Store interface {
 	// Messages are at most limit of a run's messages, from number from on.
 	Messages(agent, run string, from uint64, limit int) ([]Numbered, error)
 	// Runs are the runs of a query, the latest first, each with its agent.
-	Runs(q RunQuery) ([]RunInfo, error)
+	Runs(ctx context.Context, q RunQuery) ([]RunInfo, error)
 	// JobRuns are the latest runs of an agent's job, or of each of its jobs if job is "", at most each of a job, the latest
 	// first.
 	JobRuns(agent, job string, each int) ([]RunInfo, error)
@@ -77,7 +77,7 @@ type Store interface {
 	// SaveDocument keeps a new revision of the schedules, and the change that made it.
 	SaveDocument(d Document, c Change) error
 	// Changes are the changes of the schedules that stand after a place, the latest first, at most limit.
-	Changes(after place, limit int) ([]Change, error)
+	Changes(ctx context.Context, after place, limit int) ([]Change, error)
 	// SaveState keeps a schedule's pause, block and run count.
 	SaveState(name string, s *schedState) error
 	// SaveRun keeps a schedule's run as it is now.
@@ -102,7 +102,7 @@ type Store interface {
 	// SaveEntry keeps an entry of the page's activity feed.
 	SaveEntry(e Entry) error
 	// Entries are the entries of a query, the latest first.
-	Entries(q EntryQuery) ([]Entry, error)
+	Entries(ctx context.Context, q EntryQuery) ([]Entry, error)
 	// LastEntry is the one that was kept last, whatever the clock said then, or an empty one.
 	LastEntry() (Entry, error)
 	// EntriesFrom is since when the store has all entries of each of these kinds that it may have dropped the oldest of.
@@ -613,7 +613,7 @@ func info(run string, msgs []*upkeepv1.RunMsg) RunInfo {
 }
 
 func (m *memoryStore) Unended(agent string, limit int) (map[string]uint64, error) {
-	runs, err := m.Runs(RunQuery{Agent: agent, Limit: math.MaxInt})
+	runs, err := m.Runs(context.Background(), RunQuery{Agent: agent, Limit: math.MaxInt})
 	open := map[string]uint64{}
 	for _, r := range runs {
 		if r.Result == "" && len(open) < limit {
@@ -626,7 +626,7 @@ func (m *memoryStore) Unended(agent string, limit int) (map[string]uint64, error
 }
 
 func (m *memoryStore) JobRuns(agent, job string, each int) ([]RunInfo, error) {
-	all, err := m.Runs(RunQuery{Agent: agent, Limit: math.MaxInt})
+	all, err := m.Runs(context.Background(), RunQuery{Agent: agent, Limit: math.MaxInt})
 	n := map[string]int{}
 	return slices.DeleteFunc(all, func(r RunInfo) bool {
 		j := jobOf(r.Run)

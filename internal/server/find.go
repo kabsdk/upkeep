@@ -148,8 +148,8 @@ func around(line, text string) string {
 	return strings.Join(strings.Fields(shown(line[min(i, len(line)):], foundText)), " ")
 }
 
-func (m *memoryStore) FindOutput(_ context.Context, text string, limit int) (s Search, err error) {
-	runs, err := m.Runs(RunQuery{Limit: math.MaxInt})
+func (m *memoryStore) FindOutput(ctx context.Context, text string, limit int) (s Search, err error) {
+	runs, err := m.Runs(ctx, RunQuery{Limit: math.MaxInt})
 	of := map[string]int{}
 	m.mu.Lock()
 	defer m.mu.Unlock()

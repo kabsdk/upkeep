@@ -2,6 +2,7 @@ package server
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -14,7 +15,7 @@ import (
 )
 
 // The lists that have the latest first, and how one goes on in them: an answer says more, and with that as ?before= comes what
-// is right after it, none twice and none left out.
+// is right after it, none twice and none left out. But in the feed a run that goes on moves when it ends, from its start to its end.
 
 // Where the things of a list are kept. Of what has the same time, the lower of these comes first.
 const (
@@ -38,13 +39,16 @@ func (p place) String() string {
 	return fmt.Sprintf("%d.%d.%d", p.at, p.of, p.id)
 }
 
+// latestTime is far beyond any time that means something, and far from where one can't count on.
+const latestTime = 1e15
+
 // parsePlace reads what String wrote, or a time in Unix milliseconds, which stands for what was before that.
 func parsePlace(text string) (place, error) {
 	bad := errors.New("before is what an earlier answer said as more, or a time in Unix milliseconds")
 	at, rest, exact := strings.Cut(text, ".")
 	p := place{of: -1, id: math.MaxInt64}
 	var err error
-	if p.at, err = strconv.ParseInt(at, 10, 64); err != nil || p.at < 1 {
+	if p.at, err = strconv.ParseInt(at, 10, 64); err != nil || p.at < 0 || p.at > latestTime || p.at == 0 && !exact {
 		return p, bad
 	}
 	if !exact {
@@ -61,7 +65,7 @@ func parsePlace(text string) (place, error) {
 		if p.agent, p.run, ok = strings.Cut(id, "/"); !ok || !keptName.MatchString(p.run) {
 			return p, bad
 		}
-	} else if p.id, err = strconv.ParseInt(id, 10, 64); err != nil {
+	} else if p.id, err = strconv.ParseInt(id, 10, 64); err != nil || p.id < 1 {
 		return p, bad
 	}
 	return p, nil
@@ -116,6 +120,20 @@ func anys(all []string) (some []any) {
 	return some
 }
 
+// endedAs is the condition in SQL that something ended with one of these results. "unknown" is each that this server doesn't know,
+// such as a newer agent's.
+func endedAs(result string, asked []string) (string, []any) {
+	is, args := result+` IN (`+marks(len(asked))+`)`, anys(asked)
+	if slices.Contains(asked, "unknown") {
+		is, args = `(`+is+` OR `+result+` != '' AND `+result+` NOT IN (`+marks(len(results))+`))`, append(args, anys(results)...)
+	}
+	return is, args
+}
+
+func isResult(asked []string, result string) bool {
+	return slices.Contains(asked, result) || result != "" && slices.Contains(asked, "unknown") && !slices.Contains(results, result)
+}
+
 // where is the query's condition in SQL, with its arguments, and the time that it goes by.
 func (q RunQuery) where() (at, where string, args []any) {
 	at = "started"
@@ -132,7 +150,8 @@ func (q RunQuery) where() (at, where string, args []any) {
 		and(`rtrim(run, '0123456789.') = ?`, q.Job+"-")
 	}
 	if len(q.Results) > 0 {
-		and(`result IN (`+marks(len(q.Results))+`)`, anys(q.Results)...)
+		is, more := endedAs("result", q.Results)
+		and(is, more...)
 	}
 	if q.Number != "" {
 		and(`substr(run, length(rtrim(run, '0123456789.')) + 1) || '.' LIKE ?`, q.Number+".%")
@@ -143,12 +162,12 @@ func (q RunQuery) where() (at, where string, args []any) {
 func (q RunQuery) has(r RunInfo) bool {
 	number := strings.TrimPrefix(r.Run, jobOf(r.Run)+"-") + "."
 	return order(q.After.in(inRuns), q.placeOf(r)) < 0 && (q.Agent == "" || r.Agent == q.Agent) && (q.Job == "" || jobOf(r.Run) == q.Job) &&
-		(len(q.Results) == 0 || slices.Contains(q.Results, r.Result)) && (q.Number == "" || strings.HasPrefix(number, q.Number+"."))
+		(len(q.Results) == 0 || isResult(q.Results, r.Result)) && (q.Number == "" || strings.HasPrefix(number, q.Number+"."))
 }
 
-func (st *SQLStore) Runs(q RunQuery) ([]RunInfo, error) {
+func (st *SQLStore) Runs(ctx context.Context, q RunQuery) ([]RunInfo, error) {
 	at, where, args := q.where()
-	rows, err := st.look.Query(`SELECT agent, run, started, ended, result FROM runs WHERE `+where+` ORDER BY `+at+` DESC, agent, run LIMIT ?`, append(args, q.Limit)...)
+	rows, err := st.look.QueryContext(ctx, `SELECT agent, run, started, ended, result FROM runs WHERE `+where+` ORDER BY `+at+` DESC, agent, run LIMIT ?`, append(args, q.Limit)...)
 	if err != nil {
 		return nil, err
 	}
@@ -164,7 +183,7 @@ func (st *SQLStore) Runs(q RunQuery) ([]RunInfo, error) {
 	return all, rows.Err()
 }
 
-func (m *memoryStore) Runs(q RunQuery) ([]RunInfo, error) {
+func (m *memoryStore) Runs(_ context.Context, q RunQuery) ([]RunInfo, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var all []RunInfo
@@ -215,6 +234,9 @@ type source struct {
 	open func(after place) func(n int) ([]item, error)
 }
 
+// readMost is after how many things that it leaves out an answer ends, whatever it has by then: an agent can have very many in a day.
+const readMost = 20_000
+
 // list is a part of a list, and where it goes on, if it does. LeftOut is how many more of each agent there are between its first and
 // its last.
 type list struct {
@@ -223,9 +245,10 @@ type list struct {
 	More    string
 }
 
-// gather puts together what comes after a place, at most limit. Of one agent it takes at most ofOne of a kind a day, so that the many
-// of one don't hide that another's failed, and an agent that doesn't do so many is all there. What it leaves out at the very end
-// comes after all, as there is nothing behind it to hide.
+// gather puts together what comes after a place, at most limit. Of one agent it takes at most ofOne of a kind in 24 hours, so that
+// the many of one don't hide that another's failed, and an agent that doesn't do so many is all there. What it leaves out at the very
+// end comes after all, as there is nothing behind it to hide. The hours count back from the first thing, and not by the calendar: around
+// midnight an agent would have two shares.
 func gather(sources []source, after place, limit, ofOne int) (l list, err error) {
 	type reading struct {
 		next func(int) ([]item, error)
@@ -234,7 +257,7 @@ func gather(sources []source, after place, limit, ofOne int) (l list, err error)
 	}
 	type share struct {
 		whose [2]string
-		day   int64
+		day   int64 // before the first thing
 	}
 	from := make([]reading, len(sources))
 	for i, s := range sources {
@@ -242,7 +265,14 @@ func gather(sources []source, after place, limit, ofOne int) (l list, err error)
 	}
 	l.LeftOut = map[string]int{}
 	n, over, since := map[share]int{}, []item{}, map[string]int{} // over: the first of those left out since the last that is in it
-	for len(l.Items) < limit {
+	leftOut := func() {
+		for a, n := range since {
+			l.LeftOut[a] += n
+		}
+		clear(since)
+	}
+	newest := int64(0)
+	for read := 1; len(l.Items) < limit; read++ {
 		var first *reading
 		for i := range from {
 			f := &from[i]
@@ -262,17 +292,23 @@ func gather(sources []source, after place, limit, ofOne int) (l list, err error)
 		}
 		it := first.has[0]
 		first.has = first.has[1:]
-		who := share{it.whose(), it.at / (24 * time.Hour).Milliseconds()}
+		if read == 1 {
+			newest = it.at
+		}
+		who := share{it.whose(), (newest - it.at) / (24 * time.Hour).Milliseconds()}
 		if n[who]++; who.whose[0] != "" && n[who] > ofOne {
-			if since[who.whose[0]]++; len(over) < limit {
+			since[who.whose[0]]++
+			if read >= readMost {
+				leftOut()
+				l.More = it.String()
+				return l, nil
+			}
+			if len(over) < limit {
 				over = append(over, it)
 			}
 			continue
 		}
-		for a, n := range since {
-			l.LeftOut[a] += n
-		}
-		clear(since)
+		leftOut()
 		l.Items, over = append(l.Items, it), over[:0]
 	}
 	if len(l.Items) == 0 {
@@ -293,12 +329,12 @@ func gather(sources []source, after place, limit, ofOne int) (l list, err error)
 }
 
 // runsFrom is the runs of a query as a source.
-func (s *Server) runsFrom(q RunQuery) source {
+func (s *Server) runsFrom(ctx context.Context, q RunQuery) source {
 	return source{inRuns, func(after place) func(int) ([]item, error) {
 		return func(n int) (some []item, err error) {
 			q := q
 			q.After, q.Limit = after, n
-			runs, err := s.store.Runs(q)
+			runs, err := s.store.Runs(ctx, q)
 			for _, r := range runs {
 				after = q.placeOf(r)
 				some = append(some, item{place: after, Run: r})
@@ -309,7 +345,7 @@ func (s *Server) runsFrom(q RunQuery) source {
 }
 
 // results are what ?result= can ask for: how a run ended, an agent's or a schedule's, or that an agent refused to start it.
-var results = []string{"succeeded", "nothing to do", "reboot pending", "failed", "blocked", "lost", "deferred", "aborted", "refused", "incomplete", "stopped"}
+var results = []string{"succeeded", "nothing to do", "reboot pending", "failed", "blocked", "lost", "deferred", "aborted", "refused", "incomplete", "stopped", "unknown"}
 
 // paged reads ?before= and ?result=, with commas between, and says what is wrong with them.
 func paged(w http.ResponseWriter, q url.Values) (after place, only []string, ok bool) {

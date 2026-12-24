@@ -83,7 +83,7 @@ func OpenStore(path string) (*SQLStore, error) {
 		db.Close()
 		return nil, err
 	}
-	st.look.SetMaxOpenConns(finders)
+	st.look.SetMaxOpenConns(finders + 4) // so that searches in the output leave some for the pages
 	return st, nil
 }
 
@@ -142,7 +142,7 @@ func (st *SQLStore) init() error {
 		return fmt.Errorf("its format is %s, and this server knows only %s: it is from another version of the Upkeep server",
 			short(format), dbFormat)
 	}
-	return nil
+	return refusalsHaveResult(st.db)
 }
 
 // Close closes the database.

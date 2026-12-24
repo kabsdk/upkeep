@@ -315,6 +315,30 @@ test("Activity's choices are the server's, and the address has them", async () =
   await other.done();
   await pg.done();
 });
+test("an answer that comes after a later one changes nothing", async () => {
+  const pg = await open("#/server"), shown = () => pg.evaluate("[document.querySelector('#x-sv').innerText.match(/Version\\s+(\\S+)/)[1], document.querySelector('#stale').hidden]");
+  for (const late of [{ status: 200, body: '"version":"old"' }, { status: 503, body: '"error":"it is busy"' }]) {
+    await pg.evaluate(async (late) => {
+      const all = (globalThis.all ??= fetch), real = await (await all("/api/v1/server", {})).text();
+      let answer, begun;
+      const held = new Promise((done) => { answer = done; }), asks = new Promise((done) => { begun = done; });
+      fetch = async (path, o) => {
+        if (path !== "/api/v1/server") return all(path, o);
+        if (!begun) return new Response(real.replace(/"version":"[^"]*"/, '"version":"new"'));
+        begun = begun();
+        await held;
+        return new Response(late.status === 200 ? real.replace(/"version":"[^"]*"/, late.body) : `{${late.body}}`, { status: late.status });
+      };
+      const first = look(cur);
+      await asks;
+      await look(cur);
+      answer();
+      await first;
+    }, late);
+    assert.deepEqual(await shown(), ["new", true]);
+  }
+  await pg.done();
+});
 test("Activity up to a day goes on before that day", async () => {
   const pg = await open("#/activity?to=2026-12-15"), one = await feed(pg);
   assert.match(one[0], /15 Dec 2026/);
@@ -331,8 +355,17 @@ test("Activity says what it doesn't have, and why", async () => {
   }, [more, status]);
   await say({ left_out: { "b.example.com": 7, "a.example.com": 1 }, kept_from: { connection: 1e12, person: 4e12 } });
   await pg.evaluate("look(cur)");
-  assert.equal(await pg.innerText("#x-say"), "Not all of a.example.com, b.example.com is here: they did a lot.");
-  assert.equal((await rest(pg)).split("\n").at(-1), `What people did: complete since ${await pg.evaluate("at(4e12)")}. The server keeps the last 10,000 of them.`);
+  const notes = async () => (await rest(pg)).split("\n").filter((x) => x && !/^Older|^Back to/.test(x)), gone = `What people did: complete since ${await pg.evaluate("at(4e12)")}. The server keeps the last 10,000 of them.`;
+  assert.deepEqual(await notes(), ["Not all of a.example.com, b.example.com is here: they have more than 50 runs or connections in a day.", gone]); // the connections are all here so far
+  await say({ entries: [], more: undefined, kept_from: { person: 4e12 } }); // also when it has dropped all that would be here
+  await pg.evaluate("look(cur)");
+  assert.deepEqual([(await pg.innerText("#x-feed")).trim(), await notes()], ["Nothing yet.", [gone]]);
+  await say({}, 503);
+  await pg.selectOption("#x-res", "failed");
+  await pg.waitForFunction(() => /^\s*Not loaded: it is busy$/.test(document.querySelector("#x-feed").innerText));
+  await say({});
+  await pg.selectOption("#x-res", "");
+  await pg.waitForFunction(() => document.querySelectorAll("#x-feed li").length > 100);
   await say({}, 503);
   const n = (await feed(pg)).length;
   await pg.click("text=/^Older$/");
@@ -349,6 +382,11 @@ test("the text filter says how far it looks", async () => {
   assert.equal(await pg.innerText("#x-say"), "");
   await pg.fill("#x-q", "backup01");
   assert.match(await pg.innerText("#x-say"), /^The filter looks only at what is loaded, back to \w+/);
+  await pg.selectOption("#x-res", "failed");
+  await pg.waitForFunction(() => /That is the end/.test(document.querySelector("#x-rest").innerText));
+  assert.deepEqual([await pg.innerText("#x-say"), (await feed(pg)).length > 0], ["", true]); // it looked at all
+  await go(pg, "#/activity?kind=connection&result=failed"); // these have no result
+  assert.ok((await feed(pg)).length > 5);
   await pg.done();
 });
 test("the search finds a run by its number, however old it is", async () => {
@@ -358,6 +396,45 @@ test("the search finds a run by its number, however old it is", async () => {
   await pg.keyboard.type("backup01 find-updates #15");
   await pg.clock.runFor(2000);
   assert.equal(await click(pg, pg.locator("#pal a", { hasText: "find-updates #15" }).first()), back + "/runs/find-updates-15");
+  await pg.done();
+});
+test("the search says how much of what it found it shows, and what it didn't search", async () => {
+  const pg = await open("#/agents"), found = () => pg.innerText("#pal-r"), notes = () => pg.innerText("#pal-n"), type = async (q) => { await pg.fill("#pal-q", q); await pg.clock.runFor(2000); };
+  await pg.evaluate(() => { // the server gives them 20 at a time, and busy makes it give none
+    const all = fetch;
+    globalThis.busy = "";
+    fetch = async (path, o) => {
+      if (busy && path.includes(busy)) return new Response(JSON.stringify({ error: "it is busy" }), { status: 503 });
+      const u = new URL(path, "http://x"), n = u.searchParams.get("number"), from = +u.searchParams.get("before");
+      if (!n) return all(path, o);
+      const { runs } = await (await all("/api/v1/runs?number=" + n, o)).json();
+      return new Response(JSON.stringify({ runs: runs.slice(from, from + 20), more: runs.length > from + 20 ? String(from + 20) : undefined }));
+    };
+  });
+  await pg.keyboard.press("/");
+  await type("find-updates");
+  assert.match(await found(), /Runs, newest first \(6 of \d+, add a number such as #55\)/i);
+  assert.match(await notes(), /^Runs searched back to \w+ .*\. A number such as #55 finds older ones$/m);
+  await type("find-updates #15");
+  assert.match(await found(), /Runs, newest first \(6 of 26, add an agent or a job\)/i);
+  assert.doesNotMatch(await notes(), /Runs/);
+  await pg.evaluate("busy = 'number='");
+  await pg.fill("#pal-q", "backup01 find-updates #16");
+  assert.match(await found(), /^Looking…$/);
+  assert.match(await notes(), /^Looking for #16…$/m);
+  await pg.clock.runFor(2000);
+  assert.match(await found(), /^Nothing matches in what was searched\.$/);
+  assert.match(await notes(), /^Runs with #16 weren't searched: it is busy$/m);
+  await pg.evaluate("busy = ''");
+  await type("backup01 find-updates #16 ");
+  assert.match(await found(), /find-updates #16/);
+  await type("nobody #16");
+  assert.match(await found(), /^Nothing matches\./);
+  await pg.keyboard.press("Escape");
+  await pg.evaluate("busy = '/runs'");
+  await pg.keyboard.press("/");
+  await type("find-updates");
+  assert.match(await notes(), /^Runs weren't searched: it is busy$/m);
   await pg.done();
 });
 

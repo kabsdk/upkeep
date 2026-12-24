@@ -97,7 +97,7 @@ func TestRebuiltMachine(t *testing.T) {
 		if f, err := s.LatestFacts(asideAgent); err != nil || len(f[asideAgent]) != 1 || f[asideAgent][0].Run != "patch-1.1" {
 			t.Errorf("the latest facts: %+v, %v", f, err)
 		}
-		if e, err := s.Entries(EntryQuery{Limit: 10}); err != nil || len(e) == 0 || !slices.ContainsFunc(e, func(e Entry) bool { return e.Text == "asked for a run" && e.Run == "patch-1.1" }) {
+		if e, err := s.Entries(t.Context(), EntryQuery{Limit: 10}); err != nil || len(e) == 0 || !slices.ContainsFunc(e, func(e Entry) bool { return e.Text == "asked for a run" && e.Run == "patch-1.1" }) {
 			t.Errorf("the feed: %+v, %v", e, err)
 		}
 		if r, err := s.SchedRun("web", 7); err != nil || r.Agents[0].Run != "patch-1" || r.Agents[1].Run != "patch-1.1" {
@@ -291,7 +291,7 @@ func TestRunOfTheSameName(t *testing.T) {
 	if log := pp.logs.String(); !strings.Contains(log, "The older run is now patch-1.2") || !strings.Contains(log, "the server takes no other one of that kind for a while") {
 		t.Errorf("the log: %s", log)
 	}
-	if e, err := st.Entries(EntryQuery{Limit: 100}); err != nil || !slices.ContainsFunc(e, func(e Entry) bool {
+	if e, err := st.Entries(t.Context(), EntryQuery{Limit: 100}); err != nil || !slices.ContainsFunc(e, func(e Entry) bool {
 		return e.Agent == asideAgent && e.Run == "patch-1.2" && strings.Contains(e.Text, "the older patch-1 is now patch-1.2")
 	}) {
 		t.Errorf("the feed: %+v, %v", e, err)
@@ -353,7 +353,7 @@ func TestForget(t *testing.T) {
 		t.Fatal(err)
 	}
 	pp.srv.forget(context.Background())
-	runs, err := st.Runs(RunQuery{Limit: 1000})
+	runs, err := st.Runs(t.Context(), RunQuery{Limit: 1000})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -403,7 +403,7 @@ func TestAsideWithAWrongClock(t *testing.T) {
 	if old, err := st.Born(asideAgent, "patch-1", 20, 2000, true, true); err != nil || old != "patch-1.1" { // an hour behind, say
 		t.Fatalf("Born = %q, %v", old, err)
 	}
-	if e, err := st.Entries(EntryQuery{Limit: 10}); err != nil || len(e) != 1 || e[0].Run != "patch-1.1" {
+	if e, err := st.Entries(t.Context(), EntryQuery{Limit: 10}); err != nil || len(e) != 1 || e[0].Run != "patch-1.1" {
 		t.Errorf("the feed: %+v, %v", e, err)
 	}
 }

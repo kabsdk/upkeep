@@ -586,7 +586,7 @@ var (
 	passes = []string{"succeeded", "nothing to do", "reboot pending"}
 )
 
-func (s *Server) apiAgents(w http.ResponseWriter, _ *http.Request, _ caller) {
+func (s *Server) apiAgents(w http.ResponseWriter, r *http.Request, _ caller) {
 	all := []AgentInfo{}
 	differs := map[string]string{} // each agent in a group whose members disagree, and that group
 	outside := map[string]string{} // each that is outside the group that it says it is in
@@ -607,7 +607,7 @@ func (s *Server) apiAgents(w http.ResponseWriter, _ *http.Request, _ caller) {
 				info.Jobs = append(info.Jobs, j.Name)
 			}
 		}
-		latest, err := s.store.Runs(RunQuery{Agent: a, Limit: 1})
+		latest, err := s.store.Runs(r.Context(), RunQuery{Agent: a, Limit: 1})
 		if err == nil && len(latest) == 1 && latest[0].Result == "" {
 			latest[0].Agent = a
 			err = s.store.Detail(latest)
@@ -766,9 +766,11 @@ func (s *Server) apiRuns(w http.ResponseWriter, r *http.Request, _ caller) {
 		s.replyRuns(w, r, RunQuery{Agent: a, Job: job}, runsLimit, math.MaxInt)
 		return
 	}
-	if r.URL.Query().Has("before") || r.URL.Query().Has("result") {
-		fail(w, http.StatusBadRequest, "each gives the latest runs of each job, so it goes with neither before nor result")
-		return
+	for _, x := range []string{"before", "result", "number"} {
+		if r.URL.Query().Has(x) {
+			fail(w, http.StatusBadRequest, "each gives the latest runs of each job, so it doesn't go with "+x)
+			return
+		}
 	}
 	runs, err := s.store.JobRuns(a, job, n)
 	for i := range runs {
@@ -782,22 +784,21 @@ func (s *Server) apiRuns(w http.ResponseWriter, r *http.Request, _ caller) {
 
 // apiAllRuns gives the runs of every agent, to find one: without their steps, which one agent's runs have.
 func (s *Server) apiAllRuns(w http.ResponseWriter, r *http.Request, _ caller) {
-	number := r.URL.Query().Get("number")
-	if number != "" && !runNumber.MatchString(number) {
-		fail(w, http.StatusBadRequest, "number is a run's, such as 55")
-		return
-	}
-	s.replyRuns(w, r, RunQuery{Number: number}, allRunsLimit, allRunsLimit/2)
+	s.replyRuns(w, r, RunQuery{}, allRunsLimit, allRunsLimit/2)
 }
 
-// replyRuns gives a query's runs, of one agent at most ofOne a day, and those of one agent with what Detail knows of them.
+// replyRuns gives a query's runs, of one agent at most ofOne in 24 hours, and those of one agent with what Detail knows of them.
 func (s *Server) replyRuns(w http.ResponseWriter, r *http.Request, q RunQuery, limit, ofOne int) {
 	after, only, ok := paged(w, r.URL.Query())
 	if !ok {
 		return
 	}
-	q.Results = only
-	l, err := gather([]source{s.runsFrom(q)}, after, limit, ofOne)
+	q.Results, q.Number = only, r.URL.Query().Get("number")
+	if q.Number != "" && !runNumber.MatchString(q.Number) {
+		fail(w, http.StatusBadRequest, "number is a run's, such as 55")
+		return
+	}
+	l, err := gather([]source{s.runsFrom(r.Context(), q)}, after, limit, ofOne)
 	runs := []RunInfo{}
 	for _, it := range l.Items {
 		runs = append(runs, it.Run)

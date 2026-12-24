@@ -40,7 +40,7 @@ func TestNoSecretInTheLog(t *testing.T) {
 	if !strings.Contains(log, "kabs signed in to upkeepctl") || strings.Count(log, "refused a sign-in: ") != 2 {
 		t.Fatalf("the test didn't do what it is for:\n%s", log)
 	}
-	feed, _ := pp.srv.store.Entries(EntryQuery{Limit: 100})
+	feed, _ := pp.srv.store.Entries(t.Context(), EntryQuery{Limit: 100})
 	for _, e := range feed {
 		log += e.Text + e.By + e.Reason
 	}

@@ -338,7 +338,7 @@ func TestReasonOfAnUnansweredRequest(t *testing.T) {
 	<-asked
 	kept := false
 	for range 100 { // until the server has given up too
-		if all, _ := pp.srv.store.Entries(EntryQuery{Kinds: []string{actPerson}, Limit: 10}); len(all) == 1 && all[0].Reason == "the-reason-given" {
+		if all, _ := pp.srv.store.Entries(t.Context(), EntryQuery{Kinds: []string{actPerson}, Limit: 10}); len(all) == 1 && all[0].Reason == "the-reason-given" {
 			kept = true
 			break
 		}

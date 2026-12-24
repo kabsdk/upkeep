@@ -485,7 +485,7 @@ func TestRestoreSettlesTheCopy(t *testing.T) {
 		if held["c.example.com"].Paused == nil {
 			t.Errorf("%s: the copy's own pause of c is gone", what)
 		}
-		if feed, _ := st.Entries(EntryQuery{Kinds: []string{actPerson}, Limit: 1}); len(feed) != 1 || feed[0].By != RestoredBy {
+		if feed, _ := st.Entries(t.Context(), EntryQuery{Kinds: []string{actPerson}, Limit: 1}); len(feed) != 1 || feed[0].By != RestoredBy {
 			t.Errorf("%s: the feed: %+v", what, feed)
 		}
 		if left, _ := filepath.Glob(path + ".new*"); len(left) != 0 {
@@ -621,7 +621,7 @@ func TestRestoreReachesTheJournal(t *testing.T) {
 		w.start()
 		for n := 0; n <= i; { // until this one has noted its own start
 			time.Sleep(10 * time.Millisecond)
-			feed, _ := st.Entries(EntryQuery{Kinds: []string{actConnection}, Limit: 10})
+			feed, _ := st.Entries(t.Context(), EntryQuery{Kinds: []string{actConnection}, Limit: 10})
 			n = len(feed)
 		}
 		if said := strings.Contains(w.logs.String(), "the first start since "+RestoredBy+" "+putBack); said != want {
@@ -648,7 +648,7 @@ func TestRestoreIsRecorded(t *testing.T) {
 	if held, _ := st.Held(); held["b.example.com"].Quarantined == nil {
 		t.Errorf("held: %+v", held)
 	}
-	feed, _ := st.Entries(EntryQuery{Kinds: []string{actPerson}, Limit: 100})
+	feed, _ := st.Entries(t.Context(), EntryQuery{Kinds: []string{actPerson}, Limit: 100})
 	if len(feed) != 1 || feed[0].By != RestoredBy || feed[0].Text != putBack || !strings.Contains(feed[0].Reason, "b.example.com is still quarantined") {
 		t.Errorf("the feed: %+v", feed)
 	}

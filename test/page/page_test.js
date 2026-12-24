@@ -197,25 +197,34 @@ test("a long list of agents is cut short", () => {
 });
 
 test("a list that goes on has all of the server's once, whatever comes meanwhile", async () => {
-  let all = [], held = null; // the latest first, some of the same moment
-  const add = (n) => { for (let i = 0; i < n; i++) all.unshift({ at: 1000 + (all.length >> 1), kind: "connection", text: "entry " + all.length }); };
+  let all = [], id = 0, held = null, calls = 0; // the latest first, some of the same moment
+  const add = (n, when) => { for (let i = 0; i < n; i++) { id++; all.push({ at: when ?? 1000 + (id >> 1), kind: "connection", text: "entry " + id }); } all.sort((x, y) => y.at - x.at || y.text.slice(6) - x.text.slice(6)); };
   const { listOf, goOn } = page(async (path) => {
     const u = new URL(path, "http://x"), [at, n] = (u.searchParams.get("before") || "").split(".").map(Number), slow = u.searchParams.get("kind") === "slow";
-    const L = all.filter((e) => !at || (n === undefined ? e.at < at : +e.text.slice(6) < n)), some = L.slice(0, 5), last = some.at(-1);
+    const L = all.filter((e) => !at || e.at < at || (e.at === at && +e.text.slice(6) < n)), some = L.slice(0, 5), last = some.at(-1);
+    calls++;
     if (slow) await new Promise((go) => { held = go; });
     return { ok: true, json: async () => ({ entries: slow ? [] : some, more: L.length > 5 ? `${last.at}.${last.text.slice(6)}` : undefined }) };
   });
-  const p = { lists: {}, turns: {} }, load = (...q) => listOf(p, "activity", "/activity", q), text = (L) => L.all.map((e) => e.text);
+  const p = { lists: {}, turns: {} }, load = (...q) => listOf(p, "activity", "/activity", q), text = (L) => L.all.map((e) => e.text), down = (L) => all.slice(0, all.findIndex((e) => e.text === L.all.at(-1).text) + 1).map((e) => e.text);
   add(23);
   let L = await load();
   assert.deepEqual(text(L), all.slice(0, 5).map((e) => e.text));
   await goOn(p, L);
+  await goOn(p, L);
+  const end = L.all.at(-1).text;
   for (const n of [0, 1, 4, 5, 17, 2]) { // 17 are more than the newest part has
     add(n);
-    const had = L.all.at(-1);
     L = await load();
-    assert.deepEqual(text(L), all.slice(0, all.indexOf(had) + 1).map((e) => e.text), n + " more");
+    assert.deepEqual([text(L), L.all.at(-1).text], [down(L), end], n + " more");
   }
+  // What comes late, or is gone since, is so within as many looks as there are parts, and no look asks for more than two.
+  add(3, 1008);
+  all = all.filter((e) => e.text !== "entry 15");
+  calls = 0;
+  for (let i = 0; i < 9; i++) L = await load();
+  assert.ok(calls <= 18, calls + " questions");
+  assert.deepEqual([text(L), L.all.at(-1).text, text(L).includes("entry " + id), text(L).includes("entry 15")], [down(L), end, true, false]);
   while (L.more) await goOn(p, L);
   assert.deepEqual(text(L), all.map((e) => e.text));
   // Up to a day, it goes on before that day.
@@ -228,4 +237,9 @@ test("a list that goes on has all of the server's once, whatever comes meanwhile
   held();
   await late;
   assert.equal(p.lists.activity, L);
+});
+
+test("the page's words have the server's limits", () => {
+  const src = fs.readFileSync(__dirname + "/../../internal/server/page/page.js", "utf8"), { feedOfOne, keptEntries } = require("./api.json").limits;
+  assert.ok(src.includes(`more than ${feedOfOne} runs or connections in a day`) && src.includes(`keeps the last ${keptEntries.toLocaleString("en")} of them`));
 });

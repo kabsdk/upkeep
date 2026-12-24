@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -9,7 +10,9 @@ import (
 // unreadable is a store whose runs can't be read.
 type unreadable struct{ Store }
 
-func (unreadable) Runs(RunQuery) ([]RunInfo, error)              { return nil, errors.New("the disk") }
+func (unreadable) Runs(context.Context, RunQuery) ([]RunInfo, error) {
+	return nil, errors.New("the disk")
+}
 func (unreadable) LastRuns(string, ...string) ([]RunInfo, error) { return nil, errors.New("the disk") }
 
 // An agent whose runs the server can't read isn't shown as one that is well and never ran anything.

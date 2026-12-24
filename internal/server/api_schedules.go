@@ -269,7 +269,7 @@ func (s *Server) apiChanges(w http.ResponseWriter, r *http.Request, _ caller) {
 	if !ok {
 		return
 	}
-	all, err := s.store.Changes(after, changesLimit+1)
+	all, err := s.store.Changes(r.Context(), after, changesLimit+1)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "the changes can't be read: "+err.Error())
 		return

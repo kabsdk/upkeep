@@ -96,7 +96,7 @@ func TestHold(t *testing.T) {
 	if held, _ := pp.srv.store.Held(); len(held) != 0 {
 		t.Errorf("kept: %+v", held)
 	}
-	if all, _ := pp.srv.store.Entries(EntryQuery{Kinds: []string{actPerson}, Limit: 10}); len(all) != 4 || all[0].Text != "ended the agent's quarantine" || all[3].Text != "paused the agent" || all[3].Reason != "a new disk" {
+	if all, _ := pp.srv.store.Entries(t.Context(), EntryQuery{Kinds: []string{actPerson}, Limit: 10}); len(all) != 4 || all[0].Text != "ended the agent's quarantine" || all[3].Text != "paused the agent" || all[3].Reason != "a new disk" {
 		t.Errorf("the feed: %+v", all)
 	}
 }

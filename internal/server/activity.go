@@ -103,7 +103,7 @@ func (st *SQLStore) SaveEntry(e Entry) error {
 	return nil
 }
 
-func (st *SQLStore) Entries(q EntryQuery) ([]Entry, error) {
+func (st *SQLStore) Entries(ctx context.Context, q EntryQuery) ([]Entry, error) {
 	p := q.After.in(inEntries)
 	where, args := `(at, id) < (?, ?)`, []any{p.at, p.id}
 	and := func(what string, more ...any) { where, args = where+" AND "+what, append(args, more...) }
@@ -114,9 +114,10 @@ func (st *SQLStore) Entries(q EntryQuery) ([]Entry, error) {
 		and(`agent = ?`, q.Agent)
 	}
 	if len(q.Results) > 0 {
-		and(`json_extract(entry, '$.result') IN (`+marks(len(q.Results))+`)`, anys(q.Results)...)
+		is, more := endedAs(`json_extract(entry, '$.result')`, q.Results)
+		and(is, more...)
 	}
-	rows, err := st.look.Query(`SELECT id, entry FROM activity WHERE `+where+` ORDER BY at DESC, id DESC LIMIT ?`, append(args, q.Limit)...)
+	rows, err := st.look.QueryContext(ctx, `SELECT id, entry FROM activity WHERE `+where+` ORDER BY at DESC, id DESC LIMIT ?`, append(args, q.Limit)...)
 	if err != nil {
 		return nil, err
 	}
@@ -134,6 +135,13 @@ func (st *SQLStore) Entries(q EntryQuery) ([]Entry, error) {
 		all = append(all, e)
 	}
 	return all, rows.Err()
+}
+
+// refusalsHaveResult gives the entries about what an agent refused their result, which 0.1.0 didn't note.
+func refusalsHaveResult(db *sql.DB) error {
+	_, err := db.Exec(`UPDATE activity SET entry = json_set(entry, '$.result', 'refused') WHERE kind = 'person' AND json_extract(entry, '$.result') IS NULL
+		AND json_extract(entry, '$.text') LIKE 'asked for %, which the agent refused: %'`)
+	return err
 }
 
 func (st *SQLStore) LastEntry() (e Entry, err error) {
@@ -171,13 +179,13 @@ func (m *memorySchedules) SaveEntry(e Entry) error {
 	return nil
 }
 
-func (m *memorySchedules) Entries(q EntryQuery) ([]Entry, error) {
+func (m *memorySchedules) Entries(_ context.Context, q EntryQuery) ([]Entry, error) {
 	m.smu.Lock()
 	defer m.smu.Unlock()
 	var all []Entry
 	for _, e := range m.entries {
 		if (len(q.Kinds) == 0 || slices.Contains(q.Kinds, e.Kind)) && (q.Agent == "" || e.Agent == q.Agent) &&
-			(len(q.Results) == 0 || slices.Contains(q.Results, e.Result)) && order(q.After.in(inEntries), e.place()) < 0 {
+			(len(q.Results) == 0 || isResult(q.Results, e.Result)) && order(q.After.in(inEntries), e.place()) < 0 {
 			all = append(all, e)
 		}
 	}
@@ -328,7 +336,7 @@ func settled(back map[string]bool, e Entry) bool {
 }
 
 // entriesFrom is the entries of a query as a source.
-func (s *Server) entriesFrom(q EntryQuery) source {
+func (s *Server) entriesFrom(ctx context.Context, q EntryQuery) source {
 	return source{inEntries, func(after place) func(int) ([]item, error) {
 		back, q := map[string]bool{}, q
 		q.After = after
@@ -337,7 +345,7 @@ func (s *Server) entriesFrom(q EntryQuery) source {
 		}
 		return func(n int) (some []item, err error) {
 			for q.Limit = max(n, 50); len(some) < n; {
-				all, err := s.store.Entries(q)
+				all, err := s.store.Entries(ctx, q)
 				if err != nil {
 					return nil, err
 				}
@@ -360,10 +368,10 @@ func (s *Server) entriesFrom(q EntryQuery) source {
 }
 
 // changesFrom is the changes of the schedules as a source.
-func (s *Server) changesFrom() source {
+func (s *Server) changesFrom(ctx context.Context) source {
 	return source{inChanges, func(after place) func(int) ([]item, error) {
 		return func(n int) (some []item, err error) {
-			changes, err := s.store.Changes(after, n)
+			changes, err := s.store.Changes(ctx, after, n)
 			for _, c := range changes {
 				after = c.place()
 				some = append(some, item{place: after, Entry: Entry{At: c.At, Kind: actPerson, By: c.By, Reason: c.Reason, Text: strings.Join(c.What, "; ")}})
@@ -395,12 +403,12 @@ func (s *Server) apiActivity(w http.ResponseWriter, r *http.Request, _ caller) {
 	if agent != "" && slices.Contains(kinds, actConnection) {
 		kinds = append(slices.Clone(kinds), actStart)
 	}
-	from := []source{s.entriesFrom(EntryQuery{Kinds: kinds, Agent: agent, Results: only})}
+	from := []source{s.entriesFrom(r.Context(), EntryQuery{Kinds: kinds, Agent: agent, Results: only})}
 	if kind == "" || kind == actRun {
-		from = append(from, s.runsFrom(RunQuery{Agent: agent, Results: only, ByEnd: true}))
+		from = append(from, s.runsFrom(r.Context(), RunQuery{Agent: agent, Results: only, ByEnd: true}))
 	}
 	if agent == "" && len(only) == 0 && (kind == "" || kind == actPerson) {
-		from = append(from, s.changesFrom())
+		from = append(from, s.changesFrom(r.Context()))
 	}
 	of := feedOfOne
 	if agent != "" {
@@ -415,6 +423,9 @@ func (s *Server) apiActivity(w http.ResponseWriter, r *http.Request, _ caller) {
 	}
 	if err == nil {
 		err = s.store.Detail(runs)
+	}
+	if len(only) > 0 { // these have none
+		kinds = slices.DeleteFunc(slices.Clone(kinds), func(k string) bool { return k == actConnection || k == actStart || k == actAlert })
 	}
 	var kept map[string]int64
 	if err == nil {

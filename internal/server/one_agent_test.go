@@ -187,7 +187,7 @@ func TestJobsOfOneAgent(t *testing.T) {
 	}
 	manyRuns(t, st, "b.example.com", pp.clock().UnixMilli(), 1) // the newest run, so that the clock is believed
 	pp.srv.forget(context.Background())
-	runs, err := st.Runs(RunQuery{Agent: "a.example.com", Limit: 10 * maxJobs})
+	runs, err := st.Runs(t.Context(), RunQuery{Agent: "a.example.com", Limit: 10 * maxJobs})
 	if err != nil || len(runs) != maxJobs {
 		t.Errorf("after two years the server has %d runs of an agent, each of another job, %v; its config can have %d", len(runs), err, maxJobs)
 	}
@@ -309,7 +309,7 @@ func TestOutputOfOneAgentInADay(t *testing.T) {
 		if n := strings.Count(o.logs.String(), "it has sent more than 2 MiB of output since "); n != 1 {
 			t.Errorf("store %d: the log says %d times that the day is full", i, n)
 		}
-		if all, _ := st.Entries(EntryQuery{Kinds: []string{actConnection}, Agent: "a.example.com", Limit: 10}); len(all) != 1 || !strings.Contains(all[0].Text, "the server keeps only how its runs end") {
+		if all, _ := st.Entries(t.Context(), EntryQuery{Kinds: []string{actConnection}, Agent: "a.example.com", Limit: 10}); len(all) != 1 || !strings.Contains(all[0].Text, "the server keeps only how its runs end") {
 			t.Errorf("store %d: the feed: %+v", i, all)
 		}
 		o.wait(aDay)
@@ -507,7 +507,7 @@ func TestQuarantineOnAFullDisk(t *testing.T) {
 		t.Errorf("once the disk has room, the server has written down %+v", held)
 	}
 	w.expectLog("quarantine is written down now")
-	if all, _ := disk.Entries(EntryQuery{Kinds: []string{actPerson}, Limit: 10}); len(all) != 1 || all[0].At != 7 || all[0].By != "kabs" || all[0].Reason != "somebody broke into it" {
+	if all, _ := disk.Entries(t.Context(), EntryQuery{Kinds: []string{actPerson}, Limit: 10}); len(all) != 1 || all[0].At != 7 || all[0].By != "kabs" || all[0].Reason != "somebody broke into it" {
 		t.Errorf("the feed: %+v", all)
 	}
 }

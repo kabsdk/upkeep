@@ -1252,19 +1252,19 @@ const full = (r) => ({ ...short(r), agent: r.agent, by: r.by, text: r.text, step
 const runPlace = (r, time = r.ended || r.started) => [time, 1, r.agent, r.run];
 const abc = (x, y) => (x < y ? -1 : x > y ? 1 : 0);
 const orderOf = ([a, of, ...x], [b, to, ...y]) => b - a || of - to || (of === 1 ? abc(x[0], y[0]) || abc(x[1], y[1]) : y[0] - x[0]);
-const RESULTS = ["succeeded", "nothing to do", "reboot pending", "failed", "blocked", "lost", "deferred", "aborted", "refused", "incomplete", "stopped"];
+const RESULTS = ["succeeded", "nothing to do", "reboot pending", "failed", "blocked", "lost", "deferred", "aborted", "refused", "incomplete", "stopped", "unknown"];
 function placeOf(text) {
   const [, at, of, id] = /^(\d{1,18})(?:\.([012])\.(.+))?$/.exec(text) || [];
-  if (!(at > 0) || (of && (of === "1" ? !/^[^/]*\/.+$/.test(id) : !/^-?\d+$/.test(id)))) throw no(400, "before is what an earlier answer said as more, or a time in Unix milliseconds");
+  if (!at || at > 1e15 || (!of && !(at > 0)) || (of && (of === "1" ? !/^[^/]*\/.+$/.test(id) : !(/^\d+$/.test(id) && id > 0)))) throw no(400, "before is what an earlier answer said as more, or a time in Unix milliseconds");
   return !of ? [at - 1, -1] : [+at, +of, ...(of === "1" ? id.split("/") : [+id])];
 }
-// part is what comes after ?before= of things [place, what the answer has of it, whose], at most limit, and of one agent at most ofOne a day.
+// part is what comes after ?before= of things [place, what the answer has of it, whose], at most limit, and of one agent at most ofOne in 24 hours.
 function part(all, q, limit, ofOne) {
   const after = q.get("before") && placeOf(q.get("before")), L = all.filter(([p]) => !after || orderOf(after, p) < 0).sort(([x], [y]) => orderOf(x, y)), n = {}, some = [], left = {};
   let over = [];
   for (const x of L) {
     if (some.length === limit) break;
-    const day = `${x[2]} ${Math.floor(x[0][0] / DAY)}`;
+    const day = `${x[2]} ${Math.floor((L[0][0][0] - x[0][0]) / DAY)}`;
     if (x[2] && (n[day] = (n[day] || 0) + 1) > ofOne) {
       over.push(x);
       continue;
@@ -1281,9 +1281,12 @@ function part(all, q, limit, ofOne) {
 function endedAs(q) {
   const only = q.get("result")?.split(",");
   if (only?.some((r) => !RESULTS.includes(r))) throw no(400, `result is one or more of ${RESULTS.join(", ")}, with commas between them`);
-  return (x) => !only || only.includes(x.result);
+  return (x) => !only || only.includes(x.result) || (!!x.result && only.includes("unknown") && !RESULTS.includes(x.result));
 }
 function runsIn(runs, q, limit, ofOne, form) {
+  const n = q.get("number");
+  if (n && !/^[1-9]\d{0,18}(\.[1-9]\d{0,8})?$/.test(n)) throw no(400, "number is a run's, such as 55");
+  if (n) runs = runs.filter((r) => (r.run.slice(r.job.length + 1) + ".").startsWith(n + "."));
   const { list, ...more } = part(runs.filter(endedAs(q)).map((r) => [runPlace(r, r.started), r, r.agent]), q, limit, ofOne);
   return { runs: list.map(form), ...more };
 }
@@ -1400,9 +1403,7 @@ const ANSWERS = {
   "/groups": () => ({ groups: groups().map(({ name, members }) => ({ name, members, differ: differ(name) })) }),
   "/facts": () => ({ agents: Object.fromEntries([...AGENTS.values()].map((a) => [a.name, Object.fromEntries(Object.entries(a.facts).map(([job, f]) => [job, Object.fromEntries(Object.values(f).map(({ key, value }) => [key, value]))]))])) }),
   "/runs": (q) => {
-    const n = q.get("number");
-    if (n && !/^[1-9]\d{0,18}(\.[1-9]\d{0,8})?$/.test(n)) throw no(400, "number is a run's, such as 55");
-    return runsIn(n ? RUNS.filter((r) => (r.run.slice(r.job.length + 1) + ".").startsWith(n + ".")) : RUNS, q, 300, 150, (r) => ({ agent: r.agent, ...short(r) }));
+    return runsIn(RUNS, q, 300, 150, (r) => ({ agent: r.agent, ...short(r) }));
   },
   "/find": (q) => find(q.get("q") || ""),
   "/activity": activity,
@@ -1410,7 +1411,7 @@ const ANSWERS = {
   "/agents/{agent}/facts": (q, name) => ({ facts: Object.values(known(name).facts).flatMap(Object.values).sort((a, b) => (a.job + " " + a.key < b.job + " " + b.key ? -1 : 1)) }),
   "/agents/{agent}/runs": (q, name) => {
     const n = {}, job = q.get("job"), each = Number(q.get("each")), runs = known(name).runs.filter((r) => !job || r.job === job);
-    if (each && (q.has("before") || q.has("result"))) throw no(400, "each gives the latest runs of each job, so it goes with neither before nor result");
+    for (const x of ["before", "result", "number"]) if (each && q.has(x)) throw no(400, "each gives the latest runs of each job, so it doesn't go with " + x);
     return each ? { runs: latest(runs).filter((r) => (n[r.job] = (n[r.job] || 0) + 1) <= each).map(full) } : runsIn(runs, q, 200, Infinity, full);
   },
   "/agents/{agent}/runs/{run}/facts": (q, name, run) => ({ facts: Object.entries(knownRun(name, run).facts).sort().map(([key, f]) => ({ key, ...f })) }),
