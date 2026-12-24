@@ -2033,8 +2033,9 @@ $ sudo upkeep-server restore /var/backups/upkeep.db</code></pre>
       <li><b>Do the changes of the schedules again</b> that were made after the copy, as they are lost. The
         server's journal has them, if the machine still has it: <code>journalctl -u upkeep-server --since</code> the time of the copy,
         which <code>restore</code> says by the last run in it.</li>
+      <li><b><a href="#freezes">Freeze</a> the days again</b> that were frozen after the copy was made: <code>restore</code> names them, if it could read what was there.</li>
       <li><b>Look at each schedule, and resume it,</b> on the page or with <code>upkeepctl schedule resume NAME --reason TEXT</code>. Every one is
-        paused, also one whose pause had an end. <a href="#freezes">Freeze</a> the days again first that were frozen after the copy was made: <code>restore</code> names them, if it could read what was there. The reason of the pause says if a failure had blocked the schedule. A start that somebody had it skip is still skipped, but no run at a time of somebody's own is made: <code>restore</code> names both,
+        paused, also one whose pause had an end. Its reason says if a failure had blocked it. A start that somebody had it skip is still skipped, but no run at a time of somebody's own is made: <code>restore</code> names both,
         and says if somebody had undone the skip after the copy was made.</li>
     </ol>
     <p>What else happened after the copy was made is gone from the server, though the agents keep their runs for 30 days. A run that was
