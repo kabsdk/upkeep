@@ -1820,7 +1820,7 @@ test("days can be frozen, on which no schedule starts anything, until somebody r
   await pg.click("#m-ok");
   await note.nth(1).waitFor();
   assert.deepEqual((await note.allInnerTexts()).map((t) => t.replace(/\s+/g, " ")), ["Freeze from Thu 24 Dec to Sun 3 Jan: Christmas. Remove…", office + " Remove…"]);
-  assert.deepEqual([await next("lb-ldap"), await next("find-updates")], ["Thu 7 Jan 02:00", "today 06:00"]);
+  assert.deepEqual([await next("lb-ldap"), await next("find-updates")], ["Thu 7 Jan 02:00,\nafter a freeze", "today 06:00"]);
   await pg.locator("#x-up tr.off", { hasText: "lb-ldap" }).filter({ hasText: /Frozen\s+it starts nothing/ }).waitFor();
   const change = pg.locator("#x-hi li").first();
   assert.match(await change.innerText(), /visitor froze 2026-12-24 to 2027-01-03: Christmas\s+Christmas$/);
@@ -1829,7 +1829,7 @@ test("days can be frozen, on which no schedule starts anything, until somebody r
   // A schedule's own page, and its editor, which leaves the freezes as they are.
   await go(pg, "#/schedules/lb-ldap");
   assert.equal(await note.innerText(), "Freeze from Thu 24 Dec to Sun 3 Jan: Christmas. By itself it starts again Thu 7 Jan 02:00.");
-  assert.equal(await pg.locator("#x-hi li").count(), 1);
+  assert.deepEqual((await pg.locator("#x-hi li").allInnerTexts()).map((t) => /froze|added/.exec(t)?.[0]), ["froze", "froze", "added"]); // why it doesn't run is there too
   await go(pg, "#/schedules/lb-ldap/edit");
   await pg.locator("#e-pv li", { hasText: "Thu 7 Jan 02:00" }).waitFor();
   assert.match(await pg.locator("#e-pv li").first().innerText(), /^Thu 7 Jan 02:00/);
@@ -1844,7 +1844,8 @@ test("days can be frozen, on which no schedule starts anything, until somebody r
   // What somebody else froze meanwhile stays.
   await go(pg, "#/schedules");
   await pg.locator("#x-ban button").first().click();
-  assert.match(await pg.innerText("#dlg"), /^Remove the freeze\?\s+It is from Thu 24 Dec to Sun 3 Jan: Christmas\.\s+The schedules start again on these days\. No start that it has held back is made up\./);
+  assert.match(await pg.innerText("#dlg"), /^Remove the freeze\?\s+It is from Thu 24 Dec to Sun 3 Jan: Christmas\.\s+No start that it has held back is made up\./);
+  assert.equal(await says(pg, "again"), "The schedules start again on these days.");
   await pg.evaluate(() => api("/schedules").then((n) => send("PUT", "/schedules", { revision: n.revision, schedules: n.schedules, freezes: [...n.freezes, { from: "2027-02-01", to: "2027-02-01", reason: "an audit" }], reason: "an audit" })));
   await pg.fill("#m-reason", "we work after all");
   await pg.click("#m-ok");
@@ -1945,10 +1946,10 @@ test("whoever asks for a run hears of a freeze, and whoever freezes days hears o
   await press("Freeze…");
   await pg.fill("#m-from", "2026-12-23");
   await pg.fill("#m-to", "2026-12-24");
-  assert.match(await says(pg, "lb-ldap"), /^2 days\.\s+Schedule lb-ldap doesn't make the run on 2026-12-24 21:00, which visitor had asked for\.$/);
+  assert.match(await says(pg, "lb-ldap"), /^2 days\.\s[^]*\nSchedule lb-ldap doesn't make the run on 2026-12-24 21:00, which visitor had asked for\.\n/);
   await pg.keyboard.press("Escape");
   await frozen(pg, "2026-12-23", "2026-12-24", "stocktaking");
-  assert.match(await note.first().innerText(), /^Freeze from Wed 23 Dec to Thu 24 Dec: stocktaking\. No schedule starts anything by itself until it is over\./);
+  assert.match(await note.first().innerText(), /^Freeze from Wed 23 Dec to Thu 24 Dec: stocktaking\. No schedule starts anything by itself now\./);
   await go(pg, "#/schedules/lb-ldap");
   await note.filter({ hasText: "It doesn't run tomorrow 21:00, as that day was frozen after visitor asked for that: a try" }).waitFor();
   await note.filter({ hasText: "It skips its start" }).locator("button").click();
@@ -1956,7 +1957,7 @@ test("whoever asks for a run hears of a freeze, and whoever freezes days hears o
   await pg.keyboard.press("Escape");
   await go(pg, "#/schedules");
   await pg.locator("#x-ban button").first().click();
-  assert.equal((await says(pg, "after all")).trim(), "Schedule lb-ldap makes the run on 2026-12-24 21:00 after all, which visitor had asked for");
+  assert.equal((await says(pg, "after all")).trim().replace(/\s+/g, " "), "The schedules start again on these days. Schedule lb-ldap makes the run on 2026-12-24 21:00 after all, which visitor had asked for");
   await pg.keyboard.press("Escape");
   await go(pg, "#/schedules/lb-ldap");
   await pg.evaluate(() => send("POST", "/schedules/lb-ldap/run/undo", { reason: "a try", start: stateOf("lb-ldap").once.start }).then(() => look(cur)));
@@ -1973,6 +1974,102 @@ test("whoever asks for a run hears of a freeze, and whoever freezes days hears o
   await pg.keyboard.press("Escape");
   await pg.done();
 });
+test("in a freeze each page says so until it is over, and why nothing runs", async () => {
+  const pg = await open("#/schedules"), note = pg.locator("#x-ban .note"), text = async (l) => (await l.innerText()).replace(/\s+/g, " ");
+  const [apps, waits] = await pg.evaluate(() => [stateOf("apps").going, D.agents.filter((a) => (a.next || []).some((n) => n.schedule === "apps" && n.waits)).map((a) => host(a.name))]);
+  assert.ok(waits.length > 1);
+  await pg.evaluate(() => send("POST", "/schedules/apps/pause", { reason: "a try" }));
+  await pg.locator("#x-acts button", { hasText: "Freeze…" }).click();
+  assert.match(await pg.innerText("#m-body"), /A schedule's run that goes on when the freeze begins finishes on the agents where it has started, and skips those that wait\. Run now works all the same\.$/);
+  await pg.fill("#m-from", "2026-12-23");
+  await says(pg, "schedule apps");
+  const cut = /Run #(\d+) of schedule apps goes on now, and skips (.+)\./.exec(await pg.innerText("#m-says"));
+  assert.deepEqual([+cut[1], cut[2].split(/, | and /).sort()], [apps, waits.sort()]);
+  await pg.keyboard.press("Escape");
+  await frozen(pg, "2026-12-23", "2026-12-23", "Is this the day?");
+  assert.equal(await text(note.first()), "Freeze on Wed 23 Dec: Is this the day? No schedule starts anything by itself now. Remove…");
+  // Its next start is after the freeze, which holds none of them back.
+  await go(pg, "#/schedules/lb-ldap");
+  assert.equal(await text(note), "Freeze on Wed 23 Dec: Is this the day? By itself it starts again tomorrow 02:00.");
+  await go(pg, "#/groups/lb");
+  assert.match(await text(pg.locator(".now")), /next: patch, tomorrow 02:00, after a freeze/);
+  assert.match(await text(pg.locator(".now")), /lb-ldappatch, tomorrow 02:00, after a freeze/);
+  await pg.keyboard.press("/");
+  await pg.fill("#pal-q", "lb-ldap");
+  assert.match(await text(pg.locator("#pal-r a", { hasText: "lb-ldap" }).first()), /tomorrow 02:00, after a freeze$/);
+  await pg.keyboard.press("Escape");
+  await pg.evaluate(() => send("POST", "/schedules/lb-ldap/pause", { reason: "a try" }));
+  await go(pg, "#/schedules/lb-ldap");
+  await pg.locator("#x-acts button", { hasText: "Resume" }).click();
+  assert.equal(await pg.innerText("#m-body"), "Next run: tomorrow 02:00, after a freeze. No start before that is made up.");
+  await pg.keyboard.press("Escape");
+  // One that is there only since then has no more of the freezes than that.
+  await pg.evaluate(() => api("/schedules").then((n) => send("PUT", "/schedules", { revision: n.revision, freezes: n.freezes, reason: "new", schedules: [...n.schedules, { name: "new", job: "patch", targets: ["ci01.example.com"].map(() => D.agents.at(-1).name), window: "23:58-04:00" }] })));
+  await frozen(pg, "2026-12-24", "2026-12-24", "one more");
+  await go(pg, "#/schedules/new");
+  assert.deepEqual((await pg.locator("#x-hi li").allInnerTexts()).map((t) => /froze [\d-]+|added/.exec(t)[0]), ["froze 2026-12-24", "added"]);
+  await pg.done();
+});
+test("Coming up says when a freeze ends a run", async () => {
+  const pg = await open("#/schedules"), row = (name) => pg.locator("#x-up tr", { hasText: name }).first().innerText().then((t) => t.replace(/\s+/g, " "));
+  await pg.evaluate(() => api("/schedules").then((n) => send("PUT", "/schedules", { revision: n.revision, freezes: [...n.freezes, { from: "2026-12-24", to: "2026-12-24", reason: "x" }], reason: "x",
+    schedules: [...n.schedules, { name: "early", job: "patch", targets: ["group:lb"], window: "20:00-04:00" }, { name: "tight", job: "patch", targets: ["group:lb"], window: "23:58-04:00" }] })).then(() => look(cur)));
+  await pg.locator("#x-up tr", { hasText: "tight" }).first().waitFor();
+  assert.match(await row("early"), /^20:00 until tomorrow 00:00 early .*a freeze begins then: agents that still wait are skipped$/);
+  assert.match(await row("tight"), /^23:58 until tomorrow 00:00 tight .*May be too long it has taken up to .*, so the last agents may not get their turn before the freeze begins$/);
+  await pg.done();
+});
+test("whoever removes a freeze hears which of its days stay frozen", async () => {
+  const pg = await open("#/schedules"), remove = async (which) => {
+    await pg.locator("#x-ban .note", { hasText: which }).locator("button").click();
+    const said = (await says(pg, "days")).replace(/\s+/g, " ").trim();
+    await pg.keyboard.press("Escape");
+    return said;
+  };
+  await pg.evaluate(() => api("/schedules").then((n) => send("PUT", "/schedules", { revision: n.revision, schedules: n.schedules, freezes: [], reason: "x" })));
+  await frozen(pg, "2026-12-24", "2027-01-03", "Christmas");
+  await frozen(pg, "2026-12-24", "2027-01-10", "longer");
+  assert.equal(await remove("Christmas"), "Its days stay frozen, as another freeze has them too.");
+  assert.equal(await remove("longer"), "The schedules start again on these days, but not from Thu 24 Dec to Sun 3 Jan: another freeze has them too.");
+  await frozen(pg, "2027-01-10", "2027-01-12", "a fair");
+  assert.equal(await remove("longer"), "The schedules start again on these days, but not from Thu 24 Dec to Sun 3 Jan, nor on Sun 10 Jan: another freeze has them too.");
+  assert.equal(await remove("a fair"), "The schedules start again on these days, but not on Sun 10 Jan: another freeze has them too.");
+  await pg.done();
+});
+test("the page says that nothing was frozen if the server's clock is past those days", async () => {
+  const pg = await open("#/schedules"), over = "the freeze from 2026-12-24 to 2027-01-03 is over, as it is 2027-01-24 by the server's clock, so it is left out";
+  await pg.evaluate((over) => { const all = fetch; fetch = (path, o) => (o?.body?.includes("2026-12-24") && /\/schedules(\/check)?$/.test(path) ? Promise.resolve(new Response(JSON.stringify({ revision: 5, what: [], warnings: ["schedule x: y", over] }))) : all(path, o)); }, over);
+  await pg.locator("#x-acts button", { hasText: "Freeze…" }).click();
+  await pg.fill("#m-from", "2026-12-24");
+  await pg.fill("#m-to", "2027-01-03");
+  assert.equal(await says(pg, "over"), "T" + over.slice(1) + ".");
+  await pg.fill("#m-reason", "Christmas");
+  await pg.click("#m-ok");
+  await pg.waitForFunction(() => document.getElementById("m-err").textContent);
+  assert.deepEqual([await pg.innerText("#m-err"), await pg.innerText("#toast"), await pg.isVisible("#dlg")], ["Not done: " + over, "", true]);
+  await pg.done();
+});
+test("the days of a freeze are there again after signing in, and its dialogs do without the server's zone", async () => {
+  const pg = await open("#/schedules/lb-ldap");
+  await pg.evaluate(() => send("POST", "/schedules/lb-ldap/skip", { reason: "a try", start: stateOf("lb-ldap").next }));
+  await frozen(pg, "2026-12-23", "2026-12-24", "stocktaking");
+  await pg.evaluate("D.zone = 'CEST'"); // which no browser knows
+  await go(pg, "#/schedules/lb-ldap");
+  await pg.evaluate("D.zone = 'CEST'; asks('sunskip', 'lb-ldap')");
+  assert.match(await pg.innerText("#m-body"), /It starts then after all, unless that day is frozen\.$/);
+  await pg.evaluate("asks('run', D.agents[0].name, 'patch')");
+  assert.match(await pg.innerText("#m-body"), /There is a freeze from Wed 23 Dec to Thu 24 Dec, CEST: stocktaking\. This runs all the same/);
+  await pg.keyboard.press("Escape");
+  await go(pg, "#/schedules");
+  await pg.locator("#x-acts button", { hasText: "Freeze…" }).click();
+  for (const [id, v] of [["#m-from", "2026-12-30"], ["#m-to", "2026-12-31"], ["#m-reason", "a move"]]) await pg.fill(id, v);
+  await pg.evaluate("signIn(true)");
+  await pg.goto(at + "#/schedules");
+  await pg.reload();
+  await pg.locator("#dlg[open]").waitFor();
+  assert.deepEqual(await pg.evaluate(() => ["m-from", "m-to", "m-reason"].map((id) => $(id).value)), ["2026-12-30", "2026-12-31", "a move"]);
+  await pg.done();
+});
 test("the days of a freeze are the server's, also abroad, and are still there after the second factor", async () => {
   const pg = await open("#/schedules", { zone: "Asia/Tokyo" }), days = () => pg.evaluate(() => ["m-from", "m-to", "m-reason"].map((id) => $(id).value));
   assert.match(await pg.locator("#x-ban .note").first().innerText(), /^Freeze from Tue 12 Jan to Thu 14 Jan, Asia\/Tokyo: the office moves\./);
@@ -1984,9 +2081,9 @@ test("the days of a freeze are the server's, also abroad, and are still there af
   await pg.evaluate(() => { globalThis.L = []; globalThis.real = fetch; fetch = (url, how) => (url.endsWith("/schedules/check") ? new Promise((yes) => L.push((v) => yes(new Response(JSON.stringify(v))))) : real(url, how)); });
   await pg.fill("#m-from", "2026-12-30");
   await pg.fill("#m-to", "2026-12-31");
-  await pg.evaluate(() => L[1]({ what: ["froze"] }));
+  await pg.evaluate(() => L[1]({ what: ["froze"], warnings: [] }));
   assert.equal(await says(pg, "2 days"), "By the server's clock, Asia/Tokyo. 2 days.");
-  await pg.evaluate(() => { L[0]({ what: ["froze", "changed late: is late"] }); return new Promise((go) => { const c = new MessageChannel(); let n = 0; c.port1.onmessage = () => (++n < 20 ? c.port2.postMessage(0) : go()); c.port2.postMessage(0); }); });
+  await pg.evaluate(() => { L[0]({ what: ["froze", "changed late: is late"], warnings: [] }); return new Promise((go) => { const c = new MessageChannel(); let n = 0; c.port1.onmessage = () => (++n < 20 ? c.port2.postMessage(0) : go()); c.port2.postMessage(0); }); });
   assert.equal(await pg.innerText("#m-says"), "By the server's clock, Asia/Tokyo. 2 days.");
   await pg.evaluate("fetch = real");
   await pg.fill("#m-reason", "a move");

@@ -82,12 +82,20 @@ func (c *client) schedules(stdout io.Writer) error {
 			if o := st.Once; o != nil {
 				once := fmt.Sprintf("runs once on %s, for %s: %s", on(o.Start), o.By, o.Reason)
 				if st.OnceOff != "" {
-					once = fmt.Sprintf("doesn't make the run on %s that %s asked for, as it was %s after that", on(o.Start), o.By, st.OnceOff)
+					what := "it"
+					if st.OnceOff == "frozen" {
+						what = "that day"
+					}
+					once = fmt.Sprintf("doesn't make the run on %s that %s asked for, as %s was %s after that", on(o.Start), o.By, what, st.OnceOff)
 				}
 				now = append(now, once)
 			}
 			if st.Next != 0 && (st.Paused == nil || st.Paused.Until != 0) && st.Blocked == nil {
-				now = append(now, "next "+on(st.Next))
+				next := "next " + on(st.Next)
+				if st.Frozen != nil {
+					next += ", after a freeze"
+				}
+				now = append(now, next)
 			}
 		}
 		fmt.Fprintf(stdout, "%-20s %-14s %-10s %-16s %s\n", sc.Name, sc.Job, days, when, strings.Join(now, "; "))
@@ -189,7 +197,7 @@ func (c *client) checkSchedules(file string, stdout io.Writer) error {
 			"upkeepctl schedules get", file, *doc.Revision, is.Revision)
 	}
 	resp, err := c.do(http.MethodPost, "/api/v1/schedules/check", doc.body(map[string]any{}))
-	if err := olderFor("freezes", err); err != nil {
+	if err := olderFor("freezes", "freezes", err); err != nil {
 		return err
 	}
 	defer resp.Body.Close()
@@ -220,7 +228,7 @@ func (c *client) putSchedules(file, why string, stdout io.Writer) error {
 		return err
 	}
 	resp, err := c.do(http.MethodPut, "/api/v1/schedules", doc.body(map[string]any{"revision": *doc.Revision, "reason": why}))
-	if err := olderFor("freezes", err); err != nil {
+	if err := olderFor("freezes", "freezes", err); err != nil {
 		return err
 	}
 	defer resp.Body.Close()
@@ -406,8 +414,13 @@ func (c *client) coming(stdout io.Writer) error {
 		default:
 			fmt.Fprintf(stdout, "  starts nothing: the schedule is %s\n", s.Off)
 		}
+		ends := "its window closes"
+		if s.Freeze {
+			ends = "a freeze begins"
+			fmt.Fprintf(stdout, "  a freeze begins %s: agents that wait then are skipped\n", at(s.Until))
+		}
 		if s.Late {
-			fmt.Fprintf(stdout, "  it has taken up to %s, so the last agents may not get their turn before its window closes, %s\n", (time.Duration(s.Most) * time.Millisecond).Round(time.Second), at(s.Until))
+			fmt.Fprintf(stdout, "  it has taken up to %s, so the last agents may not get their turn before %s, %s\n", (time.Duration(s.Most) * time.Millisecond).Round(time.Second), ends, at(s.Until))
 		}
 		for _, o := range s.Overlaps {
 			switch {
@@ -443,9 +456,16 @@ func (c *client) coming(stdout io.Writer) error {
 	return nil
 }
 
-// olderFor says that the server is older than this upkeepctl if it doesn't know a flag's field, or a path.
-func olderFor(what string, err error) error {
-	if err != nil && (err.Error() == "404 "+http.StatusText(http.StatusNotFound) || strings.Contains(err.Error(), "json: unknown field")) {
+// inFreeze says to whoever started something that there is a freeze.
+func inFreeze(f *server.Freeze, stdout io.Writer) {
+	if f != nil {
+		fmt.Fprintf(stdout, "it is in a freeze %s, %s: that holds back only what the schedules start by themselves\n", f, f.Reason)
+	}
+}
+
+// olderFor says that the server is older than this upkeepctl if it doesn't know a field that this one sends, or a path.
+func olderFor(what, field string, err error) error {
+	if err != nil && (err.Error() == "404 "+http.StatusText(http.StatusNotFound) || strings.Contains(err.Error(), fmt.Sprintf("json: unknown field %q", field))) {
 		return fmt.Errorf("the Upkeep server is older than this upkeepctl and doesn't know %s: update the server", what)
 	}
 	return err
@@ -485,7 +505,7 @@ func (c *client) schedRun(name, at, why string, undo bool, stdout io.Writer) err
 		}
 		fmt.Fprintf(stdout, "schedule %s doesn't make the run on %s any more that %s had asked for\n", name, on(st.Once.Start), st.Once.By)
 	case at != "":
-		if err := olderFor("--at", c.postWith(path, why, map[string]any{"at": at}, &r)); err != nil {
+		if err := olderFor("--at", "at", c.postWith(path, why, map[string]any{"at": at}, &r)); err != nil {
 			return err
 		}
 		fmt.Fprintf(stdout, "schedule %s starts once at %s, by the server's clock, whatever its days and window are; --undo takes that back\n", name, at)
@@ -495,9 +515,7 @@ func (c *client) schedRun(name, at, why string, undo bool, stdout io.Writer) err
 		}
 		fmt.Fprintf(stdout, "schedule %s #%d started; upkeepctl schedule runs %s shows it\n", name, r.Run, name)
 	}
-	if f := r.Frozen; f != nil {
-		fmt.Fprintf(stdout, "it is in a freeze %s, %s: that holds back only what the schedules start by themselves\n", f, f.Reason)
-	}
+	inFreeze(r.Frozen, stdout)
 	return nil
 }
 
@@ -515,7 +533,7 @@ func (c *client) schedSkip(name, why string, undo bool, stdout io.Writer) error 
 		}
 		path, start = path+"/undo", st.Skipped.Start
 	}
-	if err := olderFor("schedule skip", c.postWith(path, why, map[string]any{"start": start}, nil)); err != nil {
+	if err := olderFor("schedule skip", "", c.postWith(path, why, map[string]any{"start": start}, nil)); err != nil {
 		return err
 	}
 	if undo {
@@ -551,7 +569,7 @@ func (c *client) schedPause(name, until, why string, stdout io.Writer) error {
 		fmt.Fprintf(stdout, "paused schedule %s; a run that goes on finishes%s\n", name, not)
 		return nil
 	}
-	if err := olderFor("--until", c.postWith(path, why, map[string]any{"until": until}, nil)); err != nil {
+	if err := olderFor("--until", "until", c.postWith(path, why, map[string]any{"until": until}, nil)); err != nil {
 		return err
 	}
 	then := ""

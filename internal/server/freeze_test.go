@@ -413,7 +413,7 @@ func TestCheckFreezes(t *testing.T) {
 		t.Errorf("without one it may be left out: %v, %v", out, problems)
 	}
 	out, over, _ := checkFreezes([]Freeze{{"2026-12-20", "2026-12-22", "x"}, good}, nil, now, time.UTC)
-	if !slices.Equal(out, []Freeze{good}) || !slices.Equal(over, []string{"the freeze from 2026-12-20 to 2026-12-22 is over, so it is left out"}) {
+	if !slices.Equal(out, []Freeze{good}) || !slices.Equal(over, []string{"the freeze from 2026-12-20 to 2026-12-22 is over, as it is 2026-12-23 by the server's clock, so it is left out"}) {
 		t.Errorf("%+v, %q", out, over)
 	}
 }
@@ -533,11 +533,14 @@ func TestFreezesOnTheAPI(t *testing.T) {
 		rev = answerOf[SchedulesAnswer](pp, "/schedules").Revision
 	}
 	const three = `,"freezes":[{"from":"2027-01-10","to":"2027-01-14","reason":"past"},{"from":"2027-01-15","to":"2027-01-16","reason":"the move"},{"from":"2027-01-30","to":"2027-01-31","reason":"later"}]`
-	ask("POST", "/schedules/check", "{"+scs+three+"}", 200, `"froze 2027-01-15 to 2027-01-16: the move"`, `"the freeze from 2027-01-10 to 2027-01-14 is over, so it is left out"`)
-	put(three, 200, `"froze 2027-01-30 to 2027-01-31: later"`, `"the freeze from 2027-01-10 to 2027-01-14 is over, so it is left out"`)
+	ask("POST", "/schedules/check", "{"+scs+three+"}", 200, `"froze 2027-01-15 to 2027-01-16: the move"`, `"the freeze from 2027-01-10 to 2027-01-14 is over, as it is 2027-01-15 by the server's clock, so it is left out"`)
+	put(three, 200, `"froze 2027-01-30 to 2027-01-31: later"`, `"the freeze from 2027-01-10 to 2027-01-14 is over, as it is 2027-01-15 by the server's clock, so it is left out"`)
 	got := answerOf[SchedulesAnswer](pp, "/schedules")
 	if want := []Freeze{{"2027-01-15", "2027-01-16", "the move"}, {"2027-01-30", "2027-01-31", "later"}}; !reflect.DeepEqual(got.Freezes, want) {
 		t.Errorf("%+v", got.Freezes)
+	}
+	if got.Frozen == nil || got.Frozen.Reason != "the move" {
+		t.Errorf("there is a freeze now: %+v", got.Frozen)
 	}
 	if st := got.Status[0]; st.Frozen == nil || st.Frozen.Reason != "the move" || st.Next != clockOn(t, "2027-01-17 02:00") {
 		t.Errorf("%+v, %+v", st.Frozen, st)
@@ -576,8 +579,260 @@ func TestFreezesOnTheAPI(t *testing.T) {
 	ask("POST", "/schedules/m/run", `{"reason":"x","at":"2027-01-16 23:00"}`, http.StatusAccepted, `"frozen":{"from":"2027-01-15",`)
 	ask("POST", "/schedules/n/run", `{"reason":"x","at":"2027-01-17 00:00"}`, http.StatusAccepted, fmt.Sprintf(`{"start":%d}`, clockOn(t, "2027-01-17 00:00")))
 	put(`,"freezes":[]`, 200, "unfroze 2027-01-15 to 2027-01-16: the move")
+	if got := answerOf[SchedulesAnswer](pp, "/schedules"); got.Frozen != nil {
+		t.Errorf("%+v", got.Frozen)
+	}
 	if n := answerOf[NowAnswer](pp, "/schedules/n/now"); n.Frozen != nil {
 		t.Errorf("%+v", n.Frozen)
 	}
 	put(``, 200, `"what":[]`)
+}
+
+// Whoever looks at a schedule in a freeze sees it until the last moment, also when none of its starts is left in that. Then Activity has the end,
+// once, whatever the server does in between, and with the name of whoever froze the days.
+func TestFreezeUntilItsEnd(t *testing.T) {
+	for _, down := range []string{"no", "at its end", "after it"} {
+		t.Run("down: "+down, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newSched(t, newFleet(), NewMemoryStore())
+				w.put("kabs", Schedule{Name: "n", Job: "backup", Targets: []string{"c.example.com"}, At: "02:00", Days: []string{"thu"}})
+				w.freeze(Freeze{"2000-01-06", "2000-01-08", "the move"}, Freeze{"2000-01-20", "2000-01-20", "later"})
+				frozen := func(want string) {
+					t.Helper()
+					st, n := w.is("n", 0, "2000-01-13 02:00"), w.s.nextRuns()["c.example.com"]
+					if st.Frozen == nil && want != "" || st.Frozen != nil && st.Frozen.Reason != want || len(n) != 1 || n[0].Frozen != (want != "") {
+						t.Errorf("%s: %+v, %+v", w.s.when(w.s.now().UnixMilli()), st.Frozen, n)
+					}
+				}
+				w.is("n", 0, "2000-01-13 02:00")
+				w.sleepTo("2000-01-06 01:00")
+				frozen("the move")
+				w.sleepTo("2000-01-06 02:01")
+				frozen("the move")
+				ends := func() (all []Entry) {
+					got, err := w.st.Entries(t.Context(), EntryQuery{Limit: 100})
+					for _, e := range got {
+						if strings.HasPrefix(e.Text, "had frozen") {
+							e.id = 0
+							all = append(all, e)
+						}
+					}
+					if err != nil {
+						t.Error(err)
+					}
+					return all
+				}
+				w.sleepTo("2000-01-08 23:59")
+				frozen("the move")
+				if L := ends(); len(L) != 0 {
+					t.Errorf("%+v", L)
+				}
+				if down == "at its end" {
+					w.stop()
+					w.sleepTo("2000-01-09 01:00")
+					*w = *newSched(t, w.f, w.st)
+				}
+				w.sleepTo("2000-01-09 01:01")
+				frozen("")
+				if down == "after it" {
+					w.restart()
+				}
+				w.sleepTo("2000-01-09 02:00")
+				want := Entry{At: clockOn(t, "2000-01-09 00:00"), Kind: "person", By: "ann", Text: "had frozen 2000-01-06 to 2000-01-08, until now", Reason: "the move"}
+				if L := ends(); len(L) != 1 || L[0] != want {
+					t.Errorf("%+v", L)
+				}
+			})
+		})
+	}
+}
+
+// A clock that is ahead for a moment ends a freeze in Activity too soon, and the log says that it holds again.
+func TestFreezeHoldsAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var skew atomic.Int64
+		w := newClockSched(t, newFleet(), NewMemoryStore(), time.Now().UTC(), &skew)
+		w.put("kabs", backupIn("02:00-04:00"))
+		w.freeze(Freeze{"2000-01-01", "2000-01-05", "x"})
+		for range 2 {
+			skew.Store(int64(20 * 24 * time.Hour))
+			time.Sleep(time.Minute)
+			skew.Store(0)
+			time.Sleep(time.Minute)
+		}
+		w.sleepTo("2000-01-06 01:00")
+		all, err := w.st.Entries(t.Context(), EntryQuery{Limit: 100})
+		if n := strings.Count(fmt.Sprint(all), "had frozen"); n != 1 || err != nil {
+			t.Errorf("%d times in %+v, %v", n, all, err)
+		}
+	})
+}
+
+// A freeze that has the same days as one that goes keeps them, which whoever removes that has to hear.
+func TestFreezeKept(t *testing.T) {
+	is := func(from, to string) Freeze { return Freeze{"2026-12-" + from, "2026-12-" + to, "x"} }
+	for _, x := range []struct {
+		old, now []Freeze
+		want     string
+	}{
+		{[]Freeze{is("10", "20")}, nil, ""},
+		{[]Freeze{is("10", "20")}, []Freeze{is("21", "25"), is("01", "09")}, ""},
+		{[]Freeze{is("10", "20"), is("20", "25")}, []Freeze{is("10", "20"), is("20", "25")}, ""},
+		{[]Freeze{is("10", "20")}, []Freeze{is("05", "25")}, "10 to 20"},
+		{[]Freeze{is("10", "20")}, []Freeze{is("20", "25")}, "20"},
+		{[]Freeze{is("10", "20"), is("08", "12")}, []Freeze{is("08", "12")}, "10 to 12"},
+		{[]Freeze{is("10", "20")}, []Freeze{is("14", "25"), is("10", "13")}, "10 to 20"},
+		{[]Freeze{is("10", "20")}, []Freeze{is("10", "16"), is("12", "13"), is("18", "19")}, "10 to 16, 18 to 19"},
+		{[]Freeze{is("10", "20"), is("10", "15")}, []Freeze{is("14", "30")}, "14 to 20"},
+	} {
+		var got []string
+		for _, d := range kept(x.old, x.now) {
+			got = append(got, strings.ReplaceAll(d.days(), "2026-12-", ""))
+		}
+		if s := strings.Join(got, ", "); s != x.want {
+			t.Errorf("%v, then %v: %q, not %q", x.old, x.now, s, x.want)
+		}
+	}
+	what := freezeChanges([]Freeze{is("10", "20")}, []Freeze{is("18", "25")})
+	if !slices.Equal(what, []string{"froze 2026-12-18 to 2026-12-25: x", "unfroze 2026-12-10 to 2026-12-20: x", "kept 2026-12-18 to 2026-12-20 frozen, as another freeze has these days"}) {
+		t.Errorf("%q", what)
+	}
+}
+
+// Whoever freezes today hears which runs that cuts short, and who doesn't get their turn in them.
+func TestFreezeSaysWhatItCuts(t *testing.T) {
+	for _, x := range []struct {
+		name, by string
+		freeze   Freeze
+		want     string
+	}{
+		{"today", "", Freeze{"2000-01-01", "2000-01-02", "x"}, "changed n: its run #1 skips a.example.com and b.example.com, because of the freeze"},
+		{"tomorrow", "", Freeze{"2000-01-02", "2000-01-02", "x"}, ""},
+		{"by a person", "ann", Freeze{"2000-01-01", "2000-01-02", "x"}, ""},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newSched(t, newFleet(), NewMemoryStore())
+				w.put("kabs", Schedule{Name: "n", Job: "backup", Targets: []string{"c.example.com", "a.example.com", "b.example.com"}, Window: "01:00-05:00"})
+				if x.by != "" {
+					if _, err := w.s.runNow("n", x.by, "now"); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					w.sleepTo("2000-01-01 01:00")
+				}
+				w.expect("n", 1, "c running, a waiting, b waiting")
+				want := []string{"froze " + x.freeze.days() + ": x"}
+				if x.want != "" {
+					want = append(want, x.want)
+				}
+				doc, _ := w.s.status()
+				if got := w.s.try(doc.Schedules, []Freeze{x.freeze}, "").What; !slices.Equal(got, want) {
+					t.Errorf("before: %q", got)
+				}
+				if got := w.freeze(x.freeze); !slices.Equal(got, want) {
+					t.Errorf("done: %q", got)
+				}
+				if got := w.freeze(x.freeze, Freeze{"2000-01-01", "2000-01-09", "y"}); x.name == "today" && len(got) != 1 { // there is a freeze already
+					t.Errorf("another one: %q", got)
+				}
+			})
+		})
+	}
+}
+
+func TestSomeOf(t *testing.T) {
+	for want, L := range map[string][]string{"": nil, "a": {"a"}, "a and b": {"a", "b"}, "a, b, c, d and e": {"a", "b", "c", "d", "e"}, "a, b, c, d and 2 more": {"a", "b", "c", "d", "e", "f"}} {
+		if got := someOf(L); got != want {
+			t.Errorf("%q, not %q", got, want)
+		}
+	}
+}
+
+// Coming up says when a freeze ends a run before its window would, and whether its last agents get their turn before that.
+func TestComingBeforeAFreeze(t *testing.T) {
+	names := []string{"a.example.com", "b.example.com"}
+	pp := aheadOf(t, time.Date(2027, 1, 15, 1, 40, 0, 0, time.UTC), 60, names...)
+	fri := []string{"fri"}
+	pp.scheduled(Schedule{Name: "over", Job: "patch", Targets: names[:1], Window: "22:00-02:00", Days: fri}, Schedule{Name: "till", Job: "patch", Targets: names, Window: "22:01-00:00", Days: fri},
+		Schedule{Name: "tight", Job: "patch", Targets: names, Window: "23:02-02:00", Days: fri}, Schedule{Name: "at", Job: "patch", Targets: names, At: "22:59", Days: fri}, Schedule{Name: "late", Job: "patch", Targets: names, At: "23:03", Days: fri})
+	pp.srv.sched.mu.Lock()
+	pp.srv.sched.hold(Document{Schedules: pp.srv.sched.doc.Schedules, Freezes: []Freeze{{"2027-01-16", "2027-01-20", "the move"}, {"2027-01-21", "2027-01-21", "y"}}})
+	pp.srv.sched.mu.Unlock()
+	var got []string
+	for _, c := range answerOf[ComingAnswer](pp, "/schedules/coming").Starts {
+		s := c.Schedule
+		if c.Until != 0 {
+			s += " until " + time.UnixMilli(c.Until).UTC().Format("15:04")
+		}
+		if c.Freeze {
+			s += " by the freeze"
+		}
+		if c.Late {
+			s += fmt.Sprintf(", late by %dm", c.Most/60_000)
+		}
+		got = append(got, s)
+	}
+	if want := []string{"over until 00:00 by the freeze", "till until 00:00", "at", "tight until 00:00 by the freeze, late by 120m", "late until 00:00 by the freeze, late by 120m"}; !slices.Equal(got, want) {
+		t.Errorf("%q", got)
+	}
+}
+
+// What a restore can't read of the freezes, it says, and which one the copy brings back.
+func TestRestoreSaysWhichFreezesItCantRead(t *testing.T) {
+	day := func(n int) string { return time.Now().AddDate(0, 0, n).Format(time.DateOnly) }
+	ours, theirs := Freeze{day(7), day(9), "the move"}, Freeze{day(3), day(5), "removed since"}
+	unread, lacks, back := "Which days were frozen in the database that was here can't be read", "The database that was here had a freeze "+ours.String(), "The copy has a freeze "+theirs.String()+" (removed since), and the database that was here hadn't: remove it"
+	for _, x := range []struct {
+		name, sql string
+		want, not []string
+	}{
+		{"as it was", ``, []string{lacks, back}, []string{unread}},
+		{"no freeze", `UPDATE schedule_changes SET doc = '[]' WHERE revision = 2`, []string{back}, []string{unread, lacks}},
+		{"an empty document", `UPDATE schedule_changes SET doc = '' WHERE revision = 2`, []string{unread}, []string{back, lacks}},
+		{"a broken list", `UPDATE schedule_changes SET doc = '[{' WHERE revision = 2`, []string{unread}, []string{back}},
+		{"another form", `UPDATE schedule_changes SET doc = '{"schedules":[],"freezes":[],"more":1}' WHERE revision = 2`, []string{unread}, []string{back}},
+		{"a day with a time", `UPDATE schedule_changes SET doc = replace(doc, '"to":"` + day(5) + `', '"to":"` + day(5) + ` 12:00') WHERE revision = 2`, []string{unread, "one of them: to is ", ", or not of all.", lacks}, []string{back}},
+		{"no such revision", `UPDATE schedule_changes SET doc = x'00' WHERE revision = 2`, []string{unread}, []string{back}},
+		{"another table", `ALTER TABLE schedule_changes RENAME COLUMN revision TO n`, []string{unread}, []string{back}},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			dir := t.TempDir()
+			st, err := OpenStore(filepath.Join(dir, DBFile))
+			if err != nil {
+				t.Fatal(err)
+			}
+			doc := Document{Revision: 1, Schedules: []Schedule{backupIn("02:00-03:00")}, Freezes: []Freeze{theirs}}
+			if err := st.SaveDocument(doc, Change{Revision: 1}, nil); err != nil {
+				t.Fatal(err)
+			}
+			copied := copyMade(t, dir)
+			doc.Revision, doc.Freezes = 2, []Freeze{ours}
+			if x.name == "a day with a time" {
+				doc.Freezes = []Freeze{theirs, ours}
+			}
+			if err := st.SaveDocument(doc, Change{Revision: 2}, nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := st.db.Exec(x.sql); err != nil {
+				t.Fatal(err)
+			}
+			st.Close()
+			did, err := Restore(dir, bytes.NewReader(copied))
+			if err != nil {
+				t.Fatal(err)
+			}
+			said := strings.Join(did.Said, "\n")
+			for _, want := range x.want {
+				if !strings.Contains(said, want) {
+					t.Errorf("not %q in %s", want, said)
+				}
+			}
+			for _, not := range x.not {
+				if strings.Contains(said, not) {
+					t.Errorf("%q in %s", not, said)
+				}
+			}
+		})
+	}
 }

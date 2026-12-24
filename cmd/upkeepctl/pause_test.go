@@ -30,7 +30,11 @@ func TestPauseSkipAndRunAt(t *testing.T) {
 			return
 		case older:
 			w.WriteHeader(http.StatusBadRequest)
-			io.WriteString(w, `{"error":"the body isn't {\"reason\": \"...\"}: json: unknown field \"until\""}`)
+			field := "until"
+			if strings.Contains(string(b), `"at":`) {
+				field = "at"
+			}
+			fmt.Fprintf(w, `{"error":"the body isn't {\"reason\": \"...\"}: json: unknown field \"%s\""}`, field)
 			return
 		}
 		asked = append(asked, strings.TrimPrefix(r.URL.Path, "/api/v1/")+" "+string(b))
@@ -83,6 +87,8 @@ func TestPauseSkipAndRunAt(t *testing.T) {
 		{"schedules", next + "," + skipped + "," + once, 0, "", "Sat 2000-01-01 03:00 skipped, by ann: a release; runs once on Sun 2000-01-02 00:00, for bob: new disks; next Sat 2000-01-01 03:00\n"},
 		{"schedules", next + `,"paused":{"at":1,"by":"ann","reason":"a release","until":946713600000}`, 0, "", "paused by ann until Sat 2000-01-01 09:00: a release; next Sat 2000-01-01 03:00\n"},
 		{"schedules", once + `,"once_off":"blocked"`, 0, "", "doesn't make the run on Sun 2000-01-02 00:00 that bob asked for, as it was blocked after that\n"},
+		{"schedules", once + `,"once_off":"frozen"`, 0, "", "doesn't make the run on Sun 2000-01-02 00:00 that bob asked for, as that day was frozen after that\n"},
+		{"schedules", next + `,"frozen":{"from":"1999-12-31","to":"1999-12-31","reason":"x"}`, 0, "", "next Sat 2000-01-01 03:00, after a freeze\n"},
 		{"schedules", next + `,"missed":{"start":946767600000,"why":"its run #4 still went on","by":"bob"}`, 0, "", "didn't make the run on Sun 2000-01-02 00:00 that bob had asked for: its run #4 still went on; next"},
 		{"schedules", next + `,"missed":{"start":946767600000,"why":"it is blocked"}`, 0, "", "didn't start at Sun 2000-01-02 00:00: it is blocked; next"},
 		{"schedules", next + `,"paused":{"at":1,"by":"ann","reason":"a release"}`, 0, "", "paused by ann: a release\n"},
@@ -150,12 +156,15 @@ func TestFreezes(t *testing.T) {
 		case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/now"):
 			io.WriteString(w, `{"time_zone":"UTC","job":"patch","at_once":1,"agents":[],"frozen":{"from":"2026-12-23","to":"2027-01-03","reason":"Christmas"}}`)
 		case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/coming"):
-			io.WriteString(w, `{"time_zone":"UTC","days":7,"starts":[{"schedule":"n","job":"patch","at":946692000000,"agents":2,"off":"frozen"}]}`)
+			io.WriteString(w, `{"time_zone":"UTC","days":7,"starts":[{"schedule":"n","job":"patch","at":946692000000,"agents":2,"off":"frozen"},
+				{"schedule":"m","job":"patch","at":946692000000,"agents":2,"until":946695600000,"freeze":true},{"schedule":"l","job":"patch","at":946692000000,"agents":2,"until":946695600000,"freeze":true,"late":true,"most":60000}]}`)
 		case r.Method == "GET":
 			fmt.Fprintf(w, `{"revision":3,"time_zone":"UTC","schedules":[]%s,"status":[],"warnings":[]}`, freezes)
 		case refuse != "":
 			w.WriteHeader(http.StatusBadRequest)
 			io.WriteString(w, refuse)
+		case strings.HasSuffix(r.URL.Path, "/jobs/patch/run"):
+			io.WriteString(w, `{"run":"patch-5","frozen":{"from":"2026-12-24","to":"2026-12-24","reason":"the move"}}`)
 		default:
 			sent = string(b)
 			io.WriteString(w, `{"run":5,"revision":4,"what":["x"],"frozen":{"from":"2026-12-24","to":"2026-12-24","reason":"the move"}}`)
@@ -200,10 +209,16 @@ func TestFreezes(t *testing.T) {
 	do(0, "revision 3, times in UTC\na freeze from 2026-12-23 to 2027-01-03, on which no schedule starts anything by itself: Christmas\n", "schedules")
 	do(0, "there is a freeze from 2026-12-23 to 2027-01-03 (Christmas): a run that a person starts runs all the same\n", "schedule", "now", "n")
 	do(0, "  starts nothing: it is in a freeze\n", "schedules", "coming")
+	do(0, "  a freeze begins Sat 2000-01-01 03:00: agents that wait then are skipped\nSat 2000-01-01 02:00  l ", "schedules", "coming")
+	do(0, "  it has taken up to 1m0s, so the last agents may not get their turn before a freeze begins, Sat 2000-01-01 03:00\n", "schedules", "coming")
+	do(0, "a.example.com started patch-5\nit is in a freeze on 2026-12-24, the move: that holds back only", "run", "a.example.com", "patch", "--detach", "--reason", "x")
 	do(0, "schedule n #5 started; upkeepctl schedule runs n shows it\nit is in a freeze on 2026-12-24, the move: that holds back only what the schedules start by themselves\n",
 		"schedule", "run", "n", "--reason", "x")
 	do(0, "it is in a freeze on 2026-12-24, the move", "schedule", "run", "n", "--at", "2026-12-24 12:00", "--reason", "x")
 	refuse = `{"error":"the body isn't {...}: json: unknown field \"freezes\""}`
 	do(1, "the Upkeep server is older than this upkeepctl and doesn't know freezes: update the server", "schedules", "put", file, "--reason", "y")
 	do(1, "the Upkeep server is older than this upkeepctl and doesn't know freezes: update the server", "schedules", "check", file)
+	refuse = `{"error":"the body isn't {...}: json: unknown field \"windw\""}` // a mistake in the file, which only the server's own words name
+	do(1, `json: unknown field "windw"`, "schedules", "put", file, "--reason", "y")
+	do(1, `json: unknown field "windw"`, "schedules", "check", file)
 }

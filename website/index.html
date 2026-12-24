@@ -199,6 +199,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <tr><td>Fact</td><td>A <code>key=value</code> a script reports, such as <code>updates.pending=12</code>. Shown, never acted on.</td></tr>
       <tr><td>Schedule</td><td>A job, a list of groups and agents, the days, an exact time or a time window, and how many run at once. Its runs have numbers of their own: <code>schedule apps #10</code>.</td></tr>
       <tr><td>Blocked</td><td>A run failed in a step that needs the lease, so the machine may be down or half changed. The agent takes no more jobs that need the lease until root on the machine clears it. A schedule can be <a href="#states">blocked too</a>.</td></tr>
+      <tr><td>Freeze</td><td>Whole days on which no schedule starts anything by itself, such as <a href="#pause-until">over Christmas</a>.</td></tr>
       <tr><td>Quarantine</td><td>The server refuses the agent, until an admin ends that. For a machine that <a href="#machine-broken-into">somebody may have broken into</a>.</td></tr>
       <tr><td>CRL</td><td>The CA's list of the certificates that it has revoked. Every machine has a copy.</td></tr>
       <tr><td>Ports</td><td>The server has two: the agent port, 8443, for agents alone, and the people port, 443, for the page, the API and <code>upkeepctl</code>, once <code>server.yaml</code> has <code>people</code>. <a href="#metrics">Metrics</a> can have one on each machine.</td></tr>
@@ -1452,7 +1453,7 @@ lease #4 the lease is over, and another member can have it</code></pre>
       members check on each other, and when each took the lease. If the members' configs differ, both pages say so, and the group's page says who says what.</p>
     <p><b><a href="demo/#/schedules">Schedules</a></b> has how each schedule ended last and when it is next, what is <em>Coming up</em>, and who changed what.
       <a href="demo/#/schedules/lb-ldap">A schedule's page</a> has how its last runs went on each agent, and each leads to the agent's run, or to why it had none. The number above them opens <a href="demo/#/schedules/apps/runs/11">that night</a>: who had which turn, how long each step took, and a log of it all. While it goes on, you can stop it
-      there. <em>Run now…</em> says first on which agents it would run, and why not on the others. <a href="#pause-until">Pauses and single starts</a> are below.</p>
+      there. <em>Run now…</em> says first on which agents it would run, and why not on the others. <a href="#pause-until">Pauses, freezes and single starts</a> are below.</p>
     <p><b><a href="demo/#/activity">Activity</a></b> has what happened on all agents, and who did it, with the reason that they gave. Choose <a href="demo/#/activity?kind=person"><em>People</em></a>, <em>Runs</em>, <em>Connections</em> or <em>Alerts</em>, and a
       result, or type a person, a job or a text. <em>Up to</em> takes you back to a day.</p>
     <p><b><a href="demo/#/server">The Upkeep server</a></b>, behind <em>Server up</em> at the bottom left, has its certificates and its time zone, and how many agents have which version, so that after an upgrade nobody is left
@@ -1535,8 +1536,8 @@ lease #4 the lease is over, and another member can have it</code></pre>
         pauses the schedule over that time or its job fails after you asked, if a run of the schedule still goes on, or if the server is down then. The schedule's page and <em>Activity</em> say so. A change of the schedule's
         job drops it.</li>
       <li><b>An agent's pause</b> can have an end too: from then on the schedules have it again, also one whose run began before that and has its turn later.</li>
-      <li><b>A freeze is whole days,</b> the first and the last included. No start in it is made up. A schedule's run that goes on when it begins finishes where it has started, and skips the
-        other agents. What a person starts then runs all the same, and the dialog says that there is a freeze. But a run at a time of your own isn't made if somebody freezes that day after you asked. For other days, freeze those first, and then remove the old freeze.</li>
+      <li><b>A freeze is whole days,</b> the first and the last included. No start in it is made up. A schedule's run that goes on when the freeze begins finishes on the agents where it has started, and skips those that wait: the dialog names them if you freeze today.</li>
+      <li><b>In a freeze</b> what a person starts runs all the same, and the dialog says that there is one. But a run at a time of your own isn't made if somebody freezes that day after you asked. For other days, freeze those first, and then remove the old freeze: that dialog says which days stay frozen.</li>
     </ul>
     <p>When the job fails on an agent, the schedule stops: the agents that are left are skipped, and the schedule is
       blocked until the job has succeeded there, or until somebody resumes it anyway: <a href="#states">Results</a> has all
@@ -1610,7 +1611,7 @@ revision 8:
     {"from": "2026-12-23", "to": "2027-01-03", "reason": "Christmas"}
   ]</code></pre>
     <p>An empty list ends them all. While there is one, a document without <code>freezes</code> is refused, as an <code>upkeepctl</code> that doesn't know them would end them without a word:
-      update it, and get the document again. A freeze that is over goes by itself, and one that is still in your file does nothing.</p>
+      update it, and get the document again. A freeze that is over goes by itself, and one that is still in your file does nothing: the answer has a warning.</p>
     <p id="server-zone">The Upkeep server's time zone is its machine's, or <code>TZ</code> if its unit sets that. The page <em>Upkeep server</em> shows which it is. The server
       reads it when it starts. So restart the server after a change, such as with <code>timedatectl set-timezone</code>, but only while no
       schedule runs, and once that night's windows and start times are past in both the old and the new zone. A schedule whose
@@ -1623,7 +1624,7 @@ revision 8:
       and an agent whose clock is a moment behind refuses. Start a minute or more later.</p>
     <div class="tw"><table>
       <tr><td><code>upkeepctl schedules</code></td><td>Each schedule, when it starts next, and whether it is paused, blocked
-        or running</td></tr>
+        or running, and the <a href="#freezes">freezes</a></td></tr>
       <tr><td><code>upkeepctl schedules changes</code></td><td>Who changed the schedules, when, why and what, also <code>--before 2026-12-17</code></td></tr>
       <tr><td><code>upkeepctl schedule runs NAME</code></td><td>Its runs, the latest first, with each agent's turn, also <code>--before 55</code></td></tr>
       <tr><td><code>upkeepctl schedules coming</code></td><td>What starts in the next seven days, and what may be in its way: a window that is likely too short, or another
@@ -1645,11 +1646,11 @@ revision 8:
       that the old one has but its name.</p>
     <p><b>Coming up</b> on <i>Schedules</i> has the starts of the next seven days, and warns by how long past runs took. <b>Overlap</b>: another schedule still runs then,
       on the same agent, which refuses the later start, or in the same group, where the later one is deferred while another member has the lease.
-      <b>May be too long</b>: the last agents may not get their turn before the window closes. <b>May be missed</b>: the schedule's own last run may still go on.
+      <b>May be too long</b>: the last agents may not get their turn before the window closes or a freeze begins. <b>May be missed</b>: the schedule's own last run may still go on.
       Nothing of that is made up later, so move one of the two.</p>
     <p><b>One run of a schedule goes on at a time.</b> A start that was missed, because the server was down, the schedule blocked, or its last run
-      still going on, isn't made up, and <code>upkeepctl schedules</code> shows the last one with why. A start in a pause isn't made up either, and doesn't count as missed.</p>
-    <p><b>An agent is skipped</b> if it isn't connected at its turn, if somebody paused it, or if its turn comes after the window closes.</p>
+      still going on, isn't made up, and <code>upkeepctl schedules</code> shows the last one with why. A start in a pause or a <a href="#freezes">freeze</a> isn't made up either, and doesn't count as missed.</p>
+    <p><b>An agent is skipped</b> if it isn't connected at its turn, if somebody paused it, or if its turn comes after the window closes or a freeze has begun.</p>
     <p><b>An agent is lost,</b> which counts as a failure, if it is away for longer than its <code>boot_timeout</code> while its job runs: the server can't tell a reboot
       that didn't come back from a cut network. A run whose agent never says that its job has ended can be stopped. Then <code>stop-waiting</code> has the server
       wait for it no more, and the agent counts as lost.</p>
@@ -1882,7 +1883,7 @@ $ sudo systemctl enable --now upkeep-agent</code></pre>
         off then, with exit 2: <code>sudo upkeep watch</code> shows the rest.</li>
       <li><b>Upgrade the server first,</b> which <a href="#apply-server">restarts it</a>: a newer agent with an older server works, but the server may not show all of its state.</li>
       <li><b>Going back to an older server:</b> put back <a href="#backup">a copy of its database</a> from before the upgrade. An older one doesn't start with what it can't read, such as
-        a pause that has an end, or a freeze.</li>
+        a pause that has an end, or a freeze. The changelog says which, and what can be done before going back.</li>
       <li><b>The metrics' ports stay open</b> during an upgrade, so that nobody else can take them. So a
         change in the units of their sockets counts from the next boot, or after <code>sudo systemctl restart upkeep-metrics.socket</code>, but another address at once.</li>
       <li id="older"><b>Going back to an older agent</b> works only while no job runs, the agent isn't blocked and the machine doesn't have the lease:
@@ -2145,7 +2146,8 @@ ALERTS{alertname="UpkeepAgentStopped", …, instance="app01.infra.example.com:91
     </table></div>
     <p class="muted">For a job that runs less
       often than every 14 days, copy <code>UpkeepNoSuccess</code> with a number of its own, as the file says. A job that no
-      schedule runs, or whose schedule is paused or frozen for that long, fires it 14 days after its last run.</p>
+      schedule runs, or whose schedule is paused, fires it 14 days after its last success. In a freeze that comes sooner than one thinks: 8 days can hold back two starts of a weekly job, and then
+      it is 21 days from one success to the next. Silence the alert until the first start after the freeze.</p>
   </div>
 
   <div class="sub" id="kept">
@@ -2649,7 +2651,7 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
     </table></div>
     <div class="tw"><table>
       <tr><th>To change something, as an operator</th><th></th></tr>
-      <tr><td><code>POST /agents/A/jobs/JOB/run</code></td><td>Run a job now. A 409 is the agent's refusal, with why</td></tr>
+      <tr><td><code>POST /agents/A/jobs/JOB/run</code></td><td>Run a job now. A 409 is the agent's refusal, with why. <code>frozen</code> is the freeze that there is</td></tr>
       <tr><td><code>POST /agents/A/runs/RUN/abort</code></td><td>Abort a run</td></tr>
       <tr><td><code>POST /agents/A/pause</code>, <code>/resume</code></td><td>Have the schedules skip the agent, also with <code>until</code>, or not any more</td></tr>
       <tr><td><code>PUT /schedules</code></td><td>Send the whole document back, its <code>freezes</code> too, with the revision that you read. A 409 if somebody changed it since</td></tr>
@@ -2754,7 +2756,7 @@ $ api /agents/nope/runs
       own.</p>
     <p id="states"><b>A run has a result, an agent has a status, and a schedule has a state.</b> A result says how one run ended, and stays.
       The <a href="#agent-status">agent's status</a> says how the agent is now. The schedule's state says whether it starts runs: it does unless it is paused or
-      blocked. This is what the end of a run does to the other two:</p>
+      blocked, or there is a <a href="#freezes">freeze</a>, which is for all schedules. This is what the end of a run does to the other two:</p>
     <div class="tw"><table>
       <tr><th>The run is</th><th>Its agent</th><th>The schedule that asked for the run</th></tr>
       <tr><td>Succeeded, Nothing to do</td><td>Stays as it was</td><td>Goes on with the next agent</td></tr>

@@ -215,7 +215,8 @@ type scheduler struct {
 
 	mu     sync.Mutex
 	doc    Document
-	frozen spans // the document's freezes
+	frozen spans           // the document's freezes
+	thawed map[string]bool // which of them are over, and the log and the feed have it
 	states map[string]*schedState
 	next   map[string]time.Time // each schedule's next start
 	unkept map[string]string    // why a start that is due waits: its run couldn't be written down
@@ -245,7 +246,7 @@ type turnEnd struct {
 
 func newScheduler(f fleet, st Store, log *slog.Logger, now func() time.Time, loc *time.Location) *scheduler {
 	return &scheduler{f: f, st: st, log: log, now: now, loc: loc, wake: make(chan struct{}, 1), doc: Document{Freezes: []Freeze{}}, states: map[string]*schedState{},
-		next: map[string]time.Time{}, unkept: map[string]string{}, unmade: map[string]string{}, going: map[string]*going{}}
+		next: map[string]time.Time{}, unkept: map[string]string{}, unmade: map[string]string{}, going: map[string]*going{}, thawed: map[string]bool{}}
 }
 
 // start reads what the store has, carries on with the runs that went on when the server stopped, and runs the schedules
@@ -443,6 +444,7 @@ func (s *scheduler) due() {
 	defer s.mu.Unlock()
 	now := s.now()
 	s.ends = ends
+	s.saysFreezes(now)
 	for _, sc := range s.doc.Schedules {
 		if st := s.state(sc.Name); st.EndSaid != st.Paused.over(now) {
 			s.saysEnd(sc.Name, st, now)
@@ -596,16 +598,18 @@ func (s *scheduler) keptBack(sc Schedule, start time.Time) bool {
 }
 
 // will is the schedule's next start that it makes as things are now: after the end of a pause that has one, in no freeze, and not one that is skipped.
-// past is the freeze that it goes past. Called with s.mu held.
-func (s *scheduler) will(sc Schedule) (_ time.Time, past *Freeze) {
-	st, t := s.state(sc.Name), s.next[sc.Name]
-	if t.IsZero() {
-		return t, nil
+// past is the freeze that it goes past, also if that has none of the schedule's starts left. Called with s.mu held.
+func (s *scheduler) will(sc Schedule) (t time.Time, past *Freeze) {
+	st, on := s.state(sc.Name), s.frozen.freeze(s.now())
+	if t = s.next[sc.Name]; t.IsZero() {
+		return t, on
 	}
 	if p := st.Paused; p.covers(t) && p.Until != 0 {
-		return s.first(sc, p.Until)
+		t, past = s.first(sc, p.Until)
+	} else {
+		t, past = s.frozen.free(sc, st, t, s.loc)
 	}
-	return s.frozen.free(sc, st, t, s.loc)
+	return t, cmp.Or(on, past)
 }
 
 // first is the schedule's first start from then on that is in no freeze and isn't skipped, and the freeze that it goes past. Called with s.mu held.
@@ -1337,6 +1341,17 @@ func (s *scheduler) changes(next Document, now time.Time) (what, unskips, unplan
 		}
 	}
 	for _, sc := range next.Schedules {
+		if g := s.going[sc.Name]; g != nil && g.run.By == "" && frozen.at(now) != nil && s.frozen.at(now) == nil {
+			var left []string
+			for _, t := range g.run.Agents {
+				if t.State == turnWaiting {
+					left = append(left, t.Agent)
+				}
+			}
+			if len(left) > 0 {
+				what = append(what, fmt.Sprintf("changed %s: its run #%d skips %s, because of the freeze", sc.Name, g.run.N, someOf(left)))
+			}
+		}
 		o, err := s.schedule(sc.Name)
 		st := s.states[sc.Name]
 		if err != nil || st == nil {
@@ -1827,7 +1842,7 @@ type ScheduleStatus struct {
 	Paused  *Pause  `json:"paused,omitempty"`
 	Blocked *Block  `json:"blocked,omitempty"`
 	Missed  *Missed `json:"missed,omitempty"` // the last start that it didn't make
-	Frozen  *Freeze `json:"frozen,omitempty"` // the freeze that holds back what would be its next start
+	Frozen  *Freeze `json:"frozen,omitempty"` // the freeze that there is now, or else the one that holds back what would be its next start
 	// Unix milliseconds of its next start, after the end of a pause that has one, in no freeze, and not one that is skipped.
 	Next int64 `json:"next,omitempty"`
 	// The start that a person had it skip, while that is still to come.
@@ -1916,7 +1931,7 @@ type NextRun struct {
 	Job      string `json:"job"`
 	Lease    bool   `json:"lease,omitempty"`  // the job needs the lease on this agent: it can take the machine down
 	At       int64  `json:"at,omitempty"`     // Unix milliseconds of the schedule's next start
-	Frozen   bool   `json:"frozen,omitempty"` // that is after a freeze, in which it has one too
+	Frozen   bool   `json:"frozen,omitempty"` // that is after a freeze, which there is now or in which it has one too
 	Off      string `json:"off,omitempty"`    // paused or blocked, while the schedule starts nothing; or agent paused or agent quarantined
 	Waits    int64  `json:"waits,omitempty"`  // the schedule's run that goes on, in which the agent waits for its turn
 }
@@ -1960,6 +1975,7 @@ func (s *scheduler) nextRuns() map[string][]NextRun {
 			if is == "paused" && p.Until != 0 { // in a run that goes on it has its turn if that comes after the pause
 				if is = ""; p.covers(t) {
 					t, past = s.first(sc, p.Until)
+					past = cmp.Or(s.frozen.freeze(s.now()), past)
 				}
 			}
 			once := st != nil && st.Once != nil && st.stopsOnce(s.frozen) == "" && !p.covers(time.UnixMilli(st.Once.Start))

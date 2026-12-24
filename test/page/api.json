@@ -481,6 +481,11 @@
      "to": "string"
     }
    ],
+   "frozen?": {
+    "from": "string",
+    "reason": "string",
+    "to": "string"
+   },
    "revision": "int",
    "schedules": [
     {
@@ -589,6 +594,7 @@
      "agents": "int",
      "at": "int",
      "by?": "string",
+     "freeze?": "bool",
      "job": "string",
      "late?": "bool",
      "more_overlaps?": "int",

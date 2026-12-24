@@ -1033,7 +1033,7 @@ func (s *Server) apiRun(w http.ResponseWriter, r *http.Request, who caller) {
 		fail(w, http.StatusBadGateway, err.Error())
 	default:
 		asked("asked for a run", "")
-		reply(w, http.StatusCreated, map[string]string{"run": run})
+		reply(w, http.StatusCreated, AskedAnswer{run, s.sched.freezeAt(s.now())})
 	}
 }
 

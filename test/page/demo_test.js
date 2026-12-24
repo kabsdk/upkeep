@@ -518,7 +518,7 @@ test("no schedule starts anything in a freeze, and each goes on after it", async
   assert.match((await put(null))[1].error, /^the schedules weren't changed: the change says nothing of the freezes, and there is one from \S+ to \S+ \(the office moves\)/);
   for (const [f, why] of [[days(3, 2), /^freeze 2: its last day, \S+, is before its first, /], [days(1, 367), /^freeze 2: it is longer than 366 days$/], [{ ...days(1, 1), to: "2027-02-30" }, /^freeze 2: to is "2027-02-30", and has to be its last day, /], [{ ...days(1, 1), reason: " " }, /^freeze 2: it needs a reason/], [freezes[0], /^freeze 2: another freeze has the same days$/]])
     assert.match((await put((F) => [...F, f], "/schedules/check", "POST"))[1].problems[0], why);
-  assert.deepEqual((await put((F) => [days(-3, -1), ...F]))[1], { revision: (await d.get("/schedules")).revision, what: [], warnings: [`the freeze from ${day(-3)} to ${day(-1)} is over, so it is left out`] });
+  assert.deepEqual((await put((F) => [days(-3, -1), ...F]))[1], { revision: (await d.get("/schedules")).revision, what: [], warnings: [`the freeze from ${day(-3)} to ${day(-1)} is over, as it is ${day(0)} by the server's clock, so it is left out`] });
 
   // worker has a start in it, and a run that somebody asked for before.
   const { next, runs } = await of("worker");
@@ -550,13 +550,36 @@ test("no schedule starts anything in a freeze, and each goes on after it", async
   assert.equal((await of("worker")).runs, runs + 1);
   d.on(at(7, 3) - d.now());
   assert.deepEqual([(await d.get("/schedules")).freezes, (await of("worker")).frozen, (await of("worker")).runs], [freezes, undefined, runs + 2]);
+  assert.deepEqual((await d.get("/activity?kind=person")).entries.filter((x) => /^had frozen/.test(x.text)), [{ at: at(6, 0), kind: "person", by: "visitor", text: `had frozen ${day(2)} to ${day(5)}, until now`, reason: "a try" }]);
+
+  // Another freeze keeps some of the days of one that goes.
+  await put((F) => [...F, days(8, 12), days(11, 13), days(14, 15)]);
+  const without = async (...f) => (await put((F) => F.filter((x) => !f.includes(x.from)), "/schedules/check", "POST"))[1].what;
+  assert.deepEqual([await without(day(8)), await without(day(14)), await without(day(8), day(14))], [[`unfroze ${day(8)} to ${day(12)}: a try`, `kept ${day(11)} to ${day(12)} frozen, as another freeze has these days`],
+    [`unfroze ${day(14)} to ${day(15)}: a try`], [`unfroze ${day(8)} to ${day(12)}: a try`, `unfroze ${day(14)} to ${day(15)}: a try`, `kept ${day(11)} to ${day(12)} frozen, as another freeze has these days`]]);
+  assert.deepEqual((await put((F) => [...F.filter((x) => x.from !== day(8)), days(6, 9), days(10, 10)], "/schedules/check", "POST"))[1].what.at(-1), `kept ${day(8)} to ${day(12)} frozen, as another freeze has these days`);
+
+  // A run on the evening before one ends with that, and Coming up says so.
+  const g = demo(), evening = async (o) => {
+    const { revision, schedules } = await g.get("/schedules"), [status, x] = await g.does("/schedules", { revision, schedules: [...schedules.filter((s) => s.name !== "over"), { name: "over", job: "patch", targets: [long("wrk01"), long("wrk02")], at_once: 1, ...o }], freezes: [days(1, 1), days(2, 2)], reason: "a try" }, "PUT");
+    assert.equal(status, 200, x.error);
+    return (await g.get("/schedules/coming")).starts.filter((s) => s.schedule === "over").map((s) => [s.at, s.until, s.freeze, s.late, s.off]).slice(0, 2);
+  };
+  assert.deepEqual(await evening({ window: "20:00-04:00" }), [[at(0, 20), at(1, 0), true, undefined, undefined], [at(1, 20), at(2, 0), true, undefined, "frozen"]]);
+  assert.deepEqual((await evening({ window: "23:58-04:00" }))[0], [at(1, 0) - 2 * MIN, at(1, 0), true, true, undefined]);
+  assert.deepEqual((await evening({ window: "20:00-23:00" }))[0], [at(0, 20), at(0, 23), undefined, undefined, undefined]);
+  assert.deepEqual((await evening({ at: "20:00" }))[0], [at(0, 20), undefined, undefined, undefined, undefined]);
+  assert.deepEqual((await evening({ at: "23:58" }))[0], [at(1, 0) - 2 * MIN, at(1, 0), true, true, undefined]);
 
   // One that begins while a schedule's own run goes on ends that, as the end of its window does, and not a person's.
   const e = demo(0), own = Object.fromEntries((await e.get("/schedules")).status.filter((x) => x.going).map((x) => [x.name, x.going]));
   assert.ok(own.apps);
   await e.asks("/schedules/k3s/run");
-  const { revision, schedules } = await e.get("/schedules");
-  await e.does("/schedules", { revision, schedules, freezes: [days(0, 0)], reason: "a try" }, "PUT");
+  const { revision, schedules } = await e.get("/schedules"), waits = (await e.sched("apps", own.apps)).agents.filter((t) => t.state === "waiting").map((t) => t.agent);
+  const [, cuts] = await e.does("/schedules", { revision, schedules, freezes: [days(0, 0)], reason: "a try" }, "PUT");
+  assert.ok(waits.length > 1);
+  assert.deepEqual(cuts.what.filter((x) => /apps|k3s/.test(x)), [`changed apps: its run #${own.apps} skips ${waits.slice(0, -1).join(", ")} and ${waits.at(-1)}, because of the freeze`]);
+  assert.deepEqual([(await e.get("/schedules")).frozen, (await e.asks(`/agents/${long("wrk04")}/jobs/find-updates/run`))[1].frozen], [days(0, 0), days(0, 0)]);
   assert.deepEqual([...new Set((await e.sched("apps", own.apps)).agents.filter((t) => t.state === "skipped").map((t) => t.note))], [`a freeze began, on ${day(0)}: a try`]);
   assert.ok((await e.sched("k3s", (await e.schedule("k3s")).runs)).agents.some((t) => t.state === "waiting"));
 });

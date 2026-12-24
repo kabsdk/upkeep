@@ -82,11 +82,17 @@ type (
 		Start  int64   `json:"start,omitempty"`  // of the one that they asked for, in Unix milliseconds
 		Frozen *Freeze `json:"frozen,omitempty"` // the freeze in which it is made all the same
 	}
+	// To a person who asked an agent to run a job.
+	AskedAnswer struct {
+		Run    string  `json:"run"`
+		Frozen *Freeze `json:"frozen,omitempty"` // the freeze in which it runs all the same
+	}
 	SchedulesAnswer struct {
 		Revision  int64            `json:"revision"`
 		TimeZone  string           `json:"time_zone"`
 		Schedules []Schedule       `json:"schedules"`
-		Freezes   []Freeze         `json:"freezes"` // those that aren't over
+		Freezes   []Freeze         `json:"freezes"`          // those that aren't over
+		Frozen    *Freeze          `json:"frozen,omitempty"` // the one that there is now
 		Status    []ScheduleStatus `json:"status"`
 		Warnings  []string         `json:"warnings"`
 	}

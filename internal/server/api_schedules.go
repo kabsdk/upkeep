@@ -89,7 +89,7 @@ func (s *Server) apiSchedules(w http.ResponseWriter, _ *http.Request, _ caller) 
 			status[i].Last = lastOf(r)
 		}
 	}
-	reply(w, http.StatusOK, SchedulesAnswer{Revision: doc.Revision, TimeZone: s.zone, Schedules: doc.Schedules, Freezes: doc.Freezes, Status: status,
+	reply(w, http.StatusOK, SchedulesAnswer{Revision: doc.Revision, TimeZone: s.zone, Schedules: doc.Schedules, Freezes: doc.Freezes, Frozen: s.sched.freezeAt(s.now()), Status: status,
 		Warnings: s.sched.warnings()})
 }
 

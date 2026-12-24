@@ -2,6 +2,7 @@ package server
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -91,6 +92,16 @@ func (ss spans) freeze(t time.Time) *Freeze {
 	return nil
 }
 
+// after is when the first of them begins after t, or none.
+func (ss spans) after(t time.Time) (first time.Time) {
+	for _, f := range ss {
+		if f.from.After(t) {
+			first = sooner(first, f.from)
+		}
+	}
+	return first
+}
+
 // open are those that aren't over. The document keeps one that is until the next change, as the clock may go back to before its end.
 func (ss spans) open(now time.Time) []Freeze {
 	out := []Freeze{}
@@ -145,7 +156,7 @@ func checkFreezes(in, was []Freeze, now time.Time, loc *time.Location) (out []Fr
 		case why != "":
 			problems = append(problems, fmt.Sprintf("freeze %d: %s", i+1, why))
 		case !spansOf([]Freeze{f}, loc)[0].until.After(now):
-			over = append(over, fmt.Sprintf("the freeze %s is over, so it is left out", f))
+			over = append(over, fmt.Sprintf("the freeze %s is over, as it is %s by the server's clock, so it is left out", f, now.In(loc).Format(time.DateOnly)))
 		default:
 			out = append(out, f)
 		}
@@ -167,6 +178,34 @@ func over(old spans, now time.Time) (what []string) {
 	return what
 }
 
+// kept are the days of old that stay frozen, though a change removes it: by the freezes of now, and each day once.
+func kept(old, now []Freeze) (days []Freeze) {
+	for _, f := range old {
+		if slices.ContainsFunc(now, f.sameDays) {
+			continue
+		}
+		for _, n := range now {
+			if both := (Freeze{From: max(f.From, n.From), To: min(f.To, n.To)}); both.From <= both.To {
+				days = append(days, both)
+			}
+		}
+	}
+	slices.SortFunc(days, func(a, b Freeze) int { return strings.Compare(a.From, b.From) })
+	next := func(day string) string {
+		t, _ := time.Parse(time.DateOnly, day)
+		return t.AddDate(0, 0, 1).Format(time.DateOnly)
+	}
+	one := days[:0]
+	for _, d := range days {
+		if n := len(one); n > 0 && d.From <= next(one[n-1].To) {
+			one[n-1].To = max(one[n-1].To, d.To)
+		} else {
+			one = append(one, d)
+		}
+	}
+	return one
+}
+
 // days are its days after a verb.
 func (f Freeze) days() string { return pick(f.From == f.To, f.From, f.From+" to "+f.To) }
 
@@ -185,5 +224,52 @@ func freezeChanges(old, new []Freeze) (what []string) {
 			what = append(what, fmt.Sprintf("unfroze %s: %s", f.days(), f.Reason))
 		}
 	}
+	for _, d := range kept(old, new) {
+		what = append(what, fmt.Sprintf("kept %s frozen, as another freeze has these days", d.days()))
+	}
 	return what
+}
+
+// saysFreezes says of each freeze that is over that it is, once, or that it holds again. The feed knows whether a server before this one has
+// said it. Called with s.mu held.
+func (s *scheduler) saysFreezes(now time.Time) {
+	for _, f := range s.frozen {
+		over, said := !f.until.After(now), s.thawed[f.String()]
+		switch {
+		case over == said:
+			continue
+		case !over:
+			delete(s.thawed, f.String())
+			s.log.Warn(fmt.Sprintf("the freeze %s holds again: the server's clock went back to before its end", f), "reason", f.Reason)
+			continue
+		}
+		s.thawed[f.String()] = true
+		e := Entry{At: f.until.UnixMilli(), Kind: actPerson, By: "somebody", Text: "had frozen " + f.days() + ", until now", Reason: f.Reason}
+		if s.froze(&e, f.Freeze) {
+			continue
+		}
+		s.log.Info(fmt.Sprintf("the freeze %s is over", f), "reason", f.Reason)
+		s.note(e)
+	}
+}
+
+// froze fills in who froze these days, and says whether the feed has the entry already.
+func (s *scheduler) froze(e *Entry, f Freeze) (has bool) {
+	ctx := context.Background()
+	if all, err := s.st.Entries(ctx, EntryQuery{Kinds: []string{e.Kind}, After: place{at: e.At + 1, of: inEntries}, Limit: feedLimit}); err == nil {
+		has = slices.ContainsFunc(all, func(o Entry) bool { return o.At == e.At && o.Text == e.Text })
+	}
+	for after := (place{at: e.At, of: inChanges}); !has; {
+		all, err := s.st.Changes(ctx, after, feedLimit)
+		for _, c := range all {
+			if after = c.place(); slices.ContainsFunc(c.What, func(w string) bool { return strings.HasPrefix(w, "froze "+f.days()+": ") }) {
+				e.By = c.By
+				return false
+			}
+		}
+		if err != nil || len(all) < feedLimit {
+			return false
+		}
+	}
+	return has
 }

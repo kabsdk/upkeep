@@ -243,12 +243,12 @@ const endH = (r) => {
 
 // ---------- what the server knows, for every page ----------
 
-let D = null; // {agents, groups, doc, status, warnings, zone, twice}
+let D = null; // {agents, groups, doc, freezes, frozen, status, warnings, zone, twice}
 const twiceIn = (L) => new Set(L.filter((x, i, all) => i !== all.indexOf(x)));
 const agentOf = (a) => D.agents.find((x) => x.name === a);
 async function base() {
   const [a, g, s] = await Promise.all([api("/agents"), api("/groups"), api("/schedules")]);
-  D = { agents: a.agents, groups: g.groups, doc: s.schedules, freezes: s.freezes, status: s.status, warnings: s.warnings, zone: s.time_zone, twice: twiceIn(a.agents.map((x) => first(x.name))) };
+  D = { agents: a.agents, groups: g.groups, doc: s.schedules, freezes: s.freezes, frozen: s.frozen, status: s.status, warnings: s.warnings, zone: s.time_zone, twice: twiceIn(a.agents.map((x) => first(x.name))) };
 }
 // An agent's config, as it last told the server: null when the server has none, and then why.
 const CONFIGS = new Map();
@@ -1338,7 +1338,7 @@ function nowCard(g, going, mini) {
   ];
   const quiet = !stuck && !N.length && !alone.length, blind = M.filter((m) => m.runs_unknown || m.status === "unlisted");
   if (quiet && blind.length) line.push(h("span", { class: "s warn", title: blind.map((m) => m.name).join(", ") }, `Whether anything runs on ${blind.map((m) => host(m.name)).join(" or ")} isn't known`));
-  else if (quiet) line.push(h("span", {}, h("b", {}, "Nothing is running"), next?.off ? offH(next) : h("small", {}, next?.at ? ["next: ", h("a", { href: schedHref(next.schedule) }, `${next.job}, ${at(next.at)}`)] : skipping ? [schedA(skipping.name), " ", skipsH(skipping)] : "not scheduled")));
+  else if (quiet) line.push(h("span", {}, h("b", {}, "Nothing is running"), next?.off ? offH(next) : h("small", {}, next?.at ? ["next: ", h("a", { href: schedHref(next.schedule) }, `${next.job}, ${at(next.at)}`), next.frozen ? ", after a freeze" : ""] : skipping ? [schedA(skipping.name), " ", skipsH(skipping)] : "not scheduled")));
   const key = holder ? null
     : unsure.length ? h("span", { class: "s warn", title: unsure.map((m) => m.name).join(", ") }, `Whether ${unsure.map((m) => host(m.name)).join(" or ")} holds the lease isn't known`)
     : h("span", { class: "s idle" }, ic("key"), "Lease is free");
@@ -1506,6 +1506,7 @@ const mine = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 const abroad = () => !!D.zone && D.zone !== mine(); // the server's clock isn't the browser's
 // Of a freeze: its days, which are the server's, and the one that a time is in.
 const freezeT = (f) => { const [from, to] = [f.from, f.to].map((d) => day(new Date(d + "T12:00"), {})); return (f.from === f.to ? "on " + from : `from ${from} to ${to}`) + (abroad() ? ", " + D.zone : ""); };
+const dot = (text) => text.replace(/[^.!?…]$/, "$&."); // of what a person wrote, which may have one
 const freezeAt = (t) => { const d = onServer(t).slice(0, 10); return D.freezes.find((f) => f.from <= d && d <= f.to); };
 const zoned = (text) => (abroad() ? text.replace(/\b\d\d:\d\d(-\d\d:\d\d)?\b/g, "$& " + D.zone) : text);
 const yours = () => (abroad() ? ", your time" : ""); // after a time that somebody gave by the server's clock
@@ -1527,7 +1528,7 @@ const blockedBy = (st) => some(st.blocked.failed.map((f) => host(f.agent)));
 const askedRun = (st) => (st.once && !st.once_off ? st.once : null); // the run that a person asked for, if it is to be made
 const soonest = (st) => Math.min(st.next || Infinity, askedRun(st)?.start || Infinity);
 // When it starts next, and who asked for that if it isn't by itself.
-const nextT = (st, mark) => [at(soonest(st)), mark ? h("small", {}, yours()) : null, askedRun(st)?.start === soonest(st) ? h("small", {}, `, asked for by ${askedRun(st).by}`) : null];
+const nextT = (st, mark) => [at(soonest(st)), mark ? h("small", {}, yours()) : null, askedRun(st)?.start === soonest(st) ? [", ", h("small", {}, `asked for by ${askedRun(st).by}`)] : st.frozen && !mark ? [", ", h("small", {}, "after a freeze")] : null];
 // links is for wherever it isn't in a link itself, as in the search: here on the schedule's own page, and q for its run's address.
 function whenNext(st, links) {
   const F = st.blocked?.failed || [], one = F.length === 1 && F[0].run && runHref(F[0].agent, F[0].run); // of more than one, the schedule has them all
@@ -1545,7 +1546,12 @@ function whatH(line) {
 const changeH = (c) => h("li", {}, h("small", {}, at(c.at)), h("span", {}, h("b", {}, c.by), " ", c.what.map((w, i) => [i ? h("br") : null, whatH(w)]), c.reason ? [h("br"), h("small", {}, c.reason)] : null));
 // The changes of one schedule: their lines name it.
 const changesIn = (p) => listOf(p, "changes", "/schedules/changes", []);
-const changesOf = (all, name) => all.map((c) => ({ ...c, what: c.what.filter((w) => w.split(" ", 2)[1]?.replace(/:$/, "") === name) })).filter((c) => c.what.length);
+const changesOf = (all, name, also) => all.map((c) => ({ ...c, what: c.what.filter((w) => w.split(" ", 2)[1]?.replace(/:$/, "") === name || also?.(w)) })).filter((c) => c.what.length);
+// Those and the freezes since it is there, as they are why it didn't run.
+function changesFor(all, name) {
+  const since = changesOf(all, name).findLast((c) => c.what.some((w) => w.startsWith("added ")))?.at || 0;
+  return changesOf(all.filter((c) => c.at >= since), name, (w) => /^\w+ \d{4}-\d\d-\d\d\b/.test(w));
+}
 // Who didn't pass: the names of those that went wrong, or else of the worst there are, with what became of them; and of the others how many.
 function notPassed(L) {
   const of = Object.entries(Object.groupBy(L, (x) => (res(x.state)[0] === "bad" ? "" : saysOf(x.state).toLowerCase()))).sort(([, [x]], [, [y]]) => RANK[res(x.state)[0]] - RANK[res(y.state)[0]]);
@@ -1572,7 +1578,7 @@ function comingDraw(p) {
       h("tr", { class: "dy" }, h("th", { colspan: 6, scope: "rowgroup" }, cap(day(of[0].at)))),
       of.map((c) => h("tr", { "data-h": schedHref(c.schedule), class: c.off ? "off" : null }, h("td", { class: "nw", "data-l": "When" }, hm(c.at), c.until ? h("small", {}, " until ", dayStart(c.at) === dayStart(c.until) ? "" : day(c.until) + " ", hm(c.until)) : null),
         h("td", { class: "nw", "data-l": "Schedule" }, schedA(c.schedule)), h("td", { class: "nw", "data-l": "Runs" }, c.job), h("td", { class: "nw", "data-l": "On" }, plural(c.agents, "agent")), h("td", { class: "nw", "data-l": "Usually" }, c.usually ? took(c.usually) : h("small", {}, "unknown")),
-        h("td", { class: "wy" }, c.off ? S(c.off === "blocked" ? "bad" : "idle", cap(c.off), "it starts nothing") : null, c.by ? h("div", {}, h("small", {}, `asked for by ${c.by}`)) : null, c.late ? h("div", {}, S("warn", "May be too long", `it has taken up to ${took(c.most)}, so the last agents may not get their turn in the window`)) : null, (c.overlaps || []).map((o) => h("div", {}, overlapH(c, o))), c.more_overlaps ? h("div", {}, h("small", {}, `and ${c.more_overlaps} more overlaps`)) : null)))))) : why ? null : h("p", { class: "mu" }, p.up ? "No schedule starts anything." : "Asking the server…"));
+        h("td", { class: "wy" }, c.off ? S(c.off === "blocked" ? "bad" : "idle", cap(c.off), "it starts nothing") : null, c.by ? h("div", {}, h("small", {}, `asked for by ${c.by}`)) : null, c.late ? h("div", {}, S("warn", "May be too long", `it has taken up to ${took(c.most)}, so the last agents may not get their turn ${c.freeze ? "before the freeze begins" : "in the window"}`)) : c.freeze && !c.off ? h("div", {}, h("small", {}, "a freeze begins then: agents that still wait are skipped")) : null, (c.overlaps || []).map((o) => h("div", {}, overlapH(c, o))), c.more_overlaps ? h("div", {}, h("small", {}, `and ${c.more_overlaps} more overlaps`)) : null)))))) : why ? null : h("p", { class: "mu" }, p.up ? "No schedule starts anything." : "Asking the server…"));
   const more = all.slice(L.length), warned = more.filter((c) => c.late || c.overlaps).length;
   if (more.length) $("x-up").append(h("p", { class: "rest" }, h("button", { class: "btn sm", type: "button", "data-act": "upall" }, `Show all ${all.length} starts`), warned ? h("small", {}, ` ${warned} more with a warning`) : null));
 }
@@ -1591,8 +1597,8 @@ PAGES.schedules = {
   draw: (p, L) => {
     comingDraw(p);
     put($("x-acts"), btn("Freeze…", "freeze", {}, barred()), linkBtn("New schedule", "#/new-schedule"));
-    const on = freezeAt(Date.now());
-    const F = D.freezes.map((f) => noteWith(btn("Remove…", "unfreeze", { from: f.from, to: f.to }, barred(), "sm"), "", h("b", {}, `Freeze ${freezeT(f)}`), `: ${f.reason}.`, f === on ? " No schedule starts anything by itself until it is over." : "")), few = F.length > 3 ? 2 : 3;
+    const on = (f) => f.from === D.frozen?.from && f.to === D.frozen.to;
+    const F = D.freezes.map((f) => noteWith(btn("Remove…", "unfreeze", { from: f.from, to: f.to }, barred(), "sm"), "", h("b", {}, `Freeze ${freezeT(f)}`), `: ${dot(f.reason)}`, on(f) ? " No schedule starts anything by itself now." : "")), few = F.length > 3 ? 2 : 3;
     put($("x-ban"), F.slice(0, few), F.length > few ? h("details", { id: "x-fr", open: !!$("x-fr")?.open }, h("summary", {}, `${F.length - few} more freezes`), F.slice(few)) : null,
       D.warnings.length ? note("warn", h("b", {}, "This may not go as meant:"), h("ul", {}, D.warnings.map((w) => h("li", {}, w)))) : null);
     // Those that need somebody first, then what runs, and what comes next.
@@ -1627,7 +1633,7 @@ PAGES.schedule = {
   frame: (p) => [crumbs(h("a", { href: "#/schedules" }, "Schedules")), h("header", { class: "hd" }, h("div", {}, h("h1", {}, p.schedule), h("div", { class: "sub", id: "x-d" })), h("div", { class: "acts", id: "x-acts" })), h("div", { id: "x-ban" }),
     h("div", { class: "hd2" }, h("h2", {}, "Last runs by agent"), h("div", { id: "x-on" })), h("div", { class: "tw", id: "x-tw" }, h("table", { class: "mx", id: "x-mx" }, h("thead", { id: "x-mh" }), h("tbody", { id: "x-mb" }))), h("div", { id: "x-more" }), h("h2", {}, "Changes"), h("ul", { class: "feed", id: "x-hi" }), h("div", { id: "x-rest" })],
   draw: (p, { sc, R, C }) => {
-    const st = stateOf(p.schedule), L = R ? R.all.slice(0, R.shown) : [], changes = changesOf(C.all, p.schedule);
+    const st = stateOf(p.schedule), L = R ? R.all.slice(0, R.shown) : [], changes = (sc ? changesFor : changesOf)(C.all, p.schedule);
     put($("x-d"), sc ? [h("span", {}, h("small", {}, "job "), sc.job), h("span", {}, whenH(sc)), h("span", {}, `${sc.at_once || 1} at a time${sc.wait ? `, ${sc.wait} between two` : ""}`), h("span", {}, st.going || st.blocked || st.paused ? null : h("small", {}, "next "), whenNext(st, { here: true })), st.going && soonest(st) < Infinity && !st.blocked && !st.paused ? h("span", {}, h("small", {}, "next "), nextT(st, true)) : null, sc.stop_on_failure === false ? h("small", {}, "continues if an agent fails") : null] : null);
     put($("x-acts"), sc ? [st.paused ? btn("Resume", "sresume", { s: sc.name }, barred()) : btn("Pause", "spause", { s: sc.name }, barred()),
       btn("Skip next…", "sskip", { s: sc.name }, barred() || skipWhy(st)),
@@ -1637,7 +1643,7 @@ PAGES.schedule = {
       st.blocked ? noteWith(sc ? btn("Resume anyway…", "sanyway", { s: sc.name }, barred(), "sm") : null, "bad", h("b", {}, "Blocked"), " since " + at(st.blocked.at), h("ul", {}, st.blocked.failed.map((f) => h("li", {}, agentA(f.agent), ": ", f.why, f.run ? [". ", h("a", { href: runHref(f.agent, f.run) }, h("u", {}, "See the output"))] : null))),
         `It starts no run until ${sc ? sc.job : "its job"} succeeds on ${st.blocked.failed.length === 1 ? "it" : "each"}. An unblock, or a run with nothing to do or a reboot pending, isn't enough.`) : null,
       st.paused ? note("", h("b", {}, "Paused"), pausedT(st.paused), st.paused.until && st.next && !st.blocked && !st.frozen ? h("p", {}, `By itself it starts again ${at(st.next)}${yours()}.`) : null) : null,
-      sc && st.frozen ? note("", h("b", {}, `Freeze ${freezeT(st.frozen)}`), `: ${st.frozen.reason}.`, st.next && !st.blocked && (!st.paused || st.paused.until) ? ` By itself it starts again ${at(st.next)}${yours()}.` : "") : null,
+      sc && st.frozen ? note("", h("b", {}, `Freeze ${freezeT(st.frozen)}`), `: ${dot(st.frozen.reason)}`, st.next && !st.blocked && (!st.paused || st.paused.until) ? ` By itself it starts again ${at(st.next)}${yours()}.` : "") : null,
       sc && skipsOne(st) ? noteWith(btn("Undo", "sunskip", { s: sc.name }, barred(), "sm"), "", h("b", {}, `It skips its start ${at(st.skipped.start)}${yours()}`), `, by ${st.skipped.by}: ${st.skipped.reason}`) : null,
       sc && st.once ? noteWith(btn("Undo", "suncall", { s: sc.name }, barred(), "sm"), st.once_off ? "warn" : "", h("b", {}, st.once_off ? `It doesn't run ${at(st.once.start)}${yours()}, as ${st.once_off === "frozen" ? "that day" : "it"} was ${st.once_off} after ${st.once.by} asked for that` : `It runs once ${at(st.once.start)}${yours()}`), st.once_off ? `: ${st.once.reason}` : `, asked for by ${st.once.by}: ${st.once.reason}`) : null,
       st.missed && (st.missed.by || !st.blocked) && st.missed.start > (st.last_start || 0) ? note("warn", h("b", {}, st.missed.by ? `It didn't make the run that ${st.missed.by} had asked for` : "It didn't start"), `${st.missed.by ? "," : ""} ${at(st.missed.start)}${yours()}: ${st.missed.why}`) : null,
@@ -1777,7 +1783,7 @@ function nowH(x) {
     x.off ? h("p", {}, `The schedule is ${x.off}, and stays so.`) : null, x.frozen ? h("p", {}, frozenT(x.frozen)) : null,
     h("p", { class: "mu" }, "Each agent decides at its turn, by what is so then.")];
 }
-const frozenT = (f) => `There is a freeze ${freezeT(f)}: ${f.reason}. This runs all the same, as a person asks for it.`;
+const frozenT = (f) => `There is a freeze ${freezeT(f)}: ${dot(f.reason)} This runs all the same, as a person asks for it.`;
 const runBtn = (a, c, j, label, size) => btn(label, "run", { a: a.name, j }, runWhy(a, c, j), size);
 
 // What goes on, for whoever is about to pause something: a pause stops no run.
@@ -1792,7 +1798,7 @@ function endsNow(s) {
 }
 // The run that somebody asked for, such as "today 23:00 that ann asked for".
 const onceT = (s) => { const x = stateOf(s).once; return `${at(x.start)}${yours()} that ${x.by} asked for`; };
-const nextStart = (s) => { const n = stateOf(s).next; return n ? `Next run: ${at(n)}.` : ""; };
+const nextStart = (s) => { const { next: n, frozen } = stateOf(s); return n ? `Next run: ${at(n)}${frozen ? ", after a freeze" : ""}.` : ""; };
 const agentDo = (a, what) => `/agents/${enc(a)}/${what}`;
 const schedDo = (s, what) => `/schedules/${enc(s)}/${what}`;
 
@@ -1806,7 +1812,7 @@ const onServer = (t) => { try { return new Intl.DateTimeFormat("sv-SE", { timeZo
 // DO is each change: the dialog's title, text and button; the API's path, or how it is sent; and what to say, or do, then.
 const DO = {
   run: (a, j) => {
-    const g = agentOf(a).group, on = agentOf(a).running, freeze = freezeAt(Date.now()), steps = jobIn(CONFIGS.get(a), j)?.steps || [], holder = D.agents.find((x) => x.group === g && x.name !== a && holds(x));
+    const g = agentOf(a).group, on = agentOf(a).running, freeze = D.frozen, steps = jobIn(CONFIGS.get(a), j)?.steps || [], holder = D.agents.find((x) => x.group === g && x.name !== a && holds(x));
     return { title: `Run ${j} on ${host(a)}?`, ok: `Run ${j}`, path: `/agents/${enc(a)}/jobs/${enc(j)}/run`, then: ({ run }) => { location.hash = runHref(a, run); },
       body: [steps.length ? h("p", {}, steps.map(stepName).join(" → ")) : null, on ? h("p", {}, h("b", {}, `${runT(on.run)} is running on it.`), " It refuses another one until that has ended.") : null, g && steps.some((s) => s.lease) ? h("p", { class: "mu" }, `It needs the lease of group ${g}${holder ? `, which ${host(holder.name)} holds now` : ""}.`) : null, freeze ? h("p", {}, frozenT(freeze)) : null] };
   },
@@ -1832,7 +1838,7 @@ const DO = {
   },
   sunskip: (s) => {
     const st = stateOf(s), x = st.skipped, off = st.blocked ? "blocked" : st.paused && !(st.paused.until <= x?.start) ? "paused" : "", freeze = x && freezeAt(x.start);
-    return x ? { title: `Undo the skip of ${at(x.start)}?`, ok: "Undo it", path: schedDo(s, "skip/undo"), more: { start: x.start }, said: "Undone", body: [h("p", {}, `${x.by} had schedule ${s} skip that start: ${x.reason}`), h("p", {}, off ? `It is ${off}, and stays so.` : freeze ? `It doesn't start then all the same, as there is a freeze ${freezeT(freeze)}.` : "It starts then after all.")] } : null;
+    return x ? { title: `Undo the skip of ${at(x.start)}?`, ok: "Undo it", path: schedDo(s, "skip/undo"), more: { start: x.start }, said: "Undone", body: [h("p", {}, `${x.by} had schedule ${s} skip that start: ${x.reason}`), h("p", {}, off ? `It is ${off}, and stays so.` : freeze ? `It doesn't start then all the same, as there is a freeze ${freezeT(freeze)}.` : D.freezes.length && !onServer(x.start) ? "It starts then after all, unless that day is frozen." : "It starts then after all.")] } : null;
   },
   suncall: (s) => {
     const x = stateOf(s).once;
@@ -1854,12 +1860,12 @@ const DO = {
       body: st.going ? h("p", {}, h("b", {}, `It is running now, as #${st.going}.`), " Another run can start once that has ended.") : st.blocked ? h("p", {}, `The schedule stays blocked until ${sc.job} succeeds on ${blockedBy(st)}.`) : st.paused ? h("p", {}, "The schedule stays paused.") : null };
   },
   freeze: () => ({ title: "Freeze some days?", ok: "Freeze", said: "Frozen", days: true, send: (reason, days) => freezesSend(reason, (F) => [...F, { ...days, reason }]),
-    body: [h("p", {}, "No schedule starts anything by itself from the first day to the last."), h("p", { class: "mu" }, "A run that goes on when it begins finishes where it has started, and skips the others. Run now works all the same.")] }),
+    body: [h("p", {}, "No schedule starts anything by itself from the first day to the last."), h("p", { class: "mu" }, "A schedule's run that goes on when the freeze begins finishes on the agents where it has started, and skips those that wait. Run now works all the same.")] }),
   unfreeze: (from, to) => {
     const is = (x) => x.from === from && x.to === to, f = D.freezes.find(is);
     const without = (F) => { if (F.some(is)) return F.filter((x) => !is(x)); throw new Error("Not done: somebody has changed or removed it meanwhile. Cancel to see what"); };
-    return f ? { title: "Remove the freeze?", ok: "Remove", said: "Removed", send: (reason) => freezesSend(reason, without), also: async () => besides((await freezesTry(without(D.freezes))).what),
-      body: [h("p", {}, `It is ${freezeT(f)}: ${f.reason}.`), h("p", {}, "The schedules start again on these days. No start that it has held back is made up.")] } : null;
+    return f ? { title: "Remove the freeze?", ok: "Remove", said: "Removed", send: (reason) => freezesSend(reason, without), also: async () => thaws(f, (await freezesTry(without(D.freezes))).what),
+      body: [h("p", {}, `It is ${freezeT(f)}: ${dot(f.reason)}`), h("p", {}, "No start that it has held back is made up.")] } : null;
   },
   sstop: (s, n) => {
     const T = data?.r?.agents || [], of = (...L) => T.filter((t) => L.includes(t.state)).map((t) => host(t.agent)), on = of("running", "asking"), q = of("waiting");
@@ -1909,11 +1915,20 @@ let picking = 0;
 const daysGiven = () => (ASK?.days && $("m-from").value && $("m-to").value ? { from: $("m-from").value, to: $("m-to").value } : null);
 // What the server says of a change of the freezes, and what of that is more than the freeze itself.
 const freezesTry = (freezes) => send("POST", "/schedules/check", { schedules: D.doc, freezes });
-const besides = (what) => (what.length > 1 ? h("ul", {}, what.slice(1).map((w) => h("li", {}, zoned(w.replace(/^changed ([^:]+):/, "Schedule $1").replace(/, because of the freeze$/, "."))))) : null);
+const besides = (what) => (what.length > 1 ? h("ul", {}, what.slice(1).map((w) => h("li", {}, zoned(w.replace(/^changed ([^:]+): its run (#\d+) skips/, "Run $2 of schedule $1 goes on now, and skips").replace(/[^\s,]+\.[^\s,]+/g, (a) => (agentOf(a) ? host(a) : a)).replace(/^changed ([^:]+):/, "Schedule $1").replace(/, because of the freeze$/, "."))))) : null);
+// What removing a freeze does, as another one may have some of its days.
+function thaws(f, what) {
+  const kept = what.map((w) => /^kept (\S+)(?: to (\S+))? frozen/.exec(w)).filter(Boolean).map(([, from, to = from]) => ({ from, to }));
+  return [h("p", {}, !kept.length ? "The schedules start again on these days." : kept[0].from === f.from && kept[0].to === f.to ? "Its days stay frozen, as another freeze has them too." : `The schedules start again on these days, but not ${kept.map(freezeT).join(", nor ")}: another freeze has them too.`), besides(what.filter((w) => !w.startsWith("kept ")))];
+}
+// Why the server froze nothing, as its clock may be another one than the browser's.
+const notFrozen = ({ what, warnings }) => (what.length ? "" : warnings.find((w) => w.startsWith("the freeze ")) || "nothing changes by it");
 // freezesSend changes the freezes, in the document as it is now.
 async function freezesSend(reason, change) {
   const { revision, schedules, freezes } = await api("/schedules", stays);
-  return send("PUT", "/schedules", { revision, schedules, freezes: change(freezes), reason });
+  const got = await send("PUT", "/schedules", { revision, schedules, freezes: change(freezes), reason });
+  if (notFrozen(got)) throw new Error("Not done: " + notFrozen(got));
+  return got;
 }
 function daysFor(on, was) {
   $("m-days").hidden = !on;
@@ -1928,8 +1943,8 @@ async function daysPicked() {
   say(abroad() ? `By the server's clock, ${D.zone}.` : "");
   if (!days) return;
   try {
-    const { what, problems } = await freezesTry([...D.freezes, { ...days, reason: "x" }]);
-    say(problems ? cap(problems[0].replace(/^freeze \d+: /, "")) + "." : [abroad() ? `By the server's clock, ${D.zone}. ` : "", plural(Math.round((new Date(days.to) - new Date(days.from)) / DAY) + 1, "day") + ".", besides(what)]);
+    const got = await freezesTry([...D.freezes, { ...days, reason: "x" }]), { what, problems } = got;
+    say(problems ? cap(problems[0].replace(/^freeze \d+: /, "")) + "." : notFrozen(got) ? cap(notFrozen(got)) + "." : [abroad() ? `By the server's clock, ${D.zone}. ` : "", plural(Math.round((new Date(days.to) - new Date(days.from)) / DAY) + 1, "day") + ".", besides(what)]);
   } catch (e) {
     if (e instanceof SignedOut) signIn(e.canSignIn);
     else say(cap(e.message) + ".");
@@ -2132,7 +2147,7 @@ async function edSave() {
   const miss = edMissing();
   if (miss) return edSay(...miss);
   try { // others may have changed other schedules meanwhile, which isn't this change
-    ({ schedules: D.doc, freezes: D.freezes } = await api("/schedules"));
+    ({ schedules: D.doc, freezes: D.freezes, frozen: D.frozen } = await api("/schedules"));
   } catch (e) {
     return e instanceof SignedOut ? signIn(e.canSignIn) : edWrong(e.message);
   }
@@ -2178,7 +2193,7 @@ function edDraw() {
     e.old && st.paused ? note("warn", st.paused.until ? `It is paused until ${at(st.paused.until)}, and starts none of these before that.` : "It is paused, so none of these start until somebody resumes it.") : null,
     e.old && st.blocked ? (t?.unblocks ? note("", `It is blocked by ${blockedBy(st)}. Saving this unblocks it.`) : note("warn", `It is blocked, so none of these start until ${e.old.job} succeeds on ${blockedBy(st)}.`)) : null,
     t?.next ? h("ul", {}, t.next.map((x) => h("li", {}, at(x)))) : h("p", { class: "mu" }, t?.problems ? "None, as it is." : EV.why ? "Not known now." : "Choose the job, what it runs on, the days and the time."),
-    D.freezes.filter((f) => t?.next && f.from <= onServer(t.next.at(-1)).slice(0, 10)).map((f) => h("p", {}, `None in the freeze ${freezeT(f)}: ${f.reason}.`)),
+    D.freezes.filter((f) => t?.next && f.from <= onServer(t.next.at(-1)).slice(0, 10)).map((f) => h("p", {}, `None in the freeze ${freezeT(f)}: ${dot(f.reason)}`)),
     t?.usually ? h("p", {}, "Usually takes ", h("b", {}, long(t.usually)), long(t.at_most) === long(t.usually) ? "" : [", at most ", h("b", {}, long(t.at_most))], " ", h("small", {}, "going by past runs")) : null,
     (t?.problems || (EV.why && !t ? [EV.why] : [])).map((x) => note("bad", edOwn(x))), (t?.warnings || []).map((x) => note("warn", cap(x) + ".")),
     e.old && st.going ? note("", "It is running now. A change counts from its next run.") : null);
@@ -2604,7 +2619,7 @@ function stale(e) {
 // signIn stops the page, and shows how to sign in, or that nobody can.
 function signIn(can) {
   // What was being asked for or edited is there again afterwards.
-  if (ASK && !ASK.plain) keep({ act: ASK.act, args: ASK.args, reason: $("m-reason").value.trim(), time: timeGiven() });
+  if (ASK && !ASK.plain) keep({ act: ASK.act, args: ASK.args, reason: $("m-reason").value.trim(), time: timeGiven(), days: daysGiven() });
   else if (cur.page === "editor" && unsaved()) keep();
   for (const s of cur.stops) s();
   cur = { page: null, stops: [], failed: true };

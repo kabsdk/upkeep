@@ -86,7 +86,8 @@ Between the first step and the last, nothing alerts about a machine that is bloc
   database that has one of these: to go back to it, put a copy from before the upgrade back.
 - **Days can be frozen,** such as over Christmas, each time with a reason: no schedule starts anything then, and each goes on after it. *Freeze…* is on *Schedules*, and the document of the schedules has `freezes` beside
   `schedules`. What a person starts runs all the same, and the dialog says that there is a freeze. **Update `upkeepctl` with the server:** while there is a freeze, a change from the one of 0.1.0 is refused, as it would end it without a word.
-  The server of 0.1.0 doesn't start with a database that has one, also one that is over, until a change of the schedules after that.
+  **Before you go back to the server of 0.1.0,** remove every freeze, or change something in the schedules if the last one is over: it doesn't start with a database that has one. `UpkeepNoSuccess` counts on in a freeze:
+  of 8 days and more it can fire for a weekly job, so silence it.
 - **A schedule can be duplicated:** the editor for a new one opens with all but the name.
 - **Agents are found by more of their facts:** `updates.pending>0`, also `>=`, `<`, `<=` and `!=`, `kernel.running=5.14*`, and `!updates.pending` for those that don't report it. What is found says which run
   reported it and how long ago, and *not reported since* if a later run of that job passed without it. `/facts` has that in `from`.

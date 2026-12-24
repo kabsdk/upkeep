@@ -334,19 +334,28 @@ func TestAskAnswers(t *testing.T) {
 			t.Errorf("%.40q: %q, %v", c.answer.Run+c.answer.Refused, run, err)
 		}
 	}
-	// What a person asked for in vain is found by that.
-	go func() {
-		q := (<-sess.out).GetRequest()
-		sess.asking.answers <- &upkeepv1.Answer{Refused: "it is blocked", Seq: q.Seq, LastSeq: q.Seq, Job: q.Job}
-	}()
-	req, _ := http.NewRequest("POST", pp.base+"/api/v1/agents/a.example.com/jobs/patch/run", strings.NewReader(`{"reason":"a test"}`))
-	req.Host = "upkeep.example.com"
-	req.Header.Set("Authorization", "Bearer "+opToken)
-	resp, err := pp.c.Do(req)
-	if err != nil {
-		t.Fatal(err)
+	asks := func(answer *upkeepv1.Answer) string {
+		go func() {
+			q := (<-sess.out).GetRequest()
+			answer.Seq, answer.LastSeq, answer.Job = q.Seq, q.Seq, q.Job
+			sess.asking.answers <- answer
+		}()
+		_, said := pp.ask("POST", "/api/v1/agents/a.example.com/jobs/patch/run", `{"reason":"a test"}`, bearer(opToken))
+		return strings.TrimSpace(said)
 	}
-	resp.Body.Close()
+	// Whoever asks in a freeze hears of that.
+	if got := asks(&upkeepv1.Answer{Run: "patch-8"}); got != `{"run":"patch-8"}` {
+		t.Error(got)
+	}
+	pp.srv.sched.mu.Lock()
+	today := pp.srv.now().In(pp.srv.sched.loc).Format(time.DateOnly)
+	pp.srv.sched.hold(Document{Freezes: []Freeze{{today, today, "the move"}}})
+	pp.srv.sched.mu.Unlock()
+	if got := asks(&upkeepv1.Answer{Run: "patch-9"}); got != fmt.Sprintf(`{"run":"patch-9","frozen":{"from":%[1]q,"to":%[1]q,"reason":"the move"}}`, today) {
+		t.Error(got)
+	}
+	// What a person asked for in vain is found by that.
+	asks(&upkeepv1.Answer{Refused: "it is blocked"})
 	if a := ask[ActivityAnswer](t, pp, "/activity", url.Values{"result": {"refused"}}); len(a.Entries) != 1 || !strings.Contains(a.Entries[0].Text, "which the agent refused: it is blocked") {
 		t.Errorf("refused: %+v", a.Entries)
 	}
