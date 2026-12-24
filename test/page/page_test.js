@@ -39,7 +39,7 @@ function page(fetch) {
     fetch, getComputedStyle: () => ({ paddingLeft: "0", paddingRight: "0" }), console, AbortController, Intl, URLSearchParams, TextEncoder, Error, localStorage: none, sessionStorage: none, scrollTo() {},
     AbortSignal: { timeout: (ms) => { limits.push(ms); const c = new AbortController(); setImmediate(() => c.abort(new DOMException("late", "TimeoutError"))); return c.signal; }, any: (L) => AbortSignal.any(L) } });
   const src = fs.readFileSync(__dirname + "/../../internal/server/page/page.js", "utf8").replace(/\nstart\(\);\s*$/, "\n");
-  vm.runInContext(src + "\nglobalThis.P = { SHAPES, saidOf, stepperH, saidIn, palNumber, PAL, config, some, whenNext, DO, matching, words, noneH, foundH, foundS, reportedH, factsIn, FACTS, nowCard, pastH, runDraw, pastScale, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, lastH, otherH, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, successH, nextH, colsOf, passes, tryAdd, nowH, host, twiceIn, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
+  vm.runInContext(src + "\nglobalThis.P = { SHAPES, saidOf, stepperH, saidIn, palNumber, PAL, palTry, config, some, whenNext, DO, matching, words, noneH, foundH, foundS, reportedH, factsIn, FACTS, nowCard, pastH, runDraw, pastScale, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, lastH, otherH, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, successH, nextH, colsOf, passes, tryAdd, nowH, host, twiceIn, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
   return { ...ctx.P, ids, limits };
 }
 const a = { name: "a.example.com", status: "online", connected: true }, t = 1.7e12;
@@ -214,6 +214,13 @@ test("a fact with its key and value is found exactly, and a part of one anywhere
   for (const typed of ["updates.pending=1 nosuch", "os="]) assert.equal(hint(typed), "None.", typed);
 });
 
+test("the empty search tries a number that some agent has above 0", () => {
+  const P = page(), last = () => P.palTry()[1].at(-1)[0];
+  knows(P, { a: { check: { kernel: "5.14.0", pending: "0", "reboot.required": "1" } }, b: { check: { pending: "4" } } });
+  assert.equal(last(), "pending>0");
+  knows(P, { a: { check: { kernel: "5.14.0", pending: "0", "reboot.required": "1" } } });
+  assert.equal(last(), "reboot.required=1");
+});
 test("facts are found by a comparison, a wildcard, and what isn't reported", () => {
   const P = page();
   knows(P, {
