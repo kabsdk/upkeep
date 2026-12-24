@@ -625,6 +625,15 @@ func (s *scheduler) state(name string) *schedState {
 	return st
 }
 
+// draft is a copy of that, for a change that may not be made. Called with s.mu held.
+func (s *scheduler) draft(name string) *schedState {
+	var c schedState
+	if st := s.states[name]; st != nil {
+		c = *st
+	}
+	return &c
+}
+
 // decide writes down what a person changed in a schedule's state, and only then does it count: one that a restarted server
 // wouldn't know isn't said to be done. Called with s.mu held.
 func (s *scheduler) decide(name string, next schedState) error {
@@ -1188,49 +1197,59 @@ func (s *scheduler) put(base int64, in []Schedule, by, reason string) (doc Docum
 	if len(what) == 0 {
 		return s.doc, nil, nil, nil
 	}
-	next := Document{Revision: s.doc.Revision + 1, Schedules: out}
-	if err := s.st.SaveDocument(next, Change{Revision: next.Revision, At: now.UnixMilli(), By: by, Reason: reason, What: what}); err != nil {
-		return s.doc, nil, nil, fmt.Errorf("can't keep the schedules on the disk, so nothing changed: %w", err)
-	}
-	old := map[string]Schedule{}
+	old, states, unblocked := map[string]Schedule{}, map[string]*schedState{}, map[string]string{}
 	for _, sc := range s.doc.Schedules {
 		old[sc.Name] = sc
 	}
-	s.doc = next
 	for _, sc := range out {
+		st := s.draft(sc.Name)
 		o, had := old[sc.Name]
-		delete(old, sc.Name)
 		if !had || !o.sameTimes(sc) {
-			s.next[sc.Name] = s.after(sc, now)
-			st := s.state(sc.Name)
-			st.Since = now.UnixMilli()
-			if slices.Contains(unskips, sc.Name) {
-				st.Skipped = nil
-			}
-			s.saveState(sc.Name)
+			st.Since, states[sc.Name] = now.UnixMilli(), st
 		}
-		st := s.states[sc.Name]
+		if slices.Contains(unskips, sc.Name) {
+			st.Skipped, states[sc.Name] = nil, st
+		}
 		if slices.Contains(unplans, sc.Name) {
-			st.Once = nil
-			s.saveState(sc.Name)
+			st.Once, states[sc.Name] = nil, st
 		}
-		if st == nil || st.Blocked == nil {
-			continue
+		if b := st.Blocked; b != nil {
+			left, why := k.left(b, o, sc)
+			st.Blocked, states[sc.Name] = &Block{At: b.At, Run: b.Run, Failed: left}, st
+			if why != "" {
+				st.Blocked, unblocked[sc.Name] = nil, why
+			}
 		}
-		if left, why := k.left(st.Blocked, o, sc); why != "" {
-			st.Blocked = nil
-			s.log.Info(fmt.Sprintf("schedule %s is no longer blocked: %s", sc.Name, why), "schedule", sc.Name)
-		} else {
-			st.Blocked.Failed = left
-		}
-		s.saveState(sc.Name)
 	}
 	for name := range old { // removed: its runs stay, and its numbers go on if it comes back
-		delete(s.next, name)
-		if st := s.states[name]; st != nil && (st.Paused != nil || st.Blocked != nil || st.Missed != nil || st.Skipped != nil || st.Once != nil) {
+		if !slices.ContainsFunc(out, func(sc Schedule) bool { return sc.Name == name }) {
+			st := s.draft(name)
 			st.Paused, st.EndSaid, st.Blocked, st.Missed, st.Skipped, st.Once = nil, false, nil, nil, nil, nil
-			s.saveState(name)
+			states[name] = st
 		}
+	}
+	next := Document{Revision: s.doc.Revision + 1, Schedules: out}
+	if err := s.st.SaveDocument(next, Change{Revision: next.Revision, At: now.UnixMilli(), By: by, Reason: reason, What: what}, states); err != nil {
+		return s.doc, nil, nil, fmt.Errorf("can't keep the schedules on the disk, so nothing changed: %w", err)
+	}
+	s.doc = next
+	for name, st := range states {
+		*s.state(name) = *st
+	}
+	if s.changed != nil {
+		s.changed()
+	}
+	for _, sc := range out {
+		if o, had := old[sc.Name]; !had || !o.sameTimes(sc) {
+			s.next[sc.Name] = s.after(sc, now)
+		}
+		if why := unblocked[sc.Name]; why != "" {
+			s.log.Info(fmt.Sprintf("schedule %s is no longer blocked: %s", sc.Name, why), "schedule", sc.Name)
+		}
+		delete(old, sc.Name)
+	}
+	for name := range old {
+		delete(s.next, name)
 		if g := s.going[name]; g != nil && g.run.Stopped == nil { // as a person stops it: the agents that run finish
 			g.run.Stopped = &Action{At: now.UnixMilli(), By: by, Reason: "the schedule was removed: " + reason}
 			g.halt = "the schedule was removed"

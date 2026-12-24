@@ -444,7 +444,7 @@ func TestPageAPI(t *testing.T) {
 	}
 	pp.srv.store.SaveRun(&SchedRun{Schedule: "lb", N: 1, Started: at, Ended: at + 30, Result: "succeeded", Summary: "2 of 2 succeeded",
 		Agents: []Turn{{Agent: "a.example.com", Run: "patch-1", State: "succeeded"}, {Agent: "b.example.com", Run: "patch-9"}, {Agent: "b.example.com"}}})
-	pp.srv.store.SaveDocument(Document{Revision: 1}, Change{Revision: 1, At: at + 1, By: "kabs", Reason: "a test", What: []string{"added lb", "added db"}})
+	pp.srv.store.SaveDocument(Document{Revision: 1}, Change{Revision: 1, At: at + 1, By: "kabs", Reason: "a test", What: []string{"added lb", "added db"}}, nil)
 	pp.srv.note(Entry{At: at + 40, Kind: actConnection, Agent: "a.example.com", Text: "connected, version 1.2"})
 	get := func(path string, v any) {
 		t.Helper()

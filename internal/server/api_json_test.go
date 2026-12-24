@@ -155,7 +155,7 @@ func TestAnswersAreOfTheirTypes(t *testing.T) {
 	pp.srv.sched.doc.Schedules = []Schedule{{Name: "nightly", Job: "patch", Targets: []string{a}, At: "02:00"}}
 	pp.srv.store.Add(a, "patch-1", 1, []*upkeepv1.RunMsg{reported(11, "pre-check", "<pending=9"), reported(20, "patch", "pending=0")})
 	pp.srv.store.SaveRun(&SchedRun{Schedule: "nightly", N: 1, Started: 10, Ended: 30, Result: "succeeded", Settings: Schedule{Targets: []string{a}}, Agents: []Turn{{Agent: a, State: "succeeded", Run: "patch-1"}}})
-	pp.srv.store.SaveDocument(Document{Revision: 1}, Change{Revision: 1, At: 5, By: "kabs", What: []string{"added nightly"}})
+	pp.srv.store.SaveDocument(Document{Revision: 1}, Change{Revision: 1, At: 5, By: "kabs", What: []string{"added nightly"}}, nil)
 	pp.srv.configs[a] = &AgentConfig{Jobs: []JobInfo{{Name: "patch", Steps: []JobStep{{Name: "patch", Lease: true}}}}, BootTimeout: Duration(time.Minute)}
 	fill := strings.NewReplacer("{agent}", a, "{run}", "patch-1", "{name}", "nightly", "{n}", "1", "{job}", "patch", "{key}", "pending", "/find", "/find?q=pending", "/first", "/first?from=2026-12-30+08:00", "/time", "/time?at=2026-12-30+08:00")
 	for path, of := range answers {

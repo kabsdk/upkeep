@@ -82,6 +82,11 @@ func TestTry(t *testing.T) {
 		if w.status("w").Blocked == nil {
 			t.Error("asking unblocked it")
 		}
+		w.put("kabs", sc)
+		if w.status("w").Blocked != nil {
+			t.Error("it is still blocked")
+		}
+		w.logs.expect(t, "schedule w is no longer blocked: the agents that failed aren't in it any more")
 	})
 }
 

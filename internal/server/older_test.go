@@ -296,7 +296,7 @@ func TestResultsAreFound(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if err := st.SaveDocument(Document{Revision: 1}, Change{Revision: 1, At: 2, By: "ann", What: []string{"added lb"}}); err != nil {
+		if err := st.SaveDocument(Document{Revision: 1}, Change{Revision: 1, At: 2, By: "ann", What: []string{"added lb"}}, nil); err != nil {
 			t.Fatal(err)
 		}
 		for result, want := range map[string][]string{"unknown": {"run ", a + "/patch-3", a + "/patch-2"}, "failed": {a + "/patch-4"}, "failed,unknown": {"run ", a + "/patch-4", a + "/patch-3", a + "/patch-2"}, "refused": nil} {
@@ -515,7 +515,7 @@ func TestOlder(t *testing.T) {
 			}
 			if n%10 == 0 {
 				noted[""]++
-				if err := st.SaveDocument(Document{Revision: int64(n/10 + 1)}, Change{Revision: int64(n/10 + 1), At: at, By: "ann", What: []string{fmt.Sprint("changed ", n)}}); err != nil {
+				if err := st.SaveDocument(Document{Revision: int64(n/10 + 1)}, Change{Revision: int64(n/10 + 1), At: at, By: "ann", What: []string{fmt.Sprint("changed ", n)}}, nil); err != nil {
 					t.Fatal(err)
 				}
 			}

@@ -203,7 +203,7 @@ func TestSchedulesThatArentGood(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := db.SaveDocument(Document{Revision: 1, Schedules: []Schedule{c.sc}}, Change{Revision: 1, At: 1, By: "kabs", Reason: "a test", What: []string{"x"}}); err != nil {
+				if err := db.SaveDocument(Document{Revision: 1, Schedules: []Schedule{c.sc}}, Change{Revision: 1, At: 1, By: "kabs", Reason: "a test", What: []string{"x"}}, nil); err != nil {
 					t.Fatal(err)
 				}
 				copied := copyMade(t, dir)
@@ -428,7 +428,7 @@ func TestRestoreSettlesTheCopy(t *testing.T) {
 		{Name: "week", Job: "patch", Targets: []string{"a.example.com"}, At: "04:00", AtOnce: 1, StopOnFailure: &stops},
 		{Name: "month", Job: "patch", Targets: []string{"c.example.com"}, At: "05:00", AtOnce: 1, StopOnFailure: &stops},
 	}}
-	if err := st.SaveDocument(doc, change); err != nil {
+	if err := st.SaveDocument(doc, change, nil); err != nil {
 		t.Fatal(err)
 	}
 	ours := &Pause{Action: Action{At: 5, By: "anna", Reason: "in the copy already"}}
@@ -728,7 +728,7 @@ func TestSchedulesStayGood(t *testing.T) {
 	}
 	defer st.Close()
 	in := []Schedule{{Name: "night", Job: "backup", Targets: []string{"gone.example.com", "group:lb"}, Days: []string{"mon"}, Window: "23:00-01:00", Wait: "10m"}}
-	if err := st.SaveDocument(Document{Revision: 1, Schedules: in}, Change{Revision: 1}); err != nil {
+	if err := st.SaveDocument(Document{Revision: 1, Schedules: in}, Change{Revision: 1}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if doc, _, _, err := st.LoadSchedules(); err != nil || len(doc.Schedules) != 1 {
@@ -809,7 +809,7 @@ func TestRestoreReadsEachRow(t *testing.T) {
 	}
 	doc := Document{Revision: 1, Schedules: []Schedule{{Name: "night", Job: "backup", Targets: []string{"a.example.com"}, At: "02:00"},
 		{Name: "week", Job: "backup", Targets: []string{"a.example.com"}, At: "03:00"}}}
-	if err := st.SaveDocument(doc, Change{Revision: 1, At: 1, By: "kabs"}); err != nil {
+	if err := st.SaveDocument(doc, Change{Revision: 1, At: 1, By: "kabs"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	st.Person("anna", "1", true)

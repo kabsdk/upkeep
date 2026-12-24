@@ -1045,6 +1045,62 @@ func TestSinceComesBackWithTheClock(t *testing.T) {
 	})
 }
 
+// cutOff is a server that stops as soon as a change of the schedules is on the disk: it writes no state by itself after that.
+type cutOff struct {
+	Store
+	on bool
+}
+
+func (c *cutOff) SaveState(name string, s *schedState) error {
+	if c.on {
+		return errors.New("the server stopped")
+	}
+	return c.Store.SaveState(name, s)
+}
+
+// What a change of the schedules does to a pause, a block, a skip or a chosen run is on the disk with it, or not at all: else a server that stops
+// right after it would run another job than ann had asked for.
+func TestAChangeIsWrittenWithWhatItDoes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		db, err := OpenStore(filepath.Join(t.TempDir(), "upkeep.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		c := &cutOff{Store: db}
+		w := newSched(t, newFleet(), c)
+		gone := backupIn("02:00-04:00")
+		gone.Name = "gone"
+		w.put("kabs", backupIn("02:00-04:00"), gone)
+		w.must(w.s.plan("n", clockOn(t, "2000-01-01 10:00"), "ann", "one more backup"))
+		w.must(w.s.skip("n", clockOn(t, "2000-01-01 02:00"), "ann", "x"))
+		w.must(w.s.pause("gone", true, 0, "ann", "x"))
+		other := backupIn("03:00-05:00")
+		other.Job = "patch"
+		c.on = true
+		w.put("bob", other)
+		doc, states, _, err := db.LoadSchedules()
+		if err != nil || len(doc.Schedules) != 1 || doc.Schedules[0].Job != "patch" {
+			t.Fatalf("%+v, %v", doc, err)
+		}
+		if n := states["n"]; n.Once != nil || n.Skipped != nil || n.Since == 0 || states["gone"].Paused != nil {
+			t.Errorf("%+v, %+v", n, states["gone"])
+		}
+		c.on = false
+		w.must(w.s.plan("n", clockOn(t, "2000-01-01 10:00"), "ann", "one more backup"))
+		if _, err := db.db.Exec(`CREATE TRIGGER full BEFORE INSERT ON schedule_states BEGIN SELECT RAISE(ABORT, 'the disk is full'); END`); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, _, err := w.s.put(doc.Revision, []Schedule{backupIn("03:00-05:00")}, "bob", "x"); err == nil || !strings.Contains(err.Error(), "so nothing changed: ") {
+			t.Errorf("%v", err)
+		}
+		is, _ := w.s.status()
+		if doc, _, _, err := db.LoadSchedules(); err != nil || doc.Schedules[0].Job != "patch" || is.Schedules[0].Job != "patch" || w.status("n").Once == nil {
+			t.Errorf("%+v, %+v, %v", doc, is, err)
+		}
+	})
+}
+
 // A run that somebody asked for is of the job as it was then: with another job it isn't made, nor when the schedule is removed, and the change says
 // so. With other agents it is, and whoever makes that change is told.
 func TestAChangeAndAChosenRun(t *testing.T) {

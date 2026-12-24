@@ -101,8 +101,8 @@ func strictly(data string, v any) error {
 	return nil
 }
 
-// SaveDocument keeps a new revision of the document, and the change that made it.
-func (st *SQLStore) SaveDocument(d Document, c Change) error {
+// SaveDocument keeps a new revision of the document, the change that made it, and what that did to the schedules' states: all or nothing.
+func (st *SQLStore) SaveDocument(d Document, c Change, states map[string]*schedState) error {
 	doc, err := json.Marshal(d.Schedules)
 	if err != nil {
 		return err
@@ -111,9 +111,22 @@ func (st *SQLStore) SaveDocument(d Document, c Change) error {
 	if err != nil {
 		return err
 	}
-	_, err = st.db.Exec(`INSERT INTO schedule_changes (revision, at, by, reason, what, doc) VALUES (?, ?, ?, ?, ?, ?)`, d.Revision, c.At,
+	tx, err := st.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	_, err = tx.Exec(`INSERT INTO schedule_changes (revision, at, by, reason, what, doc) VALUES (?, ?, ?, ?, ?, ?)`, d.Revision, c.At,
 		c.By, c.Reason, string(what), string(doc))
-	return err
+	for name, s := range states {
+		if err == nil {
+			err = saveState(tx, name, s)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Changes are the changes of the document after a place, the latest first, at most limit.
@@ -321,7 +334,10 @@ func (m *memorySchedules) LoadSchedules() (Document, map[string]*schedState, []*
 	return doc, states, going, nil
 }
 
-func (m *memorySchedules) SaveDocument(d Document, c Change) error {
+func (m *memorySchedules) SaveDocument(d Document, c Change, states map[string]*schedState) error {
+	for name, st := range states {
+		m.SaveState(name, st)
+	}
 	m.smu.Lock()
 	defer m.smu.Unlock()
 	var dc Document
