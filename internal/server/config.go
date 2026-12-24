@@ -199,6 +199,13 @@ func Check(cfg *Config, f agentconfig.Files) (problems, warnings []string, until
 			}
 		}
 	}
+	if cfg.People != nil {
+		for _, t := range cfg.People.Tokens {
+			if end, err := time.Parse(time.DateOnly, t.Expires); err == nil && !now().Before(end) {
+				warnings = append(warnings, fmt.Sprintf("people.tokens: %s expired on %s, and the server refuses it", t.Name, t.Expires))
+			}
+		}
+	}
 	if p := cfg.People; p != nil && p.SignIn != nil {
 		_, mine, _ := net.SplitHostPort(p.Listen)
 		if u, err := url.Parse(p.SignIn.URL); err == nil && cmp.Or(u.Port(), "443") != mine {

@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -264,7 +265,9 @@ func connect(base string) (*client, error) {
 		ca = "" // the system's CAs check it
 	}
 	// No redirect is followed: the token, or a code, would go along to where it points.
-	return &client{base: base, ca: ca, http: &http.Client{Transport: &http.Transport{TLSClientConfig: cfg, ResponseHeaderTimeout: 60 * time.Second},
+	dial := &net.Dialer{Timeout: 10 * time.Second}
+	return &client{base: base, ca: ca, http: &http.Client{Transport: &http.Transport{TLSClientConfig: cfg, ResponseHeaderTimeout: 60 * time.Second,
+		DialContext: dial.DialContext, TLSHandshakeTimeout: 10 * time.Second},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }
 
@@ -644,8 +647,13 @@ func token(name, role, expires, out string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "upkeepctl token:", why)
 		return 2
 	}
-	if _, err := time.Parse(time.DateOnly, expires); err != nil {
+	end, err := time.Parse(time.DateOnly, expires)
+	if err != nil {
 		fmt.Fprintln(stderr, "upkeepctl token: --expires is a date, such as 2027-06-30: every token has an end")
+		return 2
+	}
+	if !end.After(time.Now()) {
+		fmt.Fprintf(stderr, "upkeepctl token: --expires is %s, and the token works until the day before it: give a later day\n", expires)
 		return 2
 	}
 	if out == "" {
@@ -656,6 +664,10 @@ func token(name, role, expires, out string, stdout, stderr io.Writer) int {
 	rand.Read(b)
 	secret := base64.RawURLEncoding.EncodeToString(b)
 	f, err := os.OpenFile(out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		fmt.Fprintf(stderr, "upkeepctl token: %s is there already. If nobody needs the token in it, delete it and run this again, or give another --out\n", out)
+		return 1
+	}
 	if err != nil {
 		fmt.Fprintln(stderr, "upkeepctl token:", err)
 		return 1

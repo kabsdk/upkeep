@@ -138,15 +138,17 @@ func TestCheckConfigSignIn(t *testing.T) {
 	cfg := filepath.Join(dir, "server.yaml")
 	os.WriteFile(cfg, []byte(fmt.Sprintf("version: 1\nname: upkeep.example.com\nagents: [a.example.com]\ntls:\n"+
 		"  cert: %[1]s/server.pem\n  key: %[1]s/server.key\n  ca: %[1]s/ca.pem\n  crl: %[1]s/crl.pem\n"+
-		"people:\n  sign_in:\n    issuer: https://auth.example.com\n    client_id: upkeep\n    client_secret_file: %[1]s/private/sign-in.secret\n"+
+		"people:\n  tokens: [{name: old, role: viewer, expires: 2001-01-01, sha256: "+strings.Repeat("a", 64)+"}]\n"+
+		"  sign_in:\n    issuer: https://auth.example.com\n    client_id: upkeep\n    client_secret_file: %[1]s/private/sign-in.secret\n"+
 		"    url: https://upkeep.example.com\n    roles: {viewer: [staff]}\n", dir)), 0o600)
 	files.Now = func() time.Time { return identitytest.Now }
 	defer func(was string, a func() (account, bool)) { installed, serverAccount = was, a }(installed, serverAccount)
 	installed = cfg
 	serverAccount = func() (account, bool) { return account{uid: uint32(os.Getuid())}, true }
 	var stdout, stderr bytes.Buffer
-	if code := checkConfig(cfg, files, nil, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "  people  on :443, 0 tokens\n"+
-		"  page    sign-in with https://auth.example.com, at https://upkeep.example.com; it can only look, as there is no people.sign_in.second_factor\n") {
+	if code := checkConfig(cfg, files, nil, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "  people  on :443, 1 tokens\n"+
+		"  page    sign-in with https://auth.example.com, at https://upkeep.example.com; it can only look, as there is no people.sign_in.second_factor\n") ||
+		!strings.Contains(stderr.String(), "people.tokens: old expired on 2001-01-01") {
 		t.Fatalf("%d\n%s%s", code, stdout.String(), stderr.String())
 	}
 	os.Chmod(private, 0o055) // as if root owned it, and others could search it but not the server's user

@@ -54,6 +54,7 @@ wrong. Only if that is clearly better than a playbook does the rest follow.
 | 18 | Browser tests | Tests of the page in a browser, run on the demo, with `make ui-test`: what is cut off, pages that fail, where the main links lead, Back, and fields that no answer has. GitHub can run the tests for each pull request (decision 60) |
 | 19 | The guide's words | The page says Succeeded, Nothing to do and Blocked, as the guide does, and the words it had before still find them (decision 65) |
 | 20 | The guide's order | The guide goes from what Upkeep is, by writing jobs, groups, using and running it, to a reference. What the text says of where something else is was put right, a server that somebody broke into and the exit codes have sections of their own, and every old address still leads to its subject |
+| 21 | Getting started | A chapter of the guide that goes from three machines to a first run, one command after the other, each with what it prints. Followed word for word in clean containers on AlmaLinux 9 and 10, Debian 13 and Ubuntu 24.04 |
 
 ## Found on 21 December 2026
 

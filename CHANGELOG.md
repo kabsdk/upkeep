@@ -36,6 +36,10 @@ Between the first step and the last, nothing alerts about a machine that is bloc
   that you see what Upkeep does. The addresses in it are the page's, such as `#/agents/…` for `#/agent/…`.
 - **The page uses the guide's words for how a run ended:** *Succeeded* or *Nothing to do* for *Passed*, and *Blocked* for a run that blocked its agent, which said *Failed*.
   The search, the filter in Activity and your bookmarks of a filtered list still take the old words, and "failed" finds what is blocked too.
+- **The guide has a chapter *Getting started*:** from three machines to a server, an agent and a first run, one command after the other, each with what it prints and a check
+  that it worked.
+- **`upkeepctl` gives up after 10 seconds** when a firewall drops what it sends, where it said nothing for two minutes. `upkeepctl token` refuses an end that has passed, and says what to do
+  when the token's file is there already. `upkeep-server check-config` warns of a token that has expired.
 - **The guide has a new order:** what Upkeep is, writing jobs, groups, using it, running it, security, what to do when something fails, and a reference. Every link to a
   part of it still leads there. New are what to do when somebody has broken into the Upkeep server, step by step, and a table of the commands and their exit codes.
 - **The packages of a release are on GitHub,** and the guide says where.
