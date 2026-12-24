@@ -542,7 +542,7 @@ app01.infra.example.com started find-updates-2
       <li><a href="#schedules">Schedules</a>, which start the jobs.</li>
       <li><a href="#metrics">Alerts</a>, and <a href="#backup">the server's backup</a>.</li>
     </ol>
-    <p><b>The certificates end after a year,</b> the server's too, and nothing renews them by itself. <a href="#certificates">Renew them</a> once a month, from now on.</p>
+    <p><b>The certificates end after a year,</b> the server's too, and nothing renews them by itself. <a href="#three-steps">Renew them</a> once a month, from now on.</p>
     <p>Keep the directory <code>upkeep-ca</code> and the key <code>~/upkeep-ca.key</code>: every further certificate needs them, and without the directory nobody can
       revoke one. The key has no password, so whoever can read it can sign for any machine. Keep a copy of both somewhere offline or encrypted, never on the Upkeep server or on a machine with an agent.</p>
   </div>
@@ -1293,7 +1293,7 @@ ldap-nightly         patch          every day  in 01:00-05:00   next Fri 2026-12
       <li><b>The repair takes long, or needs a reboot.</b> The agent stays blocked and keeps the lease until the unblock, also over a reboot.</li>
       <li><b><code>patch</code> ends as Deferred on <code>ldap01</code>.</b> Then <code>ldap02</code> isn't well or doesn't answer, which the reason says: see <a href="#failures">When something
         fails</a>. As after "nothing to do" and "reboot pending", the schedule stays blocked. All that ends a block is under <a href="#states">Results</a>.</li>
-      <li><b><code>ldap01</code> never comes back.</b> Then it has to <a href="#group-changes">leave the group</a>.</li>
+      <li><b><code>ldap01</code> never comes back.</b> Then it has to <a href="#gone-for-good">leave the group</a>.</li>
     </ul>
   </div>
 
@@ -1388,13 +1388,12 @@ lease #4 the lease is over, and another member can have it</code></pre>
         groups become one: if a machine of each is in the middle of a run then, both are down, both are blocked, and each needs
         <code>sudo upkeep unblock</code> once you have looked at it.</li>
       <li><b>Rename a member only while it has no lease:</b> its old name is taken out, as if that machine were gone.</li>
-      <li><b>A machine that is gone for good</b> goes in this order:
+      <li id="gone-for-good"><b>A machine that is gone for good</b> goes in this order:
         <ol>
-          <li>If it had the lease, run <code>sudo upkeep lease forget NAME</code> on every member that is left: it may be down in the
-            middle of its run, so <code>upkeep-agent check-config</code> refuses a config without it until then, and an agent
-            that has one anyway runs no job that needs the lease.</li>
-          <li>Take it out of <code>members</code> on the others. In a group of two, take
-            the whole group block out of the one that is left, and put it back when the other is there again.</li>
+          <li>Run <code>sudo upkeep lease forget NAME</code> on every member that is left. One that has noted no lease of it says so, and nothing changes. Before that,
+            <code>upkeep-agent check-config</code> refuses a config without a machine that may be down in the middle of its run.</li>
+          <li>Take it out of <code>members</code> on the others, and restart their agents. In a group of two, take
+            the whole group block out of the one that is left, until it has another member.</li>
           <li>In a group of two, a schedule on <code>group:ldap</code> would now run on nobody: give it the
             machine that is left, which also ends a block of that schedule by the lost one.</li>
         </ol>
@@ -1476,25 +1475,26 @@ lease #4 the lease is over, and another member can have it</code></pre>
     <h3>An agent's status</h3>
     <p>Each agent has one status, the first of these that is true:</p>
     <div class="tw wrap"><table>
-      <tr><td><b>Quarantined</b></td><td>An admin has the server refuse it</td></tr>
-      <tr><td><b>Down</b></td><td>It reboots, and its <code>boot_timeout</code> hasn't passed yet</td></tr>
-      <tr><td><b>Lost</b></td><td>It isn't connected. An agent that has never been says <i>never connected</i> instead</td></tr>
-      <tr><td><b>Blocked</b></td><td>With the step, the run and why</td></tr>
+      <tr><th>Status</th><th>It means</th><th>What to do</th></tr>
+      <tr><td><b>Quarantined</b></td><td>An admin has the server refuse it</td><td>As after <a href="#machine-broken-into">a break-in</a>. An admin ends it</td></tr>
+      <tr><td><b>Down</b></td><td>It reboots, and its <code>boot_timeout</code> hasn't passed yet</td><td>Nothing yet</td></tr>
+      <tr><td><b>Lost</b></td><td>It isn't connected. An agent that has never been says <i>never connected</i> instead</td><td>See whether the machine is up and has its network, and run <code>systemctl status upkeep-connect</code> on it</td></tr>
+      <tr><td><b>Blocked</b></td><td>Its last run with the lease may have left it down or half changed. It takes no more jobs that need the lease</td><td>Look at it: <a href="#recover">From a failure back to normal</a></td></tr>
       <tr><td><b>Config differs</b></td><td>The group's members don't agree who is in it or what they check on each other, so none of them gets the lease. Or the agent says it is in
-        a group that doesn't name it</td></tr>
-      <tr><td><b>Running</b></td><td>With the job</td></tr>
-      <tr><td><b>Certificate expires</b></td><td>Within 30 days</td></tr>
-      <tr><td><b>Reboot pending</b></td><td>With the hours in which it may reboot</td></tr>
-      <tr><td><b>Paused</b></td><td>Every schedule skips it</td></tr>
-      <tr><td><b>State unknown</b></td><td>The server doesn't know what the agent says of itself, as from an agent older than the server. The agent may be blocked</td></tr>
-      <tr><td><b>Runs unknown</b></td><td>The server can't read the agent's runs, and the server's journal says why. If the database is damaged, <a href="#restore">put the last copy back</a>. If the disk is full or can't be read, repair
+        a group that doesn't name it</td><td>Give every member <a href="#group-config">the same block <code>group</code></a>, and restart the agents</td></tr>
+      <tr><td><b>Running</b></td><td>A job runs on it</td><td>Nothing</td></tr>
+      <tr><td><b>Certificate expires</b></td><td>One of its certificates ends within 30 days, or has ended</td><td>Run <a href="#three-steps">the three steps</a> for it</td></tr>
+      <tr><td><b>Reboot pending</b></td><td>A step asked for a reboot that hasn't happened</td><td>The job's next run may do it: <a href="#reboots">Reboots</a></td></tr>
+      <tr><td><b>Paused</b></td><td>Every schedule skips it</td><td>Resume it when that is over</td></tr>
+      <tr><td><b>State unknown</b></td><td>The server doesn't know what the agent says of itself, as from an agent older than the server. The agent may be blocked</td><td>Run <code>sudo upkeep status</code> on it, and upgrade an older agent</td></tr>
+      <tr><td><b>Runs unknown</b></td><td>The server can't read the agent's runs, and the server's journal says why</td><td>If the database is damaged, <a href="#restore">put the last copy back</a>. If the disk is full or can't be read, repair
         that and <a href="#apply-server">restart the server</a></td></tr>
-      <tr><td><b>Online</b></td><td>None of the others</td></tr>
+      <tr><td><b>Online</b></td><td>None of the others</td><td>Nothing</td></tr>
     </table></div>
     <p>The agent tells the server what only it knows, and the page and
       <code>upkeepctl agents</code> show it beside the status, also who has a group's lease and what the others wait for;
       for one that isn't connected, as it said last.</p>
-    <p>The last two before <i>Online</i> need attention too, and stand beside any other status too, state unknown as <i>own state unknown</i>.</p>
+    <p><b>State unknown</b> and <b>runs unknown</b> are also shown beside any other status, the first as <i>own state unknown</i>.</p>
     <p id="last-change"><b>Last change</b> on the list of agents is the last run that changed the machine, by a step with <code>lease: true</code>. What had nothing to do since stands
       below it, and a run of any job that failed, was blocked or was deferred above it, until that job passes. Instead of a run it may say <b>never</b>, when none of the agent's
       jobs has changed the machine yet; <b>unknown</b>, when the server doesn't know the agent's jobs; or <b>none</b>, when no step has <code>lease: true</code>, so Upkeep can't
@@ -1708,7 +1708,7 @@ patch         #15       2026-12-16 03:02:11  blocked: step post-check, try 120 i
         <code>upkeep-connect</code> restarts with it, a job that is running carries on, and an upgrade of the package restarts both. <code>upkeep status</code> says on its <code>Changed:</code> line
         what changed since the last start.</li>
       <li id="journal"><b>The job log</b> is the systemd journal: every run, step and command, how it ended, who asked, and what was
-        refused. Search it by field, such as <code>journalctl _UID=0 UPKEEP_JOB=patch UPKEEP_RESULT=failed</code>.
+        refused. <code>journalctl -t upkeep-agent _UID=0</code> shows all of it. Search it by field, such as <code>journalctl _UID=0 UPKEEP_JOB=patch UPKEEP_RESULT=failed</code>.
         <code>_UID=0</code> leaves out what other users wrote to the journal under the agent's name. A message is always one
         line: <code>;</code> stands where a script's or a person's text had a line break. What the
         commands wrote is in the run's folder, <code>/var/lib/upkeep/runs/patch-15</code>.</li>
@@ -1773,8 +1773,10 @@ agents:
       <a href="#server-config">The server's config</a>.</p>
     <p>The server takes no agent that isn't in that list, also not one with a good certificate.</p>
     <p id="apply-server"><b>Restart it after a change</b> of its config, such as of that list, of its certificate or of its key:
-      <code>sudo upkeep-server check-config &amp;&amp; sudo systemctl restart upkeep-server</code>. Not while a schedule runs: that skips the agents that are left. It reads the CA and the
+      <code>sudo upkeep-server check-config &amp;&amp; sudo systemctl restart upkeep-server</code>. It reads the CA and the
       CRL again by itself when its files change, and ends the stream of an agent that the CRL revokes.</p>
+    <p><b>Don't restart it while a schedule runs,</b> unless somebody has to lose their access at once. The agents that are left are skipped, and one that is
+      just being asked counts as lost, which can block the schedule. Everybody has to sign in again.</p>
     <p>It makes its key itself, readable by its own user alone, and gets its certificate, the CA and the CRL as an agent
       does. That takes a CA, which you make once: see <a href="#certificates">Certificates</a>, also for how to renew it. The commands, from the package to the start, are in
       Getting started, steps <a href="#first-packages">2</a>, <a href="#first-server-config">5</a> and <a href="#first-server">6</a>.</p>
@@ -1845,7 +1847,7 @@ $ sudo systemctl enable --now upkeep-agent</code></pre>
       <li><b>Upgrading restarts what runs.</b> A job that is running carries on, so the job that patches a machine can
         upgrade its agent too, if the packages are in a repository that the machine uses. Whoever watches with <code>sudo upkeep run</code> is cut
         off then, with exit 2: <code>sudo upkeep watch</code> shows the rest.</li>
-      <li><b>Upgrade the server first:</b> a newer agent with an older server works, but the server may not show all of its state.</li>
+      <li><b>Upgrade the server first,</b> which <a href="#apply-server">restarts it</a>: a newer agent with an older server works, but the server may not show all of its state.</li>
       <li><b>The metrics' ports stay open</b> during an upgrade, so that nobody else can take them. So a
         change in the units of their sockets counts from the next boot, or after <code>sudo systemctl restart upkeep-metrics.socket</code>, but another address at once.</li>
       <li id="older"><b>Going back to an older agent</b> works only while no job runs, the agent isn't blocked and the machine doesn't have the lease:
@@ -1894,17 +1896,18 @@ $ scp upkeep01:upkeep01.json .
 $ upkeep-ca sign upkeep-ca upkeep01.infra.example.com --server --key ~/upkeep-ca.key &lt;upkeep01.json &gt;upkeep01.signed
 $ scp upkeep01.signed upkeep01:
 upkeep01$ sudo upkeep-server certificates --install &lt;upkeep01.signed
-upkeep01$ sudo systemctl restart upkeep-server</code></pre>
+upkeep01$ sudo systemctl restart upkeep-server   <span class="c"># only if its certificate is new</span></code></pre>
     <p><b>The folder <code>upkeep-ca</code></b> has <code>ca.pem</code>, <code>crl.pem</code> and every certificate signed. It
       isn't secret: keep it with the rest of the machines' files, such as in git, and commit all of it, new files too, after every sign and
       revoke. Without it nobody can revoke what was signed.</p>
     <p><b>The key</b> is secret, and never goes in the folder. It has no
       password: whoever can read the file can sign for any machine. Keep a copy of it somewhere safe, as nobody can revoke without it
       either. Bring a machine's request to the CA over a connection that you trust, such as <code>ssh</code>.</p>
-    <p><b>Run the three steps at least once a month:</b> a machine asks for a new certificate when 60 days are left. When
-      nothing is due, <code>--requests</code> prints <code>[]</code>, and the other two bring only a newer CRL. Restart
-      the agent when <code>--install</code> says that it installed something, or that the agent doesn't use all of
-      them yet.</p>
+    <p id="three-steps"><b>The three steps</b> renew a machine's certificates and bring it the newest CRL: <code>--requests</code> on the machine, <code>upkeep-ca sign</code> where the CA's key is,
+      and <code>--install</code> on the machine. <b>Run them for every machine at least once a month.</b> It asks for a new certificate when 60 days are left. When nothing is due,
+      <code>--requests</code> prints <code>[]</code>, and the other two bring only a newer CRL.</p>
+    <p>Restart the agent when <code>--install</code> says that it installed something, or that the agent doesn't use all of them yet. <a href="#apply-server">Restart the server</a> only when it says
+      that it installed the server's certificate.</p>
     <p>Each exits 0 when it did it, 1 when it refused and changed nothing, and 2 when it was called wrongly or
       couldn't read its input or config.
       <code>sudo upkeep-agent certificates</code> shows the CA, what it has revoked, and until when each certificate is
@@ -1929,13 +1932,13 @@ upkeep01$ sudo systemctl restart upkeep-server</code></pre>
       another machine's keys. A machine that was renamed only needs new keys: they say which files to delete. For one that comes back from a backup, see <a href="#restored">When something fails</a>.</p>
     <p id="revoke"><b>Revoking</b> every certificate of a machine:</p>
     <ol>
-      <li><code>upkeep-ca revoke upkeep-ca MACHINE --key FILE</code>. It signs nothing more for that machine until it has been rebuilt: then sign with <code>--rebuilt</code>.
-        If it says that nothing new was revoked, and the machine has had a certificate since the last time, your folder isn't up to date: get the newest one, and
-        revoke again.</li>
+      <li>Get the newest folder first, such as with <code>git pull</code>. A certificate that isn't in it isn't revoked, and nothing says so.</li>
+      <li><code>upkeep-ca revoke upkeep-ca MACHINE --key FILE</code>, in each folder that has signed for it if you are <a href="#replace-ca">replacing the CA</a>. It signs nothing more for that machine until it has been
+        rebuilt: then sign with <code>--rebuilt</code>. If it says that nothing new was revoked, and the machine has had a certificate since the last time, the folder is an old one.</li>
       <li>Commit the folder.</li>
-      <li>On every other machine, run the three steps, which give it the new CRL, and restart its agent.</li>
+      <li>On every other machine, run <a href="#three-steps">the three steps</a>, which give it the new CRL, and restart its agent.</li>
       <li id="server-crl"><b>The server needs the new CRL too,</b> and until it has it, it still takes the revoked machine. If its machine has an agent, that
-        agent's three steps do it, as both use the same file. If not, run the server's own three, above, also when
+        agent's three steps do it, as both use the same file. If not, run them with <code>upkeep-server</code>, also when
         <code>--requests</code> prints <code>[]</code>. It reads the file within half a minute, without a restart, and ends the machine's connection. It never takes an older CRL in place of a newer one while it runs: its journal says so, and what to do.</li>
     </ol>
     <p id="replace-ca"><b>Replacing the CA.</b> Its certificate is good for ten years. Replace it before the last 60 days, or
@@ -1949,13 +1952,13 @@ upkeep01$ sudo systemctl restart upkeep-server</code></pre>
         everybody who uses <code>upkeepctl</code>, scripts with <code>curl --cacert</code>, and a proxy in front of the page. They would
         refuse the server's new certificate. <code>check-config</code> says so if a machine has the new CA and not its CRL.</li>
       <li>On each machine delete <code>agent.pem</code> and <code>lease.pem</code>, and on the server's
-        <code>server.pem</code> too. Then do the three steps with the new folder and key, and restart. The order of the machines
+        <code>server.pem</code> too. Then do <a href="#three-steps">the three steps</a> with the new folder and key, and restart. The order of the machines
         doesn't matter, and the keys stay. The new CA doesn't know whom the old one revoked, so give no certificate to a machine that
         you revoked and haven't rebuilt.</li>
       <li>Once every machine is in the new folder's <code>issued/</code>, leave only the new CA's in both files, and restart the
         agents. Do the same in step 2's other places.</li>
     </ol>
-    <p>Until the last step every machine still takes the old CA's certificates too. So revoke a machine in each folder that has signed
+    <p>Until the last step every machine still takes the old CA's certificates too. So <a href="#revoke">revoke</a> a machine in each folder that has signed
       for it, and run the three steps with each of those. A folder that has signed nothing for it says so. And
       a certificate that somebody makes with the old key is still taken. If that is why you replace it, pause
       the schedules first and do all of it in one go.</p>
@@ -1989,8 +1992,8 @@ $ sudo upkeep-server restore /var/backups/upkeep.db</code></pre>
       <li><b>Read what <code>restore</code> says.</b> Who was quarantined or paused in the database that was there still is, and an agent of which
         it can't understand what that database says is quarantined, and named. If that database was gone or
         broken, it says that this isn't known. Then the server lets in an agent that was quarantined after the copy was made: if
-        somebody else may have its keys, revoke its certificates and give the server the new CRL before you start it. That is a file, and a restore
-        doesn't change it.</li>
+        somebody else may have its keys, <a href="#revoke">revoke its certificates</a> and <a href="#server-crl">give the server the new CRL</a> before you start it, which
+        works while it is stopped. That is a file, and a restore doesn't change it.</li>
       <li><b>Start the server:</b> <code>sudo systemctl start upkeep-server</code>.</li>
       <li><b>Look at each schedule, and resume it,</b> on the page or with <code>upkeepctl schedule resume NAME --reason TEXT</code>. Every one is
         paused. Its reason says if a failure had blocked it. Changes of the schedules after the copy are lost: do them again first. The
@@ -2204,7 +2207,7 @@ $ sudo tee /etc/upkeep/sign-in.secret &gt;/dev/null</code></pre>
       <a href="#roles">one table</a>.</p>
     <ul>
       <li><b><code>issuer</code></b> is the provider's address exactly as it names itself, to the last slash. Every address that the provider names for itself has to be
-        <code>https</code> too: behind a proxy it may have to be told so. The server checks its certificate with the system's CAs.</li>
+        <code>https</code> too: behind a proxy it may have to be told so. The Upkeep server checks the provider's certificate with the system's CAs.</li>
       <li><b>The groups</b> are in the claim <code>groups</code>, unless <code>groups_claim</code> names another. Somebody in none of the groups can't sign in, and the page says which
         groups the provider said they are in.</li>
       <li><b>A session</b> lasts 12 hours, and a restarted server signs everybody out.</li>
@@ -2213,7 +2216,7 @@ $ sudo tee /etc/upkeep/sign-in.secret &gt;/dev/null</code></pre>
     <p>The role is read when somebody signs in, and a session keeps it. When the provider then gives the same person another role, or
       none, at any sign-in or second factor, their other sessions end, <code>upkeepctl</code>'s too. So a change of somebody's groups
       counts from their next sign-in. When you take somebody out of a group at the provider who mustn't change anything from now on, take
-      their API tokens out of <code>server.yaml</code>, and <a href="#apply-server">restart the server</a>, outside your schedules' windows.</p>
+      their API tokens out of <code>server.yaml</code>, and <a href="#apply-server">restart the server</a> at once, which ends every session.</p>
   </div>
 
   <div class="sub" id="browser-certificate">
@@ -2247,7 +2250,7 @@ $ sudo install -m 0600 -o upkeep-server -g upkeep-server people.key /etc/upkeep/
       # acr: gold</code></pre>
     <p>The first change in a session sends you to the provider once more, and back to where you were, where you say yes to
       what you asked for. When your sign-in to the page already had both factors, you aren't sent at all.</p>
-    <p><b>How long a second factor counts is set at your provider.</b> Whether it asks you anything then is its own decision, and Upkeep takes its word for that,
+    <p><b>How long a second factor counts is set at your provider.</b> Whether it asks you anything at that first change is its own decision, and Upkeep takes its word for that,
       as it does for who you are. One that remembers that you signed in with two factors sends you straight back, also after you signed out of the page: that doesn't sign you out
       of the provider.</p>
     <p>The provider has to say in the
@@ -2314,7 +2317,7 @@ $ sudo install -m 0600 -o upkeep-server -g upkeep-server people.key /etc/upkeep/
       be down. <code>sudo upkeep status</code> on it says whether its agent runs, and whether its disk is full.
       If this machine noted that the silent one has the lease, the reason says that too, since when and for what:
       it may be down in the middle of its run, so bring it back and look at it. Only if it is gone for good,
-      forget its lease and take it <a href="#group-changes">out of the group</a>.</li>
+      <a href="#gone-for-good">forget its lease and take it out of the group</a>.</li>
     <li><b>A job that needs the lease is refused, because a member was taken out of the group.</b> This machine said yes
       to that one's lease, and hasn't heard that it is over: it may be down in the middle of its run. If that one still
       has this machine among its members, it says so when its run is over, and this machine goes on. Otherwise put it
@@ -2325,7 +2328,8 @@ $ sudo install -m 0600 -o upkeep-server -g upkeep-server people.key /etc/upkeep/
       <code>sudo upkeep lease</code> on the other one says what it is for. Then look at this one, and run
       <code>upkeep unblock</code>.</li>
     <li><b>An agent loses its connection.</b> The UI shows it at once. A planned reboot shows as <b>down</b>, rebooting, until
-      <code>boot_timeout</code> runs out, and then as <b>lost</b>.</li>
+      <code>boot_timeout</code> runs out, and then as <b>lost</b>. See whether the machine is up and has its network, and what
+      <code>systemctl status upkeep-connect</code> says on it.</li>
     <li><b>The agent itself restarts mid-job.</b> The command keeps running in its own unit, and the agent finds it
       again. The closing check and the steps that put something back lose no time of their <code>retry</code> when the
       agent was away. Any other step isn't tried again later than its <code>retry</code> says: after the patch has
@@ -2356,8 +2360,8 @@ $ sudo install -m 0600 -o upkeep-server -g upkeep-server people.key /etc/upkeep/
       room, and <code>journalctl -t upkeep-agent _UID=0</code> says so. It can be aborted meanwhile. A command that was running
       has failed if its end couldn't be written down.</li>
     <li><b>A machine doesn't come back from its reboot.</b> It answers nobody, so no other member goes down too. Once
-      it is back, however late, the run goes on by itself. If it is gone for good, forget its lease on the others, then
-      take it <a href="#group-changes">out of the group</a>.</li>
+      it is back, however late, the run goes on by itself. If it is gone for good,
+      <a href="#gone-for-good">forget its lease on the others, and take it out of the group</a>.</li>
     <li id="restored"><b>A machine is restored from a backup.</b> It has the backup's programs, config and CRL: write them again once it is back. With an old CRL it
       still trusts what was revoked since.</li>
     <li><b>A machine is rebuilt.</b> It makes new keys, and gets new certificates under the same name. If it had the group's
@@ -2380,7 +2384,7 @@ $ sudo install -m 0600 -o upkeep-server -g upkeep-server people.key /etc/upkeep/
           <li>In a group of three or more, take its name out of <code>members</code> on the others, so that they can go on.</li>
           <li>In a group of two, leave the group as it is: the one that is left shouldn't go down while this one is being rebuilt.</li>
         </ul></li>
-      <li><a href="#revoke">Revoke its certificates</a>, to the last step there: <code>upkeep-ca revoke upkeep-ca MACHINE --key FILE</code> alone changes nothing on any machine.
+      <li><a href="#revoke">Revoke its certificates</a>, all steps there: <code>upkeep-ca revoke upkeep-ca MACHINE --key FILE</code> alone changes nothing on any machine.
         Once each has the new CRL and its agent has restarted, no member takes its lease messages, and the server doesn't take the machine, quarantined or not.</li>
       <li>Rebuild it, and sign its new requests with <code>--rebuilt</code>. Until then <code>upkeep-ca</code> signs
         nothing for it, as root on it can make new keys, and it never signs a key that a revoked certificate has.</li>
@@ -2400,7 +2404,7 @@ $ sudo install -m 0600 -o upkeep-server -g upkeep-server people.key /etc/upkeep/
       <a href="#machine-broken-into">the section before</a>.</p>
     <ol>
       <li>Turn its machine off, or cut its network. The agents go on by themselves, and nothing new starts.</li>
-      <li><a href="#revoke">Revoke its certificates</a>, all but the last step there: <code>upkeep-ca revoke upkeep-ca MACHINE --key FILE</code> does the server's and its agent's, if it has one. An agent that has
+      <li><a href="#revoke">Revoke its certificates</a>, steps 1 to 4 there: <code>upkeep-ca revoke upkeep-ca MACHINE --key FILE</code> does the server's and its agent's, if it has one. An agent that has
         the new CRL and has restarted takes that machine as the server no more.</li>
       <li>Whoever else checks the server by the Upkeep CA has to be told:
         <ul>
@@ -2410,7 +2414,7 @@ $ sudo install -m 0600 -o upkeep-server -g upkeep-server people.key /etc/upkeep/
           <li>Browsers don't look at the CRL, and a proxy may not. If yours trust the Upkeep CA, <a href="#replace-ca">replace the CA</a> as well.</li>
         </ul></li>
       <li>Rebuild the machine, sign its new request with <code>--server --rebuilt</code>, and <a href="#restore">put a copy of the database back</a> that is older than the break-in.</li>
-      <li>Replace what was on it: the client secrets for <a href="#sign-in">the sign-in</a> and <a href="#second-factor">the second factor</a>, the key of <a href="#browser-certificate"><code>people.tls</code></a>, and
+      <li>Replace what was on it: the client secrets for <a href="#sign-in">the sign-in</a> and <a href="#second-factor">the second factor</a>, the key of <a href="#browser-certificate"><code>people.tls</code></a>, whose old certificate its own CA should revoke, and
         every <a href="#token">API token</a>, as each was sent to it.</li>
     </ol>
   </div>
@@ -2477,8 +2481,8 @@ jobs:
         <ul>
           <li>A command's program, and every directory above it, must be root's and writable by root only.
             Symbolic links are followed as the kernel follows them, and checked the same way.</li>
-          <li>So must a script's <code>#!</code> interpreter, and a file that the line gives it. For <code>#!/usr/bin/env name</code> that is the program env finds, and every
-            directory env looks in before it.</li>
+          <li>So must a script's <code>#!</code> interpreter, and a file that the line gives it. For <code>#!/usr/bin/env name</code>, so must the program that env finds, and every
+            directory that env looks in before it.</li>
           <li>Every directory on the commands' <code>PATH</code> must be root's alone too, since scripts run programs by name, and
             so must <code>/root</code>, their <code>HOME</code>.</li>
           <li>The certificates must be root's, and both keys readable by root only.</li>

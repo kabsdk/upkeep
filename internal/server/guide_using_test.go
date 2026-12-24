@@ -62,7 +62,7 @@ func TestGuideStatuses(t *testing.T) {
 		func() { info.RunsUnknown = "" },
 		func() {},
 	}
-	rows := guidetest.Table(t, "agent-status")
+	rows := guidetest.Table(t, "agent-status")[1:]
 	if len(rows) != len(ends) {
 		t.Fatalf("the guide has %d statuses, and not %d", len(rows), len(ends))
 	}
