@@ -176,7 +176,7 @@ type AgentInfo struct {
 	// rebooted. Neither while the server doesn't know.
 	LastReboot string `json:"last_reboot,omitempty"`
 	// Of its jobs that need the lease (LeaseJobs), the newest run that may have changed the machine, as its agent said; and the newest
-	// since that passed and changed nothing, if one did. Not one that was only to unblock the agent.
+	// since that passed and doesn't count as one, if there is one. Not one that was only to unblock the agent.
 	LastChange  *RunInfo `json:"last_change,omitempty"`
 	NothingToDo *RunInfo `json:"nothing_to_do,omitempty"`
 	// For one in a group, when it last ended the group's lease: until then it may have been down.

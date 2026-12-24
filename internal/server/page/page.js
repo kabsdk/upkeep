@@ -425,12 +425,12 @@ const noEnd = (a, job) => (a.runs_unknown || !a.version ? "unknown" : job || a.l
 // One that blocked the agent is its last change only once a later run of the job has passed: the unblock, before any other. A reboot that
 // waits is in the status, for as long as it does.
 const asChange = (a, r) => (r === a.last_change && r.result === "blocked" ? ["idle", "Blocked", "unblocked since"] : res(r.result).slice(0, 2));
-const NONE = { none: "No step of its jobs has lease: true, so Upkeep can't tell which of them may change the machine", never: "No run of the jobs in its config has reached a step that may change the machine, as far as the server knows" };
+const NONE = { none: "No step of its jobs has lease: true, so Upkeep can't tell which of them may change the machine", never: "No run of the jobs in its config counts as a change, as far as the server knows" };
 function lastH(a, job) {
   const r = endOf(a, job), change = a.last_change, none = noEnd(a, job), [c, word, since = a.last_reboot === "done" ? "rebooted since" : ""] = r ? asChange(a, r) : [], left = job && r && res(r.result)[2];
-  const below = change && change.run !== r.run ? [change, " changed it, "] : [a.nothing_to_do, " had nothing to do, "];
+  const below = change && change.run !== r.run ? [change, "last change: ", ", "] : [a.nothing_to_do, "", a.nothing_to_do?.result === "nothing to do" ? " had nothing to do, " : " passed, "];
   return [r ? h("a", { href: runHref(a.name, r.run) }, S(c, word, job ? left && left + ", " : r.job + ", ", agoH(r.ended), since ? ", " + since : "")) : h("small", { title: job ? null : NONE[none] }, none),
-    below[0] ? h("div", {}, h("small", {}, h("a", { href: runHref(a.name, below[0].run) }, below[0].job, below[1], agoH(below[0].ended)))) : null];
+    below[0] ? h("div", {}, h("small", {}, h("a", { href: runHref(a.name, below[0].run) }, below[1], below[0].job, below[2], agoH(below[0].ended)))) : null];
 }
 // When the job last succeeded, and that its reboot is still to come: until then a newer run isn't a success.
 const successH = (a, job) => [a.last_success ? h("a", { href: runHref(a.name, a.last_success.run) }, agoH(a.last_success.ended)) : h("small", {}, noEnd(a, job)), a.last_reboot === "waits" || (a.reboot && jobOf(a.reboot.run) === job) ? h("div", {}, h("small", { class: "s warn" }, "reboot pending")) : null];
@@ -714,7 +714,7 @@ PAGES.agents = {
     const chips = [q.get("f") === "needs" ? chip("f", "", [["needs", "Needs attention"]]) : null, ...C.filter((c) => c.value).map((c) => { const t = ticked(q, c.k); return t.length ? chip(c.k, c.title + ":", t.map((k) => [k, label(c, k)])) : null; })].filter(Boolean);
     const less = chips.length || T.length;
     put($("x-chips"), less ? [h("span", { class: "mu" }, `${V.length} of ${L.length}`), h("button", { class: "btn sm", type: "button", "data-act": "unfilter" }, "Show all"), chips] : null);
-    put($("x-b"), V.map((a) => row(agentHref(a.name), h("td", {}, agentA(a.name), foundH(M.get(a.name))), h("td", { "data-l": "Group" }, a.group ? groupA(a.group) : h("small", {}, "single")), h("td", { "data-l": "Status" }, statusH(a, true), job ? otherH(a) : null), h("td", { "data-l": job ? "Last run" : "Changed" }, lastH(a, job)), job ? h("td", { "data-l": "Success" }, successH(a, job)) : null, h("td", { "data-l": "Next" }, nextH(a, job)))));
+    put($("x-b"), V.map((a) => row(agentHref(a.name), h("td", {}, agentA(a.name), foundH(M.get(a.name))), h("td", { "data-l": "Group" }, a.group ? groupA(a.group) : h("small", {}, "single")), h("td", { "data-l": "Status" }, statusH(a, true), job ? otherH(a) : null), h("td", { "data-l": job ? "Last run" : "Change" }, lastH(a, job)), job ? h("td", { "data-l": "Success" }, successH(a, job)) : null, h("td", { "data-l": "Next" }, nextH(a, job)))));
     $("x-none").hidden = V.length > 0;
     put($("x-none"), L.length ? ((none) => (M.size ? none : noneH(T, none, job)))(`No agent ${job && `with the job ${job} `}matches.`) : all.length ? `No agent ${d.unknown?.length ? "is known to have" : "has"} the job ${job}.` : "The server's list of agents is empty.");
     menuDraw(L, found, q);

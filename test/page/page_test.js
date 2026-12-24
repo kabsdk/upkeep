@@ -621,8 +621,9 @@ test("the last change is the machine's, or a run of any job that didn't pass, an
   for (const [more, says, value, to] of [
     [{}, "Succeeded patch, 2 days ago", "succeeded-patch", ["patch-4"]],
     [{ nothing_to_do: idle, last: idle }, "Succeeded patch, 2 days ago | patch had nothing to do, 3h ago", "succeeded-patch", ["patch-4", "patch-5"]],
+    [{ nothing_to_do: run("patch", 5, "reboot pending", 3 * H), last: idle }, "Succeeded patch, 2 days ago | patch passed, 3h ago", "succeeded-patch", ["patch-4", "patch-5"]], // as one whose reboot is still to come
     [{ last_change: run("patch", 4, "reboot pending", 48 * H) }, "Succeeded patch, 2 days ago", "succeeded-patch", ["patch-4"]], // the machine may have booted since
-    [{ last: run("find-updates", 9, "failed", 72 * H), nothing_to_do: idle }, "Failed find-updates, 3 days ago | patch changed it, 2 days ago", "failed-find-updates", ["find-updates-9", "patch-4"]],
+    [{ last: run("find-updates", 9, "failed", 72 * H), nothing_to_do: idle }, "Failed find-updates, 3 days ago | last change: patch, 2 days ago", "failed-find-updates", ["find-updates-9", "patch-4"]],
     [{ last: run("find-updates", 9, "aborted", 2 * H) }, "Succeeded patch, 2 days ago", "succeeded-patch", ["patch-4"]],
     [{ last: run("patch", 9, "failed", 2 * H), last_change: run("patch", 9, "failed", 2 * H) }, "Failed patch, 2h ago", "failed-patch", ["patch-9"]], // after its steps with the lease
     [{ last: run("find-updates", 9, "deferred", 2 * H), last_change: undefined }, "Deferred find-updates, 2h ago", "deferred-find-updates", ["find-updates-9"]],
@@ -641,7 +642,7 @@ test("the last change is the machine's, or a run of any job that didn't pass, an
     assert.deepEqual(n.find((k) => k.tag === "a").map((k) => k.attrs.href.split("/").at(-1)), to, says);
   }
   const none = (more) => P.lastH({ ...base, last_change: undefined, ...more })[0].attrs.title;
-  assert.match(none({}), /^No run of the jobs in its config has reached a step that may change/);
+  assert.match(none({}), /^No run of the jobs in its config counts as a change/);
   assert.match(none({ lease_jobs: undefined }), /^No step of its jobs has lease: true/);
   assert.ok(!none({ version: undefined }));
   const order = (more) => col.value({ ...base, ...more })[2], gone = { last_change: undefined };
