@@ -88,6 +88,8 @@ CREATE INDEX IF NOT EXISTS activity_of ON activity (agent, kind, at, id);
 CREATE INDEX IF NOT EXISTS activity_at ON activity (at, id, kind, agent);
 CREATE INDEX IF NOT EXISTS runs_over ON runs (coalesce(nullif(ended, 0), started) DESC, agent, run);
 CREATE INDEX IF NOT EXISTS runs_started ON runs (started);
+CREATE INDEX IF NOT EXISTS runs_bad_over ON runs (` + runEnd + ` DESC, agent, run) WHERE ` + notPassed + `;
+CREATE INDEX IF NOT EXISTS runs_bad_started ON runs (started DESC, agent, run) WHERE ` + notPassed + `;
 CREATE INDEX IF NOT EXISTS runs_latest ON runs (agent, started DESC, run);
 CREATE INDEX IF NOT EXISTS runs_of_job ON runs (agent, rtrim(run, '0123456789.'), started DESC, run);
 CREATE INDEX IF NOT EXISTS msgs_events ON msgs (agent, run, n) WHERE command = 0;
@@ -110,7 +112,7 @@ func (st *SQLStore) SaveEntry(e Entry) error {
 	}
 	if e.Kind == actRun { // of a schedule: without its entry, nothing would say of these runs that they passed
 		n, _ := res.LastInsertId()
-		if _, err := tx.Exec(runsUnder+` AND e.id = ?) AS t WHERE runs.agent = t.agent AND runs.run = t.run`, n); err != nil {
+		if _, err := tx.Exec(runsUnder(` AND e.id = ?`), n); err != nil {
 			return err
 		}
 	}
@@ -463,7 +465,7 @@ const droppedSaid = 20
 
 // apiActivity gives the feed, the latest first: all of it, or one ?kind=, what ended with one ?result=, and of one ?agent=. The runs that passed in a
 // schedule's run stand for themselves only until that has ended, or it would hide all else each night: its own entry says how many passed.
-// ?all_runs=1 gives them all the same, and so do an agent and a result, as the schedule's run may not be there then.
+// With an agent or a result they are all there, as the schedule's run may not be then.
 func (s *Server) apiActivity(w http.ResponseWriter, r *http.Request, _ caller) {
 	kind, agent := r.URL.Query().Get("kind"), r.URL.Query().Get("agent")
 	switch {
@@ -476,11 +478,6 @@ func (s *Server) apiActivity(w http.ResponseWriter, r *http.Request, _ caller) {
 	}
 	after, only, ok := paged(w, r.URL.Query())
 	if !ok {
-		return
-	}
-	each := r.URL.Query().Get("all_runs")
-	if each != "" && each != "1" {
-		fail(w, http.StatusBadRequest, "all_runs is 1, or left out")
 		return
 	}
 	kinds := actKinds
@@ -497,8 +494,8 @@ func (s *Server) apiActivity(w http.ResponseWriter, r *http.Request, _ caller) {
 	if len(kinds) > 0 {
 		from = append(from, s.entriesFrom(r.Context(), EntryQuery{Kinds: kinds, Agent: agent, Results: only}))
 	}
-	if (kind == "" || kind == actRun) && !slices.Equal(only, []string{"refused"}) { // no agent's run ends so, and it would read all
-		from = append(from, s.runsFrom(r.Context(), RunQuery{Agent: agent, Results: only, ByEnd: true, Apart: agent == "" && len(only) == 0 && each == ""}))
+	if kind == "" || kind == actRun {
+		from = append(from, s.runsFrom(r.Context(), RunQuery{Agent: agent, Results: only, ByEnd: true, Apart: agent == "" && len(only) == 0}))
 	}
 	if agent == "" && len(only) == 0 && (kind == "" || kind == actPerson) {
 		from = append(from, s.changesFrom(r.Context()))

@@ -210,15 +210,20 @@ func (st *SQLStore) SaveRun(r *SchedRun) error { return st.saveRun(nil, r) }
 func (st *SQLStore) BeginRun(s *schedState, r *SchedRun) error { return st.saveRun(s, r) }
 
 func (st *SQLStore) saveRun(s *schedState, r *SchedRun) error {
-	data, err := json.Marshal(r)
-	if err != nil {
-		return err
-	}
 	tx, err := st.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if r.Ended != 0 { // a machine that was rebuilt since its turn may have given its run's name to another one
+		if r, err = r.followed(func(t Turn) (Turn, string, error) { return follow(tx, t) }); err != nil {
+			return err
+		}
+	}
+	data, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
 	if s != nil {
 		if err := saveState(tx, r.Schedule, s); err != nil {
 			return err
@@ -230,7 +235,7 @@ func (st *SQLStore) saveRun(s *schedState, r *SchedRun) error {
 	}
 	if r.Ended != 0 {
 		for _, t := range r.Agents {
-			if _, err := tx.Exec(`UPDATE runs SET turn_of = ? WHERE agent = ? AND run = ?`, r.N, t.Agent, t.Run); err != nil {
+			if _, err := tx.Exec(`UPDATE runs SET schedule = ?1, turn_of = ?2 WHERE agent = ?3 AND run = ?4 AND `+askedBy("?1"), r.Schedule, r.N, t.Agent, t.Run); err != nil {
 				return err
 			}
 		}
@@ -241,41 +246,78 @@ func (st *SQLStore) saveRun(s *schedState, r *SchedRun) error {
 	return tx.Commit()
 }
 
-// runsUnder puts the runs that passed in a schedule's run under its entry in the feed.
-const runsUnder = `UPDATE runs SET under = 1 FROM (SELECT json_extract(a.value, '$.agent') AS agent, json_extract(a.value, '$.run') AS run
-	FROM activity AS e JOIN schedule_runs AS s ON s.schedule = json_extract(e.entry, '$.schedule') AND s.n = json_extract(e.entry, '$.n'), json_each(s.run, '$.agents') AS a
-	WHERE e.agent = '' AND e.kind = '` + actRun + `' AND json_extract(a.value, '$.state') IN ('succeeded', 'nothing to do', 'reboot pending')`
+// askedBy is the condition that the server asked for a run for a schedule. A turn's name alone doesn't say it: another run may have taken that,
+// or an agent may have answered with an older one that a person asked for.
+func askedBy(schedule string) string {
+	return `EXISTS (SELECT 1 FROM asked AS q WHERE q.agent = runs.agent AND q.run = runs.run
+		AND q.at = coalesce((SELECT b.at FROM born AS b WHERE b.agent = runs.agent AND b.run = runs.run), runs.started)
+		AND substr(q.by, 1, length('schedule ' || ` + schedule + `) + 1) IN ('schedule ' || ` + schedule + `, 'schedule ' || ` + schedule + ` || ','))`
+}
 
-// turnsNoted gives the runs of an older server's database their place in the schedules' runs.
+// followed is the schedule's run with each turn's run by the name that it has now.
+func (r *SchedRun) followed(follow func(Turn) (Turn, string, error)) (*SchedRun, error) {
+	now := *r
+	now.Agents = slices.Clone(r.Agents)
+	for i, t := range now.Agents {
+		if t.Run == "" {
+			continue
+		}
+		t, _, err := follow(t)
+		if err != nil {
+			return nil, err
+		}
+		now.Agents[i].Run = t.Run
+	}
+	return &now, nil
+}
+
+// runsUnder puts the runs that passed in a schedule's run under its entry in the feed. more is a condition on that entry, e.
+func runsUnder(more string) string {
+	return `UPDATE runs SET under = 1 FROM (SELECT json_extract(a.value, '$.agent') AS agent, json_extract(a.value, '$.run') AS run, s.schedule
+	FROM activity AS e JOIN schedule_runs AS s ON s.schedule = json_extract(e.entry, '$.schedule') AND s.n = json_extract(e.entry, '$.n'), json_each(s.run, '$.agents') AS a
+	WHERE e.agent = '' AND e.kind = '` + actRun + `' AND json_extract(a.value, '$.state') IN ` + good + more + `) AS t
+	WHERE runs.agent = t.agent AND runs.run = t.run AND ` + askedBy("t.schedule")
+}
+
+// turnsNoted gives the runs of an older server's database their place in the schedules' runs, also of one that 0.1.0 has opened since, which has
+// an index of its own (droppedNoted).
 func turnsNoted(db *sql.DB) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	var there bool
-	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('runs') WHERE name = 'turn_of')`).Scan(&there); err != nil {
+	var there, older bool
+	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('runs') WHERE name = 'turn_of'), EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'activity_kind')`).Scan(&there, &older); err != nil {
 		return err
 	}
 	if !there {
-		for _, q := range []string{`ALTER TABLE runs ADD COLUMN turn_of INTEGER`, `ALTER TABLE runs ADD COLUMN under INTEGER`,
-			`UPDATE runs SET turn_of = t.n FROM (SELECT json_extract(a.value, '$.agent') AS agent, json_extract(a.value, '$.run') AS run, s.n
-				FROM schedule_runs AS s, json_each(s.run, '$.agents') AS a) AS t WHERE runs.agent = t.agent AND runs.run = t.run`,
-			runsUnder + `) AS t WHERE runs.agent = t.agent AND runs.run = t.run`} {
+		if _, err := tx.Exec(`ALTER TABLE runs ADD COLUMN schedule TEXT; ALTER TABLE runs ADD COLUMN turn_of INTEGER; ALTER TABLE runs ADD COLUMN under INTEGER`); err != nil {
+			return err
+		}
+	}
+	if !there || older {
+		for _, q := range []string{`UPDATE runs SET schedule = t.schedule, turn_of = t.n FROM (SELECT json_extract(a.value, '$.agent') AS agent, json_extract(a.value, '$.run') AS run,
+				s.schedule, s.n FROM schedule_runs AS s, json_each(s.run, '$.agents') AS a WHERE s.ended != 0) AS t WHERE runs.agent = t.agent AND runs.run = t.run AND ` + askedBy("t.schedule"),
+			runsUnder("")} {
 			if _, err := tx.Exec(q); err != nil {
 				return err
 			}
 		}
 	}
-	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS runs_apart ON runs (` + runEnd + ` DESC, agent, run) WHERE under IS NULL`); err != nil {
+	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS runs_apart ON runs (` + runEnd + ` DESC, agent, run) WHERE ` + apart); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-func (st *SQLStore) TurnOf(agent, run string) (n int64, err error) {
-	err = st.look.QueryRow(`SELECT coalesce((SELECT turn_of FROM runs WHERE agent = ? AND run = ?), 0)`, agent, run).Scan(&n)
-	return n, err
+func (st *SQLStore) TurnOf(agent, run string) (*TurnOf, error) {
+	var of TurnOf
+	err := st.look.QueryRow(`SELECT schedule, turn_of FROM runs WHERE agent = ? AND run = ? AND turn_of IS NOT NULL`, agent, run).Scan(&of.Schedule, &of.N)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return &of, err
 }
 
 // SchedRuns are a schedule's runs before one of them, or all if before is 0, the latest first, at most limit.

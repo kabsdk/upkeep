@@ -398,7 +398,7 @@ test("the text filter says how far it looks", async () => {
   const pg = await open("#/activity");
   assert.equal(await pg.innerText("#x-say"), "");
   await pg.fill("#x-q", "backup01");
-  await pg.waitForFunction(() => /^The filter looks only at what is loaded, back to \w+/.test(document.querySelector("#x-say").innerText));
+  assert.match(await pg.innerText("#x-say"), /^The filter looks only at what is loaded, back to \w+/);
   await pg.selectOption("#x-res", "failed");
   await pg.waitForFunction(() => /That is the end/.test(document.querySelector("#x-rest").innerText));
   assert.deepEqual([await pg.innerText("#x-say"), (await feed(pg)).length > 0], ["", true]); // it looked at all
@@ -420,7 +420,7 @@ test("an agent's Activity has what each of its jobs did, and leads there from wh
   assert.ok((await feed(pg)).every((x) => /Failed|Blocked/.test(x) && !/backup01/.test(x)) && (await feed(pg)).length > 0);
   await go(pg, "#/activity?kind=run&q=patch");
   await pg.evaluate("data.left.add('game01.infra.example.com'), redraw()");
-  assert.match(await rest(pg), /Not all of game01\.infra\.example\.com is here: it has more than 50 runs or connections in a day\.$/);
+  assert.match(await rest(pg), /Not all of game01\.infra\.example\.com is here: it has more than 50 runs or connections in a day\.$/m);
   assert.equal(await click(pg, "#x-rest a"), "#/agents/game01" + M + "?tab=activity&kind=run&q=patch");
   assert.equal(await pg.inputValue("#x-kind"), "run");
   await pg.done();
@@ -701,7 +701,7 @@ test("a job's runs say why they aren't there, and a schedule's changes go by its
 });
 test("an agent's Activity says that it has no turn that was skipped", async () => {
   const pg = await open(media + "?tab=activity"), says = () => pg.innerText("#x-rest");
-  assert.match(await says(), /A turn that a schedule skipped isn't here\. It is on the schedule's page\./);
+  assert.match(await says(), /A schedule's turn that was skipped or refused isn't here\. It is on the schedule's page\./);
   await pg.selectOption("#x-kind", "person");
   await pg.waitForFunction(() => !/skipped/.test(document.querySelector("#x-rest").innerText));
   await go(pg, "#/activity");
@@ -859,6 +859,7 @@ test("one thing has one word on every page", async () => {
   said.going = await text("#x-m > :nth-child(2)");
   await to("#/activity?kind=run&q=schedule find-updates #", "#x-feed li > span > a[href^='#/schedules/']");
   said.run = await text("#x-feed li > span:has(> a[href^='#/schedules/'])");
+  await to("#/activity?kind=run&result=succeeded&q=find-updates", "#x-feed li small:has(a)");
   said.by = await text("#x-feed li small:has(a)");
   await to("#/activity?kind=alert&q=schedule apps", "#x-feed li a");
   said.alert = await text("#x-feed li > span");
@@ -898,6 +899,12 @@ test("one thing has one word on every page", async () => {
     row: "lb01.infra.example.com group lb", after: "continues if an agent fails", by: "by schedule find-updates",
     tile: "ldap01.infra.example.com Online last had the lease 6 days ago", expires: "Certificate expires in 24 days",
   });
+  await pg.done();
+});
+test("a run leads to the schedule's run that it was a turn of, and to no other schedule's of that number", async () => {
+  const pg = await open("#/agents"), by = (turn) => pg.evaluate((turn) => { const x = h("p", {}, byH("the Upkeep server, for schedule apps, run now by ann", turn)), a = x.querySelector("a"); return [x.textContent, a.getAttribute("href")]; }, turn);
+  assert.deepEqual(await by({ schedule: "apps", n: 3 }), ["by schedule apps #3, run now by ann", "#/schedules/apps/runs/3"]);
+  for (const other of [{ schedule: "lb-ldap", n: 3 }, undefined]) assert.deepEqual(await by(other), ["by schedule apps, run now by ann", "#/schedules/apps"]);
   await pg.done();
 });
 test("the search finds a run by its number, however old it is", async () => {
@@ -2202,8 +2209,30 @@ test("a run that a person asked for and that wasn't made leaves a note, also on 
 test("what an agent refused can be chosen in Activity, and not among a job's runs, where it is none", async () => {
   const pg = await open("#/activity"), choices = () => pg.locator("#x-res option").allInnerTexts();
   assert.deepEqual((await choices()).filter((t) => /Deferred|Refused/.test(t)), ["Deferred", "Refused"]);
+  await pg.selectOption("#x-res", "refused");
+  await pg.waitForFunction(() => /A schedule's turn that an agent refused isn't here\. It is on the page of the schedule's run\./.test(document.querySelector("#x-rest").innerText));
+  await go(pg, "#/activity?kind=run");
+  assert.equal(await pg.locator("#x-res option", { hasText: "Refused" }).isDisabled(), true); // what is refused was no run
+  assert.doesNotMatch(await rest(pg), /refused/);
   await go(pg, media + "/jobs/patch");
   assert.deepEqual((await choices()).filter((t) => /Deferred|Refused/.test(t)), ["Deferred"]);
+  await pg.done();
+});
+test("a text in Activity's filter keeps what Older has loaded, and leads to all the runs of the agents that it names", async () => {
+  const pg = await open("#/activity"), under = "A run that passed in a schedule's run isn't here once that has ended. It is on the page of the schedule's run";
+  while ((await rest(pg)).startsWith("Older")) await more(pg);
+  const all = await feed(pg);
+  await pg.fill("#x-q", "bob");
+  assert.deepEqual([await feed(pg), await pg.innerText("#x-say")], [all.filter((x) => /bob/.test(x)), ""]);
+  await pg.fill("#x-q", "");
+  assert.deepEqual(await feed(pg), all);
+  assert.ok((await rest(pg)).includes(under + "."));
+  await pg.fill("#x-q", "ldap");
+  assert.ok((await rest(pg)).includes(under + ", and in all that there is of ldap01.infra.example.com and ldap02.infra.example.com."));
+  assert.equal(await click(pg, "#x-rest a >> text=ldap02"), "#/agents/ldap02.infra.example.com?tab=activity&q=ldap");
+  assert.ok((await feed(pg)).some((x) => /find-updates #\d+.*by schedule find-updates/.test(x)));
+  await go(pg, "#/activity?q=example.com"); // too many to name
+  assert.ok((await rest(pg)).includes(under + "."));
   await pg.done();
 });
 test("a run's page keeps the address of the view that is open", async () => {

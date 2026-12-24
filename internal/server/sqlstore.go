@@ -37,7 +37,8 @@ CREATE TABLE IF NOT EXISTS runs (
 	unblocks INTEGER, -- once it has ended, whether it was only to unblock the agent; an older server leaves it and the next out
 	changed  INTEGER, -- and whether it may have changed the machine: see hasChanged
 	config   TEXT,    -- the hash of the agent's config when it began, or NULL if the agent didn't say it
-	turn_of  INTEGER, -- the number of the schedule's run that it was in, once that has ended
+	schedule TEXT,    -- the schedule's run that it was a turn of, once that has ended
+	turn_of  INTEGER, -- and its number
 	under    INTEGER, -- 1 if it passed there, and the feed has that one's entry
 	PRIMARY KEY (agent, run)
 ) WITHOUT ROWID;

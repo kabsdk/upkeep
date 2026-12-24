@@ -368,16 +368,18 @@ func (s *scheduler) resume(r *SchedRun) {
 	go s.drive(g)
 }
 
-// turnOf is the number of the schedule's run, one that goes on, in which an agent's run is, or 0.
-func (s *scheduler) turnOf(agent, run string) int64 {
+// turnOf is the schedule's run, one that goes on, of which an agent's run is a turn, or nil. born is when it began, by the agent's clock.
+func (s *scheduler) turnOf(agent, run string, born int64) *TurnOf {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, g := range s.going {
-		if slices.ContainsFunc(g.run.Agents, func(t Turn) bool { return t.Agent == agent && t.Run == run }) {
-			return g.run.N
+		if slices.ContainsFunc(g.run.Agents, func(t Turn) bool {
+			return t.Agent == agent && t.Run != "" && (t.Run == run && (t.Born == born || t.Born == 0 || born == 0) || strings.HasPrefix(run, t.Run+".") && t.Born == born && born != 0)
+		}) {
+			return &TurnOf{g.run.Schedule, g.run.N}
 		}
 	}
-	return 0
+	return nil
 }
 
 // follows are the runs of an agent whose end a schedule waits for.

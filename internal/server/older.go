@@ -102,7 +102,7 @@ type RunQuery struct {
 	ByEnd      bool     // by when they ended, or began if they go on, and not all by when they began
 	After      place    // those that stand after it
 	Newer      bool     // those before it instead, the nearest first
-	Apart      bool     // none that passed in a schedule's run which has ended
+	Apart      bool     // none that passed in a schedule's run which has ended (see apart)
 	Limit      int
 }
 
@@ -117,6 +117,15 @@ func (q RunQuery) placeOf(r RunInfo) place {
 
 // runEnd is when a run ended, or began if it goes on, as the index runs_over has it.
 const runEnd = `coalesce(nullif(ended, 0), started)`
+
+// notPassed are the runs that didn't end well, or go on. apart are those with a line of their own in the feed: one that stands under a schedule's
+// run has it back once the agent says that the run blocks it after all. SQLite takes the indexes of these only for the same words, and apart is
+// put so that it doesn't take that one's for notPassed.
+const (
+	good      = `('succeeded', 'nothing to do', 'reboot pending')`
+	notPassed = `result NOT IN ` + good
+	apart     = `NOT (under IS NOT NULL AND result IN ` + good + `)`
+)
 
 func marks(n int) string { return strings.TrimSuffix(strings.Repeat("?, ", n), ", ") }
 
@@ -162,12 +171,15 @@ func (q RunQuery) where() (at, where string, args []any) {
 	if len(q.Results) > 0 {
 		is, more := endedAs("result", q.Results)
 		and(is, more...)
+		if !slices.ContainsFunc(q.Results, passed) {
+			and(notPassed)
+		}
 	}
 	if q.Number != "" {
 		and(`substr(run, length(rtrim(run, '0123456789.')) + 1) || '.' LIKE ?`, q.Number+".%")
 	}
 	if q.Apart {
-		and(`under IS NULL`)
+		and(apart)
 	}
 	return at, where, args
 }
@@ -177,7 +189,7 @@ func (q RunQuery) has(r RunInfo) bool {
 	from := order(q.After.in(inRuns), q.placeOf(r))
 	return (from < 0 && !q.Newer || from > 0 && q.Newer) && (q.Agent == "" || r.Agent == q.Agent) && (q.Job == "" || jobOf(r.Run) == q.Job) &&
 		(len(q.Results) == 0 || isResult(q.Results, r.Result)) && (q.Number == "" || strings.HasPrefix(number, q.Number+".")) &&
-		(!q.Apart || !r.under)
+		(!q.Apart || !r.under || !passed(r.Result))
 }
 
 func (st *SQLStore) Runs(ctx context.Context, q RunQuery) ([]RunInfo, error) {

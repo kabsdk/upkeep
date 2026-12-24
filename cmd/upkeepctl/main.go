@@ -614,7 +614,10 @@ func (c *client) facts(agent, job string, stdout, stderr io.Writer) error {
 		for a, jobs := range r.Agents {
 			for j, facts := range jobs {
 				for key, value := range facts {
-					from := r.From[a][j][key]
+					from, ok := r.From[a][j][key]
+					if !ok {
+						return errors.New("the Upkeep server is older than this upkeepctl and can't say which run reported a fact: update the server")
+					}
 					of[a] = append(of[a], server.AgentFact{Job: j, Key: key, Value: value, Run: from.Run, At: from.At, Old: from.Old})
 				}
 			}

@@ -125,8 +125,8 @@ type Store interface {
 	SaveEntry(e Entry) error
 	// Entries are the entries of a query, the latest first.
 	Entries(ctx context.Context, q EntryQuery) ([]Entry, error)
-	// TurnOf is the number of the schedule's run that an agent's run was in, once that has ended, or 0.
-	TurnOf(agent, run string) (int64, error)
+	// TurnOf is the schedule's run of which an agent's run was a turn, once that has ended, or nil.
+	TurnOf(agent, run string) (*TurnOf, error)
 	// LastEntry is the one that was kept last, whatever the clock said then, or an empty one.
 	LastEntry() (Entry, error)
 	// Dropped says of which of these kinds the store has dropped entries, as they were too many: of one agent, or of any if it is empty.
@@ -592,7 +592,7 @@ type memoryStore struct {
 	people   map[string]string       // whose each name is
 	versions map[[2]string]string    // each agent's configs, by their hashes
 	ranWith  map[[2]string]string    // the hash of each run's config
-	turns    map[[2]string]int64     // the schedule's run that each was in, once that has ended
+	turns    map[[2]string]*TurnOf   // the schedule's run of which each was a turn, once that has ended
 	under    map[[2]string]bool      // those that passed there
 	memorySchedules
 }
@@ -601,18 +601,29 @@ type memoryStore struct {
 func NewMemoryStore() Store {
 	return &memoryStore{runs: map[[2]string][]*upkeepv1.RunMsg{}, when: map[[2]string]int64{},
 		seen: map[[2]string]int64{}, asked: map[[2]string][]askedAt{}, people: map[string]string{}, versions: map[[2]string]string{},
-		ranWith: map[[2]string]string{}, turns: map[[2]string]int64{}, under: map[[2]string]bool{}}
+		ranWith: map[[2]string]string{}, turns: map[[2]string]*TurnOf{}, under: map[[2]string]bool{}}
 }
 
 func (m *memoryStore) SaveRun(r *SchedRun) error {
+	if r.Ended != 0 {
+		r, _ = r.followed(m.Follow)
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, t := range r.Agents {
-		if k := [2]string{t.Agent, t.Run}; r.Ended != 0 && len(m.runs[k]) > 0 {
-			m.turns[k] = r.N
+		if k := [2]string{t.Agent, t.Run}; r.Ended != 0 && m.askedBy(k, r.Schedule) {
+			m.turns[k] = &TurnOf{r.Schedule, r.N}
 		}
 	}
 	return m.memorySchedules.SaveRun(r)
+}
+
+// askedBy is as the database's, with m.mu held.
+func (m *memoryStore) askedBy(k [2]string, schedule string) bool {
+	return len(m.runs[k]) > 0 && slices.ContainsFunc(m.askedFor(k), func(by string) bool {
+		by, _, _ = strings.Cut(by, ",")
+		return by == "schedule "+schedule
+	})
 }
 
 func (m *memoryStore) SaveEntry(e Entry) error {
@@ -620,7 +631,8 @@ func (m *memoryStore) SaveEntry(e Entry) error {
 		if r, _ := m.SchedRun(e.Schedule, e.N); r != nil {
 			m.mu.Lock()
 			for _, t := range r.Agents {
-				m.under[[2]string{t.Agent, t.Run}] = passed(t.State)
+				k := [2]string{t.Agent, t.Run}
+				m.under[k] = passed(t.State) && m.askedBy(k, e.Schedule)
 			}
 			m.mu.Unlock()
 		}
@@ -628,7 +640,7 @@ func (m *memoryStore) SaveEntry(e Entry) error {
 	return m.memorySchedules.SaveEntry(e)
 }
 
-func (m *memoryStore) TurnOf(agent, run string) (int64, error) {
+func (m *memoryStore) TurnOf(agent, run string) (*TurnOf, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.turns[[2]string{agent, run}], nil

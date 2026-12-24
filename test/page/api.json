@@ -342,7 +342,10 @@
     "summary?": "string",
     "text?": "string"
    },
-   "schedule_run?": "int"
+   "schedule_run?": {
+    "n": "int",
+    "schedule": "string"
+   }
   },
   "/agents/{agent}/runs/{run}/config": {
    "file?": "string",

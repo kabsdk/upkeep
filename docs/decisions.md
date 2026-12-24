@@ -2655,10 +2655,16 @@ wasn't there.
 
 - **A run that passed in a schedule's run is under that one.** Those that go on, that didn't pass, or that a person asked for have a line of their own, so what is left to read is what somebody may have to do something about. The page
   says so below the list, and an agent's own list has all of its runs.
+- **An agent can't hide a run by a name.** What counts is that the server asked for this run for the schedule, and how it ended by its own messages: one that blocks its agent later has its line back, and so has that of a machine
+  that was rebuilt since its turn and began another run with the same name.
 - **It goes only when the entry of the schedule's run is on the disk,** both in one write. So no run is missing in both places, also if the disk is full just then. A schedule's run that the server hadn't heard the end of leaves its runs where they are.
-- **A text in the filter looks in all of them,** as somebody who types a machine's name wants its runs, and so does a choice of the result. In the API that is `all_runs=1`.
+- **A choice of the result looks in all runs. A text in the filter looks at what is loaded,** as before, and where it names agents, the page leads to their own lists.
 - **Kept for a year, as the runs are,** and of one agent at most 5,000 of each kind: that is 13 a day. An agent whose connection comes and goes pushes out only its own, where it pushed out those of all the others. Of what has no agent there are at most 100,000.
 - **Where something was dropped, the page and the API say so,** with the time since when all is there. A server that was 0.1.0 before doesn't know which agents' it dropped, and says it of the kind.
 - **It is fast enough.** Measured with a year of 1,000 agents, 365,000 runs and 500,000 entries: 4 ms for the newest part, 13 ms with every run, 190 ms for those that failed. The end of a schedule's run with 1,000 agents takes 6 ms to write. The first start after
   the upgrade puts the old runs under theirs, which took 4 s.
-- **Rejected:** folding them in the page alone. It gets 200 things at a time, so one night of 1,000 agents would be five parts with nothing to see in them.
+- **The server has the last 1,000 runs of each schedule,** as before, which is six weeks of an hourly one. An older entry still says how it went, and its link where its agents' runs are.
+- **A server of 0.1.0 still starts with this database.** It deletes what is past its 10,000 of each kind, and the newer server says so afterwards.
+- **Rejected:**
+  - Folding them in the page alone. It gets 200 things at a time, so one night of 1,000 agents would be five parts with nothing to see in them.
+  - Asking the server for all runs once somebody types a text. The list was another one then, and what *Older* had loaded was gone.

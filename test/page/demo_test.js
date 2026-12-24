@@ -260,19 +260,19 @@ test("the demo's lists go on to the end, as the server's do", async () => {
   };
   const run = (r) => r.agent + "/" + r.run, { agents } = await d.get("/agents"), own = new Map();
   for (const { name } of agents) for (const [k, r] of (await walk(`/agents/${name}/runs`, (x) => x.runs, run)).seen) own.set(k, r);
-  const entry = (e) => (e.kind === "run" && e.agent ? run(e) : JSON.stringify(e)), [feed, apart] = [await walk("/activity?all_runs=1", (x) => x.entries, entry), await walk("/activity", (x) => x.entries, entry)], all = await walk("/runs", (x) => x.runs, run);
-  assert.ok(feed.parts > 10 && all.parts > 5 && own.size > 2000);
-  // Without all_runs, those that passed in a schedule's run which has ended aren't there, and that one is.
+  const entry = (e) => (e.kind === "run" && e.agent ? run(e) : JSON.stringify(e)), feed = await walk("/activity", (x) => x.entries, entry), all = await walk("/runs", (x) => x.runs, run);
+  assert.ok(feed.parts > 1 && all.parts > 5 && own.size > 2000);
+  // Those that passed in a schedule's run which has ended aren't in the activity, and that one is.
   const under = new Set();
   for (const { name } of (await d.get("/schedules")).schedules) for (const { seen } of [await walk(`/schedules/${name}/runs`, (x) => x.runs.map((r) => ({ ...r, at: r.started })), (r) => r.n)]) for (const r of seen.values()) {
     if (!r.ended) continue;
-    assert.ok([...apart.seen.values()].some((e) => e.kind === "run" && e.schedule === name && e.n === r.n), `${name} #${r.n} isn't in the activity`);
+    assert.ok([...feed.seen.values()].some((e) => e.kind === "run" && e.schedule === name && e.n === r.n), `${name} #${r.n} isn't in the activity`);
     for (const t of r.agents) if (["succeeded", "nothing to do", "reboot pending"].includes(t.state)) under.add(run(t));
   }
   assert.ok(under.size > 1500);
-  assert.deepEqual([...feed.seen.keys()].filter((k) => !apart.seen.has(k)).sort(), [...feed.seen.keys()].filter((k) => under.has(k)).sort());
+  assert.ok(![...feed.seen.keys()].some((k) => under.has(k)));
   assert.deepEqual([...all.seen.keys()].sort(), [...own.keys()].sort());
-  const missing = [...own.keys()].filter((k) => !feed.seen.has(k)), left = Object.values(feed.left).reduce((a, b) => a + b, 0);
+  const missing = [...own.keys()].filter((k) => !feed.seen.has(k) && !under.has(k)), left = Object.values(feed.left).reduce((a, b) => a + b, 0);
   assert.ok(missing.every((k) => k.startsWith(long("game01"))) && left >= missing.length, `${missing.length} missing, ${left} left out`);
   assert.deepEqual(Object.keys(feed.left), [long("game01")]);
   const L = [...(await walk(`/agents/${long("app01")}/runs?job=find-updates`, (x) => x.runs, (r) => r.run)).seen.keys()];
@@ -283,7 +283,7 @@ test("the demo's lists go on to the end, as the server's do", async () => {
   const bad = [...own.values()].filter((r) => ["failed", "blocked", "lost"].includes(r.result));
   assert.deepEqual([...(await walk("/runs?result=failed,blocked,lost", (x) => x.runs, run)).seen.keys()].sort(), bad.map(run).sort());
   assert.deepEqual([...(await walk("/runs?number=5", (x) => x.runs, run)).seen.keys()].sort(), [...own.keys()].filter((k) => /-5(\.\d+)?$/.test(k)).sort());
-  for (const p of ["/runs?before=x", "/activity?before=5.1.x", "/activity?result=good", "/activity?all_runs=0", "/runs?number=x", "/schedules/apps/runs?before=x", `/agents/${long("app01")}/runs?each=2&number=5`, `/agents/${long("app01")}/runs?number=x`, "/activity?before=9223372036854775807", "/activity?before=0", "/activity?before=0.0.0", "/activity?before=17.02.2026", "/runs?before=1797465600"]) assert.equal((await d.ask(p)).status, 400, p);
+  for (const p of ["/runs?before=x", "/activity?before=5.1.x", "/activity?result=good", "/runs?number=x", "/schedules/apps/runs?before=x", `/agents/${long("app01")}/runs?each=2&number=5`, `/agents/${long("app01")}/runs?number=x`, "/activity?before=9223372036854775807", "/activity?before=0", "/activity?before=0.0.0", "/activity?before=17.02.2026", "/runs?before=1797465600"]) assert.equal((await d.ask(p)).status, 400, p);
 });
 
 test("the demo answers everything that the page asks for", async () => {

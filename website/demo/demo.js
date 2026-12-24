@@ -1538,9 +1538,7 @@ function config(a) {
 function activity(q) {
   const kind = q.get("kind"), a = q.get("agent") && known(q.get("agent")), ended = endedAs(q);
   if (kind && !["person", "run", "connection", "alert"].includes(kind)) throw no(400, "kind is one of person, run, connection, alert, or left out for all");
-  const every = q.get("all_runs");
-  if (every && every !== "1") throw no(400, "all_runs is 1, or left out");
-  const apart = !a && !q.get("result") && !every && new Set(Object.values(SCHED_RUNS).flat().filter((r) => r.ended).flatMap((r) => r.agents.filter((t) => PASSED.includes(t.state)).map((t) => t.agent + "/" + t.run)));
+  const apart = !a && !q.get("result") && new Set(Object.values(SCHED_RUNS).flat().filter((r) => r.ended).flatMap((r) => r.agents.filter((t) => PASSED.includes(t.state)).map((t) => t.agent + "/" + t.run)));
   const back = {}, all = latest(ENTRIES.map((e, id) => [[e.at, 0, id], e])).filter(([, e]) => {
     if ((a && e.agent !== a.name) || (e.kind === "start" && !a) || (kind && kind !== (e.kind === "start" ? "connection" : e.kind)) || !ended(e)) return false;
     if (a || !e.agent || e.kind !== "connection") return true;
@@ -1548,7 +1546,7 @@ function activity(q) {
     back[e.agent] = e.away < MIN;
     return !drop;
   }).map(([p, e]) => [p, e.kind === "start" ? { ...e, kind: "connection" } : e, e.agent && e.kind === "connection" && e.agent + " connection"]);
-  if (!kind || kind === "run") for (const r of (a ? a.runs : RUNS).filter((r) => ended(r) && !(apart && apart.has(r.agent + "/" + r.run)))) all.push([runPlace(r), { at: r.ended || r.started, kind: "run", text: r.text, by: r.by, agent: r.agent, run: r.run, result: r.result, summary: summary(r) }, r.agent + " run"]);
+  if (!kind || kind === "run") for (const r of (a ? a.runs : RUNS).filter((r) => ended(r) && !(apart && PASSED.includes(r.result) && apart.has(r.agent + "/" + r.run)))) all.push([runPlace(r), { at: r.ended || r.started, kind: "run", text: r.text, by: r.by, agent: r.agent, run: r.run, result: r.result, summary: summary(r) }, r.agent + " run"]);
   if (!a && !q.get("result") && (!kind || kind === "person")) all.push(...CHANGES.map((c) => [[c.at, 2, c.revision], { at: c.at, kind: "person", by: c.by, reason: c.reason, text: c.what.join("; ") }]));
   const { list, ...more } = part(all, q, 200, a ? Infinity : 50);
   return { time_zone: zone, entries: list, ...more };
@@ -1640,7 +1638,7 @@ const ANSWERS = {
   },
   "/agents/{agent}/runs/{run}": (q, name, run) => {
     const r = knownRun(name, run), L = known(name).runs.filter((x) => x.job === r.job).sort((x, y) => orderOf(runPlace(x, x.started), runPlace(y, y.started))), i = L.indexOf(r);
-    return { run: full(r), older: L[i + 1]?.run, newer: L[i - 1]?.run, schedule_run: Object.values(SCHED_RUNS).flat().find((x) => x.agents.some((t) => t.agent === name && t.run === run))?.n };
+    return { run: full(r), older: L[i + 1]?.run, newer: L[i - 1]?.run, schedule_run: ((x) => x && { schedule: x.schedule, n: x.n })(Object.values(SCHED_RUNS).flat().find((x) => x.agents.some((t) => t.agent === name && t.run === run))) };
   },
   "/agents/{agent}/runs/{run}/facts": (q, name, run) => ({ facts: Object.entries(knownRun(name, run).facts).sort().map(([key, f]) => ({ key, ...f })) }),
   "/agents/{agent}/runs/{run}/config": (q, name, run) => {
@@ -1667,7 +1665,7 @@ const ANSWERS = {
   "/schedules/{name}/runs/{n}": (q, name, n) => {
     if (!NAME.test(name) || !/^\d{1,18}$/.test(n) || n < 1) throw no(404, "a schedule's run is a schedule's name and a number, from 1");
     const run = SCHED_RUNS[name]?.find((r) => r.n === Number(n));
-    if (!run) throw no(404, `schedule ${name} has no run #${n}`);
+    if (!run) throw no(404, `there is no schedule ${name} #${n}`);
     return { time_zone: zone, run, runs: run.agents.filter((t) => t.run).map((t) => full(knownRun(t.agent, t.run))) };
   },
 };

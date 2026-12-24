@@ -1464,8 +1464,8 @@ lease #4 the lease is over, and another member can have it</code></pre>
       <a href="demo/#/schedules/lb-ldap">A schedule's page</a> has how its last runs went on each agent, and each leads to the agent's run, or to why it had none. The number above them opens <a href="demo/#/schedules/apps/runs/11">that night</a>: who had which turn, how long each step took, and a log of it all. While it goes on, you can stop it
       there. <em>Run now…</em> says first on which agents it would run, and why not on the others. <a href="#pause-until">Pauses, freezes and single starts</a> are below.</p>
     <p><b><a href="demo/#/activity">Activity</a></b> has what happened on all agents, and who did it, with the reason that they gave. Choose <a href="demo/#/activity?kind=person"><em>People</em></a>, <em>Runs</em>, <em>Connections</em> or <em>Alerts</em>, and a
-      result, or type a person, a job or a text. <em>Up to</em> takes you back to a day. A schedule's run is one line there, which leads to its agents' runs: those that passed have none of their own, but what you type finds them all
-      the same.</p>
+      result, or type a person, a job or a text. <em>Up to</em> takes you back to a day. A schedule's run is one line there, which leads to its agents' runs: those that passed have none of their own. What you type is
+      looked for in what is loaded, and <em>Older</em> loads more. An agent's own <em>Activity</em> has all of its runs.</p>
     <p><b><a href="demo/#/server">The Upkeep server</a></b>, behind <em>Server up</em> at the bottom left, has its certificates and its time zone, and how many agents have which version, so that after an upgrade nobody is left
       out.</p>
     <p><b>The search</b> opens with <code>/</code> on every page. It finds agents, jobs, groups, schedules and the latest runs by their names, any run by its number, such as <code>#10</code>, and agents by a
@@ -2106,18 +2106,18 @@ scrape_configs:
     static_configs:
       - targets: ['upkeep01.infra.example.com:9139']</code></pre></li>
       <li><b>Check it, and restart Prometheus.</b> A minute or two later both answer with 1:
-<pre><code>prom01$ promtool check config /etc/prometheus/prometheus.yml
+<pre><code>prometheus$ promtool check config /etc/prometheus/prometheus.yml
 Checking /etc/prometheus/prometheus.yml
   SUCCESS: 1 rule files found
  SUCCESS: /etc/prometheus/prometheus.yml is valid prometheus config file syntax
 
 Checking /etc/prometheus/upkeep-alerts.yml
   SUCCESS: 16 rules found
-prom01$ promtool query instant http://localhost:9090 '{__name__=~"upkeep_(agent|server)_up"}'
+prometheus$ promtool query instant http://localhost:9090 '{__name__=~"upkeep_(agent|server)_up"}'
 upkeep_agent_up{instance="app01.infra.example.com:9138", job="upkeep-agent"} =&gt; 1 …
 upkeep_server_up{instance="upkeep01.infra.example.com:9139", job="upkeep-server"} =&gt; 1 …</code></pre></li>
       <li><b>See one alert fire,</b> or you don't know that they would. Stop an agent while no job runs on it, with <code>sudo systemctl stop upkeep-agent</code>. After about 7 minutes:
-<pre><code>prom01$ promtool query instant http://localhost:9090 'ALERTS{alertstate="firing"}'
+<pre><code>prometheus$ promtool query instant http://localhost:9090 'ALERTS{alertstate="firing"}'
 ALERTS{alertname="UpkeepAgentStopped", …, instance="app01.infra.example.com:9138", …} =&gt; 1 …</code></pre>
         Start the agent again, and the alert is over within a minute or two. For a mail or a message, Prometheus needs <a href="https://prometheus.io/docs/alerting/latest/alertmanager/">an Alertmanager</a>.</li>
     </ol>
@@ -2663,7 +2663,7 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
       <tr><td><code>GET /schedules/S/first?from=TIME</code></td><td>The schedule's first start from a time on, such as <code>2026-12-30+08:00</code>, as at the end of a pause</td></tr>
       <tr><td><code>GET /time?at=TIME</code></td><td>Which time that is, by the server's clock, in Unix milliseconds. It has to be to come</td></tr>
       <tr><td><code>GET /schedules/S/runs</code>, <code>/schedules/S/runs/N</code></td><td>A schedule's runs, or one with each agent's turn</td></tr>
-      <tr><td><code>GET /activity</code></td><td>What happened: runs, connections, alerts, and what people did. A run that passed in a schedule's run is under that one, and left out here unless you add <code>?all_runs=1</code></td></tr>
+      <tr><td><code>GET /activity</code></td><td>What happened: runs, connections, alerts, and what people did. A run that passed in a schedule's run is under that one, and left out here. <code>/runs</code> has each</td></tr>
       <tr><td><code>GET /find?q=TEXT</code></td><td>The latest runs with that text in their output</td></tr>
       <tr><td><code>POST /schedules/check</code></td><td>What a change of the schedules would do, without making it</td></tr>
     </table></div>

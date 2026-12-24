@@ -42,10 +42,14 @@ type (
 	RunAnswer struct {
 		Run RunInfo `json:"run"`
 		// The runs of its job right before it and right after it, if there are any.
-		Older string `json:"older,omitempty"`
-		Newer string `json:"newer,omitempty"`
-		// The number of the run that its schedule started it in.
-		ScheduleRun int64 `json:"schedule_run,omitempty"`
+		Older       string  `json:"older,omitempty"`
+		Newer       string  `json:"newer,omitempty"`
+		ScheduleRun *TurnOf `json:"schedule_run,omitempty"` // that it is a turn of
+	}
+	// TurnOf is a schedule's run, by its number.
+	TurnOf struct {
+		Schedule string `json:"schedule"`
+		N        int64  `json:"n"`
 	}
 	FactsAnswer struct {
 		Agents map[string]map[string]map[string]string   `json:"agents"` // agent → job → key → value

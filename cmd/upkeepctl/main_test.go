@@ -141,6 +141,7 @@ func TestRunFollows(t *testing.T) {
 // line; each action goes to its own path; a wrong command or count of arguments is refused before anything is sent.
 func TestSchedules(t *testing.T) {
 	var asked []string
+	older := false
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		asked = append(asked, r.Method+" "+r.URL.Path+" "+string(b))
@@ -191,6 +192,10 @@ func TestSchedules(t *testing.T) {
 		case "GET /api/v1/agents/lb1.example.com/facts":
 			io.WriteString(w, `{"facts":[{"job":"patch","key":"kernel.running","value":"5.14.0 \u001b[31mx","run":"patch-4","step":"check","at":1000,"old":true},{"job":"find-updates","key":"updates.pending","value":"3","run":"find-updates-92","step":"list","at":2000}]}`)
 		case "GET /api/v1/facts":
+			if older {
+				io.WriteString(w, `{"agents":{"b.example.com":{"patch":{"a":"1"}}}}`)
+				break
+			}
 			io.WriteString(w, `{"agents":{"lb2.example.com":{"patch":{"os":"AlmaLinux 10"}},"b.example.com":{"patch":{"os":"Debian 13","a":"1"}}},`+
 				`"from":{"lb2.example.com":{"patch":{"os":{"run":"patch-1","at":1000}}},"b.example.com":{"patch":{"os":{"run":"patch-15","at":2000,"old":true},"a":{"run":"patch-15","at":2000}}}}}`)
 		case "GET /api/v1/schedules/lb/runs":
@@ -316,6 +321,11 @@ func TestSchedules(t *testing.T) {
 			t.Errorf("%s:\n%s\nand not\n%s", x.args, out, x.want)
 		}
 	}
+	older = true
+	if out := do(1, "facts"); out != "upkeepctl: the Upkeep server is older than this upkeepctl and can't say which run reported a fact: update the server\n" {
+		t.Errorf("facts of an older server: %s", out)
+	}
+	older = false
 	if out := do(2, "facts", "a.example.com", "b.example.com"); !strings.HasPrefix(out, "upkeepctl facts: takes one AGENT, or none for all\n") {
 		t.Errorf("facts of two: %s", out)
 	}

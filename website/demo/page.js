@@ -835,9 +835,9 @@ const stepsLine = (job, last) => {
 // Who asked for a run, as the agent has it: root on the machine, or through the server a schedule or a person.
 const forSchedule = (by) => /^the Upkeep server, for schedule /.test(by || "");
 const askedFor = (by) => /^the Upkeep server, for (?:schedule (\S+?)(?:, (run now|asked for) by (.+))?|(.+))$/.exec(by || "") || [];
-function byH(by, n) { // n: the number of the schedule's run
+function byH(by, turn) { // turn: the schedule's run of which it was a turn. Another schedule may have asked for the same run, and got no answer
   const [, schedule, how, who, name] = askedFor(by);
-  return !by ? null : schedule ? [n ? ["by ", h("a", { href: srunHref(schedule, n) }, h("u", {}, srunT(schedule, n)))] : ["by schedule ", schedA(schedule)], who ? `, ${how} by ${who}` : null] : ["by ", name || by];
+  return !by ? null : schedule ? [turn?.schedule === schedule ? ["by ", h("a", { href: srunHref(schedule, turn.n) }, h("u", {}, srunT(schedule, turn.n)))] : ["by schedule ", schedA(schedule)], who ? `, ${how} by ${who}` : null] : ["by ", name || by];
 }
 const byWhom = (by) => { const [, schedule, , who, name] = askedFor(by); return who || (schedule ? "schedule " + schedule : name || by); };
 // Why a run ended as it did, without the word and the time that the page has beside it.
@@ -1343,13 +1343,13 @@ function runDraw() {
     rows.push(p);
   }
   missing(cfg.length);
-  const icon = (p) => (p.off ? (end || p.past ? "idle" : "wait") : runBad(v, p) ? "bad" : !end && p === last ? "run" : end && p === last && c !== "ok" && (!failed || end.result === "lost") ? (c === "bad" ? "warn" : c) : p.kind === "lease" ? "key" : "ok");
+  const stayed = (p) => (end && !gone && p.kind === "step" && p.to && !runBad(v, p) ? noReboot(stepIn(v.c, cur.job, p.name), p.to - p.from, end.result) : "");
+  const icon = (p) => (p.off ? (end || p.past ? "idle" : "wait") : runBad(v, p) ? "bad" : !end && p === last ? "run" : end && p === last && c !== "ok" && (!failed || end.result === "lost") ? (c === "bad" ? "warn" : c) : stayed(p) ? "idle" : p.kind === "lease" ? "key" : "ok");
   const usual = (p) => {
     const t = v.runs.filter((r) => r.result === "succeeded").flatMap((r) => (r.steps || []).filter((s) => s.name === p.name && s.to).map((s) => s.to - s.from)).slice(0, 15).sort((x, y) => x - y);
     return t.length < 3 ? null : t[t.length >> 1];
   };
   const running = !end && last?.kind === "step" ? usual(last) : null;
-  const stayed = (p) => (end && !gone && p.kind === "step" && p.to && !runBad(v, p) ? noReboot(stepIn(v.c, cur.job, p.name), p.to - p.from, end.result) : "");
   put($("x-steps"),
     h("button", { type: "button", "data-act": "part", "data-v": "", "aria-current": v.sel === "" ? "true" : null }, ic("idle"), h("span", { class: "off" }, "all output"), h("small")),
     rows.map((p) => h("button", { type: "button", "data-act": "part", "data-v": p.name, class: p.key && end?.result !== "deferred" ? "k" : null, disabled: !!p.off, title: p.off ? null : p.to && (end || p !== last) ? during(p.from, p.to) : gone ? during(p.from) + ", and its end isn't known" : "since " + during(p.from), "aria-current": v.sel === p.name && !p.off ? "true" : null },
@@ -2501,8 +2501,7 @@ function entryH(e, own) { // own: on the page of its agent
 const FEED = {
   kind: (q) => (FEEDS.some(([k]) => k === q.get("kind")) ? q.get("kind") : ""),
   ends: (q) => !["connection", "alert"].includes(FEED.kind(q)),
-  // The runs that passed in a schedule's run stand under that one, unless one looks for a text, which may be in them.
-  asks: (p) => [p.agent ? "agent=" + enc(p.agent) : "", FEED.kind(p.q) ? "kind=" + FEED.kind(p.q) : "", ...askedOf(FEED.ends(p.q) ? p.q : new Map(p.q).set("result", "")), !p.agent && words(p.q.get("q") || "").length ? "all_runs=1" : ""].filter(Boolean),
+  asks: (p) => [p.agent ? "agent=" + enc(p.agent) : "", FEED.kind(p.q) ? "kind=" + FEED.kind(p.q) : "", ...askedOf(FEED.ends(p.q) ? p.q : new Map(p.q).set("result", ""))].filter(Boolean),
   load: (p) => listOf(p, "activity", "/activity", FEED.asks(p)),
   choices: (q, kinds) => [kinds ? h("select", { class: "f", id: "x-kind", "data-keep": "x-kind", "aria-label": "What" }, FEEDS.map(([k, t]) => h("option", { value: k, selected: k === FEED.kind(q) }, t))) : null, choicesH(q, kinds ? "Person, job or text" : "Filter by name, person or text", "Filter activity", true)],
   frame: () => [h("div", { id: "x-say" }), h("div", { class: "new", id: "x-new" }), h("ul", { class: "feed", id: "x-feed" }), h("div", { id: "x-rest" })],
@@ -2522,6 +2521,8 @@ const FEED = {
     const line = (text) => h("li", {}, h("span"), h("span", { class: "mu" }, text)), some = foundIn(L, FEED.asks(p), p.q), left = some ? [...L.left].sort() : [], ends = FEED.ends(p.q);
     $("x-res").disabled = !ends;
     $("x-res").title = ends ? "" : "These have no result";
+    const [result] = resultOf(p.q), runs = ["", "run"].includes(FEED.kind(p.q)), word = words(p.q.get("q") || "");
+    for (const o of $("x-res").options) if (o.value === "refused") o.disabled = FEED.kind(p.q) === "run" && !o.selected; // a run that is refused never was one
     const itsH = (a) => h("a", { href: listHref(new Map([["tab", "activity"], ["kind", FEED.kind(p.q)], ...chosen(p.q)]), "agents/" + enc(a)) }, h("u", {}, nameH(a)));
     put($("x-say"), some ? farH(L, p.q) : null);
     p.wait = 0;
@@ -2529,11 +2530,14 @@ const FEED = {
     put($("x-new"), p.wait ? h("button", { class: "btn sm", type: "button", "data-act": "fresh" }, `Show ${p.wait} new`) : null);
     put($("x-feed"), !some ? line(p.why ? `Not loaded: ${p.why}` : "Loading…") : shown.length ? shown.map((e) => entryH(e, !!p.agent)) : line(L.all.length || FEED.asks(p).length > (p.agent ? 1 : 0) ? "Nothing matches." : "Nothing yet."));
     // Of these the server had more than it keeps.
-    const gone = some ? L.dropped.filter((d) => timeOf(L.more) < d.at) : [], under = some && !p.agent && ["", "run"].includes(FEED.kind(p.q)) && !FEED.asks(p).some((x) => /^(all_runs|result)=/.test(x));
+    const gone = some ? L.dropped.filter((d) => timeOf(L.more) < d.at) : [], under = some && !p.agent && runs && !result;
+    const named = under ? D.agents.filter((a) => word.some((w) => a.name.includes(w))) : []; // their own lists have all of their runs
     put($("x-rest"), some ? restH(L, some, shown.length ? LONG.activity.when(L.top.list.at(-1)) : undefined) : null, left.length ? h("p", { class: "mu" }, "Not all of ", left.slice(0, 4).map((a, i) => [i ? ", " : "", itsH(a)]), left.length > 4 ? ` and ${left.length - 4} more` : "",
       ` is here: ${left.length > 1 ? "they have" : "it has"} more than 50 runs or connections in a day.`) : null,
-      some && p.agent && ["", "run"].includes(FEED.kind(p.q)) ? h("p", { class: "mu" }, "A turn that a schedule skipped isn't here. It is on the schedule's page.") : null,
-      under ? h("p", { class: "mu" }, "A run that passed in a schedule's run isn't here once that has ended. It is on the page of the schedule's run.") : null,
+      some && p.agent && runs ? h("p", { class: "mu" }, "A schedule's turn that was skipped or refused isn't here. It is on the schedule's page.") : null,
+      some && !p.agent && ends && result === "refused" ? h("p", { class: "mu" }, "A schedule's turn that an agent refused isn't here. It is on the page of the schedule's run.") : null,
+      under ? h("p", { class: "mu" }, "A run that passed in a schedule's run isn't here once that has ended. It is on the page of the schedule's run",
+        named.length && named.length < 5 ? [", and in all that there is of ", named.map((a, i) => [i ? (i === named.length - 1 ? " and " : ", ") : "", itsH(a.name)])] : null, ".") : null,
       gone.slice(0, 4).map((d) => h("p", { class: "mu" }, { person: "What people did", run: "Runs of schedules", connection: "Connections", alert: "Alerts" }[d.kind] || cap(d.kind), d.agent && !p.agent ? [" on ", itsH(d.agent)] : null, `: complete since ${at(d.at)}.`, d.agent ? " The server keeps the last 5,000 of each agent." : "")),
       gone.length > 4 ? h("p", { class: "mu" }, "And others that aren't complete.") : null);
   },
@@ -2958,8 +2962,7 @@ for (const [type, on] of [["mouseover", true], ["mouseout", false], ["focusin", 
   if (a) for (const x of a.closest(".gl,.ln").querySelectorAll(`[data-p="${a.dataset.p}"]`)) x.classList.toggle("on", on);
 });
 document.addEventListener("input", (e) => {
-  // With a text Activity asks for more of the runs than without (FEED.asks).
-  if (e.target.id === "x-q" && cur.ready) refilter((q) => q.set("q", e.target.value), cur.page === "activity" && !words(cur.q.get("q") || "").length !== !words(e.target.value).length);
+  if (e.target.id === "x-q" && cur.ready) refilter((q) => q.set("q", e.target.value));
   if (e.target.id === "x-job" && cur.page === "agents") { // a page of its own, so that Back leads to this one; what is chosen stays, but for the columns that only one of them has
     const jobs = e.target.value && jobIs(cur.q);
     const to = listHref(new Map([["job", e.target.value], ...[...cur.q].filter(([k, v]) => k !== "job" && (jobs || !["ended", "success"].includes(k === "sort" ? v.replace("-", "") : k)))]));

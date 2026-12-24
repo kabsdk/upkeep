@@ -92,9 +92,11 @@ Between the first step and the last, nothing alerts about a machine that is bloc
   one that did. `upkeepctl config AGENT RUN` prints the file. **Update the agents too:** the server knows it only of runs that an agent with this version began, and says so of the others. The server keeps
   the older versions of the file with their runs, so replace a secret that was ever in it.
 - **Activity has a schedule's run as one line,** where a night on 100 agents was 100 of them. A run that passed in it isn't in the list of all agents once the schedule's run has ended: it is on that one's page. Those that didn't pass, that go on, or that a
-  person asked for stay. A text in the filter or a result finds all, as does an agent's own tab. In the API, `/activity?all_runs=1` gives them.
+  person asked for stay. A choice of the result finds all, as does an agent's own tab. In the API, `/activity` leaves them out too, but for one `?agent=` or `?result=`, and `/runs` has each. `/agents/A/runs/R` says in
+  `schedule_run` of which schedule's run a run was a turn.
 - **Activity goes back a year for all of it,** with at most 5,000 connections, and as many of each other kind, of one agent. It had the last 10,000 of each kind of all agents, so one whose connection came and went pushed out the others'.
-  The first start of the new server reorders the old runs, which can take some seconds.
+  The first start of the new server reorders the old runs, which can take some seconds. The server of 0.1.0 still starts with this database, and deletes all but the last 10,000 of each kind again: before you go back to it,
+  keep a copy.
 - **`upkeepctl facts` lists the facts that jobs reported,** of all agents or one, and with `--job` those of one job.
 - **A fact can be looked for in one job:** `find-updates:updates.pending=0`, as two jobs may report the same one.
 - **A schedule can be duplicated:** the editor for a new one opens with all but the name.
