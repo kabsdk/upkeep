@@ -454,9 +454,11 @@ func TestStatusToServer(t *testing.T) {
 		!st.GetLease().GetHeld() || st.GetLease().GetSinceMs() != 2 || st.GetCertificates()[0].GetUntilMs() != 3 {
 		t.Fatalf("got %v", st)
 	}
-	a.send(link.Msg{Status: &link.Status{Reboot: &link.Reboot{Run: "patch-15", Step: "reboot", Since: 4}, Rebooting: 5}})
-	if st := r.next(t).GetStatus(); st.GetReboot().GetRun() != "patch-15" || st.GetReboot().GetStep() != "reboot" || st.GetRebootingSinceMs() != 5 ||
-		st.GetBlocked() != nil {
+	a.send(link.Msg{Status: &link.Status{Reboot: &link.Reboot{Run: "patch-15", Step: "reboot", Since: 4}, Rebooting: 5,
+		Again: []link.Again{{Job: "patch", From: 6, Run: "patch-15"}}, NoLease: "old1 left"}})
+	if st := r.next(t).GetStatus(); st.GetReboot().GetRun() != "patch-15" || len(st.GetAgain()) != 1 || st.GetAgain()[0].GetJob() != "patch" ||
+		st.GetAgain()[0].GetFromMs() != 6 || st.GetAgain()[0].GetRun() != "patch-15" || st.GetReboot().GetStep() != "reboot" || st.GetRebootingSinceMs() != 5 ||
+		st.GetBlocked() != nil || st.GetNoLease() != "old1 left" {
 		t.Fatalf("got %v", st)
 	}
 	stop()

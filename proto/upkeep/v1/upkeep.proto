@@ -193,6 +193,12 @@ message AgentStatus {
   LeaseState lease = 4;                // the lease that this machine has in its group, or asks for
   int64 rebooting_since_ms = 5;        // the agent asked systemd to reboot the machine then, in the run going on
   repeated CertExpiry certificates = 6; // the certificates that the agent started with
+  // Each job with a remote_limit.min_interval that the server may start, except one of which the agent can't tell when it ran
+  // last, and each other one that has had its starts of the hour. An older agent sends none.
+  repeated StartsAgain again = 7;
+  // Why no run may have the lease now, or empty: this machine's certificate for lease messages can't be used, or it said yes to the
+  // lease of a machine that has left the group since, and may be down. An older agent doesn't say it.
+  string no_lease = 8;
 }
 
 // A run that blocked the agent: its closing check didn't pass, and a person has to look.
@@ -216,6 +222,14 @@ message LeaseState {
   bool held = 2;
   int64 since_ms = 3;
   string waits = 4;
+}
+
+// From when the agent lets the server start a job again, by its own clock. The server only shows it: the agent looks anew at each
+// request.
+message StartsAgain {
+  string job = 1;
+  int64 from_ms = 2; // 0 if neither min_interval nor the starts of the last hour are in the way
+  string run = 3;    // the one that min_interval counts from; empty if it is for the starts of the last hour
 }
 
 // When one of the agent's certificates expires: use is connection, lease or ca.

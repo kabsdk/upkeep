@@ -511,6 +511,9 @@ function tell(r, m) {
 }
 
 const needs = (a, job) => a.jobs[job]?.some((s) => s.lease); // the lease
+// The server's starts on it within the last hour that count for a job, and from when on it takes the job again, if that is too many.
+const MOST = 10, startedOn = (a, job) => a.runs.filter((r) => now() - r.started < HOUR && r.by.startsWith("the Upkeep server") && (r.job === job || (needs(a, job) && needs(a, r.job)))).map((r) => r.started);
+const tooMany = (a, job) => { const began = startedOn(a, job); return began.length >= MOST ? began.at(-MOST) + HOUR : 0; };
 // ask asks an agent for a job, for whoever by names, as the Upkeep server does. It gives the run, or why the agent refuses.
 function ask(a, job, by) {
   const b = a.blocked[0];
@@ -519,10 +522,10 @@ function ask(a, job, by) {
   if (b && needs(a, job)) {
     return { refused: `it is blocked since ${stamp(b.since)}, and ${job} needs the lease. The reason is ${title(b.run)}, ${b.why}. Look at the machine, then run upkeep unblock on it, as root` };
   }
-  const leased = needs(a, job), began = a.runs.filter((r) => now() - r.started < HOUR && r.by.startsWith("the Upkeep server") && (r.job === job || (leased && needs(a, r.job)))).map((r) => r.started), most = 10;
-  if (began.length >= most) {
-    return { refused: `${job} isn't started: the Upkeep server started ${leased ? `${began.length} runs of the jobs that need the lease` : `it ${began.length} times`} in the last hour, and the agent takes no more than ${most} an hour from it, `
-      + `so not before ${stamp(began.at(-most) + HOUR)} by this machine's clock. No setting changes that. If nobody meant to start that many, the server's journal says who asked. Root on this machine can: sudo upkeep run ${job}` };
+  const leased = needs(a, job), began = startedOn(a, job), again = tooMany(a, job);
+  if (again) {
+    return { refused: `${job} isn't started: the Upkeep server started ${leased ? `${began.length} runs of the jobs that need the lease` : `it ${began.length} times`} in the last hour, and the agent takes no more than ${MOST} an hour from it, `
+      + `so not before ${stamp(again)} by this machine's clock. No setting changes that. If nobody meant to start that many, the server's journal says who asked. Root on this machine can: sudo upkeep run ${job}` };
   }
   return { run: starting(a, job, "the Upkeep server, for " + by) };
 }
@@ -1300,13 +1303,64 @@ function runsIn(runs, q, limit, ofOne, form) {
   return { runs: list.map(form), ...more };
 }
 
+// How a connection that is gone looks: down for the reboot that it asked for, until its boot_timeout has passed.
+const downFor = (a) => !a.quarantined && !a.connected && a.said?.rebooting && now() < a.said.rebooting + BOOT_TIMEOUT;
+
+// What an agent's turn would be, if a run of the job started now (turn in internal/server/ahead.go). No agent here has a remote_limit, or
+// is older than the server.
+function turnNow(a, job) {
+  const is = (turn, why, text, from) => ({ turn, why, text, from }), needed = needs(a, job), many = tooMany(a, job);
+  if (held(a)) return is("skipped", ...(({ quarantined: q, paused: p }) => (q ? ["quarantined", "quarantined by " + q.by] : ["paused", "paused by " + p.by]))(a));
+  if (!a.connected) return is("skipped", "away", "not connected" + (downFor(a) ? ": rebooting" : ""));
+  if (a.running) return is("refused", "busy", `busy with ${title(a.running.run)} now`);
+  if (!a.jobs[job]) return is("refused", "no job", `no job ${job} in the config`);
+  if (needed && a.blocked.length) return is("refused", "blocked", "blocked by " + title(a.blocked[0].run));
+  if (many) return is("refused", "many starts", "the server has started as many runs in the last hour as an agent takes", many);
+  if (!needed || !a.group) return is("runs");
+  if (differ(a.group)) return is("no lease", "differs", `no lease: the members of group ${a.group} have different configs`);
+  const o = others(a).find((x) => x.quarantined || !x.connected || x.lease?.held);
+  return o ? is("no lease", "member", `no lease while ${o.name} ${o.quarantined ? "is quarantined" : !o.connected ? "isn't connected" : o.blocked.length ? "is blocked" : "has it for " + title(o.lease.run)}`) : is("runs");
+}
+// Which of the schedule's days or its window now isn't in.
+function outside(sc) {
+  const day = (t) => !sc.days || sc.days.includes(DAYS[new Date(t).getUTCDay()]);
+  if (!sc.window) return day(now()) ? undefined : "days";
+  const starts = [0, 1].map((n) => clockAt((Math.floor(now() / DAY) - n) * DAY, sc.window.slice(0, 5))).filter((t) => t <= now() && now() < t + open(sc)); // it may go over midnight
+  return !starts.length ? "window" : starts.some(day) ? undefined : "days";
+}
+// The starts of the next seven days, and which are likely to be in each other's way (apiComing in internal/server/ahead.go).
+function coming() {
+  const all = [], on = {}, few = (L) => (L.length > 5 ? [L.slice(0, 4), L.length - 4] : [L.length ? L : undefined]);
+  const both = (A, j, B, k) => { // what two runs have in common, of the jobs j and k
+    const agents = B.filter((a) => A.includes(a)).map((a) => a.name).sort(), groups = [...new Set(B.filter((a) => !A.includes(a) && a.group && needs(a, k) && A.some((x) => x.group === a.group && needs(x, j))).map((a) => a.group))].sort();
+    if (!agents.length && !groups.length) return null;
+    const [some, more_agents] = few(agents), [of, more_groups] = few(groups);
+    return { agents: some, more_agents, groups: of, more_groups };
+  };
+  const goes = Object.values(GOING).map(({ run }) => ({ schedule: run.schedule, at: run.started, run: run.n, job: run.settings.job, on: run.agents.filter((t) => !t.ended).map((t) => AGENTS.get(t.agent)), usually: takes(run.settings).usually || 0 }));
+  for (const sc of doc.schedules) {
+    const st = stateOf(sc.name), { usually, at_most, last } = takes(sc), agents = (on[sc.name] = agentsOf(sc)), off = st.paused ? "paused" : st.blocked ? "blocked" : undefined;
+    for (let t = nextStart(sc, (st.next || now() + 1) - 1); t < now() + 7 * DAY; t = nextStart(sc, t)) {
+      all.push({ schedule: sc.name, job: sc.job, at: t, until: sc.window && t + open(sc), agents: agents.length, usually: usually || undefined, off, ...(sc.window && last >= open(sc) ? { late: true, most: at_most } : {}) });
+    }
+  }
+  all.sort((a, b) => a.at - b.at);
+  all.forEach((c, i) => {
+    if (c.off) return;
+    const with_ = (x) => { const o = x.run && x.schedule === c.schedule ? {} : both(x.on || on[x.schedule], x.job, on[c.schedule], c.job); return o ? [{ schedule: x.schedule, at: x.at, run: x.run, ...o }] : []; };
+    const L = [...goes.filter((g) => c.at < g.at + g.usually), ...all.slice(0, i).filter((was) => was.schedule !== c.schedule && !was.off && (was.at === c.at || was.at + (was.usually || 0) > c.at))].flatMap(with_);
+    [c.overlaps, c.more_overlaps] = few(L);
+  });
+  return { time_zone: zone, days: 7, starts: all };
+}
+
 function agentInfo(a) {
   const said = a.connected ? a : a.said, latest = a.runs.at(-1), running = latest && !latest.result ? latest : undefined, newest = {}; // of each job, the last run that passed or stays
   for (const r of a.runs) if (r.result) newest[r.job] = r;
   const leased = Object.keys(a.jobs).filter((j) => needs(a, j)), done = a.runs.filter((r) => r.result && leased.includes(r.job) && !r.unblocks).reverse(), change = done.find((r) => r.changed ?? ["succeeded", "reboot pending", "blocked"].includes(r.result)), idle = done.find((r) => r === change || PASSED.includes(r.result));
   const lasts = Object.values(newest).sort((x, y) => y.started - x.started), last = lasts.find((r) => ["failed", "blocked", "deferred"].includes(r.result)) || lasts[0];
   const certificate = said ? { use: "connection", until: a.certificate } : undefined, expires = said && a.certificate < now() + 30 * DAY ? certificate : undefined;
-  const { quarantined, paused } = a, away = !quarantined && !a.connected, down = away && said?.rebooting && now() < said.rebooting + BOOT_TIMEOUT;
+  const { quarantined, paused } = a, away = !quarantined && !a.connected, down = downFor(a);
   const status = quarantined ? "quarantined" : down ? "down" : away ? "lost" : a.blocked.length ? "blocked" : differ(a.group) ? "config differs" : running ? "running" : expires ? "certificate expires" : a.reboot ? "reboot pending" : paused ? "paused" : "online";
   return {
     name: a.name, connected: a.connected, connected_since: a.connected ? a.came : undefined, group: a.group, version: VERSION, jobs: Object.keys(a.jobs), lease_jobs: leased.length ? leased : undefined, next: nextOf(a), status, differs_in: status === "config differs" ? a.group : undefined,
@@ -1449,6 +1503,11 @@ const ANSWERS = {
   "/schedules": () => ({ revision: doc.revision, time_zone: zone, schedules: doc.schedules, warnings: warnings(doc.schedules).map((w) => `schedule ${w.of}: ${w.text}`),
     status: [...doc.schedules.map(status), ...Object.values(GOING).filter((g) => !doc.schedules.some((sc) => sc.name === g.run.schedule)).map(({ run }) => ({ name: run.schedule, removed: true, going: run.n, going_since: run.started, runs: run.n }))] }),
   "/schedules/changes": (q) => { const { list, more } = part(CHANGES.map((c) => [[c.at, 2, c.revision], c]), q, 200); return { time_zone: zone, changes: list, more }; },
+  "/schedules/coming": coming,
+  "/schedules/{name}/now": (q, name) => {
+    const sc = schedule(name), agents = agentsOf(sc).map((a) => ({ agent: a.name, group: called(a.group)?.name, ...turnNow(a, sc.job) })), notes = empty(sc);
+    return { time_zone: zone, at: now(), job: sc.job, at_once: sc.at_once, runs: agents.filter((t) => t.turn === "runs").length, going: GOING[name]?.run.n, off: ((st) => (st.paused ? "paused" : st.blocked ? "blocked" : undefined))(stateOf(name)), outside: outside(sc), days: sc.days, window: sc.window, notes: notes.length ? notes : undefined, agents };
+  },
   "/schedules/{name}/runs": (q, name) => {
     const before = q.get("before");
     if (before && !/^[1-9]\d{0,17}$/.test(before)) throw no(400, "before is the number of a run of the schedule, such as 55");

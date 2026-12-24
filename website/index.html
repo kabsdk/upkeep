@@ -958,6 +958,9 @@ revision 8:
         or running</td></tr>
       <tr><td><code>upkeepctl schedules changes</code></td><td>Who changed the schedules, when, why and what, also <code>--before 2026-12-17</code></td></tr>
       <tr><td><code>upkeepctl schedule runs NAME</code></td><td>Its runs, the latest first, with each agent's turn, also <code>--before 55</code></td></tr>
+      <tr><td><code>upkeepctl schedules coming</code></td><td>What starts in the next seven days, and what may be in its way: a window that is likely too short, or another
+        schedule on the same agents or groups</td></tr>
+      <tr><td><code>upkeepctl schedule now NAME</code></td><td>On which agents a run would do its job now, on which only the steps before the lease, and why not on the others</td></tr>
       <tr><td><code>upkeepctl schedule run NAME</code></td><td>Starts a run now, outside its days and window, also while
         it is paused or blocked</td></tr>
       <tr><td><code>upkeepctl schedule stop NAME RUN</code></td><td>The agents that run finish, and no other starts</td></tr>
@@ -969,7 +972,13 @@ revision 8:
         somebody resumes it</td></tr>
     </table></div>
     <p>All of it is on the page too, once you have used a <a href="#second-factor">second factor</a>. Its editor shows
-      when the schedule would start, how long its runs usually take and what may go wrong before you save.</p>
+      when the schedule would start, how long its runs usually take and what may go wrong before you save. <b>Run now</b> says first on which agents it would
+      run and why not on the others, as it is then: each agent still decides at its turn. <b>Duplicate</b> opens the editor for a new schedule with all
+      that the old one has but its name.</p>
+    <p><b>Coming up</b> on <i>Schedules</i> has the starts of the next seven days, and warns by how long past runs took. <b>Overlap</b>: another schedule still runs then,
+      on the same agent, which refuses the later start, or in the same group, where the later one is deferred while another member has the lease.
+      <b>May be too long</b>: the last agents may not get their turn before the window closes. <b>May be missed</b>: the schedule's own last run may still go on.
+      Nothing of that is made up later, so move one of the two.</p>
     <p>Each needs <code>--reason</code>, but those that only show. One run of a schedule goes on at a time. A start that
       was missed, because the server was down, the schedule paused or blocked, or its last run still going on, isn't made
       up, and <code>upkeepctl schedules</code> shows the last one with why. An agent that isn't connected at its turn is
@@ -1909,6 +1918,7 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
       <tr><td><code>GET /agents/A/runs/RUN/facts</code></td><td>What it reported, before the change and after</td></tr>
       <tr><td><code>GET /groups</code></td><td>The groups and their members</td></tr>
       <tr><td><code>GET /schedules</code>, <code>/schedules/changes</code></td><td>The schedules with their revision, and who changed them</td></tr>
+      <tr><td><code>GET /schedules/coming</code>, <code>/schedules/S/now</code></td><td>What starts in the next seven days, and what a run of a schedule would do now, agent by agent</td></tr>
       <tr><td><code>GET /schedules/S/runs</code>, <code>/schedules/S/runs/N</code></td><td>A schedule's runs, or one with each agent's turn</td></tr>
       <tr><td><code>GET /activity</code></td><td>What happened: runs, connections, alerts, and what people did</td></tr>
       <tr><td><code>GET /find?q=TEXT</code></td><td>The latest runs with that text in their output</td></tr>

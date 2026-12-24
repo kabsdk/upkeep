@@ -25,6 +25,7 @@ const reportEvery = 30 * time.Second
 // reporter makes the report, and passes it on. It is a jobs.Watcher, for the event that says the machine reboots.
 type reporter struct {
 	state func() jobs.State
+	mine  func() string // why the certificate for lease messages can't be used, or ""
 	post  func(link.Msg) bool
 	certs []link.CertUntil
 	poke  chan struct{}
@@ -41,8 +42,8 @@ type rebooting struct {
 	at  time.Time
 }
 
-func newReporter(id agentconfig.Identity, state func() jobs.State, post func(link.Msg) bool) *reporter {
-	r := &reporter{state: state, post: post, poke: make(chan struct{}, 1)}
+func newReporter(id agentconfig.Identity, state func() jobs.State, mine func() string, post func(link.Msg) bool) *reporter {
+	r := &reporter{state: state, mine: mine, post: post, poke: make(chan struct{}, 1)}
 	if c := id.Connection.Cert; c != nil {
 		r.certs = append(r.certs, link.CertUntil{Use: "connection", Until: c.NotAfter.UnixMilli()})
 	}
@@ -125,6 +126,18 @@ func (r *reporter) build(st jobs.State) *link.Status {
 	}
 	if b := r.rebooting; b != nil {
 		s.Rebooting = ms(b.at)
+	}
+	if s.NoLease = brief(st.NoLease); s.NoLease == "" && st.Lease != nil { // a single asks nobody
+		s.NoLease = brief(r.mine())
+	}
+	if len(st.Again) <= link.MaxConfigJobs { // else the server knows none of its jobs
+		for _, a := range st.Again {
+			w := link.Again{Job: a.Job, From: ms(a.From)}
+			if a.Run != (runner.RunID{}) {
+				w.Run = a.Run.String()
+			}
+			s.Again = append(s.Again, w)
+		}
 	}
 	return s
 }

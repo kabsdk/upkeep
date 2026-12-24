@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"slices"
 	"time"
 
@@ -46,30 +47,92 @@ func (e *Engine) remote(job string, j *agentconfig.Job) error {
 	if l.MinInterval.Duration <= 0 {
 		return nil
 	}
+	c := e.counted(job)
+	switch {
+	case c.err != nil:
+		return no("the agent can't tell when the job ran last: " + c.err.Error())
+	case c.began.IsZero() || now.Sub(c.began) >= l.MinInterval.Duration:
+		return nil
+	}
+	gone := ""
+	if c.gone {
+		gone = fmt.Sprintf("what the agent kept of it in %s is gone, so it takes it that the run changed the machine: ", e.runsDir())
+	}
+	return no(fmt.Sprintf("%s began at %s, and %sremote_limit.min_interval is %s, so not before %s by this machine's clock", c.run.Title(),
+		c.began.In(now.Location()).Format(time.DateTime+" MST"), gone, l.MinInterval,
+		c.began.Add(l.MinInterval.Duration).In(now.Location()).Format(time.DateTime+" MST")))
+}
+
+// counted is the run from whose start min_interval counts, and when it began: zero if no run of the job does.
+type counted struct {
+	run   runner.RunID
+	began time.Time
+	gone  bool // what the agent kept of it
+	err   error
+}
+
+func (e *Engine) counted(job string) (c counted) {
 	last, err := e.lastChange(job)
 	if err != nil {
-		return no("the agent can't tell when the job ran last: " + err.Error())
+		return counted{err: err}
+	}
+	if last != nil {
+		c = counted{run: last.ID, began: last.Started}
 	}
 	// The job's last run by agent.json, if what the agent kept of it is gone: it can't tell whether that run counts, and
 	// takes it that it does.
 	id := runner.RunID{Job: job, Number: e.agent.Numbers[job]}
-	if at, ok := e.agent.Began[job]; ok && now.Sub(at) < l.MinInterval.Duration {
+	if at, ok := e.agent.Began[job]; ok && at.After(c.began) {
 		if _, err := e.load(id); errors.Is(err, fs.ErrNotExist) {
-			began := at.In(now.Location())
-			return no(fmt.Sprintf("%s began at %s, and what the agent kept of it in %s is gone, so it takes it that the run changed the machine: "+
-				"remote_limit.min_interval is %s, so not before %s by this machine's clock", id.Title(), began.Format(time.DateTime+" MST"), e.runsDir(),
-				l.MinInterval, began.Add(l.MinInterval.Duration).Format(time.DateTime+" MST")))
+			c = counted{run: id, began: at, gone: true}
 		}
 	}
-	switch {
-	case last == nil:
-		return nil
-	case now.Sub(last.Started) < l.MinInterval.Duration:
-		began := last.Started.In(now.Location())
-		return no(fmt.Sprintf("%s began at %s, and remote_limit.min_interval is %s, so not before %s by this machine's clock", last.ID.Title(),
-			began.Format(time.DateTime+" MST"), l.MinInterval, began.Add(l.MinInterval.Duration).Format(time.DateTime+" MST")))
+	return c
+}
+
+// Again is from when the agent lets the Upkeep server start a job again, going by remote_limit.min_interval and by
+// StartsAnHour. The server shows it; the agent looks anew at each request.
+type Again struct {
+	Job  string
+	From time.Time    // zero if neither is in the way
+	Run  runner.RunID // the run that min_interval counts from; none if it is for the starts of the last hour
+}
+
+// again has each job with a min_interval that the server may start, except one of which the agent can't tell when it ran
+// last, and each other one that has had its starts of the hour.
+func (e *Engine) again(now time.Time) (all []Again) {
+	if e.since == nil {
+		e.since = map[string]counted{}
 	}
-	return nil
+	for _, job := range slices.Sorted(maps.Keys(e.cfg.Jobs)) {
+		j, a := e.cfg.Jobs[job], Again{Job: job}
+		if !j.RemoteAllowed() {
+			continue
+		}
+		every := j.RemoteLimit != nil && j.RemoteLimit.MinInterval.Duration > 0
+		if every {
+			c, ok := e.since[job]
+			if !ok {
+				c = e.counted(job)
+				e.since[job] = c
+			}
+			if c.err != nil {
+				continue
+			}
+			if !c.began.IsZero() {
+				a.From, a.Run = c.began.Add(j.RemoteLimit.MinInterval.Duration), c.run
+			}
+		}
+		if began := e.started(job, j, now); len(began) >= agentconfig.StartsAnHour {
+			if free := began[len(began)-agentconfig.StartsAnHour].Add(time.Hour); free.After(a.From) {
+				a.From, a.Run = free, runner.RunID{}
+			}
+		}
+		if every || !a.From.IsZero() {
+			all = append(all, a)
+		}
+	}
+	return all
 }
 
 // started are when the runs began that the Upkeep server started within the last hour and that count for the limit on this

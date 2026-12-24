@@ -55,6 +55,8 @@ const usage = `Usage:
   upkeepctl schedules put FILE --reason TEXT         put back what get wrote, changed; - reads it from stdin
   upkeepctl schedules changes [--before DATE]        who changed the schedules, when, why and what
   upkeepctl schedule runs NAME [--before RUN]        a schedule's runs, the latest first, with each agent's turn
+  upkeepctl schedules coming                         what starts in the next seven days, and what may be in its way
+  upkeepctl schedule now NAME                        what a run of the schedule would do now: on which agents, and why not on others
   upkeepctl schedule run NAME --reason TEXT          start a run of the schedule now
   upkeepctl schedule stop NAME RUN --reason TEXT     stop the run: the agents that run finish, and no other starts
   upkeepctl schedule stop-waiting NAME RUN --reason TEXT
@@ -115,7 +117,7 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		cmd, pos = cmd+" "+pos[0], pos[1:]
 	}
 	want := map[string]int{"sign-in": 0, "sign-out": 0, "agents": 0, "runs": 1, "run": 2, "watch": 2, "abort": 2, "token": 1, "version": 0, "config": 1,
-		"schedules": 0, "schedules get": 0, "schedules put": 1, "schedules check": 1, "schedules changes": 0, "schedule runs": 1, "schedule run": 1,
+		"schedules": 0, "schedules get": 0, "schedules put": 1, "schedules check": 1, "schedules changes": 0, "schedules coming": 0, "schedule now": 1, "schedule runs": 1, "schedule run": 1,
 		"schedule stop": 2, "schedule stop-waiting": 2, "schedule pause": 1, "schedule resume": 1, "agent pause": 1, "agent resume": 1, "agent quarantine": 1}
 	n, ok := want[cmd]
 	empty := "" // a flag that asks for a part of a list, and that a script gave an empty variable: it would get the latest of all
@@ -187,6 +189,10 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		err = c.checkSchedules(pos[0], stdout)
 	case "schedules changes":
 		err = c.changes(which, stdout, stderr)
+	case "schedules coming":
+		err = c.coming(stdout)
+	case "schedule now":
+		err = c.schedNow(pos[0], stdout)
 	case "schedule runs":
 		err = c.schedRuns(pos[0], which, stdout, stderr)
 	case "schedule run", "schedule stop", "schedule stop-waiting", "schedule pause", "schedule resume":

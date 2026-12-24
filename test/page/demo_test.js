@@ -111,7 +111,9 @@ test("the demo answers each GET as the server does", async () => {
       most(runs, limits.runsLimit, at + "/runs");
       for (const { run } of runs.filter((r, i) => r.job !== "find-updates" || i < 3)) for (const what of ["", "/facts", "/messages"]) await get("/agents/{agent}/runs/{run}" + what, `${at}/runs/${run}${what}`);
     }
+    await get("/schedules/coming");
     for (const { name } of schedules) {
+      await get("/schedules/{name}/now", `/schedules/${name}/now`);
       const { runs } = await get("/schedules/{name}/runs", `/schedules/${name}/runs`);
       most(runs, limits.schedRuns, `/schedules/${name}/runs`);
       for (const { n } of runs.slice(0, 20)) await get("/schedules/{name}/runs/{n}", `/schedules/${name}/runs/${n}`);
@@ -135,6 +137,52 @@ test("the demo answers each GET as the server does", async () => {
   await d.until(async () => (await d.sched("apps", n)).ended, 3 * HOUR);
   assert.equal((await check("apps", { stop_on_failure: false })).unblocks, "it is set to continue if an agent fails");
   assert.deepEqual(Object.keys(answers).filter((a) => !asked.has(a)), [], "the demo isn't asked for these");
+});
+
+test("the demo says what a run would do now, and what is coming up, as the server does", async () => {
+  const d = demo(), now = async (name) => { const n = await d.get(`/schedules/${name}/now`); return { ...n, of: Object.fromEntries(n.agents.map((t) => [t.agent.split(".")[0], t.turn === "runs" ? "runs" : t.text])) }; };
+  const apps = await now("apps");
+  assert.deepEqual([apps.runs, apps.of.media01, apps.of.backup01, apps.outside], [4, "runs", "blocked by patch #10", "window"]);
+  await d.asks(`/agents/${long("app01")}/pause`);
+  d.press("network"); // game01 is cut off
+  d.on(5 * MIN);
+  await d.run("media01", "find-updates");
+  assert.deepEqual((await now("apps")).of, { app01: "paused by visitor", game01: "not connected", media01: "busy with find-updates #" + (await d.agent("media01")).running.run.split("-").at(-1) + " now", chat01: "runs", backup01: "blocked by patch #10" });
+  d.press("config"); // of ldap02
+  d.on(MIN);
+  const differ = "no lease: the members of group ldap have different configs", { of } = await now("lb-ldap");
+  assert.deepEqual([of.ldap01, of.ldap02], [differ, differ]);
+  d.on(HOUR);
+  for (let i = 0; i < 10; i++) await d.ends(await d.run("home01", "find-updates"));
+  const many = (await now("find-updates")).agents.find((t) => t.agent === long("home01"));
+  assert.deepEqual([many.turn, many.why, many.from > d.now()], ["refused", "many starts", true]);
+  assert.match((await d.run("home01", "find-updates")).error, /takes no more than 10 an hour/);
+
+  const { schedules: was, revision } = await d.get("/schedules"), base = was.find((sc) => sc.name === "worker"), sc = (name, more) => ({ ...base, name, targets: ["group:db"], days: undefined, window: undefined, at: "02:00", wait: undefined, ...more });
+  const [status, said] = await d.does("/schedules", { revision, reason: "a try", schedules: [...was.filter((x) => ["find-updates", "storage", "apps"].includes(x.name)),
+    sc("one", { targets: [long("db01")] }), sc("two", { targets: [long("db02")] }), sc("look", { job: "find-updates", targets: [long("db02")], at: "02:01" }), sc("then", { targets: [long("db01")], at: "02:01" }), sc("short", { targets: ["group:cluster", long("ceph01")], window: "02:00-02:10", at: undefined }), sc("both")] }, "PUT");
+  assert.equal(status, 200, JSON.stringify(said));
+  const { starts } = await d.get("/schedules/coming"), day = starts.filter((s) => s.at < d.now() + 24 * HOUR), by = (name) => day.find((s) => s.schedule === name);
+  assert.deepEqual(starts.map((s) => s.at), starts.map((s) => s.at).sort((a, b) => a - b));
+  assert.deepEqual(by("two").overlaps.map((o) => [o.schedule, o.at === by("two").at, o.agents, o.groups]), [["one", true, undefined, ["db"]]]);
+  assert.deepEqual(by("both").overlaps.map((o) => [o.schedule, o.agents, o.groups]), [["one", [long("db01")], ["db"]], ["two", [long("db02")], ["db"]]]);
+  assert.deepEqual(by("look").overlaps.map((o) => [o.schedule, o.agents, o.groups]), [["two", [long("db02")], undefined], ["both", [long("db02")], undefined]]); // it needs no lease, so nothing of one
+  assert.deepEqual(by("then").overlaps.map((o) => o.schedule), ["one", "two", "both"]);
+  assert.deepEqual([by("short").late, by("short").most > 10 * MIN, by("one").late, by("one").most], [true, true, undefined, undefined]);
+  assert.ok(starts.filter((s) => s.schedule === "storage").every((s) => s.off === "paused" && !s.overlaps));
+  // One that goes on now, and more than a start says.
+  assert.deepEqual([(await now("both")).off, (await now("storage")).off, (await now("both")).days, (await now("short")).window], [undefined, "paused", undefined, "02:00-02:10"]);
+  await d.asks("/schedules/both/run");
+  d.on(2 * SEC);
+  const first = await now("one"), other = await now("two"), [holds] = [await d.agent("db01"), await d.agent("db02")].filter((a) => a.running);
+  assert.deepEqual([first.agents[0], other.agents[0]].map((t) => t.why).sort(), ["busy", holds.lease?.held ? "member" : undefined].sort());
+  for (let i = 0; i < 60 && !(await d.agent(holds.name.split(".")[0])).lease?.held; i++) d.on(SEC);
+  const { run } = (await d.agent(holds.name.split(".")[0])).running, waits = [...(await now("one")).agents, ...(await now("two")).agents].find((t) => t.agent !== holds.name);
+  assert.deepEqual([waits.turn, waits.why, waits.text], ["no lease", "member", `no lease while ${holds.name} has it for ${run.replace(/-(?=[\d.]+$)/, " #")}`]);
+  const { schedules, revision: now2 } = await d.get("/schedules"), soon = new Date(d.now() + 2 * MIN).toISOString().slice(11, 16);
+  assert.equal((await d.does("/schedules", { revision: now2, reason: "a try", schedules: [...schedules, ...[1, 2, 3, 4, 5, 6, 7].map((n) => sc("n" + n, { targets: was.find((x) => x.name === "find-updates").targets, at: soon }))] }, "PUT"))[0], 200);
+  const n7 = (await d.get("/schedules/coming")).starts.find((s) => s.schedule === "n7");
+  assert.deepEqual([n7.overlaps[0].schedule, n7.overlaps[0].run, n7.overlaps[0].agents.length, n7.overlaps.length, n7.more_overlaps, n7.overlaps[1].agents.length, n7.overlaps[1].more_agents], ["both", 1, 2, 4, 3, 4, 22]);
 });
 
 test("the demo stops where the server does", async () => {
@@ -720,7 +768,9 @@ const NEVER = [
   /^\/(agents\.agents\[\]\.(last|last_success|last_change|nothing_to_do)|runs\.runs\[\])\.(agent|by|lease_over|lease_taken|steps|summary|text)\b/, // the server sends no more of a run there either
   /^\/agents\.agents\[\]\.running\.(agent|ended|lease_over|result|text)$/, // it goes on
   /^\/agents\.unknown$|\.(never_connected|runs_unknown|state_unknown|more_blocked|remote_window|remote_min_interval)$/, // no agent is new, or older than the server, blocked by over 16 runs, or limits what the server may start
-  /\.outside\b/, // no agent says that it is in a group whose members don't name it
+  /^\/(agents|groups)\..*\.outside\b/, // no agent says that it is in a group whose members don't name it
+  /\/coming\..*\.more_groups$/, // it has five groups, and an overlap names that many
+  /\/now\.notes\b/, // somebody is in every group that a schedule has
   /^\/activity\.kept_from\b/, // the server hasn't dropped any
   /^\/(runs|agents\/\{agent\}\/runs)\.left_out\b/, // no agent has that many more runs than the others
   /^\/find\.(cut|back_to)$/, // the server hasn't too much output to look through all of it

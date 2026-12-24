@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,7 +23,9 @@ import (
 //	PUT  /api/v1/schedules                           a new document: {"revision": N, "schedules": [...], "reason": "..."}
 //	POST /api/v1/schedules/check                     what a new document would do, without making it: {"schedules": [...],
 //	                                                 "name": "..."}, the schedule to say more of
+//	GET  /api/v1/schedules/coming                    the starts of the next seven days, and which are likely to be in each other's way
 //	GET  /api/v1/schedules/changes                   who changed the schedules, when, why and what, the latest first
+//	GET  /api/v1/schedules/{name}/now                what a run would do if it started now, for each agent, and why
 //	GET  /api/v1/schedules/{name}/runs               a schedule's runs, the latest first, with each agent's turn
 //	GET  /api/v1/schedules/{name}/runs/{n}           one of them, and beside it the agents' runs, with their steps
 //	POST /api/v1/schedules/{name}/run                start a run now: {"reason": "..."}
@@ -47,7 +50,9 @@ func (s *Server) handleSchedules(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/schedules", s.allow("viewer", s.apiSchedules))
 	mux.HandleFunc("PUT /api/v1/schedules", s.allow("operator", s.apiPutSchedules))
 	mux.HandleFunc("POST /api/v1/schedules/check", s.allow("viewer", s.apiCheckSchedules))
+	mux.HandleFunc("GET /api/v1/schedules/coming", s.allow("viewer", s.apiComing))
 	mux.HandleFunc("GET /api/v1/schedules/changes", s.allow("viewer", s.apiChanges))
+	mux.HandleFunc("GET /api/v1/schedules/{name}/now", s.allow("viewer", s.apiNow))
 	mux.HandleFunc("GET /api/v1/schedules/{name}/runs", s.allow("viewer", s.apiSchedRuns))
 	mux.HandleFunc("GET /api/v1/schedules/{name}/runs/{n}", s.allow("viewer", s.apiSchedRun))
 	mux.HandleFunc("POST /api/v1/schedules/{name}/run", s.allow("operator", s.apiRunNow))
@@ -187,49 +192,71 @@ func (s *Server) apiCheckSchedules(w http.ResponseWriter, r *http.Request, _ cal
 	}
 	t := s.sched.try(body.Schedules, body.Name)
 	if t.Schedule != nil {
-		var last time.Duration
-		if t.Usually, t.AtMost, last, err = s.takes(*t.Schedule); err != nil {
+		var last int64
+		if t.Usually, t.AtMost, last, err = s.newPast(r.Context()).takes(*t.Schedule); err != nil {
 			fail(w, http.StatusInternalServerError, "the runs can't be read: "+err.Error())
 			return
 		}
-		if open := t.Schedule.open(); open > 0 && last >= open {
+		if open := t.Schedule.open().Milliseconds(); open > 0 && last >= open {
 			t.Warnings = append(t.Warnings, "going by past runs, it can last longer than the window, and the last agents may not get their turn")
 		}
 	}
 	reply(w, http.StatusOK, t)
 }
 
-// takes is how long a schedule's run usually takes, and at most, in milliseconds, by the last runs of its job on each of its
-// agents that passed: 0 if one has none. last is when its last agent may start, from its start.
-func (s *Server) takes(sc Schedule) (usually, most int64, last time.Duration, err error) {
+// past is what the agents' past runs say of how long their jobs take. It reads those of an agent's job once.
+type past struct {
+	known
+	ctx  context.Context
+	s    *Server
+	read map[[2]string][]int64
+}
+
+func (s *Server) newPast(ctx context.Context) *past {
+	return &past{known: s.view(), ctx: ctx, s: s, read: map[[2]string][]int64{}}
+}
+
+// took is how long the last runs of an agent's job took, of those that passed and did something, the shortest first.
+func (p *past) took(agent, job string) ([]int64, error) {
 	const runsOfEach = 10
-	k := s.view()
-	agents, _ := k.agents(sc)
+	key := [2]string{agent, job}
+	if took, done := p.read[key]; done {
+		return took, nil
+	}
+	runs, err := p.s.store.JobRuns(p.ctx, agent, job, runsOfEach)
+	if err != nil {
+		return nil, err
+	}
+	var took []int64
+	for _, r := range runs {
+		if slices.Contains(passes, r.Result) && r.Result != "nothing to do" {
+			took = append(took, r.Ended-r.Started)
+		}
+	}
+	slices.Sort(took)
+	p.read[key] = took
+	return took, nil
+}
+
+// takes is how long a schedule's run usually takes, and at most, in milliseconds, by the last runs of its job on each of its
+// agents that passed: 0 if one has none. last is how long after its start its last agent then starts.
+func (p *past) takes(sc Schedule) (usually, most, last int64, err error) {
+	agents, _ := p.agents(sc)
 	var mid, longest []turnOf
 	for _, a := range agents {
-		runs, err := s.store.JobRuns(a, sc.Job, runsOfEach)
-		if err != nil {
+		took, err := p.took(a, sc.Job)
+		if err != nil || len(took) == 0 {
 			return 0, 0, 0, err
 		}
-		var took []int64
-		for _, r := range runs {
-			if slices.Contains(passes, r.Result) && r.Result != "nothing to do" {
-				took = append(took, r.Ended-r.Started)
-			}
-		}
-		if len(took) == 0 {
-			return 0, 0, 0, nil
-		}
-		slices.Sort(took)
 		group := ""
-		if c := k.configs[a]; c != nil {
+		if c := p.configs[a]; c != nil {
 			group = c.Group
 		}
 		mid, longest = append(mid, turnOf{group, took[(len(took)-1)/2]}), append(longest, turnOf{group, took[len(took)-1]})
 	}
 	usually, _ = lasts(mid, sc)
-	most, start := lasts(longest, sc)
-	return usually, most, time.Duration(start) * time.Millisecond, nil
+	most, last = lasts(longest, sc)
+	return usually, most, last, nil
 }
 
 // turnOf is how long an agent's turn takes, and its group, of which one member runs at a time.

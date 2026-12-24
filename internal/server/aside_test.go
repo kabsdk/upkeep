@@ -76,7 +76,7 @@ func TestRebuiltMachine(t *testing.T) {
 				t.Errorf("%T: %s says %q", s, run, got)
 			}
 		}
-		if runs, err := s.JobRuns(asideAgent, "patch", 10); err != nil || len(runs) != 3 || runs[0].Run != "patch-1" || runs[2].Run != "patch-1.1" {
+		if runs, err := s.JobRuns(t.Context(), asideAgent, "patch", 10); err != nil || len(runs) != 3 || runs[0].Run != "patch-1" || runs[2].Run != "patch-1.1" {
 			t.Errorf("%T: JobRuns = %+v, %v", s, runs, err)
 		}
 		if last, err := s.LastRuns(asideAgent); err != nil || len(last) != 1 || last[0].Run != "patch-1" || last[0].Result != "failed" {

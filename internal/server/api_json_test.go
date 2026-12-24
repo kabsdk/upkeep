@@ -35,6 +35,8 @@ var answers = map[string]any{
 	"/agents/{agent}/runs/{run}/messages": Msg{},
 	"/schedules":                          SchedulesAnswer{},
 	"/schedules/changes":                  ChangesAnswer{},
+	"/schedules/coming":                   ComingAnswer{},
+	"/schedules/{name}/now":               NowAnswer{},
 	"/schedules/{name}/runs":              SchedRunsAnswer{},
 	"/schedules/{name}/runs/{n}":          SchedRunAnswer{},
 	"POST /schedules/check":               Trial{},
@@ -140,7 +142,10 @@ func TestAPIJSON(t *testing.T) {
 func TestAnswersAreOfTheirTypes(t *testing.T) {
 	const a = "a.example.com"
 	pp, empty := rolesPeople(t), rolesPeople(t)
-	pp.srv.sched.doc.Schedules, empty.srv.sched.doc.Schedules = []Schedule{}, []Schedule{} // as when they are started
+	for _, s := range []*scheduler{pp.srv.sched, empty.srv.sched} { // as when they are started
+		s.ctx, s.doc.Schedules = t.Context(), []Schedule{}
+	}
+	pp.srv.sched.doc.Schedules = []Schedule{{Name: "nightly", Job: "patch", Targets: []string{a}, At: "02:00"}}
 	pp.srv.store.Add(a, "patch-1", 1, []*upkeepv1.RunMsg{reported(11, "pre-check", "<pending=9"), reported(20, "patch", "pending=0")})
 	pp.srv.store.SaveRun(&SchedRun{Schedule: "nightly", N: 1, Started: 10, Ended: 30, Result: "succeeded", Settings: Schedule{Targets: []string{a}}, Agents: []Turn{{Agent: a, State: "succeeded", Run: "patch-1"}}})
 	pp.srv.store.SaveDocument(Document{Revision: 1}, Change{Revision: 1, At: 5, By: "kabs", What: []string{"added nightly"}})

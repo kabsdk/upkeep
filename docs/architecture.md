@@ -879,7 +879,8 @@ service Upkeep {
 //                                              or OutputLine{command, text}}},
 //            AgentStatus{blocked: Blocked{run, step, why, since}, more_blocked,
 //                        reboot{run, step, since}, lease{run, held, since, waits},
-//                        rebooting_since, certificates: CertExpiry{use, until}}
+//                        rebooting_since, certificates: CertExpiry{use, until},
+//                        again: StartsAgain{job, from, run}, no_lease}
 // ServerMsg: Welcome{takes_status}, LeaseMsg, JobRequest{seq, job, boot_id, requested_by, reason},
 //            Abort{run, requested_by, reason}, Ack{run, upto, unended}
 ```
@@ -930,7 +931,8 @@ agent's config.
 the step that failed, why and since when, and how many more; the reboot that waits; its lease in its
 group, held or asked for, with what it waits for; since when it is rebooting,
 sent before it asks systemd for the reboot; and when its connection certificate,
-its certificate for lease messages and the CA's expire. The agent sends it after
+its certificate for lease messages and the CA's expire; from when on it lets the server start
+each job again; and why no run may have the lease now, if that is so ([decision 72](decisions.md)). The agent sends it after
 each event of a run and every 30 seconds, only when it changed, to
 `upkeep-connect` also while the stream is down, and again each time
 `upkeep-connect` connects. `upkeep-connect` keeps the latest and sends it after
@@ -1757,6 +1759,8 @@ The API is JSON:
 | `PUT /api/v1/schedules` | a new document, `{"revision": N, "schedules": [...], "reason": "..."}`; a 409 if it is no longer at revision N, a 400 with each problem; answers with what changed, and warnings | operator |
 | `POST /api/v1/schedules/check` | what a new document would do, without making it, `{"schedules": [...], "name": "..."}`: `what` would change, or the `problems`, and without a `name` all `warnings`; of the schedule called `name` its `warnings`, its `next` starts, why it would no longer be blocked (`unblocks`), and how long its run `usually` takes and `at_most` has taken, in milliseconds, by its agents' last 10 runs of the job | viewer |
 | `GET /api/v1/schedules/changes` | who changed the schedules, when, why and what, 200 changes at once, the latest first | viewer |
+| `GET /api/v1/schedules/coming` | the starts of the next seven days, the soonest first: the job, how many agents, how long it `usually` takes, `off` when the schedule is paused or blocked, `late` when by past runs the last agents would start after its window has closed, with how long it takes at `most`, and in `overlaps` the earlier starts, and the runs that go on now, that share an agent with it, or a group whose lease both need, and usually still go on then. If that run is the schedule's own, the start is missed as long as it does. Of more than five overlaps, agents or groups there it gives the first four and how many more there are. A 429 while others ask, a 503 after 10 seconds | viewer |
+| `GET /api/v1/schedules/{name}/now` | what a run would do if it started now: of each agent in the schedule's order its `turn`, which is `runs`, `may` where the server doesn't know enough, `skipped`, `refused` or `no lease`, with `why` and a `text` for people. With `no lease` its run starts all the same, and ends at the first step that needs the lease, unless it gets that within a minute. `off` says that the schedule is paused or blocked | viewer |
 | `GET /api/v1/schedules/{name}/runs` | a schedule's runs, 100 at once, the latest first, with each agent's turn | viewer |
 | `GET /api/v1/schedules/{name}/runs/{n}` | one of them, and with it the agents' runs that it started, with their steps | viewer |
 | `POST /api/v1/schedules/{name}/run` | start a run now, `{"reason": "..."}` | operator |
@@ -1795,9 +1799,9 @@ reboot, `watch AGENT RUN`, `abort AGENT RUN --reason TEXT`, `config AGENT`,
 prints what `server.yaml` needs. For schedules: `schedules`, with each one's next
 start and whether it is paused, blocked or running; `schedules get`, which writes
 the document to change; `schedules check FILE`, which says what sending it back would change;
-`schedules put FILE --reason TEXT`, which does that and says what changed; `schedules changes`; and `schedule runs NAME`,
-`schedule run NAME`, `schedule stop NAME RUN`, `schedule stop-waiting NAME RUN`, `schedule pause NAME` and
-`schedule resume NAME [--anyway]`, each with `--reason TEXT` but `runs`. `runs`, `schedules changes` and `schedule runs` take
+`schedules put FILE --reason TEXT`, which does that and says what changed; `schedules changes`; `schedules coming`; and `schedule runs NAME`,
+`schedule now NAME`, `schedule run NAME`, `schedule stop NAME RUN`, `schedule stop-waiting NAME RUN`, `schedule pause NAME` and
+`schedule resume NAME [--anyway]`, each with `--reason TEXT` but `runs` and `now`. `runs`, `schedules changes` and `schedule runs` take
 `--before`: a run's number for a schedule's runs, else a day such as 2026-12-17, by the clock that the list's times are in, or what the last part of
 the list said. If there is more, or nothing of what was asked for, they say so on stderr. It
 finds the server in `UPKEEP_SERVER`, the CA in `UPKEEP_CA`
@@ -2170,15 +2174,13 @@ or can't be read.
     complete, if the server has more.
     In the list of groups, those come first that run, or have a member that is red or of which the server doesn't know something.
   - **Schedules:** those that are blocked first, then those that run, the others by their next start, and last the paused ones. If a last run
-    didn't pass everywhere, it says on which agents.
+    didn't pass everywhere, it says on which agents. Below them are the starts of the next seven days, by `/schedules/coming`. The page asks for those
+    again when a schedule has changed or has started, and a minute after it didn't get them.
   - **A schedule:** its agents against its last runs, as a grid, and who
     changed it, when and why. An agent's turn that has no run, such as one
     that was skipped, leads to its line in the schedule's run. *Older* adds runs to the grid, and more of its changes. With more than 40 agents, a
     choice there and on a run shows only those that didn't pass. *Run now* says
-    on how many agents at most, as things are now, and names those that are
-    paused, quarantined, not connected, blocked, busy or without the job, and
-    those that get no lease: the members of their group don't agree, or
-    another member is out. Pause, resume, run now and edit are here.
+    on which agents, where only the steps before the lease, and why not on the others, by `/schedules/{name}/now`. Pause, resume, run now, edit and duplicate are here.
     Pausing says what it does to a run that is going on. A blocked schedule
     says which agents failed, where, and what has to happen before it goes
     on. A run of a schedule can be stopped.

@@ -663,16 +663,7 @@ func (s *Server) apiAgents(w http.ResponseWriter, r *http.Request, _ caller) {
 		return
 	}
 	of := AgentsAnswer{Agents: []AgentInfo{}, Job: job}
-	differs := map[string]string{} // each agent in a group whose members disagree, and that group
-	outside := map[string]string{} // each that is outside the group that it says it is in
-	for _, g := range s.groups() {
-		for _, m := range g.Differ {
-			differs[m.Agent] = g.Name
-		}
-		for _, m := range g.Outside {
-			outside[m.Agent] = g.Name
-		}
-	}
+	differs, outside := s.apart()
 	next := s.sched.nextRuns()
 	for _, a := range s.cfg.Agents {
 		if c, _ := s.configOf(a); of.Job != "" && c == nil {
@@ -865,7 +856,7 @@ func (s *Server) apiRuns(w http.ResponseWriter, r *http.Request, _ caller) {
 			return
 		}
 	}
-	runs, err := s.store.JobRuns(a, job, n)
+	runs, err := s.store.JobRuns(r.Context(), a, job, n)
 	for i := range runs {
 		runs[i].Agent = a
 	}

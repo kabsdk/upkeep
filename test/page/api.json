@@ -523,6 +523,66 @@
    "more?": "string",
    "time_zone": "string"
   },
+  "/schedules/coming": {
+   "days": "int",
+   "starts": [
+    {
+     "agents": "int",
+     "at": "int",
+     "job": "string",
+     "late?": "bool",
+     "more_overlaps?": "int",
+     "most?": "int",
+     "off?": "string",
+     "overlaps?": [
+      {
+       "agents?": [
+        "string"
+       ],
+       "at": "int",
+       "groups?": [
+        "string"
+       ],
+       "more_agents?": "int",
+       "more_groups?": "int",
+       "run?": "int",
+       "schedule": "string"
+      }
+     ],
+     "schedule": "string",
+     "until?": "int",
+     "usually?": "int"
+    }
+   ],
+   "time_zone": "string"
+  },
+  "/schedules/{name}/now": {
+   "agents": [
+    {
+     "agent": "string",
+     "from?": "int",
+     "group?": "string",
+     "text?": "string",
+     "turn": "string",
+     "why?": "string"
+    }
+   ],
+   "at": "int",
+   "at_once": "int",
+   "days?": [
+    "string"
+   ],
+   "going?": "int",
+   "job": "string",
+   "notes?": [
+    "string"
+   ],
+   "off?": "string",
+   "outside?": "string",
+   "runs": "int",
+   "time_zone": "string",
+   "window?": "string"
+  },
   "/schedules/{name}/runs": {
    "more?": "string",
    "runs": [
@@ -726,6 +786,8 @@
   "GET /runs": "viewer",
   "GET /schedules": "viewer",
   "GET /schedules/changes": "viewer",
+  "GET /schedules/coming": "viewer",
+  "GET /schedules/{name}/now": "viewer",
   "GET /schedules/{name}/runs": "viewer",
   "GET /schedules/{name}/runs/{n}": "viewer",
   "GET /server": "viewer",
