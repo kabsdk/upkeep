@@ -597,16 +597,26 @@ func TestFreezeUntilItsEnd(t *testing.T) {
 				w := newSched(t, newFleet(), NewMemoryStore())
 				w.put("kabs", Schedule{Name: "n", Job: "backup", Targets: []string{"c.example.com"}, At: "02:00", Days: []string{"thu"}})
 				w.freeze(Freeze{"2000-01-06", "2000-01-08", "the move"}, Freeze{"2000-01-20", "2000-01-20", "later"})
+				next := "2000-01-13 02:00"
+				if down == "no" { // the one that there is now counts, though the next start goes past another one too
+					w.freeze(Freeze{"2000-01-06", "2000-01-08", "the move"}, Freeze{"2000-01-13", "2000-01-13", "later"})
+					next = "2000-01-20 02:00"
+				}
 				frozen := func(want string) {
 					t.Helper()
-					st, n := w.is("n", 0, "2000-01-13 02:00"), w.s.nextRuns()["c.example.com"]
+					st, n := w.is("n", 0, next), w.s.nextRuns()["c.example.com"]
 					if st.Frozen == nil && want != "" || st.Frozen != nil && st.Frozen.Reason != want || len(n) != 1 || n[0].Frozen != (want != "") {
 						t.Errorf("%s: %+v, %+v", w.s.when(w.s.now().UnixMilli()), st.Frozen, n)
 					}
 				}
-				w.is("n", 0, "2000-01-13 02:00")
+				w.is("n", 0, next)
 				w.sleepTo("2000-01-06 01:00")
 				frozen("the move")
+				w.f.holds(map[string]Held{"c.example.com": {Paused: &Pause{Until: clockOn(t, "2000-01-21 01:00")}}})
+				if n := w.s.nextRuns()["c.example.com"]; len(n) != 1 || n[0].At != clockOn(t, "2000-01-27 02:00") || !n[0].Frozen {
+					t.Errorf("a paused agent: %+v", n)
+				}
+				w.f.holds(nil)
 				w.sleepTo("2000-01-06 02:01")
 				frozen("the move")
 				ends := func() (all []Entry) {
@@ -633,7 +643,11 @@ func TestFreezeUntilItsEnd(t *testing.T) {
 					*w = *newSched(t, w.f, w.st)
 				}
 				w.sleepTo("2000-01-09 01:01")
-				frozen("")
+				if down == "no" {
+					frozen("later")
+				} else {
+					frozen("")
+				}
 				if down == "after it" {
 					w.restart()
 				}

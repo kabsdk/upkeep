@@ -1341,7 +1341,7 @@ func (s *scheduler) changes(next Document, now time.Time) (what, unskips, unplan
 		}
 	}
 	for _, sc := range next.Schedules {
-		if g := s.going[sc.Name]; g != nil && g.run.By == "" && frozen.at(now) != nil && s.frozen.at(now) == nil {
+		if g := s.going[sc.Name]; g != nil && g.run.By == "" && frozen.at(now) != nil {
 			var left []string
 			for _, t := range g.run.Agents {
 				if t.State == turnWaiting {

@@ -1027,7 +1027,7 @@ const changedNow = (old, list, freezes) => [...changes(old, list), ...freezeChan
 })];
 // A run of a schedule that goes on ends with a freeze of today.
 function cutShort(name, freezes) {
-  const run = GOING[name]?.run, left = run && !run.by && freezeAt(now(), freezes) && !freezeAt(now()) ? run.agents.filter((t) => t.state === "waiting").map((t) => t.agent) : [];
+  const run = GOING[name]?.run, left = run && !run.by && freezeAt(now(), freezes) ? run.agents.filter((t) => t.state === "waiting").map((t) => t.agent) : [];
   return left.length ? [`changed ${name}: its run #${run.n} skips ${left.length > 5 ? `${left.slice(0, 4).join(", ")} and ${left.length - 4} more` : left.join(", ").replace(/, ([^,]+)$/, " and $1")}, because of the freeze`] : [];
 }
 function save(by, reason, given, ofFreezes = doc.freezes) {
