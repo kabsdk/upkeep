@@ -120,6 +120,7 @@ type cut struct {
 	Lines   int   `json:"lines"`
 	Command int   `json:"command,omitempty"`
 	Next    int64 `json:"next,omitempty"`
+	Said    bool  `json:"said,omitempty"` // that output is missing, in the step that goes on
 }
 
 func newOutbox(dir string, limit int64, log *slog.Logger, send func(link.Msg) bool) *outbox {
@@ -341,7 +342,9 @@ func (o *outbox) Event(v jobs.Event) {
 			"the Upkeep server, as they were over runs.max_output; the run's folder on the machine keeps what it can of them", b.cut.Lines)}, Cut: &cut{}})
 		b.cut = cut{}
 	}
-	b.step = v.Step
+	if v.Step != b.step {
+		b.step, b.cut.Said = v.Step, false
+	}
 	unblocks := ""
 	if v.Unblocks != nil {
 		unblocks = v.Unblocks.String()
@@ -381,9 +384,9 @@ func (o *outbox) ending() {
 	}
 }
 
-// overLimit is what the server gets in place of the first line that is over the limit; how many there were comes with the run's end. The page
-// looks for it: from there on it can't tell whether two tries of a check wrote the same.
-const overLimit = "from here on, output is missing: the run has more than runs.max_output of it, and its folder on the machine keeps what it can of the rest"
+// overLimit is what the server gets in place of a step's first line that is over the limit, with the run's folder after it; how many there
+// were comes with the run's end. The page looks for it: from there on it can't tell whether two tries of a check wrote the same.
+const overLimit = "from here on, output is missing: the run has more than runs.max_output of it. What the machine keeps of the rest is in "
 
 func (o *outbox) Output(run runner.RunID, command int, l runner.Line) {
 	o.mu.Lock()
@@ -398,10 +401,11 @@ func (o *outbox) Output(run runner.RunID, command int, l runner.Line) {
 		return
 	}
 	if b.output+int64(len(line))+1 > o.limit { // as the file has it, so that the limit is what the disk keeps
-		first := b.cut.Lines == 0
-		b.cut = cut{b.cut.Lines + 1, command, l.Next}
-		if first {
-			o.add(b, entry{RunMsg: link.RunMsg{At: l.At.UnixMilli(), Step: b.step, Text: overLimit}, Cut: &b.cut})
+		said := b.cut.Said
+		b.cut = cut{b.cut.Lines + 1, command, l.Next, true}
+		if !said {
+			note, _ := json.Marshal(entry{RunMsg: link.RunMsg{At: l.At.UnixMilli(), Step: b.step, Text: overLimit + filepath.Join(o.dir, b.run)}, Cut: &b.cut})
+			b.cut.Said = o.put(b, note, l.At.UnixMilli()) == nil // or with the next line that is missing
 			o.poke()
 		}
 		return

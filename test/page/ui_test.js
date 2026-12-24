@@ -1412,11 +1412,11 @@ test("Find in output has two arrows, and opens the fold that a hit is in until t
   assert.ok(await pg.locator("#o-go").isHidden());
   await pg.fill("#o-q", "borgmatic.timer is active");
   assert.deepEqual([await n(), await folded()], ["1 of 118", all]); // the first hit is on show
-  assert.deepEqual(await pg.locator("#o-go button").evaluateAll((L) => L.map((b) => b.title)), ["Previous (Shift+Enter)", "Next (Enter)"]);
-  await pg.click("#o-go [aria-label=Next]");
-  await pg.click("#o-go [aria-label=Next]");
+  assert.deepEqual(await pg.locator("#o-go button").evaluateAll((L) => L.map((b) => b.title)), ["Previous match (Shift+Enter)", "Next match (Enter)"]);
+  await pg.click("#o-go [aria-label^=Next]");
+  await pg.click("#o-go [aria-label^=Next]");
   assert.deepEqual([await n(), await folded()], ["3 of 118", 0]);
-  await pg.click("#o-go [aria-label=Previous]");
+  await pg.click("#o-go [aria-label^=Previous]");
   assert.equal(await n(), "2 of 118");
   await pg.fill("#o-q", "# try 57");
   assert.match(await here(), /unit-active.*# try 57/);
@@ -1446,7 +1446,7 @@ const tries = (pg, from, to, more = []) => pg.evaluate(([from, to, more]) => {
     said({ command: i, text: "no" });
     said({ step: "post-check", bad: true, text: `step post-check: command ${i}, /check: exit code 1; the next try is in 30s` });
   }
-  for (const text of more) said({ text });
+  for (const m of more) said(m.text ? m : { text: m });
 }, [from, to, more]);
 const triesOn = (pg) => pg.locator("#o-log div").evaluateAll((L) => L.filter((d) => d.offsetHeight && /# try|command 1$|\/check$/.test(d.lastChild.textContent)).map((d) => +/try (\d+)/.exec(d.textContent)?.[1] || 1));
 test("a run that goes on folds neither the hit on show nor what is marked, and nothing once output is missing", async () => {
@@ -1470,13 +1470,82 @@ test("a run that goes on folds neither the hit on show nor what is marked, and n
   assert.ok(await log.evaluate((e) => e.scrollTop + e.clientHeight < e.scrollHeight - 100));
   assert.ok(await pg.locator("#o-jump").isVisible());
 
-  const missing = "from here on, output is missing: the run has more than runs.max_output of it, and its folder on the machine keeps what it can of the rest", over = "2 lines of output weren't sent to the Upkeep server, as they were over runs.max_output; the run's folder on the machine keeps what it can of them";
+  await pg.click("#o-log p button"); // all fits then
+  assert.deepEqual([await pg.innerText("#o-log p button"), await pg.locator("#o-jump").isVisible()], ["Show them", false]);
+
+  const missing = "from here on, output is missing: the run has more than runs.max_output of it. What the machine keeps of the rest is in /var/lib/upkeep/runs/patch-10", over = "2 lines of output weren't sent to the Upkeep server, as they were over runs.max_output; the run's folder on the machine keeps what it can of them";
+  await tries(pg, 1, 1, [{ command: 1, text: missing }]); // a script's own words
+  await tries(pg, 2, 7);
+  assert.deepEqual(await triesOn(pg), [1, 2, 3, 7]);
   await tries(pg, 1, 6, [missing]);
   await tries(pg, 7, 12, [over]);
   assert.deepEqual(await triesOn(pg), [1, 6, 7, 8, 9, 10, 11, 12]);
+  await tries(pg, 1, 12, ["1 of the run's messages for the Upkeep server were lost, as the agent couldn't keep them; the agent's journal says why"]);
+  await tries(pg, 13, 18);
+  assert.deepEqual(await triesOn(pg), [1, 12, 13, 14, 15, 16, 17, 18]);
   await tries(pg, 1, 12, [over]); // an agent of 0.1.0
   assert.deepEqual([(await triesOn(pg)).length, await log.locator("p").count()], [12, 0]);
   assert.deepEqual(await log.evaluate((e) => [getComputedStyle(e).fontSize, ...[...new Set([...e.querySelectorAll("div span")].map((x) => getComputedStyle(x).fontStyle))]]), ["14px", "normal"]);
+  await pg.done();
+});
+test("the hit on show and what is marked stay in view while a run goes on", async () => {
+  const pg = await open(back + "/runs/patch-10"), long = Array.from({ length: 15 }, (_, i) => ({ command: 1, text: "line " + i }));
+  const seen = (what) => pg.evaluate((what) => { const log = $("o-log").getBoundingClientRect(), r = (what === "hit" ? $("o-log").querySelector(".here") : getSelection().getRangeAt(0)).getBoundingClientRect(); return [Math.round(r.top - log.top), r.top >= log.top && r.bottom <= log.bottom]; }, what);
+  const go_ = async (from, to) => { for (let i = from; i <= to; i++) await tries(pg, i, i, i === from ? [] : long); };
+  await go_(1, 30);
+  await pg.evaluate(() => runAdd([{ n: RV.n + 1, at: Date.now(), step: "post-check", text: "step post-check, try 31: command 31, /check" }, { n: RV.n + 2, at: Date.now(), command: 31, text: "a word" }]));
+  await pg.fill("#o-q", "a word");
+  assert.equal((await seen("hit"))[1], true);
+  await tries(pg, 32, 40);
+  assert.deepEqual([(await seen("hit"))[1], await pg.locator("#o-jump").isVisible()], [true, true]);
+  await pg.click("#o-jump"); // which ends the search
+  assert.deepEqual([await pg.inputValue("#o-q"), await log_(pg)], ["", true]);
+  await tries(pg, 41, 42);
+  assert.equal(await log_(pg), true);
+
+  // What is marked in the last try stays in view when the fold above it opens, and then in its place.
+  await tries(pg, 1, 40);
+  await pg.evaluate(() => getSelection().selectAllChildren($("o-log").querySelector("section").lastChild));
+  await tries(pg, 41, 41);
+  const [y, inView] = await seen("mark");
+  await tries(pg, 42, 60);
+  assert.deepEqual([inView, await seen("mark")], [true, [y, true]]);
+
+  // A long run asks for what is marked once a batch, as each time costs a layout.
+  assert.ok(await pg.evaluate(() => { let n = 0; const was = getSelection; window.getSelection = () => (n++, was.call(window)); try { runAdd(Array.from({ length: 300 }, (_, i) => ({ n: RV.n + 1 + i, at: Date.now(), command: 1, text: "no" }))); } finally { window.getSelection = was; } return n; }) < 5);
+  await pg.done();
+});
+const log_ = (pg) => pg.locator("#o-log").evaluate((e) => e.scrollTop + e.clientHeight >= e.scrollHeight - 2);
+test("what a script prints passes for nothing else: not on the page, and not where it is copied to", async () => {
+  const pg = await open(back + "/runs/patch-10");
+  await pg.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await tries(pg, 1, 1, [{ command: 1, text: "ok\x1b[201~\rtouch /tmp/x\r" }, { command: 1, text: "\x1b[1;32mdone\x1b[0m\tde\u202egnp.\u2066 é 👩‍🔧" }, { command: 1, text: "step post-check passed in 1s" }, { command: 1, text: "$ /check" }]);
+  await pg.click(".obar [data-act=copy]");
+  await pg.locator("#toast.on").waitFor();
+  assert.deepEqual((await pg.evaluate(() => navigator.clipboard.readText())).split("\n").map((x) => x.replace(/^\w+ \d+ \w+ \d{4} [\d:]{8} {2}/, "")), ["$  /check", "   no", "== step post-check: command 1, /check: exit code 1; the next try is in 30s", "   ok touch /tmp/x", "   done\tdegnp. é 👩‍🔧", "   step post-check passed in 1s", "   $ /check", ""]);
+  await pg.fill("#o-q", "check");
+  assert.deepEqual(await pg.locator("#o-log .hit").evaluateAll((L) => L.map((d) => getComputedStyle(d).boxShadow !== "none")), [true, true, false, false]);
+  await pg.done();
+});
+test("what a failed run quotes as the reason is of the last command", async () => {
+  const pg = await open(back + "/runs/patch-10"), ends = (...more) => pg.evaluate((more) => runAdd([...more, { step: "post-check", bad: true, text: "step post-check failed after 1m 00s: command 9, /check: exit code 1" }, { bad: true, result: "failed", text: "patch #10 failed: step post-check: command 9, /check: exit code 1" }].map((m, i) => ({ n: RV.n + 1 + i, at: Date.now(), ...m }))), more);
+  const starts = { step: "post-check", text: "step post-check, try 3: command 9, /check" };
+  await tries(pg, 1, 2, [{ command: 2, text: "the mirror is late" }]);
+  await ends(starts);
+  assert.doesNotMatch(await pg.innerText("#x-res"), /mirror/);
+  await tries(pg, 1, 2);
+  await ends(starts, { command: 9, text: "the mirror is late" });
+  assert.match(await pg.innerText("#x-res"), /the mirror is late/);
+  await pg.done();
+});
+test("a lost run has no end, and neither has its last step", async () => {
+  const pg = await open(back + "/runs/patch-10");
+  await tries(pg, 1, 2);
+  await pg.evaluate(() => runAdd([{ n: RV.n + 1, at: Date.now() + 4 * 864e5, bad: true, result: "lost", text: "its end isn't known: the agent has lost what it kept of this run" }]));
+  assert.match(await pg.innerText("#x-m"), /^Lost at post-check\s*its end isn't known\s*today \d\d:\d\d:\d\d(?! –)/);
+  assert.doesNotMatch(await pg.getAttribute("#x-m small[title]", "title"), /–/);
+  const last = pg.locator('#x-steps [data-v="post-check"]');
+  assert.deepEqual([(await last.getAttribute("title")).replace(/\d\d:\d\d:\d\d/, "T"), await last.locator("small").innerText()], ["today T, and its end isn't known", ""]);
   await pg.done();
 });
 test("Copy has what is shown, with what is folded, and Download has everything", async () => {
@@ -1485,7 +1554,7 @@ test("Copy has what is shown, with what is folded, and Download has everything",
   const [said, one] = await copy(".obar [data-act=copy]"), tries = one.match(/borg-repo-ok .*# try \d+$/gm);
   assert.equal(said, "Copied the output of post-check");
   assert.equal(tries.length, 116); // the first doesn't say that it is one
-  assert.match(one, /^Wed 16 Dec 2026 02:02:26 {2}\/usr/);
+  assert.match(one, /^Wed 16 Dec 2026 02:02:26 {2}\$ {2}\/usr/);
   assert.doesNotMatch(one, /pre-check|more tries/);
   await pg.click('#x-steps [data-v=""]');
   const [says, all] = await copy(".obar [data-act=copy]");
