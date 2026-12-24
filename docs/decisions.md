@@ -2330,9 +2330,9 @@ Decided by the owner, 22 December 2026: on GitHub Pages, as Holdfast's is.
   a font would learn who reads the page. A test looks at that, and at every link in the guide.
 - **`.github/workflows/pages.yml` publishes it when `main` gets a change of it.** `main` gets `dev` at a release only, so the site is about
   the version that people have.
-- **The tests can run on GitHub too,** by `.github/workflows/ci.yml`: `make check`, the tests of the page, and those against systemd on all but
-  AlmaLinux 10. It is switched off there until the last step of the work on the page and the guide, and is switched on again with that. The owner
-  decided it on 24 December 2026. Until then whoever makes a change runs the tests by hand, as [CONTRIBUTING.md](../CONTRIBUTING.md) says.
+- **The tests run on GitHub too,** for each pull request, by `.github/workflows/ci.yml`: `make check`, the tests of the page, and those against systemd on all but
+  AlmaLinux 10. The owner decided it on 24 December 2026; during the work on the page and the guide they were switched off. The others are run by hand, as
+  [CONTRIBUTING.md](../CONTRIBUTING.md) says.
 - **With the free plan the repository has to be public.**
 - **Rejected:** the site alone on a branch or in a repository of its own, put there by hand at each release. It is one more step to
   forget, and the site's links to the source would lead nowhere for others.
@@ -2542,7 +2542,7 @@ wasn't there.
 - **Upkeep can't know what a script did, so the last change is the last run that may have changed the machine.** Whoever writes the job says which can, by `lease: true`, `undo` and the exit codes 11
   and 12. A script that finds nothing to do and exits 0 counts as a change, and one that changes the machine in a step without the lease doesn't.
 - **Only a job that needs the lease counts,** also on a machine that is in no group. A reboot is a change too.
-- **The agent says with a run's end whether it may have changed the machine:** it got past its point of no return, and there ran more than the closing check and what puts something back. A result can't say it.
+- **The agent says with a run's end whether it may have changed the machine:** it got past its point of no return, and there ran more than the closing check and what puts something back, or it couldn't put something back. A result can't say it.
   A patch that had nothing to do ends as *reboot pending* as long as an earlier reboot waits, which would be a change each night, and one that patched and then failed at a step after the lease has *failed*.
   - An older agent doesn't say it, so there the server goes by the result, and by the words for a patch that had nothing to do.
   - A script that exits 10 as long as a reboot is needed, as the `dnf-patch` in the guide does, changed the machine each time, as far as the agent can tell.
