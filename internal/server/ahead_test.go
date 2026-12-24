@@ -1,0 +1,325 @@
+package server
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
+)
+
+const viewerToken = "viewer-token-of-at-least-32-characters"
+
+// answerOf is what the API answers to a GET.
+func answerOf[T any](pp *people, path string) (v T) {
+	pp.t.Helper()
+	resp, body := pp.get("GET", "/api/v1"+path, viewerToken)
+	if resp.StatusCode != http.StatusOK {
+		pp.t.Fatalf("%s: %d %s", path, resp.StatusCode, body)
+	}
+	if err := json.Unmarshal([]byte(body), &v); err != nil {
+		pp.t.Fatalf("%s: %v %s", path, err, body)
+	}
+	return v
+}
+
+// scheduled gives the server these schedules, as if they had been there when it started.
+func (pp *people) scheduled(scs ...Schedule) {
+	pp.t.Helper()
+	if err := pp.srv.sched.start(pp.t.Context()); err != nil {
+		pp.t.Fatal(err)
+	}
+	pp.srv.sched.mu.Lock()
+	pp.srv.sched.doc.Schedules = scs
+	pp.srv.sched.mu.Unlock()
+}
+
+// What a run would do now has every reason that a turn can end for before the job starts, each once, and says "may" where the server
+// doesn't know. The order of the cases is that of the turns.
+func TestNow(t *testing.T) {
+	const at = 1_800_000_000_000 // Fri 15 Jan 2027 08:00 UTC
+	type agent struct {
+		off    bool
+		held   Held
+		cfg    func(c *AgentConfig)
+		st     func(st *agentStatus) // nil if the agent said nothing of itself
+		busy   string
+		absent bool // not in the server's list
+	}
+	fine := func(*agentStatus) {}
+	job := func(change func(j *JobInfo)) func(*AgentConfig) {
+		return func(c *AgentConfig) { change(&c.Jobs[0]) }
+	}
+	in := func(group string, members ...string) func(*AgentConfig) {
+		return func(c *AgentConfig) {
+			c.Group = group
+			for _, m := range members {
+				c.Members = append(c.Members, m+".example.com")
+			}
+		}
+	}
+	noLease := job(func(j *JobInfo) { j.Lease = false })
+	interval := job(func(j *JobInfo) { j.RemoteMinInterval = Duration(20 * time.Hour) })
+	cases := []struct {
+		name string
+		agent
+		want string
+	}{
+		{"fine", agent{st: fine}, "runs"},
+		{"unlisted", agent{st: fine, absent: true}, "skipped, unlisted: not in the server's list of agents"},
+		{"paused", agent{st: fine, held: Held{Paused: &Action{By: "ann"}}}, "skipped, paused: paused by ann"},
+		{"quarantined", agent{off: true, held: Held{Paused: &Action{By: "ann"}, Quarantined: &Action{By: "bob"}}}, "skipped, quarantined: quarantined by bob"},
+		{"lost", agent{off: true, st: fine}, "skipped, away: not connected"},
+		{"booting", agent{off: true, st: func(st *agentStatus) { st.rebooting = at - 1000 }}, "skipped, away: not connected: rebooting"},
+		{"busy", agent{st: fine, busy: "find-updates-7"}, "refused, busy: busy with find-updates #7 now"},
+		{"untold", agent{st: fine, cfg: nil}, "may, config unknown: the server has nothing of the config: it is too long"},
+		{"jobless", agent{st: fine, cfg: job(func(j *JobInfo) { j.Name = "backup" })}, "refused, no job: no job patch in the config"},
+		{"blocked", agent{st: func(st *agentStatus) { st.blocked = []BlockInfo{{Run: "patch-10"}, {Run: "reboot-2"}} }}, "refused, blocked: blocked by patch #10"},
+		{"blocked-no-lease", agent{cfg: noLease, st: func(st *agentStatus) { st.blocked = []BlockInfo{{Run: "patch-10"}} }}, "runs"},
+		{"by-hand", agent{st: func(st *agentStatus) { st.lease = &LeaseInfo{Run: "lease-3", Held: true} }}, "refused, by hand: root has the lease, to work on the machine by hand"},
+		{"root-only", agent{st: fine, cfg: job(func(j *JobInfo) { j.Remote = false })}, "refused, root only: only root on the machine may start it, by the config (remote: false)"},
+		{"window", agent{st: fine, cfg: job(func(j *JobInfo) { j.RemoteWindow = "02:00-05:00" })}, "refused, window: remote_limit in the config lets the server start it only in 02:00-05:00, by the machine's clock"},
+		{"window-open", agent{st: fine, cfg: job(func(j *JobInfo) { j.RemoteWindow = "08:00-08:30" })}, "runs"},
+		{"window-elsewhere", agent{st: fine, cfg: func(c *AgentConfig) { c.TimeZone, c.Jobs[0].RemoteWindow = "Asia/Tokyo", "08:00-08:30" }},
+			"refused, window: remote_limit in the config lets the server start it only in 08:00-08:30, by the machine's clock in Asia/Tokyo"},
+		{"too-soon", agent{cfg: interval, st: func(st *agentStatus) {
+			st.again = []again{{"find-updates", "", at + 5}, {"patch", "patch-14", at + 3_600_000}}
+		}},
+			"refused, too soon: too soon after patch #14: remote_limit.min_interval in the config is 20h, from +1h0m0s"},
+		{"soon-enough", agent{cfg: interval, st: func(st *agentStatus) { st.again = []again{{"patch", "patch-14", at}} }}, "runs"},
+		{"many", agent{st: func(st *agentStatus) { st.again = []again{{"patch", "", at + 60_000}} }}, "refused, many starts: the server has started as many runs in the last hour as an agent takes, from +1m0s"},
+		{"outside", agent{st: fine, cfg: in("web", "web1", "web2")}, "no lease, outside: no lease: no other member of group web names it"},
+		{"web1", agent{st: fine, cfg: in("web", "web1", "web2")}, "runs"},
+		{"web2", agent{st: fine, cfg: in("web", "web1", "web2")}, "runs"},
+		{"db1", agent{st: fine, cfg: in("db", "db1", "db2")}, "no lease, differs: no lease: the members of group db have different configs"},
+		{"db2", agent{st: fine, cfg: in("db", "db1", "db2", "db3")}, "no lease, differs: no lease: the members of group db have different configs"},
+		{"db3", agent{st: fine, cfg: in("db", "db1", "db2", "db3")}, "no lease, differs: no lease: the members of group db have different configs"},
+		{"lb1", agent{st: fine, cfg: in("lb", "lb1", "lb2")}, "no lease, member: no lease while lb2.example.com isn't connected"},
+		{"lb2", agent{off: true, st: fine, cfg: in("lb", "lb1", "lb2")}, "skipped, away: not connected"},
+		{"ldap1", agent{st: fine, cfg: in("ldap", "ldap1", "ldap2")}, "no lease, member: no lease while ldap2.example.com is blocked"},
+		{"ldap2", agent{cfg: in("ldap", "ldap1", "ldap2"), st: func(st *agentStatus) {
+			st.blocked, st.lease = []BlockInfo{{Run: "patch-3"}}, &LeaseInfo{Run: "patch-3", Held: true}
+		}}, "refused, blocked: blocked by patch #3"},
+		{"wrk1", agent{st: fine, cfg: in("wrk", "wrk1", "wrk2")}, "no lease, member: no lease while wrk2.example.com has it, for root to work there by hand"},
+		{"wrk2", agent{cfg: in("wrk", "wrk1", "wrk2"), st: func(st *agentStatus) { st.lease = &LeaseInfo{Run: "lease-1", Held: true} }},
+			"refused, by hand: root has the lease, to work on the machine by hand"},
+		{"k1", agent{st: fine, cfg: in("k", "k1", "k2")}, "runs"}, // the lease of a run that goes on is over once that has ended
+		{"k2", agent{busy: "patch-8", cfg: in("k", "k1", "k2"), st: func(st *agentStatus) { st.lease = &LeaseInfo{Run: "patch-8", Held: true} }}, "refused, busy: busy with patch #8 now"},
+		{"old", agent{}, "may, state unknown: may be blocked, which the server doesn't know"},
+		{"old-no-lease", agent{cfg: noLease}, "runs"},
+		{"zoneless", agent{st: fine, cfg: func(c *AgentConfig) { c.TimeZone, c.Jobs[0].RemoteWindow = "", "02:00-05:00" }},
+			"may, zone unknown: may refuse it: remote_limit lets the server start it only in 02:00-05:00, and the server doesn't know the machine's clock"},
+		{"since-when", agent{st: fine, cfg: interval}, "may, interval unknown: may be too soon: remote_limit.min_interval is 20h, and the server doesn't know since when"},
+	}
+	var listed, targets []string
+	for _, c := range cases {
+		targets = append(targets, c.name+".example.com")
+		if !c.absent {
+			listed = append(listed, c.name+".example.com")
+		}
+	}
+	pp := newPeople(t, listed...)
+	pp.wait(time.UnixMilli(at).Sub(pp.clock()))
+	pp.scheduled(Schedule{Name: "now", Job: "patch", Targets: targets, At: "02:00"}, Schedule{Name: "none", Job: "patch", Targets: []string{"group:gone"}, At: "02:00"})
+	pp.srv.zone, pp.srv.held = "UTC", map[string]Held{}
+	for _, c := range cases {
+		a := c.name + ".example.com"
+		cfg := &AgentConfig{TimeZone: "UTC", BootTimeout: Duration(10 * time.Minute), Jobs: []JobInfo{{Name: "patch", Remote: true, Lease: true}}}
+		if c.cfg != nil {
+			c.cfg(cfg)
+		}
+		if c.busy != "" {
+			if _, err := pp.srv.store.Add(a, c.busy, 1, []*upkeepv1.RunMsg{event(at, "started", "")}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		pp.srv.mu.Lock()
+		if pp.srv.configs[a] = cfg; c.name == "untold" {
+			delete(pp.srv.configs, a)
+			pp.srv.said[a] = "it is too long"
+		}
+		pp.srv.held[a] = c.held
+		if !c.off {
+			pp.srv.sessions[a] = &session{name: a}
+		}
+		if c.st != nil {
+			st := &agentStatus{at: at}
+			c.st(st)
+			pp.srv.statuses[a] = st
+		}
+		pp.srv.mu.Unlock()
+	}
+	got, runs := answerOf[NowAnswer](pp, "/schedules/now/now"), 0
+	if len(got.Agents) != len(cases) {
+		t.Fatalf("%d agents, want %d", len(got.Agents), len(cases))
+	}
+	for i, c := range cases {
+		a := got.Agents[i]
+		said := a.Turn
+		if a.Why != "" {
+			said += ", " + a.Why + ": " + a.Text
+		}
+		if a.From != 0 {
+			said += ", from +" + time.Duration((a.From-at)*1e6).String()
+		}
+		if a.Agent != c.name+".example.com" || said != c.want {
+			t.Errorf("%s: %s, want %s", a.Agent, said, c.want)
+		}
+		if a.Turn == "runs" {
+			runs++
+		}
+	}
+	if got.Runs != runs || got.Job != "patch" || got.At != at || got.AtOnce != 1 || got.TimeZone != "UTC" {
+		t.Errorf("%+v, and %d run", got, runs)
+	}
+	if i := slices.IndexFunc(got.Agents, func(a NowTurn) bool { return a.Agent == "web1.example.com" }); got.Agents[i].Group != "web" {
+		t.Errorf("%+v isn't in its group", got.Agents[i])
+	}
+	if none := answerOf[NowAnswer](pp, "/schedules/none/now"); len(none.Agents) != 0 || len(none.Notes) != 1 || !strings.Contains(none.Notes[0], "gone") {
+		t.Errorf("a schedule of a group that nobody is in: %+v", none)
+	}
+	if resp, body := pp.get("GET", "/api/v1/schedules/nope/now", viewerToken); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("a schedule that isn't there: %d %s", resp.StatusCode, body)
+	}
+	pp.srv.store = unreadable{pp.srv.store}
+	if resp, body := pp.get("GET", "/api/v1/schedules/now/now", viewerToken); resp.StatusCode != http.StatusInternalServerError || !strings.Contains(body, "the disk") {
+		t.Errorf("runs that can't be read: %d %s", resp.StatusCode, body)
+	}
+}
+
+// Now may be outside what the schedule goes by itself; and its run that goes on has to end first.
+func TestNowOutside(t *testing.T) {
+	day := func(s string) time.Time {
+		at, err := time.ParseInLocation("2006-01-02 15:04", s, time.UTC)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	week := []string{"mon", "tue", "wed", "thu", "fri"}
+	for _, c := range []struct {
+		sc       Schedule
+		at, want string
+	}{ // 15 January 2027 is a Friday
+		{Schedule{At: "02:00"}, "2027-01-16 13:00", ""},
+		{Schedule{At: "02:00", Days: week}, "2027-01-15 23:59", ""},
+		{Schedule{At: "02:00", Days: week}, "2027-01-16 00:00", "days"},
+		{Schedule{Window: "22:00-02:00"}, "2027-01-15 21:59", "window"},
+		{Schedule{Window: "22:00-02:00"}, "2027-01-15 22:00", ""},
+		{Schedule{Window: "22:00-02:00", Days: week}, "2027-01-16 01:59", ""}, // Friday's
+		{Schedule{Window: "22:00-02:00", Days: week}, "2027-01-16 02:00", "window"},
+		{Schedule{Window: "22:00-02:00", Days: week}, "2027-01-16 22:00", "days"},
+		{Schedule{Window: "22:00-02:00", Days: week}, "2027-01-18 01:00", "days"}, // Monday's begins this evening
+		{Schedule{Window: "01:00-05:00", Days: []string{"sun"}}, "2027-01-16 03:00", "days"},
+	} {
+		if got := c.sc.outside(day(c.at), time.UTC); got != c.want {
+			t.Errorf("%s of %v at %s: %q, want %q", c.sc.when(), c.sc.Days, c.at, got, c.want)
+		}
+	}
+	pp := newPeople(t, "a.example.com")
+	pp.wait(day("2027-01-16 13:00").Sub(pp.clock()))
+	pp.scheduled(Schedule{Name: "week", Job: "patch", Targets: []string{"a.example.com"}, At: "02:00", Days: week, AtOnce: 3})
+	pp.srv.sched.loc = time.UTC
+	if got := answerOf[NowAnswer](pp, "/schedules/week/now"); got.Outside != "days" || got.AtOnce != 3 || got.Going != 0 {
+		t.Errorf("%+v", got)
+	}
+	pp.srv.sched.mu.Lock()
+	pp.srv.sched.going["week"] = &going{run: &SchedRun{Schedule: "week", N: 7}}
+	pp.srv.sched.mu.Unlock()
+	if got := answerOf[NowAnswer](pp, "/schedules/week/now"); got.Going != 7 {
+		t.Errorf("run 7 goes on: %+v", got)
+	}
+}
+
+// The coming starts are those of seven days, by their times, and say which are likely to be late or in each other's way.
+func TestComing(t *testing.T) {
+	names := []string{"a.example.com", "b.example.com", "c.example.com", "d.example.com"}
+	pp := newPeople(t, names...)
+	from := time.Date(2027, 1, 15, 1, 30, 0, 0, time.UTC) // a Friday
+	pp.wait(from.Sub(pp.clock()))
+	pp.srv.zone, pp.srv.sched.loc = "UTC", time.UTC
+	pp.srv.mu.Lock()
+	for _, a := range names[:2] {
+		pp.srv.configs[a] = &AgentConfig{Group: "lb", Members: names[:2], Jobs: []JobInfo{{Name: "patch", Remote: true, Lease: true}}}
+	}
+	pp.srv.mu.Unlock()
+	n := 0
+	took := func(agent, job string, minutes int64) {
+		t.Helper()
+		n++
+		if _, err := pp.srv.store.Add(agent, fmt.Sprintf("%s-%d", job, n), 1, []*upkeepv1.RunMsg{event(1000, "started", ""), event(1000+minutes*60_000, "ended", "succeeded")}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, a := range names {
+		took(a, "patch", 40)
+		took(a, "check", 1)
+	}
+	pp.scheduled(
+		Schedule{Name: "lb", Job: "patch", Targets: []string{"group:lb"}, At: "02:00", Days: []string{"fri", "mon"}},                            // 80 minutes
+		Schedule{Name: "late", Job: "patch", Targets: []string{"c.example.com", "d.example.com"}, Window: "03:00-03:30", Days: []string{"sat"}}, // d begins at 03:40
+		Schedule{Name: "same", Job: "check", Targets: []string{"b.example.com", "c.example.com"}, At: "03:19", Days: []string{"fri"}},           // lb still has b
+		Schedule{Name: "after", Job: "check", Targets: []string{"b.example.com"}, At: "03:20", Days: []string{"fri"}},                           // lb has ended
+		Schedule{Name: "of-group", Job: "patch", Targets: []string{"a.example.com"}, At: "02:30", Days: []string{"mon"}},                        // it is of the group, too
+		Schedule{Name: "paused", Job: "check", Targets: []string{"a.example.com"}, At: "02:10", Days: []string{"fri"}},                          // it starts nothing
+		Schedule{Name: "new", Job: "new", Targets: []string{"d.example.com"}, At: "01:30"},                                                      // it never ran
+		Schedule{Name: "with-new", Job: "check", Targets: []string{"d.example.com"}, At: "01:30", Days: []string{"wed"}},                        // at the same minute
+		Schedule{Name: "nobody", Job: "patch", Targets: []string{"group:gone"}, At: "04:00", Days: []string{"tue"}},                             //
+	)
+	pp.srv.sched.mu.Lock()
+	pp.srv.sched.state("paused").Paused = &Action{By: "ann"}
+	pp.srv.sched.mu.Unlock()
+	got := answerOf[ComingAnswer](pp, "/schedules/coming")
+	var said []string
+	for _, c := range got.Starts {
+		s := fmt.Sprintf("%s %s: %s on %d", time.UnixMilli(c.At).UTC().Format("Mon 15:04"), c.Schedule, c.Job, c.Agents)
+		if c.Until != 0 {
+			s += " until " + time.UnixMilli(c.Until).UTC().Format("15:04")
+		}
+		if c.Usually != 0 {
+			s += fmt.Sprintf(", %dm", c.Usually/60_000)
+		}
+		if c.Late {
+			s += ", late"
+		}
+		if c.Off != "" {
+			s += ", " + c.Off
+		}
+		for _, o := range c.Overlaps {
+			s += fmt.Sprintf(", with %s of %s: %s", o.Schedule, time.UnixMilli(o.At).UTC().Format("15:04"), strings.Join(append(o.Agents, o.Groups...), " "))
+		}
+		said = append(said, s)
+	}
+	want := []string{
+		"Fri 02:00 lb: patch on 2, 80m",
+		"Fri 02:10 paused: check on 1, 1m, paused",
+		"Fri 03:19 same: check on 2, 2m, with lb of 02:00: b.example.com",
+		"Fri 03:20 after: check on 1, 1m, with same of 03:19: b.example.com",
+		"Sat 01:30 new: new on 1",
+		"Sat 03:00 late: patch on 2 until 03:30, 80m, late",
+		"Sun 01:30 new: new on 1",
+		"Mon 01:30 new: new on 1",
+		"Mon 02:00 lb: patch on 2, 80m",
+		"Mon 02:30 of-group: patch on 1, 40m, with lb of 02:00: a.example.com",
+		"Tue 01:30 new: new on 1",
+		"Tue 04:00 nobody: patch on 0",
+		"Wed 01:30 new: new on 1",
+		"Wed 01:30 with-new: check on 1, 1m, with new of 01:30: d.example.com",
+		"Thu 01:30 new: new on 1",
+	}
+	if !slices.Equal(said, want) || got.Days != 7 || got.TimeZone != "UTC" {
+		t.Errorf("%d days in %s:\n%s\nwant\n%s", got.Days, got.TimeZone, strings.Join(said, "\n"), strings.Join(want, "\n"))
+	}
+	pp.srv.store = noJobRuns{pp.srv.store}
+	if resp, body := pp.get("GET", "/api/v1/schedules/coming", viewerToken); resp.StatusCode != http.StatusInternalServerError {
+		t.Errorf("runs that can't be read: %d %s", resp.StatusCode, body)
+	}
+}
+
+type noJobRuns struct{ Store }
+
+func (noJobRuns) JobRuns(string, string, int) ([]RunInfo, error) { return nil, fmt.Errorf("the disk") }

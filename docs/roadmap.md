@@ -62,6 +62,7 @@ wrong. Only if that is clearly better than a playbook does the rest follow.
 | 26 | The last change | The list of agents says when a job last changed each machine, and not that a search for updates ran last night (decision 69) |
 | 27 | One job | The list of agents for one job: who has it, when it last ran, last succeeded and runs next, on the page, in the API and in `upkeepctl agents --job` (decision 70) |
 | 28 | A run's page | Tries that say the same are folded, *Copy* takes one step's output or all, the search in it has arrows, and a run and its steps say when they began and ended, to the second (decision 71) |
+| 29 | Before it runs | What a run of a schedule would do now, agent by agent, what starts in the next seven days and what is in its way, and a schedule that is made from another (decision 72) |
 
 ## Found on 21 December 2026
 

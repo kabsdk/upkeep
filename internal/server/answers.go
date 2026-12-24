@@ -69,6 +69,24 @@ type (
 		Status    []ScheduleStatus `json:"status"`
 		Warnings  []string         `json:"warnings"`
 	}
+	// What a run of the schedule would do if it started now, as far as the server knows: each agent decides at its turn.
+	NowAnswer struct {
+		TimeZone string `json:"time_zone"`
+		At       int64  `json:"at"` // Unix milliseconds: as it was then
+		Job      string `json:"job"`
+		AtOnce   int    `json:"at_once"`
+		Runs     int    `json:"runs"`              // how many of the agents would run it
+		Going    int64  `json:"going,omitempty"`   // the schedule's run that goes on, and has to end first
+		Outside  string `json:"outside,omitempty"` // days or window: that of the schedule which now isn't in. A person's run goes all the same
+		// What it can't say of the targets, such as a group whose members don't agree: a run skips those.
+		Notes  []string  `json:"notes,omitempty"`
+		Agents []NowTurn `json:"agents"` // in the order of their turns
+	}
+	ComingAnswer struct {
+		TimeZone string        `json:"time_zone"`
+		Days     int           `json:"days"` // how far it looks
+		Starts   []ComingStart `json:"starts"`
+	}
 	ChangesAnswer struct {
 		TimeZone string   `json:"time_zone"`
 		Changes  []Change `json:"changes"`

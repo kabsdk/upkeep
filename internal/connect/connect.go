@@ -656,6 +656,9 @@ func statusOf(s *link.Status) *upkeepv1.AgentStatus {
 	for _, c := range s.Certificates {
 		out.Certificates = append(out.Certificates, &upkeepv1.CertExpiry{Use: c.Use, UntilMs: c.Until})
 	}
+	for _, a := range s.Again {
+		out.Again = append(out.Again, &upkeepv1.StartsAgain{Job: a.Job, FromMs: a.From, Run: a.Run})
+	}
 	return out
 }
 

@@ -126,6 +126,15 @@ func (r *reporter) build(st jobs.State) *link.Status {
 	if b := r.rebooting; b != nil {
 		s.Rebooting = ms(b.at)
 	}
+	if len(st.Again) <= link.MaxConfigJobs { // else the server knows none of its jobs
+		for _, a := range st.Again {
+			w := link.Again{Job: a.Job, From: ms(a.From)}
+			if a.Run != (runner.RunID{}) {
+				w.Run = a.Run.String()
+			}
+			s.Again = append(s.Again, w)
+		}
+	}
 	return s
 }
 

@@ -3,6 +3,7 @@ package jobs
 import (
 	"errors"
 	"os"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -97,6 +98,107 @@ func TestStartRemote(t *testing.T) {
 		}
 		no("limited", "the agent can't tell when the job ran last")
 		m.start("limited")
+	})
+}
+
+// What the agent says of when the server may start a job again is what its answer to a request says.
+func TestAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMachine(t)
+		m.cfg = testConfig(t, limited+`  look:
+    steps:
+      - {name: look, run: [/look]}
+  mine:
+    remote: false
+    remote_limit: {min_interval: 16h}
+    steps:
+      - {name: look, run: [/look]}
+`)
+		m.up()
+		defer func() { m.down() }()
+		is := func(when string, want ...Again) {
+			t.Helper()
+			for range 2 { // the second time it goes by what it has read
+				if got := m.State().Again; !slices.EqualFunc(got, want, func(a, b Again) bool { return a.Job == b.Job && a.Run == b.Run && a.From.Equal(b.From) }) {
+					t.Errorf("%s: %+v, not %+v", when, got, want)
+				}
+			}
+		}
+		is("no run yet", Again{Job: "limited"})
+
+		began := time.Now()
+		id := m.start("limited")
+		m.Wait()
+		first := Again{"limited", began.Add(16 * time.Hour), id}
+		is("after a run", first)
+		_, err := m.StartRemote("limited", "ann", here)
+		refuses(t, err, "so not before "+first.From.UTC().Format(time.DateTime))
+
+		m.cmds.set(func(f *fakeCommands) { f.exits["pre-check"] = []int{11} })
+		m.start("limited")
+		m.Wait()
+		is("one that had nothing to do", first)
+		m.down()
+		m.up()
+		is("after a restart", first)
+		time.Sleep(20 * time.Hour)
+		is("once it may", first)
+
+		// The ten starts of the hour hold up each job that needs the lease, and one that doesn't has its own.
+		var starts []time.Time
+		for range 10 {
+			starts = append(starts, time.Now())
+			if _, err := m.StartRemote("look", "ann", here); err != nil {
+				t.Fatal(err)
+			}
+			m.Wait()
+			time.Sleep(time.Minute)
+		}
+		look := Again{Job: "look", From: starts[0].Add(time.Hour)}
+		is("ten starts", first, look)
+		for range 10 {
+			if _, err := m.StartRemote("patch", "ann", here); err != nil {
+				t.Fatal(err)
+			}
+			m.Wait()
+		}
+		got := m.State().Again
+		if len(got) != 9 || got[1].Job != "limited" || got[1].Run != (runner.RunID{}) || !got[1].From.After(first.From) || got[2].Job != "look" || !got[2].From.Equal(look.From) {
+			t.Errorf("ten starts of a job that needs the lease: %+v", got)
+		}
+		time.Sleep(time.Hour)
+		is("an hour later", first)
+
+		// One of which the agent can't tell when it ran isn't there, which says so.
+		if err := os.WriteFile(m.runFile(id), []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		m.down()
+		m.up()
+		is("unreadable")
+	})
+}
+
+// A run whose files are gone counts, as it may have changed the machine.
+func TestAgainGone(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMachine(t)
+		m.cfg = testConfig(t, limited)
+		m.up()
+		defer func() { m.down() }()
+		began := time.Now()
+		id := m.start("limited")
+		m.Wait()
+		m.down()
+		if err := os.RemoveAll(m.commands.Dir(id)); err != nil {
+			t.Fatal(err)
+		}
+		m.up()
+		if got := m.State().Again; len(got) != 1 || got[0].Run != id || !got[0].From.Equal(began.Add(16*time.Hour)) {
+			t.Errorf("%+v", got)
+		}
+		_, err := m.StartRemote("limited", "ann", here)
+		refuses(t, err, "limited #1 began at "+began.UTC().Format(time.DateTime)+" UTC, and what the agent kept of it in ")
 	})
 }
 

@@ -22,7 +22,9 @@ import (
 //	PUT  /api/v1/schedules                           a new document: {"revision": N, "schedules": [...], "reason": "..."}
 //	POST /api/v1/schedules/check                     what a new document would do, without making it: {"schedules": [...],
 //	                                                 "name": "..."}, the schedule to say more of
+//	GET  /api/v1/schedules/coming                    the starts of the next seven days, and which are likely to be in each other's way
 //	GET  /api/v1/schedules/changes                   who changed the schedules, when, why and what, the latest first
+//	GET  /api/v1/schedules/{name}/now                what a run would do if it started now, for each agent, and why
 //	GET  /api/v1/schedules/{name}/runs               a schedule's runs, the latest first, with each agent's turn
 //	GET  /api/v1/schedules/{name}/runs/{n}           one of them, and beside it the agents' runs, with their steps
 //	POST /api/v1/schedules/{name}/run                start a run now: {"reason": "..."}
@@ -47,7 +49,9 @@ func (s *Server) handleSchedules(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/schedules", s.allow("viewer", s.apiSchedules))
 	mux.HandleFunc("PUT /api/v1/schedules", s.allow("operator", s.apiPutSchedules))
 	mux.HandleFunc("POST /api/v1/schedules/check", s.allow("viewer", s.apiCheckSchedules))
+	mux.HandleFunc("GET /api/v1/schedules/coming", s.allow("viewer", s.apiComing))
 	mux.HandleFunc("GET /api/v1/schedules/changes", s.allow("viewer", s.apiChanges))
+	mux.HandleFunc("GET /api/v1/schedules/{name}/now", s.allow("viewer", s.apiNow))
 	mux.HandleFunc("GET /api/v1/schedules/{name}/runs", s.allow("viewer", s.apiSchedRuns))
 	mux.HandleFunc("GET /api/v1/schedules/{name}/runs/{n}", s.allow("viewer", s.apiSchedRun))
 	mux.HandleFunc("POST /api/v1/schedules/{name}/run", s.allow("operator", s.apiRunNow))
@@ -187,12 +191,12 @@ func (s *Server) apiCheckSchedules(w http.ResponseWriter, r *http.Request, _ cal
 	}
 	t := s.sched.try(body.Schedules, body.Name)
 	if t.Schedule != nil {
-		var last time.Duration
-		if t.Usually, t.AtMost, last, err = s.takes(*t.Schedule); err != nil {
+		var late bool
+		if t.Usually, t.AtMost, late, err = s.takes(*t.Schedule); err != nil {
 			fail(w, http.StatusInternalServerError, "the runs can't be read: "+err.Error())
 			return
 		}
-		if open := t.Schedule.open(); open > 0 && last >= open {
+		if late {
 			t.Warnings = append(t.Warnings, "going by past runs, it can last longer than the window, and the last agents may not get their turn")
 		}
 	}
@@ -200,8 +204,8 @@ func (s *Server) apiCheckSchedules(w http.ResponseWriter, r *http.Request, _ cal
 }
 
 // takes is how long a schedule's run usually takes, and at most, in milliseconds, by the last runs of its job on each of its
-// agents that passed: 0 if one has none. last is when its last agent may start, from its start.
-func (s *Server) takes(sc Schedule) (usually, most int64, last time.Duration, err error) {
+// agents that passed: 0 if one has none. late says whether its last agent may then start only once the window has closed.
+func (s *Server) takes(sc Schedule) (usually, most int64, late bool, err error) {
 	const runsOfEach = 10
 	k := s.view()
 	agents, _ := k.agents(sc)
@@ -209,7 +213,7 @@ func (s *Server) takes(sc Schedule) (usually, most int64, last time.Duration, er
 	for _, a := range agents {
 		runs, err := s.store.JobRuns(a, sc.Job, runsOfEach)
 		if err != nil {
-			return 0, 0, 0, err
+			return 0, 0, false, err
 		}
 		var took []int64
 		for _, r := range runs {
@@ -218,7 +222,7 @@ func (s *Server) takes(sc Schedule) (usually, most int64, last time.Duration, er
 			}
 		}
 		if len(took) == 0 {
-			return 0, 0, 0, nil
+			return 0, 0, false, nil
 		}
 		slices.Sort(took)
 		group := ""
@@ -229,7 +233,7 @@ func (s *Server) takes(sc Schedule) (usually, most int64, last time.Duration, er
 	}
 	usually, _ = lasts(mid, sc)
 	most, start := lasts(longest, sc)
-	return usually, most, time.Duration(start) * time.Millisecond, nil
+	return usually, most, sc.open() > 0 && start >= sc.open().Milliseconds(), nil
 }
 
 // turnOf is how long an agent's turn takes, and its group, of which one member runs at a time.

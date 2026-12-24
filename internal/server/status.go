@@ -54,8 +54,16 @@ type agentStatus struct {
 	lease       *LeaseInfo
 	rebooting   int64     // when it asked for the reboot, in Unix milliseconds, or 0; never after the server heard it
 	expires     *CertInfo // its certificate that expires first
-	refused     string    // why the server couldn't use its last report, which it dropped
-	at          int64     // when the server heard it, in Unix milliseconds
+	again       []again
+	refused     string // why the server couldn't use its last report, which it dropped
+	at          int64  // when the server heard it, in Unix milliseconds
+}
+
+// again is from when the agent lets the server start a job again, or 0; run is the one that remote_limit.min_interval counts from,
+// or "" if it is for the starts of the last hour.
+type again struct {
+	job, run string
+	from     int64
 }
 
 // The most that a report may have, as the agent sends it at most.
@@ -131,6 +139,22 @@ func checkStatus(st *upkeepv1.AgentStatus) (*agentStatus, error) {
 		if out.expires == nil || c.GetUntilMs() < out.expires.Until {
 			out.expires = &CertInfo{Use: c.GetUse(), Until: c.GetUntilMs()}
 		}
+	}
+	if n := len(st.GetAgain()); n > maxJobs {
+		return nil, bad("%d jobs that may start again, more than the %d that a config has", n, maxJobs)
+	}
+	seen = map[string]bool{}
+	for _, a := range st.GetAgain() {
+		switch {
+		case !jobName.MatchString(a.GetJob()) || seen[a.GetJob()]:
+			return nil, bad("a job that may start again whose name isn't one that a config may have, or that is there twice")
+		case a.GetFromMs() < 0:
+			return nil, bad("a job that may start again before 1970")
+		case a.GetRun() != "" && !runName.MatchString(a.GetRun()):
+			return nil, bad("a job that may start again after a run whose name isn't a run's, such as patch-15")
+		}
+		seen[a.GetJob()] = true
+		out.again = append(out.again, again{a.GetJob(), a.GetRun(), a.GetFromMs()})
 	}
 	return out, nil
 }

@@ -3,6 +3,7 @@ package agent
 import (
 	"net"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -51,6 +52,7 @@ func TestReport(t *testing.T) {
 	st.Blocked[0].Why = "line\none\x00" + strings.Repeat("é", link.MaxStatusText)
 	st.Reboot = &jobs.PendingReboot{Run: patch15, Step: "reboot", Since: at.Add(time.Second)}
 	st.Lease = &jobs.Lease{Group: "web", Mine: &lease.Lease{Run: patch15, Since: at.Add(2 * time.Second)}, Waits: "b.example.com has it"}
+	st.Again = []jobs.Again{{Job: "look"}, {Job: "patch", From: at.Add(time.Hour), Run: patch15}}
 	var mu sync.Mutex
 	p := &posts{takes: true}
 	r := newReporter(m.identity(), func() jobs.State { mu.Lock(); defer mu.Unlock(); return st }, p.post)
@@ -72,6 +74,9 @@ func TestReport(t *testing.T) {
 	}
 	if want := (link.LeaseState{Run: "patch-15", Since: at.UnixMilli() + 2000, Waits: "b.example.com has it"}); s.Lease == nil || *s.Lease != want {
 		t.Errorf("lease: %+v", s.Lease)
+	}
+	if want := []link.Again{{Job: "look"}, {Job: "patch", From: at.UnixMilli() + 3_600_000, Run: "patch-15"}}; !slices.Equal(s.Again, want) {
+		t.Errorf("again: %+v", s.Again)
 	}
 	id := m.identity()
 	want := []link.CertUntil{{Use: "connection", Until: id.Connection.Cert.NotAfter.UnixMilli()},

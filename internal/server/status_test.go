@@ -2,6 +2,8 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,7 +15,8 @@ import (
 func full() *upkeepv1.AgentStatus {
 	st := &upkeepv1.AgentStatus{Reboot: &upkeepv1.PendingReboot{Run: "patch-15", Step: "reboot", SinceMs: 2},
 		Lease: &upkeepv1.LeaseState{Run: "patch-15", Held: true, SinceMs: 3}, RebootingSinceMs: 4,
-		Certificates: []*upkeepv1.CertExpiry{{Use: "connection", UntilMs: 30}, {Use: "lease", UntilMs: 20}, {Use: "ca", UntilMs: 40}}}
+		Certificates: []*upkeepv1.CertExpiry{{Use: "connection", UntilMs: 30}, {Use: "lease", UntilMs: 20}, {Use: "ca", UntilMs: 40}},
+		Again:        []*upkeepv1.StartsAgain{{Job: "patch", Run: "patch-15", FromMs: 5}, {Job: "check", FromMs: 6}}}
 	for range maxBlocked {
 		st.Blocked = append(st.Blocked, &upkeepv1.Blocked{Run: "patch-14", Step: "post-check", Why: strings.Repeat("é", maxStatusText/2), SinceMs: 1})
 	}
@@ -25,6 +28,9 @@ func TestCheckStatus(t *testing.T) {
 	got, err := checkStatus(full())
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !slices.Equal(got.again, []again{{"patch", "patch-15", 5}, {"check", "", 6}}) {
+		t.Errorf("got %+v", got.again)
 	}
 	if len(got.blocked) != maxBlocked || got.moreBlocked != 2 || got.blocked[0].Run != "patch-14" || got.blocked[0].Step != "post-check" || got.blocked[0].Since != 1 ||
 		*got.reboot != (RebootInfo{Run: "patch-15", Step: "reboot", Since: 2}) || *got.lease != (LeaseInfo{Run: "patch-15", Held: true, Since: 3}) ||
@@ -52,6 +58,15 @@ func TestCheckStatus(t *testing.T) {
 		{"a lease for no run", func(s *upkeepv1.AgentStatus) { s.Lease.Run = "patch" }},
 		{"a long wait", func(s *upkeepv1.AgentStatus) { s.Lease.Waits = strings.Repeat("x", maxStatusText+1) }},
 		{"a reboot asked for before 1970", func(s *upkeepv1.AgentStatus) { s.RebootingSinceMs = -1 }},
+		{"a job that may start again and isn't a job", func(s *upkeepv1.AgentStatus) { s.Again[0].Job = "Patch" }},
+		{"a job that may start again twice", func(s *upkeepv1.AgentStatus) { s.Again[1].Job = "patch" }},
+		{"a job that may start again before 1970", func(s *upkeepv1.AgentStatus) { s.Again[0].FromMs = -1 }},
+		{"a job that may start again after what isn't a run", func(s *upkeepv1.AgentStatus) { s.Again[0].Run = "patch" }},
+		{"more jobs that may start again than a config has", func(s *upkeepv1.AgentStatus) {
+			for i := range maxJobs - 1 {
+				s.Again = append(s.Again, &upkeepv1.StartsAgain{Job: fmt.Sprintf("job%d", i)})
+			}
+		}},
 		{"a certificate of another use", func(s *upkeepv1.AgentStatus) { s.Certificates[0].Use = "server" }},
 		{"a certificate twice", func(s *upkeepv1.AgentStatus) { s.Certificates[1].Use = "connection" }},
 		{"a certificate without an end", func(s *upkeepv1.AgentStatus) { s.Certificates[2].UntilMs = 0 }},

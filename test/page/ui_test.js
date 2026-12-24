@@ -211,7 +211,7 @@ test("what keeps an agent from its work leads to its connection, and a reboot to
   await pg.clock.runFor(600_000); // until no other machine reboots
   await go(pg, "#/schedules/find-updates");
   await pg.locator("#x-acts button", { hasText: "Run now" }).click();
-  assert.deepEqual((await pg.innerText("#m-body")).split(/\n+/), ["Runs find-updates on up to 24 of 26 agents, 4 at a time. Each decides at its turn.", "ci01 is quarantined, and is skipped.", "game01 isn't connected, and is skipped."]);
+  assert.deepEqual(await nowSays(pg), ["As it is now, it runs find-updates on 24 of 26 agents, 4 at a time:", "24 agents", "Not on:", "ci01 quarantined by visitor", "game01 not connected", "Each agent decides at its turn, by what is so then."]);
   await pg.done();
 });
 
@@ -1359,21 +1359,79 @@ test("a run that begins while the one before it is open is its newer one", async
   await pg.done();
 });
 
+const nowSays = async (pg) => { await pg.locator("#m-first:not(:has(.wait))").waitFor(); return (await pg.innerText("#m-body")).split(/\n+/); };
 test("Run now says on how many it can run, and who can't", async () => {
   const pg = await open("#/schedules/find-updates"), said = async () => {
     await pg.locator("#x-acts button", { hasText: "Run now" }).click();
-    const body = (await pg.innerText("#m-body")).split(/\n+/);
+    const body = await nowSays(pg);
     await pg.keyboard.press("Escape");
     return body;
   };
-  assert.deepEqual(await said(), ["Runs find-updates on up to 26 agents, 4 at a time. Each decides at its turn.", "app01, db01 and wrk01 run other jobs now, and refuse find-updates while they do."]); // a blocked one refuses only what needs the lease
+  const first = await said();
+  assert.deepEqual(first.slice(0, 3), ["As it is now, it runs find-updates on 23 of 26 agents, 4 at a time:", "23 agents", "Not on:"]); // a blocked one refuses only what needs the lease
+  assert.match(first.slice(3, 6).join(), /^db01 busy with patch #\d+ now,wrk01 busy with patch #\d+ now,app01 busy with patch #\d+ now$/);
+  await pg.locator("#x-acts button", { hasText: "Run now" }).click();
+  await nowSays(pg);
+  await pg.click("#m-first summary");
+  assert.match(await pg.innerText("#m-first details"), /media01, .*backup01/);
+  await pg.keyboard.press("Escape");
   await go(pg, media);
   await pg.locator("#x-acts button", { hasText: "Pause" }).click();
   await pg.fill("#m-reason", "a disk is on its way");
   await pg.click("#m-ok");
   await pg.clock.runFor(600_000);
   await go(pg, "#/schedules/apps");
-  assert.deepEqual(await said(), ["Runs patch on up to 3 of 5 agents, 1 at a time. Each decides at its turn.", "backup01 is blocked, and will refuse patch.", "media01 is paused, and is skipped."]);
+  assert.deepEqual(await said(), ["As it is now, it runs patch on 3 of 5 agents, 1 at a time:", "app01, chat01 and game01", "Not on:", "media01 paused by visitor", "backup01 blocked by patch #10", "Each agent decides at its turn, by what is so then."]);
+  await go(pg, media);
+  await pg.locator("#x-acts button", { hasText: "Resume" }).click();
+  await pg.fill("#m-reason", "it is here");
+  await pg.click("#m-ok");
+  await go(pg, "#/schedules/apps");
+  assert.deepEqual((await said()).slice(0, 4), ["As it is now, it runs patch on 4 of 5 agents, 1 at a time:", "app01, chat01, game01 and media01", "Not on:", "backup01 blocked by patch #10"]);
+  // Without the answer one can go on all the same.
+  await pg.evaluate(() => { api = (path) => (path.endsWith("/now") ? Promise.reject(new Error("the server has no such thing")) : Promise.reject(new Error("no"))); });
+  await pg.locator("#x-acts button", { hasText: "Run now" }).click();
+  assert.deepEqual([await nowSays(pg), await pg.isDisabled("#m-ok")], [["The server can't say what it would do now: the server has no such thing."], false]);  await pg.done();
+});
+
+test("Schedules says what is coming up, by day, and what is in the way of what", async () => {
+  const pg = await open("#/schedules"), up = pg.locator("#x-up"), rows = (day) => up.locator("tbody", { has: pg.locator("th", { hasText: day }) }).locator("tr[data-h]");
+  assert.match(await pg.innerText("#x-ch"), /^Coming up the next 7 days$/);
+  const all = await up.locator("tr[data-h]").allInnerTexts();
+  assert.ok(all.length >= 12 && all.length <= 40, String(all.length));
+  assert.deepEqual((await up.locator("th[scope]").allInnerTexts()).slice(0, 2), ["Today", "Tomorrow"]);
+  const line = async (name) => (await up.locator("tr[data-h]", { has: pg.locator(`a:text-is("${name}")`) }).first().innerText()).replace(/\s+/g, " ");
+  assert.match(await line("lb-ldap"), /^02:00 until 04:00 lb-ldap patch 4 agents \S+ \S+\s*$/);
+  assert.match(await line("storage"), /^03:00 until 07:00 storage patch 4 agents .* Paused it starts nothing\s*$/);
+  assert.equal(await click(pg, up.locator("a", { hasText: "lb-ldap" }).first()), "#/schedules/lb-ldap");
+
+  // Two that start at once on the same agents, and one whose window is short. Not asked again while nothing has changed.
+  await pg.evaluate((M) => api("/schedules").then((now) => send("PUT", "/schedules", { revision: now.revision, reason: "a try", schedules: [...now.schedules, { name: "again", job: "patch", targets: ["group:db"], at: "02:00" }, { name: "short", job: "patch", targets: ["ceph01" + M, "ceph02" + M, "ceph03" + M], window: "03:00-03:05" }, ...["late", "later", "last"].map((name) => ({ name, job: "find-updates", targets: ["ci01" + M], window: "23:30-00:30" }))] })), M);
+  await go(pg, "#/schedules");
+  await pg.locator("#x-up a", { hasText: "short" }).first().waitFor();
+  assert.match(await line("short"), /May be too long by past runs, the last agents may not get their turn in the window/);
+  assert.match(await line("late"), /^23:30 until (?:tomorrow|\S+ \d+ \S+) 00:30 late /);
+  assert.equal(await up.locator("tr[data-h]").count(), 40);
+  assert.match(await up.locator(".rest").innerText(), /^Show all \d\d starts\s+\d more with a warning$/);
+  await up.locator("button").click();
+  assert.deepEqual([await up.locator("tr[data-h]").count() > 40, await up.locator("button").count()], [true, 0]);
+  assert.match(await up.innerText(), /Overlap (db|again) starts at the same time, also on db01 and db02/);
+  const asked = await pg.evaluate(async () => { let n = 0; const was = api; api = (path, ...more) => { n += path === "/schedules/coming"; return was(path, ...more); }; for (let i = 0; i < 3; i++) await look(cur); api = was; return n; });
+  assert.equal(asked, 0);
+  // An error there leaves the rest of the page as it is.
+  await go(pg, "#/agents");
+  await pg.evaluate(() => { const was = api; api = (path, ...more) => (path === "/schedules/coming" ? Promise.reject(new Error("it is busy")) : was(path, ...more)); });
+  await go(pg, "#/schedules");
+  assert.deepEqual([await up.innerText(), await pg.locator("#x-b tr").count() > 8], ["The server can't say it now: it is busy.", true]);
+  await pg.done();
+});
+test("a schedule is duplicated: all but its name", async () => {
+  const pg = await open("#/schedules/lb-ldap");
+  assert.equal(await click(pg, pg.locator("#x-acts a", { hasText: "Duplicate" })), "#/new-schedule?of=lb-ldap");
+  await pg.locator("#e-name, [name=name]").first().waitFor();
+  const [was, now] = await pg.evaluate(() => [edOf(D.doc.find((s) => s.name === "lb-ldap")), ED]);
+  assert.deepEqual([now.name, now.old], ["", null]);
+  for (const k of ["job", "targets", "days", "window", "at_once"]) assert.deepEqual(now[k], was[k], k);
   await pg.done();
 });
 

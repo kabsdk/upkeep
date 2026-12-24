@@ -39,7 +39,7 @@ function page(fetch) {
     fetch, getComputedStyle: () => ({ paddingLeft: "0", paddingRight: "0" }), console, AbortController, Intl, URLSearchParams, TextEncoder, Error, localStorage: none, sessionStorage: none, scrollTo() {},
     AbortSignal: { timeout: (ms) => { limits.push(ms); const c = new AbortController(); setImmediate(() => c.abort(new DOMException("late", "TimeoutError"))); return c.signal; }, any: (L) => AbortSignal.any(L) } });
   const src = fs.readFileSync(__dirname + "/../../internal/server/page/page.js", "utf8").replace(/\nstart\(\);\s*$/, "\n");
-  vm.runInContext(src + "\nglobalThis.P = { SHAPES, saidOf, stepperH, saidIn, palNumber, PAL, config, some, whenNext, DO, matching, words, wholeHint, FACTS, nowCard, pastH, runDraw, pastScale, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, lastH, otherH, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, successH, nextH, colsOf, passes, tryAdd, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
+  vm.runInContext(src + "\nglobalThis.P = { SHAPES, saidOf, stepperH, saidIn, palNumber, PAL, config, some, whenNext, DO, matching, words, wholeHint, FACTS, nowCard, pastH, runDraw, pastScale, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, lastH, otherH, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, successH, nextH, colsOf, passes, tryAdd, nowH, host, twiceIn, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
   return { ...ctx.P, ids, limits };
 }
 const a = { name: "a.example.com", status: "online", connected: true }, t = 1.7e12;
@@ -239,7 +239,7 @@ const lb = { name: "lb", members: ["lb01.example.com", "lb02.example.com"] }, sc
 const hrefs = (n) => n.find((x) => x.tag === "a").map((x) => x.attrs.href), text = (body) => body.flat(9).filter(Boolean).map((x) => x.text ?? x).join("\n");
 function withGroup(P, { more = [{}, {}], st = {}, next = { at: t }, doc = [sc] }) {
   P.setD({ ...known, groups: [lb], doc, status: [{ name: "nightly", next: t, ...st }], agents: lb.members.map((name, i) => ({ name, group: "lb", status: "online", connected: true, jobs: ["patch"], next: next && [{ schedule: "nightly", job: "patch", lease: true, ...next }], ...more[i] })) });
-  return { card: P.nowCard(lb, []), ask: () => text(P.DO.srun("nightly").body) };
+  return { card: P.nowCard(lb, []) };
 }
 
 test("a group says which schedules run on it, and which can't", () => {
@@ -267,18 +267,29 @@ test("a blocked schedule leads to the run that blocked it, and to itself if ther
   assert.match(at([], {}), /^Blocked/); // the server says who failed: if it doesn't, the schedule is blocked all the same
 });
 
-test("Run now promises no more than the server knows", () => {
-  const P = page(), says = (more) => withGroup(P, more).ask(), two = (x) => ({ more: [x, x] }), second = (x) => ({ more: [{}, x] });
-  assert.match(says({}), /^Runs patch on up to 2 agents, 2 at a time\. Each decides at its turn\.$/);
-  assert.match(says(two({ differs_in: "lb", status: "config differs" })), /^No agent can run patch now\.\nlb01 and lb02 get no lease, as the members of group lb have different configs\.$/);
-  assert.match(says(second({ quarantined: {}, connected: false })), /^No agent can run patch now\.\nlb01 gets no lease while lb02 is quarantined\.\nlb02 is quarantined, and is skipped\.$/);
-  assert.match(says(second({ connected: false })), /\nlb01 gets no lease while lb02 is not connected\.\nlb02 isn't connected, and is skipped\.$/);
-  assert.match(says(second({ status: "blocked", blocked: [{ run: "patch-5", why: "it failed", at: t }], lease: { held: true } })), /\nlb01 gets no lease while lb02 is blocked\.\nlb02 is blocked, and will refuse patch\.$/);
-  assert.match(says(second({ paused: {} })), /on up to 1 of 2 agents.*\nlb02 is paused, and is skipped\.$/);
-  assert.match(says(second({ jobs: ["backup"] })), /on up to 1 of 2 agents.*\nlb02 has no job patch that the server knows of\.$/);
-  assert.match(says(second({ running: { run: "backup-3" } })), /on up to 2 agents.*\nlb02 runs another job now, and refuses patch while it does\.$/);
-  assert.match(says(second({ state_unknown: "it is older than the server" })), /on up to 2 agents.*\nlb02 may be blocked: the server doesn't know its state\.$/);
-  assert.match(says({ next: null }), /^No agent can run patch now\.\nIt skips group lb, as the server can't tell who is in it\.$/);
+test("Run now says what the server says: on whom it runs, on whom not and why, and that each decides at its turn", () => {
+  const P = page(), name = (i) => `m${i}.example.com`, turn = (turn, text, from) => (_, i) => ({ agent: name(i), turn, text, from }), of = (...turns) => turns.map((f, i) => f(0, i));
+  const says = (x, more) => { withGroup(P, {}); return text(P.nowH({ ...sc, ...more }, { at: t, job: "patch", at_once: 1, runs: 0, agents: [], ...x })).replace(/\n(?=[ ,:.])/g, ""); }, runs = turn("runs"), away = turn("skipped", "not connected"), last = /\nEach agent decides at its turn, by what is so then\.$/;
+  for (const x of [{}, { agents: of(runs) }, { agents: of(away) }]) assert.match(says(x), last);
+  assert.match(says({ agents: of(runs) }), /^As it is now, it runs patch on 1 agent:\nm0\n/);
+  assert.match(says({ agents: of(runs, runs, runs) }), /^As it is now, it runs patch on all 3 agents, 1 at a time:\nm0, m1 and m2\n/);
+  assert.match(says({ at_once: 3, agents: of(runs, runs, runs, away) }), /patch on 3 of 4 agents:\nm0, m1 and m2\nNot on:\nm3\n?.*not connected\n/s);
+  assert.match(says({ agents: of(away, away, turn("skipped", "paused by ann")) }), /runs patch on \n?no agent\.\nNot on:\nm0 and m1.*not connected.*m2.*paused by ann\n/s);
+  assert.match(says({ agents: of(turn("may", "its state isn't known")) }), /it isn't known to run patch on \n?any agent\.\nPerhaps also on:\nm0.*its state isn't known/s);
+  assert.match(says({ agents: of(turn("refused", "too many", t + 3600e3)) }), /too many, until \S/);
+  assert.doesNotMatch(says({ agents: of(away) }), /until|Perhaps|window|days/);
+  assert.match(says({ notes: ["group lb: nobody is in it"] }), /no agent\.\nIt leaves out a group: group lb: nobody is in it\./);
+  assert.match(says({ going: 7 }), /^It is running now, as #7\./);
+  assert.match(says({ outside: "window" }, { window: "02:00-05:00" }), /Now is outside its window, 02:00–05:00\. The run starts all the same\./);
+  assert.match(says({ outside: "days" }, { days: ["mon"] }), /Today isn't one of its days, .*\. The run starts all the same\./);
+});
+
+test("an agent has its whole name where another one has the same first label", () => {
+  const P = page(), a = (name) => ({ name, status: "online", connected: true, jobs: [] });
+  assert.deepEqual([...P.twiceIn(["db01", "web01", "db01", "db01"])], ["db01"]);
+  P.setD({ ...known, twice: new Set(["db01"]), agents: [a("db01.north.example.com"), a("db01.south.example.com"), a("web01.north.example.com")] });
+  assert.deepEqual(["db01.south.example.com", "web01.north.example.com"].map(P.host), ["db01.south.example.com", "web01"]);
+  assert.equal(P.DO.pause("db01.south.example.com").title, "Pause db01.south.example.com?");
 });
 
 test("what asks for a reason names a schedule's run as every page does", () => {

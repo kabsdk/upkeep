@@ -64,6 +64,8 @@ type Engine struct {
 	// The run that begin starts is one that the Upkeep server asked for, and counts as one of its starts.
 	asked bool
 	dates map[string]Dates
+	// What again has read of each job's runs since agent.json last changed, as it does when a run begins and once one has ended.
+	since map[string]counted
 
 	aborts chan abortRequest // to the run that is going on
 	runs   sync.WaitGroup
@@ -656,7 +658,7 @@ func (e *Engine) change(how func(*agentState)) error {
 	if err := durable.WriteJSON(e.agentFile(), a); err != nil {
 		return err
 	}
-	e.agent = a
+	e.agent, e.since = a, nil
 	return nil
 }
 

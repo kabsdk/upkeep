@@ -281,6 +281,75 @@ func (c *client) schedRuns(name string, which url.Values, stdout, stderr io.Writ
 	return nil
 }
 
+// schedNow writes what a run of the schedule would do now: each agent's turn, in the schedule's order, and why it wouldn't run.
+func (c *client) schedNow(name string, stdout io.Writer) error {
+	var r server.NowAnswer
+	if err := c.get("/api/v1/schedules/"+url.PathEscape(name)+"/now", &r); err != nil {
+		return err
+	}
+	loc := zoneOf(r.TimeZone, stdout)
+	fmt.Fprintf(stdout, "as it is now, schedule %s runs %s on %d of %d agents, %d at a time; each decides at its turn\n", name, r.Job, r.Runs, len(r.Agents), r.AtOnce)
+	if r.Going != 0 {
+		fmt.Fprintf(stdout, "its run #%d goes on: no other starts before that has ended\n", r.Going)
+	}
+	if r.Outside != "" {
+		fmt.Fprintf(stdout, "now is outside its %s: a run that a person starts runs all the same\n", r.Outside)
+	}
+	for _, n := range r.Notes {
+		fmt.Fprintln(stdout, n)
+	}
+	for _, t := range r.Agents {
+		line := fmt.Sprintf("%-40s %-9s %s", t.Agent, t.Turn, t.Text)
+		if t.From != 0 {
+			line += ", until " + time.UnixMilli(t.From).In(loc).Format("Mon 2006-01-02 15:04")
+		}
+		fmt.Fprintln(stdout, strings.TrimRight(line, " "))
+	}
+	return nil
+}
+
+// coming writes the starts of the next days, and below each what is in its way.
+func (c *client) coming(stdout io.Writer) error {
+	var r server.ComingAnswer
+	if err := c.get("/api/v1/schedules/coming", &r); err != nil {
+		return err
+	}
+	loc := zoneOf(r.TimeZone, stdout)
+	fmt.Fprintf(stdout, "the next %d days, times in %s\n", r.Days, r.TimeZone)
+	at := func(t int64) string { return time.UnixMilli(t).In(loc).Format("Mon 2006-01-02 15:04") }
+	for _, s := range r.Starts {
+		takes := "how long it takes isn't known"
+		if s.Usually != 0 {
+			takes = "usually takes " + (time.Duration(s.Usually) * time.Millisecond).Round(time.Second).String()
+		}
+		fmt.Fprintf(stdout, "%s  %-20s %-14s on %d agents, %s\n", at(s.At), s.Schedule, s.Job, s.Agents, takes)
+		if s.Off != "" {
+			fmt.Fprintf(stdout, "  starts nothing: the schedule is %s\n", s.Off)
+		}
+		if s.Late {
+			fmt.Fprintf(stdout, "  by past runs, the last agents may not get their turn before its window closes, %s\n", at(s.Until))
+		}
+		for _, o := range s.Overlaps {
+			when := "usually still goes on then"
+			if o.At == s.At {
+				when = "starts at the same time"
+			}
+			var on []string
+			if len(o.Agents) > 0 {
+				on = append(on, "also on "+strings.Join(o.Agents, ", "))
+			}
+			if len(o.Groups) > 0 {
+				on = append(on, "on others of group "+strings.Join(o.Groups, ", "))
+			}
+			fmt.Fprintf(stdout, "  schedule %s %s, %s\n", o.Schedule, when, strings.Join(on, ", and "))
+		}
+	}
+	if len(r.Starts) == 0 {
+		fmt.Fprintln(stdout, "no schedule starts anything")
+	}
+	return nil
+}
+
 // schedule does what a person does to one schedule: run, stop, pause, resume.
 func (c *client) schedule(what string, args []string, why string, anyway bool, stdout io.Writer) error {
 	base := "/api/v1/schedules/" + url.PathEscape(args[0])
