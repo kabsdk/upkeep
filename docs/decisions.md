@@ -2261,6 +2261,8 @@ Asked for by the owner, 22 December 2026, who saw a mockup of it first.
   and that a member's line led to the agent, with no visible way to its run. Now the steps are named below the bars, and on both
   time lines a step or its bar opens the member's run at that step, a member's name its run, and the job the whole run. In the list,
   a run over more than five members names the steps only of those that failed, or it would fill the screen. A mockup came first.
+  - Changed by the owner, 24 December 2026: on the page of a schedule's run an agent's name leads to the agent, as everywhere, and its
+    run, such as "patch #12", stands beside it. In a group's past runs a member's name still leads to its run.
 - **A step takes as long on a run's own page as everywhere else.** That page counted a reboot until the next step began, and the server until the
   agent was back, so the same reboot took 11 and 10 seconds. It is the server's way now.
 - **The log of a schedule's run has every step,** when each got and gave back the lease, and the wait. It is open from the start.

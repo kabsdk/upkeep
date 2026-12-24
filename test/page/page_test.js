@@ -36,7 +36,7 @@ function page(fetch) {
     fetch, getComputedStyle: () => ({ paddingLeft: "0", paddingRight: "0" }), console, AbortController, Intl, URLSearchParams, TextEncoder, Error, localStorage: none, sessionStorage: none, scrollTo() {},
     AbortSignal: { timeout: (ms) => { limits.push(ms); const c = new AbortController(); setImmediate(() => c.abort(new DOMException("late", "TimeoutError"))); return c.signal; } } });
   const src = fs.readFileSync(__dirname + "/../../internal/server/page/page.js", "utf8").replace(/\nstart\(\);\s*$/, "\n");
-  vm.runInContext(src + "\nglobalThis.P = { matching, words, wholeHint, FACTS, nowCard, pastH, runDraw, look, status, notesOf, runWhy, PAGES, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
+  vm.runInContext(src + "\nglobalThis.P = { besides, some, matching, words, wholeHint, FACTS, nowCard, pastH, runDraw, look, status, notesOf, runWhy, PAGES, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
   return { ...ctx.P, ids, limits };
 }
 const a = { name: "a.example.com", status: "online", connected: true }, t = 1.7e12;
@@ -80,7 +80,7 @@ test("the step in which a run was lost isn't marked as passed", () => {
   P.setCur({ agent: a.name, run: "patch-1.1", job: "patch", stops: [] });
   const part = (name, more) => ({ name, kind: "step", from: t, to: t + 5, el: {}, ...more });
   const marks = (result, parts) => {
-    P.setRV({ c: { config: null }, runs: [], parts, first: { at: t }, end: { at: t + 5, result, text: "" }, sel: "", was: "", hits: [], facts: [] });
+    P.setRV({ c: { config: null }, all: [], runs: [], parts, first: { at: t }, end: { at: t + 5, result, text: "" }, sel: "", was: "", hits: [], facts: [] });
     P.runDraw();
     return P.ids["x-steps"].kids.slice(1).map((s) => icons(s)[0]).join();
   };
@@ -131,4 +131,17 @@ test("a fact with its key and value is found exactly, and a part of one anywhere
   const hint = (typed) => (P.wholeHint(P.words(typed)) || []).map((x) => x.text ?? x).join("");
   assert.equal(hint("updates.pending=1 os=Alma"), " os=alma is looked for exactly. Without its key, alma is looked for anywhere.");
   for (const typed of ["updates.pending=1 nosuch", "os="]) assert.equal(hint(typed), "", typed);
+});
+
+test("what is beside a run, in a list as long as the server makes one", () => {
+  const { besides } = page(), L = (n) => Array.from({ length: n }, (_, i) => ({ run: "patch-" + (500 - i) })), around = (n, run) => besides(L(n), run).map((r) => r?.run);
+  assert.deepEqual(around(200, "patch-499"), ["patch-498", "patch-500"]);
+  assert.deepEqual(around(3, "patch-501"), ["patch-500", undefined]); // it has begun since
+  assert.deepEqual(around(200, "patch-7"), [undefined, undefined]); // older than all of them, and not newer
+});
+
+test("a long list of agents is cut short", () => {
+  const { some } = page(), n = (k) => Array.from({ length: k }, (_, i) => "a" + (i + 1));
+  assert.equal(some(n(5)), "a1, a2, a3, a4 and a5");
+  assert.equal(some(n(100)), "a1, a2, a3, a4 and 96 more");
 });
