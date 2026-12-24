@@ -25,8 +25,22 @@ func ran(at int64, result, unblocked string) []*upkeepv1.RunMsg {
 	return msgs
 }
 
-// The newest run is of one of the jobs asked for and ended with one of the results. One that was only to unblock the agent isn't it.
-func TestNewest(t *testing.T) {
+// saying is a run whose agent says with its end whether it changed the machine.
+func saying(at int64, result string, changed bool) []*upkeepv1.RunMsg {
+	msgs := ran(at, result, "")
+	msgs[len(msgs)-1].GetEvent().Changed = &changed
+	return msgs
+}
+
+// older is a run whose agent, an older one, only says with its end what became of it.
+func older(at int64, result, text string) []*upkeepv1.RunMsg {
+	return []*upkeepv1.RunMsg{event(at, "started", ""), event(at+1, text, result)}
+}
+
+const stillNeeded = "reboot pending after 9s: step patch: command 03, /patch: exit code 11 (nothing to do); a reboot is still needed: step patch of patch #1 asked for it"
+
+// The last change is the newest run that changed the machine, of the jobs asked for, and what had nothing to change is only since.
+func TestLastChangeOfJobs(t *testing.T) {
 	for _, s := range bothStores(t) {
 		for _, r := range []struct {
 			agent, run string
@@ -42,32 +56,56 @@ func TestNewest(t *testing.T) {
 			{"a.example.com", "db-9", []*upkeepv1.RunMsg{event(1, "started", ""), event(90, "ended", "succeeded")}}, // it took long, and wasn't the last to begin
 			{"a.example.com", "db-8.1", ran(4, "succeeded", "")},                                                    // another took its name
 			{"b.example.com", "patch-1", ran(70, "succeeded", "")},
+			{"a.example.com", "web-1", saying(10, "succeeded", true)},
+			{"a.example.com", "web-2", saying(20, "reboot pending", false)},
+			{"a.example.com", "web-3", saying(30, "failed", true)}, // after its steps with the lease
+			{"a.example.com", "web-4", saying(40, "failed", false)},
+			{"a.example.com", "web-5", saying(50, "reboot pending", false)},
+			{"a.example.com", "web-6", saying(60, "deferred", false)},
+			{"a.example.com", "old-1", ran(10, "reboot pending", "")},
+			{"a.example.com", "old-2", older(20, "reboot pending", stillNeeded)},
+			{"a.example.com", "idle-1", ran(10, "blocked", "")},
+			{"a.example.com", "idle-2", ran(20, "succeeded", "idle-1")},
+			{"a.example.com", "none-1", saying(10, "nothing to do", false)},
+			{"a.example.com", "none-2", saying(20, "failed", false)},
+			// The lease of a run that had ended blocks the agent, and that says nothing of what the run did.
+			{"a.example.com", "late-1", ran(10, "succeeded", "")},
+			{"a.example.com", "late-2", append(saying(20, "nothing to do", false), event(25, "blocked: nobody knows how its lease ended", "blocked"))},
 		} {
 			if _, err := s.Add(r.agent, r.run, 1, r.msgs); err != nil {
 				t.Fatal(err)
 			}
 		}
 		for _, c := range []struct {
-			jobs, results []string
-			want          string
+			jobs         []string
+			change, idle string
 		}{
-			{[]string{"patch", "ipv6-reboot"}, worked, "patch-2"},
-			{[]string{"db"}, worked, "db-8.1"},
-			{[]string{"db", "patch"}, passes, "patch-4"},
-			{[]string{"patch"}, passes, "patch-4"},
-			{[]string{"ipv6-reboot"}, worked, "ipv6-reboot-7"},
-			{[]string{"patch", "patch-kernel"}, worked, "patch-kernel-1"},
-			{[]string{"ipv6"}, worked, ""},
+			{[]string{"patch", "ipv6-reboot"}, "patch-2", "patch-4"},
+			{[]string{"db"}, "db-8.1", ""},
+			{[]string{"ipv6-reboot"}, "ipv6-reboot-7", ""},
+			{[]string{"patch", "patch-kernel"}, "patch-kernel-1", ""},
+			{[]string{"ipv6"}, "", ""},
+			{[]string{"web"}, "web-3", "web-5"},
+			{[]string{"old"}, "old-1", "old-2"},
+			{[]string{"idle"}, "idle-1", ""}, // an unblock isn't one that had nothing to do
+			{[]string{"none"}, "", "none-1"},
+			{[]string{"late"}, "late-1", ""},
 		} {
-			got, ok, err := s.Newest("a.example.com", c.jobs, c.results...)
-			if err != nil || got.Run != c.want || ok != (c.want != "") {
-				t.Errorf("%T: the newest of %v that ended with %v: %+v, %v, %v, want %s", s, c.jobs, c.results, got, ok, err, c.want)
+			change, idle, err := s.LastChange("a.example.com", c.jobs)
+			name := func(r *RunInfo) string {
+				if r == nil {
+					return ""
+				}
+				return r.Run
+			}
+			if err != nil || name(change) != c.change || name(idle) != c.idle {
+				t.Errorf("%T: of %v: %q, then %q, %v; want %q, then %q", s, c.jobs, name(change), name(idle), err, c.change, c.idle)
 			}
 		}
 		if st, ok := s.(*SQLStore); ok {
 			st.Close()
-			if _, ok, err := st.Newest("a.example.com", []string{"patch"}, worked...); ok || err == nil {
-				t.Errorf("a database that can't be read says %v, %v", ok, err)
+			if change, idle, err := st.LastChange("a.example.com", []string{"patch"}); change != nil || idle != nil || err == nil {
+				t.Errorf("a database that can't be read says %v, %v, %v", change, idle, err)
 			}
 		}
 	}
@@ -100,6 +138,10 @@ func TestLastChange(t *testing.T) {
 			"patch-2", "patch-1", ""},
 		{"blocked and had nothing to do since", &AgentConfig{Jobs: jobs}, map[string][]*upkeepv1.RunMsg{"patch-1": ran(10, "succeeded", ""), "patch-2": ran(20, "blocked", ""),
 			"patch-3": ran(30, "succeeded", "patch-2"), "patch-4": ran(40, "nothing to do", "")}, "patch-4", "patch-2", "patch-4"},
+		{"nothing to do while a reboot waits", &AgentConfig{Jobs: jobs}, map[string][]*upkeepv1.RunMsg{"patch-1": saying(10, "reboot pending", true),
+			"patch-2": saying(20, "reboot pending", false), "patch-3": saying(30, "reboot pending", false)}, "patch-3", "patch-1", "patch-3"},
+		{"failed once it had patched", &AgentConfig{Jobs: jobs}, map[string][]*upkeepv1.RunMsg{"patch-1": saying(10, "succeeded", true),
+			"patch-2": saying(20, "failed", true), "patch-3": saying(30, "nothing to do", false)}, "patch-3", "patch-2", "patch-3"},
 		{"no job needs the lease", &AgentConfig{Jobs: jobs[2:]}, map[string][]*upkeepv1.RunMsg{"patch-1": ran(10, "succeeded", "")}, "patch-1", "", ""},
 		{"the server doesn't know its jobs", nil, map[string][]*upkeepv1.RunMsg{"patch-1": ran(10, "succeeded", "")}, "patch-1", "", ""},
 	} {
@@ -144,8 +186,8 @@ func TestLastChange(t *testing.T) {
 	}
 }
 
-// A database of a server that didn't note it: which runs only unblocked their agent is in what they say first.
-func TestUnblocksNoted(t *testing.T) {
+// A database of a server that didn't note it: which runs changed the machine, and which only unblocked their agent, is in what they say.
+func TestChangesNoted(t *testing.T) {
 	path := filepath.Join(t.TempDir(), DBFile)
 	st, err := OpenStore(path)
 	if err != nil {
@@ -160,9 +202,18 @@ func TestUnblocksNoted(t *testing.T) {
 	add("a.example.com", "patch-1", append(ran(10, "", ""), event(11, "started, to unblock the agent, says a script", ""), event(12, "ended", "succeeded"))) // that isn't what it said first
 	add("a.example.com", "patch-2", ran(20, "succeeded", "patch-1"))
 	add("a.example.com", "patch-3", ran(30, "", "patch-1"))
-	add("b.example.com", "patch-1", ran(10, "succeeded", "patch-0")) // another agent's of that name
-	if _, err := st.db.Exec(`ALTER TABLE runs DROP COLUMN unblocks`); err != nil {
-		t.Fatal(err)
+	add("a.example.com", "web-1", ran(10, "reboot pending", ""))
+	add("a.example.com", "web-2", older(20, "reboot pending", stillNeeded))
+	add("a.example.com", "web-3", []*upkeepv1.RunMsg{event(5, "started", ""), event(6, stillNeeded, ""), event(7, "ended", "reboot pending")}) // that isn't its end
+	add("a.example.com", "db-1", ran(10, "blocked", ""))
+	add("a.example.com", "db-2", ran(20, "failed", ""))
+	add("a.example.com", "mail-1", []*upkeepv1.RunMsg{event(10, "started", "")}) // it goes on, and patches the machine
+	add("b.example.com", "patch-1", ran(10, "succeeded", "patch-0"))             // another agent's of that name
+	add("b.example.com", "web-1", older(10, "reboot pending", stillNeeded))
+	for _, column := range []string{"unblocks", "changed"} {
+		if _, err := st.db.Exec(`ALTER TABLE runs DROP COLUMN ` + column); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for _, want := range []string{"patch-1", "patch-1", "patch-4"} {
 		if err := st.Close(); err != nil {
@@ -178,12 +229,27 @@ func TestUnblocksNoted(t *testing.T) {
 				t.Fatal(err)
 			}
 			add("a.example.com", "patch-4", ran(25, "succeeded", ""))
+			if _, err := st.Add("a.example.com", "mail-1", 2, []*upkeepv1.RunMsg{event(31, "ended", "succeeded")}); err != nil {
+				t.Fatal(err)
+			}
+			add("a.example.com", "mail-2", saying(40, "succeeded", false)) // what an agent says stays, also after another start
+			if err := st.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if st, err = OpenStore(path); err != nil {
+				t.Fatal(err)
+			}
+			if got, idle, err := st.LastChange("a.example.com", []string{"mail"}); err != nil || got == nil || got.Run != "mail-1" || idle == nil || idle.Run != "mail-2" {
+				t.Errorf("mail's last change: %+v, then %+v, %v", got, idle, err)
+			}
 		}
-		if got, _, err := st.Newest("a.example.com", []string{"patch"}, worked...); err != nil || got.Run != want {
-			t.Errorf("the newest: %+v, %v, want %s", got, err, want)
+		for job, want := range map[string]string{"patch": want, "web": "web-1", "db": "db-1"} {
+			if got, _, err := st.LastChange("a.example.com", []string{job}); err != nil || got == nil || got.Run != want {
+				t.Errorf("the last change: %+v, %v, want %s", got, err, want)
+			}
 		}
 		if want == "patch-1" { // the older server is back for a while, and says nothing of it
-			if _, err := st.db.Exec(`UPDATE runs SET unblocks = NULL`); err != nil {
+			if _, err := st.db.Exec(`UPDATE runs SET unblocks = NULL, changed = NULL`); err != nil {
 				t.Fatal(err)
 			}
 		}

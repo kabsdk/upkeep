@@ -67,6 +67,25 @@ test("the last change of a machine stays while patches have nothing to do", asyn
     assert.match(await d.ends(idle[i]), /^nothing to do/);
   }
   assert.deepEqual(await of(), [patched, idle[1].run]);
+  // The machine has just booted, so another reboot is skipped. Until it comes, what had nothing to do ends as "reboot pending" too.
+  const up = await d.run("home01", "reboot");
+  assert.match(await d.ends(up), /^succeeded/);
+  const skipped = await d.run("home01", "reboot"), still = `a reboot is still needed: step reboot of ${skipped.run.replace("-", " #")} asked for it`;
+  assert.match(await d.ends(skipped), /^reboot pending .*; not rebooted: the machine has been up for /);
+  assert.deepEqual(await of(), [up.run, skipped.run]);
+  const r = await d.run("home01", "patch"), says = await d.ends(r);
+  assert.match(says, /^reboot pending after .*exit code 11 \(nothing to do\); a reboot is still needed/);
+  assert.ok(says.endsWith(`${still}, and the run ended before its reboot step`), says);
+  assert.deepEqual(await of(), [up.run, r.run]);
+  assert.equal((await d.agent("home01")).status, "reboot pending");
+  d.on(3 * HOUR);
+  const boots = await d.run("home01", "reboot");
+  assert.match(await d.ends(boots), /^succeeded/);
+  assert.deepEqual([(await d.agent("home01")).status, ...(await of())], ["online", boots.run, undefined]);
+  // A patch that needs no reboot itself does the one that waits, or says why not.
+  const e = demo();
+  for (let i = 0; i < 2; i++) await e.ends(await e.run("home01", "reboot"));
+  assert.match(await e.ends(await e.run("home01", "patch")), /^reboot pending after [^:]*: a reboot is still needed: step reboot of reboot #\d+ asked for it; not rebooted: the machine has been up for /);
 });
 
 test("the demo answers each GET as the server does", async () => {
@@ -523,7 +542,7 @@ test("a reboot too soon, a member that is silent after a boot, and the server's 
   d.on(MIN);
   r = await d.run("ldap02", "reboot");
   assert.match(await d.ends(r), /^reboot pending after \S+: a reboot is still needed: step reboot asked for it; not rebooted: the machine has been up for \d+m\S*, and reboot_limit\.min_uptime is 2h$/);
-  assert.equal((await d.agent("ldap02")).status, "online");
+  assert.equal((await d.agent("ldap02")).status, "reboot pending");
 
   d.press("boot");
   d.on(3 * HOUR);

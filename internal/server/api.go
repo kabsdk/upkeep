@@ -167,8 +167,8 @@ type AgentInfo struct {
 	// were deferred, the newest that didn't pass; or else its newest run that ended. An aborted run doesn't end a
 	// failure's place.
 	Last *RunInfo `json:"last,omitempty"`
-	// Of its jobs that need the lease (LeaseJobs), the newest run that succeeded, did but for the reboot, or blocked the agent; and the
-	// newest since that had nothing to do, if one had. Not one that was only to unblock the agent.
+	// Of its jobs that need the lease (LeaseJobs), the newest run that may have changed the machine, as its agent said; and the newest
+	// since that passed and changed nothing, if one did. Not one that was only to unblock the agent.
 	LastChange  *RunInfo `json:"last_change,omitempty"`
 	NothingToDo *RunInfo `json:"nothing_to_do,omitempty"`
 	// For one in a group, when it last ended the group's lease: until then it may have been down.
@@ -588,31 +588,11 @@ func (s *Server) apiMe(w http.ResponseWriter, _ *http.Request, who caller) {
 
 // stays are the results that stay an agent's last run until its job passes, so that a later run of another job doesn't
 // hide them (the spec's UI, Agents); passes are those that end that, as the scheduler counts them. Another, such as
-// aborted, does neither. worked are those of a job that may have changed the machine: one that blocked the agent did, or it would have failed.
+// aborted, does neither.
 var (
 	stays  = map[string]bool{"failed": true, "blocked": true, "deferred": true}
 	passes = []string{"succeeded", "nothing to do", "reboot pending"}
-	worked = []string{"succeeded", "reboot pending", "blocked"}
 )
-
-// changed fills in when a job last changed the agent's machine, and whether one had nothing to do since.
-func (s *Server) changed(info *AgentInfo) error {
-	newest := func(results []string) (*RunInfo, error) {
-		r, ok, err := s.store.Newest(info.Name, info.LeaseJobs, results...)
-		if !ok {
-			return nil, err
-		}
-		r.Job = jobOf(r.Run)
-		return &r, err
-	}
-	last, err := newest(append([]string{"blocked"}, passes...))
-	if last != nil && !slices.Contains(worked, last.Result) {
-		info.NothingToDo = last
-		last, err = newest(worked)
-	}
-	info.LastChange = last
-	return err
-}
 
 func (s *Server) apiAgents(w http.ResponseWriter, r *http.Request, _ caller) {
 	all := []AgentInfo{}
@@ -671,7 +651,12 @@ func (s *Server) apiAgents(w http.ResponseWriter, r *http.Request, _ caller) {
 			info.Last.Job = jobOf(info.Last.Run)
 		}
 		if err == nil && len(info.LeaseJobs) > 0 {
-			err = s.changed(&info)
+			info.LastChange, info.NothingToDo, err = s.store.LastChange(a, info.LeaseJobs)
+			for _, r := range []*RunInfo{info.LastChange, info.NothingToDo} {
+				if r != nil {
+					r.Job = jobOf(r.Run)
+				}
+			}
 		}
 		if err == nil && info.Group != "" {
 			info.LastOut, err = s.store.LastOut(a)

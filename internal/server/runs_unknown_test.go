@@ -18,8 +18,8 @@ func (unreadable) LastRuns(string, ...string) ([]RunInfo, error) { return nil, e
 // halfReadable is a store that only fails to find an agent's last change.
 type halfReadable struct{ Store }
 
-func (halfReadable) Newest(string, []string, ...string) (RunInfo, bool, error) {
-	return RunInfo{}, false, errors.New("the disk")
+func (halfReadable) LastChange(string, []string) (*RunInfo, *RunInfo, error) {
+	return nil, nil, errors.New("the disk")
 }
 
 // An agent whose runs the server can't read isn't shown as one that is well and never ran anything.

@@ -150,6 +150,9 @@ message RunEvent {
   // another run: the one that unblocked the agent, or that gave the lease back. For the page only: the lease itself is
   // between the members.
   string lease = 8;
+  // With result, whether the run may have changed the machine. One with the result reboot pending may have had nothing to do, and one
+  // that failed after the lease may have. An older agent doesn't say it, nor one that can't tell.
+  optional bool changed = 9;
 }
 
 // A value that a step reported, such as updates.pending and 12. before is one from before the first step that needs the

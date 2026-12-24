@@ -36,7 +36,7 @@ function page(fetch) {
     fetch, getComputedStyle: () => ({ paddingLeft: "0", paddingRight: "0" }), console, AbortController, Intl, URLSearchParams, TextEncoder, Error, localStorage: none, sessionStorage: none, scrollTo() {},
     AbortSignal: { timeout: (ms) => { limits.push(ms); const c = new AbortController(); setImmediate(() => c.abort(new DOMException("late", "TimeoutError"))); return c.signal; }, any: (L) => AbortSignal.any(L) } });
   const src = fs.readFileSync(__dirname + "/../../internal/server/page/page.js", "utf8").replace(/\nstart\(\);\s*$/, "\n");
-  vm.runInContext(src + "\nglobalThis.P = { SHAPES, stepperH, saidIn, palNumber, PAL, config, some, whenNext, DO, matching, words, wholeHint, FACTS, nowCard, pastH, runDraw, pastScale, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, lastH, COLS, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
+  vm.runInContext(src + "\nglobalThis.P = { SHAPES, saidOf, stepperH, saidIn, palNumber, PAL, config, some, whenNext, DO, matching, words, wholeHint, FACTS, nowCard, pastH, runDraw, pastScale, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, lastH, COLS, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
   return { ...ctx.P, ids, limits };
 }
 const a = { name: "a.example.com", status: "online", connected: true }, t = 1.7e12;
@@ -489,10 +489,12 @@ test("the last change is the machine's, or a run of any job that didn't pass, an
   for (const [more, says, value, to] of [
     [{}, "Succeeded patch, 2 days ago", "succeeded-patch", ["patch-4"]],
     [{ nothing_to_do: idle, last: idle }, "Succeeded patch, 2 days ago | patch had nothing to do, 3h ago", "succeeded-patch", ["patch-4", "patch-5"]],
-    [{ last_change: run("patch", 4, "reboot pending", 48 * H) }, "Succeeded patch, reboot pending, 2 days ago", "succeeded-patch", ["patch-4"]],
-    [{ last: run("find-updates", 9, "failed", 72 * H), nothing_to_do: idle }, "Failed find-updates, 3 days ago", "failed-find-updates", ["find-updates-9"]],
-    [{ last: run("find-updates", 9, "aborted", 2 * H) }, "Aborted find-updates, 2h ago", "aborted-find-updates", ["find-updates-9"]],
-    [{ last_change: run("patch", 4, "blocked", 48 * H) }, "Unblocked patch, 2 days ago", "unblocked-patch", ["patch-4"]],
+    [{ last_change: run("patch", 4, "reboot pending", 48 * H) }, "Succeeded patch, 2 days ago", "succeeded-patch", ["patch-4"]], // the machine may have booted since
+    [{ last: run("find-updates", 9, "failed", 72 * H), nothing_to_do: idle }, "Failed find-updates, 3 days ago | patch changed it, 2 days ago", "failed-find-updates", ["find-updates-9", "patch-4"]],
+    [{ last: run("find-updates", 9, "aborted", 2 * H) }, "Succeeded patch, 2 days ago", "succeeded-patch", ["patch-4"]],
+    [{ last: run("patch", 9, "failed", 2 * H), last_change: run("patch", 9, "failed", 2 * H) }, "Failed patch, 2h ago", "failed-patch", ["patch-9"]], // after its steps with the lease
+    [{ last: run("find-updates", 9, "deferred", 2 * H), last_change: undefined }, "Deferred find-updates, 2h ago", "deferred-find-updates", ["find-updates-9"]],
+    [{ last_change: run("patch", 4, "blocked", 48 * H) }, "Blocked patch, 2 days ago, unblocked since", "unblocked-patch", ["patch-4"]],
     [{ last: run("patch", 4, "blocked", 48 * H), last_change: run("patch", 4, "blocked", 48 * H) }, "Blocked patch, 2 days ago", "blocked-patch", ["patch-4"]],
     [{ last_change: undefined }, "never", "never", []],
     [{ last_change: undefined, nothing_to_do: idle }, "never | patch had nothing to do, 3h ago", "never", ["patch-5"]],
@@ -508,10 +510,12 @@ test("the last change is the machine's, or a run of any job that didn't pass, an
   }
   const none = (more) => P.lastH({ ...base, last_change: undefined, ...more })[0].attrs.title;
   assert.match(none({}), /^None of the jobs in its config has changed/);
-  assert.match(none({ lease_jobs: undefined }), /^None of its jobs needs the lease/);
+  assert.match(none({ lease_jobs: undefined }), /^No step of its jobs has lease: true/);
   assert.ok(!none({ version: undefined }));
   const order = (more) => col.value({ ...base, ...more })[2], gone = { last_change: undefined };
   assert.ok(order({ ...gone, version: undefined }) < order({}) && order({}) < order(gone), "in the menu, what isn't known is before what is well, and never is last");
   const by = (more) => col.by({ ...base, ...more });
-  assert.ok(by({}) < by({ last: run("find-updates", 9, "failed", 72 * H) }) && by({}) < by({ last_change: undefined }), "the newest change first, and those without one last");
+  assert.ok(by({}) < by({ last_change: run("patch", 3, "succeeded", 72 * H), last: run("find-updates", 9, "failed", H) }) && by({}) < by({ last_change: undefined }), "the newest change first, whatever failed since, and those without one last");
+  assert.equal(P.saidOf(col, "unblocked-os-patch"), "Blocked os-patch, unblocked since");
+  assert.equal(P.saidOf(col, "failed-os-patch"), "Failed os-patch");
 });

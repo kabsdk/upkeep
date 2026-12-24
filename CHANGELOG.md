@@ -64,8 +64,8 @@ Between the first step and the last, nothing alerts about a machine that is bloc
   ended so, and `?number=55` the runs with that number. `/activity` and `/runs` have at most 50 and 150 of one agent's runs in 24 hours now, where they had at most that in all, and
   say in `left_out` how many more there are. `/agents/A/runs/R` gives one run, with the runs of its job before and after it.
 - **The list of agents says when each machine was last changed,** where it had its last run, whatever that did. A run with nothing to do stands below that, and a run of any job that failed,
-  was blocked or was deferred is there instead until that job passes. The API has `last_change`, `nothing_to_do` and `lease_jobs`. An address that filters by a job that
-  doesn't change the machine, such as `ended=succeeded-find-updates`, finds nothing now.
+  was blocked or was deferred above it until that job passes. The API has `last_change`, `nothing_to_do` and `lease_jobs`. An address of 0.1.0 that filters by a job that
+  doesn't change the machine, such as `last=passed-find-updates`, finds nothing now, and `last=passed-patch` finds only the runs that changed something.
 - ***Run now* says on how many of a schedule's agents it can run at most,** and why not on the others: paused, quarantined, not connected, blocked, without the job, or in a group
   that gives no lease now.
 - **The guide has a chapter *Getting started*:** from three machines to a server, an agent and a first run, one command after the other, each with what it prints and a check

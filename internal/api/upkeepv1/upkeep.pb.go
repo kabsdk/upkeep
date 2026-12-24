@@ -1056,7 +1056,10 @@ type RunEvent struct {
 	// "taken" when the run has got the group's lease, and "over" when the machine doesn't have it any more, which may be in
 	// another run: the one that unblocked the agent, or that gave the lease back. For the page only: the lease itself is
 	// between the members.
-	Lease         string `protobuf:"bytes,8,opt,name=lease,proto3" json:"lease,omitempty"`
+	Lease string `protobuf:"bytes,8,opt,name=lease,proto3" json:"lease,omitempty"`
+	// With result, whether the run may have changed the machine. One with the result reboot pending may have had nothing to do, and one
+	// that failed after the lease may have. An older agent doesn't say it, nor one that can't tell.
+	Changed       *bool `protobuf:"varint,9,opt,name=changed,proto3,oneof" json:"changed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1145,6 +1148,13 @@ func (x *RunEvent) GetLease() string {
 		return x.Lease
 	}
 	return ""
+}
+
+func (x *RunEvent) GetChanged() bool {
+	if x != nil && x.Changed != nil {
+		return *x.Changed
+	}
+	return false
 }
 
 // A value that a step reported, such as updates.pending and 12. before is one from before the first step that needs the
@@ -1866,7 +1876,7 @@ const file_upkeep_v1_upkeep_proto_rawDesc = "" +
 	"at_unix_ms\x18\x01 \x01(\x03R\batUnixMs\x12+\n" +
 	"\x05event\x18\x02 \x01(\v2\x13.upkeep.v1.RunEventH\x00R\x05event\x12+\n" +
 	"\x04line\x18\x03 \x01(\v2\x15.upkeep.v1.OutputLineH\x00R\x04lineB\x05\n" +
-	"\x03msg\"\xc5\x01\n" +
+	"\x03msg\"\xf0\x01\n" +
 	"\bRunEvent\x12\x12\n" +
 	"\x04step\x18\x01 \x01(\tR\x04step\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x12\x10\n" +
@@ -1875,7 +1885,10 @@ const file_upkeep_v1_upkeep_proto_rawDesc = "" +
 	"\x02by\x18\x05 \x01(\tR\x02by\x12\x1a\n" +
 	"\bunblocks\x18\x06 \x01(\tR\bunblocks\x12%\n" +
 	"\x05facts\x18\a \x03(\v2\x0f.upkeep.v1.FactR\x05facts\x12\x14\n" +
-	"\x05lease\x18\b \x01(\tR\x05lease\"F\n" +
+	"\x05lease\x18\b \x01(\tR\x05lease\x12\x1d\n" +
+	"\achanged\x18\t \x01(\bH\x00R\achanged\x88\x01\x01B\n" +
+	"\n" +
+	"\b_changed\"F\n" +
 	"\x04Fact\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value\x12\x16\n" +
@@ -2016,6 +2029,7 @@ func file_upkeep_v1_upkeep_proto_init() {
 		(*RunMsg_Event)(nil),
 		(*RunMsg_Line)(nil),
 	}
+	file_upkeep_v1_upkeep_proto_msgTypes[11].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

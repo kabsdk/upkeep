@@ -650,8 +650,11 @@ func (r *Run) unblocked() bool {
 // halfway says whether the next command is in the middle of a try that has to be finished.
 func (r *Run) halfway() bool { return r.Running && r.Next > 0 && r.finishes() }
 
-func (r *Run) isUndo() bool {
-	return slices.ContainsFunc(r.Plan.Steps, func(s Step) bool { return s.Undo != 0 && s.Undo == r.Step })
+func (r *Run) isUndo() bool { return r.Plan.undoes(r.Step) }
+
+// undoes says whether a step puts back what another did.
+func (p Plan) undoes(step int) bool {
+	return slices.ContainsFunc(p.Steps, func(s Step) bool { return s.Undo != 0 && s.Undo == step })
 }
 
 func (r *Run) tryFailed(why string, now time.Time) {
@@ -827,6 +830,27 @@ func (r *Run) reason() string {
 		return r.Why + "; " + r.Needs
 	}
 	return r.Why + r.Needs
+}
+
+// changed says whether the run may have changed the machine: it got past its point of no return, and there ran more than what puts
+// back what a step before did, and the closing check. So one that had nothing to do didn't, nor one that only skipped its reboot. A
+// blocked one may have at any step with the lease.
+func (r *Run) changed() bool {
+	from := r.Plan.NoReturn
+	switch {
+	case r.Early == NothingToDo || r.Early == Deferred:
+		return false
+	case r.Result == Blocked:
+		from = r.Plan.LeaseFrom
+	case from < 0:
+		return false
+	}
+	for i := from; i < r.Plan.LeaseTo; i++ {
+		if i != r.Plan.Closing && r.Steps[i].Commands > 0 && !r.Plan.undoes(i) {
+			return true
+		}
+	}
+	return false
 }
 
 // abort ends the run early, because a person asked for it. stop says that the running command is to be stopped: without

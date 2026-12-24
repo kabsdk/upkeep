@@ -1189,7 +1189,7 @@ test("the server's page leads to the agents of each version, and a column says w
   assert.equal(await pg.locator("#x-b tr").count(), 24);
   const tips = await pg.locator("thead button").evaluateAll((L) => L.map((b) => b.title));
   assert.deepEqual(tips.slice(0, 3), ["Sort", "Sort and filter", "Sort and filter"]);
-  assert.match(tips[3], /^Sort and filter\. This is the last run that changed the machine\./);
+  assert.match(tips[3], /^Sort by when the machine was last changed, and filter\./);
   assert.match(tips[4], /^Sort and filter\. This is the next job that can take the machine down/);
   await pg.done();
 });
@@ -1425,12 +1425,12 @@ test("the list of agents says when each machine was last changed", async () => {
   await pg.click("text=/Fix backup01/");
   await go(pg, "#/agents?sort=-ended");
   const repaired = pg.locator("#x-b tr", { hasText: "backup01" });
-  for (let i = 0; i < 60 && !/Unblocked/.test(await repaired.innerText()); i++) await pg.clock.runFor(2000);
-  assert.match((await repaired.locator("td[data-l=Changed]").innerText()).replace(/\s+/g, " "), /^Unblocked patch, 7 days ago/); // that run changed it, and not the unblock
+  for (let i = 0; i < 60 && !/unblocked since/.test(await repaired.innerText()); i++) await pg.clock.runFor(2000);
+  assert.match((await repaired.locator("td[data-l=Changed]").innerText()).replace(/\s+/g, " "), /^Blocked patch, 7 days ago, unblocked since/); // that run changed it, and not the unblock
   // On one line; and in a narrower column, an age isn't cut in two.
   const lines = (sel) => pg.evaluate((sel) => Math.max(...[...document.querySelectorAll("#x-b td[data-l=Changed] " + sel)].map((x) => new Set([...x.getClientRects()].map((r) => Math.round(r.top))).size)), sel);
-  const high = await pg.locator("#x-b td[data-l=Changed] a").evaluateAll((L) => Math.max(...L.filter((a) => /patch, 7 days ago/.test(a.innerText)).map((a) => { const r = document.createRange(); r.selectNodeContents(a); return r.getBoundingClientRect().height; })));
-  assert.ok(high < 30, `"Succeeded patch, 7 days ago" is ${high} px high`);
+  const high = await pg.locator("#x-b td[data-l=Changed] a").evaluateAll((L) => Math.max(...L.filter((a) => /^\s*Succeeded patch, \d+ days ago\s*$/.test(a.innerText)).map((a) => { const r = document.createRange(); r.selectNodeContents(a); return r.getBoundingClientRect().height; })));
+  assert.ok(high > 10 && high < 30, `"Succeeded patch, 7 days ago" is ${high} px high`);
   await pg.setViewportSize({ width: 1222, height: 900 });
   await pg.evaluate(() => { document.querySelector("#th-ended").style.width = "19%"; });
   assert.equal(await lines(".tk"), 1, "an age on two lines");

@@ -344,15 +344,17 @@ const unknownOf = (a) => !!(a.state_unknown || a.runs_unknown);
 const offline = (a) => ["lost", "down", "quarantined"].includes(a.status);
 const unmet = (a) => !!a.last && (res(a.last.result)[0] === "bad" || a.last.result === "deferred");
 const needs = (a) => ["bad", "warn"].includes(status(a)[0]) || unmet(a) || unknownOf(a);
-// The last run that changed the machine, or that of any job which didn't pass and hasn't since.
-const changeOf = (a) => (a.last && res(a.last.result)[0] !== "ok" ? a.last : a.last_change);
+// The last run that changed the machine, or before it that of any job which didn't pass and hasn't since.
+const changeOf = (a) => (unmet(a) ? a.last : a.last_change);
 const noChange = (a) => (a.runs_unknown || !a.version ? "unknown" : a.lease_jobs ? "never" : "none"); // only its config says which jobs would
-// One that blocked the agent is its last change only once a later run of the job has passed: the unblock, before any other.
-const asChange = (a, r) => (r === a.last_change && r.result === "blocked" ? ["ok", "Unblocked"] : res(r.result));
+// One that blocked the agent is its last change only once a later run of the job has passed: the unblock, before any other. A reboot that
+// waits is in the status, for as long as it does.
+const asChange = (a, r) => (r === a.last_change && r.result === "blocked" ? ["idle", "Blocked", "unblocked since"] : res(r.result).slice(0, 2));
 function lastH(a) {
-  const r = changeOf(a), idle = r === a.last_change && a.nothing_to_do, [c, word, more] = r ? asChange(a, r) : [], none = noChange(a);
-  return [r ? h("a", { href: runHref(a.name, r.run) }, S(c, word, r.job, ", ", more ? more + ", " : "", agoH(r.ended))) : h("small", { title: { none: "None of its jobs needs the lease, so none changes the machine", never: "None of the jobs in its config has changed the machine, as far as the server knows" }[none] }, none),
-    idle ? h("div", {}, h("small", {}, h("a", { href: runHref(a.name, idle.run) }, idle.job, " had nothing to do, ", agoH(idle.ended)))) : null];
+  const r = changeOf(a), change = a.last_change, [c, word, since] = r ? asChange(a, r) : [], none = noChange(a);
+  const below = change && change.run !== r.run ? [change, " changed it, "] : [a.nothing_to_do, " had nothing to do, "];
+  return [r ? h("a", { href: runHref(a.name, r.run) }, S(c, word, r.job, ", ", agoH(r.ended), since ? ", " + since : "")) : h("small", { title: { none: "No step of its jobs has lease: true, so Upkeep doesn't know which of them changes the machine", never: "None of the jobs in its config has changed the machine, as far as the server knows" }[none] }, none),
+    below[0] ? h("div", {}, h("small", {}, h("a", { href: runHref(a.name, below[0].run) }, below[0].job, below[1], agoH(below[0].ended)))) : null];
 }
 
 // The next time that the schedules start a job of the agent that needs the lease, or one job.
@@ -530,9 +532,9 @@ const COLS = [
   { k: "group", title: "Group", by: (a) => a.group || "~", sort: ["A to Z", "Z to A"], value: (a) => (a.group ? [a.group, a.group, a.group] : ["single", "single", "~"]) },
   { k: "status", title: "Status", by: (a) => Math.min(RANK[status(a)[0]], unknownOf(a) ? 1 : unmet(a) ? 1.5 : 9), sort: ["Worst first", "Best first"],
     value: (a) => { const [c, w] = status(a), l = a.status === "running" ? "Running " + a.running.job : a.status === "certificate expires" ? "Certificate expires" : w; return [slug(l), l, RANK[c], c]; } },
-  { k: "ended", title: "Last change", tip: "Sort and filter. This is the last run that changed the machine. A job that can't, such as a search for updates, is here only while its last run didn't pass.",
-    by: (a) => (changeOf(a) ? -changeOf(a).ended : Infinity), sort: ["Newest first", "Oldest first"],
-    value: (a) => { const r = changeOf(a), none = noChange(a); if (!r) return [none, none, none === "unknown" ? 1 : 9]; const [c, w] = asChange(a, r), l = `${w} ${r.job}`; return [slug(l), l, { bad: 0, warn: 1, ok: 3 }[c] ?? 2, c]; } },
+  { k: "ended", title: "Last change", tip: "Sort by when the machine was last changed, and filter. A run that didn't pass, of any job, stands above that until the job passes.",
+    by: (a) => (a.last_change ? -a.last_change.ended : Infinity), sort: ["Newest first", "Oldest first"],
+    value: (a) => { const r = changeOf(a), none = noChange(a); if (!r) return [none, none, none === "unknown" ? 1 : 9]; const [c, w, since] = asChange(a, r), l = `${w} ${r.job}`; return since ? [`unblocked-${r.job}`, `${l}, ${since}`, 2, c] : [slug(l), l, { bad: 0, warn: 1, ok: 3 }[c] ?? 2, c]; } },
   { k: "next", title: "Next change", tip: "Sort and filter. This is the next job that can take the machine down: one that can't, such as a search for updates, isn't here.", sort: ["Soonest first", "Latest first"],
     by: (a) => { const n = nextOf(a); return a.status === "blocked" || !n ? Infinity : n.waits ? 0 : n.at || Infinity; },
     value: (a) => {
@@ -549,7 +551,7 @@ const compare = (x, y) => (x < y ? -1 : x > y ? 1 : 0);
 // The filter of this column in an address of 0.1.0, ?last=failed-patch, in the words of today.
 const endedOf = (last) => last.split(",").flatMap((k) => (k.startsWith("passed-") ? "succeeded" + k.slice(6) : k.startsWith("failed-") ? [k, "blocked" + k.slice(6)] : k)).join(",");
 // What a value in the address says when no agent has it now.
-const saidOf = (c, k) => { const [, w] = (["ended", "status"].includes(c.k) ? Object.values(RESULT) : []).find(([, w]) => k.startsWith(slug(w) + "-")) || []; return w ? `${w} ${k.slice(slug(w).length + 1)}` : k.replace(/-/g, /^\d{4}-/.test(k) ? "-" : " "); };
+const saidOf = (c, k) => { if (c.k === "ended" && k.startsWith("unblocked-")) return `Blocked ${k.slice(10)}, unblocked since`; const [, w] = (["ended", "status"].includes(c.k) ? Object.values(RESULT) : []).find(([, w]) => k.startsWith(slug(w) + "-")) || []; return w ? `${w} ${k.slice(slug(w).length + 1)}` : k.replace(/-/g, /^\d{4}-/.test(k) ? "-" : " "); };
 const ticked = (q, k) => (q.get(k) || "").split(",").filter((x) => /^[a-z0-9-]+$/.test(x));
 // The address of a list with its filters; q is what was typed.
 const listHref = (q, path = "agents") => { const s = [...q].filter(([, v]) => v).map(([k, v]) => `${k}=${enc(v).replace(/%2C/g, ",")}`).join("&"); return `#/${path}` + (s ? "?" + s : ""); };

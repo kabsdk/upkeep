@@ -146,6 +146,9 @@ func (s *simulation) run(t *testing.T, r *Run) {
 		}
 		r.begun = r.Running
 		at := "wait"
+		if a.reboot && !r.Running { // the reboot limit said no
+			continue
+		}
 		if a.reboot {
 			s.trace = append(s.trace, "reboot")
 			s.now = s.now.Add(time.Minute)
@@ -369,6 +372,69 @@ func TestRun(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Whether a run may have changed the machine, which its result alone doesn't say.
+func TestChanged(t *testing.T) {
+	type exits = map[string][]int
+	for _, tc := range []struct {
+		name  string
+		job   string
+		exits exits
+		limit bool // the reboot limit says no
+		waits bool // a reboot that an earlier run asked for hasn't happened
+		want  Result
+		is    bool
+	}{
+		{"it patched", "patch", nil, false, false, Succeeded, true},
+		{"it patched, and its reboot waits", "patch", exits{"patch": {10}}, true, false, RebootPending, true},
+		{"it had nothing to do", "patch", exits{"patch": {11}}, false, false, NothingToDo, false},
+		{"it had nothing to do, and an earlier reboot waits", "patch", exits{"patch": {11}}, false, true, RebootPending, false},
+		{"not now, once the patch looked", "patch", exits{"patch": {12}}, false, false, Deferred, false},
+		{"its closing check fails", "patch", exits{"post-check": {1, 1, 1, 1, 1}}, false, false, Blocked, true},
+		{"nothing to do, and its closing check fails", "patch", exits{"patch": {11}, "post-check": {1, 1, 1, 1, 1}}, false, false, Blocked, false},
+		{"a check before the lease fails", "patch", exits{"pre-check": {1}}, false, false, Failed, false},
+		{"a step after the lease fails", "quiet", exits{"report": {1}}, false, false, Failed, true},
+		{"it rebooted", "reboot", nil, false, false, Succeeded, true},
+		{"it skipped its reboot", "reboot", nil, true, false, RebootPending, false},
+		{"it skipped its reboot, and patched", "first", exits{"pre-check": {10}}, true, false, RebootPending, true},
+		{"it moved the primary and put it back", "move", nil, false, false, Succeeded, false},
+		{"it couldn't put the primary back", "move", exits{"back": {1, 1, 1, 1}}, false, false, Blocked, true},
+		{"drained, and the patch says not now", "k3s", exits{"patch": {12}}, false, false, Deferred, false},
+		{"the drain failed, and the uncordon too", "k3s", exits{"drain": {1, 1, 1, 1, 1, 1, 1, 1}, "uncordon": {1, 1, 1, 1}}, false, false, Blocked, true},
+		{"drained, and the reboot skipped", "drained", nil, true, false, RebootPending, false},
+		{"it never needs the lease", "backup", nil, false, false, Succeeded, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := testRun(testConfig(t, rebootFirst, `  drained:
+    steps:
+      - {name: drain, lease: true, undo: uncordon, run: [/drain]}
+      - {name: reboot, lease: true, reboot: always}
+      - {name: uncordon, lease: true, run: [/uncordon]}
+      - {name: post-check, lease: true, run: [/post-check], retry: {every: 30s, for: 1m}}
+`), tc.job)
+			if tc.limit {
+				r.limit = func(time.Time) string { return "not yet" }
+			}
+			if tc.waits {
+				r.Pending = &PendingReboot{Run: runner.RunID{Job: "patch", Number: 1}, Step: "patch"}
+			}
+			s := &simulation{exits: tc.exits, now: start}
+			if s.exits == nil {
+				s.exits = exits{}
+			}
+			s.run(t, r)
+			e := r.verdict(s.now, nil)
+			if r.Result != tc.want || e.Changed == nil || *e.Changed != tc.is {
+				t.Errorf("%s: %s, %v; want %s, %v (%s)", r.Result, r.reason(), *e.Changed, tc.want, tc.is, strings.Join(s.trace, " "))
+			}
+		})
+	}
+	r := newUnblock(runner.RunID{Job: "patch", Number: 16}, runner.RunID{Job: "patch", Number: 15}, testConfig(t).Jobs["patch"], "root", "a boot", start)
+	(&simulation{exits: exits{}, now: start}).run(t, r)
+	if e := r.verdict(start, nil); r.Result != Succeeded || *e.Changed {
+		t.Errorf("an unblock changed the machine: %+v", e)
 	}
 }
 
