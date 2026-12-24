@@ -61,10 +61,10 @@ func TestGuideKeepsItsAddresses(t *testing.T) {
 		t.Fatal(err)
 	}
 	ids := strings.Fields(`
-		agent agent-status api audit-log backup browser-certificate certificates check-config config contract early facts
-		failures groups how install introduction jobs journal kept machine meanwhile metrics need older one-at-a-time packages
-		page parts reboots reference remote-limit replace-ca restore results retire running safe schedules second-factor
-		security server server-agent server-config server-crl server-revoked server-zone setup sign-in stable states status steps token top
+		agent agent-status api audit-log backup browser-certificate certificates check-config commands config contract early facts
+		failures groups how install introduction jobs journal kept machine machine-broken-into meanwhile metrics need older one-at-a-time packages
+		page parts reboots reference remote-limit replace-ca restore restored results retire running safe schedules second-factor
+		security server server-agent server-broken-into server-config server-crl server-zone setup sign-in stable states status steps token top
 		units upgrades upkeepctl using waysin what who wont words`)
 	for _, id := range ids {
 		if !strings.Contains(string(guide), ` id="`+id+`"`) {
