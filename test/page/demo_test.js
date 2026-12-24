@@ -160,17 +160,24 @@ test("the demo says what a run would do now, and what is coming up, as the serve
 
   const { schedules: was, revision } = await d.get("/schedules"), base = was.find((sc) => sc.name === "worker"), sc = (name, more) => ({ ...base, name, targets: ["group:db"], days: undefined, window: undefined, at: "02:00", wait: undefined, ...more });
   const [status, said] = await d.does("/schedules", { revision, reason: "a try", schedules: [...was.filter((x) => ["find-updates", "storage", "apps"].includes(x.name)),
-    sc("one", { targets: [long("db01")] }), sc("two", { targets: [long("db02")] }), sc("short", { targets: ["group:cluster", long("ceph01")], window: "02:00-02:10", at: undefined }), sc("both")] }, "PUT");
+    sc("one", { targets: [long("db01")] }), sc("two", { targets: [long("db02")] }), sc("look", { job: "find-updates", targets: [long("db02")], at: "02:01" }), sc("short", { targets: ["group:cluster", long("ceph01")], window: "02:00-02:10", at: undefined }), sc("both")] }, "PUT");
   assert.equal(status, 200, JSON.stringify(said));
   const { starts } = await d.get("/schedules/coming"), day = starts.filter((s) => s.at < d.now() + 24 * HOUR), by = (name) => day.find((s) => s.schedule === name);
   assert.deepEqual(starts.map((s) => s.at), starts.map((s) => s.at).sort((a, b) => a - b));
   assert.deepEqual(by("two").overlaps.map((o) => [o.schedule, o.at === by("two").at, o.agents, o.groups]), [["one", true, undefined, ["db"]]]);
   assert.deepEqual(by("both").overlaps.map((o) => [o.schedule, o.agents, o.groups]), [["one", [long("db01")], ["db"]], ["two", [long("db02")], ["db"]]]);
+  assert.deepEqual(by("look").overlaps.map((o) => [o.schedule, o.agents, o.groups]), [["two", [long("db02")], undefined], ["both", [long("db02")], undefined]]); // it needs no lease, so nothing of one
   assert.deepEqual([by("short").late, by("short").most > 10 * MIN, by("one").late, by("one").most], [true, true, undefined, undefined]);
   assert.ok(starts.filter((s) => s.schedule === "storage").every((s) => s.off === "paused" && !s.overlaps));
   // One that goes on now, and more than a start says.
+  assert.deepEqual([(await now("both")).off, (await now("storage")).off, (await now("both")).days, (await now("short")).window], [undefined, "paused", undefined, "02:00-02:10"]);
   await d.asks("/schedules/both/run");
   d.on(2 * SEC);
+  const first = await now("one"), other = await now("two"), [holds] = [await d.agent("db01"), await d.agent("db02")].filter((a) => a.running);
+  assert.deepEqual([first.agents[0], other.agents[0]].map((t) => t.why).sort(), ["busy", holds.lease?.held ? "member" : undefined].sort());
+  for (let i = 0; i < 60 && !(await d.agent(holds.name.split(".")[0])).lease?.held; i++) d.on(SEC);
+  const { run } = (await d.agent(holds.name.split(".")[0])).running, waits = [...(await now("one")).agents, ...(await now("two")).agents].find((t) => t.agent !== holds.name);
+  assert.deepEqual([waits.turn, waits.why, waits.text], ["no lease", "member", `no lease while ${holds.name} has it for ${run.replace(/-(?=[\d.]+$)/, " #")}`]);
   const { schedules, revision: now2 } = await d.get("/schedules"), soon = new Date(d.now() + 2 * MIN).toISOString().slice(11, 16);
   assert.equal((await d.does("/schedules", { revision: now2, reason: "a try", schedules: [...schedules, ...[1, 2, 3, 4, 5, 6, 7].map((n) => sc("n" + n, { targets: was.find((x) => x.name === "find-updates").targets, at: soon }))] }, "PUT"))[0], 200);
   const n7 = (await d.get("/schedules/coming")).starts.find((s) => s.schedule === "n7");
