@@ -408,13 +408,13 @@ func TestShortlyAwayBetweenParts(t *testing.T) {
 	for i, st := range bothStores(t) {
 		pp := newPeople(t, "a.example.com")
 		pp.srv.UseStore(st)
-		for _, e := range []Entry{{At: 1000, Text: "disconnected"}, {At: 6000, Text: "reconnected after 5s", Away: 5000}} {
+		for _, e := range []Entry{{At: 1e12, Text: "disconnected"}, {At: 1e12 + 5000, Text: "reconnected after 5s", Away: 5000}} {
 			e.Kind, e.Agent = actConnection, "a.example.com"
 			if err := st.SaveEntry(e); err != nil {
 				t.Fatal(err)
 			}
 		}
-		for before, want := range map[string]int{"9000": 1, "3000": 0} {
+		for before, want := range map[string]int{"1000000009000": 1, "1000000003000": 0} {
 			if a := ask[ActivityAnswer](t, pp, "/activity", url.Values{"before": {before}}); len(a.Entries) != want {
 				t.Errorf("store %d, before %s: %v", i, before, a.Entries)
 			}
@@ -654,12 +654,13 @@ func TestOlder(t *testing.T) {
 }
 
 func TestPlace(t *testing.T) {
-	for _, p := range []place{{at: 5, of: inEntries, id: 7}, {at: 5, of: inRuns, agent: "a.example.com", run: "patch-5.1"}, {at: 5, of: inChanges, id: 1}} {
+	for _, p := range []place{{at: 5e12, of: inEntries, id: 7}, {at: 5, of: inRuns, agent: "a.example.com", run: "patch-5.1"}, {at: 5e12, of: inChanges, id: 1}} {
 		if got, err := parsePlace(p.String()); err != nil || got != p {
 			t.Errorf("%v: %+v, %v", p, got, err)
 		}
 	}
-	for _, bad := range []string{"", "x", "-5", "5.", "5.3.1", "5.1.a", "5.1.a/b", "5.1.a/patch-0", "5.0.x", "99999999999999999999"} {
+	for _, bad := range []string{"", "x", "-5", "5.", "5000000000000.3.1", "5.1.a", "5.1.a/b", "5.1.a/patch-0", "5000000000000.0.x", "99999999999999999999",
+		"17.02.2026", "1.2.2026", "1.1.2026", "2026.2.17", "20261217", "1797465600"} {
 		if p, err := parsePlace(bad); err == nil {
 			t.Errorf("%q is taken as %+v", bad, p)
 		}

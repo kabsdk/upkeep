@@ -39,8 +39,13 @@ func (p place) String() string {
 	return fmt.Sprintf("%d.%d.%d", p.at, p.of, p.id)
 }
 
-// latestTime is far beyond any time that means something, and far from where one can't count on.
-const latestTime = 1e15
+// The times that parsePlace takes. latestTime is far beyond any that means something, and far from where one can't count on. One
+// before earliestTime, in 2001, is a mistake, such as seconds, 20261217 or 17.2.2026. Only a run may have it, as that goes by its
+// machine's clock.
+const (
+	latestTime   = 1e15
+	earliestTime = 1e12
+)
 
 // parsePlace reads what String wrote, or a time in Unix milliseconds, which stands for what was before that.
 func parsePlace(text string) (place, error) {
@@ -48,7 +53,7 @@ func parsePlace(text string) (place, error) {
 	at, rest, exact := strings.Cut(text, ".")
 	p := place{of: -1, id: math.MaxInt64}
 	var err error
-	if p.at, err = strconv.ParseInt(at, 10, 64); err != nil || p.at < 0 || p.at > latestTime || p.at == 0 && !exact {
+	if p.at, err = strconv.ParseInt(at, 10, 64); err != nil || p.at < 0 || p.at > latestTime || p.at < earliestTime && !strings.HasPrefix(rest, strconv.Itoa(inRuns)+".") {
 		return p, bad
 	}
 	if !exact {

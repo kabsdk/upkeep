@@ -22,6 +22,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -115,6 +116,12 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		"schedules": 0, "schedules get": 0, "schedules put": 1, "schedules check": 1, "schedules changes": 0, "schedule runs": 1, "schedule run": 1,
 		"schedule stop": 2, "schedule stop-waiting": 2, "schedule pause": 1, "schedule resume": 1, "agent pause": 1, "agent resume": 1, "agent quarantine": 1}
 	n, ok := want[cmd]
+	empty := "" // a flag that asks for a part of a list, and that a script gave an empty variable: it would get the latest of all
+	fs.Visit(func(f *flag.Flag) {
+		if f.Value.String() == "" && slices.Contains([]string{"job", "result", "before"}, f.Name) {
+			empty = f.Name
+		}
+	})
 	switch {
 	case args[0] == "help" || args[0] == "-h" || args[0] == "--help":
 		fmt.Fprint(stdout, usage)
@@ -127,6 +134,9 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 2
 	case *end && cmd != "agent quarantine", *anyway && cmd != "schedule resume":
 		fmt.Fprintf(stderr, "upkeepctl %s: --end is for agent quarantine, and --anyway for schedule resume\n", cmd)
+		return 2
+	case empty != "":
+		fmt.Fprintf(stderr, "upkeepctl %s: --%s is given, and empty\n", cmd, empty)
 		return 2
 	case *job+*result != "" && cmd != "runs", *before != "" && cmd != "runs" && cmd != "schedule runs" && cmd != "schedules changes":
 		fmt.Fprintf(stderr, "upkeepctl %s: --job and --result are for runs, and --before for runs, schedule runs and schedules changes\n", cmd)
@@ -580,6 +590,10 @@ func since(ms int64) string {
 	return " since " + stamp(ms)
 }
 
+// placeText is what the last part of a list says as more: a time in Unix milliseconds, and what stood there. 17.2.2026 isn't one: only
+// a run, which goes by its machine's clock, may have such an early time.
+var placeText = regexp.MustCompile(`^([0-9]{1,16}\.1\.[^ /]+/[^ /]+|[0-9]{13,16}\.[02]\.[0-9]+)$`)
+
 // checkBefore checks what --before says: a run's number for a schedule's runs, else a day or what the last part of the list said.
 func checkBefore(cmd string, which url.Values) error {
 	before := which.Get("before")
@@ -591,7 +605,7 @@ func checkBefore(cmd string, which url.Values) error {
 		which.Set("before", n)
 		return nil
 	}
-	if _, err := time.Parse(time.DateOnly, before); err != nil && !strings.Contains(before, ".") {
+	if _, err := time.Parse(time.DateOnly, before); err != nil && !placeText.MatchString(before) {
 		return errors.New("--before is a day such as 2026-12-17, or what the last part of the list said")
 	}
 	return nil
@@ -609,9 +623,20 @@ var errOlder = errors.New("the Upkeep server is older than this upkeepctl and ca
 
 // isBefore says whether a time, or a schedule's run, is one that --before asked for. Beside a place in a list others have the same time.
 func isBefore(n int64, which url.Values) bool {
+	if !which.Has("before") {
+		return true
+	}
 	text, _, place := strings.Cut(which.Get("before"), ".")
 	before, err := strconv.ParseInt(text, 10, 64)
-	return err != nil || n < before || place && n == before
+	return err == nil && (n < before || place && n == before)
+}
+
+// ended says whether a run's result, or none while it goes on, is one that --result asked for. With unknown the server gives each that it
+// doesn't know itself: which one that may be isn't known here, but none of those that servers have always had.
+func ended(result string, which url.Values) bool {
+	asked := strings.Split(which.Get("result"), ",")
+	return !which.Has("result") || slices.Contains(asked, result) ||
+		slices.Contains(asked, "unknown") && !slices.Contains([]string{"", "succeeded", "nothing to do", "reboot pending", "failed", "blocked", "deferred", "aborted"}, result)
 }
 
 // goesOn says how to get the next part of a list, beside what was asked for, on stderr: what reads the list needn't skip it.
@@ -627,9 +652,8 @@ func (c *client) runs(agent string, which url.Values, stdout, stderr io.Writer) 
 	if err := c.get("/api/v1/agents/"+url.PathEscape(agent)+"/runs?"+which.Encode(), &r); err != nil {
 		return err
 	}
-	results := strings.Split(which.Get("result"), ",")
 	for _, x := range r.Runs {
-		if !isBefore(x.Started, which) || which.Has("result") && !slices.Contains(results, x.Result) && !slices.Contains(results, "unknown") {
+		if !isBefore(x.Started, which) || !ended(x.Result, which) {
 			return errOlder
 		}
 	}

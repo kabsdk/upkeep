@@ -679,6 +679,71 @@ test("a group's page has its past runs whatever else its members do, and says si
   await pg.waitForFunction(() => /^None since /.test(document.querySelector("#x-rd").innerText));
   await pg.done();
 });
+test("a group's lists count only what they show, and end with since when they have all", async () => {
+  const pg = await open("#/groups/worker"), look = async (mode) => {
+    await pg.evaluate((m) => { globalThis.mode = m; return look(cur); }, mode);
+    while (await pg.locator("#x-more button").count()) await pg.click("#x-more button");
+    return [await pg.innerText("#x-more"), await pg.locator("#x-kn").evaluate((e) => (e.hidden ? "" : e.textContent)), await pg.locator("#x-kl tr").count()];
+  };
+  await pg.evaluate((M) => {
+    const all = fetch, DAY = 864e5;
+    // 50 nights of a job, that needed the lease in one of 25.
+    const nights = (agent, job) => Array.from({ length: 50 }, (_, i) => {
+      const started = Date.now() - (i + 1) * DAY, took = i % 25 ? {} : { lease_taken: started + 1e4, lease_over: started + 5e4 };
+      return { agent, run: `${job}-${900 - i}`, job, started, ended: started + 6e4, result: i % 25 ? "nothing to do" : "succeeded", text: "x", by: "ann", ...took };
+    });
+    fetch = async (path, o) => {
+      const r = await all(path, o), agent = /agents\/([^/]+)\/runs\?each=/.exec(path)?.[1], schedule = /schedules\/([^/]+)\/runs$/.exec(path)?.[1];
+      if (!globalThis.mode || !(agent || schedule)) return r;
+      const got = await r.json();
+      if (mode === "often" && schedule === "find-updates") got.more = "2"; // it needs no lease, and isn't here
+      if (mode !== "often" && schedule) got.runs = [];
+      if (mode === "few" && agent) got.runs = nights(agent, "patch");
+      if (mode === "renamed" && agent) got.runs = agent === "wrk01" + M ? nights(agent, "update-os") : [];
+      return new Response(JSON.stringify(got));
+    };
+  }, M);
+  const whole = await look(""), since = await pg.evaluate("at(Date.now() - 50 * 864e5)");
+  assert.equal(whole[0], "That is the end of the list");
+  assert.deepEqual(await look("often"), whole);
+  const members = await pg.evaluate(`D.groups.find((g) => g.name === "worker").members.length`);
+  assert.deepEqual(await look("few"), [`Complete since ${since}. What is older and not here is on the pages of its members and schedules.`, `Complete since ${since}.`, members * 4]);
+  assert.deepEqual((await look("renamed")).slice(1), [`Complete since ${since}.`, 4], "of a job that no config has now");
+  await pg.done();
+});
+test("what a person asked for goes on when they leave the page", async () => {
+  const pg = await open("#/schedules/apps/edit");
+  await pg.evaluate(() => { // the server takes its time, once
+    const all = fetch;
+    globalThis.slow = null;
+    fetch = async (path, o) => {
+      if (globalThis.wait && path.endsWith("/schedules")) { wait = false; await new Promise((go) => (slow = go)); o?.signal?.throwIfAborted(); }
+      return all(path, o);
+    };
+  });
+  await pg.click('[data-act="sremove"]');
+  await pg.fill("#m-reason", "not needed");
+  await pg.evaluate("wait = true");
+  await pg.click("#m-ok");
+  await pg.waitForFunction("slow");
+  await pg.keyboard.press("Escape");
+  await pg.evaluate(`location.hash = "#/agents"`);
+  await pg.locator("h1", { hasText: "Agents" }).waitFor();
+  await pg.evaluate("slow()");
+  await pg.waitForFunction(() => /Deleted/.test(document.querySelector("#toast").textContent));
+  assert.equal(await pg.evaluate(`api("/schedules").then((x) => x.schedules.some((s) => s.name === "apps"))`), false);
+  // And the search, which stays open over the page.
+  await pg.evaluate(() => { const all = fetch; globalThis.go = null; fetch = async (path, o) => { if (path === "/api/v1/runs") { await new Promise((x) => (go = x)); o.signal.throwIfAborted(); } return all(path, o); }; });
+  await pg.keyboard.press("/");
+  await pg.waitForFunction("go");
+  await pg.evaluate(`location.hash = "#/groups"`);
+  await pg.locator("h1", { hasText: "Groups" }).waitFor();
+  await pg.evaluate("go()");
+  await pg.fill("#pal-q", "patch");
+  await pg.clock.runFor(2000);
+  assert.doesNotMatch(await pg.innerText("#pal-n"), /weren't searched/);
+  await pg.done();
+});
 test("the search finds a run by its number, however old it is", async () => {
   const pg = await open("#/agents");
   assert.equal(await pg.evaluate(`api("/runs").then(({ runs }) => runs.some((r) => r.run === "find-updates-15"))`), false);

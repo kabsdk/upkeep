@@ -454,13 +454,20 @@ func TestOlder(t *testing.T) {
 		{"runs --before 77.1.a.example.com/patch-3 a.example.com", "/api/v1/agents/a.example.com/runs?before=77.1.a.example.com%2Fpatch-3", 0},
 		{"schedule runs lb --before #55", "/api/v1/schedules/lb/runs?before=55", 0},
 		{"schedules changes --before 2026-12-17", "/api/v1/schedules/changes?before=" + there, 0},
-		{"schedules changes --before 77.2.5", "/api/v1/schedules/changes?before=77.2.5", 0},
+		{"schedules changes --before 1797465600000.2.5", "/api/v1/schedules/changes?before=1797465600000.2.5", 0},
 		{"schedule runs lb", "/api/v1/schedules/lb/runs?", 0},
 		{"schedules changes", "/api/v1/schedules/changes?", 0},
 		{"runs a.example.com --before 55", "", 2},
 		{"runs a.example.com --before #55", "", 2},
 		{"runs a.example.com --before 2026-1-1", "", 2},
 		{"schedules changes --before 55", "", 2},
+		{"schedules changes --before 17.02.2026", "", 2},
+		{"schedules changes --before 1.2.2026", "", 2},
+		{"runs a.example.com --before 1.1.2026", "", 2},
+		{"runs a.example.com --before last.week", "", 2},
+		{"runs a.example.com --before=", "", 2},
+		{"runs a.example.com --job=", "", 2},
+		{"runs a.example.com --result=", "", 2},
 		{"schedule runs lb --before 2026-12-17", "", 2},
 		{"schedule runs lb --before 0", "", 2},
 		{"schedule runs lb --result failed", "", 2},
@@ -483,7 +490,7 @@ func TestOlder(t *testing.T) {
 	runs = `{"run":"patch-3","n":3,"started":1797465600000,"result":"succeeded"}`
 	changes = `{"revision":3,"at":1797465600000}`
 	for args, ok := range map[string]bool{
-		"runs a.example.com --result failed": false, "runs a.example.com --result failed,succeeded": true, "runs a.example.com --result failed,unknown": true,
+		"runs a.example.com --result failed": false, "runs a.example.com --result failed,succeeded": true, "runs a.example.com --result failed,unknown": false, "runs a.example.com --result unknown,succeeded": true,
 		"runs a.example.com --before 2026-01-01": false, "runs a.example.com --before 1797465600000.1.a.example.com/patch-4": true, "runs a.example.com": true,
 		"schedule runs lb --before 3": false, "schedule runs lb --before 4": true, "schedules changes --before 2026-01-01": false, "schedules changes --before 1797465600000.2.4": true,
 	} {

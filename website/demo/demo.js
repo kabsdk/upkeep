@@ -1255,7 +1255,7 @@ const orderOf = ([a, of, ...x], [b, to, ...y]) => b - a || of - to || (of === 1 
 const RESULTS = ["succeeded", "nothing to do", "reboot pending", "failed", "blocked", "lost", "deferred", "aborted", "refused", "incomplete", "stopped", "unknown"];
 function placeOf(text) {
   const [, at, of, id] = /^(\d{1,18})(?:\.([012])\.(.+))?$/.exec(text) || [];
-  if (!at || at > 1e15 || (!of && !(at > 0)) || (of && (of === "1" ? !/^[^/]*\/.+$/.test(id) : !(/^\d+$/.test(id) && id > 0)))) throw no(400, "before is what an earlier answer said as more, or a time in Unix milliseconds");
+  if (!at || at > 1e15 || (of !== "1" && at < 1e12) || (of && (of === "1" ? !/^[^/]*\/.+$/.test(id) : !(/^\d+$/.test(id) && id > 0)))) throw no(400, "before is what an earlier answer said as more, or a time in Unix milliseconds");
   return !of ? [at - 1, -1] : [+at, +of, ...(of === "1" ? id.split("/") : [+id])];
 }
 // part is what comes after ?before= of things [place, what the answer has of it, whose], at most limit, and of one agent at most ofOne in 24 hours.

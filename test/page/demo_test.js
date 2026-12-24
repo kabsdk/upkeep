@@ -168,7 +168,7 @@ test("the demo's lists go on to the end, as the server's do", async () => {
   const bad = [...own.values()].filter((r) => ["failed", "blocked", "lost"].includes(r.result));
   assert.deepEqual([...(await walk("/runs?result=failed,blocked,lost", (x) => x.runs, run)).seen.keys()].sort(), bad.map(run).sort());
   assert.deepEqual([...(await walk("/runs?number=5", (x) => x.runs, run)).seen.keys()].sort(), [...own.keys()].filter((k) => /-5(\.\d+)?$/.test(k)).sort());
-  for (const p of ["/runs?before=x", "/activity?before=5.1.x", "/activity?result=good", "/runs?number=x", "/schedules/apps/runs?before=x", `/agents/${long("app01")}/runs?each=2&number=5`, `/agents/${long("app01")}/runs?number=x`, "/activity?before=9223372036854775807", "/activity?before=0", "/activity?before=0.0.0"]) assert.equal((await d.ask(p)).status, 400, p);
+  for (const p of ["/runs?before=x", "/activity?before=5.1.x", "/activity?result=good", "/runs?number=x", "/schedules/apps/runs?before=x", `/agents/${long("app01")}/runs?each=2&number=5`, `/agents/${long("app01")}/runs?number=x`, "/activity?before=9223372036854775807", "/activity?before=0", "/activity?before=0.0.0", "/activity?before=17.02.2026", "/runs?before=1797465600"]) assert.equal((await d.ask(p)).status, 400, p);
 });
 
 test("the demo answers everything that the page asks for", async () => {
