@@ -938,11 +938,15 @@ func (s *Server) apiOneRun(w http.ResponseWriter, r *http.Request, _ caller) {
 			}
 		}
 	}
+	in := s.sched.turnOf(a, name)
+	if in == 0 && err == nil {
+		in, err = s.store.TurnOf(a, name)
+	}
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "the run can't be read: "+err.Error())
 		return
 	}
-	reply(w, http.StatusOK, RunAnswer{is[0], beside[0], beside[1]})
+	reply(w, http.StatusOK, RunAnswer{is[0], beside[0], beside[1], in})
 }
 
 // apiAllRuns gives the runs of every agent, to find one: without their steps, which one agent's runs have.

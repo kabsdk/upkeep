@@ -37,6 +37,8 @@ CREATE TABLE IF NOT EXISTS runs (
 	unblocks INTEGER, -- once it has ended, whether it was only to unblock the agent; an older server leaves it and the next out
 	changed  INTEGER, -- and whether it may have changed the machine: see hasChanged
 	config   TEXT,    -- the hash of the agent's config when it began, or NULL if the agent didn't say it
+	turn_of  INTEGER, -- the number of the schedule's run that it was in, once that has ended
+	under    INTEGER, -- 1 if it passed there, and the feed has that one's entry
 	PRIMARY KEY (agent, run)
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS msgs (
@@ -137,6 +139,12 @@ func (st *SQLStore) init() error {
 	}
 	if err := changesNoted(st.db); err != nil {
 		return fmt.Errorf("which runs changed their machine can't be noted: %w", err)
+	}
+	if err := turnsNoted(st.db); err != nil {
+		return fmt.Errorf("the runs of each schedule's runs can't be noted: %w", err)
+	}
+	if err := droppedNoted(st.db); err != nil {
+		return fmt.Errorf("what an older server dropped of the activity can't be noted: %w", err)
 	}
 	if err := configsNoted(st.db); err != nil {
 		return fmt.Errorf("the runs' configs can't be noted: %w", err)

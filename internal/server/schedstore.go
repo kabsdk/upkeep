@@ -229,11 +229,53 @@ func (st *SQLStore) saveRun(s *schedState, r *SchedRun) error {
 		return err
 	}
 	if r.Ended != 0 {
+		for _, t := range r.Agents {
+			if _, err := tx.Exec(`UPDATE runs SET turn_of = ? WHERE agent = ? AND run = ?`, r.N, t.Agent, t.Run); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.Exec(`DELETE FROM schedule_runs WHERE schedule = ? AND n <= ? AND ended != 0`, r.Schedule, r.N-keptRuns); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
+}
+
+// runsUnder puts the runs that passed in a schedule's run under its entry in the feed.
+const runsUnder = `UPDATE runs SET under = 1 FROM (SELECT json_extract(a.value, '$.agent') AS agent, json_extract(a.value, '$.run') AS run
+	FROM activity AS e JOIN schedule_runs AS s ON s.schedule = json_extract(e.entry, '$.schedule') AND s.n = json_extract(e.entry, '$.n'), json_each(s.run, '$.agents') AS a
+	WHERE e.agent = '' AND e.kind = '` + actRun + `' AND json_extract(a.value, '$.state') IN ('succeeded', 'nothing to do', 'reboot pending')`
+
+// turnsNoted gives the runs of an older server's database their place in the schedules' runs.
+func turnsNoted(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var there bool
+	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('runs') WHERE name = 'turn_of')`).Scan(&there); err != nil {
+		return err
+	}
+	if !there {
+		for _, q := range []string{`ALTER TABLE runs ADD COLUMN turn_of INTEGER`, `ALTER TABLE runs ADD COLUMN under INTEGER`,
+			`UPDATE runs SET turn_of = t.n FROM (SELECT json_extract(a.value, '$.agent') AS agent, json_extract(a.value, '$.run') AS run, s.n
+				FROM schedule_runs AS s, json_each(s.run, '$.agents') AS a WHERE s.ended != 0) AS t WHERE runs.agent = t.agent AND runs.run = t.run`,
+			runsUnder + `) AS t WHERE runs.agent = t.agent AND runs.run = t.run`} {
+			if _, err := tx.Exec(q); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS runs_apart ON runs (` + runEnd + ` DESC, agent, run) WHERE under IS NULL`); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (st *SQLStore) TurnOf(agent, run string) (n int64, err error) {
+	err = st.look.QueryRow(`SELECT coalesce((SELECT turn_of FROM runs WHERE agent = ? AND run = ?), 0)`, agent, run).Scan(&n)
+	return n, err
 }
 
 // SchedRuns are a schedule's runs before one of them, or all if before is 0, the latest first, at most limit.

@@ -331,7 +331,7 @@ func (s *Server) forget(ctx context.Context) {
 				n += len(some)
 			}
 			if len(old) < oldAtOnce {
-				return s.store.ForgetVersions(before)
+				return errors.Join(s.store.ForgetVersions(before), s.store.ForgetEntries(before))
 			}
 		}
 	}()
@@ -370,6 +370,10 @@ func (m *memoryStore) Born(agent, run string, at, now int64, sure, may bool) (ol
 		delete(m.asked, k)
 		m.ranWith[[2]string{agent, old}] = m.ranWith[k]
 		delete(m.ranWith, k)
+		m.turns[[2]string{agent, old}] = m.turns[k]
+		delete(m.turns, k)
+		m.under[[2]string{agent, old}] = m.under[k]
+		delete(m.under, k)
 		m.when[[2]string{agent, old}] = was
 	}
 	if was != at || len(msgs) == 0 {

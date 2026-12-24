@@ -89,7 +89,7 @@ func TestPauseSkipAndRunAt(t *testing.T) {
 		{"schedules", once + `,"once_off":"blocked"`, 0, "", "doesn't make the run on Sun 2000-01-02 00:00 that bob asked for, as it was blocked after that\n"},
 		{"schedules", once + `,"once_off":"frozen"`, 0, "", "doesn't make the run on Sun 2000-01-02 00:00 that bob asked for, as that day was frozen after that\n"},
 		{"schedules", next + `,"frozen":{"from":"1999-12-31","to":"1999-12-31","reason":"x"}`, 0, "", "next Sat 2000-01-01 03:00, after a freeze\n"},
-		{"schedules", next + `,"missed":{"start":946767600000,"why":"its run #4 still went on","by":"bob"}`, 0, "", "didn't make the run on Sun 2000-01-02 00:00 that bob had asked for: its run #4 still went on; next"},
+		{"schedules", next + `,"missed":{"start":946767600000,"why":"schedule nightly #4 still went on","by":"bob"}`, 0, "", "didn't make the run on Sun 2000-01-02 00:00 that bob had asked for: schedule nightly #4 still went on; next"},
 		{"schedules", next + `,"missed":{"start":946767600000,"why":"it is blocked"}`, 0, "", "didn't start at Sun 2000-01-02 00:00: it is blocked; next"},
 		{"schedules", next + `,"paused":{"at":1,"by":"ann","reason":"a release"}`, 0, "", "paused by ann: a release\n"},
 	} {

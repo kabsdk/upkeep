@@ -125,10 +125,14 @@ type Store interface {
 	SaveEntry(e Entry) error
 	// Entries are the entries of a query, the latest first.
 	Entries(ctx context.Context, q EntryQuery) ([]Entry, error)
+	// TurnOf is the number of the schedule's run that an agent's run was in, once that has ended, or 0.
+	TurnOf(agent, run string) (int64, error)
 	// LastEntry is the one that was kept last, whatever the clock said then, or an empty one.
 	LastEntry() (Entry, error)
-	// EntriesFrom is since when the store has all entries of each of these kinds that it may have dropped the oldest of.
-	EntriesFrom(kinds ...string) (map[string]int64, error)
+	// Dropped says of which of these kinds the store has dropped entries, as they were too many: of one agent, or of any if it is empty.
+	Dropped(agent string, kinds []string) ([]Dropped, error)
+	// ForgetEntries deletes the entries from before a time.
+	ForgetEntries(before int64) error
 }
 
 // Numbered is one of a run's messages, and its number in the run.
@@ -172,6 +176,7 @@ type RunInfo struct {
 	n uint64 // how many messages of it the store has, as Run gives it
 	// For the store in memory: it was only to unblock the agent, and it may have changed the machine.
 	unblocks, changed bool
+	under             bool // it passed in a schedule's run which has ended
 }
 
 // UseStore makes the server keep the runs' messages in st, which it does in memory if this isn't called before Serve.
@@ -587,6 +592,8 @@ type memoryStore struct {
 	people   map[string]string       // whose each name is
 	versions map[[2]string]string    // each agent's configs, by their hashes
 	ranWith  map[[2]string]string    // the hash of each run's config
+	turns    map[[2]string]int64     // the schedule's run that each was in, once that has ended
+	under    map[[2]string]bool      // those that passed there
 	memorySchedules
 }
 
@@ -594,7 +601,37 @@ type memoryStore struct {
 func NewMemoryStore() Store {
 	return &memoryStore{runs: map[[2]string][]*upkeepv1.RunMsg{}, when: map[[2]string]int64{},
 		seen: map[[2]string]int64{}, asked: map[[2]string][]askedAt{}, people: map[string]string{}, versions: map[[2]string]string{},
-		ranWith: map[[2]string]string{}}
+		ranWith: map[[2]string]string{}, turns: map[[2]string]int64{}, under: map[[2]string]bool{}}
+}
+
+func (m *memoryStore) SaveRun(r *SchedRun) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, t := range r.Agents {
+		if k := [2]string{t.Agent, t.Run}; r.Ended != 0 && len(m.runs[k]) > 0 {
+			m.turns[k] = r.N
+		}
+	}
+	return m.memorySchedules.SaveRun(r)
+}
+
+func (m *memoryStore) SaveEntry(e Entry) error {
+	if e.Kind == actRun {
+		if r, _ := m.SchedRun(e.Schedule, e.N); r != nil {
+			m.mu.Lock()
+			for _, t := range r.Agents {
+				m.under[[2]string{t.Agent, t.Run}] = passed(t.State)
+			}
+			m.mu.Unlock()
+		}
+	}
+	return m.memorySchedules.SaveEntry(e)
+}
+
+func (m *memoryStore) TurnOf(agent, run string) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.turns[[2]string{agent, run}], nil
 }
 
 func (m *memoryStore) Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg, config string) (uint64, error) {

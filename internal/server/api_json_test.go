@@ -127,7 +127,7 @@ func TestAPIJSON(t *testing.T) {
 		"made by": "go test ./internal/server -run TestAPIJSON -update",
 		"answers": gets,
 		"roles":   may,
-		"limits": map[string]int{"runsLimit": runsLimit, "allRunsLimit": allRunsLimit, "feedLimit": feedLimit, "feedOfOne": feedOfOne, "keptEntries": keptEntries,
+		"limits": map[string]int{"runsLimit": runsLimit, "allRunsLimit": allRunsLimit, "feedLimit": feedLimit, "feedOfOne": feedOfOne, "keptOfAgent": keptOfAgent,
 			"schedRuns": schedRuns, "changesLimit": changesLimit, "foundLimit": foundLimit, "foundOfOne": foundOfOne, "factRunsLimit": factRunsLimit},
 	}); err != nil {
 		t.Fatal(err)

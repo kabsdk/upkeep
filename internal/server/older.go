@@ -102,6 +102,7 @@ type RunQuery struct {
 	ByEnd      bool     // by when they ended, or began if they go on, and not all by when they began
 	After      place    // those that stand after it
 	Newer      bool     // those before it instead, the nearest first
+	Apart      bool     // none that passed in a schedule's run which has ended
 	Limit      int
 }
 
@@ -165,6 +166,9 @@ func (q RunQuery) where() (at, where string, args []any) {
 	if q.Number != "" {
 		and(`substr(run, length(rtrim(run, '0123456789.')) + 1) || '.' LIKE ?`, q.Number+".%")
 	}
+	if q.Apart {
+		and(`under IS NULL`)
+	}
 	return at, where, args
 }
 
@@ -172,7 +176,8 @@ func (q RunQuery) has(r RunInfo) bool {
 	number := strings.TrimPrefix(r.Run, jobOf(r.Run)+"-") + "."
 	from := order(q.After.in(inRuns), q.placeOf(r))
 	return (from < 0 && !q.Newer || from > 0 && q.Newer) && (q.Agent == "" || r.Agent == q.Agent) && (q.Job == "" || jobOf(r.Run) == q.Job) &&
-		(len(q.Results) == 0 || isResult(q.Results, r.Result)) && (q.Number == "" || strings.HasPrefix(number, q.Number+"."))
+		(len(q.Results) == 0 || isResult(q.Results, r.Result)) && (q.Number == "" || strings.HasPrefix(number, q.Number+".")) &&
+		(!q.Apart || !r.under)
 }
 
 func (st *SQLStore) Runs(ctx context.Context, q RunQuery) ([]RunInfo, error) {
@@ -206,6 +211,7 @@ func (m *memoryStore) Runs(_ context.Context, q RunQuery) ([]RunInfo, error) {
 			continue
 		}
 		r := info(k[1], msgs)
+		r.under = m.under[k]
 		if r.Agent = k[0]; q.has(r) {
 			all = append(all, r)
 		}
