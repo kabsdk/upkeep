@@ -773,7 +773,11 @@ PAGES.run = {
     $("o-wrap").addEventListener("change", (e) => { log.classList.toggle("wrap", e.target.checked); pref("wrap", e.target.checked ? "1" : "0"); });
     $("o-q").addEventListener("input", runFind);
     $("o-q").addEventListener("keydown", (e) => { if (e.key === "Enter") runHit(e.shiftKey ? -1 : 1); });
-    log.addEventListener("scroll", () => { RV.bottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 40; if (RV.bottom) $("o-jump").hidden = true; });
+    log.addEventListener("scroll", () => {
+      if (RV !== d) return; // the page has been left
+      d.bottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 40;
+      if (d.bottom) $("o-jump").hidden = true;
+    });
     RV.bottom = true;
     if (d.find) $("o-q").value = d.find;
     follow(p);

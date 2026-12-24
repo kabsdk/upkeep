@@ -173,7 +173,7 @@ func TestGaugesOfAStep(t *testing.T) {
 		began := time.Now()
 		time.Sleep(2500 * time.Millisecond) // under patch
 		want := m.read(id).Plan.Steps[1].Timeout
-		if s := m.Gauges().Step; s == nil || *s != (StepGauge{Job: "patch", Step: "patch", Since: began.Add(2 * time.Second), Limit: want}) {
+		if s := m.Gauges().Step; s == nil || s.Job != "patch" || s.Step != "patch" || !s.Since.Equal(began.Add(2*time.Second)) || s.Limit != want {
 			t.Errorf("under patch: %+v, want a limit of %s", s, want)
 		}
 		m.Wait()

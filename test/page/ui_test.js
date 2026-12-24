@@ -1,0 +1,273 @@
+// The page in a browser, on the UI demo, ten seconds after 02:00 there, when it stands still and agents run: make ui-test.
+"use strict";
+const { chromium } = require("playwright-core"), assert = require("assert"), fs = require("fs"), http = require("http"), path = require("path");
+const { test, before, after } = require("node:test"), { answers } = require("./api.json");
+const site = path.join(__dirname, "../../website"), M = ".infra.example.com", ZONE = "America/Argentina/Buenos_Aires";
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2" };
+
+let browser, at;
+const server = http.createServer((q, r) => {
+  const file = path.join(site, new URL(q.url, "http://x").pathname.replace(/^\/upkeep/, "").replace(/\/$/, "/index.html"));
+  fs.readFile(file, (e, data) => r.writeHead(e ? 404 : 200, { "Content-Type": TYPES[path.extname(file)] || "text/plain" }).end(data));
+});
+before(async () => {
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  at = `http://127.0.0.1:${server.address().port}/upkeep/demo/`;
+  browser = await chromium.launch();
+});
+after(async () => { server.close(); await browser?.close(); }); // or it waits for ever when there is no browser
+
+// In the page, before its scripts: each field that they read of an answer and that no answer of the server's has, by api.json, is
+// put into the list unknown. Such a one is undefined, and most of the page takes that for "there is none". moved is the
+// address that the page was last sent to.
+function watch(answers) {
+  const unknown = (globalThis.unknown = []), parse = JSON.parse, forms = Object.keys(answers).map((form) => [form, new RegExp(`^${form.replace(/\{\w+\}/g, "[^/]+")}$`)]);
+  const watched = (shape, v, at) => {
+    if (typeof shape === "string" || v === null || typeof v !== "object") return v;
+    for (const k of Object.keys(v)) v[k] = watched(Array.isArray(shape) ? shape[0] : shape["*"] ?? shape[k] ?? shape[k + "?"] ?? "", v[k], Array.isArray(shape) ? at + "[]" : `${at}.${k}`);
+    return Array.isArray(shape) || "*" in shape ? v : new Proxy(v, { get(o, k) {
+      if (typeof k === "string" && !(k in o) && !(k in shape) && !(k + "?" in shape) && !["then", "toJSON"].includes(k)) unknown.push(`${at}.${k}`);
+      return o[k];
+    } });
+  };
+  let real;
+  Object.defineProperty(globalThis, "fetch", { get: () => real, set(demo) {
+    real = async (path, more) => {
+      if (!path.startsWith("/api/v1/")) console.error("it asks for " + path); // the demo takes the place of fetch, so it is no request
+      const r = await demo(path, more), asked = (more.method ? more.method + " " : "") + path.replace("/api/v1", "").split("?")[0], [form] = forms.find(([, x]) => x.test(asked)) || [];
+      if (r.ok && form && !form.endsWith("/messages")) r.json = async () => watched(answers[form], parse(await r.text()), form);
+      return r;
+    };
+  } });
+  globalThis.moved = "";
+  addEventListener("hashchange", () => { globalThis.moved = location.hash; }); // before the page's own, which begins to load in the same moment
+  const messages = "/agents/{agent}/runs/{run}/messages"; // these come a line each
+  JSON.parse = (...a) => { const v = parse(...a); return v?.n && "text" in v ? watched(answers[messages], v, messages) : v; };
+}
+
+// amiss says what is wrong with what the page shows now, also in what is folded up: that it can't show it, a link in a link,
+// or a value that isn't one.
+const amiss = () => {
+  const old = document.querySelector("#stale:not([hidden])"), out = old ? [`${old.textContent}: ${old.title}`] : [], none = /undefined|NaN|\[object|Invalid Date/;
+  if (cur.failed && !["#/agents/nobody", "#/nothing"].includes(location.hash)) out.push(document.querySelector("main").innerText);
+  for (const a of document.querySelectorAll("a a")) out.push("a link in a link: " + a.textContent);
+  for (const x of document.querySelectorAll("body, body *")) {
+    for (const n of x.childNodes) if (n.nodeType === Node.TEXT_NODE && none.test(n.data)) out.push(n.data);
+    for (const n of x.attributes) if (none.test(n.value)) out.push(`${n.name}="${n.value}"`);
+  }
+  return out.map((x) => `${location.hash}: ${x}`);
+};
+
+// open gives a new browser's page, on an address of the demo. done fails if anything went wrong meanwhile. The time of day is
+// one at which it is tomorrow already in Tokyo.
+async function open(hash, { width = 1280, zone, clock = "UTC", days = 0 } = {}) {
+  const c = await browser.newContext({ timezoneId: clock, viewport: { width, height: 900 }, locale: "en-GB" }), pg = await c.newPage(), wrong = [];
+  pg.setDefaultTimeout(10_000);
+  pg.on("console", (m) => ["error", "warning"].includes(m.type()) && wrong.push(m.text()));
+  pg.on("pageerror", (e) => wrong.push(String(e)));
+  c.on("request", (r) => r.url().startsWith(at) || r.url().startsWith("data:") || wrong.push("it asks for " + r.url()));
+  Object.assign(pg, { wrong, done: async () => {
+    wrong.push(...(await pg.evaluate(amiss)));
+    const unknown = await pg.evaluate("[...new Set(unknown)]");
+    await c.close();
+    assert.deepEqual([...new Set(wrong)], []);
+    assert.deepEqual(unknown, [], "the page reads fields that test/page/api.json doesn't have");
+  } });
+  await pg.clock.install({ time: Date.UTC(2026, 11, 23 + days, 19) });
+  await pg.clock.pauseAt(Date.UTC(2026, 11, 23 + days, 20));
+  await pg.addInitScript(watch, answers);
+  await pg.goto(at + (zone ? "?zone=" + zone : "") + hash);
+  await shown(pg);
+  if (wrong.length) throw new Error(wrong.join("\n"));
+  assert.equal(await pg.evaluate("D.zone"), zone || "UTC");
+  await pg.clock.runFor(1000);
+  return pg;
+}
+
+// shown waits until the page shows an address, another than from if that is given, and notes what is wrong with it.
+async function shown(pg, from) {
+  await pg.waitForFunction((from) => (!from || (moved === location.hash && moved !== from)) && (cur.ready || cur.failed), from)
+    .catch(async (e) => { throw new Error([...pg.wrong, `It is at ${await pg.evaluate("location.hash")}. ${e.message}`].join("\n")); });
+  await pg.clock.runFor(200); // for the output of a run that goes on
+  pg.wrong.push(...(await pg.evaluate(amiss)));
+}
+// go opens another address in the same page.
+async function go(pg, hash) {
+  const from = await pg.evaluate("location.hash");
+  if (from === hash) return;
+  await pg.evaluate((to) => { location.hash = to; }, hash);
+  await shown(pg, from);
+}
+// click clicks something that leads to another address, and gives that.
+async function click(pg, what) {
+  const from = await pg.evaluate("location.hash");
+  await (typeof what === "string" ? pg.locator(what).first() : what).click();
+  await shown(pg, from);
+  return pg.evaluate("location.hash");
+}
+
+// ---------- every kind of page ----------
+
+const app = "#/agents/app01" + M, back = "#/agents/backup01" + M, media = "#/agents/media01" + M, wrk = "#/agents/wrk01" + M;
+const KINDS = ["#/agents", back, media, wrk + "?tab=connection", media + "?tab=config", app + "/jobs/patch", media + "/jobs/patch?view=facts&run=11", media + "/runs/patch-11", media + "/runs/patch-11?view=facts",
+  app + "/runs/patch-12", back + "/runs/patch-10", "#/groups", "#/groups/worker", "#/groups/cluster", "#/schedules", "#/schedules/apps", "#/schedules/storage", "#/schedules/apps/runs/11", "#/schedules/apps/runs/12", "#/schedules/worker/runs/12?group=worker",
+  "#/new-schedule", "#/schedules/apps/edit", "#/activity", "#/activity?kind=person", "#/server", "#/agents/nobody", "#/nothing"];
+
+// tooWide says what is wider than the window, or than the box around it that scrolls.
+const tooWide = () => [document.documentElement, ...document.querySelectorAll(".tw")].filter((x) => x.scrollWidth > (x.classList.contains("tw") ? x.clientWidth : innerWidth))
+  .map((x) => `${x.className || "the page"} is ${x.scrollWidth} wide, and has ${x.clientWidth}`);
+// It goes to these, and to where each link that it comes to leads, but one of a kind: a number, or an agent's name, makes no
+// other kind.
+for (const zone of ["", ZONE]) for (const width of [1221, 1280, 1363, 1440]) test(`no page fails or is cut off at ${width} px${zone && " with the server in " + zone}`, async () => {
+  const pg = await open(KINDS[0], { width, zone }), kind = (x) => x.replace(/\/[^/?]+\.infra\.example\.com/g, "/x").replace(/\d+/g, "0"), seen = new Set(KINDS.map(kind)), todo = [...KINDS], pages = new Set();
+  for (const hash of todo) {
+    await go(pg, hash);
+    await pg.evaluate("look(cur)"); // as it does by itself after a while
+    const { wide, links, page } = await pg.evaluate(`({ wide: (${tooWide})(), page: cur.page, links: [...document.querySelectorAll('a[href^="#/"]')].map((a) => a.getAttribute("href")) })`);
+    pg.wrong.push(...(await pg.evaluate(amiss)), ...wide.map((x) => `${hash}: ${x}`));
+    pages.add(page);
+    for (const x of links) if (!seen.has(kind(x))) {
+      seen.add(kind(x));
+      todo.push(x);
+    }
+  }
+  const never = (await pg.evaluate("Object.keys(PAGES)")).filter((x) => !pages.has(x));
+  await pg.done();
+  assert.deepEqual(never, [], "no link leads to these pages: put an address of each into KINDS");
+});
+
+// ---------- links ----------
+
+// On this page, click this, and the address is this. What else has to be there then is last.
+const step = (name) => (pg) => pg.locator(`#x-steps [data-v="${name}"][aria-current]`).waitFor();
+const LINKS = [
+  ["#/agents", "text=apps #12 >> nth=0", "#/schedules/apps/runs/12"],
+  ["#/agents", "text=/^worker$/ >> nth=0", "#/groups/worker"],
+  [back, "main .note >> text=patch #10", back + "/runs/patch-10", step("post-check")],
+  [media, "text=5 facts", media + "/jobs/patch?view=facts&run=11"],
+  [media, "tr:has(.jn:text-is('patch')) .ps a", media + "/runs/patch-10"],
+  [media, ".tabs >> text=Config", media + "?tab=config"],
+  [media + "/jobs/patch", ".tabs >> text=Facts", media + "/jobs/patch?view=facts"],
+  ["#/activity", "main a:has-text('patch #11')", media + "/runs/patch-11"],
+  [back + "/runs/patch-10", "text=apps #11", "#/schedules/apps/runs/11"],
+  ["#/schedules", "tr:has-text('tools') >> text=Passed", "#/schedules/tools/runs/12"],
+  ["#/schedules/apps/runs/11", "text=See the output", back + "/runs/patch-10", step("post-check")],
+  ["#/schedules/apps/runs/11", `a[title^="patch"][href*="app01"]`, app + "/runs/patch-11?step=patch", step("patch")],
+  ["#/groups/worker", "text=worker #12", "#/schedules/worker/runs/12?group=worker"],
+  ["#/groups/worker", `a[title^="patch"][href*="wrk02"] >> nth=0`, "#/agents/wrk02" + M + "/runs/patch-12?step=patch", step("patch")],
+  ["#/schedules/lb-ldap/runs/9?group=ldap", "text=All 4 agents", "#/schedules/lb-ldap/runs/9"],
+];
+for (const [hash, what, to, more] of LINKS) test(`on ${hash}, ${what} leads to ${to}`, async () => {
+  const pg = await open(hash);
+  assert.equal(await click(pg, what), to);
+  await more?.(pg);
+  await pg.done();
+});
+
+test("a hit in old output leads to the run, with the same words found in it", async () => {
+  const pg = await open("#/agents");
+  await pg.keyboard.press("/");
+  await pg.keyboard.type("lock.exclusive");
+  await pg.clock.runFor(2000);
+  assert.equal(await click(pg, pg.locator("#pal a", { hasText: "patch #10" }).first()), back + "/runs/patch-10?find=lock.exclusive");
+  assert.equal(await pg.inputValue("#o-q"), "lock.exclusive");
+  assert.match(await pg.innerText("#o-n"), /[1-9]/);
+  await pg.done();
+});
+
+// ---------- back ----------
+
+// returns goes to where a row leads that is far down, and back, and what now gives has to be the same then.
+async function returns(pg, row, now) {
+  await row.scrollIntoViewIfNeeded();
+  const was = await pg.evaluate(now), from = await pg.evaluate("location.hash"), there = await click(pg, row);
+  assert.match(there, /\/runs\//);
+  await pg.goBack();
+  await shown(pg, there);
+  assert.equal(await pg.evaluate("location.hash"), from);
+  assert.deepEqual(await pg.evaluate(now), was);
+  assert.ok(was[0] > 0, "it wasn't scrolled");
+  await pg.done();
+}
+test("back has the same runs, as far down", async () => {
+  const pg = await open(app + "/jobs/find-updates");
+  await pg.click("text=Older runs");
+  await returns(pg, pg.locator("a.rr").nth(19), "[scrollY, document.querySelectorAll('a.rr').length]");
+});
+test("back has the same filter in Activity, as far down", async () => {
+  const pg = await open("#/activity");
+  await pg.fill("#x-q", "patch");
+  await pg.clock.runFor(1000);
+  await returns(pg, pg.locator("main a[href*='/runs/']").last(), "[scrollY, document.querySelector('#x-q').value, ...[...document.querySelectorAll('main a')].map((a) => a.getAttribute('href'))]");
+});
+
+test("a run's output that still scrolls when its page has been left does nothing", async () => {
+  const pg = await open(app + "/runs/patch-12");
+  await pg.evaluate(() => { const log = $("o-log"); addEventListener("hashchange", () => log.dispatchEvent(new Event("scroll")), { once: true }); });
+  await go(pg, "#/agents");
+  await pg.done();
+});
+
+// ---------- the demo's own controls ----------
+
+test("another role, and a change of somebody else's, leave what was typed into the editor", async () => {
+  const pg = await open("#/schedules/storage/edit"), press = async (name) => {
+    await pg.click("text=Break something");
+    await pg.click(`dialog[open] button:has-text("${name}")`);
+    await pg.clock.runFor(2000);
+    assert.deepEqual([await pg.inputValue("#e-many"), await pg.evaluate("location.hash"), await pg.evaluate("edValue().at_once")], ["2", "#/schedules/storage/edit", 2], name);
+  };
+  await pg.fill("#e-many", "2");
+  await press("a viewer");
+  assert.equal(await pg.innerText("#who-name"), "visitor (viewer)");
+  await press("an operator");
+  await press("Let alice move");
+  assert.match(await pg.innerText("main"), /Somebody changed this schedule while you were editing/);
+  await pg.done();
+});
+
+test("what the last control does stays in view", async () => {
+  const pg = await open("#/agents");
+  assert.match(await pg.innerText("#rail"), /This is a demo of Upkeep, with made-up machines\. It is 02:00 there/);
+  await pg.click("text=Break something");
+  await pg.click('dialog[open] button:has-text("Break chat01")');
+  await pg.clock.runFor(10_000);
+  assert.equal(await pg.evaluate("location.hash"), "#/schedules/apps/runs/12");
+  assert.match(await pg.innerText("#rail [role=status]"), /^In apps #12 chat01's patch fails and blocks it/);
+  assert.match(await pg.innerText("#rail"), /It is 02:01 there, and a minute takes 6 seconds/);
+  await pg.done();
+});
+
+// ---------- the same for everybody, and always ----------
+
+test("a link into the demo shows everybody the same", async () => {
+  for (const days of [0, 1, 30, 100]) {
+    const said = [];
+    for (const clock of ["UTC", "Asia/Tokyo", "Europe/Copenhagen", "America/New_York"]) {
+      const pg = await open(media + "/runs/patch-11?view=facts", { clock, days });
+      said.push(await pg.innerText("main"));
+      await pg.done();
+    }
+    assert.match(said[0], /reboot\.required\s+0\s+1/);
+    for (const x of said) assert.equal(x, said[0]);
+  }
+});
+
+test("nothing is wrong in the search, or in what asks for a reason", async () => {
+  const pg = await open("#/agents"), look = async () => pg.wrong.push(...(await pg.evaluate(amiss)));
+  for (const [hash, name] of [[wrk + "/runs/patch-13", "Abort"], [media + "/jobs/patch", "Run patch"], [media, "Pause"], ["#/schedules/tools", "Run now"], ["#/schedules/tools", "Pause"]]) {
+    await go(pg, hash);
+    await pg.locator("#x-acts button", { hasText: name }).click();
+    await pg.locator("#dlg[open]").waitFor();
+    await look();
+    await pg.keyboard.press("Escape");
+  }
+  await pg.keyboard.press("/");
+  for (const words of ["", "app", "patch", "run patch", "kernel", "edit storage", "reboot pending", "worker", "lock.exclusive"]) {
+    await pg.fill("#pal-q", words);
+    await pg.clock.runFor(2000);
+    assert.ok(await pg.locator("#pal-r a").count(), words + " finds nothing");
+    await look();
+  }
+  await pg.done();
+});

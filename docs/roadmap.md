@@ -51,7 +51,7 @@ wrong. Only if that is clearly better than a playbook does the rest follow.
 | 15 | Prometheus scrapes | The metrics of each agent and of the server on a port of its own, which is off until it is enabled, answered by a program that can read them and nothing else; node_exporter isn't needed any more, and `metrics.textfile` is gone; alerts for a machine that isn't scraped, and for an agent that nobody scrapes (decision 62) |
 | 16 | One page | The UI demo runs the server's own page, on a made-up API and in UTC, so that the two can't drift apart (decision 64) |
 | 17 | The demo acts | The page's buttons do in the UI demo what they do in Upkeep, the visitor chooses to be a viewer, an operator or an admin, and the demo's own controls break its machines. Each answer to a GET, and to the check of a schedule, has a type: `test/page/api.json` is made from them, and a test compares the demo with it |
-| 18 | Browser tests | Not there yet: tests of the page in a browser, run on the demo, with `make ui-test`, and in CI, which changes decision 60 |
+| 18 | Browser tests | Tests of the page in a browser, run on the demo, with `make ui-test`: what is cut off, pages that fail, where the main links lead, Back, and fields that no answer has. GitHub can run the tests for each pull request (decision 60) |
 
 ## Found on 21 December 2026
 

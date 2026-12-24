@@ -1,4 +1,4 @@
-# Runs make check on every pull request and on pushes to dev and main.
+# Runs the tests on every pull request and on pushes to dev and main. Switched off on GitHub for now (decision 60).
 name: CI
 
 on:
@@ -12,8 +12,11 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -28,10 +31,23 @@ jobs:
           git status --porcelain -- internal/api proto
           test -z "$(git status --porcelain -- internal/api proto)"
 
-  systemd:
+  page:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: make page-test
+      - run: make ui-test
+
+  systemd:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
