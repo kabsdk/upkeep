@@ -492,7 +492,7 @@ test("the page's words have the server's limits", () => {
 test("each way to the guide leads to a place that is there, by the name that it has", () => {
   const root = __dirname + "/../../", src = fs.readFileSync(root + "internal/server/page/page.js", "utf8"), guide = fs.readFileSync(root + "website/index.html", "utf8");
   const ways = [...new Set([...src.matchAll(/guideA\("([^"]+)", "([^"]+)"\)/g)].map((m) => m[1] + "|" + m[2]))].map((x) => x.split("|"));
-  assert.deepEqual(ways.map(([id]) => id).sort(), ["certificates", "failures", "groups", "reboots", "replace-ca"]);
+  assert.deepEqual(ways.map(([id]) => id).sort(), ["certificates", "failures", "lease-rules", "reboots", "replace-ca"]);
   assert.equal(ways.length, [...src.matchAll(/guideA\("/g)].length - 2); // two of them twice, and none with words of its own
   for (const [id, name] of ways) {
     const at = guide.split(`id="${id}"`);
@@ -577,8 +577,8 @@ test("a status says what somebody needs to know next, and its note what to do", 
 
   for (const [use, end] of [["connection", /it can't connect.* Guide: Certificates$/], ["lease", /refuse its lease messages.* Guide: Certificates$/], ["ca", /no agent can connect\. Guide: Replacing the CA$/]]) assert.match(says(b({ group: "lb", expires: { use, until: t } })), end);
   assert.match(says(b({ expires: { use: "lease", until: t } })), /^Its certificate for lease messages expired, on \S.*\d\. +Guide/); // nobody refuses it anything
-  assert.match(says(b({ differs_in: "lb" })), /Guide: Groups and leases$/);
-  assert.match(says(b({ differs_in: "lb", outside: true })), /Guide: Groups and leases$/);
+  assert.match(says(b({ differs_in: "lb" })), /Guide: How the lease works$/);
+  assert.match(says(b({ differs_in: "lb", outside: true })), /Guide: How the lease works$/);
 });
 
 test("a reboot that wasn't needed isn't drawn, and says so", () => {

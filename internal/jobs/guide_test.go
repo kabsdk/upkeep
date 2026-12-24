@@ -1,52 +1,37 @@
 package jobs
 
 import (
-	"html"
+	"fmt"
 	"io/fs"
 	"maps"
-	"os"
 	"path"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
+	"github.com/kabsdk/upkeep/internal/durable"
+	"github.com/kabsdk/upkeep/internal/guidetest"
+	"github.com/kabsdk/upkeep/internal/lease"
+	"github.com/kabsdk/upkeep/internal/link"
+	"github.com/kabsdk/upkeep/internal/runner"
 )
 
 // The guide's chapter "Writing jobs" has its jobs and its tables from here: these tests read them out of the page, and play each row.
 
-// guide is the HTML of one section of the guide.
-func guide(t *testing.T, id string) string {
-	t.Helper()
-	b, err := os.ReadFile("../../website/index.html")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, s, ok := strings.Cut(string(b), `<div class="sub" id="`+id+`">`)
-	if !ok {
-		t.Fatalf("the guide has no section %s", id)
-	}
-	s, _, _ = strings.Cut(s, `<div class="sub"`)
-	s, _, _ = strings.Cut(s, "</section>")
-	return s
-}
-
-var tag = regexp.MustCompile(`<[^>]*>`)
-
-func shown(s string) string { return html.UnescapeString(tag.ReplaceAllString(s, "")) }
-
 // table is the first table of a section, with its first row, as a reader sees it.
 func table(t *testing.T, id string) (rows [][]string) {
 	t.Helper()
-	s, _, _ := strings.Cut(guide(t, id), "</table>")
+	s, _, _ := strings.Cut(guidetest.Section(t, id), "</table>")
 	for _, r := range regexp.MustCompile(`(?s)<tr>(.*?)</tr>`).FindAllStringSubmatch(s, -1) {
 		var row []string
 		for _, c := range regexp.MustCompile(`(?s)<t[hd]>(.*?)</t[hd]>`).FindAllStringSubmatch(r[1], -1) {
-			row = append(row, strings.Join(strings.Fields(shown(strings.ReplaceAll(c[1], "<br>", " "))), " "))
+			row = append(row, strings.Join(strings.Fields(guidetest.Shown(strings.ReplaceAll(c[1], "<br>", " "))), " "))
 		}
 		rows = append(rows, row)
 	}
@@ -59,8 +44,8 @@ func table(t *testing.T, id string) (rows [][]string) {
 // jobsIn are the jobs that a section shows, each as it stands below jobs: in a config.
 func jobsIn(t *testing.T, id string) (jobs []string) {
 	t.Helper()
-	for _, m := range regexp.MustCompile(`(?s)<pre><code>(.*?)</code></pre>`).FindAllStringSubmatch(guide(t, id), -1) {
-		s := strings.TrimPrefix(shown(m[1]), "jobs:\n")
+	for _, m := range regexp.MustCompile(`(?s)<pre><code>(.*?)</code></pre>`).FindAllStringSubmatch(guidetest.Section(t, id), -1) {
+		s := strings.TrimPrefix(guidetest.Shown(m[1]), "jobs:\n")
 		if !strings.Contains(s, "steps:\n") {
 			continue
 		}
@@ -98,12 +83,17 @@ func (m inOrder) Lstat(name string) (fs.FileInfo, error) {
 	if name == bash {
 		mode = 0o755
 	}
+	runs := slices.Clone(m.c.Checks)
 	for _, j := range m.c.Jobs {
 		for _, s := range j.Steps {
-			if slices.ContainsFunc(s.Run, func(c agentconfig.Command) bool { return c[0] == name }) {
-				mode = 0o755
-			}
+			runs = append(runs, s.Run...)
 		}
+	}
+	if g := m.c.Group; g != nil {
+		runs = slices.Concat(runs, g.PeerCheck, g.SharedCheck)
+	}
+	if slices.ContainsFunc(runs, func(c agentconfig.Command) bool { return c[0] == name }) {
+		mode = 0o755
 	}
 	return rootsFile{path.Base(name), mode}, nil
 }
@@ -438,5 +428,386 @@ func TestGuideTries(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// ldaps are the two members of the guide's group, with the config that it shows.
+func ldaps(t *testing.T) []*agentconfig.Config {
+	t.Helper()
+	conf, configs := guidetest.Shown(regexp.MustCompile(`(?s)<pre><code>(.*?)</code></pre>`).FindStringSubmatch(guidetest.Section(t, "group-config"))[1]), []*agentconfig.Config(nil)
+	for _, name := range []string{"ldap01.infra.example.com", "ldap02.infra.example.com"} {
+		text := conf
+		for _, own := range []string{"agent_name: ", "ldaps://"} { // the two places that the text names
+			if strings.Count(text, own+"ldap01.infra.example.com") != 1 {
+				t.Fatalf("%sldap01 isn't there once", own)
+			}
+			text = strings.Replace(text, own+"ldap01.infra.example.com", own+name, 1)
+		}
+		c, err := agentconfig.Parse([]byte(text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		configs = append(configs, c)
+	}
+	return configs
+}
+
+func TestGuideGroup(t *testing.T) {
+	configs := ldaps(t)
+	for _, c := range configs {
+		r := agentconfig.Check(c, agentconfig.Files{FS: inOrder{c}, Top: "/"})
+		for _, p := range slices.Concat(r.Problems, r.Warnings) {
+			if strings.HasPrefix(p.Field, "jobs") || strings.HasPrefix(p.Field, "group") {
+				t.Errorf("%s: %s: %s", c.AgentName, p.Field, p.Msg)
+			}
+		}
+	}
+	if configs[0].Group.Hash() != configs[1].Group.Hash() {
+		t.Error("the members' blocks differ")
+	}
+	if hash := "; hash " + configs[0].Group.Hash()[:12] + "\n"; !strings.Contains(guidetest.Shown(guidetest.Section(t, "group-config")), hash) {
+		t.Errorf("check-config prints %q", hash)
+	}
+}
+
+// night writes down what ldap01 and ldap02 do, in the words of the guide's pictures.
+type night struct {
+	*network
+	mu    sync.Mutex
+	lines []line
+	sent  map[string]bool // each message once: some are sent again until they are answered
+}
+
+type line struct {
+	at   time.Time
+	text string
+}
+
+func short(name string) string { s, _, _ := strings.Cut(name, "."); return s }
+
+func (n *night) add(text string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.lines = append(n.lines, line{time.Now(), text})
+}
+
+func newNight(t *testing.T) *night {
+	n := &night{network: &network{t: t}, sent: map[string]bool{}}
+	n.how = func(m lease.Message) []time.Duration {
+		what, id := string(m.Kind), m.Lease.ID
+		switch {
+		case m.Kind == lease.Ask && len(m.Instead) > 0:
+			what = "do I still have the lease?"
+		case m.Kind == lease.Ask:
+			what = "may I have the lease?"
+		case m.Kind == lease.Over:
+			what, id = "the lease is over", m.Lease.Run.String() // it had another ID before the boot, and that one is over too
+		}
+		if id = what + m.From + id; !n.sent[id] {
+			n.sent[id] = true
+			n.add(short(m.From) + " > " + short(m.To) + ": " + what)
+		}
+		return atOnce(m)
+	}
+	for _, c := range ldaps(t) {
+		m := &member{machine: newMachine(t), name: c.AgentName}
+		m.cfg, m.upFor, m.machine.wire = c, 100*time.Hour, wire{n.network, m.name}
+		m.cmds.starts = func(c *fakeCommand) {
+			switch {
+			case c == nil:
+				n.add(short(m.name) + ": reboot")
+			case c.Peer != "":
+				n.add(short(m.name) + " > " + short(c.Peer) + " directly: peer check")
+			case c.exit.Code == 1:
+				n.add(short(m.name) + ": " + c.name + " fails")
+			default:
+				n.add(short(m.name) + ": " + c.name)
+			}
+		}
+		n.all = append(n.all, m)
+	}
+	for _, m := range n.all {
+		m.machine.up()
+	}
+	return n
+}
+
+// patches starts patch, which asks for a reboot if it is to, and waits until it has ended.
+func (n *night) patches(m *member, reboot bool, as Result) {
+	n.t.Helper()
+	n.add("Upkeep server > " + short(m.name) + ": start patch")
+	if reboot {
+		m.cmds.exits["patch"] = []int{10}
+	}
+	id := m.start("patch")
+	if reboot {
+		m.untilAsked(1)
+		m.boots(time.Minute)
+	}
+	m.Wait()
+	r := m.read(id)
+	if r.Result != as {
+		n.t.Fatalf("%s: %s", r.Result, r.reason())
+	}
+	n.add(short(m.name) + " > Upkeep server: patch " + map[Result]string{Succeeded: "succeeded", Blocked: "failed: blocked"}[as])
+}
+
+// said is what a member did, from one of the lines on and without those that aren't about it. What is one box in a picture is one line, and a line begins with * while it
+// had the lease.
+func (n *night) said(m *member, from int, but string) string {
+	m.seen.mu.Lock()
+	defer m.seen.mu.Unlock()
+	var b strings.Builder
+	left, held := m.seen.events, false
+	for _, l := range n.lines[from:] {
+		if but != "" && regexp.MustCompile(but).MatchString(l.text) {
+			continue
+		}
+		over := false
+		for len(left) > 0 && !left[0].At.After(l.at) {
+			if left[0].Lease == link.LeaseTaken && !left[0].At.Before(n.lines[from].at) {
+				held = true
+				b.WriteString("* has the lease\n")
+			}
+			over = over || left[0].Lease == link.LeaseOver
+			left = left[1:]
+		}
+		if held && !strings.HasSuffix(l.text, "patch succeeded") { // the server hears of the end after the others
+			b.WriteString("* ")
+		}
+		b.WriteString(l.text + "\n")
+		held = held && !over
+	}
+	s, me := b.String(), short(m.name)
+	for _, r := range [][2]string{
+		{`((?:\* )?)ME: pre-check\nME: pre-check\n`, "${1}ME: pre-check passes\n"},
+		{`(?:\* ME: post-check\n\* ME: post-check\n\* ME: shared\n){3}`, "* ME: closing check and shared check pass, three times in a row\n"},
+		{`(?:\* ME: post-check fails\n)+`, "* ME: closing check fails, until its retry runs out\n"},
+		{`ME: shared\n`, "ME: shared check passes\n"},
+	} {
+		s = regexp.MustCompile(strings.ReplaceAll(r[0], "ME", me)).ReplaceAllString(s, strings.ReplaceAll(r[1], "ME", me))
+	}
+	return s
+}
+
+// A normal night goes as its picture says.
+func TestGuideNormalNight(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := newNight(t)
+		defer n.down()
+		n.patches(n.all[0], true, Succeeded)
+		first := n.said(n.all[0], 0, "")
+		half := len(n.lines)
+		n.patches(n.all[1], true, Succeeded)
+		second := n.said(n.all[1], half, "")
+		if got := strings.NewReplacer("ldap01", "ldap02", "ldap02", "ldap01").Replace(second); got != first {
+			t.Errorf("ldap02 does\n%s\nand ldap01\n%s", second, first)
+		}
+		first = strings.Replace(strings.Replace(first, "peer check\n", "peer check: does it serve?\n", 1), "peer check\n", "peer check again\n", 1)
+		got := first + "Upkeep server > ldap02: start patch\nldap02: the same, with ldap01 as the other member"
+		guidetest.Same(t, strings.Split(got, "\n"), guidetest.Picture(t, "normal-night"))
+	})
+	if got, want := guidetest.Desc(t, "normal-night"), "The Upkeep server starts patch on ldap01. Its pre-check passes. It asks ldap02 for the lease, through the server, and ldap02 says yes. "+
+		"From here on ldap01 has the lease. ldap01 checks directly that ldap02 serves, and then that the shared address answers. It patches, checks ldap02 again, and reboots. "+
+		"After the boot it asks ldap02 whether it still has the lease, and ldap02 says yes. The closing check and the shared check pass three times in a row. "+
+		"ldap01 tells ldap02 that the lease is over, and the server that patch has succeeded. Then the server starts patch on ldap02."; got != want {
+		t.Errorf("the picture is described as %q, and it goes %q", got, want)
+	}
+}
+
+// What ldap01 does on the other night goes as the picture says. TestGuideFailedNight in internal/server has the schedule.
+func TestGuideFailedNight(t *testing.T) {
+	var want []string
+	for _, l := range guidetest.Picture(t, "failed-night") {
+		if strings.Contains(l, "ldap01") && !strings.HasPrefix(l, "Upkeep server: ") || strings.HasSuffix(l, "has the lease") {
+			want = append(want, l)
+		}
+	}
+	synctest.Test(t, func(t *testing.T) {
+		n := newNight(t)
+		defer n.down()
+		one, two := n.all[0], n.all[1]
+		one.cmds.exits["post-check"] = slices.Repeat([]int{1}, 99)
+		n.patches(one, true, Blocked)
+		id := two.start("patch")
+		two.Wait()
+		if r := two.read(id); r.Result != Deferred {
+			t.Errorf("ldap02: %s", r.Result)
+		}
+		time.Sleep(24 * time.Hour)
+		one.has("for patch #1")
+		one.cmds.set(func(f *fakeCommands) { f.exits["post-check"] = nil })
+		n.add("ldap01: you repair ldap01, and run sudo upkeep unblock")
+		one.unblocks(t)
+		n.patches(one, false, Succeeded)
+
+		got := n.said(one, 0, "^ldap02|: no$")
+		// What the first picture has is left out here.
+		got = regexp.MustCompile(`(?s)^.*?(\* has the lease\n).*?\* ldap01: patch\n.*?\* ldap01: reboot\n.*?(\* ldap01: closing)`).ReplaceAllString(got, "$1* ldap01: patch, reboot\n$2")
+		got = regexp.MustCompile(`(?s)(ldap01: start patch\n).*?(\* has the lease\n).*(ldap01 > Upkeep)`).ReplaceAllString(got, "$1$2* ldap01: patch, as on a normal night\n$3")
+		guidetest.Same(t, strings.Split(strings.TrimSpace(got), "\n"), want)
+	})
+	if got, want := guidetest.Desc(t, "failed-night"), "ldap01 has the lease, and has patched and rebooted. Its closing check fails until its retry runs out. It tells the server that patch failed, "+
+		"and that the agent is blocked. It keeps the lease. The schedule is blocked and skips ldap02, which stays up and serves. A person repairs ldap01 and runs sudo upkeep unblock. "+
+		"The closing check and the shared check pass three times in a row, and ldap01 tells ldap02 that the lease is over. The schedule is still blocked, so a person starts patch on "+
+		"ldap01 through the server. ldap01 has the lease meanwhile, and patch succeeds. Now the block is over, and the next night is a normal one."; got != want {
+		t.Errorf("the picture is described as %q, and it goes %q", got, want)
+	}
+}
+
+// Each row of the table on the lease after a reboot, and what stands below it.
+func TestGuideAfterABoot(t *testing.T) {
+	type play struct {
+		says string // in the guide
+		is   string // what the agent does from its boot on
+		size int
+		away time.Duration
+		do   func(*network, *member) runner.RunID // until the machine is down
+	}
+	silent := func(n *network) { n.set(func(n *network) { n.cut = n.all[1].name }) }
+	late := "Somebody doesn't answer within a minute, and the machine was back within boot_timeout: The run goes on, with a warning, so an Upkeep server that is down " +
+		"doesn't keep the machine out of service. The agent goes on asking. If it hears that another member has the lease, it starts no other command and is blocked"
+	long := "Somebody doesn't answer, and the machine was away for longer, or its clock shows a time before the reboot: The run waits for them, for as long as boot_timeout. " +
+		"Then the agent is blocked"
+	restored := func(n *network, one *member) runner.RunID { // from a backup of when it had the lease, and another one has it by now
+		id := one.rebooting("reboot")
+		restore := one.keep()
+		one.boots(time.Minute)
+		one.Wait()
+		n.all[1].cmds.takes = time.Hour
+		n.all[1].start("k3s")
+		time.Sleep(4*time.Hour + time.Minute)
+		one.down()
+		restore()
+		return id
+	}
+	// The run asked for its reboot so long ago, or, if it is less than nothing, only asks for it later.
+	asked := func(one *member, id runner.RunID, ago time.Duration) {
+		r := one.read(id)
+		r.Began = time.Now().Add(-ago)
+		if err := durable.WriteJSON(one.runFile(id), r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plays := []play{
+		{"Every member says yes: The run goes on at once", "goes on after 0s", 2, time.Minute, func(_ *network, one *member) runner.RunID {
+			id := one.rebooting("reboot")
+			one.down()
+			return id
+		}},
+		{"Another member has the lease: The agent is blocked", "blocked after 0s", 2, time.Minute, restored},
+		{late, "goes on after 1m0s, with a warning", 2, time.Minute, func(n *network, one *member) runner.RunID {
+			id := one.rebooting("reboot")
+			silent(n)
+			one.down()
+			return id
+		}},
+		{late, "goes on after 1m0s, with a warning; then blocked, after 1 command", 2, time.Second, func(n *network, one *member) runner.RunID {
+			id := restored(n, one)
+			asked(one, id, 5*time.Minute)
+			silent(n)
+			one.cmds.takes = time.Hour
+			time.AfterFunc(2*time.Minute, func() { n.set(func(n *network) { n.cut = "" }) })
+			return id
+		}},
+		{long, "blocked after 15m0s", 2, 16 * time.Minute, func(n *network, one *member) runner.RunID {
+			id := one.rebooting("reboot")
+			silent(n)
+			one.down()
+			return id
+		}},
+		{long, "blocked after 15m0s", 2, time.Minute, func(n *network, one *member) runner.RunID {
+			id := one.rebooting("reboot")
+			silent(n)
+			one.down()
+			asked(one, id, -time.Hour)
+			return id
+		}},
+		{"In a group of three or more, one of them knows of a third one's lease that may still be on: The run waits for that one, for as long as boot_timeout. If that lease isn't over " +
+			"by then, the agent is blocked", "blocked after 16m0s", 3, time.Minute, func(n *network, one *member) runner.RunID {
+			id := one.rebooting("reboot")
+			one.down()
+			two := n.all[1]
+			two.down()
+			s := two.Member().View().State
+			s.Notes = map[string]lease.Lease{n.all[2].name: {ID: "old", Run: runner.RunID{Job: "patch", Number: 1}, By: "root", Since: time.Now()}}
+			if err := durable.WriteJSON(two.dir+"/lease.json", s); err != nil {
+				t.Fatal(err)
+			}
+			two.up()
+			n.set(func(n *network) { n.cut = n.all[2].name })
+			return id
+		}},
+		{"A member whose block group is another one counts as one that doesn't answer.", "goes on after 1m0s, with a warning", 2, time.Minute, func(n *network, one *member) runner.RunID {
+			id := one.rebooting("reboot")
+			one.down()
+			two := n.all[1]
+			two.down()
+			two.cfg.Group.SharedCheck = nil
+			two.up()
+			return id
+		}},
+		{"After a boot that the agent didn't ask for, a run that had the lease goes on in no case: the agent is blocked.", "blocked after 0s", 2, time.Minute, func(_ *network, one *member) runner.RunID {
+			id := one.start("k3s")
+			time.Sleep(3500 * time.Millisecond) // it drains
+			one.has("for k3s #1")
+			one.down()
+			return id
+		}},
+	}
+	rows := map[string]bool{}
+	for _, r := range table(t, "after-a-boot")[1:] {
+		rows[strings.Join(r, ": ")] = true
+	}
+	_, below, _ := strings.Cut(guidetest.Section(t, "after-a-boot"), "</table>")
+	below = strings.Join(strings.Fields(guidetest.Shown(below)), " ")
+	for i, p := range plays {
+		if !rows[p.says] && !strings.Contains(below, p.says) {
+			t.Errorf("the guide doesn't say, or no longer: %s", p.says)
+		}
+		if i+1 == len(plays) || plays[i+1].says != p.says {
+			delete(rows, p.says)
+		}
+		t.Run(p.is, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n := newGroup(t, p.size)
+				defer n.down()
+				one := n.all[0]
+				id := p.do(n, one)
+				time.Sleep(p.away)
+				one.boot = "after"
+				one.up()
+				up := time.Now()
+				var next time.Time
+				more := 0
+				one.cmds.set(func(f *fakeCommands) {
+					f.starts = func(*fakeCommand) {
+						if more++; next.IsZero() {
+							next = time.Now()
+						}
+					}
+				})
+				one.Wait()
+				r, got := one.read(id), "blocked after "+time.Since(up).Round(time.Second).String()
+				if !next.IsZero() {
+					got = "goes on after " + next.Sub(up).Round(time.Second).String()
+					if slices.ContainsFunc(r.Steps, func(s StepRecord) bool { return s.Warning != "" }) {
+						got += ", with a warning"
+					}
+					if r.Result == Blocked {
+						got += fmt.Sprintf("; then blocked, after %d command", more)
+					}
+				}
+				if got != p.is || (one.block() != nil) != strings.Contains(p.is, "blocked") {
+					t.Errorf("it is %q, and the guide says: %s\n%s", got, p.says, r.reason())
+				}
+				for _, m := range n.all {
+					m.Wait()
+				}
+			})
+		})
+	}
+	for says := range rows {
+		t.Errorf("nobody plays this row: %s", says)
 	}
 }

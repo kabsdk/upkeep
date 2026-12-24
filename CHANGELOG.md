@@ -83,6 +83,8 @@ Between the first step and the last, nothing alerts about a machine that is bloc
   reported newer facts.
 - **The guide's chapter *Writing jobs* is new.** A job grows from one step to a check, the lease, a reboot and a step back. Tables say what each exit code does at each place, how a check is
   tried again, and what still runs when a run ends early. There are scripts for a patch and for facts, with what they printed on AlmaLinux.
+- **The guide's chapter *Groups and leases* begins with two pictures,** a normal night and one that fails. Then come a whole config with checks that work, the way from a failure back to normal with
+  what each command prints, and work on a member by hand. The rules have sections of their own, and the page's notes on members that disagree lead to them.
 - **The guide has a chapter *Getting started*:** from three machines to a server, an agent and a first run, one command after the other, each with what it prints and a check
   that it worked.
 - **`upkeepctl` gives up after 10 seconds** when a firewall drops what it sends, where it said nothing for two minutes. `upkeepctl token` refuses an end that has passed, and says what to do
