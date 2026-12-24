@@ -2199,6 +2199,13 @@ test("a run that a person asked for and that wasn't made leaves a note, also on 
   assert.match((await note.innerText()).replace(/\s+/g, " "), /^It didn't make the run that visitor had asked for, today 02:03: schedule storage #\d+ still went on$/);
   await pg.done();
 });
+test("what an agent refused can be chosen in Activity, and not among a job's runs, where it is none", async () => {
+  const pg = await open("#/activity"), choices = () => pg.locator("#x-res option").allInnerTexts();
+  assert.deepEqual((await choices()).filter((t) => /Deferred|Refused/.test(t)), ["Deferred", "Refused"]);
+  await go(pg, media + "/jobs/patch");
+  assert.deepEqual((await choices()).filter((t) => /Deferred|Refused/.test(t)), ["Deferred"]);
+  await pg.done();
+});
 test("a run's page keeps the address of the view that is open", async () => {
   const pg = await open(media + "/runs/patch-11");
   assert.equal(await click(pg, ".tabs >> text=Facts"), media + "/runs/patch-11?view=facts");
