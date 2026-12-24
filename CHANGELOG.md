@@ -66,6 +66,8 @@ Between the first step and the last, nothing alerts about a machine that is bloc
 - **The list of agents says when each machine was last changed,** where it had its last run, whatever that did. A run with nothing to do stands below that, and a run of any job that failed,
   was blocked or was deferred above it until that job passes. The API has `last_change`, `nothing_to_do` and `lease_jobs`. An address of 0.1.0 that filters by a job that
   doesn't change the machine, such as `last=passed-find-updates`, finds nothing now, and `last=passed-patch` finds only the runs that changed something.
+- **The list of agents can be of one job:** who has it and who doesn't, when it last ran, when it last succeeded, and when it runs next. *Oldest first* has those on top where it never
+  succeeded. The search leads there too, with "Job patch, on 26 agents". `upkeepctl agents --job patch` and `/agents?job=patch` say the same.
 - ***Run now* says on how many of a schedule's agents it can run at most,** and why not on the others: paused, quarantined, not connected, blocked, without the job, or in a group
   that gives no lease now.
 - **The guide has a chapter *Getting started*:** from three machines to a server, an agent and a first run, one command after the other, each with what it prints and a check

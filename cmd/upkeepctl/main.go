@@ -35,7 +35,9 @@ import (
 )
 
 const usage = `Usage:
-  upkeepctl agents                                   the agents: each one's status, such as lost, blocked or online, and why
+  upkeepctl agents [--job JOB]                       the agents: each one's status, such as lost, blocked or online, and why;
+                                                     with --job, those that have the job, and its last run, its last
+                                                     success and its next run on each
   upkeepctl runs AGENT [--job JOB] [--result RESULT] [--before DATE]
                                                      an agent's runs, the latest first, such as with --result failed,blocked
   upkeepctl run AGENT JOB --reason TEXT [--detach]   ask the agent to run a job, and follow it
@@ -101,7 +103,7 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	out := fs.String("out", "", "the file to write the token to")
 	anyway := fs.Bool("anyway", false, "resume a blocked schedule without the job's success")
 	end := fs.Bool("end", false, "end an agent's quarantine")
-	job := fs.String("job", "", "the runs of this job only")
+	job := fs.String("job", "", "the runs of this job only, or the agents that have it")
 	result := fs.String("result", "", "the runs that ended so, such as failed,blocked")
 	before := fs.String("before", "", "what was before this day, or before what the last part of the list said")
 	pos, err := parse(fs, args[1:])
@@ -138,8 +140,8 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case empty != "":
 		fmt.Fprintf(stderr, "upkeepctl %s: --%s is given, and empty\n", cmd, empty)
 		return 2
-	case *job+*result != "" && cmd != "runs", *before != "" && cmd != "runs" && cmd != "schedule runs" && cmd != "schedules changes":
-		fmt.Fprintf(stderr, "upkeepctl %s: --job and --result are for runs, and --before for runs, schedule runs and schedules changes\n", cmd)
+	case *job != "" && cmd != "runs" && cmd != "agents", *result != "" && cmd != "runs", *before != "" && cmd != "runs" && cmd != "schedule runs" && cmd != "schedules changes":
+		fmt.Fprintf(stderr, "upkeepctl %s: --job is for runs and agents, --result for runs, and --before for runs, schedule runs and schedules changes\n", cmd)
 		return 2
 	}
 	which := url.Values{}
@@ -172,7 +174,7 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	switch cmd {
 	case "agents":
-		err = c.agents(stdout)
+		err = c.agents(*job, stdout, stderr)
 	case "config":
 		err = c.config(pos[0], stdout)
 	case "schedules":
@@ -502,82 +504,141 @@ func (c *client) hold(what, agent, why string, end bool, stdout io.Writer) error
 	return nil
 }
 
-func (c *client) agents(stdout io.Writer) error {
-	var r struct{ Agents []server.AgentInfo }
-	if err := c.get("/api/v1/agents", &r); err != nil {
+func (c *client) agents(job string, stdout, stderr io.Writer) error {
+	var r server.AgentsAnswer
+	path := "/api/v1/agents"
+	if job != "" {
+		path += "?job=" + url.QueryEscape(job)
+	}
+	if err := c.get(path, &r); err != nil {
 		return err
 	}
+	if r.Job != job { // it would be all agents, each with the last run of any job
+		return errors.New("the Upkeep server is older than this upkeepctl and can't list the agents by --job: update the server, or leave it out")
+	}
 	for _, a := range r.Agents {
-		state, parts := a.Status, []string(nil)
-		// also says what the agent said of itself beside its status: right after it when that is what the status is.
-		also := func(is, what, rest string) {
-			if a.Status == is {
-				state += " " + rest
-			} else {
-				parts = append(parts, what+" "+rest)
-			}
+		said := says(a)
+		if job != "" {
+			said = append(said, ofJob(a, job)...)
 		}
-		switch {
-		case state == "": // a server from before the page says only whether it is connected
-			state = map[bool]string{true: "online", false: "lost"}[a.Connected]
-		case a.Status == "running" && a.Running != nil:
-			state += " " + a.Running.Run
-		case a.NeverConnected:
-			state += ", never connected"
-		case a.Status == "lost" && a.LostSince > 0:
-			state += " since " + stamp(a.LostSince)
-		case a.Status == "down" && a.DownSince > 0:
-			state += ", rebooting since " + stamp(a.DownSince)
-		case a.Status == "config differs" && a.Outside:
-			state += ": it says that it is in group " + a.DiffersIn + ", and none of that group's members names it"
-		case a.Status == "config differs" && a.DiffersIn != "":
-			state += ": group " + a.DiffersIn + "'s members have different group configs; see upkeepctl config on each"
+		fmt.Fprintf(stdout, "%-40s %s\n", a.Name, strings.Join(said, "; "))
+	}
+	if job != "" && len(r.Agents) == 0 {
+		fmt.Fprintf(stderr, "no agent is known to have the job %s\n", job)
+	}
+	for _, x := range []struct {
+		names []string
+		what  string
+	}{{r.Without, "don't have the job"}, {r.Unknown, "may have it, as the server doesn't know their configs"}} {
+		if len(x.names) > 0 {
+			fmt.Fprintf(stderr, "%d %s: %s\n", len(x.names), x.what, strings.Join(x.names, ", "))
 		}
-		if q := a.Quarantined; q != nil {
-			also("quarantined", "quarantined", "by "+q.By+since(q.At)+": "+q.Reason)
-		}
-		if p := a.Paused; p != nil {
-			also("paused", "paused", "by "+p.By+since(p.At)+": "+p.Reason)
-		}
-		held := len(parts) // what follows is what the agent said
-		if b := a.Blocked; len(b) > 0 {
-			rest := "by " + b[0].Run + since(b[0].Since) + ": " + b[0].Why
-			if more := len(b) - 1 + a.MoreBlocked; more > 0 {
-				rest += fmt.Sprintf(" (and by %d more)", more)
-			}
-			also("blocked", "blocked", rest)
-		}
-		if r := a.Reboot; r != nil {
-			rest := "for step " + r.Step + " of " + r.Run + since(r.Since)
-			if r.Window != "" {
-				rest += ", may reboot " + r.Window
-			}
-			also("reboot pending", "reboot pending", rest)
-		}
-		if e := a.Expires; e != nil && a.Status == "certificate expires" {
-			state += ": " + certWord[e.Use] + " on " + stamp(e.Until)
-		} else if e != nil {
-			parts = append(parts, certWord[e.Use]+" expires on "+stamp(e.Until))
-		}
-		if l := a.Lease; l != nil && l.Held {
-			parts = append(parts, "has the group's lease for "+l.Run+since(l.Since))
-		} else if l != nil && l.Waits != "" {
-			parts = append(parts, "asks for the group's lease for "+l.Run+": "+l.Waits)
-		} else if l != nil {
-			parts = append(parts, "asks for the group's lease for "+l.Run)
-		}
-		if len(parts) > held && a.SaidAt > 0 {
-			parts[held] = "as it said at " + stamp(a.SaidAt) + ": " + parts[held]
-		}
-		if a.StateUnknown != "" {
-			also("state unknown", "its own state unknown", "("+a.StateUnknown+")")
-		}
-		if a.RunsUnknown != "" {
-			also("runs unknown", "its runs unknown", "("+a.RunsUnknown+")")
-		}
-		fmt.Fprintf(stdout, "%-40s %s\n", a.Name, strings.Join(append([]string{state}, parts...), "; "))
 	}
 	return nil
+}
+
+// ofJob says when a job last ran on the agent, when it last succeeded and when it runs next.
+func ofJob(a server.AgentInfo, job string) []string {
+	last, success, next := "never ran", "never succeeded", "not scheduled"
+	if r := a.Last; r != nil {
+		last = "last run " + r.Run + " " + r.Result + " at " + stamp(r.Ended)
+		if r.Result == "reboot pending" && a.Reboot == nil && a.StateUnknown == "" {
+			last += ", rebooted since"
+		}
+	}
+	if r := a.LastSuccess; r != nil {
+		success = "last success " + r.Run + " at " + stamp(r.Ended)
+	}
+	if a.RunsUnknown != "" {
+		last, success = "", "" // says has that they are unknown
+	}
+	if len(a.Next) > 0 {
+		switch n := a.Next[0]; {
+		case a.Status == "blocked" && n.Lease:
+			next = "next: none while it is blocked"
+		case n.Waits > 0:
+			next = fmt.Sprintf("next now: waiting in schedule %s, run %d", n.Schedule, n.Waits)
+		case strings.HasPrefix(n.Off, "agent "):
+			next = "next: none while the " + strings.Replace(n.Off, "agent ", "agent is ", 1)
+		case n.Off != "":
+			next = "next: none while schedule " + n.Schedule + " is " + n.Off
+		case n.At > 0:
+			next = "next at " + stamp(n.At)
+		}
+	}
+	return slices.DeleteFunc([]string{last, success, next}, func(s string) bool { return s == "" })
+}
+
+// says are the agent's status with why, and then what else the server knows of it.
+func says(a server.AgentInfo) []string {
+	state, parts := a.Status, []string(nil)
+	// also says what the agent said of itself beside its status: right after it when that is what the status is.
+	also := func(is, what, rest string) {
+		if a.Status == is {
+			state += " " + rest
+		} else {
+			parts = append(parts, what+" "+rest)
+		}
+	}
+	switch {
+	case state == "": // a server from before the page says only whether it is connected
+		state = map[bool]string{true: "online", false: "lost"}[a.Connected]
+	case a.Status == "running" && a.Running != nil:
+		state += " " + a.Running.Run
+	case a.NeverConnected:
+		state += ", never connected"
+	case a.Status == "lost" && a.LostSince > 0:
+		state += " since " + stamp(a.LostSince)
+	case a.Status == "down" && a.DownSince > 0:
+		state += ", rebooting since " + stamp(a.DownSince)
+	case a.Status == "config differs" && a.Outside:
+		state += ": it says that it is in group " + a.DiffersIn + ", and none of that group's members names it"
+	case a.Status == "config differs" && a.DiffersIn != "":
+		state += ": group " + a.DiffersIn + "'s members have different group configs; see upkeepctl config on each"
+	}
+	if q := a.Quarantined; q != nil {
+		also("quarantined", "quarantined", "by "+q.By+since(q.At)+": "+q.Reason)
+	}
+	if p := a.Paused; p != nil {
+		also("paused", "paused", "by "+p.By+since(p.At)+": "+p.Reason)
+	}
+	held := len(parts) // what follows is what the agent said
+	if b := a.Blocked; len(b) > 0 {
+		rest := "by " + b[0].Run + since(b[0].Since) + ": " + b[0].Why
+		if more := len(b) - 1 + a.MoreBlocked; more > 0 {
+			rest += fmt.Sprintf(" (and by %d more)", more)
+		}
+		also("blocked", "blocked", rest)
+	}
+	if r := a.Reboot; r != nil {
+		rest := "for step " + r.Step + " of " + r.Run + since(r.Since)
+		if r.Window != "" {
+			rest += ", may reboot " + r.Window
+		}
+		also("reboot pending", "reboot pending", rest)
+	}
+	if e := a.Expires; e != nil && a.Status == "certificate expires" {
+		state += ": " + certWord[e.Use] + " on " + stamp(e.Until)
+	} else if e != nil {
+		parts = append(parts, certWord[e.Use]+" expires on "+stamp(e.Until))
+	}
+	if l := a.Lease; l != nil && l.Held {
+		parts = append(parts, "has the group's lease for "+l.Run+since(l.Since))
+	} else if l != nil && l.Waits != "" {
+		parts = append(parts, "asks for the group's lease for "+l.Run+": "+l.Waits)
+	} else if l != nil {
+		parts = append(parts, "asks for the group's lease for "+l.Run)
+	}
+	if len(parts) > held && a.SaidAt > 0 {
+		parts[held] = "as it said at " + stamp(a.SaidAt) + ": " + parts[held]
+	}
+	if a.StateUnknown != "" {
+		also("state unknown", "its own state unknown", "("+a.StateUnknown+")")
+	}
+	if a.RunsUnknown != "" {
+		also("runs unknown", "its runs unknown", "("+a.RunsUnknown+")")
+	}
+	return append([]string{state}, parts...)
 }
 
 // certWord names the certificate an agent says will expire soon.

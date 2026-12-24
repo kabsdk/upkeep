@@ -508,3 +508,62 @@ func TestOlder(t *testing.T) {
 		}
 	}
 }
+
+// agents --job says of each agent that has the job when it last ran, last succeeded and runs next, and on stderr who doesn't have it.
+func TestAgentsOfJob(t *testing.T) {
+	asked, answer := "", ""
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = r.URL.String()
+		io.WriteString(w, answer)
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "ca.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o644)
+	os.WriteFile(filepath.Join(dir, "token"), []byte("s3cret\n"), 0o600)
+	t.Setenv("UPKEEP_SERVER", srv.URL)
+	t.Setenv("UPKEEP_CA", filepath.Join(dir, "ca.pem"))
+	t.Setenv("UPKEEP_TOKEN_FILE", filepath.Join(dir, "token"))
+	do := func(args ...string) (int, string, string) {
+		asked = ""
+		var stdout, stderr bytes.Buffer
+		code := run(args, &stdout, &stderr)
+		return code, stdout.String(), stderr.String()
+	}
+	at := time.UnixMilli(946692000000).Local().Format(time.DateTime)
+	last := `"last":{"run":"patch-4","job":"patch","started":1,"ended":946692000000,"result":"failed"}`
+	for _, c := range []struct{ agent, want string }{
+		{`"status":"online",` + last + `,"last_success":{"run":"patch-3","ended":946692000000,"result":"nothing to do"},"next":[{"schedule":"p","job":"patch","at":946692000000}]`,
+			"online; last run patch-4 failed at " + at + "; last success patch-3 at " + at + "; next at " + at},
+		{`"status":"online"`, "online; never ran; never succeeded; not scheduled"},
+		{`"status":"online",` + last + `,"next":[{"schedule":"p","job":"patch","waits":7}]`, "online; last run patch-4 failed at " + at + "; never succeeded; next now: waiting in schedule p, run 7"},
+		{`"status":"blocked","blocked":[{"run":"patch-4","why":"x"}],` + last + `,"next":[{"schedule":"p","job":"patch","lease":true,"at":946692000000}]`,
+			"blocked by patch-4: x; last run patch-4 failed at " + at + "; never succeeded; next: none while it is blocked"},
+		{`"status":"blocked","blocked":[{"run":"patch-4","why":"x"}],"next":[{"schedule":"p","job":"patch","at":946692000000}]`, "blocked by patch-4: x; never ran; never succeeded; next at " + at},
+		{`"status":"online","next":[{"schedule":"p","job":"patch","at":946692000000},{"schedule":"q","job":"patch","at":946692099000}]`, "online; never ran; never succeeded; next at " + at},
+		{`"status":"online",` + strings.Replace(last, "failed", "reboot pending", 1), "online; last run patch-4 reboot pending at " + at + ", rebooted since; never succeeded; not scheduled"},
+		{`"status":"reboot pending","reboot":{"run":"patch-4","step":"patch"},` + strings.Replace(last, "failed", "reboot pending", 1), "reboot pending for step patch of patch-4; last run patch-4 reboot pending at " + at + "; never succeeded; not scheduled"},
+		{`"status":"state unknown","state_unknown":"older",` + strings.Replace(last, "failed", "reboot pending", 1), "state unknown (older); last run patch-4 reboot pending at " + at + "; never succeeded; not scheduled"},
+		{`"status":"online","next":[{"schedule":"p","job":"patch","off":"paused"}]`, "online; never ran; never succeeded; next: none while schedule p is paused"},
+		{`"status":"online","next":[{"schedule":"p","job":"patch","off":"agent quarantined"}]`, "online; never ran; never succeeded; next: none while the agent is quarantined"},
+		{`"status":"runs unknown","runs_unknown":"the disk"`, "runs unknown (the disk); not scheduled"},
+	} {
+		answer = `{"job":"patch","agents":[{"name":"a.example.com",` + c.agent + `}]}`
+		if code, out, more := do("agents", "--job", "patch"); code != 0 || asked != "/api/v1/agents?job=patch" || out != fmt.Sprintf("%-40s %s\n", "a.example.com", c.want) || more != "" {
+			t.Errorf("exit %d, asked %q:\n%s%swant %s", code, asked, out, more, c.want)
+		}
+	}
+	answer = `{"job":"no pe","agents":[],"without":["a.example.com","b.example.com"],"unknown":["c.example.com"]}`
+	if code, out, more := do("agents", "--job", "no pe"); code != 0 || asked != "/api/v1/agents?job=no+pe" || out != "" || more != "no agent is known to have the job no pe\n"+
+		"2 don't have the job: a.example.com, b.example.com\n1 may have it, as the server doesn't know their configs: c.example.com\n" {
+		t.Errorf("exit %d, asked %q: %s%s", code, asked, out, more)
+	}
+	answer = `{"agents":[{"name":"a.example.com","status":"online",` + last + `}]}` // an older server gives all agents, each with its last run of any job
+	if code, out, more := do("agents", "--job", "patch"); code != 1 || out != "" || !strings.Contains(more, "is older than this upkeepctl") {
+		t.Errorf("exit %d: %s%s", code, out, more)
+	}
+	for _, args := range [][]string{{"agents", "--job="}, {"agents", "--result", "failed"}, {"watch", "a", "b", "--job", "patch"}} {
+		if code, _, _ := do(args...); code != 2 || asked != "" {
+			t.Errorf("%v: exit %d, asked %q", args, code, asked)
+		}
+	}
+}

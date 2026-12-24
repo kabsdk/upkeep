@@ -2549,3 +2549,16 @@ wasn't there.
   The server keeps which runs were unblocks, and finds it for older ones in what they said first.
 - **Never, unknown and none are three words.** None of the jobs in its config has changed the machine; the server doesn't know which of its jobs would; and no step of its jobs has `lease: true`, so Upkeep can't know.
 - **The server keeps a job's last change for longer than a year,** as it does the job's last run, or the page would say *never*.
+
+### 70. The list of agents can be of one job
+
+24 December 2026, the owner. Who hasn't been patched for 30 days, who has the job at all, and where it never succeeded: the page answered none of these.
+
+- **It is the same list with a choice above it,** and no page of its own. The status, the group and what was typed stay as they were chosen, and *Needs attention* means the same as without a job: a list that hid a failed search for updates behind *patch* would have
+  fewer agents than the number above it says.
+- **"Success" is the word of `UpkeepNoSuccess`:** a run that succeeded or had nothing to do. "Passed" is three results elsewhere, with *reboot pending*, and nobody has checked the machine after that one.
+  - A run's result stays *reboot pending* also once the machine has booted. So the last success keeps its time, with *reboot pending* below it while the agent waits for that, and *rebooted since* beside the last run after it.
+- **An unblock is neither a job's last run nor its success,** as in decision 69.
+- **Who doesn't have the job and whose config the server doesn't know are two answers.** One that has never connected may have it.
+- **The answer says which job it is for:** an older server ignores the question and gives all agents, and `upkeepctl` would show the last run of any job as this one's.
+- **The server keeps a job's last success for longer than a year,** or the oldest of all would read *never*.

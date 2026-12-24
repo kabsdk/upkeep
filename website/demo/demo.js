@@ -104,7 +104,7 @@ const KINDS = {
     before: [["failover", own("pg-failover"), "failback"], ["post-failover-check", own("pg-cluster-ok"), "none"]], after: ["failback", own("pg-failback")], closing: [own("pg-cluster-ok")] },
   k3s: { checks: [check("unit-active", "k3s.service"), check("k8s-node-ready")], services: ["k3s.service"],
     before: [["drain", [LIB + "jobs/k8s-drain", "--timeout=15m"], "uncordon"]], after: ["uncordon", [LIB + "jobs/k8s-uncordon"]] },
-  ceph: { checks: [check("unit-active", "ceph.target")], opening: [check("ceph-ok-to-stop")], closing: [check("ceph-health-ok")], every: 60, tries: 12 * 3600,
+  ceph: { noReboot: true, checks: [check("unit-active", "ceph.target")], opening: [check("ceph-ok-to-stop")], closing: [check("ceph-health-ok")], every: 60, tries: 12 * 3600,
     before: [["enter-maintenance", [LIB + "jobs/ceph-maintenance", "enter"], "leave-maintenance"]], after: ["leave-maintenance", [LIB + "jobs/ceph-maintenance", "exit"]] },
   worker: { checks: [check("unit-active", "worker.service"), check("http", "http://127.0.0.1:9000/healthz")], services: ["worker.service"],
     before: [["pause-work", own("worker-pause"), "resume-work"]], after: ["resume-work", own("worker-resume")] },
@@ -163,7 +163,7 @@ function jobsOf(k, group) {
     __proto__: null, // so that it has no job "constructor"
     "find-updates": [{ name: "list-updates", run: [[LIB + "jobs/dnf-check"]], timeout: 300 }],
     patch: [pre, ...before, { name: "patch", lease: true, run: [[LIB + "jobs/dnf-patch"]] }, reboot("if_requested"), ...after, post],
-    reboot: [pre, ...before, reboot("always"), ...after, post],
+    ...(k.noReboot ? {} : { reboot: [pre, ...before, reboot("always"), ...after, post] }), // its patch does what is needed
   };
 }
 
@@ -1410,7 +1410,16 @@ const ANSWERS = {
   "/me": () => ({ name: YOU, role: person.role, via: "sign-in", until: now() + 12 * HOUR, changes: person.role !== "viewer", second_factor: false }),
   "/server": () => ({ name: server.name, version: VERSION, started: server.started, time_zone: zone, agents: AGENTS.size, connected: [...AGENTS.values()].filter((a) => a.connected).length,
     certificates: [{ use: "server", until: START + 254 * DAY }, { use: "people", until: START + 61 * DAY }], schedules: doc.schedules.length, revision: doc.revision }),
-  "/agents": () => ({ agents: [...AGENTS.values()].map(agentInfo).sort((a, b) => (a.name < b.name ? -1 : 1)) }),
+  "/agents": (q) => {
+    const job = q.get("job"), all = [...AGENTS.values()].sort((a, b) => (a.name < b.name ? -1 : 1)), without = job ? all.filter((a) => !a.jobs[job]).map((a) => a.name) : [];
+    const agents = all.filter((a) => !without.includes(a.name)).map((a) => {
+      const { last, last_change, nothing_to_do, next, ...info } = agentInfo(a);
+      if (!job) return { ...info, last, last_change, nothing_to_do, next };
+      const runs = a.runs.filter((r) => r.job === job && r.result && !r.unblocks), of = [runs.at(-1), runs.findLast((r) => ["succeeded", "nothing to do"].includes(r.result))].map((r) => r && short(r));
+      return { ...info, last: of[0], last_success: of[1], next: next?.filter((n) => n.job === job) };
+    });
+    return { agents, job: job || undefined, without: without.length ? without : undefined };
+  },
   "/groups": () => ({ groups: groups().map(({ name, members }) => ({ name, members, differ: differ(name) })) }),
   "/facts": () => ({ agents: Object.fromEntries([...AGENTS.values()].map((a) => [a.name, Object.fromEntries(Object.entries(a.facts).map(([job, f]) => [job, Object.fromEntries(Object.values(f).map(({ key, value }) => [key, value]))]))])) }),
   "/runs": (q) => {

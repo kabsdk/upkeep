@@ -96,6 +96,27 @@
       "text?": "string"
      },
      "last_out?": "int",
+     "last_success?": {
+      "agent?": "string",
+      "by?": "string",
+      "ended?": "int",
+      "job?": "string",
+      "lease_over?": "int",
+      "lease_taken?": "int",
+      "result?": "string",
+      "run": "string",
+      "started": "int",
+      "steps?": [
+       {
+        "bad?": "bool",
+        "from": "int",
+        "name": "string",
+        "to?": "int"
+       }
+      ],
+      "summary?": "string",
+      "text?": "string"
+     },
      "lease?": {
       "held": "bool",
       "run": "string",
@@ -184,6 +205,13 @@
      "status": "string",
      "version?": "string"
     }
+   ],
+   "job?": "string",
+   "unknown?": [
+    "string"
+   ],
+   "without?": [
+    "string"
    ]
   },
   "/agents/{agent}/config": {

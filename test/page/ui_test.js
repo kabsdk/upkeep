@@ -113,7 +113,7 @@ async function click(pg, what) {
 // ---------- every kind of page ----------
 
 const app = "#/agents/app01" + M, back = "#/agents/backup01" + M, media = "#/agents/media01" + M, wrk = "#/agents/wrk01" + M;
-const KINDS = ["#/agents", back, media, back + "?tab=activity", wrk + "?tab=connection", media + "?tab=config", app + "/jobs/patch", media + "/jobs/patch?view=facts&run=11", media + "/runs/patch-11", media + "/runs/patch-11?view=facts",
+const KINDS = ["#/agents", "#/agents?job=patch&sort=-success", "#/agents?job=nobody-has-it", back, media, back + "?tab=activity", wrk + "?tab=connection", media + "?tab=config", app + "/jobs/patch", media + "/jobs/patch?view=facts&run=11", media + "/runs/patch-11", media + "/runs/patch-11?view=facts",
   app + "/runs/patch-12", back + "/runs/patch-10", "#/groups", "#/groups/worker", "#/groups/cluster", "#/schedules", "#/schedules/apps", "#/schedules/storage", "#/schedules/apps/runs/11", "#/schedules/apps/runs/12", "#/schedules/worker/runs/12?group=worker",
   "#/new-schedule", "#/schedules/apps/edit", "#/activity", "#/activity?kind=person", "#/server", "#/agents/nobody", "#/nothing"];
 
@@ -154,6 +154,9 @@ const LINKS = [
   ["#/agents", cell("storage01", "Status"), "#/agents/storage01" + M + "?tab=connection", there("text=/Certificate/ >> nth=0")],
   ["#/agents", cell("ci01", "Next"), "#/schedules/tools"],
   ["#/agents", cell("ceph01", "Next"), "#/schedules/storage"],
+  ["#/agents?job=patch", cell("backup01", "Success"), back + "/runs/patch-9"],
+  ["#/agents?job=reboot", "#x-of a >> nth=1", "#/agents/ceph02" + M],
+  ["#/agents?job=patch", "#x-sum a:has-text('attention')", "#/agents?f=needs"],
   ["#/agents", "tr:has-text('ci01.') td[data-l=Group]", "#/agents/ci01" + M],
   [back, "#x-st a", back + "/runs/patch-10"],
   [app, "tr:has(.jn:text-is('patch')) td[data-l=Next] a >> nth=0", "#/schedules/apps"],
@@ -1434,6 +1437,112 @@ test("the list of agents says when each machine was last changed", async () => {
   await pg.setViewportSize({ width: 1222, height: 900 });
   await pg.evaluate(() => { document.querySelector("#th-ended").style.width = "19%"; });
   assert.equal(await lines(".tk"), 1, "an age on two lines");
+  await pg.done();
+});
+
+test("the list for one job says who has it, when it last succeeded there, and leads back to any change", async () => {
+  const pg = await open("#/agents?q=01&ended=succeeded-patch&status=online,blocked"), at = () => pg.evaluate("location.hash"), names = () => pg.locator("#x-b tr").evaluateAll((L) => L.map((x) => x.dataset.h.slice(9).split(".")[0])), of = async () => (await pg.innerText("#x-of")).replace(/\s+/g, " ");
+  assert.deepEqual(await pg.locator("#x-job option").allInnerTexts(), ["Any change", "find-updates", "patch", "reboot"]);
+  assert.equal(await pg.locator("#x-of").count(), 0);
+  const choose = async (job) => { const from = await at(); await pg.focus("#x-job"); await pg.selectOption("#x-job", job); await shown(pg, from); assert.equal(await pg.evaluate("document.activeElement.id"), "x-job"); };
+  await choose("patch");
+  assert.equal(await at(), "#/agents?job=patch&q=01&status=online,blocked"); // the list has no column Last change
+  assert.equal(await pg.inputValue("#x-q"), "01");
+  assert.ok((await names()).includes("backup01"));
+  await pg.click("text=Show all");
+  assert.deepEqual([await at(), (await names()).length, await of()], ["#/agents?job=patch", 26, "patch is on all 26 agents."]);
+  // Each column is of that job; and what needs attention is the same, whatever became of its last run.
+  const next = (host) => pg.innerText(`#x-b tr:has-text("${host}.") td[data-l=Next]`), nextOfPatch = await next("ci01");
+  await go(pg, "#/agents?job=patch&f=needs");
+  await pg.evaluate(() => { const a = agentOf("chat01.infra.example.com"); a.last = { ...a.last, job: "find-updates", result: "failed" }; redraw(); });
+  assert.deepEqual([(await names()).includes("chat01"), (await names()).length + " " + (await pg.innerText("#x-sum a:has-text('attention')")).split(" ")[1]], [true, "4 need"]);
+  await go(pg, "#/agents?job=find-updates");
+  assert.notEqual(await next("ci01"), nextOfPatch);
+  await go(pg, "#/agents?job=reboot");
+  assert.equal(await of(), "reboot is on 23 of 26 agents. ceph01.infra.example.com, ceph02.infra.example.com and ceph03.infra.example.com don't have it.");
+  assert.match((await pg.locator("#x-b td[data-l=Next]").allInnerTexts()).join(), /^(not scheduled,?)+$/);
+  // A job that is new in a config is there without a new page, and filters that don't fit beside the choice have a line of their own.
+  await pg.evaluate(() => { D.agents[0].jobs = [...D.agents[0].jobs, "scrub"]; redraw(); });
+  assert.deepEqual([await pg.locator("#x-job option").allInnerTexts(), await pg.inputValue("#x-job")], [["Any change", "find-updates", "patch", "reboot", "scrub"], "reboot"]);
+  await go(pg, "#/agents?job=patch&success=30-days,older,never");
+  assert.deepEqual(await pg.evaluate(() => { const [c, s] = [$("x-chips"), $("x-job")].map((x) => x.getBoundingClientRect()); return [$("x-chips").scrollWidth <= $("x-chips").clientWidth, c.top >= s.bottom]; }), [true, true]);
+  await go(pg, "#/agents?job=patch");
+
+  await pg.click("#th-success button");
+  assert.match(await pg.innerText("#x-menu"), /in the last 7 days\s*25\b[^]*8 to 30 days ago\s*1\b/);
+  await pg.click('#x-menu [data-down="1"]');
+  assert.equal(await at(), "#/agents?job=patch&sort=-success");
+  assert.equal((await names())[0], "backup01");
+  assert.match(await pg.innerText("#x-b tr >> nth=0"), /Blocked\s+at post-check, patch #10\s+Blocked\s+7 days ago\s+14 days ago\s+not while blocked/);
+  assert.match(await pg.locator("#x-b tr", { hasText: "media01" }).innerText(), /days ago\s+reboot pending/);
+  await pg.click("#th-success button");
+  await pg.click("#th-ended button");
+  assert.match(await pg.innerText("#x-menu"), /Blocked\s*1\b/);
+  assert.match(await pg.innerText("#x-menu"), /Failed\s*0\b/); // as someone may look for either
+  await pg.click("#th-success button");
+  await pg.click('#x-menu label:has-text("8 to 30 days ago")');
+  assert.deepEqual([await names(), (await pg.innerText("#x-chips .chip")).replace("\n", " ")], [["backup01"], "Last success: 8 to 30 days ago×"]);
+  await pg.keyboard.press("Escape");
+  await choose("find-updates");
+  assert.deepEqual([await at(), await names()], ["#/agents?job=find-updates&sort=-success&success=30-days", []]);
+  await pg.goBack();
+  await shown(pg, "#/agents?job=find-updates&sort=-success&success=30-days");
+  assert.deepEqual([await at(), await names(), await pg.inputValue("#x-job")], ["#/agents?job=patch&sort=-success&success=30-days", ["backup01"], "patch"]);
+  await choose("");
+  assert.equal(await at(), "#/agents");
+
+  await go(pg, "#/agents?job=nobody-has-it");
+  assert.deepEqual([await of(), await pg.innerText("#x-none"), await pg.inputValue("#x-job")], ["nobody-has-it is on 0 of 26 agents. 26 agents don't have it.", "No agent has the job nobody-has-it.", "nobody-has-it"]);
+  assert.deepEqual(await pg.evaluate(() => {
+    const none = (d) => { PAGES.agents.draw(cur, d); return [$("x-of"), $("x-none")].map((x) => x.innerText.trim()); }, [a] = D.agents.splice(0, 25);
+    return [none({ agents: D.agents }), none({ agents: [], unknown: [a.name] })];
+  }), [["nobody-has-it is on 1 of 1 agent.", "No agent matches."], ["nobody-has-it is on 0 of 1 agent. app01.infra.example.com may have it: the server doesn't know its config.", "No agent is known to have the job nobody-has-it."]]);
+
+  // Who doesn't have it is told from whose config the server doesn't know; and what never succeeded comes first.
+  await pg.evaluate(() => {
+    const all = fetch;
+    globalThis.fetch = async (path, o) => {
+      if (!path.includes("/agents?job=")) return all(path, o);
+      const got = await (await all(path, o)).json(), some = (n) => got.agents.splice(0, n).map((a) => a.name);
+      Object.assign(got, { without: some(cur.q.has("few") ? 2 : 7), unknown: some(1) });
+      delete got.agents.at(-1).last_success;
+      return new Response(JSON.stringify(got));
+    };
+  });
+  await go(pg, "#/agents?job=patch&sort=-success");
+  assert.ok(await pg.locator("#x-b td[data-l='Last run'] a").first().evaluate((x) => { x.querySelector(".tk").textContent = "20 days ago"; return x.getBoundingClientRect().height < 30; }), "an age of two digits is on a line of its own");
+  const gone = pg.locator("#x-of details a");
+  assert.match(await of(), /^patch is on 18 of 26 agents\. 7 agents don't have it\. \w+\.infra\.example\.com may have it: the server doesn't know its config\.$/);
+  assert.equal(await gone.first().isVisible(), false);
+  await pg.click("#x-of summary");
+  await pg.clock.runFor(30_000);
+  assert.deepEqual([await gone.first().isVisible(), await gone.count()], [true, 7]); // and it stays open
+  assert.equal((await names())[0], "wrk05");
+  assert.match(await pg.innerText("#x-b tr >> nth=0"), /\bnever\b/);
+  assert.deepEqual(await pg.evaluate(() => {
+    document.querySelector("#x-b td").replaceChildren(nameH("database-primary01.infrastructure.internal.example.com"));
+    return [...document.querySelector("#x-b .dom").childNodes].filter((n) => n.data).map((n) => { const r = document.createRange(); r.selectNodeContents(n); return r.getClientRects().length; });
+  }), [1, 1, 1, 1], "a long name breaks at its dots");
+  await go(pg, "#/agents?job=patch&few=1");
+  assert.match(await of(), /^patch is on 23 of 26 agents\. app01\.infra\.example\.com and backup01\.infra\.example\.com don't have it\. /);
+  await pg.done();
+});
+
+test("the search leads to the agents that have a job", async () => {
+  const pg = await open("#/schedules");
+  await pg.keyboard.press("/");
+  for (const [q, says] of [["patch", "Job patch, on 26 agents"], ["job reboot", "Job reboot, on 23 agents"]]) {
+    await pg.fill("#pal-q", q);
+    await pg.clock.runFor(2000);
+    assert.equal(await pg.locator("#pal-r a", { hasText: /^Job / }).innerText(), says);
+  }
+  await pg.fill("#pal-q", "patch app01");
+  await pg.clock.runFor(2000);
+  assert.doesNotMatch(await pg.innerText("#pal-r"), /Job patch, on/);
+  await pg.fill("#pal-q", "patch");
+  await pg.clock.runFor(2000);
+  assert.equal(await click(pg, "#pal-r a:has-text('Job patch')"), "#/agents?job=patch");
+  assert.equal(await pg.locator("#x-b tr").count(), 26);
   await pg.done();
 });
 

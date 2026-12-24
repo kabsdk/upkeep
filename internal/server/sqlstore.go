@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
@@ -364,6 +365,20 @@ func (st *SQLStore) LastChange(agent string, jobs []string) (change, idle *RunIn
 
 // idles are the runs that passed and had nothing to change.
 const idles = `changed = 0 AND unblocks = 0 AND result IN ('succeeded', 'nothing to do', 'reboot pending')`
+
+func (st *SQLStore) Newest(agent, job string, results ...string) (*RunInfo, error) {
+	as := `result != ''`
+	if len(results) > 0 {
+		as = `result IN (` + marks(len(results)) + `)`
+	}
+	r := &RunInfo{}
+	err := st.look.QueryRow(`SELECT run, started, ended, result FROM runs WHERE agent = ? AND rtrim(run, '0123456789.') = ? AND unblocks IS NOT 1 AND `+as+`
+		ORDER BY started DESC, run LIMIT 1`, slices.Concat([]any{agent, job + "-"}, anys(results))...).Scan(&r.Run, &r.Started, &r.Ended, &r.Result)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return r, err
+}
 
 // Run is what the store knows of a run, and whether it has it.
 func (st *SQLStore) Run(agent, run string) (RunInfo, bool, error) {

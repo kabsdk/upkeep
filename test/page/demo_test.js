@@ -119,6 +119,7 @@ test("the demo answers each GET as the server does", async () => {
   await all();
   d.on(180 * DAY);
   await all();
+  for (const job of ["patch", "nobody-has-it"]) await get("/agents", "/agents?job=" + job);
   d.press("network");
   const { schedules } = await d.get("/schedules"), check = async (name, change) => {
     asked.add("POST /schedules/check");
@@ -605,6 +606,23 @@ test("a lease that ends while its holder is cut off is still noted, and a group 
   assert.ok(run.summary.endsWith("; " + none) && !run.agents.some((x) => /^ldap/.test(x.agent)), run.summary);
 });
 
+test("the agents of one job are those that have it, with that job's runs", async () => {
+  const d = demo(), all = (await d.get("/agents")).agents, of = async (job) => d.get("/agents?job=" + job);
+  for (const job of ["patch", "find-updates"]) {
+    const got = await of(job);
+    assert.deepEqual([got.job, got.agents.length, got.without], [job, 26, undefined]);
+    for (const a of got.agents) {
+      const runs = (await d.get(`/agents/${a.name}/runs?job=${job}`)).runs.filter((r) => r.result);
+      assert.equal(a.last?.run, runs[0]?.run, a.name);
+      assert.equal(a.last_success?.run, runs.find((r) => ["succeeded", "nothing to do"].includes(r.result))?.run, a.name);
+      assert.deepEqual([(a.next || []).filter((n) => n.job !== job), a.last_change, a.nothing_to_do], [[], undefined, undefined]);
+      assert.equal(a.status, all.find((x) => x.name === a.name).status);
+    }
+  }
+  const none = await of("nobody-has-it");
+  assert.deepEqual([none.agents, none.without], [[], all.map((a) => a.name)]);
+});
+
 test("a control says what happens at that moment, or why it can't be pressed", async () => {
   const d = demo(0), c = (k) => d.controls[k].off() || d.controls[k].is()[1], hhmm = (t) => new Date(t).toISOString().slice(11, 16);
   const quiet = Object.fromEntries(Object.keys(d.controls).map((k) => [k, c(k)]));
@@ -692,9 +710,9 @@ test("a control says what happens at that moment, or why it can't be pressed", a
 
 // What the demo never sends.
 const NEVER = [
-  /^\/(agents\.agents\[\]\.(last|last_change|nothing_to_do)|runs\.runs\[\])\.(agent|by|lease_over|lease_taken|steps|summary|text)\b/, // the server sends no more of a run there either
+  /^\/(agents\.agents\[\]\.(last|last_success|last_change|nothing_to_do)|runs\.runs\[\])\.(agent|by|lease_over|lease_taken|steps|summary|text)\b/, // the server sends no more of a run there either
   /^\/agents\.agents\[\]\.running\.(agent|ended|lease_over|result|text)$/, // it goes on
-  /\.(never_connected|runs_unknown|state_unknown|more_blocked|remote_window|remote_min_interval)$/, // no agent is new, or older than the server, blocked by over 16 runs, or limits what the server may start
+  /^\/agents\.unknown$|\.(never_connected|runs_unknown|state_unknown|more_blocked|remote_window|remote_min_interval)$/, // no agent is new, or older than the server, blocked by over 16 runs, or limits what the server may start
   /\.outside\b/, // no agent says that it is in a group whose members don't name it
   /^\/activity\.kept_from\b/, // the server hasn't dropped any
   /^\/(runs|agents\/\{agent\}\/runs)\.left_out\b/, // no agent has that many more runs than the others
