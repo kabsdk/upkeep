@@ -152,23 +152,30 @@ func TestGuideJobs(t *testing.T) {
 	}
 }
 
-// Which column of a run's facts each step's go into.
+// Which steps have the lease, and which column of a run's facts each step's go into.
 func TestGuideFacts(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
 		m.cfg, m.upFor = parsed(t, "app01.infra.example.com", "", jobsIn(t, "facts")[0]), 100*time.Hour
 		m.cmds.facts = map[string]string{}
-		want, others := map[string]string{}, 0
+		want, steps := map[string]string{}, []string{}
 		for _, row := range table(t, "facts")[1:] {
+			lease, _, _ := strings.Cut(row[1], ",")
+			for name := range strings.SplitSeq(row[0], ", ") {
+				steps = append(steps, name+" "+lease)
+			}
 			if row[2] == "nothing" {
-				others++
 				continue
 			}
 			facts := strings.Fields(row[2])
 			m.cmds.facts[row[0]], want[row[3]] = strings.Join(facts, "\n"), strings.Join(slices.Sorted(slices.Values(facts)), " ")
 		}
-		if len(want) != 2 || others != 1 {
-			t.Fatalf("%q", want)
+		var is []string
+		for _, s := range m.cfg.Jobs["patch"].Steps {
+			is = append(is, s.Name+map[bool]string{true: " yes", false: " no"}[s.NeedsLease()])
+		}
+		if len(want) != 2 || !slices.Equal(steps, is) {
+			t.Fatalf("%q, and the steps are %q, want %q", want, steps, is)
 		}
 		m.up()
 		defer m.down()

@@ -487,7 +487,7 @@ $ upkeepctl watch app01.infra.example.com find-updates-1</code></pre>
     <p>A command alone can only print. A script of yours can also report facts, such as how many updates there are, and the server <a href="#facts">keeps them</a>. Write one
       on <code>app01</code>. On Debian and Ubuntu, put these two lines in place of its third:</p>
 <pre><code>apt-get --quiet --error-on=any update &gt;/dev/null
-updates=$(apt-get --simulate --with-new-pkgs upgrade | sed -n '/^Inst [^ ]* \[/p')</code></pre>
+updates=$(apt-get --simulate dist-upgrade | sed -n '/^Inst [^ ]* \[/p')</code></pre>
     <p>The script:</p>
 <pre><code>app01$ sudo install -d /usr/libexec/upkeep/jobs
 app01$ sudo tee /usr/libexec/upkeep/jobs/list-updates &gt;/dev/null &lt;&lt;'EOF'
@@ -557,22 +557,25 @@ app01.infra.example.com started find-updates-2
         run: [/usr/libexec/upkeep/jobs/list-updates]</code></pre>
     <p>To have it on a machine, put the script there first, root's and mode 0755, then the job into the config, and restart the agent. <a href="#first-script">Getting started</a> has the
       commands, with <code>check-config</code> before the restart.</p>
-    <p><b>A job that changes something ends with a check.</b> A service takes a moment to start, so the check is tried again: here 5 seconds after each try, for a minute.
-      <code>timeout</code> is how long one try may take:</p>
+    <p><b>A job that changes something ends with a check, and needs <code>lease: true</code>.</b> In a <a href="#groups">group</a> one member has the lease at a time, from the
+      first such step to the last. So a config that breaks the service breaks it on one member, and not on all. A service takes a moment to start, so the check is tried again: here
+      5 seconds after each try, for 5 minutes. <code>timeout</code> is how long one try may take:</p>
 <pre><code>  reload-web:
     steps:
       - name: reload
+        lease: true
         run: [/usr/bin/systemctl, reload, nginx.service]
       - name: check
+        lease: true
         run: [/usr/libexec/upkeep/checks/web-answers]
         timeout: 10s
-        retry: {every: 5s, for: 1m}</code></pre>
-    <p>The check is a script of two lines. It prints what it saw, also when all is well:</p>
+        retry: {every: 5s, for: 5m}</code></pre>
+    <p>The check is a short script. It prints what it saw, also when all is well:</p>
 <pre><code>#!/bin/bash
-curl --fail --silent --show-error --max-time 5 --output /dev/null \
-  --write-out 'http://localhost/ answers with %{http_code}\n' http://localhost/</code></pre>
-    <p><b>A step in which the machine may be down needs <code>lease: true</code>.</b> In a <a href="#groups">group</a> one member has the lease at a time, from the first such step to
-      the last. That last one is a check, too: it says when the next member may go. A step with <code>reboot</code> in place of <code>run</code> reboots the machine:</p>
+code=$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' http://localhost/)
+echo "http://localhost/ answers with $code"
+[ "$code" = 200 ]                         <span class="c"># and not 301: the page it leads to may be broken</span></code></pre>
+    <p><b>A step with <code>reboot</code> in place of <code>run</code></b> reboots the machine. This job looks first, without the lease, so it leaves a machine alone that isn't well:</p>
 <pre><code>  patch:
     steps:
       - name: pre-check
@@ -646,7 +649,8 @@ curl --fail --silent --show-error --max-time 5 --output /dev/null \
 <pre><code>#!/bin/bash
 set -euo pipefail
 dnf needs-restarting --help &gt;/dev/null       <span class="c"># fails without that package</span>
-dnf --assumeyes --refresh upgrade
+dnf --assumeyes --refresh --downloadonly upgrade || exit 12   <span class="c"># only fetches, so if it can't: not now</span>
+dnf --assumeyes upgrade
 rc=0
 dnf needs-restarting --reboothint || rc=$?   <span class="c"># 0: no reboot is needed; 1: one is</span>
 [ "$rc" = 1 ] &amp;&amp; exit 10                     <span class="c"># Upkeep reboots, if the job has a step for it</span>
@@ -655,11 +659,18 @@ exit "$rc"</code></pre>
 <pre><code>#!/bin/bash
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
-apt-get --quiet --error-on=any update
-apt-get --quiet --yes --with-new-pkgs --option Dpkg::Options::=--force-confdef \
-  --option Dpkg::Options::=--force-confold upgrade
+upgrade=(apt-get --quiet --yes --with-new-pkgs --option DPkg::Lock::Timeout=600
+  --option Dpkg::Options::=--force-confdef --option Dpkg::Options::=--force-confold upgrade)
+apt-get --quiet --error-on=any update || exit 12              <span class="c"># these two only fetch, so if one can't: not now</span>
+"${upgrade[@]}" --download-only || exit 12
+"${upgrade[@]}"
 if [ -e /run/reboot-required ]; then exit 10; fi</code></pre>
     <ul>
+      <li>If the updates can't be fetched, as without a network, nothing was changed. The run is then Deferred, and the agent isn't blocked. The <a href="#metrics">alert</a>
+        <code>UpkeepNoSuccess</code> tells when that goes on for two weeks.</li>
+      <li><b>A service goes on with the old version of a library,</b> such as openssl, until it restarts, and for most libraries neither script asks for a reboot. Restart the services
+        that matter in a step with the lease after <code>patch</code>, or write <code>reboot: always</code>. <code>dnf needs-restarting --services</code> names them.</li>
+      <li>apt keeps an update back if another package would have to go for it, and the script still exits 0. The <a href="#facts">fact</a> <code>updates.pending</code> counts it.</li>
       <li>Without <code>--with-new-pkgs</code>, a new kernel is left out.</li>
       <li>Without the two <code>Dpkg</code> options, dpkg asks what to do with a config file that you changed, and fails. With them yours stays, and the package's new one is beside it
         as <code>.dpkg-dist</code>.</li>
@@ -668,7 +679,8 @@ if [ -e /run/reboot-required ]; then exit 10; fi</code></pre>
     </ul>
     <p class="warn"><b>Let nothing else upgrade the machine,</b> or two members of a group may do it at once. On AlmaLinux and RHEL,
       <code>dnf-automatic</code> does it, if somebody installed it. On Debian and Ubuntu, <code>unattended-upgrades</code> does it every day once it is installed, as it is on Ubuntu
-      Server. This line in <code>/etc/apt/apt.conf.d/99-upkeep</code> ends that: <code>APT::Periodic::Unattended-Upgrade "0";</code></p>
+      Server. This line in <code>/etc/apt/apt.conf.d/99-upkeep</code> ends that: <code>APT::Periodic::Enable "0";</code> It ends apt's own daily <code>update</code> too, during which
+      <code>apt-patch</code> couldn't fetch anything.</p>
     <p>With the job <code>patch</code> from above, a run looks like this. The lines with <code>==</code> are the agent's, and the others are what the commands print:</p>
 <pre><code>$ upkeepctl run app01.infra.example.com patch --reason "the first patch"
 app01.infra.example.com started patch-1
@@ -868,7 +880,7 @@ Reboot:   pending since 2026-12-24 14:04:11, asked for by step patch of patch #1
           with a job that has one, or sudo systemctl reboot
   …</code></pre>
     <p><b>The machine needs that reboot until it has booted again,</b> whoever reboots it. <code>upkeep status</code> shows
-      it, and how to do it now. The next run that gets to a reboot step within the limit does it, also if its own steps didn't ask for one. Until then, a
+      it, and how to do it now. In a group the machine needs the <a href="#groups">lease</a> for it, so go by what that machine says and not by the output above. The next run that gets to a reboot step within the limit does it, also if its own steps didn't ask for one. Until then, a
       run of a job with a reboot step ends as "reboot pending" and not as "succeeded" or "nothing to do".</p>
     <p><b>If the machine is back later than <code>boot_timeout</code>,</b> 15 minutes by default, the run goes on, with a
       warning that says how long it was away. The closing check decides whether the machine is well. In a group, every other
@@ -972,16 +984,17 @@ echo "summary=$pending updates pending" &gt;&gt;"$UPKEEP_FACTS"</code></pre>
     <p>What it reported goes into two columns, by the first step with <code>lease: true</code>:</p>
     <div class="tw keep"><table>
       <tr><th>Step</th><th>Lease</th><th>It reported</th><th>Column</th></tr>
+      <tr><td><code>pre-check</code></td><td>no</td><td>nothing</td><td></td></tr>
       <tr><td><code>facts-before</code></td><td>no</td><td><code>updates.pending=96</code><br><code>glibc.version=2.34-168.el9_6.24</code></td><td>Before</td></tr>
       <tr><td><code>patch</code>, <code>reboot</code>, <code>post-check</code></td><td>yes</td><td>nothing</td><td></td></tr>
-      <tr><td><code>facts-after</code></td><td>no, its turn is over</td><td><code>updates.pending=0</code><br><code>glibc.version=2.34-290.el9_9.3</code></td><td>After</td></tr>
+      <tr><td><code>facts-after</code></td><td>no, the lease is over</td><td><code>updates.pending=0</code><br><code>glibc.version=2.34-290.el9_9.3</code></td><td>After</td></tr>
     </table></div>
     <ul>
       <li>From the first step with the lease on, everything is After. A job without such a step has one column, Value.</li>
       <li>Of a key that is reported more than once, the last value before and the last one after are kept, also when the step fails.</li>
       <li>Facts belong to the job that reported them: two jobs may each have their own <code>updates.pending</code>.</li>
       <li>The key <code>summary</code> isn't in the table. The page shows the last one beside the run, quoted as the script's words: here <code>0 updates pending</code>.</li>
-      <li>If <code>facts-after</code> fails, the run has Failed, though the machine is well, and that <a href="#states">blocks a schedule</a>. If a number isn't worth it, let the script exit 0 all the
+      <li>If <code>facts-after</code> fails, the run has Failed, though the machine is well, and its schedule is <a href="#states">blocked</a> and starts no more agents. If a number isn't worth it, let the script exit 0 all the
         same: the run then has only what was reported before.</li>
     </ul>
     <p><b>Where they are:</b> an agent's page has what each job last reported, in the column <em>Reported</em>. A job and a run have a tab <em>Facts</em>:
