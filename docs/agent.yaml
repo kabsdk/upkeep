@@ -309,6 +309,8 @@ group:
 #         lease: true
 #         undo: none                                # it only looks
 #         run: [/usr/local/libexec/pg-cluster-ok]   # 12 = not now: failback runs
+#         timeout: 2m
+#         retry: {every: 30s, for: 15m}
 #       - name: patch
 #         lease: true
 #         run: [/usr/libexec/upkeep/jobs/dnf-patch]

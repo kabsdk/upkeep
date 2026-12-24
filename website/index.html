@@ -408,7 +408,7 @@ jobs:
   find-updates:
     steps:
       - name: list-updates
-        run: [/usr/bin/dnf, --quiet, repoquery, --upgrades, --latest-limit=1]
+        run: [/usr/bin/dnf, --quiet, --refresh, repoquery, --upgrades, --latest-limit=1]
         timeout: 5m
 EOF</code></pre>
     <p><b>Check</b> it. The warning is right here, as the certificates come in the next step. If <code>upkeep01</code> is the agent too, it has the CA already, and there are four warnings, one for each
@@ -468,7 +468,7 @@ app01.infra.example.com                  online</code></pre>
 <pre><code>$ upkeepctl run app01.infra.example.com find-updates --reason "a first try"
 app01.infra.example.com started find-updates-1
 19:08:01 == started, asked for by the Upkeep server, for first-steps
-19:08:01 == step list-updates: command 01, /usr/bin/dnf --quiet repoquery --upgrades --latest-limit=1
+19:08:01 == step list-updates: command 01, /usr/bin/dnf --quiet --refresh repoquery --upgrades --latest-limit=1
 19:08:02   curl-minimal-0:7.76.1-44.el9_9.1.x86_64
 19:08:02   dbus-1:1.12.20-10.el9_9.1.x86_64
            …
@@ -493,7 +493,7 @@ updates=$(apt-get --simulate --with-new-pkgs upgrade | sed -n '/^Inst [^ ]* \[/p
 app01$ sudo tee /usr/libexec/upkeep/jobs/list-updates &gt;/dev/null &lt;&lt;'EOF'
 #!/bin/bash
 set -euo pipefail
-updates=$(dnf --quiet repoquery --upgrades --latest-limit=1)
+updates=$(dnf --quiet --refresh repoquery --upgrades --latest-limit=1)
 count=$(grep -c . &lt;&lt;&lt;"$updates" || true)
 echo "$updates"
 echo "updates.pending=$count" &gt;&gt;"$UPKEEP_FACTS"
@@ -591,6 +591,7 @@ curl --fail --silent --show-error --max-time 5 --output /dev/null \
         run: *checks
         timeout: 2m
         retry: {every: 30s, for: 1h}</code></pre>
+    <p>The script <code>dnf-patch</code> is under <a href="#patching">Patching</a>.</p>
     <p><b>A step whose work has to be put back,</b> such as a failover, names in <code>undo</code> the later step that does it: see <a href="#early">Undo and abort</a>.</p>
     <p>These are all keys of a step:</p>
     <div class="tw"><table>
@@ -765,36 +766,42 @@ app01.infra.example.com started patch-1
       lease has started, the closing check and the shared checks follow before the lease is over. If putting things back fails, the agent is
       blocked if it has the lease. What the page then calls the run is under <a href="#results">Results</a>.</p>
     <p>This is the job of <code>db01</code>, the primary of a database in a group with <code>db02</code>. Before it is patched, <code>db02</code> takes over:</p>
-<pre><code>patch:
-  steps:
-    - name: pre-check
-      run: [/usr/local/libexec/pg-ready]
-    - name: failover
-      lease: true
-      undo: failback                    <span class="c"># a later step of this job</span>
-      run: [/usr/local/libexec/pg-failover]
-    - name: post-failover-check
-      lease: true
-      undo: none                        <span class="c"># it only looks</span>
-      run: [/usr/local/libexec/pg-cluster-ok]
-    - name: patch                       <span class="c"># the point of no return</span>
-      lease: true
-      run: [/usr/libexec/upkeep/jobs/dnf-patch]
-    - name: reboot
-      lease: true
-      reboot: if_requested
-    - name: failback
-      lease: true
-      run: [/usr/local/libexec/pg-failback]
-      timeout: 5m
-      retry: {every: 30s, for: 15m}
-    - name: post-check                  <span class="c"># the closing check</span>
-      lease: true
-      run: [/usr/local/libexec/pg-cluster-ok]
-      timeout: 2m
-      retry: {every: 30s, for: 1h}</code></pre>
+<pre><code>  patch:
+    steps:
+      - name: pre-check
+        run: [/usr/local/libexec/pg-ready]
+      - name: failover
+        lease: true
+        undo: failback                    <span class="c"># a later step of this job</span>
+        run: [/usr/local/libexec/pg-failover]
+      - name: post-failover-check
+        lease: true
+        undo: none                        <span class="c"># it only looks</span>
+        run: [/usr/local/libexec/pg-cluster-ok]
+        timeout: 2m
+        retry: {every: 30s, for: 15m}
+      - name: patch                       <span class="c"># the point of no return</span>
+        lease: true
+        run: [/usr/libexec/upkeep/jobs/dnf-patch]
+      - name: reboot
+        lease: true
+        reboot: if_requested
+      - name: failback
+        lease: true
+        run: [/usr/local/libexec/pg-failback]
+        timeout: 5m
+        retry: {every: 30s, for: 15m}
+      - name: post-check                  <span class="c"># the closing check</span>
+        lease: true
+        run: [/usr/local/libexec/pg-cluster-ok]
+        timeout: 2m
+        retry: {every: 30s, for: 1h}</code></pre>
+    <p><b><code>db02</code> has a job <code>patch</code> too,</b> as a schedule runs the same job on both, but without the three steps for the failover. Only the block <code>group</code> has to be the
+      same on every member. Its pre-check exits 12 if <code>db02</code> is the primary just then.</p>
+    <p><b>On a night without updates</b> the failover isn't needed. Let the pre-check exit 11 then, and nothing else runs. But not if the machine needs a reboot, as 11 skips that too.</p>
     <div class="tw wrap"><table>
       <tr><th>What happens</th><th>What still runs</th><th>Result</th></tr>
+      <tr><td><code>pre-check</code> fails</td><td>nothing</td><td>Failed</td></tr>
       <tr><td><code>db02</code> has the lease</td><td>nothing</td><td>Deferred</td></tr>
       <tr><td><code>failover</code> exits 12</td><td><code>failback</code>, <code>post-check</code> and the shared checks</td><td>Deferred</td></tr>
       <tr><td><code>post-failover-check</code> exits 12</td><td><code>failback</code>, <code>post-check</code> and the shared checks</td><td>Deferred</td></tr>
@@ -803,6 +810,7 @@ app01.infra.example.com started patch-1
       <tr><td>The same, and <code>failover</code> then fails</td><td>nothing</td><td>Blocked</td></tr>
       <tr><td>Somebody aborts during <code>patch</code></td><td>everything: the abort is refused</td><td>Succeeded</td></tr>
       <tr><td><code>failover</code> fails</td><td>nothing</td><td>Blocked</td></tr>
+      <tr><td><code>post-failover-check</code> fails</td><td>nothing</td><td>Blocked</td></tr>
       <tr><td>The script of <code>patch</code> can't be started</td><td><code>failback</code>, <code>post-check</code> and the shared checks</td><td>Failed</td></tr>
       <tr><td><code>patch</code> fails</td><td>nothing</td><td>Blocked</td></tr>
     </table></div>
@@ -812,7 +820,7 @@ app01.infra.example.com started patch-1
     <p><b>Except when a step up to the point of no return could never be started,</b> as when its script is missing. It has
       changed nothing, so what the steps before it did is put back and the closing check runs. If that passes, the
       run has failed, and nobody has to log in to the machine.</p>
-    <p><b>After an abort,</b> a step with an <code>undo</code>, or one that puts something back, finishes the try it is in, which can take as long as its
+    <p><b>After an abort,</b> a step whose <code>undo</code> names a step, or one that puts something back, finishes the try it is in, which can take as long as its
       timeout: a whole failover is easier to put back than half of one. If that was its last try and it fails, the
       agent is blocked like after any failure with the lease. Any other step is stopped at once. Once the first command of the point of no return has started, an abort is refused,
       and the run's output says so.</p>
@@ -823,12 +831,17 @@ app01.infra.example.com started patch-1
     <h3>Reboots</h3>
     <p>The agent owns reboots, because no script can hold a lease across its own reboot.</p>
     <ol>
-      <li>It checks its reboot limit, such as "not within 2 hours of the last boot", and runs the peer checks
+      <li>It checks its <a href="#config">reboot limit</a>, by default "not within 2 hours of the last boot", and runs the peer checks
         again.</li>
       <li>It writes the run, the step and its boot ID to disk, and reboots as <code>systemctl reboot</code> does.</li>
       <li>On start, it reads that note before it dials. A new boot ID means it carries on with the step
         after the reboot.</li>
     </ol>
+    <p>The limit stands beside <code>jobs</code> in the config and goes for all of them. A machine that was just installed, or patched twice in a row, comes up against <code>min_uptime</code>:</p>
+<pre><code>reboot_limit:
+  min_uptime: 2h                <span class="c"># the default; 0 for none</span>
+  window: "02:00-05:00"         <span class="c"># by the machine's clock; left out, at any time</span></code></pre>
+    <p>A run whose machine rebooted:</p>
 <pre><code>13:43:46 == step patch passed in 9s
 13:43:46 == step reboot: the agent asks systemd to reboot the machine, because step patch asked for it. The run goes on after the boot
 13:43:47 == the agent is back after a reboot
@@ -924,34 +937,38 @@ Reboot:   pending since 2026-12-24 14:04:11, asked for by step patch of patch #1
     <p>A fact is a line <code>key=value</code> at the end of the file in <code>$UPKEEP_FACTS</code>. This is <code>/usr/libexec/upkeep/jobs/facts</code>, for AlmaLinux and RHEL:</p>
 <pre><code>#!/bin/bash
 set -euo pipefail
-updates=$(dnf --quiet repoquery --upgrades --latest-limit=1)   <span class="c"># if dnf fails, so does the script</span>
+updates=$(dnf --quiet --refresh repoquery --upgrades --latest-limit=1)   <span class="c"># if dnf fails, so does the script</span>
 pending=$(grep -c . &lt;&lt;&lt;"$updates" || true)
 glibc=$(rpm --query --queryformat '%{version}-%{release}' "glibc.$(uname -m)")
 echo "updates.pending=$pending" &gt;&gt;"$UPKEEP_FACTS"
 echo "glibc.version=$glibc" &gt;&gt;"$UPKEEP_FACTS"
 echo "summary=$pending updates pending" &gt;&gt;"$UPKEEP_FACTS"</code></pre>
+    <p>On Debian and Ubuntu, <a href="#first-script">Getting started</a> has the two lines that count the updates, and <code>dpkg-query --show --showformat '${Version}' libc6</code> gives the version.</p>
     <p>A patch that runs it before and after says what it changed. It isn't part of the closing check: if the script fails there, the agent is blocked, though the machine is well.
       <code>lease: false</code> says that the next member may go meanwhile:</p>
-<pre><code>patch:
-  steps:
-    - name: facts-before
-      run: [/usr/libexec/upkeep/jobs/facts]
-      timeout: 5m
-    - name: patch
-      lease: true
-      run: [/usr/libexec/upkeep/jobs/dnf-patch]
-    - name: reboot
-      lease: true
-      reboot: if_requested
-    - name: post-check
-      lease: true
-      run: [/usr/libexec/upkeep/checks/web-answers]
-      timeout: 2m
-      retry: {every: 30s, for: 1h}
-    - name: facts-after
-      lease: false
-      run: [/usr/libexec/upkeep/jobs/facts]
-      timeout: 5m</code></pre>
+<pre><code>  patch:
+    steps:
+      - name: pre-check
+        run: [/usr/libexec/upkeep/checks/web-answers]
+        timeout: 2m
+      - name: facts-before
+        run: [/usr/libexec/upkeep/jobs/facts]
+        timeout: 5m
+      - name: patch
+        lease: true
+        run: [/usr/libexec/upkeep/jobs/dnf-patch]
+      - name: reboot
+        lease: true
+        reboot: if_requested
+      - name: post-check
+        lease: true
+        run: [/usr/libexec/upkeep/checks/web-answers]
+        timeout: 2m
+        retry: {every: 30s, for: 1h}
+      - name: facts-after
+        lease: false
+        run: [/usr/libexec/upkeep/jobs/facts]
+        timeout: 5m</code></pre>
     <p>What it reported goes into two columns, by the first step with <code>lease: true</code>:</p>
     <div class="tw keep"><table>
       <tr><th>Step</th><th>Lease</th><th>It reported</th><th>Column</th></tr>
@@ -963,7 +980,9 @@ echo "summary=$pending updates pending" &gt;&gt;"$UPKEEP_FACTS"</code></pre>
       <li>From the first step with the lease on, everything is After. A job without such a step has one column, Value.</li>
       <li>Of a key that is reported more than once, the last value before and the last one after are kept, also when the step fails.</li>
       <li>Facts belong to the job that reported them: two jobs may each have their own <code>updates.pending</code>.</li>
-      <li>The key <code>summary</code> isn't in the table. The page shows it beside the run, quoted as the script's words.</li>
+      <li>The key <code>summary</code> isn't in the table. The page shows the last one beside the run, quoted as the script's words: here <code>0 updates pending</code>.</li>
+      <li>If <code>facts-after</code> fails, the run has Failed, though the machine is well, and that <a href="#states">blocks a schedule</a>. If a number isn't worth it, let the script exit 0 all the
+        same: the run then has only what was reported before.</li>
     </ul>
     <p><b>Where they are:</b> an agent's page has what each job last reported, in the column <em>Reported</em>. A job and a run have a tab <em>Facts</em>:
       <a href="demo/#/agents/media01.infra.example.com/runs/patch-11?view=facts">see one in the demo</a>. A key there leads to its value in each run of that job. The

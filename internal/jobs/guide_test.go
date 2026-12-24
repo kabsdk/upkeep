@@ -64,8 +64,8 @@ func jobsIn(t *testing.T, id string) (jobs []string) {
 		if !strings.Contains(s, "steps:\n") {
 			continue
 		}
-		if !strings.HasPrefix(s, " ") {
-			s = "  " + strings.ReplaceAll(s, "\n", "\n  ")
+		if !regexp.MustCompile(`^  [a-z]`).MatchString(s) {
+			t.Errorf("a job of section %s isn't indented as it stands below jobs:", id)
 		}
 		jobs = append(jobs, s+"\n")
 	}
@@ -242,6 +242,8 @@ func TestGuideUndo(t *testing.T) {
 				t.Errorf("the abort: %v", err)
 			}
 		}},
+		"pre-check fails":                      {exits: map[string][]int{"pre-check": {1}}, ran: "pre-check=1"},
+		"post-failover-check fails":            {exits: map[string][]int{"post-failover-check": slices.Repeat([]int{1}, 99)}, ran: begins + " failover" + strings.Repeat(" post-failover-check=1", 30)},
 		"failover fails":                       {exits: map[string][]int{"failover": {1}}, ran: begins + " failover=1"},
 		"The script of patch can't be started": {gone: "patch", ran: begins + " failover post-failover-check"},
 		"patch fails":                          {exits: map[string][]int{"patch": {1}}, ran: begins + " failover post-failover-check patch=1"},
