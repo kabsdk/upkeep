@@ -180,7 +180,7 @@ func (w *schedWorld) expect(name string, n int64, want string) *SchedRun {
 	w.t.Helper()
 	r := w.run(name, n)
 	if got := states(r); got != want {
-		w.t.Fatalf("schedule %s's run #%d: %s\nwant %s", name, n, got, want)
+		w.t.Fatalf("schedule %s #%d: %s\nwant %s", name, n, got, want)
 	}
 	return r
 }
@@ -215,7 +215,7 @@ func TestScheduleRun(t *testing.T) {
 		time.Sleep(time.Second)
 		w.expect("lb", 1, "a running, b waiting, c running")
 		f.mu.Lock()
-		if !slices.Contains(f.asked, "a.example.com patch: schedule lb: run #1 of schedule lb") {
+		if !slices.Contains(f.asked, "a.example.com patch: schedule lb: schedule lb #1") {
 			t.Errorf("asked %v", f.asked)
 		}
 		f.mu.Unlock()
@@ -506,7 +506,7 @@ func TestPauseRunNowStop(t *testing.T) {
 		}
 		w.expect("p", 1, "c running, d waiting")
 		f.mu.Lock()
-		if got := f.asked[0]; got != "c.example.com backup: schedule p, run now by kabs: run #1 of schedule p: try it" {
+		if got := f.asked[0]; got != "c.example.com backup: schedule p, run now by kabs: schedule p #1: try it" {
 			t.Errorf("asked %s", got)
 		}
 		f.mu.Unlock()
@@ -599,7 +599,7 @@ func TestRestart(t *testing.T) {
 		if r.Result != "failed" {
 			t.Errorf("result %s", r.Result)
 		}
-		w2.logs.expect(t, "schedule r's run #1 went on when the server stopped")
+		w2.logs.expect(t, "schedule r #1 went on when the server stopped")
 	})
 }
 

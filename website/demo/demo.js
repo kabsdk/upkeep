@@ -1515,13 +1515,13 @@ const DOES = {
     if (run.stopped) throw conflict(`${run.stopped.by} stopped it already, on ${when(run.stopped.at)}, and the agents that run finish. To count those as lost now, stop waiting for them`);
     run.stopped = { at: now(), by: YOU, reason };
     g.halt ||= "stopped by " + YOU;
-    note({ kind: "person", text: "stopped the schedule's run", by: YOU, reason, schedule: name, n: run.n });
+    note({ kind: "person", text: "stopped the run", by: YOU, reason, schedule: name, n: run.n });
     drive(g);
     return [202, { stopped: "the agents that run finish, and no other starts" }];
   }],
   "POST /schedules/{name}/runs/{n}/stop-waiting": ["operator", (body, name, n) => {
     const reason = reasonOf(body), g = going(name, n), of = [...g.active.keys()], names = of.map((t) => t.agent).sort().join(", ");
-    if (!g.run.stopped) throw conflict(`run #${n} of schedule ${name} isn't stopped, so more of its agents may still start; stop it first`);
+    if (!g.run.stopped) throw conflict(`schedule ${name} #${n} isn't stopped, so more of its agents may still start; stop it first`);
     note({ kind: "person", text: `stopped waiting for ${names || "its agents"}`, by: YOU, reason, schedule: name, n: g.run.n });
     for (const turn of of) ends(g, turn, "lost", `${YOU} stopped waiting for it: its run goes on on the machine, and when it succeeds there, the schedule goes on`);
     return [202, { stopped: `the server no longer waits for ${names || "the agents that it asks"}: each is lost, which counts as a failure, and its run goes on on the machine` }];
@@ -1544,7 +1544,7 @@ const DOES = {
 function going(name, n) {
   const g = GOING[name];
   if (!g) schedule(name);
-  if (!g || g.run.n !== Number(n)) throw conflict(`run #${n} of schedule ${name} doesn't go on`);
+  if (!g || g.run.n !== Number(n)) throw conflict(`schedule ${name} #${n} doesn't go on`);
   return g;
 }
 const pattern = (path) => new RegExp(`^${path.replace(/\{\w+\}/g, "([^/]+)")}$`);

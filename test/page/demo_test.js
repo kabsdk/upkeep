@@ -313,12 +313,12 @@ test("a schedule is paused, run, stopped and changed", async () => {
   assert.match((await s("db/pause"))[1].error, /^visitor paused it already, on .*: a try$/);
 
   const [, { run: n }] = await s("k3s/run"), run = `k3s/runs/${n}`;
-  assert.deepEqual(await s(run + "/stop-waiting"), [409, { error: `run #${n} of schedule k3s isn't stopped, so more of its agents may still start; stop it first` }]);
+  assert.deepEqual(await s(run + "/stop-waiting"), [409, { error: `schedule k3s #${n} isn't stopped, so more of its agents may still start; stop it first` }]);
   d.on(10 * SEC);
   assert.deepEqual(await s(run + "/stop"), [202, { stopped: "the agents that run finish, and no other starts" }]);
   assert.match((await s(run + "/stop"))[1].error, /^visitor stopped it already, on .* To count those as lost now, stop waiting for them$/);
   assert.match((await s(run + "/stop-waiting"))[1].stopped, /^the server no longer waits for k3s01\S+: each is lost/);
-  assert.deepEqual(await s(run + "/stop"), [409, { error: `run #${n} of schedule k3s doesn't go on` }]);
+  assert.deepEqual(await s(run + "/stop"), [409, { error: `schedule k3s #${n} doesn't go on` }]);
   const { agents: turns, result, by } = await d.sched("k3s", n);
   assert.deepEqual([result, by, ...turns.map((x) => x.state)], ["failed", "visitor", "lost", "skipped", "skipped"]);
   assert.equal(turns[1].note, "stopped by visitor");

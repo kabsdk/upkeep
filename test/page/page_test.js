@@ -36,7 +36,7 @@ function page(fetch) {
     fetch, getComputedStyle: () => ({ paddingLeft: "0", paddingRight: "0" }), console, AbortController, Intl, URLSearchParams, TextEncoder, Error, localStorage: none, sessionStorage: none, scrollTo() {},
     AbortSignal: { timeout: (ms) => { limits.push(ms); const c = new AbortController(); setImmediate(() => c.abort(new DOMException("late", "TimeoutError"))); return c.signal; }, any: (L) => AbortSignal.any(L) } });
   const src = fs.readFileSync(__dirname + "/../../internal/server/page/page.js", "utf8").replace(/\nstart\(\);\s*$/, "\n");
-  vm.runInContext(src + "\nglobalThis.P = { SHAPES, stepperH, config, some, whenNext, DO, matching, words, wholeHint, FACTS, nowCard, pastH, runDraw, look, status, notesOf, runWhy, PAGES, doneT, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
+  vm.runInContext(src + "\nglobalThis.P = { SHAPES, stepperH, config, some, whenNext, DO, matching, words, wholeHint, FACTS, nowCard, pastH, runDraw, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, lastH, COLS, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
   return { ...ctx.P, ids, limits };
 }
 const a = { name: "a.example.com", status: "online", connected: true }, t = 1.7e12;
@@ -72,7 +72,7 @@ test("only an agent that is connected, and of which the server knows how it is, 
     assert.notEqual(c, "on", JSON.stringify(x));
   }
   P.setD({ ...known, agents: [{ name: "b.example.com", ...not[6] }] });
-  assert.deepEqual([...P.status(not[4])], ["warn", "State unknown", "it may be blocked"]);
+  assert.deepEqual([...P.status(not[4])], ["warn", "State unknown", "it may be blocked", "it hasn't said it"]);
   assert.deepEqual([...P.status(not[6])], ["warn", "Certificate expired", null]);
   for (const typed of ["certificate expires", "expired"]) assert.equal(P.matching(P.words(typed), () => {}).length, 1, typed); // one word finds both
 });
@@ -80,10 +80,52 @@ test("only an agent that is connected, and of which the server knows how it is, 
 test("a tile says that its member's state is unknown, also where a turn stands in the status's place", () => {
   const P = page(), unknown = { name: "b.example.com", status: "state unknown", connected: true, state_unknown: "it hasn't said it" }, r = { schedule: "lb-nightly", n: 7, started: t, settings: { job: "patch" } };
   P.setD({ ...known, agents: [a, unknown] });
-  const tile = (state) => has(P.nowCard({ name: "lb", members: [unknown.name, a.name] }, state ? [{ ...r, agents: [{ agent: unknown.name, state, started: t, ended: state === "waiting" ? undefined : t + 1000 }, { agent: a.name, state: "waiting" }] }] : []), "tl")[0].text;
+  const tile = (state) => has(P.nowCard({ name: "lb", members: [unknown.name, a.name] }, state ? [{ ...r, agents: [{ agent: unknown.name, state, ...(["waiting", "skipped"].includes(state) ? {} : { started: t, ended: t + 1000 }) }, { agent: a.name, state: "waiting" }] }] : []), "tl")[0].text;
   assert.equal(tile(""), "b.example.comState unknownit may be blocked");
-  assert.equal(tile("waiting"), "b.example.comWaiting its turnin schedule lb-nightly #7 own state unknown");
+  assert.equal(tile("waiting"), "b.example.comWaiting for its turnin schedule lb-nightly #7 own state unknown");
   assert.equal(tile("succeeded"), "b.example.comDonetook 1s own state unknown");
+  assert.equal(tile("skipped"), "b.example.comSkipped own state unknown"); // one that never began has no end either
+  Object.assign(unknown, { runs_unknown: "the disk" });
+  assert.equal(tile(""), "b.example.comState unknownit may be blocked runs unknown");
+  assert.equal(tile("waiting"), "b.example.comWaiting for its turnin schedule lb-nightly #7 own state unknown, runs unknown");
+  P.setD({ ...known, agents: [a, { ...unknown, status: "blocked", blocked: [{ run: "patch-1", why: "it says so" }] }] });
+  assert.equal(tile("waiting"), "b.example.comBlockedby patch #1 own state unknown, runs unknown");
+  P.setD({ ...known, agents: [a, unknown] });
+  assert.deepEqual(P.nowCard({ name: "lb", members: [unknown.name] }, []).find((x) => x.tag === "p" && x.attrs.title).map((x) => x.attrs.title), ["it hasn't said it"]);
+});
+
+test("a tile says who holds the lease, and whose turn is skipped", () => {
+  const P = page(), r = { schedule: "lb-nightly", n: 7, started: t, settings: { job: "patch" }, agents: [{ agent: a.name, state: "waiting" }] };
+  const tile = (more, runs = []) => { P.setD({ ...known, agents: [{ ...a, last_out: t, ...more }] }); return has(P.nowCard({ name: "lb", members: [a.name] }, runs), "tl")[0].text; };
+  assert.match(tile({}), /^a\.example\.comOnlinelast had the lease /);
+  assert.equal(tile({ lease: { held: true, run: "lease-1" } }), "a.example.comOnlineholds the lease"); // one that root took for work by hand
+  assert.equal(tile({}, [r]), "a.example.comWaiting for its turnin schedule lb-nightly #7");
+  assert.equal(tile({ status: "paused", paused: { by: "ann" } }, [r]), "a.example.comWill be skipped: it is pausedin schedule lb-nightly #7");
+});
+
+test("what the server doesn't know of an agent stands beside every status, says why, and needs attention", () => {
+  const P = page(), both = { name: "b.example.com", connected: true, state_unknown: "it hasn't said it", runs_unknown: "the disk" };
+  const titles = (n) => n.find((x) => x.attrs.title).map((x) => `${x.text.trim()}: ${x.attrs.title}`), row = (x, links) => { const n = new Node_("td"); n.append(...[P.statusH(x, links)].flat(Infinity).filter(Boolean)); return n; };
+  P.setD({ ...known, agents: [a, both] });
+  for (const [more, says] of [
+    [{ status: "state unknown" }, ["State unknown it may be blocked: it hasn't said it", "runs unknown: the disk"]],
+    [{ status: "runs unknown", state_unknown: undefined }, ["Runs unknown the server can't read them: the disk"]],
+    [{ status: "paused", paused: { by: "ann" } }, ["own state unknown: it hasn't said it", "runs unknown: the disk"]],
+    [{ status: "running", running: { run: "patch-2", job: "patch", started: t }, runs_unknown: undefined }, ["own state unknown: it hasn't said it"]],
+  ]) {
+    const x = { ...both, ...more };
+    assert.deepEqual(titles(row(x, true)), says, x.status);
+    assert.ok(P.needs(x), x.status);
+    assert.equal(P.COLS.find((c) => c.k === "status").by(x), 1, x.status); // with those to look at, before what is well
+  }
+  assert.deepEqual(row({ ...both, status: "state unknown" }, true).find((x) => x.tag === "a").map((x) => x.attrs.href), ["#/agents/b.example.com"]);
+  assert.ok(!P.needs({ ...a, status: "paused", paused: { by: "ann" } }) && !P.needs(a));
+  assert.equal(P.lastH(both).text, "unknown");
+  assert.equal(P.lastH(a).text, "never");
+  P.setD({ ...known, agents: [a, both], groups: [{ name: "app", members: [a.name] }, { name: "web", members: [both.name] }] });
+  Object.assign(both, { status: "paused", paused: { by: "ann" } });
+  P.PAGES.groups.draw({}, []);
+  assert.deepEqual(P.ids["x-gs"].find((x) => x.tag === "h2").map((x) => x.text), ["web", "app"]);
 });
 
 test("an agent that refused, or was skipped or lost, hasn't finished", () => {
@@ -236,6 +278,23 @@ test("Run now promises no more than the server knows", () => {
   assert.match(says(second({ running: { run: "backup-3" } })), /on up to 2 agents.*\nlb02 runs another job now, and refuses patch while it does\.$/);
   assert.match(says(second({ state_unknown: "it is older than the server" })), /on up to 2 agents.*\nlb02 may be blocked: the server doesn't know its state\.$/);
   assert.match(says({ next: null }), /^No agent can run patch now\.\nIt skips group lb, as the server can't tell who is in it\.$/);
+});
+
+test("what asks for a reason names a schedule's run as every page does", () => {
+  const P = page(), body = (what, ...of) => text([P.DO[what](...of).body]);
+  withGroup(P, { st: { going: 6 }, next: { at: t, waits: 6 } });
+  assert.match(body("pause", "lb01.example.com"), /\nSchedule nightly #6 is waiting to run it, and will skip it\.$/);
+  assert.match(body("spause", "nightly"), /\nSchedule nightly #6 is running/);
+  assert.match(body("sremove", "nightly"), /Schedule nightly #6 is running now\. What runs on an agent now finishes, and lb01 and lb02 don't start\.$/);
+  assert.equal(P.DO.sstop("nightly", 6).title, "Stop schedule nightly #6?");
+});
+
+test("what a stop kept from starting is in the log when it was stopped, and after that", () => {
+  const P = page(), r = { schedule: "nightly", n: 6, started: t, ended: t + 9000, result: "stopped", settings: { job: "patch" }, agents: [{ agent: a.name, state: "skipped", note: "stopped by ann" }], stopped: { at: t + 5000, by: "ann", reason: "enough" } };
+  P.setD(known);
+  const log = P.PAGES.srun.log(r, [], new Map(), [a.name]);
+  assert.equal(log[2].kids[0].text, log[1].kids[0].text);
+  assert.deepEqual(log.map((x) => x.kids[2].text), ["Schedule nightly #6 started, at its time: patch on 1 agent", "Stopped by ann: enough", "skipped: stopped by ann", "It ended: Stopped"]);
 });
 
 test("a long list of agents is cut short", () => {

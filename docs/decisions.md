@@ -1460,7 +1460,7 @@ what the spec left open.
 - **The time zone is the server machine's.** Each agent's `remote_limit` is by its own
   clock, which it says, and the warnings compare the two.
 - **What the agent's job log says:** asked for by `schedule NAME`, or `schedule NAME,
-  run now by WHO`, for `run #N of schedule NAME`, with the person's reason after it.
+  run now by WHO`, for `schedule NAME #N` (decision 67), with the person's reason after it.
 - **An unblock run is marked as one on the wire,** so that its success doesn't clear a
   block: decision 23 says that `upkeep unblock` doesn't, and only the agent knows which
   run was one. An older agent doesn't mark them, so no success of one clears a block,
@@ -1708,7 +1708,7 @@ certificates expire. The server keeps it and shows it, on the page, in
   older one, or whose state the server couldn't use, has its status only as the server
   knows it. The list, the group page and `upkeepctl` say so, and why, so that a green
   "online" is never more than the server knows. Since decision 67 that is a status of its
-  own where it would be *online*, and *own state unknown* stands beside another one.
+  own where it would be *online*, and *own state unknown* stands beside another one. Each has why as its tooltip.
 - **A state that doesn't check out is dropped, and the stream goes on** (a run's name that
   isn't one, text too long or not printable, a time before 1970, a certificate named twice).
   The server's log warns once on each stream, so that an agent can't fill it with reports
@@ -2511,5 +2511,6 @@ two days. No list said that it stopped there.
   the number alone.
 - **A member of a group is Online, as on Agents,** and not "in service", with when it *last had the lease*. "Last maintenance" was asked for, and isn't what the server knows: a run that is deferred right after it got the lease has maintained nothing.
 - **An agent is *state unknown* when it doesn't say how it is.** It was "online" with a note, and may be blocked. The server gives that status, so `upkeepctl` has it too.
+  It needs attention, as does one whose runs the server can't read, whatever else its status says, and moves its group up: it may hold the lease.
 - **An agent that refused a run, was skipped, or is lost hasn't finished,** and is counted by itself: "2 of 5 finished, 1 refused".
 - **A certificate expires, or has expired.** "Expiring" was asked for, and would be untrue of the second.

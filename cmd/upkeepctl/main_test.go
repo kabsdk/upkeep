@@ -297,11 +297,11 @@ func TestSchedules(t *testing.T) {
 
 	asked = nil
 	do(0, "schedule", "run", "lb", "--reason", "now")
-	if out := do(0, "schedule", "stop", "lb", "#3", "--reason", "enough"); out != "run #3 of schedule lb: the agents that run finish, "+
+	if out := do(0, "schedule", "stop", "lb", "#3", "--reason", "enough"); out != "schedule lb #3: the agents that run finish, "+
 		"and no other starts\n" {
 		t.Errorf("stop printed %q", out)
 	}
-	if out := do(0, "schedule", "stop-waiting", "lb", "3", "--reason", "lb1 hangs"); out != "run #3 of schedule lb: the server no longer waits for lb1.example.com\n" {
+	if out := do(0, "schedule", "stop-waiting", "lb", "3", "--reason", "lb1 hangs"); out != "schedule lb #3: the server no longer waits for lb1.example.com\n" {
 		t.Errorf("stop-waiting printed %q", out)
 	}
 	do(0, "schedule", "resume", "lb", "--anyway", "--reason", "fixed by hand")
