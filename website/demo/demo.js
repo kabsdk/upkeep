@@ -530,7 +530,7 @@ function ask(a, job, by) {
 // starting starts a run. unblocks is the run that blocked the agent, for root's upkeep unblock: that is a run of the closing check alone.
 function starting(a, job, by, unblocks) {
   a.numbers[job] = (a.numbers[job] || 0) + 1;
-  const r = { agent: a.name, run: `${job}-${a.numbers[job]}`, job, by, started: now(), told: 0, messages: [], facts: {},
+  const r = { agent: a.name, run: `${job}-${a.numbers[job]}`, job, by, unblocks, started: now(), told: 0, messages: [], facts: {},
     readers: new Set(), ends: [] }; // who is told of each message, and of its end
   hands(a, () => {
     a.runs.push(r);
@@ -1296,13 +1296,14 @@ function runsIn(runs, q, limit, ofOne, form) {
 function agentInfo(a) {
   const said = a.connected ? a : a.said, latest = a.runs.at(-1), running = latest && !latest.result ? latest : undefined, newest = {}; // of each job, the last run that passed or stays
   for (const r of a.runs) if (r.result) newest[r.job] = r;
+  const leased = Object.keys(a.jobs).filter((j) => needs(a, j)), done = a.runs.filter((r) => [...PASSED, "blocked"].includes(r.result) && leased.includes(r.job) && !r.unblocks).reverse(), change = done.find((r) => r.result !== "nothing to do");
   const lasts = Object.values(newest).sort((x, y) => y.started - x.started), last = lasts.find((r) => ["failed", "blocked", "deferred"].includes(r.result)) || lasts[0];
   const certificate = said ? { use: "connection", until: a.certificate } : undefined, expires = said && a.certificate < now() + 30 * DAY ? certificate : undefined;
   const { quarantined, paused } = a, away = !quarantined && !a.connected, down = away && said?.rebooting && now() < said.rebooting + BOOT_TIMEOUT;
   const status = quarantined ? "quarantined" : down ? "down" : away ? "lost" : a.blocked.length ? "blocked" : differ(a.group) ? "config differs" : running ? "running" : expires ? "certificate expires" : a.reboot ? "reboot pending" : paused ? "paused" : "online";
   return {
-    name: a.name, connected: a.connected, connected_since: a.connected ? a.came : undefined, group: a.group, version: VERSION, jobs: Object.keys(a.jobs), next: nextOf(a), status, differs_in: status === "config differs" ? a.group : undefined,
-    running: running ? { ...full(running), agent: undefined } : undefined, last: last && short(last), last_out: a.lastOut, down_since: down ? said.rebooting : undefined, lost_since: away && !down ? a.went : undefined,
+    name: a.name, connected: a.connected, connected_since: a.connected ? a.came : undefined, group: a.group, version: VERSION, jobs: Object.keys(a.jobs), lease_jobs: leased.length ? leased : undefined, next: nextOf(a), status, differs_in: status === "config differs" ? a.group : undefined,
+    running: running ? { ...full(running), agent: undefined } : undefined, last: last && short(last), last_change: change && short(change), nothing_to_do: done[0] && done[0] !== change ? short(done[0]) : undefined, last_out: a.lastOut, down_since: down ? said.rebooting : undefined, lost_since: away && !down ? a.went : undefined,
     said_at: !a.connected ? said?.at : undefined, blocked: said?.blocked.length ? said.blocked : undefined, reboot: said?.reboot ? { ...said.reboot, window: a.window } : undefined, lease: said?.lease ? (({ run, held, since, waits }) => ({ run, held, since, waits }))(said.lease) : undefined, certificate, expires, paused, quarantined,
   };
 }

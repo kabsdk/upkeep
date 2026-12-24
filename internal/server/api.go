@@ -167,6 +167,10 @@ type AgentInfo struct {
 	// were deferred, the newest that didn't pass; or else its newest run that ended. An aborted run doesn't end a
 	// failure's place.
 	Last *RunInfo `json:"last,omitempty"`
+	// Of its jobs that need the lease (LeaseJobs), the newest run that succeeded, did but for the reboot, or blocked the agent; and the
+	// newest since that had nothing to do, if one had. Not one that was only to unblock the agent.
+	LastChange  *RunInfo `json:"last_change,omitempty"`
+	NothingToDo *RunInfo `json:"nothing_to_do,omitempty"`
 	// For one in a group, when it last ended the group's lease: until then it may have been down.
 	LastOut int64 `json:"last_out,omitempty"`
 	// While it is lost, since when, in Unix milliseconds: when its stream ended, or when the server started if it hasn't
@@ -194,14 +198,15 @@ type AgentInfo struct {
 	// While it is connected, why the server doesn't know what it says of itself, so that its status is only what the
 	// server knows.
 	StateUnknown string `json:"state_unknown,omitempty"`
-	// Why the server can't read its runs, so that Running, Last and LastOut may lack one.
+	// Why the server can't read its runs, so that Running, Last, LastChange, NothingToDo and LastOut may lack one.
 	RunsUnknown string `json:"runs_unknown,omitempty"`
 	// Who paused it, so that the schedules skip it, and who quarantined it, so that the server refuses it (decision 51).
 	Paused      *Action `json:"paused,omitempty"`
 	Quarantined *Action `json:"quarantined,omitempty"`
 	// When the schedules next start its jobs, the soonest first (decision 49).
-	Next []NextRun `json:"next,omitempty"`
-	Jobs []string  `json:"jobs,omitempty"` // the names of its jobs, as its config last said
+	Next      []NextRun `json:"next,omitempty"`
+	Jobs      []string  `json:"jobs,omitempty"`       // the names of its jobs, as its config last said
+	LeaseJobs []string  `json:"lease_jobs,omitempty"` // of those that need the lease: only they change the machine
 }
 
 // GroupInfo is a group, as its members say in their configs.
@@ -583,11 +588,31 @@ func (s *Server) apiMe(w http.ResponseWriter, _ *http.Request, who caller) {
 
 // stays are the results that stay an agent's last run until its job passes, so that a later run of another job doesn't
 // hide them (the spec's UI, Agents); passes are those that end that, as the scheduler counts them. Another, such as
-// aborted, does neither.
+// aborted, does neither. worked are those of a job that may have changed the machine: one that blocked the agent did, or it would have failed.
 var (
 	stays  = map[string]bool{"failed": true, "blocked": true, "deferred": true}
 	passes = []string{"succeeded", "nothing to do", "reboot pending"}
+	worked = []string{"succeeded", "reboot pending", "blocked"}
 )
+
+// changed fills in when a job last changed the agent's machine, and whether one had nothing to do since.
+func (s *Server) changed(info *AgentInfo) error {
+	newest := func(results []string) (*RunInfo, error) {
+		r, ok, err := s.store.Newest(info.Name, info.LeaseJobs, results...)
+		if !ok {
+			return nil, err
+		}
+		r.Job = jobOf(r.Run)
+		return &r, err
+	}
+	last, err := newest(append([]string{"blocked"}, passes...))
+	if last != nil && !slices.Contains(worked, last.Result) {
+		info.NothingToDo = last
+		last, err = newest(worked)
+	}
+	info.LastChange = last
+	return err
+}
 
 func (s *Server) apiAgents(w http.ResponseWriter, r *http.Request, _ caller) {
 	all := []AgentInfo{}
@@ -611,6 +636,9 @@ func (s *Server) apiAgents(w http.ResponseWriter, r *http.Request, _ caller) {
 			info.Group, info.Version = c.Group, c.Version
 			for _, j := range c.Jobs {
 				info.Jobs = append(info.Jobs, j.Name)
+				if j.Lease {
+					info.LeaseJobs = append(info.LeaseJobs, j.Name)
+				}
 			}
 		}
 		latest, err := s.store.Runs(r.Context(), RunQuery{Agent: a, Limit: 1})
@@ -641,6 +669,9 @@ func (s *Server) apiAgents(w http.ResponseWriter, r *http.Request, _ caller) {
 		}
 		if info.Last != nil {
 			info.Last.Job = jobOf(info.Last.Run)
+		}
+		if err == nil && len(info.LeaseJobs) > 0 {
+			err = s.changed(&info)
 		}
 		if err == nil && info.Group != "" {
 			info.LastOut, err = s.store.LastOut(a)

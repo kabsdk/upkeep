@@ -54,8 +54,8 @@ th button:hover,th button[aria-expanded=true]{background:var(--pl);color:var(--i
 th button i{font-style:normal;font-size:12px;font-weight:800;background:var(--ink);color:var(--bg);border-radius:99px;padding:0 6px}th button .cv{width:11px;height:11px}
 tr[data-h]:hover{background:var(--pl)}td:first-child,th:first-child{padding-left:10px}.wn{white-space:nowrap}
 .s{font-weight:700;white-space:nowrap}.s .ic{margin-right:6px}.s.on{font-weight:500}.s.ok{color:var(--ok)}.s.bad{color:var(--bad)}.s.warn{color:var(--warn)}.s.run{color:var(--run)}.s.idle{color:var(--mu)}.s+small{margin-left:4px}
-.fl .nm{white-space:normal;overflow-wrap:anywhere}
-@media(min-width:1221px){.fl{table-layout:fixed}#th-name{width:24%}#th-group{width:9%}#th-status{width:25%}#th-ended{width:24%}}
+.fl .nm{white-space:normal;overflow-wrap:anywhere}.fl .tk{white-space:nowrap}
+@media(min-width:1221px){.fl{table-layout:fixed}#th-name{width:24%}#th-group{width:8.6%}#th-status{width:24%}#th-ended{width:25.4%}}
 /* where a row doesn't fit beside itself, its cells go below each other, each with its name */
 @media(max-width:1220px){.stack thead{display:none}.stack tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 18px;padding:11px 10px;border-bottom:1px solid var(--ln)}.stack td{border:0;padding:2px 0}.stack td:first-child{padding:0}
 .stack td[data-l]{padding-left:74px;white-space:normal}.stack td[data-l]::before{content:attr(data-l) " ";color:var(--mu);font-size:13.5px;display:inline-block;width:74px;margin-left:-74px}.stack.jbs td{padding-top:2px;padding-bottom:2px}.jbs .ps{white-space:normal}.jbs td:first-child{grid-column:1/3}

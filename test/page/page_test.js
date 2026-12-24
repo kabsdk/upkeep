@@ -120,8 +120,6 @@ test("what the server doesn't know of an agent stands beside every status, says 
   }
   assert.deepEqual(row({ ...both, status: "state unknown" }, true).find((x) => x.tag === "a").map((x) => x.attrs.href), ["#/agents/b.example.com"]);
   assert.ok(!P.needs({ ...a, status: "paused", paused: { by: "ann" } }) && !P.needs(a));
-  assert.equal(P.lastH(both).text, "unknown");
-  assert.equal(P.lastH(a).text, "never");
   P.setD({ ...known, agents: [a, both], groups: [{ name: "app", members: [a.name] }, { name: "web", members: [both.name] }] });
   Object.assign(both, { status: "paused", paused: { by: "ann" } });
   P.PAGES.groups.draw({}, []);
@@ -482,4 +480,38 @@ test("those that didn't pass are named, the worst first, and only a few of many"
   assert.equal(notPassed(L("skipped", "failed", "skipped", "blocked", "refused", "lost", "failed")), "m1, m3 and 2 more, 1 refused, 2 skipped");
   assert.equal(notPassed(L("skipped", "deferred")), "m1 deferred, 1 skipped"); // the run says "Not all passed"
   assert.equal(notPassed(L("skipped", "skipped")), "m0 and m1 skipped");
+});
+
+test("the last change is the machine's, or a run of any job that didn't pass, and says why there is none", () => {
+  const P = page(), run = (job, n, result, ago) => ({ run: `${job}-${n}`, job, started: Date.now() - ago - 1000, ended: Date.now() - ago, result }), H = 3600e3, col = P.COLS.find((c) => c.k === "ended");
+  const patched = run("patch", 4, "succeeded", 48 * H), looked = run("find-updates", 9, "succeeded", 2 * H), idle = run("patch", 5, "nothing to do", 3 * H);
+  const base = { name: "a.example.com", version: "1", jobs: ["patch", "find-updates"], lease_jobs: ["patch"], last: looked, last_change: patched };
+  for (const [more, says, value, to] of [
+    [{}, "Succeeded patch, 2 days ago", "succeeded-patch", ["patch-4"]],
+    [{ nothing_to_do: idle, last: idle }, "Succeeded patch, 2 days ago | patch had nothing to do, 3h ago", "succeeded-patch", ["patch-4", "patch-5"]],
+    [{ last_change: run("patch", 4, "reboot pending", 48 * H) }, "Succeeded patch, reboot pending, 2 days ago", "succeeded-patch", ["patch-4"]],
+    [{ last: run("find-updates", 9, "failed", 72 * H), nothing_to_do: idle }, "Failed find-updates, 3 days ago", "failed-find-updates", ["find-updates-9"]],
+    [{ last: run("find-updates", 9, "aborted", 2 * H) }, "Aborted find-updates, 2h ago", "aborted-find-updates", ["find-updates-9"]],
+    [{ last_change: run("patch", 4, "blocked", 48 * H) }, "Unblocked patch, 2 days ago", "unblocked-patch", ["patch-4"]],
+    [{ last: run("patch", 4, "blocked", 48 * H), last_change: run("patch", 4, "blocked", 48 * H) }, "Blocked patch, 2 days ago", "blocked-patch", ["patch-4"]],
+    [{ last_change: undefined }, "never", "never", []],
+    [{ last_change: undefined, nothing_to_do: idle }, "never | patch had nothing to do, 3h ago", "never", ["patch-5"]],
+    [{ last_change: undefined, lease_jobs: undefined }, "none", "none", []],
+    [{ last_change: undefined, lease_jobs: undefined, jobs: undefined, version: undefined }, "unknown", "unknown", []],
+    [{ last_change: undefined, last: undefined, runs_unknown: "the disk" }, "unknown", "unknown", []],
+  ]) {
+    const x = { ...base, ...more }, n = new Node_("td");
+    n.append(...P.lastH(x).filter(Boolean));
+    assert.equal(n.kids.map((k) => k.text.replace(/\s+/g, " ").trim()).join(" | "), says);
+    assert.equal(col.value(x)[0], value, says);
+    assert.deepEqual(n.find((k) => k.tag === "a").map((k) => k.attrs.href.split("/").at(-1)), to, says);
+  }
+  const none = (more) => P.lastH({ ...base, last_change: undefined, ...more })[0].attrs.title;
+  assert.match(none({}), /^None of the jobs in its config has changed/);
+  assert.match(none({ lease_jobs: undefined }), /^None of its jobs needs the lease/);
+  assert.ok(!none({ version: undefined }));
+  const order = (more) => col.value({ ...base, ...more })[2], gone = { last_change: undefined };
+  assert.ok(order({ ...gone, version: undefined }) < order({}) && order({}) < order(gone), "in the menu, what isn't known is before what is well, and never is last");
+  const by = (more) => col.by({ ...base, ...more });
+  assert.ok(by({}) < by({ last: run("find-updates", 9, "failed", 72 * H) }) && by({}) < by({ last_change: undefined }), "the newest change first, and those without one last");
 });

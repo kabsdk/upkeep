@@ -344,11 +344,16 @@ const unknownOf = (a) => !!(a.state_unknown || a.runs_unknown);
 const offline = (a) => ["lost", "down", "quarantined"].includes(a.status);
 const unmet = (a) => !!a.last && (res(a.last.result)[0] === "bad" || a.last.result === "deferred");
 const needs = (a) => ["bad", "warn"].includes(status(a)[0]) || unmet(a) || unknownOf(a);
-const lastH = (a) => {
-  if (!a.last) return h("small", {}, a.runs_unknown ? "unknown" : "never");
-  const [c, word, more] = res(a.last.result);
-  return h("a", { href: runHref(a.name, a.last.run) }, S(c, word, a.last.job, ", ", more ? more + ", " : "", agoH(a.last.ended)));
-};
+// The last run that changed the machine, or that of any job which didn't pass and hasn't since.
+const changeOf = (a) => (a.last && res(a.last.result)[0] !== "ok" ? a.last : a.last_change);
+const noChange = (a) => (a.runs_unknown || !a.version ? "unknown" : a.lease_jobs ? "never" : "none"); // only its config says which jobs would
+// One that blocked the agent is its last change only once a later run of the job has passed: the unblock, before any other.
+const asChange = (a, r) => (r === a.last_change && r.result === "blocked" ? ["ok", "Unblocked"] : res(r.result));
+function lastH(a) {
+  const r = changeOf(a), idle = r === a.last_change && a.nothing_to_do, [c, word, more] = r ? asChange(a, r) : [], none = noChange(a);
+  return [r ? h("a", { href: runHref(a.name, r.run) }, S(c, word, r.job, ", ", more ? more + ", " : "", agoH(r.ended))) : h("small", { title: { none: "None of its jobs needs the lease, so none changes the machine", never: "None of the jobs in its config has changed the machine, as far as the server knows" }[none] }, none),
+    idle ? h("div", {}, h("small", {}, h("a", { href: runHref(a.name, idle.run) }, idle.job, " had nothing to do, ", agoH(idle.ended)))) : null];
+}
 
 // The next time that the schedules start a job of the agent that needs the lease, or one job.
 const nextOf = (a, job) => (a.next || []).find((n) => (job ? n.job === job : n.lease));
@@ -525,8 +530,9 @@ const COLS = [
   { k: "group", title: "Group", by: (a) => a.group || "~", sort: ["A to Z", "Z to A"], value: (a) => (a.group ? [a.group, a.group, a.group] : ["single", "single", "~"]) },
   { k: "status", title: "Status", by: (a) => Math.min(RANK[status(a)[0]], unknownOf(a) ? 1 : unmet(a) ? 1.5 : 9), sort: ["Worst first", "Best first"],
     value: (a) => { const [c, w] = status(a), l = a.status === "running" ? "Running " + a.running.job : a.status === "certificate expires" ? "Certificate expires" : w; return [slug(l), l, RANK[c], c]; } },
-  { k: "ended", title: "Last run", by: (a) => (a.last ? -a.last.ended : Infinity), sort: ["Newest first", "Oldest first"],
-    value: (a) => { if (!a.last) return a.runs_unknown ? ["unknown", "unknown", 1] : ["never", "never", 9]; const [c, w] = res(a.last.result), l = `${w} ${a.last.job}`; return [slug(l), l, { bad: 0, warn: 1, ok: 3 }[c] ?? 2, c]; } },
+  { k: "ended", title: "Last change", tip: "Sort and filter. This is the last run that changed the machine. A job that can't, such as a search for updates, is here only while its last run didn't pass.",
+    by: (a) => (changeOf(a) ? -changeOf(a).ended : Infinity), sort: ["Newest first", "Oldest first"],
+    value: (a) => { const r = changeOf(a), none = noChange(a); if (!r) return [none, none, none === "unknown" ? 1 : 9]; const [c, w] = asChange(a, r), l = `${w} ${r.job}`; return [slug(l), l, { bad: 0, warn: 1, ok: 3 }[c] ?? 2, c]; } },
   { k: "next", title: "Next change", tip: "Sort and filter. This is the next job that can take the machine down: one that can't, such as a search for updates, isn't here.", sort: ["Soonest first", "Latest first"],
     by: (a) => { const n = nextOf(a); return a.status === "blocked" || !n ? Infinity : n.waits ? 0 : n.at || Infinity; },
     value: (a) => {
@@ -540,8 +546,8 @@ const COLS = [
 ];
 const FCOLS = COLS.filter((c) => c.value);
 const compare = (x, y) => (x < y ? -1 : x > y ? 1 : 0);
-// The filter of Last run in an address of 0.1.0, ?last=failed-patch, in the words of today.
-const endedOf = (last) => last.split(",").flatMap((k) => (k.startsWith("passed-") ? ["succeeded", "nothing-to-do"].map((w) => w + k.slice(6)) : k.startsWith("failed-") ? [k, "blocked" + k.slice(6)] : k)).join(",");
+// The filter of this column in an address of 0.1.0, ?last=failed-patch, in the words of today.
+const endedOf = (last) => last.split(",").flatMap((k) => (k.startsWith("passed-") ? "succeeded" + k.slice(6) : k.startsWith("failed-") ? [k, "blocked" + k.slice(6)] : k)).join(",");
 // What a value in the address says when no agent has it now.
 const saidOf = (c, k) => { const [, w] = (["ended", "status"].includes(c.k) ? Object.values(RESULT) : []).find(([, w]) => k.startsWith(slug(w) + "-")) || []; return w ? `${w} ${k.slice(slug(w).length + 1)}` : k.replace(/-/g, /^\d{4}-/.test(k) ? "-" : " "); };
 const ticked = (q, k) => (q.get(k) || "").split(",").filter((x) => /^[a-z0-9-]+$/.test(x));
@@ -598,7 +604,7 @@ PAGES.agents = {
     const chips = [q.get("f") === "needs" ? chip("f", "", [["needs", "Needs attention"]]) : null, ...FCOLS.map((c) => { const t = ticked(q, c.k); return t.length ? chip(c.k, c.title + ":", t.map((k) => [k, label(c, k)])) : null; })].filter(Boolean);
     const less = chips.length || T.length;
     put($("x-chips"), less ? [h("span", { class: "mu" }, `${V.length} of ${L.length}`), h("button", { class: "btn sm", type: "button", "data-act": "unfilter" }, "Show all"), chips] : null);
-    put($("x-b"), V.map((a) => row(agentHref(a.name), h("td", {}, agentA(a.name), foundH(M.get(a))), h("td", { "data-l": "Group" }, a.group ? groupA(a.group) : h("small", {}, "single")), h("td", { "data-l": "Status" }, statusH(a, true)), h("td", { "data-l": "Last run" }, lastH(a)), h("td", { "data-l": "Next" }, nextH(a)))));
+    put($("x-b"), V.map((a) => row(agentHref(a.name), h("td", {}, agentA(a.name), foundH(M.get(a))), h("td", { "data-l": "Group" }, a.group ? groupA(a.group) : h("small", {}, "single")), h("td", { "data-l": "Status" }, statusH(a, true)), h("td", { "data-l": "Changed" }, lastH(a)), h("td", { "data-l": "Next" }, nextH(a)))));
     $("x-none").hidden = V.length > 0;
     put($("x-none"), L.length ? ["No agent matches.", M.size ? null : wholeHint(T)] : "The server's list of agents is empty.");
     menuDraw(found, q);

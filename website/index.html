@@ -1885,7 +1885,7 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
       <tr><th>To look, as a viewer</th><th></th></tr>
       <tr><td><code>GET /me</code></td><td>Who you are, your role, and whether you can change anything</td></tr>
       <tr><td><code>GET /server</code></td><td>The server: version, since when, time zone, certificates</td></tr>
-      <tr><td><code>GET /agents</code></td><td>Every agent: its status, what runs, its last run and its next</td></tr>
+      <tr><td><code>GET /agents</code></td><td>Every agent: its status, what runs, its last run, the last that changed the machine, and its next</td></tr>
       <tr><td><code>GET /agents/A/config</code></td><td>Its config, as the agent last said</td></tr>
       <tr><td><code>GET /agents/A/facts</code>, <code>/facts</code></td><td>The latest facts of one agent's jobs, or of all agents'</td></tr>
       <tr><td><code>GET /agents/A/runs</code>, <code>/runs</code></td><td>The runs of one agent, also with <code>?job=NAME</code>, or of all; both also with <code>?number=55</code></td></tr>

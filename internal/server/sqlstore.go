@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
@@ -26,12 +27,13 @@ const dbFormat = "1"
 const schema = `
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS runs (
-	agent   TEXT NOT NULL,
-	run     TEXT NOT NULL,
-	n       INTEGER NOT NULL,          -- its messages that are stored, from 1
-	started INTEGER NOT NULL,          -- Unix milliseconds of its first message
-	ended   INTEGER NOT NULL DEFAULT 0,
-	result  TEXT NOT NULL DEFAULT '',
+	agent    TEXT NOT NULL,
+	run      TEXT NOT NULL,
+	n        INTEGER NOT NULL,           -- its messages that are stored, from 1
+	started  INTEGER NOT NULL,           -- Unix milliseconds of its first message
+	ended    INTEGER NOT NULL DEFAULT 0,
+	result   TEXT NOT NULL DEFAULT '',
+	unblocks INTEGER, -- once it has ended, whether it was only to unblock the agent; an older server leaves it out
 	PRIMARY KEY (agent, run)
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS msgs (
@@ -130,6 +132,9 @@ func (st *SQLStore) init() error {
 	if err := factsPerJob(st.db); err != nil {
 		return fmt.Errorf("the facts can't be put by job: %w", err)
 	}
+	if err := unblocksNoted(st.db); err != nil {
+		return fmt.Errorf("which runs only unblocked their agent can't be noted: %w", err)
+	}
 	var format string
 	err := st.db.QueryRow(`SELECT value FROM meta WHERE key = 'format'`).Scan(&format)
 	switch {
@@ -202,7 +207,7 @@ func (st *SQLStore) Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg
 		}
 		if ends(result, e.GetResult()) {
 			result = e.GetResult()
-			if _, err := tx.Exec(`UPDATE runs SET ended = ?, result = ? WHERE agent = ? AND run = ?`, m.GetAtUnixMs(), result, agent, run); err != nil {
+			if _, err := tx.Exec(`UPDATE runs SET ended = ?, result = ?, unblocks = ? WHERE agent = ? AND run = ?`, m.GetAtUnixMs(), result, e.GetUnblocks() != "", agent, run); err != nil {
 				return 0, err
 			}
 		}
@@ -288,6 +293,43 @@ func (st *SQLStore) LastRuns(agent string, results ...string) ([]RunInfo, error)
 		all = append(all, r)
 	}
 	return all, rows.Err()
+}
+
+// unblocksNoted notes it for the runs that an older server stored, also between two starts of this one. What such a run says first tells them apart.
+func unblocksNoted(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var there bool
+	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('runs') WHERE name = 'unblocks')`).Scan(&there); err != nil {
+		return err
+	}
+	if !there {
+		if _, err := tx.Exec(`ALTER TABLE runs ADD COLUMN unblocks INTEGER`); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(`UPDATE runs SET unblocks = EXISTS (SELECT 1 FROM msgs AS m WHERE m.agent = runs.agent AND m.run = runs.run AND m.n = 1
+			AND m.text LIKE 'started, to unblock the agent, %') WHERE unblocks IS NULL AND result != ''`); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (st *SQLStore) Newest(agent string, jobs []string, results ...string) (r RunInfo, ok bool, err error) {
+	named := make([]string, len(jobs))
+	for i, j := range jobs {
+		named[i] = j + "-"
+	}
+	err = st.db.QueryRow(`SELECT run, started, ended, result FROM runs WHERE agent = ? AND unblocks IS NOT 1 AND result IN (`+marks(len(results))+`)
+		AND rtrim(run, '0123456789.') IN (`+marks(len(jobs))+`) ORDER BY started DESC, run LIMIT 1`, slices.Concat([]any{agent}, anys(results), anys(named))...).Scan(
+		&r.Run, &r.Started, &r.Ended, &r.Result)
+	if errors.Is(err, sql.ErrNoRows) {
+		return RunInfo{}, false, nil
+	}
+	return r, err == nil, err
 }
 
 // Run is what the store knows of a run, and whether it has it.

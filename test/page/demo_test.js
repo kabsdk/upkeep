@@ -58,6 +58,17 @@ function demo(first = 6 * HOUR) {
   return d;
 }
 
+test("the last change of a machine stays while patches have nothing to do", async () => {
+  const d = demo(), of = async () => { const { last_change: c, nothing_to_do: n } = await d.agent("home01"); return [c.run, n?.run]; };
+  await d.ends(await d.run("home01", "patch"));
+  const [patched] = await of(), idle = [];
+  for (let i = 0; i < 2; i++) {
+    idle.push(await d.run("home01", "patch"));
+    assert.match(await d.ends(idle[i]), /^nothing to do/);
+  }
+  assert.deepEqual(await of(), [patched, idle[1].run]);
+});
+
 test("the demo answers each GET as the server does", async () => {
   const d = demo(0), asked = new Set(), get = (form, path = form) => { asked.add(form); return d.get(path); };
   const most = (list, n, what) => assert.ok(list.length <= n, `${what} has ${list.length}, and the server gives ${n} at most`);
@@ -446,7 +457,9 @@ test("each control does what it says", async () => {
       assert.match(press().to, /^#\/agents\/backup01\S+\/runs\/patch-\d+$/);
       const run = (await d.agent("backup01")).running.run, said = await d.ends({ host: "backup01", run });
       assert.equal(said, "the closing check passed, so the agent takes every job again");
-      assert.equal((await d.agent("backup01")).blocked, undefined);
+      const { blocked, last, last_change, nothing_to_do } = await d.agent("backup01");
+      assert.equal(blocked, undefined);
+      assert.deepEqual([last.run, last_change.result, nothing_to_do], [run, "blocked", undefined]); // an unblock changes nothing, and the run before it did
       assert.equal(d.controls.unblock.off(), "No machine is blocked");
       d.machine("chat01").trouble.packages = true;
       await d.ends(await d.run("chat01", "patch"));
@@ -660,7 +673,7 @@ test("a control says what happens at that moment, or why it can't be pressed", a
 
 // What the demo never sends.
 const NEVER = [
-  /^\/(agents\.agents\[\]\.last|runs\.runs\[\])\.(agent|by|lease_over|lease_taken|steps|summary|text)\b/, // the server sends no more of a run there either
+  /^\/(agents\.agents\[\]\.(last|last_change|nothing_to_do)|runs\.runs\[\])\.(agent|by|lease_over|lease_taken|steps|summary|text)\b/, // the server sends no more of a run there either
   /^\/agents\.agents\[\]\.running\.(agent|ended|lease_over|result|text)$/, // it goes on
   /\.(never_connected|runs_unknown|state_unknown|more_blocked|remote_window|remote_min_interval)$/, // no agent is new, or older than the server, blocked by over 16 runs, or limits what the server may start
   /\.outside\b/, // no agent says that it is in a group whose members don't name it

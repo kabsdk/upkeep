@@ -74,6 +74,27 @@
       "summary?": "string",
       "text?": "string"
      },
+     "last_change?": {
+      "agent?": "string",
+      "by?": "string",
+      "ended?": "int",
+      "job?": "string",
+      "lease_over?": "int",
+      "lease_taken?": "int",
+      "result?": "string",
+      "run": "string",
+      "started": "int",
+      "steps?": [
+       {
+        "bad?": "bool",
+        "from": "int",
+        "name": "string",
+        "to?": "int"
+       }
+      ],
+      "summary?": "string",
+      "text?": "string"
+     },
      "last_out?": "int",
      "lease?": {
       "held": "bool",
@@ -81,6 +102,9 @@
       "since": "int",
       "waits?": "string"
      },
+     "lease_jobs?": [
+      "string"
+     ],
      "lost_since?": "int",
      "more_blocked?": "int",
      "name": "string",
@@ -95,6 +119,27 @@
        "waits?": "int"
       }
      ],
+     "nothing_to_do?": {
+      "agent?": "string",
+      "by?": "string",
+      "ended?": "int",
+      "job?": "string",
+      "lease_over?": "int",
+      "lease_taken?": "int",
+      "result?": "string",
+      "run": "string",
+      "started": "int",
+      "steps?": [
+       {
+        "bad?": "bool",
+        "from": "int",
+        "name": "string",
+        "to?": "int"
+       }
+      ],
+      "summary?": "string",
+      "text?": "string"
+     },
      "outside?": "bool",
      "paused?": {
       "at": "int",

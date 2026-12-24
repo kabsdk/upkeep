@@ -147,7 +147,7 @@ const step = (name) => (pg) => pg.locator(`#x-steps [data-v="${name}"][aria-curr
 const cell = (agent, name) => `tr:has-text("${agent}.") td[data-l="${name}"] a`, there = (sel) => (pg) => pg.locator(sel).waitFor();
 const LINKS = [
   ["#/agents", "text=apps #12 >> nth=0", "#/schedules/apps/runs/12"],
-  ["#/agents", cell("chat01", "Last run"), "#/agents/chat01" + M + "/runs/find-updates-91"],
+  ["#/agents", cell("chat01", "Changed"), "#/agents/chat01" + M + "/runs/patch-11"],
   ["#/agents", cell("backup01", "Status"), back + "/runs/patch-10", step("post-check")],
   ["#/agents", cell("app01", "Status"), app + "/runs/patch-12"],
   ["#/agents", cell("media01", "Status"), media + "/runs/patch-11"],
@@ -1188,7 +1188,8 @@ test("the server's page leads to the agents of each version, and a column says w
   await pg.evaluate(() => { D.agents[3].version = "10.1.0"; D.agents[4].version = "0.0.9"; redraw(); });
   assert.equal(await pg.locator("#x-b tr").count(), 24);
   const tips = await pg.locator("thead button").evaluateAll((L) => L.map((b) => b.title));
-  assert.deepEqual(tips.slice(0, 4), ["Sort", "Sort and filter", "Sort and filter", "Sort and filter"]);
+  assert.deepEqual(tips.slice(0, 3), ["Sort", "Sort and filter", "Sort and filter"]);
+  assert.match(tips[3], /^Sort and filter\. This is the last run that changed the machine\./);
   assert.match(tips[4], /^Sort and filter\. This is the next job that can take the machine down/);
   await pg.done();
 });
@@ -1391,12 +1392,12 @@ test("what is blocked says so, and is found by the words of 0.1.0 too", async ()
   assert.deepEqual(await list("last=failed-patch"), [["Failed patch", "Blocked patch"], 1]); // as someone may have bookmarked it
   assert.match(await pg.innerText("#x-b"), /backup01[^]*Blocked patch/);
   assert.deepEqual(await list("ended=failed-patch"), [["Failed patch"], 0]);
-  const [, passed] = await list("ended=succeeded-find-updates");
+  const [, passed] = await list("ended=succeeded-patch");
   assert.ok(passed > 20);
-  assert.deepEqual(await list("last=passed-find-updates"), [["Succeeded find-updates", "Nothing to do find-updates"], passed]);
-  await pg.evaluate((name) => { agentOf(name).last.result = "nothing to do"; }, "app01" + M);
+  assert.deepEqual(await list("last=passed-patch"), [["Succeeded patch"], passed]);
+  await pg.evaluate((name) => { const a = agentOf(name); a.last = { ...a.last, job: "find-updates", result: "failed" }; }, "app01" + M);
   await pg.click("#th-ended button");
-  assert.match(await pg.innerText("#x-menu"), new RegExp(`Failed patch\\s*0\\b[^]*Nothing to do find-updates\\s*1\\b[^]*Succeeded find-updates\\s*${passed - 1}\\b[^]*until it ends well`));
+  assert.match(await pg.innerText("#x-menu"), new RegExp(`Failed find-updates\\s*1\\b[^]*Failed patch\\s*0\\b[^]*Succeeded patch\\s*${passed - 1}\\b[^]*until it ends well`));
   assert.deepEqual(await pg.evaluate(() => [...document.querySelectorAll("#x-menu label")].filter((l) => { const [x, n] = [l.children[1], l.lastChild].map((e) => e.getBoundingClientRect()); return x.right > n.left || [l, l.children[1]].some((e) => e.scrollWidth > e.clientWidth); }).map((l) => l.innerText)), []);
   await pg.click("text=Break something"); // the run that blocked backup01 is too old for Activity
   await pg.click('dialog[open] button:has-text("Break chat01")');
@@ -1409,6 +1410,30 @@ test("what is blocked says so, and is found by the words of 0.1.0 too", async ()
   await pg.keyboard.press("/");
   for (const word of ["failed", "blocked"]) assert.match(await found(`run ${word} backup01`), /patch #10[^]*Blocked/);
   assert.match(await found("run passed app01"), /Succeeded/);
+  await pg.done();
+});
+
+test("the list of agents says when each machine was last changed", async () => {
+  const pg = await open("#/agents?sort=-ended"), cells = async () => (await pg.locator("#x-b td[data-l=Changed]").allInnerTexts()).map((x) => x.replace(/\s+/g, " ").trim());
+  const all = await cells(), ages = new Set(all.map((x) => x.split(", ").at(-1)));
+  assert.equal(all.length, 26);
+  assert.ok(ages.size >= 6, [...ages].join("; "));
+  assert.equal(all.filter((x) => !/^Succeeded patch, /.test(x)).join(), "Blocked patch, 7 days ago"); // backup01's
+  const ended = await pg.evaluate(() => [...document.querySelectorAll("#x-b td[data-l=Changed] .tk")].map((x) => +x.dataset.ago));
+  assert.deepEqual(ended, [...ended].sort((a, b) => a - b), "the oldest first");
+  await pg.click("text=Break something");
+  await pg.click("text=/Fix backup01/");
+  await go(pg, "#/agents?sort=-ended");
+  const repaired = pg.locator("#x-b tr", { hasText: "backup01" });
+  for (let i = 0; i < 60 && !/Unblocked/.test(await repaired.innerText()); i++) await pg.clock.runFor(2000);
+  assert.match((await repaired.locator("td[data-l=Changed]").innerText()).replace(/\s+/g, " "), /^Unblocked patch, 7 days ago/); // that run changed it, and not the unblock
+  // On one line; and in a narrower column, an age isn't cut in two.
+  const lines = (sel) => pg.evaluate((sel) => Math.max(...[...document.querySelectorAll("#x-b td[data-l=Changed] " + sel)].map((x) => new Set([...x.getClientRects()].map((r) => Math.round(r.top))).size)), sel);
+  const high = await pg.locator("#x-b td[data-l=Changed] a").evaluateAll((L) => Math.max(...L.filter((a) => /patch, 7 days ago/.test(a.innerText)).map((a) => { const r = document.createRange(); r.selectNodeContents(a); return r.getBoundingClientRect().height; })));
+  assert.ok(high < 30, `"Succeeded patch, 7 days ago" is ${high} px high`);
+  await pg.setViewportSize({ width: 1222, height: 900 });
+  await pg.evaluate(() => { document.querySelector("#th-ended").style.width = "19%"; });
+  assert.equal(await lines(".tk"), 1, "an age on two lines");
   await pg.done();
 });
 
