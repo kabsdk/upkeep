@@ -1248,10 +1248,10 @@ UpkeepScheduleBlocked   Schedule ldap-nightly is blocked: patch failed on ldap01
     <p><b>1. See why,</b> on the machine. The last check that failed is in the line <code>Blocked</code>:</p>
 <pre><code>ldap01$ sudo upkeep status
 Running:  nothing
-Blocked:  since 2026-12-24 15:31:28, by patch #1: … /usr/bin/systemctl is-active slapd.service: exit code 3
+Blocked:  since 2026-12-24 16:18:03, by patch #1: … /usr/bin/systemctl is-active slapd.service: exit code 3
           Look at the machine, do what is left, and then: sudo upkeep unblock
-Server:   connected since 2026-12-24 15:21:57
-Lease:    this machine has the lease of group ldap since 2026-12-24 15:21:44, for patch #1, …
+…
+Lease:    this machine has the lease of group ldap since 2026-12-24 16:08:21, for patch #1, …
 …</code></pre>
     <p><b>2. Repair it.</b> What the check looked at says more. Here a key belonged to root only:</p>
 <pre><code>ldap01$ sudo journalctl --boot --unit slapd.service --output cat
@@ -1263,24 +1263,24 @@ ldap01$ sudo systemctl restart slapd.service</code></pre>
     <p><b>3. Unblock the agent.</b> That does nothing but run the closing check and the shared check, as at the end of the job. Do by hand first what the job hadn't done yet, such as a
       failback:</p>
 <pre><code>ldap01$ sudo upkeep unblock
-15:32:29 patch #2 started, to unblock the agent, which patch #1 blocked, asked for by root
-15:32:29 step post-check, closing check: command 01, /usr/bin/systemctl is-active slapd.service
+16:19:17 patch #2 started, to unblock the agent, which patch #1 blocked, asked for by root
+16:19:17 step post-check, closing check: command 01, /usr/bin/systemctl is-active slapd.service
   active
 …
-15:32:30 step post-check passed 1 of 3 times in a row; the next try is in 30s
+16:19:17 step post-check passed 1 of 3 times in a row; the next try is in 30s
 …
-15:33:31 step post-check passed in 1m1s
-15:33:31 the lease is over, and another member can have it
+16:20:18 step post-check passed in 1m1s
+16:20:18 the lease is over, and another member can have it
 patch #2 the closing check passed, so the agent takes every job again</code></pre>
     <p><b>4. Run <code>patch</code> there again.</b> The schedule is still blocked: <code>ldap01</code> is well again, but that doesn't say that the update is good, and <code>ldap02</code> would be next. It
       starts nothing until <code>patch</code> has succeeded on <code>ldap01</code>. This starts it now, whatever the schedule's window, and may reboot the machine:</p>
 <pre><code>$ upkeepctl schedules
 revision 1, times in UTC
-ldap-nightly         patch          every day  in 01:00-05:00   blocked since run #4 (ldap01.infra.example.com: …
+ldap-nightly         patch          every day  in 01:00-05:00   blocked since run #7 (ldap01.infra.example.com: …
 …
 $ upkeepctl run ldap01.infra.example.com patch --reason "ldap01 is repaired"
 …
-15:33:31 == succeeded after 1m8s
+16:21:24 == succeeded after 1m6s
 $ upkeepctl schedules
 revision 1, times in UTC
 ldap-nightly         patch          every day  in 01:00-05:00   next Fri 2026-12-25 01:00
@@ -1302,18 +1302,18 @@ ldap-nightly         patch          every day  in 01:00-05:00   next Fri 2026-12
     <h3>Working on a member by hand</h3>
     <p>Take the lease before you stop something on a member. It is refused if another member has it, doesn't answer or doesn't pass its peer check, and if the shared check fails:</p>
 <pre><code>ldap01$ sudo upkeep lease take
-15:36:54 lease #1 started, to take the lease to work on the machine by hand, asked for by root
-15:36:54 it asks the other members of the group for the lease
-15:36:54 every other member says yes to the lease
-15:36:54 the peer check of ldap02.infra.example.com: command 01, …
+16:21:24 lease #3 started, to take the lease to work on the machine by hand, asked for by root
+16:21:24 it asks the other members of the group for the lease
+16:21:24 every other member says yes to the lease
+16:21:24 the peer check of ldap02.infra.example.com: command 01, …
   dn: dc=example,dc=com
-15:36:54 the shared check: command 02, /usr/bin/ldapsearch -x -LLL -H ldaps://ldap.infra.example.com …
+16:21:24 the shared check: command 02, /usr/bin/ldapsearch -x -LLL -H ldaps://ldap.infra.example.com …
   dn: dc=example,dc=com
-lease #1 the machine has the lease, and no other member goes down for a job until it is over. …</code></pre>
+lease #3 the machine has the lease, and no other member goes down for a job until it is over. …</code></pre>
     <p>Until you give it back, no other member gets the lease. A job there that needs it ends as Deferred, and says who has it and why:</p>
 <pre><code>$ upkeepctl run ldap02.infra.example.com patch --reason "while ldap01 is worked on"
 …
-15:36:55 == deferred after 0s: step patch needs the lease, and ldap01.infra.example.com has it since 2026-12-24 15:36:54 …</code></pre>
+16:21:25 == deferred after 0s: step patch needs the lease, and ldap01.infra.example.com has it since 2026-12-24 16:21:24 …</code></pre>
     <p>That holds back only Upkeep's jobs that need the lease. Whoever wants to work on <code>ldap02</code> by hand has to take the lease too.</p>
     <p><b>Before you give it back, see for yourself that this machine is well,</b> with the checks of its job. The release runs only the shared checks, which <code>ldap02</code> may be holding up
       alone:</p>
@@ -1323,10 +1323,10 @@ ldap01$ ldapsearch -x -LLL -H ldaps://ldap01.infra.example.com -s base -b dc=exa
 dn: dc=example,dc=com
 
 ldap01$ sudo upkeep lease release
-15:36:55 lease #2 started, to end the lease that the machine has for work by hand, asked for by root
-15:36:55 the shared check: command 01, /usr/bin/ldapsearch -x -LLL -H ldaps://ldap.infra.example.com …
+16:21:25 lease #4 started, to end the lease that the machine has for work by hand, asked for by root
+16:21:25 the shared check: command 01, /usr/bin/ldapsearch -x -LLL -H ldaps://ldap.infra.example.com …
   dn: dc=example,dc=com
-lease #2 the lease is over, and another member can have it</code></pre>
+lease #4 the lease is over, and another member can have it</code></pre>
     <p>If a shared check fails, this machine keeps the lease.</p>
     <ul>
       <li><b>If you reboot the machine meanwhile,</b> wait until <code>sudo upkeep lease</code> says that it has the lease again.</li>
