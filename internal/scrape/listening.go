@@ -74,32 +74,72 @@ type prefix struct {
 // service is the unit that the socket starts.
 func (s Source) service() string { return strings.TrimSuffix(s.Socket, ".socket") + ".service" }
 
-// Where asks systemd about the units of a Source.
-func (s Source) Where(ctx context.Context) (Listening, error) {
+// asking is a question to systemd about its units. After the first error it asks no more.
+type asking struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+	conn   *dbus.Conn
+	err    error
+}
+
+func askSystemd(ctx context.Context) (*asking, error) {
 	ctx, cancel := context.WithTimeout(ctx, askedSystemd)
-	defer cancel()
 	conn, err := dbus.Connect(systemdBus, dbus.WithContext(ctx))
 	if err != nil {
-		return Listening{}, fmt.Errorf("can't ask systemd: %w", err)
+		cancel()
+		return nil, fmt.Errorf("can't ask systemd: %w", err)
 	}
-	defer conn.Close()
-	get := func(unit, of, name string, to any) {
-		if err != nil {
-			return
-		}
-		var at dbus.ObjectPath
-		if err = conn.Object(systemd, "/org/freedesktop/systemd1").CallWithContext(ctx, systemd+".Manager.LoadUnit", 0, unit).Store(&at); err != nil {
-			return
-		}
-		var v dbus.Variant
-		if err = conn.Object(systemd, at).CallWithContext(ctx, "org.freedesktop.DBus.Properties.Get", 0, systemd+"."+of, name).Store(&v); err == nil {
-			err = v.Store(to)
-		}
+	return &asking{ctx: ctx, cancel: cancel, conn: conn}, nil
+}
+
+func (a *asking) close() {
+	a.conn.Close()
+	a.cancel()
+}
+
+func (a *asking) get(unit, of, name string, to any) {
+	if a.err != nil {
+		return
 	}
+	var at dbus.ObjectPath
+	if a.err = a.conn.Object(systemd, "/org/freedesktop/systemd1").CallWithContext(a.ctx, systemd+".Manager.LoadUnit", 0, unit).Store(&at); a.err != nil {
+		return
+	}
+	var v dbus.Variant
+	if a.err = a.conn.Object(systemd, at).CallWithContext(a.ctx, "org.freedesktop.DBus.Properties.Get", 0, systemd+"."+of, name).Store(&v); a.err == nil {
+		a.err = v.Store(to)
+	}
+}
+
+// Has says whether systemd starts a service, whose user isn't root, with this capability, such as unix.CAP_NET_BIND_SERVICE.
+func Has(ctx context.Context, service string, capability int) (bool, error) {
+	a, err := askSystemd(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer a.close()
+	var loaded string
+	var ambient, most uint64
+	a.get(service, "Unit", "LoadState", &loaded)
+	a.get(service, "Service", "AmbientCapabilities", &ambient)
+	a.get(service, "Service", "CapabilityBoundingSet", &most)
+	if a.err == nil && loaded != "loaded" {
+		return false, fmt.Errorf("%s is %s", service, loaded)
+	}
+	return ambient&most&(1<<capability) != 0, a.err
+}
+
+// Where asks systemd about the units of a Source.
+func (s Source) Where(ctx context.Context) (Listening, error) {
+	a, err := askSystemd(ctx)
+	if err != nil {
+		return Listening{}, err
+	}
+	defer a.close()
 	var state string
-	get(s.Socket, "Unit", "ActiveState", &state)
-	if err != nil || state != "active" {
-		return Listening{Shut: state == "failed"}, err
+	a.get(s.Socket, "Unit", "ActiveState", &state)
+	if a.err != nil || state != "active" {
+		return Listening{Shut: state == "failed"}, a.err
 	}
 	var on []struct{ Kind, Address string }
 	var allow, deny []prefix
@@ -107,18 +147,18 @@ func (s Source) Where(ctx context.Context) (Listening, error) {
 	var file, device, does, result string
 	var dropIns []string
 	var again uint32
-	get(s.Socket, "Socket", "Listen", &on)
-	get(s.Socket, "Socket", "BindToDevice", &device)
-	get(s.Socket, "Socket", "IPAddressAllow", &allow)
-	get(s.Socket, "Socket", "IPAddressDeny", &deny)
-	get(s.Socket, "Unit", "ActiveEnterTimestamp", &since)
-	get(s.Socket, "Unit", "FragmentPath", &file)
-	get(s.Socket, "Unit", "DropInPaths", &dropIns)
-	get(s.service(), "Unit", "ActiveState", &does)
-	get(s.service(), "Service", "Result", &result)
-	get(s.service(), "Service", "NRestarts", &again)
-	if err != nil {
-		return Listening{}, err
+	a.get(s.Socket, "Socket", "Listen", &on)
+	a.get(s.Socket, "Socket", "BindToDevice", &device)
+	a.get(s.Socket, "Socket", "IPAddressAllow", &allow)
+	a.get(s.Socket, "Socket", "IPAddressDeny", &deny)
+	a.get(s.Socket, "Unit", "ActiveEnterTimestamp", &since)
+	a.get(s.Socket, "Unit", "FragmentPath", &file)
+	a.get(s.Socket, "Unit", "DropInPaths", &dropIns)
+	a.get(s.service(), "Unit", "ActiveState", &does)
+	a.get(s.service(), "Service", "Result", &result)
+	a.get(s.service(), "Service", "NRestarts", &again)
+	if a.err != nil {
+		return Listening{}, a.err
 	}
 	// The kernel tells of this program's network. Whoever may not look at systemd's may not ask for Held either.
 	ours, oerr := os.Readlink("/proc/self/ns/net")

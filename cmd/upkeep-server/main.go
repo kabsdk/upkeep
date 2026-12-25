@@ -35,6 +35,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/journal"
 	"github.com/kabsdk/upkeep/internal/scrape"
@@ -186,7 +188,7 @@ func daemon(ctx context.Context, path string, files agentconfig.Files, log *slog
 	s.UseMetricsFile(scrape.Server.Path)
 	l, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
-		return err
+		return cantOpen("listen", cfg.Listen, err)
 	}
 	if cfg.People == nil {
 		log.Info("the Upkeep server is up", "name", cfg.Name, "listen", l.Addr().String(), "agents", len(cfg.Agents), "version", version.Version)
@@ -195,10 +197,7 @@ func daemon(ctx context.Context, path string, files agentconfig.Files, log *slog
 	pl, err := net.Listen("tcp", cfg.People.Listen)
 	if err != nil { // the server doesn't start without a port that its config has
 		l.Close()
-		if errors.Is(err, syscall.EACCES) {
-			return fmt.Errorf("people.listen: %w. A port below 1024 needs CAP_NET_BIND_SERVICE, which the server's unit gives it", err)
-		}
-		return fmt.Errorf("people.listen: %w", err)
+		return cantOpen("people.listen", cfg.People.Listen, err)
 	}
 	signIn := "none"
 	if cfg.People.SignIn != nil {
@@ -219,6 +218,48 @@ func daemon(ctx context.Context, path string, files agentconfig.Files, log *slog
 		err = fmt.Errorf("the people port: %w", perr)
 	}
 	return err
+}
+
+func cantOpen(key, at string, err error) error {
+	if errors.Is(err, syscall.EACCES) {
+		return errors.New(noRight(key, at))
+	}
+	return fmt.Errorf("%s: %w", key, err)
+}
+
+func noRight(key, at string) string {
+	return fmt.Sprintf("%s: upkeep-server.service has no right to open %s, which takes CAP_NET_BIND_SERVICE. Use a port from 1024 up, "+
+		"or give it that right: https://kabsdk.github.io/upkeep/#port-443", key, at)
+}
+
+// closedPorts is what the config asks for and the service may not open.
+func closedPorts(c *server.Config) []string {
+	var out []string
+	if !mayOpen(c.Listen) {
+		out = append(out, noRight("listen", c.Listen))
+	}
+	if c.People != nil && !mayOpen(c.People.Listen) {
+		out = append(out, noRight("people.listen", c.People.Listen))
+	}
+	return out
+}
+
+// mayOpen is true too where the kernel or systemd doesn't say: the server's start will tell. Tests replace it.
+var mayOpen = func(at string) bool {
+	_, port, _ := net.SplitHostPort(at)
+	n, err := strconv.Atoi(port)
+	if err != nil {
+		return true
+	}
+	first, err := os.ReadFile("/proc/sys/net/ipv4/ip_unprivileged_port_start")
+	if err != nil {
+		return true
+	}
+	if from, err := strconv.Atoi(strings.TrimSpace(string(first))); err != nil || n >= from {
+		return true
+	}
+	has, err := scrape.Has(context.Background(), "upkeep-server.service", unix.CAP_NET_BIND_SERVICE)
+	return has || err != nil
 }
 
 // checkDataDir says what is wrong with the directory of the server's database: it is there, and only the user that the
@@ -325,6 +366,9 @@ func checkConfig(path string, files agentconfig.Files, stdin io.Reader, stdout, 
 				}
 				problems = append(problems, a.cannotRead(read...)...)
 			}
+			problems = append(problems, closedPorts(c)...)
+		} else { // whoever puts the file in place may still change the unit
+			warnings = append(warnings, closedPorts(c)...)
 		}
 	}
 	if n := len(problems); n > 0 {

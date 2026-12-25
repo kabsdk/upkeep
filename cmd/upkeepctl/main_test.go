@@ -24,6 +24,7 @@ import (
 	"regexp"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -86,6 +87,37 @@ func TestOtherCA(t *testing.T) {
 		t.Errorf("exit %d: %s", code, stderr.String())
 	}
 }
+
+// An address without a port leads to 443, where a server isn't by itself.
+func TestNoPort(t *testing.T) {
+	t.Setenv("UPKEEP_CA", "")
+	t.Setenv("HOME", t.TempDir())
+	const hint = "has no port, which means 443: the Upkeep server is on 9443 unless people.listen in server.yaml says otherwise"
+	refused := &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}
+	for _, c := range []struct {
+		base string
+		err  error
+		want bool
+	}{
+		{"https://upkeep.example.com", refused, true},
+		{"https://upkeep.example.com:9443", refused, false},
+		{"https://upkeep.example.com", &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: "upkeep.example.com"}}, false},
+		{"https://upkeep.example.com", &net.OpError{Op: "read", Net: "tcp", Err: os.NewSyscallError("read", syscall.ECONNRESET)}, false},
+	} {
+		cl, err := connect(c.base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cl.http.Transport = failing{c.err}
+		if _, err = cl.do("GET", "/api/v1/agents", nil); err == nil || strings.Contains(err.Error(), c.base+" "+hint) != c.want {
+			t.Errorf("%s, %v: %v", c.base, c.err, err)
+		}
+	}
+}
+
+type failing struct{ err error }
+
+func (f failing) RoundTrip(*http.Request) (*http.Response, error) { return nil, f.err }
 
 // run asks for the job, follows it to its end, and exits by its result. A token file that others can read is refused.
 func TestRunFollows(t *testing.T) {

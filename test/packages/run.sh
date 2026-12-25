@@ -69,7 +69,8 @@ ubuntu* | debian*)
 	;;
 esac
 printf 'FROM %s\nRUN %s\nSTOPSIGNAL SIGRTMIN+3\nCMD ["/sbin/init"]\n' "$base" "$image" | docker build -q -t "$tag" - >/dev/null
-docker run -d --name "$name" --hostname upkeep.test.example --privileged --cgroupns=private --tmpfs /run --tmpfs /run/lock "$tag" >/dev/null
+# Docker lets every user of a container open any port.
+docker run -d --name "$name" --hostname upkeep.test.example --sysctl net.ipv4.ip_unprivileged_port_start=1024 --privileged --cgroupns=private --tmpfs /run --tmpfs /run/lock "$tag" >/dev/null
 booted
 for v in 0.0.1 0.0.2; do docker cp -q "$work/$v" "$name:/packages-$v"; done
 on chown -R root:root /packages-0.0.1 /packages-0.0.2
@@ -211,10 +212,11 @@ until_ok "the agent didn't connect to the new server" 30 status_says '^Server:  
 
 # The people port, with a token that may quarantine.
 out=$(on upkeepctl token test --role admin --expires 2999-01-01 --out /root/token) || fail "no token: $out"
-{ printf 'people:\n  listen: ":8444"\n  tokens:\n'; sed -n '/^    - name:/,$p' <<<"$out"; } |
+{ printf 'people:\n  tokens:\n'; sed -n '/^    - name:/,$p' <<<"$out"; } |
 	docker exec -i "$name" sh -c 'cat >>/etc/upkeep/server.yaml'
 on systemctl restart upkeep-server || fail "the server doesn't start with a people port: $(on journalctl -u upkeep-server --no-pager -n 5)"
-ctl() { docker exec -e UPKEEP_SERVER="https://$host:8444" -e UPKEEP_CA=/etc/upkeep/tls/ca.pem -e UPKEEP_TOKEN_FILE=/root/token "$name" upkeepctl "$@"; }
+port=:9443
+ctl() { docker exec -e UPKEEP_SERVER="https://$host$port" -e UPKEEP_CA=/etc/upkeep/tls/ca.pem -e UPKEEP_TOKEN_FILE=/root/token "$name" upkeepctl "$@"; }
 until_ok "the people port doesn't answer" 30 ctl agents
 until_ok "the agent didn't connect to the server with a people port" 30 status_says '^Server:   connected since '
 
@@ -373,6 +375,31 @@ says "/etc/upkeep/tls/server.pem" "$out" "without the server's certificate"
 on sh -ec 'cp -p /root/agent.json /var/lib/upkeep/; mv /root/server.pem /etc/upkeep/tls/'
 until_ok "the agent doesn't come back once it is repaired" 60 status_says '^Server:   connected since '
 ok "why a service can't run is said, and it comes back once that is repaired"
+
+# The people port on 443, by the guide's lines, and without them, as after an upgrade from 0.1.0, whose unit had that right.
+lines=$(sed -n '/ id="port-443"/,/<\/div>/p' website/index.html | sed -n '/^<pre><code>\[Service\]/,/<\/code>/p' | sed 's/<[^>]*>//g')
+[ "$(wc -l <<<"$lines")" = 3 ] || fail "the guide's lines for port 443 are: $lines"
+[ "$(on sh -c "grep -c '^Cap.*:.*[1-9a-f]' /proc/$(pid upkeep-server)/status")" = 0 ] || fail "the server has a right that it doesn't need"
+right=/etc/systemd/system/upkeep-server.service.d
+give() { docker exec -i "$name" sh -ec "mkdir -p $right; cat >$right/override.conf; systemctl daemon-reload" <<<"$lines"; }
+give
+on sh -ec 'sed -i "s/^people:/&\n  listen: \":443\"/" /etc/upkeep/server.yaml; upkeep-server check-config; systemctl restart upkeep-server' >/dev/null || fail "check-config with the right to port 443"
+port=
+until_ok "the server isn't on port 443 with the guide's lines" 15 ctl agents
+[ "$(on sh -c "sed -n 's/^CapBnd:.//p' /proc/$(pid upkeep-server)/status")" = 0000000000000400 ] || fail "the guide's lines give more than the one right"
+on rm -r $right
+out=$(on "${again[@]}" "$(file upkeep-server 0.0.2)" 2>&1) || fail "a port that it may not open fails the package: $out"
+says "upkeep-server: the server doesn't run" "$out" "with port 443 and no right to it"
+says "people.listen: upkeep-server.service has no right to open :443" "$out" "with port 443 and no right to it"
+if out=$(ctl agents 2>&1); then fail "it runs on port 443 without a right to it"; fi
+says "https://$host has no port, which means 443: the Upkeep server is on 9443 unless people.listen" "$out" "upkeepctl without a port"
+give
+until_ok "the server doesn't come back once it has the right" 30 ctl agents
+on sh -ec "rm -r $right; cp -p /root/good-server /etc/upkeep/server.yaml; systemctl daemon-reload; systemctl restart upkeep-server"
+port=:9443
+until_ok "the people port isn't 9443 again" 15 ctl agents
+until_ok "the agent isn't back" 60 status_says '^Server:   connected since '
+ok "the people port on 443 by the guide's lines, and why it isn't without them"
 
 # 7. Not removed while a job's command runs. Then removed, and what the packages didn't bring stays. Installed again, the
 # agent knows its runs.

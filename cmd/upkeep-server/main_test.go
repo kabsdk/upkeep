@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -146,7 +148,7 @@ func TestCheckConfigSignIn(t *testing.T) {
 	installed = cfg
 	serverAccount = func() (account, bool) { return account{uid: uint32(os.Getuid())}, true }
 	var stdout, stderr bytes.Buffer
-	if code := checkConfig(cfg, files, nil, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "  people  on :443, 1 tokens\n"+
+	if code := checkConfig(cfg, files, nil, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "  people  on :9443, 1 tokens\n"+
 		"  page    sign-in with https://auth.example.com, at https://upkeep.example.com; it can only look, as there is no people.sign_in.second_factor\n") ||
 		!strings.Contains(stderr.String(), "people.tokens: old expired on 2001-01-01") {
 		t.Fatalf("%d\n%s%s", code, stdout.String(), stderr.String())
@@ -157,6 +159,50 @@ func TestCheckConfigSignIn(t *testing.T) {
 	if code := checkConfig(cfg, files, nil, &stdout, &stderr); code != 1 ||
 		!strings.Contains(stderr.String(), private+"/sign-in.secret: user upkeep-server can't search "+private+", which has mode 0055") {
 		t.Fatalf("%d\n%s%s", code, stdout.String(), stderr.String())
+	}
+}
+
+// A port that the service has no right to is a problem of the installed config. The unit may change before a draft is in place.
+func TestPortsWithoutARight(t *testing.T) {
+	dir := t.TempDir()
+	files := mine(t, dir)
+	cfg := filepath.Join(dir, "server.yaml")
+	defer func(was string, a func() (account, bool), m func(string) bool) {
+		installed, serverAccount, mayOpen = was, a, m
+	}(installed, serverAccount, mayOpen)
+	serverAccount = func() (account, bool) { return account{uid: uint32(os.Getuid())}, true }
+	mayOpen = func(at string) bool { return !strings.HasSuffix(at, ":443") && !strings.HasSuffix(at, ":843") }
+	const how = ", which takes CAP_NET_BIND_SERVICE. Use a port from 1024 up, or give it that right: https://kabsdk.github.io/upkeep/#port-443\n"
+	agents, people := "listen: upkeep-server.service has no right to open :843"+how, "people.listen: upkeep-server.service has no right to open 192.0.2.10:443"+how
+	for _, c := range []struct {
+		name, ports, installed string
+		code                   int
+		want                   string
+	}{
+		{"neither named", "people: {}\n", cfg, 0, ""},
+		{"no port for people", "", cfg, 0, ""},
+		{"both", "listen: \":843\"\npeople: {listen: \"192.0.2.10:443\"}\n", cfg, 1, ": 2 problems; the server can't use it\n  " + agents + "  " + people},
+		{"a draft", "listen: \":843\"\npeople: {listen: \"192.0.2.10:443\"}\n", "/etc/upkeep/server.yaml", 0, "warning: " + agents + "warning: " + people},
+	} {
+		os.WriteFile(cfg, []byte("version: 1\nname: upkeep.example.com\nagents: [a.example.com]\n"+c.ports), 0o600)
+		installed = c.installed
+		var stdout, stderr bytes.Buffer
+		code := checkConfig(cfg, files, nil, &stdout, &stderr)
+		if code != c.code || !strings.Contains(stderr.String(), c.want) || c.want == "" && strings.Contains(stderr.String(), "no right") {
+			t.Errorf("%s: %d\n%s%s", c.name, code, stdout.String(), stderr.String())
+		}
+	}
+	denied := &net.OpError{Op: "listen", Err: os.NewSyscallError("bind", syscall.EACCES)}
+	if got := cantOpen("people.listen", "192.0.2.10:443", denied).Error() + "\n"; got != people {
+		t.Error(got)
+	}
+	taken := &net.OpError{Op: "listen", Err: os.NewSyscallError("bind", syscall.EADDRINUSE)}
+	if got := cantOpen("listen", ":8443", taken); got.Error() != "listen: "+taken.Error() {
+		t.Error(got)
+	}
+	guide, err := os.ReadFile("../../website/index.html")
+	if err != nil || !strings.Contains(string(guide), ` id="port-443"`) {
+		t.Errorf("the guide has no #port-443, which the message leads to: %v", err)
 	}
 }
 

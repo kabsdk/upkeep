@@ -307,8 +307,8 @@ Decided 14 December 2026.
 | Way in | Who | Credential | Checked against |
 |---|---|---|---|
 | Agent port, 8443 | agents | a client certificate from the Upkeep CA, for client use only | the CA, the CRL, the server's list of agents, quarantine |
-| People port, 443 | people in a browser | OIDC sign-in, and a second factor for changes | the OIDC provider; the role from its groups |
-| People port, 443 | `upkeepctl`, scripts | an API token with a role and an expiry | the token's SHA-256 in `server.yaml` |
+| People port, 9443 | people in a browser | OIDC sign-in, and a second factor for changes | the OIDC provider; the role from its groups |
+| People port, 9443 | `upkeepctl`, scripts | an API token with a role and an expiry | the token's SHA-256 in `server.yaml` |
 | Local socket on each machine | root | the caller's user ID | uid 0 |
 | Socket for `upkeep-connect` on each machine | that service | the caller's user ID | its own user (decision 32) |
 | Local socket on the server | root | the caller's user ID | uid 0, the break-glass way in |
@@ -2668,3 +2668,20 @@ wasn't there.
 - **Rejected:**
   - Folding them in the page alone. It gets 200 things at a time, so one night of 1,000 agents would be five parts with nothing to see in them.
   - Asking the server for all runs once somebody types a text. The list was another one then, and what *Older* had loaded was gone.
+
+### 78. The people port is 9443, and the server has no right to a port below 1024
+
+25 December 2026, the owner. This changes [decision 19](#19-each-way-in-takes-one-kind-of-credential). The people port was 443, so the unit gave the server `CAP_NET_BIND_SERVICE`, on every machine and whether it used it or not.
+
+- **9443,** because browsers and people know it as another port for HTTPS, and nothing that Upkeep or a usual web server on the machine has is there. A port of 443 is often taken by one, or by a proxy.
+- **The unit gives no capability at all.** Whoever got into the server's process could otherwise open any port below 1024 that is free on its machine, and pose there as another service.
+- **Port 443 is still possible, and takes one step of the owner of the machine:** a drop-in with that one capability, or a proxy in front. Both were tried with SELinux in enforcing mode, and the guide has them.
+- **Who has written `":443"` finds out before the server does.** `check-config` asks systemd whether the unit has the right, and says what to do if not. For a file that isn't in place yet that is a warning, as the drop-in may come with it.
+- **A server without `people.listen` moves** when it is upgraded. The changelog and the guide say so, with how to keep 443, and `upkeepctl` says it where an address without a port isn't answered.
+- **The page's address keeps its meaning:** `https://upkeep.example.com` is 443, as everywhere. `check-config` warns when the server isn't there, but not when it listens on the machine itself alone, as there has to be a proxy then.
+- **Rejected:**
+  - 8443 for people and another port for the agents: every agent's config and every firewall would have to change, to move one port.
+  - 8444: next to 8443 it reads like a port for the agents, and it says nothing to anybody.
+  - 443 by a socket of systemd's, `upkeep-server-people.socket`: the server would need no right, but the address would stand in the unit and in `server.yaml`, and the two would drift apart.
+  - Keeping the capability in the unit, and using 9443: it would be there for those who don't need it.
+  - Taking 443 when it is there, and 9443 otherwise: an address that depends on what else runs on the machine is none.
