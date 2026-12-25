@@ -14,6 +14,7 @@ import (
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/durable"
+	"github.com/kabsdk/upkeep/internal/keys"
 	"github.com/kabsdk/upkeep/internal/lease"
 	"github.com/kabsdk/upkeep/internal/runner"
 )
@@ -321,7 +322,12 @@ func TestGroupNotNow(t *testing.T) {
 			n.all[2].down()
 			n.all[2].cfg.Group.SharedCheck = nil
 			n.all[2].up()
-		}, 0, Deferred, "step drain needs the lease, and the group block in the config of app03.example.com isn't the same as this machine's", "pre-check"},
+		}, 0, Deferred, "step drain needs the lease, and the group block in the config of app03.example.com, or the key of a member in its list of machines, isn't the same as here", "pre-check"},
+		{"a member has another key for a third one", func(_ *testing.T, n *network, _ *member) {
+			n.all[2].down()
+			n.all[2].cfg.Keys = map[string]keys.Hash{"app02.example.com": {1}}
+			n.all[2].up()
+		}, 0, Deferred, "step drain needs the lease, and the group block in the config of app03.example.com, or the key of a member in its list of machines, isn't the same as here", "pre-check"},
 		{"a peer isn't healthy", func(_ *testing.T, _ *network, m *member) {
 			m.cmds.set(func(f *fakeCommands) { f.exits["peer app03"] = []int{1} })
 		}, 0, Deferred,

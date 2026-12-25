@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -24,7 +22,6 @@ import (
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
-	"github.com/kabsdk/upkeep/internal/identity/identitytest"
 	"github.com/kabsdk/upkeep/internal/jobs"
 	"github.com/kabsdk/upkeep/internal/link"
 	"github.com/kabsdk/upkeep/internal/runner"
@@ -66,10 +63,10 @@ func (f *fakeJobs) lastSeq() uint64 {
 // The Upkeep server asks for a job by name through upkeep-connect, the agent answers, and the run's events and output
 // reach the server, also those that happened while upkeep-connect was cut off.
 func TestRunsOnTheWire(t *testing.T) {
-	ca := identitytest.New("Upkeep CA")
-	m := newMember(t, ca, "a.example.com")
+	k := newKnown(t)
+	m := newMember(t, k, "a.example.com")
 	store := upkeepserver.NewMemoryStore()
-	addr, s, _ := upkeepServerToo(t, ca, store, nil, m.name)
+	addr, s, _ := upkeepServerToo(t, k, store, nil)
 	w := newWired(t, m, addr)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -388,8 +385,8 @@ func TestOutboxLimit(t *testing.T) {
 // goes on. A viewer's token can look, and can't ask; a token that the server doesn't have, or that has expired, can't
 // do either.
 func TestPeopleOnTheWire(t *testing.T) {
-	ca := identitytest.New("Upkeep CA")
-	m := newMember(t, ca, "a.example.com")
+	k := newKnown(t)
+	m := newMember(t, k, "a.example.com")
 	sum := func(secret string) string { h := sha256.Sum256([]byte(secret)); return hex.EncodeToString(h[:]) }
 	people := &upkeepserver.People{Tokens: []upkeepserver.Token{
 		{Name: "kabs", Role: "operator", SHA256: sum("op-secret-of-at-least-32-characters"), Expires: "2999-01-01"},
@@ -401,7 +398,7 @@ func TestPeopleOnTheWire(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	addr, _, api := upkeepServerToo(t, ca, store, people, m.name)
+	addr, _, api := upkeepServerToo(t, k, store, people)
 	w := newWired(t, m, addr)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -415,9 +412,7 @@ func TestPeopleOnTheWire(t *testing.T) {
 	(&onTheWire{wired: w}).start(t)
 	eventually(t, "connected", func() bool { return w.Down() == "" })
 
-	pool := x509.NewCertPool()
-	pool.AddCert(ca.Cert)
-	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: "upkeep.example.com"}}}
+	client := peopleOf(k)
 	call := func(secret, method, path, body string, want int) []byte {
 		t.Helper()
 		req, _ := http.NewRequest(method, "https://"+api+path, strings.NewReader(body))
@@ -490,8 +485,8 @@ func TestPeopleOnTheWire(t *testing.T) {
 // with its revision, a run now, a failure that blocks the schedule, an unblock that doesn't end the block, and a success
 // that does.
 func TestSchedulesOnTheWire(t *testing.T) {
-	ca := identitytest.New("Upkeep CA")
-	m := newMember(t, ca, "a.example.com")
+	k := newKnown(t)
+	m := newMember(t, k, "a.example.com")
 	sum := func(secret string) string { h := sha256.Sum256([]byte(secret)); return hex.EncodeToString(h[:]) }
 	people := &upkeepserver.People{Tokens: []upkeepserver.Token{
 		{Name: "kabs", Role: "operator", SHA256: sum("op-secret-of-at-least-32-characters"), Expires: "2999-01-01"},
@@ -502,7 +497,7 @@ func TestSchedulesOnTheWire(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	addr, _, api := upkeepServerToo(t, ca, store, people, m.name)
+	addr, _, api := upkeepServerToo(t, k, store, people)
 	w := newWired(t, m, addr)
 	w.settings.Config = &link.AgentConfig{Jobs: []link.JobInfo{{Name: "patch", Remote: true, Lease: true, Reboot: true}},
 		BootTimeout: 15 * time.Minute, TimeZone: "Europe/Copenhagen"}
@@ -518,9 +513,7 @@ func TestSchedulesOnTheWire(t *testing.T) {
 	(&onTheWire{wired: w}).start(t)
 	eventually(t, "connected", func() bool { return w.Down() == "" })
 
-	pool := x509.NewCertPool()
-	pool.AddCert(ca.Cert)
-	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: "upkeep.example.com"}}}
+	client := peopleOf(k)
 	call := func(secret, method, path, body string, want int) string {
 		t.Helper()
 		req, _ := http.NewRequest(method, "https://"+api+path, strings.NewReader(body))
@@ -545,7 +538,7 @@ func TestSchedulesOnTheWire(t *testing.T) {
 	call("view-secret-of-at-least-32-characters", "PUT", "/api/v1/schedules", doc, 403)
 	call("op-secret-of-at-least-32-characters", "PUT", "/api/v1/schedules", `{"revision":0,"schedules":[]}`, 400) // no reason
 	if got := call("op-secret-of-at-least-32-characters", "PUT", "/api/v1/schedules", strings.Replace(doc, "a.example.com", "b.example.com", 1), 400); !strings.Contains(got,
-		"b.example.com, which isn't in the Upkeep server's list of agents") {
+		"b.example.com, which isn't in the Upkeep server's list of machines") {
 		t.Errorf("an unknown agent: %s", got)
 	}
 	if got := call("op-secret-of-at-least-32-characters", "PUT", "/api/v1/schedules", doc, 200); got != `{"revision":1,"warnings":[],"what":["added nightly: patch on a.example.com, every day at 02:00"]}`+"\n" {
@@ -617,8 +610,8 @@ func TestSchedulesOnTheWire(t *testing.T) {
 // too, and has a patch-5 and a patch-6 of its own, with as many messages as the server has of the older ones: those get none of
 // the new ones, and above all not their success.
 func TestRestoredServer(t *testing.T) {
-	ca := identitytest.New("Upkeep CA")
-	m := newMember(t, ca, "a.example.com")
+	k := newKnown(t)
+	m := newMember(t, k, "a.example.com")
 	store, err := upkeepserver.OpenStore(filepath.Join(t.TempDir(), "upkeep.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -647,7 +640,7 @@ func TestRestoredServer(t *testing.T) {
 		}
 	}
 
-	addr, _, _ := upkeepServerToo(t, ca, store, nil, m.name)
+	addr, _, _ := upkeepServerToo(t, k, store, nil)
 	w := newWired(t, m, addr)
 	o := newOutbox(runs, withLimit(1<<20), slog.New(slog.DiscardHandler), w.post)
 	o.end = func(id runner.RunID) (jobs.Event, bool) {

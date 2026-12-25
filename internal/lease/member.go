@@ -16,6 +16,7 @@ import (
 	"unicode"
 
 	"github.com/kabsdk/upkeep/internal/durable"
+	"github.com/kabsdk/upkeep/internal/keys"
 	"github.com/kabsdk/upkeep/internal/runner"
 )
 
@@ -34,13 +35,16 @@ type Member struct {
 	wire   Wire
 	log    *slog.Logger
 	forgot func(Lease) error
-	alone  bool // there is nobody to ask: the group is fixed when the member joins
+	me     string
+	group  Group // as it was when the member joined, and not to be changed
+	alone  bool  // there is nobody to ask
 
 	mu      sync.Mutex // guards what follows
 	machine Machine
 	refused string
 	unsaid  time.Time // when it was last logged that the file can't be written
 	lost    string    // why the last change couldn't be written down, or nothing if it could
+	strange map[string]Strange
 
 	view atomic.Pointer[View]
 }
@@ -58,10 +62,19 @@ type View struct {
 	Lost string
 	// Those whose leases this machine has noted, and that aren't members any more: see State.Dropped. Nobody gets the
 	// lease from this machine while there are any (decision 43).
-	Gone    []string
+	Gone []string
+	// The members whose last message counted for nothing, as one of the two has another key for the other, by name.
+	Strange map[string]Strange
 	Changed <-chan struct{}
 
 	changed chan struct{}
+}
+
+// Strange is such a message: see OtherKeyError.
+type Strange struct {
+	Key  keys.Hash
+	Mine bool // Key is the one that it has for this machine
+	At   time.Time
 }
 
 const (
@@ -99,7 +112,7 @@ func usable(path string, s State, err error) error {
 // written down. Nothing may take the machine down then, until somebody has looked at it. It may be called at any time, and
 // mustn't call the Member.
 func Join(path, me, bootID string, g Group, w Wire, log *slog.Logger, forgot func(Lease) error) (*Member, error) {
-	m := &Member{path: path, wire: w, log: log, forgot: forgot,
+	m := &Member{path: path, wire: w, log: log, forgot: forgot, me: me, group: g,
 		machine: Machine{Me: me, BootID: bootID, Group: g, NewID: func() string { return strings.ToLower(rand.Text()) }}}
 	m.alone = len(m.machine.others()) == 0
 	s := &m.machine.State
@@ -167,6 +180,34 @@ func (m *Member) send(what func(*Machine) []Message) {
 	for _, msg := range all {
 		m.wire.Send(msg)
 	}
+}
+
+// Open says what a sealed message says, if it is from the machine that it says it is from, and for this one.
+func (m *Member) Open(s Sealed) (Message, error) {
+	msg, err := s.open(m.me, m.group, m.View().Keys)
+	if other, ok := errors.AsType[*OtherKeyError](err); ok {
+		m.shows(other.Member, &Strange{other.Shown, other.Mine, time.Now()})
+	} else if err == nil {
+		m.shows(msg.From, nil)
+	}
+	return msg, err
+}
+
+// shows notes that a member's message couldn't count, as one of the two has another key for the other, or, with nil, that one did.
+func (m *Member) shows(member string, other *Strange) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, was := m.strange[member]; other == nil && !was {
+		return
+	}
+	all := map[string]Strange{}
+	maps.Copy(all, m.strange) // a View has the one before
+	delete(all, member)
+	if other != nil {
+		all[member] = *other
+	}
+	m.strange = all
+	m.publish()
 }
 
 // Receive takes in a message from another member. If it can't be written down, it is as good as lost.
@@ -251,7 +292,7 @@ func (m *Member) Alone() bool { return m.alone }
 func (m *Member) View() View { return *m.view.Load() }
 
 func (m *Member) publish() {
-	v := &View{State: m.machine.State.clone(), Refused: m.refused, Lost: m.lost, Gone: m.machine.dropped(), changed: make(chan struct{})}
+	v := &View{State: m.machine.State.clone(), Refused: m.refused, Lost: m.lost, Gone: m.machine.dropped(), Strange: m.strange, changed: make(chan struct{})}
 	v.Changed = v.changed
 	if v.Mine != nil && !v.Held {
 		v.Waits, v.Mute, v.Third = m.machine.Waits(), m.machine.mute(), m.machine.Third()

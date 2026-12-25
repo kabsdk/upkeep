@@ -25,11 +25,11 @@ Read the spec, and the decisions it points to, before changing anything.
 
 ## How it is set up, configured and run (decision 18)
 
-- **Files for deployment and registering agents.** Certificates, each agent's config and the server's list of agents
+- **Files for deployment and registering agents.** Each machine's config and its list of machines, which says whose keys count,
   are files. There is no button, API call or join token that adds an agent.
 - **Upkeep doesn't know Ansible.** Ansible is how the owner writes those files today; Puppet or an editor would do as
   well. No text in the UI, the API, the CLI or the agent's messages names such a tool, and nothing in Upkeep relies on
-  one to be safe: the checks are in the programs (`check-config`, `certificates --install`, the agent's start). A
+  one to be safe: the checks are in the programs (`check-config`, `add`, the agent's start). A
   change to Upkeep has no Ansible part. The role that rolls Upkeep out to the lab belongs in the owner's infrastructure repository and follows
   its rules; what using it shows is a reason to improve Upkeep. Upkeep comes as `.rpm` and `.deb`
   packages, made from `dist/` (decision 48).
@@ -61,7 +61,7 @@ Read the spec, and the decisions it points to, before changing anything.
 - **No shell, anywhere.** Commands are argv lists from the agent's config, run in transient systemd units
   (decision 17). Never `sh -c`, never a string split into words.
 - **The agent and `upkeep-connect` never listen on a network port, and the root process never opens a network socket**
-  (decision 32). `upkeep-connect`, which isn't root, dials the server. Only `upkeep-metrics` answers on a port, which systemd
+  (decision 32). `upkeep-connect`, which isn't root, dials the server, and has no key: root's process signs for its connection (decision 82). Only `upkeep-metrics` answers on a port, which systemd
   opens for it, and it can read one file and do nothing else (decision 62). The agent has two local sockets: root's, and the one for
   `upkeep-connect`, which takes only what the server may say.
 - **The agent's config is the authority** for what runs and whether it is safe. The server shows it and can never
@@ -76,7 +76,7 @@ Read the spec, and the decisions it points to, before changing anything.
 - **Every action is audited**, on the server with who asked and why, and on the agent in the systemd journal.
 - **No secrets** in logs, argv, metrics, the UI, API or CLI output. Keys never leave the machine they were made on, except for
   the copy of the Upkeep server's that its owner keeps.
-- **Each way in takes one kind of credential** (decision 19): agents a client certificate on the agent port; people
+- **Each way in takes one kind of credential** (decision 19): agents their machine's key on the agent port; people
   OIDC or an API token on the people port; root its user ID on the local socket, and `upkeep-connect` its own on the
   other. The metrics' ports take none: there is nothing to do there but read them (decision 62).
 

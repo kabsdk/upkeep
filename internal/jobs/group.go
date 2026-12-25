@@ -423,7 +423,8 @@ func (e *Engine) silent() (why, then string) {
 			"machine and on every other member that is left: " + strings.Join(forget, ", and ") + ", and then take it out of the group's members"
 	case len(v.Mute) > 0:
 		then = ". Nobody gets the lease until every member answers: see whether each is up and its agent runs, and take one that is gone for good " +
-			"out of the group's members"
+			"out of the group's members. One that is up may have an old key of this machine, or this machine an old one of its: " +
+			"sudo upkeep lease there says which, and what to do. If it says nothing of that, both may have an old one: sudo upkeep key on each prints its line for the other"
 	}
 	return v.Waits, then
 }

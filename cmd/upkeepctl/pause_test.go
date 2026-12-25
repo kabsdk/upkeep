@@ -2,11 +2,9 @@ package main
 
 import (
 	"bytes"
-	"encoding/pem"
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,7 +17,7 @@ import (
 func TestPauseSkipAndRunAt(t *testing.T) {
 	var asked []string
 	status, older := "", false
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := known(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		switch {
 		case r.Method == "GET":
@@ -43,10 +41,8 @@ func TestPauseSkipAndRunAt(t *testing.T) {
 	}))
 	defer srv.Close()
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "ca.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o644)
 	os.WriteFile(filepath.Join(dir, "token"), []byte("s3cret\n"), 0o600)
-	t.Setenv("UPKEEP_SERVER", srv.URL)
-	t.Setenv("UPKEEP_CA", filepath.Join(dir, "ca.pem"))
+	t.Setenv("UPKEEP_SERVER", srv.line)
 	t.Setenv("UPKEEP_TOKEN_FILE", filepath.Join(dir, "token"))
 	const next, skipped, once = `"next":946692000000`, `"skipped":{"at":1,"by":"ann","reason":"a release","start":946692000000}`, `"once":{"at":1,"by":"bob","reason":"new disks","start":946767600000}`
 	for _, c := range []struct {
@@ -118,13 +114,11 @@ func TestPauseSkipAndRunAt(t *testing.T) {
 // The lists say who asked for what, and until when.
 func TestShowsPauseSkipAndRunAt(t *testing.T) {
 	answer := ""
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, answer) }))
+	srv := known(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, answer) }))
 	defer srv.Close()
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "ca.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o644)
 	os.WriteFile(filepath.Join(dir, "token"), []byte("s3cret\n"), 0o600)
-	t.Setenv("UPKEEP_SERVER", srv.URL)
-	t.Setenv("UPKEEP_CA", filepath.Join(dir, "ca.pem"))
+	t.Setenv("UPKEEP_SERVER", srv.line)
 	t.Setenv("UPKEEP_TOKEN_FILE", filepath.Join(dir, "token"))
 	at, end := time.UnixMilli(946692000000).Local().Format(time.DateTime), time.UnixMilli(946692000000).Local().Format("2006-01-02 15:04 MST")
 	for _, c := range []struct{ args, answer, want string }{
@@ -150,7 +144,7 @@ func TestShowsPauseSkipAndRunAt(t *testing.T) {
 // refuse it, or be an older one.
 func TestFreezes(t *testing.T) {
 	freezes, sent, refuse := "", "", ""
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := known(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		switch {
 		case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/now"):
@@ -172,10 +166,8 @@ func TestFreezes(t *testing.T) {
 	}))
 	defer srv.Close()
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "ca.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o644)
 	os.WriteFile(filepath.Join(dir, "token"), []byte("s3cret\n"), 0o600)
-	t.Setenv("UPKEEP_SERVER", srv.URL)
-	t.Setenv("UPKEEP_CA", filepath.Join(dir, "ca.pem"))
+	t.Setenv("UPKEEP_SERVER", srv.line)
 	t.Setenv("UPKEEP_TOKEN_FILE", filepath.Join(dir, "token"))
 	file := filepath.Join(dir, "schedules.json")
 	do := func(code int, says string, args ...string) (stdout string) {

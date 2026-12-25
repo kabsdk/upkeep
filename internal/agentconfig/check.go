@@ -43,14 +43,12 @@ type Report struct {
 	// check-config adds those of a config that takes out a member whose lease this machine noted, which the agent starts
 	// with all the same (decision 43).
 	Problems []Problem
-	// Warnings don't stop the agent, but something needs attention, such as a certificate that isn't there yet.
+	// Warnings don't stop the agent, but something needs attention, such as a group without a peer_check.
 	Warnings []Problem
 	// NotRead is why the file couldn't be read at all, or nil.
 	NotRead error
 	// Sum is that of the file's contents: another one means that the file has changed.
 	Sum [sha256.Size]byte
-	// Identity is the machine's certificates and keys, the CA and the CRL, as they were read for the check.
-	Identity Identity
 
 	programs map[string]*programProblem // a program used in several commands is reported once
 	order    []string
@@ -227,7 +225,6 @@ func check(c *Config, f Files, r *Report) {
 		r.problem("agent_name", "%s", msg)
 	}
 	checkServer(c, r)
-	r.Identity = c.identity(f, r)
 	checkBetween(r, "connection.keepalive", c.Connection.Keepalive, MinKeepalive, MaxWait)
 	checkBetween(r, "connection.reconnect_min", c.Connection.ReconnectMin, MinReconnect, MaxWait)
 	checkBetween(r, "connection.reconnect_max", c.Connection.ReconnectMax, MinReconnect, MaxWait)
@@ -257,7 +254,7 @@ func NameProblem(name string) string { return keys.NameProblem(name) }
 func checkServer(c *Config, r *Report) {
 	s := c.UpkeepServer
 	if s.Name == "" {
-		r.problem("upkeep_server.name", "missing; it is the Upkeep server's full name, as in its certificate")
+		r.problem("upkeep_server.name", "missing; it is the Upkeep server's full name, as in its own config")
 		return
 	}
 	if msg := NameProblem(s.Name); msg != "" {
@@ -734,20 +731,6 @@ func checkPaths(c *Config, f Files, r *Report) {
 	}
 }
 
-// cleanPath says whether p is a clean absolute path with no NUL, and notes a problem if it isn't.
-func cleanPath(r *Report, field, p string) bool {
-	switch {
-	case strings.ContainsRune(p, 0):
-		r.problem(field, "has a NUL character")
-	case !filepath.IsAbs(p) || filepath.Clean(p) != p:
-		// Without what is there: somebody may have put the key itself where its file's path belongs.
-		r.problem(field, "isn't a clean absolute path, such as /etc/upkeep/tls/agent.key")
-	default:
-		return true
-	}
-	return false
-}
-
 func checkGroup(c *Config, f Files, r *Report) {
 	g := c.Group
 	if g == nil {
@@ -794,10 +777,21 @@ func checkGroup(c *Config, f Files, r *Report) {
 	}
 }
 
-// Hash is the hash of the group block that every member sends, so that members whose blocks differ are found.
-// It is computed from the block's values, so it doesn't change with how the YAML is written.
-func (g *Group) Hash() string {
-	b, err := json.Marshal(g)
+// GroupHash is what every member sends: the hash of the group block and of the keys by which this machine knows the members. So
+// members that differ in either are found. It is computed from the values, so it doesn't change with how the YAML is written.
+func (c *Config) GroupHash() string {
+	of := struct {
+		*Group
+		Keys []string `json:"keys"` // in the members' order
+	}{Group: c.Group}
+	for _, m := range c.Group.Members {
+		key := "none"
+		if k, ok := c.Keys[m]; ok {
+			key = k.String()
+		}
+		of.Keys = append(of.Keys, key)
+	}
+	b, err := json.Marshal(of)
 	if err != nil {
 		panic(err) // strings and lists of strings always marshal
 	}

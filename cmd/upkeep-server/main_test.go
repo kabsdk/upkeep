@@ -3,10 +3,17 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
+	"math/big"
 	"net"
 	"os"
 	"path/filepath"
@@ -18,8 +25,9 @@ import (
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
-	"github.com/kabsdk/upkeep/internal/identity/identitytest"
+	"github.com/kabsdk/upkeep/internal/keys"
 	"github.com/kabsdk/upkeep/internal/server"
+	"github.com/kabsdk/upkeep/internal/setup"
 	"github.com/kabsdk/upkeep/internal/version"
 )
 
@@ -37,7 +45,7 @@ func TestRun(t *testing.T) {
 	good := filepath.Join(dir, "good.yaml")
 	bad := filepath.Join(dir, "bad.yaml")
 	open := filepath.Join(dir, "open.yaml")
-	os.WriteFile(good, []byte("version: 1\nname: upkeep.example.com\nagents: [a.example.com, b.example.com]\n"), 0o600)
+	os.WriteFile(good, []byte("version: 1\nname: upkeep.example.com\n"), 0o600)
 	os.WriteFile(bad, []byte("version: 2\nname: upkeep\n"), 0o600)
 	os.WriteFile(open, []byte("version: 1\nname: upkeep.example.com\n"), 0o600)
 	os.Chmod(open, 0o666)
@@ -55,10 +63,6 @@ func TestRun(t *testing.T) {
 	draft := filepath.Join(tmp, ".source.yaml")
 	os.WriteFile(draft, []byte("version: 1\nname: upkeep.example.com\n"), 0o600)
 	os.Mkdir(filepath.Join(dir, "a-directory.yaml"), 0o700)
-	missing := "warning: tls.cert: /etc/upkeep/tls/server.pem: /etc/upkeep doesn't exist; the server doesn't start until it is there\n"
-	if _, err := os.Stat("/etc/upkeep/tls/server.pem"); err == nil {
-		missing = ""
-	}
 	for _, c := range []struct {
 		args           []string
 		stdin          string
@@ -67,21 +71,21 @@ func TestRun(t *testing.T) {
 	}{
 		{nil, "", 2, "", "Usage:"},
 		{[]string{"version"}, "", 0, "upkeep-server " + version.Version + "\n", ""},
-		{[]string{"check-config", good}, "", 0, "good.yaml: ok\n  server  upkeep.example.com, on :8443\n  agents  2\n  people  none: no page and no API, and upkeepctl only for root on the server's machine\n", missing},
+		{[]string{"check-config", good}, "", 0, "good.yaml: ok\n  server  upkeep.example.com, on :8443\n  people  none: no page and no API, and upkeepctl only for root on the server's machine\n", ""},
 		{[]string{"check-config", bad}, "", 1, "", "bad.yaml: 2 problems; the server can't use it\n  version: 2 isn't known; this server reads version 1\n  name: "},
 		{[]string{"check-config", open}, "", 1, "", "open.yaml: 1 problem; the server can't use it\n  " + open + " is writable by its group and others (mode 0666)"},
 		{[]string{"check-config", filepath.Join(dir, "none.yaml")}, "", 2, "", "none.yaml doesn't exist; the server can't start without its config\n"},
 		{[]string{"check-config", loose}, "", 0, "loose.yaml: ok\n", "warning: " + loose + " is writable by its group and others (mode 0666); it must be writable by its owner only; the server refuses to start with a config that root doesn't own or that others can write\n"},
 		{[]string{"check-config", draft}, "", 0, ".source.yaml: ok\n", ""},
 		{[]string{"check-config", filepath.Join(dir, "a-directory.yaml")}, "", 2, "", "a-directory.yaml isn't a regular file\n"},
-		{[]string{"check-config", "-"}, "version: 1\nname: upkeep.example.com\n", 0, "stdin: ok\n", "warning: agents: none; the server takes no agent\n"},
+		{[]string{"check-config", "-"}, "version: 1\nname: upkeep.example.com\n", 0, "stdin: ok\n", ""},
+		{[]string{"check-config", "-"}, "version: 1\nname: upkeep.example.com\nagents: [a.example.com]\ntls:\n  cert: /etc/upkeep/tls/server.pem\n", 1, "",
+			"stdin: 2 problems; the server can't use it\n  line 3: agents: the agents are in /etc/upkeep/machines now, each with its key: take it out. On an agent's machine, sudo upkeep key prints its line\n" +
+				"  line 4: tls: there are no certificates any more: take it out. sudo upkeep-server key makes this server's key, and says what comes next\n"},
 		{[]string{"check-config", "--file"}, "", 2, "", "Usage:"},
 		{[]string{"check-config", good, bad}, "", 2, "", "Usage:"},
 		{[]string{"daemon", "now"}, "", 2, "", "Usage:"},
-		{[]string{"certificates", "--request"}, "", 2, "", "Usage:"},
-		{[]string{"certificates", "--requests", "--dryrun"}, "", 2, "", "Usage:"},
-		{[]string{"certificates", "--requests", "--dry-run", "now"}, "", 2, "", "Usage:"},
-		{[]string{"certificates", "--dry-run"}, "", 2, "", "Usage:"},
+		{[]string{"certificates"}, "", 2, "", `unknown command "certificates"`},
 		{[]string{"serve"}, "", 2, "", `unknown command "serve"`},
 	} {
 		var stdout, stderr bytes.Buffer
@@ -92,62 +96,86 @@ func TestRun(t *testing.T) {
 	}
 }
 
-// check-config reads the files the config names, as the daemon would, and says until when the certificate is good.
+// check-config reads the files the config names, as the daemon would, and says how many agents the server's list has.
 func TestCheckConfigFiles(t *testing.T) {
-	dir := t.TempDir()
-	files := mine(t, dir)
-	ca := identitytest.New("Upkeep CA")
-	key := identitytest.Key()
-	cert := ca.Issue("upkeep.example.com", &key.PublicKey, identitytest.ForServer)
-	for name, data := range map[string][]byte{
-		"server.pem": identitytest.PEM(cert), "server.key": identitytest.KeyPEM(key), "ca.pem": identitytest.PEM(ca.Cert),
-		"crl.pem": ca.Revoke(),
-	} {
-		os.WriteFile(filepath.Join(dir, name), data, 0o600)
+	dir, m := newServer(t, "people: {tls: {cert: DIR/page.pem, key: DIR/page.key}}\n")
+	cert := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: []string{"upkeep.example.com"}, NotAfter: time.Now().Add(365 * 24 * time.Hour)}
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
 	}
-	cfg := filepath.Join(dir, "server.yaml")
-	os.WriteFile(cfg, []byte(fmt.Sprintf("version: 1\nname: upkeep.example.com\nagents: [a.example.com]\ntls:\n"+
-		"  cert: %[1]s/server.pem\n  key: %[1]s/server.key\n  ca: %[1]s/ca.pem\n  crl: %[1]s/crl.pem\n", dir)), 0o600)
-	files.Now = func() time.Time { return identitytest.Now }
+	der, err := x509.CreateCertificate(rand.Reader, cert, cert, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	private, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, "page.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600)
+	os.WriteFile(filepath.Join(dir, "page.key"), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: private}), 0o600)
 	var stdout, stderr bytes.Buffer
-	if code := checkConfig(cfg, files, nil, &stdout, &stderr); code != 0 ||
-		!strings.Contains(stdout.String(), "  cert    good until "+cert.NotAfter.Local().Format(time.DateTime)+"\n") || stderr.Len() != 0 {
+	check := func(path string) int {
+		stdout.Reset()
+		stderr.Reset()
+		return checkConfig(path, m.Files, nil, &stdout, &stderr)
+	}
+	if code := check(m.Config); code != 0 || !strings.Contains(stdout.String(), "  server  upkeep.example.com, on 127.0.0.1:18443\n  agents  1, in "+m.List+"\n") || stderr.Len() != 0 {
 		t.Fatalf("%d\n%s%s", code, stdout.String(), stderr.String())
 	}
-	os.Chmod(filepath.Join(dir, "server.key"), 0o644)
-	stdout.Reset()
-	if code := checkConfig(cfg, files, nil, &stdout, &stderr); code != 1 ||
-		!strings.Contains(stderr.String(), "server.yaml: 1 problem; the server can't use it\n  tls.key: "+dir+"/server.key can be read or written by its group and others") {
+	draft := filepath.Join(dir, "draft.yaml") // says nothing of what is installed
+	os.WriteFile(draft, []byte("version: 1\nname: upkeep.example.com\n"), 0o600)
+	if code := check(draft); code != 0 || !strings.Contains(stdout.String(), "  server  upkeep.example.com, on :8443\n") || stderr.Len() != 0 {
 		t.Fatalf("%d\n%s%s", code, stdout.String(), stderr.String())
 	}
+	os.Chmod(filepath.Join(dir, "page.key"), 0o644)
+	if code := check(m.Config); code != 1 ||
+		!strings.Contains(stderr.String(), "server.yaml: 1 problem; the server can't use it\n  people.tls.key: "+dir+"/page.key can be read or written by its group and others") {
+		t.Fatalf("%d\n%s%s", code, stdout.String(), stderr.String())
+	}
+}
+
+// newServer is a server's machine in a directory of its own, with its key, one agent in its list, and more in its config, where DIR is that
+// directory. It is this machine until the test ends.
+func newServer(t *testing.T, more string) (string, setup.Machine) {
+	t.Helper()
+	dir := t.TempDir()
+	os.Chmod(dir, 0o755)
+	os.Chmod(filepath.Dir(dir), 0o755) // the way to it is looked at too
+	m := setup.Machine{Program: "upkeep-server", Kind: keys.Server, Config: filepath.Join(dir, "server.yaml"), Other: filepath.Join(dir, "agent.yaml"), Files: mine(t, dir),
+		ServerUser: uint32(os.Geteuid()), AgentKey: filepath.Join(dir, "agent.key"), ServerKey: filepath.Join(dir, "server.key"), List: filepath.Join(dir, "machines"),
+		Lock: filepath.Join(dir, "lock"), InUse: func() error { return nil }, Runs: func() (bool, error) { return false, nil }}
+	account0, machine0, installed0 := serverAccount, thisMachine, installed
+	t.Cleanup(func() { serverAccount, thisMachine, installed = account0, machine0, installed0 })
+	serverAccount = func() (account, bool) { return account{uid: m.ServerUser}, true }
+	thisMachine, installed = func() (setup.Machine, error) { return m, nil }, m.Config
+	k, err := keys.New(keys.Server, "upkeep.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := k.File()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, text := range map[string]string{m.ServerKey: string(key), m.List: "agent a.example.com " + k.Hash().String() + "\n",
+		m.Config: "version: 1\nname: upkeep.example.com\nlisten: 127.0.0.1:18443\n" + strings.ReplaceAll(more, "DIR", dir)} {
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir, m
 }
 
 // With people.sign_in, check-config says how people sign in, and that the server's user can't read the client's secret
 // when it can't.
 func TestCheckConfigSignIn(t *testing.T) {
-	dir := t.TempDir()
-	files := mine(t, dir)
-	ca := identitytest.New("Upkeep CA")
-	key := identitytest.Key()
-	cert := ca.Issue("upkeep.example.com", &key.PublicKey, identitytest.ForServer)
+	dir, m := newServer(t, "people:\n  tokens: [{name: old, role: viewer, expires: 2001-01-01, sha256: "+strings.Repeat("a", 64)+"}]\n"+
+		"  sign_in:\n    issuer: https://auth.example.com\n    client_id: upkeep\n    client_secret_file: DIR/private/sign-in.secret\n"+
+		"    url: https://upkeep.example.com\n    roles: {viewer: [staff]}\n")
 	private := filepath.Join(dir, "private")
 	os.Mkdir(private, 0o700)
-	for name, data := range map[string][]byte{
-		"server.pem": identitytest.PEM(cert), "server.key": identitytest.KeyPEM(key), "ca.pem": identitytest.PEM(ca.Cert),
-		"crl.pem": ca.Revoke(), "private/sign-in.secret": []byte("s3cret\n"),
-	} {
-		os.WriteFile(filepath.Join(dir, name), data, 0o600)
-	}
-	cfg := filepath.Join(dir, "server.yaml")
-	os.WriteFile(cfg, []byte(fmt.Sprintf("version: 1\nname: upkeep.example.com\nagents: [a.example.com]\ntls:\n"+
-		"  cert: %[1]s/server.pem\n  key: %[1]s/server.key\n  ca: %[1]s/ca.pem\n  crl: %[1]s/crl.pem\n"+
-		"people:\n  tokens: [{name: old, role: viewer, expires: 2001-01-01, sha256: "+strings.Repeat("a", 64)+"}]\n"+
-		"  sign_in:\n    issuer: https://auth.example.com\n    client_id: upkeep\n    client_secret_file: %[1]s/private/sign-in.secret\n"+
-		"    url: https://upkeep.example.com\n    roles: {viewer: [staff]}\n", dir)), 0o600)
-	files.Now = func() time.Time { return identitytest.Now }
-	defer func(was string, a func() (account, bool)) { installed, serverAccount = was, a }(installed, serverAccount)
-	installed = cfg
-	serverAccount = func() (account, bool) { return account{uid: uint32(os.Getuid())}, true }
+	os.WriteFile(filepath.Join(private, "sign-in.secret"), []byte("s3cret\n"), 0o600)
+	cfg, files := m.Config, m.Files
 	var stdout, stderr bytes.Buffer
 	if code := checkConfig(cfg, files, nil, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "  people  on :9443, 1 tokens\n"+
 		"  page    sign-in with https://auth.example.com, at https://upkeep.example.com; it can only look, as there is no people.sign_in.second_factor\n") ||
@@ -194,7 +222,7 @@ func TestPortsWithoutARight(t *testing.T) {
 		{"nobody knows", low, false, errors.New("can't ask systemd"), 0, 1, "warning: listen: can't tell whether upkeep-server.service has the right to open :1023: can't ask systemd\n" +
 			"warning: people.listen: can't tell whether upkeep-server.service has the right to open 192.0.2.10:443: can't ask systemd\n"},
 	} {
-		os.WriteFile(cfg, []byte("version: 1\nname: upkeep.example.com\nagents: [a.example.com]\n"+c.ports), 0o600)
+		os.WriteFile(cfg, []byte("version: 1\nname: upkeep.example.com\n"+c.ports), 0o600)
 		for _, installed = range []string{cfg, there, filepath.Join(dir, "none")} {
 			if installed != cfg && installed != there && c.code == 1 {
 				c.code, c.want = 0, "warning: "+agents+"warning: "+people
@@ -236,7 +264,7 @@ func TestPortsForThePackage(t *testing.T) {
 		{"nobody knows", low, false, errors.New("can't ask systemd"), 2},
 		{"a config that can't be used", low + "colour: red\n", false, nil, 2},
 	} {
-		os.WriteFile(cfg, []byte("version: 1\nname: upkeep.example.com\nagents: [a.example.com]\n"+c.more), 0o600)
+		os.WriteFile(cfg, []byte("version: 1\nname: upkeep.example.com\n"+c.more), 0o600)
 		mayBind = func() (bool, error) { return c.may, c.err }
 		if said := (&bytes.Buffer{}); strings.Contains(c.more, key) {
 			if installed = cfg; checkConfig(cfg, files, nil, said, said) != 1 || !strings.Contains(said.String(), "has no right to open") {
@@ -298,42 +326,35 @@ func TestCantOpen(t *testing.T) {
 	}
 }
 
-// The daemon doesn't start without a config, or without the files that it names.
+// The daemon doesn't start without a config, or without its key: with agents in the list, that is a lost one. Without a list it does.
 func TestDaemonRefuses(t *testing.T) {
-	dir := t.TempDir()
-	files := mine(t, dir)
-	cfg := filepath.Join(dir, "server.yaml")
+	_, m := newServer(t, "")
 	log := slog.New(slog.DiscardHandler)
-	if err := daemon(context.Background(), cfg, files, log); err == nil || err.Error() != cfg+" doesn't exist" {
+	os.Remove(m.ServerKey)
+	if err := daemon(context.Background(), m, log); err == nil || !strings.HasPrefix(err.Error(), "there is no "+m.ServerKey+", and the agents in "+m.List+" may know this server by the key that it had. Put the copy of that key back: ") {
 		t.Fatal(err)
 	}
-	os.WriteFile(cfg, []byte("version: 1\nname: upkeep.example.com\ntls:\n  ca: "+filepath.Join(dir, "ca.pem")+"\n"), 0o600)
-	if err := daemon(context.Background(), cfg, files, log); err == nil || !strings.Contains(err.Error(), "tls.ca: "+dir+"/ca.pem doesn't exist") {
+	os.Remove(m.List)
+	if err := daemon(context.Background(), m, log); err == nil || err.Error() != "there is no "+m.ServerKey+": sudo upkeep-server key makes it, and prints this machine's line for the others" {
+		t.Fatal(err)
+	}
+	os.Remove(m.Config)
+	if err := daemon(context.Background(), m, log); err == nil || err.Error() != m.Config+" doesn't exist" {
 		t.Fatal(err)
 	}
 }
 
 // The server has root's socket also without people in its config, takes it away when it stops, and runs without one that can't be made.
+// On it, add has the server read its list at once.
 func TestDaemonRootsSocket(t *testing.T) {
-	dir := t.TempDir()
-	files := mine(t, dir)
-	ca, key := identitytest.New("Upkeep CA"), identitytest.Key()
-	for name, data := range map[string][]byte{"ca.pem": identitytest.PEM(ca.Cert), "crl.pem": ca.Revoke(), "server.key": identitytest.KeyPEM(key),
-		"server.pem": identitytest.PEM(ca.Issue("upkeep.example.com", &key.PublicKey, identitytest.ForServer))} {
-		if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	files.Now = func() time.Time { return identitytest.Now }
+	dir, m := newServer(t, "")
 	free, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	at := free.Addr().String()
 	free.Close()
-	cfg := filepath.Join(dir, "server.yaml")
-	os.WriteFile(cfg, fmt.Appendf(nil, "version: 1\nname: upkeep.example.com\nlisten: %s\ntls:\n  ca: %[2]s/ca.pem\n  crl: %[2]s/crl.pem\n  cert: %[2]s/server.pem\n  key: %[2]s/server.key\n",
-		at, dir), 0o600)
+	os.WriteFile(m.Config, fmt.Appendf(nil, "version: 1\nname: upkeep.example.com\nlisten: %s\n", at), 0o600)
 	oldData, oldSocket := dataDir, socket
 	t.Cleanup(func() { dataDir, socket = oldData, oldSocket })
 	dataDir = filepath.Join(dir, "data")
@@ -343,7 +364,7 @@ func TestDaemonRootsSocket(t *testing.T) {
 		var says safe
 		ctx, stop := context.WithCancel(context.Background())
 		done := make(chan error, 1)
-		go func() { done <- daemon(ctx, cfg, files, slog.New(slog.NewTextHandler(&says, nil))) }()
+		go func() { done <- daemon(ctx, m, slog.New(slog.NewTextHandler(&says, nil))) }()
 		up := func(network, addr string) bool {
 			for range 200 {
 				if c, err := net.Dial(network, addr); err == nil {
@@ -359,6 +380,15 @@ func TestDaemonRootsSocket(t *testing.T) {
 		}
 		if there && !up("unix", path) {
 			t.Errorf("no socket: %s", says.String())
+		}
+		if there {
+			// Only root is heard there, and the test's user usually isn't: then the server ends the connection.
+			err := reread(m.ServerUser)
+			if os.Getuid() == 0 && err != nil || os.Getuid() != 0 && !errors.Is(err, io.EOF) && !errors.Is(err, syscall.ECONNRESET) && !errors.Is(err, syscall.EPIPE) {
+				t.Errorf("the server was told to read its list: %v", err)
+			}
+		} else if err := reread(m.ServerUser); err != errSilent {
+			t.Errorf("without a socket: %v", err)
 		}
 		stop()
 		if err := <-done; err != nil {
@@ -433,22 +463,22 @@ func TestCheckDataDir(t *testing.T) {
 // check-config finds what root can read and the server's own user can't, by the modes on the way.
 func TestCannotRead(t *testing.T) {
 	dir := t.TempDir()
-	tls := filepath.Join(dir, "tls")
-	os.Mkdir(tls, 0o755)
-	ca := filepath.Join(tls, "ca.pem")
-	os.WriteFile(ca, []byte("x"), 0o644)
+	etc := filepath.Join(dir, "etc")
+	os.Mkdir(etc, 0o755)
+	list := filepath.Join(etc, "machines")
+	os.WriteFile(list, []byte("x"), 0o644)
 	me := account{uid: uint32(os.Getuid())}
-	if got := me.cannotRead(ca, filepath.Join(dir, "missing")); len(got) != 0 {
+	if got := me.cannotRead(list, filepath.Join(dir, "missing")); len(got) != 0 {
 		t.Errorf("got %v", got)
 	}
-	os.Chmod(tls, 0o055) // as if the server's user owned it, and only others could search it
-	t.Cleanup(func() { os.Chmod(tls, 0o755) })
-	if got := me.cannotRead(ca); len(got) != 1 || !strings.Contains(got[0], "user upkeep-server can't search "+tls+", which has mode 0055") {
+	os.Chmod(etc, 0o055) // as if the server's user owned it, and only others could search it
+	t.Cleanup(func() { os.Chmod(etc, 0o755) })
+	if got := me.cannotRead(list); len(got) != 1 || !strings.Contains(got[0], "user upkeep-server can't search "+etc+", which has mode 0055") {
 		t.Errorf("got %v", got)
 	}
-	os.Chmod(tls, 0o755)
-	os.Chmod(ca, 0o044)
-	if got := me.cannotRead(ca); len(got) != 1 || !strings.Contains(got[0], "can't read "+ca+", which has mode 0044") {
+	os.Chmod(etc, 0o755)
+	os.Chmod(list, 0o044)
+	if got := me.cannotRead(list); len(got) != 1 || !strings.Contains(got[0], "can't read "+list+", which has mode 0044") {
 		t.Errorf("got %v", got)
 	}
 }

@@ -780,7 +780,7 @@ func (s *Server) connected(agent string) bool { return s.session(agent) != nil }
 func (s *Server) view() known {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	k := known{listed: func(a string) bool { return s.agents[a] }, configs: maps.Clone(s.configs), said: maps.Clone(s.said),
+	k := known{listed: s.list.Load().has, configs: maps.Clone(s.configs), said: maps.Clone(s.said),
 		quarantined: map[string]bool{}}
 	for a, h := range s.held {
 		k.quarantined[a] = h.Quarantined != nil

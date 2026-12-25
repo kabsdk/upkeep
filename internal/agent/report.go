@@ -8,16 +8,15 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/jobs"
 	"github.com/kabsdk/upkeep/internal/link"
 	"github.com/kabsdk/upkeep/internal/runner"
 )
 
 // The agent's report of its own state to the Upkeep server (decision 47): what upkeep status says of the runs that blocked
-// it, the reboot that the machine needs and the lease, when its certificates expire, and that it has asked for the
-// machine's reboot. It goes to upkeep-connect after each event of a run and every 30 seconds, when it has changed, also
-// while the stream is down: upkeep-connect keeps the last one, and sends it after each Welcome.
+// it, the reboot that the machine needs and the lease, and that it has asked for the machine's reboot. It goes to
+// upkeep-connect after each event of a run and every 30 seconds, when it has changed, also while the stream is down:
+// upkeep-connect keeps the last one, and sends it after each Welcome.
 
 // reportEvery is how often the agent looks whether its state has changed when no run tells it.
 const reportEvery = 30 * time.Second
@@ -25,10 +24,10 @@ const reportEvery = 30 * time.Second
 // reporter makes the report, and passes it on. It is a jobs.Watcher, for the event that says the machine reboots.
 type reporter struct {
 	state func() jobs.State
-	mine  func() string // why the certificate for lease messages can't be used, or ""
 	post  func(link.Msg) bool
-	certs []link.CertUntil
 	poke  chan struct{}
+	// Why the members can't all be asked for the lease, or empty: a key is missing.
+	noLease string
 
 	mu        sync.Mutex
 	rebooting *rebooting   // the reboot that the agent asked for, in a run going on
@@ -42,18 +41,8 @@ type rebooting struct {
 	at  time.Time
 }
 
-func newReporter(id agentconfig.Identity, state func() jobs.State, mine func() string, post func(link.Msg) bool) *reporter {
-	r := &reporter{state: state, mine: mine, post: post, poke: make(chan struct{}, 1)}
-	if c := id.Connection.Cert; c != nil {
-		r.certs = append(r.certs, link.CertUntil{Use: "connection", Until: c.NotAfter.UnixMilli()})
-	}
-	if c := id.Lease.Cert; c != nil {
-		r.certs = append(r.certs, link.CertUntil{Use: "lease", Until: c.NotAfter.UnixMilli()})
-	}
-	if id.CA != nil {
-		r.certs = append(r.certs, link.CertUntil{Use: "ca", Until: id.CA.Until().UnixMilli()})
-	}
-	return r
+func newReporter(state func() jobs.State, noLease string, post func(link.Msg) bool) *reporter {
+	return &reporter{state: state, noLease: noLease, post: post, poke: make(chan struct{}, 1)}
 }
 
 // run reports until ctx ends.
@@ -109,7 +98,7 @@ func (r *reporter) send() {
 
 // build is the report of st. With r.mu.
 func (r *reporter) build(st jobs.State) *link.Status {
-	s := &link.Status{Certificates: r.certs}
+	s := new(link.Status)
 	for i, b := range st.Blocked {
 		if i == link.MaxBlocked {
 			s.MoreBlocked = len(st.Blocked) - i
@@ -128,7 +117,7 @@ func (r *reporter) build(st jobs.State) *link.Status {
 		s.Rebooting = ms(b.at)
 	}
 	if s.NoLease = brief(st.NoLease); s.NoLease == "" && st.Lease != nil { // a single asks nobody
-		s.NoLease = brief(r.mine())
+		s.NoLease = brief(r.noLease)
 	}
 	if len(st.Again) <= link.MaxConfigJobs { // else the server knows none of its jobs
 		for _, a := range st.Again {

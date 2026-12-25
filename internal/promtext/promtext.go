@@ -34,12 +34,6 @@ func (b *Builder) Gauge(name, help string, series ...string) {
 // Bytes is the file's content.
 func (b *Builder) Bytes() []byte { return []byte(b.b.String()) }
 
-// The metric that the agent and the Upkeep server both write.
-const (
-	CertificateExpiry     = "upkeep_certificate_expiry_timestamp_seconds"
-	CertificateExpiryHelp = "When the certificate of this use, as the program has it now, expires."
-)
-
 // Labels writes pairs of names and values as Prometheus does: {name="value",...}.
 func Labels(pairs ...string) string {
 	var b strings.Builder

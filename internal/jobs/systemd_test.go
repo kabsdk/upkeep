@@ -141,7 +141,7 @@ if [ "$1" = peer ]; then trap 'exit 0' TERM; sleep 3 & wait; fi
 	if err != nil {
 		t.Fatal(err)
 	}
-	n.other, err = lease.Join(filepath.Join(dir, "lease.json"), "app02.example.com", "1", lease.Group{Members: g.Group.Members, Block: g.Group.Hash()}, n,
+	n.other, err = lease.Join(filepath.Join(dir, "lease.json"), "app02.example.com", "1", lease.Group{Members: g.Group.Members, Block: g.GroupHash()}, n,
 		slog.New(slog.DiscardHandler), func(lease.Lease) error { return nil })
 	if err != nil {
 		t.Fatal(err)

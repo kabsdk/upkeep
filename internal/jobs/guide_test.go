@@ -22,8 +22,10 @@ import (
 	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/durable"
 	"github.com/kabsdk/upkeep/internal/guidetest"
+	"github.com/kabsdk/upkeep/internal/keys"
 	"github.com/kabsdk/upkeep/internal/lease"
 	"github.com/kabsdk/upkeep/internal/link"
+	"github.com/kabsdk/upkeep/internal/machines"
 	"github.com/kabsdk/upkeep/internal/runner"
 )
 
@@ -542,9 +544,13 @@ func TestGuideTries(t *testing.T) {
 	}
 }
 
-// apps are the two members of the guide's group, with the config that it shows.
+// apps are the two members of the guide's group, with the config and the list of machines that it shows.
 func apps(t *testing.T) []*agentconfig.Config {
 	t.Helper()
+	list := machines.Read([]byte(guidetest.Shown(regexp.MustCompile(`(?s)<pre><code>(server .*?)</code></pre>`).FindStringSubmatch(guidetest.Section(t, "keys"))[1])))
+	if len(list.Bad)+len(list.Odd) > 0 || len(list.Servers) != 1 || len(list.Agents) != 2 {
+		t.Fatalf("the guide's list of machines: %+v", list)
+	}
 	conf, configs := guidetest.Shown(regexp.MustCompile(`(?s)<pre><code>(.*?)</code></pre>`).FindStringSubmatch(guidetest.Section(t, "group-config"))[1]), []*agentconfig.Config(nil)
 	for _, name := range []string{"app01.infra.example.com", "app02.infra.example.com"} {
 		const own = "agent_name: app01.infra.example.com\n" // all that differs, as the text says
@@ -554,6 +560,10 @@ func apps(t *testing.T) []*agentconfig.Config {
 		c, err := agentconfig.Parse([]byte(strings.Replace(conf, own, "agent_name: "+name+"\n", 1)))
 		if err != nil {
 			t.Fatal(err)
+		}
+		c.Keys = map[string]keys.Hash{}
+		for name, m := range list.Agents {
+			c.Keys[name] = *m.Key
 		}
 		configs = append(configs, c)
 	}
@@ -570,10 +580,10 @@ func TestGuideGroup(t *testing.T) {
 			}
 		}
 	}
-	if configs[0].Group.Hash() != configs[1].Group.Hash() {
+	if configs[0].GroupHash() != configs[1].GroupHash() {
 		t.Error("the members' blocks differ")
 	}
-	if hash := "; hash " + configs[0].Group.Hash()[:12] + "\n"; !strings.Contains(guidetest.Shown(guidetest.Section(t, "group-config")), hash) {
+	if hash := "; hash " + configs[0].GroupHash()[:12] + "\n"; !strings.Contains(guidetest.Shown(guidetest.Section(t, "group-config")), hash) {
 		t.Errorf("check-config prints %q", hash)
 	}
 }

@@ -8,7 +8,7 @@ StartLimitIntervalSec=0
 [Service]
 Type=exec
 ExecStart=/usr/bin/upkeep-server daemon
-# Also when it can't start, as without its certificate: it starts by itself once that is repaired.
+# Also when it can't start, as without its key: it starts by itself once that is repaired.
 Restart=always
 RestartSec=10s
 # Its own user, which owns its key and its database, and nothing else.

@@ -45,7 +45,7 @@ import (
 //	GET  /api/v1/agents/{agent}/runs/{run}/facts          a run's facts, before the first step that needs the lease and after
 //	GET  /api/v1/activity                                 what happened, the latest first: all, or of one ?kind= or ?agent=,
 //	                                                      or what ended with a ?result=
-//	GET  /api/v1/server                                   the server itself: its version, since when it runs, its certificates
+//	GET  /api/v1/server                                   the server itself: its version, since when it runs, who it refused
 //	GET  /api/v1/agents/{agent}/runs                      an agent's runs, the latest first: of all its jobs together, of
 //	                                                      one ?job=, or the latest ?each= of each job
 //	POST /api/v1/agents/{agent}/jobs/{job}/run            ask the agent to run a job: {"reason": "..."}
@@ -189,17 +189,19 @@ type AgentInfo struct {
 	LostSince int64 `json:"lost_since,omitempty"`
 	// While it is lost, that it never was connected, as far as the server knows; then there is no LostSince.
 	NeverConnected bool `json:"never_connected,omitempty"`
+	// The list of machines has no key for it (none), so it can't connect.
+	NoKey bool `json:"no_key,omitempty"`
+	// The last time, within the last hour or so, that somebody said that they are this agent and weren't let in.
+	Refused *Refusal `json:"refused,omitempty"`
 	// While it is down for the reboot that it said it asked for, since when, until its boot_timeout has passed.
 	DownSince int64 `json:"down_since,omitempty"`
 	// What it said of itself last (decision 47): the runs that blocked it, and how many more there are than it tells; the
-	// reboot that its machine needs; its lease in its group; of its certificates that expire within 30 days, the first.
+	// reboot that its machine needs; its lease in its group.
 	// While it isn't connected, as it said on its last stream, at SaidAt, if the server has heard it since it started.
 	Blocked     []BlockInfo `json:"blocked,omitempty"`
 	MoreBlocked int         `json:"more_blocked,omitempty"`
 	Reboot      *RebootInfo `json:"reboot,omitempty"`
 	Lease       *LeaseInfo  `json:"lease,omitempty"`
-	Expires     *CertInfo   `json:"expires,omitempty"`
-	Certificate *CertInfo   `json:"certificate,omitempty"` // the first of them to expire, whenever that is
 	SaidAt      int64       `json:"said_at,omitempty"`
 	// While its status is config differs, the group whose members' configs don't all say the same of the group. It may not
 	// be the agent's own group: another member's config may name it.
@@ -229,6 +231,9 @@ type GroupInfo struct {
 	// When its members' configs don't all agree, each of them, with what its config says. They refuse each other the
 	// lease until their configs agree.
 	Differ []MemberSays `json:"differ,omitempty"`
+	// The members for whom its members have different keys in their lists of machines, or some a key and some none. That is among what
+	// makes them refuse each other the lease.
+	KeysDiffer []string `json:"keys_differ,omitempty"`
 	// The agents that say they are in the group, and that none of the others that say so names. They get no lease in it, its schedules
 	// leave them out, and what they say counts for nobody else.
 	Outside []MemberSays `json:"outside,omitempty"`
@@ -580,8 +585,8 @@ func reply(w http.ResponseWriter, code int, v any) {
 // agent is the request's agent, if the server's list has it.
 func (s *Server) agent(w http.ResponseWriter, r *http.Request) (string, bool) {
 	a := r.PathValue("agent")
-	if !s.agents[a] {
-		fail(w, http.StatusNotFound, fmt.Sprintf("%s isn't in the Upkeep server's list of agents", short(a)))
+	if !s.list.Load().has(a) {
+		fail(w, http.StatusNotFound, fmt.Sprintf("%s isn't in the Upkeep server's list of machines", short(a)))
 		return "", false
 	}
 	return a, true
@@ -751,10 +756,10 @@ func (s *Server) apiAgents(w http.ResponseWriter, r *http.Request, _ caller) {
 	if !ok {
 		return
 	}
-	of := AgentsAnswer{Agents: []AgentInfo{}, Job: job}
+	of := AgentsAnswer{Agents: []AgentInfo{}, Job: job, AboutList: s.aboutList()}
 	differs, outside := s.apart()
 	next := s.sched.nextRuns()
-	for _, a := range s.cfg.Agents {
+	for _, a := range s.list.Load().names {
 		if c, _ := s.configOf(a); of.Job != "" && c == nil {
 			of.Unknown = append(of.Unknown, a)
 			continue
@@ -831,12 +836,12 @@ func (s *Server) apiGroups(w http.ResponseWriter, _ *http.Request, _ caller) {
 func (s *Server) groups() []GroupInfo {
 	k := s.view()
 	said := map[string]*AgentConfig{}
-	for _, a := range s.cfg.Agents {
+	for _, a := range s.list.Load().names {
 		if c := k.configs[a]; c != nil && !k.quarantined[a] { // what a quarantined agent last said counts for no group
 			said[a] = c
 		}
 	}
-	return groupsOf(s.cfg.Agents, said)
+	return groupsOf(s.list.Load().names, said)
 }
 
 // says is what an agent's config says of its group.
@@ -912,10 +917,29 @@ func groupsOf(agents []string, said map[string]*AgentConfig) []GroupInfo {
 				differ = true
 			}
 		}
-		if differ {
+		if g.KeysDiffer = keysDiffer(in[name], said); differ || len(g.KeysDiffer) > 0 {
 			g.Differ = says
 		}
 		all = append(all, g)
+	}
+	return all
+}
+
+// keysDiffer are the members of whose key these agents don't all say the same. One that is older doesn't say any.
+func keysDiffer(agents []string, said map[string]*AgentConfig) (all []string) {
+	keys := map[string]string{}
+	for _, a := range agents {
+		c := said[a]
+		if c == nil || len(c.MemberKeys) != len(c.Members) {
+			continue
+		}
+		for i, m := range c.Members {
+			if k, ok := keys[m]; ok && k != c.MemberKeys[i] && !slices.Contains(all, m) {
+				all = append(all, m)
+			} else if !ok {
+				keys[m] = c.MemberKeys[i]
+			}
+		}
 	}
 	return all
 }
@@ -1057,15 +1081,16 @@ func (s *Server) gives(w http.ResponseWriter, a RunsAnswer, err error) {
 // apiServer says what the server is, for the page.
 func (s *Server) apiServer(w http.ResponseWriter, _ *http.Request, _ caller) {
 	doc, _ := s.sched.status()
-	certs := []CertInfo{{Use: "server", Until: s.cert.Leaf.NotAfter.UnixMilli()}}
+	var until int64
 	s.mu.Lock()
 	if s.people != nil {
-		certs = append(certs, CertInfo{Use: "people", Until: s.people.cert.Leaf.NotAfter.UnixMilli()})
+		until = s.people.cert.Leaf.NotAfter.UnixMilli()
 	}
 	connected := len(s.sessions)
 	s.mu.Unlock()
 	reply(w, http.StatusOK, ServerAnswer{Name: s.cfg.Name, Version: version.Version, Started: s.started.UnixMilli(), TimeZone: s.zone,
-		Agents: len(s.cfg.Agents), Connected: connected, Certificates: certs, Schedules: len(doc.Schedules), Revision: doc.Revision})
+		Agents: s.Agents(), Connected: connected, PeopleCertificateUntil: until, Schedules: len(doc.Schedules), Revision: doc.Revision,
+		AboutList: s.aboutList()})
 }
 
 func (s *Server) apiRun(w http.ResponseWriter, r *http.Request, who caller) {

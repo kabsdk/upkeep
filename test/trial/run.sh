@@ -9,12 +9,12 @@
 #   - no member goes down while another is down, from its step stop until its closing check passed;
 #   - no machine shuts down by itself unless it is down: the agent reboots only with the lease.
 # The parts:
-#   0. All four are installed from the packages, with the certificates that upkeep-ca signs. Each agent is connected.
+#   0. All four are installed from the packages, with a key each and the lists of machines. Each agent is connected.
 #   1. Each case that the spec names, once, and what must follow.
 #   2. All of them at random, for TRIAL_MINUTES (15), from TRIAL_SEED (random, and printed). Each tick draws its numbers
 #      from the seed and the tick's number. What they lead to depends on the machines too, such as whether one has booted
 #      yet, so a seed repeats a run as far as the machines are in the same state at each tick.
-#   3. At the end the group gets quiet, nobody is down, each machine can still use its config and certificates, and
+#   3. At the end the group gets quiet, nobody is down, each machine can still use its config, key and list, and
 #      each member's run ends well.
 # What the trial never does, because the lease relies on it (What it relies on, in docs/architecture.md):
 #   - restore a second member before the group has been quiet since the first was restored;
@@ -29,7 +29,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 repo=$PWD
 packages=(bin/packages/upkeep-agent-*.x86_64.rpm bin/packages/upkeep-server-*.x86_64.rpm bin/packages/upkeepctl-*.x86_64.rpm)
-for p in "${packages[@]}" bin/upkeep-ca; do
+for p in "${packages[@]}"; do
 	[ -f "$p" ] || { echo "$p is missing: make packages first" >&2; exit 1; }
 done
 [ ${#packages[@]} = 3 ] || { echo "bin/packages has more than one version: make packages again" >&2; exit 1; }
@@ -68,7 +68,7 @@ cleanup() {
 	docker image ls -q "$net-copy" | sort -u | xargs -r docker rmi -f >/dev/null 2>&1 || true
 	for n in "${nets[@]}"; do docker network rm "$net-$n" >/dev/null 2>&1 || true; done
 	if [ -n "$failed" ]; then
-		rm -rf -- "$work/ca.key" "$work"/root-*
+		rm -rf -- "$work"/root-*
 		echo "What explains the failure is in $failed" >&2
 		return
 	fi
@@ -276,8 +276,7 @@ stage() { # stage MACHINE: its files, in $work/root-MACHINE, root's
 	agent_yaml "$1" >"$d/etc/upkeep/agent.yaml"
 	chmod 0640 "$d/etc/upkeep/agent.yaml"
 	if [ "$1" = upkeep ]; then
-		printf 'version: 1\nname: upkeep.test.example\nagents:\n%s\n' "$(printf -- '  - %s.test.example\n' "${machines[@]}" | sort)" \
-			>"$d/etc/upkeep/server.yaml"
+		printf 'version: 1\nname: upkeep.test.example\n' >"$d/etc/upkeep/server.yaml"
 	fi
 	cp test/trial/files/boot test/trial/files/halt test/trial/files/stop test/trial/files/check "$d/usr/libexec/trial/"
 	cp test/trial/files/*.service "$d/etc/systemd/system/"
@@ -285,16 +284,7 @@ stage() { # stage MACHINE: its files, in $work/root-MACHINE, root's
 	find "$d" -type d -exec chmod 0755 {} +
 	chmod 0755 "$d"/usr/libexec/trial/*
 }
-certify() { # certify MACHINE PROGRAM [--server]: the keys it makes, and the certificates that upkeep-ca signs for them,
-	# with the CA and its CRL
-	local m=$1 program=$2 asked=$work/$1-$2.requests signed=$work/$1-$2.signed out
-	on "$m" "$program" certificates --requests >"$asked" || fail "0: $m: $program certificates --requests failed"
-	bin/upkeep-ca sign "$work/ca" "$m.test.example" --key "$work/ca.key" ${3:-} <"$asked" >"$signed" 2>"$work/ca.err" ||
-		fail "0: $m: upkeep-ca sign refused: $(cat "$work/ca.err")"
-	out=$(docker exec -i "$net-$m" "$program" certificates --install <"$signed" 2>&1) || fail "0: $m: $program certificates --install failed: $out"
-	out=$(on "$m" "$program" certificates 2>&1) || fail "0: $m: $program can't use its certificates: $out"
-}
-install() { # install MACHINE: as the guide does it
+install() { # install MACHINE: as the guide does it, up to its key, whose line is in $work/lines then
 	local m=$1 out p=("${packages[0]}")
 	[ "$m" != upkeep ] || p=("${packages[@]}")
 	for out in "${p[@]}"; do dk cp -q "$out" "$net-$m:/root/"; done
@@ -303,11 +293,18 @@ install() { # install MACHINE: as the guide does it
 	tar -C "$work/root-$m" --owner=0 --group=0 --numeric-owner -cf - etc usr | docker exec -i "$net-$m" tar -C / -xf - --no-overwrite-dir ||
 		fail "0: $m: its files can't be copied"
 	out=$(on "$m" upkeep check-config 2>&1) || fail "0: $m: its config can't be used: $out"
-	certify "$m" upkeep-agent
+	on "$m" upkeep key >>"$work/lines" 2>"$work/key.err" || fail "0: $m: it can't make its key: $(cat "$work/key.err")"
 	if [ "$m" = upkeep ]; then
 		out=$(on "$m" upkeep-server check-config 2>&1) || fail "0: $m: the server's config can't be used: $out"
-		certify "$m" upkeep-server --server
+		on "$m" upkeep-server key >>"$work/lines" 2>"$work/key.err" || fail "0: $m: the server can't make its key: $(cat "$work/key.err")"
 	fi
+}
+start() { # start MACHINE: it gets everybody's line, and its services start
+	local m=$1 out
+	out=$(docker exec -i "$net-$m" upkeep add <"$work/lines" 2>&1) || fail "0: $m: upkeep add failed: $out"
+	[ "$m" != upkeep ] || out=$(docker exec -i "$net-$m" upkeep-server add <"$work/lines" 2>&1) || fail "0: $m: upkeep-server add failed: $out"
+	out=$(on "$m" upkeep check-config 2>&1) || fail "0: $m: its config can't be used: $out"
+	! grep '^warning: .*/etc/upkeep/' <<<"$out" || fail "0: $m: its key or its list isn't right"
 	on "$m" systemctl daemon-reload
 	on "$m" systemctl enable -q --now trial-machine.service trial-web.service trial-peer.service
 	on "$m" systemctl enable -q --now upkeep-agent.service
@@ -315,8 +312,8 @@ install() { # install MACHINE: as the guide does it
 }
 
 # 0. The install.
-bin/upkeep-ca init "$work/ca" --key "$work/ca.key" >/dev/null || fail "0: upkeep-ca init failed"
 for m in "${members[@]}" upkeep; do install "$m"; done
+for m in "${members[@]}" upkeep; do start "$m"; done
 installed=1
 for m in "${machines[@]}"; do until_says "$m" 90 '^Server:   connected since ' "0: $m isn't connected"; done
 out=$(on upkeep upkeep run patch 2>&1) || fail "0: the server's own job didn't end well: $out"
@@ -326,7 +323,7 @@ out=$(on upkeep stat -c '%U %a' /run/upkeep-server /run/upkeep-server/upkeep-ser
 [ "$out" = "upkeep-server 755 upkeep-server 644 " ] || fail "0: the server's metrics file and its directory: $out"
 on upkeep grep -q '^upkeep_server_written_timestamp_seconds{server=' /run/upkeep-server/upkeep-server.prom ||
 	fail "0: the server's metrics don't say when it wrote them"
-ok "0: the server, which is an agent too, and the three members are installed from the packages, with what upkeep-ca signed"
+ok "0: the server, which is an agent too, and the three members are installed from the packages, with a key each and the same list"
 
 # 1. Each case once.
 m=$(mark)
@@ -603,9 +600,9 @@ ok "2: $minutes minutes at random, $tick ticks: members went down $(($(downs) - 
 witness_ok "3" end
 for m in "${machines[@]}"; do
 	out=$(on "$m" upkeep check-config 2>&1) || fail "3: $m's config can't be used: $out"
-	out=$(on "$m" upkeep certificates 2>&1) || fail "3: $m can't use its certificates: $out"
+	! grep '^warning: .*/etc/upkeep/' <<<"$out" || fail "3: $m's key or its list isn't right"
 done
 for m in "${members[@]}"; do runs_well "$m" 120 "3"; done
 witness_ok "3" end
-ok "3: the group is quiet, nobody is down, each machine can use its config and certificates, and each member's run ends well"
+ok "3: the group is quiet, nobody is down, each machine can use its config, key and list, and each member's run ends well"
 echo "all $pass passed, TRIAL_SEED=$seed"

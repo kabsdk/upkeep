@@ -52,6 +52,8 @@ func rootsCaller(r *http.Request) caller {
 func (s *Server) ServeRoot(ctx context.Context, l *net.UnixListener) error {
 	mux := http.NewServeMux()
 	s.handleAPI(mux)
+	mux.HandleFunc("POST "+ListPath, s.allow("admin", s.apiReadList))
+	mux.HandleFunc("GET "+GoesByPath, s.allow("admin", s.apiGoesBy))
 	hs := s.httpServer(context.WithValue(ctx, rootKey{}, true), mux, rootsSocket)
 	next := hs.Handler
 	hs.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

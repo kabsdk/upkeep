@@ -734,7 +734,6 @@ takes the same commands under both ([decision 80](decisions.md)):
 | `upkeep check-config [file]` | Checks the config, as the agent does when it starts, also of a file that isn't in place yet |
 | `upkeep key` | Prints this machine's line for the lists of the others, and makes its key if there is none. With `--new` it makes another: see [Keys and the list of machines](#keys-and-the-list-of-machines) |
 | `upkeep add [line]` | Puts the line of the Upkeep server or of a member of the group into this machine's list, or any number of them from standard input. With `--new` also one that takes the place of another |
-| `upkeep certificates` | Until when they are good. With `--requests` it prints what the CA has to sign, and with `--install` it puts in place what the CA signed: see [Certificates](#certificates-and-revocation) |
 
 - Ctrl+C, or a dropped connection, only stops the watching. But if that comes
   before the job has started, because the agent hangs or its disk does, the job
@@ -792,7 +791,7 @@ what led to the reboot is gone. How every run ended is still in `/var/lib/upkeep
 
 ## The connection
 
-- The agent dials the Upkeep server over mTLS on port 8443 and opens one
+- The agent dials the Upkeep server over TLS 1.3 on port 8443 and opens one
   bidirectional gRPC stream. The Upkeep server never dials an agent.
 - **The part that talks to the network isn't root**
   ([decision 32](decisions.md)). It is a process of its own, `upkeep-connect`, with
@@ -802,55 +801,50 @@ what led to the reboot is gone. How every run ended is still in `/var/lib/upkeep
   `/etc/upkeep` or `/var/lib/upkeep`, and gets at most 256 MB of memory.
   `upkeep-connect` hands requests, output and lease messages over a local
   socket that takes nothing else. It reads no file of Upkeep's: the agent gives it the
-  server's address and the connection's certificate and key when it starts. So whoever breaks into it through the network can do what
-  a hijacked Upkeep server can, and no more. It has the key for the connection,
-  and not the one that signs lease messages: the agent gives it a key only with
-  a certificate for that key, for the connection alone, and never the lease key.
+  server's address, the keys that the server may have and this machine's public key when it starts. So whoever breaks into it through the network can do what
+  a hijacked Upkeep server can, and no more.
+- **`upkeep-connect` has no key.** For each connection it asks the agent for a signature. It sends the hash of the handshake so far, 32 or 48 bytes, and the
+  agent signs only what [RFC 8446, 4.4.3](https://www.rfc-editor.org/rfc/rfc8446#section-4.4.3) puts around that for a client. So it gets no signature that means anything
+  else, such as one of a lease message, and nothing that it could keep: once it is thrown out and the agent has connected again, it is out. It gets as many signatures as the agent takes job
+  requests, 60 at once and then 20 a minute.
 - **The socket for `upkeep-connect`** ([decision 40](decisions.md)) is
   `/run/upkeep/connect.sock`, `root:upkeep-connect` and mode 0660, in
   `/run/upkeep`, mode 0711. The agent takes a caller there only with the user ID
   of `upkeep-connect`, and without that user and group it makes no socket. It
   looks them up again for each caller, and after a change refuses it, and
   `upkeep status` asks for a restart. It gives `upkeep-connect` its settings as
-  it read them when it started. After a new certificate, CA or CRL, `upkeep
+  it read them when it started. After a change of the key or of the list of machines, `upkeep
   status` asks for a restart too. Who is refused is logged with the PID, the
   first 10 a minute; the rest are counted.
-- **The agent seals each lease message it sends,** with its lease key, and opens
-  each one that comes in, with the CA and the CRL, 20 a second at most after a
+- **The agent seals each lease message it sends:** the message, its public key, and its signature over the message, which begins with a label that no other signature has.
+  A message names the key of its receiver too, so an old one is worth nothing to a machine that was rebuilt since. The receiver looks the sender's key up in its own list of machines,
+  checks the signature, and only then reads, 20 a second at most after a
   burst of 100. One that doesn't open is dropped, and every 30 seconds the
-  journal says how many were dropped and why the last one was. What the clock
-  and the CRL say of its own lease certificate is looked at each time.
+  journal says how many were dropped and why the last one was. `upkeep status` and `upkeep lease` say so of two kinds, and what to do if one of the two machines has an old line: a message for this machine that says it is from a member and is
+  signed with another key than the list has for that member, and one that is a member's and names another key as this machine's. Both count for nothing, and may be old ones that somebody sent again.
 - **`upkeep status` says whether the agent is connected,** since when, and if
   not, why: "Server:   not connected since 2026-12-18 09:00:00: the Upkeep server
-  at upkeep01:8443: dial tcp ...: connection refused".
+  at upkeep01:8443: dial tcp ...: connection refused". When the server refused this machine's key, it has the command that lets it in.
 - A request names a job. It has no field for a command or an argument, so the
   protocol can't express "run this".
-- **Who connects** ([decision 39](decisions.md)). Both ends use TLS 1.3 alone.
-  The Upkeep server takes a connection only with a certificate from the CA for
-  the connection, for one name, not revoked, and with a CRL of the CA that
-  signed it. On each stream it checks that again, the name must be in its list
-  of agents, and the first message must be a `Hello` with that name, within 30
-  seconds. `upkeep-connect` takes only a certificate from the CA for the Upkeep
-  server, for `upkeep_server.name`, that isn't revoked, and with a CRL of the CA
-  that signed it.
-- **Limits.** At most 4 connections under one name, and 4 for each agent in the
-  list in all, or 64 if that is more. At most half of those haven't shown a good
-  certificate yet, and half of that half are from one address. One too many
+- **Who connects** ([decisions 39 and 82](decisions.md)). Both ends use TLS 1.3 alone, with a key exchange that a quantum computer doesn't break
+  (`X25519MLKEM768` or `SecP384r1MLKEM1024`) and without session tickets, so each connection shows both keys again. Each side wraps its key in a certificate that it signs itself, as TLS wants
+  one. Nothing in that counts but the key, and the name of the agent, which is a claim until the handshake is over. The server takes a connection only if its [list of machines](#keys-and-the-list-of-machines) has
+  that name with that key and nobody has quarantined it. On each stream the first message must be a `Hello` with that name, within 30
+  seconds. `upkeep-connect` takes only a server with a key that the agent's list has for `upkeep_server.name`.
+- **Limits.** One connection for each agent: when a newer one takes its place, the older one has a second to hear why. At most 4 of one agent keep their place.
+  There is room for 4 for each agent in the list in all, or 64 if that is more. At most half of those haven't shown a key that counts
+  yet, and half of that half are from one address. One too many
   isn't refused: the oldest that hasn't shown one goes, so connections that say
-  nothing keep no agent out. Headers of at most 16 KiB. A connection
+  nothing keep no agent out, and neither do another agent's, if they come from another address. Headers of at most 16 KiB. A connection
   without a stream is closed after 5 minutes. The journal says where each
   refused connection came from and why, for the first 10 each minute, and counts
-  the rest. The server passes on only the parts of a lease message that it
+  the rest. An agent in the list has its own: each reason and address once, and then once an hour with how often it was, 30 lines a minute for all of them. From the ninth address on, those of one name are counted together, with the last of them. What is counted and not said yet is said when the agent connects, at most once an hour. So neither a stranger nor another agent hides it. In the same way it says when somebody ended a handshake because they don't take the server's key, as an agent with an old `server` line does: they never gave a name, so it goes by the address, and from the 21st on they are counted together. Only there does it say that somebody showed an agent's name and key and didn't prove that they have the key: a cut network looks the same. The server passes on only the parts of a lease message that it
   knows.
-- **While it is connected.** The server reads its CA and CRL again when they
-  change, looking every 30 seconds, and ends the stream of an agent whose
-  certificate is revoked or has expired. A CRL that is older than the one it has,
-  or that leaves out what that one revokes, doesn't take its place: the server
-  goes on with the newer one and logs an error. That holds also for a CA that was
-  taken out of `tls.ca` and comes back. Only a restart takes the older one.
-  `upkeep-connect` looks every 30 seconds whether the server's certificate has
-  expired, and ends the stream then. A newer stream under the same name ends
-  the older one, which may be what a cut network left behind.
+- **While it is connected.** The server looks at its list of machines every 30 seconds, and takes a changed one once a second look, a second later, sees the same. Root's
+  `upkeep-server add` has it look at once. A connection ends, with all that is on it, when its agent is quarantined, when the list no longer has its key for its name, and when
+  a newer one of that agent has finished its handshake: the older one may be what a cut network left behind. The newer is the one that began later: a handshake that began before it and ends after it counts for nothing. A list that is missing, can't be read or has no line that counts changes nothing: the
+  server goes on with the one that it had, which is an error in its log, at the foot of every page, in `upkeepctl agents` and in its metrics. One that has started with such a list knows nobody, and says so of each agent that it refuses, in its log and on the page.
 - **Lease messages.** The server passes each one on to the agent named in `to`,
   if that agent is connected, and reads nothing else of it. It drops one for an
   agent that isn't connected or isn't in its list, one for its sender, one that
@@ -884,8 +878,7 @@ service Upkeep {
 //                                              or OutputLine{command, text}}, config_sha256},
 //            AgentStatus{blocked: Blocked{run, step, why, since}, more_blocked,
 //                        reboot{run, step, since}, lease{run, held, since, waits},
-//                        rebooting_since, certificates: CertExpiry{use, until},
-//                        again: StartsAgain{job, from, run}, no_lease}
+//                        rebooting_since, again: StartsAgain{job, from, run}, no_lease}
 // ServerMsg: Welcome{takes_status}, LeaseMsg, JobRequest{seq, job, boot_id, requested_by, reason},
 //            Abort{run, requested_by, reason}, Ack{run, upto, unended}
 ```
@@ -941,8 +934,7 @@ know which one a run had, it says so, and never shows the agent's last one inste
 `AgentStatus` has what only the agent knows: at most 16 runs that block it, with
 the step that failed, why and since when, and how many more; the reboot that waits; its lease in its
 group, held or asked for, with what it waits for; since when it is rebooting,
-sent before it asks systemd for the reboot; and when its connection certificate,
-its certificate for lease messages and the CA's expire; from when on it lets the server start
+sent before it asks systemd for the reboot; from when on it lets the server start
 each job again; and why no run may have the lease now, if that is so ([decision 72](decisions.md)). The agent sends it after
 each event of a run and every 30 seconds, only when it changed, to
 `upkeep-connect` also while the stream is down, and again each time
@@ -965,7 +957,7 @@ unblocks, so that the server doesn't count its success for a schedule
 ([decision 23](decisions.md)).
 
 The Upkeep server doesn't dial because then every machine, those that only
-store data included, would listen on a port and need a server certificate, and the Upkeep
+store data included, would listen on a port, and the Upkeep
 server would need a way into every VLAN.
 
 ## Who decides what
@@ -1002,7 +994,7 @@ time it runs, so a machine that changed under an unchanged config is found.
   to the interpreter, as in `#!/usr/bin/bash /usr/lib/job/lib.sh`. For
   `#!/usr/bin/env name`, so is the program env would find on the units' `PATH`, and
   every directory env looks in before it; env with options is refused.
-  The certificate files must be root's, and both keys readable by root only.
+  The key and the list of machines must be root's, and the key readable by root only.
   Where the agent writes as root (`/var/lib/upkeep` and its socket), every
   directory that exists must be root's and writable by root only. A file
   already there must be what the agent makes, a regular file or a socket, and
@@ -1017,12 +1009,9 @@ time it runs, so a machine that changed under an unchanged config is found.
   second command written as one string is refused too. No list has all programs that run
   what they are given, so an argument of any program that is a file which others than root
   can write or replace gets a warning ([decision 24](decisions.md)).
-- **Warnings:** a certificate that isn't there yet, can't be read, has expired or
-  expires within 30 days, is for another name or use, or that the CA didn't sign,
-  a CA or CRL that can't be used, a second CA in `tls.ca` whose CRL isn't in
-  `tls.crl`, and the same key in both key files. Each says
-  what it means until it is repaired: no connection, or no lease for the group. A
-  machine that has none at all gets one warning. Also that there is no user or group
+- **Warnings:** no key yet, or one that can't be used, as it was made for another name; a list of machines that can't be read, and each line of it that counts for nobody or looks like a
+  mistake; and no line for the server, or for a member of the group. Each says
+  what doesn't work until it is repaired, the connection or the lease, and the command. Also that there is no user or group
   `upkeep-metrics`, a directory above the
   installed config that others can write, and an argument that is a program,
   which may have been meant as a second command, or a file that others can write. Also a
@@ -1058,7 +1047,7 @@ A job that hasn't succeeded for days shows as an alert.
 
 | What | Where it is done | Who can't |
 |---|---|---|
-| Installing the server and the agents, their certificates, the list of agents | files on the machines | Nobody adds an agent from the UI or the API |
+| Installing the server and the agents, their keys, the list of machines | files on the machines | Nobody adds an agent from the UI or the API |
 | What a job does: its commands, checks, group and reboot limit | the agent's config | The API and the UI can show it, never change it |
 | When jobs run: schedules | the UI, `upkeepctl` or the API, whichever suits | Viewers |
 | Day to day: status, run now, abort, pause, quarantine, output | the UI first; also the API and `upkeepctl` | |
@@ -1068,13 +1057,13 @@ A job that hasn't succeeded for days shows as an alert.
 or an editor. The UI, the API and every message name the file and the problem,
 never a tool.
 
-**Upkeep comes as four packages,** `.rpm` and `.deb`, each named after its program
-([decision 48](decisions.md)): `upkeep-agent`, whose command is `upkeep`; `upkeep-server`, which requires `upkeepctl`; `upkeepctl`; and `upkeep-ca`.
+**Upkeep comes as three packages,** `.rpm` and `.deb`, each named after its program
+([decision 48](decisions.md)): `upkeep-agent`, whose command is `upkeep`; `upkeep-server`, which requires `upkeepctl`; and `upkeepctl`.
 The first two have their services, and make their users. `upkeep-agent` also has `upkeep-connect` and `upkeep-metrics`, which
 nobody types: they are in `/usr/libexec/upkeep-agent/` ([decision 80](decisions.md)).
 
 - Installing starts and enables nothing, also in an image whose first boot sets every
-  service as systemd's presets say. The config and the certificates come first.
+  service as systemd's presets say. The config and the key come first.
 - An upgrade restarts what runs, the agent together with `upkeep-connect`. The
   command of a job that is running carries on, also when that job is what
   upgrades the agent. The metrics' sockets stay open: what changed in their units
@@ -1291,9 +1280,9 @@ group:
 
 - `agent_name` comes from the deployment's list of machines, not from `hostname -f`. The
   agent refuses to start if its name isn't in `members` exactly once, and
-  refuses to connect with a certificate for any other name.
-- Every lease message has a hash of the sender's `group` block. If someone
-  changes the block on one member, it and the others say no to each other, so
+  uses no key that was made for any other name.
+- Every lease message has a hash of the sender's `group` block and of the keys by which it knows the members. If someone
+  changes either on one member, it and the others say no to each other, so
   no member goes down until they agree again. The alert
   `UpkeepMembersDisagree` says so, from the agents' metrics.
 
@@ -1526,7 +1515,7 @@ whether it still has it.
   to every member that asks. `upkeep status`, `upkeep lease` and the journal say why.
   It asks that machine every five minutes, as it asks a member, and that one says when
   its lease is over if it still has this machine among its members. If that one isn't
-  in the Upkeep server's list of agents any more, the server drops those questions, and
+  in the Upkeep server's list of machines any more, the server drops those questions, and
   logs a warning that names this machine, until root forgets the lease. Put back in the
   group, it counts like any other member.
 - **Forgetting the lease of a member that is still in the group** ends this machine's
@@ -1572,7 +1561,7 @@ services' own ports.
 | The agent program crashes in the middle of a run | `lease.json` still says that it has the lease, and the command carries on in its unit |
 | The agent program stands still | It tells systemd every 2.5 minutes that it goes on, as long as it gets its own locks. After 10 minutes without that, systemd ends it and starts it again. The command carries on in its unit |
 | The Upkeep server goes down in the middle of a run | The run goes on to its end, and its lease is over. Nobody gets the next one until the server is back |
-| A hijacked Upkeep server forges a yes | Signatures checked against the Upkeep CA, which the server doesn't hold |
+| A hijacked Upkeep server forges a yes | Each member checks the signature by the keys in its own list of machines, which only root there can write |
 | It keeps an old yes and sends it again | A yes names the one lease that it is for, by a random ID that is never used again |
 
 ## What keeps it safe
@@ -1592,11 +1581,11 @@ services' own ports.
 4. **The agent only connects out,** from a process that isn't root. The only port on its
    machine is the one for Prometheus, if somebody enables it, where the metrics can be
    read and nothing asked. No password is shared between machines.
-5. **Each agent has its own certificate, from the Upkeep CA.** The Upkeep server
-   doesn't hold the CA, so it can't create an identity or claim to be ldap02.
+5. **Each machine has its own key,** which it makes itself. Whose key is which stands in a file on each machine that needs to know, and the Upkeep server
+   can write none of them. So it can't create an identity or claim to be ldap02.
 6. **Every member protects itself.** A machine goes down only with a yes from each
    other member, signed with a key that only root on that member can read, and checked
-   against the Upkeep CA and `members`. The Upkeep server passes messages on and can't
+   against this member's own list and `members`. The Upkeep server passes messages on and can't
    make one up, and no member can say yes for another.
 7. **Requests can't be replayed.** Each comes on the agent's own stream, and carries the
    agent's boot ID and a sequence number. Each lease has a random ID, which every message about it
@@ -1609,11 +1598,15 @@ services' own ports.
    asked: for root on the machine what the kernel says, and for the rest what the
    Upkeep server says.
 
-**What stolen keys can do.** Whoever was root on one member may have both its keys.
-With them they can connect as that member while it is down, and say yes for it. Then
+**What a stolen key can do.** Whoever was root on one member may have its key.
+With it they can connect as that member while it is down, and say yes for it. Then
 only the peer checks keep one more from going down. They can also keep the group from
 getting the lease, and have the other members blocked, by asking about leases that
-never were. They can't say yes for a third. So revoke both certificates.
+never were. They can't say yes for a third, call the API or pose as the server. No key ends by itself, so nothing but another key for that machine ends this: see
+[Putting a machine out](#putting-a-machine-out). A key that nobody knows to be stolen works until then.
+
+**What the server's key can do.** Whoever has it, and can answer at the server's address, is the server for every agent whose list has it: they can start the jobs that each allows, as a hijacked server can. So its copy is
+kept like a password, and after a break-in its line goes from every agent.
 
 **What the output gives away.** Upkeep can't know whether a script prints a password.
 The output of every job, for a year, and every agent's config, also the older ones that runs began with, are on the Upkeep server,
@@ -1638,8 +1631,8 @@ read, and never prints them.
   others alert after 4 hours that they wait for that to end. If it is gone for good,
   forget its lease on the others, then take it out of the group: see
   [Changing a group](#changing-a-group).
-- **A machine is rebuilt.** The deployment gives it new keys and certificates under the
-  same name and revokes the old ones. Its peers need no change. If it had the lease
+- **A machine is rebuilt.** It makes a new key, and its new line takes the place of the old one on the server and on
+  each member of its group, whose agents are restarted. If it had the lease
   when it was lost, it is blocked within minutes after it is back, until somebody has
   looked: see [Groups and leases](#groups-and-leases). Its runs count from 1 again, and
   the older ones are kept as `patch #1.1`: see [Two runs of one name](#jobs-and-steps).
@@ -1659,22 +1652,16 @@ Its config is `/etc/upkeep/server.yaml`, read as strictly as the agent's.
 
 ```yaml
 version: 1
-name: upkeep01.infra.example.com    # the server's name, as in its certificate
+name: upkeep01.infra.example.com    # the server's name, as in its line in the
+                                    # agents' lists of machines
 listen: ":8443"                     # where agents connect: an IP address, or
                                     # none for all, and a port
-tls:                                # these files unless it says otherwise
-  cert: /etc/upkeep/tls/server.pem
-  key: /etc/upkeep/tls/server.key   # readable by its owner only
-  ca: /etc/upkeep/tls/ca.pem
-  crl: /etc/upkeep/tls/crl.pem
-agents:                             # who may connect, by agent_name
-  - ldap01.infra.example.com
-  - ldap02.infra.example.com
 people:                             # the port for people; without it, none
   listen: ":9443"                   # this unless it says otherwise (decision 78)
   tls:                              # a certificate that browsers can check, and
-                                    # its key; without it, the server's own,
-                                    # which only upkeepctl, given the CA, checks
+                                    # its key; without it, the server makes
+                                    # one of its own key, which upkeepctl
+                                    # knows by the key's hash
     cert: /etc/upkeep/people.pem    # root's, 0644; read again when it changes
     key: /etc/upkeep/people.key     # the server's user's, readable by it only
   tokens:                           # API tokens, by the SHA-256 of each
@@ -1698,15 +1685,15 @@ people:                             # the port for people; without it, none
       admin: [sysadmins]
 ```
 
-The list of agents, the tokens and the sign-in are read when the server starts; the
-people port's certificate again when its files change. The server checks the OIDC
+Who may connect is in [the list of machines](#keys-and-the-list-of-machines). The tokens and the sign-in are read when the server starts; the
+people port's certificate, `people.tls`, again when its files change. The server checks the OIDC
 provider's certificate with the system's CAs. The server keeps
 its data in `/var/lib/upkeep-server/upkeep.db`, a SQLite database that its own user
 owns ([decision 42](decisions.md)).
 
 **Backing it up** ([decision 53](decisions.md)). Without the database the
 schedules are gone, who is paused or quarantined, and all runs and their output.
-Everything else is files that the deployment writes, and the server's key, which has [a copy of its own](#keys-and-the-list-of-machines). The agents, the leases and what is
+Everything else is files that the deployment writes, the list of machines among them, and the server's key, which has [a copy of its own](#keys-and-the-list-of-machines). The agents, the leases and what is
 safe don't depend on it.
 
 - `upkeep-server backup FILE` writes a copy, also while the server runs. It is of one
@@ -1737,7 +1724,7 @@ safe don't depend on it.
   The restore names each. Of two pauses of an agent the longer one counts. A freeze that only one of the copy and the replaced database has is named, as every change of the schedules after the copy is lost, and so is that the replaced one's can't be read. The restore
   says all that, the page's Activity has it, and so has the server's journal at its first start. If the
   database that was there is gone or can't be read, nobody can know who was quarantined and which days were frozen after the copy
-  was made, and the restore says that too: a revoked certificate stays revoked, as the CRL is a file.
+  was made, and the restore says that too: whoever isn't in the list of machines stays out, as that is a file.
   If only some of it can't be read, the rest still counts, and an agent of which it says something that
   this version doesn't understand is quarantined, with that as the reason.
   A name that somebody got after the copy was made stays theirs ([decision 59](decisions.md)).
@@ -1753,13 +1740,12 @@ safe don't depend on it.
   more sends the run again from its first message. One that doesn't run it and has no end
   of it says so, and the run is *lost*. An agent that stopped after a run and before it
   wrote its end for the server writes it when it starts, from the run's own record.
-- **On another machine:** install the server, with the same `name`, a certificate for it
-  and the same list of agents; disable and stop the old one; back up there and restore
+- **On another machine:** install the server, with the same `server.yaml`, list of machines and key; disable and stop the old one; back up there and restore
   here, which makes the data directory if the server has never run; point the name at
   the new machine; and resume the schedules.
 
-**The people port** serves HTTPS with the server's own certificate, or the one that
-`people.tls` names, TLS 1.3 alone, and never asks for a client certificate. Each request has `Authorization: Bearer`
+**The people port** serves HTTPS with certificates that the server makes of [its two keys](#keys-and-the-list-of-machines), or the one that
+`people.tls` names, TLS 1.3 alone, and asks nobody for a certificate. Each request has `Authorization: Bearer`
 and an API token, or the session of somebody signed in to the page, which can change
 things after a second factor ([decision 51](decisions.md)). A viewer can look, an operator can also run and
 abort, pause agents and change schedules, and an admin can also quarantine an agent. Every action needs a reason, and the server's
@@ -1788,11 +1774,11 @@ The API is JSON:
 | Request | What it does | Role |
 |---|---|---|
 | `GET /api/v1/me` | who asks, with which role, by what (`via`: `token`, `sign-in`, `upkeepctl` or `root`), until when (`until`, which root has none of), whether they can change anything now (`changes`), and whether they could after a second factor (`second_factor`) | viewer |
-| `GET /api/v1/agents` | the agents: connected or not, and since when (`connected_since`), a status (quarantined, lost and since when, or `never_connected`, down and since when, blocked, config differs, running, certificate expires, reboot pending, paused, state unknown, runs unknown or online), who `paused` or `quarantined` it, when and why, group, version and the names of its `jobs` as each last said, the `certificate` it connects with that expires first, what runs now, when the schedules next start its jobs, by themselves or because somebody asked for a run at a time, or that they are paused or blocked, for one in a group when it was `last_out`, which is when it last ended the group's lease, and the last run: of each job's last run that passed, failed, was blocked or was deferred, the newest that didn't pass, or else the newest run; `last_change`, the newest run that may have changed the machine, as its agent said, of the jobs that need the lease (`lease_jobs`), and `nothing_to_do`, the newest since that passed and doesn't count as a change, but in neither a run that was only to unblock the agent; and what it says of itself: the runs that block it, each with the `step` that failed, the reboot that waits, with the `window` in which it may come, its lease, a certificate that expires within 30 days; for one that isn't connected as it said last, at `said_at`; `state_unknown`, with why, when the server doesn't know what a connected agent says of itself; `runs_unknown`, with why, when the server can't read its runs; `differs_in`, the group whose members' configs disagree, with `outside` if only this agent differs, as it says that it is in that group and none of its members names it. With `?job=NAME` only the agents whose config has that job, which the answer names as `job`: `last` is that job's newest run, `last_success` its newest that succeeded or had nothing to do, neither a run that was only to unblock the agent, `last_reboot` what became of the reboot that `last` left to do (`waits`, or `done` once the machine has rebooted; missing while the server doesn't know), `next` has only that job, and `last_change` and `nothing_to_do` aren't there; `without` are the agents that don't have it, and `unknown` those whose config the server doesn't know | viewer |
+| `GET /api/v1/agents` | the agents: connected or not, and since when (`connected_since`), a status (quarantined, lost and since when, or `never_connected`, down and since when, blocked, config differs, running, reboot pending, paused, state unknown, runs unknown or online), who `paused` or `quarantined` it, when and why, group, version and the names of its `jobs` as each last said, whether the list of machines has no key for it (`no_key`), and who said last that they are this agent and was refused (`refused`: when, from where and why), for about an hour, what runs now, when the schedules next start its jobs, by themselves or because somebody asked for a run at a time, or that they are paused or blocked, for one in a group when it was `last_out`, which is when it last ended the group's lease, and the last run: of each job's last run that passed, failed, was blocked or was deferred, the newest that didn't pass, or else the newest run; `last_change`, the newest run that may have changed the machine, as its agent said, of the jobs that need the lease (`lease_jobs`), and `nothing_to_do`, the newest since that passed and doesn't count as a change, but in neither a run that was only to unblock the agent; and what it says of itself: the runs that block it, each with the `step` that failed, the reboot that waits, with the `window` in which it may come, its lease, a certificate that expires within 30 days; for one that isn't connected as it said last, at `said_at`; `state_unknown`, with why, when the server doesn't know what a connected agent says of itself; `runs_unknown`, with why, when the server can't read its runs; `differs_in`, the group whose members' configs disagree, with `outside` if only this agent differs, as it says that it is in that group and none of its members names it. With `?job=NAME` only the agents whose config has that job, which the answer names as `job`: `last` is that job's newest run, `last_success` its newest that succeeded or had nothing to do, neither a run that was only to unblock the agent, `last_reboot` what became of the reboot that `last` left to do (`waits`, or `done` once the machine has rebooted; missing while the server doesn't know), `next` has only that job, and `last_change` and `nothing_to_do` aren't there; `without` are the agents that don't have it, and `unknown` those whose config the server doesn't know. Also `list_problem`, `list_lines` and `refused`, as in `GET /api/v1/server` | viewer |
 | `GET /api/v1/runs` | the runs of all the agents together, 300 at once, the latest first by when they began, without their steps, at most 150 of one agent in 24 hours; with `?number=55` those that are a job's 55th, also `patch-55.1` | viewer |
 | `GET /api/v1/activity` | what happened, 200 things at once, the latest first: runs by when they ended, or began if they go on, connections, alerts and what people did, also what an agent refused or didn't answer, at most 50 runs and 50 connections of one agent in 24 hours. A run that passed in a schedule's run is under that one once that has ended, and left out, but with `?agent=` or `?result=`. `/runs` has each. `dropped` says of which kind and agent the server had more than it keeps, with the time since when it has all, for at most 20. Of one `?kind=` (`person`, `run`, `connection` or `alert`) or one `?agent=` | viewer |
-| `GET /api/v1/server` | the server itself: its version, since when it runs, its time zone, how many agents are connected, and when its certificates expire | viewer |
-| `GET /api/v1/groups` | the groups, with their members as most of them say; when they don't all agree on the members or on what they check on each other, what each member's config says; and `outside`, the agents that say they are in the group and that no other one that says so names. What a quarantined agent last said counts for no group | viewer |
+| `GET /api/v1/server` | the server itself: its version, since when it runs, its time zone, how many agents are connected, until when the certificate of `people.tls` is good, what is wrong with its list of machines (`list_problem`, or `list_lines` for each line that isn't right), and whom it refused in the last hour or so by names that aren't in it, or without one (`refused`) | viewer |
+| `GET /api/v1/groups` | the groups, with their members as most of them say; when they don't all agree on the members or on what they check on each other, what each member's config says; `keys_differ`, the members for whom they don't all have the same key; and `outside`, the agents that say they are in the group and that no other one that says so names. What a quarantined agent last said counts for no group | viewer |
 | `GET /api/v1/agents/{agent}/runs` | an agent's runs, 200 at once, the latest first, each with who asked for it, how it ended, its steps with their times, when it got its group's lease and when it ended it (`lease_taken`, `lease_over`), and its scripts' `summary`; with `?job=NAME` those of that job, and with `?each=N` the last N of each job | viewer |
 | `POST /api/v1/agents/{agent}/jobs/{job}/run` | ask the agent to run a job, `{"reason": "..."}`; answers with the run, and in `frozen` the freeze that there is, or why the agent refused | operator |
 | `POST /api/v1/agents/{agent}/runs/{run}/abort` | ask the agent to abort a run, `{"reason": "..."}` | operator |
@@ -1860,27 +1846,26 @@ the document to change; `schedules check FILE`, which says what sending it back 
 `schedule resume NAME [--anyway]`, each with `--reason TEXT` but `runs` and `now`. `runs`, `schedules changes` and `schedule runs` take
 `--before`: a run's number for a schedule's runs, else a day such as 2026-12-17, by the clock that the list's times are in, or what the last part of
 the list said. If there is more, or nothing of what was asked for, they say so on stderr. It
-finds the server in `UPKEEP_SERVER`, the CA in `UPKEEP_CA`
+finds the server in `UPKEEP_SERVER`
 and the token in `UPKEEP_TOKEN_FILE`, never on its command line, or else in
-`~/.config/upkeep/`: `server`, `ca.pem` and `token`. That `token` is for that `server`, and is sent to no other that `UPKEEP_SERVER`
+`~/.config/upkeep/`: `server` and `token`. Behind the server's address, on the same line, goes the hash of its key: then it sends
+nothing to a server with another one. Without a hash the system's CAs decide, as for `people.tls` or a proxy. That `token` is for that `server`, and is sent to no other that `UPKEEP_SERVER`
 names; and an `UPKEEP_SERVER` or `UPKEEP_TOKEN_FILE` that is set and empty is refused. Root who names no server asks the one on its machine, over root's
 socket, once the kernel says that the server's own user answers there; but not with `UPKEEP_TOKEN_FILE`, which says that somebody else asks. Root who names one is told so at a terminal, if there is one on this machine too.
-Without `HOME` the account's own directory counts. An answer of more than 64 MB, or with more than 100,000 entries in a list, isn't read: whoever has the server's process mustn't be able to take the memory of root's machine. A run that is followed may be longer. If there is a `crl.pem` beside that CA's certificate, it sends
-nothing to a server whose certificate the CRL revokes, or when the CRL can't be used. Whatever the server answers is shown as text, as `upkeep` does with what
+Without `HOME` the account's own directory counts. An answer of more than 64 MB, or with more than 100,000 entries in a list, isn't read: whoever has the server's process mustn't be able to take the memory of root's machine. A run that is followed may be longer. Whatever the server answers is shown as text, as `upkeep` does with what
 scripts write: without colours, control characters and those that turn the direction of the text, and each on its line. `sign-in` asks for a code from the page and keeps
 what it gets in `session` there, which is used before `token`; `sign-out` ends it.
 
-**Its files are checked as the agent checks its own.** `server.yaml`, the
-certificate, the CA and the CRL must be root's and writable by root only, in
+**Its files are checked as the agent checks its own.** `server.yaml` and the
+list of machines must be root's and writable by root only, in
 directories that are root's and writable by root only. The key must belong to
 the user the server runs as, which isn't root, and be readable by it alone
 (0600). `check-config` reads them as the server would. Another config than
 `server.yaml`, such as a new one checked before it is put in place, is
 checked by itself, not the directories above it, and a file that isn't root's
 is a warning there. A file that isn't there
-yet is a warning, as the server doesn't start without it, and so are an empty
-list of agents and a certificate that expires within 30 days. It says until
-when the server's certificate is good, and exits 2 if `server.yaml` isn't there
+yet is a warning, though the server doesn't start without its key, and so is all that is wrong with
+the list. It exits 2 if `server.yaml` isn't there
 or can't be read.
 
 **The server's unit has no capability,** so a port below 1024 needs one of the machine's owner
@@ -1891,8 +1876,7 @@ config. If not, the config can't be used, also one that isn't in place yet. It i
 
 ## Keys and the list of machines
 
-Built, and not in use yet: the connection and the lease messages go by [certificates](#certificates-and-revocation) until the next increment
-([decision 81](decisions.md)).
+By these the machines know each other ([decisions 81 and 82](decisions.md)). There is no CA, and nothing is signed, renewed or revoked.
 
 - **Each machine makes one key:** `sudo upkeep key` makes `/etc/upkeep/agent.key`, root's, and `sudo upkeep-server key` makes `/etc/upkeep/server.key`, the server's user's, both with mode 0600. Neither the
   package nor a service makes one. The key is ML-DSA-87.
@@ -1921,161 +1905,30 @@ Built, and not in use yet: the connection and the lease messages go by [certific
 - **`sudo upkeep add` and `sudo upkeep-server add` put lines into it,** as arguments or from standard input, all of them or none. They change no other line, and no remark.
   The same line again changes nothing. Refused without `--new`: another key for a name that is there, `none` for one that has a key and a key for one that has `none`, unless it is this machine's own and no server runs beside its agent, whatever takes the place of a line that can't be read, and a second server. Refused always: this
   machine's own name with another key than it has, its own key under another name, the server's key for an agent, a name that has two lines, and a new line that can't be read. Whoever edits the file by hand may do all of that.
+- **A list that was lost isn't begun again by accident.** While the running server goes on with the list that it had, because the file has no line that counts, `add` refuses new lines that would put out agents of that one, and names them. `--new` does it all the same.
+- **Nor is a lost key.** `sudo upkeep-server key` refuses to make one without `--new` when there is none, but the list has agents or the server's own line: the copy may still be where the passwords are.
 - **A line that a program fetches from another machine goes to standard input,** as in `ssh app01 sudo upkeep key | sudo upkeep-server add`. As an argument without quotes, whatever that machine prints would count, also `--new`.
 - **On an agent's machine, `add` makes the key too,** if there is none and the config has the name. `key` and `add` say the same about what comes next, with the commands to copy: the one for the server, the one
   for each member of the group, and the one that starts the agent. They ask nobody, write no config and start nothing.
 - **One command at a time** works on these files, and another waits for it, by a lock on `/run/upkeep-machines.lock`, which only root can open.
 - **`check-config` warns** about all that is wrong with the key and the list: a line that doesn't count, this machine's own with another key, `none`, a key that is there twice, no key, a member of the
-  group or the server without a line, and on the server's machine a file that its user can't read. None of that makes the exit code 1: a tool that checks before it deploys would otherwise hold back
-  the whole list for one line.
+  group or the server without a line. None of that makes the exit code 1: a tool that checks before it deploys would otherwise hold back
+  the whole list for one line. On the server's machine it is 1 for what would keep the server from starting again, or from letting anybody in: its key is lost, can't be used or is another machine's, its user can't read the key or the list, or the list has no line that counts while the running server goes on
+  with an older one. So `check-config && systemctl restart` doesn't take down one that still works.
 - **The server has a second key in its file,** P-384, for programs that aren't Upkeep's and can't check ML-DSA yet, such as a proxy on AlmaLinux 9. It is never in a line, and no agent takes it.
   `sudo upkeep-server key --pem` prints a certificate for each of the two keys, which such a program trusts the server by.
 - **The certificates around the keys** are made from them when they are needed, with the same bytes each time, so there is nothing to renew and no file to keep but the key.
 
-## Certificates and revocation
+## Putting a machine out
 
-- **No join token.** Upkeep's CA is `upkeep-ca`, run where the deployment keeps
-  its secrets, never on the Upkeep server ([decision 38](decisions.md)). `upkeep-ca
-  init DIR --key FILE` makes it once: a P-256 key in `FILE`, readable by its owner
-  alone and never in `DIR`, and `DIR/ca.pem`, good for ten years, and an empty
-  `DIR/crl.pem`. Whoever can change `DIR`, such as by a push to its git
-  repository, may plant links in it, so `upkeep-ca` follows none there.
-- **Three steps, for each machine.** On the machine, `upkeep certificates
-  --requests` makes two keys, which never leave it, and prints as JSON a request
-  for `agent_name` with each: one for the connection, and one that signs lease
-  messages and that only the agent's root process reads. `--dry-run` only says
-  what it would ask for. Where the CA's key is, `upkeep-ca sign DIR MACHINE --key
-  FILE` reads that and prints what it signed, with the CA's certificate and its
-  CRL. Back on the machine, `upkeep certificates --install` reads that, and
-  puts each part in the file that the config names, once it has checked all of
-  them: each certificate against the machine's name, its own key for that use and
-  the CA; the CA against the one the machine has, if it has one; and the CRL
-  against the machine's, which it must revoke all of and may not be older than.
-  If one is wrong, it installs none: another CA, or a CRL that revokes less,
-  means that the CA's folder is another or old, and would take back what was
-  revoked. A CA or CRL on the machine that is there and can't be used isn't
-  replaced either: only a machine that has neither is new. If just the CA is gone,
-  the CRL is still compared, and must be of the CA that came. The agent uses them once
-  it is restarted. When nothing is due, the first prints `[]` and the others bring
-  only a newer CRL, so all three can run on every deployment.
-- **What `upkeep-ca` signs.** The machine may be in somebody else's hands, so the
-  CA signs only a request for the machine's own name, as its subject and its only
-  DNS name, for one use that it may have, once, with a P-256 key and with no other
-  extension; else nothing. It never signs a key that a revoked certificate has, nor one
-  that it signed for another machine or another use: whoever has a key speaks for each
-  name that it was signed for. A machine that was copied from another, or renamed, has
-  such keys. Its agent sees that its certificates are for another name, asks for nothing
-  with those keys, and says which files to delete, so that it makes new ones.
-  Each certificate is kept in `DIR/issued/MACHINE/` before it is printed, so that
-  it can be revoked. What a person mixes up, such as an agent's requests signed
-  with `--server` or another machine's file, is said as such. On stderr it says what it
-  signed, with the numbers, and how many certificates the CRL revokes. When there was
-  nothing to sign it says nothing there, so that a timer sends no mail. A CA that has ended
-  signs nothing, and in its last year `sign` says each time when it ends.
-- **The Upkeep server's certificate** comes from the same CA, for the server's
-  use alone and for its name alone. `upkeep-server certificates --requests`
-  makes its key if there is none, owned by the user `upkeep-server` and
-  readable by it alone, and says what the CA has to sign: `upkeep-ca sign` with
-  `--server`, which signs nothing else then. `upkeep-server certificates
-  --install` checks and installs it, with the CA and the CRL, as an agent does. Without `--requests` or `--install` it shows
-  the CA, what it has revoked, and until when the certificate is good.
-- **Files.** `tls.cert` and `tls.key` for the connection, `tls.lease_cert` and
-  `tls.lease_key` for lease messages, `tls.ca` and `tls.crl`, all in
-  `/etc/upkeep/tls`. Two fields with one file are refused, as `--install` would
-  write one over the other, and the same key in both makes the lease's
-  certificate one that can't be used. `upkeep certificates` shows the CA,
-  what it has revoked, and until when each certificate is good. It exits 1 if
-  something is wrong, such as a second CA without its CRL.
-- **Lifetime.** A year, and never past the CA's own end. A machine asks for a new
-  one when 60 days are left, `check-config` warns at 30, and an alert fires then
-  too. For the CA's own certificate the alert fires at 180 days.
-- **Usage.** Each certificate is good for one thing only: an agent's connection
-  (`clientAuth`), an agent's lease messages ("document signing", RFC 9336), or the
-  Upkeep server (`serverAuth`). Each has one DNS name, its machine's, and none is a
-  CA.
-- **What the CA keeps,** in `DIR`: its certificate, the CRL, and every certificate
-  that it has signed, by machine. None of it is secret. Keep it with the
-  deployment's other files, such as in git, and commit all of it after every sign and
-  revoke: without it nobody can revoke a certificate that was signed before. The
-  key is secret, and never goes in `DIR`. One `upkeep-ca` at a time works in `DIR`: it
-  locks the directory, waits 30 seconds for another, and then refuses. So `DIR` must be on
-  a disk that can lock, as every local one can.
-- **When `DIR` is wrong,** as after a conflict in git or a commit that left something out,
-  `sign` refuses and says what to run ([decision 38](decisions.md)):
-  - `crl.pem` doesn't revoke all that is in `revoked/`: no machine is given it, until
-    `upkeep-ca crl DIR --key FILE` has signed it again with all of them.
-  - `crl.pem` has a conflict: `upkeep-ca crl` takes the file as git left it, and signs one
-    with all that each side revokes. Taking one side by hand may lose a revocation whose
-    file in `revoked/` was left out of a commit.
-  - `crl.pem` is missing or damaged, and the CA has signed something: `sign`, `revoke` and
-    `crl` all refuse, as it may have a revocation that is nowhere else. Git has it, and the
-    Upkeep server, in `tls.crl`. If it is gone for good, somebody writes `lost` in it, and
-    `upkeep-ca crl` signs one with what is in `revoked/`.
-  - A name in `issued/` or `revoked/` that isn't a machine's is refused, and shown quoted.
-  - It revokes a certificate whose file isn't in `revoked/`, or a certificate's file is
-    damaged: then nobody knows whose key that was, and it signs nothing. The file is in
-    git's history. If it is gone for good, somebody writes the word `lost` in its place,
-    under its name, which has the machine and the number. A machine that asks for nothing
-    still gets the CRL.
-- **A certificate that is missing, expired or wrong** is a warning, and the agent
-  runs root's jobs all the same. It can't connect, and the others don't take its
-  lease messages. A member without a CRL takes no lease messages at all. A lease
-  message is taken only as an agent writes it, byte for byte, so that no reader
-  sees another sender in it.
-- **The list of agents.** The deployment writes the agents' names into
-  `server.yaml` from its list of machines. An agent with a valid certificate whose
-  name isn't in the list is refused, and that alerts.
-- **Revoking a compromised agent.**
-  1. An admin quarantines it in the UI, or with `upkeepctl agent quarantine`.
-     The Upkeep server drops its stream and refuses it, also after a restart, until an
-     admin ends that. Its certificates stay valid until step 2, so don't end it before.
-     It works on a full disk too. The answer then says that a restart of the server would
-     forget it; the server writes it down as soon as it can, and its log says when.
-  2. `upkeep-ca revoke DIR MACHINE --key FILE` moves every certificate signed for
-     it to `DIR/revoked/`, adds them to the CRL and signs that again. It goes by the
-     numbers in the files' names, so a file that is damaged, or has another CA's certificate,
-     doesn't hold it up: it says which, and nothing is signed until that is repaired. It has
-     read all that it needs before it moves one, and says so when nothing new was revoked. The CRL keeps
-     all that the one before it revoked, also if a file in `revoked/` was lost, and
-     its number counts seconds, so that it grows also after a CRL was lost. The
-     three steps give the new CRL to the Upkeep server, which reads it again by
-     itself, and to every other agent, which reads it only when it starts, so it
-     is restarted. If the server's own name is revoked, `upkeepctl` needs the new CRL
-     too, in `~/.config/upkeep/crl.pem`: without one it goes on trusting that machine,
-     as does a browser.
-  3. A machine with revoked certificates and none issued gets nothing from
-     `upkeep-ca` until `sign` is given `--rebuilt`. The machine's agent asks for
-     nothing while its certificates are revoked, but root on it could make new
-     keys, so use `--rebuilt` only once it has been rebuilt.
-  4. From then on, no member takes its lease messages. So nobody in its group goes
-     down until it has new certificates, or is out of `members` and the others have
-     forgotten its lease, if they had noted one.
-  5. Once it has new certificates, the admin ends the quarantine, in the UI or with
-     `upkeepctl agent quarantine AGENT --end`. Until then the server refuses it, and with it in
-     `members` nobody in its group gets the lease.
-- **Replacing the CA,** before its ten years are over, or because somebody else has its
-  key ([decision 53](decisions.md)). Every machine can trust two:
-  1. `upkeep-ca init` makes the new one, in another folder.
-  2. Its `ca.pem` and `crl.pem` go below what is in `tls.ca` and `tls.crl` on every
-     machine, the server's first. The server reads them by itself; the agents are restarted.
-     Whoever else checks the server by this CA needs both CAs too: `~/.config/upkeep/ca.pem` of
-     `upkeepctl`, with both CRLs in the `crl.pem` beside it if there is one, scripts, and a
-     proxy in front of the page.
-  3. Each machine, the server's too, gets certificates from the new one: delete its old
-     ones, so that `--requests` asks for new ones, and do the three steps with the new
-     folder and key. The order doesn't matter. `--install` keeps both CAs.
-  4. Once every machine is in the new folder's `issued/`, only the new CA's stay in `tls.ca`
-     and `tls.crl`, and the agents are restarted.
-
-  The new CA doesn't know whom the old one revoked. A machine that was revoked and not
-  rebuilt gets no certificate from it because nobody signs one. Until step 4, revoke a
-  machine in each folder that has signed for it, and do the three steps with each of those.
-
-  Somebody who has the old key can make certificates that are taken until step 4. So
-  if that is why it is replaced, pause the schedules, and do it in one go. A
-  certificate never outlives its CA, so with 60 days left every machine asks for a new
-  one at every deployment: that is when to have begun. The alert at 180 days ends on a
-  machine once it has the new CA too.
+- **Quarantine works at once.** An admin quarantines the agent in the UI or with `upkeepctl`, or root on the server's machine does without a token. The server ends its connection and refuses it. Lease messages
+  only travel through the server, so nobody in its group gets the lease from then on.
+- **The list of machines is what lasts.** Once the server's list has another key for the name, or none, the old key is let in no more, and once the members of its group have the new line and are restarted, they believe nothing that is signed with the old one. No other
+  machine is touched.
+- **The order:** quarantine it; rebuild it, which makes a new key; put the new line in place of the old one on the server and on each member of its group; end the quarantine. A quarantine that is ended before the list has changed lets the old key in again.
+- **For good:** its line goes, on the server and on each member of its group. `none` in place of the hash does the same and keeps the name in the list. The server's last agent is put out only like that, as a list without a line that counts changes nothing.
+- **The server itself:** it is turned off, and the agents go on by themselves. A rebuilt one makes a new key. The old `server` line has to go from every agent, in one go: an agent that keeps it takes whoever has the old key for the server. With two `server` lines from the start, of which one is of a key that
+  is kept elsewhere, the agents know the new server already, and only the old line has to go.
 
 ## Sign-in, monitoring and UI
 
@@ -2084,7 +1937,7 @@ Built, and not in use yet: the connection and the lease messages go by [certific
 
   | Way in | Who | Credential |
   |---|---|---|
-  | Agent port, 8443 | agents | a client certificate from the Upkeep CA, for a name in the list of agents |
+  | Agent port, 8443 | agents | the key that the server's list of machines has for the agent's name |
   | People port, 9443 | people in a browser | OIDC as viewer, operator or admin; for changes, the provider's word in the ID token that there was a second factor |
   | People port, 9443 | `upkeepctl` and scripts | an API token with a role and an expiry; its SHA-256 is in `server.yaml` |
   | People port, 9443 | `upkeepctl`, for a person | a session of its own, for a code that the page showed that person; it has their name and role, and ends with the page's: when they sign out there, sign in again, or get another role |
@@ -2093,8 +1946,8 @@ Built, and not in use yet: the connection and the lease messages go by [certific
   | The agent's socket for `upkeep-connect` | that service | the caller's user ID |
   | Metrics, 9138 and 9139, each off until it is enabled | Prometheus | none: they can only be read, and a firewall says by whom |
 
-  The agent port serves only the agents' stream, and the people port never
-  asks for a client certificate.
+  The agent port serves only the agents' stream, and the people port asks
+  nobody for a certificate.
   - **The page's sign-in** ([decision 46](decisions.md)): OIDC's authorization
     code flow with PKCE, a state and a nonce, at the provider that
     `people.sign_in` in `server.yaml` names, with a file for the client's secret
@@ -2110,8 +1963,7 @@ Built, and not in use yet: the connection and the lease messages go by [certific
     signs everybody out. The server asks the provider only over HTTPS, for eight sign-ins at a
     time, and each sign-in comes back once. Another site that sends the browser to
     `/sign-in` leaves the session that there is as it is. Browsers should see a
-    certificate that they can check, from `people.tls` or a proxy in front;
-    nobody adds the Upkeep CA to a browser, as it isn't limited to some names.
+    certificate that they can check, from `people.tls` or a proxy in front.
   - **The second factor** ([decision 51](decisions.md)). A session **can only look**
     until the ID token of a sign-in to it says that its person used a second factor:
     `mfa` in `amr`, or the `acr` that the setting names. With `people.sign_in.second_factor`,
@@ -2162,8 +2014,7 @@ Built, and not in use yet: the connection and the lease messages go by [certific
       others that it has said yes to and hasn't heard are over;
     - whether the agent is connected to the Upkeep server, since when, and how
       many times it was cut off since it started;
-    - when its certificates expire;
-    - its name, version, server, group, and its group block's hash.
+    - its name, version, server, group, and the hash of its group block and of the members' keys.
 
     A job's label is `upkeep_job`, as Prometheus keeps `job` for its own.
   - **Alerts:** `monitoring/alerts.yml`, Prometheus rules that read these
@@ -2173,20 +2024,20 @@ Built, and not in use yet: the connection and the lease messages go by [certific
     - an agent is lost: it isn't connected while others are, or it has stopped
       writing its metrics for more than 5 minutes;
     - an agent was cut off more than 10 times in an hour: a copy of the
-      machine may have its name and certificate, as the server lets the newer
+      machine may have its name and key, as the server lets the newer
       stream of a name count;
     - a run is stuck in a step: 30 minutes past the step's limit;
     - an agent is blocked. This stays for 3 days when the machine says nothing any more;
     - a job hasn't succeeded for 14 days, or since the agent first had it;
-    - a group's members disagree: their group blocks differ. It names each
+    - a group's members disagree: their group blocks or the keys that they have for each other differ. It names each
       member and its hash;
     - a member has had the lease for 4 hours, such as after work by hand;
     - members have waited 4 hours to hear that a lease is over, while the
       member that had it doesn't say that it has it: one alert for each lease;
-    - a certificate expires within 30 days; the people port's within 14, and the
-      CA's, which nothing renews, within 180;
+    - the certificate of `people.tls` expires within 14 days;
     - the Upkeep server has stopped writing its metrics for more than 5 minutes;
     - nothing of Upkeep's answers Prometheus on a machine for 20 minutes;
+    - the Upkeep server hasn't been able to use its list of machines for 5 minutes;
     - an agent in the server's list, or the server that the agents name, isn't among
       Prometheus's targets, or has given it no metrics for 14 days;
     - a schedule is blocked, once for each agent that its job failed on. This stays as
@@ -2194,8 +2045,8 @@ Built, and not in use yet: the connection and the lease messages go by [certific
 
     The numbers are in the file, to change there.
   - **The Upkeep server's metrics,** for what only it knows: its version; the agents in
-    its list; for each schedule, with its name and job, and each agent that the job has to succeed on, since when a
-    failure there has blocked it, and 0 for an hour after that, or until it restarts; when it wrote the file; and until when its own certificate is good. Its unit
+    its list, and whether it can use the file; for each schedule, with its name and job, and each agent that the job has to succeed on, since when a
+    failure there has blocked it, and 0 for an hour after that, or until it restarts; when it wrote the file; and until when the certificate of `people.tls` is good. Its unit
     makes the directory, and keeps it when the server stops.
     `upkeepctl schedules` says which run blocked a schedule, and why.
 - **UI.** Names, colours and times instead of sentences, and each kind of
@@ -2205,8 +2056,7 @@ Built, and not in use yet: the connection and the lease messages go by [certific
     server's program and uses the same API as `upkeepctl`. All that is below is there. An agent's status is the first of those below that is true, without
     refused, which the server doesn't keep
     ([decision 47](decisions.md)); beside it, what the agent says: the runs that
-    block it and why, the step that waits for a reboot, its part in the lease, a
-    certificate that expires within 30 days.
+    block it and why, the step that waits for a reboot, its part in the lease.
   - **Search**, from every page with `/` or Ctrl+K: agents, groups, schedules, jobs,
     each with how many agents have it, runs, the text in their output, and "Run patch on ldap01". It looks in
     the output of the latest runs first, for two seconds, and says how far
@@ -2230,13 +2080,13 @@ Built, and not in use yet: the connection and the lease messages go by [certific
     bookmarked. An address of 0.1.0, with `last=failed-patch`, opens with Failed
     and Blocked ticked.
     Each agent has **one** status, the first of these that is true:
-    quarantined, down, lost, blocked, config differs, running, certificate
-    expires, reboot pending, paused, state unknown, runs unknown, online. Beside it are the last run that may have changed the machine (decision 69), or
+    quarantined, down, lost, blocked, config differs, running,
+    reboot pending, paused, state unknown, runs unknown, online. Beside it are the last run that may have changed the machine (decision 69), or
     *never*, *unknown* where the server doesn't know the agent's jobs, and *none* where none of them needs the lease;
     and the next job that needs the lease. Below the last change stands what has had nothing to do since. A run that failed, blocked the agent or was
     deferred comes before it, and under Needs attention, until that job ends well, so a
     later check doesn't hide it. One that blocked the agent stays as the last change once the agent is unblocked. Each leads to its run, as does a
-    status that a run caused. Blocked says at which step, and Reboot pending when the machine may reboot. One of the connection or the certificate leads to
+    status that a run caused. Blocked says at which step, and Reboot pending when the machine may reboot. One of the connection leads to
     the agent's connection, and the next time to its schedule.
     With one job chosen above the list, which the address has too, it has only the agents with that job (decision 70): its last run, whatever became of that; its last
     success, by the age of which one can filter; and its next. A last run that left a reboot to do says so, and once the machine has rebooted, *rebooted since*; while
@@ -2246,8 +2096,7 @@ Built, and not in use yet: the connection and the lease messages go by [certific
   - **An agent:** a table of its jobs, like a Jenkins server's: each job with
     its steps under its name, its last run, what it last reported, with the way
     to its facts, the runs before that, when each schedule runs it
-    next, and Run. On top it says what blocked it, with the last lines that the check printed, what a reboot waits for, or what ends
-    when a certificate does, and leads to that part of the guide. Then *Activity*, with what the page Activity has, for this agent only, but not the turns that a schedule skipped, as it says; its connection; and
+    next, and Run. On top it says what blocked it, with the last lines that the check printed, what a reboot waits for, or why the server refused it, and leads to that part of the guide. Then *Activity*, with what the page Activity has, for this agent only, but not the turns that a schedule skipped, as it says; its connection; and
     its config. Pause, which has the
     schedules skip it, and for an admin Quarantine.
   - **A job on an agent** has a page of its own: its steps in order, with the

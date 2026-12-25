@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+
+	"github.com/kabsdk/upkeep/internal/sealed"
 )
 
 // A job request and an abort have limits for each of their parts, and no part for a command.
@@ -46,6 +48,39 @@ func TestRequestLimits(t *testing.T) {
 		`{"request":{"seq":1,"job":"patch","boot_id":"one","by":"kabs","reason":"","env":{"A":"b"}}}`} {
 		if _, err := NewReader(strings.NewReader(line+"\n"), ToAgent, KindRequest).Read(); err == nil {
 			t.Errorf("%s is taken", line)
+		}
+	}
+}
+
+// What is signed is a hash and no more, and what comes back a signature or why there is none.
+func TestSignLimits(t *testing.T) {
+	read := func(m Msg, kind Kind) error {
+		var b bytes.Buffer
+		if err := Write(&b, m); err != nil {
+			t.Fatal(err)
+		}
+		_, err := NewReader(&b, ToAgent, kind).Read()
+		return err
+	}
+	for _, c := range []struct {
+		name string
+		m    Msg
+		says string // or it is taken
+	}{
+		{"a hash", Msg{Sign: &Sign{Hash: make([]byte, MaxHash)}}, ""},
+		{"a longer hash", Msg{Sign: &Sign{Hash: make([]byte, MaxHash+1)}}, "a handshake to sign with a hash that is too long"},
+		{"a signature", Msg{Signed: &Signed{Hash: make([]byte, MaxHash), Sig: make([]byte, sealed.SigSize)}}, ""},
+		{"why there is none", Msg{Signed: &Signed{Hash: make([]byte, 32), Why: strings.Repeat("x", MaxWhy)}}, ""},
+		{"a longer signature", Msg{Signed: &Signed{Sig: make([]byte, sealed.SigSize+1)}}, "a signature with a part that is too long"},
+		{"one of a longer hash", Msg{Signed: &Signed{Hash: make([]byte, MaxHash+1)}}, "a signature with a part that is too long"},
+		{"a longer reason", Msg{Signed: &Signed{Why: strings.Repeat("x", MaxWhy+1)}}, "a signature with a part that is too long"},
+	} {
+		err := read(c.m, KindSign|KindSigned)
+		if (err == nil) != (c.says == "") || err != nil && !strings.Contains(err.Error(), c.says) {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		if read(c.m, KindSettings) == nil {
+			t.Errorf("%s: taken by the end that doesn't take it", c.name)
 		}
 	}
 }

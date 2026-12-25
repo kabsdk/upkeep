@@ -15,6 +15,7 @@ import (
 
 	"github.com/kabsdk/upkeep/internal/agent"
 	"github.com/kabsdk/upkeep/internal/jobs"
+	"github.com/kabsdk/upkeep/internal/keys"
 	"github.com/kabsdk/upkeep/internal/lease"
 	"github.com/kabsdk/upkeep/internal/runner"
 )
@@ -172,11 +173,12 @@ func TestShowStatus(t *testing.T) {
 	blockedToo := agent.Status{Status: jobs.Status{Reboot: pending, Blocked: []jobs.Block{{Run: *id("patch", 15), Why: "exit code 1", Since: at}}}}
 	unreadable := agent.Status{Status: jobs.Status{Running: &jobs.Running{Run: *id("patch", 18)}}}
 	connected := agent.Status{Server: &agent.Connection{Up: true, Since: at}, Status: jobs.Status{Lease: &jobs.Lease{Group: "app"}}}
-	why := "the Upkeep server at upkeep.example.com:8443 refused this machine's certificate: it is revoked"
+	why := "the Upkeep server at upkeep.example.com:8443 closed the connection"
 	notConnected := agent.Status{Server: &agent.Connection{Why: why, Since: at},
 		Status: jobs.Status{Lease: &jobs.Lease{Group: "app", Down: agent.NotConnected(why)}}}
+	refused := agent.Status{Server: &agent.Connection{Why: why, Since: at, Add: "sudo upkeep-server add agent app01.example.com sha256//x=", Again: "1m"}}
 	noCert := agent.Status{Server: &agent.Connection{Why: why, Since: at},
-		Status: jobs.Status{Lease: &jobs.Lease{Group: "app", Down: "this machine's certificate for lease messages, /etc/upkeep/tls/lease.pem, can't be used: it is revoked"}}}
+		Status: jobs.Status{Lease: &jobs.Lease{Group: "app", Down: "/etc/upkeep/machines has no line that counts for app02.example.com"}}}
 	for want, s := range map[string]agent.Status{
 		`Running:  nothing
 Blocked:  no
@@ -245,16 +247,25 @@ JOB  LAST RUN  ENDED  RESULT
 `: connected,
 		`Running:  nothing
 Blocked:  no
-Server:   not connected since 2026-12-16 02:00:04: the Upkeep server at upkeep.example.com:8443 refused this machine's certificate: it is revoked
+Server:   not connected since 2026-12-16 02:00:04: the Upkeep server at upkeep.example.com:8443 closed the connection
 Lease:    this machine doesn't have the lease of group app
 
 JOB  LAST RUN  ENDED  RESULT
 `: notConnected,
 		`Running:  nothing
 Blocked:  no
-Server:   not connected since 2026-12-16 02:00:04: the Upkeep server at upkeep.example.com:8443 refused this machine's certificate: it is revoked
+Server:   not connected since 2026-12-16 02:00:04: the Upkeep server at upkeep.example.com:8443 closed the connection
+          To let this machine in, on the Upkeep server's:
+  sudo upkeep-server add agent app01.example.com sha256//x=
+          The agent tries again by itself, at the latest after 1m. The server looks every 30 seconds at a list that was written by hand.
+
+JOB  LAST RUN  ENDED  RESULT
+`: refused,
+		`Running:  nothing
+Blocked:  no
+Server:   not connected since 2026-12-16 02:00:04: the Upkeep server at upkeep.example.com:8443 closed the connection
 Lease:    this machine doesn't have the lease of group app
-          this machine's certificate for lease messages, /etc/upkeep/tls/lease.pem, can't be used: it is revoked
+          /etc/upkeep/machines has no line that counts for app02.example.com
 
 JOB  LAST RUN  ENDED  RESULT
 `: noCert,
@@ -318,8 +329,14 @@ func TestShowLease(t *testing.T) {
 			"no job runs that needs it\nWhen the machine is well again: sudo upkeep lease release\n": {Mine: byHand, Held: true},
 		"This machine doesn't have the lease of group app\nThis machine answers no other member, so none of them gets the lease: no space left\n": {Group: "app", Mute: "no space left"},
 		"This machine asks for the lease of group app, for patch #7: app02 didn't answer\n":                                                       {Group: "app", Mine: patch, Waits: "app02 didn't answer"},
-		"This machine doesn't have the lease of group app\n" + dropped:                                                                            {Group: "app", Dropped: []jobs.Other{{Member: "app03.example.com", Lease: *patch}}},
-		"This machine is in no group any more\n" + dropped:                                                                                        {Dropped: []jobs.Other{{Member: "app03.example.com", Lease: *patch}}},
+		"This machine doesn't have the lease of group app\nA lease message that says it is from app02, at 2026-12-16 02:00:04, has another key, " + (keys.Hash{1}).Short() + ", than this machine has for it, " +
+			"so it got no answer. If that machine has a new key, nobody in the group gets the lease until this one has its line: sudo upkeep key there prints it, and here: sudo upkeep add --new, " +
+			"and then restart the agent\n": {Group: "app", OtherKeys: []jobs.OtherKey{{Member: "app02", Key: keys.Hash{1}, At: at}}},
+		"This machine doesn't have the lease of group app\nA lease message from app02, at 2026-12-16 02:00:04, is for another key, " + (keys.Hash{1}).Short() + ", than this machine has, " +
+			"so it got no answer. If app02 still has that one for this machine, nobody in the group gets the lease until it has the new line: sudo upkeep key here prints it, and there: " +
+			"sudo upkeep add --new, and then restart the agent\n": {Group: "app", OtherKeys: []jobs.OtherKey{{Member: "app02", Key: keys.Hash{1}, Mine: true, At: at}}},
+		"This machine doesn't have the lease of group app\n" + dropped: {Group: "app", Dropped: []jobs.Other{{Member: "app03.example.com", Lease: *patch}}},
+		"This machine is in no group any more\n" + dropped:             {Dropped: []jobs.Other{{Member: "app03.example.com", Lease: *patch}}},
 	} {
 		var out bytes.Buffer
 		showLease(&out, agent.Status{Status: jobs.Status{Lease: l}})

@@ -41,18 +41,10 @@
        "why": "string"
       }
      ],
-     "certificate?": {
-      "until": "int",
-      "use": "string"
-     },
      "connected": "bool",
      "connected_since?": "int",
      "differs_in?": "string",
      "down_since?": "int",
-     "expires?": {
-      "until": "int",
-      "use": "string"
-     },
      "group?": "string",
      "jobs?": [
       "string"
@@ -146,6 +138,7 @@
        "waits?": "int"
       }
      ],
+     "no_key?": "bool",
      "nothing_to_do?": {
       "agent?": "string",
       "by?": "string",
@@ -185,6 +178,13 @@
       "step": "string",
       "window?": "string"
      },
+     "refused?": {
+      "at": "int",
+      "from": "string",
+      "name?": "string",
+      "times": "int",
+      "why": "string"
+     },
      "running?": {
       "agent?": "string",
       "by?": "string",
@@ -214,6 +214,19 @@
     }
    ],
    "job?": "string",
+   "list_lines?": [
+    "string"
+   ],
+   "list_problem?": "string",
+   "refused?": [
+    {
+     "at": "int",
+     "from": "string",
+     "name?": "string",
+     "times": "int",
+     "why": "string"
+    }
+   ],
    "unknown?": [
     "string"
    ],
@@ -244,6 +257,9 @@
       }
      ]
     }
+   ],
+   "member_keys?": [
+    "string"
    ],
    "members?": [
     "string"
@@ -439,6 +455,9 @@
         "string"
        ]
       }
+     ],
+     "keys_differ?": [
+      "string"
      ],
      "members": [
       "string"
@@ -825,14 +844,22 @@
   },
   "/server": {
    "agents": "int",
-   "certificates": [
+   "connected": "int",
+   "list_lines?": [
+    "string"
+   ],
+   "list_problem?": "string",
+   "name": "string",
+   "people_certificate_until?": "int",
+   "refused?": [
     {
-     "until": "int",
-     "use": "string"
+     "at": "int",
+     "from": "string",
+     "name?": "string",
+     "times": "int",
+     "why": "string"
     }
    ],
-   "connected": "int",
-   "name": "string",
    "revision": "int",
    "schedules": "int",
    "started": "int",

@@ -22,7 +22,7 @@ if [[ $commit = *-dirty && -n ${PACKAGE_VERSION:-} && ${UNCOMMITTED:-} != yes ]]
 fi
 built=${PACKAGE_VERSION:-$commit}
 native=$([ "$(go env GOARCH)" != "$(go env GOHOSTARCH)" ] || echo yes) # programs for another architecture don't run here
-for program in upkeep-agent upkeep-connect upkeep-metrics upkeep-server upkeepctl upkeep-ca; do
+for program in upkeep-agent upkeep-connect upkeep-metrics upkeep-server upkeepctl; do
 	[ -x "$BIN/$program" ] || { echo "$BIN/$program is missing: make packages builds it" >&2; exit 1; }
 	[ "$native" = yes ] || continue
 	says=$("$BIN/$program" version) || { echo "$BIN/$program doesn't run here" >&2; exit 1; }
@@ -66,7 +66,7 @@ dir=${XDG_CACHE_HOME:-$HOME/.cache}/upkeep/nfpm-$nfpm_version
 mkdir -p "$OUT"
 rm -f -- "$OUT"/upkeep*.rpm "$OUT"/upkeep*.deb
 export BIN NOTICES PACKAGE_VERSION PACKAGE_ARCH SOURCE_DATE_EPOCH
-for package in upkeep-agent upkeep-server upkeepctl upkeep-ca; do
+for package in upkeep-agent upkeep-server upkeepctl; do
 	for format in rpm deb; do
 		"$dir/nfpm" package --config "dist/packages/$package.yaml" --packager "$format" --target "$OUT/" >/dev/null
 	done

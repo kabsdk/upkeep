@@ -72,7 +72,7 @@ func TestNow(t *testing.T) {
 		want string
 	}{
 		{"fine", agent{st: fine}, "runs"},
-		{"unlisted", agent{st: fine, absent: true}, "skipped, unlisted: not in the server's list of agents"},
+		{"unlisted", agent{st: fine, absent: true}, "skipped, unlisted: not in the server's list of machines"},
 		{"paused", agent{st: fine, held: Held{Paused: &Pause{Action: Action{By: "ann"}}}}, "skipped, paused: paused by ann"},
 		{"quarantined", agent{off: true, held: Held{Paused: &Pause{Action: Action{By: "ann"}}, Quarantined: &Action{By: "bob"}}}, "skipped, quarantined: quarantined by bob"},
 		{"lost", agent{off: true, st: fine}, "skipped, away: not connected"},

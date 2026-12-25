@@ -82,7 +82,8 @@ func run(name string, args []string, stdin io.Reader, stdout, stderr io.Writer) 
 			scrape.Agent.Report(context.Background(), stdout, stderr)
 		}
 		if path == agentconfig.DefaultPath && code != 2 {
-			for _, w := range thisMachine().Check() {
+			warnings, _ := thisMachine().Check()
+			for _, w := range warnings {
 				fmt.Fprintf(stderr, "warning: %s\n", w)
 			}
 		}
@@ -98,16 +99,6 @@ func run(name string, args []string, stdin io.Reader, stdout, stderr io.Writer) 
 			return 2
 		}
 		return code
-	case "certificates":
-		if len(args) == 2 && args[1] == "--install" {
-			return install(agentconfig.DefaultPath, agentconfig.Machine, stdin, stdout, stderr)
-		}
-		ask, dryRun := len(args) > 1 && args[1] == "--requests", len(args) > 2 && args[2] == "--dry-run"
-		if len(args) > 3 || len(args) > 1 && !ask || len(args) > 2 && !dryRun {
-			fmt.Fprint(stderr, usage)
-			return 2
-		}
-		return certificates(agentconfig.DefaultPath, agentconfig.Machine, ask, dryRun, stdout, stderr)
 	case "daemon":
 		if len(args) > 1 {
 			fmt.Fprint(stderr, usage)
@@ -211,11 +202,12 @@ func report(path string, r *agentconfig.Report, stdout, stderr io.Writer) int {
 		return 1
 	}
 	c := r.Config
+	c.Keys = thisMachine().Identity(c.AgentName).Agents() // for the hash: the list that is here now, also for a draft of the config
 	fmt.Fprintf(stdout, "%s: ok\n", path)
 	fmt.Fprintf(stdout, "  agent   %s\n", c.AgentName)
 	fmt.Fprintf(stdout, "  server  %s at %s\n", c.UpkeepServer.Name, c.UpkeepServer.Address)
 	if g := c.Group; g != nil {
-		fmt.Fprintf(stdout, "  group   %s: %s; hash %s\n", g.Name, strings.Join(g.Members, ", "), g.Hash()[:12])
+		fmt.Fprintf(stdout, "  group   %s: %s; hash %s\n", g.Name, strings.Join(g.Members, ", "), c.GroupHash()[:12])
 	} else {
 		fmt.Fprintf(stdout, "  group   none: a single agent\n")
 	}

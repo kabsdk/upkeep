@@ -27,7 +27,7 @@ type followServer struct {
 func openFollow(t *testing.T, dir string) *followServer {
 	t.Helper()
 	w := newWorld(t, asideAgent)
-	s, err := New(w.cfg, w.files(), testLog(w))
+	s, err := New(w.cfg, w.machine(), w.clock, testLog(w))
 	if err != nil {
 		t.Fatal(err)
 	}

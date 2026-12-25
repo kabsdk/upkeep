@@ -25,7 +25,7 @@ message AgentMsg {
   }
 }
 
-// What the Upkeep server sends. Later also Crl.
+// What the Upkeep server sends.
 message ServerMsg {
   oneof msg {
     Welcome welcome = 1;
@@ -36,7 +36,7 @@ message ServerMsg {
   }
 }
 
-// Who the agent is: the name in its certificate, which has to be the same, and the boot it is in. last_seq is the number
+// Who the agent is: its name, which has to be the one that its key is for, and the boot it is in. last_seq is the number
 // of the last job request that the agent has answered, so the next one has the number after it.
 message Hello {
   string name = 1;
@@ -63,6 +63,8 @@ message AgentConfig {
   string reboot_window = 10; // reboot_limit.window, as remote_window below, or empty for any time; to show, too
   // SHA-256 of the file as the agent read it, also of one that it doesn't send: a run names its config by it. An older agent doesn't say it.
   bytes file_sha256 = 11;
+  // The keys by which it knows the members, in their order, each as sha256//HASH, or none. To show which two members differ in.
+  repeated string member_keys = 12;
 }
 
 // One of the agent's jobs, as far as the server's schedules need it.
@@ -192,17 +194,18 @@ message Welcome {
 // What the agent says of its own state, as upkeep status does: after each Welcome, and when it changes (decision 47). The
 // server shows it, and decides nothing by it: only the agent's config and its runs do.
 message AgentStatus {
+  reserved 6;
+  reserved "certificates";
   repeated Blocked blocked = 1;        // the runs that blocked the agent, the one that upkeep unblock takes first
   uint32 more_blocked = 2;             // how many more blocked it than it tells
   PendingReboot reboot = 3;            // the reboot that the machine still needs, if it does
   LeaseState lease = 4;                // the lease that this machine has in its group, or asks for
   int64 rebooting_since_ms = 5;        // the agent asked systemd to reboot the machine then, in the run going on
-  repeated CertExpiry certificates = 6; // the certificates that the agent started with
   // Each job with a remote_limit.min_interval that the server may start, except one of which the agent can't tell when it ran
   // last, and each other one that has had its starts of the hour. An older agent sends none.
   repeated StartsAgain again = 7;
-  // Why no run may have the lease now, or empty: this machine's certificate for lease messages can't be used, or it said yes to the
-  // lease of a machine that has left the group since, and may be down. An older agent doesn't say it.
+  // Why no run may have the lease now, or empty: this machine has no key, or none of another member, or it said yes to the lease of a
+  // machine that has left the group since, and may be down. An older agent doesn't say it.
   string no_lease = 8;
 }
 
@@ -237,17 +240,13 @@ message StartsAgain {
   string run = 3;    // the one that min_interval counts from; empty if it is for the starts of the last hour
 }
 
-// When one of the agent's certificates expires: use is connection, lease or ca.
-message CertExpiry {
-  string use = 1;
-  int64 until_ms = 2;
-}
-
 // A lease message, sealed by its sender (decision 38). The server passes it on to the agent named in `to`, and reads
 // nothing else of it. The agent that gets it checks the seal, and that it is for itself.
 message LeaseMsg {
   string to = 1;
   bytes body = 2;
-  bytes cert = 3;
   bytes sig = 4;
+  bytes key = 5; // the sender's public key
+  reserved 3;
+  reserved "cert";
 }

@@ -25,6 +25,7 @@ const (
 	server = "upkeep01.infra.example.com"
 	one    = "sha256//cPB4j3+jJibWX47j93iMoMqdI7PDLEVbZscegbwmAl0="
 	two    = "sha256//ycXLu20u81LGFsaAnmUwkXeOBHLOEEEn+vBqfVvlRdU="
+	four   = "sha256//AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE="
 	three  = "sha256//J7V6h0kI3mQ8x2dYqC0wT9bN5rLzXfA1sGuEoPiKv4M="
 
 	single  = "version: 1\nagent_name: " + app01 + "\nupkeep_server:\n  name: " + server + "\n"
@@ -38,6 +39,9 @@ type machine struct {
 	runs   bool
 	unsure error // whether it runs
 	use    error
+	told   int   // how often the service was told to read the list
+	deaf   error // why it can't be told
+	goesBy []string
 }
 
 func newMachine(t *testing.T, kind keys.Kind, config string) *machine {
@@ -50,7 +54,8 @@ func newMachine(t *testing.T, kind keys.Kind, config string) *machine {
 		ServerUser: uint32(os.Geteuid()), InUse: func() error { return m.use }, Runs: func() (bool, error) { return m.runs, m.unsure },
 		Lock: filepath.Join(dir, "lock")}
 	if kind == keys.Server {
-		m.Program = "upkeep-server"
+		m.Program, m.Reread = "upkeep-server", func() error { m.told++; return m.deaf }
+		m.Goes = func() ([]string, error) { return slices.Clone(m.goesBy), m.deaf }
 	}
 	if config != "" {
 		m.write(m.Config, config, 0o644)
@@ -64,6 +69,8 @@ func (m *machine) write(path, data string, mode os.FileMode) {
 		m.t.Fatal(err)
 	}
 }
+
+func (m *machine) dir() string { return filepath.Dir(m.List) }
 
 func (m *machine) read(path string) string {
 	b, err := os.ReadFile(path)
@@ -115,7 +122,9 @@ const (
 	needsServer = "warning: /machines has no line that counts for the Upkeep server, " + server + ". On that machine, sudo upkeep-server key prints it\n"
 	needsGroup  = "warning: /machines has no line that counts for " + app02 + " and " + app03 + ", from this machine's group. On each machine, sudo upkeep key prints its line. " +
 		"Until then nobody in the group gets the lease\n"
-	start   = "Then here:\n  sudo upkeep check-config && sudo systemctl enable --now upkeep-agent\n"
+	start = "Then here:\n  sudo upkeep check-config && sudo systemctl enable --now upkeep-agent\n"
+	// Who may have this machine's line already, as its own is new here and this machine isn't.
+	maybe   = "If this machine's line isn't there yet, on "
 	restart = "Then here, as it goes on with what it had until then:\n  sudo upkeep check-config && sudo systemctl restart upkeep-agent\n"
 	made    = "/agent.key is made, for " + app01 + ".\n"
 	rest    = "Nothing is missing here. The others need the line that sudo upkeep key prints.\n"
@@ -152,10 +161,11 @@ func TestKey(t *testing.T) {
 	const (
 		keep  = "Keep a copy of the key's file where your passwords are: without it, every agent needs a new line.\n"
 		each  = "Each agent needs this line. On its machine:\n  sudo upkeep add OWN\n"
+		none  = "warning: /machines has no agent that counts, so none can connect. On an agent's machine, sudo upkeep key prints its line\n"
 		start = "Then here:\n  sudo upkeep-server check-config && sudo systemctl enable --now upkeep-server\n"
 	)
-	m.want(0, "OWN\n", "/server.key is made, for "+server+".\n"+keep+each+start, "", "key")
-	m.want(0, "OWN\n", each+start, "", "key")
+	m.want(0, "OWN\n", "/server.key is made, for "+server+".\n"+keep+each+none+start, "", "key")
+	m.want(0, "OWN\n", each+none+start, "", "key")
 	_, out, _ := m.do("", "key", "--pem")
 	var names []string
 	for rest := []byte(out); ; {
@@ -173,7 +183,7 @@ func TestKey(t *testing.T) {
 		t.Errorf("key --pem has %q", names)
 	}
 	m.runs = true
-	m.want(0, "OWN\n", "/server.key is made, for "+server+".\n"+keep+strings.Replace(each, "add", "add --new", 1)+
+	m.want(0, "OWN\n", "/server.key is made, for "+server+".\n"+keep+strings.Replace(each, "add", "add --new", 1)+none+
 		"Then here, as it goes on with what it had until then:\n  sudo upkeep-server check-config && sudo systemctl restart upkeep-server\n", "", "key", "--new")
 }
 
@@ -271,7 +281,7 @@ func TestKeyRefused(t *testing.T) {
 func TestAdd(t *testing.T) {
 	const its = "server " + server + " " + one
 	m := newMachine(t, keys.Agent, single)
-	m.want(0, server+" is added.\n"+forServer+start, "", "", append([]string{"add"}, strings.Fields(its)...)...)
+	m.want(0, "server "+server+" is added.\n"+forServer+start, "", "", append([]string{"add"}, strings.Fields(its)...)...)
 	list := m.read(m.List)
 	if !strings.HasSuffix(list, "\n"+its+"\n") {
 		t.Errorf("the list is\n%s", list)
@@ -279,7 +289,7 @@ func TestAdd(t *testing.T) {
 	if fi, err := os.Stat(m.List); err != nil || fi.Mode() != 0o644 {
 		t.Errorf("the list's file: %v, %v", fi.Mode(), err)
 	}
-	m.want(0, server+" is there already.\n"+rest+start, "", "\r\n"+its+"\r\n", "add")
+	m.want(0, "server "+server+" is there already.\n"+rest+start, "", "\r\n"+its+"\r\n", "add")
 	refused := "upkeep: " + server + " has the key sha256//cPB4j3+j… here, and the new line has sha256//ycXLu20u…. On that machine, sudo upkeep-server key prints the right one\n" +
 		"Nothing is added.\n"
 	m.want(1, "", refused+"If that is meant: sudo upkeep add --new server "+server+" "+two+"\n", "", "add", "server", server, two)
@@ -288,36 +298,64 @@ func TestAdd(t *testing.T) {
 		t.Error("the list has changed")
 	}
 	m.runs = true
-	m.want(0, server+" is there already.\n"+rest, "", its, "add")
-	m.want(0, server+" has its new key, in place of sha256//cPB4j3+j….\n"+forServer+restart, "", "", "add", "server", server, two, "--new")
+	m.want(0, "server "+server+" is there already.\n"+rest, "", its, "add")
+	m.want(0, "server "+server+" has its new key, in place of sha256//cPB4j3+j….\n"+maybe+server+":\n  sudo upkeep-server add OWN\n"+restart, "", "", "add", "server", server, two, "--new")
 
 	// A second server needs this machine's line too, and the config has the name of one alone.
 	const spare = "upkeep02.infra.example.com"
-	m.want(0, spare+" is added.\n"+strings.Replace(forServer, server, server+" and "+spare, 1)+"warning: /machines has "+spare+
-		" as an Upkeep server, and upkeep_server.name in /config.yaml is "+server+". If it isn't one of yours, take its line out\n"+restart, "", "", "add", "--new", "server", spare, one)
+	m.want(0, "server "+spare+" is added.\n"+maybe+spare+":\n  sudo upkeep-server add OWN\n"+"warning: /machines has "+spare+
+		" as an Upkeep server, and upkeep_server.name in /config.yaml is "+server+". If it isn't one of yours, take its line out\n", "", "", "add", "--new", "server", spare, one)
 
 	// Members come later, or all at once: the same lines on every machine, with its own among them.
 	m = newMachine(t, keys.Agent, grouped)
-	m.want(0, app02+" is added.\n"+forServer+forGroup+needsServer+"warning: /machines has no line that counts for "+app03+", from this machine's group. On each machine, sudo upkeep key "+
+	m.want(0, "agent "+app02+" is added.\n"+forServer+forGroup+needsServer+"warning: /machines has no line that counts for "+app03+", from this machine's group. On each machine, sudo upkeep key "+
 		"prints its line. Until then nobody in the group gets the lease\n", "", "", "add", "agent "+app02+" "+two)
+	m.want(0, "agent "+app03+" is added.\n"+maybe+app03+":\n  sudo upkeep add OWN\n"+needsServer, "", "", "add", "agent "+app03+" "+one)
+	m.want(0, "agent "+app02+" has its new key, in place of sha256//ycXLu20u….\n"+maybe+app02+":\n  sudo upkeep add OWN\n"+needsServer, "", "", "add", "--new", "agent "+app02+" "+three)
+	m.want(0, "agent web01.example.com is added. It isn't in this machine's group, so here its line changes nothing.\n"+needsServer, "", "", "add", "agent web01.example.com "+two)
+
+	m = newMachine(t, keys.Agent, grouped)
+	m.do("", "add", "agent "+app02+" "+two)
 	all := its + "\n" + m.line() + "\nagent " + app02 + " " + two + "\nagent " + app03 + " none\nagent web01.example.com " + three
-	m.want(0, server+" is added.\n"+app01+" is added. That is this machine: the others need this line, and here it changes nothing.\n"+app02+" is there already.\n"+
-		app03+" is here without a key: nobody with its name is believed.\n"+"web01.example.com is added. It isn't in this machine's group, so here its line changes nothing.\n"+
-		forServer+forGroup+"warning: /machines has no key (none) for "+app03+", from this machine's group. Until then nobody in the group gets the lease\n"+start, "", all, "add")
+	m.want(0, "server "+server+" is added.\n"+"agent "+app01+" is added. That is this machine: the others need this line, and here it changes nothing.\n"+"agent "+app02+" is there already.\n"+
+		"agent "+app03+" is here without a key: nobody with its name is believed.\n"+"agent web01.example.com is added. It isn't in this machine's group, so here its line changes nothing.\n"+
+		"warning: /machines has no key (none) for "+app03+", from this machine's group. Until then nobody in the group gets the lease\n"+start, "", all, "add")
 }
 
 func TestAddOnServer(t *testing.T) {
 	m := newMachine(t, keys.Server, "version: 1\nname: "+server+"\n")
-	m.want(0, app01+" is added.\n"+app02+" is here without a key: nobody with its name is believed.\nwarning: there is no /server.key: sudo upkeep-server key makes it, and prints "+
-		"this machine's line for the others\nwarning: /machines has no key (none) for "+app02+": who has none can't connect\n", "", "agent "+app01+" "+one+"\nagent "+app02+" none\n", "add")
+	const lost = "there is no /server.key, and the agents in /machines may know this server by the key that it had. Put the copy of that key back: " +
+		"sudo install -m 0600 -o upkeep-server -g upkeep-server COPY /server.key. If there is no copy, or this server never had a key: sudo upkeep-server key --new, " +
+		"and each agent needs the line that it prints\n"
+	m.want(0, "agent "+app01+" is added.\n"+"agent "+app02+" is here without a key: nobody with its name is believed.\nwarning: "+lost+"warning: /machines has no key (none) for "+app02+": who has none can't connect\n", "", "agent "+app01+" "+one+"\nagent "+app02+" none\n", "add")
 	if m.read(m.ServerKey) != "" {
 		t.Error("add made the server's key")
 	}
-	m.do("", "key")
-	m.want(0, server+" is added. That is this machine: the others need this line, and here it changes nothing.\n"+
-		"warning: /machines has no key (none) for "+app02+": who has none can't connect\n", "", m.line(), "add")
-	m.want(0, "upkeep02.example.com is added. That is a server: the agents need this line, and here it changes nothing.\n"+
+	m.want(1, "", "upkeep-server: "+lost, "", "key")
+	if code, out, errs := m.do("", "key", "--new"); code != 0 || out != "OWN\n" || !strings.Contains(errs, "On its machine:\n  sudo upkeep add --new OWN\n") {
+		t.Errorf("key --new: %d, %s%s", code, out, errs)
+	}
+	m.want(0, "server "+server+" is added. That is this machine: the others need this line, and here it changes nothing.\n"+
+		"warning: /machines has no key (none) for "+app02+": who has none can't connect\nThen here:\n  sudo upkeep-server check-config && sudo systemctl enable --now upkeep-server\n",
+		"", m.line(), "add")
+	if m.told != 0 {
+		t.Error("a server that doesn't run was told")
+	}
+	m.runs = true
+	m.want(0, "server upkeep02.example.com is added. That is a server: the agents need this line, and here it changes nothing.\nThe Upkeep server goes by the list now.\n"+
 		"warning: /machines has no key (none) for "+app02+": who has none can't connect\n", "", "server upkeep02.example.com "+two, "add", "--new")
+	m.want(0, "agent "+app02+" is added.\nThe Upkeep server goes by the list now.\n", "", "agent "+app02+" "+three, "add", "--new")
+	m.unsure = errors.New("no systemd") // then it is told too
+	m.want(0, "agent "+app02+" is there already.\nThe Upkeep server goes by the list now.\n", "", "agent "+app02+" "+three, "add")
+	if m.told != 3 {
+		t.Errorf("told %d times", m.told)
+	}
+	m.deaf = errors.New("connection refused")
+	m.want(0, "agent "+app02+" is there already.\nThe Upkeep server hasn't taken the list yet, and looks at it every 30 seconds: connection refused\n", "", "agent "+app02+" "+three, "add")
+	// Whatever is wrong with this machine, whoever is put out is out at once.
+	m.deaf = nil
+	m.write(m.Config, "a: [\n", 0o644)
+	m.want(0, "agent "+app02+" is here without a key: nobody with its name is believed.\nThe Upkeep server goes by the list now.\n", "", "", "add", "--new", "agent", app02, "none")
 }
 
 // On a machine that is both, the list is the server's too: no line there is without effect, and its own agent isn't put out by the way.
@@ -357,6 +395,62 @@ func TestAddOnBoth(t *testing.T) {
 	}
 }
 
+// The file has lost its lines, and the server goes on with those that it had. One new line alone would put everybody else out.
+func TestAddToLostList(t *testing.T) {
+	m := newMachine(t, keys.Server, "version: 1\nname: "+server+"\n")
+	m.do("", "key")
+	const goesOn = "upkeep-server: /machines has no line that counts, and the Upkeep server goes on with the list that it had. With only the new lines it would put out " + app01 + " and " + app02 + ". " +
+		"Put the file back first, or add the lines of all agents at once: sudo upkeep key prints each on its machine\nNothing is added.\n"
+	for _, list := range []string{"", "# nobody\nfoo\n"} {
+		m.write(m.List, list, 0o644)
+		m.runs, m.goesBy, m.told = true, []string{app01, app02}, 0
+		m.want(1, "", goesOn, "", "add", "agent", app03, three)
+		if m.read(m.List) != list || m.told != 0 {
+			t.Errorf("the list is %q, and the server was told %d times", m.read(m.List), m.told)
+		}
+		if code, out, errs := m.do("agent "+app01+" "+one+"\nagent "+app02+" "+two+"\nagent "+app03+" "+three, "add"); code != 0 || !strings.Contains(out, "goes by the list now.\n") {
+			t.Errorf("with all of them: %d, %s%s", code, out, errs)
+		}
+		m.write(m.List, list, 0o644)
+		if code, out, errs := m.do("", "add", "--new", "agent", app03, three); code != 0 || !strings.Contains(out, "The Upkeep server goes by the list now. It had more, and has put out "+
+			app01+" and "+app02+": the file has no key for them.\n") {
+			t.Errorf("with --new: %d, %s%s", code, out, errs)
+		}
+		m.write(m.List, list, 0o644)
+		if m.runs = false; list == "" { // then it has nothing to go on with
+			m.do("", "add", "agent", app03, three)
+			if !strings.Contains(m.read(m.List), app03) {
+				t.Error("nothing was added")
+			}
+		}
+	}
+	// Somebody took app02 out a moment ago, and the server hasn't looked since: that goes on, and is said.
+	m.runs, m.goesBy = true, []string{app01, app02, app03}
+	m.write(m.List, "agent "+app01+" "+one+"\nagent "+app03+" "+three+"\n", 0o644)
+	m.want(0, "agent "+app03+" is here without a key: nobody with its name is believed.\nThe Upkeep server goes by the list now. It had more, and has put out "+app02+": the file has no key for them.\n"+
+		"warning: /machines has no key (none) for "+app03+": who has none can't connect\n", "", "", "add", "--new", "agent", app03, "none")
+	if code, out, errs := m.do("", "add", "agent", "web01.example.com", four); code != 0 || !strings.Contains(out, "has put out "+app02+" and "+app03+":") {
+		t.Errorf("without --new: %d, %s%s", code, out, errs)
+	}
+}
+
+// The same lines go to every machine. Those that aren't for this one are told in one line, and need no restart.
+func TestAddForOthers(t *testing.T) {
+	m := newMachine(t, keys.Agent, grouped)
+	m.runs = true
+	m.write(m.List, "server "+server+" "+one+"\nagent "+app02+" "+two+"\nagent "+app03+" "+three+"\n", 0o644)
+	m.do("", "key")
+	m.want(0, "agent web01.example.com is added. It isn't in this machine's group, so here its line changes nothing.\n", "", "", "add", "agent", "web01.example.com", four)
+	m.want(0, "agent "+app02+" is there already.\nThe list has the lines of web01.example.com and web02.example.com too. They aren't in this machine's group, so here those change nothing.\n", "",
+		"agent web01.example.com "+four+"\nagent "+app02+" "+two+"\nagent web02.example.com none", "add")
+	if out := m.read(m.List); !strings.Contains(out, "web02") {
+		t.Errorf("the list is\n%s", out)
+	}
+	if _, out, _ := m.do("", "add", "--new", "agent", app02, four); !strings.HasSuffix(out, restart) {
+		t.Errorf("a member's other key: %s", out)
+	}
+}
+
 // What a refusal has to copy is made anew from what was read.
 func TestAddAgain(t *testing.T) {
 	m := newMachine(t, keys.Agent, single)
@@ -371,19 +465,19 @@ func TestAddDone(t *testing.T) {
 	m.runs = true
 	block := "server " + server + " " + one + "\nagent " + app02 + " " + two + "\nagent " + app03 + " " + three + "\n"
 	m.do("server "+server+" "+one, "add")
-	if _, out, _ := m.do("server "+server+" "+one, "add"); !strings.HasPrefix(out, server+" is there already.\n"+forServer) || !strings.Contains(out, "no line that counts for "+app02+" and "+app03) {
+	if _, out, _ := m.do("server "+server+" "+one, "add"); !strings.HasPrefix(out, "server "+server+" is there already.\nwarning: ") || !strings.Contains(out, "no line that counts for "+app02+" and "+app03) {
 		t.Errorf("while two are missing: %s", out)
 	}
 	m.write(m.List, "", 0o644)
-	m.want(0, server+" is added.\n"+app02+" is added.\n"+app03+" is added.\n"+forServer+"On "+app02+" and "+app03+":\n  sudo upkeep add OWN\n"+restart, "", block, "add")
-	m.want(0, server+" is there already.\n"+app02+" is there already.\n"+app03+" is there already.\n"+rest, "", block, "add")
+	m.want(0, "server "+server+" is added.\n"+"agent "+app02+" is added.\n"+"agent "+app03+" is added.\n"+maybe+server+":\n  sudo upkeep-server add OWN\nOn "+app02+" and "+app03+":\n  sudo upkeep add OWN\n"+restart, "", block, "add")
+	m.want(0, "server "+server+" is there already.\n"+"agent "+app02+" is there already.\n"+"agent "+app03+" is there already.\n"+rest, "", block, "add")
 	// After another key, whoever made it knows that the old line has to go, also here.
 	m.runs = false
 	m.write(m.List, block+m.line(), 0o644)
 	if _, _, errs := m.do("", "key", "--new"); strings.Contains(errs, "another key for this machine") {
 		t.Errorf("%s", errs)
 	}
-	if w := m.Check(); len(w) != 1 || !strings.Contains(w[0], "another key for this machine") {
+	if w, _ := m.Check(); len(w) != 1 || !strings.Contains(w[0], "another key for this machine") {
 		t.Errorf("check-config: %q", w)
 	}
 }
@@ -397,7 +491,7 @@ func TestAddOut(t *testing.T) {
 		m := newMachine(t, keys.Agent, grouped)
 		m.write(m.List, "agent "+app02+" "+two+"\n", 0o644)
 		breaks(m)
-		m.want(0, app02+" is here without a key: nobody with its name is believed.\n", "", "", "add", "--new", "agent", app02, "none")
+		m.want(0, "agent "+app02+" is here without a key: nobody with its name is believed.\n", "", "", "add", "--new", "agent", app02, "none")
 		if got := m.read(m.List); got != "agent "+app02+" none\n" {
 			t.Errorf("%s: %s", name, got)
 		}
@@ -452,7 +546,7 @@ func TestAddRefused(t *testing.T) {
 // Without a config the machine's name isn't known, so there is no key for it. The line stays, and key says the rest.
 func TestAddWithoutConfig(t *testing.T) {
 	m := newMachine(t, keys.Agent, "")
-	m.want(0, server+" is added.\nThere is no /config.yaml yet. Write it, and then run this command again: it makes this machine's key, and says what comes next.\n", "",
+	m.want(0, "server "+server+" is added.\nThere is no /config.yaml yet. Write it, and then run this command again: it makes this machine's key, and says what comes next.\n", "",
 		"", "add", "server", server, one)
 	if m.read(m.AgentKey) != "" || m.read(m.Config) != "" {
 		t.Error("add wrote more than the list")
@@ -528,8 +622,9 @@ func TestCheck(t *testing.T) {
 		does   func(m *machine)
 		want   []string
 	}{
-		{"nothing yet", keys.Agent, single, false, "-", nil, nil},
-		{"a key and no list", keys.Agent, single, true, "-", nil, nil},
+		{"nothing yet", keys.Agent, single, false, "-", nil, []string{"there is no /agent.key: sudo upkeep key makes it", "no line that counts for the Upkeep server, " + server}},
+		{"a key and no list", keys.Agent, single, true, "-", nil, []string{"/machines has no line that counts for the Upkeep server, " + server + ". On that machine, sudo upkeep-server key prints it"}},
+		{"a new server", keys.Server, "name: " + server + "\n", true, "-", nil, []string{"/machines has no agent that counts, so none can connect. On an agent's machine, sudo upkeep key prints its line"}},
 		{"all there", keys.Agent, single, true, its + "OWN\n", nil, nil},
 		{"its own line isn't needed", keys.Agent, single, true, its, nil, nil},
 		{"no server", keys.Agent, single, true, "OWN\n", nil, []string{"no line that counts for the Upkeep server, " + server}},
@@ -537,7 +632,19 @@ func TestCheck(t *testing.T) {
 		{"an old line of its own", keys.Agent, single, true, its + "agent " + app01 + " " + two + "\n", nil, []string{"has another key for this machine, " + app01}},
 		{"its own line says none, as everywhere", keys.Agent, single, true, its + "agent " + app01 + " none\n", nil, []string{"no key (none) for this machine, " + app01 + ". Whoever has the same line believes nothing"}},
 		{"no key", keys.Agent, single, false, its, nil, []string{"there is no /agent.key: sudo upkeep key makes it, and prints this machine's line for the others"}},
-		{"a server without a key", keys.Server, "name: " + server + "\n", false, second, nil, []string{"there is no /server.key: sudo upkeep-server key makes it"}},
+		{"nothing yet on a server", keys.Server, "name: " + server + "\n", false, "-", nil, []string{"there is no /server.key: sudo upkeep-server key makes it", "/machines has no agent that counts"}},
+		{"a server that lost its key", keys.Server, "name: " + server + "\n", false, second, nil, []string{"!there is no /server.key, and the agents in /machines may know this server by"}},
+		{"a server that lost its key, by its own line", keys.Server, "name: " + server + "\n", false, its, nil, []string{"!there is no /server.key, and the agents in", "no agent that counts"}},
+		{"a server with only another one's line", keys.Server, "name: other.example.com\n", false, its, nil, []string{"there is no /server.key: sudo upkeep-server key makes it", "no agent that counts"}},
+		{"a server's key that others can read", keys.Server, "name: " + server + "\n", true, second, func(m *machine) { os.Chmod(m.ServerKey, 0o644) }, []string{"!/server.key can't be used"}},
+		{"a server's key of another machine", keys.Server, "name: " + server + "\n", true, second, func(m *machine) { m.write(m.Config, "name: other.example.com\n", 0o644) }, []string{"!the key in it was made for " + server}},
+		{"a server's key, not as root", keys.Server, "name: " + server + "\n", true, second, func(m *machine) { os.Chmod(m.ServerKey, 0) }, []string{"only root can read /server.key"}},
+		{"a server's list that others can write", keys.Server, "name: " + server + "\n", true, second, func(m *machine) { os.Chmod(m.List, 0o666) }, []string{"!/machines is writable by its group and others"}},
+		{"a list that is gone, and a server that goes on", keys.Server, "name: " + server + "\n", true, "-", func(m *machine) { m.runs, m.goesBy = true, []string{app01, app02} },
+			[]string{"!/machines has no line that counts, and the Upkeep server goes on with the list that it had, which has a key for " + app01 + " and " + app02 + ". Put the file back before"}},
+		{"a list that is gone, and a server that doesn't run", keys.Server, "name: " + server + "\n", true, "-", func(m *machine) { m.goesBy = []string{app01} }, []string{"/machines has no agent that counts"}},
+		{"a list that is gone, and a server that doesn't say", keys.Server, "name: " + server + "\n", true, "-", func(m *machine) { m.runs, m.goesBy, m.deaf = true, []string{app01}, errors.New("no") },
+			[]string{"/machines has no agent that counts"}},
 		{"another file", keys.Agent, single, true, strings.Repeat("foo\n", 5000) + its, nil, append(slices.Repeat([]string{"a line begins with agent or server"}, 10),
 			"/machines has 4990 more lines that aren't right. Is it the list of machines?")},
 		{"a server on the same machine", keys.Agent, strings.ReplaceAll(single, server, app01), true, "server " + app01 + " " + one + "\n", nil, nil},
@@ -553,8 +660,8 @@ func TestCheck(t *testing.T) {
 		{"a server", keys.Server, "name: " + server + "\n", true, "OWN\nagent " + app01 + " " + two + "\n", nil, nil},
 		{"a server with none", keys.Server, "name: " + server + "\n", true, "agent " + app02 + " none\nagent " + app01 + " none\n", nil,
 			[]string{"no key (none) for " + app01 + " and " + app02 + ": who has none can't connect"}},
-		{"a server with an old line of its own", keys.Server, "name: " + server + "\n", true, its, nil, []string{"has another key for this machine, " + server}},
-		{"a server with two of its own", keys.Server, "name: " + server + "\n", true, its + "OWN\n", nil, nil},
+		{"a server with an old line of its own", keys.Server, "name: " + server + "\n", true, its + second, nil, []string{"has another key for this machine, " + server}},
+		{"a server with two of its own", keys.Server, "name: " + server + "\n", true, its + second + "OWN\n", nil, nil},
 	} {
 		m := newMachine(t, c.kind, c.config)
 		if c.key {
@@ -566,13 +673,16 @@ func TestCheck(t *testing.T) {
 		if c.does != nil {
 			c.does(m)
 		}
-		got := m.Check()
+		got, problems := m.Check()
+		for i, p := range problems { // with which a server doesn't start, or lets nobody in
+			got = slices.Insert(got, i, "!"+p)
+		}
 		if len(got) != len(c.want) {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 			continue
 		}
 		for i, w := range c.want {
-			if s := strings.ReplaceAll(got[i], filepath.Dir(m.List), ""); !strings.Contains(s, w) {
+			if s := strings.ReplaceAll(got[i], filepath.Dir(m.List), ""); !strings.Contains(s, strings.TrimPrefix(w, "!")) || (s[0] == '!') != (w[0] == '!') {
 				t.Errorf("%s: %s, want %s", c.name, s, w)
 			}
 		}
@@ -597,7 +707,7 @@ func TestTogether(t *testing.T) {
 	}
 	copied(up, words[2:]...)
 	for _, m := range []*machine{up, app} {
-		if w := m.Check(); len(w) != 0 {
+		if w, stops := m.Check(); len(w)+len(stops) != 0 {
 			t.Errorf("%s check-config warns: %q", m.Program, w)
 		}
 	}

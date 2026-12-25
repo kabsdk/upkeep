@@ -14,32 +14,22 @@ import (
 func TestConfig(t *testing.T) {
 	c, err := ParseConfig([]byte(`version: 1
 name: upkeep.example.com
-agents:
-  - web01.example.com
-  - web02.example.com
 `))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := &Config{Version: 1, Name: "upkeep.example.com", Listen: ":8443", Agents: []string{"web01.example.com", "web02.example.com"},
-		TLS: TLS{Cert: "/etc/upkeep/tls/server.pem", Key: "/etc/upkeep/tls/server.key", CA: "/etc/upkeep/tls/ca.pem", CRL: "/etc/upkeep/tls/crl.pem"}}
+	want := &Config{Version: 1, Name: "upkeep.example.com", Listen: ":8443"}
 	if !reflect.DeepEqual(c, want) {
 		t.Fatalf("%+v", c)
 	}
 	c, err = ParseConfig([]byte(`version: 1
 name: upkeep.example.com
 listen: 192.0.2.10:9443
-tls:
-  cert: /srv/tls/s.pem
-  key: /srv/tls/s.key
-  ca: /srv/tls/ca.pem
-  crl: /srv/tls/crl.pem
-agents: []
 `))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Listen != "192.0.2.10:9443" || c.TLS.Key != "/srv/tls/s.key" || len(c.Agents) != 0 {
+	if c.Listen != "192.0.2.10:9443" {
 		t.Fatalf("%+v", c)
 	}
 	c, err = ParseConfig([]byte(withSignIn))
@@ -64,7 +54,7 @@ func TestConfigRefuses(t *testing.T) {
 		{"not YAML", "version: [1", "the config isn't YAML"},
 		{"two documents", good + "---\n" + good, "more than one YAML document"},
 		{"an alias", "version: &v 1\nname: upkeep.example.com\n", "line 1: an anchor or alias"},
-		{"an unknown key", good + "agent: [a.example.com]\n", "line 3: unknown key agent; the keys here are version, name, listen, tls, agents, people"},
+		{"an unknown key", good + "agent: [a.example.com]\n", "line 3: unknown key agent; the keys here are version, name, listen, people"},
 		{"a key with a space", good + "my agent: x\n", "line 3: unknown key (not shown, as no key looks like that"},
 		{"a key with a line break", good + "\"my\\nagent\": x\n", "line 3: unknown key (not shown, as no key looks like that"},
 		{"a duplicate key", good + "name: other.example.com\n", "line 3: the key name is given twice, here and on line 2"},
@@ -79,17 +69,14 @@ func TestConfigRefuses(t *testing.T) {
 		{"no port for people", good + "people: {listen: 192.0.2.10}\n", `people.listen: "192.0.2.10" isn't host:port, such as :9443`},
 		{"the agents where people are", good + "listen: \":9443\"\npeople: {}\n", "people.listen: :9443 is where the agents connect; people have a port of their own, :9443 unless this says otherwise"},
 		{"port 0", good + "listen: ':0'\n", "isn't an IP address and a port"},
-		{"a relative path", good + "tls: {cert: tls/server.pem}\n", `tls.cert: isn't a clean absolute path`},
-		{"a certificate in the key's file", good + "tls: {cert: /etc/upkeep/tls/server.key}\n", `tls.key: it is tls.cert's file too`},
-		{"a path with ..", good + "tls: {crl: /etc/upkeep/../crl.pem}\n", "tls.crl: "},
-		{"an agent twice", good + "agents: [a.example.com, b.example.com, a.example.com]\n", "agents[2]: a.example.com is there twice"},
-		{"an agent that isn't a name", good + "agents: [a.example.com, 'b c']\n", "agents[1]: "},
+		{"certificates, as before keys", good + "tls: {cert: /etc/upkeep/tls/server.pem}\n", "line 3: tls: there are no certificates any more: take it out. sudo upkeep-server key makes"},
+		{"agents, as before keys", good + "agents: [a.example.com]\n", "line 3: agents: the agents are in /etc/upkeep/machines now, each with its key: take it out."},
 		{"too long", good + "#" + strings.Repeat("x", MaxSize) + "\n", "longer than"},
 		{"an issuer without https", strings.Replace(withSignIn, "https://auth", "http://auth", 1), `people.sign_in.issuer: "http://auth.example.com" isn't`},
 		{"no client", strings.Replace(withSignIn, "    client_id: upkeep\n", "", 1), `people.sign_in.client_id: "" isn't`},
 		{"a page with a path", strings.Replace(withSignIn, "url: https://upkeep.example.com", "url: https://upkeep.example.com/upkeep", 1), "people.sign_in.url: "},
-		{"a people certificate in the server's file", good + "people:\n  tls: {cert: /etc/upkeep/tls/server.pem, key: /etc/upkeep/people.key}\n",
-			"people.tls.cert: it is tls.cert's file too"},
+		{"a people certificate's path with ..", good + "people:\n  tls: {cert: /etc/upkeep/../people.pem, key: /etc/upkeep/people.key}\n",
+			"people.tls.cert: isn't a clean absolute path"},
 		{"a people key by a relative path", good + "people:\n  tls: {cert: /etc/upkeep/people.pem, key: people.key}\n",
 			`people.tls.key: isn't a clean absolute path`},
 		{"a people certificate without its key", good + "people:\n  tls: {cert: /etc/upkeep/people.pem}\n", "people.tls.key: missing"},
@@ -122,7 +109,7 @@ func TestConfigRefuses(t *testing.T) {
 
 // Every problem is told at once, each on its own line.
 func TestConfigTellsAll(t *testing.T) {
-	_, err := ParseConfig([]byte("version: 2\nlisten: x\nagents: [a.example.com, a.example.com]\n"))
+	_, err := ParseConfig([]byte("version: 2\nlisten: x\npeople: {listen: y}\n"))
 	if err == nil {
 		t.Fatal("taken")
 	}
@@ -157,12 +144,11 @@ func TestReadConfig(t *testing.T) {
 func TestConfigWords(t *testing.T) {
 	for _, c := range []struct{ yaml, says string }{
 		{"version: 1\nname: upkeep.example.com\nagent: [a.example.com]\n",
-			"line 3: unknown key agent; the keys here are version, name, listen, tls, agents, people"},
-		{"version: 1\nname: upkeep.example.com\ntls:\n  certs: /x\n", "line 4: unknown key certs; the keys in tls are cert, key, ca, crl"},
-		{"version: 1\nname: upkeep.example.com\nagents: a.example.com\n", "line 3: a single value, where a list is wanted"},
+			"line 3: unknown key agent; the keys here are version, name, listen, people"},
+		{"version: 1\nname: upkeep.example.com\npeople:\n  tls:\n    certs: /x\n", "line 5: unknown key certs; the keys in people.tls are cert, key"},
+		{strings.Replace(withSignIn, "viewer: [staff]", "viewer: staff", 1), `line 8: "staff", where a list is wanted`},
 		{"version: one\nname: upkeep.example.com\n", `line 1: "one", where a number is wanted`},
 		{"version: 1\nname: [upkeep.example.com]\n", "line 2: a list, where a single value is wanted"},
-		{"version: 1\nname: upkeep.example.com\ntls: /etc/upkeep/tls\n", "line 3: a single value, where the keys cert, key, ca, crl are wanted"},
 		{withSignIn + "    secret: x\n", "line 9: unknown key secret; the keys in people.sign_in are issuer, client_id, client_secret_file, url, groups_claim, roles, second_factor"},
 		{strings.Replace(withSignIn, "roles: {viewer: [staff]}", "roles: {viewers: [staff]}", 1),
 			"line 8: unknown key viewers; the keys in people.sign_in.roles are viewer, operator, admin"},
@@ -178,16 +164,16 @@ func TestAnotherFileIsNotRepeated(t *testing.T) {
 	for name, file := range map[string]string{
 		"a private key":                       "-----BEGIN PRIVATE KEY-----\nMIGHSECRETAEAAAAA\nSECRET==\n-----END PRIVATE KEY-----\n",
 		"a token":                             "SECRET-3f9a\n",
-		"such a key on one line":              "version: 1\nname: upkeep01.infra.example.com\nagents: [app01.infra.example.com]\n" + "tls: {key: MIGHSECRETAEAAA==}\n",
-		"such a key, folded":                  "version: 1\nname: upkeep01.infra.example.com\nagents: [app01.infra.example.com]\n" + "tls:\n  key: -----BEGIN PRIVATE KEY-----\n    MIGHSECRET\n    -----END PRIVATE KEY-----\n",
-		"such a key, in quotes":               "version: 1\nname: upkeep01.infra.example.com\nagents: [app01.infra.example.com]\n" + "tls:\n  key: \"-----BEGIN PRIVATE KEY-----\n    MIGHSECRET\n    -----END PRIVATE KEY-----\"\n",
-		"such a key, folded with >":           "version: 1\nname: upkeep01.infra.example.com\nagents: [app01.infra.example.com]\n" + "tls:\n  key: >-\n    -----BEGIN PRIVATE KEY-----\n    MIGHSECRET\n",
-		"a password that begins with *":       "version: 1\nname: upkeep01.infra.example.com\nagents: [app01.infra.example.com]\n" + "password: *SECRETpw\n",
+		"such a key on one line":              "version: 1\nname: upkeep01.infra.example.com\n" + "tls: {key: MIGHSECRETAEAAA==}\n",
+		"such a key, folded":                  "version: 1\nname: upkeep01.infra.example.com\n" + "tls:\n  key: -----BEGIN PRIVATE KEY-----\n    MIGHSECRET\n    -----END PRIVATE KEY-----\n",
+		"such a key, in quotes":               "version: 1\nname: upkeep01.infra.example.com\n" + "tls:\n  key: \"-----BEGIN PRIVATE KEY-----\n    MIGHSECRET\n    -----END PRIVATE KEY-----\"\n",
+		"such a key, folded with >":           "version: 1\nname: upkeep01.infra.example.com\n" + "tls:\n  key: >-\n    -----BEGIN PRIVATE KEY-----\n    MIGHSECRET\n",
+		"a password that begins with *":       "version: 1\nname: upkeep01.infra.example.com\n" + "password: *SECRETpw\n",
 		"and nothing else":                    "*SECRETpw\n",
-		"a password that begins with !":       "version: 1\nname: upkeep01.infra.example.com\nagents: [app01.infra.example.com]\n" + "listen: !SECRETpw x\n",
+		"a password that begins with !":       "version: 1\nname: upkeep01.infra.example.com\n" + "listen: !SECRETpw x\n",
 		"such a one at the top":               "!SECRETpw x\n",
 		"such a one on a number":              "version: !SECRETpw 1\n",
-		"another program's keys":              "version: 1\nname: upkeep01.infra.example.com\nagents: [app01.infra.example.com]\n" + "tls: postgres://app:SECRETpw@db/app\nconnection: postgres://app:SECRETpw@db/app\npeople: SECRETpw\n",
+		"another program's keys":              "version: 1\nname: upkeep01.infra.example.com\n" + "tls: postgres://app:SECRETpw@db/app\nconnection: postgres://app:SECRETpw@db/app\npeople: SECRETpw\n",
 		"a key with a line break in it":       "\"SECRET\\npw\": x\n",
 		"a number as a key":                   "4711471147114711: SECRET\n",
 		"a password in an address":            strings.ReplaceAll(withSignIn, "https://", "https://app:SECRETpw@"),
@@ -195,7 +181,7 @@ func TestAnotherFileIsNotRepeated(t *testing.T) {
 		"the same line twice":                 "root:$y$j9T$SECRET$abc:20000:0:99999:7:::\nroot:$y$j9T$SECRET$abc:20000:0:99999:7:::\n",
 		"keys and their values":               "ssh-ed25519 AAAASECRET: x\nPASSWORD: SECRET\n",
 		"a list":                              "- SECRET\n",
-		"a key where its file's path belongs": "version: 1\nname: upkeep01.infra.example.com\nagents: [app01.infra.example.com]\ntls:\n  key: |\n    -----BEGIN PRIVATE KEY-----\n    MIGHSECRET\n",
+		"a key where its file's path belongs": "version: 1\nname: upkeep01.infra.example.com\ntls:\n  key: |\n    -----BEGIN PRIVATE KEY-----\n    MIGHSECRET\n",
 	} {
 		if _, err := ParseConfig([]byte(file)); err == nil || strings.Contains(err.Error(), "SECRET") {
 			t.Errorf("%s: %v", name, err)

@@ -6,14 +6,12 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
 )
 
 // What an agent says of its own state (decision 47): the runs that blocked it, the reboot that its machine needs, its lease,
-// whether it has asked for the reboot, and when its certificates expire. The server keeps the last report of each agent
-// in memory, shows it while the agent is connected, and decides nothing by it: the agent sends it again after each
-// Welcome, so a server that restarts has it again at once.
+// and whether it has asked for the reboot. The server keeps the last report of each agent in memory, shows it while the agent is
+// connected, and decides nothing by it: the agent sends it again after each Welcome, so a server that restarts has it again at once.
 
 // BlockInfo is a run that blocked an agent, as the agent says.
 type BlockInfo struct {
@@ -40,20 +38,13 @@ type LeaseInfo struct {
 	Waits string `json:"waits,omitempty"`
 }
 
-// CertInfo is when one of an agent's certificates expires: Use is connection, lease or ca.
-type CertInfo struct {
-	Use   string `json:"use"`
-	Until int64  `json:"until"`
-}
-
 // agentStatus is an agent's last report, as the server checked it.
 type agentStatus struct {
 	blocked     []BlockInfo
 	moreBlocked int
 	reboot      *RebootInfo
 	lease       *LeaseInfo
-	rebooting   int64     // when it asked for the reboot, in Unix milliseconds, or 0; never after the server heard it
-	expires     *CertInfo // its certificate that expires first
+	rebooting   int64 // when it asked for the reboot, in Unix milliseconds, or 0; never after the server heard it
 	again       []again
 	noLease     string // why no run may have the lease now, or ""
 	refused     string // why the server couldn't use its last report, which it dropped
@@ -126,26 +117,10 @@ func checkStatus(st *upkeepv1.AgentStatus) (*agentStatus, error) {
 		return nil, bad("a reboot asked for before 1970")
 	}
 	out.rebooting = st.GetRebootingSinceMs()
-	seen := map[string]bool{}
-	for _, c := range st.GetCertificates() {
-		switch u := c.GetUse(); {
-		case u != "connection" && u != "lease" && u != "ca":
-			return nil, bad("a certificate for a use that this server doesn't know (it knows connection, lease and ca): an agent " +
-				"newer than the server says that; upgrade the server")
-		case seen[u]:
-			return nil, bad("its %s certificate twice", u)
-		case c.GetUntilMs() == 0 || notime(c.GetUntilMs()):
-			return nil, bad("its %s certificate without an end", u)
-		}
-		seen[c.GetUse()] = true
-		if out.expires == nil || c.GetUntilMs() < out.expires.Until {
-			out.expires = &CertInfo{Use: c.GetUse(), Until: c.GetUntilMs()}
-		}
-	}
 	if n := len(st.GetAgain()); n > maxJobs {
 		return nil, bad("%d jobs that may start again, more than the %d that a config has", n, maxJobs)
 	}
-	seen = map[string]bool{}
+	seen := map[string]bool{}
 	for _, a := range st.GetAgain() {
 		switch {
 		case !jobName.MatchString(a.GetJob()) || seen[a.GetJob()]:
@@ -216,7 +191,7 @@ func (s *Server) statusFor(agent string) *agentStatus {
 }
 
 // status is an agent's one status, the first of these that is true (decision 47): lost or down; blocked; config differs, as
-// its group's members don't agree; running; certificate expires, within the time at which the agent warns of it; reboot
+// its group's members don't agree; running; reboot
 // pending; paused; state unknown; runs unknown; online. differs is the group whose members disagree, with the agent among
 // them, or "". Beside it is what the agent said of itself last: on this stream, or for one that isn't connected, on its
 // last, and when.
@@ -224,16 +199,16 @@ func (s *Server) status(info *AgentInfo, differs string) {
 	st := s.statusFor(info.Name)
 	if st != nil && st.refused == "" {
 		info.Blocked, info.MoreBlocked, info.Reboot, info.Lease = st.blocked, st.moreBlocked, st.reboot, st.lease
-		info.Certificate = st.expires
 		if c, _ := s.configOf(info.Name); c != nil && st.reboot != nil {
 			r := *st.reboot // the report is everybody's
 			r.Window = c.RebootWindow
 			info.Reboot = &r
 		}
-		if st.expires != nil && time.UnixMilli(st.expires.Until).Before(s.now().Add(agentconfig.WarnBefore)) {
-			info.Expires = st.expires
-		}
 	}
+	info.NoKey = s.list.Load().agents[info.Name].Key == nil
+	s.mu.Lock()
+	info.Refused = s.refusalOf(info.Name)
+	s.mu.Unlock()
 	held := s.heldOf(info.Name)
 	info.Paused, info.Quarantined = held.Paused, held.Quarantined
 	if held.Quarantined != nil {
@@ -267,8 +242,6 @@ func (s *Server) status(info *AgentInfo, differs string) {
 		info.Status, info.DiffersIn = "config differs", differs
 	case info.Running != nil:
 		info.Status = "running"
-	case info.Expires != nil:
-		info.Status = "certificate expires"
 	case info.Reboot != nil:
 		info.Status = "reboot pending"
 	case info.Paused != nil:

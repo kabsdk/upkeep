@@ -38,13 +38,12 @@ func sampleMetrics() *metrics {
 	return &metrics{now: func() time.Time { return at }, gauges: func() jobs.Gauges { return g },
 		connection: func() Connection { return Connection{Up: true, Since: at.Add(-5 * time.Minute)} },
 		lost:       func() int { return 3 },
-		fixed: fixed{agent: "web01.example.com", version: "0.8.0", group: "web", block: "0123456789ab", server: "upkeep.example.com",
-			expiry: map[string]time.Time{"connection": at.AddDate(1, 0, 0), "lease": at.AddDate(1, 0, 0), "ca": at.AddDate(10, 0, 0)}}}
+		fixed:      fixed{agent: "web01.example.com", version: "0.8.0", group: "web", block: "0123456789ab", server: "upkeep.example.com"}}
 }
 
 func TestMetricsText(t *testing.T) {
 	got := string(sampleMetrics().render())
-	want := `# HELP upkeep_agent_info The agent, its version, its server, and its group with the first 12 characters of the group block's hash.
+	want := `# HELP upkeep_agent_info The agent, its version, its server, and its group with the first 12 characters of the hash of the group block and its keys.
 # TYPE upkeep_agent_info gauge
 upkeep_agent_info{agent="web01.example.com",version="0.8.0",server="upkeep.example.com",group="web",block="0123456789ab"} 1
 # HELP upkeep_agent_written_timestamp_seconds When the agent wrote this file. It writes it every 30 seconds.
@@ -85,11 +84,6 @@ upkeep_connected_changed_timestamp_seconds{server="upkeep.example.com"} 17975877
 # HELP upkeep_connection_lost_total How many times the agent was cut off from the Upkeep server since it started.
 # TYPE upkeep_connection_lost_total counter
 upkeep_connection_lost_total{server="upkeep.example.com"} 3
-# HELP upkeep_certificate_expiry_timestamp_seconds When the certificate of this use, as the program has it now, expires.
-# TYPE upkeep_certificate_expiry_timestamp_seconds gauge
-upkeep_certificate_expiry_timestamp_seconds{use="ca"} 2113207200.5
-upkeep_certificate_expiry_timestamp_seconds{use="connection"} 1829124000.5
-upkeep_certificate_expiry_timestamp_seconds{use="lease"} 1829124000.5
 `
 	if got != want {
 		t.Errorf("got\n%s", got)
@@ -115,7 +109,7 @@ func TestMetricsOfAGoneBlock(t *testing.T) {
 	}
 }
 
-// A single that is idle, not connected and has no certificates yet says only what is so.
+// A single that is idle and not connected says only what is so.
 func TestMetricsOfAnIdleSingle(t *testing.T) {
 	m := &metrics{now: func() time.Time { return at }, gauges: func() jobs.Gauges { return jobs.Gauges{} },
 		connection: func() Connection { return Connection{Why: "no", Since: at} }, lost: func() int { return 0 },
@@ -129,7 +123,7 @@ func TestMetricsOfAnIdleSingle(t *testing.T) {
 			t.Errorf("no %q in\n%s", want, got)
 		}
 	}
-	for _, not := range []string{"blocked", "job_", "step", "lease", "certificate", "reboot"} {
+	for _, not := range []string{"blocked", "job_", "step", "lease", "reboot"} {
 		if strings.Contains(got, not) {
 			t.Errorf("%q in\n%s", not, got)
 		}

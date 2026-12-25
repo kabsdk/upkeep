@@ -68,10 +68,16 @@ func (s *Server) metrics() []byte {
 	b.Gauge("upkeep_server_info", "The Upkeep server and its version.",
 		promtext.Labels("server", s.cfg.Name, "version", version.Version)+" 1")
 	var agents []string
-	for _, a := range s.cfg.Agents {
+	for _, a := range s.list.Load().names {
 		agents = append(agents, promtext.Labels("server", s.cfg.Name, "agent", a)+" 1")
 	}
 	b.Gauge("upkeep_server_agent_info", "Each agent in the Upkeep server's list.", agents...)
+	usable := " 1"
+	if s.listProblem() != "" {
+		usable = " 0"
+	}
+	b.Gauge("upkeep_server_list_usable", "1 if the Upkeep server can use its list of machines. 0 while it goes on with the one that it had, or knows no agent.",
+		promtext.Labels("server", s.cfg.Name)+usable)
 	b.Gauge("upkeep_server_written_timestamp_seconds", "When the Upkeep server wrote this file. It writes it every 30 seconds.",
 		promtext.Labels("server", s.cfg.Name)+" "+promtext.Seconds(s.now()))
 	var blocked []string
@@ -81,12 +87,12 @@ func (s *Server) metrics() []byte {
 	}
 	b.Gauge("upkeep_schedule_blocked_since_timestamp_seconds", "Since when a failure on the agent has blocked the schedule, "+
 		"until its job succeeds there. After that it is 0 for an hour.", s.metricsGone.Add(blocked, s.now())...)
-	certs := []string{promtext.Labels("use", "server") + " " + promtext.Seconds(s.cert.Leaf.NotAfter)}
+	var until []string
 	s.mu.Lock()
 	if s.people != nil {
-		certs = append(certs, promtext.Labels("use", "people")+" "+promtext.Seconds(s.people.cert.Leaf.NotAfter))
+		until = append(until, promtext.Labels("server", s.cfg.Name)+" "+promtext.Seconds(s.people.cert.Leaf.NotAfter))
 	}
 	s.mu.Unlock()
-	b.Gauge(promtext.CertificateExpiry, promtext.CertificateExpiryHelp, certs...)
+	b.Gauge("upkeep_server_people_certificate_expiry_timestamp_seconds", "When the certificate expires that people.tls names.", until...)
 	return b.Bytes()
 }

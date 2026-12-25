@@ -236,7 +236,7 @@ func (w known) check(in []Schedule) ([]Schedule, []string) {
 					return fmt.Sprintf("targets has group %s, and %s", g, why)
 				}
 			} else if !w.listed(t) {
-				return fmt.Sprintf("targets has %s, which isn't in the Upkeep server's list of agents; a group is group:NAME", short(t))
+				return fmt.Sprintf("targets has %s, which isn't in the Upkeep server's list of machines; a group is group:NAME", short(t))
 			}
 			return ""
 		})

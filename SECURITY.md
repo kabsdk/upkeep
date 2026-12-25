@@ -21,8 +21,10 @@ Anything that lets someone:
 - change anything from the page without the OIDC provider having said that there was a second factor, or with another role than
   the provider's groups give;
 - get the lease for two members of a group at once, or end another machine's lease;
-- get from `upkeep-connect` to root, or make it hand the agent anything but what the server may say;
-- connect as an agent or as the server without the matching certificate, or as a person without signing in;
+- get from `upkeep-connect` to root, make it hand the agent anything but what the server may say, or get root's process to sign anything for it
+  but the handshake of a connection to the server;
+- connect as an agent or as the server without the key that the other side's list of machines has for that name, or as a person without signing in;
+- stay connected once they are put out: after the line is gone from the server's list or, for the last agent, has `none` in place of the hash, or in a quarantine;
 - read a key, token or password from logs, output, metrics or the UI;
 - make the agent trust a command file that isn't root-owned and writable only by root.
 

@@ -3,13 +3,15 @@
 // stream to the Upkeep server, passes lease messages both ways, and tells the agent whether it is connected, and if
 // not, why.
 //
-// It checks the server's certificate, which the agent can't, as it never sees the connection. It doesn't check the
-// lease messages: they are sealed, and the agent checks each one it gets (decision 38).
+// It checks the server's key, which the agent can't, as it never sees the connection. This machine's key it doesn't have: the
+// agent signs its part of each handshake. It doesn't check the lease messages: they are sealed, and the agent checks each
+// one it gets (decision 38).
 package connect
 
 import (
-	"cmp"
+	"bytes"
 	"context"
+	"crypto/mldsa"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
@@ -19,6 +21,8 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"net"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,8 +38,8 @@ import (
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
-	"github.com/kabsdk/upkeep/internal/identity"
 	"github.com/kabsdk/upkeep/internal/journal"
+	"github.com/kabsdk/upkeep/internal/keys"
 	"github.com/kabsdk/upkeep/internal/link"
 	"github.com/kabsdk/upkeep/internal/sealed"
 	"github.com/kabsdk/upkeep/internal/version"
@@ -44,13 +48,14 @@ import (
 const (
 	maxMessage    = 256 << 10        // the longest message that is read from the server, as the server reads the agents'
 	welcomeWithin = 30 * time.Second // after the Hello
-	lookEvery     = 30 * time.Second // at the server's certificate, while connected, as the server does at the agents'
 	queue         = 64               // lease messages from the agent that wait for the stream; more are dropped
 	writeWithin   = 10 * time.Second // for the agent to read what upkeep-connect tells it
 	// A stream that lasted this long was a good one: after it, upkeep-connect tries again at once.
 	lasted   = time.Minute
 	oddLines = 10 // lines a minute about messages of the server's that the agent doesn't take; the rest are counted
 )
+
+var signWithin = 10 * time.Second // for the agent to sign a handshake
 
 // Problem says what is wrong with settings, or "" if nothing is. It names the key of the agent's config that each comes
 // from: the agent's check-config refuses all of these, so one here is a bug, or an agent of another version.
@@ -66,6 +71,10 @@ func Problem(s *link.Settings) string {
 		return "upkeep_server.name: " + agentconfig.NameProblem(s.Server)
 	case s.BootID == "":
 		return "no boot ID"
+	case len(s.Certificate) == 0:
+		return "this machine has no key that can be used"
+	case len(s.ServerKeys) == 0:
+		return "no key of the Upkeep server"
 	case s.Keepalive < agentconfig.MinKeepalive || s.Keepalive > agentconfig.MaxWait:
 		return outside("connection.keepalive", s.Keepalive, agentconfig.MinKeepalive)
 	case s.ReconnectMin < agentconfig.MinReconnect || s.ReconnectMin > agentconfig.MaxWait:
@@ -86,8 +95,6 @@ func Problem(s *link.Settings) string {
 type client struct {
 	agent net.Conn
 	log   *slog.Logger
-	now   func() time.Time // for the certificates
-	look  time.Duration    // how often the server's is looked at again, or 0 for lookEvery
 	end   context.CancelCauseFunc
 
 	wmu  sync.Mutex
@@ -96,6 +103,7 @@ type client struct {
 	toServer chan *upkeepv1.AgentMsg // the runs' messages
 	answers  chan *upkeepv1.AgentMsg // the agent's answers, apart, so that a run's messages never crowd them out
 	lastSeq  atomic.Uint64           // the last job request the agent answered, for the Hello
+	signed   chan *link.Signed
 
 	smu      sync.Mutex
 	status   *upkeepv1.AgentStatus // the agent's last report, for after each Welcome (decision 47)
@@ -115,10 +123,9 @@ func (c *client) dropped(why string, args ...any) {
 	c.log.Warn(why, args...)
 }
 
-// Run serves the agent on its socket until the agent ends the connection, or ctx ends. It says why it ended. now is the
-// clock by which certificates are checked: time.Now, but for a test.
-func Run(ctx context.Context, agent net.Conn, log *slog.Logger, now func() time.Time) error {
-	return (&client{agent: agent, log: log, now: now}).run(ctx)
+// Run serves the agent on its socket until the agent ends the connection, or ctx ends. It says why it ended.
+func Run(ctx context.Context, agent net.Conn, log *slog.Logger) error {
+	return (&client{agent: agent, log: log}).run(ctx)
 }
 
 func (c *client) run(ctx context.Context) error {
@@ -128,7 +135,7 @@ func (c *client) run(ctx context.Context) error {
 		<-ctx.Done()
 		c.agent.Close() // which ends a read
 	}()
-	r := link.NewReader(c.agent, link.ToConnect, link.KindSettings|link.KindLease|link.KindAnswer|link.KindRuns|link.KindStatus)
+	r := link.NewReader(c.agent, link.ToConnect, link.KindSettings|link.KindLease|link.KindAnswer|link.KindRuns|link.KindStatus|link.KindSigned)
 	m, err := r.Read()
 	if errors.Is(err, io.EOF) {
 		return errors.New("the agent ended the connection before it sent the settings. It takes only user " + link.User +
@@ -142,7 +149,7 @@ func (c *client) run(ctx context.Context) error {
 	}
 	settings, leases := make(chan *link.Settings, 1), make(chan *link.Lease, queue)
 	c.toServer, c.answers = make(chan *upkeepv1.AgentMsg, queue), make(chan *upkeepv1.AgentMsg, queue)
-	c.statuses = make(chan struct{}, 1)
+	c.statuses, c.signed = make(chan struct{}, 1), make(chan *link.Signed, 1)
 	c.lastSeq.Store(m.Settings.LastSeq)
 	go c.read(r, settings, leases)
 
@@ -160,7 +167,7 @@ func (c *client) run(ctx context.Context) error {
 		if up && time.Since(since) >= lasted {
 			attempt = 0
 		}
-		c.tell(link.State{Why: err.Error()})
+		c.tell(link.State{Why: err.Error(), Refused: errors.As(err, new(refused))})
 		// With settings that can't be used, only new ones help.
 		t := time.NewTimer(time.Duration(1<<63 - 1))
 		if Problem(cur) == "" {
@@ -173,7 +180,7 @@ func (c *client) run(ctx context.Context) error {
 			case <-t.C:
 				break waiting
 			case s := <-settings:
-				if *s != *cur {
+				if !same(s, cur) {
 					t.Stop()
 					cur, attempt = s, 0
 					break waiting
@@ -223,6 +230,12 @@ func (c *client) read(r *link.Reader, settings chan *link.Settings, leases chan 
 			case c.statuses <- struct{}{}:
 			default:
 			}
+		case m.Signed != nil:
+			select {
+			case <-c.signed: // for a handshake that is over
+			default:
+			}
+			c.signed <- m.Signed
 		case m.Answer != nil:
 			c.lastSeq.Store(m.Answer.Last)
 			select {
@@ -290,11 +303,11 @@ func (c *client) session(ctx context.Context, s *link.Settings, settings chan *l
 	if p := Problem(s); p != "" {
 		return false, nil, errors.New("the agent's settings: " + p)
 	}
-	// What went wrong in the dial or the check of the server's certificate, which gRPC says less plainly.
+	// What went wrong in the dial or the handshake, which gRPC says less plainly.
 	var noted struct {
 		sync.Mutex
-		err      error
-		verified bool // the server's certificate
+		err    error
+		signed bool // the server has the right key, and the agent signed for this machine's
 	}
 	note := func(err error) error {
 		noted.Lock()
@@ -302,7 +315,7 @@ func (c *client) session(ctx context.Context, s *link.Settings, settings chan *l
 		if err != nil {
 			noted.err = err
 		} else {
-			noted.verified = true
+			noted.signed = true
 		}
 		return err
 	}
@@ -310,20 +323,19 @@ func (c *client) session(ctx context.Context, s *link.Settings, settings chan *l
 		noted.Lock()
 		defer noted.Unlock()
 		switch {
+		case status.Code(err) == codes.Unauthenticated:
+			return refused{said(s, err)}
 		case up:
-		case errors.As(noted.err, new(serverCert)):
-			return fmt.Errorf("the certificate of the Upkeep server at %s: %w", s.Address, noted.err)
 		case noted.err != nil:
 			return fmt.Errorf("the Upkeep server at %s: %w", s.Address, noted.err)
-		case noted.verified && status.Code(err) == codes.Unavailable:
-			// In TLS 1.3 the server checks the agent's certificate after the agent thinks they are done, and it says
-			// no as it closes the connection, which the agent may see in one of several ways.
-			return fmt.Errorf("the Upkeep server at %s closed the connection before it took the stream; it may refuse this agent's certificate, which its log says (%s)",
-				s.Address, short(status.Convert(err).Message(), maxSaid))
+		case noted.signed && status.Code(err) == codes.Unavailable:
+			// In TLS 1.3 the server looks at the agent's key after the agent thinks they are done, and it says no as it closes the
+			// connection, which gRPC tells in one of several ways, some with a port that is another one each time.
+			return refused{fmt.Errorf("the Upkeep server at %s closed the connection when it saw this machine's key: its list doesn't have it, or its log says why", s.Address)}
 		}
 		return said(s, err)
 	}
-	creds, stillGood, err := c.credentials(s, note)
+	creds, err := c.credentials(s, note)
 	if err != nil {
 		return false, nil, err
 	}
@@ -398,8 +410,6 @@ func (c *client) session(ctx context.Context, s *link.Settings, settings chan *l
 	}
 	welcome := time.NewTimer(welcomeWithin)
 	defer welcome.Stop()
-	look := time.NewTicker(cmp.Or(c.look, lookEvery))
-	defer look.Stop()
 	for up, takes := false, false; ; {
 		select {
 		case m := <-in:
@@ -457,7 +467,7 @@ func (c *client) session(ctx context.Context, s *link.Settings, settings chan *l
 			if !up {
 				continue // nobody would get it yet
 			}
-			m := &upkeepv1.LeaseMsg{To: l.To, Body: l.Body, Cert: l.Cert, Sig: l.Sig}
+			m := &upkeepv1.LeaseMsg{To: l.To, Body: l.Body, Key: l.Key, Sig: l.Sig}
 			if err := stream.Send(&upkeepv1.AgentMsg{Msg: &upkeepv1.AgentMsg_Lease{Lease: m}}); err != nil {
 				for { // Recv says why
 					select {
@@ -473,12 +483,8 @@ func (c *client) session(ctx context.Context, s *link.Settings, settings chan *l
 			if !up {
 				return false, nil, fmt.Errorf("the Upkeep server at %s didn't say welcome within %s", s.Address, welcomeWithin)
 			}
-		case <-look.C:
-			if err := stillGood(); err != nil {
-				return up, nil, fmt.Errorf("the certificate of the Upkeep server at %s: %w", s.Address, err)
-			}
 		case n := <-settings:
-			if *n != *s {
+			if !same(n, s) {
 				return up, n, nil
 			}
 		case <-ctx.Done():
@@ -490,7 +496,7 @@ func (c *client) session(ctx context.Context, s *link.Settings, settings chan *l
 // fromServer is the lease message from the server that the agent gets, or nil if it isn't for this agent, or too long.
 // The agent checks it again, and its seal, as the server may have been anyone's.
 func fromServer(name string, l *upkeepv1.LeaseMsg) *link.Lease {
-	m := &link.Lease{To: l.To, Message: sealed.Message{Body: l.Body, Cert: l.Cert, Sig: l.Sig}}
+	m := &link.Lease{To: l.To, Message: sealed.Message{Body: l.Body, Key: l.Key, Sig: l.Sig}}
 	if l.To != name || m.TooLong() {
 		return nil
 	}
@@ -535,68 +541,74 @@ func short(s string, max int) string {
 	return strings.ToValidUTF8(s[:max-3], "") + "..."
 }
 
-// credentials are this agent's certificate, and the check of the server's. stillGood checks that one again, as it may
-// expire while the agent is connected.
-func (c *client) credentials(s *link.Settings, note func(error) error) (creds credentials.TransportCredentials, stillGood func() error, err error) {
-	ca, err := identity.ReadCA([]byte(s.CA))
+// refused says that the server doesn't take this machine's key.
+type refused struct{ error }
+
+func (e refused) Unwrap() error { return e.error }
+
+// same says whether two settings are the same.
+func same(a, b *link.Settings) bool { return reflect.DeepEqual(a, b) }
+
+// credentials show this machine's key, which the agent has, and take the server by its own. note hears how that went.
+func (c *client) credentials(s *link.Settings, note func(error) error) (credentials.TransportCredentials, error) {
+	mine, err := x509.ParseCertificate(s.Certificate)
 	if err != nil {
-		return nil, nil, fmt.Errorf("the CA's certificates: %w", err)
+		return nil, fmt.Errorf("the certificate around this machine's key: %w", err)
 	}
-	if err := ca.ReadCRL([]byte(s.CRL)); err != nil {
-		return nil, nil, fmt.Errorf("the CRL: %w", err)
+	public, ok := mine.PublicKey.(*mldsa.PublicKey)
+	if !ok {
+		return nil, errors.New("the certificate around this machine's key has a key of another kind")
 	}
-	cert, err := identity.ReadCertificate([]byte(s.Cert))
-	if err != nil {
-		return nil, nil, fmt.Errorf("this agent's certificate for the connection: %w", err)
-	}
-	key, err := identity.Key([]byte(s.Key))
-	if err != nil {
-		return nil, nil, fmt.Errorf("this agent's key for the connection: %w", err)
-	}
-	if !key.PublicKey.Equal(cert.PublicKey) {
-		return nil, nil, errors.New("this agent's certificate for the connection is for another key than its key")
-	}
-	if err := ca.Check(cert, s.Name, identity.Connection, c.now()); err != nil {
-		return nil, nil, fmt.Errorf("this agent's certificate for the connection: %w", err)
-	}
-	good := func(server *x509.Certificate) error {
-		err := ca.Check(server, s.Server, identity.Server, c.now())
-		if err == nil {
-			err = ca.SaysWhatItRevoked(server)
-		}
-		if err != nil {
-			err = serverCert{err}
-		}
-		return err
-	}
-	var server atomic.Pointer[x509.Certificate] // of this connection
-	stillGood = func() error {
-		if cert := server.Load(); cert != nil {
-			return good(cert)
-		}
-		return nil
-	}
+	// Only once the server has shown that it has its key, which Go checks before it asks for this. So whoever takes this machine's connection
+	// without it gets no signature.
+	key := keys.Elsewhere{Key: public, Sign: func(hash []byte) ([]byte, error) {
+		sig, err := c.sign(hash)
+		return sig, note(err)
+	}}
 	return credentials.NewTLS(&tls.Config{
 		MinVersion:   tls.VersionTLS13,
-		Certificates: []tls.Certificate{{Certificate: [][]byte{cert.Raw}, PrivateKey: key, Leaf: cert}},
+		Certificates: []tls.Certificate{{Certificate: [][]byte{s.Certificate}, PrivateKey: key.Signer(), Leaf: mine}},
 		ServerName:   s.Server,
-		// Go's own check is off, and VerifyConnection makes Upkeep's, as the server does with the agent's: Go's would
-		// take a certificate for any use, and say less plainly what is wrong with it.
+		// Which certificate it is says nothing, as each machine makes its own: its key counts.
 		InsecureSkipVerify: true,
 		VerifyConnection: func(cs tls.ConnectionState) error {
-			if len(cs.PeerCertificates) == 0 {
-				return note(errors.New("the server has no certificate"))
+			name, key, err := keys.Shown(cs)
+			switch {
+			case err != nil:
+				return note(fmt.Errorf("it isn't one, or an older one: %w", err))
+			case name != s.Server || !slices.Contains(s.ServerKeys, key):
+				return note(fmt.Errorf("it says that it is %s, with the key %s, and this machine's list doesn't have that. On that machine, sudo upkeep-server key prints the right line",
+					name, key.Short()))
 			}
-			server.Store(cs.PeerCertificates[0])
-			return note(good(cs.PeerCertificates[0]))
+			return nil
 		},
-	}), stillGood, nil
+	}), nil
 }
 
-// serverCert is what is wrong with the Upkeep server's certificate.
-type serverCert struct{ error }
-
-func (e serverCert) Unwrap() error { return e.error }
+// sign has the agent sign this machine's part of a handshake.
+func (c *client) sign(hash []byte) ([]byte, error) {
+	select {
+	case <-c.signed: // for a handshake that is over
+	default:
+	}
+	c.write(link.Msg{Sign: &link.Sign{Hash: hash}})
+	late := time.NewTimer(signWithin)
+	defer late.Stop()
+	for {
+		select {
+		case s := <-c.signed:
+			switch {
+			case !bytes.Equal(s.Hash, hash): // for another one
+				continue
+			case s.Why != "":
+				return nil, errors.New("the agent doesn't sign for it: " + s.Why)
+			}
+			return s.Sig, nil
+		case <-late.C:
+			return nil, fmt.Errorf("the agent didn't sign for it within %s", signWithin)
+		}
+	}
+}
 
 // toAgent is what the agent gets of a message from the server that isn't a lease message, or false if it is none that the
 // agent takes.
@@ -660,9 +672,6 @@ func statusOf(s *link.Status) *upkeepv1.AgentStatus {
 	if l := s.Lease; l != nil {
 		out.Lease = &upkeepv1.LeaseState{Run: l.Run, Held: l.Held, SinceMs: l.Since, Waits: l.Waits}
 	}
-	for _, c := range s.Certificates {
-		out.Certificates = append(out.Certificates, &upkeepv1.CertExpiry{Use: c.Use, UntilMs: c.Until})
-	}
 	for _, a := range s.Again {
 		out.Again = append(out.Again, &upkeepv1.StartsAgain{Job: a.Job, FromMs: a.From, Run: a.Run})
 	}
@@ -675,7 +684,7 @@ func config(c *link.AgentConfig) *upkeepv1.AgentConfig {
 		return nil
 	}
 	out := &upkeepv1.AgentConfig{Group: c.Group, Members: c.Members, BootTimeoutMs: c.BootTimeout.Milliseconds(), TimeZone: c.TimeZone,
-		TooMany: c.TooMany, File: c.File, PeerCheck: c.PeerCheck, SharedCheck: c.SharedCheck, RebootWindow: c.RebootWindow, FileSha256: hash(c.FileHash)}
+		TooMany: c.TooMany, File: c.File, PeerCheck: c.PeerCheck, SharedCheck: c.SharedCheck, MemberKeys: c.MemberKeys, RebootWindow: c.RebootWindow, FileSha256: hash(c.FileHash)}
 	for _, j := range c.Jobs {
 		job := &upkeepv1.JobInfo{Name: j.Name, Remote: j.Remote, Lease: j.Lease, Reboot: j.Reboot, RemoteWindow: j.RemoteWindow,
 			RemoteMinIntervalMs: j.RemoteMinInterval.Milliseconds()}

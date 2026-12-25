@@ -3,7 +3,6 @@ package agent
 import (
 	"cmp"
 	"context"
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -23,17 +22,19 @@ import (
 	"unicode"
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
-	"github.com/kabsdk/upkeep/internal/identity"
 	"github.com/kabsdk/upkeep/internal/journal"
+	"github.com/kabsdk/upkeep/internal/keys"
 	"github.com/kabsdk/upkeep/internal/lease"
 	"github.com/kabsdk/upkeep/internal/link"
 	"github.com/kabsdk/upkeep/internal/local"
 	"github.com/kabsdk/upkeep/internal/sealed"
+	"github.com/kabsdk/upkeep/internal/setup"
 )
 
 // The agent's end of the socket for upkeep-connect (decisions 32 and 40). The root process speaks only internal/link
-// there: it gives upkeep-connect its settings, and they pass sealed lease messages to each other. The agent seals each
-// one that it sends, and opens each one that it gets. Only then is it the group's.
+// there: it gives upkeep-connect its settings, signs its handshakes with the Upkeep server, and they pass sealed lease
+// messages to each other. The agent seals each one that it sends, and opens each one that it gets. Only then is it the
+// group's. The machine's key never goes over this socket.
 
 const (
 	wireQueue = 64               // lease messages that wait for upkeep-connect; more are dropped, as any may be lost
@@ -45,7 +46,8 @@ const (
 	wirePerSecond = 20
 	wireBurst     = 100
 	// Job requests, and aborts, that the Upkeep server may pass on at once, and then each minute. Each is a line in the job log, which
-	// says who asked, so the rest are dropped before they are one. An honest server asks again after 10 seconds.
+	// says who asked, so the rest are dropped before they are one. An honest server asks again after 10 seconds. And as many handshakes
+	// that the agent signs.
 	askedBurst     = 60
 	askedPerMinute = 20
 	wireRefusals   = 10 // callers that are refused and logged each minute; the rest are counted
@@ -64,6 +66,10 @@ type Connection struct {
 	Up    bool      `json:"up"`
 	Why   string    `json:"why,omitempty"` // why not
 	Since time.Time `json:"since"`
+	// Once the server has refused this machine's key: the command that has it let the machine in, and at the latest after how long the
+	// agent tries again.
+	Add   string `json:"add,omitempty"`
+	Again string `json:"again,omitempty"`
 }
 
 // account is upkeep-connect's user and group, as the agent found them.
@@ -76,18 +82,13 @@ type account struct {
 type wire struct {
 	log      *slog.Logger
 	me       string
-	now      func() time.Time // for the certificates
-	lookup   func() account   // upkeep-connect's user and group, as they are now
-	settings link.Settings    // what upkeep-connect gets
-	signer   *lease.Signer
-	ca       *identity.CA
-	mine     *x509.Certificate // this machine's for lease messages, which is checked again each time it is used
-	file     string            // where that is
-	// Why there is no wire at all, whatever upkeep-connect does and whatever the time: the agent can't seal or open
-	// lease messages. Else empty.
-	cant string
-	// Why upkeep-connect gets no certificate and key for the connection, or "".
-	noKey string
+	now      func() time.Time
+	lookup   func() account // upkeep-connect's user and group, as they are now
+	settings link.Settings  // what upkeep-connect gets
+	key      *keys.Key      // nil if there is none that can be used
+	// Why the agent can't connect, whatever upkeep-connect does, and why it can't ask every member for the lease; or empty. Both are so
+	// until the agent starts again.
+	noServer, noLease string
 
 	// mu guards what follows. The engine asks Down with its own lock held, so nobody calls the engine, or what may wait for it,
 	// with mu held: each would wait for the other for ever.
@@ -95,8 +96,9 @@ type wire struct {
 	account   account // as it was when the agent made the socket
 	conn      *peer   // the upkeep-connect that is connected, or nil
 	state     Connection
-	lost      int                 // how many times the connection was lost since the agent started
-	receive   func(lease.Message) // the group's member
+	lost      int                                       // how many times the connection was lost since the agent started
+	open      func(lease.Sealed) (lease.Message, error) // the group's member, as the next two
+	receive   func(lease.Message)
 	connected func()
 	// What the Upkeep server asks of the agent, and the outbox of the runs' messages for it. nil until the agent is ready.
 	requests chan *link.Request
@@ -109,6 +111,7 @@ type wire struct {
 	leases   allowance             // of what comes in
 	asked    allowance
 	aborted  allowance
+	signs    allowance   // handshakes that the agent signs
 	refused  journal.Few // callers on the socket
 	changes  journal.Few // lines about upkeep-connect's connection, and its stream
 }
@@ -151,56 +154,40 @@ type peer struct {
 	bulk chan link.Msg // the runs' messages, which the outbox sends again if they are lost
 }
 
-// newWire makes the agent's end of the wire from what the config check read.
-func newWire(cfg *agentconfig.Config, id agentconfig.Identity, bootID string, log *slog.Logger, now func() time.Time) *wire {
-	w := &wire{log: log, me: cfg.AgentName, now: now, ca: id.CA, lookup: lookupAccount,
-		leases: newAllowance(wireBurst, wirePerSecond), asked: newAllowance(askedBurst, askedPerMinute/60.), aborted: newAllowance(askedBurst, askedPerMinute/60.),
+// newWire makes the agent's end of the wire. id is who this machine is, and whom it believes.
+func newWire(cfg *agentconfig.Config, id setup.Identity, bootID string, log *slog.Logger, now func() time.Time) *wire {
+	few := newAllowance(askedBurst, askedPerMinute/60.)
+	w := &wire{log: log, me: cfg.AgentName, now: now, key: id.Key, lookup: lookupAccount, noServer: id.NoServer(cfg.UpkeepServer.Name),
+		leases: newAllowance(wireBurst, wirePerSecond), asked: few, aborted: few, signs: few,
 		state: Connection{Why: "upkeep-connect hasn't connected to the agent", Since: now()},
 		settings: link.Settings{Name: cfg.AgentName, BootID: bootID, Server: cfg.UpkeepServer.Name, Address: cfg.UpkeepServer.Address,
-			CA: string(id.CAFile), CRL: string(id.CRLFile), Keepalive: cfg.Connection.Keepalive.Duration,
+			ServerKeys: id.Servers(cfg.UpkeepServer.Name), Keepalive: cfg.Connection.Keepalive.Duration,
 			ReconnectMin: cfg.Connection.ReconnectMin.Duration, ReconnectMax: cfg.Connection.ReconnectMax.Duration, Config: summary(cfg)}}
-	if w.noKey = keyProblem(id); w.noKey == "" {
-		w.settings.Cert, w.settings.Key = string(id.Connection.CertData), string(id.Connection.KeyData)
+	if cfg.Group != nil {
+		w.noLease = strings.Join(id.NoMembers(others(cfg)), ". ")
 	}
-	l := id.Lease
-	var err error
-	switch {
-	case id.CA == nil:
-		w.cant = fmt.Sprintf("this machine has no CA that it can use in %s: %v", cfg.TLS.CA, id.CAWhy)
-	case id.CRLWhy != nil:
-		w.cant = fmt.Sprintf("this machine has no CRL that it can use in %s: %v", cfg.TLS.CRL, id.CRLWhy)
-	case l.Cert == nil || l.Key == nil || l.Why != nil && !onlyNow(l.Why):
-		w.cant = fmt.Sprintf("this machine's certificate for lease messages, %s, can't be used: %v", l.File, l.Why)
-	default: // what the time and the CRL say of it is looked at each time: the clock may have been wrong at the start
-		if w.signer, err = lease.NewSigner(cfg.AgentName, l.Cert, l.Key); err != nil {
-			w.cant = fmt.Sprintf("this machine's certificate for lease messages, %s: %v", l.File, err)
+	why := id.KeyWhy
+	if why == nil {
+		cert, err := id.Key.Certificate()
+		if why = err; err == nil {
+			w.settings.Certificate = cert.Certificate[0]
 		}
-		w.mine, w.file = l.Cert, l.File
+	}
+	if why != nil {
+		w.key, w.noServer = nil, why.Error()
+		if cfg.Group != nil {
+			w.noLease = why.Error()
+		}
 	}
 	return w
 }
 
-// onlyNow says whether a certificate's problem is one of the moment: the time, or the CRL.
-func onlyNow(err error) bool {
-	return errors.As(err, new(*identity.TimeError)) || errors.As(err, new(*identity.RevokedError))
-}
-
-// keyProblem says why upkeep-connect mustn't get this machine's key for the connection, or "" if it may. It never gets
-// the key for lease messages, whatever is in the files (decision 32).
-func keyProblem(id agentconfig.Identity) string {
-	c, l := id.Connection, id.Lease
-	switch {
-	case c.Cert == nil || c.Key == nil:
-		return fmt.Sprintf("this machine's certificate or key for the connection, %s or %s, can't be used: %v", c.File, c.KeyFile, c.Why)
-	case !c.Key.PublicKey.Equal(c.Cert.PublicKey):
-		return fmt.Sprintf("this machine's certificate for the connection, %s, is for another key than the one in %s", c.File, c.KeyFile)
-	case !identity.Connection.Is(c.Cert):
-		return fmt.Sprintf("%s isn't a certificate for the connection alone, so upkeep-connect doesn't get its key", c.File)
-	case l.Key != nil && c.Key.Equal(l.Key), l.Cert != nil && c.Key.PublicKey.Equal(l.Cert.PublicKey):
-		return fmt.Sprintf("the key in %s is the one for lease messages, which upkeep-connect never gets. Each use needs a key "+
-			"of its own", c.KeyFile)
+// others are the other members of the agent's group.
+func others(cfg *agentconfig.Config) []string {
+	if cfg.Group == nil {
+		return nil
 	}
-	return ""
+	return slices.DeleteFunc(slices.Clone(cfg.Group.Members), func(m string) bool { return m == cfg.AgentName })
 }
 
 // lookupAccount finds upkeep-connect's user and group.
@@ -234,33 +221,19 @@ func accountOf(lookupUser func(string) (*user.User, error), lookupGroup func(str
 func (w *wire) to(m *lease.Member) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.receive, w.connected = m.Receive, m.Connected
+	w.open, w.receive, w.connected = m.Open, m.Receive, m.Connected
 }
 
-// mineNow says why this machine's certificate for lease messages can't be used now, or "" if it can.
-func (w *wire) mineNow() string {
-	if w.cant != "" {
-		return w.cant
-	}
-	err := w.ca.Check(w.mine, w.me, identity.LeaseMessages, w.now())
-	if err == nil {
-		err = w.ca.SaysWhatItRevoked(w.mine)
-	}
-	if err != nil {
-		return fmt.Sprintf("this machine's certificate for lease messages, %s, can't be used: %v", w.file, err)
-	}
-	return ""
-}
-
-// Send seals a message and passes it to upkeep-connect, if it is connected to the Upkeep server. It never waits.
+// Send seals a message and passes it to upkeep-connect, if it is connected to the Upkeep server. It never waits. A member whose key this
+// machine doesn't know gets none, which Down says.
 func (w *wire) Send(m lease.Message) {
 	w.mu.Lock()
 	p, up := w.conn, w.state.Up
 	w.mu.Unlock()
-	if p == nil || !up || w.mineNow() != "" {
+	if p == nil || !up || w.key == nil || m.ToKey == (keys.Hash{}) {
 		return
 	}
-	s, err := w.signer.Seal(m)
+	s, err := lease.Seal(m, w.key)
 	if err != nil {
 		w.drop(toSend, fmt.Errorf("it can't be sealed: %w", err))
 		return
@@ -272,10 +245,10 @@ func (w *wire) Send(m lease.Message) {
 	}
 }
 
-// Down says why lease messages can't be sent now, or nothing if they can.
+// Down says why the members can't all be asked for the lease now, or nothing if they can.
 func (w *wire) Down() string {
-	if why := w.mineNow(); why != "" {
-		return why
+	if w.noLease != "" {
+		return w.noLease
 	}
 	if c := w.Connection(); !c.Up {
 		return NotConnected(c.Why)
@@ -290,8 +263,8 @@ func (w *wire) Connection() Connection {
 	switch {
 	case w.account.why != "":
 		return Connection{Why: w.account.why, Since: w.state.Since}
-	case w.noKey != "":
-		return Connection{Why: w.noKey, Since: w.state.Since}
+	case w.noServer != "":
+		return Connection{Why: w.noServer, Since: w.state.Since}
 	}
 	return w.state
 }
@@ -316,7 +289,8 @@ func (w *wire) changed() string {
 }
 
 // set changes the state, if p is still the one that is connected. It says whether it did.
-func (w *wire) set(p *peer, up bool, why string) bool {
+func (w *wire) set(p *peer, now Connection) bool {
+	up, why := now.Up, now.Why
 	w.mu.Lock()
 	if w.conn != p {
 		w.mu.Unlock()
@@ -324,10 +298,10 @@ func (w *wire) set(p *peer, up bool, why string) bool {
 	}
 	was := w.state
 	if up != was.Up || why != was.Why {
-		w.state = Connection{Up: up, Why: why, Since: w.now()}
-		if up == was.Up {
-			w.state.Since = was.Since
+		if now.Since = was.Since; up != was.Up {
+			now.Since = w.now()
 		}
+		w.state = now
 	}
 	if was.Up && !up {
 		w.lost++
@@ -540,7 +514,7 @@ func (w *wire) handle(conn net.Conn, pid int32) {
 	old := w.conn
 	w.conn = p
 	w.mu.Unlock()
-	w.set(p, false, notYet)
+	w.set(p, Connection{Why: notYet})
 	w.mu.Lock()
 	fresh := w.fresh
 	w.mu.Unlock()
@@ -584,7 +558,7 @@ func (w *wire) handle(conn net.Conn, pid int32) {
 			}
 		}
 	}()
-	r := link.NewReader(conn, link.ToAgent, link.KindLease|link.KindState|link.KindRequest|link.KindAbort|link.KindAck)
+	r := link.NewReader(conn, link.ToAgent, link.KindLease|link.KindState|link.KindRequest|link.KindAbort|link.KindAck|link.KindSign)
 	var err error
 	for {
 		var m link.Msg
@@ -593,9 +567,18 @@ func (w *wire) handle(conn net.Conn, pid int32) {
 		}
 		switch {
 		case m.State != nil && m.State.Up:
-			w.set(p, true, "")
+			w.set(p, Connection{Up: true})
 		case m.State != nil:
-			w.set(p, false, plain(m.State.Why))
+			c := Connection{Why: plain(m.State.Why)}
+			if m.State.Refused && w.key != nil {
+				c.Add, c.Again = "sudo upkeep-server add "+w.key.Line(), agentconfig.Duration{Duration: w.settings.ReconnectMax}.String()
+			}
+			w.set(p, c)
+		case m.Sign != nil:
+			select {
+			case p.out <- link.Msg{Signed: w.sign(m.Sign.Hash)}:
+			default: // upkeep-connect doesn't read, and tries another handshake later
+			}
 		case m.Lease != nil:
 			w.take(m.Lease)
 		case m.Request != nil:
@@ -624,7 +607,7 @@ func (w *wire) handle(conn net.Conn, pid int32) {
 	case why = <-wrote:
 	default:
 	}
-	if w.set(p, false, ended(err, why)) {
+	if w.set(p, Connection{Why: ended(err, why)}) {
 		w.mu.Lock()
 		if w.conn == p {
 			w.conn = nil
@@ -648,20 +631,43 @@ func ended(read, wrote error) string {
 		". Are upkeep-agent and upkeep-connect of the same version?"
 }
 
+// sign signs upkeep-connect's part of a handshake with the Upkeep server, only so often. What it signs can be nothing else: see
+// keys.Key.SignHandshake.
+func (w *wire) sign(hash []byte) *link.Signed {
+	w.mu.Lock()
+	ok := w.signs.take(w.now())
+	w.mu.Unlock()
+	s := &link.Signed{Hash: hash}
+	var err error
+	switch {
+	case !ok:
+		err = fmt.Errorf("it signs %d handshakes at once, and then %d a minute", askedBurst, askedPerMinute)
+	case w.key == nil:
+		err = errors.New("this machine has no key that can be used")
+	default:
+		s.Sig, err = w.key.SignHandshake(hash)
+	}
+	if err != nil {
+		s.Why = err.Error()
+	}
+	return s
+}
+
 // take opens a lease message from another member, and gives it to the group's member if it is good. Only so many are
 // opened each second.
 func (w *wire) take(l *link.Lease) {
-	if w.cant != "" {
-		return
-	}
 	w.mu.Lock()
+	open := w.open
 	ok := w.leases.take(w.now()) // the wire's, whichever connection of upkeep-connect passes the message on
 	w.mu.Unlock()
 	if !ok {
 		w.drop(cameIn, fmt.Errorf("upkeep-connect passes on more than %d a second", wirePerSecond))
 		return
 	}
-	m, err := lease.Sealed(l.Message).Open(w.ca, w.me, w.now())
+	if w.key == nil || open == nil {
+		return
+	}
+	m, err := open(lease.Sealed(l.Message))
 	if err != nil {
 		w.drop(cameIn, err)
 		return

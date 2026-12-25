@@ -496,7 +496,7 @@ func TestCameAndWent(t *testing.T) {
 	}
 	went := func(a, text string) {
 		s.mu.Lock()
-		s.gone[a] = s.now()
+		s.gone[a] = went{at: s.now()}
 		s.mu.Unlock()
 		s.noteConnection(Entry{Agent: a, Text: text})
 	}
@@ -533,10 +533,10 @@ func TestCameAndWent(t *testing.T) {
 	if got := feed("?agent=a.example.com&kind=connection"); len(got) != 5 || got[3] != "a.example.com disconnected" {
 		t.Errorf("the agent's feed has %q", got)
 	}
-	went("a.example.com", "disconnected: its certificate is revoked")
+	went("a.example.com", "disconnected: its line is gone from the list")
 	pp.wait(5 * time.Second)
 	s.noteCame("a.example.com", "boot-2", "1.1")
-	if got := feed("?kind=connection")[:2]; !reflect.DeepEqual(got, []string{"a.example.com reconnected after 5s, version 1.1", "a.example.com disconnected: its certificate is revoked"}) {
+	if got := feed("?kind=connection")[:2]; !reflect.DeepEqual(got, []string{"a.example.com reconnected after 5s, version 1.1", "a.example.com disconnected: its line is gone from the list"}) {
 		t.Errorf("the feed has %q", got)
 	}
 	// A new stream takes the place of one that the server thought was well, long after the agent was last away.

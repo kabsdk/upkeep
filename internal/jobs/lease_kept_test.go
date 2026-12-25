@@ -60,7 +60,7 @@ func TestRestoredRunWithALaterLease(t *testing.T) {
 		n.set(func(n *network) { n.cut = one.name })
 		one.boots(time.Minute)
 		time.Sleep(10 * time.Second)
-		n.deliver(lease.Message{Kind: lease.Open, Block: one.cfg.Group.Hash(), From: two.name, To: one.name, Lease: later})
+		n.deliver(lease.Message{Kind: lease.Open, Block: one.cfg.GroupHash(), From: two.name, To: one.name, Lease: later})
 		n.set(func(n *network) { n.cut = "" })
 		one.Wait()
 		if r := one.read(id); r.Result != Blocked {

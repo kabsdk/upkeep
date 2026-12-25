@@ -25,8 +25,8 @@ func metricsServer(now func() time.Time, log *slog.Logger) *Server {
 	sch.states = map[string]*schedState{"lb-nightly": {Blocked: &Block{At: 1797584400500, Run: 4,
 		Failed: []Failure{{Agent: "lb01.example.com", Why: "patch-3 failed"}, {Agent: "lb02.example.com", Why: "lost"}}}},
 		"ldap": {Paused: &Pause{Action: Action{}}}}
-	return &Server{cfg: &Config{Name: "upkeep.example.com", Agents: []string{"lb01.example.com", "lb03.example.com"}}, log: log, now: now, sched: sch, metricsPoke: make(chan struct{}, 1),
-		cert: tls.Certificate{Leaf: &x509.Certificate{NotAfter: time.UnixMilli(1829124000000)}}}
+	return listed(&Server{cfg: &Config{Name: "upkeep.example.com"}, log: log, now: now, sched: sch, metricsPoke: make(chan struct{}, 1),
+		people: &peopleCert{cert: tls.Certificate{Leaf: &x509.Certificate{NotAfter: time.UnixMilli(1829124000000)}}}}, "lb01.example.com", "lb03.example.com")
 }
 
 // The metrics' text, which make alerts-test checks with promtool, from the file that UPKEEP_SERVER_METRICS_SAMPLE names.
@@ -40,6 +40,9 @@ upkeep_server_info{server="upkeep.example.com",version="` + version.Version + `"
 # TYPE upkeep_server_agent_info gauge
 upkeep_server_agent_info{server="upkeep.example.com",agent="lb01.example.com"} 1
 upkeep_server_agent_info{server="upkeep.example.com",agent="lb03.example.com"} 1
+# HELP upkeep_server_list_usable 1 if the Upkeep server can use its list of machines. 0 while it goes on with the one that it had, or knows no agent.
+# TYPE upkeep_server_list_usable gauge
+upkeep_server_list_usable{server="upkeep.example.com"} 1
 # HELP upkeep_server_written_timestamp_seconds When the Upkeep server wrote this file. It writes it every 30 seconds.
 # TYPE upkeep_server_written_timestamp_seconds gauge
 upkeep_server_written_timestamp_seconds{server="upkeep.example.com"} 1797588000.5
@@ -47,9 +50,9 @@ upkeep_server_written_timestamp_seconds{server="upkeep.example.com"} 1797588000.
 # TYPE upkeep_schedule_blocked_since_timestamp_seconds gauge
 upkeep_schedule_blocked_since_timestamp_seconds{server="upkeep.example.com",schedule="lb-nightly",upkeep_job="patch",agent="lb01.example.com"} 1797584400.5
 upkeep_schedule_blocked_since_timestamp_seconds{server="upkeep.example.com",schedule="lb-nightly",upkeep_job="patch",agent="lb02.example.com"} 1797584400.5
-# HELP upkeep_certificate_expiry_timestamp_seconds When the certificate of this use, as the program has it now, expires.
-# TYPE upkeep_certificate_expiry_timestamp_seconds gauge
-upkeep_certificate_expiry_timestamp_seconds{use="server"} 1829124000
+# HELP upkeep_server_people_certificate_expiry_timestamp_seconds When the certificate expires that people.tls names.
+# TYPE upkeep_server_people_certificate_expiry_timestamp_seconds gauge
+upkeep_server_people_certificate_expiry_timestamp_seconds{server="upkeep.example.com"} 1829124000
 `
 	if got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)

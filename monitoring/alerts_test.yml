@@ -37,7 +37,8 @@ tests:
               description: >-
                 Every agent of b has been cut off from it for 10 minutes. Runs that need the lease are deferred
                 meanwhile, as members ask each other through the server. On the server: systemctl status
-                upkeep-server.
+                upkeep-server. If it runs, its log says whom it refuses and why, and sudo upkeep status on an agent says
+                what that one sees.
 
   # web01 loses its connection every 2 minutes, and web02 lost it 3 times before the test began.
   - interval: 2m
@@ -55,9 +56,9 @@ tests:
             exp_annotations:
               summary: web01 lost its connection to the Upkeep server 15 times in an hour
               description: >-
-                The Upkeep server lets the newer stream of an agent's name count, so two machines with the same name
-                and certificate, such as a copy of this one, take turns. On the server, journalctl -u upkeep-server
-                says where each stream comes from. If every agent of the server alerts, the server keeps restarting:
+                The Upkeep server lets the newer connection of an agent's name count, so two machines with the same name
+                and key, such as a copy of this one, take turns. On the server, journalctl -u upkeep-server
+                says where each connection comes from. If every agent of the server alerts, the server keeps restarting:
                 systemctl status upkeep-server. Or the network between them is unsteady.
 
   # The agent on web01 stops at 10 minutes, and its machine stays up. The server on patch01 does so too.
@@ -277,7 +278,7 @@ tests:
                 It is in the list of the Upkeep server a, but it isn't among the targets of Prometheus's job
                 upkeep-agent, or has given it none in 14 days, so nothing alerts if it is blocked. On web02: sudo
                 systemctl enable --now upkeep-metrics.socket. Prometheus has to scrape port 9138 there as the job
-                upkeep-agent. If the machine is gone for good, take it out of agents in the server's config.
+                upkeep-agent. If the machine is gone for good, delete its line in /etc/upkeep/machines on a.
       - eval_time: 26h
         alertname: UpkeepAgentMetricsMissing
         exp_alerts:
@@ -290,7 +291,7 @@ tests:
                 It is in the list of the Upkeep server a, but it isn't among the targets of Prometheus's job
                 upkeep-agent, or has given it none in 14 days, so nothing alerts if it is blocked. On web05: sudo
                 systemctl enable --now upkeep-metrics.socket. Prometheus has to scrape port 9138 there as the job
-                upkeep-agent. If the machine is gone for good, take it out of agents in the server's config.
+                upkeep-agent. If the machine is gone for good, delete its line in /etc/upkeep/machines on a.
 
   # Every agent is cut off from the server. A file with the metrics of an old agent, which something else gives
   # Prometheus, says otherwise: it counts for nothing.
@@ -310,7 +311,29 @@ tests:
               description: >-
                 Every agent of a has been cut off from it for 10 minutes. Runs that need the lease are deferred
                 meanwhile, as members ask each other through the server. On the server: systemctl status
-                upkeep-server.
+                upkeep-server. If it runs, its log says whom it refuses and why, and sudo upkeep status on an agent says
+                what that one sees.
+
+  # The server can't use its list for 3 minutes, and later for good. Another job's metric with that name counts for nothing.
+  - interval: 1m
+    input_series:
+      - series: upkeep_server_list_usable{job="upkeep-server", instance="patch01", server="a"}
+        values: 0x3 1x5 0x20
+      - series: upkeep_server_list_usable{job="other", instance="patch02", server="b"}
+        values: 0x30
+    alert_rule_test:
+      - {eval_time: 8m, alertname: UpkeepServerListUnusable, exp_alerts: []}
+      - {eval_time: 14m, alertname: UpkeepServerListUnusable, exp_alerts: []}
+      - eval_time: 16m
+        alertname: UpkeepServerListUnusable
+        exp_alerts:
+          - exp_labels: {severity: warning, job: upkeep-server, instance: patch01, server: a}
+            exp_annotations:
+              summary: The Upkeep server on patch01 can't use its list of machines
+              description: >-
+                /etc/upkeep/machines is missing, can't be read, or has no line that counts. The server goes on with the
+                list that it had, so a line that was changed or taken out since doesn't count. If it has been restarted
+                since, it knows no agent and refuses them all. Its log, its page and upkeepctl agents say what is wrong.
 
   # A step with a limit of 10 minutes began at the start.
   - interval: 1m
@@ -681,22 +704,22 @@ tests:
               description: *scheduleblocked
       - {eval_time: 35m, alertname: UpkeepScheduleBlocked, exp_alerts: []}
 
-  # web01 is off for 5 minutes while one of its certificates is about to expire: that doesn't end the alert.
+  # patch01 is off for 5 minutes while the people port's certificate is about to expire: that doesn't end the alert.
   - interval: 1m
     input_series:
-      - series: upkeep_certificate_expiry_timestamp_seconds{job="upkeep-agent", instance="web01", use="lease"}
+      - series: upkeep_server_people_certificate_expiry_timestamp_seconds{job="upkeep-server", instance="patch01", server="a"}
         values: 86400x9 stale _x4 86400x5 2592000000x40
     alert_rule_test:
       - eval_time: 13m
         alertname: UpkeepCertificateExpires
         exp_alerts:
-          - exp_labels: {severity: warning, job: upkeep-agent, instance: web01, use: lease}
+          - exp_labels: {severity: warning, job: upkeep-server, instance: patch01, server: a}
             exp_annotations:
-              summary: The lease certificate of web01 expires in 23h 51m 0s
-              description: >-
-                It should have been renewed at 60 days left. Renew it as the machine's files were set up, and restart
-                the agent, which reads its certificates when it starts. sudo upkeep check-config says which file
-                it is.
+              summary: The certificate of the people port on patch01 expires in 23h 51m 0s
+              description: &certificate >-
+                It is the one that browsers see, people.tls in the server's config. Renew it as it was set up: the
+                server reads it again within a minute of a change, without a restart. If this stays, the server's log
+                says why it didn't take the new one.
       - {eval_time: 40m, alertname: UpkeepCertificateExpires, exp_alerts: []}
 
   # patch last succeeded at the start, k3s never has, and daily succeeds every day.
@@ -760,11 +783,11 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, server: a, group: web}
             exp_annotations:
-              summary: The members of web have different group blocks
+              summary: The members of web disagree about their group
               description: >-
-                Members whose group blocks differ say no to each other, so no member of web goes down until they agree
-                again. Each agent and the hash of its block: web01 aaa; web02 bbb; web03 aaa; An agent uses a new
-                config once it has been restarted, and sudo upkeep status says so when it doesn't yet.
+                Their group blocks differ, or /etc/upkeep/machines doesn't give each of them the same key everywhere. They
+                say no to each other, so no member of web goes down until they agree again. Each agent and the hash of
+                the two: web01 aaa; web02 bbb; web03 aaa; An agent uses a new file once it has been restarted, and sudo upkeep status says so when it doesn't yet.
 
   # web01 has had the lease since the start, and web02 has noted it since then.
   - interval: 10m
@@ -834,66 +857,17 @@ tests:
                 lease. If it is gone for good: sudo upkeep lease forget db01 on each machine that said yes, and take it
                 out of the group's members.
 
-  # web01's connection certificate expires 31 days after the start, and the server's on patch01 32 days after; the people
-  # port's on patch01 15 days after, which is in time until 14 days are left; web01's CA's 182 days after, in time until 180.
+  # The people port's certificate expires 15 days after the start, which is in time until 14 days are left.
   - interval: 1d
     input_series:
-      - series: upkeep_certificate_expiry_timestamp_seconds{job="upkeep-server", instance="patch01", use="people"}
+      - series: upkeep_server_people_certificate_expiry_timestamp_seconds{job="upkeep-server", instance="patch01", server="a"}
         values: 1296000x5
-      - series: upkeep_certificate_expiry_timestamp_seconds{job="upkeep-agent", instance="web01", use="connection"}
-        values: 2678400x5
-      - series: upkeep_certificate_expiry_timestamp_seconds{job="upkeep-agent", instance="web01", use="ca"}
-        values: 15724800x5
-      - series: upkeep_certificate_expiry_timestamp_seconds{job="upkeep-server", instance="patch01", use="server"}
-        values: 2764800x5
     alert_rule_test:
       - {eval_time: 1d, alertname: UpkeepCertificateExpires, exp_alerts: []}
       - eval_time: 2d
         alertname: UpkeepCertificateExpires
         exp_alerts:
-          - exp_labels: {severity: warning, job: upkeep-server, instance: patch01, use: people}
+          - exp_labels: {severity: warning, job: upkeep-server, instance: patch01, server: a}
             exp_annotations:
-              summary: The people certificate of patch01 expires in 13d 0h 0m 0s
-              description: >-
-                This is the certificate that browsers see on the Upkeep server's people port, people.tls in its
-                server.yaml. Renew it as it was set up: the server reads it again within a minute of a change, without
-                a restart. If this stays, the server's log says why it didn't take the new one.
-          - exp_labels: {severity: warning, job: upkeep-agent, instance: web01, use: connection}
-            exp_annotations:
-              summary: The connection certificate of web01 expires in 29d 0h 0m 0s
-              description: >-
-                It should have been renewed at 60 days left. Renew it as the machine's files were set up, and restart
-                the agent, which reads its certificates when it starts. sudo upkeep check-config says which file
-                it is.
-      - eval_time: 3d
-        alertname: UpkeepCertificateExpires
-        exp_alerts:
-          - exp_labels: {severity: warning, job: upkeep-server, instance: patch01, use: people}
-            exp_annotations:
-              summary: The people certificate of patch01 expires in 12d 0h 0m 0s
-              description: >-
-                This is the certificate that browsers see on the Upkeep server's people port, people.tls in its
-                server.yaml. Renew it as it was set up: the server reads it again within a minute of a change, without
-                a restart. If this stays, the server's log says why it didn't take the new one.
-          - exp_labels: {severity: warning, job: upkeep-agent, instance: web01, use: connection}
-            exp_annotations:
-              summary: The connection certificate of web01 expires in 28d 0h 0m 0s
-              description: >-
-                It should have been renewed at 60 days left. Renew it as the machine's files were set up, and restart
-                the agent, which reads its certificates when it starts. sudo upkeep check-config says which file
-                it is.
-          - exp_labels: {severity: warning, job: upkeep-server, instance: patch01, use: server}
-            exp_annotations:
-              summary: The server certificate of patch01 expires in 29d 0h 0m 0s
-              description: >-
-                This is the Upkeep server's certificate. Renew it as the server's files were set up, and restart
-                upkeep-server, which reads it when it starts. sudo upkeep-server certificates says which file it is,
-                and until when it is good.
-          - exp_labels: {severity: warning, job: upkeep-agent, instance: web01, use: ca}
-            exp_annotations:
-              summary: The ca certificate of web01 expires in 179d 0h 0m 0s
-              description: >-
-                This is the CA's certificate, and nothing renews it. Make a new CA, and put it beside this one on every
-                machine, before 60 days are left: from then on no new certificate is good for long. Once it has
-                expired, no agent connects, and no member takes the others' lease messages. This ends on a machine when
-                it has the new CA too.
+              summary: The certificate of the people port on patch01 expires in 13d 0h 0m 0s
+              description: *certificate

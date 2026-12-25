@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kabsdk/upkeep/internal/identity/identitytest"
 	"github.com/kabsdk/upkeep/internal/jobs"
 	"github.com/kabsdk/upkeep/internal/link"
 )
@@ -16,7 +15,7 @@ import (
 
 // askedAgent is an agent whose upkeep-connect passes on what the server asks.
 func askedAgent(t *testing.T) (*wired, *fakeConnect, *fakeJobs) {
-	w := newWired(t, newMember(t, identitytest.New("Upkeep CA"), "a.example.com"), "upkeep.example.com:8443")
+	w := newWired(t, newMember(t, newKnown(t), "a.example.com"), "upkeep.example.com:8443")
 	f := &fakeJobs{answers: map[uint64]jobs.Answer{}}
 	requests := make(chan *link.Request, 16)
 	go answer(t.Context(), f, requests, w.post, w.log)
@@ -36,6 +35,14 @@ func TestRequestsWithoutEnd(t *testing.T) {
 	c.send(link.Msg{Request: &link.Request{Seq: 1, Job: "patch", BootID: "b", By: "kabs", Reason: "x"}})
 	for range 2 * askedBurst {
 		c.send(link.Msg{Abort: &link.Abort{Run: "patch-1", By: "kabs", Reason: "x"}})
+	}
+	c.send(link.Msg{Sign: &link.Sign{Hash: make([]byte, 32)}}) // nor that of the signatures
+	var s *link.Signed
+	for s == nil { // behind the answers
+		s = c.read().Signed
+	}
+	if s.Why != "" {
+		t.Errorf("after too many requests: %s", s.Why)
 	}
 	c.send(link.Msg{State: &link.State{Up: true}})
 	eventually(t, "all were read", func() bool { return w.Connection().Up })

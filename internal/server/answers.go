@@ -12,15 +12,25 @@ type (
 		SecondFactor bool `json:"second_factor"`
 	}
 	ServerAnswer struct {
-		Name         string     `json:"name"`
-		Version      string     `json:"version"`
-		Started      int64      `json:"started"` // Unix milliseconds
-		TimeZone     string     `json:"time_zone"`
-		Agents       int        `json:"agents"`
-		Connected    int        `json:"connected"`
-		Certificates []CertInfo `json:"certificates"`
-		Schedules    int        `json:"schedules"`
-		Revision     int64      `json:"revision"`
+		Name      string `json:"name"`
+		Version   string `json:"version"`
+		Started   int64  `json:"started"` // Unix milliseconds
+		TimeZone  string `json:"time_zone"`
+		Agents    int    `json:"agents"`
+		Connected int    `json:"connected"`
+		Schedules int    `json:"schedules"`
+		Revision  int64  `json:"revision"`
+		// Until when the certificate is good that people.tls names, in Unix milliseconds, or none if it names none.
+		PeopleCertificateUntil int64 `json:"people_certificate_until,omitempty"`
+		AboutList
+	}
+	// AboutList is what somebody has to see to in the server's list of machines.
+	AboutList struct {
+		// Why the server can't use it, and goes on with the one it had; and the lines of it that aren't right.
+		ListProblem string   `json:"list_problem,omitempty"`
+		ListLines   []string `json:"list_lines,omitempty"`
+		// Who wasn't let in within the last hour or so, by names that aren't in the list or without one, the last first.
+		Refused []Refusal `json:"refused,omitempty"`
 	}
 	AgentsAnswer struct {
 		Agents []AgentInfo `json:"agents"`
@@ -29,6 +39,7 @@ type (
 		Job     string   `json:"job,omitempty"`
 		Without []string `json:"without,omitempty"`
 		Unknown []string `json:"unknown,omitempty"`
+		AboutList
 	}
 	GroupsAnswer struct {
 		Groups []GroupInfo `json:"groups"`

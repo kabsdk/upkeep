@@ -2,10 +2,11 @@ package main
 
 import (
 	"bytes"
-	"encoding/pem"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kabsdk/upkeep/internal/keys"
 	"github.com/kabsdk/upkeep/internal/local"
 	"github.com/kabsdk/upkeep/internal/server"
 )
@@ -34,7 +36,6 @@ func onServer(t *testing.T) *[]*http.Request {
 	isInstalled = func() bool { return false }
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
-	t.Setenv("UPKEEP_CA", "")
 	unset(t, "UPKEEP_TOKEN_FILE")
 	unset(t, "UPKEEP_SERVER")
 	socket, isRoot = filepath.Join(dir, "server.sock"), func() bool { return true }
@@ -58,14 +59,28 @@ func unset(t *testing.T, name string) {
 	os.Unsetenv(name)
 }
 
-// trust is a file with the server's certificate, for UPKEEP_CA.
-func trust(t *testing.T, srv *httptest.Server) string {
+// upkeepServer is one with a key of its own, and line what ~/.config/upkeep/server has of it.
+type upkeepServer struct {
+	*httptest.Server
+	key  *keys.Key
+	line string
+}
+
+func known(t *testing.T, h http.Handler) *upkeepServer {
 	t.Helper()
-	ca := filepath.Join(t.TempDir(), "ca.pem")
-	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o644); err != nil {
+	key, err := keys.New(keys.Server, "upkeep01.infra.example.com")
+	if err != nil {
 		t.Fatal(err)
 	}
-	return ca
+	cert, err := key.Certificate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewUnstartedServer(h)
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
+	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+	srv.StartTLS()
+	return &upkeepServer{srv, key, srv.URL + " " + key.Hash().String()}
 }
 
 func try(t *testing.T, want int, args ...string) string {
@@ -463,7 +478,7 @@ func TestWithoutAnAddress(t *testing.T) {
 // The usual API token is for the usual server, and isn't sent to another one that UPKEEP_SERVER names.
 func TestTokenIsForItsServer(t *testing.T) {
 	var sent []string
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := known(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sent = append(sent, r.Header.Get("Authorization"))
 		io.WriteString(w, `{"agents":[]}`)
 	}))
@@ -471,18 +486,18 @@ func TestTokenIsForItsServer(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	unset(t, "UPKEEP_TOKEN_FILE")
-	t.Setenv("UPKEEP_CA", trust(t, srv))
 	keep := filepath.Join(dir, ".config", "upkeep")
 	os.MkdirAll(keep, 0o700)
 	os.WriteFile(filepath.Join(keep, "token"), []byte("production\n"), 0o600)
-	t.Setenv("UPKEEP_SERVER", srv.URL)
-	for _, usual := range []string{"", "https://upkeep01.infra.example.com:9443\n"} {
+	t.Setenv("UPKEEP_SERVER", srv.line)
+	other, _ := keys.New(keys.Server, srv.key.Name)
+	for _, usual := range []string{"", "https://upkeep01.infra.example.com:9443", srv.URL, srv.URL + " " + other.Hash().String()} {
 		if usual != "" {
-			os.WriteFile(filepath.Join(keep, "server"), []byte(usual), 0o600)
+			os.WriteFile(filepath.Join(keep, "server"), []byte(usual+"\n"), 0o600)
 		}
-		want := "is sent only to the server that " + keep + "/server names, and there is no address in that. If the token is for " + srv.URL + ", write that there"
+		want := "is sent only to the server that " + keep + "/server names, and there is no address in that. If the token is for " + srv.line + ", write that there"
 		if usual != "" {
-			want = "is for https://upkeep01.infra.example.com:9443, which " + keep + "/server names, and UPKEEP_SERVER names " + srv.URL
+			want = "is for " + usual + ", which " + keep + "/server names, and UPKEEP_SERVER names " + srv.line
 		}
 		if out := try(t, 2, "agents"); !strings.Contains(out, want) || len(sent) > 0 {
 			t.Errorf("with %q: %s, and sent %q", usual, out, sent)
@@ -493,7 +508,7 @@ func TestTokenIsForItsServer(t *testing.T) {
 	t.Setenv("UPKEEP_TOKEN_FILE", tok)
 	try(t, 0, "agents")
 	unset(t, "UPKEEP_TOKEN_FILE")
-	os.WriteFile(filepath.Join(keep, "server"), []byte(srv.URL+"/\n"), 0o600)
+	os.WriteFile(filepath.Join(keep, "server"), []byte(srv.line+"\n"), 0o600)
 	try(t, 0, "agents")
 	unset(t, "UPKEEP_SERVER")
 	try(t, 0, "agents")
@@ -516,9 +531,6 @@ func TestForUpkeep(t *testing.T) {
 		"check-config /etc/upkeep/agent.yaml": "upkeepctl check-config: each machine does this for itself. On an agent's machine: sudo upkeep check-config. On the server's: sudo upkeep-server check-config\n",
 		"add --new agent app01 none":          "upkeepctl add: each machine does this for itself. On an agent's machine: sudo upkeep add. On the server's: sudo upkeep-server add\n",
 		"key --pem":                           "upkeepctl key: each machine does this for itself. On an agent's machine: sudo upkeep key. On the server's: sudo upkeep-server key\n",
-		"certificates --requests":             "upkeepctl certificates: each machine does this for itself. On an agent's machine: sudo upkeep certificates. On the server's: sudo upkeep-server certificates\n",
-		"certificates --install":              "upkeepctl certificates: each machine does this for itself. On an agent's machine: sudo upkeep certificates. On the server's: sudo upkeep-server certificates\n",
-		"certificates":                        "upkeepctl certificates: each machine does this for itself. On an agent's machine: sudo upkeep certificates. On the server's: sudo upkeep-server certificates\n",
 		"abort":                               "upkeepctl abort: takes AGENT and RUN. On the machine itself, root asks the agent: sudo upkeep abort\n",
 	} {
 		if out := try(t, 2, strings.Fields(args)...); out != want {

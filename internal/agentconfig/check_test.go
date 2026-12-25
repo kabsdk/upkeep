@@ -1,7 +1,6 @@
 package agentconfig
 
 import (
-	"crypto/ecdsa"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -12,19 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kabsdk/upkeep/internal/identity/identitytest"
+	"github.com/kabsdk/upkeep/internal/keys"
 )
 
-// machineFS has every program the reference config and base name, and the agent's certificates.
+// machineFS has every program the reference config and base name.
 func machineFS() fakeFS {
-	m := map[string]fs.FileMode{
-		"/etc/upkeep/tls/ca.pem":    0o644,
-		"/etc/upkeep/tls/agent.pem": 0o644,
-		"/etc/upkeep/tls/agent.key": 0o600,
-		"/etc/upkeep/tls/lease.pem": 0o644,
-		"/etc/upkeep/tls/lease.key": 0o600,
-		"/etc/upkeep/tls/crl.pem":   0o644,
-	}
+	m := map[string]fs.FileMode{}
 	for _, p := range []string{
 		"checks/unit-active", "checks/tcp", "checks/ldap-search", "checks/ldap-replication", "checks/web-answers",
 		"jobs/dnf-check", "jobs/dnf-patch", "jobs/k8s-drain", "jobs/k8s-uncordon",
@@ -40,30 +32,6 @@ func machineFS() fakeFS {
 	return out
 }
 
-// testCA is the CA of every machine in these tests, and testKeys are their two keys.
-var (
-	testCA   = identitytest.New("Upkeep CA")
-	testKeys = []*ecdsa.PrivateKey{identitytest.Key(), identitytest.Key()}
-)
-
-// checkOn checks a config on a machine that has the certificates of the agent it is for, as far as it has files for them.
-func checkOn(c *Config, m fakeFS) *Report {
-	m.certify(c.AgentName)
-	return Check(c, m.files())
-}
-
-// certify writes what is in the certificate files that are there and empty.
-func (m fakeFS) certify(name string) {
-	connection, leases := testCA.Issue(name, &testKeys[0].PublicKey, identitytest.ForClient), testCA.Issue(name, &testKeys[1].PublicKey, identitytest.ForLeases)
-	for file, data := range map[string][]byte{"ca.pem": identitytest.PEM(testCA.Cert), "crl.pem": testCA.Revoke(), "agent.pem": identitytest.PEM(connection),
-		"agent.key": identitytest.KeyPEM(testKeys[0]), "lease.pem": identitytest.PEM(leases), "lease.key": identitytest.KeyPEM(testKeys[1])} {
-		if e, ok := m["/etc/upkeep/tls/"+file]; ok && e.head == "" {
-			e.head = string(data)
-			m["/etc/upkeep/tls/"+file] = e
-		}
-	}
-}
-
 // TestReference checks docs/agent.yaml, the config the documentation shows, on a machine that has its programs.
 func TestReference(t *testing.T) {
 	data, err := os.ReadFile("../../docs/agent.yaml")
@@ -74,7 +42,7 @@ func TestReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := checkOn(c, machineFS())
+	r := Check(c, machineFS().files())
 	if !r.OK() || len(r.Warnings) > 0 {
 		t.Fatalf("problems %v, warnings %v", r.Problems, r.Warnings)
 	}
@@ -154,7 +122,7 @@ func checkYAML(t *testing.T, y string) *Report {
 	if err != nil {
 		t.Fatalf("parse: %v\n%s", err, y)
 	}
-	return checkOn(c, machineFS())
+	return Check(c, machineFS().files())
 }
 
 func TestBase(t *testing.T) {
@@ -329,15 +297,9 @@ func TestProblems(t *testing.T) {
 			"starts and ends at the same time"},
 		{"runs for minutes", "jobs:", "runs: {keep: 30m}\njobs:", "runs.keep", "30m is too short; at least 1d"},
 		{"a tiny output limit", "jobs:", "runs: {max_output: 1KB}\njobs:", "runs.max_output", "too small"},
-		{"a relative path", "jobs:", "tls: {ca: ca.pem}\njobs:", "tls.ca", "isn't a clean absolute path"},
-		{"a NUL in a path", "jobs:", "tls: {ca: \"/etc/upkeep\\0x.pem\"}\njobs:", "tls.ca", "NUL"},
-		{"a certificate path with ..", "jobs:", "tls: {ca: /etc/upkeep/../upkeep/tls/ca.pem}\njobs:", "tls.ca",
-			"isn't a clean absolute path"},
 		{"a script whose interpreter others can write", "run: [/usr/libexec/upkeep/jobs/dnf-check]",
 			"run: [/usr/libexec/upkeep/jobs/venv-job]", "jobs.check.steps[list].run",
 			"its interpreter /opt/venv/bin/python: directory /opt/venv is writable"},
-		{"a key others can read", "jobs:", "tls: {key: /etc/upkeep/tls/ca.pem}\njobs:", "tls.key",
-			"can be read or written by its group and others"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -456,7 +418,7 @@ func TestRunsAnother(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		r := checkOn(c, m)
+		r := Check(c, m.files())
 		switch {
 		case want == "" && !r.OK():
 			t.Errorf("%s: %v", prog, r.Problems)
@@ -552,7 +514,7 @@ func TestSteps(t *testing.T) {
 					t.Errorf("step %s isn't the closing check: %q", s.Name, why)
 				}
 			}
-			r := checkOn(c, machineFS())
+			r := Check(c, machineFS().files())
 			wrong := 0
 			if tc.group && tc.to > 0 && tc.closing < 0 { // a group's job without a closing check, and only that, is refused
 				wrong = 1
@@ -622,19 +584,6 @@ func TestProgramReportedOnce(t *testing.T) {
 	p := r.Problems[0]
 	if p.Field != "jobs.patch.steps[pre-check].run" || !strings.Contains(p.Msg, "(and 2 more uses of it)") {
 		t.Fatalf("got %v", p)
-	}
-}
-
-func TestMissingCertificatesWarn(t *testing.T) {
-	m := machineFS()
-	delete(m, "/etc/upkeep/tls/agent.pem")
-	c, err := Parse([]byte(base))
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := checkOn(c, m)
-	if !r.OK() || len(r.Warnings) != 1 || r.Warnings[0].Field != "tls.cert" {
-		t.Fatalf("problems %v, warnings %v", r.Problems, r.Warnings)
 	}
 }
 
@@ -824,7 +773,7 @@ func TestGroupHash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c1.Group.Hash() != c2.Group.Hash() {
+	if c1.GroupHash() != c2.GroupHash() {
 		t.Fatal("the same group written another way hashes differently")
 	}
 	// A list left out and an empty one are the same block.
@@ -838,7 +787,7 @@ func TestGroupHash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c4.Group.Hash() != c5.Group.Hash() {
+	if c4.GroupHash() != c5.GroupHash() {
 		t.Fatal("shared_check: [] and no shared_check hash differently")
 	}
 	swapped := strings.Replace(base+group, "[web01.infra.example.com, web02.infra.example.com]",
@@ -847,8 +796,24 @@ func TestGroupHash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c1.Group.Hash() == c3.Group.Hash() {
+	if c1.GroupHash() == c3.GroupHash() {
 		t.Fatal("another order hashes the same, and it decides which of two goes first")
+	}
+	// The members' keys are in it, and nobody else's.
+	const web01, web02 = "web01.infra.example.com", "web02.infra.example.com"
+	seen := map[string]string{}
+	for name, ks := range map[string]map[string]keys.Hash{
+		"none": nil, "one": {web01: {1}}, "the other": {web02: {1}}, "both": {web01: {1}, web02: {2}}, "swapped": {web01: {2}, web02: {1}}, "another": {web01: {1}, web02: {3}},
+	} {
+		c1.Keys = ks
+		if was, ok := seen[c1.GroupHash()]; ok {
+			t.Errorf("the keys of %s and %s hash the same", was, name)
+		}
+		seen[c1.GroupHash()] = name
+	}
+	c1.Keys = map[string]keys.Hash{web01: {1}, web02: {2}, "db01.infra.example.com": {4}}
+	if seen[c1.GroupHash()] != "both" {
+		t.Error("the key of an agent that isn't in the group changes its hash")
 	}
 }
 
@@ -877,7 +842,7 @@ func TestUnitDirs(t *testing.T) {
 	} {
 		m := machineFS()
 		m.add(dir, fakeEntry{mode: fs.ModeDir | fs.ModeSetgid | 0o775})
-		r := checkOn(c, m)
+		r := Check(c, m.files())
 		want = "directory " + dir + " is writable by its group (mode 2775); it must be writable by its owner only; " + want
 		if len(r.Problems) != 1 || !strings.Contains(r.Problems[0].String(), want) {
 			t.Errorf("got %v, want one problem with %q", r.Problems, want)
@@ -900,7 +865,7 @@ func TestSocket(t *testing.T) {
 	} {
 		m := machineFS()
 		change(m)
-		r := checkOn(c, m)
+		r := Check(c, m.files())
 		if len(r.Problems) != 1 || !strings.Contains(r.Problems[0].String(), why) ||
 			!strings.HasSuffix(r.Problems[0].String(), "; the agent makes its socket here, as root") {
 			t.Errorf("%s: got %v", why, r.Problems)
@@ -920,7 +885,7 @@ func TestStateDirectory(t *testing.T) {
 	for dir, mode := range map[string]fs.FileMode{StateDir: 0o775, RunsDir: 0o757} {
 		m := machineFS()
 		m.add(dir, fakeEntry{mode: fs.ModeDir | mode})
-		r := checkOn(c, m)
+		r := Check(c, m.files())
 		if len(r.Problems) != 1 || !strings.Contains(r.Problems[0].String(), "directory "+dir+" is writable by ") ||
 			!strings.HasSuffix(r.Problems[0].String(), "; the agent keeps its files here, as root") {
 			t.Errorf("%s with mode %o: got %v", dir, mode, r.Problems)
@@ -928,7 +893,7 @@ func TestStateDirectory(t *testing.T) {
 	}
 	m := machineFS()
 	m.add(StateDir, fakeEntry{mode: 0o600})
-	if r := checkOn(c, m); len(r.Problems) != 1 {
+	if r := Check(c, m.files()); len(r.Problems) != 1 {
 		t.Errorf("a file at %s: got %v", StateDir, r.Problems)
 	}
 }

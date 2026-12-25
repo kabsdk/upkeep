@@ -51,35 +51,19 @@
 
 version: 1
 
-# Who this agent is: always the full name. It must match the name in the
-# agent's certificate, or the agent refuses to connect. The deployment takes it
-# from its list of machines, never from `hostname -f`.
+# Who this agent is: always the full name, as /etc/upkeep/machines on the Upkeep
+# server and on the group's other members has it. Whatever writes this file
+# takes it from its list of machines, never from `hostname -f`.
 agent_name: app01.infra.example.com
 
 # The Upkeep server to dial. The agent keeps one gRPC stream open to it, and
-# accepts it only if its certificate carries the name given here.
+# takes nothing from a machine whose key /etc/upkeep/machines doesn't give this
+# name. Without that line, or without /etc/upkeep/agent.key, the config is still
+# accepted, with a warning: the agent runs local jobs, but isn't connected.
+# `sudo upkeep key` makes the key, and says what comes next.
 upkeep_server:
   name: upkeep01.infra.example.com
   address: upkeep01.infra.example.com:8443
-
-# The certificate files must be root's and writable by root only; the keys
-# readable by root only (0600). Each certificate is for agent_name and good for
-# one thing only (decision 38). If one isn't there yet, has expired or can't be
-# used, the config is still accepted, with a warning: the agent runs local jobs,
-# but can't connect, and the others don't take its lease messages.
-# upkeep certificates shows until when each is good. With --requests it
-# makes the keys and says what upkeep-ca has to sign; --install takes what it
-# signed, with the CA and the CRL, and puts each where this section says.
-tls:
-  ca: /etc/upkeep/tls/ca.pem          # the Upkeep CA, the only CA trusted
-  cert: /etc/upkeep/tls/agent.pem     # for the connection to the Upkeep server
-  key: /etc/upkeep/tls/agent.key      # made on this machine; it never leaves it
-  lease_cert: /etc/upkeep/tls/lease.pem  # for signing lease messages
-  lease_key: /etc/upkeep/tls/lease.key   # made here too; never the same as key
-  crl: /etc/upkeep/tls/crl.pem        # revoked certificates, signed by the CA.
-                                      # The agent reads these files when it
-                                      # starts; after a new one, upkeep status
-                                      # asks for a restart.
 
 # How upkeep-connect keeps the stream to the Upkeep server.
 connection:

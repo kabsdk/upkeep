@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
+	"github.com/kabsdk/upkeep/internal/keys"
 	"github.com/kabsdk/upkeep/internal/link"
 )
 
@@ -39,6 +40,11 @@ func TestAgentConfig(t *testing.T) {
 		c.job("find-updates").Steps != nil {
 		t.Errorf("steps %+v", c.Jobs)
 	}
+	c1 := goodConfig()
+	c1.MemberKeys = []string{keys.Hash{1}.String(), "none"}
+	if c, err := agentConfig(c1, "", now); err != nil || !slices.Equal(c.MemberKeys, c1.MemberKeys) {
+		t.Errorf("the members' keys: %+v, %v", c, err)
+	}
 	// The file and the checks are only shown: what a page can't show is a ?, and what is too long is left out.
 	c2 := goodConfig()
 	c2.File, c2.PeerCheck, c2.SharedCheck = "version: 1\n# \u202eæ\x1b[0m\n", []string{"/x/tcp {member}"}, []string{"/x/https\n"}
@@ -62,6 +68,8 @@ func TestAgentConfig(t *testing.T) {
 		"fewer than two members":               func(c *upkeepv1.AgentConfig) { c.Members = c.Members[:1] },
 		"members without a group":              func(c *upkeepv1.AgentConfig) { c.Group = "" },
 		"a member listed twice":                func(c *upkeepv1.AgentConfig) { c.Members = []string{"a", "b", "a"} },
+		"not one key for each member":          func(c *upkeepv1.AgentConfig) { c.MemberKeys = []string{"none"} },
+		"a member's key that isn't one":        func(c *upkeepv1.AgentConfig) { c.MemberKeys = []string{"none", "<b>"} },
 		"a member whose name isn't one":        func(c *upkeepv1.AgentConfig) { c.Members = []string{"a", "b\n"} },
 		"more than 256 members":                func(c *upkeepv1.AgentConfig) { c.Members = make([]string, 257) },
 		"a boot_timeout that isn't one":        func(c *upkeepv1.AgentConfig) { c.BootTimeoutMs = 0 },

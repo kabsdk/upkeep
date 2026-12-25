@@ -18,7 +18,8 @@ groups:
           description: >-
             Every agent of {{ $labels.server }} has been cut off from it for 10 minutes. Runs that need the lease are
             deferred meanwhile, as members ask each other through the server. On the server: systemctl status
-            upkeep-server.
+            upkeep-server. If it runs, its log says whom it refuses and why, and sudo upkeep status on an agent says what
+            that one sees.
 
       - alert: UpkeepServerStopped
         expr: upkeep_server_up{job="upkeep-server"} == 0
@@ -34,6 +35,18 @@ groups:
             upkeep-server-metrics, which also says so when the file is too large. If it was stopped for good, such as
             moved to another machine: sudo systemctl disable --now upkeep-server-metrics.socket, and take it out of
             Prometheus's targets.
+
+      - alert: UpkeepServerListUnusable
+        expr: upkeep_server_list_usable{job="upkeep-server"} == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The Upkeep server on {{ $labels.instance }} can't use its list of machines"
+          description: >-
+            /etc/upkeep/machines is missing, can't be read, or has no line that counts. The server goes on with the list
+            that it had, so a line that was changed or taken out since doesn't count. If it has been restarted since, it
+            knows no agent and refuses them all. Its log, its page and upkeepctl agents say what is wrong.
 
       - alert: UpkeepServerMetricsMissing
         # No job on the left: agents that Prometheus scrapes by another name have this alert too. And a server that it has
@@ -72,7 +85,8 @@ groups:
             It is in the list of the Upkeep server {{ $labels.server }}, but it isn't among the targets of Prometheus's
             job upkeep-agent, or has given it none in 14 days, so nothing alerts if it is blocked. On
             {{ $labels.agent }}: sudo systemctl enable --now upkeep-metrics.socket. Prometheus has to scrape port 9138
-            there as the job upkeep-agent. If the machine is gone for good, take it out of agents in the server's config.
+            there as the job upkeep-agent. If the machine is gone for good, delete its line in /etc/upkeep/machines on
+            {{ $labels.server }}.
 
       - alert: UpkeepNotScraped
         # Longer than a reboot. Another program may answer on the port.
@@ -110,9 +124,9 @@ groups:
         annotations:
           summary: "{{ $labels.instance }} lost its connection to the Upkeep server {{ $value | printf \"%.0f\" }} times in an hour"
           description: >-
-            The Upkeep server lets the newer stream of an agent's name count, so two machines with the same name and
-            certificate, such as a copy of this one, take turns. On the server, journalctl -u upkeep-server says where
-            each stream comes from. If every agent of the server alerts, the server keeps restarting: systemctl status
+            The Upkeep server lets the newer connection of an agent's name count, so two machines with the same name and
+            key, such as a copy of this one, take turns. On the server, journalctl -u upkeep-server says where each
+            connection comes from. If every agent of the server alerts, the server keeps restarting: systemctl status
             upkeep-server. Or the network between them is unsteady.
 
       - alert: UpkeepAgentStopped
@@ -207,13 +221,14 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "The members of {{ $labels.group }} have different group blocks"
+          summary: "The members of {{ $labels.group }} disagree about their group"
           description: >-
-            Members whose group blocks differ say no to each other, so no member of {{ $labels.group }} goes down
-            until they agree again. Each agent and the hash of its block: {{ range printf
+            Their group blocks differ, or /etc/upkeep/machines doesn't give each of them the same key everywhere. They
+            say no to each other, so no member of {{ $labels.group }} goes down until they agree again. Each agent and
+            the hash of the two: {{ range printf
             "upkeep_agent_info{job='upkeep-agent',server=%q,group=%q}" $labels.server $labels.group | query | sortByLabel "agent" }}{{
-            .Labels.agent }} {{ .Labels.block }}; {{ end }}An agent uses a new config once it has been restarted, and
-            sudo upkeep status says so when it doesn't yet.
+            .Labels.agent }} {{ .Labels.block }}; {{ end }}An agent uses a new file once it has been restarted, and sudo
+            upkeep status says so when it doesn't yet.
 
       - alert: UpkeepLeaseHeldLong
         expr: time() - upkeep_lease_since_timestamp_seconds{job="upkeep-agent"} > 4 * 3600
@@ -248,27 +263,14 @@ groups:
             {{ $labels.member }} on each machine that said yes, and take it out of the group's members.
 
       - alert: UpkeepCertificateExpires
-        # The people port's certificate may come from a web CA that renews it near its end, as ACME does. The Upkeep CA's
-        # takes work on every machine to replace, and no certificate outlives it.
-        expr: >-
-          upkeep_certificate_expiry_timestamp_seconds{job=~"upkeep-agent|upkeep-server",use!~"people|ca"} - time() < 30 * 86400
-          or upkeep_certificate_expiry_timestamp_seconds{job=~"upkeep-agent|upkeep-server",use="people"} - time() < 14 * 86400
-          or upkeep_certificate_expiry_timestamp_seconds{job=~"upkeep-agent|upkeep-server",use="ca"} - time() < 180 * 86400
+        # Whatever renews it may do so only near its end, as ACME does.
+        expr: upkeep_server_people_certificate_expiry_timestamp_seconds{job="upkeep-server"} - time() < 14 * 86400
         keep_firing_for: 15m # over a reboot
         labels:
           severity: warning
         annotations:
-          summary: "The {{ $labels.use }} certificate of {{ $labels.instance }} expires in {{ $value | humanizeDuration }}"
+          summary: "The certificate of the people port on {{ $labels.instance }} expires in {{ $value | humanizeDuration }}"
           description: >-
-            {{ if eq $labels.use "ca" }}This is the CA's certificate, and nothing renews it. Make a new CA, and put it
-            beside this one on every machine, before 60 days are left: from then on no new certificate is good for long.
-            Once it has expired, no agent connects, and no member takes the others' lease messages. This ends on a
-            machine when it has the new CA too.{{ else if eq $labels.use "server" }}This is the Upkeep server's
-            certificate. Renew it as the server's files were set up, and restart upkeep-server, which reads it when it
-            starts. sudo upkeep-server certificates says which file it is, and until when it is good.{{ else if eq
-            $labels.use "people" }}This is the certificate that browsers see on the Upkeep server's people port,
-            people.tls in its server.yaml. Renew it as it was set up: the server reads it again within a minute of a
-            change, without a restart. If this stays, the server's log says why it didn't take the new one.{{ else }}It
-            should have been renewed at 60 days left. Renew it as the machine's files were set up, and restart the
-            agent, which reads its certificates when it starts. sudo upkeep check-config says which file it
-            is.{{ end }}
+            It is the one that browsers see, people.tls in the server's config. Renew it as it was set up: the server
+            reads it again within a minute of a change, without a restart. If this stays, the server's log says why it
+            didn't take the new one.

@@ -151,7 +151,6 @@ const LINKS = [
   ["#/agents", cell("backup01", "Status"), back + "/runs/patch-10", step("post-check")],
   ["#/agents", cell("app01", "Status"), app + "/runs/patch-12"],
   ["#/agents", cell("media01", "Status"), media + "/runs/patch-11"],
-  ["#/agents", cell("storage01", "Status"), "#/agents/storage01" + M + "?tab=connection", there("text=/Certificate/ >> nth=0")],
   ["#/agents", cell("ci01", "Next"), "#/schedules/tools"],
   ["#/agents", cell("ceph01", "Next"), "#/schedules/storage"],
   ["#/agents?job=patch", cell("backup01", "Success"), back + "/runs/patch-9"],
@@ -886,8 +885,6 @@ test("one thing has one word on every page", async () => {
   await pg.fill("#e-add", "lb01");
   said.suggested = await text("[role=option]");
   said.second = await pg.locator("#m-two").textContent();
-  await to("#/agents?q=certificate expires", "#x-b tr");
-  said.expires = await text("#x-b [data-l=Status]");
   assert.deepEqual(said, {
     heading: "Schedule apps #12", title: "Schedule apps #12 · Upkeep", job: ["job patch", "job find-updates"], going: "Running 0 of 5 finished",
     run: "Succeeded schedule find-updates #91 26 of 26 agents passed",
@@ -897,7 +894,7 @@ test("one thing has one word on every page", async () => {
     log: "Schedule apps #11 started, at its time: patch on 5 agents", asked: "today 02:00:00, by schedule apps #12", columns: "Job and steps Last run Reported Earlier runs Next",
     next: "now waiting in schedule apps #12", suggested: "lb01.infra.example.com group lb", second: "You may be asked for your second factor next.",
     row: "lb01.infra.example.com group lb", after: "continues if an agent fails", by: "by schedule find-updates",
-    tile: "ldap01.infra.example.com Online last had the lease 6 days ago", expires: "Certificate expires in 24 days",
+    tile: "ldap01.infra.example.com Online last had the lease 6 days ago",
   });
   await pg.done();
 });
@@ -1195,6 +1192,40 @@ test("what blocked an agent is on its page, with the check's last words and the 
   assert.match(await pg.innerText("#x-lg"), /^A bar is as long as its run took\. Those of less than \S.* are drawn longer, so that they can be read\.\s+while it holds the lease\s*reboot$/);
   await pg.done();
 });
+test("what is wrong with the list of machines, who was refused, and keys that differ in a group, are said where somebody looks for them", async () => {
+  const pg = await open("#/server"), rows = async () => (await pg.innerText("#x-sv")).replace(/\s+/g, " ");
+  const foot = () => pg.innerText("#up");
+  assert.match(await rows(), /Refused chat03\.infra\.example\.com just now, from \S+: it isn't in the list of machines$/); // a new machine
+  assert.doesNotMatch(await rows(), /List of machines (Can't|\d)/);
+  assert.equal(await foot(), "Server up");
+  await pg.evaluate(() => {
+    const was = api, at = Date.now() - 36e5, evil = '<img src="x">';
+    api = async (path, ...more) => {
+      const x = await was(path, ...more);
+      if (path === "/server") return { ...x, list_problem: "/etc/upkeep/machines has no line that counts", list_lines: ["line 3: a line has 3 parts", "line 7: " + evil],
+        refused: [{ name: "app09.x", from: "192.0.2.44", why: "it isn't in the list of machines", at, times: 3 }, { name: evil, from: "2001:db8::7", why: "another", at, times: 1 }, { from: "192.0.2.45", why: "it doesn't take this server's key", at, times: 1 }] };
+      return path === "/groups" ? { ...x, groups: x.groups.map((g) => (g.name === "ldap" ? { ...g, keys_differ: [g.members[1]], differ: g.members.map((agent) => ({ agent, group: g.name, members: g.members, peer_check: ["x"] })) } : g)) } : x;
+    };
+    return look(cur);
+  });
+  assert.match(await rows(), /List of machines Can't be used \/etc\/upkeep\/machines has no line that counts\. The server goes on with the one that it had\. List of machines 2 lines to look at line 3: a line has 3 parts line 7: <img src="x"> Refused app09\.x 1h ago, from 192\.0\.2\.44: it isn't in the list of machines <img src="x"> 1h ago, from 2001:db8::7: another Somebody at 192\.0\.2\.45, who refused the server, 1h ago: it doesn't take this server's key$/);
+  assert.equal(await pg.locator("#x-sv img").count(), 0);
+  // At the foot of every page is the worst of it.
+  const lists = async (about) => {
+    await pg.evaluate((about) => { const was = api; api = async (path, ...more) => { const x = await was(path, ...more); return path === "/agents" ? { ...x, ...about } : x; }; return look(cur); }, about);
+    return foot();
+  };
+  assert.equal(await lists({ list_lines: ["line 3: a line has 3 parts"] }), "List of machines: 1 line to look at");
+  assert.equal(await lists({ list_problem: "/etc/upkeep/machines has no line that counts" }), "List of machines can't be used");
+  assert.equal(await pg.getAttribute("#up", "href"), "#/server");
+  await pg.evaluate(() => { const was = api; api = async (path, ...more) => { const x = await was(path, ...more); return path === "/server" ? { ...x, agents: 0 } : x; }; return look(cur); });
+  assert.match(await rows(), /has no line that counts\. No agent can connect\. List/);
+  await go(pg, "#/groups/ldap");
+  const note = pg.locator("#x-ban .note.bad");
+  assert.equal(await note.count(), 1); // and not that their configs differ
+  assert.match(await note.innerText(), /^Its members have different keys for ldap02\.infra\.example\.com\. None of them can take the lease until they are the same\. Each has them from \/etc\/upkeep\/machines, as it was when its agent started\. Guide: Keys$/);
+  await pg.done();
+});
 test("the server's page leads to the agents of each version, and a column says what its menu does", async () => {
   const pg = await open("#/server");
   await pg.evaluate(() => { D.agents[3].version = "10.1.0"; D.agents[4].version = "0.0.9"; redraw(); });
@@ -1490,7 +1521,7 @@ test("one fact of a job goes back run by run, and marks where it changed", async
   assert.match(await pg.innerText("#x-fs"), /^All facts\s+updates\.security_for/);
   // One that a run reported before the lease and after: what it left counts, and beside it what was there before.
   await go(pg, media + "/jobs/patch?view=facts&key=updates.pending");
-  assert.match((await pg.locator(".fct tbody tr", { hasText: "patch #11" }).innerText()).replace(/\s+/g, " "), /^patch #11 .* 0 11 before$/);
+  assert.match((await pg.locator(".fct tbody tr", { hasText: "patch #11" }).innerText()).replace(/\s+/g, " "), /^patch #11 .* 0 13 before$/);
   await go(pg, ldap + "/jobs/find-updates?view=facts&key=no.such");
   assert.equal(await pg.innerText(".fct"), "No run of find-updates has reported no.such.");
   await pg.done();
@@ -2526,7 +2557,7 @@ test("Copy has what is shown, with what is folded, and Download has everything",
   const [said, one] = await copy(".obar [data-act=copy]"), tries = one.match(/borg-repo-ok .*# try \d+$/gm);
   assert.equal(said, "Copied the output of post-check");
   assert.equal(tries.length, 116); // the first doesn't say that it is one
-  assert.match(one, /^Wed 16 Dec 2026 02:02:26 {2}\$ {2}\/usr/);
+  assert.match(one, /^Wed 16 Dec 2026 02:02:06 {2}\$ {2}\/usr/);
   assert.doesNotMatch(one, /pre-check|more tries/);
   await pg.click('#x-steps [data-v=""]');
   const [says, all] = await copy(".obar [data-act=copy]");
@@ -2543,9 +2574,9 @@ test("Copy has what is shown, with what is folded, and Download has everything",
 });
 test("a run says when it began and ended, to the second, and so does each step", async () => {
   const pg = await open(back + "/runs/patch-10"), titles = () => pg.locator("#x-steps button").evaluateAll((L) => L.map((b) => b.title));
-  assert.match(await pg.innerText("#x-m"), /Wed 16 Dec 02:02:00 – 03:02:09/);
-  assert.match(await pg.getAttribute("#x-m small[title]", "title"), /^Wed 16 Dec 2026 02:02:00 – Wed 16 Dec 2026 03:02:09$/);
-  assert.equal((await titles()).at(-1), "Wed 16 Dec 02:02:26 – 03:02:09");
+  assert.match(await pg.innerText("#x-m"), /Wed 16 Dec 02:01:40 – 03:01:43/);
+  assert.match(await pg.getAttribute("#x-m small[title]", "title"), /^Wed 16 Dec 2026 02:01:40 – Wed 16 Dec 2026 03:01:43$/);
+  assert.equal((await titles()).at(-1), "Wed 16 Dec 02:02:06 – 03:01:43");
   await go(pg, wrk + "/runs/" + (await pg.evaluate((n) => agentOf(n).running.run, "wrk01" + M)));
   assert.match(await pg.innerText("#x-m"), /today \d\d:\d\d:\d\d(?! –)/);
   assert.match((await titles()).findLast(Boolean), /^since today \d\d:\d\d:\d\d$/);
@@ -2620,7 +2651,7 @@ test("the list for one job says who has it, when it last succeeded there, and le
   const next = (host) => pg.innerText(`#x-b tr:has-text("${host}.") td[data-l=Next]`), nextOfPatch = await next("ci01");
   await go(pg, "#/agents?job=patch&f=needs");
   await pg.evaluate(() => { const a = agentOf("chat01.infra.example.com"); a.last = { ...a.last, job: "find-updates", result: "failed" }; redraw(); });
-  assert.deepEqual([(await names()).includes("chat01"), (await names()).length + " " + (await pg.innerText("#x-sum a:has-text('attention')")).split(" ")[1]], [true, "4 need"]);
+  assert.deepEqual([(await names()).includes("chat01"), (await names()).length + " " + (await pg.innerText("#x-sum a:has-text('attention')")).split(" ")[1]], [true, "3 need"]);
   assert.match(await pg.innerText('#x-b tr:has-text("chat01.") td[data-l=Status]'), /^Online\s+find-updates failed \d+h ago$/);
   await go(pg, "#/agents?job=find-updates");
   assert.notEqual(await next("ci01"), nextOfPatch);
@@ -2832,11 +2863,11 @@ test("each link of the guide into the demo leads to what it is about", async () 
     ["#/agents/media01" + M + "/runs/patch-11?view=facts"]: ["main table", /Before [\s\S]*After [\s\S]*updates\.pending/],
     [back + "/runs/patch-10?view=config"]: ["#x-cf", /What changed since patch #9, the last run that passed before this one[\s\S]*What has changed since this run began[\s\S]*The config that this run began with/],
     "#/agents": ["#x-b", /app01[\s\S]*wrk05/],
-    "#/agents?f=needs": ["#x-b", /(^|\n)backup01\S*\s+single\s+Blocked[\s\S]*Reboot pending[\s\S]*Certificate expires/],
+    "#/agents?f=needs": ["#x-b", /(^|\n)backup01\S*\s+single\s+Blocked[\s\S]*Reboot pending/],
     "#/agents?job=patch&sort=-success": ["main", /Last success ↓[\s\S]*?backup01/],
     [back]: ["main", /Look at the machine, do what is left[\s\S]*Job and steps\s+Last run\s+Reported\s+Earlier runs\s+Next[\s\S]*Run…/],
     [back + "?tab=activity"]: ["main", /People[\s\S]*find-updates #91 by schedule/],
-    [back + "?tab=connection"]: ["main", /version [\s\S]*Certificate[\s\S]*Back after a reboot/],
+    [back + "?tab=connection"]: ["main", /version [\s\S]*Back after a reboot/],
     [back + "?tab=config"]: ["main", /agent_name: backup01/],
     [app + "/jobs/patch"]: ["main", /Each bar shows how that run's time was divided[\s\S]*#11/],
     [app + "/jobs/patch?view=facts"]: ["main table", /updates\.pending/],

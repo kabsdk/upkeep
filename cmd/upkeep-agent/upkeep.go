@@ -39,12 +39,6 @@ const usage = `Usage, as root:
   upkeep add [LINE]            put the line of the Upkeep server, or of a member of the group, into ` + machines.Path + `;
                                without LINE, any number of them from stdin
       --new                    also a line that takes the place of another
-  upkeep certificates          show until when the CA and the agent's certificates are good, and what is revoked
-  upkeep certificates --requests [--dry-run]
-                               make the keys that aren't there yet, and print as JSON what the CA has to sign;
-                               with --dry-run, make nothing, and print only what it would ask for
-  upkeep certificates --install < SIGNED
-                               check what upkeep-ca sign printed for this machine, and put it where the config says
   upkeep daemon                run the agent; the service upkeep-agent does this
   upkeep version               print the version
 
@@ -264,6 +258,16 @@ func leaseLines(l jobs.Lease, blocked []jobs.Block) (lines []string) {
 			"and no other member gets it from this machine, until it says that it is over. If it can't, put it back in the group, or if it will "+
 			"never come back: sudo upkeep lease forget %s", o.Member, at(o.Since), o.Purpose(), text.Line(o.By), o.Member))
 	}
+	for _, o := range l.OtherKeys {
+		if o.Mine {
+			lines = append(lines, fmt.Sprintf("a lease message from %s, at %s, is for another key, %s, than this machine has, so it got no answer. "+
+				"If %[1]s still has that one for this machine, nobody in the group gets the lease until it has the new line: sudo upkeep key here prints it, and there: "+
+				"sudo upkeep add --new, and then restart the agent", o.Member, at(o.At), o.Key.Short()))
+			continue
+		}
+		lines = append(lines, fmt.Sprintf("a lease message that says it is from %s, at %s, has another key, %s, than this machine has for it, so it got no answer. "+
+			"If that machine has a new key, nobody in the group gets the lease until this one has its line: sudo upkeep key there prints it, and here: sudo upkeep add --new, and then restart the agent", o.Member, at(o.At), o.Key.Short()))
+	}
 	if l.Mute != "" {
 		lines = append(lines, "this machine answers no other member, so none of them gets the lease: "+text.Line(l.Mute))
 	}
@@ -340,6 +344,9 @@ func showStatus(to io.Writer, s agent.Status, metrics string) {
 		fmt.Fprintf(to, "Server:   connected since %s\n", at(c.Since))
 	} else if c != nil {
 		fmt.Fprintf(to, "Server:   not connected since %s: %s\n", at(c.Since), text.Line(c.Why))
+		if c.Add != "" {
+			fmt.Fprintf(to, "          To let this machine in, on the Upkeep server's:\n  %s\n          The agent tries again by itself, at the latest after %s. The server looks every 30 seconds at a list that was written by hand.\n", c.Add, c.Again)
+		}
 	}
 	if s.Lease != nil {
 		l := *s.Lease

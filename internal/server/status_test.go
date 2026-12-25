@@ -16,8 +16,7 @@ import (
 func full() *upkeepv1.AgentStatus {
 	st := &upkeepv1.AgentStatus{Reboot: &upkeepv1.PendingReboot{Run: "patch-15", Step: "reboot", SinceMs: 2},
 		Lease: &upkeepv1.LeaseState{Run: "patch-15", Held: true, SinceMs: 3}, RebootingSinceMs: 4,
-		Certificates: []*upkeepv1.CertExpiry{{Use: "connection", UntilMs: 30}, {Use: "lease", UntilMs: 20}, {Use: "ca", UntilMs: 40}},
-		Again:        []*upkeepv1.StartsAgain{{Job: "patch", Run: "patch-15", FromMs: 5}, {Job: "check", FromMs: 6}}, NoLease: strings.Repeat("é", maxStatusText/2)}
+		Again: []*upkeepv1.StartsAgain{{Job: "patch", Run: "patch-15", FromMs: 5}, {Job: "check", FromMs: 6}}, NoLease: strings.Repeat("é", maxStatusText/2)}
 	for range maxBlocked {
 		st.Blocked = append(st.Blocked, &upkeepv1.Blocked{Run: "patch-14", Step: "post-check", Why: strings.Repeat("é", maxStatusText/2), SinceMs: 1})
 	}
@@ -35,7 +34,7 @@ func TestCheckStatus(t *testing.T) {
 	}
 	if len(got.blocked) != maxBlocked || got.moreBlocked != 2 || got.blocked[0].Run != "patch-14" || got.blocked[0].Step != "post-check" || got.blocked[0].Since != 1 ||
 		*got.reboot != (RebootInfo{Run: "patch-15", Step: "reboot", Since: 2}) || *got.lease != (LeaseInfo{Run: "patch-15", Held: true, Since: 3}) ||
-		got.rebooting != 4 || *got.expires != (CertInfo{"lease", 20}) {
+		got.rebooting != 4 {
 		t.Errorf("got %+v", got)
 	}
 	for _, c := range []struct {
@@ -66,7 +65,6 @@ func TestCheckStatus(t *testing.T) {
 		{"a blocked run after 9999", func(s *upkeepv1.AgentStatus) { s.Blocked[0].SinceMs = 253402300800_000 }},
 		{"a pending reboot after 9999", func(s *upkeepv1.AgentStatus) { s.Reboot.SinceMs = math.MaxInt64 }},
 		{"a lease after 9999", func(s *upkeepv1.AgentStatus) { s.Lease.SinceMs = math.MaxInt64 }},
-		{"a certificate until after 9999", func(s *upkeepv1.AgentStatus) { s.Certificates[2].UntilMs = math.MaxInt64 }},
 		{"a job that may start again after what isn't a run", func(s *upkeepv1.AgentStatus) { s.Again[0].Run = "patch" }},
 		{"more jobs that may start again than a config has", func(s *upkeepv1.AgentStatus) {
 			for i := range maxJobs - 1 {
@@ -75,9 +73,6 @@ func TestCheckStatus(t *testing.T) {
 		}},
 		{"a long reason for no lease", func(s *upkeepv1.AgentStatus) { s.NoLease += "x" }},
 		{"a reason for no lease that isn't text", func(s *upkeepv1.AgentStatus) { s.NoLease = "a\nb" }},
-		{"a certificate of another use", func(s *upkeepv1.AgentStatus) { s.Certificates[0].Use = "server" }},
-		{"a certificate twice", func(s *upkeepv1.AgentStatus) { s.Certificates[1].Use = "connection" }},
-		{"a certificate without an end", func(s *upkeepv1.AgentStatus) { s.Certificates[2].UntilMs = 0 }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			st := full()
@@ -165,28 +160,26 @@ func TestAgentStatus(t *testing.T) {
 		}
 	}
 	now := pp.clock().UnixMilli()
-	later := pp.clock().Add(365 * 24 * time.Hour).UnixMilli()
-	certs := []*upkeepv1.CertExpiry{{Use: "connection", UntilMs: later}}
 	web := []string{"a.example.com", "b.example.com"}
 
 	a := open("a.example.com", helloWith("a.example.com", "web", web))
 	says(a, "a.example.com", &upkeepv1.AgentStatus{Blocked: []*upkeepv1.Blocked{{Run: "patch-14", Step: "post-check", Why: "the closing check failed", SinceMs: now}},
-		Lease: &upkeepv1.LeaseState{Run: "patch-14", Held: true, SinceMs: now - 1}, Certificates: certs})
+		Lease: &upkeepv1.LeaseState{Run: "patch-14", Held: true, SinceMs: now - 1}})
 	bHello := helloWith("b.example.com", "web", web)
 	bHello.GetHello().Config.RebootWindow = "02:00-05:00"
 	b := open("b.example.com", bHello)
 	says(b, "b.example.com", &upkeepv1.AgentStatus{Reboot: &upkeepv1.PendingReboot{Run: "patch-3", Step: "reboot", SinceMs: now},
-		Lease: &upkeepv1.LeaseState{Run: "patch-3", SinceMs: now, Waits: "a.example.com has the lease"}, Certificates: certs})
+		Lease: &upkeepv1.LeaseState{Run: "patch-3", SinceMs: now, Waits: "a.example.com has the lease"}})
 	open("c.example.com", helloWith("c.example.com", "db", []string{"c.example.com", "e.example.com"}))
 	open("e.example.com", helloWith("e.example.com", "db", []string{"e.example.com", "c.example.com"}))
 	d := open("d.example.com", helloWith("d.example.com", "", nil))
-	says(d, "d.example.com", &upkeepv1.AgentStatus{RebootingSinceMs: now, Certificates: certs,
+	says(d, "d.example.com", &upkeepv1.AgentStatus{RebootingSinceMs: now,
 		Lease: &upkeepv1.LeaseState{Run: "patch-9", Held: true, SinceMs: now}})
 	dSaid := pp.clock().UnixMilli()
 
 	got := agents()
 	if x := got["a"]; x.Status != "blocked" || len(x.Blocked) != 1 || x.Blocked[0] != (BlockInfo{"patch-14", "post-check", "the closing check failed", now}) ||
-		x.Lease == nil || !x.Lease.Held || x.Expires != nil || x.ConnectedSince != now {
+		x.Lease == nil || !x.Lease.Held || x.ConnectedSince != now {
 		t.Errorf("a: %+v", x)
 	}
 	if x := got["b"]; x.Status != "reboot pending" || x.Reboot == nil || *x.Reboot != (RebootInfo{"patch-3", "reboot", now, "02:00-05:00"}) ||
@@ -201,26 +194,15 @@ func TestAgentStatus(t *testing.T) {
 		t.Errorf("d: %+v", x)
 	}
 
-	// A certificate that expires within 30 days comes before a pending reboot; a run that goes on, before both.
-	says(b, "b.example.com", &upkeepv1.AgentStatus{Reboot: &upkeepv1.PendingReboot{Run: "patch-3", Step: "reboot", SinceMs: now},
-		Certificates: []*upkeepv1.CertExpiry{{Use: "connection", UntilMs: later}, {Use: "ca", UntilMs: pp.clock().Add(29 * 24 * time.Hour).UnixMilli()}}})
-	if x := agents()["b"]; x.Status != "certificate expires" || x.Expires == nil || x.Expires.Use != "ca" {
-		t.Errorf("b: %+v", x)
-	}
+	// A run that goes on comes before a pending reboot.
 	if _, err := pp.srv.store.Add("b.example.com", "patch-4", 1, []*upkeepv1.RunMsg{{AtUnixMs: now,
 		Msg: &upkeepv1.RunMsg_Event{Event: &upkeepv1.RunEvent{Text: "started"}}}}, ""); err != nil {
 		t.Fatal(err)
 	}
-	if x := agents()["b"]; x.Status != "running" || x.Expires == nil || x.Expires.Use != "ca" {
+	if x := agents()["b"]; x.Status != "running" || x.Reboot == nil {
 		t.Errorf("b: %+v", x)
 	}
-	// One that is blocked says so first, and that its certificate expires too.
-	says(a, "a.example.com", &upkeepv1.AgentStatus{Blocked: []*upkeepv1.Blocked{{Run: "patch-14", Why: "x", SinceMs: now}},
-		Certificates: []*upkeepv1.CertExpiry{{Use: "lease", UntilMs: pp.clock().Add(29 * 24 * time.Hour).UnixMilli()}}})
-	if x := agents()["a"]; x.Status != "blocked" || x.Expires == nil || x.Expires.Use != "lease" {
-		t.Errorf("a: %+v", x)
-	}
-	// Also while a run goes on, such as its unblock.
+	// One that is blocked says so first, also while a run goes on, such as its unblock.
 	if _, err := pp.srv.store.Add("a.example.com", "patch-15", 1, []*upkeepv1.RunMsg{{AtUnixMs: now,
 		Msg: &upkeepv1.RunMsg_Event{Event: &upkeepv1.RunEvent{Text: "started"}}}}, ""); err != nil {
 		t.Fatal(err)
@@ -265,20 +247,20 @@ func TestAgentStatus(t *testing.T) {
 	for range 2 {
 		a2.give(t, statusMsg(bad))
 	}
-	a2.give(t, statusMsg(&upkeepv1.AgentStatus{Certificates: []*upkeepv1.CertExpiry{{Use: "connection", UntilMs: -1}}}))
+	a2.give(t, statusMsg(&upkeepv1.AgentStatus{RebootingSinceMs: -1}))
 	refused := func() string {
 		if st := pp.srv.statusFor("a.example.com"); st != nil {
 			return st.refused
 		}
 		return ""
 	}
-	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(refused(), "certificate"); time.Sleep(5 * time.Millisecond) {
+	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(refused(), "1970"); time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("the server didn't drop the report: %q", refused())
 		}
 	}
 	if x := agents()["a"]; x.Status != "running" || x.Blocked != nil ||
-		x.StateUnknown != "what it said of its state can't be used: a status with its connection certificate without an end" {
+		x.StateUnknown != "what it said of its state can't be used: a status with a reboot asked for before 1970" {
 		t.Errorf("a after a report that can't be used: %+v", x)
 	}
 	if n := strings.Count(pp.logs.String(), "a.example.com says something of its state that the server can't use"); n != 1 {
