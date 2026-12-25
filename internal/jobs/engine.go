@@ -95,6 +95,22 @@ type agentState struct {
 	Starts map[string][]time.Time `json:"starts,omitempty"`
 }
 
+// GoingOn is the run that hasn't ended, by what agent.json in the agent's state directory has, or "". It can be asked while the agent
+// doesn't run.
+func GoingOn(data []byte) (string, error) {
+	var a agentState
+	if err := durable.DecodeJSON("agent.json", data, &a); err != nil {
+		return "", err
+	}
+	if a.Format != agentFormat {
+		return "", fmt.Errorf("agent.json has format %d, and this version of the agent knows %d", a.Format, agentFormat)
+	}
+	if a.Current == nil {
+		return "", nil
+	}
+	return a.Current.Title(), nil
+}
+
 // blocked is the block that has to go first, or nil if the agent isn't blocked.
 func (a *agentState) blocked() *Block {
 	if len(a.Blocked) == 0 {

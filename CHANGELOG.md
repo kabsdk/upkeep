@@ -24,7 +24,7 @@ Between the first step and the last, nothing alerts about a machine that is bloc
 **If you have a unit, a drop-in or a script of your own with `/usr/bin/upkeep-connect`:** the upgrade moves that program to `/usr/libexec/upkeep-agent/upkeep-connect`, and with the old path the agent isn't connected afterwards. Before you upgrade an agent, delete your copy
 of the unit. If you need one of your own, change its path right after the upgrade: the package says which file it is. If you copied the program to `/usr/bin` yourself, delete it there after the upgrade.
 
-**If a sudo rule allows one of the two** without saying which commands, name them in it, such as `/usr/bin/upkeep status`: `/usr/bin/upkeep` now has `check-config`, `certificates` and `daemon` too, and `/usr/bin/upkeep-agent` has `run`, `abort`, `unblock` and `lease`.
+**If a sudo rule allows one of the two** without saying which commands, name them in it, such as `/usr/bin/upkeep status`. `add` is to decide who may start jobs on the machine. `/usr/bin/upkeep` now has `check-config`, `certificates`, `key`, `add` and `daemon` too, and `/usr/bin/upkeep-agent` has `run`, `abort`, `unblock` and `lease`.
 
 **The package `upkeep-server` needs `upkeepctl` now:** on the server's machine, install both together, such as `sudo dnf install ./upkeep-server-*.rpm ./upkeepctl-*.rpm`, and leave `upkeepctl` there. Whoever removes it, removes the server.
 
@@ -32,6 +32,8 @@ of the unit. If you need one of your own, change its path right after the upgrad
   `UPKEEP_SERVER` or `~/.config/upkeep/server` counts first.
 - **`upkeepctl` sends the token in `~/.config/upkeep/token` only to the server in `~/.config/upkeep/server`.** A script that sets `UPKEEP_SERVER` to another one, or has no such file, has to set `UPKEEP_TOKEN_FILE` too, or it stops and says so. It also stops if one of the two is set and empty.
 - **Without `HOME`, as in a systemd unit, `upkeepctl` uses the account's own directory.** Until now it found no address and no token there.
+- **`key` and `add`, in `upkeep` and `upkeep-server`:** each machine's own key and a list of whose keys count, which are to take the place of the certificates. Nothing uses them yet.
+- **Built with Go 1.27.**
 - **`upkeep` and `upkeepctl` point to each other** when one is called with what the other takes, such as `upkeep run app01 patch`.
 - **`check-config` doesn't repeat what looks like no config,** of a file that it was given by mistake, such as a private key. Until now that ended up in the log of whatever ran it.
 - **`upkeep` has every command on an agent's machine:** `sudo upkeep check-config` and `sudo upkeep certificates` too. `upkeep-agent` takes the same ones, so scripts go on working.

@@ -74,7 +74,8 @@ Read the spec, and the decisions it points to, before changing anything.
   timer can.
 - **Facts never change what the agent does.** Only exit codes do.
 - **Every action is audited**, on the server with who asked and why, and on the agent in the systemd journal.
-- **No secrets** in logs, argv, metrics, the UI, API or CLI output. Keys never leave the machine they were made on.
+- **No secrets** in logs, argv, metrics, the UI, API or CLI output. Keys never leave the machine they were made on, except for
+  the copy of the Upkeep server's that its owner keeps.
 - **Each way in takes one kind of credential** (decision 19): agents a client certificate on the agent port; people
   OIDC or an API token on the people port; root its user ID on the local socket, and `upkeep-connect` its own on the
   other. The metrics' ports take none: there is nothing to do there but read them (decision 62).
@@ -135,7 +136,7 @@ Read the spec, and the decisions it points to, before changing anything.
 - The product is at the repository root: `cmd/`, `internal/`, the documentation
   site in `website/`, with the UI demo in `website/demo/`, the design in `docs/`, the files that go with the
   programs, and the packages, in `dist/`.
-- Go 1.26, static binaries (`CGO_ENABLED=0`). Anything linked into a program must be under MIT, BSD, ISC, Apache-2.0
+- Go 1.27, static binaries (`CGO_ENABLED=0`). Anything linked into a program must be under MIT, BSD, ISC, Apache-2.0
   or MPL-2.0. The GPL family, the SSPL and the BUSL are not allowed.
 - Branches: `main` gets `dev` at milestones, by the owner. `dev` is where reviewed increments land. Each increment is
   a branch `inc/NN-name` or `fix/name` from `dev`.

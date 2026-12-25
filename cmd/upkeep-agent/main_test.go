@@ -252,7 +252,7 @@ func TestBothNames(t *testing.T) {
 		names = append(names, c[1])
 	}
 	names = slices.Compact(names)
-	if want := []string{"status", "run", "watch", "abort", "unblock", "lease", "check-config", "certificates", "daemon", "version"}; !slices.Equal(names, want) {
+	if want := []string{"status", "run", "watch", "abort", "unblock", "lease", "check-config", "key", "add", "certificates", "daemon", "version"}; !slices.Equal(names, want) {
 		t.Errorf("the usage has %q, want %q", names, want)
 	}
 	for _, args := range []string{"status", "run patch", "watch", "abort", "unblock", "lease", "lease take", "check-config /none.yaml", "check-config -",

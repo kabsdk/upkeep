@@ -21,6 +21,7 @@ import (
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/identity"
+	"github.com/kabsdk/upkeep/internal/keys"
 	"github.com/kabsdk/upkeep/internal/text"
 )
 
@@ -28,7 +29,7 @@ import (
 const DefaultPath = "/etc/upkeep/server.yaml"
 
 // User is the user the server runs as, and who its key belongs to. It isn't root.
-const User = "upkeep-server"
+const User = keys.ServerUser
 
 // MaxSize is the longest config that is read: a list of thousands of agents. ReadConfig reads no more than this and one
 // byte, as it reads a certificate.

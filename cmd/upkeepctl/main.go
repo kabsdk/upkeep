@@ -303,7 +303,7 @@ func forLimit(args []string) string {
 }
 
 // ownCommands are those that upkeep and upkeep-server have, each about its own files.
-var ownCommands = []string{"check-config", "certificates"}
+var ownCommands = []string{"check-config", "key", "add", "certificates"}
 
 // forUpkeep says how root on a machine asks its agent, to somebody who gives upkeepctl the arguments of upkeep.
 func forUpkeep(cmd string, pos []string) string {
@@ -315,7 +315,7 @@ func forUpkeep(cmd string, pos []string) string {
 	case cmd == "lease":
 		return "the Upkeep server can't do this. " + there + strings.Join(append([]string{cmd}, pos...), " ")
 	case slices.Contains(ownCommands, cmd):
-		return "each program checks its own. On an agent's machine: sudo upkeep " + cmd + ". On the server's: sudo upkeep-server " + cmd
+		return "each machine does this for itself. On an agent's machine: sudo upkeep " + cmd + ". On the server's: sudo upkeep-server " + cmd
 	case cmd == "run" && len(pos) == 1:
 		return "takes AGENT and JOB. " + there + "run " + pos[0]
 	case (cmd == "watch" || cmd == "abort") && len(pos) == 0:

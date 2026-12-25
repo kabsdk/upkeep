@@ -1,0 +1,236 @@
+package machines
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/kabsdk/upkeep/internal/keys"
+)
+
+// Own is a key that this machine has itself.
+type Own struct {
+	Kind keys.Kind
+	Name string
+	Key  keys.Hash
+	New  bool // it was made just now, and is in no file and no list yet
+}
+
+// Here is what Add has to know of this machine.
+type Here struct {
+	Own []Own
+	// It is the Upkeep server's and an agent's, and both go by the one list.
+	Both bool
+}
+
+// Change is what became of one line that was to be added.
+type Change struct {
+	Machine
+	Was  *Machine // the line that it took the place of
+	Same bool     // it was there already
+}
+
+// RefusedError says why nothing was added: one line of text for each reason.
+type RefusedError struct {
+	Why []string
+	// With --new it could be done, if that is meant.
+	New bool
+}
+
+func (e *RefusedError) Error() string { return strings.Join(e.Why, "\n") }
+
+// ParseLines reads the lines that are to be added: args are the words of a command line, which may be several lines' words.
+func ParseLines(args []string) ([]Machine, error) {
+	var lines []string
+	for _, w := range strings.Fields(strings.Join(args, " ")) {
+		if w == string(keys.Agent) || w == string(keys.Server) || len(lines) == 0 {
+			lines = append(lines, w)
+		} else {
+			lines[len(lines)-1] += " " + w
+		}
+	}
+	return parse(lines, false)
+}
+
+// ParseText reads them from a text, such as standard input.
+func ParseText(text string) ([]Machine, error) {
+	return parse(strings.Split(strings.TrimPrefix(text, mark), "\n"), true)
+}
+
+func parse(lines []string, number bool) ([]Machine, error) {
+	var all []Machine
+	var bad []string
+	seen := map[string]bool{}
+	for i, l := range lines {
+		if s := strings.TrimSpace(l); s == "" || number && s[0] == '#' { // as arguments, a remark can only be what another program printed
+			continue
+		}
+		m, err := ParseLine(l)
+		if err != nil {
+			why := err.Error()
+			if number {
+				why = Problem{Line: i + 1, Msg: why}.String()
+			}
+			bad = append(bad, why)
+			continue
+		}
+		if !seen[m.String()] {
+			all, seen[m.String()] = append(all, m), true
+		}
+	}
+	if more := len(bad) - Most; more > 0 {
+		bad = append(bad[:Most], fmt.Sprintf("and %d more lines that aren't right", more))
+	}
+	if len(bad) == 0 && len(all) == 0 {
+		bad = []string{"there is no line"}
+	}
+	if len(bad) > 0 {
+		return nil, &RefusedError{Why: bad}
+	}
+	return all, nil
+}
+
+const header = "# Who takes part, and by which key. See https://kabsdk.github.io/upkeep/#machines\n"
+
+// Add puts lines into the file with this data, all of them or none, and says what became of each. It touches no other line.
+// replace allows what may be a mistake or worse: another key for a name, and a second server.
+func Add(data []byte, add []Machine, here Here, replace bool) ([]byte, []Change, error) {
+	var why, ask []string // what is refused in any case, and what isn't with replace
+	var done []Change
+	var lines []string
+	for l := range strings.Lines(strings.TrimPrefix(string(data), mark)) {
+		lines = append(lines, l)
+	}
+	if n := len(lines); n > 0 && !strings.HasSuffix(lines[n-1], "\n") {
+		lines[n-1] += "\n"
+	}
+	type of struct {
+		kind keys.Kind
+		name string
+	}
+	where, given := map[of][]int{}, map[of]bool{}
+	for i, l := range lines {
+		if kind, name := about(l); name != "" && strings.TrimSpace(l)[0] != '#' {
+			where[of{kind, name}] = append(where[of{kind, name}], i)
+		}
+	}
+	before := Read(data)
+	var servers []string // that are there so far
+	for _, o := range before.Servers {
+		servers = append(servers, o.Name)
+	}
+	for _, m := range add {
+		id := of{m.Kind, m.Name}
+		if given[id] {
+			why = append(why, m.Name+" is given twice, with two keys")
+			continue
+		}
+		given[id] = true
+		if p := notOurs(m, here.Own); p != "" {
+			why = append(why, p)
+			continue
+		}
+		at := where[id]
+		same := slices.ContainsFunc(at, func(i int) bool { o, err := ParseLine(lines[i]); return err == nil && o.same(m) })
+		switch {
+		case same && (len(at) == 1 || m.Kind == keys.Server):
+			done = append(done, Change{Machine: m, Same: true})
+			continue
+		case len(at) > 1:
+			var in []int
+			for _, i := range at {
+				in = append(in, i+1)
+			}
+			why = append(why, fmt.Sprintf("%s has %d lines here, lines %s: put that right in an editor first", m.Name, len(at), and(in)))
+			continue
+		case len(at) == 0:
+			if m.Kind == keys.Server {
+				if i := slices.IndexFunc(servers, func(o string) bool { return o != m.Name }); i >= 0 {
+					ask = append(ask, fmt.Sprintf("%s would be a second Upkeep server beside %s, and each may start every job that this machine allows",
+						m.Name, servers[i]))
+				}
+				servers = append(servers, m.Name)
+			}
+			lines = append(lines, m.String()+"\n")
+			done = append(done, Change{Machine: m})
+			continue
+		}
+		mine := slices.ContainsFunc(here.Own, func(o Own) bool { return o.Kind == m.Kind && o.Name == m.Name && m.Key != nil })
+		was, err := ParseLine(lines[at[0]])
+		c := Change{Machine: m, Was: &was}
+		switch {
+		case err != nil:
+			ask, c.Was = append(ask, fmt.Sprintf("%s has a line here that can't be read, line %d: %v", m.Name, at[0]+1, err)), nil
+		case was.Key == nil && mine && !here.Both: // nobody else can have made this key, and here nobody goes by the line
+		case was.Key == nil:
+			ask = append(ask, m.Name+" is here without a key (none): it isn't set up yet, or somebody put it out")
+		case m.Key == nil:
+			ask = append(ask, fmt.Sprintf("%s has the key %s here, and with none it would be out", m.Name, was.Key.Short()))
+		default:
+			ask = append(ask, fmt.Sprintf("%s has the key %s here, and the new line has %s. On that machine, sudo %s key prints the right one",
+				m.Name, was.Key.Short(), m.Key.Short(), program(m.Kind)))
+		}
+		lines[at[0]] = m.String() + "\n"
+		done = append(done, c)
+	}
+	switch {
+	case len(why) > 0:
+		return nil, nil, &RefusedError{Why: append(why, ask...)}
+	case len(ask) > 0 && !replace:
+		return nil, nil, &RefusedError{Why: ask, New: true}
+	case !slices.ContainsFunc(done, func(c Change) bool { return !c.Same }):
+		return data, done, nil
+	}
+	if len(data) == 0 {
+		lines = append([]string{header}, lines...)
+	}
+	out := []byte(strings.Join(lines, ""))
+	if len(out) > MaxSize {
+		return nil, nil, &RefusedError{Why: []string{fmt.Sprintf("the list would be longer than %d MB", MaxSize>>20)}}
+	}
+	// Each line has to count, and none that counted may stop: an agent and a server can't have the same key.
+	after := Read(out)
+	for _, m := range add {
+		if o, ok := after.Agents[m.Name]; m.Kind == keys.Agent && (!ok || !o.same(m)) {
+			why = append(why, m.Name+"'s line has the key of the server in it")
+		}
+	}
+	for name := range before.Agents {
+		if _, ok := after.Agents[name]; !ok && len(why) == 0 {
+			why = append(why, "that is the key of "+name+", which is an agent here")
+		}
+	}
+	if len(why) > 0 {
+		return nil, nil, &RefusedError{Why: why}
+	}
+	return out, done, nil
+}
+
+// program is what root types on a machine of that kind.
+func program(k keys.Kind) string {
+	if k == keys.Server {
+		return "upkeep-server"
+	}
+	return "upkeep"
+}
+
+// notOurs says why a line can't be right because of a key that this machine has itself, or nothing.
+func notOurs(m Machine, own []Own) string {
+	for _, o := range own {
+		it := "this machine's own key"
+		if o.Kind == keys.Server {
+			it = "the key of the Upkeep server on this machine"
+		}
+		switch mine := m.Key != nil && *m.Key == o.Key; {
+		case m.Kind == o.Kind && m.Name == o.Name && !mine && m.Key != nil: // with none it is from a list that went to several machines
+			has := "the line doesn't have " + it + ", which begins with " + o.Key.Short()
+			if o.New {
+				has = "it has no key yet, so the line is of an earlier one"
+			}
+			return fmt.Sprintf("%s is this machine, and %s. Leave the line out here, and give the others what sudo %s key prints", m.Name, has, program(m.Kind))
+		case mine && (m.Kind != o.Kind || m.Name != o.Name):
+			return fmt.Sprintf("the line of %s %s has %s, which is %s %s", m.Kind, m.Name, it, o.Kind, o.Name)
+		}
+	}
+	return ""
+}

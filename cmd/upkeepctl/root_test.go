@@ -222,7 +222,8 @@ func TestAnswerOfManyValues(t *testing.T) {
 		"after a number that no float64 can be": {`{"x":1e999,` + list(`{}`, maxEntries+1)[1:], true},
 	} {
 		err := count([]byte(c.answer))
-		if (err != nil) != c.much || c.much && !strings.Contains(err.Error(), "more in it than an Upkeep server says") {
+		deep := name == "brackets without an end" && err != nil && strings.Contains(err.Error(), "max depth") // Go's own limit comes first
+		if (err != nil) != c.much || c.much && !deep && !strings.Contains(err.Error(), "more in it than an Upkeep server says") {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -512,10 +513,12 @@ func TestForUpkeep(t *testing.T) {
 		"run patch --ignore-reboot-limit": "upkeepctl run: the Upkeep server can't go over a machine's reboot limit. On the machine itself, root asks the agent: sudo upkeep run patch --ignore-reboot-limit\n",
 		"run --ignore-reboot-limit app01 patch --reason x": "upkeepctl run: the Upkeep server can't go over a machine's reboot limit. On the machine itself, root asks the agent: sudo upkeep run patch --ignore-reboot-limit\n",
 		"run patch":                           "upkeepctl run: takes AGENT and JOB. On the machine itself, root asks the agent: sudo upkeep run patch\n",
-		"check-config /etc/upkeep/agent.yaml": "upkeepctl check-config: each program checks its own. On an agent's machine: sudo upkeep check-config. On the server's: sudo upkeep-server check-config\n",
-		"certificates --requests":             "upkeepctl certificates: each program checks its own. On an agent's machine: sudo upkeep certificates. On the server's: sudo upkeep-server certificates\n",
-		"certificates --install":              "upkeepctl certificates: each program checks its own. On an agent's machine: sudo upkeep certificates. On the server's: sudo upkeep-server certificates\n",
-		"certificates":                        "upkeepctl certificates: each program checks its own. On an agent's machine: sudo upkeep certificates. On the server's: sudo upkeep-server certificates\n",
+		"check-config /etc/upkeep/agent.yaml": "upkeepctl check-config: each machine does this for itself. On an agent's machine: sudo upkeep check-config. On the server's: sudo upkeep-server check-config\n",
+		"add --new agent app01 none":          "upkeepctl add: each machine does this for itself. On an agent's machine: sudo upkeep add. On the server's: sudo upkeep-server add\n",
+		"key --pem":                           "upkeepctl key: each machine does this for itself. On an agent's machine: sudo upkeep key. On the server's: sudo upkeep-server key\n",
+		"certificates --requests":             "upkeepctl certificates: each machine does this for itself. On an agent's machine: sudo upkeep certificates. On the server's: sudo upkeep-server certificates\n",
+		"certificates --install":              "upkeepctl certificates: each machine does this for itself. On an agent's machine: sudo upkeep certificates. On the server's: sudo upkeep-server certificates\n",
+		"certificates":                        "upkeepctl certificates: each machine does this for itself. On an agent's machine: sudo upkeep certificates. On the server's: sudo upkeep-server certificates\n",
 		"abort":                               "upkeepctl abort: takes AGENT and RUN. On the machine itself, root asks the agent: sudo upkeep abort\n",
 	} {
 		if out := try(t, 2, strings.Fields(args)...); out != want {

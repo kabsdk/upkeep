@@ -283,7 +283,7 @@ func TestVersionCoversAllThatIsCompiled(t *testing.T) {
 	}
 	const other = "module golang.org/x/sys\n\ngo 1.26\n"
 	work := func(use, replace string) string {
-		return "go 1.26.12\n\nuse " + use + "\n\nreplace golang.org/x/sys => " + replace + "\n"
+		return "go 1.27.5\n\nuse " + use + "\n\nreplace golang.org/x/sys => " + replace + "\n"
 	}
 	for name, add := range map[string]func(t *testing.T, above, src string){
 		"nothing": func(*testing.T, string, string) {},

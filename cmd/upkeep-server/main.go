@@ -5,6 +5,8 @@
 //	upkeep-server check-config [FILE]  check the config, /etc/upkeep/server.yaml if no FILE is given, or stdin for -
 //	upkeep-server certificates         how it is with the server's certificate; with --requests, what has to be signed;
 //	                                   with --install, put in place what the CA signed
+//	upkeep-server key [--new | --pem]  print this server's line for the agents' lists, and make its key if there is none
+//	upkeep-server add [LINE] [--new]   put agents' lines into the list of machines
 //	upkeep-server backup FILE          write a copy of its database to FILE, also while it runs
 //	upkeep-server restore FILE         put such a copy in place, while it is stopped
 //	upkeep-server metrics              answer Prometheus with the server's metrics, as the upkeep-server-metrics service does
@@ -39,6 +41,7 @@ import (
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/journal"
+	"github.com/kabsdk/upkeep/internal/machines"
 	"github.com/kabsdk/upkeep/internal/scrape"
 	"github.com/kabsdk/upkeep/internal/server"
 	"github.com/kabsdk/upkeep/internal/version"
@@ -47,6 +50,13 @@ import (
 const usage = `Usage:
   upkeep-server daemon                run the server; the service upkeep-server does this
   upkeep-server check-config [FILE]   check the server's config (default ` + server.DefaultPath + `; - for stdin)
+  upkeep-server key                   print the server's line for the lists of the agents, and make its key if there is
+                                      none
+      --new                           make another key in its place: every agent needs the new line then
+      --pem                           print what other programs, such as a proxy, trust the server by
+  upkeep-server add [LINE]            put an agent's line into ` + machines.Path + `; without LINE, any number of them
+                                      from stdin
+      --new                           also a line that takes the place of another
   upkeep-server certificates          show until when the CA and the server's certificate are good, and what is revoked
   upkeep-server certificates --requests [--dry-run]
                                       make the server's key if there is none, and print as JSON what the CA has to
@@ -121,6 +131,22 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return scrape.Server.Port(context.Background(), "upkeep-server", stderr)
 	case "ports":
 		return ports(server.DefaultPath, checking())
+	case "key", "add":
+		if slices.Contains(args, "-h") || slices.Contains(args, "--help") {
+			fmt.Fprint(stdout, usage)
+			return 0
+		}
+		m, err := thisMachine()
+		if err != nil {
+			fmt.Fprintf(stderr, "upkeep-server: %v\n", err)
+			return 1
+		}
+		code, ok := m.Command(args, stdin, stdout, stderr)
+		if !ok {
+			fmt.Fprint(stderr, usage)
+			return 2
+		}
+		return code
 	case "certificates":
 		if len(args) == 2 && args[1] == "--install" {
 			return install(server.DefaultPath, checking(), stdin, stdout, stderr)
@@ -449,6 +475,14 @@ func checkConfig(path string, files agentconfig.Files, stdin io.Reader, stdout, 
 			problems = append(problems, closed...)
 		} else { // no server ran here yet, and the right may still come
 			warnings = append(warnings, closed...)
+		}
+	}
+	if abs, _ := filepath.Abs(path); abs == installed { // whatever is wrong with the config
+		if m, err := thisMachine(); err == nil {
+			warnings = append(warnings, m.Check()...)
+			if a, ok := serverAccount(); ok {
+				warnings = append(warnings, a.cannotRead(m.List, m.ServerKey)...)
+			}
 		}
 	}
 	if n := len(problems); n > 0 {
