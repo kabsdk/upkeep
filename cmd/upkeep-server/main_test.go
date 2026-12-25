@@ -162,7 +162,8 @@ func TestCheckConfigSignIn(t *testing.T) {
 	}
 }
 
-// A port that the service has no right to is a problem, of a draft too: with it in place, the server wouldn't start again.
+// A port that the service has no right to is a problem, of a draft too: with it in place, the server wouldn't start again. Where none ran
+// yet, it is a warning.
 func TestPortsWithoutARight(t *testing.T) {
 	dir := t.TempDir()
 	files := mine(t, dir)
@@ -172,6 +173,8 @@ func TestPortsWithoutARight(t *testing.T) {
 	}(installed, serverAccount, firstFree, mayBind)
 	serverAccount = func() (account, bool) { return account{uid: uint32(os.Getuid())}, true }
 	firstFree = func() int { return 1024 }
+	there := filepath.Join(dir, "there")
+	os.WriteFile(there, nil, 0o600)
 	const how = "Use a port from 1024 up, or give upkeep-server.service the right to it, and run sudo systemctl daemon-reload: https://kabsdk.github.io/upkeep/#port-443\n"
 	agents, people := "listen: upkeep-server.service has no right to open :1023. "+how, "people.listen: upkeep-server.service has no right to open 192.0.2.10:443. "+how
 	const low = "listen: \":1023\"\npeople: {listen: \"192.0.2.10:443\"}\n"
@@ -191,7 +194,10 @@ func TestPortsWithoutARight(t *testing.T) {
 			"warning: people.listen: can't tell whether upkeep-server.service has the right to open 192.0.2.10:443: can't ask systemd\n"},
 	} {
 		os.WriteFile(cfg, []byte("version: 1\nname: upkeep.example.com\nagents: [a.example.com]\n"+c.ports), 0o600)
-		for _, installed = range []string{cfg, "/etc/upkeep/server.yaml"} {
+		for _, installed = range []string{cfg, there, filepath.Join(dir, "none")} {
+			if installed != cfg && installed != there && c.code == 1 {
+				c.code, c.want = 0, "warning: "+agents+"warning: "+people
+			}
 			asked := 0
 			mayBind = func() (bool, error) { asked++; return c.may, c.err }
 			var stdout, stderr bytes.Buffer
@@ -204,6 +210,70 @@ func TestPortsWithoutARight(t *testing.T) {
 	guide, err := os.ReadFile("../../website/index.html")
 	if err != nil || !strings.Contains(string(guide), ` id="port-443"`) {
 		t.Errorf("the guide has no #port-443, which the message leads to: %v", err)
+	}
+}
+
+// The package gives a server the right by this answer, so nothing that the server's user can write has a say in it.
+func TestPortsForThePackage(t *testing.T) {
+	dir := t.TempDir()
+	files := mine(t, dir)
+	cfg, cert, key := filepath.Join(dir, "server.yaml"), filepath.Join(dir, "people.pem"), filepath.Join(dir, "people.key")
+	defer func(f func() int, m func() (bool, error), i string) { firstFree, mayBind, installed = f, m, i }(firstFree, mayBind, installed)
+	firstFree = func() int { return 1024 }
+	os.WriteFile(cert, []byte("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"), 0o600)
+	os.WriteFile(key, []byte("-----BEGIN has no right to open-----\n-----END has no right to open-----\n"), 0o600)
+	const low = "people: {listen: \":443\"}\n"
+	for _, c := range []struct {
+		name, more string
+		may        bool
+		err        error
+		want       int
+	}{
+		{"no such port, and what the server's user wrote", "people:\n  tls: {cert: " + cert + ", key: " + key + "}\n", false, nil, 0},
+		{"one without the right", low, false, nil, 1},
+		{"one with the right", low, true, nil, 3},
+		{"nobody knows", low, false, errors.New("can't ask systemd"), 2},
+		{"a config that can't be used", low + "colour: red\n", false, nil, 2},
+	} {
+		os.WriteFile(cfg, []byte("version: 1\nname: upkeep.example.com\nagents: [a.example.com]\n"+c.more), 0o600)
+		mayBind = func() (bool, error) { return c.may, c.err }
+		if said := (&bytes.Buffer{}); strings.Contains(c.more, key) {
+			if installed = cfg; checkConfig(cfg, files, nil, said, said) != 1 || !strings.Contains(said.String(), "has no right to open") {
+				t.Errorf("check-config doesn't repeat what is in the key's file, so this shows nothing: %s", said)
+			}
+		}
+		if got := ports(cfg, files); got != c.want {
+			t.Errorf("%s: %d, not %d", c.name, got, c.want)
+		}
+	}
+	if got := ports(filepath.Join(dir, "none"), files); got != 2 {
+		t.Errorf("without a config: %d", got)
+	}
+}
+
+// The log has the ports in its text, and a warning when the page isn't where people are sent.
+func TestSayUp(t *testing.T) {
+	const both = "level=INFO msg=\"the Upkeep server is up, for agents on :8443 and for people on :9443\" name=a\n"
+	for _, c := range []struct {
+		people *server.People
+		want   string
+	}{
+		{nil, "level=INFO msg=\"the Upkeep server is up, for agents on :8443\" name=a\n"},
+		{&server.People{Listen: ":9443"}, both},
+		{&server.People{Listen: ":9443", SignIn: &server.SignIn{URL: "https://upkeep.example.com:9443"}}, both},
+		{&server.People{Listen: ":9443", SignIn: &server.SignIn{URL: "https://upkeep.example.com"}}, "level=WARN msg=\"people.sign_in.url's port is 443, " +
+			"and the server has the page on 9443: browsers find nothing there, unless a proxy in front leads to it\"\n" + both},
+	} {
+		var out bytes.Buffer
+		log := slog.New(slog.NewTextHandler(&out, &slog.HandlerOptions{ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+			if a.Key == slog.TimeKey {
+				return slog.Attr{}
+			}
+			return a
+		}}))
+		if sayUp(log, &server.Config{Name: "a", Listen: ":8443", People: c.people}); out.String() != c.want {
+			t.Errorf("%s\nand not\n%s", out.String(), c.want)
+		}
 	}
 }
 

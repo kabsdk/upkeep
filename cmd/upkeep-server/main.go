@@ -14,7 +14,7 @@
 // read the file. certificates exits 0 when all is well or it could say what to sign, 1 when not, and 2 when the
 // config or the key can't be read.
 //
-// upkeep-server metrics-port is for the package alone. See scrape.Source.Port.
+// upkeep-server metrics-port and upkeep-server ports are for the package alone. See scrape.Source.Port, and ports.
 package main
 
 import (
@@ -119,6 +119,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	case "metrics-port":
 		return scrape.Server.Port(context.Background(), "upkeep-server", stderr)
+	case "ports":
+		return ports(server.DefaultPath, checking())
 	case "certificates":
 		if len(args) == 2 && args[1] == "--install" {
 			return install(server.DefaultPath, checking(), stdin, stdout, stderr)
@@ -191,7 +193,7 @@ func daemon(ctx context.Context, path string, files agentconfig.Files, log *slog
 		return cantOpen("listen", cfg.Listen, err)
 	}
 	if cfg.People == nil {
-		log.Info("the Upkeep server is up, for agents on "+cfg.Listen, "name", cfg.Name, "listen", l.Addr().String(), "agents", len(cfg.Agents), "version", version.Version)
+		sayUp(log, cfg, "listen", l.Addr().String(), "agents", len(cfg.Agents), "version", version.Version)
 		return s.Serve(ctx, l)
 	}
 	pl, err := net.Listen("tcp", cfg.People.Listen)
@@ -203,10 +205,7 @@ func daemon(ctx context.Context, path string, files agentconfig.Files, log *slog
 	if cfg.People.SignIn != nil {
 		signIn = cfg.People.SignIn.Issuer
 	}
-	if elsewhere := cfg.People.PageElsewhere(); elsewhere != "" {
-		log.Warn(elsewhere)
-	}
-	log.Info("the Upkeep server is up, for agents on "+cfg.Listen+" and for people on "+cfg.People.Listen, "name", cfg.Name, "listen", l.Addr().String(), "people", pl.Addr().String(),
+	sayUp(log, cfg, "listen", l.Addr().String(), "people", pl.Addr().String(),
 		"agents", len(cfg.Agents), "tokens", len(cfg.People.Tokens), "sign_in", signIn, "version", version.Version)
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
@@ -223,6 +222,18 @@ func daemon(ctx context.Context, path string, files agentconfig.Files, log *slog
 	return err
 }
 
+// sayUp logs that the ports are open. The text names them, as an upgrade can move one that server.yaml doesn't have.
+func sayUp(log *slog.Logger, c *server.Config, more ...any) {
+	up := "the Upkeep server is up, for agents on " + c.Listen
+	if c.People != nil {
+		up += " and for people on " + c.People.Listen
+		if elsewhere := c.People.PageElsewhere(); elsewhere != "" {
+			log.Warn(elsewhere)
+		}
+	}
+	log.Info(up, append([]any{"name", c.Name}, more...)...)
+}
+
 const howToOpen = "Use a port from 1024 up, or give upkeep-server.service the right to it, and run sudo systemctl daemon-reload: " +
 	"https://kabsdk.github.io/upkeep/#port-443"
 
@@ -232,6 +243,25 @@ func cantOpen(key, at string, err error) error {
 		return fmt.Errorf("%s: %w. Such a port takes CAP_NET_BIND_SERVICE. %s", key, err, howToOpen)
 	}
 	return fmt.Errorf("%s: %w", key, err)
+}
+
+// ports says whether the config has a port below 1024: 0 if not, 1 if the service has no right to it, 3 if it has, and 2 if it can't tell.
+// The package gives the right by it, so it looks at nothing that the server's own user can write.
+func ports(path string, files agentconfig.Files) int {
+	c, err := server.ReadConfig(path, files)
+	if err != nil {
+		return 2
+	}
+	closed, unknown := closedPorts(c)
+	switch {
+	case len(lowPorts(c)) == 0:
+		return 0
+	case len(closed) > 0:
+		return 1
+	case len(unknown) > 0:
+		return 2
+	}
+	return 3
 }
 
 // low says whether a port is one that the kernel keeps for those with CAP_NET_BIND_SERVICE.
@@ -255,15 +285,20 @@ var (
 	}
 )
 
-// closedPorts looks for a port in the config that the service has no right to.
-func closedPorts(c *server.Config) (problems, warnings []string) {
-	var ports []string
+// lowPorts has the key and the address of each port in the config that takes a right, one after the other.
+func lowPorts(c *server.Config) (ports []string) {
 	if low(c.Listen) {
 		ports = append(ports, "listen", c.Listen)
 	}
 	if c.People != nil && low(c.People.Listen) {
 		ports = append(ports, "people.listen", c.People.Listen)
 	}
+	return ports
+}
+
+// closedPorts looks for a port in the config that the service has no right to.
+func closedPorts(c *server.Config) (problems, warnings []string) {
+	ports := lowPorts(c)
 	if len(ports) == 0 {
 		return nil, nil
 	}
@@ -383,9 +418,13 @@ func checkConfig(path string, files agentconfig.Files, stdin io.Reader, stdout, 
 				problems = append(problems, a.cannotRead(read...)...)
 			}
 		}
-		// Also for a draft: with this file in place, the server wouldn't start again.
 		closed, unknown := closedPorts(c)
-		problems, warnings = append(problems, closed...), append(warnings, unknown...)
+		warnings = append(warnings, unknown...)
+		if _, err := os.Lstat(installed); err == nil { // with this one in place, the server wouldn't start again
+			problems = append(problems, closed...)
+		} else { // no server ran here yet, and the right may still come
+			warnings = append(warnings, closed...)
+		}
 	}
 	if n := len(problems); n > 0 {
 		word := "problems"

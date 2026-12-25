@@ -400,22 +400,41 @@ as_root "$guide" >/dev/null || fail "the guide's commands for port 443 fail: $gu
 on upkeep-server check-config >/dev/null 2>&1 || fail "check-config after the guide's commands: $(on upkeep-server check-config 2>&1)"
 until_ok "the server doesn't come back once it has the right" 30 ctl agents
 [ "$(rights)" = 0000000000000400 ] || fail "the guide's commands give more than the one right: $(rights)"
+[ "$(on journalctl -u upkeep-server -o cat --no-pager | grep -c 'is up, for agents on :8443 and for people on :443')" -ge 1 ] || fail "the server's log doesn't say its ports"
 given=$(on cat $right)
-# 0.1.0's unit had that right: an upgrade leaves it to a server that uses it, and says where the page is when it moves.
-before='mkdir -p /run/systemd/system/upkeep-server.service.d; mv '$right' /run/systemd/system/upkeep-server.service.d/as-0.1.0.conf
-	systemctl daemon-reload; systemctl restart upkeep-server; sleep 1; rm -r /run/systemd/system/upkeep-server.service.d'
-on sh -ec "$before"
-out=$(on "${again[@]}" "$(file upkeep-server 0.0.2)" 2>&1) || fail "an upgrade with port 443: $out"
-says "The server keeps it by $right" "$out" "an upgrade with port 443"
-[ "$(on cat $right)" = "$given" ] || fail "the package gives another right than the guide: $(on cat $right)"
-until_ok "an upgrade took the server from port 443" 15 ctl agents
-[ "$(rights)" = 0000000000000400 ] || fail "after the upgrade the server has other rights: $(rights)"
+# 0.1.0's unit had that right: an upgrade leaves it to a server that is to use it, running or not, and says where the page is when it moves.
+as_before() { on sh -ec "rm $right; sed -i 's/^CapabilityBoundingSet=.*/AmbientCapabilities=CAP_NET_BIND_SERVICE\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE/' /usr/lib/systemd/system/upkeep-server.service
+	systemctl daemon-reload; systemctl restart upkeep-server; ${1:-}"; [ "$(on systemctl show -p AmbientCapabilities --value upkeep-server)" = cap_net_bind_service ] || fail "the server's unit isn't as 0.1.0's was"; }
+without_after=(rpm -U --force --nopost)
+[ "$kind" = rpm ] || without_after=(dpkg --unpack)
+upgrade() { if [ "$kind:$1" = "deb:had an upgrade that was interrupted" ]; then on dpkg --configure -a; else on "${again[@]}" "$(file upkeep-server 0.0.2)"; fi; }
+own=/etc/systemd/system/upkeep-server.service
+for state in runs "is stopped" "has a unit of its own" "had an upgrade that was interrupted"; do
+	case "$state" in
+	runs) as_before ;;
+	"is stopped") as_before "systemctl stop upkeep-server" ;;
+	"has a unit of its own") as_before "cp /usr/lib/systemd/system/upkeep-server.service $own; systemctl daemon-reload" ;;
+	*) as_before; on "${without_after[@]}" "$(file upkeep-server 0.0.2)" >/dev/null 2>&1 || fail "an upgrade without its last script"
+		on sh -ec "systemctl daemon-reload; test -e /var/lib/upkeep-server.had-ports" || fail "after a boot the package doesn't know any more that the server had the right" ;;
+	esac
+	out=$(upgrade "$state" 2>&1) || fail "an upgrade with port 443, and the server $state: $out"
+	says "The server keeps it by $right" "$out" "an upgrade with port 443, and the server $state"
+	! grep "people reach it" <<<"$out" || fail "an upgrade that keeps port 443 says that the page moves"
+	[ "$(on cat $right)" = "$given" ] || fail "the package gives another right than the guide: $(on cat $right)"
+	[ "$state" != "has a unit of its own" ] || on sh -ec "rm $own; systemctl daemon-reload; systemctl restart upkeep-server" # as the package says
+	on systemctl start upkeep-server
+	until_ok "an upgrade took port 443 from a server that $state" 15 ctl agents
+	[ "$(rights)" = 0000000000000400 ] || fail "after the upgrade the server has other rights: $(rights)"
+	on test ! -e /var/lib/upkeep-server.had-ports || fail "the package leaves its mark"
+done
 out=$(on "${again[@]}" "$(file upkeep-server 0.0.2)" 2>&1) || fail "the next upgrade with port 443: $out"
 ! grep "upkeep-server: " <<<"$out" || fail "the next upgrade says it again"
-on sh -ec "$before; sed -i '/^  listen:/d' /etc/upkeep/server.yaml"
+as_before "sed -i '/^  listen:/d' /etc/upkeep/server.yaml"
 out=$(on "${again[@]}" "$(file upkeep-server 0.0.2)" 2>&1) || fail "an upgrade that moves the page: $out"
-says "upkeep-server: people reach the server on :9443 now, and no longer on 443" "$out" "an upgrade that moves the page"
+says "upkeep-server: the server has no right to a port below 1024 any more, and people reach it on :9443" "$out" "an upgrade that moves the page"
 on test ! -e $right || fail "the package gives a right that nothing needs"
+out=$(on "${again[@]}" "$(file upkeep-server 0.0.2)" 2>&1) || fail "the upgrade after the page moved: $out"
+! grep "upkeep-server: " <<<"$out" || fail "the upgrade after the page moved says it again"
 port=:9443
 until_ok "the people port isn't 9443 again" 15 ctl agents
 until_ok "the agent isn't back" 60 status_says '^Server:   connected since '

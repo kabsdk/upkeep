@@ -1870,7 +1870,9 @@ or can't be read.
 
 **The server's unit has no capability,** so a port below 1024 needs one of the machine's owner
 ([decision 78](decisions.md)). `check-config` asks systemd whether the unit may open the ports in the
-config. If not, the config can't be used, also one that isn't in place yet. If systemd doesn't say, that is a warning.
+config. If not, the config can't be used, also one that isn't in place yet. It is a warning where there is no
+`server.yaml` yet, or if systemd doesn't say. A server that had the right from 0.1.0's unit, and has such a port in
+`server.yaml`, gets it from the package as a file beside the unit.
 
 ## Certificates and revocation
 

@@ -124,6 +124,9 @@ func TestServersAddress(t *testing.T) {
 	if _, err := connect("upkeep01.infra.example.com"); err == nil || !strings.Contains(err.Error(), "such as https://upkeep01.infra.example.com:9443") {
 		t.Error(err)
 	}
+	if !strings.Contains(usage, "  UPKEEP_SERVER       https://upkeep01.infra.example.com:9443 ") {
+		t.Error("the usage has another address")
+	}
 	for _, base := range []string{"https://ann:hunter2@upkeep.example.com", "https://ann@upkeep.example.com:9443"} {
 		if _, err := connect(base); err == nil || !strings.Contains(err.Error(), "has a user in the server's address") || strings.Contains(err.Error(), "ann") {
 			t.Errorf("%s: %v", base, err)

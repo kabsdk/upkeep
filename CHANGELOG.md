@@ -18,7 +18,8 @@ Between the first step and the last, nothing alerts about a machine that is bloc
 
 - **To go along:** see that nothing else listens on 9443, or the server doesn't start. After the upgrade open that port, close 443 if nothing else uses it, and change the page's address in
   `people.sign_in.url`, the redirect URI at your provider, and `~/.config/upkeep/server` wherever `upkeepctl` is used. With a proxy in front, change only the port that it leads to.
-- **To keep 443:** write `listen: ":443"` below `people:` before you upgrade. The package then leaves the server its right to that port, and says so.
+- **To keep 443:** write `listen: ":443"` below `people:` before you upgrade. The package then leaves the server its right to that port, and says so. In an image that is being built systemd doesn't run, and the package can't tell:
+  put the [file for port 443](https://kabsdk.github.io/upkeep/#port-443) in it yourself.
 
 - **Prometheus scrapes each agent and the server,** and node_exporter isn't needed any more. The agent's metrics are on port 9138, and the server's on
   9139. Both are off until you enable `upkeep-metrics.socket` and `upkeep-server-metrics.socket`, and then for the machine itself alone, until you give

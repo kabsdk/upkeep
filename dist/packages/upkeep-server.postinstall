@@ -4,12 +4,13 @@
 systemd-sysusers upkeep-server.conf || echo "upkeep-server: the users upkeep-server and upkeep-server-metrics couldn't be made: the server can't run" \
 	"without the first, and Prometheus gets no metrics without the other" >&2
 [ -d /run/systemd/system ] || exit 0 # systemd doesn't run here, as in an image that is being built
-systemctl daemon-reload || :
 unit=upkeep-server.service
+systemctl daemon-reload || :
 path=$(systemctl show -p FragmentPath --value $unit)
 case "$path" in
-"" | /usr/lib/systemd/system/$unit | /lib/systemd/system/$unit) ;;
+"" | /usr/lib/systemd/system/$unit | /lib/systemd/system/$unit) other= ;;
 *)
+	other=yes
 	[ "$(systemctl show -p LoadState --value $unit)" = masked ] ||
 		echo "upkeep-server: used instead of this package's: $path. Unless you want that:" \
 			"sudo rm $path && sudo systemctl daemon-reload && sudo systemctl restart upkeep-server" >&2
@@ -27,32 +28,36 @@ if [ "$held" = 1 ]; then
 else
 	systemctl try-restart upkeep-server-metrics.service || :
 fi
+# One that had the right to such a port and is to use it keeps it, or the upgrade would take the server from its agents.
+had=/var/lib/upkeep-server.had-ports # upkeep-server.preinstall made it
+right=/etc/systemd/system/$unit.d/port.conf
+moved=
+if [ -e $had ]; then
+	upkeep-server ports
+	case $?$other in
+	0*) moved=yes ;;
+	1* | 3yes) # also where another unit gives it, which may go, as said above
+		if [ ! -e "$right" ] && [ ! -L "$right" ]; then
+			umask 022
+			mkdir -p "${right%/*}" && printf '[Service]\nAmbientCapabilities=CAP_NET_BIND_SERVICE\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\n' >"$right" &&
+				echo "upkeep-server: server.yaml has a port below 1024, which the package's unit gives no right to any more. The server keeps it by $right: https://kabsdk.github.io/upkeep/#port-443"
+			systemctl daemon-reload || :
+		fi
+		;;
+	esac
+	rm -f $had
+fi
 case "$(systemctl is-active $unit)" in
 active | activating) ;; # also one that can't run now, and is started again and again
 *) exit 0 ;;
 esac
-# 0.1.0's unit let the server open ports below 1024, and this one doesn't (decision 78). A server that has one open and is to
-# keep it gets the right for itself, or the upgrade would take it from its agents.
-me=$(id -u upkeep-server)
-low() { # the ports below 1024 on which the server's user listens
-	cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | while read -r _ at _ state _ _ _ user _; do
-		case "$at $state $user" in *:0[0-3]??" 0A $me") echo "$at" ;; esac
-	done
-}
-before=$(low)
-right=/etc/systemd/system/$unit.d/port.conf
-if [ -n "$before" ] && [ ! -e "$right" ] && upkeep-server check-config 2>&1 | grep -q 'has no right to open'; then
-	umask 022
-	mkdir -p "${right%/*}" && printf '[Service]\nAmbientCapabilities=CAP_NET_BIND_SERVICE\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\n' >"$right" &&
-		echo "upkeep-server: server.yaml has a port below 1024, which the package's unit gives no right to any more. The server keeps it by $right"
-	systemctl daemon-reload || :
-fi
 systemctl restart $unit || :
 sleep 2 # its service counts as started before the server has read its files
 if systemctl is-active -q $unit; then
-	people=$(upkeep-server check-config 2>/dev/null | sed -n 's/^  people  on \(.*\), .*/\1/p')
-	[ -z "$before" ] || [ -n "$(low)" ] || [ -z "$people" ] ||
-		echo "upkeep-server: people reach the server on $people now, and no longer on 443: https://kabsdk.github.io/upkeep/#port-443"
+	if [ -n "$moved" ] && [ -z "$(systemctl show -p AmbientCapabilities --value $unit)" ]; then
+		people=$(upkeep-server check-config 2>/dev/null | sed -n 's/^  people  on \(.*\), .*/\1/p')
+		[ -z "$people" ] || echo "upkeep-server: the server has no right to a port below 1024 any more, and people reach it on $people: https://kabsdk.github.io/upkeep/#port-443"
+	fi
 else
 	echo "upkeep-server: the server doesn't run. Once what is wrong is repaired, it starts by itself:" >&2
 	if why=$(upkeep-server check-config 2>&1); then # it isn't the config
